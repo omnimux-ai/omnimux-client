@@ -284,5 +284,47 @@
         }
       }
     }
+  },
+  "rangeStepImpossibleWithAuto": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "range": { "min": 4, "max": 10, "step": 2 },
+            "defaultValue": 4,
+            "allowAuto": true
+          }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "min": 5, "max": 5 }
+        }
+      }
+    }
+  },
+  "rangeDisjointWithAuto": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "range": { "min": 4, "max": 10, "step": 1 },
+            "defaultValue": 5,
+            "allowAuto": true
+          }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "min": 12, "max": 15 }
+        }
+      }
+    }
   }
 }

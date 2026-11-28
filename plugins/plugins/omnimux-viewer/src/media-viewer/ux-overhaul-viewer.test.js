@@ -234,5 +234,16 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     const snapped = normalizeVideoDuration(7, stepNarrowed.duration);
     assert.notEqual(snapped, 7);
     assert.equal(snapped >= 6 && snapped <= 8 && (snapped - 6) % 2 === 0, true);
+
+    for (const fixtureKey of ['rangeStepImpossibleWithAuto', 'rangeDisjointWithAuto']) {
+      const autoFallback = videoParameterOptions(fixtures[fixtureKey].model, fixtures[fixtureKey].channel);
+      assert.deepEqual(autoFallback.duration.options, [-1]);
+      assert.equal(autoFallback.duration.min, -1);
+      assert.equal(autoFallback.duration.max, -1);
+      assert.equal(autoFallback.duration.defaultValue, -1);
+      assert.equal(autoFallback.duration.allowAuto, true);
+      assert.equal(normalizeVideoDuration(undefined, autoFallback.duration), -1);
+      assert.equal(normalizeVideoDuration(5, autoFallback.duration), -1);
+    }
   });
 });

@@ -351,6 +351,7 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
       projectAssets,
       requestPrompt,
       requestConfirm,
+      t,
     });
   };
 
@@ -362,6 +363,7 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
       projectAssets,
       requestPrompt,
       requestConfirm,
+      t,
     });
   };
 
@@ -381,12 +383,12 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
 
   const handleCreateSubject = () => {
     const ticket = guard.capture();
-    void createNewSubject(subjectLibrary, guard, ticket, requestPrompt);
+    void createNewSubject(subjectLibrary, guard, ticket, requestPrompt, t);
   };
 
   const handleCanvasImport = () => void executeCanvasImport({ guard, onInsertAsset });
   const handleAssetsImport = () => void executeAssetsImport({ guard, projectAssets });
-  const handleCreateFolder = () => void executeCreateFolder({ guard, projectAssets, requestPrompt });
+  const handleCreateFolder = () => void executeCreateFolder({ guard, projectAssets, requestPrompt, t });
 
   const handleRefreshAssets = () => {
     void projectAssets.refresh();

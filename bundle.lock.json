@@ -87,14 +87,14 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-viewer",
       "spec": "link:../../plugins/plugins/omnimux-viewer",
-      "contentHash": "sha256:02623b8fd8522b3a49538d381c800a19a9f2c42d5e781e98f99e970171b93e80"
+      "contentHash": "sha256:8068127df25ab2b4f1379b58eccfd4ebd33ca5a302f68fa40193657e95da5726"
     },
     {
       "name": "omnimux-workflow",
       "version": "1.0.0-rc.3",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:b3727326bd1f27460babebf45a69ec0f3bd53eeef0339a49d851868c3b635a69"
+      "contentHash": "sha256:c04afbbdfef4fce3b7700454e80ad5a67bc8ed79c77f29e1924fa72470cc3edb"
     }
   ]
 }

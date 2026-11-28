@@ -2,7 +2,12 @@ import { toast } from '../../../../ui';
 import { pickLocalFiles } from '../../../../bridge/apiClient';
 import { createAssetsLibraryClient } from '../../../../bridge/assetsLibraryClient';
 import { interpretPickResponse } from '../../../../bridge/assetsLibraryMapper';
+import zh from '../../../../i18n/dict.zh';
 import type { AssetItem } from '../types';
+
+export type DrawerTranslateFn = (key: string) => string;
+
+const defaultDrawerT: DrawerTranslateFn = (key) => (zh as Record<string, string>)[key] ?? key;
 
 export interface AssetRecord {
   id: string;
@@ -127,16 +132,18 @@ export interface CreateFolderOptions {
     error?: string | null;
   };
   requestPrompt?: (req: PromptRequest) => Promise<string | null>;
+  t?: DrawerTranslateFn;
 }
 
 export async function executeCreateFolder(options: CreateFolderOptions): Promise<void> {
   const ticket = options.guard.capture();
+  const translate = options.t ?? defaultDrawerT;
   const name = await options.requestPrompt?.({
-    title: '新建文件夹',
-    label: '文件夹名称',
-    defaultValue: '新建素材文件夹',
-    placeholder: '请输入新文件夹名称',
-    confirmLabel: '新建',
+    title: translate('assets.dialog.newFolderTitle'),
+    label: translate('assets.dialog.folderNameLabel'),
+    defaultValue: translate('assets.dialog.newFolderDefault'),
+    placeholder: translate('assets.dialog.newFolderPlaceholder'),
+    confirmLabel: translate('assets.dialog.create'),
   });
   if (!name || !name.trim()) return;
 

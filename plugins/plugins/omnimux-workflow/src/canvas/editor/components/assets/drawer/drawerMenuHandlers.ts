@@ -1,7 +1,10 @@
 import React from 'react';
 import { toast } from '../../../../ui';
+import zh from '../../../../i18n/dict.zh';
 import type { AssetItem, CanvasNodeItem, ViewMode } from '../types';
-import type { PromptRequest } from './assetsImportService';
+import type { DrawerTranslateFn, PromptRequest } from './assetsImportService';
+
+const defaultDrawerT: DrawerTranslateFn = (key) => (zh as Record<string, string>)[key] ?? key;
 
 export interface ConfirmRequest {
   title: string;
@@ -168,15 +171,16 @@ async function handleMoveToNode(
   guard: { isCurrent: (ticket: any) => boolean },
   ticket: any,
   requestPrompt?: PromptRequester,
+  t: DrawerTranslateFn = defaultDrawerT,
 ): Promise<void> {
   const folders = projectAssets.assets.filter((row) => row.type === 'folder' && row.id !== item.id);
-  const names = folders.map((folder) => folder.name).join(' / ') || '根目录';
+  const names = folders.map((folder) => folder.name).join(' / ') || t('assets.dialog.rootFolder');
   const target = await requestPrompt?.({
-    title: '移动资产',
-    label: `目标文件夹（${names}）`,
+    title: t('assets.dialog.moveTitle'),
+    label: t('assets.dialog.moveLabel').replace('{folders}', names),
     defaultValue: folders[0]?.name || '',
-    placeholder: '输入目标文件夹名称',
-    confirmLabel: '移动',
+    placeholder: t('assets.dialog.movePlaceholder'),
+    confirmLabel: t('assets.dialog.moveConfirm'),
   });
   if (!target || !target.trim()) return;
   const targetName = target.trim();
@@ -194,13 +198,14 @@ async function handleFolderRename(
   guard: { isCurrent: (ticket: any) => boolean },
   ticket: any,
   requestPrompt?: PromptRequester,
+  t: DrawerTranslateFn = defaultDrawerT,
 ): Promise<void> {
   const newName = await requestPrompt?.({
-    title: '重命名文件夹',
-    label: '文件夹名称',
+    title: t('assets.dialog.renameFolderTitle'),
+    label: t('assets.dialog.folderNameLabel'),
     defaultValue: item.name,
-    placeholder: '请输入文件夹名称',
-    confirmLabel: '保存',
+    placeholder: t('assets.dialog.folderNamePlaceholder'),
+    confirmLabel: t('assets.dialog.save'),
   });
   if (!newName || !newName.trim()) return;
   const ok = await projectAssets.renameFolder(item.id, newName.trim());
@@ -215,15 +220,17 @@ async function handleDeleteNode(
   projectAssets: { deleteNode: (id: string) => Promise<boolean> },
   guard: { isCurrent: (ticket: any) => boolean },
   ticket: any,
-  label = '',
+  kind: 'asset' | 'folder' = 'asset',
   requestConfirm?: ConfirmRequester,
+  t: DrawerTranslateFn = defaultDrawerT,
 ): Promise<void> {
-  const kindLabel = label || '资产';
+  const titleKey = kind === 'folder' ? 'assets.dialog.deleteFolderTitle' : 'assets.dialog.deleteAssetTitle';
+  const confirmKey = kind === 'folder' ? 'assets.dialog.deleteFolderConfirm' : 'assets.dialog.deleteAssetConfirm';
   const confirmed = requestConfirm
     ? await requestConfirm({
-        title: `删除${kindLabel}`,
-        message: `确认删除「${item.name}」吗？删除后无法恢复。`,
-        confirmLabel: `删除${kindLabel}`,
+        title: t(titleKey),
+        message: t('assets.dialog.deleteMessage').replace('{name}', item.name),
+        confirmLabel: t(confirmKey),
         danger: true,
       })
     : false;
@@ -247,6 +254,7 @@ export interface AssetMenuActionOptions {
   };
   requestPrompt?: PromptRequester;
   requestConfirm?: ConfirmRequester;
+  t?: DrawerTranslateFn;
 }
 
 const CONVERSATION_ACTIONS = new Set(['add-to-agent', 'add-to-chat', 'add-to-conversation']);
@@ -256,7 +264,7 @@ export async function executeAssetMenuAction(
   item: AssetItem,
   options: AssetMenuActionOptions,
 ): Promise<void> {
-  const { guard, ticket, onInsertAsset, insertToConversation, projectAssets, requestPrompt, requestConfirm } = options;
+  const { guard, ticket, onInsertAsset, insertToConversation, projectAssets, requestPrompt, requestConfirm, t } = options;
   if (action === 'add-to-canvas') {
     onInsertAsset?.(item);
     return;
@@ -270,11 +278,11 @@ export async function executeAssetMenuAction(
     return;
   }
   if (action === 'move-to') {
-    await handleMoveToNode(item, projectAssets, guard, ticket, requestPrompt);
+    await handleMoveToNode(item, projectAssets, guard, ticket, requestPrompt, t);
     return;
   }
   if (action === 'delete') {
-    await handleDeleteNode(item, projectAssets, guard, ticket, '', requestConfirm);
+    await handleDeleteNode(item, projectAssets, guard, ticket, 'asset', requestConfirm, t);
     return;
   }
   toast.warning(`未识别的菜单动作：${action}`);
@@ -291,6 +299,7 @@ export interface FolderMenuActionOptions {
   };
   requestPrompt?: PromptRequester;
   requestConfirm?: ConfirmRequester;
+  t?: DrawerTranslateFn;
 }
 
 export async function executeFolderMenuAction(
@@ -298,21 +307,21 @@ export async function executeFolderMenuAction(
   item: AssetItem,
   options: FolderMenuActionOptions,
 ): Promise<void> {
-  const { guard, ticket, projectAssets, requestPrompt, requestConfirm } = options;
+  const { guard, ticket, projectAssets, requestPrompt, requestConfirm, t } = options;
   if (action === 'reveal-in-finder') {
     revealInFinder(item);
     return;
   }
   if (action === 'rename') {
-    await handleFolderRename(item, projectAssets, guard, ticket, requestPrompt);
+    await handleFolderRename(item, projectAssets, guard, ticket, requestPrompt, t);
     return;
   }
   if (action === 'move-to') {
-    await handleMoveToNode(item, projectAssets, guard, ticket, requestPrompt);
+    await handleMoveToNode(item, projectAssets, guard, ticket, requestPrompt, t);
     return;
   }
   if (action === 'delete') {
-    await handleDeleteNode(item, projectAssets, guard, ticket, '文件夹', requestConfirm);
+    await handleDeleteNode(item, projectAssets, guard, ticket, 'folder', requestConfirm, t);
     return;
   }
   toast.warning(`未识别的菜单动作：${action}`);
@@ -341,13 +350,14 @@ export async function createNewSubject(
   guard: { isCurrent: (ticket: any) => boolean },
   ticket: any,
   requestPrompt?: PromptRequester,
+  t: DrawerTranslateFn = defaultDrawerT,
 ): Promise<void> {
   const name = await requestPrompt?.({
-    title: '新建主体',
-    label: '主体名称',
-    defaultValue: '新主体',
-    placeholder: '请输入新主体名称',
-    confirmLabel: '新建',
+    title: t('assets.dialog.newSubjectTitle'),
+    label: t('assets.dialog.subjectNameLabel'),
+    defaultValue: t('assets.dialog.newSubjectDefault'),
+    placeholder: t('assets.dialog.subjectNamePlaceholder'),
+    confirmLabel: t('assets.dialog.create'),
   });
   if (!name || !name.trim()) return;
   const created = await subjectLibrary.createSubject(name.trim());

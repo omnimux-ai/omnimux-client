@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
 import { voiceTagLine } from './components/MaterialNode/ConfigPanel/audioParams/voicePickerModel.ts';
 import { planFocusCanvasNode, findCollapsedAncestorGroupIds, FOCUS_NODE_OFFSET } from './utils/focusCanvasNode.ts';
 import {
@@ -494,5 +495,183 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.equal(en['assets.dialog.save'], 'Save');
     assert.equal(en['assets.dialog.confirm'], 'Confirm');
     assert.equal(en['assets.dialog.emptyName'], 'Name cannot be empty');
+  });
+
+  it('AssetsDrawer dialog callers localize prompts and confirms across both zh and en', async () => {
+    const drawerSrc = read('src/canvas/editor/components/AssetsDrawer.tsx');
+    const menuHandlersSrc = read('src/canvas/editor/components/assets/drawer/drawerMenuHandlers.ts');
+    const importSvcSrc = read('src/canvas/editor/components/assets/drawer/assetsImportService.ts');
+
+    assert.match(drawerSrc, /executeAssetMenuAction\(action,\s*item,\s*\{[\s\S]*?\bt\b[\s\S]*?\}\)/);
+    assert.match(drawerSrc, /executeFolderMenuAction\(action,\s*item,\s*\{[\s\S]*?\bt\b[\s\S]*?\}\)/);
+    assert.match(drawerSrc, /createNewSubject\(subjectLibrary,\s*guard,\s*ticket,\s*requestPrompt,\s*t\)/);
+    assert.match(drawerSrc, /executeCreateFolder\(\{\s*guard,\s*projectAssets,\s*requestPrompt,\s*t\s*\}\)/);
+    assert.doesNotMatch(menuHandlersSrc, /title:\s*['"`][一-龥]|confirmLabel:\s*['"`][一-龥]/);
+    assert.doesNotMatch(importSvcSrc, /title:\s*['"`][一-龥]|confirmLabel:\s*['"`][一-龥]/);
+
+    const resolveDir = join(WORKFLOW_ROOT, 'src/canvas/editor/components/assets/drawer');
+    const bundled = await build({
+      stdin: {
+        contents: [
+          "export { executeAssetMenuAction, executeFolderMenuAction, createNewSubject } from './drawerMenuHandlers.ts';",
+          "export { executeCreateFolder } from './assetsImportService.ts';",
+        ].join('\n'),
+        resolveDir,
+      },
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      write: false,
+      plugins: [
+        {
+          name: 'drawer-test-stubs',
+          setup(buildApi) {
+            buildApi.onResolve({ filter: /\/ui$/ }, () => ({ path: 'ui', namespace: 'stub-ui' }));
+            buildApi.onLoad({ filter: /.*/, namespace: 'stub-ui' }, () => ({
+              contents: 'export const toast = { success() {}, error() {}, warning() {}, info() {} };',
+            }));
+            buildApi.onResolve({ filter: /\/bridge\// }, (args) => ({ path: args.path, namespace: 'stub-bridge' }));
+            buildApi.onLoad({ filter: /.*/, namespace: 'stub-bridge' }, () => ({
+              contents: [
+                'export const pickLocalFiles = async () => null;',
+                'export const createAssetsLibraryClient = () => ({ async pickAssets() { return { interpretation: { kind: "cancel" } }; } });',
+                'export const interpretPickResponse = () => ({ kind: "cancel" });',
+              ].join('\n'),
+            }));
+          },
+        },
+      ],
+    });
+
+    const mod = await import(
+      `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`,
+    );
+
+    const prompts = [];
+    const confirms = [];
+    const requestPrompt = async (req) => {
+      prompts.push(req);
+      return null;
+    };
+    const requestConfirm = async (req) => {
+      confirms.push(req);
+      return false;
+    };
+    const enT = (key) => en[key] ?? key;
+    const guard = { capture: () => ({}), isCurrent: () => true };
+    const projectAssets = {
+      assets: [{ id: 'fld-1', name: 'Footage', type: 'folder' }],
+      moveNode: async () => true,
+      deleteNode: async () => true,
+      renameFolder: async () => true,
+      mkdir: async () => true,
+    };
+    const assetItem = { id: 'asset-1', name: 'hero.png', type: 'image' };
+    const folderItem = { id: 'fld-2', name: 'Scenes', type: 'folder' };
+
+    await mod.executeAssetMenuAction('move-to', assetItem, {
+      guard,
+      ticket: {},
+      insertToConversation: () => {},
+      projectAssets,
+      requestPrompt,
+      requestConfirm,
+      t: enT,
+    });
+    await mod.executeAssetMenuAction('delete', assetItem, {
+      guard,
+      ticket: {},
+      insertToConversation: () => {},
+      projectAssets,
+      requestPrompt,
+      requestConfirm,
+      t: enT,
+    });
+    await mod.executeFolderMenuAction('rename', folderItem, {
+      guard,
+      ticket: {},
+      projectAssets,
+      requestPrompt,
+      requestConfirm,
+      t: enT,
+    });
+    await mod.executeFolderMenuAction('move-to', folderItem, {
+      guard,
+      ticket: {},
+      projectAssets,
+      requestPrompt,
+      requestConfirm,
+      t: enT,
+    });
+    await mod.executeFolderMenuAction('delete', folderItem, {
+      guard,
+      ticket: {},
+      projectAssets,
+      requestPrompt,
+      requestConfirm,
+      t: enT,
+    });
+    await mod.createNewSubject({ createSubject: async () => null }, guard, {}, requestPrompt, enT);
+    await mod.executeCreateFolder({ guard, projectAssets, requestPrompt, t: enT });
+
+    assert.equal(prompts.length, 5);
+    assert.equal(confirms.length, 2);
+
+    assert.deepEqual(prompts[0], {
+      title: en['assets.dialog.moveTitle'],
+      label: en['assets.dialog.moveLabel'].replace('{folders}', 'Footage'),
+      defaultValue: 'Footage',
+      placeholder: en['assets.dialog.movePlaceholder'],
+      confirmLabel: en['assets.dialog.moveConfirm'],
+    });
+    assert.deepEqual(prompts[1], {
+      title: en['assets.dialog.renameFolderTitle'],
+      label: en['assets.dialog.folderNameLabel'],
+      defaultValue: 'Scenes',
+      placeholder: en['assets.dialog.folderNamePlaceholder'],
+      confirmLabel: en['assets.dialog.save'],
+    });
+    assert.deepEqual(prompts[2], {
+      title: en['assets.dialog.moveTitle'],
+      label: en['assets.dialog.moveLabel'].replace('{folders}', 'Footage'),
+      defaultValue: 'Footage',
+      placeholder: en['assets.dialog.movePlaceholder'],
+      confirmLabel: en['assets.dialog.moveConfirm'],
+    });
+    assert.deepEqual(prompts[3], {
+      title: en['assets.dialog.newSubjectTitle'],
+      label: en['assets.dialog.subjectNameLabel'],
+      defaultValue: en['assets.dialog.newSubjectDefault'],
+      placeholder: en['assets.dialog.subjectNamePlaceholder'],
+      confirmLabel: en['assets.dialog.create'],
+    });
+    assert.deepEqual(prompts[4], {
+      title: en['assets.dialog.newFolderTitle'],
+      label: en['assets.dialog.folderNameLabel'],
+      defaultValue: en['assets.dialog.newFolderDefault'],
+      placeholder: en['assets.dialog.newFolderPlaceholder'],
+      confirmLabel: en['assets.dialog.create'],
+    });
+    assert.deepEqual(confirms[0], {
+      title: en['assets.dialog.deleteAssetTitle'],
+      message: en['assets.dialog.deleteMessage'].replace('{name}', 'hero.png'),
+      confirmLabel: en['assets.dialog.deleteAssetConfirm'],
+      danger: true,
+    });
+    assert.deepEqual(confirms[1], {
+      title: en['assets.dialog.deleteFolderTitle'],
+      message: en['assets.dialog.deleteMessage'].replace('{name}', 'Scenes'),
+      confirmLabel: en['assets.dialog.deleteFolderConfirm'],
+      danger: true,
+    });
+
+    const cjk = /[一-龥]/;
+    for (const req of [...prompts, ...confirms]) {
+      for (const field of [req.title, req.label, req.message, req.defaultValue, req.placeholder, req.confirmLabel]) {
+        if (typeof field === 'string') {
+          assert.equal(cjk.test(field), false, `English dialog request leaked CJK: ${field}`);
+        }
+      }
+    }
   });
 });

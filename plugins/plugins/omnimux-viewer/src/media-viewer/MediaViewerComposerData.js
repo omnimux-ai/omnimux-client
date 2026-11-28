@@ -348,17 +348,20 @@ export function videoParameterOptions(model, channel) {
     : rawEffectiveMax;
   const impossibleContinuousRange = !isDiscreteDuration && effectiveMin > effectiveMax;
   const useDiscreteOutput = isDiscreteDuration || impossibleContinuousRange;
+  const effectiveDiscreteOptions = isDiscreteDuration
+    ? durationOptions
+    : (impossibleContinuousRange && allowAuto ? [-1] : []);
 
   const minDur = useDiscreteOutput
-    ? (durationOptions.length > 0 ? durationOptions[0] : null)
+    ? (effectiveDiscreteOptions.length > 0 ? effectiveDiscreteOptions[0] : null)
     : effectiveMin;
   const maxDur = useDiscreteOutput
-    ? (durationOptions.length > 0 ? durationOptions[durationOptions.length - 1] : null)
+    ? (effectiveDiscreteOptions.length > 0 ? effectiveDiscreteOptions[effectiveDiscreteOptions.length - 1] : null)
     : effectiveMax;
   let defaultDuration;
   if (useDiscreteOutput) {
-    defaultDuration = durationOptions.length > 0
-      ? (durationOptions.includes(preferredDur) ? preferredDur : durationOptions[0])
+    defaultDuration = effectiveDiscreteOptions.length > 0
+      ? (effectiveDiscreteOptions.includes(preferredDur) ? preferredDur : effectiveDiscreteOptions[0])
       : null;
   } else {
     const continuousDomain = { min: effectiveMin, max: effectiveMax, step: stepDur, options: null, allowAuto };
@@ -382,7 +385,7 @@ export function videoParameterOptions(model, channel) {
       step: stepDur,
       defaultValue: defaultDuration,
       allowAuto,
-      options: useDiscreteOutput ? durationOptions : null,
+      options: useDiscreteOutput ? effectiveDiscreteOptions : null,
     },
     operations,
   };
