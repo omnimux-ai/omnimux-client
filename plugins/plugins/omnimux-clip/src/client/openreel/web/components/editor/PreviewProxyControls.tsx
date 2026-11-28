@@ -17,9 +17,9 @@ import {
 import { useClipT } from "../../../../i18n/index.js";
 
 const labels = {
-  low: "Up to 540p · Faster",
-  medium: "Up to 720p · Balanced",
-  high: "Up to 1080p · Clearer",
+  low: "Up to 540p (Faster)",
+  medium: "Up to 720p (Balanced)",
+  high: "Up to 1080p (Clearer)",
 };
 export const PreviewProxyBadge: React.FC<{ mediaId: string }> = ({
   mediaId,
@@ -68,7 +68,7 @@ export const PreviewProxyControls: React.FC<{ item: MediaItem }> = ({
       <div className="text-xs font-semibold text-fg-2">
         {t("Smoother preview")}{" "}
         {heavy && (
-          <span className="font-normal text-accent">{t("· Recommended")}</span>
+          <span className="font-normal text-accent">({t("Recommended")})</span>
         )}
       </div>
       <p className="text-[11px] text-fg-muted leading-relaxed">
@@ -98,7 +98,7 @@ export const PreviewProxyControls: React.FC<{ item: MediaItem }> = ({
       </label>
       {entry?.status === "ready" && entry.width && entry.height && (
         <p className="text-[11px] text-fg-muted">
-          {t("Proxy ready ·")} {entry.width} × {entry.height} ·{" "}
+          {t("Proxy ready")} {entry.width} × {entry.height} /{" "}
           {((entry.blob?.size ?? 0) / 1024 / 1024).toFixed(1)} MB
         </p>
       )}
@@ -107,7 +107,7 @@ export const PreviewProxyControls: React.FC<{ item: MediaItem }> = ({
           <div role="status" className="text-[11px] text-fg-muted">
             {entry.status === "queued"
               ? t("Queued — one video at a time")
-              : t("Creating proxy · {0}%", [Math.round(entry.progress * 100)])}
+              : t("Creating proxy ({0}%)", [Math.round(entry.progress * 100)])}
           </div>
           <Progress
             aria-label={t("Proxy progress for {0}", [item.name])}

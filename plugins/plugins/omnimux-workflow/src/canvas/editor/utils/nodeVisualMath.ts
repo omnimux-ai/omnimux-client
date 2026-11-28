@@ -220,12 +220,33 @@ export function resolveNodeDimensions(node: NodeSpatialInfo): {
   const data = (node.data || {}) as Record<string, unknown>;
   const materialType = (data.materialType as string) || (node.type === 'material' ? 'text' : undefined);
 
-  // 默认规格对齐 nodeSizeConfig.ts
+  // 默认规格对齐 nodeSizeConfig.ts（先判非 material 专属节点类型，避免 table.data.materialType 遮蔽）
   let defaultWidth = DEFAULT_NODE_FALLBACK_WIDTH;
   let defaultHeight = DEFAULT_NODE_FALLBACK_HEIGHT;
   let headerOffset = 0;
 
-  if (node.type === 'material' || materialType) {
+  if (node.type === 'table') {
+    headerOffset = 28;
+    defaultWidth = 380;
+    defaultHeight = 280;
+  } else if (node.type === 'video_composition') {
+    headerOffset = 28;
+    defaultWidth = 350;
+    defaultHeight = 440;
+  } else if (node.type === 'director') {
+    headerOffset = 28;
+    defaultWidth = 350;
+    defaultHeight = 374;
+  } else if (node.type === 'comfy-page') {
+    headerOffset = 28;
+    defaultWidth = 420;
+    defaultHeight = 360;
+  } else if (node.type === 'group') {
+    const isCollapsed = Boolean(data.isCollapsed);
+    defaultWidth = isCollapsed ? COLLAPSED_GROUP_WIDTH : 400;
+    defaultHeight = isCollapsed ? COLLAPSED_GROUP_HEIGHT : 300;
+    headerOffset = 0;
+  } else if (node.type === 'material' || materialType) {
     headerOffset = 28; // NodeHeader 约 24px + 4px gap
     if (materialType === 'text') {
       defaultWidth = 350;
@@ -239,39 +260,43 @@ export function resolveNodeDimensions(node: NodeSpatialInfo): {
     } else if (materialType === 'audio') {
       defaultWidth = 350;
       defaultHeight = 150;
+    } else {
+      // Aligns with nodeSizeConfig.ts default ('square') for 'document' and other material subtypes.
+      defaultWidth = 350;
+      defaultHeight = 350;
     }
-  } else if (node.type === 'table') {
-    headerOffset = 28;
-    defaultWidth = 380;
-    defaultHeight = 280;
-  } else if (node.type === 'video_composition') {
-    headerOffset = 28;
-    defaultWidth = 350;
-    defaultHeight = 440;
-  } else if (node.type === 'group') {
-    defaultWidth = 400;
-    defaultHeight = 300;
-    headerOffset = 0;
   }
 
-  // 优先级：node.measured (真实 DOM 测量) > node.width/height > data.nodeWidth/nodeHeight > 默认几何规格
+  const rawStyle = node.style && typeof node.style === 'object' ? (node.style as Record<string, unknown>) : undefined;
+  const styleWidth = rawStyle && typeof rawStyle.width === 'number' && Number.isFinite(rawStyle.width) && rawStyle.width > 0
+    ? rawStyle.width
+    : undefined;
+  const styleHeight = rawStyle && typeof rawStyle.height === 'number' && Number.isFinite(rawStyle.height) && rawStyle.height > 0
+    ? rawStyle.height
+    : undefined;
+
+  // 优先级：node.measured (真实 DOM 测量) > node.width/height > style.width/height > data.nodeWidth/nodeHeight > 默认几何规格
   const width =
     (typeof node.measured?.width === 'number' && Number.isFinite(node.measured.width) && node.measured.width > 0)
       ? node.measured.width
       : (typeof node.width === 'number' && Number.isFinite(node.width) && node.width > 0)
         ? node.width
-        : (typeof data.nodeWidth === 'number' && Number.isFinite(data.nodeWidth as number) && (data.nodeWidth as number) > 0)
-          ? (data.nodeWidth as number)
-          : defaultWidth;
+        : styleWidth !== undefined
+          ? styleWidth
+          : (typeof data.nodeWidth === 'number' && Number.isFinite(data.nodeWidth as number) && (data.nodeWidth as number) > 0)
+            ? (data.nodeWidth as number)
+            : defaultWidth;
 
   const height =
     (typeof node.measured?.height === 'number' && Number.isFinite(node.measured.height) && node.measured.height > 0)
       ? node.measured.height
       : (typeof node.height === 'number' && Number.isFinite(node.height) && node.height > 0)
         ? node.height
-        : (typeof data.nodeHeight === 'number' && Number.isFinite(data.nodeHeight as number) && (data.nodeHeight as number) > 0)
-          ? (data.nodeHeight as number)
-          : defaultHeight;
+        : styleHeight !== undefined
+          ? styleHeight
+          : (typeof data.nodeHeight === 'number' && Number.isFinite(data.nodeHeight as number) && (data.nodeHeight as number) > 0)
+            ? (data.nodeHeight as number)
+            : defaultHeight;
 
   return { width, height, headerOffset };
 }
@@ -502,6 +527,18 @@ export function childIdsOfGroup(nodes: Array<{ id: string; type?: string; parent
     .map((node) => node.id);
 }
 
+/** Collect all descendant IDs (nested subgroups and leaves) under a group, cycle-safe. */
+export function descendantIdsOfGroup<TNode extends Pick<Node, 'id' | 'parentId'>>(
+  nodes: ReadonlyArray<TNode>,
+  groupId: string,
+): string[] {
+  const targets = new Set([groupId]);
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  return nodes
+    .filter((node) => node.id !== groupId && hasAncestorInSet(node, targets, nodeById))
+    .map((node) => node.id);
+}
+
 export const COLLAPSED_GROUP_WIDTH = 220;
 export const COLLAPSED_GROUP_HEIGHT = 44;
 
@@ -518,6 +555,21 @@ export function projectGroupDimensions<T extends Pick<Node, 'type' | 'width' | '
   return { ...node, measured: { width, height } };
 }
 
+function hasAncestorInSet<TNode extends Pick<Node, 'parentId'>>(
+  node: TNode,
+  targetIds: ReadonlySet<string>,
+  nodeById: ReadonlyMap<string, TNode>,
+): boolean {
+  const visited = new Set<string>();
+  let cursor = node.parentId;
+  while (cursor && !visited.has(cursor)) {
+    if (targetIds.has(cursor)) return true;
+    visited.add(cursor);
+    cursor = nodeById.get(cursor)?.parentId;
+  }
+  return false;
+}
+
 /** Derive the visible canvas from group state while keeping the saved graph intact. */
 export function projectGroupVisibility(
   nodes: ReadonlyArray<Pick<Node, 'id' | 'type' | 'parentId' | 'data' | 'hidden'>>,
@@ -526,9 +578,10 @@ export function projectGroupVisibility(
   const collapsedGroupIds = new Set(
     nodes.filter((node) => node.type === 'group' && Boolean(node.data.isCollapsed)).map((node) => node.id),
   );
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
   const hiddenNodeIds = new Set<string>();
   for (const node of nodes) {
-    if (node.hidden || (node.parentId && collapsedGroupIds.has(node.parentId))) {
+    if (node.hidden || (collapsedGroupIds.size > 0 && hasAncestorInSet(node, collapsedGroupIds, nodeById))) {
       hiddenNodeIds.add(node.id);
     }
   }
@@ -542,6 +595,399 @@ export function projectGroupVisibility(
         : edge
     ));
   return { hiddenNodeIds, flowEdges };
+}
+
+/**
+ * Derive visible selected node/edge IDs for clipboard & delete actions so
+ * unselected collapsed-group descendants and hidden edges cannot be silently
+ * deleted or copied, while deleting a selected group cascades to its descendants.
+ */
+export function collectVisibleSelectedGraphIds<
+  TNode extends Pick<Node, 'id' | 'type' | 'parentId' | 'data' | 'hidden' | 'selected'>,
+>(nodes: ReadonlyArray<TNode>, edges: Edge[]): {
+  hiddenNodeIds: Set<string>;
+  visibleNodes: TNode[];
+  visibleEdges: Edge[];
+  selectedNodeIds: string[];
+  deletableNodeIds: string[];
+  selectedEdgeIds: string[];
+} {
+  const { hiddenNodeIds, flowEdges } = projectGroupVisibility(nodes, edges);
+  const visibleNodes = nodes.filter((node) => !hiddenNodeIds.has(node.id));
+  const visibleEdges = flowEdges.filter((edge) => !edge.hidden);
+  const selectedNodeIds = visibleNodes.filter((node) => node.selected).map((node) => node.id);
+  const selectedEdgeIds = visibleEdges.filter((edge) => edge.selected).map((edge) => edge.id);
+
+  const selectedGroupIds = new Set(
+    visibleNodes.filter((node) => node.selected && node.type === 'group').map((node) => node.id),
+  );
+  let deletableNodeIds = selectedNodeIds;
+  if (selectedGroupIds.size > 0) {
+    const nodeById = new Map(nodes.map((node) => [node.id, node]));
+    const deletableSet = new Set(selectedNodeIds);
+    for (const node of nodes) {
+      if (!deletableSet.has(node.id) && hasAncestorInSet(node, selectedGroupIds, nodeById)) {
+        deletableSet.add(node.id);
+      }
+    }
+    deletableNodeIds = nodes.filter((node) => deletableSet.has(node.id)).map((node) => node.id);
+  }
+
+  return {
+    hiddenNodeIds,
+    visibleNodes,
+    visibleEdges,
+    selectedNodeIds,
+    deletableNodeIds,
+    selectedEdgeIds,
+  };
+}
+
+export interface PendingGroupDelete {
+  groupIds: string[];
+  groupTitle: string;
+  extraNodeIds: string[];
+  removeEdgeIds: string[];
+  descendantCount: number;
+}
+
+/**
+ * Plan canvas selection deletion, requiring group-delete confirmation whenever
+ * selected nodes include at least one group node.
+ */
+export function planCanvasSelectionDeletion<
+  TNode extends Pick<Node, 'id' | 'type' | 'parentId' | 'data' | 'hidden' | 'selected'>,
+>(nodes: ReadonlyArray<TNode>, edges: Edge[]): {
+  removeNodeIds: string[];
+  removeEdgeIds: string[];
+  pendingGroupDelete: PendingGroupDelete | null;
+} {
+  const { selectedNodeIds, deletableNodeIds, selectedEdgeIds } = collectVisibleSelectedGraphIds(nodes, edges);
+  const selectedNodeIdSet = new Set(selectedNodeIds);
+  const selectedGroups = nodes.filter((node) => selectedNodeIdSet.has(node.id) && node.type === 'group');
+  if (selectedGroups.length === 0) {
+    return {
+      removeNodeIds: deletableNodeIds,
+      removeEdgeIds: selectedEdgeIds,
+      pendingGroupDelete: null,
+    };
+  }
+  const firstGroup = selectedGroups[0];
+  if (!firstGroup) {
+    return {
+      removeNodeIds: deletableNodeIds,
+      removeEdgeIds: selectedEdgeIds,
+      pendingGroupDelete: null,
+    };
+  }
+  const groupIds = selectedGroups.map((group) => group.id);
+  const groupIdSet = new Set(groupIds);
+  const descendantSet = new Set<string>();
+  for (const groupId of groupIds) {
+    for (const childId of descendantIdsOfGroup(nodes, groupId)) {
+      if (!groupIdSet.has(childId)) {
+        descendantSet.add(childId);
+      }
+    }
+  }
+  const extraNodeIds = selectedNodeIds.filter((id) => !groupIdSet.has(id) && !descendantSet.has(id));
+  const firstData = (firstGroup.data || {}) as Record<string, unknown>;
+  const groupTitle = String(firstData.label || firstData.title || firstGroup.id);
+  return {
+    removeNodeIds: deletableNodeIds,
+    removeEdgeIds: selectedEdgeIds,
+    pendingGroupDelete: {
+      groupIds,
+      groupTitle,
+      extraNodeIds,
+      removeEdgeIds: selectedEdgeIds,
+      descendantCount: descendantSet.size,
+    },
+  };
+}
+
+/**
+ * Plan single-node deletion (e.g. context-menu target or group delete event),
+ * requiring confirmation whenever the target is a group.
+ */
+export function planSingleNodeDeletion<
+  TNode extends Pick<Node, 'id' | 'type' | 'parentId' | 'data'>,
+>(nodes: ReadonlyArray<TNode>, nodeId: string): {
+  removeNodeIds: string[];
+  pendingGroupDelete: PendingGroupDelete | null;
+} {
+  const target = nodes.find((node) => node.id === nodeId);
+  if (!target) {
+    return { removeNodeIds: [], pendingGroupDelete: null };
+  }
+  if (target.type !== 'group') {
+    return { removeNodeIds: [nodeId], pendingGroupDelete: null };
+  }
+  const descendants = descendantIdsOfGroup(nodes, nodeId);
+  const data = (target.data || {}) as Record<string, unknown>;
+  const groupTitle = String(data.label || data.title || target.id);
+  return {
+    removeNodeIds: [nodeId, ...descendants],
+    pendingGroupDelete: {
+      groupIds: [nodeId],
+      groupTitle,
+      extraNodeIds: [],
+      removeEdgeIds: [],
+      descendantCount: descendants.length,
+    },
+  };
+}
+
+export interface GroupDeleteConfirmTemplates {
+  single: string;
+  multi: string;
+  extraSuffix: string;
+  extraNodes: string;
+  extraEdges: string;
+  extraJoiner: string;
+}
+
+/**
+ * Format group-deletion confirmation copy using localized templates so users
+ * see the exact full blast radius across languages whenever extra selected
+ * nodes or edges are also part of the deletion.
+ */
+export function formatGroupDeleteConfirmMessage(
+  plan: PendingGroupDelete,
+  templates: GroupDeleteConfirmTemplates,
+): string {
+  const base = plan.groupIds.length > 1
+    ? templates.multi
+      .replace('{groups}', String(plan.groupIds.length))
+      .replace('{descendants}', String(plan.descendantCount))
+    : templates.single.replace('{name}', () => plan.groupTitle || plan.groupIds[0] || '');
+  const extraParts: string[] = [];
+  if (plan.extraNodeIds.length > 0) {
+    extraParts.push(templates.extraNodes.replace('{count}', String(plan.extraNodeIds.length)));
+  }
+  if (plan.removeEdgeIds.length > 0) {
+    extraParts.push(templates.extraEdges.replace('{count}', String(plan.removeEdgeIds.length)));
+  }
+  if (extraParts.length === 0) return base;
+  const suffix = templates.extraSuffix.replace('{extras}', () => extraParts.join(templates.extraJoiner));
+  return `${base}${suffix}`;
+}
+
+export interface ViewportSpawnOptions {
+  center: { x: number; y: number };
+  existingNodes?: ReadonlyArray<NodeSpatialInfo & { parentId?: string; hidden?: boolean; selected?: boolean }>;
+  batchNodes?: ReadonlyArray<NodeSpatialInfo & { selected?: boolean }>;
+  nodeType?: string;
+  nodeWidth?: number;
+  nodeHeight?: number;
+  headerOffset?: number;
+  gap?: number;
+  zoom?: number;
+}
+
+const SPAWN_COL_OFFSETS = [0, 1, -1] as const;
+const NODE_TITLE_MAX_LABEL_WIDTH = 180;
+const NODE_TITLE_CHROME_WIDTH = 28;
+const NODE_TITLE_BADGE_WIDTH = 14;
+const GROUP_TITLE_INSET = 10;
+const GROUP_TITLE_CHROME_WIDTH = 42;
+const GROUP_TITLE_MAX_LABEL_WIDTH = 200;
+const GROUP_TITLE_SELECTED_EXTRA = 24;
+
+type OccupiedBox = { left: number; right: number; top: number; bottom: number };
+
+function estimateTitleLabelWidth(label: unknown, limit: number, fallbackWidth = 84): number {
+  if (typeof label !== 'string' || label.trim().length === 0) return fallbackWidth;
+  return /^[\x20-\x7e\u3400-\u9fff]+$/u.test(label)
+    ? Math.min(limit, label.length * 14)
+    : limit;
+}
+
+function buildOccupiedNodeBoxes(
+  node: NodeSpatialInfo & { selected?: boolean },
+  invScale: number,
+): OccupiedBox[] {
+  const normalized = node.type === 'group' ? projectGroupDimensions(node) : node;
+  const dims = resolveNodeDimensions(normalized);
+  const body: OccupiedBox = {
+    left: normalized.position.x,
+    right: normalized.position.x + dims.width,
+    top: normalized.position.y,
+    bottom: normalized.position.y + dims.height,
+  };
+  const data = (normalized.data || {}) as Record<string, unknown>;
+  if (normalized.type === 'group') {
+    const isCollapsed = Boolean(data.isCollapsed);
+    const titleWidth = estimateTitleLabelWidth(data.title, GROUP_TITLE_MAX_LABEL_WIDTH)
+      + GROUP_TITLE_CHROME_WIDTH
+      + (node.selected ? GROUP_TITLE_SELECTED_EXTRA : 0);
+    const left = normalized.position.x + GROUP_CHROME_INSET;
+    const titleBox: OccupiedBox = isCollapsed
+      ? {
+          left,
+          right: left + Math.ceil(titleWidth * invScale),
+          top: normalized.position.y + GROUP_TITLE_INSET + GROUP_HEADER_HEIGHT - Math.ceil(GROUP_HEADER_HEIGHT * invScale),
+          bottom: normalized.position.y + GROUP_TITLE_INSET + GROUP_HEADER_HEIGHT,
+        }
+      : {
+          left,
+          right: left + Math.ceil(titleWidth * invScale),
+          top: normalized.position.y - Math.ceil((GROUP_HEADER_HEIGHT + GROUP_TITLE_INSET) * invScale),
+          bottom: normalized.position.y,
+        };
+    return [body, titleBox];
+  }
+  if (dims.headerOffset > 0) {
+    const label = normalized.type === 'material' ? data.label : (data.label || data.title);
+    const titleWidth = Math.min(
+      dims.width + 8,
+      estimateTitleLabelWidth(label, NODE_TITLE_MAX_LABEL_WIDTH) + NODE_TITLE_CHROME_WIDTH + NODE_TITLE_BADGE_WIDTH,
+    );
+    const titleBox: OccupiedBox = {
+      left: normalized.position.x,
+      right: normalized.position.x + Math.ceil(titleWidth * invScale),
+      top: normalized.position.y - Math.ceil(dims.headerOffset * invScale),
+      bottom: normalized.position.y,
+    };
+    return [body, titleBox];
+  }
+  return [body];
+}
+
+export function measureRelativeNodeBatchBounds(
+  nodes: ReadonlyArray<NodeSpatialInfo>,
+): { width: number; height: number; headerOffset: number } {
+  if (!nodes || nodes.length === 0) {
+    return { width: DEFAULT_NODE_FALLBACK_WIDTH, height: DEFAULT_NODE_FALLBACK_HEIGHT, headerOffset: 28 };
+  }
+  let maxRight = 1;
+  let maxBottom = 1;
+  let maxHeaderOffset = 0;
+  for (const node of nodes) {
+    const dims = resolveNodeDimensions(node);
+    maxRight = Math.max(maxRight, node.position.x + dims.width);
+    maxBottom = Math.max(maxBottom, node.position.y + dims.height);
+    maxHeaderOffset = Math.max(maxHeaderOffset, dims.headerOffset - node.position.y);
+  }
+  return {
+    width: maxRight,
+    height: maxBottom,
+    headerOffset: maxHeaderOffset,
+  };
+}
+
+export function resolveSpawnNodeDimensions(nodeType?: string): {
+  width: number;
+  height: number;
+  headerOffset: number;
+} {
+  if (
+    nodeType === 'table'
+    || nodeType === 'video_composition'
+    || nodeType === 'director'
+    || nodeType === 'comfy-page'
+    || nodeType === 'group'
+  ) {
+    return resolveNodeDimensions({ type: nodeType, position: { x: 0, y: 0 } });
+  }
+  if (nodeType === 'text' || nodeType === 'image' || nodeType === 'video' || nodeType === 'audio') {
+    return resolveNodeDimensions({ type: 'material', data: { materialType: nodeType }, position: { x: 0, y: 0 } });
+  }
+  return {
+    width: DEFAULT_NODE_FALLBACK_WIDTH,
+    height: 350,
+    headerOffset: 28,
+  };
+}
+
+/**
+ * Pick the first viewport-centered 3-column shelf position where the incoming node
+ * (or every node and zoom-scaled title bar in `batchNodes`) does not collide with any
+ * visible top-level canvas node, group, or zoom-scaled title bar, falling back
+ * strictly below all occupied boxes when every finite shelf slot collides.
+ */
+export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: number; y: number } {
+  const defaults = resolveSpawnNodeDimensions(options.nodeType);
+  const batchNodes = options.batchNodes && options.batchNodes.length > 0 ? options.batchNodes : undefined;
+  const batchBounds = batchNodes ? measureRelativeNodeBatchBounds(batchNodes) : undefined;
+  const nodeWidth = options.nodeWidth ?? batchBounds?.width ?? defaults.width;
+  const nodeHeight = options.nodeHeight ?? batchBounds?.height ?? defaults.height;
+  const headerOffset = options.headerOffset ?? batchBounds?.headerOffset ?? defaults.headerOffset;
+  const gap = options.gap ?? 36;
+  const invScale = inverseScaleForZoom(options.zoom ?? 1);
+  const relativeCandidateBoxes: OccupiedBox[] = batchNodes
+    ? batchNodes.flatMap((node) => buildOccupiedNodeBoxes(node, invScale))
+    : (() => {
+        const scaledHeaderOffset = headerOffset > 0 ? Math.ceil(headerOffset * invScale) : 0;
+        const incomingTitleWidth = headerOffset > 0
+          ? Math.ceil(
+              Math.min(nodeWidth + 8, NODE_TITLE_MAX_LABEL_WIDTH + NODE_TITLE_CHROME_WIDTH + NODE_TITLE_BADGE_WIDTH)
+              * invScale,
+            )
+          : 0;
+        const boxes: OccupiedBox[] = [
+          {
+            left: 0,
+            right: nodeWidth,
+            top: 0,
+            bottom: nodeHeight,
+          },
+        ];
+        if (scaledHeaderOffset > 0) {
+          boxes.push({
+            left: 0,
+            right: incomingTitleWidth,
+            top: -scaledHeaderOffset,
+            bottom: 0,
+          });
+        }
+        return boxes;
+      })();
+  const minRelLeft = relativeCandidateBoxes.reduce((min, box) => Math.min(min, box.left), 0);
+  const maxRelRight = relativeCandidateBoxes.reduce((max, box) => Math.max(max, box.right), nodeWidth);
+  const minRelTop = relativeCandidateBoxes.reduce((min, box) => Math.min(min, box.top), 0);
+  const maxRelBottom = relativeCandidateBoxes.reduce((max, box) => Math.max(max, box.bottom), nodeHeight);
+  const topClearance = Math.ceil(Math.max(0, -minRelTop));
+  const stepX = maxRelRight - minRelLeft + gap;
+  const stepY = maxRelBottom + topClearance + gap;
+  const pad = Math.floor(gap / 2);
+  const baseX = Math.round(options.center.x - nodeWidth / 2);
+  const baseY = Math.round(options.center.y - nodeHeight / 2);
+
+  const occupied = (options.existingNodes ?? [])
+    .filter((node) => !node.parentId && !node.hidden && node.position)
+    .flatMap((node) => buildOccupiedNodeBoxes(node, invScale));
+
+  const maxAttempts = occupied.length + 32;
+  for (let slot = 0; slot < maxAttempts; slot += 1) {
+    const colOffset = SPAWN_COL_OFFSETS[slot % 3] ?? 0;
+    const row = Math.floor(slot / 3);
+    const candidateX = baseX + colOffset * stepX;
+    const candidateY = baseY + row * stepY;
+    const candidateBoxes = relativeCandidateBoxes.map((box) => ({
+      left: candidateX + box.left,
+      right: candidateX + box.right,
+      top: candidateY + box.top,
+      bottom: candidateY + box.bottom,
+    }));
+    const intersects = candidateBoxes.some((cBox) =>
+      occupied.some((box) => (
+        cBox.left < box.right + pad
+        && cBox.right + pad > box.left
+        && cBox.top < box.bottom + pad
+        && cBox.bottom + pad > box.top
+      )),
+    );
+    if (!intersects) {
+      return { x: candidateX, y: candidateY };
+    }
+  }
+
+  const maxBottom = occupied.reduce((max, box) => Math.max(max, box.bottom), baseY);
+  return {
+    x: baseX,
+    y: Math.ceil(maxBottom + gap + topClearance),
+  };
 }
 
 /**

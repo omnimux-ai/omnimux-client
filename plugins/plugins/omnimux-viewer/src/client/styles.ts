@@ -22,6 +22,8 @@ const SHEET = `
   transition: color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 .dshview-head:hover { color: var(--dsw-alias-label-primary); }
+.dshview-headStatic { cursor: default; }
+.dshview-headStatic:hover { color: var(--dsw-alias-label-secondary); }
 .dshview-icon { flex: none; display: inline-flex; color: var(--dsw-alias-label-secondary); }
 .dshview-kind { flex: none; color: var(--dsw-alias-label-primary); font-weight: 500; }
 .dshview-path {
@@ -108,6 +110,14 @@ const SHEET = `
   max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px;
   animation: dshview-zoom var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
+.dshview-lightboxClose {
+  position: fixed; top: 16px; right: 16px; z-index: 2001;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; padding: 0; border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary); font-size: 18px; line-height: 1; cursor: pointer;
+}
+.dshview-lightboxClose:hover { background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2)); }
 
 @keyframes dshview-enter {
   from { opacity: 0; }

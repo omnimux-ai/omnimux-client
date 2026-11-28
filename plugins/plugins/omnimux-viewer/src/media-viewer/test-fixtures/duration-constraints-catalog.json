@@ -1,0 +1,330 @@
+{
+  "discreteConstrained": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 15, "options": [5, 10, 15] }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "only": [5, 10] }
+        }
+      }
+    }
+  },
+  "rangeFixed": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 5, "range": { "min": 4, "max": 10, "step": 1 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": 8 }
+        }
+      }
+    }
+  },
+  "rangeOnly": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 5, "range": { "min": 4, "max": 10, "step": 1 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "only": [6, 8, 12] }
+        }
+      }
+    }
+  },
+  "rangeFixedOutOfBounds": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 5, "range": { "min": 4, "max": 10, "step": 1 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": 12 }
+        }
+      }
+    }
+  },
+  "rangeNarrowed": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 5, "range": { "min": 4, "max": 10, "step": 1 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "min": 6, "max": 8 }
+        }
+      }
+    }
+  },
+  "rangeImpossible": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 5, "range": { "min": 4, "max": 10, "step": 1 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "min": 12, "max": 15 }
+        }
+      }
+    }
+  },
+  "seedance25AutoRange": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "text_to_video" }, { "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "range": { "min": 4, "max": 30, "step": 1 },
+            "defaultValue": 5,
+            "unit": "s",
+            "allowAuto": true,
+            "options": [{ "value": -1, "label": "自适应 (-1)" }]
+          }
+        }
+      }
+    },
+    "channel": { "constraints": {} }
+  },
+  "rangeStepFixedInvalid": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 4, "range": { "min": 4, "max": 10, "step": 2 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": 5 }
+        }
+      }
+    }
+  },
+  "rangeStepFixedValid": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 4, "range": { "min": 4, "max": 10, "step": 2 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": 8 }
+        }
+      }
+    }
+  },
+  "rangeStepNarrowed": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 4, "range": { "min": 4, "max": 10, "step": 2 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "min": 5, "max": 9 }
+        }
+      }
+    }
+  },
+  "unionRangeAndOffLatticeOption": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "options": [-1, 5],
+            "range": { "min": 4, "max": 30, "step": 2 },
+            "defaultValue": 5
+          }
+        }
+      }
+    },
+    "channel": { "constraints": {} }
+  },
+  "oneSidedRangeWithOption": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "options": [5],
+            "range": { "min": 4, "step": 2 },
+            "defaultValue": 5
+          }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "max": 12 }
+        }
+      }
+    }
+  },
+  "oneSidedRangeFixedAbove15": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "options": [5],
+            "range": { "min": 4, "step": 2 },
+            "defaultValue": 5
+          }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": 20 }
+        }
+      }
+    }
+  },
+  "oneSidedRangeOnlyAbove15": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "options": [5],
+            "range": { "min": 4, "step": 2 },
+            "defaultValue": 5
+          }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "only": [5, 19, 20] }
+        }
+      }
+    }
+  },
+  "oneSidedRangeDefaultAbove15": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "options": [5],
+            "range": { "min": 4, "step": 2 },
+            "defaultValue": 20
+          }
+        }
+      }
+    },
+    "channel": { "constraints": {} }
+  },
+  "seedance25FixedAuto": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "text_to_video" }, { "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "range": { "min": 4, "max": 30, "step": 1 },
+            "defaultValue": 5,
+            "unit": "s",
+            "allowAuto": true,
+            "options": [{ "value": -1, "label": "自适应 (-1)" }]
+          }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": -1 }
+        }
+      }
+    }
+  },
+  "rangeStepImpossibleWithAuto": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "range": { "min": 4, "max": 10, "step": 2 },
+            "defaultValue": 4,
+            "allowAuto": true
+          }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "min": 5, "max": 5 }
+        }
+      }
+    }
+  },
+  "rangeDisjointWithAuto": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "range": { "min": 4, "max": 10, "step": 1 },
+            "defaultValue": 5,
+            "allowAuto": true
+          }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "min": 12, "max": 15 }
+        }
+      }
+    }
+  }
+}

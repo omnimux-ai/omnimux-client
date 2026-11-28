@@ -23,9 +23,7 @@ describe('workflow library local-tab placeholder', () => {
 
   it('mounts disabled 共创项目（即将上线） tab', () => {
     const source = readFileSync(join(here, 'ProjectLibraryPage.jsx'), 'utf8')
-    assert.match(source, /id:\s*'featured'/)
-    assert.match(source, /disabled:\s*true/)
-    assert.equal(zh['workflow.tab.featured'], '共创项目（即将上线）')
-    assert.equal(en['workflow.tab.featured'], 'Co-created Projects (Coming Soon)')
+    assert.doesNotMatch(source, /id:\s*'featured'/)
+    assert.doesNotMatch(source, /共创项目（即将上线）/)
   })
 })

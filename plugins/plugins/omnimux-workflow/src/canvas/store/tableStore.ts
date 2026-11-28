@@ -124,6 +124,7 @@ export interface TableStoreState {
   renameColumn: (colIdx: number, newTitle: string) => void;
   resizeColumn: (colId: string, width: number) => void;
   deleteColumn: (colIdx: number) => void;
+  deleteColumnById: (colId: string) => void;
   toggleColumnVisibility: (colIdx: number) => void;
   reorderColumns: (sourceIdx: number, targetIdx: number) => void;
   setFilterConditions: (conditions: HTableFilterCondition[]) => void;
@@ -526,6 +527,14 @@ export const useTableStore = create<TableStoreState>((set, get) => {
       applyDocMutation((doc) => {
         if (!doc.columns[colIdx]) return doc;
         const newCols = doc.columns.filter((_, idx) => idx !== colIdx);
+        return { ...doc, columns: newCols };
+      });
+    },
+
+    deleteColumnById: (colId) => {
+      applyDocMutation((doc) => {
+        if (!doc.columns.some((col) => col.id === colId)) return doc;
+        const newCols = doc.columns.filter((col) => col.id !== colId);
         return { ...doc, columns: newCols };
       });
     },

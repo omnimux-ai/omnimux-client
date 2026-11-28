@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   defaultMediaChannel,
   imageParameterOptions,
+  normalizeVideoDuration,
   parseCatalogToCascade,
+  videoParameterOptions,
 } from './MediaViewerComposerData.js';
 
 /**
@@ -158,12 +160,34 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
     }
   }, [mode, imageOptions]);
 
-  // 视频参数
+  // 视频参数：从活跃模型/渠道契约投影比例、分辨率、时长范围与生成方式
+  const videoOptions = useMemo(() => videoParameterOptions(model, channel), [model, channel]);
   const [videoGenMode, setVideoGenMode] = useState('文生视频');
   const [videoAspect, setVideoAspect] = useState('16:9');
   const [videoRes, setVideoRes] = useState('720p');
   const [hasSound, setHasSound] = useState(true);
-  const [duration, setDuration] = useState(5);
+  const [duration, setDuration] = useState(undefined);
+
+  useEffect(() => {
+    if (mode !== 'video') return;
+    setVideoAspect((prev) => (
+      !videoOptions.aspectRatio.options.length || videoOptions.aspectRatio.options.some((o) => o.value === prev)
+        ? prev
+        : (videoOptions.aspectRatio.defaultValue || '16:9')
+    ));
+    setVideoRes((prev) => (
+      !videoOptions.resolution.options.length || videoOptions.resolution.options.some((o) => o.value === prev)
+        ? prev
+        : (videoOptions.resolution.defaultValue || '720p')
+    ));
+    setDuration((prev) => (
+      prev === undefined ? prev : normalizeVideoDuration(prev, videoOptions.duration)
+    ));
+  }, [mode, videoOptions]);
+
+  const effectiveDuration = mode === 'video'
+    ? normalizeVideoDuration(duration, videoOptions.duration)
+    : duration;
 
   const params = mode === 'image'
     ? {
@@ -176,7 +200,7 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
         aspectRatio: videoAspect,
         resolution: videoRes,
         hasSound,
-        duration,
+        ...(effectiveDuration != null ? { duration: effectiveDuration } : {}),
         genMode: videoGenMode,
       };
 
@@ -200,14 +224,17 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
     imageRes, setImageRes,
     imageBatch, setImageBatch,
     imageOptions,
+    videoOptions,
     videoGenMode, setVideoGenMode,
     videoAspect, setVideoAspect,
     videoRes, setVideoRes,
     hasSound, setHasSound,
-    duration, setDuration,
+    duration: effectiveDuration, setDuration,
     params,
   };
 }
+
+const formatDurationLabel = (val) => (val === -1 ? '自动' : `${val}s`);
 
 const ChevronIcon = () => (
   <svg className="omx-chevron-icon" width="12" height="12" viewBox="0 0 16 16">
@@ -348,12 +375,16 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
   const imageSummaryParts = mode === 'image'
     ? [showOpMode ? imageOpMode : '', imageAspect, imageRes, imageBatch].filter((part) => part !== undefined && part !== null && part !== '')
     : [];
+  const durationSummaryPart = duration != null ? [formatDurationLabel(duration)] : [];
   const parameterSummary = mode === 'image'
-    ? imageSummaryParts.join(' · ')
-    : (showOpMode ? `${videoGenMode} · ${videoAspect} · ${videoRes} · ${hasSound ? '有声' : '无声'} · ${duration}s` : `${videoRes.toUpperCase()} · ${videoAspect} · ${duration}s · ${hasSound ? '有声' : '无声'}`);
+    ? imageSummaryParts.join(' / ')
+    : (showOpMode
+        ? [videoGenMode, videoAspect, videoRes, hasSound ? '有声' : '无声', ...durationSummaryPart].join(' / ')
+        : [videoRes.toUpperCase(), videoAspect, ...durationSummaryPart, hasSound ? '有声' : '无声'].join(' / '));
   const parameterLabel = `配置模型参数：${parameterSummary}`;
 
   const imageOptions = config.imageOptions || imageParameterOptions(config.model, config.channel);
+  const videoOptions = config.videoOptions || videoParameterOptions(config.model, config.channel);
   const IMAGE_RATIOS = imageOptions.aspectRatio.options.map(({ value, label }) => {
     const [width, height] = value.split(':').map(Number);
     const style = value === '3:2' || value === '2:3'
@@ -361,15 +392,10 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
       : undefined;
     return { r: value, label, cls: `ratio-${value.replace(':', '-')}`, style };
   });
-  const VIDEO_RATIOS = [
-    { r: '16:9', cls: 'ratio-16-9' },
-    { r: '9:16', cls: 'ratio-9-16' },
-    { r: '1:1', cls: 'ratio-1-1' },
-    { r: '4:3', cls: 'ratio-4-3' },
-    { r: '3:4', cls: 'ratio-3-4' },
-    { r: '21:9', cls: 'ratio-21-9' },
-    { r: '自适应', cls: 'ratio-auto' },
-  ];
+  const VIDEO_RATIOS = videoOptions.aspectRatio.options.map(({ value, rawVal, label }) => {
+    const key = rawVal === 'auto' || value === '自适应' ? 'auto' : value.replace(':', '-');
+    return { r: value, label, cls: `ratio-${key}` };
+  });
 
   return (
     <div className="omx-popover-anchor">
@@ -387,39 +413,28 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
         {mode === 'image' ? (
           <>
             {showOpMode && imageOpMode ? (
-              <>
-                <span>{imageOpMode}</span>
-                <span className="omx-dot">·</span>
-              </>
+              <span>{imageOpMode}</span>
             ) : null}
             {imageSummaryParts.slice(showOpMode ? 1 : 0).map((part, index) => (
-              <React.Fragment key={`${part}-${index}`}>
-                {index > 0 ? <span className="omx-dot">·</span> : null}
-                <span>{part}</span>
-              </React.Fragment>
+              <span key={`${part}-${index}`}>{part}</span>
             ))}
           </>
         ) : (
           <>
-            {showOpMode && (
-              <>
-                <span>{videoGenMode}</span>
-                <span className="omx-dot">·</span>
-              </>
-            )}
+            {showOpMode && <span>{videoGenMode}</span>}
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <rect x="3" y="6" width="18" height="12" rx="2" />
             </svg>
-            <span className="omx-dot">·</span>
             <span>{videoRes.toUpperCase()}</span>
-            <span className="omx-dot">·</span>
-            <span className="omx-param-duration-label">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="10" />
-                <polyline points="12 6 12 12 16 14" />
-              </svg>
-              <span>{duration}s</span>
-            </span>
+            {duration != null && (
+              <span className="omx-param-duration-label">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="12" cy="12" r="10" />
+                  <polyline points="12 6 12 12 16 14" />
+                </svg>
+                <span>{formatDurationLabel(duration)}</span>
+              </span>
+            )}
           </>
         )}
         <ChevronIcon />
@@ -493,7 +508,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                 <div className="omx-param-group">
                   <div className="omx-param-title">生成方式</div>
                   <div className="omx-mode-track">
-                    {['文生视频', '首帧', '首尾帧', '全能参考', '视频编辑'].map((m) => (
+                    {videoOptions.operations.map((m) => (
                       <button // exempt-ui01: 视频生成模式按钮
                         key={m}
                         type="button"
@@ -521,7 +536,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                       <span className="omx-ratio-wire-box">
                         <span className={`omx-ratio-wire ${item.cls}`} />
                       </span>
-                      <span className="omx-ratio-label">{item.r}</span>
+                      <span className="omx-ratio-label">{item.label || item.r}</span>
                     </button>
                   ))}
                 </div>
@@ -531,14 +546,14 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                 <div className="omx-param-subcol omx-subcol-clarity">
                   <div className="omx-param-title">清晰度</div>
                   <div className="omx-mode-track">
-                    {['480p', '720p', '1080p', '4k'].map((res) => (
+                    {videoOptions.resolution.options.map(({ value: res, label }) => (
                       <button // exempt-ui01: 视频清晰度按钮
                         key={res}
                         type="button"
                         className={`omx-mode-pill ${videoRes === res ? 'is-active' : ''}`}
                         onClick={() => setVideoRes(res)}
                       >
-                        {res}
+                        {label}
                       </button>
                     ))}
                   </div>
@@ -578,25 +593,61 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                 </div>
               </div>
 
-              <div className="omx-param-group">
-                <div className="omx-duration-header">
-                  <span className="omx-param-title">时长</span>
-                  <span className="omx-duration-val-text">{duration}s</span>
+              {!(Array.isArray(videoOptions.duration.options) && videoOptions.duration.options.length === 0) && (
+                <div className="omx-param-group">
+                  <div className="omx-duration-header">
+                    <span className="omx-param-title">时长</span>
+                    {videoOptions.duration.allowAuto && !Array.isArray(videoOptions.duration.options) ? (
+                      <button // exempt-ui01: 视频自适应时长开关
+                        type="button"
+                        aria-pressed={duration === -1}
+                        className={`omx-mode-pill ${duration === -1 ? 'is-active' : ''}`}
+                        onClick={() => setDuration(
+                          duration === -1
+                            ? (videoOptions.duration.defaultValue > 0 ? videoOptions.duration.defaultValue : videoOptions.duration.min)
+                            : -1,
+                        )}
+                      >
+                        自动
+                      </button>
+                    ) : null}
+                    <span className="omx-duration-val-text">{formatDurationLabel(duration)}</span>
+                  </div>
+                  {Array.isArray(videoOptions.duration.options) && videoOptions.duration.options.length > 0 ? (
+                    <div className="omx-mode-track">
+                      {videoOptions.duration.options.map((opt) => (
+                        <button // exempt-ui01: 视频离散时长按钮
+                          key={opt}
+                          type="button"
+                          aria-pressed={duration === opt}
+                          className={`omx-mode-pill ${duration === opt ? 'is-active' : ''}`}
+                          onClick={() => setDuration(opt)}
+                        >
+                          {formatDurationLabel(opt)}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <>
+                      <input // exempt-ui01: 视频时长原生滑块
+                        type="range"
+                        min={String(videoOptions.duration.min)}
+                        max={String(videoOptions.duration.max)}
+                        step={String(videoOptions.duration.step)}
+                        value={duration === -1
+                          ? (videoOptions.duration.defaultValue > 0 ? videoOptions.duration.defaultValue : videoOptions.duration.min)
+                          : duration}
+                        onChange={(e) => setDuration(Number(e.target.value))}
+                        className="omx-duration-range-input"
+                      />
+                      <div className="omx-duration-limits">
+                        <span>{videoOptions.duration.min}s</span>
+                        <span>{videoOptions.duration.max}s</span>
+                      </div>
+                    </>
+                  )}
                 </div>
-                <input // exempt-ui01: 视频时长原生滑块
-                  type="range"
-                  min="4"
-                  max="15"
-                  step="1"
-                  value={duration}
-                  onChange={(e) => setDuration(Number(e.target.value))}
-                  className="omx-duration-range-input"
-                />
-                <div className="omx-duration-limits">
-                  <span>4s</span>
-                  <span>15s</span>
-                </div>
-              </div>
+              )}
             </>
           )}
         </div>
@@ -732,7 +783,7 @@ export function MediaConfigControls({ config, showModeSwitch = true, showModelSu
           媒体面板不渲染它，保持抽取前的零新增节点。 */}
       {showModelSummary ? (
         <span className="omx-media-config-summary" data-omx-media-config-summary="true">
-          {model?.name || '选择模型'}{channel?.name ? ` · ${channel.name}` : ''}
+          {model?.name || '选择模型'}{channel?.name ? ` (${channel.name})` : ''}
         </span>
       ) : null}
     </div>

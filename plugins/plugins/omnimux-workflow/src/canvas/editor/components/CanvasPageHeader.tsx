@@ -23,6 +23,7 @@ import {
 } from '../../bridge/apiClient';
 import { stopToolbarNativeEvent } from './toolbarPointerGuard';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
+import { createPageRenameTracker } from './pageRenameTracker.ts';
 
 export interface CanvasPageHeaderProps {
   workspaceId: string | null;
@@ -39,10 +40,12 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
   const [activePageId, setActivePageId] = useState<string>('page-default');
   const [editingPageId, setEditingPageId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState<string>('');
+  const [pageError, setPageError] = useState<string | null>(null);
 
   const popoverRef = useRef<HTMLDivElement>(null);
   const capsuleRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const renameTrackerRef = useRef(createPageRenameTracker());
 
   // 1. 根据当前 workspaceId 获取项目与创作页列表
   const loadPages = useCallback(async () => {
@@ -50,6 +53,8 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
     try {
       const res = await fetchProjectPages(workspaceId);
       if (res.ok && res.body && Array.isArray(res.body.pages) && res.body.pages.length > 0) {
+        setPageError(null);
+        renameTrackerRef.current.seed(res.body.pages);
         setPages(res.body.pages);
         const matched = res.body.pages.find((p) => p.canvasWorkspaceId === workspaceId);
         if (matched) {
@@ -57,9 +62,11 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
         } else if (res.body.activePageId) {
           setActivePageId(res.body.activePageId);
         }
+      } else if (!res.ok) {
+        setPageError('加载创作页列表失败，请重试');
       }
     } catch {
-      // ignore
+      setPageError('加载创作页列表失败，请重试');
     }
   }, [workspaceId]);
 
@@ -99,25 +106,34 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
       return;
     }
     setIsOpen(false);
+    setPageError(null);
     if (!workspaceId) return;
 
+    const prevActivePageId = activePageId;
     try {
       setActivePageId(page.id);
       const res = await setActiveProjectPage(workspaceId, page.id);
-      const targetWs = res.ok && res.body.canvasWorkspaceId ? res.body.canvasWorkspaceId : page.canvasWorkspaceId;
+      if (!res.ok) {
+        setActivePageId(prevActivePageId);
+        setPageError('切换创作页失败，请重试');
+        setIsOpen(true);
+        return;
+      }
+      const targetWs = res.body?.canvasWorkspaceId ? res.body.canvasWorkspaceId : page.canvasWorkspaceId;
       if (targetWs && onSwitchWorkspaceId) {
         onSwitchWorkspaceId(targetWs);
       }
     } catch {
-      if (page.canvasWorkspaceId && onSwitchWorkspaceId) {
-        onSwitchWorkspaceId(page.canvasWorkspaceId);
-      }
+      setActivePageId(prevActivePageId);
+      setPageError('切换创作页失败，请重试');
+      setIsOpen(true);
     }
   };
 
   // 3. 开始重命名
   const handleStartRename = (e: React.MouseEvent, page: ProjectPageDto) => {
     e.stopPropagation();
+    setPageError(null);
     setEditingPageId(page.id);
     setEditingTitle(page.title);
   };
@@ -128,15 +144,44 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
     setEditingPageId(null);
     if (!trimmed || !workspaceId) return;
 
-    // 先乐观更新本地
+    const prevTitle = pages.find((p) => p.id === pageId)?.title;
+    if (prevTitle === trimmed) return;
+
+    const reqSeq = renameTrackerRef.current.begin(pageId, prevTitle);
+
+    // 先乐观更新本地；仅最新一次重命名失败时回滚到服务器最近一次确认标题
+    setPageError(null);
     setPages((prev) =>
       prev.map((p) => (p.id === pageId ? { ...p, title: trimmed } : p)),
     );
 
     try {
-      await renameProjectPage(workspaceId, pageId, trimmed);
+      const res = await renameProjectPage(workspaceId, pageId, trimmed);
+      if (res && res.ok === false) {
+        const rollback = renameTrackerRef.current.rollbackIfLatest(pageId, reqSeq);
+        if (rollback.shouldRollback) {
+          if (rollback.confirmedTitle !== undefined) {
+            const restoredTitle = rollback.confirmedTitle;
+            setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, title: restoredTitle } : p)));
+          }
+          setPageError('重命名失败，已恢复原名称');
+        }
+      } else {
+        const committed = renameTrackerRef.current.commitSuccess(pageId, reqSeq, trimmed);
+        if (committed.shouldApplyTitle && committed.title !== undefined) {
+          const committedTitle = committed.title;
+          setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, title: committedTitle } : p)));
+        }
+      }
     } catch {
-      // ignore
+      const rollback = renameTrackerRef.current.rollbackIfLatest(pageId, reqSeq);
+      if (rollback.shouldRollback) {
+        if (rollback.confirmedTitle !== undefined) {
+          const restoredTitle = rollback.confirmedTitle;
+          setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, title: restoredTitle } : p)));
+        }
+        setPageError('重命名失败，已恢复原名称');
+      }
     }
   };
 
@@ -145,6 +190,7 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
     e.stopPropagation();
     if (!workspaceId || loading) return;
     setLoading(true);
+    setPageError(null);
     try {
       const nextIndex = pages.length + 1;
       const newTitle = `创作页 ${nextIndex}`;
@@ -165,15 +211,18 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
           : [...pages, newPage];
 
         setPages(updatedPages);
+        renameTrackerRef.current.recordPages(updatedPages);
         setActivePageId(newPage.id);
         setIsOpen(false);
 
         if (newWsId && onSwitchWorkspaceId) {
           onSwitchWorkspaceId(newWsId);
         }
+      } else {
+        setPageError('新建创作页失败，请重试');
       }
     } catch {
-      // ignore
+      setPageError('新建创作页失败，请重试');
     } finally {
       setLoading(false);
     }
@@ -262,6 +311,18 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
 
           {/* 底部「新建创作页」操作项 */}
           <div className="wf-page-dropdown-footer">
+            {pageError ? (
+              <div
+                role="alert"
+                style={{
+                  fontSize: 12,
+                  color: 'var(--dsw-alias-state-error-primary)',
+                  padding: '2px 8px 6px',
+                }}
+              >
+                {pageError}
+              </div>
+            ) : null}
             <button /* exempt-ui01: 创作页下拉菜单底部新建按钮 */
               type="button"
               className="wf-page-dropdown-create-btn"

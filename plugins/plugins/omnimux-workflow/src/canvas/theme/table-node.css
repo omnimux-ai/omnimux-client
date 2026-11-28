@@ -1074,31 +1074,7 @@ body.wf-grid-resizing * {
 
 
 /* ==================== 5. 【添加/编辑列】模态弹窗 (Modal) ==================== */
-
-.wf-modal-input {
-  width: 100%;
-  height: 38px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
-  padding: 0 12px;
-  font-size: 13px;
-  color: #f4f4f5;
-  outline: none;
-  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
-  box-sizing: border-box;
-  font-family: inherit;
-}
-
-.wf-modal-input:focus {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: var(--wb-accent, #4176E6);
-  box-shadow: 0 0 0 2px rgba(65, 118, 230, 0.25);
-}
-
-.wf-modal-input::placeholder {
-  color: #71717a;
-}
+/* Shared .wf-modal-input theme & focus styling lives in components.css. */
 
 .wf-modal-select-wrapper {
   width: 100%;

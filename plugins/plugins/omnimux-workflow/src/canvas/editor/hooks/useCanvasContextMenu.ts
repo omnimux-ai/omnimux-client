@@ -10,6 +10,7 @@ import type { Node } from '@xyflow/react';
 import { useCanvasStore } from '../../store/canvasStore';
 import type { ContextMenuAction, ContextMenuContext } from '../components/ContextMenu';
 import type { CanvasAddNodeType } from '../components/addNodePalette';
+import { planSingleNodeDeletion, type PendingGroupDelete } from '../utils/nodeVisualMath';
 
 export interface MenuState {
   x: number;
@@ -33,6 +34,7 @@ export interface CanvasContextMenuDeps {
   onAddNode?: (type: CanvasAddNodeType, position?: { x: number; y: number }) => void;
   onCreateWorkflow?: (position: { x: number; y: number }) => void;
   setSelectedElement?: (type: 'none' | 'node', id: string | null) => void;
+  onConfirmGroupDelete?: (plan: PendingGroupDelete) => void;
 }
 
 export function useCanvasContextMenu(deps: CanvasContextMenuDeps) {
@@ -51,6 +53,7 @@ export function useCanvasContextMenu(deps: CanvasContextMenuDeps) {
     onAddNode,
     onCreateWorkflow,
     setSelectedElement,
+    onConfirmGroupDelete,
   } = deps;
 
   const [menu, setMenu] = useState<MenuState>({
@@ -95,6 +98,13 @@ export function useCanvasContextMenu(deps: CanvasContextMenuDeps) {
           })),
         );
         setSelectedElement?.('node', node.id);
+      }
+
+      const selectedEdgeChanges = state.edges
+        .filter((edge) => edge.selected)
+        .map((edge) => ({ id: edge.id, type: 'select' as const, selected: false }));
+      if (selectedEdgeChanges.length > 0) {
+        state.onEdgesChange(selectedEdgeChanges);
       }
 
       setMenu({
@@ -177,8 +187,13 @@ export function useCanvasContextMenu(deps: CanvasContextMenuDeps) {
             const target = state.nodes.find((node) => node.id === context.nodeId);
             if (target?.selected) {
               deleteSelectedNodes();
-            } else {
-              state.applyCanvasInputMutation({ removeNodeIds: [context.nodeId] });
+            } else if (target) {
+              const plan = planSingleNodeDeletion(state.nodes, context.nodeId);
+              if (plan.pendingGroupDelete && onConfirmGroupDelete) {
+                onConfirmGroupDelete(plan.pendingGroupDelete);
+              } else if (plan.removeNodeIds.length > 0) {
+                state.applyCanvasInputMutation({ removeNodeIds: plan.removeNodeIds }, { undoStep: true });
+              }
             }
           } else {
             deleteSelectedNodes();
@@ -230,6 +245,7 @@ export function useCanvasContextMenu(deps: CanvasContextMenuDeps) {
       onExecuteNodeIds,
       onAddNode,
       onCreateWorkflow,
+      onConfirmGroupDelete,
     ],
   );
 

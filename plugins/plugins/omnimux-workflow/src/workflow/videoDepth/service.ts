@@ -17,6 +17,7 @@ export interface VideoDepthServiceDeps {
 /** Capability codes from omnimux-video → route-level actionable codes. */
 const UPSTREAM_CODE_MAP: Record<string, [string, number]> = {
   'video-depth-deps-missing': ['deps-missing', 503],
+  'uv-missing': ['deps-missing', 503],
   'ffmpeg-missing': ['ffmpeg-missing', 503],
   'video-timeout': ['timeout', 504],
   'video-canceled': ['canceled', 502],

@@ -2,7 +2,12 @@ import { toast } from '../../../../ui';
 import { pickLocalFiles } from '../../../../bridge/apiClient';
 import { createAssetsLibraryClient } from '../../../../bridge/assetsLibraryClient';
 import { interpretPickResponse } from '../../../../bridge/assetsLibraryMapper';
+import zh from '../../../../i18n/dict.zh';
 import type { AssetItem } from '../types';
+
+export type DrawerTranslateFn = (key: string) => string;
+
+const defaultDrawerT: DrawerTranslateFn = (key) => (zh as Record<string, string>)[key] ?? key;
 
 export interface AssetRecord {
   id: string;
@@ -112,26 +117,41 @@ export async function executeAssetsImport(options: AssetsImportOptions): Promise
   }
 }
 
+export interface PromptRequest {
+  title: string;
+  label?: string;
+  defaultValue?: string;
+  placeholder?: string;
+  confirmLabel?: string;
+}
+
 export interface CreateFolderOptions {
   guard: { capture: () => any; isCurrent: (ticket: any) => boolean };
   projectAssets: {
     mkdir: (name: string) => Promise<boolean>;
     error?: string | null;
   };
+  requestPrompt?: (req: PromptRequest) => Promise<string | null>;
+  t?: DrawerTranslateFn;
 }
 
 export async function executeCreateFolder(options: CreateFolderOptions): Promise<void> {
   const ticket = options.guard.capture();
-  const name = prompt('请输入新文件夹名称：', '新建素材文件夹');
+  const translate = options.t ?? defaultDrawerT;
+  const name = await options.requestPrompt?.({
+    title: translate('assets.dialog.newFolderTitle'),
+    label: translate('assets.dialog.folderNameLabel'),
+    defaultValue: translate('assets.dialog.newFolderDefault'),
+    placeholder: translate('assets.dialog.newFolderPlaceholder'),
+    confirmLabel: translate('assets.dialog.create'),
+  });
   if (!name || !name.trim()) return;
 
   const folderName = name.trim();
   const ok = await options.projectAssets.mkdir(folderName);
   if (!options.guard.isCurrent(ticket)) return;
 
-  if (ok) {
-    toast.success(`已新建文件夹：${folderName}`);
-  } else {
+  if (!ok) {
     toast.error(options.projectAssets.error || '新建文件夹失败');
   }
 }

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useTextStageStore } from '../../store/textStageStore';
 import { useT } from '../../i18n';
+import { CustomModal } from '../../ui';
 import type { TextVersionSnapshot } from '../../../shared/graph/materialNode';
 
 export const VersionDrawer: React.FC = () => {
@@ -27,6 +28,7 @@ export const VersionDrawer: React.FC = () => {
 
   const [newSnapshotName, setNewSnapshotName] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+  const [pendingAction, setPendingAction] = useState<{ kind: 'revert' | 'delete'; version: TextVersionSnapshot } | null>(null);
 
   if (!isDrawerOpen) return null;
 
@@ -170,11 +172,7 @@ export const VersionDrawer: React.FC = () => {
                 <button
                   type="button"
                   className="wf-text-stage-btn wf-text-stage-btn--sm"
-                  onClick={() => {
-                    if (window.confirm(t('textStage.revertConfirm') || `确认回滚到「${ver.name}」吗？当前未保存内容可随时通过撤销找回。`)) {
-                      revertToSnapshot(ver.id);
-                    }
-                  }}
+                  onClick={() => setPendingAction({ kind: 'revert', version: ver })}
                   title={t('textStage.revertHint') || '将内容回滚至此版本'}
                 >
                   <RotateCcw size={13} />
@@ -183,11 +181,7 @@ export const VersionDrawer: React.FC = () => {
                 <button
                   type="button"
                   className="wf-text-stage-btn wf-text-stage-btn--sm wf-text-stage-btn--danger-text"
-                  onClick={() => {
-                    if (window.confirm(t('textStage.deleteConfirm') || `确认删除快照「${ver.name}」吗？`)) {
-                      deleteSnapshot(ver.id);
-                    }
-                  }}
+                  onClick={() => setPendingAction({ kind: 'delete', version: ver })}
                   title={t('textStage.delete') || '删除快照'}
                 >
                   <Trash2 size={13} />
@@ -197,6 +191,46 @@ export const VersionDrawer: React.FC = () => {
           ))
         )}
       </div>
+
+      <CustomModal
+        open={Boolean(pendingAction)}
+        onCancel={() => setPendingAction(null)}
+        title={pendingAction?.kind === 'delete' ? t('textStage.delete') : t('textStage.revertTitle')}
+        width={400}
+        footer={
+          <>
+            <button
+              type="button"
+              className="wf-modal-btn wf-modal-btn--secondary"
+              autoFocus
+              onClick={() => setPendingAction(null)}
+            >
+              {t('textStage.cancel')}
+            </button>
+            <button
+              type="button"
+              className={`wf-modal-btn ${pendingAction?.kind === 'delete' ? 'wf-modal-btn--danger' : 'wf-modal-btn--primary'}`}
+              onClick={() => {
+                if (!pendingAction) return;
+                if (pendingAction.kind === 'revert') {
+                  revertToSnapshot(pendingAction.version.id);
+                } else {
+                  deleteSnapshot(pendingAction.version.id);
+                }
+                setPendingAction(null);
+              }}
+            >
+              {pendingAction?.kind === 'delete' ? t('textStage.delete') : t('textStage.applyVersion')}
+            </button>
+          </>
+        }
+      >
+        <p className="wf-modal-desc">
+          {pendingAction?.kind === 'delete'
+            ? (t('textStage.deleteConfirm') || `确认删除快照「${pendingAction.version.name}」吗？删除后无法恢复。`)
+            : (t('textStage.revertConfirm') || `确认回滚到「${pendingAction?.version.name ?? ''}」吗？当前内容仍可通过撤销恢复。`)}
+        </p>
+      </CustomModal>
     </aside>
   );
 };

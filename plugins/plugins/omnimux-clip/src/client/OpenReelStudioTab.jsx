@@ -7,6 +7,7 @@ import { resetOpenReelRouter } from './openreel/web/hooks/use-router.ts'
 import { ClipEditorActions, EditorOpening, EditorSyncNotice, useEditorInert, useEditorSeat } from './live/EditorSeat.jsx'
 import { injectClipStyles } from './styles.js'
 import { useClipUiMode } from './simple-mode/uiModeStore.js'
+import { ClipErrorBoundary } from './ClipStage.jsx'
 import './openreel/web/index.css'
 import './theme/dsw-map.css'
 import './simple-mode/simple-mode.css'
@@ -102,7 +103,9 @@ export function OpenReelStudioTab({ t, store, tab, sessionId, locale, runtime, v
         }} />}
         <div ref={editorRootRef} style={{ height: '100%', display: active ? undefined : 'none' }}>
           <ClipEditorActions runtime={runtime} view={view}>
-            <OpenReelApp active={active} managed />
+            <ClipErrorBoundary>
+              <OpenReelApp active={active} managed />
+            </ClipErrorBoundary>
           </ClipEditorActions>
         </div>
         <EditorSyncNotice view={view} runtime={runtime} t={t} showStatus={false} />

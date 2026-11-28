@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ConfirmModal } from 'dsh-ui-kit';
 import { getGlobalMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
 import { OrganicShimmerOverlay } from './OrganicShimmerOverlay.jsx';
 import { GeneratingStateCard } from './GeneratingStateCard.jsx';
@@ -251,6 +252,21 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     if (composerEl) observer.observe(composerEl);
     return () => observer.disconnect();
   }, [hasThumbnails, compactLayout]);
+
+  const [clearAnnotationsConfirm, setClearAnnotationsConfirm] = useState(null);
+  const [brokenThumbKeys, setBrokenThumbKeys] = useState(() => new Set());
+  const [stageMediaError, setStageMediaError] = useState(false);
+  const [stageRetryTick, setStageRetryTick] = useState(0);
+
+  const handleStageMediaError = () => setStageMediaError(true);
+  const handleStageMediaRetry = () => {
+    setStageMediaError(false);
+    setStageRetryTick((v) => v + 1);
+  };
+
+  useEffect(() => {
+    setStageMediaError(false);
+  }, [activeItem?.id, activeItem?.url]);
 
   // 重试中的失败任务集合：按钮提交返回前保持 disabled（文字不变）
   const [retryingIds, setRetryingIds] = useState(() => new Set());
@@ -563,7 +579,11 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                   className="omx-mv-toolbar-comments-bar__btn-close"
                   title="清空当前所有评论"
                   aria-label="清空当前所有评论"
-                  onClick={() => store.clearAnnotations(activeItem?.id)}
+                  onClick={() => {
+                    if (activeItem?.id) {
+                      setClearAnnotationsConfirm({ id: activeItem.id, count: savedAnnotations.length });
+                    }
+                  }}
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <line x1="18" y1="6" x2="6" y2="18" />
@@ -623,7 +643,10 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                 className="omx-mv-btn omx-mv-btn--icon"
                 title="在默认看图软件中打开"
                 aria-label="在默认看图软件中打开"
-                onClick={() => window.open(activeItem?.url, '_blank')}
+                disabled={!activeItem?.url || activeItem?.status === 'generating' || activeItem?.status === 'failed'}
+                onClick={() => {
+                  if (activeItem?.url) window.open(activeItem.url, '_blank', 'noopener,noreferrer');
+                }}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
@@ -636,6 +659,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                 className="omx-mv-btn omx-mv-btn--icon"
                 title="下载原图"
                 aria-label="下载原图"
+                disabled={!activeItem?.url || activeItem?.status === 'generating' || activeItem?.status === 'failed'}
                 onClick={handleDownload}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -703,6 +727,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                         />
                       );
                     }
+                    const thumbKey = `${item.id}\0${item.url || ''}`;
                     return (
                       <div
                         key={item.id}
@@ -730,12 +755,22 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                               </svg>
                             </div>
                           </>
+                        ) : brokenThumbKeys.has(thumbKey) ? (
+                          <span className="omx-mv-thumbnails-rail__fallback">无法加载</span>
                         ) : (
                           <img
+                            key={thumbKey}
                             src={item.url}
                             alt={item.title || '缩略图'}
                             className="omx-mv-thumbnails-rail__img"
-                            onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                            onError={() => {
+                              setBrokenThumbKeys((prev) => {
+                                if (prev.has(thumbKey)) return prev;
+                                const next = new Set(prev);
+                                next.add(thumbKey);
+                                return next;
+                              });
+                            }}
                           />
                         )}
                         {item.type === 'video' && item.duration ? (
@@ -771,19 +806,47 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                   >
                     <FailureCard item={activeItem} retryingIds={retryingIds} onRetry={handleRetryFailure} />
                   </div>
+                ) : stageMediaError && (activeItem?.type === 'video' || activeItem?.url) ? (
+                  <div
+                    className="omx-media-slot"
+                    data-ratio={activeItem?.aspectRatio || '1:1'}
+                  >
+                    <div className="omx-media-result active">
+                      <div className="omx-mv-failure-card">
+                        <p className="omx-mv-failure-card__reason">
+                          {activeItem?.type === 'video' ? '视频加载失败' : '图片加载失败'}
+                        </p>
+                        <button
+                          type="button"
+                          className="omx-mv-failure-card__retry"
+                          onClick={handleStageMediaRetry}
+                        >
+                          重新加载
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 ) : activeItem?.type === 'video' ? (
                   <div className="omx-media-slot omx-media-slot--media">
                     <div className="omx-media-result omx-media-result--media active">
-                      <video src={activeItem.url} controls playsInline />
+                      <video
+                        key={`video-${activeItem.id}-${stageRetryTick}`}
+                        src={activeItem.url}
+                        controls
+                        playsInline
+                        onError={handleStageMediaError}
+                      />
                     </div>
                   </div>
                 ) : activeItem?.url ? (
                   <div className="omx-media-slot omx-media-slot--media">
                     <div className="omx-media-result omx-media-result--media active">
                       <img
+                        key={`img-${activeItem.id}-${stageRetryTick}`}
                         ref={imageRef}
                         src={activeItem?.url}
                         alt={activeItem?.title || '预览'}
+                        onError={handleStageMediaError}
                       />
                     </div>
                   </div>
@@ -870,6 +933,21 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
         </div>
       </div>
 
+      <ConfirmModal
+        open={Boolean(clearAnnotationsConfirm)}
+        onClose={() => setClearAnnotationsConfirm(null)}
+        onConfirm={() => {
+          if (clearAnnotationsConfirm?.id) {
+            store.clearAnnotations(clearAnnotationsConfirm.id);
+          }
+          setClearAnnotationsConfirm(null);
+        }}
+        title="清空评论标记"
+        message={`确定要清空该画面的 ${clearAnnotationsConfirm?.count ?? 0} 处评论标记吗？此操作无法撤销。`}
+        confirmLabel="清空评论"
+        cancelLabel="取消"
+        confirmVariant="danger"
+      />
     </div>
   );
 }

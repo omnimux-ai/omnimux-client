@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { PRESET_REFERENCE_ASSETS, REFERENCE_TABS } from './reference-constants.js';
+import { REFERENCE_TABS } from './reference-constants.js';
 import { readDuration } from './MediaSlotGroup.jsx';
 import { assetForSlot, mapArtifactAsset, mapCloudAsset, mapLocalAsset, mapProductAsset } from './picker-asset-mime.js';
 import {
@@ -73,8 +73,16 @@ export function ReferencePickerPopover({
       e.stopPropagation();
       onClose?.();
     };
+    const handlePointerDown = (e) => {
+      if (!panelRef.current || panelRef.current.contains(e.target)) return;
+      onClose?.();
+    };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('pointerdown', handlePointerDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('pointerdown', handlePointerDown);
+    };
   }, [open, onClose]);
 
   // 缓存数据变化时触发重渲染（数据未变的静默刷新不会通知）
@@ -144,10 +152,11 @@ export function ReferencePickerPopover({
 
   const tabSnapshot = peekReferenceTab(activeTab);
   const hasItems = tabSnapshot.items !== null && tabSnapshot.items !== undefined;
-  const usePresetFallback = !hasItems && tabSnapshot.status === 'error';
-  const showSkeleton = !hasItems && !usePresetFallback;
-  const currentList = hasItems ? tabSnapshot.items : (usePresetFallback ? (PRESET_REFERENCE_ASSETS[activeTab] || PRESET_REFERENCE_ASSETS.upload || []) : []);
-  const displayList = onlyMine ? currentList.filter((item) => item.isMine ?? true) : currentList;
+  const isError = !hasItems && tabSnapshot.status === 'error';
+  const showSkeleton = !hasItems && !isError;
+  const currentList = hasItems ? tabSnapshot.items : [];
+  const showOnlyMineToggle = activeTab !== 'local' && activeTab !== 'generations';
+  const displayList = showOnlyMineToggle && onlyMine ? currentList.filter((item) => item.isMine ?? true) : currentList;
   const isSquareRatio = activeTab === 'local' || activeTab === 'generations';
 
   const handleLocalUpload = async (e) => {
@@ -254,24 +263,26 @@ export function ReferencePickerPopover({
         </div>
 
         <div className="omx-ref-picker-actions">
-          <div className="omx-ref-picker-filter-mine">
-            <span
-              id="omx-ref-picker-filter-mine-label"
-              className="omx-ref-picker-filter-text"
-            >
-              只看我的
-            </span>
-            <button // exempt-ui01: 极简开关组件
-              type="button"
-              role="switch"
-              aria-checked={onlyMine}
-              aria-labelledby="omx-ref-picker-filter-mine-label"
-              className={`omx-ref-picker-switch${onlyMine ? ' is-checked' : ''}`}
-              onClick={() => setOnlyMine(!onlyMine)}
-            >
-              <span className="omx-ref-picker-switch-thumb" />
-            </button>
-          </div>
+          {showOnlyMineToggle ? (
+            <div className="omx-ref-picker-filter-mine">
+              <span
+                id="omx-ref-picker-filter-mine-label"
+                className="omx-ref-picker-filter-text"
+              >
+                只看我的
+              </span>
+              <button // exempt-ui01: 极简开关组件
+                type="button"
+                role="switch"
+                aria-checked={onlyMine}
+                aria-labelledby="omx-ref-picker-filter-mine-label"
+                className={`omx-ref-picker-switch${onlyMine ? ' is-checked' : ''}`}
+                onClick={() => setOnlyMine(!onlyMine)}
+              >
+                <span className="omx-ref-picker-switch-thumb" />
+              </button>
+            </div>
+          ) : null}
 
           <button // exempt-ui01: 浮层关闭按钮
             type="button"
@@ -316,7 +327,20 @@ export function ReferencePickerPopover({
                 <div className="omx-ref-picker-asset-thumb is-skeleton" />
               </div>
             ))
-            : displayList.map((asset) => (
+            : isError
+              ? (
+                <div className="omx-ref-picker-empty-tip" role="alert">
+                  <span>素材加载失败，请重试</span>
+                  <button
+                    type="button"
+                    className="omx-ref-picker-retry-btn"
+                    onClick={() => ensureReferenceTab(activeTab, fetchTabAssets)}
+                  >
+                    重试
+                  </button>
+                </div>
+              )
+              : displayList.map((asset) => (
               <div
                 key={asset.id}
                 className="omx-ref-picker-asset-card"
@@ -336,8 +360,10 @@ export function ReferencePickerPopover({
               </div>
             ))}
 
-          {!showSkeleton && displayList.length === 0 && activeTab !== 'local' && (
-            <div className="omx-ref-picker-empty-tip">暂无可用素材</div>
+          {!showSkeleton && !isError && displayList.length === 0 && (
+            <div className="omx-ref-picker-empty-tip">
+              {activeTab === 'local' ? '暂无本地素材，点击左侧上传' : '暂无可用素材'}
+            </div>
           )}
         </div>
       </div>

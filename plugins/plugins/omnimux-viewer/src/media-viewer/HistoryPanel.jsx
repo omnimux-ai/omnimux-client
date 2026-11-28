@@ -135,7 +135,7 @@ export function HistoryPanel({
                   <span className="omx-mv-history__body">
                     <span className="omx-mv-history__prompt">{prompt}</span>
                     <span className="omx-mv-history__meta">
-                      {formatHistoryTime(entry.timestamp)} · {kindLabel}
+                      {formatHistoryTime(entry.timestamp)} {kindLabel}
                     </span>
                     {statusLabel ? <span className="omx-mv-history__status">{statusLabel}</span> : null}
                   </span>

@@ -205,10 +205,9 @@ test('分类栏为三项且顺序是 本地项目 → 共创项目（禁用）�
   try {
     assert.deepEqual(
       tabButtons(page.container).map((button) => button.textContent.trim()),
-      ['本地项目', '共创项目（即将上线）', 'AI应用'],
+      ['本地项目', 'AI应用'],
     )
-    const [, featured, apps] = tabButtons(page.container)
-    assert.equal(featured.disabled, true, '共创项目保持禁用')
+    const [, apps] = tabButtons(page.container)
     assert.equal(apps.disabled, false, 'AI应用必须可切换')
   } finally { await page.teardown() }
 })

@@ -73,11 +73,19 @@ function DurationCell({ durationMs, source }: { durationMs?: number; source?: 'h
   );
 }
 
-function NodeRow({ row }: { row: QueueNodeRow }) {
+function NodeRow({
+  row,
+  onFocusNode,
+  existingNodeIds,
+}: {
+  row: QueueNodeRow;
+  onFocusNode?: (nodeId: string) => void;
+  existingNodeIds?: ReadonlySet<string>;
+}) {
   const t = useT();
-  return (
-    <li className="wf-exec-queue__row" data-status={row.status}>
-      <span className="wf-exec-queue__row-name" title={row.nodeId}>
+  const content = (
+    <>
+      <span className="wf-exec-queue__row-name" title={row.label}>
         {row.label}
       </span>
       <span className={`wf-exec-queue__pill wf-exec-queue__pill--${row.status}`}>
@@ -87,6 +95,21 @@ function NodeRow({ row }: { row: QueueNodeRow }) {
         <span className="wf-exec-queue__progress">{row.progress}%</span>
       ) : null}
       <DurationCell durationMs={row.durationMs} source={row.durationSource} />
+    </>
+  );
+  const canFocus = Boolean(onFocusNode && (!existingNodeIds || existingNodeIds.has(row.nodeId)));
+  return (
+    <li className="wf-exec-queue__row" data-status={row.status}>
+      {canFocus ? (
+        <button
+          type="button"
+          className="wf-exec-queue__row-btn"
+          onClick={() => onFocusNode?.(row.nodeId)}
+          title={row.label}
+        >
+          {content}
+        </button>
+      ) : content}
     </li>
   );
 }
@@ -97,11 +120,21 @@ function NodeRow({ row }: { row: QueueNodeRow }) {
  * `showNodes` 只在 History 分区开启：存活执行的节点已经由 Pending / Running
  * 两个分区逐条列出，重复渲染同一批节点只会让人以为有两个实例。
  */
-function RunRow({ row, showNodes = false }: { row: QueueRunRow; showNodes?: boolean }) {
+function RunRow({
+  row,
+  showNodes = false,
+  onFocusNode,
+  existingNodeIds,
+}: {
+  row: QueueRunRow;
+  showNodes?: boolean;
+  onFocusNode?: (nodeId: string) => void;
+  existingNodeIds?: ReadonlySet<string>;
+}) {
   const t = useT();
   return (
     <li className="wf-exec-queue__run" data-status={row.status}>
-      <span className="wf-exec-queue__row-name" title={row.executionId}>
+      <span className="wf-exec-queue__row-name" title={t('queue.runLabel').replace('{id}', shortExecutionId(row.executionId))}>
         {t('queue.runLabel').replace('{id}', shortExecutionId(row.executionId))}
       </span>
       <span className={`wf-exec-queue__pill wf-exec-queue__pill--${row.status}`}>
@@ -119,7 +152,12 @@ function RunRow({ row, showNodes = false }: { row: QueueRunRow; showNodes?: bool
       {showNodes && row.nodes.length > 0 ? (
         <ul className="wf-exec-queue__nodes">
           {row.nodes.map((node) => (
-            <NodeRow key={node.nodeId} row={node} />
+            <NodeRow
+              key={node.nodeId}
+              row={node}
+              onFocusNode={onFocusNode}
+              existingNodeIds={existingNodeIds}
+            />
           ))}
         </ul>
       ) : null}
@@ -157,7 +195,10 @@ function Section({
   );
 }
 
-const ExecutionQueuePanelBody: FC<{ onClose: () => void }> = ({ onClose }) => {
+const ExecutionQueuePanelBody: FC<{ onClose: () => void; onFocusNode?: (nodeId: string) => void }> = ({
+  onClose,
+  onFocusNode,
+}) => {
   const t = useT();
   const runs = useExecutionStore((state) => state.runs);
   const nodes = useCanvasStore((state) => state.nodes);
@@ -176,10 +217,19 @@ const ExecutionQueuePanelBody: FC<{ onClose: () => void }> = ({ onClose }) => {
   );
   const now = useTickingNow(hasLiveRun);
 
+  const existingNodeIds = useMemo(() => new Set(nodes.map((node) => node.id)), [nodes]);
+
+  const unnamedLabel = t('queue.unnamedNode');
   const view = useMemo(
-    () => buildExecutionQueueView({ runs, nodeLabels, now }),
-    [runs, nodeLabels, now],
+    () => buildExecutionQueueView({ runs, nodeLabels, now, unnamedLabel }),
+    [runs, nodeLabels, now, unnamedLabel],
   );
+  const isCompletelyEmpty =
+    view.queue.length === 0
+    && view.pending.length === 0
+    && view.running.length === 0
+    && view.history.length === 0
+    && view.unreportedPending === 0;
 
   return (
     <aside className="wf-exec-queue" role="region" aria-label={t('queue.ariaLabel')}>
@@ -196,52 +246,60 @@ const ExecutionQueuePanelBody: FC<{ onClose: () => void }> = ({ onClose }) => {
       </div>
 
       <div className="wf-exec-queue__body">
-        <Section
-          titleKey="queue.section.queue"
-          count={view.queue.length}
-          emptyKey="queue.empty.queue"
-        >
-          {view.queue.map((row) => (
-            <RunRow key={row.executionId} row={row} />
-          ))}
-        </Section>
+        {isCompletelyEmpty ? (
+          <p className="wf-exec-queue__empty" style={{ padding: '24px 12px', textAlign: 'center' }}>
+            {t('queue.empty.queue')}
+          </p>
+        ) : (
+          <>
+            <Section
+              titleKey="queue.section.queue"
+              count={view.queue.length}
+              emptyKey="queue.empty.queue"
+            >
+              {view.queue.map((row) => (
+                <RunRow key={row.executionId} row={row} onFocusNode={onFocusNode} existingNodeIds={existingNodeIds} />
+              ))}
+            </Section>
 
-        <Section
-          titleKey="queue.section.pending"
-          count={view.pending.length}
-          emptyKey="queue.empty.pending"
-          extra={
-            view.unreportedPending > 0 ? (
-              <p className="wf-exec-queue__note">
-                {t('queue.pendingUnreported').replace('{count}', String(view.unreportedPending))}
-              </p>
-            ) : null
-          }
-        >
-          {view.pending.map((row) => (
-            <NodeRow key={row.nodeId} row={row} />
-          ))}
-        </Section>
+            <Section
+              titleKey="queue.section.pending"
+              count={view.pending.length}
+              emptyKey="queue.empty.pending"
+              extra={
+                view.unreportedPending > 0 ? (
+                  <p className="wf-exec-queue__note">
+                    {t('queue.pendingUnreported').replace('{count}', String(view.unreportedPending))}
+                  </p>
+                ) : null
+              }
+            >
+              {view.pending.map((row) => (
+                <NodeRow key={row.nodeId} row={row} onFocusNode={onFocusNode} existingNodeIds={existingNodeIds} />
+              ))}
+            </Section>
 
-        <Section
-          titleKey="queue.section.running"
-          count={view.running.length}
-          emptyKey="queue.empty.running"
-        >
-          {view.running.map((row) => (
-            <NodeRow key={row.nodeId} row={row} />
-          ))}
-        </Section>
+            <Section
+              titleKey="queue.section.running"
+              count={view.running.length}
+              emptyKey="queue.empty.running"
+            >
+              {view.running.map((row) => (
+                <NodeRow key={row.nodeId} row={row} onFocusNode={onFocusNode} existingNodeIds={existingNodeIds} />
+              ))}
+            </Section>
 
-        <Section
-          titleKey="queue.section.history"
-          count={view.history.length}
-          emptyKey="queue.empty.history"
-        >
-          {view.history.map((row) => (
-            <RunRow key={row.executionId} row={row} showNodes />
-          ))}
-        </Section>
+            <Section
+              titleKey="queue.section.history"
+              count={view.history.length}
+              emptyKey="queue.empty.history"
+            >
+              {view.history.map((row) => (
+                <RunRow key={row.executionId} row={row} showNodes onFocusNode={onFocusNode} existingNodeIds={existingNodeIds} />
+              ))}
+            </Section>
+          </>
+        )}
       </div>
     </aside>
   );
@@ -251,9 +309,10 @@ export interface ExecutionQueuePanelProps {
   /** 面板是否展开；由宿主（画布）控制布局。 */
   open: boolean;
   onClose: () => void;
+  onFocusNode?: (nodeId: string) => void;
 }
 
-const ExecutionQueuePanel: FC<ExecutionQueuePanelProps> = ({ open, onClose }) =>
-  open ? <ExecutionQueuePanelBody onClose={onClose} /> : null;
+const ExecutionQueuePanel: FC<ExecutionQueuePanelProps> = ({ open, onClose, onFocusNode }) =>
+  open ? <ExecutionQueuePanelBody onClose={onClose} onFocusNode={onFocusNode} /> : null;
 
 export default memo(ExecutionQueuePanel);

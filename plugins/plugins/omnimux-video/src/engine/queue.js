@@ -10,26 +10,52 @@
 export function createSemaphore(max) {
   const limit = Math.max(1, Number(max) || 1)
   let active = 0
-  /** @type {Array<() => void>} */
+  /** @type {Array<{ resolve: () => void, cleanup: () => void }>} */
   const waiters = []
   const pump = () => {
     while (active < limit && waiters.length > 0) {
-      const resolve = waiters.shift()
+      const next = waiters.shift()
       active += 1
-      resolve()
+      next.cleanup()
+      next.resolve()
     }
   }
-  return function acquire(fn) {
+  return function acquire(fn, signal = null) {
+    if (signal?.aborted) {
+      return Promise.reject(new Error('aborted'))
+    }
     if (active >= limit) {
-      return new Promise((resolve) => { waiters.push(resolve); pump() })
-        .then(() => runWithSlot(fn))
+      return new Promise((resolve, reject) => {
+        const entry = { resolve, cleanup: () => {} }
+        const onAbort = () => {
+          const idx = waiters.indexOf(entry)
+          if (idx !== -1) waiters.splice(idx, 1)
+          entry.cleanup()
+          reject(new Error('aborted'))
+        }
+        if (typeof signal?.addEventListener === 'function') {
+          signal.addEventListener('abort', onAbort, { once: true })
+          entry.cleanup = () => {
+            if (typeof signal.removeEventListener === 'function') {
+              signal.removeEventListener('abort', onAbort)
+            }
+          }
+        }
+        waiters.push(entry)
+        pump()
+      }).then(() => runWithSlot(fn, signal))
     }
     active += 1
-    return runWithSlot(fn)
+    return runWithSlot(fn, signal)
   }
-  function runWithSlot(fn) {
+  function runWithSlot(fn, signal) {
     return Promise.resolve()
-      .then(() => fn())
+      .then(() => {
+        if (signal?.aborted) {
+          throw new Error('aborted')
+        }
+        return fn()
+      })
       .finally(() => {
         active -= 1
         pump()

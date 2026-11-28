@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useId } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { stopToolbarNativeEvent } from './toolbarPointerGuard';
 import { toast } from '../../ui';
+import { CustomModal } from '../../ui/CustomModal';
 import { useT } from '../../i18n';
 import {
   CanvasOutlineView,
@@ -37,6 +38,8 @@ import {
   instantiateSubjectToProject,
   createNewSubject,
   type AssetRecord,
+  type PromptRequest,
+  type ConfirmRequest,
 } from './assets/drawer';
 import { useProjectAssets } from '../hooks/useProjectAssets';
 import { useAsyncInstanceGuard } from '../hooks/useAsyncInstanceGuard.ts';
@@ -96,7 +99,7 @@ const CanvasTabWrap: React.FC<CanvasTabWrapProps> = ({
         onHoverItem={onHoverItem}
         viewMode={viewMode}
         onViewModeChange={onViewModeChange}
-        onRefresh={() => toast.success(t('assets.refreshed') || '已刷新创作画布素材')}
+        onRefresh={() => {}}
       />
       <div className="wf-assets-bottom-bar-compact">
         <button
@@ -176,6 +179,7 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
   onFocusNode: propOnFocusNode,
   workspaceId,
 }) => {
+  const t = useT();
   const guard = useAsyncInstanceGuard(JSON.stringify([workspaceId, isOpen]));
   const [activeTab, setActiveTab] = useState<ActiveTab>('canvas');
   const [viewState, setViewState] = useState<'normal' | 'subject-library'>('normal');
@@ -200,8 +204,53 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
     x: 0,
     y: 0,
   });
+  type DrawerDialogState =
+    | ({ kind: 'prompt'; value: string; error: string; resolve: (value: string | null) => void } & PromptRequest)
+    | ({ kind: 'confirm'; resolve: (confirmed: boolean) => void } & ConfirmRequest);
+  const [dialogState, setDialogState] = useState<DrawerDialogState | null>(null);
+  const promptInputId = useId();
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
+
+  const requestPrompt = (req: PromptRequest): Promise<string | null> =>
+    new Promise((resolve) => {
+      setDialogState({
+        kind: 'prompt',
+        ...req,
+        value: req.defaultValue ?? '',
+        error: '',
+        resolve,
+      });
+    });
+
+  const requestConfirm = (req: ConfirmRequest): Promise<boolean> =>
+    new Promise((resolve) => {
+      setDialogState({
+        kind: 'confirm',
+        ...req,
+        resolve,
+      });
+    });
+
+  const closeDialog = (accepted = false) => {
+    setDialogState((prev) => {
+      if (!prev) return null;
+      if (prev.kind === 'prompt') {
+        if (accepted) {
+          const trimmed = prev.value.trim();
+          if (!trimmed) {
+            return prev;
+          }
+          prev.resolve(trimmed);
+          return null;
+        }
+        prev.resolve(null);
+        return null;
+      }
+      prev.resolve(accepted);
+      return null;
+    });
+  };
 
   useEffect(() => {
     return () => clearHoverTimer(hoverTimerRef);
@@ -301,6 +350,9 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
       onInsertAsset,
       insertToConversation: (it, kind) => addToConversation(createConversationItem(it, kind)),
       projectAssets,
+      requestPrompt,
+      requestConfirm,
+      t,
     });
   };
 
@@ -310,6 +362,9 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
       guard,
       ticket,
       projectAssets,
+      requestPrompt,
+      requestConfirm,
+      t,
     });
   };
 
@@ -329,18 +384,15 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
 
   const handleCreateSubject = () => {
     const ticket = guard.capture();
-    void createNewSubject(subjectLibrary, guard, ticket);
+    void createNewSubject(subjectLibrary, guard, ticket, requestPrompt, t);
   };
 
   const handleCanvasImport = () => void executeCanvasImport({ guard, onInsertAsset });
   const handleAssetsImport = () => void executeAssetsImport({ guard, projectAssets });
-  const handleCreateFolder = () => void executeCreateFolder({ guard, projectAssets });
+  const handleCreateFolder = () => void executeCreateFolder({ guard, projectAssets, requestPrompt, t });
 
   const handleRefreshAssets = () => {
-    const ticket = guard.capture();
-    void projectAssets.refresh().then(() => {
-      if (guard.isCurrent(ticket)) toast.success('已刷新项目资产');
-    });
+    void projectAssets.refresh();
   };
 
   if (!isOpen) return null;
@@ -442,6 +494,92 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
         onAction={handleFolderMenuAction}
         onClose={() => setContextMenu((prev) => ({ ...prev, visible: false }))}
       />
+
+      <CustomModal
+        open={Boolean(dialogState)}
+        onCancel={() => closeDialog(false)}
+        title={dialogState?.title ?? ''}
+        width={400}
+        footer={
+          dialogState?.kind === 'prompt' ? (
+            <>
+              <button
+                type="button"
+                className="wf-modal-btn wf-modal-btn--secondary"
+                onClick={() => closeDialog(false)}
+              >
+                {t('assets.dialog.cancel')}
+              </button>
+              <button
+                type="button"
+                className="wf-modal-btn wf-modal-btn--primary"
+                onClick={() => {
+                  if (!dialogState.value.trim()) {
+                    setDialogState((prev) => (prev && prev.kind === 'prompt' ? { ...prev, error: t('assets.dialog.emptyName') } : prev));
+                    return;
+                  }
+                  closeDialog(true);
+                }}
+              >
+                {dialogState.confirmLabel ?? t('assets.dialog.save')}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="wf-modal-btn wf-modal-btn--secondary"
+                autoFocus
+                onClick={() => closeDialog(false)}
+              >
+                {t('assets.dialog.cancel')}
+              </button>
+              <button
+                type="button"
+                className={`wf-modal-btn ${dialogState?.danger ? 'wf-modal-btn--danger' : 'wf-modal-btn--primary'}`}
+                onClick={() => closeDialog(true)}
+              >
+                {dialogState?.confirmLabel ?? t('assets.dialog.confirm')}
+              </button>
+            </>
+          )
+        }
+      >
+        {dialogState?.kind === 'prompt' ? (
+          <div>
+            {dialogState.label ? (
+              <label htmlFor={promptInputId} className="wf-modal-desc" style={{ display: 'block' }}>
+                {dialogState.label}
+              </label>
+            ) : null}
+            <input
+              id={promptInputId}
+              type="text"
+              className="wf-modal-input"
+              autoFocus
+              placeholder={dialogState.placeholder ?? ''}
+              value={dialogState.value}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setDialogState((prev) => (prev && prev.kind === 'prompt' ? { ...prev, value: nextVal, error: '' } : prev));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                  e.preventDefault();
+                  if (!dialogState.value.trim()) {
+                    setDialogState((prev) => (prev && prev.kind === 'prompt' ? { ...prev, error: t('assets.dialog.emptyName') } : prev));
+                    return;
+                  }
+                  closeDialog(true);
+                }
+              }}
+            />
+            {dialogState.error ? <p className="wf-modal-error" role="alert">{dialogState.error}</p> : null}
+          </div>
+        ) : dialogState ? (
+          <p className="wf-modal-desc">{dialogState.message}</p>
+        ) : null}
+      </CustomModal>
     </div>
   );
 };

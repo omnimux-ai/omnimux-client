@@ -43,7 +43,7 @@ export function ExportProgressOverlay({ progress, phase, width, height, now }: P
           {!minimal && <span className={`flex shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent ${compact ? "h-7 w-7" : "h-9 w-9"}`}><Loader2 size={compact ? 16 : 19} className="animate-spin" aria-hidden /></span>}
           <div className="min-w-0 flex-1">
             <p className={`${minimal ? "text-[10px] leading-3" : compact ? "text-xs leading-5" : "text-sm leading-5"} truncate font-semibold`}>{minimal ? t("Exporting") : t("Exporting video")}</p>
-            {!minimal && <p className="truncate text-[11px] leading-4 text-fg-muted" data-export-eta={eta === null ? "" : Math.round(eta)}>{stage} · {formatEta(eta)}</p>}
+            {!minimal && <p className="truncate text-[11px] leading-4 text-fg-muted" data-export-eta={eta === null ? "" : Math.round(eta)}>{stage} {formatEta(eta)}</p>}
             {minimal && <span className="sr-only">{stage}</span>}
           </div>
           <span aria-hidden="true" className={`shrink-0 font-mono font-semibold tabular-nums ${minimal ? "text-[10px] leading-3" : compact ? "text-xs" : "text-base"}`}>{percent}%</span>

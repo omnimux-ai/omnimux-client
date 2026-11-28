@@ -276,7 +276,7 @@ function resourceSubtitle(
     parts.push(`${Math.round(size.width)} × ${Math.round(size.height)}`);
   }
   if (title && title !== nodeId) parts.push(nodeId);
-  return parts.join(' · ');
+  return parts.join(' ');
 }
 
 function incomingSourceIds(edges: Edge[], targetNodeId: string): Set<string> {

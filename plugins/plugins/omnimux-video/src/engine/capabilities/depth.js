@@ -86,8 +86,7 @@ export function buildUvDepthArgs({ scriptPath, input, inputPath, outputPath, mod
  * path nor PATH has a working uv (caller then reports the Python error).
  */
 export async function probeUv({ signal, procs, runProbe } = {}) {
-  if (depthUvCache.checked) return depthUvCache.bin
-  depthUvCache.checked = true
+  if (depthUvCache.checked && depthUvCache.bin) return depthUvCache.bin
   let lastError = null
   for (const bin of resolveUvCandidates()) {
     try {
@@ -105,6 +104,7 @@ export async function probeUv({ signal, procs, runProbe } = {}) {
           timeoutCode: 'video-timeout',
         })
       }
+      depthUvCache.checked = true
       depthUvCache.bin = bin
       return bin
     } catch (error) {
@@ -112,6 +112,7 @@ export async function probeUv({ signal, procs, runProbe } = {}) {
       lastError = error
     }
   }
+  depthUvCache.checked = false
   depthUvCache.bin = null
   return null
 }
@@ -480,7 +481,6 @@ function parseProbeStdout(probeRes) {
 export async function execute(input, ctx) {
   validate(input)
   const out = ctx.dest
-  ctx.addFile(out)
 
   const configuredPython =
     ctx.videoConfig?.video?.pythonPath ||
@@ -526,7 +526,10 @@ export async function execute(input, ctx) {
     const info = JSON.parse(parseProbeStdout(probeRes) || '{}')
     const streams = Array.isArray(info.streams) ? info.streams : []
     hasAudioStream = streams.some((s) => s.codec_type === 'audio')
-  } catch {
+  } catch (error) {
+    if (ctx.signal?.aborted || (error instanceof VideoError && error.code === 'video-canceled')) {
+      throw error
+    }
     hasAudioStream = false
   }
 
@@ -535,7 +538,10 @@ export async function execute(input, ctx) {
   if (keepAudio) {
     try {
       await ctx.runFfmpeg(buildAudioExtractArgs(videoPath, tmpAudio, input))
-    } catch {
+    } catch (error) {
+      if (ctx.signal?.aborted || (error instanceof VideoError && error.code === 'video-canceled')) {
+        throw error
+      }
       // Continue without audio if extraction fails.
     }
   }
@@ -589,6 +595,10 @@ export async function execute(input, ctx) {
     })
   }
 
+  if (ctx.signal?.aborted) {
+    throw new VideoError('video-canceled', 'video process canceled')
+  }
+  ctx.addFile(out)
   await ctx.runFfmpeg(buildMuxArgs({
     videoPath: tmpDepth,
     audioPath: keepAudio ? tmpAudio : null,

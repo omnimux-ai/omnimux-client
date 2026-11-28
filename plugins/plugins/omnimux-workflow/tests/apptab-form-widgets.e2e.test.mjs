@@ -176,7 +176,96 @@ const originalGlobals = {
   HTMLInputElement: globalThis.HTMLInputElement,
   Event: globalThis.Event,
   MouseEvent: globalThis.MouseEvent,
+  fetch: globalThis.fetch,
   IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
+}
+
+const MOCK_MODEL_CATALOG = {
+  video: [
+    {
+      id: 'seedance-2.0',
+      name: 'Seedance 2.0',
+      label: 'Seedance 2.0',
+      subtitle: '480p–4k / 高清多运镜 / 推荐',
+      parameters: {
+        aspectRatio: {
+          defaultValue: '16:9',
+          options: [
+            { label: '16:9 横屏', value: '16:9' },
+            { label: '9:16 竖屏', value: '9:16' },
+            { label: '1:1 方屏', value: '1:1' },
+            { label: '4:3', value: '4:3' },
+            { label: '3:4', value: '3:4' },
+            { label: '21:9 超宽屏', value: '21:9' },
+          ],
+        },
+        duration: { range: { min: 4, max: 15, step: 1 }, defaultValue: 5 },
+        resolution: {
+          defaultValue: '720p',
+          options: [
+            { label: '480p', value: '480p' },
+            { label: '720p', value: '720p' },
+            { label: '1080p', value: '1080p' },
+            { label: '4k', value: '4k' },
+          ],
+        },
+      },
+    },
+    {
+      id: 'seedance-2.5',
+      name: 'Seedance 2.5',
+      label: 'Seedance 2.5',
+      subtitle: '480p/720p / 4–30s / 有声旗舰',
+      parameters: {
+        aspectRatio: {
+          defaultValue: '16:9',
+          options: [
+            { label: '16:9 横屏', value: '16:9' },
+            { label: '9:16 竖屏', value: '9:16' },
+            { label: '1:1 方屏', value: '1:1' },
+            { label: '4:3', value: '4:3' },
+            { label: '3:4', value: '3:4' },
+            { label: '21:9 超宽屏', value: '21:9' },
+          ],
+        },
+        duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 5 },
+        resolution: {
+          defaultValue: '720p',
+          options: [
+            { label: '480p', value: '480p' },
+            { label: '720p', value: '720p' },
+          ],
+        },
+      },
+    },
+  ],
+  image: [
+    {
+      id: 'gpt-image-2.5',
+      name: 'GPT Image 2.5',
+      label: 'GPT Image 2.5',
+      subtitle: '标准版 1K / 高分档依渠道',
+      channelGroups: [
+        { id: 'standard', default: true, constraints: { parameters: { resolution: { fixed: '1K' }, n: { fixed: 1 } } } },
+        { id: 'economy' },
+      ],
+      parameters: {
+        aspectRatio: {
+          defaultValue: '16:9',
+          options: [
+            { label: '自适应', value: 'auto' },
+            { label: '1:1 方屏', value: '1:1' },
+            { label: '16:9 横屏', value: '16:9' },
+            { label: '9:16 竖屏', value: '9:16' },
+            { label: '4:3', value: '4:3' },
+            { label: '3:4', value: '3:4' },
+          ],
+        },
+        resolution: { defaultValue: '1K', options: ['1K', '2K', '4K'].map((v) => ({ label: v, value: v })) },
+        n: { defaultValue: 1, options: [1, 2, 4].map((v) => ({ value: v })) },
+      },
+    },
+  ],
 }
 
 afterEach(() => {
@@ -195,6 +284,7 @@ afterEach(() => {
   globalThis.HTMLInputElement = originalGlobals.HTMLInputElement
   globalThis.Event = originalGlobals.Event
   globalThis.MouseEvent = originalGlobals.MouseEvent
+  globalThis.fetch = originalGlobals.fetch
   globalThis.IS_REACT_ACT_ENVIRONMENT = originalGlobals.IS_REACT_ACT_ENVIRONMENT
 })
 
@@ -261,11 +351,28 @@ function initDom() {
   globalThis.Event = dom.window.Event
   globalThis.MouseEvent = dom.window.MouseEvent
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/omnimux/model-catalog')) {
+      return { ok: true, status: 200, json: async () => MOCK_MODEL_CATALOG }
+    }
+    if (String(url).includes('/omnimux/products/collection')) {
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    return { ok: false, status: 404, json: async () => ({}) }
+  }
 
   if (dom.window.HTMLInputElement?.prototype) {
     dom.window.HTMLInputElement.prototype.attachEvent = () => {}
     dom.window.HTMLInputElement.prototype.detachEvent = () => {}
   }
+}
+
+async function flushCatalogEffects() {
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
 }
 
 function fireClick(el) {
@@ -301,6 +408,7 @@ test('E2E: 经典旧应用在工作区 AppTab 中打开，音色与比例生效�
       }),
     )
   })
+  await flushCatalogEffects()
 
   // 0. 验证表单首部渲染生成模型选择器，默认展示纯净模型名 Seedance 2.0 (Issue #2631, #2647)
   const modelSelectGroup = Array.from(host.querySelectorAll('.omx-apptab-field-group')).find((fg) => {
@@ -484,6 +592,7 @@ test('E2E: 下拉菜单防透视穿透与商品主图三合一紧凑复合控件
       }),
     )
   })
+  await flushCatalogEffects()
 
   // 1. 测试任务 1：音色下拉菜单防透视穿透
   const selectBox = host.querySelector('.omx-apptab-select-single')
@@ -563,6 +672,7 @@ test('E2E: 商品库弹窗链接安全协议清洗与非法协议拦截 (Issue #
       }),
     )
   })
+  await flushCatalogEffects()
 
   const productWidget = host.querySelector('.omx-apptab-product-widget')
   assert.ok(productWidget, '商品主图复合条渲染')
@@ -646,6 +756,7 @@ test('E2E: 表单首部生成模型切换、画幅比例动态契约驱动与提
       }),
     )
   })
+  await flushCatalogEffects()
 
   // 1. 验证表单首部生成模型选择器存在
   const modelSelectGroup = Array.from(host.querySelectorAll('.omx-apptab-field-group')).find((fg) => {
@@ -746,6 +857,7 @@ test('E2E: 初始默认智能推荐状态下完整保护应用 Schema 声明的�
       }),
     )
   })
+  await flushCatalogEffects()
 
   // 1. 在未显式选择模型（智能推荐状态）下，原生默认比例 '21:9' 绝不被兜底模型洗刷
   await act(async () => {
@@ -831,6 +943,7 @@ test('E2E: 表单首部生成模型默认项显式绑定工程作者模型 (Issu
       }),
     )
   })
+  await flushCatalogEffects()
 
   const modelSelectGroup = Array.from(host.querySelectorAll('.omx-apptab-field-group')).find((fg) => {
     return fg.textContent.includes('生成模型')
@@ -966,6 +1079,7 @@ test('E2E: 表单首部生成模型默认项显式绑定工程作者模型 (Issu
       }),
     )
   })
+  await flushCatalogEffects()
 
   const modelSelectGroup3 = Array.from(host3.querySelectorAll('.omx-apptab-field-group')).find((fg) =>
     fg.textContent.includes('生成模型'),
@@ -1001,6 +1115,7 @@ test('E2E: 表单首部生成模型默认项显式绑定工程作者模型 (Issu
       }),
     )
   })
+  await flushCatalogEffects()
   const modelTrigger4 = host4.querySelector('.omx-apptab-select-trigger')
   assert.equal(modelTrigger4.textContent.trim(), 'Seedance 2.0', '历史缓存无 nodes 时推导为 Seedance 2.0')
   assert.doesNotMatch(modelTrigger4.textContent, /智能推荐|工程默认/)
@@ -1024,6 +1139,7 @@ test('E2E: 表单首部生成模型默认项显式绑定工程作者模型 (Issu
       }),
     )
   })
+  await flushCatalogEffects()
   const modelTrigger5 = host5.querySelector('.omx-apptab-select-trigger')
   assert.equal(modelTrigger5.textContent.trim(), 'GPT Image 2.5', '图片类应用推导为 GPT Image 2.5')
   assert.doesNotMatch(modelTrigger5.textContent, /智能推荐|工程默认/)
@@ -1095,6 +1211,7 @@ test('E2E: 表单多参数（比例、时长、分辨率）跟随模型契约自
       }),
     )
   })
+  await flushCatalogEffects()
 
   // 1. 默认状态下保护应用原生参数
   await act(async () => {
@@ -1165,4 +1282,358 @@ test('E2E: 表单多参数（比例、时长、分辨率）跟随模型契约自
   act(() => {
     root.unmount()
   })
+})
+
+test('目录刷新返回 503 时保留已校验所选模型并随 __model__ 正常提交', async () => {
+  initDom()
+  const AppTab = await loadAppTab()
+
+  const videoAppManifest = structuredClone(CHASING_PRODUCT_APP)
+  videoAppManifest.appId = 'app-catalog-503-keep-model'
+  videoAppManifest.metadata.category = 'video'
+  delete videoAppManifest.metadata.official
+
+  const host = doc.createElement('div')
+  doc.body.appendChild(host)
+  const root = createRoot(host)
+
+  try {
+    let submittedPayload = null
+    const win = doc.defaultView
+    win.__OMNIMUX_APPS_EXECUTE__ = async (manifest, formValues) => {
+      submittedPayload = { manifest, formValues }
+      return {
+        executionId: 'exec_keep_model_after_503',
+        mediaUrl: 'https://example.invalid/keep-model-503.mp4',
+      }
+    }
+
+    act(() => {
+      root.render(
+        React.createElement(AppTab, {
+          seed: {
+            id: 'app_keep_model_503',
+            title: '刷新 503 保持所选模型',
+            extra: { manifest: videoAppManifest },
+          },
+        }),
+      )
+    })
+    await flushCatalogEffects()
+
+    const modelSelectGroup = Array.from(host.querySelectorAll('.omx-apptab-field-group')).find((fg) => (
+      fg.textContent.includes('生成模型')
+    ))
+    assert.ok(modelSelectGroup)
+    const modelTrigger = modelSelectGroup.querySelector('.omx-apptab-select-trigger')
+    assert.ok(modelTrigger)
+    fireClick(modelTrigger)
+    const seedance25Option = Array.from(modelSelectGroup.querySelectorAll('.omx-apptab-select-option')).find((opt) => (
+      opt.textContent.includes('Seedance 2.5')
+    ))
+    assert.ok(seedance25Option)
+    await act(async () => {
+      fireClick(seedance25Option)
+    })
+    assert.match(modelTrigger.textContent, /Seedance 2\.5/)
+
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/omnimux/model-catalog')) {
+        return { ok: false, status: 503, json: async () => ({}) }
+      }
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    await act(async () => {
+      win.dispatchEvent(new win.Event('omnimux:model-catalog-updated'))
+    })
+    await flushCatalogEffects()
+
+    const errAlert = host.querySelector('.omx-apptab-catalog-error')
+    assert.ok(errAlert, '503 后必须显示可重试错误提示')
+    assert.match(errAlert.textContent, /模型目录暂不可用/)
+    assert.match(modelSelectGroup.querySelector('.omx-apptab-select-trigger').textContent, /Seedance 2\.5/)
+
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(submittedPayload?.formValues?.__model__, 'seedance-2.5')
+  } finally {
+    act(() => {
+      root.unmount()
+    })
+  }
+})
+
+test('目录 200 刷新移除已选模型时显式提示不可用并阻断提交，重选后放行', async () => {
+  initDom()
+  const AppTab = await loadAppTab()
+
+  const videoAppManifest = structuredClone(CHASING_PRODUCT_APP)
+  videoAppManifest.appId = 'app-catalog-200-removed-model'
+  videoAppManifest.metadata.category = 'video'
+  delete videoAppManifest.metadata.official
+
+  const host = doc.createElement('div')
+  doc.body.appendChild(host)
+  const root = createRoot(host)
+
+  try {
+    let executeCount = 0
+    let submittedPayload = null
+    const win = doc.defaultView
+    win.__OMNIMUX_APPS_EXECUTE__ = async (manifest, formValues) => {
+      executeCount += 1
+      submittedPayload = { manifest, formValues }
+      return {
+        executionId: 'exec_reselect_after_200_remove',
+        mediaUrl: 'https://example.invalid/reselected.mp4',
+      }
+    }
+
+    act(() => {
+      root.render(
+        React.createElement(AppTab, {
+          seed: {
+            id: 'app_removed_model_200',
+            title: '200 刷新下线原选模型',
+            extra: { manifest: videoAppManifest },
+          },
+        }),
+      )
+    })
+    await flushCatalogEffects()
+
+    const modelSelectGroup = Array.from(host.querySelectorAll('.omx-apptab-field-group')).find((fg) => (
+      fg.textContent.includes('生成模型')
+    ))
+    const modelTrigger = modelSelectGroup.querySelector('.omx-apptab-select-trigger')
+    fireClick(modelTrigger)
+    const seedance25Option = Array.from(modelSelectGroup.querySelectorAll('.omx-apptab-select-option')).find((opt) => (
+      opt.textContent.includes('Seedance 2.5')
+    ))
+    await act(async () => {
+      fireClick(seedance25Option)
+    })
+    assert.match(modelTrigger.textContent, /Seedance 2\.5/)
+
+    const narrowedCatalog = {
+      ...MOCK_MODEL_CATALOG,
+      video: MOCK_MODEL_CATALOG.video.filter((m) => m.id !== 'seedance-2.5'),
+    }
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/omnimux/model-catalog')) {
+        return { ok: true, status: 200, json: async () => narrowedCatalog }
+      }
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    await act(async () => {
+      win.dispatchEvent(new win.Event('omnimux:model-catalog-updated'))
+    })
+    await flushCatalogEffects()
+
+    assert.match(modelSelectGroup.querySelector('.omx-apptab-select-trigger').textContent, /已不可用/)
+    assert.match(host.textContent, /所选模型已从当前目录移除，请重新选择模型/)
+
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 0, '已下线模型未重选前不得静默回退默认模型提交')
+
+    fireClick(modelSelectGroup.querySelector('.omx-apptab-select-trigger'))
+    const seedance20Option = Array.from(modelSelectGroup.querySelectorAll('.omx-apptab-select-option')).find((opt) => (
+      opt.textContent.includes('Seedance 2.0') && opt.textContent.includes('高清多运镜')
+    ))
+    await act(async () => {
+      fireClick(seedance20Option)
+    })
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 1)
+    assert.equal(submittedPayload?.formValues?.__model__, 'seedance-2.0')
+  } finally {
+    act(() => {
+      root.unmount()
+    })
+  }
+})
+
+test('工程预设默认模型从 200 目录移除时不伪装推荐首项且阻断提交', async () => {
+  initDom()
+  const AppTab = await loadAppTab()
+
+  const presetRemovedManifest = structuredClone(CHASING_PRODUCT_APP)
+  presetRemovedManifest.appId = 'app-preset-model-200-removed'
+  presetRemovedManifest.metadata.category = 'video'
+  delete presetRemovedManifest.metadata.official
+  presetRemovedManifest.workflowBinding = {
+    workspaceId: 'ws_preset_removed',
+    snapshot: {
+      nodes: [
+        {
+          id: 'node_gen_video',
+          type: 'material',
+          data: {
+            tool: 'omnimux_video_submit',
+            materialType: 'video',
+            model: 'seedance-2.5',
+            params: { model: 'seedance-2.5' },
+          },
+        },
+      ],
+      edges: [],
+    },
+  }
+
+  const host = doc.createElement('div')
+  doc.body.appendChild(host)
+  const root = createRoot(host)
+  const prevFetch = globalThis.fetch
+
+  try {
+    let executeCount = 0
+    let submittedPayload = null
+    const win = doc.defaultView
+    win.__OMNIMUX_APPS_EXECUTE__ = async (manifest, formValues) => {
+      executeCount += 1
+      submittedPayload = { manifest, formValues }
+      return {
+        executionId: 'exec_preset_reselected',
+        mediaUrl: 'https://example.invalid/preset-reselected.mp4',
+      }
+    }
+
+    act(() => {
+      root.render(
+        React.createElement(AppTab, {
+          seed: {
+            id: 'app_preset_removed_200',
+            title: '预设模型下线拦截测试',
+            extra: { manifest: presetRemovedManifest },
+          },
+        }),
+      )
+    })
+    await flushCatalogEffects()
+
+    const narrowedCatalog = {
+      ...MOCK_MODEL_CATALOG,
+      video: MOCK_MODEL_CATALOG.video.filter((m) => m.id !== 'seedance-2.5'),
+    }
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/omnimux/model-catalog')) {
+        return { ok: true, status: 200, json: async () => narrowedCatalog }
+      }
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    await act(async () => {
+      win.dispatchEvent(new win.Event('omnimux:model-catalog-updated'))
+    })
+    await flushCatalogEffects()
+
+    const modelSelectGroup = Array.from(host.querySelectorAll('.omx-apptab-field-group')).find((fg) => (
+      fg.textContent.includes('生成模型')
+    ))
+    assert.ok(modelSelectGroup)
+    const modelTrigger = modelSelectGroup.querySelector('.omx-apptab-select-trigger')
+    assert.match(modelTrigger.textContent, /seedance-2\.5（已不可用）/)
+    assert.match(host.textContent, /所选模型已从当前目录移除，请重新选择模型/)
+
+    fireClick(modelTrigger)
+    const optionsPanel = modelSelectGroup.querySelector('.omx-apptab-select-options')
+    assert.ok(optionsPanel)
+    assert.equal(optionsPanel.textContent.includes('工程预设推荐模型'), false, '预设模型下线后不得伪造推荐选项')
+
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 0, '预设模型下线未显式重选前必须阻断提交')
+    assert.match(host.textContent, /所选模型当前不可用，请重试加载目录或重选模型/)
+
+    // 后续再次刷新目录期间（loading 与 503 error）同样不得放行提交
+    let resolveDeferredCatalog
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/omnimux/model-catalog')) {
+        return new Promise((resolve) => {
+          resolveDeferredCatalog = resolve
+        })
+      }
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    await act(async () => {
+      win.dispatchEvent(new win.Event('omnimux:model-catalog-updated'))
+    })
+    await flushCatalogEffects()
+    assert.match(modelTrigger.textContent, /seedance-2\.5（已不可用）/)
+    assert.match(host.textContent, /所选模型已从当前目录移除，请重新选择模型/)
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 0, '二次刷新 loading 期间不得放行已移除的预设模型')
+
+    await act(async () => {
+      resolveDeferredCatalog?.({ ok: false, status: 503, json: async () => ({}) })
+    })
+    await flushCatalogEffects()
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 0, '二次刷新返回 503 后仍不得放行已移除的预设模型')
+
+    // 200 目录刷新移除最后一项（video: []）时，同样必须保留不可用提示且阻断提交
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/omnimux/model-catalog')) {
+        return { ok: true, status: 200, json: async () => ({ ...MOCK_MODEL_CATALOG, video: [] }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    await act(async () => {
+      win.dispatchEvent(new win.Event('omnimux:model-catalog-updated'))
+    })
+    await flushCatalogEffects()
+    assert.match(host.textContent, /所选模型已从当前目录移除，请重新选择模型/)
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 0, '目录清空为空数组时同样不得放行已移除的预设模型')
+
+    // 恢复含 Seedance 2.0 的目录后，显式重选放行提交
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/omnimux/model-catalog')) {
+        return { ok: true, status: 200, json: async () => narrowedCatalog }
+      }
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    await act(async () => {
+      win.dispatchEvent(new win.Event('omnimux:model-catalog-updated'))
+    })
+    await flushCatalogEffects()
+
+    fireClick(modelSelectGroup.querySelector('.omx-apptab-select-trigger'))
+    const seedance20Option = Array.from(modelSelectGroup.querySelectorAll('.omx-apptab-select-option')).find((opt) => (
+      opt.textContent.includes('Seedance 2.0') && opt.textContent.includes('高清多运镜')
+    ))
+    assert.ok(seedance20Option)
+    await act(async () => {
+      fireClick(seedance20Option)
+    })
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 1)
+    assert.equal(submittedPayload?.formValues?.__model__, 'seedance-2.0')
+  } finally {
+    globalThis.fetch = prevFetch
+    act(() => {
+      root.unmount()
+    })
+  }
 })

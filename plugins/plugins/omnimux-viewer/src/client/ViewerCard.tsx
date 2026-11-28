@@ -129,16 +129,30 @@ function useMediaSource(value: DisplayValue, load: ViewerCardInjected['loadAttac
   return { src: resolved, failed, pending: resolved === undefined && !failed, retry }
 }
 
-/** Full-viewport preview of one image; click anywhere or press Escape to close. */
-function Lightbox({ src, alt, onClose }: { src: string; alt: string; onClose: () => void }) {
+/** Full-viewport preview of one image; click anywhere, click close, or press Escape to close. */
+function Lightbox({ src, alt, closeLabel, onClose }: { src: string; alt: string; closeLabel: string; onClose: () => void }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('keydown', onKey) }
   }, [onClose])
   return (
-    // eslint-disable-next-line -- the overlay is a click target by design; Escape covers the keyboard path.
-    <div className={`${CSS}-lightbox`} role="presentation" onClick={onClose}>
+    // eslint-disable-next-line -- the overlay is a click target by design; Escape and close button cover keyboard and explicit dismissal.
+    <div className={`${CSS}-lightbox`} role="dialog" aria-modal="true" aria-label={alt} onClick={onClose}>
+      <button // exempt-ui01 bundle-purity contract forbids the value import that dsh-ui-kit needs
+        type="button"
+        className={`${CSS}-lightboxClose`}
+        aria-label={closeLabel}
+        title={closeLabel}
+        onClick={(e) => {
+          e.stopPropagation()
+          onClose()
+        }}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      </button>
       <img className={`${CSS}-lightboxImage`} src={src} alt={alt} />
     </div>
   )
@@ -148,14 +162,26 @@ function Lightbox({ src, alt, onClose }: { src: string; alt: string; onClose: ()
 function Viewer({ value, injected, t }: { value: DisplayValue; injected: ViewerCardInjected; t: TranslateNS<'tool.viewer'> }) {
   const { src, failed, pending, retry } = useMediaSource(value, injected.loadAttachment)
   const [zoomed, setZoomed] = useState(false)
+  const [mediaLoadError, setMediaLoadError] = useState(false)
+  const [mediaRetryTick, setMediaRetryTick] = useState(0)
   const closeZoom = useCallback(() => { setZoomed(false) }, [])
   const label = value.image?.name ?? value.path
 
-  if (failed) {
+  useEffect(() => {
+    setMediaLoadError(false)
+  }, [src])
+
+  const handleRetryAll = useCallback(() => {
+    setMediaLoadError(false)
+    setMediaRetryTick(v => v + 1)
+    retry()
+  }, [retry])
+
+  if (failed || mediaLoadError) {
     // Native controls are required here: this client bundle admits only react,
     // relative files and type-only imports, so dsh-ui-kit cannot be imported.
     return <button // exempt-ui01 bundle-purity contract forbids the value import that dsh-ui-kit needs
-      type="button" className={`${CSS}-retry`} onClick={retry}>{t('state.loadFailed')}</button>
+      type="button" className={`${CSS}-retry`} onClick={handleRetryAll}>{t('state.loadFailed')}</button>
   }
   if (pending) return <div className={`${CSS}-note`}>{t('state.loading')}</div>
   if (src === undefined) {
@@ -165,23 +191,27 @@ function Viewer({ value, injected, t }: { value: DisplayValue; injected: ViewerC
     return <div className={`${CSS}-note`}>{t(value.kind === 'image' ? 'state.unsupported' : 'state.unavailable')}</div>
   }
 
+  const effectiveSrc = mediaRetryTick > 0 && value.assetUrl !== undefined
+    ? `${src}${src.includes('?') ? '&' : '?'}r=${mediaRetryTick}`
+    : src
+
   switch (value.kind) {
     case 'image':
       return (
         <>
           <button // exempt-ui01 bundle-purity contract forbids the value import that dsh-ui-kit needs
             type="button" className={`${CSS}-imageButton`} title={t('action.open')} onClick={() => { setZoomed(true) }}>
-            <img className={`${CSS}-image`} src={src} alt={label} loading="lazy" />
+            <img key={mediaRetryTick} className={`${CSS}-image`} src={effectiveSrc} alt={label} loading="lazy" onError={() => { setMediaLoadError(true) }} />
           </button>
-          {zoomed && <Lightbox src={src} alt={label} onClose={closeZoom} />}
+          {zoomed && <Lightbox src={effectiveSrc} alt={label} closeLabel={t('action.close')} onClose={closeZoom} />}
         </>
       )
     case 'video':
       // `preload="metadata"` so the scrub bar and duration appear without
       // pulling a whole film down the moment the card scrolls into view.
-      return <video className={`${CSS}-video`} src={src} controls preload="metadata">{t('media.noVideo')}</video>
+      return <video key={mediaRetryTick} className={`${CSS}-video`} src={effectiveSrc} controls preload="metadata" onError={() => { setMediaLoadError(true) }}>{t('media.noVideo')}</video>
     case 'audio':
-      return <audio className={`${CSS}-audio`} src={src} controls preload="metadata">{t('media.noAudio')}</audio>
+      return <audio key={mediaRetryTick} className={`${CSS}-audio`} src={effectiveSrc} controls preload="metadata" onError={() => { setMediaLoadError(true) }}>{t('media.noAudio')}</audio>
     case 'pdf':
     case 'document':
     case 'html':
@@ -224,19 +254,27 @@ function Head({ kind, label, path, detail, badge, onToggle, expanded, t }: {
   expanded: boolean
   t: TranslateNS<'tool.viewer'>
 }): ReactNode {
-  return (
-    <button // exempt-ui01 bundle-purity contract forbids the value import that dsh-ui-kit needs
-      type="button"
-      className={`${CSS}-head`}
-      onClick={onToggle}
-      aria-expanded={onToggle === undefined ? undefined : expanded}
-      title={onToggle === undefined ? undefined : t(expanded ? 'action.collapse' : 'action.expand')}
-    >
+  const inner = (
+    <>
       <KindIcon kind={kind} />
       <span className={`${CSS}-kind`}>{t(label)}</span>
       {path.length > 0 && <PathLabel path={path} />}
       {detail.length > 0 && <span className={`${CSS}-meta`}>{detail}</span>}
       {badge !== undefined && <span className={`${CSS}-badge`}>{badge}</span>}
+    </>
+  )
+  if (onToggle === undefined) {
+    return <div className={`${CSS}-head ${CSS}-headStatic`}>{inner}</div>
+  }
+  return (
+    <button // exempt-ui01 bundle-purity contract forbids the value import that dsh-ui-kit needs
+      type="button"
+      className={`${CSS}-head`}
+      onClick={onToggle}
+      aria-expanded={expanded}
+      title={t(expanded ? 'action.collapse' : 'action.expand')}
+    >
+      {inner}
     </button>
   )
 }
@@ -245,7 +283,7 @@ function Head({ kind, label, path, detail, badge, onToggle, expanded, t }: {
 function detailOf(value: DisplayValue): string {
   const size = formatBytes(value.bytes)
   const dimensions = value.image === undefined ? '' : `${value.image.width}×${value.image.height}`
-  return [dimensions, size].filter(part => part.length > 0).join(' · ')
+  return [dimensions, size].filter(part => part.length > 0).join(', ')
 }
 
 /**

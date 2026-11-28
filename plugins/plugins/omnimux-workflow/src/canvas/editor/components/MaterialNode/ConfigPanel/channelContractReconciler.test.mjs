@@ -70,7 +70,7 @@ describe('Channel Contract and Adaptive Reconciler', () => {
       const byok = groups.find((g) => g.id === 'byok-fal');
       assert.ok(byok);
       assert.equal(byok.label, '我的 fal.ai');
-      assert.equal(byok.badge, '自备 API Key · 直连专线');
+      assert.equal(byok.badge, '自备 API Key / 直连专线');
       assert.equal(byok.chipLabel, '按需自付');
       assert.equal(byok.category, 'byok');
       assert.equal(byok.sourceType, 'byok');
@@ -369,7 +369,7 @@ describe('Channel Contract and Adaptive Reconciler', () => {
         settings,
       );
       assert.equal(state.isFallback, false);
-      assert.equal(state.triggerDisplayText, 'Seedance 2.0 · 我的 fal.ai');
+      assert.equal(state.triggerDisplayText, 'Seedance 2.0 / 我的 fal.ai');
     });
 
     it('returns isFallback: true when sourceType is byok but targetGroupId is missing', () => {
@@ -382,7 +382,7 @@ describe('Channel Contract and Adaptive Reconciler', () => {
       assert.equal(state.isFallback, true);
       assert.equal(state.invalidGroupId, null);
       assert.equal(state.invalidGroupLabel, '我的自备渠道');
-      assert.equal(state.triggerDisplayText, 'Seedance 2.0 · 我的自备渠道 (已失效)');
+      assert.equal(state.triggerDisplayText, 'Seedance 2.0 / 我的自备渠道 (已失效)');
       assert.equal(state.bannerMessage, '自备渠道已不可用，已自动匹配基准专线');
       assert.equal(state.actionLabel, '切换为官方标准版');
       assert.equal(state.runBlockedReason, '请配置自备 Key 或切换可用渠道');
@@ -401,7 +401,7 @@ describe('Channel Contract and Adaptive Reconciler', () => {
       );
       assert.equal(state.isFallback, true);
       assert.equal(state.invalidGroupId, 'byok-fal');
-      assert.equal(state.triggerDisplayText, 'Seedance 2.0 · 我的 fal.ai (已失效)');
+      assert.equal(state.triggerDisplayText, 'Seedance 2.0 / 我的 fal.ai (已失效)');
       assert.equal(state.bannerMessage, '自备渠道已不可用，已自动匹配基准专线');
       assert.equal(state.actionLabel, '切换为官方标准版');
       assert.equal(state.recommendedOfficialGroupId, 'standard');

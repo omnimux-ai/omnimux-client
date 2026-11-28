@@ -659,8 +659,8 @@ describe('AppTab Form Widgets Engine (Issue #2607)', () => {
       assert.doesNotMatch(src, /工程默认 · 作者推荐/, 'AppTab.jsx 绝不能包含 "(工程默认 · 作者推荐)"')
       // 2. 下拉菜单首项副标题展示为 "工程预设推荐模型"
       assert.match(src, /工程预设推荐模型/, '下拉首项副标题展示极简推荐说明')
-      // 3. 收起态按钮文本使用纯净模型名称，无括号后缀
-      assert.match(src, /defaultModelName \|\| 'Seedance 2\.0'/, '首部收起态直接展示纯净模型名称')
+      // 3. 收起态按钮文本使用纯净模型名称（或明确目录加载/不可用提示），不再硬编码兜底 Seedance 2.0
+      assert.match(src, /defaultModelName \|\| \(catalogStatus === 'loading'/, '首部收起态直接展示真实默认模型名或诚实状态')
       // 4. 下拉项首项主标题直接展示纯净模型名称
       assert.doesNotMatch(src, /智能推荐 \(默认\)/, '彻底消灭因 nodes 缺失而回退为智能推荐')
     })

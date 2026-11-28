@@ -25,6 +25,7 @@ before(async () => {
   await build({
     stdin: {
       contents: `export { MediaViewerTab } from './MediaViewerTab.jsx';
+export { useMediaGenerationConfig, MediaConfigControls } from './MediaConfigControls.jsx';
 export { getGlobalMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
 export { peekComposerPrefill, resetComposerPrefill } from '../../../omnimux/src/client/media-viewer/composer-prefill.js';`,
       resolveDir: here,
@@ -44,7 +45,8 @@ export { peekComposerPrefill, resetComposerPrefill } from '../../../omnimux/src/
           contents: `import React from 'react';
 export const GenWaveCard = () => React.createElement('div', { className: 'stub-genwave' });
 export const Button = (props) => React.createElement('button', props, props.children);
-export const Card = (props) => React.createElement('div', props, props.children);`,
+export const Card = (props) => React.createElement('div', props, props.children);
+export const ConfirmModal = (props) => props.open ? React.createElement('div', { role: 'dialog', 'aria-label': props.title }, props.message, React.createElement('button', { type: 'button', onClick: props.onClose }, props.cancelLabel || '取消'), React.createElement('button', { type: 'button', onClick: props.onConfirm }, props.confirmLabel || '确认')) : null;`,
         }));
       },
     }],
@@ -130,6 +132,9 @@ async function withMountedTab(run, options = {}) {
   globalThis.fetch = async (url, init) => {
     requests.push({ url: String(url), method: init && init.method ? init.method : 'GET' });
     if (String(url) === '/omnimux/model-catalog') {
+      if (typeof options.fetchCatalog === 'function') {
+        return options.fetchCatalog();
+      }
       if (options.catalogFailure) {
         return new Response('unavailable', { status: 503 });
       }
@@ -156,9 +161,15 @@ async function withMountedTab(run, options = {}) {
   try {
     root = createRoot(document.getElementById('root'));
     await act(async () => {
-      root.render(React.createElement(production.MediaViewerTab, { sessions, t }));
+      root.render(
+        typeof options.renderElement === 'function'
+          ? options.renderElement()
+          : React.createElement(production.MediaViewerTab, { sessions, t }),
+      );
     });
-    await act(async () => { await new Promise((resolvePromise) => setTimeout(resolvePromise, 30)); });
+    if (!options.skipInitialFlush) {
+      await act(async () => { await new Promise((resolvePromise) => setTimeout(resolvePromise, 30)); });
+    }
     await run({
       dom,
       act,
@@ -243,5 +254,145 @@ test('↑/↓ 在单图模式切换素材，输入框聚焦时不拦截', async 
     const focusedBefore = document.querySelector('.omx-mv-display img').getAttribute('src');
     await keydown('ArrowDown');
     assert.equal(document.querySelector('.omx-mv-display img').getAttribute('src'), focusedBefore);
+  });
+});
+
+test('缩略图加载失败显示占位，同项 URL 替换后自动恢复图片', async () => {
+  await withMountedTab(async ({ dom, store }) => {
+    const thumbSelector = '.omx-mv-thumbnails-rail__item[title="第一张：白色瓷杯"]';
+    const thumbItem = document.querySelector(thumbSelector);
+    assert.ok(thumbItem, 'missing m1 thumbnail item');
+    const initialImg = thumbItem.querySelector('img');
+    assert.ok(initialImg, 'expected initial thumbnail img');
+
+    await act(async () => {
+      initialImg.dispatchEvent(new dom.window.Event('error'));
+    });
+
+    const fallback = thumbItem.querySelector('.omx-mv-thumbnails-rail__fallback');
+    assert.equal(fallback?.textContent, '无法加载');
+    assert.equal(thumbItem.querySelector('img'), null);
+
+    const replacedUrl = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%228%22 height=%228%22/%3E';
+    await act(async () => {
+      store.addMedia(mediaItem('m1', 1000, '第一张：白色瓷杯', { groupId: 'g1', url: replacedUrl }));
+    });
+
+    const recoveredItem = document.querySelector(thumbSelector);
+    assert.equal(recoveredItem.querySelector('.omx-mv-thumbnails-rail__fallback'), null);
+    const recoveredImg = recoveredItem.querySelector('img');
+    assert.ok(recoveredImg, 'expected recovered thumbnail img after URL replacement');
+    assert.equal(recoveredImg.getAttribute('src'), replacedUrl);
+  });
+});
+
+test('useMediaGenerationConfig 在视频目录异步到达后采用模型默认时长 20s，用户手动选择后保持选择', async () => {
+  let resolveCatalogFetch;
+  function Probe() {
+    const config = production.useMediaGenerationConfig({ initialMode: 'video' });
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(production.MediaConfigControls, { config, showModeSwitch: false }),
+      React.createElement('output', { id: 'duration-probe' }, JSON.stringify({
+        duration: config.duration,
+        params: config.params,
+      })),
+    );
+  }
+
+  await withMountedTab(async () => {
+    const readProbe = () => JSON.parse(document.getElementById('duration-probe').textContent);
+    assert.equal(readProbe().duration, 5);
+    assert.equal(readProbe().params.duration, 5);
+
+    await act(async () => {
+      resolveCatalogFetch(new Response(JSON.stringify({
+        image: [],
+        video: [{
+          id: 'synthetic-video-20s',
+          label: 'Synthetic Video 20s',
+          family: 'qa',
+          parameters: {
+            aspectRatio: { defaultValue: '16:9', options: ['16:9'] },
+            resolution: { defaultValue: '720p', options: ['720p'] },
+            duration: { options: [5], range: { min: 4, step: 2 }, defaultValue: 20 },
+          },
+          channelGroups: [{ id: 'standard', label: '标准版', default: true }],
+          operations: [{ id: 'text_to_video', output: { type: 'video' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', min: 1, max: 1 }] }],
+        }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+
+    assert.equal(readProbe().duration, 20);
+    assert.equal(readProbe().params.duration, 20);
+
+    const triggerBtn = document.getElementById('paramSummaryTriggerBtn');
+    assert.ok(triggerBtn);
+    await act(async () => { triggerBtn.click(); });
+    const pill6s = [...document.querySelectorAll('.omx-mode-pill')].find((btn) => btn.textContent.trim() === '6s');
+    assert.ok(pill6s, 'expected 6s duration pill');
+    await act(async () => { pill6s.click(); });
+
+    assert.equal(readProbe().duration, 6);
+    assert.equal(readProbe().params.duration, 6);
+  }, {
+    skipInitialFlush: true,
+    fetchCatalog: () => new Promise((resolvePromise) => { resolveCatalogFetch = resolvePromise; }),
+    renderElement: () => React.createElement(Probe),
+  });
+});
+
+test('useMediaGenerationConfig 支持模型 allowAuto (-1) 与 fixed:-1 渠道并渲染「自动」', async () => {
+  function Probe() {
+    const config = production.useMediaGenerationConfig({ initialMode: 'video' });
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(production.MediaConfigControls, { config, showModeSwitch: false }),
+      React.createElement('output', { id: 'auto-probe' }, JSON.stringify({
+        duration: config.duration,
+        params: config.params,
+      })),
+    );
+  }
+
+  await withMountedTab(async () => {
+    const readAuto = () => JSON.parse(document.getElementById('auto-probe').textContent);
+    assert.equal(readAuto().duration, -1);
+    assert.equal(readAuto().params.duration, -1);
+
+    const triggerBtn = document.getElementById('paramSummaryTriggerBtn');
+    assert.ok(triggerBtn);
+    await act(async () => { triggerBtn.click(); });
+    assert.match(document.body.textContent, /自动/);
+  }, {
+    fetchCatalog: () => Promise.resolve(new Response(JSON.stringify({
+      image: [],
+      video: [{
+        id: 'synthetic-video-auto',
+        label: 'Synthetic Video Auto',
+        family: 'qa',
+        parameters: {
+          aspectRatio: { defaultValue: '16:9', options: ['16:9'] },
+          resolution: { defaultValue: '720p', options: ['720p'] },
+          duration: {
+            range: { min: 4, max: 30, step: 1 },
+            defaultValue: 5,
+            allowAuto: true,
+            options: [{ value: -1, label: '自适应 (-1)' }],
+          },
+        },
+        channelGroups: [{
+          id: 'auto-only',
+          label: '智能版',
+          default: true,
+          constraints: { parameters: { duration: { fixed: -1 } } },
+        }],
+        operations: [{ id: 'text_to_video', output: { type: 'video' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', min: 1, max: 1 }] }],
+      }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })),
+    renderElement: () => React.createElement(Probe),
   });
 });

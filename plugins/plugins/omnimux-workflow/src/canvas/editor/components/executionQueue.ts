@@ -6,8 +6,8 @@
  * 不排队、不暂停、不取消、不改并发上限，只是把既有状态整理成可读列表。
  *
  * 两条不伪造数据的规则：
- *  1. 节点显示名按「画布文档 label → node_start 上报 label → nodeId」逐级回退，
- *     全都没有时显示 id，而不是编一个名字；
+ *  1. 节点显示名按「画布文档 label → node_start 上报 label → 默认兜底标签」逐级回退，
+ *     不把内部节点 ID 裸露到用户界面；
  *  2. 耗时区分来源：调度器上报的 `durationMs` 记 `host`，界面观测的时间差记
  *     `observed`，UI 必须分别标注，不能把近似值冒充成权威值。
  */
@@ -29,7 +29,7 @@ export type QueueDurationSource = 'host' | 'observed';
 
 export interface QueueNodeRow {
   nodeId: string;
-  /** 展示名：画布 label → 事件 label → nodeId。 */
+  /** 展示名：画布 label → 事件 label → 兜底展示名。 */
   label: string;
   status: NodeExecutionApiStatus;
   progress?: number;
@@ -78,6 +78,8 @@ export interface ExecutionQueueInput {
   runs: readonly ExecutionRun[];
   /** nodeId → 画布文档里的展示名。 */
   nodeLabels?: ReadonlyMap<string, string>;
+  /** 节点缺少展示名时的本地化兜底标签。 */
+  unnamedLabel?: string;
   /** 可注入时钟，便于测试；缺省取 Date.now()。 */
   now?: number;
 }
@@ -100,11 +102,12 @@ function toNodeRow(
   record: ExecutionNodeRecord,
   nodeLabels: ReadonlyMap<string, string> | undefined,
   now: number,
+  unnamedLabel: string,
 ): QueueNodeRow {
   const { durationMs, durationSource } = nodeDuration(record, now);
   return {
     nodeId: record.nodeId,
-    label: nodeLabels?.get(record.nodeId) ?? record.label ?? record.nodeId,
+    label: nodeLabels?.get(record.nodeId)?.trim() || record.label?.trim() || unnamedLabel,
     status: record.status,
     progress: record.progress,
     message: record.message,
@@ -118,8 +121,9 @@ function toRunRow(
   run: ExecutionRun,
   nodeLabels: ReadonlyMap<string, string> | undefined,
   now: number,
+  unnamedLabel: string,
 ): QueueRunRow {
-  const nodes = Object.values(run.nodeRecords ?? {}).map((record) => toNodeRow(record, nodeLabels, now));
+  const nodes = Object.values(run.nodeRecords ?? {}).map((record) => toNodeRow(record, nodeLabels, now, unnamedLabel));
   const observedEnd = run.observedCompletedAt;
   const runDuration = typeof run.observedStartedAt === 'number'
     ? { durationMs: Math.max(0, (observedEnd ?? now) - run.observedStartedAt), durationSource: 'observed' as const }
@@ -143,16 +147,17 @@ function toRunRow(
 /** 按四区整理执行状态；纯只读，不改动任何入参。 */
 export function buildExecutionQueueView(input: ExecutionQueueInput): ExecutionQueueView {
   const now = input.now ?? Date.now();
+  const unnamedLabel = input.unnamedLabel?.trim() || '未命名节点';
   const live = input.runs.filter((run) => LIVE_STATUS_SET.has(run.status));
   const terminal = input.runs.filter((run) => TERMINAL_STATUS_SET.has(run.status));
 
-  const queue = live.map((run) => toRunRow(run, input.nodeLabels, now));
+  const queue = live.map((run) => toRunRow(run, input.nodeLabels, now, unnamedLabel));
   const pending: QueueNodeRow[] = [];
   const running: QueueNodeRow[] = [];
   let unreportedPending = 0;
 
   for (const run of live) {
-    const rows = Object.values(run.nodeRecords ?? {}).map((record) => toNodeRow(record, input.nodeLabels, now));
+    const rows = Object.values(run.nodeRecords ?? {}).map((record) => toNodeRow(record, input.nodeLabels, now, unnamedLabel));
     const namedPending = rows.filter((row) => row.status === 'pending').length;
     pending.push(...rows.filter((row) => row.status === 'pending'));
     running.push(...rows.filter((row) => row.status === 'running'));
@@ -163,7 +168,7 @@ export function buildExecutionQueueView(input: ExecutionQueueInput): ExecutionQu
     queue,
     pending,
     running,
-    history: terminal.map((run) => toRunRow(run, input.nodeLabels, now)).reverse(),
+    history: terminal.map((run) => toRunRow(run, input.nodeLabels, now, unnamedLabel)).reverse(),
     unreportedPending,
   };
 }
