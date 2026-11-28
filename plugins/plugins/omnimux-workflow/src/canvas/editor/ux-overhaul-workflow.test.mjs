@@ -729,6 +729,28 @@ describe('UX overhaul regression: omnimux-workflow', () => {
         bottom: node.position.y + dims.height,
       };
     };
+    const toNodeBoxes = (node) => {
+      const dims = resolveNodeDimensions(node);
+      const boxes = [
+        {
+          left: node.position.x,
+          right: node.position.x + dims.width,
+          top: node.position.y,
+          bottom: node.position.y + dims.height,
+        },
+      ];
+      if (dims.headerOffset > 0) {
+        boxes.push({
+          left: node.position.x,
+          right: node.position.x + Math.min(dims.width + 8, 222),
+          top: node.position.y - dims.headerOffset,
+          bottom: node.position.y,
+        });
+      }
+      return boxes;
+    };
+    const anyBoxOverlaps = (aBoxes, bBoxes, pad = 18) =>
+      aBoxes.some((a) => bBoxes.some((b) => boxesOverlap(a, b, pad)));
 
     // 15 consecutive tables (380x280, unmeasured) must never overlap
     const tables = [];
@@ -739,7 +761,7 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     for (let i = 0; i < tables.length; i += 1) {
       for (let j = i + 1; j < tables.length; j += 1) {
         assert.equal(
-          boxesOverlap(toFootprint(tables[i]), toFootprint(tables[j])),
+          anyBoxOverlaps(toNodeBoxes(tables[i]), toNodeBoxes(tables[j])),
           false,
           `table ${i} and table ${j} must not overlap`,
         );
@@ -761,7 +783,7 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     for (let i = 0; i < mixed.length; i += 1) {
       for (let j = i + 1; j < mixed.length; j += 1) {
         assert.equal(
-          boxesOverlap(toFootprint(mixed[i]), toFootprint(mixed[j])),
+          anyBoxOverlaps(toNodeBoxes(mixed[i]), toNodeBoxes(mixed[j])),
           false,
           `mixed node ${i} and ${j} must not overlap`,
         );
@@ -786,45 +808,124 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     // Expanded group title bar sits above node.position.y scaled by inverseScale (38px at zoom=1, 76px at zoom=0.5)
     assert.match(editorSrc, /measureRelativeNodeBatchBounds\(plan\.addNodes\)/);
     assert.match(editorSrc, /planViewportSpawnPosition\(\{[\s\S]*?zoom/);
+
+    assert.deepEqual(
+      resolveNodeDimensions({ type: 'material', data: { materialType: 'document' }, position: { x: 0, y: 0 } }),
+      { width: 350, height: 350, headerOffset: 28 },
+    );
+
+    // Bidirectional 50%-zoom vertical group title test: clear at zoom=1, collides & moves at zoom=0.5
     const expandedGroupBelow = { id: 'grp-title', type: 'group', position: { x: 300, y: 560 }, style: { width: 400, height: 300 }, data: {} };
-    for (const zoom of [1, 0.5]) {
-      const titleHeight = Math.ceil(38 * (1 / zoom));
-      const groupTitleBox = { left: 300, right: 700, top: 560 - titleHeight, bottom: 860 };
-      const tableAboveGroup = planViewportSpawnPosition({
-        center: { x: 500, y: 390 },
-        existingNodes: [expandedGroupBelow],
-        nodeType: 'table',
-        zoom,
-      });
-      const tableBox = toFootprint({ type: 'table', position: tableAboveGroup });
-      assert.equal(boxesOverlap(tableBox, groupTitleBox), false, `must avoid expanded group title bar at zoom=${zoom}`);
+    assert.deepEqual(
+      planViewportSpawnPosition({ center: { x: 500, y: 360 }, existingNodes: [expandedGroupBelow], nodeType: 'table', zoom: 1 }),
+      { x: 310, y: 220 },
+    );
+    const halfZoomTablePos = planViewportSpawnPosition({
+      center: { x: 500, y: 360 },
+      existingNodes: [expandedGroupBelow],
+      nodeType: 'table',
+      zoom: 0.5,
+    });
+    assert.notDeepEqual(halfZoomTablePos, { x: 310, y: 220 });
+    const halfZoomGroupTitle = { left: 312, right: 312 + Math.ceil((84 + 42) * 2), top: 560 - 76, bottom: 560 };
+    assert.equal(boxesOverlap(toFootprint({ type: 'table', position: halfZoomTablePos }), halfZoomGroupTitle), false);
+
+    // 50%-zoom horizontal group title overhang test: clear of body edge at zoom=1, avoids overhanging title at zoom=0.5
+    const longTitleGroup = {
+      id: 'grp-overhang',
+      type: 'group',
+      position: { x: 300, y: 250 },
+      style: { width: 400, height: 300 },
+      data: { title: 'Long Group Title Extending Past Right Edge' },
+    };
+    assert.deepEqual(
+      planViewportSpawnPosition({ center: { x: 908, y: 390 }, existingNodes: [longTitleGroup], nodeType: 'table', zoom: 1 }),
+      { x: 718, y: 250 },
+    );
+    const overhangPos = planViewportSpawnPosition({
+      center: { x: 908, y: 390 },
+      existingNodes: [longTitleGroup],
+      nodeType: 'table',
+      zoom: 0.5,
+    });
+    assert.notDeepEqual(overhangPos, { x: 718, y: 250 });
+    const longGroupTitleBox = { left: 312, right: 312 + 242 * 2, top: 250 - 76, bottom: 250 };
+    const overhangTableBoxes = [
+      { left: overhangPos.x, right: overhangPos.x + 380, top: overhangPos.y, bottom: overhangPos.y + 280 },
+      { left: overhangPos.x, right: overhangPos.x + 222 * 2, top: overhangPos.y - 56, bottom: overhangPos.y },
+    ];
+    for (const box of overhangTableBoxes) {
+      assert.equal(boxesOverlap(box, longGroupTitleBox), false, 'must avoid 50%-zoom horizontal group title overhang');
     }
 
-    // Multi-file toolbar import computes batch footprint after picker and avoids placing later files inside a group
-    const batchPlan = planStandaloneImportNodes({
+    // Two-PNG 50%-zoom batch header test + Two-JSON document batch test
+    const pngBatch = planStandaloneImportNodes({
       files: [
         { id: 'img-1', name: 'one.png', materialType: 'image', relativePath: 'one.png', workspaceId: 'ws-test' },
         { id: 'img-2', name: 'two.png', materialType: 'image', relativePath: 'two.png', workspaceId: 'ws-test' },
       ],
       origin: { x: 0, y: 0 },
     });
-    const batchBounds = measureRelativeNodeBatchBounds(batchPlan.addNodes);
-    const secondFileGroupObstacle = { id: 'grp-second', type: 'group', position: { x: 325, y: 635 }, style: { width: 400, height: 300 }, data: {} };
-    const batchOrigin = planViewportSpawnPosition({
+    const pngBounds = measureRelativeNodeBatchBounds(pngBatch.addNodes);
+    const groupAbove = { id: 'grp-above', type: 'group', position: { x: 300, y: 0 }, style: { width: 400, height: 300 }, data: {} };
+    const pngBatchCenter = { x: 500, y: 346 + Math.round(pngBounds.height / 2) };
+    assert.deepEqual(
+      planViewportSpawnPosition({
+        center: pngBatchCenter,
+        existingNodes: [groupAbove],
+        nodeWidth: pngBounds.width,
+        nodeHeight: pngBounds.height,
+        headerOffset: pngBounds.headerOffset,
+        zoom: 1,
+      }),
+      { x: 325, y: 346 },
+    );
+    const pngBatchHalfZoom = planViewportSpawnPosition({
+      center: pngBatchCenter,
+      existingNodes: [groupAbove],
+      nodeWidth: pngBounds.width,
+      nodeHeight: pngBounds.height,
+      headerOffset: pngBounds.headerOffset,
+      zoom: 0.5,
+    });
+    assert.notDeepEqual(pngBatchHalfZoom, { x: 325, y: 346 });
+    assert.equal(
+      boxesOverlap(
+        { left: pngBatchHalfZoom.x, right: pngBatchHalfZoom.x + pngBounds.width, top: pngBatchHalfZoom.y - 56, bottom: pngBatchHalfZoom.y + pngBounds.height },
+        { left: 300, right: 700, top: 0, bottom: 300 },
+      ),
+      false,
+      'two-PNG batch at zoom=0.5 must keep 56px scaled header clear of groupAbove bottom',
+    );
+
+    const docPlan = planStandaloneImportNodes({
+      files: [
+        { id: 'doc-1', name: 'a.json', materialType: 'document', relativePath: 'a.json', workspaceId: 'ws-test' },
+        { id: 'doc-2', name: 'b.json', materialType: 'document', relativePath: 'b.json', workspaceId: 'ws-test' },
+      ],
+      origin: { x: 0, y: 0 },
+    });
+    const docBounds = measureRelativeNodeBatchBounds(docPlan.addNodes);
+    assert.equal(docBounds.height, docPlan.addNodes[1].position.y + 350);
+    const docGroupObstacle = { id: 'grp-doc', type: 'group', position: { x: 325, y: 900 }, style: { width: 400, height: 300 }, data: {} };
+    const docOrigin = planViewportSpawnPosition({
       center: { x: 500, y: 400 },
-      existingNodes: [secondFileGroupObstacle],
-      nodeWidth: batchBounds.width,
-      nodeHeight: batchBounds.height,
-      headerOffset: batchBounds.headerOffset,
+      existingNodes: [docGroupObstacle],
+      nodeWidth: docBounds.width,
+      nodeHeight: docBounds.height,
+      headerOffset: docBounds.headerOffset,
       zoom: 1,
     });
-    const obstacleWithTitle = { left: 325, right: 725, top: 635 - 38, bottom: 935 };
-    for (const importedNode of batchPlan.addNodes) {
+    for (const docNode of docPlan.addNodes) {
       const shiftedBox = toFootprint({
-        ...importedNode,
-        position: { x: importedNode.position.x + batchOrigin.x, y: importedNode.position.y + batchOrigin.y },
+        ...docNode,
+        position: { x: docNode.position.x + docOrigin.x, y: docNode.position.y + docOrigin.y },
       });
-      assert.equal(boxesOverlap(shiftedBox, obstacleWithTitle), false, 'multi-file import node must not overlap group or its title');
+      assert.equal(
+        boxesOverlap(shiftedBox, { left: 325, right: 725, top: 900 - 38, bottom: 1200 }),
+        false,
+        'two-JSON document batch must not overlap obstacle below',
+      );
     }
   });
 });

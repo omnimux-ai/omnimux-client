@@ -260,6 +260,10 @@ export function resolveNodeDimensions(node: NodeSpatialInfo): {
     } else if (materialType === 'audio') {
       defaultWidth = 350;
       defaultHeight = 150;
+    } else {
+      // Aligns with nodeSizeConfig.ts default ('square') for 'document' and other material subtypes.
+      defaultWidth = 350;
+      defaultHeight = 350;
     }
   }
 
@@ -771,7 +775,7 @@ export function formatGroupDeleteConfirmMessage(
 
 export interface ViewportSpawnOptions {
   center: { x: number; y: number };
-  existingNodes?: ReadonlyArray<NodeSpatialInfo & { parentId?: string; hidden?: boolean }>;
+  existingNodes?: ReadonlyArray<NodeSpatialInfo & { parentId?: string; hidden?: boolean; selected?: boolean }>;
   nodeType?: string;
   nodeWidth?: number;
   nodeHeight?: number;
@@ -781,7 +785,73 @@ export interface ViewportSpawnOptions {
 }
 
 const SPAWN_COL_OFFSETS = [0, 1, -1] as const;
-const EXPANDED_GROUP_TITLE_HEIGHT = GROUP_HEADER_HEIGHT + 10;
+const NODE_TITLE_MAX_LABEL_WIDTH = 180;
+const NODE_TITLE_CHROME_WIDTH = 28;
+const NODE_TITLE_BADGE_WIDTH = 14;
+const GROUP_TITLE_INSET = 10;
+const GROUP_TITLE_CHROME_WIDTH = 42;
+const GROUP_TITLE_MAX_LABEL_WIDTH = 200;
+const GROUP_TITLE_SELECTED_EXTRA = 24;
+
+type OccupiedBox = { left: number; right: number; top: number; bottom: number };
+
+function estimateTitleLabelWidth(label: unknown, limit: number, fallbackWidth = 84): number {
+  if (typeof label !== 'string' || label.trim().length === 0) return fallbackWidth;
+  return /^[\x20-\x7e\u3400-\u9fff]+$/u.test(label)
+    ? Math.min(limit, label.length * 14)
+    : limit;
+}
+
+function buildOccupiedNodeBoxes(
+  node: NodeSpatialInfo & { selected?: boolean },
+  invScale: number,
+): OccupiedBox[] {
+  const normalized = node.type === 'group' ? projectGroupDimensions(node) : node;
+  const dims = resolveNodeDimensions(normalized);
+  const body: OccupiedBox = {
+    left: normalized.position.x,
+    right: normalized.position.x + dims.width,
+    top: normalized.position.y,
+    bottom: normalized.position.y + dims.height,
+  };
+  const data = (normalized.data || {}) as Record<string, unknown>;
+  if (normalized.type === 'group') {
+    const isCollapsed = Boolean(data.isCollapsed);
+    const titleWidth = estimateTitleLabelWidth(data.title, GROUP_TITLE_MAX_LABEL_WIDTH)
+      + GROUP_TITLE_CHROME_WIDTH
+      + (node.selected ? GROUP_TITLE_SELECTED_EXTRA : 0);
+    const left = normalized.position.x + GROUP_CHROME_INSET;
+    const titleBox: OccupiedBox = isCollapsed
+      ? {
+          left,
+          right: left + Math.ceil(titleWidth * invScale),
+          top: normalized.position.y + GROUP_TITLE_INSET + GROUP_HEADER_HEIGHT - Math.ceil(GROUP_HEADER_HEIGHT * invScale),
+          bottom: normalized.position.y + GROUP_TITLE_INSET + GROUP_HEADER_HEIGHT,
+        }
+      : {
+          left,
+          right: left + Math.ceil(titleWidth * invScale),
+          top: normalized.position.y - Math.ceil((GROUP_HEADER_HEIGHT + GROUP_TITLE_INSET) * invScale),
+          bottom: normalized.position.y,
+        };
+    return [body, titleBox];
+  }
+  if (dims.headerOffset > 0) {
+    const label = normalized.type === 'material' ? data.label : (data.label || data.title);
+    const titleWidth = Math.min(
+      dims.width + 8,
+      estimateTitleLabelWidth(label, NODE_TITLE_MAX_LABEL_WIDTH) + NODE_TITLE_CHROME_WIDTH + NODE_TITLE_BADGE_WIDTH,
+    );
+    const titleBox: OccupiedBox = {
+      left: normalized.position.x,
+      right: normalized.position.x + Math.ceil(titleWidth * invScale),
+      top: normalized.position.y - Math.ceil(dims.headerOffset * invScale),
+      bottom: normalized.position.y,
+    };
+    return [body, titleBox];
+  }
+  return [body];
+}
 
 export function measureRelativeNodeBatchBounds(
   nodes: ReadonlyArray<NodeSpatialInfo>,
@@ -831,8 +901,8 @@ export function resolveSpawnNodeDimensions(nodeType?: string): {
 
 /**
  * Pick the first viewport-centered 3-column shelf position that does not
- * collide with any visible top-level canvas node or group, falling back
- * strictly below all existing boxes when every finite shelf slot is occupied.
+ * collide with any visible top-level canvas node, group, or zoom-scaled title bar,
+ * falling back strictly below all occupied boxes when every finite shelf slot collides.
  */
 export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: number; y: number } {
   const defaults = resolveSpawnNodeDimensions(options.nodeType);
@@ -840,30 +910,23 @@ export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: n
   const nodeHeight = options.nodeHeight ?? defaults.height;
   const headerOffset = options.headerOffset ?? defaults.headerOffset;
   const gap = options.gap ?? 36;
-  const stepX = nodeWidth + gap;
-  const stepY = nodeHeight + headerOffset + gap;
+  const invScale = inverseScaleForZoom(options.zoom ?? 1);
+  const scaledHeaderOffset = headerOffset > 0 ? Math.ceil(headerOffset * invScale) : 0;
+  const incomingTitleWidth = headerOffset > 0
+    ? Math.ceil(
+        Math.min(nodeWidth + 8, NODE_TITLE_MAX_LABEL_WIDTH + NODE_TITLE_CHROME_WIDTH + NODE_TITLE_BADGE_WIDTH)
+        * invScale,
+      )
+    : 0;
+  const stepX = Math.max(nodeWidth, incomingTitleWidth) + gap;
+  const stepY = nodeHeight + scaledHeaderOffset + gap;
   const pad = Math.floor(gap / 2);
   const baseX = Math.round(options.center.x - nodeWidth / 2);
   const baseY = Math.round(options.center.y - nodeHeight / 2);
 
-  const invScale = inverseScaleForZoom(options.zoom ?? 1);
   const occupied = (options.existingNodes ?? [])
     .filter((node) => !node.parentId && !node.hidden && node.position)
-    .map((node) => {
-      const normalized = node.type === 'group' ? projectGroupDimensions(node) : node;
-      const dims = resolveNodeDimensions(normalized);
-      const isExpandedGroup = normalized.type === 'group'
-        && !Boolean((normalized.data as Record<string, unknown> | undefined)?.isCollapsed);
-      const topOffset = isExpandedGroup
-        ? Math.ceil(EXPANDED_GROUP_TITLE_HEIGHT * invScale)
-        : dims.headerOffset;
-      return {
-        left: normalized.position.x,
-        right: normalized.position.x + dims.width,
-        top: normalized.position.y - topOffset,
-        bottom: normalized.position.y + dims.height,
-      };
-    });
+    .flatMap((node) => buildOccupiedNodeBoxes(node, invScale));
 
   const maxAttempts = occupied.length + 32;
   for (let slot = 0; slot < maxAttempts; slot += 1) {
@@ -871,16 +934,30 @@ export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: n
     const row = Math.floor(slot / 3);
     const candidateX = baseX + colOffset * stepX;
     const candidateY = baseY + row * stepY;
-    const candidateLeft = candidateX;
-    const candidateRight = candidateX + nodeWidth;
-    const candidateTop = candidateY - headerOffset;
-    const candidateBottom = candidateY + nodeHeight;
-    const intersects = occupied.some((box) => (
-      candidateLeft < box.right + pad
-      && candidateRight + pad > box.left
-      && candidateTop < box.bottom + pad
-      && candidateBottom + pad > box.top
-    ));
+    const candidateBoxes: OccupiedBox[] = [
+      {
+        left: candidateX,
+        right: candidateX + nodeWidth,
+        top: candidateY,
+        bottom: candidateY + nodeHeight,
+      },
+    ];
+    if (scaledHeaderOffset > 0) {
+      candidateBoxes.push({
+        left: candidateX,
+        right: candidateX + incomingTitleWidth,
+        top: candidateY - scaledHeaderOffset,
+        bottom: candidateY,
+      });
+    }
+    const intersects = candidateBoxes.some((cBox) =>
+      occupied.some((box) => (
+        cBox.left < box.right + pad
+        && cBox.right + pad > box.left
+        && cBox.top < box.bottom + pad
+        && cBox.bottom + pad > box.top
+      )),
+    );
     if (!intersects) {
       return { x: candidateX, y: candidateY };
     }
@@ -889,7 +966,7 @@ export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: n
   const maxBottom = occupied.reduce((max, box) => Math.max(max, box.bottom), baseY);
   return {
     x: baseX,
-    y: Math.ceil(maxBottom + gap + headerOffset),
+    y: Math.ceil(maxBottom + gap + scaledHeaderOffset),
   };
 }
 
