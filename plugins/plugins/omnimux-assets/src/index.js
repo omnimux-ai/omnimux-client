@@ -1,4 +1,5 @@
 import { createAssetsDispatcher, registerAssetsRoutes } from './http-routes.js'
+import { createArtifactPromoter } from './artifact-promotion.js'
 import { createArtifactStore } from './artifacts.js'
 import { createCloudCatalog } from './cloud-catalog.js'
 import { createLibraryStore } from './library.js'
@@ -169,8 +170,8 @@ export function apply(ctx, config) {
   // changed 事件的唯一出口：lrev/arev 取自同一对活跃 store，op 区分新建与追加，
   // 载荷形态与 assets_create / assets_update 工具保持一致。
   /**
-   * @param {'create' | 'update'} op
-   * @param {{ id: string, type: string }} asset
+   * @param {'create' | 'update' | 'delete'} op
+   * @param {{ id: string, type?: string }} asset
    */
   const emitChanged = (op, asset) => {
     ctx.get?.('hubEvents')?.emit({
@@ -180,11 +181,18 @@ export function apply(ctx, config) {
         arev: artifacts.revision(),
         op,
         ids: [asset.id],
-        assetType: asset.type,
+        assetType: asset?.type || 'custom',
         at: Date.now(),
       },
     })
   }
+
+  const promoter = createArtifactPromoter({
+    artifacts,
+    library,
+    paths,
+    onAssetChanged: emitChanged,
+  })
 
   const dispatcher = createAssetsDispatcher({
     mappings,
@@ -193,6 +201,7 @@ export function apply(ctx, config) {
     textVersions,
     cloud,
     paths,
+    promoter,
     onAssetChanged: emitChanged,
     getService: (name) => ctx.get?.(name),
   })
@@ -245,7 +254,7 @@ export function apply(ctx, config) {
         emitChanged('update', asset)
         return { asset }
       },
-      findBySource: (source) => library.findBySource(source),
+      findBySource: (source, opts) => library.findBySource(source, opts),
     })
   }
 
@@ -424,9 +433,9 @@ export function apply(ctx, config) {
   ctx.tools.register({
     name: 'assets_create',
     description:
-      'Create a new creative asset (character/scene/style/prop/knowledge/custom) in the OmniMux asset library. Materializes files into the managed vault under $DSH_HOME/omnimux/assets/data/files/<id>/ without altering user originals.',
+      'Create a new creative asset (character/scene/style/prop/knowledge/custom) in the OmniMux asset library, or idempotently promote a generated artifact by artifact_id. Materializes files into the managed vault under $DSH_HOME/omnimux/assets/data/files/<id>/ without altering user originals.',
     parameters: objectParams({
-      name: { type: 'string', required: true, description: 'Display name of the asset (1-40 characters, no slashes)' },
+      name: { type: 'string', description: 'Display name of the asset (required unless artifact_id is supplied; 1-40 characters, no slashes)' },
       type: {
         type: 'string',
         enum: ['character', 'scene', 'style', 'prop', 'knowledge', 'custom'],
@@ -443,27 +452,34 @@ export function apply(ctx, config) {
         items: { type: 'string' },
         description: 'Array of local file paths or relative paths to ingest into the managed asset vault',
       },
+      artifact_id: {
+        type: 'string',
+        description: 'Optional generated artifact id (art_…) to promote idempotently from the artifacts store',
+      },
     }),
     output: jsonOut,
     async execute(args) {
+      if (args && typeof args === 'object' && Object.hasOwn(args, 'artifact_id') && args.artifact_id !== undefined) {
+        const promoted = await promoter.promoteArtifact({
+          artifact_id: args.artifact_id,
+          name: args.name,
+          type: args.type,
+          description: args.description,
+          tags: args.tags,
+        })
+        return {
+          ok: true,
+          asset: promoted.asset,
+          ...(promoted.alreadyPromoted ? { already_promoted: true } : {}),
+        }
+      }
       const name = typeof args.name === 'string' ? args.name : ''
       const type = typeof args.type === 'string' ? args.type : 'custom'
       const description = typeof args.description === 'string' ? args.description : ''
       const tags = Array.isArray(args.tags) ? args.tags : []
       const files = Array.isArray(args.files) ? args.files : []
       const asset = await library.add({ name, type, description, tags, files })
-      const hubEvents = ctx.get?.('hubEvents')
-      hubEvents?.emit({
-        type: 'omnimux:assets:changed',
-        payload: {
-          lrev: library.revision(),
-          arev: artifacts.revision(),
-          op: 'create',
-          ids: [asset.id],
-          assetType: asset.type,
-          at: Date.now(),
-        },
-      })
+      emitChanged('create', asset)
       return { ok: true, asset }
     },
   })

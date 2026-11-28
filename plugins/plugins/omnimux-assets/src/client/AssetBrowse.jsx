@@ -98,6 +98,8 @@ export function AssetBrowse({ t, asset, onBack, onPreview, onEdit }) {
     setStack({ file: stack.file, path: parts.slice(0, index - 1).join('/') })
   }
 
+  const singleFolderRoot = initialStack(asset) !== null
+
   const files = Array.isArray(asset.files) ? asset.files : []
 
   return (
@@ -112,8 +114,12 @@ export function AssetBrowse({ t, asset, onBack, onPreview, onEdit }) {
               return
             }
             const parts = String(stack.path || '').split('/').filter(Boolean)
-            if (parts.length === 0) setStack(null)
-            else setStack({ file: stack.file, path: parts.slice(0, -1).join('/') })
+            if (parts.length === 0) {
+              if (singleFolderRoot) onBack()
+              else setStack(null)
+            } else {
+              setStack({ file: stack.file, path: parts.slice(0, -1).join('/') })
+            }
           }}
         >
           {t('browse.back')}

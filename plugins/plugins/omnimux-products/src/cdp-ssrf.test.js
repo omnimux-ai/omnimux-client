@@ -272,4 +272,71 @@ describe('omnimux-products CDP Fetch interception & IP-pinned proxy SSRF hardeni
 
     await page.close()
   })
+
+  it('blocks non-standard ports across isSafeBrowserRequestUrl, HTTP proxy, and CONNECT tunnel', async () => {
+    const publicDns = async () => [{ address: '93.184.216.34', family: 4 }]
+    assert.equal(await isSafeBrowserRequestUrl('https://example.com/', publicDns), true)
+    assert.equal(await isSafeBrowserRequestUrl('https://example.com:443/app', publicDns), true)
+    assert.equal(await isSafeBrowserRequestUrl('http://example.com:80/app', publicDns), true)
+    for (const bad of [
+      'https://example.com:8443/app',
+      'http://example.com:8080/app',
+      'http://example.com:443/app',
+      'https://example.com:80/app',
+      'wss://example.com:9222/devtools',
+    ]) {
+      assert.equal(await isSafeBrowserRequestUrl(bad, publicDns), false, `expected ${bad} to be rejected`)
+    }
+
+    let httpDialed = 0
+    let connectDialed = 0
+    const proxy = await createEphemeralPublicProxy({
+      resolver: publicDns,
+      httpRequestImpl: () => {
+        httpDialed += 1
+        return new EventEmitter()
+      },
+      connectImpl: () => {
+        connectDialed += 1
+        return new PassThrough()
+      },
+    })
+    try {
+      const proxyPort = Number(new URL(proxy.url).port)
+      const httpDeny = await new Promise((resolve, reject) => {
+        const req = httpRequest({
+          host: '127.0.0.1',
+          port: proxyPort,
+          method: 'GET',
+          path: 'http://example.com:8080/secret',
+        }, (res) => {
+          res.resume()
+          resolve(res.statusCode)
+        })
+        req.on('error', reject)
+        req.end()
+      })
+      assert.equal(httpDeny, 403)
+      assert.equal(httpDialed, 0)
+
+      const connectDeny = await new Promise((resolve, reject) => {
+        const sock = netConnect(proxyPort, '127.0.0.1', () => {
+          sock.write('CONNECT example.com:6379 HTTP/1.1\r\nHost: example.com:6379\r\n\r\n')
+        })
+        let buf = ''
+        sock.on('data', (chunk) => {
+          buf += chunk.toString('utf8')
+          if (buf.includes('\r\n\r\n')) {
+            sock.destroy()
+            resolve(buf)
+          }
+        })
+        sock.on('error', reject)
+      })
+      assert.match(String(connectDeny), /^HTTP\/1\.1 403 Forbidden/)
+      assert.equal(connectDialed, 0)
+    } finally {
+      await proxy.close()
+    }
+  })
 })

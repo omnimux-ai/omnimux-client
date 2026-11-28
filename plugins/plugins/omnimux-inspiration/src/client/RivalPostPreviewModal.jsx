@@ -144,7 +144,7 @@ export function RivalPostPreviewModal(props) {
             <iframe
               className="omnimux-rival-detail-player-frame"
               src={embedUrl}
-              title={`${author || t('rivalFeed.detail.title')} · ${platformLabel}`}
+              title={`${author || t('rivalFeed.detail.title')} ${platformLabel}`}
               loading="lazy"
               allow="encrypted-media; picture-in-picture; fullscreen"
               scrolling="auto"

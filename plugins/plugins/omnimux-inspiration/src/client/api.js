@@ -12,6 +12,7 @@ export async function inspirationRequest(path, opts = {}) {
     method: opts.method ?? 'GET',
     headers: opts.body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    ...(opts.credentials ? { credentials: opts.credentials } : {}),
     signal: opts.signal,
   })
   let json = {}

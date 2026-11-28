@@ -6,7 +6,7 @@
  * 单张失败只跳过这一张、整批失败回滚已写的文件。
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
@@ -30,6 +30,7 @@ function workDir() {
 }
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+const WEBP = Buffer.from('52494646080000005745425056503820', 'hex')
 
 /**
  * 每个地址一个响应。给字符串就是纯文本（类型不认识），给 Buffer 就是图片。
@@ -104,7 +105,7 @@ describe('products · persisting product images', () => {
     const mediaDir = join(root, 'omnimux', 'products', 'media')
     const { fetcher, calls } = stubFetcher({
       'https://cdn.example.com/a.png': { buffer: PNG },
-      'https://cdn.example.com/b.png': { buffer: PNG, mime: 'image/webp' },
+      'https://cdn.example.com/b.png': { buffer: WEBP, mime: 'image/webp' },
     })
 
     const rows = await persistProductImages({
@@ -169,7 +170,6 @@ describe('products · persisting product images', () => {
         write: async (file, buffer) => {
           calls += 1
           if (calls === 2) throw new Error('disk full')
-          const { writeFileSync } = await import('node:fs')
           writeFileSync(file, buffer)
         },
       },

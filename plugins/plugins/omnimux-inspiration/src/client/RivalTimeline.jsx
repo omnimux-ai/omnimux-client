@@ -22,12 +22,13 @@ import { RivalTimelineRow } from './RivalTimelineRow.jsx'
  *   onReplicate?: (card: Record<string, any>) => void,
  *   onDeconstruct?: (card: Record<string, any>) => void,
  *   onMarkDone?: (card: Record<string, any>) => void,
+ *   onUnmarkDone?: (card: Record<string, any>) => void,
  * }} props
  */
 export function RivalTimeline(props) {
   const {
-    cards, t, busyId, hasMore = false, loadingMore = false, canLoadMore, onLoadMore,
-    onDetail, onReplicate, onDeconstruct, onMarkDone,
+    cards, t, busyId, pendingDoneIds, hasMore = false, loadingMore = false, canLoadMore, onLoadMore,
+    onDetail, onReplicate, onDeconstruct, onMarkDone, onUnmarkDone,
   } = props
   const sentinelRef = useRef(null)
   const rows = sortTimelineRows(cards)
@@ -67,10 +68,12 @@ export function RivalTimeline(props) {
           card={card}
           t={t}
           busy={busyId === String(card?.id ?? '')}
+          donePending={Boolean(pendingDoneIds?.has?.(String(card?.id ?? '')))}
           onDetail={onDetail}
           onReplicate={onReplicate}
           onDeconstruct={onDeconstruct}
           onMarkDone={onMarkDone}
+          onUnmarkDone={onUnmarkDone}
         />
       ))}
       {loadingMore ? (

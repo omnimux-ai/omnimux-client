@@ -1152,4 +1152,31 @@ describe('link importer · ecommerce product images', () => {
     assert.ok(fields.images.includes('https://m.media-amazon.com/images/I/main-hires.jpg'))
     assert.equal(fields.images.some(u => isNoiseImageUrl(u)), false)
   })
+
+  it('readCapped streams HTML and cancels oversized chunked body without buffering all chunks', async () => {
+    let pulls = 0
+    let cancelled = false
+    const chunkText = `<p>${'x'.repeat(128 * 1024 - 7)}</p>`
+    const stream = new ReadableStream({
+      pull(controller) {
+        pulls += 1
+        const prefix = pulls === 1
+          ? '<!doctype html><html><head><title>Capped Demo Product</title><meta property="og:title" content="Capped Demo Product"/><meta property="og:description" content="Insulated travel mug for everyday commuting."/></head><body><h1>Capped Demo Product</h1>'
+          : ''
+        controller.enqueue(Buffer.from(`${prefix}${chunkText}`, 'utf8'))
+        if (pulls >= 30) controller.close()
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const draft = await importProductFromUrl({
+      url: 'https://shop.example.com/capped',
+      kind: 'physical',
+      fetcher: async () => new Response(stream, { status: 200, headers: { 'content-type': 'text/html' } }),
+    })
+    assert.equal(cancelled, true, 'oversized HTML body stream must be cancelled early')
+    assert.equal(pulls < 10, true, `expected early stream stop before pulling all 30 chunks, got ${pulls}`)
+    assert.equal(draft.name.includes('Capped Demo Product'), true)
+  })
 })

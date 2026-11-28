@@ -84,7 +84,7 @@ describe('AssetPreviewModal component contract and tokens compliance', () => {
     assert.equal(zh['modal.close'], '关闭预览')
     assert.equal(zh['modal.unsupportedMedia'], '当前文件格式不支持内嵌预览')
 
-    assert.equal(en['modal.addToConversation'], 'Add to Conversation')
+    assert.equal(en['modal.addToConversation'], 'Add to Chat')
     assert.equal(en['modal.addedToConversation'], 'Added')
     assert.equal(en['modal.close'], 'Close Preview')
     assert.equal(en['modal.unsupportedMedia'], 'Preview not supported for this file format')

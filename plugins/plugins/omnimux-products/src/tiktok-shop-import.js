@@ -590,13 +590,60 @@ function isUsableShopResult(payload, fields) {
 }
 
 /**
+ * @param {AbortSignal | undefined} signal
+ */
+function checkAborted(signal) {
+  if (signal?.aborted) {
+    throw createImportError('link-import-aborted', 'product link import aborted')
+  }
+}
+
+/**
+ * Invoke `socialData` with optional `AbortSignal` and stop waiting promptly if aborted.
+ * @param {(args: Record<string, unknown>, exec?: { signal?: AbortSignal }) => Promise<unknown>} socialData
+ * @param {Record<string, unknown>} payload
+ * @param {AbortSignal | undefined} signal
+ */
+async function callSocialData(socialData, payload, signal) {
+  checkAborted(signal)
+  const pending = Promise.resolve(signal ? socialData(payload, { signal }) : socialData(payload))
+  if (!signal) return pending
+  let racedOut = false
+  let onAbort
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => {
+      racedOut = true
+      reject(createImportError('link-import-aborted', 'product link import aborted'))
+    }
+    if (signal.aborted) onAbort()
+    else signal.addEventListener?.('abort', onAbort, { once: true })
+  })
+  pending.catch((error) => {
+    if (racedOut) {
+      const rawTag = typeof error?.code === 'string'
+        ? error.code
+        : (error instanceof Error ? error.name : 'unknown')
+      const safeTag = rawTag.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 48) || 'unknown'
+      console.warn('[omnimux-products] ignored late socialData error after abort:', `code=${safeTag}`)
+    }
+  })
+  try {
+    return await Promise.race([pending, aborted])
+  } finally {
+    if (onAbort) signal.removeEventListener?.('abort', onAbort)
+  }
+}
+
+/**
  * Fetch shop product detail through hub.socialData.
  * @param {{
  *   url: string,
- *   socialData: (args: Record<string, unknown>) => Promise<unknown>,
+ *   socialData: (args: Record<string, unknown>, exec?: { signal?: AbortSignal }) => Promise<unknown>,
+ *   signal?: AbortSignal,
  * }} input
  */
 export async function fetchTikTokShopProductViaHub(input) {
+  checkAborted(input?.signal)
   if (typeof input.socialData !== 'function') {
     throw new Error('hub socialData seam unavailable')
   }
@@ -604,15 +651,17 @@ export async function fetchTikTokShopProductViaHub(input) {
   if (!isTikTokShopProductUrl(url)) {
     throw new Error('not a TikTok Shop product url')
   }
+  const signal = input.signal
   let productId = extractShopProductId(url)
   const region = extractShopRegion(url) || 'SG'
 
   if (!productId) {
-    const linked = await input.socialData({
+    const linked = await callSocialData(input.socialData, {
       platform: 'tiktok',
       capability: 'shop_product_link',
       url,
-    })
+    }, signal)
+    checkAborted(signal)
     productId = pickProductIdFromLinkResult(linked) || ''
   }
 
@@ -631,19 +680,24 @@ export async function fetchTikTokShopProductViaHub(input) {
   let needFallback = false
 
   try {
-    const detail = await input.socialData({
+    const detail = await callSocialData(input.socialData, {
       platform: 'tiktok',
       capability: 'shop_product',
       id: productId,
       url,
       region,
-    })
+    }, signal)
+    checkAborted(signal)
     payload = unwrapSocialData(detail)
     fields = mapShopDetailToFields(payload, { url, productId, region })
     if (!isUsableShopResult(payload, fields)) {
       needFallback = true
     }
   } catch (error) {
+    checkAborted(signal)
+    if (/** @type {any} */ (error)?.code === 'link-import-aborted') {
+      throw error
+    }
     if (TERMINAL_HUB_ERROR_CODES.has(/** @type {any} */ (error)?.code)) {
       throw error
     }
@@ -651,16 +705,18 @@ export async function fetchTikTokShopProductViaHub(input) {
     needFallback = true
   }
 
+  checkAborted(signal)
   if (needFallback) {
     modelUsed = 'tiktok-shop-product'
     try {
-      const v1Detail = await input.socialData({
+      const v1Detail = await callSocialData(input.socialData, {
         platform: 'tiktok',
         capability: 'shop_product_v1',
         id: productId,
         url,
         region,
-      })
+      }, signal)
+      checkAborted(signal)
       const v1Payload = unwrapSocialData(v1Detail)
       const v1Fields = mapShopDetailToFields(v1Payload, { url, productId, region })
       if (!isUsableShopResult(v1Payload, v1Fields)) {
@@ -675,6 +731,10 @@ export async function fetchTikTokShopProductViaHub(input) {
       payload = v1Payload
       fields = v1Fields
     } catch (v1Error) {
+      checkAborted(signal)
+      if (/** @type {any} */ (v1Error)?.code === 'link-import-aborted') {
+        throw v1Error
+      }
       if (/** @type {any} */ (v1Error)?.code === 'link-import-empty') {
         throw v1Error
       }

@@ -1,5 +1,5 @@
 import { publicFetch } from './public-fetch.js'
-import { isPrivateHost } from './public-host.js'
+import { isAllowedPublicPort, isPrivateHost } from './public-host.js'
 /**
  * 实物产品的商品图落盘。
  *
@@ -13,13 +13,11 @@ import { isPrivateHost } from './public-host.js'
  * - 单张图失败只跳过这一张（电商图床挂一张不该毁掉整次导入）；
  * - 整批失败回滚本次已写入的文件并回答空列表，导入本身仍然成功。
  */
-import { chmod, mkdir, open, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { newRecordId } from './library.js'
+import { captureOwnedMediaTarget, ensureSafeMediaDir, removeOwnedMediaFile, writeAtomicExclusive, writeWithUniqueName } from './media-fs.js'
 import { mediaDirOf } from './paths.js'
 import {
-  MEDIA_DIR_MODE,
-  MEDIA_FILE_MODE,
   hostSlug,
   randomSuffix,
   utcStampOf,
@@ -34,7 +32,7 @@ export const PRODUCT_IMAGE_MAX_BYTES = 8 * 1024 * 1024
 /** 单张图的下载预算。 */
 export const PRODUCT_IMAGE_TIMEOUT_MS = 8000
 
-/** 认得出的图片类型 → 落盘扩展名。类型不在表里就不写盘。 */
+/** 认得出且可安全渲染的光栅图片类型 → 落盘扩展名（拒收 SVG 与非图片）。 */
 export const PRODUCT_IMAGE_EXT = Object.freeze({
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
@@ -42,8 +40,52 @@ export const PRODUCT_IMAGE_EXT = Object.freeze({
   'image/webp': 'webp',
   'image/gif': 'gif',
   'image/avif': 'avif',
-  'image/svg+xml': 'svg',
 })
+
+/**
+ * Inspect magic bytes to verify a supported raster image format (PNG/JPEG/GIF/WebP/AVIF).
+ *
+ * @param {Buffer} buffer
+ * @returns {string | null}
+ */
+export function sniffRasterImageExt(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 3) return null
+  if (
+    buffer.length >= 8
+    && buffer[0] === 0x89
+    && buffer[1] === 0x50
+    && buffer[2] === 0x4e
+    && buffer[3] === 0x47
+    && buffer[4] === 0x0d
+    && buffer[5] === 0x0a
+    && buffer[6] === 0x1a
+    && buffer[7] === 0x0a
+  ) {
+    return 'png'
+  }
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'jpg'
+  }
+  if (buffer.length >= 6) {
+    const hdr6 = buffer.subarray(0, 6).toString('ascii')
+    if (hdr6 === 'GIF87a' || hdr6 === 'GIF89a') return 'gif'
+  }
+  if (
+    buffer.length >= 12
+    && buffer.subarray(0, 4).toString('ascii') === 'RIFF'
+    && buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'webp'
+  }
+  if (
+    buffer.length >= 12
+    && buffer.subarray(4, 8).toString('ascii') === 'ftyp'
+    && ['avif', 'avis'].includes(buffer.subarray(8, 12).toString('ascii'))
+  ) {
+    return 'avif'
+  }
+  return null
+}
 
 /**
  * 归一化候选图片地址：只留 http(s)、去重、按出现顺序截断。
@@ -85,6 +127,22 @@ export function buildProductImageName(host, index, ext, stamp, rand) {
 }
 
 /**
+ * Cancel an unread or rejected image body stream without masking caller fallbacks.
+ *
+ * @param {{ cancel?: (reason?: unknown) => Promise<void> } | null | undefined} stream
+ * @param {unknown} [reason]
+ * @returns {Promise<void>}
+ */
+async function cancelStream(stream, reason) {
+  if (!stream || typeof stream.cancel !== 'function') return
+  try {
+    await stream.cancel(reason)
+  } catch (error) {
+    console.warn('[omnimux-products] image stream cancel failed:', error?.message || error)
+  }
+}
+
+/**
  * 从一个响应里读出图片本体。类型不认识、空体、超大一律回答 null。
  *
  * @param {{ ok?: boolean, headers?: { get?: Function }, arrayBuffer?: Function } | null | undefined} response
@@ -93,18 +151,18 @@ export function buildProductImageName(host, index, ext, stamp, rand) {
  */
 async function readImageResponse(response, maxBytes) {
   if (!response || response.ok === false) {
-    await response?.body?.cancel().catch(() => {})
+    await cancelStream(response?.body)
     return null
   }
   const mime = String(response.headers?.get?.('content-type') ?? '').split(';')[0].trim().toLowerCase()
   const ext = PRODUCT_IMAGE_EXT[mime]
   if (!ext) {
-    await response.body?.cancel().catch(() => {})
+    await cancelStream(response.body)
     return null
   }
   const declared = Number(response.headers?.get?.('content-length') ?? NaN)
   if (Number.isFinite(declared) && declared > maxBytes) {
-    await response.body?.cancel().catch(() => {})
+    await cancelStream(response.body)
     return null
   }
   if (!response.body?.getReader) return null
@@ -120,14 +178,16 @@ async function readImageResponse(response, maxBytes) {
       chunks.push(value)
     }
   } catch (error) {
-    await reader.cancel(error).catch(() => {})
+    await cancelStream(reader, error)
     return null
   } finally {
     reader.releaseLock()
   }
   const buffer = Buffer.concat(chunks, size)
   if (buffer.length === 0 || buffer.length > maxBytes) return null
-  return { buffer, ext }
+  const sniffedExt = sniffRasterImageExt(buffer)
+  if (!sniffedExt) return null
+  return { buffer, ext: sniffedExt }
 }
 
 /**
@@ -135,14 +195,20 @@ async function readImageResponse(response, maxBytes) {
  *
  * @param {Function} fetcher
  * @param {string} url
- * @param {{ timeoutMs?: number, maxBytes?: number }} [opts]
+ * @param {{ timeoutMs?: number, maxBytes?: number, signal?: AbortSignal }} [opts]
  * @returns {Promise<{ buffer: Buffer, ext: string } | null>}
  */
 async function downloadImage(fetcher, url, opts = {}) {
+  if (opts.signal?.aborted) return null
   const timeoutMs = Number.isFinite(opts.timeoutMs) ? Number(opts.timeoutMs) : PRODUCT_IMAGE_TIMEOUT_MS
   const maxBytes = Number.isFinite(opts.maxBytes) ? Number(opts.maxBytes) : PRODUCT_IMAGE_MAX_BYTES
   const controller = typeof AbortController === 'function' ? new AbortController() : null
   let timer = null
+  const onCallerAbort = () => { controller?.abort() }
+  if (controller && opts.signal) {
+    if (opts.signal.aborted) controller.abort()
+    else opts.signal.addEventListener?.('abort', onCallerAbort, { once: true })
+  }
   if (controller && timeoutMs > 0) {
     timer = setTimeout(() => { controller.abort() }, timeoutMs)
     if (typeof timer.unref === 'function') timer.unref()
@@ -151,7 +217,17 @@ async function downloadImage(fetcher, url, opts = {}) {
     let target = new URL(url)
     const visited = new Set()
     for (let hop = 0; hop <= 5; hop += 1) {
-      if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || isPrivateHost(target.hostname) || visited.has(target.href)) return null
+      if (opts.signal?.aborted) return null
+      if (
+        !['http:', 'https:'].includes(target.protocol)
+        || target.username
+        || target.password
+        || !isAllowedPublicPort(target.protocol, target.port)
+        || isPrivateHost(target.hostname)
+        || visited.has(target.href)
+      ) {
+        return null
+      }
       visited.add(target.href)
       const response = await fetcher(target.href, {
         redirect: 'manual',
@@ -160,7 +236,7 @@ async function downloadImage(fetcher, url, opts = {}) {
       })
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers?.get?.('location')
-        await response.body?.cancel().catch(() => {})
+        await cancelStream(response.body)
         if (!location) return null
         target = new URL(location, target)
         continue
@@ -168,46 +244,37 @@ async function downloadImage(fetcher, url, opts = {}) {
       return await readImageResponse(response, maxBytes)
     }
     return null
-  } catch {
+  } catch (error) {
+    if (opts.signal?.aborted || controller?.signal?.aborted) {
+      console.warn('[omnimux-products] product image download aborted:', error?.message || error)
+    }
     return null
   } finally {
     if (timer) clearTimeout(timer)
+    opts.signal?.removeEventListener?.('abort', onCallerAbort)
   }
 }
 
 /**
- * 原子写入：临时文件 → fsync → 显式权限 → rename。
+ * 原子写入：临时文件 → fsync → close → 显式权限 → rename，异常时回收 .tmp。
  *
  * @param {string} file
  * @param {Buffer} buffer
+ * @param {{ open?: typeof open, chmod?: typeof chmod, rename?: typeof rename, rm?: typeof rm }} [deps]
  * @returns {Promise<void>}
  */
-async function writeAtomic(file, buffer) {
-  const tmp = `${file}.tmp`
-  const handle = await open(tmp, 'w', MEDIA_FILE_MODE)
-  try {
-    await handle.writeFile(buffer)
-    await handle.sync()
-  } finally {
-    await handle.close()
-  }
-  await chmod(tmp, MEDIA_FILE_MODE)
-  await rename(tmp, file)
+export async function writeAtomic(file, buffer, deps = {}) {
+  return writeAtomicExclusive(file, buffer, deps)
 }
 
 /**
- * 把本次已经写下的文件删掉。回收失败不掩盖真正的失败。
- * @param {ReadonlyArray<{ real_path?: string }>} entries
+ * 把本次已经写下的且经所有权核验的文件删掉。回收失败不掩盖真正的失败。
+ * @param {ReadonlyArray<{ real_path?: string, dev?: number | bigint, ino?: number | bigint, dirPath?: string, dirIdentity?: { dev: number | bigint, ino: number | bigint }, trustedRoot?: string }>} entries
  * @returns {Promise<void>}
  */
 async function rollbackImages(entries) {
   for (const entry of Array.isArray(entries) ? entries : []) {
-    if (!entry?.real_path) continue
-    try {
-      await rm(entry.real_path, { force: true })
-    } catch {
-      // 删不掉的文件不值得覆盖真正的失败原因。
-    }
+    await removeOwnedMediaFile(entry)
   }
 }
 
@@ -223,11 +290,13 @@ async function rollbackImages(entries) {
  *   fetcher?: Function,
  *   timeoutMs?: number,
  *   maxBytes?: number,
- *   deps?: { write?: (file: string, buffer: Buffer) => Promise<void> },
+ *   signal?: AbortSignal,
+ *   deps?: { write?: (file: string, buffer: Buffer) => Promise<void>, open?: typeof open, chmod?: typeof chmod, rename?: typeof rename, rm?: typeof rm },
  * }} [args]
  * @returns {Promise<Array<{ id: string, real_path: string, original_name: string }>>}
  */
 export async function persistProductImages(args = {}) {
+  if (args.signal?.aborted) return []
   const urls = productImageUrls(args.images)
   if (urls.length === 0) return []
 
@@ -238,32 +307,90 @@ export async function persistProductImages(args = {}) {
   if (typeof fetcher !== 'function') return []
 
   const host = args.host ?? hostOf(args.url)
-  const write = args.deps?.write ?? writeAtomic
+  const trustedRoot = args.trustedRoot ?? args.paths?.trustedRoot
+  const hasCustomWrite = typeof args.deps?.write === 'function'
   /** @type {Array<{ id: string, real_path: string, original_name: string }>} */
   const entries = []
+  /** @type {Array<{ real_path: string }>} */
+  const cleanupTargets = []
 
   try {
-    await mkdir(dir, { recursive: true, mode: MEDIA_DIR_MODE })
-    await chmod(dir, MEDIA_DIR_MODE)
-  } catch {
+    await ensureSafeMediaDir(dir, { trustedRoot })
+  } catch (error) {
+    console.warn('[omnimux-products] product image directory check failed:', error?.message || error)
     return []
   }
 
   try {
     for (let index = 0; index < urls.length; index += 1) {
+      if (args.signal?.aborted) {
+        await rollbackImages(cleanupTargets)
+        return []
+      }
       const downloaded = await downloadImage(fetcher, urls[index], {
         timeoutMs: args.timeoutMs,
         maxBytes: args.maxBytes,
+        signal: args.signal,
       })
+      if (args.signal?.aborted) {
+        await rollbackImages(cleanupTargets)
+        return []
+      }
       if (!downloaded) continue
-      const name = buildProductImageName(host, index + 1, downloaded.ext)
-      const realPath = join(dir, name)
-      await write(realPath, downloaded.buffer)
+
+      // Re-verify parent directory after the async download wait and bind writeAtomic to its canonical identity.
+      const verifiedDir = await ensureSafeMediaDir(dir, { trustedRoot })
+      const write = hasCustomWrite
+        ? args.deps.write
+        : (file, buffer) => writeAtomic(file, buffer, {
+            ...args.deps,
+            trustedRoot,
+            expectedDirIdentity: { dev: verifiedDir.dev, ino: verifiedDir.ino },
+          })
+
+      const { name, realPath, receipt } = await writeWithUniqueName(
+        () => {
+          const candidateName = buildProductImageName(host, index + 1, downloaded.ext)
+          return {
+            name: candidateName,
+            realPath: join(dir, candidateName),
+            canonicalPath: join(verifiedDir.dirReal, candidateName),
+          }
+        },
+        async (_candidateTarget, candidate) => {
+          if (args.signal?.aborted) {
+            const abortErr = new Error('aborted')
+            abortErr.name = 'AbortError'
+            throw abortErr
+          }
+          return write(candidate.realPath, downloaded.buffer)
+        },
+      )
+      const ownedTarget = !hasCustomWrite && receipt?.dev != null && receipt?.ino != null
+        ? {
+            real_path: receipt.path,
+            dev: receipt.dev,
+            ino: receipt.ino,
+            dirPath: receipt.dirPath ?? dir,
+            dirIdentity: receipt.dirIdentity,
+            trustedRoot,
+          }
+        : await captureOwnedMediaTarget(realPath, {
+            dirPath: dir,
+            expectedDirIdentity: { dev: verifiedDir.dev, ino: verifiedDir.ino },
+            trustedRoot,
+          })
+      if (ownedTarget) cleanupTargets.push(ownedTarget)
+      if (args.signal?.aborted) {
+        await rollbackImages(cleanupTargets)
+        return []
+      }
       entries.push({ id: newRecordId('med'), real_path: realPath, original_name: name })
     }
     return entries
-  } catch {
-    await rollbackImages(entries)
+  } catch (error) {
+    console.warn('[omnimux-products] product image persistence aborted or failed:', error?.message || error)
+    await rollbackImages(cleanupTargets)
     return []
   }
 }
