@@ -100,6 +100,13 @@ export function useCanvasContextMenu(deps: CanvasContextMenuDeps) {
         setSelectedElement?.('node', node.id);
       }
 
+      const selectedEdgeChanges = state.edges
+        .filter((edge) => edge.selected)
+        .map((edge) => ({ id: edge.id, type: 'select' as const, selected: false }));
+      if (selectedEdgeChanges.length > 0) {
+        state.onEdgesChange(selectedEdgeChanges);
+      }
+
       setMenu({
         visible: true,
         x: event.clientX,

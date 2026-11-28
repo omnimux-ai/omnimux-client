@@ -206,6 +206,12 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     assert.equal(onlyAbove15.duration.max, 20);
     assert.equal(onlyAbove15.duration.defaultValue, 5);
 
+    const defaultAbove15 = videoParameterOptions(fixtures.oneSidedRangeDefaultAbove15.model, fixtures.oneSidedRangeDefaultAbove15.channel);
+    assert.deepEqual(defaultAbove15.duration.options, [4, 5, 6, 8, 10, 12, 14, 16, 18, 20]);
+    assert.equal(defaultAbove15.duration.min, 4);
+    assert.equal(defaultAbove15.duration.max, 20);
+    assert.equal(defaultAbove15.duration.defaultValue, 20);
+
     assert.match(controls, /normalizeVideoDuration/);
     const snapped = normalizeVideoDuration(7, stepNarrowed.duration);
     assert.notEqual(snapped, 7);

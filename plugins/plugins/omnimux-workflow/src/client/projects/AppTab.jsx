@@ -1605,7 +1605,7 @@ export function AppTab(props) {
                       </button>
                     </div>
                   )}
-                  {isActiveModelUnavailable && availableModels.length > 0 && (
+                  {isActiveModelUnavailable && (
                     <div role="alert" className="omx-apptab-catalog-error">
                       <span>所选模型已从当前目录移除，请重新选择模型</span>
                     </div>

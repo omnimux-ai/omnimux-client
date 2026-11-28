@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as depth from './capabilities/depth.js'
 import { resolveBinAsync } from './ffmpeg.js'
+import { executeVideoProcess } from './job.js'
 import { createVideoProcessApi } from '../index.js'
 import { parseVideoConfig } from '../config.js'
 import { VideoError } from '../errors.js'
@@ -198,9 +199,12 @@ exec sleep 5
       }
       assert.equal((await readFile(probeLog, 'utf8')).trim().split('\n').filter(Boolean).length, 1)
 
+      const waitBoth = Promise.all([
+        assert.rejects(p1, (err) => err instanceof VideoError && err.code === 'video-canceled'),
+        assert.rejects(p2, (err) => err instanceof VideoError && err.code === 'video-canceled'),
+      ])
       dispose()
-      await assert.rejects(p1, (err) => err instanceof VideoError && err.code === 'video-canceled')
-      await assert.rejects(p2, (err) => err instanceof VideoError && err.code === 'video-canceled')
+      await waitBoth
 
       await new Promise((resolve) => setTimeout(resolve, 60))
       const finalSpawns = (await readFile(probeLog, 'utf8')).trim().split('\n').filter(Boolean)
@@ -208,6 +212,64 @@ exec sleep 5
       assert.equal(procs.size, 0)
     } finally {
       cleanupDispose?.()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('video_depth cancellation before mux preserves pre-existing dest file', async () => {
+    depth.clearDepthPythonCache()
+    const dir = await mkdtemp(join(tmpdir(), 'omx-video-depth-keep-dest-'))
+    const ffmpegBin = join(dir, 'ffmpeg')
+    const ffprobeBin = join(dir, 'ffprobe')
+    const pyBin = join(dir, 'python3')
+    const sampleFile = join(dir, 'sample.mp4')
+    const existingDest = join(dir, 'existing-out.mp4')
+    const pyStartedLog = join(dir, 'py-started.log')
+    const procs = new Set()
+
+    try {
+      await writeFile(sampleFile, 'stub')
+      await writeFile(existingDest, 'keep-existing-dest')
+      await writeFile(ffmpegBin, '#!/bin/sh\necho "ffmpeg version 7.1.0"\n')
+      await writeFile(ffprobeBin, '#!/bin/sh\necho "ffprobe version 7.1.0"\n')
+      await writeFile(
+        pyBin,
+        `#!/bin/sh\necho "started" >> "${pyStartedLog}"\nexec sleep 5\n`,
+      )
+      await chmod(ffmpegBin, 0o755)
+      await chmod(ffprobeBin, 0o755)
+      await chmod(pyBin, 0o755)
+
+      const controller = new AbortController()
+      const jobPromise = executeVideoProcess({
+        capability: 'video_depth',
+        input: { videoUrl: sampleFile },
+        dest: existingDest,
+        bin: { ffmpeg: ffmpegBin, ffprobe: ffprobeBin, version: '7.1.0', missing: false },
+        acquire: async (fn) => fn(),
+        procs,
+        videoConfig: parseVideoConfig({ video: { ffmpegPath: ffmpegBin, pythonPath: pyBin } }),
+        signal: controller.signal,
+      })
+      const rejection = assert.rejects(
+        jobPromise,
+        (err) => err instanceof VideoError && err.code === 'video-canceled',
+      )
+
+      const deadline = Date.now() + 2000
+      while (Date.now() < deadline) {
+        const started = await readFile(pyStartedLog, 'utf8').catch(() => '')
+        if (started.includes('started')) break
+        await new Promise((resolve) => setTimeout(resolve, 15))
+      }
+      assert.match(await readFile(pyStartedLog, 'utf8'), /started/)
+
+      controller.abort()
+      await rejection
+      assert.equal(procs.size, 0)
+      assert.equal(await readFile(existingDest, 'utf8'), 'keep-existing-dest')
+    } finally {
+      depth.clearDepthPythonCache()
       await rm(dir, { recursive: true, force: true })
     }
   })

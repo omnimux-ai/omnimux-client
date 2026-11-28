@@ -76,6 +76,7 @@ import {
   calculateGroupBounds,
   childIdsOfGroup,
   descendantIdsOfGroup,
+  formatGroupDeleteConfirmMessage,
   planAlignLayout,
   planSingleNodeDeletion,
   projectGroupDimensions,
@@ -1267,9 +1268,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       >
         <p className="wf-modal-desc">
           {pendingDeleteGroup
-            ? (pendingDeleteGroup.groupIds.length > 1
-                ? `确定要删除所选的 ${pendingDeleteGroup.groupIds.length} 个分组吗？组内共 ${pendingDeleteGroup.descendantCount} 个节点将一并移除。`
-                : t('group.deleteConfirm').replace('{name}', pendingDeleteGroup.groupTitle || pendingDeleteGroup.groupIds[0] || ''))
+            ? formatGroupDeleteConfirmMessage(pendingDeleteGroup, t('group.deleteConfirm'))
             : ''}
         </p>
       </CustomModal>

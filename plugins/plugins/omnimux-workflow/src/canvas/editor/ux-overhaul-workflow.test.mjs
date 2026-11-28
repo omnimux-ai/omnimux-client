@@ -8,6 +8,7 @@ import { planFocusCanvasNode, findCollapsedAncestorGroupIds, FOCUS_NODE_OFFSET }
 import {
   collectVisibleSelectedGraphIds,
   descendantIdsOfGroup,
+  formatGroupDeleteConfirmMessage,
   planCanvasSelectionDeletion,
   planSingleNodeDeletion,
 } from './utils/nodeVisualMath.ts';
@@ -100,6 +101,7 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.match(read('src/canvas/editor/CanvasEditor.tsx'), /descendantIdsOfGroup\(nodes,\s*groupId\)/);
     assert.match(contextMenuHook, /planSingleNodeDeletion\(state\.nodes,\s*context\.nodeId\)/);
     assert.match(contextMenuHook, /onConfirmGroupDelete\(plan\.pendingGroupDelete\)/);
+    assert.match(contextMenuHook, /state\.edges[\s\S]*?state\.onEdgesChange\(selectedEdgeChanges\)/);
   });
 
   it('VersionDrawer, PopoverFieldConfig, ModalColumnEditor, and AssetsDrawer eliminate native confirm/alert/prompt', () => {
@@ -403,6 +405,29 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     const modalInputCss = css.slice(css.indexOf('.wf-modal-input'), css.indexOf('.wf-modal-error'));
     assert.ok(modalInputCss.includes('.wf-modal-input:focus-visible'));
     assert.doesNotMatch(modalInputCss, /--dsw-alias-border-focus\b|outline:\s*none\b/);
-    assert.match(modalInputCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-focus-ring-color/);
+    assert.match(modalInputCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-focus-ring-color,\s*var\(--dsw-alias-state-business-primary\)/);
+    assert.match(modalInputCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-alias-border-selected/);
+
+    const tableCss = read('src/canvas/theme/table-node.css');
+    const tableModalCss = tableCss.slice(tableCss.indexOf('.wf-modal-input'), tableCss.indexOf('.wf-modal-select-wrapper'));
+    assert.doesNotMatch(tableModalCss, /outline:\s*none\b/);
+    assert.match(tableModalCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-focus-ring-color,\s*var\(--dsw-alias-state-business-primary\)/);
+    assert.match(tableModalCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-alias-border-selected/);
+
+    assert.equal(
+      formatGroupDeleteConfirmMessage(singleGroupPlan.pendingGroupDelete, '确定要删除模板「{name}」吗？组内节点将一并移除。'),
+      '确定要删除模板「主体分组」吗？组内节点将一并移除。',
+    );
+    assert.equal(
+      formatGroupDeleteConfirmMessage(selPlan.pendingGroupDelete, '确定要删除模板「{name}」吗？组内节点将一并移除。'),
+      '确定要删除模板「主体分组」吗？组内节点将一并移除。同时还将移除 1 个其他选中节点、1 条选中连线。',
+    );
+    assert.equal(
+      formatGroupDeleteConfirmMessage(
+        { groupIds: ['grp-1', 'grp-2'], groupTitle: '主体分组', extraNodeIds: ['loose-1'], removeEdgeIds: [], descendantCount: 3 },
+        '确定要删除模板「{name}」吗？',
+      ),
+      '确定要删除所选的 2 个分组吗？组内共 3 个节点将一并移除。同时还将移除 1 个其他选中节点。',
+    );
   });
 });

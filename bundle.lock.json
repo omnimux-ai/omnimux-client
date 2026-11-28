@@ -80,21 +80,21 @@
       "version": "0.1.2",
       "path": "plugins/plugins/omnimux-video",
       "spec": "link:../../plugins/plugins/omnimux-video",
-      "contentHash": "sha256:3a4c10513cad113ed51a961d31bf377de7844b2207d0f3691dc5f3438efca55e"
+      "contentHash": "sha256:dc8f2b6b041479807554ac1fe938ff8dcffffbe419c90f5f13594efb90aa11bb"
     },
     {
       "name": "omnimux-viewer",
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-viewer",
       "spec": "link:../../plugins/plugins/omnimux-viewer",
-      "contentHash": "sha256:83ce71a0337fd7a3272dd40e7511367bc8bff4523074bc23156763b36af4946a"
+      "contentHash": "sha256:e5d891e4f03cc12889b85c2130906b8bc9c0415ac09aa53884686d7d10e3cc09"
     },
     {
       "name": "omnimux-workflow",
       "version": "1.0.0-rc.3",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:7f7047a1c0ad297dae4feb3cc545557a58949ce23e0e7f26777713389d08839f"
+      "contentHash": "sha256:83bf54772d165a18a22c9c8a4b397561737b9844097ba2b4da381d3c9eaa1ee8"
     }
   ]
 }

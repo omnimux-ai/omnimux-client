@@ -1586,6 +1586,36 @@ test('工程预设默认模型从 200 目录移除时不伪装推荐首项且阻
     await flushCatalogEffects()
     assert.equal(executeCount, 0, '二次刷新返回 503 后仍不得放行已移除的预设模型')
 
+    // 200 目录刷新移除最后一项（video: []）时，同样必须保留不可用提示且阻断提交
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/omnimux/model-catalog')) {
+        return { ok: true, status: 200, json: async () => ({ ...MOCK_MODEL_CATALOG, video: [] }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    await act(async () => {
+      win.dispatchEvent(new win.Event('omnimux:model-catalog-updated'))
+    })
+    await flushCatalogEffects()
+    assert.match(host.textContent, /所选模型已从当前目录移除，请重新选择模型/)
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 0, '目录清空为空数组时同样不得放行已移除的预设模型')
+
+    // 恢复含 Seedance 2.0 的目录后，显式重选放行提交
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/omnimux/model-catalog')) {
+        return { ok: true, status: 200, json: async () => narrowedCatalog }
+      }
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    await act(async () => {
+      win.dispatchEvent(new win.Event('omnimux:model-catalog-updated'))
+    })
+    await flushCatalogEffects()
+
     fireClick(modelSelectGroup.querySelector('.omx-apptab-select-trigger'))
     const seedance20Option = Array.from(modelSelectGroup.querySelectorAll('.omx-apptab-select-option')).find((opt) => (
       opt.textContent.includes('Seedance 2.0') && opt.textContent.includes('高清多运镜')

@@ -246,5 +246,20 @@
         }
       }
     }
+  },
+  "oneSidedRangeDefaultAbove15": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "options": [5],
+            "range": { "min": 4, "step": 2 },
+            "defaultValue": 20
+          }
+        }
+      }
+    },
+    "channel": { "constraints": {} }
   }
 }

@@ -714,6 +714,28 @@ export function planSingleNodeDeletion<
 }
 
 /**
+ * Format group-deletion confirmation copy so users see the exact full blast
+ * radius whenever extra selected nodes or edges are also part of the deletion.
+ */
+export function formatGroupDeleteConfirmMessage(
+  plan: PendingGroupDelete,
+  singleGroupTemplate: string,
+): string {
+  const base = plan.groupIds.length > 1
+    ? `确定要删除所选的 ${plan.groupIds.length} 个分组吗？组内共 ${plan.descendantCount} 个节点将一并移除。`
+    : singleGroupTemplate.replace('{name}', plan.groupTitle || plan.groupIds[0] || '');
+  const extraParts: string[] = [];
+  if (plan.extraNodeIds.length > 0) {
+    extraParts.push(`${plan.extraNodeIds.length} 个其他选中节点`);
+  }
+  if (plan.removeEdgeIds.length > 0) {
+    extraParts.push(`${plan.removeEdgeIds.length} 条选中连线`);
+  }
+  if (extraParts.length === 0) return base;
+  return `${base}同时还将移除 ${extraParts.join('、')}。`;
+}
+
+/**
  * 纯逻辑：将指定节点打组为 GroupNode 并将子节点转为相对坐标。
  */
 export function planGroupNodes(

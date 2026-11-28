@@ -273,6 +273,14 @@ export function videoParameterOptions(model, channel) {
     || (hasPositiveOptions && !hasDeclaredRange)
     || hasOffLatticePositiveOption;
 
+  const preferredDur = Number(durDef.defaultValue ?? durDef.default);
+  const admittedPreferredDur = (
+    Number.isFinite(preferredDur)
+    && isModelAdmitted(preferredDur)
+    && (!hasConstraintMin || preferredDur >= constraintMin)
+    && (!hasConstraintMax || preferredDur <= constraintMax)
+  ) ? preferredDur : 0;
+
   let rawCandidates = [];
   if (isDiscreteDuration) {
     if (hasFixed) {
@@ -281,7 +289,9 @@ export function videoParameterOptions(model, channel) {
       rawCandidates = durConstraint.only.map((opt) => Number(opt));
     } else if (hasOffLatticePositiveOption) {
       const enumMin = hasMinBound ? minBound : (hasMaxBound ? Math.min(4, Math.max(1, maxBound)) : 4);
-      const enumMax = hasMaxBound ? maxBound : Math.max(15, enumMin, ...positiveDeclaredOptions);
+      const enumMax = hasMaxBound
+        ? maxBound
+        : Math.max(15, enumMin, admittedPreferredDur, ...positiveDeclaredOptions);
       const latticeStart = hasModelMin
         ? modelMin + Math.ceil((enumMin - modelMin - 1e-9) / stepDur) * stepDur
         : enumMin;
@@ -312,7 +322,7 @@ export function videoParameterOptions(model, channel) {
     : [];
 
   const rawEffectiveMin = hasMinBound ? minBound : (hasMaxBound ? Math.min(4, Math.max(1, maxBound)) : 4);
-  const rawEffectiveMax = hasMaxBound ? maxBound : Math.max(15, rawEffectiveMin);
+  const rawEffectiveMax = hasMaxBound ? maxBound : Math.max(15, rawEffectiveMin, admittedPreferredDur);
   const effectiveMin = !isDiscreteDuration && hasModelMin && stepDur > 0
     ? modelMin + Math.ceil((rawEffectiveMin - modelMin - 1e-9) / stepDur) * stepDur
     : rawEffectiveMin;
@@ -328,7 +338,6 @@ export function videoParameterOptions(model, channel) {
   const maxDur = useDiscreteOutput
     ? (durationOptions.length > 0 ? durationOptions[durationOptions.length - 1] : null)
     : effectiveMax;
-  const preferredDur = Number(durDef.defaultValue ?? durDef.default);
   let defaultDuration;
   if (useDiscreteOutput) {
     defaultDuration = durationOptions.length > 0

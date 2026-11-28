@@ -1084,7 +1084,6 @@ body.wf-grid-resizing * {
   padding: 0 12px;
   font-size: 13px;
   color: #f4f4f5;
-  outline: none;
   transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
   box-sizing: border-box;
   font-family: inherit;
@@ -1092,8 +1091,13 @@ body.wf-grid-resizing * {
 
 .wf-modal-input:focus {
   background: rgba(255, 255, 255, 0.08);
-  border-color: var(--wb-accent, #4176E6);
-  box-shadow: 0 0 0 2px rgba(65, 118, 230, 0.25);
+  border-color: var(--dsw-alias-border-selected);
+}
+
+.wf-modal-input:focus-visible {
+  border-color: var(--dsw-alias-border-selected);
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
 }
 
 .wf-modal-input::placeholder {
