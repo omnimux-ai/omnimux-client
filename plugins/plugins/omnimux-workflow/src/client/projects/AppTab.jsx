@@ -753,14 +753,14 @@ export function AppTab(props) {
   }, [selectedModel, availableModels])
 
   const activeModelObj = useMemo(() => {
-    if (selectedModelObj) {
+    if (selectedModel) {
       return selectedModelObj
     }
-    if (defaultModelObj) {
+    if (defaultNodeModelId) {
       return defaultModelObj
     }
     return availableModels[0] || null
-  }, [selectedModelObj, defaultModelObj, availableModels])
+  }, [selectedModel, selectedModelObj, defaultNodeModelId, defaultModelObj, availableModels])
 
   /**
    * 「生成模型」选择器显示门禁：仅当工作流快照证明存在「绑定生成模型的生成节点」时才渲染。
@@ -772,11 +772,21 @@ export function AppTab(props) {
   const isSelectedModelUnavailable = Boolean(
     showModelSelector && catalogStatus === 'ready' && selectedModel && !selectedModelObj,
   )
+  const isPresetModelUnavailable = Boolean(
+    showModelSelector && catalogStatus === 'ready' && defaultNodeModelId && !defaultModelObj,
+  )
+  const isActiveModelUnavailable = Boolean(
+    isSelectedModelUnavailable || (!selectedModel && isPresetModelUnavailable),
+  )
 
   const defaultModelName = useMemo(() => {
-    // 不再硬编码 'Seedance 2.0' 兜底：默认名只来自真实解析到的模型契约或当前目录首项。
-    return defaultModelObj?.name || availableModels[0]?.name || ''
-  }, [defaultModelObj, availableModels])
+    // 若 manifest 显式声明了默认节点模型，则仅在当前目录命中该模型时展示预设推荐项，
+    // 绝不把目录首项伪装成该工程的「工程预设推荐模型」。
+    if (defaultNodeModelId) {
+      return defaultModelObj?.name || ''
+    }
+    return availableModels[0]?.name || ''
+  }, [defaultNodeModelId, defaultModelObj, availableModels])
   const [linkDrafts, setLinkDrafts] = useState({})
   const [promptModal, setPromptModal] = useState(null)
   const [productPickerModal, setProductPickerModal] = useState(null)
@@ -1087,7 +1097,10 @@ export function AppTab(props) {
     }
 
     const effectiveSelectedModelId = selectedModelObj?.id || ''
-    if (showModelSelector && selectedModel && !selectedModelObj) {
+    if (
+      showModelSelector
+      && ((selectedModel && !selectedModelObj) || (!selectedModel && isPresetModelUnavailable))
+    ) {
       setErrors((prev) => ({
         ...prev,
         __model__: '所选模型当前不可用，请重试加载目录或重选模型',
@@ -1285,7 +1298,7 @@ export function AppTab(props) {
     } finally {
       setIsSubmitting(false)
     }
-  }, [isSubmitting, manifest, requiredList, formValues, tasks, selectedModel, selectedModelObj, showModelSelector, properties, activeModelObj])
+  }, [isSubmitting, manifest, requiredList, formValues, tasks, selectedModel, selectedModelObj, isPresetModelUnavailable, showModelSelector, properties, activeModelObj])
 
   // Apply demo snapshot
   const handleApplyDemo = useCallback((snapshot) => {
@@ -1572,7 +1585,9 @@ export function AppTab(props) {
                         ? (isSelectedModelUnavailable
                             ? `${selectedModel}（已不可用）`
                             : (availableModels.find((m) => m.id === selectedModel)?.name || selectedModel))
-                        : (defaultModelName || (catalogStatus === 'loading' ? '加载模型目录中...' : '模型目录暂不可用'))}
+                        : (isPresetModelUnavailable
+                            ? `${defaultNodeModelId}（已不可用）`
+                            : (defaultModelName || (catalogStatus === 'loading' ? '加载模型目录中...' : '模型目录暂不可用')))}
                     </span>
                     <IconChevronDown size={14} />
                   </div>
@@ -1589,7 +1604,7 @@ export function AppTab(props) {
                       </button>
                     </div>
                   )}
-                  {isSelectedModelUnavailable && catalogStatus !== 'error' && (
+                  {isActiveModelUnavailable && catalogStatus === 'ready' && availableModels.length > 0 && (
                     <div role="alert" className="omx-apptab-catalog-error">
                       <span>所选模型已从当前目录移除，请重新选择模型</span>
                     </div>

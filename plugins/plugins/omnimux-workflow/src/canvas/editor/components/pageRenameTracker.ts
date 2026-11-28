@@ -68,9 +68,6 @@ export function createPageRenameTracker(): PageRenameTracker {
       confirmedSeqs.set(pageId, reqSeq);
       confirmedTitles.set(pageId, title);
       const shouldApplyTitle = reqSeq === (latestSeqs.get(pageId) ?? 0) || Boolean(latestFailed.get(pageId));
-      if (shouldApplyTitle) {
-        latestFailed.set(pageId, false);
-      }
       return { shouldApplyTitle, title };
     },
 

@@ -232,7 +232,11 @@ export function videoParameterOptions(model, channel) {
     rawOptions.filter((n) => Number.isFinite(n) && n > 0),
   )].sort((a, b) => a - b);
 
-  const hasDeclaredRange = hasModelMin && hasModelMax && modelMin <= modelMax;
+  const hasRangeStep = Boolean(
+    durDef.range && typeof durDef.range === 'object'
+    && Number.isFinite(Number(durDef.range.step)) && Number(durDef.range.step) > 0,
+  );
+  const hasDeclaredRange = Boolean(hasModelMin || hasModelMax || hasRangeStep);
   const hasPositiveOptions = positiveDeclaredOptions.length > 0;
   const isAutoOnlyWithoutRange = !hasDeclaredRange && !hasMinBound && !hasMaxBound
     && rawOptions.length > 0 && !hasPositiveOptions;
@@ -248,7 +252,12 @@ export function videoParameterOptions(model, channel) {
     const steps = (n - modelMin) / stepDur;
     return Math.abs(steps - Math.round(steps)) < 1e-9;
   };
-  const inModelRange = (n) => hasDeclaredRange && n >= modelMin && n <= modelMax && matchesRangeStep(n);
+  const inModelRange = (n) => (
+    hasDeclaredRange
+    && (!hasModelMin || n >= modelMin)
+    && (!hasModelMax || n <= modelMax)
+    && matchesRangeStep(n)
+  );
   const inModelOptions = (n) => hasPositiveOptions && positiveDeclaredOptions.includes(n);
   const isModelAdmitted = (n) => {
     if (!Number.isFinite(n) || n <= 0) return false;
@@ -267,10 +276,17 @@ export function videoParameterOptions(model, channel) {
   let rawCandidates = [];
   if (isDiscreteDuration) {
     if (hasOffLatticePositiveOption) {
+      const enumMin = hasMinBound ? minBound : (hasMaxBound ? Math.min(4, Math.max(1, maxBound)) : 4);
+      const enumMax = hasMaxBound ? maxBound : Math.max(15, enumMin);
+      const latticeStart = hasModelMin
+        ? modelMin + Math.ceil((enumMin - modelMin - 1e-9) / stepDur) * stepDur
+        : enumMin;
       const rangeVals = [];
-      const count = Math.min(1000, Math.floor((modelMax - modelMin + 1e-9) / stepDur));
-      for (let i = 0; i <= count; i += 1) {
-        rangeVals.push(modelMin + i * stepDur);
+      if (latticeStart <= enumMax + 1e-9) {
+        const count = Math.min(1000, Math.floor((enumMax - latticeStart + 1e-9) / stepDur));
+        for (let i = 0; i <= count; i += 1) {
+          rangeVals.push(latticeStart + i * stepDur);
+        }
       }
       rawCandidates = [...rangeVals, ...positiveDeclaredOptions];
     } else if (hasPositiveOptions && !hasDeclaredRange) {
@@ -295,7 +311,7 @@ export function videoParameterOptions(model, channel) {
       )].sort((a, b) => a - b)
     : [];
 
-  const rawEffectiveMin = hasMinBound ? minBound : 4;
+  const rawEffectiveMin = hasMinBound ? minBound : (hasMaxBound ? Math.min(4, Math.max(1, maxBound)) : 4);
   const rawEffectiveMax = hasMaxBound ? maxBound : Math.max(15, rawEffectiveMin);
   const effectiveMin = !isDiscreteDuration && hasModelMin && stepDur > 0
     ? modelMin + Math.ceil((rawEffectiveMin - modelMin - 1e-9) / stepDur) * stepDur

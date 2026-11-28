@@ -1460,3 +1460,118 @@ test('目录 200 刷新移除已选模型时显式提示不可用并阻断提交
     })
   }
 })
+
+test('工程预设默认模型从 200 目录移除时不伪装推荐首项且阻断提交', async () => {
+  initDom()
+  const AppTab = await loadAppTab()
+
+  const presetRemovedManifest = structuredClone(CHASING_PRODUCT_APP)
+  presetRemovedManifest.appId = 'app-preset-model-200-removed'
+  presetRemovedManifest.metadata.category = 'video'
+  delete presetRemovedManifest.metadata.official
+  presetRemovedManifest.workflowBinding = {
+    workspaceId: 'ws_preset_removed',
+    snapshot: {
+      nodes: [
+        {
+          id: 'node_gen_video',
+          type: 'material',
+          data: {
+            tool: 'omnimux_video_submit',
+            materialType: 'video',
+            model: 'seedance-2.5',
+            params: { model: 'seedance-2.5' },
+          },
+        },
+      ],
+      edges: [],
+    },
+  }
+
+  const host = doc.createElement('div')
+  doc.body.appendChild(host)
+  const root = createRoot(host)
+  const prevFetch = globalThis.fetch
+
+  try {
+    let executeCount = 0
+    let submittedPayload = null
+    const win = doc.defaultView
+    win.__OMNIMUX_APPS_EXECUTE__ = async (manifest, formValues) => {
+      executeCount += 1
+      submittedPayload = { manifest, formValues }
+      return {
+        executionId: 'exec_preset_reselected',
+        mediaUrl: 'https://cdn.omnimux.com/preset-reselected.mp4',
+      }
+    }
+
+    act(() => {
+      root.render(
+        React.createElement(AppTab, {
+          seed: {
+            id: 'app_preset_removed_200',
+            title: '预设模型下线拦截测试',
+            extra: { manifest: presetRemovedManifest },
+          },
+        }),
+      )
+    })
+    await flushCatalogEffects()
+
+    const narrowedCatalog = {
+      ...MOCK_MODEL_CATALOG,
+      video: MOCK_MODEL_CATALOG.video.filter((m) => m.id !== 'seedance-2.5'),
+    }
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/omnimux/model-catalog')) {
+        return { ok: true, status: 200, json: async () => narrowedCatalog }
+      }
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    await act(async () => {
+      win.dispatchEvent(new win.Event('omnimux:model-catalog-updated'))
+    })
+    await flushCatalogEffects()
+
+    const modelSelectGroup = Array.from(host.querySelectorAll('.omx-apptab-field-group')).find((fg) => (
+      fg.textContent.includes('生成模型')
+    ))
+    assert.ok(modelSelectGroup)
+    const modelTrigger = modelSelectGroup.querySelector('.omx-apptab-select-trigger')
+    assert.match(modelTrigger.textContent, /seedance-2\.5（已不可用）/)
+    assert.match(host.textContent, /所选模型已从当前目录移除，请重新选择模型/)
+
+    fireClick(modelTrigger)
+    const optionsPanel = modelSelectGroup.querySelector('.omx-apptab-select-options')
+    assert.ok(optionsPanel)
+    assert.equal(optionsPanel.textContent.includes('工程预设推荐模型'), false, '预设模型下线后不得伪造推荐选项')
+
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 0, '预设模型下线未显式重选前必须阻断提交')
+    assert.match(host.textContent, /所选模型当前不可用，请重试加载目录或重选模型/)
+
+    fireClick(modelSelectGroup.querySelector('.omx-apptab-select-trigger'))
+    const seedance20Option = Array.from(modelSelectGroup.querySelectorAll('.omx-apptab-select-option')).find((opt) => (
+      opt.textContent.includes('Seedance 2.0') && opt.textContent.includes('高清多运镜')
+    ))
+    assert.ok(seedance20Option)
+    await act(async () => {
+      fireClick(seedance20Option)
+    })
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 1)
+    assert.equal(submittedPayload?.formValues?.__model__, 'seedance-2.0')
+  } finally {
+    globalThis.fetch = prevFetch
+    act(() => {
+      root.unmount()
+    })
+  }
+})
