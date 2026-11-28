@@ -77,7 +77,6 @@ import {
   childIdsOfGroup,
   descendantIdsOfGroup,
   formatGroupDeleteConfirmMessage,
-  measureRelativeNodeBatchBounds,
   planAlignLayout,
   planSingleNodeDeletion,
   planViewportSpawnPosition,
@@ -763,7 +762,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         if (!plan.hasWork || !plan.addNodes?.length) return;
         let addNodes = plan.addNodes;
         if (!position) {
-          const batchBounds = measureRelativeNodeBatchBounds(plan.addNodes);
           const zoom = typeof reactFlowInstance?.getViewport === 'function'
             ? reactFlowInstance.getViewport().zoom
             : 1;
@@ -771,9 +769,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
             ? planViewportSpawnPosition({
                 center: screenToFlowPosition(getCanvasScreenCenter()),
                 existingNodes: useCanvasStore.getState().nodes,
-                nodeWidth: batchBounds.width,
-                nodeHeight: batchBounds.height,
-                headerOffset: batchBounds.headerOffset,
+                batchNodes: plan.addNodes,
                 zoom,
               })
             : {

@@ -776,6 +776,7 @@ export function formatGroupDeleteConfirmMessage(
 export interface ViewportSpawnOptions {
   center: { x: number; y: number };
   existingNodes?: ReadonlyArray<NodeSpatialInfo & { parentId?: string; hidden?: boolean; selected?: boolean }>;
+  batchNodes?: ReadonlyArray<NodeSpatialInfo & { selected?: boolean }>;
   nodeType?: string;
   nodeWidth?: number;
   nodeHeight?: number;
@@ -900,26 +901,55 @@ export function resolveSpawnNodeDimensions(nodeType?: string): {
 }
 
 /**
- * Pick the first viewport-centered 3-column shelf position that does not
- * collide with any visible top-level canvas node, group, or zoom-scaled title bar,
- * falling back strictly below all occupied boxes when every finite shelf slot collides.
+ * Pick the first viewport-centered 3-column shelf position where the incoming node
+ * (or every node and zoom-scaled title bar in `batchNodes`) does not collide with any
+ * visible top-level canvas node, group, or zoom-scaled title bar, falling back
+ * strictly below all occupied boxes when every finite shelf slot collides.
  */
 export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: number; y: number } {
   const defaults = resolveSpawnNodeDimensions(options.nodeType);
-  const nodeWidth = options.nodeWidth ?? defaults.width;
-  const nodeHeight = options.nodeHeight ?? defaults.height;
-  const headerOffset = options.headerOffset ?? defaults.headerOffset;
+  const batchNodes = options.batchNodes && options.batchNodes.length > 0 ? options.batchNodes : undefined;
+  const batchBounds = batchNodes ? measureRelativeNodeBatchBounds(batchNodes) : undefined;
+  const nodeWidth = options.nodeWidth ?? batchBounds?.width ?? defaults.width;
+  const nodeHeight = options.nodeHeight ?? batchBounds?.height ?? defaults.height;
+  const headerOffset = options.headerOffset ?? batchBounds?.headerOffset ?? defaults.headerOffset;
   const gap = options.gap ?? 36;
   const invScale = inverseScaleForZoom(options.zoom ?? 1);
-  const scaledHeaderOffset = headerOffset > 0 ? Math.ceil(headerOffset * invScale) : 0;
-  const incomingTitleWidth = headerOffset > 0
-    ? Math.ceil(
-        Math.min(nodeWidth + 8, NODE_TITLE_MAX_LABEL_WIDTH + NODE_TITLE_CHROME_WIDTH + NODE_TITLE_BADGE_WIDTH)
-        * invScale,
-      )
-    : 0;
-  const stepX = Math.max(nodeWidth, incomingTitleWidth) + gap;
-  const stepY = nodeHeight + scaledHeaderOffset + gap;
+  const relativeCandidateBoxes: OccupiedBox[] = batchNodes
+    ? batchNodes.flatMap((node) => buildOccupiedNodeBoxes(node, invScale))
+    : (() => {
+        const scaledHeaderOffset = headerOffset > 0 ? Math.ceil(headerOffset * invScale) : 0;
+        const incomingTitleWidth = headerOffset > 0
+          ? Math.ceil(
+              Math.min(nodeWidth + 8, NODE_TITLE_MAX_LABEL_WIDTH + NODE_TITLE_CHROME_WIDTH + NODE_TITLE_BADGE_WIDTH)
+              * invScale,
+            )
+          : 0;
+        const boxes: OccupiedBox[] = [
+          {
+            left: 0,
+            right: nodeWidth,
+            top: 0,
+            bottom: nodeHeight,
+          },
+        ];
+        if (scaledHeaderOffset > 0) {
+          boxes.push({
+            left: 0,
+            right: incomingTitleWidth,
+            top: -scaledHeaderOffset,
+            bottom: 0,
+          });
+        }
+        return boxes;
+      })();
+  const minRelLeft = relativeCandidateBoxes.reduce((min, box) => Math.min(min, box.left), 0);
+  const maxRelRight = relativeCandidateBoxes.reduce((max, box) => Math.max(max, box.right), nodeWidth);
+  const minRelTop = relativeCandidateBoxes.reduce((min, box) => Math.min(min, box.top), 0);
+  const maxRelBottom = relativeCandidateBoxes.reduce((max, box) => Math.max(max, box.bottom), nodeHeight);
+  const topClearance = Math.ceil(Math.max(0, -minRelTop));
+  const stepX = maxRelRight - minRelLeft + gap;
+  const stepY = maxRelBottom + topClearance + gap;
   const pad = Math.floor(gap / 2);
   const baseX = Math.round(options.center.x - nodeWidth / 2);
   const baseY = Math.round(options.center.y - nodeHeight / 2);
@@ -934,22 +964,12 @@ export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: n
     const row = Math.floor(slot / 3);
     const candidateX = baseX + colOffset * stepX;
     const candidateY = baseY + row * stepY;
-    const candidateBoxes: OccupiedBox[] = [
-      {
-        left: candidateX,
-        right: candidateX + nodeWidth,
-        top: candidateY,
-        bottom: candidateY + nodeHeight,
-      },
-    ];
-    if (scaledHeaderOffset > 0) {
-      candidateBoxes.push({
-        left: candidateX,
-        right: candidateX + incomingTitleWidth,
-        top: candidateY - scaledHeaderOffset,
-        bottom: candidateY,
-      });
-    }
+    const candidateBoxes = relativeCandidateBoxes.map((box) => ({
+      left: candidateX + box.left,
+      right: candidateX + box.right,
+      top: candidateY + box.top,
+      bottom: candidateY + box.bottom,
+    }));
     const intersects = candidateBoxes.some((cBox) =>
       occupied.some((box) => (
         cBox.left < box.right + pad
@@ -966,7 +986,7 @@ export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: n
   const maxBottom = occupied.reduce((max, box) => Math.max(max, box.bottom), baseY);
   return {
     x: baseX,
-    y: Math.ceil(maxBottom + gap + scaledHeaderOffset),
+    y: Math.ceil(maxBottom + gap + topClearance),
   };
 }
 
