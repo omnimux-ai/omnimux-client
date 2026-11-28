@@ -13,6 +13,8 @@ import {
   planCanvasSelectionDeletion,
   planSingleNodeDeletion,
   planViewportSpawnPosition,
+  resolveNodeDimensions,
+  resolveSpawnNodeDimensions,
 } from './utils/nodeVisualMath.ts';
 import { createPageRenameTracker } from './components/pageRenameTracker.ts';
 import { resolveKeyboardShortcutAction } from './hooks/useKeyboardShortcuts.ts';
@@ -690,36 +692,93 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     }
   });
 
-  it('planViewportSpawnPosition centers inside canvas container and places consecutive nodes without overlap', () => {
+  it('planViewportSpawnPosition resolves node dimensions, avoids top-level groups and giant obstacles, and never overlaps on consecutive adds', () => {
     const editorSrc = read('src/canvas/editor/CanvasEditor.tsx');
     assert.match(editorSrc, /canvasContainerRef\.current\?\.getBoundingClientRect\(\)/);
     assert.match(editorSrc, /<div\s+ref=\{canvasContainerRef\}\s+className="wf-canvas-editor"/);
-    assert.match(editorSrc, /planViewportSpawnPosition\(/);
+    assert.match(editorSrc, /getViewportSpawnPosition\(index,\s*type\)/);
+    assert.match(editorSrc, /getViewportSpawnPosition\(count,\s*asset\.type\)/);
+    assert.match(editorSrc, /planViewportSpawnPosition\([\s\S]*?nodeType/);
 
-    const first = planViewportSpawnPosition({ center: { x: 500, y: 400 }, existingNodes: [] });
-    assert.deepEqual(first, { x: 340, y: 280 });
+    // Verify table type is not shadowed by data.materialType === 'table'
+    assert.deepEqual(
+      resolveNodeDimensions({ type: 'table', data: { materialType: 'table' }, position: { x: 0, y: 0 } }),
+      { width: 380, height: 280, headerOffset: 28 },
+    );
+    assert.deepEqual(resolveSpawnNodeDimensions('comfy-page'), { width: 420, height: 360, headerOffset: 28 });
+    assert.deepEqual(resolveSpawnNodeDimensions('director'), { width: 350, height: 374, headerOffset: 28 });
+    assert.deepEqual(resolveSpawnNodeDimensions('text'), { width: 350, height: 500, headerOffset: 28 });
 
-    const placed = [];
+    const firstTable = planViewportSpawnPosition({ center: { x: 500, y: 400 }, existingNodes: [], nodeType: 'table' });
+    assert.deepEqual(firstTable, { x: 310, y: 260 });
+
+    const boxesOverlap = (a, b, pad = 18) => (
+      a.left < b.right + pad
+      && a.right + pad > b.left
+      && a.top < b.bottom + pad
+      && a.bottom + pad > b.top
+    );
+    const toFootprint = (node) => {
+      const dims = resolveNodeDimensions(node);
+      return {
+        left: node.position.x,
+        right: node.position.x + dims.width,
+        top: node.position.y - dims.headerOffset,
+        bottom: node.position.y + dims.height,
+      };
+    };
+
+    // 15 consecutive tables (380x280, unmeasured) must never overlap
+    const tables = [];
     for (let i = 0; i < 15; i += 1) {
-      const pos = planViewportSpawnPosition({ center: { x: 500, y: 400 }, existingNodes: placed });
-      placed.push({ id: `n-${i}`, type: 'material', position: pos, width: 320, height: 240 });
+      const pos = planViewportSpawnPosition({ center: { x: 500, y: 400 }, existingNodes: tables, nodeType: 'table' });
+      tables.push({ id: `tbl-${i}`, type: 'table', data: { materialType: 'table' }, position: pos });
     }
-
-    for (let i = 0; i < placed.length; i += 1) {
-      for (let j = i + 1; j < placed.length; j += 1) {
-        const a = placed[i];
-        const b = placed[j];
-        const overlaps = (
-          a.position.x < b.position.x + b.width + 18
-          && a.position.x + a.width + 18 > b.position.x
-          && a.position.y < b.position.y + b.height + 18
-          && a.position.y + a.height + 18 > b.position.y
+    for (let i = 0; i < tables.length; i += 1) {
+      for (let j = i + 1; j < tables.length; j += 1) {
+        assert.equal(
+          boxesOverlap(toFootprint(tables[i]), toFootprint(tables[j])),
+          false,
+          `table ${i} and table ${j} must not overlap`,
         );
-        assert.equal(overlaps, false, `node ${i} and node ${j} must not overlap`);
       }
     }
 
-    const panned = planViewportSpawnPosition({ center: { x: 3000, y: 2000 }, existingNodes: placed });
-    assert.deepEqual(panned, { x: 2840, y: 1880 });
+    // 15 consecutive mixed types (comfy-page, director, text, table) must never overlap
+    const mixedTypes = ['comfy-page', 'director', 'text', 'table'];
+    const mixed = [];
+    for (let i = 0; i < 15; i += 1) {
+      const kind = mixedTypes[i % mixedTypes.length];
+      const pos = planViewportSpawnPosition({ center: { x: 500, y: 400 }, existingNodes: mixed, nodeType: kind });
+      if (kind === 'text') {
+        mixed.push({ id: `m-${i}`, type: 'material', data: { materialType: 'text' }, position: pos });
+      } else {
+        mixed.push({ id: `m-${i}`, type: kind, position: pos });
+      }
+    }
+    for (let i = 0; i < mixed.length; i += 1) {
+      for (let j = i + 1; j < mixed.length; j += 1) {
+        assert.equal(
+          boxesOverlap(toFootprint(mixed[i]), toFootprint(mixed[j])),
+          false,
+          `mixed node ${i} and ${j} must not overlap`,
+        );
+      }
+    }
+
+    // Centered top-level group node must be avoided
+    const groupNode = { id: 'grp-center', type: 'group', position: { x: 300, y: 250 }, style: { width: 400, height: 300 } };
+    const besideGroupPos = planViewportSpawnPosition({ center: { x: 500, y: 400 }, existingNodes: [groupNode], nodeType: 'table' });
+    const incomingTableBox = toFootprint({ type: 'table', position: besideGroupPos });
+    assert.equal(boxesOverlap(incomingTableBox, toFootprint(groupNode)), false, 'must not spawn inside top-level group');
+
+    // Giant obstacle spanning all finite shelf slots must still yield a clear position below it
+    const giantNode = { id: 'giant', type: 'material', position: { x: -2000, y: -2000 }, measured: { width: 6000, height: 25000 } };
+    const belowGiantPos = planViewportSpawnPosition({ center: { x: 500, y: 400 }, existingNodes: [giantNode], nodeType: 'text' });
+    const belowGiantBox = toFootprint({ type: 'material', data: { materialType: 'text' }, position: belowGiantPos });
+    assert.equal(boxesOverlap(belowGiantBox, toFootprint(giantNode)), false, 'must avoid giant obstacle past shelf search');
+
+    const panned = planViewportSpawnPosition({ center: { x: 3000, y: 2000 }, existingNodes: tables, nodeType: 'table' });
+    assert.deepEqual(panned, { x: 2810, y: 1860 });
   });
 });

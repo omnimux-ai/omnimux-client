@@ -220,12 +220,33 @@ export function resolveNodeDimensions(node: NodeSpatialInfo): {
   const data = (node.data || {}) as Record<string, unknown>;
   const materialType = (data.materialType as string) || (node.type === 'material' ? 'text' : undefined);
 
-  // 默认规格对齐 nodeSizeConfig.ts
+  // 默认规格对齐 nodeSizeConfig.ts（先判非 material 专属节点类型，避免 table.data.materialType 遮蔽）
   let defaultWidth = DEFAULT_NODE_FALLBACK_WIDTH;
   let defaultHeight = DEFAULT_NODE_FALLBACK_HEIGHT;
   let headerOffset = 0;
 
-  if (node.type === 'material' || materialType) {
+  if (node.type === 'table') {
+    headerOffset = 28;
+    defaultWidth = 380;
+    defaultHeight = 280;
+  } else if (node.type === 'video_composition') {
+    headerOffset = 28;
+    defaultWidth = 350;
+    defaultHeight = 440;
+  } else if (node.type === 'director') {
+    headerOffset = 28;
+    defaultWidth = 350;
+    defaultHeight = 374;
+  } else if (node.type === 'comfy-page') {
+    headerOffset = 28;
+    defaultWidth = 420;
+    defaultHeight = 360;
+  } else if (node.type === 'group') {
+    const isCollapsed = Boolean(data.isCollapsed);
+    defaultWidth = isCollapsed ? COLLAPSED_GROUP_WIDTH : 400;
+    defaultHeight = isCollapsed ? COLLAPSED_GROUP_HEIGHT : 300;
+    headerOffset = 0;
+  } else if (node.type === 'material' || materialType) {
     headerOffset = 28; // NodeHeader 约 24px + 4px gap
     if (materialType === 'text') {
       defaultWidth = 350;
@@ -240,38 +261,38 @@ export function resolveNodeDimensions(node: NodeSpatialInfo): {
       defaultWidth = 350;
       defaultHeight = 150;
     }
-  } else if (node.type === 'table') {
-    headerOffset = 28;
-    defaultWidth = 380;
-    defaultHeight = 280;
-  } else if (node.type === 'video_composition') {
-    headerOffset = 28;
-    defaultWidth = 350;
-    defaultHeight = 440;
-  } else if (node.type === 'group') {
-    defaultWidth = 400;
-    defaultHeight = 300;
-    headerOffset = 0;
   }
 
-  // 优先级：node.measured (真实 DOM 测量) > node.width/height > data.nodeWidth/nodeHeight > 默认几何规格
+  const rawStyle = node.style && typeof node.style === 'object' ? (node.style as Record<string, unknown>) : undefined;
+  const styleWidth = rawStyle && typeof rawStyle.width === 'number' && Number.isFinite(rawStyle.width) && rawStyle.width > 0
+    ? rawStyle.width
+    : undefined;
+  const styleHeight = rawStyle && typeof rawStyle.height === 'number' && Number.isFinite(rawStyle.height) && rawStyle.height > 0
+    ? rawStyle.height
+    : undefined;
+
+  // 优先级：node.measured (真实 DOM 测量) > node.width/height > style.width/height > data.nodeWidth/nodeHeight > 默认几何规格
   const width =
     (typeof node.measured?.width === 'number' && Number.isFinite(node.measured.width) && node.measured.width > 0)
       ? node.measured.width
       : (typeof node.width === 'number' && Number.isFinite(node.width) && node.width > 0)
         ? node.width
-        : (typeof data.nodeWidth === 'number' && Number.isFinite(data.nodeWidth as number) && (data.nodeWidth as number) > 0)
-          ? (data.nodeWidth as number)
-          : defaultWidth;
+        : styleWidth !== undefined
+          ? styleWidth
+          : (typeof data.nodeWidth === 'number' && Number.isFinite(data.nodeWidth as number) && (data.nodeWidth as number) > 0)
+            ? (data.nodeWidth as number)
+            : defaultWidth;
 
   const height =
     (typeof node.measured?.height === 'number' && Number.isFinite(node.measured.height) && node.measured.height > 0)
       ? node.measured.height
       : (typeof node.height === 'number' && Number.isFinite(node.height) && node.height > 0)
         ? node.height
-        : (typeof data.nodeHeight === 'number' && Number.isFinite(data.nodeHeight as number) && (data.nodeHeight as number) > 0)
-          ? (data.nodeHeight as number)
-          : defaultHeight;
+        : styleHeight !== undefined
+          ? styleHeight
+          : (typeof data.nodeHeight === 'number' && Number.isFinite(data.nodeHeight as number) && (data.nodeHeight as number) > 0)
+            ? (data.nodeHeight as number)
+            : defaultHeight;
 
   return { width, height, headerOffset };
 }
@@ -750,36 +771,69 @@ export function formatGroupDeleteConfirmMessage(
 
 export interface ViewportSpawnOptions {
   center: { x: number; y: number };
-  existingNodes?: ReadonlyArray<Pick<Node, 'type' | 'parentId' | 'position' | 'width' | 'height' | 'measured'>>;
+  existingNodes?: ReadonlyArray<NodeSpatialInfo & { parentId?: string; hidden?: boolean }>;
+  nodeType?: string;
   nodeWidth?: number;
   nodeHeight?: number;
+  headerOffset?: number;
   gap?: number;
 }
 
 const SPAWN_COL_OFFSETS = [0, 1, -1] as const;
 
+export function resolveSpawnNodeDimensions(nodeType?: string): {
+  width: number;
+  height: number;
+  headerOffset: number;
+} {
+  if (
+    nodeType === 'table'
+    || nodeType === 'video_composition'
+    || nodeType === 'director'
+    || nodeType === 'comfy-page'
+    || nodeType === 'group'
+  ) {
+    return resolveNodeDimensions({ type: nodeType, position: { x: 0, y: 0 } });
+  }
+  if (nodeType === 'text' || nodeType === 'image' || nodeType === 'video' || nodeType === 'audio') {
+    return resolveNodeDimensions({ type: 'material', data: { materialType: nodeType }, position: { x: 0, y: 0 } });
+  }
+  return {
+    width: DEFAULT_NODE_FALLBACK_WIDTH,
+    height: 350,
+    headerOffset: 28,
+  };
+}
+
 /**
  * Pick the first viewport-centered 3-column shelf position that does not
- * collide with existing top-level canvas nodes, avoiding fixed-modulo overlaps.
+ * collide with any visible top-level canvas node or group, falling back
+ * strictly below all existing boxes when every finite shelf slot is occupied.
  */
 export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: number; y: number } {
-  const nodeWidth = options.nodeWidth ?? 320;
-  const nodeHeight = options.nodeHeight ?? 240;
+  const defaults = resolveSpawnNodeDimensions(options.nodeType);
+  const nodeWidth = options.nodeWidth ?? defaults.width;
+  const nodeHeight = options.nodeHeight ?? defaults.height;
+  const headerOffset = options.headerOffset ?? defaults.headerOffset;
   const gap = options.gap ?? 36;
   const stepX = nodeWidth + gap;
-  const stepY = nodeHeight + gap;
+  const stepY = nodeHeight + headerOffset + gap;
   const pad = Math.floor(gap / 2);
   const baseX = Math.round(options.center.x - nodeWidth / 2);
   const baseY = Math.round(options.center.y - nodeHeight / 2);
 
   const occupied = (options.existingNodes ?? [])
-    .filter((node) => !node.parentId && node.type !== 'group' && node.position)
-    .map((node) => ({
-      x: node.position.x,
-      y: node.position.y,
-      width: node.measured?.width ?? node.width ?? nodeWidth,
-      height: node.measured?.height ?? node.height ?? nodeHeight,
-    }));
+    .filter((node) => !node.parentId && !node.hidden && node.position)
+    .map((node) => {
+      const normalized = node.type === 'group' ? projectGroupDimensions(node) : node;
+      const dims = resolveNodeDimensions(normalized);
+      return {
+        left: normalized.position.x,
+        right: normalized.position.x + dims.width,
+        top: normalized.position.y - dims.headerOffset,
+        bottom: normalized.position.y + dims.height,
+      };
+    });
 
   const maxAttempts = occupied.length + 32;
   for (let slot = 0; slot < maxAttempts; slot += 1) {
@@ -787,22 +841,25 @@ export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: n
     const row = Math.floor(slot / 3);
     const candidateX = baseX + colOffset * stepX;
     const candidateY = baseY + row * stepY;
+    const candidateLeft = candidateX;
+    const candidateRight = candidateX + nodeWidth;
+    const candidateTop = candidateY - headerOffset;
+    const candidateBottom = candidateY + nodeHeight;
     const intersects = occupied.some((box) => (
-      candidateX < box.x + box.width + pad
-      && candidateX + nodeWidth + pad > box.x
-      && candidateY < box.y + box.height + pad
-      && candidateY + nodeHeight + pad > box.y
+      candidateLeft < box.right + pad
+      && candidateRight + pad > box.left
+      && candidateTop < box.bottom + pad
+      && candidateBottom + pad > box.top
     ));
     if (!intersects) {
       return { x: candidateX, y: candidateY };
     }
   }
 
-  const fallbackSlot = occupied.length;
-  const fallbackColOffset = SPAWN_COL_OFFSETS[fallbackSlot % 3] ?? 0;
+  const maxBottom = occupied.reduce((max, box) => Math.max(max, box.bottom), baseY);
   return {
-    x: baseX + fallbackColOffset * stepX,
-    y: baseY + Math.floor(fallbackSlot / 3) * stepY,
+    x: baseX,
+    y: Math.ceil(maxBottom + gap + headerOffset),
   };
 }
 

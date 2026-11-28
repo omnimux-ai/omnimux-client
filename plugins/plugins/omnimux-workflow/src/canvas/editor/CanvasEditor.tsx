@@ -717,12 +717,13 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   // 右键菜单可传入显式落点。
   // 「导入素材」：先弹系统选文件器，确认后再按文件落导入节点；取消则不建空节点。
   const getViewportSpawnPosition = useCallback(
-    (index: number) => {
+    (index: number, nodeType?: string) => {
       if (typeof screenToFlowPosition === 'function') {
         const center = screenToFlowPosition(getCanvasScreenCenter());
         return planViewportSpawnPosition({
           center,
           existingNodes: useCanvasStore.getState().nodes,
+          nodeType,
         });
       }
       return {
@@ -736,7 +737,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const handleAddNode = useCallback(
     async (type: MaterialType | 'table' | 'video_composition' | 'import_asset' | 'director' | 'comfy-page', position?: { x: number; y: number }) => {
       const index = nodeCreateCounter.current;
-      const targetPosition = position ?? getViewportSpawnPosition(index);
+      const targetPosition = position ?? getViewportSpawnPosition(index, type);
 
       if (type === 'import_asset') {
         const ticket = importGuard.capture();
@@ -867,7 +868,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const handleInsertAsset = useCallback(
     (asset: AssetRecord) => {
       const count = nodeCreateCounter.current;
-      const position = getViewportSpawnPosition(count);
+      const position = getViewportSpawnPosition(count, asset.type);
       mountImportFromAsset(asset, position);
     },
     [getViewportSpawnPosition, mountImportFromAsset],
