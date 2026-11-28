@@ -10,12 +10,14 @@ import {
   collectVisibleSelectedGraphIds,
   descendantIdsOfGroup,
   formatGroupDeleteConfirmMessage,
+  measureRelativeNodeBatchBounds,
   planCanvasSelectionDeletion,
   planSingleNodeDeletion,
   planViewportSpawnPosition,
   resolveNodeDimensions,
   resolveSpawnNodeDimensions,
 } from './utils/nodeVisualMath.ts';
+import { planStandaloneImportNodes } from './utils/resourcePickerPolicy.ts';
 import { createPageRenameTracker } from './components/pageRenameTracker.ts';
 import { resolveKeyboardShortcutAction } from './hooks/useKeyboardShortcuts.ts';
 import { buildExecutionQueueView } from './components/executionQueue.ts';
@@ -780,5 +782,49 @@ describe('UX overhaul regression: omnimux-workflow', () => {
 
     const panned = planViewportSpawnPosition({ center: { x: 3000, y: 2000 }, existingNodes: tables, nodeType: 'table' });
     assert.deepEqual(panned, { x: 2810, y: 1860 });
+
+    // Expanded group title bar sits above node.position.y scaled by inverseScale (38px at zoom=1, 76px at zoom=0.5)
+    assert.match(editorSrc, /measureRelativeNodeBatchBounds\(plan\.addNodes\)/);
+    assert.match(editorSrc, /planViewportSpawnPosition\(\{[\s\S]*?zoom/);
+    const expandedGroupBelow = { id: 'grp-title', type: 'group', position: { x: 300, y: 560 }, style: { width: 400, height: 300 }, data: {} };
+    for (const zoom of [1, 0.5]) {
+      const titleHeight = Math.ceil(38 * (1 / zoom));
+      const groupTitleBox = { left: 300, right: 700, top: 560 - titleHeight, bottom: 860 };
+      const tableAboveGroup = planViewportSpawnPosition({
+        center: { x: 500, y: 390 },
+        existingNodes: [expandedGroupBelow],
+        nodeType: 'table',
+        zoom,
+      });
+      const tableBox = toFootprint({ type: 'table', position: tableAboveGroup });
+      assert.equal(boxesOverlap(tableBox, groupTitleBox), false, `must avoid expanded group title bar at zoom=${zoom}`);
+    }
+
+    // Multi-file toolbar import computes batch footprint after picker and avoids placing later files inside a group
+    const batchPlan = planStandaloneImportNodes({
+      files: [
+        { id: 'img-1', name: 'one.png', materialType: 'image', relativePath: 'one.png', workspaceId: 'ws-test' },
+        { id: 'img-2', name: 'two.png', materialType: 'image', relativePath: 'two.png', workspaceId: 'ws-test' },
+      ],
+      origin: { x: 0, y: 0 },
+    });
+    const batchBounds = measureRelativeNodeBatchBounds(batchPlan.addNodes);
+    const secondFileGroupObstacle = { id: 'grp-second', type: 'group', position: { x: 325, y: 635 }, style: { width: 400, height: 300 }, data: {} };
+    const batchOrigin = planViewportSpawnPosition({
+      center: { x: 500, y: 400 },
+      existingNodes: [secondFileGroupObstacle],
+      nodeWidth: batchBounds.width,
+      nodeHeight: batchBounds.height,
+      headerOffset: batchBounds.headerOffset,
+      zoom: 1,
+    });
+    const obstacleWithTitle = { left: 325, right: 725, top: 635 - 38, bottom: 935 };
+    for (const importedNode of batchPlan.addNodes) {
+      const shiftedBox = toFootprint({
+        ...importedNode,
+        position: { x: importedNode.position.x + batchOrigin.x, y: importedNode.position.y + batchOrigin.y },
+      });
+      assert.equal(boxesOverlap(shiftedBox, obstacleWithTitle), false, 'multi-file import node must not overlap group or its title');
+    }
   });
 });

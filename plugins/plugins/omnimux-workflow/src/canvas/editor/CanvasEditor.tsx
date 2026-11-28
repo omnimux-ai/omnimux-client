@@ -77,6 +77,7 @@ import {
   childIdsOfGroup,
   descendantIdsOfGroup,
   formatGroupDeleteConfirmMessage,
+  measureRelativeNodeBatchBounds,
   planAlignLayout,
   planSingleNodeDeletion,
   planViewportSpawnPosition,
@@ -720,10 +721,14 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     (index: number, nodeType?: string) => {
       if (typeof screenToFlowPosition === 'function') {
         const center = screenToFlowPosition(getCanvasScreenCenter());
+        const zoom = typeof reactFlowInstance?.getViewport === 'function'
+          ? reactFlowInstance.getViewport().zoom
+          : 1;
         return planViewportSpawnPosition({
           center,
           existingNodes: useCanvasStore.getState().nodes,
           nodeType,
+          zoom,
         });
       }
       return {
@@ -731,13 +736,12 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         y: 120 + Math.floor(index / 3) * 360,
       };
     },
-    [screenToFlowPosition, getCanvasScreenCenter],
+    [screenToFlowPosition, getCanvasScreenCenter, reactFlowInstance],
   );
 
   const handleAddNode = useCallback(
     async (type: MaterialType | 'table' | 'video_composition' | 'import_asset' | 'director' | 'comfy-page', position?: { x: number; y: number }) => {
       const index = nodeCreateCounter.current;
-      const targetPosition = position ?? getViewportSpawnPosition(index, type);
 
       if (type === 'import_asset') {
         const ticket = importGuard.capture();
@@ -755,21 +759,50 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
           toast.warning(t('picker.unsupported'));
           return;
         }
-        const plan = planStandaloneImportNodes({ files: drafts, origin: targetPosition });
+        const plan = planStandaloneImportNodes({ files: drafts, origin: position ?? { x: 0, y: 0 } });
         if (!plan.hasWork || !plan.addNodes?.length) return;
-        const applied = applyCanvasInputMutation({ addNodes: plan.addNodes });
+        let addNodes = plan.addNodes;
+        if (!position) {
+          const batchBounds = measureRelativeNodeBatchBounds(plan.addNodes);
+          const zoom = typeof reactFlowInstance?.getViewport === 'function'
+            ? reactFlowInstance.getViewport().zoom
+            : 1;
+          const batchOrigin = typeof screenToFlowPosition === 'function'
+            ? planViewportSpawnPosition({
+                center: screenToFlowPosition(getCanvasScreenCenter()),
+                existingNodes: useCanvasStore.getState().nodes,
+                nodeWidth: batchBounds.width,
+                nodeHeight: batchBounds.height,
+                headerOffset: batchBounds.headerOffset,
+                zoom,
+              })
+            : {
+                x: 120 + (index % 3) * 420,
+                y: 120 + Math.floor(index / 3) * 360,
+              };
+          addNodes = plan.addNodes.map((node) => ({
+            ...node,
+            position: {
+              x: node.position.x + batchOrigin.x,
+              y: node.position.y + batchOrigin.y,
+            },
+          }));
+        }
+        const applied = applyCanvasInputMutation({ addNodes });
         if (applied.status !== 'allowed') {
           toast.error(t('picker.commitFailed'));
           return;
         }
-        const importedIds = new Set(plan.addNodes.map((node) => node.id));
+        const importedIds = new Set(addNodes.map((node) => node.id));
         setNodes((current) => current.map((node) => {
           if (importedIds.has(node.id)) return node;
           return node.selected ? { ...node, selected: false } : node;
         }));
-        nodeCreateCounter.current += plan.addNodes.length;
+        nodeCreateCounter.current += addNodes.length;
         return;
       }
+
+      const targetPosition = position ?? getViewportSpawnPosition(index, type);
 
       if (type === 'table' || type === 'video_composition' || type === 'director' || type === 'comfy-page') {
         const created = createNode(type, targetPosition, `node_${type}_${Date.now()}`);
@@ -791,7 +824,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       if (applied.status !== 'allowed') return;
       nodeCreateCounter.current += 1;
     },
-    [nodes, setNodes, applyCanvasInputMutation, importGuard, getViewportSpawnPosition, t],
+    [nodes, setNodes, applyCanvasInputMutation, importGuard, getViewportSpawnPosition, screenToFlowPosition, getCanvasScreenCenter, reactFlowInstance, t],
   );
 
   // 删除键：级联删除（经 mutation gateway，自动清 dangling edges）

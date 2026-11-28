@@ -777,9 +777,33 @@ export interface ViewportSpawnOptions {
   nodeHeight?: number;
   headerOffset?: number;
   gap?: number;
+  zoom?: number;
 }
 
 const SPAWN_COL_OFFSETS = [0, 1, -1] as const;
+const EXPANDED_GROUP_TITLE_HEIGHT = GROUP_HEADER_HEIGHT + 10;
+
+export function measureRelativeNodeBatchBounds(
+  nodes: ReadonlyArray<NodeSpatialInfo>,
+): { width: number; height: number; headerOffset: number } {
+  if (!nodes || nodes.length === 0) {
+    return { width: DEFAULT_NODE_FALLBACK_WIDTH, height: DEFAULT_NODE_FALLBACK_HEIGHT, headerOffset: 28 };
+  }
+  let maxRight = 1;
+  let maxBottom = 1;
+  let maxHeaderOffset = 0;
+  for (const node of nodes) {
+    const dims = resolveNodeDimensions(node);
+    maxRight = Math.max(maxRight, node.position.x + dims.width);
+    maxBottom = Math.max(maxBottom, node.position.y + dims.height);
+    maxHeaderOffset = Math.max(maxHeaderOffset, dims.headerOffset - node.position.y);
+  }
+  return {
+    width: maxRight,
+    height: maxBottom,
+    headerOffset: maxHeaderOffset,
+  };
+}
 
 export function resolveSpawnNodeDimensions(nodeType?: string): {
   width: number;
@@ -822,15 +846,21 @@ export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: n
   const baseX = Math.round(options.center.x - nodeWidth / 2);
   const baseY = Math.round(options.center.y - nodeHeight / 2);
 
+  const invScale = inverseScaleForZoom(options.zoom ?? 1);
   const occupied = (options.existingNodes ?? [])
     .filter((node) => !node.parentId && !node.hidden && node.position)
     .map((node) => {
       const normalized = node.type === 'group' ? projectGroupDimensions(node) : node;
       const dims = resolveNodeDimensions(normalized);
+      const isExpandedGroup = normalized.type === 'group'
+        && !Boolean((normalized.data as Record<string, unknown> | undefined)?.isCollapsed);
+      const topOffset = isExpandedGroup
+        ? Math.ceil(EXPANDED_GROUP_TITLE_HEIGHT * invScale)
+        : dims.headerOffset;
       return {
         left: normalized.position.x,
         right: normalized.position.x + dims.width,
-        top: normalized.position.y - dims.headerOffset,
+        top: normalized.position.y - topOffset,
         bottom: normalized.position.y + dims.height,
       };
     });
