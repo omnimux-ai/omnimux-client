@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   defaultMediaChannel,
   imageParameterOptions,
+  normalizeVideoDuration,
   parseCatalogToCascade,
   videoParameterOptions,
 } from './MediaViewerComposerData.js';
@@ -180,22 +181,13 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
         : (videoOptions.resolution.defaultValue || '720p')
     ));
     setDuration((prev) => {
-      if (Array.isArray(videoOptions.duration.options)) {
-        if (videoOptions.duration.options.length === 0) return prev;
-        return videoOptions.duration.options.includes(prev) ? prev : videoOptions.duration.defaultValue;
-      }
-      if (prev < videoOptions.duration.min) return videoOptions.duration.defaultValue;
-      if (prev > videoOptions.duration.max) return videoOptions.duration.max;
-      return prev;
+      const normalized = normalizeVideoDuration(prev, videoOptions.duration);
+      return normalized === undefined ? prev : normalized;
     });
   }, [mode, videoOptions]);
 
   const effectiveDuration = mode === 'video'
-    ? (Array.isArray(videoOptions.duration.options)
-        ? (videoOptions.duration.options.length === 0
-            ? undefined
-            : (videoOptions.duration.options.includes(duration) ? duration : videoOptions.duration.defaultValue))
-        : Math.min(videoOptions.duration.max, Math.max(videoOptions.duration.min, duration)))
+    ? normalizeVideoDuration(duration, videoOptions.duration)
     : duration;
 
   const params = mode === 'image'

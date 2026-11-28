@@ -146,6 +146,29 @@ const VIDEO_OP_LABELS = Object.freeze({
 });
 
 /**
+ * Clamp and snap a candidate duration to the projected domain (discrete options
+ * or continuous `[min, max]` lattice stepped from `min` by `step`).
+ */
+export function normalizeVideoDuration(value, domain) {
+  if (!domain) return undefined;
+  if (Array.isArray(domain.options)) {
+    if (domain.options.length === 0) return undefined;
+    return domain.options.includes(value) ? value : domain.defaultValue;
+  }
+  const min = Number(domain.min);
+  const max = Number(domain.max);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return undefined;
+  const step = Number(domain.step) > 0 ? Number(domain.step) : 1;
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return domain.defaultValue ?? min;
+  const clamped = Math.min(max, Math.max(min, numeric));
+  const steps = (clamped - min) / step;
+  if (Math.abs(steps - Math.round(steps)) < 1e-9) return clamped;
+  const snapped = min + Math.round(steps) * step;
+  return Math.min(max, Math.max(min, snapped));
+}
+
+/**
  * Project video option domains from the model/channel contract, falling back cleanly when omitted.
  * @param {object} [model]
  * @param {object} [channel]
@@ -209,42 +232,65 @@ export function videoParameterOptions(model, channel) {
     rawOptions.filter((n) => Number.isFinite(n) && n > 0),
   )].sort((a, b) => a - b);
 
-  const hasDeclaredRange = hasModelMin && hasModelMax;
-  const hasPositiveDiscreteModel = positiveDeclaredOptions.length > 0;
+  const hasDeclaredRange = hasModelMin && hasModelMax && modelMin <= modelMax;
+  const hasPositiveOptions = positiveDeclaredOptions.length > 0;
   const isAutoOnlyWithoutRange = !hasDeclaredRange && !hasMinBound && !hasMaxBound
-    && rawOptions.length > 0 && !hasPositiveDiscreteModel;
+    && rawOptions.length > 0 && !hasPositiveOptions;
 
   const fixedNum = durConstraint.fixed === undefined || durConstraint.fixed === null || durConstraint.fixed === ''
     ? NaN
     : Number(durConstraint.fixed);
   const hasFixed = Number.isFinite(fixedNum);
   const hasOnly = Array.isArray(durConstraint.only);
-  const isDiscreteDuration = hasPositiveDiscreteModel || hasFixed || hasOnly || isAutoOnlyWithoutRange;
 
-  const matchesModelStep = (n) => {
-    if (hasPositiveDiscreteModel || !hasModelMin || !(stepDur > 0)) return true;
+  const matchesRangeStep = (n) => {
+    if (!hasModelMin || !(stepDur > 0)) return true;
     const steps = (n - modelMin) / stepDur;
     return Math.abs(steps - Math.round(steps)) < 1e-9;
   };
+  const inModelRange = (n) => hasDeclaredRange && n >= modelMin && n <= modelMax && matchesRangeStep(n);
+  const inModelOptions = (n) => hasPositiveOptions && positiveDeclaredOptions.includes(n);
+  const isModelAdmitted = (n) => {
+    if (!Number.isFinite(n) || n <= 0) return false;
+    if (!hasDeclaredRange && !hasPositiveOptions) return !isAutoOnlyWithoutRange;
+    return inModelRange(n) || inModelOptions(n);
+  };
 
-  const rawCandidates = hasPositiveDiscreteModel
-    ? positiveDeclaredOptions
-    : hasOnly
-      ? durConstraint.only.map((opt) => Number(opt))
-      : hasFixed
-        ? [fixedNum]
-        : [];
+  const hasOffLatticePositiveOption = hasDeclaredRange
+    && positiveDeclaredOptions.some((n) => !inModelRange(n));
+  const isDiscreteDuration = hasFixed
+    || hasOnly
+    || isAutoOnlyWithoutRange
+    || (hasPositiveOptions && !hasDeclaredRange)
+    || hasOffLatticePositiveOption;
+
+  let rawCandidates = [];
+  if (isDiscreteDuration) {
+    if (hasOffLatticePositiveOption) {
+      const rangeVals = [];
+      const count = Math.min(1000, Math.floor((modelMax - modelMin + 1e-9) / stepDur));
+      for (let i = 0; i <= count; i += 1) {
+        rangeVals.push(modelMin + i * stepDur);
+      }
+      rawCandidates = [...rangeVals, ...positiveDeclaredOptions];
+    } else if (hasPositiveOptions && !hasDeclaredRange) {
+      rawCandidates = positiveDeclaredOptions;
+    } else if (hasOnly) {
+      rawCandidates = durConstraint.only.map((opt) => Number(opt));
+    } else if (hasFixed) {
+      rawCandidates = [fixedNum];
+    }
+  }
 
   const durationOptions = isDiscreteDuration
     ? [...new Set(
         rawCandidates
-          .filter((n) => Number.isFinite(n) && n > 0)
+          .filter((n) => isModelAdmitted(n))
           .filter((n) => (
             (!hasFixed || n === fixedNum)
             && (!hasOnly || durConstraint.only.some((a) => Number(a) === n))
-            && (!hasMinBound || n >= minBound)
-            && (!hasMaxBound || n <= maxBound)
-            && matchesModelStep(n)
+            && (!hasConstraintMin || n >= constraintMin)
+            && (!hasConstraintMax || n <= constraintMax)
           )),
       )].sort((a, b) => a - b)
     : [];
@@ -273,14 +319,9 @@ export function videoParameterOptions(model, channel) {
       ? (durationOptions.includes(preferredDur) ? preferredDur : durationOptions[0])
       : null;
   } else {
-    const baseDefault = Number.isFinite(preferredDur) && preferredDur > 0 ? preferredDur : 5;
-    const clamped = Math.min(effectiveMax, Math.max(effectiveMin, baseDefault));
-    if (hasModelMin && stepDur > 0 && !matchesModelStep(clamped)) {
-      const nearest = modelMin + Math.round((clamped - modelMin) / stepDur) * stepDur;
-      defaultDuration = Math.min(effectiveMax, Math.max(effectiveMin, nearest));
-    } else {
-      defaultDuration = clamped;
-    }
+    const continuousDomain = { min: effectiveMin, max: effectiveMax, step: stepDur, options: null };
+    const candidate = Number.isFinite(preferredDur) && preferredDur > 0 ? preferredDur : 5;
+    defaultDuration = normalizeVideoDuration(candidate, continuousDomain);
   }
 
   const rawOps = Array.isArray(model?.raw?.operations) && model.raw.operations.length > 0

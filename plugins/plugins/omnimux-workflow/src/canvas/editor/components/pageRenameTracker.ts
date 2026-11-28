@@ -9,7 +9,10 @@ export interface PageRenameTracker {
   recordPages(pages: ReadonlyArray<{ id: string; title: string }>): void;
   begin(pageId: string, currentTitle?: string): number;
   isLatest(pageId: string, reqSeq: number): boolean;
-  commitSuccess(pageId: string, reqSeq: number, title: string): void;
+  commitSuccess(pageId: string, reqSeq: number, title: string): {
+    shouldApplyTitle: boolean;
+    title: string | undefined;
+  };
   rollbackIfLatest(pageId: string, reqSeq: number): {
     shouldRollback: boolean;
     confirmedTitle: string | undefined;
@@ -20,12 +23,14 @@ export function createPageRenameTracker(): PageRenameTracker {
   const confirmedTitles = new Map<string, string>();
   const confirmedSeqs = new Map<string, number>();
   const latestSeqs = new Map<string, number>();
+  const latestFailed = new Map<string, boolean>();
 
   return {
     seed(pages) {
       confirmedTitles.clear();
       confirmedSeqs.clear();
       latestSeqs.clear();
+      latestFailed.clear();
       for (const page of pages) {
         confirmedTitles.set(page.id, page.title);
       }
@@ -35,7 +40,7 @@ export function createPageRenameTracker(): PageRenameTracker {
       for (const page of pages) {
         const latest = latestSeqs.get(page.id) ?? 0;
         const confirmed = confirmedSeqs.get(page.id) ?? 0;
-        if (!confirmedTitles.has(page.id) || latest === confirmed) {
+        if (!confirmedTitles.has(page.id) || (latest === confirmed && !latestFailed.get(page.id))) {
           confirmedTitles.set(page.id, page.title);
         }
       }
@@ -47,6 +52,7 @@ export function createPageRenameTracker(): PageRenameTracker {
       }
       const nextSeq = (latestSeqs.get(pageId) ?? 0) + 1;
       latestSeqs.set(pageId, nextSeq);
+      latestFailed.set(pageId, false);
       return nextSeq;
     },
 
@@ -56,17 +62,23 @@ export function createPageRenameTracker(): PageRenameTracker {
 
     commitSuccess(pageId, reqSeq, title) {
       const prevConfirmedSeq = confirmedSeqs.get(pageId) ?? 0;
-      if (reqSeq >= prevConfirmedSeq) {
-        confirmedSeqs.set(pageId, reqSeq);
-        confirmedTitles.set(pageId, title);
+      if (reqSeq < prevConfirmedSeq) {
+        return { shouldApplyTitle: false, title: undefined };
       }
+      confirmedSeqs.set(pageId, reqSeq);
+      confirmedTitles.set(pageId, title);
+      const shouldApplyTitle = reqSeq === (latestSeqs.get(pageId) ?? 0) || Boolean(latestFailed.get(pageId));
+      if (shouldApplyTitle) {
+        latestFailed.set(pageId, false);
+      }
+      return { shouldApplyTitle, title };
     },
 
     rollbackIfLatest(pageId, reqSeq) {
       if (latestSeqs.get(pageId) !== reqSeq) {
         return { shouldRollback: false, confirmedTitle: undefined };
       }
-      confirmedSeqs.set(pageId, reqSeq);
+      latestFailed.set(pageId, true);
       return {
         shouldRollback: true,
         confirmedTitle: confirmedTitles.get(pageId),

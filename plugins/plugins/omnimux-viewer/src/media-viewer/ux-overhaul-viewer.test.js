@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { videoParameterOptions } from './MediaViewerComposerData.js';
+import { normalizeVideoDuration, videoParameterOptions } from './MediaViewerComposerData.js';
 import { createMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -103,7 +103,7 @@ describe('UX overhaul regression: omnimux-viewer', () => {
       raw: {
         operations: [{ id: 'first_frame' }],
         parameters: {
-          duration: { defaultValue: 4, options: [15, 5, 10], range: { min: 4, max: 15, step: 1 } },
+          duration: { defaultValue: 4, options: [15, 5, 10] },
         },
       },
     });
@@ -179,5 +179,18 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     assert.equal(stepNarrowed.duration.min, 6);
     assert.equal(stepNarrowed.duration.max, 8);
     assert.equal(stepNarrowed.duration.defaultValue, 6);
+
+    const unionRangePlusOption = videoParameterOptions(fixtures.unionRangeAndOffLatticeOption.model, fixtures.unionRangeAndOffLatticeOption.channel);
+    assert.ok(Array.isArray(unionRangePlusOption.duration.options));
+    assert.equal(unionRangePlusOption.duration.options.includes(5), true);
+    assert.equal(unionRangePlusOption.duration.options.includes(4), true);
+    assert.equal(unionRangePlusOption.duration.options.includes(6), true);
+    assert.equal(unionRangePlusOption.duration.options.includes(30), true);
+    assert.equal(unionRangePlusOption.duration.options.includes(7), false);
+
+    assert.match(controls, /normalizeVideoDuration/);
+    const snapped = normalizeVideoDuration(7, stepNarrowed.duration);
+    assert.notEqual(snapped, 7);
+    assert.equal(snapped >= 6 && snapped <= 8 && (snapped - 6) % 2 === 0, true);
   });
 });

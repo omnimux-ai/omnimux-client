@@ -340,5 +340,13 @@ describe('UX overhaul regression: omnimux-workflow', () => {
 
     const seqF = tracker.begin('p1', 'E');
     assert.deepEqual(tracker.rollbackIfLatest('p1', seqF), { shouldRollback: true, confirmedTitle: 'E' });
+
+    // Interleaving: A -> B (seqG, slow ok) & B -> C (seqH, fast fail) -> late B must sync UI & confirmedTitle
+    const seqG = tracker.begin('p1', 'E');
+    const seqH = tracker.begin('p1', 'G');
+    assert.deepEqual(tracker.rollbackIfLatest('p1', seqH), { shouldRollback: true, confirmedTitle: 'E' });
+    assert.deepEqual(tracker.commitSuccess('p1', seqG, 'G'), { shouldApplyTitle: true, title: 'G' });
+    const seqI = tracker.begin('p1', 'G');
+    assert.deepEqual(tracker.rollbackIfLatest('p1', seqI), { shouldRollback: true, confirmedTitle: 'G' });
   });
 });

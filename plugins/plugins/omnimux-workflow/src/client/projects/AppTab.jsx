@@ -752,12 +752,6 @@ export function AppTab(props) {
     return selectedModel ? resolveKnownModelSpec(selectedModel, availableModels) : null
   }, [selectedModel, availableModels])
 
-  useEffect(() => {
-    if (catalogStatus === 'ready' && selectedModel && !selectedModelObj) {
-      setSelectedModel('')
-    }
-  }, [catalogStatus, selectedModel, selectedModelObj])
-
   const activeModelObj = useMemo(() => {
     if (selectedModelObj) {
       return selectedModelObj
@@ -775,6 +769,9 @@ export function AppTab(props) {
    * 内置应用无内嵌快照时保持既有行为（证据不足不隐藏），判定真源见 `shouldShowModelSelector`。
    */
   const showModelSelector = useMemo(() => shouldShowModelSelector(manifest), [manifest])
+  const isSelectedModelUnavailable = Boolean(
+    showModelSelector && catalogStatus === 'ready' && selectedModel && !selectedModelObj,
+  )
 
   const defaultModelName = useMemo(() => {
     // 不再硬编码 'Seedance 2.0' 兜底：默认名只来自真实解析到的模型契约或当前目录首项。
@@ -1288,7 +1285,7 @@ export function AppTab(props) {
     } finally {
       setIsSubmitting(false)
     }
-  }, [isSubmitting, manifest, requiredList, formValues, tasks, selectedModel, properties, activeModelObj])
+  }, [isSubmitting, manifest, requiredList, formValues, tasks, selectedModel, selectedModelObj, showModelSelector, properties, activeModelObj])
 
   // Apply demo snapshot
   const handleApplyDemo = useCallback((snapshot) => {
@@ -1572,7 +1569,9 @@ export function AppTab(props) {
                   >
                     <span>
                       {selectedModel
-                        ? (availableModels.find((m) => m.id === selectedModel)?.name || selectedModel)
+                        ? (isSelectedModelUnavailable
+                            ? `${selectedModel}（已不可用）`
+                            : (availableModels.find((m) => m.id === selectedModel)?.name || selectedModel))
                         : (defaultModelName || (catalogStatus === 'loading' ? '加载模型目录中...' : '模型目录暂不可用'))}
                     </span>
                     <IconChevronDown size={14} />
@@ -1590,6 +1589,11 @@ export function AppTab(props) {
                       </button>
                     </div>
                   )}
+                  {isSelectedModelUnavailable && catalogStatus !== 'error' && (
+                    <div role="alert" className="omx-apptab-catalog-error">
+                      <span>所选模型已从当前目录移除，请重新选择模型</span>
+                    </div>
+                  )}
                   {errors.__model__ && (
                     <div className="omx-apptab-error-text">
                       <IconAlert size={14} />
@@ -1605,6 +1609,7 @@ export function AppTab(props) {
                           onClick={(e) => {
                             e.stopPropagation()
                             setSelectedModel('')
+                            setErrors((prev) => (prev.__model__ ? { ...prev, __model__: undefined } : prev))
                             setOpenDropdownKey(null)
                           }}
                         >
@@ -1628,6 +1633,7 @@ export function AppTab(props) {
                             onClick={(e) => {
                               e.stopPropagation()
                               setSelectedModel(m.id)
+                              setErrors((prev) => (prev.__model__ ? { ...prev, __model__: undefined } : prev))
                               setOpenDropdownKey(null)
                             }}
                           >

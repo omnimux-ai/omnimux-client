@@ -167,7 +167,11 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
           setPageError('重命名失败，已恢复原名称');
         }
       } else {
-        renameTrackerRef.current.commitSuccess(pageId, reqSeq, trimmed);
+        const committed = renameTrackerRef.current.commitSuccess(pageId, reqSeq, trimmed);
+        if (committed.shouldApplyTitle && committed.title !== undefined) {
+          const committedTitle = committed.title;
+          setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, title: committedTitle } : p)));
+        }
       }
     } catch {
       const rollback = renameTrackerRef.current.rollbackIfLatest(pageId, reqSeq);
