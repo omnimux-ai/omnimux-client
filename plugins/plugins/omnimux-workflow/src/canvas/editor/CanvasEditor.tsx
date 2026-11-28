@@ -83,7 +83,6 @@ import {
   projectGroupDimensions,
   projectGroupVisibility,
   type PendingGroupDelete,
-  type AlignLayoutType,
 } from './utils/nodeVisualMath';
 import { resolveWorkflowTemplateScope, toFlatTemplateSnapshot } from './utils/workflowTemplateScope';
 import { createTemplate, getTemplate, listTemplates } from '../bridge/templateApi';
