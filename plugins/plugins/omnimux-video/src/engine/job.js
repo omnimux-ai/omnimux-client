@@ -62,6 +62,9 @@ export async function executeVideoProcess({ capability, input, dest, signal, bin
     throw new VideoError('unknown-capability', `unknown capability '${capability}'. Known slugs: ${SLUGS.join(', ')}`)
   }
   cap.validate(input)
+  if (signal?.aborted) {
+    throw new VideoError('video-canceled', 'video process canceled')
+  }
   await prepDest(dest, cap.destKind)
 
   const tmpDir = await mkdtemp(join(tmpdir(), 'omnimux-video-'))
@@ -87,10 +90,18 @@ export async function executeVideoProcess({ capability, input, dest, signal, bin
     },
   }
   try {
-    const outcome = await acquire(() => cap.execute(input, ctx))
+    const outcome = await acquire(() => {
+      if (signal?.aborted) {
+        throw new VideoError('video-canceled', 'video process canceled')
+      }
+      return cap.execute(input, ctx)
+    }, signal)
     return { mode: 'live', ...outcome }
   } catch (error) {
     await cleanupWritten(written)
+    if (signal?.aborted && !(error instanceof VideoError)) {
+      throw new VideoError('video-canceled', 'video process canceled')
+    }
     throw error
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {})

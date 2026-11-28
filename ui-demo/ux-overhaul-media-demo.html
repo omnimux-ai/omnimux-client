@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OmniMux Studio — 媒体创作四插件 UX 重构交互演示 (PR 2B)</title>
+  <title>OmniMux Studio：媒体创作四插件 UX 重构交互演示</title>
   <style>
     :root {
       --bg-canvas: #0f1014;
@@ -329,14 +329,14 @@
     <header class="topbar">
       <h1 class="topbar-title">OmniMux 媒体创作四插件 UX 重构演示</h1>
       <div class="topbar-controls">
-        <button type="button" class="pill-btn" id="btnModeToggle" aria-pressed="true">当前视角：重构后</button>
+        <button type="button" class="pill-btn" id="btnModeToggle" aria-pressed="true" aria-label="切换重构前后视角">重构后</button>
         <button type="button" class="pill-btn" id="btnThemeToggle" aria-pressed="false">主题：深色</button>
         <button type="button" class="pill-btn" id="btnViewportToggle" aria-pressed="false">视口：1280px</button>
       </div>
     </header>
 
     <nav class="tabs-bar" role="tablist" aria-label="插件分类">
-      <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="viewer">预览与直生</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="viewer">媒体预览</button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="clip">视频剪辑</button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="workflow">创作画布</button>
       <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="video">视频引擎</button>
@@ -365,7 +365,7 @@
 
       <article class="card">
         <div class="card-head">
-          <h2>清空评论与灯箱可退出性</h2>
+          <h2>审校评论防护</h2>
           <span class="badge after" data-role="modeBadge">重构后</span>
         </div>
         <div class="stage-box">
@@ -386,7 +386,7 @@
     <section class="panel-grid hidden" data-panel="clip">
       <article class="card">
         <div class="card-head">
-          <h2>最近项目持久化移除与本地时间</h2>
+          <h2>最近项目记录</h2>
           <span class="badge after" data-role="modeBadge">重构后</span>
         </div>
         <div class="stage-box" id="clipRecentList"></div>
@@ -394,7 +394,7 @@
 
       <article class="card">
         <div class="card-head">
-          <h2>中文词表去机翻与清空防误触</h2>
+          <h2>剪辑词表防护</h2>
           <span class="badge after" data-role="modeBadge">重构后</span>
         </div>
         <div class="stage-box">
@@ -412,7 +412,7 @@
     <section class="panel-grid hidden" data-panel="workflow">
       <article class="card">
         <div class="card-head">
-          <h2>画布控制、自定义下拉与零原生弹窗</h2>
+          <h2>画布交互控件</h2>
           <span class="badge after" data-role="modeBadge">重构后</span>
         </div>
         <div class="stage-box">
@@ -433,7 +433,7 @@
 
       <article class="card">
         <div class="card-head">
-          <h2>执行队列直达节点与单空态收敛</h2>
+          <h2>执行队列直达</h2>
           <span class="badge after" data-role="modeBadge">重构后</span>
         </div>
         <div class="stage-box" id="wfQueueStage"></div>
@@ -444,7 +444,7 @@
     <section class="panel-grid hidden" data-panel="video">
       <article class="card">
         <div class="card-head">
-          <h2>运行时重探 ffmpeg 与 uv 缓存恢复</h2>
+          <h2>环境探测恢复</h2>
           <span class="badge after" data-role="modeBadge">重构后</span>
         </div>
         <div class="stage-box">
@@ -572,7 +572,11 @@
             '<button type="button" class="action-btn" id="btnRetryRef">重试</button>' +
             '</div>';
           document.getElementById('btnRetryRef').addEventListener('click', () => {
-            body.innerHTML = '<div class="status-strip ok"><span>已重新拉取真实参考素材目录（跳过伪造 1x1 PNG）</span></div>';
+            body.innerHTML = '<div class="ref-grid">' +
+              '<div class="ref-tile">棚拍霓虹人像（已加载）</div>' +
+              '<div class="ref-tile">日系街景阳光（已加载）</div>' +
+              '<div class="ref-tile">室内柔光静物（已加载）</div>' +
+              '</div>';
           });
         }
         document.getElementById('pinCount').textContent = String(state.pins);
@@ -624,7 +628,16 @@
           }).join('');
           listEl.querySelectorAll('[data-rm]').forEach((btn) => {
             btn.addEventListener('click', () => {
-              state.recentProjects = state.recentProjects.filter((item) => item.id !== btn.dataset.rm);
+              const targetId = btn.dataset.rm;
+              const targetItem = state.recentProjects.find((item) => item.id === targetId);
+              if (state.mode === 'after') {
+                openConfirm('移除最近项目', `确认从最近列表移除「${targetItem?.name || targetId}」并清除自动保存吗？`, '确认移除', () => {
+                  state.recentProjects = state.recentProjects.filter((item) => item.id !== targetId);
+                  renderClip();
+                });
+                return;
+              }
+              state.recentProjects = state.recentProjects.filter((item) => item.id !== targetId);
               renderClip();
             });
           });
@@ -714,7 +727,7 @@
 
       function renderAll() {
         const isAfter = state.mode === 'after';
-        btnMode.textContent = `当前视角：${isAfter ? '重构后' : '重构前'}`;
+        btnMode.textContent = isAfter ? '重构后' : '重构前';
         btnMode.setAttribute('aria-pressed', String(isAfter));
         document.querySelectorAll('[data-role="modeBadge"]').forEach((el) => {
           el.textContent = isAfter ? '重构后' : '重构前';

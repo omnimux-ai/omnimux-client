@@ -124,6 +124,37 @@ export function createVideoProcessApi(videoConfig) {
     })
   }
 
+  const linkExecutionSignal = (reqSignal) => {
+    const controller = new AbortController()
+    const cleanups = []
+    const cleanup = () => {
+      while (cleanups.length > 0) {
+        cleanups.pop()()
+      }
+    }
+    const abort = () => {
+      if (!controller.signal.aborted) {
+        controller.abort()
+      }
+      cleanup()
+    }
+    if (disposed || unloadController.signal.aborted || reqSignal?.aborted) {
+      controller.abort()
+      return { signal: controller.signal, cleanup }
+    }
+    for (const sig of [unloadController.signal, reqSignal].filter(Boolean)) {
+      if (typeof sig.addEventListener === 'function') {
+        sig.addEventListener('abort', abort, { once: true })
+        cleanups.push(() => {
+          if (typeof sig.removeEventListener === 'function') {
+            sig.removeEventListener('abort', abort)
+          }
+        })
+      }
+    }
+    return { signal: controller.signal, cleanup }
+  }
+
   const processApi = {
     /**
      * @param {{ capability: string, input: object, dest?: string, signal?: AbortSignal }} req
@@ -158,7 +189,21 @@ export function createVideoProcessApi(videoConfig) {
           throw new VideoError('video-canceled', disposed ? 'omnimux-video plugin unloaded' : 'video process canceled')
         }
       }
-      return executeVideoProcess({ ...req, bin, acquire, procs, videoConfig })
+      const linked = linkExecutionSignal(req?.signal)
+      if (linked.signal.aborted) {
+        linked.cleanup()
+        throw new VideoError('video-canceled', disposed ? 'omnimux-video plugin unloaded' : 'video process canceled')
+      }
+      try {
+        return await executeVideoProcess({ ...req, signal: linked.signal, bin, acquire, procs, videoConfig })
+      } catch (error) {
+        if (disposed && (!(error instanceof VideoError) || error.code === 'video-canceled')) {
+          throw new VideoError('video-canceled', 'omnimux-video plugin unloaded')
+        }
+        throw error
+      } finally {
+        linked.cleanup()
+      }
     },
   }
 

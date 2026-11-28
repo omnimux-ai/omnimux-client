@@ -156,4 +156,59 @@ describe('UX overhaul regression: omnimux-video', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it('dispose aborts queued jobs before they spawn children when an active slot frees', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'omx-video-queue-dispose-'))
+    const ffmpegBin = join(dir, 'ffmpeg')
+    const ffprobeBin = join(dir, 'ffprobe')
+    const sampleFile = join(dir, 'sample.mp4')
+    const probeLog = join(dir, 'probe-spawns.log')
+
+    let cleanupDispose
+    try {
+      await writeFile(sampleFile, 'stub')
+      await writeFile(ffmpegBin, '#!/bin/sh\necho "ffmpeg version 7.1.0"\n')
+      await writeFile(
+        ffprobeBin,
+        `#!/bin/sh
+if [ "$1" = "-version" ]; then
+  echo "ffprobe version 7.1.0"
+  exit 0
+fi
+echo "spawned" >> "${probeLog}"
+exec sleep 5
+`,
+      )
+      await chmod(ffmpegBin, 0o755)
+      await chmod(ffprobeBin, 0o755)
+
+      const { processApi, procs, dispose } = createVideoProcessApi(
+        parseVideoConfig({ video: { ffmpegPath: ffmpegBin, maxConcurrent: 1 } }),
+      )
+      cleanupDispose = dispose
+
+      const p1 = processApi.execute({ capability: 'media_metadata', input: { mediaUrl: sampleFile } })
+      const p2 = processApi.execute({ capability: 'media_metadata', input: { mediaUrl: sampleFile } })
+
+      const deadline = Date.now() + 2000
+      while (Date.now() < deadline) {
+        const content = await readFile(probeLog, 'utf8').catch(() => '')
+        if (content.trim().split('\n').filter(Boolean).length >= 1) break
+        await new Promise((resolve) => setTimeout(resolve, 15))
+      }
+      assert.equal((await readFile(probeLog, 'utf8')).trim().split('\n').filter(Boolean).length, 1)
+
+      dispose()
+      await assert.rejects(p1, (err) => err instanceof VideoError && err.code === 'video-canceled')
+      await assert.rejects(p2, (err) => err instanceof VideoError && err.code === 'video-canceled')
+
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      const finalSpawns = (await readFile(probeLog, 'utf8')).trim().split('\n').filter(Boolean)
+      assert.equal(finalSpawns.length, 1, 'queued job must not spawn a child after dispose')
+      assert.equal(procs.size, 0)
+    } finally {
+      cleanupDispose?.()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

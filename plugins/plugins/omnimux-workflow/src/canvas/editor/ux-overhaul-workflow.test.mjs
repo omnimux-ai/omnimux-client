@@ -5,7 +5,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { voiceTagLine } from './components/MaterialNode/ConfigPanel/audioParams/voicePickerModel.ts';
 import { planFocusCanvasNode, findCollapsedAncestorGroupIds, FOCUS_NODE_OFFSET } from './utils/focusCanvasNode.ts';
-import { collectVisibleSelectedGraphIds, descendantIdsOfGroup } from './utils/nodeVisualMath.ts';
+import {
+  collectVisibleSelectedGraphIds,
+  descendantIdsOfGroup,
+  planCanvasSelectionDeletion,
+  planSingleNodeDeletion,
+} from './utils/nodeVisualMath.ts';
 import { createPageRenameTracker } from './components/pageRenameTracker.ts';
 import { resolveKeyboardShortcutAction } from './hooks/useKeyboardShortcuts.ts';
 import { buildExecutionQueueView } from './components/executionQueue.ts';
@@ -65,10 +70,12 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     }
 
     assert.equal((clip.match(/undoStep:\s*true/g) ?? []).length, 2, 'clipboard paste and delete must both record undo steps');
-    assert.match(clip, /removeEdgeIds:\s*edgeIds/);
+    assert.match(clip, /planCanvasSelectionDeletion\(state\.nodes,\s*state\.edges\)/);
+    assert.match(clip, /removeEdgeIds:\s*plan\.removeEdgeIds/);
+    assert.match(clip, /removeNodeIds:\s*plan\.removeNodeIds/);
+    assert.match(clip, /onConfirmGroupDelete\(plan\.pendingGroupDelete\)/);
     assert.match(clip, /collectVisibleSelectedGraphIds/);
     assert.match(clip, /copyNodesToClipboard\(visibleNodes,\s*visibleEdges\)/);
-    assert.match(clip, /deletableNodeIds:\s*nodeIds/);
     assert.match(clip, /if\s*\(!copySelectedNodes\(\)\)\s*return;/);
     assert.match(header, /<Undo2\b/);
     assert.match(header, /<Redo2\b/);
@@ -91,7 +98,8 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.match(pageHeader, /role="alert"/);
 
     assert.match(read('src/canvas/editor/CanvasEditor.tsx'), /descendantIdsOfGroup\(nodes,\s*groupId\)/);
-    assert.match(contextMenuHook, /descendantIdsOfGroup\(state\.nodes,\s*context\.nodeId\)/);
+    assert.match(contextMenuHook, /planSingleNodeDeletion\(state\.nodes,\s*context\.nodeId\)/);
+    assert.match(contextMenuHook, /onConfirmGroupDelete\(plan\.pendingGroupDelete\)/);
   });
 
   it('VersionDrawer, PopoverFieldConfig, ModalColumnEditor, and AssetsDrawer eliminate native confirm/alert/prompt', () => {
@@ -357,5 +365,44 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.deepEqual(tracker.commitSuccess('p2', sB, 'B'), { shouldApplyTitle: true, title: 'B' });
     assert.deepEqual(tracker.commitSuccess('p2', sC, 'C'), { shouldApplyTitle: true, title: 'C' });
     assert.deepEqual(tracker.commitSuccess('p2', sB, 'B-stale'), { shouldApplyTitle: false, title: undefined });
+  });
+
+  it('planCanvasSelectionDeletion and planSingleNodeDeletion gate group cascade behind confirmation', () => {
+    const nodes = [
+      { id: 'grp-1', type: 'group', position: { x: 0, y: 0 }, data: { title: '主体分组', isCollapsed: true }, selected: true },
+      { id: 'child-1', type: 'media', parentId: 'grp-1', position: { x: 10, y: 10 }, data: {}, selected: false },
+      { id: 'loose-1', type: 'media', position: { x: 300, y: 0 }, data: {}, selected: true },
+    ];
+    const edges = [{ id: 'e-1', source: 'loose-1', target: 'grp-1', selected: true }];
+
+    const selPlan = planCanvasSelectionDeletion(nodes, edges);
+    assert.deepEqual(selPlan.pendingGroupDelete, {
+      groupIds: ['grp-1'],
+      groupTitle: '主体分组',
+      extraNodeIds: ['loose-1'],
+      removeEdgeIds: ['e-1'],
+      descendantCount: 1,
+    });
+
+    const singleGroupPlan = planSingleNodeDeletion(nodes, 'grp-1');
+    assert.equal(singleGroupPlan.pendingGroupDelete?.descendantCount, 1);
+    assert.deepEqual(singleGroupPlan.removeNodeIds, ['grp-1', 'child-1']);
+
+    const singleRegularPlan = planSingleNodeDeletion(nodes, 'loose-1');
+    assert.equal(singleRegularPlan.pendingGroupDelete, null);
+    assert.deepEqual(singleRegularPlan.removeNodeIds, ['loose-1']);
+
+    const regularOnlyPlan = planCanvasSelectionDeletion(
+      nodes.map((n) => (n.id === 'grp-1' ? { ...n, selected: false } : n)),
+      edges,
+    );
+    assert.equal(regularOnlyPlan.pendingGroupDelete, null);
+    assert.deepEqual(regularOnlyPlan.removeNodeIds, ['loose-1']);
+
+    const css = read('src/canvas/theme/components.css');
+    const modalInputCss = css.slice(css.indexOf('.wf-modal-input'), css.indexOf('.wf-modal-error'));
+    assert.ok(modalInputCss.includes('.wf-modal-input:focus-visible'));
+    assert.doesNotMatch(modalInputCss, /--dsw-alias-border-focus\b|outline:\s*none\b/);
+    assert.match(modalInputCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-focus-ring-color/);
   });
 });

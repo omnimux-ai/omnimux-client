@@ -1554,6 +1554,38 @@ test('工程预设默认模型从 200 目录移除时不伪装推荐首项且阻
     assert.equal(executeCount, 0, '预设模型下线未显式重选前必须阻断提交')
     assert.match(host.textContent, /所选模型当前不可用，请重试加载目录或重选模型/)
 
+    // 后续再次刷新目录期间（loading 与 503 error）同样不得放行提交
+    let resolveDeferredCatalog
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/omnimux/model-catalog')) {
+        return new Promise((resolve) => {
+          resolveDeferredCatalog = resolve
+        })
+      }
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    await act(async () => {
+      win.dispatchEvent(new win.Event('omnimux:model-catalog-updated'))
+    })
+    await flushCatalogEffects()
+    assert.match(modelTrigger.textContent, /seedance-2\.5（已不可用）/)
+    assert.match(host.textContent, /所选模型已从当前目录移除，请重新选择模型/)
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 0, '二次刷新 loading 期间不得放行已移除的预设模型')
+
+    await act(async () => {
+      resolveDeferredCatalog?.({ ok: false, status: 503, json: async () => ({}) })
+    })
+    await flushCatalogEffects()
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(executeCount, 0, '二次刷新返回 503 后仍不得放行已移除的预设模型')
+
     fireClick(modelSelectGroup.querySelector('.omx-apptab-select-trigger'))
     const seedance20Option = Array.from(modelSelectGroup.querySelectorAll('.omx-apptab-select-option')).find((opt) => (
       opt.textContent.includes('Seedance 2.0') && opt.textContent.includes('高清多运镜')

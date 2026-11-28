@@ -618,6 +618,101 @@ export function collectVisibleSelectedGraphIds<
   };
 }
 
+export interface PendingGroupDelete {
+  groupIds: string[];
+  groupTitle: string;
+  extraNodeIds: string[];
+  removeEdgeIds: string[];
+  descendantCount: number;
+}
+
+/**
+ * Plan canvas selection deletion, requiring group-delete confirmation whenever
+ * selected nodes include at least one group node.
+ */
+export function planCanvasSelectionDeletion<
+  TNode extends Pick<Node, 'id' | 'type' | 'parentId' | 'data' | 'hidden' | 'selected'>,
+>(nodes: ReadonlyArray<TNode>, edges: Edge[]): {
+  removeNodeIds: string[];
+  removeEdgeIds: string[];
+  pendingGroupDelete: PendingGroupDelete | null;
+} {
+  const { selectedNodeIds, deletableNodeIds, selectedEdgeIds } = collectVisibleSelectedGraphIds(nodes, edges);
+  const selectedNodeIdSet = new Set(selectedNodeIds);
+  const selectedGroups = nodes.filter((node) => selectedNodeIdSet.has(node.id) && node.type === 'group');
+  if (selectedGroups.length === 0) {
+    return {
+      removeNodeIds: deletableNodeIds,
+      removeEdgeIds: selectedEdgeIds,
+      pendingGroupDelete: null,
+    };
+  }
+  const firstGroup = selectedGroups[0];
+  if (!firstGroup) {
+    return {
+      removeNodeIds: deletableNodeIds,
+      removeEdgeIds: selectedEdgeIds,
+      pendingGroupDelete: null,
+    };
+  }
+  const groupIds = selectedGroups.map((group) => group.id);
+  const groupIdSet = new Set(groupIds);
+  const descendantSet = new Set<string>();
+  for (const groupId of groupIds) {
+    for (const childId of descendantIdsOfGroup(nodes, groupId)) {
+      if (!groupIdSet.has(childId)) {
+        descendantSet.add(childId);
+      }
+    }
+  }
+  const extraNodeIds = selectedNodeIds.filter((id) => !groupIdSet.has(id) && !descendantSet.has(id));
+  const firstData = (firstGroup.data || {}) as Record<string, unknown>;
+  const groupTitle = String(firstData.label || firstData.title || firstGroup.id);
+  return {
+    removeNodeIds: deletableNodeIds,
+    removeEdgeIds: selectedEdgeIds,
+    pendingGroupDelete: {
+      groupIds,
+      groupTitle,
+      extraNodeIds,
+      removeEdgeIds: selectedEdgeIds,
+      descendantCount: descendantSet.size,
+    },
+  };
+}
+
+/**
+ * Plan single-node deletion (e.g. context-menu target or group delete event),
+ * requiring confirmation whenever the target is a group.
+ */
+export function planSingleNodeDeletion<
+  TNode extends Pick<Node, 'id' | 'type' | 'parentId' | 'data'>,
+>(nodes: ReadonlyArray<TNode>, nodeId: string): {
+  removeNodeIds: string[];
+  pendingGroupDelete: PendingGroupDelete | null;
+} {
+  const target = nodes.find((node) => node.id === nodeId);
+  if (!target) {
+    return { removeNodeIds: [], pendingGroupDelete: null };
+  }
+  if (target.type !== 'group') {
+    return { removeNodeIds: [nodeId], pendingGroupDelete: null };
+  }
+  const descendants = descendantIdsOfGroup(nodes, nodeId);
+  const data = (target.data || {}) as Record<string, unknown>;
+  const groupTitle = String(data.label || data.title || target.id);
+  return {
+    removeNodeIds: [nodeId, ...descendants],
+    pendingGroupDelete: {
+      groupIds: [nodeId],
+      groupTitle,
+      extraNodeIds: [],
+      removeEdgeIds: [],
+      descendantCount: descendants.length,
+    },
+  };
+}
+
 /**
  * 纯逻辑：将指定节点打组为 GroupNode 并将子节点转为相对坐标。
  */

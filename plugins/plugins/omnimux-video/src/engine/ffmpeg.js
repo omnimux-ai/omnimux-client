@@ -229,6 +229,9 @@ export async function runControlled(opts) {
     timeoutCode = 'video-timeout',
   } = opts
   const run = runChild || defaultRunChild
+  if (signal?.aborted) {
+    throw new VideoError(cancelCode, `'${cmd}' canceled`)
+  }
   const { child, done } = run(cmd, args)
   if (child && procs) procs.add(child)
 

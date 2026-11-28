@@ -275,9 +275,13 @@ export function videoParameterOptions(model, channel) {
 
   let rawCandidates = [];
   if (isDiscreteDuration) {
-    if (hasOffLatticePositiveOption) {
+    if (hasFixed) {
+      rawCandidates = [fixedNum];
+    } else if (hasOnly) {
+      rawCandidates = durConstraint.only.map((opt) => Number(opt));
+    } else if (hasOffLatticePositiveOption) {
       const enumMin = hasMinBound ? minBound : (hasMaxBound ? Math.min(4, Math.max(1, maxBound)) : 4);
-      const enumMax = hasMaxBound ? maxBound : Math.max(15, enumMin);
+      const enumMax = hasMaxBound ? maxBound : Math.max(15, enumMin, ...positiveDeclaredOptions);
       const latticeStart = hasModelMin
         ? modelMin + Math.ceil((enumMin - modelMin - 1e-9) / stepDur) * stepDur
         : enumMin;
@@ -291,10 +295,6 @@ export function videoParameterOptions(model, channel) {
       rawCandidates = [...rangeVals, ...positiveDeclaredOptions];
     } else if (hasPositiveOptions && !hasDeclaredRange) {
       rawCandidates = positiveDeclaredOptions;
-    } else if (hasOnly) {
-      rawCandidates = durConstraint.only.map((opt) => Number(opt));
-    } else if (hasFixed) {
-      rawCandidates = [fixedNum];
     }
   }
 

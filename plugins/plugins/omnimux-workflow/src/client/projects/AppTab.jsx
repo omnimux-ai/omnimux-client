@@ -769,11 +769,12 @@ export function AppTab(props) {
    * 内置应用无内嵌快照时保持既有行为（证据不足不隐藏），判定真源见 `shouldShowModelSelector`。
    */
   const showModelSelector = useMemo(() => shouldShowModelSelector(manifest), [manifest])
+  const hasVerifiedCatalog = modelCatalog !== null
   const isSelectedModelUnavailable = Boolean(
-    showModelSelector && catalogStatus === 'ready' && selectedModel && !selectedModelObj,
+    showModelSelector && hasVerifiedCatalog && selectedModel && !selectedModelObj,
   )
   const isPresetModelUnavailable = Boolean(
-    showModelSelector && catalogStatus === 'ready' && defaultNodeModelId && !defaultModelObj,
+    showModelSelector && hasVerifiedCatalog && defaultNodeModelId && !defaultModelObj,
   )
   const isActiveModelUnavailable = Boolean(
     isSelectedModelUnavailable || (!selectedModel && isPresetModelUnavailable),
@@ -1604,7 +1605,7 @@ export function AppTab(props) {
                       </button>
                     </div>
                   )}
-                  {isActiveModelUnavailable && catalogStatus === 'ready' && availableModels.length > 0 && (
+                  {isActiveModelUnavailable && availableModels.length > 0 && (
                     <div role="alert" className="omx-apptab-catalog-error">
                       <span>所选模型已从当前目录移除，请重新选择模型</span>
                     </div>

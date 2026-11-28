@@ -204,5 +204,47 @@
         }
       }
     }
+  },
+  "oneSidedRangeFixedAbove15": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "options": [5],
+            "range": { "min": 4, "step": 2 },
+            "defaultValue": 5
+          }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": 20 }
+        }
+      }
+    }
+  },
+  "oneSidedRangeOnlyAbove15": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "options": [5],
+            "range": { "min": 4, "step": 2 },
+            "defaultValue": 5
+          }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "only": [5, 19, 20] }
+        }
+      }
+    }
   }
 }

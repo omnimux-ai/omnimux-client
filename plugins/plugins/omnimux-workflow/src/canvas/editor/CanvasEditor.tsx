@@ -77,8 +77,11 @@ import {
   childIdsOfGroup,
   descendantIdsOfGroup,
   planAlignLayout,
+  planSingleNodeDeletion,
   projectGroupDimensions,
   projectGroupVisibility,
+  type PendingGroupDelete,
+  type AlignLayoutType,
 } from './utils/nodeVisualMath';
 import { resolveWorkflowTemplateScope, toFlatTemplateSnapshot } from './utils/workflowTemplateScope';
 import { createTemplate, getTemplate, listTemplates } from '../bridge/templateApi';
@@ -244,7 +247,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const [workflowTemplates, setWorkflowTemplates] = useState<Array<{ id: string; name: string; nodeCount: number; description?: string; tags?: string[] }>>([]);
   // 执行队列面板开关（Issue 3625）：面板为纯只读消费，不参与调度。
   const [isQueueOpen, setIsQueueOpen] = useState(false);
-  const [pendingDeleteGroup, setPendingDeleteGroup] = useState<{ groupId: string; groupTitle: string } | null>(null);
+  const [pendingDeleteGroup, setPendingDeleteGroup] = useState<PendingGroupDelete | null>(null);
   const nodeCreateCounter = useRef(0);
   const viewportTransform = useStore((s) => s.transform);
 
@@ -584,7 +587,18 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     const handleDeleteGroupEvent = (e: Event) => {
       const customEvt = e as CustomEvent<{ groupId: string; groupTitle: string }>;
       const { groupId, groupTitle } = customEvt.detail;
-      setPendingDeleteGroup({ groupId, groupTitle });
+      const plan = planSingleNodeDeletion(nodes, groupId);
+      setPendingDeleteGroup(
+        plan.pendingGroupDelete
+          ? { ...plan.pendingGroupDelete, groupTitle: groupTitle || plan.pendingGroupDelete.groupTitle }
+          : {
+              groupIds: [groupId],
+              groupTitle: groupTitle || groupId,
+              extraNodeIds: [],
+              removeEdgeIds: [],
+              descendantCount: descendantIdsOfGroup(nodes, groupId).length,
+            },
+      );
     };
 
     window.addEventListener('omnimux:workflow:execute-group', handleExecuteGroupEvent);
@@ -604,7 +618,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     };
   }, [nodes, onExecuteNodeIds, handleAlignLayout, t]);
 
-  const clipboard = useCanvasClipboard(setNodes, setSelectedElement);
+  const clipboard = useCanvasClipboard(setNodes, setSelectedElement, setPendingDeleteGroup);
 
   // W3 T3.4: release menu + rejection toast three-branch split.
   const connectionMenuTitle = t('menu.generateFromNode');
@@ -812,6 +826,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     onAddNode: handleAddNode,
     onCreateWorkflow: handleCreateWorkflowFromMenu,
     setSelectedElement,
+    onConfirmGroupDelete: setPendingDeleteGroup,
   });
 
   // 项目资产按所属工作区解析相对路径；原生导入仍使用绝对路径。
@@ -1224,10 +1239,24 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
               className="wf-modal-btn wf-modal-btn--danger"
               onClick={() => {
                 if (!pendingDeleteGroup) return;
-                const { groupId } = pendingDeleteGroup;
-                const descendantIds = new Set(descendantIdsOfGroup(nodes, groupId));
-                const removeNodeIds = [groupId, ...Array.from(descendantIds)];
-                applyCanvasInputMutation({ removeNodeIds }, { undoStep: true });
+                const liveNodeIds = new Set<string>([
+                  ...pendingDeleteGroup.groupIds,
+                  ...pendingDeleteGroup.extraNodeIds,
+                ]);
+                for (const groupId of pendingDeleteGroup.groupIds) {
+                  for (const childId of descendantIdsOfGroup(nodes, groupId)) {
+                    liveNodeIds.add(childId);
+                  }
+                }
+                applyCanvasInputMutation(
+                  {
+                    removeNodeIds: Array.from(liveNodeIds),
+                    ...(pendingDeleteGroup.removeEdgeIds.length > 0
+                      ? { removeEdgeIds: pendingDeleteGroup.removeEdgeIds }
+                      : {}),
+                  },
+                  { undoStep: true },
+                );
                 setPendingDeleteGroup(null);
               }}
             >
@@ -1238,7 +1267,9 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       >
         <p className="wf-modal-desc">
           {pendingDeleteGroup
-            ? t('group.deleteConfirm').replace('{name}', pendingDeleteGroup.groupTitle || pendingDeleteGroup.groupId)
+            ? (pendingDeleteGroup.groupIds.length > 1
+                ? `确定要删除所选的 ${pendingDeleteGroup.groupIds.length} 个分组吗？组内共 ${pendingDeleteGroup.descendantCount} 个节点将一并移除。`
+                : t('group.deleteConfirm').replace('{name}', pendingDeleteGroup.groupTitle || pendingDeleteGroup.groupIds[0] || ''))
             : ''}
         </p>
       </CustomModal>

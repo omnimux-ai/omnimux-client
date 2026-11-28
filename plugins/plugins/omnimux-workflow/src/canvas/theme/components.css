@@ -5786,13 +5786,18 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
-  outline: none;
   box-sizing: border-box;
   margin-top: 10px;
 }
 
 .wf-modal-input:focus {
-  border-color: var(--dsw-alias-border-focus);
+  border-color: var(--dsw-alias-border-selected);
+}
+
+.wf-modal-input:focus-visible {
+  border-color: var(--dsw-alias-border-selected);
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
+  outline-offset: 1px;
 }
 
 .wf-modal-error {

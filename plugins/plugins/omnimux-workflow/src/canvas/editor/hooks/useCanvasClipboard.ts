@@ -6,7 +6,11 @@
 import { useCallback, useRef, type MutableRefObject } from 'react';
 import { useCanvasStore } from '../../store/canvasStore';
 import { copyNodesToClipboard, pasteFromClipboard, type ClipboardData } from '../utils/clipboardUtils';
-import { collectVisibleSelectedGraphIds } from '../utils/nodeVisualMath';
+import {
+  collectVisibleSelectedGraphIds,
+  planCanvasSelectionDeletion,
+  type PendingGroupDelete,
+} from '../utils/nodeVisualMath';
 
 export interface CanvasClipboard {
   clipboardRef: MutableRefObject<ClipboardData>;
@@ -22,6 +26,7 @@ export interface CanvasClipboard {
 export function useCanvasClipboard(
   setNodes: (updater: (current: ReturnType<typeof useCanvasStore.getState>['nodes']) => ReturnType<typeof useCanvasStore.getState>['nodes']) => void,
   setSelectedElement: (type: 'none' | 'node', id: string | null) => void,
+  onConfirmGroupDelete?: (plan: PendingGroupDelete) => void,
 ): CanvasClipboard {
   const clipboardRef = useRef<ClipboardData>({ nodes: [], edges: [] });
   const lastPastePositionRef = useRef<{ x: number; y: number } | null>(null);
@@ -66,13 +71,17 @@ export function useCanvasClipboard(
 
   const deleteSelectedNodes = useCallback(() => {
     const state = useCanvasStore.getState();
-    const { deletableNodeIds: nodeIds, selectedEdgeIds: edgeIds } = collectVisibleSelectedGraphIds(state.nodes, state.edges);
-    if (nodeIds.length === 0 && edgeIds.length === 0) return;
+    const plan = planCanvasSelectionDeletion(state.nodes, state.edges);
+    if (plan.removeNodeIds.length === 0 && plan.removeEdgeIds.length === 0) return;
+    if (plan.pendingGroupDelete && onConfirmGroupDelete) {
+      onConfirmGroupDelete(plan.pendingGroupDelete);
+      return;
+    }
     state.applyCanvasInputMutation(
-      { removeNodeIds: nodeIds, removeEdgeIds: edgeIds },
+      { removeNodeIds: plan.removeNodeIds, removeEdgeIds: plan.removeEdgeIds },
       { undoStep: true },
     );
-  }, []);
+  }, [onConfirmGroupDelete]);
 
   const selectAllNodes = useCallback(() => {
     setNodes((current) => current.map((node) => ({ ...node, selected: true })));
