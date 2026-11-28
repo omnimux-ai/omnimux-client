@@ -155,7 +155,10 @@ export function normalizeVideoDuration(value, domain) {
   if (Array.isArray(domain.options)) {
     if (domain.options.length === 0) return undefined;
     if (isUnset) return domain.defaultValue;
-    return domain.options.includes(value) ? value : domain.defaultValue;
+    const numeric = Number(value);
+    if (domain.options.includes(numeric)) return numeric;
+    if (domain.allowAuto && numeric === -1) return -1;
+    return domain.defaultValue;
   }
   const min = Number(domain.min);
   const max = Number(domain.max);
@@ -163,6 +166,7 @@ export function normalizeVideoDuration(value, domain) {
   if (isUnset) return domain.defaultValue ?? min;
   const step = Number(domain.step) > 0 ? Number(domain.step) : 1;
   const numeric = Number(value);
+  if (domain.allowAuto && numeric === -1) return -1;
   if (!Number.isFinite(numeric)) return domain.defaultValue ?? min;
   const clamped = Math.min(max, Math.max(min, numeric));
   const steps = (clamped - min) / step;
@@ -241,14 +245,20 @@ export function videoParameterOptions(model, channel) {
   );
   const hasDeclaredRange = Boolean(hasModelMin || hasModelMax || hasRangeStep);
   const hasPositiveOptions = positiveDeclaredOptions.length > 0;
+  const modelAllowsAuto = durDef.allowAuto === true || rawOptions.includes(-1);
   const isAutoOnlyWithoutRange = !hasDeclaredRange && !hasMinBound && !hasMaxBound
-    && rawOptions.length > 0 && !hasPositiveOptions;
+    && !hasPositiveOptions && (rawOptions.length > 0 || durDef.allowAuto === true);
 
   const fixedNum = durConstraint.fixed === undefined || durConstraint.fixed === null || durConstraint.fixed === ''
     ? NaN
     : Number(durConstraint.fixed);
   const hasFixed = Number.isFinite(fixedNum);
   const hasOnly = Array.isArray(durConstraint.only);
+  const allowAuto = Boolean(
+    modelAllowsAuto
+    && (!hasFixed || fixedNum === -1)
+    && (!hasOnly || durConstraint.only.some((a) => Number(a) === -1)),
+  );
 
   const matchesRangeStep = (n) => {
     if (!hasModelMin || !(stepDur > 0)) return true;
@@ -263,7 +273,9 @@ export function videoParameterOptions(model, channel) {
   );
   const inModelOptions = (n) => hasPositiveOptions && positiveDeclaredOptions.includes(n);
   const isModelAdmitted = (n) => {
-    if (!Number.isFinite(n) || n <= 0) return false;
+    if (!Number.isFinite(n)) return false;
+    if (n === -1) return modelAllowsAuto;
+    if (n <= 0) return false;
     if (!hasDeclaredRange && !hasPositiveOptions) return !isAutoOnlyWithoutRange;
     return inModelRange(n) || inModelOptions(n);
   };
@@ -279,6 +291,7 @@ export function videoParameterOptions(model, channel) {
   const preferredDur = Number(durDef.defaultValue ?? durDef.default);
   const admittedPreferredDur = (
     Number.isFinite(preferredDur)
+    && preferredDur > 0
     && isModelAdmitted(preferredDur)
     && (!hasConstraintMin || preferredDur >= constraintMin)
     && (!hasConstraintMax || preferredDur <= constraintMax)
@@ -305,9 +318,11 @@ export function videoParameterOptions(model, channel) {
           rangeVals.push(latticeStart + i * stepDur);
         }
       }
-      rawCandidates = [...rangeVals, ...positiveDeclaredOptions];
+      rawCandidates = [...(allowAuto ? [-1] : []), ...rangeVals, ...positiveDeclaredOptions];
     } else if (hasPositiveOptions && !hasDeclaredRange) {
-      rawCandidates = positiveDeclaredOptions;
+      rawCandidates = [...(allowAuto ? [-1] : []), ...positiveDeclaredOptions];
+    } else if (isAutoOnlyWithoutRange && allowAuto) {
+      rawCandidates = [-1];
     }
   }
 
@@ -318,8 +333,7 @@ export function videoParameterOptions(model, channel) {
           .filter((n) => (
             (!hasFixed || n === fixedNum)
             && (!hasOnly || durConstraint.only.some((a) => Number(a) === n))
-            && (!hasConstraintMin || n >= constraintMin)
-            && (!hasConstraintMax || n <= constraintMax)
+            && (n === -1 || ((!hasConstraintMin || n >= constraintMin) && (!hasConstraintMax || n <= constraintMax)))
           )),
       )].sort((a, b) => a - b)
     : [];
@@ -347,8 +361,10 @@ export function videoParameterOptions(model, channel) {
       ? (durationOptions.includes(preferredDur) ? preferredDur : durationOptions[0])
       : null;
   } else {
-    const continuousDomain = { min: effectiveMin, max: effectiveMax, step: stepDur, options: null };
-    const candidate = Number.isFinite(preferredDur) && preferredDur > 0 ? preferredDur : 5;
+    const continuousDomain = { min: effectiveMin, max: effectiveMax, step: stepDur, options: null, allowAuto };
+    const candidate = (allowAuto && preferredDur === -1)
+      ? -1
+      : (Number.isFinite(preferredDur) && preferredDur > 0 ? preferredDur : 5);
     defaultDuration = normalizeVideoDuration(candidate, continuousDomain);
   }
 
@@ -365,6 +381,7 @@ export function videoParameterOptions(model, channel) {
       max: maxDur,
       step: stepDur,
       defaultValue: defaultDuration,
+      allowAuto,
       options: useDiscreteOutput ? durationOptions : null,
     },
     operations,

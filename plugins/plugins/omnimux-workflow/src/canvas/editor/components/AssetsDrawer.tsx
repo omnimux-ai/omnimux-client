@@ -179,6 +179,7 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
   onFocusNode: propOnFocusNode,
   workspaceId,
 }) => {
+  const t = useT();
   const guard = useAsyncInstanceGuard(JSON.stringify([workspaceId, isOpen]));
   const [activeTab, setActiveTab] = useState<ActiveTab>('canvas');
   const [viewState, setViewState] = useState<'normal' | 'subject-library'>('normal');
@@ -504,20 +505,20 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
                 className="wf-modal-btn wf-modal-btn--secondary"
                 onClick={() => closeDialog(false)}
               >
-                取消
+                {t('assets.dialog.cancel')}
               </button>
               <button
                 type="button"
                 className="wf-modal-btn wf-modal-btn--primary"
                 onClick={() => {
                   if (!dialogState.value.trim()) {
-                    setDialogState((prev) => (prev && prev.kind === 'prompt' ? { ...prev, error: '名称不能为空' } : prev));
+                    setDialogState((prev) => (prev && prev.kind === 'prompt' ? { ...prev, error: t('assets.dialog.emptyName') } : prev));
                     return;
                   }
                   closeDialog(true);
                 }}
               >
-                {dialogState.confirmLabel ?? '保存'}
+                {dialogState.confirmLabel ?? t('assets.dialog.save')}
               </button>
             </>
           ) : (
@@ -528,14 +529,14 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
                 autoFocus
                 onClick={() => closeDialog(false)}
               >
-                取消
+                {t('assets.dialog.cancel')}
               </button>
               <button
                 type="button"
                 className={`wf-modal-btn ${dialogState?.danger ? 'wf-modal-btn--danger' : 'wf-modal-btn--primary'}`}
                 onClick={() => closeDialog(true)}
               >
-                {dialogState?.confirmLabel ?? '确认'}
+                {dialogState?.confirmLabel ?? t('assets.dialog.confirm')}
               </button>
             </>
           )
@@ -558,7 +559,7 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
                 if (e.key === 'Enter') {
                   e.preventDefault();
                   if (!dialogState.value.trim()) {
-                    setDialogState((prev) => (prev && prev.kind === 'prompt' ? { ...prev, error: '名称不能为空' } : prev));
+                    setDialogState((prev) => (prev && prev.kind === 'prompt' ? { ...prev, error: t('assets.dialog.emptyName') } : prev));
                     return;
                   }
                   closeDialog(true);

@@ -195,7 +195,7 @@ export const VersionDrawer: React.FC = () => {
       <CustomModal
         open={Boolean(pendingAction)}
         onCancel={() => setPendingAction(null)}
-        title={pendingAction?.kind === 'delete' ? '删除快照' : '回滚版本'}
+        title={pendingAction?.kind === 'delete' ? t('textStage.delete') : t('textStage.revertTitle')}
         width={400}
         footer={
           <>
@@ -205,7 +205,7 @@ export const VersionDrawer: React.FC = () => {
               autoFocus
               onClick={() => setPendingAction(null)}
             >
-              {t('textStage.cancel') || '取消'}
+              {t('textStage.cancel')}
             </button>
             <button
               type="button"
@@ -220,7 +220,7 @@ export const VersionDrawer: React.FC = () => {
                 setPendingAction(null);
               }}
             >
-              {pendingAction?.kind === 'delete' ? '删除快照' : '确认回滚'}
+              {pendingAction?.kind === 'delete' ? t('textStage.delete') : t('textStage.applyVersion')}
             </button>
           </>
         }

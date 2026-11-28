@@ -435,11 +435,11 @@ describe('UX overhaul regression: omnimux-workflow', () => {
 
     assert.equal(
       formatGroupDeleteConfirmMessage(singleGroupPlan.pendingGroupDelete, zhTemplates),
-      '确定要删除模板「主体分组」吗？组内节点将一并移除。',
+      '确定要删除分组「主体分组」吗？组内节点将一并移除。',
     );
     assert.equal(
       formatGroupDeleteConfirmMessage(selPlan.pendingGroupDelete, zhTemplates),
-      '确定要删除模板「主体分组」吗？组内节点将一并移除。同时还将移除 1 个其他选中节点、1 条选中连线。',
+      '确定要删除分组「主体分组」吗？组内节点将一并移除。同时还将移除 1 个其他选中节点、1 条选中连线。',
     );
     assert.equal(
       formatGroupDeleteConfirmMessage(
@@ -450,11 +450,11 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     );
     assert.equal(
       formatGroupDeleteConfirmMessage(singleGroupPlan.pendingGroupDelete, enTemplates),
-      'Are you sure you want to delete template "主体分组"? All nodes in it will be deleted.',
+      'Are you sure you want to delete group "主体分组"? All nodes in it will be deleted.',
     );
     assert.equal(
       formatGroupDeleteConfirmMessage(selPlan.pendingGroupDelete, enTemplates),
-      'Are you sure you want to delete template "主体分组"? All nodes in it will be deleted. 1 other selected node(s) and 1 selected edge(s) will also be removed.',
+      'Are you sure you want to delete group "主体分组"? All nodes in it will be deleted. 1 other selected node(s) and 1 selected edge(s) will also be removed.',
     );
     assert.equal(
       formatGroupDeleteConfirmMessage(
@@ -476,5 +476,23 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.equal(en['group.deleteModalTitle'], 'Delete group');
     assert.equal(en['group.deleteModalCancel'], 'Cancel');
     assert.equal(en['group.deleteModalConfirm'], 'Delete group');
+
+    const versionDrawer = read('src/canvas/components/text-stage/VersionDrawer.tsx');
+    const vdModal = versionDrawer.slice(versionDrawer.indexOf('<CustomModal'));
+    const vdModalChrome = vdModal.slice(0, vdModal.indexOf('<p className="wf-modal-desc">'));
+    assert.doesNotMatch(vdModalChrome, /删除快照|回滚版本|确认回滚|>取消</);
+    assert.match(vdModal, /t\('textStage\.revertTitle'\)/);
+    assert.match(vdModal, /t\('textStage\.applyVersion'\)/);
+    assert.equal(zh['textStage.revertTitle'], '回滚版本');
+    assert.equal(en['textStage.revertTitle'], 'Revert version');
+
+    const assetsDrawer = read('src/canvas/editor/components/AssetsDrawer.tsx');
+    const adModal = assetsDrawer.slice(assetsDrawer.indexOf('<CustomModal'));
+    assert.doesNotMatch(adModal, />\s*取消\s*<|>\s*\{dialogState\.confirmLabel\s*\?\?\s*'保存'\}\s*<|>\s*\{dialogState\.confirmLabel\s*\?\?\s*'确认'\}\s*<|'名称不能为空'/);
+    assert.match(adModal, /t\('assets\.dialog\.cancel'\)/);
+    assert.equal(en['assets.dialog.cancel'], 'Cancel');
+    assert.equal(en['assets.dialog.save'], 'Save');
+    assert.equal(en['assets.dialog.confirm'], 'Confirm');
+    assert.equal(en['assets.dialog.emptyName'], 'Name cannot be empty');
   });
 });

@@ -343,3 +343,56 @@ test('useMediaGenerationConfig 在视频目录异步到达后采用模型默认�
     renderElement: () => React.createElement(Probe),
   });
 });
+
+test('useMediaGenerationConfig 支持模型 allowAuto (-1) 与 fixed:-1 渠道并渲染「自动」', async () => {
+  function Probe() {
+    const config = production.useMediaGenerationConfig({ initialMode: 'video' });
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(production.MediaConfigControls, { config, showModeSwitch: false }),
+      React.createElement('output', { id: 'auto-probe' }, JSON.stringify({
+        duration: config.duration,
+        params: config.params,
+      })),
+    );
+  }
+
+  await withMountedTab(async () => {
+    const readAuto = () => JSON.parse(document.getElementById('auto-probe').textContent);
+    assert.equal(readAuto().duration, -1);
+    assert.equal(readAuto().params.duration, -1);
+
+    const triggerBtn = document.getElementById('paramSummaryTriggerBtn');
+    assert.ok(triggerBtn);
+    await act(async () => { triggerBtn.click(); });
+    assert.match(document.body.textContent, /自动/);
+  }, {
+    fetchCatalog: () => Promise.resolve(new Response(JSON.stringify({
+      image: [],
+      video: [{
+        id: 'synthetic-video-auto',
+        label: 'Synthetic Video Auto',
+        family: 'qa',
+        parameters: {
+          aspectRatio: { defaultValue: '16:9', options: ['16:9'] },
+          resolution: { defaultValue: '720p', options: ['720p'] },
+          duration: {
+            range: { min: 4, max: 30, step: 1 },
+            defaultValue: 5,
+            allowAuto: true,
+            options: [{ value: -1, label: '自适应 (-1)' }],
+          },
+        },
+        channelGroups: [{
+          id: 'auto-only',
+          label: '智能版',
+          default: true,
+          constraints: { parameters: { duration: { fixed: -1 } } },
+        }],
+        operations: [{ id: 'text_to_video', output: { type: 'video' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', min: 1, max: 1 }] }],
+      }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } })),
+    renderElement: () => React.createElement(Probe),
+  });
+});

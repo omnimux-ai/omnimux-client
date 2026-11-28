@@ -234,6 +234,8 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
   };
 }
 
+const formatDurationLabel = (val) => (val === -1 ? '自动' : `${val}s`);
+
 const ChevronIcon = () => (
   <svg className="omx-chevron-icon" width="12" height="12" viewBox="0 0 16 16">
     <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
@@ -373,7 +375,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
   const imageSummaryParts = mode === 'image'
     ? [showOpMode ? imageOpMode : '', imageAspect, imageRes, imageBatch].filter((part) => part !== undefined && part !== null && part !== '')
     : [];
-  const durationSummaryPart = duration != null ? [`${duration}s`] : [];
+  const durationSummaryPart = duration != null ? [formatDurationLabel(duration)] : [];
   const parameterSummary = mode === 'image'
     ? imageSummaryParts.join(' / ')
     : (showOpMode
@@ -430,7 +432,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                   <circle cx="12" cy="12" r="10" />
                   <polyline points="12 6 12 12 16 14" />
                 </svg>
-                <span>{duration}s</span>
+                <span>{formatDurationLabel(duration)}</span>
               </span>
             )}
           </>
@@ -595,7 +597,21 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                 <div className="omx-param-group">
                   <div className="omx-duration-header">
                     <span className="omx-param-title">时长</span>
-                    <span className="omx-duration-val-text">{duration}s</span>
+                    {videoOptions.duration.allowAuto && !Array.isArray(videoOptions.duration.options) ? (
+                      <button // exempt-ui01: 视频自适应时长开关
+                        type="button"
+                        aria-pressed={duration === -1}
+                        className={`omx-mode-pill ${duration === -1 ? 'is-active' : ''}`}
+                        onClick={() => setDuration(
+                          duration === -1
+                            ? (videoOptions.duration.defaultValue > 0 ? videoOptions.duration.defaultValue : videoOptions.duration.min)
+                            : -1,
+                        )}
+                      >
+                        自动
+                      </button>
+                    ) : null}
+                    <span className="omx-duration-val-text">{formatDurationLabel(duration)}</span>
                   </div>
                   {Array.isArray(videoOptions.duration.options) && videoOptions.duration.options.length > 0 ? (
                     <div className="omx-mode-track">
@@ -607,7 +623,7 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                           className={`omx-mode-pill ${duration === opt ? 'is-active' : ''}`}
                           onClick={() => setDuration(opt)}
                         >
-                          {opt}s
+                          {formatDurationLabel(opt)}
                         </button>
                       ))}
                     </div>
@@ -618,7 +634,9 @@ export function MediaParamsPanel({ config, open, onToggle, showOpMode = true }) 
                         min={String(videoOptions.duration.min)}
                         max={String(videoOptions.duration.max)}
                         step={String(videoOptions.duration.step)}
-                        value={duration}
+                        value={duration === -1
+                          ? (videoOptions.duration.defaultValue > 0 ? videoOptions.duration.defaultValue : videoOptions.duration.min)
+                          : duration}
                         onChange={(e) => setDuration(Number(e.target.value))}
                         className="omx-duration-range-input"
                       />

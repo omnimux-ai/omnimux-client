@@ -163,6 +163,22 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     assert.equal(seedanceAutoRange.duration.min, 4);
     assert.equal(seedanceAutoRange.duration.max, 30);
     assert.equal(seedanceAutoRange.duration.defaultValue, 5);
+    assert.equal(seedanceAutoRange.duration.allowAuto, true);
+    assert.equal(normalizeVideoDuration(-1, seedanceAutoRange.duration), -1);
+
+    const fixedAuto = videoParameterOptions(fixtures.seedance25FixedAuto.model, fixtures.seedance25FixedAuto.channel);
+    assert.deepEqual(fixedAuto.duration.options, [-1]);
+    assert.equal(fixedAuto.duration.allowAuto, true);
+    assert.equal(fixedAuto.duration.defaultValue, -1);
+    assert.equal(normalizeVideoDuration(undefined, fixedAuto.duration), -1);
+
+    const nonAutoRejected = videoParameterOptions(
+      { raw: { operations: [{ id: 'first_frame' }], parameters: { duration: { defaultValue: 5, range: { min: 4, max: 10, step: 1 } } } } },
+      { constraints: { parameters: { duration: { fixed: -1 } } } },
+    );
+    assert.deepEqual(nonAutoRejected.duration.options, []);
+    assert.equal(nonAutoRejected.duration.allowAuto, false);
+    assert.equal(nonAutoRejected.duration.defaultValue, null);
 
     const stepInvalid = videoParameterOptions(fixtures.rangeStepFixedInvalid.model, fixtures.rangeStepFixedInvalid.channel);
     assert.deepEqual(stepInvalid.duration.options, []);

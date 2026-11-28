@@ -261,5 +261,28 @@
       }
     },
     "channel": { "constraints": {} }
+  },
+  "seedance25FixedAuto": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "text_to_video" }, { "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "range": { "min": 4, "max": 30, "step": 1 },
+            "defaultValue": 5,
+            "unit": "s",
+            "allowAuto": true,
+            "options": [{ "value": -1, "label": "自适应 (-1)" }]
+          }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": -1 }
+        }
+      }
+    }
   }
 }
