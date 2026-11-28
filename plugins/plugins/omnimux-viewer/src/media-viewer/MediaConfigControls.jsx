@@ -166,7 +166,7 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
   const [videoAspect, setVideoAspect] = useState('16:9');
   const [videoRes, setVideoRes] = useState('720p');
   const [hasSound, setHasSound] = useState(true);
-  const [duration, setDuration] = useState(() => videoOptions.duration.defaultValue ?? 5);
+  const [duration, setDuration] = useState(undefined);
 
   useEffect(() => {
     if (mode !== 'video') return;
@@ -180,10 +180,9 @@ export function useMediaGenerationConfig({ initialMode = 'image' } = {}) {
         ? prev
         : (videoOptions.resolution.defaultValue || '720p')
     ));
-    setDuration((prev) => {
-      const normalized = normalizeVideoDuration(prev, videoOptions.duration);
-      return normalized === undefined ? prev : normalized;
-    });
+    setDuration((prev) => (
+      prev === undefined ? prev : normalizeVideoDuration(prev, videoOptions.duration)
+    ));
   }, [mode, videoOptions]);
 
   const effectiveDuration = mode === 'video'

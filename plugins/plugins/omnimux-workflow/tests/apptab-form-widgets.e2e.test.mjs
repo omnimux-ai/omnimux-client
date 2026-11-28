@@ -1304,7 +1304,7 @@ test('目录刷新返回 503 时保留已校验所选模型并随 __model__ 正�
       submittedPayload = { manifest, formValues }
       return {
         executionId: 'exec_keep_model_after_503',
-        mediaUrl: 'https://cdn.omnimux.com/keep-model-503.mp4',
+        mediaUrl: 'https://example.invalid/keep-model-503.mp4',
       }
     }
 
@@ -1387,7 +1387,7 @@ test('目录 200 刷新移除已选模型时显式提示不可用并阻断提交
       submittedPayload = { manifest, formValues }
       return {
         executionId: 'exec_reselect_after_200_remove',
-        mediaUrl: 'https://cdn.omnimux.com/reselected.mp4',
+        mediaUrl: 'https://example.invalid/reselected.mp4',
       }
     }
 
@@ -1502,7 +1502,7 @@ test('工程预设默认模型从 200 目录移除时不伪装推荐首项且阻
       submittedPayload = { manifest, formValues }
       return {
         executionId: 'exec_preset_reselected',
-        mediaUrl: 'https://cdn.omnimux.com/preset-reselected.mp4',
+        mediaUrl: 'https://example.invalid/preset-reselected.mp4',
       }
     }
 

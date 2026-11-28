@@ -17,6 +17,8 @@ import { resolveKeyboardShortcutAction } from './hooks/useKeyboardShortcuts.ts';
 import { buildExecutionQueueView } from './components/executionQueue.ts';
 import { useTableStore } from '../store/tableStore.ts';
 import { tableDocumentCache } from '../store/tableDocumentCache.ts';
+import zh from '../i18n/dict.zh.ts';
+import en from '../i18n/dict.en.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WORKFLOW_ROOT = join(HERE, '../../..');
@@ -414,20 +416,52 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.match(tableModalCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-focus-ring-color,\s*var\(--dsw-alias-state-business-primary\)/);
     assert.match(tableModalCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-alias-border-selected/);
 
+    const zhTemplates = {
+      single: zh['group.deleteConfirm'],
+      multi: zh['group.deleteConfirmMulti'],
+      extraSuffix: zh['group.deleteConfirmExtraSuffix'],
+      extraNodes: zh['group.deleteConfirmExtraNodes'],
+      extraEdges: zh['group.deleteConfirmExtraEdges'],
+      extraJoiner: zh['group.deleteConfirmExtraJoiner'],
+    };
+    const enTemplates = {
+      single: en['group.deleteConfirm'],
+      multi: en['group.deleteConfirmMulti'],
+      extraSuffix: en['group.deleteConfirmExtraSuffix'],
+      extraNodes: en['group.deleteConfirmExtraNodes'],
+      extraEdges: en['group.deleteConfirmExtraEdges'],
+      extraJoiner: en['group.deleteConfirmExtraJoiner'],
+    };
+
     assert.equal(
-      formatGroupDeleteConfirmMessage(singleGroupPlan.pendingGroupDelete, '确定要删除模板「{name}」吗？组内节点将一并移除。'),
+      formatGroupDeleteConfirmMessage(singleGroupPlan.pendingGroupDelete, zhTemplates),
       '确定要删除模板「主体分组」吗？组内节点将一并移除。',
     );
     assert.equal(
-      formatGroupDeleteConfirmMessage(selPlan.pendingGroupDelete, '确定要删除模板「{name}」吗？组内节点将一并移除。'),
+      formatGroupDeleteConfirmMessage(selPlan.pendingGroupDelete, zhTemplates),
       '确定要删除模板「主体分组」吗？组内节点将一并移除。同时还将移除 1 个其他选中节点、1 条选中连线。',
     );
     assert.equal(
       formatGroupDeleteConfirmMessage(
         { groupIds: ['grp-1', 'grp-2'], groupTitle: '主体分组', extraNodeIds: ['loose-1'], removeEdgeIds: [], descendantCount: 3 },
-        '确定要删除模板「{name}」吗？',
+        zhTemplates,
       ),
       '确定要删除所选的 2 个分组吗？组内共 3 个节点将一并移除。同时还将移除 1 个其他选中节点。',
+    );
+    assert.equal(
+      formatGroupDeleteConfirmMessage(singleGroupPlan.pendingGroupDelete, enTemplates),
+      'Are you sure you want to delete template "主体分组"? All nodes in it will be deleted.',
+    );
+    assert.equal(
+      formatGroupDeleteConfirmMessage(selPlan.pendingGroupDelete, enTemplates),
+      'Are you sure you want to delete template "主体分组"? All nodes in it will be deleted. 1 other selected node(s) and 1 selected edge(s) will also be removed.',
+    );
+    assert.equal(
+      formatGroupDeleteConfirmMessage(
+        { groupIds: ['grp-1', 'grp-2'], groupTitle: 'Group A', extraNodeIds: [], removeEdgeIds: ['e-1'], descendantCount: 3 },
+        enTemplates,
+      ),
+      'Are you sure you want to delete 2 selected groups? All 3 nodes inside them will be deleted. 1 selected edge(s) will also be removed.',
     );
   });
 });

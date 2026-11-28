@@ -1268,7 +1268,14 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       >
         <p className="wf-modal-desc">
           {pendingDeleteGroup
-            ? formatGroupDeleteConfirmMessage(pendingDeleteGroup, t('group.deleteConfirm'))
+            ? formatGroupDeleteConfirmMessage(pendingDeleteGroup, {
+                single: t('group.deleteConfirm'),
+                multi: t('group.deleteConfirmMulti'),
+                extraSuffix: t('group.deleteConfirmExtraSuffix'),
+                extraNodes: t('group.deleteConfirmExtraNodes'),
+                extraEdges: t('group.deleteConfirmExtraEdges'),
+                extraJoiner: t('group.deleteConfirmExtraJoiner'),
+              })
             : ''}
         </p>
       </CustomModal>

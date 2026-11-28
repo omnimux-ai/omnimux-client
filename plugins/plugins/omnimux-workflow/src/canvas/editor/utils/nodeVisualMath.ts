@@ -713,26 +713,39 @@ export function planSingleNodeDeletion<
   };
 }
 
+export interface GroupDeleteConfirmTemplates {
+  single: string;
+  multi: string;
+  extraSuffix: string;
+  extraNodes: string;
+  extraEdges: string;
+  extraJoiner: string;
+}
+
 /**
- * Format group-deletion confirmation copy so users see the exact full blast
- * radius whenever extra selected nodes or edges are also part of the deletion.
+ * Format group-deletion confirmation copy using localized templates so users
+ * see the exact full blast radius across languages whenever extra selected
+ * nodes or edges are also part of the deletion.
  */
 export function formatGroupDeleteConfirmMessage(
   plan: PendingGroupDelete,
-  singleGroupTemplate: string,
+  templates: GroupDeleteConfirmTemplates,
 ): string {
   const base = plan.groupIds.length > 1
-    ? `确定要删除所选的 ${plan.groupIds.length} 个分组吗？组内共 ${plan.descendantCount} 个节点将一并移除。`
-    : singleGroupTemplate.replace('{name}', plan.groupTitle || plan.groupIds[0] || '');
+    ? templates.multi
+      .replace('{groups}', String(plan.groupIds.length))
+      .replace('{descendants}', String(plan.descendantCount))
+    : templates.single.replace('{name}', plan.groupTitle || plan.groupIds[0] || '');
   const extraParts: string[] = [];
   if (plan.extraNodeIds.length > 0) {
-    extraParts.push(`${plan.extraNodeIds.length} 个其他选中节点`);
+    extraParts.push(templates.extraNodes.replace('{count}', String(plan.extraNodeIds.length)));
   }
   if (plan.removeEdgeIds.length > 0) {
-    extraParts.push(`${plan.removeEdgeIds.length} 条选中连线`);
+    extraParts.push(templates.extraEdges.replace('{count}', String(plan.removeEdgeIds.length)));
   }
   if (extraParts.length === 0) return base;
-  return `${base}同时还将移除 ${extraParts.join('、')}。`;
+  const suffix = templates.extraSuffix.replace('{extras}', extraParts.join(templates.extraJoiner));
+  return `${base}${suffix}`;
 }
 
 /**

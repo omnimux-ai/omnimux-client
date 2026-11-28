@@ -25,6 +25,7 @@ before(async () => {
   await build({
     stdin: {
       contents: `export { MediaViewerTab } from './MediaViewerTab.jsx';
+export { useMediaGenerationConfig, MediaConfigControls } from './MediaConfigControls.jsx';
 export { getGlobalMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
 export { peekComposerPrefill, resetComposerPrefill } from '../../../omnimux/src/client/media-viewer/composer-prefill.js';`,
       resolveDir: here,
@@ -131,6 +132,9 @@ async function withMountedTab(run, options = {}) {
   globalThis.fetch = async (url, init) => {
     requests.push({ url: String(url), method: init && init.method ? init.method : 'GET' });
     if (String(url) === '/omnimux/model-catalog') {
+      if (typeof options.fetchCatalog === 'function') {
+        return options.fetchCatalog();
+      }
       if (options.catalogFailure) {
         return new Response('unavailable', { status: 503 });
       }
@@ -157,9 +161,15 @@ async function withMountedTab(run, options = {}) {
   try {
     root = createRoot(document.getElementById('root'));
     await act(async () => {
-      root.render(React.createElement(production.MediaViewerTab, { sessions, t }));
+      root.render(
+        typeof options.renderElement === 'function'
+          ? options.renderElement()
+          : React.createElement(production.MediaViewerTab, { sessions, t }),
+      );
     });
-    await act(async () => { await new Promise((resolvePromise) => setTimeout(resolvePromise, 30)); });
+    if (!options.skipInitialFlush) {
+      await act(async () => { await new Promise((resolvePromise) => setTimeout(resolvePromise, 30)); });
+    }
     await run({
       dom,
       act,
@@ -273,5 +283,63 @@ test('缩略图加载失败显示占位，同项 URL 替换后自动恢复图片
     const recoveredImg = recoveredItem.querySelector('img');
     assert.ok(recoveredImg, 'expected recovered thumbnail img after URL replacement');
     assert.equal(recoveredImg.getAttribute('src'), replacedUrl);
+  });
+});
+
+test('useMediaGenerationConfig 在视频目录异步到达后采用模型默认时长 20s，用户手动选择后保持选择', async () => {
+  let resolveCatalogFetch;
+  function Probe() {
+    const config = production.useMediaGenerationConfig({ initialMode: 'video' });
+    return React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(production.MediaConfigControls, { config, showModeSwitch: false }),
+      React.createElement('output', { id: 'duration-probe' }, JSON.stringify({
+        duration: config.duration,
+        params: config.params,
+      })),
+    );
+  }
+
+  await withMountedTab(async () => {
+    const readProbe = () => JSON.parse(document.getElementById('duration-probe').textContent);
+    assert.equal(readProbe().duration, 5);
+    assert.equal(readProbe().params.duration, 5);
+
+    await act(async () => {
+      resolveCatalogFetch(new Response(JSON.stringify({
+        image: [],
+        video: [{
+          id: 'synthetic-video-20s',
+          label: 'Synthetic Video 20s',
+          family: 'qa',
+          parameters: {
+            aspectRatio: { defaultValue: '16:9', options: ['16:9'] },
+            resolution: { defaultValue: '720p', options: ['720p'] },
+            duration: { options: [5], range: { min: 4, step: 2 }, defaultValue: 20 },
+          },
+          channelGroups: [{ id: 'standard', label: '标准版', default: true }],
+          operations: [{ id: 'text_to_video', output: { type: 'video' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', min: 1, max: 1 }] }],
+        }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+
+    assert.equal(readProbe().duration, 20);
+    assert.equal(readProbe().params.duration, 20);
+
+    const triggerBtn = document.getElementById('paramSummaryTriggerBtn');
+    assert.ok(triggerBtn);
+    await act(async () => { triggerBtn.click(); });
+    const pill6s = [...document.querySelectorAll('.omx-mode-pill')].find((btn) => btn.textContent.trim() === '6s');
+    assert.ok(pill6s, 'expected 6s duration pill');
+    await act(async () => { pill6s.click(); });
+
+    assert.equal(readProbe().duration, 6);
+    assert.equal(readProbe().params.duration, 6);
+  }, {
+    skipInitialFlush: true,
+    fetchCatalog: () => new Promise((resolvePromise) => { resolveCatalogFetch = resolvePromise; }),
+    renderElement: () => React.createElement(Probe),
   });
 });

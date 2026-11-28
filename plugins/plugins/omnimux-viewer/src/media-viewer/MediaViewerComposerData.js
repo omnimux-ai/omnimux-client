@@ -151,13 +151,16 @@ const VIDEO_OP_LABELS = Object.freeze({
  */
 export function normalizeVideoDuration(value, domain) {
   if (!domain) return undefined;
+  const isUnset = value === undefined || value === null || value === '';
   if (Array.isArray(domain.options)) {
     if (domain.options.length === 0) return undefined;
+    if (isUnset) return domain.defaultValue;
     return domain.options.includes(value) ? value : domain.defaultValue;
   }
   const min = Number(domain.min);
   const max = Number(domain.max);
   if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return undefined;
+  if (isUnset) return domain.defaultValue ?? min;
   const step = Number(domain.step) > 0 ? Number(domain.step) : 1;
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return domain.defaultValue ?? min;
