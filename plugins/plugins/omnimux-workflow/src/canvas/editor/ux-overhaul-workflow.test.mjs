@@ -463,5 +463,18 @@ describe('UX overhaul regression: omnimux-workflow', () => {
       ),
       'Are you sure you want to delete 2 selected groups? All 3 nodes inside them will be deleted. 1 selected edge(s) will also be removed.',
     );
+
+    const editor = read('src/canvas/editor/CanvasEditor.tsx');
+    const modalBlock = editor.slice(editor.lastIndexOf('<CustomModal'));
+    assert.match(modalBlock, /title=\{t\('group\.deleteModalTitle'\)\}/);
+    assert.match(modalBlock, /\{t\('group\.deleteModalCancel'\)\}/);
+    assert.match(modalBlock, /\{t\('group\.deleteModalConfirm'\)\}/);
+    assert.doesNotMatch(modalBlock, />删除分组<|>取消<|title="删除分组"/);
+    assert.equal(zh['group.deleteModalTitle'], '删除分组');
+    assert.equal(zh['group.deleteModalCancel'], '取消');
+    assert.equal(zh['group.deleteModalConfirm'], '删除分组');
+    assert.equal(en['group.deleteModalTitle'], 'Delete group');
+    assert.equal(en['group.deleteModalCancel'], 'Cancel');
+    assert.equal(en['group.deleteModalConfirm'], 'Delete group');
   });
 });

@@ -1223,7 +1223,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       <CustomModal
         open={Boolean(pendingDeleteGroup)}
         onCancel={() => setPendingDeleteGroup(null)}
-        title="删除分组"
+        title={t('group.deleteModalTitle')}
         width={400}
         footer={
           <>
@@ -1233,7 +1233,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
               autoFocus
               onClick={() => setPendingDeleteGroup(null)}
             >
-              取消
+              {t('group.deleteModalCancel')}
             </button>
             <button
               type="button"
@@ -1261,7 +1261,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
                 setPendingDeleteGroup(null);
               }}
             >
-              删除分组
+              {t('group.deleteModalConfirm')}
             </button>
           </>
         }
