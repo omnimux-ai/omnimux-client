@@ -246,3 +246,32 @@ test('↑/↓ 在单图模式切换素材，输入框聚焦时不拦截', async 
     assert.equal(document.querySelector('.omx-mv-display img').getAttribute('src'), focusedBefore);
   });
 });
+
+test('缩略图加载失败显示占位，同项 URL 替换后自动恢复图片', async () => {
+  await withMountedTab(async ({ dom, store }) => {
+    const thumbSelector = '.omx-mv-thumbnails-rail__item[title="第一张：白色瓷杯"]';
+    const thumbItem = document.querySelector(thumbSelector);
+    assert.ok(thumbItem, 'missing m1 thumbnail item');
+    const initialImg = thumbItem.querySelector('img');
+    assert.ok(initialImg, 'expected initial thumbnail img');
+
+    await act(async () => {
+      initialImg.dispatchEvent(new dom.window.Event('error'));
+    });
+
+    const fallback = thumbItem.querySelector('.omx-mv-thumbnails-rail__fallback');
+    assert.equal(fallback?.textContent, '无法加载');
+    assert.equal(thumbItem.querySelector('img'), null);
+
+    const replacedUrl = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%228%22 height=%228%22/%3E';
+    await act(async () => {
+      store.addMedia(mediaItem('m1', 1000, '第一张：白色瓷杯', { groupId: 'g1', url: replacedUrl }));
+    });
+
+    const recoveredItem = document.querySelector(thumbSelector);
+    assert.equal(recoveredItem.querySelector('.omx-mv-thumbnails-rail__fallback'), null);
+    const recoveredImg = recoveredItem.querySelector('img');
+    assert.ok(recoveredImg, 'expected recovered thumbnail img after URL replacement');
+    assert.equal(recoveredImg.getAttribute('src'), replacedUrl);
+  });
+});

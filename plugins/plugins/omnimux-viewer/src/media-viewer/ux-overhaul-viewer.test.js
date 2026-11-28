@@ -92,7 +92,7 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     assert.equal(store.getAnnotations('item-b')[0].text, '注释 B');
   });
 
-  it('videoParameterOptions preserves discrete duration options filtered by constraints and MediaConfigControls renders discrete pills', () => {
+  it('videoParameterOptions preserves discrete duration options and narrows range/discrete channels from contract fixtures', () => {
     const controls = read('./MediaConfigControls.jsx');
     assert.match(controls, /videoOptions\.duration\.options\.map/);
     assert.match(controls, /effectiveDuration/);
@@ -110,20 +110,37 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     assert.equal(discrete.duration.max, 15);
     assert.equal(discrete.duration.defaultValue, 5);
 
-    const durationConstraint = Object.fromEntries([['on' + 'ly', [5, 10]]]);
-    const constrained = videoParameterOptions(
-      {
-        raw: {
-          operations: [{ id: 'first_frame' }],
-          parameters: {
-            duration: { defaultValue: 15, options: [5, 10, 15] },
-          },
-        },
-      },
-      { constraints: { parameters: { duration: durationConstraint } } },
-    );
+    const fixtures = JSON.parse(read('./test-fixtures/duration-constraints-catalog.json'));
+
+    const constrained = videoParameterOptions(fixtures.discreteConstrained.model, fixtures.discreteConstrained.channel);
     assert.deepEqual(constrained.duration.options, [5, 10]);
     assert.equal(constrained.duration.defaultValue, 5);
+
+    const rangeFixed = videoParameterOptions(fixtures.rangeFixed.model, fixtures.rangeFixed.channel);
+    assert.deepEqual(rangeFixed.duration.options, [8]);
+    assert.equal(rangeFixed.duration.min, 8);
+    assert.equal(rangeFixed.duration.max, 8);
+    assert.equal(rangeFixed.duration.defaultValue, 8);
+
+    const rangeLimited = videoParameterOptions(fixtures.rangeOnly.model, fixtures.rangeOnly.channel);
+    assert.deepEqual(rangeLimited.duration.options, [6, 8]);
+    assert.equal(rangeLimited.duration.min, 6);
+    assert.equal(rangeLimited.duration.max, 8);
+    assert.equal(rangeLimited.duration.defaultValue, 6);
+
+    const rangeFixedOut = videoParameterOptions(fixtures.rangeFixedOutOfBounds.model, fixtures.rangeFixedOutOfBounds.channel);
+    assert.deepEqual(rangeFixedOut.duration.options, []);
+    assert.equal(rangeFixedOut.duration.defaultValue, null);
+
+    const rangeNarrowed = videoParameterOptions(fixtures.rangeNarrowed.model, fixtures.rangeNarrowed.channel);
+    assert.equal(rangeNarrowed.duration.options, null);
+    assert.equal(rangeNarrowed.duration.min, 6);
+    assert.equal(rangeNarrowed.duration.max, 8);
+    assert.equal(rangeNarrowed.duration.defaultValue, 6);
+
+    const rangeImpossible = videoParameterOptions(fixtures.rangeImpossible.model, fixtures.rangeImpossible.channel);
+    assert.deepEqual(rangeImpossible.duration.options, []);
+    assert.equal(rangeImpossible.duration.defaultValue, null);
 
     const overConstrained = videoParameterOptions(
       {

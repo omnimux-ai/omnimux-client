@@ -29,8 +29,8 @@ export function useCanvasClipboard(
 
   const copySelectedNodes = useCallback(() => {
     const state = useCanvasStore.getState();
-    const { visibleNodes } = collectVisibleSelectedGraphIds(state.nodes, state.edges);
-    const clipboard = copyNodesToClipboard(visibleNodes, state.edges);
+    const { visibleNodes, visibleEdges } = collectVisibleSelectedGraphIds(state.nodes, state.edges);
+    const clipboard = copyNodesToClipboard(visibleNodes, visibleEdges);
     if (clipboard.nodes.length > 0) {
       clipboardRef.current = clipboard;
       lastPastePositionRef.current = null;
@@ -66,7 +66,7 @@ export function useCanvasClipboard(
 
   const deleteSelectedNodes = useCallback(() => {
     const state = useCanvasStore.getState();
-    const { selectedNodeIds: nodeIds, selectedEdgeIds: edgeIds } = collectVisibleSelectedGraphIds(state.nodes, state.edges);
+    const { deletableNodeIds: nodeIds, selectedEdgeIds: edgeIds } = collectVisibleSelectedGraphIds(state.nodes, state.edges);
     if (nodeIds.length === 0 && edgeIds.length === 0) return;
     state.applyCanvasInputMutation(
       { removeNodeIds: nodeIds, removeEdgeIds: edgeIds },

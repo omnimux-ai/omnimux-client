@@ -64,6 +64,8 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.equal((clip.match(/undoStep:\s*true/g) ?? []).length, 2, 'clipboard paste and delete must both record undo steps');
     assert.match(clip, /removeEdgeIds:\s*edgeIds/);
     assert.match(clip, /collectVisibleSelectedGraphIds/);
+    assert.match(clip, /copyNodesToClipboard\(visibleNodes,\s*visibleEdges\)/);
+    assert.match(clip, /deletableNodeIds:\s*nodeIds/);
     assert.match(clip, /if\s*\(!copySelectedNodes\(\)\)\s*return;/);
     assert.match(header, /<Undo2\b/);
     assert.match(header, /<Redo2\b/);
@@ -268,21 +270,33 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.equal(resolveKeyboardShortcutAction(dupEvt, { hasSelection: true }, true), 'duplicate');
   });
 
-  it('collectVisibleSelectedGraphIds excludes hidden descendants and edges inside collapsed groups', () => {
+  it('collectVisibleSelectedGraphIds excludes unselected hidden items/hidden edges while cascading selected collapsed groups', () => {
     const nodes = [
       { id: 'grp-collapsed', type: 'group', position: { x: 0, y: 0 }, data: { isCollapsed: true }, selected: false },
       { id: 'hidden-child', type: 'media', parentId: 'grp-collapsed', position: { x: 10, y: 10 }, data: {}, selected: true },
+      { id: 'grp-selected-collapsed', type: 'group', position: { x: 150, y: 0 }, data: { isCollapsed: true }, selected: true },
+      { id: 'sub-child', type: 'group', parentId: 'grp-selected-collapsed', position: { x: 10, y: 10 }, data: {}, selected: false },
+      { id: 'sub-grandchild', type: 'media', parentId: 'sub-child', position: { x: 20, y: 20 }, data: {}, selected: false },
       { id: 'visible-a', type: 'media', position: { x: 300, y: 0 }, data: {}, selected: true },
-      { id: 'visible-b', type: 'media', position: { x: 600, y: 0 }, data: {}, selected: false },
+      { id: 'visible-b', type: 'media', position: { x: 600, y: 0 }, data: {}, selected: true },
     ];
     const edges = [
-      { id: 'edge-hidden', source: 'hidden-child', target: 'visible-a', selected: true },
+      { id: 'edge-collapsed', source: 'hidden-child', target: 'visible-a', selected: true },
+      { id: 'edge-explicitly-hidden', source: 'visible-a', target: 'visible-b', selected: true, hidden: true },
       { id: 'edge-visible', source: 'visible-a', target: 'visible-b', selected: true },
     ];
 
     const summary = collectVisibleSelectedGraphIds(nodes, edges);
-    assert.deepEqual(summary.visibleNodes.map((n) => n.id), ['grp-collapsed', 'visible-a', 'visible-b']);
-    assert.deepEqual(summary.selectedNodeIds, ['visible-a']);
+    assert.deepEqual(
+      summary.visibleNodes.map((n) => n.id),
+      ['grp-collapsed', 'grp-selected-collapsed', 'visible-a', 'visible-b'],
+    );
+    assert.deepEqual(summary.visibleEdges.map((e) => e.id), ['edge-visible']);
+    assert.deepEqual(summary.selectedNodeIds, ['grp-selected-collapsed', 'visible-a', 'visible-b']);
+    assert.deepEqual(
+      summary.deletableNodeIds,
+      ['grp-selected-collapsed', 'sub-child', 'sub-grandchild', 'visible-a', 'visible-b'],
+    );
     assert.deepEqual(summary.selectedEdgeIds, ['edge-visible']);
   });
 });

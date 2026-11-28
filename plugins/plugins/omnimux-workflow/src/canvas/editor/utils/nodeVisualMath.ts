@@ -518,6 +518,21 @@ export function projectGroupDimensions<T extends Pick<Node, 'type' | 'width' | '
   return { ...node, measured: { width, height } };
 }
 
+function hasAncestorInSet<TNode extends Pick<Node, 'parentId'>>(
+  node: TNode,
+  targetIds: ReadonlySet<string>,
+  nodeById: ReadonlyMap<string, TNode>,
+): boolean {
+  const visited = new Set<string>();
+  let cursor = node.parentId;
+  while (cursor && !visited.has(cursor)) {
+    if (targetIds.has(cursor)) return true;
+    visited.add(cursor);
+    cursor = nodeById.get(cursor)?.parentId;
+  }
+  return false;
+}
+
 /** Derive the visible canvas from group state while keeping the saved graph intact. */
 export function projectGroupVisibility(
   nodes: ReadonlyArray<Pick<Node, 'id' | 'type' | 'parentId' | 'data' | 'hidden'>>,
@@ -526,9 +541,10 @@ export function projectGroupVisibility(
   const collapsedGroupIds = new Set(
     nodes.filter((node) => node.type === 'group' && Boolean(node.data.isCollapsed)).map((node) => node.id),
   );
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
   const hiddenNodeIds = new Set<string>();
   for (const node of nodes) {
-    if (node.hidden || (node.parentId && collapsedGroupIds.has(node.parentId))) {
+    if (node.hidden || (collapsedGroupIds.size > 0 && hasAncestorInSet(node, collapsedGroupIds, nodeById))) {
       hiddenNodeIds.add(node.id);
     }
   }
@@ -546,22 +562,48 @@ export function projectGroupVisibility(
 
 /**
  * Derive visible selected node/edge IDs for clipboard & delete actions so
- * hidden descendants/edges inside collapsed groups cannot be silently deleted
- * or copied.
+ * unselected collapsed-group descendants and hidden edges cannot be silently
+ * deleted or copied, while deleting a selected group cascades to its descendants.
  */
 export function collectVisibleSelectedGraphIds<
   TNode extends Pick<Node, 'id' | 'type' | 'parentId' | 'data' | 'hidden' | 'selected'>,
 >(nodes: ReadonlyArray<TNode>, edges: Edge[]): {
   hiddenNodeIds: Set<string>;
   visibleNodes: TNode[];
+  visibleEdges: Edge[];
   selectedNodeIds: string[];
+  deletableNodeIds: string[];
   selectedEdgeIds: string[];
 } {
   const { hiddenNodeIds, flowEdges } = projectGroupVisibility(nodes, edges);
   const visibleNodes = nodes.filter((node) => !hiddenNodeIds.has(node.id));
+  const visibleEdges = flowEdges.filter((edge) => !edge.hidden);
   const selectedNodeIds = visibleNodes.filter((node) => node.selected).map((node) => node.id);
-  const selectedEdgeIds = flowEdges.filter((edge) => edge.selected && !edge.hidden).map((edge) => edge.id);
-  return { hiddenNodeIds, visibleNodes, selectedNodeIds, selectedEdgeIds };
+  const selectedEdgeIds = visibleEdges.filter((edge) => edge.selected).map((edge) => edge.id);
+
+  const selectedGroupIds = new Set(
+    visibleNodes.filter((node) => node.selected && node.type === 'group').map((node) => node.id),
+  );
+  let deletableNodeIds = selectedNodeIds;
+  if (selectedGroupIds.size > 0) {
+    const nodeById = new Map(nodes.map((node) => [node.id, node]));
+    const deletableSet = new Set(selectedNodeIds);
+    for (const node of nodes) {
+      if (!deletableSet.has(node.id) && hasAncestorInSet(node, selectedGroupIds, nodeById)) {
+        deletableSet.add(node.id);
+      }
+    }
+    deletableNodeIds = nodes.filter((node) => deletableSet.has(node.id)).map((node) => node.id);
+  }
+
+  return {
+    hiddenNodeIds,
+    visibleNodes,
+    visibleEdges,
+    selectedNodeIds,
+    deletableNodeIds,
+    selectedEdgeIds,
+  };
 }
 
 /**

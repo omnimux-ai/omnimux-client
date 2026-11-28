@@ -1,0 +1,104 @@
+{
+  "discreteConstrained": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 15, "options": [5, 10, 15] }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "only": [5, 10] }
+        }
+      }
+    }
+  },
+  "rangeFixed": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 5, "range": { "min": 4, "max": 10, "step": 1 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": 8 }
+        }
+      }
+    }
+  },
+  "rangeOnly": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 5, "range": { "min": 4, "max": 10, "step": 1 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "only": [6, 8, 12] }
+        }
+      }
+    }
+  },
+  "rangeFixedOutOfBounds": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 5, "range": { "min": 4, "max": 10, "step": 1 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": 12 }
+        }
+      }
+    }
+  },
+  "rangeNarrowed": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 5, "range": { "min": 4, "max": 10, "step": 1 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "min": 6, "max": 8 }
+        }
+      }
+    }
+  },
+  "rangeImpossible": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 5, "range": { "min": 4, "max": 10, "step": 1 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "min": 12, "max": 15 }
+        }
+      }
+    }
+  }
+}
