@@ -6,11 +6,12 @@
 import { useCallback, useRef, type MutableRefObject } from 'react';
 import { useCanvasStore } from '../../store/canvasStore';
 import { copyNodesToClipboard, pasteFromClipboard, type ClipboardData } from '../utils/clipboardUtils';
+import { collectVisibleSelectedGraphIds } from '../utils/nodeVisualMath';
 
 export interface CanvasClipboard {
   clipboardRef: MutableRefObject<ClipboardData>;
   hasClipboard: boolean;
-  copySelectedNodes: () => void;
+  copySelectedNodes: () => boolean;
   pasteNodes: (targetPosition?: { x: number; y: number }) => void;
   duplicateSelectedNodes: () => void;
   deleteSelectedNodes: () => void;
@@ -28,11 +29,14 @@ export function useCanvasClipboard(
 
   const copySelectedNodes = useCallback(() => {
     const state = useCanvasStore.getState();
-    const clipboard = copyNodesToClipboard(state.nodes, state.edges);
+    const { visibleNodes } = collectVisibleSelectedGraphIds(state.nodes, state.edges);
+    const clipboard = copyNodesToClipboard(visibleNodes, state.edges);
     if (clipboard.nodes.length > 0) {
       clipboardRef.current = clipboard;
       lastPastePositionRef.current = null;
+      return true;
     }
+    return false;
   }, []);
 
   const pasteNodes = useCallback((targetPosition?: { x: number; y: number }) => {
@@ -56,14 +60,13 @@ export function useCanvasClipboard(
   }, []);
 
   const duplicateSelectedNodes = useCallback(() => {
-    copySelectedNodes();
+    if (!copySelectedNodes()) return;
     pasteNodes();
   }, [copySelectedNodes, pasteNodes]);
 
   const deleteSelectedNodes = useCallback(() => {
     const state = useCanvasStore.getState();
-    const nodeIds = state.nodes.filter((node) => node.selected).map((node) => node.id);
-    const edgeIds = state.edges.filter((edge) => edge.selected).map((edge) => edge.id);
+    const { selectedNodeIds: nodeIds, selectedEdgeIds: edgeIds } = collectVisibleSelectedGraphIds(state.nodes, state.edges);
     if (nodeIds.length === 0 && edgeIds.length === 0) return;
     state.applyCanvasInputMutation(
       { removeNodeIds: nodeIds, removeEdgeIds: edgeIds },
@@ -77,6 +80,13 @@ export function useCanvasClipboard(
 
   const clearSelection = useCallback(() => {
     setNodes((current) => current.map((node) => ({ ...node, selected: false })));
+    const state = useCanvasStore.getState();
+    const edgeDeselects = state.edges
+      .filter((edge) => edge.selected)
+      .map((edge) => ({ id: edge.id, type: 'select' as const, selected: false }));
+    if (edgeDeselects.length > 0) {
+      state.onEdgesChange(edgeDeselects);
+    }
     setSelectedElement('none', null);
   }, [setNodes, setSelectedElement]);
 

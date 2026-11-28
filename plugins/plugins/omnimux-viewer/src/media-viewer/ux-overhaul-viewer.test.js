@@ -26,6 +26,10 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     assert.match(src, /setClearAnnotationsConfirm\(\{\s*id:\s*activeItem\.id,\s*count:\s*savedAnnotations\.length\s*\}\)/);
     assert.match(src, /store\.clearAnnotations\(clearAnnotationsConfirm\.id\)/);
     assert.doesNotMatch(src, /style\.display\s*=\s*'none'/, 'broken thumbnail must render fallback state instead of display:none hole');
+    assert.doesNotMatch(src, /\bbrokenThumbIds\b/, 'broken thumbnail cache must include URL rather than bare item.id');
+    assert.match(src, /brokenThumbKeys\.has\(thumbKey\)/);
+    assert.match(src, /const thumbKey = `\$\{item\.id\}\\0\$\{item\.url \|\| ''\}`;/);
+    assert.match(src, /<img[\s\S]*?key=\{thumbKey\}/);
     assert.match(src, /disabled=\{!activeItem\?\.url \|\| activeItem\?\.status === 'generating' \|\| activeItem\?\.status === 'failed'\}/);
     assert.match(src, /stageMediaError/);
   });

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { voiceTagLine } from './components/MaterialNode/ConfigPanel/audioParams/voicePickerModel.ts';
 import { planFocusCanvasNode, findCollapsedAncestorGroupIds, FOCUS_NODE_OFFSET } from './utils/focusCanvasNode.ts';
+import { collectVisibleSelectedGraphIds } from './utils/nodeVisualMath.ts';
 import { resolveKeyboardShortcutAction } from './hooks/useKeyboardShortcuts.ts';
 import { buildExecutionQueueView } from './components/executionQueue.ts';
 import { useTableStore } from '../store/tableStore.ts';
@@ -54,6 +55,7 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.match(editor, /toggleGroupCollapse/);
     assert.match(editor, /canUndo=\{canUndo\}/);
     assert.match(editor, /flowEdges\.some\(\(edge\)\s*=>\s*edge\.selected\)/);
+    assert.match(editor, /hasNodeSelection/);
     assert.match(editor, /onFocusNode=\{handleFocusCanvasNode\}/);
     for (const redundantToast of ['group.toast.layout', 'group.toast.execute', 'group.toast.deleted', 'group.toast.ungrouped', 'group.toast.grouped', 'picker.importOk', 'template.toast.inserted']) {
       assert.equal(editor.includes(`toast.success(t('${redundantToast}')`), false, `must not toast redundant outcome: ${redundantToast}`);
@@ -61,6 +63,8 @@ describe('UX overhaul regression: omnimux-workflow', () => {
 
     assert.equal((clip.match(/undoStep:\s*true/g) ?? []).length, 2, 'clipboard paste and delete must both record undo steps');
     assert.match(clip, /removeEdgeIds:\s*edgeIds/);
+    assert.match(clip, /collectVisibleSelectedGraphIds/);
+    assert.match(clip, /if\s*\(!copySelectedNodes\(\)\)\s*return;/);
     assert.match(header, /<Undo2\b/);
     assert.match(header, /<Redo2\b/);
   });
@@ -250,5 +254,35 @@ describe('UX overhaul regression: omnimux-workflow', () => {
       useTableStore.getState().document.columns.map((col) => col.id),
       ['col_b', 'col_c'],
     );
+  });
+
+  it('resolveKeyboardShortcutAction gates duplicate on hasNodeSelection while keeping edge-only delete active', () => {
+    const dupEvt = { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, key: 'd' };
+    const delEvt = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, key: 'Delete' };
+    const backEvt = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, key: 'Backspace' };
+
+    assert.equal(resolveKeyboardShortcutAction(dupEvt, { hasSelection: true, hasNodeSelection: false }, true), null);
+    assert.equal(resolveKeyboardShortcutAction(delEvt, { hasSelection: true, hasNodeSelection: false }, true), 'deleteSelected');
+    assert.equal(resolveKeyboardShortcutAction(backEvt, { hasSelection: true, hasNodeSelection: false }, true), 'deleteSelected');
+    assert.equal(resolveKeyboardShortcutAction(dupEvt, { hasSelection: true, hasNodeSelection: true }, true), 'duplicate');
+    assert.equal(resolveKeyboardShortcutAction(dupEvt, { hasSelection: true }, true), 'duplicate');
+  });
+
+  it('collectVisibleSelectedGraphIds excludes hidden descendants and edges inside collapsed groups', () => {
+    const nodes = [
+      { id: 'grp-collapsed', type: 'group', position: { x: 0, y: 0 }, data: { isCollapsed: true }, selected: false },
+      { id: 'hidden-child', type: 'media', parentId: 'grp-collapsed', position: { x: 10, y: 10 }, data: {}, selected: true },
+      { id: 'visible-a', type: 'media', position: { x: 300, y: 0 }, data: {}, selected: true },
+      { id: 'visible-b', type: 'media', position: { x: 600, y: 0 }, data: {}, selected: false },
+    ];
+    const edges = [
+      { id: 'edge-hidden', source: 'hidden-child', target: 'visible-a', selected: true },
+      { id: 'edge-visible', source: 'visible-a', target: 'visible-b', selected: true },
+    ];
+
+    const summary = collectVisibleSelectedGraphIds(nodes, edges);
+    assert.deepEqual(summary.visibleNodes.map((n) => n.id), ['grp-collapsed', 'visible-a', 'visible-b']);
+    assert.deepEqual(summary.selectedNodeIds, ['visible-a']);
+    assert.deepEqual(summary.selectedEdgeIds, ['edge-visible']);
   });
 });

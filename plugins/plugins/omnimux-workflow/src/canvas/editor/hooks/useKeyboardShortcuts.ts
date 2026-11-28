@@ -27,6 +27,7 @@ export interface UseKeyboardShortcutsProps {
   onClearSelection?: () => void;
   onDuplicate?: () => void;
   hasSelection?: boolean;
+  hasNodeSelection?: boolean;
   onUndo?: () => void;
   onRedo?: () => void;
   onToggleAssets?: () => void;
@@ -87,6 +88,7 @@ export function isStrictSingleMod(
 
 export interface ShortcutContext {
   hasSelection?: boolean;
+  hasNodeSelection?: boolean;
   isAssetsOpen?: boolean;
   hasOpenModal?: boolean;
 }
@@ -124,7 +126,7 @@ export function resolveKeyboardShortcutAction(
   const isMod = isStrictSingleMod(e, isMac);
   const isNoMod = !e.metaKey && !e.ctrlKey && !e.altKey;
   const keyLower = e.key.toLowerCase();
-  const { hasSelection = false, isAssetsOpen = false } = context;
+  const { hasSelection = false, hasNodeSelection = hasSelection, isAssetsOpen = false } = context;
 
   // 1~6 数字快捷键切换抽屉分类
   if (isNoMod && !e.shiftKey && isAssetsOpen && /^[1-6]$/.test(e.key)) {
@@ -191,8 +193,8 @@ export function resolveKeyboardShortcutAction(
     return 'group';
   }
 
-  // Cmd/Ctrl + D: 复制克隆
-  if (isMod && !e.shiftKey && keyLower === 'd' && hasSelection) {
+  // Cmd/Ctrl + D: 复制克隆（仅在选中节点时启用，纯连线选区不触发）
+  if (isMod && !e.shiftKey && keyLower === 'd' && hasNodeSelection) {
     return 'duplicate';
   }
 
@@ -232,6 +234,7 @@ export const useKeyboardShortcuts = ({
   onClearSelection,
   onDuplicate,
   hasSelection = false,
+  hasNodeSelection,
   onUndo,
   onRedo,
   onToggleAssets,
@@ -253,7 +256,7 @@ export const useKeyboardShortcuts = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       const action = resolveKeyboardShortcutAction(
         e,
-        { hasSelection, isAssetsOpen },
+        { hasSelection, hasNodeSelection, isAssetsOpen },
       );
 
       if (!action) return;
@@ -338,6 +341,7 @@ export const useKeyboardShortcuts = ({
     onClearSelection,
     onDuplicate,
     hasSelection,
+    hasNodeSelection,
     onUndo,
     onRedo,
     onToggleAssets,

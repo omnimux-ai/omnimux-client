@@ -254,7 +254,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
   }, [hasThumbnails, compactLayout]);
 
   const [clearAnnotationsConfirm, setClearAnnotationsConfirm] = useState(null);
-  const [brokenThumbIds, setBrokenThumbIds] = useState(() => new Set());
+  const [brokenThumbKeys, setBrokenThumbKeys] = useState(() => new Set());
   const [stageMediaError, setStageMediaError] = useState(false);
   const [stageRetryTick, setStageRetryTick] = useState(0);
 
@@ -727,6 +727,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                         />
                       );
                     }
+                    const thumbKey = `${item.id}\0${item.url || ''}`;
                     return (
                       <div
                         key={item.id}
@@ -754,18 +755,19 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                               </svg>
                             </div>
                           </>
-                        ) : brokenThumbIds.has(item.id) ? (
+                        ) : brokenThumbKeys.has(thumbKey) ? (
                           <span className="omx-mv-thumbnails-rail__fallback">无法加载</span>
                         ) : (
                           <img
+                            key={thumbKey}
                             src={item.url}
                             alt={item.title || '缩略图'}
                             className="omx-mv-thumbnails-rail__img"
                             onError={() => {
-                              setBrokenThumbIds((prev) => {
-                                if (prev.has(item.id)) return prev;
+                              setBrokenThumbKeys((prev) => {
+                                if (prev.has(thumbKey)) return prev;
                                 const next = new Set(prev);
-                                next.add(item.id);
+                                next.add(thumbKey);
                                 return next;
                               });
                             }}

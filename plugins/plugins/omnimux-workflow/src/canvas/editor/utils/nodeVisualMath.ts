@@ -545,6 +545,26 @@ export function projectGroupVisibility(
 }
 
 /**
+ * Derive visible selected node/edge IDs for clipboard & delete actions so
+ * hidden descendants/edges inside collapsed groups cannot be silently deleted
+ * or copied.
+ */
+export function collectVisibleSelectedGraphIds<
+  TNode extends Pick<Node, 'id' | 'type' | 'parentId' | 'data' | 'hidden' | 'selected'>,
+>(nodes: ReadonlyArray<TNode>, edges: Edge[]): {
+  hiddenNodeIds: Set<string>;
+  visibleNodes: TNode[];
+  selectedNodeIds: string[];
+  selectedEdgeIds: string[];
+} {
+  const { hiddenNodeIds, flowEdges } = projectGroupVisibility(nodes, edges);
+  const visibleNodes = nodes.filter((node) => !hiddenNodeIds.has(node.id));
+  const selectedNodeIds = visibleNodes.filter((node) => node.selected).map((node) => node.id);
+  const selectedEdgeIds = flowEdges.filter((edge) => edge.selected && !edge.hidden).map((edge) => edge.id);
+  return { hiddenNodeIds, visibleNodes, selectedNodeIds, selectedEdgeIds };
+}
+
+/**
  * 纯逻辑：将指定节点打组为 GroupNode 并将子节点转为相对坐标。
  */
 export function planGroupNodes(

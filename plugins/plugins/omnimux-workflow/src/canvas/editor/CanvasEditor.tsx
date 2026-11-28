@@ -249,11 +249,14 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
 
   const { hiddenNodeIds, flowEdges } = useMemo(() => projectGroupVisibility(nodes, edges), [nodes, edges]);
 
+  const hasNodeSelection = useMemo(
+    () => nodes.some((node) => node.selected && !hiddenNodeIds.has(node.id)),
+    [nodes, hiddenNodeIds],
+  );
+
   const hasSelection = useMemo(
-    () =>
-      nodes.some((node) => node.selected && !hiddenNodeIds.has(node.id)) ||
-      flowEdges.some((edge) => edge.selected),
-    [nodes, hiddenNodeIds, flowEdges],
+    () => hasNodeSelection || flowEdges.some((edge) => edge.selected),
+    [hasNodeSelection, flowEdges],
   );
 
   const selectedRegularNodes = useMemo(
@@ -868,6 +871,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     onUndo: undo,
     onRedo: redo,
     hasSelection,
+    hasNodeSelection,
     onToggleAssets: () => setIsAssetsOpen((prev) => !prev),
     onToggleShortcuts: () => setIsShortcutsOpen((prev) => !prev),
     onToggleMinimap: () => setIsMinimapOpen((prev) => !prev),
