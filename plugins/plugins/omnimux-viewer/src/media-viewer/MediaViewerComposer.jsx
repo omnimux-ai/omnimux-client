@@ -526,7 +526,7 @@ export function MediaViewerComposer({
     }
   }, [mode, model, imageBucketsDependencyKey, config.setImageOpMode]);
 
-  // 跨模态平滑迁移素材（从最新状态即时推导，避免闭包陈旧；有素材迁移才提示“已装配”，无素材仅提示“已切换模式”）
+  // 跨模态平滑迁移素材（从最新状态即时推导，避免闭包陈旧）
   const handleSwitchMode = useCallback((newMode) => {
     if (disabled || mode === newMode || isSwitchingRef.current) return;
     isSwitchingRef.current = true;
@@ -586,11 +586,6 @@ export function MediaViewerComposer({
           }
         }
         setMode('video');
-        if (migrated) {
-          setNotice('已无缝迁移至视频模式 · 首帧已装配');
-        } else {
-          setNotice('已切换模式');
-        }
       } else {
         // 视频 -> 图像：即时推导视频槽，寻找首帧素材迁移为图像素材
         const currentVideoSlots = slotPlan(model, 'video', videoModeId);
@@ -636,11 +631,6 @@ export function MediaViewerComposer({
           }
         }
         setMode('image');
-        if (migrated) {
-          setNotice('已切换至图像模式 · 素材已同步');
-        } else {
-          setNotice('已切换模式');
-        }
       }
     } finally {
       setTimeout(() => {
@@ -691,6 +681,11 @@ export function MediaViewerComposer({
     const key = bucketKey(activeSlot);
     const currentList = bucketsRef.current[key] || [];
 
+    if (asset.file && !asset.assetId && (activeSlot.type === 'video' || activeSlot.type === 'audio')) {
+      setNotice('请先上传本地音视频到资产库后再用于生成');
+      return false;
+    }
+
     const lock = slotLockReason(activeSlot);
     if (lock) {
       setNotice(lock);
@@ -725,7 +720,6 @@ export function MediaViewerComposer({
         }],
       };
     });
-    setNotice(`素材 [${asset.title || asset.name}] 已入槽`);
     return true;
   }, [disabled, slots, targetSlot, bucketKey, setNotice, slotLockReason]);
 
@@ -1093,13 +1087,11 @@ export function MediaViewerComposer({
     }
   }, [handleSend]);
 
-  // 生成前成本提示：只消费中枢目录已有的 pointsEstimate，缺失时整行不渲染。
-  const estimatedPoints = mode === 'image'
-    ? estimateMediaPoints({
-        points: config.catalogLive?.image ? config.channel?.points : null,
-        count: config.params?.batch,
-      })
-    : null;
+  // 生成前成本提示：只消费中枢目录已有的 pointsEstimate（按次/按张），视频按秒/分辨率计费时不按 batch=1 误报。
+  const estimatedPoints = estimateMediaPoints({
+    points: mode === 'image' && config.catalogLive?.image ? config.channel?.points : null,
+    count: config.params?.batch,
+  });
 
   return (
     <div className="omx-mv-composer-outer">
@@ -1255,8 +1247,8 @@ export function MediaViewerComposer({
               onChange={handlePromptChange}
               onKeyDown={handleKeyDown}
               placeholder={mode === 'image'
-                ? '描述你想生成或修改的内容；如已上传参考图，可输入 @ 引用'
-                : '描述视频画面内容和动态过程，使用 @ 指定参考图或参考视频'}
+                ? '描述你想生成或修改的画面内容'
+                : '描述你想生成的视频画面内容与动作节奏'}
               rows={2}
               disabled={disabled}
             />

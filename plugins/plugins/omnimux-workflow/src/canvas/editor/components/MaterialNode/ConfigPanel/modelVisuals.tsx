@@ -47,12 +47,11 @@ interface VisualRule {
  * text and image rows), so a text model never inherits the image badge/subtitle.
  */
 const FAMILY_RULES: ReadonlyArray<readonly [string, VisualRule & { kind?: string }]> = [
-  ['nanobanana', { kind: 'image', badge: 'Yearly -20%', getSubtitle: () => 'auto-4K' }],
+  ['nanobanana', { kind: 'image', getSubtitle: () => 'auto-4K' }],
   [
     'seedream',
     {
       kind: 'image',
-      badge: 'Yearly -20%',
       getSubtitle: (id) => (id.includes('5.0') || id.includes('5-0') ? '1K-2K' : '2K-4K'),
     },
   ],
@@ -60,24 +59,23 @@ const FAMILY_RULES: ReadonlyArray<readonly [string, VisualRule & { kind?: string
     'midjourney',
     {
       kind: 'image',
-      badge: 'Yearly -20%',
       getSubtitle: (id) => (id.includes('8.1') || id.includes('8-1') ? '2K' : '1080P'),
     },
   ],
-  ['openai', { kind: 'image', badge: 'Yearly -20%', getSubtitle: () => '1k-4k' }],
+  ['openai', { kind: 'image', getSubtitle: () => '1k-4k' }],
   [
     'kling',
     {
       kind: 'video',
       getSubtitle: (id) => {
-        if (id === 'kling-o3') return '4K · 3-15s';
+        if (id === 'kling-o3') return '4K / 3-15s';
         if (id === 'kling-motion-control') return '1080P';
-        return '1080P · 3-10s';
+        return '1080P / 3-10s';
       },
     },
   ],
-  ['wan', { kind: 'video', getSubtitle: () => '720P-1080P · 5-15s' }],
-  ['veo', { kind: 'video', getSubtitle: () => '720p-1080p · 8s' }],
+  ['wan', { kind: 'video', getSubtitle: () => '720P-1080P / 5-15s' }],
+  ['veo', { kind: 'video', getSubtitle: () => '720p-1080p / 8s' }],
 ];
 
 /** Fallback for catalogs without contract rows (ids only). Mirrors the family rules above. */
@@ -86,28 +84,24 @@ const LEGACY_ID_RULES: ReadonlyArray<VisualRule & { brandIds: readonly string[];
     brandIds: ['google'],
     kind: 'image',
     match: (id) => id.startsWith('nanobanana') || id.startsWith('nano-banana'),
-    badge: 'Yearly -20%',
     getSubtitle: () => 'auto-4K',
   },
   {
     brandIds: ['bytedance'],
     kind: 'image',
     match: (id) => id.startsWith('seedream'),
-    badge: 'Yearly -20%',
     getSubtitle: (id) => (id.includes('5.0') || id.includes('5-0') ? '1K-2K' : '2K-4K'),
   },
   {
     brandIds: ['midjourney'],
     kind: 'image',
     match: (id) => id.startsWith('midjourney') || id.startsWith('mj-'),
-    badge: 'Yearly -20%',
     getSubtitle: (id) => (id.includes('8.1') || id.includes('8-1') ? '2K' : '1080P'),
   },
   {
     brandIds: ['openai'],
     kind: 'image',
     match: (id) => id.startsWith('gpt-image') || id.startsWith('openai'),
-    badge: 'Yearly -20%',
     getSubtitle: () => '1k-4k',
   },
   {
@@ -115,22 +109,22 @@ const LEGACY_ID_RULES: ReadonlyArray<VisualRule & { brandIds: readonly string[];
     kind: 'video',
     match: (id) => id.startsWith('kling'),
     getSubtitle: (id) => {
-      if (id === 'kling-o3') return '4K · 3-15s';
+      if (id === 'kling-o3') return '4K / 3-15s';
       if (id === 'kling-motion-control') return '1080P';
-      return '1080P · 3-10s';
+      return '1080P / 3-10s';
     },
   },
   {
     brandIds: ['alibaba'],
     kind: 'video',
     match: (id) => id.startsWith('wan'),
-    getSubtitle: () => '720P-1080P · 5-15s',
+    getSubtitle: () => '720P-1080P / 5-15s',
   },
   {
     brandIds: ['google', 'veo'],
     kind: 'video',
     match: (id) => id.startsWith('veo'),
-    getSubtitle: () => '720p-1080p · 8s',
+    getSubtitle: () => '720p-1080p / 8s',
   },
 ];
 

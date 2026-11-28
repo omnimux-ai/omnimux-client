@@ -26,6 +26,8 @@ import {
   Pause,
   X,
   RotateCcw,
+  Undo2,
+  Redo2,
   ListOrdered,
 } from 'lucide-react';
 import { useExecutionStore, type ExecutionUiStatus } from '../../store/executionStore';
@@ -49,6 +51,10 @@ export interface HeaderControlsProps {
   /** 执行队列面板是否展开（Issue 3625）。 */
   isQueueOpen?: boolean;
   onToggleQueue?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 const STATUS_LABEL_KEYS: Record<ExecutionUiStatus, DictKey> = {
@@ -75,6 +81,10 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
   onResetExecution,
   isQueueOpen = false,
   onToggleQueue,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
 }) => {
   const t = useT();
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -195,6 +205,34 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
 
       {/* 2. 视口与缩放胶囊 */}
       <div className="wf-header-capsule">
+        {onUndo && onRedo && (
+          <>
+            <button
+              type="button"
+              className="wf-header-capsule__btn"
+              onClick={onUndo}
+              disabled={!canUndo}
+              aria-label={t('toolbar.undo')}
+              title={t('toolbar.undoTitle')}
+            >
+              <Undo2 size={15} />
+            </button>
+
+            <button
+              type="button"
+              className="wf-header-capsule__btn"
+              onClick={onRedo}
+              disabled={!canRedo}
+              aria-label={t('toolbar.redo')}
+              title={t('toolbar.redoTitle')}
+            >
+              <Redo2 size={15} />
+            </button>
+
+            <div className="wf-header-capsule__divider" />
+          </>
+        )}
+
         <button
           type="button"
           className="wf-header-capsule__btn"

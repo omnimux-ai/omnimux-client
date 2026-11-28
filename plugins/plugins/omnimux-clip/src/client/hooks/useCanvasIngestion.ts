@@ -275,11 +275,16 @@ interface CanvasReturnFeedback {
   retry: (id: string) => void;
 }
 
+interface PendingCanvasImport {
+  item: CanvasImportItem;
+  returning: boolean;
+}
+
 export function useCanvasIngestion(session: CanvasSession | null, token: AbortController | undefined,
   owns: () => boolean, onSaved: () => void, sessionId?: string,
 ) {
   // ClipStage stays mounted across Portal opens. Keep only unfinished reads for each binding.
-  const pendingReturns = useRef(new Map<string, Map<string, CanvasImportItem>>());
+  const pendingReturns = useRef(new Map<string, Map<string, PendingCanvasImport>>());
   const acceptedReturns = useRef(new WeakSet<NonNullable<CanvasSession['mediaReturn']>>());
   const [feedback, setFeedback] = useState<CanvasReturnFeedback>();
   useEffect(() => {
@@ -298,27 +303,32 @@ export function useCanvasIngestion(session: CanvasSession | null, token: AbortCo
     const scope = { workspaceId: session.workspaceId, signal, isCurrent };
     const scopeKey = sessionId && session.workspaceId && session.nodeId
       ? JSON.stringify([sessionId, session.workspaceId, session.nodeId, session.projectId]) : undefined;
-    const pending = (scopeKey && pendingReturns.current.get(scopeKey)) || new Map<string, CanvasImportItem>();
+    const pending = (scopeKey && pendingReturns.current.get(scopeKey)) || new Map<string, PendingCanvasImport>();
     if (returning && !acceptedReturns.current.has(returning)) {
       acceptedReturns.current.add(returning);
       for (const item of importItems(returning.upstreamInputs, Infinity)) {
-        pending.set(JSON.stringify([item.type, item.url || item.path, item.sourceVersion]), item);
+        pending.set(JSON.stringify([item.type, item.url || item.path, item.sourceVersion]), { item, returning: true });
       }
       if (scopeKey && pending.size) pendingReturns.current.set(scopeKey, pending);
     }
     let importing = false;
 
-    const importReturned = async (entries: Iterable<[string, CanvasImportItem]>) => {
+    const importPending = async (entries: Iterable<[string, PendingCanvasImport]>) => {
       let firstVideo: MediaItem | undefined;
-      for (const [key, item] of entries) {
+      for (const [key, entry] of entries) {
         if (!isCurrent()) return;
         try {
-          const media = await importCanvasFile(item, scope, true);
+          const media = await importCanvasFile(entry.item, scope, entry.returning);
           if (!isCurrent()) return;
           pending.delete(key);
           if (!firstVideo && media?.type === 'video') firstVideo = media;
         } catch (error) {
-          if (isCurrent()) console.warn('[Clip] Returned media could not be imported.', (error as Error)?.name);
+          if (isCurrent()) {
+            console.warn(
+              entry.returning ? '[Clip] Returned media could not be imported.' : '[Clip] Upstream media could not be imported.',
+              (error as Error)?.name,
+            );
+          }
         }
       }
       if (firstVideo) await placeFirstVideoInEmptyTimeline(firstVideo, isCurrent);
@@ -326,7 +336,7 @@ export function useCanvasIngestion(session: CanvasSession | null, token: AbortCo
 
     const publish = () => {
       if (signal.aborted) return;
-      const failed = [...pending].map(([id, item]) => ({ id, name: item.name.split(/[/\\]/u).at(-1) || item.type }));
+      const failed = [...pending].map(([id, entry]) => ({ id, name: entry.item.name.split(/[/\\]/u).at(-1) || entry.item.type }));
       setFeedback(failed.length ? { session, token, retrying: importing, failed, retry } : undefined);
     };
 
@@ -345,9 +355,21 @@ export function useCanvasIngestion(session: CanvasSession | null, token: AbortCo
     };
 
     function retry(id: string) {
-      const item = pending.get(id);
-      if (!item || importing || !isCurrent()) return;
-      void run(() => importReturned([[id, item]]));
+      const entry = pending.get(id);
+      if (!entry || importing || !isCurrent()) return;
+      void run(async () => {
+        await importPending([[id, entry]]);
+        if (
+          !entry.returning &&
+          isCurrent() &&
+          !Array.from(pending.values()).some((e) => !e.returning) &&
+          !useProjectStore.getState().project.omnimuxCanvasInitialized
+        ) {
+          useProjectStore.setState((state) => ({
+            project: { ...state.project, omnimuxCanvasInitialized: true },
+          }));
+        }
+      });
       publish();
     }
 
@@ -362,11 +384,18 @@ export function useCanvasIngestion(session: CanvasSession | null, token: AbortCo
       if (initialized && !initial.omnimuxCanvasInitialized) {
         useProjectStore.setState(state => ({ project: { ...state.project, omnimuxCanvasInitialized: true } }));
       }
-      if (returning || pending.size) {
-        await importReturned(pending);
+      const hasPendingReturn = Array.from(pending.values()).some((entry) => entry.returning);
+      if (returning || hasPendingReturn) {
+        await importPending(pending);
         return;
       }
-      if (initialized) return;
+      if (initialized) {
+        if (pending.size) await importPending(pending);
+        return;
+      }
+      for (const [key, entry] of pending) {
+        if (!entry.returning) pending.delete(key);
+      }
       let firstVideo: MediaItem | undefined;
       let failed = false;
       for (const item of upstream) {
@@ -376,6 +405,9 @@ export function useCanvasIngestion(session: CanvasSession | null, token: AbortCo
           if (!firstVideo && imported?.type === 'video') firstVideo = imported;
         } catch (error) {
           failed = true;
+          const failKey = JSON.stringify([item.type, item.url || item.path, item.sourceVersion || 'initial']);
+          pending.set(failKey, { item, returning: false });
+          if (scopeKey) pendingReturns.current.set(scopeKey, pending);
           if (isCurrent()) console.warn('[Clip] Upstream media could not be imported.', (error as Error)?.name);
         }
       }

@@ -1,5 +1,6 @@
 import { parseVideoConfig, Config } from './config.js'
-import { resolveBin, killAll } from './engine/ffmpeg.js'
+import { VideoError } from './errors.js'
+import { resolveBin, resolveBinAsync, killAll } from './engine/ffmpeg.js'
 import { createSemaphore } from './engine/queue.js'
 import { executeVideoProcess } from './engine/job.js'
 import { SLUGS } from './engine/video.js'
@@ -70,6 +71,109 @@ const REVERSE_DESCRIPTION =
   'Optional dest/appendix_dest keep writing the legacy plain-text prompt and appendix. Does not call videoGenerate.'
 
 /**
+ * Build the `videoProcess` runtime service with startup sync probe and
+ * non-blocking single-flight async retries when `ffmpeg` becomes available later.
+ * @param {ReturnType<typeof parseVideoConfig>} videoConfig
+ */
+export function createVideoProcessApi(videoConfig) {
+  let bin = resolveBin(videoConfig.video) // probe once; missing does not block load
+  let probeInFlight = null
+  let disposed = false
+  const unloadController = new AbortController()
+  const procs = new Set()
+  const acquire = createSemaphore(videoConfig.video.maxConcurrent)
+
+  const raceWithSignals = (promise, reqSignal) => {
+    const signals = [unloadController.signal, reqSignal].filter(Boolean)
+    for (const sig of signals) {
+      if (sig.aborted) {
+        return Promise.reject(
+          new VideoError('video-canceled', disposed ? 'omnimux-video plugin unloaded' : 'video process canceled'),
+        )
+      }
+    }
+    return new Promise((resolve, reject) => {
+      const handlers = []
+      const cleanup = () => {
+        for (const [sig, fn] of handlers) {
+          if (typeof sig.removeEventListener === 'function') {
+            sig.removeEventListener('abort', fn)
+          }
+        }
+      }
+      for (const sig of signals) {
+        if (typeof sig.addEventListener === 'function') {
+          const onAbort = () => {
+            cleanup()
+            reject(new VideoError('video-canceled', disposed ? 'omnimux-video plugin unloaded' : 'video process canceled'))
+          }
+          sig.addEventListener('abort', onAbort, { once: true })
+          handlers.push([sig, onAbort])
+        }
+      }
+      promise.then(
+        (val) => {
+          cleanup()
+          resolve(val)
+        },
+        (err) => {
+          cleanup()
+          reject(err)
+        },
+      )
+    })
+  }
+
+  const processApi = {
+    /**
+     * @param {{ capability: string, input: object, dest?: string, signal?: AbortSignal }} req
+     */
+    async execute(req) {
+      if (disposed || req?.signal?.aborted) {
+        throw new VideoError('video-canceled', disposed ? 'omnimux-video plugin unloaded' : 'video process canceled')
+      }
+      // 运行期内用户可能安装 ffmpeg，缺失态允许在下次执行时异步单飞重探
+      if (bin.missing) {
+        if (!probeInFlight) {
+          const currentProbe = resolveBinAsync({
+            ...videoConfig.video,
+            procs,
+            signal: unloadController.signal,
+          })
+            .then((next) => {
+              if (!disposed && !unloadController.signal.aborted) {
+                bin = next
+              }
+              return next
+            })
+            .finally(() => {
+              if (probeInFlight === currentProbe) {
+                probeInFlight = null
+              }
+            })
+          probeInFlight = currentProbe
+        }
+        await raceWithSignals(probeInFlight, req?.signal)
+        if (disposed || req?.signal?.aborted) {
+          throw new VideoError('video-canceled', disposed ? 'omnimux-video plugin unloaded' : 'video process canceled')
+        }
+      }
+      return executeVideoProcess({ ...req, bin, acquire, procs, videoConfig })
+    },
+  }
+
+  const dispose = () => {
+    disposed = true
+    if (!unloadController.signal.aborted) {
+      unloadController.abort()
+    }
+    killAll(procs)
+  }
+
+  return { processApi, procs, dispose }
+}
+
+/**
  * @param {{
  *   tools: { register: (tool: object) => unknown },
  *   provide?: (name: string, value: unknown) => void,
@@ -80,23 +184,12 @@ const REVERSE_DESCRIPTION =
  */
 export function apply(ctx, config = {}) {
   const videoConfig = parseVideoConfig(config)
-  const bin = resolveBin(videoConfig.video) // probe once; missing does not block load
-  const procs = new Set()
-  const acquire = createSemaphore(videoConfig.video.maxConcurrent)
-
-  const processApi = {
-    /**
-     * @param {{ capability: string, input: object, dest?: string, signal?: AbortSignal }} req
-     */
-    execute(req) {
-      return executeVideoProcess({ ...req, bin, acquire, procs, videoConfig })
-    },
-  }
+  const { processApi, dispose } = createVideoProcessApi(videoConfig)
   ctx.provide('videoProcess', processApi)
 
-  // Unload: kill every tracked ffmpeg/ffprobe child.
+  // Unload: kill every tracked ffmpeg/ffprobe child and abort active probes.
   if (typeof ctx.effect === 'function') {
-    ctx.effect(() => () => killAll(procs), 'omnimux-video.procs')
+    ctx.effect(() => dispose, 'omnimux-video.procs')
   }
 
   ctx.tools.register({

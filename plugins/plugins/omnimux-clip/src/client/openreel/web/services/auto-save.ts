@@ -369,12 +369,15 @@ export class AutoSaveManager {
     });
   }
 
-  async checkForRecovery(projectId?: string): Promise<AutoSaveMetadata[]> {
-    if (!this.db) {
-      await this.initialize();
-    }
-
+  async checkForRecovery(
+    projectId?: string,
+    options?: { throwOnError?: boolean },
+  ): Promise<AutoSaveMetadata[]> {
     try {
+      if (!this.db) {
+        await this.initialize();
+      }
+
       const allSaves = await this.getAllSaves();
 
       let saves = allSaves;
@@ -401,6 +404,7 @@ export class AutoSaveManager {
       return metadata;
     } catch (error) {
       console.error("[AutoSave] Failed to check for recovery:", error);
+      if (options?.throwOnError) throw error;
       return [];
     }
   }
@@ -451,8 +455,6 @@ export class AutoSaveManager {
   }
 
   async clearProjectSaves(projectId: string): Promise<void> {
-    if (!this.db) return;
-
     // Keys-only index scan in one transaction: reading every record would
     // copy each project's full JSON snapshot just to learn its id.
     const tx = await this.createTransaction("readwrite");
@@ -470,8 +472,6 @@ export class AutoSaveManager {
   }
 
   async clearAllSaves(): Promise<void> {
-    if (!this.db) return;
-
     const tx = await this.createTransaction("readwrite");
     return new Promise((resolve, reject) => {
       const store = tx.objectStore(AUTO_SAVE_STORE);
@@ -555,6 +555,7 @@ export async function initializeAutoSave(): Promise<void> {
 
 export async function checkForRecovery(
   projectId?: string,
+  options?: { throwOnError?: boolean },
 ): Promise<AutoSaveMetadata[]> {
-  return autoSaveManager.checkForRecovery(projectId);
+  return autoSaveManager.checkForRecovery(projectId, options);
 }

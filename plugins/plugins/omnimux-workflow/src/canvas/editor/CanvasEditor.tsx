@@ -23,6 +23,7 @@ import {
   PanOnScrollMode,
   SelectionMode,
   useReactFlow,
+  useStore,
   type Connection,
   type Node,
   type Edge,
@@ -30,7 +31,7 @@ import {
 // NOTE: '@xyflow/react/dist/style.css' is injected by src/canvas/index.tsx
 // (esbuild text-loader turns CSS imports into strings — they need manual
 // <style> injection; see the island entry for the shared injector).
-import { toast } from '../ui';
+import { toast, CustomModal } from '../ui';
 import { useCanvasStore, useGraphStore, useCanUndo, useCanRedo } from '../store/canvasStore';
 import type { MaterialType } from '../types/materialNode';
 import AnimatedEdge from './components/AnimatedEdge';
@@ -53,7 +54,7 @@ import { useT } from '../i18n';
 import { CANVAS_ZOOM_CONFIG } from './utils/nodeSizeConfig';
 import { validateConnection, rejectReasonKey } from './utils/connectionValidator';
 import { DEFAULT_CANVAS_EDGE_OPTIONS } from './utils/canvasConnectionUtils';
-import { applyFocusCanvasNode } from './utils/focusCanvasNode';
+import { applyFocusCanvasNode, findCollapsedAncestorGroupIds } from './utils/focusCanvasNode';
 import { createMaterialNode, appendWithSelectionReset } from './utils/nodeFactory';
 import { pickLocalFiles } from '../bridge/apiClient.ts';
 import { useAsyncInstanceGuard } from './hooks/useAsyncInstanceGuard.ts';
@@ -211,6 +212,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const setSelectedElement = useCanvasStore((state) => state.setSelectedElement);
   const groupNodes = useCanvasStore((state) => state.groupNodes);
   const ungroup = useCanvasStore((state) => state.ungroup);
+  const toggleGroupCollapse = useCanvasStore((state) => state.toggleGroupCollapse);
   const pushHistory = useCanvasStore((state) => state.pushHistory);
   const undo = useCanvasStore((state) => state.undo);
   const redo = useCanvasStore((state) => state.redo);
@@ -241,13 +243,17 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const [workflowTemplates, setWorkflowTemplates] = useState<Array<{ id: string; name: string; nodeCount: number; description?: string; tags?: string[] }>>([]);
   // 执行队列面板开关（Issue 3625）：面板为纯只读消费，不参与调度。
   const [isQueueOpen, setIsQueueOpen] = useState(false);
+  const [pendingDeleteGroup, setPendingDeleteGroup] = useState<{ groupId: string; groupTitle: string } | null>(null);
   const nodeCreateCounter = useRef(0);
+  const viewportTransform = useStore((s) => s.transform);
 
   const { hiddenNodeIds, flowEdges } = useMemo(() => projectGroupVisibility(nodes, edges), [nodes, edges]);
 
   const hasSelection = useMemo(
-    () => nodes.some((node) => node.selected && !hiddenNodeIds.has(node.id)),
-    [nodes, hiddenNodeIds],
+    () =>
+      nodes.some((node) => node.selected && !hiddenNodeIds.has(node.id)) ||
+      flowEdges.some((edge) => edge.selected),
+    [nodes, hiddenNodeIds, flowEdges],
   );
 
   const selectedRegularNodes = useMemo(
@@ -277,7 +283,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       x: Math.round(vpx + flowCenterX * zoom),
       y: Math.round(vpy + flowTopY * zoom),
     };
-  }, [selectedRegularNodes, reactFlowInstance]);
+  }, [selectedRegularNodes, reactFlowInstance, viewportTransform]);
 
   const refreshWorkflowTemplates = useCallback(async () => {
     const result = await listTemplates();
@@ -378,8 +384,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     applyCanvasInputMutation({
       addNodes: instantiated.nodes,
       addEdges: instantiated.edges,
-    });
-    toast.success(t('template.toast.inserted').replace('{name}', result.body.template.name));
+    }, { undoStep: true });
   }, [applyCanvasInputMutation, screenToFlowPosition, t]);
 
   const handleGroupSelected = useCallback(() => {
@@ -395,9 +400,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     }
 
     const groupId = groupNodes(topLevelNodes.map((n) => n.id), t('group.defaultTitle'));
-    if (groupId) {
-      toast.success(t('group.toast.grouped'));
-    } else {
+    if (!groupId) {
       toast.error(t('group.toast.failed'));
     }
   }, [selectedRegularNodes, groupNodes, t]);
@@ -445,7 +448,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         newGroupNode as never,
       ]);
       setSelectedElement('node', groupId);
-      toast.success(t('group.toast.grouped'));
     },
     [nodes, selectedRegularNodes, handleGroupSelected, setNodes, setSelectedElement, t],
   );
@@ -453,6 +455,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const handleAlignLayout = useCallback(
     (layoutType: 'horizontal' | 'vertical' | 'grid', targetNodes = selectedRegularNodes) => {
       if (targetNodes.length < 2) return;
+      pushHistory();
       const updatedNodes = planAlignLayout(targetNodes, layoutType, { gap: 40 });
       const updatedMap = new Map(updatedNodes.map((n) => [n.id, n]));
 
@@ -489,9 +492,8 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         }
         return nextNodes;
       });
-      toast.success(t('group.toast.layout'));
     },
-    [selectedRegularNodes, setNodes, t],
+    [selectedRegularNodes, pushHistory, setNodes],
   );
 
   // 监听组事件 (整组执行 / 创建工作流 / 组内布局)
@@ -510,7 +512,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
           ...(customEvt.detail?.groupId ? { groupId: customEvt.detail.groupId } : {}),
           graphHash: computeWorkflowHash(childNodes, childEdges),
         });
-        toast.success(t('group.toast.execute'));
       }
     };
 
@@ -579,14 +580,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     const handleDeleteGroupEvent = (e: Event) => {
       const customEvt = e as CustomEvent<{ groupId: string; groupTitle: string }>;
       const { groupId, groupTitle } = customEvt.detail;
-      const confirmMsg = t('group.deleteConfirm').replace('{name}', groupTitle || groupId);
-      if (typeof window !== 'undefined' && !window.confirm(confirmMsg)) {
-        return;
-      }
-      const childIds = new Set(childIdsOfGroup(nodes, groupId));
-      const removeNodeIds = [groupId, ...Array.from(childIds)];
-      applyCanvasInputMutation({ removeNodeIds });
-      toast.success(t('group.toast.deleted'));
+      setPendingDeleteGroup({ groupId, groupTitle });
     };
 
     window.addEventListener('omnimux:workflow:execute-group', handleExecuteGroupEvent);
@@ -693,13 +687,34 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   // 工具栏添加节点（错位网格摆放，避免节点互相遮挡 Handle —— spike 坑 #2）；
   // 右键菜单可传入显式落点。
   // 「导入素材」：先弹系统选文件器，确认后再按文件落导入节点；取消则不建空节点。
-  const handleAddNode = useCallback(
-    async (type: MaterialType | 'table' | 'video_composition' | 'import_asset' | 'director' | 'comfy-page', position?: { x: number; y: number }) => {
-      const index = nodeCreateCounter.current;
-      const targetPosition = position ?? {
+  const getViewportSpawnPosition = useCallback(
+    (index: number) => {
+      const col = index % 3;
+      const row = Math.floor(index / 3) % 3;
+      const offsetX = (col - 1) * 48;
+      const offsetY = (row - 1) * 40;
+      if (typeof screenToFlowPosition === 'function' && typeof window !== 'undefined') {
+        const center = screenToFlowPosition({
+          x: window.innerWidth / 2,
+          y: window.innerHeight / 2,
+        });
+        return {
+          x: Math.round(center.x - 160 + offsetX),
+          y: Math.round(center.y - 120 + offsetY),
+        };
+      }
+      return {
         x: 120 + (index % 3) * 420,
         y: 120 + Math.floor(index / 3) * 360,
       };
+    },
+    [screenToFlowPosition],
+  );
+
+  const handleAddNode = useCallback(
+    async (type: MaterialType | 'table' | 'video_composition' | 'import_asset' | 'director' | 'comfy-page', position?: { x: number; y: number }) => {
+      const index = nodeCreateCounter.current;
+      const targetPosition = position ?? getViewportSpawnPosition(index);
 
       if (type === 'import_asset') {
         const ticket = importGuard.capture();
@@ -753,16 +768,19 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       if (applied.status !== 'allowed') return;
       nodeCreateCounter.current += 1;
     },
-    [nodes, setNodes, applyCanvasInputMutation, importGuard, t],
+    [nodes, setNodes, applyCanvasInputMutation, importGuard, getViewportSpawnPosition, t],
   );
 
   // 删除键：级联删除（经 mutation gateway，自动清 dangling edges）
   const handleDelete = useCallback(
     (deletedElements: { nodes: Node[]; edges: Edge[] }) => {
+      if (typeof document !== 'undefined' && document.querySelector('.wf-modal-overlay, [aria-modal="true"]')) {
+        return;
+      }
       const nodeIds = deletedElements.nodes.map((n) => n.id);
       const edgeIds = deletedElements.edges.map((e) => e.id);
       if (nodeIds.length === 0 && edgeIds.length === 0) return;
-      applyCanvasInputMutation({ removeNodeIds: nodeIds, removeEdgeIds: edgeIds });
+      applyCanvasInputMutation({ removeNodeIds: nodeIds, removeEdgeIds: edgeIds }, { undoStep: true });
     },
     [applyCanvasInputMutation],
   );
@@ -818,7 +836,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       nodeCreateCounter.current += plan.addNodes.length;
       const first = plan.addNodes[0];
       if (first) setSelectedElement('node', first.id);
-      toast.success(t('picker.importOk'));
       return true;
     },
     [applyCanvasInputMutation, setNodes, setSelectedElement, t, workspaceId],
@@ -827,13 +844,10 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const handleInsertAsset = useCallback(
     (asset: AssetRecord) => {
       const count = nodeCreateCounter.current;
-      const position = {
-        x: 200 + (count % 4) * 50,
-        y: 200 + (count % 4) * 40,
-      };
+      const position = getViewportSpawnPosition(count);
       mountImportFromAsset(asset, position);
     },
-    [mountImportFromAsset],
+    [getViewportSpawnPosition, mountImportFromAsset],
   );
 
   // 键盘快捷键全集
@@ -849,7 +863,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       const selectedGroup = nodes.find((n) => n.selected && n.type === 'group');
       if (selectedGroup) {
         ungroup(selectedGroup.id);
-        toast.success(t('group.toast.ungrouped'));
       }
     },
     onUndo: undo,
@@ -889,18 +902,40 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     [handlePaneClick],
   );
 
-  // 整理对齐节点
+  // 整理对齐节点（仅重排顶层节点与组容器，保留组内子节点相对坐标）
   const handleAlignGrid = useCallback(() => {
+    pushHistory();
+    let topLevelIndex = 0;
     setNodes((current) =>
-      current.map((node, i) => ({
-        ...node,
-        position: {
-          x: 120 + (i % 3) * 440,
-          y: 120 + Math.floor(i / 3) * 360,
-        },
-      })),
+      current.map((node) => {
+        if (node.parentId) return node;
+        const idx = topLevelIndex++;
+        return {
+          ...node,
+          position: {
+            x: 120 + (idx % 3) * 440,
+            y: 120 + Math.floor(idx / 3) * 360,
+          },
+        };
+      }),
     );
-  }, [setNodes]);
+  }, [pushHistory, setNodes]);
+
+  const handleFocusCanvasNode = useCallback(
+    (nodeId: string) => {
+      const collapsedAncestors = findCollapsedAncestorGroupIds(useCanvasStore.getState().nodes, nodeId);
+      for (const gid of collapsedAncestors) {
+        toggleGroupCollapse(gid);
+      }
+      applyFocusCanvasNode({
+        nodes: useCanvasStore.getState().nodes,
+        nodeId,
+        setCenter,
+        setNodes,
+      });
+    },
+    [setCenter, setNodes, toggleGroupCollapse],
+  );
 
   // 资产从抽屉拖拽释放到画布 (Drag-to-Mount)
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -916,12 +951,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         if (!raw) return;
         const payload = JSON.parse(raw);
         if (payload?.type === 'omnimux-canvas-node' && typeof payload.nodeId === 'string') {
-          applyFocusCanvasNode({
-            nodes,
-            nodeId: payload.nodeId,
-            setCenter,
-            setNodes,
-          });
+          handleFocusCanvasNode(payload.nodeId);
           return;
         }
         if (payload?.type === 'omnimux-asset' && payload.asset) {
@@ -932,7 +962,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         console.error('Failed to parse dropped asset', err);
       }
     },
-    [screenToFlowPosition, mountImportFromAsset, nodes, setCenter, setNodes],
+    [screenToFlowPosition, mountImportFromAsset, handleFocusCanvasNode],
   );
 
   return (
@@ -966,6 +996,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         defaultViewport={DEFAULT_VIEWPORT}
         minZoom={CANVAS_ZOOM_CONFIG.minZoom}
         maxZoom={CANVAS_ZOOM_CONFIG.maxZoom}
+        deleteKeyCode={null}
         selectionKeyCode={null}
         multiSelectionKeyCode="Meta"
         panOnDrag={pointerMode === 'pan' ? true : PAN_ON_DRAG}
@@ -1003,10 +1034,18 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         onResetExecution={onResetExecution}
         isQueueOpen={isQueueOpen}
         onToggleQueue={() => setIsQueueOpen((prev) => !prev)}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={undo}
+        onRedo={redo}
       />
 
       {/* 执行队列面板：纯只读消费调度状态（Issue 3625） */}
-      <ExecutionQueuePanel open={isQueueOpen} onClose={() => setIsQueueOpen(false)} />
+      <ExecutionQueuePanel
+        open={isQueueOpen}
+        onClose={() => setIsQueueOpen(false)}
+        onFocusNode={handleFocusCanvasNode}
+      />
 
       {/* 浮动小地图 Popover */}
       {isMinimapOpen && (
@@ -1039,14 +1078,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
             onInsertAsset={handleInsertAsset}
             workspaceId={workspaceId}
             nodes={flowNodes}
-            onFocusNode={(nodeId) => {
-              applyFocusCanvasNode({
-                nodes: flowNodes,
-                nodeId,
-                setCenter,
-                setNodes,
-              });
-            }}
+            onFocusNode={handleFocusCanvasNode}
           />
         </DrawerErrorBoundary>
       )}
@@ -1166,6 +1198,45 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
 
       {/* 画板级通知宿主（T05：Toast / Banner 自动淡出，替代节点内静态错误条） */}
       <CanvasNoticeHost />
+
+      <CustomModal
+        open={Boolean(pendingDeleteGroup)}
+        onCancel={() => setPendingDeleteGroup(null)}
+        title="删除分组"
+        width={400}
+        footer={
+          <>
+            <button
+              type="button"
+              className="wf-modal-btn wf-modal-btn--secondary"
+              autoFocus
+              onClick={() => setPendingDeleteGroup(null)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="wf-modal-btn wf-modal-btn--danger"
+              onClick={() => {
+                if (!pendingDeleteGroup) return;
+                const { groupId } = pendingDeleteGroup;
+                const childIds = new Set(childIdsOfGroup(nodes, groupId));
+                const removeNodeIds = [groupId, ...Array.from(childIds)];
+                applyCanvasInputMutation({ removeNodeIds }, { undoStep: true });
+                setPendingDeleteGroup(null);
+              }}
+            >
+              删除分组
+            </button>
+          </>
+        }
+      >
+        <p className="wf-modal-desc">
+          {pendingDeleteGroup
+            ? t('group.deleteConfirm').replace('{name}', pendingDeleteGroup.groupTitle || pendingDeleteGroup.groupId)
+            : ''}
+        </p>
+      </CustomModal>
     </div>
   );
 };

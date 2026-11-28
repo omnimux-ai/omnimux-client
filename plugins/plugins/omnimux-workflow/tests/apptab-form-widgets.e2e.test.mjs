@@ -176,7 +176,96 @@ const originalGlobals = {
   HTMLInputElement: globalThis.HTMLInputElement,
   Event: globalThis.Event,
   MouseEvent: globalThis.MouseEvent,
+  fetch: globalThis.fetch,
   IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
+}
+
+const MOCK_MODEL_CATALOG = {
+  video: [
+    {
+      id: 'seedance-2.0',
+      name: 'Seedance 2.0',
+      label: 'Seedance 2.0',
+      subtitle: '480p–4k / 高清多运镜 / 推荐',
+      parameters: {
+        aspectRatio: {
+          defaultValue: '16:9',
+          options: [
+            { label: '16:9 横屏', value: '16:9' },
+            { label: '9:16 竖屏', value: '9:16' },
+            { label: '1:1 方屏', value: '1:1' },
+            { label: '4:3', value: '4:3' },
+            { label: '3:4', value: '3:4' },
+            { label: '21:9 超宽屏', value: '21:9' },
+          ],
+        },
+        duration: { range: { min: 4, max: 15, step: 1 }, defaultValue: 5 },
+        resolution: {
+          defaultValue: '720p',
+          options: [
+            { label: '480p', value: '480p' },
+            { label: '720p', value: '720p' },
+            { label: '1080p', value: '1080p' },
+            { label: '4k', value: '4k' },
+          ],
+        },
+      },
+    },
+    {
+      id: 'seedance-2.5',
+      name: 'Seedance 2.5',
+      label: 'Seedance 2.5',
+      subtitle: '480p/720p / 4–30s / 有声旗舰',
+      parameters: {
+        aspectRatio: {
+          defaultValue: '16:9',
+          options: [
+            { label: '16:9 横屏', value: '16:9' },
+            { label: '9:16 竖屏', value: '9:16' },
+            { label: '1:1 方屏', value: '1:1' },
+            { label: '4:3', value: '4:3' },
+            { label: '3:4', value: '3:4' },
+            { label: '21:9 超宽屏', value: '21:9' },
+          ],
+        },
+        duration: { range: { min: 4, max: 30, step: 1 }, defaultValue: 5 },
+        resolution: {
+          defaultValue: '720p',
+          options: [
+            { label: '480p', value: '480p' },
+            { label: '720p', value: '720p' },
+          ],
+        },
+      },
+    },
+  ],
+  image: [
+    {
+      id: 'gpt-image-2.5',
+      name: 'GPT Image 2.5',
+      label: 'GPT Image 2.5',
+      subtitle: '标准版 1K / 高分档依渠道',
+      channelGroups: [
+        { id: 'standard', default: true, constraints: { parameters: { resolution: { fixed: '1K' }, n: { fixed: 1 } } } },
+        { id: 'economy' },
+      ],
+      parameters: {
+        aspectRatio: {
+          defaultValue: '16:9',
+          options: [
+            { label: '自适应', value: 'auto' },
+            { label: '1:1 方屏', value: '1:1' },
+            { label: '16:9 横屏', value: '16:9' },
+            { label: '9:16 竖屏', value: '9:16' },
+            { label: '4:3', value: '4:3' },
+            { label: '3:4', value: '3:4' },
+          ],
+        },
+        resolution: { defaultValue: '1K', options: ['1K', '2K', '4K'].map((v) => ({ label: v, value: v })) },
+        n: { defaultValue: 1, options: [1, 2, 4].map((v) => ({ value: v })) },
+      },
+    },
+  ],
 }
 
 afterEach(() => {
@@ -195,6 +284,7 @@ afterEach(() => {
   globalThis.HTMLInputElement = originalGlobals.HTMLInputElement
   globalThis.Event = originalGlobals.Event
   globalThis.MouseEvent = originalGlobals.MouseEvent
+  globalThis.fetch = originalGlobals.fetch
   globalThis.IS_REACT_ACT_ENVIRONMENT = originalGlobals.IS_REACT_ACT_ENVIRONMENT
 })
 
@@ -261,11 +351,28 @@ function initDom() {
   globalThis.Event = dom.window.Event
   globalThis.MouseEvent = dom.window.MouseEvent
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/omnimux/model-catalog')) {
+      return { ok: true, status: 200, json: async () => MOCK_MODEL_CATALOG }
+    }
+    if (String(url).includes('/omnimux/products/collection')) {
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    return { ok: false, status: 404, json: async () => ({}) }
+  }
 
   if (dom.window.HTMLInputElement?.prototype) {
     dom.window.HTMLInputElement.prototype.attachEvent = () => {}
     dom.window.HTMLInputElement.prototype.detachEvent = () => {}
   }
+}
+
+async function flushCatalogEffects() {
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
 }
 
 function fireClick(el) {
@@ -301,6 +408,7 @@ test('E2E: 经典旧应用在工作区 AppTab 中打开，音色与比例生效�
       }),
     )
   })
+  await flushCatalogEffects()
 
   // 0. 验证表单首部渲染生成模型选择器，默认展示纯净模型名 Seedance 2.0 (Issue #2631, #2647)
   const modelSelectGroup = Array.from(host.querySelectorAll('.omx-apptab-field-group')).find((fg) => {
@@ -484,6 +592,7 @@ test('E2E: 下拉菜单防透视穿透与商品主图三合一紧凑复合控件
       }),
     )
   })
+  await flushCatalogEffects()
 
   // 1. 测试任务 1：音色下拉菜单防透视穿透
   const selectBox = host.querySelector('.omx-apptab-select-single')
@@ -563,6 +672,7 @@ test('E2E: 商品库弹窗链接安全协议清洗与非法协议拦截 (Issue #
       }),
     )
   })
+  await flushCatalogEffects()
 
   const productWidget = host.querySelector('.omx-apptab-product-widget')
   assert.ok(productWidget, '商品主图复合条渲染')
@@ -646,6 +756,7 @@ test('E2E: 表单首部生成模型切换、画幅比例动态契约驱动与提
       }),
     )
   })
+  await flushCatalogEffects()
 
   // 1. 验证表单首部生成模型选择器存在
   const modelSelectGroup = Array.from(host.querySelectorAll('.omx-apptab-field-group')).find((fg) => {
@@ -746,6 +857,7 @@ test('E2E: 初始默认智能推荐状态下完整保护应用 Schema 声明的�
       }),
     )
   })
+  await flushCatalogEffects()
 
   // 1. 在未显式选择模型（智能推荐状态）下，原生默认比例 '21:9' 绝不被兜底模型洗刷
   await act(async () => {
@@ -831,6 +943,7 @@ test('E2E: 表单首部生成模型默认项显式绑定工程作者模型 (Issu
       }),
     )
   })
+  await flushCatalogEffects()
 
   const modelSelectGroup = Array.from(host.querySelectorAll('.omx-apptab-field-group')).find((fg) => {
     return fg.textContent.includes('生成模型')
@@ -966,6 +1079,7 @@ test('E2E: 表单首部生成模型默认项显式绑定工程作者模型 (Issu
       }),
     )
   })
+  await flushCatalogEffects()
 
   const modelSelectGroup3 = Array.from(host3.querySelectorAll('.omx-apptab-field-group')).find((fg) =>
     fg.textContent.includes('生成模型'),
@@ -1001,6 +1115,7 @@ test('E2E: 表单首部生成模型默认项显式绑定工程作者模型 (Issu
       }),
     )
   })
+  await flushCatalogEffects()
   const modelTrigger4 = host4.querySelector('.omx-apptab-select-trigger')
   assert.equal(modelTrigger4.textContent.trim(), 'Seedance 2.0', '历史缓存无 nodes 时推导为 Seedance 2.0')
   assert.doesNotMatch(modelTrigger4.textContent, /智能推荐|工程默认/)
@@ -1024,6 +1139,7 @@ test('E2E: 表单首部生成模型默认项显式绑定工程作者模型 (Issu
       }),
     )
   })
+  await flushCatalogEffects()
   const modelTrigger5 = host5.querySelector('.omx-apptab-select-trigger')
   assert.equal(modelTrigger5.textContent.trim(), 'GPT Image 2.5', '图片类应用推导为 GPT Image 2.5')
   assert.doesNotMatch(modelTrigger5.textContent, /智能推荐|工程默认/)
@@ -1095,6 +1211,7 @@ test('E2E: 表单多参数（比例、时长、分辨率）跟随模型契约自
       }),
     )
   })
+  await flushCatalogEffects()
 
   // 1. 默认状态下保护应用原生参数
   await act(async () => {

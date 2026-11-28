@@ -47,6 +47,7 @@ export function RecoveryDialog({
     [page, setPage] = useState(0);
   const [selected, setSelected] = useState<string | null>(null),
     [clearing, setClearing] = useState(false),
+    [confirmClearAll, setConfirmClearAll] = useState(false),
     [error, setError] = useState("");
   const [now, setNow] = useState(Date.now);
   const formatDate = (timestamp: number) => Number.isFinite(new Date(timestamp).getTime())
@@ -184,9 +185,6 @@ export function RecoveryDialog({
             <span className="flex flex-wrap items-center gap-2 text-sm text-fg-3">
               <Clock size={16} aria-hidden className="shrink-0" />
               <span>{t("Last saved")} {formatTimeAgo(latest.timestamp)}</span>
-              <span aria-hidden className="opacity-50">
-                •
-              </span>
               <span className="truncate text-xs opacity-70">
                 {formatDate(latest.timestamp)}
               </span>
@@ -218,22 +216,47 @@ export function RecoveryDialog({
                   </Button>
                 </CollapsibleTrigger>
                 {onClearAll && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    type="button"
-                    aria-label={t("Clear all saved projects")}
-                    title={t("Clear all saved projects")}
-                    disabled={busy}
-                    onClick={() => void clear()}
-                    className="shrink-0 text-fg-3 hover:bg-red-500/10 hover:text-red-400"
-                  >
-                    {clearing ? (
-                      <Loader2 size={16} aria-hidden className="animate-spin" />
-                    ) : (
+                  confirmClearAll ? (
+                    <div className="flex items-center gap-1.5" role="group" aria-label={t("Confirm clearing all saved projects?")}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmClearAll(false)}
+                        className="h-7 px-2 text-xs text-fg-3"
+                      >
+                        {t("Cancel")}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void clear()}
+                        className="h-7 px-2 text-xs text-red-400 hover:bg-red-500/10"
+                      >
+                        {clearing ? (
+                          <Loader2 size={14} aria-hidden className="animate-spin" />
+                        ) : (
+                          t("Confirm clear all")
+                        )}
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      type="button"
+                      aria-label={t("Clear all saved projects")}
+                      title={t("Clear all saved projects")}
+                      disabled={busy}
+                      onClick={() => setConfirmClearAll(true)}
+                      className="shrink-0 text-fg-3 hover:bg-red-500/10 hover:text-red-400"
+                    >
                       <Trash2 size={16} aria-hidden />
-                    )}
-                  </Button>
+                    </Button>
+                  )
                 )}
               </div>
               <CollapsibleContent className="mt-3 space-y-2">

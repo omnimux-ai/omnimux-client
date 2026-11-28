@@ -1,5 +1,6 @@
 import { spawnSync, spawn } from 'node:child_process'
 import { statSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { VideoError } from '../errors.js'
 
@@ -105,6 +106,69 @@ export function resolveBin({ ffmpegPath } = {}) {
   if (!ffmpegPath) {
     for (const binDir of ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']) {
       const hit = tryProbe(join(binDir, 'ffmpeg'), join(binDir, 'ffprobe'))
+      if (hit) return hit
+    }
+  }
+
+  return result
+}
+
+/**
+ * Async variant of `resolveBinaryPaths` for runtime retries without `statSync`.
+ * @param {string} ffmpegPath
+ * @returns {Promise<{ ffmpeg: string, ffprobe: string }>}
+ */
+export async function resolveBinaryPathsAsync(ffmpegPath) {
+  const p = String(ffmpegPath || '').trim()
+  if (!p) return { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }
+  let isDir = false
+  try {
+    isDir = (await stat(p)).isDirectory()
+  } catch {
+    isDir = false
+  }
+  if (isDir) {
+    return { ffmpeg: join(p, 'ffmpeg'), ffprobe: join(p, 'ffprobe') }
+  }
+  const d = dirname(p)
+  const ffprobe = d && d !== '.' ? join(d, 'ffprobe') : 'ffprobe'
+  return { ffmpeg: p, ffprobe }
+}
+
+/**
+ * Non-blocking ffmpeg / ffprobe probe for runtime retries on `execute()`.
+ * Never blocks the event loop with `spawnSync` or `statSync`.
+ * @param {{ ffmpegPath?: string, runChild?: typeof defaultRunChild, procs?: Set<unknown>, signal?: AbortSignal | null }} [opts]
+ * @returns {Promise<{ ffmpeg: string, ffprobe: string, version: string | null, missing: boolean }>}
+ */
+export async function resolveBinAsync({ ffmpegPath, runChild, procs, signal } = {}) {
+  const { ffmpeg, ffprobe } = await resolveBinaryPathsAsync(ffmpegPath)
+  const result = { ffmpeg, ffprobe, version: null, missing: true }
+  if (signal?.aborted) return result
+
+  const tryProbe = async (f, pr) => {
+    if (signal?.aborted) return null
+    try {
+      const v = await runControlled({ cmd: f, args: ['-version'], timeoutMs: 15000, runChild, procs, signal })
+      if (signal?.aborted) return null
+      await runControlled({ cmd: pr, args: ['-version'], timeoutMs: 15000, runChild, procs, signal })
+      return {
+        ffmpeg: f,
+        ffprobe: pr,
+        version: parseVersion(v.stdout),
+        missing: false,
+      }
+    } catch {
+      return null
+    }
+  }
+
+  const primary = await tryProbe(ffmpeg, ffprobe)
+  if (primary) return primary
+
+  if (!ffmpegPath) {
+    for (const binDir of ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']) {
+      const hit = await tryProbe(join(binDir, 'ffmpeg'), join(binDir, 'ffprobe'))
       if (hit) return hit
     }
   }

@@ -74,7 +74,7 @@ export const KNOWN_OFFICIAL_MODELS = Object.freeze({
       id: 'seedance-2.0',
       name: 'Seedance 2.0',
       label: 'Seedance 2.0',
-      subtitle: '480p–4k · 高清多运镜 · 推荐',
+      subtitle: '480p–4k / 高清多运镜 / 推荐',
       parameters: {
         aspectRatio: {
           defaultValue: '16:9',
@@ -106,7 +106,7 @@ export const KNOWN_OFFICIAL_MODELS = Object.freeze({
       id: 'seedance-2.5',
       name: 'Seedance 2.5',
       label: 'Seedance 2.5',
-      subtitle: '480p/720p · 4–30s · 有声旗舰',
+      subtitle: '480p/720p / 4–30s / 有声旗舰',
       parameters: {
         aspectRatio: {
           defaultValue: '16:9',
@@ -138,7 +138,7 @@ export const KNOWN_OFFICIAL_MODELS = Object.freeze({
       id: 'gpt-image-2.5',
       name: 'GPT Image 2.5',
       label: 'GPT Image 2.5',
-      subtitle: '标准版 1K · 高分档依渠道',
+      subtitle: '标准版 1K / 高分档依渠道',
       channelGroups: [
         { id: 'standard', default: true, constraints: { parameters: { resolution: { fixed: '1K' }, n: { fixed: 1 } } } },
         { id: 'economy' },
@@ -242,14 +242,11 @@ export function normalizeCatalogModels(catalogData, category = 'video', routingB
       }
     })
 
-  if (normalized.length === 0) {
-    return normalizeCatalogModels(KNOWN_OFFICIAL_MODELS[targetCategory] || KNOWN_OFFICIAL_MODELS.video, targetCategory, routingByModel)
-  }
   return normalized
 }
 
 /**
- * 根据模型 ID 从当前可用模型列表或内置官方模型规范表中解析真实模型契约对象。
+ * 根据模型 ID 从当前可用模型列表中解析真实模型契约对象。
  * 支持符号归一化比对（将 `-`、`_`、`.` 统一），消除展示名称与激活契约对象的模型分歧。
  */
 export function resolveKnownModelSpec(modelId, availableModels = []) {
@@ -270,11 +267,7 @@ export function resolveKnownModelSpec(modelId, availableModels = []) {
     if (inAvail) return inAvail
   }
 
-  const allKnown = [
-    ...(KNOWN_OFFICIAL_MODELS.video || []),
-    ...(KNOWN_OFFICIAL_MODELS.image || []),
-  ]
-  return allKnown.find(matchFn) || null
+  return null
 }
 
 /**
@@ -306,28 +299,28 @@ const DEFAULT_PRODUCTS = Object.freeze([
   {
     id: 'prod-001',
     name: '智能降噪真无线耳机',
-    sub: '数码影音 · 现货',
+    sub: '数码影音 / 现货',
     url: 'https://files.omnimux.ai/templates/explore-v1/sha256/56/563bcc8673326ea1358efbc69e4fcfc549510d3c06cfe1eeeeb965007e573aa3.webp',
     preview: 'https://files.omnimux.ai/templates/explore-v1/sha256/56/563bcc8673326ea1358efbc69e4fcfc549510d3c06cfe1eeeeb965007e573aa3.webp',
   },
     {
     id: 'prod-002',
     name: '超轻透气缓震跑鞋',
-    sub: '运动户外 · 现货',
+    sub: '运动户外 / 现货',
     url: 'https://files.omnimux.ai/templates/explore-v1/sha256/c3/c39a91e4064def62675ea3cb9c253e67c2919b5886d373199a879c63a383af12.webp',
     preview: 'https://files.omnimux.ai/templates/explore-v1/sha256/c3/c39a91e4064def62675ea3cb9c253e67c2919b5886d373199a879c63a383af12.webp',
   },
     {
     id: 'prod-003',
     name: '极简便携桌面加湿器',
-    sub: '家居生活 · 现货',
+    sub: '家居生活 / 现货',
     url: 'https://files.omnimux.ai/templates/explore-v1/sha256/56/563bcc8673326ea1358efbc69e4fcfc549510d3c06cfe1eeeeb965007e573aa3.webp',
     preview: 'https://files.omnimux.ai/templates/explore-v1/sha256/56/563bcc8673326ea1358efbc69e4fcfc549510d3c06cfe1eeeeb965007e573aa3.webp',
   },
     {
     id: 'prod-004',
     name: '极简智能触控保温杯',
-    sub: '日常器物 · 现货',
+    sub: '日常器物 / 现货',
     url: 'https://files.omnimux.ai/templates/explore-v1/sha256/c3/c39a91e4064def62675ea3cb9c253e67c2919b5886d373199a879c63a383af12.webp',
     preview: 'https://files.omnimux.ai/templates/explore-v1/sha256/c3/c39a91e4064def62675ea3cb9c253e67c2919b5886d373199a879c63a383af12.webp',
   },
@@ -687,30 +680,52 @@ export function AppTab(props) {
   const [tasks, setTasks] = useState(() => readCachedTasks(manifest?.appId))
   const [openDropdownKey, setOpenDropdownKey] = useState(null)
   const [selectedModel, setSelectedModel] = useState('')
-  const [modelCatalog, setModelCatalog] = useState(() => KNOWN_OFFICIAL_MODELS)
+  const [modelCatalog, setModelCatalog] = useState(null)
+  const [catalogStatus, setCatalogStatus] = useState('loading')
+  const catalogAliveRef = useRef(true)
+  const catalogSeqRef = useRef(0)
 
-  useEffect(() => {
-    let alive = true
-    const loadCatalog = async () => {
-      try {
-        const resp = await fetch('/omnimux/model-catalog')
-        if (!resp.ok) return
-        const data = await resp.json()
-        if (alive && data && typeof data === 'object') {
-          setModelCatalog(data)
+  const loadCatalog = useCallback(async () => {
+    const reqSeq = ++catalogSeqRef.current
+    const isLatest = () => catalogAliveRef.current && reqSeq === catalogSeqRef.current
+    setCatalogStatus('loading')
+    try {
+      const resp = await fetch('/omnimux/model-catalog')
+      if (!resp.ok) {
+        if (isLatest()) {
+          setModelCatalog(null)
+          setCatalogStatus('error')
         }
-      } catch (err) {
-        console.warn('[omnimux:app-tab] 获取模型目录失败，使用内置官方模型保底:', err?.message)
+        return
+      }
+      const data = await resp.json()
+      if (isLatest()) {
+        if (data && typeof data === 'object') {
+          setModelCatalog(data)
+          setCatalogStatus('ready')
+        } else {
+          setModelCatalog(null)
+          setCatalogStatus('error')
+        }
+      }
+    } catch {
+      if (isLatest()) {
+        setModelCatalog(null)
+        setCatalogStatus('error')
       }
     }
-    loadCatalog()
-    const onCatalogUpdated = () => { loadCatalog() }
+  }, [])
+
+  useEffect(() => {
+    catalogAliveRef.current = true
+    void loadCatalog()
+    const onCatalogUpdated = () => { void loadCatalog() }
     window.addEventListener?.('omnimux:model-catalog-updated', onCatalogUpdated)
     return () => {
-      alive = false
+      catalogAliveRef.current = false
       window.removeEventListener?.('omnimux:model-catalog-updated', onCatalogUpdated)
     }
-  }, [])
+  }, [loadCatalog])
 
   const currentCategory =
     manifest?.metadata?.category === 'image' || manifest?.category === 'image' ? 'image' : 'video'
@@ -736,16 +751,25 @@ export function AppTab(props) {
     return resolveKnownModelSpec(defaultNodeModelId, availableModels)
   }, [defaultNodeModelId, availableModels])
 
+  const selectedModelObj = useMemo(() => {
+    return selectedModel ? resolveKnownModelSpec(selectedModel, availableModels) : null
+  }, [selectedModel, availableModels])
+
+  useEffect(() => {
+    if (catalogStatus === 'ready' && selectedModel && !selectedModelObj) {
+      setSelectedModel('')
+    }
+  }, [catalogStatus, selectedModel, selectedModelObj])
+
   const activeModelObj = useMemo(() => {
-    if (selectedModel) {
-      const found = resolveKnownModelSpec(selectedModel, availableModels)
-      if (found) return found
+    if (selectedModelObj) {
+      return selectedModelObj
     }
     if (defaultModelObj) {
       return defaultModelObj
     }
     return availableModels[0] || null
-  }, [selectedModel, defaultModelObj, availableModels])
+  }, [selectedModelObj, defaultModelObj, availableModels])
 
   /**
    * 「生成模型」选择器显示门禁：仅当工作流快照证明存在「绑定生成模型的生成节点」时才渲染。
@@ -835,8 +859,8 @@ export function AppTab(props) {
   // 监听模型切换，若已选参数不被新模型支持，自动自愈收敛为新模型合法值 (Issue #2631, #2642)
   // 注意：依赖项不包含 formValues，避免用户在时长/数值输入框连续输入多位数时被强制 clamp 打断
   useEffect(() => {
-    // 仅当用户显式选择了特定模型（selectedModel !== ''）时，才触发强制参数自愈收敛；默认智能推荐状态下，完全尊重应用 Schema 声明的原生默认参数
-    if (!selectedModel || !activeModelObj) return
+    // 仅当用户显式选择了且在当前目录真实存在的模型时，才触发强制参数自愈收敛；已下线或默认智能推荐状态下尊重原生默认参数
+    if (!selectedModelObj) return
 
     setFormValues((prev) => {
       let next = prev
@@ -845,14 +869,14 @@ export function AppTab(props) {
 
         // 1. 比例自愈校验
         if (isAspectRatioField(key, prop, mapping)) {
-          const modelRatios = resolveModelAspectRatios(activeModelObj, null)
+          const modelRatios = resolveModelAspectRatios(selectedModelObj, null)
           if (modelRatios && modelRatios.length > 0) {
             const validRatioValues = modelRatios.map((r) => String(r.value))
             const currentVal = next[key]
             if (currentVal && !validRatioValues.includes(String(currentVal))) {
               const fallbackVal =
-                activeModelObj.parameters?.aspectRatio?.defaultValue ||
-                activeModelObj.parameters?.aspectRatio?.default ||
+                selectedModelObj.parameters?.aspectRatio?.defaultValue ||
+                selectedModelObj.parameters?.aspectRatio?.default ||
                 validRatioValues[0]
               if (fallbackVal) {
                 if (next === prev) next = { ...prev }
@@ -865,7 +889,7 @@ export function AppTab(props) {
         else if (isDurationField(key, prop, mapping)) {
           const currentVal = next[key]
           if (currentVal !== undefined && currentVal !== null && currentVal !== '') {
-            const sanitized = sanitizeModelDuration(activeModelObj, currentVal)
+            const sanitized = sanitizeModelDuration(selectedModelObj, currentVal)
             if (sanitized !== undefined && sanitized !== currentVal) {
               if (next === prev) next = { ...prev }
               next[key] = sanitized
@@ -875,10 +899,10 @@ export function AppTab(props) {
         // 3. 分辨率自愈校验
         else if (isResolutionField(key, prop, mapping)) {
           // Default-line restrictions project options, never rewrite a saved request.
-          if (activeModelObj.defaultParameterConstraints?.resolution) continue
+          if (selectedModelObj.defaultParameterConstraints?.resolution) continue
           const currentVal = next[key]
           if (currentVal !== undefined && currentVal !== null && currentVal !== '') {
-            const sanitized = sanitizeModelResolution(activeModelObj, currentVal)
+            const sanitized = sanitizeModelResolution(selectedModelObj, currentVal)
             if (sanitized !== undefined && sanitized !== currentVal) {
               if (next === prev) next = { ...prev }
               next[key] = sanitized
@@ -888,7 +912,7 @@ export function AppTab(props) {
       }
       return next
     })
-  }, [selectedModel, activeModelObj, properties, manifest])
+  }, [selectedModelObj, properties, manifest])
 
   const handleFieldChange = useCallback((key, val) => {
     setFormValues((prev) => ({ ...prev, [key]: val }))
@@ -920,7 +944,7 @@ export function AppTab(props) {
     }
     const picked = {
       name: file.name,
-      sub: `${Math.max(1, Math.round(file.size / 1024))} KB · 本地上传`,
+      sub: `${Math.max(1, Math.round(file.size / 1024))} KB / 本地上传`,
       url: objectUrl || file.name,
       source: 'upload',
       type: file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'image',
@@ -1068,12 +1092,13 @@ export function AppTab(props) {
       return
     }
 
+    const effectiveSelectedModelId = selectedModelObj?.id || ''
     const effectiveFormValues = { ...formValues }
     for (const [key, prop] of Object.entries(properties)) {
       const mapping = manifest?.fieldMappings?.[key]
       const rawVal = effectiveFormValues[key]
       if (rawVal === undefined || rawVal === null || rawVal === '') continue
-      if (selectedModel && isDurationField(key, prop, mapping) && activeModelObj) {
+      if (effectiveSelectedModelId && isDurationField(key, prop, mapping) && activeModelObj) {
         const sanitized = sanitizeModelDuration(activeModelObj, rawVal)
         if (sanitized !== undefined && sanitized !== rawVal) {
           effectiveFormValues[key] = sanitized
@@ -1087,8 +1112,8 @@ export function AppTab(props) {
         }
       }
     }
-    if (selectedModel && selectedModel.trim()) {
-      effectiveFormValues.__model__ = selectedModel.trim()
+    if (effectiveSelectedModelId) {
+      effectiveFormValues.__model__ = effectiveSelectedModelId
     }
 
     setIsSubmitting(true)
@@ -1544,31 +1569,70 @@ export function AppTab(props) {
                     <span>
                       {selectedModel
                         ? (availableModels.find((m) => m.id === selectedModel)?.name || selectedModel)
-                        : (defaultModelName || 'Seedance 2.0')}
+                        : (defaultModelName || (catalogStatus === 'loading' ? '加载模型目录中...' : '模型目录暂不可用'))}
                     </span>
                     <IconChevronDown size={14} />
                   </div>
 
-                  {openDropdownKey === '__model_selector__' && (
-                    <div className="omx-apptab-select-options">
-                      <div
-                        className={`omx-apptab-select-option ${selectedModel === '' ? 'is-selected' : ''}`}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setSelectedModel('')
-                          setOpenDropdownKey(null)
+                  {(catalogStatus === 'error' || (catalogStatus === 'ready' && availableModels.length === 0)) && (
+                    <div
+                      role="alert"
+                      className="omx-apptab-catalog-error"
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        marginTop: 6,
+                        padding: '6px 10px',
+                        borderRadius: 8,
+                        fontSize: 12,
+                        color: 'var(--dsw-alias-label-secondary)',
+                        border: '1px solid var(--dsw-alias-border-l2)',
+                        background: 'var(--dsw-alias-bg-layer-1)',
+                      }}
+                    >
+                      <span>模型目录暂不可用</span>
+                      <button
+                        type="button"
+                        onClick={() => { void loadCatalog() }}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--dsw-alias-brand-primary)',
+                          cursor: 'pointer',
+                          fontSize: 12,
+                          fontWeight: 500,
+                          padding: '2px 4px',
                         }}
                       >
-                        <div className="omx-apptab-model-option-content">
-                          <span className="omx-apptab-model-name">
-                            {defaultModelName || 'Seedance 2.0'}
-                          </span>
-                          <span className="omx-apptab-model-sub">
-                            工程预设推荐模型
-                          </span>
+                        重试
+                      </button>
+                    </div>
+                  )}
+
+                  {openDropdownKey === '__model_selector__' && (
+                    <div className="omx-apptab-select-options">
+                      {defaultModelName ? (
+                        <div
+                          className={`omx-apptab-select-option ${selectedModel === '' ? 'is-selected' : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setSelectedModel('')
+                            setOpenDropdownKey(null)
+                          }}
+                        >
+                          <div className="omx-apptab-model-option-content">
+                            <span className="omx-apptab-model-name">
+                              {defaultModelName}
+                            </span>
+                            <span className="omx-apptab-model-sub">
+                              工程预设推荐模型
+                            </span>
+                          </div>
+                          {selectedModel === '' && <IconCheck size={12} className="omx-apptab-option-check" />}
                         </div>
-                        {selectedModel === '' && <IconCheck size={12} className="omx-apptab-option-check" />}
-                      </div>
+                      ) : null}
                       {availableModels.map((m) => {
                         const isSelected = selectedModel === m.id
                         return (
@@ -1589,6 +1653,32 @@ export function AppTab(props) {
                           </div>
                         )
                       })}
+                      {availableModels.length === 0 && !defaultModelName && (
+                        <div
+                          className="omx-apptab-select-option"
+                          style={{ cursor: 'default', justifyContent: 'space-between' }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <span className="omx-apptab-model-sub">
+                            {catalogStatus === 'loading' ? '加载模型目录中...' : '模型目录暂不可用'}
+                          </span>
+                          {catalogStatus !== 'loading' && (
+                            <button
+                              type="button"
+                              onClick={() => { void loadCatalog() }}
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: 'var(--dsw-alias-brand-primary)',
+                                cursor: 'pointer',
+                                fontSize: 12,
+                              }}
+                            >
+                              重试
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

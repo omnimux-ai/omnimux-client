@@ -1,0 +1,254 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { voiceTagLine } from './components/MaterialNode/ConfigPanel/audioParams/voicePickerModel.ts';
+import { planFocusCanvasNode, findCollapsedAncestorGroupIds, FOCUS_NODE_OFFSET } from './utils/focusCanvasNode.ts';
+import { resolveKeyboardShortcutAction } from './hooks/useKeyboardShortcuts.ts';
+import { buildExecutionQueueView } from './components/executionQueue.ts';
+import { useTableStore } from '../store/tableStore.ts';
+import { tableDocumentCache } from '../store/tableDocumentCache.ts';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const WORKFLOW_ROOT = join(HERE, '../../..');
+const read = (rel) => readFileSync(join(WORKFLOW_ROOT, rel), 'utf8');
+
+describe('UX overhaul regression: omnimux-workflow', () => {
+  it('ProjectLibraryPage removes disabled featured tab and uses explicit save label', () => {
+    const src = read('src/client/projects/ProjectLibraryPage.jsx');
+    assert.doesNotMatch(src, /id:\s*'featured'/);
+    assert.doesNotMatch(src, /共创项目（即将上线）/);
+    assert.match(src, /confirmLabel\s*=\s*'保存'/);
+  });
+
+  it('AppTab removes silent KNOWN_OFFICIAL_MODELS fallback, exposes retryable catalog error, guards stale responses, and reconciles selection', () => {
+    const src = read('src/client/projects/AppTab.jsx');
+    assert.match(src, /catalogSeqRef/);
+    assert.match(src, /isLatest\(\)/);
+    assert.match(src, /selectedModelObj/);
+    assert.match(src, /if\s*\(!selectedModelObj\)\s*return/);
+    assert.match(src, /effectiveSelectedModelId/);
+    assert.match(src, /setCatalogStatus\('error'\)/);
+    assert.match(src, /模型目录暂不可用/);
+    assert.match(src, /重试/);
+    assert.doesNotMatch(src, /useState\(\(\)\s*=>\s*KNOWN_OFFICIAL_MODELS\)/);
+    assert.doesNotMatch(src, /normalizeCatalogModels\(KNOWN_OFFICIAL_MODELS/);
+    assert.doesNotMatch(src, /\.\.\.\(KNOWN_OFFICIAL_MODELS\.video/);
+  });
+
+  it('CanvasEditor & useCanvasClipboard & HeaderControls enforce undoStep, top-level grid align, viewport spawn, and visible undo/redo', () => {
+    const editor = read('src/canvas/editor/CanvasEditor.tsx');
+    const clip = read('src/canvas/editor/hooks/useCanvasClipboard.ts');
+    const header = read('src/canvas/editor/components/HeaderControls.tsx');
+
+    assert.match(editor, /viewportTransform\s*=\s*useStore\(\(s\)\s*=>\s*s\.transform\)/);
+    assert.match(editor, /\[selectedRegularNodes,\s*reactFlowInstance,\s*viewportTransform\]/);
+    assert.match(editor, /pendingDeleteGroup/);
+    assert.doesNotMatch(editor, /window\.confirm/);
+    assert.match(editor, /if\s*\(node\.parentId\)\s*return\s*node;/);
+    assert.match(editor, /applyCanvasInputMutation\(\{\s*removeNodeIds:\s*nodeIds,\s*removeEdgeIds:\s*edgeIds\s*\},\s*\{\s*undoStep:\s*true\s*\}\)/);
+    assert.match(editor, /screenToFlowPosition/);
+    assert.match(editor, /deleteKeyCode=\{null\}/);
+    assert.match(editor, /findCollapsedAncestorGroupIds/);
+    assert.match(editor, /toggleGroupCollapse/);
+    assert.match(editor, /canUndo=\{canUndo\}/);
+    assert.match(editor, /flowEdges\.some\(\(edge\)\s*=>\s*edge\.selected\)/);
+    assert.match(editor, /onFocusNode=\{handleFocusCanvasNode\}/);
+    for (const redundantToast of ['group.toast.layout', 'group.toast.execute', 'group.toast.deleted', 'group.toast.ungrouped', 'group.toast.grouped', 'picker.importOk', 'template.toast.inserted']) {
+      assert.equal(editor.includes(`toast.success(t('${redundantToast}')`), false, `must not toast redundant outcome: ${redundantToast}`);
+    }
+
+    assert.equal((clip.match(/undoStep:\s*true/g) ?? []).length, 2, 'clipboard paste and delete must both record undo steps');
+    assert.match(clip, /removeEdgeIds:\s*edgeIds/);
+    assert.match(header, /<Undo2\b/);
+    assert.match(header, /<Redo2\b/);
+  });
+
+  it('ExecutionQueuePanel & CanvasPageHeader hide raw IDs, enable node focus, unify empty state, and roll back failed renames', () => {
+    const queue = read('src/canvas/editor/components/ExecutionQueuePanel.tsx');
+    const pageHeader = read('src/canvas/editor/components/CanvasPageHeader.tsx');
+
+    assert.doesNotMatch(queue, /title=\{row\.nodeId\}/);
+    assert.match(queue, /title=\{row\.label\}/);
+    assert.match(queue, /existingNodeIds\.has\(row\.nodeId\)/);
+    assert.match(queue, /onClick=\{\(\)\s*=>\s*onFocusNode\?\.\(row\.nodeId\)\}/);
+    assert.match(queue, /isCompletelyEmpty/);
+
+    assert.match(pageHeader, /pageError/);
+    assert.match(pageHeader, /prevTitle/);
+    assert.match(pageHeader, /renameSeqByPageRef/);
+    assert.match(pageHeader, /role="alert"/);
+  });
+
+  it('VersionDrawer, PopoverFieldConfig, ModalColumnEditor, and AssetsDrawer eliminate native confirm/alert/prompt', () => {
+    const ver = read('src/canvas/components/text-stage/VersionDrawer.tsx');
+    const fieldCfg = read('src/canvas/components/table-node/stage/popovers/PopoverFieldConfig.tsx');
+    const colEd = read('src/canvas/components/table-node/stage/modals/ModalColumnEditor.tsx');
+    const drawer = read('src/canvas/editor/components/AssetsDrawer.tsx');
+    const importSvc = read('src/canvas/editor/components/assets/drawer/assetsImportService.ts');
+    const menuHandlers = read('src/canvas/editor/components/assets/drawer/drawerMenuHandlers.ts');
+
+    for (const [name, src] of [['VersionDrawer', ver], ['PopoverFieldConfig', fieldCfg], ['ModalColumnEditor', colEd], ['AssetsDrawer', drawer], ['assetsImportService', importSvc], ['drawerMenuHandlers', menuHandlers]]) {
+      assert.doesNotMatch(src, /\bwindow\.(confirm|alert|prompt)\b/, `${name} must not invoke window dialogs`);
+      assert.doesNotMatch(src, /(?<![.\w])(confirm|alert|prompt)\(/, `${name} must not invoke global confirm/alert/prompt`);
+    }
+
+    assert.match(ver, /<CustomModal[\s\S]*?pendingAction/);
+    assert.match(fieldCfg, /<CustomModal[\s\S]*?pendingDeleteField/);
+    assert.match(fieldCfg, /deleteColumnById\(pendingDeleteField\.id\)/);
+    assert.match(colEd, /role="alert"/);
+    assert.doesNotMatch(colEd, /#a1a1aa|>确定</);
+    assert.match(menuHandlers, /await\s+requestConfirm\(/);
+    assert.match(drawer, /<CustomModal[\s\S]*?dialogState/);
+  });
+
+  it('MaterialNode replaces native select, modelVisuals drops Yearly promo, dicts drop stub copy, and middots are eliminated', () => {
+    const matNode = read('src/canvas/editor/components/MaterialNode/index.tsx');
+    const visuals = read('src/canvas/editor/components/MaterialNode/ConfigPanel/modelVisuals.tsx');
+    const zh = read('src/canvas/i18n/dict.zh.ts');
+    const en = read('src/canvas/i18n/dict.en.ts');
+    const css = read('src/canvas/theme/components.css');
+    const slotWells = read('src/canvas/editor/components/MaterialNode/ConfigPanel/SlotWells/SlotWells.tsx');
+    const pickerPolicy = read('src/canvas/editor/utils/resourcePickerPolicy.ts');
+    const cascade = read('src/canvas/editor/components/MaterialNode/ConfigPanel/ModelCascadeMenu.tsx');
+    const reconciler = read('src/canvas/editor/components/MaterialNode/ConfigPanel/channelContractReconciler.ts');
+    const groups = read('src/canvas/editor/components/MaterialNode/ConfigPanel/channelGroups.ts');
+    const depthSvc = read('src/workflow/videoDepth/service.ts');
+
+    assert.doesNotMatch(matNode, /<select\b/);
+    assert.match(matNode, /<CustomSelect\b/);
+    assert.doesNotMatch(visuals, /Yearly -20%| · /);
+    assert.doesNotMatch(zh, /能力目录为空（stub）/);
+    assert.doesNotMatch(en, /\(stub\)/);
+    assert.doesNotMatch(css, /content:\s*'·'/);
+    assert.doesNotMatch(slotWells, /\$\{label\}\s*·\s*\$\{model\.upstream\.label\}/);
+    assert.doesNotMatch(pickerPolicy, /parts\.join\(' · '\)/);
+    assert.doesNotMatch(cascade, / · /);
+    assert.doesNotMatch(reconciler, /\$\{modelDisplayName\}\s*·\s*\$/);
+    assert.doesNotMatch(groups, /'自备 API Key · 直连专线'/);
+    assert.match(depthSvc, /'uv-missing':\s*\['deps-missing',\s*503\]/);
+
+    assert.equal(voiceTagLine({ value: 'v1', label: 'V1', meta: { category: '旁白,剧情' } }), '旁白');
+  });
+
+  it('planFocusCanvasNode accumulates nested group parent offsets and guards cycles', () => {
+    const nestedNodes = [
+      { id: 'grp-outer', position: { x: 1000, y: 500 } },
+      { id: 'grp-inner', position: { x: 200, y: 100 }, parentId: 'grp-outer' },
+      { id: 'leaf', position: { x: 40, y: 60 }, parentId: 'grp-inner' },
+    ];
+    const plan = planFocusCanvasNode(nestedNodes, 'leaf');
+    assert.equal(plan.focused, true);
+    assert.equal(plan.x, 1240 + FOCUS_NODE_OFFSET);
+    assert.equal(plan.y, 660 + FOCUS_NODE_OFFSET);
+
+    const cyclic = [
+      { id: 'a', position: { x: 10, y: 20 }, parentId: 'b' },
+      { id: 'b', position: { x: 30, y: 40 }, parentId: 'a' },
+    ];
+    const cyclicPlan = planFocusCanvasNode(cyclic, 'a');
+    assert.equal(cyclicPlan.focused, true);
+    assert.equal(cyclicPlan.x, 40 + FOCUS_NODE_OFFSET);
+    assert.equal(cyclicPlan.y, 60 + FOCUS_NODE_OFFSET);
+  });
+
+  it('resolveKeyboardShortcutAction blocks canvas hotkeys when a modal overlay is open', () => {
+    const deleteEvt = { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, key: 'Delete' };
+    const undoEvt = { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, key: 'z' };
+    assert.equal(resolveKeyboardShortcutAction(deleteEvt, { hasSelection: true, hasOpenModal: true }, true), null);
+    assert.equal(resolveKeyboardShortcutAction(undoEvt, { hasOpenModal: true }, true), null);
+
+    const prevDocument = globalThis.document;
+    try {
+      let modalPresent = true;
+      globalThis.document = {
+        querySelector: (sel) => (modalPresent && sel.includes('.wf-modal-overlay') ? {} : null),
+      };
+      assert.equal(resolveKeyboardShortcutAction(deleteEvt, { hasSelection: true }, true), null);
+      assert.equal(resolveKeyboardShortcutAction(deleteEvt, { hasSelection: true, hasOpenModal: false }, true), null);
+      modalPresent = false;
+      assert.equal(resolveKeyboardShortcutAction(deleteEvt, { hasSelection: true }, true), 'deleteSelected');
+    } finally {
+      if (prevDocument === undefined) {
+        delete globalThis.document;
+      } else {
+        globalThis.document = prevDocument;
+      }
+    }
+  });
+
+  it('findCollapsedAncestorGroupIds collects collapsed ancestors outermost-first and terminates on cycles', () => {
+    const nodes = [
+      { id: 'grp-outer', position: { x: 0, y: 0 }, data: { isCollapsed: true } },
+      { id: 'grp-open', position: { x: 10, y: 10 }, parentId: 'grp-outer', data: { isCollapsed: false } },
+      { id: 'grp-inner', position: { x: 20, y: 20 }, parentId: 'grp-open', data: { isCollapsed: true } },
+      { id: 'leaf', position: { x: 30, y: 30 }, parentId: 'grp-inner' },
+    ];
+    assert.deepEqual(findCollapsedAncestorGroupIds(nodes, 'leaf'), ['grp-outer', 'grp-inner']);
+
+    const cyclic = [
+      { id: 'a', position: { x: 0, y: 0 }, parentId: 'b', data: { isCollapsed: true } },
+      { id: 'b', position: { x: 0, y: 0 }, parentId: 'a', data: { isCollapsed: true } },
+    ];
+    assert.deepEqual(findCollapsedAncestorGroupIds(cyclic, 'a'), ['b']);
+  });
+
+  it('buildExecutionQueueView hides raw nodeId behind unnamedLabel fallback', () => {
+    const view = buildExecutionQueueView({
+      runs: [
+        {
+          executionId: 'exec-1',
+          status: 'running',
+          error: null,
+          progress: { total: 1, completed: 0, running: 1, pending: 0, percentage: 0 },
+          nodeStatuses: { node_secret_42: 'running' },
+          nodeRecords: { node_secret_42: { nodeId: 'node_secret_42', status: 'running', observedStartedAt: 100 } },
+        },
+      ],
+      now: 500,
+    });
+    assert.equal(view.running[0].label, '未命名节点');
+    assert.equal(view.running[0].nodeId, 'node_secret_42');
+
+    const localizedView = buildExecutionQueueView({
+      runs: [
+        {
+          executionId: 'exec-2',
+          status: 'running',
+          error: null,
+          progress: { total: 1, completed: 0, running: 1, pending: 0, percentage: 0 },
+          nodeStatuses: { node_secret_99: 'running' },
+          nodeRecords: { node_secret_99: { nodeId: 'node_secret_99', status: 'running', observedStartedAt: 100 } },
+        },
+      ],
+      unnamedLabel: 'Untitled node',
+      now: 500,
+    });
+    assert.equal(localizedView.running[0].label, 'Untitled node');
+  });
+
+  it('useTableStore.deleteColumnById deletes the captured column even after reordering columns', () => {
+    const initialDoc = {
+      version: 1,
+      title: '测试字段锁定',
+      rowHeight: 'low',
+      columns: [
+        { id: 'col_a', title: '列 A', type: 'text', visible: true, width: 120 },
+        { id: 'col_b', title: '列 B', type: 'text', visible: true, width: 120 },
+        { id: 'col_c', title: '列 C', type: 'text', visible: true, width: 120 },
+      ],
+      rows: [{ id: 'r1', cells: { col_a: 'a', col_b: 'b', col_c: 'c' } }],
+    };
+    tableDocumentCache.mutate('tbl_ux_lock', () => structuredClone(initialDoc), { trackHistory: false });
+    useTableStore.getState().openStage('tbl_ux_lock', initialDoc);
+
+    const capturedId = useTableStore.getState().document.columns[0].id;
+    useTableStore.getState().reorderColumns(0, 2);
+    useTableStore.getState().deleteColumnById(capturedId);
+    assert.deepEqual(
+      useTableStore.getState().document.columns.map((col) => col.id),
+      ['col_b', 'col_c'],
+    );
+  });
+});

@@ -112,26 +112,39 @@ export async function executeAssetsImport(options: AssetsImportOptions): Promise
   }
 }
 
+export interface PromptRequest {
+  title: string;
+  label?: string;
+  defaultValue?: string;
+  placeholder?: string;
+  confirmLabel?: string;
+}
+
 export interface CreateFolderOptions {
   guard: { capture: () => any; isCurrent: (ticket: any) => boolean };
   projectAssets: {
     mkdir: (name: string) => Promise<boolean>;
     error?: string | null;
   };
+  requestPrompt?: (req: PromptRequest) => Promise<string | null>;
 }
 
 export async function executeCreateFolder(options: CreateFolderOptions): Promise<void> {
   const ticket = options.guard.capture();
-  const name = prompt('请输入新文件夹名称：', '新建素材文件夹');
+  const name = await options.requestPrompt?.({
+    title: '新建文件夹',
+    label: '文件夹名称',
+    defaultValue: '新建素材文件夹',
+    placeholder: '请输入新文件夹名称',
+    confirmLabel: '新建',
+  });
   if (!name || !name.trim()) return;
 
   const folderName = name.trim();
   const ok = await options.projectAssets.mkdir(folderName);
   if (!options.guard.isCurrent(ticket)) return;
 
-  if (ok) {
-    toast.success(`已新建文件夹：${folderName}`);
-  } else {
+  if (!ok) {
     toast.error(options.projectAssets.error || '新建文件夹失败');
   }
 }

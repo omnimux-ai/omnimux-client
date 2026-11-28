@@ -351,7 +351,7 @@ describe('Workflow hybrid model-brand propagation, cache decoupling, and DOM ren
       brandId: 'google',
       brandName: 'Google',
     });
-    assert.equal(googleVisuals.badge, 'Yearly -20%');
+    assert.equal(googleVisuals.badge, undefined);
     assert.equal(googleVisuals.subtitle, 'auto-4K');
 
     const dom = new JSDOM('<!DOCTYPE html><html><body><div id="root"></div></body></html>');

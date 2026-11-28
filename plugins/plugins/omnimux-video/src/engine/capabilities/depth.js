@@ -86,8 +86,7 @@ export function buildUvDepthArgs({ scriptPath, input, inputPath, outputPath, mod
  * path nor PATH has a working uv (caller then reports the Python error).
  */
 export async function probeUv({ signal, procs, runProbe } = {}) {
-  if (depthUvCache.checked) return depthUvCache.bin
-  depthUvCache.checked = true
+  if (depthUvCache.checked && depthUvCache.bin) return depthUvCache.bin
   let lastError = null
   for (const bin of resolveUvCandidates()) {
     try {
@@ -105,6 +104,7 @@ export async function probeUv({ signal, procs, runProbe } = {}) {
           timeoutCode: 'video-timeout',
         })
       }
+      depthUvCache.checked = true
       depthUvCache.bin = bin
       return bin
     } catch (error) {
@@ -112,6 +112,7 @@ export async function probeUv({ signal, procs, runProbe } = {}) {
       lastError = error
     }
   }
+  depthUvCache.checked = false
   depthUvCache.bin = null
   return null
 }

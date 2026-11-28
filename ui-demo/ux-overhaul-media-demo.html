@@ -1,0 +1,762 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-viewport="desktop">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniMux Studio — 媒体创作四插件 UX 重构交互演示 (PR 2B)</title>
+  <style>
+    :root {
+      --bg-canvas: #0f1014;
+      --bg-surface: #171921;
+      --bg-elevated: #1f222c;
+      --bg-inset: #13151b;
+      --border-l1: rgba(255, 255, 255, 0.1);
+      --border-l2: rgba(255, 255, 255, 0.18);
+      --text-1: #f4f5f7;
+      --text-2: #a9b0be;
+      --text-3: #767e8f;
+      --brand: #4f7cff;
+      --brand-soft: rgba(79, 124, 255, 0.16);
+      --danger: #f25f5c;
+      --danger-soft: rgba(242, 95, 92, 0.14);
+      --ok: #38b87c;
+      --ok-soft: rgba(56, 184, 124, 0.14);
+      --warn: #e9a23b;
+      --warn-soft: rgba(233, 162, 59, 0.14);
+      --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.42);
+    }
+
+    html[data-theme="light"] {
+      --bg-canvas: #f3f4f7;
+      --bg-surface: #ffffff;
+      --bg-elevated: #f8f9fc;
+      --bg-inset: #eceff5;
+      --border-l1: rgba(15, 23, 42, 0.1);
+      --border-l2: rgba(15, 23, 42, 0.18);
+      --text-1: #16181f;
+      --text-2: #525969;
+      --text-3: #7e8699;
+      --brand: #2f5cf0;
+      --brand-soft: rgba(47, 92, 240, 0.12);
+      --danger: #d9383a;
+      --danger-soft: rgba(217, 56, 58, 0.1);
+      --ok: #1d8f58;
+      --ok-soft: rgba(29, 143, 88, 0.1);
+      --warn: #b77211;
+      --warn-soft: rgba(183, 114, 17, 0.12);
+      --shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      background: var(--bg-canvas);
+      color: var(--text-1);
+      line-height: 1.45;
+    }
+
+    .demo-shell {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 20px 18px 48px;
+      transition: max-width 0.2s ease;
+    }
+
+    html[data-viewport="mobile"] .demo-shell {
+      max-width: 390px;
+      padding: 12px 10px 36px;
+      border-left: 1px dashed var(--border-l2);
+      border-right: 1px dashed var(--border-l2);
+      min-height: 100vh;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border: 1px solid var(--border-l1);
+      border-radius: 12px;
+      background: var(--bg-surface);
+      margin-bottom: 14px;
+    }
+
+    .topbar-title {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    .topbar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .pill-btn, .action-btn {
+      appearance: none;
+      border: 1px solid var(--border-l1);
+      background: var(--bg-elevated);
+      color: var(--text-1);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+    }
+    .pill-btn:hover, .action-btn:hover { border-color: var(--border-l2); }
+    .pill-btn[aria-pressed="true"], .tab-btn[aria-selected="true"] {
+      background: var(--brand-soft);
+      border-color: var(--brand);
+      color: var(--brand);
+    }
+
+    .action-btn.primary {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #fff;
+    }
+    .action-btn.danger {
+      background: var(--danger);
+      border-color: var(--danger);
+      color: #fff;
+    }
+    .action-btn:focus-visible, .pill-btn:focus-visible, .tab-btn:focus-visible, input:focus-visible {
+      outline: 2px solid var(--brand);
+      outline-offset: 2px;
+    }
+
+    .tabs-bar {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 6px;
+      margin-bottom: 14px;
+    }
+    .tab-btn {
+      appearance: none;
+      border: 1px solid var(--border-l1);
+      background: var(--bg-surface);
+      color: var(--text-2);
+      border-radius: 9px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .panel-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    html[data-viewport="mobile"] .panel-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l1);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-head h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 500;
+    }
+    .badge.before { background: var(--warn-soft); color: var(--warn); }
+    .badge.after { background: var(--ok-soft); color: var(--ok); }
+    .badge.danger { background: var(--danger-soft); color: var(--danger); }
+
+    .stage-box {
+      border: 1px solid var(--border-l1);
+      border-radius: 10px;
+      background: var(--bg-inset);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .muted { color: var(--text-2); font-size: 12.5px; margin: 0; }
+    .code-line {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l1);
+      color: var(--text-1);
+      overflow-x: auto;
+    }
+
+    .ref-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .ref-tile {
+      border: 1px solid var(--border-l1);
+      border-radius: 8px;
+      background: var(--bg-surface);
+      padding: 10px 8px;
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-2);
+    }
+
+    .row-between {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .mini-input {
+      flex: 1;
+      min-width: 120px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-l1);
+      background: var(--bg-surface);
+      color: var(--text-1);
+      font-size: 12.5px;
+    }
+
+    .status-strip {
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .status-strip.err { background: var(--danger-soft); color: var(--danger); }
+    .status-strip.ok { background: var(--ok-soft); color: var(--ok); }
+
+    .dropdown-anchor { position: relative; display: inline-block; }
+    .dropdown-menu {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      min-width: 168px;
+      padding: 4px;
+      border-radius: 9px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l2);
+      box-shadow: var(--shadow-pop);
+      z-index: 20;
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .dropdown-menu.open { display: flex; }
+    .dropdown-item {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--text-1);
+      text-align: left;
+      padding: 7px 9px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .dropdown-item:hover, .dropdown-item[aria-selected="true"] {
+      background: var(--brand-soft);
+      color: var(--brand);
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.52);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-panel {
+      width: 100%;
+      max-width: 380px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l2);
+      border-radius: 12px;
+      box-shadow: var(--shadow-pop);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal-title { margin: 0; font-size: 15px; font-weight: 600; }
+    .modal-footer { display: flex; justify-content: flex-end; gap: 8px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="demo-shell">
+    <header class="topbar">
+      <h1 class="topbar-title">OmniMux 媒体创作四插件 UX 重构演示</h1>
+      <div class="topbar-controls">
+        <button type="button" class="pill-btn" id="btnModeToggle" aria-pressed="true">当前视角：重构后</button>
+        <button type="button" class="pill-btn" id="btnThemeToggle" aria-pressed="false">主题：深色</button>
+        <button type="button" class="pill-btn" id="btnViewportToggle" aria-pressed="false">视口：1280px</button>
+      </div>
+    </header>
+
+    <nav class="tabs-bar" role="tablist" aria-label="插件分类">
+      <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="viewer">预览与直生</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="clip">视频剪辑</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="workflow">创作画布</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="video">视频引擎</button>
+    </nav>
+
+    <!-- TAB 1: omnimux-viewer -->
+    <section class="panel-grid" data-panel="viewer">
+      <article class="card">
+        <div class="card-head">
+          <h2>参考素材弹层错误恢复</h2>
+          <span class="badge after" data-role="modeBadge">重构后</span>
+        </div>
+        <div class="stage-box" id="viewerRefStage">
+          <div class="row-between">
+            <div class="topbar-controls">
+              <button type="button" class="pill-btn" data-reftab="local" aria-pressed="false">本地上传</button>
+              <button type="button" class="pill-btn" data-reftab="cloud" aria-pressed="true">公共素材</button>
+            </div>
+            <label class="muted" id="onlyMineLabel" style="display:none;align-items:center;gap:4px;">
+              <input type="checkbox" checked /> 只看我的
+            </label>
+          </div>
+          <div id="viewerRefBody"></div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>清空评论与灯箱可退出性</h2>
+          <span class="badge after" data-role="modeBadge">重构后</span>
+        </div>
+        <div class="stage-box">
+          <div class="row-between">
+            <span class="muted">当前图片已标记 <strong id="pinCount">3</strong> 处审校意见</span>
+            <button type="button" class="action-btn danger" id="btnClearPins">清空评论</button>
+          </div>
+          <div class="row-between">
+            <button type="button" class="action-btn" id="btnRestorePins">恢复示例评论</button>
+            <button type="button" class="action-btn primary" id="btnOpenLightbox">打开灯箱大图</button>
+          </div>
+          <div id="viewerNoticeLog" class="status-strip ok hidden"></div>
+        </div>
+      </article>
+    </section>
+
+    <!-- TAB 2: omnimux-clip -->
+    <section class="panel-grid hidden" data-panel="clip">
+      <article class="card">
+        <div class="card-head">
+          <h2>最近项目持久化移除与本地时间</h2>
+          <span class="badge after" data-role="modeBadge">重构后</span>
+        </div>
+        <div class="stage-box" id="clipRecentList"></div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>中文词表去机翻与清空防误触</h2>
+          <span class="badge after" data-role="modeBadge">重构后</span>
+        </div>
+        <div class="stage-box">
+          <div id="clipCopyCompare" class="code-line"></div>
+          <div class="row-between">
+            <span class="muted">自动保存快照（3 份）</span>
+            <button type="button" class="action-btn danger" id="btnClearSaves">清空全部</button>
+          </div>
+          <div id="clipSaveStatus" class="status-strip ok hidden"></div>
+        </div>
+      </article>
+    </section>
+
+    <!-- TAB 3: omnimux-workflow -->
+    <section class="panel-grid hidden" data-panel="workflow">
+      <article class="card">
+        <div class="card-head">
+          <h2>画布控制、自定义下拉与零原生弹窗</h2>
+          <span class="badge after" data-role="modeBadge">重构后</span>
+        </div>
+        <div class="stage-box">
+          <div class="row-between">
+            <div class="dropdown-anchor" id="wfCapabilityWrap">
+              <button type="button" class="action-btn" id="btnCapSelect" aria-expanded="false">生成文本 ▾</button>
+              <div class="dropdown-menu" id="wfCapMenu" role="listbox">
+                <button type="button" class="dropdown-item" role="option" aria-selected="true" data-cap="生成文本">生成文本</button>
+                <button type="button" class="dropdown-item" role="option" aria-selected="false" data-cap="视频脚本">视频脚本</button>
+                <button type="button" class="dropdown-item" role="option" aria-selected="false" data-cap="分镜提示词">分镜提示词</button>
+              </div>
+            </div>
+            <button type="button" class="action-btn danger" id="btnDeleteGroup">删除分组</button>
+          </div>
+          <div id="wfTabSummary" class="code-line"></div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>执行队列直达节点与单空态收敛</h2>
+          <span class="badge after" data-role="modeBadge">重构后</span>
+        </div>
+        <div class="stage-box" id="wfQueueStage"></div>
+      </article>
+    </section>
+
+    <!-- TAB 4: omnimux-video -->
+    <section class="panel-grid hidden" data-panel="video">
+      <article class="card">
+        <div class="card-head">
+          <h2>运行时重探 ffmpeg 与 uv 缓存恢复</h2>
+          <span class="badge after" data-role="modeBadge">重构后</span>
+        </div>
+        <div class="stage-box">
+          <div class="row-between">
+            <span class="muted" id="vidEnvLabel">环境状态：初始缺少 uv，随后补装</span>
+            <button type="button" class="action-btn primary" id="btnProbeUv">模拟重试探测</button>
+          </div>
+          <div id="vidResultBox" class="code-line">等待探测</div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>错误码业务化中文指引</h2>
+          <span class="badge after" data-role="modeBadge">重构后</span>
+        </div>
+        <div class="stage-box">
+          <div id="vidErrorCopy" class="code-line"></div>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- 应用内破坏性确认模态框（默认聚焦取消） -->
+  <div class="modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal-panel">
+      <h3 class="modal-title" id="confirmTitle">确认操作</h3>
+      <p class="muted" id="confirmMsg"></p>
+      <div class="modal-footer">
+        <button type="button" class="action-btn" id="confirmCancelBtn">取消</button>
+        <button type="button" class="action-btn danger" id="confirmOkBtn">确认删除</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 灯箱模态层 -->
+  <div class="modal-backdrop" id="lightboxModal" role="dialog" aria-modal="true" aria-label="图片大图预览">
+    <div class="modal-panel" style="max-width:460px;">
+      <div class="row-between">
+        <strong>成品预览</strong>
+        <button type="button" class="action-btn" id="btnCloseLightbox" aria-label="关闭大图预览">关闭</button>
+      </div>
+      <div class="stage-box" style="height:180px;align-items:center;justify-content:center;">
+        <span class="muted">高清预览画面（支持 Esc 或点击关闭按钮退出）</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const state = {
+        mode: 'after',
+        theme: 'dark',
+        viewport: 'desktop',
+        refTab: 'cloud',
+        pins: 3,
+        recentProjects: [
+          { id: 'p1', name: '新品上市宣传片', ageDays: 1 },
+          { id: 'p2', name: '咖啡机评测混剪', ageDays: 4 },
+        ],
+        savesCleared: false,
+        uvProbeStep: 0,
+        focusedNode: null,
+      };
+
+      const btnMode = document.getElementById('btnModeToggle');
+      const btnTheme = document.getElementById('btnThemeToggle');
+      const btnViewport = document.getElementById('btnViewportToggle');
+      const modal = document.getElementById('confirmModal');
+      const confirmTitle = document.getElementById('confirmTitle');
+      const confirmMsg = document.getElementById('confirmMsg');
+      const confirmCancelBtn = document.getElementById('confirmCancelBtn');
+      const confirmOkBtn = document.getElementById('confirmOkBtn');
+      let pendingConfirmAction = null;
+
+      function openConfirm(title, message, okLabel, onConfirm) {
+        confirmTitle.textContent = title;
+        confirmMsg.textContent = message;
+        confirmOkBtn.textContent = okLabel;
+        pendingConfirmAction = onConfirm;
+        modal.classList.add('open');
+        confirmCancelBtn.focus();
+      }
+      function closeConfirm() {
+        modal.classList.remove('open');
+        pendingConfirmAction = null;
+      }
+      confirmCancelBtn.addEventListener('click', closeConfirm);
+      confirmOkBtn.addEventListener('click', () => {
+        const fn = pendingConfirmAction;
+        closeConfirm();
+        if (fn) fn();
+      });
+
+      const lightbox = document.getElementById('lightboxModal');
+      document.getElementById('btnOpenLightbox').addEventListener('click', () => {
+        lightbox.classList.add('open');
+        document.getElementById('btnCloseLightbox').focus();
+      });
+      document.getElementById('btnCloseLightbox').addEventListener('click', () => {
+        lightbox.classList.remove('open');
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          closeConfirm();
+          lightbox.classList.remove('open');
+          document.getElementById('wfCapMenu').classList.remove('open');
+        }
+      });
+
+      function renderViewer() {
+        const isAfter = state.mode === 'after';
+        document.getElementById('onlyMineLabel').style.display =
+          (isAfter && state.refTab === 'local') ? 'none' : 'inline-flex';
+        const body = document.getElementById('viewerRefBody');
+        if (!isAfter) {
+          body.innerHTML = '<div class="ref-grid">' +
+            '<div class="ref-tile">红发蓝眸女性（1x1 透明假图）</div>' +
+            '<div class="ref-tile">Mariam outside（1x1 透明假图）</div>' +
+            '<div class="ref-tile">Harajuku_Yuki（1x1 透明假图）</div>' +
+            '</div>';
+        } else {
+          body.innerHTML = '<div class="status-strip err">' +
+            '<span>资产服务暂未响应，未能获取公共参考图</span>' +
+            '<button type="button" class="action-btn" id="btnRetryRef">重试</button>' +
+            '</div>';
+          document.getElementById('btnRetryRef').addEventListener('click', () => {
+            body.innerHTML = '<div class="status-strip ok"><span>已重新拉取真实参考素材目录（跳过伪造 1x1 PNG）</span></div>';
+          });
+        }
+        document.getElementById('pinCount').textContent = String(state.pins);
+      }
+
+      document.querySelectorAll('[data-reftab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.refTab = btn.dataset.reftab;
+          document.querySelectorAll('[data-reftab]').forEach((el) => {
+            el.setAttribute('aria-pressed', String(el === btn));
+          });
+          renderViewer();
+        });
+      });
+
+      document.getElementById('btnClearPins').addEventListener('click', () => {
+        const log = document.getElementById('viewerNoticeLog');
+        if (state.mode === 'before') {
+          state.pins = 0;
+          log.classList.remove('hidden');
+          log.textContent = '旧版未确认直接清空了 3 条审校评论（误碰不可撤回）';
+          renderViewer();
+          return;
+        }
+        openConfirm('清空审校评论', '确认清空当前画面的 3 条评论标记吗？此操作无法撤销。', '确认清空', () => {
+          state.pins = 0;
+          log.classList.remove('hidden');
+          log.textContent = '已二次确认并清空评论';
+          renderViewer();
+        });
+      });
+      document.getElementById('btnRestorePins').addEventListener('click', () => {
+        state.pins = 3;
+        document.getElementById('viewerNoticeLog').classList.add('hidden');
+        renderViewer();
+      });
+
+      function renderClip() {
+        const isAfter = state.mode === 'after';
+        const listEl = document.getElementById('clipRecentList');
+        if (state.recentProjects.length === 0) {
+          listEl.innerHTML = '<p class="muted">暂无最近项目</p>';
+        } else {
+          listEl.innerHTML = state.recentProjects.map((p) => {
+            const ageText = isAfter ? `${p.ageDays} 天前` : `${p.ageDays} days ago`;
+            return `<div class="row-between" style="padding:6px 8px;border:1px solid var(--border-l1);border-radius:8px;background:var(--bg-surface);">` +
+              `<span>${p.name} <span class="muted">(${ageText})</span></span>` +
+              `<button type="button" class="action-btn" data-rm="${p.id}">移除</button></div>`;
+          }).join('');
+          listEl.querySelectorAll('[data-rm]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              state.recentProjects = state.recentProjects.filter((item) => item.id !== btn.dataset.rm);
+              renderClip();
+            });
+          });
+        }
+        document.getElementById('clipCopyCompare').textContent = isAfter
+          ? '词条校准：按回车发送，Shift+Enter 换行 | 点击跳转，⌘Z 撤销一步'
+          : '旧版机翻：输入以发送 $ Shift+ Enter 用于新行 ^ QQZ 撤消一个';
+      }
+
+      document.getElementById('btnClearSaves').addEventListener('click', () => {
+        const box = document.getElementById('clipSaveStatus');
+        if (state.mode === 'before') {
+          state.savesCleared = true;
+          box.classList.remove('hidden');
+          box.textContent = '旧版点击垃圾桶直接清除了全部未保存存档';
+          return;
+        }
+        openConfirm('清空全部本地存档', '将移除所有自动保存历史，确认继续吗？', '确认清空', () => {
+          state.savesCleared = true;
+          box.classList.remove('hidden');
+          box.textContent = '已确认清空全部自动保存存档';
+        });
+      });
+
+      function renderWorkflow() {
+        const isAfter = state.mode === 'after';
+        document.getElementById('wfTabSummary').textContent = isAfter
+          ? '导航分类：本地项目 / AI 应用（移除禁用共创占位）｜ 不显示促销徽标'
+          : '旧版分类：本地项目 / 共创项目（即将上线）[禁用] / AI 应用 ｜ 含 Yearly -20% 徽标';
+
+        const qBox = document.getElementById('wfQueueStage');
+        if (!isAfter) {
+          qBox.innerHTML = '<div class="code-line">队列: 当前无排队的执行任务 | 待运行: 当前无待运行节点 | 运行中: 当前无运行中节点 | 历史: 暂无历史记录</div>';
+        } else {
+          qBox.innerHTML = '<div class="row-between">' +
+            '<button type="button" class="action-btn" id="btnFocusQueueNode">定位异常节点（分镜图生成）</button>' +
+            `<span class="muted">${state.focusedNode ? '已居中聚焦：分镜图生成' : '点击可定位到画布对应节点'}</span>` +
+            '</div>';
+          document.getElementById('btnFocusQueueNode').addEventListener('click', () => {
+            state.focusedNode = '分镜图生成';
+            renderWorkflow();
+          });
+        }
+      }
+
+      const capBtn = document.getElementById('btnCapSelect');
+      const capMenu = document.getElementById('wfCapMenu');
+      capBtn.addEventListener('click', () => {
+        const next = !capMenu.classList.contains('open');
+        capMenu.classList.toggle('open', next);
+        capBtn.setAttribute('aria-expanded', String(next));
+      });
+      capMenu.querySelectorAll('.dropdown-item').forEach((item) => {
+        item.addEventListener('click', () => {
+          capBtn.textContent = `${item.dataset.cap} ▾`;
+          capMenu.querySelectorAll('.dropdown-item').forEach((el) => el.setAttribute('aria-selected', String(el === item)));
+          capMenu.classList.remove('open');
+          capBtn.setAttribute('aria-expanded', 'false');
+        });
+      });
+      document.getElementById('btnDeleteGroup').addEventListener('click', () => {
+        openConfirm('删除分组「主视觉流程」', '确认删除该分组及组内 3 个节点吗？删除后可通过撤销恢复。', '确认删除', () => {
+          document.getElementById('wfTabSummary').textContent = '已应用内确认删除分组（无原生 window.confirm），支持 Ctrl/Cmd+Z 一键撤销';
+        });
+      });
+
+      function renderVideo() {
+        const isAfter = state.mode === 'after';
+        const res = document.getElementById('vidResultBox');
+        if (!isAfter) {
+          res.textContent = state.uvProbeStep > 0
+            ? 'depthUvCache.checked 已设为 true，永久返回 bin: null（必须重启应用）'
+            : '启动时一次性 resolveBin() 并永久缓存结果';
+        } else {
+          res.textContent = state.uvProbeStep > 0
+            ? '第 2 次重试重新执行 uv 探测并成功发现新安装的二进制路径'
+            : '第 1 次失败未锁定 checked=true，用户安装依赖后下次执行自动成功';
+        }
+        document.getElementById('vidErrorCopy').textContent = isAfter
+          ? 'uv-missing：未检测到深度处理运行工具（uv），请先安装后直接重试，无需重启应用'
+          : 'DEPTH_DEPS_HINT: Depth engine requires uv. Run: pip install uv';
+      }
+      document.getElementById('btnProbeUv').addEventListener('click', () => {
+        state.uvProbeStep += 1;
+        renderVideo();
+      });
+
+      function renderAll() {
+        const isAfter = state.mode === 'after';
+        btnMode.textContent = `当前视角：${isAfter ? '重构后' : '重构前'}`;
+        btnMode.setAttribute('aria-pressed', String(isAfter));
+        document.querySelectorAll('[data-role="modeBadge"]').forEach((el) => {
+          el.textContent = isAfter ? '重构后' : '重构前';
+          el.className = `badge ${isAfter ? 'after' : 'before'}`;
+        });
+        renderViewer();
+        renderClip();
+        renderWorkflow();
+        renderVideo();
+      }
+
+      btnMode.addEventListener('click', () => {
+        state.mode = state.mode === 'after' ? 'before' : 'after';
+        renderAll();
+      });
+      btnTheme.addEventListener('click', () => {
+        state.theme = state.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', state.theme);
+        btnTheme.textContent = `主题：${state.theme === 'dark' ? '深色' : '浅色'}`;
+        btnTheme.setAttribute('aria-pressed', String(state.theme === 'light'));
+      });
+      btnViewport.addEventListener('click', () => {
+        state.viewport = state.viewport === 'desktop' ? 'mobile' : 'desktop';
+        document.documentElement.setAttribute('data-viewport', state.viewport);
+        btnViewport.textContent = `视口：${state.viewport === 'desktop' ? '1280px' : '390px'}`;
+        btnViewport.setAttribute('aria-pressed', String(state.viewport === 'mobile'));
+      });
+
+      document.querySelectorAll('[role="tab"]').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const target = tab.dataset.tab;
+          document.querySelectorAll('[role="tab"]').forEach((t) => {
+            t.setAttribute('aria-selected', String(t === tab));
+          });
+          document.querySelectorAll('[data-panel]').forEach((panel) => {
+            panel.classList.toggle('hidden', panel.dataset.panel !== target);
+          });
+        });
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

@@ -658,11 +658,11 @@ export const ModelCascadeMenu: React.FC<ModelCascadeMenuProps> = ({
     || (activeChannelGroups.length > 0 && !activeGroup && !findDefaultChannelGroup(activeChannelGroups));
   const managedGroupLabel = formatChannelGroupLabel(managedGroupLabelFull);
   const triggerDisplayText = needsLineSelection
-    ? `${managedModelLabel ?? triggerModelId} · 待重新选择`
+    ? `${managedModelLabel ?? triggerModelId} / 待重新选择`
     : managedModelLabel
-      ? [managedModelLabel, managedGroupLabel].filter(Boolean).join(' · ')
+      ? [managedModelLabel, managedGroupLabel].filter(Boolean).join(' / ')
       : triggerModelId || '待重新选择';
-  const triggerTitle = managedGroupLabelFull ? `${managedModelLabel} · ${managedGroupLabelFull}` : triggerDisplayText;
+  const triggerTitle = managedGroupLabelFull ? `${managedModelLabel} / ${managedGroupLabelFull}` : triggerDisplayText;
 
   return (
     <>

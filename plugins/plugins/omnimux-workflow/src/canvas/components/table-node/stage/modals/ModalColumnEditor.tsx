@@ -13,12 +13,14 @@ export const ModalColumnEditor: React.FC = () => {
   const { modalState, closeColumnModal, addColumn, updateColumn } = useTableStore();
   const [title, setTitle] = useState(modalState.initialTitle);
   const [selectedType, setSelectedType] = useState<HTableFieldType>(modalState.initialType);
+  const [errorMsg, setErrorMsg] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (modalState.isOpen) {
       setTitle(modalState.initialTitle);
       setSelectedType(modalState.initialType);
+      setErrorMsg('');
       setTimeout(() => inputRef.current?.focus(), 50);
     }
   }, [modalState.isOpen, modalState.initialTitle, modalState.initialType]);
@@ -27,7 +29,8 @@ export const ModalColumnEditor: React.FC = () => {
     if (e) e.preventDefault();
     const trimmed = title.trim();
     if (!trimmed) {
-      alert('请输入字段名');
+      setErrorMsg('请输入字段名');
+      inputRef.current?.focus();
       return;
     }
 
@@ -49,36 +52,41 @@ export const ModalColumnEditor: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10 }}>
           <button
             type="button"
-            className="wf-modal-btn-cancel"
+            className="wf-modal-btn wf-modal-btn--secondary"
             onClick={closeColumnModal}
           >
             取消
           </button>
           <button
             type="button"
-            className="wf-modal-btn-primary"
+            className="wf-modal-btn wf-modal-btn--primary"
             onClick={() => handleSubmit()}
           >
-            确定
+            {modalState.mode === 'add' ? '添加列' : '保存'}
           </button>
         </div>
       }
     >
       <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: '#a1a1aa' }}>字段名</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>字段名</label>
           <input
             ref={inputRef}
             type="text"
             className="wf-modal-input"
+            style={{ marginTop: 0 }}
             placeholder="请输入字段名..."
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              if (errorMsg) setErrorMsg('');
+            }}
           />
+          {errorMsg ? <p className="wf-modal-error" role="alert" style={{ marginTop: 0 }}>{errorMsg}</p> : null}
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <label style={{ fontSize: 13, fontWeight: 500, color: '#a1a1aa' }}>字段类型</label>
+          <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>字段类型</label>
           <div className="wf-modal-select-wrapper">
             <CustomSelect<HTableFieldType>
               value={selectedType}

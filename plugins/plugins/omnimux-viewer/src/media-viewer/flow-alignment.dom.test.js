@@ -44,7 +44,8 @@ export { peekComposerPrefill, resetComposerPrefill } from '../../../omnimux/src/
           contents: `import React from 'react';
 export const GenWaveCard = () => React.createElement('div', { className: 'stub-genwave' });
 export const Button = (props) => React.createElement('button', props, props.children);
-export const Card = (props) => React.createElement('div', props, props.children);`,
+export const Card = (props) => React.createElement('div', props, props.children);
+export const ConfirmModal = (props) => props.open ? React.createElement('div', { role: 'dialog', 'aria-label': props.title }, props.message, React.createElement('button', { type: 'button', onClick: props.onClose }, props.cancelLabel || '取消'), React.createElement('button', { type: 'button', onClick: props.onConfirm }, props.confirmLabel || '确认')) : null;`,
         }));
       },
     }],

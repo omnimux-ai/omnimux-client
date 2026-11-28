@@ -490,5 +490,5 @@ export const zhEditorChrome = {
   "Feathered directional reveal": "带羽化的定向揭示",
   "Audio file not loaded": "音频文件未加载",
   "Failed to analyze audio": "音频分析失败",
-  "Web export can't produce ProRes or alpha — this will encode H.264 without transparency. Use the desktop app for ProRes/alpha.": "网页端导出无法生成 ProRes 或透明通道 —— 将以 H.264 编码且不含透明通道。如需 ProRes / 透明通道，请使用桌面版。",
+  "Web export can't produce ProRes or alpha — this will encode H.264 without transparency. Use the desktop app for ProRes/alpha.": "网页端导出无法生成 ProRes 或透明通道，将以 H.264 编码导出。如需 ProRes 或透明通道，请使用桌面版。",
 }

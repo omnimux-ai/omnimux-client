@@ -14,6 +14,8 @@ export const FOCUS_NODE_DURATION = 800;
 export type FocusableCanvasNode = {
   id: string;
   position: { x: number; y: number };
+  parentId?: string | null;
+  data?: { isCollapsed?: boolean } | Record<string, unknown>;
   /** 容器节点（工作流组）的实测宽高；普通节点通常没有。 */
   width?: number | null;
   height?: number | null;
@@ -44,6 +46,29 @@ export function focusPointForNode(node: FocusableCanvasNode): { x: number; y: nu
   return { x: node.position.x + FOCUS_NODE_OFFSET, y: node.position.y + FOCUS_NODE_OFFSET };
 }
 
+export function findCollapsedAncestorGroupIds(
+  nodes: readonly FocusableCanvasNode[] | undefined,
+  nodeId: string,
+): string[] {
+  if (!nodeId || !Array.isArray(nodes)) return [];
+  const target = nodes.find((node) => node.id === nodeId);
+  if (!target) return [];
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const visited = new Set<string>([target.id]);
+  const collapsed: string[] = [];
+  let parentId = target.parentId;
+  while (parentId && !visited.has(parentId)) {
+    visited.add(parentId);
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    if (parent.data && Boolean((parent.data as { isCollapsed?: boolean }).isCollapsed)) {
+      collapsed.push(parent.id);
+    }
+    parentId = parent.parentId;
+  }
+  return collapsed.reverse();
+}
+
 export function planFocusCanvasNode(
   nodes: readonly FocusableCanvasNode[] | undefined,
   nodeId: string,
@@ -51,7 +76,23 @@ export function planFocusCanvasNode(
   if (!nodeId || !Array.isArray(nodes)) return { focused: false };
   const target = nodes.find((node) => node.id === nodeId);
   if (!target) return { focused: false };
-  const point = focusPointForNode(target);
+  let absX = target.position.x;
+  let absY = target.position.y;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const visited = new Set<string>([target.id]);
+  let parentId = target.parentId;
+  while (parentId && !visited.has(parentId)) {
+    visited.add(parentId);
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    absX += parent.position.x;
+    absY += parent.position.y;
+    parentId = parent.parentId;
+  }
+  const point = focusPointForNode({
+    ...target,
+    position: { x: absX, y: absY },
+  });
   return {
     focused: true,
     nodeId: target.id,

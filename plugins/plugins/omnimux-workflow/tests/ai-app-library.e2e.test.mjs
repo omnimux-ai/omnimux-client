@@ -342,15 +342,14 @@ test('旅程 1→7：一次会话走完分类切换、空态、网格、过滤�
   const sidebar = makeSidebar()
   const page = await mountPage({ sidebar })
   try {
-    // ── 旅程 1：顶层分类栏三项，顺序为 本地项目 → 共创项目（即将上线）→ AI应用
+    // ── 旅程 1：顶层分类栏两项，顺序为 本地项目 → AI应用（移除禁用占位 Tab）
     const tabs = categoryTabs(page.container)
-    assert.deepEqual(tabs.map((tab) => tab.textContent.trim()), ['本地项目', '共创项目（即将上线）', 'AI应用'])
-    assert.equal(tabs[1].disabled, true, '「共创项目（即将上线）」保持禁用')
-    assert.equal(tabs[2].disabled, false, '「AI应用」必须可切换')
+    assert.deepEqual(tabs.map((tab) => tab.textContent.trim()), ['本地项目', 'AI应用'])
+    assert.equal(tabs[1].disabled, false, '「AI应用」必须可切换')
     assert.equal(searchInput(page.container).placeholder, zh['projects.searchPlaceholder'])
 
     // ── 旅程 2a：无数据时是真实空态（不伪造卡片）
-    await page.act(async () => tabs[2].click())
+    await page.act(async () => tabs[1].click())
     assert.equal(cardEls(page.container).length, 0)
     const empty = page.container.querySelector('.omnimux-workflow-library-empty')
     assert.ok(empty, '无数据必须渲染空态容器')
@@ -363,7 +362,7 @@ test('旅程 1→7：一次会话走完分类切换、空态、网格、过滤�
       app_demo_image_002: manifestRow('app_demo_image_002', '商品图生成器', '2026-09-15T12:30:00.000Z', { category: 'image' }),
     }))
     await page.act(async () => categoryTabs(page.container)[0].click())
-    await page.act(async () => categoryTabs(page.container)[2].click())
+    await page.act(async () => categoryTabs(page.container)[1].click())
     let cards = cardEls(page.container)
     assert.equal(cards.length, 2, '两张卡片必须来自真实存储键')
     assert.deepEqual(cards.map(cardName), ['商品图生成器', '爆款复刻助手'], '按 createdAt 倒序')
@@ -447,7 +446,7 @@ test('旅程 2 负向：清单损坏时回落真实空态，存储不可用时�
   try {
     // 损坏清单：按 appLibrary 契约返回空映射 → 真实空态，不是错误
     globalThis.window.localStorage.setItem(APP_MANIFESTS_STORAGE_KEY, '{ not json')
-    await page.act(async () => categoryTabs(page.container)[2].click())
+    await page.act(async () => categoryTabs(page.container)[1].click())
     assert.equal(cardEls(page.container).length, 0)
     assert.ok(page.container.querySelector('.omnimux-workflow-library-empty'), '损坏清单回落真实空态')
     assert.equal(page.container.querySelectorAll('.omnimux-workflow-library-error').length, 0, '空态不得冒充错误')
@@ -457,7 +456,7 @@ test('旅程 2 负向：清单损坏时回落真实空态，存储不可用时�
     Object.defineProperty(globalThis, 'localStorage', { value: null, writable: true, configurable: true })
     try {
       await page.act(async () => categoryTabs(page.container)[0].click())
-      await page.act(async () => categoryTabs(page.container)[2].click())
+      await page.act(async () => categoryTabs(page.container)[1].click())
       assert.equal(cardEls(page.container).length, 0)
       const errors = [...page.container.querySelectorAll('.omnimux-workflow-library-error')].map((el) => el.textContent.trim())
       assert.deepEqual(errors, [zh['projects.appStorageUnavailable']], '存储不可用必须报真实错误')
@@ -615,7 +614,7 @@ test('旅程 8：内置应用与用户应用合并展示，内置卡片无删除
   }
   const page = await mountPage({ sidebar, fetchImpl: fetchBuiltin })
   try {
-    await page.act(async () => categoryTabs(page.container)[2].click())
+    await page.act(async () => categoryTabs(page.container)[1].click())
     await page.act(async () => { await Promise.resolve() })
 
     const cards = cardEls(page.container)
@@ -633,7 +632,7 @@ test('旅程 8：内置应用与用户应用合并展示，内置卡片无删除
       app_builtin_override: manifestRow('app-builtin-product-video', '我的商品生视频', '2026-09-20T00:00:00.000Z'),
     }))
     await page.act(async () => categoryTabs(page.container)[0].click())
-    await page.act(async () => categoryTabs(page.container)[2].click())
+    await page.act(async () => categoryTabs(page.container)[1].click())
     await page.act(async () => { await Promise.resolve() })
     const merged = cardEls(page.container)
     assert.equal(merged.length, 2, '同 appId 去重后应只剩用户版 + 另一个内置应用')

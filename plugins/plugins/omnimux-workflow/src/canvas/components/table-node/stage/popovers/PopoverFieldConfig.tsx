@@ -13,6 +13,7 @@ import {
   Paperclip,
 } from 'lucide-react';
 import { useTableStore } from '../../../../store/tableStore';
+import { CustomModal } from '../../../../ui';
 import type { HTableFieldType } from '../../../../../shared/types/htable';
 
 export const renderFieldTypeIcon = (type: HTableFieldType) => {
@@ -33,10 +34,11 @@ export const PopoverFieldConfig: React.FC = () => {
     openColumnModal,
     activeContextMenuColIdx,
     setContextMenuColIdx,
-    deleteColumn,
+    deleteColumnById,
   } = useTableStore();
 
   const [menuCoords, setMenuCoords] = useState<{ top: number; left: number } | null>(null);
+  const [pendingDeleteField, setPendingDeleteField] = useState<{ id: string; title: string } | null>(null);
 
   useEffect(() => {
     if (activeContextMenuColIdx === null) {
@@ -176,11 +178,10 @@ export const PopoverFieldConfig: React.FC = () => {
             type="button"
             className="wf-context-menu-item wf-context-menu-item--danger"
             onClick={() => {
-              const targetIdx = activeContextMenuColIdx;
               const targetCol = activeCol;
               setContextMenuColIdx(null);
-              if (confirm(`确定删除字段 "${targetCol.title}" 吗？`)) {
-                deleteColumn(targetIdx);
+              if (targetCol) {
+                setPendingDeleteField({ id: targetCol.id, title: targetCol.title });
               }
             }}
           >
@@ -190,6 +191,41 @@ export const PopoverFieldConfig: React.FC = () => {
         </div>,
         document.body,
       )}
+
+      <CustomModal
+        open={Boolean(pendingDeleteField)}
+        onCancel={() => setPendingDeleteField(null)}
+        title="删除字段"
+        width={380}
+        footer={
+          <>
+            <button
+              type="button"
+              className="wf-modal-btn wf-modal-btn--secondary"
+              autoFocus
+              onClick={() => setPendingDeleteField(null)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="wf-modal-btn wf-modal-btn--danger"
+              onClick={() => {
+                if (pendingDeleteField) {
+                  deleteColumnById(pendingDeleteField.id);
+                  setPendingDeleteField(null);
+                }
+              }}
+            >
+              删除字段
+            </button>
+          </>
+        }
+      >
+        <p className="wf-modal-desc">
+          {`删除字段「${pendingDeleteField?.title ?? ''}」后，该列数据将一并移除。`}
+        </p>
+      </CustomModal>
     </div>
   );
 };

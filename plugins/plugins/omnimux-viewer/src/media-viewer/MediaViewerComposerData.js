@@ -130,6 +130,113 @@ export function imageParameterOptions(model, channel) {
   return domains;
 }
 
+const DEFAULT_VIDEO_RATIOS = Object.freeze(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto']);
+const DEFAULT_VIDEO_RESOLUTIONS = Object.freeze(['480p', '720p', '1080p', '4k']);
+const DEFAULT_VIDEO_OPERATIONS = Object.freeze(['文生视频', '首帧', '首尾帧', '全能参考', '视频编辑']);
+
+const VIDEO_OP_LABELS = Object.freeze({
+  text_to_video: '文生视频',
+  first_frame: '首帧',
+  first_last_frame: '首尾帧',
+  video_multi_ref: '全能参考',
+  omnipotent_reference: '全能参考',
+  reference: '全能参考',
+  video_edit: '视频编辑',
+  edit: '视频编辑',
+});
+
+/**
+ * Project video option domains from the model/channel contract, falling back cleanly when omitted.
+ * @param {object} [model]
+ * @param {object} [channel]
+ */
+export function videoParameterOptions(model, channel) {
+  const parameters = model?.raw?.parameters || {};
+  const constraints = channel?.constraints?.parameters || {};
+
+  const readField = (field, fallbackValues) => {
+    const def = parameters[field];
+    const rawOptions = Array.isArray(def?.options) && def.options.length > 0 ? def.options : fallbackValues;
+    const constraint = constraints[field] || {};
+    const options = rawOptions
+      .map((option) => {
+        const rawVal = String(option && typeof option === 'object' ? option.value : option);
+        const value = rawVal === 'auto' ? '自适应' : rawVal;
+        const label = (option && typeof option === 'object' && option.label) || value;
+        return { value, rawVal, label };
+      })
+      .filter(({ value, rawVal }) => (
+        (constraint.fixed === undefined || rawVal === String(constraint.fixed) || value === String(constraint.fixed))
+        && (!Array.isArray(constraint.only) || constraint.only.some((a) => rawVal === String(a) || value === String(a)))
+      ));
+    const preferredRaw = String(def?.defaultValue ?? def?.default ?? '');
+    const preferred = preferredRaw === 'auto' ? '自适应' : preferredRaw;
+    return {
+      options,
+      defaultValue: options.find((o) => o.value === preferred || o.rawVal === preferredRaw)?.value ?? options[0]?.value,
+    };
+  };
+
+  const aspectRatio = readField('aspectRatio', DEFAULT_VIDEO_RATIOS);
+  const resolution = readField('resolution', DEFAULT_VIDEO_RESOLUTIONS);
+
+  const durDef = parameters.duration || {};
+  const durConstraint = constraints.duration || {};
+  const minBound = Number(durConstraint.min ?? durDef.range?.min ?? durDef.min);
+  const maxBound = Number(durConstraint.max ?? durDef.range?.max ?? durDef.max);
+  const hasMinBound = Number.isFinite(minBound);
+  const hasMaxBound = Number.isFinite(maxBound);
+  const hasDeclaredOptions = Array.isArray(durDef.options) && durDef.options.length > 0;
+
+  const durationOptions = hasDeclaredOptions
+    ? [...new Set(
+        durDef.options
+          .map((opt) => Number(opt && typeof opt === 'object' ? opt.value : opt))
+          .filter((n) => Number.isFinite(n) && n > 0)
+          .filter((n) => (
+            (durConstraint.fixed === undefined || n === Number(durConstraint.fixed))
+            && (!Array.isArray(durConstraint.only) || durConstraint.only.some((a) => Number(a) === n))
+            && (!hasMinBound || n >= minBound)
+            && (!hasMaxBound || n <= maxBound)
+          )),
+      )].sort((a, b) => a - b)
+    : [];
+
+  const minDur = hasDeclaredOptions
+    ? (durationOptions.length > 0 ? durationOptions[0] : null)
+    : (hasMinBound ? minBound : 4);
+  const maxDur = hasDeclaredOptions
+    ? (durationOptions.length > 0 ? durationOptions[durationOptions.length - 1] : null)
+    : (hasMaxBound ? maxBound : 15);
+  const stepDur = Number.isFinite(Number(durDef.range?.step ?? durDef.step)) ? Number(durDef.range?.step ?? durDef.step) : 1;
+  const preferredDur = Number(durDef.defaultValue ?? durDef.default);
+  const defaultDuration = hasDeclaredOptions
+    ? (durationOptions.length > 0
+        ? (durationOptions.includes(preferredDur) ? preferredDur : durationOptions[0])
+        : null)
+    : (Number.isFinite(preferredDur)
+        ? Math.min(maxDur, Math.max(minDur, preferredDur))
+        : Math.min(maxDur, Math.max(minDur, 5)));
+
+  const rawOps = Array.isArray(model?.raw?.operations) && model.raw.operations.length > 0
+    ? model.raw.operations.map((op) => VIDEO_OP_LABELS[op?.id || op] || op?.label || String(op?.id || op)).filter(Boolean)
+    : [];
+  const operations = rawOps.length > 0 ? [...new Set(rawOps)] : DEFAULT_VIDEO_OPERATIONS;
+
+  return {
+    aspectRatio,
+    resolution,
+    duration: {
+      min: minDur,
+      max: maxDur,
+      step: stepDur,
+      defaultValue: defaultDuration,
+      options: hasDeclaredOptions ? durationOptions : null,
+    },
+    operations,
+  };
+}
+
 /** Prefer the catalog's declared default without changing channel identity or order. */
 export function defaultMediaChannel(model) {
   const channels = (model?.channels || []).filter((channel) => channel.enabled !== false);

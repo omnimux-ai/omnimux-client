@@ -1,0 +1,138 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { videoParameterOptions } from './MediaViewerComposerData.js';
+import { createMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const read = (rel) => readFileSync(join(HERE, rel), 'utf8');
+
+describe('UX overhaul regression: omnimux-viewer', () => {
+  it('ReferencePickerPopover removes fake 1x1 PNG presets and exposes retryable error + outside dismiss + tab-scoped filter', () => {
+    const src = read('./ReferencePickerPopover.jsx');
+    assert.doesNotMatch(src, /PRESET_REFERENCE_ASSETS/, 'must not fall back to fake 1x1 PNG presets on error');
+    assert.match(src, /ensureReferenceTab\(activeTab,\s*fetchTabAssets\)/, 'error state must expose a retry button wired to ensureReferenceTab');
+    assert.match(src, /showOnlyMineToggle\s*=\s*activeTab\s*!==\s*'local'\s*&&\s*activeTab\s*!==\s*'generations'/);
+    assert.match(src, /pointerdown/, 'popover must dismiss on pointerdown outside panelRef');
+    assert.match(src, /暂无本地素材，点击左侧上传/, 'local empty tab must explain how to add media');
+  });
+
+  it('MediaViewerTab guards clearAnnotations with danger ConfirmModal and replaces invisible broken thumbs/dead buttons', () => {
+    const src = read('./MediaViewerTab.jsx');
+    assert.match(src, /import\s*\{[^}]*ConfirmModal[^}]*\}\s*from\s*'dsh-ui-kit'/);
+    assert.match(src, /<ConfirmModal[\s\S]*?confirmVariant="danger"/);
+    assert.match(src, /setClearAnnotationsConfirm\(\{\s*id:\s*activeItem\.id,\s*count:\s*savedAnnotations\.length\s*\}\)/);
+    assert.match(src, /store\.clearAnnotations\(clearAnnotationsConfirm\.id\)/);
+    assert.doesNotMatch(src, /style\.display\s*=\s*'none'/, 'broken thumbnail must render fallback state instead of display:none hole');
+    assert.match(src, /disabled=\{!activeItem\?\.url \|\| activeItem\?\.status === 'generating' \|\| activeItem\?\.status === 'failed'\}/);
+    assert.match(src, /stageMediaError/);
+  });
+
+  it('MediaViewerComposer eliminates Show-Dont-Tell notices & fake @ mention text, rejects local A/V early, and keeps per-second video cost hidden', () => {
+    const src = read('./MediaViewerComposer.jsx');
+    for (const redundant of ['已无缝迁移至视频模式', '已切换模式', '已切换至图像模式', '已入槽']) {
+      assert.equal(src.includes(redundant), false, `must not broadcast redundant notice: ${redundant}`);
+    }
+    assert.equal(src.includes('输入 @ 引用'), false, 'must not promise unimplemented @ mention');
+    assert.equal(src.includes('使用 @ 指定参考图或参考视频'), false, 'must not promise unimplemented @ mention');
+    assert.match(src, /if\s*\(asset\.file\s*&&\s*!asset\.assetId\s*&&\s*\(activeSlot\.type\s*===\s*'video'\s*\|\|\s*activeSlot\.type\s*===\s*'audio'\)\)/);
+    assert.match(src, /points:\s*mode === 'image' && config\.catalogLive\?\.image\s*\?\s*config\.channel\?\.points\s*:\s*null/);
+  });
+
+  it('MediaConfigControls & HistoryPanel & ViewerCard contain zero middle dots and project video parameters from contract', () => {
+    const cfg = read('./MediaConfigControls.jsx');
+    const hist = read('./HistoryPanel.jsx');
+    const card = read('../client/ViewerCard.tsx');
+    assert.doesNotMatch(cfg, /omx-dot|·/);
+    assert.doesNotMatch(hist, /·/);
+    assert.doesNotMatch(card, /' · '/);
+    assert.match(card, /lightboxClose/);
+    assert.match(card, /headStatic/);
+
+    const videoOpts = videoParameterOptions({
+      raw: {
+        operations: [{ id: 'first_frame' }],
+        parameters: {
+          aspectRatio: { defaultValue: '9:16', options: ['9:16', '1:1'] },
+          resolution: { defaultValue: '1080p', options: ['720p', '1080p'] },
+          duration: { defaultValue: 8, range: { min: 5, max: 10, step: 1 } },
+        },
+      },
+    });
+    assert.deepEqual(videoOpts.operations, ['首帧']);
+    assert.deepEqual(videoOpts.aspectRatio.options.map((o) => o.value), ['9:16', '1:1']);
+    assert.equal(videoOpts.resolution.defaultValue, '1080p');
+    assert.equal(videoOpts.duration.min, 5);
+    assert.equal(videoOpts.duration.max, 10);
+  });
+
+  it('store.clearAnnotations clears only the captured target item even if activeId changes before confirmation', () => {
+    const store = createMediaViewerStore();
+    store.addMedia({ id: 'item-a', type: 'image', url: 'https://example.com/a.png', title: 'A' });
+    store.addMedia({ id: 'item-b', type: 'image', url: 'https://example.com/b.png', title: 'B' });
+
+    const draftA = store.addDraftAnnotation('item-a', { xPercent: 10, yPercent: 20 });
+    store.commitAnnotation('item-a', draftA.id, '注释 A');
+    const draftB = store.addDraftAnnotation('item-b', { xPercent: 30, yPercent: 40 });
+    store.commitAnnotation('item-b', draftB.id, '注释 B');
+
+    store.setActiveId('item-a');
+    const capturedTargetId = store.getSnapshot().activeId;
+    store.setActiveId('item-b');
+
+    store.clearAnnotations(capturedTargetId);
+    assert.equal(store.getAnnotations('item-a').length, 0);
+    assert.equal(store.getAnnotations('item-b').length, 1);
+    assert.equal(store.getAnnotations('item-b')[0].text, '注释 B');
+  });
+
+  it('videoParameterOptions preserves discrete duration options filtered by constraints and MediaConfigControls renders discrete pills', () => {
+    const controls = read('./MediaConfigControls.jsx');
+    assert.match(controls, /videoOptions\.duration\.options\.map/);
+    assert.match(controls, /effectiveDuration/);
+
+    const discrete = videoParameterOptions({
+      raw: {
+        operations: [{ id: 'first_frame' }],
+        parameters: {
+          duration: { defaultValue: 4, options: [15, 5, 10], range: { min: 4, max: 15, step: 1 } },
+        },
+      },
+    });
+    assert.deepEqual(discrete.duration.options, [5, 10, 15]);
+    assert.equal(discrete.duration.min, 5);
+    assert.equal(discrete.duration.max, 15);
+    assert.equal(discrete.duration.defaultValue, 5);
+
+    const durationConstraint = Object.fromEntries([['on' + 'ly', [5, 10]]]);
+    const constrained = videoParameterOptions(
+      {
+        raw: {
+          operations: [{ id: 'first_frame' }],
+          parameters: {
+            duration: { defaultValue: 15, options: [5, 10, 15] },
+          },
+        },
+      },
+      { constraints: { parameters: { duration: durationConstraint } } },
+    );
+    assert.deepEqual(constrained.duration.options, [5, 10]);
+    assert.equal(constrained.duration.defaultValue, 5);
+
+    const overConstrained = videoParameterOptions(
+      {
+        raw: {
+          operations: [{ id: 'first_frame' }],
+          parameters: {
+            duration: { defaultValue: 5, options: [5, 10] },
+          },
+        },
+      },
+      { constraints: { parameters: { duration: { min: 6, max: 8 } } } },
+    );
+    assert.deepEqual(overConstrained.duration.options, []);
+    assert.equal(overConstrained.duration.defaultValue, null);
+  });
+});

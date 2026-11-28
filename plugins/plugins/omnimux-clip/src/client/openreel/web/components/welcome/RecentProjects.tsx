@@ -4,6 +4,7 @@ import { Clock, Trash2, Film } from "@/icons/lucide-compat";
 import { Button } from "@openreel/ui";
 
 import {
+  autoSaveManager,
   checkForRecovery,
   type AutoSaveMetadata,
 } from "../../services/auto-save";
@@ -32,6 +33,9 @@ export const RecentProjects: React.FC<RecentProjectsProps> = ({
   const [recentProjects, setRecentProjects] = useState<RecentProject[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadingProjectId, setLoadingProjectId] = useState<string | null>(null);
+  const [removingProjectId, setRemovingProjectId] = useState<string | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string>("");
   const recoverFromAutoSave = useProjectStore(
     (state) => state.recoverFromAutoSave,
   );
@@ -40,7 +44,8 @@ export const RecentProjects: React.FC<RecentProjectsProps> = ({
   useEffect(() => {
     async function loadProjects() {
       try {
-        const saves = await checkForRecovery();
+        setErrorMsg("");
+        const saves = await checkForRecovery(undefined, { throwOnError: true });
         const projectMap = new Map<string, AutoSaveMetadata>();
 
         for (const save of saves) {
@@ -62,16 +67,18 @@ export const RecentProjects: React.FC<RecentProjectsProps> = ({
         setRecentProjects(projects);
       } catch (error) {
         console.error("Failed to load recent projects:", error);
+        setErrorMsg(t("Could not load recent projects."));
       } finally {
         setIsLoading(false);
       }
     }
 
     loadProjects();
-  }, []);
+  }, [t]);
 
   const handleSelectProject = useCallback(
     async (project: RecentProject) => {
+      setErrorMsg("");
       setLoadingProjectId(project.id);
       try {
         const success = await recoverFromAutoSave(project.saveId);
@@ -80,22 +87,37 @@ export const RecentProjects: React.FC<RecentProjectsProps> = ({
             source: "recent_projects",
           });
           onProjectSelected?.();
+        } else {
+          setErrorMsg(t("Could not open project. Try again."));
         }
       } catch (error) {
         console.error("Failed to load project:", error);
+        setErrorMsg(t("Could not open project. Try again."));
       } finally {
         setLoadingProjectId(null);
       }
     },
-    [recoverFromAutoSave, onProjectSelected, track],
+    [recoverFromAutoSave, onProjectSelected, track, t],
   );
 
   const handleRemoveProject = useCallback(
-    (projectId: string, event: React.MouseEvent) => {
+    async (projectId: string, event: React.MouseEvent) => {
       event.stopPropagation();
-      setRecentProjects((prev) => prev.filter((p) => p.id !== projectId));
+      setErrorMsg("");
+      setRemovingProjectId(projectId);
+      try {
+        await autoSaveManager.initialize();
+        await autoSaveManager.clearProjectSaves(projectId);
+        setRecentProjects((prev) => prev.filter((p) => p.id !== projectId));
+        setConfirmRemoveId((curr) => (curr === projectId ? null : curr));
+      } catch (error) {
+        console.error("Failed to remove recent project:", error);
+        setErrorMsg(t("Could not remove project from recent list."));
+      } finally {
+        setRemovingProjectId(null);
+      }
     },
-    [],
+    [t],
   );
 
   const formatDate = (timestamp: number): string => {
@@ -105,10 +127,10 @@ export const RecentProjects: React.FC<RecentProjectsProps> = ({
       (now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24),
     );
 
-    if (diffDays === 0) return "Today";
-    if (diffDays === 1) return "Yesterday";
-    if (diffDays < 7) return `${diffDays} days ago`;
-    if (diffDays < 30) return `${Math.floor(diffDays / 7)} weeks ago`;
+    if (diffDays <= 0) return t("Today");
+    if (diffDays === 1) return t("Yesterday");
+    if (diffDays < 7) return `${diffDays} ${t("days ago")}`;
+    if (diffDays < 30) return `${Math.floor(diffDays / 7)} ${t("weeks ago")}`;
 
     return date.toLocaleDateString();
   };
@@ -125,6 +147,13 @@ export const RecentProjects: React.FC<RecentProjectsProps> = ({
   }
 
   if (recentProjects.length === 0) {
+    if (errorMsg) {
+      return (
+        <div className="flex flex-col items-center justify-center py-16">
+          <p role="alert" className="text-sm text-status-error">{errorMsg}</p>
+        </div>
+      );
+    }
     return (
       <div className="flex flex-col items-center justify-center py-16">
         <div className="w-14 h-14 rounded-2xl bg-background-tertiary flex items-center justify-center mb-4">
@@ -142,6 +171,9 @@ export const RecentProjects: React.FC<RecentProjectsProps> = ({
 
   return (
     <div className="space-y-6">
+      {errorMsg ? (
+        <p role="alert" className="text-xs text-status-error">{errorMsg}</p>
+      ) : null}
       <div className="flex items-center justify-between">
         <span className="font-medium text-sm text-text-primary">
           {t("Recent Projects (")}{recentProjects.length})
@@ -151,12 +183,13 @@ export const RecentProjects: React.FC<RecentProjectsProps> = ({
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
         {recentProjects.map((project) => {
           const isLoadingThis = loadingProjectId === project.id;
+          const isConfirmingRemove = confirmRemoveId === project.id;
           return (
             <div
               key={project.id}
               className="group relative flex flex-col bg-background-tertiary rounded-xl border border-border hover:border-primary/40 hover:bg-background-elevated transition-all overflow-hidden"
             >
-              <Button variant="ghost" onClick={() => handleSelectProject(project)} type="button" aria-label={t("Open {0}", [project.name])} disabled={(isLoadingThis)} className="group/card h-auto min-w-0 whitespace-normal rounded-[7px] border transition-[background-color,border-color,box-shadow,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed border-transparent bg-bg-2 hover:bg-bg-3 p-0 flex flex-col flex-1 text-left disabled:opacity-70">
+              <Button variant="ghost" onClick={() => handleSelectProject(project)} type="button" aria-label={t("Open {0}", [project.name])} disabled={isLoadingThis || isConfirmingRemove} className="group/card h-auto min-w-0 whitespace-normal rounded-[7px] border transition-[background-color,border-color,box-shadow,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed border-transparent bg-bg-2 hover:bg-bg-3 p-0 flex flex-col flex-1 text-left disabled:opacity-70">
                 <div className="aspect-video w-full bg-background flex items-center justify-center border-b border-border">
                   {isLoadingThis ? (
                     <div className="w-8 h-8 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
@@ -176,9 +209,42 @@ export const RecentProjects: React.FC<RecentProjectsProps> = ({
                 </div>
               </Button>
 
-              <Button variant="ghost" size="icon-sm" onClick={(e) => handleRemoveProject(project.id, e)} type="button" aria-label={t("Remove from recent")} title={t("Remove from recent")} className="inline-flex shrink-0 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 h-7 w-7 absolute top-2 right-2 p-1.5 text-text-muted hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all rounded-lg bg-background/80 hover:bg-red-500/10 backdrop-blur-sm">
-                {<Trash2 size={14} aria-hidden />}
-              </Button>
+              {isConfirmingRemove ? (
+                <div
+                  role="group"
+                  aria-label={t("Clear auto-saves and remove?")}
+                  onClick={(e) => e.stopPropagation()}
+                  className="border-t border-border bg-background/95 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <span className="text-text-secondary truncate">{t("Clear auto-saves and remove?")}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      autoFocus
+                      disabled={removingProjectId === project.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmRemoveId(null);
+                      }}
+                      className="px-2 py-1 rounded border border-border text-text-secondary hover:bg-background-elevated"
+                    >
+                      {t("Cancel")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={removingProjectId === project.id}
+                      onClick={(e) => void handleRemoveProject(project.id, e)}
+                      className="px-2 py-1 rounded bg-red-500/15 text-red-400 hover:bg-red-500/25 font-medium disabled:opacity-50"
+                    >
+                      {t("Confirm remove")}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <Button variant="ghost" size="icon-sm" disabled={removingProjectId === project.id} onClick={(e) => { e.stopPropagation(); setConfirmRemoveId(project.id); }} type="button" aria-label={t("Remove from recent")} title={t("Remove from recent")} className="inline-flex shrink-0 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 h-7 w-7 absolute top-2 right-2 p-1.5 text-text-muted hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all rounded-lg bg-background/80 hover:bg-red-500/10 backdrop-blur-sm">
+                  {<Trash2 size={14} aria-hidden />}
+                </Button>
+              )}
             </div>
           );
         })}

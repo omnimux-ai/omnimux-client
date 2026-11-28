@@ -74,7 +74,7 @@ import { useExecutionStore } from '../../../store/executionStore';
 import { useCanvasStore, useIsMultiSelected } from '../../../store/canvasStore';
 import { useTextStageStore } from '../../../store/textStageStore';
 import { useT } from '../../../i18n';
-import { toast } from '../../../ui';
+import { toast, CustomSelect } from '../../../ui';
 import type { ApiUpstream, CapabilityCatalog, NodeExecutionApiStatus } from '../../../../shared/api';
 import { draftFromRealPath, nativePathOf } from '../../utils/localFileDraft.ts';
 import { planImportNodeFill } from '../../utils/resourcePickerPolicy.ts';
@@ -1660,19 +1660,17 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       {selected && !isMultiSelected && (materialType === 'text' || materialType === 'video') && (
         <div
           className="wf-material-node__capability nodrag nopan"
-          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 2px 0', fontSize: 10, color: 'var(--dsw-alias-label-tertiary, #71717a)' }}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 2px 0', fontSize: 10, color: 'var(--dsw-alias-label-tertiary)' }}
           onClick={(event) => event.stopPropagation()}
         >
           <span>{t('node.output')}</span>
-          <select
+          <CustomSelect
             value={typeof nodeData.outputCapabilityId === 'string' ? nodeData.outputCapabilityId : nodeData.selectedTool}
-            onChange={(event) => updateNodeData({ outputCapabilityId: event.target.value })}
-            style={{ background: 'transparent', border: '1px solid var(--dsw-alias-border-l2, rgba(255,255,255,.12))', borderRadius: 5, color: 'var(--dsw-alias-label-secondary, #a1a1aa)', fontSize: 10, padding: '2px 4px' }}
-          >
-            {outputCapabilityOptions.map((tool) => (
-              <option key={tool.id} value={tool.id}>{t(tool.labelKey)}</option>
-            ))}
-          </select>
+            options={outputCapabilityOptions.map((tool) => ({ value: tool.id, label: t(tool.labelKey) }))}
+            onChange={(value) => updateNodeData({ outputCapabilityId: String(value) })}
+            variant="ghost"
+            popupMatchSelectWidth={false}
+          />
         </div>
       )}
 

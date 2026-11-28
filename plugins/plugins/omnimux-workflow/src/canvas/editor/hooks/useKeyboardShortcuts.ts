@@ -88,6 +88,7 @@ export function isStrictSingleMod(
 export interface ShortcutContext {
   hasSelection?: boolean;
   isAssetsOpen?: boolean;
+  hasOpenModal?: boolean;
 }
 
 /**
@@ -110,6 +111,13 @@ export function resolveKeyboardShortcutAction(
     target &&
     (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
   ) {
+    return null;
+  }
+
+  const domModalOpen =
+    typeof document !== 'undefined' &&
+    Boolean(document.querySelector('.wf-modal-overlay, [aria-modal="true"]'));
+  if (context.hasOpenModal || domModalOpen) {
     return null;
   }
 

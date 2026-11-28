@@ -83,9 +83,7 @@ test('CanvasEditor handleGroupSelected 打组防御闭环与选区过滤契约',
 
   // 3. topLevelNodes.length >= 2 时调用 groupNodes 并在失败时 toast.error 闭环
   assert.match(editorSrc, /const groupId = groupNodes\(topLevelNodes\.map\(\(n\) => n\.id\), t\('group\.defaultTitle'\)\);/);
-  assert.match(editorSrc, /if \(groupId\) \{/);
-  assert.match(editorSrc, /toast\.success\(t\('group\.toast\.grouped'\)\);/);
-  assert.match(editorSrc, /\} else \{/);
+  assert.match(editorSrc, /if \(!groupId\)/);
   assert.match(editorSrc, /toast\.error\(t\('group\.toast\.failed'\)\);/);
 });
 

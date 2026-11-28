@@ -52,7 +52,7 @@ export function useCanvasClipboard(
         data: {},
         node: { selected: false },
       })),
-    });
+    }, { undoStep: true });
   }, []);
 
   const duplicateSelectedNodes = useCallback(() => {
@@ -63,8 +63,12 @@ export function useCanvasClipboard(
   const deleteSelectedNodes = useCallback(() => {
     const state = useCanvasStore.getState();
     const nodeIds = state.nodes.filter((node) => node.selected).map((node) => node.id);
-    if (nodeIds.length === 0) return;
-    state.applyCanvasInputMutation({ removeNodeIds: nodeIds });
+    const edgeIds = state.edges.filter((edge) => edge.selected).map((edge) => edge.id);
+    if (nodeIds.length === 0 && edgeIds.length === 0) return;
+    state.applyCanvasInputMutation(
+      { removeNodeIds: nodeIds, removeEdgeIds: edgeIds },
+      { undoStep: true },
+    );
   }, []);
 
   const selectAllNodes = useCallback(() => {

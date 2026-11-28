@@ -78,7 +78,7 @@ function BreadcrumbChevron() {
   )
 }
 
-function PromptModal({ open, title, placeholder, defaultValue = '', confirmLabel = '确定', cancelLabel = '取消', onClose, onConfirm }) {
+function PromptModal({ open, title, placeholder, defaultValue = '', confirmLabel = '保存', cancelLabel = '取消', onClose, onConfirm }) {
   const [value, setValue] = useState(defaultValue)
   useEffect(() => {
     if (open) setValue(defaultValue)
@@ -947,11 +947,6 @@ export function ProjectLibraryPage(props) {
                 variant="underline"
                 items={[
                   { id: 'local', label: t('projects.localTab') || '本地项目' },
-                  {
-                    id: 'featured',
-                    label: t('workflow.tab.featured') || '共创项目（即将上线）',
-                    disabled: true,
-                  },
                   { id: 'apps', label: t('workflow.tab.aiApps') || 'AI应用' },
                 ]}
                 activeId={libraryTab}

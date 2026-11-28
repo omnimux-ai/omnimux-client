@@ -196,7 +196,7 @@ export function resolveVoiceLabel(option: VoiceCatalogOption | undefined): strin
 export function voiceTagLine(option: VoiceCatalogOption): string {
   const meta = option.meta;
   if (!meta) return '';
-  return splitLabels(meta.category).slice(0, 1).join(' · ');
+  return splitLabels(meta.category)[0] ?? '';
 }
 
 /** 官方试听 preview DTO 的固定用途（与 hub `meta.preview.purpose` 契约一致）。 */

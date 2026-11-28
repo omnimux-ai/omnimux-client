@@ -206,7 +206,7 @@ const SlotWells: React.FC<SlotWellsProps> = (props) => {
         data-slot-edge={occupant?.edgeId}
         data-slot-state={model.state ?? (occupant ? (conflicted ? 'conflict' : 'filled') : 'empty')}
         aria-label={occupant && model.upstream?.label && model.positionLabel
-          ? `${label} · ${model.upstream.label}`
+          ? `${label} / ${model.upstream.label}`
           : occupant ? (model.upstream?.label ?? label)
             : spec.role === 'first_frame' || spec.role === 'last_frame'
               ? t(spec.role === 'first_frame' ? 'input.first' : 'input.last')

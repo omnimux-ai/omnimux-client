@@ -83,19 +83,21 @@ describe('Issue #3012 追加需求：加载态与缩略图', () => {
     assert.match(slice, /opacity:\s*1;/);
   });
 
-  it('离线占位只在「无缓存且请求失败」时使用；加载态为骨架而非占位', () => {
+  it('无缓存且请求失败时渲染可重试错误态；加载态为骨架而非占位', () => {
     assert.match(popoverSrc, /status === 'error'/);
     assert.match(popoverSrc, /showSkeleton/);
     assert.match(popoverSrc, /ensureReferenceTab\(activeTab, fetchTabAssets\)/);
     assert.match(popoverSrc, /subscribeReferenceAssets/);
+    assert.ok(!popoverSrc.includes('PRESET_REFERENCE_ASSETS'), '不得再回退到 1x1 伪造占位图');
     assert.ok(!popoverSrc.includes('setLoading('), '不得再出现单一 loading 布尔');
     assert.ok(!popoverSrc.includes('realData['), '不得再走组件级 state 缓存');
   });
 
-  it('新增可见文字数量为 0：无加载中/失败/重试/toast 等字样', () => {
-    for (const banned of ['加载中', '加载失败', '正在加载', '重新加载', '刷新数据', 'toast', 'Loading']) {
-      assert.equal(popoverSrc.includes(banned), false, `不得出现可见字样/控件: ${banned}`);
+  it('无多余静态状态字样，仅失败时显式提供重试入口且保留核心文案', () => {
+    for (const banned of ['正在加载', '刷新数据', 'toast', 'Loading']) {
+      assert.equal(popoverSrc.includes(banned), false, `不得出现多余字样/控件: ${banned}`);
     }
+    assert.equal(popoverSrc.includes('素材加载失败，请重试'), true, '无缓存请求失败时需给出真实错误反馈');
     assert.equal(popoverSrc.includes('从本地上传'), true, '上传卡文案保持不变');
     assert.equal(popoverSrc.includes('只看我的'), true, '过滤开关文案保持不变');
   });
