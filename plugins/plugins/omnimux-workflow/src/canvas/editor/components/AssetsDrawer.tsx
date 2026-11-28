@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useId } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { stopToolbarNativeEvent } from './toolbarPointerGuard';
 import { toast } from '../../ui';
@@ -208,6 +208,7 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
     | ({ kind: 'prompt'; value: string; error: string; resolve: (value: string | null) => void } & PromptRequest)
     | ({ kind: 'confirm'; resolve: (confirmed: boolean) => void } & ConfirmRequest);
   const [dialogState, setDialogState] = useState<DrawerDialogState | null>(null);
+  const promptInputId = useId();
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
 
@@ -546,8 +547,13 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
       >
         {dialogState?.kind === 'prompt' ? (
           <div>
-            {dialogState.label ? <p className="wf-modal-desc">{dialogState.label}</p> : null}
+            {dialogState.label ? (
+              <label htmlFor={promptInputId} className="wf-modal-desc" style={{ display: 'block' }}>
+                {dialogState.label}
+              </label>
+            ) : null}
             <input
+              id={promptInputId}
               type="text"
               className="wf-modal-input"
               autoFocus
@@ -558,7 +564,7 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
                 setDialogState((prev) => (prev && prev.kind === 'prompt' ? { ...prev, value: nextVal, error: '' } : prev));
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                   e.preventDefault();
                   if (!dialogState.value.trim()) {
                     setDialogState((prev) => (prev && prev.kind === 'prompt' ? { ...prev, error: t('assets.dialog.emptyName') } : prev));

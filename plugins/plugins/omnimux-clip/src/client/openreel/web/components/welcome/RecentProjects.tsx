@@ -214,10 +214,12 @@ export const RecentProjects: React.FC<RecentProjectsProps> = ({
                   role="group"
                   aria-label={t("Clear auto-saves and remove?")}
                   onClick={(e) => e.stopPropagation()}
-                  className="border-t border-border bg-background/95 px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  className="border-t border-border bg-background/95 px-3 py-2.5 flex flex-col gap-2 text-xs"
                 >
-                  <span className="text-text-secondary truncate">{t("Clear auto-saves and remove?")}</span>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <p className="m-0 text-text-secondary leading-snug whitespace-normal break-words">
+                    {t("Clear auto-saves and remove?")}
+                  </p>
+                  <div className="flex items-center justify-end gap-1.5 flex-wrap">
                     <button
                       type="button"
                       autoFocus

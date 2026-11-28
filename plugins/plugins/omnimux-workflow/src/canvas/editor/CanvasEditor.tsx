@@ -79,6 +79,7 @@ import {
   formatGroupDeleteConfirmMessage,
   planAlignLayout,
   planSingleNodeDeletion,
+  planViewportSpawnPosition,
   projectGroupDimensions,
   projectGroupVisibility,
   type PendingGroupDelete,
@@ -249,6 +250,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   // 执行队列面板开关（Issue 3625）：面板为纯只读消费，不参与调度。
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [pendingDeleteGroup, setPendingDeleteGroup] = useState<PendingGroupDelete | null>(null);
+  const canvasContainerRef = useRef<HTMLDivElement>(null);
   const nodeCreateCounter = useRef(0);
   const viewportTransform = useStore((s) => s.transform);
 
@@ -378,22 +380,30 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     };
   }, [setNodes]);
 
+  const getCanvasScreenCenter = useCallback(() => {
+    const rect = canvasContainerRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+    if (typeof window !== 'undefined') {
+      return { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    }
+    return { x: 640, y: 360 };
+  }, []);
+
   const handleInsertTemplate = useCallback(async (templateId: string) => {
     const result = await getTemplate(templateId);
     if (!result.ok || !result.body.template) {
       toast.error(result.body.message || result.body.error || t('template.toast.loadFailed'));
       return;
     }
-    const origin = screenToFlowPosition({
-      x: window.innerWidth / 2,
-      y: window.innerHeight / 2,
-    });
+    const origin = screenToFlowPosition(getCanvasScreenCenter());
     const instantiated = planInstantiateTemplate(result.body.template, origin);
     applyCanvasInputMutation({
       addNodes: instantiated.nodes,
       addEdges: instantiated.edges,
     }, { undoStep: true });
-  }, [applyCanvasInputMutation, screenToFlowPosition, t]);
+  }, [applyCanvasInputMutation, screenToFlowPosition, getCanvasScreenCenter, t]);
 
   const handleGroupSelected = useCallback(() => {
     const topLevelNodes = selectedRegularNodes.filter((n) => !n.parentId);
@@ -708,26 +718,19 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   // 「导入素材」：先弹系统选文件器，确认后再按文件落导入节点；取消则不建空节点。
   const getViewportSpawnPosition = useCallback(
     (index: number) => {
-      const col = index % 3;
-      const row = Math.floor(index / 3) % 3;
-      const offsetX = (col - 1) * 48;
-      const offsetY = (row - 1) * 40;
-      if (typeof screenToFlowPosition === 'function' && typeof window !== 'undefined') {
-        const center = screenToFlowPosition({
-          x: window.innerWidth / 2,
-          y: window.innerHeight / 2,
+      if (typeof screenToFlowPosition === 'function') {
+        const center = screenToFlowPosition(getCanvasScreenCenter());
+        return planViewportSpawnPosition({
+          center,
+          existingNodes: useCanvasStore.getState().nodes,
         });
-        return {
-          x: Math.round(center.x - 160 + offsetX),
-          y: Math.round(center.y - 120 + offsetY),
-        };
       }
       return {
         x: 120 + (index % 3) * 420,
         y: 120 + Math.floor(index / 3) * 360,
       };
     },
-    [screenToFlowPosition],
+    [screenToFlowPosition, getCanvasScreenCenter],
   );
 
   const handleAddNode = useCallback(
@@ -988,6 +991,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
 
   return (
     <div
+      ref={canvasContainerRef}
       className="wf-canvas-editor"
       data-pointer-mode={pointerMode}
       style={{ position: 'relative', height: '100%' }}

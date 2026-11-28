@@ -735,7 +735,7 @@ export function formatGroupDeleteConfirmMessage(
     ? templates.multi
       .replace('{groups}', String(plan.groupIds.length))
       .replace('{descendants}', String(plan.descendantCount))
-    : templates.single.replace('{name}', plan.groupTitle || plan.groupIds[0] || '');
+    : templates.single.replace('{name}', () => plan.groupTitle || plan.groupIds[0] || '');
   const extraParts: string[] = [];
   if (plan.extraNodeIds.length > 0) {
     extraParts.push(templates.extraNodes.replace('{count}', String(plan.extraNodeIds.length)));
@@ -744,8 +744,66 @@ export function formatGroupDeleteConfirmMessage(
     extraParts.push(templates.extraEdges.replace('{count}', String(plan.removeEdgeIds.length)));
   }
   if (extraParts.length === 0) return base;
-  const suffix = templates.extraSuffix.replace('{extras}', extraParts.join(templates.extraJoiner));
+  const suffix = templates.extraSuffix.replace('{extras}', () => extraParts.join(templates.extraJoiner));
   return `${base}${suffix}`;
+}
+
+export interface ViewportSpawnOptions {
+  center: { x: number; y: number };
+  existingNodes?: ReadonlyArray<Pick<Node, 'type' | 'parentId' | 'position' | 'width' | 'height' | 'measured'>>;
+  nodeWidth?: number;
+  nodeHeight?: number;
+  gap?: number;
+}
+
+const SPAWN_COL_OFFSETS = [0, 1, -1] as const;
+
+/**
+ * Pick the first viewport-centered 3-column shelf position that does not
+ * collide with existing top-level canvas nodes, avoiding fixed-modulo overlaps.
+ */
+export function planViewportSpawnPosition(options: ViewportSpawnOptions): { x: number; y: number } {
+  const nodeWidth = options.nodeWidth ?? 320;
+  const nodeHeight = options.nodeHeight ?? 240;
+  const gap = options.gap ?? 36;
+  const stepX = nodeWidth + gap;
+  const stepY = nodeHeight + gap;
+  const pad = Math.floor(gap / 2);
+  const baseX = Math.round(options.center.x - nodeWidth / 2);
+  const baseY = Math.round(options.center.y - nodeHeight / 2);
+
+  const occupied = (options.existingNodes ?? [])
+    .filter((node) => !node.parentId && node.type !== 'group' && node.position)
+    .map((node) => ({
+      x: node.position.x,
+      y: node.position.y,
+      width: node.measured?.width ?? node.width ?? nodeWidth,
+      height: node.measured?.height ?? node.height ?? nodeHeight,
+    }));
+
+  const maxAttempts = occupied.length + 32;
+  for (let slot = 0; slot < maxAttempts; slot += 1) {
+    const colOffset = SPAWN_COL_OFFSETS[slot % 3] ?? 0;
+    const row = Math.floor(slot / 3);
+    const candidateX = baseX + colOffset * stepX;
+    const candidateY = baseY + row * stepY;
+    const intersects = occupied.some((box) => (
+      candidateX < box.x + box.width + pad
+      && candidateX + nodeWidth + pad > box.x
+      && candidateY < box.y + box.height + pad
+      && candidateY + nodeHeight + pad > box.y
+    ));
+    if (!intersects) {
+      return { x: candidateX, y: candidateY };
+    }
+  }
+
+  const fallbackSlot = occupied.length;
+  const fallbackColOffset = SPAWN_COL_OFFSETS[fallbackSlot % 3] ?? 0;
+  return {
+    x: baseX + fallbackColOffset * stepX,
+    y: baseY + Math.floor(fallbackSlot / 3) * stepY,
+  };
 }
 
 /**

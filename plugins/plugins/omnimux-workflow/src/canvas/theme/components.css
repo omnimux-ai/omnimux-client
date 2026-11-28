@@ -5786,8 +5786,15 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   font-size: 13px;
+  font-family: inherit;
   box-sizing: border-box;
   margin-top: 10px;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.wf-modal-input::placeholder {
+  color: var(--dsw-alias-label-secondary);
+  opacity: 0.7;
 }
 
 .wf-modal-input:focus {

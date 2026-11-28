@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { makeClipT } from './i18n/translate.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const read = (rel) => readFileSync(join(HERE, rel), 'utf8')
@@ -39,6 +40,9 @@ describe('UX overhaul regression: omnimux-clip', () => {
     assert.match(src, /t\("Yesterday"\)/)
     assert.match(src, /t\("days ago"\)/)
     assert.match(src, /t\("weeks ago"\)/)
+    assert.match(src, /role="group"[\s\S]*?flex flex-col gap-2/)
+    assert.match(src, /<p[^>]*break-words[^>]*>\s*\{t\("Clear auto-saves and remove\?"\)\}/)
+    assert.doesNotMatch(src, /<span[^>]*truncate[^>]*>\{t\("Clear auto-saves and remove\?"\)\}/)
   })
 
   it('RecoveryDialog requires two-step confirmation before clearing all saved projects', () => {
@@ -56,5 +60,20 @@ describe('UX overhaul regression: omnimux-clip', () => {
     assert.match(ingestion, /pending\.set\(failKey,\s*\{\s*item,\s*returning:\s*false\s*\}\)/)
     assert.match(ingestion, /importCanvasFile\(entry\.item,\s*scope,\s*entry\.returning\)/)
     assert.match(ingestion, /importPending\(\[\[id,\s*entry\]\]\)/)
+  })
+
+  it('PreviewProxyControls removes middle dots in both zh and en locales', () => {
+    const controls = read('./openreel/web/components/editor/PreviewProxyControls.tsx')
+    assert.equal(controls.includes('·'), false, 'PreviewProxyControls must contain zero middle dots')
+
+    const enT = makeClipT('en')
+    const zhT = makeClipT('zh')
+    assert.equal(enT('Creating proxy ({0}%)', [42]), 'Creating proxy (42%)')
+    assert.equal(zhT('Creating proxy ({0}%)', [42]), '正在创建代理 42%')
+    assert.equal(enT('Proxy ready'), 'Proxy ready')
+    assert.equal(zhT('Proxy ready'), '代理已就绪')
+    assert.equal(zhT('Up to 540p (Faster)'), '最高 540p（更快）')
+    assert.equal(zhT('Up to 720p (Balanced)'), '最高 720p（均衡）')
+    assert.equal(zhT('Up to 1080p (Clearer)'), '最高 1080p（更清晰）')
   })
 })

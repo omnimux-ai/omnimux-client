@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { toast } from '../../../../ui';
 import zh from '../../../../i18n/dict.zh';
 import type { AssetItem, CanvasNodeItem, ViewMode } from '../types';
@@ -177,7 +177,7 @@ async function handleMoveToNode(
   const names = folders.map((folder) => folder.name).join(' / ') || t('assets.dialog.rootFolder');
   const target = await requestPrompt?.({
     title: t('assets.dialog.moveTitle'),
-    label: t('assets.dialog.moveLabel').replace('{folders}', names),
+    label: t('assets.dialog.moveLabel').replace('{folders}', () => names),
     defaultValue: folders[0]?.name || '',
     placeholder: t('assets.dialog.movePlaceholder'),
     confirmLabel: t('assets.dialog.moveConfirm'),
@@ -229,7 +229,7 @@ async function handleDeleteNode(
   const confirmed = requestConfirm
     ? await requestConfirm({
         title: t(titleKey),
-        message: t('assets.dialog.deleteMessage').replace('{name}', item.name),
+        message: t('assets.dialog.deleteMessage').replace('{name}', () => item.name),
         confirmLabel: t(confirmKey),
         danger: true,
       })

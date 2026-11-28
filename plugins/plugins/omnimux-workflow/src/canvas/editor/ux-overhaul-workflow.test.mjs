@@ -12,6 +12,7 @@ import {
   formatGroupDeleteConfirmMessage,
   planCanvasSelectionDeletion,
   planSingleNodeDeletion,
+  planViewportSpawnPosition,
 } from './utils/nodeVisualMath.ts';
 import { createPageRenameTracker } from './components/pageRenameTracker.ts';
 import { resolveKeyboardShortcutAction } from './hooks/useKeyboardShortcuts.ts';
@@ -48,6 +49,7 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.doesNotMatch(src, /useState\(\(\)\s*=>\s*KNOWN_OFFICIAL_MODELS\)/);
     assert.doesNotMatch(src, /normalizeCatalogModels\(KNOWN_OFFICIAL_MODELS/);
     assert.doesNotMatch(src, /\.\.\.\(KNOWN_OFFICIAL_MODELS\.video/);
+    assert.doesNotMatch(src, /export const KNOWN_OFFICIAL_MODELS/);
   });
 
   it('CanvasEditor & useCanvasClipboard & HeaderControls enforce undoStep, top-level grid align, viewport spawn, and visible undo/redo', () => {
@@ -408,14 +410,15 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     const modalInputCss = css.slice(css.indexOf('.wf-modal-input'), css.indexOf('.wf-modal-error'));
     assert.ok(modalInputCss.includes('.wf-modal-input:focus-visible'));
     assert.doesNotMatch(modalInputCss, /--dsw-alias-border-focus\b|outline:\s*none\b/);
+    assert.match(modalInputCss, /--dsw-alias-bg-layer-2/);
+    assert.match(modalInputCss, /--dsw-alias-label-primary/);
     assert.match(modalInputCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-focus-ring-color,\s*var\(--dsw-alias-state-business-primary\)/);
     assert.match(modalInputCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-alias-border-selected/);
 
     const tableCss = read('src/canvas/theme/table-node.css');
-    const tableModalCss = tableCss.slice(tableCss.indexOf('.wf-modal-input'), tableCss.indexOf('.wf-modal-select-wrapper'));
-    assert.doesNotMatch(tableModalCss, /outline:\s*none\b/);
-    assert.match(tableModalCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-focus-ring-color,\s*var\(--dsw-alias-state-business-primary\)/);
-    assert.match(tableModalCss, /\.wf-modal-input:focus-visible\s*\{[\s\S]*--dsw-alias-border-selected/);
+    const tableModalSection = tableCss.slice(tableCss.indexOf('5. 【添加/编辑列】'), tableCss.indexOf('.wf-modal-select-wrapper'));
+    assert.doesNotMatch(tableCss, /^\s*\.wf-modal-input\s*\{/m);
+    assert.doesNotMatch(tableModalSection, /color:\s*#f4f4f5\b/);
 
     const zhTemplates = {
       single: zh['group.deleteConfirm'],
@@ -464,6 +467,20 @@ describe('UX overhaul regression: omnimux-workflow', () => {
       ),
       'Are you sure you want to delete 2 selected groups? All 3 nodes inside them will be deleted. 1 selected edge(s) will also be removed.',
     );
+    assert.equal(
+      formatGroupDeleteConfirmMessage(
+        { groupIds: ['grp-dollar'], groupTitle: '$& Group', extraNodeIds: [], removeEdgeIds: [], descendantCount: 1 },
+        zhTemplates,
+      ),
+      '确定要删除分组「$& Group」吗？组内节点将一并移除。',
+    );
+    assert.equal(
+      formatGroupDeleteConfirmMessage(
+        { groupIds: ['grp-dollar'], groupTitle: '$& Group', extraNodeIds: [], removeEdgeIds: [], descendantCount: 1 },
+        enTemplates,
+      ),
+      'Are you sure you want to delete group "$& Group"? All nodes in it will be deleted.',
+    );
 
     const editor = read('src/canvas/editor/CanvasEditor.tsx');
     const modalBlock = editor.slice(editor.lastIndexOf('<CustomModal'));
@@ -497,15 +514,19 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.equal(en['assets.dialog.emptyName'], 'Name cannot be empty');
   });
 
-  it('AssetsDrawer dialog callers localize prompts and confirms across both zh and en', async () => {
+  it('AssetsDrawer dialog callers localize prompts and confirms across both zh and en and preserve literal $& patterns', async () => {
     const drawerSrc = read('src/canvas/editor/components/AssetsDrawer.tsx');
     const menuHandlersSrc = read('src/canvas/editor/components/assets/drawer/drawerMenuHandlers.ts');
     const importSvcSrc = read('src/canvas/editor/components/assets/drawer/assetsImportService.ts');
 
+    assert.match(menuHandlersSrc, /^import type React from 'react';/m);
     assert.match(drawerSrc, /executeAssetMenuAction\(action,\s*item,\s*\{[\s\S]*?\bt\b[\s\S]*?\}\)/);
     assert.match(drawerSrc, /executeFolderMenuAction\(action,\s*item,\s*\{[\s\S]*?\bt\b[\s\S]*?\}\)/);
     assert.match(drawerSrc, /createNewSubject\(subjectLibrary,\s*guard,\s*ticket,\s*requestPrompt,\s*t\)/);
     assert.match(drawerSrc, /executeCreateFolder\(\{\s*guard,\s*projectAssets,\s*requestPrompt,\s*t\s*\}\)/);
+    assert.match(drawerSrc, /!e\.nativeEvent\.isComposing/);
+    assert.match(drawerSrc, /<label htmlFor=\{promptInputId\}/);
+    assert.match(drawerSrc, /<input[\s\S]*?id=\{promptInputId\}/);
     assert.doesNotMatch(menuHandlersSrc, /title:\s*['"`][一-龥]|confirmLabel:\s*['"`][一-龥]/);
     assert.doesNotMatch(importSvcSrc, /title:\s*['"`][一-龥]|confirmLabel:\s*['"`][一-龥]/);
 
@@ -547,131 +568,158 @@ describe('UX overhaul regression: omnimux-workflow', () => {
       `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`,
     );
 
-    const prompts = [];
-    const confirms = [];
-    const requestPrompt = async (req) => {
-      prompts.push(req);
-      return null;
-    };
-    const requestConfirm = async (req) => {
-      confirms.push(req);
-      return false;
-    };
-    const enT = (key) => en[key] ?? key;
     const guard = { capture: () => ({}), isCurrent: () => true };
     const projectAssets = {
-      assets: [{ id: 'fld-1', name: 'Footage', type: 'folder' }],
+      assets: [{ id: 'fld-1', name: '$&Footage', type: 'folder' }],
       moveNode: async () => true,
       deleteNode: async () => true,
       renameFolder: async () => true,
       mkdir: async () => true,
     };
-    const assetItem = { id: 'asset-1', name: 'hero.png', type: 'image' };
-    const folderItem = { id: 'fld-2', name: 'Scenes', type: 'folder' };
-
-    await mod.executeAssetMenuAction('move-to', assetItem, {
-      guard,
-      ticket: {},
-      insertToConversation: () => {},
-      projectAssets,
-      requestPrompt,
-      requestConfirm,
-      t: enT,
-    });
-    await mod.executeAssetMenuAction('delete', assetItem, {
-      guard,
-      ticket: {},
-      insertToConversation: () => {},
-      projectAssets,
-      requestPrompt,
-      requestConfirm,
-      t: enT,
-    });
-    await mod.executeFolderMenuAction('rename', folderItem, {
-      guard,
-      ticket: {},
-      projectAssets,
-      requestPrompt,
-      requestConfirm,
-      t: enT,
-    });
-    await mod.executeFolderMenuAction('move-to', folderItem, {
-      guard,
-      ticket: {},
-      projectAssets,
-      requestPrompt,
-      requestConfirm,
-      t: enT,
-    });
-    await mod.executeFolderMenuAction('delete', folderItem, {
-      guard,
-      ticket: {},
-      projectAssets,
-      requestPrompt,
-      requestConfirm,
-      t: enT,
-    });
-    await mod.createNewSubject({ createSubject: async () => null }, guard, {}, requestPrompt, enT);
-    await mod.executeCreateFolder({ guard, projectAssets, requestPrompt, t: enT });
-
-    assert.equal(prompts.length, 5);
-    assert.equal(confirms.length, 2);
-
-    assert.deepEqual(prompts[0], {
-      title: en['assets.dialog.moveTitle'],
-      label: en['assets.dialog.moveLabel'].replace('{folders}', 'Footage'),
-      defaultValue: 'Footage',
-      placeholder: en['assets.dialog.movePlaceholder'],
-      confirmLabel: en['assets.dialog.moveConfirm'],
-    });
-    assert.deepEqual(prompts[1], {
-      title: en['assets.dialog.renameFolderTitle'],
-      label: en['assets.dialog.folderNameLabel'],
-      defaultValue: 'Scenes',
-      placeholder: en['assets.dialog.folderNamePlaceholder'],
-      confirmLabel: en['assets.dialog.save'],
-    });
-    assert.deepEqual(prompts[2], {
-      title: en['assets.dialog.moveTitle'],
-      label: en['assets.dialog.moveLabel'].replace('{folders}', 'Footage'),
-      defaultValue: 'Footage',
-      placeholder: en['assets.dialog.movePlaceholder'],
-      confirmLabel: en['assets.dialog.moveConfirm'],
-    });
-    assert.deepEqual(prompts[3], {
-      title: en['assets.dialog.newSubjectTitle'],
-      label: en['assets.dialog.subjectNameLabel'],
-      defaultValue: en['assets.dialog.newSubjectDefault'],
-      placeholder: en['assets.dialog.subjectNamePlaceholder'],
-      confirmLabel: en['assets.dialog.create'],
-    });
-    assert.deepEqual(prompts[4], {
-      title: en['assets.dialog.newFolderTitle'],
-      label: en['assets.dialog.folderNameLabel'],
-      defaultValue: en['assets.dialog.newFolderDefault'],
-      placeholder: en['assets.dialog.newFolderPlaceholder'],
-      confirmLabel: en['assets.dialog.create'],
-    });
-    assert.deepEqual(confirms[0], {
-      title: en['assets.dialog.deleteAssetTitle'],
-      message: en['assets.dialog.deleteMessage'].replace('{name}', 'hero.png'),
-      confirmLabel: en['assets.dialog.deleteAssetConfirm'],
-      danger: true,
-    });
-    assert.deepEqual(confirms[1], {
-      title: en['assets.dialog.deleteFolderTitle'],
-      message: en['assets.dialog.deleteMessage'].replace('{name}', 'Scenes'),
-      confirmLabel: en['assets.dialog.deleteFolderConfirm'],
-      danger: true,
-    });
-
+    const assetItem = { id: 'asset-1', name: '$&.png', type: 'image' };
+    const folderItem = { id: 'fld-2', name: '$&Scenes', type: 'folder' };
     const cjk = /[一-龥]/;
-    for (const req of [...prompts, ...confirms]) {
-      for (const field of [req.title, req.label, req.message, req.defaultValue, req.placeholder, req.confirmLabel]) {
-        if (typeof field === 'string') {
-          assert.equal(cjk.test(field), false, `English dialog request leaked CJK: ${field}`);
+
+    const runs = [
+      { label: 'default-zh', translator: undefined, dict: zh, expectNoCjk: false },
+      { label: 'explicit-zh', translator: (key) => zh[key] ?? key, dict: zh, expectNoCjk: false },
+      { label: 'explicit-en', translator: (key) => en[key] ?? key, dict: en, expectNoCjk: true },
+    ];
+
+    for (const run of runs) {
+      const prompts = [];
+      const confirms = [];
+      const requestPrompt = async (req) => {
+        prompts.push(req);
+        return null;
+      };
+      const requestConfirm = async (req) => {
+        confirms.push(req);
+        return false;
+      };
+
+      const assetOpts = {
+        guard,
+        ticket: {},
+        insertToConversation: () => {},
+        projectAssets,
+        requestPrompt,
+        requestConfirm,
+        ...(run.translator ? { t: run.translator } : {}),
+      };
+      const folderOpts = {
+        guard,
+        ticket: {},
+        projectAssets,
+        requestPrompt,
+        requestConfirm,
+        ...(run.translator ? { t: run.translator } : {}),
+      };
+
+      await mod.executeAssetMenuAction('move-to', assetItem, assetOpts);
+      await mod.executeAssetMenuAction('delete', assetItem, assetOpts);
+      await mod.executeFolderMenuAction('rename', folderItem, folderOpts);
+      await mod.executeFolderMenuAction('move-to', folderItem, folderOpts);
+      await mod.executeFolderMenuAction('delete', folderItem, folderOpts);
+      await mod.createNewSubject({ createSubject: async () => null }, guard, {}, requestPrompt, run.translator);
+      await mod.executeCreateFolder({ guard, projectAssets, requestPrompt, ...(run.translator ? { t: run.translator } : {}) });
+
+      assert.equal(prompts.length, 5, run.label);
+      assert.equal(confirms.length, 2, run.label);
+
+      assert.deepEqual(prompts[0], {
+        title: run.dict['assets.dialog.moveTitle'],
+        label: run.dict['assets.dialog.moveLabel'].replace('{folders}', () => '$&Footage'),
+        defaultValue: '$&Footage',
+        placeholder: run.dict['assets.dialog.movePlaceholder'],
+        confirmLabel: run.dict['assets.dialog.moveConfirm'],
+      }, run.label);
+      assert.deepEqual(prompts[1], {
+        title: run.dict['assets.dialog.renameFolderTitle'],
+        label: run.dict['assets.dialog.folderNameLabel'],
+        defaultValue: '$&Scenes',
+        placeholder: run.dict['assets.dialog.folderNamePlaceholder'],
+        confirmLabel: run.dict['assets.dialog.save'],
+      }, run.label);
+      assert.deepEqual(prompts[2], {
+        title: run.dict['assets.dialog.moveTitle'],
+        label: run.dict['assets.dialog.moveLabel'].replace('{folders}', () => '$&Footage'),
+        defaultValue: '$&Footage',
+        placeholder: run.dict['assets.dialog.movePlaceholder'],
+        confirmLabel: run.dict['assets.dialog.moveConfirm'],
+      }, run.label);
+      assert.deepEqual(prompts[3], {
+        title: run.dict['assets.dialog.newSubjectTitle'],
+        label: run.dict['assets.dialog.subjectNameLabel'],
+        defaultValue: run.dict['assets.dialog.newSubjectDefault'],
+        placeholder: run.dict['assets.dialog.subjectNamePlaceholder'],
+        confirmLabel: run.dict['assets.dialog.create'],
+      }, run.label);
+      assert.deepEqual(prompts[4], {
+        title: run.dict['assets.dialog.newFolderTitle'],
+        label: run.dict['assets.dialog.folderNameLabel'],
+        defaultValue: run.dict['assets.dialog.newFolderDefault'],
+        placeholder: run.dict['assets.dialog.newFolderPlaceholder'],
+        confirmLabel: run.dict['assets.dialog.create'],
+      }, run.label);
+      assert.deepEqual(confirms[0], {
+        title: run.dict['assets.dialog.deleteAssetTitle'],
+        message: run.dict['assets.dialog.deleteMessage'].replace('{name}', () => '$&.png'),
+        confirmLabel: run.dict['assets.dialog.deleteAssetConfirm'],
+        danger: true,
+      }, run.label);
+      assert.deepEqual(confirms[1], {
+        title: run.dict['assets.dialog.deleteFolderTitle'],
+        message: run.dict['assets.dialog.deleteMessage'].replace('{name}', () => '$&Scenes'),
+        confirmLabel: run.dict['assets.dialog.deleteFolderConfirm'],
+        danger: true,
+      }, run.label);
+
+      assert.ok(prompts[0].label.includes('$&Footage'), 'literal $& folder name preserved');
+      assert.ok(confirms[0].message.includes('$&.png'), 'literal $& asset name preserved');
+
+      if (run.expectNoCjk) {
+        for (const req of [...prompts, ...confirms]) {
+          for (const field of [req.title, req.label, req.message, req.defaultValue, req.placeholder, req.confirmLabel]) {
+            if (typeof field === 'string') {
+              assert.equal(cjk.test(field), false, `English dialog request leaked CJK: ${field}`);
+            }
+          }
         }
       }
     }
+  });
+
+  it('planViewportSpawnPosition centers inside canvas container and places consecutive nodes without overlap', () => {
+    const editorSrc = read('src/canvas/editor/CanvasEditor.tsx');
+    assert.match(editorSrc, /canvasContainerRef\.current\?\.getBoundingClientRect\(\)/);
+    assert.match(editorSrc, /<div\s+ref=\{canvasContainerRef\}\s+className="wf-canvas-editor"/);
+    assert.match(editorSrc, /planViewportSpawnPosition\(/);
+
+    const first = planViewportSpawnPosition({ center: { x: 500, y: 400 }, existingNodes: [] });
+    assert.deepEqual(first, { x: 340, y: 280 });
+
+    const placed = [];
+    for (let i = 0; i < 15; i += 1) {
+      const pos = planViewportSpawnPosition({ center: { x: 500, y: 400 }, existingNodes: placed });
+      placed.push({ id: `n-${i}`, type: 'material', position: pos, width: 320, height: 240 });
+    }
+
+    for (let i = 0; i < placed.length; i += 1) {
+      for (let j = i + 1; j < placed.length; j += 1) {
+        const a = placed[i];
+        const b = placed[j];
+        const overlaps = (
+          a.position.x < b.position.x + b.width + 18
+          && a.position.x + a.width + 18 > b.position.x
+          && a.position.y < b.position.y + b.height + 18
+          && a.position.y + a.height + 18 > b.position.y
+        );
+        assert.equal(overlaps, false, `node ${i} and node ${j} must not overlap`);
+      }
+    }
+
+    const panned = planViewportSpawnPosition({ center: { x: 3000, y: 2000 }, existingNodes: placed });
+    assert.deepEqual(panned, { x: 2840, y: 1880 });
   });
 });

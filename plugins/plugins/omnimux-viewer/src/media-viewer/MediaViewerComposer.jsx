@@ -534,8 +534,6 @@ export function MediaViewerComposer({
       closePopovers();
       setPickerOpen(false);
 
-      let migrated = false;
-
       if (newMode === 'video') {
         // 图像 -> 视频：即时推导图像槽，寻找第一张图片素材迁移为视频首帧
         const currentImgSlots = slotPlan(model, 'image');
@@ -582,7 +580,6 @@ export function MediaViewerComposer({
                 }],
               };
             });
-            migrated = true;
           }
         }
         setMode('video');
@@ -627,7 +624,6 @@ export function MediaViewerComposer({
                 }],
               };
             });
-            migrated = true;
           }
         }
         setMode('image');
