@@ -199,16 +199,36 @@ export function videoParameterOptions(model, channel) {
   const hasMinBound = Number.isFinite(minBound);
   const hasMaxBound = Number.isFinite(maxBound);
 
-  const hasDeclaredOptions = Array.isArray(durDef.options) && durDef.options.length > 0;
+  const modelStep = Number(durDef.range?.step ?? durDef.step);
+  const stepDur = Number.isFinite(modelStep) && modelStep > 0 ? modelStep : 1;
+
+  const rawOptions = Array.isArray(durDef.options)
+    ? durDef.options.map((opt) => Number(opt && typeof opt === 'object' ? opt.value : opt))
+    : [];
+  const positiveDeclaredOptions = [...new Set(
+    rawOptions.filter((n) => Number.isFinite(n) && n > 0),
+  )].sort((a, b) => a - b);
+
+  const hasDeclaredRange = hasModelMin && hasModelMax;
+  const hasPositiveDiscreteModel = positiveDeclaredOptions.length > 0;
+  const isAutoOnlyWithoutRange = !hasDeclaredRange && !hasMinBound && !hasMaxBound
+    && rawOptions.length > 0 && !hasPositiveDiscreteModel;
+
   const fixedNum = durConstraint.fixed === undefined || durConstraint.fixed === null || durConstraint.fixed === ''
     ? NaN
     : Number(durConstraint.fixed);
   const hasFixed = Number.isFinite(fixedNum);
   const hasOnly = Array.isArray(durConstraint.only);
-  const isDiscreteDuration = hasDeclaredOptions || hasFixed || hasOnly;
+  const isDiscreteDuration = hasPositiveDiscreteModel || hasFixed || hasOnly || isAutoOnlyWithoutRange;
 
-  const rawCandidates = hasDeclaredOptions
-    ? durDef.options.map((opt) => Number(opt && typeof opt === 'object' ? opt.value : opt))
+  const matchesModelStep = (n) => {
+    if (hasPositiveDiscreteModel || !hasModelMin || !(stepDur > 0)) return true;
+    const steps = (n - modelMin) / stepDur;
+    return Math.abs(steps - Math.round(steps)) < 1e-9;
+  };
+
+  const rawCandidates = hasPositiveDiscreteModel
+    ? positiveDeclaredOptions
     : hasOnly
       ? durConstraint.only.map((opt) => Number(opt))
       : hasFixed
@@ -224,12 +244,19 @@ export function videoParameterOptions(model, channel) {
             && (!hasOnly || durConstraint.only.some((a) => Number(a) === n))
             && (!hasMinBound || n >= minBound)
             && (!hasMaxBound || n <= maxBound)
+            && matchesModelStep(n)
           )),
       )].sort((a, b) => a - b)
     : [];
 
-  const effectiveMin = hasMinBound ? minBound : 4;
-  const effectiveMax = hasMaxBound ? maxBound : Math.max(15, effectiveMin);
+  const rawEffectiveMin = hasMinBound ? minBound : 4;
+  const rawEffectiveMax = hasMaxBound ? maxBound : Math.max(15, rawEffectiveMin);
+  const effectiveMin = !isDiscreteDuration && hasModelMin && stepDur > 0
+    ? modelMin + Math.ceil((rawEffectiveMin - modelMin - 1e-9) / stepDur) * stepDur
+    : rawEffectiveMin;
+  const effectiveMax = !isDiscreteDuration && hasModelMin && stepDur > 0
+    ? modelMin + Math.floor((rawEffectiveMax - modelMin + 1e-9) / stepDur) * stepDur
+    : rawEffectiveMax;
   const impossibleContinuousRange = !isDiscreteDuration && effectiveMin > effectiveMax;
   const useDiscreteOutput = isDiscreteDuration || impossibleContinuousRange;
 
@@ -239,15 +266,22 @@ export function videoParameterOptions(model, channel) {
   const maxDur = useDiscreteOutput
     ? (durationOptions.length > 0 ? durationOptions[durationOptions.length - 1] : null)
     : effectiveMax;
-  const stepDur = Number.isFinite(Number(durDef.range?.step ?? durDef.step)) ? Number(durDef.range?.step ?? durDef.step) : 1;
   const preferredDur = Number(durDef.defaultValue ?? durDef.default);
-  const defaultDuration = useDiscreteOutput
-    ? (durationOptions.length > 0
-        ? (durationOptions.includes(preferredDur) ? preferredDur : durationOptions[0])
-        : null)
-    : (Number.isFinite(preferredDur)
-        ? Math.min(effectiveMax, Math.max(effectiveMin, preferredDur))
-        : Math.min(effectiveMax, Math.max(effectiveMin, 5)));
+  let defaultDuration;
+  if (useDiscreteOutput) {
+    defaultDuration = durationOptions.length > 0
+      ? (durationOptions.includes(preferredDur) ? preferredDur : durationOptions[0])
+      : null;
+  } else {
+    const baseDefault = Number.isFinite(preferredDur) && preferredDur > 0 ? preferredDur : 5;
+    const clamped = Math.min(effectiveMax, Math.max(effectiveMin, baseDefault));
+    if (hasModelMin && stepDur > 0 && !matchesModelStep(clamped)) {
+      const nearest = modelMin + Math.round((clamped - modelMin) / stepDur) * stepDur;
+      defaultDuration = Math.min(effectiveMax, Math.max(effectiveMin, nearest));
+    } else {
+      defaultDuration = clamped;
+    }
+  }
 
   const rawOps = Array.isArray(model?.raw?.operations) && model.raw.operations.length > 0
     ? model.raw.operations.map((op) => VIDEO_OP_LABELS[op?.id || op] || op?.label || String(op?.id || op)).filter(Boolean)

@@ -693,7 +693,6 @@ export function AppTab(props) {
       const resp = await fetch('/omnimux/model-catalog')
       if (!resp.ok) {
         if (isLatest()) {
-          setModelCatalog(null)
           setCatalogStatus('error')
         }
         return
@@ -704,13 +703,11 @@ export function AppTab(props) {
           setModelCatalog(data)
           setCatalogStatus('ready')
         } else {
-          setModelCatalog(null)
           setCatalogStatus('error')
         }
       }
     } catch {
       if (isLatest()) {
-        setModelCatalog(null)
         setCatalogStatus('error')
       }
     }
@@ -1093,6 +1090,13 @@ export function AppTab(props) {
     }
 
     const effectiveSelectedModelId = selectedModelObj?.id || ''
+    if (showModelSelector && selectedModel && !selectedModelObj) {
+      setErrors((prev) => ({
+        ...prev,
+        __model__: '所选模型当前不可用，请重试加载目录或重选模型',
+      }))
+      return
+    }
     const effectiveFormValues = { ...formValues }
     for (const [key, prop] of Object.entries(properties)) {
       const mapping = manifest?.fieldMappings?.[key]
@@ -1575,39 +1579,21 @@ export function AppTab(props) {
                   </div>
 
                   {(catalogStatus === 'error' || (catalogStatus === 'ready' && availableModels.length === 0)) && (
-                    <div
-                      role="alert"
-                      className="omx-apptab-catalog-error"
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        marginTop: 6,
-                        padding: '6px 10px',
-                        borderRadius: 8,
-                        fontSize: 12,
-                        color: 'var(--dsw-alias-label-secondary)',
-                        border: '1px solid var(--dsw-alias-border-l2)',
-                        background: 'var(--dsw-alias-bg-layer-1)',
-                      }}
-                    >
+                    <div role="alert" className="omx-apptab-catalog-error">
                       <span>模型目录暂不可用</span>
-                      <button
+                      <button // exempt-ui01 ai-app-ui-spec inline catalog retry action
                         type="button"
+                        className="omx-apptab-catalog-retry-btn"
                         onClick={() => { void loadCatalog() }}
-                        style={{
-                          border: 'none',
-                          background: 'transparent',
-                          color: 'var(--dsw-alias-brand-primary)',
-                          cursor: 'pointer',
-                          fontSize: 12,
-                          fontWeight: 500,
-                          padding: '2px 4px',
-                        }}
                       >
                         重试
                       </button>
+                    </div>
+                  )}
+                  {errors.__model__ && (
+                    <div className="omx-apptab-error-text">
+                      <IconAlert size={14} />
+                      <span>{errors.__model__}</span>
                     </div>
                   )}
 
@@ -1655,23 +1641,19 @@ export function AppTab(props) {
                       })}
                       {availableModels.length === 0 && !defaultModelName && (
                         <div
-                          className="omx-apptab-select-option"
-                          style={{ cursor: 'default', justifyContent: 'space-between' }}
+                          className="omx-apptab-select-option omx-apptab-select-option--static"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <span className="omx-apptab-model-sub">
                             {catalogStatus === 'loading' ? '加载模型目录中...' : '模型目录暂不可用'}
                           </span>
                           {catalogStatus !== 'loading' && (
-                            <button
+                            <button // exempt-ui01 ai-app-ui-spec inline catalog retry action
                               type="button"
-                              onClick={() => { void loadCatalog() }}
-                              style={{
-                                border: 'none',
-                                background: 'transparent',
-                                color: 'var(--dsw-alias-brand-primary)',
-                                cursor: 'pointer',
-                                fontSize: 12,
+                              className="omx-apptab-catalog-retry-btn"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                void loadCatalog()
                               }}
                             >
                               重试

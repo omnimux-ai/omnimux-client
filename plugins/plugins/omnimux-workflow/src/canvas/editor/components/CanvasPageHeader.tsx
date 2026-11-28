@@ -23,6 +23,7 @@ import {
 } from '../../bridge/apiClient';
 import { stopToolbarNativeEvent } from './toolbarPointerGuard';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
+import { createPageRenameTracker } from './pageRenameTracker.ts';
 
 export interface CanvasPageHeaderProps {
   workspaceId: string | null;
@@ -44,7 +45,7 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
   const popoverRef = useRef<HTMLDivElement>(null);
   const capsuleRef = useRef<HTMLDivElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
-  const renameSeqByPageRef = useRef<Map<string, number>>(new Map());
+  const renameTrackerRef = useRef(createPageRenameTracker());
 
   // 1. 根据当前 workspaceId 获取项目与创作页列表
   const loadPages = useCallback(async () => {
@@ -53,6 +54,7 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
       const res = await fetchProjectPages(workspaceId);
       if (res.ok && res.body && Array.isArray(res.body.pages) && res.body.pages.length > 0) {
         setPageError(null);
+        renameTrackerRef.current.seed(res.body.pages);
         setPages(res.body.pages);
         const matched = res.body.pages.find((p) => p.canvasWorkspaceId === workspaceId);
         if (matched) {
@@ -145,10 +147,9 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
     const prevTitle = pages.find((p) => p.id === pageId)?.title;
     if (prevTitle === trimmed) return;
 
-    const reqSeq = (renameSeqByPageRef.current.get(pageId) ?? 0) + 1;
-    renameSeqByPageRef.current.set(pageId, reqSeq);
+    const reqSeq = renameTrackerRef.current.begin(pageId, prevTitle);
 
-    // 先乐观更新本地；仅最新一次重命名失败时回滚并提示错误
+    // 先乐观更新本地；仅最新一次重命名失败时回滚到服务器最近一次确认标题
     setPageError(null);
     setPages((prev) =>
       prev.map((p) => (p.id === pageId ? { ...p, title: trimmed } : p)),
@@ -156,16 +157,24 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
 
     try {
       const res = await renameProjectPage(workspaceId, pageId, trimmed);
-      if (res && res.ok === false && renameSeqByPageRef.current.get(pageId) === reqSeq) {
-        if (prevTitle !== undefined) {
-          setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, title: prevTitle } : p)));
+      if (res && res.ok === false) {
+        const rollback = renameTrackerRef.current.rollbackIfLatest(pageId, reqSeq);
+        if (rollback.shouldRollback) {
+          if (rollback.confirmedTitle !== undefined) {
+            const restoredTitle = rollback.confirmedTitle;
+            setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, title: restoredTitle } : p)));
+          }
+          setPageError('重命名失败，已恢复原名称');
         }
-        setPageError('重命名失败，已恢复原名称');
+      } else {
+        renameTrackerRef.current.commitSuccess(pageId, reqSeq, trimmed);
       }
     } catch {
-      if (renameSeqByPageRef.current.get(pageId) === reqSeq) {
-        if (prevTitle !== undefined) {
-          setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, title: prevTitle } : p)));
+      const rollback = renameTrackerRef.current.rollbackIfLatest(pageId, reqSeq);
+      if (rollback.shouldRollback) {
+        if (rollback.confirmedTitle !== undefined) {
+          const restoredTitle = rollback.confirmedTitle;
+          setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, title: restoredTitle } : p)));
         }
         setPageError('重命名失败，已恢复原名称');
       }
@@ -198,6 +207,7 @@ export const CanvasPageHeader: React.FC<CanvasPageHeaderProps> = memo(({
           : [...pages, newPage];
 
         setPages(updatedPages);
+        renameTrackerRef.current.recordPages(updatedPages);
         setActivePageId(newPage.id);
         setIsOpen(false);
 

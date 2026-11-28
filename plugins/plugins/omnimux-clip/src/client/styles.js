@@ -223,6 +223,46 @@ html:not([data-dsh-product-stage]) .omnimux-clip-stage[data-clip-mode="canvas"][
     transform: none;
   }
 }
+.omnimux-clip-error-boundary {
+  padding: 24px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: center;
+}
+.omnimux-clip-error-title {
+  margin: 0;
+  font-size: 16px;
+  color: var(--dsw-alias-state-error-primary);
+}
+.omnimux-clip-error-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-clip-error-details {
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-clip-error-summary {
+  cursor: pointer;
+}
+.omnimux-clip-error-pre {
+  margin-top: 8px;
+  font-size: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-mask-1);
+  overflow: auto;
+  white-space: pre-wrap;
+  max-height: 180px;
+}
 `
 
 export function injectClipStyles() {

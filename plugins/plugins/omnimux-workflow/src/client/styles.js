@@ -1334,6 +1334,37 @@ export const WORKFLOW_CSS = `
 .omx-apptab-select-option.is-selected .omx-apptab-model-name {
   color: var(--dsw-alias-brand-primary);
 }
+.omx-apptab-select-option--static {
+  cursor: default;
+  justify-content: space-between;
+}
+.omx-apptab-catalog-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.omx-apptab-catalog-retry-btn {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 6px;
+  color: var(--dsw-alias-brand-primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 2px 6px;
+}
+.omx-apptab-catalog-retry-btn:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
 .omx-apptab-model-sub {
   font-size: 11px;
   line-height: 1.2;

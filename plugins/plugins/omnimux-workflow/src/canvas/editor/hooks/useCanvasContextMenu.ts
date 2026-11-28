@@ -10,6 +10,7 @@ import type { Node } from '@xyflow/react';
 import { useCanvasStore } from '../../store/canvasStore';
 import type { ContextMenuAction, ContextMenuContext } from '../components/ContextMenu';
 import type { CanvasAddNodeType } from '../components/addNodePalette';
+import { descendantIdsOfGroup } from '../utils/nodeVisualMath';
 
 export interface MenuState {
   x: number;
@@ -178,7 +179,10 @@ export function useCanvasContextMenu(deps: CanvasContextMenuDeps) {
             if (target?.selected) {
               deleteSelectedNodes();
             } else {
-              state.applyCanvasInputMutation({ removeNodeIds: [context.nodeId] });
+              const removeNodeIds = target?.type === 'group'
+                ? [context.nodeId, ...descendantIdsOfGroup(state.nodes, context.nodeId)]
+                : [context.nodeId];
+              state.applyCanvasInputMutation({ removeNodeIds }, { undoStep: true });
             }
           } else {
             deleteSelectedNodes();

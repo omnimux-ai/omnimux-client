@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { voiceTagLine } from './components/MaterialNode/ConfigPanel/audioParams/voicePickerModel.ts';
 import { planFocusCanvasNode, findCollapsedAncestorGroupIds, FOCUS_NODE_OFFSET } from './utils/focusCanvasNode.ts';
-import { collectVisibleSelectedGraphIds } from './utils/nodeVisualMath.ts';
+import { collectVisibleSelectedGraphIds, descendantIdsOfGroup } from './utils/nodeVisualMath.ts';
+import { createPageRenameTracker } from './components/pageRenameTracker.ts';
 import { resolveKeyboardShortcutAction } from './hooks/useKeyboardShortcuts.ts';
 import { buildExecutionQueueView } from './components/executionQueue.ts';
 import { useTableStore } from '../store/tableStore.ts';
@@ -33,6 +34,8 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.match(src, /setCatalogStatus\('error'\)/);
     assert.match(src, /模型目录暂不可用/);
     assert.match(src, /重试/);
+    assert.match(src, /className="omx-apptab-catalog-retry-btn"/);
+    assert.doesNotMatch(src, /setModelCatalog\(null\)/);
     assert.doesNotMatch(src, /useState\(\(\)\s*=>\s*KNOWN_OFFICIAL_MODELS\)/);
     assert.doesNotMatch(src, /normalizeCatalogModels\(KNOWN_OFFICIAL_MODELS/);
     assert.doesNotMatch(src, /\.\.\.\(KNOWN_OFFICIAL_MODELS\.video/);
@@ -74,6 +77,7 @@ describe('UX overhaul regression: omnimux-workflow', () => {
   it('ExecutionQueuePanel & CanvasPageHeader hide raw IDs, enable node focus, unify empty state, and roll back failed renames', () => {
     const queue = read('src/canvas/editor/components/ExecutionQueuePanel.tsx');
     const pageHeader = read('src/canvas/editor/components/CanvasPageHeader.tsx');
+    const contextMenuHook = read('src/canvas/editor/hooks/useCanvasContextMenu.ts');
 
     assert.doesNotMatch(queue, /title=\{row\.nodeId\}/);
     assert.match(queue, /title=\{row\.label\}/);
@@ -83,8 +87,11 @@ describe('UX overhaul regression: omnimux-workflow', () => {
 
     assert.match(pageHeader, /pageError/);
     assert.match(pageHeader, /prevTitle/);
-    assert.match(pageHeader, /renameSeqByPageRef/);
+    assert.match(pageHeader, /renameTrackerRef/);
     assert.match(pageHeader, /role="alert"/);
+
+    assert.match(read('src/canvas/editor/CanvasEditor.tsx'), /descendantIdsOfGroup\(nodes,\s*groupId\)/);
+    assert.match(contextMenuHook, /descendantIdsOfGroup\(state\.nodes,\s*context\.nodeId\)/);
   });
 
   it('VersionDrawer, PopoverFieldConfig, ModalColumnEditor, and AssetsDrawer eliminate native confirm/alert/prompt', () => {
@@ -298,5 +305,40 @@ describe('UX overhaul regression: omnimux-workflow', () => {
       ['grp-selected-collapsed', 'sub-child', 'sub-grandchild', 'visible-a', 'visible-b'],
     );
     assert.deepEqual(summary.selectedEdgeIds, ['edge-visible']);
+  });
+
+  it('descendantIdsOfGroup collects nested subgroups and leaves recursively and guards cycles', () => {
+    const nodes = [
+      { id: 'grp-outer', type: 'group', position: { x: 0, y: 0 }, data: {} },
+      { id: 'grp-sub', type: 'group', parentId: 'grp-outer', position: { x: 10, y: 10 }, data: {} },
+      { id: 'leaf-1', type: 'media', parentId: 'grp-sub', position: { x: 20, y: 20 }, data: {} },
+      { id: 'leaf-direct', type: 'media', parentId: 'grp-outer', position: { x: 30, y: 30 }, data: {} },
+      { id: 'outside', type: 'media', position: { x: 400, y: 0 }, data: {} },
+    ];
+    assert.deepEqual(descendantIdsOfGroup(nodes, 'grp-outer'), ['grp-sub', 'leaf-1', 'leaf-direct']);
+
+    const cyclic = [
+      { id: 'g1', type: 'group', parentId: 'g2', position: { x: 0, y: 0 }, data: {} },
+      { id: 'g2', type: 'group', parentId: 'g1', position: { x: 0, y: 0 }, data: {} },
+    ];
+    assert.deepEqual(descendantIdsOfGroup(cyclic, 'g1'), ['g2']);
+  });
+
+  it('createPageRenameTracker restores last server-confirmed title across consecutive failed renames', () => {
+    const tracker = createPageRenameTracker();
+    tracker.seed([{ id: 'p1', title: 'A' }]);
+
+    const seqB = tracker.begin('p1', 'A');
+    const seqC = tracker.begin('p1', 'B');
+    assert.deepEqual(tracker.rollbackIfLatest('p1', seqB), { shouldRollback: false, confirmedTitle: undefined });
+    assert.deepEqual(tracker.rollbackIfLatest('p1', seqC), { shouldRollback: true, confirmedTitle: 'A' });
+
+    const seqD = tracker.begin('p1', 'A');
+    const seqE = tracker.begin('p1', 'D');
+    tracker.commitSuccess('p1', seqE, 'E');
+    assert.deepEqual(tracker.rollbackIfLatest('p1', seqD), { shouldRollback: false, confirmedTitle: undefined });
+
+    const seqF = tracker.begin('p1', 'E');
+    assert.deepEqual(tracker.rollbackIfLatest('p1', seqF), { shouldRollback: true, confirmedTitle: 'E' });
   });
 });

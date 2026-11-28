@@ -30,12 +30,12 @@ export class ClipErrorBoundary extends Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div role="alert" style={{ padding: 24, color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-base)', height: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start', justifyContent: 'center' }} /* exempt-ui02: 错误边界兜底容器 */>
-          <h3 style={{ margin: 0, fontSize: 16, color: 'var(--dsw-alias-label-danger, var(--dsw-alias-state-error-primary))' }} /* exempt-ui02: 错误标题 */>剪辑器界面加载失败</h3>
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--dsw-alias-label-secondary)' }} /* exempt-ui02: 错误引导 */>请重试加载；如持续出现可重启工作区后恢复本地草稿。</p>
-          <details style={{ maxWidth: '100%', fontSize: 12, color: 'var(--dsw-alias-label-secondary)' }} /* exempt-ui02: 折叠详情 */>
-            <summary style={{ cursor: 'pointer' }}>查看技术详情</summary>
-            <pre style={{ marginTop: 8, fontSize: 12, padding: 12, borderRadius: 6, background: 'var(--dsw-alias-bg-mask-1)', overflow: 'auto', whiteSpace: 'pre-wrap', maxHeight: 180 }} /* exempt-ui02: 错误调用栈代码块 */>
+        <div role="alert" className="omnimux-clip-error-boundary">
+          <h3 className="omnimux-clip-error-title">剪辑器界面加载失败</h3>
+          <p className="omnimux-clip-error-desc">请重试加载；如持续出现可重启工作区后恢复本地草稿。</p>
+          <details className="omnimux-clip-error-details">
+            <summary className="omnimux-clip-error-summary">查看技术详情</summary>
+            <pre className="omnimux-clip-error-pre">
               {String(this.state.error?.message || this.state.error)}
             </pre>
           </details>

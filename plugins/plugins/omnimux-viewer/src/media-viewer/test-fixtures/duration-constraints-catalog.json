@@ -100,5 +100,73 @@
         }
       }
     }
+  },
+  "seedance25AutoRange": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "text_to_video" }, { "id": "first_frame" }],
+        "parameters": {
+          "duration": {
+            "range": { "min": 4, "max": 30, "step": 1 },
+            "defaultValue": 5,
+            "unit": "s",
+            "allowAuto": true,
+            "options": [{ "value": -1, "label": "自适应 (-1)" }]
+          }
+        }
+      }
+    },
+    "channel": { "constraints": {} }
+  },
+  "rangeStepFixedInvalid": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 4, "range": { "min": 4, "max": 10, "step": 2 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": 5 }
+        }
+      }
+    }
+  },
+  "rangeStepFixedValid": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 4, "range": { "min": 4, "max": 10, "step": 2 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "fixed": 8 }
+        }
+      }
+    }
+  },
+  "rangeStepNarrowed": {
+    "model": {
+      "raw": {
+        "operations": [{ "id": "first_frame" }],
+        "parameters": {
+          "duration": { "defaultValue": 4, "range": { "min": 4, "max": 10, "step": 2 } }
+        }
+      }
+    },
+    "channel": {
+      "constraints": {
+        "parameters": {
+          "duration": { "min": 5, "max": 9 }
+        }
+      }
+    }
   }
 }

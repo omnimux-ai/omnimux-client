@@ -75,6 +75,7 @@ import { CreateWorkflowModal } from './components/CreateWorkflowModal';
 import {
   calculateGroupBounds,
   childIdsOfGroup,
+  descendantIdsOfGroup,
   planAlignLayout,
   projectGroupDimensions,
   projectGroupVisibility,
@@ -1224,8 +1225,8 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
               onClick={() => {
                 if (!pendingDeleteGroup) return;
                 const { groupId } = pendingDeleteGroup;
-                const childIds = new Set(childIdsOfGroup(nodes, groupId));
-                const removeNodeIds = [groupId, ...Array.from(childIds)];
+                const descendantIds = new Set(descendantIdsOfGroup(nodes, groupId));
+                const removeNodeIds = [groupId, ...Array.from(descendantIds)];
                 applyCanvasInputMutation({ removeNodeIds }, { undoStep: true });
                 setPendingDeleteGroup(null);
               }}

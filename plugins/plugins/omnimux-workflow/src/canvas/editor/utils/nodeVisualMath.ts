@@ -502,6 +502,18 @@ export function childIdsOfGroup(nodes: Array<{ id: string; type?: string; parent
     .map((node) => node.id);
 }
 
+/** Collect all descendant IDs (nested subgroups and leaves) under a group, cycle-safe. */
+export function descendantIdsOfGroup<TNode extends Pick<Node, 'id' | 'parentId'>>(
+  nodes: ReadonlyArray<TNode>,
+  groupId: string,
+): string[] {
+  const targets = new Set([groupId]);
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  return nodes
+    .filter((node) => node.id !== groupId && hasAncestorInSet(node, targets, nodeById))
+    .map((node) => node.id);
+}
+
 export const COLLAPSED_GROUP_WIDTH = 220;
 export const COLLAPSED_GROUP_HEIGHT = 44;
 

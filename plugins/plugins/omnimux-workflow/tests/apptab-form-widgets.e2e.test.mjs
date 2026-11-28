@@ -1283,3 +1283,84 @@ test('E2E: 表单多参数（比例、时长、分辨率）跟随模型契约自
     root.unmount()
   })
 })
+
+test('目录刷新返回 503 时保留已校验所选模型并随 __model__ 正常提交', async () => {
+  initDom()
+  const AppTab = await loadAppTab()
+
+  const videoAppManifest = structuredClone(CHASING_PRODUCT_APP)
+  videoAppManifest.appId = 'app-catalog-503-keep-model'
+  videoAppManifest.metadata.category = 'video'
+  delete videoAppManifest.metadata.official
+
+  const host = doc.createElement('div')
+  doc.body.appendChild(host)
+  const root = createRoot(host)
+
+  try {
+    let submittedPayload = null
+    const win = doc.defaultView
+    win.__OMNIMUX_APPS_EXECUTE__ = async (manifest, formValues) => {
+      submittedPayload = { manifest, formValues }
+      return {
+        executionId: 'exec_keep_model_after_503',
+        mediaUrl: 'https://cdn.omnimux.com/keep-model-503.mp4',
+      }
+    }
+
+    act(() => {
+      root.render(
+        React.createElement(AppTab, {
+          seed: {
+            id: 'app_keep_model_503',
+            title: '刷新 503 保持所选模型',
+            extra: { manifest: videoAppManifest },
+          },
+        }),
+      )
+    })
+    await flushCatalogEffects()
+
+    const modelSelectGroup = Array.from(host.querySelectorAll('.omx-apptab-field-group')).find((fg) => (
+      fg.textContent.includes('生成模型')
+    ))
+    assert.ok(modelSelectGroup)
+    const modelTrigger = modelSelectGroup.querySelector('.omx-apptab-select-trigger')
+    assert.ok(modelTrigger)
+    fireClick(modelTrigger)
+    const seedance25Option = Array.from(modelSelectGroup.querySelectorAll('.omx-apptab-select-option')).find((opt) => (
+      opt.textContent.includes('Seedance 2.5')
+    ))
+    assert.ok(seedance25Option)
+    await act(async () => {
+      fireClick(seedance25Option)
+    })
+    assert.match(modelTrigger.textContent, /Seedance 2\.5/)
+
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/omnimux/model-catalog')) {
+        return { ok: false, status: 503, json: async () => ({}) }
+      }
+      return { ok: true, status: 200, json: async () => ({ products: [] }) }
+    }
+    await act(async () => {
+      win.dispatchEvent(new win.Event('omnimux:model-catalog-updated'))
+    })
+    await flushCatalogEffects()
+
+    const errAlert = host.querySelector('.omx-apptab-catalog-error')
+    assert.ok(errAlert, '503 后必须显示可重试错误提示')
+    assert.match(errAlert.textContent, /模型目录暂不可用/)
+    assert.match(modelSelectGroup.querySelector('.omx-apptab-select-trigger').textContent, /Seedance 2\.5/)
+
+    await act(async () => {
+      fireClick(host.querySelector('.omx-apptab-cta-btn'))
+    })
+    await flushCatalogEffects()
+    assert.equal(submittedPayload?.formValues?.__model__, 'seedance-2.5')
+  } finally {
+    act(() => {
+      root.unmount()
+    })
+  }
+})

@@ -54,6 +54,8 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     assert.doesNotMatch(card, /' · '/);
     assert.match(card, /lightboxClose/);
     assert.match(card, /headStatic/);
+    assert.match(card, /className=\{`\$\{CSS\}-lightboxClose`\}[\s\S]*?<svg\b/);
+    assert.doesNotMatch(card, /lightboxClose[\s\S]*?>\s*×\s*</);
 
     const videoOpts = videoParameterOptions({
       raw: {
@@ -155,5 +157,27 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     );
     assert.deepEqual(overConstrained.duration.options, []);
     assert.equal(overConstrained.duration.defaultValue, null);
+
+    const seedanceAutoRange = videoParameterOptions(fixtures.seedance25AutoRange.model, fixtures.seedance25AutoRange.channel);
+    assert.equal(seedanceAutoRange.duration.options, null);
+    assert.equal(seedanceAutoRange.duration.min, 4);
+    assert.equal(seedanceAutoRange.duration.max, 30);
+    assert.equal(seedanceAutoRange.duration.defaultValue, 5);
+
+    const stepInvalid = videoParameterOptions(fixtures.rangeStepFixedInvalid.model, fixtures.rangeStepFixedInvalid.channel);
+    assert.deepEqual(stepInvalid.duration.options, []);
+    assert.equal(stepInvalid.duration.defaultValue, null);
+
+    const stepValid = videoParameterOptions(fixtures.rangeStepFixedValid.model, fixtures.rangeStepFixedValid.channel);
+    assert.deepEqual(stepValid.duration.options, [8]);
+    assert.equal(stepValid.duration.min, 8);
+    assert.equal(stepValid.duration.max, 8);
+    assert.equal(stepValid.duration.defaultValue, 8);
+
+    const stepNarrowed = videoParameterOptions(fixtures.rangeStepNarrowed.model, fixtures.rangeStepNarrowed.channel);
+    assert.equal(stepNarrowed.duration.options, null);
+    assert.equal(stepNarrowed.duration.min, 6);
+    assert.equal(stepNarrowed.duration.max, 8);
+    assert.equal(stepNarrowed.duration.defaultValue, 6);
   });
 });
