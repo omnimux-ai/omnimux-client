@@ -58,8 +58,13 @@ test('track-header.css scopes every selector under .openreel-studio-root with se
   const proBtnDecls = declsBySelector.get(
     '.openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .workspace-track-controls > button',
   )
-  assert.equal(proBtnDecls?.get('width'), '20px')
-  assert.equal(proBtnDecls?.get('height'), '20px')
+  assert.equal(proBtnDecls?.get('width'), '18px')
+  assert.equal(proBtnDecls?.get('height'), '18px')
+
+  const renamingControlsDecls = declsBySelector.get(
+    '.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-header[data-renaming="true"] .workspace-track-controls:not([hidden])',
+  )
+  assert.equal(renamingControlsDecls?.get('display'), 'none')
 })
 
 test('Standalone and Canvas entries load theme/track-header.css between media-gallery-card and simple-mode', () => {

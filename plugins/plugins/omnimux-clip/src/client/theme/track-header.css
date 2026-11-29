@@ -33,6 +33,10 @@
   margin-left: auto;
 }
 
+.openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-header[data-renaming="true"] .workspace-track-controls:not([hidden]) {
+  display: none;
+}
+
 .openreel-studio-root[data-clip-ui-mode="simple"] .editor-shell:not(.editor-compact) .workspace-track-header {
   padding: 0 10px;
   gap: 4px;
@@ -74,15 +78,15 @@
 }
 
 .openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .workspace-track-controls > button {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   min-width: 0;
   border-radius: 4px;
 }
 
 .openreel-studio-root[data-clip-ui-mode="pro"] .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn svg {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
 }
 
 .openreel-studio-root .editor-shell:not(.editor-compact) .workspace-track-controls > button.clip-track-action-btn:hover:not(:disabled) {

@@ -235,6 +235,7 @@ export const TrackHeader: React.FC<TrackHeaderProps> = React.memo(function Track
         data-audio-divider={audioDivider ? "true" : undefined}
         data-active={active ? "true" : undefined}
         data-locked={track.locked ? "true" : undefined}
+        data-renaming={isRenaming ? "true" : undefined}
         draggable={!compact && !isRenaming && !deleteConfirmOpen}
         onDragStart={(e) => onDragStart(e, track.id)}
         onDragOver={onDragOver}
