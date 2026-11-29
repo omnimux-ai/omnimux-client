@@ -410,15 +410,134 @@ export function inferMimeType(asset) {
   if (/\.webp$/i.test(candidate)) return 'image/webp';
   if (/\.gif$/i.test(candidate)) return 'image/gif';
   if (/\.bmp$/i.test(candidate)) return 'image/bmp';
+  if (/\.tiff?$/i.test(candidate)) return 'image/tiff';
+  if (/\.heic$/i.test(candidate)) return 'image/heic';
+  if (/\.heif$/i.test(candidate)) return 'image/heif';
+  if (/\.avif$/i.test(candidate)) return 'image/avif';
   if (/\.mp4$/i.test(candidate)) return 'video/mp4';
   if (/\.webm$/i.test(candidate)) return 'video/webm';
   if (/\.mov$/i.test(candidate)) return 'video/quicktime';
+  if (/\.mpe?g$/i.test(candidate)) return 'video/mpeg';
   if (/\.mp3$/i.test(candidate)) return 'audio/mpeg';
   if (/\.wav$/i.test(candidate)) return 'audio/wav';
   if (/\.ogg$/i.test(candidate)) return 'audio/ogg';
   if (/\.m4a$/i.test(candidate)) return 'audio/mp4';
+  if (/\.flac$/i.test(candidate)) return 'audio/flac';
 
   return '';
+}
+
+const ACCEPT_EXTENSIONS_BY_MIME = Object.freeze({
+  'image/jpeg': ['.jpg', '.jpeg'],
+  'image/png': ['.png'],
+  'image/webp': ['.webp'],
+  'image/gif': ['.gif'],
+  'image/bmp': ['.bmp'],
+  'image/tiff': ['.tif', '.tiff'],
+  'image/heic': ['.heic'],
+  'image/heif': ['.heif'],
+  'image/avif': ['.avif'],
+  'video/mp4': ['.mp4'],
+  'video/quicktime': ['.mov'],
+  'video/webm': ['.webm'],
+  'video/mpeg': ['.mpeg', '.mpg'],
+  'audio/mpeg': ['.mp3'],
+  'audio/wav': ['.wav'],
+  'audio/mp4': ['.m4a'],
+  'audio/ogg': ['.ogg'],
+  'audio/flac': ['.flac'],
+});
+
+const SHORT_LABEL_BY_MIME = Object.freeze({
+  'image/jpeg': 'JPG',
+  'image/png': 'PNG',
+  'image/webp': 'WebP',
+  'image/gif': 'GIF',
+  'image/bmp': 'BMP',
+  'image/tiff': 'TIFF',
+  'image/heic': 'HEIC',
+  'image/heif': 'HEIF',
+  'image/avif': 'AVIF',
+  'video/mp4': 'MP4',
+  'video/quicktime': 'MOV',
+  'video/webm': 'WebM',
+  'video/mpeg': 'MPEG',
+  'audio/wav': 'WAV',
+  'audio/mpeg': 'MP3',
+  'audio/mp4': 'M4A',
+  'audio/ogg': 'OGG',
+  'audio/flac': 'FLAC',
+});
+
+/**
+ * 为 `<input type="file">` 构造对齐当前模型契约的 `accept` 字符串。
+ * 保留模型声明的 `allowedMimes` 并补充常见扩展名，确保 macOS/Chromium 选择框能正确选中 `.mov`/`.heic` 等文件。
+ * @param {object|null} slot
+ * @returns {string}
+ */
+export function acceptForSlot(slot) {
+  const mimes = Array.isArray(slot?.allowedMimes) ? slot.allowedMimes : [];
+  if (mimes.length === 0) {
+    const mediaType = slot?.type === 'video' || slot?.type === 'audio' ? slot.type : 'image';
+    return `${mediaType}/*`;
+  }
+  const tokens = [];
+  const seen = new Set();
+  for (const rawMime of mimes) {
+    const mime = typeof rawMime === 'string' ? rawMime.trim().toLowerCase() : '';
+    if (!mime) continue;
+    if (!seen.has(mime)) {
+      seen.add(mime);
+      tokens.push(mime);
+    }
+    for (const ext of ACCEPT_EXTENSIONS_BY_MIME[mime] ?? []) {
+      if (!seen.has(ext)) {
+        seen.add(ext);
+        tokens.push(ext);
+      }
+    }
+  }
+  if (tokens.length === 0) {
+    const mediaType = slot?.type === 'video' || slot?.type === 'audio' ? slot.type : 'image';
+    return `${mediaType}/*`;
+  }
+  return tokens.join(',');
+}
+
+/**
+ * 格式化槽位的契约限制摘要，供参考选择面板底部展示（不含硬编码，不出现中点分隔符）。
+ * @param {object|null} slot
+ * @returns {{ formatsText: string, formatsTitle: string, sizeText: string, durationText: string }}
+ */
+export function formatSlotFormatSummary(slot) {
+  const mimes = Array.isArray(slot?.allowedMimes) ? slot.allowedMimes : [];
+  const shortNames = [];
+  const seen = new Set();
+  for (const rawMime of mimes) {
+    const mime = typeof rawMime === 'string' ? rawMime.trim().toLowerCase() : '';
+    if (!mime) continue;
+    const label = SHORT_LABEL_BY_MIME[mime] || mime.split('/').pop().toUpperCase();
+    if (!seen.has(label)) {
+      seen.add(label);
+      shortNames.push(label);
+    }
+  }
+  const formatsTitle = shortNames.join('/');
+  const formatsText = shortNames.length > 4
+    ? `${shortNames.slice(0, 4).join('/')} 等${shortNames.length}种`
+    : (formatsTitle || (slot?.type === 'video' ? '常见视频' : slot?.type === 'audio' ? '常见音频' : '常见图片'));
+  const sizeText = Number.isFinite(slot?.maxSizeMb) ? `≤${formatSeconds(slot.maxSizeMb)}MB` : '';
+  let durationText = '';
+  const minDur = Number.isFinite(slot?.minDurationSec) ? slot.minDurationSec : null;
+  const maxDur = Number.isFinite(slot?.durationMax) ? slot.durationMax : null;
+  if (minDur != null && maxDur != null) {
+    durationText = `${formatSeconds(minDur)}-${formatSeconds(maxDur)}s`;
+  } else if (maxDur != null) {
+    durationText = `≤${formatSeconds(maxDur)}s`;
+  } else if (minDur != null) {
+    durationText = `≥${formatSeconds(minDur)}s`;
+  }
+  return { formatsText, formatsTitle: formatsTitle || formatsText, sizeText, durationText };
 }
 
 /** 契约大小口径与提交校验一致：MiB。 */

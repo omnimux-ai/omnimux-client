@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { orderAfterRemoval, rejectionOf } from './media-slot.js';
+import { acceptForSlot, orderAfterRemoval, rejectionOf } from './media-slot.js';
 
 /**
  * 一套素材卡槽。图片、视频、音频共用这一个组件，只换图标和能接收的文件。
@@ -170,7 +170,7 @@ export function MediaSlotGroup({
               {slot.type === 'audio' ? (
                 <span className="omx-slot-audio">{ICONS.audio}</span>
               ) : slot.type === 'video' ? (
-                <video src={item.url} muted />
+                <video src={item.url} muted playsInline preload="metadata" />
               ) : (
                 <img src={item.url} alt="" />
               )}
@@ -228,7 +228,7 @@ export function MediaSlotGroup({
         ref={inputRef}
         className="omx-slot-file"
         type="file"
-        accept={slot.allowedMimes.length > 0 ? slot.allowedMimes.join(',') : `${slot.type}/*`}
+        accept={acceptForSlot(slot)}
         multiple={room - count > 1}
         onChange={(event) => {
           const picked = [...(event.target.files ?? [])];

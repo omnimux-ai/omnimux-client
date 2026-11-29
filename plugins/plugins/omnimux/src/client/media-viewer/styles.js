@@ -1091,6 +1091,7 @@ export const MEDIA_VIEWER_CSS = `
 }
 .omx-slot-card.is-depth-1 { transform: translate(var(--slot-shift), 5px) rotate(-6deg); }
 .omx-slot-card.is-depth-2 { transform: translate(var(--slot-shift), 6px) rotate(5deg); }
+.omx-slot-group.is-open .omx-slot-card { transform: translateX(var(--slot-shift, 0px)); }
 .omx-slot-card.is-hidden { opacity: 0; pointer-events: none; }
 .omx-slot-card img,
 .omx-slot-card video {
@@ -1338,22 +1339,33 @@ button.omx-slot-add:hover,
   gap: 12px;
   width: 100%;
 }
-@media (max-width: 480px) {
-  .omx-mv-prompt-row {
-    flex-direction: column;
-  }
-}
 .omx-mv-prompt-row .omx-slot-row {
   display: flex;
   align-items: flex-start;
   flex-shrink: 0;
   min-height: 56px;
-  padding-bottom: 0;
+  max-width: calc(100% - 140px);
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+  padding: 2px 6px 8px;
+  margin: -2px 0 -8px -6px;
+}
+.omx-mv-prompt-row .omx-slot-row::-webkit-scrollbar {
+  display: none;
 }
 .omx-mv-prompt-row .omx-mv-prompt-box {
   flex: 1 1 auto;
   min-width: 0;
   width: auto;
+}
+@media (max-width: 480px) {
+  .omx-mv-prompt-row {
+    flex-direction: column;
+  }
+  .omx-mv-prompt-row .omx-slot-row {
+    max-width: calc(100% + 6px);
+  }
 }
 .omx-mv-ref-row {
   display: flex;
@@ -2297,19 +2309,30 @@ button.omx-slot-add:hover,
 }
 
 .omx-ref-picker-asset-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   cursor: pointer;
   border-radius: 8px;
   overflow: hidden;
-  transition: transform 0.15s ease;
+  transition: transform 0.15s ease, opacity 0.15s ease;
 }
 
 .omx-ref-picker-asset-card:hover {
   transform: translateY(-2px);
 }
 
+.omx-ref-picker-asset-card.is-incompatible {
+  opacity: 0.48;
+}
+
+.omx-ref-picker-asset-card.is-selected .omx-ref-picker-asset-thumb {
+  border-color: var(--dsw-alias-brand-primary);
+  box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary);
+}
+
 .omx-ref-picker-asset-thumb {
+  position: relative;
   width: 100%;
   height: 90px;
   border-radius: 6px;
@@ -2323,7 +2346,8 @@ button.omx-slot-add:hover,
   aspect-ratio: 1 / 1;
 }
 
-.omx-ref-picker-asset-thumb.is-ratio-square img {
+.omx-ref-picker-asset-thumb.is-ratio-square img,
+.omx-ref-picker-asset-thumb.is-ratio-square video {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -2336,7 +2360,8 @@ button.omx-slot-add:hover,
   justify-content: center;
 }
 
-.omx-ref-picker-asset-thumb.is-ratio-natural img {
+.omx-ref-picker-asset-thumb.is-ratio-natural img,
+.omx-ref-picker-asset-thumb.is-ratio-natural video {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
@@ -2349,8 +2374,146 @@ button.omx-slot-add:hover,
   transition: opacity 0.2s ease;
 }
 
+.omx-ref-picker-asset-thumb video {
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
 .omx-ref-picker-asset-thumb img.is-loaded {
   opacity: 1;
+}
+
+.omx-ref-picker-asset-thumb video.is-loaded {
+  opacity: 1;
+}
+
+.omx-ref-picker-audio-thumb {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.omx-ref-picker-media-badge {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.omx-ref-picker-check-btn {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 4;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+              border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+.omx-ref-picker-check-btn.is-checked {
+  background: var(--dsw-alias-brand-primary);
+  border-color: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-bg-base);
+}
+
+.omx-ref-picker-footer {
+  min-height: 38px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.omx-ref-picker-contract-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.omx-ref-picker-contract-chip {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.omx-ref-picker-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.omx-ref-picker-selected-count {
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.omx-ref-picker-mode-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.omx-ref-picker-mode-btn:hover {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.omx-ref-picker-confirm-btn {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: none;
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-bg-base);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.omx-ref-picker-confirm-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* 首次加载骨架卡：与素材卡同尺寸、同圆角、同间距，灰底 + 轻微扫光 */
@@ -2386,7 +2549,8 @@ button.omx-slot-add:hover,
   .wf-organic-shimmer__mask {
     animation: none;
   }
-  .omx-ref-picker-asset-thumb img {
+  .omx-ref-picker-asset-thumb img,
+  .omx-ref-picker-asset-thumb video {
     transition: none;
     opacity: 1;
   }
@@ -2425,6 +2589,9 @@ button.omx-slot-add:hover,
   .omx-ref-picker-switch-thumb,
   .omx-ref-picker-upload-card,
   .omx-ref-picker-asset-card,
+  .omx-ref-picker-check-btn,
+  .omx-ref-picker-mode-btn,
+  .omx-ref-picker-confirm-btn,
   .omx-media-slot,
   .omx-media-result,
   .omx-media-slot__shimmer-wrap,
