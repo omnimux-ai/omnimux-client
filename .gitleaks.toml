@@ -139,3 +139,11 @@ description = "desktop surplus-session cookie fixtures"
 targetRules = ["generic-api-key"]
 paths = ['''app/dsh-desktop-next/tests/browser-sessions\.spec\.ts$''']
 regexes = ['''dsh-auth-(json|null)=v1\.(bm90LWpzb24|bnVsbA)\.signature''']
+
+# desktop: the vendored ui-conversation patch carries minified source where
+# `i.focus.key` is a property path, not a credential.
+[[allowlists]]
+description = "vendored ui-conversation patch property path"
+targetRules = ["generic-api-key"]
+paths = ['''app/patches/dsh-client-ui-conversation@0\.2\.3-alpha\.2\.patch$''']
+regexes = ['''r=i\.focus\.key''']
