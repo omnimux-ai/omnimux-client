@@ -1,0 +1,48 @@
+{
+  "task": "clip-media-card-gallery",
+  "issue": 472,
+  "environment": "isolated-worktree-loopback-4-plugin-browser-qa",
+  "runtimeErrors": [],
+  "pickerDialog": {
+    "elfPlaceholderPresentAfterLoad": false,
+    "elfNaturalSize": { "w": 540, "h": 960 },
+    "elfObjectFit": "contain",
+    "elfRatioDeltaPct": 0,
+    "pickerTrayRatio": 1.6,
+    "elfContainedInTray": true
+  },
+  "standaloneSimpleDark": {
+    "columns": 2,
+    "rowHeight": 140,
+    "addTrayW": 128,
+    "addTrayH": 80,
+    "addHeightDeltaPx": 0,
+    "rowOverlap": false,
+    "tiles": [
+      { "name": "Landscape-Demo.mp4", "badge": "视频", "trayRatio": 1.6, "objectFit": "contain", "ratioDeltaPct": 0, "fitsInsideTray": true, "hasMiddleDot": false },
+      { "name": "离线缺失示例.mp4", "badge": "视频", "trayRatio": 1.6, "offlineOverlay": true, "missingBadge": true, "hasMiddleDot": false },
+      { "name": "Elf Archer-cover.png", "badge": "图片", "trayRatio": 1.6, "natural": { "w": 540, "h": 960 }, "objectFit": "contain", "ratioDeltaPct": 0, "fitsInsideTray": true, "hasMiddleDot": false },
+      { "name": "Portrait-Reel.mp4", "badge": "视频", "trayRatio": 1.6, "natural": { "w": 320, "h": 568 }, "objectFit": "contain", "ratioDeltaPct": 0.01, "fitsInsideTray": true, "hasMiddleDot": false },
+      { "name": "Square-Poster.png", "badge": "图片", "trayRatio": 1.6, "natural": { "w": 480, "h": 480 }, "objectFit": "contain", "ratioDeltaPct": 0, "fitsInsideTray": true, "hasMiddleDot": false },
+      { "name": "Voiceover.wav", "badge": "音频", "trayRatio": 1.6, "audioWaveformRendered": true, "hasMiddleDot": false }
+    ]
+  },
+  "interactionsAndModes": {
+    "quickAddPlusAddedToTimeline": true,
+    "usedIndicatorShownAfterAdd": true,
+    "dropdownMenuOpaque": true,
+    "lightThemeVerified": true,
+    "proGridModeVerified": true,
+    "proListViewThumbsObjectFitContainCount": 4,
+    "narrowDrawer240pxTrayRatio": 1.6,
+    "canvasSimpleDark": {
+      "uiMode": "simple",
+      "tileCount": 2,
+      "portraitNatural": { "w": 540, "h": 960 },
+      "portraitObjectFit": "contain",
+      "trayRatio": 1.6,
+      "addHeightDeltaPx": 0,
+      "fitsInsideTray": true
+    }
+  }
+}

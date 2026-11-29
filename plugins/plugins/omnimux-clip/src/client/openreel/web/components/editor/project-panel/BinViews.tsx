@@ -143,17 +143,32 @@ export const BinTile: React.FC<{ bin: MediaBin; itemCount: number }> = ({ bin, i
         {...drop.handlers}
         className="workspace-media-tile group relative flex cursor-pointer flex-col"
       >
-        <div
-          className={`workspace-media-thumbnail relative flex items-center justify-center border bg-bg-2 transition-colors ${
-            drop.isOver ? "border-accent bg-accent-soft ring-1 ring-accent/50" : selected ? "border-accent ring-1 ring-accent/40" : "border-border hover:border-border-strong"
-          }`}
-        >
-          <Folder size={34} className="text-fg-3" fill="currentColor" fillOpacity={0.18} style={{ color: getMediaLabel(bin.label)?.color }} aria-hidden />
-          {bin.label && <LabelChip label={t(bin.label)} className="absolute left-1.5 top-1.5" />}
-          <span className="workspace-media-duration">{itemCount} {itemCount === 1 ? t("item") : t("items")}</span>
+        <div className="clip-media-card-tray-wrap">
+          <div
+            data-selected={selected || undefined}
+            data-drop-over={drop.isOver || undefined}
+            className="workspace-media-thumbnail relative transition-colors overflow-hidden"
+          >
+            <div className="clip-media-card-stage">
+              <div className="clip-media-card-placeholder" aria-hidden>
+                <Folder size={20} fill="currentColor" fillOpacity={0.18} style={{ color: getMediaLabel(bin.label)?.color }} />
+              </div>
+            </div>
+            {bin.label && <LabelChip label={t(bin.label)} className="absolute left-1.5 top-1.5 z-[2]" />}
+          </div>
+          <div className="clip-media-card-corner">
+            <span className="clip-media-card-badge">{itemCount} {itemCount === 1 ? t("item") : t("items")}</span>
+          </div>
         </div>
-        <div className="workspace-media-filename truncate text-fg-2" title={bin.name}>
-          {renaming ? <BinNameEditor bin={bin} className="w-full" /> : bin.name}
+        <div className="clip-media-card-body">
+          <div className="clip-media-card-head">
+            <div className="workspace-media-filename" title={bin.name}>
+              {renaming ? <BinNameEditor bin={bin} className="w-full" /> : bin.name}
+            </div>
+          </div>
+          <div className="clip-media-card-meta">
+            <span>{itemCount} {itemCount === 1 ? t("item") : t("items")}</span>
+          </div>
         </div>
       </div>
     </BinContextMenu>

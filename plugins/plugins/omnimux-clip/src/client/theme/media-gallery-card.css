@@ -1,0 +1,336 @@
+/**
+ * OmniMux Clip Media Gallery Card stylesheet.
+ * Mirrors Asset Library 16:10 rounded tray cards with full-frame object-fit: contain
+ * presentation and a detached 2-line footer across both Simple Mode and Pro Mode.
+ * Strictly scoped under .openreel-studio-root using host DSW and OpenReel semantic tokens only.
+ */
+
+.openreel-studio-root .workspace-media-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  letter-spacing: normal;
+}
+
+.openreel-studio-root .clip-media-card-tray-wrap {
+  position: relative;
+  width: 100%;
+  flex: none;
+}
+
+.openreel-studio-root .workspace-media-thumbnail {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2, var(--bg-2)));
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l1, var(--border));
+  transition: box-shadow 0.15s ease;
+}
+
+.openreel-studio-root .workspace-media-tile:hover .workspace-media-thumbnail,
+.openreel-studio-root .workspace-media-tile:focus-within .workspace-media-thumbnail {
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3, var(--border-strong));
+}
+
+.openreel-studio-root .workspace-media-thumbnail[data-selected="true"],
+.openreel-studio-root .workspace-media-thumbnail[data-bridge-imported="true"],
+.openreel-studio-root .workspace-media-tile:hover .workspace-media-thumbnail[data-selected="true"],
+.openreel-studio-root .workspace-media-tile:focus-within .workspace-media-thumbnail[data-selected="true"] {
+  outline: 0;
+  box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary, var(--accent));
+}
+
+.openreel-studio-root .workspace-media-thumbnail[data-missing="true"],
+.openreel-studio-root .workspace-media-tile:hover .workspace-media-thumbnail[data-missing="true"] {
+  box-shadow: inset 0 0 0 2px var(--dsw-alias-state-warn-primary);
+}
+
+.openreel-studio-root .workspace-media-thumbnail[data-drop-over="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary, var(--accent));
+}
+
+/* Definite-height inner stage prevents tall portrait images from stretching flex/aspect containers */
+.openreel-studio-root .clip-media-card-stage {
+  position: absolute;
+  inset: 0;
+  padding: 6px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.openreel-studio-root .clip-media-card-img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  object-position: center;
+  border-radius: 6px;
+  display: block;
+  outline: 1px solid var(--dsw-alias-border-l1, var(--border));
+  outline-offset: -1px;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.openreel-studio-root .workspace-media-tile:hover .clip-media-card-img {
+  transform: scale(1.015);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .openreel-studio-root .workspace-media-tile:hover .clip-media-card-img {
+    transform: none;
+  }
+}
+
+.openreel-studio-root .clip-media-card-placeholder {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base, var(--bg));
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2, var(--border));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+}
+
+.openreel-studio-root .workspace-media-audio-wave {
+  padding: 0 10px;
+}
+
+.openreel-studio-root .clip-media-card-corner {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.openreel-studio-root .clip-media-card-quick-add {
+  pointer-events: auto;
+  opacity: 0;
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--border));
+  background: var(--dsw-alias-bg-base, var(--bg));
+  color: var(--dsw-alias-label-primary, var(--fg));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: opacity 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.openreel-studio-root .workspace-media-tile:hover .clip-media-card-quick-add,
+.openreel-studio-root .workspace-media-tile:focus-within .clip-media-card-quick-add,
+.openreel-studio-root .clip-media-card-quick-add:focus-visible {
+  opacity: 1;
+}
+
+.openreel-studio-root .clip-media-card-quick-add:hover:not(:disabled) {
+  background: var(--dsw-alias-button-primary-fill, var(--accent));
+  border-color: var(--dsw-alias-button-primary-fill, var(--accent));
+  color: var(--dsw-alias-label-primary-foreground, var(--accent-fg));
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .openreel-studio-root .clip-media-card-quick-add {
+    opacity: 1;
+  }
+}
+
+.openreel-studio-root .clip-media-card-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-base, var(--bg));
+  border: 1px solid var(--dsw-alias-border-l2, var(--border));
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.openreel-studio-root .workspace-media-used {
+  left: 7px;
+  top: 7px;
+  z-index: 2;
+  background: var(--dsw-alias-brand-primary, var(--accent));
+}
+
+.openreel-studio-root .clip-media-card-missing {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-base, var(--bg));
+  border: 1px solid var(--dsw-alias-border-l2, var(--border));
+  color: var(--dsw-alias-state-warn-primary);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* Detached 2-line footer (frameless body directly on drawer surface) */
+.openreel-studio-root .clip-media-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 2px;
+  min-width: 0;
+  background: transparent;
+}
+
+.openreel-studio-root .clip-media-card-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 20px;
+}
+
+.openreel-studio-root .clip-media-card-head .workspace-media-filename {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary, var(--fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openreel-studio-root .clip-media-card-head .workspace-media-actions {
+  position: static;
+  top: auto;
+  right: auto;
+  flex: none;
+  width: 20px;
+  min-width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--fg-3));
+  opacity: 0.65;
+  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.openreel-studio-root .workspace-media-tile:hover .clip-media-card-head .workspace-media-actions,
+.openreel-studio-root .workspace-media-tile:focus-within .clip-media-card-head .workspace-media-actions,
+.openreel-studio-root .clip-media-card-head .workspace-media-actions:focus-visible,
+.openreel-studio-root .clip-media-card-head .workspace-media-actions[data-state="open"] {
+  opacity: 1;
+  color: var(--dsw-alias-label-primary, var(--fg));
+}
+
+.openreel-studio-root .clip-media-card-head .workspace-media-actions:hover,
+.openreel-studio-root .clip-media-card-head .workspace-media-actions[data-state="open"] {
+  background: var(--dsw-alias-interactive-bg-hover, var(--hover));
+}
+
+.openreel-studio-root .clip-media-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 16px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary, var(--fg-3));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.openreel-studio-root .clip-media-card-meta > span {
+  flex-shrink: 0;
+}
+
+.openreel-studio-root .clip-media-card-meta > span:last-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Trailing Add media card matches sibling 16:10 tray height exactly */
+.openreel-studio-root .clip-media-add-tile .clip-media-add-tray {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  aspect-ratio: 16 / 10;
+  border-radius: 10px;
+  border: 1px dashed var(--dsw-alias-border-l3, var(--border-strong));
+  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2, var(--bg-2)));
+  color: var(--dsw-alias-label-secondary, var(--fg-2));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.openreel-studio-root .clip-media-add-tile .clip-media-add-tray:hover {
+  border-color: var(--dsw-alias-brand-primary, var(--accent));
+  background: var(--accent-soft);
+  color: var(--dsw-alias-brand-primary, var(--accent));
+}
+
+.openreel-studio-root .clip-media-add-icon {
+  width: 18px;
+  height: 18px;
+  color: inherit;
+  flex-shrink: 0;
+}
+
+.openreel-studio-root .clip-media-add-label {
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 500;
+  color: inherit;
+}
+
+/* List view thumbnail uses contain to match gallery cards */
+.openreel-studio-root .workspace-media-list-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center;
+  border-radius: 4px;
+  display: block;
+}

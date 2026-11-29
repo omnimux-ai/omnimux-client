@@ -4,14 +4,24 @@ import { useProjectPanelStore } from "../../../stores/project-panel-store";
 import { BinTile } from "./BinViews";
 import type { ProjectPanelData } from "./useProjectPanelData";
 
-/** Horizontal padding / column gap / row gap, matching `.workspace-media-grid`. */
-const PAD_X = 10;
-const GAP_X = 8;
-const GAP_Y = 10;
-/** Filename line + the 5px gap below the 16:9 thumbnail. */
-const CAPTION = 20;
-const MIN_TILE_WIDTH = 140;
+/** Horizontal padding / column gap / row gap aligned with 16:10 gallery cards. */
+const PAD_X = 12;
+const GAP_X = 10;
+const GAP_Y = 14;
+/** Detached 2-line footer (6px gap + 20px title row + 2px gap + 16px meta row + 2px buffer). */
+const FOOTER_HEIGHT = 46;
+const MIN_TILE_WIDTH = 136;
+const MIN_TWO_COL_INNER = 180;
 const OVERSCAN_ROWS = 2;
+
+export const GRID_LAYOUT = {
+  PAD_X,
+  GAP_X,
+  GAP_Y,
+  FOOTER_HEIGHT,
+  MIN_TILE_WIDTH,
+  MIN_TWO_COL_INNER,
+} as const;
 
 export interface GridMetrics {
   readonly columns: number;
@@ -19,12 +29,14 @@ export interface GridMetrics {
   readonly rowHeight: number;
 }
 
-/** Pure layout maths (exported for tests): columns from width, fixed row height from the tile width. */
+/** Pure layout maths (exported for tests): columns from width, fixed row height from the 16:10 tile width. */
 export function gridMetrics(width: number): GridMetrics {
   const inner = Math.max(0, width - PAD_X * 2);
-  const columns = Math.max(2, Math.floor((inner + GAP_X) / (MIN_TILE_WIDTH + GAP_X)));
+  const columns = inner < MIN_TWO_COL_INNER
+    ? 1
+    : Math.max(2, Math.floor((inner + GAP_X) / (MIN_TILE_WIDTH + GAP_X)));
   const tileWidth = (inner - GAP_X * (columns - 1)) / columns;
-  return { columns, tileWidth, rowHeight: Math.round((tileWidth * 9) / 16 + CAPTION + GAP_Y) };
+  return { columns, tileWidth, rowHeight: Math.ceil((tileWidth * 10) / 16 + FOOTER_HEIGHT + GAP_Y) };
 }
 
 /** Rows [first, last) to render for a scroll offset and viewport. */
