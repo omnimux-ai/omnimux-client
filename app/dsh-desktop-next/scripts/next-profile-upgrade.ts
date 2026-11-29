@@ -34,6 +34,14 @@ export const DEV_BUNDLE_IDENTIFIER = 'ai.omnimux.desktop.dev'
 export const DEV_USER_DATA_DIRECTORY_NAME = 'OmniMux-Dev'
 export const DESKTOP_NEXT_LAST_HOME_FILE = 'desktop-next-last-home.json'
 
+/** Canonical DSH profile pnpm policy (matches @deepseek-ai/dsh-app-boot initProfile). */
+export const NEXT_PROFILE_PNPM_WORKSPACE = `packages:
+  - .
+
+nodeLinker: hoisted
+autoInstallPeers: false
+`
+
 const CORE_BUNDLE_PREFIX = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] as const
 const OPTIONAL_BUNDLES_CARRIED_OVER = new Set([
   'dshmarket',
@@ -332,7 +340,7 @@ export async function prepareNextManagedProfileGraph(options: {
     }
     const manifestJson = `${JSON.stringify(nextManifest, null, 2)}\n`
     writeFileSync(join(candidateDir, 'package.json'), manifestJson, 'utf8')
-    writeFileSync(join(candidateDir, 'pnpm-workspace.yaml'), 'packages: []\n', 'utf8')
+    writeFileSync(join(candidateDir, 'pnpm-workspace.yaml'), NEXT_PROFILE_PNPM_WORKSPACE, 'utf8')
 
     await options.materialize(candidateDir)
 

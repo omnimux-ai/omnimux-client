@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fakeGitPath, copySyncScripts } from './sync-fixtures.test.mjs'
 
@@ -106,3 +106,315 @@ for (const linker of ['hoisted', 'isolated']) {
     fixture.verify()
   })
 }
+
+function findExecutableOnPath(command, pathValue = process.env.PATH || '') {
+  for (const directory of pathValue.split(delimiter)) {
+    if (!directory) continue
+    const candidate = join(directory, command)
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
+
+test('sync repairs bare packages:[] workspace to hoisted with autoInstallPeers=false and skips host peers', t => {
+  const realCorepack = findExecutableOnPath('corepack')
+  assert.ok(realCorepack, 'corepack must exist on PATH')
+
+  const home = mkdtempSync(join(tmpdir(), 'sync-bare-workspace-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  copySyncScripts(home)
+
+  const syncScript = join(home, 'scripts/sync-stable.sh')
+  const profile = join(home, '.omnimux-dev/profiles/omnimux')
+  const plugins = join(home, 'plugins')
+  const snapshots = join(profile, '.materialize-snapshots/plugins')
+  const kitName = 'dsh-ui-kit'
+  const pluginName = 'omnimux-repeat-fixture'
+
+  mkdirSync(join(snapshots, kitName), { recursive: true })
+  writeFileSync(join(snapshots, kitName, 'package.json'), JSON.stringify({
+    name: kitName, version: '0.1.0', main: 'index.js',
+  }) + '\n')
+  writeFileSync(join(snapshots, kitName, 'index.js'), 'module.exports = { kit: true }\n')
+
+  writeFileSync(join(profile, 'package.json'), JSON.stringify({
+    name: 'bare-workspace-profile',
+    private: true,
+    packageManager: 'pnpm@11.7.0',
+    dependencies: { 'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit' },
+    dsh: { profile: { bundles: [] } },
+  }) + '\n')
+  writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages: []\n')
+
+  const envCapture = join(home, 'corepack-env.log')
+  const wrapperBin = join(home, 'wrapper-bin')
+  mkdirSync(wrapperBin, { recursive: true })
+  const wrapperCorepack = join(wrapperBin, 'corepack')
+  writeFileSync(wrapperCorepack, `#!/bin/bash
+set -eu
+if [ "\${1:-}" = "pnpm" ] && [ "\${2:-}" = "install" ]; then
+  printf 'min_age=%s purge=%s\\n' "\${pnpm_config_minimum_release_age-unset}" "\${pnpm_config_confirm_modules_purge-unset}" >> ${JSON.stringify(envCapture)}
+fi
+exec ${JSON.stringify(realCorepack)} "$@"
+`)
+  chmodSync(wrapperCorepack, 0o755)
+
+  const cleanProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/optimistic_repeat_install|frozen_lockfile|force$/i.test(key) && key !== 'OMNIMUX_SYNC_TARGETS'),
+  )
+  const env = {
+    ...cleanProcessEnv,
+    HOME: home,
+    OMNIMUX_SYNC_VIA: 'internal',
+    OMNIMUX_PLUGINS_DIR: plugins,
+    PATH: `${wrapperBin}:${fakeGitPath(home, home)}`,
+    COREPACK_ENABLE_AUTO_PIN: '0',
+    COREPACK_DEFAULT_TO_LATEST: '0',
+    COREPACK_HOME: process.env.COREPACK_HOME ?? `${process.env.HOME}/.cache/node/corepack`,
+    npm_config_offline: 'true',
+    npm_config_ignore_scripts: 'true',
+    npm_config_ignore_pnpmfile: 'true',
+    npm_config_verify_deps_before_run: 'false',
+    npm_config_manage_package_manager_versions: 'false',
+    npm_config_store_dir: join(home, 'store'),
+    npm_config_cache: join(home, 'cache'),
+    npm_config_userconfig: join(home, 'user.npmrc'),
+    npm_config_globalconfig: join(home, 'global.npmrc'),
+    npm_config_package_import_method: 'copy',
+    CI: 'true',
+  }
+  writeFileSync(env.npm_config_userconfig, '')
+  writeFileSync(env.npm_config_globalconfig, '')
+
+  // Seed initial isolated node_modules + lockfile just like pre-fix upgrade-dev produced.
+  const initialInstall = spawnSync('corepack', ['pnpm', 'install', '--offline', '--ignore-scripts'], {
+    cwd: profile, env, encoding: 'utf8', timeout: 60_000,
+  })
+  assert.equal(initialInstall.status, 0, `${initialInstall.stdout}\n${initialInstall.stderr}`)
+
+  // Materialize a plugin carrying a host peerDependency not present in the offline store.
+  mkdirSync(join(plugins, pluginName), { recursive: true })
+  writeFileSync(join(plugins, pluginName, 'package.json'), JSON.stringify({
+    name: pluginName,
+    version: '1.0.0',
+    main: 'index.js',
+    peerDependencies: { '@deepseek-ai/dsh-tools': '>=0.2.3-alpha.2 <0.3.0-0' },
+  }) + '\n')
+  writeFileSync(join(plugins, pluginName, 'index.js'), "module.exports = { revision: 'repaired' }\n")
+
+  const syncResult = spawnSync('bash', [syncScript, pluginName], {
+    cwd: profile, env, encoding: 'utf8', timeout: 60_000,
+  })
+  assert.equal(syncResult.status, 0, `${syncResult.stdout}\n${syncResult.stderr}`)
+
+  assert.equal(
+    readFileSync(join(profile, 'pnpm-workspace.yaml'), 'utf8'),
+    'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n',
+  )
+  const lockfile = readFileSync(join(profile, 'pnpm-lock.yaml'), 'utf8')
+  assert.match(lockfile, /autoInstallPeers:\s*false/)
+  assert.doesNotMatch(lockfile, /@deepseek-ai\/dsh-tools@/)
+  assert.equal(existsSync(join(profile, 'node_modules', '@deepseek-ai')), false)
+
+  const installedStat = lstatSync(join(profile, 'node_modules', pluginName))
+  assert.equal(installedStat.isSymbolicLink(), false)
+  assert.equal(installedStat.isDirectory(), true)
+
+  const captured = readFileSync(envCapture, 'utf8')
+  assert.match(captured, /min_age=0 purge=false/)
+})
+
+test('sync rolls back bare packages:[] repair without wiping node_modules when backed-up list is empty', t => {
+  const home = mkdtempSync(join(tmpdir(), 'sync-bare-empty-backup-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  copySyncScripts(home)
+
+  const syncScript = join(home, 'scripts/sync-stable.sh')
+  const profile = join(home, '.omnimux-dev/profiles/omnimux')
+  const plugins = join(home, 'plugins')
+  const snapshots = join(profile, '.materialize-snapshots/plugins')
+  const pluginName = 'omnimux-repeat-fixture'
+
+  mkdirSync(join(snapshots, 'dsh-ui-kit'), { recursive: true })
+  writeFileSync(join(snapshots, 'dsh-ui-kit', 'package.json'), JSON.stringify({
+    name: 'dsh-ui-kit', version: '0.1.0', main: 'index.js',
+  }) + '\n')
+  writeFileSync(join(snapshots, 'dsh-ui-kit', 'index.js'), 'module.exports = { kit: true }\n')
+
+  writeFileSync(join(profile, 'package.json'), JSON.stringify({
+    name: 'bare-rollback-profile',
+    private: true,
+    packageManager: 'pnpm@11.7.0',
+    dependencies: { 'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit' },
+    dsh: { profile: { bundles: [] } },
+  }) + '\n')
+  writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages: []\n')
+
+  const cleanProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/optimistic_repeat_install|frozen_lockfile|force$/i.test(key) && key !== 'OMNIMUX_SYNC_TARGETS'),
+  )
+  const env = {
+    ...cleanProcessEnv,
+    HOME: home,
+    OMNIMUX_SYNC_VIA: 'internal',
+    OMNIMUX_PLUGINS_DIR: plugins,
+    PATH: fakeGitPath(home, home),
+    COREPACK_ENABLE_AUTO_PIN: '0',
+    COREPACK_DEFAULT_TO_LATEST: '0',
+    COREPACK_HOME: process.env.COREPACK_HOME ?? `${process.env.HOME}/.cache/node/corepack`,
+    npm_config_offline: 'true',
+    npm_config_ignore_scripts: 'true',
+    npm_config_ignore_pnpmfile: 'true',
+    npm_config_verify_deps_before_run: 'false',
+    npm_config_manage_package_manager_versions: 'false',
+    npm_config_store_dir: join(home, 'store'),
+    npm_config_cache: join(home, 'cache'),
+    npm_config_userconfig: join(home, 'user.npmrc'),
+    npm_config_globalconfig: join(home, 'global.npmrc'),
+    npm_config_package_import_method: 'copy',
+    CI: 'true',
+  }
+  writeFileSync(env.npm_config_userconfig, '')
+  writeFileSync(env.npm_config_globalconfig, '')
+
+  const initialInstall = spawnSync('corepack', ['pnpm', 'install', '--offline', '--ignore-scripts'], {
+    cwd: profile, env, encoding: 'utf8', timeout: 60_000,
+  })
+  assert.equal(initialInstall.status, 0, `${initialInstall.stdout}\n${initialInstall.stderr}`)
+
+  // New plugin not yet installed in node_modules (REFRESH_BACKED_UP stays empty),
+  // declaring an unresolvable offline dependency so pnpm install fails after workspace repair.
+  mkdirSync(join(plugins, pluginName), { recursive: true })
+  writeFileSync(join(plugins, pluginName, 'package.json'), JSON.stringify({
+    name: pluginName,
+    version: '1.0.0',
+    main: 'index.js',
+    dependencies: { 'nonexistent-offline-pkg': '1.0.0' },
+  }) + '\n')
+  writeFileSync(join(plugins, pluginName, 'index.js'), 'module.exports = {}\n')
+
+  const syncResult = spawnSync('bash', [syncScript, pluginName], {
+    cwd: profile, env, encoding: 'utf8', timeout: 60_000,
+  })
+  assert.notEqual(syncResult.status, 0)
+  assert.equal(existsSync(join(profile, 'node_modules/dsh-ui-kit/index.js')), true)
+  assert.equal(readFileSync(join(profile, 'pnpm-workspace.yaml'), 'utf8'), 'packages: []\n')
+  assert.equal(readdirSync(profile).some(entry => entry.startsWith('.pnpm-file-refresh.')), false)
+})
+
+test('sync cleans dangling isolated symlink when bare workspace migration rolls back after purge so retry succeeds', t => {
+  const realCorepack = findExecutableOnPath('corepack')
+  assert.ok(realCorepack, 'corepack must exist on PATH')
+
+  const home = mkdtempSync(join(tmpdir(), 'sync-bare-dangling-rollback-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  copySyncScripts(home)
+
+  const syncScript = join(home, 'scripts/sync-stable.sh')
+  const profile = join(home, '.omnimux-dev/profiles/omnimux')
+  const plugins = join(home, 'plugins')
+  const snapshots = join(profile, '.materialize-snapshots/plugins')
+  const pluginName = 'omnimux-repeat-fixture'
+
+  mkdirSync(join(snapshots, 'dsh-ui-kit'), { recursive: true })
+  writeFileSync(join(snapshots, 'dsh-ui-kit', 'package.json'), JSON.stringify({
+    name: 'dsh-ui-kit', version: '0.1.0', main: 'index.js',
+  }) + '\n')
+  writeFileSync(join(snapshots, 'dsh-ui-kit', 'index.js'), 'module.exports = { kit: true }\n')
+
+  for (const directory of [join(plugins, pluginName), join(snapshots, pluginName)]) {
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({
+      name: pluginName, version: '1.0.0', main: 'index.js',
+    }) + '\n')
+    writeFileSync(join(directory, 'index.js'), "module.exports = { revision: 'v1' }\n")
+  }
+
+  writeFileSync(join(profile, 'package.json'), JSON.stringify({
+    name: 'dangling-rollback-profile',
+    private: true,
+    packageManager: 'pnpm@11.7.0',
+    dependencies: {
+      'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit',
+      'omnimux-repeat-fixture': 'file:.materialize-snapshots/plugins/omnimux-repeat-fixture',
+    },
+    dsh: { profile: { bundles: [] } },
+  }) + '\n')
+  writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages: []\n')
+
+  const failPurgeFlag = join(home, 'fail-purge')
+  const wrapperBin = join(home, 'wrapper-bin')
+  mkdirSync(wrapperBin, { recursive: true })
+  const wrapperCorepack = join(wrapperBin, 'corepack')
+  writeFileSync(wrapperCorepack, `#!/bin/bash
+set -eu
+if [ -f ${JSON.stringify(failPurgeFlag)} ] && [ "\${1:-}" = "pnpm" ] && [ "\${2:-}" = "install" ]; then
+  rm -rf "$PWD/node_modules/.pnpm"
+  echo "simulated mid-purge failure" >&2
+  exit 1
+fi
+exec ${JSON.stringify(realCorepack)} "$@"
+`)
+  chmodSync(wrapperCorepack, 0o755)
+
+  const cleanProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/optimistic_repeat_install|frozen_lockfile|force$/i.test(key) && key !== 'OMNIMUX_SYNC_TARGETS'),
+  )
+  const env = {
+    ...cleanProcessEnv,
+    HOME: home,
+    OMNIMUX_SYNC_VIA: 'internal',
+    OMNIMUX_PLUGINS_DIR: plugins,
+    PATH: `${wrapperBin}:${fakeGitPath(home, home)}`,
+    COREPACK_ENABLE_AUTO_PIN: '0',
+    COREPACK_DEFAULT_TO_LATEST: '0',
+    COREPACK_HOME: process.env.COREPACK_HOME ?? `${process.env.HOME}/.cache/node/corepack`,
+    npm_config_offline: 'true',
+    npm_config_ignore_scripts: 'true',
+    npm_config_ignore_pnpmfile: 'true',
+    npm_config_verify_deps_before_run: 'false',
+    npm_config_manage_package_manager_versions: 'false',
+    npm_config_store_dir: join(home, 'store'),
+    npm_config_cache: join(home, 'cache'),
+    npm_config_userconfig: join(home, 'user.npmrc'),
+    npm_config_globalconfig: join(home, 'global.npmrc'),
+    npm_config_package_import_method: 'copy',
+    CI: 'true',
+  }
+  writeFileSync(env.npm_config_userconfig, '')
+  writeFileSync(env.npm_config_globalconfig, '')
+
+  const initialInstall = spawnSync('corepack', ['pnpm', 'install', '--offline', '--ignore-scripts'], {
+    cwd: profile, env, encoding: 'utf8', timeout: 60_000,
+  })
+  assert.equal(initialInstall.status, 0, `${initialInstall.stdout}\n${initialInstall.stderr}`)
+  assert.equal(lstatSync(join(profile, 'node_modules', pluginName)).isSymbolicLink(), true)
+  assert.equal(lstatSync(join(profile, 'node_modules/dsh-ui-kit')).isSymbolicLink(), true)
+  const initialLock = readFileSync(join(profile, 'pnpm-lock.yaml'), 'utf8')
+
+  // Simulate mid-purge failure during isolated -> hoisted migration after .pnpm/ is removed.
+  writeFileSync(join(plugins, pluginName, 'index.js'), "module.exports = { revision: 'v2-recovered' }\n")
+  writeFileSync(failPurgeFlag, '1')
+  const failedSync = spawnSync('bash', [syncScript, pluginName], {
+    cwd: profile, env, encoding: 'utf8', timeout: 60_000,
+  })
+  assert.notEqual(failedSync.status, 0)
+  assert.equal(readFileSync(join(profile, 'pnpm-workspace.yaml'), 'utf8'), 'packages: []\n')
+  assert.equal(readFileSync(join(profile, 'pnpm-lock.yaml'), 'utf8'), initialLock)
+  assert.equal(lstatSync(join(profile, 'node_modules', pluginName), { throwIfNoEntry: false }), undefined)
+  assert.equal(lstatSync(join(profile, 'node_modules/dsh-ui-kit'), { throwIfNoEntry: false }), undefined)
+
+  // Retry without the injected failure; must recover cleanly instead of wedging on realpathSync.
+  rmSync(failPurgeFlag)
+  const retrySync = spawnSync('bash', [syncScript, pluginName], {
+    cwd: profile, env, encoding: 'utf8', timeout: 60_000,
+  })
+  assert.equal(retrySync.status, 0, `${retrySync.stdout}\n${retrySync.stderr}`)
+  assert.match(readFileSync(join(profile, 'node_modules', pluginName, 'index.js'), 'utf8'), /revision: 'v2-recovered'/)
+  assert.equal(lstatSync(join(profile, 'node_modules', pluginName)).isSymbolicLink(), false)
+  assert.equal(lstatSync(join(profile, 'node_modules', pluginName)).isDirectory(), true)
+  assert.equal(
+    readFileSync(join(profile, 'pnpm-workspace.yaml'), 'utf8'),
+    'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n',
+  )
+})
