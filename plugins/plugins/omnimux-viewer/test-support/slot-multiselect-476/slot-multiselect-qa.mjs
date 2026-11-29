@@ -6,11 +6,11 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findChromePath } from '../../../../../scripts/worktree-web-qa.mjs';
-import { buildModelCatalog } from '../../../../omnimux/src/catalog/list.js';
+import { findChromePath } from '../../../../scripts/worktree-web-qa.mjs';
+import { buildModelCatalog } from '../../../omnimux/src/catalog/list.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(here, '../../../../../..');
+const repoRoot = resolve(here, '../../../../..');
 const pluginsRoot = resolve(repoRoot, 'plugins');
 const require = createRequire(join(pluginsRoot, 'plugins/omnimux-viewer/package.json'));
 const esbuild = require('esbuild');
@@ -39,7 +39,6 @@ body {
   --dsw-alias-label-primary: rgb(15, 17, 21);
   --dsw-alias-label-secondary: rgb(97, 102, 107);
   --dsw-alias-label-tertiary: rgb(129, 133, 140);
-  --dsw-alias-label-inverse: rgb(255, 255, 255);
   --dsw-alias-brand-primary: rgb(15, 17, 21);
 }
 body[data-ds-dark-theme] {
@@ -58,8 +57,7 @@ body[data-ds-dark-theme] {
   --dsw-alias-label-primary: rgb(249, 250, 251);
   --dsw-alias-label-secondary: rgb(207, 211, 214);
   --dsw-alias-label-tertiary: rgb(173, 178, 184);
-  --dsw-alias-label-inverse: rgb(15, 17, 21);
-  --dsw-alias-brand-primary: rgb(121, 97, 242);
+  --dsw-alias-brand-primary: rgb(249, 250, 251);
 }
 `;
 
@@ -205,7 +203,9 @@ async function launchChrome(profileDir) {
         if (!existsSync(portFile)) return;
         const port = Number(readFileSync(portFile, 'utf8').split('\n')[0].trim());
         if (Number.isInteger(port) && port > 0) finish(resolvePort, port);
-      } catch {}
+      } catch (err) {
+        console.warn?.('[slot-multiselect-qa] read DevToolsActivePort:', err?.message || err);
+      }
     }, 80);
     const deadline = setTimeout(() => finish(rejectPort, new Error(`Chrome startup timeout: ${stderrTail.join('')}`)), 25000);
     proc.stderr.on('data', (chunk) => {
@@ -516,8 +516,8 @@ export async function runSlotMultiselectBrowserQa({ evidenceDir = null } = {}) {
     writeFileSync(join(targetEvidenceDir, 'qa-report.json'), JSON.stringify(report, null, 2));
     return report;
   } finally {
-    try { chrome.ws.close(); } catch {}
-    try { chrome.proc.kill('SIGKILL'); } catch {}
+    try { chrome.ws.close(); } catch (err) { console.warn?.('[slot-multiselect-qa] close ws:', err?.message || err); }
+    try { chrome.proc.kill('SIGKILL'); } catch (err) { console.warn?.('[slot-multiselect-qa] kill chrome:', err?.message || err); }
     await new Promise((res) => server.close(res));
     rmSync(scratchDir, { recursive: true, force: true });
   }

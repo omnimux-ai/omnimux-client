@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runSlotMultiselectBrowserQa } from './test-fixtures/slot-multiselect-qa.mjs';
+import { runSlotMultiselectBrowserQa } from '../../test-support/slot-multiselect-476/slot-multiselect-qa.mjs';
 
 test('E2E: 素材卡槽多选导入、视频预览及叠卡交互对接真实模型契约 (#476)', { timeout: 120000 }, async () => {
   const report = await runSlotMultiselectBrowserQa();

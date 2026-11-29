@@ -8,6 +8,7 @@ import { clampPromptTextareaHeight } from './prompt-textarea-height.js';
 import { estimateMediaPoints } from './media-cost.js';
 import { flowAlignmentText } from './flow-alignment-copy.js';
 import {
+  MAX_INLINE_IMAGE_BYTES,
   VIDEO_MODE_OPTIONS,
   activeOperation,
   cleanAnnotationPrefix,
@@ -19,6 +20,7 @@ import {
   makeBucketKey,
   operationsOf,
   rejectionOf,
+  resolveDesktopFilePath,
   slotPlan,
   groupLockOf,
   sizeOf,
@@ -759,7 +761,7 @@ export function MediaViewerComposer({
       if (list.length >= room) return prev;
       return {
         ...prev,
-        [key]: [...list, buildSlotEntry(asset, activeSlot, duration, list.length, Date.now())],
+        [key]: [...list, nextEntry],
       };
     });
     return true;
@@ -855,13 +857,19 @@ export function MediaViewerComposer({
       if (needsDuration && !Number.isFinite(duration)) return '这个文件读不出来';
       const reason = rejectionOf(file, slot, duration, { existing: list });
       if (reason) return reason;
+      const fileMime = inferMimeType({ file, name: file.name }) || file.type || '';
+      const isStreamType = slot.type === 'video' || slot.type === 'audio' || (slot.type === 'image' && (file.size || 0) > MAX_INLINE_IMAGE_BYTES);
+      const desktopPath = isStreamType ? resolveDesktopFilePath(file) : '';
+      const itemUrl = desktopPath
+        ? `/omnimux-workflow/api/local-file?path=${encodeURIComponent(desktopPath)}`
+        : URL.createObjectURL(file);
       existing[key] = [...list, {
         id: `paste-${Date.now()}-${list.length}-${file.name || 'clip'}`,
         name: file.name || `粘贴${slot.type === 'video' ? '视频' : '图片'}`,
         type: file.type,
-        url: URL.createObjectURL(file),
-        file,
-        isLocalUpload: true,
+        ...(fileMime ? { mime: fileMime } : {}),
+        url: itemUrl,
+        ...(desktopPath ? { localPath: desktopPath, size: file.size, sizeBytes: file.size, isLocalUpload: false } : { file, isLocalUpload: true }),
         ...(Number.isFinite(duration) ? { durationSec: duration } : {}),
       }];
       return 'ok';
@@ -927,6 +935,7 @@ export function MediaViewerComposer({
     }
 
     if (accepted.length > 0) {
+      bucketsRef.current = nextBuckets;
       setBuckets(nextBuckets);
       const extra = rejected.length > 0 ? `，${rejected.length} 项未入槽` : '';
       setNotice(`已粘贴 ${accepted.length} 项素材${extra}`);
@@ -1079,6 +1088,8 @@ export function MediaViewerComposer({
         url: item.url,
         assetId: item.assetId,
         file: item.file,
+        ...(item.mime ? { mime: item.mime } : {}),
+        ...(item.localPath ? { localPath: item.localPath } : {}),
       }));
     });
 
@@ -1317,6 +1328,7 @@ export function MediaViewerComposer({
                         URL.revokeObjectURL(item.url);
                       }
                     }
+                    bucketsRef.current = { ...(bucketsRef.current || {}), [key]: nextItems };
                     setBuckets((prev) => ({ ...prev, [key]: nextItems }));
                   }}
                   onReject={setNotice}

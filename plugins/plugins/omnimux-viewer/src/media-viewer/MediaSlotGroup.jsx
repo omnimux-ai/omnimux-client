@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { acceptForSlot, orderAfterRemoval, rejectionOf } from './media-slot.js';
+import { MAX_INLINE_IMAGE_BYTES, acceptForSlot, inferMimeType, orderAfterRemoval, rejectionOf, resolveDesktopFilePath } from './media-slot.js';
 
 /**
  * 一套素材卡槽。图片、视频、音频共用这一个组件，只换图标和能接收的文件。
@@ -53,7 +53,8 @@ function pileShift(index, count) {
 export function readDuration(file) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
-    const media = document.createElement(file.type.startsWith('audio/') ? 'audio' : 'video');
+    const mime = inferMimeType({ file, name: file?.name }) || file?.type || '';
+    const media = document.createElement(mime.startsWith('audio/') ? 'audio' : 'video');
     let done = false;
     const timer = window.setTimeout(() => finish(Number.NaN), 10000);
     const finish = (value) => {
@@ -120,13 +121,20 @@ export function MediaSlotGroup({
         onReject?.(reason);
         continue;
       }
+      const fileMime = inferMimeType({ file, name: file.name }) || file.type || '';
+      const isStreamType = slot.type === 'video' || slot.type === 'audio' || (slot.type === 'image' && (file.size || 0) > MAX_INLINE_IMAGE_BYTES);
+      const desktopPath = isStreamType ? resolveDesktopFilePath(file) : '';
+      const itemUrl = desktopPath
+        ? `/omnimux-workflow/api/local-file?path=${encodeURIComponent(desktopPath)}`
+        : URL.createObjectURL(file);
       next.push({
         id: `${Date.now()}-${next.length}-${file.name}`,
         name: file.name,
         type: file.type,
-        url: URL.createObjectURL(file),
-        file,
-        isLocalUpload: true,
+        ...(fileMime ? { mime: fileMime } : {}),
+        url: itemUrl,
+        ...(desktopPath ? { localPath: desktopPath, size: file.size, sizeBytes: file.size } : { file }),
+        isLocalUpload: !desktopPath,
         ...(Number.isFinite(duration) ? { durationSec: duration } : {}),
       });
     }

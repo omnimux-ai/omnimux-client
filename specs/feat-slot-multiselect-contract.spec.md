@@ -59,8 +59,10 @@
 - `plugins/plugins/omnimux-viewer/src/media-viewer/MediaSlotGroup.jsx`
 - `plugins/plugins/omnimux-viewer/src/media-viewer/MediaViewerComposer.jsx`
 - `plugins/plugins/omnimux-viewer/src/media-viewer/ReferencePickerPopover.jsx`
+- `plugins/plugins/omnimux-viewer/src/media-viewer/MediaViewerTab.jsx`
 - `plugins/plugins/omnimux/src/client/media-viewer/styles.js`
+- `plugins/plugins/omnimux/src/media/gateway-upload.js`
 - `plugins/plugins/omnimux-viewer/src/media-viewer/slot-multiselect-contract.test.js`
 - `plugins/plugins/omnimux-viewer/src/media-viewer/slot-multiselect-contract.e2e.test.js`
-- `plugins/plugins/omnimux-viewer/src/media-viewer/test-fixtures/slot-multiselect-qa.mjs`
+- `plugins/plugins/omnimux-viewer/test-support/slot-multiselect-476/slot-multiselect-qa.mjs`
 - `docs/evidence/feat-slot-multiselect-contract/`

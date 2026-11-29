@@ -11,6 +11,8 @@ import {
   acceptForSlot,
   formatSlotFormatSummary,
   inferMimeType,
+  isAllowedReferenceUrl,
+  resolveDesktopFilePath,
   slotPlan,
 } from './media-slot.js';
 import { buildModelCatalog } from '../../../omnimux/src/catalog/list.js';
@@ -33,6 +35,7 @@ before(async () => {
     stdin: {
       contents: `
         export { MediaViewerComposer } from './MediaViewerComposer.jsx';
+        export { materializeAssetFile } from './MediaViewerTab.jsx';
         export { ensureReferenceTab, resetReferenceAssetCache } from './reference-asset-cache.js';
         export { createMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
       `,
@@ -42,12 +45,16 @@ before(async () => {
     format: 'esm',
     platform: 'node',
     outfile: output,
-    plugins: [{
-      name: 'same-react',
-      setup(builder) {
-        builder.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
+    plugins: [
+      {
+        name: 'same-react',
+        setup(builder) {
+          builder.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
+          builder.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: 'dsh-ui-kit', namespace: 'ui-stub' }));
+          builder.onLoad({ filter: /.*/, namespace: 'ui-stub' }, () => ({ contents: 'export const ConfirmModal = () => null; export const GenWaveCard = () => null; export const Button = () => null;', loader: 'js' }));
+        },
       },
-    }],
+    ],
   });
   production = await import(pathToFileURL(output).href);
 });
@@ -342,7 +349,7 @@ describe('图像模式契约对齐与多选导入 (#476)', () => {
       channelGroups: [{ id: 'g', label: '默认', default: true }],
       operations: [
         { id: 'text_to_image', output: { type: 'image' }, inputs: [{ slot: 'prompt', type: 'text', role: 'prompt', min: 1, max: 1 }] },
-        { id: 'image_edit', output: { type: 'image' }, inputs: [{ slot: 'reference_images', type: 'image', role: 'reference', max: 1, allowedMimes: ['image/png'] }] },
+        { id: 'image_edit', output: { type: 'image' }, inputs: [{ slot: 'reference_images', type: 'image', role: 'reference', max: 1, allowedMimes: ['image/png', 'image/jpeg'] }] },
         { id: 'multi_reference', output: { type: 'image' }, inputs: [{ slot: 'reference_images', type: 'image', role: 'reference', max: 4, allowedMimes: ['image/png', 'image/jpeg'] }] },
       ],
     };
@@ -496,6 +503,196 @@ describe('视频模式模型契约、视频缩略图与桌面多选导入 (#476)
       await act(async () => document.querySelector('.omx-ref-picker-asset-card[aria-label="短片2"] .omx-ref-picker-check-btn')?.click());
       assert.equal(document.querySelector('[role="status"]')?.textContent, '视频总时长不能超过 10 秒');
       assert.equal(document.querySelector('.omx-ref-picker-confirm-btn')?.textContent, '添加 1 项');
+    });
+  });
+
+  it('提交物化链路与边界防护：支持 HEIC/HEIF/AVIF/TIFF 与桌面超 5MB 大图流式直通，拒绝 UNC/NUL 路径并拦截同帧重复多选与异步过期上传', async (t) => {
+    // 1. isAllowedReferenceUrl 放行新版光栅格式并拦截危险格式与超 5MB base64
+    for (const mime of ['image/heic', 'image/heif', 'image/avif', 'image/tiff']) {
+      assert.equal(isAllowedReferenceUrl(`data:${mime};base64,AAAA`), true, `${mime} data URL 应被白名单放行`);
+    }
+    assert.equal(isAllowedReferenceUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), false);
+    const oversized = 'data:image/heic;base64,' + 'A'.repeat(Math.ceil((5 * 1024 * 1024 * 4) / 3) + 16);
+    assert.equal(isAllowedReferenceUrl(oversized), false);
+
+    // 2. resolveDesktopFilePath 严格拦截 //UNC, \\UNC, NUL 与相对路径
+    assert.equal(resolveDesktopFilePath({ path: '/synthetic/safe/photo.heic' }), '/synthetic/safe/photo.heic');
+    assert.equal(resolveDesktopFilePath({ path: 'C:\\synthetic\\clip.mp4' }), 'C:\\synthetic\\clip.mp4');
+    assert.equal(resolveDesktopFilePath({ path: '//evil-host/share/a.mp4' }), '');
+    assert.equal(resolveDesktopFilePath({ path: '\\\\evil-host\\share\\a.mp4' }), '');
+    assert.equal(resolveDesktopFilePath({ path: '/synthetic/\0evil.mp4' }), '');
+    assert.equal(resolveDesktopFilePath({ path: 'relative/file.mp4' }), '');
+
+    // 3. materializeAssetFile 支持空 MIME 的 .heic/.avif 本地文件，直通 local-file 大图，并将资产库 >5MB 且含 localPath 的图升级流式传输
+    const prevFileReader = globalThis.FileReader;
+    const prevFetch = globalThis.fetch;
+    globalThis.FileReader = class {
+      readAsDataURL(blob) {
+        const mime = blob?.type || 'application/octet-stream';
+        this.result = `data:${mime};base64,AAAA`;
+        this.onload?.();
+      }
+    };
+    t.after(() => {
+      if (prevFileReader === undefined) delete globalThis.FileReader;
+      else globalThis.FileReader = prevFileReader;
+      globalThis.fetch = prevFetch;
+    });
+
+    const heicMat = await production.materializeAssetFile({
+      type: 'image',
+      name: 'live-shot.heic',
+      url: 'blob:synthetic-heic',
+      file: { size: 1024, type: '' },
+    });
+    assert.equal(heicMat.url, 'data:image/heic;base64,AAAA');
+
+    const streamPassthrough = await production.materializeAssetFile({
+      type: 'image',
+      name: 'large-8mb.png',
+      url: '/omnimux-workflow/api/local-file?path=%2Fsynthetic%2Flarge-8mb.png',
+    });
+    assert.equal(streamPassthrough.url, '/omnimux-workflow/api/local-file?path=%2Fsynthetic%2Flarge-8mb.png');
+
+    globalThis.fetch = async () => ({
+      ok: true,
+      blob: async () => ({ size: 8 * 1024 * 1024, type: 'image/png' }),
+    });
+    const upgradedLib = await production.materializeAssetFile({
+      type: 'image',
+      name: 'lib-big.png',
+      url: '/omnimux/assets/library/preview?id=a1&file=f1',
+      localPath: '/synthetic/library/big-8mb.png',
+    });
+    assert.equal(upgradedLib.url, '/omnimux-workflow/api/local-file?path=%2Fsynthetic%2Flibrary%2Fbig-8mb.png');
+
+    // Pure-web >5MB local image without desktop localPath still throws clear size error
+    await assert.rejects(
+      () => production.materializeAssetFile({
+        type: 'image',
+        url: 'blob:synthetic-big',
+        file: { size: 8 * 1024 * 1024 },
+      }),
+      /本地图片超过 5MB/,
+    );
+
+    // 4. 桌面端 >5MB 大图选入与快速连点多选不越限，且关闭浮层拦截过期异步上传
+    const assets = [1, 2, 3].map((i) => ({
+      id: `m-${i}`,
+      name: `连点图${i}`,
+      type: 'character',
+      files: [{ id: `mf-${i}`, kind: 'image', original_name: `m${i}.png`, size: 1024 }],
+    }));
+    const cappedCatalog = {
+      image: [
+        {
+          ...REAL_IMAGE_MODELS.find((m) => m.id === 'muse-image'),
+          operations: REAL_IMAGE_MODELS.find((m) => m.id === 'muse-image').operations.map((op) => ({
+            ...op,
+            inputs: op.inputs.map((inp) => (inp.type === 'image' && inp.role === 'reference' ? { ...inp, max: 2 } : inp)),
+          })),
+        },
+      ],
+      video: [REAL_VIDEO_MODELS[0]],
+      defaults: { image: 'muse-image', video: REAL_VIDEO_MODELS[0].id },
+    };
+
+    await withDomCatalog({
+      initialMode: 'image',
+      defaultImageModel: 'muse-image',
+      catalogData: cappedCatalog,
+      assets,
+      hostPathFor: (f) => `/synthetic/desktop/${f.name}`,
+    }, async ({ dom, openSlotPicker, uploadLocalFiles, act, submissions }) => {
+      // 4a) 同帧快速点击同一卡片 2 次不应重复入槽，超上限 2 应被拦截
+      await openSlotPicker(0);
+      const b1 = document.querySelector('.omx-ref-picker-asset-card[aria-label="连点图1"] .omx-ref-picker-check-btn');
+      const b2 = document.querySelector('.omx-ref-picker-asset-card[aria-label="连点图2"] .omx-ref-picker-check-btn');
+      const b3 = document.querySelector('.omx-ref-picker-asset-card[aria-label="连点图3"] .omx-ref-picker-check-btn');
+      await act(async () => {
+        b1.click();
+        b2.click();
+        b3.click();
+      });
+      assert.equal(document.querySelectorAll('.omx-ref-picker-check-btn.is-checked').length, 2, '同帧连点严格受 remaining=2 限制且不重复');
+      assert.equal(document.querySelector('.omx-ref-picker-confirm-btn')?.textContent, '添加 2 项');
+
+      // 4b) 桌面 >5MB 本地 PNG 直接生成 /omnimux-workflow/api/local-file 并完整提交
+      const bigDesktopFile = new dom.window.File(['x'], 'hero-8mb.png', { type: 'image/png' });
+      Object.defineProperty(bigDesktopFile, 'size', { configurable: true, value: 8 * 1024 * 1024 });
+      await uploadLocalFiles([bigDesktopFile]);
+      assert.equal(document.querySelector('.omx-slot-card img')?.getAttribute('src'), '/omnimux-workflow/api/local-file?path=%2Fsynthetic%2Fdesktop%2Fhero-8mb.png');
+
+      const textarea = document.querySelector('textarea');
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(textarea, '生成海报');
+        textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      });
+      await act(async () => document.querySelector('.omx-send-cta-btn')?.click());
+      assert.equal(submissions.length, 1);
+      assert.equal(submissions[0].assets[0].url, '/omnimux-workflow/api/local-file?path=%2Fsynthetic%2Fdesktop%2Fhero-8mb.png');
+    });
+
+    // 5. 异步时长探测尚未返回时关闭浮层，过期回调不得写入新槽并须清理 blob URL
+    await withDomCatalog({
+      initialMode: 'video',
+      defaultVideoModel: 'wan-3.0',
+    }, async ({ dom, openSlotPicker, act }) => {
+      await openSlotPicker(1);
+      const createDesc = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+      const revokeDesc = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+      const createElOrig = document.createElement.bind(document);
+      let triggerMetadata = null;
+      const createdUrls = [];
+      const revokedUrls = [];
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        value: () => {
+          const u = `blob:stale-race-${createdUrls.length + 1}`;
+          createdUrls.push(u);
+          return u;
+        },
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        value: (u) => revokedUrls.push(u),
+      });
+      document.createElement = (tag, opts) => {
+        const el = createElOrig(tag, opts);
+        if (tag === 'video') {
+          Object.defineProperty(el, 'duration', { configurable: true, value: 4 });
+          Object.defineProperty(el, 'src', {
+            configurable: true,
+            set: () => {
+              triggerMetadata = () => el.onloadedmetadata?.();
+            },
+          });
+        }
+        return el;
+      };
+      try {
+        const input = document.querySelector('.omx-ref-picker-popover input[type="file"]');
+        const slowVideo = new dom.window.File(['v'], 'slow.mp4', { type: 'video/mp4' });
+        Object.defineProperty(input, 'files', { configurable: true, value: [slowVideo] });
+        await act(async () => {
+          input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+        });
+        assert.equal(typeof triggerMetadata, 'function');
+        // 关闭选择浮层后再触发 duration loadedmetadata
+        await act(async () => {
+          document.querySelector('.omx-ref-picker-close-btn')?.click();
+        });
+        await act(async () => {
+          triggerMetadata();
+          await new Promise((r) => setTimeout(r, 10));
+        });
+        assert.equal(document.querySelectorAll('.omx-slot-card').length, 0, '过期异步上传不得写入已关闭的卡槽');
+        assert.equal(revokedUrls.length, createdUrls.length, '过期上传创建的临时 blob URL 必须全数销毁');
+      } finally {
+        document.createElement = createElOrig;
+        Object.defineProperty(URL, 'createObjectURL', createDesc);
+        Object.defineProperty(URL, 'revokeObjectURL', revokeDesc);
+      }
     });
   });
 });

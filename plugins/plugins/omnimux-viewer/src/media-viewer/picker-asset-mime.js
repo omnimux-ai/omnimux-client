@@ -10,7 +10,7 @@
  * Cloud rows are the reason media and cover MIME must stay separate: 99 rows in
  * the bundled catalog are `media_type: audio/video` with a `.png` cover.
  */
-import { inferMimeType } from './media-slot.js';
+import { inferMimeType, isSafeAbsoluteLocalPath } from './media-slot.js';
 
 /**
  * @param {object | string | null | undefined} source
@@ -65,12 +65,14 @@ export function mapLocalAsset(a) {
     if (!mediaByKind[kind]) {
       const sizeBytes = Number.isFinite(file.size) ? file.size : (Number.isFinite(file.sizeBytes) ? file.sizeBytes : undefined);
       const dur = Number.isFinite(file.durationSec) ? file.durationSec : (Number.isFinite(file.duration) ? file.duration : undefined);
+      const safeLocalPath = isSafeAbsoluteLocalPath(file.real_path) ? file.real_path.trim() : '';
       mediaByKind[kind] = {
         url: localPreviewUrl(a.id, file.id),
         mime: pickerMimeOf(file) || undefined,
         filename: file.original_name,
         ...(sizeBytes !== undefined ? { size: sizeBytes } : {}),
         ...(dur !== undefined ? { durationSec: dur } : {}),
+        ...(safeLocalPath ? { localPath: safeLocalPath } : {}),
       };
     }
   }
@@ -89,6 +91,7 @@ export function mapLocalAsset(a) {
     mime: mime || undefined,
     ...(defaultVariant?.size !== undefined ? { size: defaultVariant.size } : {}),
     ...(defaultVariant?.durationSec !== undefined ? { durationSec: defaultVariant.durationSec } : {}),
+    ...(defaultVariant?.localPath ? { localPath: defaultVariant.localPath } : {}),
     mediaByKind,
     isMine: true,
     raw: a,
@@ -113,6 +116,7 @@ export function assetForSlot(item, targetType) {
     filename: variant.filename,
     ...(variant.size !== undefined ? { size: variant.size } : {}),
     ...(variant.durationSec !== undefined ? { durationSec: variant.durationSec } : {}),
+    ...(variant.localPath ? { localPath: variant.localPath } : {}),
     thumbUrl: item.hasImageCover ? item.thumbUrl : variant.url,
     type: targetType,
   };

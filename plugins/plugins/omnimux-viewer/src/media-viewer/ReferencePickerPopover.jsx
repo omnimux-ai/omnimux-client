@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { REFERENCE_TABS } from './reference-constants.js';
 import { readDuration } from './MediaSlotGroup.jsx';
 import {
+  MAX_INLINE_IMAGE_BYTES,
   acceptForSlot,
   formatSlotFormatSummary,
   inferMimeType,
+  resolveDesktopFilePath,
   sizeOf,
 } from './media-slot.js';
 import { assetForSlot, mapArtifactAsset, mapCloudAsset, mapLocalAsset, mapProductAsset } from './picker-asset-mime.js';
@@ -24,19 +26,6 @@ function formatDurationBadge(seconds) {
   const mins = Math.floor(total / 60);
   const secs = total % 60;
   return `${mins}:${String(secs).padStart(2, '0')}`;
-}
-
-function resolveDesktopFilePath(file) {
-  if (!file) return '';
-  const isAbs = (p) => typeof p === 'string' && /^(?:\/|[A-Za-z]:[/\\])/.test(p.trim());
-  try {
-    const bridged = typeof window !== 'undefined' ? window.__DSH_HOST_PATHS__?.pathFor?.(file) : '';
-    if (isAbs(bridged)) return bridged.trim();
-  } catch (err) {
-    console.warn?.('[ReferencePickerPopover] resolveDesktopFilePath failed:', err);
-  }
-  if (isAbs(file.path)) return file.path.trim();
-  return '';
 }
 
 function isAssetCompatibleWithSlot(asset, slot) {
@@ -141,6 +130,15 @@ export function ReferencePickerPopover({
   const pendingBlobUrlRef = useRef(null);
   const pendingBlobUrlsRef = useRef(new Set());
   const selectingRef = useRef(false);
+  const selectedEntriesRef = useRef([]);
+  const uploadGenerationRef = useRef(0);
+  const activeContextRef = useRef({ open, slotKey: targetSlot?.key || '' });
+  activeContextRef.current = { open, slotKey: targetSlot?.key || '' };
+
+  const setSelectedEntriesSynced = (next) => {
+    selectedEntriesRef.current = next;
+    setSelectedEntries(next);
+  };
 
   const currentCount = Array.isArray(currentItems) ? currentItems.length : 0;
   const slotMax = targetSlot?.max == null ? Infinity : targetSlot.max;
@@ -150,6 +148,7 @@ export function ReferencePickerPopover({
 
   useEffect(() => {
     return () => {
+      uploadGenerationRef.current += 1;
       if (pendingBlobUrlRef.current) {
         URL.revokeObjectURL(pendingBlobUrlRef.current);
         pendingBlobUrlRef.current = null;
@@ -162,7 +161,8 @@ export function ReferencePickerPopover({
   }, []);
 
   useEffect(() => {
-    setSelectedEntries([]);
+    uploadGenerationRef.current += 1;
+    setSelectedEntriesSynced([]);
     if (!open || !canMultiSelect) {
       setMultiMode(false);
     }
@@ -290,6 +290,13 @@ export function ReferencePickerPopover({
   const handleLocalUpload = async (e) => {
     if (selectingRef.current) return;
     selectingRef.current = true;
+    const generation = ++uploadGenerationRef.current;
+    const slotKeyAtStart = targetSlot?.key || '';
+    const isStaleUpload = () => (
+      uploadGenerationRef.current !== generation ||
+      !activeContextRef.current.open ||
+      activeContextRef.current.slotKey !== slotKeyAtStart
+    );
     let blobUrl = null;
     let accepted = false;
     const batchBlobUrls = [];
@@ -305,9 +312,12 @@ export function ReferencePickerPopover({
         let duration;
         if (isVideo || isAudio) {
           duration = await readDuration(file);
+          if (isStaleUpload()) return;
         }
 
-        const desktopPath = (isVideo || isAudio) ? resolveDesktopFilePath(file) : '';
+        const desktopPath = (isVideo || isAudio || (mediaType === 'image' && (file.size || 0) > MAX_INLINE_IMAGE_BYTES))
+          ? resolveDesktopFilePath(file)
+          : '';
         let assetUrl;
         if (desktopPath) {
           assetUrl = `/omnimux-workflow/api/local-file?path=${encodeURIComponent(desktopPath)}`;
@@ -316,6 +326,11 @@ export function ReferencePickerPopover({
           pendingBlobUrlRef.current = blobUrl;
           pendingBlobUrlsRef.current.add(blobUrl);
           assetUrl = blobUrl;
+        }
+        if (isStaleUpload()) {
+          revokeUrlSafe(blobUrl);
+          blobUrl = null;
+          return;
         }
 
         const localId = `local_${Date.now()}`;
@@ -355,9 +370,12 @@ export function ReferencePickerPopover({
           let duration;
           if (isVideo || isAudio) {
             duration = await readDuration(file);
+            if (isStaleUpload()) return;
           }
 
-          const desktopPath = (isVideo || isAudio) ? resolveDesktopFilePath(file) : '';
+          const desktopPath = (isVideo || isAudio || (mediaType === 'image' && (file.size || 0) > MAX_INLINE_IMAGE_BYTES))
+            ? resolveDesktopFilePath(file)
+            : '';
           let itemBlobUrl = null;
           let assetUrl;
           if (desktopPath) {
@@ -382,6 +400,7 @@ export function ReferencePickerPopover({
             isMine: true,
           });
         }
+        if (isStaleUpload()) return;
 
         if (onSelectAssets) {
           const batchResult = await onSelectAssets(candidates, targetSlot);
@@ -441,12 +460,13 @@ export function ReferencePickerPopover({
   const toggleSelectedAsset = (asset, selectionKey, { enableMulti = false } = {}) => {
     const selected = assetForSlot(asset, targetSlot?.type);
     if (enableMulti && !multiMode) setMultiMode(true);
-    const existingIndex = selectedEntries.findIndex((entry) => entry.key === selectionKey);
+    const currentEntries = selectedEntriesRef.current;
+    const existingIndex = currentEntries.findIndex((entry) => entry.key === selectionKey);
     if (existingIndex >= 0) {
-      setSelectedEntries((prev) => prev.filter((entry) => entry.key !== selectionKey));
+      setSelectedEntriesSynced(currentEntries.filter((entry) => entry.key !== selectionKey));
       return;
     }
-    const stagedAssets = selectedEntries.map((entry) => entry.asset);
+    const stagedAssets = currentEntries.map((entry) => entry.asset);
     if (onValidateAsset && onValidateAsset(selected, targetSlot, stagedAssets) !== true) {
       return;
     }
@@ -454,18 +474,19 @@ export function ReferencePickerPopover({
       onError?.(slotMax === Infinity ? '卡槽已满，无法再添加素材' : `最多添加 ${slotMax} 个`);
       return;
     }
-    setSelectedEntries((prev) => [...prev, { key: selectionKey, asset: selected }]);
+    setSelectedEntriesSynced([...currentEntries, { key: selectionKey, asset: selected }]);
   };
 
   const handleCommitMultiSelect = async () => {
-    if (selectingRef.current || selectedEntries.length === 0) return;
+    const snapshot = selectedEntriesRef.current;
+    if (selectingRef.current || snapshot.length === 0) return;
     selectingRef.current = true;
     try {
-      const assetsToAdd = selectedEntries.map((entry) => entry.asset);
+      const assetsToAdd = snapshot.map((entry) => entry.asset);
       if (onSelectAssets) {
         const result = await onSelectAssets(assetsToAdd, targetSlot);
         if ((result?.acceptedCount ?? 0) > 0) {
-          setSelectedEntries([]);
+          setSelectedEntriesSynced([]);
           setMultiMode(false);
           onClose?.();
         }
@@ -477,7 +498,7 @@ export function ReferencePickerPopover({
           if (ok === true) acceptedCount += 1;
         }
         if (acceptedCount > 0) {
-          setSelectedEntries([]);
+          setSelectedEntriesSynced([]);
           setMultiMode(false);
           onClose?.();
         }
@@ -693,8 +714,8 @@ export function ReferencePickerPopover({
                     type="button"
                     className="omx-ref-picker-mode-btn"
                     onClick={() => {
-                      if (selectedEntries.length > 0) {
-                        setSelectedEntries([]);
+                      if (selectedEntriesRef.current.length > 0) {
+                        setSelectedEntriesSynced([]);
                       } else {
                         setMultiMode(false);
                       }

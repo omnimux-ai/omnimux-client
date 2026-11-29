@@ -652,6 +652,35 @@ function formatSeconds(value) {
   return Number.isInteger(value) ? String(value) : String(Math.round(value * 10) / 10);
 }
 
+/** 浏览器端可直接转成 data URL 的内联图片字节上限（超出走桌面端 local-file 流式传输）。 */
+export const MAX_INLINE_IMAGE_BYTES = 5 * 1024 * 1024;
+
+/** 仅放行真实单斜杠 POSIX 绝对路径或 Windows 盘符绝对路径，排除 //UNC、\\\\UNC 与 NUL 字节。 */
+export function isSafeAbsoluteLocalPath(rawPath) {
+  if (typeof rawPath !== 'string') return false;
+  const trimmed = rawPath.trim();
+  if (!trimmed || /\0/.test(trimmed) || /^(?:\/\/|\\\\)/.test(trimmed)) return false;
+  return /^(?:\/(?!\/)|[A-Za-z]:[/\\])/.test(trimmed);
+}
+
+/**
+ * 读取桌面端真实磁盘路径（由 Electron preload `window.__DSH_HOST_PATHS__.pathFor` 或 fallback `file.path` 提供），
+ * 并严格拦截 NUL 字节及 `//` / `\\` 网络路径。
+ * @param {File | object | null | undefined} file
+ * @returns {string}
+ */
+export function resolveDesktopFilePath(file) {
+  if (!file) return '';
+  try {
+    const bridged = typeof window !== 'undefined' ? window.__DSH_HOST_PATHS__?.pathFor?.(file) : '';
+    if (isSafeAbsoluteLocalPath(bridged)) return bridged.trim();
+  } catch (err) {
+    console.warn?.('[media-slot] resolveDesktopFilePath failed:', err);
+  }
+  if (isSafeAbsoluteLocalPath(file.path)) return file.path.trim();
+  return '';
+}
+
 /**
  * 权威单一真源 URL 白名单判定函数：
  * 可提交地址只含同源相对路径 /（排除 //）、公网 https://、不超过 5MB 的光栅图 data URL。
@@ -682,7 +711,10 @@ export function isAllowedReferenceUrl(url) {
     return false;
   }
   if (trimmed.startsWith('blob:')) return false;
-  if (/^data:image\/(?:png|jpeg|webp|gif|bmp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+  if (
+    /^data:image\/(?:png|jpeg|webp|gif|bmp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed) ||
+    /^data:image\/(?:heic|heif|avif|tiff);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+  ) {
     const base64 = trimmed.slice(trimmed.indexOf(',') + 1);
     const estimatedBytes = Math.floor((base64.length * 3) / 4);
     return estimatedBytes <= (5 * 1024 * 1024);
