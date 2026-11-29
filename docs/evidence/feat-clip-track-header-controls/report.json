@@ -1,0 +1,20 @@
+{
+  "issue": 483,
+  "status": "PASS",
+  "surfaces": [
+    "standalone-simple-dark-1440x900",
+    "standalone-simple-light-narrow-960x740",
+    "standalone-pro-dark-1440x900",
+    "canvas-simple-dark-1440x900"
+  ],
+  "checks": {
+    "trackNameRenderedCount": 0,
+    "trackHeaderColumnMaxOverflowPx": 0,
+    "muteControlsPresentOnVisualAndAudioTracks": true,
+    "muteToggleUpdatesPressedAndErrorToken": true,
+    "emptyTrackDeletesOnSingleClickWithoutPopover": true,
+    "nonEmptyTrackOpensOpaqueConfirmPopoverAndSupportsCancelDeleteUndo": true,
+    "popoverContainsMiddleDot": false,
+    "runtimeErrorsCount": 0
+  }
+}

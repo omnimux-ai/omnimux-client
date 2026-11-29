@@ -21,6 +21,7 @@
   contain: layout paint;
   container: clip-stage / inline-size;
   background: var(--dsw-alias-bg-base, var(--bg, #111113));
+  --status-error: var(--dsw-alias-state-error-primary, oklch(0.63 0.21 25));
   color: var(--dsw-alias-label-primary, var(--fg, #f3f4f6));
   -webkit-app-region: no-drag;
 }
