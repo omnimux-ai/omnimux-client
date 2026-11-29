@@ -292,4 +292,20 @@ describe('gateway-upload: lazy media descriptor', () => {
     assert.ok(value && value.length > 0)
     await unlink(file).catch(() => {})
   })
+
+  it('supports data:image/avif base64 URIs and rejects unsafe UNC or NUL local-file query paths', async () => {
+    const desc = await resolveMediaDescriptor('data:image/avif;base64,AAAA')
+    assert.equal(desc.kind, 'data')
+    assert.equal(desc.mimeType, 'image/avif')
+    assert.ok(desc.filename.endsWith('.avif'))
+
+    await assert.rejects(
+      () => resolveMediaDescriptor('/omnimux-workflow/api/local-file?path=//host/share/evil.mp4'),
+      (err) => err?.code === 'omnimux-invalid-request' && /本地文件地址无效/.test(err.message),
+    )
+    await assert.rejects(
+      () => resolveMediaDescriptor('/omnimux-workflow/api/local-file?path=%2Ftmp%00bad.mp4'),
+      (err) => err?.code === 'omnimux-invalid-request' && /本地文件地址无效/.test(err.message),
+    )
+  })
 })

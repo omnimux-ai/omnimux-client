@@ -3,7 +3,10 @@ import { after, beforeEach, describe, it } from 'node:test'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
 import { ReadableStream } from 'node:stream/web'
+import { isReviewedSocialMediaCdnHost } from './url-policy.js'
 import {
   DOWNLOAD_TIMEOUT_MS,
   MAX_DOWNLOAD_BYTES,
@@ -529,5 +532,140 @@ describe('downloadMedia — forwarded request headers', () => {
     assert.equal(requests.length, 2)
     assert.equal(requests[0].init.headers.referer, 'https://www.douyin.com/')
     assert.deepEqual(requests[1].init.headers, { referer: 'https://www.douyin.com/' })
+  })
+})
+
+describe('downloadMedia — synthetic proxy fake-IP pinning and redirect boundaries', () => {
+  const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(16)])
+  let dir
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'omnimux-download-fakeip-'))
+  })
+
+  after(() => {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  function fakeRequestImpl(handler, dialed) {
+    return (parsedUrl, reqOptions, onResponse) => {
+      const req = new EventEmitter()
+      req.destroy = () => {}
+      req.end = () => {
+        reqOptions.lookup(parsedUrl.hostname, { all: false }, (lookupErr, address, family) => {
+          if (lookupErr) {
+            req.emit('error', lookupErr)
+            return
+          }
+          dialed.push({
+            hostname: parsedUrl.hostname,
+            address,
+            family,
+            servername: reqOptions.servername,
+          })
+          const spec = handler(parsedUrl)
+          const res = new PassThrough()
+          res.statusCode = spec.status ?? 200
+          res.headers = spec.headers ?? {}
+          onResponse(res)
+          if (spec.body) res.end(spec.body)
+          else res.end()
+        })
+      }
+      return req
+    }
+  }
+
+  it('pins socket connect and TLS SNI when downloading a reviewed CDN host resolved to 198.18.x.x', async () => {
+    const dialed = []
+    const requestImpl = fakeRequestImpl(() => ({
+      status: 200,
+      headers: { 'content-type': 'image/jpeg' },
+      body: JPEG,
+    }), dialed)
+    const resolver = async (hostname) => [{
+      address: hostname.includes('tiktokcdn-us') ? '198.18.52.121' : '198.18.9.10',
+      family: 4,
+    }]
+
+    const saved = await downloadMedia('https://p16-common-sign.tiktokcdn-us.com/slide.jpg', dir, {
+      resolver,
+      requestImpl,
+      allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+    })
+
+    assert.match(saved, /\.jpg$/)
+    assert.deepEqual(dialed, [{
+      hostname: 'p16-common-sign.tiktokcdn-us.com',
+      address: '198.18.52.121',
+      family: 4,
+      servername: 'p16-common-sign.tiktokcdn-us.com',
+    }])
+  })
+
+  it('allows redirect to another reviewed CDN under 198.18.x.x and blocks redirects to unreviewed hosts or literal 198.18.x.x', async () => {
+    const dialed = []
+    const resolver = async (hostname) => [{
+      address: hostname.includes('tiktokcdn.com') ? '198.18.9.10' : '198.18.52.121',
+      family: 4,
+    }]
+    const requestImpl = fakeRequestImpl((parsedUrl) => {
+      if (parsedUrl.hostname === 'p16-common-sign.tiktokcdn-us.com' && parsedUrl.pathname === '/ok-hop.jpg') {
+        return {
+          status: 302,
+          headers: { location: 'https://v16-webapp.tiktokcdn.com/final.jpg' },
+        }
+      }
+      if (parsedUrl.hostname === 'p16-common-sign.tiktokcdn-us.com' && parsedUrl.pathname === '/evil-host-hop.jpg') {
+        return {
+          status: 302,
+          headers: { location: 'https://tracker.example.com/evil.jpg' },
+        }
+      }
+      if (parsedUrl.hostname === 'p16-common-sign.tiktokcdn-us.com' && parsedUrl.pathname === '/evil-ip-hop.jpg') {
+        return {
+          status: 302,
+          headers: { location: 'https://198.18.52.121/evil.jpg' },
+        }
+      }
+      return {
+        status: 200,
+        headers: { 'content-type': 'image/jpeg' },
+        body: JPEG,
+      }
+    }, dialed)
+
+    const saved = await downloadMedia('https://p16-common-sign.tiktokcdn-us.com/ok-hop.jpg', dir, {
+      resolver,
+      requestImpl,
+      allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+    })
+    assert.match(saved, /\.jpg$/)
+    assert.deepEqual(dialed.map((entry) => [entry.hostname, entry.address]), [
+      ['p16-common-sign.tiktokcdn-us.com', '198.18.52.121'],
+      ['v16-webapp.tiktokcdn.com', '198.18.9.10'],
+    ])
+
+    const beforeEvilHost = dialed.length
+    await assert.rejects(
+      () => downloadMedia('https://p16-common-sign.tiktokcdn-us.com/evil-host-hop.jpg', dir, {
+        resolver,
+        requestImpl,
+        allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+      }),
+      /拒绝下载本机\/内网地址/,
+    )
+    assert.equal(dialed.slice(beforeEvilHost).some((e) => e.hostname === 'tracker.example.com'), false)
+
+    const beforeEvilIp = dialed.length
+    await assert.rejects(
+      () => downloadMedia('https://p16-common-sign.tiktokcdn-us.com/evil-ip-hop.jpg', dir, {
+        resolver,
+        requestImpl,
+        allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+      }),
+      /拒绝下载本机\/内网地址/,
+    )
+    assert.equal(dialed.slice(beforeEvilIp).some((e) => e.hostname === '198.18.52.121'), false)
   })
 })

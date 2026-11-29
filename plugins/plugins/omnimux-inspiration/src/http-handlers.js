@@ -47,7 +47,7 @@ import {
 } from './prompt-generator.js'
 import { detectPlatformFromUrl, getCanonicalItemKey, normalizeUrl } from './url-normalizer.js'
 import { extractVideoPoster } from './media-export.js'
-import { isDownloadableHttpUrl, isPublicHttpUrl } from './url-policy.js'
+import { isDownloadableHttpUrl, isPublicHttpUrl, isReviewedSocialMediaCdnHost } from './url-policy.js'
 import { localMediaPaths } from './local-store.js'
 import {
   extractScriptStructure,
@@ -1984,6 +1984,7 @@ async function downloadCloudAsset(assetUrl, destDir, opts, catalog, args) {
     prefix: opts.prefix,
     fetcher: args.fetcher,
     resolver: args.resolver,
+    allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
     signal: args.signal,
   })
 }
@@ -2525,6 +2526,7 @@ async function downloadImportMedia(args, meta) {
         prefix: isVideo ? 'video_' : 'image_',
         fetcher: args.fetcher,
         resolver: args.resolver,
+        allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
         signal: args.signal,
       })
       localPaths[key] = saved
@@ -2641,6 +2643,7 @@ async function downloadCoverBestEffort(args, meta, localPaths) {
       prefix: 'cover_',
       fetcher: args.fetcher,
       resolver: args.resolver,
+      allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
       signal: args.signal,
     })
     // The URL is only a hint; the bytes decide the stored name and whether any
@@ -2764,6 +2767,7 @@ async function downloadAnalyzeVideo(args) {
       prefix: 'video_',
       fetcher: args.fetcher,
       resolver: args.resolver,
+      allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
       signal: args.signal,
     })
     args.item.local_paths = { ...(args.item.local_paths || {}), video: videoPath }

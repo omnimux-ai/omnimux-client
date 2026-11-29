@@ -1,0 +1,63 @@
+{
+  "status": "PASS_SCOPED",
+  "issue": 476,
+  "viewports": [
+    "920x820-dark",
+    "440x820-light"
+  ],
+  "checks": {
+    "musePickerCheck": {
+      "multiple": true,
+      "acceptHasHeic": true,
+      "confirmText": "添加 4 项",
+      "noticeText": "",
+      "chips": [
+        "JPG/PNG/GIF/WebP 等7种",
+        "≤40MB",
+        "0/10"
+      ],
+      "hasMidDot": false,
+      "alignedLeft": true,
+      "alignedRight": true
+    },
+    "pileCheck": {
+      "countBadge": "4",
+      "cardCount": 4,
+      "isPiled": true,
+      "hasStatusNotice": false,
+      "cx": 135,
+      "cy": 719
+    },
+    "expandCheck": {
+      "isOpen": true,
+      "rowFitsComposer": true
+    },
+    "afterRemoveCount": 3,
+    "afterCdpUploadCount": 5,
+    "videoPickerCheck": {
+      "multiple": true,
+      "accept": "video/mp4,.mp4,video/quicktime,.mov",
+      "chips": [
+        "MP4/MOV",
+        "≤200MB",
+        "0/10"
+      ],
+      "confirmText": "添加 3 项",
+      "noticeText": "",
+      "withinViewport": true,
+      "hasMidDot": false,
+      "decodedVideoCount": 3
+    },
+    "videoPileCheck": {
+      "isPiled": true,
+      "countBadge": "3",
+      "cardVideos": 3
+    }
+  },
+  "screenshots": [
+    "01-dark-wide-image-multiselect.png",
+    "02-dark-wide-pile-expanded.png",
+    "03-light-narrow-video-multiselect.png",
+    "04-light-narrow-video-pile.png"
+  ]
+}

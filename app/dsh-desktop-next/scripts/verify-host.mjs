@@ -165,6 +165,29 @@ try {
     assert.equal(row?.enabled, true, `Web composition must mount ${name}: ${JSON.stringify(row)}`)
     assert.equal(row?.fiberPhase, 'active', JSON.stringify(row))
   }
+  const sessionLogRow = officialRows.find(row => row.moduleName === '@deepseek-ai/dsh-session-log-deepseek')
+  assert.equal(sessionLogRow?.enabled, true, `session-log-deepseek must stay mounted for Settings visibility: ${JSON.stringify(sessionLogRow)}`)
+  assert.equal(sessionLogRow?.fiberPhase, 'active', JSON.stringify(sessionLogRow))
+  const settingsBefore = await rpc('describe', {}, 'settings')
+  const sessionLogSetting = settingsBefore.namespaces.find(row => row.ns === 'session-log-deepseek')
+  assert.equal(sessionLogSetting?.value?.enabled, false, `session-log-deepseek must default to false: ${JSON.stringify(sessionLogSetting)}`)
+  assert.equal(sessionLogSetting?.base?.enabled, false, `session-log-deepseek base must be false: ${JSON.stringify(sessionLogSetting)}`)
+  const sessionLogOptIn = await rpc('mutate', {
+    ns: 'session-log-deepseek',
+    ops: [{ op: 'set', path: ['enabled'], value: true }],
+    expectedRevision: sessionLogSetting.revision,
+  }, 'settings')
+  assert.equal(sessionLogOptIn?.value?.enabled, true, `user opt-in must persist true: ${JSON.stringify(sessionLogOptIn)}`)
+  assert.ok(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8').includes('session-log-deepseek'), 'opt-in must write profile patch override')
+  const sessionLogRestored = await rpc('mutate', {
+    ns: 'session-log-deepseek',
+    ops: [{ op: 'set', path: ['enabled'], value: false }],
+    expectedRevision: sessionLogOptIn.revision,
+  }, 'settings')
+  assert.equal(sessionLogRestored?.value?.enabled, false, `user opt-out must restore false: ${JSON.stringify(sessionLogRestored)}`)
+  assert.equal(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8').includes('session-log-deepseek'), false,
+    'reverting to inherited false must drop redundant profile override')
+  console.log('verify-host: session-log-deepseek defaults to false and toggles cleanly through settings RPC')
   // The row the shell asks while a profile starts (#1617); a ready Host waits on nothing.
   const startupRow = officialRows.find(row => row.moduleName === 'dsh-desktop-next/startup-entries')
   assert.equal(startupRow?.fiberPhase, 'active', `Startup entries row unavailable: ${JSON.stringify(startupRow)}`)

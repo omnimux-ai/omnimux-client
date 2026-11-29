@@ -3,17 +3,37 @@ import classWorkerURL from "@ffmpeg/ffmpeg/worker?worker&url";
 
 const FFMPEG_CORE_BASE_URL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
 const FFMPEG_DOWNLOAD_ATTEMPTS = 3;
+export const FFMPEG_DOWNLOAD_TIMEOUT_MS = 20_000;
 
 /**
  * Downloads one ffmpeg core file. A CDN can answer 200 and then cut the body short (seen on CI: a 26.9 MB wasm
  * arrived as ~0.3 MB and failed to compile, which broke every ffmpeg-backed feature for that page load), so the
  * byte count is checked against Content-Length and a short or failed download is retried.
  */
-async function fetchCoreFile(filename: string, signal: AbortSignal): Promise<ArrayBuffer> {
+export async function fetchCoreFile(
+  filename: string,
+  signal: AbortSignal,
+  timeoutMs = FFMPEG_DOWNLOAD_TIMEOUT_MS,
+): Promise<ArrayBuffer> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= FFMPEG_DOWNLOAD_ATTEMPTS; attempt++) {
+    const attemptController = new AbortController();
+    let timedOut = false;
+    const onOuterAbort = () => attemptController.abort();
+    if (signal.aborted) attemptController.abort();
+    else signal.addEventListener("abort", onOuterAbort, { once: true });
+    const timer =
+      Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            attemptController.abort();
+          }, timeoutMs)
+        : undefined;
     try {
-      const response = await fetch(`${FFMPEG_CORE_BASE_URL}/${filename}`, { signal, ...(attempt > 1 ? { cache: "reload" as const } : {}) });
+      const response = await fetch(`${FFMPEG_CORE_BASE_URL}/${filename}`, {
+        signal: attemptController.signal,
+        ...(attempt > 1 ? { cache: "reload" as const } : {}),
+      });
       if (!response.ok) throw new Error(`FFmpeg download failed (${response.status}): ${filename}`);
       const bytes = await response.arrayBuffer();
       const expected = Number(response.headers?.get("content-length"));
@@ -24,8 +44,13 @@ async function fetchCoreFile(filename: string, signal: AbortSignal): Promise<Arr
       return bytes;
     } catch (error) {
       if (signal.aborted) throw error;
-      lastError = error;
+      lastError = timedOut
+        ? new Error(`FFmpeg download timed out after ${timeoutMs}ms: ${filename}`)
+        : error;
       if (attempt < FFMPEG_DOWNLOAD_ATTEMPTS) await new Promise((r) => setTimeout(r, 500 * attempt));
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      signal.removeEventListener("abort", onOuterAbort);
     }
   }
   throw lastError;

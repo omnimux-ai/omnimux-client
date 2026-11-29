@@ -10,6 +10,8 @@ import { useClipUiMode } from './simple-mode/uiModeStore.js'
 import { ClipErrorBoundary } from './ClipStage.jsx'
 import './openreel/web/index.css'
 import './theme/dsw-map.css'
+import './theme/media-gallery-card.css'
+import './theme/track-header.css'
 import './simple-mode/simple-mode.css'
 
 const PRESETS = [

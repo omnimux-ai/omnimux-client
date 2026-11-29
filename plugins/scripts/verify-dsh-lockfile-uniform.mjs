@@ -23,18 +23,19 @@ const here = dirname(fileURLToPath(import.meta.url))
 const pluginsRoot = resolve(here, '..')
 const repoRoot = resolve(pluginsRoot, '..')
 
-const KEY_RE = /^'(@deepseek-ai\/dsh-[a-z0-9-]+)@(\d+\.\d+\.\d+-rc\.\d+)/
+const KEY_RE = /^'(@deepseek-ai\/dsh-[a-z0-9-]+)@(\d+\.\d+\.\d+-(?:rc|alpha|beta)\.\d+)/
 
-/** 从锁文件文本提取 包名→minor线→rc版本集合 的映射。 */
+/** 从锁文件文本提取 包名→minor线→预发布版本集合 的映射。 */
 export function collectRcVersions(lockfileText) {
-  /** @type {Map<string, Map<string, Set<string>>>} pkg -> minor -> rc set */
+  /** @type {Map<string, Map<string, Set<string>>>} pkg -> minor -> prerelease set */
   const table = new Map()
   for (const line of lockfileText.split('\n')) {
     const m = KEY_RE.exec(line.trim())
     if (!m) continue
     const [, pkg, version] = m
-    const minor = version.replace(/-rc\.\d+$/, '')
-    const rc = version.match(/-rc\.(\d+)$/)[1]
+    const minor = version.replace(/-(?:rc|alpha|beta)\.\d+$/, '')
+    const prerelease = version.match(/-(rc|alpha|beta)\.(\d+)$/)
+    const rc = prerelease[1] === 'rc' ? prerelease[2] : `${prerelease[1]}.${prerelease[2]}`
     if (!table.has(pkg)) table.set(pkg, new Map())
     const byMinor = table.get(pkg)
     if (!byMinor.has(minor)) byMinor.set(minor, new Set())
@@ -60,12 +61,12 @@ export function main(lockfilePath = resolve(repoRoot, 'pnpm-lock.yaml')) {
   const text = readFileSync(lockfilePath, 'utf-8')
   const violations = findViolations(text)
   if (violations.length === 0) {
-    console.log('verify-dsh-lockfile-uniform: OK — 同 minor 线内 dsh-* 均为单一 rc 版本')
+    console.log('verify-dsh-lockfile-uniform: OK — 同 minor 线内 dsh-* 均为单一预发布版本')
     return 0
   }
-  console.error('verify-dsh-lockfile-uniform: FAIL — dsh-* 同 minor 线出现多个 rc 版本（品牌类型将名义冲突）:')
+  console.error('verify-dsh-lockfile-uniform: FAIL — dsh-* 同 minor 线出现多个预发布版本（品牌类型将名义冲突）:')
   for (const v of violations) {
-    console.error(`  ${v.pkg} @ ${v.minor}-rc.{${v.rcs.join(',')}}`)
+    console.error(`  ${v.pkg} @ ${v.minor} [${v.rcs.join(', ')}]`)
   }
   console.error('修复：统一提升相关插件 package.json 的 dsh-* 版本声明后重建锁文件（pnpm install --lockfile-only）。参见 Issue #2905。')
   return 1

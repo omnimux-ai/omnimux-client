@@ -208,10 +208,22 @@ function AssetCard({ item, imported, chosen, onToggle }: {
   const [previewFailed, setPreviewFailed] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
   const [videoFrame, setVideoFrame] = useState(false);
+  const [mediaLoaded, setMediaLoaded] = useState(false);
+  const [coverLoaded, setCoverLoaded] = useState(false);
   const [metadata, setMetadata] = useState<{ duration?: number; width?: number; height?: number }>({});
   const Icon = typeIcons[item.type];
   const coverUrl = !coverFailed && item.coverUrl;
   const duration = displayDuration(metadata.duration);
+  const hasRenderedMedia = (Boolean(coverUrl) && coverLoaded) || (!previewFailed && (mediaLoaded || videoFrame));
+
+  useEffect(() => {
+    setPreviewFailed(false);
+    setCoverFailed(false);
+    setVideoFrame(false);
+    setMediaLoaded(false);
+    setCoverLoaded(false);
+    setMetadata({});
+  }, [item.id, item.url, item.coverUrl]);
 
   useEffect(() => {
     const target = preview.current;
@@ -232,31 +244,41 @@ function AssetCard({ item, imported, chosen, onToggle }: {
   return (
     <Button
       className="clip-library-card"
-      variant="secondary"
+      variant="ghost"
+      staticScale
       aria-pressed={!imported && chosen}
       disabled={imported}
       onClick={onToggle}
     >
       <span className="clip-library-card-preview" ref={preview} aria-hidden="true">
-        <Icon size={22} />
-        {visible && !previewFailed && item.type === "image" && (
-          <img src={item.url} alt="" decoding="async" onError={() => setPreviewFailed(true)} onLoad={event => {
-            setMetadata({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
-          }} />
-        )}
-        {visible && !previewFailed && item.type === "video" && (
-          <video src={item.url} muted playsInline preload="metadata" hidden={Boolean(coverUrl) || !videoFrame}
-            onError={() => setPreviewFailed(true)}
-            onLoadedMetadata={event => readVideoMetadata(event.currentTarget)}
-            onDurationChange={event => readVideoMetadata(event.currentTarget)}
-            onLoadedData={() => setVideoFrame(true)} />
-        )}
-        {visible && coverUrl && <img src={coverUrl} alt="" decoding="async" onError={() => setCoverFailed(true)} />}
-        {visible && !previewFailed && item.type === "audio" && (
-          <audio src={item.url} preload="metadata" hidden onError={() => setPreviewFailed(true)} onDurationChange={event => {
-            setMetadata({ duration: event.currentTarget.duration });
-          }} />
-        )}
+        <span className="clip-library-card-stage">
+          {!hasRenderedMedia && (
+            <span className="clip-library-card-placeholder">
+              <Icon size={20} />
+            </span>
+          )}
+          {visible && !previewFailed && item.type === "image" && (
+            <img src={item.url} alt="" decoding="async" onError={() => setPreviewFailed(true)} onLoad={event => {
+              setMediaLoaded(true);
+              setMetadata({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight });
+            }} />
+          )}
+          {visible && !previewFailed && item.type === "video" && (
+            <video src={item.url} muted playsInline preload="metadata" hidden={Boolean(coverUrl) || !videoFrame}
+              onError={() => setPreviewFailed(true)}
+              onLoadedMetadata={event => readVideoMetadata(event.currentTarget)}
+              onDurationChange={event => readVideoMetadata(event.currentTarget)}
+              onLoadedData={() => setVideoFrame(true)} />
+          )}
+          {visible && coverUrl && (
+            <img src={coverUrl} alt="" decoding="async" onError={() => { setCoverFailed(true); setCoverLoaded(false); }} onLoad={() => setCoverLoaded(true)} />
+          )}
+          {visible && !previewFailed && item.type === "audio" && (
+            <audio src={item.url} preload="metadata" hidden onError={() => setPreviewFailed(true)} onDurationChange={event => {
+              setMetadata({ duration: event.currentTarget.duration });
+            }} />
+          )}
+        </span>
         {!imported && chosen && <span className="clip-library-card-check"><Check size={14} /></span>}
       </span>
       <span className="clip-library-card-copy">

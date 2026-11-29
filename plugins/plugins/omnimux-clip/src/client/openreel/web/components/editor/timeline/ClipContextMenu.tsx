@@ -75,6 +75,7 @@ export function ClipContextMenu({
     project,
     copyClips,
     separateAudio,
+    separatingClipIds,
     getMediaItem,
     copyEffects,
     pasteEffects,
@@ -84,6 +85,7 @@ export function ClipContextMenu({
     project: state.project,
     copyClips: state.copyClips,
     separateAudio: state.separateAudio,
+    separatingClipIds: state.separatingClipIds,
     getMediaItem: state.getMediaItem,
     copyEffects: state.copyEffects,
     pasteEffects: state.pasteEffects,
@@ -96,6 +98,7 @@ export function ClipContextMenu({
   const editable = getEditableTimelineSelection(project, [clip.id], linkedSelection);
   const exporting = useUIStore(state => state.exportState.isExporting);
   const operationLocked = useTimelineStore(state => Boolean(state.playbackLockedReason));
+  const isSeparatingAudio = separatingClipIds.includes(clip.id);
   const editingDisabled = track.locked || editable.blocked || exporting || operationLocked;
   const canAct = (edit = false) => {
     const state = useProjectStore.getState();
@@ -192,10 +195,10 @@ export function ClipContextMenu({
   };
 
   const handleSeparateAudio = async () => {
-    if (!canAct(true)) return;
+    if (!canAct(true) || isSeparatingAudio) return;
     onClose?.();
     const result = await separateAudio(clip.id);
-    if (!result.success) {
+    if (!result.success && result.error?.message !== "Audio separation was cancelled.") {
       toast.error(clipNow()("Could not separate audio"), result.error?.message);
     }
   };
@@ -326,7 +329,16 @@ export function ClipContextMenu({
           </ContextMenuSubContent>
         </ContextMenuSub>
       )}
-      {isVideoWithAudio && <ContextMenuItem disabled={editingDisabled} onSelect={() => void handleSeparateAudio()}><Music size={14} aria-hidden />{t("Separate Audio")}</ContextMenuItem>}
+      {isVideoWithAudio && (
+        <ContextMenuItem
+          data-testid="clip-separate-audio"
+          disabled={editingDisabled || isSeparatingAudio}
+          onSelect={() => void handleSeparateAudio()}
+        >
+          <Music size={14} aria-hidden />
+          {isSeparatingAudio ? t("Separating audio…") : t("Separate Audio")}
+        </ContextMenuItem>
+      )}
       {isVideo && mediaItem?.type === "video" && <ContextMenuItem disabled={editingDisabled || isReversedClip(clip)} onSelect={handleSceneDetection}><Film size={14} aria-hidden />{t("Detect Scene Edits…")}</ContextMenuItem>}
       <ContextMenuSeparator />
       <ContextMenuItem disabled={editingDisabled} onSelect={() => void handleRippleDelete()}><Trash2 size={14} aria-hidden />{t("Ripple Delete")}</ContextMenuItem>

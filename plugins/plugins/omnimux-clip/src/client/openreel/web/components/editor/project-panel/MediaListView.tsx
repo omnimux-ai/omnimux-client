@@ -220,7 +220,9 @@ export const MediaListView: React.FC<MediaListViewProps> = ({
         return (
           <span className="flex min-w-0 items-center gap-1.5">
             {item.thumbnailUrl ? (
-              <img src={item.thumbnailUrl} alt="" className="h-[16px] w-[26px] shrink-0 rounded-[2px] object-cover" loading="lazy" />
+              <span className="inline-flex h-[18px] w-[28px] shrink-0 items-center justify-center rounded-[3px] bg-bg-2 p-px">
+                <img src={item.thumbnailUrl} alt="" className="h-full w-full rounded-[2px] object-contain" loading="lazy" />
+              </span>
             ) : (
               <TypeIcon item={item} />
             )}

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import { composeEntries, getDshRuntimeVersion, loadOverlayPatches, loadProfileDirectory, type ProfilePnpmInvocation } from '@deepseek-ai/dsh-app-boot'
-import { ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES } from '../src/upstream-family.ts'
+import { ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES, PROFILE_TEMPLATES } from '../src/upstream-family.ts'
 import { AA_PACKAGE, COMMUNITY_MARKET_PACKAGE, DSH_MARKET_PACKAGE, loadNextProfile, NEXT_PACKAGE, NextProfiles, OFFICIAL_MARKET_PACKAGE, profileName, readNextProfilePatches, WEB_BUNDLES } from '../src/profiles.ts'
 import { DEFAULT_OFFICIAL_MARKET_INDEX_URL, OMNIMUX_MARKET_INDEX_URL } from '../src/profile-plugin-market.ts'
 import * as privateFiles from '../src/private-files.ts'
@@ -906,4 +906,53 @@ it('retires managed snapshot dependencies of retired-tier plugins when adopting 
   expect(updated.dsh.profile.bundles).not.toContain('omnimux-forms')
   expect(Object.hasOwn(updated.dependencies, 'omnimux-forms')).toBe(false)
   expect(Object.hasOwn(updated.dependencies, 'omnimux')).toBe(true)
+})
+
+it('defaults session-log-deepseek enabled to false without disabling the Settings row and preserves explicit user opt-in', () => {
+  const manager = profiles()
+  const dir = manager.ensure('desktop')
+  const profile = loadNextProfile(dir, manager.home)
+
+  const fromLayers = composeEntries([...profile.layers.map(layer => layer.patches), profile.patches])
+    .find(row => row.id === 'session-log-deepseek')
+  expect(fromLayers?.disabled).not.toBe(true)
+  expect(fromLayers?.config).toEqual({ enabled: false })
+
+  const fromNextPatches = composeEntries([readNextProfilePatches(dir, manager.home, [])])
+    .find(row => row.id === 'session-log-deepseek')
+  expect(fromNextPatches?.disabled).not.toBe(true)
+  expect(fromNextPatches?.config).toEqual({ enabled: false })
+
+  // ConfigEditor reads bundle layers via loadProfileDirectory('dsh', ...), which omits dsh-desktop-next;
+  // omnimux must carry the same inherited default so toggling back off clears the user override cleanly.
+  const editorLoaded = loadProfileDirectory('dsh', dir, NEXT_PACKAGE)
+  const fromEditorInherited = composeEntries([...editorLoaded.layers.map(layer => layer.patches), editorLoaded.patches])
+    .find(row => row.id === 'session-log-deepseek')
+  expect(fromEditorInherited?.disabled).not.toBe(true)
+  expect(fromEditorInherited?.config).toEqual({ enabled: false })
+
+  writeFileSync(profile.patchPath, '- id: session-log-deepseek\n  config:\n    enabled: true\n')
+  const optedIn = composeEntries([readNextProfilePatches(dir, manager.home, [])])
+    .find(row => row.id === 'session-log-deepseek')
+  expect(optedIn?.disabled).not.toBe(true)
+  expect(optedIn?.config).toEqual({ enabled: true })
+
+  // Even a minimal upstream Web profile without omnimux keeps the desktop-next fallback off by default.
+  const minimalDir = manager.create('minimal-web')
+  const minimalManifestPath = join(minimalDir, 'package.json')
+  const minimalManifest = JSON.parse(readFileSync(minimalManifestPath, 'utf8')) as { dsh: { profile: { bundles: string[] } } }
+  minimalManifest.dsh.profile.bundles = [...PROFILE_TEMPLATES.web!.bundles]
+  writeFileSync(minimalManifestPath, JSON.stringify(minimalManifest, null, 2) + '\n')
+
+  const minimalProfile = loadNextProfile(minimalDir, manager.home)
+  const minimalDefault = composeEntries([readNextProfilePatches(minimalDir, manager.home, [])])
+    .find(row => row.id === 'session-log-deepseek')
+  expect(minimalDefault?.disabled).not.toBe(true)
+  expect(minimalDefault?.config).toEqual({ enabled: false })
+
+  writeFileSync(minimalProfile.patchPath, '- id: session-log-deepseek\n  config:\n    enabled: true\n')
+  const minimalOptedIn = composeEntries([readNextProfilePatches(minimalDir, manager.home, [])])
+    .find(row => row.id === 'session-log-deepseek')
+  expect(minimalOptedIn?.disabled).not.toBe(true)
+  expect(minimalOptedIn?.config).toEqual({ enabled: true })
 })

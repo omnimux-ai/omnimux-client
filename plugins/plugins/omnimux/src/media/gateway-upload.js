@@ -19,6 +19,7 @@ const EXT_TO_MIME = Object.freeze({
   '.tif': 'image/tiff',
   '.heic': 'image/heic',
   '.heif': 'image/heif',
+  '.avif': 'image/avif',
   '.mp4': 'video/mp4',
   '.mov': 'video/quicktime',
   '.webm': 'video/webm',
@@ -27,6 +28,7 @@ const EXT_TO_MIME = Object.freeze({
   '.m4a': 'audio/mp4',
   '.aac': 'audio/aac',
   '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
   '.pdf': 'application/pdf',
 })
 
@@ -39,6 +41,7 @@ const MIME_TO_EXT = Object.freeze({
   'image/tiff': 'tiff',
   'image/heic': 'heic',
   'image/heif': 'heif',
+  'image/avif': 'avif',
   'video/mp4': 'mp4',
   'video/quicktime': 'mov',
   'video/webm': 'webm',
@@ -48,6 +51,7 @@ const MIME_TO_EXT = Object.freeze({
   'audio/mp4': 'm4a',
   'audio/aac': 'aac',
   'audio/ogg': 'ogg',
+  'audio/flac': 'flac',
   'application/pdf': 'pdf',
 })
 
@@ -268,7 +272,11 @@ export async function resolveMediaDescriptor(source, options = {}) {
         throw new OmnimuxError('omnimux-invalid-request', '无法解析查看器素材地址')
       }
     } else if (['/api/local-file', '/omnimux-workflow/api/local-file'].includes(parsed.pathname) && parsed.searchParams.get('path')) {
-      targetPath = parsed.searchParams.get('path')
+      const rawQueryPath = parsed.searchParams.get('path')
+      if (!rawQueryPath || /\0/.test(rawQueryPath) || /^(?:\/\/|\\\\)/.test(rawQueryPath.trim())) {
+        throw new OmnimuxError('omnimux-invalid-request', '本地文件地址无效')
+      }
+      targetPath = rawQueryPath.trim()
     } else {
       // 增强：对本地服务暴露的任意 HTTP/HTTPS 路由（如 /omnimux/assets/library/preview 等），尝试通过内部 fetch 读取
       try {
