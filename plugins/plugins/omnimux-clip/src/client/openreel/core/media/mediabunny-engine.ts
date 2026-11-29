@@ -35,6 +35,8 @@ const SUPPORTED_VIDEO_FORMATS = [
 const SUPPORTED_AUDIO_FORMATS = [
   "audio/mpeg",
   "audio/mp3",
+  "audio/mp4",
+  "audio/x-m4a",
   "audio/wav",
   "audio/ogg",
   "audio/aac",

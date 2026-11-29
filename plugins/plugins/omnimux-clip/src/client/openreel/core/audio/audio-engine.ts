@@ -657,6 +657,16 @@ export class AudioEngine {
     if (!mediaItem.blob) return null;
 
     try {
+      const { decodeAudioBufferStreaming } = await import("../media/decode-audio-streaming");
+      const maxChannels = this.decodeSurround ? 6 : 2;
+      const streamed = await decodeAudioBufferStreaming(context, mediaItem.blob, audioTrackIndex, maxChannels);
+      if (streamed.status === "ok") return streamed.buffer;
+      if (streamed.status === "none") {
+        const missing = new Error("No audio stream in source media");
+        missing.name = "NoAudioStreamError";
+        throw missing;
+      }
+
       const { extractAudioWav } = await import("../media/extract-audio");
       const channels = fallbackDecodeChannels(this.decodeSurround ? "5.1" : "stereo", mediaItem.metadata.channels);
       const wavBlob = channels === undefined

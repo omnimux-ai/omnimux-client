@@ -162,4 +162,48 @@ describe('clipVault', () => {
     assert.equal(existsSync(recentOrphan.file), true)
     assert.equal(existsSync(staleOrphan.file), false)
   })
+
+  it('classifies extracted audio-only MP4 (.m4a) and WebM uploads without breaking SVG/HTML spoofing checks', async () => {
+    const { paths } = makeVault()
+
+    const m4aBytes = Buffer.from('\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2mp41', 'latin1')
+    const stagedM4a = join(paths.tmpDir, 'separated.bin')
+    writeFileSync(stagedM4a, m4aBytes)
+    const inspectedByExt = await inspectStagedMedia({ paths, tempPath: stagedM4a, fileName: 'clip - Audio 1.m4a' })
+    assert.equal(inspectedByExt.mimeType, 'audio/mp4')
+    const inspectedByClaim = await inspectStagedMedia({
+      paths,
+      tempPath: stagedM4a,
+      fileName: 'audio.bin',
+      claimedMimeType: 'audio/mp4',
+    })
+    assert.equal(inspectedByClaim.mimeType, 'audio/mp4')
+    const persisted = await persistToClipVault({ paths, ...inspectedByExt })
+    assert.equal(persisted.handle.mimeType, 'audio/mp4')
+    const provider = createClipVaultMediaProvider({ paths })
+    const stat = await provider.stat(persisted.handle)
+    assert.equal(stat.status, 'ok')
+    assert.equal(stat.mimeType, 'audio/mp4')
+
+    const ebmlAudioBytes = Buffer.concat([
+      Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01]),
+      Buffer.from('webm-audio', 'ascii'),
+    ])
+    const stagedWebm = join(paths.tmpDir, 'audio-webm.bin')
+    writeFileSync(stagedWebm, ebmlAudioBytes)
+    const inspectedWebm = await inspectStagedMedia({
+      paths,
+      tempPath: stagedWebm,
+      fileName: 'track.webm',
+      claimedMimeType: 'audio/webm',
+    })
+    assert.equal(inspectedWebm.mimeType, 'audio/webm')
+
+    const spoofedHtml = join(paths.tmpDir, 'spoof.m4a')
+    writeFileSync(spoofedHtml, '<html><script>alert(1)</script></html>')
+    await assert.rejects(
+      () => inspectStagedMedia({ paths, tempPath: spoofedHtml, fileName: 'spoof.m4a', claimedMimeType: 'audio/mp4' }),
+      err => err.code === 'unsupported-media',
+    )
+  })
 })

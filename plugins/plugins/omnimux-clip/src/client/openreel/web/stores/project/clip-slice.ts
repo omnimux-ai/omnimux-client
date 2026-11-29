@@ -10,6 +10,7 @@ import type { ProjectState } from "../project-store";
 import { calculateTimelineDuration } from "./index";
 import { extractAudioTracks } from "../../services/separate-audio";
 import { saveMediaBlob, deleteMediaBlob } from "../../services/media-storage";
+import { backgroundTasks } from "@openreel/core/tasks/task-registry";
 
 type Get = StoreApi<ProjectState>["getState"];
 type Set = StoreApi<ProjectState>["setState"];
@@ -18,6 +19,7 @@ type ClipSlice = Pick<
   ProjectState,
   | "addClip"
   | "addClipToNewTrack"
+  | "separatingClipIds"
   | "separateAudio"
   | "removeClip"
   | "moveClip"
@@ -36,7 +38,18 @@ type ClipSlice = Pick<
 
 export function createClipSlice(set: Set, get: Get): ClipSlice {
   const separatingClips = new Set<string>();
+  const syncSeparatingClipIds = () => {
+    const activePrefix = `${get().project.id}:`;
+    const activeIds: string[] = [];
+    for (const key of separatingClips) {
+      if (key.startsWith(activePrefix)) {
+        activeIds.push(key.slice(activePrefix.length));
+      }
+    }
+    set({ separatingClipIds: activeIds });
+  };
   return {
+    separatingClipIds: [],
     addClip: async (trackId: string, mediaId: string, startTime: number) => {
       const { project, actionExecutor } = get();
       const projectCopy = cloneProjectForEdit(project);
@@ -151,10 +164,14 @@ export function createClipSlice(set: Set, get: Get): ClipSlice {
       }
 
       separatingClips.add(requestKey);
+      syncSeparatingClipIds();
       const persistedIds: string[] = [];
       let committed = false;
       try {
-        const sources = await extractAudioTracks(mediaItem);
+        const sources = await backgroundTasks.track(
+          { kind: "analysis", source: "separate-audio", title: "Separate Audio" },
+          (ctx) => extractAudioTracks(mediaItem, { signal: ctx.signal }),
+        );
         for (const source of sources) {
           persistedIds.push(source.id);
           await saveMediaBlob(project.id, source.id, source.blob!, source.metadata);
@@ -201,7 +218,7 @@ export function createClipSlice(set: Set, get: Get): ClipSlice {
             if (!availableTracks[index]) {
               lastResult = await actionExecutor.execute({
                 type: "track/add", id: uuidv4(), timestamp: Date.now(),
-                params: { trackType: "audio", trackId, name: source.name.replace(/\.wav$/, "") },
+                params: { trackType: "audio", trackId, name: source.name.replace(/\.[^.]+$/, "") },
               }, projectCopy);
               if (!lastResult.success) return lastResult;
             }
@@ -236,6 +253,15 @@ export function createClipSlice(set: Set, get: Get): ClipSlice {
           }
         }
       } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") {
+          return {
+            success: false,
+            error: {
+              code: "INVALID_PARAMS" as const,
+              message: "Audio separation was cancelled.",
+            },
+          };
+        }
         return {
           success: false,
           error: {
@@ -245,6 +271,7 @@ export function createClipSlice(set: Set, get: Get): ClipSlice {
         };
       } finally {
         separatingClips.delete(requestKey);
+        syncSeparatingClipIds();
         if (!committed) {
           await Promise.allSettled(persistedIds.map((id) => deleteMediaBlob(id)));
         }

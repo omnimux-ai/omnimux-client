@@ -127,11 +127,14 @@ function resolveMimeType(head, fileName, claimedMime) {
   if (looksLikeSvgOrHtml(head)) return undefined
   if (typeof fileName === 'string' && /\.svgz?$/iu.test(fileName)) return undefined
   const sniffed = sniffMime(head)
-  if (sniffed) return sniffed
   const ext = typeof fileName === 'string' ? extname(fileName).toLowerCase() : ''
+  const claimed = normalizeClaimedMime(claimedMime)
+  if (sniffed === 'video/mp4' && (ext === '.m4a' || claimed === 'audio/mp4')) return 'audio/mp4'
+  if (sniffed === 'video/webm' && claimed === 'audio/webm') return 'audio/webm'
+  if (sniffed) return sniffed
   const byExt = MIME_BY_EXT[ext]
   if (byExt) return byExt
-  return normalizeClaimedMime(claimedMime)
+  return claimed
 }
 
 export function sanitizeUploadFileName(rawName, mimeType) {

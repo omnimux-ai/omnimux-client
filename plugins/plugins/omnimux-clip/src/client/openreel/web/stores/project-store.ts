@@ -320,6 +320,7 @@ export interface ProjectState {
     clipAId: string,
     clipBId: string,
   ) => Transition | undefined;
+  separatingClipIds: string[];
   separateAudio: (clipId: string) => Promise<ActionResult>;
   updateClipTransform: (
     clipId: string,
@@ -1890,6 +1891,7 @@ export const useProjectStore = create<ProjectState>()(
           templateRedoStack: [],
           clipboard: [],
           lastPastedClipIds: [],
+          separatingClipIds: [],
           error: null,
         });
       },
@@ -1951,6 +1953,7 @@ export const useProjectStore = create<ProjectState>()(
           templateRedoStack: [],
           clipboard: [],
           lastPastedClipIds: [],
+          ...(fixedProject.id !== previousProject.id ? { separatingClipIds: [] } : {}),
           error: null,
         });
 
