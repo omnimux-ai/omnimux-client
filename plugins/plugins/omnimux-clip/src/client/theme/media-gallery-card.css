@@ -311,11 +311,16 @@
   color: var(--dsw-alias-brand-primary, var(--accent));
 }
 
-.openreel-studio-root .clip-media-add-icon {
+.openreel-studio-root .clip-media-add-tile button .clip-media-add-icon {
   width: 18px;
   height: 18px;
   color: inherit;
   flex-shrink: 0;
+}
+
+.openreel-studio-root .clip-media-card-head .workspace-media-actions > svg {
+  width: 14px;
+  height: 14px;
 }
 
 .openreel-studio-root .clip-media-add-label {

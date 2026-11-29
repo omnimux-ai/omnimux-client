@@ -166,6 +166,13 @@ test('AssetsPanel, MediaListView, BinViews, AssetLibraryPicker, and Clip entrypo
   assert.match(panelSrc, /clip-media-add-tile/)
   assert.match(panelSrc, /clip-media-add-tray/)
 
+  for (const [label, src] of [['MediaThumbnail', thumbSrc], ['AssetsPanel list view', panelSrc], ['BinViews', binSrc]]) {
+    assert.doesNotMatch(src, /<span>•<\/span>/, `${label} must not use bullet dot separators`)
+  }
+  assert.doesNotMatch(thumbSrc, /\u00b7/)
+  assert.doesNotMatch(binSrc, /\u00b7/)
+  assert.doesNotMatch(pickerSrc, /[\u00b7\u2022]/)
+
   assert.doesNotMatch(listSrc, /object-cover/)
   assert.match(listSrc, /object-contain/)
 
@@ -173,13 +180,18 @@ test('AssetsPanel, MediaListView, BinViews, AssetLibraryPicker, and Clip entrypo
   assert.match(binSrc, /clip-media-card-stage/)
   assert.match(binSrc, /clip-media-card-body/)
 
+  assert.match(pickerSrc, /staticScale/)
   assert.match(pickerSrc, /clip-library-card-stage/)
   assert.match(pickerSrc, /clip-library-card-placeholder/)
   assert.match(pickerSrc, /hasRenderedMedia/)
+  assert.match(pickerSrc, /coverLoaded/)
 
   assert.doesNotMatch(bridgeCss, /object-fit\s*:\s*cover/i)
   assert.match(bridgeCss, /\.clip-library-card-preview\s*\{[\s\S]*aspect-ratio:\s*16\s*\/\s*10;/)
-  assert.match(bridgeCss, /\.clip-library-card-preview\s+:is\(img,\s*video\)\s*\{[\s\S]*object-fit:\s*contain;/)
+  assert.match(bridgeCss, /\.clip-library-card-preview\s+:is\(img,\s*video\):not\(\[hidden\]\)\s*\{[\s\S]*object-fit:\s*contain;/)
+  assert.match(bridgeCss, /\.clip-library-card-preview\s+:is\(img,\s*video\)\[hidden\]\s*\{[\s\S]*display:\s*none;/)
+  assert.match(bridgeCss, /\.clip-library-picker\s+button\.clip-library-card\.clip-library-card\.clip-library-card[\s\S]*box-shadow:\s*none;/)
+  assert.match(bridgeCss, /\.clip-library-picker\s+\.clip-library-card\[aria-pressed="true"\]:hover\s+\.clip-library-card-preview[\s\S]*--dsw-alias-brand-primary/)
 
   for (const entryPath of [STUDIO_TAB_PATH, CLIP_STAGE_PATH]) {
     const src = readFileSync(entryPath, 'utf8')

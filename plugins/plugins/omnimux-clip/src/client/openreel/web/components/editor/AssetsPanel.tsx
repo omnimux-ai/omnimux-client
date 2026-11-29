@@ -593,7 +593,7 @@ const MediaThumbnail: React.FC<{
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <ShadcnButton variant="ghost" size="icon" className="workspace-media-actions"
+              <ShadcnButton variant="ghost" size="icon" className="workspace-media-actions [&_svg]:size-[14px]"
                 aria-label={t("Media actions for {0}", [item.name])}>
                 <MoreHorizontal size={14} />
               </ShadcnButton>

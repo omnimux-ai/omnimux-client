@@ -9,7 +9,13 @@
     "elfObjectFit": "contain",
     "elfRatioDeltaPct": 0,
     "pickerTrayRatio": 1.6,
-    "elfContainedInTray": true
+    "elfContainedInTray": true,
+    "coverVideoHiddenAttr": true,
+    "coverVideoComputedDisplay": "none",
+    "coverVideoCoverObjectFit": "contain",
+    "coverVideoButtonBoxShadow": "none",
+    "coverVideoButtonBackground": "rgba(0, 0, 0, 0)",
+    "coverVideoHoveredSelectedPreviewRing": "rgb(16, 185, 129) 0px 0px 0px 2px inset"
   },
   "standaloneSimpleDark": {
     "columns": 2,
@@ -17,6 +23,8 @@
     "addTrayW": 128,
     "addTrayH": 80,
     "addHeightDeltaPx": 0,
+    "addIconPx": { "w": 18, "h": 18 },
+    "moreActionIconPx": { "w": 14, "h": 14 },
     "rowOverlap": false,
     "tiles": [
       { "name": "Landscape-Demo.mp4", "badge": "视频", "trayRatio": 1.6, "objectFit": "contain", "ratioDeltaPct": 0, "fitsInsideTray": true, "hasMiddleDot": false },

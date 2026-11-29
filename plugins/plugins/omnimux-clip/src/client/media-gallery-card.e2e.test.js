@@ -95,15 +95,25 @@ test('E2E: built lib/client.js injects media-gallery-card.css between dsw-map.cs
   const bridgeAst = postcss.parse(bridgeCss)
   let pickerRatio = null
   let pickerObjectFit = null
+  let pickerHiddenDisplay = null
+  let pickerButtonBoxShadow = null
   bridgeAst.walkRules((rule) => {
     if (rule.selectors.some((s) => s.includes('.clip-library-card-preview') && !s.includes(':is('))) {
       rule.walkDecls('aspect-ratio', (d) => { pickerRatio = d.value })
     }
-    if (rule.selectors.some((s) => s.includes('.clip-library-card-preview') && s.includes(':is('))) {
+    if (rule.selectors.some((s) => s.includes('.clip-library-card-preview') && s.includes(':not([hidden])'))) {
       rule.walkDecls('object-fit', (d) => { pickerObjectFit = d.value })
+    }
+    if (rule.selectors.some((s) => s.includes('.clip-library-card-preview') && s.includes(')[hidden]'))) {
+      rule.walkDecls('display', (d) => { pickerHiddenDisplay = d.value })
+    }
+    if (rule.selectors.some((s) => s.includes('button.clip-library-card.clip-library-card.clip-library-card') && s.includes('[aria-pressed="true"]'))) {
+      rule.walkDecls('box-shadow', (d) => { pickerButtonBoxShadow = d.value })
     }
   })
   assert.equal(pickerRatio, '16 / 10')
   assert.equal(pickerObjectFit, 'contain')
+  assert.equal(pickerHiddenDisplay, 'none')
+  assert.equal(pickerButtonBoxShadow, 'none')
   assert.doesNotMatch(bridgeCss, /object-fit:\s*cover/i)
 })

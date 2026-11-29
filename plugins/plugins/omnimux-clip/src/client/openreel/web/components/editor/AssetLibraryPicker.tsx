@@ -209,17 +209,19 @@ function AssetCard({ item, imported, chosen, onToggle }: {
   const [coverFailed, setCoverFailed] = useState(false);
   const [videoFrame, setVideoFrame] = useState(false);
   const [mediaLoaded, setMediaLoaded] = useState(false);
+  const [coverLoaded, setCoverLoaded] = useState(false);
   const [metadata, setMetadata] = useState<{ duration?: number; width?: number; height?: number }>({});
   const Icon = typeIcons[item.type];
   const coverUrl = !coverFailed && item.coverUrl;
   const duration = displayDuration(metadata.duration);
-  const hasRenderedMedia = !previewFailed && (mediaLoaded || videoFrame);
+  const hasRenderedMedia = (Boolean(coverUrl) && coverLoaded) || (!previewFailed && (mediaLoaded || videoFrame));
 
   useEffect(() => {
     setPreviewFailed(false);
     setCoverFailed(false);
     setVideoFrame(false);
     setMediaLoaded(false);
+    setCoverLoaded(false);
     setMetadata({});
   }, [item.id, item.url, item.coverUrl]);
 
@@ -243,6 +245,7 @@ function AssetCard({ item, imported, chosen, onToggle }: {
     <Button
       className="clip-library-card"
       variant="ghost"
+      staticScale
       aria-pressed={!imported && chosen}
       disabled={imported}
       onClick={onToggle}
@@ -268,7 +271,7 @@ function AssetCard({ item, imported, chosen, onToggle }: {
               onLoadedData={() => setVideoFrame(true)} />
           )}
           {visible && coverUrl && (
-            <img src={coverUrl} alt="" decoding="async" onError={() => setCoverFailed(true)} onLoad={() => setMediaLoaded(true)} />
+            <img src={coverUrl} alt="" decoding="async" onError={() => { setCoverFailed(true); setCoverLoaded(false); }} onLoad={() => setCoverLoaded(true)} />
           )}
           {visible && !previewFailed && item.type === "audio" && (
             <audio src={item.url} preload="metadata" hidden onError={() => setPreviewFailed(true)} onDurationChange={event => {
