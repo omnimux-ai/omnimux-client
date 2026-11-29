@@ -35,7 +35,7 @@ import {
 } from './import-status.js'
 import { activeJobs } from './http-handlers.js'
 import { detectPlatformFromUrl } from './url-normalizer.js'
-import { isPublicHttpUrl } from './url-policy.js'
+import { isPublicHttpUrl, isReviewedSocialMediaCdnHost } from './url-policy.js'
 
 /** Media entries one capture may carry; matches the extension contract. */
 export const CAPTURE_MEDIA_LIMIT = 20
@@ -261,6 +261,7 @@ async function downloadCaptureMedia(args) {
         prefix: isVideo ? 'video_' : 'image_',
         fetcher: ctx.fetcher,
         resolver: ctx.resolver,
+        allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
         signal,
         timeoutMs: CAPTURE_DOWNLOAD_TIMEOUT_MS,
         headers: Object.keys(item.headers).length > 0 ? item.headers : undefined,
@@ -307,6 +308,7 @@ async function resolveCaptureCover(args) {
       prefix: 'cover_',
       fetcher: ctx.fetcher,
       resolver: ctx.resolver,
+      allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
       signal: ctx.signal,
       timeoutMs: CAPTURE_DOWNLOAD_TIMEOUT_MS,
     })

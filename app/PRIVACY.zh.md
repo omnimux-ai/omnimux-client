@@ -3,7 +3,7 @@
 [English](PRIVACY.md)
 
 - **版本：** 2.0
-- **生效及最近更新日期：** 2026 年 11 月 23 日
+- **生效及最近更新日期：** 2026 年 11 月 29 日
 
 > OmniMux 全仓权威隐私政策（覆盖桌面壳、产品插件、内置云端资产、官方通道与 BYOK 端点）见根目录 [`../PRIVACY.md`](../PRIVACY.md)（[简体中文](../docs/PRIVACY.zh-CN.md)）。
 
@@ -18,7 +18,7 @@
 - **安装包下载：** 从 `https://dl.omnimux.ai` 或 GitHub Releases 下载安装包不会附带 `X-DSH-Desktop-Installation-Id`，但托管与 CDN 基础设施会收到常规网络元数据（IP 地址、请求时间、请求路径）。
 - **诊断包导出：** 诊断包（`diagnostics-*.zip`）仅在你主动选择 **导出诊断信息…**（或执行 `--export-diagnostics`）时于本地生成，绝不会自动上传；对外分享前请自行检查内容。
 - **可选桌面统计：** 仅当启动环境中同时配置 `OMNIMUX_ANALYTICS_ENDPOINT` 与 `OMNIMUX_ANALYTICS_WEBSITE_ID` 时触发（向配置的 Umami 站点发送 `desktop_app_launch` 启动事件）；设置 `OMNIMUX_ANALYTICS_DISABLED=1`（或 `true`）可全部关闭。
-- **可选上游 DSH 遥测：** 上游会话遥测默认保持 `FEEDBACK_ONLY`（日常使用不上传，设置 `DSH_TELEMETRY_DISABLED=1` 可完全关闭）；上游桌面产品分析（`product-analytics` 与 `desktop-product-telemetry`）在启动时关闭。
+- **可选上游 DSH 遥测：** 上游会话遥测默认保持 `FEEDBACK_ONLY`（日常使用不上传，设置 `DSH_TELEMETRY_DISABLED=1` 可完全关闭）；上游桌面产品分析（`product-analytics` 与 `desktop-product-telemetry`）在启动时关闭；上游 DeepSeek API 会话日志上传（`session-log-deepseek` / `dsh_session_log`，对应 **设置 → 通用 →「在使用官方模型 API 时上传 Session Log」**）默认关闭，仅在你主动开启后上传。
 - **第三方服务与局域网访问：** 模型提供商、插件源（`https://dl.omnimux.ai/plugins/dsh-index.json`、内置社区回退索引 `https://cdn.jsdelivr.net/gh/realguan/dsh-plugin-market@dist/dsh-index.json`、npm、GitHub 或你选择的第三方目录）及其他外部服务受各自条款约束。浏览器访问默认仅限 `127.0.0.1`；局域网访问仅应在完全可信网络中临时开启。
 
 完整的在线服务说明、保留策略、安全边界与用户权利，请阅读权威版 [OmniMux 隐私政策](../docs/PRIVACY.zh-CN.md)。

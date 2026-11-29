@@ -376,9 +376,9 @@ const MediaThumbnail: React.FC<{
         className={`flex items-center gap-3 px-2 py-1.5 rounded-lg border-2 cursor-pointer transition-all group ${borderClass}`}
       >
         {/* Small thumbnail */}
-        <div className="w-12 h-8 rounded-md bg-bg-2 relative overflow-hidden flex-shrink-0">
+        <div className="w-12 h-8 rounded-md bg-bg-2 p-0.5 relative overflow-hidden flex-shrink-0 flex items-center justify-center">
           {item.thumbnailUrl ? (
-            <img src={item.thumbnailUrl} alt={item.name} className="w-full h-full object-cover" />
+            <img src={item.thumbnailUrl} alt={item.name} className="workspace-media-list-thumb-img" />
           ) : (
             <div className="w-full h-full flex items-center justify-center">
               <Icon size={14} className={iconColor} />
@@ -399,11 +399,9 @@ const MediaThumbnail: React.FC<{
           >
             {item.name}
           </div>
-          <div className="flex items-center gap-1.5 text-[9px] text-fg-muted">
-            {item.metadata?.duration && <span>{formatDuration(item.metadata.duration)}</span>}
-            {item.metadata?.duration && formatResolution() && <span>•</span>}
+          <div className="flex items-center gap-2 text-[9px] text-fg-muted">
+            {item.metadata?.duration ? <span>{formatDuration(item.metadata.duration)}</span> : null}
             {formatResolution() && <span>{formatResolution()}</span>}
-            {(item.metadata?.duration || formatResolution()) && fileSizeLabel && <span>•</span>}
             {fileSizeLabel && <span>{fileSizeLabel}</span>}
           </div>
         </div>
@@ -454,139 +452,172 @@ const MediaThumbnail: React.FC<{
   }
 
   // --- Grid view (large & small) ---
-  const thumbnailIconSize = viewMode === "small" ? 16 : 24;
+  const thumbnailIconSize = viewMode === "small" ? 16 : 20;
+  const previewSrc = item.thumbnailUrl || thumbnailState.imageUrl || undefined;
+  const typeBadgeLabel = item.raw
+    ? t("RAW")
+    : item.type === "image"
+      ? t("Image")
+      : item.type === "audio"
+        ? t("Audio")
+        : t("Video");
+  const durationLabel = item.metadata?.duration > 0 ? formatDuration(item.metadata.duration) : null;
+  const resolutionLabel = formatResolution();
+  const metaParts = [
+    durationLabel,
+    resolutionLabel,
+    ...(durationLabel && resolutionLabel ? [] : [fileSizeLabel]),
+  ].filter(Boolean) as string[];
 
   return (
     <div className="workspace-media-tile group relative flex flex-col">
-      {/* Thumbnail container */}
-      <div
-        role="button"
-        tabIndex={0}
-        aria-label={t("Select media {0}", [item.name])}
-        aria-pressed={isSelected}
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onOpenInSource(); } else if (e.key === " ") { e.preventDefault(); onSelect(); } }}
-        draggable
-        onDragStart={onDragStart}
-        onClick={onSelect}
-        onDoubleClick={(e) => {
-          e.stopPropagation();
-          onOpenInSource();
-        }}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
-        data-bridge-imported={bridgeHighlighted || undefined}
-        className={`workspace-media-thumbnail bg-bg-2 border relative group cursor-pointer transition-all overflow-hidden ${borderClass}`}
-      >
-        {/* Thumbnail or placeholder */}
-        {item.type === "video" && <PreviewProxyBadge mediaId={item.id} />}
-        {item.type === "video" && <ProxyStateBadge mediaId={item.id} />}
-        {item.type === "audio" && audioPeaks.length > 0 && !item.isPlaceholder ? (
-          <div className="workspace-media-audio-wave" data-testid="media-audio-wave" aria-hidden="true">
-            {audioPeaks.map((amplitude, i) => (
-              <i key={i} style={{ height: `${Math.max(6, Math.min(100, amplitude * 100))}%` }} />
-            ))}
-          </div>
-        ) : item.isPlaceholder ? (
-          <>
-            {(item.thumbnailUrl || thumbnailState.imageUrl) && (
-              <img
-                src={item.thumbnailUrl || thumbnailState.imageUrl || undefined}
-                alt=""
-                aria-hidden="true"
-                className="h-full w-full object-cover"
-              />
-            )}
-            <div
-              className={`workspace-media-offline${item.thumbnailUrl || thumbnailState.imageUrl ? " has-thumbnail" : ""}`}
-              data-testid="media-offline-tile"
-              aria-label={`${item.name}: media offline`}
-            >
-              <Icon size={thumbnailIconSize} />
-              <span>{t("Media offline")}</span>
+      {/* Independent 16:10 tray + sibling corner overlay (avoids nested interactive elements) */}
+      <div className="clip-media-card-tray-wrap">
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={t("Select media {0}", [item.name])}
+          aria-pressed={isSelected}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onOpenInSource(); } else if (e.key === " ") { e.preventDefault(); onSelect(); } }}
+          draggable
+          onDragStart={onDragStart}
+          onClick={onSelect}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onOpenInSource();
+          }}
+          data-selected={isSelected || undefined}
+          data-missing={item.isPlaceholder || undefined}
+          data-bridge-imported={bridgeHighlighted || undefined}
+          className="workspace-media-thumbnail relative group cursor-pointer transition-all overflow-hidden"
+        >
+          {item.type === "video" && <PreviewProxyBadge mediaId={item.id} />}
+          {item.type === "video" && <ProxyStateBadge mediaId={item.id} />}
+          {item.type === "audio" && audioPeaks.length > 0 && !item.isPlaceholder ? (
+            <div className="workspace-media-audio-wave" data-testid="media-audio-wave" aria-hidden="true">
+              {audioPeaks.map((amplitude, i) => (
+                <i key={i} style={{ height: `${Math.max(6, Math.min(100, amplitude * 100))}%` }} />
+              ))}
             </div>
-          </>
-        ) : item.thumbnailUrl || thumbnailState.imageUrl ? (
-          <img
-            src={item.thumbnailUrl || thumbnailState.imageUrl || undefined}
-            alt={item.name}
-            className="w-full h-full object-cover"
-          />
-        ) : thumbnailState.waiting ? (
-          <div className="workspace-media-skeleton" data-testid="media-thumbnail-skeleton" aria-label={t("Generating thumbnail")} role="img" />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center bg-bg-2">
-            <Icon size={thumbnailIconSize} className={iconColor} />
-          </div>
-        )}
-
-        {/* Missing Asset Badge */}
-        {item.isPlaceholder && (
-          <div className="absolute top-1 left-1 px-1.5 py-0.5 bg-yellow-500 rounded text-[8px] text-black font-bold flex items-center gap-1">
-            <AlertTriangle size={10} />
-            {desktopIngestAvailable() ? t("Offline") : t("Missing")}
-          </div>
-        )}
-
-        {/* Duration badge on thumbnail */}
-        {(item.type === "image" || item.metadata.duration > 0) && (
-          <div className="workspace-media-duration" data-testid={item.raw ? "raw-badge" : undefined} title={item.raw ? t("Camera RAW ({0})", [item.raw.format.toUpperCase()]) : undefined}>
-            {item.raw ? t("RAW") : item.type === "image" ? t("IMG") : formatDuration(item.metadata.duration)}
-          </div>
-        )}
-
-        {isUsed && !item.isPlaceholder && (
-          <span className="workspace-media-used" aria-label={t("Used in timeline")} />
-        )}
-
-        {(item.label || item.subclip) && (
-          <div className="absolute bottom-1 left-1 flex items-center gap-1 rounded-[3px] bg-black/60 px-1 py-0.5" data-testid="media-badges">
-            {item.label && <LabelChip label={item.label} />}
-            {item.subclip && <Scissors size={10} className="text-accent" aria-label={t("Subclip")} />}
-          </div>
-        )}
-
-        {/* Warning icon overlay for placeholders */}
-        {item.isPlaceholder && !isHovered && (
-          <div className="absolute inset-0 flex items-center justify-center bg-yellow-500/10">
-            <AlertTriangle size={viewMode === "small" ? 20 : 32} className="text-yellow-500/50" />
-          </div>
-        )}
-
-        {/* Selection indicator */}
-        {isSelected && (
-          <div className="absolute top-1 right-1 w-2 h-2 bg-accent rounded-full shadow-sm" />
-        )}
-      </div>
-
-      {/* Filename below thumbnail */}
-      <div
-        className="workspace-media-filename truncate text-fg-2"
-        title={item.name}
-      >
-        {item.name}
-      </div>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <ShadcnButton variant="secondary" size="icon" className="workspace-media-actions"
-            aria-label={t("Media actions for {0}", [item.name])}>
-            <MoreHorizontal size={16} />
-          </ShadcnButton>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          {item.isPlaceholder ? (
-            <DropdownMenuItem onSelect={onReplace}><RefreshCw size={14} />{t("Replace asset")}</DropdownMenuItem>
-          ) : (
+          ) : item.isPlaceholder ? (
             <>
-              <DropdownMenuItem onSelect={onOpenInSource}><Plus size={14} />{t("Open in Source monitor")}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={onAddToTimeline}><Plus size={14} />{t("Add to timeline")}</DropdownMenuItem>
+              {previewSrc && (
+                <div className="clip-media-card-stage">
+                  <img
+                    src={previewSrc}
+                    alt=""
+                    aria-hidden="true"
+                    className="clip-media-card-img"
+                  />
+                </div>
+              )}
+              <div
+                className={`workspace-media-offline${previewSrc ? " has-thumbnail" : ""}`}
+                data-testid="media-offline-tile"
+                aria-label={`${item.name}: media offline`}
+              >
+                <Icon size={thumbnailIconSize} />
+                <span>{t("Media offline")}</span>
+              </div>
             </>
+          ) : previewSrc ? (
+            <div className="clip-media-card-stage">
+              <img
+                src={previewSrc}
+                alt={item.name}
+                className="clip-media-card-img"
+              />
+            </div>
+          ) : thumbnailState.waiting ? (
+            <div className="workspace-media-skeleton" data-testid="media-thumbnail-skeleton" aria-label={t("Generating thumbnail")} role="img" />
+          ) : (
+            <div className="clip-media-card-stage">
+              <div className="clip-media-card-placeholder" aria-hidden="true">
+                <Icon size={thumbnailIconSize} />
+              </div>
+            </div>
           )}
-          {item.metadata.stockSource && <DropdownMenuItem onSelect={copyCredits}>{t("Copy credits")}</DropdownMenuItem>}
-          <MediaOrganizeItems item={item} kind="dropdown" />
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={onDelete}><Trash2 size={14} />{t("Delete")}</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+
+          {item.isPlaceholder && (
+            <div className="clip-media-card-missing">
+              <AlertTriangle size={10} />
+              <span>{desktopIngestAvailable() ? t("Offline") : t("Missing")}</span>
+            </div>
+          )}
+
+          {isUsed && !item.isPlaceholder && (
+            <span className="workspace-media-used" aria-label={t("Used in timeline")} />
+          )}
+
+          {(item.label || item.subclip) && (
+            <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-[3px] bg-black/60 px-1 py-0.5 z-[2]" data-testid="media-badges">
+              {item.label && <LabelChip label={item.label} />}
+              {item.subclip && <Scissors size={10} className="text-accent" aria-label={t("Subclip")} />}
+            </div>
+          )}
+        </div>
+
+        <div className="clip-media-card-corner">
+          {!item.isPlaceholder && (
+            <button
+              type="button"
+              className="clip-media-card-quick-add"
+              aria-label={t("Add to timeline")}
+              title={t("Add to timeline")}
+              onClick={(e) => {
+                e.stopPropagation();
+                onAddToTimeline();
+              }}
+            >
+              <Plus size={12} aria-hidden="true" />
+            </button>
+          )}
+          <span
+            className="clip-media-card-badge"
+            data-testid={item.raw ? "raw-badge" : undefined}
+            title={item.raw ? t("Camera RAW ({0})", [item.raw.format.toUpperCase()]) : undefined}
+          >
+            {typeBadgeLabel}
+          </span>
+        </div>
+      </div>
+
+      {/* Detached 2-line footer aligned with Asset Library cards */}
+      <div className="clip-media-card-body">
+        <div className="clip-media-card-head">
+          <div
+            className="workspace-media-filename"
+            title={item.name}
+          >
+            {item.name}
+          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <ShadcnButton variant="ghost" size="icon" className="workspace-media-actions [&_svg]:size-[14px]"
+                aria-label={t("Media actions for {0}", [item.name])}>
+                <MoreHorizontal size={14} />
+              </ShadcnButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {item.isPlaceholder ? (
+                <DropdownMenuItem onSelect={onReplace}><RefreshCw size={14} />{t("Replace asset")}</DropdownMenuItem>
+              ) : (
+                <>
+                  <DropdownMenuItem onSelect={onOpenInSource}><Plus size={14} />{t("Open in Source monitor")}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={onAddToTimeline}><Plus size={14} />{t("Add to timeline")}</DropdownMenuItem>
+                </>
+              )}
+              {item.metadata.stockSource && <DropdownMenuItem onSelect={copyCredits}>{t("Copy credits")}</DropdownMenuItem>}
+              <MediaOrganizeItems item={item} kind="dropdown" />
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={onDelete}><Trash2 size={14} />{t("Delete")}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <div className="clip-media-card-meta" data-testid="media-card-meta">
+          {metaParts.map((part, idx) => <span key={idx}>{part}</span>)}
+        </div>
+      </div>
     </div>
   );
 };
@@ -1364,15 +1395,15 @@ export const AssetsPanel: React.FC = () => {
                   </MediaItemContextMenu>
                 )}
                 trailing={
-                  <div className="flex flex-col">
+                  <div className="workspace-media-tile clip-media-add-tile">
                     <PanelButton
                       label={t("Add media")}
                       onClick={triggerFileInput}
-                      className="h-[78px] bg-bg-2 rounded-lg border border-dashed border-border hover:border-accent/50 hover:bg-accent-soft relative flex items-center justify-center cursor-pointer transition-all overflow-hidden group [&_svg]:size-5"
+                      className="clip-media-add-tray group"
                     >
                       <div className="flex flex-col items-center gap-1.5">
-                        <Upload size={20} className="text-fg-muted group-hover:text-accent transition-colors" />
-                        <span className="text-[10px] text-fg-muted group-hover:text-accent transition-colors font-medium">{t("Add media")}</span>
+                        <Upload size={18} className="clip-media-add-icon" />
+                        <span className="clip-media-add-label">{t("Add media")}</span>
                       </div>
                     </PanelButton>
                   </div>

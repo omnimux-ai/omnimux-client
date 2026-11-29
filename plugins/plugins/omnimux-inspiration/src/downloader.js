@@ -255,7 +255,7 @@ function documentResponseError(url) {
  * @param {typeof fetch} fetcher
  * @param {string} url
  * @param {AbortSignal} signal
- * @param {{ resolver?: Function, headers?: Record<string, string> }} deps resolver forwarded to the policy check
+ * @param {{ resolver?: Function, allowSyntheticProxyForHostname?: (host: string) => boolean, requestImpl?: Function, headers?: Record<string, string> }} deps
  * @returns {Promise<{ response: Response, url: string }>}
  */
 const SENSITIVE_REDIRECT_HEADERS = new Set(['cookie', 'authorization', 'proxy-authorization'])
@@ -583,10 +583,14 @@ export async function saveMediaResponse(response, sourceUrl, destDir, opts = {})
  *   maxBytes?: number,
  *   timeoutMs?: number,
  *   resolver?: Function,
+ *   allowSyntheticProxyForHostname?: (host: string) => boolean,
+ *   requestImpl?: Function,
  *   signal?: AbortSignal,
  *   headers?: Record<string, string>,
  * }} [opts] `resolver` overrides the DNS lookup used by the target check;
- * `headers` is an already-sanitized request-header set (capture route only)
+ * `allowSyntheticProxyForHostname` optionally exempts `198.18.0.0/15` proxy
+ * fake-IP answers for reviewed public hostnames; `headers` is an
+ * already-sanitized request-header set (capture route only)
  * @returns {Promise<string>} absolute path of saved file
  */
 export async function downloadMedia(url, destDir, opts = {}) {
@@ -595,6 +599,9 @@ export async function downloadMedia(url, destDir, opts = {}) {
     const deps = {}
     if (opts.resolver) deps.resolver = opts.resolver
     if (opts.requestImpl) deps.requestImpl = opts.requestImpl
+    if (typeof opts.allowSyntheticProxyForHostname === 'function') {
+      deps.allowSyntheticProxyForHostname = opts.allowSyntheticProxyForHostname
+    }
     // 只透传调用方已清洗的 header；未提供时请求参数与旧行为完全一致。
     if (opts.headers && typeof opts.headers === 'object') deps.headers = opts.headers
     const { response, url: finalUrl } = await fetchValidated(

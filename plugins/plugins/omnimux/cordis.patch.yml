@@ -98,3 +98,9 @@
 - id: agent-preset-registry
   config:
     default: omni-agent
+
+# 隐私默认保护：默认关闭上游 DeepSeek API 会话日志上传（设置 → 通用 →「在使用官方模型 API 时上传 Session Log」）；
+# 保留插件挂载以便用户在需要时手动开启，并让 ConfigEditor 识别继承默认值为 false。
+- id: session-log-deepseek
+  config:
+    enabled: false

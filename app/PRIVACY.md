@@ -3,7 +3,7 @@
 [中文](PRIVACY.zh.md)
 
 - **Version:** 2.0
-- **Effective and last updated:** November 23, 2026
+- **Effective and last updated:** November 29, 2026
 
 > The canonical, full-repository privacy policy for OmniMux (covering the desktop shell, product plugins, built-in cloud assets, Official Route, and BYOK endpoints) lives in [`../PRIVACY.md`](../PRIVACY.md) ([简体中文](../docs/PRIVACY.zh-CN.md)).
 
@@ -18,7 +18,7 @@ For privacy questions or rights requests, email [hello@omnimux.ai](mailto:hello@
 - **Installer downloads:** Official installers from `https://dl.omnimux.ai` and GitHub Releases do not include `X-DSH-Desktop-Installation-Id`, though hosting/CDN infrastructure receives standard network metadata (IP address, timestamp, requested path).
 - **Diagnostic exports:** Diagnostic ZIP archives (`diagnostics-*.zip`) are created locally only when you explicitly select **Export Diagnostics…** (or run `--export-diagnostics`) and are never uploaded automatically. Review archives before sharing.
 - **Optional desktop analytics:** Fires only when both `OMNIMUX_ANALYTICS_ENDPOINT` and `OMNIMUX_ANALYTICS_WEBSITE_ID` are set in the launch environment (sending `desktop_app_launch` launch events to the configured Umami site); disable with `OMNIMUX_ANALYTICS_DISABLED=1` (or `true`).
-- **Optional upstream DSH telemetry:** Upstream session telemetry keeps its default `FEEDBACK_ONLY` mode (nothing uploaded during ordinary use; disable fully with `DSH_TELEMETRY_DISABLED=1`). Upstream desktop product analytics (`product-analytics` and `desktop-product-telemetry`) are turned off at startup.
+- **Optional upstream DSH telemetry:** Upstream session telemetry keeps its default `FEEDBACK_ONLY` mode (nothing uploaded during ordinary use; disable fully with `DSH_TELEMETRY_DISABLED=1`). Upstream desktop product analytics (`product-analytics` and `desktop-product-telemetry`) are turned off at startup, and upstream DeepSeek API session-log upload (`session-log-deepseek` / `dsh_session_log`, controlled by **Settings → General → Upload Session Log when using the official model API**) defaults to off and is only uploaded if you explicitly enable it.
 - **Third-party services & LAN access:** Model providers, plugin registries (`https://dl.omnimux.ai/plugins/dsh-index.json`, the built-in community fallback `https://cdn.jsdelivr.net/gh/realguan/dsh-plugin-market@dist/dsh-index.json`, npm, GitHub, or optional third-party catalogs), and external services process data under their own terms. Browser access is restricted to `127.0.0.1` by default; enable LAN access only temporarily on trusted networks.
 
 For complete details on online services, retention, security, and your rights, see the canonical [OmniMux Privacy Policy](../PRIVACY.md).
