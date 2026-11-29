@@ -1573,10 +1573,21 @@ export const Preview: React.FC = () => {
     [settings.height, programWidth, videoAreaSize, zoomLevel, phone],
   );
 
-  // Keep a ref to timelineTracks for use in playback effect without causing re-runs
+  // Keep a ref to timelineTracks for use in playback effect without causing re-runs,
+  // and immediately mirror track mute/solo/hidden states into active RealtimeAudioGraph.
   const timelineTracksRef = useRef(timelineTracks);
   useEffect(() => {
     timelineTracksRef.current = timelineTracks;
+    if (audioGraphRef.current) {
+      audioGraphRef.current.syncTrackStates(
+        timelineTracks.map((track) => ({
+          trackId: track.id,
+          muted: track.muted === true || track.hidden === true,
+          solo: track.solo === true,
+          soloSafe: track.soloSafe === true,
+        })),
+      );
+    }
   }, [timelineTracks]);
 
   // Current canvas fill mode in a ref so the (stable) preview-background

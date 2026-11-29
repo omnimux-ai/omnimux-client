@@ -40,17 +40,24 @@ Clip 路由保存在编辑器内部。构建脚本将导入的样式限定在 `.
 2. **顶栏 (`Toolbar.tsx`)**：外置 `<ClipDrawerToggle />`，给仅专业菜单/切换器/规格/队列/备份打上 `data-clip-pro-only="true"` 与 `.openreel-toolbar-brand-block`，并在右段 `<EditorExportControl>` 前接入 `<ClipModeToggle />`（严格保持画布导出与纯文本退出按钮契约）。
 3. **左侧导航 (`EditorActionRail.tsx`)**：按 `SIMPLE_RAIL_SECTIONS` 为四项核心分区（`media` / `text` / `recipes` / `versions`）渲染 `.clip-rail-label` 并加 `data-clip-section`，其余分区打 `data-clip-pro-only="true"`。
 4. **预览监看 (`Preview.tsx`、`PreviewTransportControls.tsx`、`preview/ProgramMonitorOverlays.tsx`)**：隐藏扩展头部栏、技术信息条、逐帧/出入点、循环钮与虚假色叠加触发器 (`data-clip-pro-only="true"`)。
-5. **时间轴、素材与属性 (`Timeline.tsx`、`timeline/TrackHeader.tsx`、`AssetsPanel.tsx`、`InspectorPanel.tsx`、`inspector/shell/InspectorClipHeader.tsx`)**：时间轴保留 6 项核心操作并将扩展工具/序列Tab/声道表标记为 `data-clip-pro-only`；轨道头保留编号/名称与显隐或静音；素材面板在 `missingAssetsCount === 0` 时折叠顶部排序/代理/序列区、存在断链时继续透出重连；属性面板接入 `<SimpleInspectorCloseButton />` 与 `<SimpleInspectorFooter />`。
+5. **时间轴、素材与属性 (`Timeline.tsx`、`timeline/TrackHeader.tsx`、`AssetsPanel.tsx`、`InspectorPanel.tsx`、`inspector/shell/InspectorClipHeader.tsx`)**：时间轴保留 6 项核心操作并将扩展工具/序列Tab/声道表标记为 `data-clip-pro-only`；轨道头隐藏常驻轨道名称（保留右键重命名输入框与行 `aria-label`），为视频轨与音频轨统一提供图标化显隐/静音及带安全确认的删除按钮；素材面板在 `missingAssetsCount === 0` 时折叠顶部排序/代理/序列区、存在断链时继续透出重连；属性面板接入 `<SimpleInspectorCloseButton />` 与 `<SimpleInspectorFooter />`。
 
 上游同步核对命令：`corepack pnpm --dir plugins --filter omnimux-clip test`、`corepack pnpm --dir plugins run verify:dsw-tokens`、`node scripts/workspace-check.mjs --check`。
 
 ### 3.2 素材卡片资产库 16:10 展台与全画幅接缝 (`theme/media-gallery-card.css`)
 
-素材卡片排版、16:10 圆角展台、`object-fit: contain` 等比完整居中、分离式双行底栏与「添加媒体」对齐规则全部置于 `openreel/` 外部样式表 `src/client/theme/media-gallery-card.css`（并在 `OpenReelStudioTab.jsx` 与 `ClipStage.jsx` 中按 `index.css` → `dsw-map.css` → `media-gallery-card.css` → `simple-mode.css` 顺序加载）。`openreel/web/components/editor/` 内仅维护以下最小同步点（由 `media-gallery-card.test.js` 与 `media-gallery-card.e2e.test.js` 守护）：
+素材卡片排版、16:10 圆角展台、`object-fit: contain` 等比完整居中、分离式双行底栏与「添加媒体」对齐规则全部置于 `openreel/` 外部样式表 `src/client/theme/media-gallery-card.css`（并在 `OpenReelStudioTab.jsx` 与 `ClipStage.jsx` 中按 `index.css` → `dsw-map.css` → `media-gallery-card.css` → `track-header.css` → `simple-mode.css` 顺序加载）。`openreel/web/components/editor/` 内仅维护以下最小同步点（由 `media-gallery-card.test.js` 与 `media-gallery-card.e2e.test.js` 守护）：
 
 1. **素材网格卡片与列表缩略图 (`AssetsPanel.tsx`)**：`.workspace-media-tile` 下分离 `.clip-media-card-tray-wrap`（16:10 展台 + `.clip-media-card-stage` / `.clip-media-card-img` + 兄弟 `.clip-media-card-corner` 悬停入轨 `+` 与类型胶囊）与 `.clip-media-card-body`（单行标题 + `...` 菜单 + 无中点等宽元数据），尾部「添加媒体」卡片采用 `.clip-media-add-tray`（禁用硬编码 `h-[78px]`），列表缩略图采用 `.workspace-media-list-thumb-img` (`contain`)。
 2. **虚拟网格与列表缩略图 (`project-panel/MediaGridView.tsx`、`MediaListView.tsx`)** 与 **文件夹卡片 (`project-panel/BinViews.tsx`)**：`gridMetrics(width)` 按 `PAD_X=12`、`GAP_X=10`、`GAP_Y=14`、`FOOTER_HEIGHT=46` 与 `(tileWidth * 10) / 16` 计算行高；`MediaListView` 行内缩略图采用 `object-contain`；`BinTile` 复用同构 16:10 展台与双行底栏。
 3. **资产库导入弹窗 (`AssetLibraryPicker.tsx`、`asset-bridge.css`)**：`.clip-library-card-preview` 与 `.clip-library-card-stage` 统一为 `aspect-ratio: 16 / 10` 与 `object-fit: contain`，图像加载完成后隐藏底层类型占位图标避免透叠。
+
+### 3.3 轨道左侧栏与实时静音同步 (`theme/track-header.css`)
+
+时间轴左侧 `169px` 轨道头的双模式按钮尺寸（简易模式 `26px`，专业模式 `20px`）、双主题语义配色覆盖与防透视删除确认气泡样式均置入外部作用域样式表 `src/client/theme/track-header.css`（并在 `OpenReelStudioTab.jsx` 与 `ClipStage.jsx` 中置于 `media-gallery-card.css` 与 `simple-mode.css` 之间）。`openreel/web/components/editor/` 内仅维护两处最小同步点（由 `track-header-controls.test.js` 与 `track-header-controls.e2e.test.js` 守护）：
+
+1. **轨道头控制 (`timeline/TrackHeader.tsx`)**：非重命名状态下移除 `.workspace-track-name` 常驻文本节点，保留 `aria-label` 与右键重命名 `<Input>`；显隐控件升级为 `Eye` / `EyeOff`；所有含音频能力轨道（`video`、`audio` 及含音频素材轨）渲染 `Volume2` / `VolumeX` 静音开关（`data-testid="track-mute-btn"`）；每条轨道右侧渲染 `Trash2` 删除按钮（`data-testid="track-delete-btn"`，锁定禁用、空轨直删可撤销、含片段轨打开非阻塞锚定确认气泡 `data-testid="track-delete-confirm-popover"`）。
+2. **播放期间实时静音同步 (`Preview.tsx`)**：监听 `timelineTracks` 变更并在 `audioGraphRef.current` 已激活时调用 `syncTrackStates(...)`，确保视频与音频轨在播放中一键静音或取消静音即时生效。
 
 ## 4. 验收
 

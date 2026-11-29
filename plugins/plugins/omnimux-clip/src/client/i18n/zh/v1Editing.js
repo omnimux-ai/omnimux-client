@@ -2182,7 +2182,7 @@ export const zhV1Editing = {
   "Unlock this track to edit the clip.": "解锁此音轨以编辑剪辑。",
   "Unlock the video track before separating audio.": "请先解锁视频轨道，再分离音频。",
   "Unlock track": "解锁音轨",
-  "Unmute {0}": "释放{0}",
+  "Unmute {0}": "取消静音 {0}",
   "Untarget {0}": "未瞄准{0}",
   "Untarget track": "非目标轨道",
   "Untitled": "无标题",
