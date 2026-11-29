@@ -91,7 +91,7 @@ async function withManager(dependencies, run) {
       cwd: profileDir,
       home: profileDir,
       startedBundles: ['dsh-better-sidebar', 'omnimux', 'omnimux-workflow'],
-      overlays: [],
+      overlayPaths: [],
       telemetryDisabledEnv: undefined,
     }, true)
 

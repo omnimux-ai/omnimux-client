@@ -33,7 +33,7 @@ describe('Desktop installer quit request', () => {
   it('handles first- and second-instance requests without showing a window', () => {
     const main = readFileSync(join(process.cwd(), 'src', 'main.ts'), 'utf8')
     const singleInstance = readFileSync(join(process.cwd(), 'src', 'single-instance.ts'), 'utf8')
-    const claimCall = main.indexOf('claimDesktopSingleInstance(app, openMain)')
+    const claimCall = main.search(/claimDesktopSingleInstance\(app,[^\n]*openMain\(\)/)
     const runtimeCreate = main.indexOf('new NextDesktopRuntime(')
     expect(claimCall).toBeGreaterThanOrEqual(0)
     expect(runtimeCreate).toBeGreaterThan(claimCall)

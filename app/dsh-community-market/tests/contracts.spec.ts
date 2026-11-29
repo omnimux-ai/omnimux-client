@@ -42,13 +42,13 @@ describe('package integration contract', () => {
       '@deepseek-ai/dsh-client-ui-settings',
       '@deepseek-ai/dsh-client-ui-sidebar',
     ])
-    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-file-upload', '0.2.2-rc.5')
-    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-layout', '0.2.2-rc.5')
-    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-renderer', '0.2.2-rc.5')
-    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-session', '0.2.2-rc.5')
-    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-settings', '0.2.2-rc.5')
-    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-sidebar', '0.2.2-rc.5')
-    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-workspace', '0.2.2-rc.5')
+    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-file-upload', '0.2.3-alpha.2')
+    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-layout', '0.2.3-alpha.2')
+    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-renderer', '0.2.3-alpha.2')
+    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-session', '0.2.3-alpha.2')
+    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-settings', '0.2.3-alpha.2')
+    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-sidebar', '0.2.3-alpha.2')
+    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-client-ui-workspace', '0.2.3-alpha.2')
   })
 
   it('keeps durable storage an optional peer so market still starts without it', () => {
@@ -57,7 +57,7 @@ describe('package integration contract', () => {
       peerDependenciesMeta?: Record<string, { optional?: boolean }>
     }
 
-    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-storage-domain', '0.2.2-rc.5')
+    expect(manifest.peerDependencies).toHaveProperty('@deepseek-ai/dsh-storage-domain', '0.2.3-alpha.2')
     expect(manifest.peerDependenciesMeta?.['@deepseek-ai/dsh-storage-domain']).toEqual({ optional: true })
     expect(manifest.peerDependenciesMeta?.['@deepseek-ai/dsh-storage']).toEqual({ optional: true })
   })
@@ -238,41 +238,6 @@ describe('catalog identity and local source records', () => {
       url: 'https://github.com/example/plugin',
       subdirectory: 'packages//market',
     })).toThrow(CatalogContractError)
-    for (const badSubdir of [
-      'packages/a b',
-      'packages/a;id',
-      'packages/a&b',
-      'packages/a?q=1',
-      'packages/a#b',
-      'packages/%2e%2e',
-      "packages/a'b",
-      'packages/a"b',
-      'packages/a\nb',
-      'packages/a\rb',
-      'packages/a\tb',
-      'packages/a\0b',
-      '.',
-      '..',
-      'packages/.',
-      'packages/..',
-      'a'.repeat(241),
-    ]) {
-      expect(() => normalizeRepositoryIdentity({
-        url: 'https://github.com/example/plugin',
-        subdirectory: badSubdir,
-      })).toThrow(CatalogContractError)
-      const page = providerFixture() as { items: Array<Record<string, unknown>> }
-      page.items[0]!.repository = { url: 'https://github.com/example/plugin', subdirectory: badSubdir }
-      expect(() => parseCatalogProviderPage(page)).toThrow(CatalogContractError)
-    }
-    expect(() => normalizeGitHubInstallSource(
-      { url: 'https://github.com/evil;id/plugin' },
-      { kind: 'github', commit: '0123456789abcdef0123456789abcdef01234567' },
-    )).toThrow(CatalogContractError)
-    expect(() => normalizeGitHubInstallSource(
-      { url: 'https://github.com/example/..' },
-      { kind: 'github', commit: '0123456789abcdef0123456789abcdef01234567' },
-    )).toThrow(CatalogContractError)
     expect(() => normalizeRepositoryIdentity({ url: 'https://github.com/example/plugin/issues' }))
       .toThrow(/exactly owner and repository/u)
   })

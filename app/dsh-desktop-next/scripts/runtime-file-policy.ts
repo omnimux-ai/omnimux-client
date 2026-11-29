@@ -1,5 +1,5 @@
 /** Desktop-only omissions from the production dependency tree Electron Builder copies into the payload. */
-import { cuaNativeExclusion } from './upstream-family.ts'
+import { cuaNativeExclusion, cuaWindowsNativeExclusion } from './upstream-family.ts'
 
 /** Platform and every CPU architecture whose native dependencies one Next package carries. */
 export interface NextPackagingTarget {
@@ -71,10 +71,20 @@ export function nextRuntimeFileExclusion(path: string, target: NextPackagingTarg
   const name = packageParts.slice(0, nameParts).join('/')
   const entry = packageParts.slice(nameParts).join('/')
   const targets = target.archs.map(arch => `${target.platform}-${arch}`)
+  if (name === '@earendil-works/pi-tui') {
+    const nativePlatform = /^native\/(darwin|linux|win32)(?:\/|$)/u.exec(entry)?.[1]
+    const nativeArch = /\/prebuilds\/(?:darwin|linux|win32)-(x64|arm64)(?:\/|$)/u.exec(entry)?.[1]
+    if ((nativePlatform !== undefined && nativePlatform !== target.platform)
+      || (nativeArch !== undefined && !target.archs.includes(nativeArch))) return 'terminal helper for another platform or CPU'
+  }
   // pnpm vendors these optional prebuilds inside dist/node_modules, outside the manifest closure.
   const reflink = /^@reflink\/reflink-(darwin|linux|win32)-(x64|arm64|ia32)(?:-(?:gnu|musl|msvc))?$/u.exec(name)
   if (reflink !== null && !targets.includes(`${reflink[1]}-${reflink[2]}`)) return 'Reflink other platform or architecture'
   const officeEngines = target.platform === 'linux' ? ['wasm'] : targets
+  if (name === '@deepseek-ai/libreoffice-kit') {
+    const prebuild = /^frame-forwarding\/prebuilds\/((?:darwin|win32)-(?:arm64|x64))(?:\/|$)/u.exec(entry)?.[1]
+    if (prebuild !== undefined && !targets.includes(prebuild)) return 'LibreOffice frame forwarding other platform or CPU'
+  }
   if (name.startsWith('@deepseek-ai/libreoffice-kit-')) {
     if (!officeEngines.some(suffix => name === `@deepseek-ai/libreoffice-kit-${suffix}`)) return 'LibreOffice other platform'
   }
@@ -103,6 +113,10 @@ export function nextRuntimeFileExclusion(path: string, target: NextPackagingTarg
   if (name === '@koromix/koffi-win32-x64' && entry === 'win32_x64/koffi.lib') return 'Koffi import library'
   if (target.platform === 'darwin') {
     const helper = cuaNativeExclusion?.(name, entry, target.archs)
+    if (helper !== undefined) return helper
+  }
+  if (target.platform === 'win32') {
+    const helper = cuaWindowsNativeExclusion?.(name, entry, target.archs)
     if (helper !== undefined) return helper
   }
   return undefined

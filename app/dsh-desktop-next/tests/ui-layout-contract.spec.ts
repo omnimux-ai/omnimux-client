@@ -1,6 +1,6 @@
 /**
  * DP-007 contract regression test: verify that the patched
- * @deepseek-ai/dsh-client-ui-layout@0.2.2-rc.5 runtime bundle exposes
+ * @deepseek-ai/dsh-client-ui-layout@0.2.3-alpha.2 runtime bundle exposes
  * ctx.layout.getSnapshot() (including rightbarAuthored to distinguish the 45%
  * openRightbar seed from explicit setRightbar writes) and ctx.layout.setRightbar(px).
  */
@@ -62,6 +62,7 @@ function loadPatchedUiLayoutClient(viewportWidth = 1728): LoadedClientModule {
     document: fakeDoc,
     getComputedStyle: () => ({ backgroundColor: 'rgb(20, 20, 22)' }),
     AbortController,
+    MutationObserver: class { observe() {} disconnect() {} takeRecords() { return [] } },
     matchMedia: undefined,
     console,
     Math,
@@ -148,7 +149,7 @@ function mountLayoutService(viewportWidth = 1728): { layout: ILayout; disposeAll
   }
 }
 
-describe('DP-007: dsh-client-ui-layout@0.2.2-rc.5 LayoutController contract', () => {
+describe('DP-007: dsh-client-ui-layout@0.2.3-alpha.2 LayoutController contract', () => {
   it('exposes getSnapshot() and distinguishes openRightbar 45% seed from explicit setRightbar writes', () => {
     const { layout, disposeAll } = mountLayoutService(1728)
     try {

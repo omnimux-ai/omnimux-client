@@ -102,7 +102,17 @@ function resumeHints(postMessage: ReturnType<typeof vi.fn>): Array<string | null
     .map((message) => message.sessionId ?? null)
 }
 
+class SilentWebSocket extends EventTarget {
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static readonly CLOSED = 3
+  readyState = 0
+  send(): void {}
+  close(): void { this.readyState = 3 }
+}
+
 async function loadBackground(chromeMock: ReturnType<typeof mockChrome>) {
+  vi.stubGlobal('WebSocket', SilentWebSocket)
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })))
   await import('../src/background/index.ts')
   await vi.waitFor(() => { expect(chromeMock.query).toHaveBeenCalled() })

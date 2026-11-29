@@ -10,9 +10,15 @@ export const ONBOARDING_ARGUMENT = '--next-onboarding'
 export const DE_ELEVATED_ARGUMENT = '--next-de-elevated'
 /** Marks a first launch immediately after an in-app update; stripped on subsequent manual relaunches. */
 export const UPDATED_ARGUMENT = '--updated'
+/**
+ * Starts the Host with the tray only, when a launcher requests background startup; a running instance leaves its
+ * windows alone. Never carried forward: a later restart opens the window.
+ */
+export const BACKGROUND_ARGUMENT = '--next-background'
 
 export function relaunchArguments(argv: readonly string[], recovery: boolean, safe: boolean, onboarding = false): string[] {
-  return [...argv.filter(value => value !== RECOVERY_ARGUMENT && value !== SAFE_ARGUMENT && value !== ONBOARDING_ARGUMENT && value !== DE_ELEVATED_ARGUMENT && value !== UPDATED_ARGUMENT),
+  return [...argv.filter(value => value !== RECOVERY_ARGUMENT && value !== SAFE_ARGUMENT && value !== ONBOARDING_ARGUMENT
+    && value !== DE_ELEVATED_ARGUMENT && value !== UPDATED_ARGUMENT && value !== BACKGROUND_ARGUMENT),
     ...recovery ? [RECOVERY_ARGUMENT] : safe ? [SAFE_ARGUMENT] : onboarding ? [ONBOARDING_ARGUMENT] : []]
 }
 

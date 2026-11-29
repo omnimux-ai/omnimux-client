@@ -21,6 +21,11 @@ const { createScope } = toolsRequire('@deepseek-ai/dsh-scope') as {
     dispose: () => Promise<void>
   }
 }
+const promptPkgPath = toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json')
+const promptRequire = createRequire(promptPkgPath)
+const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection') as {
+  SessionProjectionRegistry: any
+}
 const { SystemPrompt } = toolsRequire('@deepseek-ai/dsh-system-prompt') as {
   SystemPrompt: any
 }
@@ -42,8 +47,10 @@ function makeTool(name: string) {
 
 async function createRealToolsHarness() {
   const root = new Context()
+  const projectionFiber = root.plugin(SessionProjectionRegistry)
   const promptFiber = root.plugin(SystemPrompt)
   const toolsFiber = root.plugin(ToolsService)
+  await projectionFiber
   await promptFiber
   await toolsFiber
   return {
@@ -51,6 +58,7 @@ async function createRealToolsHarness() {
     async dispose() {
       await toolsFiber.dispose()
       await promptFiber.dispose()
+      await projectionFiber.dispose()
     },
   }
 }

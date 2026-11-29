@@ -11,11 +11,11 @@ import {
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const BETTER_SIDEBAR_VERSION = '0.32.1'
-export const BETTER_SIDEBAR_COMMIT = '06d21351a50b60063010c178590fc24ecd76fb74'
+export const BETTER_SIDEBAR_VERSION = '0.34.0-alpha.1'
+export const BETTER_SIDEBAR_COMMIT = '96d6ef4442a68e5f7ee75d95f24999c03a7597af'
 export const BETTER_SIDEBAR_REPOSITORY = 'https://github.com/omdsh-dev/DSH-better-sidebar.git'
 export const BETTER_SIDEBAR_PNPM_VERSION = '11.8.0'
-export const BETTER_SIDEBAR_LOCK_SHA256 = 'c9373112dd4d6efb8049d76e7ab1e33762d8b55e84dd5feb76a8de06e9bc0240'
+export const BETTER_SIDEBAR_LOCK_SHA256 = 'ede9db2c584d045d8561b2a152635173b3d785895d11d5dcd49626aaea39d4bf'
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const patchPath = resolve(appRoot, 'patches', 'dsh-better-sidebar', BETTER_SIDEBAR_VERSION, 'omnimux.patch')

@@ -21,3 +21,7 @@
 - `DP-005`（`skill-filesystem-permission.spec.ts`）、`DP-007`（`ui-layout-contract.spec.ts`）与 `protectedBundles`（`protected-bundles-compat.test.mjs`）在去除对应本地补丁时必须真实失败，打上补丁后全绿。
 - 把任一插件 manifest 的 `0.2.3-alpha.2` / `4.2.0-alpha.1` / `3.20.0-alpha.1` peer 分支移除时，`verify-dsh-declaration-range.mjs` 必须显式报错；改回旧世代探针失效范围时也必须显式报错。
 - 若存在 `0.2.3-alpha.2` 未同步的 `--dsw-*` Token 或缺失 `desktop-patch` 登记项，`verify-dsw-tokens.mjs` 与 `desktop-patch-audit.mjs` 必须非零退出。
+
+## 旧标准变更
+
+- **未标注 `route.auth` 的 WebServer 路由默认策略**：`DSH 0.2.2-rc.5` 中未标注 `auth` 的路由由旧版 `NextWebServer` 放行；`DSH 0.2.3-alpha.2` 将路由级认证下沉至 `@deepseek-ai/dsh-host-webserver` 原生 `webserver/authorize`，未标注 `auth`（`auth === undefined`）的路由现默认按 `'required'`（default-deny）鉴权并要求已准入的 `PeerScope`。`app/dsh-desktop-next/tests/webserver.spec.ts` 同步更新为测试 `webserver/authorize` + `PeerScope` 准入与未标注路由默认 `'required'`、`NextWebServer` 对未知 `auth` 值（如 `'require'`）fail-closed 返回 `403`；同时删除上游已废弃 `OfficialBundleCard` 的 `tests/official-bundle-card.spec.ts`（由 `beta-plugins.spec.ts` 与 `upstream-family-labels.spec.ts` 覆盖）与依赖不存在的 `dsh-plugin-desktop` 下载器的 `src/update-failure.ts` / `tests/update-failure.spec.ts`。

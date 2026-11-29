@@ -1,12 +1,12 @@
 /** Shared Web profile runner, hosted by an Electron Node-mode child. */
-import { auditHostPlugins, configureHostLogging, hostLog, hostOperation } from './logging.ts'
+import { auditHostPlugins, configureHostLogging, hostHealth, hostLog, hostOperation } from './logging.ts'
 import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadLayeredEnv } from '@deepseek-ai/dsh-app-boot'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import { installOfficeSkillResolution, installOfficialCuaResolution, hostOperationDiagnostics, installHostFileDragResources, webIndexInjections } from '../upstream-family.ts'
+import { installOfficeSkillResolution, installOfficialCuaResolution, hostLaunchUrl, hostOperationDiagnostics, installHostFileDragResources, webIndexInjections } from '../upstream-family.ts'
 import { loadNextProfile, NEXT_PACKAGE, readNextProfilePatches } from '../profiles.ts'
 import { bundledPnpmInvocation } from '../bundled-pnpm.ts'
 import { configureNextBrowserAccess } from '../desktop-browser-access.ts'
@@ -27,6 +27,7 @@ import { installSkillBadgeResolution } from './skill-badge.ts'
 import { formatFatalDiagnostic } from './fatal-diagnostic.ts'
 import { resolveWorkspaceDependenciesConfig } from './workspace-dependencies.ts'
 import { PluginSummary, recordSkippedBundles } from './plugin-summary.ts'
+import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { readStartupEntries } from './startup-entries.ts'
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 
@@ -85,7 +86,7 @@ export async function main(): Promise<void> {
     process.send(value, error => error ? reject(error) : resolveSend())
   })
   // Announced before the profile starts, so a startup failure and this run's plugin operations share one run identity.
-  const operations = hostOperationDiagnostics?.(send)
+  const operations = hostOperationDiagnostics?.(send, (key, active) => { hostHealth.activity(key, active) })
   const application = runProfile({
     environment, profile: basename(projectDir),
     resolvedProfile: { profile, installAnchor: NEXT_PACKAGE,
@@ -102,7 +103,7 @@ export async function main(): Promise<void> {
   // Memory evidence for the Desktop's incident snapshots. Pushed rather than requested, so a Host too
   // busy or too short of memory to answer still leaves its last reading behind (#1511).
   const memory = setInterval(() => {
-    try { void send({ type: 'memory', ...hostMemoryUsage(process.memoryUsage()) }).catch(() => {}) }
+    try { void send({ type: 'memory', ...hostMemoryUsage(process.memoryUsage()), eventLoopUtilization: hostHealth.sample() }).catch(() => {}) }
     catch { /* A failed reading drops only this sample. */ }
   }, MEMORY_SAMPLE_INTERVAL_MS)
   memory.unref()
@@ -111,6 +112,7 @@ export async function main(): Promise<void> {
   const stop = (): Promise<void> => stopping ??= (async () => {
     const end = hostOperation('host', 'shutdown')
     clearInterval(memory)
+    hostHealth.stop()
     accountWatch.abort()
     await dragResources?.stop()
     const running = await application.catch(() => undefined)
@@ -121,6 +123,8 @@ export async function main(): Promise<void> {
     // A Host whose startup failed keeps the exit code fatal() set, as upstream Desktop's Host does.
     if (running !== undefined) process.exit(0)
   })()
+  /** Answers the shell's quit confirmation once the profile has booted. */
+  let quitInspection: ReturnType<typeof installDesktopQuitInspection> | undefined
   process.on('message', (value: unknown) => {
     if (dragResources?.receive(value) === true) return
     if (typeof value === 'object' && value !== null && 'type' in value && value.type === 'logging-config') {
@@ -156,6 +160,21 @@ export async function main(): Promise<void> {
       void send({ type: 'startup-entries', requestId: query.requestId, ...answer }).catch(fatal)
       return
     }
+    if (typeof value === 'object' && value !== null && 'type' in value && value.type === 'quit-inspection') {
+      const query = value as { requestId?: unknown }
+      if (!Number.isSafeInteger(query.requestId)) return
+      void (async () => {
+        try {
+          if (stopping !== undefined || quitInspection === undefined) throw new Error('desktop quit: Host is unavailable')
+          await send({ type: 'quit-inspection', requestId: query.requestId, ...await quitInspection() })
+        } catch (error) {
+          // The shell treats an unknown state as interruptible work and asks before quitting.
+          await send({ type: 'quit-inspection', requestId: query.requestId, activeTasks: true, scheduledTasks: false,
+            error: error instanceof Error ? error.message : String(error) })
+        }
+      })().catch(fatal)
+      return
+    }
     if (typeof value === 'object' && value !== null && 'type' in value && value.type === 'injections') {
       // dsh 0.1.7 serves the boot graph as revision-addressed combo bundles, and registering a
       // plugin rebuilds that table. A document reloading against the table captured at startup
@@ -181,6 +200,7 @@ export async function main(): Promise<void> {
   process.once('disconnect', () => { void stop().catch(fatal) })
   const { ctx } = await application
   operations?.observe(ctx)
+  if (!stopping) quitInspection = installDesktopQuitInspection(ctx)
   // The shell signs the official account plugin's embedded Platform pages (top-up, usage) in with this grant.
   if (!stopping) installPlatformSessionPublisher(ctx, (session) => { void send({ type: 'platform-session', session }).catch(() => {}) })
   // The runtime patch above mounts workspace-dependencies from the bundled payload; a development tree without a prepared payload runs without it.
@@ -190,7 +210,7 @@ export async function main(): Promise<void> {
     throw new Error(`Desktop core services unavailable: ${missingCore.join(', ')}. Check plugin compatibility and startup errors in the recovery report.`)
   }
   hostLog({ source: 'host', event: 'process.ready' })
-  await send({ type: 'ready', url: ctx.connection.authenticatedUrl(`http://127.0.0.1:${ctx.webServer.port}`),
+  await send({ type: 'ready', url: hostLaunchUrl(ctx, `http://127.0.0.1:${ctx.webServer.port}`),
     injections: webIndexInjections(ctx) })
   auditHostPlugins(ctx)
   // Whatever the logging setting: which enabled plugins failed, never loaded or still wait, now and after each change.

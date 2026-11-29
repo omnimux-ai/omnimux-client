@@ -7,7 +7,7 @@ import { access, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { freemem, totalmem } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeTheme, net, Notification, protocol, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type OpenDialogOptions } from 'electron'
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, safeStorage, screen, session, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type OpenDialogOptions } from 'electron'
 import { appRequestHeaders, forwardWebRequest, serveWebDocument } from './web-document.ts'
 import { installAppDownloads } from './app-downloads.ts'
 import { installDesktopFileDrag, installFileActions, liveshareOwnerLogin } from './upstream-family.ts'
@@ -25,7 +25,7 @@ import { resolveDesktopShellEnvironment, type DesktopShellEnvironmentResolution 
 import { ensureUtf8Locale } from './shell-locale.ts'
 import type { DesktopAppIcon } from './app-icon.ts'
 import { unpackedPath } from './asar-archive-policy.ts'
-import { DEFAULT_PROFILE, NATIVE_ACCESS_HEADER, type DesktopCommand, type DesktopState, type DesktopSettingsPage } from './desktop-contract.ts'
+import { DEFAULT_PROFILE, NATIVE_ACCESS_HEADER, type DesktopCommand, type DesktopPreferences, type DesktopState, type DesktopSettingsPage } from './desktop-contract.ts'
 import { portsChanged, parsePreferences } from './desktop-preferences.ts'
 import { hostStartupLimitTitle, hostStartupTimeoutFromId, hostStartupTimeoutLabel } from './host-startup-limit.ts'
 import { NativeDesktop, appWindowIcon, applyWindowMaterial } from './native-desktop.ts'
@@ -34,6 +34,7 @@ import { desktopLanAddresses } from './lan-addresses.ts'
 import { createLanHttpsCertificate, lanHttpsCertificateDiagnostic } from './lan-https-certificate.ts'
 import { desktopTerminalStateDirectory, openDesktopTerminal } from './desktop-terminal.ts'
 import { dshCommandArguments, dshCommandInvocation } from './dsh-command.ts'
+import { displaylessLaunch, displaylessRestartArguments } from './displayless.ts'
 import { createPackageRunner } from './extensions.ts'
 import { bundledPnpmEntry } from './bundled-pnpm.ts'
 import { applyDesktopPackageManagerPolicy } from './pnpm-policy.ts'
@@ -44,8 +45,9 @@ import { createNativeFilePicker } from './native-file-picker.ts'
 import { DESKTOP_FILE_PICKER_CHANNEL } from './native-file-picker-contract.ts'
 import { atomicJson, privateDirectory } from './private-files.ts'
 import { windowMaterial } from './window-material.ts'
+import { syncWindowFullscreenState } from './window-fullscreen.ts'
 import { captureMainWindowState, FileMainWindowStateStore, fitMainWindowBounds, sameMainWindowState, type MainWindowState } from './main-window-state.ts'
-import { DE_ELEVATED_ARGUMENT, ONBOARDING_ARGUMENT, RECOVERY_ARGUMENT, SAFE_ARGUMENT, relaunchApp, relaunchArguments } from './relaunch.ts'
+import { BACKGROUND_ARGUMENT, DE_ELEVATED_ARGUMENT, ONBOARDING_ARGUMENT, RECOVERY_ARGUMENT, SAFE_ARGUMENT, relaunchApp, relaunchArguments } from './relaunch.ts'
 import { DESKTOP_RUNTIME_FILE, readInstalledPackageVersion, verifyPackagedRuntimeIdentity } from './runtime-tree.ts'
 import { createNativePermissions, installMediaPermissions } from './electron-permissions.ts'
 import { DATA_DIRECTORY_VARIABLE, dataDirectoryChange, dataDirectoryLocationFile, dataDirectoryLocationRoot, readDataDirectory, rememberDataDirectory, sameDirectory, validateDataDirectory } from './data-directory.ts'
@@ -64,6 +66,7 @@ import { NextUpdateInstaller } from './update-installer.ts'
 import { macUpdateArch } from './update-arch.ts'
 import { manualUpdate, manualUpdateHint, releaseNotesUrl, updateLabel, type OmniMuxUpdateEnvironment } from './update-state.ts'
 import { DESKTOP_SHUTDOWN_TIMEOUT_MS } from './shutdown.ts'
+import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { isDesktopRendererStatus, NextRendererRecovery, type DesktopNavigationCause } from './renderer-recovery.ts'
 import { DesktopLaunchAnalytics } from './desktop-launch-analytics.ts'
 import { OMNIMUX_ALLOWED_UPDATE_HOSTS, type DesktopProductIdentity } from './product-identity.ts'
@@ -125,6 +128,12 @@ let dataSource = dataLocation.source
 // Linux has no tray terminal; `<app> dsh …` is its `dsh` command and never opens the desktop (#1568).
 const dshArguments = dshCommandArguments(process.argv, process.platform, process.defaultApp === true)
 if (dshArguments !== undefined) execDshCommand(dshArguments)
+// Linux without a display server: Chromium has already picked its platform, so restart on the headless one
+// before it sets up the interface. That launch has no tray or window and serves the user through browser access.
+const displaylessArguments = displaylessRestartArguments(process.platform, process.env, process.argv)
+if (displaylessArguments !== undefined) process.execve!(process.execPath, [process.execPath, ...displaylessArguments], process.env)
+const displayless = displaylessLaunch(process.platform, process.argv)
+if (displayless) app.disableHardwareAcceleration()
 const normalElectronData = join(home, 'electron-user-data')
 privateDirectory(normalElectronData)
 app.setName(identity.productName)
@@ -132,7 +141,9 @@ app.setName(identity.productName)
 // Chromium storage to the disposable environment.
 app.setPath('userData', normalElectronData)
 // app.exit() before the message loop exits at once; never let the replaced launch own the instance regardless.
-const ownsInstance = !startupElevation.relaunched && claimDesktopSingleInstance(app, openMain)
+// Without a display, another launch can only ask for the browser link again.
+const ownsInstance = !startupElevation.relaunched
+  && claimDesktopSingleInstance(app, () => { if (displayless) announceWithoutDisplay(true); else openMain() })
 const safeModeRequested = process.argv.includes(SAFE_ARGUMENT)
 const safeElectronData = join(normalElectronData, 'safe-mode')
 if (ownsInstance) {
@@ -181,10 +192,22 @@ let recoveryRequest: Promise<boolean | void> | undefined
 let pendingSettings: DesktopSettingsPage | undefined
 let quitting = false
 let onboarding = false
+/** A launch without a display that failed ends with a nonzero status instead of opening recovery. */
+let displaylessFailed = false
+/** The browser access link a launch without a display last printed. */
+let announcedBrowserLink: string | undefined
 let onboardingSurfaceActive = false
 let onboardingComputerUse = false
 let relaunch: string[] | undefined
 let installingUpdate = false
+/** Set by quits that must not ask: their own dialog already asked, or the official confirmation already approved them. */
+let skipQuitConfirmation = false
+/**
+ * The operating system is ending the session: the quit skips its confirmation. Windows sets it on the definitive
+ * session-end message. macOS and Linux set it on the power-off notification, which another application can still
+ * cancel on macOS, so the next focus or show of a Desktop window clears it.
+ */
+let sessionEnding = false
 /** A later launch must not open a window on the data directory the startup prompt may reject. */
 let confirmingDataDirectory = false
 let systemProxy: DesktopSystemProxyProbe = {}
@@ -212,6 +235,13 @@ if (ownsInstance) {
 const shellEnvironment = ownsInstance ? readShellEnvironment() : undefined
 const language = (): 'zh' | 'en' => windowsLanguage.toLowerCase().startsWith('zh') ? 'zh' : 'en'
 const t = (zh: string, en: string): string => language() === 'zh' ? zh : en
+if (!ownsInstance && displayless) {
+  windowsLanguage = preferredDesktopLocale(app.getPreferredSystemLanguages())
+  // This launch cannot tell how the running one started; each kind shows the link in its own place.
+  process.stderr.write(`${t(
+    'DSH NEXT 已在运行。如果它是在无桌面环境中启动的，会在自己的终端或服务日志里再打印一次浏览器访问链接；如果它运行在桌面上，请在它的设置里查看浏览器访问链接。',
+    'DSH NEXT is already running. Started without a desktop, it prints the browser access link again in its own terminal or service log; running on a desktop, it shows the link in its settings.')}\n`)
+}
 /** The official account plugin's embedded Platform page; the Host supplies its grant and the application renderer asks for pages. */
 const platformView = new DesktopPlatformView(join(root, 'lib', 'preload-platform-account.cjs'),
   () => language() === 'zh' ? 'zh_CN' : 'en_US', process.platform === 'darwin' || process.platform === 'win32' ? process.platform : null, dshVersion)
@@ -251,25 +281,35 @@ const runtime = new NextDesktopRuntime({
       throw error
     }
   },
-  onFailure: () => { if (app.isReady()) openControls('recovery') },
+  onFailure: () => {
+    if (!app.isReady()) return
+    if (displayless) stopWithoutDisplay()
+    else openControls('recovery')
+  },
   onChange: () => {
     if (!app.isReady()) return
     if (runtime.backend.state.phase === 'ready') rendererRecovery?.booted()
     native.refresh()
+    announceWithoutDisplay()
   },
   onRestart: () => run({ type: 'restart' }),
   onTerminal: () => run({ type: 'terminal' }),
-  onNotification: notification => native.notify(notification),
-  onStartupSlow: notice => quitting || !app.isReady() ? () => {} : native.notifyStartupSlow(notice),
+  onNotification: notification => { if (!displayless) native.notify(notification) },
+  onStartupSlow: notice => quitting || !app.isReady() || displayless ? () => {} : native.notifyStartupSlow(notice),
   onPlatformSession: session => platformView.setSession(session),
   onPlatformLogin: (request) => {
     if (quitting || !app.isReady()) return
     if (request.action === 'close') {
       platformLogin.close()
-      if (request.focus) openMain()
+      if (request.focus && !displayless) openMain()
       return
     }
     const url = platformLoginUrl(request.url)
+    // Without a display only the user's own browser can open the sign-in page.
+    if (displayless) {
+      process.stdout.write(`${t('在浏览器中打开以登录', 'Open in a browser to sign in')}: ${url}\n`)
+      return
+    }
     // A system browser reaches the Host's loopback callback only while browser access is on;
     // otherwise the built-in window replays the callback with the native credentials.
     if (runtime.state().browserUrl !== null) {
@@ -299,6 +339,48 @@ const native = new NativeDesktop({ root, language: () => windowsLanguage, state,
   show: openMain, run, warn: error => runtime.diagnostics.append(String(error), 'warn'),
   appIcon: (): DesktopAppIcon => runtime.preferences.appIcon, dark: systemDark, packaged: app.isPackaged,
   windows: () => BrowserWindow.getAllWindows(), dock: () => app.dock, installed: applyInstalledAppIcon })
+/** Upstream Desktop's quit confirmation: it asks only when the running Host reports work that quitting would interrupt. */
+let lastQuitInspectionActiveTasks = false
+let updateActiveTasksConfirmed = false
+const quitConfirmation = new DesktopQuitConfirmation({
+  locale: () => resolveDesktopLocale(windowsLanguage),
+  inspect: () => {
+    const inspection = runtime.inspectQuit()
+    if (inspection === undefined) {
+      lastQuitInspectionActiveTasks = false
+      return undefined
+    }
+    return inspection.then(
+      result => {
+        lastQuitInspectionActiveTasks = result.activeTasks
+        return result
+      },
+      error => {
+        lastQuitInspectionActiveTasks = true
+        throw error
+      },
+    )
+  },
+  // No owner window: a hidden window stays hidden and the native box is its own top-level window. A quit
+  // from the menu bar or the Dock leaves macOS inactive, where the alert would open behind other applications.
+  show: (options) => {
+    if (process.platform === 'darwin') app.focus({ steal: true })
+    return dialog.showMessageBox(options)
+  },
+  // macOS raises the open alert with the application; Electron exposes no handle to the Windows task
+  // dialog, so a repeated request there only joins the open decision.
+  focus: () => { if (process.platform === 'darwin') app.focus({ steal: true }) },
+  // The task dialog draws its main icon at the system icon size from the multi-size ICO of the chosen app icon.
+  icon: () => {
+    const icon = appWindowIcon(root, process.platform, runtime.preferences.appIcon, systemDark())
+    return icon === undefined ? undefined : nativeImage.createFromPath(icon)
+  },
+})
+/** Quit without the task confirmation: the caller's own dialog asked, or the official confirmation approved the quit. */
+function quitWithoutConfirmation(): void {
+  skipQuitConfirmation = true
+  app.quit()
+}
 const permissions = createNativePermissions()
 const updateInstaller = new NextUpdateInstaller({ platform: process.platform, executable: process.execPath,
   language: () => windowsLanguage,
@@ -324,7 +406,8 @@ const updates = new NextUpdates({
   osVersion: typeof process.getSystemVersion === 'function' ? process.getSystemVersion() : undefined,
   userData: electronData,
   downloads: updateDownloadDirectory(process.platform),
-  arch: process.platform === 'darwin' ? macUpdateArch(process.arch, app.runningUnderARM64Translation) : undefined,
+  arch: process.platform === 'darwin' ? macUpdateArch(process.arch, app.runningUnderARM64Translation)
+    : process.platform === 'win32' && (process.arch === 'arm64' || process.arch === 'x64') ? process.arch : undefined,
   request: (url, init) => net.fetch(url, { ...init, credentials: 'omit' }),
   artifactRequest: createArtifactRequest({ allowedHosts: OMNIMUX_ALLOWED_UPDATE_HOSTS }),
   changed: () => { if (app.isReady() && !quitting) native.refresh() },
@@ -351,8 +434,9 @@ const updates = new NextUpdates({
       await runtime.unlockUpdateTasks().catch(unlockErr => runtime.diagnostics.append(`Update admission unlock failed: ${String(unlockErr)}`, 'warn'))
     }
     try {
-      let userConfirmedActiveTasks = false
-      if (runtime.hasReadyHost) {
+      let userConfirmedActiveTasks = updateActiveTasksConfirmed
+      updateActiveTasksConfirmed = false
+      if (runtime.hasReadyHost && !userConfirmedActiveTasks) {
         let hasActiveTasks = false
         try { hasActiveTasks = await runtime.inspectUpdateTasks() } catch (error) {
           runtime.diagnostics.append(`Update task inspection failed: ${String(error)}`, 'warn')
@@ -506,6 +590,17 @@ function reportDesktopLaunch(window: BrowserWindow | undefined): void {
     || !rendererRecovery?.healthy || !window || window !== mainWindow || window.isDestroyed() || !window.isVisible()) return
   void launchAnalytics.reportReady()
 }
+
+function updateWindowMaterials(preferences: DesktopPreferences): void {
+  for (const window of [mainWindow, shellWindow]) {
+    if (window && !window.isDestroyed()) applyWindowMaterial(window, preferences)
+  }
+  // Only the application preload listens for material changes. It reads the current value on load.
+  const contents = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined
+  if (contents && !contents.isDestroyed() && !contents.isCrashed() && contents.getURL().startsWith(APP_URL)) {
+    contents.send(IPC.material, windowMaterial(preferences))
+  }
+}
 /**
  * Windows caption buttons never paint a fill of their own. Upstream fills them with the sidebar
  * color, which matches only the official caption band: full-window surfaces such as the official
@@ -619,6 +714,11 @@ function createWindow(preload: string, primary = false): BrowserWindow {
     if (maximize && process.platform === 'darwin') window.maximize()
   })
   applyWindowMaterial(window, runtime.preferences)
+  // Shutdown, restart and log-off must not wait on a quit confirmation. query-session-end is only a question
+  // that another application can veto without any follow-up message, so it does not count.
+  if (process.platform === 'win32') window.on('session-end', () => { sessionEnding = true })
+  // A cancelled macOS shutdown leaves the process running, and user attention on a window shows the session continues.
+  else window.on('focus', () => { sessionEnding = false }).on('show', () => { sessionEnding = false })
   if (primary) {
     window.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown' && input.key === ',' && (input.control || input.meta) && !input.alt) { event.preventDefault(); openControls() }
@@ -630,6 +730,8 @@ function createWindow(preload: string, primary = false): BrowserWindow {
     })
     const schedule = (): void => scheduleMainWindowState(window)
     window.on('move', schedule).on('resize', schedule).on('maximize', schedule).on('unmaximize', schedule)
+    // Only the application document marks its platform, which the official fullscreen rules are scoped to.
+    syncWindowFullscreenState(window, process.platform)
   }
   const openExternal = (url: string): void => {
     try { if (['https:', 'http:', 'mailto:'].includes(new URL(url).protocol)) void shell.openExternal(url).catch(error => runtime.report(error)) } catch { /* Ignore malformed external links. */ }
@@ -661,7 +763,8 @@ function createWindow(preload: string, primary = false): BrowserWindow {
 }
 
 function openSettings(page: DesktopSettingsPage = 'general'): void {
-  if (quitting) return
+  // Without a display there is no window to open; browser access is the only way in.
+  if (quitting || displayless) return
   if (onboarding) { openControls('onboarding'); return }
   if (runtime.recoveryMode || runtime.state().phase === 'error') { openControls('recovery'); return }
   pendingSettings = page
@@ -670,7 +773,7 @@ function openSettings(page: DesktopSettingsPage = 'general'): void {
 }
 
 function openControls(page: 'general' | 'profiles' | 'create-profile' | 'tools' | 'recovery' | 'permissions' | 'onboarding' = 'general'): void {
-  if (quitting) return
+  if (quitting || displayless) return
   if (page === 'general' || page === 'tools' || page === 'permissions') { openSettings(page === 'permissions' ? 'permissions' : 'general'); return }
   if (page === 'recovery' && !runtime.safeMode && !runtime.recoveryMode) {
     rendererRecovery?.stop()
@@ -697,21 +800,32 @@ function openControls(page: 'general' | 'profiles' | 'create-profile' | 'tools' 
     window.setMinimumSize(creating ? 420 : 680, creating ? 330 : 560)
     window.setSize(creating ? 480 : page === 'onboarding' ? 1040 : 850, creating ? 360 : page === 'onboarding' ? 720 : 800)
     if (process.platform === 'darwin') window.setWindowButtonPosition?.({ x: 16, y: page === 'onboarding' ? 18 : 12 })
-    applyWindowMaterial(window, runtime.preferences)
   }
-  if (shellWindow && !shellWindow.isDestroyed()) {
-    if (page === 'onboarding' && shellWindow.webContents.getURL() === url) { show(shellWindow); return }
-    resize(shellWindow)
-    void shellWindow.loadURL(url).catch(error => runtime.diagnostics.append(String(error), 'error'))
-    show(shellWindow); return
+  let existing = shellWindow && !shellWindow.isDestroyed() ? shellWindow : undefined
+  if (existing?.webContents.isCrashed()) {
+    replacingWindow = true
+    try { existing.destroy() } finally { replacingWindow = false }
+    existing = undefined
   }
-  shellWindow = createWindow('preload-shell.cjs')
-  resize(shellWindow)
-  shellWindow.on('closed', () => { shellWindow = undefined })
-  void shellWindow.loadURL(url).catch(error => runtime.diagnostics.append(String(error), 'error'))
+  if (existing && page === 'onboarding' && existing.webContents.getURL() === url) { show(existing); return }
+  const owner = existing ?? createWindow('preload-shell.cjs')
+  if (!existing) {
+    shellWindow = owner
+    owner.once('closed', () => { if (shellWindow === owner) shellWindow = undefined })
+    owner.webContents.on('render-process-gone', (_event, details) => {
+      if (quitting || shellWindow !== owner || owner.isDestroyed() || details.reason === 'clean-exit') return
+      runtime.diagnostics.record({ source: 'renderer', event: 'process-gone', level: 'error',
+        fields: { window: 'shell', reason: details.reason, exitCode: details.exitCode } })
+    })
+  }
+  resize(owner)
+  void owner.loadURL(url).catch(error => {
+    if (!quitting && shellWindow === owner && !owner.isDestroyed()) runtime.diagnostics.append(String(error), 'error')
+  })
+  if (existing) show(owner)
 }
 function openMain(): void {
-  if (quitting || confirmingDataDirectory) return
+  if (quitting || confirmingDataDirectory || displayless) return
   if (runtime.recoveryMode || runtime.state().phase === 'error') { openControls('recovery'); return }
   if (onboarding) { openControls('onboarding'); return }
   if (mainWindow && !mainWindow.isDestroyed()) { show(mainWindow); return }
@@ -742,6 +856,18 @@ function openMain(): void {
     rendererRecovery?.loaded()
     if (runtime.backend.state.phase === 'ready') rendererRecovery?.booted()
     reportDesktopLaunch(owner)
+  })
+  // Chromium reports a main window that stopped answering input, and again once it answers.
+  let unresponsiveAt: number | undefined
+  owner.on('unresponsive', () => {
+    if (quitting || mainWindow !== owner || unresponsiveAt !== undefined) return
+    unresponsiveAt = Date.now()
+    runtime.diagnostics.record({ source: 'renderer', event: 'window.unresponsive', level: 'warn' })
+  })
+  owner.on('responsive', () => {
+    if (quitting || mainWindow !== owner || unresponsiveAt === undefined) return
+    runtime.diagnostics.record({ source: 'renderer', event: 'window.responsive', fields: { durationMs: Date.now() - unresponsiveAt } })
+    unresponsiveAt = undefined
   })
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     if (quitting || mainWindow !== owner || owner.isDestroyed() || runtime.recoveryMode) return
@@ -967,6 +1093,9 @@ async function performCommand(input: Record<string, unknown>, type: string, sour
       else void updates.download()
     } else {
       if (updates.snapshot().phase !== 'ready') return
+      // Installing quits the app: it asks once, before the installer is staged, as any quit asks.
+      if (!await quitConfirmation.confirm('update') || quitting || runtime.busy || updates.snapshot().phase !== 'ready') return
+      updateActiveTasksConfirmed = lastQuitInspectionActiveTasks
       void updates.install()
     }
     return
@@ -1006,23 +1135,20 @@ async function performCommand(input: Record<string, unknown>, type: string, sour
         t('打开向导并重启', 'Reopen and Restart'),
       )) return
       relaunch = relaunchArguments(process.argv.slice(1), false, false, true)
-      app.quit()
+      quitWithoutConfirmation()
       return
     }
     if (type === 'restart-app' || type === 'restart-recovery') {
-      if (!await confirmed(
-        type === 'restart-recovery'
-          ? t('重启应用并进入恢复模式？', 'Restart the application in recovery mode?')
-          : t('现在重启 OmniMux？', 'Restart OmniMux now?'),
-        type === 'restart-recovery'
-          ? t('应用将先打开恢复助手，暂不加载当前 Profile 和插件。正在运行的任务会中断。', 'The recovery assistant will open before loading the current Profile and plugins. Running tasks will be interrupted.')
-          : undefined,
-        type === 'restart-recovery'
-          ? t('进入恢复模式', 'Restart in Recovery')
-          : t('立即重启', 'Restart Now'),
-      )) return
+      // Quit and Restart asks as quitting does; the recovery restart explains itself in its own dialog.
+      if (!await (type === 'restart-recovery'
+        ? confirmed(
+          t('重启应用并进入恢复模式？', 'Restart the application in recovery mode?'),
+          t('应用将先打开恢复助手，暂不加载当前 Profile 和插件。正在运行的任务会中断。', 'The recovery assistant will open before loading the current Profile and plugins. Running tasks will be interrupted.'),
+          t('进入恢复模式', 'Restart in Recovery'),
+        )
+        : quitConfirmation.confirm('restart')) || quitting) return
       relaunch = relaunchArguments(process.argv.slice(1), type === 'restart-recovery', runtime.safeMode)
-      app.quit()
+      quitWithoutConfirmation()
       return
     }
     if (type === 'create') { runtime.profiles.create(profileName(input.name, language())); return }
@@ -1138,9 +1264,7 @@ async function performCommand(input: Record<string, unknown>, type: string, sour
           && !await confirmLanAccess()) return
         await runtime.applyPreferences(preferences)
       }
-      for (const window of [mainWindow, shellWindow]) {
-        if (window && !window.isDestroyed()) applyWindowMaterial(window, preferences)
-      }
+      updateWindowMaterials(preferences)
       return
     }
     if (!['switch', 'features', 'restart', 'recover', 'safe-mode', 'normal-mode', 'rollback', 'repair-global'].includes(String(type))) throw new Error('Invalid Next command')
@@ -1165,7 +1289,10 @@ async function performCommand(input: Record<string, unknown>, type: string, sour
       'safe-mode': t('进入安全模式', 'Enter Safe Mode'),
       'normal-mode': t('退出并重启', 'Exit and Restart'),
     }
-    if (!await confirmed(
+    // Without a display only a Host plugin can ask for a restart, on behalf of the user in the browser, and no
+    // native dialog could answer it; the restarted Host prints its new browser link.
+    const unattended = displayless && type === 'restart'
+    if (!unattended && !await confirmed(
       messages[String(type)] ?? t('重启工作环境以应用更改？', 'Restart the environment to apply this change?'),
       undefined,
       confirmLabels[String(type)] ?? t('应用并重启', 'Apply and Restart'),
@@ -1173,7 +1300,7 @@ async function performCommand(input: Record<string, unknown>, type: string, sour
     if (type === 'switch') {
       runtime.profiles.select(next)
       relaunch = relaunchArguments(process.argv.slice(1), false, false)
-      app.quit()
+      quitWithoutConfirmation()
       return
     }
     if (type === 'safe-mode' || type === 'normal-mode') {
@@ -1184,7 +1311,7 @@ async function performCommand(input: Record<string, unknown>, type: string, sour
       await recoveryStopping
       await runtime.backend.stop()
       relaunch = relaunchArguments(process.argv.slice(1), false, type === 'safe-mode')
-      app.quit()
+      quitWithoutConfirmation()
       return
     }
     // Recovery actions can always bypass first-run setup to repair or inspect a Profile.
@@ -1199,7 +1326,7 @@ async function performCommand(input: Record<string, unknown>, type: string, sour
       runtime.diagnostics.append(`Repaired Profile ${next}; its previous configuration is in ${backup}`)
       await announceRepair(backup)
       relaunch = relaunchArguments(process.argv.slice(1), false, false)
-      app.quit()
+      quitWithoutConfirmation()
       return
     }
     const change = async (): Promise<void> => {
@@ -1211,7 +1338,7 @@ async function performCommand(input: Record<string, unknown>, type: string, sour
       await runtime.backend.stop()
       await change()
       relaunch = relaunchArguments(process.argv.slice(1), false, type === 'restart')
-      app.quit()
+      quitWithoutConfirmation()
       return
     }
     await runtime.restart(change)
@@ -1274,7 +1401,7 @@ async function recoveryAction(input: Record<string, unknown>): Promise<void> {
       t('退出并重启', 'Exit and Restart'),
     )) return
     relaunch = relaunchArguments(process.argv.slice(1), false, false)
-    app.quit()
+    quitWithoutConfirmation()
     return
   }
   if (action === 'host-startup-timeout') {
@@ -1374,7 +1501,7 @@ async function recoveryAction(input: Record<string, unknown>): Promise<void> {
     runtime.diagnostics.flush()
     runtime.recovery.factoryReset()
     relaunch = relaunchArguments(process.argv.slice(1), false, false)
-    app.quit(); return
+    quitWithoutConfirmation(); return
   }
   throw new Error('Unknown recovery action')
 }
@@ -1412,6 +1539,13 @@ async function confirmDataDirectory(): Promise<boolean> {
   if (change === undefined) { rememberLaunchDirectory(home); return true }
   const { previous, reachable } = change
   const source = { desktop: t('应用内选择', 'chosen in the app'), environment: DATA_DIRECTORY_VARIABLE, default: t('默认目录', 'default') }[dataSource]
+  // No dialog can ask without a display: keep this launch's directory, as the dialog's second button does.
+  if (displayless) {
+    process.stderr.write(`${t(`数据目录与上次不同，继续使用本次目录：${home}（${source}）；上次：${previous}`,
+      `The data directory differs from the last launch; continuing with ${home} (${source}); last launch: ${previous}`)}\n`)
+    rememberLaunchDirectory(home)
+    return true
+  }
   // No window exists yet; a relaunched macOS app is not activated on its own.
   if (process.platform === 'darwin') app.focus({ steal: true })
   confirmingDataDirectory = true
@@ -1470,7 +1604,7 @@ async function changeDataDirectory(restoreDefault: boolean): Promise<void> {
   else atomicJson(locationFile, { home: destination })
   rememberLaunchDirectory(destination)
   relaunch = relaunchArguments(process.argv.slice(1), false, false)
-  app.quit()
+  quitWithoutConfirmation()
 }
 
 /** Copy the data directory while the Host is stopped; the Host starts again even when copying fails. */
@@ -1530,7 +1664,9 @@ function prepareHostEnvironment(): Promise<void> {
     const fallbackLocale = ensureUtf8Locale(process.env, process.platform, app.getPreferredSystemLanguages())
     systemProxy = proxy.value
     runtime.diagnostics.record({ source: 'desktop', event: 'shell-environment.resolved', fields: { source: shell.value.source,
-      fallbackReason: shell.value.fallbackReason ?? null, recovered: Object.keys(shell.value.updates).join(' ') || null, fallbackLocale: fallbackLocale ?? null,
+      fallbackReason: shell.value.fallbackReason ?? null, shell: shell.value.shell ?? null,
+      shellFailures: shell.value.failures?.map(failure => `${failure.shell}: ${failure.reason}`).join(', ') ?? null,
+      recovered: Object.keys(shell.value.updates).join(' ') || null, fallbackLocale: fallbackLocale ?? null,
       shellMs: shell.ms, systemProxyMs: proxy.ms, systemProxyConfiguration: proxyConfiguration } })
   })()
 }
@@ -1548,6 +1684,8 @@ function timed<T>(operation: Promise<T>): Promise<Timed<T>> {
 async function main(): Promise<void> {
   await app.whenReady()
   if (quitting) return
+  // The macOS and Linux power-off notification arrives before the terminate request.
+  if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { sessionEnding = true })
   rendererEvidence.start()
   let inputRevision = 0
   let inputBlocked = false
@@ -1781,9 +1919,7 @@ async function main(): Promise<void> {
     return { languages: [...app.getPreferredSystemLanguages(), app.getLocale()], preference: null }
   })
   nativeTheme.on('updated', () => {
-    for (const window of [mainWindow, shellWindow]) {
-      if (window && !window.isDestroyed()) applyWindowMaterial(window, runtime.preferences)
-    }
+    updateWindowMaterials(runtime.preferences)
     native.appearanceChanged()
   })
   runtime.safeMode = safeModeRequested
@@ -1808,12 +1944,15 @@ async function main(): Promise<void> {
       runtime.report(error, 'profile-composition')
     }
   }
-  native.createTray()
-  updates.setInitialChannel?.(runtime.preferences.updateChannel)
-  if (!runtime.safeMode) {
-    void updates.observeLaunchArguments?.(process.argv).catch(error => runtime.diagnostics.append(String(error), 'warn'))
+  // Without a display the tray's GTK fallback ends the process, and nothing could show an update either.
+  if (!displayless) {
+    native.createTray()
+    updates.setInitialChannel?.(runtime.preferences.updateChannel)
+    if (!runtime.safeMode) {
+      void updates.observeLaunchArguments?.(process.argv).catch(error => runtime.diagnostics.append(String(error), 'warn'))
+    }
+    updates.start()
   }
-  updates.start()
   Menu.setApplicationMenu(process.platform === 'win32' ? null : Menu.buildFromTemplate(
     roleApplicationMenuTemplate(native.items(), windowsLanguage),
   ))
@@ -1848,17 +1987,108 @@ async function main(): Promise<void> {
       if (validColor(symbolColor)) mainWindow!.setTitleBarOverlay({ color: WINDOWS_CAPTION_FILL, symbolColor })
     })
   }
-  if (runtime.recoveryMode) openControls('recovery')
+  if (displayless) startWithoutDisplay()
+  else if (runtime.recoveryMode) openControls('recovery')
   else if (onboarding) openControls('onboarding')
-  else { void runtime.start().catch(() => {}); openMain() }
+  else {
+    void runtime.start().catch(() => {})
+    // A background start keeps to the tray; without one, the window is the only way to reach the app.
+    if (!process.argv.includes(BACKGROUND_ARGUMENT) || !native.available) openMain()
+  }
   app.on('activate', openMain)
-  app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !native.available && !replacingWindow) app.quit() })
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !native.available && !replacingWindow && !displayless) app.quit() })
+}
+
+/**
+ * Linux without a display server: no setup page, tray or window. Setup is skipped as its Skip button does, which
+ * leaves the optional plugins and Computer Use off, and browser access turns on, limited to this computer unless
+ * the user already widened it. The Host then serves the selected Profile at the link `announceWithoutDisplay` prints.
+ */
+function startWithoutDisplay(): void {
+  if (runtime.recoveryMode) { stopWithoutDisplay(); return }
+  if (runtime.safeMode) {
+    process.stderr.write(`${t('安全模式没有浏览器访问，请在桌面环境中使用。', 'Safe Mode has no browser access; use it in a desktop environment.')}\n`)
+    displaylessFailed = true
+    quitWithoutConfirmation()
+    return
+  }
+  try {
+    if (onboarding && runtime.profiles.onboardingRequired(runtime.selected)) runtime.profiles.finishOnboarding(runtime.selected)
+    onboarding = false
+    if (!runtime.preferences.browserAccess) runtime.writePreferences({ ...runtime.preferences, browserAccess: true, networkExposure: 'loopback' })
+  } catch (error) {
+    runtime.recoveryMode = true
+    runtime.report(error, 'runtime-bootstrap')
+    stopWithoutDisplay()
+    return
+  }
+  void runtime.start().catch(() => {})
+}
+
+/** Without the recovery assistant, a failure ends the process with its reason, so a terminal or a service manager sees it. */
+function stopWithoutDisplay(): void {
+  if (displaylessFailed || quitting) return
+  displaylessFailed = true
+  const failure = runtime.state().failure
+  const lines = [
+    t(`DSH NEXT 已停止：${failure || '需要在桌面环境中修复'}`, `DSH NEXT stopped: ${failure || 'it needs a desktop environment to recover'}`),
+    `${t('日志', 'Log')}: ${runtime.diagnostics.file}`,
+  ]
+  void runtime.failureReportFile().catch(() => undefined).then(file => {
+    process.stderr.write(`${[...lines, ...file === undefined ? [] : [`${t('故障报告', 'Failure report')}: ${file}`]].join('\n')}\n`)
+    quitWithoutConfirmation()
+  })
+}
+
+/**
+ * Print the browser access link whenever a Host serving it becomes ready: each Host start has its own login token,
+ * and a browser that signed in before stays signed in. `force` repeats it when another launch asks.
+ */
+function announceWithoutDisplay(force = false): void {
+  if (!displayless || quitting || runtime.backend.state.phase !== 'ready') return
+  const { localUrl, lanUrls } = runtime.browserLinks()
+  if (localUrl === null || (!force && localUrl === announcedBrowserLink)) return
+  announcedBrowserLink = localUrl
+  const port = new URL(localUrl).port
+  process.stdout.write(`${[
+    t(`DSH NEXT 正在无桌面环境中运行（Profile：${runtime.selected}）。`,
+      `DSH NEXT is running without a desktop environment (Profile: ${runtime.selected}).`),
+    `${t('在浏览器中打开', 'Open in a browser')}: ${localUrl}`,
+    ...lanUrls.map(url => `${t('局域网内打开', 'Open on the local network')}: ${url}`),
+    t(`在其他电脑上访问时，先转发端口：ssh -L ${port}:127.0.0.1:${port} <用户>@<本机地址>`,
+      `From another computer, forward the port first: ssh -L ${port}:127.0.0.1:${port} <user>@<this machine>`),
+    t('拿到此链接的人都能登录，请勿分享。', 'Anyone with this link can sign in; keep it private.'),
+  ].join('\n')}\n`)
 }
 
 app.on('before-quit', event => {
   if (quitting || !ownsInstance) return
   event.preventDefault()
+  // An approved quit, the update installer's handoff and the end of the OS session do not ask; without a
+  // ready Host nothing can be running, so the quit proceeds at once. Without a display nobody could answer:
+  // the quit is a terminal's Ctrl+C or a service manager's stop.
+  if (skipQuitConfirmation || installingUpdate || sessionEnding || displayless || runtime.backend.host === undefined) { shutDown(); return }
+  void quitConfirmation.confirm().then((approved) => {
+    if (quitting) return
+    if (approved) shutDown()
+    else keepRunning()
+  }, (error: unknown) => {
+    // The box itself failed: the user asked to quit, so the quit proceeds.
+    runtime.diagnostics.record({ source: 'electron', event: 'quit.confirmation-failed', level: 'error', error })
+    if (!quitting) shutDown()
+  })
+})
+
+/** The user kept the app running; a quit that began when the last window closed leaves a window to come back to. */
+function keepRunning(): void {
+  runtime.diagnostics.record({ source: 'electron', event: 'quit.cancelled' })
+  if (process.platform !== 'darwin' && !native.available && !BrowserWindow.getAllWindows().some(window => window.isVisible())) openMain()
+}
+
+/** Hide the windows and stop the Host within the shutdown bound, then exit, relaunch or hand over to the update installer. */
+function shutDown(): void {
   quitting = true
+  quitConfirmation.dispose()
   rendererRecovery?.stop()
   rendererEvidence.stop()
   // Pending evidence lands now; a Host that dies of OOM while stopping is written at once.
@@ -1913,7 +2143,7 @@ app.on('before-quit', event => {
       }
     }
     runtime.diagnostics.end(clean)
-    if (!clean) { app.exit(1); return }
+    if (!clean || displaylessFailed) { app.exit(1); return }
     if (relaunch) relaunchApp(app, relaunch)
     app.quit()
   }
@@ -1944,7 +2174,7 @@ app.on('before-quit', event => {
     }
     await completeShutdown(true)
   }).catch(error => { if (finish()) { runtime.diagnostics.record({ source: 'electron', event: 'shutdown.failed', level: 'error', error }); void completeShutdown(false) } })
-})
+}
 if (ownsInstance) {
   process.on('uncaughtExceptionMonitor', (error, origin) => {
     runtime.diagnostics.record({ source: 'electron', event: 'uncaught-exception', level: 'error', error, fields: { origin } })
@@ -1958,7 +2188,10 @@ if (ownsInstance) {
       language: preferredDesktopLocale([...app.getPreferredSystemLanguages(), app.getLocale()]) }),
     record: (failure, elevation) => runtime.diagnostics.record({ source: 'electron', event: 'sandbox.launch-failed', level: 'error',
       fields: { process: failure.process, code: failure.code, elevated: elevation?.elevated ?? null, elevationType: elevation?.type ?? null } }),
-    show: text => { dialog.showMessageBoxSync({ type: 'error', title: text.title, message: text.message, detail: text.detail, buttons: [text.button], defaultId: 0, noLink: true }) },
+    show: text => {
+      if (displayless) { process.stderr.write(`${text.title}: ${text.message}\n${text.detail}\n`); return }
+      dialog.showMessageBoxSync({ type: 'error', title: text.title, message: text.message, detail: text.detail, buttons: [text.button], defaultId: 0, noLink: true })
+    },
     exit: () => { runtime.memory.stop(); runtime.diagnostics.end(false); app.exit(1) },
   })
   app.on('child-process-gone', (_event, details) => {

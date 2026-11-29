@@ -66,6 +66,8 @@ test('resolveGatewayApiKey resolves key precedence', async () => {
   assert.equal(fromEnvToken, 'sk-from-token')
 
   const fromCred = await resolveGatewayApiKey({
+    env: {},
+    credentialsPath: '/nonexistent/cred.yaml',
     credentials: {
       resolve: async (ref) => (ref === 'OMNIMUX_API_KEY' ? { value: 'sk-from-cred' } : undefined),
     },

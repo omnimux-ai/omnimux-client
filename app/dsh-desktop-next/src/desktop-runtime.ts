@@ -5,7 +5,7 @@ import { cleanupDisposableTree } from './disposable-tree.ts'
 import { dirname, join } from 'node:path'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { DesktopBackendController } from './backend-controller.ts'
-import { DesktopHostExitError, DesktopHostFatalError, DesktopHostProcess, type DesktopPlatformLoginRequest } from './host-process.ts'
+import { DesktopHostExitError, DesktopHostFatalError, DesktopHostProcess, type DesktopPlatformLoginRequest, type DesktopQuitInspection } from './host-process.ts'
 import { isDesktopAppIcon } from './app-icon.ts'
 import { DesktopPreferenceStore, parsePreferences } from './desktop-preferences.ts'
 import { DEFAULT_FEATURES, NextProfiles } from './profiles.ts'
@@ -111,7 +111,7 @@ export class NextDesktopRuntime {
     this.recovery = new NextRecovery(this.profiles)
     this.settings = new DesktopPreferenceStore(options.stateHome ?? options.home, this.preferenceWarning)
     this.diagnostics = new DesktopDiagnostics(options.home)
-    this.operationHistory = createOperationHistory?.(join(dirname(this.diagnostics.file), 'plugin-operations'))
+    this.operationHistory = createOperationHistory?.(join(dirname(this.diagnostics.file), 'plugin-operations'), input => this.diagnostics.record(input))
     this.memory = new DesktopMemoryMonitor({ probe: options.memoryProbe,
       record: input => { this.diagnostics.record(input) }, flush: () => { this.diagnostics.flush() } })
     this.backend = new DesktopBackendController(onFailure => this.createHost(onFailure), state => {
@@ -358,6 +358,14 @@ export class NextDesktopRuntime {
   dragResource(address: string, signal: AbortSignal): Promise<{ readonly path: string; readonly sha256: string; readonly size: number } | null> {
     const resources = this.backend.host === undefined ? undefined : this.hostProcess?.dragResources
     return resources === undefined ? Promise.reject(new Error('File drag Host unavailable')) : resources.resolve(address, signal)
+  }
+
+  /**
+   * Ask the running Host what quitting now would interrupt.
+   * @returns The Host's answer, or undefined while no Host is ready, when nothing can be running.
+   */
+  inspectQuit(): Promise<DesktopQuitInspection> | undefined {
+    return this.backend.host === undefined ? undefined : this.hostProcess?.inspectQuit()
   }
 
   /** Apply access toggles without stopping conversations or changing the renderer capability. */
@@ -633,7 +641,7 @@ export class NextDesktopRuntime {
         ...(this.safeMode ? { DSH_TELEMETRY_DISABLED: '1' } : {}) },
       onFailure, options.primaryRuntime, undefined, join(options.root, 'lib', 'host.js'), options.onRestart, options.onNotification,
       (chunk, stream, pid) => this.diagnostics.hostChunk(chunk, stream, pid), options.onTerminal, options.onPermission, options.onPlatformSession, options.onPlatformLogin,
-      input => { if (input.event === 'exit') this.diagnostics.hostClosed(input.pid); this.diagnostics.record(input) },
+      input => { if (input.event === 'spawn') this.memory.hostStarted(input.pid); if (input.event === 'exit') this.diagnostics.hostClosed(input.pid); this.diagnostics.record(input) },
       { memory: (usage, pid) => { this.memory.hostMemory(usage, pid) }, exited: (exit, pid) => { this.memory.hostExited(exit, pid) },
         ...(this.operationHistory === undefined ? {} : { operation: this.operationHistory.host() }) })
     this.hostProcess = host
