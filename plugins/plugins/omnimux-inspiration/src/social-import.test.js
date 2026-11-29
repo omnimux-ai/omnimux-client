@@ -72,10 +72,18 @@ function makePaths(tmp) {
   }
 }
 
-async function importUrl({ socialFetcher, inspirationCatalog, paths, url, body = {}, fetcher = mockFetcher }) {
+async function importUrl({
+  socialFetcher,
+  inspirationCatalog,
+  paths,
+  url,
+  body = {},
+  fetcher = mockFetcher,
+  resolver = offlineResolver,
+}) {
   const store = createLocalStore({ paths })
   const dispatcher = createLocalInspirationDispatcher({
-    resolver: offlineResolver,
+    resolver,
     localStore: store,
     socialFetcher,
     inspirationCatalog,
@@ -1254,5 +1262,68 @@ describe('TikTok photo carousel & cloud catalog localization (#454)', () => {
       'https://p16-sign.tiktokcdn.com/slide2.jpg',
       'https://p16-sign.tiktokcdn.com/slide3.jpg',
     ])
+  })
+
+  it('imports TikTok /photo/ carousel when official TikTok CDN resolves to 198.18.x.x fake-IP proxy (#474)', async () => {
+    const socialFetcher = createSocialFetcher({
+      resolveSocialData: () => ({
+        fetch: async ({ platform, capability }) => ({
+          platform,
+          capability,
+          data: {
+            data: {
+              aweme_detail: {
+                aweme_type: 150,
+                desc: 'Beauty hacks carousel',
+                author: { nickname: 'Sleepy', unique_id: 'sleepy.aii' },
+                video: {
+                  cover: { url_list: ['https://p16-common-sign.tiktokcdn-us.com/cover.jpeg'] },
+                },
+                image_post_info: {
+                  images: [
+                    { display_image: { url_list: ['https://p16-common-sign.tiktokcdn-us.com/slide1.jpeg'] } },
+                    { display_image: { url_list: ['https://p16-common-sign.tiktokcdn-us.com/slide2.jpeg'] } },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      }),
+    })
+
+    const { res } = await importUrl({
+      socialFetcher,
+      paths,
+      url: 'https://www.tiktok.com/@sleepy.aii/photo/7547008062398172471',
+      resolver: async () => [{ address: '198.18.52.121', family: 4 }],
+      fetcher: async () => ({ ok: true, status: 200, arrayBuffer: async () => JPEG_BYTES }),
+    })
+
+    assert.equal(res.status, 200)
+    assert.equal(res.body.data.content_shape, 'gallery')
+    assert.equal(res.body.data.import_status, 'ready')
+    assert.equal(res.body.data.media_items.length, 2)
+    assert.equal(readdirSync(paths.imagesDir).length, 2)
+  })
+
+  it('still blocks unreviewed host resolving to 198.18.x.x during social import (#474)', async () => {
+    const { res } = await importUrl({
+      socialFetcher: async () => ({
+        platform: 'tiktok',
+        data: {
+          title: 'Untrusted host test',
+          cover_url: 'https://evil.example.com/cover.jpg',
+          images: ['https://evil.example.com/slide1.jpg'],
+        },
+      }),
+      paths,
+      url: 'https://www.tiktok.com/@sleepy.aii/photo/7547008062398172472',
+      resolver: async () => [{ address: '198.18.52.121', family: 4 }],
+      fetcher: async () => ({ ok: true, status: 200, arrayBuffer: async () => JPEG_BYTES }),
+    })
+
+    assert.equal(res.status, 502)
+    assert.match(String(res.body.error || ''), /拒绝下载本机\/内网地址/)
   })
 })
