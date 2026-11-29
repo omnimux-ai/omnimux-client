@@ -3,7 +3,7 @@
 [简体中文](docs/PRIVACY.zh-CN.md)
 
 - **Version:** 2.0
-- **Effective and last updated:** November 23, 2026
+- **Effective and last updated:** November 29, 2026
 
 OmniMux is a local-first, open-source AI content commerce desktop workbench. This policy explains what information official OmniMux client distributions and official OmniMux services process, why they process it, who receives it, and what choices you have.
 
@@ -113,7 +113,7 @@ Upstream DeepSeek Harness also maintains a separate `.anonymous-user-id` in its 
 ### 5.5 Optional desktop analytics and upstream telemetry
 
 - **Optional OmniMux desktop analytics:** Only when both `OMNIMUX_ANALYTICS_ENDPOINT` and `OMNIMUX_ANALYTICS_WEBSITE_ID` are configured in the launch environment, OmniMux Desktop sends launch events (`desktop_app_launch`: first-launch flag, app version, OS, and OS version) to the configured Umami site using a local pseudonymous installation UUID. Set `OMNIMUX_ANALYTICS_DISABLED=1` (or `true`) to disable these events.
-- **Optional upstream DSH telemetry:** Upstream DeepSeek Harness session telemetry keeps its default `FEEDBACK_ONLY` mode — ordinary usage uploads no session content; a session log is sent to the configured upstream telemetry endpoint only if you explicitly submit session feedback. Set `DSH_TELEMETRY_DISABLED=1` to disable it completely. Upstream desktop product analytics (`product-analytics` and `desktop-product-telemetry`) are turned off at startup.
+- **Optional upstream DSH telemetry:** Upstream DeepSeek Harness session telemetry keeps its default `FEEDBACK_ONLY` mode — ordinary usage uploads no session content; a session log is sent to the configured upstream telemetry endpoint only if you explicitly submit session feedback. Set `DSH_TELEMETRY_DISABLED=1` to disable it completely. Upstream desktop product analytics (`product-analytics` and `desktop-product-telemetry`) are turned off at startup, and upstream DeepSeek API session-log upload (`session-log-deepseek` / `dsh_session_log`, controlled by **Settings → General → Upload Session Log when using the official model API**) defaults to off and is only uploaded if you explicitly enable it.
 
 ---
 
