@@ -226,32 +226,47 @@
 
 .clip-library-picker-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 138px), 1fr));
-  align-items: stretch;
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 152px), 1fr));
+  align-items: start;
+  gap: 14px 10px;
 }
 
-.clip-library-picker .clip-library-card {
+.clip-library-picker button.clip-library-card.clip-library-card.clip-library-card,
+.clip-library-picker button.clip-library-card.clip-library-card.clip-library-card[aria-pressed="true"],
+.clip-library-picker button.clip-library-card.clip-library-card.clip-library-card:hover:not(:disabled):not([aria-disabled="true"]),
+.clip-library-picker button.clip-library-card.clip-library-card.clip-library-card:active:not(:disabled):not([aria-disabled="true"]),
+.clip-library-picker button.clip-library-card.clip-library-card.clip-library-card[aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]),
+.clip-library-picker button.clip-library-card.clip-library-card.clip-library-card[aria-pressed="true"]:active:not(:disabled):not([aria-disabled="true"]) {
   display: block;
   padding: 0;
+  border: 0;
+  border-radius: 10px;
   height: auto;
   width: 100%;
   min-width: 0;
-  overflow: hidden;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  overflow: visible;
   text-align: start;
 }
 
 .clip-library-card > span {
   display: flex;
   flex-direction: column;
+  gap: 6px;
   min-width: 0;
   width: 100%;
-  height: 100%;
+  height: auto;
 }
 
-.clip-library-picker .clip-library-card[aria-pressed="true"] {
-  border-color: var(--dsw-alias-brand-primary);
-  background: var(--dsw-alias-interactive-bg-selected);
+.clip-library-picker .clip-library-card:hover:not(:disabled) .clip-library-card-preview {
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3);
+}
+
+.clip-library-picker .clip-library-card[aria-pressed="true"] .clip-library-card-preview,
+.clip-library-picker .clip-library-card[aria-pressed="true"]:hover .clip-library-card-preview {
+  box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary);
 }
 
 .clip-library-picker .clip-library-card:disabled {
@@ -265,27 +280,61 @@
 
 .clip-library-card-preview {
   position: relative;
-  display: grid;
-  place-items: center;
+  display: block;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  background: var(--dsw-alias-bg-layer-2);
+  aspect-ratio: 16 / 10;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-bg-layer-2));
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l1);
   color: var(--dsw-alias-label-secondary);
+  overflow: hidden;
+  transition: box-shadow 0.15s ease;
+}
+
+.clip-library-card-stage {
+  position: absolute;
+  inset: 0;
+  padding: 8px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
 }
 
-.clip-library-card-preview :is(img, video) {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+.clip-library-card-placeholder {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.clip-library-card-preview :is(img, video):not([hidden]) {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  object-position: center;
+  border-radius: 6px;
+  display: block;
+  outline: 1px solid var(--dsw-alias-border-l1);
+  outline-offset: -1px;
+}
+
+.clip-library-card-preview :is(img, video)[hidden] {
+  display: none;
 }
 
 .clip-library-card-check {
   position: absolute;
-  inset-block-start: 5px;
-  inset-inline-end: 5px;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
   display: grid;
   place-items: center;
   width: 20px;
@@ -293,14 +342,15 @@
   border-radius: 50%;
   background: var(--dsw-alias-button-primary-fill);
   color: var(--dsw-alias-label-primary-foreground);
+  z-index: 2;
 }
 
 .clip-library-card-copy {
   display: grid;
   min-width: 0;
-  gap: 3px;
-  padding: 6px 7px;
-  font-size: 11px;
+  gap: 2px;
+  padding: 0 2px;
+  font-size: 11.5px;
   line-height: 1.4;
 }
 

@@ -1,0 +1,1162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniMux Clip 素材卡片 16:10 展台与竖版完整展示对比演示</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --demo-canvas: #0d0e11;
+      --demo-card: #15171c;
+      --demo-elev: #1b1e25;
+      --demo-platform: #20232b;
+      --demo-stage-frame: #0f1115;
+      --demo-border-1: rgba(255, 255, 255, 0.08);
+      --demo-border-2: rgba(255, 255, 255, 0.14);
+      --demo-border-3: rgba(255, 255, 255, 0.24);
+      --demo-fg-1: #f4f5f7;
+      --demo-fg-2: #b5bac4;
+      --demo-fg-3: #838a97;
+      --demo-brand: #10b981;
+      --demo-brand-fg: #052e1f;
+      --demo-brand-soft: rgba(16, 185, 129, 0.16);
+      --demo-warn: #eab308;
+      --demo-menu-bg: #1f222a;
+      --demo-shadow: 0 18px 48px rgba(0, 0, 0, 0.48);
+    }
+
+    body[data-theme="light"] {
+      color-scheme: light;
+      --demo-canvas: #f2f3f6;
+      --demo-card: #ffffff;
+      --demo-elev: #f7f8fa;
+      --demo-platform: #ebedf2;
+      --demo-stage-frame: #e2e5ec;
+      --demo-border-1: rgba(17, 24, 39, 0.08);
+      --demo-border-2: rgba(17, 24, 39, 0.14);
+      --demo-border-3: rgba(17, 24, 39, 0.26);
+      --demo-fg-1: #14161a;
+      --demo-fg-2: #4a505c;
+      --demo-fg-3: #6c7382;
+      --demo-brand: #059669;
+      --demo-brand-fg: #ffffff;
+      --demo-brand-soft: rgba(5, 150, 105, 0.12);
+      --demo-warn: #ca8a04;
+      --demo-menu-bg: #ffffff;
+      --demo-shadow: 0 16px 40px rgba(17, 24, 39, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--demo-canvas);
+      color: var(--demo-fg-1);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .demo-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 16px;
+      background: var(--demo-card);
+      border-bottom: 1px solid var(--demo-border-2);
+    }
+
+    .demo-title {
+      font-size: 13px;
+      font-weight: 600;
+      margin-right: 8px;
+    }
+
+    .demo-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 8px;
+      background: var(--demo-elev);
+      border: 1px solid var(--demo-border-1);
+    }
+
+    .demo-btn {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--demo-fg-2);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .demo-btn:hover {
+      color: var(--demo-fg-1);
+      background: var(--demo-platform);
+    }
+
+    .demo-btn[aria-pressed="true"] {
+      background: var(--demo-brand-soft);
+      border-color: var(--demo-brand);
+      color: var(--demo-brand);
+      font-weight: 600;
+    }
+
+    .demo-metrics-bar {
+      margin-left: auto;
+      display: flex;
+      gap: 10px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      color: var(--demo-fg-2);
+    }
+
+    .demo-stage {
+      flex: 1;
+      padding: 16px;
+      display: flex;
+      gap: 16px;
+      min-height: 0;
+      align-items: stretch;
+    }
+
+    .demo-compare-grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .demo-compare-grid[data-single="true"] {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .demo-panel-frame {
+      background: var(--demo-card);
+      border: 1px solid var(--demo-border-2);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .demo-panel-head {
+      height: 38px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--demo-border-1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .demo-pill {
+      height: 20px;
+      padding: 0 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid var(--demo-border-2);
+      background: var(--demo-elev);
+      color: var(--demo-fg-2);
+    }
+
+    .demo-pill.is-after {
+      border-color: var(--demo-brand);
+      background: var(--demo-brand-soft);
+      color: var(--demo-brand);
+    }
+
+    .demo-shell-preview {
+      flex: 1;
+      display: flex;
+      min-height: 600px;
+      background: var(--demo-canvas);
+      overflow-x: auto;
+    }
+
+    /* Clip Left Drawer Simulation */
+    .clip-drawer {
+      flex: none;
+      width: var(--drawer-w, 300px);
+      background: var(--demo-card);
+      border-right: 1px solid var(--demo-border-2);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .clip-top-tabs {
+      height: 38px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      padding: 0 8px;
+      border-bottom: 1px solid var(--demo-border-1);
+    }
+
+    .clip-top-tab {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      color: var(--demo-fg-3);
+      border-bottom: 2px solid transparent;
+      font-weight: 500;
+    }
+
+    .clip-top-tab.is-active {
+      color: var(--demo-fg-1);
+      font-weight: 600;
+      border-bottom-color: var(--demo-brand);
+    }
+
+    .clip-media-toolbar {
+      padding: 10px 10px 8px;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .clip-search-box {
+      flex: 1;
+      min-width: 0;
+      height: 30px;
+      border-radius: 7px;
+      border: 1px solid var(--demo-border-2);
+      background: var(--demo-elev);
+      display: flex;
+      align-items: center;
+      padding: 0 8px;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--demo-fg-3);
+    }
+
+    .clip-import-btn {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 7px;
+      border: 1px solid var(--demo-border-2);
+      background: var(--demo-elev);
+      color: var(--demo-fg-1);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .clip-drawer-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 0 14px;
+    }
+
+    /* BEFORE GRID */
+    .before-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px 8px;
+      padding: 0 10px;
+    }
+
+    .before-tile {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .before-thumb {
+      aspect-ratio: 16 / 9;
+      border-radius: 6px;
+      border: 1px solid var(--demo-border-2);
+      background: var(--demo-platform);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .before-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .before-badge {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: rgba(0, 0, 0, 0.72);
+      color: #f4f5f7;
+      font-size: 10px;
+      font-family: ui-monospace, monospace;
+    }
+
+    .before-name {
+      font-size: 11.5px;
+      color: var(--demo-fg-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .before-add {
+      height: 78px;
+      border-radius: 8px;
+      border: 1px dashed var(--demo-border-2);
+      background: var(--demo-elev);
+      color: var(--demo-fg-3);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 10px;
+      font-weight: 500;
+    }
+
+    /* AFTER GRID (Mirrors Asset Library 16:10 tray + contain) */
+    .after-grid {
+      display: grid;
+      grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
+      gap: 14px 10px;
+      padding: 0 12px;
+      align-items: start;
+    }
+
+    .after-tile {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+      position: relative;
+    }
+
+    .after-tray-wrap {
+      position: relative;
+      width: 100%;
+    }
+
+    .after-tray {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--demo-platform);
+      box-shadow: inset 0 0 0 1px var(--demo-border-1);
+      cursor: pointer;
+      transition: box-shadow 0.15s ease;
+    }
+
+    .after-tile:hover .after-tray {
+      box-shadow: inset 0 0 0 1px var(--demo-border-3);
+    }
+
+    .after-tray[data-selected="true"] {
+      box-shadow: inset 0 0 0 2px var(--demo-brand);
+    }
+
+    .after-tray[data-missing="true"] {
+      box-shadow: inset 0 0 0 2px var(--demo-warn);
+    }
+
+    .after-stage {
+      position: absolute;
+      inset: 0;
+      padding: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .after-stage img {
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      object-position: center;
+      border-radius: 6px;
+      display: block;
+      outline: 1px solid var(--demo-border-1);
+      outline-offset: -1px;
+      transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .after-tile:hover .after-stage img {
+      transform: scale(1.015);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .after-tile:hover .after-stage img {
+        transform: none;
+      }
+    }
+
+    .after-corner {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      z-index: 3;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      pointer-events: none;
+    }
+
+    .after-quick-add {
+      pointer-events: auto;
+      opacity: 0;
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      border: 1px solid var(--demo-border-2);
+      background: var(--demo-card);
+      color: var(--demo-fg-1);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: opacity 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+
+    .after-tile:hover .after-quick-add,
+    .after-tile:focus-within .after-quick-add,
+    .after-tile[data-force-hover="true"] .after-quick-add {
+      opacity: 1;
+    }
+
+    .after-quick-add:hover {
+      background: var(--demo-brand);
+      border-color: var(--demo-brand);
+      color: var(--demo-brand-fg);
+    }
+
+    .after-badge {
+      display: inline-flex;
+      align-items: center;
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 999px;
+      border: 1px solid var(--demo-border-2);
+      background: var(--demo-card);
+      color: var(--demo-fg-2);
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1;
+      white-space: nowrap;
+    }
+
+    .after-used-dot {
+      position: absolute;
+      left: 7px;
+      top: 7px;
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--demo-brand);
+      z-index: 2;
+    }
+
+    .after-missing-badge {
+      position: absolute;
+      left: 6px;
+      bottom: 6px;
+      z-index: 2;
+      height: 18px;
+      padding: 0 6px;
+      border-radius: 5px;
+      background: var(--demo-card);
+      border: 1px solid var(--demo-border-2);
+      color: var(--demo-warn);
+      font-size: 10px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .after-wave {
+      display: flex;
+      align-items: flex-end;
+      gap: 2px;
+      width: 100%;
+      height: 44px;
+      padding: 0 6px;
+    }
+
+    .after-wave i {
+      flex: 1;
+      border-radius: 2px;
+      background: var(--demo-brand);
+      opacity: 0.72;
+    }
+
+    .after-body {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 0 2px;
+      min-width: 0;
+    }
+
+    .after-head {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+      height: 20px;
+    }
+
+    .after-name {
+      flex: 1 1 auto;
+      min-width: 0;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 18px;
+      color: var(--demo-fg-1);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .after-more {
+      flex: none;
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+      border: 0;
+      background: transparent;
+      color: var(--demo-fg-3);
+      opacity: 0.65;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .after-tile:hover .after-more,
+    .after-more[aria-expanded="true"] {
+      opacity: 1;
+      color: var(--demo-fg-1);
+      background: var(--demo-elev);
+    }
+
+    .after-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 16px;
+      font-size: 11px;
+      line-height: 16px;
+      color: var(--demo-fg-3);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .after-meta > span {
+      flex-shrink: 0;
+    }
+
+    .after-meta > span:last-child {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .after-add-tray {
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      border-radius: 10px;
+      border: 1px dashed var(--demo-border-3);
+      background: var(--demo-platform);
+      color: var(--demo-fg-2);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .after-add-tray:hover {
+      border-color: var(--demo-brand);
+      color: var(--demo-brand);
+      background: var(--demo-brand-soft);
+    }
+
+    .after-menu-popover {
+      position: absolute;
+      right: 2px;
+      top: calc(100% + 2px);
+      z-index: 20;
+      width: 148px;
+      padding: 4px;
+      border-radius: 8px;
+      background: var(--demo-menu-bg);
+      border: 1px solid var(--demo-border-2);
+      box-shadow: var(--demo-shadow);
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .after-menu-popover[data-open="true"] {
+      display: flex;
+    }
+
+    .after-menu-item {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: 5px;
+      display: flex;
+      align-items: center;
+      font-size: 12px;
+      color: var(--demo-fg-1);
+      cursor: pointer;
+    }
+
+    .after-menu-item:hover {
+      background: var(--demo-platform);
+    }
+
+    /* Stage mockup on right side of drawer */
+    .clip-canvas-stage {
+      flex: 1;
+      min-width: 160px;
+      display: flex;
+      flex-direction: column;
+      background: var(--demo-stage-frame);
+    }
+
+    .clip-monitor {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .clip-portrait-screen {
+      height: 100%;
+      max-height: 440px;
+      aspect-ratio: 9 / 16;
+      border-radius: 6px;
+      background: var(--demo-card);
+      border: 1px solid var(--demo-border-1);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--demo-fg-3);
+      font-size: 11px;
+      overflow: hidden;
+    }
+
+    .clip-portrait-screen img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    /* Asset Library Picker Overlay */
+    .picker-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.52);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 50;
+    }
+
+    .picker-backdrop[data-open="true"] {
+      display: flex;
+    }
+
+    .picker-dialog {
+      width: min(640px, 100%);
+      max-height: 520px;
+      background: var(--demo-card);
+      border: 1px solid var(--demo-border-2);
+      border-radius: 14px;
+      box-shadow: var(--demo-shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .picker-head, .picker-foot {
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--demo-border-1);
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .picker-foot {
+      border-bottom: 0;
+      border-top: 1px solid var(--demo-border-1);
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--demo-fg-2);
+    }
+
+    .picker-body {
+      padding: 12px 14px 16px;
+      overflow-y: auto;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .picker-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      text-align: left;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      color: inherit;
+      cursor: pointer;
+    }
+
+    .picker-tray {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      border-radius: 10px;
+      background: var(--demo-platform);
+      box-shadow: inset 0 0 0 1px var(--demo-border-1);
+      overflow: hidden;
+    }
+
+    .picker-card[data-selected="true"] .picker-tray {
+      box-shadow: inset 0 0 0 2px var(--demo-brand);
+    }
+
+    .picker-tray-stage {
+      position: absolute;
+      inset: 0;
+      padding: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .picker-tray-stage img {
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      border-radius: 6px;
+      outline: 1px solid var(--demo-border-1);
+      outline-offset: -1px;
+    }
+  </style>
+</head>
+<body data-theme="dark">
+  <header class="demo-toolbar">
+    <span class="demo-title">Clip 素材卡片对齐资产库规范 Demo</span>
+    <div class="demo-group" role="group" aria-label="视图模式">
+      <button class="demo-btn" id="viewCompareBtn" aria-pressed="true" type="button">前后对比</button>
+      <button class="demo-btn" id="viewAfterBtn" aria-pressed="false" type="button">仅看改造后</button>
+    </div>
+    <div class="demo-group" role="group" aria-label="主题">
+      <button class="demo-btn" id="themeDarkBtn" aria-pressed="true" type="button">暗色</button>
+      <button class="demo-btn" id="themeLightBtn" aria-pressed="false" type="button">亮色</button>
+    </div>
+    <div class="demo-group" role="group" aria-label="抽屉宽度">
+      <button class="demo-btn" data-width="240" aria-pressed="false" type="button">窄 240px</button>
+      <button class="demo-btn" data-width="300" aria-pressed="true" type="button">默认 300px</button>
+      <button class="demo-btn" data-width="480" aria-pressed="false" type="button">宽 480px</button>
+    </div>
+    <button class="demo-btn" id="toggleHoverMenuBtn" aria-pressed="false" type="button">演示悬停与菜单</button>
+    <button class="demo-btn" id="togglePickerBtn" aria-pressed="false" type="button">从资产库导入弹窗</button>
+    <div class="demo-metrics-bar" id="metricsSummary">列数 2 | 展台 16:10</div>
+  </header>
+
+  <main class="demo-stage">
+    <div class="demo-compare-grid" id="compareGrid">
+      <!-- BEFORE -->
+      <section class="demo-panel-frame" id="beforePanel">
+        <div class="demo-panel-head">
+          <span>改造前（16:9 + cover 裁切，尾部固定 78px）</span>
+          <span class="demo-pill">当前线上</span>
+        </div>
+        <div class="demo-shell-preview">
+          <div class="clip-drawer" id="beforeDrawer">
+            <div class="clip-top-tabs">
+              <div class="clip-top-tab is-active">素材</div>
+              <div class="clip-top-tab">文字</div>
+              <div class="clip-top-tab">模板</div>
+              <div class="clip-top-tab">版本</div>
+            </div>
+            <div class="clip-media-toolbar">
+              <div class="clip-search-box">搜索媒体</div>
+              <button class="clip-import-btn" type="button">导入</button>
+            </div>
+            <div class="clip-drawer-scroll">
+              <div class="before-grid" id="beforeGrid"></div>
+            </div>
+          </div>
+          <div class="clip-canvas-stage">
+            <div class="clip-monitor">
+              <div class="clip-portrait-screen" id="beforeMonitor"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AFTER -->
+      <section class="demo-panel-frame" id="afterPanel">
+        <div class="demo-panel-head">
+          <span>改造后（资产库 16:10 展台 + contain 全画幅 + 分离式双行底栏）</span>
+          <span class="demo-pill is-after">目标方案</span>
+        </div>
+        <div class="demo-shell-preview">
+          <div class="clip-drawer" id="afterDrawer">
+            <div class="clip-top-tabs">
+              <div class="clip-top-tab is-active">素材</div>
+              <div class="clip-top-tab">文字</div>
+              <div class="clip-top-tab">模板</div>
+              <div class="clip-top-tab">版本</div>
+            </div>
+            <div class="clip-media-toolbar">
+              <div class="clip-search-box">搜索媒体</div>
+              <button class="clip-import-btn" id="openPickerInlineBtn" type="button">导入</button>
+            </div>
+            <div class="clip-drawer-scroll">
+              <div class="after-grid" id="afterGrid"></div>
+            </div>
+          </div>
+          <div class="clip-canvas-stage">
+            <div class="clip-monitor">
+              <div class="clip-portrait-screen" id="afterMonitor"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Asset Library Picker Modal Preview -->
+  <div class="picker-backdrop" id="pickerModal" data-open="false">
+    <div class="picker-dialog" role="dialog" aria-label="从 OmniMux 资产库导入">
+      <div class="picker-head">
+        <span>从 OmniMux 资产库导入</span>
+        <button class="demo-btn" id="closePickerBtn" type="button">关闭</button>
+      </div>
+      <div class="picker-body" id="pickerGrid"></div>
+      <div class="picker-foot">
+        <span>已选 1 项</span>
+        <button class="demo-btn" style="background: var(--demo-brand); color: var(--demo-brand-fg); border-color: var(--demo-brand);" type="button" id="confirmPickerBtn">导入 1 项</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Self-contained procedural raster SVGs with clear top crown / center face / bottom boots zones
+    // so any cover cropping immediately cuts off top and bottom text markers.
+    function makePortraitSvg(title, topColor, midColor, botColor) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="540" height="960" viewBox="0 0 540 960">
+        <defs>
+          <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${topColor}"/>
+            <stop offset="50%" stop-color="${midColor}"/>
+            <stop offset="100%" stop-color="${botColor}"/>
+          </linearGradient>
+        </defs>
+        <rect width="540" height="960" fill="url(#bg)"/>
+        <rect x="24" y="24" width="492" height="120" rx="18" fill="rgba(0,0,0,0.38)" stroke="#ffffff" stroke-opacity="0.35"/>
+        <text x="270" y="96" text-anchor="middle" fill="#ffffff" font-size="32" font-weight="700" font-family="sans-serif">TOP 头部完整区</text>
+        <circle cx="270" cy="390" r="105" fill="#f3d2b3" stroke="#1f2937" stroke-width="6"/>
+        <rect x="140" y="510" width="260" height="230" rx="44" fill="#1e293b" stroke="#94a3b8" stroke-width="5"/>
+        <text x="270" y="630" text-anchor="middle" fill="#e2e8f0" font-size="28" font-weight="700" font-family="sans-serif">${title}</text>
+        <rect x="24" y="816" width="492" height="120" rx="18" fill="rgba(0,0,0,0.45)" stroke="#ffffff" stroke-opacity="0.35"/>
+        <text x="270" y="888" text-anchor="middle" fill="#fef08a" font-size="32" font-weight="700" font-family="sans-serif">BOTTOM 足部完整区</text>
+      </svg>`;
+      return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+
+    function makeLandscapeSvg(title) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+        <defs>
+          <linearGradient id="lbg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#1e3a8a"/>
+            <stop offset="100%" stop-color="#0f766e"/>
+          </linearGradient>
+        </defs>
+        <rect width="960" height="540" fill="url(#lbg)"/>
+        <rect x="40" y="40" width="880" height="460" rx="24" fill="none" stroke="rgba(255,255,255,0.3)" stroke-width="4"/>
+        <circle cx="320" cy="270" r="95" fill="rgba(255,255,255,0.16)"/>
+        <text x="480" y="285" text-anchor="middle" fill="#ffffff" font-size="42" font-weight="700" font-family="sans-serif">${title} (16:9)</text>
+      </svg>`;
+      return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+
+    function makeSquareSvg(title) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600">
+        <rect width="600" height="600" fill="#4c1d95"/>
+        <rect x="44" y="44" width="512" height="512" rx="36" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.4)" stroke-width="4"/>
+        <text x="300" y="315" text-anchor="middle" fill="#f5f3ff" font-size="38" font-weight="700" font-family="sans-serif">${title} (1:1)</text>
+      </svg>`;
+      return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+
+    const ITEMS = [
+      {
+        id: 'elf',
+        name: 'Elf Archer-cover.png',
+        type: 'image',
+        badge: '图片',
+        oldBadge: 'IMG',
+        meta: ['1080×1920', '2.4 MB'],
+        src: makePortraitSvg('9:16 竖版立绘', '#14532d', '#065f46', '#1e1b4b'),
+        selected: true,
+        used: true,
+      },
+      {
+        id: 'reel',
+        name: '街拍竖屏混剪主片.mp4',
+        type: 'video',
+        badge: '视频',
+        oldBadge: '00:08',
+        meta: ['00:08', '1080×1920'],
+        src: makePortraitSvg('9:16 竖屏视频', '#7c2d12', '#9a3412', '#27272a'),
+      },
+      {
+        id: 'land',
+        name: '横版产品开场空镜.mp4',
+        type: 'video',
+        badge: '视频',
+        oldBadge: '00:12',
+        meta: ['00:12', '1920×1080'],
+        src: makeLandscapeSvg('产品空镜'),
+      },
+      {
+        id: 'sq',
+        name: '方形视觉海报贴纸.png',
+        type: 'image',
+        badge: '图片',
+        oldBadge: 'IMG',
+        meta: ['1024×1024', '890 KB'],
+        src: makeSquareSvg('方形海报'),
+      },
+      {
+        id: 'aud',
+        name: '配音旁白主音轨.wav',
+        type: 'audio',
+        badge: '音频',
+        oldBadge: '00:07',
+        meta: ['00:07', '1.1 MB'],
+        peaks: [0.3, 0.7, 0.9, 0.4, 0.65, 0.95, 0.5, 0.35, 0.85, 0.6, 0.4, 0.75, 0.9, 0.5, 0.3, 0.6, 0.8, 0.45, 0.3, 0.55],
+      },
+      {
+        id: 'miss',
+        name: '离线待重连原片.mp4',
+        type: 'video',
+        badge: '视频',
+        oldBadge: '00:05',
+        meta: ['00:05', '1080×1920'],
+        src: makePortraitSvg('离线素材', '#3f3f46', '#52525b', '#18181b'),
+        missing: true,
+      },
+    ];
+
+    let selectedId = 'elf';
+    let forceHoverMenu = false;
+
+    function computeCols(width) {
+      const inner = Math.max(0, width - 24);
+      if (inner < 180) return 1;
+      return Math.max(2, Math.floor((inner + 10) / (136 + 10)));
+    }
+
+    function render() {
+      const beforeGrid = document.getElementById('beforeGrid');
+      const afterGrid = document.getElementById('afterGrid');
+      const pickerGrid = document.getElementById('pickerGrid');
+
+      beforeGrid.innerHTML = ITEMS.map((item) => `
+        <div class="before-tile">
+          <div class="before-thumb">
+            ${item.src ? `<img src="${item.src}" alt="${item.name}">` : `<div style="height:100%;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--demo-fg-3)">波形</div>`}
+            <span class="before-badge">${item.oldBadge}</span>
+          </div>
+          <div class="before-name" title="${item.name}">${item.name}</div>
+        </div>
+      `).join('') + `
+        <div class="before-add">
+          <span>↑</span>
+          <span>添加媒体</span>
+        </div>
+      `;
+
+      afterGrid.innerHTML = ITEMS.map((item, idx) => `
+        <div class="after-tile" data-id="${item.id}" data-force-hover="${forceHoverMenu && idx === 0 ? 'true' : 'false'}">
+          <div class="after-tray-wrap">
+            <div class="after-tray" data-selected="${selectedId === item.id}" data-missing="${Boolean(item.missing)}">
+              <div class="after-stage">
+                ${item.peaks
+                  ? `<div class="after-wave">${item.peaks.map((p) => `<i style="height:${Math.round(p * 100)}%"></i>`).join('')}</div>`
+                  : `<img src="${item.src}" alt="${item.name}">`}
+              </div>
+              ${item.used ? `<span class="after-used-dot" title="已在时间轴中使用"></span>` : ''}
+              ${item.missing ? `<span class="after-missing-badge">缺失</span>` : ''}
+            </div>
+            <div class="after-corner">
+              ${!item.missing ? `<button class="after-quick-add" type="button" title="添加到时间线" aria-label="添加到时间线">+</button>` : ''}
+              <span class="after-badge">${item.badge}</span>
+            </div>
+          </div>
+          <div class="after-body">
+            <div class="after-head">
+              <div class="after-name" title="${item.name}">${item.name}</div>
+              <button class="after-more" type="button" aria-label="媒体操作 ${item.name}" aria-expanded="${forceHoverMenu && idx === 0 ? 'true' : 'false'}">•••</button>
+            </div>
+            <div class="after-meta">
+              ${item.meta.map((m) => `<span>${m}</span>`).join('')}
+            </div>
+          </div>
+          ${idx === 0 ? `
+            <div class="after-menu-popover" data-open="${forceHoverMenu}">
+              <div class="after-menu-item">在源监视器打开</div>
+              <div class="after-menu-item">添加到时间线</div>
+              <div class="after-menu-item">删除</div>
+            </div>
+          ` : ''}
+        </div>
+      `).join('') + `
+        <div class="after-tile">
+          <button class="after-add-tray" type="button">
+            <span>↑</span>
+            <span>添加媒体</span>
+          </button>
+        </div>
+      `;
+
+      document.querySelectorAll('.after-tray').forEach((tray, idx) => {
+        tray.addEventListener('click', () => {
+          selectedId = ITEMS[idx].id;
+          render();
+        });
+      });
+
+      const active = ITEMS.find((i) => i.id === selectedId) || ITEMS[0];
+      document.getElementById('beforeMonitor').innerHTML = active.src ? `<img src="${active.src}" alt="">` : '音频';
+      document.getElementById('afterMonitor').innerHTML = active.src ? `<img src="${active.src}" alt="">` : '音频';
+
+      pickerGrid.innerHTML = ITEMS.slice(0, 4).map((item, idx) => `
+        <button class="picker-card" type="button" data-selected="${idx === 0}">
+          <div class="picker-tray">
+            <div class="picker-tray-stage">
+              <img src="${item.src}" alt="">
+            </div>
+          </div>
+          <div class="after-body">
+            <div class="after-name" title="${item.name}">${item.name}</div>
+            <div class="after-meta">${item.meta.map((m) => `<span>${m}</span>`).join('')}</div>
+          </div>
+        </button>
+      `).join('');
+
+      updateWidthSummary();
+    }
+
+    function updateWidthSummary() {
+      const drawer = document.getElementById('afterDrawer');
+      const w = Math.round(drawer.getBoundingClientRect().width || 300);
+      const cols = computeCols(w);
+      document.getElementById('afterGrid').style.setProperty('--cols', String(cols));
+      const firstTray = document.querySelector('.after-tray');
+      const addTray = document.querySelector('.after-add-tray');
+      const h1 = firstTray ? Math.round(firstTray.getBoundingClientRect().height) : 0;
+      const h2 = addTray ? Math.round(addTray.getBoundingClientRect().height) : 0;
+      document.getElementById('metricsSummary').textContent = `抽屉 ${w}px | 列数 ${cols} | 展台高 ${h1}px / 添加媒体高 ${h2}px`;
+    }
+
+    document.getElementById('viewCompareBtn').addEventListener('click', () => {
+      document.getElementById('beforePanel').style.display = '';
+      document.getElementById('compareGrid').setAttribute('data-single', 'false');
+      document.getElementById('viewCompareBtn').setAttribute('aria-pressed', 'true');
+      document.getElementById('viewAfterBtn').setAttribute('aria-pressed', 'false');
+      updateWidthSummary();
+    });
+
+    document.getElementById('viewAfterBtn').addEventListener('click', () => {
+      document.getElementById('beforePanel').style.display = 'none';
+      document.getElementById('compareGrid').setAttribute('data-single', 'true');
+      document.getElementById('viewCompareBtn').setAttribute('aria-pressed', 'false');
+      document.getElementById('viewAfterBtn').setAttribute('aria-pressed', 'true');
+      updateWidthSummary();
+    });
+
+    document.getElementById('themeDarkBtn').addEventListener('click', () => {
+      document.body.setAttribute('data-theme', 'dark');
+      document.getElementById('themeDarkBtn').setAttribute('aria-pressed', 'true');
+      document.getElementById('themeLightBtn').setAttribute('aria-pressed', 'false');
+    });
+
+    document.getElementById('themeLightBtn').addEventListener('click', () => {
+      document.body.setAttribute('data-theme', 'light');
+      document.getElementById('themeDarkBtn').setAttribute('aria-pressed', 'false');
+      document.getElementById('themeLightBtn').setAttribute('aria-pressed', 'true');
+    });
+
+    document.querySelectorAll('[data-width]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const w = btn.getAttribute('data-width');
+        document.getElementById('beforeDrawer').style.setProperty('--drawer-w', `${w}px`);
+        document.getElementById('afterDrawer').style.setProperty('--drawer-w', `${w}px`);
+        document.querySelectorAll('[data-width]').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        requestAnimationFrame(updateWidthSummary);
+      });
+    });
+
+    document.getElementById('toggleHoverMenuBtn').addEventListener('click', (e) => {
+      forceHoverMenu = !forceHoverMenu;
+      e.currentTarget.setAttribute('aria-pressed', String(forceHoverMenu));
+      render();
+    });
+
+    const togglePicker = (open) => {
+      document.getElementById('pickerModal').setAttribute('data-open', String(open));
+      document.getElementById('togglePickerBtn').setAttribute('aria-pressed', String(open));
+    };
+
+    document.getElementById('togglePickerBtn').addEventListener('click', () => {
+      const open = document.getElementById('pickerModal').getAttribute('data-open') === 'true';
+      togglePicker(!open);
+    });
+    document.getElementById('openPickerInlineBtn').addEventListener('click', () => togglePicker(true));
+    document.getElementById('closePickerBtn').addEventListener('click', () => togglePicker(false));
+    document.getElementById('confirmPickerBtn').addEventListener('click', () => togglePicker(false));
+
+    render();
+  </script>
+</body>
+</html>
