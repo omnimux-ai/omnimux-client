@@ -241,6 +241,68 @@ export function isDownloadableHttpUrl(url) {
 }
 
 /**
+ * Reviewed static media CDN host suffixes eligible for RFC 2544 fake-IP
+ * (`198.18.0.0/15`) exemption during media downloads when a transparent TUN
+ * proxy is active on the user's machine. Multi-tenant hosting suffixes are
+ * deliberately excluded.
+ */
+export const REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES = Object.freeze([
+  'tiktokcdn.com',
+  'tiktokcdn-us.com',
+  'tiktokcdn-eu.com',
+  'ttcdn-us.com',
+  'tiktokv.com',
+  'tiktokv.us',
+  'ibyteimg.com',
+  'byteimg.com',
+  'ibytedtos.com',
+  'muscdn.com',
+  'cdninstagram.com',
+  'fbcdn.net',
+  'twimg.com',
+  'googlevideo.com',
+  'ytimg.com',
+  'ggpht.com',
+  'douyinpic.com',
+  'douyinvod.com',
+  'douyincdn.com',
+  'xhscdn.com',
+  'omnimux.ai',
+])
+
+/**
+ * RFC 2544 benchmark range (`198.18.0.0/15`) used by transparent TUN/fake-IP proxies.
+ * Matches only strict canonical dotted-quad IPv4 strings (no leading whitespace,
+ * trailing dots, leading zeros, or IPv4-mapped IPv6 forms).
+ * @param {unknown} address
+ * @returns {boolean}
+ */
+export function isSyntheticProxyIpv4(address) {
+  if (typeof address !== 'string' || isIP(address) !== 4) return false
+  const parts = address.split('.')
+  if (parts.length !== 4 || !parts.every((part) => /^(?:0|[1-9]\d{0,2})$/.test(part))) return false
+  const octets = parts.map(Number)
+  if (octets.some((value) => value < 0 || value > 255)) return false
+  const [a, b] = octets
+  return a === 198 && (b === 18 || b === 19)
+}
+
+/**
+ * Whether `hostname` belongs to the compiled-in allowlist of reviewed social
+ * media static CDNs eligible for `198.18.0.0/15` proxy fake-IP resolution.
+ * @param {unknown} hostname
+ * @returns {boolean}
+ */
+export function isReviewedSocialMediaCdnHost(hostname) {
+  if (typeof hostname !== 'string') return false
+  const raw = hostname.trim().toLowerCase()
+  if (!raw || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false
+  const host = raw.replace(/\.$/, '')
+  if (!host || isIP(host) !== 0 || isPrivateHostname(host)) return false
+  return REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`))
+}
+
+/**
  * Resolve a hostname and reject it when any answer is a non-public address.
  *
  * Every answer is inspected rather than just the first: a name that resolves to
@@ -254,13 +316,24 @@ export function isDownloadableHttpUrl(url) {
  * for. The download could not succeed either way, so nothing usable is lost —
  * only the error message changes, and it names the host that was refused.
  * @param {string} hostname
- * @param {{ resolver?: Function }} [deps] injectable resolver; defaults to `dns.lookup`
+ * @param {{ resolver?: Function, allowSyntheticProxyForHostname?: (host: string) => boolean }} [deps]
  * @throws {Error} when the host does not resolve, or resolves to a non-public address
- * @returns {Promise<void>}
+ * @returns {Promise<Array<{ address: string, family: 4 | 6 }>>}
  */
 export async function assertPublicResolvedHost(hostname, deps = {}) {
   const host = typeof hostname === 'string' ? hostname.trim().toLowerCase() : ''
   if (!host) throw new Error('媒体下载地址为空')
+  const allowCheck = typeof deps.allowSyntheticProxyForHostname === 'function'
+    ? deps.allowSyntheticProxyForHostname
+    : null
+  const normalizedHost = host.replace(/\.+$/, '')
+  const allowSyntheticProxy = Boolean(
+    allowCheck
+    && normalizedHost
+    && isIP(normalizedHost) === 0
+    && !isPrivateHostname(normalizedHost)
+    && allowCheck(normalizedHost) === true,
+  )
   const resolver = deps.resolver ?? defaultResolver
   let answers
   try {
@@ -275,14 +348,22 @@ export async function assertPublicResolvedHost(hostname, deps = {}) {
   }
   const validated = []
   for (const answer of addresses) {
-    const address = typeof answer === 'string' ? answer : answer && answer.address
-    const clean = typeof address === 'string' ? address.trim().replace(/^\[|\]$/g, '').split('%')[0] : ''
-    if (!clean || isPrivateAddress(clean)) {
-      throw new Error(`拒绝下载本机/内网地址 (${host} → ${String(address)})，仅允许公网 http(s) 直链`)
+    const rawAddress = typeof answer === 'string' ? answer : answer && answer.address
+    const rawFamily = typeof answer === 'object' && answer !== null && 'family' in answer ? answer.family : undefined
+    const clean = typeof rawAddress === 'string' ? rawAddress.trim().replace(/^\[|\]$/g, '').split('%')[0] : ''
+    if (!clean) {
+      throw new Error(`拒绝下载本机/内网地址 (${host} → ${String(rawAddress)})，仅允许公网 http(s) 直链`)
     }
     const family = isIP(clean)
-    if (family !== 4 && family !== 6) {
-      throw new Error(`拒绝下载非法解析地址 (${host} → ${String(address)})`)
+    if ((family !== 4 && family !== 6) || (rawFamily !== undefined && rawFamily !== family)) {
+      throw new Error(`拒绝下载非法解析地址 (${host} → ${String(rawAddress)})`)
+    }
+    const allowedSynthetic = allowSyntheticProxy
+      && family === 4
+      && typeof rawAddress === 'string'
+      && isSyntheticProxyIpv4(rawAddress)
+    if (isPrivateAddress(clean) && !allowedSynthetic) {
+      throw new Error(`拒绝下载本机/内网地址 (${host} → ${String(rawAddress)})，仅允许公网 http(s) 直链`)
     }
     validated.push({ address: clean, family })
   }
@@ -292,10 +373,12 @@ export async function assertPublicResolvedHost(hostname, deps = {}) {
 /**
  * Guard used right before a download is started, and again for every redirect
  * hop. Applies both layers: the literal host must be public http(s), and the host
- * must resolve only to public addresses. Returns validated resolved IP records so
- * callers can pin socket connect to the exact checked addresses.
+ * must resolve only to public addresses (or `198.18.0.0/15` proxy fake-IPs when
+ * `deps.allowSyntheticProxyForHostname` approves a non-IP public host). Returns
+ * validated resolved IP records so callers can pin socket connect to the exact
+ * checked addresses.
  * @param {unknown} url
- * @param {{ resolver?: Function }} [deps] injectable resolver; defaults to `dns.lookup`
+ * @param {{ resolver?: Function, allowSyntheticProxyForHostname?: (host: string) => boolean }} [deps]
  * @throws {Error} when the target is not a public http(s) URL
  * @returns {Promise<Array<{ address: string, family: 4 | 6 }>>}
  */

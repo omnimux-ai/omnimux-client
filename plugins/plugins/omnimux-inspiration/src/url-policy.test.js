@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES,
   assertDownloadableUrl,
   assertPublicResolvedHost,
   isDownloadableHttpUrl,
@@ -8,6 +9,8 @@ import {
   isPrivateHostname,
   isPublicHttpUrl,
   isRedirectStatus,
+  isReviewedSocialMediaCdnHost,
+  isSyntheticProxyIpv4,
   resolveRedirectUrl,
   urlHostname,
 } from './url-policy.js'
@@ -238,5 +241,124 @@ describe('url policy — resolved address must be public (P2-B regression)', () 
     }
     assert.equal(isPrivateAddress(''), true)
     assert.equal(isPrivateAddress(undefined), true)
+  })
+})
+
+describe('url policy — synthetic proxy fake-IP (198.18.0.0/15) opt-in', () => {
+  it('recognizes strict canonical dotted-quad IPv4 answers in 198.18.0.0/15 only', () => {
+    for (const ip of ['198.18.0.0', '198.18.52.121', '198.19.255.255']) {
+      assert.equal(isSyntheticProxyIpv4(ip), true, `${ip} must match 198.18.0.0/15`)
+    }
+    for (const nonMatch of [
+      '198.17.255.255',
+      '198.20.0.0',
+      '198.18.01.1',
+      '198.18.52.121.',
+      '[198.18.52.121]',
+      '::ffff:198.18.52.121',
+      ' 198.18.52.121',
+      '127.0.0.1',
+      '',
+      undefined,
+    ]) {
+      assert.equal(isSyntheticProxyIpv4(nonMatch), false, `${String(nonMatch)} must not match`)
+    }
+  })
+
+  it('matches only compiled-in reviewed social media CDN host suffixes', () => {
+    assert.ok(Array.isArray(REVIEWED_SOCIAL_MEDIA_CDN_SUFFIXES))
+    for (const host of [
+      'p16-common-sign.tiktokcdn-us.com',
+      'v16-webapp.tiktokcdn.com',
+      'p16-sign-sg.ibyteimg.com',
+      'scontent.cdninstagram.com',
+      'video.xx.fbcdn.net',
+      'pbs.twimg.com',
+      'rr1---sn-x.googlevideo.com',
+      'i.ytimg.com',
+      'sns-webpic-qc.xhscdn.com',
+      'v26-dy.douyinvod.com',
+      'cdn.omnimux.ai',
+      'p16-sign.tiktokcdn-us.com.',
+    ]) {
+      assert.equal(isReviewedSocialMediaCdnHost(host), true, `${host} must be allowlisted`)
+    }
+    for (const blocked of [
+      'evil-tiktokcdn-us.com',
+      'tiktokcdn-us.com.evil.com',
+      '198.18.52.121',
+      'localhost',
+      'evil.r2.dev',
+      '.tiktokcdn-us.com',
+      'a..tiktokcdn-us.com',
+      'p16.tiktokcdn-us.com..',
+      '',
+      undefined,
+    ]) {
+      assert.equal(isReviewedSocialMediaCdnHost(blocked), false, `${String(blocked)} must not be allowlisted`)
+    }
+  })
+
+  it('allows 198.18.0.0/15 only with explicit allowSyntheticProxyForHostname opt-in while blocking unsafe cases', async () => {
+    const cdnHost = 'p16-common-sign.tiktokcdn-us.com'
+    const fakeIpResolver = async () => [{ address: '198.18.52.121', family: 4 }]
+
+    // Default without opt-in stays fail-closed even for reviewed CDN hosts.
+    await assert.rejects(
+      () => assertDownloadableUrl(`https://${cdnHost}/slide.jpg`, { resolver: fakeIpResolver }),
+      /拒绝下载本机\/内网地址 \(p16-common-sign\.tiktokcdn-us\.com → 198\.18\.52\.121\)/,
+    )
+
+    // With opt-in, reviewed social CDN resolves cleanly under fake-IP proxy.
+    const resolved = await assertDownloadableUrl(`https://${cdnHost}/slide.jpg`, {
+      resolver: fakeIpResolver,
+      allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+    })
+    assert.deepEqual(resolved, [{ address: '198.18.52.121', family: 4 }])
+
+    // Literal 198.18.x.x URLs and direct IP host lookups stay refused even with opt-in.
+    const { resolver: unusedResolver, asked } = stubResolver({})
+    await assert.rejects(
+      () => assertDownloadableUrl('https://198.18.52.121/a.jpg', {
+        resolver: unusedResolver,
+        allowSyntheticProxyForHostname: () => true,
+      }),
+      /拒绝下载本机\/内网地址/,
+    )
+    assert.deepEqual(asked, [])
+    await assert.rejects(
+      () => assertPublicResolvedHost('198.18.52.121', {
+        resolver: fakeIpResolver,
+        allowSyntheticProxyForHostname: () => true,
+      }),
+      /拒绝下载本机\/内网地址/,
+    )
+
+    // Unlisted public hostname resolving to 198.18.x.x stays refused.
+    await assert.rejects(
+      () => assertDownloadableUrl('https://evil.example.com/a.jpg', {
+        resolver: fakeIpResolver,
+        allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+      }),
+      /拒绝下载本机\/内网地址/,
+    )
+
+    // IPv4-mapped IPv6, mixed answers, non-fake-IP private answers, and mismatched family stay refused.
+    for (const answers of [
+      [{ address: '::ffff:198.18.52.121', family: 6 }],
+      [{ address: '198.18.52.121', family: 4 }, { address: '127.0.0.1', family: 4 }],
+      [{ address: '127.0.0.1', family: 4 }],
+      [{ address: '10.0.0.8', family: 4 }],
+      [{ address: '169.254.169.254', family: 4 }],
+      [{ address: '198.18.52.121', family: 6 }],
+    ]) {
+      await assert.rejects(
+        () => assertDownloadableUrl(`https://${cdnHost}/slide.jpg`, {
+          resolver: async () => answers,
+          allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
+        }),
+        /拒绝下载/,
+      )
+    }
   })
 })

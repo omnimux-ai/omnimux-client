@@ -28,6 +28,7 @@ import {
   handlePluginRefreshRequest,
 } from './rival-plugin-refresh.js'
 import { downloadMedia } from '../downloader.js'
+import { isReviewedSocialMediaCdnHost } from '../url-policy.js'
 
 /**
  * Last path segment of this module's prefix, and the only place it is written.
@@ -377,6 +378,7 @@ export function createRivalDispatcher(deps) {
     const temp = await downloadImpl(chosen.url, dir, {
       prefix: `rival-${postId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12)}-`,
       ext: wantVideo ? '.mp4' : DEFAULT_COVER_EXT,
+      allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
       ...(fetcher ? { fetcher } : {}),
       ...(resolver ? { resolver } : {}),
     })

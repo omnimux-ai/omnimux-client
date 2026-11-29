@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { detectExt, downloadMedia } from './downloader.js'
+import { isReviewedSocialMediaCdnHost } from './url-policy.js'
 
 /**
  * Export one social post out of the page into a file the user can pick up.
@@ -219,6 +220,7 @@ export async function exportMediaFile(args) {
     ext: sourceExt,
     fetcher: args.fetcher,
     resolver: args.resolver,
+    allowSyntheticProxyForHostname: isReviewedSocialMediaCdnHost,
     maxBytes: args.maxBytes,
     timeoutMs: args.timeoutMs,
   })
