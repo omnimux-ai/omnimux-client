@@ -12,6 +12,15 @@ export {
 } from "./native-media-bridge";
 export { extractAudioWav } from "./extract-audio";
 export {
+  extractAudioTrackStreamCopy,
+  normalizeAudioPacketForMux,
+  probeAudioTracksFast,
+  selectAudioStreamContainer,
+  type AudioStreamContainer,
+  type AudioStreamCopyResult,
+  type AudioTrackProbeResult,
+} from "./extract-audio-stream";
+export {
   classifyProMedia,
   isCameraRawName,
   proMediaProxyNotice,
@@ -29,6 +38,7 @@ export {
   MediaImportService,
   initializeMediaImportService,
   CODEC_UNSUPPORTED_WARNING,
+  shouldProbeAudioStreamsWithFfmpeg,
 } from "./media-import-service";
 
 // Waveform Generator

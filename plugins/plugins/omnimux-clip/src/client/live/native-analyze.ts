@@ -10,6 +10,7 @@ import {
   searchTranscript,
 } from '../openreel/core/captions/transcript'
 import { analyzeAudioForHighlights, type TranscriptWord } from '../openreel/core/audio/highlight-analyzer'
+import { decodeAudioBufferStreaming } from '../openreel/core/media/decode-audio-streaming'
 import { extractAudioWav } from '../openreel/core/media/extract-audio'
 import { calculateProjectDuration } from '../openreel/core/timeline/project-duration'
 import { resolveTimelineItem } from '../openreel/core/timeline/timeline-items'
@@ -197,6 +198,16 @@ async function decodeWithWebAudio(blob: Blob): Promise<AudioBuffer> {
   }
   const audioContext = new ctor()
   try {
+    try {
+      const streamed = await decodeAudioBufferStreaming(audioContext, blob, 0)
+      if (streamed.status === 'ok') return streamed.buffer
+      if (streamed.status === 'none') {
+        throw new ClipDomainError('audio-analysis-failed', 'Could not decode an audio track from the media')
+      }
+    } catch (streamError) {
+      if (streamError instanceof ClipDomainError) throw streamError
+      console.warn('[omnimux-clip] streaming audio decode failed, falling back to WAV extract:', streamError)
+    }
     try {
       const wavBlob = await extractAudioWav(blob, 0)
       return await audioContext.decodeAudioData(await wavBlob.arrayBuffer())

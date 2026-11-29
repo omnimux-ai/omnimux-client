@@ -1,0 +1,32 @@
+{
+  "task": "fix-clip-separate-audio",
+  "issue": 481,
+  "environment": "isolated-worktree-loopback-browser-qa",
+  "runtimeErrors": [],
+  "unpkgRequests": [],
+  "standaloneSimpleDark": {
+    "sourceMedia": { "name": "Episode-120s.mp4", "durationSec": 120, "resolution": "1280x720", "codec": "h264+aac", "faststart": true },
+    "menuItemBefore": { "text": "分离音频", "disabled": false },
+    "separationDurationMs": 181,
+    "audioClipsAfter": 1,
+    "videoClipsAfter": 1,
+    "separatedTrackAudioAsset": { "ext": ".m4a", "sizeLabel": "965.8 KB", "durationLabel": "02:00", "waveformRendered": true },
+    "toastsAfterFirstSeparation": []
+  },
+  "secondClickLocalizedFeedback": {
+    "toastText": "无法分离音频该片段的音频已分离。",
+    "hasEnglishProgressError": false,
+    "hasMiddleDot": false
+  },
+  "lightNarrowViewport960x740": {
+    "theme": "light",
+    "contextMenuOpaque": true
+  },
+  "canvasSimpleDark": {
+    "uiMode": "simple",
+    "separationDurationMs": 169,
+    "audioClipsAfter": 1,
+    "unpkgRequests": [],
+    "errors": []
+  }
+}

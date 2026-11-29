@@ -17,7 +17,25 @@ export const loadAudioBuffer = async (
   const audioTrackIndex = options.audioTrackIndex ?? 0;
 
   try {
-    const { extractAudioWav } = await import("@openreel/core/media");
+    const { extractAudioWav, decodeAudioBufferStreaming } = await import("@openreel/core/media");
+    options.onProgress?.({
+      stage: "decoding",
+      progress: 0.12,
+      message: "Decoding source audio",
+    });
+    const streamed = await decodeAudioBufferStreaming(audioContext, blob, audioTrackIndex);
+    if (streamed.status === "ok") {
+      options.onProgress?.({
+        stage: "decoding",
+        progress: 1,
+        message: "Audio ready for analysis",
+      });
+      return streamed.buffer;
+    }
+    if (streamed.status === "none") {
+      return null;
+    }
+
     options.onProgress?.({
       stage: "extracting",
       progress: 0.08,
