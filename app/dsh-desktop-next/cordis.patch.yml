@@ -24,6 +24,12 @@
   disabled: true
 - id: product-analytics
   disabled: true
+# Upstream contributes incremental `dsh_session_log` payloads to DeepSeek API
+# requests by default. Keep the plugin mounted so Settings -> General still
+# exposes the opt-in switch, but default it to off.
+- id: session-log-deepseek
+  config:
+    enabled: false
 # The omnimux hub serves HMR over its own WebSocket and refuses to mount while the
 # official EventSource row is present. omnimux's own bundle patch says the same, but
 # bundle patches apply in list order and `@deepseek-ai/dsh-web-app` inserts this row
