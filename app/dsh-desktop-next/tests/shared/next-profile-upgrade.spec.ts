@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   computeNextProfileBundles,
   DEV_BUNDLE_IDENTIFIER,
+  NEXT_PROFILE_PNPM_WORKSPACE,
   NEXT_SHELL_NAME,
   nextCandidateLayout,
   openPhysicalAsar,
@@ -194,6 +195,10 @@ describe('Desktop Next upgrade-dev layout & graph preparation', () => {
       expect(stagedManifest.dsh.profile.bundles).toContain('omnimux-clip')
       expect(stagedManifest.dsh.profile.bundles).not.toContain('omnimux-studio')
       expect(existsSync(join(graph.candidateDir, '.materialize-snapshots', 'plugins', 'dsh-ui-kit', 'lib', 'index.js'))).toBe(true)
+      const workspacePolicy = readFileSync(join(graph.candidateDir, 'pnpm-workspace.yaml'), 'utf8')
+      expect(workspacePolicy).toBe(NEXT_PROFILE_PNPM_WORKSPACE)
+      expect(workspacePolicy).toContain('nodeLinker: hoisted')
+      expect(workspacePolicy).toContain('autoInstallPeers: false')
       expect(() => graph.verify(graph.candidateDir)).not.toThrow()
     } finally {
       graph.dispose()

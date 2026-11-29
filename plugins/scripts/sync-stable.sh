@@ -618,9 +618,11 @@ EOF
 
   REFRESH_BACKUP_DIR=""
   REFRESH_BACKED_UP=()
+  WORKSPACE_BACKUP_FILE=""
+  LOCKFILE_BACKUP_FILE=""
   backup_refresh_entry() {
     local package_name="$1" installed existing
-    for existing in "${REFRESH_BACKED_UP[@]-}"; do
+    for existing in ${REFRESH_BACKED_UP[@]+"${REFRESH_BACKED_UP[@]}"}; do
       [ "$existing" = "$package_name" ] && return 0
     done
     installed="$PROFILE/node_modules/$package_name"
@@ -633,7 +635,14 @@ EOF
   restore_refresh_entries() {
     local package_name installed backup
     [ -n "$REFRESH_BACKUP_DIR" ] || return 0
-    for package_name in "${REFRESH_BACKED_UP[@]-}"; do
+    if [ -n "$WORKSPACE_BACKUP_FILE" ] && [ -e "$WORKSPACE_BACKUP_FILE" ]; then
+      mv "$WORKSPACE_BACKUP_FILE" "$PROFILE/pnpm-workspace.yaml"
+    fi
+    if [ -n "$LOCKFILE_BACKUP_FILE" ] && [ -e "$LOCKFILE_BACKUP_FILE" ]; then
+      mv "$LOCKFILE_BACKUP_FILE" "$PROFILE/pnpm-lock.yaml"
+    fi
+    for package_name in ${REFRESH_BACKED_UP[@]+"${REFRESH_BACKED_UP[@]}"}; do
+      [ -n "$package_name" ] || continue
       installed="$PROFILE/node_modules/$package_name"
       backup="$REFRESH_BACKUP_DIR/$package_name"
       if [ -e "$backup" ] || [ -L "$backup" ]; then
@@ -642,10 +651,25 @@ EOF
         fi
         mkdir -p "$(dirname "$installed")"
         mv "$backup" "$installed"
+        # 若 pnpm 切换 linker 清除了 .pnpm/，恢复回来的原 isolated 软链会变为悬空链接；
+        # 清理悬空软链，避免下次运行 sync-stable.sh 在 realpathSync 处直接报错。
+        if [ -L "$installed" ] && [ ! -e "$installed" ]; then
+          rm -f "$installed"
+        fi
       fi
     done
+    if [ -n "$WORKSPACE_BACKUP_FILE" ] && [ -d "$PROFILE/node_modules" ]; then
+      local dangling_entry
+      for dangling_entry in "$PROFILE/node_modules"/* "$PROFILE/node_modules"/@*/*; do
+        if [ -L "$dangling_entry" ] && [ ! -e "$dangling_entry" ]; then
+          rm -f "$dangling_entry"
+        fi
+      done
+    fi
     rm -rf "$REFRESH_BACKUP_DIR"
     REFRESH_BACKUP_DIR=""
+    WORKSPACE_BACKUP_FILE=""
+    LOCKFILE_BACKUP_FILE=""
   }
   if [ "${#REFRESH_FILE_PACKAGES[@]}" -gt 0 ]; then
     if ! REFRESH_BACKUP_DIR="$(mktemp -d "$PROFILE/.pnpm-file-refresh.XXXXXX")"; then
@@ -662,11 +686,76 @@ EOF
     echo "  → 刷新本轮受管 file: 入口 (${REFRESH_FILE_PACKAGES[*]})"
   fi
 
+  # 旧版 profile 迁移若写下了裸 `packages: []`，pnpm 11 会退回 isolated + autoInstallPeers=true
+  # 并把宿主 peer 依赖（@deepseek-ai/*）装进 profile，引发代际漂移。仅在确认只含裸 `packages: []` 时
+  # 按 DSH 规范补齐 nodeLinker/autoInstallPeers，并纳入事务回滚目录。
+  if [ -L "$PROFILE/pnpm-workspace.yaml" ]; then
+    restore_refresh_entries
+    echo "✗ 不允许符号链接形式的 profile pnpm-workspace.yaml: $PROFILE/pnpm-workspace.yaml" >&2
+    exit 1
+  fi
+  if [ -f "$PROFILE/pnpm-workspace.yaml" ]; then
+    if ! should_repair_workspace="$(node -e '
+const fs = require("fs");
+const lines = fs.readFileSync(process.argv[1], "utf8")
+  .split(/\r?\n/)
+  .map((line) => line.replace(/#.*$/, "").trim())
+  .filter(Boolean);
+process.stdout.write(lines.length === 1 && /^packages:\s*\[\s*\]$/.test(lines[0]) ? "1" : "0");
+' "$PROFILE/pnpm-workspace.yaml")"; then
+      restore_refresh_entries
+      echo "✗ 无法检查 profile pnpm-workspace.yaml: $PROFILE/pnpm-workspace.yaml" >&2
+      exit 1
+    fi
+    if [ "$should_repair_workspace" = "1" ]; then
+      if [ -z "$REFRESH_BACKUP_DIR" ]; then
+        if ! REFRESH_BACKUP_DIR="$(mktemp -d "$PROFILE/.pnpm-file-refresh.XXXXXX")"; then
+          echo "✗ 无法创建 profile-local file: 刷新备份目录: ${PROFILE}" >&2
+          exit 1
+        fi
+      fi
+      workspace_backup_target="$REFRESH_BACKUP_DIR/.pnpm-workspace.yaml.orig"
+      if ! cp "$PROFILE/pnpm-workspace.yaml" "$workspace_backup_target"; then
+        rm -f "$workspace_backup_target"
+        restore_refresh_entries
+        echo "✗ 无法备份 profile pnpm-workspace.yaml: $PROFILE/pnpm-workspace.yaml" >&2
+        exit 1
+      fi
+      WORKSPACE_BACKUP_FILE="$workspace_backup_target"
+      if [ -L "$PROFILE/pnpm-lock.yaml" ]; then
+        restore_refresh_entries
+        echo "✗ 不允许符号链接形式的 profile pnpm-lock.yaml: $PROFILE/pnpm-lock.yaml" >&2
+        exit 1
+      elif [ -f "$PROFILE/pnpm-lock.yaml" ]; then
+        lockfile_backup_target="$REFRESH_BACKUP_DIR/.pnpm-lock.yaml.orig"
+        if ! cp "$PROFILE/pnpm-lock.yaml" "$lockfile_backup_target"; then
+          rm -f "$lockfile_backup_target"
+          restore_refresh_entries
+          echo "✗ 无法备份 profile pnpm-lock.yaml: $PROFILE/pnpm-lock.yaml" >&2
+          exit 1
+        fi
+        LOCKFILE_BACKUP_FILE="$lockfile_backup_target"
+      fi
+      if ! (printf '%s\n' \
+        'packages:' \
+        '  - .' \
+        '' \
+        'nodeLinker: hoisted' \
+        'autoInstallPeers: false' \
+        > "$PROFILE/pnpm-workspace.yaml"); then
+        restore_refresh_entries
+        echo "✗ 无法更新 profile pnpm-workspace.yaml: $PROFILE/pnpm-workspace.yaml" >&2
+        exit 1
+      fi
+      echo "  ✓ 修复 profile pnpm-workspace.yaml（补齐 nodeLinker: hoisted 与 autoInstallPeers: false）"
+    fi
+  fi
+
   # 写入后由 pnpm 构造 profile 下的 node_modules 符号拓扑。安装失败恢复被暂存的
   # 入口，避免留下缺包；成功后仍由下方的全内容 fingerprint 校验最终结果。
   echo "  → 刷新 profile 依赖 (corepack pnpm install)..."
   # The selected entries were moved above; workspace freshness cannot prove they exist.
-  if ! (cd "$PROFILE" && pnpm_config_frozen_lockfile=false pnpm_config_optimistic_repeat_install=false corepack pnpm install); then
+  if ! (cd "$PROFILE" && pnpm_config_frozen_lockfile=false pnpm_config_optimistic_repeat_install=false pnpm_config_minimum_release_age=0 pnpm_config_confirm_modules_purge=false corepack pnpm install); then
     restore_refresh_entries
     echo "✗ pnpm 刷新 profile 依赖失败；已恢复本轮暂存的 file: 安装入口。" >&2
     exit 1
@@ -805,6 +894,8 @@ EOF
   if [ -n "$REFRESH_BACKUP_DIR" ]; then
     rm -rf "$REFRESH_BACKUP_DIR"
     REFRESH_BACKUP_DIR=""
+    WORKSPACE_BACKUP_FILE=""
+    LOCKFILE_BACKUP_FILE=""
   fi
 done
 
