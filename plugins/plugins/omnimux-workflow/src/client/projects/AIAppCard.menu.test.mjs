@@ -106,13 +106,14 @@ test('菜单恰好两项：「编辑」与「删除」，且删除项为危险�
     assert.equal(items.length, 2, '菜单必须恰好两项，不多不少')
     assert.deepEqual(items.map((item) => item.textContent.trim()), ['projects.appEdit', 'projects.appDelete'])
 
+    const isDangerClass = (cls) => cls === 'danger' || cls.endsWith('_danger')
     const dangerClasses = items[1].className.split(/\s+/)
     assert.ok(
-      dangerClasses.includes('danger'),
+      dangerClasses.some(isDangerClass),
       `删除项必须带危险态，实际类名：${items[1].className}`,
     )
     const safeClasses = items[0].className.split(/\s+/)
-    assert.equal(safeClasses.includes('danger'), false, '编辑项不得是危险态')
+    assert.equal(safeClasses.some(isDangerClass), false, '编辑项不得是危险态')
   } finally { await act(async () => root.unmount()); dom.window.close() }
 })
 

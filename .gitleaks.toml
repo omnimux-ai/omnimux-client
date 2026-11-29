@@ -145,5 +145,5 @@ regexes = ['''dsh-auth-(json|null)=v1\.(bm90LWpzb24|bnVsbA)\.signature''']
 [[allowlists]]
 description = "vendored ui-conversation patch property path"
 targetRules = ["generic-api-key"]
-paths = ['''app/patches/dsh-client-ui-conversation@0\.2\.2-rc\.5\.patch$''']
+paths = ['''app/patches/dsh-client-ui-conversation@0\.2\.3-alpha\.2\.patch$''']
 regexes = ['''r=i\.focus\.key''']

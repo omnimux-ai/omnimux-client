@@ -38,7 +38,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24.18.1
+          node-version: 24.22.3
 
       - name: Ensure qa:pass label exists
         if: ${{ github.event_name == 'pull_request' }}
@@ -331,7 +331,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24.18.1
+          node-version: 24.22.3
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -401,7 +401,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24.18.1
+          node-version: 24.22.3
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -533,7 +533,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24.18.1
+          node-version: 24.22.3
 
       # ci-verdict 经 impact-matrix → auto-qa-gate 传递依赖 pngjs，需要工作区依赖。
       - name: Setup pnpm

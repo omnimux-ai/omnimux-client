@@ -1,12 +1,17 @@
 import { connect } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import type { WebAuthRequest } from '@deepseek-ai/dsh-host-webserver'
 import { configureNextBrowserAccess } from '../src/desktop-browser-access.ts'
 import NextWebServer from '../src/webserver.ts'
 import type { WebRegistration } from '../src/upstream-family.ts'
 
 const RENDERER_TOKEN = Buffer.alloc(32, 9).toString('base64url')
 const contexts: Context[] = []
+
+function cookieHeader(headers: WebAuthRequest['headers']): string | readonly string[] | undefined {
+  return headers instanceof Headers ? (headers.get('cookie') ?? undefined) : headers.cookie
+}
 
 afterEach(async () => {
   configureNextBrowserAccess(undefined, false)
@@ -15,19 +20,20 @@ afterEach(async () => {
 
 async function startNextWebServer(options: {
   ordinaryBrowserEnabled?: boolean
-  requestRejection?: (request: { readonly headers: Record<string, unknown> }) => 401 | 403 | undefined
+  authorize?: (request: WebAuthRequest, policy: string) =>
+    | { kind: 'allow'; peer: { principal: { kind: string }; signal: AbortSignal } }
+    | { kind: 'deny'; status: 401 | 403 }
+    | undefined
 } = {}): Promise<NextWebServer> {
   configureNextBrowserAccess(RENDERER_TOKEN, options.ordinaryBrowserEnabled ?? true)
   const context = new Context()
   contexts.push(context)
-  if (options.requestRejection !== undefined) {
-    context.provide('connection', {
-      requestRejection: options.requestRejection,
-    } as never)
-  }
   await context.plugin(NextWebServer, { host: '127.0.0.1', port: 0 })
   const server = context.get('webServer')
   if (!(server instanceof NextWebServer)) throw new Error('NextWebServer did not start')
+  if (options.authorize !== undefined) {
+    context.on('webserver/authorize', (request, policy) => options.authorize!(request, policy) as never)
+  }
   return server
 }
 
@@ -54,19 +60,25 @@ async function requestUpgrade(port: number, path: string, headers: Readonly<Reco
   })
 }
 
+const ownerPeer = () => ({ principal: { kind: 'owner' }, signal: new AbortController().signal })
+
 describe('NextWebServer route.auth enforcement', () => {
-  it('enforces connection.requestRejection for routes declaring auth: required even when browser access is enabled', async () => {
+  it('enforces webserver/authorize and forwards Peer for routes declaring auth: required', async () => {
     let calls = 0
+    let seenPeer: unknown
     const server = await startNextWebServer({
       ordinaryBrowserEnabled: true,
-      requestRejection: req => req.headers.cookie === 'dsh=valid' ? undefined : 401,
+      authorize: req => cookieHeader(req.headers) === 'dsh=valid'
+        ? { kind: 'allow', peer: ownerPeer() }
+        : { kind: 'deny', status: 401 },
     })
     server.register({
       kind: 'exact',
       path: '/omnimux/protected',
       auth: 'required',
-      handler: (_req, res) => {
+      handler: (_req, res, peer) => {
         calls += 1
+        seenPeer = peer
         res.writeHead(200, { 'content-type': 'text/plain' })
         res.end('ok')
       },
@@ -83,9 +95,10 @@ describe('NextWebServer route.auth enforcement', () => {
     expect(authed.status).toBe(200)
     expect(await authed.text()).toBe('ok')
     expect(calls).toBe(1)
+    expect(seenPeer).toMatchObject({ principal: { kind: 'owner' } })
   })
 
-  it('fails closed with 503 on auth: required routes when connection service is absent', async () => {
+  it('fails closed with 503 on auth: required and unannotated routes when no auth provider answers', async () => {
     const server = await startNextWebServer({ ordinaryBrowserEnabled: true })
     server.register({
       kind: 'exact',
@@ -93,15 +106,20 @@ describe('NextWebServer route.auth enforcement', () => {
       auth: 'required',
       handler: (_req, res) => { res.end('should-not-run') },
     } as WebRegistration)
+    server.register({
+      kind: 'exact',
+      path: '/omnimux/default-required',
+      handler: (_req, res) => { res.end('should-not-run') },
+    })
 
-    const response = await fetch(`http://127.0.0.1:${String(server.port)}/omnimux/no-conn`)
-    expect(response.status).toBe(503)
+    expect((await fetch(`http://127.0.0.1:${String(server.port)}/omnimux/no-conn`)).status).toBe(503)
+    expect((await fetch(`http://127.0.0.1:${String(server.port)}/omnimux/default-required`)).status).toBe(503)
   })
 
   it('rejects auth: deny routes with 403 even with valid session credentials', async () => {
     const server = await startNextWebServer({
       ordinaryBrowserEnabled: true,
-      requestRejection: () => undefined,
+      authorize: () => ({ kind: 'allow', peer: ownerPeer() }),
     })
     server.register({
       kind: 'exact',
@@ -114,10 +132,14 @@ describe('NextWebServer route.auth enforcement', () => {
     expect(response.status).toBe(403)
   })
 
-  it('allows auth: anonymous and unannotated routes without forcing connection.requestRejection', async () => {
+  it('allows auth: anonymous without credentials while unannotated routes require auth in 0.2.3+', async () => {
     const server = await startNextWebServer({
       ordinaryBrowserEnabled: true,
-      requestRejection: () => 401,
+      authorize: (req, policy) => policy === 'anonymous'
+        ? { kind: 'allow', peer: ownerPeer() }
+        : cookieHeader(req.headers) === 'dsh=valid'
+          ? { kind: 'allow', peer: ownerPeer() }
+          : { kind: 'deny', status: 401 },
     })
     server.register({
       kind: 'exact',
@@ -127,23 +149,25 @@ describe('NextWebServer route.auth enforcement', () => {
     } as WebRegistration)
     server.register({
       kind: 'exact',
-      path: '/upstream-public',
-      handler: (_req, res) => { res.end('upstream-ok') },
+      path: '/default-protected',
+      handler: (_req, res) => { res.end('default-ok') },
     })
 
     const anon = await fetch(`http://127.0.0.1:${String(server.port)}/ext/public`)
     expect(anon.status).toBe(200)
     expect(await anon.text()).toBe('anon-ok')
 
-    const upstream = await fetch(`http://127.0.0.1:${String(server.port)}/upstream-public`)
-    expect(upstream.status).toBe(200)
-    expect(await upstream.text()).toBe('upstream-ok')
+    const unauthDefault = await fetch(`http://127.0.0.1:${String(server.port)}/default-protected`)
+    expect(unauthDefault.status).toBe(401)
   })
 
-  it('enforces auth: required on resource routes and upgrade routes', async () => {
+  it('enforces auth: required on resource routes and upgrade routes and forwards Peer', async () => {
+    let upgradePeer: unknown
     const server = await startNextWebServer({
       ordinaryBrowserEnabled: true,
-      requestRejection: req => req.headers.cookie === 'dsh=valid' ? undefined : 401,
+      authorize: req => cookieHeader(req.headers) === 'dsh=valid'
+        ? { kind: 'allow', peer: ownerPeer() }
+        : { kind: 'deny', status: 401 },
     })
     server.register({
       kind: 'exact',
@@ -154,7 +178,8 @@ describe('NextWebServer route.auth enforcement', () => {
     server.registerUpgrade({
       path: '/omnimux/ws',
       auth: 'required',
-      handler: (_req, socket) => {
+      handler: (_req, socket, _head, peer) => {
+        upgradePeer = peer
         socket.end('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n')
       },
     } as Parameters<NextWebServer['registerUpgrade']>[0])
@@ -173,12 +198,13 @@ describe('NextWebServer route.auth enforcement', () => {
 
     const authedWs = await requestUpgrade(server.port!, '/omnimux/ws', { Cookie: 'dsh=valid' })
     expect(authedWs).toMatch(/^HTTP\/1\.1 101 Switching Protocols/u)
+    expect(upgradePeer).toMatchObject({ principal: { kind: 'owner' } })
   })
 
-  it('fails closed on unrecognized route.auth values and clamps invalid rejection codes', async () => {
+  it('fails closed on unrecognized route.auth values', async () => {
     const server = await startNextWebServer({
       ordinaryBrowserEnabled: true,
-      requestRejection: () => 200 as never,
+      authorize: () => ({ kind: 'allow', peer: ownerPeer() }),
     })
     server.register({
       kind: 'exact',
@@ -186,14 +212,7 @@ describe('NextWebServer route.auth enforcement', () => {
       auth: 'require',
       handler: (_req: unknown, res: { end: (body: string) => void }) => { res.end('should-not-run') },
     } as unknown as WebRegistration)
-    server.register({
-      kind: 'exact',
-      path: '/omnimux/invalid-code',
-      auth: 'required',
-      handler: (_req, res) => { res.end('should-not-run') },
-    } as WebRegistration)
 
     expect((await fetch(`http://127.0.0.1:${String(server.port)}/omnimux/typo-auth`)).status).toBe(403)
-    expect((await fetch(`http://127.0.0.1:${String(server.port)}/omnimux/invalid-code`)).status).toBe(403)
   })
 })

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { DesktopHostProcess } from '../lib/host-process.js'
-import { NextProfiles } from '../lib/profiles.js'
+import { NextProfiles, OMNIMUX_PRODUCT_BUNDLES } from '../lib/profiles.js'
 import { authenticateWebHost, serveWebDocument } from '../lib/web-document.js'
 import { ONBOARDING_STYLE_ATTRIBUTE } from '../src/client/onboarding-style-scope.ts'
 import { OFFICIAL_PLUGIN_INDEX } from '../src/upstream-family-labels.ts'
@@ -19,14 +19,21 @@ const home = mkdtempSync(join(tmpdir(), 'dsh-official-onboarding-'))
 const profiles = new NextProfiles(home)
 profiles.ensure('desktop')
 profiles.setFeatures('desktop', { market: false, remoteControl: false })
+{
+  const manifestPath = join(profiles.directory('desktop'), 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter(name => !OMNIMUX_PRODUCT_BUNDLES.includes(name))
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8')
+}
 // Exercise both fresh official progress and an already completed official flow.
 // Desktop eligibility must not depend on either condition.
 const officialPending = process.argv.includes('--official-pending')
 writeFileSync(join(profiles.directory('desktop'), 'cordis.patch.yml'), JSON.stringify([
   { id: 'ui-settings-account', config: { step: officialPending ? 'welcome' : 'done', completion: officialPending ? null : 'skipped' } },
 ]), { mode: 0o600 })
+const { OMNIMUX_API_KEY: _k, OMNIMUX_TOKEN: _t, ...cleanEnv } = process.env
 const host = new DesktopHostProcess(process.execPath, root, profiles.directory('desktop'), undefined,
-  { ...process.env, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1' }, undefined, undefined, undefined, join(root, 'lib/host.js'))
+  { ...cleanEnv, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1' }, undefined, undefined, undefined, join(root, 'lib/host.js'))
 const screenshots = join(root, '.desktop-next/verification')
 mkdirSync(screenshots, { recursive: true })
 let browser, page
@@ -76,7 +83,7 @@ try {
   await context.addInitScript(() => {
     globalThis.dshDesktop = { protocolVersion: 1 }
     globalThis.dshDesktopBoot = { ready: () => globalThis.__boot(), failed: message => globalThis.__bootFailed(message) }
-    globalThis.dshDesktopSetup = { read: () => globalThis.__readSetup(), finish: () => { throw new Error('Setup is unavailable') }, dismissAccount: profile => globalThis.__dismissAccount(profile) }
+    globalThis.dshDesktopSetup = { read: () => globalThis.__readSetup(), dismissAccount: profile => globalThis.__dismissAccount(profile) }
     window.desktopNext = {
       state: () => globalThis.__standaloneState(),
       command: value => globalThis.__standaloneCommand(value),
@@ -194,7 +201,7 @@ try {
   await shell.getByRole('radio', { name: '局域网', exact: true, checked: true }).waitFor()
   await page.screenshot({ path: join(screenshots, 'onboarding-official-browser-access.png') })
   await next()
-  assert.match(await shell.locator('.next-onboarding-recovery').innerText(), /桌面设置的“诊断与恢复”中打开/)
+  assert.match(await shell.locator('.next-onboarding-recovery').innerText(), /桌面设置的“诊断恢复”中打开/)
   rejectSave = true
   await finish()
   await shell.getByRole('alert').filter({ hasText: 'could not save Profile' }).waitFor()

@@ -6,7 +6,8 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { LEGACY_AGENT_TEAM_BUNDLE } from './upstream-family.ts'
+import { ACCOUNT_NOTIFICATIONS_INTERVAL_MARKER, LEGACY_AGENT_TEAM_BUNDLE } from './upstream-family.ts'
+import { OFFICIAL_CONNECTORS } from '../src/upstream-family-labels.ts'
 import { DesktopHostProcess } from '../lib/host-process.js'
 import { NextRecovery } from '../lib/recovery.js'
 import { NEXT_PACKAGE, NextProfiles } from '../lib/profiles.js'
@@ -24,6 +25,7 @@ let runner
 let registry
 /** Every Platform grant the Hosts published to the shell, in order. */
 const platformSessions = []
+const operationRecords = []
 const pnpmInvocation = { command: executable, args: ['--expose-internals', bundledPnpmEntry(NEXT_PACKAGE)], env: {
   ELECTRON_RUN_AS_NODE: '1', DSH_DESKTOP_NODE_EXECUTABLE: executable,
   PATH: `${join(root, 'scripts', 'node-bin')}${delimiter}${process.env.PATH ?? ''}`,
@@ -32,7 +34,10 @@ async function boot(name) {
   host = new DesktopHostProcess(executable, root, manager.directory(name), undefined,
     { ...process.env, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', DSH_NEXT_PREFERENCES: JSON.stringify({ port: 0 }) }, undefined, undefined, undefined,
     join(root, 'scripts', 'fixtures', 'isolated-user-host.mjs'), () => {}, undefined, undefined, undefined, undefined,
-    session => { platformSessions.push(session) })
+    session => { platformSessions.push(session) }, undefined, undefined, { operation: message => {
+      if (message?.type === 'plugin-operation') operationRecords.push(message.record)
+      return message?.type === 'starting' || message?.type === 'plugin-operation'
+    } })
   let timer
   const ready = await Promise.race([
     host.start(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Next Host smoke exceeded 60 seconds')), 60_000) }),
@@ -201,6 +206,8 @@ try {
   const createdWorkspace = await rpc('create', { request: { path: workspacePath } }, 'workspace')
   const createdSession = await rpc('create', { request: { cwd: workspacePath } }, 'session')
   assert.ok((await rpc('list', { _request: {} }, 'session')).items.some(item => item.sessionId === createdSession.sessionId))
+  // The quit confirmation reads the composed task services and the loaded session's activity; an idle session holds neither.
+  assert.deepEqual(await host.inspectQuit(), { activeTasks: false, scheduledTasks: false })
   const retiredSchedule = '@deepseek-ai/dsh-experimental-schedule-bundle'
   assert.equal((await rpc('listBundles')).some(bundle => bundle.name === retiredSchedule), false,
     `Official Plugins overview must not offer the retired ${retiredSchedule}`)
@@ -208,6 +215,14 @@ try {
   const disabledSchedule = await rpc('setPluginEnabled', { id: scheduleRow.entryId, enabled: false })
   assert.equal(disabledSchedule.application, 'applied', JSON.stringify(disabledSchedule))
   const availableBundles = await rpc('listBundles')
+  // The official connectors Desktop adds to the on-demand catalog are offered uninstalled, at this DSH version.
+  for (const name of OFFICIAL_CONNECTORS ?? []) {
+    const bundle = availableBundles.find(row => row.name === name)
+    assert.ok(bundle?.official && bundle.availability === 'missing' && !bundle.installed && !bundle.enabled, JSON.stringify(bundle))
+    assert.deepEqual(bundle.installTarget, { spec: `${name}@${upstreamVersion}`, version: upstreamVersion }, JSON.stringify(bundle))
+    assert.ok(bundle.meta?.title?.zh && bundle.meta.icon?.startsWith('data:image/svg+xml;base64,'), JSON.stringify(bundle.meta))
+    assert.equal(bundle.error, undefined, JSON.stringify(bundle))
+  }
   // Older runtimes offer Team as a bundle; rc.2 composes its services into Web.
   for (const [name, rowIds] of [
     ...(LEGACY_AGENT_TEAM_BUNDLE ? [[LEGACY_AGENT_TEAM_BUNDLE, ['agent-team', 'ui-agent-team']]] : []),
@@ -280,6 +295,8 @@ try {
   }
   await rpc('setBundleEnabled', { name: packages[2], enabled: false })
   await stop()
+  assert.ok(operationRecords.some(record => record.operation?.phase === 'settled'),
+    'Real Host plugin operations must deliver settled records for standard summaries through IPC')
   ;({ origin, cookie } = await boot('desktop'))
   assert.equal((await rpc('create', { request: { path: workspacePath } }, 'workspace')).workspace.id, createdWorkspace.workspace.id)
   assert.ok((await rpc('list', { _request: {} }, 'session')).items.some(item => item.sessionId === createdSession.sessionId),
@@ -399,7 +416,7 @@ try {
   assert.ok(html.includes('"id":"dsh-desktop-next"'), 'Next window controls must be a client boot entry')
   assert.ok(html.includes('@agents-anywhere/dsh-bridge-next'), 'AA client must appear in the boot manifest')
   assert.ok(html.includes('"id":"@deepseek-ai/dsh-client-ui-account-notifications"'), 'Account notification cards must be a client boot entry')
-  assert.ok(html.includes('globalThis["__DSH_ACCOUNT_NOTIFICATIONS_CONFIG__"]'), 'Account notifications must receive their polling interval')
+  assert.ok(html.includes(ACCOUNT_NOTIFICATIONS_INTERVAL_MARKER), 'Account notifications must receive their polling interval')
   assert.equal(html.includes('"id":"dshmarket"'), false, 'The other market client must be unloaded')
   const installedAgain = await rpc('installBundle', { spec: fixture })
   assert.equal(installedAgain.application, 'applied', JSON.stringify(installedAgain))
@@ -516,7 +533,7 @@ try {
     'Missing core services must fail startup explicitly instead of showing an empty session list')
   await host.stop()
   host = undefined
-  console.log(`Next Host smoke passed (${process.argv.includes('--electron') ? 'Electron Node mode' : 'Node'}): authenticated ${upstreamVersion} Web, mixed-version Profile isolation, persisted workspace/session reads, translation limits, no Tokens entry, exclusive market selection and independent AA persisted, official row toggles, dshmarket offline install and cross-market toggle and removal through the official manager, official install/remove with a freshly published locked dependency, native dshmarket update origin gate, graceful shutdown, recovery boot, profile switch and a second computer-use registry beside Computer Use (Next).`)
+  console.log(`Next Host smoke passed (${process.argv.includes('--electron') ? 'Electron Node mode' : 'Node'}): authenticated ${upstreamVersion} Web, mixed-version Profile isolation, persisted workspace/session reads, translation limits, no Tokens entry, uninstalled official connectors offered at this version, exclusive market selection and independent AA persisted, official row toggles, dshmarket offline install and cross-market toggle and removal through the official manager, official install/remove with a freshly published locked dependency, native dshmarket update origin gate, graceful shutdown, recovery boot, profile switch and a second computer-use registry beside Computer Use (Next).`)
 } finally {
   await runner?.dispose()
   await host?.stop()

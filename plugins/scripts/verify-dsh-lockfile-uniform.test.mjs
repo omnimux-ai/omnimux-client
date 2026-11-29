@@ -30,6 +30,19 @@ describe('verify-dsh-lockfile-uniform', () => {
     assert.deepEqual(v[0].rcs, ['2', '3'])
   })
 
+  it('混版本锁文件（alpha.1 + alpha.2 并存）必须报红', () => {
+    const mixed = `packages:
+  '@deepseek-ai/dsh-client-ui-primitives@0.2.3-alpha.1':
+    resolution: {integrity: sha512-a}
+  '@deepseek-ai/dsh-client-ui-primitives@0.2.3-alpha.2':
+    resolution: {integrity: sha512-b}
+`
+    const v = findViolations(mixed)
+    assert.equal(v.length, 1)
+    assert.equal(v[0].pkg, '@deepseek-ai/dsh-client-ui-primitives')
+    assert.deepEqual(v[0].rcs, ['alpha.1', 'alpha.2'])
+  })
+
   it('同一 minor 单一 rc + 其他 minor 独立钉位 → 通过', () => {
     const ok = `packages:
   '@deepseek-ai/dsh-llm@0.1.1-rc.2':

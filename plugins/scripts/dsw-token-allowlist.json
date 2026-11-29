@@ -3,7 +3,7 @@
   "description": "Runtime --dsw-* token truth extracted from the 8 ui-theme stylesheets both desktop shells inject (#264).",
   "source": {
     "package": "@deepseek-ai/dsh-client-ui-theme",
-    "harnessCommit": "9c2670d3bce5275e0d1610272958121af87787bb",
+    "harnessCommit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
     "styleFiles": [
       "base.css",
       "corner-shape.css",

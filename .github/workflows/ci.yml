@@ -40,7 +40,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version: 24.22.3
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -70,7 +70,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version: 24.22.3
 
       - name: Install plugin workspace
         run: pnpm install --frozen-lockfile
@@ -107,7 +107,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version: 24.22.3
 
       - name: Enable package managers
         run: corepack enable

@@ -26,6 +26,22 @@ import { createPlazaTools, PLAZA_PROMPT_LINES } from './plaza-tools.js';
 import { PLUGIN_PROMPT_LINES, createPluginTools } from './plugin-tools.js';
 import { installMarketPlugin, isProtectedBundle, listPlugins, readInstalledPlugins, withPluginInstallLock, } from './plugin-market.js';
 import { renderAttachedExpertSection, renderAttachedTrialSection, sessionIdFromExec } from './session-attach.js';
+const CORDIS_ROOT = Symbol.for('cordis.root');
+export function readRootBaseUrl(rawCtx) {
+    if (!rawCtx || typeof rawCtx !== 'object')
+        return undefined;
+    const symbolRoot = rawCtx[CORDIS_ROOT];
+    if (symbolRoot && typeof symbolRoot.baseUrl === 'string' && symbolRoot.baseUrl) {
+        return symbolRoot.baseUrl;
+    }
+    if ('root' in rawCtx) {
+        const legacyRoot = rawCtx.root;
+        if (legacyRoot && typeof legacyRoot.baseUrl === 'string' && legacyRoot.baseUrl) {
+            return legacyRoot.baseUrl;
+        }
+    }
+    return undefined;
+}
 export const name = 'omnimux-market';
 export const inject = ['tools', 'skills'];
 /** Public package seam. Host owns this binding; request payloads never choose scope or roots. */
@@ -383,9 +399,10 @@ export function apply(ctx, config) {
     // - 插件卸载/重载时通过 effect 自动反注册本插件创建的动态预设，防止重复 ID 冲突。
     ctx.inject(['agentPresets'], (c) => {
         const rawCtx = c;
-        const resolveBase = rawCtx.root?.baseUrl || rawCtx.baseUrl;
-        const regCtx = (rawCtx.root?.baseUrl && typeof rawCtx.extend === 'function'
-            ? rawCtx.extend({ baseUrl: rawCtx.root.baseUrl })
+        const rootBaseUrl = readRootBaseUrl(rawCtx);
+        const resolveBase = rootBaseUrl || rawCtx.baseUrl;
+        const regCtx = (rootBaseUrl && typeof rawCtx.extend === 'function'
+            ? rawCtx.extend({ baseUrl: rootBaseUrl })
             : rawCtx);
         const service = regCtx.agentPresets ?? rawCtx.agentPresets;
         if (!service || typeof service.list !== 'function')

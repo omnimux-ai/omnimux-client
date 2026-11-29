@@ -1,6 +1,6 @@
-import { prepareCuaNative } from './upstream-family.ts'
+import { prepareCuaNative, prepareCuaWindowsNative } from './upstream-family.ts'
 /** Materialize the Next payload independently of Electron Builder, then seal it. */
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +11,7 @@ import type { MacPackageArch } from './mac-runtime.ts'
 import { DESKTOP_RUNTIME_FILE, physicalPayload, sealPayloadAsync, type DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 import { packagingStep, packagingStepSync } from './packaging-step.ts'
 import { windowsCodePayload, writeWindowsCodeFiles } from './windows-asar-unpack.ts'
+import { windowsArchitecture } from './windows-architecture.ts'
 
 /**
  * Shell entries copied beside the dependency tree; `package.json` is written separately. OmniMux ships
@@ -347,6 +348,12 @@ function copyPackage(pkg: ClosurePackage, modules: string, target: NextPackaging
       },
       extensionFilters, entry)
   }
+  // uv's npm platform packages ship bin/uv as 0644. Its postinstall normally adds execution
+  // bits, but dependency scripts are disabled here. Normalize the copied payload before sealing.
+  if (target.platform !== 'win32' && target.archs.some(arch => pkg.name === `@dataiku/uv-${target.platform}-${arch}`)) {
+    const binary = join(destination, 'bin', 'uv')
+    chmodSync(binary, statSync(binary).mode | 0o111)
+  }
 }
 
 /** Options of one payload preparation. */
@@ -434,6 +441,9 @@ export async function preparePayload(options: PreparePayloadOptions): Promise<De
       if (arch !== 'arm64' && arch !== 'x64') throw new Error(`Unsupported macOS CUA architecture: ${arch}`)
       return arch
     })))
+  }
+  if (target.platform === 'win32') {
+    packagingStepSync('payload:prepare-cua', () => prepareCuaWindowsNative(desktopRoot, target.archs.map(arch => windowsArchitecture(arch))))
   }
   const { packages: closure, skipped } = packagingStepSync('payload:collect-dependencies', () => collectProductionClosureReport(desktopRoot, target))
   for (const entry of skipped) log(`Skipped unused feature ${entry.name} (required by ${entry.requiredBy.join(', ')}): ${entry.reason}`)

@@ -2,12 +2,14 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { assertWindowsArchitecture, verifyWindowsNativeTree, windowsArchitecture } from './windows-architecture.ts'
 import { archivedPayload, auditNextPayload, payloadDir, preparedPackagingTarget, verifyArchiveAgainstPrepared, verifyNextPayload, verifyUpdaterManifestShim } from './packaged-payload.ts'
 import { expectedNextVersion, verifyPackagedNextRuntime } from './prepare-runtime.ts'
 import { DESKTOP_RUNTIME_FILE } from '../src/runtime-tree.ts'
 import { packagingStepSync } from './packaging-step.ts'
 import { verifyWindowsCodeUnpacked } from './windows-asar-unpack.ts'
 import { writeAppBuildInfo } from './build-info.mjs'
+import { cuaWindowsHelperRoot, verifyCuaWindowsHelper } from './upstream-family.ts'
 
 /** Resources directories already cross-checked by afterPack in the current packaging process. */
 export const verifiedPackagedResources = new Set<string>()
@@ -59,6 +61,17 @@ export default async function afterPack(context: PackContext): Promise<void> {
     if (process.env.DSH_RELEASE_BUILD === '1' && info.repo.dirty) {
       throw new Error('release build must come from a clean git worktree')
     }
+  }
+  if (platform === 'win32') {
+    const arch = windowsArchitecture()
+    assertWindowsArchitecture(join(context.appOutDir, 'OmniMux.exe'), arch)
+    const unpacked = join(resources, 'app.asar.unpacked')
+    // The official Computer Use helper runs as a .NET process of its own and is checked on its own terms.
+    const helperRoot = cuaWindowsHelperRoot(unpacked)
+    const nativeFiles = verifyWindowsNativeTree(unpacked, arch, path => path === helperRoot)
+    console.log(`Verified ${nativeFiles} native Windows ${arch} addons and DLLs`)
+    const helperFiles = packagingStepSync('archive:verify-cua-helper', () => verifyCuaWindowsHelper(unpacked, arch, context.packager.projectDir))
+    if (helperFiles !== undefined) console.log(`Verified and started the official Computer Use helper: ${String(helperFiles)} Windows ${arch} or architecture-neutral executables and libraries`)
   }
   const source = packagingStepSync('archive:open', () => archivedPayload(resources))
   try {

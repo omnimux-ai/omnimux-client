@@ -45,7 +45,9 @@ it.each([
   const result = view.render(String(step), String(status), String(account), Boolean(visible))
   expect(view.renderSlot).toHaveBeenCalledWith('onboarding.desktop.before', expect.anything(), expect.anything())
   expect(view.useOnboarding).not.toHaveBeenCalled()
-  expect(result.fallback).toBeNull()
+  const fallback = result.fallback.type.name === 'DesktopOnboardingContinuationPage'
+    ? result.fallback.type(result.fallback.props) : result.fallback
+  expect(fallback.type.name).toBe('OnboardingSurface')
   const page = result.renderSurface('Existing Desktop wizard')
   expect(page.type(page.props).type.name).toBe('OnboardingSurface')
 })
@@ -130,4 +132,70 @@ it.each([true, false])('uses official provider and credential metadata when the 
 it('does not report an API-key decision when credential discovery fails', async () => {
   await expect(fixture().readKeys({ remote: { settings: { describe: async () => ({ ok: false }) },
     llm: { listConfigurableProviders: async () => ({ ok: true, value: [] }) } } })).rejects.toThrow('directory unavailable')
+})
+
+it.each([false, true])('preserves loginVisible unless OmniMux ensureLogin intercepts (%s)', hasOmnimuxAuth => {
+  const source = readFileSync(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-client-ui-settings-account/client'), 'utf8')
+    .replace(/return module\.exports(?=[;}])/, 'module.exports.testMenu = AccountMenu; return module.exports')
+  let menu: (props: any) => any
+  const jsx = (type: any, props: any) => ({ type, props })
+  const effects: Array<() => void> = []
+  const primitives = {
+    Button: 'button', Toast: 'toast', Menu: 'menu',
+    IconEllipsisOutlineMedium: 'icon', IconPaperPlaneOutlineRegular: 'icon',
+    IconSettingsOutlineRegular: 'icon', IconUserOutlineRegular: 'icon',
+  }
+  const require = (id: string) => {
+    if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'fragment' }
+    if (id === 'react') return {
+      useState: (initial: any) => [typeof initial === 'function' ? initial() : initial, vi.fn()],
+      useEffect: (fn: () => void) => { effects.push(fn) },
+      useLayoutEffect() {},
+      useRef: (initial: any) => ({ current: initial ?? null }),
+    }
+    if (id === 'react-dom') return { createPortal: (value: any) => value }
+    if (id === '@deepseek-ai/dsh-client-store') return { createSnapshotStore: (value: any) => ({ getSnapshot: () => value }) }
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitives
+    throw new Error(`Unexpected dependency ${id}`)
+  }
+  require.asset = (path: string) => `asset:${path}`
+  const ensureLogin = vi.fn(async () => {})
+  runInNewContext(source, {
+    window: {
+      matchMedia: () => ({ matches: false }),
+      addEventListener() {},
+      removeEventListener() {},
+      ...(hasOmnimuxAuth ? { __omnimuxAuth: { ensureLogin } } : {}),
+      __ModuleLoader__: { load: (module: any) => { menu = module.factory(require).testMenu } },
+    },
+    URL,
+    console,
+    fetch: async () => ({ ok: false }),
+  })
+  const showLogin = vi.fn()
+  menu!({
+    wide: true,
+    settingsOpen: false,
+    openSettings: vi.fn(),
+    openOnboarding: vi.fn(),
+    useAccount: (select: any) => select({ view: { status: 'signed-out' }, loginVisible: true, onboarding: false }),
+    useTheme: (select: any) => select({ active: { colorScheme: 'dark' } }),
+    signOut: vi.fn(),
+    hasRunningAccountTasks: vi.fn(),
+    refreshAccount: vi.fn(),
+    contactUs: vi.fn(),
+    showLogin,
+    start: vi.fn(),
+    cancel: vi.fn(),
+    avatarFailed: vi.fn(),
+    t: (key: string) => key,
+  })
+  for (const run of effects) run()
+  if (hasOmnimuxAuth) {
+    expect(ensureLogin).toHaveBeenCalledWith({ kind: 'explicit', reason: 'account-menu' })
+    expect(showLogin).toHaveBeenCalledWith(false)
+  } else {
+    expect(ensureLogin).not.toHaveBeenCalled()
+    expect(showLogin).not.toHaveBeenCalled()
+  }
 })

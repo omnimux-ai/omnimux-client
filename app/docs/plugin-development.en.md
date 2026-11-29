@@ -237,7 +237,7 @@ Every OmniMux feature should keep a **UI surface** (`dsh-ui-kit`) and an **Agent
     "dsh-ui-kit": "^0.1.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-client-ui-primitives": ">=0.2.2-rc.5 <0.3.0-0",
+    "@deepseek-ai/dsh-client-ui-primitives": ">=0.2.3-alpha.2 <0.3.0-0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"
   }

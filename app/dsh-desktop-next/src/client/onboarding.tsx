@@ -1,4 +1,4 @@
-/** Sequence existing Desktop setup content inside the official onboarding surface. */
+/** Continue the official onboarding in the main window after Desktop setup: the account step and a pending restart. */
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
@@ -7,8 +7,13 @@ import { Button, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { DesktopOnboardingBridge, DesktopOnboardingSnapshot } from '../setup-onboarding-bridge.ts'
 import { ONBOARDING_STYLE_ATTRIBUTE } from './onboarding-style-scope.ts'
 
+/**
+ * The main window's part of the onboarding bridge. Desktop setup itself runs in the pre-Host shell
+ * window, so this window never submits setup choices.
+ */
 export type SetupNavigation = PropsRuntime<'onboarding.desktop.before'>['renderNavigation']
 export type SetupContent = (snapshot: DesktopOnboardingSnapshot, locale: 'zh' | 'en', finish: DesktopOnboardingBridge['finish'], renderNavigation: SetupNavigation) => ReactNode
+type AccountContinuationBridge = DesktopOnboardingBridge
 
 /** The OmniMux hub's login gate, installed on the renderer by the omnimux client plugin. */
 interface OmnimuxAuthGate {
@@ -23,7 +28,7 @@ function omnimuxAuthGate(): OmnimuxAuthGate | undefined {
 }
 
 function pendingSnapshot(value: DesktopOnboardingSnapshot | null): DesktopOnboardingSnapshot | null {
-  return value?.required || value?.accountPending || value?.restartPending ? value : null
+  return value?.accountPending || value?.restartPending ? value : null
 }
 
 /** Mounted onboarding style scopes; the last one to unmount clears the root mark. */
@@ -43,8 +48,8 @@ export function OnboardingStyleScope(): null {
   return null
 }
 
-export function registerDesktopOnboarding(ctx: Context, content: SetupContent): void {
-  const bridge = (window as unknown as { dshDesktopSetup?: DesktopOnboardingBridge }).dshDesktopSetup
+export function registerDesktopOnboarding(ctx: Context, content: SetupContent = () => null): void {
+  const bridge = (window as unknown as { dshDesktopSetup?: AccountContinuationBridge }).dshDesktopSetup
   if (!bridge) return
   ctx.slots.inject('onboarding.desktop.before', () => ctx.slots.register({
     name: 'onboarding.desktop.before',
@@ -72,7 +77,7 @@ export function DesktopOnboarding({ bridge, content, zh, renderSurface, renderLo
     return () => { disposed = true }
   }, [bridge, revision])
   useEffect(() => {
-    if (!snapshot?.accountPending || snapshot.required || accountStatus !== 'credential-stored') return
+    if (!snapshot?.accountPending || accountStatus !== 'credential-stored') return
     let disposed = false
     void bridge.dismissAccount(snapshot.profile).then(async () => {
       const next = snapshot.restartPending ? pendingSnapshot(await bridge.read()) : null
@@ -106,6 +111,8 @@ export function DesktopOnboarding({ bridge, content, zh, renderSurface, renderLo
   if (snapshot === undefined) return loading()
   if (snapshot === null) return renderRuntime()
   if (!snapshot.required && !snapshot.accountPending) {
+    // Use the official transient portal; onboarding-only styles are inactive
+    // once this continuation returns to the ordinary shell.
     const apply = async () => {
       if (busy || !bridge.applyPending) return
       setBusy(true)

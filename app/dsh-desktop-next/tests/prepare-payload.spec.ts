@@ -399,7 +399,7 @@ it('prevents real PluginManager.listBundles() from reporting excluded optional v
       cwd: profileHome,
       home: profileHome,
       startedBundles: [],
-      overlays: [],
+      overlayPaths: [],
       telemetryDisabledEnv: undefined,
     }
     ctx.provide('profileContext', profileContext)

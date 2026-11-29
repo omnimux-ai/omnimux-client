@@ -17,6 +17,7 @@ function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'omnimux-live-qa-'))
   roots.push(root)
   symlinkSync(join(repo, 'plugins'), join(root, 'plugins'))
+  symlinkSync(join(repo, 'packages'), join(root, 'packages'))
   symlinkSync(join(repo, 'node_modules'), join(root, 'node_modules'))
   execFileSync('git', ['init', '-q', root])
   writeFileSync(join(root, 'README'), 'QA fixture\n')

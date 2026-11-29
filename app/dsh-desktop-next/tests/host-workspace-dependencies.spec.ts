@@ -6,6 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
+import SessionProjection from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { expect, it } from 'vitest'
@@ -22,7 +23,7 @@ it('mounts only the workspace dependency tool, and removes it on disposal', asyn
     expect('default' in desktopWorkspaceDependencies).toBe(false)
     expect(ctx.loader.unwrapExports(desktopWorkspaceDependencies)).toBe(desktopWorkspaceDependencies)
     const modules = new Map<string, unknown>([
-      ['agents', AgentRegistry], ['systemPrompt', SystemPrompt], ['tools', ToolRuntime], ['dependencies', desktopWorkspaceDependencies],
+      ['agents', AgentRegistry], ['sessionProjections', SessionProjection], ['systemPrompt', SystemPrompt], ['tools', ToolRuntime], ['dependencies', desktopWorkspaceDependencies],
     ])
     ctx.loader.internal = {
       version: 'v2',
@@ -33,7 +34,7 @@ it('mounts only the workspace dependency tool, and removes it on disposal', asyn
     } as unknown as NonNullable<typeof ctx.loader.internal>
     const config = join(root, 'cordis.yml')
     await writeFile(config, [
-      '- name: agents', '- name: systemPrompt', '- name: tools', '- name: dependencies',
+      '- name: agents', '- name: sessionProjections', '- name: systemPrompt', '- name: tools', '- name: dependencies',
       '  config:', `    source: ${JSON.stringify(join(root, 'runtime', 'arm64', 'primary-runtime'))}`,
       `    root: ${JSON.stringify(join(root, 'installed'))}`, '',
     ].join('\n'))
