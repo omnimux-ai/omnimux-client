@@ -2273,6 +2273,7 @@ it('confirms exiting Safe Mode from the recovery footer and restarts directly fr
   for (const mode of ['--next-safe-mode', '--next-recovery'] as const) {
     const home = mkdtempSync(join(tmpdir(), 'next-recovery-footer-restart-'))
     vi.stubEnv('DSH_DESKTOP_NEXT_HOME', home)
+    vi.stubEnv('DISPLAY', ':0')
     const argv = [...process.argv]
     process.argv.push(mode, '--next-onboarding')
     try {

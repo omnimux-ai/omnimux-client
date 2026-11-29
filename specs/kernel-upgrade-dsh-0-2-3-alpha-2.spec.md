@@ -24,6 +24,8 @@
 
 ## 旧标准变更
 
+- `plugins/plugins/omnimux-workflow/src/client/projects/AIAppCard.menu.test.mjs` :: `菜单恰好两项：「编辑」与「删除」，且删除项为危险态`
+  原断言检查菜单删除项类名精确等于 `'danger'`；升级 `@deepseek-ai/dsh-client-ui-primitives` 至 `0.2.3-alpha.2` 后，打包内联的 CSS Modules 危险态类名为带哈希前缀的 `ZyjtZG_danger`（而非由测试 `CSS_STUB` 回读的裸 `'danger'`），故改为按 `cls === 'danger' || cls.endsWith('_danger')` 判定危险态，同时保持删除项必须为危险态、编辑项不得为危险态及菜单结构行为断言不变。新期望证据：`node --test plugins/omnimux-workflow/src/client/projects/AIAppCard.menu.test.mjs` 与 `corepack pnpm --filter omnimux-workflow test` 全绿（3773/3773）。
 - `app/dsh-desktop-next/tests/official-bundle-card.spec.ts` :: `*`
   原断言覆盖上游 `0.2.2-rc.5` 时期的 `OfficialBundleCard`（含 `#297` 的 `plugins.bundle.listed` 与扩展排除约束）。上游 `anywhere-labs/dsh-desktop` `master` 已将卡片入口整合为 `BetaPlugins`（`b19c29260`），`OfficialBundleCard` 从运行源码移除，故整文件退役；原有 `#297` `plugins.bundle.listed` 与 `omnimux`/`dsh-better-sidebar` 排除断言已完整迁入 `app/dsh-desktop-next/tests/beta-plugins.spec.ts` 与 `app/dsh-desktop-next/tests/upstream-family-labels.spec.ts`。新期望证据：`app/dsh-desktop-next/tests/beta-plugins.spec.ts` 与 `app/dsh-desktop-next/package.json` 全套单测全绿。
 - `app/scripts/classify-ci-changes.test.mjs` :: `skips the product gate only for documentation-only changes`
