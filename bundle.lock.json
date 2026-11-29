@@ -87,7 +87,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-viewer",
       "spec": "link:../../plugins/plugins/omnimux-viewer",
-      "contentHash": "sha256:ede9d4e8283c4b6191520b35782de3319337036328764de33b66929a5e721c2e"
+      "contentHash": "sha256:73aea6c904ce8b9528fad72280998a902ba15375dd39f9fd8b153574f4582779"
     },
     {
       "name": "omnimux-workflow",

@@ -236,7 +236,7 @@ export function MediaSlotGroup({
         ref={inputRef}
         className="omx-slot-file"
         type="file"
-        accept={acceptForSlot(slot)}
+        accept={slot.allowedMimes.length > 0 ? acceptForSlot(slot) : `${slot.type}/*`}
         multiple={room - count > 1}
         onChange={(event) => {
           const picked = [...(event.target.files ?? [])];
