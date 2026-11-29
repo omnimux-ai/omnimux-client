@@ -10,7 +10,7 @@
  * Cloud rows are the reason media and cover MIME must stay separate: 99 rows in
  * the bundled catalog are `media_type: audio/video` with a `.png` cover.
  */
-import { inferMimeType } from './media-slot.js';
+import { inferMimeType, isSafeAbsoluteLocalPath } from './media-slot.js';
 
 /**
  * @param {object | string | null | undefined} source
@@ -63,10 +63,16 @@ export function mapLocalAsset(a) {
     // here (their preview URL would 400), so they never become dead cards.
     if (!file?.id || !kind || !['image', 'video'].includes(kind)) continue;
     if (!mediaByKind[kind]) {
+      const sizeBytes = Number.isFinite(file.size) ? file.size : (Number.isFinite(file.sizeBytes) ? file.sizeBytes : undefined);
+      const dur = Number.isFinite(file.durationSec) ? file.durationSec : (Number.isFinite(file.duration) ? file.duration : undefined);
+      const safeLocalPath = isSafeAbsoluteLocalPath(file.real_path) ? file.real_path.trim() : '';
       mediaByKind[kind] = {
         url: localPreviewUrl(a.id, file.id),
         mime: pickerMimeOf(file) || undefined,
         filename: file.original_name,
+        ...(sizeBytes !== undefined ? { size: sizeBytes } : {}),
+        ...(dur !== undefined ? { durationSec: dur } : {}),
+        ...(safeLocalPath ? { localPath: safeLocalPath } : {}),
       };
     }
   }
@@ -80,8 +86,12 @@ export function mapLocalAsset(a) {
     filename: defaultVariant?.filename,
     url: defaultUrl,
     thumbUrl: coverUrl || defaultUrl,
+    hasImageCover: Boolean(coverUrl),
     type: pickerKindOf(mime, a.type),
     mime: mime || undefined,
+    ...(defaultVariant?.size !== undefined ? { size: defaultVariant.size } : {}),
+    ...(defaultVariant?.durationSec !== undefined ? { durationSec: defaultVariant.durationSec } : {}),
+    ...(defaultVariant?.localPath ? { localPath: defaultVariant.localPath } : {}),
     mediaByKind,
     isMine: true,
     raw: a,
@@ -104,6 +114,10 @@ export function assetForSlot(item, targetType) {
     url: variant.url,
     mime: variant.mime,
     filename: variant.filename,
+    ...(variant.size !== undefined ? { size: variant.size } : {}),
+    ...(variant.durationSec !== undefined ? { durationSec: variant.durationSec } : {}),
+    ...(variant.localPath ? { localPath: variant.localPath } : {}),
+    thumbUrl: item.hasImageCover ? item.thumbUrl : variant.url,
     type: targetType,
   };
 }
@@ -117,14 +131,18 @@ export function mapCloudAsset(c) {
   // A static image can legitimately be represented by its cover; a video/audio
   // row cannot, or the submit layer would treat a .png cover as the media.
   const mime = mediaMime || (c.media_type === 'image' ? coverMime : '');
+  const dur = Number.isFinite(c.duration_sec) ? c.duration_sec : (Number.isFinite(c.duration) ? c.duration : undefined);
   return {
     id: c.id,
     title: c.name || c.id,
     name: c.name || c.id,
     url: mediaUrl,
     thumbUrl: coverUrl || mediaUrl,
+    hasImageCover: Boolean(coverUrl && coverUrl !== mediaUrl),
     type: pickerKindOf(mime, c.media_type),
     mime: mime || undefined,
+    ...(Number.isFinite(c.size_bytes) ? { size: c.size_bytes } : (Number.isFinite(c.size) ? { size: c.size } : {})),
+    ...(dur !== undefined ? { durationSec: dur } : {}),
     isMine: false,
     raw: c,
   };
@@ -141,6 +159,7 @@ export function mapProductAsset(p) {
     name: p.name || p.id,
     url: coverUrl,
     thumbUrl: coverUrl,
+    hasImageCover: Boolean(coverUrl),
     type: pickerKindOf(mime, 'image'),
     mime: mime || undefined,
     isMine: true,
@@ -152,14 +171,19 @@ export function mapProductAsset(p) {
 export function mapArtifactAsset(art) {
   const coverUrl = `/omnimux/assets/artifacts/preview?id=${encodeURIComponent(art.id)}`;
   const mime = pickerMimeOf(art) || pickerMimeOf(coverUrl);
+  const kind = pickerKindOf(mime, art.type);
+  const dur = Number.isFinite(art.duration_sec) ? art.duration_sec : (Number.isFinite(art.duration) ? art.duration : undefined);
   return {
     id: art.id,
     title: art.title || art.id,
     name: art.title || art.id,
     url: coverUrl,
     thumbUrl: coverUrl,
-    type: pickerKindOf(mime, art.type),
+    hasImageCover: kind === 'image',
+    type: kind,
     mime: mime || undefined,
+    ...(Number.isFinite(art.size) ? { size: art.size } : {}),
+    ...(dur !== undefined ? { durationSec: dur } : {}),
     isMine: true,
     raw: art,
   };

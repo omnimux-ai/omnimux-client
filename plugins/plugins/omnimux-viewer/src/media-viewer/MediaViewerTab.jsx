@@ -29,6 +29,37 @@ const MAX_MATERIALIZE_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
 export async function materializeAssetFile(asset) {
   if (!asset || typeof asset !== 'object') return asset;
+  const normalizeImageDataUrl = (rawUrl, fallbackMime, fallbackName) => {
+    if (typeof rawUrl !== 'string') return rawUrl;
+    if (!/^data:(?:application\/octet-stream)?;base64,/i.test(rawUrl)) return rawUrl;
+    let mime = typeof fallbackMime === 'string' ? fallbackMime.trim().toLowerCase() : '';
+    if (!mime && typeof fallbackName === 'string') {
+      const m = /\.([a-z0-9]+)(?:$|\?|#)/i.exec(fallbackName);
+      const ext = m ? `.${m[1].toLowerCase()}` : '';
+      const extMap = {
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.webp': 'image/webp',
+        '.gif': 'image/gif',
+        '.bmp': 'image/bmp',
+        '.heic': 'image/heic',
+        '.heif': 'image/heif',
+        '.avif': 'image/avif',
+        '.tif': 'image/tiff',
+        '.tiff': 'image/tiff',
+      };
+      mime = extMap[ext] || '';
+    }
+    if (!/^image\/(?:png|jpeg|webp|gif|bmp|heic|heif|avif|tiff)$/i.test(mime)) return rawUrl;
+    return rawUrl.replace(/^data:(?:application\/octet-stream)?;base64,/i, `data:${mime};base64,`);
+  };
+  const isSafeLocalPath = (p) => {
+    if (typeof p !== 'string') return false;
+    const t = p.trim();
+    if (!t || /\0/.test(t) || /^(?:\/\/|\\\\)/.test(t)) return false;
+    return /^(?:\/(?!\/)|[A-Za-z]:[/\\])/.test(t);
+  };
   const isBlobOrEmpty = !asset.url ||
     (typeof asset.url === 'string' && asset.url.startsWith('blob:')) ||
     (typeof asset.path === 'string' && asset.path.startsWith('blob:'));
@@ -44,12 +75,17 @@ export async function materializeAssetFile(asset) {
         const fileObj = (typeof Blob !== 'undefined' && asset.file instanceof Blob)
           ? asset.file
           : asset.file;
-        const dataUrl = await new Promise((resolve, reject) => {
+        const rawDataUrl = await new Promise((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result);
           reader.onerror = (err) => reject(err);
           reader.readAsDataURL(fileObj);
         });
+        const dataUrl = normalizeImageDataUrl(
+          rawDataUrl,
+          asset.mime || asset.file?.type,
+          asset.filename || asset.name || asset.title || asset.file?.name,
+        );
         if (typeof dataUrl === 'string' && isAllowedReferenceUrl(dataUrl)) {
           return {
             ...asset,
@@ -76,23 +112,41 @@ export async function materializeAssetFile(asset) {
   const isLocalOriginUrl = urlStr.startsWith('/') ||
     (typeof window !== 'undefined' && urlStr.startsWith(window.location?.origin || 'http://127.0.0.1:45120')) ||
     urlStr.includes('/omnimux/assets/library/preview');
+  const isBackendStreamUrl = urlStr.startsWith('/omnimux-workflow/api/local-file?') ||
+    urlStr.startsWith('/api/local-file?') ||
+    urlStr.startsWith('/omnimux-viewer/asset?');
 
-  // 若为站内同源相对地址或本地预览地址，由前端浏览器直接 fetch 其二进制 Blob 并通过 FileReader 转为标准的 Base64 Data URL，彻底规避后端 Node 进程未重启导致的老网关上传报错
-  if (asset.type === 'image' && isLocalOriginUrl && !urlStr.startsWith('data:') && !urlStr.startsWith('blob:')) {
+  // 若为站内同源相对地址或本地预览地址（排除桌面 local-file 流式直通地址），由前端浏览器读取 Blob 并转 Base64；超 5MB 且带安全磁盘路径时升级流式直通
+  if (asset.type === 'image' && isLocalOriginUrl && !isBackendStreamUrl && !urlStr.startsWith('data:') && !urlStr.startsWith('blob:')) {
     try {
       if (typeof fetch === 'function' && typeof FileReader !== 'undefined') {
         const resp = await fetch(urlStr);
         if (!resp.ok) throw new Error('参考图片读取失败，请重新选择素材');
         if (resp.ok) {
           const blob = await resp.blob();
-          if (blob.size > MAX_MATERIALIZE_FILE_SIZE) throw new Error('本地图片超过 5MB，请压缩后重试或先上传到资产库');
+          if (blob.size > MAX_MATERIALIZE_FILE_SIZE) {
+            if (isSafeLocalPath(asset.localPath)) {
+              const streamUrl = `/omnimux-workflow/api/local-file?path=${encodeURIComponent(asset.localPath.trim())}`;
+              return {
+                ...asset,
+                url: streamUrl,
+                path: streamUrl,
+              };
+            }
+            throw new Error('本地图片超过 5MB，请压缩后重试或先上传到资产库');
+          }
           if (blob.size <= MAX_MATERIALIZE_FILE_SIZE) {
-            const dataUrl = await new Promise((resolve, reject) => {
+            const rawDataUrl = await new Promise((resolve, reject) => {
               const reader = new FileReader();
               reader.onload = () => resolve(reader.result);
               reader.onerror = (err) => reject(err);
               reader.readAsDataURL(blob);
             });
+            const dataUrl = normalizeImageDataUrl(
+              rawDataUrl,
+              asset.mime || blob.type,
+              asset.filename || asset.name || asset.title,
+            );
             if (typeof dataUrl === 'string' && isAllowedReferenceUrl(dataUrl)) {
               return {
                 ...asset,

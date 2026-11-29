@@ -8,6 +8,7 @@ import { clampPromptTextareaHeight } from './prompt-textarea-height.js';
 import { estimateMediaPoints } from './media-cost.js';
 import { flowAlignmentText } from './flow-alignment-copy.js';
 import {
+  MAX_INLINE_IMAGE_BYTES,
   VIDEO_MODE_OPTIONS,
   activeOperation,
   cleanAnnotationPrefix,
@@ -19,6 +20,7 @@ import {
   makeBucketKey,
   operationsOf,
   rejectionOf,
+  resolveDesktopFilePath,
   slotPlan,
   groupLockOf,
   sizeOf,
@@ -202,9 +204,10 @@ export function MediaViewerComposer({
     return deriveAdaptiveOperation(model, 'image', scopedImageBuckets)?.id ?? 'text_to_image';
   }, [mode, videoModeId, model, imageBucketsDependencyKey]);
 
+  const slotOperationId = mode === 'video' ? currentOperationId : undefined;
   const slots = useMemo(
-    () => slotPlan(model, mode, currentOperationId),
-    [model, mode, currentOperationId]
+    () => slotPlan(model, mode, slotOperationId),
+    [model, mode, slotOperationId]
   );
 
   useEffect(() => {
@@ -287,9 +290,19 @@ export function MediaViewerComposer({
 
   // 契约组合规则（inputGroups）：组内必需素材未放入时，组外卡槽不可单独添加。
   const slotOperation = useMemo(
-    () => activeOperation(model, mode, currentOperationId),
-    [model, mode, currentOperationId]
+    () => activeOperation(model, mode, slotOperationId),
+    [model, mode, slotOperationId]
   );
+  const resolvedTargetSlot = useMemo(() => {
+    if (!targetSlot) return null;
+    return slots.find((s) => s.key === targetSlot.key) || targetSlot;
+  }, [slots, targetSlot]);
+  targetSlotRef.current = resolvedTargetSlot || targetSlot;
+  const targetSlotItems = resolvedTargetSlot ? (buckets[bucketKey(resolvedTargetSlot)] || []) : [];
+
+  useEffect(() => {
+    setPickerOpen(false);
+  }, [model?.id, mode, videoModeId]);
   const slotLockReason = useCallback(
     (slot, sourceBuckets = bucketsRef.current, keyOf = bucketKey, opSlots = slots, op = slotOperation) =>
       groupLockOf(op, slot, opSlots, (member) => (sourceBuckets || {})[keyOf(member)] || []),
@@ -642,24 +655,17 @@ export function MediaViewerComposer({
     setPickerOpen(true);
   }, [closePopovers]);
 
-  const handleSelectAsset = useCallback((asset, slot) => {
-    if (disabled) return false;
-    if (!asset || !slots || slots.length === 0) return false;
-    const activeSlot = slot || targetSlotRef.current || targetSlot || slots[0];
-    if (!activeSlot || !activeSlot.key) return false;
-
+  const validateAssetForSlot = useCallback((asset, activeSlot, currentList, lock) => {
     const exactMime = inferMimeType(asset);
     if (!exactMime) {
-      setNotice('当前素材格式不明，请换用带格式信息的文件');
-      return false;
+      return { ok: false, reason: '当前素材格式不明，请换用带格式信息的文件' };
     }
     const fileType = exactMime;
     const pseudoFile = asset.file
       ? { ...asset.file, type: asset.file.type || fileType, name: asset.file.name || asset.name || asset.title }
       : (fileType ? { type: fileType, name: asset.name || asset.title } : null);
     if (!pseudoFile) {
-      setNotice('当前素材缺少类型信息，无法入槽');
-      return false;
+      return { ok: false, reason: '当前素材缺少类型信息，无法入槽' };
     }
 
     const rawDuration = asset.duration ?? asset.durationSec ?? asset.metadata?.duration ?? asset.metadata?.durationSec;
@@ -669,55 +675,151 @@ export function MediaViewerComposer({
 
     if (activeSlot.durationMax != null && (activeSlot.type === 'video' || activeSlot.type === 'audio')) {
       if (duration == null) {
-        setNotice('当前文件格式不符合要求');
-        return false;
+        return { ok: false, reason: '当前文件格式不符合要求' };
       }
     }
 
-    const key = bucketKey(activeSlot);
-    const currentList = bucketsRef.current[key] || [];
-
     if (asset.file && !asset.assetId && (activeSlot.type === 'video' || activeSlot.type === 'audio')) {
-      setNotice('请先上传本地音视频到资产库后再用于生成');
-      return false;
+      return { ok: false, reason: '请先上传本地音视频到资产库后再用于生成' };
     }
 
-    const lock = slotLockReason(activeSlot);
     if (lock) {
-      setNotice(lock);
-      return false;
+      return { ok: false, reason: lock };
     }
 
     const sizedFile = Number.isFinite(sizeOf(asset)) ? { ...pseudoFile, size: sizeOf(asset) } : pseudoFile;
     const reason = rejectionOf(sizedFile, activeSlot, duration, { existing: currentList });
     if (reason) {
-      setNotice(reason);
-      return false;
-    }
-    const room = activeSlot.max == null ? Infinity : activeSlot.max;
-    if (currentList.length >= room) {
-      setNotice(room === Infinity ? '卡槽已满，无法再添加素材' : `最多添加 ${room} 个`);
-      return false;
+      return { ok: false, reason };
     }
 
+    const room = activeSlot.max == null ? Infinity : activeSlot.max;
+    if (currentList.length >= room) {
+      return { ok: false, full: true, reason: room === Infinity ? '卡槽已满，无法再添加素材' : `最多添加 ${room} 个` };
+    }
+
+    return { ok: true, duration };
+  }, []);
+
+  const buildSlotEntry = useCallback((asset, activeSlot, duration, index, now) => {
+    const itemId = `${asset.id || asset.assetId || 'asset'}-${now}-${index}`;
+    const isLocalUpload = Boolean(asset.file) && !asset.assetId && String(asset.url || '').startsWith('blob:');
+    return {
+      ...asset,
+      id: itemId,
+      isLocalUpload,
+      markBadge: activeSlot.label || undefined,
+      ...(Number.isFinite(duration) ? { durationSec: duration } : {}),
+    };
+  }, []);
+
+  const handleValidatePickerCandidate = useCallback((asset, slot, stagedItems = []) => {
+    if (disabled) return false;
+    if (!asset || !slots || slots.length === 0) return false;
+    const activeSlot = slot || targetSlotRef.current || targetSlot || slots[0];
+    if (!activeSlot || !activeSlot.key) return false;
+    const key = bucketKey(activeSlot);
+    const currentList = bucketsRef.current[key] || [];
+    const combinedList = Array.isArray(stagedItems) && stagedItems.length > 0
+      ? [...currentList, ...stagedItems]
+      : currentList;
+    const lock = slotLockReason(activeSlot);
+    const verdict = validateAssetForSlot(asset, activeSlot, combinedList, lock);
+    if (!verdict.ok) {
+      setNotice(verdict.reason);
+      return false;
+    }
+    return true;
+  }, [disabled, slots, targetSlot, bucketKey, slotLockReason, validateAssetForSlot, setNotice]);
+
+  const handleSelectAsset = useCallback((asset, slot) => {
+    if (disabled) return false;
+    if (!asset || !slots || slots.length === 0) return false;
+    const activeSlot = slot || targetSlotRef.current || targetSlot || slots[0];
+    if (!activeSlot || !activeSlot.key) return false;
+
+    const key = bucketKey(activeSlot);
+    const currentList = bucketsRef.current[key] || [];
+    const lock = slotLockReason(activeSlot);
+    const verdict = validateAssetForSlot(asset, activeSlot, currentList, lock);
+    if (!verdict.ok) {
+      const room = activeSlot.max == null ? Infinity : activeSlot.max;
+      if (verdict.full) {
+        setNotice(room === Infinity ? '卡槽已满，无法再添加素材' : `最多添加 ${room} 个`);
+      } else {
+        setNotice(verdict.reason);
+      }
+      return false;
+    }
+    const { duration } = verdict;
+    const room = activeSlot.max == null ? Infinity : activeSlot.max;
+    const nextEntry = buildSlotEntry(asset, activeSlot, duration, currentList.length, Date.now());
+    const nextList = [...currentList, nextEntry];
+    bucketsRef.current = { ...bucketsRef.current, [key]: nextList };
     setBuckets((prev) => {
       const list = prev[key] || [];
       if (list.length >= room) return prev;
-      const itemId = `${asset.id || asset.assetId || 'asset'}-${Date.now()}-${list.length}`;
-      const isLocalUpload = Boolean(asset.file) && !asset.assetId && String(asset.url || '').startsWith('blob:');
       return {
         ...prev,
-        [key]: [...list, {
-          ...asset,
-          id: itemId,
-          isLocalUpload,
-          markBadge: activeSlot.label || undefined,
-          ...(Number.isFinite(duration) ? { durationSec: duration } : {}),
-        }],
+        [key]: [...list, nextEntry],
       };
     });
     return true;
-  }, [disabled, slots, targetSlot, bucketKey, setNotice, slotLockReason]);
+  }, [disabled, slots, targetSlot, bucketKey, setNotice, slotLockReason, validateAssetForSlot, buildSlotEntry]);
+
+  const handleSelectAssets = useCallback((assetList, slot) => {
+    const emptyResult = { acceptedCount: 0, acceptedItems: [], rejectedItems: Array.isArray(assetList) ? [...assetList] : [], firstError: '' };
+    if (disabled || !Array.isArray(assetList) || assetList.length === 0 || !slots || slots.length === 0) {
+      return emptyResult;
+    }
+    const activeSlot = slot || targetSlotRef.current || targetSlot || slots[0];
+    if (!activeSlot || !activeSlot.key) return emptyResult;
+
+    const key = bucketKey(activeSlot);
+    const baseList = bucketsRef.current[key] || [];
+    const workingList = [...baseList];
+    const lock = slotLockReason(activeSlot);
+    const room = activeSlot.max == null ? Infinity : activeSlot.max;
+    const now = Date.now();
+    const acceptedItems = [];
+    const rejectedItems = [];
+    let firstError = '';
+    let truncatedCount = 0;
+
+    for (const asset of assetList) {
+      if (!asset) continue;
+      const verdict = validateAssetForSlot(asset, activeSlot, workingList, lock);
+      if (!verdict.ok) {
+        if (!firstError && verdict.reason) firstError = verdict.reason;
+        if (verdict.full) truncatedCount += 1;
+        rejectedItems.push(asset);
+        continue;
+      }
+      const nextEntry = buildSlotEntry(asset, activeSlot, verdict.duration, workingList.length, now);
+      workingList.push(nextEntry);
+      acceptedItems.push(asset);
+    }
+
+    if (acceptedItems.length > 0) {
+      bucketsRef.current = { ...bucketsRef.current, [key]: workingList };
+      setBuckets((prev) => ({
+        ...prev,
+        [key]: workingList,
+      }));
+    }
+
+    const acceptedCount = acceptedItems.length;
+    const rejectedCount = rejectedItems.length;
+    if (acceptedCount === 0) {
+      setNotice(firstError || (room === Infinity ? '卡槽已满，无法再添加素材' : `最多添加 ${room} 个`));
+    } else if (truncatedCount > 0 && rejectedCount === truncatedCount) {
+      setNotice(`已添加 ${acceptedCount} 项，超出上限的 ${truncatedCount} 项未入槽`);
+    } else if (rejectedCount > 0) {
+      setNotice(firstError ? `已添加 ${acceptedCount} 项，${rejectedCount} 项未入槽（${firstError}）` : `已添加 ${acceptedCount} 项，${rejectedCount} 项不符合要求未入槽`);
+    }
+
+    return { acceptedCount, acceptedItems, rejectedItems, firstError };
+  }, [disabled, slots, targetSlot, bucketKey, setNotice, slotLockReason, validateAssetForSlot, buildSlotEntry]);
 
   // 粘贴图片/视频/音频进素材卡槽：优先当前操作能装的卡槽；
   // 装不下时按 deriveAdaptiveOperation 推导适配操作（单图→编辑、多图→参考）后重试。
@@ -755,13 +857,19 @@ export function MediaViewerComposer({
       if (needsDuration && !Number.isFinite(duration)) return '这个文件读不出来';
       const reason = rejectionOf(file, slot, duration, { existing: list });
       if (reason) return reason;
+      const fileMime = inferMimeType({ file, name: file.name }) || file.type || '';
+      const isStreamType = slot.type === 'video' || slot.type === 'audio' || (slot.type === 'image' && (file.size || 0) > MAX_INLINE_IMAGE_BYTES);
+      const desktopPath = isStreamType ? resolveDesktopFilePath(file) : '';
+      const itemUrl = desktopPath
+        ? `/omnimux-workflow/api/local-file?path=${encodeURIComponent(desktopPath)}`
+        : URL.createObjectURL(file);
       existing[key] = [...list, {
         id: `paste-${Date.now()}-${list.length}-${file.name || 'clip'}`,
         name: file.name || `粘贴${slot.type === 'video' ? '视频' : '图片'}`,
         type: file.type,
-        url: URL.createObjectURL(file),
-        file,
-        isLocalUpload: true,
+        ...(fileMime ? { mime: fileMime } : {}),
+        url: itemUrl,
+        ...(desktopPath ? { localPath: desktopPath, size: file.size, sizeBytes: file.size, isLocalUpload: false } : { file, isLocalUpload: true }),
         ...(Number.isFinite(duration) ? { durationSec: duration } : {}),
       }];
       return 'ok';
@@ -827,6 +935,7 @@ export function MediaViewerComposer({
     }
 
     if (accepted.length > 0) {
+      bucketsRef.current = nextBuckets;
       setBuckets(nextBuckets);
       const extra = rejected.length > 0 ? `，${rejected.length} 项未入槽` : '';
       setNotice(`已粘贴 ${accepted.length} 项素材${extra}`);
@@ -979,6 +1088,8 @@ export function MediaViewerComposer({
         url: item.url,
         assetId: item.assetId,
         file: item.file,
+        ...(item.mime ? { mime: item.mime } : {}),
+        ...(item.localPath ? { localPath: item.localPath } : {}),
       }));
     });
 
@@ -1137,9 +1248,12 @@ export function MediaViewerComposer({
         {/* 选择参考浮层面板（正上方 8px 弹出） */}
         <ReferencePickerPopover
           open={pickerOpen}
-          targetSlot={targetSlot}
+          targetSlot={resolvedTargetSlot}
+          currentItems={targetSlotItems}
           onClose={handleClosePicker}
           onSelectAsset={handleSelectAsset}
+          onSelectAssets={handleSelectAssets}
+          onValidateAsset={handleValidatePickerCandidate}
           onError={setNotice}
         />
 
@@ -1214,6 +1328,7 @@ export function MediaViewerComposer({
                         URL.revokeObjectURL(item.url);
                       }
                     }
+                    bucketsRef.current = { ...(bucketsRef.current || {}), [key]: nextItems };
                     setBuckets((prev) => ({ ...prev, [key]: nextItems }));
                   }}
                   onReject={setNotice}
