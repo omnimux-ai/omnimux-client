@@ -110,6 +110,42 @@ describe('auth http dispatcher', () => {
     }
   })
 
+  it('prevents an abandoned authorization from winning over a newer device flow', async (t) => {
+    const homeDir = mkdtempSync(join(tmpdir(), 'omnimux-device-replace-'))
+    t.after(() => rmSync(homeDir, { recursive: true, force: true }))
+    const store = createTokenStore({ homeDir, configDir: join(homeDir, 'config') })
+    let startCount = 0
+    let resolveOldPoll
+    const oldPoll = new Promise(resolve => { resolveOldPoll = resolve })
+    const dispatcher = createAuthDispatcher({
+      store,
+      pending: createPendingStore(),
+      siteBaseUrl: 'https://example.test',
+      fetcher: async (url, init) => {
+        if (url.endsWith('/device/code')) {
+          return jsonResponse(200, { success: true, data: {
+            device_code: `fixture-flow-${++startCount}`,
+            user_code: 'QA42', verification_uri: 'https://example.test/verify', interval: 1, expires_in: 60,
+          } })
+        }
+        if (url.endsWith('/device/token')) {
+          if (JSON.parse(init.body).device_code === 'fixture-flow-1') await oldPoll
+          return jsonResponse(200, { success: true, data: { access_token: 'fixture-login', user_id: 42 } })
+        }
+        return jsonResponse(200, { success: true, data: { id: 42 } })
+      },
+    })
+    const start = () => dispatcher.dispatch({ method: 'POST', url: '/omnimux/auth/login' })
+    const poll = flowId => dispatcher.dispatch({ method: 'POST', url: '/omnimux/auth/poll', body: { flow_id: flowId } })
+    const first = await start()
+    const abandoned = poll(first.body.flow_id)
+    const latest = await start()
+    resolveOldPoll()
+    assert.equal((await abandoned).status, 410)
+    assert.equal((await dispatcher.dispatch({ method: 'GET', url: '/omnimux/auth/status' })).body.logged_in, false)
+    assert.equal((await poll(latest.body.flow_id)).body.logged_in, true)
+  })
+
   it('logout returns 500 instead of reporting success when credential cleanup rejects', async () => {
     const homeDir = mkdtempSync(join(tmpdir(), 'omnimux-http-'))
     const configDir = mkdtempSync(join(tmpdir(), 'omnimux-http-cfg-'))

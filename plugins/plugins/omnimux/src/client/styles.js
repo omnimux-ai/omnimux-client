@@ -361,7 +361,7 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   display: flex;
   overflow: hidden;
   border-radius: 20px;
-  background: var(--dsw-alias-surface-raised, var(--dsw-alias-bg-elevated, #161618));
+  background: var(--dsw-alias-bg-base);
   border: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.1));
   box-shadow:
     0 24px 64px -12px var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, 0.75)),
@@ -865,8 +865,8 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   background: linear-gradient(
     to right,
     transparent 0%,
-    color-mix(in srgb, var(--dsw-alias-bg-primary, #141416) 35%, transparent) 50%,
-    var(--dsw-alias-bg-primary, #141416) 100%
+    color-mix(in srgb, var(--dsw-alias-bg-base) 35%, transparent) 50%,
+    var(--dsw-alias-bg-base) 100%
   );
   pointer-events: none;
   z-index: 6;
@@ -954,7 +954,7 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   font-weight: 700;
   letter-spacing: 2.5px;
   text-transform: uppercase;
-  color: color-mix(in srgb, var(--dsw-alias-label-primary, #e9d5ff) 88%, #c084fc); /* exempt-ui03: 门禁标签辅助色 */
+  color: var(--dsw-alias-label-on-color);
   margin-bottom: 6px;
   opacity: 0.9;
 }
@@ -971,7 +971,7 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   font-weight: 800;
   letter-spacing: -0.8px;
   line-height: 1.05;
-  color: var(--dsw-alias-label-primary, #fff);
+  color: var(--dsw-alias-label-on-color);
   text-shadow: 0 4px 18px rgba(0, 0, 0, 0.5), 0 0 20px color-mix(in srgb, var(--dsw-alias-brand-primary, #a855f7) 30%, transparent); /* exempt-ui03: 品牌大字阴影 */
 }
 .omnimux-login-gate-hero-title,
@@ -984,7 +984,7 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   margin-top: 2px;
   padding-bottom: 6px;
   overflow: visible;
-  background: linear-gradient(180deg, var(--dsw-alias-label-primary, #fff) 30%, color-mix(in srgb, var(--dsw-alias-brand-primary, #e9d5ff) 70%, #fff) 100%); /* exempt-ui03: 文字渐变 */
+  background: linear-gradient(180deg, var(--dsw-alias-label-on-color) 30%, color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, var(--dsw-alias-label-on-color)) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -1001,7 +1001,7 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  background: var(--dsw-alias-bg-primary, #141416);
+  background: var(--dsw-alias-bg-base);
 }
 .omnimux-login-gate-brand {
   display: flex;

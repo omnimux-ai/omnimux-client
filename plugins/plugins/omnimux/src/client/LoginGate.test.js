@@ -244,7 +244,7 @@ describe('HUB_CSS login-gate 1:1 tokens', () => {
     assert.match(styles, /width:\s*820px/)
     assert.match(styles, /height:\s*520px/)
     assert.match(styles, /border-radius:\s*20px/)
-    assert.match(styles, /--dsw-alias-surface-raised/)
+    assert.match(styles, /\.omnimux-login-gate-content\s*\{[^}]*background:\s*var\(--dsw-alias-bg-base\)/)
     assert.match(styles, /\.omnimux-login-gate-hero/)
     assert.match(styles, /width:\s*348px/)
     assert.match(styles, /\.omnimux-login-gate-content/)

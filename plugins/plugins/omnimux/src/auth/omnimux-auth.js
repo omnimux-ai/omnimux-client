@@ -113,13 +113,14 @@ export function parseDeviceTokenResponse(json) {
 }
 
 /**
- * @param {{ fetcher: typeof fetch, url: string, method?: string, headers?: Record<string, string>, body?: unknown }} req
+ * @param {{ fetcher: typeof fetch, url: string, method?: string, headers?: Record<string, string>, body?: unknown, signal?: AbortSignal }} req
  */
 export async function requestJson(req) {
   const response = await req.fetcher(req.url, {
     method: req.method ?? 'POST',
     headers: { Accept: 'application/json', ...req.headers },
     body: req.body === undefined ? undefined : JSON.stringify(req.body),
+    ...(req.signal ? { signal: req.signal } : {}),
   })
   let json = null
   try {
@@ -131,7 +132,7 @@ export async function requestJson(req) {
 }
 
 /**
- * @param {{ fetcher?: typeof fetch, siteBaseUrl: string, clientName?: string }} opts
+ * @param {{ fetcher?: typeof fetch, siteBaseUrl: string, clientName?: string, signal?: AbortSignal }} opts
  */
 export async function startDeviceLogin(opts) {
   const fetcher = opts.fetcher ?? fetch
@@ -141,6 +142,7 @@ export async function startDeviceLogin(opts) {
     url: joinUrl(siteBaseUrl, '/api/user/device/code'),
     headers: { 'Content-Type': 'application/json' },
     body: { client_name: opts.clientName || CLIENT_NAME },
+    signal: opts.signal,
   })
   const parsed = parseDeviceCodeResponse(result.json)
   if (!parsed.ok) {
@@ -152,7 +154,7 @@ export async function startDeviceLogin(opts) {
 }
 
 /**
- * @param {{ fetcher?: typeof fetch, siteBaseUrl: string, deviceCode: string }} opts
+ * @param {{ fetcher?: typeof fetch, siteBaseUrl: string, deviceCode: string, signal?: AbortSignal }} opts
  */
 export async function pollDeviceToken(opts) {
   const fetcher = opts.fetcher ?? fetch
@@ -161,6 +163,7 @@ export async function pollDeviceToken(opts) {
     url: joinUrl(resolveSiteBaseUrl(opts.siteBaseUrl), '/api/user/device/token'),
     headers: { 'Content-Type': 'application/json' },
     body: { device_code: opts.deviceCode, grant_type: GRANT_TYPE },
+    signal: opts.signal,
   })
   if (result.status >= 400 && result.status < 500 && parseDeviceTokenResponse(result.json).kind === 'error') {
     return { kind: 'denied', message: `HTTP ${result.status}` }
@@ -169,7 +172,7 @@ export async function pollDeviceToken(opts) {
 }
 
 /**
- * @param {{ fetcher?: typeof fetch, siteBaseUrl: string, token: string, userId?: string }} opts
+ * @param {{ fetcher?: typeof fetch, siteBaseUrl: string, token: string, userId?: string, signal?: AbortSignal }} opts
  */
 export async function fetchSelf(opts) {
   const fetcher = opts.fetcher ?? fetch
@@ -181,6 +184,7 @@ export async function fetchSelf(opts) {
     url: joinUrl(resolveSiteBaseUrl(opts.siteBaseUrl), '/api/user/self'),
     method: 'GET',
     headers,
+    signal: opts.signal,
   })
   if (result.status === 401) {
     const error = new Error('authentication failed')

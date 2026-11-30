@@ -211,13 +211,20 @@ describe('auth-gate store', () => {
     t.after(() => { globalThis.window = previousWindow; resetAuthGate() })
     const polls = []
     let flow = 0
+    const deadlines = []
+    t.mock.method(AbortSignal, 'timeout', () => {
+      const deadline = new AbortController()
+      deadlines.push(deadline)
+      return deadline.signal
+    })
     t.mock.method(globalThis, 'fetch', async (path, request) => {
       if (path === '/omnimux/auth/login') {
         return Response.json({ flow_id: `flow-${++flow}`, interval: 1 })
       }
       assert.equal(path, '/omnimux/auth/poll')
-      return new Promise(resolve => {
-        polls.push({ flowId: JSON.parse(request.body).flow_id, resolve })
+      return new Promise((resolve, reject) => {
+        request.signal?.addEventListener('abort', () => reject(request.signal.reason), { once: true })
+        polls.push({ flowId: JSON.parse(request.body).flow_id, resolve, signal: request.signal })
       })
     })
     const flush = () => new Promise(resolve => setImmediate(resolve))
@@ -234,9 +241,10 @@ describe('auth-gate store', () => {
     assert.deepEqual(polls.map(poll => poll.flowId), ['flow-1'])
     t.mock.timers.tick(2000)
     assert.equal(polls.length, 1)
-    polls[0].resolve(Response.json({ kind: 'expired' }, { status: 410 }))
+    assert.ok(polls[0].signal, 'A stalled poll must have a deadline')
+    deadlines.at(-1).abort(new DOMException('Poll timed out', 'TimeoutError'))
     await flush()
-    assert.equal(gate.getSnapshot().phase, 'expired')
+    assert.equal(gate.getSnapshot().phase, 'error')
     gate.retry()
     await flush()
     t.mock.timers.tick(1000)

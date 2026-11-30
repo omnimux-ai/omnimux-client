@@ -27,7 +27,7 @@ describe('NativeRuntimeSetup (#77)', () => {
     assert.equal(hasAnyChannelChoice({ runtimeKeyEndpoint: 'https://example.test' }), true)
     assert.equal(hasAnyChannelChoice({ runtimeMode: '', runtimeAgentId: '', byokProviders: [], runtimeKeyEndpoint: '' }), false)
     assert.equal(describeRuntimeGuide({}).visible, true)
-    assert.match(source, /if \(!ready \|\| dismissed \|\| completed \|\| hasAnyChannelChoice\(value, snapshot\.user\)\) return null/)
+    assert.match(source, /ready && hasAnyChannelChoice\(value, snapshot\.user\)/)
   })
 
   it('provides official signed-out and signed-in actions through the auth gate', () => {
@@ -57,7 +57,7 @@ describe('NativeRuntimeSetup (#77)', () => {
 
   it('returns null after a successful mode write', () => {
     assert.match(source, /setCompleted\(true\)/)
-    assert.match(source, /completed \|\| hasAnyChannelChoice/)
+    assert.match(source, /if \(dismissed \|\| completed \|\|/)
     assert.match(source, /data-omnimux-native-runtime/)
     assert.doesNotMatch(source, /createPortal/)
   })

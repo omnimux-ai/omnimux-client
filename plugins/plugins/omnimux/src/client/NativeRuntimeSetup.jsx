@@ -21,6 +21,10 @@ function useSettingsSnapshot(scope) {
   )
 }
 
+function settingsReady(snapshot) {
+  return snapshot?.status === 'ready' || (snapshot?.status === undefined && snapshot?.value !== undefined)
+}
+
 /**
  * First-run OmniMux sign-in and alternate model setup on the native onboarding surface.
  */
@@ -33,9 +37,7 @@ export function NativeRuntimeSetup({
 }) {
   const snapshot = useSettingsSnapshot(scope)
   const value = snapshot && typeof snapshot.value === 'object' && snapshot.value ? snapshot.value : {}
-  const ready = snapshot && typeof snapshot === 'object'
-    ? snapshot.status === 'ready' || (!('status' in snapshot) && snapshot.value !== undefined)
-    : false
+  const ready = settingsReady(snapshot)
   const { state: auth, recheck } = useOmnimuxAuth()
   const [mode, setMode] = useState('official')
   const [busy, setBusy] = useState(false)
@@ -73,6 +75,17 @@ export function NativeRuntimeSetup({
     }
   }, [t])
 
+  const completeOfficial = () => {
+    const current = scope?.getSnapshot?.()
+    if (settingsReady(current)) {
+      if (hasAnyChannelChoice(current.value, current.user)) setCompleted(true)
+      else void finish('official')
+    } else {
+      onRuntimeReady?.()
+      setCompleted(true)
+    }
+  }
+
   const loginOfficial = () => {
     if (busy) return
     setError('')
@@ -90,22 +103,27 @@ export function NativeRuntimeSetup({
       onSuccess: (profile) => {
         if (profile?.logged_in !== true) { loginFailed(); return }
         void recheck()
-        void finish('official')
+        completeOfficial()
       },
       onCancel: () => { setBusy(false) },
     }).catch(loginFailed)
   }
 
-  if (!ready || dismissed || completed || hasAnyChannelChoice(value, snapshot.user)) return null
+  if (dismissed || completed || (ready && hasAnyChannelChoice(value, snapshot.user))) return null
+  if (!ready && !onRuntimeReady) return null
 
-  const official = mode === 'official'
+  const official = !ready || mode === 'official'
   const loggedIn = auth.phase === 'ready'
   const select = (next) => {
     setMode(next)
     setError('')
     setNotice('')
   }
-  const skip = () => { if (!busy) setDismissed(true) }
+  const skip = () => {
+    if (busy) return
+    if (!ready) onRuntimeReady?.()
+    setDismissed(true)
+  }
   const back = official ? undefined : () => select('official')
 
   return renderSurface(
@@ -113,7 +131,7 @@ export function NativeRuntimeSetup({
       <div className="omnimux-native-runtime-page" data-omnimux-native-runtime="">
         <header className="omnimux-native-runtime-header">
           <h1>{t(official ? 'runtime.startTitle' : mode === 'agent' ? 'runtime.agent' : 'runtime.key')}</h1>
-          {official && <p>{t('runtime.officialHint')}</p>}
+          {official && <p>{t(ready ? 'runtime.officialHint' : 'runtime.settingsUnavailable')}</p>}
         </header>
 
         {official && <div className="omnimux-native-runtime-actions">
@@ -122,18 +140,18 @@ export function NativeRuntimeSetup({
               variant="primary"
               className="omnimux-native-runtime-signin"
               disabled={busy || auth.phase === 'checking'}
-              onClick={loggedIn ? () => { void finish('official') } : loginOfficial}
+              onClick={loggedIn ? completeOfficial : loginOfficial}
             >
               {loggedIn ? t('runtime.officialContinueLogged') : t('runtime.officialCta')}
             </Button>
           </div>
-          <div className="omnimux-native-runtime-alternatives" role="group" aria-label={t('runtime.title')}>
+          {ready && <div className="omnimux-native-runtime-alternatives" role="group" aria-label={t('runtime.title')}>
             <Button variant="outline" disabled={busy} onClick={() => select('agent')}>{t('runtime.agent')}</Button>
             <Button variant="outline" disabled={busy} onClick={() => select('key')}>{t('runtime.key')}</Button>
-          </div>
+          </div>}
         </div>}
 
-        {mode === 'agent' ? (
+        {ready && mode === 'agent' ? (
           <section>
             <AgentPanel
               t={t}
@@ -152,7 +170,7 @@ export function NativeRuntimeSetup({
           </section>
         ) : null}
 
-        {mode === 'key' ? (
+        {ready && mode === 'key' ? (
           <section>
             <TextKeyPanel
               t={t}

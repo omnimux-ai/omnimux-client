@@ -12,8 +12,8 @@
 
 - AC-1　使用空白 Profile 普通启动，首屏可直接登录 OmniMux。DeepSeek 凭据状态不影响 OmniMux 登录按钮。已有 OmniMux 会话可以直接继续。
 - AC-2　显式打开六页桌面设置，分别完成和跳过，两种情况都按相同条件进入 OmniMux 引导。
-- AC-3　打开并取消授权后可重新登录。状态请求超时后可进入登录弹窗，授权过期后可在同一弹窗重试。只接受当前授权的回执。成功后进入工作台并在重启后保留模型来源。
-- AC-4　本地 Agent、自带 API Key、返回和跳过仍可操作。已保存场景渠道的 Profile 直接进入工作台，按 schema 补齐的默认渠道仍显示引导。桌面续接标记写入异常时报告错误并允许继续。覆盖亮色、暗色、授权弹窗与窄视口。
+- AC-3　打开并取消授权后可重新登录。状态请求超时后可进入登录弹窗，授权过期或轮询超时后可在同一弹窗重试。Host 和弹窗忽略已替换的授权。成功后进入工作台并在重启后保留模型来源。
+- AC-4　本地 Agent、自带 API Key、返回和跳过仍可操作。已保存场景渠道的 Profile 直接进入工作台，按 schema 补齐的默认渠道仍显示引导。桌面续接时即使模型设置暂不可读也可登录或跳过。续接标记写入异常时报告错误并允许继续。在亮色和暗色窄视口中，授权标题和正文可读。
 
 ## 证伪方式
 
@@ -26,6 +26,9 @@
 - `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` :: `a failed runtime mode write keeps the page and shows the error`
   - 原断言通过「官方」卡片和 DeepSeek 凭据夹具到达官方操作。首屏直接提供登录，OmniMux 状态路由决定已登录提示。新回归覆盖首屏、已有会话、授权取消和成功落盘，以及写入失败时继续显示引导。已有模型来源仍绕过引导。
 - `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.test.js` :: `skips for every configured channel and shows the page for a fresh install`
-  - 原断言只匹配解析后的设置。更新断言覆盖原始用户设置，行为用例区分预填默认渠道与用户已保存的场景渠道。
+- `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.test.js` :: `returns null after a successful mode write`
+  - 原断言匹配同一退出条件的字面形式。首屏支持模型设置暂不可读的续接，判断渠道时也读取原始用户设置。行为用例区分预填默认渠道与已保存渠道，并验证运行方式保存成功后关闭引导。
 - `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.test.js` :: `skip is local only and never writes runtimeMode`
   - 原断言包含三卡布局的 CSS 类。首屏改为登录操作和两个补充入口。静态检查匹配当前布局，行为用例继续断言跳过不写运行方式。
+- `plugins/plugins/omnimux/src/client/LoginGate.test.js` :: `scopes the 820×520 dialog, 348/472 split, z-index 1100`
+  - 原断言查找旧背景变量。弹窗内容和文字改用同一主题的背景及前景，测试检查内容区使用实际宿主主题底色。隔离桌面测量亮色和暗色下的标题及正文对比度。

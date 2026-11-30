@@ -221,6 +221,28 @@ test('offers OmniMux sign-in on entry even with a stored DeepSeek credential', a
   await act(async () => { root.unmount() })
 })
 
+test('keeps sign-in and skip available when the native handoff cannot read model settings', async () => {
+  for (const status of ['loading', 'unavailable']) {
+    const calls = installFetch()
+    const snapshot = { status, value: undefined }
+    const scope = { getSnapshot: () => snapshot, subscribe: () => () => {} }
+    let handoffs = 0
+    const { document, root } = await renderSetup({}, { scope, onRuntimeReady: () => { handoffs++ } })
+    const login = byText(document, '登录 OmniMux')
+    const skip = byText(document, '跳过')
+    const disabled = login?.disabled
+    if (login && skip) {
+      window.__omnimuxAuth = { ensureLogin: async ({ onSuccess }) => onSuccess({ logged_in: true }) }
+      await click(login)
+    }
+    await act(async () => { root.unmount() })
+    assert.ok(login && skip, `Native handoff keeps recovery actions when settings are ${status}`)
+    assert.equal(disabled, false)
+    assert.equal(handoffs, 1)
+    assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
+  }
+})
+
 test('uses an existing OmniMux session without launching authorization again', async () => {
   const calls = installFetch({ signedIn: true })
   const { document, root } = await renderSetup()
