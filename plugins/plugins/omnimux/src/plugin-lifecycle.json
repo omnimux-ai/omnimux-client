@@ -3,6 +3,10 @@
     "stage": "alpha",
     "toolPrefixes": ["omnimux_accounts_"]
   },
+  "omnimux-bots": {
+    "stage": "alpha",
+    "toolPrefixes": ["omnimux_bot_"]
+  },
   "omnimux-publish": {
     "stage": "alpha",
     "toolPrefixes": ["omnimux_publish_"]

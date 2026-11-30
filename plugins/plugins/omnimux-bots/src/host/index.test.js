@@ -1,0 +1,385 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createBotRuntime } from './index.js'
+
+function fixture() {
+  const state = {
+    saved: undefined, controllers: new Map(), live: new Map(), persisted: new Map(),
+    calls: [], handlers: new Map(), leases: 0, opens: 0, closes: 0,
+  }
+  const directory = '/fixture/project'
+  const workspace = { path: directory, status: async () => 'ok' }
+  const emit = (event, agent) => {
+    for (const listener of state.handlers.get(event) ?? []) listener({ agent })
+  }
+  const resume = session => {
+    if (state.controllers.has(session.header.id)) return state.controllers.get(session.header.id)
+    const id = session.header.id
+    const prompts = new Set()
+    const tools = new Map()
+    const agent = {
+      id, session, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, prompts, tools,
+      ctx: {
+        systemPrompt: { section(section) { prompts.add(section); return () => prompts.delete(section) } },
+        tools: {
+          register(definition, options) {
+            assert.ok(!tools.has(definition.name))
+            tools.set(definition.name, { definition, options })
+            return () => tools.delete(definition.name)
+          },
+        },
+      },
+    }
+    state.controllers.set(id, agent)
+    state.live.set(id, session)
+    emit('agent/created', agent)
+    return agent
+  }
+  const append = (session, type, data) => session.events.push({ seq: session.events.length, type, data })
+  const ctx = {
+    logger: { warn(message) { assert.fail(message) } },
+    on(event, listener) {
+      const listeners = state.handlers.get(event) ?? new Set()
+      state.handlers.set(event, listeners)
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    agents: { get: id => state.controllers.get(id), list: () => [...state.controllers.values()] },
+    storageDomain: {
+      async open(spec) {
+        state.opens++
+        assert.equal(spec.name, 'omnimux_bots')
+        state.spec = spec
+        return {
+          global: {
+            get: () => spec.global.schema.parse(state.saved ?? spec.global.initial),
+            async set(snapshot) {
+              const next = spec.global.schema.parse(structuredClone(snapshot))
+              await state.beforeSave?.(next)
+              state.saved = next
+            },
+          },
+          async close() { state.closes++ },
+        }
+      },
+    },
+    workspaceRegistry: { get: id => id === 'workspace-fixture' ? workspace : undefined },
+    sessions: {
+      get: id => state.live.get(id),
+      async flush(session) {
+        if (state.flushFailure) return false
+        state.persisted.set(session.header.id, structuredClone(session))
+        return true
+      },
+    },
+    sessionQuery: {
+      async observeSession(id, options) {
+        assert.equal(options.projectionMode, 'none')
+        options.signal?.throwIfAborted()
+        const live = state.live.get(id)
+        const session = live ?? state.persisted.get(id)
+        if (!session) throw Object.assign(new Error('Session not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+        state.leases++
+        const cut = structuredClone(session)
+        return {
+          ...cut, header: live ? live.header : cut.header, source: live ? 'live' : 'prepared', inheritedEventCount: 0,
+          ...(live ? {} : { persistedEventCount: cut.events.length }),
+          [Symbol.dispose]() { state.leases-- },
+        }
+      },
+    },
+    sessionController: {
+      async create(input) {
+        const { sessionId, cwd } = input
+        assert.equal(input.workspaceId, undefined)
+        assert.equal(cwd, directory)
+        assert.ok(Object.values(state.saved.operations).some(op => op.sessionId === sessionId && op.stage === 'provisioning'))
+        assert.ok(!state.persisted.has(sessionId))
+        state.calls.push(['create', sessionId])
+        if (state.replaceIdentity) return { sessionId: 'other-native-session' }
+        const session = { header: { id: sessionId, cwd, isSeeded: false }, events: [] }
+        state.persisted.set(sessionId, structuredClone(session))
+        resume(session)
+        await state.afterCreate?.(sessionId)
+        if (state.createFailure) throw new Error('Native response lost after create')
+        return { sessionId }
+      },
+      async resolveAgent(id) {
+        return { agent: resume(structuredClone(state.persisted.get(id))) }
+      },
+      async rename({ sessionId, title }) {
+        state.calls.push(['rename', sessionId, title])
+        append(state.live.get(sessionId), 'session/title', { title, source: { kind: 'user' } })
+      },
+      async prompt(input, signal) {
+        signal.throwIfAborted()
+        assert.equal(input.mode, 'queue')
+        assert.ok(Object.values(state.saved.operations).some(op => op.sessionId === input.sessionId && op.stage === 'dispatching'))
+        state.calls.push(['prompt', structuredClone(input)])
+        if (state.beforePrompt) await state.beforePrompt(input)
+        const session = state.live.get(input.sessionId) ?? resume(structuredClone(state.persisted.get(input.sessionId))).session
+        const content = state.forcePromptContent ?? input.content
+        const message = { id: input.requestId, content, source: { kind: 'user', rpcId: input.requestId } }
+        append(session, 'agent/inbox/spliced', { inserted: [message] })
+        if (state.promptFailure) throw new Error('Native response lost after enqueue')
+        return { accepted: true }
+      },
+    },
+  }
+  return {
+    state, ctx, workspace,
+    evict() {
+      for (const agent of state.controllers.values()) emit('agent/disposed', agent)
+      state.controllers.clear()
+      state.live.clear()
+    },
+    async proposeStep(agent) {
+      const chain = [...state.handlers.get('agent/pre-step')]
+      const enter = () => Promise.resolve({ kind: 'enter', messages: [] })
+      return chain.reduceRight((next, step) => () => step({ agent }, next), enter)()
+    },
+  }
+}
+
+const newBot = { action: 'createBot', requestId: 'create-bot', name: '内容运营', workspaceId: 'workspace-fixture' }
+const newTask = (botId, extra) => ({ action: 'createTask', requestId: 'create-task', botId, title: '开场评审', ...extra })
+const taskAction = (action, { botId, taskId, sessionId }) => ({ action, requestId: action, botId, taskId, expectedSessionId: sessionId })
+const message = (target, requestId) => ({
+  action: 'send', requestId, botId: target.botId, logicalAddress: `task:${target.taskId}`,
+  expectedSessionId: target.sessionId, text: '请比较两版开场。',
+})
+
+async function makeRuntime(t, model = fixture()) {
+  const runtime = await createBotRuntime(model.ctx)
+  t.after(() => runtime.close())
+  return { ...model, runtime }
+}
+
+test('Bot creation reserves a separate native ID and validates the registered workspace', async t => {
+  const { state, workspace, runtime } = await makeRuntime(t)
+  async function create(request) { return runtime.run(request) }
+  await assert.rejects(create({ ...newBot, workspaceId: 'unknown' }), { code: 'workspace-not-found' })
+  await assert.rejects(create({ ...newBot, cwd: '/arbitrary' }), { code: 'invalid' })
+  workspace.status = async () => 'missing-dir'
+  await assert.rejects(create(newBot), { code: 'workspace-not-found' })
+  assert.deepEqual(state.calls, [])
+  workspace.status = async () => 'ok'
+  const snapshots = []
+  const stop = runtime.subscribe(snapshot => snapshots.push(snapshot))
+  const [first, second] = await Promise.all([create(newBot), create(newBot)])
+  assert.deepEqual(second, first)
+  assert.notEqual(first.botId, first.sessionId)
+  assert.deepEqual(state.calls, [['create', first.sessionId], ['rename', first.sessionId, newBot.name]])
+  assert.deepEqual(snapshots[0].ownedSessionIds, [first.sessionId])
+  assert.deepEqual(snapshots[0].blockedSessionIds, [first.sessionId])
+  assert.deepEqual(snapshots[0].bots, [])
+  assert.deepEqual(snapshots[1].bots[0], {
+    id: first.botId, name: newBot.name, workspaceId: newBot.workspaceId, sessionId: first.sessionId, tasks: [], segments: [],
+  })
+  snapshots[1].bots[0].name = 'mutated response'
+  assert.equal(runtime.snapshot().bots[0].name, newBot.name)
+  await assert.rejects(create({ ...newBot, name: 'Other Bot' }), { code: 'conflict' })
+  stop()
+})
+
+test('a partial native create resumes the reserved ID across a cold restart', async t => {
+  const model = fixture()
+  const { runtime } = await makeRuntime(t, model)
+  model.state.createFailure = true
+  await assert.rejects(runtime.run(newBot), { code: 'unavailable' })
+  const [reserved] = runtime.snapshot().ownedSessionIds
+  assert.deepEqual(runtime.snapshot().bots, [])
+  assert.equal((await model.proposeStep(model.state.controllers.get(reserved))).kind, 'reject')
+  await runtime.close()
+  model.evict()
+  const restarted = await makeRuntime(t, model)
+  const bot = await restarted.runtime.run(newBot)
+  assert.equal(bot.sessionId, reserved)
+  assert.deepEqual(model.state.calls, [['create', reserved], ['rename', reserved, newBot.name]])
+  assert.equal(model.state.leases, 0)
+})
+
+test('an unexpected native create identity is never adopted or renamed', async t => {
+  const { state, runtime } = await makeRuntime(t)
+  state.replaceIdentity = true
+  await assert.rejects(runtime.run(newBot), { code: 'conflict' })
+  await assert.rejects(runtime.run(newBot), { code: 'conflict' })
+  assert.equal(runtime.snapshot().bots.length, 0)
+  assert.ok(!runtime.snapshot().ownedSessionIds.includes('other-native-session'))
+  assert.deepEqual(state.calls.map(([kind]) => kind), ['create'])
+})
+
+test('task rollovers preserve the old log, fence in-flight work and refuse stale delivery', async t => {
+  const { state, runtime, proposeStep } = await makeRuntime(t)
+  const foreground = await runtime.run(newBot)
+  const task = await runtime.run(newTask(foreground.botId, { brief: '试两版开场。' }))
+  await runtime.run(message(task, 'supplement'))
+  const original = structuredClone(state.persisted.get(task.sessionId))
+  const oldAgent = state.controllers.get(task.sessionId)
+  oldAgent.status = 'running'
+  const rotate = taskAction('nextPart', task)
+  await assert.rejects(runtime.run(rotate), { code: 'busy' })
+  assert.deepEqual(runtime.snapshot().ownedSessionIds, [foreground.sessionId, task.sessionId])
+  oldAgent.status = 'idle'
+  let entered
+  state.beforeSave = async next => {
+    if (next.bots[task.botId]?.tasks[0].segments.length === 1) entered = await proposeStep(oldAgent)
+  }
+  const { sessionId } = await runtime.run(rotate)
+  assert.deepEqual(entered, { kind: 'reject' })
+  assert.equal((await proposeStep(oldAgent)).kind, 'reject')
+  assert.equal((await proposeStep(state.controllers.get(foreground.sessionId))).kind, 'enter')
+  assert.deepEqual(state.persisted.get(task.sessionId), original)
+  const before = runtime.snapshot().bots[0]
+  assert.equal(before.sessionId, foreground.sessionId)
+  assert.equal(before.tasks[0].sessionId, sessionId)
+  assert.equal(before.tasks[0].segments[0].sessionId, task.sessionId)
+  await assert.rejects(runtime.run(message(task, 'stale-send')), { code: 'stale' })
+  assert.deepEqual(await runtime.run(message(task, 'supplement')), { sessionId: task.sessionId })
+  await runtime.run(taskAction('finishTask', { ...task, sessionId }))
+  assert.deepEqual(new Set(runtime.snapshot().blockedSessionIds), new Set([task.sessionId, sessionId]))
+  assert.equal(runtime.snapshot().bots[0].tasks[0].status, 'done')
+  await assert.rejects(runtime.run(message({ ...task, sessionId }, 'closed-send')), { code: 'stale' })
+  assert.deepEqual(state.calls.filter(([kind]) => kind === 'prompt').map(([, input]) => input.sessionId), [task.sessionId, task.sessionId])
+})
+
+test('a task can start running during successor provisioning and the same retry completes the rollover', async t => {
+  const { state, runtime } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const agent = state.controllers.get(task.sessionId)
+  state.afterCreate = () => { agent.status = 'running' }
+  const rotate = taskAction('nextPart', task)
+  await assert.rejects(runtime.run(rotate), { code: 'busy' })
+  const [reserved] = runtime.snapshot().blockedSessionIds
+  assert.equal(runtime.snapshot().bots[0].tasks[0].sessionId, task.sessionId)
+  agent.status = 'idle'
+  assert.deepEqual(await runtime.run(rotate), { sessionId: reserved })
+  assert.equal(state.calls.filter(([kind]) => kind === 'create').length, 3)
+  assert.equal(state.calls.filter(([kind, id]) => kind === 'rename' && id === reserved).length, 1)
+})
+
+test('a queued send behind a committing finish returns stale before native admission', async t => {
+  const { state, runtime } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  state.beforeSave = async next => {
+    if (next.bots[task.botId].tasks[0].status !== 'done') return
+    entered.resolve()
+    await release.promise
+  }
+  const finishing = runtime.run(taskAction('finishTask', task))
+  await entered.promise
+  const sending = assert.rejects(runtime.run(message(task, 'late')), { code: 'stale' })
+  release.resolve()
+  await finishing
+  await sending
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 0)
+})
+
+test('an unflushed delivery keeps its original route and returns a receipt from the cold log', async t => {
+  const model = fixture()
+  const { state, runtime, ctx } = await makeRuntime(t, model)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const request = message(task, 'lost-flush')
+  state.flushFailure = true
+  await assert.rejects(runtime.run(request), { code: 'unknown-delivery' })
+  state.flushFailure = false
+  // Native background persistence lands after the caller's flush failed.
+  await ctx.sessions.flush(ctx.sessions.get(task.sessionId))
+  const next = await runtime.run(taskAction('nextPart', task))
+  await runtime.close()
+  model.evict()
+  const { runtime: restarted } = await makeRuntime(t, model)
+  assert.deepEqual(await restarted.run(request), { sessionId: task.sessionId })
+  assert.equal(restarted.snapshot().bots[0].tasks[0].sessionId, next.sessionId)
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
+  assert.equal(state.leases, 0)
+})
+
+test('a missing post-crash admission stays unknown and cannot reroute to a replacement', async t => {
+  const model = fixture()
+  const { state, runtime } = await makeRuntime(t, model)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const request = message(task, 'uncertain')
+  state.flushFailure = true
+  await assert.rejects(runtime.run(request), { code: 'unknown-delivery' })
+  await runtime.close()
+  model.evict()
+  state.flushFailure = false
+  const { runtime: restarted } = await makeRuntime(t, model)
+  await restarted.run(taskAction('nextPart', task))
+  await assert.rejects(restarted.run(request), { code: 'unknown-delivery' })
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
+  await assert.rejects(restarted.run({ ...request, text: 'changed' }), { code: 'conflict' })
+})
+
+test('acceptance after a lost RPC response needs the matching native payload to be flushed', async t => {
+  const { state, runtime } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  state.promptFailure = true
+  assert.deepEqual(await runtime.run(message(task, 'lost-ack')), { sessionId: task.sessionId })
+  state.promptFailure = false
+  state.forcePromptContent = [{ type: 'text', text: 'An unrelated native prompt' }]
+  const request = message(task, 'wrong-payload')
+  await assert.rejects(runtime.run(request), { code: 'unknown-delivery' })
+  await assert.rejects(runtime.run(request), { code: 'unknown-delivery' })
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 2)
+})
+
+test('an unknown durable write quarantines the runtime and its current Bot sessions', async t => {
+  const { state, runtime, proposeStep } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  state.beforeSave = () => { throw Object.assign(new Error('Storage check failed'), { code: 'unknown-state' }) }
+  await assert.rejects(runtime.run(taskAction('finishTask', task)), { code: 'unavailable' })
+  assert.throws(runtime.snapshot, { code: 'unavailable' })
+  await assert.rejects(runtime.run(message(task, 'after-storage-error')), { code: 'unavailable' })
+  assert.deepEqual(await proposeStep(state.controllers.get(task.sessionId)), { kind: 'reject' })
+})
+
+test('a client disconnect after admission starts cannot cancel work or duplicate it', async t => {
+  const { state, runtime } = await makeRuntime(t)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const controller = new AbortController()
+  const request = message(task, 'disconnect')
+  state.beforePrompt = () => { controller.abort() }
+  assert.deepEqual(await runtime.run(request, controller.signal), { sessionId: task.sessionId })
+  assert.deepEqual(await runtime.run(request), { sessionId: task.sessionId })
+  await assert.rejects(runtime.run(message(task, 'already-aborted'), controller.signal), { name: 'AbortError' })
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
+})
+
+test('a Bot start-task tool is scoped, authority-bound, idempotent, and disposed on close', async t => {
+  const { state, runtime } = await makeRuntime(t)
+  const foreground = await runtime.run(newBot)
+  const agent = state.controllers.get(foreground.sessionId)
+  const [prompt] = agent.prompts
+  assert.match(prompt.text({ session: agent.session }), /内容运营/u)
+  assert.equal(prompt.text({ session: { header: { id: agent.id } } }), '')
+  const { definition, options } = agent.tools.get('omnimux_bot_start_task')
+  assert.equal(options.when({ agent }), true)
+  assert.equal(options.when({ agent: { id: agent.id } }), false)
+  const args = { title: '镜头交接', brief: '汇总两版开场' }
+  const exec = { agent, callId: 'first-tool-call', signal: new AbortController().signal }
+  await assert.rejects(definition.execute(args, { ...exec, agent: undefined }), { code: 'stale' })
+  const first = await definition.execute(args, exec)
+  assert.deepEqual(await definition.execute(args, exec), first)
+  assert.equal(first.botId, foreground.botId)
+  const taskAgent = state.controllers.get(first.sessionId)
+  assert.deepEqual([...taskAgent.tools.keys()], [])
+  assert.match([...taskAgent.prompts][0].text({ session: taskAgent.session }), /镜头交接/u)
+  assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
+  await assert.rejects(runtime.run(newTask(first.botId, { requestId: 'tool:reserved' })), { code: 'invalid' })
+  await runtime.close()
+  assert.equal(state.closes, 1)
+  assert.equal(agent.tools.size, 0)
+  assert.equal(taskAgent.prompts.size, 0)
+  for (const handlers of state.handlers.values()) assert.equal(handlers.size, 0)
+})

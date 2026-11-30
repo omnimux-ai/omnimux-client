@@ -1,0 +1,126 @@
+import { BotError } from './state.js'
+
+function assertSession(header, sessionId) {
+  if (header?.id !== sessionId || header.origin === 'subagent' || header.isSeeded) {
+    throw new BotError('unavailable', 'The native Bot session identity could not be verified.')
+  }
+}
+
+async function observe(ctx, sessionId, signal) {
+  try {
+    return await ctx.sessionQuery.observeSession(sessionId, { projectionMode: 'none', signal })
+  } catch (cause) {
+    if (cause?.code === 'SESSION_QUERY_SESSION_NOT_FOUND') return undefined
+    throw cause
+  }
+}
+
+export async function resolveWorkspace(ctx, workspaceId) {
+  const workspace = ctx.workspaceRegistry.get(workspaceId)
+  if (!workspace || await workspace.status() !== 'ok' || ctx.workspaceRegistry.get(workspaceId) !== workspace) {
+    throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
+  }
+  return workspace
+}
+
+/** A false barrier means no persistence listener acknowledged the write. */
+async function flush(ctx, session) {
+  if (!await ctx.sessions.flush(session)) {
+    throw new BotError('unavailable', 'The Bot session could not be flushed to storage.')
+  }
+}
+
+export async function provisionSession(ctx, { sessionId, workspaceId, title }, signal) {
+  const workspace = await resolveWorkspace(ctx, workspaceId)
+  let alreadyTitled = false
+  // The reservation predates the native write. A cold exact-ID read lets a retry
+  // recover a partial create without asking create() to reuse a blank Session.
+  const existing = await observe(ctx, sessionId, signal)
+  if (existing) {
+    try {
+      assertSession(existing.header, sessionId)
+      if (existing.header.cwd !== workspace.path) {
+        throw new BotError('conflict', 'The reserved Bot session belongs to a different directory.')
+      }
+      alreadyTitled = existing.events.some(event => event.type === 'session/title' && event.data.source.kind === 'user')
+    } finally {
+      existing[Symbol.dispose]()
+    }
+    const resolution = await ctx.sessionController.resolveAgent(sessionId)
+    if (resolution.error) throw resolution.error
+    if (resolution.agent?.id !== sessionId) {
+      throw new BotError('unavailable', 'The native Bot agent identity could not be verified.')
+    }
+  } else {
+    // A working directory gives the Agent its project context without enrolling
+    // it as a candidate for native Workspace blank-session reuse.
+    if (ctx.workspaceRegistry.get(workspaceId) !== workspace) {
+      throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
+    }
+    const created = await ctx.sessionController.create({ sessionId, cwd: workspace.path })
+    if (created.sessionId !== sessionId) {
+      throw new BotError('conflict', 'The native host returned an unexpected Bot session identity.')
+    }
+  }
+  const session = ctx.sessions.get(sessionId)
+  assertSession(session?.header, sessionId)
+  if (session.header.cwd !== workspace.path) {
+    throw new BotError('conflict', 'The Bot session directory could not be verified.')
+  }
+  if (!alreadyTitled) await ctx.sessionController.rename({ sessionId, title })
+  await flush(ctx, session)
+}
+
+/** Recover first acceptance of one operation from its original native Session. */
+async function findAdmission(ctx, sessionId, requestId, text, signal) {
+  const observed = await observe(ctx, sessionId, signal)
+  if (!observed) return false
+  try {
+    assertSession(observed.header, sessionId)
+    const live = observed.source === 'live'
+    const session = live ? ctx.sessions.get(sessionId) : undefined
+    // Do not flush a replacement instance for proof read from the old writer.
+    if (live && session?.header !== observed.header) return false
+    const cutoff = live ? observed.events.length : observed.persistedEventCount
+    if (!Number.isSafeInteger(cutoff)) return false
+    const seen = new Set()
+    for (let i = 0; i < cutoff; i++) {
+      const event = observed.events[i]
+      const messages = event.type === 'agent/inbox/spliced' ? event.data.inserted
+        : event.type === 'user/message' ? [event.data] : []
+      for (const message of messages) {
+        if (seen.has(message.id)) continue
+        seen.add(message.id)
+        if (i < observed.inheritedEventCount || message.source.kind !== 'user' || message.source.rpcId !== requestId) continue
+        const [part] = message.content
+        if (message.content.length !== 1 || part.type !== 'text' || part.text !== text) return false
+        if (session) await flush(ctx, session)
+        return true
+      }
+    }
+    return false
+  } finally {
+    observed[Symbol.dispose]()
+  }
+}
+
+/** Native acceptance and durable acknowledgement are separate operations. */
+export async function deliver(ctx, { sessionId, requestId, text, recover }, signal) {
+  try {
+    if (!recover) {
+      try {
+        await ctx.sessionController.prompt({
+          sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }],
+        }, signal)
+      } catch (cause) {
+        // Native admission can throw after accepting the prompt.
+        if (await findAdmission(ctx, sessionId, requestId, text, signal)) return
+        throw cause
+      }
+    }
+    if (await findAdmission(ctx, sessionId, requestId, text, signal)) return
+  } catch (cause) {
+    throw new BotError('unknown-delivery', 'The original Bot session has no verified delivery acknowledgement.', { cause })
+  }
+  throw new BotError('unknown-delivery', 'The original Bot session has no verified delivery acknowledgement.')
+}

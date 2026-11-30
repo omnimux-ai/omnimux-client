@@ -19,6 +19,7 @@
     "beta": [
       "omnimux-accounts",
       "omnimux-analytics",
+      "omnimux-bots",
       "omnimux-publish",
       "omnimux-video"
     ],

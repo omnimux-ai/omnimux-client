@@ -14,6 +14,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { desktopPluginSpecs } from './desktop-plugin-specs.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const desktopDir = join(repoRoot, 'app', 'dsh-desktop-next')
@@ -30,9 +31,7 @@ function readJson(path) {
 
 function pluginSpecs() {
   const manifest = readJson(join(desktopDir, 'package.json'))
-  return Object.entries(manifest.dependencies ?? {})
-    .filter(([name]) => name.startsWith('omnimux'))
-    .sort(([a], [b]) => a.localeCompare(b))
+  return desktopPluginSpecs(manifest.dependencies)
 }
 
 function resolvePlugin(name, spec) {
@@ -47,6 +46,7 @@ function outputRequirements(manifest) {
   const main = typeof manifest.main === 'string' ? manifest.main.replace(/^\.\//u, '') : undefined
   if (main !== undefined && !main.startsWith('src/')) outputs.add(main)
   for (const pattern of manifest.files ?? []) {
+    if (pattern.startsWith('!')) continue
     const entry = pattern.replace(/^\.\//u, '')
     if (entry.startsWith('src/') || entry.startsWith('scripts/') || entry.endsWith('/') || !/\.(?:c|m)?js$/u.test(entry)) continue
     // Root build-time configs are inputs, not generated outputs; comparing
@@ -74,7 +74,6 @@ function trackedSourceMtime(directory) {
 
 let failed = 0
 const specs = pluginSpecs()
-if (specs.length !== 13) fail(`expected 13 omnimux dependencies, found ${specs.length}`)
 
 for (const [name, spec] of specs) {
   const { target, rel } = resolvePlugin(name, spec)

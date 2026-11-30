@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Generate or verify `bundle.lock.json`: the 13 active OmniMux plugins the
- * desktop shell consumes, resolved from this repository (never from npm).
+ * Generate or verify `bundle.lock.json` for the OmniMux plugins resolved
+ * from this repository by the desktop shell.
  *
  * Usage:
  *   node scripts/bundle-lock.mjs          # write bundle.lock.json
@@ -12,6 +12,7 @@ import { existsSync, lstatSync, readFileSync, readlinkSync, writeFileSync } from
 import { spawnSync } from 'node:child_process'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { desktopPluginSpecs } from './desktop-plugin-specs.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const desktopDir = join(repoRoot, 'app', 'dsh-desktop-next')
@@ -32,9 +33,7 @@ function readJson(path) {
 
 function pluginSpecs() {
   const manifest = readJson(manifestPath)
-  const specs = Object.entries(manifest.dependencies ?? {}).filter(([name]) => name.startsWith('omnimux'))
-  if (specs.length !== 13) fail(`expected 13 omnimux dependencies in ${relative(repoRoot, manifestPath)}, found ${specs.length}`)
-  return specs.sort(([a], [b]) => a.localeCompare(b))
+  return desktopPluginSpecs(manifest.dependencies)
 }
 
 function resolvePluginPath(name, spec) {

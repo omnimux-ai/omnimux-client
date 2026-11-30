@@ -329,6 +329,9 @@ export function apply(ctx) {
         openWebSocket: path => connectionCtx.connection.openWebSocket(path),
       })
       const uninstall = installHubEventsGlobal(eventsClient)
+      const disposeEventService = connectionCtx.reflect?.provide?.('omnimuxHubEventClient', {
+        subscribe: eventsClient.subscribe,
+      })
       const generationBinding = connectionCtx.inject(['sessions'], (inner) => {
         inner.effect(() => {
           const feedback = createGenerationFeedback({ sessions: inner.sessions, store: getGlobalMediaViewerStore(), getUiContext, eventsClient, getSubmittedCanvasText, subscribeSubmittedCanvasText })
@@ -342,6 +345,7 @@ export function apply(ctx) {
       return () => {
         void hmr.dispose()
         void generationBinding.dispose()
+        void disposeEventService?.()
         eventsClient.disconnect()
         uninstall()
       }

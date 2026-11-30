@@ -1,0 +1,2956 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniMux 工作台</title>
+<style>/* Figma font-weight 510 (an SF Pro variable-font weight) always renders as
+   font-weight: 500 in this UI — non-variable webfonts snap intermediate
+   weights unpredictably across platforms. */
+body {
+  --dsw-static-amber-100: rgb(254, 245, 231);
+  --dsw-static-amber-400: rgb(247, 173, 49);
+  --dsw-static-amber-500: rgb(245, 158, 11);
+  --dsw-static-amber-600: rgb(221, 134, 41);
+  --dsw-static-amber-900: rgb(39, 36, 31);
+  --dsw-static-blue-100: rgb(219, 234, 254);
+  --dsw-static-blue-300: rgb(147, 197, 253);
+  --dsw-static-blue-400: rgb(96, 165, 250);
+  --dsw-static-blue-450: rgb(77, 147, 248);
+  --dsw-static-blue-500: rgb(59, 130, 246);
+  --dsw-static-blue-50: rgb(239, 246, 255);
+  --dsw-static-blue-50p: rgb(234, 243, 255);
+  --dsw-static-blue-600: rgb(37, 99, 235);
+  --dsw-static-blue-75: rgb(229, 240, 255);
+  --dsw-static-blue-800: rgb(30, 64, 175);
+  --dsw-static-blue-900: rgb(14, 48, 116);
+  --dsw-static-blue-950: rgb(23, 37, 84);
+  --dsw-static-deepseek-100: rgb(228, 237, 253);
+  --dsw-static-deepseek-200: rgb(211, 226, 255);
+  --dsw-static-deepseek-300: rgb(183, 200, 254);
+  /* Brightened from the platform rgb(103, 158, 254) at the designer's request: legibility on the dark toast surface. */
+  --dsw-static-deepseek-400: rgb(122, 170, 255);
+  --dsw-static-deepseek-450: rgb(86, 134, 254);
+  --dsw-static-deepseek-500: rgb(65, 118, 230);
+  --dsw-static-deepseek-50: rgb(237, 243, 254);
+  --dsw-static-deepseek-600: rgb(72, 104, 178);
+  --dsw-static-deepseek-700-delete: rgb(47, 76, 143);
+  --dsw-static-deepseek-800: rgb(52, 65, 91);
+  --dsw-static-deepseek-900: rgb(40, 49, 66);
+  --dsw-static-green-100: rgb(230, 250, 237);
+  --dsw-static-green-400: rgb(78, 209, 126);
+  --dsw-static-green-500: rgb(34, 197, 94);
+  --dsw-static-green-500-a08: rgb(34 197 94 / 8%);
+  --dsw-static-green-500-a12: rgb(34 197 94 / 12%);
+  --dsw-static-green-900: rgb(35, 60, 44);
+  --dsw-static-neutral-00: rgb(255, 255, 255);
+  --dsw-static-neutral-1000: rgb(0, 0, 0);
+  --dsw-static-neutral-100: rgb(245, 245, 245);
+  --dsw-static-neutral-150: rgb(237, 237, 237);
+  --dsw-static-neutral-200: rgb(229, 229, 229);
+  --dsw-static-neutral-250: rgb(220, 220, 220);
+  --dsw-static-neutral-300: rgb(212, 212, 212);
+  --dsw-static-neutral-400: rgb(162, 164, 166);
+  --dsw-static-neutral-500: rgb(127, 130, 135);
+  --dsw-static-neutral-50: rgb(250, 250, 250);
+  --dsw-static-neutral-550: rgb(101, 103, 107);
+  --dsw-static-neutral-600: rgb(84, 85, 87);
+  --dsw-static-neutral-700: rgb(60, 60, 61);
+  --dsw-static-neutral-800: rgb(41, 41, 41);
+  --dsw-static-neutral-850: rgb(33, 33, 35);
+  --dsw-static-neutral-900: rgb(15, 15, 15);
+  --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
+  --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
+  --dsw-static-neutral-bluish-100: rgb(235, 238, 242);
+  --dsw-static-neutral-bluish-150: rgb(233, 236, 242);
+  --dsw-static-neutral-bluish-200: rgb(225, 229, 238);
+  --dsw-static-neutral-bluish-300: rgb(207, 211, 214);
+  --dsw-static-neutral-bluish-310: rgb(202, 210, 219);
+  --dsw-static-neutral-bluish-400: rgb(173, 178, 184);
+  --dsw-static-neutral-bluish-500: rgb(151, 157, 166);
+  --dsw-static-neutral-bluish-50: rgb(249, 250, 251);
+  --dsw-static-neutral-bluish-55: rgb(245, 247, 250);
+  --dsw-static-neutral-bluish-600: rgb(129, 133, 140);
+  --dsw-static-neutral-bluish-60: rgb(245, 246, 247);
+  --dsw-static-neutral-bluish-700: rgb(97, 102, 107);
+  --dsw-static-neutral-bluish-750: rgb(67, 69, 74);
+  --dsw-static-neutral-bluish-75: rgb(241, 243, 245);
+  --dsw-static-neutral-bluish-800: rgb(53, 54, 56);
+  --dsw-static-neutral-bluish-850: rgb(44, 44, 46);
+  --dsw-static-neutral-bluish-875: rgb(35, 35, 36);
+  --dsw-static-neutral-bluish-900: rgb(27, 27, 28);
+  --dsw-static-neutral-bluish-90: rgb(237, 240, 244);
+  --dsw-static-neutral-bluish-950: rgb(21, 21, 23);
+  --dsw-static-red-100: rgb(254, 226, 226);
+  --dsw-static-red-400: rgb(242, 90, 90);
+  --dsw-static-red-400-a12: rgb(242 90 90 / 12%);
+  --dsw-static-red-500: rgb(239, 68, 68);
+  --dsw-static-red-50: rgb(254, 242, 242);
+  --dsw-static-red-600: rgb(236, 19, 19);
+  --dsw-static-red-600-a08: rgb(236 19 19 / 8%);
+  --dsw-static-red-900: rgb(87, 12, 12);
+  --dsw-static-violet-400: rgb(167, 139, 250);
+  --dsw-static-violet-600: rgb(124, 58, 237);
+}
+
+body[data-ds-dark-theme] {
+  --dsw-static-amber-100: rgb(254, 245, 231);
+  --dsw-static-amber-400: rgb(247, 173, 49);
+  --dsw-static-amber-500: rgb(245, 158, 11);
+  --dsw-static-amber-600: rgb(221, 134, 41);
+  --dsw-static-amber-900: rgb(39, 36, 31);
+  --dsw-static-blue-100: rgb(219, 234, 254);
+  --dsw-static-blue-300: rgb(147, 197, 253);
+  --dsw-static-blue-400: rgb(96, 165, 250);
+  --dsw-static-blue-450: rgb(77, 147, 248);
+  --dsw-static-blue-500: rgb(59, 130, 246);
+  --dsw-static-blue-50: rgb(239, 246, 255);
+  --dsw-static-blue-50p: rgb(234, 243, 255);
+  --dsw-static-blue-600: rgb(37, 99, 235);
+  --dsw-static-blue-75: rgb(229, 240, 255);
+  --dsw-static-blue-800: rgb(30, 64, 175);
+  --dsw-static-blue-900: rgb(14, 48, 116);
+  --dsw-static-blue-950: rgb(23, 37, 84);
+  --dsw-static-deepseek-100: rgb(228, 237, 253);
+  --dsw-static-deepseek-200: rgb(211, 226, 255);
+  --dsw-static-deepseek-300: rgb(183, 200, 254);
+  /* Brightened from the platform rgb(103, 158, 254) at the designer's request: legibility on the dark toast surface. */
+  --dsw-static-deepseek-400: rgb(122, 170, 255);
+  --dsw-static-deepseek-450: rgb(86, 134, 254);
+  --dsw-static-deepseek-500: rgb(65, 118, 230);
+  --dsw-static-deepseek-50: rgb(237, 243, 254);
+  --dsw-static-deepseek-600: rgb(72, 104, 178);
+  --dsw-static-deepseek-700-delete: rgb(47, 76, 143);
+  --dsw-static-deepseek-800: rgb(52, 65, 91);
+  --dsw-static-deepseek-900: rgb(40, 49, 66);
+  --dsw-static-green-100: rgb(230, 250, 237);
+  --dsw-static-green-400: rgb(78, 209, 126);
+  --dsw-static-green-500: rgb(34, 197, 94);
+  --dsw-static-green-500-a08: rgb(34 197 94 / 8%);
+  --dsw-static-green-500-a12: rgb(34 197 94 / 12%);
+  --dsw-static-green-900: rgb(35, 60, 44);
+  --dsw-static-neutral-00: rgb(255, 255, 255);
+  --dsw-static-neutral-1000: rgb(0, 0, 0);
+  --dsw-static-neutral-100: rgb(245, 245, 245);
+  --dsw-static-neutral-150: rgb(237, 237, 237);
+  --dsw-static-neutral-200: rgb(229, 229, 229);
+  --dsw-static-neutral-250: rgb(220, 220, 220);
+  --dsw-static-neutral-300: rgb(212, 212, 212);
+  --dsw-static-neutral-400: rgb(162, 164, 166);
+  --dsw-static-neutral-500: rgb(127, 130, 135);
+  --dsw-static-neutral-50: rgb(250, 250, 250);
+  --dsw-static-neutral-550: rgb(101, 103, 107);
+  --dsw-static-neutral-600: rgb(84, 85, 87);
+  --dsw-static-neutral-700: rgb(60, 60, 61);
+  --dsw-static-neutral-800: rgb(41, 41, 41);
+  --dsw-static-neutral-850: rgb(33, 33, 35);
+  --dsw-static-neutral-900: rgb(15, 15, 15);
+  --dsw-static-neutral-bluish-00: rgb(255, 255, 255);
+  --dsw-static-neutral-bluish-1000: rgb(15, 17, 21);
+  --dsw-static-neutral-bluish-100: rgb(235, 238, 242);
+  --dsw-static-neutral-bluish-150: rgb(233, 236, 242);
+  --dsw-static-neutral-bluish-200: rgb(225, 229, 238);
+  --dsw-static-neutral-bluish-300: rgb(207, 211, 214);
+  --dsw-static-neutral-bluish-310: rgb(202, 210, 219);
+  --dsw-static-neutral-bluish-400: rgb(173, 178, 184);
+  --dsw-static-neutral-bluish-500: rgb(151, 157, 166);
+  --dsw-static-neutral-bluish-50: rgb(249, 250, 251);
+  --dsw-static-neutral-bluish-55: rgb(245, 247, 250);
+  --dsw-static-neutral-bluish-600: rgb(129, 133, 140);
+  --dsw-static-neutral-bluish-60: rgb(249, 250, 251);
+  --dsw-static-neutral-bluish-700: rgb(97, 102, 107);
+  --dsw-static-neutral-bluish-750: rgb(67, 69, 74);
+  --dsw-static-neutral-bluish-75: rgb(241, 243, 245);
+  --dsw-static-neutral-bluish-800: rgb(53, 54, 56);
+  --dsw-static-neutral-bluish-850: rgb(44, 44, 46);
+  --dsw-static-neutral-bluish-875: rgb(35, 35, 36);
+  --dsw-static-neutral-bluish-900: rgb(27, 27, 28);
+  --dsw-static-neutral-bluish-90: rgb(237, 240, 244);
+  --dsw-static-neutral-bluish-950: rgb(21, 21, 23);
+  --dsw-static-red-100: rgb(254, 226, 226);
+  --dsw-static-red-400: rgb(242, 90, 90);
+  --dsw-static-red-400-a12: rgb(242 90 90 / 12%);
+  --dsw-static-red-500: rgb(239, 68, 68);
+  --dsw-static-red-50: rgb(254, 242, 242);
+  --dsw-static-red-600: rgb(236, 19, 19);
+  --dsw-static-red-600-a08: rgb(236 19 19 / 8%);
+  --dsw-static-red-900: rgb(87, 12, 12);
+  --dsw-static-violet-400: rgb(167, 139, 250);
+  --dsw-static-violet-600: rgb(124, 58, 237);
+}
+
+body {
+  --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-document-preview: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-bg-document-selection: color-mix(in srgb, var(--dsw-static-blue-500) 40%, transparent);
+  --dsw-alias-label-document-preview: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.24);
+  --dsw-alias-bg-mask-2: rgba(0, 0, 0, 0.12);
+  --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.48);
+  --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
+  --dsw-alias-bg-mask-drop: rgba(255, 255, 255, 0.7);
+  --dsw-alias-bg-module-platform: var(--dsw-static-neutral-bluish-60);
+  --dsw-alias-bg-multi-select: var(--dsw-static-neutral-bluish-60);
+  --dsw-alias-bg-overlay: var(--dsw-static-neutral-bluish-150);
+  --dsw-alias-bg-skeleton: rgba(0, 0, 0, 0.04);
+  --dsw-alias-border-inverted2: rgba(0, 0, 0, 0);
+  --dsw-alias-border-inverted: rgba(0, 0, 0, 0);
+  --dsw-alias-border-l1: rgba(0, 0, 0, 0.04);
+  --dsw-alias-border-l2-darkmode-thin: rgba(0, 0, 0, 0.1);
+  --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
+  --dsw-alias-border-l3: rgba(0, 0, 0, 0.12);
+  --dsw-alias-border-l4: rgba(0, 0, 0, 0.16);
+  --dsw-alias-border-selected: var(--dsw-static-neutral-bluish-400);
+  --dsw-alias-brand-primary-invert: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-brand-primary-new-colorprimary-new-color: rgb(65, 118, 230);
+  --dsw-alias-brand-primary: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-brand-text: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-button-contrast-fill: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-button-elevated-fill: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-button-floating-fill: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-button-floating-hover: var(--dsw-static-neutral-bluish-75);
+  --dsw-alias-button-ghost-active-border: var(--dsw-static-neutral-bluish-500);
+  --dsw-alias-button-ghost-active-fill: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-button-ghost-active-hover: var(--dsw-static-neutral-bluish-150);
+  --dsw-alias-button-info-fill: var(--dsw-static-deepseek-500);
+  --dsw-alias-button-info-hover: var(--dsw-static-deepseek-400);
+  --dsw-alias-button-primary-dimmed: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-button-primary-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-primary-hover: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-button-tool-bar-fill-invisible: rgba(31, 31, 31, 0.36);
+  --dsw-alias-button-tool-bar-fill: rgba(84, 85, 87, 0.5);
+  --dsw-alias-button-tool-bar-hover: rgba(84, 85, 87, 0.6);
+  --dsw-alias-card-fill: var(--dsw-static-neutral-50);
+  --dsw-alias-card-fill-hover: var(--dsw-static-neutral-100);
+  --dsw-alias-card-tile-fill: color-mix(in srgb, var(--dsw-static-neutral-00) 50%, transparent);
+  --dsw-alias-chart-messages: var(--dsw-static-blue-450);
+  --dsw-alias-chart-system: var(--dsw-static-neutral-bluish-400);
+  --dsw-alias-chart-tools: var(--dsw-static-violet-400);
+  --dsw-alias-hovercard-bg: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-hovercard-label-primary: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-hovercard-label-secondary: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-hovercard-label-tertiary: var(--dsw-static-neutral-bluish-400);
+  --dsw-alias-hovercard-state-done: var(--dsw-static-violet-400);
+  --dsw-alias-hovercard-state-error: var(--dsw-static-red-400);
+  --dsw-alias-illustration-background: var(--dsw-static-neutral-bluish-55);
+  --dsw-alias-illustration-backing: var(--dsw-static-neutral-bluish-310);
+  --dsw-alias-illustration-detail: var(--dsw-static-neutral-bluish-310);
+  --dsw-alias-illustration-inset: var(--dsw-alias-illustration-surface);
+  --dsw-alias-illustration-shadow: var(--dsw-alias-illustration-surface);
+  --dsw-alias-illustration-surface: var(--dsw-static-neutral-bluish-90);
+  --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.1);
+  --dsw-alias-interactive-bg-hover-accent: rgba(38, 49, 72, 0.14);
+  --dsw-alias-interactive-bg-hover-danger: rgba(236, 19, 19, 0.05);
+  --dsw-alias-interactive-bg-hover-solid: var(--dsw-static-neutral-bluish-75);
+  --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+  --dsw-alias-json-tree-hover: rgb(60 64 67 / 4%);
+  --dsw-alias-json-tree-icon: #5f6368;
+  --dsw-alias-json-tree-keyword: #1c00cf;
+  --dsw-alias-json-tree-number: #1c00cf;
+  --dsw-alias-json-tree-property: #881391;
+  --dsw-alias-json-tree-punctuation: #202124;
+  --dsw-alias-json-tree-string: #c41a16;
+  --dsw-alias-label-caption: var(--dsw-static-neutral-bluish-400);
+  --dsw-alias-label-deep-diving: color-mix(in srgb, var(--dsw-static-deepseek-500) 70%, var(--dsw-static-blue-950));
+  --dsw-alias-label-deep-diving-shimmer: color-mix(in srgb, var(--dsw-static-deepseek-500) 30%, var(--dsw-static-blue-950));
+  --dsw-alias-label-dimmed: var(--dsw-static-neutral-bluish-200);
+  --dsw-alias-label-on-color: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-label-primary-bluish: var(--dsw-static-blue-900);
+  --dsw-alias-label-primary-dimmed: var(--dsw-static-neutral-bluish-950);
+  --dsw-alias-label-primary-foreground: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-label-primary-inverted: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-label-shimmer: color-mix(in srgb, var(--dsw-static-neutral-1000) 30%, transparent);
+  --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-menu-icon: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-link: var(--dsw-static-deepseek-500);
+  --dsw-alias-markdown-citation: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-markdown-code-block-banner: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-markdown-code-block: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-markdown-code-segment-selected: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-markdown-code-segment-unselected: var(--dsw-static-neutral-bluish-75);
+  --dsw-alias-markdown-inline-code: var(--dsw-static-neutral-50);
+  --dsw-alias-markdown-placeholder: var(--dsw-static-neutral-bluish-60);
+  --dsw-alias-markdown-tag: var(--dsw-static-neutral-bluish-75);
+  --dsw-alias-scrollbar-bg-l1: var(--dsw-static-neutral-200);
+  --dsw-alias-scrollbar-bg-l2: var(--dsw-static-neutral-200);
+  --dsw-alias-scrollbar-hover-l1: var(--dsw-static-neutral-300);
+  --dsw-alias-scrollbar-hover-l2: var(--dsw-static-neutral-300);
+  --dsw-alias-state-business-primary: var(--dsw-static-deepseek-500);
+  --dsw-alias-state-business-tertiary: var(--dsw-static-deepseek-100);
+  --dsw-alias-code-diff-added: var(--dsw-static-green-500-a08);
+  --dsw-alias-code-diff-deleted: var(--dsw-static-red-600-a08);
+  --dsw-alias-file-diff-added-bg: rgb(230, 244, 231);
+  --dsw-alias-file-diff-added-gutter: rgb(237, 247, 237);
+  --dsw-alias-file-diff-added-marker: rgb(1, 162, 65);
+  --dsw-alias-file-diff-deleted-bg: rgb(252, 230, 226);
+  --dsw-alias-file-diff-deleted-gutter: rgb(253, 236, 233);
+  --dsw-alias-file-diff-deleted-marker: rgb(186, 39, 35);
+  --dsw-alias-state-done-primary: var(--dsw-static-violet-600);
+  --dsw-alias-state-error-primary: var(--dsw-static-red-600);
+  --dsw-alias-state-error-secondary: var(--dsw-static-red-400);
+  --dsw-alias-state-idle-primary: var(--dsw-static-neutral-300);
+  --dsw-alias-state-success-primary: var(--dsw-static-green-500);
+  --dsw-alias-state-success-secondary: var(--dsw-static-green-400);
+  --dsw-alias-state-success-tertiary: var(--dsw-static-green-100);
+  --dsw-alias-state-warn-label: var(--dsw-static-amber-600);
+  --dsw-alias-state-warn-primary: var(--dsw-static-amber-500);
+  --dsw-alias-state-warn-secondary: var(--dsw-static-amber-400);
+  --dsw-alias-state-warn-tertiary: var(--dsw-static-amber-100);
+  --dsw-alias-switch-thumb: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-toast-action: var(--dsw-static-deepseek-400);
+  --dsw-alias-toast-bg: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-toast-label: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-tooltip-bg: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-tooltip-key-bg: color-mix(in srgb, var(--dsw-alias-tooltip-bg), white 18%);
+  --dsw-alias-tooltip-label: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-trajectory-accent: var(--dsw-static-blue-500);
+  --dsw-alias-turn-trigger-bg: var(--dsw-alias-markdown-code-block);
+  --dsw-alias-turn-trigger-bg-hover: var(--dsw-alias-interactive-bg-hover);
+  --dsw-specific-bubble-highlight: var(--dsw-static-deepseek-200);
+  --dsw-specific-bubble: var(--dsw-static-deepseek-50);
+  /* Black 8% in both palettes: the upload card keeps its original track value. */
+  --dsw-specific-file-upload-track: rgba(0, 0, 0, 0.08);
+  --dsw-specific-guide-hero: var(--dsw-static-neutral-200);
+  --dsw-specific-sidebar-right-flash: var(--dsw-alias-brand-primary-new-colorprimary-new-color);
+  --dsw-specific-input-major: var(--dsw-static-neutral-bluish-00);
+  --dsw-specific-login-input: var(--dsw-static-neutral-bluish-50);
+  --dsw-menu-surface-fill: rgba(252, 253, 254, 0.7);
+  --dsw-alias-menu-group-header-fill: rgba(248, 249, 250, 0.94);
+  --dsw-specific-menu: var(--dsw-menu-surface-fill);
+  --dsw-specific-selector: var(--dsw-static-neutral-bluish-60);
+  --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-50);
+  --dsw-specific-sidebar-nav-item-active-accent: var(--dsw-static-deepseek-100);
+  --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-100);
+  --dsw-specific-tip: var(--dsw-static-neutral-bluish-60);
+
+  background-color: var(--dsw-alias-bg-base);
+}
+
+body[data-ds-dark-theme] {
+  --dsw-alias-bg-base: var(--dsw-static-neutral-bluish-950);
+  --dsw-alias-bg-document-preview: var(--dsw-static-neutral-bluish-950);
+  --dsw-alias-bg-document-selection: color-mix(in srgb, var(--dsw-static-blue-500) 40%, transparent);
+  --dsw-alias-label-document-preview: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-bg-layer-1: var(--dsw-static-neutral-bluish-875);
+  --dsw-alias-bg-layer-2: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-bg-layer-3: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.5);
+  --dsw-alias-bg-mask-2: rgba(0, 0, 0, 0.2);
+  --dsw-alias-bg-mask-3: rgba(0, 0, 0, 0.48);
+  --dsw-alias-bg-mask-photo: rgba(0, 0, 0, 0.88);
+  --dsw-alias-bg-mask-drop: rgba(39, 39, 48, 0.7);
+  --dsw-alias-bg-module-platform: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-bg-multi-select: var(--dsw-static-neutral-850);
+  --dsw-alias-bg-overlay: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-bg-skeleton: rgba(255, 255, 255, 0.08);
+  --dsw-alias-border-inverted2: rgba(255, 255, 255, 0.08);
+  --dsw-alias-border-inverted: rgba(255, 255, 255, 0.06);
+  --dsw-alias-border-l1: rgba(255, 255, 255, 0.06);
+  --dsw-alias-border-l2-darkmode-thin: rgba(255, 255, 255, 0.06);
+  --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+  --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+  --dsw-alias-border-l4: rgba(255, 255, 255, 0.2);
+  --dsw-alias-border-selected: var(--dsw-static-neutral-bluish-400);
+  --dsw-alias-brand-primary-invert: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-brand-primary-new-colorprimary-new-color: var(--dsw-static-deepseek-450);
+  --dsw-alias-brand-primary: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-brand-text: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-button-contrast-fill: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-button-elevated-fill: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-button-floating-fill: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-button-floating-hover: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-button-ghost-active-border: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-button-ghost-active-fill: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-button-ghost-active-hover: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-button-info-fill: var(--dsw-static-deepseek-400);
+  --dsw-alias-button-info-hover: var(--dsw-static-deepseek-500);
+  --dsw-alias-button-primary-dimmed: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-button-primary-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-primary-hover: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-button-tool-bar-fill-invisible: rgba(31, 31, 31, 0.36);
+  --dsw-alias-button-tool-bar-fill: rgba(84, 85, 87, 0.5);
+  --dsw-alias-button-tool-bar-hover: rgba(84, 85, 87, 0.6);
+  --dsw-alias-card-fill: var(--dsw-static-neutral-850);
+  --dsw-alias-card-fill-hover: var(--dsw-static-neutral-800);
+  --dsw-alias-card-tile-fill: color-mix(in srgb, var(--dsw-static-neutral-00) 5%, transparent);
+  --dsw-alias-chart-messages: var(--dsw-static-blue-450);
+  --dsw-alias-chart-system: var(--dsw-static-neutral-bluish-400);
+  --dsw-alias-chart-tools: var(--dsw-static-violet-400);
+  --dsw-alias-hovercard-bg: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-hovercard-label-primary: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-hovercard-label-secondary: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-hovercard-label-tertiary: var(--dsw-static-neutral-bluish-400);
+  --dsw-alias-hovercard-state-done: var(--dsw-static-violet-400);
+  --dsw-alias-hovercard-state-error: var(--dsw-static-red-400);
+  --dsw-alias-illustration-background: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-illustration-backing: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-illustration-detail: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-illustration-inset: var(--dsw-alias-illustration-backing);
+  --dsw-alias-illustration-shadow: var(--dsw-alias-illustration-backing);
+  --dsw-alias-illustration-surface: var(--dsw-static-neutral-bluish-700);
+  --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+  --dsw-alias-interactive-bg-hover-accent: rgba(255, 255, 255, 0.24);
+  --dsw-alias-interactive-bg-hover-danger: rgba(242, 90, 90, 0.15);
+  --dsw-alias-interactive-bg-hover-solid: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+  --dsw-alias-json-tree-hover: rgb(232 234 237 / 5%);
+  --dsw-alias-json-tree-icon: #9aa0a6;
+  --dsw-alias-json-tree-keyword: #99c8ff;
+  --dsw-alias-json-tree-number: #99c8ff;
+  --dsw-alias-json-tree-property: #5db0d7;
+  --dsw-alias-json-tree-punctuation: #e8eaed;
+  --dsw-alias-json-tree-string: #f28b82;
+  --dsw-alias-label-caption: var(--dsw-static-neutral-bluish-600);
+  --dsw-alias-label-deep-diving: color-mix(in srgb, var(--dsw-static-deepseek-450) 55%, var(--dsw-static-neutral-bluish-400));
+  --dsw-alias-label-deep-diving-shimmer: color-mix(in srgb, var(--dsw-static-blue-300) 65%, var(--dsw-static-deepseek-400));
+  --dsw-alias-label-dimmed: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-label-on-color: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-label-primary-bluish: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-label-primary-dimmed: var(--dsw-static-neutral-bluish-100);
+  --dsw-alias-label-primary-foreground: var(--dsw-static-neutral-bluish-1000);
+  --dsw-alias-label-primary-inverted: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-label-primary: var(--dsw-static-neutral-bluish-50);
+  --dsw-alias-label-secondary: var(--dsw-static-neutral-bluish-300);
+  --dsw-alias-label-shimmer: color-mix(in srgb, var(--dsw-static-neutral-00) 45%, transparent);
+  --dsw-alias-label-tertiary: var(--dsw-static-neutral-bluish-400);
+  --dsw-alias-menu-icon: var(--dsw-alias-label-primary-dimmed);
+  --dsw-alias-link: var(--dsw-static-deepseek-400);
+  --dsw-alias-markdown-citation: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-markdown-code-block-banner: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-markdown-code-block: var(--dsw-static-neutral-bluish-900);
+  --dsw-alias-markdown-code-segment-selected: var(--dsw-static-neutral-bluish-800);
+  --dsw-alias-markdown-code-segment-unselected: var(--dsw-static-neutral-bluish-900);
+  --dsw-alias-markdown-inline-code: var(--dsw-static-neutral-800);
+  --dsw-alias-markdown-placeholder: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-markdown-tag: var(--dsw-static-neutral-bluish-850);
+  --dsw-alias-scrollbar-bg-l1: var(--dsw-static-neutral-700);
+  --dsw-alias-scrollbar-bg-l2: var(--dsw-static-neutral-600);
+  --dsw-alias-scrollbar-hover-l1: var(--dsw-static-neutral-600);
+  --dsw-alias-scrollbar-hover-l2: var(--dsw-static-neutral-550);
+  --dsw-alias-state-business-primary: var(--dsw-static-deepseek-400);
+  --dsw-alias-state-business-tertiary: var(--dsw-static-deepseek-800);
+  --dsw-alias-code-diff-added: var(--dsw-static-green-500-a12);
+  --dsw-alias-code-diff-deleted: var(--dsw-static-red-400-a12);
+  --dsw-alias-file-diff-added-bg: rgb(31, 49, 36);
+  --dsw-alias-file-diff-added-gutter: rgb(19, 32, 22);
+  --dsw-alias-file-diff-added-marker: rgb(65, 201, 119);
+  --dsw-alias-file-diff-deleted-bg: rgb(60, 31, 27);
+  --dsw-alias-file-diff-deleted-gutter: rgb(40, 19, 14);
+  --dsw-alias-file-diff-deleted-marker: rgb(250, 66, 62);
+  --dsw-alias-state-done-primary: var(--dsw-static-violet-400);
+  --dsw-alias-state-error-primary: var(--dsw-static-red-400);
+  --dsw-alias-state-error-secondary: var(--dsw-static-red-400);
+  --dsw-alias-state-idle-primary: var(--dsw-static-neutral-600);
+  --dsw-alias-state-success-primary: var(--dsw-static-green-500);
+  --dsw-alias-state-success-secondary: var(--dsw-static-green-400);
+  --dsw-alias-state-success-tertiary: var(--dsw-static-green-900);
+  --dsw-alias-state-warn-label: var(--dsw-static-amber-600);
+  --dsw-alias-state-warn-primary: var(--dsw-static-amber-500);
+  --dsw-alias-state-warn-secondary: var(--dsw-static-amber-400);
+  --dsw-alias-state-warn-tertiary: var(--dsw-static-amber-900);
+  --dsw-alias-switch-thumb: var(--dsw-static-neutral-bluish-400);
+  --dsw-alias-toast-action: var(--dsw-static-deepseek-400);
+  --dsw-alias-toast-bg: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-toast-label: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-turn-trigger-bg: var(--dsw-alias-interactive-bg-hover);
+  --dsw-alias-turn-trigger-bg-hover: var(--dsw-alias-interactive-bg-active);
+  --dsw-alias-tooltip-bg: var(--dsw-static-neutral-bluish-750);
+  --dsw-alias-tooltip-key-bg: color-mix(in srgb, var(--dsw-alias-tooltip-bg), white 18%);
+  --dsw-alias-tooltip-label: var(--dsw-static-neutral-bluish-00);
+  --dsw-alias-trajectory-accent: var(--dsw-static-blue-500);
+  --dsw-specific-bubble-highlight: var(--dsw-static-neutral-bluish-750);
+  --dsw-specific-bubble: var(--dsw-static-neutral-bluish-850);
+  --dsw-specific-file-upload-track: rgba(0, 0, 0, 0.08);
+  --dsw-specific-guide-hero: var(--dsw-static-neutral-700);
+  --dsw-specific-sidebar-right-flash: var(--dsw-static-neutral-00);
+  --dsw-specific-input-major: var(--dsw-static-neutral-bluish-850);
+  --dsw-specific-login-input: var(--dsw-static-neutral-bluish-900);
+  --dsw-menu-surface-fill: rgba(48, 49, 54, 0.64);
+  --dsw-alias-menu-group-header-fill: rgba(48, 49, 54, 0.94);
+  --dsw-specific-menu: var(--dsw-menu-surface-fill);
+  --dsw-specific-selector: var(--dsw-static-neutral-bluish-800);
+  --dsw-specific-sidebar-fill: var(--dsw-static-neutral-bluish-900);
+  --dsw-specific-sidebar-nav-item-active-accent: var(--dsw-static-neutral-bluish-800);
+  --dsw-specific-sidebar-nav-item-active: var(--dsw-static-neutral-bluish-750);
+  --dsw-specific-tip: var(--dsw-static-neutral-bluish-800);
+}
+
+/* Overlays without MenuSurface's opaque backing cannot blur page content over
+ * native vibrancy reliably, so their fill stays nearly opaque on macOS. */
+html[data-platform='darwin'] body {
+  --dsw-specific-menu: rgba(248, 249, 250, 0.94);
+}
+
+html[data-platform='darwin'] body[data-ds-dark-theme] {
+  --dsw-specific-menu: rgba(48, 49, 54, 0.94);
+}
+
+/* macOS vibrancy sidebar: glass control fills (the collapsed rail drops the
+ * light fill but keeps the dark one), the column's top and bottom
+ * washes with their fully transparent ends, and its translucent tint. Dark drops the tint's blue cast (it reads
+ * purple over dark fills) and thins it so more wallpaper shows. */
+html[data-platform='darwin'] body {
+  --dsw-specific-sidebar-glass-collapsed-fill: transparent;
+  --dsw-specific-sidebar-glass-collapsed-hover: var(--dsw-alias-interactive-bg-hover);
+  --dsw-specific-sidebar-glass-fill: rgb(255 255 255 / 0.55);
+  --dsw-specific-sidebar-glass-hover: rgb(255 255 255 / 0.3);
+  --dsw-specific-sidebar-tint: color-mix(in srgb, color-mix(in srgb, var(--dsw-specific-sidebar-fill) 97%, rgb(122 155 240)) 40%, transparent);
+  --dsw-specific-sidebar-wash-bottom: rgb(143 137 184 / 0.09);
+  --dsw-specific-sidebar-wash-bottom-clear: rgb(143 137 184 / 0);
+  --dsw-specific-sidebar-wash-top: rgb(122 155 240 / 0.1);
+  --dsw-specific-sidebar-wash-top-clear: rgb(122 155 240 / 0);
+}
+
+html[data-platform='darwin'] body[data-ds-dark-theme] {
+  --dsw-specific-sidebar-glass-collapsed-fill: var(--dsw-specific-sidebar-glass-fill);
+  --dsw-specific-sidebar-glass-collapsed-hover: var(--dsw-specific-sidebar-glass-hover);
+  --dsw-specific-sidebar-glass-fill: rgb(255 255 255 / 0.15);
+  --dsw-specific-sidebar-glass-hover: rgb(255 255 255 / 0.2);
+  --dsw-specific-sidebar-tint: color-mix(in srgb, var(--dsw-specific-sidebar-fill) 50%, transparent);
+  --dsw-specific-sidebar-wash-bottom: rgb(143 137 184 / 0.07);
+  --dsw-specific-sidebar-wash-top: rgb(122 155 240 / 0.08);
+}
+
+html, body, #app { margin: 0; width: 100%; height: 100%; }
+body { background: var(--dsw-alias-bg-base); }
+.wb, .wb *, .wb *::before, .wb *::after { box-sizing: border-box; }
+.wb {
+  --ink: var(--dsw-alias-label-primary);
+  --secondary: var(--dsw-alias-label-secondary);
+  --subtle: var(--dsw-alias-label-tertiary);
+  --line: var(--dsw-alias-border-l2);
+  --base: var(--dsw-alias-bg-base);
+  --side: var(--dsw-specific-sidebar-fill);
+  --soft: var(--dsw-alias-bg-module-platform);
+  --hover: var(--dsw-alias-interactive-bg-hover);
+  --focus: var(--dsw-alias-state-business-primary);
+  --editor-ink: color-mix(in srgb, var(--dsw-alias-state-success-primary) 27%, var(--ink));
+  --editor-paper: color-mix(in srgb, var(--dsw-alias-state-success-primary) 13%, var(--side));
+  --nav-width: clamp(200px, 16vw, 232px);
+  --detail-width: clamp(300px, 25vw, 368px);
+  --sheet-inset: clamp(23px, 3.8vw, 76px);
+  height: 100%; height: 100dvh; overflow: hidden; isolation: isolate;
+  display: grid; grid-template-rows: 46px minmax(0, 1fr); position: relative;
+  color: var(--ink); background: var(--base);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+.wb [hidden] { display: none !important; }
+.wb :is(h1,h2,h3,h4,p,ol) { margin: 0; }
+.wb :is(h1,h2,h3,h4) { text-wrap: balance; }
+.wb ol { padding: 0; list-style: none; }
+.wb :is(time,small) { font-variant-numeric: tabular-nums; }
+.wb button { font: inherit; color: inherit; border: 0; background: transparent; cursor: pointer; padding: 0; -webkit-tap-highlight-color: transparent; transition: background-color 100ms, color 100ms, border-color 100ms; }
+.wb button:hover:not(:disabled) { background-color: var(--hover); }
+.wb button:active:not(:disabled) { background-color: var(--dsw-alias-interactive-bg-active); }
+.wb :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.wb button:disabled { cursor: default; }
+.wb ::selection { background: var(--dsw-alias-bg-document-selection); }
+.wb-ico { display: inline-block; width: 18px; height: 18px; flex: none; vertical-align: middle; }
+.wb .wb-icon-btn { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 7px; color: var(--secondary); }
+.wb-ellipsis { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.wb-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wb-window { display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--side); border-bottom: 1px solid var(--line); min-width: 0; z-index: 2; }
+.wb-traffic { height: 16px; display: flex; gap: 6px; align-items: center; margin-right: 5px; }
+.wb-traffic i { width: 10px; height: 10px; border-radius: 50%; background: var(--dsw-alias-state-error-secondary); }
+.wb-traffic i:nth-child(2) { background: var(--dsw-alias-state-warn-secondary); }
+.wb-traffic i:nth-child(3) { background: var(--dsw-alias-state-success-secondary); }
+.wb-brand { font-size: 15px; font-weight: 680; letter-spacing: -.65px; }
+.wb-window-name { border-left: 1px solid var(--line); padding-left: 12px; font-size: 13px; color: var(--secondary); }
+.wb-demo { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.wb-switch { display: flex; align-items: center; padding: 2px; border-radius: 8px; margin-right: 5px; background: var(--dsw-specific-sidebar-nav-item-active); }
+.wb-switch button { min-width: 57px; padding: 2px 10px; height: 27px; border-radius: 6px; color: var(--secondary); font-size: 13px; }
+.wb-switch button[aria-pressed="true"] { background: var(--dsw-alias-button-elevated-fill); color: var(--ink); box-shadow: 0 1px 3px var(--dsw-alias-bg-mask-2); font-weight: 600; }
+.wb-desktop { display: grid; grid-template-columns: 52px var(--nav-width) minmax(0, 1fr) var(--detail-width); min-height: 0; position: relative; }
+.wb-rail { grid-column: 1; display: flex; align-items: center; flex-direction: column; gap: 9px; padding: 17px 0 14px; background: var(--soft); border-right: 1px solid var(--line); }
+.wb-monogram { width: 32px; height: 32px; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 3px; margin-bottom: 15px; }
+.wb-monogram span { width: 5px; height: 14px; border: 2px solid currentColor; border-radius: 3px; transform: skewY(-26deg); }
+.wb-monogram span:last-child { height: 20px; }
+.wb-rail :is(.wb-rail-home,.wb-rail-sample) { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 9px; }
+.wb-rail .wb-rail-home { color: var(--ink); background: var(--dsw-specific-sidebar-nav-item-active); position: relative; }
+.wb-rail-home::before { content: ''; position: absolute; left: -8px; width: 3px; height: 16px; border-radius: 0 2px 2px 0; background: var(--ink); }
+.wb-rail .wb-ico { width: 20px; height: 20px; }
+.wb-rail-sample { color: var(--subtle); }
+.wb-rail-user { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--line); color: var(--secondary); background: var(--base); border-radius: 50%; margin-top: auto; }
+.wb-rail-user .wb-ico { width: 17px; height: 17px; }
+.wb-sidebar, .wb-detail { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.wb-sidebar { grid-column: 2; background: var(--side); border-right: 1px solid var(--line); }
+.wb-panel-heading { min-height: 60px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between; flex: none; }
+.wb-panel-heading h2 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 630; line-height: 1.4; }
+.wb-panel-heading h2 .wb-ico { width: 16px; height: 16px; color: var(--secondary); }
+.wb .wb-close, .wb .wb-nav-toggle, .wb .wb-detail-toggle, .wb-scrim { display: none; }
+.wb-tree, .wb-detail-scroll, .wb-chat-scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-scrollbar-bg-l1) transparent; overscroll-behavior: contain; }
+.wb-tree { flex: 1; min-height: 0; padding: 0 9px 16px; }
+.wb-tree section + section { margin-top: 21px; border-top: 1px solid var(--line); padding-top: 13px; }
+.wb .wb-fold { display: flex; align-items: center; text-align: left; gap: 8px; width: 100%; border-radius: 6px; padding: 0 9px; }
+.wb-fold-indicator { display: grid; place-items: center; margin-left: auto; flex: none; color: var(--secondary); }
+.wb-fold-indicator .wb-ico { height: 13px; width: 13px; }
+.wb .wb-group { height: 32px; color: var(--secondary); font-weight: 600; font-size: 13px; margin-bottom: 3px; }
+.wb-group small { min-width: 18px; line-height: 18px; text-align: center; font-size: 13px; font-weight: 450; color: var(--secondary); border-radius: 5px; background: var(--dsw-specific-sidebar-nav-item-active); }
+.wb .wb-branch { height: 37px; font-size: 14px; font-weight: 570; min-width: 0; }
+.wb-branch-icon { width: 22px; height: 22px; display: grid; place-items: center; color: var(--secondary); }
+.wb-branch-icon.is-bot { background: var(--editor-paper); color: var(--editor-ink); border-radius: 6px; }
+.wb-branch-icon.is-bot .wb-ico { width: 16px; height: 16px; }
+.wb-branch-row { display: flex; align-items: center; }
+.wb .wb-create { width: 28px; height: 32px; color: var(--secondary); }
+.wb-create .wb-ico, .wb-tree-toggle .wb-ico { width: 14px; height: 14px; }
+.wb .wb-tree-toggle { width: 32px; height: 32px; }
+.wb-tree-folder + .wb-tree-folder { margin-top: 9px; }
+.wb-children { border-left: 1px solid var(--line); margin-left: 20px; padding-left: 7px; }
+.wb .wb-node { width: 100%; min-width: 0; display: flex; align-items: center; gap: 8px; height: 33px; padding: 0 8px; text-align: left; font-size: 13px; border-radius: 6px; color: var(--secondary); }
+.wb-node .wb-ico { height: 15px; width: 15px; }
+.wb .wb-node[aria-current="page"] { color: var(--ink); background: var(--dsw-specific-sidebar-nav-item-active); font-weight: 600; }
+.wb-node-state { width: 6px; height: 6px; flex: none; margin-left: auto; border-radius: 50%; background: var(--dsw-alias-state-warn-primary); }
+.wb-node-state.is-done { background: var(--dsw-alias-state-success-primary); }
+.wb-no-sessions { display: block; padding: 6px 8px; color: var(--secondary); font-size: 13px; }
+.wb-local { font-size: 13px; display: flex; align-items: center; gap: 8px; color: var(--secondary); padding: 15px 18px; border-top: 1px solid var(--line); }
+.wb-local .wb-ico { width: 15px; height: 15px; }
+
+.wb-main { grid-column: 3; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--base); }
+.wb-chat-header { padding: 23px var(--sheet-inset) 22px; border-bottom: 1px solid var(--line); }
+.wb-breadcrumb { min-height: 22px; display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--secondary); }
+.wb-breadcrumb > .wb-ico { width: 12px; height: 12px; color: var(--subtle); }
+.wb-title { display: flex; align-items: center; gap: 10px; min-width: 0; margin-top: 7px; }
+.wb-title h1 { font-size: 20px; font-weight: 600; line-height: 28px; letter-spacing: -.4px; overflow-wrap: anywhere; }
+.wb-title .wb-detail-toggle { margin-left: auto; }
+.wb-chat-scroll { min-height: 0; }
+.wb-chat-scroll:focus-visible, .wb-detail-scroll:focus-visible { outline-offset: -3px; }
+.wb-paper { width: min(100%, 910px); margin: 0 auto; padding: 29px var(--sheet-inset) 22px; }
+.wb-log-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 22px; }
+.wb-log-heading h2 { font-size: 13px; line-height: 20px; font-weight: 600; color: var(--secondary); }
+.wb-log-heading > span { font-size: 13px; color: var(--secondary); border-left: 1px solid var(--line); padding-left: 10px; line-height: 13px; }
+.wb-mail { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 13px; position: relative; padding-bottom: 23px; }
+.wb-mail:not(:last-child)::before { content: ''; position: absolute; top: 40px; bottom: 6px; left: 16.5px; width: 1px; background: var(--line); }
+.wb-mail:last-child { padding-bottom: 0; }
+.wb-avatar { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: var(--soft); color: var(--secondary); border: 1px solid var(--line); }
+.wb-avatar.is-editor { background: var(--editor-paper); color: var(--editor-ink); border-color: color-mix(in srgb, var(--editor-ink) 14%, transparent); }
+.wb-avatar .wb-ico { width: 19px; height: 19px; }
+.wb-mail-body { min-width: 0; }
+.wb-mail-body header { min-height: 24px; display: flex; align-items: center; flex-wrap: wrap; gap: 11px; }
+.wb-mail-body header strong { font-size: 14px; font-weight: 630; overflow-wrap: anywhere; }
+.wb-mail-body header time { font-size: 13px; color: var(--secondary); }
+.wb-mail-body > p { font-size: 15px; line-height: 1.8; padding-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb .wb-task-card { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; margin-top: 13px; border: 1px solid var(--line); border-radius: 11px; min-height: 78px; padding: 13px 14px; background: var(--side); }
+.wb-task-mark { flex: none; height: 40px; width: 34px; display: grid; place-items: center; background: var(--base); border: 1px solid var(--line); border-radius: 7px; color: var(--editor-ink); box-shadow: 2px 2px 0 var(--dsw-specific-sidebar-nav-item-active); }
+.wb-task-summary { min-width: 0; display: grid; gap: 4px; }
+.wb-task-summary small { color: var(--secondary); font-size: 13px; }
+.wb-task-summary strong { font-size: 15px; font-weight: 610; line-height: 1.45; overflow-wrap: anywhere; }
+.wb-task-tail { margin-left: auto; display: flex; align-items: center; gap: 7px; flex: none; }
+.wb-task-tail > .wb-ico { width: 14px; height: 14px; color: var(--secondary); }
+.wb-state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; white-space: nowrap; color: var(--secondary); }
+.wb-state i { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-warn-primary); }
+.wb-state.is-done i { background: var(--dsw-alias-state-success-primary); }
+.wb-empty { color: var(--secondary); font-size: 14px; padding: 6px 0; }
+.wb-compose-space { width: min(100%, 910px); margin: auto; padding: 12px var(--sheet-inset) 25px; }
+.wb-composer { border: 1px solid var(--dsw-alias-border-l3); border-radius: 13px; background: var(--dsw-specific-input-major); box-shadow: 0 2px 6px var(--dsw-alias-bg-skeleton); padding: 11px 12px 9px 15px; }
+.wb-composer:focus-within { border-color: var(--focus); }
+.wb-composer textarea { display: block; width: 100%; min-height: 45px; max-height: 24vh; resize: vertical; color: var(--ink); background: transparent; border: 0; border-radius: 0; padding: 0; font: inherit; line-height: 1.55; }
+.wb-composer textarea:focus { outline: none; }
+.wb-composer textarea::placeholder { color: var(--secondary); opacity: 1; }
+.wb-compose-tools, .wb-compose-actions, .wb-recipient { display: flex; align-items: center; }
+.wb-compose-tools { justify-content: space-between; gap: 8px; margin-top: 6px; }
+.wb-compose-actions { flex: none; gap: 5px; }
+.wb-recipient { min-width: 0; gap: 6px; color: var(--secondary); font-size: 13px; }
+.wb-recipient .wb-ico { height: 15px; width: 15px; }
+.wb .wb-send { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
+.wb .wb-send:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+.wb .wb-send:disabled { background: var(--dsw-alias-button-primary-dimmed); color: var(--subtle); }
+.wb .wb-continue, .wb .wb-add-session { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 3px 9px; border-radius: 7px; color: var(--secondary); font-size: 13px; }
+.wb-continue .wb-ico { width: 15px; height: 15px; }
+.wb-continue small { font-size: inherit; }
+
+.wb-detail { grid-column: 4; border-left: 1px solid var(--line); background: var(--side); }
+.wb-detail .wb-panel-heading { min-height: 52px; border-bottom: 1px solid var(--line); }
+.wb-detail-scroll { flex: 1; min-height: 0; padding: 16px 18px 26px; }
+.wb-brief-head { margin-bottom: 18px; }
+.wb-brief-meta { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
+.wb-brief-meta > span:first-child { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; color: var(--secondary); }
+.wb-brief-meta .wb-ico { width: 15px; height: 15px; }
+.wb-brief-head h3 { font-size: 19px; line-height: 1.5; font-weight: 610; margin: 9px 0 2px; }
+.wb-brief-head > p, .wb-path { color: var(--secondary); font-size: 13px; }
+.wb-boards { display: grid; gap: 13px; }
+.wb-board { min-width: 0; background: var(--base); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.wb-board.is-chosen { border-color: color-mix(in srgb, var(--editor-ink) 45%, var(--line)); }
+.wb-board-head { display: flex; gap: 8px; align-items: center; padding: 7px 11px; }
+.wb-version { display: grid; place-items: center; flex: none; height: 22px; width: 22px; border-radius: 5px; color: var(--ink); background: var(--soft); font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.wb-board h4 { font-size: 14px; font-weight: 600; }
+.wb-adopted { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; color: var(--editor-ink); font-size: 13px; }
+.wb-adopted .wb-ico { width: 15px; height: 15px; }
+.wb-still { position: relative; isolation: isolate; overflow: hidden; }
+.wb-still::before, .wb-still i { position: absolute; width: 9px; height: 9px; pointer-events: none; color: var(--dsw-alias-label-on-color); opacity: .68; }
+.wb-still::before { content: ''; top: 8px; left: 8px; border-top: 1px solid; border-left: 1px solid; }
+.wb-still i { right: 8px; bottom: 8px; border-right: 1px solid; border-bottom: 1px solid; }
+.wb-shot-caption { position: absolute; left: 10px; bottom: 8px; padding: 1px 5px; border-radius: 3px; color: var(--dsw-alias-label-on-color); background: color-mix(in srgb, var(--dsw-alias-hovercard-bg) 85%, transparent); font-size: 13px; font-weight: 480; letter-spacing: .02em; }
+.wb-art { display: block; width: 100%; height: clamp(84px, 11.7vh, 118px); }
+/* Storyboard pigments follow the host's illustration and status roles. */
+.wb-art {
+  --snow: var(--dsw-alias-label-on-color);
+  --char: var(--dsw-alias-hovercard-bg);
+  --gold: var(--dsw-alias-state-warn-secondary);
+  --spruce: color-mix(in srgb, var(--dsw-alias-state-success-primary) 16%, var(--char));
+  --twig: color-mix(in srgb, var(--spruce) 77%, var(--gold));
+  --mist: color-mix(in srgb, var(--twig) 37%, var(--snow));
+}
+.wb-scene .sky { fill: color-mix(in srgb, var(--gold) 22%, var(--snow)); }
+.wb-scene .sun { fill: color-mix(in srgb, var(--gold) 77%, var(--snow)); }
+.wb-scene .haze { fill: color-mix(in srgb, var(--mist) 75%, var(--gold)); }
+.wb-scene .ridge { fill: color-mix(in srgb, var(--twig) 44%, var(--mist)); }
+.wb-scene .distant { fill: color-mix(in srgb, var(--spruce) 57%, var(--mist)); }
+.wb-scene .water { fill: color-mix(in srgb, var(--mist) 87%, var(--snow)); }
+.wb-scene .ripples { stroke: color-mix(in srgb, var(--twig) 70%, var(--mist)); }
+.wb-scene .bank { fill: color-mix(in srgb, var(--twig) 86%, var(--mist)); }
+.wb-scene .forest { fill: var(--spruce); }
+.wb-scene .foreground { fill: color-mix(in srgb, var(--spruce) 65%, var(--char)); }
+.wb-scene .tent-outline { stroke: var(--twig); }
+.wb-scene .tent-face { fill: color-mix(in srgb, var(--gold) 63%, var(--snow)); }
+.wb-scene .tent-side { fill: color-mix(in srgb, var(--gold) 65%, var(--twig)); }
+.wb-scene .tent-door { fill: var(--twig); }
+.wb-product .paper { fill: color-mix(in srgb, var(--mist) 37%, var(--snow)); }
+.wb-product .draft-grid { stroke: color-mix(in srgb, var(--mist) 62%, var(--snow)); }
+.wb-product .measure { stroke: var(--twig); opacity: .6; }
+.wb-product .shadow { fill: var(--twig); opacity: .25; }
+.wb-product .rim-line { stroke: var(--spruce); }
+.wb-product .caps { fill: var(--spruce); }
+.wb-product .lamp-core { fill: color-mix(in srgb, var(--gold) 32%, var(--snow)); }
+.wb-product .fold-lines { stroke: color-mix(in srgb, var(--gold) 43%, var(--twig)); }
+.wb-product .rim-light { stroke: var(--mist); }
+.wb-shot-copy { display: flex; flex-direction: column; align-items: flex-start; padding: 8px 11px 6px; }
+.wb-shot-copy p { color: var(--secondary); font-size: 13px; line-height: 1.6; text-wrap: pretty; }
+.wb .wb-adopt { display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin: 3px 0 0 -5px; padding: 0 6px; height: 30px; color: var(--ink); font-size: 13px; font-weight: 570; border-radius: 5px; }
+.wb-adopt .wb-ico { width: 14px; height: 14px; }
+.wb-history { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 20px; }
+.wb-history h3, .wb-project-sessions h3 { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 13px; font-weight: 600; }
+.wb-history h3 .wb-ico { width: 15px; height: 15px; color: var(--secondary); }
+.wb-history li { position: relative; display: grid; grid-template-columns: 41px 1fr; align-items: baseline; gap: 8px; padding: 0 0 8px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.wb-history li::before { content: ''; width: 4px; height: 4px; border-radius: 50%; position: absolute; left: 0; top: 8px; background: var(--subtle); }
+.wb-history li:not(:last-child)::after { content: ''; position: absolute; left: 1.5px; top: 13px; bottom: -5px; width: 1px; background: var(--line); }
+.wb-history time { color: var(--secondary); }
+.wb-project-insight { padding-bottom: 19px; }
+.wb-project-icon { display: grid; place-items: center; width: 37px; height: 37px; border-radius: 9px; color: var(--editor-ink); background: var(--editor-paper); margin-bottom: 12px; }
+.wb-project-insight h3 { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.wb-path { margin-top: 4px; overflow-wrap: anywhere; }
+.wb-project-sessions { border-top: 1px solid var(--line); padding-top: 16px; }
+.wb .wb-add-session { margin-top: 12px; border: 1px solid var(--line); background: var(--base); }
+.wb-errors { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: max-content; max-width: min(90vw, 560px); z-index: 10; padding: 9px 14px; border-radius: 8px; color: var(--dsw-alias-toast-label); background: var(--dsw-alias-toast-bg); box-shadow: 0 4px 16px var(--dsw-alias-bg-mask-1); font-size: 13px; overflow-wrap: anywhere; }
+.wb-errors p + p { margin-top: 5px; }
+
+@media (max-width: 1120px) {
+  .wb { --nav-width: 205px; --sheet-inset: clamp(20px, 4vw, 55px); }
+  .wb-desktop { grid-template-columns: 52px var(--nav-width) minmax(0,1fr); }
+  .wb-detail { display: none; }
+  .wb .wb-detail-toggle { display: inline-grid; }
+  .wb[data-drawer="detail"] .wb-detail { display: flex; position: absolute; inset: 0 0 0 auto; width: min(360px, calc(100% - 34px)); z-index: 5; box-shadow: -8px 0 28px var(--dsw-alias-bg-mask-2); }
+  .wb[data-drawer="detail"] .wb-detail .wb-close { display: inline-grid; }
+  .wb[data-drawer="detail"] .wb-scrim { display: block; }
+  .wb .wb-scrim, .wb .wb-scrim:hover:not(:disabled), .wb .wb-scrim:active:not(:disabled) { position: absolute; inset: 0; background: var(--dsw-alias-bg-mask-1); z-index: 4; cursor: default; border-radius: 0; }
+}
+@media (max-width: 760px) {
+  .wb { --sheet-inset: clamp(15px, 4.5vw, 30px); }
+  .wb-desktop { grid-template-columns: 52px minmax(0,1fr); }
+  .wb-sidebar { display: none; }
+  .wb-main { grid-column: 2; }
+  .wb .wb-nav-toggle { display: inline-grid; margin-left: -5px; }
+  .wb[data-drawer="nav"] .wb-sidebar { display: flex; position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(287px, calc(100% - 34px)); box-shadow: 8px 0 28px var(--dsw-alias-bg-mask-2); }
+  .wb[data-drawer="nav"] .wb-sidebar .wb-close { display: inline-grid; }
+  .wb[data-drawer="nav"] .wb-scrim { display: block; }
+  .wb-chat-header { padding-top: 11px; padding-bottom: 13px; }
+  .wb-title { margin-top: 0; }
+  .wb-mail { grid-template-columns: 29px minmax(0,1fr); gap: 9px; }
+  .wb-avatar { width: 29px; height: 29px; border-radius: 8px; }
+  .wb-mail:not(:last-child)::before { left: 14px; top: 34px; }
+  .wb-paper { padding-top: 20px; }
+  .wb-compose-space { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 480px) {
+  .wb-window { padding: 0 8px; gap: 6px; }
+  .wb-traffic { gap: 3px; margin-right: 2px; }
+  .wb-traffic i { width: 6px; height: 6px; }
+  .wb-window-name { display: none; }
+  .wb-demo { gap: 0; }
+  .wb-switch { margin-right: 2px; }
+  .wb-switch button { min-width: 47px; padding: 2px 6px; }
+  .wb-log-heading { margin-bottom: 15px; }
+  .wb-task-card { flex-wrap: wrap; }
+  .wb .wb-task-card { padding: 9px; column-gap: 8px; row-gap: 6px; }
+  .wb-task-mark { width: 26px; height: 30px; }
+  .wb-task-mark .wb-ico { width: 15px; height: 15px; }
+  .wb-task-tail { gap: 2px; }
+  .wb-task-tail .wb-state { font-size: 13px; }
+  .wb-mail-body p { font-size: 14px; }
+  .wb .wb-send { width: 40px; height: 40px; }
+  .wb-desktop .wb-icon-btn:not(.wb-rail-home), .wb .wb-adopt, .wb .wb-node, .wb .wb-fold { min-height: 42px; }
+  .wb-add-session { min-height: 42px; }
+}
+@media (max-height: 620px) {
+  .wb-chat-header { padding-top: 8px; padding-bottom: 8px; }
+  .wb-paper { padding-top: 10px; }
+  .wb-compose-space { padding-top: 6px; padding-bottom: 8px; }
+  .wb-composer textarea { min-height: 28px; height: 33px; }
+}
+@media (prefers-reduced-motion: reduce) { .wb button { transition: none; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script type="text/plain" id="source-and-licenses">OmniMux demo: ui-demo/bots-projects/
+Repository: https://github.com/omnimux-ai/omnimux-client
+
+OmniMux LICENSE
+                    GNU AFFERO GENERAL PUBLIC LICENSE
+                       Version 3, 19 November 2007
+
+ Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+ Everyone is permitted to copy and distribute verbatim copies
+ of this license document, but changing it is not allowed.
+
+                            Preamble
+
+  The GNU Affero General Public License is a free, copyleft license for
+software and other kinds of works, specifically designed to ensure
+cooperation with the community in the case of network server software.
+
+  The licenses for most software and other practical works are designed
+to take away your freedom to share and change the works.  By contrast,
+our General Public Licenses are intended to guarantee your freedom to
+share and change all versions of a program--to make sure it remains free
+software for all its users.
+
+  When we speak of free software, we are referring to freedom, not
+price.  Our General Public Licenses are designed to make sure that you
+have the freedom to distribute copies of free software (and charge for
+them if you wish), that you receive source code or can get it if you
+want it, that you can change the software or use pieces of it in new
+free programs, and that you know you can do these things.
+
+  Developers that use our General Public Licenses protect your rights
+with two steps: (1) assert copyright on the software, and (2) offer
+you this License which gives you legal permission to copy, distribute
+and/or modify the software.
+
+  A secondary benefit of defending all users' freedom is that
+improvements made in alternate versions of the program, if they
+receive widespread use, become available for other developers to
+incorporate.  Many developers of free software are heartened and
+encouraged by the resulting cooperation.  However, in the case of
+software used on network servers, this result may fail to come about.
+The GNU General Public License permits making a modified version and
+letting the public access it on a server without ever releasing its
+source code to the public.
+
+  The GNU Affero General Public License is designed specifically to
+ensure that, in such cases, the modified source code becomes available
+to the community.  It requires the operator of a network server to
+provide the source code of the modified version running there to the
+users of that server.  Therefore, public use of a modified version, on
+a publicly accessible server, gives the public access to the source
+code of the modified version.
+
+  An older license, called the Affero General Public License and
+published by Affero, was designed to accomplish similar goals.  This is
+a different license, not a version of the Affero GPL, but Affero has
+released a new version of the Affero GPL which permits relicensing under
+this license.
+
+  The precise terms and conditions for copying, distribution and
+modification follow.
+
+                       TERMS AND CONDITIONS
+
+  0. Definitions.
+
+  "This License" refers to version 3 of the GNU Affero General Public License.
+
+  "Copyright" also means copyright-like laws that apply to other kinds of
+works, such as semiconductor masks.
+
+  "The Program" refers to any copyrightable work licensed under this
+License.  Each licensee is addressed as "you".  "Licensees" and
+"recipients" may be individuals or organizations.
+
+  To "modify" a work means to copy from or adapt all or part of the work
+in a fashion requiring copyright permission, other than the making of an
+exact copy.  The resulting work is called a "modified version" of the
+earlier work or a work "based on" the earlier work.
+
+  A "covered work" means either the unmodified Program or a work based
+on the Program.
+
+  To "propagate" a work means to do anything with it that, without
+permission, would make you directly or secondarily liable for
+infringement under applicable copyright law, except executing it on a
+computer or modifying a private copy.  Propagation includes copying,
+distribution (with or without modification), making available to the
+public, and in some countries other activities as well.
+
+  To "convey" a work means any kind of propagation that enables other
+parties to make or receive copies.  Mere interaction with a user through
+a computer network, with no transfer of a copy, is not conveying.
+
+  An interactive user interface displays "Appropriate Legal Notices"
+to the extent that it includes a convenient and prominently visible
+feature that (1) displays an appropriate copyright notice, and (2)
+tells the user that there is no warranty for the work (except to the
+extent that warranties are provided), that licensees may convey the
+work under this License, and how to view a copy of this License.  If
+the interface presents a list of user commands or options, such as a
+menu, a prominent item in the list meets this criterion.
+
+  1. Source Code.
+
+  The "source code" for a work means the preferred form of the work
+for making modifications to it.  "Object code" means any non-source
+form of a work.
+
+  A "Standard Interface" means an interface that either is an official
+standard defined by a recognized standards body, or, in the case of
+interfaces specified for a particular programming language, one that
+is widely used among developers working in that language.
+
+  The "System Libraries" of an executable work include anything, other
+than the work as a whole, that (a) is included in the normal form of
+packaging a Major Component, but which is not part of that Major
+Component, and (b) serves only to enable use of the work with that
+Major Component, or to implement a Standard Interface for which an
+implementation is available to the public in source code form.  A
+"Major Component", in this context, means a major essential component
+(kernel, window system, and so on) of the specific operating system
+(if any) on which the executable work runs, or a compiler used to
+produce the work, or an object code interpreter used to run it.
+
+  The "Corresponding Source" for a work in object code form means all
+the source code needed to generate, install, and (for an executable
+work) run the object code and to modify the work, including scripts to
+control those activities.  However, it does not include the work's
+System Libraries, or general-purpose tools or generally available free
+programs which are used unmodified in performing those activities but
+which are not part of the work.  For example, Corresponding Source
+includes interface definition files associated with source files for
+the work, and the source code for shared libraries and dynamically
+linked subprograms that the work is specifically designed to require,
+such as by intimate data communication or control flow between those
+subprograms and other parts of the work.
+
+  The Corresponding Source need not include anything that users
+can regenerate automatically from other parts of the Corresponding
+Source.
+
+  The Corresponding Source for a work in source code form is that
+same work.
+
+  2. Basic Permissions.
+
+  All rights granted under this License are granted for the term of
+copyright on the Program, and are irrevocable provided the stated
+conditions are met.  This License explicitly affirms your unlimited
+permission to run the unmodified Program.  The output from running a
+covered work is covered by this License only if the output, given its
+content, constitutes a covered work.  This License acknowledges your
+rights of fair use or other equivalent, as provided by copyright law.
+
+  You may make, run and propagate covered works that you do not
+convey, without conditions so long as your license otherwise remains
+in force.  You may convey covered works to others for the sole purpose
+of having them make modifications exclusively for you, or provide you
+with facilities for running those works, provided that you comply with
+the terms of this License in conveying all material for which you do
+not control copyright.  Those thus making or running the covered works
+for you must do so exclusively on your behalf, under your direction
+and control, on terms that prohibit them from making any copies of
+your copyrighted material outside their relationship with you.
+
+  Conveying under any other circumstances is permitted solely under
+the conditions stated below.  Sublicensing is not allowed; section 10
+makes it unnecessary.
+
+  3. Protecting Users' Legal Rights From Anti-Circumvention Law.
+
+  No covered work shall be deemed part of an effective technological
+measure under any applicable law fulfilling obligations under article
+11 of the WIPO copyright treaty adopted on 20 December 1996, or
+similar laws prohibiting or restricting circumvention of such
+measures.
+
+  When you convey a covered work, you waive any legal power to forbid
+circumvention of technological measures to the extent such circumvention
+is effected by exercising rights under this License with respect to
+the covered work, and you disclaim any intention to limit operation or
+modification of the work as a means of enforcing, against the work's
+users, your or third parties' legal rights to forbid circumvention of
+technological measures.
+
+  4. Conveying Verbatim Copies.
+
+  You may convey verbatim copies of the Program's source code as you
+receive it, in any medium, provided that you conspicuously and
+appropriately publish on each copy an appropriate copyright notice;
+keep intact all notices stating that this License and any
+non-permissive terms added in accord with section 7 apply to the code;
+keep intact all notices of the absence of any warranty; and give all
+recipients a copy of this License along with the Program.
+
+  You may charge any price or no price for each copy that you convey,
+and you may offer support or warranty protection for a fee.
+
+  5. Conveying Modified Source Versions.
+
+  You may convey a work based on the Program, or the modifications to
+produce it from the Program, in the form of source code under the
+terms of section 4, provided that you also meet all of these conditions:
+
+    a) The work must carry prominent notices stating that you modified
+    it, and giving a relevant date.
+
+    b) The work must carry prominent notices stating that it is
+    released under this License and any conditions added under section
+    7.  This requirement modifies the requirement in section 4 to
+    "keep intact all notices".
+
+    c) You must license the entire work, as a whole, under this
+    License to anyone who comes into possession of a copy.  This
+    License will therefore apply, along with any applicable section 7
+    additional terms, to the whole of the work, and all its parts,
+    regardless of how they are packaged.  This License gives no
+    permission to license the work in any other way, but it does not
+    invalidate such permission if you have separately received it.
+
+    d) If the work has interactive user interfaces, each must display
+    Appropriate Legal Notices; however, if the Program has interactive
+    interfaces that do not display Appropriate Legal Notices, your
+    work need not make them do so.
+
+  A compilation of a covered work with other separate and independent
+works, which are not by their nature extensions of the covered work,
+and which are not combined with it such as to form a larger program,
+in or on a volume of a storage or distribution medium, is called an
+"aggregate" if the compilation and its resulting copyright are not
+used to limit the access or legal rights of the compilation's users
+beyond what the individual works permit.  Inclusion of a covered work
+in an aggregate does not cause this License to apply to the other
+parts of the aggregate.
+
+  6. Conveying Non-Source Forms.
+
+  You may convey a covered work in object code form under the terms
+of sections 4 and 5, provided that you also convey the
+machine-readable Corresponding Source under the terms of this License,
+in one of these ways:
+
+    a) Convey the object code in, or embodied in, a physical product
+    (including a physical distribution medium), accompanied by the
+    Corresponding Source fixed on a durable physical medium
+    customarily used for software interchange.
+
+    b) Convey the object code in, or embodied in, a physical product
+    (including a physical distribution medium), accompanied by a
+    written offer, valid for at least three years and valid for as
+    long as you offer spare parts or customer support for that product
+    model, to give anyone who possesses the object code either (1) a
+    copy of the Corresponding Source for all the software in the
+    product that is covered by this License, on a durable physical
+    medium customarily used for software interchange, for a price no
+    more than your reasonable cost of physically performing this
+    conveying of source, or (2) access to copy the
+    Corresponding Source from a network server at no charge.
+
+    c) Convey individual copies of the object code with a copy of the
+    written offer to provide the Corresponding Source.  This
+    alternative is allowed only occasionally and noncommercially, and
+    only if you received the object code with such an offer, in accord
+    with subsection 6b.
+
+    d) Convey the object code by offering access from a designated
+    place (gratis or for a charge), and offer equivalent access to the
+    Corresponding Source in the same way through the same place at no
+    further charge.  You need not require recipients to copy the
+    Corresponding Source along with the object code.  If the place to
+    copy the object code is a network server, the Corresponding Source
+    may be on a different server (operated by you or a third party)
+    that supports equivalent copying facilities, provided you maintain
+    clear directions next to the object code saying where to find the
+    Corresponding Source.  Regardless of what server hosts the
+    Corresponding Source, you remain obligated to ensure that it is
+    available for as long as needed to satisfy these requirements.
+
+    e) Convey the object code using peer-to-peer transmission, provided
+    you inform other peers where the object code and Corresponding
+    Source of the work are being offered to the general public at no
+    charge under subsection 6d.
+
+  A separable portion of the object code, whose source code is excluded
+from the Corresponding Source as a System Library, need not be
+included in conveying the object code work.
+
+  A "User Product" is either (1) a "consumer product", which means any
+tangible personal property which is normally used for personal, family,
+or household purposes, or (2) anything designed or sold for incorporation
+into a dwelling.  In determining whether a product is a consumer product,
+doubtful cases shall be resolved in favor of coverage.  For a particular
+product received by a particular user, "normally used" refers to a
+typical or common use of that class of product, regardless of the status
+of the particular user or of the way in which the particular user
+actually uses, or expects or is expected to use, the product.  A product
+is a consumer product regardless of whether the product has substantial
+commercial, industrial or non-consumer uses, unless such uses represent
+the only significant mode of use of the product.
+
+  "Installation Information" for a User Product means any methods,
+procedures, authorization keys, or other information required to install
+and execute modified versions of a covered work in that User Product from
+a modified version of its Corresponding Source.  The information must
+suffice to ensure that the continued functioning of the modified object
+code is in no case prevented or interfered with solely because
+modification has been made.
+
+  If you convey an object code work under this section in, or with, or
+specifically for use in, a User Product, and the conveying occurs as
+part of a transaction in which the right of possession and use of the
+User Product is transferred to the recipient in perpetuity or for a
+fixed term (regardless of how the transaction is characterized), the
+Corresponding Source conveyed under this section must be accompanied
+by the Installation Information.  But this requirement does not apply
+if neither you nor any third party retains the ability to install
+modified object code on the User Product (for example, the work has
+been installed in ROM).
+
+  The requirement to provide Installation Information does not include a
+requirement to continue to provide support service, warranty, or updates
+for a work that has been modified or installed by the recipient, or for
+the User Product in which it has been modified or installed.  Access to a
+network may be denied when the modification itself materially and
+adversely affects the operation of the network or violates the rules and
+protocols for communication across the network.
+
+  Corresponding Source conveyed, and Installation Information provided,
+in accord with this section must be in a format that is publicly
+documented (and with an implementation available to the public in
+source code form), and must require no special password or key for
+unpacking, reading or copying.
+
+  7. Additional Terms.
+
+  "Additional permissions" are terms that supplement the terms of this
+License by making exceptions from one or more of its conditions.
+Additional permissions that are applicable to the entire Program shall
+be treated as though they were included in this License, to the extent
+that they are valid under applicable law.  If additional permissions
+apply only to part of the Program, that part may be used separately
+under those permissions, but the entire Program remains governed by
+this License without regard to the additional permissions.
+
+  When you convey a copy of a covered work, you may at your option
+remove any additional permissions from that copy, or from any part of
+it.  (Additional permissions may be written to require their own
+removal in certain cases when you modify the work.)  You may place
+additional permissions on material, added by you to a covered work,
+for which you have or can give appropriate copyright permission.
+
+  Notwithstanding any other provision of this License, for material you
+add to a covered work, you may (if authorized by the copyright holders of
+that material) supplement the terms of this License with terms:
+
+    a) Disclaiming warranty or limiting liability differently from the
+    terms of sections 15 and 16 of this License; or
+
+    b) Requiring preservation of specified reasonable legal notices or
+    author attributions in that material or in the Appropriate Legal
+    Notices displayed by works containing it; or
+
+    c) Prohibiting misrepresentation of the origin of that material, or
+    requiring that modified versions of such material be marked in
+    reasonable ways as different from the original version; or
+
+    d) Limiting the use for publicity purposes of names of licensors or
+    authors of the material; or
+
+    e) Declining to grant rights under trademark law for use of some
+    trade names, trademarks, or service marks; or
+
+    f) Requiring indemnification of licensors and authors of that
+    material by anyone who conveys the material (or modified versions of
+    it) with contractual assumptions of liability to the recipient, for
+    any liability that these contractual assumptions directly impose on
+    those licensors and authors.
+
+  All other non-permissive additional terms are considered "further
+restrictions" within the meaning of section 10.  If the Program as you
+received it, or any part of it, contains a notice stating that it is
+governed by this License along with a term that is a further
+restriction, you may remove that term.  If a license document contains
+a further restriction but permits relicensing or conveying under this
+License, you may add to a covered work material governed by the terms
+of that license document, provided that the further restriction does
+not survive such relicensing or conveying.
+
+  If you add terms to a covered work in accord with this section, you
+must place, in the relevant source files, a statement of the
+additional terms that apply to those files, or a notice indicating
+where to find the applicable terms.
+
+  Additional terms, permissive or non-permissive, may be stated in the
+form of a separately written license, or stated as exceptions;
+the above requirements apply either way.
+
+  8. Termination.
+
+  You may not propagate or modify a covered work except as expressly
+provided under this License.  Any attempt otherwise to propagate or
+modify it is void, and will automatically terminate your rights under
+this License (including any patent licenses granted under the third
+paragraph of section 11).
+
+  However, if you cease all violation of this License, then your
+license from a particular copyright holder is reinstated (a)
+provisionally, unless and until the copyright holder explicitly and
+finally terminates your license, and (b) permanently, if the copyright
+holder fails to notify you of the violation by some reasonable means
+prior to 60 days after the cessation.
+
+  Moreover, your license from a particular copyright holder is
+reinstated permanently if the copyright holder notifies you of the
+violation by some reasonable means, this is the first time you have
+received notice of violation of this License (for any work) from that
+copyright holder, and you cure the violation prior to 30 days after
+your receipt of the notice.
+
+  Termination of your rights under this section does not terminate the
+licenses of parties who have received copies or rights from you under
+this License.  If your rights have been terminated and not permanently
+reinstated, you do not qualify to receive new licenses for the same
+material under section 10.
+
+  9. Acceptance Not Required for Having Copies.
+
+  You are not required to accept this License in order to receive or
+run a copy of the Program.  Ancillary propagation of a covered work
+occurring solely as a consequence of using peer-to-peer transmission
+to receive a copy likewise does not require acceptance.  However,
+nothing other than this License grants you permission to propagate or
+modify any covered work.  These actions infringe copyright if you do
+not accept this License.  Therefore, by modifying or propagating a
+covered work, you indicate your acceptance of this License to do so.
+
+  10. Automatic Licensing of Downstream Recipients.
+
+  Each time you convey a covered work, the recipient automatically
+receives a license from the original licensors, to run, modify and
+propagate that work, subject to this License.  You are not responsible
+for enforcing compliance by third parties with this License.
+
+  An "entity transaction" is a transaction transferring control of an
+organization, or substantially all assets of one, or subdividing an
+organization, or merging organizations.  If propagation of a covered
+work results from an entity transaction, each party to that
+transaction who receives a copy of the work also receives whatever
+licenses to the work the party's predecessor in interest had or could
+give under the previous paragraph, plus a right to possession of the
+Corresponding Source of the work from the predecessor in interest, if
+the predecessor has it or can get it with reasonable efforts.
+
+  You may not impose any further restrictions on the exercise of the
+rights granted or affirmed under this License.  For example, you may
+not impose a license fee, royalty, or other charge for exercise of
+rights granted under this License, and you may not initiate litigation
+(including a cross-claim or counterclaim in a lawsuit) alleging that
+any patent claim is infringed by making, using, selling, offering for
+sale, or importing the Program or any portion of it.
+
+  11. Patents.
+
+  A "contributor" is a copyright holder who authorizes use under this
+License of the Program or a work on which the Program is based.  The
+work thus licensed is called the contributor's "contributor version".
+
+  A contributor's "essential patent claims" are all patent claims
+owned or controlled by the contributor, whether already acquired or
+hereafter acquired, that would be infringed by some manner, permitted
+by this License, of making, using, or selling its contributor version,
+but do not include claims that would be infringed only as a
+consequence of further modification of the contributor version.  For
+purposes of this definition, "control" includes the right to grant
+patent sublicenses in a manner consistent with the requirements of
+this License.
+
+  Each contributor grants you a non-exclusive, worldwide, royalty-free
+patent license under the contributor's essential patent claims, to
+make, use, sell, offer for sale, import and otherwise run, modify and
+propagate the contents of its contributor version.
+
+  In the following three paragraphs, a "patent license" is any express
+agreement or commitment, however denominated, not to enforce a patent
+(such as an express permission to practice a patent or covenant not to
+sue for patent infringement).  To "grant" such a patent license to a
+party means to make such an agreement or commitment not to enforce a
+patent against the party.
+
+  If you convey a covered work, knowingly relying on a patent license,
+and the Corresponding Source of the work is not available for anyone
+to copy, free of charge and under the terms of this License, through a
+publicly available network server or other readily accessible means,
+then you must either (1) cause the Corresponding Source to be so
+available, or (2) arrange to deprive yourself of the benefit of the
+patent license for this particular work, or (3) arrange, in a manner
+consistent with the requirements of this License, to extend the patent
+license to downstream recipients.  "Knowingly relying" means you have
+actual knowledge that, but for the patent license, your conveying the
+covered work in a country, or your recipient's use of the covered work
+in a country, would infringe one or more identifiable patents in that
+country that you have reason to believe are valid.
+
+  If, pursuant to or in connection with a single transaction or
+arrangement, you convey, or propagate by procuring conveyance of, a
+covered work, and grant a patent license to some of the parties
+receiving the covered work authorizing them to use, propagate, modify
+or convey a specific copy of the covered work, then the patent license
+you grant is automatically extended to all recipients of the covered
+work and works based on it.
+
+  A patent license is "discriminatory" if it does not include within
+the scope of its coverage, prohibits the exercise of, or is
+conditioned on the non-exercise of one or more of the rights that are
+specifically granted under this License.  You may not convey a covered
+work if you are a party to an arrangement with a third party that is
+in the business of distributing software, under which you make payment
+to the third party based on the extent of your activity of conveying
+the work, and under which the third party grants, to any of the
+parties who would receive the covered work from you, a discriminatory
+patent license (a) in connection with copies of the covered work
+conveyed by you (or copies made from those copies), or (b) primarily
+for and in connection with specific products or compilations that
+contain the covered work, unless you entered into that arrangement,
+or that patent license was granted, prior to 28 March 2007.
+
+  Nothing in this License shall be construed as excluding or limiting
+any implied license or other defenses to infringement that may
+otherwise be available to you under applicable patent law.
+
+  12. No Surrender of Others' Freedom.
+
+  If conditions are imposed on you (whether by court order, agreement or
+otherwise) that contradict the conditions of this License, they do not
+excuse you from the conditions of this License.  If you cannot convey a
+covered work so as to satisfy simultaneously your obligations under this
+License and any other pertinent obligations, then as a consequence you may
+not convey it at all.  For example, if you agree to terms that obligate you
+to collect a royalty for further conveying from those to whom you convey
+the Program, the only way you could satisfy both those terms and this
+License would be to refrain entirely from conveying the Program.
+
+  13. Remote Network Interaction; Use with the GNU General Public License.
+
+  Notwithstanding any other provision of this License, if you modify the
+Program, your modified version must prominently offer all users
+interacting with it remotely through a computer network (if your version
+supports such interaction) an opportunity to receive the Corresponding
+Source of your version by providing access to the Corresponding Source
+from a network server at no charge, through some standard or customary
+means of facilitating copying of software.  This Corresponding Source
+shall include the Corresponding Source for any work covered by version 3
+of the GNU General Public License that is incorporated pursuant to the
+following paragraph.
+
+  Notwithstanding any other provision of this License, you have
+permission to link or combine any covered work with a work licensed
+under version 3 of the GNU General Public License into a single
+combined work, and to convey the resulting work.  The terms of this
+License will continue to apply to the part which is the covered work,
+but the work with which it is combined will remain governed by version
+3 of the GNU General Public License.
+
+  14. Revised Versions of this License.
+
+  The Free Software Foundation may publish revised and/or new versions of
+the GNU Affero General Public License from time to time.  Such new versions
+will be similar in spirit to the present version, but may differ in detail to
+address new problems or concerns.
+
+  Each version is given a distinguishing version number.  If the
+Program specifies that a certain numbered version of the GNU Affero General
+Public License "or any later version" applies to it, you have the
+option of following the terms and conditions either of that numbered
+version or of any later version published by the Free Software
+Foundation.  If the Program does not specify a version number of the
+GNU Affero General Public License, you may choose any version ever published
+by the Free Software Foundation.
+
+  If the Program specifies that a proxy can decide which future
+versions of the GNU Affero General Public License can be used, that proxy's
+public statement of acceptance of a version permanently authorizes you
+to choose that version for the Program.
+
+  Later license versions may give you additional or different
+permissions.  However, no additional obligations are imposed on any
+author or copyright holder as a result of your choosing to follow a
+later version.
+
+  15. Disclaimer of Warranty.
+
+  THERE IS NO WARRANTY FOR THE PROGRAM, TO THE EXTENT PERMITTED BY
+APPLICABLE LAW.  EXCEPT WHEN OTHERWISE STATED IN WRITING THE COPYRIGHT
+HOLDERS AND/OR OTHER PARTIES PROVIDE THE PROGRAM "AS IS" WITHOUT WARRANTY
+OF ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING, BUT NOT LIMITED TO,
+THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE.  THE ENTIRE RISK AS TO THE QUALITY AND PERFORMANCE OF THE PROGRAM
+IS WITH YOU.  SHOULD THE PROGRAM PROVE DEFECTIVE, YOU ASSUME THE COST OF
+ALL NECESSARY SERVICING, REPAIR OR CORRECTION.
+
+  16. Limitation of Liability.
+
+  IN NO EVENT UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN WRITING
+WILL ANY COPYRIGHT HOLDER, OR ANY OTHER PARTY WHO MODIFIES AND/OR CONVEYS
+THE PROGRAM AS PERMITTED ABOVE, BE LIABLE TO YOU FOR DAMAGES, INCLUDING ANY
+GENERAL, SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES ARISING OUT OF THE
+USE OR INABILITY TO USE THE PROGRAM (INCLUDING BUT NOT LIMITED TO LOSS OF
+DATA OR DATA BEING RENDERED INACCURATE OR LOSSES SUSTAINED BY YOU OR THIRD
+PARTIES OR A FAILURE OF THE PROGRAM TO OPERATE WITH ANY OTHER PROGRAMS),
+EVEN IF SUCH HOLDER OR OTHER PARTY HAS BEEN ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGES.
+
+  17. Interpretation of Sections 15 and 16.
+
+  If the disclaimer of warranty and limitation of liability provided
+above cannot be given local legal effect according to their terms,
+reviewing courts shall apply local law that most closely approximates
+an absolute waiver of all civil liability in connection with the
+Program, unless a warranty or assumption of liability accompanies a
+copy of the Program in return for a fee.
+
+                     END OF TERMS AND CONDITIONS
+
+            How to Apply These Terms to Your New Programs
+
+  If you develop a new program, and you want it to be of the greatest
+possible use to the public, the best way to achieve this is to make it
+free software which everyone can redistribute and change under these terms.
+
+  To do so, attach the following notices to the program.  It is safest
+to attach them to the start of each source file to most effectively
+state the exclusion of warranty; and each file should have at least
+the "copyright" line and a pointer to where the full notice is found.
+
+    <one line to give the program's name and a brief idea of what it does.>
+    Copyright (C) <year>  <name of author>
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU Affero General Public License as published
+    by the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU Affero General Public License for more details.
+
+    You should have received a copy of the GNU Affero General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+Also add information on how to contact you by electronic and paper mail.
+
+  If your software can interact with users remotely through a computer
+network, you should also make sure that it provides a way for users to
+get its source.  For example, if your program is a web application, its
+interface could display a "Source" link that leads users to an archive
+of the code.  There are many ways you could offer source, and different
+solutions will be better for different programs; see section 13 for the
+specific requirements.
+
+  You should also get your employer (if you work as a programmer) or school,
+if any, to sign a "copyright disclaimer" for the program, if necessary.
+For more information on this, and how to apply and follow the GNU AGPL, see
+<https://www.gnu.org/licenses/>.
+
+
+threads.js (17732 bytes, SHA-256 eed00a8b47a9d6a44a57354b4710b0a6621bc9088a379edc8e77859575c4c741)
+https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/threads.js
+
+LICENSE (11357 bytes, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4)
+https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/LICENSE
+
+NOTICE (18626 bytes, SHA-256 d7e82004e8de9384513ba65e294126afdc5fdf46bf016f2b50f077f5258da2aa)
+https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/NOTICE
+
+deepseek-harness/design-platform.css (29861 bytes, SHA-256 3234f318769ea5065013793d58d98b235948486789d69ea16e850bd3713babcc)
+https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/ui-theme/src/styles/design-platform.css
+
+deepseek-harness/LICENSE (1065 bytes, SHA-256 ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be)
+https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/LICENSE
+
+DS Bot v0.4.3 LICENSE
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+
+DS Bot v0.4.3 NOTICE
+DS Bot
+Copyright 2026 Fei2411 and the DS Bot contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+==============================================================================
+Third-party code in this repository
+==============================================================================
+
+Android document previews use these MIT-licensed dependencies:
+  - fflate — https://github.com/101arrowz/fflate, Copyright (c) 2026 Arjun Barrett
+  - htmlparser2 — https://github.com/fb55/htmlparser2, Copyright 2010, 2011 Chris Winberry
+  - React Native WebView — https://github.com/react-native-webview/react-native-webview,
+    Copyright (c) 2015-present Facebook, Inc.
+
+DeepSeek Harness (https://github.com/deepseek-ai/deepseek-harness)
+MIT License, Copyright (c) 2026 DeepSeek
+
+  - ds-bot/test/fixtures/code-mode-tools.json captures the 23 model-facing
+    tool schemas from the headless benchmark. Canonical outputs in this test
+    fixture use a generic JSON schema; the captured parameter schemas and
+    descriptions are from DeepSeek Harness.
+  - mobile/src/ui/icons.tsx FishLogo, app/ui/src/primitives.js FishLogo, and
+    ds-bot/src/client/provider-logos.js DEEPSEEK_PATH draw DSH's official mark,
+    the path of FishLogo in @deepseek-ai/dsh-client-ui-primitives (owner: DeepSeek),
+    to name the DSH Agent and DeepSeek provider across the phone app, desktop
+    window, and model provider cards.
+  - ds-bot/dev/desktop-linux/launch.mts follows the steps of
+    apps/desktop/scripts/dev.ts in DeepSeek Harness and reuses a few of its
+    lines (the release record and the Electron launch arguments). It is a
+    developer script for screenshots on Linux and is not in the npm package.
+  - app/src/host.mjs and app/src/profile.mjs follow
+    apps/desktop-host/src/index.ts: the profile boot and the ready, fatal and
+    shutdown messages. app/src/office-patch.mjs follows
+    apps/desktop-host/src/office.ts: the workspace-dependencies and skill-office
+    plugin rows with the payload's Node and the unpacked LibreOffice Kit CLI.
+  - ds-bot/src/office/skills/office/SKILL.md adapts the office routing skill
+    (assets/office/SKILL.md in @deepseek-ai/dsh-skill-office): the routing body
+    is kept, with one added row that routes package checks and in-place edits
+    to office-tools.
+  - app/scripts/prepare-runtime.mjs and app/scripts/primary-runtime.lock.json are a
+    JavaScript port of scripts/primary-runtime/ (prepare.ts, prune-python-tests.ts
+    and lock.json): the pinned Python, Node and wheel downloads with checksum
+    verification, the wheel test pruning and the Office skill asset copy.
+  - app/src/host-process.mjs follows apps/desktop/src/host-process.ts: the
+    Host in Electron's Node mode and the shutdown escalation.
+  - app/src/main.mjs and app/src/window-frame.mjs follow apps/desktop/src/main.ts
+    for the window options (the Windows caption-button overlay, its colors and
+    the native theme; the macOS traffic lights and sidebar vibrancy, and the
+    opaque fill while the window is minimized or hidden). app/src/preload.cjs adapts
+    apps/desktop/src/preload-windows.ts, apps/desktop/src/preload-platform.ts
+    and apps/desktop/src/preload-theme.ts: the caption-band marks, the
+    fullscreen mark, the caption-color measure and the theme sync.
+  - app/src/shell.mjs, app/src/tray.mjs and app/src/background-notice.mjs follow
+    apps/desktop/src/tray.ts and apps/desktop/src/background-notice.ts: the
+    system tray with its menu, the window that hides instead of closing, and
+    the one-time confirmation before it hides.
+  - app/src/bot-browser.mjs adapts apps/desktop/src/browser-guests.ts, and
+    the browser part of app/src/preload.cjs follows
+    apps/desktop/src/preload-browser.ts: the webview leases, the attachment
+    checks and fixed guest preferences, the session policy and the new-window
+    requests.
+  - app/engine/cordis.patch.yml follows the bundle patch of
+    @deepseek-ai/dsh-web-app (packages/bundle/web-app/cordis.patch.yml): the
+    transport and host-service rows and the agent-plane rows it turns off.
+    app/engine/preset-standard.patch.yml, app/engine/preset-ptc.patch.yml,
+    app/engine/preset-minimal.patch.yml, and app/engine/preset-cordis.patch.yml
+    copy its built-in presets (presets/{standard,ptc,minimal,cordis}.patch.yml),
+    including the plan-mode prompt text, without the goal rows.
+  - .agents/skills/record-browser-gif/ comes from the skill of the same name
+    in DeepSeek Harness (.agents/skills/record-browser-gif/): SKILL.md is
+    adapted and translated for this repository; scripts/encode_gif.py and
+    scripts/test_encode_gif.py are copied unchanged.
+  - ds-bot/src/host/workspace-panel.js windowsExplorerFileUri follows
+    explorerTarget in @deepseek-ai/dsh-native-command (src/path-opener.ts):
+    Windows file-URI encoding for Explorer (decoding percent-encoded non-ASCII
+    and escaping `,` and `=`).
+
+  Full license text:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+Simple Icons (https://simpleicons.org)
+CC0 1.0 Universal, the Simple Icons contributors
+
+  - ds-bot/src/client/connector-marks.js keeps the single-color brand path of
+    each connector service from Simple Icons 16.36.0 (the SI table), the
+    Gmail, iCloud and QQ paths for the mailbox rows, and the Telegram, WeChat
+    and Discord paths for the IM page.
+
+Context7 (https://github.com/upstash/context7)
+MIT License, Copyright (c) Upstash
+
+  - ds-bot/src/client/connector-marks.js keeps the Context7 connector mark
+    from public/context7-icon.svg, without the brand square.
+
+  MIT license text: see the DeepSeek Harness section above.
+
+Microsoft Playwright (https://github.com/microsoft/playwright) and
+Playwright MCP (https://github.com/microsoft/playwright-mcp)
+Apache License, Version 2.0, Copyright (c) Microsoft Corporation
+
+  - ds-bot/src/host/browser/ follows the browser tools of Playwright MCP:
+    the ARIA page snapshot with [ref=eN] element refs, a fresh snapshot
+    returned by every action, and the per-action tool set (open, snapshot,
+    click, upload, type, select, press, tabs, back, screenshot). The
+    session drives the browser through the Playwright API itself
+    (ariaSnapshot({ mode: 'ai' }) and the aria-ref locators those refs
+    resolve to). The playwright package is not bundled: the plugin loads
+    it at run time from the install it is pointed at (playwrightUrl),
+    the same way it uses the host's @deepseek-ai/* packages.
+
+  The license is the same Apache License, Version 2.0 that covers this
+  repository; see LICENSE for the text.
+
+DSH Remote (https://github.com/liguobao/deepseek-harness-remote)
+MIT License, Copyright (c) 2026 DSH Remote contributors
+
+  The phone link code in link/ adapts code from commit 4d888ad of DSH Remote.
+  DS Bot changed the names, the Noise prologue label, the fragment marker, the
+  hello and the pairing, so the protocol is DS Bot's own and does not talk to
+  DSH Remote.
+  - link/src/noise.ts adapts packages/crypto/src/noise.ts (the Noise
+    IK session and the remote-key check).
+  - link/src/keys.ts copies the key pair and Base64URL functions of
+    packages/crypto/src/index.ts.
+  - link/src/frames.ts adapts packages/protocol/src/index.ts: the
+    control frame and message envelopes, the frame size limits, and
+    SecureMessageCodec. It checks frames by hand instead of with zod.
+  - link/src/transport.ts copies packages/webrtc/src/transport.ts and
+    packages/webrtc/src/websocket-backpressure.ts.
+  - link/src/relay-transport.ts adapts RelayTransport in
+    packages/webrtc/src/index.ts.
+  - link/src/secure-transport.ts adapts
+    apps/android/src/services/secure-transport.ts.
+  - link/src/rpc-client.ts adapts RemoteClientCore in
+    packages/client-core/src/index.ts.
+  - link/server/gateway.ts adapts apps/server/src/gateway.ts (the hello
+    check, the link stages, the Relay counters, the heartbeat and the rate
+    limits). It drops accounts and WebRTC signaling.
+  - link/src/host.ts follows the flow of HostServerConnection in
+    packages/plugin/src/server-connection.ts (reconnect, connect.incoming,
+    the responder handshake, Relay sends), written again for DS Bot.
+  - mobile/src/polyfills.ts copies apps/android/src/polyfills.ts.
+
+  Full license text: the same MIT terms as printed under DeepSeek Harness
+  above, with the copyright line of DSH Remote.
+
+dsh-im (https://github.com/xmanrui/dsh-im)
+MIT License, Copyright (c) 2026 xmanrui
+
+  - ds-bot/src/host/im/platforms/telegram.js follows the Telegram Bot API
+    mapping of dsh-im's telegram channel (long polling, getFile downloads,
+    callback queries, and its send/edit calls), and
+    ds-bot/src/host/im/format.js follows the Markdown chunking of
+    src/channels/shared/markdown-chunks.mjs and telegram-rich-message.mjs
+    there: code fences stay whole where they fit and are re-fenced when
+    they must be split.
+  - ds-bot/src/host/im/platforms/discord.js follows the gateway and REST
+    mapping of dsh-im's discord channel (src/channels/discord/discord-runtime.mjs
+    and discord-api.mjs): resume with session_id and resume_gateway_url,
+    component presses answered by a deferred update, message chunking.
+  - ds-bot/src/host/im/platforms/slack.js follows the Socket Mode handling of
+    src/channels/slack/slack-runtime.mjs and slack-api.mjs: every envelope
+    ACKed, disconnect frames reconnect, message and app_mention events, and
+    file downloads from url_private.
+  - ds-bot/src/host/im/platforms/weixin.js follows the iLink mapping of
+    src/channels/weixin/weixin-api.mjs and weixin-controller.mjs: the QR
+    login poll, getupdates with the get_updates_buf cursor, context_token
+    per user, typing tickets, and the AES image download.
+  - ds-bot/src/host/im/platforms/wecom.js follows the aibot frame mapping of
+    src/channels/wecom/wecom-runtime.mjs and wecom-cards.mjs: subscribe,
+    ping, req_id replies, proactive sends and template-card events.
+  - ds-bot/src/host/im/platforms/qq.js follows the gateway opcodes and
+    message fields of @tencent-connect/qqbot-nodejs
+    (https://github.com/tencent-connect/qqbot-nodejs, MIT): app access
+    token, hello/heartbeat/identify/resume/reconnect/invalid session,
+    C2C and group @ events, passive replies with msg_id and msg_seq.
+  - ds-bot/src/host/im/platforms/dingtalk.js follows the stream frames of
+    dingtalk-stream (https://github.com/alibaba-dingtalk/dingtalk-stream-nodejs,
+    MIT): connections/open, ACKs by messageId, system pings, sessionWebhook
+    and the robot OpenAPI fallback.
+  - ds-bot/src/host/im/platforms/feishu.js follows the long-connection
+    pbbp2 frame protocol of @larksuiteoapi/node-sdk
+    (https://github.com/larksuite/node-sdk, MIT): the protobuf frame shape,
+    ping/pong, data-frame ACKs with biz_rt, and split-payload reassembly.
+  - ds-bot/src/client/im-page.js renders the pairing code with
+    qrcode-generator (https://github.com/kazuhikoarase/qrcode-generator,
+    MIT, Copyright (c) Kazuhiko Arase).
+
+  The MIT License text:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+No other third-party code is copied into this repository. At run time the
+plugin uses the @deepseek-ai/* packages of the DeepSeek Harness install it
+runs in; they are not bundled. The bundled ds-bot/office.js includes
+@xmldom/xmldom (https://github.com/xmldom/xmldom, MIT License, Copyright (c)
+jindw and contributors) from npm. esbuild is a build tool only. The plugin's
+client.js bundles qrcode-generator from npm (MIT, Copyright (c) 2009 Kazuhiko
+Arase), and its link.js bundles the phone link from link/ with the packages
+it uses, listed below. The desktop app
+in app/ installs the pinned @deepseek-ai/* packages, Electron and pnpm from
+npm; they keep their own licenses. The build of its window (app/ui) bundles,
+from npm, React and React DOM (MIT, Copyright (c) Meta Platforms, Inc. and
+affiliates), react-markdown, remark-gfm, and remark-math with the packages they use
+(MIT, most of them Copyright (c) Titus Wormer; @ungap/structured-clone is ISC,
+Copyright (c) Andrea Giammarchi), highlight.js (BSD-3-Clause, Copyright (c) 2006
+Ivan Sagalaev and highlight.js contributors), KaTeX (MIT, Copyright (c) 2013-2020
+Khan Academy and other contributors), @xterm/xterm and @xterm/addon-fit (MIT,
+Copyright (c) The xterm.js authors), qrcode-generator (MIT, Copyright (c) 2009
+Kazuhiko Arase), and deep-view (Apache-2.0). Vite is a build tool only. The mobile app in
+mobile/ bundles, from npm, Expo and React Native (MIT, Copyright (c) 650
+Industries, Inc. and Meta Platforms, Inc. and affiliates). The phone link in
+link/, which the mobile app bundles and the Relay Server runs, uses from npm
+@noble/ciphers, @noble/curves and @noble/hashes (MIT, Copyright (c) Paul
+Miller), @lukeburns/clatterjs (MIT, Copyright (c) 2025 Joni Lepistö) and, in
+the Server only, ws (MIT, Copyright (c) 2011 Einar Otto Stangvik, (c) 2013
+Arnout Kazemier and contributors, (c) 2016 Luigi Pinca and contributors).
+
+==============================================================================
+Projects that gave us ideas (no code copied)
+==============================================================================
+
+We thank these projects for the designs they published. DS Bot learned from
+their ideas; it does not contain their code.
+
+  - AgentMemoryRepo (https://github.com/AgentMemoryRepo/agentmemoryrepo), MIT:
+    the Markdown format of Bot memory (one entry per line with [key: value]
+    metadata, a MEMORY.md index that links topic files).
+  - OpenAI Codex (https://github.com/openai/codex), Apache-2.0:
+    keeping the user's messages next to the summary in a checkpoint, and
+    message anchors for searching earlier chat.
+  - OpenMausBot (https://github.com/milind-soni/OpenMausBot), Apache-2.0:
+    group chat rounds and @mention relays between Bots.
+  - Hermes Agent (https://github.com/NousResearch/hermes-agent) and
+    Hermes Bot Mode (https://github.com/NousResearch/Hermes-Bot-Mode), MIT:
+    one Session per member per group chat, and the list of earlier user
+    messages that the plugin, not the model, writes into the handoff.
+  - OpenCode (https://github.com/sst/opencode), MIT;
+    goose (https://github.com/block/goose), Apache-2.0;
+    pi (https://github.com/badlogic/pi-mono), MIT;
+    Gemini CLI (https://github.com/google-gemini/gemini-cli), Apache-2.0:
+    when to condense a long conversation, and what a handoff note holds.
+  - obelisk (https://github.com/tommy0103/obelisk), AGPL-3.0:
+    searching a Bot's own chat with a SQLite FTS5 index ranked by BM25.
+  - DeepSeek Harness Voice Input plugin
+    (packages/experimental/client-ui-voice-input), MIT: the voice chat
+    records with the same steps (record, resample to 16 kHz mono, PCM16 WAV)
+    before it calls the plugin's speech service.
+
+Agent logos (ds-bot/src/client/agent-logos.js)
+The logos name the agent CLI a Bot runs on. Each is a trademark of its owner:
+Claude (Anthropic), Cursor (Anysphere), Gemini and Antigravity (Google), OpenCode (SST),
+Cline (Cline Bot Inc.), Qwen (Alibaba Cloud), Devin (Cognition AI),
+GitHub Copilot (GitHub), Kimi (Moonshot AI), MiniMax (MiniMax), Mistral AI (Mistral AI),
+OpenAI (OpenAI). DS Bot is not affiliated with or endorsed by these owners.
+Vector marks from Simple Icons (https://simpleicons.org), CC0-1.0.
+Devin, OpenAI and Antigravity marks from the vendors' application icons.
+
+Plugin logos (ds-bot/src/client/plugin-marks.js)
+The browser plugin marks identify their respective projects. Each is a trademark
+of its owner: Playwright (Microsoft, official SVG mark from playwright.dev,
+Apache-2.0) and Chrome (Google). DS Bot is not affiliated with or endorsed by
+these owners.
+
+Browser logos (ds-bot/src/client/browser-marks.js)
+The browser marks identify browsers installed on the user's machine for cookie
+import. Each is a trademark of its owner: Chrome and Chromium (Google), Edge
+(Microsoft), Safari (Apple), Firefox (Mozilla), Brave (Brave Software), Arc
+(The Browser Company), Opera (Opera Norway), Vivaldi (Vivaldi Technologies),
+and Zen (Zen Browser). DS Bot is not affiliated with or endorsed by these owners.
+
+Reply fonts (ds-bot/assets/fonts/)
+Subsets made by ds-bot/scripts/build-fonts.py from the google/fonts
+repository (https://github.com/google/fonts), each under the SIL Open Font
+License 1.1; the license texts ship next to the fonts.
+  - Source Serif 4, Copyright 2014 The Source Serif 4 Project Authors
+    (https://github.com/adobe-fonts/source-serif).
+  - Noto Serif SC (Source Han Serif), Copyright 2012 Google Inc.
+The subsets are renamed DS Bot Serif Latin and DS Bot Serif SC.
+
+
+DeepSeek Harness LICENSE
+MIT License
+
+Copyright (c) 2026 DeepSeek
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+DS Bot build adaptation: export declarations become named members of an inline module scope.</script>
+<script>(() => {
+"use strict"
+// ./vendor/threads.js
+const __demoModule0 = (() => {
+// Thread & logical-address mapping for DS Bot.
+//
+// A Bot's own chat has one foreground thread (`bot.sessionId` with its earlier parts in
+// `bot.segments`), plus Bot-owned background tasks in `bot.tasks`, each with a stable
+// taskId across part switches and never swapped into `bot.sessionId` (#783).
+// Parts never share a chain: a handoff reads only the thread it belongs to, so
+// background work and the foreground chat cannot leak into each other.
+//
+// Logical addresses (`foreground:<botId>`, `task:<taskId>`, `room:<roomId>:<botId>`)
+// decouple collaboration routing from mutable DSH Session containers: part rollovers
+// update the underlying Session mapping without changing logical addresses, and an
+// inactive/missing task or room address NEVER falls back to a Bot's foreground DM.
+const currentSession = bot => bot?.sessionId ?? bot?.id
+
+const ACTIVE_TASK_STATUSES = new Set(['running', 'waiting_work', 'waiting_approval'])
+
+const TERMINAL_WORK_STATUSES = new Set(['done', 'failed', 'stopped'])
+
+const isActiveTask = task => task !== undefined && ACTIVE_TASK_STATUSES.has(task.status)
+
+const activeTasksOf = bot => (bot?.tasks ?? []).filter(isActiveTask)
+
+const taskOfSession = (bot, sessionId) => (bot === undefined || sessionId === undefined
+  ? undefined
+  : (bot.tasks ?? []).find(task => task?.sessionId === sessionId))
+
+const isTaskSession = (bot, sessionId) => taskOfSession(bot, sessionId) !== undefined
+
+function threadOf(bot, sessionId) {
+  if (bot === undefined || sessionId === undefined) return undefined
+  if (currentSession(bot) === sessionId) return { thread: 'current', segments: bot.segments ?? [] }
+  const taskAt = (bot.tasks ?? []).findIndex(task => task?.sessionId === sessionId)
+  return taskAt === -1 ? undefined : { thread: 'task', index: taskAt, taskId: bot.tasks[taskAt].id, segments: bot.tasks[taskAt].segments ?? [] }
+}
+
+const threadSegments = (bot, sessionId) => threadOf(bot, sessionId)?.segments ?? []
+
+// A thread's current session: the part that a handoff or a kept input belongs to.
+function threadCurrent(bot, sessionId) {
+  const thread = threadOf(bot, sessionId)
+  if (thread === undefined) return undefined
+  if (thread.thread === 'current') return currentSession(bot)
+  return bot.tasks[thread.index].sessionId
+}
+
+// The thread a part belongs to, whether it is that thread's current part or one of its
+// earlier parts. A Session outside the Bot's own chat (a group Session) belongs to none.
+function threadOfPart(bot, sessionId) {
+  const found = threadOf(bot, sessionId)
+  if (found !== undefined || bot === undefined || sessionId === undefined) return found
+  if ((bot.segments ?? []).some(segment => segment.sessionId === sessionId)) return { thread: 'current', segments: bot.segments }
+  const taskAt = (bot.tasks ?? []).findIndex(task => (task.segments ?? []).some(segment => segment.sessionId === sessionId))
+  return taskAt === -1 ? undefined : { thread: 'task', index: taskAt, taskId: bot.tasks[taskAt].id, segments: bot.tasks[taskAt].segments ?? [] }
+}
+
+// The live session a part's thread goes on in: a reply to, or input given to, an
+// earlier part of a thread reaches the part that thread has now. A settled background
+// task is no longer a live delivery target, so it returns undefined instead of
+// re-entering a settled session.
+function threadCurrentOfPart(bot, sessionId) {
+  const thread = threadOfPart(bot, sessionId)
+  if (thread === undefined) return undefined
+  if (thread.thread === 'current') return currentSession(bot)
+  const task = bot.tasks[thread.index]
+  return isActiveTask(task) ? task.sessionId : undefined
+}
+
+// Returns the live session for a structured address object (`{ roomId }`, `{ taskId }`, `{ foreground }`).
+function addressedSession(rt, toId, address) {
+  const bot = rt.botOf(toId)
+  if (!bot || !address || typeof address !== 'object') return undefined
+  if (address.retired === true) return undefined
+  if (address.roomId) {
+    const room = rt.roomOf(address.roomId)
+    return room?.members.includes(toId) ? room.sessions?.[toId] : undefined
+  }
+  if (address.taskId) {
+    return bot.tasks?.find(task => task.id === address.taskId && isActiveTask(task))?.sessionId
+  }
+  return address.foreground ? (rt.chatOf?.(toId) ?? currentSession(bot)) : undefined
+}
+
+function sessionRoomId(state, botId, sessionId) {
+  if (typeof sessionId !== 'string' || sessionId === '' || typeof botId !== 'string' || botId === '') return undefined
+  for (const room of Object.values(state?.rooms ?? {})) {
+    if (room?.sessions?.[botId] === sessionId) return room.id
+    if ((room?.segments?.[botId] ?? []).some(segment => segment?.sessionId === sessionId)) return room.id
+  }
+  return undefined
+}
+
+function isMissingSessionError(error) {
+  const code = error?.code
+  if (typeof code === 'string' && code !== '') {
+    return code === 'session/not-found'
+      || code === 'SESSION_QUERY_SESSION_NOT_FOUND'
+  }
+  if (error?.name === 'SessionPersistenceNotFoundError') return true
+  if (error?.name === 'SessionPersistenceCorruptionError') return false
+  return /\bsession\b.*\bnot found\b|\bnot found\b.*\bsession\b/i.test(String(error?.message ?? ''))
+}
+
+// A fresh part replaces a thread's current one; the part it replaces joins that thread's
+// own earlier parts. Returns false for a session that belongs to no thread.
+function pushThreadPart(bot, sessionId, freshId, segment) {
+  const thread = threadOf(bot, sessionId)
+  if (thread === undefined) return false
+  if (thread.thread === 'current') {
+    ;(bot.segments ??= []).push(segment)
+    bot.sessionId = freshId
+  } else {
+    const task = bot.tasks[thread.index]
+    ;(task.segments ??= []).push(segment)
+    task.sessionId = freshId
+    task.updatedAt = Date.now()
+  }
+  return true
+}
+
+// Every session this Bot keeps outside its current thread, for cleanup, memory and usage.
+const taskSessionIds = task => [...new Set([task?.sessionId, ...(task?.segments ?? []).map(segment => segment?.sessionId)]
+  .filter(id => typeof id === 'string' && id !== ''))]
+
+const openSessions = bot => (bot?.tasks ?? []).flatMap(taskSessionIds)
+
+const retiredTaskSessionIds = bot => Array.isArray(bot.retiredTaskSessions) ? bot.retiredTaskSessions : []
+
+// A part that just moved on records a successor only when it belongs to a task thread:
+// the foreground chat keeps its current part in `bot.sessionId`.
+const successorOfMovedPart = (bot, freshId) => (threadOf(bot, freshId)?.thread === 'task' ? freshId : undefined)
+
+// Whether two Session ids belong to the same Bot conversation thread or group membership.
+// Stays stable across part switches while isolating the foreground chat, background tasks
+// and groups.
+function sameConversation(state, botId, sessionA, sessionB) {
+  if (sessionA === sessionB) return true
+  if (sessionA === undefined || sessionB === undefined || botId === undefined) return false
+  for (const room of Object.values(state?.rooms ?? {})) {
+    const current = room?.sessions?.[botId]
+    const segments = room?.segments?.[botId] ?? []
+    const hasA = current === sessionA || segments.some(segment => segment?.sessionId === sessionA)
+    const hasB = current === sessionB || segments.some(segment => segment?.sessionId === sessionB)
+    if (hasA || hasB) return hasA && hasB
+  }
+  const bot = state?.bots?.[botId]
+  if (bot === undefined) return false
+  const threadA = threadOfPart(bot, sessionA)
+  const threadB = threadOfPart(bot, sessionB)
+  if (threadA === undefined || threadB === undefined) return false
+  return threadA.thread === threadB.thread && threadA.index === threadB.index
+}
+
+// Every live thread's current session (foreground and active tasks only). Settled tasks
+// are excluded so folder/engine/model sweeps do not wake them.
+const ownChatSessions = bot => [
+  currentSession(bot),
+  ...activeTasksOf(bot).map(task => task.sessionId),
+].filter((id, index, list) => id !== undefined && list.indexOf(id) === index)
+
+// --- Stable Logical Addresses ---
+
+const foregroundAddress = botId => (typeof botId === 'string' && botId !== '' ? `foreground:${botId}` : undefined)
+const taskAddress = taskId => (typeof taskId === 'string' && taskId !== '' ? (taskId.startsWith('task:') ? taskId : `task:${taskId}`) : undefined)
+const roomMemberAddress = (roomId, botId) => (
+  typeof roomId === 'string' && roomId !== '' && typeof botId === 'string' && botId !== ''
+    ? `room:${roomId}:${botId}`
+    : undefined
+)
+
+function parseLogicalAddress(logicalAddress) {
+  if (typeof logicalAddress !== 'string' || logicalAddress === '') return undefined
+  if (logicalAddress.startsWith('foreground:')) {
+    const botId = logicalAddress.slice('foreground:'.length)
+    return botId === '' ? undefined : { kind: 'foreground', botId }
+  }
+  if (logicalAddress.startsWith('task:')) {
+    const taskId = logicalAddress.slice('task:'.length)
+    return taskId === '' ? undefined : { kind: 'task', taskId }
+  }
+  if (logicalAddress.startsWith('room:')) {
+    const rest = logicalAddress.slice('room:'.length)
+    const sep = rest.indexOf(':')
+    if (sep <= 0 || sep >= rest.length - 1) return undefined
+    const roomId = rest.slice(0, sep)
+    const botId = rest.slice(sep + 1)
+    if (roomId === '' || botId === '' || botId.includes(':')) return undefined
+    return { kind: 'room', roomId, botId }
+  }
+  if (logicalAddress.startsWith('api:')) {
+    const apiRunId = logicalAddress.slice('api:'.length)
+    return apiRunId === '' ? undefined : { kind: 'api', apiRunId }
+  }
+  return undefined
+}
+
+const stateOf = rtOrState => (rtOrState?.state && typeof rtOrState.state === 'object' ? rtOrState.state : rtOrState)
+const ownKey = (table, key) => (table != null && typeof key === 'string' && Object.hasOwn(table, key) ? table[key] : undefined)
+
+function findTaskRecord(state, rawTaskId) {
+  if (!state?.bots || typeof rawTaskId !== 'string' || rawTaskId === '') return undefined
+  const stripped = rawTaskId.startsWith('task:') ? rawTaskId.slice('task:'.length) : rawTaskId
+  for (const bot of Object.values(state.bots)) {
+    if (!bot || typeof bot !== 'object') continue
+    const task = (bot.tasks ?? []).find(item =>
+      item?.id === rawTaskId || item?.id === stripped || item?.workId === rawTaskId || item?.workId === stripped)
+    if (task !== undefined) return { bot, task }
+  }
+  return undefined
+}
+
+// Resolves a stable logical address to its current live DSH Session container.
+// Part rollovers update `bot.sessionId`, `task.sessionId`, or `room.sessions[botId]`
+// without changing the logical address.
+//
+const existingCoordDbOf = rtOrState => (typeof rtOrState?.existingCoordDb === 'function' ? rtOrState.existingCoordDb() : rtOrState?.coordDb)
+
+// HARD INVARIANT: A settled/missing task or a deleted/removed room membership NEVER
+// falls back to a Bot's foreground private chat — it returns `undefined`.
+function resolveLogicalSession(rtOrState, logicalAddress) {
+  const parsed = parseLogicalAddress(logicalAddress)
+  if (parsed === undefined) return undefined
+  const state = stateOf(rtOrState)
+  const coordDb = existingCoordDbOf(rtOrState)
+  const hasStateBots = state?.bots != null && Object.keys(state.bots).length > 0
+
+  if (parsed.kind === 'foreground') {
+    const bot = ownKey(state?.bots, parsed.botId)
+    if (bot !== undefined) return currentSession(bot)
+    if (!hasStateBots && coordDb && !coordDb.isClosed?.()) {
+      const fg = coordDb.getForegroundWork?.(parsed.botId)
+      if (fg && !TERMINAL_WORK_STATUSES.has(fg.status) && typeof fg.sessionId === 'string' && fg.sessionId !== '') {
+        return fg.sessionId
+      }
+    }
+    return undefined
+  }
+
+  if (parsed.kind === 'task') {
+    const foundTask = findTaskRecord(state, parsed.taskId)
+    if (foundTask !== undefined) {
+      return isActiveTask(foundTask.task) ? foundTask.task.sessionId : undefined
+    }
+    if (coordDb && !coordDb.isClosed?.()) {
+      const work = coordDb.getWorkByLogicalAddress?.(logicalAddress)
+        ?? coordDb.getWork?.(parsed.taskId)
+        ?? coordDb.getWork?.(logicalAddress)
+      if (work !== undefined) {
+        if (TERMINAL_WORK_STATUSES.has(work.status)) return undefined
+        const bot = ownKey(state?.bots, work.botId)
+        if (hasStateBots && bot === undefined) return undefined
+        const metaTaskId = work.meta?.taskId ?? work.apiMeta?.taskId ?? work.meta?.legacyTaskId
+        if (typeof metaTaskId === 'string' && metaTaskId !== '' && bot !== undefined) {
+          const matched = (bot.tasks ?? []).find(item => item?.id === metaTaskId)
+          if (matched !== undefined) return isActiveTask(matched) ? matched.sessionId : undefined
+        }
+        if (typeof work.sessionId === 'string' && work.sessionId !== '') {
+          if (bot !== undefined) {
+            const thread = threadOfPart(bot, work.sessionId)
+            if (thread?.thread === 'task') {
+              const task = bot.tasks[thread.index]
+              return isActiveTask(task) ? task.sessionId : undefined
+            }
+            if (thread?.thread === 'current') {
+              return currentSession(bot)
+            }
+          }
+          return work.sessionId
+        }
+      }
+    }
+    return undefined
+  }
+
+  if (parsed.kind === 'room') {
+    const room = ownKey(state?.rooms, parsed.roomId)
+    if (room === undefined) return undefined
+    if (!Array.isArray(room.members) || !room.members.includes(parsed.botId)) return undefined
+    if (hasStateBots && ownKey(state?.bots, parsed.botId) === undefined) return undefined
+    const sid = ownKey(room.sessions, parsed.botId)
+    return typeof sid === 'string' && sid !== '' ? sid : undefined
+  }
+
+  if (parsed.kind === 'api') {
+    if (coordDb && !coordDb.isClosed?.()) {
+      const work = coordDb.getWorkByApiRunId?.(parsed.apiRunId)
+        ?? coordDb.getWorkByLogicalAddress?.(logicalAddress)
+      if (!work || TERMINAL_WORK_STATUSES.has(work.status)) return undefined
+      if (work.roomId) return resolveLogicalSession(rtOrState, roomMemberAddress(work.roomId, work.botId))
+      if (typeof work.sessionId === 'string' && work.sessionId !== '') return work.sessionId
+    }
+    return undefined
+  }
+
+  return undefined
+}
+
+// Derives the stable logical address of a live or earlier Session id.
+function logicalAddressOf(rtOrState, sessionId) {
+  if (typeof sessionId !== 'string' || sessionId === '') return undefined
+  const taskOwner = rtOrState?.taskOwners?.get?.(sessionId)
+  if (taskOwner?.taskId) return taskAddress(taskOwner.taskId)
+  const groupOwner = rtOrState?.groupOwners?.get?.(sessionId)
+  if (groupOwner?.roomId && groupOwner?.botId) return roomMemberAddress(groupOwner.roomId, groupOwner.botId)
+  const chatOwner = rtOrState?.chatOwners?.get?.(sessionId)
+  if (chatOwner) return foregroundAddress(chatOwner)
+
+  const coordDb = existingCoordDbOf(rtOrState)
+  if (coordDb && !coordDb.isClosed?.()) {
+    const work = coordDb.getWorkBySessionId?.(sessionId)
+    if (work?.logicalAddress) return work.logicalAddress
+  }
+
+  const state = stateOf(rtOrState)
+  const past = rtOrState?.pastOwners?.get?.(sessionId)
+  if (past !== undefined) {
+    if (past.roomId && past.botId) return roomMemberAddress(past.roomId, past.botId)
+    if (past.botId) {
+      const bot = ownKey(state?.bots, past.botId)
+      const thread = threadOfPart(bot, sessionId)
+      if (thread?.thread === 'task') return taskAddress(thread.taskId)
+      if (thread?.thread === 'current') return foregroundAddress(past.botId)
+    }
+  }
+
+  for (const room of Object.values(state?.rooms ?? {})) {
+    if (!room || typeof room !== 'object') continue
+    for (const [botId, sid] of Object.entries(room.sessions ?? {})) {
+      if (sid === sessionId) return roomMemberAddress(room.id, botId)
+    }
+    for (const [botId, segments] of Object.entries(room.segments ?? {})) {
+      if ((segments ?? []).some(seg => seg?.sessionId === sessionId)) return roomMemberAddress(room.id, botId)
+    }
+  }
+  for (const bot of Object.values(state?.bots ?? {})) {
+    const thread = threadOfPart(bot, sessionId)
+    if (thread?.thread === 'task') return taskAddress(thread.taskId)
+    if (thread?.thread === 'current') return foregroundAddress(bot.id)
+  }
+  return undefined
+}
+
+// Computes the immutable logical return address for a delegation, ask_back, or task.
+function returnAddress(rtOrState, {
+  logicalAddress,
+  taskId,
+  roomId,
+  fromRoom,
+  botId,
+  workId,
+  sessionId,
+  fromPart,
+} = {}) {
+  if (typeof logicalAddress === 'string' && parseLogicalAddress(logicalAddress) !== undefined) return logicalAddress
+  if (typeof taskId === 'string' && taskId !== '') return taskAddress(taskId)
+  const effectiveRoom = roomId ?? fromRoom
+  if (typeof effectiveRoom === 'string' && effectiveRoom !== '' && typeof botId === 'string' && botId !== '') {
+    return roomMemberAddress(effectiveRoom, botId)
+  }
+  const coordDb = existingCoordDbOf(rtOrState)
+  if (typeof workId === 'string' && workId !== '' && coordDb && !coordDb.isClosed?.()) {
+    const work = coordDb.getWork?.(workId)
+    if (work?.logicalAddress) return work.logicalAddress
+  }
+  const fromSession = logicalAddressOf(rtOrState, sessionId ?? fromPart)
+  if (fromSession !== undefined) return fromSession
+  if (typeof botId === 'string' && botId !== '') return foregroundAddress(botId)
+  return undefined
+}
+
+function install(rt) {
+  Object.assign(rt, {
+    parseLogicalAddress,
+    foregroundAddress,
+    taskAddress,
+    roomMemberAddress,
+    resolveLogicalSession: address => resolveLogicalSession(rt, address),
+    logicalAddressOf: sessionId => logicalAddressOf(rt, sessionId),
+    returnAddress: target => returnAddress(rt, target),
+  })
+}
+
+return { currentSession, ACTIVE_TASK_STATUSES, isActiveTask, activeTasksOf, taskOfSession, isTaskSession, threadOf, threadSegments, threadCurrent, threadOfPart, threadCurrentOfPart, addressedSession, sessionRoomId, isMissingSessionError, pushThreadPart, taskSessionIds, openSessions, retiredTaskSessionIds, successorOfMovedPart, sameConversation, ownChatSessions, foregroundAddress, taskAddress, roomMemberAddress, parseLogicalAddress, resolveLogicalSession, logicalAddressOf, returnAddress, install }
+})()
+// ./model.js
+const __demoModule1 = (() => {
+const { foregroundAddress, taskAddress, resolveLogicalSession, pushThreadPart } = __demoModule0
+
+
+// All entities and transcripts here are local examples. Only the thread operations above come from DS Bot.
+const projects = [
+  { id: 'launch', label: '新品发布', path: 'projects/lantern-launch' },
+  { id: 'media', label: '素材站', path: 'projects/media-library' },
+]
+const bot = { id: 'editor', label: '内容运营' }
+const reviewAddress = taskAddress('review')
+const homeAddress = foregroundAddress(bot.id)
+const openingNames = { A: '场景开场', B: '产品开场' }
+
+function line(author, text, time, kind = 'normal') {
+  return { author, text, time, kind }
+}
+
+function createDemo(theme = 'light') {
+  return {
+    version: 1, theme, variant: 'after', selectedId: 'home', lastProject: 'checklist', afterId: 'home', folded: [],
+    projectNodes: [
+      { id: 'checklist', label: '上线清单', kind: 'project', parent: 'launch' },
+      { id: 'landing', label: '落地页文案', kind: 'project', parent: 'launch' },
+      { id: 'footage', label: '夜景素材整理', kind: 'project', parent: 'media' },
+      { id: 'catalog', label: '素材命名规范', kind: 'project', parent: 'media' },
+    ],
+    threads: { bots: { editor: { id: 'editor', sessionId: 'home-01', segments: [], tasks: [
+      { id: 'review', sessionId: 'review-01', segments: [], status: 'waiting_approval' },
+    ] } } },
+    messages: {
+      'home-01': [
+        line('我', '这周五上线折叠露营灯。先看短片的前 3 秒，再定剪辑方向。', '09:40'),
+        line('内容运营', '我挑了两个能在 3 秒内看懂的镜头：一个从入夜的营地切入，一个直接拍灯怎么展开。', '09:41'),
+        line('内容运营', '两版开场已放进评审，选好就按那一版剪。', '09:44', 'assignment'),
+      ],
+      'review-01': [
+        line('内容运营', '给同一盏折叠灯试两种开场。前三秒只讲一件事，之后都接营地实拍。', '09:41'),
+        line('开场评审', 'A 从帐篷内的暗处起镜，一盏灯点亮整桌。B 从手掌里的折叠灯起镜，拉开灯体后切全景。你想先让观众看到哪一幕？', '09:44'),
+      ],
+      checklist: [
+        line('我', '周五发布折叠露营灯，上线前还有哪些素材要确认？', '09:31'),
+        line('Agent', '产品图和规格表已齐。还要定短片开场、补夜景封面，再核一次落地页的续航数据。', '09:32'),
+      ],
+      landing: [line('我', '把折叠露营灯的首屏文案缩短。', '09:15'), line('Agent', '首屏可以写「把一盏营灯，收进口袋」。下一屏用实拍说明折叠后的尺寸。', '09:16')],
+      footage: [line('我', '按镜头用途整理昨晚的营地素材。', '09:08'), line('Agent', '分成了营地全景、桌面照明和收纳特写。营地全景里有两个固定机位可以接片尾。', '09:09')],
+      catalog: [line('Agent', '这批镜头沿用「场景_机位_序号」，例如 camp_wide_02。', '09:12')],
+    },
+    choice: null, drafts: {}, activities: [
+      { time: '09:44', text: '两版开场待选择' }, { time: '09:41', text: '内容运营创建了开场评审' },
+    ],
+  }
+}
+
+function reviewTask(state) {
+  return state.threads.bots.editor.tasks.find(task => task.id === 'review')
+}
+
+function nodesOf(state) {
+  return [
+    { id: 'home', label: '主对话', kind: 'home', parent: bot.id },
+    { id: 'review', label: '开场评审', kind: 'task', parent: bot.id, status: state.choice ? '已完成' : '等待选择' },
+    ...state.projectNodes,
+  ]
+}
+
+function liveSession(state, nodeId) {
+  if (nodeId === 'home') return resolveLogicalSession(state.threads, homeAddress)
+  if (nodeId === 'review') return resolveLogicalSession(state.threads, reviewAddress)
+  return state.projectNodes.find(node => node.id === nodeId)?.id
+}
+
+function history(state, node) {
+  if (node.kind === 'project') return state.messages[node.id] ?? []
+  const thread = node.kind === 'home' ? state.threads.bots.editor : reviewTask(state)
+  if (!thread) return []
+  const parts = thread.segments.map(segment => segment.sessionId).concat(thread.sessionId)
+  return parts.flatMap(id => state.messages[id] ?? [])
+}
+
+function viewModel(state, transient = {}) {
+  const nodes = nodesOf(state)
+  const selected = nodes.find(node => node.id === state.selectedId)
+  return {
+    theme: state.theme, variant: state.variant, folded: state.folded, nodes, projects, selected, bot,
+    choice: state.choice, activities: state.activities, messages: history(state, selected),
+    draft: state.drafts[selected.id] ?? '', part: (reviewTask(state)?.segments.length ?? 0) + 1,
+    status: state.choice ? '已完成' : '等待选择', drawer: null, storageError: '', error: '', ...transient,
+  }
+}
+
+function selectNode(state, id) {
+  const node = nodesOf(state).find(entry => entry.id === id)
+  if (!node || (state.variant === 'before' && node.kind !== 'project')) return
+  state.selectedId = id
+  if (node.kind === 'project') state.lastProject = id
+  if (state.variant === 'after') state.afterId = id
+  const ancestors = [node.parent, node.kind === 'project' ? 'projects' : 'bots']
+  state.folded = state.folded.filter(key => !ancestors.includes(key))
+}
+
+function selectVariant(state, variant) {
+  if (!['before', 'after'].includes(variant) || state.variant === variant) return
+  state.variant = variant
+  selectNode(state, variant === 'before' ? state.lastProject : state.afterId)
+}
+
+function newSession(state, projectId) {
+  if (!projects.some(project => project.id === projectId)) return
+  const empty = state.projectNodes.find(node => node.parent === projectId && !state.messages[node.id]?.length)
+  if (empty) return selectNode(state, empty.id)
+  const id = `session-${state.projectNodes.length + 1}`
+  state.projectNodes.unshift({ id, label: '新会话', kind: 'project', parent: projectId })
+  state.messages[id] = []
+  selectNode(state, id)
+}
+
+const closedTaskMessage = '这项任务已结束或已移除。消息没有发送，可以复制草稿或返回主对话。'
+
+function sendDraft(state, time) {
+  const nodeId = state.selectedId
+  const text = (state.drafts[nodeId] ?? '').trim()
+  if (!text) return ''
+  const sessionId = liveSession(state, nodeId)
+  if (!sessionId) return closedTaskMessage
+  const messages = state.messages[sessionId] ??= []
+  const project = state.projectNodes.find(node => node.id === nodeId)
+  if (project && messages.length === 0) project.label = [...text].slice(0, 18).join('')
+  messages.push(line('我', text, time))
+  if (nodeId === 'review') {
+    messages.push(line('开场评审', '这条补充已记入开场评审。', time))
+  } else if (nodeId === 'home') {
+    messages.push(line('内容运营', '收到了，已记在我们的主对话里。', time))
+  } else {
+    messages.push(line('Agent', '已记入这条项目会话。', time))
+  }
+  state.drafts[nodeId] = ''
+  return ''
+}
+
+function chooseOpening(state, choice, time) {
+  if (!Object.hasOwn(openingNames, choice) || state.choice) return ''
+  const sessionId = liveSession(state, 'review')
+  const homeSession = liveSession(state, 'home')
+  if (!sessionId || !homeSession) return closedTaskMessage
+  const title = `${choice} / ${openingNames[choice]}`
+  state.messages[sessionId].push(line('我', `采用 ${title}。`, time, 'decision'))
+  state.messages[homeSession].push(line('内容运营', `开场评审已完成，短片采用${openingNames[choice]}。`, time, 'decision'))
+  state.activities.unshift({ time, text: `已采用${openingNames[choice]}` })
+  state.choice = choice
+  reviewTask(state).status = 'done'
+  return ''
+}
+
+function nextPart(state, time) {
+  const sessionId = liveSession(state, 'review')
+  if (!sessionId) return closedTaskMessage
+  const current = reviewTask(state)
+  const successor = `review-${String(current.segments.length + 2).padStart(2, '0')}`
+  const moved = pushThreadPart(state.threads.bots.editor, sessionId, successor, { sessionId, endedAt: Date.now() })
+  if (!moved) return '找不到任务的当前会话，无法继续分段。'
+  state.messages[successor] = []
+  state.activities.unshift({ time, text: `开场评审续至第 ${current.segments.length + 1} 段` })
+  return ''
+}
+
+return { createDemo, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart }
+})()
+// ./view.js
+const __demoModule2 = (() => {
+// The offline shell owns state and event delegation. Everything from its model is text.
+const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function html(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => entities[char]);
+}
+
+const strokes = {
+  home: '<path d="m3 10 7-6.5 7 6.5M5.3 9v7.3h3.2v-4.5h3v4.5h3.2V9"/>',
+  folder: '<path d="M2.7 6.1c0-.9.7-1.6 1.6-1.6h3.5l2 2h5.9c.9 0 1.6.7 1.6 1.6v6.1c0 .9-.7 1.6-1.6 1.6H4.3c-.9 0-1.6-.7-1.6-1.6z"/>',
+  tiles: '<rect x="3.1" y="3.1" width="5.6" height="5.6" rx="1.5"/><rect x="11.3" y="3.1" width="5.6" height="5.6" rx="1.5"/><rect x="3.1" y="11.3" width="5.6" height="5.6" rx="1.5"/><rect x="11.3" y="11.3" width="5.6" height="5.6" rx="1.5"/>',
+  layers: '<path d="m3 7.2 7-4 7 4-7 4zM3 10.1l7 4 7-4M3 13.2l7 4 7-4"/>',
+  chat: '<path d="M4.3 3.9h11.4c1 0 1.8.8 1.8 1.8V12c0 1-.8 1.8-1.8 1.8H9.2L4.5 17v-3.2h-.2c-1 0-1.8-.8-1.8-1.8V5.7c0-1 .8-1.8 1.8-1.8Z"/>',
+  task: '<rect x="4" y="3.5" width="12" height="13.5" rx="2"/><path d="M7.5 7.3h5M7.5 10.4h5M7.5 13.4h3"/>',
+  robot: '<rect x="2.7" y="6" width="14.6" height="10.7" rx="3.4"/><path d="M10 3v3M7 10.6v1.5m6-1.5v1.5"/>',
+  chevron: '<path d="m7.6 4.9 5 5-5 5"/>', down: '<path d="m5.2 7.8 4.8 4.8 4.8-4.8"/>',
+  plus: '<path d="M10 4.3v11.4M4.3 10h11.4"/>', close: '<path d="m5 5 10 10m0-10L5 15"/>',
+  send: '<path d="M10 15.8V4.5m-5 5 5-5 5 5"/>', arrow: '<path d="M3.7 10h12.6m-4.7-4.7 4.7 4.7-4.7 4.7"/>',
+  check: '<path d="m4 10 3.5 3.5 8-8"/>', sun: '<circle cx="10" cy="10" r="3.3"/><path d="M10 1.7v1.6m0 13.4v1.6m8.3-8.3h-1.6m-13.4 0H1.7m14.2-5.9-1.2 1.2m-9.4 9.4-1.2 1.2m11.8 0-1.2-1.2M5.3 5.3 4.1 4.1"/>',
+  moon: '<path d="M15.9 12.5A7 7 0 0 1 7.5 3.8a6.9 6.9 0 1 0 8.4 8.7Z"/>',
+  reset: '<path d="M3.7 8.2a6.4 6.4 0 1 1 .6 5M3.2 4.2v4.3h4.4"/>',
+  nav: '<rect x="2.6" y="3.7" width="14.8" height="12.6" rx="2"/><path d="M7.7 4.2v11.6"/>',
+  detail: '<rect x="2.6" y="3.7" width="14.8" height="12.6" rx="2"/><path d="M12.3 4.2v11.6"/>',
+  person: '<circle cx="10" cy="7.4" r="2.8"/><path d="M4.5 16c.5-2.7 2.5-4.3 5.5-4.3s5 1.6 5.5 4.3"/>',
+  film: '<rect x="3" y="3.8" width="14" height="12.4" rx="1.7"/><path d="M3.5 7.7h13m-10.6-4 2.6 4m2.9-4 2.6 4"/>',
+  branch: '<circle cx="5.5" cy="4.4" r="1.7"/><circle cx="5.5" cy="15.6" r="1.7"/><circle cx="14.4" cy="5.7" r="1.7"/><path d="M5.5 6.1v7.8m.2-2.6c5.3 0 8.7-.5 8.7-3.9"/>',
+  history: '<circle cx="10" cy="10" r="6.6"/><path d="M10 5.9v4.4l3 1.8"/>',
+  inspiration: '<rect x="3" y="3.4" width="9.5" height="13.2" rx="2"/><path d="m12.5 8.1 4.5-2v7.8l-4.5-2"/>',
+  more: '<g fill="currentColor" stroke="none"><circle cx="4.3" cy="10" r="1.2"/><circle cx="10" cy="10" r="1.2"/><circle cx="15.7" cy="10" r="1.2"/></g>',
+};
+function icon(name) {
+  return `<svg class="wb-ico" aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">${strokes[name]}</svg>`;
+}
+function action(name, id = '') {
+  return `type="button" data-action="${html(name)}" data-id="${html(id)}"`;
+}
+function iconButton(name, id, glyph, label, classes = '', extra = '') {
+  return `<button ${action(name, id)} class="wb-icon-btn ${classes}" aria-label="${html(label)}" title="${html(label)}" ${extra}>${icon(glyph)}</button>`;
+}
+function badge(status, closed) {
+  return `<span class="wb-state ${closed ? 'is-done' : ''}"><i aria-hidden="true"></i>${html(status)}</span>`;
+}
+function windowBar(vm) {
+  const dark = vm.theme === 'dark';
+  return `<header class="wb-window"><div class="wb-traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="wb-brand">OmniMux</div><span class="wb-window-name">工作台</span>
+    <div class="wb-demo" role="group" aria-label="演示控件"><div class="wb-switch" role="group" aria-label="工作台版本">
+      ${[['before', '改动前'], ['after', '双会话']].map(([id, label]) => `<button ${action('variant', id)} aria-pressed="${vm.variant === id}">${label}</button>`).join('')}</div>
+      ${iconButton('reset', '', 'reset', '重置演示')}${iconButton('theme', 'toggle', dark ? 'sun' : 'moon', dark ? '切换到亮色主题' : '切换到暗色主题')}</div></header>`;
+}
+function rail(vm) {
+  const before = vm.variant === 'before';
+  const home = before ? vm.nodes.find(node => node.kind === 'project') : vm.nodes.find(node => node.id === 'home');
+  return `<nav class="wb-rail" aria-label="应用导航"><div class="wb-monogram" aria-label="OmniMux"><span></span><span></span></div>
+    ${home ? iconButton('select', home.id, 'home', '首页', 'wb-rail-home', 'aria-current="page"') : `<span class="wb-rail-home">${icon('home')}</span>`}
+    ${[['folder', '项目'], ['tiles', '技能专家'], ['layers', '资产库'], ['inspiration', '灵感社区'], ['more', '更多']].map(([glyph, label]) => `<span class="wb-rail-sample" role="img" aria-label="${label}（展示）" title="${label}（展示）">${icon(glyph)}</span>`).join('')}
+    <span class="wb-rail-user" aria-label="我" title="我">${icon('person')}</span></nav>`;
+}
+function nodeRow(vm, node) {
+  const current = vm.selected.id === node.id;
+  return `<button ${action('select', node.id)} class="wb-node" ${current ? 'aria-current="page"' : ''} title="${html(node.label)}">${icon(node.kind === 'task' ? 'task' : 'chat')}<span class="wb-ellipsis">${html(node.label)}</span>${node.id === 'review' ? `<i class="wb-node-state ${vm.choice ? 'is-done' : ''}" aria-label="${html(vm.status)}"></i>` : ''}</button>`;
+}
+function foldButton(vm, id, label, glyph, count) {
+  const open = !vm.folded.includes(id);
+  return `<button ${action('fold', id)} class="wb-fold ${glyph ? 'wb-branch' : 'wb-group'}" aria-expanded="${open}" aria-controls="tree-${html(id)}" title="${html(label)}">${glyph ? `<span class="wb-branch-icon ${glyph === 'robot' ? 'is-bot' : ''}">${icon(glyph)}</span>` : ''}<span class="wb-ellipsis">${html(label)}</span>${count != null ? `<small>${html(count)}</small>` : ''}<span class="wb-fold-indicator">${icon(open ? 'down' : 'chevron')}</span></button>`;
+}
+function projectBranch(vm, project) {
+  const rows = vm.nodes.filter(node => node.kind === 'project' && node.parent === project.id);
+  return `<div class="wb-tree-folder"><div class="wb-branch-row">${foldButton(vm, project.id, project.label, 'folder')}${iconButton('new-session', project.id, 'plus', `在${project.label}新建会话`, 'wb-create')}</div>
+    <div class="wb-children" id="tree-${html(project.id)}" ${vm.folded.includes(project.id) ? 'hidden' : ''}>${rows.map(node => nodeRow(vm, node)).join('') || '<span class="wb-no-sessions">暂无会话</span>'}</div></div>`;
+}
+function sidebar(vm) {
+  const after = vm.variant === 'after';
+  const botNodes = vm.nodes.filter(node => node.kind === 'home' || node.kind === 'task');
+  return `<aside id="wb-nav" data-drawer-panel="nav" class="wb-sidebar" aria-label="会话导航" ${vm.drawer === 'nav' ? 'role="dialog" aria-modal="true"' : ''}><div class="wb-panel-heading"><h2>会话</h2>${iconButton('drawer', 'close', 'close', '关闭导航', 'wb-close')}</div><nav class="wb-tree" aria-label="会话树">
+    ${after ? `<section>${foldButton(vm, 'bots', 'Bots', null, 1)}<div id="tree-bots" ${vm.folded.includes('bots') ? 'hidden' : ''}>
+      <div class="wb-branch-row"><button ${action('select', 'home')} class="wb-fold wb-branch" title="${html(`打开${vm.bot.label}的主对话`)}" aria-label="${html(`打开${vm.bot.label}的主对话`)}"><span class="wb-branch-icon is-bot">${icon('robot')}</span><span class="wb-ellipsis">${html(vm.bot.label)}</span></button>${iconButton('fold', vm.bot.id, vm.folded.includes(vm.bot.id) ? 'chevron' : 'down', `${vm.folded.includes(vm.bot.id) ? '展开' : '折叠'}${vm.bot.label}会话`, 'wb-tree-toggle', `aria-expanded="${!vm.folded.includes(vm.bot.id)}" aria-controls="tree-${html(vm.bot.id)}"`)}</div><div class="wb-children" id="tree-${html(vm.bot.id)}" ${vm.folded.includes(vm.bot.id) ? 'hidden' : ''}>${botNodes.map(node => nodeRow(vm, node)).join('')}</div></div></section>` : ''}
+    <section>${foldButton(vm, 'projects', after ? '项目' : '工作区', null, vm.projects.length)}<div id="tree-projects" ${vm.folded.includes('projects') ? 'hidden' : ''}>${vm.projects.map(project => projectBranch(vm, project)).join('')}</div></section>
+    </nav><div class="wb-local">${icon('layers')} 离线演示</div></aside>`;
+}
+
+// Two original storyboard stills. Geometry and palette are local to the offline demo.
+const pine = '<path d="m0 0-4 11 2-.6-5.8 9.2 3.2-1.1-7 10.6 8.8-1.9-.4 7.5h2.5l-.3-7.5 8.5 1.7-6.8-10.5 3.1 1.2-5.2-9 1.8.5z"/>';
+function trees(specs) {
+  return specs.map(([x, y, scale]) => `<g transform="translate(${x} ${y}) scale(${scale})">${pine}</g>`).join('');
+}
+function landscape() {
+  return `<svg class="wb-art wb-scene" viewBox="0 0 300 114" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+    <rect width="300" height="114" class="sky"/><circle cx="204" cy="31" r="15" class="sun"/>
+    <path class="haze" d="M0 60 28 49l16 2 26-13 22 7 27-11 18 7 24-5 27 8 21-4 16 5 23-7 52 7v69H0z"/>
+    <path class="ridge" d="M0 48 23 39l21 8 29 14 19-3 16 4 17-4 11 5 19-3 22 4 33-11 12 2 17-9 12 1 25-15 24-10v91H0Z"/>
+    <g class="distant">${trees([[0,42,1],[8,49,.9],[19,40,1.2],[34,54,.7],[45,48,.9],[55,56,.8],[69,54,.8],[79,58,.7],[93,58,.6],[240,58,.7],[252,52,.75],[264,47,.9],[279,43,1],[288,41,1.2],[297,45,1.1]])}</g>
+    <path class="water" d="M0 74q56-8 112-2t188-8v50H0Z"/><path class="ripples" fill="none" d="m38 78 24-.4m14 4 40-1m25 2 27-.6m-58-4 17-.4m51-8 28 .2m-47 5 21-1"/>
+    <path class="bank" d="M0 80q46 9 71 10t66-6q26-7 54-4t53-10l56 5v39H0Z"/>
+    <g class="tent-outline" stroke-width="1.3" stroke-linejoin="round"><path class="tent-side" d="m143 94 18-29 26 6 14 22-25 4Z"/><path class="tent-face" d="m143 94 18-29 17 32Z"/><path class="tent-door" d="m151 94 10-18 8 20Z"/></g>
+    <path class="ripples" fill="none" d="m140 97 4-6m54-2 5 6m-44-30 4-3"/><g class="forest">${trees([[0,2,2.68],[20,21,2.01],[36,46,1.3],[267,51,1.3],[286,24,2.35],[301,13,2.8]])}</g>
+    <path class="foreground" d="m0 94 25-1 25 4 32-1 43 9 39 4 30-4 21-1 16-4 37-1 32-9v24H0Z"/></svg>`;
+}
+function lantern() {
+  return `<svg class="wb-art wb-product" viewBox="0 0 300 114" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+    <rect width="300" height="114" class="paper"/><g class="draft-grid" fill="none" stroke-width=".65"><path d="M0 18h300M0 41h300M0 64h300M0 87h300M0 110h300M16 0v114m23-114v114m23-114v114m23-114v114m23-114v114m23-114v114m23-114v114m23-114v114m23-114v114m23-114v114m23-114v114m23-114v114m23-114v114"/></g>
+    <g class="measure" fill="none" stroke-width=".9"><path d="M98 15v81m-5-81h10m-10 81h10m88-52h22l12-10h19m-34 42h20l7 7h20"/><circle cx="191" cy="44" r="1.8"/><circle cx="210" cy="76" r="1.8"/></g>
+    <ellipse class="shadow" cx="163" cy="101" rx="49" ry="3"/><g transform="rotate(-7 160 60)" stroke-linejoin="round">
+    <path class="rim-line" fill="none" stroke-width="4" d="M145 30v-8c0-9 7-15 15-15s15 6 15 15v8"/>
+    <path class="lamp-core" d="M132 31h55l-2 10 4 4-4 5 4 5-4 5 4 5-4 5 4 5-4 5 2 10h-57l2-10-4-5 4-5-4-5 4-5-4-5 4-5-4-5 4-4z"/>
+    <g class="fold-lines" fill="none" stroke-width="1.3"><path d="m132 41 26 5 27-5m-57 4 30 5 31-5m-57 5 26 5 27-5m-57 5 30 5 31-5m-57 5 26 5 27-5m-57 5 30 5 31-5m-57 5 26 5 27-5m-57 5 30 5 31-5m-57 5 26 4 27-4"/></g>
+    <g class="caps"><rect x="129" y="27" width="60" height="10" rx="4"/><rect x="128" y="86" width="62" height="11" rx="4"/></g><path class="rim-light" fill="none" stroke-width="1.4" d="M134 30h49m-51 60h53"/><rect class="lamp-core" x="153" y="90" width="11" height="3" rx="1.4"/></g></svg>`;
+}
+function taskCard(vm, review) {
+  const finished = Boolean(vm.choice);
+  return `<button ${action('select', 'review')} class="wb-task-card" aria-label="打开任务：${html(review.label)}">
+    <span class="wb-task-mark">${icon(finished ? 'check' : 'branch')}</span><span class="wb-task-summary"><small>${finished ? '已完成的任务' : '正在做的任务'}</small><strong>${html(review.label)}</strong></span><span class="wb-task-tail">${badge(vm.status, finished)}${icon('chevron')}</span></button>`;
+}
+function conversation(vm, project) {
+  const current = vm.selected;
+  const inProject = current.kind === 'project';
+  const isTask = current.kind === 'task';
+  const owner = inProject ? project?.label : vm.bot.label;
+  const review = vm.nodes.find(node => node.id === 'review');
+  const entries = vm.messages.map(message => {
+    const mine = message.author === '我';
+    const assignment = message.kind === 'assignment' && current.kind === 'home' && review;
+    return `<li class="wb-mail"><div class="wb-avatar ${mine ? 'is-me' : 'is-editor'}" aria-hidden="true">${mine ? icon('person') : icon('robot')}</div>
+      <div class="wb-mail-body"><header><strong>${html(message.author)}</strong><time>${html(message.time)}</time></header><p>${html(message.text)}</p>${assignment ? taskCard(vm, review) : ''}</div></li>`;
+  }).join('');
+  const target = current.kind === 'home' ? vm.bot.label : current.label;
+  return `<main class="wb-main"><header class="wb-chat-header"><div class="wb-breadcrumb">${iconButton('drawer','nav','nav','打开会话导航','wb-nav-toggle','aria-controls="wb-nav"')}
+    <span>${inProject ? (vm.variant === 'before' ? '工作区' : '项目') : 'Bots'}</span>${icon('chevron')}<span class="wb-ellipsis">${html(owner)}</span></div>
+    <div class="wb-title"><h1>${html(current.label)}</h1>${isTask && current.id === 'review' ? badge(vm.status, Boolean(vm.choice)) : ''}${iconButton('drawer','detail','detail','打开详情','wb-detail-toggle','aria-controls="wb-detail"')}</div></header>
+    <div class="wb-chat-scroll" data-chat-scroll tabindex="0" aria-label="对话记录"><div class="wb-paper"><div class="wb-log-heading"><h2>对话记录</h2><span>${html(vm.messages.length)} 条</span></div>
+    ${entries ? `<ol class="wb-mail-list">${entries}</ol>` : '<p class="wb-empty">还没有消息。</p>'}</div></div>
+    <div class="wb-compose-space"><div class="wb-composer"><label class="wb-sr" for="draft">消息草稿</label><textarea id="draft" rows="2" placeholder="输入消息…">${html(vm.draft)}</textarea>
+    <div class="wb-compose-tools"><span class="wb-recipient">${icon(inProject ? 'chat' : 'robot')}<span class="wb-ellipsis">${html(target)}</span></span><div class="wb-compose-actions">
+    ${isTask && !vm.choice && current.status !== '已完成' && vm.status !== '已完成' ? `<button ${action('part', current.id)} class="wb-continue" title="开始当前任务的下一段">${icon('branch')}续段${Number(vm.part) > 1 ? `<small>第 ${html(vm.part)} 段</small>` : ''}</button>` : ''}
+    <button ${action('send')} class="wb-send" title="发送消息" aria-label="发送消息" ${String(vm.draft ?? '').trim() ? '' : 'disabled'}>${icon('send')}</button></div></div></div></div></main>`;
+}
+const boards = [
+  { key: 'A', title: '场景开场', shot: '傍晚的营地', copy: '帐篷隐入暮色，桌上的一盏灯先亮起来。', art: landscape },
+  { key: 'B', title: '产品开场', shot: '手里的微光', copy: '手指提起灯柄，折叠灯罩逐层展开，暖光透出。', art: lantern },
+];
+function storyboard(board, choice) {
+  const chosen = choice === board.key;
+  return `<article class="wb-board ${chosen ? 'is-chosen' : ''}"><div class="wb-board-head"><span class="wb-version">${board.key}</span><h4>${board.title}</h4>${chosen ? `<span class="wb-adopted">${icon('check')}已采用</span>` : ''}</div>
+    <div class="wb-still">${board.art()}<span class="wb-shot-caption">${board.shot}</span><i aria-hidden="true"></i></div><div class="wb-shot-copy"><p>${board.copy}</p>
+    ${!choice ? `<button ${action('decision', board.key)} class="wb-adopt" aria-label="采用 ${board.key} 版，${board.title}">采用 ${board.key} 版${icon('arrow')}</button>` : ''}</div></article>`;
+}
+function activity(vm) {
+  if (!vm.activities.length) return '';
+  return `<section class="wb-history"><h3>${icon('history')}任务动态</h3><ol>${vm.activities.map(entry => `<li><time>${html(entry.time)}</time><span>${html(entry.text)}</span></li>`).join('')}</ol></section>`;
+}
+function inspector(vm, project) {
+  const isProject = vm.selected.kind === 'project';
+  let content;
+  if (isProject) {
+    const rows = vm.nodes.filter(node => node.kind === 'project' && node.parent === project?.id);
+    content = `<div class="wb-project-insight"><span class="wb-project-icon">${icon('folder')}</span><h3>${html(project?.label)}</h3><p class="wb-path">${html(project?.path)}</p></div><section class="wb-project-sessions"><h3>项目会话</h3>${rows.map(node => nodeRow(vm, node)).join('')}${project ? `<button ${action('new-session', project.id)} class="wb-add-session">${icon('plus')}新建会话</button>` : ''}</section>`;
+  } else {
+    content = `<div class="wb-brief-head"><div class="wb-brief-meta"><span>${icon('film')}投放短片</span>${badge(vm.status, Boolean(vm.choice))}</div><h3>折叠露营灯</h3><p>开场分镜 / 前 3 秒</p></div><div class="wb-boards">${boards.map(board => storyboard(board, vm.choice)).join('')}</div>${activity(vm)}`;
+  }
+  return `<aside class="wb-detail" id="wb-detail" data-drawer-panel="detail" aria-label="${isProject ? '项目详情' : '内容决策'}" ${vm.drawer === 'detail' ? 'role="dialog" aria-modal="true"' : ''}><div class="wb-panel-heading"><h2>${icon(isProject ? 'folder' : 'detail')}${isProject ? '项目详情' : '内容决策'}</h2>${iconButton('drawer', 'close', 'close', '关闭详情', 'wb-close')}</div><div class="wb-detail-scroll" tabindex="0" aria-label="详情内容">${content}</div></aside>`;
+}
+function renderWorkbench(root, vm) {
+  const project = vm.projects.find(item => item.id === vm.selected.parent);
+  const drawer = ['nav', 'detail'].includes(vm.drawer) ? vm.drawer : '';
+  const errors = [vm.error, vm.storageError].filter(Boolean);
+  root.innerHTML = `<div class="wb" data-drawer="${drawer}">${windowBar(vm)}<div class="wb-desktop">${rail(vm)}${sidebar(vm)}${conversation(vm, project)}
+    ${drawer ? `<button ${action('drawer', 'close')} class="wb-scrim" aria-label="关闭抽屉"></button>` : ''}${inspector(vm, project)}</div>
+    ${errors.length ? `<div class="wb-errors" role="alert">${errors.map(error => `<p>${html(error)}</p>`).join('')}</div>` : ''}</div>`;
+}
+
+return { renderWorkbench }
+})()
+// ./app.js
+const __demoModule3 = (() => {
+const { createDemo, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart } = __demoModule1
+const { renderWorkbench } = __demoModule2
+
+
+
+const root = document.querySelector('#app')
+const storageKey = 'omnimux.demo.bots-projects.v1'
+const systemTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+const transient = { drawer: null, storageError: '', error: '' }
+const scrollPositions = new Map()
+let state = createDemo(systemTheme)
+
+function loadSnapshot(raw) {
+  const saved = JSON.parse(raw)
+  if (saved?.version !== 1) throw new Error('Unsupported demo version')
+  // Reading the active view also checks the selected thread and session history.
+  const vm = viewModel(saved)
+  if (!['after', 'before'].includes(vm.variant) || !Array.isArray(vm.messages) || !Array.isArray(vm.activities)) {
+    throw new Error('Incomplete demo state')
+  }
+  return saved
+}
+
+try {
+  const raw = localStorage.getItem(storageKey)
+  if (raw !== null) state = loadSnapshot(raw)
+} catch {
+  transient.storageError = '无法读取上次保存的演示，已打开初始样例。'
+}
+
+function save() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(state))
+    transient.storageError = ''
+  } catch {
+    transient.storageError = '浏览器无法保存本次更改。请在允许本地存储的浏览器中打开此文件。'
+  }
+}
+
+function paint() {
+  document.documentElement.dataset.theme = state.theme
+  document.body.toggleAttribute('data-ds-dark-theme', state.theme === 'dark')
+  document.documentElement.style.colorScheme = state.theme
+  renderWorkbench(root, viewModel(state, transient))
+  if (transient.drawer) {
+    const panel = root.querySelector(`[data-drawer-panel="${transient.drawer}"]`)
+    for (const element of root.querySelectorAll('header.wb-window, .wb-rail, main, [data-drawer-panel]')) {
+      if (element !== panel) element.inert = true
+    }
+  }
+  const pane = root.querySelector('[data-chat-scroll]')
+  if (pane) pane.scrollTop = scrollPositions.get(state.selectedId) ?? 0
+}
+
+function currentTime() {
+  return new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date())
+}
+
+function visibleButtons(container = root) {
+  return [...container.querySelectorAll('button:not(:disabled), [href], summary, textarea, [tabindex="0"]')]
+    .filter(element => element.getClientRects().length && !element.closest('[inert]'))
+}
+
+function findButton(action, id) {
+  return visibleButtons().find(button => button.dataset.action === action && (button.dataset.id ?? '') === id)
+}
+
+function drawerFocus() {
+  const panel = root.querySelector(`[data-drawer-panel="${transient.drawer}"]`)
+  return panel ? visibleButtons(panel) : []
+}
+
+function act(action, id = '') {
+  const oldDrawer = transient.drawer
+  const pane = root.querySelector('[data-chat-scroll]')
+  if (pane) scrollPositions.set(state.selectedId, pane.scrollTop)
+  transient.error = ''
+  const time = currentTime()
+  switch (action) {
+    case 'select':
+      selectNode(state, id)
+      transient.drawer = null
+      break
+    case 'fold':
+      state.folded = state.folded.includes(id) ? state.folded.filter(key => key !== id) : [...state.folded, id]
+      break
+    case 'new-session':
+      newSession(state, id)
+      transient.drawer = null
+      break
+    case 'variant':
+      selectVariant(state, id)
+      transient.drawer = null
+      break
+    case 'theme':
+      state.theme = state.theme === 'light' ? 'dark' : 'light'
+      break
+    case 'drawer':
+      transient.drawer = id === 'close' || oldDrawer === id ? null : id
+      break
+    case 'part':
+      transient.error = nextPart(state, time)
+      break
+    case 'decision':
+      transient.error = chooseOpening(state, id, time)
+      break
+    case 'send':
+      transient.error = sendDraft(state, time)
+      break
+    case 'reset':
+      if (!window.confirm('重置此演示的会话、草稿和开场选择？')) return
+      state = createDemo(state.theme)
+      transient.drawer = null
+      scrollPositions.clear()
+      break
+    default:
+      return
+  }
+  if ((action === 'send' || action === 'decision') && !transient.error) scrollPositions.set(state.selectedId, Number.MAX_SAFE_INTEGER)
+  save()
+  paint()
+  let focus
+  if (action === 'drawer') focus = transient.drawer ? drawerFocus()[0] : findButton('drawer', oldDrawer)
+  else if (action === 'send' || action === 'new-session' || (oldDrawer && action === 'select')) focus = root.querySelector('#draft')
+  else focus = findButton(action, id)
+  if (!focus && oldDrawer) focus = drawerFocus()[0]
+  focus?.focus({ preventScroll: true })
+}
+
+root.addEventListener('click', event => {
+  const button = event.target.closest('button[data-action]')
+  if (button && !button.disabled) act(button.dataset.action, button.dataset.id)
+})
+
+root.addEventListener('input', event => {
+  if (event.target.id !== 'draft') return
+  state.drafts[state.selectedId] = event.target.value
+  const previousError = transient.storageError
+  save()
+  if (transient.storageError !== previousError) {
+    const offset = event.target.selectionStart
+    paint()
+    const editor = root.querySelector('#draft')
+    editor.focus()
+    editor.setSelectionRange(offset, offset)
+  }
+  const send = root.querySelector('button[data-action="send"]')
+  if (send) send.disabled = !state.drafts[state.selectedId].trim()
+})
+
+root.addEventListener('keydown', event => {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Enter' && !event.shiftKey && event.target.id === 'draft') {
+    event.preventDefault()
+    if (state.drafts[state.selectedId]?.trim()) act('send')
+  }
+  if (event.key === 'Escape' && transient.drawer) {
+    event.preventDefault()
+    act('drawer', 'close')
+  }
+  if (event.key === 'Tab' && transient.drawer) {
+    const focusable = drawerFocus()
+    const first = focusable[0]
+    const last = focusable.at(-1)
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault()
+      last?.focus()
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault()
+      first?.focus()
+    }
+  }
+})
+
+window.addEventListener('resize', () => {
+  if (!transient.drawer) return
+  const button = root.querySelector(`button[data-action="drawer"][data-id="${transient.drawer}"]`)
+  if (button && !button.getClientRects().length) act('drawer', 'close')
+})
+
+window.addEventListener('storage', event => {
+  if (event.key !== storageKey || !event.newValue) return
+  try {
+    state = loadSnapshot(event.newValue)
+    transient.error = ''
+    paint()
+  } catch {
+    transient.storageError = '其他窗口保存的演示版本无法读取。'
+    paint()
+  }
+})
+
+paint()
+
+return {  }
+})()
+})()</script>
+</body>
+</html>
