@@ -156,3 +156,11 @@
 4. **双面工具与 HTTP 同源契约**：`clip_recipes`（`list` / `get` / `validate`）与 `clip_recipe_save`（新建与基于 `expectedEtag` 更新）和 `GET /recipes`、`GET /recipes/:assetId`、`POST /recipes/validate`、`POST /recipes`、`PUT /recipes/:assetId` 共享同一领域实现与错误映射；[插件工具契约清单](../plugins/docs/contracts/plugin-agent-tools-inventory.md) 同步更新并通过校验。
 5. **灵感入口与 UI 规范（`omnimux-inspiration`）**：先交付高保真 HTML 演示并在真实浏览器通过亮暗主题与窄屏审查；未拆解灵感详情按钮处于禁用态并显示明确「先完成拆解」提示，已拆解灵感可点击触发带入对话工作流；全程使用语义 Token 且无中点分隔符。
 6. **门禁与真实运行验证**：全仓 `build:all`、全部单测与静态门禁（含 `bundle-lock.mjs --check`、`workspace-check.mjs --check`、`verify:tools`、`check:boundaries`、`verify:dsw-tokens`）通过；Dev 真实运行态完成 R1 闭环并可与 R0 基线客观对比。
+
+## 旧标准变更
+
+以下三个既有用例的期望随工具清单从 11 个增至 13 个而改变，不是削弱。新增的 `clip_recipes` 与 `clip_recipe_save` 的行为由新增用例逐项断言：工具与 HTTP 共用同一实现和错误映射、etag 冲突、缺少资产库时的失败、鉴权。旧断言写死 11 个工具名，新工具注册后必然失败，所以必须改为 13 个。新期望的证据是 `tools.test.js` 里三处名单都包含两个新工具，且整个文件通过。
+
+- `plugins/plugins/omnimux-clip/src/tools.test.js` :: `registers the ten Clip tools and forwards the Cordis execution identity`
+- `plugins/plugins/omnimux-clip/src/tools.test.js` :: `registers the ten tool names including clip_templates`
+- `plugins/plugins/omnimux-clip/src/tools.test.js` :: `registers tools, prompt and clipEditor seam`
