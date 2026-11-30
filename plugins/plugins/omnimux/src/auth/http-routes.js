@@ -85,8 +85,8 @@ export function createAuthDispatcher(deps) {
   let loginGeneration = 0
   let credentialMutation = Promise.resolve()
 
-  function deviceRequestSignal(signal) {
-    const deadline = AbortSignal.timeout(10_000)
+  function deviceRequestSignal(signal, timeoutMs = 10_000) {
+    const deadline = AbortSignal.timeout(timeoutMs)
     return signal ? AbortSignal.any([signal, deadline]) : deadline
   }
 
@@ -193,8 +193,9 @@ export function createAuthDispatcher(deps) {
       if (!pending) return { status: 404, body: { kind: 'expired', error: 'login flow not found or expired' } }
       const revision = identity.getRevision()
       const generation = loginGeneration
-      const abandoned = () => generation !== loginGeneration || req.signal?.aborted === true
-      if (abandoned()) return superseded()
+      const isPending = () => generation === loginGeneration && !req.signal?.aborted
+        && revision === identity.getRevision() && deps.pending.get(flowId) === pending
+      if (!isPending()) return superseded()
       const signal = deviceRequestSignal(req.signal)
       const polled = await pollDeviceToken({
         fetcher,
@@ -202,30 +203,32 @@ export function createAuthDispatcher(deps) {
         deviceCode: pending.deviceCode,
         signal,
       })
-      if (abandoned() || revision !== identity.getRevision() || deps.pending.get(flowId) !== pending) return superseded()
+      if (!isPending()) return superseded()
       if (signal.aborted) return { status: 504, body: { error: 'device token request timed out' } }
       if (polled.kind === 'success') {
-        deps.pending.remove(flowId)
-        const loginRevision = identity.invalidate()
-        await mutateCredential(() => {
-          if (abandoned() || identity.getRevision() !== loginRevision) return
-          return deps.store.set(polled.accessToken, { userId: polled.userId, baseUrl: pending.siteBaseUrl })
-        })
-        if (abandoned() || identity.getRevision() !== loginRevision) return superseded()
         let profile = { id: polled.userId || undefined, username: polled.username || undefined }
         try {
           profile = await fetchSelf({
             fetcher,
             siteBaseUrl: pending.siteBaseUrl,
             token: polled.accessToken,
-            signal: AbortSignal.timeout(5_000),
+            signal: deviceRequestSignal(req.signal, 5_000),
           })
         } catch {
-          // token is stored; profile can fill in on the next verify
+          // The token exchange already provides a profile fallback.
         }
+        const loginRevision = await mutateCredential(async () => {
+          // The flow can be cancelled during profile lookup or while a queued write runs.
+          if (!isPending()) return undefined
+          deps.pending.remove(flowId)
+          const acceptedRevision = identity.invalidate()
+          await deps.store.set(polled.accessToken, { userId: polled.userId, baseUrl: pending.siteBaseUrl })
+          return acceptedRevision
+        })
+        if (loginRevision === undefined || identity.getRevision() !== loginRevision) return superseded()
         const current = await identity.isCurrent(loginRevision, polled.accessToken.trim())
         const shadowed = !current && (await deps.store.describe()).source === 'env'
-        if (abandoned() || identity.getRevision() !== loginRevision || (!current && !shadowed)) return superseded()
+        if (identity.getRevision() !== loginRevision || (!current && !shadowed)) return superseded()
         // An explicit environment override remains the current identity. Keep the
         // accepted login as a stored fallback without replacing that profile cache.
         if (current) {

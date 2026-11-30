@@ -110,13 +110,13 @@ describe('auth http dispatcher', () => {
     }
   })
 
-  it('prevents an abandoned authorization from winning over a newer device flow', async (t) => {
+  async function expectReplacedFlowRejected(t, heldStage) {
     const homeDir = mkdtempSync(join(tmpdir(), 'omnimux-device-replace-'))
     t.after(() => rmSync(homeDir, { recursive: true, force: true }))
     const store = createTokenStore({ homeDir, configDir: join(homeDir, 'config') })
+    const entered = Promise.withResolvers()
+    const release = Promise.withResolvers()
     let startCount = 0
-    let resolveOldPoll
-    const oldPoll = new Promise(resolve => { resolveOldPoll = resolve })
     const dispatcher = createAuthDispatcher({
       store,
       pending: createPendingStore(),
@@ -129,21 +129,33 @@ describe('auth http dispatcher', () => {
           } })
         }
         if (url.endsWith('/device/token')) {
-          if (JSON.parse(init.body).device_code === 'fixture-flow-1') await oldPoll
-          return jsonResponse(200, { success: true, data: { access_token: 'fixture-login', user_id: 42 } })
+          const first = JSON.parse(init.body).device_code === 'fixture-flow-1'
+          if (first && heldStage === 'token exchange') { entered.resolve(); await release.promise }
+          return jsonResponse(200, { success: true, data: { access_token: first ? 'fixture-first' : 'fixture-latest', user_id: first ? 41 : 42 } })
         }
-        return jsonResponse(200, { success: true, data: { id: 42 } })
+        const first = init.headers.Authorization === 'Bearer fixture-first'
+        if (first && heldStage === 'profile lookup') { entered.resolve(); await release.promise }
+        return jsonResponse(200, { success: true, data: { id: first ? 41 : 42 } })
       },
     })
     const start = () => dispatcher.dispatch({ method: 'POST', url: '/omnimux/auth/login' })
     const poll = flowId => dispatcher.dispatch({ method: 'POST', url: '/omnimux/auth/poll', body: { flow_id: flowId } })
     const first = await start()
     const abandoned = poll(first.body.flow_id)
+    await entered.promise
     const latest = await start()
-    resolveOldPoll()
+    release.resolve()
     assert.equal((await abandoned).status, 410)
     assert.equal((await dispatcher.dispatch({ method: 'GET', url: '/omnimux/auth/status' })).body.logged_in, false)
-    assert.equal((await poll(latest.body.flow_id)).body.logged_in, true)
+    assert.equal((await poll(latest.body.flow_id)).body.id, 42)
+  }
+
+  it('keeps a replaced device authorization from committing during token exchange', async t => {
+    await expectReplacedFlowRejected(t, 'token exchange')
+  })
+
+  it('keeps a replaced device authorization from committing during profile lookup', async t => {
+    await expectReplacedFlowRejected(t, 'profile lookup')
   })
 
   it('logout returns 500 instead of reporting success when credential cleanup rejects', async () => {

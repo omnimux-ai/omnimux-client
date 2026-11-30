@@ -27,6 +27,21 @@ export const DEFAULT_SCENARIO_BINDINGS = Object.freeze(Object.fromEntries(
 const record = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {}
 const textValue = (value) => typeof value === 'string' ? value.trim() : ''
 
+/** Whether a legacy model source or a user-saved scenario has been configured.
+ * The raw user layer distinguishes saved bindings from schema defaults.
+ * @param {unknown} settings
+ * @param {unknown} [user]
+ */
+export function hasAnyChannelChoice(settings, user) {
+  const input = record(settings)
+  if (textValue(input.runtimeMode) || textValue(input.runtimeAgentId) || textValue(input.runtimeKeyEndpoint)) return true
+  if (Array.isArray(input.byokProviders) && input.byokProviders.length > 0) return true
+  const savedBindings = record(record(user).scenarioBindings)
+  const stored = { ...input, scenarioBindings: savedBindings }
+  return CONSUMPTION_SCENARIOS.some(scenario => Object.hasOwn(savedBindings, scenario)
+    && resolveScenarioChoice(stored, scenario).configured)
+}
+
 /** Read the current resolved settings without assuming an obsolete service getter.
  * @param {{describe?:Function,get?:Function}|undefined} settings
  * @returns {Record<string, unknown>}

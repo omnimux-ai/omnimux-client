@@ -3,7 +3,7 @@ import { Button } from 'dsh-ui-kit'
 import { useOmnimuxAuth } from './use-omnimux-auth.js'
 import { AgentPanel } from './RuntimeModeSection.jsx'
 import { TextKeyPanel } from './TextKeyPanel.jsx'
-import { hasAnyChannelChoice } from './runtime-guide-view.js'
+import { hasAnyChannelChoice } from '../settings/runtime-mode.js'
 import { injectHubStyles } from './styles.js'
 
 const UNAVAILABLE_SNAPSHOT = Object.freeze({ status: 'unavailable', value: undefined })
@@ -21,10 +21,6 @@ function useSettingsSnapshot(scope) {
   )
 }
 
-function settingsReady(snapshot) {
-  return snapshot?.status === 'ready' || (snapshot?.status === undefined && snapshot?.value !== undefined)
-}
-
 /**
  * First-run OmniMux sign-in and alternate model setup on the native onboarding surface.
  */
@@ -37,7 +33,7 @@ export function NativeRuntimeSetup({
 }) {
   const snapshot = useSettingsSnapshot(scope)
   const value = snapshot && typeof snapshot.value === 'object' && snapshot.value ? snapshot.value : {}
-  const ready = settingsReady(snapshot)
+  const ready = snapshot?.status === 'ready' || (snapshot?.status === undefined && snapshot?.value !== undefined)
   const { state: auth, recheck } = useOmnimuxAuth()
   const [mode, setMode] = useState('official')
   const [busy, setBusy] = useState(false)
@@ -47,10 +43,11 @@ export function NativeRuntimeSetup({
   const [completed, setCompleted] = useState(false)
   const finishing = useRef(false)
 
+  const canAcknowledge = ready || dismissed || completed
   useEffect(() => { injectHubStyles() }, [])
   useEffect(() => {
-    if (ready) onRuntimeReady?.()
-  }, [ready, onRuntimeReady])
+    if (canAcknowledge) onRuntimeReady?.()
+  }, [canAcknowledge, onRuntimeReady])
 
   const finish = useCallback(async (nextMode) => {
     if (finishing.current) return
@@ -61,7 +58,7 @@ export function NativeRuntimeSetup({
       const response = await fetch('/omnimux/runtime/mode', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mode: nextMode }),
+        body: JSON.stringify(nextMode === 'official' ? { mode: nextMode, ifUnconfigured: true } : { mode: nextMode }),
       })
       if (!response.ok) {
         const body = await response.json().catch(() => ({}))
@@ -75,16 +72,7 @@ export function NativeRuntimeSetup({
     }
   }, [t])
 
-  const completeOfficial = () => {
-    const current = scope?.getSnapshot?.()
-    if (settingsReady(current)) {
-      if (hasAnyChannelChoice(current.value, current.user)) setCompleted(true)
-      else void finish('official')
-    } else {
-      onRuntimeReady?.()
-      setCompleted(true)
-    }
-  }
+  const completeOfficial = () => { void finish('official') }
 
   const loginOfficial = () => {
     if (busy) return
@@ -110,7 +98,6 @@ export function NativeRuntimeSetup({
   }
 
   if (dismissed || completed || (ready && hasAnyChannelChoice(value, snapshot.user))) return null
-  if (!ready && !onRuntimeReady) return null
 
   const official = !ready || mode === 'official'
   const loggedIn = auth.phase === 'ready'
@@ -119,11 +106,7 @@ export function NativeRuntimeSetup({
     setError('')
     setNotice('')
   }
-  const skip = () => {
-    if (busy) return
-    if (!ready) onRuntimeReady?.()
-    setDismissed(true)
-  }
+  const skip = () => { if (!busy) setDismissed(true) }
   const back = official ? undefined : () => select('official')
 
   return renderSurface(
@@ -131,7 +114,7 @@ export function NativeRuntimeSetup({
       <div className="omnimux-native-runtime-page" data-omnimux-native-runtime="">
         <header className="omnimux-native-runtime-header">
           <h1>{t(official ? 'runtime.startTitle' : mode === 'agent' ? 'runtime.agent' : 'runtime.key')}</h1>
-          {official && <p>{t(ready ? 'runtime.officialHint' : 'runtime.settingsUnavailable')}</p>}
+          {official && <p>{t(snapshot?.status === 'unavailable' ? 'runtime.settingsUnavailable' : 'runtime.officialHint')}</p>}
         </header>
 
         {official && <div className="omnimux-native-runtime-actions">

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { hasAnyChannelChoice, describeRuntimeGuide } from './runtime-guide-view.js'
+import { hasAnyChannelChoice } from '../settings/runtime-mode.js'
+import { describeRuntimeGuide } from './runtime-guide-view.js'
 import { zh, en } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))

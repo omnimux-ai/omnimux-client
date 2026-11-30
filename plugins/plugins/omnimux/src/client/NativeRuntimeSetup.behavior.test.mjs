@@ -216,30 +216,51 @@ test('offers OmniMux sign-in on entry even with a stored DeepSeek credential', a
 
   await click(byText(document, '登录 OmniMux'))
   await act(async () => { pending.onSuccess({ logged_in: true }) })
-  assert.deepEqual(calls.filter(call => call.path === '/omnimux/runtime/mode').map(call => call.body), [{ mode: 'official' }])
+  assert.deepEqual(calls.filter(call => call.path === '/omnimux/runtime/mode').map(call => call.body), [{ mode: 'official', ifUnconfigured: true }])
   assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
   await act(async () => { root.unmount() })
 })
 
 test('keeps sign-in and skip available when the native handoff cannot read model settings', async () => {
-  for (const status of ['loading', 'unavailable']) {
+  for (const [status, finished] of [['loading', true], ['unavailable', false]]) {
     const calls = installFetch()
     const snapshot = { status, value: undefined }
     const scope = { getSnapshot: () => snapshot, subscribe: () => () => {} }
     let handoffs = 0
-    const { document, root } = await renderSetup({}, { scope, onRuntimeReady: () => { handoffs++ } })
-    const login = byText(document, '登录 OmniMux')
-    const skip = byText(document, '跳过')
-    const disabled = login?.disabled
-    if (login && skip) {
+    const onRuntimeReady = finished ? () => { handoffs++ } : undefined
+    const { document, root } = await renderSetup({}, { scope, onRuntimeReady })
+    try {
+      const login = byText(document, '登录 OmniMux')
+      assert.ok(login && byText(document, '跳过'), `Native handoff keeps recovery actions when settings are ${status}`)
+      assert.equal(login.disabled, false)
       window.__omnimuxAuth = { ensureLogin: async ({ onSuccess }) => onSuccess({ logged_in: true }) }
       await click(login)
+      assert.deepEqual(calls.filter(call => call.path === '/omnimux/runtime/mode').map(call => call.body), [{ mode: 'official', ifUnconfigured: true }])
+      assert.equal(handoffs, finished ? 1 : 0)
+      assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
+    } finally {
+      await act(async () => { root.unmount() })
     }
-    await act(async () => { root.unmount() })
-    assert.ok(login && skip, `Native handoff keeps recovery actions when settings are ${status}`)
-    assert.equal(disabled, false)
+  }
+})
+
+test('keeps the handoff visible when the signed-in user cannot save a model source', async () => {
+  const calls = installFetch({ signedIn: true, modeError: 'settings unavailable' })
+  const snapshot = { status: 'unavailable', value: undefined }
+  const scope = { getSnapshot: () => snapshot, subscribe: () => () => {} }
+  let handoffs = 0
+  const { document, root } = await renderSetup({}, { scope, onRuntimeReady: () => { handoffs++ } })
+  try {
+    await click(byText(document, '继续（已登录）'))
+    assert.deepEqual(calls.filter(call => call.path === '/omnimux/runtime/mode').map(call => call.body), [{ mode: 'official', ifUnconfigured: true }])
+    assert.equal(document.querySelector('[role=alert]')?.textContent, 'settings unavailable')
+    assert.equal(byText(document, '继续（已登录）').disabled, false)
+    assert.equal(handoffs, 0)
+    await click(byText(document, '跳过'))
+    assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
     assert.equal(handoffs, 1)
-    assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
+  } finally {
+    await act(async () => { root.unmount() })
   }
 })
 
@@ -247,7 +268,7 @@ test('uses an existing OmniMux session without launching authorization again', a
   const calls = installFetch({ signedIn: true })
   const { document, root } = await renderSetup()
   await click(byText(document, '继续（已登录）'))
-  assert.deepEqual(calls.filter(call => call.path === '/omnimux/runtime/mode').map(call => call.body), [{ mode: 'official' }])
+  assert.deepEqual(calls.filter(call => call.path === '/omnimux/runtime/mode').map(call => call.body), [{ mode: 'official', ifUnconfigured: true }])
   await act(async () => { root.unmount() })
 })
 
