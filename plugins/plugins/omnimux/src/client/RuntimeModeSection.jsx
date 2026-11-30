@@ -200,7 +200,10 @@ export function RuntimeModeSection({ t, scope }) {
 /**
  * CLI Agents discovery and detail configuration panel
  */
-function AgentPanel({ t, scope, value, busy, setBusy, error, setError, notice, setNotice, onVerified, active, showEmptyState = false }) {
+function AgentPanel({
+  t, scope, value, busy, setBusy, error, setError, notice, setNotice, onVerified, active,
+  showEmptyState = false, showInstallSummary = true,
+}) {
   const [agents, setAgents] = useState([])
   const [selectedAgent, setSelectedAgent] = useState(value.runtimeAgentId || '')
   const initialAgentModel = typeof value.runtimeAgentModel === 'string'
@@ -712,13 +715,15 @@ function AgentPanel({ t, scope, value, busy, setBusy, error, setError, notice, s
           <Button variant="secondary" disabled={busy} onClick={scanNow}>
             {t('runtime.scan')}
           </Button>
-          <span className={`omx-agent-status ${busy ? 'busy' : ''}`} data-installed={String(installedCount)} data-known={String(agents.length)}>
-            {busy
-              ? t('runtime.testingConnection')
-              : agents.length > 0
-                ? t('runtime.cliCountInstalled', { installed: String(installedCount), known: String(agents.length) })
-                : null}
-          </span>
+          {(busy || showInstallSummary) && (
+            <span className={`omx-agent-status ${busy ? 'busy' : ''}`} data-installed={String(installedCount)} data-known={String(agents.length)}>
+              {busy
+                ? t('runtime.testingConnection')
+                : agents.length > 0
+                  ? t('runtime.cliCountInstalled', { installed: String(installedCount), known: String(agents.length) })
+                  : null}
+            </span>
+          )}
         </div>
       </div>
 

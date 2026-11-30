@@ -105,14 +105,17 @@ function createScope(values = {}, user = {}) {
   }
 }
 
-function installFetch({ agents = [], modeError = '', onMode, oauthHandlers = null, signedIn = false } = {}) {
+function installFetch({ agents = [], beforeAgentCheck, modeError = '', onMode, oauthHandlers = null, signedIn = false } = {}) {
   const calls = []
   globalThis.fetch = async (path, init = {}) => {
     const body = init.body ? JSON.parse(init.body) : {}
     calls.push({ path, method: init.method ?? 'GET', body })
     if (path.startsWith('/omnimux/auth/status')) return Response.json({ logged_in: signedIn })
     if (path.startsWith('/omnimux/agents?refresh=1') || path === '/omnimux/agents') return { ok: true, status: 200, json: async () => ({ agents }) }
-    if (path === '/omnimux/agents/select') return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    if (path === '/omnimux/agents/select') {
+      if (body.checkOnly) await beforeAgentCheck?.()
+      return Response.json({ ok: true })
+    }
     if (path === '/omnimux/agents/import-auth') return { ok: true, status: 200, json: async () => ({ ok: true, connected: true, source: 'cli-import', providerId: 'openai-codex', models: ['gpt-6.1-sol'], defaultModel: 'gpt-6.1-sol' }) }
     if (path === '/omnimux/agents/oauth/start' && oauthHandlers?.start) return { ok: true, status: 200, json: async () => oauthHandlers.start(body) }
     if (path.startsWith('/omnimux/agents/oauth/status') && oauthHandlers?.status) return { ok: true, status: 200, json: async () => oauthHandlers.status(path) }
@@ -273,20 +276,31 @@ test('uses an existing OmniMux session without launching authorization again', a
 })
 
 test('agent scans, selects and tests an installed agent before writing runtimeMode', async () => {
-  const calls = installFetch({ agents: [
-    { id: 'claude', name: 'Claude', installed: true, version: '1.0', auth: { state: 'signed-in' }, models: ['sonnet'] },
-    { id: 'codex', name: 'Codex', installed: false },
-  ] })
+  const check = Promise.withResolvers()
+  const calls = installFetch({
+    beforeAgentCheck: () => check.promise,
+    agents: [
+      { id: 'claude', name: 'Claude', installed: true, version: '1.0', auth: { state: 'signed-in' }, models: ['sonnet'] },
+      { id: 'codex', name: 'Codex', installed: false },
+    ],
+  })
   const { document, root } = await renderSetup({})
   await click(byText(document, '本地 Agent'))
   assert.ok(document.body.textContent.includes('Claude'))
   assert.ok(document.body.textContent.includes('Codex'))
+  const headerActions = document.querySelector('.omx-agent-head-actions')
+  assert.deepEqual([...headerActions.children].map((node) => node.textContent.trim()), ['扫描'])
   await click(byText(document, '扫描'))
   assert.ok(calls.some((call) => call.path === '/omnimux/agents?refresh=1'))
+  assert.equal(headerActions.children.length, 1)
   const card = [...document.querySelectorAll('.omx-agent-card')].find((node) => node.textContent.includes('Claude'))
   await click(card)
   await click(byText(document, '继续'))
+  assert.deepEqual([...headerActions.children].map((node) => node.textContent.trim()), ['扫描', '测试连接中…'])
+  assert.equal(byText(document, '扫描').disabled, true)
   assert.ok(calls.some((call) => call.path === '/omnimux/agents/select' && call.body.checkOnly === true))
+  check.resolve()
+  await flush()
   assert.ok(calls.some((call) => call.path === '/omnimux/agents/select' && call.body.checkOnly === undefined))
   assert.ok(calls.some((call) => call.path === '/omnimux/runtime/mode' && call.body.mode === 'agent'))
   await act(async () => { root.unmount() })
