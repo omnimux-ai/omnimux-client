@@ -184,6 +184,14 @@ it('stops on a missing required dependency and on publish patterns it cannot hon
   expect(() => collectProductionClosure(desktop)).toThrow(/dependency peer-user required by dsh-desktop-next is not installed/u)
 })
 
+it('accepts the bundled Bots package files and omits its test sources', () => {
+  const bots = fileURLToPath(new URL('../../../plugins/plugins/omnimux-bots/', import.meta.url))
+  const { entries, excluded } = publishedTree(bots)
+  expect(entries).toEqual(expect.arrayContaining(['src', 'cordis.patch.yml', 'dsh.manifest.json', 'NOTICE']))
+  const tests = readdirSync(join(bots, 'src'), { encoding: 'utf8', recursive: true }).filter(path => path.endsWith('.test.js'))
+  expect(excluded).toEqual(tests.map(path => `src/${path.replaceAll('\\', '/')}`).sort())
+})
+
 it('copies only the declared extension from a nested files glob', async () => {
   const { root, desktop } = workspace()
   const globbed = join(root, 'globbed')

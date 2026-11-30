@@ -4,7 +4,7 @@
 
 ## 装载
 
-在独立 OmniMux 测试配置中同时启用 `omnimux` 和 `omnimux-bots`。后者是 [beta 档](../../../app/config/plugin-tiers.json)，随桌面包提供，由用户显式启用。Profile 升级会保留已有的启用选择。Bot Host 和侧栏组合要求当前捆绑的 DSH `0.2.3-alpha.2` 源提交 `4b399c3`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
+在独立 OmniMux 测试配置的「设置 → 插件 → 添加插件」输入 `omnimux-bots`，选择「立即启用」。此 [Beta 插件](../../../app/config/plugin-tiers.json)随桌面包提供，配合 `omnimux` 使用。Profile 升级会保留已有的启用选择。Bot Host 和侧栏组合要求当前捆绑的 DSH `0.2.3-alpha.2` 源提交 `4b399c3`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
 
 ## 会话与任务
 
