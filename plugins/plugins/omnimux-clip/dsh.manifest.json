@@ -35,6 +35,20 @@
         "requiresAuth": false
       },
       {
+        "name": "clip_recipes",
+        "summary": "查询、读取或校验资产库中的复刻配方",
+        "category": "clip",
+        "isWriteOperation": false,
+        "requiresAuth": false
+      },
+      {
+        "name": "clip_recipe_save",
+        "summary": "新建复刻配方，或凭 etag 更新已有配方",
+        "category": "clip",
+        "isWriteOperation": true,
+        "requiresAuth": false
+      },
+      {
         "name": "clip_analyze",
         "summary": "分析字幕台本（分句/停顿/口癖/检索）与本地音频节拍或高光片段",
         "category": "clip",

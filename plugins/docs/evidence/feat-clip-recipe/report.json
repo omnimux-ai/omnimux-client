@@ -1,0 +1,40 @@
+{
+  "issue": 490,
+  "scope": "replication recipes R0 baseline and R1 minimal loop",
+  "localBuildAndUnit": {
+    "buildAll": "pass, 13 plugins",
+    "suites": {
+      "omnimux-assets": { "tests": 784, "pass": 783, "fail": 0 },
+      "omnimux-clip": { "tests": 367, "pass": 367, "fail": 0 },
+      "omnimux-inspiration": { "tests": [1996, 263], "pass": [1996, 263], "fail": 0 }
+    },
+    "newTests": [
+      "assetLibrary writeTextFile etag and no-force seam",
+      "recipe schema validator",
+      "recipe store against an in-memory library",
+      "tool and HTTP parity, errors and auth",
+      "real asset library round trip and concurrent writers",
+      "inspiration save-as-recipe entry and prefill"
+    ],
+    "bidirectionalFalsification": "production changes stashed: new tests fail in all three packages (1 of 2, 3 of 3, 1 of 8 new or updated cases); restored: all pass"
+  },
+  "gates": {
+    "pass": ["registry:verify", "bundle-lock --check", "workspace-check --check", "check:boundaries", "verify:tools", "test:agent-tools", "verify:stages", "verify:stage-scroll", "verify:stage-inset", "verify:slots", "verify:dsh-lockfile", "test:gates", "presets:verify", "guard:popover", "lint:i18n", "test:licenses", "verify-test-standard-declarations", "git diff --check"],
+    "preExistingFailuresOnMain": [
+      { "gate": "test:agents-skills", "detail": "3 repository-layout cases fail identically on a clean main" },
+      { "gate": "test:ui", "detail": "26 findings, identical set on main and on this branch, none in files changed here" }
+    ],
+    "fixedDuringTask": "test:agent-tools flagged clip_recipes without an asset library as an uncontrolled crash; error wording now reads as a controlled not-mounted error"
+  },
+  "r0Baseline": {
+    "cloudSpeechToText": { "model": "whisper-1", "englishSegments": 6, "chineseSegments": 20, "wordTimestamps": false, "englishSeconds": 12.39, "chineseSeconds": 14.89 },
+    "recipe": { "segments": 6, "slots": 11, "checks": 10, "durationSec": 23.2 },
+    "twoProducts": { "exports": 2, "resolution": "1080x1920", "fps": 30, "durationSec": 23.2, "blackFramesDetected": false, "correctionRoundsA": 1, "correctionRoundsB": 0 }
+  },
+  "realBrowser": {
+    "htmlDemo": "reviewed before implementation in dark, light and 380px wide layouts, no horizontal overflow",
+    "worktreeApp": "not run: the stage fixture cannot render the host Menu and syncing a worktree build into the isolated Dev is blocked by policy",
+    "postMergeDev": "pending"
+  },
+  "manualVisualReview": "not requested"
+}

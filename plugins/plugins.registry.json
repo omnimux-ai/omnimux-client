@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-11-28T09:39:31.816Z",
+  "updatedAt": "2026-11-30T03:26:39.311Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 123,
+      "totalTools": 125,
       "totalSeams": 11
     }
   },
@@ -512,6 +512,20 @@
             "summary": "列出内置及资产库图形模板、一键包装模板与文字动效预设",
             "category": "clip",
             "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "clip_recipes",
+            "summary": "查询、读取或校验资产库中的复刻配方",
+            "category": "clip",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "clip_recipe_save",
+            "summary": "新建复刻配方，或凭 etag 更新已有配方",
+            "category": "clip",
+            "isWriteOperation": true,
             "requiresAuth": false
           },
           {

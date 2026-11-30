@@ -243,7 +243,7 @@ export async function oneClickReplicate(row, io = {}) {
     // The input.dock consumer performs the empty-draft guard, attachment write,
     // and official setDraft in that order. This keeps an attachment failure
     // retryable: it cannot leave a system-owned prompt in the draft.
-    const prompt = buildReplicationPrompt(row)
+    const prompt = !prepared && typeof io.prompt === 'string' && io.prompt.trim() ? io.prompt : buildReplicationPrompt(row)
     let batch
     if (prepared) {
       try {

@@ -72,6 +72,9 @@ export async function copyCardLink(url) {
  *   onOpenSidebar?: () => void,
  *   onAddToConversation?: () => void,
  *   onAiDeconstruct?: () => void,
+ *   canSaveRecipe?: boolean,
+ *   awaitingAnalysis?: boolean,
+ *   onSaveRecipe?: () => void,
  *   onOpenOriginal?: () => void,
  *   onCopyLink?: () => void,
  *   onReplicate?: () => void,
@@ -133,6 +136,17 @@ export function buildCardMenuEntries(io = {}) {
     group2,
     { id: 'ai-deconstruct', label: translate('card.menu.aiDeconstruct'), iconKey: 'sparkles', disabled: importing },
     io.onAiDeconstruct,
+  )
+  addItem(
+    group2,
+    {
+      id: 'save-recipe',
+      label: translate('card.menu.saveRecipe'),
+      iconKey: 'recipe',
+      disabled: importing || !io.canSaveRecipe || Boolean(io.replicateBusy),
+      ...(io.awaitingAnalysis && !io.canSaveRecipe ? { hint: translate('card.menu.saveRecipeHint') } : {}),
+    },
+    io.onSaveRecipe,
   )
   addItem(
     group2,

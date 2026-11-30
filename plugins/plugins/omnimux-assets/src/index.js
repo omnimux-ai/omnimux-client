@@ -214,6 +214,19 @@ export function apply(ctx, config) {
       getAsset: (id) => library.getView(id),
       listAssets: (filter) => library.list(filter),
       readTextFile: (assetId, fileId, subPath) => library.readTextFile(assetId, fileId, subPath),
+      // 受管文本写入：必须携带 expectedEtag 才做乐观锁；窄服务面刻意不透传 force，
+      // 调用方无法绕过冲突检查（HTTP 编辑器仍可用自己的 force 路径）。
+      writeTextFile: async (assetId, fileId, subPath, input = {}) => {
+        if (typeof input.expectedEtag !== 'string' || input.expectedEtag.trim() === '') {
+          throw new AssetsError('etag-required', 'expectedEtag is required for service writes; read the file first')
+        }
+        const result = await library.writeTextFile(assetId, fileId, subPath ?? '', {
+          content: input.content,
+          expectedEtag: input.expectedEtag,
+        })
+        emitChanged('update', result.asset)
+        return result
+      },
       ingestDownloadedImage: (input) => imageIngest.ingestDownloadedImage(input),
       saveTypedAsset: async (input) => {
         const asset = await library.add({

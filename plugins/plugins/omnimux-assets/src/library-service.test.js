@@ -19,3 +19,18 @@ test('asset service exposes authoritative detail without a loopback HTTP request
  const readRes=await service.readTextFile(jsonAsset.id,jsonAsset.files[0].id);assert.equal(JSON.parse(readRes.content).hello,'world');
  }finally{if(prior===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=prior;rmSync(root,{recursive:true,force:true});}
 });
+test('asset service writeTextFile enforces expectedEtag and never forces',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'asset-service-write-'));const prior=process.env.DSH_HOME;process.env.DSH_HOME=root;
+ try{let service;apply({provide(name,value){if(name==='assetLibrary')service=value;},tools:{register(){}},systemPrompt:{section(){}}});
+ const src=join(root,'recipe.json');writeFileSync(src,JSON.stringify({v:1}));
+ const {asset}=await service.saveTypedAsset({name:'写入测试',type:'knowledge',tags:['复刻配方'],files:[{real_path:src,original_name:'recipe.json'}]});
+ const fileId=asset.files[0].id;
+ const first=await service.readTextFile(asset.id,fileId);
+ await assert.rejects(()=>service.writeTextFile(asset.id,fileId,'',{content:'{"v":2}'}),(e)=>e.code==='etag-required');
+ await assert.rejects(()=>service.writeTextFile(asset.id,fileId,'',{content:'{"v":2}',expectedEtag:'stale',force:true}),(e)=>e.code==='file-conflict'&&typeof e.currentEtag==='string');
+ const ok=await service.writeTextFile(asset.id,fileId,'',{content:'{"v":2}',expectedEtag:first.etag});
+ assert.notEqual(ok.etag,first.etag);
+ const after=await service.readTextFile(asset.id,fileId);assert.equal(JSON.parse(after.content).v,2);assert.equal(after.etag,ok.etag);
+ await assert.rejects(()=>service.writeTextFile(asset.id,fileId,'',{content:'{"v":3}',expectedEtag:first.etag}),(e)=>e.code==='file-conflict');
+ }finally{if(prior===undefined)delete process.env.DSH_HOME;else process.env.DSH_HOME=prior;rmSync(root,{recursive:true,force:true});}
+});

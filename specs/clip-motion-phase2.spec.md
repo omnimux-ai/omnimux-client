@@ -65,6 +65,6 @@
 
 - `plugins/plugins/omnimux-clip/src/tools.test.js` :: `registers the ten tool names including clip_templates`
 - `plugins/plugins/omnimux-clip/src/tools.test.js` :: `registers tools, prompt and clipEditor seam`
-- `plugins/plugins/omnimux-clip/src/tools.test.js` :: `registers the ten Clip tools and forwards the Cordis execution identity`
+- `plugins/plugins/omnimux-clip/src/tools.test.js` :: `registers the thirteen Clip tools and forwards the Cordis execution identity`
 
 理由与新期望：因本 PR 新增只读分析工具 `clip_analyze`，`omnimux-clip` 注册工具清单由 10 个扩充至 11 个（插入在 `clip_templates` 之后）；原有 10 个工具与所有校验、版本、安全守卫断言完整保留，新期望由 `omnimux-clip` 单测/集成测试与 `verify:tools` 全绿验证。

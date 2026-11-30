@@ -45,8 +45,21 @@ disable-model-invocation: true
 - 选 3–6 个关键停留点（开场钩子、核心揭示、字幕高亮、结尾 CTA）：用 `video_thumbnail_extract` 抽原片对应帧，再用 `clip_snapshot` 截复刻工程对应帧并逐一核对文字可读性、人物无遮挡、品牌色一致与节奏对齐。
 - 仅在用户明确要求成片时执行 `clip_export`（传 `confirm: true`）。汇报时分开列出已还原项与剩余差异，并提示用户可直接在右侧 OpenReel 时间轴微调图形模板参数。
 
+## 复刻配方（可复用的 MotionSpec）
+
+第 2 步的分镜映射表可以存成「复刻配方」，下次直接套用，不必每次重新拆解。配方存在资产库，类型为知识包，标签 `复刻配方`，文件 `recipe.json`，格式为 `omnimux.replication-recipe/v0.1`。
+
+- **找与读**：用户提到 `@配方/名称` 或问有没有现成配方时，先 `clip_recipes`（`action: "list"`），再用 `action: "get"` 读 `recipe` 与 `etag`。
+- **存**：把第 2 步的结果写成配方 JSON，先 `clip_recipe_save` 加 `validateOnly: true` 检查，通过后再保存。更新已有配方必须带上 `get` 返回的 `expectedEtag`，名称保持不变。遇到 `recipe-conflict` 先重读再合并，不要重试覆盖。
+- **套用**：按配方的 `segments` 顺序与 `durationSec` 搭时间轴，按 `slots` 逐个找素材。商品与配方品类不同、某个必填槽位找不到素材时，用该槽位的 `fallback`（没有就用商品图加标题卡），并在汇报里逐条列出替代项，不要假装满足了原意。
+- **自检**：对 `checks[].atSec` 逐点 `clip_snapshot`，对照 `expect` 核对，再 `clip_diagnostics`。`keep` 里的约束一条也不能丢。
+- **字幕对齐**：云端语音识别可能只返回片段级时间戳，没有词级 `words`。`captions.style` 是 `word-highlight` 而缺词级时间戳时，改用片段级字幕，并如实说明。
+- **配方里的数值**：`bpmHint` 来自切点间隔与音轨测量，`clip_analyze(mode: "beats")` 置信度为 0 时返回的 120 BPM 是默认回退值，不能当真实节奏写进配方。
+- **版权**：`source.rights` 为 `reference-only` 的配方只借结构，不搬参考片的画面、配乐与品牌物料。
+
 ## 硬禁止
 - 严禁把参考视频原片整段塞进工程充当复刻结果。
 - 严禁臆造 `clip_templates` 未返回的模板 ID、参数名或文字动效名。
 - 严禁在未运行 `clip_diagnostics` 与 `clip_snapshot` 前宣称画面还原完成。
 - 严禁传入自定义 JS 表达式、脚本或审批字段。
+- 严禁绕过 `expectedEtag` 覆盖他人改过的配方。
