@@ -48,13 +48,15 @@ const gridBundle = await build({
   entryPoints: [fileURLToPath(new URL('./ProductGrid.jsx', import.meta.url))],
   bundle: true, write: false, format: 'cjs', platform: 'browser', jsx: 'automatic',
   plugins: [uiKitBoundary],
+  external: ['react', 'react/jsx-runtime'],
   logLevel: 'silent',
 })
 const gridContext = {
   module: { exports: {} },
   require(name) {
     if (name === 'react/jsx-runtime') return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) }
-    if (name === 'dsh-ui-kit') return { Button: 'Button', IconButton: 'IconButton' }
+    if (name === 'react') return {}
+    if (name === 'dsh-ui-kit') return { Button: 'Button', IconButton: 'IconButton', MediaCard: 'MediaCard' }
     throw new Error(`unexpected dependency ${name}`)
   },
 }
@@ -91,6 +93,7 @@ function mount(dispatcher, overrides = {}, dshDesktop) {
     useEffect(effect) { pendingEffects.push(effect) },
     useLayoutEffect(effect) { pendingEffects.push(effect) },
     useCallback(callback) { return callback },
+    useMemo(factory) { return factory() },
   }
   const context = {
     dshDesktop,
@@ -212,6 +215,120 @@ test('stage loads actual state response, opens complete media details and saves 
     assert.equal(find(mounted.render(), component('ProductFormPage')), null)
     assert.equal(library.get(product.id).media[0].real_path, realPath)
     assert.equal(find(mounted.render(), component('ProductGrid')).props.products[0].name, '修改商品')
+  })
+})
+
+test('polling reuses identical rows and sees disk changes within the same product revision', async () => {
+  await withStore(async ({ library, dispatcher, realPath }) => {
+    const product = library.add({ name: '样品', kind: 'physical', media: [{ real_path: realPath }] })
+    const revision = library.revision()
+    const mounted = mount(dispatcher)
+    const rows = () => find(mounted.render(false), component('ProductGrid')).props.products
+    await mounted.flush()
+    const first = rows()
+    assert.equal(first[0].cover.id, product.media[0].id)
+
+    mounted.refresh()
+    await mounted.flush()
+    assert.strictEqual(rows(), first, 'an identical snapshot must not replace the rendered rows')
+
+    rmSync(realPath)
+    mounted.refresh()
+    await mounted.flush()
+    assert.equal(rows()[0].cover, null)
+    assert.equal(library.revision(), revision)
+
+    writeFileSync(realPath, 'png')
+    mounted.refresh()
+    await mounted.flush()
+    assert.equal(rows()[0].cover.id, product.media[0].id)
+    assert.equal(library.revision(), revision)
+    mounted.unmount()
+  })
+})
+
+test('saving refreshes the list even while a prior poll is pending', async () => {
+  await withStore(async ({ library, dispatcher }) => {
+    const product = library.add({ name: '原商品' })
+    let releasePoll
+    let delayedPoll = false
+    let stateCalls = 0
+    const mounted = mount({
+      async dispatch(req) {
+        const result = await dispatcher.dispatch(req)
+        if (!req.url.startsWith('/omnimux/products/state')) return result
+        stateCalls += 1
+        if (delayedPoll) {
+          delayedPoll = false
+          await new Promise((resolve) => { releasePoll = resolve })
+        }
+        return result
+      },
+    })
+    const grid = () => find(mounted.render(false), component('ProductGrid'))
+    await mounted.flush()
+    grid().props.onOpen(product)
+    await mounted.flush()
+    const form = find(mounted.render(), component('ProductFormPage'))
+    await mounted.flush()
+    const initialCalls = stateCalls
+    assert.ok(form)
+    library.update(product.id, { name: '轮询中的旧名称' })
+    delayedPoll = true
+    mounted.refresh()
+    await mounted.flush()
+    assert.equal(typeof releasePoll, 'function')
+    mounted.refresh()
+    await mounted.flush()
+    assert.equal(stateCalls, initialCalls + 1, 'a second poll must not overlap the first')
+
+    assert.equal(await form.props.onSubmit({ name: '刚保存的名称' }), true)
+    assert.equal(grid().props.products[0].name, '刚保存的名称')
+    releasePoll()
+    await mounted.flush()
+    assert.equal(grid().props.products[0].name, '刚保存的名称')
+    mounted.unmount()
+  })
+})
+
+test('showing a hidden product tab refreshes immediately despite an unfinished poll', async () => {
+  await withStore(async ({ library, dispatcher }) => {
+    const product = library.add({ name: '原商品' })
+    let releasePoll
+    let delayedPoll = false
+    const visibility = { visible: true }
+    const mounted = mount({
+      async dispatch(req) {
+        const result = await dispatcher.dispatch(req)
+        if (delayedPoll) {
+          delayedPoll = false
+          await new Promise((resolve) => { releasePoll = resolve })
+        }
+        return result
+      },
+    }, visibility)
+    const name = () => find(mounted.render(false), component('ProductGrid')).props.products[0].name
+    await mounted.flush()
+    assert.equal(name(), '原商品')
+
+    library.update(product.id, { name: '旧轮询结果' })
+    delayedPoll = true
+    mounted.refresh()
+    await mounted.flush()
+    assert.equal(typeof releasePoll, 'function')
+
+    visibility.visible = false
+    mounted.render()
+    library.update(product.id, { name: '重新打开后的名称' })
+    visibility.visible = true
+    mounted.render()
+    await mounted.flush()
+    assert.equal(name(), '重新打开后的名称')
+
+    releasePoll()
+    await mounted.flush()
+    assert.equal(name(), '重新打开后的名称')
+    mounted.unmount()
   })
 })
 
@@ -536,20 +653,18 @@ test('ProductGrid triggers onOpen on card click and onEmptyAction on empty butto
     products: [sample],
     onOpen: (p) => { openedProduct = p },
   })
-  const card = find(gridTree, node => node.type === 'article')
+  const card = find(gridTree, node => node.type === 'MediaCard')
   assert.ok(card, 'product card should be rendered')
   card.props.onClick()
   assert.equal(openedProduct, sample, 'clicking card must trigger onOpen with product')
 
-  // 3. 安全调用验证：未提供 onOpen 时点击卡片安全不报错
+  // 3. MediaCard remains non-interactive without an open handler.
   const safeTree = ProductGrid({
     t: key => key,
     products: [sample],
   })
-  const safeCard = find(safeTree, node => node.type === 'article')
-  assert.doesNotThrow(() => {
-    safeCard.props.onClick()
-  }, 'clicking card without onOpen should safely do nothing')
+  const safeCard = find(safeTree, node => node.type === 'MediaCard')
+  assert.equal(safeCard.props.onClick, undefined)
 })
 
 test('product forms use the Desktop chooser and keep a pending result in its own form', async () => {

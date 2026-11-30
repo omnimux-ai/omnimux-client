@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, ConfirmModal } from 'dsh-ui-kit'
 import {
   ChatIcon,
@@ -46,8 +46,7 @@ function normalizedKind(value) {
  * 而不是另一个页面里的同名列表。
  *
  * 列表常驻挂载：切到二级页不卸载列表，返回时筛选、搜索与滚动位置完好。
- * 产品表单、卡片、链接解析与样式全部来自 `omnimux-products/ui`（单真源），
- * 资产库这里只持有页面级状态与工作台动作。
+ * 产品表单、卡片及链接解析来自 `omnimux-products/ui`，卡片复用资产库本地网格的样式。
  *
  * @param {{
  *   t: (key: string) => string,
@@ -73,29 +72,45 @@ export function ProductTab(props) {
   const [selectedIds, setSelectedIds] = useState(() => new Set())
 
   const editRequest = useRef(0)
-  useEffect(() => () => { editRequest.current += 1 }, [])
+  const lastSnapshot = useRef(null)
+  const activeRefresh = useRef(null)
+  useEffect(() => () => {
+    editRequest.current += 1
+    activeRefresh.current = null
+  }, [])
 
-  const refreshState = useCallback(async (silent = false) => {
-    if (!silent) setBusy(true)
+  const refreshState = useCallback(async () => {
+    // Showing the tab or completing a write supersedes an earlier poll.
+    const request = Symbol()
+    activeRefresh.current = request
     try {
+      // Cover availability can change on disk without a product revision change.
       const res = await getState()
+      if (activeRefresh.current !== request) return
       if (res.ok && Array.isArray(res.body?.products)) {
-        setProducts(res.body.products)
+        const snapshot = JSON.stringify(res.body.products)
+        if (snapshot !== lastSnapshot.current) {
+          lastSnapshot.current = snapshot
+          setProducts(res.body.products)
+        }
         setError('')
       } else if (!res.ok) {
         setError(messageOf(res, t))
       }
     } catch (caught) {
-      setError(errText(caught))
+      if (activeRefresh.current === request) setError(errText(caught))
     } finally {
-      if (!silent) setBusy(false)
+      if (activeRefresh.current === request) activeRefresh.current = null
     }
   }, [t])
 
   useEffect(() => {
     if (!visible) return undefined
-    void refreshState(true)
-    const timer = setInterval(() => { void refreshState(true) }, POLL_MS)
+    const poll = () => {
+      if (!activeRefresh.current) void refreshState()
+    }
+    void refreshState()
+    const timer = setInterval(poll, POLL_MS)
     return () => { clearInterval(timer) }
   }, [visible, refreshState])
 
@@ -171,7 +186,7 @@ export function ProductTab(props) {
         setFormError(messageOf(result, t))
         return false
       }
-      await refreshState(true)
+      await refreshState()
       setView(LIST_VIEW)
       return true
     } catch (caught) {
@@ -206,7 +221,7 @@ export function ProductTab(props) {
         return next
       })
       setPendingRemove(null)
-      return refreshState(true)
+      return refreshState()
     }).catch((caught) => {
       setError(errText(caught))
     }).finally(() => {
@@ -223,15 +238,16 @@ export function ProductTab(props) {
     })
   }
 
-  const visibleProducts = products.filter((product) => {
-    if (kindTab !== 'all') {
-      const productKind = product.kind || 'physical'
-      if (productKind !== kindTab) return false
-    }
-    if (!query.trim()) return true
-    const hay = `${product.name}\n${product.handle}\n${product.selling_points}\n${product.brand}\n${product.sku}\n${product.link}\n${(product.categories || []).join('\n')}`.toLowerCase()
-    return hay.includes(query.trim().toLowerCase())
-  })
+  const keyword = query.trim().toLowerCase()
+  const visibleProducts = useMemo(() => {
+    if (kindTab === 'all' && !keyword) return products
+    return products.filter((product) => {
+      if (kindTab !== 'all' && (product.kind || 'physical') !== kindTab) return false
+      if (!keyword) return true
+      const hay = `${product.name}\n${product.handle}\n${product.selling_points}\n${product.brand}\n${product.sku}\n${product.link}\n${(product.categories || []).join('\n')}`.toLowerCase()
+      return hay.includes(keyword)
+    })
+  }, [products, kindTab, keyword])
 
   /**
    * 二级页由资产库 Stage 根渲染（铺满整个区域），本组件只上报「现在该显示什么」。
@@ -267,8 +283,8 @@ export function ProductTab(props) {
       <ProductGrid
         t={t}
         products={visibleProducts}
-        emptyLabel={query.trim() ? t('empty.noMatch') : t('empty.all')}
-        showEmptyAction={!query.trim()}
+        emptyLabel={keyword ? t('empty.noMatch') : t('empty.all')}
+        showEmptyAction={!keyword}
         emptyAction={<CreateProductMenu t={t} onSelect={handleCreate} />}
         onOpen={onOpen}
         onAddToChat={(product) => { void deliverProductReference(product) }}

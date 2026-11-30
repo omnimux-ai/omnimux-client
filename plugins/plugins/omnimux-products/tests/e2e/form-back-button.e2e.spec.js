@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
+import { PNG } from 'pngjs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -368,6 +369,22 @@ describe('ProductFormPage breadcrumb back button clickability E2E', () => {
       cover_media_id: null,
     }
 
+    const covers = [
+      { id: 'square', name: '料理锅', width: 480, height: 480, colour: [199, 117, 75, 255] },
+      { id: 'portrait', name: '香水', width: 300, height: 520, colour: [94, 139, 210, 255] },
+      { id: 'landscape', name: '剪辑工具', width: 640, height: 330, colour: [97, 163, 125, 255] },
+      { id: 'broken', name: '配件' },
+    ]
+    const images = new Map(covers.filter(({ width }) => width).map(({ id, width, height, colour }) => {
+      const png = new PNG({ width, height })
+      png.data.fill(Buffer.from(colour))
+      return [id, PNG.sync.write(png)]
+    }))
+    const list = [sampleDigitalProduct, ...covers.map(({ id, name }) => ({
+      id, name,
+      kind: id === 'landscape' ? 'digital' : 'physical', cover: { kind: 'image', id: `med_${id}` },
+    }))]
+
     const server = http.createServer((req, res) => {
       const urlObj = new URL(req.url || '/', 'http://127.0.0.1')
       const pathname = urlObj.pathname
@@ -378,7 +395,13 @@ describe('ProductFormPage breadcrumb back button clickability E2E', () => {
       }
       if (pathname === '/omnimux/products/state') {
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ rev: 1, products: [sampleDigitalProduct] }))
+        res.end(JSON.stringify({ revision: 1, unchanged: false, products: list }))
+        return
+      }
+      if (urlObj.searchParams.has('preview')) {
+        const image = images.get(pathname.split('/').pop())
+        res.writeHead(image ? 200 : 404, { 'Content-Type': 'image/png' })
+        res.end(image)
         return
       }
       if (pathname === '/omnimux/products/prod-1') {
@@ -512,6 +535,59 @@ describe('ProductFormPage breadcrumb back button clickability E2E', () => {
       await send('Page.navigate', { url: `http://127.0.0.1:${port}/` })
 
       await waitForCondition('document.querySelector(".omnimux-products-card")', 'initial product card list')
+
+      const checkCovers = async (file) => {
+        const cards = await evalJson(`
+          return Array.from(document.querySelectorAll('.omnimux-products-card'), card => {
+            const tray = card.querySelector('.omnimux-assets-card-thumb');
+            const img = tray?.querySelector('img');
+            const box = tray?.getBoundingClientRect();
+            const shown = img?.getBoundingClientRect();
+            return {
+              trayRatio: box?.width / box?.height,
+              fallback: !!tray?.querySelector('.omnimux-assets-card-placeholder'),
+              image: img && {
+                src: img.getAttribute('src'),
+                fit: getComputedStyle(img).objectFit,
+                loading: img.loading, decoding: img.decoding,
+                nativeRatio: img.naturalWidth / img.naturalHeight,
+                ratio: shown.width / shown.height,
+                inset: Math.min(shown.left - box.left, shown.top - box.top, box.right - shown.right, box.bottom - shown.bottom),
+              },
+            };
+          });
+        `)
+        assert.equal(cards.length, 5)
+        for (const { trayRatio } of cards) assert.ok(Math.abs(trayRatio - 1.6) < 0.01, `expected a 16:10 tray, got ${trayRatio}`)
+        assert.ok(cards[0].fallback && cards[4].fallback, 'missing and failed covers retain their tray placeholders')
+        const pictured = cards.slice(1, 4)
+        assert.deepEqual(pictured.map(({ image }) => image.src), covers.slice(0, 3).map(({ id }) => `/omnimux/products/${id}?preview=med_${id}`))
+        for (const { image } of pictured) {
+          assert.equal(image.fit, 'contain')
+          assert.equal(image.loading, 'lazy')
+          assert.equal(image.decoding, 'async')
+          assert.ok(Math.abs(image.ratio - image.nativeRatio) < 0.01 && image.inset >= 7.5, JSON.stringify(image))
+        }
+        const shot = Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')
+        assertPng(shot)
+        writeFileSync(join(evidenceDir, file), shot)
+      }
+      await waitForCondition('[...document.querySelectorAll(".omnimux-products-card img")].filter(img => img.naturalWidth > 0).length === 3', 'three loaded product covers')
+      await waitForCondition('document.querySelectorAll(".omnimux-products-card .omnimux-assets-card-placeholder").length === 2', 'failed cover placeholder')
+      await checkCovers('product-cards-dark.png')
+      const check = await evalJson(`${REGION_INSPECT_FN} return inspectElementRegion('.omnimux-products-card .omnimux-assets-check')`)
+      await mouseClickAt(check.x, check.y)
+      await waitForCondition('document.querySelector(".omnimux-products-card[aria-selected=true]")', 'selected card')
+      assert.equal(await evalJson('return Boolean(document.querySelector(".omnimux-products-subscreen"))'), false)
+      await mouseClickAt(check.x, check.y)
+      await waitForCondition('!document.querySelector(".omnimux-products-card[aria-selected=true]")', 'cleared selection')
+      await evalJson('document.body.removeAttribute("data-ds-dark-theme"); return true')
+      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+      await checkCovers('product-cards-light-narrow.png')
+      await evalJson('document.querySelectorAll(".omnimux-products-card")[3].scrollIntoView({ block: "center" }); return true')
+      await checkCovers('product-cards-light-narrow-scrolled.png')
+      await evalJson('document.querySelector(".omnimux-products-card").scrollIntoView({ block: "center" }); document.body.setAttribute("data-ds-dark-theme", "true"); return true')
+      await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false })
 
       // 1. Create Physical（暗色宽屏）：通过分流菜单打开，检查返回箭头与「产品库」app-region 并点击「产品库」返回
       await evalJson('document.querySelector(".omnimux-products-create-menu button").click(); return true')
