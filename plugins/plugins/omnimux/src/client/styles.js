@@ -2321,6 +2321,25 @@ ${AGENT_PRESET_AVATAR_CSS}
   padding-top: 4px;
 }
 /* OmniMux onboarding */
+.omnimux-onboarding-login-status {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+}
+.omnimux-onboarding-login-dialog .omx-device-code-row {
+  margin-top: 12px;
+}
+.omnimux-onboarding-login-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.omnimux-onboarding-login-actions button {
+  min-height: 36px;
+  border-radius: 12px;
+}
 .omnimux-native-runtime-surface {
   min-height: 100%;
   display: flex;

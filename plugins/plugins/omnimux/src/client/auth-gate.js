@@ -42,6 +42,7 @@ import { requiresOfficialSignIn } from '../settings/runtime-mode.js'
 
 /** Global key the hub installs and vertical plugins read. */
 export const AUTH_GLOBAL_KEY = '__omnimuxAuth'
+export const DESKTOP_ONBOARDING_LOGIN_REASON = 'desktop-onboarding'
 
 /** Hard cap so a runaway caller cannot grow the intent queue unboundedly. */
 export const MAX_INTENTS = 100
@@ -129,7 +130,9 @@ function emit() {
 
 /** Replace the snapshot and notify subscribers. */
 function setState(next) {
-  state = Object.freeze({ ...next })
+  // The reason on the current attempt can change when another caller retries.
+  const onboarding = next.phase !== 'closed' && intents.some(intent => intent.reason === DESKTOP_ONBOARDING_LOGIN_REASON)
+  state = Object.freeze({ ...next, onboarding })
   emit()
 }
 
@@ -320,6 +323,8 @@ export async function ensureLogin(opts = {}) {
     if (state.phase === 'denied' || state.phase === 'expired' || state.phase === 'error') {
       latestReason = intent.reason ?? latestReason
       beginLogin(intent.reason ?? latestReason)
+    } else if (intent.reason === DESKTOP_ONBOARDING_LOGIN_REASON && !state.onboarding) {
+      setState(state)
     }
     return
   }
