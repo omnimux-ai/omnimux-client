@@ -210,15 +210,14 @@ test('offers OmniMux sign-in on entry even with a stored DeepSeek credential', a
   let pending
   window.__omnimuxAuth = { ensureLogin: async (options) => { pending = options } }
 
-  const signIn = byText(document, '登录 OmniMux')
-  await click(signIn)
+  await click(byText(document, '登录 OmniMux'))
   assert.equal(pending.kind, 'explicit')
   assert.equal(pending.reason, 'desktop-onboarding')
   assert.equal(pending.keepOnRetry, true)
   assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
   await act(async () => { pending.onCancel('cancelled') })
-  assert.equal(signIn.disabled, false)
-  assert.equal(document.activeElement, signIn)
+  assert.equal(byText(document, '登录 OmniMux').disabled, false)
+  assert.equal(document.activeElement, byText(document, '登录 OmniMux'))
 
   await click(byText(document, '登录 OmniMux'))
   await act(async () => { pending.onSuccess({ logged_in: true }) })
