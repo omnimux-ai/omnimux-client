@@ -54,3 +54,8 @@ export function saveRecipeToChat(row, io = {}) {
   // through the replication prompt or its reference attachments.
   return oneClickReplicate({ ...row, creation_reference: undefined }, { ...io, prompt: buildRecipePrompt() })
 }
+
+/** The replicate status line reads "正在准备复刻", which is wrong while saving a recipe; failures still surface. */
+export function withoutReplicatingStatus(report) {
+  return (key) => { if (key !== 'card.cta.replicating') report(key) }
+}

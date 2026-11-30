@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { describe, it } from 'node:test'
 import { ClipDomainError } from '../errors.js'
 import { RECIPE_TAG, createRecipeStore, runRecipeRead } from './store.js'
@@ -100,20 +100,23 @@ describe('recipe store', () => {
   })
 
   it('removes its temp directory after create, also when the library rejects, and hides raw library errors', async () => {
-    const leftovers = () => readdirSync(tmpdir()).filter((name) => name.startsWith('clip-recipe-')).length
-    const before = leftovers()
     const { lib, store } = setup()
     await store.save({ recipe: sampleRecipe() })
-    assert.equal(leftovers(), before)
+    const createdDir = dirname(lib.calls.save[0].files[0].real_path)
+    assert.equal(existsSync(createdDir), false)
 
     const original = lib.saveTypedAsset.bind(lib)
+    let failedDir = ''
     lib.saveTypedAsset = async (input) => {
+      failedDir = dirname(input.files[0].real_path)
+      assert.equal(existsSync(failedDir), true, 'the temp dir exists while the library is called')
       await original({ ...input, name: `${input.name}-probe` }).catch(() => {})
       throw Object.assign(new Error(`ENOSPC at ${input.files[0].real_path}`), { code: 'disk-full' })
     }
     await rejectsCode(store.save({ recipe: sampleRecipe({ name: '另一个配方' }) }), 'asset-library-unavailable',
       (error) => !error.message.includes('clip-recipe-') && error.message.includes('disk-full'))
-    assert.equal(leftovers(), before)
+    assert.ok(failedDir)
+    assert.equal(existsSync(failedDir), false)
   })
 
   it('updates a custom-type tagged asset and wraps a raw write error', async () => {

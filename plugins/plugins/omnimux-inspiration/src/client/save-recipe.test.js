@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, it } from 'node:test'
 import { buildCardMenuEntries } from './card-actions.js'
 import { resetReplicateLock } from './replicate-to-chat.js'
-import { RECIPE_PROMPT_BODY, awaitingAnalysis, buildRecipePrompt, canSaveRecipe, hasCompletedAnalysis, saveRecipeToChat } from './save-recipe.js'
+import { RECIPE_PROMPT_BODY, awaitingAnalysis, buildRecipePrompt, canSaveRecipe, hasCompletedAnalysis, saveRecipeToChat, withoutReplicatingStatus } from './save-recipe.js'
 import { en, zh } from './locales.js'
 
 afterEach(() => resetReplicateLock())
@@ -76,9 +76,16 @@ describe('save as recipe', () => {
     assert.equal(entryOf({ canSaveRecipe: false, awaitingAnalysis: false }).disabled, true)
   })
 
-  it('keeps the in-progress replicate status out of the recipe path', () => {
+  it('keeps the in-progress replicate status out of the recipe path but lets failures through', () => {
+    const seen = []
+    const report = withoutReplicatingStatus((key) => seen.push(key))
+    report('card.cta.replicating')
+    report('card.cta.newSessionFailed')
+    report(null)
+    assert.deepEqual(seen, ['card.cta.newSessionFailed', null])
     const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'use-inspiration-feed.js'), 'utf8')
-    assert.match(source, /key !== 'card\.cta\.replicating'/)
+    assert.match(source, /saveRecipeToChat\(row, \{ onStatus \}\)/)
+    assert.match(source, /withoutReplicatingStatus\(/)
   })
 
   it('refuses a row that is not ready without opening a session', async () => {

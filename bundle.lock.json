@@ -45,14 +45,14 @@
       "version": "0.1.2",
       "path": "plugins/plugins/omnimux-clip",
       "spec": "link:../../plugins/plugins/omnimux-clip",
-      "contentHash": "sha256:4d6937ff6cbcb810870972b31f204697bfc4707d6f3c13d483c128b924832d5a"
+      "contentHash": "sha256:00a31d1a53d7e8b063df72be654203713dceebdfc7db9de7b01fad90f7ceb86e"
     },
     {
       "name": "omnimux-inspiration",
       "version": "0.1.2",
       "path": "plugins/plugins/omnimux-inspiration",
       "spec": "link:../../plugins/plugins/omnimux-inspiration",
-      "contentHash": "sha256:066129f4d4318f8409e4fc3b8b5562dad2ca2ff4aaf40e5c64e027f6899714d3"
+      "contentHash": "sha256:2eefb7b7b662dc67e6ea5f8711704ad20ae4c7da60b1caabea00a977e6d8166c"
     },
     {
       "name": "omnimux-market",

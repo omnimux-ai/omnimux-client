@@ -19,7 +19,7 @@ import {
 } from './feed-helpers.js'
 import { samePostIdentity } from './post-detail.js'
 import { oneClickReplicate } from './replicate-to-chat.js'
-import { saveRecipeToChat } from './save-recipe.js'
+import { saveRecipeToChat, withoutReplicatingStatus } from './save-recipe.js'
 
 export {
   applyCachedPage,
@@ -75,9 +75,7 @@ function useReplicateToChat() {
     replicateBusyRef.current = ticket
     setReplicateBusy(ticket)
 
-    const report = createReplicateStatusHandler(flashCtaStatus, setCtaStatus)
-    // The in-progress copy says "replicating", which is wrong here; failures still surface.
-    const onStatus = (key) => { if (key !== 'card.cta.replicating') report(key) }
+    const onStatus = withoutReplicatingStatus(createReplicateStatusHandler(flashCtaStatus, setCtaStatus))
     return saveRecipeToChat(row, { onStatus }).finally(() => {
       resetReplicateBusy(replicateBusyRef, setReplicateBusy, ticket)
     })
