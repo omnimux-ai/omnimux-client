@@ -39,7 +39,7 @@ export async function resolveWorkspace(ctx, workspaceId) {
 }
 
 /** A false barrier means no persistence listener acknowledged the write. */
-async function flush(ctx, session) {
+export async function flushNativeSession(ctx, session) {
   if (!await ctx.sessions.flush(session)) {
     throw new BotError('unavailable', 'The Bot session could not be flushed to storage.')
   }
@@ -83,7 +83,7 @@ export async function provisionSession(ctx, { sessionId, workspaceId, title }, s
     throw new BotError('conflict', 'The Bot session directory could not be verified.')
   }
   if (!alreadyTitled) await ctx.sessionController.rename({ sessionId, title })
-  await flush(ctx, session)
+  await flushNativeSession(ctx, session)
 }
 
 /** Recover first acceptance of one operation from its original native Session. */
@@ -109,7 +109,7 @@ async function findAdmission(ctx, sessionId, requestId, text, signal) {
         if (i < observed.inheritedEventCount || message.source.kind !== 'user' || message.source.rpcId !== requestId) continue
         const [part] = message.content
         if (message.content.length !== 1 || part.type !== 'text' || part.text !== text) return false
-        if (session) await flush(ctx, session)
+        if (session) await flushNativeSession(ctx, session)
         return true
       }
     }

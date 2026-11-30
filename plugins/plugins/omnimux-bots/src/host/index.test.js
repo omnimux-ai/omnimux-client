@@ -75,6 +75,7 @@ function fixture() {
     sessions: {
       get: id => state.live.get(id),
       async flush(session) {
+        await state.beforeFlush?.(session)
         if (state.flushFailure) return false
         state.persisted.set(session.header.id, structuredClone(session))
         return true
@@ -146,7 +147,7 @@ function fixture() {
     },
   }
   return {
-    state, ctx, workspace,
+    state, ctx, workspace, append,
     evict() {
       for (const agent of state.controllers.values()) emit('agent/disposed', agent)
       state.controllers.clear()
@@ -351,6 +352,43 @@ test('a cold close fences native admission, respects a newly attached agent, and
     content: [{ type: 'text', text: 'New input after recovery' }],
   }), { accepted: true })
   assert.deepEqual(await restarted.run(finish), { sessionId: task.sessionId })
+})
+
+test('ending or continuing flushes the old native inbox before committing the task change', async t => {
+  for (const action of ['finishTask', 'nextPart']) await t.test(action, async t => {
+    const model = fixture()
+    const { ctx, state, append } = model
+    const { runtime } = await makeRuntime(t, model)
+    const bot = await runtime.run(newBot)
+    const task = await runtime.run(newTask(bot.botId))
+    const session = ctx.sessions.get(task.sessionId)
+    const queued = { id: 'previous-native-input', source: { kind: 'user' }, content: [{ type: 'text', text: 'Queued input' }] }
+    append(session, 'agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [queued] })
+    await ctx.sessions.flush(session)
+    // DSH updateQueue removes input from its live log before the writer drains.
+    append(session, 'agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
+    const failure = new Error('Old native session writer unavailable')
+    state.beforeFlush = async writer => { if (writer === session) throw failure }
+    const command = taskAction(action, task)
+    await assert.rejects(runtime.run(command), error => error.code === 'unavailable' && error.cause === failure)
+    assert.equal(runtime.snapshot().bots[0].tasks[0].status, 'waiting_work')
+    assert.equal(runtime.snapshot().bots[0].tasks[0].sessionId, task.sessionId)
+    assert.ok(!runtime.snapshot().blockedSessionIds.includes(task.sessionId))
+    assert.equal(state.persisted.get(task.sessionId).events.at(-1).data.inserted[0].id, queued.id)
+
+    state.beforeFlush = undefined
+    state.beforeSave = next => {
+      const current = next.bots[bot.botId].tasks[0]
+      if (current.status === 'waiting_work' && current.sessionId === task.sessionId) return
+      const persisted = state.persisted.get(task.sessionId).events.at(-1)
+      assert.equal(persisted.type, 'agent/inbox/spliced')
+      assert.equal(persisted.data.removedCount, 1)
+      assert.deepEqual(persisted.data.inserted, [])
+    }
+    const completed = await runtime.run(command)
+    assert.deepEqual(await runtime.run(command), completed)
+    assert.ok(runtime.snapshot().blockedSessionIds.includes(task.sessionId))
+  })
 })
 
 test('a queued send behind a committing finish returns stale before native admission', async t => {

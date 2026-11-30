@@ -4,7 +4,7 @@
 
 ## 装载
 
-[Beta 插件](../../../app/config/plugin-tiers.json)随桌面包提供。全新 Profile 默认关闭，插件管理会隐藏未开启的 Bots。内测按 [Dev 同步流程](../../README.md#本地开发与交付)显式指定 `omnimux-bots`。从合入后的主线在 `app/` 运行 `corepack yarn omnimux:sync omnimux-bots`，再运行 `corepack yarn omnimux:restart dev`。启用后可在插件管理中关闭。Profile 升级会保留已有的启用选择。
+[Beta 插件](../../../app/config/plugin-tiers.json)随桌面包提供。全新 Profile 默认关闭，插件管理会隐藏未开启的 Bots。内测按 [Dev 同步流程](../../README.md#本地开发与交付)同时更新 Hub 并显式启用 Bots。从合入后的主线在 `app/` 运行 `corepack yarn omnimux:sync omnimux omnimux-bots`，再运行 `corepack yarn omnimux:restart dev`。启用后可在插件管理中关闭。Profile 升级会保留已有的启用选择。
 
 Bot Host 和侧栏组合要求当前捆绑的 DSH `0.2.3-alpha.2` 源提交 `4b399c3`。运行时的发布信息或工作区插槽结构不匹配时，侧栏使用原生工作区树。
 
@@ -16,7 +16,7 @@ Bot Host 和侧栏组合要求当前捆绑的 DSH `0.2.3-alpha.2` 源提交 `4b3
 
 DS Bot v0.4.3 的 [线程源码](src/vendor/threads.js) 负责 `foreground:<botId>` 和 `task:<taskId>` 的解析与分段切换，按其 [Apache-2.0 许可](src/vendor/LICENSE) 和 [NOTICE](src/vendor/NOTICE) 分发。Host 的逻辑地址投递通过 `expectedSessionId` 固定原始收件方。对于回执中断的请求，使用同一请求 ID 检查原始 Session 的持久化记录。未确认时返回 `unknown-delivery`，避免再次唤醒或重定向到其他 Session。
 
-插件启用时，已结束或续开的分段只读。任务运行中或原生收件箱仍有待处理消息时，Host 拒绝结束与续开。重启后尚未打开任务时，Host 通过 DSH 持久化投影核对收件箱。固定 DSH 版本会在写入会话日志前同步准备 `session/event` 回调。Host 在该时点拒绝旧分段的新入队，原生客户端保留发送失败的草稿。
+插件启用时，已结束或续开的分段只读。任务运行中或原生收件箱仍有待处理消息时，Host 拒绝结束与续开。重启后尚未打开任务时，Host 通过 DSH 持久化投影核对收件箱。任务会话已加载时，Host 等原生日志落盘后再提交结束或续开。固定 DSH 版本会在写入会话日志前同步准备 `session/event` 回调。Host 在该时点拒绝旧分段的新入队，原生客户端保留发送失败的草稿。
 
 任务创建的回执丢失时，在原标签页用相同内容重试会沿用请求 ID，标签页只保存输入摘要和待确认 ID。项目正文搜索由宿主先按 Session 归属限定范围，再用 DSH 全文索引排序。
 

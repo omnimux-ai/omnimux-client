@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { foregroundAddress, pushThreadPart, resolveLogicalSession, taskAddress } from '../vendor/threads.js'
 import { mountBotAgentScopes } from './agent-scopes.js'
-import { deliver, hasPendingNativeInput, provisionSession, resolveWorkspace } from './sessions.js'
+import { deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace } from './sessions.js'
 import { BotError, botDomain, findBot, hash, indexSessions, parseInput } from './state.js'
 
 function findTask(bot, taskId) {
@@ -96,16 +96,26 @@ function mountRuntime(ctx, domain) {
   }
 
   async function saveClosingPart(key, operation, bot, closedSessionId, signal) {
-    const live = ctx.agents.get(closedSessionId)
-    requireIdle(live)
-    // Hold native admission through a cold inbox read and the durable write.
+    let agent = ctx.agents.get(closedSessionId)
+    requireIdle(agent)
+    // Keep admission closed until both the native log and Bot state are durable.
     closingParts.add(closedSessionId)
     try {
-      if (!live) {
+      if (!agent) {
         const pending = await hasPendingNativeInput(ctx, closedSessionId, signal)
-        const attached = ctx.agents.get(closedSessionId)
-        // A Session published before its Agent settles is not yet safe to close.
-        requireIdle(attached, pending || (!attached && ctx.sessions.get(closedSessionId) !== undefined))
+        agent = ctx.agents.get(closedSessionId)
+        requireIdle(agent, pending)
+      }
+      const session = ctx.sessions.get(closedSessionId)
+      if (session !== agent?.session) {
+        throw new BotError('busy', 'Wait for the native task session to settle.')
+      }
+      if (session) {
+        await flushNativeSession(ctx, session)
+        if (ctx.sessions.get(closedSessionId) !== session || ctx.agents.get(closedSessionId) !== agent) {
+          throw new BotError('busy', 'The native task session changed while saving.')
+        }
+        requireIdle(agent)
       }
       signal?.throwIfAborted()
       await save(key, operation, { ...state.bots, [bot.id]: bot })
