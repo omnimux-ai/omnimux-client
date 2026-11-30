@@ -25,12 +25,8 @@
  *  - `waiting`: device code shown, polling for completion.
  *  - `denied` / `expired` / `error`: the flow ended in a terminal failure.
  *
- * The design (docs/designs/omnimux-login-gate.md) asks that
- * `denied/expired/error` be treated like the `resolveAll` failure path — i.e.
- * every queued intent is rejected (`onCancel`) and the gate offers Retry. A
- * Retry re-runs the handshake; to resume a specific interrupted action the
- * caller re-invokes `ensureLogin` (the design's documented tradeoff in risk
- * item D.3).
+ * A failed attempt rejects interrupted actions. An explicit sign-in can keep
+ * its completion callback while the user retries from the same dialog.
  */
 import {
   getIdentitySnapshot,
@@ -115,7 +111,8 @@ let state = Object.freeze({ phase: 'closed' })
 /** Session suppression for Policy D (cancel mutes subsequent nav prompts). */
 let navSuppressed = false
 
-/** @type {Array<{ id: number, reason?: string, kind?: string, onSuccess?: (p: any) => void, onCancel?: (r?: any) => void }>} */
+/** @typedef {{ reason?: string, kind?: 'nav' | 'write' | 'explicit', action?: string, keepOnRetry?: boolean, onSuccess?: (profile: any) => void, onCancel?: (reason?: any) => void }} LoginOptions */
+/** @type {Array<ReturnType<typeof makeIntent>>} */
 let intents = []
 /** @type {ReturnType<typeof impl.runLogin> | null} */
 let currentLogin = null
@@ -155,7 +152,7 @@ export function subscribe(listener) {
 }
 
 /**
- * @param {{ reason?: string, kind?: string, action?: string, onSuccess?: (p: any) => void, onCancel?: (r?: any) => void }} opts
+ * @param {LoginOptions} opts
  */
 function makeIntent(opts) {
   intentSeq += 1
@@ -164,19 +161,22 @@ function makeIntent(opts) {
     reason: typeof opts.reason === 'string' ? opts.reason : undefined,
     kind: opts.kind === 'write' || opts.kind === 'explicit' ? opts.kind : 'nav',
     action: typeof opts.action === 'string' && opts.action ? opts.action : undefined,
+    keepOnRetry: opts.kind === 'explicit' && !opts.action && opts.keepOnRetry === true,
     onSuccess: typeof opts.onSuccess === 'function' ? opts.onSuccess : undefined,
     onCancel: typeof opts.onCancel === 'function' ? opts.onCancel : undefined,
   }
 }
 
 /**
- * Failure path (resolveAll's counterpart): every queued intent is rejected.
+ * Reject queued intents after cancellation or a failed attempt.
  * @param {any} reason
+ * @param {boolean} [canRetry]
  */
-function rejectAll(reason) {
+function rejectIntents(reason, canRetry = false) {
   const pending = intents
-  intents = []
+  intents = canRetry ? pending.filter(intent => intent.keepOnRetry) : []
   for (const intent of pending) {
+    if (canRetry && intent.keepOnRetry) continue
     try {
       if (intent.onCancel) intent.onCancel(reason)
     } catch {
@@ -228,7 +228,7 @@ function beginLogin(reason) {
       }
       if (phase === 'denied' || phase === 'expired' || phase === 'error') {
         if (currentLogin === null) return
-        rejectAll(phase)
+        rejectIntents(phase, true)
         setState({ phase, ...detail, reason })
         currentLogin = null
       }
@@ -270,13 +270,13 @@ async function checkAndStart(reason) {
  *
  * `kind` is a C/D seam (`'nav'` default, `'write'` from authGuard, `'explicit'` from manual user action).
  *
- * @param {{ reason?: string, kind?: 'nav' | 'write' | 'explicit', action?: string, onSuccess?: (profile: any) => void, onCancel?: (reason?: any) => void }} [opts]
+ * @param {LoginOptions} [opts] - `keepOnRetry` retains an explicit sign-in without a deferred action until success or dismissal.
  * @returns {Promise<void>}
  */
 export async function ensureLogin(opts = {}) {
   // Overflow guard runs in EVERY phase (closed / prompt / waiting / error)
   // BEFORE the new intent is pushed. Overflow rejects only this caller;
-  // never rejectAll, which would kill the already-queued intents.
+  // leave already-queued intents alone.
   if (intents.length >= MAX_INTENTS) {
     try {
       opts.onCancel?.('overflow')
@@ -337,7 +337,7 @@ export function cancel(reason = 'cancelled') {
   if (AUTH_GATE_POLICY.suppressNavigationAfterCancel) {
     navSuppressed = true
   }
-  rejectAll(reason)
+  rejectIntents(reason)
   setState({ phase: 'closed' })
 }
 
@@ -352,9 +352,7 @@ export function begin() {
 }
 
 /**
- * Retry the handshake after a terminal failure. The queued intents were
- * already rejected when the flow went `denied/expired/error`; Retry re-runs
- * the device flow so the user can approve from the auth page again.
+ * Retry device authorization from the open dialog after a failed attempt.
  */
 export function retry() {
   if (state.phase !== 'denied' && state.phase !== 'expired' && state.phase !== 'error') return

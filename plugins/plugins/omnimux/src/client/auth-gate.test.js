@@ -301,6 +301,33 @@ describe('auth-gate store', () => {
     assert.deepEqual(cancelled, [])
   })
 
+  it('keeps first-run completion through a device-login retry and cancels it on close', async () => {
+    const { gate, run } = install({ loggedIn: false })
+    const completed = []
+    const cancelled = []
+    const ordinaryFailures = []
+    const firstRun = { kind: 'explicit', keepOnRetry: true,
+      onSuccess: profile => completed.push(profile), onCancel: reason => cancelled.push(reason) }
+
+    await gate.ensureLogin(firstRun)
+    await gate.ensureLogin({ onCancel: reason => ordinaryFailures.push(reason) })
+    gate.begin()
+    run.captured().onState('expired')
+    assert.deepEqual(cancelled, [])
+    assert.deepEqual(ordinaryFailures, ['expired'])
+    retry()
+    const profile = { logged_in: true, username: 'ada' }
+    run.captured().onSuccess(profile)
+    assert.deepEqual(completed, [profile])
+
+    const signedOut = install({ loggedIn: false })
+    await signedOut.gate.ensureLogin(firstRun)
+    signedOut.gate.begin()
+    signedOut.run.captured().onState('error')
+    cancel()
+    assert.deepEqual(cancelled, ['cancelled'])
+  })
+
   it('resetting clears queued intents and returns to closed', async () => {
     const { gate, run } = install({ loggedIn: false })
     await gate.ensureLogin({ onSuccess: () => {} })

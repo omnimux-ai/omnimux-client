@@ -10,6 +10,7 @@ const entry = new URL('./NativeRuntimeSetup.jsx', import.meta.url).pathname
 
 const ZH = {
   'runtime.title': '运行方式',
+  'runtime.startTitle': '开始使用 OmniMux',
   'runtime.hint': '文字和媒体由谁生成；账号、发布、额度仍需要登录',
   'runtime.official': '官方',
   'runtime.officialHint': '登录后使用官方默认模型',
@@ -104,12 +105,12 @@ function createScope(values = {}) {
   }
 }
 
-function installFetch({ agents = [], modeError = '', onMode, oauthHandlers = null } = {}) {
+function installFetch({ agents = [], modeError = '', onMode, oauthHandlers = null, signedIn = false } = {}) {
   const calls = []
   globalThis.fetch = async (path, init = {}) => {
     const body = init.body ? JSON.parse(init.body) : {}
     calls.push({ path, method: init.method ?? 'GET', body })
-    if (path.startsWith('/omnimux/auth/status')) return { ok: true, status: 200, json: async () => ({ logged_in: false }) }
+    if (path.startsWith('/omnimux/auth/status')) return Response.json({ logged_in: signedIn })
     if (path.startsWith('/omnimux/agents?refresh=1') || path === '/omnimux/agents') return { ok: true, status: 200, json: async () => ({ agents }) }
     if (path === '/omnimux/agents/select') return { ok: true, status: 200, json: async () => ({ ok: true }) }
     if (path === '/omnimux/agents/import-auth') return { ok: true, status: 200, json: async () => ({ ok: true, connected: true, source: 'cli-import', providerId: 'openai-codex', models: ['gpt-6.1-sol'], defaultModel: 'gpt-6.1-sol' }) }
@@ -180,30 +181,41 @@ test('hides for every configured channel and renders the fresh-install page', as
   }
   const { document, root } = await renderSetup({})
   assert.ok(document.querySelector('[data-omnimux-native-runtime]'))
-  assert.ok(byText(document, '官方'))
+  assert.ok(byText(document, '登录 OmniMux'))
   assert.ok(byText(document, '本地 Agent'))
   assert.ok(byText(document, '使用自己的 Key'))
   await act(async () => { root.unmount() })
 })
 
-test('official signed-out and signed-in actions write runtimeMode and close the page', async () => {
+test('offers OmniMux sign-in on entry even with a stored DeepSeek credential', async () => {
   const calls = installFetch()
-  const signedOut = await renderSetup({})
-  await click(byText(signedOut.document, '官方'))
-  const login = byText(signedOut.document, '登录 OmniMux')
-  assert.ok(login)
-  globalThis.window.__omnimuxAuth = { ensureLogin: (options) => { options.onSuccess?.(); return Promise.resolve() } }
-  await click(login)
-  assert.ok(calls.some((call) => call.path === '/omnimux/runtime/mode' && call.body.mode === 'official'))
-  assert.equal(signedOut.document.querySelector('[data-omnimux-native-runtime]'), null)
-  await act(async () => { signedOut.root.unmount() })
-  delete globalThis.window.__omnimuxAuth
+  const { document, root } = await renderSetup({}, { accountStatus: 'credential-stored' })
+  assert.ok(byText(document, '登录 OmniMux'))
+  assert.equal(byText(document, '继续（已登录）'), undefined)
+  assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
+  let pending
+  window.__omnimuxAuth = { ensureLogin: async (options) => { pending = options } }
 
-  const signedIn = await renderSetup({}, { accountStatus: 'credential-stored' })
-  await click(byText(signedIn.document, '官方'))
-  await click(byText(signedIn.document, '继续（已登录）'))
-  assert.ok(calls.filter((call) => call.path === '/omnimux/runtime/mode').length === 2)
-  await act(async () => { signedIn.root.unmount() })
+  await click(byText(document, '登录 OmniMux'))
+  assert.equal(pending.kind, 'explicit')
+  assert.equal(pending.keepOnRetry, true)
+  assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
+  await act(async () => { pending.onCancel('cancelled') })
+  assert.equal(byText(document, '登录 OmniMux').disabled, false)
+
+  await click(byText(document, '登录 OmniMux'))
+  await act(async () => { pending.onSuccess({ logged_in: true }) })
+  assert.deepEqual(calls.filter(call => call.path === '/omnimux/runtime/mode').map(call => call.body), [{ mode: 'official' }])
+  assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
+  await act(async () => { root.unmount() })
+})
+
+test('uses an existing OmniMux session without launching authorization again', async () => {
+  const calls = installFetch({ signedIn: true })
+  const { document, root } = await renderSetup()
+  await click(byText(document, '继续（已登录）'))
+  assert.deepEqual(calls.filter(call => call.path === '/omnimux/runtime/mode').map(call => call.body), [{ mode: 'official' }])
+  await act(async () => { root.unmount() })
 })
 
 test('agent scans, selects and tests an installed agent before writing runtimeMode', async () => {
@@ -257,9 +269,8 @@ test('key validation stays on the page, then saves text-only config and writes r
 })
 
 test('a failed runtime mode write keeps the page and shows the error', async () => {
-  installFetch({ modeError: 'save failed' })
-  const { document, root } = await renderSetup({}, { accountStatus: 'credential-stored' })
-  await click(byText(document, '官方'))
+  installFetch({ modeError: 'save failed', signedIn: true })
+  const { document, root } = await renderSetup()
   await click(byText(document, '继续（已登录）'))
   assert.ok(document.querySelector('[data-omnimux-native-runtime]'))
   assert.ok(document.body.textContent.includes('save failed'))

@@ -52,7 +52,7 @@ describe('NativeRuntimeSetup (#77)', () => {
     assert.doesNotMatch(source, /finish\('official',\s*\{\s*dismiss:\s*true\s*\}\)/)
     assert.doesNotMatch(source, /runtimeMode.*skip/i)
     assert.match(styles, /\.omnimux-native-runtime-page/)
-    assert.match(styles, /\.omnimux-native-runtime-cards/)
+    assert.match(styles, /\.omnimux-native-runtime-alternatives/)
   })
 
   it('returns null after a successful mode write', () => {

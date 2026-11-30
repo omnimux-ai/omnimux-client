@@ -6,6 +6,7 @@ const hooks = vi.hoisted(() => ({ values: [] as unknown[], setters: [] as Return
 // Vitest aliases these shared peers to Next's installed copies.
 vi.mock('react', async importOriginal => ({
   ...await importOriginal<typeof import('react')>(),
+  useCallback: (callback: unknown) => callback,
   useState: () => {
     const setter = vi.fn()
     hooks.setters.push(setter)
@@ -17,7 +18,7 @@ vi.mock('react', async importOriginal => ({
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({ Button: 'button', Toast: 'official-toast' }))
 afterEach(() => { vi.unstubAllGlobals() })
 
-function fixture(signedIn: boolean, required = false, failDismiss = false, overrides = {}, omnimux?: { ensureLogin: ReturnType<typeof vi.fn>; getStatus?: ReturnType<typeof vi.fn> }) {
+function fixture(signedIn: boolean, required = false, failDismiss = false, overrides = {}) {
   const snapshot = { profile: 'work', required, accountPending: !required, edition: 'desktop', restartPending: false, input: { platform: 'darwin' }, ...overrides }
   hooks.values = [snapshot, '', 0, false]; hooks.setters = []; hooks.effects = []
   const bridge = {
@@ -25,7 +26,7 @@ function fixture(signedIn: boolean, required = false, failDismiss = false, overr
     dismissAccount: vi.fn(async () => { if (failDismiss) throw new Error('save failed') }),
     applyPending: vi.fn(async () => {}),
   }
-  vi.stubGlobal('window', { dshDesktopSetup: bridge, ...omnimux ? { __omnimuxAuth: omnimux } : {} })
+  vi.stubGlobal('window', { dshDesktopSetup: bridge })
   let Component: (props: any) => any = () => null
   const ctx = { slots: {
     inject: (_name: string, callback: () => void) => callback(),
@@ -42,7 +43,11 @@ function fixture(signedIn: boolean, required = false, failDismiss = false, overr
     hooks.values = [value, '', 0, false]
     return Component(props)
   }
-  return { bridge, content, openLogin, result, snapshot, renderNext, renderSlot, renderWithSnapshot }
+  const renderFallback = () => {
+    const fallback = result.props.children[0].fallback
+    return fallback.type(fallback.props)
+  }
+  return { bridge, content, openLogin, result, snapshot, renderNext, renderSlot, renderWithSnapshot, renderFallback }
 }
 
 it('hands a Profile with no Desktop setup pending to the runtime slot', async () => {
@@ -50,7 +55,7 @@ it('hands a Profile with no Desktop setup pending to the runtime slot', async ()
   view.bridge.read.mockResolvedValue(null)
   hooks.effects[0]!()
   await vi.waitFor(() => expect(hooks.setters[0]).toHaveBeenCalledWith(null))
-  expect(view.renderWithSnapshot(null)).toMatchObject({ name: 'onboarding.desktop.runtime', fallback: null })
+  expect(view.renderWithSnapshot(null).props.children[0]).toMatchObject({ name: 'onboarding.desktop.runtime', fallback: null })
   expect(view.renderSlot).toHaveBeenCalledWith('onboarding.desktop.runtime', expect.objectContaining({
     accountStatus: 'signed-out',
     openLogin: view.openLogin,
@@ -64,14 +69,14 @@ it('hands an explicitly skipped Desktop setup to the runtime slot', async () => 
   await view.content.mock.calls[0]![2]('work')
   expect(view.bridge.finish).toHaveBeenCalledWith('work', undefined)
   expect(hooks.setters[0]).toHaveBeenCalledWith(null)
-  expect(view.renderWithSnapshot(null)).toMatchObject({ name: 'onboarding.desktop.runtime', fallback: null })
+  expect(view.renderWithSnapshot(null).props.children[0]).toMatchObject({ name: 'onboarding.desktop.runtime', fallback: null })
   expect(view.renderSlot).toHaveBeenCalledWith('onboarding.desktop.runtime', expect.any(Object), { fallback: null })
   expect(view.renderNext).not.toHaveBeenCalled()
 })
 
 it('hands an already signed-in Profile to the runtime slot without showing login', async () => {
   const view = fixture(true)
-  expect(view.result.props.children[0]).toBe('Loading')
+  expect(view.renderFallback().props.children[0]).toBe('Loading')
   hooks.effects[1]!()
   await vi.waitFor(() => expect(hooks.setters[0]).toHaveBeenCalledWith(null))
   expect(view.bridge.dismissAccount).toHaveBeenCalledExactlyOnceWith('work')
@@ -80,6 +85,7 @@ it('hands an already signed-in Profile to the runtime slot without showing login
 
 it('retains the continuation if acknowledging an already signed-in Profile fails', async () => {
   const view = fixture(true, false, true)
+  view.renderFallback()
   hooks.effects[1]!()
   await vi.waitFor(() => expect(hooks.setters[1]).toHaveBeenCalledWith('Error: save failed'))
   expect(hooks.setters[0]).not.toHaveBeenCalledWith(null)
@@ -88,7 +94,7 @@ it('retains the continuation if acknowledging an already signed-in Profile fails
 
 it('does not acknowledge an unsigned account or interrupt the original Desktop wizard', () => {
   const view = fixture(false, true)
-  hooks.effects[1]!()
+  expect(view.renderSlot).not.toHaveBeenCalled()
   expect(view.content).toHaveBeenCalledOnce()
   expect(view.bridge.dismissAccount).not.toHaveBeenCalled()
   expect(view.openLogin).not.toHaveBeenCalled()
@@ -123,6 +129,7 @@ it('retains pending application while an already signed-in user continues the ru
   const view = fixture(true, false, false, { restartPending: true })
   const next = { ...view.snapshot, accountPending: false }
   view.bridge.read.mockResolvedValue(next)
+  view.renderFallback()
   hooks.effects[1]!()
   await vi.waitFor(() => expect(hooks.setters[0]).toHaveBeenCalledWith(next))
   expect(view.bridge.applyPending).not.toHaveBeenCalled()
@@ -153,51 +160,23 @@ function find(node: any, match: (props: any) => boolean): any {
   return find(node.props?.children, match)
 }
 
-it('offers the OmniMux account instead of DeepSeek when the OmniMux sign-in is installed', async () => {
-  const ensureLogin = vi.fn(async () => {})
-  const view = fixture(false, false, false, {}, { ensureLogin })
-  const copy = text(view.result)
-  expect(copy).toContain('登录 OmniMux')
-  expect(copy).not.toMatch(/DeepSeek|API Key/)
-  const primary = find(view.result, props => props.variant === 'primary')
-  primary.props.onClick()
-  await vi.waitFor(() => expect(ensureLogin).toHaveBeenCalledOnce())
-  expect(ensureLogin).toHaveBeenCalledWith(expect.objectContaining({ kind: 'explicit' }))
-  expect(view.bridge.dismissAccount).toHaveBeenCalledExactlyOnceWith('work')
-  expect(view.openLogin).not.toHaveBeenCalled()
-})
-
-it('enables OmniMux sign-in even while the DeepSeek account state is unreadable', () => {
-  const view = fixture(false, false, false, { accountStatus: 'error' }, { ensureLogin: vi.fn(async () => {}) })
-  expect(text(view.result)).toContain('登录 OmniMux')
-  expect(text(view.result)).not.toContain('暂时无法读取登录状态')
-  expect(find(view.result, props => props.variant === 'primary').props.disabled).toBe(false)
-})
-
-it('skips the sign-in prompt for an OmniMux account that is already signed in', async () => {
-  const getStatus = vi.fn(async () => ({ body: { logged_in: true } }))
-  const ensureLogin = vi.fn(async () => {})
-  const view = fixture(false, false, false, {}, { ensureLogin, getStatus })
-  hooks.effects[2]!()
-  await vi.waitFor(() => expect(hooks.setters[0]).toHaveBeenCalledWith(null))
-  expect(view.bridge.dismissAccount).toHaveBeenCalledExactlyOnceWith('work')
-  expect(ensureLogin).not.toHaveBeenCalled()
-  expect(view.openLogin).not.toHaveBeenCalled()
-})
-
-it('keeps the sign-in prompt for a signed-out OmniMux account', async () => {
-  const getStatus = vi.fn(async () => ({ body: { logged_in: false } }))
-  const view = fixture(false, false, false, {}, { ensureLogin: vi.fn(async () => {}), getStatus })
-  hooks.effects[2]!()
-  await vi.waitFor(() => expect(getStatus).toHaveBeenCalledOnce())
+it('uses the runtime slot after native setup even with a stored DeepSeek credential', async () => {
+  const view = fixture(true, false, false, { edition: 'next' })
+  expect(view.result).toMatchObject({ props: { children: [expect.objectContaining({
+    name: 'onboarding.desktop.runtime', owner: expect.objectContaining({ onRuntimeReady: expect.any(Function) }),
+  }), null] } })
   expect(view.bridge.dismissAccount).not.toHaveBeenCalled()
-  expect(hooks.setters[0]).not.toHaveBeenCalledWith(null)
+  const { owner } = view.result.props.children[0]
+  owner.onRuntimeReady()
+  await vi.waitFor(() => expect(view.bridge.dismissAccount).toHaveBeenCalledExactlyOnceWith('work'))
+  expect(view.openLogin).not.toHaveBeenCalled()
 })
 
-it('keeps the official sign-in when no OmniMux account bridge is installed', async () => {
+it('opens the DeepSeek account only from the fallback page', async () => {
   const view = fixture(false)
-  expect(text(view.result)).toContain('登录 DeepSeek')
-  find(view.result, props => props.variant === 'primary').props.onClick()
+  const fallback = view.renderFallback()
+  expect(text(fallback)).toContain('登录 DeepSeek')
+  find(fallback, props => props.variant === 'primary').props.onClick()
   await vi.waitFor(() => expect(view.openLogin).toHaveBeenCalledOnce())
 })
 
@@ -211,12 +190,12 @@ it('dismisses the official toast without restarting or discarding saved settings
 
 it('activates the onboarding-only styles with Desktop content and its loading state, not the official flow', () => {
   const marked = (node: any) => node?.props?.children?.[1]?.type === OnboardingStyleScope
-  expect(marked(fixture(false).result)).toBe(true)
-  expect(marked(fixture(true).result)).toBe(true)
+  expect(marked(fixture(false).renderFallback())).toBe(true)
+  expect(marked(fixture(true).renderFallback())).toBe(true)
   expect(marked(fixture(false, true).result)).toBe(true)
   const official = fixture(false, false, false, { accountPending: false, restartPending: true })
   expect(marked(official.result)).toBe(false)
-  expect(official.renderWithSnapshot(null)).toMatchObject({ name: 'onboarding.desktop.runtime', fallback: null })
+  expect(official.renderWithSnapshot(null).props.children[0]).toMatchObject({ name: 'onboarding.desktop.runtime', fallback: null })
 })
 
 it('keeps the root mark until the last onboarding style scope unmounts', () => {
