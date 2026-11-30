@@ -18,3 +18,12 @@
 ## 证伪方式
 
 回退修复时，新 Profile 首屏找不到登录按钮，已保存 DeepSeek 凭据的桌面续接先显示加载态，授权过期会丢掉引导的完成回调。分别在运行方式、桌面续接和登录弹窗测试中断言这些行为。隔离 Electron 验收使用本机模拟授权服务及实际桌面持久化，正式账号授权另计。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` :: `hides for every configured channel and renders the fresh-install page`
+- `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` :: `official signed-out and signed-in actions write runtimeMode and close the page`
+- `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.behavior.test.mjs` :: `a failed runtime mode write keeps the page and shows the error`
+  - 原断言通过「官方」卡片和 DeepSeek 凭据夹具到达官方操作。首屏直接提供登录，OmniMux 状态路由决定已登录提示。新回归覆盖首屏、已有会话、授权取消和成功落盘，以及写入失败时继续显示引导。已有模型来源仍绕过引导。
+- `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.test.js` :: `skip is local only and never writes runtimeMode`
+  - 原断言包含三卡布局的 CSS 类。首屏改为登录操作和两个补充入口。静态检查匹配当前布局，行为用例继续断言跳过不写运行方式。
