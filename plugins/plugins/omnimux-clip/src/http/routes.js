@@ -13,6 +13,7 @@ import { isReferenceId } from '../timeline/nativeProjectFields.js'
 import { analyzeProjectTranscript } from '../timeline/analyzeTranscript.js'
 import { createProjectStore } from '../store/projectStore.js'
 import { listClipTemplates } from '../templates/catalog.js'
+import { createDefaultRecipeStore, runRecipeRead, runRecipeSave } from '../recipes/store.js'
 import { requestRejection } from './request-authorization.js'
 
 export const CLIP_API_PREFIX = '/omnimux-clip/api'
@@ -284,6 +285,29 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           includeAssetLibrary: includeRaw === 'true' || includeRaw === '1',
         }, { getAssetLibrary })
         return { status: 200, body: templates }
+      }
+      const recipeMatch = path.match(/^\/recipes(?:\/([^/]+))?$/)
+      if (recipeMatch) {
+        const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
+        const recipeId = recipeMatch[1] === undefined ? undefined : decodeURIComponent(recipeMatch[1])
+        const bodyOf = () => {
+          if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) throw ClipDomainError.invalidJson('A JSON object body is required.')
+          return req.body
+        }
+        if (method === 'GET' && recipeId === undefined) {
+          const limitRaw = searchParams.get('limit')
+          const limit = limitRaw === null ? undefined : Number(limitRaw)
+          if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 100)) throw ClipDomainError.invalidJson('limit must be an integer from 1 to 100.')
+          return { status: 200, body: await runRecipeRead(recipeStore, { action: 'list', ...(searchParams.has('query') ? { query: searchParams.get('query') } : {}), ...(limit !== undefined ? { limit } : {}) }) }
+        }
+        if (method === 'GET') return { status: 200, body: await runRecipeRead(recipeStore, { action: 'get', assetId: recipeId }) }
+        if (method === 'POST' && recipeId === 'validate') return { status: 200, body: await runRecipeRead(recipeStore, { action: 'validate', ...bodyOf() }) }
+        if (method === 'POST' && recipeId === undefined) {
+          const { recipeJson, recipe, validateOnly } = bodyOf()
+          const result = await runRecipeSave(recipeStore, { recipeJson, recipe, validateOnly })
+          return { status: result.created ? 201 : 200, body: result }
+        }
+        if (method === 'PUT' && recipeId !== undefined) return { status: 200, body: await runRecipeSave(recipeStore, { ...bodyOf(), assetId: recipeId }) }
       }
 
       const live = path.match(LIVE_PATH)

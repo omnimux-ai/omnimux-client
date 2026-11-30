@@ -50,12 +50,14 @@ Clip 编辑器和 Host 使用同一 OpenReel `Project`。Host 保存含 `project
 
 以 [Host 工具注册](../../plugins/omnimux-clip/src/tools.js) 的 JSON Schema 为准。以下 `?` 表示可选。实时工具共用 `projectId?`、`windowInstanceId?`、`requestId?`，其中 `clip_open` 必须传 `projectId`。`clip_edit` 和 `clip_export` 接收 `baseRevision?` 与 `baseRevisionEpoch?`。编辑前用实时 `clip_get` 读取 `revision` 和 `revisionEpoch`，对同工程和窗口分别传入这两个版本字段。省略数字版本时采用当前租约。省略世代时，编辑和指定版本的导出核对同一会话与目标最后一次实时读取的世代。旧世代即使数字版本相同也返回 `REVISION_CONFLICT`。仅确认导出当前可见工程时可省略两个版本字段。写入与导出宜提供稳定的 `requestId`，供结果不明时复查。
 
-十一个工具的输入和输出 schema 均使用 DSH Host 支持的 JSON Schema 子集。Clip 执行时继续校验数值范围、字符串长度、批次数量及窗口身份。
+十三个工具的输入和输出 schema 均使用 DSH Host 支持的 JSON Schema 子集。Clip 执行时继续校验数值范围、字符串长度、批次数量及窗口身份。
 
 | 工具 | 其他参数与结果 |
 | --- | --- |
 | `clip_list` | `limit?` 为 1–100，默认 50。返回 `projects`、`count`、`unavailableProjects`、`unavailableCount`。已保存列表与异常列表各自截取，异常总数另报。 |
 | `clip_templates` | 只读查询 `kind?`（`all` / `graphic` / `editing` / `text_animation`）、`category?`、`templateId?`、`includeAssetLibrary?`，与 `GET /omnimux-clip/api/templates` 共用目录服务。未知 `templateId` 报 `template-not-found`。 |
+| `clip_recipes` | `action?`（`list` / `get` / `validate`，默认 `list`）、`assetId?`（`get` 必填）、`recipeJson?`（`validate` 必填，字符串）、`query?`、`limit?` 为 1–100。`get` 返回 `recipe`、`etag`、`warnings`。与 `GET /omnimux-clip/api/recipes` 系列共用 `recipes/store.js`。配方存为资产库 `knowledge` 资产，标签 `复刻配方`，文件 `recipe.json`。不要求可见编辑器。 |
+| `clip_recipe_save` | 必填 `recipeJson`（字符串，须符合 `omnimux.replication-recipe/v0.1`）。无 `assetId` 为新建，有 `assetId` 为更新且必须带 `expectedEtag`，更新时 `recipe.name` 保持不变。`validateOnly?` 只校验。错误码 `recipe-invalid`（400）、`recipe-not-found`（404）、`recipe-conflict`（409，含 `currentEtag`）、`asset-library-unavailable`（503）。 |
 | `clip_analyze` | 必填 `mode`（`transcript` / `beats` / `highlights`）。`transcript` 模式与 `GET /omnimux-clip/api/projects/:id/transcript` 共用纯分析逻辑（支持 Saved 回退），返回 `sentences`、`pauses`、`fillers` 与关键词 `matches`；`beats` 与 `highlights` 仅限实时可见编辑器执行本地 PCM/WebAudio 解码与真实计算，缺少音频报 `audio-analysis-failed`。 |
 | `clip_create` | 必填 `name`。`resolution?` 为 `landscape`、`portrait`、`square`，默认 `landscape`。`fps?` 默认 30。生成独立原生空工程并保存，返回 `projectId` 与初始 `revision`。 |
 | `clip_open` | 打开尚未物化的画布工程时同时带 `workspaceId`、`nodeId` 和 `projectId`。已有画布工程可从保存记录解析绑定。只在用户要求打开时调用。 |

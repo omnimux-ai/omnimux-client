@@ -9,6 +9,7 @@ import { InspirationCardMenu } from './InspirationCardMenu.jsx'
 import { InspirationCollectionMenu } from './InspirationCollectionMenu.jsx'
 import { detectPostVariant, getPostBody, hasRunningAnalysis } from './post-detail.js'
 import { formatCount, formatRelativeTime, rivalLocaleOf } from './rival-format.js'
+import { hasCompletedAnalysis } from './save-recipe.js'
 
 const ICON_REPLICATE = (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -16,16 +17,6 @@ const ICON_REPLICATE = (
     <path d="M4 16V6a2 2 0 0 1 2-2h10" />
   </svg>
 )
-
-function hasCompletedAnalysis(row) {
-  if (!row || typeof row !== 'object') return false
-  if (row.analysis_results && typeof row.analysis_results === 'object') {
-    if (Object.values(row.analysis_results).some((entry) => entry?.status === 'done' && entry?.result)) {
-      return true
-    }
-  }
-  return Boolean(row.deconstruction || row.analysis)
-}
 
 function variantIcon(variant) {
   if (variant === 'video') return <Film size={16} aria-hidden="true" />

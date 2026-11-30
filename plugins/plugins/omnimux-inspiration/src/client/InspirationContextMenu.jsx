@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
-import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
+  BookmarkPlus,
   Copy,
   ExternalLink,
   Folder,
@@ -32,6 +33,8 @@ function iconForKey(iconKey) {
       return <MessageSquarePlus size={16} aria-hidden="true" />
     case 'sparkles':
       return <Sparkles size={16} aria-hidden="true" />
+    case 'recipe':
+      return <BookmarkPlus size={16} aria-hidden="true" />
     case 'replicate':
       return <Copy size={16} aria-hidden="true" />
     case 'external-link':
@@ -68,7 +71,9 @@ export function hydrateCardMenuEntries(entries) {
       }
       const next = {
         id: entry.id,
-        label: entry.label,
+        label: entry.hint
+          ? <Tooltip label={entry.hint} side="bottom" delayMs={500} maxWidth={300} portal><span>{entry.label}</span></Tooltip>
+          : entry.label,
         ...(entry.iconKey ? { icon: iconForKey(entry.iconKey) } : {}),
         ...(entry.shortcut ? { shortcut: entry.shortcut } : {}),
         ...(entry.danger ? { danger: true } : {}),

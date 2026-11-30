@@ -13,6 +13,7 @@ import { InspirationListView } from './InspirationListView.jsx'
 import { buildCardMenuEntries, copyCardLink } from './card-actions.js'
 import { patchLocalInspiration } from './api.js'
 import { addCardToSession } from './card-to-chat.js'
+import { canSaveRecipe } from './save-recipe.js'
 import { addCollectionToSession } from './collection-to-chat.js'
 import { injectCollectionStyles } from './collection-styles.js'
 import { useCollectionDrag, useInspirationCollections } from './use-inspiration-collections.js'
@@ -150,6 +151,7 @@ export function InspirationSection({ t, active }) {
     selectedCount,
     selecting,
     handleReplicate,
+    handleSaveRecipe,
     toggleSelect,
     selectAllLocal,
     clearSelection,
@@ -619,6 +621,8 @@ export function InspirationSection({ t, active }) {
         setExpandedModal(false)
         setDetailLaunch((prev) => ({ shareOpen: false, tab: 'deconstruct', nonce: prev.nonce + 1 }))
       },
+      canSaveRecipe: canSaveRecipe(row),
+      onSaveRecipe: () => { if (canSaveRecipe(row)) handleSaveRecipe(row) },
       onOpenOriginal: () => handleOpenOriginal(row),
       onCopyLink: () => handleCopyCardLink(row),
       onReplicate: () => handleReplicate(row),
@@ -640,6 +644,7 @@ export function InspirationSection({ t, active }) {
     handleOpenOriginal,
     handleCopyCardLink,
     handleReplicate,
+    handleSaveRecipe,
     setSelectedItem,
     setPendingRemove,
   ])

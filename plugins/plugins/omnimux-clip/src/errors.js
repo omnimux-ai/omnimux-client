@@ -183,6 +183,10 @@ export const CLIP_STATUS_BY_CODE = {
   'media-resolver-unavailable': 503,
   'template-not-found': 404,
   'template-invalid': 400,
+  'recipe-invalid': 400,
+  'recipe-not-found': 404,
+  'recipe-conflict': 409,
+  'asset-library-unavailable': 503,
   'graphic-param-invalid': 400,
   'graphic-member-readonly': 409,
   'keyframe-out-of-range': 400,
@@ -230,8 +234,14 @@ function safeDetails(value) {
   if (value.retryable === true) safe.retryable = true
   if (isClipRevision(value.operationIndex)) safe.operationIndex = value.operationIndex
   if (isClipRevision(value.exportJobId) || isClipToken(value.exportJobId)) safe.exportJobId = value.exportJobId
-  for (const key of ['requestId', 'reason']) {
+  for (const key of ['requestId', 'reason', 'currentEtag']) {
     if (isClipToken(value[key])) safe[key] = value[key]
+  }
+  // Recipe validation reports: bounded plain strings only.
+  for (const key of ['errors', 'warnings']) {
+    if (Array.isArray(value[key])) {
+      safe[key] = value[key].slice(0, 20).filter((item) => typeof item === 'string').map((item) => item.slice(0, 300))
+    }
   }
   if (Array.isArray(value.candidates)) {
     safe.candidates = value.candidates.slice(0, 20).flatMap((candidate) => {

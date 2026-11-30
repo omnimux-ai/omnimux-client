@@ -19,6 +19,7 @@ import { createProjectStore } from './store/projectStore.js'
 import { nativeProjectView } from './timeline/nativeProjectView.js'
 import { createEmptySchema } from './client/store/timelineTypes.js'
 import { createClipTools, registerClipTools } from './tools.js'
+import { createFakeAssetLibrary, sampleRecipe } from './recipes/recipe-fixture.js'
 
 const prefix = '/omnimux-clip/api'
 const studioTab = 'omnimux-clip:studio'
@@ -151,11 +152,11 @@ function withHostHome(t, home) {
 }
 
 describe('clip_* tools', () => {
-  it('registers the ten tool names including clip_templates', (t) => {
+  it('registers the thirteen tool names including clip_templates and recipe tools', (t) => {
     const { specs: tools } = fixture(t)
     assert.deepEqual(
       tools.map((item) => item.name),
-      ['clip_list', 'clip_templates', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export'],
+      ['clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export'],
     )
   })
 
@@ -434,7 +435,7 @@ describe('apply() host entry', () => {
       inject: () => {},
     })
     assert.deepEqual(registered, [
-      'clip_list', 'clip_templates', 'clip_analyze', 'clip_create', 'clip_open',
+      'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_analyze', 'clip_create', 'clip_open',
       'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
     ])
     assert.deepEqual(sections, ['clip:ops'])
@@ -458,12 +459,12 @@ describe('apply() host entry', () => {
   })
 })
 
-test('registers the ten Clip tools and forwards the Cordis execution identity', async t => {
+test('registers the thirteen Clip tools and forwards the Cordis execution identity', async t => {
   const h = fixture(t)
   const registered = []
   registerClipTools({ tools: { register: tool => registered.push(tool) } }, h.specs)
   assert.deepEqual(registered.map(tool => tool.name), [
-    'clip_list', 'clip_templates', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
+    'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
   ])
   const clientA = h.connect('one')
   const clientB = h.connect('two', 'chat-b')
@@ -1707,4 +1708,65 @@ test('clip_analyze, GET /projects/:id/transcript, Phase 2 clip_edit schemas, and
   assert.equal(rhythmRes.results[3].markerId, 'mk-old')
   assert.deepEqual(rhythmRes.results[4].liveDucking, { enabled: true, amountDb: 15, attackMs: 200, releaseMs: 300, holdMs: 150 })
   assert.equal(rhythmRes.results[5].syncedClips[0].startSec, 0.5)
+})
+
+test('clip_recipes, clip_recipe_save and /recipes share one store, errors and auth (#490)', async (t) => {
+  const lib = createFakeAssetLibrary()
+  const h = fixture(t, { getAssetLibrary: () => lib })
+  const recipeJson = JSON.stringify(sampleRecipe())
+
+  // create: tool and HTTP both land in the same asset library
+  const created = await h.execute('clip_recipe_save', { recipeJson })
+  assert.equal(created.created, true)
+  const duplicate = await h.http('POST', '/recipes', { recipeJson })
+  assert.equal(duplicate.status, 409)
+  const viaHttp = await h.http('POST', '/recipes', { recipeJson: JSON.stringify(sampleRecipe({ name: '第二个配方' })) })
+  assert.equal(viaHttp.status, 201)
+  assert.equal(viaHttp.body.created, true)
+
+  // list and get: identical bodies
+  const toolList = await h.execute('clip_recipes', { action: 'list' })
+  const httpList = await h.http('GET', '/recipes')
+  assert.equal(httpList.status, 200)
+  assert.deepEqual(httpList.body, toolList)
+  assert.equal(toolList.count, 2)
+  const toolGet = await h.execute('clip_recipes', { action: 'get', assetId: created.assetId })
+  const httpGet = await h.http('GET', `/recipes/${created.assetId}`)
+  assert.deepEqual(httpGet.body, toolGet)
+  assert.equal(toolGet.etag, created.etag)
+
+  // validate: report, not exception
+  const bad = JSON.stringify({ ...sampleRecipe(), segments: [] })
+  const toolValidate = await h.execute('clip_recipes', { action: 'validate', recipeJson: bad })
+  const httpValidate = await h.http('POST', '/recipes/validate', { recipeJson: bad })
+  assert.equal(toolValidate.valid, false)
+  assert.deepEqual(httpValidate.body, toolValidate)
+
+  // update: etag is mandatory, stale etag conflicts on both surfaces
+  const edited = JSON.stringify(sampleRecipe({ summary: 'Edited through HTTP.' }))
+  const put = await h.http('PUT', `/recipes/${created.assetId}`, { recipeJson: edited, expectedEtag: created.etag })
+  assert.equal(put.status, 200)
+  assert.equal(put.body.created, false)
+  await rejectsCode(h.execute('clip_recipe_save', { recipeJson: edited, assetId: created.assetId, expectedEtag: created.etag }), 'recipe-conflict',
+    (error) => typeof error.details.currentEtag === 'string')
+  assert.equal((await h.http('PUT', `/recipes/${created.assetId}`, { recipeJson: edited, expectedEtag: created.etag })).status, 409)
+  await rejectsCode(h.execute('clip_recipe_save', { recipeJson: edited, assetId: created.assetId }), 'recipe-invalid')
+  assert.equal((await h.http('PUT', `/recipes/${created.assetId}`, { recipeJson: edited })).status, 400)
+  assert.ok(lib.calls.write.every((call) => call.force === undefined))
+
+  // errors map to the same statuses
+  await rejectsCode(h.execute('clip_recipes', { action: 'get', assetId: 'ast_nope' }), 'recipe-not-found')
+  assert.equal((await h.http('GET', '/recipes/ast_nope')).status, 404)
+  await rejectsCode(h.execute('clip_recipe_save', { recipeJson: bad }), 'recipe-invalid', (error) => error.details.errors.length > 0)
+  assert.equal((await h.http('POST', '/recipes', { recipeJson: bad })).status, 400)
+  assert.equal((await h.http('POST', '/recipes', [1])).status, 400)
+
+  // the HTTP surface is authenticated like the rest of the API
+  assert.equal((await h.http('GET', '/recipes', undefined, undefined, { 'deny-request': '1' })).status, 401)
+  assert.equal((await h.http('POST', '/recipes', { recipeJson }, undefined, { 'deny-request': '1' })).status, 401)
+
+  // without the asset library service both surfaces fail closed
+  const closed = fixture(t)
+  await rejectsCode(closed.execute('clip_recipes', { action: 'list' }), 'asset-library-unavailable')
+  assert.equal((await closed.http('GET', '/recipes')).status, 503)
 })

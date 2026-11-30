@@ -19,6 +19,7 @@ import {
 } from './feed-helpers.js'
 import { samePostIdentity } from './post-detail.js'
 import { oneClickReplicate } from './replicate-to-chat.js'
+import { saveRecipeToChat } from './save-recipe.js'
 
 export {
   applyCachedPage,
@@ -68,7 +69,19 @@ function useReplicateToChat() {
     })
   }, [flashCtaStatus])
 
-  return { replicateBusy, ctaStatus, handleReplicate }
+  const handleSaveRecipe = useCallback((row) => {
+    if (replicateBusyRef.current) return Promise.resolve({ ok: false, error: 'busy' })
+    const ticket = row.id
+    replicateBusyRef.current = ticket
+    setReplicateBusy(ticket)
+
+    const onStatus = createReplicateStatusHandler(flashCtaStatus, setCtaStatus)
+    return saveRecipeToChat(row, { onStatus }).finally(() => {
+      resetReplicateBusy(replicateBusyRef, setReplicateBusy, ticket)
+    })
+  }, [flashCtaStatus])
+
+  return { replicateBusy, ctaStatus, handleReplicate, handleSaveRecipe }
 }
 
 function useFeedSelection(options) {
