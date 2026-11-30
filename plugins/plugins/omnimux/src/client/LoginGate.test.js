@@ -427,13 +427,16 @@ describe('HUB_CSS real stylesheet parse', () => {
     assert.equal(rule.style.getPropertyValue('height'), '520px')
   })
 
-  it('parses dialog-scoped solid-white CTA tokens independent of host theme', () => {
+  it('parses the white dark-theme CTA and the light-theme contrast override', () => {
     const sheet = loadSheet()
     const dialog = ruleFor(sheet, '.omnimux-login-gate-dialog')
     assert.equal(dialog.style.getPropertyValue('--login-gate-cta-bg'), '#ffffff')
     assert.equal(dialog.style.getPropertyValue('--login-gate-cta-text'), '#09090b')
     assert.equal(dialog.style.getPropertyValue('--login-gate-cta-hover'), '#f4f4f5')
     assert.equal(dialog.style.getPropertyValue('--login-gate-cta-active'), '#e4e4e7')
+    const lightDialog = ruleFor(sheet, 'body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog')
+    assert.equal(lightDialog.style.getPropertyValue('--login-gate-cta-bg'), 'var(--dsw-alias-button-primary-fill)')
+    assert.equal(lightDialog.style.getPropertyValue('--login-gate-cta-text'), 'var(--dsw-alias-label-primary-foreground)')
   })
 
   it('parses .omnimux-login-gate-cta as a solid white button with dark text', () => {

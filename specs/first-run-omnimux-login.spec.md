@@ -31,4 +31,6 @@
 - `plugins/plugins/omnimux/src/client/NativeRuntimeSetup.test.js` :: `skip is local only and never writes runtimeMode`
   - 原断言包含三卡布局的 CSS 类。首屏改为登录操作和两个补充入口。静态检查匹配当前布局，行为用例继续断言跳过不写运行方式。
 - `plugins/plugins/omnimux/src/client/LoginGate.test.js` :: `scopes the 820×520 dialog, 348/472 split, z-index 1100`
-  - 原断言查找旧背景变量。弹窗内容和文字改用同一主题的背景及前景，测试检查内容区使用实际宿主主题底色。隔离桌面测量亮色和暗色下的标题及正文对比度。
+  - 原断言查找旧背景变量。弹窗内容和文字改用同一主题的背景及前景，测试检查内容区使用实际宿主主题底色。
+- `plugins/plugins/omnimux/src/client/LoginGate.test.js` :: `parses dialog-scoped solid-white CTA tokens independent of host theme`
+  - 暗色保留白色按钮，亮色使用宿主主按钮颜色。原测试保留暗色断言并增加亮色断言。隔离桌面测量双主题的正文、按钮文字及按钮底色对比度。

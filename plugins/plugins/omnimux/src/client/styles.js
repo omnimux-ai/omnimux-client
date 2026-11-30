@@ -369,6 +369,12 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   color: var(--dsw-alias-label-primary, inherit);
   animation: omnimux-dialog-in var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
+body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
+  --login-gate-cta-bg: var(--dsw-alias-button-primary-fill);
+  --login-gate-cta-text: var(--dsw-alias-label-primary-foreground);
+  --login-gate-cta-hover: var(--dsw-alias-button-primary-hover);
+  --login-gate-cta-active: var(--dsw-alias-button-primary-fill);
+}
 .omnimux-runtime-guide-sheet {
   --login-gate-cta-bg: #ffffff;
   --login-gate-cta-text: #09090b; /* --dsw- */
