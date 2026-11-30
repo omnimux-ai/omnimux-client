@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import React, { act } from 'react'
 import { JSDOM } from 'jsdom'
 
 const require = createRequire(import.meta.url)
-const entry = new URL('./NativeRuntimeSetup.jsx', import.meta.url).pathname
+const clientDir = fileURLToPath(new URL('.', import.meta.url))
 
 const ZH = {
+  'auth.gate.title': '登录 OmniMux',
+  'auth.gate.close': '关闭',
+  'auth.gate.cancel': '取消',
+  'auth.gate.retry': '重试',
+  'plugins.error': '登录失败。',
   'runtime.title': '运行方式',
   'runtime.startTitle': '开始使用 OmniMux',
   'runtime.hint': '文字和媒体由谁生成；账号、发布、额度仍需要登录',
@@ -64,6 +70,10 @@ const t = (key, params) => {
 
 const stub = {
   Button: React.forwardRef(({ children, variant: _variant, loading: _loading, ...rest }, ref) => React.createElement('button', { ...rest, ref }, children)),
+  ModalDialog: ({ open, title, closeLabel, onClose, children, footer }) => open
+    ? React.createElement('section', { role: 'dialog', 'aria-label': title },
+      React.createElement('button', { type: 'button', 'aria-label': closeLabel, onClick: onClose }), children, footer)
+    : null,
   ConfirmModal: ({ open, title, message, onConfirm, onClose, cancelLabel, confirmLabel }) => (
     open ? React.createElement('div', { role: 'dialog', 'aria-label': title },
       message,
@@ -79,7 +89,12 @@ const stub = {
 
 async function loadSetup() {
   const output = await build({
-    entryPoints: [entry],
+    stdin: {
+      contents: `export { NativeRuntimeSetup } from './NativeRuntimeSetup.jsx'
+        export { LoginGate } from './LoginGate.jsx'
+        export { installAuthGlobal, resetAuthGate } from './auth-gate.js'`,
+      resolveDir: clientDir,
+    },
     bundle: true,
     write: false,
     format: 'cjs',
@@ -89,12 +104,16 @@ async function loadSetup() {
     loader: { '.jsx': 'jsx' },
   })
   const mod = { exports: {} }
-  const stubRequire = (id) => id === 'dsh-ui-kit' ? stub : require(id)
+  const stubRequire = (id) => {
+    if (id === 'dsh-ui-kit') return stub
+    if (id === 'react-dom') return { createPortal: (children) => children }
+    return require(id)
+  }
   new Function('require', 'module', 'exports', output.outputFiles[0].text)(stubRequire, mod, mod.exports)
-  return mod.exports.NativeRuntimeSetup
+  return mod.exports
 }
 
-const Setup = await loadSetup()
+const { NativeRuntimeSetup: Setup, LoginGate, installAuthGlobal, resetAuthGate } = await loadSetup()
 
 function createScope(values = {}, user = {}) {
   const snapshot = { status: 'ready', value: { ...values }, user, writable: true }
@@ -134,18 +153,25 @@ function installFetch({ agents = [], beforeAgentCheck, modeError = '', onMode, o
   return calls
 }
 
-async function renderSetup(values = {}, props = {}, user = {}) {
+async function renderSetup(values = {}, { withLoginGate = false, ...props } = {}, user = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://127.0.0.1/' })
   globalThis.window = dom.window
   globalThis.document = dom.window.document
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  if (withLoginGate) {
+    resetAuthGate()
+    installAuthGlobal(window)
+  }
   const { createRoot } = await import('react-dom/client')
   const container = document.createElement('main')
   document.body.appendChild(container)
   const root = createRoot(container)
   const scope = createScope(values, user)
   await act(async () => {
-    root.render(React.createElement(Setup, { t, scope, renderSurface: (children) => children, accountStatus: 'signed-out', ...props }))
+    root.render(React.createElement(React.Fragment, null,
+      React.createElement(Setup, { t, scope, renderSurface: (children) => children, accountStatus: 'signed-out', ...props }),
+      withLoginGate && React.createElement(LoginGate, { t }),
+    ))
   })
   await flush()
   return { document: dom.window.document, root, scope }
@@ -224,6 +250,39 @@ test('offers OmniMux sign-in on entry even with a stored DeepSeek credential', a
   assert.deepEqual(calls.filter(call => call.path === '/omnimux/runtime/mode').map(call => call.body), [{ mode: 'official', ifUnconfigured: true }])
   assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
   await act(async () => { root.unmount() })
+})
+
+test('renders the native dialog for first-run login and the workbench dialog for normal login', async () => {
+  const calls = installFetch()
+  const fetchFromHost = globalThis.fetch
+  globalThis.fetch = async (path, init) => path === '/omnimux/auth/login'
+    ? Response.json({ error: 'device service unavailable' }, { status: 503 })
+    : fetchFromHost(path, init)
+  const { document, root } = await renderSetup({}, { withLoginGate: true })
+  try {
+    const signIn = byText(document, '登录 OmniMux')
+    await click(signIn)
+    const dialog = document.querySelector('[role="dialog"][aria-label="登录 OmniMux"]')
+    assert.ok(dialog, 'first-run intent renders the native dialog')
+    assert.equal(document.querySelector('[data-omnimux-login-gate]'), null)
+
+    await click(byText(dialog, '打开授权页'))
+    assert.equal(dialog.querySelector('[role="alert"]')?.textContent, '登录失败。')
+    assert.ok(byText(dialog, '重试'))
+    await click(dialog.querySelector('button[aria-label="关闭"]'))
+    assert.equal(signIn.disabled, false)
+    assert.equal(document.activeElement, signIn)
+    assert.equal(dialog.isConnected, false)
+    assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
+
+    await click(byText(document, '暂时跳过'))
+    await act(async () => { await window.__omnimuxAuth.ensureLogin({ kind: 'explicit' }) })
+    assert.ok(document.querySelector('[data-omnimux-login-gate]'))
+    assert.equal(document.querySelector('[role="dialog"][aria-label="登录 OmniMux"]'), null)
+  } finally {
+    await act(async () => { root.unmount() })
+    resetAuthGate()
+  }
 })
 
 test('keeps sign-in and skip available when the native handoff cannot read model settings', async () => {

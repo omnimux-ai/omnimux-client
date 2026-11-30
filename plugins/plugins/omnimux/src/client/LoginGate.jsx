@@ -12,6 +12,7 @@ import {
 } from './login-gate-view.js'
 import { OnboardingLoginDialog } from './OnboardingLoginDialog.jsx'
 import { injectHubStyles } from './styles.js'
+import { openAuthUrl as openVerificationUrl } from './use-omnimux-auth.js'
 
 function GateBrandLogo() {
   const { viewBox, inner } = parseLogoSvg(resolveHeroLogoSvg())
@@ -26,10 +27,6 @@ function GateBrandLogo() {
       />
     </div>
   )
-}
-
-function openVerificationUrl(url) {
-  if (typeof url === 'string' && url) window.open(url, '_blank', 'noopener,noreferrer')
 }
 
 /**
