@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { apply as applyAssets } from '../../plugins/omnimux-assets/src/index.js'
 import { RECIPE_TAG, createDefaultRecipeStore, runRecipeRead, runRecipeSave } from '../../plugins/omnimux-clip/src/recipes/store.js'
-import { sampleRecipe } from '../../plugins/omnimux-clip/src/recipes/recipe-fixture.js'
+import { sampleRecipe } from '../../plugins/omnimux-clip/test/recipe-fixture.js'
 
 function mountRealLibrary(t) {
   const root = mkdtempSync(join(tmpdir(), 'clip-recipe-assets-'))

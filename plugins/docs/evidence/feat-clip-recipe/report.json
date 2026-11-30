@@ -5,8 +5,8 @@
     "buildAll": "pass, 13 plugins",
     "suites": {
       "omnimux-assets": { "tests": 784, "pass": 783, "fail": 0 },
-      "omnimux-clip": { "tests": 363, "pass": 363, "fail": 0 },
-      "omnimux-inspiration": { "tests": [1993, 263], "pass": [1993, 263], "fail": 0 }
+      "omnimux-clip": { "tests": 367, "pass": 367, "fail": 0 },
+      "omnimux-inspiration": { "tests": [1996, 263], "pass": [1996, 263], "fail": 0 }
     },
     "newTests": [
       "assetLibrary writeTextFile etag and no-force seam",
@@ -19,7 +19,7 @@
     "bidirectionalFalsification": "production changes stashed: new tests fail in all three packages (1 of 2, 3 of 3, 1 of 8 new or updated cases); restored: all pass"
   },
   "gates": {
-    "pass": ["bundle-lock --check", "workspace-check --check", "check:boundaries", "verify:tools", "test:agent-tools", "verify:stages", "verify:stage-scroll", "verify:stage-inset", "verify:slots", "verify:dsh-lockfile", "test:gates", "presets:verify", "guard:popover", "lint:i18n", "test:licenses", "verify-test-standard-declarations", "git diff --check"],
+    "pass": ["registry:verify", "bundle-lock --check", "workspace-check --check", "check:boundaries", "verify:tools", "test:agent-tools", "verify:stages", "verify:stage-scroll", "verify:stage-inset", "verify:slots", "verify:dsh-lockfile", "test:gates", "presets:verify", "guard:popover", "lint:i18n", "test:licenses", "verify-test-standard-declarations", "git diff --check"],
     "preExistingFailuresOnMain": [
       { "gate": "test:agents-skills", "detail": "3 repository-layout cases fail identically on a clean main" },
       { "gate": "test:ui", "detail": "26 findings, identical set on main and on this branch, none in files changed here" }

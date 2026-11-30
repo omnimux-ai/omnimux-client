@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, it } from 'node:test'
 import { buildCardMenuEntries } from './card-actions.js'
 import { resetReplicateLock } from './replicate-to-chat.js'
-import { RECIPE_PROMPT_BODY, buildRecipePrompt, canSaveRecipe, hasCompletedAnalysis, saveRecipeToChat } from './save-recipe.js'
+import { RECIPE_PROMPT_BODY, awaitingAnalysis, buildRecipePrompt, canSaveRecipe, hasCompletedAnalysis, saveRecipeToChat } from './save-recipe.js'
 import { en, zh } from './locales.js'
 
 afterEach(() => resetReplicateLock())
@@ -49,6 +52,35 @@ describe('save as recipe', () => {
     assert.ok(RECIPE_PROMPT_BODY.includes('不导出成片'))
   })
 
+  it('uses the recipe prompt and no replication attachments for a row that was replicated before', async () => {
+    const io = makeIo()
+    let materialized = 0
+    io.materializeReferences = async () => { materialized += 1; return { ok: true, attachments: [] } }
+    const prepared = { ...ANALYSED, creation_reference: { id: 'ref-1', text: '复刻用的参考文本' } }
+    const result = await saveRecipeToChat(prepared, io)
+    assert.equal(result.ok, true)
+    assert.deepEqual(io.prefills, [buildRecipePrompt()])
+    assert.equal(materialized, 0)
+    assert.equal(prepared.creation_reference.id, 'ref-1', 'the caller row is not mutated')
+  })
+
+  it('shows the deconstruct-first hint only for a local video that is waiting for deconstruction', () => {
+    assert.equal(awaitingAnalysis({ ...ANALYSED, deconstruction: undefined }), true)
+    assert.equal(awaitingAnalysis(ANALYSED), false)
+    assert.equal(awaitingAnalysis({ ...ANALYSED, deconstruction: undefined, type: 'image' }), false)
+    assert.equal(awaitingAnalysis({ ...ANALYSED, deconstruction: undefined, is_local: false }), false)
+    assert.equal(awaitingAnalysis({ ...ANALYSED, deconstruction: undefined, import_status: 'importing' }), false)
+    const entryOf = (io) => buildCardMenuEntries({ t, local: true, onSaveRecipe() {}, ...io }).entries.find((entry) => entry.id === 'save-recipe')
+    assert.equal(entryOf({ canSaveRecipe: false, awaitingAnalysis: true }).hint, '先完成拆解')
+    assert.equal(entryOf({ canSaveRecipe: false, awaitingAnalysis: false }).hint, undefined)
+    assert.equal(entryOf({ canSaveRecipe: false, awaitingAnalysis: false }).disabled, true)
+  })
+
+  it('keeps the in-progress replicate status out of the recipe path', () => {
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'use-inspiration-feed.js'), 'utf8')
+    assert.match(source, /key !== 'card\.cta\.replicating'/)
+  })
+
   it('refuses a row that is not ready without opening a session', async () => {
     const io = makeIo()
     let clicked = 0
@@ -64,10 +96,10 @@ describe('save as recipe', () => {
     assert.equal(ready.label, '存为配方')
     assert.equal(ready.disabled, false)
     assert.equal(ready.hint, undefined)
-    const waiting = entryOf({ canSaveRecipe: false })
+    const waiting = entryOf({ canSaveRecipe: false, awaitingAnalysis: true })
     assert.equal(waiting.disabled, true)
     assert.equal(waiting.hint, '先完成拆解')
-    const importing = entryOf({ canSaveRecipe: false, importing: true })
+    const importing = entryOf({ canSaveRecipe: false, awaitingAnalysis: false, importing: true })
     assert.equal(importing.disabled, true)
     assert.equal(importing.hint, undefined)
     assert.equal(entryOf({ canSaveRecipe: true, replicateBusy: true }).disabled, true)

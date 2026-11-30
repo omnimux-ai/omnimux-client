@@ -24,6 +24,12 @@ function isVideoRow(row) {
   return type === 'video' || Boolean(row?.local_paths && typeof row.local_paths === 'object' && row.local_paths.video)
 }
 
+/** A local video that is simply not deconstructed yet: the only case where "先完成拆解" is the right hint. */
+export function awaitingAnalysis(row) {
+  if (!row || typeof row !== 'object') return false
+  return Boolean(row.is_local) && row.import_status !== 'importing' && isVideoRow(row) && !hasCompletedAnalysis(row)
+}
+
 /** Enabled only for a local, finished, video inspiration that is not still importing. */
 export function canSaveRecipe(row) {
   if (!row || typeof row !== 'object') return false
@@ -44,5 +50,7 @@ export function buildRecipePrompt() {
  */
 export function saveRecipeToChat(row, io = {}) {
   if (!canSaveRecipe(row)) return Promise.resolve({ ok: false, error: 'not-ready' })
-  return oneClickReplicate(row, { ...io, prompt: buildRecipePrompt() })
+  // A row replicated before carries creation_reference; never let that route this action
+  // through the replication prompt or its reference attachments.
+  return oneClickReplicate({ ...row, creation_reference: undefined }, { ...io, prompt: buildRecipePrompt() })
 }

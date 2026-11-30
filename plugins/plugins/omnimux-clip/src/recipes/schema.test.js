@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RECIPE_SCHEMA, validateRecipe } from './schema.js'
-import { sampleRecipe } from './recipe-fixture.js'
+import { sampleRecipe } from '../../test/recipe-fixture.js'
 
 const clone = (value) => JSON.parse(JSON.stringify(value))
 const errorsOf = (recipe, options) => validateRecipe(recipe, options).errors

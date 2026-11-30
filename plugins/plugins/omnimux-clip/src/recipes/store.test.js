@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { describe, it } from 'node:test'
 import { ClipDomainError } from '../errors.js'
 import { RECIPE_TAG, createRecipeStore, runRecipeRead } from './store.js'
-import { createFakeAssetLibrary, sampleRecipe } from './recipe-fixture.js'
+import { createFakeAssetLibrary, sampleRecipe } from '../../test/recipe-fixture.js'
 
 const rejectsCode = (promise, code, verify = () => true) =>
   assert.rejects(promise, (error) => error instanceof ClipDomainError && error.code === code && verify(error))
@@ -95,5 +97,38 @@ describe('recipe store', () => {
     await rejectsCode(store.save({ recipe: sampleRecipe() }), 'asset-library-unavailable')
     const validated = await runRecipeRead(store, { action: 'validate', recipeJson: JSON.stringify(sampleRecipe()) })
     assert.equal(validated.valid, true)
+  })
+
+  it('removes its temp directory after create, also when the library rejects, and hides raw library errors', async () => {
+    const leftovers = () => readdirSync(tmpdir()).filter((name) => name.startsWith('clip-recipe-')).length
+    const before = leftovers()
+    const { lib, store } = setup()
+    await store.save({ recipe: sampleRecipe() })
+    assert.equal(leftovers(), before)
+
+    const original = lib.saveTypedAsset.bind(lib)
+    lib.saveTypedAsset = async (input) => {
+      await original({ ...input, name: `${input.name}-probe` }).catch(() => {})
+      throw Object.assign(new Error(`ENOSPC at ${input.files[0].real_path}`), { code: 'disk-full' })
+    }
+    await rejectsCode(store.save({ recipe: sampleRecipe({ name: '另一个配方' }) }), 'asset-library-unavailable',
+      (error) => !error.message.includes('clip-recipe-') && error.message.includes('disk-full'))
+    assert.equal(leftovers(), before)
+  })
+
+  it('updates a custom-type tagged asset and wraps a raw write error', async () => {
+    const { lib, store } = setup()
+    const text = `${JSON.stringify(sampleRecipe(), null, 2)}\n`
+    lib.putRaw({ id: 'ast_custom', name: '短剧反转带货', type: 'custom', tags: [RECIPE_TAG], description: '', files: [{ id: 'fil_c', original_name: 'recipe.json' }], updated_at: '2020-01-01T00:00:00.000Z' }, text)
+    const read = await store.get('ast_custom')
+    assert.equal(read.valid, true)
+    const updated = await store.save({ recipe: sampleRecipe({ summary: 'Edited custom.' }), assetId: 'ast_custom', expectedEtag: read.etag })
+    assert.equal(updated.created, false)
+    assert.equal((await store.get('ast_custom')).recipe.summary, 'Edited custom.')
+
+    const failing = createRecipeStore({ getAssetLibrary: () => ({ ...lib, getAsset: lib.getAsset, listAssets: lib.listAssets, readTextFile: lib.readTextFile,
+      writeTextFile: async () => { throw Object.assign(new Error('x'.repeat(500)), { code: 'file-too-large' }) } }) })
+    await rejectsCode(failing.save({ recipe: sampleRecipe(), assetId: 'ast_custom', expectedEtag: updated.etag }), 'asset-library-unavailable',
+      (error) => error.message.includes('file-too-large') && error.message.length < 200)
   })
 })

@@ -19,7 +19,7 @@ import { createProjectStore } from './store/projectStore.js'
 import { nativeProjectView } from './timeline/nativeProjectView.js'
 import { createEmptySchema } from './client/store/timelineTypes.js'
 import { createClipTools, registerClipTools } from './tools.js'
-import { createFakeAssetLibrary, sampleRecipe } from './recipes/recipe-fixture.js'
+import { createFakeAssetLibrary, sampleRecipe } from '../test/recipe-fixture.js'
 
 const prefix = '/omnimux-clip/api'
 const studioTab = 'omnimux-clip:studio'
@@ -1764,6 +1764,15 @@ test('clip_recipes, clip_recipe_save and /recipes share one store, errors and au
   // the HTTP surface is authenticated like the rest of the API
   assert.equal((await h.http('GET', '/recipes', undefined, undefined, { 'deny-request': '1' })).status, 401)
   assert.equal((await h.http('POST', '/recipes', { recipeJson }, undefined, { 'deny-request': '1' })).status, 401)
+
+  // HTTP query validation and a malformed asset id
+  assert.equal((await h.http('GET', '/recipes?limit=0')).status, 400)
+  assert.equal((await h.http('GET', '/recipes?limit=500')).status, 400)
+  assert.equal((await h.http('GET', '/recipes?limit=abc')).status, 400)
+  assert.equal((await h.http('GET', '/recipes?query=%E7%9F%AD%E5%89%A7')).body.recipes.map((row) => row.name).join(), '短剧反转带货')
+  assert.equal((await h.http('GET', '/recipes?query=%E7%AC%AC%E4%BA%8C%E4%B8%AA')).body.recipes.map((row) => row.name).join(), '第二个配方')
+  assert.equal((await h.http('GET', '/recipes?query=no-such-recipe')).body.count, 0)
+  assert.equal((await h.http('GET', '/recipes/%E0%A4%A')).status, 400)
 
   // without the asset library service both surfaces fail closed
   const closed = fixture(t)

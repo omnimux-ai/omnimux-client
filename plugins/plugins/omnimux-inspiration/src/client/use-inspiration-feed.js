@@ -75,7 +75,9 @@ function useReplicateToChat() {
     replicateBusyRef.current = ticket
     setReplicateBusy(ticket)
 
-    const onStatus = createReplicateStatusHandler(flashCtaStatus, setCtaStatus)
+    const report = createReplicateStatusHandler(flashCtaStatus, setCtaStatus)
+    // The in-progress copy says "replicating", which is wrong here; failures still surface.
+    const onStatus = (key) => { if (key !== 'card.cta.replicating') report(key) }
     return saveRecipeToChat(row, { onStatus }).finally(() => {
       resetReplicateBusy(replicateBusyRef, setReplicateBusy, ticket)
     })

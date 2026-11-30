@@ -14,6 +14,12 @@ const DESCRIPTION_MAX = 4000
 const hasRecipeTag = (asset) => Array.isArray(asset?.tags) && asset.tags.includes(RECIPE_TAG)
 const recipeFileOf = (asset) => (asset?.files ?? []).find((file) => file?.id && file.original_name === RECIPE_FILE_NAME)
 
+/** Library failures reach the Agent and HTTP callers as a bounded domain error, never a raw message. */
+function libraryFailure(error) {
+  if (error instanceof ClipDomainError) return error
+  return new ClipDomainError('asset-library-unavailable', `The asset library call failed: ${String(error?.code ?? 'unknown').slice(0, 64)}`)
+}
+
 function invalid(errors, warnings = []) {
   return new ClipDomainError('recipe-invalid', `The recipe is invalid: ${errors.slice(0, 5).join('; ')}`, { errors, warnings })
 }
@@ -134,11 +140,12 @@ export function createRecipeStore({ getAssetLibrary, getKnownTemplateIds } = {})
           })
         } catch (error) {
           if (error?.code === 'name-conflict') throw new ClipDomainError('recipe-conflict', `A recipe or asset named ${checked.recipe.name} already exists.`, { reason: 'name-conflict' })
-          throw error
+          throw libraryFailure(error)
         }
         const asset = recipeFileOf(saved.asset) ? saved.asset : lib.getAsset(saved.asset.id)
         const file = recipeFileOf(asset)
-        const loaded = await lib.readTextFile(asset.id, file.id)
+        let loaded
+        try { loaded = await lib.readTextFile(asset.id, file.id) } catch (error) { throw libraryFailure(error) }
         return { assetId: asset.id, fileId: file.id, name: asset.name, etag: loaded.etag, created: true, warnings: checked.warnings }
       } finally {
         await rm(dir, { recursive: true, force: true })
@@ -161,7 +168,7 @@ export function createRecipeStore({ getAssetLibrary, getKnownTemplateIds } = {})
       if (error?.code === 'file-conflict') {
         throw new ClipDomainError('recipe-conflict', 'The recipe changed since it was read. Read it again and merge your edit.', { reason: 'etag-mismatch', currentEtag: error.currentEtag })
       }
-      throw error
+      throw libraryFailure(error)
     }
   }
 

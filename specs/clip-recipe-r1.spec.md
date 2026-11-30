@@ -10,7 +10,7 @@
 - **R0（零产品改动的真实跑通与基线建立）**：验证云端语音识别工具（`omnimux_speech_to_text`，`verbose_json`）导入字幕时间轴的效果，并以 1 条真实已拆解视频灵感手工沉淀 `omnimux.replication-recipe/v0.1` 配方文件，依次套拍 2 个不同商品并导出成片，用真实数据定稿格式并形成前后对比基线。
 - **R1（最小产品闭环）**：
   1. 在 `omnimux-assets` 复用既有 `knowledge` 资产类型与 `复刻配方` 标签方案（Option A），在宿主服务补齐 `writeTextFile` 契约并保留 `expectedEtag` 乐观锁。
-  2. 在 `omnimux-clip` 落地 `src/recipes/schema.js`、`src/recipes/store.js`、Agent 工具（`clip_recipes`、`clip_recipe_save`）及同源 HTTP 路由（`GET /recipes`、`GET /recipes/:assetId`、`POST /recipes`、`PUT /recipes/:assetId`），同步更新 `clip-recreate` 技能说明，并在对话中通过 `@配方/名称` 复用。
+  2. 在 `omnimux-clip` 落地 `src/recipes/schema.js`、`src/recipes/store.js`、Agent 工具（`clip_recipes`、`clip_recipe_save`）及同源 HTTP 路由（`GET /recipes`、`GET /recipes/:assetId`、`POST /recipes/validate`、`POST /recipes`、`PUT /recipes/:assetId`），同步更新 `clip-recreate` 技能说明，并在对话中通过 `@配方/名称` 复用。
   3. 在 `omnimux-inspiration` 灵感详情页提供「存为配方」快捷入口（未完成拆解时禁用并提示「先完成拆解」），遵守前端演示先行规则后再合入插件。
 
 暂不纳入 R1 的范围（留待 R2 及以后）：批量多商品自动队列生成界面、剪辑器时间轴反向一键导出配方、配方转化率统计与公开市场分发。
@@ -145,7 +145,7 @@
 ## 证伪方式
 
 1. 暂存（`git stash push`）本 PR 在 `omnimux-assets/src/index.js`、`omnimux-clip/src/recipes/`、`omnimux-clip/src/tools.js`、`omnimux-clip/src/http/routes.js` 与 `omnimux-inspiration` 前端入口的生产改动。
-2. 运行受影响包的新增与核心单测（`omnimux-assets` 并发 etag 写测试、`omnimux-clip` 的 `schema.test.js`、`store.test.js`、`parity.test.js`、`tools.test.js` 与 `omnimux-inspiration` 的入口状态测试）：预期 Schema 校验、资产库保存与冲突拒绝、HTTP 与工具双面一致、`writeTextFile` etag 锁定及「存为配方」按钮禁用与跳转断言直接失败。
+2. 运行受影响包的新增与核心单测（`omnimux-assets` 并发 etag 写测试、`omnimux-clip` 的 `schema.test.js`、`store.test.js`、`tools.test.js`（含工具与 HTTP 同源用例）、`tests/integration/clip-recipe-assets.test.mjs` 与 `omnimux-inspiration` 的入口状态测试）：预期 Schema 校验、资产库保存与冲突拒绝、HTTP 与工具双面一致、`writeTextFile` etag 锁定及「存为配方」按钮禁用与跳转断言直接失败。
 3. 恢复改动（`git stash pop`）并执行 `build:all` 后复跑上述全部单测与工作区门禁，确认全部转绿。
 
 ## 验收标准
@@ -153,6 +153,6 @@
 1. **R0 基线与格式定稿**：使用真实已拆解视频灵感与 Dev 环境实测 `omnimux_speech_to_text`（或记录真实渠道阻塞）及一模两品手工套拍，产出 2 条可导出的成片，并在本文「R0 基线记录」完成客观数据回填与格式校准。
 2. **资产库受控写入（`omnimux-assets`）**：`assetLibrary` 服务暴露 `writeTextFile`，缺失、非法或过期 `expectedEtag` 稳定返回冲突错误且不覆盖文件，不暴露绕过锁的强制写参数。
 3. **配方 Schema 与 Store（`omnimux-clip`）**：`omnimux.replication-recipe/v0.1` 能校验结构与分镜时长关系并支持常见字段校验报错（`recipe-invalid` / `recipe-conflict` / `recipe-not-found`）；`store` 能通过 `assetLibrary` 读取 `knowledge` 与带 `复刻配方` 标签且含 `recipe.json` 的资产，兼容读取 `custom` 归档。
-4. **双面工具与 HTTP 同源契约**：`clip_recipes`（`list` / `get` / `validate`）与 `clip_recipe_save`（新建与基于 `expectedEtag` 更新）和 `GET /recipes`、`GET /recipes/:assetId`、`POST /recipes`、`PUT /recipes/:assetId` 共享同一领域实现与错误映射；[插件工具契约清单](../plugins/docs/contracts/plugin-agent-tools-inventory.md) 同步更新并通过校验。
+4. **双面工具与 HTTP 同源契约**：`clip_recipes`（`list` / `get` / `validate`）与 `clip_recipe_save`（新建与基于 `expectedEtag` 更新）和 `GET /recipes`、`GET /recipes/:assetId`、`POST /recipes/validate`、`POST /recipes`、`PUT /recipes/:assetId` 共享同一领域实现与错误映射；[插件工具契约清单](../plugins/docs/contracts/plugin-agent-tools-inventory.md) 同步更新并通过校验。
 5. **灵感入口与 UI 规范（`omnimux-inspiration`）**：先交付高保真 HTML 演示并在真实浏览器通过亮暗主题与窄屏审查；未拆解灵感详情按钮处于禁用态并显示明确「先完成拆解」提示，已拆解灵感可点击触发带入对话工作流；全程使用语义 Token 且无中点分隔符。
 6. **门禁与真实运行验证**：全仓 `build:all`、全部单测与静态门禁（含 `bundle-lock.mjs --check`、`workspace-check.mjs --check`、`verify:tools`、`check:boundaries`、`verify:dsw-tokens`）通过；Dev 真实运行态完成 R1 闭环并可与 R0 基线客观对比。

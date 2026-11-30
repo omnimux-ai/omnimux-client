@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { RECIPE_SCHEMA } from './schema.js'
+import { RECIPE_SCHEMA } from '../src/recipes/schema.js'
 
 /** Recipe in the shape real R0 output had (free vocabulary, string beat anchors), with generic text. */
 export function sampleRecipe(overrides = {}) {
