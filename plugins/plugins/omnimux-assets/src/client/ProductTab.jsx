@@ -72,7 +72,7 @@ export function ProductTab(props) {
   const [selectedIds, setSelectedIds] = useState(() => new Set())
 
   const editRequest = useRef(0)
-  const revision = useRef(undefined)
+  const lastSnapshot = useRef(null)
   const activeRefresh = useRef(null)
   useEffect(() => () => {
     editRequest.current += 1
@@ -84,15 +84,17 @@ export function ProductTab(props) {
     const request = Symbol()
     activeRefresh.current = request
     try {
-      const res = await getState(revision.current)
+      // Cover availability can change on disk without a product revision change.
+      const res = await getState()
       if (activeRefresh.current !== request) return
-      if (res.ok) {
-        if (Array.isArray(res.body?.products)) {
-          revision.current = res.body.revision
+      if (res.ok && Array.isArray(res.body?.products)) {
+        const snapshot = JSON.stringify(res.body.products)
+        if (snapshot !== lastSnapshot.current) {
+          lastSnapshot.current = snapshot
           setProducts(res.body.products)
         }
         setError('')
-      } else {
+      } else if (!res.ok) {
         setError(messageOf(res, t))
       }
     } catch (caught) {

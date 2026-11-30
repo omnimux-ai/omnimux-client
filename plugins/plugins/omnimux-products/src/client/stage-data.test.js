@@ -218,33 +218,31 @@ test('stage loads actual state response, opens complete media details and saves 
   })
 })
 
-test('an unchanged poll keeps the displayed snapshot and the next revision replaces it', async () => {
-  await withStore(async ({ library, dispatcher }) => {
-    const product = library.add({ name: '样品', kind: 'physical' })
-    const requests = []
-    const mounted = mount({
-      async dispatch(req) {
-        const result = await dispatcher.dispatch(req)
-        requests.push({ url: req.url, body: result.body })
-        return result
-      },
-    })
+test('polling reuses identical rows and sees disk changes within the same product revision', async () => {
+  await withStore(async ({ library, dispatcher, realPath }) => {
+    const product = library.add({ name: '样品', kind: 'physical', media: [{ real_path: realPath }] })
+    const revision = library.revision()
+    const mounted = mount(dispatcher)
     const rows = () => find(mounted.render(false), component('ProductGrid')).props.products
     await mounted.flush()
     const first = rows()
-    assert.equal(first[0].name, '样品')
+    assert.equal(first[0].cover.id, product.media[0].id)
 
     mounted.refresh()
     await mounted.flush()
-    assert.equal(requests[1].url, `/omnimux/products/state?prev=${requests[0].body.revision}`)
-    assert.equal(requests[1].body.unchanged, true)
-    assert.equal(requests[1].body.products, undefined)
-    assert.strictEqual(rows(), first)
+    assert.strictEqual(rows(), first, 'an identical snapshot must not replace the rendered rows')
 
-    library.update(product.id, { name: '更新后的样品' })
+    rmSync(realPath)
     mounted.refresh()
     await mounted.flush()
-    assert.equal(rows()[0].name, '更新后的样品')
+    assert.equal(rows()[0].cover, null)
+    assert.equal(library.revision(), revision)
+
+    writeFileSync(realPath, 'png')
+    mounted.refresh()
+    await mounted.flush()
+    assert.equal(rows()[0].cover.id, product.media[0].id)
+    assert.equal(library.revision(), revision)
     mounted.unmount()
   })
 })

@@ -395,8 +395,7 @@ describe('ProductFormPage breadcrumb back button clickability E2E', () => {
       }
       if (pathname === '/omnimux/products/state') {
         res.writeHead(200, { 'Content-Type': 'application/json' })
-        const unchanged = urlObj.searchParams.get('prev') === '1'
-        res.end(JSON.stringify(unchanged ? { revision: 1, unchanged } : { revision: 1, unchanged, products: list }))
+        res.end(JSON.stringify({ revision: 1, unchanged: false, products: list }))
         return
       }
       if (urlObj.searchParams.has('preview')) {
