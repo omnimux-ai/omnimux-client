@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { foregroundAddress, pushThreadPart, resolveLogicalSession, taskAddress } from '../vendor/threads.js'
 import { mountBotAgentScopes } from './agent-scopes.js'
-import { deliver, provisionSession, resolveWorkspace } from './sessions.js'
+import { deliver, hasPendingNativeInput, provisionSession, resolveWorkspace } from './sessions.js'
 import { BotError, botDomain, findBot, hash, indexSessions, parseInput } from './state.js'
 
 function findTask(bot, taskId) {
@@ -89,19 +89,29 @@ function mountRuntime(ctx, domain) {
     }
   }
 
-  function requireIdle(sessionId) {
-    const agent = ctx.agents.get(sessionId)
-    if (agent?.status === 'running' || agent?.inbox.nextTurn.length || agent?.inbox.nextStep.length) {
+  function requireIdle(agent, pending = false) {
+    if (pending || agent?.status === 'running' || agent?.inbox.nextTurn.length || agent?.inbox.nextStep.length) {
       throw new BotError('busy', 'Wait for the current task session to settle.')
     }
   }
 
-  function saveClosingPart(key, operation, bot, closedSessionId) {
-    // Block new inbox inserts from the idle check through the durable write.
-    requireIdle(closedSessionId)
+  async function saveClosingPart(key, operation, bot, closedSessionId, signal) {
+    const live = ctx.agents.get(closedSessionId)
+    requireIdle(live)
+    // Hold native admission through a cold inbox read and the durable write.
     closingParts.add(closedSessionId)
-    return save(key, operation, { ...state.bots, [bot.id]: bot })
-      .finally(() => { closingParts.delete(closedSessionId) })
+    try {
+      if (!live) {
+        const pending = await hasPendingNativeInput(ctx, closedSessionId, signal)
+        const attached = ctx.agents.get(closedSessionId)
+        // A Session published before its Agent settles is not yet safe to close.
+        requireIdle(attached, pending || (!attached && ctx.sessions.get(closedSessionId) !== undefined))
+      }
+      signal?.throwIfAborted()
+      await save(key, operation, { ...state.bots, [bot.id]: bot })
+    } finally {
+      closingParts.delete(closedSessionId)
+    }
   }
 
   async function post(key, operation, text) {
@@ -122,7 +132,9 @@ function mountRuntime(ctx, domain) {
     const task = input.action === 'nextPart' ? findTask(bot, input.taskId) : undefined
     if (task) {
       currentSession(state, bot, taskAddress(task.id), input.expectedSessionId)
-      requireIdle(task.sessionId)
+      const live = ctx.agents.get(task.sessionId)
+      const pending = !live && await hasPendingNativeInput(ctx, task.sessionId, operation ? runnerSignal : signal)
+      requireIdle(live ?? ctx.agents.get(task.sessionId), pending)
     }
 
     if (!operation) {
@@ -158,7 +170,7 @@ function mountRuntime(ctx, domain) {
         if (!pushThreadPart(nextBot, task.sessionId, sessionId, segment)) {
           throw new BotError('stale', 'The task session could not be replaced.')
         }
-        await saveClosingPart(key, operation, nextBot, task.sessionId)
+        await saveClosingPart(key, operation, nextBot, task.sessionId, runnerSignal)
       } else {
         await save(key, operation, { ...state.bots, [botId]: nextBot })
       }
@@ -180,7 +192,7 @@ function mountRuntime(ctx, domain) {
       logicalAddress: taskAddress(task.id), sessionId,
     }
     signal?.throwIfAborted()
-    return saveClosingPart(key, operation, { ...bot, tasks }, sessionId).then(() => receipt(operation))
+    return saveClosingPart(key, operation, { ...bot, tasks }, sessionId, signal).then(() => receipt(operation))
   }
 
   function send(input, key, fingerprint, operation, signal) {

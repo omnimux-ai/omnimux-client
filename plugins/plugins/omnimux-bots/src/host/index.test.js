@@ -82,16 +82,21 @@ function fixture() {
     },
     sessionQuery: {
       async observeSession(id, options) {
-        assert.equal(options.projectionMode, 'none')
+        assert.ok(options.projectionMode === 'none' || options.projectionMode === 'all')
         options.signal?.throwIfAborted()
         const live = state.live.get(id)
         const session = live ?? state.persisted.get(id)
         if (!session) throw Object.assign(new Error('Session not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
-        state.leases++
         const cut = structuredClone(session)
+        const inbox = options.projectionMode === 'all'
+          ? state.projectInbox?.(cut) ?? { 'next-turn': [], 'next-step': [] }
+          : undefined
+        await state.afterObservation?.(id, options.projectionMode)
+        state.leases++
         return {
           ...cut, header: live ? live.header : cut.header, source: live ? 'live' : 'prepared', inheritedEventCount: 0,
           ...(live ? {} : { persistedEventCount: cut.events.length }),
+          ...(inbox === undefined ? {} : { projections: { values: { inbox } } }),
           [Symbol.dispose]() { state.leases-- },
         }
       },
@@ -130,7 +135,11 @@ function fixture() {
         const session = state.live.get(input.sessionId) ?? resume(structuredClone(state.persisted.get(input.sessionId))).session
         const content = state.forcePromptContent ?? input.content
         const message = { id: input.requestId, content, source: { kind: 'user', rpcId: input.requestId } }
-        append(session, 'agent/inbox/spliced', { inserted: [message] })
+        append(session, 'agent/inbox/spliced', {
+          target: input.mode === 'steer' ? 'next-step' : 'next-turn',
+          start: 0,
+          inserted: [message],
+        })
         if (state.promptFailure) throw new Error('Native response lost after enqueue')
         return { accepted: true }
       },
@@ -275,6 +284,73 @@ test('a task can start running during successor provisioning and the same retry 
   assert.deepEqual(await runtime.run(rotate), { sessionId: reserved })
   assert.equal(state.calls.filter(([kind]) => kind === 'create').length, 3)
   assert.equal(state.calls.filter(([kind, id]) => kind === 'rename' && id === reserved).length, 1)
+})
+
+test('a persisted native inbox keeps the current task open on a cold restart', async t => {
+  const model = fixture()
+  const { state, ctx } = model
+  const { runtime } = await makeRuntime(t, model)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const requestId = 'queued-before-native-stop'
+  const content = [{ type: 'text', text: 'Pending native input' }]
+  await ctx.sessionController.prompt({ sessionId: task.sessionId, requestId, mode: 'queue', content })
+  const old = ctx.sessions.get(task.sessionId)
+  await ctx.sessions.flush(old)
+  const durable = structuredClone(state.persisted.get(task.sessionId))
+  const splice = durable.events.at(-1)
+  assert.equal(splice.type, 'agent/inbox/spliced')
+  assert.equal(splice.data.target, 'next-turn')
+  const agent = ctx.agents.get(task.sessionId)
+  agent.inbox.nextTurn = splice.data.inserted
+  await assert.rejects(runtime.run(taskAction('finishTask', task)), { code: 'busy' })
+  await assert.rejects(runtime.run(taskAction('nextPart', task)), { code: 'busy' })
+  await runtime.close()
+  model.evict()
+
+  state.projectInbox = observed => {
+    assert.deepEqual(observed, durable)
+    return { 'next-turn': observed.events.at(-1).data.inserted, 'next-step': [] }
+  }
+  const { runtime: restarted } = await makeRuntime(t, model)
+  await assert.rejects(restarted.run(taskAction('finishTask', task)), { code: 'busy' })
+  await assert.rejects(restarted.run(taskAction('nextPart', task)), { code: 'busy' })
+  assert.equal(restarted.snapshot().bots[0].tasks[0].status, 'waiting_work')
+  assert.deepEqual(restarted.snapshot().ownedSessionIds, [bot.sessionId, task.sessionId])
+  assert.deepEqual(restarted.snapshot().blockedSessionIds, [])
+  assert.deepEqual(state.persisted.get(task.sessionId), durable)
+  assert.equal(ctx.agents.get(task.sessionId), undefined)
+  assert.equal(state.leases, 0)
+})
+
+test('a cold close fences native admission, respects a newly attached agent, and releases its fence on rejection', async t => {
+  const model = fixture()
+  const { state, ctx } = model
+  const { runtime } = await makeRuntime(t, model)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  await runtime.close()
+  model.evict()
+  const { runtime: restarted } = await makeRuntime(t, model)
+
+  state.afterObservation = async (id, mode) => {
+    assert.equal(id, task.sessionId)
+    assert.equal(mode, 'all')
+    const { agent } = await ctx.sessionController.resolveAgent(id)
+    await assert.rejects(ctx.sessionController.prompt({ sessionId: id, requestId: 'racing-native-prompt', mode: 'queue', content: [{ type: 'text', text: 'Still a draft' }] }), { code: 'stale' })
+    agent.status = 'running'
+  }
+  const finish = taskAction('finishTask', task)
+  await assert.rejects(restarted.run(finish), { code: 'busy' })
+  assert.deepEqual(restarted.snapshot().blockedSessionIds, [])
+  assert.equal(state.leases, 0)
+  state.afterObservation = undefined
+  ctx.agents.get(task.sessionId).status = 'idle'
+  assert.deepEqual(await ctx.sessionController.prompt({
+    sessionId: task.sessionId, requestId: 'prompt-after-rejected-close', mode: 'queue',
+    content: [{ type: 'text', text: 'New input after recovery' }],
+  }), { accepted: true })
+  assert.deepEqual(await restarted.run(finish), { sessionId: task.sessionId })
 })
 
 test('a queued send behind a committing finish returns stale before native admission', async t => {

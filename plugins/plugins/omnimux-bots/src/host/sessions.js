@@ -6,12 +6,27 @@ function assertSession(header, sessionId) {
   }
 }
 
-async function observe(ctx, sessionId, signal) {
+async function observe(ctx, sessionId, signal, projectionMode = 'none') {
   try {
-    return await ctx.sessionQuery.observeSession(sessionId, { projectionMode: 'none', signal })
+    return await ctx.sessionQuery.observeSession(sessionId, { projectionMode, signal })
   } catch (cause) {
     if (cause?.code === 'SESSION_QUERY_SESSION_NOT_FOUND') return undefined
     throw cause
+  }
+}
+
+/** Read the pinned driver's inbox projection without attaching a cold Agent. */
+export async function hasPendingNativeInput(ctx, sessionId, signal) {
+  const observed = await observe(ctx, sessionId, signal, 'all')
+  try {
+    assertSession(observed?.header, sessionId)
+    const inbox = observed.projections?.values.inbox
+    if (!Array.isArray(inbox?.['next-turn']) || !Array.isArray(inbox?.['next-step'])) {
+      throw new BotError('unavailable', 'The native Bot inbox could not be verified.')
+    }
+    return inbox['next-turn'].length > 0 || inbox['next-step'].length > 0
+  } finally {
+    observed?.[Symbol.dispose]()
   }
 }
 
