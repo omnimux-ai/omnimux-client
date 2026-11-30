@@ -49,7 +49,7 @@ describe('Product library integration into Assets stage', () => {
     assert.match(stageJsx, /\{sourceTab === 'product' \? \(\s*<ProductCategoryNav\b/)
   })
 
-  it('renders the product grid through the products plugin and shares local asset styles', () => {
+  it('renders the product list through the products plugin single source of truth', () => {
     assert.match(productTabJsx, /from 'omnimux-products\/ui'/)
     assert.match(productTabJsx, /<ProductGrid\b/)
     assert.match(productTabJsx, /injectProductsStyles\(\)/)

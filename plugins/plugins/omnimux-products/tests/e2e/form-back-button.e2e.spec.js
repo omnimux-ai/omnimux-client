@@ -346,8 +346,8 @@ const REGION_INSPECT_FN = `
   }
 `
 
-describe('Product library list and edit page E2E', () => {
-  it('contains all cover ratios, isolates selection and returns from edit on real clicks', { timeout: 60_000 }, async () => {
+describe('ProductFormPage breadcrumb back button clickability E2E', () => {
+  it('keeps arrow back button and 产品库 crumb button out of PageHeader drag region and returns on real clicks', { timeout: 60_000 }, async () => {
     const bundledJs = await bundleAssetsWithProductForm()
     const html = buildTestHtml(bundledJs)
 
@@ -370,18 +370,18 @@ describe('Product library list and edit page E2E', () => {
     }
 
     const covers = [
-      { id: 'square', width: 480, height: 480, colour: [199, 117, 75, 255] },
-      { id: 'portrait', width: 300, height: 520, colour: [94, 139, 210, 255] },
-      { id: 'landscape', width: 640, height: 330, colour: [97, 163, 125, 255] },
-      { id: 'broken' },
+      { id: 'square', name: '料理锅', width: 480, height: 480, colour: [199, 117, 75, 255] },
+      { id: 'portrait', name: '香水', width: 300, height: 520, colour: [94, 139, 210, 255] },
+      { id: 'landscape', name: '剪辑工具', width: 640, height: 330, colour: [97, 163, 125, 255] },
+      { id: 'broken', name: '配件' },
     ]
     const images = new Map(covers.filter(({ width }) => width).map(({ id, width, height, colour }) => {
       const png = new PNG({ width, height })
       png.data.fill(Buffer.from(colour))
       return [id, PNG.sync.write(png)]
     }))
-    const list = [sampleDigitalProduct, ...covers.map(({ id }) => ({
-      id, name: { square: '料理锅', portrait: '香水', landscape: '剪辑工具', broken: '配件' }[id],
+    const list = [sampleDigitalProduct, ...covers.map(({ id, name }) => ({
+      id, name,
       kind: id === 'landscape' ? 'digital' : 'physical', cover: { kind: 'image', id: `med_${id}` },
     }))]
 
@@ -561,9 +561,9 @@ describe('Product library list and edit page E2E', () => {
         assert.equal(cards.length, 5)
         for (const { trayRatio } of cards) assert.ok(Math.abs(trayRatio - 1.6) < 0.01, `expected a 16:10 tray, got ${trayRatio}`)
         assert.ok(cards[0].fallback && cards[4].fallback, 'missing and failed covers retain their tray placeholders')
-        for (const [index, { id }] of covers.slice(0, 3).entries()) {
-          const { image } = cards[index + 1]
-          assert.equal(image.src, `/omnimux/products/${id}?preview=med_${id}`)
+        const pictured = cards.slice(1, 4)
+        assert.deepEqual(pictured.map(({ image }) => image.src), covers.slice(0, 3).map(({ id }) => `/omnimux/products/${id}?preview=med_${id}`))
+        for (const { image } of pictured) {
           assert.equal(image.fit, 'contain')
           assert.equal(image.loading, 'lazy')
           assert.equal(image.decoding, 'async')
