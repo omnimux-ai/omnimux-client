@@ -293,6 +293,47 @@ test('saving refreshes the list even while a prior poll is pending', async () =>
   })
 })
 
+test('showing a hidden product tab refreshes immediately despite an unfinished poll', async () => {
+  await withStore(async ({ library, dispatcher }) => {
+    const product = library.add({ name: '原商品' })
+    let releasePoll
+    let delayedPoll = false
+    const visibility = { visible: true }
+    const mounted = mount({
+      async dispatch(req) {
+        const result = await dispatcher.dispatch(req)
+        if (delayedPoll) {
+          delayedPoll = false
+          await new Promise((resolve) => { releasePoll = resolve })
+        }
+        return result
+      },
+    }, visibility)
+    const name = () => find(mounted.render(false), component('ProductGrid')).props.products[0].name
+    await mounted.flush()
+    assert.equal(name(), '原商品')
+
+    library.update(product.id, { name: '旧轮询结果' })
+    delayedPoll = true
+    mounted.refresh()
+    await mounted.flush()
+    assert.equal(typeof releasePoll, 'function')
+
+    visibility.visible = false
+    mounted.render()
+    library.update(product.id, { name: '重新打开后的名称' })
+    visibility.visible = true
+    mounted.render()
+    await mounted.flush()
+    assert.equal(name(), '重新打开后的名称')
+
+    releasePoll()
+    await mounted.flush()
+    assert.equal(name(), '重新打开后的名称')
+    mounted.unmount()
+  })
+})
+
 test('the list view stays mounted behind the sub-screen so filters survive the round trip', async () => {
   await withStore(async ({ library, dispatcher }) => {
     library.add({ name: '实体商品', kind: 'physical' })

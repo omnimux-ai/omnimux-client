@@ -80,7 +80,7 @@ export function ProductTab(props) {
   }, [])
 
   const refreshState = useCallback(async () => {
-    // A refresh after a save or delete supersedes an earlier poll.
+    // Showing the tab or completing a write supersedes an earlier poll.
     const request = Symbol()
     activeRefresh.current = request
     try {
@@ -107,7 +107,7 @@ export function ProductTab(props) {
     const poll = () => {
       if (!activeRefresh.current) void refreshState()
     }
-    poll()
+    void refreshState()
     const timer = setInterval(poll, POLL_MS)
     return () => { clearInterval(timer) }
   }, [visible, refreshState])
