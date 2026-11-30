@@ -10,6 +10,7 @@ import {
   describeLoginGate,
   runLoginGateIntent,
 } from './login-gate-view.js'
+import { OnboardingLoginDialog } from './OnboardingLoginDialog.jsx'
 import { injectHubStyles } from './styles.js'
 
 function GateBrandLogo() {
@@ -45,13 +46,13 @@ export function LoginGate({ t }) {
   const allowBackdropDismiss = view.phase !== 'starting' && view.phase !== 'waiting'
 
   useEffect(() => {
-    if (!view.visible || !allowBackdropDismiss) return undefined
+    if (!view.visible || !allowBackdropDismiss || gate.onboarding) return undefined
     const onKey = (event) => {
       if (event.key === 'Escape') cancel()
     }
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey) }
-  }, [view.visible, allowBackdropDismiss])
+  }, [view.visible, allowBackdropDismiss, gate.onboarding])
 
   if (!view.visible) return null
   if (typeof document === 'undefined' || !document.body) return null
@@ -64,6 +65,10 @@ export function LoginGate({ t }) {
 
   const onCta = () => {
     runLoginGateIntent(view, { begin, retry, openUrl: openVerificationUrl })
+  }
+
+  if (gate.onboarding) {
+    return <OnboardingLoginDialog t={t} view={view} failedDetail={failedDetail} onAction={onCta} onClose={() => { cancel() }} />
   }
 
   return createPortal(

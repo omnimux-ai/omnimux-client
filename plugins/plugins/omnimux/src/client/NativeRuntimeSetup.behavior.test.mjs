@@ -63,7 +63,7 @@ const t = (key, params) => {
 }
 
 const stub = {
-  Button: ({ children, variant: _variant, loading: _loading, ...rest }) => React.createElement('button', rest, children),
+  Button: React.forwardRef(({ children, variant: _variant, loading: _loading, ...rest }, ref) => React.createElement('button', { ...rest, ref }, children)),
   ConfirmModal: ({ open, title, message, onConfirm, onClose, cancelLabel, confirmLabel }) => (
     open ? React.createElement('div', { role: 'dialog', 'aria-label': title },
       message,
@@ -210,12 +210,15 @@ test('offers OmniMux sign-in on entry even with a stored DeepSeek credential', a
   let pending
   window.__omnimuxAuth = { ensureLogin: async (options) => { pending = options } }
 
-  await click(byText(document, '登录 OmniMux'))
+  const signIn = byText(document, '登录 OmniMux')
+  await click(signIn)
   assert.equal(pending.kind, 'explicit')
+  assert.equal(pending.reason, 'desktop-onboarding')
   assert.equal(pending.keepOnRetry, true)
   assert.equal(calls.some(call => call.path === '/omnimux/runtime/mode'), false)
   await act(async () => { pending.onCancel('cancelled') })
-  assert.equal(byText(document, '登录 OmniMux').disabled, false)
+  assert.equal(signIn.disabled, false)
+  assert.equal(document.activeElement, signIn)
 
   await click(byText(document, '登录 OmniMux'))
   await act(async () => { pending.onSuccess({ logged_in: true }) })

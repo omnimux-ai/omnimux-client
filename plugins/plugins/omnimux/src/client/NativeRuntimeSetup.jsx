@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from 'dsh-ui-kit'
+import { DESKTOP_ONBOARDING_LOGIN_REASON } from './auth-gate.js'
 import { useOmnimuxAuth } from './use-omnimux-auth.js'
 import { AgentPanel } from './RuntimeModeSection.jsx'
 import { TextKeyPanel } from './TextKeyPanel.jsx'
@@ -42,6 +43,15 @@ export function NativeRuntimeSetup({
   const [dismissed, setDismissed] = useState(false)
   const [completed, setCompleted] = useState(false)
   const finishing = useRef(false)
+  const signInButton = useRef(null)
+  const restoreSignInFocus = useRef(false)
+
+  useLayoutEffect(() => {
+    if (busy || !restoreSignInFocus.current) return
+    restoreSignInFocus.current = false
+    // The modal may have closed while this button was still disabled.
+    signInButton.current?.focus({ preventScroll: true })
+  }, [busy])
 
   const canAcknowledge = ready || dismissed || completed
   useEffect(() => { injectHubStyles() }, [])
@@ -83,17 +93,21 @@ export function NativeRuntimeSetup({
       return
     }
     setBusy(true)
-    const loginFailed = () => { setBusy(false); setError(t('runtime.error')) }
+    const returnToSignIn = () => {
+      restoreSignInFocus.current = true
+      setBusy(false)
+    }
+    const loginFailed = () => { returnToSignIn(); setError(t('runtime.error')) }
     void gate.ensureLogin({
       kind: 'explicit',
-      reason: 'desktop-onboarding',
+      reason: DESKTOP_ONBOARDING_LOGIN_REASON,
       keepOnRetry: true,
       onSuccess: (profile) => {
         if (profile?.logged_in !== true) { loginFailed(); return }
         void recheck()
         completeOfficial()
       },
-      onCancel: () => { setBusy(false) },
+      onCancel: returnToSignIn,
     }).catch(loginFailed)
   }
 
@@ -120,6 +134,7 @@ export function NativeRuntimeSetup({
         {official && <div className="omnimux-native-runtime-actions">
           <div>
             <Button
+              ref={signInButton}
               variant="primary"
               className="omnimux-native-runtime-signin"
               disabled={busy || auth.phase === 'checking'}
