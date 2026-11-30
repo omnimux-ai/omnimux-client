@@ -216,25 +216,28 @@ function beginLogin(reason) {
     currentLogin.cancel()
     currentLogin = null
   }
-  currentLogin = impl.runLogin({
+  const attempt = impl.runLogin({
     onSuccess: (profile) => {
+      if (currentLogin !== attempt) return
+      currentLogin = null
       resolveAll(profile)
     },
     onState: (phase, detail = {}) => {
+      if (currentLogin !== attempt) return
       if (phase === 'starting' || phase === 'waiting') {
-        if (currentLogin === null) return
         setState({ phase, ...detail, reason })
         return
       }
       if (phase === 'denied' || phase === 'expired' || phase === 'error') {
-        if (currentLogin === null) return
+        currentLogin = null
+        attempt.cancel()
         rejectIntents(phase, true)
         setState({ phase, ...detail, reason })
-        currentLogin = null
       }
     },
   })
-  currentLogin.start()
+  currentLogin = attempt
+  attempt.start()
 }
 
 /**

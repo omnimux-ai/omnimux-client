@@ -60,6 +60,7 @@ export function DesktopOnboarding({ bridge, content, zh, renderSurface, renderLo
   const [error, setError] = useState('')
   const [revision, refresh] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [accountHandoffFailed, setAccountHandoffFailed] = useState(false)
   const surface = (children: ReactNode) => <>{renderSurface(children)}<OnboardingStyleScope /></>
   const loading = () => <>{renderLoading()}<OnboardingStyleScope /></>
   useEffect(() => {
@@ -73,18 +74,25 @@ export function DesktopOnboarding({ bridge, content, zh, renderSurface, renderLo
   }, [bridge, revision])
   const accountProfile = snapshot?.accountPending && !snapshot.required ? snapshot.profile : undefined
   const restartPending = snapshot?.restartPending === true
-  const acknowledgeAccount = useCallback(async () => {
+  const acknowledgeAccount = useCallback(async (runtimeOwnsSetup = false) => {
     if (accountProfile === undefined) return false
     try {
       await bridge.dismissAccount(accountProfile)
       setSnapshot(restartPending ? pendingSnapshot(await bridge.read()) : null)
       return true
     } catch (cause) {
-      setError(String(cause))
+      if (runtimeOwnsSetup) {
+        setAccountHandoffFailed(true)
+        setSnapshot(current => current?.profile === accountProfile
+          ? pendingSnapshot({ ...current, accountPending: false })
+          : current)
+      } else {
+        setError(String(cause))
+      }
       return false
     }
   }, [bridge, accountProfile, restartPending])
-  const onRuntimeReady = useCallback(() => { void acknowledgeAccount() }, [acknowledgeAccount])
+  const onRuntimeReady = useCallback(() => { void acknowledgeAccount(true) }, [acknowledgeAccount])
   if (error) return surface(<div role="alert" style={{ padding: 48 }}>
     <p>{error}</p><Button onClick={() => { setError(''); setSnapshot(undefined); refresh(value => value + 1) }}>{zh ? '重试' : 'Retry'}</Button>
   </div>)
@@ -112,7 +120,9 @@ export function DesktopOnboarding({ bridge, content, zh, renderSurface, renderLo
     catch (cause) { setError(String(cause)) }
     finally { setBusy(false) }
   }
-  return <>{runtime}{restartPending && !accountProfile ? <Toast tone="success" holdMs={8000}
+  return <>{runtime}{accountHandoffFailed ? <Toast holdMs={8000}
+    text={zh ? '无法保存桌面引导状态。' : 'Could not save desktop onboarding progress.'}
+    onDone={() => { setAccountHandoffFailed(false) }} /> : restartPending && !accountProfile ? <Toast tone="success" holdMs={8000}
     text={zh ? '桌面设置已保存，下次重启后生效。' : 'Desktop settings saved. They will take effect after restarting.'}
     actions={[{ label: zh ? '立即重启' : 'Restart now', onClick: () => { void apply() } }]}
     onDone={() => { setSnapshot(null) }} /> : null}</>

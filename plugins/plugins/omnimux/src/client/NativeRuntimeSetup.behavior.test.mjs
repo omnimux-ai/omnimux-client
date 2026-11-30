@@ -96,8 +96,8 @@ async function loadSetup() {
 
 const Setup = await loadSetup()
 
-function createScope(values = {}) {
-  const snapshot = { status: 'ready', value: { ...values }, writable: true }
+function createScope(values = {}, user = {}) {
+  const snapshot = { status: 'ready', value: { ...values }, user, writable: true }
   return {
     getSnapshot: () => snapshot,
     subscribe: () => () => {},
@@ -131,7 +131,7 @@ function installFetch({ agents = [], modeError = '', onMode, oauthHandlers = nul
   return calls
 }
 
-async function renderSetup(values = {}, props = {}) {
+async function renderSetup(values = {}, props = {}, user = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://127.0.0.1/' })
   globalThis.window = dom.window
   globalThis.document = dom.window.document
@@ -140,7 +140,7 @@ async function renderSetup(values = {}, props = {}) {
   const container = document.createElement('main')
   document.body.appendChild(container)
   const root = createRoot(container)
-  const scope = createScope(values)
+  const scope = createScope(values, user)
   await act(async () => {
     root.render(React.createElement(Setup, { t, scope, renderSurface: (children) => children, accountStatus: 'signed-out', ...props }))
   })
@@ -185,6 +185,17 @@ test('hides for every configured channel and renders the fresh-install page', as
   assert.ok(byText(document, '本地 Agent'))
   assert.ok(byText(document, '使用自己的 Key'))
   await act(async () => { root.unmount() })
+})
+
+test('distinguishes saved scenario choices from resolved schema defaults', async () => {
+  const scenarioBindings = { analysis: { channel: 'official' } }
+  const fresh = await renderSetup({ scenarioBindings })
+  assert.ok(byText(fresh.document, '登录 OmniMux'))
+  await act(async () => { fresh.root.unmount() })
+  const configured = await renderSetup({ scenarioBindings }, {}, { scenarioBindings })
+  const visible = Boolean(configured.document.querySelector('[data-omnimux-native-runtime]'))
+  await act(async () => { configured.root.unmount() })
+  assert.equal(visible, false)
 })
 
 test('offers OmniMux sign-in on entry even with a stored DeepSeek credential', async () => {

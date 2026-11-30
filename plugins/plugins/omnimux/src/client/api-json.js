@@ -4,6 +4,7 @@
  * @param {{
  *   method?: string,
  *   body?: unknown,
+ *   signal?: AbortSignal,
  *   pick?: (raw: unknown) => unknown,
  *   requireJson?: boolean,
  *   notMounted?: string,
@@ -14,6 +15,7 @@ export async function jsonRequest(path, opts = {}) {
     method: opts.method ?? 'GET',
     headers: opts.body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    ...(opts.signal ? { signal: opts.signal } : {}),
   })
   const contentType = response.headers.get('content-type') || ''
   if (opts.requireJson && !contentType.includes('json')) {

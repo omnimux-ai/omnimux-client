@@ -30,37 +30,33 @@ export function runLogin(opts = {}) {
 
   function stop() {
     if (timer !== null) {
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
       timer = null
     }
   }
 
   function schedulePoll(delaySec) {
-    stop()
     const delay = Math.max(1, Number(delaySec) || 5) * 1000
-    timer = window.setInterval(async () => {
+    timer = window.setTimeout(async () => {
+      timer = null
       if (cancelled || flowId === '') return
       try {
         const result = await pollLogin(flowId)
         if (cancelled) return
-        if (result.body?.logged_in) {
+        if (result.ok && result.body?.logged_in === true) {
           onSuccess(result.body)
-          stop()
           return
         }
         const kind = result.body?.kind
         if (kind === 'pending' || kind === 'slow_down') {
-          if (result.body?.interval) schedulePoll(result.body.interval)
+          schedulePoll(result.body.interval ?? delaySec)
           return
         }
-        // Any other kind / a 4xx is terminal.
         if (result.status === 403 || kind === 'denied') onState('denied', { detail: result.body?.error })
         else if (result.status === 410 || kind === 'expired') onState('expired', { detail: result.body?.error })
         else onState('error', { detail: result.body?.error || `HTTP ${String(result.status)}` })
-        stop()
       } catch (error) {
         if (!cancelled) onState('error', { detail: error instanceof Error ? error.message : 'poll failed' })
-        stop()
       }
     }, delay)
   }

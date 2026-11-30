@@ -20,7 +20,7 @@ afterEach(() => { vi.unstubAllGlobals() })
 
 function fixture(signedIn: boolean, required = false, failDismiss = false, overrides = {}) {
   const snapshot = { profile: 'work', required, accountPending: !required, edition: 'desktop', restartPending: false, input: { platform: 'darwin' }, ...overrides }
-  hooks.values = [snapshot, '', 0, false]; hooks.setters = []; hooks.effects = []
+  hooks.values = [snapshot, '', 0, false, false]; hooks.setters = []; hooks.effects = []
   const bridge = {
     read: vi.fn(async (): Promise<typeof snapshot | null> => snapshot), finish: vi.fn(async () => {}),
     dismissAccount: vi.fn(async () => { if (failDismiss) throw new Error('save failed') }),
@@ -40,7 +40,7 @@ function fixture(signedIn: boolean, required = false, failDismiss = false, overr
     openLogin, renderNext, renderLoading, renderSlot, renderNavigation: vi.fn(), renderSurface: (value: unknown) => value }
   const result = Component(props)
   const renderWithSnapshot = (value: unknown) => {
-    hooks.values = [value, '', 0, false]
+    hooks.values = [value, '', 0, false, false]
     return Component(props)
   }
   const renderFallback = () => {
@@ -169,6 +169,17 @@ it('uses the runtime slot after native setup even with a stored DeepSeek credent
   const { owner } = view.result.props.children[0]
   owner.onRuntimeReady()
   await vi.waitFor(() => expect(view.bridge.dismissAccount).toHaveBeenCalledExactlyOnceWith('work'))
+  expect(view.openLogin).not.toHaveBeenCalled()
+})
+
+it('keeps the OmniMux continuation visible when clearing the Desktop handoff fails', async () => {
+  const view = fixture(false, false, true, { edition: 'next' })
+  view.result.props.children[0].owner.onRuntimeReady()
+  await vi.waitFor(() => expect(view.bridge.dismissAccount).toHaveBeenCalledOnce())
+  expect(hooks.setters[1]).not.toHaveBeenCalled()
+  expect(hooks.setters[0]).toHaveBeenCalledOnce()
+  expect(hooks.setters[0]!.mock.calls[0]![0](view.snapshot)).toBeNull()
+  expect(hooks.setters[4]).toHaveBeenCalledWith(true)
   expect(view.openLogin).not.toHaveBeenCalled()
 })
 

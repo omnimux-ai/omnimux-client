@@ -18,6 +18,7 @@ import {
 } from './auth-gate.js'
 import { describeLoginGate } from './login-gate-view.js'
 import { logout, peekStatusCache, rememberLoggedInStatus, resetStatusCache } from './api-auth.js'
+import { runLogin } from './use-omnimux-auth.js'
 
 /**
  * A controllable fake device flow. `start()` drives the gate into `waiting`
@@ -201,6 +202,64 @@ describe('auth-gate store', () => {
     run.captured().onState('expired', { detail: 'late' })
     assert.deepEqual(cancelled, ['expired'])
     assert.equal(getSnapshot().phase, 'expired')
+  })
+
+  it('keeps one poll in flight and completes first-run sign-in from the retried flow', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+    const previousWindow = globalThis.window
+    globalThis.window = { setInterval, clearInterval, setTimeout, clearTimeout, open() {} }
+    t.after(() => { globalThis.window = previousWindow; resetAuthGate() })
+    const polls = []
+    let flow = 0
+    t.mock.method(globalThis, 'fetch', async (path, request) => {
+      if (path === '/omnimux/auth/login') {
+        return Response.json({ flow_id: `flow-${++flow}`, interval: 1 })
+      }
+      assert.equal(path, '/omnimux/auth/poll')
+      return new Promise(resolve => {
+        polls.push({ flowId: JSON.parse(request.body).flow_id, resolve })
+      })
+    })
+    const flush = () => new Promise(resolve => setImmediate(resolve))
+    const gate = installAuthGlobal({}, {
+      getStatus: async () => ({ ok: true, status: 200, body: { logged_in: false } }),
+      runLogin,
+    })
+    resetAuthGate()
+    const completed = []
+    await gate.ensureLogin({ kind: 'explicit', keepOnRetry: true, onSuccess: profile => completed.push(profile.id) })
+    gate.begin()
+    await flush()
+    t.mock.timers.tick(1000)
+    assert.deepEqual(polls.map(poll => poll.flowId), ['flow-1'])
+    t.mock.timers.tick(2000)
+    assert.equal(polls.length, 1)
+    polls[0].resolve(Response.json({ kind: 'expired' }, { status: 410 }))
+    await flush()
+    assert.equal(gate.getSnapshot().phase, 'expired')
+    gate.retry()
+    await flush()
+    t.mock.timers.tick(1000)
+    assert.deepEqual(polls.map(poll => poll.flowId), ['flow-1', 'flow-2'])
+    polls[1].resolve(Response.json({ logged_in: true, id: 2 }))
+    await flush()
+    assert.deepEqual(completed, [2])
+    assert.equal(gate.getSnapshot().phase, 'closed')
+  })
+
+  it('ignores the old flow completion after the user starts a retry', async () => {
+    const { gate, run } = install({ loggedIn: false })
+    const completed = []
+    await gate.ensureLogin({ kind: 'explicit', keepOnRetry: true, onSuccess: profile => completed.push(profile.id) })
+    gate.begin()
+    const previous = run.captured()
+    previous.onState('error')
+    gate.retry()
+    previous.onSuccess({ logged_in: true, id: 1 })
+    assert.equal(gate.getSnapshot().phase, 'waiting')
+    assert.deepEqual(completed, [])
+    run.captured().onSuccess({ logged_in: true, id: 2 })
+    assert.deepEqual(completed, [2])
   })
 
   it('status read failure is treated as needs-login (opens the gate)', async () => {

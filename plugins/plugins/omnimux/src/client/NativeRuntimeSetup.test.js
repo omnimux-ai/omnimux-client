@@ -27,7 +27,7 @@ describe('NativeRuntimeSetup (#77)', () => {
     assert.equal(hasAnyChannelChoice({ runtimeKeyEndpoint: 'https://example.test' }), true)
     assert.equal(hasAnyChannelChoice({ runtimeMode: '', runtimeAgentId: '', byokProviders: [], runtimeKeyEndpoint: '' }), false)
     assert.equal(describeRuntimeGuide({}).visible, true)
-    assert.match(source, /if \(!ready \|\| dismissed \|\| completed \|\| hasAnyChannelChoice\(value\)\) return null/)
+    assert.match(source, /if \(!ready \|\| dismissed \|\| completed \|\| hasAnyChannelChoice\(value, snapshot\.user\)\) return null/)
   })
 
   it('provides official signed-out and signed-in actions through the auth gate', () => {

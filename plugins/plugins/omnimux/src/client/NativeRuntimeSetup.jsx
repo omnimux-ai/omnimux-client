@@ -96,7 +96,7 @@ export function NativeRuntimeSetup({
     }).catch(loginFailed)
   }
 
-  if (!ready || dismissed || completed || hasAnyChannelChoice(value)) return null
+  if (!ready || dismissed || completed || hasAnyChannelChoice(value, snapshot.user)) return null
 
   const official = mode === 'official'
   const loggedIn = auth.phase === 'ready'
