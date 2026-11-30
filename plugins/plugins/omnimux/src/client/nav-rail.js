@@ -175,6 +175,11 @@ html[${NAV_RAIL_ACTIVE_ATTR}="1"] #root:not(:has([role="dialog"][aria-modal="tru
   overflow: visible;
 }
 
+/* The rail's flex layout overrides the browser's default [hidden] style. */
+#${NAV_RAIL_ID}[data-omnimux-nav-rail="1"][hidden] {
+  display: none;
+}
+
 #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"]::after {
   content: "";
   position: absolute;

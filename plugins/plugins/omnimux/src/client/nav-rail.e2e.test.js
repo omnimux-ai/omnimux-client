@@ -666,6 +666,53 @@ test('Chromium E2E：「更多」菜单固定按钮对齐/分隔线保留、左�
   assert.equal(metrics.remainingAfterContextUnpin, metrics.railMetrics.pinnedCount - 1)
 })
 
+test('Chromium E2E: onboarding hides the navigation rail until the workbench opens', () => {
+  const metrics = runStyleDomProbe({
+    name: 'nav-rail-onboarding-e2e',
+    styles: HOST_CSS,
+    html: buildE2eHtml(),
+    waitForCompletion: true,
+    measure: () => {
+      const root = document.getElementById('root')
+      const rail = document.getElementById('omnimux-nav-rail')
+      const home = rail.querySelector('[data-omnimux-rail-item="home"]')
+      const edgeY = home.getBoundingClientRect().top + 8
+      const measureRail = () => {
+        home.focus()
+        return {
+          hidden: rail.hidden,
+          display: getComputedStyle(rail).display,
+          homeWidth: home.getBoundingClientRect().width,
+          homeFocusable: document.activeElement === home,
+          hitsRail: rail.contains(document.elementFromPoint(1, edgeY)),
+          rootLeft: root.getBoundingClientRect().left,
+        }
+      }
+
+      const guide = document.createElement('div')
+      guide.setAttribute('data-omnimux-native-runtime', '')
+      document.body.append(guide)
+      root.inert = true
+      queueMicrotask(() => {
+        const onboarding = measureRail()
+        guide.remove()
+        root.inert = false
+        queueMicrotask(() => {
+          document.title = 'RESULT:' + JSON.stringify({ done: true, onboarding, workbench: measureRail() })
+        })
+      })
+      return { done: false }
+    },
+  })
+
+  assert.deepEqual(metrics.onboarding, {
+    hidden: true, display: 'none', homeWidth: 0, homeFocusable: false, hitsRail: false, rootLeft: 0,
+  })
+  assert.deepEqual(metrics.workbench, {
+    hidden: false, display: 'flex', homeWidth: 36, homeFocusable: true, hitsRail: true, rootLeft: 52,
+  })
+})
+
 test('Chromium E2E：动态检测到更新时显现更新按钮并更新文案，更新消失后恢复隐藏', () => {
   const metrics = runStyleDomProbe({
     name: 'nav-rail-update-toggle-e2e',
