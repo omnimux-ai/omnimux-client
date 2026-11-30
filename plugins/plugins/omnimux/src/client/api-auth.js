@@ -58,7 +58,7 @@ export function pickPublic(raw) {
 
 /**
  * @param {string} path
- * @param {{ method?: string, body?: unknown }} [opts]
+ * @param {{ method?: string, body?: unknown, signal?: AbortSignal }} [opts]
  */
 export async function authRequest(path, opts = {}) {
   const result = await jsonRequest(path, {
@@ -164,7 +164,10 @@ function rememberStatusResult(result, generation) {
  */
 export function getStatus(verify = false) {
   const generation = statusGeneration
-  return authRequest(verify ? '/omnimux/auth/status?verify=1' : '/omnimux/auth/status').then(
+  const request = verify
+    ? authRequest('/omnimux/auth/status?verify=1')
+    : authRequest('/omnimux/auth/status', { signal: AbortSignal.timeout(5_000) })
+  return request.then(
     (result) => {
       rememberStatusResult(result, generation)
       return result
@@ -182,11 +185,11 @@ export function getStatus(verify = false) {
 export function getStatusCached() {
   if (statusCache) return Promise.resolve(statusCache)
   if (statusInflight) return statusInflight
-  const started = getStatus(false)
-  statusInflight = started.finally(() => {
-    if (statusInflight === started) statusInflight = null
+  const pending = getStatus(false).finally(() => {
+    if (statusInflight === pending) statusInflight = null
   })
-  return statusInflight
+  statusInflight = pending
+  return pending
 }
 
 /** The Host uses this exact code to signal "sign in to OmniMux first". */
@@ -243,15 +246,23 @@ export function authGuard(fn) {
   }
 }
 
-export function startLogin() {
-  return authRequest('/omnimux/auth/login', { method: 'POST' })
+/** Bounds device requests even when the connection to the Host stalls. */
+function deviceRequestSignal(signal) {
+  const timeout = AbortSignal.timeout(20_000)
+  return signal ? AbortSignal.any([signal, timeout]) : timeout
+}
+
+/** @param {AbortSignal} [signal] */
+export function startLogin(signal) {
+  return authRequest('/omnimux/auth/login', { method: 'POST', signal: deviceRequestSignal(signal) })
 }
 
 /**
  * @param {string} flowId
+ * @param {AbortSignal} [signal]
  */
-export function pollLogin(flowId) {
-  return authRequest('/omnimux/auth/poll', { method: 'POST', body: { flow_id: flowId } })
+export function pollLogin(flowId, signal) {
+  return authRequest('/omnimux/auth/poll', { method: 'POST', body: { flow_id: flowId }, signal: deviceRequestSignal(signal) })
 }
 
 export function logout() {

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { hasAnyChannelChoice, describeRuntimeGuide } from './runtime-guide-view.js'
+import { hasAnyChannelChoice } from '../settings/runtime-mode.js'
+import { describeRuntimeGuide } from './runtime-guide-view.js'
 import { zh, en } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -27,7 +28,7 @@ describe('NativeRuntimeSetup (#77)', () => {
     assert.equal(hasAnyChannelChoice({ runtimeKeyEndpoint: 'https://example.test' }), true)
     assert.equal(hasAnyChannelChoice({ runtimeMode: '', runtimeAgentId: '', byokProviders: [], runtimeKeyEndpoint: '' }), false)
     assert.equal(describeRuntimeGuide({}).visible, true)
-    assert.match(source, /if \(!ready \|\| dismissed \|\| completed \|\| hasAnyChannelChoice\(value\)\) return null/)
+    assert.match(source, /ready && hasAnyChannelChoice\(value, snapshot\.user\)/)
   })
 
   it('provides official signed-out and signed-in actions through the auth gate', () => {
@@ -52,12 +53,12 @@ describe('NativeRuntimeSetup (#77)', () => {
     assert.doesNotMatch(source, /finish\('official',\s*\{\s*dismiss:\s*true\s*\}\)/)
     assert.doesNotMatch(source, /runtimeMode.*skip/i)
     assert.match(styles, /\.omnimux-native-runtime-page/)
-    assert.match(styles, /\.omnimux-native-runtime-cards/)
+    assert.match(styles, /\.omnimux-native-runtime-alternatives/)
   })
 
   it('returns null after a successful mode write', () => {
     assert.match(source, /setCompleted\(true\)/)
-    assert.match(source, /completed \|\| hasAnyChannelChoice/)
+    assert.match(source, /if \(dismissed \|\| completed \|\|/)
     assert.match(source, /data-omnimux-native-runtime/)
     assert.doesNotMatch(source, /createPortal/)
   })

@@ -299,6 +299,24 @@ describe('byok routes', () => {
     assert.equal(settings.value.runtimeMode, 'key')
     assert.equal(settings.revision, 2)
   })
+  it('first-run sign-in saves official only when no model source exists', async () => {
+    for (const user of [{}, { runtimeMode: 'agent', runtimeAgentId: 'codex' }, { scenarioBindings: { analysis: { channel: 'official' } } }]) {
+      const settings = fakeSettings(user)
+      const describe = settings.describe
+      settings.describe = () => describe().map(descriptor => ({ ...descriptor, user }))
+      const handlers = register({ settings, credentials: fakeCredentials() })
+      const res = fakeRes()
+      await handlers.get('/omnimux/runtime/mode')(fakeReq('PUT', { mode: 'official', ifUnconfigured: true }), res)
+      assert.equal(res.status, 200)
+      if (Object.keys(user).length) {
+        assert.deepEqual(res.body(), { ok: true, alreadyConfigured: true })
+        assert.deepEqual(settings.updates, [])
+      } else {
+        assert.deepEqual(res.body(), { ok: true, mode: 'official' })
+        assert.deepEqual(settings.updates, [{ runtimeMode: 'official' }])
+      }
+    }
+  })
   it('runtime mode endpoint rejects an unknown choice', async () => {
     const settings = fakeSettings()
     const handlers = register({ settings, credentials: fakeCredentials() })

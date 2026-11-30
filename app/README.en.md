@@ -118,7 +118,7 @@ Ordinary users can start with the [user guide](docs/user-guide.en.md); the devel
 
 ### First-run setup, browser access, and LAN exposure
 
-On the normal first launch of each uninitialized profile, Desktop shows its native Setup Wizard first. It can configure the window mode and system material, plugin marketplace, notifications, whether to open the system default browser automatically, and the Web access scope; it can also be skipped. The Host and main window do not start until the wizard is completed or skipped. Completion or skip state is recorded separately for each profile; an explicit recovery launch still enters Recovery Assistant first.
+On a normal first launch, the main window offers OmniMux sign-in when no model source is configured. You can also connect a local agent, use your own API key, or skip for this launch. Reopen the six-page desktop setup from **Settings → Desktop settings → General → Setup wizard**. Completing or skipping those pages leads to the same main-window flow. See [Desktop onboarding](dsh-desktop-next/README.md#usage).
 
 The Web service listens on the local loopback interface by default. When **Open in browser** is enabled, Desktop hands the page to the system default browser after the Web service is actually ready; this preference does not change the listener exposure. **Desktop settings** shows the actual local URL below the control. LAN access is a separate opt-in setting and exposes the currently available LAN URLs when enabled.
 

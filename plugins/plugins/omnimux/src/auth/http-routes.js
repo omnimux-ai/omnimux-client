@@ -82,7 +82,13 @@ export function createAuthDispatcher(deps) {
     fetcher,
   })
   const superseded = () => ({ status: 410, body: { kind: 'expired', error: 'login flow superseded' } })
+  let loginGeneration = 0
   let credentialMutation = Promise.resolve()
+
+  function deviceRequestSignal(signal, timeoutMs = 10_000) {
+    const deadline = AbortSignal.timeout(timeoutMs)
+    return signal ? AbortSignal.any([signal, deadline]) : deadline
+  }
 
   function mutateCredential(change) {
     const next = credentialMutation.then(change)
@@ -92,7 +98,7 @@ export function createAuthDispatcher(deps) {
   }
 
   /**
-   * @param {{ method: string, url: string, body?: unknown }} req
+   * @param {{ method: string, url: string, body?: unknown, signal?: AbortSignal }} req
    */
   async function dispatch(req) {
     const url = new URL(req.url, 'http://127.0.0.1')
@@ -152,8 +158,13 @@ export function createAuthDispatcher(deps) {
     }
 
     if (method === 'POST' && path === '/omnimux/auth/login') {
+      if (req.signal?.aborted) return superseded()
+      // The Host stores one signed-in account. A newer sign-in replaces the pending flow.
+      const generation = ++loginGeneration
+      deps.pending.clear()
       try {
-        const started = await startDeviceLogin({ fetcher, siteBaseUrl, clientName })
+        const started = await startDeviceLogin({ fetcher, siteBaseUrl, clientName, signal: deviceRequestSignal(req.signal) })
+        if (generation !== loginGeneration || req.signal?.aborted) return superseded()
         const flowId = deps.pending.save({
           deviceCode: started.deviceCode,
           expiresAt: Date.now() + started.expiresIn * 1000,
@@ -181,30 +192,40 @@ export function createAuthDispatcher(deps) {
       const pending = flowId ? deps.pending.get(flowId) : undefined
       if (!pending) return { status: 404, body: { kind: 'expired', error: 'login flow not found or expired' } }
       const revision = identity.getRevision()
+      const generation = loginGeneration
+      const isPending = () => generation === loginGeneration && !req.signal?.aborted
+        && revision === identity.getRevision() && deps.pending.get(flowId) === pending
+      if (!isPending()) return superseded()
+      const signal = deviceRequestSignal(req.signal)
       const polled = await pollDeviceToken({
         fetcher,
         siteBaseUrl: pending.siteBaseUrl,
         deviceCode: pending.deviceCode,
+        signal,
       })
-      if (revision !== identity.getRevision() || deps.pending.get(flowId) !== pending) return superseded()
+      if (!isPending()) return superseded()
+      if (signal.aborted) return { status: 504, body: { error: 'device token request timed out' } }
       if (polled.kind === 'success') {
-        deps.pending.remove(flowId)
-        const loginRevision = identity.invalidate()
-        await mutateCredential(() => {
-          if (identity.getRevision() !== loginRevision) return
-          return deps.store.set(polled.accessToken, { userId: polled.userId, baseUrl: pending.siteBaseUrl })
-        })
-        if (identity.getRevision() !== loginRevision) return superseded()
         let profile = { id: polled.userId || undefined, username: polled.username || undefined }
         try {
           profile = await fetchSelf({
             fetcher,
             siteBaseUrl: pending.siteBaseUrl,
             token: polled.accessToken,
+            signal: deviceRequestSignal(req.signal, 5_000),
           })
         } catch {
-          // token is stored; profile can fill in on the next verify
+          // The token exchange already provides a profile fallback.
         }
+        const loginRevision = await mutateCredential(async () => {
+          // The flow can be cancelled during profile lookup or while a queued write runs.
+          if (!isPending()) return undefined
+          deps.pending.remove(flowId)
+          const acceptedRevision = identity.invalidate()
+          await deps.store.set(polled.accessToken, { userId: polled.userId, baseUrl: pending.siteBaseUrl })
+          return acceptedRevision
+        })
+        if (loginRevision === undefined || identity.getRevision() !== loginRevision) return superseded()
         const current = await identity.isCurrent(loginRevision, polled.accessToken.trim())
         const shadowed = !current && (await deps.store.describe()).source === 'env'
         if (identity.getRevision() !== loginRevision || (!current && !shadowed)) return superseded()
@@ -236,6 +257,7 @@ export function createAuthDispatcher(deps) {
     }
 
     if (method === 'POST' && path === '/omnimux/auth/logout') {
+      loginGeneration++
       identity.invalidate()
       deps.pending.clear()
       await mutateCredential(() => deps.store.unset())
@@ -268,6 +290,9 @@ export function registerAuthRoutes(webServer, dispatcher, deps = {}) {
     path,
     auth: 'required',
     async handler(req, res, peer) {
+      const controller = new AbortController()
+      const onClose = () => { if (!res.writableEnded) controller.abort() }
+      res.once?.('close', onClose)
       try {
         const rejection = requestRejection(req, deps.getConnection, peer)
         if (rejection !== undefined) return sendJson(res, rejection, { error: 'request-denied' })
@@ -280,10 +305,13 @@ export function registerAuthRoutes(webServer, dispatcher, deps = {}) {
           method: req.method || 'GET',
           url: req.url || path,
           body,
+          signal: controller.signal,
         })
-        sendJson(res, result.status, result.body)
+        if (!controller.signal.aborted) sendJson(res, result.status, result.body)
       } catch {
-        sendJson(res, 500, { error: 'internal error' })
+        if (!controller.signal.aborted) sendJson(res, 500, { error: 'internal error' })
+      } finally {
+        res.removeListener?.('close', onClose)
       }
     },
   }))

@@ -106,6 +106,23 @@ describe('api-auth session status cache', () => {
     assert.equal(mocked.calls.length, 1)
   })
 
+  it('releases a timed-out status request and starts a new request on retry', async (t) => {
+    const controller = new AbortController()
+    t.mock.method(AbortSignal, 'timeout', () => controller.signal)
+    mocked = mockFetch((_path, { signal }, count) => {
+      if (count === 2) return jsonResponse({ logged_in: false })
+      assert.equal(signal, controller.signal)
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    })
+    const pending = getStatusCached()
+    controller.abort(new DOMException('Status request timed out', 'TimeoutError'))
+    await assert.rejects(pending, { name: 'TimeoutError' })
+    assert.equal((await getStatusCached()).body.logged_in, false)
+    assert.equal(mocked.calls.length, 2)
+  })
+
   it('getStatus always hits HTTP even when a peek exists, then remembers', async () => {
     rememberLoggedInStatus({ logged_in: true, username: 'stale' })
     mocked = mockFetch((path) => {

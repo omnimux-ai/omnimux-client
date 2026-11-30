@@ -3,7 +3,7 @@ import { Button } from 'dsh-ui-kit'
 import { useOmnimuxAuth } from './use-omnimux-auth.js'
 import { AgentPanel } from './RuntimeModeSection.jsx'
 import { TextKeyPanel } from './TextKeyPanel.jsx'
-import { hasAnyChannelChoice } from './runtime-guide-view.js'
+import { hasAnyChannelChoice } from '../settings/runtime-mode.js'
 import { injectHubStyles } from './styles.js'
 
 const UNAVAILABLE_SNAPSHOT = Object.freeze({ status: 'unavailable', value: undefined })
@@ -22,28 +22,20 @@ function useSettingsSnapshot(scope) {
 }
 
 /**
- * First-run runtime chooser rendered inside the native onboarding surface.
- *
- * The desktop host owns the surface and its inert/opacity lifecycle; this
- * component only renders the one page and closes it after a successful mode
- * write. Official, local-agent and BYOK details reuse the settings components
- * so validation, API calls and error mapping stay single-sourced.
+ * First-run OmniMux sign-in and alternate model setup on the native onboarding surface.
  */
 export function NativeRuntimeSetup({
   t,
   scope,
-  accountStatus,
-  openLogin,
   renderSurface,
   renderNavigation,
+  onRuntimeReady,
 }) {
   const snapshot = useSettingsSnapshot(scope)
   const value = snapshot && typeof snapshot.value === 'object' && snapshot.value ? snapshot.value : {}
-  const ready = snapshot && typeof snapshot === 'object'
-    ? snapshot.status === 'ready' || (!('status' in snapshot) && snapshot.value !== undefined)
-    : false
-  const auth = useOmnimuxAuth({ t })
-  const [mode, setMode] = useState('')
+  const ready = snapshot?.status === 'ready' || (snapshot?.status === undefined && snapshot?.value !== undefined)
+  const { state: auth, recheck } = useOmnimuxAuth()
+  const [mode, setMode] = useState('official')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -51,7 +43,11 @@ export function NativeRuntimeSetup({
   const [completed, setCompleted] = useState(false)
   const finishing = useRef(false)
 
+  const canAcknowledge = ready || dismissed || completed
   useEffect(() => { injectHubStyles() }, [])
+  useEffect(() => {
+    if (canAcknowledge) onRuntimeReady?.()
+  }, [canAcknowledge, onRuntimeReady])
 
   const finish = useCallback(async (nextMode) => {
     if (finishing.current) return
@@ -62,7 +58,7 @@ export function NativeRuntimeSetup({
       const response = await fetch('/omnimux/runtime/mode', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ mode: nextMode }),
+        body: JSON.stringify(nextMode === 'official' ? { mode: nextMode, ifUnconfigured: true } : { mode: nextMode }),
       })
       if (!response.ok) {
         const body = await response.json().catch(() => ({}))
@@ -76,118 +72,120 @@ export function NativeRuntimeSetup({
     }
   }, [t])
 
-  const loginOfficial = useCallback(() => {
+  const completeOfficial = () => { void finish('official') }
+
+  const loginOfficial = () => {
     if (busy) return
     setError('')
-    setBusy(true)
     const gate = typeof window !== 'undefined' ? /** @type {any} */ (window).__omnimuxAuth : undefined
-    if (gate && typeof gate.ensureLogin === 'function') {
-      void gate.ensureLogin({
-        kind: 'explicit',
-        reason: 'runtime-only',
-        onSuccess: () => { void auth.recheck(); void finish('official') },
-        onCancel: () => { setBusy(false) },
-        onError: () => { setBusy(false); setError(t('runtime.error')) },
-      }).catch(() => { setBusy(false); setError(t('runtime.error')) })
+    if (typeof gate?.ensureLogin !== 'function') {
+      setError(t('runtime.error'))
       return
     }
-    // Stock hosts without the OmniMux gate still expose their account action.
-    if (typeof openLogin === 'function') openLogin()
-    setBusy(false)
-  }, [auth, busy, finish, openLogin, t])
+    setBusy(true)
+    const loginFailed = () => { setBusy(false); setError(t('runtime.error')) }
+    void gate.ensureLogin({
+      kind: 'explicit',
+      reason: 'desktop-onboarding',
+      keepOnRetry: true,
+      onSuccess: (profile) => {
+        if (profile?.logged_in !== true) { loginFailed(); return }
+        void recheck()
+        completeOfficial()
+      },
+      onCancel: () => { setBusy(false) },
+    }).catch(loginFailed)
+  }
 
-  if (!ready || dismissed || completed || hasAnyChannelChoice(value)) return null
+  if (dismissed || completed || (ready && hasAnyChannelChoice(value, snapshot.user))) return null
 
-  const loggedIn = auth.state.phase === 'ready' || accountStatus === 'credential-stored'
-  const card = (id, title, hint) => (
-    <Button
-      key={id}
-      variant="ghost"
-      className={`omnimux-native-runtime-card ${mode === id ? 'is-selected' : ''}`}
-      aria-pressed={mode === id}
-      disabled={busy}
-      onClick={() => { if (!busy) { setMode(id); setError(''); setNotice('') } }}
-    >
-      <span className="omnimux-native-runtime-card-title">{title}</span>
-      <span className="omnimux-native-runtime-card-hint">{hint}</span>
-    </Button>
-  )
+  const official = !ready || mode === 'official'
+  const loggedIn = auth.phase === 'ready'
+  const select = (next) => {
+    setMode(next)
+    setError('')
+    setNotice('')
+  }
+  const skip = () => { if (!busy) setDismissed(true) }
+  const back = official ? undefined : () => select('official')
 
   return renderSurface(
-    <div className="omnimux-native-runtime-page" data-omnimux-native-runtime="">
-      <header className="omnimux-native-runtime-header">
-        <h1>{t('runtime.title')}</h1>
-        <p>{t('runtime.hint')}</p>
-      </header>
+    <div className="omnimux-native-runtime-surface">
+      <div className="omnimux-native-runtime-page" data-omnimux-native-runtime="">
+        <header className="omnimux-native-runtime-header">
+          <h1>{t(official ? 'runtime.startTitle' : mode === 'agent' ? 'runtime.agent' : 'runtime.key')}</h1>
+          {official && <p>{t(snapshot?.status === 'unavailable' ? 'runtime.settingsUnavailable' : 'runtime.officialHint')}</p>}
+        </header>
 
-      <div className="omnimux-native-runtime-cards" role="radiogroup" aria-label={t('runtime.title')}>
-        {card('official', t('runtime.official'), t('runtime.officialHint'))}
-        {card('agent', t('runtime.agent'), t('runtime.agentHint'))}
-        {card('key', t('runtime.key'), t('runtime.keyHint'))}
-      </div>
-
-      {mode === 'official' ? (
-        <section className="omnimux-native-runtime-detail" aria-live="polite">
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={loggedIn ? () => { void finish('official') } : loginOfficial}
-          >
-            {loggedIn ? t('runtime.officialContinueLogged') : t('runtime.officialCta')}
-          </Button>
-        </section>
-      ) : null}
-
-      {mode === 'agent' ? (
-        <section className="omnimux-native-runtime-detail">
-          <AgentPanel
-            t={t}
-            scope={scope}
-            value={value}
-            busy={busy}
-            setBusy={setBusy}
-            error={error}
-            setError={setError}
-            notice={notice}
-            setNotice={setNotice}
-            active={true}
-            showEmptyState={true}
-            onVerified={() => { void finish('agent') }}
-          />
-        </section>
-      ) : null}
-
-      {mode === 'key' ? (
-        <section className="omnimux-native-runtime-detail">
-          <TextKeyPanel
-            t={t}
-            busy={busy}
-            setBusy={setBusy}
-            setError={setError}
-            notice={notice}
-            setNotice={setNotice}
-            bindScenarios={['text']}
-            onVerified={() => { void finish('key') }}
-          />
-        </section>
-      ) : null}
-
-      {error ? <p className="omnimux-native-runtime-error" role="alert">{error}</p> : null}
-
-      {typeof renderNavigation === 'function'
-        ? renderNavigation({ busy, onSkip: () => { if (!busy) setDismissed(true) } })
-        : (
-          <footer className="omnimux-native-runtime-footer">
+        {official && <div className="omnimux-native-runtime-actions">
+          <div>
             <Button
-              variant="ghost"
-              className="omnimux-native-runtime-skip"
-              disabled={busy}
-              onClick={() => { if (!busy) setDismissed(true) }}
+              variant="primary"
+              className="omnimux-native-runtime-signin"
+              disabled={busy || auth.phase === 'checking'}
+              onClick={loggedIn ? completeOfficial : loginOfficial}
             >
-              {t('runtime.skip')}
+              {loggedIn ? t('runtime.officialContinueLogged') : t('runtime.officialCta')}
             </Button>
-          </footer>
-        )}
+          </div>
+          {ready && <div className="omnimux-native-runtime-alternatives" role="group" aria-label={t('runtime.title')}>
+            <Button variant="outline" disabled={busy} onClick={() => select('agent')}>{t('runtime.agent')}</Button>
+            <Button variant="outline" disabled={busy} onClick={() => select('key')}>{t('runtime.key')}</Button>
+          </div>}
+        </div>}
+
+        {ready && mode === 'agent' ? (
+          <section>
+            <AgentPanel
+              t={t}
+              scope={scope}
+              value={value}
+              busy={busy}
+              setBusy={setBusy}
+              error={error}
+              setError={setError}
+              notice={notice}
+              setNotice={setNotice}
+              active={true}
+              showEmptyState={true}
+              onVerified={() => { void finish('agent') }}
+            />
+          </section>
+        ) : null}
+
+        {ready && mode === 'key' ? (
+          <section>
+            <TextKeyPanel
+              t={t}
+              busy={busy}
+              setBusy={setBusy}
+              setError={setError}
+              notice={notice}
+              setNotice={setNotice}
+              bindScenarios={['text']}
+              onVerified={() => { void finish('key') }}
+            />
+          </section>
+        ) : null}
+
+        {error ? <p className="omnimux-native-runtime-error" role="alert">{error}</p> : null}
+
+        {typeof renderNavigation === 'function'
+          ? renderNavigation({ busy, onBack: back, onSkip: skip })
+          : (
+            <footer className="omnimux-native-runtime-footer">
+              {back && <Button variant="ghost" disabled={busy} onClick={back}>{t('runtime.back')}</Button>}
+              <Button
+                variant="ghost"
+                className="omnimux-native-runtime-skip"
+                disabled={busy}
+                onClick={skip}
+              >
+                {t('runtime.skip')}
+              </Button>
+            </footer>
+          )}
+      </div>
     </div>,
   )
 }

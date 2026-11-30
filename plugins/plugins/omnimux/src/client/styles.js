@@ -361,13 +361,19 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   display: flex;
   overflow: hidden;
   border-radius: 20px;
-  background: var(--dsw-alias-surface-raised, var(--dsw-alias-bg-elevated, #161618));
+  background: var(--dsw-alias-bg-base);
   border: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.1));
   box-shadow:
     0 24px 64px -12px var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, 0.75)),
     0 0 40px color-mix(in srgb, var(--dsw-alias-brand-primary, #7c3aed) 18%, transparent);
   color: var(--dsw-alias-label-primary, inherit);
   animation: omnimux-dialog-in var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
+}
+body:not([data-ds-dark-theme]) .omnimux-login-gate-dialog {
+  --login-gate-cta-bg: var(--dsw-alias-button-primary-fill);
+  --login-gate-cta-text: var(--dsw-alias-label-primary-foreground);
+  --login-gate-cta-hover: var(--dsw-alias-button-primary-hover);
+  --login-gate-cta-active: var(--dsw-alias-button-primary-fill);
 }
 .omnimux-runtime-guide-sheet {
   --login-gate-cta-bg: #ffffff;
@@ -865,8 +871,8 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   background: linear-gradient(
     to right,
     transparent 0%,
-    color-mix(in srgb, var(--dsw-alias-bg-primary, #141416) 35%, transparent) 50%,
-    var(--dsw-alias-bg-primary, #141416) 100%
+    color-mix(in srgb, var(--dsw-alias-bg-base) 35%, transparent) 50%,
+    var(--dsw-alias-bg-base) 100%
   );
   pointer-events: none;
   z-index: 6;
@@ -954,7 +960,7 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   font-weight: 700;
   letter-spacing: 2.5px;
   text-transform: uppercase;
-  color: color-mix(in srgb, var(--dsw-alias-label-primary, #e9d5ff) 88%, #c084fc); /* exempt-ui03: 门禁标签辅助色 */
+  color: var(--dsw-alias-label-on-color);
   margin-bottom: 6px;
   opacity: 0.9;
 }
@@ -971,7 +977,7 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   font-weight: 800;
   letter-spacing: -0.8px;
   line-height: 1.05;
-  color: var(--dsw-alias-label-primary, #fff);
+  color: var(--dsw-alias-label-on-color);
   text-shadow: 0 4px 18px rgba(0, 0, 0, 0.5), 0 0 20px color-mix(in srgb, var(--dsw-alias-brand-primary, #a855f7) 30%, transparent); /* exempt-ui03: 品牌大字阴影 */
 }
 .omnimux-login-gate-hero-title,
@@ -984,7 +990,7 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   margin-top: 2px;
   padding-bottom: 6px;
   overflow: visible;
-  background: linear-gradient(180deg, var(--dsw-alias-label-primary, #fff) 30%, color-mix(in srgb, var(--dsw-alias-brand-primary, #e9d5ff) 70%, #fff) 100%); /* exempt-ui03: 文字渐变 */
+  background: linear-gradient(180deg, var(--dsw-alias-label-on-color) 30%, color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, var(--dsw-alias-label-on-color)) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -1001,7 +1007,7 @@ body[data-ds-dark-theme] [data-composer-card] [class*="trailing"] button[class*=
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  background: var(--dsw-alias-bg-primary, #141416);
+  background: var(--dsw-alias-bg-base);
 }
 .omnimux-login-gate-brand {
   display: flex;
@@ -2314,108 +2320,67 @@ ${AGENT_PRESET_AVATAR_CSS}
   justify-content: flex-end;
   padding-top: 4px;
 }
-/* ── Native first-run runtime chooser (#77) ── */
-.omnimux-native-runtime-page {
-  width: min(1080px, calc(100vw - 96px));
+/* OmniMux onboarding */
+.omnimux-native-runtime-surface {
   min-height: 100%;
-  margin: 0 auto;
-  padding: 72px 0 40px;
-  box-sizing: border-box;
   display: flex;
-  flex-direction: column;
+  background: var(--dsw-alias-bg-base);
+}
+.omnimux-native-runtime-page {
+  width: min(640px, calc(100% - 48px));
+  margin: auto;
+  padding: 56px 0;
   color: var(--dsw-alias-label-primary);
+}
+.omnimux-native-runtime-header {
+  margin-bottom: 24px;
 }
 .omnimux-native-runtime-header h1 {
   margin: 0;
-  font-size: 32px;
-  font-weight: 300;
-  line-height: 48px;
+  font-size: clamp(27px, 4vw, 36px);
+  font-weight: 550;
+  line-height: 1.2;
 }
 .omnimux-native-runtime-header p {
   margin: 12px 0 0;
   color: var(--dsw-alias-label-secondary);
-  font-size: 16px;
+  font-size: 15px;
   line-height: 24px;
 }
-.omnimux-native-runtime-cards {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin-top: 40px;
+.omnimux-native-runtime-page .omnimux-native-runtime-signin {
+  min-height: 44px;
+  padding-inline: 22px;
 }
-.omnimux-native-runtime-card {
-  min-height: 148px;
-  padding: 24px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 32px;
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-primary);
+.omnimux-native-runtime-alternatives {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 8px;
-  text-align: left;
-  white-space: normal;
-}
-.omnimux-native-runtime-card:hover {
-  background: var(--dsw-alias-bg-layer-3);
-}
-.omnimux-native-runtime-card.is-selected {
-  border-color: var(--dsw-alias-brand-primary);
-  background: var(--dsw-alias-bg-layer-3);
-}
-.omnimux-native-runtime-card-title {
-  font-size: 20px;
-  font-weight: 500;
-  line-height: 28px;
-}
-.omnimux-native-runtime-card-hint {
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 14px;
-  font-weight: 300;
-  line-height: 21px;
-}
-.omnimux-native-runtime-detail {
+  flex-wrap: wrap;
+  gap: 10px;
   margin-top: 24px;
-  padding: 24px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 24px;
-  background: var(--dsw-alias-bg-layer-1);
+}
+.omnimux-native-runtime-alternatives button {
+  min-height: 40px;
 }
 .omnimux-native-runtime-error {
   margin: 16px 0 0;
-  color: var(--dsw-alias-state-error-primary, var(--dsw-alias-label-primary));
+  color: var(--dsw-alias-state-error-primary);
   font-size: 14px;
   line-height: 22px;
 }
+.omnimux-native-runtime-page > footer {
+  margin-top: 28px;
+}
 .omnimux-native-runtime-footer {
-  margin-top: auto;
-  padding-top: 32px;
+  display: flex;
+  justify-content: space-between;
 }
 .omnimux-native-runtime-skip {
-  justify-content: flex-start;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
-}
-.omnimux-native-runtime-skip:hover {
-  color: var(--dsw-alias-label-primary);
-  text-decoration: underline;
+  margin-inline-start: auto;
 }
 .omx-agent-empty {
   margin: 8px 0;
   color: var(--dsw-alias-label-tertiary);
   font-size: 14px;
   line-height: 22px;
-}
-@media (max-width: 760px) {
-  .omnimux-native-runtime-page {
-    width: min(100% - 40px, 1080px);
-    padding-top: 40px;
-  }
-  .omnimux-native-runtime-cards {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

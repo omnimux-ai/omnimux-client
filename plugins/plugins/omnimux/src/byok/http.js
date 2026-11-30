@@ -2,10 +2,9 @@ import { isDeepStrictEqual } from 'node:util'
 import { sendJson, readJsonBody } from '../auth/http-routes.js'
 import { assertLocalWrite, readOriginHeaders } from '../apps/origin.js'
 import { findDescriptor } from '../catalog/composer-sync.js'
-import { RUNTIME_MODES, BYOK_PROVIDERS } from '../settings/runtime-mode.js'
+import { RUNTIME_MODES, BYOK_PROVIDERS, hasAnyChannelChoice, readScenarioSettings, resolveScenarioBindings, resolveScenarioChoice } from '../settings/runtime-mode.js'
 import { parseSettingsSection } from '../settings/schema.js'
 import { requestRejection } from '../host/request-authorization.js'
-import { readScenarioSettings, resolveScenarioBindings, resolveScenarioChoice } from '../settings/runtime-mode.js'
 import { syncByokTextRoute, removeByokTextRoute } from '../agents/llm-route-sync.js'
 
 /** Legacy reference is read-only here; new provider saves never write it. */
@@ -505,13 +504,17 @@ export function registerByokRoutes(webServer, deps) {
         const body = object(await readJsonBody(req))
         const mode = str(body.mode)
         if (!RUNTIME_MODES.includes(mode)) return sendJson(res, 400, { error: 'unknown mode' })
-        await exclusive(async () => {
+        const result = await exclusive(async () => {
           const settings = getSettings()
-          const descriptor = findDescriptor(settings.describe(), NAMESPACE)
-          if (!descriptor) fail(503, 'settings unavailable')
-          await settings.update(NAMESPACE, { runtimeMode: mode }, descriptor.revision)
+          const descriptor = findDescriptor(settings?.describe?.(), NAMESPACE)
+          if (!descriptor || !Number.isSafeInteger(descriptor.revision)) fail(503, 'settings unavailable')
+          if (body.ifUnconfigured === true && hasAnyChannelChoice(descriptor.value, descriptor.user)) {
+            return { ok: true, alreadyConfigured: true }
+          }
+          await writeConfirmed(settings, { runtimeMode: mode }, descriptor.revision)
+          return { ok: true, mode }
         })
-        sendJson(res, 200, { ok: true, mode })
+        sendJson(res, 200, result)
       } catch (error) { errorResponse(res, error) }
     },
   })

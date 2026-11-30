@@ -24,53 +24,50 @@ export function openAuthUrl(url) {
 export function runLogin(opts = {}) {
   const onSuccess = typeof opts.onSuccess === 'function' ? opts.onSuccess : () => {}
   const onState = typeof opts.onState === 'function' ? opts.onState : () => {}
+  const controller = new AbortController()
+  const { signal } = controller
   let timer = null
   let flowId = ''
-  let cancelled = false
 
   function stop() {
     if (timer !== null) {
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
       timer = null
     }
   }
 
   function schedulePoll(delaySec) {
-    stop()
     const delay = Math.max(1, Number(delaySec) || 5) * 1000
-    timer = window.setInterval(async () => {
-      if (cancelled || flowId === '') return
+    timer = window.setTimeout(async () => {
+      timer = null
+      if (signal.aborted || flowId === '') return
       try {
-        const result = await pollLogin(flowId)
-        if (cancelled) return
-        if (result.body?.logged_in) {
+        const result = await pollLogin(flowId, signal)
+        if (signal.aborted) return
+        if (result.ok && result.body?.logged_in === true) {
           onSuccess(result.body)
-          stop()
           return
         }
         const kind = result.body?.kind
         if (kind === 'pending' || kind === 'slow_down') {
-          if (result.body?.interval) schedulePoll(result.body.interval)
+          schedulePoll(result.body.interval ?? delaySec)
           return
         }
-        // Any other kind / a 4xx is terminal.
         if (result.status === 403 || kind === 'denied') onState('denied', { detail: result.body?.error })
         else if (result.status === 410 || kind === 'expired') onState('expired', { detail: result.body?.error })
         else onState('error', { detail: result.body?.error || `HTTP ${String(result.status)}` })
-        stop()
       } catch (error) {
-        if (!cancelled) onState('error', { detail: error instanceof Error ? error.message : 'poll failed' })
-        stop()
+        if (!signal.aborted) onState('error', { detail: error instanceof Error ? error.message : 'poll failed' })
       }
     }, delay)
   }
 
   async function start() {
-    if (cancelled) return
+    if (signal.aborted) return
     onState('starting')
     try {
-      const started = await startLogin()
-      if (cancelled) return
+      const started = await startLogin(signal)
+      if (signal.aborted) return
       if (!started.ok || typeof started.body?.flow_id !== 'string' || !started.body.flow_id) {
         onState('error', { detail: started.body?.error || `HTTP ${String(started.status)}` })
         return
@@ -85,12 +82,12 @@ export function runLogin(opts = {}) {
       })
       schedulePoll(started.body.interval)
     } catch (error) {
-      if (!cancelled) onState('error', { detail: error instanceof Error ? error.message : 'login failed' })
+      if (!signal.aborted) onState('error', { detail: error instanceof Error ? error.message : 'login failed' })
     }
   }
 
   function cancel() {
-    cancelled = true
+    controller.abort()
     stop()
   }
 
