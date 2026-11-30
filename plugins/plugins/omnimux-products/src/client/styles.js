@@ -184,11 +184,6 @@ export const PRODUCTS_CSS = `
   min-height: 0;
   padding: 16px;
 }
-.omnimux-products-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 12px;
-}
 .omnimux-products-empty {
   border: 1px dashed var(--dsw-alias-border-l4);
   border-radius: 12px;
@@ -202,161 +197,11 @@ export const PRODUCTS_CSS = `
   font-size: 13px;
 }
 .omnimux-products-empty p { margin: 0; }
-.omnimux-products-card {
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 12px;
-  overflow: hidden;
-  cursor: pointer;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
-  display: flex;
-  flex-direction: column;
-  transition: border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
-              transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
-              box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-}
-.omnimux-products-card:active {
-  transform: scale(var(--omnimux-motion-press-scale-subtle, 0.985));
-}
-.omnimux-products-card[aria-selected="true"] {
-  border-color: var(--dsw-alias-label-primary);
-}
-.omnimux-products-card-thumb {
-  height: 112px;
-  background: var(--dsw-alias-bg-module-platform);
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--dsw-alias-label-tertiary);
-  overflow: hidden;
-}
-.omnimux-products-card-media {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  position: absolute;
-  inset: 0;
-}
-.omnimux-products-card-media[data-broken="true"] { display: none; }
-.omnimux-products-glyph {
-  font-size: 28px;
-  font-weight: 600;
-  line-height: 1;
-}
-.omnimux-products-badge {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
-  border: 1px solid var(--dsw-alias-border-l2);
-  color: var(--dsw-alias-label-secondary);
-  z-index: 1;
-}
-.omnimux-products-card-body {
-  padding: 10px 12px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.omnimux-products-card-title {
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.omnimux-products-card-desc {
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--dsw-alias-label-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.omnimux-products-card-thumb .omnimux-products-check,
-.omnimux-products-card-thumb .omnimux-products-check:hover,
-.omnimux-products-card-thumb .omnimux-products-check:active {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  width: 22px;
-  min-width: 22px;
-  height: 22px;
-  min-height: 22px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  cursor: pointer;
-  z-index: 1;
-  opacity: 0;
-  transform: none;
-  transition: opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-  border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
-  color: inherit;
-}
-.omnimux-products-card-thumb .omnimux-products-check[data-selected="true"],
-.omnimux-products-card-thumb .omnimux-products-check[data-selected="true"]:hover {
-  opacity: 1;
-  border: none;
-  background: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-label-primary-foreground);
-}
-.omnimux-products-card-thumb .omnimux-products-chat-btn {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 24px;
-  min-width: 24px;
-  height: 24px;
-  min-height: 24px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  cursor: pointer;
-  z-index: 2;
-  opacity: 0;
-  transform: none;
-  transition: opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
-              background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
-              color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
-  border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-base, var(--dsw-bg));
-  color: var(--dsw-alias-label-secondary);
-}
-.omnimux-products-card-thumb .omnimux-products-chat-btn:hover {
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-primary);
-  border-color: var(--dsw-alias-border-l4);
-}
-.omnimux-products-focusable:hover .omnimux-products-chat-btn,
-.omnimux-products-focusable:focus-within .omnimux-products-chat-btn {
-  opacity: 1;
-}
 .omnimux-products-icon {
   flex: none;
   display: inline-block;
   vertical-align: middle;
 }
-.omnimux-products-focusable:focus-visible {
-  outline: 2px solid var(--dsw-alias-label-primary);
-  outline-offset: 2px;
-  border-radius: 8px;
-}
-.omnimux-products-focusable:hover { border-color: var(--dsw-alias-border-l4); }
-.omnimux-products-focusable:hover .omnimux-products-check,
-.omnimux-products-focusable:focus-within .omnimux-products-check { opacity: 1; }
-
 /* ── 二级全屏子屏：同 Tab 内覆盖列表，无模态遮罩 ─────────────────────────── */
 .omnimux-products-subscreen {
   position: absolute;
@@ -920,15 +765,11 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   .omnimux-products-lightbox-backdrop {
     animation: none;
   }
-  .omnimux-products-card,
-  .omnimux-products-card-thumb .omnimux-products-check,
-  .omnimux-products-card-thumb .omnimux-products-chat-btn,
   .omnimux-products-thumb-button,
   .omnimux-products-thumb-popover,
   .omnimux-products-lightbox-close {
     transition: none;
   }
-  .omnimux-products-card:active,
   .omnimux-products-thumb-button:hover,
   .omnimux-products-lightbox-close:hover {
     transform: none;

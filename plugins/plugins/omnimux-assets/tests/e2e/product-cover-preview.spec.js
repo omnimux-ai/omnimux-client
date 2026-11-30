@@ -25,14 +25,8 @@ test('资产中心产品库商品微卡封面图预览路径规范与图片渲�
     '严禁使用未注册的 /media/{mediaId} 子路径'
   )
 
-  // 3. 验证存在卡片图片元素并带有 omnimux-products-card-media 类名及 onError 容错
-  assert.match(
-    productGridJsx,
-    /<img\s+src=\{preview\}\s+alt=""\s+className="omnimux-products-card-media"/,
-    '必须渲染带有 omnimux-products-card-media 的商品封面图片'
-  )
-
-  // 4. 验证依用户指示彻底移除右上角类型徽章与右下角价格标签 (Issue #2347)
+  // 3. 验证依用户指示保留右上角和右下角的简洁显示 (Issue #2347)
+  assert.doesNotMatch(productGridJsx, /omnimux-assets-badge/)
   assert.doesNotMatch(
     productGridJsx,
     /omnimux-products-badge/,

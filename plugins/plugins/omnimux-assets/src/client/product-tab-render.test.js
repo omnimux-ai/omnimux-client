@@ -63,7 +63,9 @@ function makeKitStub() {
   const make = (name) => (props) => React.createElement('div', { 'data-kit': name }, props.children)
   return {
     Button: make('Button'),
-    IconButton: make('IconButton'),
+    IconButton: (props) => React.createElement('button', props, props.children),
+    MediaCard: ({ className, coverNode, title, subtitle, onClick }) =>
+      React.createElement('div', { className, onClick }, coverNode, title, subtitle),
     ConfirmModal: (props) => (props.open ? React.createElement('div', { 'data-kit': 'ConfirmModal' }, props.title) : null),
     Divider: make('Divider'),
     PageHeader: make('PageHeader'),

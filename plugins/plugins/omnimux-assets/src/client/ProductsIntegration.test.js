@@ -49,16 +49,13 @@ describe('Product library integration into Assets stage', () => {
     assert.match(stageJsx, /\{sourceTab === 'product' \? \(\s*<ProductCategoryNav\b/)
   })
 
-  it('renders the product list through the products plugin single source of truth', () => {
-    // 卡片不再由资产库自绘：ProductGrid 与样式都来自 omnimux-products/ui。
-    // 通过包级公共出口消费，不走跨插件私有相对路径。
+  it('renders the product grid through the products plugin and shares local asset styles', () => {
     assert.match(productTabJsx, /from 'omnimux-products\/ui'/)
     assert.match(productTabJsx, /<ProductGrid\b/)
     assert.match(productTabJsx, /injectProductsStyles\(\)/)
-    // 资产库不再保留同名产品样式，避免两份同名不同值。
-    assert.doesNotMatch(ASSETS_CSS, /\.omnimux-products-grid/)
-    assert.doesNotMatch(ASSETS_CSS, /\.omnimux-products-card\b/)
-    assert.match(productsStylesJs, /\.omnimux-products-grid/)
+    assert.match(productGridJsx, /omnimux-assets-local-grid/)
+    assert.match(productGridJsx, /<MediaCard\b[\s\S]*?omnimux-assets-card--tray/)
+    assert.doesNotMatch(productsStylesJs, /\.omnimux-products-(grid\b(?!-)|card\b)/)
   })
 
   it('opens the product form in place instead of switching workbench tabs', () => {
@@ -90,7 +87,7 @@ describe('Product library integration into Assets stage', () => {
     assert.doesNotMatch(productGridJsx, /omnimux-products-card-actions/)
     assert.doesNotMatch(productGridJsx, /handleCopyCite/)
     assert.doesNotMatch(productGridJsx, /copiedId/)
-    assert.match(productGridJsx, /omnimux-products-card-title/)
-    assert.match(productGridJsx, /omnimux-products-card-desc/)
+    assert.match(productGridJsx, /omnimux-assets-card-title/)
+    assert.match(productGridJsx, /subtitle=\{subtitle \|\| '—'\}/)
   })
 })

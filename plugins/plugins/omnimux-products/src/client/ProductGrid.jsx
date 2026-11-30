@@ -1,29 +1,41 @@
-import { Button, IconButton } from 'dsh-ui-kit'
-import { activateRowKeydown } from './a11y.js'
+import { useState } from 'react'
+import { Button, IconButton, MediaCard } from 'dsh-ui-kit'
 import { previewUrl } from './api.js'
-import { CheckIcon, ChatIcon } from './icons.jsx'
+import { BoxIcon, CheckIcon, ChatIcon, SparkIcon } from './icons.jsx'
 
-/**
- * @param {{
- *   t?: (key: string) => string,
- *   products: any[],
- *   emptyLabel?: string,
- *   emptyActionLabel?: string,
- *   emptyAction?: import('react').ReactNode,
- *   showEmptyAction?: boolean,
- *   onEmptyAction?: () => void,
- *   onOpen?: (product: any) => void,
- *   onAddToChat?: (product: any) => void,
- *   selectedIds?: Set<string>,
- *   onToggleSelect?: (product: any) => void,
- * }} props
- */
+function ProductCover({ src, digital }) {
+  const [broken, setBroken] = useState(false)
+  if (src && !broken) {
+    return (
+      <img
+        src={src}
+        className="omnimux-assets-card-media"
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onError={() => setBroken(true)}
+      />
+    )
+  }
+
+  const Icon = digital ? SparkIcon : BoxIcon
+  return (
+    <span className="omnimux-assets-card-placeholder" aria-hidden="true">
+      <Icon size={22} />
+    </span>
+  )
+}
+
+function stopCardActivation(event) {
+  if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+}
+
+/** Product tab uses the same MediaCard and tray styles as the local asset tab. */
 export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAction, showEmptyAction = true, onEmptyAction, onOpen, onAddToChat, selectedIds, onToggleSelect }) {
-  const safeEmptyLabel = emptyLabel || (typeof t === 'function' ? t('empty.all') : '')
-  const safeEmptyActionLabel = emptyActionLabel ?? (typeof t === 'function' ? t('add.button') : '')
+  const translate = typeof t === 'function' ? t : () => ''
+  const safeEmptyLabel = emptyLabel || translate('empty.all')
+  const safeEmptyActionLabel = emptyActionLabel ?? translate('add.button')
   if (products.length === 0) {
-    // 空状态的创建入口与动作行同源：宿主给一个现成的节点就用它（形态分流菜单），
-    // 没给才退回单按钮的老形态。
     const action = emptyAction ?? (safeEmptyActionLabel && onEmptyAction ? (
       <Button variant="primary" size="sm" onClick={onEmptyAction}>
         {safeEmptyActionLabel}
@@ -37,77 +49,66 @@ export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAc
     )
   }
 
+  const addLabel = translate('add.chatButton') || '添加到会话'
+  const selectLabel = translate('select.toggle')
   return (
-    <div className="omnimux-products-grid">
+    <div className="omnimux-assets-local-grid omnimux-products-grid">
       {products.map((product) => {
-        const glyph = (product.name || '?').trim().slice(0, 1)
-        const cover = product.cover
-        const preview = cover?.kind === 'image' && cover.id
-          ? previewUrl(product.id, cover.id)
-          : ''
+        const { cover } = product
+        const src = cover?.kind === 'image' && cover.id ? previewUrl(product.id, cover.id) : ''
+        const digital = product.kind === 'digital'
         const selected = selectedIds?.has(product.id)
+        const subtitle = digital
+          ? product.link || product.brand_strategy?.brand_basic_info?.product?.name || product.description
+          : product.selling_points || product.description
         return (
-          <article
+          <MediaCard
             key={product.id}
-            className="omnimux-products-focusable omnimux-products-card"
-            tabIndex={0}
-            role="button"
-            aria-selected={selected ? 'true' : 'false'}
-            onClick={() => { onOpen?.(product) }}
-            onKeyDown={activateRowKeydown(() => { onOpen?.(product) })}
-          >
-            <div className="omnimux-products-card-thumb">
-              {preview ? (
-                <img
-                  src={preview}
-                  alt=""
-                  className="omnimux-products-card-media"
-                  onError={(event) => { event.currentTarget.dataset.broken = 'true' }}
-                />
-              ) : null}
-              <span className="omnimux-products-glyph">{glyph}</span>
-              {onToggleSelect ? (
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  className="omnimux-products-check"
-                  data-selected={selected ? 'true' : 'false'}
-                  aria-label={t('select.toggle')}
-                  aria-pressed={selected ? 'true' : 'false'}
-                  title=""
-                  onClick={(event) => { event.stopPropagation(); onToggleSelect(product) }}
-                >
-                  {selected ? <CheckIcon size={12} /> : <span />}
-                </IconButton>
-              ) : null}
-              {onAddToChat ? (
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  className="omnimux-products-chat-btn"
-                  aria-label={typeof t === 'function' ? (t('add.chatButton') || '添加到会话') : '添加到会话'}
-                  title={typeof t === 'function' ? (t('add.chatButton') || '添加到会话') : '添加到会话'}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onAddToChat(product)
-                  }}
-                >
-                  <ChatIcon size={13} />
-                </IconButton>
-              ) : null}
-            </div>
-            <div className="omnimux-products-card-body">
-              <div className="omnimux-products-card-title">{product.name}</div>
-              <div className="omnimux-products-card-desc">
-                {product.kind === 'digital'
-                  ? (product.link
-                    || product.brand_strategy?.brand_basic_info?.product?.name
-                    || product.description
-                    || '—')
-                  : (product.selling_points || product.description || '—')}
+            className="omnimux-assets-focusable omnimux-assets-card omnimux-assets-card--tray omnimux-products-card"
+            selected={selected}
+            onClick={onOpen ? () => onOpen(product) : undefined}
+            coverNode={(
+              <div className="omnimux-assets-card-thumb">
+                <ProductCover key={src} src={src} digital={digital} />
+                {onToggleSelect ? (
+                  <IconButton
+                    variant="ghost"
+                    size="xs"
+                    className="omnimux-assets-check"
+                    data-selected={selected ? 'true' : 'false'}
+                    aria-label={selectLabel}
+                    aria-pressed={Boolean(selected)}
+                    title=""
+                    onKeyDown={stopCardActivation}
+                    onClick={(event) => { event.stopPropagation(); onToggleSelect(product) }}
+                  >
+                    {selected ? <CheckIcon size={12} /> : <span />}
+                  </IconButton>
+                ) : null}
+                {onAddToChat ? (
+                  <div className="omnimux-assets-card-corner">
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
+                      className="omnimux-assets-quick-add"
+                      aria-label={addLabel}
+                      title={addLabel}
+                      onKeyDown={stopCardActivation}
+                      onClick={(event) => { event.stopPropagation(); onAddToChat(product) }}
+                    >
+                      <ChatIcon size={13} />
+                    </IconButton>
+                  </div>
+                ) : null}
               </div>
-            </div>
-          </article>
+            )}
+            title={(
+              <div className="omnimux-assets-card-head">
+                <span className="omnimux-assets-card-title" title={product.name}>{product.name}</span>
+              </div>
+            )}
+            subtitle={subtitle || '—'}
+          />
         )
       })}
     </div>

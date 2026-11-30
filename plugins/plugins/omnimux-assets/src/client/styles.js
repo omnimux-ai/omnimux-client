@@ -541,7 +541,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   flex-direction: column;
   gap: 16px;
 }
-/* 本地资产与文件夹浏览统一标准等高横版网格（16:10 托盘规范）：
+/* 本地资产、文件夹浏览与产品库共用等高横版网格（16:10 托盘规范）：
    常规桌面宽屏稳定呈现 4–5 列，同排展台严格齐平。 */
 .omnimux-assets-local-grid {
   display: grid;
