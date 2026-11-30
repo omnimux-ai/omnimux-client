@@ -133,10 +133,12 @@ test('managed sidebar projects Bot ownership from all row sources without alteri
   assert.deepEqual(view.sessions.getSnapshot().ids, ['project', 'ungrouped'])
   assert.deepEqual(Object.keys(view.sessions.getSnapshot().byId), ['project', 'ungrouped'])
   const projectedSessions = view.sessions.getSnapshot()
+  const projectedOwnership = view.projectOwnership.getSnapshot()
   assert.deepEqual(projectedSessions.projectionsBySession, { project: { values: {} } })
   bots.set({ ownedSessionIds: ['bot-old', 'bot-room', 'bot-current'] })
   assert.equal(view.workspaces.getSnapshot(), projected)
   assert.equal(view.sessions.getSnapshot(), projectedSessions)
+  assert.equal(view.projectOwnership.getSnapshot(), projectedOwnership)
   assert.equal(workspaces.getSnapshot(), rawWorkspaces)
   assert.equal(sessions.getSnapshot(), rawSessions)
   assert.equal(rawSessions.byId['bot-old'].id, 'bot-old')
@@ -233,6 +235,7 @@ test('passes native scroll and action bindings through in both sidebar widths', 
     wide: true, expandSidebar, renderSlot, t: key => key,
     useSectionScroller: scroller, startSession, open,
     useBotTreeAvailable: selector => selector(true),
+    useProjectOwnership: selector => selector(new Set()),
   }
   assert.equal(renderToStaticMarkup(createElement(entry.component, props)), '<aside>Bots</aside><main>项目section.sessions</main>')
   assert.equal(nativeProps.useSectionScroller, scroller)
@@ -246,6 +249,54 @@ test('passes native scroll and action bindings through in both sidebar widths', 
   assert.deepEqual(calls.at(-1), { name: BOT_TREE_SLOT, owner: { wide: false, expandSidebar }, options: undefined })
   assert.equal(nativeProps.wide, false)
   dispose()
+})
+
+test('uses the owner route only for the managed Projects search and passes through native search with no Bots', async t => {
+  const { ctx, slots, bots, renderShell, nativeStore } = fixture()
+  renderShell()
+  const nativeResult = { items: [{ sessionId: 'bot-old', snippet: 'marker' }], hasMore: true }
+  const nativeSearch = async () => nativeResult
+  ctx.sessions.search = nativeSearch
+  let browserProps
+  slots.register({
+    name: SLOT, module: '@deepseek-ai/dsh-client-ui-workspace', children: NATIVE_CHILDREN,
+    store: nativeStore, locale: 'workspace', inject: () => ({ searchSessions: nativeSearch, searchResultLimit: 20 }),
+  }, props => { browserProps = props; return null })
+  const native = managedEntry(slots)
+  const dispose = registerBotWorkspace(ctx)
+  t.after(dispose)
+  const entry = managedEntry(slots)
+  const bindings = entry.inject()
+  function render() {
+    renderToStaticMarkup(createElement(entry.component, {
+      ...bindings, t: key => key, renderSlot: () => null, wide: true,
+      useBotTreeAvailable: selector => selector(bindings.hooks.botTreeAvailable.getSnapshot()),
+      useProjectOwnership: selector => selector(bindings.hooks.projectOwnership.getSnapshot()),
+    }))
+  }
+  const scopedResult = { items: [{ sessionId: 'project', snippet: 'marker' }], hasMore: false }
+  const transport = t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ ok: true, result: scopedResult })))
+  const controller = new AbortController()
+
+  render()
+  assert.equal(browserProps.searchSessions, nativeSearch)
+  assert.equal(await browserProps.searchSessions('marker', controller.signal), nativeResult)
+  const removeTree = renderBotTree(slots)
+  render()
+  assert.equal(browserProps.searchResultLimit, 20)
+  assert.deepEqual(await browserProps.searchSessions('marker', controller.signal), scopedResult)
+  assert.equal(transport.mock.callCount(), 1)
+  const [path, request] = transport.mock.calls[0].arguments
+  assert.equal(path, '/omnimux/bots')
+  assert.equal(request.signal, controller.signal)
+  assert.deepEqual(JSON.parse(request.body), { action: 'searchProjects', query: 'marker' })
+  assert.equal(ctx.sessions.search, nativeSearch)
+  assert.equal(native.inject().searchSessions, nativeSearch)
+
+  bots.set({ ownedSessionIds: [] })
+  render()
+  assert.equal(browserProps.searchSessions, nativeSearch)
+  removeTree()
 })
 
 test('unknown pin and unsupported child topology leave the native browser elected', async () => {

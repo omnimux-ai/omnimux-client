@@ -7,8 +7,19 @@ function failure(code) {
   return Object.assign(new Error(code), { code })
 }
 
-export function createBotClient({ fetcher, events, route = BOTS_ROUTE }) {
+function withSessionStorage(readStorage, action) {
+  try {
+    const storage = readStorage()
+    return storage && action(storage)
+  } catch (error) {
+    if (error?.name !== 'SecurityError' && error?.name !== 'QuotaExceededError') throw error
+    return undefined
+  }
+}
+
+export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStorage = () => globalThis.sessionStorage }) {
   const listeners = new Set()
+  const pending = new Map()
   const lifetime = new AbortController()
   let snapshot = loading
   let currentRead
@@ -66,8 +77,21 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE }) {
     getSnapshot: () => snapshot,
     refresh,
     async run(input) {
+      // Store only the input fingerprint and request ID in this browser tab.
+      const bytes = new TextEncoder().encode(JSON.stringify(input))
+      const fingerprint = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+        .reduce((hex, byte) => hex + byte.toString(16).padStart(2, '0'), '')
+      const key = `omnimux:bots:pending:${fingerprint}`
+      const stored = withSessionStorage(readStorage, storage => storage.getItem(key))
+      const requestId = pending.get(key) ?? stored ?? crypto.randomUUID()
+      pending.set(key, requestId)
+      withSessionStorage(readStorage, storage => storage.setItem(key, requestId))
       try {
-        const { result } = await request(lifetime.signal, input)
+        const { result } = await request(lifetime.signal, { ...input, requestId })
+        if (pending.get(key) === requestId) pending.delete(key)
+        withSessionStorage(readStorage, storage => {
+          if (storage.getItem(key) === requestId) storage.removeItem(key)
+        })
         return result
       } finally {
         void refresh()

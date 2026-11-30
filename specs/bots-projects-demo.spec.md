@@ -39,7 +39,7 @@ node ui-demo/bots-projects/build.mjs
 
 五项路由单测通过。最终 HTML 在 Chromium 中以本地文件直接打开，18 项浏览器断言通过。走过的连续操作包括在项目留草稿、点 Bot 名进主对话、进任务续段后发送、采用开场、向已结任务再次发送、回项目并刷新。A、B 两种选择都验证过。1440 × 900 桌面宽度下检查了亮暗主题，390 × 844 窄屏下检查了左右抽屉、键盘焦点与 Escape 返回；页面资源请求中没有 HTTP 或 HTTPS 依赖。
 
-本轮验收到离线页面和原生线程函数。桌面插件装载、真实模型、真实任务队列和重启后的投递恢复仍待联调，界面供产品评审。
+这里记录离线演示和原生线程函数的验收结果。桌面插件、真实任务队列和重启恢复按下列桌面验收项核验。
 
 ## 桌面插件实施范围
 
@@ -51,7 +51,16 @@ Bot ID、任务 ID 与所有分段的 Session 归属由宿主存储。视图用�
 
 ## 桌面接入时要验证什么
 
-1. **首页与会话切换。** 保留两个工作区，从项目新建会话并留下草稿。从同一工作区创建 Bot，再切回项目。验证 Bot 的空白 Session 可直接输入，项目仍可找到自己的草稿，侧栏折叠与恢复可用。[原生导航](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/ui-workspace/src/client/navigation.ts)
+1. **首页与会话切换。** 通过系统目录选择器登记工作区，从项目新建会话并留下草稿。从同一工作区创建 Bot，再切回项目。验证 Bot 的空白 Session 可直接输入，项目仍可找到自己的草稿，侧栏折叠与恢复可用。正文查询同时命中超过 20 条 Bot 会话时，项目命中仍会显示。[原生导航](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/ui-workspace/src/client/navigation.ts)
 2. **归属与权限。** Bot 主对话可委派任务，普通项目和任务会话没有该工具。用户可用原生对话、提问和审批跟进任务。续开后旧段保留在详情，结束后关闭输入，回到主对话仍可发送。同名会话与分段按 Session ID 验证，相关行只在 Bots 下出现。
-3. **重复投递与恢复。** 模拟投递后回执提交前断开，并用同一请求 ID 查原 Session。核对原消息只出现一次。任务关闭或目标迁移后，新的陈旧送达返回冲突。访问侧的窗口刷新和 Host 重启后重新读取同一归属。使用合成模型与真实 DSH 会话执行链路，真实模型调用另行记录。
-4. **版本与界面。** 核对 DSH 的版本及提交。桌面配置中的 beta 插件须显式启用。以真实浏览器检查亮暗主题、目录下拉、窄屏、原生右栏及插件停用后的工作区树。[实现和已知限制](../plugins/plugins/omnimux-bots/README.md)
+3. **重复投递与恢复。** 模拟创建任务后回执中断，在原标签页刷新并用原内容重试。核对原请求 ID、任务和消息只出现一次。旧窗口在任务关闭或续段后提交原生草稿时，Host 拒绝写入旧 Session，窗口保留草稿。刷新窗口并重启 Host 后核对任务与分段归属。使用合成模型与真实 DSH 会话执行链路，真实模型调用另行记录。
+4. **版本与界面。** 核对 DSH 的版本及提交。桌面配置中的 beta 插件须显式启用，Profile 升级保留已启用的选择。以真实浏览器检查亮暗主题、目录下拉、窄屏、原生右栏及插件停用后的工作区树。[实现和已知限制](../plugins/plugins/omnimux-bots/README.md)
+
+## 旧标准变更
+
+- `plugins/scripts/sync-release-policy.test.mjs` :: `keeps every Alpha plugin and a development marker in the default Dev target`
+  Bots 在从未启用的默认 Dev 配置中保持关闭。测试另核对显式安装和重复同步。
+- `plugins/scripts/sync-release-policy.test.mjs` :: `uses the lifecycle registry as the exact Alpha plugin and tool-prefix source`
+  精确生命周期断言增加 Bots 的插件 ID 和工具前缀。
+- `plugins/scripts/verify-license-consistency.test.mjs` :: `真实仓库：15 个插件全部登记且通过`
+  许可证校验纳入新增的 Bots 包，登记数为 16。

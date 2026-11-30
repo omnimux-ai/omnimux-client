@@ -15,6 +15,12 @@ import { collectFailures } from './verify-dsh-declaration-range.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REMOVED = '@deepseek-ai/dsh-client-runtime'
+const BOTS_HOST = '0.2.3-alpha.2'
+const BOTS_PEERS = {
+  '@deepseek-ai/dsh-client-ui-primitives': BOTS_HOST,
+  '@deepseek-ai/dsh-storage-domain': BOTS_HOST,
+  '@deepseek-ai/dsh-tools': BOTS_HOST,
+}
 
 /** 造一个最小的“仓库”骨架；peer 与 inject 都合法，用来验证各扫描面能单独触发失败。 */
 function fixture({ inject = [], devDependencies = {}, source = null, external = null } = {}) {
@@ -102,6 +108,101 @@ test('底座清单缺该引用名时失败；设置清单后生效', () => {
     assert.equal(skipped.manifestStatus, 'missing')
     assert.deepEqual(skipped.failures, [])
   })
+})
+
+function pinnedHostFixture(t, { beta = ['omnimux-bots'], preview = [] } = {}) {
+  const repo = mkdtempSync(join(tmpdir(), 'dsh-decl-pinned-bots-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const pluginsRoot = join(repo, 'plugins')
+  const desktop = join(repo, 'app', 'dsh-desktop-next')
+  const config = join(repo, 'app', 'config')
+  mkdirSync(desktop, { recursive: true })
+  mkdirSync(config, { recursive: true })
+  writeFileSync(join(repo, 'dsh-version.json'), JSON.stringify({ dsh: { runtimePackageVersion: BOTS_HOST } }))
+  writeFileSync(join(desktop, 'package.json'), JSON.stringify({
+    dependencies: { '@deepseek-ai/cordis': '4.2.0-alpha.1', '@deepseek-ai/schemastery': '3.20.0-alpha.1' },
+  }))
+  writeFileSync(join(config, 'plugin-tiers.json'), JSON.stringify({
+    tiers: { infrastructure: [], preview, beta, retired: [] },
+  }))
+
+  function writePlugin(name, peerDependencies, { engines, listedByDefault = false } = {}) {
+    const plugin = join(pluginsRoot, 'plugins', name)
+    mkdirSync(plugin, { recursive: true })
+    writeFileSync(join(plugin, 'package.json'), JSON.stringify({
+      name,
+      version: '0.1.0',
+      peerDependencies,
+      engines,
+      dsh: {
+        bundle: { patch: './cordis.patch.yml', listedByDefault },
+        client: { inject: ['@deepseek-ai/dsh-client-ui-primitives'], platform: 'web' },
+      },
+    }))
+  }
+
+  return { pluginsRoot, writePlugin }
+}
+
+test('Bots 内测只声明当前桌面宿主的精确 peer 时通过', (t) => {
+  const { pluginsRoot, writePlugin } = pinnedHostFixture(t)
+  writePlugin('omnimux-bots', BOTS_PEERS)
+  const result = collectFailures(pluginsRoot)
+  assert.deepEqual(result.failures, [])
+  assert.equal(result.peersChecked, 3)
+  assert.equal(result.pinnedBotsPeers, 3)
+})
+
+test('其他 Beta、Preview 和 Bots 的其他 peer 仍须兼容旧宿主', (t) => {
+  const { pluginsRoot, writePlugin } = pinnedHostFixture(t, {
+    beta: ['omnimux-bots', 'omnimux-beta-fixture'], preview: ['omnimux-preview-fixture'],
+  })
+  writePlugin('omnimux-bots', { ...BOTS_PEERS, '@deepseek-ai/dsh-base': BOTS_HOST })
+  writePlugin('omnimux-beta-fixture', { '@deepseek-ai/dsh-tools': BOTS_HOST })
+  writePlugin('omnimux-preview-fixture', { '@deepseek-ai/dsh-tools': BOTS_HOST })
+  const { failures } = collectFailures(pluginsRoot)
+  assert.equal(failures.length, 3)
+  assert.ok(failures.some(failure => /^plugins\/omnimux-bots\/package\.json peerDependencies @deepseek-ai\/dsh-base .+ 收窄了旧世代/.test(failure)))
+  assert.ok(failures.some(failure => /^plugins\/omnimux-beta-fixture\/package\.json peerDependencies @deepseek-ai\/dsh-tools .+ 收窄了旧世代/.test(failure)))
+  assert.ok(failures.some(failure => /^plugins\/omnimux-preview-fixture\/package\.json peerDependencies @deepseek-ai\/dsh-tools .+ 收窄了旧世代/.test(failure)))
+})
+
+test('Bots 的精确 peer 必须等于当前桌面宿主版本', (t) => {
+  const { pluginsRoot, writePlugin } = pinnedHostFixture(t)
+  writePlugin('omnimux-bots', { ...BOTS_PEERS, '@deepseek-ai/dsh-tools': '0.2.3-alpha.1' })
+  const { failures, pinnedBotsPeers } = collectFailures(pluginsRoot)
+  assert.equal(pinnedBotsPeers, 2)
+  assert.equal(failures.length, 2)
+  assert.match(failures[0], /dsh-tools 0\.2\.3-alpha\.1 不满足新宿主 0\.2\.3-alpha\.2/)
+  assert.match(failures[1], /dsh-tools 0\.2\.3-alpha\.1 收窄了旧世代/)
+
+  writePlugin('omnimux-bots', { ...BOTS_PEERS, '@deepseek-ai/dsh-tools': '^0.2.3-alpha.2' })
+  const inexact = collectFailures(pluginsRoot)
+  assert.equal(inexact.pinnedBotsPeers, 2)
+  assert.equal(inexact.failures.length, 1)
+  assert.match(inexact.failures[0], /dsh-tools \^0\.2\.3-alpha\.2 收窄了旧世代/)
+})
+
+test('Bots 默认列出、离开 Beta 或放宽宿主声明时保留旧世代检查', (t) => {
+  const { pluginsRoot, writePlugin } = pinnedHostFixture(t, { beta: [], preview: ['omnimux-bots'] })
+  writePlugin('omnimux-bots', BOTS_PEERS)
+  const promoted = collectFailures(pluginsRoot)
+  assert.equal(promoted.pinnedBotsPeers, 0)
+  assert.equal(promoted.failures.length, 3)
+  assert.ok(promoted.failures.every(failure => failure.includes('收窄了旧世代')))
+
+  const betaFixture = pinnedHostFixture(t)
+  betaFixture.writePlugin('omnimux-bots', BOTS_PEERS, { engines: { dsh: '>=0.1.0' } })
+  const engineOverride = collectFailures(betaFixture.pluginsRoot)
+  assert.equal(engineOverride.pinnedBotsPeers, 0)
+  assert.equal(engineOverride.failures.length, 3)
+  assert.ok(engineOverride.failures.every(failure => failure.includes('收窄了旧世代')))
+
+  betaFixture.writePlugin('omnimux-bots', BOTS_PEERS, { listedByDefault: true })
+  const defaultListed = collectFailures(betaFixture.pluginsRoot)
+  assert.equal(defaultListed.pinnedBotsPeers, 0)
+  assert.equal(defaultListed.failures.length, 3)
+  assert.ok(defaultListed.failures.every(failure => failure.includes('收窄了旧世代')))
 })
 
 test('真实仓库当前通过（无已删包残留、peer 容纳新宿主）', () => {

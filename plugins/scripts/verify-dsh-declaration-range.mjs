@@ -9,8 +9,8 @@
  *     `app/dsh-desktop-next/package.json`（cordis / schemastery 声明）；没有这些元数据的
  *     合成夹具回落到常量 `0.2.1-rc.3` / `4.0.5` / `3.18.5`。这样升级 RC 时门禁自动跟随，
  *     不会因为常量没改就把「新宿主装不进去」放过去。
- *  2. **不得收窄**：每个 dsh-* peer 仍须容纳至少一个旧世代代表版本（见 OLD_GENERATION_PROBES），
- *     否则就是把旧宿主踢出范围——「加分支」变成了「换范围」。
+ *  2. **不得收窄**：已有兼容承诺的 dsh-* peer 仍须容纳至少一个旧世代代表版本（见 OLD_GENERATION_PROBES）。
+ *     新增的内测 Bots 仅支持当前桌面宿主，三个明确登记的 peer 可使用当前宿主的精确版本。
  *  3. `REMOVED_PACKAGES`（底座已整体删除的包）不得再出现在四处：`dsh.client.inject`、
  *     各插件 `scripts/build-client.mjs` 的 esbuild external、包的依赖声明
  *     （dependencies / devDependencies / peerDependencies）、以及 `src/` 里的源码与类型导入。
@@ -28,6 +28,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, resolve, extname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import semver from 'semver'
+import { readPluginTiers } from '../../app/scripts/plugin-tiers.mjs'
 
 /**
  * 合成夹具（临时目录、只有 plugins/ 与 packages/）没有出货元数据，用这一代宿主做回落。
@@ -106,6 +107,13 @@ const OLD_GENERATION_PROBES = [
   '0.1.0-rc.8', '0.1.1-rc.2', '0.1.2-rc.1', '0.1.5-rc.3',
 ]
 
+// Bots 是新增的显式启用内测包，没有旧宿主兼容承诺。DSH 装载时检查宿主版本，侧栏适配器还核对发行版本和提交。
+const BOTS_PINNED_PEERS = new Set([
+  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-storage-domain',
+  '@deepseek-ai/dsh-tools',
+])
+
 const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs'])
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies']
 
@@ -181,22 +189,37 @@ function readManifestPackages(manifestPath) {
 
 /**
  * 收集校验失败项。
- * @param {string} root 仓库根目录。
+ * @param {string} root 插件工作区根目录。
  * @param {{ manifestPath?: string | null, targets?: { host: string, cordis: string, schemastery: string } }} [options]
  *   可选的底座清单路径与宿主代际覆盖（测试夹具用；缺省从仓库元数据解析）。
- * @returns {{ failures: string[], peersChecked: number, injectChecked: number, referencedNames: Set<string>, manifestStatus: string, manifestMissing: string[], targets: object }}
+ * @returns {{ failures: string[], peersChecked: number, pinnedBotsPeers: number, injectChecked: number, referencedNames: Set<string>, manifestStatus: string, manifestMissing: string[], targets: object }}
  */
 export function collectFailures(root, options = {}) {
   const targets = options.targets ?? resolveTargets(root)
   const failures = []
   let peersChecked = 0
+  let pinnedBotsPeers = 0
   let injectChecked = 0
   const referencedNames = new Set()
   const removedNames = REMOVED_PACKAGES.map((entry) => entry.name)
+  const botsManifestPath = join(root, 'plugins', 'omnimux-bots', 'package.json')
+  const tiersPath = resolve(root, '..', 'app', 'config', 'plugin-tiers.json')
 
   for (const file of packageFiles(root)) {
     const pkg = JSON.parse(readFileSync(file, 'utf8'))
     const rel = file.replace(`${root}/`, '')
+    const engines = pkg.engines
+    const pinnedBetaBots = file === botsManifestPath
+      && pkg.name === 'omnimux-bots'
+      && pkg.dsh?.bundle?.listedByDefault === false
+      && targets.source === 'pinned'
+      // When present, engines.dsh takes precedence over the peer ranges at load time.
+      && (engines === undefined || (
+        engines !== null && typeof engines === 'object' && !Array.isArray(engines)
+        && (engines.dsh === undefined || engines.dsh === targets.host)
+      ))
+      && existsSync(tiersPath)
+      && readPluginTiers(tiersPath).beta.includes(pkg.name)
 
     for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) {
       let target = null
@@ -208,7 +231,9 @@ export function collectFailures(root, options = {}) {
       if (!semver.satisfies(target, range)) {
         failures.push(`${rel} peerDependencies ${name} ${range} 不满足新宿主 ${target}`)
       }
-      if (name.startsWith('@deepseek-ai/dsh-') && !OLD_GENERATION_PROBES.some(v => semver.satisfies(v, range))) {
+      if (pinnedBetaBots && BOTS_PINNED_PEERS.has(name) && range === targets.host) {
+        pinnedBotsPeers += 1
+      } else if (name.startsWith('@deepseek-ai/dsh-') && !OLD_GENERATION_PROBES.some(v => semver.satisfies(v, range))) {
         failures.push(`${rel} peerDependencies ${name} ${range} 收窄了旧世代：不容纳任何代表版本 ${OLD_GENERATION_PROBES.join(' / ')}`)
       }
     }
@@ -303,7 +328,7 @@ export function collectFailures(root, options = {}) {
     failures.push(`校验范围可疑：peer=${peersChecked}、inject=${injectChecked}`)
   }
 
-  return { failures, peersChecked, injectChecked, referencedNames, manifestStatus, manifestMissing, manifestChecked, targets }
+  return { failures, peersChecked, pinnedBotsPeers, injectChecked, referencedNames, manifestStatus, manifestMissing, manifestChecked, targets }
 }
 
 function main() {
@@ -330,7 +355,7 @@ function main() {
     process.exit(1)
   }
 
-  console.log(`✅ DSH 宿主兼容声明校验通过（peer ${result.peersChecked} 条容纳 dsh ${result.targets.host} 且未收窄旧世代；已删包登记 ${REMOVED_PACKAGES.length} 项在 inject / external / 依赖声明 / 源码四处均无残留；底座清单差集 ${result.manifestStatus}）`)
+  console.log(`✅ DSH 宿主兼容声明校验通过（peer ${result.peersChecked} 条容纳当前宿主，其中 Bots ${result.pinnedBotsPeers} 条使用当前 DSH 精确版本；其余 dsh-* peer 保留旧世代兼容范围；已删包登记 ${REMOVED_PACKAGES.length} 项在 inject / external / 依赖声明 / 源码四处均无残留；底座清单差集 ${result.manifestStatus}）`)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main()

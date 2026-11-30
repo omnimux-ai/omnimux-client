@@ -85,5 +85,6 @@ export function workspaceBrowserSources(bots, workspaces, sessions) {
   return {
     workspaces: projectSource(workspaces, ownership, projectWorkspaces),
     sessions: projectSource(sessions, ownership, projectSessions),
+    projectOwnership: ownership,
   }
 }

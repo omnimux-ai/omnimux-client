@@ -1,4 +1,4 @@
-import { createElement, Fragment, useCallback } from 'react'
+import { createElement, Fragment, useCallback, useMemo } from 'react'
 import { workspaceBrowserSources } from './projection.js'
 
 const WORKSPACE_SLOT = 'sidebar.workspaces'
@@ -47,9 +47,31 @@ function readNativeEntry(slots) {
   return matches ? entry : undefined
 }
 
+async function searchProjects(query, signal) {
+  const response = await fetch('/omnimux/bots', {
+    method: 'POST', credentials: 'same-origin', redirect: 'error', signal,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'searchProjects', query }),
+  })
+  if (!response.ok) throw new Error('Project content search failed.')
+  const { ok, result } = await response.json()
+  signal.throwIfAborted()
+  if (ok !== true || !Array.isArray(result?.items) || typeof result.hasMore !== 'boolean') {
+    throw new Error('Invalid Project content search response.')
+  }
+  return result
+}
+
 function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle) {
-  return function BotWorkspaceRegion({ renderSlot, t, wide, expandSidebar, useBotTreeAvailable, ...nativeProps }) {
+  return function BotWorkspaceRegion({
+    renderSlot, t, wide, expandSidebar, useBotTreeAvailable, useProjectOwnership, searchSessions, ...nativeProps
+  }) {
     const botTreeAvailable = useBotTreeAvailable(value => value)
+    const owned = useProjectOwnership(value => value)
+    // WorkspaceBrowser restarts (and aborts) its active search when this
+    // binding changes. The observable keeps equal ownership sets stable.
+    const search = useMemo(() => owned.size === 0 ? searchSessions : (query, signal) => searchProjects(query, signal),
+      [owned, searchSessions])
     const renderBrowserSlot = useCallback((name, owner, options) => {
       const alias = ALIAS_BY_NAME.get(name)
       if (alias === undefined) throw new Error(`omnimux: unsupported workspace browser child ${name}`)
@@ -66,6 +88,7 @@ function createWorkspaceRegion(NativeWorkspaceBrowser, readProjectsTitle) {
         ...nativeProps,
         wide,
         expandSidebar,
+        searchSessions: search,
         renderSlot: renderBrowserSlot,
         t: translate,
       }),

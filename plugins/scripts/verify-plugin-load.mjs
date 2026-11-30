@@ -540,6 +540,10 @@ export async function checkPlugin({ module, services, config, label, timeoutMs =
  * global record and Map-like tables without writing to a profile.
  */
 function stubFor(name, opts = {}) {
+  if (name === 'clientModules') {
+    const { dsh } = JSON.parse(readFileSync(join(repoRoot, '..', 'dsh-version.json'), 'utf8'))
+    return { graph: () => ({ release: { version: dsh.runtimePackageVersion, commit: dsh.commit.slice(0, 7) } }) }
+  }
   if (name === 'permissionPresets') {
     return { names: ['read-only', 'ask'], defaultPreset: 'read-only', optionOf: (n) => n, set: () => {} }
   }

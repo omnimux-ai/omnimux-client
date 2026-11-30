@@ -1,3 +1,4 @@
+import { searchProjectSessions } from './bot-project-search.js'
 import { requestRejection } from './request-authorization.js'
 
 const BOTS_ROUTE = '/omnimux/bots'
@@ -60,7 +61,7 @@ async function readBody(req) {
   }
 }
 
-export function registerBotRoutes(webServer, runtime, onError) {
+export function registerBotRoutes(webServer, runtime, onError, getSessionQuery) {
   return webServer.register({
     kind: 'exact', path: BOTS_ROUTE, auth: 'required',
     async handler(req, res, peer) {
@@ -68,9 +69,9 @@ export function registerBotRoutes(webServer, runtime, onError) {
       if (peer.principal?.kind !== 'owner' || peer.signal?.aborted) {
         return json(res, 403, { ok: false, code: 'forbidden' })
       }
+      const rejection = requestRejection(req, undefined, peer)
+      if (rejection !== undefined) return json(res, rejection, { ok: false, code: 'forbidden' })
       if (req.method === 'GET') {
-        const rejection = requestRejection(req, undefined, peer)
-        if (rejection !== undefined) return json(res, rejection, { ok: false, code: 'forbidden' })
         try {
           return json(res, 200, { ok: true, snapshot: runtime.snapshot() })
         } catch (error) {
@@ -92,10 +93,15 @@ export function registerBotRoutes(webServer, runtime, onError) {
       try {
         const body = await readBody(req)
         if (body.status) return json(res, body.status, { ok: false, code: body.code })
-        const result = await runtime.run(body.data, signal)
+        const result = body.data?.action === 'searchProjects'
+          ? await searchProjectSessions(body.data.query, {
+            getSessionQuery, readOwnedSessionIds: () => runtime.snapshot().ownedSessionIds, signal,
+          })
+          : await runtime.run(body.data, signal)
         return json(res, 200, { ok: true, result })
       } catch (error) {
         if (signal.aborted && res.destroyed) return
+        if (peer.signal?.aborted) return json(res, 403, { ok: false, code: 'forbidden' })
         return requestError(res, error, onError)
       } finally {
         res.off('close', abort)

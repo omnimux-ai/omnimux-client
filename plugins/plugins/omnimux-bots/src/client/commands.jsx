@@ -3,21 +3,17 @@ import { Button, DropdownSelect, InputField, ModalDialog } from 'dsh-ui-kit'
 import { Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 
 export function useBotCommand(run) {
-  const retry = useRef()
   const inFlight = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState()
   async function submit(input, onDone) {
     if (inFlight.current) return
-    const key = JSON.stringify(input)
-    if (retry.current?.key !== key) retry.current = { key, id: crypto.randomUUID() }
     inFlight.current = true
     setBusy(true)
     setError(undefined)
     let result
     try {
-      result = await run({ ...input, requestId: retry.current.id })
-      retry.current = undefined
+      result = await run(input)
     } catch (cause) {
       setError(cause.code ?? 'internal')
       return

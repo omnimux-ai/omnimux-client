@@ -330,7 +330,7 @@ export function apply(ctx, config = {}) {
     ctx.inject(['webServer', 'omnimuxBots'], (botCtx) => {
       botCtx.effect(() => registerBotRoutes(botCtx.webServer, botCtx.omnimuxBots, () => {
         console.warn('[omnimux] Bot request failed at the Host')
-      }), 'omnimux: Bot HTTP')
+      }, () => ctx.get?.('sessionQuery')), 'omnimux: Bot HTTP')
       botCtx.effect(() => botCtx.omnimuxBots.subscribe(() => hubEvents.emit({ type: 'omnimux:bots-changed' })), 'omnimux: Bot invalidation')
     })
     ctx.inject(['webServer', 'connection'], (streamCtx) => {

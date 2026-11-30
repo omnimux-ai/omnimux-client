@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createBotRuntime } from './index.js'
+import { apply } from '../index.js'
 
 function fixture() {
   const state = {
@@ -15,6 +16,7 @@ function fixture() {
   const resume = session => {
     if (state.controllers.has(session.header.id)) return state.controllers.get(session.header.id)
     const id = session.header.id
+    session.id = id
     const prompts = new Set()
     const tools = new Map()
     const agent = {
@@ -35,7 +37,13 @@ function fixture() {
     emit('agent/created', agent)
     return agent
   }
-  const append = (session, type, data) => session.events.push({ seq: session.events.length, type, data })
+  function append(session, type, data) {
+    const event = Object.freeze({ seq: session.events.length, type, data })
+    for (const listener of state.handlers.get('internal/dispatch') ?? []) {
+      listener('emit', 'session/event', [session, event])
+    }
+    session.events.push(event)
+  }
   const ctx = {
     logger: { warn(message) { assert.fail(message) } },
     on(event, listener) {
@@ -112,9 +120,11 @@ function fixture() {
         append(state.live.get(sessionId), 'session/title', { title, source: { kind: 'user' } })
       },
       async prompt(input, signal) {
-        signal.throwIfAborted()
-        assert.equal(input.mode, 'queue')
-        assert.ok(Object.values(state.saved.operations).some(op => op.sessionId === input.sessionId && op.stage === 'dispatching'))
+        signal?.throwIfAborted()
+        if (input.requestId.startsWith('omnimux-bot:')) {
+          assert.equal(input.mode, 'queue')
+          assert.ok(Object.values(state.saved.operations).some(op => op.sessionId === input.sessionId && op.stage === 'dispatching'))
+        }
         state.calls.push(['prompt', structuredClone(input)])
         if (state.beforePrompt) await state.beforePrompt(input)
         const session = state.live.get(input.sessionId) ?? resume(structuredClone(state.persisted.get(input.sessionId))).session
@@ -154,6 +164,14 @@ async function makeRuntime(t, model = fixture()) {
   t.after(() => runtime.close())
   return { ...model, runtime }
 }
+
+test('the Host entry rejects a same-version DSH build with a different Session append implementation', async () => {
+  const { ctx, state } = fixture()
+  ctx.clientModules = { graph: () => ({ release: { version: '0.2.3-alpha.2', commit: 'ffe65ce' } }) }
+  await assert.rejects(apply(ctx), /requires DSH 0\.2\.3-alpha\.2 \(4b399c3\)/u)
+  assert.equal(state.opens, 0)
+  assert.equal(state.handlers.has('internal/dispatch'), false)
+})
 
 test('Bot creation reserves a separate native ID and validates the registered workspace', async t => {
   const { state, workspace, runtime } = await makeRuntime(t)
@@ -277,6 +295,43 @@ test('a queued send behind a committing finish returns stale before native admis
   await finishing
   await sending
   assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 0)
+})
+
+test('native queue and steer refuse input during close and on cold historical sessions', async t => {
+  const model = fixture()
+  const { state, runtime, ctx } = await makeRuntime(t, model)
+  const bot = await runtime.run(newBot)
+  const task = await runtime.run(newTask(bot.botId))
+  const content = [{ type: 'text', text: 'A native composer draft' }]
+  const prompt = (sessionId, requestId, mode = 'queue') => ctx.sessionController.prompt({ sessionId, requestId, mode, content })
+  assert.deepEqual(await prompt(task.sessionId, 'native-before-close'), { accepted: true })
+  await ctx.sessions.flush(ctx.sessions.get(task.sessionId))
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  state.beforeSave = async next => {
+    if (next.bots[task.botId].tasks[0].segments.length === 0) return
+    entered.resolve()
+    await release.promise
+  }
+  const rollover = runtime.run(taskAction('nextPart', task))
+  await entered.promise
+  try {
+    await assert.rejects(prompt(task.sessionId, 'native-during-rollover'), { code: 'stale' })
+  } finally {
+    release.resolve()
+    await rollover
+  }
+  const successor = (await rollover).sessionId
+  await assert.rejects(prompt(task.sessionId, 'native-after-rollover', 'steer'), { code: 'stale' })
+  const splices = id => ctx.sessions.get(id).events.filter(event => event.type === 'agent/inbox/spliced')
+  assert.equal(splices(task.sessionId).length, 1)
+  assert.deepEqual(await prompt(successor, 'native-current'), { accepted: true })
+  assert.deepEqual(await prompt(bot.sessionId, 'native-foreground'), { accepted: true })
+  await runtime.close()
+  model.evict()
+  await makeRuntime(t, model)
+  await assert.rejects(prompt(task.sessionId, 'native-cold-history'), { code: 'stale' })
+  assert.deepEqual(splices(task.sessionId).map(event => event.data.inserted[0].source.rpcId), ['native-before-close'])
 })
 
 test('an unflushed delivery keeps its original route and returns a receipt from the cold log', async t => {

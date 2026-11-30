@@ -97,8 +97,7 @@ function mountRuntime(ctx, domain) {
   }
 
   function saveClosingPart(key, operation, bot, closedSessionId) {
-    // Reserve the boundary synchronously with the idle check. A native wake
-    // arriving while the domain write commits cannot enter a model step here.
+    // Block new inbox inserts from the idle check through the durable write.
     requireIdle(closedSessionId)
     closingParts.add(closedSessionId)
     return save(key, operation, { ...state.bots, [bot.id]: bot })
@@ -243,10 +242,23 @@ function mountRuntime(ctx, domain) {
     }
   }
 
+  function inputBlocked(sessionId) {
+    const owner = owned.get(sessionId)
+    return closingParts.has(sessionId) || Boolean(owner && (owner.blocked || quarantined))
+  }
+
+  // The pinned Session resolves dispatch callbacks synchronously before log.push.
+  // Rejecting there preserves the native prompt receipt and attachment rollback semantics.
+  const offInput = ctx.on('internal/dispatch', (mode, name, args) => {
+    if (mode !== 'emit' || name !== 'session/event') return
+    const [session, event] = args
+    if (event.type === 'agent/inbox/spliced' && event.data.inserted.length > 0
+      && inputBlocked(session.id) && ctx.sessions.get(session.id) === session) {
+      throw new BotError('stale', 'This Bot conversation has closed or moved to a different session.')
+    }
+  }, { global: true })
   const offStep = ctx.on('agent/pre-step', ({ agent }, next) => {
-    const owner = owned.get(agent.id)
-    return (owner && (owner.blocked || quarantined)) || closingParts.has(agent.id)
-      ? Promise.resolve({ kind: 'reject' }) : next()
+    return inputBlocked(agent.id) ? Promise.resolve({ kind: 'reject' }) : next()
   }, { prepend: true })
   const scopes = mountBotAgentScopes(ctx, sessionId => owned.get(sessionId), run)
 
@@ -264,6 +276,7 @@ function mountRuntime(ctx, domain) {
         listeners.clear()
         scopes.close()
         offStep()
+        offInput()
         await domain.close()
       })
       return disposal
