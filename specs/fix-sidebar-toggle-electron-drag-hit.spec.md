@@ -67,4 +67,3 @@
   - 原断言：点击展开后断言 `btn.parentElement === topStrip`。
   - 变更理由：展开后锚点虽回到 `topStrip`，按修复后契约按钮仍须保持在 `doc.body` 顶层以避开 `.logoRow[data-window-drag]` 拖拽区。
   - 新期望证据：展开后继续断言 `btn.parentElement === doc.body`、`officialClicks === 0` 及清除 `data-omnimux-left-collapsed`，并由 Chromium E2E 实测窗口化/全屏展开态可点击。
-

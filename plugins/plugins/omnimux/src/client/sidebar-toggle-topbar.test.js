@@ -2357,6 +2357,52 @@ describe('topbar anchor visibility (#67 AC-4)', () => {
     assert.ok((root.compareDocumentPosition(newBtn) & 4) !== 0)
     assert.ok((centerHeader.compareDocumentPosition(newBtn) & 4) !== 0)
   })
+
+  it('removes body-mounted controls and restores native toggle when sidebarCol hides or disappears', () => {
+    const doc = setup(`<!doctype html><html data-platform="darwin"><body>
+      <div id="root">
+        <div class="vcssFG_frame">
+          <div class="vcssFG_sidebarCol">
+            <div class="OgAdAW_topStrip" data-window-drag>
+              <button type="button" data-sidebar-toggle class="x-Wl6W_toggle" aria-label="Collapse sidebar">T</button>
+            </div>
+            <div class="OgAdAW_logoRow" data-window-drag></div>
+          </div>
+        </div>
+      </div>
+    </body></html>`)
+    mockRect(doc.body, rect(0, 0, 1280, 840))
+    const sidebarCol = doc.querySelector('.vcssFG_sidebarCol')
+    const topStrip = doc.querySelector('.OgAdAW_topStrip')
+    const logoRow = doc.querySelector('.OgAdAW_logoRow')
+    const nativeBtn = doc.querySelector('button[data-sidebar-toggle]')
+    mockRect(topStrip, rect(0, 0, 260, 52))
+    mockRect(logoRow, rect(0, 0, 260, 52))
+    mockRect(nativeBtn, rect(12, 10, 32, 32))
+
+    const mounted = ensureSidebarToggleTopbar(doc)
+    assert.ok(mounted)
+    assert.equal(mounted.parentElement, doc.body)
+    assert.equal(doc.documentElement.hasAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR), true)
+    assert.equal(nativeBtn.getAttribute(SIDEBAR_ORIGINAL_TOGGLE_ATTR), '1')
+
+    sidebarCol.style.display = 'none'
+    assert.equal(ensureSidebarToggleTopbar(doc), null)
+    assert.equal(doc.querySelector(`[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`), null)
+    assert.equal(doc.documentElement.hasAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR), false)
+    assert.equal(nativeBtn.getAttribute(SIDEBAR_ORIGINAL_TOGGLE_ATTR), null)
+
+    sidebarCol.style.display = ''
+    const remounted = ensureSidebarToggleTopbar(doc)
+    assert.ok(remounted)
+    assert.equal(remounted.parentElement, doc.body)
+
+    sidebarCol.remove()
+    assert.equal(ensureSidebarToggleTopbar(doc), null)
+    assert.equal(doc.querySelector(`[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`), null)
+    assert.equal(doc.documentElement.hasAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR), false)
+    assert.equal(doc.querySelector(`[${SIDEBAR_ORIGINAL_TOGGLE_ATTR}="1"]`), null)
+  })
 })
 
 describe('Next shell readShellSplitPx and RIGHTBAR_CHROME_STYLES parity', () => {

@@ -1862,9 +1862,8 @@ export function ensureSidebarToggleTopbar(doc, options = {}) {
     && root.getAttribute('data-omnimux-nav-view') === 'business'
   const btn = injectTopbarToggleButton(doc, options)
   if (!inBusinessNavView && !btn) {
-    root.removeAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR)
+    removeInjectedTopbarControls(doc)
     restoreOriginalToggle(doc)
-    injectTopbarNewSessionButton(doc, false, options)
     return null
   }
   // 先挂上 html marker 让 PRODUCT_STAGE_CHROME 的 position:fixed / left / width 规则在
@@ -1875,10 +1874,8 @@ export function ensureSidebarToggleTopbar(doc, options = {}) {
   // 只有注入成功且可见才隐藏原生 toggle / 保持 html marker；否则摘除并恢复原生（#67 AC-4）。
   // 非首页全屏业务页下 NAV_RAIL_CSS 主动隐藏顶栏折叠钮，不得反向摘除 marker 并放出原生钮。
   if (!inBusinessNavView && (!btn || !isInjectedControlVisible(btn, doc))) {
-    root.removeAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR)
-    if (btn && typeof btn.remove === 'function') safeDom(() => btn.remove())
+    removeInjectedTopbarControls(doc)
     restoreOriginalToggle(doc)
-    injectTopbarNewSessionButton(doc, false, options)
     return null
   }
   if (!root.hasAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR)) {
