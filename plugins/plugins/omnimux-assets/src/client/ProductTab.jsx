@@ -287,7 +287,7 @@ export function ProductTab(props) {
         showEmptyAction={!keyword}
         emptyAction={<CreateProductMenu t={t} onSelect={handleCreate} />}
         onOpen={onOpen}
-        onAddToChat={(product) => { void deliverProductReference(product) }}
+        onAddToChat={(product) => deliverProductReference(product)}
         selectedIds={selectedIds}
         onToggleSelect={toggleSelect}
       />
@@ -313,44 +313,59 @@ export function ProductTab(props) {
               {t('add.chatButton')}
             </Button>
             <Button
-              variant="secondary"
+              variant="danger"
               size="sm"
               onClick={() => {
                 const chosen = products.filter((p) => selectedIds.has(p.id))
+                if (chosen.length === 0) return
                 setPendingRemove({
                   ids: chosen.map((p) => p.id),
                   names: chosen.map((p) => p.name),
-                  isBatch: true,
+                  isBatch: chosen.length > 1,
                 })
               }}
             >
-              {t('select.delete').replace('{n}', String(selectedIds.size))}
+              {t('select.delete').replace('{n}', () => String(selectedIds.size))}
             </Button>
           </div>
         </div>
       ) : null}
 
-      {pendingRemove ? (
-        <ConfirmModal
-          open
-          onClose={() => setPendingRemove(null)}
-          title={
-            pendingRemove.isBatch
-              ? t('select.removeTitle').replace('{n}', String(pendingRemove.ids.length))
-              : t('remove.title').replace('{name}', String(pendingRemove.names[0] ?? ''))
-          }
-          message={
-            String(pendingRemove.names[0] ?? '')
-              ? `${t('remove.hint')}（关联资产: ${String(pendingRemove.names[0] ?? '')}）`
-              : t('remove.hint')
-          }
-          confirmLabel={t('remove.confirm')}
-          cancelLabel={t('remove.cancel')}
-          confirmVariant="danger"
-          confirmLoading={busy}
-          onConfirm={handleConfirmDelete}
-        />
-      ) : null}
+      {pendingRemove ? (() => {
+        const isBatch = Array.isArray(pendingRemove.ids)
+          ? pendingRemove.ids.length > 1
+          : Boolean(pendingRemove.isBatch)
+        const firstName = String(pendingRemove.names[0] ?? '')
+        const countStr = String(pendingRemove.ids.length)
+        const batchHint = t('remove.hintBatch')
+        const singleHint = t('remove.hintSingle')
+        const message = isBatch
+          ? (batchHint && batchHint !== 'remove.hintBatch'
+              ? batchHint.replace('{n}', () => countStr)
+              : t('remove.hint'))
+          : (firstName
+              ? (singleHint && singleHint !== 'remove.hintSingle'
+                  ? singleHint.replace('{name}', () => firstName)
+                  : `${t('remove.hint')}（关联资产：${firstName}）`)
+              : t('remove.hint'))
+        return (
+          <ConfirmModal
+            open
+            onClose={() => setPendingRemove(null)}
+            title={
+              isBatch
+                ? t('select.removeTitle').replace('{n}', () => countStr)
+                : t('remove.title').replace('{name}', () => firstName)
+            }
+            message={message}
+            confirmLabel={t('remove.confirm')}
+            cancelLabel={t('remove.cancel')}
+            confirmVariant="danger"
+            confirmLoading={busy}
+            onConfirm={handleConfirmDelete}
+          />
+        )
+      })() : null}
     </div>
   )
 }

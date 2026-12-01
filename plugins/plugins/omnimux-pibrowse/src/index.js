@@ -1,3 +1,4 @@
+import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
 import { PIBROWSE_TOOL_NAMES, PLUGIN_ID } from './constants.js'
 import { createConfigStore } from './config-store.js'
 import { createPibrowseDispatcher } from './dispatcher.js'
@@ -41,6 +42,10 @@ const jsonOut = {
 }
 
 export function apply(ctx, config = {}) {
+  if (isProductionReleaseChannel({ moduleUrl: import.meta.url, config })) {
+    ctx.logger?.info?.(`${PLUGIN_ID}: skipped tool and route registration in production release channel`)
+    return { disabled: true, channel: 'production' }
+  }
   const paths = resolvePibrowsePaths({
     home: config.home,
     rootDir: config.rootDir,

@@ -354,3 +354,75 @@ test('fallback defineTool rejects unexpected extra properties with ToolArgsError
     }
   )
 })
+
+test('assets_create({ artifact_id }) promotes artifacts idempotently, emits one create event, and rejects missing artifacts', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'assets-tool-promote-'))
+  const catalogDir = makeTempCatalog(tmp)
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = tmp
+  t.after(() => {
+    if (prevHome !== undefined) process.env.DSH_HOME = prevHome
+    else delete process.env.DSH_HOME
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  const sourceImg = join(tmp, 'generated-scene.png')
+  writeFileSync(sourceImg, 'png-payload-bytes')
+
+  const registered = new Map()
+  const events = []
+  const mockCtx = {
+    tools: {
+      register(tool) {
+        registered.set(tool.name, tool)
+      },
+    },
+    get(key) {
+      if (key === 'hubEvents') {
+        return { emit(evt) { events.push(evt) } }
+      }
+      return undefined
+    },
+    systemPrompt: { section() {} },
+  }
+
+  apply(mockCtx, { catalogDir })
+
+  const uploadTool = registered.get('assets_upload')
+  const createTool = registered.get('assets_create')
+  assert.ok(uploadTool && createTool)
+
+  const uploaded = await uploadTool.execute({
+    path: sourceImg,
+    agent: 'test-artist',
+    title: 'Sunset Plaza',
+  })
+  const artifactId = uploaded?.artifact?.id
+  assert.ok(artifactId)
+
+  // First call with artifact_id (omitting name) creates library asset & emits 1 create event.
+  const promoted1 = await createTool.execute({ artifact_id: artifactId })
+  assert.equal(promoted1.ok, true)
+  assert.equal(promoted1.already_promoted, undefined)
+  assert.equal(promoted1.asset.name, 'Sunset Plaza')
+  const createEventsAfterFirst = events.filter(
+    (e) => e.type === 'omnimux:assets:changed' && e.payload?.op === 'create' && e.payload?.ids?.includes(promoted1.asset.id),
+  )
+  assert.equal(createEventsAfterFirst.length, 1)
+
+  // Repeat call is idempotent and emits zero duplicate create events.
+  const promoted2 = await createTool.execute({ artifact_id: artifactId })
+  assert.equal(promoted2.ok, true)
+  assert.equal(promoted2.already_promoted, true)
+  assert.equal(promoted2.asset.id, promoted1.asset.id)
+  const createEventsAfterSecond = events.filter(
+    (e) => e.type === 'omnimux:assets:changed' && e.payload?.op === 'create' && e.payload?.ids?.includes(promoted1.asset.id),
+  )
+  assert.equal(createEventsAfterSecond.length, 1)
+
+  // Unknown artifact_id rejects with explicit artifact-not-found error.
+  await assert.rejects(
+    () => createTool.execute({ artifact_id: 'art_does_not_exist' }),
+    (err) => err?.code === 'artifact-not-found',
+  )
+})

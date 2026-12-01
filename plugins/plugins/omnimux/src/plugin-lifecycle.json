@@ -10,5 +10,13 @@
   "omnimux-analytics": {
     "stage": "alpha",
     "toolPrefixes": ["omnimux_analytics_"]
+  },
+  "omnimux-pibrowse": {
+    "stage": "alpha",
+    "toolPrefixes": ["pibrowse_"]
+  },
+  "omnimux-tiktok-selection": {
+    "stage": "alpha",
+    "toolPrefixes": ["tiktok_selection_"]
   }
 }

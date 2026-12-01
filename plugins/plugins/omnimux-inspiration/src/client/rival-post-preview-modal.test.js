@@ -118,7 +118,7 @@ describe('RivalPostPreviewModal — 封面与发布时间（第五轮整改）',
       assert.equal(frame.hasAttribute('allowfullscreen'), true, 'the player must allow fullscreen')
       assert.equal(frame.getAttribute('loading'), 'lazy', 'the player must load lazily')
       assert.equal(frame.getAttribute('referrerpolicy'), 'strict-origin-when-cross-origin', 'the player must trim the referrer')
-      assert.equal(frame.getAttribute('title'), 'Higgsfield AI · 推特 (X)', 'the player title must use the localized platform name')
+      assert.equal(frame.getAttribute('title'), 'Higgsfield AI 推特 (X)', 'the player title must use the localized platform name')
       assert.ok(mounted.container.querySelector('.omnimux-rival-detail-cover').classList.contains('is-card'), 'X uses a full-card embed, not a media ratio box')
       assert.equal(mounted.container.querySelector('.omnimux-rival-detail-cover').getAttribute('style'), null, 'the X card geometry comes from the shared CSS cap, not a magic inline height')
       assert.equal(mounted.container.querySelector('.omnimux-rival-detail-cover img'), null, 'an embed replaces the static cover')

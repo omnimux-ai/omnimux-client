@@ -2,19 +2,30 @@
  * Copy a user-local file or folder into the global assets vault.
  * Never unlink / rename / move the user's original. Streaming for files.
  */
+import { randomBytes } from 'node:crypto'
 import {
+  closeSync,
+  constants,
   copyFileSync,
   createReadStream,
   createWriteStream,
   existsSync,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
+  readSync,
+  realpathSync,
   renameSync,
   statSync,
   unlinkSync,
+  writeSync,
 } from 'node:fs'
 import { statfsSync } from 'node:fs'
-import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { AssetsError } from './mappings.js'
 
@@ -22,15 +33,24 @@ export const DISK_HEADROOM_BYTES = 500 * 1024 * 1024
 export const DISK_SIZE_FACTOR = 1.5
 
 const DEFAULT_FS = {
+  closeSync,
   copyFileSync,
   createReadStream,
   createWriteStream,
   existsSync,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
+  readSync,
+  realpathSync,
   renameSync,
   statSync,
   unlinkSync,
+  writeSync,
   statfsSync,
 }
 
@@ -44,6 +64,32 @@ function baseAndExt(fileName) {
 }
 
 /**
+ * Bound filename UTF-8 byte length so collision suffixes (` (n)`) and atomic `.tmp-*`
+ * suffixes stay well under the POSIX 255-byte `NAME_MAX` limit even for multibyte prompts.
+ * @param {string} fileName
+ * @param {number} [maxBytes]
+ * @returns {string}
+ */
+function clampFileName(fileName, maxBytes = 180) {
+  if (Buffer.byteLength(fileName, 'utf8') <= maxBytes) return fileName
+  const parsed = baseAndExt(fileName)
+  const ext = parsed.ext && Buffer.byteLength(parsed.ext, 'utf8') <= 32 ? parsed.ext : ''
+  const stemSource = ext ? parsed.base : fileName
+  const stemBudget = Math.max(1, maxBytes - Buffer.byteLength(ext, 'utf8'))
+  let stem = ''
+  let usedBytes = 0
+  for (const ch of stemSource) {
+    const chBytes = Buffer.byteLength(ch, 'utf8')
+    if (usedBytes + chBytes > stemBudget) break
+    stem += ch
+    usedBytes += chBytes
+  }
+  stem = stem.replace(/[. ]+$/, '').trim()
+  if (!stem || stem === '.' || stem === '..') stem = 'file'
+  return `${stem}${ext}`
+}
+
+/**
  * @param {string} dir
  * @param {string} originalName
  * @param {{ existsSync: typeof existsSync }} fs
@@ -53,8 +99,9 @@ export function uniqueName(dir, originalName, fs = DEFAULT_FS) {
   if (!safe || safe === '.' || safe === '..') {
     throw new AssetsError('invalid-path', 'file name is required')
   }
-  if (!fs.existsSync(join(dir, safe))) return safe
-  const { base, ext } = baseAndExt(safe)
+  const clamped = clampFileName(safe, 180)
+  if (!fs.existsSync(join(dir, clamped))) return clamped
+  const { base, ext } = baseAndExt(clamped)
   let n = 1
   while (fs.existsSync(join(dir, `${base} (${n})${ext}`))) n += 1
   return `${base} (${n})${ext}`
@@ -151,25 +198,383 @@ export function measureBytes(abs, fs = DEFAULT_FS) {
   return total
 }
 
+function assertExistingSegmentsNotSymlinks(dirAbs, rootAbs, fs, trustedRoot = '') {
+  if (typeof fs.lstatSync !== 'function') return
+  const rootLex = resolve(rootAbs)
+  const dirLex = resolve(dirAbs)
+  const trustedLex = trustedRoot ? resolve(trustedRoot) : ''
+  const rootInsideTrusted = Boolean(trustedLex) && isInsideDir(rootLex, trustedLex)
+  const anchorLex = rootInsideTrusted ? trustedLex : rootLex
+  const rel = relative(anchorLex, dirLex)
+  const segs = rel && rel !== '.' ? rel.split(sep).filter(Boolean) : []
+  const toCheck = [anchorLex]
+  let cur = anchorLex
+  for (const seg of segs) {
+    cur = join(cur, seg)
+    toCheck.push(cur)
+  }
+  for (const p of toCheck) {
+    try {
+      const st = fs.lstatSync(p)
+      if (st.isSymbolicLink()) {
+        throw new AssetsError('path-denied', 'destination traverses a symbolic link outside assets vault')
+      }
+    } catch (error) {
+      if (error instanceof AssetsError) throw error
+      if (error?.code !== 'ENOENT') {
+        throw new AssetsError('path-denied', 'destination path check failed')
+      }
+    }
+  }
+}
+
+function assertRealInsideVault(dirAbs, vaultRoot, fs, trustedRoot = '') {
+  if (!vaultRoot) return null
+  assertExistingSegmentsNotSymlinks(dirAbs, vaultRoot, fs, trustedRoot)
+  if (typeof fs.realpathSync !== 'function') return { dirReal: resolve(dirAbs), dev: null, ino: null }
+  const vaultLex = resolve(vaultRoot)
+  const trustedLex = trustedRoot ? resolve(trustedRoot) : ''
+  const vaultInsideTrusted = Boolean(trustedLex) && isInsideDir(vaultLex, trustedLex)
+  let dirReal
+  let vaultReal
+  let trustedReal = ''
+  try {
+    dirReal = fs.realpathSync(dirAbs)
+    vaultReal = fs.realpathSync(vaultRoot)
+    if (vaultInsideTrusted) trustedReal = fs.realpathSync(trustedLex)
+  } catch (error) {
+    throw new AssetsError('path-denied', error instanceof Error ? `destination escapes assets vault: ${error.message}` : 'destination escapes assets vault')
+  }
+  if (!isInsideDir(dirReal, vaultReal)) {
+    throw new AssetsError('path-denied', 'destination escapes assets vault')
+  }
+  if (vaultInsideTrusted) {
+    const expectedVaultReal = vaultLex === trustedLex ? trustedReal : join(trustedReal, relative(trustedLex, vaultLex))
+    if (vaultReal !== expectedVaultReal || !isInsideDir(dirReal, trustedReal)) {
+      throw new AssetsError('path-denied', 'destination escapes trusted storage root')
+    }
+  }
+  if (typeof fs.lstatSync === 'function') {
+    const dirStat = fs.lstatSync(dirReal)
+    if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+      throw new AssetsError('path-denied', 'destination is not a safe directory')
+    }
+    return { dirReal, dev: dirStat.dev, ino: dirStat.ino }
+  }
+  return { dirReal, dev: null, ino: null }
+}
+
+function ensureSegmentDirSync(targetAbs, fs) {
+  try {
+    const existing = fs.lstatSync(targetAbs)
+    if (existing.isSymbolicLink() || !existing.isDirectory()) {
+      throw new AssetsError('path-denied', 'destination traverses a symbolic link or non-directory')
+    }
+    return
+  } catch (error) {
+    if (error instanceof AssetsError) throw error
+    if (error?.code !== 'ENOENT') {
+      throw new AssetsError('path-denied', 'destination directory check failed')
+    }
+  }
+  try {
+    fs.mkdirSync(targetAbs, { mode: 0o700 })
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error
+  }
+  const created = fs.lstatSync(targetAbs)
+  if (created.isSymbolicLink() || !created.isDirectory()) {
+    throw new AssetsError('path-denied', 'destination traverses a symbolic link or non-directory')
+  }
+}
+
+function ensureSafeDestDirSync(destDir, vaultRoot, fs, trustedRoot = '') {
+  const dirLex = resolve(destDir)
+  if (vaultRoot && typeof fs.lstatSync === 'function') {
+    const rootLex = resolve(vaultRoot)
+    const trustedLex = trustedRoot ? resolve(trustedRoot) : ''
+    const anchorLex = trustedLex && isInsideDir(rootLex, trustedLex) ? trustedLex : rootLex
+    assertExistingSegmentsNotSymlinks(dirLex, rootLex, fs, trustedRoot)
+    const rel = relative(anchorLex, dirLex)
+    if (rel.startsWith('..') || isAbsolute(rel)) {
+      throw new AssetsError('path-denied', 'destination escapes assets vault')
+    }
+    try {
+      fs.lstatSync(anchorLex)
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        fs.mkdirSync(anchorLex, { recursive: true, mode: 0o700 })
+      } else {
+        throw new AssetsError('path-denied', 'destination anchor check failed')
+      }
+    }
+    let cur = anchorLex
+    for (const seg of (rel && rel !== '.' ? rel.split(sep).filter(Boolean) : [])) {
+      cur = join(cur, seg)
+      ensureSegmentDirSync(cur, fs)
+    }
+    return assertRealInsideVault(dirLex, vaultRoot, fs, trustedRoot)
+  }
+  fs.mkdirSync(dirLex, { recursive: true, mode: 0o700 })
+  if (vaultRoot) {
+    return assertRealInsideVault(dirLex, vaultRoot, fs, trustedRoot)
+  }
+  if (typeof fs.lstatSync === 'function') {
+    const dirReal = typeof fs.realpathSync === 'function' ? fs.realpathSync(dirLex) : dirLex
+    const st = fs.lstatSync(dirReal)
+    return { dirReal, dev: st.dev, ino: st.ino }
+  }
+  return { dirReal: dirLex, dev: null, ino: null }
+}
+
+function verifyDestDirUnchangedSync(destDir, vaultRoot, fs, trustedRoot, expectedIdentity) {
+  const current = vaultRoot
+    ? assertRealInsideVault(destDir, vaultRoot, fs, trustedRoot)
+    : (() => {
+        if (typeof fs.lstatSync !== 'function') return null
+        const dirReal = typeof fs.realpathSync === 'function' ? fs.realpathSync(destDir) : resolve(destDir)
+        const st = fs.lstatSync(dirReal)
+        if (st.isSymbolicLink() || !st.isDirectory()) {
+          throw new AssetsError('path-denied', 'destination directory is no longer valid')
+        }
+        return { dirReal, dev: st.dev, ino: st.ino }
+      })()
+  if (
+    (expectedIdentity?.dirReal && current?.dirReal && current.dirReal !== expectedIdentity.dirReal)
+    || (
+      expectedIdentity?.dev != null
+      && expectedIdentity?.ino != null
+      && current?.dev != null
+      && current?.ino != null
+      && (current.dev !== expectedIdentity.dev || current.ino !== expectedIdentity.ino)
+    )
+  ) {
+    throw new AssetsError('path-denied', 'destination directory identity changed during ingest')
+  }
+}
+
+/**
+ * Open a temp file inside the vault exclusively without following symlinks and
+ * capture its verified `(dev, ino)` ownership immediately from `fstat`.
+ *
+ * @param {string} tmpPath
+ * @param {typeof DEFAULT_FS} fs
+ * @returns {{ fd: number, identity: { dev: number | bigint, ino: number | bigint } }}
+ */
+function openExclusiveTempFd(tmpPath, fs) {
+  const opener = fs.openSync ?? openSync
+  const closer = fs.closeSync ?? closeSync
+  const fstater = fs.fstatSync ?? fstatSync
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0)
+  let fd
+  try {
+    fd = opener(tmpPath, flags, 0o600)
+  } catch (error) {
+    if (error?.code === 'EEXIST' || error?.code === 'ELOOP') {
+      throw new AssetsError('path-denied', 'temporary vault path already exists or is a symbolic link')
+    }
+    throw error
+  }
+  try {
+    const info = fstater(fd)
+    if (!info?.isFile?.() || info.dev == null || info.ino == null) {
+      throw new AssetsError('path-denied', 'temporary vault descriptor is not a regular file')
+    }
+    return { fd, identity: { dev: info.dev, ino: info.ino } }
+  } catch (error) {
+    try {
+      closer(fd)
+    } catch {
+      // ignore close failure on rejected temp descriptor
+    }
+    if (error instanceof AssetsError) throw error
+    throw new AssetsError('path-denied', 'temporary vault descriptor validation failed')
+  }
+}
+
+function assertOwnedTempPathSync(tmpPath, tmpIdentity, fs) {
+  if (!tmpIdentity || tmpIdentity.dev == null || tmpIdentity.ino == null || typeof fs.lstatSync !== 'function') {
+    throw new AssetsError('path-denied', 'temporary vault file ownership could not be verified')
+  }
+  let st
+  try {
+    st = fs.lstatSync(tmpPath)
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new AssetsError('path-denied', 'temporary vault file disappeared during ingest')
+    }
+    throw new AssetsError('path-denied', 'temporary vault file check failed')
+  }
+  if (st.isSymbolicLink() || !st.isFile() || st.dev !== tmpIdentity.dev || st.ino !== tmpIdentity.ino) {
+    throw new AssetsError('path-denied', 'temporary vault file identity changed during ingest')
+  }
+}
+
+function safeUnlinkOwnedTempSync(tmpPath, tmpIdentity, destDir, vaultRoot, fs, trustedRoot, destDirIdentity) {
+  if (!tmpIdentity || tmpIdentity.dev == null || tmpIdentity.ino == null) return
+  try {
+    verifyDestDirUnchangedSync(destDir, vaultRoot, fs, trustedRoot, destDirIdentity)
+    if (typeof fs.lstatSync !== 'function') return
+    const st = fs.lstatSync(tmpPath)
+    if (st.isSymbolicLink() || !st.isFile() || st.dev !== tmpIdentity.dev || st.ino !== tmpIdentity.ino) return
+    ;(fs.unlinkSync ?? unlinkSync)(tmpPath)
+  } catch (err) {
+    if (err?.code !== 'ENOENT' && !(err instanceof AssetsError)) {
+      console.warn('[omnimux-assets] temp cleanup skipped or failed:', err?.code || err?.message || err)
+    }
+  }
+}
+
+function syncTempFdBestEffort(fd, fs) {
+  try {
+    ;(fs.fsyncSync ?? fsyncSync)(fd)
+  } catch (error) {
+    if (!['EINVAL', 'EROFS', 'ENOTSUP'].includes(error?.code)) {
+      throw error
+    }
+  }
+}
+
+function publishOwnedTempSync(
+  tmpPath,
+  canonicalDestAbs,
+  tmpIdentity,
+  destDir,
+  vaultRoot,
+  fs,
+  trustedRoot,
+  destDirIdentity,
+  useCustomRename,
+) {
+  verifyDestDirUnchangedSync(destDir, vaultRoot, fs, trustedRoot, destDirIdentity)
+  if (typeof fs.lstatSync === 'function') {
+    let existing = null
+    try {
+      existing = fs.lstatSync(canonicalDestAbs)
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        throw new AssetsError('path-denied', 'destination file check failed')
+      }
+    }
+    if (existing !== null) {
+      throw new AssetsError('path-denied', 'destination file already exists or is a symbolic link')
+    }
+  }
+  assertOwnedTempPathSync(tmpPath, tmpIdentity, fs)
+  if (useCustomRename) {
+    fs.renameSync(tmpPath, canonicalDestAbs)
+  } else {
+    try {
+      ;(fs.linkSync ?? linkSync)(tmpPath, canonicalDestAbs)
+    } catch (error) {
+      if (error?.code === 'EEXIST' || error?.code === 'ELOOP') {
+        throw new AssetsError('path-denied', 'destination file already exists or is a symbolic link')
+      }
+      throw error
+    }
+    safeUnlinkOwnedTempSync(tmpPath, tmpIdentity, destDir, vaultRoot, fs, trustedRoot, destDirIdentity)
+  }
+  if (!useCustomRename && typeof fs.lstatSync === 'function') {
+    verifyDestDirUnchangedSync(destDir, vaultRoot, fs, trustedRoot, destDirIdentity)
+    const finalStat = fs.lstatSync(canonicalDestAbs)
+    if (finalStat.isSymbolicLink() || !finalStat.isFile() || finalStat.dev !== tmpIdentity.dev || finalStat.ino !== tmpIdentity.ino) {
+      throw new AssetsError('path-denied', 'destination file identity mismatch after publish')
+    }
+  }
+}
+
 /**
  * @param {string} sourceAbs
  * @param {string} destAbs
  * @param {typeof DEFAULT_FS} fs
+ * @param {{ sourceFd?: number, vaultRoot?: string, trustedRoot?: string, useCustomWriteStream?: boolean }} [opts]
  */
-async function copyOneFile(sourceAbs, destAbs, fs) {
-  fs.mkdirSync(dirname(destAbs), { recursive: true, mode: 0o700 })
-  const tmp = `${destAbs}.tmp-${process.pid}-${Date.now()}`
+async function copyOneFile(sourceAbs, destAbs, fs, opts = {}) {
+  const destDir = dirname(destAbs)
+  const verifiedDestDir = ensureSafeDestDirSync(destDir, opts.vaultRoot, fs, opts.trustedRoot)
+  const canonicalDestAbs = verifiedDestDir?.dirReal ? join(verifiedDestDir.dirReal, basename(destAbs)) : destAbs
+  if (typeof fs.lstatSync === 'function') {
+    try {
+      if (fs.lstatSync(canonicalDestAbs).isSymbolicLink()) {
+        throw new AssetsError('path-denied', 'destination file cannot be a symbolic link')
+      }
+    } catch (error) {
+      if (error instanceof AssetsError) throw error
+      if (error?.code !== 'ENOENT') {
+        throw new AssetsError('path-denied', 'destination file check failed')
+      }
+    }
+  }
+  const closer = fs.closeSync ?? closeSync
+  const useCustomRename = fs.renameSync !== renameSync
+  const tmp = `${canonicalDestAbs}.tmp-${process.pid}-${Date.now()}-${randomBytes(6).toString('hex')}`
+  let tmpFd = null
+  let tmpIdentity = null
+  let read = null
+  let write = null
   try {
-    const read = fs.createReadStream ? fs.createReadStream(sourceAbs) : createReadStream(sourceAbs)
-    const write = fs.createWriteStream ? fs.createWriteStream(tmp) : createWriteStream(tmp)
+    if (opts.useCustomWriteStream) {
+      write = fs.createWriteStream(tmp)
+    } else {
+      const opened = openExclusiveTempFd(tmp, fs)
+      tmpFd = opened.fd
+      tmpIdentity = opened.identity
+      verifyDestDirUnchangedSync(destDir, opts.vaultRoot, fs, opts.trustedRoot, verifiedDestDir)
+      assertOwnedTempPathSync(tmp, tmpIdentity, fs)
+      write = (fs.createWriteStream ?? createWriteStream)('', { fd: tmpFd, autoClose: false })
+    }
+    const useVerifiedFd = typeof opts.sourceFd === 'number'
+    read = useVerifiedFd
+      ? createReadStream('', { fd: opts.sourceFd, autoClose: false, start: 0 })
+      : (fs.createReadStream ? fs.createReadStream(sourceAbs) : createReadStream(sourceAbs))
     await pipeline(read, write)
-    fs.renameSync(tmp, destAbs)
+    if (tmpFd !== null) {
+      syncTempFdBestEffort(tmpFd, fs)
+      closer(tmpFd)
+      tmpFd = null
+    }
+    if (opts.useCustomWriteStream) {
+      if (typeof fs.lstatSync === 'function') {
+        const st = fs.lstatSync(tmp)
+        if (!st.isSymbolicLink() && st.isFile() && st.dev != null && st.ino != null) {
+          tmpIdentity = { dev: st.dev, ino: st.ino }
+        }
+      }
+      verifyDestDirUnchangedSync(destDir, opts.vaultRoot, fs, opts.trustedRoot, verifiedDestDir)
+      fs.renameSync(tmp, canonicalDestAbs)
+    } else {
+      publishOwnedTempSync(
+        tmp,
+        canonicalDestAbs,
+        tmpIdentity,
+        destDir,
+        opts.vaultRoot,
+        fs,
+        opts.trustedRoot,
+        verifiedDestDir,
+        useCustomRename,
+      )
+    }
   } catch (error) {
     try {
-      if (fs.existsSync(tmp)) fs.unlinkSync(tmp)
+      read?.destroy?.()
     } catch {
-      // ignore tmp cleanup
+      // ignore stream cleanup
     }
+    try {
+      write?.destroy?.()
+    } catch {
+      // ignore write stream cleanup
+    }
+    if (tmpFd !== null) {
+      try {
+        closer(tmpFd)
+      } catch {
+        // ignore close failure on cleanup
+      }
+      tmpFd = null
+    }
+    safeUnlinkOwnedTempSync(tmp, tmpIdentity, destDir, opts.vaultRoot, fs, opts.trustedRoot, verifiedDestDir)
     if (error instanceof AssetsError) throw error
     throw new AssetsError('internal', error instanceof Error ? error.message : 'copy failed')
   }
@@ -179,21 +584,32 @@ async function copyOneFile(sourceAbs, destAbs, fs) {
  * @param {string} sourceAbs
  * @param {string} destAbs
  * @param {typeof DEFAULT_FS} fs
+ * @param {{ sourceFd?: number, vaultRoot?: string, useCustomWriteStream?: boolean }} [opts]
  */
-async function copyTree(sourceAbs, destAbs, fs) {
+async function copyTree(sourceAbs, destAbs, fs, opts = {}) {
+  if (typeof opts.sourceFd === 'number') {
+    const fdInfo = (fs.fstatSync ?? fstatSync)(opts.sourceFd)
+    if (!fdInfo.isFile()) {
+      throw new AssetsError('not-a-file', 'verified source descriptor is not a regular file')
+    }
+    await copyOneFile(sourceAbs, destAbs, fs, opts)
+    return
+  }
   const info = fs.statSync(sourceAbs)
   if (info.isFile()) {
-    await copyOneFile(sourceAbs, destAbs, fs)
+    await copyOneFile(sourceAbs, destAbs, fs, opts)
     return
   }
   if (!info.isDirectory()) {
     throw new AssetsError('not-a-file', 'path is not a file or directory')
   }
+  if (opts.vaultRoot) assertExistingSegmentsNotSymlinks(destAbs, opts.vaultRoot, fs, opts.trustedRoot)
   fs.mkdirSync(destAbs, { recursive: true, mode: 0o700 })
+  if (opts.vaultRoot) assertRealInsideVault(destAbs, opts.vaultRoot, fs, opts.trustedRoot)
   const names = (fs.readdirSync || readdirSync)(sourceAbs)
   for (const name of names) {
     if (name === '.' || name === '..' || name === '.DS_Store') continue
-    await copyTree(join(sourceAbs, name), join(destAbs, name), fs)
+    await copyTree(join(sourceAbs, name), join(destAbs, name), fs, opts)
   }
 }
 
@@ -204,38 +620,50 @@ async function copyTree(sourceAbs, destAbs, fs) {
  *   destDir: string,
  *   vaultRoot: string,
  *   originalName?: string,
+ *   sourceFd?: number,
  *   fs?: Partial<typeof DEFAULT_FS>,
  *   statfs?: typeof statfsSync,
  * }} opts
  */
 export async function copyIntoVault(opts) {
   const fs = { ...DEFAULT_FS, ...(opts.fs ?? {}) }
+  const useVerifiedFd = typeof opts.sourceFd === 'number'
   const sourceAbs = String(opts.sourceAbs || '').trim()
-  if (!sourceAbs) throw new AssetsError('invalid-path', 'source path is required')
+  if (!sourceAbs && !useVerifiedFd) throw new AssetsError('invalid-path', 'source path is required')
   if (sourceAbs.includes('\0') || sourceAbs.startsWith('blob:')) {
     throw new AssetsError(sourceAbs.startsWith('blob:') ? 'blob-url-forbidden' : 'invalid-path', 'source path is invalid')
   }
   let info
   try {
-    info = fs.statSync(sourceAbs)
+    info = useVerifiedFd ? (fs.fstatSync ?? fstatSync)(opts.sourceFd) : fs.statSync(sourceAbs)
   } catch {
     throw new AssetsError('path-not-found', `path not found: ${sourceAbs}`)
   }
   if (!info.isFile() && !info.isDirectory()) {
     throw new AssetsError('not-a-file', 'path is not a file or directory')
   }
+  if (useVerifiedFd && !info.isFile()) {
+    throw new AssetsError('not-a-file', 'verified source descriptor is not a regular file')
+  }
   if (!isInsideDir(opts.destDir, opts.vaultRoot)) {
     throw new AssetsError('path-denied', 'destination escapes assets vault')
   }
+  assertExistingSegmentsNotSymlinks(opts.destDir, opts.vaultRoot, fs, opts.trustedRoot)
   fs.mkdirSync(opts.destDir, { recursive: true, mode: 0o700 })
-  const incoming = measureBytes(sourceAbs, fs)
+  assertRealInsideVault(opts.destDir, opts.vaultRoot, fs, opts.trustedRoot)
+  const incoming = useVerifiedFd ? (Number(info.size) || 0) : measureBytes(sourceAbs, fs)
   assertDiskSpace(opts.vaultRoot, incoming, opts.statfs ?? fs.statfsSync ?? statfsSync)
   const name = uniqueName(opts.destDir, opts.originalName || basename(sourceAbs.replace(/\/+$/, '')), fs)
   const destAbs = join(opts.destDir, name)
   if (!isInsideDir(destAbs, opts.vaultRoot)) {
     throw new AssetsError('path-denied', 'destination escapes assets vault')
   }
-  await copyTree(sourceAbs, destAbs, fs)
+  await copyTree(sourceAbs, destAbs, fs, {
+    ...(useVerifiedFd ? { sourceFd: opts.sourceFd } : {}),
+    vaultRoot: opts.vaultRoot,
+    trustedRoot: opts.trustedRoot,
+    useCustomWriteStream: Boolean(opts.fs?.createWriteStream && !opts.fs?.openSync),
+  })
   return {
     destAbs,
     relativePath: toVaultRelativePath(opts.vaultRoot, destAbs),
@@ -265,7 +693,9 @@ export function copyIntoVaultSync(opts) {
   if (!isInsideDir(opts.destDir, opts.vaultRoot)) {
     throw new AssetsError('path-denied', 'destination escapes assets vault')
   }
+  if (opts.vaultRoot) assertExistingSegmentsNotSymlinks(opts.destDir, opts.vaultRoot, fs, opts.trustedRoot)
   fs.mkdirSync(opts.destDir, { recursive: true, mode: 0o700 })
+  if (opts.vaultRoot) assertRealInsideVault(opts.destDir, opts.vaultRoot, fs, opts.trustedRoot)
   const incoming = measureBytes(sourceAbs, fs)
   assertDiskSpace(opts.vaultRoot, incoming, opts.statfs ?? fs.statfsSync ?? statfsSync)
   const name = uniqueName(opts.destDir, opts.originalName || basename(sourceAbs.replace(/\/+$/, '')), fs)
@@ -273,7 +703,7 @@ export function copyIntoVaultSync(opts) {
   if (!isInsideDir(destAbs, opts.vaultRoot)) {
     throw new AssetsError('path-denied', 'destination escapes assets vault')
   }
-  copyTreeSync(sourceAbs, destAbs, fs)
+  copyTreeSync(sourceAbs, destAbs, fs, { vaultRoot: opts.vaultRoot, trustedRoot: opts.trustedRoot })
   return {
     destAbs,
     relativePath: toVaultRelativePath(opts.vaultRoot, destAbs),
@@ -287,30 +717,103 @@ export function copyIntoVaultSync(opts) {
  * @param {string} sourceAbs
  * @param {string} destAbs
  * @param {typeof DEFAULT_FS} fs
+ * @param {{ vaultRoot?: string, trustedRoot?: string }} [opts]
  */
-function copyTreeSync(sourceAbs, destAbs, fs) {
+function copyTreeSync(sourceAbs, destAbs, fs, opts = {}) {
   const info = fs.statSync(sourceAbs)
   if (info.isFile()) {
-    fs.mkdirSync(dirname(destAbs), { recursive: true, mode: 0o700 })
-    const tmp = `${destAbs}.tmp-${process.pid}-${Date.now()}`
+    const destDir = dirname(destAbs)
+    const verifiedDestDir = ensureSafeDestDirSync(destDir, opts.vaultRoot, fs, opts.trustedRoot)
+    const canonicalDestAbs = verifiedDestDir?.dirReal ? join(verifiedDestDir.dirReal, basename(destAbs)) : destAbs
+    const tmp = `${canonicalDestAbs}.tmp-${process.pid}-${Date.now()}-${randomBytes(6).toString('hex')}`
+    const opener = fs.openSync ?? openSync
+    const closer = fs.closeSync ?? closeSync
+    const reader = fs.readSync ?? readSync
+    const writer = fs.writeSync ?? writeSync
+    const useCustomCopyFile = fs.copyFileSync !== copyFileSync
+    const useCustomRename = fs.renameSync !== renameSync
+    let tmpFd = null
+    let tmpIdentity = null
+    let srcFd = null
     try {
-      ;(fs.copyFileSync || copyFileSync)(sourceAbs, tmp)
-      fs.renameSync(tmp, destAbs)
+      if (useCustomCopyFile) {
+        fs.copyFileSync(sourceAbs, tmp, constants.COPYFILE_EXCL)
+        if (typeof fs.lstatSync === 'function') {
+          const st = fs.lstatSync(tmp)
+          if (st.isSymbolicLink() || !st.isFile() || st.dev == null || st.ino == null) {
+            throw new AssetsError('path-denied', 'temporary vault file ownership could not be verified')
+          }
+          tmpIdentity = { dev: st.dev, ino: st.ino }
+        }
+      } else {
+        const opened = openExclusiveTempFd(tmp, fs)
+        tmpFd = opened.fd
+        tmpIdentity = opened.identity
+        verifyDestDirUnchangedSync(destDir, opts.vaultRoot, fs, opts.trustedRoot, verifiedDestDir)
+        assertOwnedTempPathSync(tmp, tmpIdentity, fs)
+        srcFd = opener(sourceAbs, constants.O_RDONLY)
+        const buf = Buffer.allocUnsafe(64 * 1024)
+        for (;;) {
+          const bytesRead = reader(srcFd, buf, 0, buf.length, null)
+          if (bytesRead <= 0) break
+          let written = 0
+          while (written < bytesRead) {
+            written += writer(tmpFd, buf, written, bytesRead - written, null)
+          }
+        }
+        syncTempFdBestEffort(tmpFd, fs)
+        closer(tmpFd)
+        tmpFd = null
+      }
+      publishOwnedTempSync(
+        tmp,
+        canonicalDestAbs,
+        tmpIdentity,
+        destDir,
+        opts.vaultRoot,
+        fs,
+        opts.trustedRoot,
+        verifiedDestDir,
+        useCustomRename,
+      )
     } catch (error) {
-      try {
-        if (fs.existsSync(tmp)) fs.unlinkSync(tmp)
-      } catch {
-        // ignore
+      if (srcFd !== null) {
+        try {
+          closer(srcFd)
+        } catch {
+          // ignore close failure on sync source fd
+        }
+        srcFd = null
+      }
+      if (tmpFd !== null) {
+        try {
+          closer(tmpFd)
+        } catch {
+          // ignore close failure on sync temp fd
+        }
+        tmpFd = null
+      }
+      safeUnlinkOwnedTempSync(tmp, tmpIdentity, destDir, opts.vaultRoot, fs, opts.trustedRoot, verifiedDestDir)
+      if (error?.code === 'EEXIST' || error?.code === 'ELOOP') {
+        throw new AssetsError('path-denied', 'temporary vault path already exists or is a symbolic link')
       }
       throw error
+    } finally {
+      if (srcFd !== null) {
+        try {
+          closer(srcFd)
+        } catch {
+          // ignore close failure on sync source fd
+        }
+      }
     }
     return
   }
   if (!info.isDirectory()) throw new AssetsError('not-a-file', 'path is not a file or directory')
-  fs.mkdirSync(destAbs, { recursive: true, mode: 0o700 })
+  ensureSafeDestDirSync(destAbs, opts.vaultRoot, fs, opts.trustedRoot)
   const names = (fs.readdirSync || readdirSync)(sourceAbs)
   for (const name of names) {
     if (name === '.' || name === '..' || name === '.DS_Store') continue
-    copyTreeSync(join(sourceAbs, name), join(destAbs, name), fs)
+    copyTreeSync(join(sourceAbs, name), join(destAbs, name), fs, opts)
   }
 }

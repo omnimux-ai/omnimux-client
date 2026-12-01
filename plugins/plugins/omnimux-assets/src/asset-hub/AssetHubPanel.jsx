@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useSyncExternalStore, useCallback, useMemo, useRef } from 'react'
+import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
+import { clampUtf16Safe } from '../client/format.js'
 import { AssetHubHeader } from './AssetHubHeader.jsx'
 import { AssetHubToolbar } from './AssetHubToolbar.jsx'
 import { AssetHubGrid } from './AssetHubGrid.jsx'
@@ -224,8 +226,6 @@ export function AssetHubPanel(props) {
         win?.dispatchEvent?.(new win.CustomEvent(LIBRARY_STAGE_PROMPT_EVENT, {
           detail: { prompt, sessionId: resolvedSessionId },
         }))
-        const okMsg = props.t?.('composerAdd.toast.promptAppended') || '提示词已填入输入框'
-        showNotice(okMsg)
         doc?.querySelector?.('[data-composer-input="true"]')?.focus?.({ preventScroll: true })
       }
       return
@@ -234,14 +234,14 @@ export function AssetHubPanel(props) {
     const result = attachmentStore.addAttachment(resolvedSessionId, payload)
     if (!result.ok) {
       if (result.reason === 'duplicate') {
-        const dupMsg = props.t?.('composerAdd.toast.duplicate') || '已在附件列表中'
+        const dupMsg = props.t?.('composerAdd.toast.duplicate') || (isEn ? 'Already added' : '已在附件列表中')
         showNotice(dupMsg)
         const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
         doc?.querySelector?.('[data-composer-input="true"]')?.focus?.({ preventScroll: true })
       } else if (result.reason === 'quota-exceeded') {
-        showNotice(props.t?.('composerAdd.toast.quota') || '附件数量已达上限')
+        showNotice(props.t?.('composerAdd.toast.quota') || (isEn ? 'Attachment limit reached' : '附件数量已达上限'))
       } else {
-        showNotice('添加失败')
+        showNotice(isEn ? 'Could not add attachment' : '添加失败')
       }
     } else {
       // 成功注入附件槽后，将素材对应的提示词追加到中间会话输入框草稿中（打通 Prompt 管道）
@@ -258,62 +258,84 @@ export function AssetHubPanel(props) {
     }
   }
 
-  const handlePrimaryAction = () => {
-    const doc = hostDocument() || (typeof document !== 'undefined' ? document : null)
-    if (!doc?.createElement) return
-    const win = doc.defaultView || (typeof window !== 'undefined' ? window : null)
-    const input = doc.createElement('input')
-    input.type = 'file'
-    input.style.display = 'none'
-    input.setAttribute('aria-hidden', 'true')
-    doc.body.appendChild(input)
+  const deriveUploadAssetName = (filePath) => {
+    const cleaned = String(filePath ?? '').replace(/\/+$/, '')
+    const parts = cleaned.split(/[/\\]/)
+    const base = parts[parts.length - 1] || ''
+    const dot = base.lastIndexOf('.')
+    const stem = dot > 0 ? base.slice(0, dot) : base
+    const sanitized = clampUtf16Safe(stem.replace(/[/\\:\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim(), 40).trim()
+    return sanitized || (isEn ? 'Uploaded asset' : '上传素材')
+  }
 
-    let cleaned = false
-    const removeInput = () => {
-      if (cleaned) return
-      cleaned = true
-      input.remove()
-      win?.removeEventListener?.('focus', onFocus)
-      if (typeof window !== 'undefined' && window !== win) {
-        window.removeEventListener('focus', onFocus)
+  const handlePrimaryAction = async () => {
+    const fetchFn = props.fetchImpl || (typeof window !== 'undefined' ? window.fetch : globalThis.fetch)
+    if (typeof fetchFn !== 'function') {
+      showNotice(isEn ? 'Upload service is unavailable' : '上传服务未就绪')
+      return
+    }
+    try {
+      const picked = await requestFilePicker(
+        {
+          kind: 'file',
+          multiple: true,
+          prompt: isEn ? 'Choose files to upload' : '选择要添加的文件',
+        },
+        async () => {
+          const pickRes = await fetchFn('/omnimux/assets/pick', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kind: 'file' }),
+          })
+          let pickData = {}
+          try {
+            pickData = await pickRes.json()
+          } catch (parseErr) {
+            console.warn('[omnimux-assets] AssetHubPanel pick response parse failed:', parseErr?.message || parseErr)
+            pickData = {}
+          }
+          return { ok: pickRes.ok, status: pickRes.status, body: pickData }
+        },
+        props.desktop ?? (typeof window !== 'undefined' ? window.dshDesktop : globalThis.dshDesktop),
+      )
+      if (!picked?.ok) {
+        throw new Error(picked?.body?.message || picked?.body?.error || (isEn ? 'Upload failed' : '上传失败'))
       }
-    }
-    const onFocus = () => setTimeout(removeInput, 300)
-    input.addEventListener('cancel', removeInput)
-    win?.addEventListener?.('focus', onFocus)
-    if (typeof window !== 'undefined' && window !== win) {
-      window.addEventListener('focus', onFocus)
-    }
+      const pickedPaths = Array.isArray(picked.body?.paths) && picked.body.paths.length > 0
+        ? picked.body.paths.filter((p) => typeof p === 'string' && p !== '')
+        : (typeof picked.body?.path === 'string' && picked.body.path ? [picked.body.path] : [])
+      if (pickedPaths.length === 0) return
 
-    input.onchange = async () => {
-      try {
-        const file = input.files?.[0]
-        if (!file) return
-        const fetchFn = props.fetchImpl || (typeof window !== 'undefined' ? window.fetch : globalThis.fetch)
-        if (typeof fetchFn !== 'function') {
-          showNotice('上传服务未就绪')
-          return
-        }
-
-        const form = new FormData()
-        form.append('file', file)
-        const response = await fetchFn('/omnimux/assets/library', {
+      const baseName = deriveUploadAssetName(pickedPaths[0])
+      const payloadFiles = pickedPaths.map((realPath) => ({ real_path: realPath }))
+      const postAsset = async (assetName) => {
+        const res = await fetchFn('/omnimux/assets/library', {
           method: 'POST',
-          body: form,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: assetName, type: 'custom', files: payloadFiles }),
         })
-        const resData = await response.json().catch(() => ({}))
-        if (!response.ok) {
-          throw new Error(resData?.message || resData?.error || `上传失败 (${response.status})`)
+        let resData = {}
+        try {
+          resData = await res.json()
+        } catch (parseErr) {
+          console.warn('[omnimux-assets] AssetHubPanel create response parse failed:', parseErr?.message || parseErr)
+          resData = {}
         }
-        showNotice(props.t?.('composerAdd.toast.uploaded') || '上传成功')
-        setReloadToken((prev) => prev + 1)
-      } catch (err) {
-        showNotice(err instanceof Error ? err.message : '上传失败')
-      } finally {
-        removeInput()
+        return { res, resData }
       }
+      let { res, resData } = await postAsset(baseName)
+      if (!res.ok && res.status === 409) {
+        const suffix = ` ${Date.now().toString(36).slice(-4)}`
+        const retryName = clampUtf16Safe(baseName, 40 - suffix.length) + suffix
+        ;({ res, resData } = await postAsset(retryName))
+      }
+      if (!res.ok) {
+        throw new Error(resData?.message || resData?.error || (isEn ? `Upload failed (${res.status})` : `上传失败 (${res.status})`))
+      }
+      setReloadToken((prev) => prev + 1)
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : (isEn ? 'Upload failed' : '上传失败'))
     }
-    input.click()
   }
 
   return (

@@ -7,10 +7,17 @@
  */
 import { spawn } from 'node:child_process'
 import { createReadStream, realpathSync } from 'node:fs'
-import { resolve, sep } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import { statStatus, scanDir, scanFile } from './scanner.js'
 import { AssetsError } from './mappings.js'
+import { createArtifactPromoter } from './artifact-promotion.js'
 import { createTextVersionStore } from './text-versions.js'
+
+const safeEncodeHeaderValue = (value) => {
+  const raw = String(value ?? '')
+  const safe = typeof raw.toWellFormed === 'function' ? raw.toWellFormed() : raw
+  return encodeURIComponent(safe)
+}
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 const MAX_JSON_BODY_BYTES = 4 * 1024 * 1024
@@ -345,6 +352,7 @@ export function createAssetsDispatcher(deps) {
     ?? ((paths || library?.paths?.dir) ? createTextVersionStore({ paths: paths ?? library.paths }) : null)
   const onAssetChanged = typeof deps.onAssetChanged === 'function' ? deps.onAssetChanged : null
   const picker = deps.picker ?? nativePickerFromSeam(deps.getService)
+  const promoter = deps.promoter ?? createArtifactPromoter({ artifacts, library, paths, onAssetChanged })
 
   /**
    * `/omnimux/assets/cloud/<category>/[<sub_category>/]page-NNNN.json`
@@ -713,8 +721,8 @@ export function createAssetsDispatcher(deps) {
             'X-Asset-Text-Editable': doc.editable ? 'true' : 'false',
             'X-Asset-Text-Mtime': doc.mtime,
             'X-Asset-Text-Size': String(doc.size),
-            'X-Asset-Text-Name': encodeURIComponent(doc.name),
-            'X-Asset-Text-Path': encodeURIComponent(doc.relativePath),
+            'X-Asset-Text-Name': safeEncodeHeaderValue(doc.name),
+            'X-Asset-Text-Path': safeEncodeHeaderValue(doc.relativePath),
             'X-Asset-Text-Ext': doc.ext,
             'X-Asset-Text-Markdown': doc.isMarkdown ? 'true' : 'false',
           },
@@ -771,7 +779,7 @@ export function createAssetsDispatcher(deps) {
           text: snapshot.content,
           headers: {
             'X-Asset-Version-Id': snapshot.id,
-            'X-Asset-Version-Name': encodeURIComponent(snapshot.name),
+            'X-Asset-Version-Name': safeEncodeHeaderValue(snapshot.name),
             'X-Asset-Version-Timestamp': String(snapshot.timestamp),
             'X-Asset-Version-Source': snapshot.source,
           },
@@ -874,8 +882,23 @@ export function createAssetsDispatcher(deps) {
       if (library && method === 'POST' && path === '/omnimux/assets/library') {
         const problem = jsonBodyProblem(req)
         if (problem) return problem
-        const body = /** @type {{ name?: string, type?: string, description?: string, tags?: unknown, files?: unknown }} */ (req.body)
-        const asset = await library.add(body)
+        const body = /** @type {{ name?: string, type?: string, description?: string, tags?: unknown, files?: unknown, artifact_id?: unknown, source?: unknown }} */ (req.body)
+        if (Object.hasOwn(body, 'artifact_id') && body.artifact_id !== undefined) {
+          const promoted = await promoter.promoteArtifact(body)
+          return {
+            status: 200,
+            body: {
+              asset: promoted.asset,
+              lrev: promoted.lrev,
+              ...(promoted.alreadyPromoted ? { already_promoted: true } : {}),
+            },
+          }
+        }
+        const manualBody = typeof body.source === 'string' && body.source.trim().toLowerCase().startsWith('artifact:')
+          ? { ...body, source: undefined }
+          : body
+        const asset = await library.add(manualBody)
+        if (asset && onAssetChanged) onAssetChanged('create', asset)
         return { status: 200, body: { asset, lrev: library.revision() } }
       }
 
@@ -885,6 +908,7 @@ export function createAssetsDispatcher(deps) {
         const body = /** @type {{ id?: string, name?: string, type?: string, description?: string, tags?: unknown, files?: unknown }} */ (req.body)
         const id = String(body.id ?? '')
         const asset = await library.update(id, body)
+        if (asset && onAssetChanged) onAssetChanged('update', asset)
         return { status: 200, body: { asset, lrev: library.revision() } }
       }
 
@@ -892,7 +916,15 @@ export function createAssetsDispatcher(deps) {
         const problem = jsonBodyProblem(req)
         if (problem) return problem
         const body = /** @type {{ id?: string }} */ (req.body)
-        library.remove(String(body.id ?? ''))
+        const removedId = String(body.id ?? '')
+        const existing = library.get?.(removedId)
+        library.remove(removedId)
+        promoter.notifyAssetDeleted(removedId)
+        if (existing && onAssetChanged) {
+          onAssetChanged('delete', { id: existing.id || removedId, type: existing.type || 'custom' })
+        } else if (onAssetChanged) {
+          onAssetChanged('delete', { id: removedId, type: 'custom' })
+        }
         return { status: 200, body: { lrev: library.revision() } }
       }
 
@@ -972,15 +1004,29 @@ export function createAssetsDispatcher(deps) {
 
       if (method === 'GET' && path === '/omnimux/assets/artifacts') {
         const type = url.searchParams.get('type') || ''
-        const hasArev = url.searchParams.has('arev')
-        const arev = hasArev ? Number(url.searchParams.get('arev')) : NaN
+        const rawArev = url.searchParams.get('arev')
+        const arev = rawArev !== null && rawArev.trim() !== '' ? Number(rawArev) : NaN
+        const hasLrevParam = url.searchParams.has('lrev')
+        const rawLrev = hasLrevParam ? url.searchParams.get('lrev') : null
+        const lrev = rawLrev !== null && rawLrev.trim() !== '' ? Number(rawLrev) : NaN
         const currentA = artifacts.revision()
-        if (Number.isFinite(arev) && arev === currentA) {
-          return { status: 200, body: { arev: currentA, unchanged: true } }
+        const currentL = typeof library?.revision === 'function' ? library.revision() : 0
+        const libraryUnchanged = hasLrevParam
+          ? (Number.isFinite(lrev) && lrev === currentL)
+          : currentL === 0
+        if (Number.isFinite(arev) && arev === currentA && libraryUnchanged) {
+          return { status: 200, body: { arev: currentA, lrev: currentL, unchanged: true } }
         }
         return {
           status: 200,
-          body: { arev: currentA, artifacts: artifacts.list(type ? { type } : {}) },
+          body: {
+            arev: currentA,
+            lrev: currentL,
+            artifacts: artifacts.list(type ? { type } : {}).map((row) => ({
+              ...row,
+              promoted: Boolean(promoter.findPromotedArtifact(row.id)),
+            })),
+          },
         }
       }
 

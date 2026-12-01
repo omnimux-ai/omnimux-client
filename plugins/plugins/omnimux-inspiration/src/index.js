@@ -9,7 +9,7 @@ import { createRivalAccountsStore } from './rival/rival-accounts-store.js'
 import { createRivalRemote } from './rival/rival-remote.js'
 import { createRivalRefreshScheduler } from './rival/rival-refresh.js'
 import { createRivalAccountsService } from './rival/rival-accounts-service.js'
-import { createRivalDispatcher } from './rival/rival-routes.js'
+import { createRivalDispatcher, matchRivalRoute } from './rival/rival-routes.js'
 import { registerRivalTools, RIVAL_TOOL_NAMES } from './rival/rival-agent-tools.js'
 import { RIVAL_MEDIA_DIR_NAME } from './rival/constants.js'
 import { registerInspirationSkills } from './inspiration-skills.js'
@@ -296,6 +296,108 @@ export function apply(ctx) {
   const localAccessOptions = { dshHome: resolveDshHome() }
 
   /**
+   * Enforce Host session authentication + exact same-origin admission on Host-only
+   * mutations mounted under an otherwise extension-accessible prefix.
+   * Mirrors `omnimux`'s `requestRejection(req, getConnection, peer)` contract.
+   * @param {any} req
+   * @param {() => any} getConnection
+   * @param {unknown} peer
+   * @returns {number | undefined}
+   */
+  const hostRequestRejection = (req, getConnection, peer) => {
+    try {
+      const headers = req?.headers || {}
+      if (headers['sec-fetch-site'] === 'cross-site' || headers['sec-fetch-site'] === 'same-site') return 403
+      const source = headers.origin ?? headers.referer
+      if (source !== undefined) {
+        if (typeof source !== 'string' || !source || source === 'null') return 403
+        const actual = new URL(source)
+        const expected = new URL(`${req.socket?.encrypted ? 'https' : 'http'}://${headers.host}`)
+        if (!['http:', 'https:'].includes(actual.protocol) || actual.username || actual.password || actual.origin !== expected.origin) {
+          return 403
+        }
+        if (headers.origin !== undefined && (actual.pathname !== '/' || actual.search || actual.hash)) return 403
+      } else if (headers['sec-fetch-site'] !== undefined) {
+        const method = String(req?.method || 'GET').toUpperCase()
+        if (!['GET', 'HEAD'].includes(method)) return 403
+      }
+    } catch {
+      return 403
+    }
+    if (peer !== undefined && peer !== null && typeof peer === 'object') return undefined
+    try {
+      const connection = getConnection?.()
+      if (typeof connection?.requestRejection !== 'function') return 503
+      const rejection = connection.requestRejection(req)
+      return rejection === undefined ? undefined : (Number.isInteger(rejection) && rejection >= 400 && rejection <= 599 ? rejection : 403)
+    } catch {
+      return 503
+    }
+  }
+
+  const HOST_PREFIX = '/omnimux/inspiration/host'
+
+  /**
+   * Serve Host-only mutations under a dedicated `auth: 'required'` prefix so
+   * DSH Host session admission runs in front of the handler without changing
+   * the anonymous extension prefix.
+   * @param {any} req
+   * @param {any} res
+   * @param {unknown} peer
+   * @param {() => any} getConnection
+   */
+  const callHostEndpoint = async (req, res, peer, getConnection) => {
+    const cancellation = trackRequestCancellation(req, res)
+    try {
+      const rejection = hostRequestRejection(req, getConnection, peer)
+      if (rejection !== undefined) {
+        sendJson(res, rejection, { error: rejection === 503 ? 'auth-unavailable' : 'unauthorized' })
+        return
+      }
+      const method = (req.method || 'GET').toUpperCase()
+      const rawUrl = req.url || HOST_PREFIX
+      const url = new URL(rawUrl, 'http://127.0.0.1')
+      if (url.pathname !== HOST_PREFIX && !url.pathname.startsWith(`${HOST_PREFIX}/`)) {
+        sendJson(res, 404, { error: 'not-found' })
+        return
+      }
+      const rewrittenPath = `${LOCAL_PREFIX}${url.pathname.slice(HOST_PREFIX.length)}`
+      let rivalRoute = null
+      try {
+        rivalRoute = matchRivalRoute(rewrittenPath)
+      } catch {
+        sendJson(res, 400, { error: 'invalid url path' })
+        return
+      }
+      if (rivalRoute?.kind !== 'post-done') {
+        sendJson(res, 404, { error: 'not-found' })
+        return
+      }
+      if (method !== 'POST' && method !== 'DELETE') {
+        sendJson(res, 405, { error: 'method-not-allowed' })
+        return
+      }
+      cancellation.signal.throwIfAborted()
+      const result = await dispatcher.dispatch({
+        method,
+        url: `${rewrittenPath}${url.search}`,
+        body: undefined,
+        signal: cancellation.signal,
+      })
+      sendJson(res, result.status, result.body)
+    } catch (err) {
+      if (res.destroyed) return
+      if (err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
+        sendJson(res, 499, { error: 'aborted' })
+        return
+      }
+      sendJson(res, 500, { error: 'internal error' })
+    } finally {
+      cancellation.dispose()
+    }
+  }
+
+  /**
    * Serve one request under this plugin's HTTP prefix.
    *
    * The handler is deliberately routing-free: media streams, then everything
@@ -326,6 +428,18 @@ export function apply(ctx) {
       }
       const rawUrl = req.url || '/omnimux/inspiration/local'
       const url = new URL(rawUrl, 'http://127.0.0.1')
+      let rivalRoute = null
+      try {
+        rivalRoute = matchRivalRoute(url.pathname)
+      } catch {
+        sendJson(res, 400, { error: 'invalid url path' }, responseCors)
+        return
+      }
+      if (rivalRoute?.kind === 'post-done' && (method === 'POST' || method === 'DELETE')) {
+        // Host-only mutations must enter through the `auth: 'required'` host prefix.
+        sendJson(res, 403, { error: 'host-route-required' })
+        return
+      }
       if (url.pathname.startsWith('/omnimux/inspiration/local/media/')) {
         // The rival media tree is a real subdirectory of `mediaDir`, so the
         // *existing* stream endpoint serves it (E14) and no second route for
@@ -363,15 +477,17 @@ export function apply(ctx) {
     }
   }
 
-  // Mount HTTP server routes for /omnimux/inspiration/local
+  // Mount HTTP server routes for /omnimux/inspiration/local and /omnimux/inspiration/host
   const mountHttp = (httpCtx) => {
     const webServer = httpCtx.webServer ?? httpCtx.get?.('webServer')
     if (!webServer || typeof webServer.register !== 'function') return
+    const getConnection = () => httpCtx.get?.('connection') ?? ctx.get?.('connection')
     const dispose = webServer.register({
       kind: 'prefix',
       path: '/omnimux/inspiration/local',
       // Browser extension calls this prefix via loopbackFetch (credentials: 'omit');
-      // assertLocalWrite and corsOriginFor enforce same-origin / extension-only admission.
+      // assertLocalWrite and corsOriginFor enforce same-origin / extension-only admission,
+      // while Host-only mutations enter via the separate `auth: 'required'` host prefix.
       auth: 'anonymous',
       async handler(req, res) {
         // The promise must be returned: this handler is what the host awaits
@@ -380,8 +496,19 @@ export function apply(ctx) {
         return callLocalEndpoint(req, res)
       },
     })
+    const disposeHost = webServer.register({
+      kind: 'prefix',
+      path: HOST_PREFIX,
+      auth: 'required',
+      async handler(req, res, peer) {
+        return callHostEndpoint(req, res, peer, getConnection)
+      },
+    })
     if (typeof httpCtx.effect === 'function') {
-      httpCtx.effect(() => dispose, 'omnimux-inspiration-http-routes')
+      httpCtx.effect(() => () => {
+        dispose?.()
+        disposeHost?.()
+      }, 'omnimux-inspiration-http-routes')
     }
   }
 

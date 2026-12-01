@@ -30,6 +30,7 @@ const STATUS_BY_CODE = {
   'invalid-url': 400,
   'link-import-empty': 422,
   'link-import-failed': 502,
+  'link-import-aborted': 499,
   'library-corrupt': 500,
   'picker-invalid-kind': 400,
   'picker-unsupported': 501,
@@ -52,7 +53,11 @@ export function sendPreview(res, status, stream) {
     'Content-Type': stream.mime,
     'X-Content-Type-Options': 'nosniff',
     ...(stream.mime.split(';')[0].trim().toLowerCase() === 'image/svg+xml'
-      ? { 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" } : {}),
+      ? {
+          'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+          'Content-Disposition': 'attachment',
+        }
+      : {}),
     ...(Number.isFinite(stream.size) ? { 'Content-Length': String(stream.size) } : {}),
     'Cache-Control': 'private, max-age=30',
   })
@@ -245,14 +250,15 @@ export function createHubSeams(ctx, deps) {
 
     /**
      * @param {string} url
+     * @param {{ signal?: AbortSignal }} [exec]
      * @returns {Promise<unknown>}
      */
-    async pageFetch(url) {
+    async pageFetch(url, exec) {
       const seam = /** @type {{ fetch?: Function } | undefined} */ (readSeat(ctx, 'pageFetch'))
       if (!seam || typeof seam.fetch !== 'function') {
         throw new Error('omnimux_page_fetch unavailable: hub is not loaded or the reader is disabled')
       }
-      return seam.fetch({ url })
+      return exec ? seam.fetch({ url }, exec) : seam.fetch({ url })
     },
 
     /**
@@ -326,7 +332,7 @@ function isPickerCode(error) {
  *   hub?: { headlessSkill?: { run: Function }, pageFetch?: Function, socialData?: Function } | null,
  *   picker?: (kind: 'file' | 'directory', options?: { prompt?: string }) => Promise<{ path: string | null, paths?: string[] }>,
  *   getService?: (name: string) => unknown,
- *   importFromUrl?: (args: { url: unknown, kind?: 'physical' | 'digital', hub?: object | null }) => Promise<object>,
+ *   importFromUrl?: (args: { url: unknown, kind?: 'physical' | 'digital', model?: string, language?: string, hub?: object | null, signal?: AbortSignal }) => Promise<object>,
  *   headlessSkill?: { run: Function, cancel?: Function, getJob?: Function, listJobs?: Function },
  * }} deps
  */
@@ -426,13 +432,20 @@ export function createProductsDispatcher(deps) {
         if (body.kind !== undefined && !PRODUCT_KINDS.includes(/** @type {'physical' | 'digital'} */ (body.kind))) {
           throw new ProductsError('kind-invalid', `kind must be one of ${PRODUCT_KINDS.join(', ')}`)
         }
+        if (req.signal?.aborted) {
+          throw new LinkImportError('link-import-aborted', 'product link import aborted')
+        }
         const data = await importFromUrl({
           url: body.url,
           kind: body.kind === 'digital' ? 'digital' : 'physical',
           model: typeof body.model === 'string' ? body.model : undefined,
           language: typeof body.language === 'string' ? body.language : undefined,
           hub,
+          signal: req.signal,
         })
+        if (req.signal?.aborted) {
+          throw new LinkImportError('link-import-aborted', 'product link import aborted')
+        }
         // 登记本次携带 id 的媒体行，让创建态在保存前也能取自截图。
         drafts.register(data?.media)
         return { status: 200, body: { success: true, data } }
@@ -508,6 +521,9 @@ export function createProductsDispatcher(deps) {
 
       return { status: 404, body: { error: 'not-found', message: 'unknown route' } }
     } catch (error) {
+      if (error?.name === 'AbortError' || (error instanceof LinkImportError && error.code === 'link-import-aborted') || req.signal?.aborted) {
+        return { status: 499, body: { error: 'link-import-aborted', message: 'product link import aborted' } }
+      }
       if (error instanceof ProductsError || isPickerCode(error) || error instanceof LinkImportError) {
         return {
           status: STATUS_BY_CODE[error.code] ?? 400,
@@ -545,6 +561,12 @@ export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
     path: PREFIX,
     auth: 'required',
     async handler(req, res, peer) {
+      const abortController = new AbortController()
+      const onAbort = () => {
+        if (!res.writableEnded) abortController.abort()
+      }
+      req.on?.('aborted', onAbort)
+      res.on?.('close', onAbort)
       try {
         const rejection = hostRequestRejection(req, deps.getConnection, peer)
         if (rejection !== undefined) {
@@ -562,14 +584,25 @@ export function registerProductsRoutes(webServer, dispatcher, deps = {}) {
           host: header(req, 'host'),
           secure: Boolean(req.socket?.encrypted),
           body,
+          signal: abortController.signal,
         })
+        if (res.writableEnded || res.destroyed) return
         if (result.stream) {
           sendPreview(res, result.status, result.stream)
           return
         }
         sendJson(res, result.status, result.body)
-      } catch {
-        sendJson(res, 500, { error: 'internal', message: 'internal error' })
+      } catch (error) {
+        if (!res.writableEnded && !res.destroyed) {
+          sendJson(res, 500, { error: 'internal', message: 'internal error' })
+        } else {
+          console.warn('[omnimux-products] request failed after close:', error?.message || error)
+        }
+      } finally {
+        if (typeof req.off === 'function') req.off('aborted', onAbort)
+        else req.removeListener?.('aborted', onAbort)
+        if (typeof res.off === 'function') res.off('close', onAbort)
+        else res.removeListener?.('close', onAbort)
       }
     },
   })

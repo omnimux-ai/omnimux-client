@@ -2,14 +2,14 @@
  * 来源与格式枚举常量
  */
 export const GENERATION_SOURCES = [
-  { id: 'all', labelKey: 'generations.source.all', defaultLabel: '全部来源' },
+  { id: 'all', labelKey: 'generations.source.all', defaultLabel: '全部' },
   { id: 'agent', labelKey: 'generations.source.agent', defaultLabel: '智能体' },
   { id: 'image', labelKey: 'generations.source.image', defaultLabel: '图像生成' },
   { id: 'canvas', labelKey: 'generations.source.canvas', defaultLabel: '画布' },
 ]
 
 export const GENERATION_TYPES = [
-  { id: 'all', labelKey: 'generations.type.all', defaultLabel: '全部格式' },
+  { id: 'all', labelKey: 'generations.type.all', defaultLabel: '全部' },
   { id: 'image', labelKey: 'generations.type.image', defaultLabel: '图片' },
   { id: 'video', labelKey: 'generations.type.video', defaultLabel: '视频' },
   { id: 'audio', labelKey: 'generations.type.audio', defaultLabel: '音频' },

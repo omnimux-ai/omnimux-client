@@ -508,6 +508,26 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   color: var(--dsw-alias-state-error-primary);
   animation: omnimux-assets-fade-in var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
+.omnimux-generations-toast {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 99999;
+  max-width: min(560px, calc(100vw - 48px));
+  margin: 0;
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-state-error-primary);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  box-shadow: var(--dsw-shadow-lv3);
+  pointer-events: none;
+  animation: omnimux-assets-fade-in var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
+}
 .omnimux-assets-body {
   width: 100%;
   box-sizing: border-box;
@@ -2405,6 +2425,63 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   padding: 4px;
   border-radius: 6px;
 }
+.omnimux-generations-skeleton-card {
+  cursor: default;
+  pointer-events: none;
+}
+.omnimux-generations-skeleton-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1));
+  opacity: 0.7;
+}
+.omnimux-generations-skeleton-line {
+  height: 14px;
+  width: 72%;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1));
+  opacity: 0.7;
+}
+.omnimux-generations-error-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 180px;
+  padding: 20px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  color: var(--dsw-alias-state-error-primary);
+  text-align: center;
+}
+
+.omnimux-generations-refresh-error {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 99999;
+  max-width: min(560px, calc(100vw - 48px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 13px;
+  box-shadow: var(--dsw-shadow-lv3);
+  pointer-events: auto;
+}
+
+.omnimux-generations-refresh-error p {
+  margin: 0;
+}
 
 /* ---- Recipe Batch Replication Modal --------------------------------------- */
 .omnimux-recipe-batch-dialog {
@@ -2762,6 +2839,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   .omnimux-assets-list-preview-popover,
   .omnimux-assets-selection,
   .omnimux-assets-error,
+  .omnimux-generations-toast,
   .omnimux-assets-modal-backdrop,
   .omnimux-assets-modal-container,
   .omnimux-assets-cloud-dimension-menu,

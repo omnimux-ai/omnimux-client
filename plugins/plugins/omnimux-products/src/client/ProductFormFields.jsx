@@ -8,7 +8,7 @@
  * 因此这里没有形态切换控件，也没有「按 kind 分支渲染」的上帝组件 —— 形态在进入
  * 二级页时就已经定了，表单内部不再有第二种可能。
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button, InputField } from 'dsh-ui-kit'
 import { importFromLink, isHttpUrl } from './api.js'
 import { LinkIcon } from './icons.jsx'
@@ -168,6 +168,20 @@ export function UrlImportBar(props) {
   const [url, setUrl] = useState('')
   const [phase, setPhase] = useState('idle')
   const [message, setMessage] = useState('')
+  const abortRef = useRef(null)
+  const seqRef = useRef(0)
+
+  useEffect(() => () => {
+    abortRef.current?.abort()
+  }, [])
+
+  const cancelImport = () => {
+    seqRef.current += 1
+    abortRef.current?.abort()
+    abortRef.current = null
+    setPhase('idle')
+    setMessage('')
+  }
 
   const submit = async () => {
     if (phase === 'loading') return
@@ -177,10 +191,16 @@ export function UrlImportBar(props) {
       setMessage(t('add.urlImport.invalidUrl'))
       return
     }
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const seq = seqRef.current + 1
+    seqRef.current = seq
     setPhase('loading')
     setMessage(t('add.urlImport.loading'))
     try {
-      const result = await importFromLink(value, kind)
+      const result = await importFromLink(value, kind, { signal: controller.signal })
+      if (seqRef.current !== seq || controller.signal.aborted) return
       const data = result.ok ? result.body?.data : null
       if (!data || typeof data !== 'object') {
         setPhase('error')
@@ -189,12 +209,15 @@ export function UrlImportBar(props) {
       }
       onImported(data)
       setPhase('success')
-      // The import itself succeeded; only the model step was unavailable, so the
-      // strategy modules may be thin. Say which of the two happened.
-      setMessage(t(data.analysis?.mode === 'heuristic' ? 'add.urlImport.degraded' : 'add.urlImport.success'))
+      setMessage(data.analysis?.mode === 'heuristic' ? t('add.urlImport.degraded') : '')
     } catch {
+      if (seqRef.current !== seq || controller.signal.aborted) return
       setPhase('error')
       setMessage(t('add.urlImport.failed'))
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null
+      }
     }
   }
 
@@ -234,6 +257,11 @@ export function UrlImportBar(props) {
         >
           {t('add.urlImport.button')}
         </Button>
+        {phase === 'loading' ? (
+          <Button variant="outline" onClick={cancelImport}>
+            {t('add.urlImport.cancel')}
+          </Button>
+        ) : null}
       </div>
       {message === '' ? null : (
         <p className={`omnimux-products-url-import-status omnimux-products-url-import-status-${phase}`} role="status">
@@ -296,6 +324,7 @@ function StrategyPanelHead(props) {
       <Button
         variant="outline"
         size="xs"
+        aria-expanded={Boolean(strategyOpen)}
         onClick={onToggle}
       >
         {toggleLabel}

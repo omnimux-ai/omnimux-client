@@ -48,31 +48,52 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
 
   function writePackage(dir, name) {
     mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({
+    const manifest = {
       name,
       version: '1.0.0',
       main: 'index.js',
       dsh: { bundle: { patch: './cordis.patch.yml' } },
-    }, null, 2) + '\n')
+    }
+    if (name === 'omnimux' || name === 'omnimux-market') {
+      manifest.scripts = { build: 'node -e ""' }
+    }
+    writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
     writeFileSync(join(dir, 'index.js'), `module.exports = ${JSON.stringify(name)}\n`)
     writeFileSync(join(dir, 'cordis.patch.yml'), '[]\n')
+    if (name === 'omnimux-pibrowse' || name === 'omnimux-tiktok-selection') {
+      mkdirSync(join(dir, 'scripts'), { recursive: true })
+      writeFileSync(
+        join(dir, 'scripts/build-client.mjs'),
+        `import { mkdirSync, writeFileSync } from 'node:fs'\nmkdirSync('lib', { recursive: true })\nwriteFileSync('lib/client.js', 'export const built = ${name};\\n')\n`,
+      )
+    }
+    if (name === 'omnimux-workflow') {
+      mkdirSync(join(dir, 'scripts'), { recursive: true })
+      for (const part of ['host', 'client', 'canvas', 'director']) {
+        writeFileSync(join(dir, `scripts/build-${part}.mjs`), '')
+      }
+    }
     if (name === 'omnimux') {
       mkdirSync(join(dir, 'src'), { recursive: true })
       writeFileSync(join(dir, 'src/release-channel.json'), '{\n  "channel": "development"\n}\n')
     }
   }
 
-  function seedProfile(home, target) {
+  function seedProfile(home, target, excludedPlugins = new Set()) {
     const profile = profileDir(home, target)
     const managed = join(profile, '.materialize-snapshots/plugins')
     const dependencies = {}
+    const bundles = []
     mkdirSync(join(profile, 'node_modules/.pnpm'), { recursive: true })
     writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n')
     for (const name of allPlugins) {
+      if (excludedPlugins.has(name)) continue
       writePackage(join(managed, name), name)
       dependencies[name] = `file:.materialize-snapshots/plugins/${name}`
+      bundles.push(name)
     }
     for (const name of alphaPluginIds) {
+      if (excludedPlugins.has(name)) continue
       writePackage(join(profile, 'node_modules', name), name)
       mkdirSync(join(profile, 'node_modules/.pnpm', `${name}@file+fixture`), { recursive: true })
     }
@@ -81,7 +102,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       packageManager: 'pnpm@11.7.0',
       private: true,
       dependencies,
-      dsh: { profile: { bundles: [...allPlugins] } },
+      dsh: { profile: { bundles } },
     }, null, 2) + '\n')
   }
 
@@ -151,11 +172,15 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       'omnimux-accounts',
       'omnimux-publish',
       'omnimux-analytics',
+      'omnimux-pibrowse',
+      'omnimux-tiktok-selection',
     ])
     assert.deepEqual(alphaToolPrefixes, [
       'omnimux_accounts_',
       'omnimux_publish_',
       'omnimux_analytics_',
+      'pibrowse_',
+      'tiktok_selection_',
     ])
   })
 
@@ -176,16 +201,76 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
   })
 
   it('keeps every Alpha plugin and a development marker in the default Dev target', () => {
-    const result = run(fixtureRoot)
+    const cleanHome = join(fixtureRoot, 'clean-default-dev-home')
+    const cleanRunner = join(fixtureRoot, 'clean-default-dev-runner')
+    copySyncScripts(cleanRunner)
+    copyFileSync(join(root, 'scripts', 'sync-agent-presets.sh'), join(cleanRunner, 'scripts', 'sync-agent-presets.sh'))
+    chmodSync(join(cleanRunner, 'scripts', 'sync-agent-presets.sh'), 0o755)
+    cpSync(join(root, 'presets'), join(cleanRunner, 'presets'), { recursive: true })
+    cpSync(fixturePlugins, join(cleanRunner, 'plugins'), { recursive: true })
+    mkdirSync(join(cleanRunner, 'packages/dsh-ui-kit/lib'), { recursive: true })
+    writeFileSync(join(cleanRunner, 'packages/dsh-ui-kit/package.json'), '{"name":"dsh-ui-kit","version":"0.1.0"}\n')
+    writeFileSync(join(cleanRunner, 'packages/dsh-ui-kit/lib/index.js'), 'export {}\n')
+    const managedKitDir = join(cleanHome, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/dsh-ui-kit/lib')
+    mkdirSync(managedKitDir, { recursive: true })
+    writeFileSync(join(cleanHome, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/dsh-ui-kit/package.json'), '{"name":"dsh-ui-kit","version":"0.1.0"}\n')
+    writeFileSync(join(managedKitDir, 'index.js'), 'export {}\n')
+
+    const devOnlySet = new Set(['omnimux-pibrowse', 'omnimux-tiktok-selection'])
+    for (const name of devOnlySet) {
+      const targetDir = join(cleanRunner, 'plugins', name)
+      const sourceDir = join(root, 'plugins', name)
+      rmSync(join(targetDir, 'lib'), { recursive: true, force: true })
+      rmSync(join(targetDir, 'scripts'), { recursive: true, force: true })
+      rmSync(join(targetDir, 'src'), { recursive: true, force: true })
+      mkdirSync(join(targetDir, 'scripts'), { recursive: true })
+      mkdirSync(join(targetDir, 'src'), { recursive: true })
+      copyFileSync(join(sourceDir, 'scripts/build-client.mjs'), join(targetDir, 'scripts/build-client.mjs'))
+      cpSync(join(sourceDir, 'src/client'), join(targetDir, 'src/client'), { recursive: true })
+      if (existsSync(join(sourceDir, 'locale'))) {
+        cpSync(join(sourceDir, 'locale'), join(targetDir, 'locale'), { recursive: true })
+      }
+      symlinkSync(join(sourceDir, 'node_modules'), join(targetDir, 'node_modules'))
+    }
+    seedProfile(cleanHome, '.omnimux-dev', devOnlySet)
+    const manifestBefore = readManifest(cleanHome, '.omnimux-dev')
+    for (const name of devOnlySet) {
+      assert.equal(Object.hasOwn(manifestBefore.dependencies, name), false)
+      assert.equal(manifestBefore.dsh.profile.bundles.includes(name), false)
+      assert.equal(existsSync(join(cleanRunner, 'plugins', name, 'lib', 'client.js')), false)
+    }
+
+    writeFileSync(join(cleanRunner, '.gitignore'), 'lib/\nnode_modules/\n')
+    initRunner(cleanRunner)
+    const result = spawnSync('bash', [join(cleanRunner, 'scripts/sync-to-app.sh')], {
+      cwd: cleanRunner,
+      encoding: 'utf8',
+      env: {
+        ...gitEnvironment(cleanHome),
+        CI: 'true',
+        npm_config_offline: 'true',
+        OMNIMUX_SKIP_KIT_BUILD: '1',
+        OMNIMUX_PLUGINS_DIR: join(cleanRunner, 'plugins'),
+      },
+    })
     assert.equal(result.status, 0, result.stderr || result.stdout)
-    const manifest = readManifest(fixtureRoot, '.omnimux-dev')
+    const manifest = readManifest(cleanHome, '.omnimux-dev')
     for (const name of alphaPluginIds) {
       assert.equal(manifest.dependencies[name], `file:.materialize-snapshots/plugins/${name}`)
       assert.ok(manifest.dsh.profile.bundles.includes(name))
-      assert.ok(existsSync(join(profileDir(fixtureRoot, '.omnimux-dev'), '.materialize-snapshots/plugins', name)))
-      assert.ok(existsSync(join(profileDir(fixtureRoot, '.omnimux-dev'), 'node_modules', name)))
+      assert.ok(existsSync(join(profileDir(cleanHome, '.omnimux-dev'), '.materialize-snapshots/plugins', name)))
+      assert.ok(existsSync(join(profileDir(cleanHome, '.omnimux-dev'), 'node_modules', name)))
     }
-    assert.equal(readChannel(fixtureRoot, '.omnimux-dev'), 'development')
+    for (const name of devOnlySet) {
+      const builtClientPath = join(cleanRunner, 'plugins', name, 'lib', 'client.js')
+      const materializedClientPath = join(profileDir(cleanHome, '.omnimux-dev'), '.materialize-snapshots/plugins', name, 'lib', 'client.js')
+      assert.ok(existsSync(builtClientPath), `${name} real build-client.mjs must produce lib/client.js`)
+      assert.ok(existsSync(materializedClientPath), `${name} built lib/client.js must materialize into Dev profile`)
+      const bundleText = readFileSync(materializedClientPath, 'utf8')
+      assert.ok(bundleText.includes(`id: "${name}"`), `${materializedClientPath} must wrap ${name}`)
+      assert.ok(bundleText.includes(`${name}-entry`), `${materializedClientPath} must include updated entryId`)
+    }
+    assert.equal(readChannel(cleanHome, '.omnimux-dev'), 'development')
   })
 
   it('filters every Alpha remnant from Prod even when an Alpha plugin is explicitly selected', () => {

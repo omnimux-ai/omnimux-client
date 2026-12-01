@@ -19,6 +19,7 @@
       "default": "./lib/social-card.js"
     },
     "./quota-request": "./src/quota-request.js",
+    "./release-channel": "./src/release-channel.js",
     "./native-file-picker": {
       "types": "./src/native-file-picker.d.ts",
       "default": "./src/native-file-picker.js"

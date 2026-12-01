@@ -680,6 +680,31 @@ describe('E13: convert a post into the inspiration library', () => {
     // 404 for missing post
     const missingRes = await call(world.dispatcher, 'POST', `${RIVAL_PREFIX}/${account.id}/posts/p_ghost/done`)
     assert.equal(missingRes.status, 404)
+
+    // DELETE unmarks done and persists null done_at
+    const undoneRes = await call(world.dispatcher, 'DELETE', `${RIVAL_PREFIX}/${account.id}/posts/p_to_done/done`)
+    assert.equal(undoneRes.status, 200)
+    assert.equal(undoneRes.body.data.post_id, 'p_to_done')
+    assert.equal(undoneRes.body.data.done_at, null)
+
+    const afterUndoFeed = await call(world.dispatcher, 'GET', `${RIVAL_PREFIX}/posts`)
+    const afterUndoPost = afterUndoFeed.body.data.items.find((x) => x.id === 'p_to_done')
+    assert.equal(afterUndoPost.done_at, null)
+
+    // Repeat DELETE is idempotent
+    const repeatUndoRes = await call(world.dispatcher, 'DELETE', `${RIVAL_PREFIX}/${account.id}/posts/p_to_done/done`)
+    assert.equal(repeatUndoRes.status, 200)
+    assert.equal(repeatUndoRes.body.data.done_at, null)
+
+    // Cloud refresh omitting done_at must preserve stored done_at
+    const stamped = await call(world.dispatcher, 'POST', `${RIVAL_PREFIX}/${account.id}/posts/p_to_done/done`)
+    assert.equal(typeof stamped.body.data.done_at, 'string')
+    world.store.writePosts(account.id, [
+      { id: 'p_to_done', title: 'refreshed post', type: 'text' },
+    ], { platform: 'tiktok' })
+    const afterRefresh = await call(world.dispatcher, 'GET', `${RIVAL_PREFIX}/posts`)
+    const refreshedPost = afterRefresh.body.data.items.find((x) => x.id === 'p_to_done')
+    assert.equal(refreshedPost.done_at, stamped.body.data.done_at)
   })
 })
 

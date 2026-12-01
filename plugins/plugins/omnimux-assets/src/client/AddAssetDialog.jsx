@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, DropdownSelect, IconButton, InputField, ModalDialog } from 'dsh-ui-kit'
 import { FileIcon, FolderIcon } from './icons.jsx'
+import { clampUtf16Safe } from './format.js'
 
 export const ASSET_TYPE_KEYS = ['character', 'scene', 'style', 'prop', 'knowledge', 'custom']
+const ASSET_NAME_MAX = 40
 
 /**
  * Create-asset sheet: name + type + description + path refs + optional tags.
@@ -41,22 +43,45 @@ export function AddAssetDialog({ t, busy, presetType = 'character', error, onCan
     setTagDraft('')
   }
 
-  const addPaths = (paths) => {
+  const looksLikeFolder = (path) => typeof path === 'string' && /\/$/.test(path)
+  const isFolderFile = (file) => file?.kind === 'directory' || looksLikeFolder(file?.real_path)
+  const fileDisplayName = (path) => {
+    const cleaned = String(path ?? '').replace(/\/+$/, '')
+    const parts = cleaned.split(/[/\\]/)
+    return parts[parts.length - 1] || cleaned
+  }
+  const stripExtForName = (path, isDirectory = looksLikeFolder(path)) => {
+    const base = fileDisplayName(path)
+    if (!base) return ''
+    const raw = isDirectory
+      ? base
+      : (() => {
+          const dot = base.lastIndexOf('.')
+          return dot > 0 ? base.slice(0, dot) : base
+        })()
+    return clampUtf16Safe(raw.replace(/[/\\:\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim(), ASSET_NAME_MAX).trim()
+  }
+
+  const addPaths = (paths, pickedKind) => {
     const next = Array.isArray(paths) ? paths.filter((path) => typeof path === 'string' && path !== '') : []
     if (next.length === 0) return
+    const firstIsDir = pickedKind === 'directory' || looksLikeFolder(next[0])
     setFiles((current) => {
       const seen = new Set(current.map((file) => file.real_path))
       const extra = []
       for (const path of next) {
         if (seen.has(path)) continue
         seen.add(path)
-        extra.push({ real_path: path })
+        const isDir = pickedKind === 'directory' || looksLikeFolder(path)
+        extra.push({ real_path: path, kind: isDir ? 'directory' : 'file' })
       }
       return extra.length === 0 ? current : [...current, ...extra]
     })
+    const autoName = stripExtForName(next[0], firstIsDir)
+    if (autoName) {
+      setName((current) => (current.trim() === '' ? autoName : current))
+    }
   }
-
-  const looksLikeFolder = (path) => typeof path === 'string' && /\/$/.test(path)
   const canSubmit = name.trim() !== '' && !busy
   const typeOptions = ASSET_TYPE_KEYS.map((key) => ({ value: key, label: t(`type.${key}`) }))
 
@@ -68,22 +93,27 @@ export function AddAssetDialog({ t, busy, presetType = 'character', error, onCan
       closeLabel={t('stage.close')}
       size="lg"
       footer={(
-        <Button
-          variant="primary"
-          disabled={!canSubmit}
-          loading={busy}
+        <>
+          <Button variant="outline" disabled={busy} onClick={onCancel}>
+            {t('add.cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!canSubmit}
+            loading={busy}
           onClick={() => {
             onSubmit({
               name: name.trim(),
               type,
               description,
               tags,
-              files,
+              files: files.map(({ real_path }) => ({ real_path })),
             })
           }}
         >
           {t('add.submit')}
         </Button>
+        </>
       )}
     >
       <div className="omnimux-assets-form">
@@ -127,10 +157,10 @@ export function AddAssetDialog({ t, busy, presetType = 'character', error, onCan
           <FileIcon size={22} />
           {t('add.drop')}
           <div className="omnimux-assets-drop-actions">
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => { void onPick('file').then(addPaths) }}>
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => { void onPick('file').then((paths) => addPaths(paths, 'file')) }}>
               {t('add.pickFiles')}
             </Button>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => { void onPick('directory').then(addPaths) }}>
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => { void onPick('directory').then((paths) => addPaths(paths, 'directory')) }}>
               {t('add.pickFolders')}
             </Button>
           </div>
@@ -139,9 +169,9 @@ export function AddAssetDialog({ t, busy, presetType = 'character', error, onCan
           <ul className="omnimux-assets-filelist">
             {files.map((file) => (
               <li key={file.real_path}>
-                {looksLikeFolder(file.real_path) ? <FolderIcon size={14} /> : <FileIcon size={14} />}
-                <span className="omnimux-assets-filelist-name">{file.real_path}</span>
-                {looksLikeFolder(file.real_path) ? (
+                {isFolderFile(file) ? <FolderIcon size={14} /> : <FileIcon size={14} />}
+                <span className="omnimux-assets-filelist-name" title={file.real_path}>{fileDisplayName(file.real_path)}</span>
+                {isFolderFile(file) ? (
                   <Badge size="sm" shape="capsule" variant="neutral" className="omnimux-assets-folder-badge">{t('add.folderBadge')}</Badge>
                 ) : null}
                 <IconButton

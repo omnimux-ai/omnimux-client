@@ -487,14 +487,20 @@ export function RecreateViralAdsModal({ isOpen, onClose, t, onSubmitDraft }) {
                   {targetVideo.name}
                 </span>
                 <span className="omnimux-recreate-file-size">
-                  {targetVideo.size} · MP4 已就绪
+                  {(() => {
+                    const extMatch = /\.([a-z0-9]{1,8})$/i.exec(String(targetVideo.name || ''))
+                    const videoFormat = extMatch ? extMatch[1].toUpperCase() : 'VIDEO'
+                    const tpl = t('recreate.ready')
+                    const readyText = (tpl && tpl !== 'recreate.ready' ? tpl : '{format} 已就绪').replace('{format}', videoFormat)
+                    return `${targetVideo.size} ${readyText}`
+                  })()}
                 </span>
               </div>
               <div className="omnimux-recreate-file-actions">
-                <button type="button" className="omnimux-recreate-file-action-btn" onClick={() => videoInputRef.current?.click()} title="更换视频" /* // exempt-ui01: file replace button */>
-                  更换
+                <button type="button" className="omnimux-recreate-file-action-btn" onClick={() => videoInputRef.current?.click()} title={t('recreate.replaceVideo') !== 'recreate.replaceVideo' ? t('recreate.replaceVideo') : '更换视频'} /* // exempt-ui01: file replace button */>
+                  {t('recreate.replace') !== 'recreate.replace' ? t('recreate.replace') : '更换'}
                 </button>
-                <button type="button" className="omnimux-recreate-file-remove-btn" onClick={handleRemoveTargetVideo} aria-label="Remove video" title="移除" /* // exempt-ui01: file remove button */>
+                <button type="button" className="omnimux-recreate-file-remove-btn" onClick={handleRemoveTargetVideo} aria-label={t('recreate.removeVideo') !== 'recreate.removeVideo' ? t('recreate.removeVideo') : '移除'} title={t('recreate.removeVideo') !== 'recreate.removeVideo' ? t('recreate.removeVideo') : '移除'} /* // exempt-ui01: file remove button */>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <line x1="18" y1="6" x2="6" y2="18" />
                     <line x1="6" y1="6" x2="18" y2="18" />

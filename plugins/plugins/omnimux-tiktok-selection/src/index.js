@@ -1,3 +1,4 @@
+import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
 import { createAssetsPipeline } from './assets-pipeline.js'
 import { createDataSourceAdapter } from './datasource.js'
 import { createSelectionDispatcher } from './dispatcher.js'
@@ -57,6 +58,10 @@ const jsonOut = {
 }
 
 export function apply(ctx, config = {}) {
+  if (isProductionReleaseChannel({ moduleUrl: import.meta.url, config })) {
+    ctx.logger?.info?.('omnimux-tiktok-selection: skipped tool and route registration in production release channel')
+    return { disabled: true, channel: 'production' }
+  }
   const store = createSelectionStore({ home: config.home, rootDir: config.rootDir })
   const getService = (serviceName) => ctx.get?.(serviceName)
   const resolveTools = () => ctx.tools ?? ctx.get?.('tools')

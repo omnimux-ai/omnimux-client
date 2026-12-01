@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, constants, existsSync, fsyncSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createAssetsDispatcher, registerAssetsRoutes, resolveCatalogPagePath } from './http-routes.js'
+import { copyIntoVault, copyIntoVaultSync, uniqueName } from './ingest.js'
 import { createArtifactStore } from './artifacts.js'
 import { createCloudCatalog } from './cloud-catalog.js'
 import { createLibraryStore } from './library.js'
@@ -47,6 +48,8 @@ function makeDispatcher(opts = {}) {
   if (opts.getService) deps.getService = opts.getService
   if (opts.platform) deps.platform = opts.platform
   if (opts.run) deps.run = opts.run
+  if (opts.onAssetChanged) deps.onAssetChanged = opts.onAssetChanged
+  if (opts.paths) deps.paths = opts.paths
   return { dispatcher: createAssetsDispatcher(deps), mappings, artifacts, library }
 }
 
@@ -1447,6 +1450,862 @@ describe('AssetsDispatcher managed text document & version routes', () => {
     } finally {
       await routes.close()
     }
+  })
+})
+
+describe('AssetsDispatcher artifact_id promotion via POST /omnimux/assets/library', () => {
+  it('resolves artifact_id server-side, copies real bytes into managed library vault, and rejects unknown or escaping artifacts', async () => {
+    const storeDir = join(root, 'store-promote')
+    const srcImage = join(root, 'produced-cover.png')
+    const rawBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4])
+    writeFileSync(srcImage, rawBytes)
+
+    const mappings = createMappingStore({
+      paths: { mappingsFile: join(storeDir, 'mappings.json'), scansDir: join(storeDir, 'scans') },
+    })
+    const artifacts = createArtifactStore({
+      paths: { artifactsFile: join(storeDir, 'artifacts.json'), artifactsDir: join(storeDir, 'artifacts') },
+    })
+    const reported = artifacts.report(srcImage, { agent: 'image_generate', model: 'flux-pro' }, '夏日夜景封面')
+
+    const filesDir = join(storeDir, 'data', 'files')
+    const library = createLibraryStore({
+      paths: { dir: storeDir, libraryFile: join(storeDir, 'library.json'), filesDir },
+    })
+    const dispatcher = createAssetsDispatcher({
+      mappings,
+      artifacts,
+      library,
+      paths: { dir: storeDir, artifactsDir: join(storeDir, 'artifacts') },
+    })
+
+    const routes = await openRegisteredRoutes(dispatcher)
+    try {
+      const okRes = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: {
+          name: '夜景封面资产',
+          type: 'custom',
+          description: '由 AI 生成一键转正',
+          tags: ['flux-pro'],
+          files: [],
+          artifact_id: reported.id,
+        },
+      })
+      assert.equal(okRes.status, 200)
+      assert.equal(okRes.body.asset.files.length, 1)
+      assert.equal(okRes.body.asset.files[0].original_name, '夏日夜景封面.png')
+      assert.equal(okRes.body.asset.files[0].size, rawBytes.length)
+      const storedBytes = readFileSync(okRes.body.asset.files[0].real_path)
+      assert.deepEqual(storedBytes, rawBytes)
+
+      const missingRes = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { name: '不存在', type: 'custom', files: [], artifact_id: 'art_does_not_exist' },
+      })
+      assert.equal(missingRes.status, 404)
+      assert.equal(missingRes.body.error, 'artifact-not-found')
+
+      const blankRes = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { name: '空 artifact_id', type: 'custom', files: [], artifact_id: '   ' },
+      })
+      assert.equal(blankRes.status, 404)
+      assert.equal(blankRes.body.error, 'artifact-not-found')
+
+      const numRes = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { name: '非法类型 artifact_id', type: 'custom', files: [], artifact_id: 123 },
+      })
+      assert.equal(numRes.status, 404)
+      assert.equal(numRes.body.error, 'artifact-not-found')
+
+      // Passing artifact_id must ignore any client-supplied files and sanitize reserved title characters.
+      const dirtyArtifact = artifacts.report(srcImage, { agent: 'image_generate' }, 'CON')
+      const sanitizedWinArtifact = artifacts.report(srcImage, { agent: 'image_generate' }, 'bad<name>:test*?.')
+      const countBefore = library.list().length
+      const ignoreClientFilesRes = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: {
+          name: '忽略伪造文件',
+          type: 'custom',
+          files: [{ real_path: join(root, 'not-even-used.png'), original_name: 'spoof.png' }],
+          artifact_id: sanitizedWinArtifact.id,
+        },
+      })
+      assert.equal(ignoreClientFilesRes.status, 200)
+      assert.equal(ignoreClientFilesRes.body.asset.files.length, 1)
+      assert.equal(ignoreClientFilesRes.body.asset.files[0].original_name, 'bad name test.png')
+
+      const reservedRes = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { name: '保留名回退', type: 'custom', artifact_id: dirtyArtifact.id },
+      })
+      assert.equal(reservedRes.status, 200)
+      assert.equal(reservedRes.body.asset.files.length, 1)
+      assert.match(reservedRes.body.asset.files[0].original_name, /^[0-9a-f]+\.png$/i)
+      assert.equal(library.list().length, countBefore + 2)
+
+      // Traversal content_ref outside artifacts root must be refused with 400 path-denied.
+      const escapedFile = join(root, 'secret-outside.png')
+      writeFileSync(escapedFile, rawBytes)
+      const poisonIndex = JSON.parse(readFileSync(join(storeDir, 'artifacts.json'), 'utf8'))
+      poisonIndex.artifacts.push({
+        id: 'art_escape_probe',
+        title: 'Escape Probe',
+        type: 'image',
+        mime: 'image/png',
+        size: rawBytes.length,
+        content_ref: '../secret-outside.png',
+        source: { agent: 'test' },
+        created_at: new Date().toISOString(),
+      })
+      writeFileSync(join(storeDir, 'artifacts.json'), JSON.stringify(poisonIndex, null, 2))
+      const artifactsReloaded = createArtifactStore({
+        paths: { artifactsFile: join(storeDir, 'artifacts.json'), artifactsDir: join(storeDir, 'artifacts') },
+      })
+      const escapeDispatcher = createAssetsDispatcher({
+        mappings,
+        artifacts: artifactsReloaded,
+        library,
+        paths: { dir: storeDir, artifactsDir: join(storeDir, 'artifacts') },
+      })
+      const escapeRes = await escapeDispatcher.dispatch(post('/omnimux/assets/library', {
+        name: '越界探针',
+        type: 'custom',
+        files: [],
+        artifact_id: 'art_escape_probe',
+      }))
+      assert.equal(escapeRes.status, 400)
+      assert.equal(escapeRes.body.error, 'path-denied')
+
+      // Symlink target file (even when pointing inside artifacts root), symlink intermediate dir, and symlink artifacts root must all be rejected with 400 path-denied.
+      const artifactsDir = join(storeDir, 'artifacts')
+      const realArtifactFile = join(artifactsDir, 'real-inside.png')
+      writeFileSync(realArtifactFile, rawBytes)
+      const symLeafPath = join(artifactsDir, 'sym-leaf.png')
+      symlinkSync(realArtifactFile, symLeafPath)
+
+      const realSubDir = join(root, 'outside-sub')
+      mkdirSync(realSubDir, { recursive: true })
+      writeFileSync(join(realSubDir, 'hidden.png'), rawBytes)
+      const symSubDir = join(artifactsDir, 'sym-sub')
+      symlinkSync(realSubDir, symSubDir)
+
+      const symIndex = JSON.parse(readFileSync(join(storeDir, 'artifacts.json'), 'utf8'))
+      symIndex.artifacts.push(
+        {
+          id: 'art_sym_leaf',
+          title: 'Symlink Leaf',
+          type: 'image',
+          mime: 'image/png',
+          size: rawBytes.length,
+          content_ref: 'artifacts/sym-leaf.png',
+          source: { agent: 'test' },
+          created_at: new Date().toISOString(),
+        },
+        {
+          id: 'art_sym_dir',
+          title: 'Symlink Dir',
+          type: 'image',
+          mime: 'image/png',
+          size: rawBytes.length,
+          content_ref: 'artifacts/sym-sub/hidden.png',
+          source: { agent: 'test' },
+          created_at: new Date().toISOString(),
+        },
+      )
+      writeFileSync(join(storeDir, 'artifacts.json'), JSON.stringify(symIndex, null, 2))
+      const symDispatcher = createAssetsDispatcher({
+        mappings,
+        artifacts: createArtifactStore({
+          paths: { artifactsFile: join(storeDir, 'artifacts.json'), artifactsDir },
+        }),
+        library,
+        paths: { dir: storeDir, artifactsDir },
+      })
+      const symLeafRes = await symDispatcher.dispatch(post('/omnimux/assets/library', {
+        name: '符号链接目标文件',
+        type: 'custom',
+        files: [],
+        artifact_id: 'art_sym_leaf',
+      }))
+      assert.equal(symLeafRes.status, 400)
+      assert.equal(symLeafRes.body.error, 'path-denied')
+
+      const symDirRes = await symDispatcher.dispatch(post('/omnimux/assets/library', {
+        name: '符号链接子目录',
+        type: 'custom',
+        files: [],
+        artifact_id: 'art_sym_dir',
+      }))
+      assert.equal(symDirRes.status, 400)
+      assert.equal(symDirRes.body.error, 'path-denied')
+
+      const symRootStoreDir = join(root, 'sym-root-store')
+      mkdirSync(symRootStoreDir, { recursive: true })
+      const symArtifactsRoot = join(symRootStoreDir, 'artifacts')
+      symlinkSync(realSubDir, symArtifactsRoot)
+      const symRootArtifactsFile = join(symRootStoreDir, 'artifacts.json')
+      writeFileSync(symRootArtifactsFile, JSON.stringify({
+        artifacts: [{
+          id: 'art_sym_root',
+          title: 'Symlink Root',
+          type: 'image',
+          mime: 'image/png',
+          size: rawBytes.length,
+          content_ref: 'artifacts/hidden.png',
+          source: { agent: 'test' },
+          created_at: new Date().toISOString(),
+        }],
+      }, null, 2))
+      const symRootDispatcher = createAssetsDispatcher({
+        mappings,
+        artifacts: createArtifactStore({
+          paths: { artifactsFile: symRootArtifactsFile, artifactsDir: symArtifactsRoot },
+        }),
+        library,
+        paths: { dir: symRootStoreDir, artifactsDir: symArtifactsRoot },
+      })
+      const symRootRes = await symRootDispatcher.dispatch(post('/omnimux/assets/library', {
+        name: '符号链接根目录',
+        type: 'custom',
+        files: [],
+        artifact_id: 'art_sym_root',
+      }))
+      assert.equal(symRootRes.status, 400)
+      assert.equal(symRootRes.body.error, 'path-denied')
+
+      // 1. Long prompt (>55 chars, containing slashes) promotes cleanly with truncated name & full description.
+      const longPrompt = '超长提示词测试生成一段包含很多形容词与场景细节的画面描述总共超过五十五个字符并且带有斜杠/分隔符'
+      const longArt = artifacts.report(srcImage, { agent: 'image_generate', model: 'flux-pro' }, longPrompt)
+      const longRes = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { name: longPrompt, type: 'custom', files: [], artifact_id: longArt.id },
+      })
+      assert.equal(longRes.status, 200)
+      assert.ok(longRes.body.asset.name.length > 0 && longRes.body.asset.name.length <= 40)
+      assert.equal(longRes.body.asset.name.includes('/'), false)
+      assert.equal(longRes.body.asset.description, longPrompt)
+      assert.equal(longRes.body.asset.files.length, 1)
+
+      // 1b. Ultra-long (>335 chars / >900 UTF-8 bytes) multibyte prompt promotes with HTTP 200 and POSIX-safe filename (no ENAMETOOLONG).
+      const ultraLongPrompt = '超长提示词测试生成画面细节/斜杠与标点 '.repeat(20)
+      assert.ok(ultraLongPrompt.length >= 380)
+      assert.ok(Buffer.byteLength(ultraLongPrompt, 'utf8') > 900)
+      const ultraArt = artifacts.report(srcImage, { agent: 'image_generate', model: 'flux-pro' }, ultraLongPrompt)
+      const ultraRes = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { name: ultraLongPrompt, type: 'custom', files: [], artifact_id: ultraArt.id },
+      })
+      assert.equal(ultraRes.status, 200)
+      assert.ok(ultraRes.body.asset.name.length > 0 && ultraRes.body.asset.name.length <= 40)
+      assert.equal(ultraRes.body.asset.description, ultraLongPrompt)
+      assert.equal(ultraRes.body.asset.files.length, 1)
+      const promotedFile = ultraRes.body.asset.files[0]
+      assert.equal(existsSync(promotedFile.real_path), true)
+      assert.ok(Buffer.byteLength(basename(promotedFile.real_path), 'utf8') <= 180)
+      assert.equal(promotedFile.original_name.endsWith('.png'), true)
+      const boundedIngest = uniqueName(realDir, `${'超长文件名测试'.repeat(60)}.png`)
+      assert.ok(Buffer.byteLength(boundedIngest, 'utf8') <= 180)
+      assert.equal(boundedIngest.endsWith('.png'), true)
+
+      // 1c. Punctuation-only title ('///') falls back to a clamped artifact filename stem (<= 60 chars / <= 120 UTF-8 bytes).
+      const slashArt = artifacts.report(srcImage, { agent: 'image_generate', model: 'flux-pro' }, '///')
+      const slashRes = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { name: '符号标题回退测试', type: 'custom', files: [], artifact_id: slashArt.id },
+      })
+      assert.equal(slashRes.status, 200)
+      assert.equal(slashRes.body.asset.files.length, 1)
+      const slashFile = slashRes.body.asset.files[0]
+      assert.equal(existsSync(slashFile.real_path), true)
+      assert.equal(slashFile.original_name.endsWith('.png'), true)
+      const slashStem = slashFile.original_name.slice(0, -4)
+      assert.ok(slashStem.length > 0 && slashStem.length <= 60)
+      assert.ok(Buffer.byteLength(slashStem, 'utf8') <= 120)
+
+      // 1d. Surrogate pair straddling NAME_MAX=40, odd suffix collision cut (36), and 4,000-unit description clamp never split UTF-16 pairs.
+      const surrogateTitle = `${'a'.repeat(39)}😀 描述保留完整表情`
+      const surrArtA = artifacts.report(srcImage, { agent: 'image_generate', model: 'flux-pro' }, surrogateTitle)
+      const surrArtA2 = artifacts.report(srcImage, { agent: 'image_generate', model: 'flux-pro' }, surrogateTitle)
+      const surrArtOddA = artifacts.report(srcImage, { agent: 'image_generate', model: 'flux-pro' }, `${'a'.repeat(35)}😀bb`)
+      const surrArtOddB = artifacts.report(srcImage, { agent: 'image_generate', model: 'flux-pro' }, `${'a'.repeat(35)}😀bb`)
+      const descBoundaryTitle = `${'d'.repeat(3999)}😀tail`
+      const surrDescArt = artifacts.report(srcImage, { agent: 'image_generate', model: 'flux-pro' }, descBoundaryTitle)
+      const surrResA = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { type: 'custom', files: [], artifact_id: surrArtA.id },
+      })
+      assert.equal(surrResA.status, 200)
+      assert.equal(surrResA.body.asset.name, 'a'.repeat(39))
+      assert.equal(surrResA.body.asset.name.isWellFormed(), true)
+      assert.equal(surrResA.body.asset.description, surrogateTitle)
+      const surrClientClamp = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { name: `${'a'.repeat(39)}😀`, description: surrogateTitle, type: 'custom', files: [], artifact_id: surrArtA2.id },
+      })
+      assert.equal(surrClientClamp.status, 200)
+      assert.equal(surrClientClamp.body.asset.name, 'a'.repeat(36) + ' (2)')
+      assert.equal(surrClientClamp.body.asset.name.isWellFormed(), true)
+      assert.equal(surrClientClamp.body.asset.description, surrogateTitle)
+
+      // Odd collision cut at 36 (`NAME_MAX - ' (2)'.length`) when `'😀'` straddles UTF-16 index 35..36
+      const surrOddResA = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { type: 'custom', files: [], artifact_id: surrArtOddA.id },
+      })
+      const surrOddResB = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { type: 'custom', files: [], artifact_id: surrArtOddB.id },
+      })
+      assert.equal(surrOddResA.status, 200)
+      assert.equal(surrOddResB.status, 200)
+      assert.equal(surrOddResA.body.asset.name, `${'a'.repeat(35)}😀bb`)
+      assert.equal(surrOddResB.body.asset.name, `${'a'.repeat(35)} (2)`)
+      assert.equal(surrOddResB.body.asset.name.isWellFormed(), true)
+      assert.equal(surrOddResB.body.asset.name.length, 39)
+
+      // 4,000 UTF-16 description clamp boundary when `'😀'` straddles 3999..4000
+      const surrDescRes = await requestJson(routes.port, {
+        method: 'POST',
+        path: '/omnimux/assets/library',
+        body: { type: 'custom', files: [], artifact_id: surrDescArt.id },
+      })
+      assert.equal(surrDescRes.status, 200)
+      assert.equal(surrDescRes.body.asset.description, 'd'.repeat(3999))
+      assert.equal(surrDescRes.body.asset.description.length, 3999)
+      assert.equal(surrDescRes.body.asset.description.isWellFormed(), true)
+
+      // 1e. Idempotent promotion by artifact_id (concurrent + repeat + GET promoted state + delete recovery)
+      const idemArt = artifacts.report(srcImage, { agent: 'image_generate', model: 'flux-pro' }, '幂等入库作品')
+      const listBeforeIdem = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/artifacts' })
+      assert.equal(listBeforeIdem.status, 200)
+      assert.equal(listBeforeIdem.body.artifacts.find((a) => a.id === idemArt.id)?.promoted, false)
+
+      const countBeforeIdem = library.list().length
+      const [idemC1, idemC2] = await Promise.all([
+        dispatcher.dispatch(post('/omnimux/assets/library', { type: 'custom', artifact_id: idemArt.id })),
+        dispatcher.dispatch(post('/omnimux/assets/library', { type: 'custom', artifact_id: idemArt.id })),
+      ])
+      const idemRepeat = await dispatcher.dispatch(post('/omnimux/assets/library', { type: 'custom', artifact_id: idemArt.id }))
+      assert.equal(idemC1.status, 200)
+      assert.equal(idemC2.status, 200)
+      assert.equal(idemRepeat.status, 200)
+      assert.equal(idemC1.body.asset.id, idemC2.body.asset.id)
+      assert.equal(idemRepeat.body.asset.id, idemC1.body.asset.id)
+      assert.equal(library.list().length, countBeforeIdem + 1, 'same artifact_id promoted concurrently or repeatedly must create only 1 asset')
+
+      const listAfterIdem = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/artifacts' })
+      assert.equal(listAfterIdem.body.artifacts.find((a) => a.id === idemArt.id)?.promoted, true)
+
+      const delIdem = await dispatcher.dispatch(post('/omnimux/assets/library/delete', { id: idemC1.body.asset.id }))
+      assert.equal(delIdem.status, 200)
+      const listAfterDelete = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/artifacts' })
+      assert.equal(listAfterDelete.body.artifacts.find((a) => a.id === idemArt.id)?.promoted, false)
+      const idemReCreated = await dispatcher.dispatch(post('/omnimux/assets/library', { type: 'custom', artifact_id: idemArt.id }))
+      assert.equal(idemReCreated.status, 200)
+      assert.notEqual(idemReCreated.body.asset.id, idemC1.body.asset.id)
+
+      // 2. Unreadable artifact file is refused before creating an empty 0-file asset (and library.add with requireFiles refuses 0 files).
+      const unreadableArt = artifacts.report(srcImage, { agent: 'image_generate' }, '不可读产物')
+      const unreadablePath = join(storeDir, unreadableArt.content_ref)
+      chmodSync(unreadablePath, 0o000)
+      const listBeforeUnreadable = library.list().length
+      try {
+        if (process.getuid?.() !== 0) {
+          const deniedRes = await dispatcher.dispatch(post('/omnimux/assets/library', {
+            name: '不可读资产探针',
+            type: 'custom',
+            artifact_id: unreadableArt.id,
+          }))
+          assert.equal(deniedRes.status, 400)
+          assert.equal(deniedRes.body.error, 'path-denied')
+          assert.equal(library.list().length, listBeforeUnreadable)
+        }
+      } finally {
+        chmodSync(unreadablePath, 0o644)
+      }
+      await assert.rejects(
+        () => library.add({ name: '空文件拒收探针', type: 'custom', files: [] }, { requireExisting: true, requireFiles: true }),
+        (err) => err?.code === 'path-not-found',
+      )
+
+      // 3. Direct concurrent library.add() calls with identical name reject the second with name-conflict (zero duplicate handles).
+      const directConcurrent = await Promise.allSettled([
+        library.add({ name: '并发锁探针', type: 'custom', files: [srcImage] }),
+        library.add({ name: '并发锁探针', type: 'custom', files: [srcImage] }),
+      ])
+      assert.equal(directConcurrent.filter((r) => r.status === 'fulfilled').length, 1)
+      const directRejected = directConcurrent.filter((r) => r.status === 'rejected')
+      assert.equal(directRejected.length, 1)
+      assert.equal(directRejected[0].reason?.code, 'name-conflict')
+
+      // 4. Concurrent promotions with identical prompt succeed with distinct handles, each backed by a real file.
+      const dupArtA = artifacts.report(srcImage, { agent: 'image_generate' }, '并发同名提示词作品')
+      const dupArtB = artifacts.report(srcImage, { agent: 'image_generate' }, '并发同名提示词作品')
+      const [promoA, promoB] = await Promise.all([
+        dispatcher.dispatch(post('/omnimux/assets/library', {
+          name: '并发同名提示词作品',
+          type: 'custom',
+          artifact_id: dupArtA.id,
+        })),
+        dispatcher.dispatch(post('/omnimux/assets/library', {
+          name: '并发同名提示词作品',
+          type: 'custom',
+          artifact_id: dupArtB.id,
+        })),
+      ])
+      assert.equal(promoA.status, 200)
+      assert.equal(promoB.status, 200)
+      assert.notEqual(promoA.body.asset.handle, promoB.body.asset.handle)
+      assert.equal(promoA.body.asset.files.length, 1)
+      assert.equal(promoB.body.asset.files.length, 1)
+      assert.equal(library.get(promoA.body.asset.handle)?.id, promoA.body.asset.id)
+      assert.equal(library.get(promoB.body.asset.handle)?.id, promoB.body.asset.id)
+
+      // 5. Spoofed source: "artifact:<id>" on manual create, 0-file artifact:* records, and conditional GET with lrev
+      const guardArt1 = artifacts.report(srcImage, { agent: 'image_generate' }, '防伪造入库1')
+      const listBeforeSpoof = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/artifacts' })
+      const baseArev = listBeforeSpoof.body.arev
+      const baseLrev = listBeforeSpoof.body.lrev
+      assert.equal(Number.isInteger(baseLrev), true)
+
+      const spoofedCreate = await dispatcher.dispatch(post('/omnimux/assets/library', {
+        name: '手动伪造来源',
+        type: 'custom',
+        source: ` Artifact:${guardArt1.id}`,
+        files: [],
+      }))
+      assert.equal(spoofedCreate.status, 200)
+      assert.equal(spoofedCreate.body.asset.source, 'manual', 'manual create must strip caller-supplied artifact: source prefix')
+      const afterSpoofList = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/artifacts' })
+      assert.equal(afterSpoofList.body.artifacts.find((a) => a.id === guardArt1.id)?.promoted, false)
+      const realPromote1 = await dispatcher.dispatch(post('/omnimux/assets/library', {
+        name: '真实设资产1',
+        type: 'custom',
+        files: [],
+        artifact_id: guardArt1.id,
+      }))
+      assert.equal(realPromote1.status, 200)
+      assert.equal(realPromote1.body.already_promoted, undefined)
+      assert.equal(realPromote1.body.asset.files.length, 1)
+      assert.equal(realPromote1.body.asset.source, `artifact:${guardArt1.id}`)
+
+      // 0-file legacy artifact:* record in library must NOT count as promoted or short-circuit promotion
+      const guardArt2 = artifacts.report(srcImage, { agent: 'image_generate' }, '空文件不可短路')
+      await library.add({ name: '空文件伪促进记录', type: 'custom', source: `artifact:${guardArt2.id}`, files: [] })
+      const afterZeroFileList = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/artifacts' })
+      assert.equal(afterZeroFileList.body.artifacts.find((a) => a.id === guardArt2.id)?.promoted, false)
+      const realPromote2 = await dispatcher.dispatch(post('/omnimux/assets/library', {
+        name: '真实补全设资产2',
+        type: 'custom',
+        files: [],
+        artifact_id: guardArt2.id,
+      }))
+      assert.equal(realPromote2.status, 200)
+      assert.equal(realPromote2.body.already_promoted, undefined)
+      assert.equal(realPromote2.body.asset.files.length, 1)
+
+      // Promoting an unknown artifact_id must 404 even if library already contains an orphaned artifact:<id> record
+      await library.add({ name: '孤立来源记录', type: 'custom', source: 'artifact:art_orphaned_missing', files: [srcImage] })
+      const missingPromote = await dispatcher.dispatch(post('/omnimux/assets/library', {
+        name: '不存在产物',
+        type: 'custom',
+        artifact_id: 'art_orphaned_missing',
+      }))
+      assert.equal(missingPromote.status, 404)
+      assert.equal(missingPromote.body.error, 'artifact-not-found')
+
+      // Conditional GET /artifacts must invalidate unchanged cache when lrev changes (promotion/deletion)
+      const revArt = artifacts.report(srcImage, { agent: 'image_generate' }, '修订联动校验')
+      const initialCond = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/artifacts' })
+      const condArev = initialCond.body.arev
+      const condLrev0 = initialCond.body.lrev
+      assert.equal(initialCond.body.artifacts.find((a) => a.id === revArt.id)?.promoted, false)
+      const condSame0 = await dispatcher.dispatch({
+        method: 'GET',
+        url: `/omnimux/assets/artifacts?arev=${condArev}&lrev=${condLrev0}`,
+      })
+      assert.equal(condSame0.body.unchanged, true)
+      assert.equal(condSame0.body.lrev, condLrev0)
+
+      const revPromote = await dispatcher.dispatch(post('/omnimux/assets/library', {
+        name: '修订联动产物资产',
+        type: 'custom',
+        artifact_id: revArt.id,
+      }))
+      assert.equal(revPromote.status, 200)
+      const condLrev1 = revPromote.body.lrev
+      assert.equal(condLrev1 > condLrev0, true)
+
+      const condMissingLrev = await dispatcher.dispatch({
+        method: 'GET',
+        url: `/omnimux/assets/artifacts?arev=${condArev}`,
+      })
+      assert.equal(condMissingLrev.body.unchanged, undefined, 'GET ?arev without lrev must not claim unchanged when library.revision() > 0')
+      assert.equal(condMissingLrev.body.lrev, condLrev1)
+      assert.equal(condMissingLrev.body.artifacts.find((a) => a.id === revArt.id)?.promoted, true)
+
+      const condStaleLrev = await dispatcher.dispatch({
+        method: 'GET',
+        url: `/omnimux/assets/artifacts?arev=${condArev}&lrev=${condLrev0}`,
+      })
+      assert.equal(condStaleLrev.body.unchanged, undefined, 'GET ?arev&lrev with stale lrev must return fresh list after promotion')
+      assert.equal(condStaleLrev.body.artifacts.find((a) => a.id === revArt.id)?.promoted, true)
+
+      const condFreshLrev = await dispatcher.dispatch({
+        method: 'GET',
+        url: `/omnimux/assets/artifacts?arev=${condArev}&lrev=${condLrev1}`,
+      })
+      assert.equal(condFreshLrev.body.unchanged, true)
+      assert.equal(condFreshLrev.body.lrev, condLrev1)
+
+      const delRevAsset = await dispatcher.dispatch(post('/omnimux/assets/library/delete', { id: revPromote.body.asset.id }))
+      assert.equal(delRevAsset.status, 200)
+      const condAfterDel = await dispatcher.dispatch({
+        method: 'GET',
+        url: `/omnimux/assets/artifacts?arev=${condArev}&lrev=${condLrev1}`,
+      })
+      assert.equal(condAfterDel.body.unchanged, undefined, 'library deletion must invalidate conditional GET /artifacts')
+      assert.equal(condAfterDel.body.artifacts.find((a) => a.id === revArt.id)?.promoted, false)
+    } finally {
+      await routes.close()
+    }
+  })
+
+  it('emits onAssetChanged for artifact promotion, manual add, and update without duplicate promote events or empty-file shadowing', async () => {
+    const events = []
+    const { dispatcher, artifacts, library } = makeDispatcher({
+      onAssetChanged: (op, asset) => events.push({ op, id: asset.id, name: asset.name }),
+    })
+
+    const imgPath = join(realDir, 'hero.png')
+    const artifact = artifacts.report(imgPath, { agent: 'gen-1', run_id: 'run-1', model: 'm1', prompt_hash: 'h1' }, 'Promo Art')
+
+    // 0. At lrev === 0 (before any library writes): omitted lrev hits unchanged: true,
+    //    whereas explicit empty `?arev=N&lrev=` must return the full list.
+    assert.equal(library.revision(), 0)
+    const arevZero = artifacts.revision()
+    const omittedLrevZero = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/assets/artifacts?arev=${arevZero}` })
+    assert.equal(omittedLrevZero.status, 200)
+    assert.equal(omittedLrevZero.body.unchanged, true, 'omitted lrev with matching arev at lrev=0 must return unchanged: true')
+    const emptyLrevAtZero = await dispatcher.dispatch({ method: 'GET', url: `/omnimux/assets/artifacts?arev=${arevZero}&lrev=` })
+    assert.equal(emptyLrevAtZero.status, 200)
+    assert.equal(emptyLrevAtZero.body.unchanged, undefined, 'present empty lrev at lrev=0 must not trigger omitted-lrev unchanged bypass')
+    assert.ok(Array.isArray(emptyLrevAtZero.body.artifacts))
+
+    // 1. Pre-existing 0-file entry sharing source must not block initial artifact promotion.
+    const emptyRow = await library.add({ name: 'Stale empty row', type: 'character', source: `artifact:${artifact.id}`, files: [] })
+    assert.equal(emptyRow.files.length, 0)
+
+    const p1 = await dispatcher.dispatch(post('/omnimux/assets/library', { artifact_id: artifact.id }))
+    assert.equal(p1.status, 200)
+    assert.equal(p1.body.already_promoted, undefined)
+    const promotedId = p1.body.asset.id
+    assert.notEqual(promotedId, emptyRow.id, '0-file row must not shadow valid artifact promotion')
+    assert.equal(events.length, 1)
+    assert.deepEqual(events[0].op, 'create')
+    assert.equal(events[0].id, promotedId)
+
+    // 2. Newer 0-file AND newer missing-on-disk-file records created AFTER promotion
+    //    must not shadow the older intact promoted copy.
+    await new Promise((r) => setTimeout(r, 5))
+    const newerEmptyRow = await library.add({ name: 'Newer empty row', type: 'character', source: `artifact:${artifact.id}`, files: [] })
+    assert.equal(newerEmptyRow.files.length, 0)
+    await new Promise((r) => setTimeout(r, 5))
+    const newerMissingDiskRow = await library.add({
+      name: 'Newer missing disk row',
+      type: 'character',
+      source: `artifact:${artifact.id}`,
+      files: [{ real_path: imgPath }],
+    })
+    const missingCopyPath = newerMissingDiskRow.files[0].real_path
+    assert.notEqual(missingCopyPath, imgPath)
+    unlinkSync(missingCopyPath)
+    assert.equal(library.getView(newerMissingDiskRow.id)?.files.length, 0)
+
+    const listAfterShadowRows = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/assets/artifacts' })
+    assert.equal(listAfterShadowRows.body.artifacts.find((a) => a.id === artifact.id)?.promoted, true)
+
+    // Repeat promote still reuses older intact promoted asset with zero duplicate create event.
+    const p2 = await dispatcher.dispatch(post('/omnimux/assets/library', { artifact_id: artifact.id }))
+    assert.equal(p2.status, 200)
+    assert.equal(p2.body.asset.id, promotedId)
+    assert.equal(p2.body.already_promoted, true)
+    assert.equal(events.length, 1)
+
+    // Manual add and update also emit create/update events.
+    const manualRes = await dispatcher.dispatch(post('/omnimux/assets/library', { name: 'Manual Asset', type: 'prop' }))
+    assert.equal(manualRes.status, 200)
+    assert.equal(events.length, 2)
+    assert.equal(events[1].op, 'create')
+    const patchRes = await dispatcher.dispatch(post('/omnimux/assets/library/update', {
+      id: manualRes.body.asset.id,
+      name: 'Manual Updated',
+    }))
+    assert.equal(patchRes.status, 200)
+    assert.equal(events.length, 3)
+    assert.equal(events[2].op, 'update')
+    assert.equal(events[2].name, 'Manual Updated')
+  })
+
+  it('streams verified sourceFd after path unlink and blocks symlink escape into vault', async () => {
+    const vaultRoot = join(root, 'vault-fd')
+    const destDir = join(vaultRoot, 'asset-1')
+    mkdirSync(destDir, { recursive: true })
+
+    // 1. Copy succeeds via already-opened sourceFd even after pathname is unlinked.
+    const ephemeralSrc = join(realDir, 'ephemeral.png')
+    writeFileSync(ephemeralSrc, 'fd-streamed-bytes')
+    const fd = openSync(ephemeralSrc, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+    let copied
+    try {
+      unlinkSync(ephemeralSrc)
+      copied = await copyIntoVault({
+        sourceAbs: ephemeralSrc,
+        destDir,
+        vaultRoot,
+        originalName: 'ephemeral.png',
+        sourceFd: fd,
+      })
+    } finally {
+      closeSync(fd)
+    }
+    assert.equal(copied.destAbs, join(vaultRoot, copied.relativePath))
+    assert.equal(readFileSync(copied.destAbs, 'utf8'), 'fd-streamed-bytes')
+
+    // 2. Symlink intermediate inside destDir escaping vaultRoot is refused.
+    const outsideDir = join(root, 'outside-escape')
+    mkdirSync(outsideDir, { recursive: true })
+    const symlinkDest = join(vaultRoot, 'symlink-dir')
+    symlinkSync(outsideDir, symlinkDest)
+    const cleanSrc = join(realDir, 'clean.png')
+    writeFileSync(cleanSrc, 'ok')
+    await assert.rejects(
+      () => copyIntoVault({
+        sourceAbs: cleanSrc,
+        destDir: symlinkDest,
+        vaultRoot,
+        originalName: 'clean.png',
+      }),
+      /symbolic link|symlink|escapes vault/i,
+    )
+
+    // 3. Vault temp path is opened with O_CREAT | O_EXCL (+ O_NOFOLLOW) and refuses symlink pre-placement without clobbering target.
+    const outsideCanary = join(outsideDir, 'canary.txt')
+    writeFileSync(outsideCanary, 'untouched-canary')
+    const tmpDestDir = join(vaultRoot, 'asset-tmp-excl')
+    let observedFlags = 0
+    let plantedTmpPath = ''
+    await assert.rejects(
+      () => copyIntoVault({
+        sourceAbs: cleanSrc,
+        destDir: tmpDestDir,
+        vaultRoot,
+        originalName: 'clean.png',
+        fs: {
+          openSync(filePath, flags, mode) {
+            observedFlags = flags
+            plantedTmpPath = filePath
+            symlinkSync(outsideCanary, filePath)
+            return openSync(filePath, flags, mode)
+          },
+        },
+      }),
+      (err) => err && err.code === 'path-denied',
+    )
+    assert.notEqual(observedFlags & constants.O_CREAT, 0, 'temp openSync must set O_CREAT')
+    assert.notEqual(observedFlags & constants.O_EXCL, 0, 'temp openSync must set O_EXCL')
+    if (constants.O_NOFOLLOW) {
+      assert.notEqual(observedFlags & constants.O_NOFOLLOW, 0, 'temp openSync must set O_NOFOLLOW when platform supports it')
+    }
+    assert.equal(readFileSync(outsideCanary, 'utf8'), 'untouched-canary')
+    assert.equal(existsSync(join(tmpDestDir, 'clean.png')), false)
+    assert.ok(plantedTmpPath.includes('.tmp-'))
+  })
+
+  it('rejects symlink ancestors under trustedRoot on promotion/ingest, emits delete change event, and handles lone-surrogate titles on /library/text', async () => {
+    // 1. Symlinked trustedRoot ancestor under dshHome is rejected on promotion & ingest.
+    const symHome = join(root, 'sym-home')
+    const outsideTarget = join(root, 'outside-target')
+    mkdirSync(outsideTarget, { recursive: true })
+    mkdirSync(symHome, { recursive: true })
+    const linkedOmni = join(symHome, 'omnimux')
+    symlinkSync(outsideTarget, linkedOmni)
+    const assetsDir = join(linkedOmni, 'assets')
+    mkdirSync(join(assetsDir, 'artifacts'), { recursive: true })
+    writeFileSync(join(assetsDir, 'artifacts', 'raw.png'), 'png')
+
+    const symMappings = createMappingStore({ paths: { mappingsFile: join(assetsDir, 'mappings.json'), scansDir: join(assetsDir, 'scans') } })
+    const symArtifacts = createArtifactStore({ paths: { artifactsFile: join(assetsDir, 'artifacts.json'), artifactsDir: join(assetsDir, 'artifacts') } })
+    const symLibrary = createLibraryStore({ paths: { trustedRoot: symHome, dir: assetsDir, libraryFile: join(assetsDir, 'library.json'), filesDir: join(assetsDir, 'data', 'files') } })
+    const seededArt = symArtifacts.report(join(assetsDir, 'artifacts', 'raw.png'), { agent: 'image_generate' }, 'Symlink Ancestor')
+    const symDispatcher = createAssetsDispatcher({
+      mappings: symMappings,
+      artifacts: symArtifacts,
+      library: symLibrary,
+      paths: { trustedRoot: symHome, dir: assetsDir, artifactsDir: join(assetsDir, 'artifacts') },
+    })
+    const promoBlocked = await symDispatcher.dispatch(post('/omnimux/assets/library', { artifact_id: seededArt.id }))
+    assert.equal(promoBlocked.status, 400)
+    assert.equal(promoBlocked.body.error, 'path-denied')
+
+    const cleanSrc = join(realDir, 'ancestor-src.png')
+    writeFileSync(cleanSrc, 'ok')
+    await assert.rejects(
+      () => copyIntoVault({
+        sourceAbs: cleanSrc,
+        destDir: join(assetsDir, 'data', 'files', 'ast_1'),
+        vaultRoot: assetsDir,
+        trustedRoot: symHome,
+      }),
+      (err) => err && err.code === 'path-denied',
+    )
+
+    // 2. HTTP delete emits onAssetChanged('delete', ...) and lone-surrogate artifact title promotes & serves /library/text 200.
+    const events = []
+    const localStoreDir = join(root, 'surrogate-store')
+    const localArtFile = join(root, 'surrogate-note.txt')
+    writeFileSync(localArtFile, 'hello text', 'utf8')
+    const surMappings = createMappingStore({ paths: { mappingsFile: join(localStoreDir, 'mappings.json'), scansDir: join(localStoreDir, 'scans') } })
+    const surArtifacts = createArtifactStore({ paths: { artifactsFile: join(localStoreDir, 'artifacts.json'), artifactsDir: join(localStoreDir, 'artifacts') } })
+    const surLibrary = createLibraryStore({
+      paths: { trustedRoot: root, dir: localStoreDir, libraryFile: join(localStoreDir, 'library.json'), filesDir: join(localStoreDir, 'data', 'files') },
+    })
+    const surDispatcher = createAssetsDispatcher({
+      mappings: surMappings,
+      artifacts: surArtifacts,
+      library: surLibrary,
+      paths: { trustedRoot: root, dir: localStoreDir, artifactsDir: join(localStoreDir, 'artifacts') },
+      onAssetChanged: (op, asset) => events.push({ op, id: asset?.id, type: asset?.type }),
+    })
+    const badArt = surArtifacts.report(localArtFile, { agent: 'write_doc' }, 'Bad \uD800 Title')
+    const promoted = await surDispatcher.dispatch(post('/omnimux/assets/library', {
+      type: 'knowledge',
+      artifact_id: badArt.id,
+    }))
+    assert.equal(promoted.status, 200)
+    const promotedAsset = promoted.body.asset
+    assert.equal(promotedAsset.files[0].original_name.isWellFormed(), true)
+    assert.equal(events.some((e) => e.op === 'create' && e.id === promotedAsset.id), true)
+
+    const textRes = await surDispatcher.dispatch({
+      method: 'GET',
+      url: `/omnimux/assets/library/text?id=${promotedAsset.id}&file=${promotedAsset.files[0].id}`,
+    })
+    assert.equal(textRes.status, 200)
+    assert.equal(textRes.text, 'hello text')
+    assert.equal(decodeURIComponent(textRes.headers['X-Asset-Text-Name']).isWellFormed(), true)
+
+    const delRes = await surDispatcher.dispatch(post('/omnimux/assets/library/delete', { id: promotedAsset.id }))
+    assert.equal(delRes.status, 200)
+    assert.equal(events.some((e) => e.op === 'delete' && e.id === promotedAsset.id && e.type === 'knowledge'), true)
+  })
+
+  it('pins destination temp file inode across copyIntoVault and copyIntoVaultSync publish and cleanup', async () => {
+    const vaultRoot = join(root, 'pin-vault')
+    const destDir = join(vaultRoot, 'data', 'files', 'ast_pin')
+    const srcFile = join(realDir, 'pin-source.png')
+    writeFileSync(srcFile, 'trusted-source-bytes')
+
+    // 1) Swapping temp path to a foreign inode right before publish must reject without publishing or deleting the foreign file.
+    let swappedTmp = ''
+    let linkCalls1 = 0
+    await assert.rejects(
+      () => copyIntoVault({
+        sourceAbs: srcFile,
+        destDir,
+        vaultRoot,
+        originalName: 'swapped.png',
+        fs: {
+          openSync(filePath, flags, mode) {
+            const fd = openSync(filePath, flags, mode)
+            if ((flags & constants.O_CREAT) !== 0) swappedTmp = filePath
+            return fd
+          },
+          fsyncSync(fd) {
+            fsyncSync(fd)
+            const replacement = `${swappedTmp}.foreign`
+            writeFileSync(replacement, 'foreign-tmp-payload')
+            renameSync(replacement, swappedTmp)
+          },
+          linkSync(tmpPath, canonicalDest) {
+            linkCalls1 += 1
+            return linkSync(tmpPath, canonicalDest)
+          },
+        },
+      }),
+      (err) => err && err.code === 'path-denied',
+    )
+    assert.equal(linkCalls1, 0, 'swapped temp inode must abort before linkSync is called')
+    assert.equal(existsSync(join(destDir, 'swapped.png')), false, 'foreign replacement at temp path must never be published')
+    assert.equal(readFileSync(swappedTmp, 'utf8'), 'foreign-tmp-payload', 'error cleanup must not unlink a swapped non-owned temp path')
+
+    // 2) Planting a pre-existing file at canonical dest right before publish must fail closed without overwriting.
+    const existingDest = join(destDir, 'preexisting.png')
+    await assert.rejects(
+      () => copyIntoVault({
+        sourceAbs: srcFile,
+        destDir,
+        vaultRoot,
+        originalName: 'preexisting.png',
+        fs: {
+          linkSync(tmpPath, canonicalDest) {
+            writeFileSync(canonicalDest, 'preexisting-owner-file')
+            return linkSync(tmpPath, canonicalDest)
+          },
+        },
+      }),
+      (err) => err && err.code === 'path-denied',
+    )
+    assert.equal(readFileSync(existingDest, 'utf8'), 'preexisting-owner-file')
+
+    // 3) Sync brother path (copyIntoVaultSync) enforces the exact same temp inode verification on publish & cleanup.
+    let syncSwappedTmp = ''
+    let syncLinkCalls = 0
+    assert.throws(
+      () => copyIntoVaultSync({
+        sourceAbs: srcFile,
+        destDir,
+        vaultRoot,
+        originalName: 'sync-swapped.png',
+        fs: {
+          openSync(filePath, flags, mode) {
+            const fd = openSync(filePath, flags, mode)
+            if ((flags & constants.O_CREAT) !== 0) syncSwappedTmp = filePath
+            return fd
+          },
+          fsyncSync(fd) {
+            fsyncSync(fd)
+            const replacement = `${syncSwappedTmp}.foreign`
+            writeFileSync(replacement, 'sync-foreign-tmp')
+            renameSync(replacement, syncSwappedTmp)
+          },
+          linkSync(tmpPath, canonicalDest) {
+            syncLinkCalls += 1
+            return linkSync(tmpPath, canonicalDest)
+          },
+        },
+      }),
+      (err) => err && err.code === 'path-denied',
+    )
+    assert.equal(syncLinkCalls, 0)
+    assert.equal(existsSync(join(destDir, 'sync-swapped.png')), false)
+    assert.equal(readFileSync(syncSwappedTmp, 'utf8'), 'sync-foreign-tmp')
   })
 })
 

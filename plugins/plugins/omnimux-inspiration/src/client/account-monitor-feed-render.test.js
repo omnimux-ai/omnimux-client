@@ -997,7 +997,8 @@ describe('账号监控 — 作品网格流', () => {
       assert.equal(first.querySelector('.omnimux-rival-timeline-author')?.textContent, WORK_ALICE.account.nickname)
       assert.equal(first.querySelector('.omnimux-rival-timeline-handle')?.textContent, WORK_ALICE.account.handle)
       assert.ok(first.querySelector('.omnimux-rival-timeline-platform svg'), 'the row must draw the platform mark')
-      assert.ok((first.querySelector('.omnimux-rival-timeline-time')?.textContent || '').includes('·'), 'the row must carry the relative publish time')
+      const timeText = (first.querySelector('.omnimux-rival-timeline-time')?.textContent || '').trim()
+      assert.ok(timeText.length > 0 && !timeText.includes('·'), 'the row must carry the relative publish time without middot separators')
       assert.equal(first.querySelector('.omnimux-rival-timeline-body')?.textContent, WORK_ALICE.title)
       assert.ok(first.querySelector('.omnimux-rival-timeline-media'), 'media rows must reserve their media block')
       assert.ok(first.querySelector('.omnimux-rival-timeline-play'), 'video rows must carry a play badge')
@@ -1382,7 +1383,7 @@ describe('账号监控 — 第三轮整改回执', () => {
       const shown = await settle(
         mounted.container,
         () => (mounted.container.querySelector('.omnimux-rival-notice')?.textContent || '')
-          .includes(zh['rivalAccounts.post.attachFailed']),
+          .includes(zh['rivalFeed.toast.deconstructFailed']),
       )
       assert.ok(shown, 'a rejected convert must surface the failure notice, not silence')
 

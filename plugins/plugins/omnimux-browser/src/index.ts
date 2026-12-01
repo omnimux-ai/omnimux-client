@@ -41,7 +41,7 @@ import {
   type BridgeConfig,
   type TextGenerationRequest,
 } from './protocol.ts'
-import { createPairingRoutes } from './pairing-routes.ts'
+import { createBridgeStatusRoute, createPairingRoutes } from './pairing-routes.ts'
 import {
   flattenModelCandidates,
   normalizeMode,
@@ -517,45 +517,57 @@ function mountBridge(
       res.end(JSON.stringify({
         ...bridgeInstanceIdentity(),
         wsUrl: `ws://127.0.0.1:${ctx.webServer.port}${BRIDGE_PATH}`,
-        locale: hostLocale,
+        locale: getDshHostLocale(),
         modelGroups: loadSubscriptionModelGroups(),
       } satisfies BridgeConfig))
     },
   }
   ctx.effect(() => ctx.webServer.register(configRoute), 'bridge-browser: /ext/bridge-config route')
 
+  // rc.3 types the getter as `number | undefined` (the server may not be
+  // listening yet). Status and pairing routes only run while a request is in flight,
+  // so an unknown port here is a real fault and must fail loudly rather than
+  // compare an origin against a placeholder port.
+  const requirePort = (): number => {
+    const port = ctx.webServer.port
+    if (port === undefined) {
+      throw new Error('bridge-browser: host webserver port is unknown while serving a bridge route')
+    }
+    return port
+  }
+  const authorizeHost = (req: unknown, peer: unknown): 401 | 403 | 503 | undefined => {
+    if (peer !== undefined) return undefined
+    const conn = ctx.get?.('connection') as {
+      requestRejection?: (request: unknown) => number | undefined
+    } | undefined
+    if (typeof conn?.requestRejection !== 'function') return 503
+    try {
+      const rejection = conn.requestRejection(req)
+      if (rejection === undefined) return undefined
+      return typeof rejection === 'number' && Number.isInteger(rejection) && rejection >= 400 && rejection <= 599
+        ? (rejection as 401 | 403 | 503)
+        : 403
+    } catch {
+      return 503
+    }
+  }
+
+  const statusRoute = createBridgeStatusRoute({
+    port: requirePort,
+    isLoopback: isLoopbackAddress,
+    isConnected: () => server.hasConnection(),
+    authorizeHost,
+  })
+  ctx.effect(() => ctx.webServer.register(statusRoute as unknown as WebRoute), 'bridge-browser: /ext/bridge-status route')
+
   // Pairing: the host's own page approves a pending request, and the extension
   // picks the token up from a loopback poll. Admission rules live in pairing.ts.
   for (const route of createPairingRoutes({
-    // rc.3 types the getter as `number | undefined` (the server may not be
-    // listening yet). A pairing route only runs while a request is in flight,
-    // so an unknown port here is a real fault and must fail loudly rather than
-    // compare an origin against a placeholder port.
-    port: () => {
-      const port = ctx.webServer.port
-      if (port === undefined) {
-        throw new Error('bridge-browser: host webserver port is unknown while serving a pairing route')
-      }
-      return port
-    },
+    port: requirePort,
     token: () => tokenRes.token,
     isLoopback: isLoopbackAddress,
-    authorizeHost: (req, peer) => {
-      if (peer !== undefined) return undefined
-      const conn = (ctx.connection ?? ctx.get?.('connection')) as {
-        requestRejection?: (request: unknown) => number | undefined
-      } | undefined
-      if (typeof conn?.requestRejection !== 'function') return 503
-      try {
-        const rejection = conn.requestRejection(req)
-        if (rejection === undefined) return undefined
-        return typeof rejection === 'number' && Number.isInteger(rejection) && rejection >= 400 && rejection <= 599
-          ? (rejection as 401 | 403 | 503)
-          : 403
-      } catch {
-        return 503
-      }
-    },
+    locale: () => getDshHostLocale(),
+    authorizeHost,
   })) {
     ctx.effect(() => ctx.webServer.register(route as unknown as WebRoute), `bridge-browser: ${route.path} route`)
   }
