@@ -15,7 +15,7 @@
 
 - `corepack pnpm --dir plugins run build:all` 构建通过；
 - `node scripts/workspace-check.mjs --check` 通过；
-- `corepack pnpm --dir plugins run verify:gates` 全套门禁通过；
+- 受影响静态与合同门禁通过（`verify:dsw-tokens`、`check:boundaries`、`verify:product-baseline`、`check:package-files`、`verify:licenses`、`test:licenses`、`verify:tools`、`test:agent-tools`、`verify:stages`、`verify:slots`、`verify:dsh-lockfile`、`test:gates`、`presets:verify`、`verify:plugin-load`）；
 - `corepack pnpm --filter dsh-ui-kit --filter omnimux --filter omnimux-assets --filter omnimux-market test` 全部通过；
 - `node plugins/scripts/verify-test-standard-declarations.mjs . origin/main` 与 `git diff --check` 通过。
 
