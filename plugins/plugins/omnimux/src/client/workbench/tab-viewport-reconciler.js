@@ -167,6 +167,7 @@ export function createTabViewportReconciler(deps = {}) {
   let isReconciling = false
   let programmaticDepth = 0
   let unlockTimer = null
+  let modeGestureSuppressedUntil = 0
 
   function scheduleUnlock() {
     if (unlockTimer) clearTimeout(unlockTimer)
@@ -238,8 +239,8 @@ export function createTabViewportReconciler(deps = {}) {
       return
     }
 
-    // 3. 正在自动化调和模式，不当作用户手势写入偏好
-    if (isReconciling) {
+    // 3. 正在自动化调和模式或程序化退全屏抑制窗口内，不当作用户手势写入偏好
+    if (isReconciling || Date.now() < modeGestureSuppressedUntil) {
       lastMode = currentMode
       return
     }
@@ -294,6 +295,10 @@ export function createTabViewportReconciler(deps = {}) {
       isReconciling = true
       scheduleUnlock()
     },
+    suppressModeGesture(durationMs = PROGRAMMATIC_LOCK_MS) {
+      const ttl = Number.isFinite(durationMs) ? Math.max(0, durationMs) : PROGRAMMATIC_LOCK_MS
+      modeGestureSuppressedUntil = Math.max(modeGestureSuppressedUntil, Date.now() + ttl)
+    },
     reset() {
       lastActiveTabId = null
       lastMode = null
@@ -301,6 +306,7 @@ export function createTabViewportReconciler(deps = {}) {
       lastPanelOpen = null
       isReconciling = false
       programmaticDepth = 0
+      modeGestureSuppressedUntil = 0
       if (unlockTimer) {
         clearTimeout(unlockTimer)
         unlockTimer = null

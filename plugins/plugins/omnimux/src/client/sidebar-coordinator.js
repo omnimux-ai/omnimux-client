@@ -31,6 +31,7 @@
 import pluginLifecycle from '../plugin-lifecycle.json' with { type: 'json' }
 import releaseChannel from '../release-channel.json' with { type: 'json' }
 import { triggerClick } from './sidebar-toggle-topbar.js'
+import { getForcedWorkbenchFocus } from './workbench/forced-focus.js'
 
 /** Alpha 内测说明：侧栏行与官方「更多」菜单行共用同一份文案真源。 */
 export const ALPHA_DESCRIPTION = 'Alpha 内测：开发阶段优先完善非 Alpha 功能；正式版不包含此功能。'
@@ -363,7 +364,12 @@ export function activateExploreItem(item) {
     return
   }
   if (item.tabId && typeof window !== 'undefined' && window.__omnimuxWorkbench?.open) {
-    window.__omnimuxWorkbench.open({ tabId: item.tabId, title: item.label })
+    const focus = getForcedWorkbenchFocus()
+    window.__omnimuxWorkbench.open({
+      tabId: item.tabId,
+      title: item.label,
+      ...(focus ? { focus } : {}),
+    })
   }
 }
 

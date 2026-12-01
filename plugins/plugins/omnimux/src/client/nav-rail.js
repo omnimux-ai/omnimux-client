@@ -1223,10 +1223,12 @@ export function installNavRail(doc = resolveDoc()) {
 
       row.addEventListener('click', () => {
         closeFallbackMoreMenu()
-        syncAll()
+        clearHomeExitTransition(doc)
         withForcedWorkbenchFocus('gui', () => {
           activateExploreItem(item)
         })
+        requestRailActivationSync()
+        syncAll()
       })
 
       const pinBtn = doc.createElement('button')
@@ -1367,6 +1369,9 @@ export function installNavRail(doc = resolveDoc()) {
     // 边缘触发次级会话栏自动收起，并在 business 视图下兜底保持折叠态，绝不滞留 280px 空洞
     const wasHomeExit = isHomeExitTransitionActive(doc)
     const returningFromBusiness = prevView === 'business' && state.view === 'home'
+    if (state.view !== 'business') {
+      clearHomeExitTransition(doc)
+    }
     if (prevView !== state.view) {
       const leavingHome = prevView === 'home' || prevView === null
       if (state.view === 'business' && leavingHome) {

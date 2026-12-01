@@ -1173,11 +1173,24 @@ describe('nav-rail 固定左侧导航轨', () => {
       assert.equal(doc.documentElement.hasAttribute('data-omnimux-left-collapsed'), false, 'html[data-omnimux-left-collapsed] 必须同步保持展开')
       assert.equal(sidebarClicks - clicksBeforeHome, 1, '回到首页展开次级栏只应触发 1 次 toggle')
 
-      // 第二场景：干净首页（右栏关闭）在没有返回过渡窗口后首开 push 分栏，仍应按 D8 自动收起次级栏
-      const { doc: doc2, frame: frame2, win: win2 } = setupDom({ collapsed: false })
-      let activeTab2 = null
+      // 第二场景：从全屏退回干净首页（右栏关闭）后 400ms 内立刻首开 push 分栏，仍应按 D8 自动收起次级栏
+      const { doc: doc2, frame: frame2, win: win2 } = setupDom({ collapsed: true })
+      let activeTab2 = 'omnimux-market:plaza'
       const rightPanel2 = doc2.getElementById('official-right-panel')
       const conv2 = doc2.querySelector('[data-slot="conversation"]')
+      rightPanel2.setAttribute('data-sidebar-right-panel', 'fullscreen')
+      rightPanel2.setAttribute('data-sidebar-right-open', 'true')
+      conv2.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 800, right: 0, bottom: 800, x: 0, y: 0 })
+      const exitBtn2 = doc2.createElement('button')
+      exitBtn2.type = 'button'
+      exitBtn2.setAttribute('data-sidebar-right-mode', 'push')
+      exitBtn2.addEventListener('click', () => {
+        activeTab2 = null
+        rightPanel2.setAttribute('data-sidebar-right-panel', 'push')
+        rightPanel2.removeAttribute('data-sidebar-right-open')
+        conv2.getBoundingClientRect = () => ({ left: 316, top: 0, width: 900, height: 800, right: 1216, bottom: 800, x: 316, y: 0 })
+      })
+      rightPanel2.appendChild(exitBtn2)
       const fakeSidebarRight2 = {
         isExpanded: () => activeTab2 !== null,
         active: () => (activeTab2 ? { id: activeTab2, kind: activeTab2 } : null),
@@ -1188,13 +1201,16 @@ describe('nav-rail 固定左侧导航轨', () => {
       const dTop2 = installSidebarToggleTopbar(doc2)
       const dRail2 = installNavRail(doc2)
       try {
-        assert.equal(frame2.hasAttribute('data-sidebar-collapsed'), false)
+        await waitFor(() => doc2.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR) === 'business')
+        doc2.querySelector('[data-omnimux-rail-item="home"]').click()
+        await waitFor(() => doc2.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR) === 'home' && !frame2.hasAttribute('data-sidebar-collapsed'))
+        await new Promise((r) => setTimeout(r, 30))
         activeTab2 = 'omnimux-market:plaza'
         rightPanel2.setAttribute('data-sidebar-right-panel', 'push')
         rightPanel2.setAttribute('data-sidebar-right-open', 'true')
         conv2.getBoundingClientRect = () => ({ left: 316, top: 0, width: 520, height: 800, right: 836, bottom: 800, x: 316, y: 0 })
         await waitFor(() => frame2.hasAttribute('data-sidebar-collapsed'))
-        assert.equal(frame2.hasAttribute('data-sidebar-collapsed'), true, '干净首页首开分栏应保持 D8 自动折叠行为')
+        assert.equal(frame2.hasAttribute('data-sidebar-collapsed'), true, '全屏回到干净首页后 400ms 内首开分栏仍须按 D8 自动折叠')
       } finally {
         dRail2()
         dTop2()
@@ -1267,13 +1283,25 @@ describe('nav-rail 固定左侧导航轨', () => {
         focus: 'gui',
       })
 
-      // 兄弟路径 2：固定快捷入口点击 → 同样注入 focus: 'gui'
+      // 兄弟路径 2：降级「更多」菜单点击无收敛元素的兜底项（图像生成）→ 显式透传 focus: 'gui'
+      doc.querySelector('[data-omnimux-rail-item="more"]').click()
+      const imgGenRow = doc.querySelector('#omnimux-nav-rail-more-menu [data-omnimux-more-item="image-generation"] .omnimux-nav-rail-more-item')
+      assert.ok(imgGenRow, '降级更多菜单应渲染图像生成兜底项')
+      imgGenRow.click()
+      assert.equal(openedCalls.length, 4)
+      assert.deepEqual(openedCalls[3], {
+        tabId: 'omnimux:media-viewer',
+        title: '图像生成',
+        focus: 'gui',
+      })
+
+      // 兄弟路径 3：固定快捷入口点击 → 同样注入 focus: 'gui'
       setPinnedMoreItem('clip', true)
       const pinnedBtn = doc.querySelector('[data-omnimux-rail-pinned="clip"]')
       assert.ok(pinnedBtn, '固定后导航轨应出现固定快捷入口')
       pinnedBtn.click()
-      assert.equal(openedCalls.length, 4)
-      assert.deepEqual(openedCalls[3], {
+      assert.equal(openedCalls.length, 5)
+      assert.deepEqual(openedCalls[4], {
         tabId: 'omnimux-clip:studio',
         title: '视频剪辑',
         focus: 'gui',

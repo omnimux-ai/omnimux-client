@@ -232,3 +232,41 @@ test('ensureConversationVisible 程序化退出全屏回到分栏态时受调和
   assert.equal(storage['omnimux-market:plaza']?.explicit, true)
   reconciler.reset()
 })
+
+test('ensureConversationVisible 退出全屏仅抑制同会话手势，不得阻断跨会话切换恢复', () => {
+  const doc = setupDom(
+    '<div data-sidebar-right-panel="fullscreen" data-sidebar-right-open="true"><button data-sidebar-right-mode="push" id="exit"></button></div>',
+  )
+  const closes = []
+  const focusCalls = []
+  let session = 'sess-a'
+  let isFs = true
+  const panel = doc.querySelector('[data-sidebar-right-panel]')
+  doc.getElementById('exit').addEventListener('click', () => {
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    isFs = false
+  })
+
+  const reconciler = createTabViewportReconciler({
+    getDoc: () => doc,
+    getSessionId: () => session,
+    getTabId: () => 'omnimux-market:plaza',
+    isFullscreen: () => isFs,
+    loadSessionThreeColumn: (id) => id === 'sess-a',
+    closePanel: () => { closes.push(session); isFs = false },
+    setFocus: (mode) => { focusCalls.push(mode) },
+  })
+  doc.defaultView.__omnimuxTabViewport = reconciler
+  reconciler.sync()
+
+  // 模拟 conversation-box 在 capture 阶段触发 ensureConversationVisible，紧接着 React 切到 sess-b
+  ensureConversationVisible(doc, { setFocus: () => {} }, { sessionId: 'sess-b', newSession: false })
+  isFs = true
+  panel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+  session = 'sess-b'
+  reconciler.sync()
+
+  assert.deepEqual(closes, ['sess-b'], '跨会话切换必须继续执行目标会话关闭/恢复，不得被程序化退全屏抑制')
+  assert.ok(focusCalls.includes('chat'))
+  reconciler.reset()
+})
