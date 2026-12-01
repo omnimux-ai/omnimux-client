@@ -602,6 +602,42 @@ describe('omnimux-accounts UX overhaul (Issue #432)', () => {
       } finally {
         uiHook.close()
       }
+
+      // Case 5: ConnectModal treats { stale: true, status: 401 } from verifyConnect as stale no-op without calling onClose or stopping watcher
+      let modalCloseCount = 0
+      let watcherStopCount = 0
+      globalThis.fetch = async (url, opts) => {
+        if (String(url).includes('/accounts') && opts?.method === 'POST') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({ auth_url: 'https://example.com/oauth' }),
+          }
+        }
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ accounts: [] }) }
+      }
+      const uiStaleCheck = mount(h(ConnectModal, {
+        t: tZh,
+        accounts: [],
+        initialPlatform: 'tiktok',
+        watchConnect: () => () => { watcherStopCount += 1 },
+        verifyConnect: async () => ({ ok: false, detected: false, stale: true, row: null, status: 401 }),
+        onClose: () => { modalCloseCount += 1 },
+        onConnected: () => { connectedCount += 1 },
+      }))
+      try {
+        await flushUi()
+        const doneBtn = [...document.body.querySelectorAll('button')].find((b) => b.textContent === zh['connect.done'])
+        assert.ok(doneBtn)
+        await act(async () => { doneBtn.click() })
+        await flushUi()
+        assert.equal(modalCloseCount, 0, 'stale verify result must not close modal even if status === 401')
+        assert.equal(watcherStopCount, 0, 'stale verify result must not stop active watcher')
+        assert.equal(doneBtn.disabled, false, 'Verify button resets out of checking state')
+      } finally {
+        uiStaleCheck.close()
+      }
     } finally {
       globalThis.setTimeout = prevSetTimeout
       globalThis.clearTimeout = prevClearTimeout

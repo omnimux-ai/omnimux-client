@@ -241,7 +241,7 @@ export function useAccounts() {
     const result = await listAccounts()
     const stale = !mountedRef.current || startEpoch !== verifyEpochRef.current || watchRef.current !== watchAtStart
     if (stale) {
-      return { ok: false, detected: false, stale: true, row: null, status: result.status }
+      return { ok: false, detected: false, stale: true, row: null, status: undefined }
     }
     if (result.status === 401) {
       stopWatch()

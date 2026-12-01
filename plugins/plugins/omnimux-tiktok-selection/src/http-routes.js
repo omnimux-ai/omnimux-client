@@ -45,6 +45,12 @@ export function sendJson(res, status, body) {
   res.end(text)
 }
 
+const MEDIA_SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "sandbox; default-src 'none'",
+  'Cross-Origin-Resource-Policy': 'same-origin',
+}
+
 export function sendMediaStream(res, status, stream) {
   let rs = null
   let cleaned = false
@@ -69,15 +75,15 @@ export function sendMediaStream(res, status, stream) {
     res.writeHead(status, {
       'Content-Type': stream.mime,
       'Content-Length': String(stream.size),
-      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, max-age=30',
+      ...MEDIA_SECURITY_HEADERS,
     })
     if (res.destroyed || res.writableEnded || res.closed) {
       cleanup()
       return
     }
     rs = stream.fileHandle && typeof stream.fileHandle.createReadStream === 'function'
-      ? stream.fileHandle.createReadStream({ autoClose: true })
+      ? stream.fileHandle.createReadStream({ start: 0, autoClose: true })
       : createReadStream(stream.absolutePath)
     rs.once('close', cleanup)
     rs.on('error', () => {
@@ -296,7 +302,11 @@ export function registerSelectionRoutes(webServer, dispatcher, logger, deps = {}
       } catch (err) {
         logger?.warn?.('omnimux-tiktok-selection: request failed', { error: err?.message })
         if (!clientClosed && !res.destroyed && !res.writableEnded && !res.closed) {
-          sendJson(res, httpStatusForError(err), { error: err?.code || 'internal', message: err?.message || 'internal error' })
+          if (res.headersSent) {
+            res.destroy?.()
+          } else {
+            sendJson(res, httpStatusForError(err), { error: err?.code || 'internal', message: err?.message || 'internal error' })
+          }
         }
       } finally {
         res.removeListener?.('close', onClientClose)

@@ -164,6 +164,10 @@ export function createInstaller(opts) {
   let coreInFlight = null
   let agentAbortController = null
   let coreAbortController = null
+  let agentRunToken = 0
+  let coreRunToken = 0
+  let activeAgentToken = null
+  let activeCoreToken = null
 
   function getStatus() {
     return {
@@ -298,6 +302,8 @@ export function createInstaller(opts) {
     const abortController = new AbortController()
     agentAbortController = abortController
     const abortSignal = abortController.signal
+    const runToken = ++agentRunToken
+    activeAgentToken = runToken
 
     agentInFlight = (async () => {
       state.agent = { status: 'downloading', progress: { downloadedBytes: 0, totalBytes: asset.sizeBytes, percent: 0 }, error: null, updatedAt: Date.now() }
@@ -309,12 +315,12 @@ export function createInstaller(opts) {
           fetchImpl: opts.fetchImpl,
           signal: abortSignal,
           onProgress: (progress) => {
-            if (!abortSignal.aborted && agentAbortController === abortController) {
+            if (!abortSignal.aborted && agentAbortController === abortController && activeAgentToken === runToken) {
               state.agent = { status: 'downloading', progress, error: null, updatedAt: Date.now() }
             }
           },
         })
-        if (abortSignal.aborted || agentAbortController !== abortController) {
+        if (abortSignal.aborted || agentAbortController !== abortController || activeAgentToken !== runToken) {
           if (verified?.path) await rm(verified.path, { force: true }).catch(() => {})
           throw new PibrowseError('download-cancelled', 'Download cancelled')
         }
@@ -326,11 +332,13 @@ export function createInstaller(opts) {
           await rm(verified.path, { force: true }).catch(() => {})
         }
         const probe = await probeAgentBinary(opts.paths.managedAgentPath)
-        state.agent = {
-          status: probe.ok ? 'installed' : 'needs-authorization',
-          progress: { downloadedBytes: verified.sizeBytes, totalBytes: verified.sizeBytes, percent: 100 },
-          error: probe.ok ? null : probe.message,
-          updatedAt: Date.now(),
+        if (activeAgentToken === runToken) {
+          state.agent = {
+            status: probe.ok ? 'installed' : 'needs-authorization',
+            progress: { downloadedBytes: verified.sizeBytes, totalBytes: verified.sizeBytes, percent: 100 },
+            error: probe.ok ? null : probe.message,
+            updatedAt: Date.now(),
+          }
         }
         return {
           ok: true,
@@ -339,20 +347,25 @@ export function createInstaller(opts) {
           probe,
         }
       } catch (err) {
-        if ((err instanceof PibrowseError && err.code === 'download-cancelled') || (err && err.name === 'AbortError')) {
-          state.agent = { status: 'idle', progress: null, error: null, updatedAt: Date.now() }
-        } else {
-          state.agent = {
-            status: 'error',
-            progress: state.agent.progress,
-            error: err instanceof Error ? err.message : String(err),
-            updatedAt: Date.now(),
+        if (activeAgentToken === runToken) {
+          if ((err instanceof PibrowseError && err.code === 'download-cancelled') || (err && err.name === 'AbortError')) {
+            state.agent = { status: 'idle', progress: null, error: null, updatedAt: Date.now() }
+          } else {
+            state.agent = {
+              status: 'error',
+              progress: state.agent.progress,
+              error: err instanceof Error ? err.message : String(err),
+              updatedAt: Date.now(),
+            }
           }
         }
         throw err
       } finally {
-        agentAbortController = null
-        agentInFlight = null
+        if (agentAbortController === abortController) agentAbortController = null
+        if (activeAgentToken === runToken) {
+          activeAgentToken = null
+          agentInFlight = null
+        }
       }
     })()
 
@@ -381,14 +394,16 @@ export function createInstaller(opts) {
     const abortController = new AbortController()
     coreAbortController = abortController
     const abortSignal = abortController.signal
+    const runToken = ++coreRunToken
+    activeCoreToken = runToken
 
     coreInFlight = (async () => {
       try {
-        if (abortSignal.aborted || coreAbortController !== abortController) {
+        if (abortSignal.aborted || coreAbortController !== abortController || activeCoreToken !== runToken) {
           throw new PibrowseError('download-cancelled', 'Download cancelled')
         }
         const agentCheck = await validateAgentBinaryFile(agentBinaryPath, opts.platform ?? process.platform)
-        if (abortSignal.aborted || coreAbortController !== abortController) {
+        if (abortSignal.aborted || coreAbortController !== abortController || activeCoreToken !== runToken) {
           throw new PibrowseError('download-cancelled', 'Download cancelled')
         }
         if (!agentCheck.ok) {
@@ -401,12 +416,12 @@ export function createInstaller(opts) {
           fetchImpl: opts.fetchImpl,
           signal: abortSignal,
           onProgress: (progress) => {
-            if (!abortSignal.aborted && coreAbortController === abortController) {
+            if (!abortSignal.aborted && coreAbortController === abortController && activeCoreToken === runToken) {
               state.core = { status: 'downloading', progress, error: null, updatedAt: Date.now() }
             }
           },
         })
-        if (abortSignal.aborted || coreAbortController !== abortController) {
+        if (abortSignal.aborted || coreAbortController !== abortController || activeCoreToken !== runToken) {
           if (verified?.path) await rm(verified.path, { force: true }).catch(() => {})
           throw new PibrowseError('download-cancelled', 'Download cancelled')
         }
@@ -425,11 +440,13 @@ export function createInstaller(opts) {
         } finally {
           await rm(verified.path, { force: true }).catch(() => {})
         }
-        state.core = {
-          status: 'installed',
-          progress: { downloadedBytes: verified.sizeBytes, totalBytes: verified.sizeBytes, percent: 100 },
-          error: null,
-          updatedAt: Date.now(),
+        if (activeCoreToken === runToken) {
+          state.core = {
+            status: 'installed',
+            progress: { downloadedBytes: verified.sizeBytes, totalBytes: verified.sizeBytes, percent: 100 },
+            error: null,
+            updatedAt: Date.now(),
+          }
         }
         return {
           ok: true,
@@ -437,20 +454,25 @@ export function createInstaller(opts) {
           chromiumVersion: PINNED_UPSTREAM.chromiumVersion,
         }
       } catch (err) {
-        if ((err instanceof PibrowseError && err.code === 'download-cancelled') || (err && err.name === 'AbortError')) {
-          state.core = { status: 'idle', progress: null, error: null, updatedAt: Date.now() }
-        } else {
-          state.core = {
-            status: 'error',
-            progress: state.core.progress,
-            error: err instanceof Error ? err.message : String(err),
-            updatedAt: Date.now(),
+        if (activeCoreToken === runToken) {
+          if ((err instanceof PibrowseError && err.code === 'download-cancelled') || (err && err.name === 'AbortError')) {
+            state.core = { status: 'idle', progress: null, error: null, updatedAt: Date.now() }
+          } else {
+            state.core = {
+              status: 'error',
+              progress: state.core.progress,
+              error: err instanceof Error ? err.message : String(err),
+              updatedAt: Date.now(),
+            }
           }
         }
         throw err
       } finally {
-        coreAbortController = null
-        coreInFlight = null
+        if (coreAbortController === abortController) coreAbortController = null
+        if (activeCoreToken === runToken) {
+          activeCoreToken = null
+          coreInFlight = null
+        }
       }
     })()
 
@@ -484,12 +506,16 @@ export function createInstaller(opts) {
     if ((target === 'agent' || target === 'all') && state.agent.status === 'downloading' && agentAbortController) {
       agentAbortController.abort()
       agentAbortController = null
+      activeAgentToken = null
+      agentInFlight = null
       state.agent = { status: 'idle', progress: null, error: null, updatedAt: Date.now() }
       cancelled.push('agent')
     }
     if ((target === 'core' || target === 'all') && state.core.status === 'downloading' && coreAbortController) {
       coreAbortController.abort()
       coreAbortController = null
+      activeCoreToken = null
+      coreInFlight = null
       state.core = { status: 'idle', progress: null, error: null, updatedAt: Date.now() }
       cancelled.push('core')
     }

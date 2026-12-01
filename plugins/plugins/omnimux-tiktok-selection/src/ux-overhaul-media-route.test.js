@@ -71,8 +71,8 @@ describe('GET /omnimux/tiktok-selection/assets/media/:itemId/:slotId', () => {
       mkdirSync(prodDir, { recursive: true })
       const imgFile = join(prodDir, 'img_1.png')
       const vidFile = join(prodDir, 'vid_1.mp4')
-      const pngBytes = Buffer.from('PNG_FAKE_BYTES_12345')
-      const mp4Bytes = Buffer.from('MP4_FAKE_BYTES_67890')
+      const pngBytes = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('PNG_BODY_12345')])
+      const mp4Bytes = Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypisom'), Buffer.from('MP4_BODY_67890')])
       writeFileSync(imgFile, pngBytes)
       writeFileSync(vidFile, mp4Bytes)
 
@@ -98,6 +98,8 @@ describe('GET /omnimux/tiktok-selection/assets/media/:itemId/:slotId', () => {
       assert.equal(imgRes.status, 200)
       assert.equal(imgRes.headers['Content-Type'], 'image/png')
       assert.equal(imgRes.headers['X-Content-Type-Options'], 'nosniff')
+      assert.equal(imgRes.headers['Content-Security-Policy'], "sandbox; default-src 'none'")
+      assert.equal(imgRes.headers['Cross-Origin-Resource-Policy'], 'same-origin')
       assert.deepEqual(imgRes.body, pngBytes)
 
       const vidRes = makeMockStreamResponse()
@@ -108,6 +110,8 @@ describe('GET /omnimux/tiktok-selection/assets/media/:itemId/:slotId', () => {
       assert.equal(vidRes.status, 200)
       assert.equal(vidRes.headers['Content-Type'], 'video/mp4')
       assert.equal(vidRes.headers['X-Content-Type-Options'], 'nosniff')
+      assert.equal(vidRes.headers['Content-Security-Policy'], "sandbox; default-src 'none'")
+      assert.equal(vidRes.headers['Cross-Origin-Resource-Policy'], 'same-origin')
       assert.deepEqual(vidRes.body, mp4Bytes)
 
       // Unauthenticated request returns 401
@@ -141,12 +145,16 @@ describe('GET /omnimux/tiktok-selection/assets/media/:itemId/:slotId', () => {
       const svgPath = join(prodDir, 'xss.svg')
       writeFileSync(svgPath, '<svg onload="alert(1)"/>')
 
+      const spoofedPngPath = join(prodDir, 'spoofed.png')
+      writeFileSync(spoofedPngPath, '<html><script>alert(1)</script></html>')
+
       const { added } = stack.store.ingestProducts([{ productId: 'prod-sec-1', region: 'US', title: 'Security Product' }])
       const itemId = added[0].id
       stack.store.updateLibraryItem(itemId, {
         generatedImages: [
           { id: 'slot-escape', kind: 'image', status: 'ready', path: symlinkPath },
           { id: 'slot-svg', kind: 'image', status: 'ready', path: svgPath },
+          { id: 'slot-spoof', kind: 'image', status: 'ready', path: spoofedPngPath },
           { id: 'slot-missing', kind: 'image', status: 'ready', path: join(prodDir, 'does-not-exist.png') },
         ],
       })
@@ -164,6 +172,13 @@ describe('GET /omnimux/tiktok-selection/assets/media/:itemId/:slotId', () => {
       })
       assert.equal(resSvg.status, 400)
       assert.equal(resSvg.body.error, 'invalid-request')
+
+      const resSpoof = await stack.http.dispatch({
+        method: 'GET',
+        url: `${ROUTE_PREFIX}/assets/media/${itemId}/slot-spoof`,
+      })
+      assert.equal(resSpoof.status, 400)
+      assert.equal(resSpoof.body.error, 'invalid-request')
 
       const resMissing = await stack.http.dispatch({
         method: 'GET',
@@ -184,7 +199,9 @@ describe('GET /omnimux/tiktok-selection/assets/media/:itemId/:slotId', () => {
       const prodDir = join(stack.store.paths.assetsDir, 'prod-fd-1')
       mkdirSync(prodDir, { recursive: true })
       const imgFile = join(prodDir, 'big.png')
-      writeFileSync(imgFile, Buffer.alloc(128 * 1024, 65))
+      const validBigPng = Buffer.alloc(128 * 1024, 65)
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(validBigPng, 0)
+      writeFileSync(imgFile, validBigPng)
       stack.store.updateLibraryItem(itemId, {
         generatedImages: [{ id: 'img_fd', kind: 'image', status: 'ready', path: imgFile }],
       })
@@ -261,6 +278,51 @@ describe('GET /omnimux/tiktok-selection/assets/media/:itemId/:slotId', () => {
         await assert.rejects(() => openedHandle.fileHandle.stat(), /closed|EBADF/i)
       } finally {
         await new Promise((resolve) => server.close(resolve))
+      }
+
+      // Case 5: synchronous stream setup throw AFTER writeHead destroys ServerResponse without ERR_HTTP_HEADERS_SENT and closes FileHandle
+      let throwHandle = null
+      const throwDispatcher = {
+        ...stack.dispatcher,
+        async getAssetMedia(args) {
+          const media = await origGetAssetMedia(args)
+          throwHandle = media.fileHandle
+          return {
+            ...media,
+            fileHandle: {
+              close: () => media.fileHandle.close(),
+              createReadStream: () => { throw new Error('boom-after-headers') },
+            },
+          }
+        },
+      }
+      let throwRoute = null
+      registerSelectionRoutes(
+        { register(r) { throwRoute = r; return () => {} } },
+        throwDispatcher,
+        undefined,
+        { getConnection: () => ({ requestRejection: () => undefined }) },
+      )
+      const errServer = http.createServer((req, res) => {
+        void throwRoute.handler(req, res)
+      })
+      await new Promise((resolve) => errServer.listen(0, '127.0.0.1', resolve))
+      try {
+        const { port } = errServer.address()
+        const clientOutcome = await new Promise((resolve) => {
+          const clientReq = http.get(`http://127.0.0.1:${port}${ROUTE_PREFIX}/assets/media/${itemId}/img_fd`, (clientRes) => {
+            clientRes.on('error', () => resolve('res-error'))
+            clientRes.on('aborted', () => resolve('res-aborted'))
+            clientRes.on('close', () => resolve('res-close'))
+          })
+          clientReq.on('error', () => resolve('req-error'))
+          clientReq.on('close', () => resolve('req-close'))
+        })
+        assert.notEqual(clientOutcome, '')
+        await new Promise((r) => setTimeout(r, 20))
+        await assert.rejects(() => throwHandle.stat(), /closed|EBADF/i)
+      } finally {
+        await new Promise((resolve) => errServer.close(resolve))
       }
     } finally {
       stack.cleanup()

@@ -714,9 +714,92 @@ describe('omnimux-tiktok-selection UX overhaul (Issue #432)', () => {
 
       resolveSlowTasksList({ ok: true, status: 200, json: async () => ({ tasks: [makeSlowTask('completed')] }) })
       await flushUi()
-      assert.ok(slowUi.host.textContent.includes(zh.gateCompleted), 'slow first poll must still commit completed status')
+      const slowDetailCard = [...slowUi.host.querySelectorAll('.omnimux-ttsel-card')]
+        .find((card) => card.textContent.includes(zh.backToList))
+      assert.ok(slowDetailCard, 'active task detail card missing')
+      assert.ok(slowDetailCard.textContent.includes(zh.gateCompleted), 'slow first poll must still commit completed status inside detail card')
     } finally {
       slowUi.close()
+      globalThis.fetch = prevFetch
+      globalThis.setInterval = prevSetInterval
+      globalThis.clearInterval = prevClearInterval
+    }
+  })
+
+  it('ThreeGatePanel keeps polling visible task A when switching to task B fails', async () => {
+    const prevFetch = globalThis.fetch
+    const prevSetInterval = globalThis.setInterval
+    const prevClearInterval = globalThis.clearInterval
+
+    const intervals = []
+    let timerSeq = 1200
+    globalThis.setInterval = (fn, ms, ...rest) => {
+      if (Number(ms) === 2000) {
+        const id = ++timerSeq
+        intervals.push({ id, fn })
+        return id
+      }
+      return prevSetInterval(fn, ms, ...rest)
+    }
+    globalThis.clearInterval = (id) => {
+      const idx = intervals.findIndex((entry) => entry.id === id)
+      if (idx >= 0) intervals.splice(idx, 1)
+      prevClearInterval(id)
+    }
+
+    let taskAStatus = 'g2_running'
+    const makeTask = (id, status) => ({
+      id,
+      status,
+      criteria: { source: 'rank', region: 'US' },
+      startedAt: '2026-12-01T10:00:00.000Z',
+      logs: [],
+      metrics: { fetchedPages: 1, g1: { input: 10, pass: 5, fail: 5 }, g2: { input: 5, pass: 5, fail: 0 }, g3: { input: 0, pass: 0, fail: 0 }, ingestedCount: 0 },
+      gateItems: { g1: [], g2: [], g3: [] },
+    })
+
+    globalThis.fetch = async (url) => {
+      const path = String(url).split('?')[0].replace('/omnimux/tiktok-selection', '')
+      if (path === '/tasks') {
+        return { ok: true, status: 200, json: async () => ({ tasks: [makeTask('OMSEL-A', taskAStatus), makeTask('OMSEL-B', 'completed')] }) }
+      }
+      if (path === '/tasks/OMSEL-A') {
+        return { ok: true, status: 200, json: async () => ({ task: makeTask('OMSEL-A', taskAStatus) }) }
+      }
+      if (path === '/tasks/OMSEL-B') {
+        return { ok: false, status: 500, json: async () => ({ error: 'detail-load-failed', message: 'Boom B' }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    }
+
+    const notifyErrors = []
+    const ui = mount(h(ThreeGatePanel, {
+      overview: { regions: [{ code: 'US', labelZh: '美国', labelEn: 'United States' }], categories: [], snapshots: [] },
+      t: tZh,
+      onNotify: (msg, isErr) => { if (isErr) notifyErrors.push(msg) },
+    }))
+    try {
+      await flushUi()
+      await act(async () => { findButton(ui.host, 'OMSEL-A').click() })
+      await flushUi()
+      let detailCard = [...ui.host.querySelectorAll('.omnimux-ttsel-card')].find((c) => c.textContent.includes(zh.backToList))
+      assert.ok(detailCard.textContent.includes('OMSEL-A'))
+      assert.ok(detailCard.textContent.includes(zh.gateG2Running))
+
+      // Attempt switch to B, which fails
+      await act(async () => { findButton(ui.host, 'OMSEL-B').click() })
+      await flushUi()
+      assert.equal(notifyErrors.length, 1)
+
+      // Next poll completes task A -> visible detail card for A must update cleanly to completed
+      taskAStatus = 'completed'
+      await act(async () => { await intervals[intervals.length - 1].fn() })
+      await flushUi()
+      detailCard = [...ui.host.querySelectorAll('.omnimux-ttsel-card')].find((c) => c.textContent.includes(zh.backToList))
+      assert.ok(detailCard.textContent.includes('OMSEL-A'))
+      assert.ok(detailCard.textContent.includes(zh.gateCompleted), 'task A detail card must still update after failed switch to task B')
+    } finally {
+      ui.close()
       globalThis.fetch = prevFetch
       globalThis.setInterval = prevSetInterval
       globalThis.clearInterval = prevClearInterval

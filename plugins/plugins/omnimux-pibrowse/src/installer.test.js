@@ -353,6 +353,39 @@ test('cancelInstall aborts active downloading only, cleans temp file, and resets
     await assert.rejects(() => pMissing, (err) => err.code === 'download-cancelled')
     assert.equal(missingInstaller.getStatus().core.status, 'idle')
     assert.equal(missingInstaller.getStatus().core.error, null)
+
+    // Immediate retry right after cancelInstall (before awaiting cancelled promise) starts a fresh install and settles cleanly
+    let releaseFirstDownload
+    let downloadCallCount = 0
+    const retryArchive = join(tmp, 'retry-core.tar.gz')
+    await writeFile(retryArchive, 'ok-retry')
+    const retryInstaller = createInstaller({
+      paths,
+      configStore,
+      platform: 'darwin',
+      arch: 'arm64',
+      downloadFileImpl: async () => {
+        downloadCallCount += 1
+        if (downloadCallCount === 1) {
+          await new Promise((resolve) => { releaseFirstDownload = resolve })
+        }
+        return { path: retryArchive, sha256: '0'.repeat(64), sizeBytes: 32 }
+      },
+      execFileImpl: async () => ({ stdout: '', stderr: '' }),
+    })
+    const pFirst = retryInstaller.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 40 && !releaseFirstDownload; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    const cancelImmediate = retryInstaller.cancelInstall('core')
+    assert.deepEqual(cancelImmediate.cancelled, ['core'])
+    const pRetry = retryInstaller.installCore({ agentBinaryPath: fakeAgent })
+    assert.notEqual(pRetry, pFirst, 'immediate retry after cancelInstall must start a new install promise')
+    releaseFirstDownload()
+    await assert.rejects(() => pFirst, (err) => err.code === 'download-cancelled')
+    const retryOut = await pRetry
+    assert.equal(retryOut.ok, true)
+    assert.equal(retryInstaller.getStatus().core.status, 'installed')
   } finally {
     await rm(tmp, { recursive: true, force: true })
   }

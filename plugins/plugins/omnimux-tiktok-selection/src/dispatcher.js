@@ -20,6 +20,42 @@ const ASSET_MEDIA_MIME_BY_EXT = Object.freeze({
   '.mov': 'video/quicktime',
 })
 
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const WEBM_SIG = Buffer.from([0x1a, 0x45, 0xdf, 0xa3])
+const QUICKTIME_BOXES = new Set(['ftyp', 'moov', 'wide', 'mdat', 'free'])
+
+function matchesMediaSignature(mime, header) {
+  if (!Buffer.isBuffer(header) || header.length < 4) return false
+  if (mime === 'image/png') {
+    return header.length >= PNG_SIG.length && header.subarray(0, PNG_SIG.length).equals(PNG_SIG)
+  }
+  if (mime === 'image/jpeg') {
+    return header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff
+  }
+  if (mime === 'image/webp') {
+    return (
+      header.length >= 12
+      && header.subarray(0, 4).toString('ascii') === 'RIFF'
+      && header.subarray(8, 12).toString('ascii') === 'WEBP'
+    )
+  }
+  if (mime === 'image/gif') {
+    if (header.length < 6) return false
+    const tag = header.subarray(0, 6).toString('ascii')
+    return tag === 'GIF87a' || tag === 'GIF89a'
+  }
+  if (mime === 'video/mp4') {
+    return header.length >= 8 && header.subarray(4, 8).toString('ascii') === 'ftyp'
+  }
+  if (mime === 'video/quicktime') {
+    return header.length >= 8 && QUICKTIME_BOXES.has(header.subarray(4, 8).toString('ascii'))
+  }
+  if (mime === 'video/webm') {
+    return header.subarray(0, WEBM_SIG.length).equals(WEBM_SIG)
+  }
+  return false
+}
+
 function requireConfirm(confirm, actionLabel) {
   if (confirm !== true) {
     return {
@@ -357,6 +393,11 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
       const fst = await fh.stat()
       if (!fst.isFile() || fst.dev !== lst.dev || fst.ino !== lst.ino) {
         throw new SelectionError('forbidden', 'Media file changed during validation')
+      }
+      const header = Buffer.alloc(16)
+      const { bytesRead } = await fh.read(header, 0, header.length, 0)
+      if (!matchesMediaSignature(mime, header.subarray(0, bytesRead))) {
+        throw new SelectionError('invalid-request', 'Media file content does not match declared type')
       }
       return {
         fileHandle: fh,

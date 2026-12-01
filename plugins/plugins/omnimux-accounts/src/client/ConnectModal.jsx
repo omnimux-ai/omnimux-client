@@ -174,6 +174,10 @@ export function ConnectModal({
         }
       }
       if (closedRef.current || token !== flowTokenRef.current) return
+      if (res?.stale) {
+        setCheckState('idle')
+        return
+      }
       if (res.status === 401) {
         handleClose()
         return

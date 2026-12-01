@@ -247,10 +247,10 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
 
   async function handleOpenTask(id) {
     const opEpoch = ++detailSeqRef.current
-    activeTaskIdRef.current = id
     try {
       const res = await api.getTask(id)
-      if (!mountedRef.current || opEpoch !== detailSeqRef.current || activeTaskIdRef.current !== id) return
+      if (!mountedRef.current || opEpoch !== detailSeqRef.current) return
+      activeTaskIdRef.current = res.task?.id || id
       setActiveTask(res.task)
       setActiveGate(res.task.gateItems?.g3?.length ? 'g3' : res.task.gateItems?.g2?.length ? 'g2' : 'g1')
     } catch (err) {

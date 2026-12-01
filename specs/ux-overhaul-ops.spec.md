@@ -6,7 +6,7 @@
 
 1. **账号管理（`plugins/plugins/omnimux-accounts`）**：
    - 移除 `ConnectModal` 与 `EmptyState` 中未上线的 `COMING_PLATFORMS`（「即将支持」）展示，页头去除冗长 `subtitle`，将平台 Tab 全选标签统一为 `t('all')`（「全部」），并将授权按钮文案收口为简洁动宾短语（`完成授权`）。
-   - `use-accounts.js` 导出 `snapshotConnectBaseline`、`findConnectedChange` 与 `verifyConnect`，支持重授权回流与状态识别；点击「完成授权」后主动轮询校验授权结果，未检测到时留在弹窗内通过 `role="alert"` 提示，并将 HTTP 500 等技术细节映射为面向用户的错误提示。
+   - `use-accounts.js` 导出 `snapshotConnectBaseline` 与 `findConnectedChange` 并通过 `useAccounts()` 暴露 `verifyConnect`，支持重授权回流与状态识别；点击「完成授权」后主动轮询校验授权结果，未检测到时留在弹窗内通过 `role="alert"` 提示，并将 HTTP 500 等技术细节映射为面向用户的错误提示。
    - 统一以 `ConfirmModal` 保护单选与批量断开操作，卡片补齐多选框与 `重新授权` 入口，去除内联嵌套确认泡与 Show-Don't-Tell 占位 banner；筛选空结果提供一键清空筛选操作。
 
 2. **数据分析（`plugins/plugins/omnimux-analytics`）**：
