@@ -9,6 +9,7 @@ import { PibrowseError } from './errors.js'
 import { getPlatformInfo, pathAccessible, validateAgentBinaryFile } from './platform.js'
 
 const defaultExecFile = promisify(execFileCb)
+let partSeq = 0
 
 /**
  * Parse the first mounted volume mount-point from `hdiutil attach -plist` XML output.
@@ -39,7 +40,7 @@ export async function downloadAndVerifyFile(opts) {
     throw new PibrowseError('install-failed', 'Global fetch is unavailable in this Node runtime')
   }
   await mkdir(dirname(opts.destPath), { recursive: true, mode: 0o700 })
-  const partPath = `${opts.destPath}.part.${process.pid}.${Date.now()}`
+  const partPath = `${opts.destPath}.part.${process.pid}.${Date.now()}.${++partSeq}`
   const expected = String(opts.expectedSha256 || '').trim().toLowerCase()
   if (!/^[a-f0-9]{64}$/.test(expected)) {
     throw new PibrowseError('invalid-input', 'A 64-character SHA-256 digest is required for verified downloads')
@@ -297,12 +298,11 @@ export function createInstaller(opts) {
       throw new PibrowseError('unsupported-platform', info.unsupportedGuidance)
     }
     const asset = PINNED_UPSTREAM.assets[info.targetKey].dmg
-    const dmgPath = join(opts.paths.downloadsDir, asset.filename)
-
     const abortController = new AbortController()
     agentAbortController = abortController
     const abortSignal = abortController.signal
     const runToken = ++agentRunToken
+    const dmgPath = join(opts.paths.downloadsDir, `run-${runToken}-${process.pid}-${asset.filename}`)
     activeAgentToken = runToken
 
     agentInFlight = (async () => {
@@ -387,7 +387,6 @@ export function createInstaller(opts) {
       return Promise.reject(new PibrowseError('agent-not-installed', 'Install or configure fury-agent before installing Chromium Core'))
     }
     const asset = PINNED_UPSTREAM.assets[info.targetKey].core
-    const archivePath = join(opts.paths.downloadsDir, asset.filename)
 
     // Transition synchronously so background callers observe `downloading` immediately.
     state.core = { status: 'downloading', progress: { downloadedBytes: 0, totalBytes: asset.sizeBytes, percent: 0 }, error: null, updatedAt: Date.now() }
@@ -395,6 +394,7 @@ export function createInstaller(opts) {
     coreAbortController = abortController
     const abortSignal = abortController.signal
     const runToken = ++coreRunToken
+    const archivePath = join(opts.paths.downloadsDir, `run-${runToken}-${process.pid}-${asset.filename}`)
     activeCoreToken = runToken
 
     coreInFlight = (async () => {

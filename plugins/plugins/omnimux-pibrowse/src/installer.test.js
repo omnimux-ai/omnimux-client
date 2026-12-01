@@ -354,38 +354,84 @@ test('cancelInstall aborts active downloading only, cleans temp file, and resets
     assert.equal(missingInstaller.getStatus().core.status, 'idle')
     assert.equal(missingInstaller.getStatus().core.error, null)
 
-    // Immediate retry right after cancelInstall (before awaiting cancelled promise) starts a fresh install and settles cleanly
-    let releaseFirstDownload
-    let downloadCallCount = 0
-    const retryArchive = join(tmp, 'retry-core.tar.gz')
-    await writeFile(retryArchive, 'ok-retry')
+    // Immediate retry right after cancelInstall exercises real downloadAndVerifyFile isolation and reads retry archive during extract
+    let releaseFirstChunk2
+    let releaseRetryExtract
+    let retryExtracting = false
+    let extractedContent = ''
+    let dlCall = 0
+    const seenDestPaths = []
+    const firstBytes = Buffer.from('first-run-bytes')
+    const retryBytes = Buffer.from('retry-archive-bytes')
+    const firstSha = createHash('sha256').update(firstBytes).digest('hex')
+    const retrySha = createHash('sha256').update(retryBytes).digest('hex')
     const retryInstaller = createInstaller({
       paths,
       configStore,
       platform: 'darwin',
       arch: 'arm64',
-      downloadFileImpl: async () => {
-        downloadCallCount += 1
-        if (downloadCallCount === 1) {
-          await new Promise((resolve) => { releaseFirstDownload = resolve })
+      downloadFileImpl: async (dlOpts) => {
+        const call = ++dlCall
+        seenDestPaths.push(dlOpts.destPath)
+        if (call === 1) {
+          return downloadAndVerifyFile({
+            ...dlOpts,
+            expectedSha256: firstSha,
+            fetchImpl: async () => ({
+              ok: true,
+              status: 200,
+              headers: new Headers(),
+              body: (async function* () {
+                yield firstBytes.subarray(0, 5)
+                await new Promise((resolve) => { releaseFirstChunk2 = resolve })
+                yield firstBytes.subarray(5)
+              })(),
+            }),
+          })
         }
-        return { path: retryArchive, sha256: '0'.repeat(64), sizeBytes: 32 }
+        return downloadAndVerifyFile({
+          ...dlOpts,
+          expectedSha256: retrySha,
+          fetchImpl: mockFetchBytes(retryBytes),
+        })
       },
-      execFileImpl: async () => ({ stdout: '', stderr: '' }),
+      execFileImpl: async (_file, args) => {
+        if (args[0] === 'install-core') {
+          retryExtracting = true
+          await new Promise((resolve) => { releaseRetryExtract = resolve })
+          extractedContent = await readFile(args[1], 'utf8')
+        }
+        return { stdout: '', stderr: '' }
+      },
     })
     const pFirst = retryInstaller.installCore({ agentBinaryPath: fakeAgent })
-    for (let i = 0; i < 40 && !releaseFirstDownload; i += 1) {
+    for (let i = 0; i < 40 && !releaseFirstChunk2; i += 1) {
       await new Promise((r) => setTimeout(r, 5))
     }
     const cancelImmediate = retryInstaller.cancelInstall('core')
     assert.deepEqual(cancelImmediate.cancelled, ['core'])
     const pRetry = retryInstaller.installCore({ agentBinaryPath: fakeAgent })
     assert.notEqual(pRetry, pFirst, 'immediate retry after cancelInstall must start a new install promise')
-    releaseFirstDownload()
+
+    for (let i = 0; i < 40 && !retryExtracting; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    assert.equal(retryExtracting, true, 'retry install must enter extract phase while Run 1 unwinds')
+
+    // Unwind Run 1 while Run 2 is paused in execFileImpl
+    releaseFirstChunk2()
     await assert.rejects(() => pFirst, (err) => err.code === 'download-cancelled')
+
+    // Complete Run 2 extraction and prove Run 1 did NOT delete Run 2's archive
+    releaseRetryExtract()
     const retryOut = await pRetry
     assert.equal(retryOut.ok, true)
+    assert.equal(extractedContent, 'retry-archive-bytes')
+    assert.equal(seenDestPaths.length, 2)
+    assert.notEqual(seenDestPaths[0], seenDestPaths[1], 'each attempt must use a distinct download archive path')
     assert.equal(retryInstaller.getStatus().core.status, 'installed')
+    const leftoverFiles = await readdir(paths.downloadsDir)
+    assert.equal(leftoverFiles.some((f) => seenDestPaths.some((p) => p.endsWith('/' + f))), false, 'retry temp archives must be cleaned up')
   } finally {
     await rm(tmp, { recursive: true, force: true })
   }
