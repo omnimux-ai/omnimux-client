@@ -245,21 +245,21 @@ describe('tool registration', () => {
           }
         },
       }
-      const tools = {}
+      const tools = new Map()
       apply({
-        tools: { register(tool) { tools[tool.name] = tool } },
+        tools: { register(tool) { tools.set(tool.name, tool) } },
         provide() {},
         get(name) { return name === 'headlessSkill' ? headlessSkill : undefined },
       })
 
-      const analyzed = await tools.video_analyze.execute({ video })
+      const analyzed = await tools.get('video_analyze').execute({ video })
       assert.equal(isLosslessJson(analyzed), true, 'video_analyze output must be lossless JSON')
       assert.equal('dest' in analyzed, false)
       assert.equal('jobId' in analyzed, false)
       assert.equal('extra' in analyzed.data, false)
       assert.equal(Object.is(analyzed.data.drift, 0), true)
 
-      const reversed = await tools.video_reverse_prompt.execute({ video })
+      const reversed = await tools.get('video_reverse_prompt').execute({ video })
       assert.equal(isLosslessJson(reversed), true, 'video_reverse_prompt output must be lossless JSON')
       assert.equal('dest' in reversed, false)
       assert.equal('appendixDest' in reversed, false)

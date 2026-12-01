@@ -11,6 +11,7 @@ import { createRoot } from 'react-dom/client'
 import { buildCardMenuEntries } from './card-actions.js'
 import { toInspirationCardRow } from './inspiration-card.js'
 import { zh } from './locales.js'
+import { INSPIRATION_CSS } from './styles.js'
 import { DOM_RENDER_LOADERS } from '../../tests/fixtures/dom-render-build.mjs'
 import { uiKitShimPlugin } from '../../tests/fixtures/ui-kit-shim-plugin.mjs'
 
@@ -393,7 +394,6 @@ describe('InspirationCard & InspirationContextMenu DOM contract', () => {
 
 describe('disabled save-recipe hint full-row hit target (#507)', () => {
   it('wraps hint label in omx-menu-hint-target and styles full-row hit overlay', async () => {
-    const { INSPIRATION_CSS } = await import('./styles.js')
     assert.match(INSPIRATION_CSS, /\.omx-menu-hint-target::after\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;/)
     assert.match(INSPIRATION_CSS, /\.omx-card-context-menu\s+button\[role="menuitem"\]:has\(\.omx-menu-hint-target\)\s*\{[^}]*position:\s*relative;/)
 

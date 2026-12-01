@@ -1219,9 +1219,9 @@ test('R1.5 beat detection: compressed commercial audio with continuous bed, ster
     length: channels[0].length,
     numberOfChannels: channels.length,
     duration: channels[0].length / sampleRate,
-    getChannelData: (ch) => channels[ch],
+    getChannelData: (ch) => channels.at(ch),
     copyFromChannel: (dest, ch, start = 0) => {
-      dest.set(channels[ch].subarray(start, start + dest.length))
+      dest.set(channels.at(ch).subarray(start, start + dest.length))
     },
     copyToChannel: () => {},
   })
