@@ -85,7 +85,7 @@ export async function execute(input, ctx) {
   const starts = parseSceneTimestamps(stderr)
   const scenes = starts.map((start, i) => ({
     start,
-    end: i + 1 < starts.length ? starts[i + 1] : undefined,
+    ...(i + 1 < starts.length ? { end: starts[i + 1] } : {}),
   }))
   const files = []
   if (input?.extractFrames !== false) {

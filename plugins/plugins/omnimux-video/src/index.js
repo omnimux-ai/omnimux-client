@@ -1,5 +1,6 @@
 import { parseVideoConfig, Config } from './config.js'
 import { VideoError } from './errors.js'
+import { sanitizeLosslessJson } from './lossless-json.js'
 import { resolveBin, resolveBinAsync, killAll } from './engine/ffmpeg.js'
 import { createSemaphore } from './engine/queue.js'
 import { executeVideoProcess } from './engine/job.js'
@@ -273,12 +274,12 @@ export function apply(ctx, config = {}) {
     }, { additionalProperties: false }),
     output: jsonOut,
     async execute(args, exec) {
-      return processApi.execute({
+      return sanitizeLosslessJson(await processApi.execute({
         capability: args.capability,
         input: args.input,
         dest: args.dest,
         signal: exec?.signal,
-      })
+      }))
     },
   })
 
@@ -337,7 +338,7 @@ export function apply(ctx, config = {}) {
     }),
     output: jsonOut,
     async execute(args, exec) {
-      return processApi.execute({
+      return sanitizeLosslessJson(await processApi.execute({
         capability: 'video_depth',
         input: {
           videoUrl: args.video,
@@ -353,7 +354,7 @@ export function apply(ctx, config = {}) {
         },
         dest: args.dest,
         signal: exec?.signal,
-      })
+      }))
     },
   })
 
@@ -403,7 +404,7 @@ export function apply(ctx, config = {}) {
     }),
     output: jsonOut,
     async execute(args, exec) {
-      return executeVideoAnalyze({
+      return sanitizeLosslessJson(await executeVideoAnalyze({
         video: args.video,
         dest: args.dest,
         model: args.model,
@@ -412,7 +413,7 @@ export function apply(ctx, config = {}) {
         signal: exec?.signal,
         headlessSkill: getHeadlessSkill(),
         understand: videoConfig.understand,
-      })
+      }))
     },
   })
 
@@ -465,7 +466,7 @@ export function apply(ctx, config = {}) {
     }),
     output: jsonOut,
     async execute(args, exec) {
-      return executeVideoReversePrompt({
+      return sanitizeLosslessJson(await executeVideoReversePrompt({
         video: args.video,
         dest: args.dest,
         appendixDest: args.appendix_dest,
@@ -479,7 +480,7 @@ export function apply(ctx, config = {}) {
         signal: exec?.signal,
         headlessSkill: getHeadlessSkill(),
         understand: videoConfig.understand,
-      })
+      }))
     },
   })
 }
