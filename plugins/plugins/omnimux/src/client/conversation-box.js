@@ -136,7 +136,7 @@ html[data-omnimux-sidebar-toggle-topbar] [data-omnimux-topbar-new-session="1"]{
   top:var(--omnimux-topbar-toggle-top)!important;
   width:var(--omnimux-topbar-toggle-size)!important;
   height:var(--omnimux-topbar-toggle-size)!important;
-  z-index:9999!important;
+  z-index:310!important;
   -webkit-app-region:no-drag!important;
   pointer-events:auto!important;
   display:flex!important;

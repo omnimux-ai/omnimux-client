@@ -11,6 +11,7 @@ import { installSidebarPanelChrome, MORE_MENU_SELECTOR } from './sidebar-panel-c
 import { installSidebarToggleTopbar } from './sidebar-toggle-topbar.js'
 import { installSidebarActivation, resetSidebarActivationForTests } from './workbench/sidebar-activation.js'
 import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './workbench/host-adapter.js'
+import { notifyWorkbenchChange } from './workbench/event-bus.js'
 import {
   NAV_RAIL_PINNED_MORE_STORAGE_KEY,
   resetNavRailPinsForTests,
@@ -1095,6 +1096,44 @@ describe('nav-rail 固定左侧导航轨', () => {
         dom?.window.close()
         dom = undefined
       }
+    }
+  })
+
+  it('首页分栏打开触发同步 notifyWorkbenchChange 时先锁重入与 prevSplit，不发生栈溢出与重复点击', () => {
+    const { doc, frame } = setupDom()
+    const origToggle = doc.querySelector('.toggle_qa')
+    const syncReentryToggle = origToggle.cloneNode(true)
+    origToggle.replaceWith(syncReentryToggle)
+
+    let sidebarClicks = 0
+    syncReentryToggle.addEventListener('click', () => {
+      sidebarClicks += 1
+      // 模拟 DSH client-store 在 DOM 提交 data-sidebar-collapsed 前同步广播布局变化
+      if (sidebarClicks < 20) notifyWorkbenchChange()
+      frame.setAttribute('data-sidebar-collapsed', '')
+      syncReentryToggle.setAttribute('aria-label', '展开侧边栏')
+    })
+
+    const rightPanel = doc.getElementById('official-right-panel')
+    const fakeSidebarRight = {
+      isExpanded: () => rightPanel.hasAttribute('data-sidebar-right-open'),
+      active: () => null,
+    }
+    bindWorkbenchDeps({ sidebarRight: fakeSidebarRight })
+    const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: fakeSidebarRight }, notify: () => {} })
+    const disposeRail = installNavRail(doc)
+
+    try {
+      assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'home')
+      rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+      rightPanel.setAttribute('data-sidebar-right-open', '')
+      // 对话仍可见但右侧分栏展开：state.view === 'home' && state.isSplit === true
+      notifyWorkbenchChange()
+      assert.equal(sidebarClicks, 1, '同步重入期间仅允许点击一次官方折叠按钮')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true)
+    } finally {
+      disposeRail()
+      disposeActivation()
     }
   })
 })

@@ -805,11 +805,12 @@ export function setSecondarySidebarCollapsed(doc, collapsed) {
     const marked = doc.querySelector(`[${SIDEBAR_ORIGINAL_TOGGLE_ATTR}="1"]`)
     const official = marked || findVisibleOfficialSidebarToggle(doc) || findOfficialSidebarToggle(doc)
     if (official) {
-      triggerClick(official)
+      // Write re-entrancy guard before synchronous host listeners can re-enter syncAll().
       pendingSecondaryCollapseClicks.set(doc, {
         target: targetCollapsed,
         until: Date.now() + SECONDARY_COLLAPSE_PENDING_MS,
       })
+      triggerClick(official)
       syncLeftCollapsedHtmlAttr(doc)
       ensureSidebarToggleTopbar(doc, { allowBodyFallback: targetCollapsed })
       return true
@@ -1361,21 +1362,23 @@ export function installNavRail(doc = resolveDoc()) {
     if (state.view !== 'business') {
       clearHomeExitTransition(doc)
     }
-    if (prevView !== state.view) {
-      const leavingHome = prevView === 'home' || prevView === null
+    const oldView = prevView
+    prevView = state.view
+    if (oldView !== state.view) {
+      const leavingHome = oldView === 'home' || oldView === null
       if (state.view === 'business' && leavingHome) {
         setSecondarySidebarCollapsed(doc, true)
-      } else if (state.view === 'home' && prevView === 'business') {
+      } else if (state.view === 'home' && oldView === 'business') {
         ensureSidebarToggleTopbar(doc, { allowBodyFallback: isLeftSidebarCollapsed(doc) })
       }
-      prevView = state.view
     } else if (state.view === 'business' && !isLeftSidebarCollapsed(doc) && !isHomeExitTransitionActive(doc)) {
       setSecondarySidebarCollapsed(doc, true)
     }
-    if (state.view === 'home' && !prevSplit && state.isSplit) {
+    const wasSplit = prevSplit
+    prevSplit = state.isSplit
+    if (state.view === 'home' && !wasSplit && state.isSplit) {
       setSecondarySidebarCollapsed(doc, true)
     }
-    prevSplit = state.isSplit
 
     for (const item of NAV_RAIL_TOP_ITEMS) {
       const btn = rail.querySelector(`[data-omnimux-rail-item="${item.id}"]`)

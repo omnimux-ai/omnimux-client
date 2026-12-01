@@ -12,6 +12,7 @@ import { AUDIO_TYPES, CAPTION_ANIMATION_STYLES, EASING_TYPES, TEXT_ANIMATION_PRE
 import { listClipTemplates } from './templates/catalog.js'
 import { builtinTemplateIds, createDefaultRecipeStore, runRecipeRead, runRecipeSave } from './recipes/store.js'
 import { runRecipeExportFromProject } from './recipes/extract.js'
+import { BATCH_MAX_PRODUCTS, createRecipeBatchService, runRecipeBatch } from './recipes/batch.js'
 import { analyzeProjectTranscript } from './timeline/analyzeTranscript.js'
 import { MEDIA_HANDLE_SCOPES, TRACK_TYPES, isRecord, isReferenceId, safeText, sourceProjection } from './timeline/nativeProjectFields.js'
 import { diagnoseNativeProject, enrichDiagnosticsWithReconcile, nativeProjectView } from './timeline/nativeProjectView.js'
@@ -518,10 +519,19 @@ export function createClipTools({
   getWorkflowClip,
   getMediaResolver,
   getAssetLibrary,
+  getProductsLibrary,
+  recipeBatch,
   mediaTransfers,
   getAttachments,
 }) {
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
+  let fallbackRecipeBatch
+  const getRecipeBatch = () => recipeBatch ?? (fallbackRecipeBatch ??= createRecipeBatchService({
+    paths: store.paths,
+    store,
+    recipeStore,
+    getProductsLibrary,
+  }))
   const snapshotsWithAttachments = new WeakMap()
   function withAttachments(value) {
     if (!snapshotsWithAttachments.has(value)) {
@@ -603,6 +613,16 @@ export function createClipTools({
         dryRun: boolean,
         validateOnly: boolean,
       }, (args) => runRecipeExportFromProject({ store, recipeStore, getKnownTemplateIds: builtinTemplateIds() }, args)),
+    tool('clip_recipe_batch', 'Create, list, inspect, cancel or retry a sequential batch replication queue applying one replication recipe to up to 20 products.', 120_000,
+      {
+        action: choices('create', 'list', 'get', 'cancel', 'retry'),
+        recipeAssetId: string(256),
+        productIds: arrayOf(string(128), BATCH_MAX_PRODUCTS, 1),
+        projectNamePrefix: string(40),
+        batchId: string(128),
+        limit: { ...integer, minimum: 1, maximum: 100 },
+        wait: boolean,
+      }, (args) => runRecipeBatch(getRecipeBatch(), args)),
     tool('clip_analyze', 'Analyze project subtitles/transcript (sentences, pauses, filler words, search matches) or live editor audio (BPM beats or energetic highlights). Transcript mode works on live or saved projects; beats and highlights require an open editor with audio.', 60_000,
       {
         ...targetArgs,
@@ -813,6 +833,6 @@ export function registerClipTools(ctx, tools) {
 }
 
 export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. All tool times are seconds.
-Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, and clip_recipe_export to reverse-extract a recipe from a saved project timeline (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open only when asked to open a specific editor.
+Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open only when asked to open a specific editor.
 Use clip_edit for the requested changes (including import_media, relink_media, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_export only on an explicit export request, with confirm=true.
 On REVISION_CONFLICT, read the current revision and reconsider the edit. For outcome-unknown, recheck the same request ID. Follow skills/clip-craft/SKILL.md for editing decisions and skills/clip-recreate/SKILL.md for reference recreation workflows.`

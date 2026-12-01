@@ -7,6 +7,8 @@ import { AssetGrid } from './AssetGrid.jsx'
 import { AssetDetail } from './AssetDetail.jsx'
 import { AssetPreviewModal } from './AssetPreviewModal.jsx'
 import { isEditableTextPreview } from './asset-routing.js'
+import { isRecipeAsset } from './recipe-batch-helpers.js'
+import { RecipeBatchModal } from './RecipeBatchModal.jsx'
 import { AssetTextEditorModal } from './text-editor/AssetTextEditorModal.jsx'
 import { CloudAssetsView } from './CloudAssetsView.jsx'
 import { cloudAssetToPreviewItem } from './cloud-preview.js'
@@ -287,7 +289,7 @@ export function AssetsSelectionBar(props) {
 }
 
 function AssetsMainView(props) {
-  const { t, feed, emptyProps, onOpenAdd, onPreview, onEditDetail } = props
+  const { t, feed, emptyProps, onOpenAdd, onPreview, onEditDetail, onBatchReplicate } = props
   const {
     detail,
     setDetail,
@@ -345,6 +347,7 @@ function AssetsMainView(props) {
       onCopy={copyCite}
       onRemove={handleRemoveSingle}
       onReveal={handleRevealAsset}
+      onBatchReplicate={onBatchReplicate}
       onError={feed.setError}
       copiedId={copiedId}
       selectedIds={selectedIds}
@@ -359,7 +362,7 @@ function AssetsMainView(props) {
 }
 
 function AssetsBody(props) {
-  const { t, productT = t, feed, emptyProps, onPreview, onCloudPreview, cloudSave, sourceTab, visible, productKindTab, productIntent, onProductViewChange, onOpenProductConversation, onEditDetail, generationsSource, generationsType } = props
+  const { t, productT = t, feed, emptyProps, onPreview, onCloudPreview, cloudSave, sourceTab, visible, productKindTab, productIntent, onProductViewChange, onOpenProductConversation, onEditDetail, onBatchReplicate, generationsSource, generationsType } = props
   const onOpenAdd = () => {
     feed.setCreating(feed.filterType || 'character')
     feed.setFormError('')
@@ -433,6 +436,7 @@ function AssetsBody(props) {
           onOpenAdd={onOpenAdd}
           onPreview={onPreview}
           onEditDetail={onEditDetail}
+          onBatchReplicate={onBatchReplicate}
         />
       </div>
     </div>
@@ -516,6 +520,7 @@ export function AssetsStage(props) {
   const { t, productT = t, stage, store, visible = true, tab } = props
   const [previewTarget, setPreviewTarget] = useState(null)
   const [detailModalOpen, setDetailModalOpen] = useState(false)
+  const [batchRecipeAsset, setBatchRecipeAsset] = useState(null)
   // One save controller for the whole stage: the cloud cards and the preview
   // modal share it, so a row saved from either one is marked in both.
   const cloudSave = useCloudSave({ t })
@@ -762,6 +767,7 @@ export function AssetsStage(props) {
         onProductViewChange={setProductView}
         onOpenProductConversation={handleOpenProductConversation}
         onEditDetail={() => setDetailModalOpen(true)}
+        onBatchReplicate={setBatchRecipeAsset}
         generationsSource={generationsSource}
         generationsType={generationsType}
       />
@@ -778,6 +784,11 @@ export function AssetsStage(props) {
             t={t}
             onClose={() => setPreviewTarget(null)}
             onSaved={handleTextSaved}
+            onBatchReplicate={isRecipeAsset(previewTarget.sourceAsset) ? () => {
+              const target = previewTarget.sourceAsset
+              setPreviewTarget(null)
+              setBatchRecipeAsset(target)
+            } : undefined}
           />
         ) : (
           <AssetPreviewModal
@@ -790,6 +801,13 @@ export function AssetsStage(props) {
           />
         )
       )}
+      {batchRecipeAsset ? (
+        <RecipeBatchModal
+          asset={batchRecipeAsset}
+          t={t}
+          onClose={() => setBatchRecipeAsset(null)}
+        />
+      ) : null}
       {/* 产品二级页：挂在 Stage 根上铺满整个区域，与旧产品页同一几何。 */}
       {sourceTab === 'product' && productView && productView.name === 'form' ? (
         <ProductFormPage
