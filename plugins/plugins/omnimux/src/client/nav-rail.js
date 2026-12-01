@@ -221,9 +221,9 @@ html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"][data-next-material="of
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"] #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"],
-  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"] [class*="frame"]:not([data-sidebar-drawer]) [class*="sidebarCol"],
-  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"] .dshDesktopFrame:not([data-sidebar-drawer]) [class*="sidebarCol"] {
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"],
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) [class*="frame"]:not([data-sidebar-drawer]) [class*="sidebarCol"],
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) .dshDesktopFrame:not([data-sidebar-drawer]) [class*="sidebarCol"] {
     background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
   }
 }
