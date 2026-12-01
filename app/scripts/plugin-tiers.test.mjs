@@ -207,5 +207,19 @@ describe('plugin release tiers', () => {
       transitiveReport.problems.some((line) => line.includes('omnimux -> omnimux-alpha')),
       `expected transitive closure failure, got: ${transitiveReport.problems.join('; ')}`,
     )
+
+    // Installed node_modules copy declaring an Alpha peerDependency must not be shadowed by clean workspace manifest.
+    writeFileSync(join(fakeRoot, 'plugins', 'plugins', 'omnimux', 'package.json'), JSON.stringify({ name: 'omnimux' }))
+    mkdirSync(join(fakeRoot, 'app', 'dsh-desktop-next', 'node_modules', 'omnimux'), { recursive: true })
+    writeFileSync(
+      join(fakeRoot, 'app', 'dsh-desktop-next', 'node_modules', 'omnimux', 'package.json'),
+      JSON.stringify({ name: 'omnimux', peerDependencies: { 'omnimux-alpha': 'workspace:*' } }),
+    )
+    const installedPeerReport = verifyPluginTierAlignment({ repoRoot: fakeRoot })
+    assert.equal(installedPeerReport.ok, false)
+    assert.ok(
+      installedPeerReport.problems.some((line) => line.includes('omnimux -> omnimux-alpha')),
+      `expected installed node_modules peer check failure, got: ${installedPeerReport.problems.join('; ')}`,
+    )
   })
 })

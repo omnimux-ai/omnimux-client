@@ -151,12 +151,23 @@ export function readNonPublishableTierPlugins(repoRoot, io = {}) {
   if (!tiers || typeof tiers !== 'object' || Array.isArray(tiers)) {
     return { ok: false, blocked, error: `${tiersPath} 缺少有效的 tiers 对象` }
   }
-  for (const tier of ['alpha', 'retired']) {
-    if (!Array.isArray(tiers[tier]) || tiers[tier].some(name => typeof name !== 'string' || !name)) {
-      return { ok: false, blocked, error: `${tiersPath}: tiers.${tier} 必须是非空插件名数组` }
+  const seen = new Map()
+  for (const tier of ['infrastructure', 'preview', 'beta', 'alpha', 'retired']) {
+    if (!Array.isArray(tiers[tier])) {
+      return { ok: false, blocked, error: `${tiersPath}: tiers.${tier} 必须是数组` }
     }
     for (const name of tiers[tier]) {
-      blocked.set(name, tier)
+      if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]*$/u.test(name)) {
+        return { ok: false, blocked, error: `${tiersPath}: tiers.${tier} 包含非法插件名 ${JSON.stringify(name)}` }
+      }
+      const previous = seen.get(name)
+      if (previous !== undefined) {
+        return { ok: false, blocked, error: `${tiersPath}: ${name} 同时出现在 tiers.${previous} 与 tiers.${tier}` }
+      }
+      seen.set(name, tier)
+      if (tier === 'alpha' || tier === 'retired') {
+        blocked.set(name, tier)
+      }
     }
   }
   return { ok: true, blocked }

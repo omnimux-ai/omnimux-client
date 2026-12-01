@@ -52,8 +52,11 @@ describe('dsh-ui-kit release-channel runtime guard', () => {
     const isolatedHome = mkdtempSync(join(tmpdir(), 'dsh-isolated-dev-'))
     roots.push(prodDshHome, isolatedHome)
     const prodMarkerDir = join(prodDshHome, 'profiles', 'omnimux', 'node_modules', 'omnimux', 'src')
+    const isolatedMarkerDir = join(isolatedHome, 'profiles', 'omnimux', 'node_modules', 'omnimux', 'src')
     mkdirSync(prodMarkerDir, { recursive: true })
+    mkdirSync(isolatedMarkerDir, { recursive: true })
     writeFileSync(join(prodMarkerDir, 'release-channel.json'), JSON.stringify({ channel: 'production' }))
+    writeFileSync(join(isolatedMarkerDir, 'release-channel.json'), JSON.stringify({ channel: 'development' }))
 
     const prevDshHome = process.env.DSH_HOME
     process.env.DSH_HOME = prodDshHome
@@ -62,6 +65,28 @@ describe('dsh-ui-kit release-channel runtime guard', () => {
     } finally {
       if (prevDshHome === undefined) delete process.env.DSH_HOME
       else process.env.DSH_HOME = prevDshHome
+    }
+  })
+
+  it('fails closed when positive Dev markers are missing or channel values are unknown', () => {
+    const emptyRoot = mkdtempSync(join(tmpdir(), 'dsh-no-marker-'))
+    const devRoot = mkdtempSync(join(tmpdir(), 'dsh-dev-marker-'))
+    roots.push(emptyRoot, devRoot)
+    const devMarkerDir = join(devRoot, 'profiles', 'omnimux', 'node_modules', 'omnimux', 'src')
+    mkdirSync(devMarkerDir, { recursive: true })
+    writeFileSync(join(devMarkerDir, 'release-channel.json'), JSON.stringify({ channel: 'development' }))
+
+    assert.equal(resolvePluginReleaseChannel({ config: { home: emptyRoot } }), 'production')
+    assert.equal(isProductionReleaseChannel({ config: { home: emptyRoot } }), true)
+    assert.equal(isProductionReleaseChannel({ config: { home: devRoot, releaseChannel: 'staging' } }), true)
+
+    const prevEnv = process.env.OMNIMUX_RELEASE_CHANNEL
+    process.env.OMNIMUX_RELEASE_CHANNEL = 'staging'
+    try {
+      assert.equal(isProductionReleaseChannel({ config: { home: devRoot } }), true)
+    } finally {
+      if (prevEnv === undefined) delete process.env.OMNIMUX_RELEASE_CHANNEL
+      else process.env.OMNIMUX_RELEASE_CHANNEL = prevEnv
     }
   })
 })

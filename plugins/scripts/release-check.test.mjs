@@ -384,7 +384,19 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
     mkdirSync(join(brokenDiskRoot, 'app', 'config'), { recursive: true })
     mkdirSync(join(brokenDiskRoot, 'plugins', 'plugins', 'omnimux'), { recursive: true })
     writeFileSync(join(brokenDiskRoot, 'app', 'config', 'plugin-tiers.json'), JSON.stringify({ tiers: { alpha: 'bad' } }))
-    assert.throws(() => listPublishablePackages(brokenDiskRoot), /tiers\.alpha 必须是非空插件名数组/)
+    assert.throws(() => listPublishablePackages(brokenDiskRoot), /tiers\.infrastructure 必须是数组/)
+
+    writeFileSync(
+      join(brokenDiskRoot, 'app', 'config', 'plugin-tiers.json'),
+      JSON.stringify({ tiers: { infrastructure: [], preview: [], beta: [], alpha: ['omnimux-pibrowse '], retired: [] } }),
+    )
+    assert.throws(() => listPublishablePackages(brokenDiskRoot), /包含非法插件名/)
+
+    writeFileSync(
+      join(brokenDiskRoot, 'app', 'config', 'plugin-tiers.json'),
+      JSON.stringify({ tiers: { infrastructure: [], preview: ['dup'], beta: [], alpha: ['dup'], retired: [] } }),
+    )
+    assert.throws(() => listPublishablePackages(brokenDiskRoot), /同时出现在/)
   } finally {
     rmSync(brokenDiskRoot, { recursive: true, force: true })
   }

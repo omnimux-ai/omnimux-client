@@ -21,7 +21,7 @@
  *   retired         no longer shipped; a stale reference must fail loudly
  */
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -205,27 +205,43 @@ export function verifyPluginTierAlignment(options = {}) {
     ...tiers.alpha.map(name => [name, 'alpha']),
     ...tiers.retired.map(name => [name, 'retired']),
   ])
-  const resolveDepPackage = (fromDir, depName, spec) => {
+  const resolveDepPackages = (fromDir, depName, spec) => {
+    const candidates = []
+    const seenReal = new Set()
+    const pushIfNew = (dir, manifest) => {
+      let realDir = dir
+      try {
+        realDir = realpathSync(dir)
+      } catch {
+        // Keep literal path if realpath is unavailable.
+      }
+      if (seenReal.has(realDir)) return
+      seenReal.add(realDir)
+      candidates.push({ dir, realDir, manifest })
+    }
     if (typeof spec === 'string' && (spec.startsWith('link:') || spec.startsWith('file:'))) {
       const rawTarget = spec.replace(/^(?:link:|file:)/u, '')
       const targetDir = resolve(fromDir, rawTarget)
       const pkgPath = join(targetDir, 'package.json')
       if (existsSync(pkgPath)) {
-        return { dir: targetDir, manifest: JSON.parse(readFileSync(pkgPath, 'utf8')) }
+        pushIfNew(targetDir, JSON.parse(readFileSync(pkgPath, 'utf8')))
       }
     }
-    const workspacePkg = workspaceManifests.get(depName)
-    if (workspacePkg) return workspacePkg
     for (let cursor = fromDir; ; cursor = dirname(cursor)) {
       const nmPkgPath = join(cursor, 'node_modules', depName, 'package.json')
       if (existsSync(nmPkgPath)) {
-        return { dir: dirname(nmPkgPath), manifest: JSON.parse(readFileSync(nmPkgPath, 'utf8')) }
+        pushIfNew(dirname(nmPkgPath), JSON.parse(readFileSync(nmPkgPath, 'utf8')))
+        break
       }
       if (cursor === repoRoot || cursor === dirname(cursor)) break
     }
-    return undefined
+    const workspacePkg = workspaceManifests.get(depName)
+    if (workspacePkg) {
+      pushIfNew(workspacePkg.dir, workspacePkg.manifest)
+    }
+    return candidates
   }
-  const visitedDirs = new Set([desktopDir])
+  const visitedDirs = new Set([realpathSync(desktopDir)])
   const queue = [{ dir: desktopDir, manifest: desktopPkg, chain: ['dsh-desktop-next'] }]
   while (queue.length > 0) {
     const current = queue.shift()
@@ -237,18 +253,18 @@ export function verifyPluginTierAlignment(options = {}) {
         )
         continue
       }
-      const next = resolveDepPackage(current.dir, depName, spec)
-      if (!next) continue
-      const pkgTier = forbiddenClosureTiers.get(next.manifest.name)
-      if (pkgTier) {
-        problems.push(
-          `production closure reaches tiers.${pkgTier} package ${next.manifest.name} via ${[...current.chain, depName].join(' -> ')}`,
-        )
-        continue
+      for (const next of resolveDepPackages(current.dir, depName, spec)) {
+        const pkgTier = forbiddenClosureTiers.get(next.manifest.name)
+        if (pkgTier) {
+          problems.push(
+            `production closure reaches tiers.${pkgTier} package ${next.manifest.name} via ${[...current.chain, depName].join(' -> ')}`,
+          )
+          continue
+        }
+        if (visitedDirs.has(next.realDir)) continue
+        visitedDirs.add(next.realDir)
+        queue.push({ dir: next.dir, manifest: next.manifest, chain: [...current.chain, depName] })
       }
-      if (visitedDirs.has(next.dir)) continue
-      visitedDirs.add(next.dir)
-      queue.push({ dir: next.dir, manifest: next.manifest, chain: [...current.chain, depName] })
     }
   }
 

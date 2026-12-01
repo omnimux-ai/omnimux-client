@@ -50,7 +50,10 @@ function collectMarkerPaths({ moduleUrl, home, dshHome }) {
  */
 export function resolvePluginReleaseChannel(options = {}) {
   const config = options.config ?? {}
-  if (config.releaseChannel === 'production' || process.env.OMNIMUX_RELEASE_CHANNEL === 'production') {
+  if (config.releaseChannel !== undefined && config.releaseChannel !== 'development') {
+    return 'production'
+  }
+  if (process.env.OMNIMUX_RELEASE_CHANNEL !== undefined && process.env.OMNIMUX_RELEASE_CHANNEL !== 'development') {
     return 'production'
   }
   const resolved = []
@@ -59,10 +62,13 @@ export function resolvePluginReleaseChannel(options = {}) {
     if (channel === 'production') return 'production'
     if (channel) resolved.push(channel)
   }
+  if (resolved.includes('development')) {
+    return 'development'
+  }
   if (config.releaseChannel === 'development' || process.env.OMNIMUX_RELEASE_CHANNEL === 'development') {
     return 'development'
   }
-  return 'development'
+  return 'production'
 }
 
 /**

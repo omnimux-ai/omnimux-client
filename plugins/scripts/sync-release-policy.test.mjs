@@ -218,7 +218,19 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
 
     const devOnlySet = new Set(['omnimux-pibrowse', 'omnimux-tiktok-selection'])
     for (const name of devOnlySet) {
-      rmSync(join(cleanRunner, 'plugins', name, 'lib'), { recursive: true, force: true })
+      const targetDir = join(cleanRunner, 'plugins', name)
+      const sourceDir = join(root, 'plugins', name)
+      rmSync(join(targetDir, 'lib'), { recursive: true, force: true })
+      rmSync(join(targetDir, 'scripts'), { recursive: true, force: true })
+      rmSync(join(targetDir, 'src'), { recursive: true, force: true })
+      mkdirSync(join(targetDir, 'scripts'), { recursive: true })
+      mkdirSync(join(targetDir, 'src'), { recursive: true })
+      copyFileSync(join(sourceDir, 'scripts/build-client.mjs'), join(targetDir, 'scripts/build-client.mjs'))
+      cpSync(join(sourceDir, 'src/client'), join(targetDir, 'src/client'), { recursive: true })
+      if (existsSync(join(sourceDir, 'locale'))) {
+        cpSync(join(sourceDir, 'locale'), join(targetDir, 'locale'), { recursive: true })
+      }
+      symlinkSync(join(sourceDir, 'node_modules'), join(targetDir, 'node_modules'))
     }
     seedProfile(cleanHome, '.omnimux-dev', devOnlySet)
     const manifestBefore = readManifest(cleanHome, '.omnimux-dev')
@@ -228,7 +240,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       assert.equal(existsSync(join(cleanRunner, 'plugins', name, 'lib', 'client.js')), false)
     }
 
-    writeFileSync(join(cleanRunner, '.gitignore'), 'lib/\n')
+    writeFileSync(join(cleanRunner, '.gitignore'), 'lib/\nnode_modules/\n')
     initRunner(cleanRunner)
     const result = spawnSync('bash', [join(cleanRunner, 'scripts/sync-to-app.sh')], {
       cwd: cleanRunner,
@@ -250,7 +262,13 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       assert.ok(existsSync(join(profileDir(cleanHome, '.omnimux-dev'), 'node_modules', name)))
     }
     for (const name of devOnlySet) {
-      assert.ok(existsSync(join(cleanRunner, 'plugins', name, 'lib', 'client.js')), `${name} client build must run during default sync`)
+      const builtClientPath = join(cleanRunner, 'plugins', name, 'lib', 'client.js')
+      const materializedClientPath = join(profileDir(cleanHome, '.omnimux-dev'), '.materialize-snapshots/plugins', name, 'lib', 'client.js')
+      assert.ok(existsSync(builtClientPath), `${name} real build-client.mjs must produce lib/client.js`)
+      assert.ok(existsSync(materializedClientPath), `${name} built lib/client.js must materialize into Dev profile`)
+      const bundleText = readFileSync(materializedClientPath, 'utf8')
+      assert.ok(bundleText.includes(`id: "${name}"`), `${materializedClientPath} must wrap ${name}`)
+      assert.ok(bundleText.includes(`${name}-entry`), `${materializedClientPath} must include updated entryId`)
     }
     assert.equal(readChannel(cleanHome, '.omnimux-dev'), 'development')
   })
