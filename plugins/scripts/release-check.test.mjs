@@ -441,6 +441,17 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
     } finally {
       rmSync(enotdirRoot, { recursive: true, force: true })
     }
+
+    const brokenManifestRoot = mkdtempSync(join(tmpdir(), 'release-check-bad-pkg-'))
+    try {
+      mkdirSync(join(brokenManifestRoot, 'app', 'config'), { recursive: true })
+      mkdirSync(join(brokenManifestRoot, 'plugins', 'plugins', 'omnimux'), { recursive: true })
+      writeFileSync(join(brokenManifestRoot, 'app', 'config', 'plugin-tiers.json'), JSON.stringify(VALID_TIERS))
+      writeFileSync(join(brokenManifestRoot, 'plugins', 'plugins', 'omnimux', 'package.json'), '{ malformed')
+      assert.throws(() => listPublishablePackages(brokenManifestRoot), SyntaxError)
+    } finally {
+      rmSync(brokenManifestRoot, { recursive: true, force: true })
+    }
   } finally {
     rmSync(brokenDiskRoot, { recursive: true, force: true })
   }
