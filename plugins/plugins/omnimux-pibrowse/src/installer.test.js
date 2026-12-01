@@ -431,7 +431,69 @@ test('cancelInstall aborts active downloading only, cleans temp file, and resets
     assert.notEqual(seenDestPaths[0], seenDestPaths[1], 'each attempt must use a distinct download archive path')
     assert.equal(retryInstaller.getStatus().core.status, 'installed')
     const leftoverFiles = await readdir(paths.downloadsDir)
-    assert.equal(leftoverFiles.some((f) => seenDestPaths.some((p) => p.endsWith('/' + f))), false, 'retry temp archives must be cleaned up')
+    assert.deepEqual(
+      leftoverFiles.filter((f) => f.startsWith('run-') || f.includes('.part.')),
+      [],
+      'no run-* archives or .part.* files may remain after cancel+retry',
+    )
+
+    // Post-rename final-archive unwind of Run A must NOT delete Run B's archive during Run B's extraction
+    let releaseRunA
+    let releaseRunBExtract
+    let inRunBExtract = false
+    let runBContent = ''
+    let dlCall2 = 0
+    const seenPaths2 = []
+    const postRenameInstaller = createInstaller({
+      paths,
+      configStore,
+      platform: 'darwin',
+      arch: 'arm64',
+      downloadFileImpl: async (dlOpts) => {
+        const call = ++dlCall2
+        seenPaths2.push(dlOpts.destPath)
+        if (call === 1) {
+          await writeFile(dlOpts.destPath, 'run-a-renamed-archive')
+          await new Promise((resolve) => { releaseRunA = resolve })
+          return { path: dlOpts.destPath, sha256: '0'.repeat(64), sizeBytes: 21 }
+        }
+        await writeFile(dlOpts.destPath, 'run-b-bytes')
+        return { path: dlOpts.destPath, sha256: '0'.repeat(64), sizeBytes: 11 }
+      },
+      execFileImpl: async (_file, args) => {
+        if (args[0] === 'install-core') {
+          inRunBExtract = true
+          await new Promise((resolve) => { releaseRunBExtract = resolve })
+          runBContent = await readFile(args[1], 'utf8')
+        }
+        return { stdout: '', stderr: '' }
+      },
+    })
+    const pRunA = postRenameInstaller.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 40 && !releaseRunA; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    assert.deepEqual(postRenameInstaller.cancelInstall('core').cancelled, ['core'])
+    const pRunB = postRenameInstaller.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 40 && !inRunBExtract; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    assert.equal(inRunBExtract, true)
+    releaseRunA()
+    await assert.rejects(() => pRunA, (err) => err.code === 'download-cancelled')
+    await assert.rejects(() => access(seenPaths2[0]))
+
+    releaseRunBExtract()
+    const runBOut = await pRunB
+    assert.equal(runBOut.ok, true)
+    assert.equal(runBContent, 'run-b-bytes')
+    assert.notEqual(seenPaths2[0], seenPaths2[1])
+    const postLeftover = await readdir(paths.downloadsDir)
+    assert.deepEqual(
+      postLeftover.filter((f) => f.startsWith('run-') || f.includes('.part.')),
+      [],
+      'no run-* archives or .part.* files may remain after post-rename cancel+retry',
+    )
   } finally {
     await rm(tmp, { recursive: true, force: true })
   }
