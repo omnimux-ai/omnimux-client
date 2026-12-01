@@ -15,14 +15,18 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
+  open as fsOpen,
   openSync,
+  read as fsRead,
   readdirSync,
   readSync,
   realpathSync,
   renameSync,
   statSync,
   unlinkSync,
+  write as fsWrite,
   writeSync,
+  writev as fsWritev,
 } from 'node:fs'
 import { statfsSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -52,6 +56,22 @@ const DEFAULT_FS = {
   unlinkSync,
   writeSync,
   statfsSync,
+}
+
+/**
+ * Custom fs adapter for streams that borrow a caller-owned fd.
+ * Node's `autoClose: false` only skips close on natural end/finish; calling
+ * `.destroy()` (directly or via `pipeline()` abort) still dispatches an async
+ * `fs.close(fd)` on libuv, racing with synchronous `closeSync` and fd reuse.
+ */
+const BORROWED_FD_FS = {
+  open: fsOpen,
+  read: fsRead,
+  write: fsWrite,
+  writev: fsWritev,
+  close(_fd, callback) {
+    callback(null)
+  },
 }
 
 /**
@@ -521,17 +541,18 @@ async function copyOneFile(sourceAbs, destAbs, fs, opts = {}) {
       tmpIdentity = opened.identity
       verifyDestDirUnchangedSync(destDir, opts.vaultRoot, fs, opts.trustedRoot, verifiedDestDir)
       assertOwnedTempPathSync(tmp, tmpIdentity, fs)
-      write = (fs.createWriteStream ?? createWriteStream)('', { fd: tmpFd, autoClose: false })
+      write = (fs.createWriteStream ?? createWriteStream)('', { fd: tmpFd, autoClose: false, fs: BORROWED_FD_FS })
     }
     const useVerifiedFd = typeof opts.sourceFd === 'number'
     read = useVerifiedFd
-      ? createReadStream('', { fd: opts.sourceFd, autoClose: false, start: 0 })
+      ? createReadStream('', { fd: opts.sourceFd, autoClose: false, start: 0, fs: BORROWED_FD_FS })
       : (fs.createReadStream ? fs.createReadStream(sourceAbs) : createReadStream(sourceAbs))
     await pipeline(read, write)
     if (tmpFd !== null) {
       syncTempFdBestEffort(tmpFd, fs)
-      closer(tmpFd)
+      const fdToClose = tmpFd
       tmpFd = null
+      closer(fdToClose)
     }
     if (opts.useCustomWriteStream) {
       if (typeof fs.lstatSync === 'function') {
@@ -762,8 +783,9 @@ function copyTreeSync(sourceAbs, destAbs, fs, opts = {}) {
           }
         }
         syncTempFdBestEffort(tmpFd, fs)
-        closer(tmpFd)
+        const fdToClose = tmpFd
         tmpFd = null
+        closer(fdToClose)
       }
       publishOwnedTempSync(
         tmp,
