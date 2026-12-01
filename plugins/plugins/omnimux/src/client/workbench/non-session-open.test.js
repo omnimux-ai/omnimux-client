@@ -803,3 +803,38 @@ test('零会话工作区并发连点只创建一条会话；有工作区但缺 s
   assert.equal(okNoCreate, false)
   assert.equal(envNoCreate.doc.getElementById('omnimux-workbench-needs-session'), null, '已有工作区时不得误弹添加工作区提示')
 })
+
+test('同会话干净首页（右栏关闭）点击「技能/专家」仍等待异步挂载的全屏按钮并稳定进入全屏', async () => {
+  let fullscreenClicks = 0
+  const env = createHostHarness({
+    initialMounted: 's-clean',
+    sessionIds: ['s-clean'],
+    sessionsById: { 's-clean': { id: 's-clean', updatedAt: 2000 } },
+    workspaces: [{ workspaceId: 'ws-1', path: '/work/a', sessionIds: ['s-clean'] }],
+    domBody: '<div class="dshDesktopFrame"></div>',
+    onOpenTab({ seed, scope, setSidebarSnapshot }) {
+      setSidebarSnapshot({ sessionId: scope.sessionId, state: makeState([{ id: seed.id, type: seed.type }]) })
+      // 同会话无需切会话（needsNavigation = false），宿主右栏按钮在 20ms 后挂载
+      setTimeout(() => {
+        const frame = env.doc.querySelector('.dshDesktopFrame')
+        if (!frame) return
+        const panel = env.doc.createElement('div')
+        panel.setAttribute('data-sidebar-right-panel', 'push')
+        panel.setAttribute('data-sidebar-right-open', '')
+        const btn = env.doc.createElement('button')
+        btn.setAttribute('data-sidebar-right-mode', 'fullscreen')
+        btn.addEventListener('click', () => {
+          fullscreenClicks += 1
+          panel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+        })
+        panel.appendChild(btn)
+        frame.appendChild(panel)
+      }, 20)
+      return undefined
+    },
+  })
+
+  const ok = await env.api.open({ tabId: 'omnimux-market:plaza', title: '技能/专家', timeoutMs: 500 })
+  assert.equal(ok, true)
+  assert.equal(fullscreenClicks, 1, '同会话从右栏关闭态打开业务页必须等待并点击全屏按钮，不得落成分屏')
+})

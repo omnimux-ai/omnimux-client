@@ -155,7 +155,6 @@ export function renderRegularSection(opts) {
   const hotPicksTitle = safeTr('workshop.hotPicks', isEn ? 'HOT PICKS' : '热门精选');
   const newArrivalsTitle = safeTr('workshop.newArrivals', isEn ? 'NEW ARRIVALS' : '新品上市');
   const exploreMoreTitle = safeTr('workshop.exploreMore', isEn ? 'EXPLORE MORE' : '探索更多');
-  const viewAllText = safeTr('workshop.viewAll', isEn ? 'View All >' : '查看全部 >');
 
   // 默认「全部」分类状态：按用户要求置顶「热门精选」、「新品上市」（各保持 5 个），其余展示在「探索更多」
   if (isAllCategory) {
@@ -175,7 +174,7 @@ export function renderRegularSection(opts) {
       // 1. 热门精选（置顶首屏 1:1 对齐 HOT PICKS，保持 5 个排满一行）
       hotPicks.length > 0 ? h('section', { className: 'featured-section', 'aria-label': hotPicksTitle },
         h('div', { className: 'featured-title-bar', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' } },
-          h('h2', { className: 'featured-title', style: { margin: 0, fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--dsw-alias-label-caption, rgba(255,255,255,0.45))' } }, hotPicksTitle),
+          h('h2', { className: 'featured-title omx-plaza-section-title' }, hotPicksTitle),
         ),
         h('div', { className: 'featured-grid cards-grid' },
           hotPicks.map((item, idx) => renderFeaturedCard(item, { tr, onOpen: setOpen, onTry: safeTrySkillInSession, cardIndex: idx })),
@@ -185,25 +184,7 @@ export function renderRegularSection(opts) {
       // 2. 新品上市（置顶次屏 1:1 对齐 NEW ARRIVALS，只显示前 5 个排满一行）
       newArrivals.length > 0 ? h('section', { className: 'featured-section', 'aria-label': newArrivalsTitle },
         h('div', { className: 'featured-title-bar', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' } },
-          h('h2', { className: 'featured-title', style: { margin: 0, fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--dsw-alias-label-caption, rgba(255,255,255,0.45))' } }, newArrivalsTitle),
-          h('button', {
-            type: 'button',
-            className: 'see-all-btn',
-            style: { background: 'transparent', border: 'none', color: 'var(--dsw-alias-label-caption, rgba(255,255,255,0.45))', cursor: 'pointer', fontSize: '12px' },
-            onClick: () => {
-              if (typeof document !== 'undefined') {
-                const target = document.querySelector('[data-omx-section="explore-more"]');
-                if (!target) return;
-                const scroller = target.closest('.omx-stage-scroll, .sh-plaza-body');
-                if (scroller && typeof scroller.scrollTo === 'function') {
-                  const targetTop = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 116;
-                  scroller.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-                } else {
-                  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }
-              }
-            },
-          }, viewAllText),
+          h('h2', { className: 'featured-title omx-plaza-section-title' }, newArrivalsTitle),
         ),
         h('div', { className: 'featured-grid cards-grid' },
           newArrivals.map((item, idx) => renderFeaturedCard(item, { tr, onOpen: setOpen, onTry: safeTrySkillInSession, cardIndex: 5 + idx })),
@@ -214,7 +195,7 @@ export function renderRegularSection(opts) {
       h('section', { className: 'regular-section', 'aria-label': exploreMoreTitle, 'data-omx-section': 'explore-more' },
         h('div', { className: 'regular-header', style: { marginBottom: '14px' } },
           h('div', { className: 'regular-title-row' },
-            h('span', { style: { fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: '700', color: 'var(--dsw-alias-label-caption, rgba(255,255,255,0.45))' } }, exploreMoreTitle),
+            h('span', { className: 'omx-plaza-section-title' }, exploreMoreTitle),
             h('span', { className: 'regular-title-count' }, String(exploreMore.length || regularItems.length)),
           ),
         ),
@@ -315,7 +296,7 @@ export function renderRegularSection(opts) {
   return h('section', { className: 'regular-section', 'aria-label': singleCategoryTitle },
     h('div', { className: 'regular-header', style: { marginBottom: '14px' } },
       h('div', { className: 'regular-title-row' },
-        h('span', { style: { fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: '700', color: 'var(--dsw-alias-label-caption, rgba(255,255,255,0.45))' } }, singleCategoryTitle),
+        h('span', { className: 'omx-plaza-section-title' }, singleCategoryTitle),
         h('span', { className: 'regular-title-count' }, String(regularItems.length)),
       ),
     ),

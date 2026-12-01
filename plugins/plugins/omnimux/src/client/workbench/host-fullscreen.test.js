@@ -17,6 +17,7 @@ import {
   enterHostRightSidebarFullscreen,
   findHostFullscreenEnterButton,
   isHostRightSidebarFullscreen,
+  resetHostFullscreenGuardForTests,
 } from './host-fullscreen.js'
 
 const previousWindow = globalThis.window
@@ -246,4 +247,50 @@ test('面板自身的 aria-hidden 等同隐藏，不参与在屏判定', () => {
   const doc = setupDom('<div data-sidebar-right-panel="fullscreen" data-sidebar-right-open aria-hidden="true"></div>')
   assert.equal(isHostRightSidebarFullscreen(doc), false)
   assert.equal(findHostRightPanel(doc), null)
+})
+
+test('同帧连续两次调用 exitHostRightSidebarFullscreen 仅触发一次 toggle 按钮点击，微任务后恢复可用', async () => {
+  const doc = setupDom(fullscreenPanel('<button data-sidebar-right-mode="push" id="exit"></button>'))
+  const panel = doc.querySelector('[data-sidebar-right-panel]')
+  let clicked = 0
+  // 模拟宿主异步 React toggle：首帧提交前属性不立即翻转，连点两次会 true → false → true 抵消
+  doc.getElementById('exit').addEventListener('click', () => {
+    clicked += 1
+    if (clicked % 2 === 1) {
+      queueMicrotask(() => panel.setAttribute('data-sidebar-right-panel', 'push'))
+    } else {
+      panel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+    }
+  })
+
+  assert.equal(exitHostRightSidebarFullscreen(doc), true)
+  assert.equal(exitHostRightSidebarFullscreen(doc), true)
+  assert.equal(clicked, 1, '同一同步帧内重复 exit 不得二次点击造成抵消')
+
+  // 微任务提交之后恢复全屏，应允许用户再次显式退出
+  await Promise.resolve()
+  panel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+  assert.equal(exitHostRightSidebarFullscreen(doc), true)
+  assert.equal(clicked, 2)
+
+  // resetHostFullscreenGuardForTests 应立即清除微任务幂等锁
+  assert.equal(exitHostRightSidebarFullscreen(doc), true)
+  assert.equal(clicked, 2, '同步重复仍被抑制')
+  resetHostFullscreenGuardForTests(doc)
+  assert.equal(exitHostRightSidebarFullscreen(doc), true)
+  assert.equal(clicked, 3, '清理守卫后立即放行')
+})
+
+test('同帧连续两次调用 enterHostRightSidebarFullscreen 仅触发一次 toggle 按钮点击，微任务后恢复可用', async () => {
+  const doc = setupDom('<div data-sidebar-right-panel="push" data-sidebar-right-open><button data-sidebar-right-mode="fullscreen" id="enter"></button></div>')
+  let clicked = 0
+  doc.getElementById('enter').addEventListener('click', () => { clicked += 1 })
+
+  assert.equal(enterHostRightSidebarFullscreen(doc), true)
+  assert.equal(enterHostRightSidebarFullscreen(doc), true)
+  assert.equal(clicked, 1, '同一同步帧内重复 enter 不得二次点击造成抵消')
+
+  await Promise.resolve()
+  assert.equal(enterHostRightSidebarFullscreen(doc), true)
+  assert.equal(clicked, 2, '微任务结束后允许下一次显式进入全屏')
 })

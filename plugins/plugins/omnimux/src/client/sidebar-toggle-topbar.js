@@ -363,8 +363,13 @@ export function syncLeftCollapsedHtmlAttr(doc) {
   } else if (explicitLeftCollapseIntent === false) {
     if (isDragging && collapsed) collapsed = false
   }
-  if (collapsed) root.setAttribute(LEFT_COLLAPSED_HTML_ATTR, '')
-  else root.removeAttribute(LEFT_COLLAPSED_HTML_ATTR)
+  if (collapsed) {
+    if (!root.hasAttribute(LEFT_COLLAPSED_HTML_ATTR)) {
+      root.setAttribute(LEFT_COLLAPSED_HTML_ATTR, '')
+    }
+  } else if (root.hasAttribute(LEFT_COLLAPSED_HTML_ATTR)) {
+    root.removeAttribute(LEFT_COLLAPSED_HTML_ATTR)
+  }
   return collapsed
 }
 
@@ -1249,7 +1254,8 @@ export function applyTopbarToggleCssVars(doc, geom = {}) {
   // 本产品要求「收起即完全收起」，故 layout.collapsed 为真时一律镜像 0（Issue #2077）。
   const expandedRailWidth = (nativeFrame ? readShellRailWidthPx(doc) : null)
     ?? Math.max(0, layout.leftRailW || 280)
-  const sidebarWidth = layout.collapsed ? 0 : expandedRailWidth
+  const inBusinessView = readNavRailWidthPx(doc) > 0 && root.getAttribute('data-omnimux-nav-view') === 'business'
+  const sidebarWidth = (layout.collapsed || inBusinessView) ? 0 : expandedRailWidth
   root.style.setProperty('--omnimux-sidebar-width', `${sidebarWidth}px`)
   const convW = layout.conversationWidth ?? CONVERSATION_WIDTH_FALLBACK_PX
   // 幂等写：几何不变时跳过，避免与外壳 `style` 观察者形成自激回路（E-2 / 禁改清单 §5）。
@@ -1678,14 +1684,20 @@ html[data-omnimux-nav-rail-active="1"] [class*="_panel"][data-sidebar-right-pane
   left: calc(var(--omnimux-nav-rail-width, 52px) + var(--omnimux-sidebar-width, 280px)) !important;
   width: calc(100vw - var(--omnimux-nav-rail-width, 52px) - var(--omnimux-sidebar-width, 280px)) !important;
 }
-html[data-omnimux-nav-rail-active="1"][data-omnimux-left-collapsed] [data-sidebar-right-panel="fullscreen"],
-html[data-omnimux-nav-rail-active="1"][data-omnimux-left-collapsed] [class*="_panel"][data-sidebar-right-panel="fullscreen"],
-html[data-omnimux-nav-rail-active="1"] [class*="frame"][data-sidebar-collapsed] [data-sidebar-right-panel="fullscreen"],
-html[data-omnimux-nav-rail-active="1"] [class*="frame"][data-sidebar-collapsed] [class*="_panel"][data-sidebar-right-panel="fullscreen"],
-html[data-omnimux-nav-rail-active="1"] .dshDesktopFrame[data-sidebar-collapsed] [data-sidebar-right-panel="fullscreen"],
-html[data-omnimux-nav-rail-active="1"] .dshDesktopFrame[data-sidebar-collapsed] [class*="_panel"][data-sidebar-right-panel="fullscreen"] {
+html[data-omnimux-nav-rail-active="1"]:not([data-omnimux-nav-view="business"])[data-omnimux-left-collapsed] [data-sidebar-right-panel="fullscreen"],
+html[data-omnimux-nav-rail-active="1"]:not([data-omnimux-nav-view="business"])[data-omnimux-left-collapsed] [class*="_panel"][data-sidebar-right-panel="fullscreen"],
+html[data-omnimux-nav-rail-active="1"]:not([data-omnimux-nav-view="business"]) [class*="frame"][data-sidebar-collapsed] [data-sidebar-right-panel="fullscreen"],
+html[data-omnimux-nav-rail-active="1"]:not([data-omnimux-nav-view="business"]) [class*="frame"][data-sidebar-collapsed] [class*="_panel"][data-sidebar-right-panel="fullscreen"],
+html[data-omnimux-nav-rail-active="1"]:not([data-omnimux-nav-view="business"]) .dshDesktopFrame[data-sidebar-collapsed] [data-sidebar-right-panel="fullscreen"],
+html[data-omnimux-nav-rail-active="1"]:not([data-omnimux-nav-view="business"]) .dshDesktopFrame[data-sidebar-collapsed] [class*="_panel"][data-sidebar-right-panel="fullscreen"] {
   left: auto !important;
   width: calc(100vw - var(--omnimux-nav-rail-width, 52px) - var(--omnimux-sidebar-width, 0px)) !important;
+}
+html[data-omnimux-nav-rail-active="1"][data-omnimux-nav-view="business"] [data-sidebar-right-panel="fullscreen"],
+html[data-omnimux-nav-rail-active="1"][data-omnimux-nav-view="business"] [class*="_panel"][data-sidebar-right-panel="fullscreen"] {
+  left: var(--omnimux-nav-rail-width, 52px) !important;
+  width: calc(100vw - var(--omnimux-nav-rail-width, 52px)) !important;
+  border-left: none !important;
 }
 html[data-omnimux-nav-rail-active="1"]:not([data-omnimux-nav-view="business"])[data-omnimux-left-collapsed] [data-sidebar-right-panel="fullscreen"] [data-dockkit-strip],
 html[data-omnimux-nav-rail-active="1"]:not([data-omnimux-nav-view="business"])[data-omnimux-left-collapsed] [data-sidebar-right-panel="fullscreen"] [class*="_tabStrip"],

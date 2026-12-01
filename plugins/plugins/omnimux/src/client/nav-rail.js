@@ -51,7 +51,6 @@ import {
   hostDocument,
   hostWindow,
 } from './workbench/host-adapter.js'
-import { exitHostRightSidebarFullscreen } from './workbench/host-fullscreen.js'
 import {
   readFreshRailActivation,
   requestRailActivationSync,
@@ -761,8 +760,27 @@ export function computeCurrentNavRailState(doc = resolveDoc(), pinnedMoreIds) {
   })
 }
 
+const SECONDARY_COLLAPSE_PENDING_MS = 400
+const pendingSecondaryCollapseClicks = new WeakMap()
+
+function getPendingSecondaryCollapse(doc) {
+  if (!doc || typeof doc !== 'object') return null
+  const entry = pendingSecondaryCollapseClicks.get(doc)
+  if (!entry) return null
+  if (entry.until > Date.now()) return entry
+  pendingSecondaryCollapseClicks.delete(doc)
+  return null
+}
+
+function clearPendingSecondaryCollapse(doc) {
+  if (doc && typeof doc === 'object') {
+    pendingSecondaryCollapseClicks.delete(doc)
+  }
+}
+
 /**
  * 同步设置次级 Agent 会话栏的折叠态，不误翻用户原有状态。
+ * 含异步提交窗口防重入守卫：宿主侧栏 toggle 异步提交前不会二次点击造成 `false → true → false` 抵消。
  * @param {Document} doc
  * @param {boolean} collapsed
  * @returns {boolean}
@@ -773,11 +791,25 @@ export function setSecondarySidebarCollapsed(doc, collapsed) {
   setExplicitLeftCollapseIntent(targetCollapsed)
   const shellCollapsed = isLeftSidebarCollapsed(doc)
   const domCollapsed = doc.documentElement.hasAttribute(LEFT_COLLAPSED_HTML_ATTR)
-  if (shellCollapsed !== targetCollapsed) {
+  if (shellCollapsed === targetCollapsed) {
+    clearPendingSecondaryCollapse(doc)
+  } else {
+    const pending = getPendingSecondaryCollapse(doc)
+    if (pending && pending.target === targetCollapsed) {
+      if (domCollapsed !== targetCollapsed) {
+        syncLeftCollapsedHtmlAttr(doc)
+        ensureSidebarToggleTopbar(doc, { allowBodyFallback: targetCollapsed })
+      }
+      return false
+    }
     const marked = doc.querySelector(`[${SIDEBAR_ORIGINAL_TOGGLE_ATTR}="1"]`)
     const official = marked || findVisibleOfficialSidebarToggle(doc) || findOfficialSidebarToggle(doc)
     if (official) {
       triggerClick(official)
+      pendingSecondaryCollapseClicks.set(doc, {
+        target: targetCollapsed,
+        until: Date.now() + SECONDARY_COLLAPSE_PENDING_MS,
+      })
       syncLeftCollapsedHtmlAttr(doc)
       ensureSidebarToggleTopbar(doc, { allowBodyFallback: targetCollapsed })
       return true
@@ -788,6 +820,29 @@ export function setSecondarySidebarCollapsed(doc, collapsed) {
     ensureSidebarToggleTopbar(doc, { allowBodyFallback: targetCollapsed })
     return true
   }
+  return false
+}
+
+const HOME_EXIT_TRANSITION_MS = 400
+const homeExitTransitionUntil = new WeakMap()
+
+function markHomeExitTransition(doc) {
+  if (doc && typeof doc === 'object') {
+    homeExitTransitionUntil.set(doc, Date.now() + HOME_EXIT_TRANSITION_MS)
+  }
+}
+
+function clearHomeExitTransition(doc) {
+  if (doc && typeof doc === 'object') {
+    homeExitTransitionUntil.delete(doc)
+  }
+}
+
+function isHomeExitTransitionActive(doc) {
+  if (!doc || typeof doc !== 'object') return false
+  const until = homeExitTransitionUntil.get(doc) || 0
+  if (until > Date.now()) return true
+  if (until) homeExitTransitionUntil.delete(doc)
   return false
 }
 
@@ -825,18 +880,15 @@ export function activateHomeView(doc = resolveDoc()) {
   const currentState = computeCurrentNavRailState(doc)
   let exitedFullscreen = false
   if (currentState.view === 'business') {
-    try {
-      exitedFullscreen = Boolean(exitHostRightSidebarFullscreen(doc))
-    } catch (error) {
-      console.debug('[omnimux-nav-rail] exitHostRightSidebarFullscreen on Home click failed', error)
-    }
+    markHomeExitTransition(doc)
     try {
       setWorkbenchFocus('chat', undefined, {}, undefined, { persistUserIntent: false })
     } catch (error) {
       console.debug('[omnimux-nav-rail] setWorkbenchFocus(chat) on Home click failed', error)
     }
     try {
-      ensureConversationVisible(doc, win?.__omnimuxWorkbench, { sessionId: currentSessionId() })
+      const convResult = ensureConversationVisible(doc, win?.__omnimuxWorkbench, { sessionId: currentSessionId() })
+      exitedFullscreen = Boolean(convResult?.hostFullscreenExited)
     } catch (error) {
       console.debug('[omnimux-nav-rail] ensureConversationVisible on Home click failed', error)
     }
@@ -1265,9 +1317,11 @@ export function installNavRail(doc = resolveDoc()) {
   const syncOnboardingMode = () => {
     const onboarding = isNavRailOnboardingActive(doc)
     if (onboarding) {
-      root.removeAttribute(NAV_RAIL_ACTIVE_ATTR)
-      root.removeAttribute(NAV_RAIL_VIEW_ATTR)
-      root.style.setProperty(NAV_RAIL_WIDTH_VAR, '0px')
+      if (root.hasAttribute(NAV_RAIL_ACTIVE_ATTR)) root.removeAttribute(NAV_RAIL_ACTIVE_ATTR)
+      if (root.hasAttribute(NAV_RAIL_VIEW_ATTR)) root.removeAttribute(NAV_RAIL_VIEW_ATTR)
+      if (root.style.getPropertyValue(NAV_RAIL_WIDTH_VAR) !== '0px') {
+        root.style.setProperty(NAV_RAIL_WIDTH_VAR, '0px')
+      }
       rail.hidden = true
       closeFallbackMoreMenu()
       closePinContextMenu()
@@ -1276,8 +1330,13 @@ export function installNavRail(doc = resolveDoc()) {
       return true
     }
     rail.hidden = false
-    root.setAttribute(NAV_RAIL_ACTIVE_ATTR, '1')
-    root.style.setProperty(NAV_RAIL_WIDTH_VAR, `${NAV_RAIL_WIDTH_PX}px`)
+    if (root.getAttribute(NAV_RAIL_ACTIVE_ATTR) !== '1') {
+      root.setAttribute(NAV_RAIL_ACTIVE_ATTR, '1')
+    }
+    const railWidthValue = `${NAV_RAIL_WIDTH_PX}px`
+    if (root.style.getPropertyValue(NAV_RAIL_WIDTH_VAR) !== railWidthValue) {
+      root.style.setProperty(NAV_RAIL_WIDTH_VAR, railWidthValue)
+    }
     return false
   }
 
@@ -1292,7 +1351,16 @@ export function installNavRail(doc = resolveDoc()) {
       root.setAttribute(NAV_RAIL_VIEW_ATTR, state.view)
     }
 
-    // 边缘触发次级会话栏自动收起，绝不在同态下覆盖用户手动折叠/展开操作
+    // 若宿主已异步提交预期折叠态，立即释放防重入窗口，以便后续真实外部展开能瞬时自愈
+    const pendingCollapse = getPendingSecondaryCollapse(doc)
+    if (pendingCollapse && isLeftSidebarCollapsed(doc) === pendingCollapse.target) {
+      clearPendingSecondaryCollapse(doc)
+    }
+
+    // 边缘触发次级会话栏自动收起，并在 business 视图下兜底保持折叠态，绝不滞留 280px 空洞
+    if (state.view !== 'business') {
+      clearHomeExitTransition(doc)
+    }
     if (prevView !== state.view) {
       const leavingHome = prevView === 'home' || prevView === null
       if (state.view === 'business' && leavingHome) {
@@ -1301,6 +1369,8 @@ export function installNavRail(doc = resolveDoc()) {
         ensureSidebarToggleTopbar(doc, { allowBodyFallback: isLeftSidebarCollapsed(doc) })
       }
       prevView = state.view
+    } else if (state.view === 'business' && !isLeftSidebarCollapsed(doc) && !isHomeExitTransitionActive(doc)) {
+      setSecondarySidebarCollapsed(doc, true)
     }
     if (state.view === 'home' && !prevSplit && state.isSplit) {
       setSecondarySidebarCollapsed(doc, true)
@@ -1531,6 +1601,7 @@ export function installNavRail(doc = resolveDoc()) {
     const pinnedId = btn.getAttribute('data-omnimux-rail-pinned')
     if (pinnedId) {
       closeFallbackMoreMenu()
+      clearHomeExitTransition(doc)
       const entry = renderedPinnedEntries.find((item) => item.pinId === pinnedId)
       if (entry) {
         activatePinnedShortcut(doc, entry)
@@ -1549,6 +1620,7 @@ export function installNavRail(doc = resolveDoc()) {
     const pinnedItem = NAV_RAIL_TOP_ITEMS.find((entry) => entry.id === id && entry.tabId)
     if (pinnedItem) {
       closeFallbackMoreMenu()
+      clearHomeExitTransition(doc)
       activatePinnedEntry(pinnedItem.entryId, pinnedItem.tabId, pinnedItem.label)
       requestRailActivationSync()
       syncAll()
@@ -1715,6 +1787,7 @@ export function installNavRail(doc = resolveDoc()) {
         attributeFilter: [
           'data-global-panel',
           'inert',
+          'data-sidebar-collapsed',
           'data-sidebar-right-panel',
           'data-sidebar-right-open',
           'data-sidebar-right-mode',
@@ -1753,6 +1826,8 @@ export function installNavRail(doc = resolveDoc()) {
     footerObserver = null
     stopFooterWaitObserver()
     observedFooter = null
+    clearPendingSecondaryCollapse(doc)
+    clearHomeExitTransition(doc)
     rail.remove()
     tooltip.remove()
     doc.getElementById(NAV_RAIL_STYLE_ID)?.remove()

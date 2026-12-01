@@ -17,6 +17,7 @@
 import { hostDocument } from './host-adapter.js'
 import { isHostRightSidebarFullscreen } from './host-fullscreen.js'
 import {
+  CONVERSATION_COLLAPSED_ATTR,
   applyConversationCollapsedAttr,
   readConversationCollapsedFromDom,
 } from '../conversation-collapse.js'
@@ -88,6 +89,9 @@ export function installFullscreenCollapseSync(doc = hostDocument()) {
     // 不得触发重算，否则会把用户手动收起的会话栏顶开。
     const relevant = records.some((record) => {
       const name = record.attributeName
+      if (name === CONVERSATION_COLLAPSED_ATTR) {
+        return isHostRightSidebarFullscreen(doc) && !readConversationCollapsedFromDom(doc)
+      }
       if (name === 'hidden' || name === 'aria-hidden') {
         const target = record.target
         return Boolean(target && typeof target.hasAttribute === 'function' && target.hasAttribute('data-sidebar-right-session'))
@@ -111,6 +115,7 @@ export function installFullscreenCollapseSync(doc = hostDocument()) {
       'data-rightbar-fullscreen',
       'hidden',
       'aria-hidden',
+      CONVERSATION_COLLAPSED_ATTR,
       FULLSCREEN_COLLAPSE_SNAPSHOT_ATTR,
     ],
   })

@@ -7,6 +7,7 @@ import {
 } from './geometry.js'
 import {
   tagWorkbenchPanel,
+  WORKBENCH_SPLIT_MIN_CSS,
 } from './split-layout.js'
 
 test('findWorkbenchPanelElement strictly ignores .dshDesktopFrame when frame carries data-dragging', () => {
@@ -41,4 +42,7 @@ test('findWorkbenchPanelElement strictly ignores .dshDesktopFrame when frame car
   tagWorkbenchPanel(doc)
   assert.equal(frame.hasAttribute(WORKBENCH_PANEL_ATTR), false, 'frame must not retain WORKBENCH_PANEL_ATTR')
   assert.equal(panel.hasAttribute(WORKBENCH_PANEL_ATTR), true, 'panel should receive WORKBENCH_PANEL_ATTR')
+
+  // 3. WORKBENCH_SPLIT_MIN_CSS must exclude fullscreen panels so project->market switches cannot squeeze to split max-width
+  assert.match(WORKBENCH_SPLIT_MIN_CSS, /\[data-omnimux-workbench-panel\]:not\(\[data-sidebar-right-panel="fullscreen"\]\)/)
 })
