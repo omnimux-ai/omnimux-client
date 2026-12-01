@@ -24,7 +24,7 @@
 2. **语义化版本**：
    - `alpha`（仅本地研发内测）保持 `0.1.x` 起步，同时声明 `"private": true`，由 [npm 发布检查](../plugins/scripts/release-check.mjs) 和 [跨仓对齐门禁](../app/scripts/plugin-tiers.mjs) 拦截发布。
    - `beta` 与 `preview` 采用标准语义化版本（修订缺陷递增 Patch，向后兼容能力增强递增 Minor，破坏性契约变更递增 Major）。对同一已发布 `<name>@<version>` 禁止重复发布；仅通过发布工作流的标签或发布矩阵按单包递进。
-3. **依赖边界**：进入 npm 可发布集合的插件，其运行依赖不得使用 `link:`、`file:`、`workspace:*`、`git+` 或本地路径说明符（发布前由 `release-check.mjs` 检查）。
+3. **依赖边界**：进入 npm 可发布集合的插件，其运行依赖（`dependencies` / `optionalDependencies` / `peerDependencies`）不得使用 `file:`、`link:`、`portal:`、`workspace:` 或相对路径（`./`、`../`）说明符（发布前由 `release-check.mjs` 检查）。
 
 ## 阶段流转与下线清查清单
 

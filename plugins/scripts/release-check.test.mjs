@@ -432,6 +432,15 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
     assert.equal(missingTierResult.ok, false)
     assert.deepEqual(failedIds(missingTierResult), ['manifest'])
     assert.match(missingTierResult.results.find(item => item.id === 'manifest').message, /缺少分层配置文件/)
+
+    const enotdirRoot = mkdtempSync(join(tmpdir(), 'release-check-enotdir-'))
+    try {
+      mkdirSync(join(enotdirRoot, 'plugins'), { recursive: true })
+      writeFileSync(join(enotdirRoot, 'plugins', 'plugins'), 'not-a-directory\n')
+      assert.throws(() => listPublishablePackages(enotdirRoot), /ENOTDIR/)
+    } finally {
+      rmSync(enotdirRoot, { recursive: true, force: true })
+    }
   } finally {
     rmSync(brokenDiskRoot, { recursive: true, force: true })
   }

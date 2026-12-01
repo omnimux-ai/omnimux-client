@@ -171,8 +171,9 @@ export function listPublishablePackages(repoRoot) {
   let entries
   try {
     entries = readdirSync(pluginsRoot, { withFileTypes: true })
-  } catch {
-    return []
+  } catch (error) {
+    if (error?.code === 'ENOENT') return []
+    throw error
   }
   const tierReport = readNonPublishableTierPlugins(repoRoot, { fileExists: existsSync })
   if (!tierReport.ok) {
