@@ -52,4 +52,11 @@ if (!check) {
 run('dsh-version.mjs', ['--check'])
 run('bundle-lock.mjs', ['--check'])
 run('verify-docs-dsh-version.mjs', [])
+const tiersResult = spawnSync(process.execPath, [resolve(repoRoot, 'app', 'scripts', 'plugin-tiers.mjs'), '--check'], {
+  cwd: repoRoot,
+  stdio: 'inherit',
+})
+if ((tiersResult.status ?? 1) !== 0) {
+  process.exit(tiersResult.status ?? 1)
+}
 console.log('workspace-check: OK — root workspace metadata is consistent')

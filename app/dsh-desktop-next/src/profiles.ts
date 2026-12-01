@@ -39,7 +39,7 @@ export const NEXT_PACKAGE = fileURLToPath(new URL('../package.json', import.meta
 /** Legacy OmniMux Profile name used by the previous desktop shell (`<home>/profiles/omnimux`). */
 export const LEGACY_OMNIMUX_PROFILE = 'omnimux'
 const TIERS = PLUGIN_TIERS as {
-  tiers: { infrastructure: string[]; preview: string[]; beta: string[]; retired: string[] }
+  tiers: { infrastructure: string[]; preview: string[]; beta: string[]; alpha: string[]; retired: string[] }
 }
 
 export const OMNIMUX_PRODUCT_BUNDLES: readonly string[] = [
@@ -47,8 +47,12 @@ export const OMNIMUX_PRODUCT_BUNDLES: readonly string[] = [
   ...TIERS.tiers.preview,
 ]
 
-/** Plugins that must never be preinstalled: internal testing and retired builds. */
-export const OMNIMUX_WITHHELD_BUNDLES: readonly string[] = [...TIERS.tiers.beta, ...TIERS.tiers.retired]
+/** Plugins that must never be preinstalled: beta, local-dev alpha, and retired builds. */
+export const OMNIMUX_WITHHELD_BUNDLES: readonly string[] = [
+  ...TIERS.tiers.beta,
+  ...TIERS.tiers.alpha,
+  ...TIERS.tiers.retired,
+]
 
 export const WEB_BUNDLES = [...new Set([...PROFILE_TEMPLATES.web!.bundles, ...OMNIMUX_PRODUCT_BUNDLES])]
 const NEXT_BUNDLE_PATCH = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url))
