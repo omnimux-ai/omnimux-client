@@ -253,18 +253,12 @@ for PROFILE in "${PROFILES[@]}"; do
     return 1
   }
 
-  is_listed_product_plugin() {
+  is_product_plugin() {
     local candidate="$1"
     for known in "${PRODUCT_PLUGINS[@]}"; do
       [ "$known" = "$candidate" ] && return 0
     done
     return 1
-  }
-
-  is_product_plugin() {
-    local candidate="$1"
-    is_listed_product_plugin "$candidate" && return 0
-    [ -f "$PLUGINS_ROOT/$candidate/package.json" ]
   }
 
   syncs_all_plugins=1
@@ -328,7 +322,7 @@ for PROFILE in "${PROFILES[@]}"; do
   done
   while IFS= read -r retained_name; do
     [ -n "$retained_name" ] || continue
-    if [ "$retained_name" = "dsh-ui-kit" ] || is_listed_product_plugin "$retained_name"; then
+    if [ "$retained_name" = "dsh-ui-kit" ] || is_product_plugin "$retained_name"; then
       continue
     fi
     if [ "$RELEASE_CHANNEL" = "production" ] && is_alpha_plugin "$retained_name"; then

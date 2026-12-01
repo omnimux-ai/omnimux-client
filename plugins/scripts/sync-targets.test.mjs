@@ -986,6 +986,68 @@ describe('OmniMux Profile Target Selection Matrix', () => {
     }
   })
 
+  it('rejects unselected legacy node_modules self-references for unlisted source plugins and opt-in omnimux-bots', () => {
+    const cases = [
+      {
+        label: 'unlisted source plugin omnimux-viewer',
+        pluginName: 'omnimux-viewer',
+        dependencies: { 'omnimux-viewer': 'file:node_modules/omnimux-viewer' },
+        seedSourcePlugin: true,
+        expectedError: /非产品旧自引用 omnimux-viewer/,
+      },
+      {
+        label: 'opt-in plugin omnimux-bots',
+        pluginName: 'omnimux-bots',
+        dependencies: { 'omnimux-bots': 'file:node_modules/omnimux-bots' },
+        seedSourcePlugin: false,
+        expectedError: /未选中的旧物化依赖 omnimux-bots/,
+      },
+    ]
+    for (const testCase of cases) {
+      const legacyHome = join(tmpdir(), 'test-legacy-selfref-' + Date.now() + '-' + Math.random().toString(16).slice(2))
+      const legacyPlugins = join(legacyHome, 'plugins')
+      const profile = join(legacyHome, '.omnimux-dev', 'profiles', 'omnimux')
+      const legacyModuleDir = join(profile, 'node_modules', testCase.pluginName)
+
+      copySyncScripts(legacyHome)
+      const legacyGitPath = fakeGitPath(legacyHome, legacyHome, '')
+      cpSync(fixturePlugins, legacyPlugins, { recursive: true })
+      mkdirSync(legacyModuleDir, { recursive: true })
+      writeFileSync(join(legacyModuleDir, 'package.json'), JSON.stringify({ name: testCase.pluginName, version: '0.1.0', main: 'index.js' }, null, 2) + '\n')
+      writeFileSync(join(legacyModuleDir, 'index.js'), 'module.exports = {}\n')
+      if (testCase.seedSourcePlugin) {
+        const unlistedSrc = join(legacyPlugins, testCase.pluginName)
+        mkdirSync(unlistedSrc, { recursive: true })
+        writeFileSync(join(unlistedSrc, 'package.json'), JSON.stringify({ name: testCase.pluginName, version: '0.1.0', main: 'index.js' }, null, 2) + '\n')
+        writeFileSync(join(unlistedSrc, 'index.js'), 'module.exports = {}\n')
+      }
+      writeFileSync(join(profile, 'package.json'), JSON.stringify({
+        name: 'legacy-selfref-profile',
+        private: true,
+        dependencies: testCase.dependencies,
+        dsh: { profile: { bundles: [] } },
+      }, null, 2) + '\n')
+
+      try {
+        const manifestBefore = readFileSync(join(profile, 'package.json'), 'utf8')
+        const result = spawnSync('bash', [join(legacyHome, 'scripts', 'sync-stable.sh'), 'omnimux-video'], {
+          cwd: legacyHome,
+          env: {
+            ...syncEnv({ HOME: legacyHome, OMNIMUX_PLUGINS_DIR: legacyPlugins }),
+            PATH: `${legacyGitPath}:${process.env.PATH}`,
+          },
+          encoding: 'utf8',
+        })
+        assert.notEqual(result.status, 0, `${testCase.label} must fail closed`)
+        assert.match(result.stderr, testCase.expectedError, `${testCase.label} stderr must explain rejection`)
+        assert.equal(readFileSync(join(profile, 'package.json'), 'utf8'), manifestBefore, `${testCase.label} must not mutate profile`)
+        assert.equal(existsSync(join(profile, '.materialize-snapshots', 'plugins', 'omnimux-video')), false, `${testCase.label} must not write snapshot`)
+      } finally {
+        rmSync(legacyHome, { recursive: true, force: true })
+      }
+    }
+  })
+
   it('requires a missing kit before a named non-kit sync can retain a kit-dependent plugin', () => {
     const retainedHome = join(tmpdir(), 'test-retained-managed-kit-source-' + Date.now())
     const profile = join(retainedHome, '.omnimux-dev', 'profiles', 'omnimux')
