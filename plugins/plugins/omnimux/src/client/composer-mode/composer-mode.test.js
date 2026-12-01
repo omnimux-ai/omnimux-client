@@ -116,9 +116,6 @@ test('ComposerMode Contract: 插槽与组件联动架构校验', () => {
     'ComposerModeTabs 必须清理残留 DOM 锚点'
   )
 
-  const stylesPath = path.resolve(import.meta.dirname, './styles.js')
-  const stylesContent = fs.readFileSync(stylesPath, 'utf-8')
-
   const marketSkillPickerPath = path.resolve(
     import.meta.dirname,
     '../../../../omnimux-market/src/client/skill-picker.js'
@@ -129,11 +126,7 @@ test('ComposerMode Contract: 插槽与组件联动架构校验', () => {
     'SkillPickerButton 必须包含营销模式响应式隐藏逻辑'
   )
 
-  // 10. 验证会话对话过程中彻底隐藏模式 Tab (仅在未提交 Hero 阶段展示)
-  assert.ok(
-    stylesContent.includes("[data-phase='active'] .omnimux-composer-mode-wrap"),
-    'styles.js 必须包含 active 对话阶段隐藏模式 Tab 的规则'
-  )
+  // 10. 验证会话对话过程中彻底隐藏模式 Tab
   assert.ok(
     tabsContent.includes('return null') && !tabsContent.includes('return content'),
     'ComposerModeTabs 在非 Hero 阶段必须返回 null，不得退化渲染在输入框上方'

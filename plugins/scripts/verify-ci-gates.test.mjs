@@ -107,21 +107,21 @@ test('verify-plugin-boundaries closes ../omnimux/ and re-export blind spots with
 
   // Ratchet allows exact frozen (rel, specifier) pair but blocks any new specifier in the same file.
   const ratchet = new Map([
-    ['plugins/omnimux-assets/src/asset-hub/AssetHubCard.jsx', new Set(['../../../omnimux/src/client/components/library-flow/UniversalLibraryCard.jsx'])],
+    ['plugins/omnimux-assets/src/asset-hub/AssetHubGrid.jsx', new Set(['../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx'])],
   ])
   const ratchetedOk = checkSourceFileBoundaries({
-    rel: 'plugins/omnimux-assets/src/asset-hub/AssetHubCard.jsx',
+    rel: 'plugins/omnimux-assets/src/asset-hub/AssetHubGrid.jsx',
     plugin: 'omnimux-assets',
-    content: "import { UniversalLibraryCard } from '../../../omnimux/src/client/components/library-flow/UniversalLibraryCard.jsx'\n",
+    content: "import { UnifiedLibraryGrid } from '../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx'\n",
     baseline: ratchet,
   })
   strictEqual(ratchetedOk.length, 0)
 
   const ratchetNewSpecBlocked = checkSourceFileBoundaries({
-    rel: 'plugins/omnimux-assets/src/asset-hub/AssetHubCard.jsx',
+    rel: 'plugins/omnimux-assets/src/asset-hub/AssetHubGrid.jsx',
     plugin: 'omnimux-assets',
     content: [
-      "import { UniversalLibraryCard } from '../../../omnimux/src/client/components/library-flow/UniversalLibraryCard.jsx'",
+      "import { UnifiedLibraryGrid } from '../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx'",
       "import { somethingNew } from '../../../omnimux/src/client/workbench/geometry.js'",
     ].join('\n'),
     baseline: ratchet,

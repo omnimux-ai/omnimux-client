@@ -3,17 +3,6 @@ import { useEffect, useState } from 'react'
 // Read-only bundle inventory (PRD D1): install / remove actions live on the
 // Apps shelf cards. This Settings tab only lists what the omnimux profile
 // holds, including protected bundles.
-const page = {
-  padding: '16px 20px',
-  color: 'var(--dsw-text-primary, inherit)',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 12,
-  maxWidth: 560,
-}
-
-const muted = { color: 'var(--dsw-text-secondary, inherit)', lineHeight: 1.5, margin: 0 }
-const row = { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }
 
 /**
  * @param {{ t: (key: string) => string }} props

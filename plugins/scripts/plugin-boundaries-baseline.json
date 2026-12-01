@@ -2,9 +2,6 @@
   "schemaVersion": 1,
   "description": "Ratchet allowlist for pre-existing cross-plugin private imports (../omnimux/(src|lib)/ and re-exported cross-plugin private paths). Only removals are permitted; any new file or specifier fails verify-plugin-boundaries.",
   "entries": {
-    "plugins/omnimux-assets/src/asset-hub/AssetHubCard.jsx": [
-      "../../../omnimux/src/client/components/library-flow/UniversalLibraryCard.jsx"
-    ],
     "plugins/omnimux-assets/src/asset-hub/AssetHubGrid.jsx": [
       "../../../omnimux/src/client/components/library-flow/UnifiedLibraryGrid.jsx",
       "../../../omnimux/src/client/workbench/asset-hub-store.js"
