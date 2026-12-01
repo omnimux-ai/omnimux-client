@@ -415,8 +415,6 @@ export function DiscoveryPanel({ overview, t, onNotify, onLibraryChanged, onSnap
           `命中风险词拦截 ${res.blockedCount} 件，已入库 ${res.addedCount} 件`,
           res.addedCount === 0
         )
-      } else if (!silentOnCleanSuccess) {
-        onNotify(`已入库 ${res.addedCount} 件${res.duplicatedCount > 0 ? `，跳过重复 ${res.duplicatedCount} 件` : ''}`)
       }
     } catch (err) {
       onNotify(err?.message || '入库失败', true)

@@ -53,6 +53,8 @@ export const api = {
   updateStatus: (body) => selectionRequest('/library/status', { method: 'POST', body }),
   removeProducts: (body) => selectionRequest('/library/remove', { method: 'POST', body }),
   generateAssets: (body) => selectionRequest('/assets/generate', { method: 'POST', body }),
+  assetMediaUrl: (itemId, slotId) =>
+    `${PREFIX}/assets/media/${encodeURIComponent(String(itemId || ''))}/${encodeURIComponent(String(slotId || ''))}`,
   listSchedules: () => selectionRequest('/schedules'),
   manageSchedule: (body) => selectionRequest('/schedules', { method: 'POST', body }),
   listRuns: (params) => selectionRequest('/runs', { params }),

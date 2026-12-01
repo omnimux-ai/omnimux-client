@@ -14,7 +14,6 @@ import { filterAccounts, fmt, presentStatuses, sortAccounts, summarize, uniqueVa
 
 const SKELETON_CARDS = 8
 const VIEW_STORAGE_KEY = 'omnimux-accounts-view'
-const NOTICE_TIMEOUT_MS = 6000
 
 /**
  * @returns {'grid' | 'table'}
@@ -43,17 +42,18 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     injectAccountsStyles()
   }, [])
 
-  const { phase, accounts, error, busy, refresh, watchConnect, patch, disconnect } = useAccounts()
+  const { phase, accounts, error, busy, refresh, watchConnect, verifyConnect, patch, disconnect } = useAccounts()
 
   const [filters, setFilters] = useState({ query: '', platform: '', group: '', status: '', statusGroup: '', overview: '' })
   const [sortKey, setSortKey] = useState('display_name')
   const [sortDir, setSortDir] = useState('asc')
   const [view, setView] = useState(readStoredView)
   const [modalOpen, setModalOpen] = useState(false)
-  const [notice, setNotice] = useState('')
+  const [connectPlatform, setConnectPlatform] = useState('')
+  const [connectAccountId, setConnectAccountId] = useState('')
   const [selected, setSelected] = useState(() => new Set())
   const [bulkProgress, setBulkProgress] = useState(null) // null | { done, total }
-  const [confirmBulk, setConfirmBulk] = useState(false)
+  const [confirmTarget, setConfirmTarget] = useState(null) // null | { kind: 'single', id: string, name: string } | { kind: 'bulk' }
   const [sectionError, setSectionError] = useState('') // bulk failures; hook errors ride `error`
   const wasActive = useRef(active)
 
@@ -65,12 +65,6 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     }
   }, [view])
 
-  useEffect(() => {
-    if (notice === '') return undefined
-    const timer = window.setTimeout(() => { setNotice('') }, NOTICE_TIMEOUT_MS)
-    return () => { window.clearTimeout(timer) }
-  }, [notice])
-
   // Hidden overlay: drop floating UI so it does not come back on the next
   // open. Re-opening after a hide quietly refreshes without a skeleton
   // (`useAccounts` already fetched on first mount).
@@ -79,8 +73,9 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     wasActive.current = active
     if (!active) {
       setModalOpen(false)
-      setConfirmBulk(false)
-      setNotice('')
+      setConnectPlatform('')
+      setConnectAccountId('')
+      setConfirmTarget(null)
       return undefined
     }
     if (returning) void refresh()
@@ -95,19 +90,6 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
       return next.size === current.size ? current : next
     })
   }, [accounts])
-
-  // Close the bulk-confirm popover on any outside pointer press (same
-  // pattern as the card / row menus).
-  useEffect(() => {
-    if (!confirmBulk) return undefined
-    const onPointerDown = (event) => {
-      const target = event.target
-      if (target instanceof Element && target.closest('[data-omnimux-accounts-popover]') !== null) return
-      setConfirmBulk(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => { document.removeEventListener('pointerdown', onPointerDown) }
-  }, [confirmBulk])
 
   const summary = useMemo(() => summarize(accounts), [accounts])
   const platforms = useMemo(() => uniqueValues(accounts, 'platform'), [accounts])
@@ -153,10 +135,16 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     setSortDir('asc')
   }
 
-  const openConnect = () => { setModalOpen(true) }
+  const openConnect = (targetPlatform = '', targetAccountId = '') => {
+    setConnectPlatform(typeof targetPlatform === 'string' ? targetPlatform : '')
+    setConnectAccountId(typeof targetAccountId === 'string' ? targetAccountId : '')
+    setModalOpen(true)
+  }
 
   const closeConnect = () => {
     setModalOpen(false)
+    setConnectPlatform('')
+    setConnectAccountId('')
     void refresh()
   }
 
@@ -165,8 +153,9 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
    */
   const handleConnected = (_row) => {
     setModalOpen(false)
+    setConnectPlatform('')
+    setConnectAccountId('')
     setSectionError('')
-    setNotice(t('connect.connected'))
     void refresh()
   }
 
@@ -223,12 +212,10 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     }
     setBulkProgress(null)
     setSelected(new Set())
-    setConfirmBulk(false)
+    setConfirmTarget(null)
     await refresh()
     if (!signedOut && failures.length > 0) {
       setSectionError(fmt(t('bulk.partialError'), { count: failures.length }))
-    } else if (!signedOut) {
-      setNotice(t('bulk.done'))
     }
   }
 
@@ -287,7 +274,6 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
       {showHeader && (
         <PageHeader
           title={t('title')}
-          subtitle={t('subtitle')}
         />
       )}
       <div className="omnimux-accounts-action-row">
@@ -297,7 +283,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
               variant="primary"
               leadingIcon={<PlusIcon />}
               disabled={combinedBusy !== ''}
-              onClick={openConnect}
+              onClick={() => { openConnect() }}
             >
               {t('connect')}
             </Button>
@@ -354,7 +340,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
             variant="danger"
             size="sm"
             disabled={combinedBusy !== ''}
-            onClick={() => { setConfirmBulk(true) }}
+            onClick={() => { setConfirmTarget({ kind: 'bulk' }) }}
           >
             {t('bulk.disconnect')}
           </Button>
@@ -382,27 +368,20 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
           >
             {t('bulk.clear')}
           </Button>
-          <ConfirmModal
-            open={confirmBulk}
-            onClose={() => { setConfirmBulk(false) }}
-            title={t('bulk.disconnect')}
-            message={fmt(t('bulk.confirmDisconnect'), { count: selected.size })}
-            confirmLabel={t('disconnect')}
-            cancelLabel={t('action.cancel')}
-            confirmVariant="danger"
-            confirmLoading={combinedBusy !== ''}
-            onConfirm={() => { void bulkDisconnect() }}
-          />
         </div>
       ) : null}
       {errorText !== '' ? <p className="omnimux-accounts-error" role="alert">{errorText}</p> : null}
-      {notice !== '' ? <p className="omnimux-accounts-notice" role="status">{notice}</p> : null}
       </div>
 
       {accounts.length === 0 ? (
-        <EmptyState t={t} onConnect={openConnect} busy={combinedBusy} />
+        <EmptyState t={t} onConnect={() => { openConnect() }} busy={combinedBusy} />
       ) : visible.length === 0 ? (
-        <p className="omnimux-accounts-muted">{t('filter.noResults')}</p>
+        <div className="omnimux-accounts-filter-empty">
+          <p className="omnimux-accounts-muted">{t('filter.noResults')}</p>
+          <Button variant="outline" size="sm" onClick={() => { onFilterClick(null) }}>
+            {t('action.resetFilters')}
+          </Button>
+        </div>
       ) : view === 'table' ? (
         <AccountTable
           t={t}
@@ -414,8 +393,9 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
           onSortHeader={onSortHeader}
           onToggleSelect={toggleSelect}
           onToggleSelectAll={toggleSelectAll}
+          onReauthorize={(targetPlatform, targetAccountId) => { openConnect(targetPlatform, targetAccountId) }}
           onAgentToggle={(id, next) => { void patch(id, { agent_usable: next }) }}
-          onDisconnect={(id) => { void disconnect(id) }}
+          onDisconnect={(id, name) => { setConfirmTarget({ kind: 'single', id, name }) }}
         />
       ) : (
         <div className="omnimux-accounts-grid">
@@ -424,17 +404,45 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
               key={String(account.id)}
               t={t}
               account={account}
+              selected={selected.has(String(account.id))}
               busy={combinedBusy}
+              onToggleSelect={toggleSelect}
+              onReauthorize={(targetPlatform, targetAccountId) => { openConnect(targetPlatform, targetAccountId) }}
               onAgentToggle={(id, next) => { void patch(id, { agent_usable: next }) }}
-              onDisconnect={(id) => { void disconnect(id) }}
+              onDisconnect={(id, name) => { setConfirmTarget({ kind: 'single', id, name }) }}
             />
           ))}
         </div>
       )}
+      <ConfirmModal
+        open={confirmTarget !== null}
+        onClose={() => { if (combinedBusy === '') setConfirmTarget(null) }}
+        title={confirmTarget?.kind === 'single' ? t('disconnect.singleTitle') : t('disconnect.bulkTitle')}
+        message={
+          confirmTarget?.kind === 'single'
+            ? fmt(t('card.confirmDisconnect'), { name: confirmTarget.name })
+            : fmt(t('bulk.confirmDisconnect'), { count: selected.size })
+        }
+        confirmLabel={t('disconnect')}
+        cancelLabel={t('action.cancel')}
+        confirmVariant="danger"
+        confirmLoading={combinedBusy !== ''}
+        onConfirm={() => {
+          if (confirmTarget?.kind === 'single') {
+            void disconnect(confirmTarget.id).finally(() => { setConfirmTarget(null) })
+          } else if (confirmTarget?.kind === 'bulk') {
+            void bulkDisconnect().finally(() => { setConfirmTarget(null) })
+          }
+        }}
+      />
       {modalOpen ? (
         <ConnectModal
           t={t}
+          accounts={accounts}
+          initialPlatform={connectPlatform}
+          targetAccountId={connectAccountId}
           watchConnect={watchConnect}
+          verifyConnect={verifyConnect}
           onClose={closeConnect}
           onConnected={handleConnected}
         />

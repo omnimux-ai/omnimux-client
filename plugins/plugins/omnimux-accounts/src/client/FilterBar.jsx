@@ -68,7 +68,7 @@ export function FilterBar(props) {
         <Tabs
           variant="underline"
           items={[
-            { id: '', label: t('platform') },
+            { id: '', label: t('all') },
             ...platforms.map((value) => ({ id: value, label: localeText(t, `platform.${value}`, value) })),
           ]}
           activeId={platform}
@@ -79,22 +79,22 @@ export function FilterBar(props) {
         <>
           {statuses.length > 0 ? (
             <DropdownSelect
-              value={status}
+              value={status === '' ? undefined : status}
               placeholder={t('filter.status')}
               options={statusOptions}
               aria-label={t('filter.status')}
               disabled={disabled}
-              onChange={(nextStatus) => { onFilterChange({ status: nextStatus }) }}
+              onChange={(nextStatus) => { onFilterChange({ status: nextStatus || '' }) }}
             />
           ) : null}
           {groups.length > 0 ? (
             <DropdownSelect
-              value={group}
+              value={group === '' ? undefined : group}
               placeholder={t('group')}
               options={groupOptions}
               aria-label={t('group')}
               disabled={disabled}
-              onChange={(nextGroup) => { onFilterChange({ group: nextGroup }) }}
+              onChange={(nextGroup) => { onFilterChange({ group: nextGroup || '' }) }}
             />
           ) : null}
         </>

@@ -58,6 +58,19 @@ function probePageHtml() {
 <script>
   window.__probeErrors = []
   window.addEventListener('error', (e) => window.__probeErrors.push(String(e.message || e.error)))
+  window.fetch = async () => new Response(JSON.stringify({
+    meta: { boundAccountCount: 1, authorizedPlatforms: ['tiktok'], filterAccounts: [], reachApprox: false },
+    syncStatus: { lastSyncedAt: '2026-01-01T00:00:00Z', nextSyncAt: '2026-01-01T01:00:00Z', syncing: false, lastError: null },
+    kpi: { engagementRate: { value: 0.05 }, totalReach: { value: 100 }, totalFollowers: { value: 50 }, followerDiff: { value: 1 }, postsCount: { value: 2 }, postsHealth: 'normal', bestPost: null },
+    basicCharts: { postsPerPlatform: { labels: [], platformIds: [], values: [], total: 0 }, postsOverTime: { grain: 'week', total: 0, buckets: [] }, likesPerPlatform: { labels: [], platformIds: [], values: [], total: 0 }, likesOverTime: { grain: 'week', total: 0, buckets: [] } },
+    engagementOverTime: { grain: 'week', buckets: [], labels: [], totals: {}, deltas: {}, series: [] },
+    heatmap: { cells: [], maxScore: 0, recommended: [], dayLabelsZh: [], dayLabelsEn: [] },
+    followerEvolution: { totalFollowers: 50, platforms: [], timeline: [] },
+    platformBreakdown: [],
+    topPosts: [],
+    strategy: { cadence: { brackets: ['1-5/wk', '6-10/wk', '11+/wk'], series: [], optimal: [] }, accumulation: { windows: [], milestones: {} } },
+    emptyState: null,
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })
 </script>
 <script src="./stage.js"></script>
 <script>

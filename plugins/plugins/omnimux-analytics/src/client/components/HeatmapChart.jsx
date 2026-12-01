@@ -4,7 +4,11 @@ import { ChartPanel } from './SvgChart.jsx'
 
 function cellTitle(dayLabel, cell) {
   const hour = String(cell.hour).padStart(2, '0')
-  return `${dayLabel} ${hour}:00 · ${cell.score}`
+  return `${dayLabel} ${hour}:00 ${cell.score}`
+}
+
+function cleanSlotLabel(raw) {
+  return typeof raw === 'string' ? raw.replace(/\s*·\s*/g, ' ') : ''
 }
 
 /**
@@ -36,7 +40,7 @@ export function HeatmapChart({ t, heatmap, locale = 'zh-CN' }) {
           <span className="omnimux-analytics-chips-label">{t('charts.recommended')}</span>
           {recommended.map((slot) => (
             <span key={`${slot.dayOfWeek}-${slot.hour}`} className="omnimux-analytics-chip is-highlight">
-              {locale.startsWith('en') ? slot.labelEn : slot.labelZh}
+              {cleanSlotLabel(locale.startsWith('en') ? slot.labelEn : slot.labelZh)}
             </span>
           ))}
         </div>

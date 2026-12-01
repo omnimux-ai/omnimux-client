@@ -75,3 +75,27 @@ export function PublishDeleteConfirmModal({
     />
   )
 }
+
+export function PublishBatchDeleteConfirmModal({
+  t,
+  open,
+  count,
+  busy,
+  onConfirm,
+  onClose,
+}) {
+  return (
+    <ConfirmModal
+      open={Boolean(open)}
+      title={t('action.batchDeleteConfirmTitle')}
+      message={t('action.batchDeleteConfirmMessage', { count })}
+      confirmLabel={t('action.batchDeleteDrafts')}
+      cancelLabel={t('close')}
+      closeLabel={t('close')}
+      confirmVariant="danger"
+      confirmLoading={busy}
+      onConfirm={onConfirm}
+      onClose={onClose}
+    />
+  )
+}

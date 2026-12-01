@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Badge,
   Button,
@@ -12,20 +12,38 @@ import {
 } from 'dsh-ui-kit'
 import { api } from './api.js'
 
-const SEL_STATUS_META = {
-  pending_review: { label: '待评估', variant: 'neutral' },
-  approved: { label: '已通过', variant: 'success' },
-  recheck: { label: '待复核', variant: 'warning' },
-  rejected: { label: '已放弃', variant: 'danger' },
+function getSelectionMeta(status, t) {
+  switch (status) {
+    case 'pending_review':
+      return { label: t('selPendingReview'), variant: 'neutral' }
+    case 'approved':
+      return { label: t('selApproved'), variant: 'success' }
+    case 'recheck':
+      return { label: t('selRecheck'), variant: 'warning' }
+    case 'rejected':
+      return { label: t('selRejected'), variant: 'error' }
+    default:
+      return { label: status || '—', variant: 'neutral' }
+  }
 }
 
-const ASSET_STATUS_META = {
-  none: { label: '未生成', variant: 'neutral' },
-  script_ready: { label: '脚本就绪', variant: 'info' },
-  generating: { label: '生成中', variant: 'warning' },
-  partial: { label: '部分完成', variant: 'warning' },
-  ready: { label: '素材就绪', variant: 'success' },
-  failed: { label: '生成失败', variant: 'danger' },
+function getAssetMeta(status, t) {
+  switch (status) {
+    case 'none':
+      return { label: t('assetNone'), variant: 'neutral' }
+    case 'script_ready':
+      return { label: t('assetScriptReady'), variant: 'info' }
+    case 'generating':
+      return { label: t('assetGenerating'), variant: 'warning' }
+    case 'partial':
+      return { label: t('assetPartial'), variant: 'warning' }
+    case 'ready':
+      return { label: t('assetReady'), variant: 'success' }
+    case 'failed':
+      return { label: t('assetFailed'), variant: 'error' }
+    default:
+      return { label: status || '—', variant: 'neutral' }
+  }
 }
 
 export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, refreshToken, onLibraryChanged }) {
@@ -54,28 +72,56 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
 
   const [studioItem, setStudioItem] = useState(null)
   const [studioTab, setStudioTab] = useState('image')
-
-  async function loadItems() {
-    setLoading(true)
-    try {
-      const res = await api.listLibrary({
-        query,
-        region,
-        selectionStatus: assetsOnly ? 'all' : selectionStatus,
-        assetStatus,
-        assetsOnly: assetsOnly ? true : undefined,
-      })
-      setItems(res.items || [])
-    } catch (err) {
-      onNotify(err?.message || '读取选品库失败', true)
-    } finally {
-      setLoading(false)
-    }
-  }
+  const loadSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+  const filtersRef = useRef({ query, region, selectionStatus, assetStatus, assetsOnly })
+  filtersRef.current = { query, region, selectionStatus, assetStatus, assetsOnly }
 
   useEffect(() => {
-    loadItems()
-  }, [assetsOnly, refreshToken])
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      loadSeqRef.current += 1
+    }
+  }, [])
+
+  const loadItems = useCallback(
+    async (overrides = {}) => {
+      const seq = ++loadSeqRef.current
+      const live = filtersRef.current
+      const nextQuery = overrides.query !== undefined ? overrides.query : live.query
+      const nextRegion = overrides.region !== undefined ? overrides.region : live.region
+      const nextSel = overrides.selectionStatus !== undefined ? overrides.selectionStatus : live.selectionStatus
+      const nextAsset = overrides.assetStatus !== undefined ? overrides.assetStatus : live.assetStatus
+      const isAssetsOnly = live.assetsOnly
+      setLoading(true)
+      try {
+        const res = await api.listLibrary({
+          query: nextQuery,
+          region: nextRegion,
+          selectionStatus: isAssetsOnly ? 'all' : nextSel,
+          assetStatus: nextAsset,
+          assetsOnly: isAssetsOnly ? true : undefined,
+        })
+        if (!mountedRef.current || seq !== loadSeqRef.current) return
+        const nextItems = res.items || []
+        setItems(nextItems)
+        setStudioItem((cur) => (cur ? nextItems.find((x) => x.id === cur.id) || cur : null))
+      } catch (err) {
+        if (!mountedRef.current || seq !== loadSeqRef.current) return
+        onNotify(err?.message || t('opFailed'), true)
+      } finally {
+        if (mountedRef.current && seq === loadSeqRef.current) {
+          setLoading(false)
+        }
+      }
+    },
+    [assetsOnly, onNotify, t],
+  )
+
+  useEffect(() => {
+    void loadItems()
+  }, [assetsOnly, refreshToken, selectionStatus, assetStatus])
 
   function toggleRow(id) {
     setSelectedIds((prev) => {
@@ -97,14 +143,13 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
     if (chosenIds.length === 0) return
     setBusy(true)
     try {
-      const res = await api.updateStatus({ ids: chosenIds, selectionStatus: targetStatus, reviewNotes })
+      await api.updateStatus({ ids: chosenIds, selectionStatus: targetStatus, reviewNotes })
       setStatusModalOpen(false)
       setReviewNotes('')
       await loadItems()
       onLibraryChanged?.()
-      onNotify(`已更新 ${res.updatedCount} 个商品状态`)
     } catch (err) {
-      onNotify(err?.message || '更新状态失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     } finally {
       setBusy(false)
     }
@@ -114,14 +159,13 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
     if (chosenIds.length === 0) return
     setBusy(true)
     try {
-      const res = await api.removeProducts({ ids: chosenIds, confirm: true })
+      await api.removeProducts({ ids: chosenIds, confirm: true })
       setRemoveConfirmOpen(false)
       setSelectedIds(new Set())
       await loadItems()
       onLibraryChanged?.()
-      onNotify(`已移除 ${res.removedCount} 个商品`)
     } catch (err) {
-      onNotify(err?.message || '移除失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     } finally {
       setBusy(false)
     }
@@ -133,15 +177,12 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
     try {
       const res = await api.updateStatus({ action: 'enrich_channel', ids: chosenIds })
       await loadItems()
-      const firstErr = res.results?.find((r) => !r.ok)?.message
-      onNotify(
-        res.succeeded > 0
-          ? `已更新 ${res.succeeded}/${res.total} 个商品渠道占比`
-          : firstErr || '当前数据源未提供渠道占比',
-        res.succeeded === 0
-      )
+      if (res.succeeded === 0) {
+        const firstErr = res.results?.find((r) => !r.ok)?.message
+        onNotify(firstErr || t('channelUnavailableMsg'), true)
+      }
     } catch (err) {
-      onNotify(err?.message || '补齐渠道占比失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     } finally {
       setBusy(false)
     }
@@ -155,9 +196,12 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
       setScriptModalOpen(false)
       await loadItems()
       onLibraryChanged?.()
-      onNotify(`视频脚本完成 ${res.succeeded}/${res.total}`)
+      if (res.failed > 0) {
+        const firstErr = res.results?.find((r) => !r.ok)?.error
+        onNotify(firstErr || t('partialAssetsFailed'), true)
+      }
     } catch (err) {
-      onNotify(err?.message || '生成视频脚本失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     } finally {
       setBusy(false)
     }
@@ -177,9 +221,12 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
       setGenModalKind('')
       await loadItems()
       onLibraryChanged?.()
-      onNotify(`已提交 ${res.planned} 个${kind === 'image' ? '图片' : '视频'}生成任务`)
+      const hasFailed = (res.results || []).some((r) => r.failed > 0)
+      if (hasFailed) {
+        onNotify(t('partialAssetsFailed'), true)
+      }
     } catch (err) {
-      onNotify(err?.message || '素材生成失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     } finally {
       setBusy(false)
     }
@@ -191,79 +238,83 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
     try {
       const res = await api.generateAssets({ kind: 'sync_omnimux_products', productIds: chosenIds })
       await loadItems()
-      onNotify(`已同步 ${res.succeeded}/${res.total} 个商品至 OmniMux 商品库`)
+      if (res.succeeded < res.total) {
+        const firstErr = res.results?.find((r) => !r.ok)?.error
+        onNotify(firstErr || t('syncPartialFailed'), true)
+      }
     } catch (err) {
-      onNotify(err?.message || '同步商品库失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     } finally {
       setBusy(false)
     }
   }
 
+  function handleReset() {
+    filtersRef.current = { query: '', region: '', selectionStatus: 'all', assetStatus: 'all', assetsOnly }
+    setQuery('')
+    setRegion('')
+    setSelectionStatus('all')
+    setAssetStatus('all')
+    void loadItems({ query: '', region: '', selectionStatus: 'all', assetStatus: 'all' })
+  }
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div className="omnimux-ttsel-stack-16">
       {!assetsOnly && overview?.stats && (
         <StatBar
           items={[
-            { key: 'total', label: '库内商品', value: String(overview.stats.libraryTotal) },
-            { key: 'approved', label: '已通过', value: String(overview.stats.approvedCount) },
-            { key: 'pending', label: '待评估', value: String(overview.stats.pendingCount) },
-            { key: 'assets', label: '素材就绪', value: String(overview.stats.assetsReadyCount) },
+            { key: 'total', label: t('statLibraryTotal'), value: String(overview.stats.libraryTotal) },
+            { key: 'approved', label: t('statApprovedCount'), value: String(overview.stats.approvedCount) },
+            { key: 'pending', label: t('statPendingCount'), value: String(overview.stats.pendingCount) },
+            { key: 'assets', label: t('statAssetsReady'), value: String(overview.stats.assetsReadyCount) },
           ]}
         />
       )}
 
       <div className="omnimux-ttsel-card">
         <div className="omnimux-ttsel-grid">
-          <InputField label="标题 / 商品ID" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索商品" />
+          <InputField label={t('queryLabel')} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('queryPlaceholder')} />
           {!assetsOnly && (
-            <InputField label="站点" value={region} onChange={(e) => setRegion(e.target.value)} placeholder="如 US" />
+            <InputField label={t('regionLabel')} value={region} onChange={(e) => setRegion(e.target.value)} placeholder={t('regionPlaceholder')} />
           )}
           {!assetsOnly && (
             <div className="omnimux-ttsel-field">
-              <span className="omnimux-ttsel-label">选品状态</span>
+              <span className="omnimux-ttsel-label">{t('selStatusLabel')}</span>
               <DropdownSelect
-                aria-label="选品状态"
+                aria-label={t('selStatusLabel')}
                 value={selectionStatus}
                 options={[
-                  { value: 'all', label: '不限' },
-                  { value: 'pending_review', label: '待评估' },
-                  { value: 'approved', label: '已通过' },
-                  { value: 'recheck', label: '待复核' },
-                  { value: 'rejected', label: '已放弃' },
+                  { value: 'all', label: t('allOption') },
+                  { value: 'pending_review', label: t('selPendingReview') },
+                  { value: 'approved', label: t('selApproved') },
+                  { value: 'recheck', label: t('selRecheck') },
+                  { value: 'rejected', label: t('selRejected') },
                 ]}
                 onChange={setSelectionStatus}
               />
             </div>
           )}
           <div className="omnimux-ttsel-field">
-            <span className="omnimux-ttsel-label">素材状态</span>
+            <span className="omnimux-ttsel-label">{t('assetStatusLabel')}</span>
             <DropdownSelect
-              aria-label="素材状态"
+              aria-label={t('assetStatusLabel')}
               value={assetStatus}
               options={[
-                { value: 'all', label: '不限' },
-                { value: 'none', label: '未生成' },
-                { value: 'script_ready', label: '脚本就绪' },
-                { value: 'ready', label: '素材就绪' },
-                { value: 'failed', label: '生成失败' },
+                { value: 'all', label: t('allOption') },
+                { value: 'none', label: t('assetNone') },
+                { value: 'script_ready', label: t('assetScriptReady') },
+                { value: 'ready', label: t('assetReady') },
+                { value: 'failed', label: t('assetFailed') },
               ]}
               onChange={setAssetStatus}
             />
           </div>
         </div>
         <div className="omnimux-ttsel-row">
-          <Button variant="primary" loading={loading} onClick={loadItems}>
-            查询
+          <Button variant="primary" loading={loading} onClick={() => loadItems()}>
+            {t('queryAction')}
           </Button>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setQuery('')
-              setRegion('')
-              setSelectionStatus('all')
-              setAssetStatus('all')
-            }}
-          >
+          <Button variant="secondary" onClick={handleReset}>
             {t('reset')}
           </Button>
         </div>
@@ -319,97 +370,97 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
         </div>
 
         {items.length === 0 ? (
-          <EmptyState title={assetsOnly ? '暂无已生成素材的商品' : '选品库为空'} />
+          <EmptyState title={assetsOnly ? t('emptyAssetsTitle') : t('emptyLibraryTitle')} />
         ) : (
           <div className="omnimux-ttsel-table-wrap">
             <table className="omnimux-ttsel-table">
               <thead>
                 <tr>
-                  <th style={{ width: '36px' }}>
+                  <th className="omnimux-ttsel-col-check">
                     <input
                       type="checkbox"
-                      aria-label="全选商品"
+                      aria-label={t('selectAllAria')}
                       checked={items.length > 0 && selectedIds.size === items.length}
                       onChange={toggleAll}
                     />
                   </th>
-                  <th>商品</th>
-                  <th>价格</th>
-                  <th>佣金率</th>
-                  <th>7天销量</th>
-                  <th>达人占比</th>
-                  <th>商品卡占比</th>
-                  <th>选品状态</th>
-                  <th>素材状态</th>
-                  <th>图 / 视</th>
-                  <th>操作</th>
+                  <th>{t('colProduct')}</th>
+                  <th>{t('colPrice')}</th>
+                  <th>{t('colCommission')}</th>
+                  <th>{t('colSales7d')}</th>
+                  <th>{t('colCreatorRatio')}</th>
+                  <th>{t('colCardRatio')}</th>
+                  <th>{t('selStatusLabel')}</th>
+                  <th>{t('assetStatusLabel')}</th>
+                  <th>{t('colMediaCount')}</th>
+                  <th>{t('colActions')}</th>
                 </tr>
               </thead>
               <tbody>
-                {items.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        aria-label={`勾选 ${item.title}`}
-                        checked={selectedIds.has(item.id)}
-                        onChange={() => toggleRow(item.id)}
-                      />
-                    </td>
-                    <td>
-                      <div className="omnimux-ttsel-prod-cell">
-                        {item.coverUrl ? (
-                          <img className="omnimux-ttsel-thumb" src={item.coverUrl} alt="" />
-                        ) : (
-                          <div className="omnimux-ttsel-thumb">IMG</div>
-                        )}
-                        <div>
-                          <div className="omnimux-ttsel-title-clamp">{item.title}</div>
-                          {item.syncedProductId && <Badge variant="success">已同步产品库</Badge>}
+                {items.map((item) => {
+                  const selMeta = getSelectionMeta(item.selectionStatus, t)
+                  const assetMeta = getAssetMeta(item.assetStatus, t)
+                  return (
+                    <tr key={item.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`${t('selectRowPrefix')}${item.title}`}
+                          checked={selectedIds.has(item.id)}
+                          onChange={() => toggleRow(item.id)}
+                        />
+                      </td>
+                      <td>
+                        <div className="omnimux-ttsel-prod-cell">
+                          {item.coverUrl ? (
+                            <img className="omnimux-ttsel-thumb" src={item.coverUrl} alt="" />
+                          ) : (
+                            <div className="omnimux-ttsel-thumb">IMG</div>
+                          )}
+                          <div>
+                            <div className="omnimux-ttsel-title-clamp">{item.title}</div>
+                            {item.syncedProductId && <Badge variant="success">{t('syncedBadge')}</Badge>}
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="omnimux-ttsel-num">{item.priceDisplay}</td>
-                    <td className="omnimux-ttsel-num">{item.commissionRate !== null ? `${item.commissionRate}%` : '—'}</td>
-                    <td className="omnimux-ttsel-num">{item.sales7d ?? '—'}</td>
-                    <td className="omnimux-ttsel-num">
-                      {item.channelMetrics?.creatorRatio !== null && item.channelMetrics?.creatorRatio !== undefined
-                        ? `${item.channelMetrics.creatorRatio}%`
-                        : '—'}
-                    </td>
-                    <td className="omnimux-ttsel-num">
-                      {item.channelMetrics?.productCardRatio !== null && item.channelMetrics?.productCardRatio !== undefined
-                        ? `${item.channelMetrics.productCardRatio}%`
-                        : '—'}
-                    </td>
-                    <td>
-                      <Badge variant={SEL_STATUS_META[item.selectionStatus]?.variant || 'neutral'}>
-                        {SEL_STATUS_META[item.selectionStatus]?.label || item.selectionStatus}
-                      </Badge>
-                    </td>
-                    <td>
-                      <Badge variant={ASSET_STATUS_META[item.assetStatus]?.variant || 'neutral'}>
-                        {ASSET_STATUS_META[item.assetStatus]?.label || item.assetStatus}
-                      </Badge>
-                    </td>
-                    <td className="omnimux-ttsel-num">
-                      {(item.generatedImages || []).filter((x) => x.status === 'ready').length}/10 {' '}
-                      {(item.generatedVideos || []).filter((x) => x.status === 'ready').length}/5
-                    </td>
-                    <td>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          setStudioItem(item)
-                          setStudioTab('image')
-                        }}
-                      >
-                        {t('assetStudio')}
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="omnimux-ttsel-num">{item.priceDisplay}</td>
+                      <td className="omnimux-ttsel-num">{item.commissionRate !== null ? `${item.commissionRate}%` : '—'}</td>
+                      <td className="omnimux-ttsel-num">{item.sales7d ?? '—'}</td>
+                      <td className="omnimux-ttsel-num">
+                        {item.channelMetrics?.creatorRatio !== null && item.channelMetrics?.creatorRatio !== undefined
+                          ? `${item.channelMetrics.creatorRatio}%`
+                          : '—'}
+                      </td>
+                      <td className="omnimux-ttsel-num">
+                        {item.channelMetrics?.productCardRatio !== null && item.channelMetrics?.productCardRatio !== undefined
+                          ? `${item.channelMetrics.productCardRatio}%`
+                          : '—'}
+                      </td>
+                      <td>
+                        <Badge variant={selMeta.variant}>{selMeta.label}</Badge>
+                      </td>
+                      <td>
+                        <Badge variant={assetMeta.variant}>{assetMeta.label}</Badge>
+                      </td>
+                      <td className="omnimux-ttsel-num">
+                        {(item.generatedImages || []).filter((x) => x.status === 'ready').length}/10 {' '}
+                        {(item.generatedVideos || []).filter((x) => x.status === 'ready').length}/5
+                      </td>
+                      <td>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setStudioItem(item)
+                            setStudioTab('image')
+                          }}
+                        >
+                          {t('assetStudio')}
+                        </Button>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -419,33 +470,33 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
       <ModalDialog
         open={statusModalOpen}
         onClose={() => setStatusModalOpen(false)}
-        title={`批量修改选品状态 (${chosenIds.length})`}
+        title={`${t('modalStatusTitle')} (${chosenIds.length})`}
         footer={
           <div className="omnimux-ttsel-row">
             <Button variant="secondary" onClick={() => setStatusModalOpen(false)}>
               {t('cancel')}
             </Button>
             <Button variant="primary" loading={busy} onClick={handleBatchStatus}>
-              {t('confirm')}
+              {t('updateStatusSubmit')}
             </Button>
           </div>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div className="omnimux-ttsel-stack-12">
           <DropdownSelect
-            aria-label="目标状态"
+            aria-label={t('targetStatusAria')}
             value={targetStatus}
             options={[
-              { value: 'approved', label: '已通过' },
-              { value: 'pending_review', label: '待评估' },
-              { value: 'recheck', label: '待复核' },
-              { value: 'rejected', label: '已放弃' },
+              { value: 'approved', label: t('selApproved') },
+              { value: 'pending_review', label: t('selPendingReview') },
+              { value: 'recheck', label: t('selRecheck') },
+              { value: 'rejected', label: t('selRejected') },
             ]}
             onChange={setTargetStatus}
           />
           <textarea
             className="omnimux-ttsel-textarea"
-            placeholder="评估备注（可选）"
+            placeholder={t('reviewNotesPlaceholder')}
             value={reviewNotes}
             onChange={(e) => setReviewNotes(e.target.value)}
           />
@@ -455,26 +506,26 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
       <ModalDialog
         open={scriptModalOpen}
         onClose={() => setScriptModalOpen(false)}
-        title={`批量生成视频脚本 (${chosenIds.length})`}
+        title={`${t('modalScriptTitle')} (${chosenIds.length})`}
         footer={
           <div className="omnimux-ttsel-row">
             <Button variant="secondary" onClick={() => setScriptModalOpen(false)}>
               {t('cancel')}
             </Button>
             <Button variant="primary" loading={busy} onClick={() => handleGenerateScript(chosenIds)}>
-              开始生成
+              {t('startGenScript')}
             </Button>
           </div>
         }
       >
         <div className="omnimux-ttsel-field">
           <label className="omnimux-ttsel-label" htmlFor="ttsel-selling-points">
-            补充卖点（可选）
+            {t('sellingPointsLabel')}
           </label>
           <textarea
             id="ttsel-selling-points"
             className="omnimux-ttsel-textarea"
-            placeholder="例如：主打轻便随行与快速起效"
+            placeholder={t('sellingPointsPlaceholder')}
             value={extraSellingPoints}
             onChange={(e) => setExtraSellingPoints(e.target.value)}
           />
@@ -484,33 +535,37 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
       <ModalDialog
         open={Boolean(genModalKind)}
         onClose={() => setGenModalKind('')}
-        title={genModalKind === 'image' ? `批量生成带货图片 (${chosenIds.length})` : `批量生成竖屏视频 (${chosenIds.length})`}
+        title={
+          genModalKind === 'image'
+            ? `${t('modalGenImageTitle')} (${chosenIds.length})`
+            : `${t('modalGenVideoTitle')} (${chosenIds.length})`
+        }
         footer={
           <div className="omnimux-ttsel-row">
             <Button variant="secondary" onClick={() => setGenModalKind('')}>
               {t('cancel')}
             </Button>
             <Button variant="primary" loading={busy} onClick={() => handleGenerateMedia(genModalKind, chosenIds)}>
-              开始生成
+              {genModalKind === 'image' ? t('startGenImages') : t('startGenVideos')}
             </Button>
           </div>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div className="omnimux-ttsel-stack-12">
           <InputField
-            label={genModalKind === 'image' ? '每品生成张数 (1-10，单批上限 60)' : '每品生成个数 (1-5，单批上限 20)'}
+            label={genModalKind === 'image' ? t('countPerProdImgLabel') : t('countPerProdVidLabel')}
             value={genCount}
             onChange={(e) => setGenCount(e.target.value)}
           />
           <label className="omnimux-ttsel-check-row">
             <input type="checkbox" checked={skipExisting} onChange={(e) => setSkipExisting(e.target.checked)} />
-            <span>跳过已有素材的商品</span>
+            <span>{t('skipExistingAssets')}</span>
           </label>
           <textarea
             className="omnimux-ttsel-textarea"
             value={genPrompt}
             onChange={(e) => setGenPrompt(e.target.value)}
-            placeholder="提示词（留空使用系统默认配置）"
+            placeholder={t('customPromptPlaceholder')}
           />
         </div>
       </ModalDialog>
@@ -518,43 +573,130 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
       <ModalDialog
         open={Boolean(studioItem)}
         onClose={() => setStudioItem(null)}
-        title={studioItem ? `素材工坊 ${studioItem.title.slice(0, 42)}` : '素材工坊'}
+        title={studioItem ? `${t('studioTitlePrefix')}${studioItem.title.slice(0, 42)}` : t('assetStudio')}
         size="lg"
       >
         {studioItem && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div className="omnimux-ttsel-stack-14">
             <Tabs
               items={[
-                { id: 'image', label: `图片 (${(studioItem.generatedImages || []).length}/10)` },
-                { id: 'video', label: `视频 (${(studioItem.generatedVideos || []).length}/5)` },
+                { id: 'image', label: `${t('studioImagesTab')} (${(studioItem.generatedImages || []).length}/10)` },
+                { id: 'video', label: `${t('studioVideosTab')} (${(studioItem.generatedVideos || []).length}/5)` },
               ]}
               activeId={studioTab}
               onChange={setStudioTab}
               size="sm"
             />
             {studioTab === 'image' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <Button size="sm" variant="primary" loading={busy} onClick={() => handleGenerateMedia('image', [studioItem.id])}>
-                  生成 2 张 3:4 带货图
-                </Button>
+              <div className="omnimux-ttsel-stack-10">
+                <div className="omnimux-ttsel-row">
+                  <Button size="sm" variant="primary" loading={busy} onClick={() => handleGenerateMedia('image', [studioItem.id])}>
+                    {t('generateTwoImages')}
+                  </Button>
+                </div>
                 {(studioItem.generatedImages || []).length === 0 ? (
-                  <EmptyState title="尚未生成图片" />
+                  <EmptyState compact title={t('noImagesYet')} />
                 ) : (
-                  <div className="omnimux-ttsel-log">{JSON.stringify(studioItem.generatedImages, null, 2)}</div>
+                  <div className="omnimux-ttsel-media-grid">
+                    {(studioItem.generatedImages || []).map((slot) => (
+                      <div key={slot.id} className="omnimux-ttsel-media-card">
+                        {slot.status === 'ready' && slot.path ? (
+                          <img
+                            className="omnimux-ttsel-media-img"
+                            src={api.assetMediaUrl(studioItem.id, slot.id)}
+                            alt={studioItem.title}
+                          />
+                        ) : (
+                          <div className="omnimux-ttsel-label">{slot.error || t('slotFailedLabel')}</div>
+                        )}
+                        <div className="omnimux-ttsel-row">
+                          <Badge variant={slot.status === 'ready' ? 'success' : 'error'}>
+                            {slot.status === 'ready' ? t('slotReadyLabel') : t('slotFailedLabel')}
+                          </Badge>
+                          {slot.model && <span className="omnimux-ttsel-label">{slot.model}</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div className="omnimux-ttsel-stack-10">
                 <div className="omnimux-ttsel-row">
                   <Button size="sm" variant="secondary" loading={busy} onClick={() => handleGenerateScript([studioItem.id])}>
-                    重写爆款视频脚本
+                    {t('rewriteScript')}
                   </Button>
                   <Button size="sm" variant="primary" loading={busy} onClick={() => handleGenerateMedia('video', [studioItem.id])}>
-                    生成 1 个 9:16 竖版视频
+                    {t('generateOneVideo')}
                   </Button>
                 </div>
+
                 {studioItem.videoScript && (
-                  <div className="omnimux-ttsel-log">{JSON.stringify(studioItem.videoScript, null, 2)}</div>
+                  <div className="omnimux-ttsel-script-card">
+                    {studioItem.videoScript.hook && (
+                      <div>
+                        <span className="omnimux-ttsel-label">{t('scriptHookLabel')}: </span>
+                        <strong>{studioItem.videoScript.hook}</strong>
+                      </div>
+                    )}
+                    {Array.isArray(studioItem.videoScript.sellingPoints) && studioItem.videoScript.sellingPoints.length > 0 && (
+                      <div>
+                        <div className="omnimux-ttsel-label">{t('scriptSellingPointsLabel')}</div>
+                        <ul>
+                          {studioItem.videoScript.sellingPoints.map((pt, idx) => (
+                            <li key={idx}>{pt}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {Array.isArray(studioItem.videoScript.scenes) && studioItem.videoScript.scenes.length > 0 && (
+                      <div>
+                        <div className="omnimux-ttsel-label">{t('scriptScenesLabel')}</div>
+                        <ul>
+                          {studioItem.videoScript.scenes.map((sc, idx) => (
+                            <li key={idx}>
+                              {typeof sc === 'string'
+                                ? sc
+                                : [sc.timeRange || sc.duration, sc.visual, sc.voiceover || sc.text].filter(Boolean).join(' - ')}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {studioItem.videoScript.cta && (
+                      <div>
+                        <span className="omnimux-ttsel-label">{t('scriptCtaLabel')}: </span>
+                        <span>{studioItem.videoScript.cta}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {(studioItem.generatedVideos || []).length === 0 ? (
+                  <EmptyState compact title={t('noVideosYet')} />
+                ) : (
+                  <div className="omnimux-ttsel-media-grid">
+                    {(studioItem.generatedVideos || []).map((slot) => (
+                      <div key={slot.id} className="omnimux-ttsel-media-card">
+                        {slot.status === 'ready' && slot.path ? (
+                          <video
+                            className="omnimux-ttsel-media-video"
+                            controls
+                            preload="metadata"
+                            src={api.assetMediaUrl(studioItem.id, slot.id)}
+                          />
+                        ) : (
+                          <div className="omnimux-ttsel-label">{slot.error || t('slotFailedLabel')}</div>
+                        )}
+                        <div className="omnimux-ttsel-row">
+                          <Badge variant={slot.status === 'ready' ? 'success' : 'error'}>
+                            {slot.status === 'ready' ? t('slotReadyLabel') : t('slotFailedLabel')}
+                          </Badge>
+                          {slot.model && <span className="omnimux-ttsel-label">{slot.model}</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             )}
@@ -566,11 +708,12 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
         open={removeConfirmOpen}
         onClose={() => setRemoveConfirmOpen(false)}
         onConfirm={handleBatchRemove}
-        title="确认移除选中商品"
-        description={`将从本地选品库移除 ${chosenIds.length} 个商品记录。`}
-        confirmLabel="确认移除"
+        title={t('confirmRemoveTitle')}
+        message={`${t('confirmRemovePrefix')}${chosenIds.length}${t('confirmRemoveSuffix')}`}
+        confirmLabel={t('confirmRemove')}
+        cancelLabel={t('cancel')}
         confirmVariant="danger"
-        loading={busy}
+        confirmLoading={busy}
       />
     </div>
   )

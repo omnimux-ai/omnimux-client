@@ -23,14 +23,14 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
   const mcp = overview?.mcp || {}
   const installer = overview?.installer || {}
 
-  const runRuntime = async (action, payload = {}) => {
-    setBusyAction(action)
+  const runRuntime = async (action, payload = {}, busyKey = action) => {
+    setBusyAction(busyKey)
     try {
       await api.runtime({ action, ...payload })
       await onOverviewChanged()
       return true
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : `操作 ${action} 失败`, true)
+      onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
       await Promise.resolve(onOverviewChanged({ silent: true })).catch(() => {})
       return false
     } finally {
@@ -50,10 +50,11 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
 
   const formatMb = (bytes) => (Number.isFinite(bytes) && bytes > 0 ? (bytes / (1024 * 1024)).toFixed(1) : '0.0')
 
-  const agentInstallActive =
-    installer.agent?.status === 'downloading' || installer.agent?.status === 'extracting'
+  const agentDownloading = installer.agent?.status === 'downloading'
+  const coreDownloading = installer.core?.status === 'downloading'
+  const agentInstallActive = agentDownloading || installer.agent?.status === 'extracting'
   const coreInstallActive =
-    installer.core?.status === 'downloading' ||
+    coreDownloading ||
     installer.core?.status === 'extracting' ||
     Boolean(installer.ipcCoreDownload?.running)
 
@@ -65,27 +66,31 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
     activeProgress = installer.agent.status === 'extracting' ? 100 : prog?.percent ?? 0
     activeProgressLabel =
       installer.agent.status === 'extracting'
-        ? '正在解压并校验 fury-agent...'
+        ? t('extractingAgent')
         : hasTotal
-          ? `正在下载 fury-agent ${activeProgress}% (${formatMb(prog.downloadedBytes)} / ${formatMb(prog.totalBytes)} MB)`
-          : `正在下载 fury-agent (${formatMb(prog?.downloadedBytes)} MB)`
+          ? `${t('downloadingAgent')} ${activeProgress}% (${formatMb(prog.downloadedBytes)} / ${formatMb(prog.totalBytes)} MB)`
+          : `${t('downloadingAgent')} (${formatMb(prog?.downloadedBytes)} MB)`
   } else if (installer.core?.status === 'downloading' || installer.core?.status === 'extracting') {
     const prog = installer.core.progress
     const hasTotal = Number.isFinite(prog?.totalBytes) && prog.totalBytes > 0
     activeProgress = installer.core.status === 'extracting' ? 100 : prog?.percent ?? 0
     activeProgressLabel =
       installer.core.status === 'extracting'
-        ? '正在解压并校验 Chromium 157 Core...'
+        ? t('extractingCore')
         : hasTotal
-          ? `正在下载 Chromium Core ${activeProgress}% (${formatMb(prog.downloadedBytes)} / ${formatMb(prog.totalBytes)} MB)`
-          : `正在下载 Chromium Core (${formatMb(prog?.downloadedBytes)} MB)`
+          ? `${t('downloadingCore')} ${activeProgress}% (${formatMb(prog.downloadedBytes)} / ${formatMb(prog.totalBytes)} MB)`
+          : `${t('downloadingCore')} (${formatMb(prog?.downloadedBytes)} MB)`
   } else if (installer.ipcCoreDownload?.running) {
     const dl = installer.ipcCoreDownload
     activeProgress = dl.total > 0 ? Math.min(100, Math.round((dl.downloaded / dl.total) * 100)) : 50
     activeProgressLabel = dl.total > 0
-      ? `正在下载 Chromium Core ${activeProgress}% (${formatMb(dl.downloaded)} / ${formatMb(dl.total)} MB)`
-      : `正在下载 Chromium Core (${formatMb(dl.downloaded)} MB)`
+      ? `${t('downloadingCore')} ${activeProgress}% (${formatMb(dl.downloaded)} / ${formatMb(dl.total)} MB)`
+      : `${t('downloadingCore')} (${formatMb(dl.downloaded)} MB)`
   }
+
+  const pathsUnchanged =
+    agentPathInput.trim() === String(overview?.config?.agentPath || '').trim() &&
+    corePathInput.trim() === String(overview?.config?.corePath || '').trim()
 
   return (
     <>
@@ -99,27 +104,21 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
           </div>
           <div className="omnimux-pibrowse-kv-list">
             <div className="omnimux-pibrowse-kv">
-              <span className="omnimux-pibrowse-kv-k">目标平台</span>
+              <span className="omnimux-pibrowse-kv-k">{t('envPlatformLabel')}</span>
               <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
-                {platform.targetKey || 'unknown'}{platform.prebuiltSupported ? '' : '（无预编译包）'}
+                {platform.targetKey || 'unknown'}{platform.prebuiltSupported ? '' : t('noPrebuiltNote')}
               </span>
             </div>
             <div className="omnimux-pibrowse-kv">
-              <span className="omnimux-pibrowse-kv-k">Sidecar PID</span>
-              <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
-                {sidecar.running && sidecar.pid ? String(sidecar.pid) : '—'}
+              <span className="omnimux-pibrowse-kv-k">{t('envServiceStatusLabel')}</span>
+              <span className="omnimux-pibrowse-kv-v">
+                {sidecar.running ? t('statusRunningOpt') : t('statusStopped')}
               </span>
             </div>
             <div className="omnimux-pibrowse-kv">
-              <span className="omnimux-pibrowse-kv-k">隔离数据目录</span>
+              <span className="omnimux-pibrowse-kv-k">{t('envDataDirLabel')}</span>
               <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
-                {overview?.paths?.dataDir || '$DSH_HOME/omnimux/pibrowse/data'}
-              </span>
-            </div>
-            <div className="omnimux-pibrowse-kv">
-              <span className="omnimux-pibrowse-kv-k">FURY_SOCKET</span>
-              <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
-                {overview?.paths?.socketPath || '—'}
+                {overview?.paths?.dataDir || '—'}
               </span>
             </div>
           </div>
@@ -171,24 +170,32 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
 
           <div className="omnimux-pibrowse-kv-list">
             <div className="omnimux-pibrowse-kv">
-              <span className="omnimux-pibrowse-kv-k">fury-agent</span>
-              <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
-                {agent.installed ? `${agent.source} (${agent.path})` : '未安装'}
+              <span className="omnimux-pibrowse-kv-k">{t('envAgentComponent')}</span>
+              <span className="omnimux-pibrowse-kv-v">
+                {agent.installed ? (
+                  <Badge variant="success">{t('installedBadge')}</Badge>
+                ) : (
+                  <Badge variant="neutral">{t('notInstalledBadge')}</Badge>
+                )}
               </span>
             </div>
             <div className="omnimux-pibrowse-kv">
-              <span className="omnimux-pibrowse-kv-k">FURY_CORE</span>
-              <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
-                {core.installed ? `${core.source} (${core.path})` : '未安装'}
+              <span className="omnimux-pibrowse-kv-k">{t('envCoreComponent')}</span>
+              <span className="omnimux-pibrowse-kv-v">
+                {core.installed ? (
+                  <Badge variant="success">{t('installedBadge')}</Badge>
+                ) : (
+                  <Badge variant="neutral">{t('notInstalledBadge')}</Badge>
+                )}
               </span>
             </div>
             <div className="omnimux-pibrowse-kv">
-              <span className="omnimux-pibrowse-kv-k">Widevine CDM</span>
+              <span className="omnimux-pibrowse-kv-k">{t('envDrmComponent')}</span>
               <span className="omnimux-pibrowse-kv-v">
                 {widevine.available ? (
-                  <Badge variant="success">检测到本机 Chrome CDM</Badge>
+                  <Badge variant="success">{t('drmReadyBadge')}</Badge>
                 ) : (
-                  <Badge variant="warning">未检测到 Chrome，DRM 受限</Badge>
+                  <Badge variant="warning">{t('drmMissingBadge')}</Badge>
                 )}
               </span>
             </div>
@@ -218,6 +225,16 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
                 >
                   {t('downloadAgent')}
                 </Button>
+                {agentDownloading && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={busyAction === 'cancel_agent'}
+                    onClick={() => runRuntime('cancel_install', { target: 'agent' }, 'cancel_agent')}
+                  >
+                    {t('cancelDownload')}
+                  </Button>
+                )}
                 <Button
                   variant={agent.installed && !core.installed ? 'primary' : 'outline'}
                   size="sm"
@@ -227,6 +244,16 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
                 >
                   {t('downloadCore')}
                 </Button>
+                {coreDownloading && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={busyAction === 'cancel_core'}
+                    onClick={() => runRuntime('cancel_install', { target: 'core' }, 'cancel_core')}
+                  >
+                    {t('cancelDownload')}
+                  </Button>
+                )}
               </>
             )}
             {agent.standaloneCandidate && !agent.installed && (
@@ -254,27 +281,25 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
         <div className="omnimux-pibrowse-card-head">
           <h2 className="omnimux-pibrowse-card-title">{t('envMcpTitle')}</h2>
           <Badge variant={mcp.registered ? 'success' : 'neutral'}>
-            {mcp.registered ? `mcp__pibrowse 已注册（${mcp.mountedToolsCount || 0} 工具）` : `MCP ${mcp.state || 'idle'}`}
+            {mcp.registered
+              ? `${t('envRegisteredToolsPrefix')}${mcp.mountedToolsCount || 0}${t('envRegisteredToolsSuffix')}`
+              : t('envBridgeIdle')}
           </Badge>
         </div>
         <div className="omnimux-pibrowse-kv-list">
           <div className="omnimux-pibrowse-kv">
-            <span className="omnimux-pibrowse-kv-k">上游 MCP 工具前缀</span>
-            <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
-              mcp__pibrowse__fury_*（预期 {mcp.expectedToolsCount || 19} 工具）
-            </span>
-          </div>
-          <div className="omnimux-pibrowse-kv">
-            <span className="omnimux-pibrowse-kv-k">宿主管理面工具</span>
-            <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
-              pibrowse_*（8 工具，破坏性操作带 confirm 守卫）
-            </span>
-          </div>
-          <div className="omnimux-pibrowse-kv">
-            <span className="omnimux-pibrowse-kv-k">macOS 首次授权提示</span>
+            <span className="omnimux-pibrowse-kv-k">{t('envAutomationBridge')}</span>
             <span className="omnimux-pibrowse-kv-v">
-              上游预览二进制为 ad-hoc 签名，若被系统拦截请前往系统设置「隐私与安全性」点击允许运行
+              {mcp.expectedToolsCount || 19}
             </span>
+          </div>
+          <div className="omnimux-pibrowse-kv">
+            <span className="omnimux-pibrowse-kv-k">{t('envHostToolsLabel')}</span>
+            <span className="omnimux-pibrowse-kv-v">{t('envHostToolsSummary')}</span>
+          </div>
+          <div className="omnimux-pibrowse-kv">
+            <span className="omnimux-pibrowse-kv-k">{t('envMacPermLabel')}</span>
+            <span className="omnimux-pibrowse-kv-v">{t('envMacPermGuidance')}</span>
           </div>
         </div>
         <div className="omnimux-pibrowse-row">
@@ -285,11 +310,41 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
             {t('restartMcp')}
           </Button>
         </div>
-        {Array.isArray(sidecar.recentLogs) && sidecar.recentLogs.length > 0 && (
-          <pre className="omnimux-pibrowse-log">
-            {sidecar.recentLogs.map((l) => `[${l.ts}] ${l.stream}: ${l.message}`).join('\n')}
-          </pre>
-        )}
+
+        <details className="omnimux-pibrowse-details">
+          <summary>{t('technicalDetails')}</summary>
+          <div className="omnimux-pibrowse-kv-list">
+            <div className="omnimux-pibrowse-kv">
+              <span className="omnimux-pibrowse-kv-k">Sidecar PID</span>
+              <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
+                {sidecar.running && sidecar.pid ? String(sidecar.pid) : '—'}
+              </span>
+            </div>
+            <div className="omnimux-pibrowse-kv">
+              <span className="omnimux-pibrowse-kv-k">FURY_SOCKET</span>
+              <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
+                {overview?.paths?.socketPath || '—'}
+              </span>
+            </div>
+            <div className="omnimux-pibrowse-kv">
+              <span className="omnimux-pibrowse-kv-k">fury-agent</span>
+              <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
+                {agent.installed ? `${agent.source} (${agent.path})` : '—'}
+              </span>
+            </div>
+            <div className="omnimux-pibrowse-kv">
+              <span className="omnimux-pibrowse-kv-k">FURY_CORE</span>
+              <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
+                {core.installed ? `${core.source} (${core.path})` : '—'}
+              </span>
+            </div>
+          </div>
+          {Array.isArray(sidecar.recentLogs) && sidecar.recentLogs.length > 0 && (
+            <pre className="omnimux-pibrowse-log">
+              {sidecar.recentLogs.map((l) => `[${l.ts}] ${l.stream}: ${l.message}`).join('\n')}
+            </pre>
+          )}
+        </details>
       </div>
 
       <ModalDialog
@@ -301,6 +356,7 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
             <Button variant="outline" onClick={() => setPathsOpen(false)}>{t('cancel')}</Button>
             <Button
               variant="primary"
+              disabled={pathsUnchanged}
               loading={busyAction === 'configure_paths'}
               onClick={async () => {
                 const ok = await runRuntime('configure_paths', {
@@ -311,40 +367,44 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
                 if (ok) setPathsOpen(false)
               }}
             >
-              {t('save')}
+              {t('savePaths')}
             </Button>
           </div>
         }
       >
         <div className="omnimux-pibrowse-field">
-          <div className="omnimux-pibrowse-row">
-            <InputField
-              label="fury-agent 二进制绝对路径"
-              value={agentPathInput}
-              onChange={(e) => setAgentPathInput(e.target.value)}
-              placeholder="/Applications/PiBrowse.app/Contents/MacOS/fury-agent"
-            />
+          <div className="omnimux-pibrowse-input-row">
+            <div className="omnimux-pibrowse-input-flex">
+              <InputField
+                label={t('agentBinaryLabel')}
+                value={agentPathInput}
+                onChange={(e) => setAgentPathInput(e.target.value)}
+                placeholder="/Applications/PiBrowse.app/Contents/MacOS/fury-agent"
+              />
+            </div>
             <Button
               variant="outline"
               size="sm"
-              onClick={() => pickPath(setAgentPathInput, 'file', '选择 fury-agent 二进制')}
+              onClick={() => pickPath(setAgentPathInput, 'file', t('pickAgentTitle'))}
             >
-              选择文件
+              {t('chooseFile')}
             </Button>
           </div>
-          <div className="omnimux-pibrowse-row">
-            <InputField
-              label="FURY_CORE Chromium 内核路径（可选，支持 .app 或可执行文件）"
-              value={corePathInput}
-              onChange={(e) => setCorePathInput(e.target.value)}
-              placeholder="/path/to/Fury.app/Contents/MacOS/Fury"
-            />
+          <div className="omnimux-pibrowse-input-row">
+            <div className="omnimux-pibrowse-input-flex">
+              <InputField
+                label={t('coreBinaryLabel')}
+                value={corePathInput}
+                onChange={(e) => setCorePathInput(e.target.value)}
+                placeholder="/path/to/Fury.app/Contents/MacOS/Fury"
+              />
+            </div>
             <Button
               variant="outline"
               size="sm"
-              onClick={() => pickPath(setCorePathInput, 'file', '选择 FURY_CORE (.app 或可执行文件)')}
+              onClick={() => pickPath(setCorePathInput, 'file', t('pickCoreTitle'))}
             >
-              选择路径
+              {t('choosePath')}
             </Button>
           </div>
         </div>
@@ -354,7 +414,7 @@ export function EnvironmentPanel({ overview, t, onNotify, onOverviewChanged }) {
         open={clearCacheOpen}
         onClose={() => setClearCacheOpen(false)}
         title={t('clearCache')}
-        message="确认清理已下载安装包与 Chromium 内核缓存？不会删除现有配置文件数据。"
+        message={t('clearCacheMsg')}
         confirmLabel={t('clearCache')}
         cancelLabel={t('cancel')}
         confirmVariant="danger"

@@ -8,16 +8,20 @@ function formatMinutes(t, info, ago) {
 }
 
 /**
- * Layer 2: posting / inbox segmented control + sync status + Sync now.
+ * Layer 2: active analytics tab + sync status + Sync now.
  */
-export function ActionNavRow({ t, tab, syncStatus, syncing, now = Date.now(), onTabChange, onSync }) {
+export function ActionNavRow({ t, tab, syncStatus, syncing, syncDisabled = false, now = Date.now(), onTabChange, onSync }) {
   const last = minutesBetween(syncStatus?.lastSyncedAt, now)
   const next = minutesBetween(syncStatus?.nextSyncAt, now)
   const caption = syncing
     ? t('sync.pulling')
     : syncStatus?.lastSyncedAt
-      ? `${t('sync.last')}：${formatMinutes(t, last, true)} · ${t('sync.next')}：${formatMinutes(t, next, false)}`
-      : t('loading')
+      ? t('sync.summary')
+        .replace('{last}', formatMinutes(t, last, true))
+        .replace('{next}', formatMinutes(t, next, false))
+      : syncDisabled
+        ? ''
+        : t('loading')
 
   return (
     <div className="omnimux-analytics-stage-action-row">
@@ -25,19 +29,18 @@ export function ActionNavRow({ t, tab, syncStatus, syncing, now = Date.now(), on
         variant="underline"
         items={[
           { id: 'posting', label: t('tab.posting') },
-          { id: 'inbox', label: t('tab.inbox') },
         ]}
-        activeId={tab}
+        activeId={tab === 'inbox' ? 'posting' : tab}
         onChange={onTabChange}
       />
       <div className="omnimux-analytics-sync">
-        <span className="omnimux-analytics-sync-caption">{caption}</span>
+        {caption !== '' ? <span className="omnimux-analytics-sync-caption">{caption}</span> : null}
         <Button
           type="button"
           variant="outline"
           size="sm"
           loading={syncing}
-          disabled={syncing}
+          disabled={syncing || syncDisabled}
           leadingIcon={<IconRefreshOutline14 size={14} />}
           onClick={onSync}
         >

@@ -155,8 +155,8 @@ test('Publish RecordsTable retains native sorting controls and callback fields',
   const calls = []
   const ui = mount(h(RecordsTable, { t: (key) => key, records: [{ id: 'p', content: 'Post', accounts: [], tasks: [], status: 'draft' }], selectedIds: new Set(), sortField: 'date', sortOrder: 'asc', onSort: (field) => calls.push(field) }))
   const buttons = [...ui.host.querySelectorAll('th button')]
-  click(buttons.find((button) => button.textContent.includes('Date')))
-  click(buttons.find((button) => button.textContent.includes('Status')))
+  click(buttons.find((button) => button.textContent.toLowerCase().includes('date')))
+  click(buttons.find((button) => button.textContent.toLowerCase().includes('status')))
   assert.deepEqual(calls, ['date', 'status']); ui.close()
 })
 

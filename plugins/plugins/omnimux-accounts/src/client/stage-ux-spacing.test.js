@@ -57,9 +57,10 @@ describe('Accounts Stage UX & Spacing Contract (Issue #303)', () => {
     assert.doesNotMatch(sectionJsx, /\+ \{t\('connect'\)\}/)
   })
 
-  it('passes subtitle to PageHeader in AccountsStage', () => {
+  it('passes concise title to PageHeader in AccountsStage', () => {
     const stageJsx = readFileSync(join(__dirname, 'AccountsStage.jsx'), 'utf8')
-    assert.match(stageJsx, /subtitle=\{t\('subtitle'\)\}/)
+    assert.match(stageJsx, /<PageHeader[\s\S]*title=\{t\('title'\)\}/)
+    assert.doesNotMatch(stageJsx, /subtitle=\{t\('subtitle'\)\}/)
   })
 
   it('exposes all 6 sort options in FilterBar', () => {
@@ -68,10 +69,10 @@ describe('Accounts Stage UX & Spacing Contract (Issue #303)', () => {
     assert.match(filterJsx, /value:\s*'expires_at'/)
   })
 
-  it('formats platform Tabs with simplified "平台" and standard localized labels', () => {
+  it('formats platform Tabs with simplified "全部" and standard localized labels', () => {
     const filterJsx = readFileSync(join(__dirname, 'FilterBar.jsx'), 'utf8')
     assert.match(filterJsx, /import\s*\{[^}]*localeText[^}]*\}\s*from\s*'\.\/view\.js'/)
-    assert.match(filterJsx, /id:\s*'',\s*label:\s*t\('platform'\)/)
+    assert.match(filterJsx, /id:\s*'',\s*label:\s*t\('all'\)/)
     assert.match(filterJsx, /label:\s*localeText\(t,\s*`platform\.\$\{value\}`,\s*value\)/)
   })
 

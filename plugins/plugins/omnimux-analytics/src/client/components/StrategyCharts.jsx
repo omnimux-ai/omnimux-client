@@ -9,6 +9,16 @@ const CADENCE_COLOR = {
   instagram: 'var(--omnimux-analytics-platform-instagram, var(--dsw-alias-brand-instagram, #e1306c))',
 }
 
+const CADENCE_BRACKET_KEY = {
+  '1-5/wk': 'charts.bracket.low',
+  '6-10/wk': 'charts.bracket.mid',
+  '11+/wk': 'charts.bracket.high',
+}
+
+function cleanChipText(raw) {
+  return typeof raw === 'string' ? raw.replace(/\s*·\s*/g, ' ') : ''
+}
+
 /**
  * Cadence (posts/week vs ER%) + 2–7d engagement accumulation curve.
  * Cadence values are percent-points already — never multiply by 100.
@@ -17,7 +27,10 @@ export function StrategyCharts({ t, strategy, locale = 'zh-CN' }) {
   const cadence = strategy?.cadence
   const accumulation = strategy?.accumulation
   const brackets = Array.isArray(cadence?.brackets) ? cadence.brackets : []
-  const cadenceLabels = brackets.map((key) => CADENCE_BRACKET_LABEL[key] ?? key)
+  const cadenceLabels = brackets.map((key) => {
+    const tKey = CADENCE_BRACKET_KEY[key]
+    return tKey ? t(tKey) : (CADENCE_BRACKET_LABEL[key] ?? key)
+  })
   const cadenceSeries = (cadence?.series ?? []).map((item) => ({
     key: item.platform,
     label: PLATFORM_LABEL[item.platform] ?? item.platform,
@@ -52,7 +65,7 @@ export function StrategyCharts({ t, strategy, locale = 'zh-CN' }) {
             {optimal.map((item) => (
               <span key={item.platform} className="omnimux-analytics-chip">
                 <span className="omnimux-analytics-platform-dot" data-platform={item.platform} />
-                {locale.startsWith('en') ? item.labelEn : item.labelZh}
+                {cleanChipText(locale.startsWith('en') ? item.labelEn : item.labelZh)}
               </span>
             ))}
           </div>

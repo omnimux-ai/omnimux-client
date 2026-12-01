@@ -405,12 +405,26 @@ export const STYLES = `
   transform: scale(var(--omnimux-motion-press-scale-subtle, 0.985));
 }
 .omnimux-accounts-card[data-busy="true"] { opacity: 0.6; }
+.omnimux-accounts-card[data-selected="true"] {
+  border-color: var(--dsw-alias-brand-primary);
+}
 .omnimux-accounts-card-head {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
   padding-right: 32px; /* keep the title clear of the ⋯ button */
+}
+.omnimux-accounts-card-check {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--dsw-alias-brand-primary);
+  cursor: pointer;
+}
+.omnimux-accounts-card-check:disabled {
+  cursor: default;
 }
 .omnimux-accounts-avatar {
   flex: 0 0 auto;
@@ -522,6 +536,15 @@ export const STYLES = `
 .omnimux-accounts-status--expiring { color: var(--dsw-alias-state-warning-primary, #d9a13b); }
 .omnimux-accounts-status--expired,
 .omnimux-accounts-status--error { color: var(--dsw-alias-state-error-primary, #e06c75); }
+.omnimux-accounts-expiry {
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-accounts-table-statusrow {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .omnimux-accounts-meta {
   margin: 0;
   font-size: 12px;
@@ -533,8 +556,17 @@ export const STYLES = `
 .omnimux-accounts-switchrow {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   margin-top: auto;
+}
+.omnimux-accounts-switch-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.omnimux-accounts-reauth-btn {
+  flex-shrink: 0;
 }
 .omnimux-accounts-stage .omnimux-accounts-switch,
 .omnimux-accounts-stage .omnimux-accounts-switch:hover,
@@ -729,6 +761,15 @@ export const STYLES = `
   font-size: 13px;
   line-height: 1.6;
   color: var(--dsw-alias-label-secondary, rgba(255,255,255,0.72));
+}
+.omnimux-accounts-filter-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 36px 16px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  border-radius: 12px;
 }
 @keyframes omnimux-accounts-pulse {
   0%, 100% { opacity: 0.55; }

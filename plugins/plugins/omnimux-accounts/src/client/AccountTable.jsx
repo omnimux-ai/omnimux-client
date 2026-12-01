@@ -1,4 +1,4 @@
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from 'dsh-ui-kit'
+import { Button, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from 'dsh-ui-kit'
 import { AccountMenu, AgentSwitch } from './account-controls.jsx'
 import { Avatar, GroupChip, PlatformChip, StatusDot } from './chips.jsx'
 import { fmt, localeText, relativeTime, selectAllState } from './view.js'
@@ -30,12 +30,26 @@ const COLUMNS = [
  *   onSortHeader: (key: string) => void,
  *   onToggleSelect: (id: string) => void,
  *   onToggleSelectAll: () => void,
+ *   onReauthorize?: (platform: string) => void,
  *   onAgentToggle: (id: string, next: boolean) => void,
- *   onDisconnect: (id: string) => void,
+ *   onDisconnect: (id: string, name: string) => void,
  * }} props
  */
 export function AccountTable(props) {
-  const { t, accounts, selected, sortKey, sortDir, busy = '', onSortHeader, onToggleSelect, onToggleSelectAll, onAgentToggle, onDisconnect } = props
+  const {
+    t,
+    accounts,
+    selected,
+    sortKey,
+    sortDir,
+    busy = '',
+    onSortHeader,
+    onToggleSelect,
+    onToggleSelectAll,
+    onReauthorize,
+    onAgentToggle,
+    onDisconnect,
+  } = props
   const disabled = busy !== ''
   const checkState = selectAllState(accounts, selected)
 
@@ -89,8 +103,10 @@ export function AccountTable(props) {
             const id = String(account.id)
             const name = rowName(account)
             const username = typeof account.username === 'string' && account.username !== '' ? `@${account.username}` : ''
+            const platform = typeof account.platform === 'string' ? account.platform : ''
             const status = typeof account.status === 'string' ? account.status : ''
             const statusLabel = localeText(t, `status.${status}`, status)
+            const needsReauth = (status === 'expired' || status === 'expiring' || status === 'error') && platform !== ''
             const lastUsed = typeof account.last_used_at === 'string' ? relativeTime(account.last_used_at) : ''
             const isSelected = selected.has(id)
             return (
@@ -130,9 +146,22 @@ export function AccountTable(props) {
                 </TableCell>
                 <TableCell>
                   {status !== '' ? (
-                    <div className={`omnimux-accounts-status omnimux-accounts-status--${status}`}>
-                      <StatusDot status={status} label={statusLabel} />
-                      <span>{statusLabel}</span>
+                    <div className="omnimux-accounts-table-statusrow">
+                      <div className={`omnimux-accounts-status omnimux-accounts-status--${status}`}>
+                        <StatusDot status={status} label={statusLabel} />
+                        <span>{statusLabel}</span>
+                      </div>
+                      {needsReauth && typeof onReauthorize === 'function' ? (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          className="omnimux-accounts-reauth-btn"
+                          disabled={disabled}
+                          onClick={() => { onReauthorize(platform, id) }}
+                        >
+                          {t('action.reauthorize')}
+                        </Button>
+                      ) : null}
                     </div>
                   ) : null}
                 </TableCell>
@@ -151,7 +180,7 @@ export function AccountTable(props) {
                 </TableCell>
                 <TableCell>
                   <span className="omnimux-accounts-cellmenu">
-                    <AccountMenu t={t} name={name} disabled={disabled} onDisconnect={() => { onDisconnect(id) }} />
+                    <AccountMenu t={t} name={name} disabled={disabled} needsReauth={needsReauth} onReauthorize={needsReauth && typeof onReauthorize === 'function' ? () => { onReauthorize(platform, id) } : undefined} onDisconnect={() => { onDisconnect(id, name) }} />
                   </span>
                 </TableCell>
               </TableRow>

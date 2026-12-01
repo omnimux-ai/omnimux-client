@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Button } from 'dsh-ui-kit'
 import { listHubAccounts } from './api.js'
 import { groupAccountsByPlatform } from './capabilities.js'
@@ -20,6 +20,27 @@ export function AccountPanel({ t, selectedIds, onManageAccounts, onRowsLoaded, o
   const [phase, setPhase] = useState('loading')
   const [rows, setRows] = useState([])
   const [error, setError] = useState('')
+
+  const reloadAccounts = useCallback(() => {
+    return listHubAccounts().then((result) => {
+      if (result.ok && result.body && Array.isArray(result.body.accounts)) {
+        setRows(result.body.accounts)
+        onRowsLoaded?.(result.body.accounts)
+        setPhase('ready')
+        setError('')
+        return
+      }
+      if (result.status === 401 || result.status === 403 || /needs-omnimux/.test(String(result.body?.error || ''))) {
+        setPhase('need-login')
+        return
+      }
+      setPhase('ready')
+      setError(String(result.body?.error || `HTTP ${result.status}`))
+    }).catch((caught) => {
+      setPhase('ready')
+      setError(caught instanceof Error ? caught.message : String(caught))
+    })
+  }, [onRowsLoaded])
 
   useEffect(() => {
     let disposed = false
@@ -46,6 +67,20 @@ export function AccountPanel({ t, selectedIds, onManageAccounts, onRowsLoaded, o
     })
     return () => { disposed = true }
   }, [])
+
+  const handleSignIn = useCallback(() => {
+    const gate = typeof window !== 'undefined' ? window.__omnimuxAuth : undefined
+    if (gate && typeof gate.ensureLogin === 'function') {
+      gate.ensureLogin({
+        kind: 'explicit',
+        action: 'accounts',
+        reason: t('accounts.needLogin'),
+        onSuccess: () => { void reloadAccounts() },
+      })
+    } else {
+      void reloadAccounts()
+    }
+  }, [reloadAccounts, t])
 
   const groups = groupAccountsByPlatform(rows)
   const selected = new Set(selectedIds)
@@ -99,6 +134,9 @@ export function AccountPanel({ t, selectedIds, onManageAccounts, onRowsLoaded, o
         <div className="omnimux-publish-accounts-stack">
           <div>{t('accounts.needLogin')}</div>
           <div className="omnimux-publish-accounts-muted">{t('accounts.needLogin.hint')}</div>
+          <Button variant="primary" size="sm" onClick={handleSignIn}>
+            {t('accounts.login')}
+          </Button>
         </div>
       </aside>
     )

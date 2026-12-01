@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs'
 import { SelectionError, httpStatusForError } from './errors.js'
 
 export const ROUTE_PREFIX = '/omnimux/tiktok-selection'
@@ -42,6 +43,66 @@ export function sendJson(res, status, body) {
   }
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
   res.end(text)
+}
+
+const MEDIA_SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "sandbox; default-src 'none'",
+  'Cross-Origin-Resource-Policy': 'same-origin',
+}
+
+export function sendMediaStream(res, status, stream) {
+  let rs = null
+  let cleaned = false
+  const closeHandle = () => {
+    if (stream?.fileHandle && typeof stream.fileHandle.close === 'function') {
+      void stream.fileHandle.close().catch(() => {})
+    }
+  }
+  const cleanup = () => {
+    if (cleaned) return
+    cleaned = true
+    if (rs && !rs.destroyed) rs.destroy()
+    closeHandle()
+  }
+  res.once('close', cleanup)
+  res.once('error', cleanup)
+  if (res.destroyed || res.writableEnded || res.closed) {
+    cleanup()
+    return
+  }
+  try {
+    res.writeHead(status, {
+      'Content-Type': stream.mime,
+      'Content-Length': String(stream.size),
+      'Cache-Control': 'private, max-age=30',
+      ...MEDIA_SECURITY_HEADERS,
+    })
+    if (res.destroyed || res.writableEnded || res.closed) {
+      cleanup()
+      return
+    }
+    rs = stream.fileHandle && typeof stream.fileHandle.createReadStream === 'function'
+      ? stream.fileHandle.createReadStream({ start: 0, autoClose: true })
+      : createReadStream(stream.absolutePath)
+    rs.once('close', cleanup)
+    rs.on('error', () => {
+      cleanup()
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: 'internal', message: 'Media stream failed' })
+        return
+      }
+      if (!res.destroyed) res.destroy()
+    })
+    if (res.destroyed || res.writableEnded || res.closed) {
+      cleanup()
+      return
+    }
+    rs.pipe(res)
+  } catch (err) {
+    cleanup()
+    throw err
+  }
 }
 
 export async function readJsonBody(req) {
@@ -128,6 +189,16 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/assets/generate') {
         return { status: 200, body: await dispatcher.generateAssets(body) }
       }
+      const mediaMatch = /^\/assets\/media\/([^/]+)\/([^/]+)$/.exec(pathname)
+      if (method === 'GET' && mediaMatch) {
+        return {
+          status: 200,
+          stream: await dispatcher.getAssetMedia({
+            itemId: decodeURIComponent(mediaMatch[1]),
+            slotId: decodeURIComponent(mediaMatch[2]),
+          }),
+        }
+      }
       if (method === 'GET' && pathname === '/schedules') {
         return { status: 200, body: await dispatcher.manageSchedule({ action: 'list' }) }
       }
@@ -196,6 +267,10 @@ export function registerSelectionRoutes(webServer, dispatcher, logger, deps = {}
     path: ROUTE_PREFIX,
     auth: 'required',
     async handler(req, res, peer) {
+      let clientClosed = false
+      const onClientClose = () => { clientClosed = true }
+      res.once?.('close', onClientClose)
+      req?.once?.('aborted', onClientClose)
       try {
         const rejection = hostRequestRejection(req, deps.getConnection, peer)
         if (rejection !== undefined) {
@@ -212,10 +287,30 @@ export function registerSelectionRoutes(webServer, dispatcher, logger, deps = {}
           secFetchSite: headerOf(req, 'sec-fetch-site'),
           body,
         })
-        sendJson(res, result.status, result.body)
+        if (clientClosed || req?.aborted || res.destroyed || res.writableEnded || res.closed) {
+          if (result.stream?.fileHandle && typeof result.stream.fileHandle.close === 'function') {
+            await result.stream.fileHandle.close().catch(() => {})
+          }
+          return
+        }
+        if (result.stream) {
+          res.removeListener?.('close', onClientClose)
+          sendMediaStream(res, result.status, result.stream)
+        } else {
+          sendJson(res, result.status, result.body)
+        }
       } catch (err) {
         logger?.warn?.('omnimux-tiktok-selection: request failed', { error: err?.message })
-        sendJson(res, httpStatusForError(err), { error: err?.code || 'internal', message: err?.message || 'internal error' })
+        if (!clientClosed && !res.destroyed && !res.writableEnded && !res.closed) {
+          if (res.headersSent) {
+            res.destroy?.()
+          } else {
+            sendJson(res, httpStatusForError(err), { error: err?.code || 'internal', message: err?.message || 'internal error' })
+          }
+        }
+      } finally {
+        res.removeListener?.('close', onClientClose)
+        req?.removeListener?.('aborted', onClientClose)
       }
     },
   })

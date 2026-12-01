@@ -13,7 +13,7 @@ import { FollowerEvolution } from './components/FollowerEvolution.jsx'
 import { PlatformTable } from './components/PlatformTable.jsx'
 import { TopPostsTable } from './components/TopPostsTable.jsx'
 import { StrategyCharts } from './components/StrategyCharts.jsx'
-import { Banner, EmptyState, InboxPlaceholder, LoadingState } from './components/EmptyState.jsx'
+import { Banner, EmptyState, LoadingState } from './components/EmptyState.jsx'
 
 const TAB_ID = 'omnimux-analytics:library'
 
@@ -89,7 +89,9 @@ export function AnalyticsStage({ t, stage, store, visible = true }) {
 
   const payload = analyticsStore.payload
   const empty = payload?.emptyState || null
-  const blockingEmpty = empty && (empty.code === 'no_accounts' || empty.code === 'no_data')
+  const blockingEmpty = Boolean(
+    empty && (empty.code === 'no_accounts' || empty.code === 'no_data' || empty.code === 'unauthorized' || empty.code === 'fetch_failed'),
+  )
   const locale = readLocale()
 
   useEffect(() => {
@@ -117,13 +119,13 @@ export function AnalyticsStage({ t, stage, store, visible = true }) {
       }
     } else if (action === 'sync') {
       void analyticsStore.syncNow()
-    } else if (action === 'bind') {
+    } else if (action === 'bind' || action === 'open_accounts' || action === 'reauth') {
       openAccounts()
     }
   }
 
   const handleExport = () => {
-    if (!payload) return
+    if (!payload || blockingEmpty) return
     const csv = buildDashboardCsv(payload, t, locale)
     const ymd = new Date().toISOString().slice(0, 10)
     downloadCsv(csv, `omnimux-analytics-${ymd}.csv`)
@@ -157,15 +159,14 @@ export function AnalyticsStage({ t, stage, store, visible = true }) {
     >
       <PageHeader
         title={t('title')}
-        subtitle={t('subtitle')}
-        trailingAction={(
+        actions={(
           <IconButton
             variant="outline"
             size="sm"
             onClick={handleExport}
-            disabled={!payload || analyticsStore.phase === 'loading'}
-            aria-label={t('export.csv')}
-            title={t('export.csv')}
+            disabled={!payload || blockingEmpty || analyticsStore.phase === 'loading'}
+            aria-label={t('export')}
+            title={t('export')}
           >
             <IconDownloadOutline16 />
           </IconButton>
@@ -176,26 +177,27 @@ export function AnalyticsStage({ t, stage, store, visible = true }) {
       <div className="omx-stage-sticky">
       <ActionNavRow
         t={t}
-        tab={analyticsStore.query.tab}
+        tab={analyticsStore.query.tab === 'inbox' ? 'posting' : analyticsStore.query.tab}
         syncStatus={payload?.syncStatus}
         syncing={analyticsStore.syncing}
+        syncDisabled={empty?.code === 'no_accounts' || empty?.code === 'unauthorized'}
         now={now}
         onTabChange={(tab) => analyticsStore.setQuery({ tab })}
         onSync={() => { void analyticsStore.syncNow() }}
       />
-      <FilterBar
-        t={t}
-        query={analyticsStore.query}
-        accounts={payload?.meta?.filterAccounts}
-        disabled={analyticsStore.syncing}
-        onChange={(patch) => analyticsStore.setQuery(patch)}
-      />
+      {!blockingEmpty ? (
+        <FilterBar
+          t={t}
+          query={analyticsStore.query}
+          accounts={payload?.meta?.filterAccounts}
+          disabled={analyticsStore.syncing}
+          onChange={(patch) => analyticsStore.setQuery(patch)}
+        />
+      ) : null}
       </div>
       <div className="omnimux-analytics-stage-body">
         {analyticsStore.phase === 'loading' && !payload ? (
           <LoadingState t={t} />
-        ) : analyticsStore.query.tab === 'inbox' ? (
-          <InboxPlaceholder t={t} />
         ) : blockingEmpty ? (
           <EmptyState t={t} hint={empty} onAction={handleAction} />
         ) : !payload ? (
@@ -204,7 +206,7 @@ export function AnalyticsStage({ t, stage, store, visible = true }) {
           <>
             {empty && empty.code !== 'no_accounts' ? <Banner t={t} hint={empty} onAction={handleAction} /> : null}
             {analyticsStore.lastError && empty?.code !== 'network_error' ? (
-              <Banner t={t} hint={{ code: 'network_error', action: 'retry', detail: analyticsStore.lastError }} onAction={handleAction} />
+              <Banner t={t} hint={{ code: 'network_error', action: 'retry' }} onAction={handleAction} />
             ) : null}
             <KpiGrid t={t} kpi={payload.kpi} timeRange={analyticsStore.query.timeRange} />
             <BasicCharts t={t} basicCharts={payload.basicCharts} timeRange={analyticsStore.query.timeRange} />

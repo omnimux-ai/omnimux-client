@@ -1,3 +1,6 @@
+import { constants as fsConstants, lstatSync, realpathSync } from 'node:fs'
+import { open as openFile } from 'node:fs/promises'
+import { extname, sep } from 'node:path'
 import {
   DEFAULT_GATE_CRITERIA,
   OPERATIONAL_LIMITS,
@@ -5,6 +8,53 @@ import {
   TIKTOK_REGIONS,
 } from './constants.js'
 import { SelectionError } from './errors.js'
+
+const ASSET_MEDIA_MIME_BY_EXT = Object.freeze({
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+})
+
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const WEBM_SIG = Buffer.from([0x1a, 0x45, 0xdf, 0xa3])
+const QUICKTIME_BOXES = new Set(['ftyp', 'moov', 'wide', 'mdat', 'free'])
+
+function matchesMediaSignature(mime, header) {
+  if (!Buffer.isBuffer(header) || header.length < 4) return false
+  if (mime === 'image/png') {
+    return header.length >= PNG_SIG.length && header.subarray(0, PNG_SIG.length).equals(PNG_SIG)
+  }
+  if (mime === 'image/jpeg') {
+    return header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff
+  }
+  if (mime === 'image/webp') {
+    return (
+      header.length >= 12
+      && header.subarray(0, 4).toString('ascii') === 'RIFF'
+      && header.subarray(8, 12).toString('ascii') === 'WEBP'
+    )
+  }
+  if (mime === 'image/gif') {
+    if (header.length < 6) return false
+    const tag = header.subarray(0, 6).toString('ascii')
+    return tag === 'GIF87a' || tag === 'GIF89a'
+  }
+  if (mime === 'video/mp4') {
+    return header.length >= 8 && header.subarray(4, 8).toString('ascii') === 'ftyp'
+  }
+  if (mime === 'video/quicktime') {
+    return header.length >= 8 && QUICKTIME_BOXES.has(header.subarray(4, 8).toString('ascii'))
+  }
+  if (mime === 'video/webm') {
+    return header.subarray(0, WEBM_SIG.length).equals(WEBM_SIG)
+  }
+  return false
+}
 
 function requireConfirm(confirm, actionLabel) {
   if (confirm !== true) {
@@ -286,6 +336,81 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
     throw new SelectionError('invalid-request', `Unsupported settings action: ${action}`)
   }
 
+  async function getAssetMedia({ itemId, slotId } = {}) {
+    const cleanItemId = String(itemId || '').trim()
+    const cleanSlotId = String(slotId || '').trim()
+    if (!cleanItemId || !cleanSlotId) {
+      throw new SelectionError('invalid-request', 'itemId and slotId are required')
+    }
+    const item = store.getLibraryItem(cleanItemId)
+    if (!item) {
+      throw new SelectionError('not-found', `Library item ${cleanItemId} not found`)
+    }
+    const slots = [...(item.generatedImages || []), ...(item.generatedVideos || [])]
+    const slot = slots.find((entry) => entry && entry.id === cleanSlotId && entry.status === 'ready' && entry.path)
+    if (!slot) {
+      throw new SelectionError('not-found', `Media slot ${cleanSlotId} not found`)
+    }
+    let assetsRootReal
+    try {
+      assetsRootReal = realpathSync(store.paths.assetsDir)
+    } catch {
+      throw new SelectionError('not-found', 'Assets directory missing')
+    }
+    let fileReal
+    try {
+      fileReal = realpathSync(slot.path)
+    } catch {
+      throw new SelectionError('not-found', 'Media file missing')
+    }
+    if (!fileReal.startsWith(assetsRootReal + sep)) {
+      throw new SelectionError('forbidden', 'Media path escapes assets directory')
+    }
+    const mime = ASSET_MEDIA_MIME_BY_EXT[extname(fileReal).toLowerCase()]
+    if (!mime) {
+      throw new SelectionError('invalid-request', 'Unsupported media type')
+    }
+    let lst
+    try {
+      lst = lstatSync(fileReal)
+    } catch {
+      throw new SelectionError('not-found', 'Media file missing')
+    }
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      throw new SelectionError('forbidden', 'Media target is not a regular file')
+    }
+    let fh
+    try {
+      const nofollowFlag = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0
+      fh = await openFile(fileReal, fsConstants.O_RDONLY | nofollowFlag)
+    } catch (err) {
+      if (err && typeof err === 'object' && (err.code === 'ELOOP' || err.code === 'EACCES' || err.code === 'EPERM')) {
+        throw new SelectionError('forbidden', 'Media file rejected')
+      }
+      throw new SelectionError('not-found', 'Media file missing')
+    }
+    try {
+      const fst = await fh.stat()
+      if (!fst.isFile() || fst.dev !== lst.dev || fst.ino !== lst.ino) {
+        throw new SelectionError('forbidden', 'Media file changed during validation')
+      }
+      const header = Buffer.alloc(16)
+      const { bytesRead } = await fh.read(header, 0, header.length, 0)
+      if (!matchesMediaSignature(mime, header.subarray(0, bytesRead))) {
+        throw new SelectionError('invalid-request', 'Media file content does not match declared type')
+      }
+      return {
+        fileHandle: fh,
+        absolutePath: fileReal,
+        mime,
+        size: fst.size,
+      }
+    } catch (err) {
+      await fh.close().catch(() => {})
+      throw err
+    }
+  }
+
   return {
     getOverview,
     queryRank,
@@ -302,6 +427,7 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
     updateStatus,
     removeProducts,
     generateAssets,
+    getAssetMedia,
     manageSchedule,
     listRuns,
     manageRiskWords,
