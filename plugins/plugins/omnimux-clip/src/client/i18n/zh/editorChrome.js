@@ -510,10 +510,10 @@ export const zhEditorChrome = {
   "Create new recipe": "新建复刻配方资产",
   "Update existing recipe": "更新已有配方",
   "Target recipe": "目标配方",
-  "Recipe name": "配方名称",
+  "Replication recipe name": "配方名称",
   "Summary": "摘要",
   "Saving...": "正在保存…",
-  "Save recipe": "保存配方",
+  "Save replication recipe": "保存配方",
   "Resolve the project save conflict before saving a recipe.": "请先解决当前工程的保存冲突，再存为配方。",
   "Save your timeline changes to the host before exporting a recipe.": "当前时间轴改动尚未同步到宿主，请保存同步后再导出配方。",
 }

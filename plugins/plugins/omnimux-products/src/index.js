@@ -90,6 +90,7 @@ const COPY_FIELDS = {
  * @param {{
  *   tools: { register: (tool: object) => unknown },
  *   systemPrompt?: { section: (spec: object) => unknown },
+ *   provide?: (name: string, value: unknown) => void,
  *   get?: (name: string) => unknown,
  *   effect?: (fn: () => unknown, label?: string) => unknown,
  *   inject?: (deps: string[], callback: (inner: object) => void) => void,
@@ -99,6 +100,12 @@ export function apply(ctx) {
   registerProductsSkills(ctx)
   const paths = resolveProductsPaths()
   const library = createLibraryStore({ paths })
+  if (typeof ctx.provide === 'function') {
+    ctx.provide('productsLibrary', Object.freeze({
+      list: (opts = {}) => library.list(opts).map(listViewOf),
+      getView: (idOrHandle) => library.getView(idOrHandle),
+    }))
+  }
   // The host context rides along so the link importer can reach the hub seams
   // (`headlessSkill`, `omnimux_page_fetch`, `omnimux_social_data`) lazily, at request time.
   //

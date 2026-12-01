@@ -17,6 +17,7 @@ import {
 } from 'dsh-ui-kit'
 import {
   AssetTypeIcon,
+  BatchIcon,
   CheckIcon,
   DocIcon,
   FileIcon,
@@ -32,6 +33,7 @@ import {
 import { previewUrl, revealAssetEntry } from './api.js'
 import { pickCoverFile, isVideoFile, addAssetToConversation, buildAssetPayload } from './add-to-chat.js'
 import { isFolderAsset, resolveAssetMediaPreview } from './asset-routing.js'
+import { isRecipeAsset } from './recipe-batch-helpers.js'
 import { formatDateTime, formatTimeAgo } from './format.js'
 import {
   citeOf,
@@ -162,6 +164,7 @@ function AssetGridCard({
   onPreview,
   onAddToConversation,
   onRemove,
+  onBatchReplicate,
   onError,
   missing,
 }) {
@@ -245,6 +248,8 @@ function AssetGridCard({
     if (id === 'view') {
       if (typeof onOpen === 'function') onOpen(asset)
       else handleTriggerAction()
+    } else if (id === 'batch') {
+      onBatchReplicate?.(asset)
     } else if (id === 'add') {
       triggerAdd()
     } else if (id === 'reveal') {
@@ -252,7 +257,7 @@ function AssetGridCard({
     } else if (id === 'remove') {
       onRemove?.(asset)
     }
-  }, [asset, handleReveal, handleTriggerAction, onOpen, onRemove, triggerAdd])
+  }, [asset, handleReveal, handleTriggerAction, onBatchReplicate, onOpen, onRemove, triggerAdd])
 
   const menuItems = useMemo(() => {
     const items = [
@@ -264,6 +269,9 @@ function AssetGridCard({
         disabled: added,
       },
     ]
+    if (isRecipeAsset(asset) && typeof onBatchReplicate === 'function') {
+      items.push({ id: 'batch', label: t('recipeBatch.open'), icon: <BatchIcon size={14} /> })
+    }
     if (revealTarget?.id) {
       items.push({ id: 'reveal', label: t('browse.revealLocation'), icon: <RevealLocationIcon size={14} /> })
     }
@@ -271,7 +279,7 @@ function AssetGridCard({
       items.push({ id: 'remove', label: t('mapping.remove'), icon: <IconTrashOutline16 size={14} />, danger: true })
     }
     return items
-  }, [added, onRemove, revealTarget?.id, t])
+  }, [added, asset, onBatchReplicate, onRemove, revealTarget?.id, t])
 
   const stopNestedKey = (event) => {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -751,7 +759,7 @@ function AssetListRow({
  *   onRemove?: (asset: any) => void,
  * }} props
  */
-function AssetListMoreMenu({ menuState, t, copiedId, onClose, onOpen, onReveal, onCopy, onRemove }) {
+function AssetListMoreMenu({ menuState, t, copiedId, onClose, onOpen, onBatchReplicate, onReveal, onCopy, onRemove }) {
   const menuRef = useRef(null)
   const copyCloseTimerRef = useRef(null)
   const [localCopied, setLocalCopied] = useState(false)
@@ -891,6 +899,22 @@ function AssetListMoreMenu({ menuState, t, copiedId, onClose, onOpen, onReveal, 
       >
         {isCopied ? t('card.copied') : t('card.copyCite')}
       </Button>
+      {isRecipeAsset(asset) && typeof onBatchReplicate === 'function' ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          role="menuitem"
+          className="omnimux-assets-list-menu-item"
+          leadingIcon={<BatchIcon size={14} />}
+          onClick={() => {
+            onClose(false)
+            onBatchReplicate(asset)
+          }}
+        >
+          {t('recipeBatch.open')}
+        </Button>
+      ) : null}
       {typeof onRemove === 'function' ? (
         <>
           <div className="omnimux-assets-list-menu-sep" role="separator" />
@@ -988,6 +1012,7 @@ export function AssetGrid({
   viewMode = 'grid',
   onCopy,
   onReveal,
+  onBatchReplicate,
   copiedId,
 }) {
   const [localSort, setLocalSort] = useState({ key: 'updated_at', direction: 'desc' })
@@ -1288,6 +1313,7 @@ export function AssetGrid({
             copiedId={copiedId}
             onClose={closeMenu}
             onOpen={onOpen}
+            onBatchReplicate={onBatchReplicate}
             onReveal={onReveal}
             onCopy={onCopy}
             onRemove={onRemove}
@@ -1316,6 +1342,7 @@ export function AssetGrid({
             onPreview={onPreview}
             onAddToConversation={onAddToConversation}
             onRemove={onRemove}
+            onBatchReplicate={onBatchReplicate}
             onError={onError}
             missing={missing}
           />

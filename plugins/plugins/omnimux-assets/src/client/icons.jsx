@@ -45,6 +45,17 @@ export function FileIcon(props) {
   )
 }
 
+/** Stacked layers icon for multi-product batch replication. @param {{ size?: number }} props */
+export function BatchIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="m12 3 9 4.5-9 4.5-9-4.5Z" />
+      <path d="m3 12 9 4.5 9-4.5" />
+      <path d="m3 16.5 9 4.5 9-4.5" />
+    </Icon>
+  )
+}
+
 /** @param {{ size?: number }} props */
 export function AlertIcon(props) {
   return (
