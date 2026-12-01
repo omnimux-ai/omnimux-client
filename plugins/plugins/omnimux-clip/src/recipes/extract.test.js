@@ -14,6 +14,7 @@ import { createFakeAssetLibrary } from '../../test/recipe-fixture.js'
 import { extractRecipeFromProject } from './extract.js'
 import { RECIPE_NAME_MAX, RECIPE_SCHEMA, validateRecipe } from './schema.js'
 import { createDefaultRecipeStore } from './store.js'
+import { zh } from '../client/i18n/zh-CN.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CLIP_ROOT = join(HERE, '../..')
@@ -306,9 +307,11 @@ describe('extractRecipeFromProject & R2a export parity', () => {
     assert.ok(toolbarSrc.includes('../../../../recipes/ClipExportRecipeButton'))
     assert.ok(toolbarSrc.includes('../../../../recipes/ClipExportRecipeDialog'))
     assert.ok(!btnSrc.includes('\u00b7') && !dlgSrc.includes('\u00b7'))
-    assert.ok(!dlgSrc.includes('.catch(() => {})') && !dlgSrc.includes('text-status-'))
+    assert.ok(!dlgSrc.includes('.catch(() => {})') && !dlgSrc.includes('text-status-') && !dlgSrc.includes('<DialogHeader'))
     assert.ok(dlgSrc.includes('result?.conflict') && dlgSrc.includes('result.synchronized === false') && dlgSrc.includes('useVisibleEditorPane'))
     assert.ok(seatSrc.includes('return await runtime.session.save(owner)'))
-    assert.ok(cssSrc.includes('--dsw-alias-state-error-primary') && !cssSrc.includes('#'))
+    assert.ok(cssSrc.includes('--dsw-alias-state-error-primary') && !cssSrc.includes('#') && !cssSrc.includes('scale('))
+    assert.equal(zh['Replication recipe name'], '配方名称')
+    assert.equal(zh['Save replication recipe'], '保存配方')
   })
 })

@@ -188,6 +188,10 @@ export const CLIP_STATUS_BY_CODE = {
   'recipe-not-found': 404,
   'recipe-conflict': 409,
   'asset-library-unavailable': 503,
+  'batch-invalid': 400,
+  'batch-not-found': 404,
+  'batch-conflict': 409,
+  'products-library-unavailable': 503,
   'graphic-param-invalid': 400,
   'graphic-member-readonly': 409,
   'keyframe-out-of-range': 400,
@@ -235,7 +239,7 @@ function safeDetails(value) {
   if (value.retryable === true) safe.retryable = true
   if (isClipRevision(value.operationIndex)) safe.operationIndex = value.operationIndex
   if (isClipRevision(value.exportJobId) || isClipToken(value.exportJobId)) safe.exportJobId = value.exportJobId
-  for (const key of ['requestId', 'reason', 'currentEtag']) {
+  for (const key of ['requestId', 'reason', 'currentEtag', 'batchId']) {
     if (isClipToken(value[key])) safe[key] = value[key]
   }
   // Recipe validation reports: bounded plain strings only.

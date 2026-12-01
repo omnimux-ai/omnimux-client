@@ -1,0 +1,733 @@
+import { randomUUID } from 'node:crypto'
+import * as nodeFs from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { ClipDomainError } from '../errors.js'
+import { inspectStagedMedia, persistToClipVault } from '../media/clipVault.js'
+import { assertProjectId, ensureClipDirs } from '../paths.js'
+import { createNativeProject, nativeTransform } from '../store/nativeProject.js'
+import { finite, isRecord, safeText } from '../timeline/nativeProjectFields.js'
+import { validateRecipe } from './schema.js'
+
+export const BATCH_STATES = Object.freeze(['queued', 'running', 'done', 'failed', 'canceled'])
+export const BATCH_STATUSES = Object.freeze(['queued', 'running', 'done', 'partial', 'failed', 'canceled'])
+export const BATCH_MAX_PRODUCTS = 20
+export const RECIPE_BATCHES_FILE = 'recipe-batches.json'
+const MAX_STORED_BATCHES = 100
+
+const ASPECT_DIMENSIONS = Object.freeze({
+  '9:16': { width: 1080, height: 1920, frameRate: 30 },
+  '16:9': { width: 1920, height: 1080, frameRate: 30 },
+  '1:1': { width: 1080, height: 1080, frameRate: 30 },
+  '3:4': { width: 1080, height: 1440, frameRate: 30 },
+  '4:3': { width: 1440, height: 1080, frameRate: 30 },
+})
+
+function roundSec(value) {
+  return Number(Math.max(0, value).toFixed(3))
+}
+
+function truncateUtf16(raw, maxUnits) {
+  let out = ''
+  for (const ch of String(raw ?? '')) {
+    if (out.length + ch.length > maxUnits) break
+    out += ch
+  }
+  return out.trim()
+}
+
+function resolveCanvasSettings(aspect, warnings) {
+  const key = typeof aspect === 'string' ? aspect.trim() : ''
+  if (Object.hasOwn(ASPECT_DIMENSIONS, key)) return { ...ASPECT_DIMENSIONS[key] }
+  warnings.push(`未识别配方画幅「${key || 'unknown'}」，已回退为 1080×1920（9:16）工程设置。`)
+  return { ...ASPECT_DIMENSIONS['9:16'] }
+}
+
+function interpolateCopy(template, product, fallback, maxChars) {
+  const fields = {
+    name: safeText(product?.name, 120) || '',
+    brand: safeText(product?.brand, 120) || '',
+    selling_points: safeText(product?.selling_points, 600) || '',
+    features: safeText(product?.features, 600) || '',
+    price: safeText(product?.price, 80) || '',
+    promotion: safeText(product?.promotion, 240) || '',
+    target_audience: safeText(product?.target_audience, 240) || '',
+    description: safeText(product?.description, 600) || '',
+  }
+  const raw = typeof template === 'string' ? template : ''
+  const replaced = raw.replace(/\{\{\s*(?:product\.)?([a-z_]+)\s*\}\}/gi, (_match, rawKey) => {
+    const k = String(rawKey || '').toLowerCase()
+    return Object.hasOwn(fields, k) ? fields[k] : ''
+  }).replace(/\s+/g, ' ').trim()
+
+  let chosen = replaced
+  if (!chosen) {
+    chosen = [fields.selling_points, fields.features, safeText(fallback, 240), fields.name].find(Boolean) || '商品亮点展示'
+  }
+  const cap = Number.isInteger(maxChars) && maxChars > 0 ? Math.min(maxChars, 200) : 200
+  return truncateUtf16(chosen, cap) || fields.name || '商品展示'
+}
+
+async function stageProductMediaToVault({ fs, paths, productView, now, warnings }) {
+  ensureClipDirs(paths, fs)
+  const rawMedia = Array.isArray(productView?.media) ? productView.media : []
+  const candidates = rawMedia.filter((row) => {
+    const kind = row?.kind ?? row?.bucket
+    return row && typeof row.real_path === 'string' && row.real_path.trim() !== ''
+      && (kind === 'image' || kind === 'video')
+  })
+  candidates.sort((a, b) => {
+    const aCover = a.id && a.id === productView?.cover_media_id ? 0 : 1
+    const bCover = b.id && b.id === productView?.cover_media_id ? 0 : 1
+    return aCover - bCover
+  })
+
+  const vaulted = []
+  const seenPaths = new Set()
+  for (let i = 0; i < candidates.length; i += 1) {
+    const item = candidates[i]
+    if (seenPaths.has(item.real_path)) continue
+    seenPaths.add(item.real_path)
+
+    const safeBase = truncateUtf16(basename(item.original_name || item.real_path) || `product_${i + 1}`, 120)
+    const stagedTmp = join(paths.tmpDir, `batch-stage-${randomUUID()}-${safeBase.replace(/[^A-Za-z0-9._-]/g, '_')}`)
+    try {
+      fs.copyFileSync(item.real_path, stagedTmp)
+      const inspected = await inspectStagedMedia({
+        paths,
+        tempPath: stagedTmp,
+        fileName: safeBase,
+      })
+      const persisted = await persistToClipVault({
+        paths,
+        stagedPath: inspected.stagedPath,
+        sha256: inspected.sha256,
+        size: inspected.size,
+        mimeType: inspected.mimeType,
+      })
+      const mediaType = inspected.mimeType.startsWith('video/') ? 'video' : 'image'
+      const mediaId = `med_prod_${i + 1}_${persisted.sha256.slice(0, 8)}`
+      vaulted.push({
+        mediaItem: {
+          id: mediaId,
+          name: inspected.fileName,
+          type: mediaType,
+          metadata: {
+            duration: 0,
+            width: 0,
+            height: 0,
+            frameRate: 30,
+            codec: '',
+            sampleRate: 0,
+            channels: 0,
+            fileSize: persisted.size,
+          },
+          sourceFile: {
+            name: inspected.fileName,
+            size: persisted.size,
+            lastModified: now,
+          },
+          omnimuxSource: {
+            id: mediaId,
+            version: `sha256:${persisted.sha256}`,
+            digest: persisted.sha256,
+            handle: persisted.handle,
+          },
+          sourceRef: {
+            kind: 'indexeddb',
+            key: mediaId,
+            digest: persisted.sha256,
+          },
+          missing: false,
+          isPlaceholder: false,
+        },
+        mediaId,
+        mediaType,
+        sha256: persisted.sha256,
+      })
+    } catch (error) {
+      console.warn('[omnimux-clip] Skipping unreadable product media in batch assembly:', safeBase, error)
+      warnings.push(`商品素材「${safeBase}」未入库（${error?.code || error?.message || 'unreadable'}），已自动跳过。`)
+    } finally {
+      fs.rmSync(stagedTmp, { force: true })
+    }
+  }
+  return vaulted
+}
+
+/**
+ * Deterministically assemble a native OpenReel project from a validated replication recipe
+ * and one product view. Reads usable product files read-only into `clip-vault`; falls back
+ * to a subtitle + marker scaffold with explicit warnings when a product has no visual media.
+ */
+export async function buildProjectFromRecipeAndProduct({
+  recipe,
+  productView,
+  paths,
+  fs = nodeFs,
+  projectId,
+  projectName,
+  projectNamePrefix,
+  now = Date.now(),
+}) {
+  const checked = validateRecipe(recipe)
+  if (!checked.ok) {
+    throw new ClipDomainError('recipe-invalid', `The recipe is invalid: ${checked.errors.slice(0, 5).join('; ')}`, {
+      errors: checked.errors,
+      warnings: checked.warnings,
+    })
+  }
+  if (!isRecord(productView) || typeof productView.name !== 'string' || !productView.name.trim()) {
+    throw new ClipDomainError('batch-invalid', 'Product record must have a valid display name.')
+  }
+
+  const validRecipe = checked.recipe
+  const warnings = [...checked.warnings]
+  const resolvedId = assertProjectId(projectId || `clip_${randomUUID()}`)
+  const defaultTitle = projectNamePrefix
+    ? `${String(projectNamePrefix).trim()} - ${productView.name.trim()}`
+    : `${validRecipe.name} - ${productView.name.trim()}`
+  const resolvedName = truncateUtf16(projectName || defaultTitle, 120) || resolvedId
+
+  const settings = resolveCanvasSettings(validRecipe.scope.aspect, warnings)
+  const project = createNativeProject(resolvedId, resolvedName, now)
+  project.settings = { ...project.settings, ...settings }
+
+  const vaulted = await stageProductMediaToVault({ fs, paths, productView, now, warnings })
+  project.mediaLibrary.items = vaulted.map((entry) => entry.mediaItem)
+
+  const videoTrack = {
+    id: 'tr_video_main',
+    name: '主视觉轨',
+    type: 'video',
+    clips: [],
+    transitions: [],
+    locked: false,
+    hidden: false,
+    muted: false,
+    solo: false,
+  }
+  const textTrack = {
+    id: 'tr_text_main',
+    name: '字幕轨',
+    type: 'text',
+    clips: [],
+    transitions: [],
+    locked: false,
+    hidden: false,
+    muted: false,
+    solo: false,
+  }
+
+  if (vaulted.length === 0) {
+    warnings.push(`商品「${productView.name.trim()}」缺少可用的实拍图片或视频素材，已生成含分段与字幕结构的工程脚手架。`)
+  }
+
+  const slotMap = new Map(validRecipe.slots.map((s) => [s.id, s]))
+  const createdClipIds = []
+  let cursor = 0
+
+  validRecipe.segments.forEach((seg, index) => {
+    const startSec = roundSec(cursor)
+    const durSec = roundSec(Math.max(0.05, finite(seg.durationSec, 1)))
+    const firstSlot = slotMap.get(seg.slots?.[0])
+    const copyText = interpolateCopy(seg.copy?.template, productView, firstSlot?.fallback || seg.role, seg.copy?.maxChars)
+
+    if (vaulted.length > 0) {
+      const chosen = vaulted[index % vaulted.length]
+      const clipId = `clip_seg_${index + 1}`
+      videoTrack.clips.push({
+        id: clipId,
+        trackId: videoTrack.id,
+        mediaId: chosen.mediaId,
+        name: truncateUtf16(seg.role || `片段 ${index + 1}`, 80) || `片段 ${index + 1}`,
+        startTime: startSec,
+        duration: durSec,
+        inPoint: 0,
+        outPoint: durSec,
+        volume: 1,
+        transform: nativeTransform({ fitMode: 'cover' }),
+      })
+      createdClipIds.push({ index, clipId, transitionOut: seg.transitionOut })
+    }
+
+    project.timeline.subtitles.push({
+      id: `sub_${index + 1}`,
+      trackId: textTrack.id,
+      text: copyText,
+      startTime: startSec,
+      endTime: roundSec(startSec + durSec),
+    })
+
+    project.timeline.markers.push({
+      id: `mk_${index + 1}`,
+      time: startSec,
+      timeSec: startSec,
+      label: truncateUtf16(seg.role || seg.id || `片段 ${index + 1}`, 40) || `片段 ${index + 1}`,
+    })
+
+    cursor = roundSec(cursor + durSec)
+  })
+
+  for (let i = 0; i < createdClipIds.length - 1; i += 1) {
+    const current = createdClipIds[i]
+    const next = createdClipIds[i + 1]
+    const trType = current.transitionOut?.type
+    if (trType && trType !== 'cut' && trType !== 'none') {
+      videoTrack.transitions.push({
+        id: `tr_seg_${current.index + 1}`,
+        clipAId: current.clipId,
+        clipBId: next.clipId,
+        edge: 'out',
+        type: trType,
+        duration: roundSec(finite(current.transitionOut.durationSec, 0.35)),
+      })
+    }
+  }
+
+  project.timeline.tracks = [videoTrack, textTrack]
+  project.timeline.duration = cursor
+
+  return {
+    project,
+    summary: {
+      projectId: resolvedId,
+      projectName: resolvedName,
+      aspect: validRecipe.scope.aspect,
+      durationSec: cursor,
+      segmentCount: validRecipe.segments.length,
+      clipCount: videoTrack.clips.length,
+      subtitleCount: project.timeline.subtitles.length,
+      mediaCount: project.mediaLibrary.items.length,
+    },
+    warnings: [...new Set(warnings)],
+  }
+}
+
+function computeBatchStatus(items) {
+  if (items.some((item) => item.status === 'running')) return 'running'
+  if (items.some((item) => item.status === 'queued')) return 'queued'
+  if (items.length > 0 && items.every((item) => item.status === 'canceled')) return 'canceled'
+  const doneCount = items.filter((item) => item.status === 'done').length
+  const failedOrCanceled = items.filter((item) => item.status === 'failed' || item.status === 'canceled').length
+  if (doneCount > 0 && failedOrCanceled > 0) return 'partial'
+  if (failedOrCanceled > 0) return 'failed'
+  return 'done'
+}
+
+function summarizeCounts(items) {
+  return {
+    total: items.length,
+    queued: items.filter((i) => i.status === 'queued').length,
+    running: items.filter((i) => i.status === 'running').length,
+    done: items.filter((i) => i.status === 'done').length,
+    failed: items.filter((i) => i.status === 'failed').length,
+    canceled: items.filter((i) => i.status === 'canceled').length,
+  }
+}
+
+function toPublicItem(item) {
+  return {
+    productId: item.productId,
+    productName: item.productName,
+    status: item.status,
+    ...(item.projectId ? { projectId: item.projectId } : {}),
+    ...(item.projectName ? { projectName: item.projectName } : {}),
+    ...(item.aspect ? { aspect: item.aspect } : {}),
+    ...(item.durationSec !== undefined ? { durationSec: item.durationSec } : {}),
+    ...(item.clipCount !== undefined ? { clipCount: item.clipCount } : {}),
+    ...(item.subtitleCount !== undefined ? { subtitleCount: item.subtitleCount } : {}),
+    ...(item.mediaCount !== undefined ? { mediaCount: item.mediaCount } : {}),
+    ...(Array.isArray(item.warnings) && item.warnings.length > 0 ? { warnings: item.warnings } : {}),
+    ...(item.errorCode ? { errorCode: item.errorCode } : {}),
+    ...(item.errorMessage ? { errorMessage: item.errorMessage } : {}),
+    ...(item.startedAt ? { startedAt: item.startedAt } : {}),
+    ...(item.finishedAt ? { finishedAt: item.finishedAt } : {}),
+  }
+}
+
+function toPublicBatch(batch) {
+  return {
+    batchId: batch.batchId,
+    recipeAssetId: batch.recipeAssetId,
+    recipeName: batch.recipeName,
+    ...(batch.projectNamePrefix ? { projectNamePrefix: batch.projectNamePrefix } : {}),
+    status: batch.status,
+    counts: summarizeCounts(batch.items),
+    items: batch.items.map(toPublicItem),
+    createdAt: batch.createdAt,
+    updatedAt: batch.updatedAt,
+  }
+}
+
+/**
+ * Persistent sequential batch replication service.
+ * Writes `<clipDir>/recipe-batches.json` atomically at every state transition and recovers
+ * interrupted `running` items to `failed` (`batch-interrupted`) on host startup.
+ */
+export function createRecipeBatchService({
+  paths,
+  fs = nodeFs,
+  store,
+  recipeStore,
+  getProductsLibrary,
+  now = () => Date.now(),
+  onItemStep,
+}) {
+  ensureClipDirs(paths, fs)
+  const persistFile = join(paths.dir, RECIPE_BATCHES_FILE)
+  const activeWorkers = new Map()
+  const canceledIds = new Set()
+  let disposed = false
+
+  function writeAtomicJson(data) {
+    const tmp = join(dirname(persistFile), `.batch-${randomUUID()}.tmp`)
+    const bytes = Buffer.from(`${JSON.stringify(data, null, 2)}\n`, 'utf8')
+    const fd = fs.openSync(tmp, 'wx', 0o600)
+    try {
+      try {
+        fs.writeFileSync(fd, bytes)
+        fs.fsyncSync(fd)
+      } finally {
+        fs.closeSync(fd)
+      }
+      fs.renameSync(tmp, persistFile)
+    } finally {
+      fs.rmSync(tmp, { force: true })
+    }
+  }
+
+  function loadAndRecover() {
+    if (!fs.existsSync(persistFile)) return []
+    let parsed
+    try {
+      parsed = JSON.parse(fs.readFileSync(persistFile, 'utf8'))
+    } catch (error) {
+      const backup = `${persistFile}.corrupt-${now()}`
+      try { fs.renameSync(persistFile, backup) } catch (err) {
+        console.warn('[omnimux-clip] Failed rotating corrupt batch state file:', err)
+      }
+      console.warn('[omnimux-clip] Resetting unreadable recipe-batches state:', error)
+      return []
+    }
+    const list = Array.isArray(parsed?.batches) ? parsed.batches : []
+    let mutated = false
+    const ts = now()
+    for (const batch of list) {
+      if (!Array.isArray(batch?.items)) continue
+      for (const item of batch.items) {
+        if (item.status === 'running') {
+          item.status = 'failed'
+          item.errorCode = 'batch-interrupted'
+          item.errorMessage = 'Batch execution was interrupted before completion. Retry to resume.'
+          item.finishedAt = ts
+          mutated = true
+        }
+      }
+      const nextStatus = computeBatchStatus(batch.items)
+      if (batch.status !== nextStatus) {
+        batch.status = nextStatus
+        batch.updatedAt = ts
+        mutated = true
+      }
+    }
+    if (mutated) writeAtomicJson({ version: 1, batches: list })
+    return list
+  }
+
+  let batches = loadAndRecover()
+
+  function saveState() {
+    if (batches.length > MAX_STORED_BATCHES) batches = batches.slice(0, MAX_STORED_BATCHES)
+    writeAtomicJson({ version: 1, batches })
+  }
+
+  function findBatch(batchId) {
+    if (typeof batchId !== 'string' || !batchId.trim()) {
+      throw new ClipDomainError('batch-invalid', 'batchId is required.')
+    }
+    const found = batches.find((b) => b.batchId === batchId)
+    if (!found) throw new ClipDomainError('batch-not-found', `No recipe batch found with id ${batchId}.`)
+    return found
+  }
+
+  async function processBatch(batchId) {
+    const batch = batches.find((b) => b.batchId === batchId)
+    if (!batch) return
+    while (!disposed && !canceledIds.has(batchId)) {
+      const nextItem = batch.items.find((item) => item.status === 'queued')
+      if (!nextItem) break
+
+      nextItem.status = 'running'
+      nextItem.startedAt = now()
+      delete nextItem.finishedAt
+      delete nextItem.errorCode
+      delete nextItem.errorMessage
+      batch.status = computeBatchStatus(batch.items)
+      batch.updatedAt = now()
+      saveState()
+
+      if (typeof onItemStep === 'function') {
+        await onItemStep('running', batch, nextItem)
+      }
+
+      if (disposed) {
+        nextItem.status = 'failed'
+        nextItem.errorCode = 'batch-interrupted'
+        nextItem.errorMessage = 'Batch service stopped before completion.'
+        nextItem.finishedAt = now()
+        batch.status = computeBatchStatus(batch.items)
+        batch.updatedAt = now()
+        saveState()
+        break
+      }
+
+      if (canceledIds.has(batchId)) {
+        nextItem.status = 'canceled'
+        nextItem.finishedAt = now()
+        for (const rem of batch.items) {
+          if (rem.status === 'queued') rem.status = 'canceled'
+        }
+        batch.status = computeBatchStatus(batch.items)
+        batch.updatedAt = now()
+        saveState()
+        break
+      }
+
+      try {
+        const lib = getProductsLibrary?.()
+        if (!lib || typeof lib.getView !== 'function') {
+          throw new ClipDomainError('products-library-unavailable', 'The products library service is not mounted.')
+        }
+        const productView = lib.getView(nextItem.productId)
+        if (!productView) {
+          throw new ClipDomainError('product-not-found', `Product ${nextItem.productId} was not found in the products library.`)
+        }
+        nextItem.productName = productView.name
+        const recipe = batch.recipeSnapshot ?? (await recipeStore.get(batch.recipeAssetId)).recipe
+        const built = await buildProjectFromRecipeAndProduct({
+          recipe,
+          productView,
+          paths,
+          fs,
+          projectNamePrefix: batch.projectNamePrefix,
+          now: now(),
+        })
+        if (canceledIds.has(batchId)) {
+          nextItem.status = 'canceled'
+          nextItem.finishedAt = now()
+        } else {
+          store.save(built.project.id, built.project, { expectedRevision: 0, revision: 1 })
+          nextItem.status = 'done'
+          nextItem.projectId = built.summary.projectId
+          nextItem.projectName = built.summary.projectName
+          nextItem.aspect = built.summary.aspect
+          nextItem.durationSec = built.summary.durationSec
+          nextItem.clipCount = built.summary.clipCount
+          nextItem.subtitleCount = built.summary.subtitleCount
+          nextItem.mediaCount = built.summary.mediaCount
+          nextItem.warnings = built.warnings
+          nextItem.finishedAt = now()
+        }
+      } catch (error) {
+        if (canceledIds.has(batchId)) {
+          nextItem.status = 'canceled'
+        } else {
+          console.warn('[omnimux-clip] Batch item assembly failed:', nextItem.productId, error)
+          nextItem.status = 'failed'
+          nextItem.errorCode = typeof error?.code === 'string' ? error.code : 'batch-item-failed'
+          nextItem.errorMessage = safeText(String(error?.message || 'Batch item failed.'), 300) || 'Batch item failed.'
+        }
+        nextItem.finishedAt = now()
+      }
+
+      batch.status = computeBatchStatus(batch.items)
+      batch.updatedAt = now()
+      saveState()
+    }
+  }
+
+  function startWorker(batchId) {
+    if (disposed || activeWorkers.has(batchId)) return activeWorkers.get(batchId)
+    const promise = (async () => {
+      await Promise.resolve()
+      await processBatch(batchId)
+    })().finally(() => {
+      activeWorkers.delete(batchId)
+    })
+    activeWorkers.set(batchId, promise)
+    return promise
+  }
+
+  async function create({ recipeAssetId, productIds, projectNamePrefix } = {}) {
+    if (typeof recipeAssetId !== 'string' || !recipeAssetId.trim()) {
+      throw new ClipDomainError('batch-invalid', 'recipeAssetId is required.')
+    }
+    if (!Array.isArray(productIds) || productIds.length === 0) {
+      throw new ClipDomainError('batch-invalid', 'productIds must be a non-empty array of product IDs or handles.')
+    }
+    const cleanIds = []
+    const seen = new Set()
+    for (const rawId of productIds) {
+      const pid = typeof rawId === 'string' ? rawId.trim() : ''
+      if (!pid) throw new ClipDomainError('batch-invalid', 'productIds cannot contain empty values.')
+      if (!seen.has(pid)) {
+        seen.add(pid)
+        cleanIds.push(pid)
+      }
+    }
+    if (cleanIds.length > BATCH_MAX_PRODUCTS) {
+      throw new ClipDomainError('batch-invalid', `productIds cannot exceed ${BATCH_MAX_PRODUCTS} products per batch.`)
+    }
+
+    const lib = getProductsLibrary?.()
+    if (!lib || typeof lib.getView !== 'function') {
+      throw new ClipDomainError('products-library-unavailable', 'The products library service is not mounted.')
+    }
+
+    const loaded = await recipeStore.get(recipeAssetId.trim())
+    if (!loaded.valid || !loaded.recipe) {
+      throw new ClipDomainError('recipe-invalid', 'Cannot run batch replication with an invalid recipe.', {
+        errors: loaded.errors,
+        warnings: loaded.warnings,
+      })
+    }
+
+    const ts = now()
+    const prefix = typeof projectNamePrefix === 'string' && projectNamePrefix.trim()
+      ? truncateUtf16(projectNamePrefix.trim(), 40)
+      : undefined
+    const batch = {
+      batchId: `batch_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      recipeAssetId: loaded.assetId,
+      recipeName: loaded.name,
+      ...(prefix ? { projectNamePrefix: prefix } : {}),
+      recipeSnapshot: loaded.recipe,
+      status: 'queued',
+      items: cleanIds.map((pid) => {
+        const view = lib.getView(pid)
+        return {
+          productId: pid,
+          productName: view?.name || pid,
+          status: 'queued',
+        }
+      }),
+      createdAt: ts,
+      updatedAt: ts,
+    }
+    batches.unshift(batch)
+    saveState()
+    startWorker(batch.batchId)
+    return toPublicBatch(batch)
+  }
+
+  function list({ recipeAssetId, limit = 30 } = {}) {
+    const cleanLimit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 100) : 30
+    const filtered = typeof recipeAssetId === 'string' && recipeAssetId.trim()
+      ? batches.filter((b) => b.recipeAssetId === recipeAssetId.trim())
+      : batches
+    const out = filtered.slice(0, cleanLimit).map(toPublicBatch)
+    return { count: out.length, batches: out }
+  }
+
+  function get(batchId) {
+    return toPublicBatch(findBatch(batchId))
+  }
+
+  function cancel(batchId) {
+    const batch = findBatch(batchId)
+    const hasActive = batch.items.some((item) => item.status === 'queued' || item.status === 'running')
+    if (!hasActive) {
+      throw new ClipDomainError('batch-conflict', 'Batch has no queued or running items to cancel.')
+    }
+    canceledIds.add(batchId)
+    const ts = now()
+    for (const item of batch.items) {
+      if (item.status === 'queued') {
+        item.status = 'canceled'
+        item.finishedAt = ts
+      }
+    }
+    batch.status = computeBatchStatus(batch.items)
+    batch.updatedAt = ts
+    saveState()
+    return toPublicBatch(batch)
+  }
+
+  async function retry(batchId, { productIds } = {}) {
+    const batch = findBatch(batchId)
+    if (activeWorkers.has(batchId) || batch.items.some((item) => item.status === 'running')) {
+      throw new ClipDomainError('batch-conflict', 'Cannot retry while batch items are still running.')
+    }
+    const targetSet = Array.isArray(productIds) && productIds.length > 0 ? new Set(productIds) : null
+    const retryable = batch.items.filter((item) => (
+      (item.status === 'failed' || item.status === 'canceled')
+      && (!targetSet || targetSet.has(item.productId))
+    ))
+    if (retryable.length === 0) {
+      throw new ClipDomainError('batch-conflict', 'No failed or canceled items are available to retry.')
+    }
+    const ts = now()
+    for (const item of retryable) {
+      item.status = 'queued'
+      delete item.errorCode
+      delete item.errorMessage
+      delete item.startedAt
+      delete item.finishedAt
+      delete item.projectId
+      delete item.projectName
+      delete item.aspect
+      delete item.durationSec
+      delete item.clipCount
+      delete item.subtitleCount
+      delete item.mediaCount
+      delete item.warnings
+    }
+    canceledIds.delete(batchId)
+    batch.status = computeBatchStatus(batch.items)
+    batch.updatedAt = ts
+    saveState()
+    startWorker(batchId)
+    return toPublicBatch(batch)
+  }
+
+  async function waitForIdle(batchId) {
+    const worker = activeWorkers.get(batchId)
+    if (worker) await worker
+    return get(batchId)
+  }
+
+  function dispose() {
+    disposed = true
+  }
+
+  return { create, list, get, cancel, retry, waitForIdle, dispose }
+}
+
+/**
+ * Shared domain entry behind HTTP `/recipe-batches*` and Agent tool `clip_recipe_batch`.
+ */
+export async function runRecipeBatch(service, args = {}) {
+  const action = args.action ?? 'list'
+  if (action === 'list') {
+    return service.list({ recipeAssetId: args.recipeAssetId, limit: args.limit })
+  }
+  if (action === 'get') {
+    return service.get(args.batchId)
+  }
+  if (action === 'create') {
+    const created = await service.create({
+      recipeAssetId: args.recipeAssetId,
+      productIds: args.productIds,
+      projectNamePrefix: args.projectNamePrefix,
+    })
+    return args.wait === true ? service.waitForIdle(created.batchId) : created
+  }
+  if (action === 'cancel') {
+    return service.cancel(args.batchId)
+  }
+  if (action === 'retry') {
+    const retried = await service.retry(args.batchId, { productIds: args.productIds })
+    return args.wait === true ? service.waitForIdle(retried.batchId) : retried
+  }
+  throw new ClipDomainError('batch-invalid', 'action must be create, list, get, cancel or retry.')
+}

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-11-30T03:26:39.311Z",
+  "updatedAt": "2026-12-01T13:12:31.871Z",
   "topology": {
     "tiers": [
       {
@@ -24,8 +24,8 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 125,
-      "totalSeams": 11
+      "totalTools": 127,
+      "totalSeams": 12
     }
   },
   "plugins": [
@@ -536,6 +536,13 @@
             "requiresAuth": false
           },
           {
+            "name": "clip_recipe_batch",
+            "summary": "按同一复刻配方与多个商品顺序创建并管理批量套拍工程队列",
+            "category": "clip",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
             "name": "clip_analyze",
             "summary": "分析字幕台本（分句/停顿/口癖/检索）与本地音频节拍或高光片段",
             "category": "clip",
@@ -606,7 +613,8 @@
           }
         ],
         "seamsConsumed": [
-          "mediaSeam"
+          "mediaSeam",
+          "productsLibrary"
         ],
         "slots": [
           {
@@ -1213,7 +1221,12 @@
             "requiresAuth": false
           }
         ],
-        "seamsProvided": [],
+        "seamsProvided": [
+          {
+            "name": "productsLibrary",
+            "interfaceDoc": "ctx.get('productsLibrary').list(opts) / .getView(idOrHandle)"
+          }
+        ],
         "seamsConsumed": [
           "headlessSkill",
           "pageFetch",
