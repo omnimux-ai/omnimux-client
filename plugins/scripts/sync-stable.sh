@@ -334,7 +334,7 @@ for PROFILE in "${PROFILES[@]}"; do
   }
 
   package_needs_managed_kit() {
-    node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.stdout.write(p.dependencies?.['dsh-ui-kit']==='file:../dsh-ui-kit'?'1':'0')" "$1"
+    node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));const v=p.dependencies?.['dsh-ui-kit'];process.stdout.write(typeof v==='string'&&v.length>0?'1':'0')" "$1"
   }
 
   requires_managed_kit="$LEGACY_KIT_SELF_REFERENCE"
@@ -360,7 +360,7 @@ for PROFILE in "${PROFILES[@]}"; do
       echo "✗ 源码缺失: $src" >&2
       exit 1
     fi
-    needs_kit=$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.stdout.write(typeof p.dependencies?.['dsh-ui-kit']==='string'&&p.dependencies['dsh-ui-kit'].startsWith('file:')?'1':'0')" "$src/package.json")
+    needs_kit=$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));const v=p.dependencies?.['dsh-ui-kit'];process.stdout.write(typeof v==='string'&&v.length>0?'1':'0')" "$src/package.json")
     if [ "$needs_kit" = "1" ]; then
       ensure_managed_kit
     fi
@@ -389,7 +389,7 @@ EOF
   materialize_plugin_source() {
     local name="$1" src="$2" dst="$MANAGED_SOURCE_ROOT/$1"
     local needs_kit
-    needs_kit=$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.stdout.write(typeof p.dependencies?.['dsh-ui-kit']==='string'&&p.dependencies['dsh-ui-kit'].startsWith('file:')?'1':'0')" "$src/package.json")
+    needs_kit=$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));const v=p.dependencies?.['dsh-ui-kit'];process.stdout.write(typeof v==='string'&&v.length>0?'1':'0')" "$src/package.json")
     mkdir -p "$dst"
     rsync -aL --delete \
       --exclude node_modules \
