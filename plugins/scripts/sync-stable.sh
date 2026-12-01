@@ -333,8 +333,98 @@ for PROFILE in "${PROFILES[@]}"; do
     echo "✓ 使用受管 dsh-ui-kit → $MANAGED_KIT_SOURCE"
   }
 
-  package_needs_managed_kit() {
-    node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.stdout.write(p.dependencies?.['dsh-ui-kit']==='file:../dsh-ui-kit'?'1':'0')" "$1"
+  source_declares_dsh_ui_kit() {
+    node - "$1" <<'EOF'
+const fs = require('node:fs')
+const pkg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
+if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) {
+  throw new Error(`Invalid package manifest: ${process.argv[2]}`)
+}
+const deps = pkg.dependencies
+if (deps === undefined) {
+  process.stdout.write('0')
+  process.exit(0)
+}
+if (!deps || typeof deps !== 'object' || Array.isArray(deps)) {
+  throw new Error(`Invalid dependencies field in ${process.argv[2]}`)
+}
+if (!Object.hasOwn(deps, 'dsh-ui-kit')) {
+  process.stdout.write('0')
+  process.exit(0)
+}
+const spec = deps['dsh-ui-kit']
+if (typeof spec !== 'string' || spec.length === 0 || spec !== spec.trim()) {
+  throw new Error(`Invalid dsh-ui-kit dependency spec in ${process.argv[2]}`)
+}
+function isValidFileSpec(raw) {
+  if (!raw.startsWith('file:')) return false
+  const target = raw.slice(5)
+  return target.length > 0 && !/[\s\0]/.test(target)
+}
+function isWildcardToken(part) {
+  return part === '*' || part === 'x' || part === 'X'
+}
+function isNumericPart(part) {
+  return /^(?:0|[1-9]\d*)$/.test(part)
+}
+function isPartialVersion(raw) {
+  if (!raw || raw.startsWith('v') || raw.startsWith('=')) return false
+  const plusIdx = raw.indexOf('+')
+  const withoutBuild = plusIdx >= 0 ? raw.slice(0, plusIdx) : raw
+  const build = plusIdx >= 0 ? raw.slice(plusIdx + 1) : null
+  if (build !== null && !/^[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/.test(build)) return false
+  const dashIdx = withoutBuild.indexOf('-')
+  const core = dashIdx >= 0 ? withoutBuild.slice(0, dashIdx) : withoutBuild
+  const pre = dashIdx >= 0 ? withoutBuild.slice(dashIdx + 1) : null
+  const parts = core.split('.')
+  if (parts.length < 1 || parts.length > 3) return false
+  let wildcardSeen = false
+  for (const part of parts) {
+    if (wildcardSeen) {
+      if (!isWildcardToken(part)) return false
+    } else if (isWildcardToken(part)) {
+      wildcardSeen = true
+    } else if (!isNumericPart(part)) {
+      return false
+    }
+  }
+  if (pre !== null) {
+    if (wildcardSeen || parts.length !== 3) return false
+    for (const id of pre.split('.')) {
+      if (!id || !/^[0-9A-Za-z-]+$/.test(id)) return false
+      if (/^\d+$/.test(id) && id.length > 1 && id.startsWith('0')) return false
+    }
+  }
+  return true
+}
+function isComparator(token) {
+  const match = /^(<=|>=|<|>|=|\^|~)?(.+)$/.exec(token)
+  return Boolean(match && isPartialVersion(match[2]))
+}
+function isValidSemverRange(raw) {
+  if (raw === '*') return true
+  const branches = raw.split('||')
+  if (branches.length === 0) return false
+  for (const rawBranch of branches) {
+    const branch = rawBranch.trim()
+    if (!branch) return false
+    const hyphenParts = branch.split(/\s+-\s+/)
+    if (hyphenParts.length === 2) {
+      if (!isPartialVersion(hyphenParts[0].trim()) || !isPartialVersion(hyphenParts[1].trim())) return false
+      continue
+    }
+    if (hyphenParts.length > 2) return false
+    for (const token of branch.split(/\s+/)) {
+      if (!isComparator(token)) return false
+    }
+  }
+  return true
+}
+if (!isValidFileSpec(spec) && !isValidSemverRange(spec)) {
+  throw new Error(`Invalid dsh-ui-kit dependency spec in ${process.argv[2]}: ${JSON.stringify(spec)}`)
+}
+process.stdout.write('1')
+EOF
   }
 
   requires_managed_kit="$LEGACY_KIT_SELF_REFERENCE"
@@ -344,32 +434,24 @@ for PROFILE in "${PROFILES[@]}"; do
   fi
   for name in "${MANAGED_PLUGINS[@]-}"; do
     [ -n "$name" ] || continue
-    if [ "$(package_needs_managed_kit "$MANAGED_SOURCE_ROOT/$name/package.json")" = "1" ]; then
+    retained_needs_kit=$(source_declares_dsh_ui_kit "$MANAGED_SOURCE_ROOT/$name/package.json")
+    if [ "$retained_needs_kit" = "1" ]; then
       requires_managed_kit=1
     fi
   done
   if [ "$requires_managed_kit" -eq 1 ]; then
     ensure_managed_kit
   fi
-
-  source_declares_dsh_ui_kit() {
-    node - "$1" <<'EOF'
-const fs = require('node:fs')
-const pkg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
-if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) {
-  throw new Error(`Invalid package manifest: ${process.argv[2]}`)
-}
-const deps = pkg.dependencies
-if (!deps || !Object.hasOwn(deps, 'dsh-ui-kit')) {
-  process.stdout.write('0')
-  process.exit(0)
-}
-if (typeof deps['dsh-ui-kit'] !== 'string' || deps['dsh-ui-kit'].trim().length === 0) {
-  throw new Error(`Invalid dsh-ui-kit dependency spec in ${process.argv[2]}`)
-}
-process.stdout.write('1')
-EOF
-  }
+  for name in "${MANAGED_PLUGINS[@]-}"; do
+    [ -n "$name" ] || continue
+    if ! targets_plugin "$name"; then
+      retained_kit_spec=$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));const deps=p.dependencies;if(deps&&Object.hasOwn(deps,'dsh-ui-kit'))process.stdout.write(String(deps['dsh-ui-kit']))" "$MANAGED_SOURCE_ROOT/$name/package.json")
+      if [ -n "$retained_kit_spec" ] && [ "$retained_kit_spec" != "file:../dsh-ui-kit" ]; then
+        echo "✗ 检测到未选中的受管快照 ${name} 仍使用非受管 dsh-ui-kit 依赖（${retained_kit_spec}）；请运行完整 sync 重建受管快照。" >&2
+        exit 1
+      fi
+    fi
+  done
 
   # Validate every selected source and its stable-kit prerequisite before
   # materializing the first one, so a missing kit cannot leave a partial sync.
@@ -880,7 +962,10 @@ for (const name of plugins) {
   }
   const packed = packedFiles(sourceRoot)
   verifyPackedFiles(name, sourceRoot, installedRoot)
-  if (sourcePackage.dependencies?.['dsh-ui-kit'] === 'file:../dsh-ui-kit') {
+  if (sourcePackage.dependencies && Object.hasOwn(sourcePackage.dependencies, 'dsh-ui-kit')) {
+    if (sourcePackage.dependencies['dsh-ui-kit'] !== 'file:../dsh-ui-kit') {
+      throw new Error(`受管快照 dsh-ui-kit 依赖未规范化: ${name}`)
+    }
     const resolvedKitPackage = require.resolve('dsh-ui-kit/package.json', { paths: [installedRoot] })
     const managedKitDir = path.join(managedRoot, 'dsh-ui-kit')
     const resolvedKitRoot = path.dirname(resolvedKitPackage)
