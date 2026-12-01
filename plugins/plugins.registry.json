@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-01T13:12:31.871Z",
+  "updatedAt": "2026-12-01T15:14:45.459Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 127,
+      "totalTools": 128,
       "totalSeams": 12
     }
   },
@@ -496,7 +496,8 @@
       ],
       "skills": [
         "skills/clip-craft/SKILL.md",
-        "skills/clip-recreate/SKILL.md"
+        "skills/clip-recreate/SKILL.md",
+        "skills/clip-motion-code/SKILL.md"
       ],
       "capabilities": {
         "tools": [
@@ -538,6 +539,13 @@
           {
             "name": "clip_recipe_batch",
             "summary": "按同一复刻配方与多个商品顺序创建并管理批量套拍工程队列",
+            "category": "clip",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "clip_motion_clip",
+            "summary": "在断网无头沙箱渲染 L2 HTML/GSAP/Three.js 代码动效镜头并管理热替换版本",
             "category": "clip",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -640,6 +648,11 @@
           "owner": "omnimux-clip"
         },
         "clip-recreate": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-clip"
+        },
+        "clip-motion-code": {
           "origin": "first-party",
           "license": "SEE LICENSE IN LICENSE",
           "owner": "omnimux-clip"

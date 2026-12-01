@@ -2,7 +2,7 @@
 
 「视频剪辑」使用 OpenReel v1.0.0 三栏工作区和 WebCodecs。独立入口是 `omnimux-clip:studio`。从视频合成节点打开时，剪辑 Portal 留在当前画布，并按工作区、节点、工程三项绑定。Host 保存原生工程，兼容读取已保存的旧时间轴和原生 UUID 工程。[上游引入契约](../../docs/contracts/openreel-vendor-contract.md)
 
-Agent 可用 `clip_list` 查档，`clip_create` 创建独立空工程，`clip_get` 读取当前可见工程或按 ID 读取保存版本，`clip_diagnostics` 检查 Host 保存版本。对可见编辑器用 `clip_edit` 执行整批剪辑并生成一步撤销，用 `clip_view` 控制播放或选段，用 `clip_snapshot` 读取真实合成帧。指定入口用 `clip_open`。`clip_recipes` 读取、列出或校验资产库里的复刻配方，`clip_recipe_save` 新建配方或凭 etag 更新，`clip_recipe_export` 与顶栏「存为配方」可从工程时间轴反向导出配方，`clip_recipe_batch` 与资产库「批量套拍」可按同一配方与多个商品顺序生成独立工程队列，均不需要可见编辑器，配方格式见 [Clip Recreate](skills/clip-recreate/SKILL.md#复刻配方可复用的-motionspec)。剪辑工具不会自动切页，实时操作在无窗口或目标不可见时报告领域错误。
+Agent 可用 `clip_list` 查档，`clip_create` 创建独立空工程，`clip_get` 读取当前可见工程或按 ID 读取保存版本，`clip_diagnostics` 检查 Host 保存版本。对可见编辑器用 `clip_edit` 执行整批剪辑并生成一步撤销，用 `clip_view` 控制播放或选段，用 `clip_snapshot` 读取真实合成帧。指定入口用 `clip_open`。`clip_recipes` 读取、列出或校验资产库里的复刻配方，`clip_recipe_save` 新建配方或凭 etag 更新，`clip_recipe_export` 与顶栏「存为配方」可从工程时间轴反向导出配方，`clip_recipe_batch` 与资产库「批量套拍」可按同一配方与多个商品顺序生成独立工程队列，`clip_motion_clip` 可在断网无头沙箱渲染 HTML/GSAP/Three.js 代码动效分镜并通过 `motionClipId` 原地导入或热替换（详见 [Clip Motion Code](skills/clip-motion-code/SKILL.md)），以上资产与渲染接口均不需要可见编辑器，配方格式见 [Clip Recreate](skills/clip-recreate/SKILL.md#复刻配方可复用的-motionspec)。剪辑工具不会自动切页，实时操作在无窗口或目标不可见时报告领域错误。
 
 在独立剪辑或画布 Portal 的顶栏点击「AI 剪辑」，可展开并聚焦主对话。输入框上方显示当前工程、版本、播放头和选段，再次点击更新同一枚芯片。草稿保持原文，由用户手动发送。[顶栏与主对话](../../docs/contracts/clip-live-control.md#阶段-3-顶栏与主对话)
 
@@ -18,7 +18,7 @@ Agent 可用 `clip_list` 查档，`clip_create` 创建独立空工程，`clip_ge
 |---|---|
 | id | `omnimux-clip` |
 | tier | `tier-1-app` |
-| storage | `$DSH_HOME/omnimux/clip/{projects,exports,snapshots,tmp}/` |
+| storage | `$DSH_HOME/omnimux/clip/{projects,exports,snapshots,blobs,motion,tmp}/` |
 | HTTP | `/omnimux-clip/api` |
 
 ## 本地验证
