@@ -10,7 +10,8 @@ import { assertProjectId } from './paths.js'
 import { createNativeProject } from './store/nativeProject.js'
 import { AUDIO_TYPES, CAPTION_ANIMATION_STYLES, EASING_TYPES, TEXT_ANIMATION_PRESETS } from '../lib/openreel-templates.js'
 import { listClipTemplates } from './templates/catalog.js'
-import { createDefaultRecipeStore, runRecipeRead, runRecipeSave } from './recipes/store.js'
+import { builtinTemplateIds, createDefaultRecipeStore, runRecipeRead, runRecipeSave } from './recipes/store.js'
+import { runRecipeExportFromProject } from './recipes/extract.js'
 import { analyzeProjectTranscript } from './timeline/analyzeTranscript.js'
 import { MEDIA_HANDLE_SCOPES, TRACK_TYPES, isRecord, isReferenceId, safeText, sourceProjection } from './timeline/nativeProjectFields.js'
 import { diagnoseNativeProject, enrichDiagnosticsWithReconcile, nativeProjectView } from './timeline/nativeProjectView.js'
@@ -590,6 +591,18 @@ export function createClipTools({
         expectedEtag: string(128),
         validateOnly: boolean,
       }, (args) => runRecipeSave(recipeStore, args)),
+    tool('clip_recipe_export', 'Extract a replication recipe from a saved Clip project timeline and save or preview (dryRun) it in the asset library. Updates keep recipe.name and require expectedEtag.', 30_000,
+      {
+        projectId: required(projectIdArg),
+        name: string(40),
+        summary: string(2000),
+        categories: arrayOf(string(64), 16, 1),
+        platforms: arrayOf(string(64), 16, 1),
+        assetId: string(256),
+        expectedEtag: string(128),
+        dryRun: boolean,
+        validateOnly: boolean,
+      }, (args) => runRecipeExportFromProject({ store, recipeStore, getKnownTemplateIds: builtinTemplateIds() }, args)),
     tool('clip_analyze', 'Analyze project subtitles/transcript (sentences, pauses, filler words, search matches) or live editor audio (BPM beats or energetic highlights). Transcript mode works on live or saved projects; beats and highlights require an open editor with audio.', 60_000,
       {
         ...targetArgs,
@@ -800,6 +813,6 @@ export function registerClipTools(ctx, tools) {
 }
 
 export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. All tool times are seconds.
-Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes and clip_recipe_save to create or update one (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open only when asked to open a specific editor.
+Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, and clip_recipe_export to reverse-extract a recipe from a saved project timeline (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open only when asked to open a specific editor.
 Use clip_edit for the requested changes (including import_media, relink_media, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_export only on an explicit export request, with confirm=true.
 On REVISION_CONFLICT, read the current revision and reconsider the edit. For outcome-unknown, recheck the same request ID. Follow skills/clip-craft/SKILL.md for editing decisions and skills/clip-recreate/SKILL.md for reference recreation workflows.`
