@@ -51,6 +51,26 @@ function findPrototypePollutionKey(value, path = 'params', depth = 0) {
   return null
 }
 
+function decodeHtmlNumericRefs(input) {
+  return String(input)
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const cp = Number.parseInt(hex, 16)
+      return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''
+    })
+    .replace(/&#([0-9]+);?/g, (_, dec) => {
+      const cp = Number.parseInt(dec, 10)
+      return Number.isInteger(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''
+    })
+}
+
+function scrubSafeXmlns(text) {
+  let out = String(text)
+  for (const re of SAFE_XMLNS_RES) {
+    out = out.replace(re, '')
+  }
+  return out
+}
+
 /**
  * Scan scene HTML statically for external URLs, base-tag hijack, dangerous schemes,
  * and raw networking APIs.
@@ -59,40 +79,39 @@ function findPrototypePollutionKey(value, path = 'params', depth = 0) {
  */
 export function scanSceneHtml(html) {
   const errors = []
-  let scrubbed = html
-  for (const re of SAFE_XMLNS_RES) {
-    scrubbed = scrubbed.replace(re, '')
-  }
+  const scrubbed = scrubSafeXmlns(html)
+  // De-obfuscate numeric character entities and control chars inserted inside scheme names (WHATWG URL stripping).
+  const normalized = scrubSafeXmlns(decodeHtmlNumericRefs(scrubbed).replace(/[\u0000-\u001f\u007f]+/g, ''))
+  const haystack = `${scrubbed}\n${normalized}`
 
-  if (/<base\b/i.test(scrubbed)) {
+  if (/<base\b/i.test(haystack)) {
     errors.push('html must not contain <base> elements')
   }
-  if (/\b(?:https?|wss?|ftp|file):\/\//i.test(scrubbed)) {
+  if (/\b(?:https?|wss?|ftp|file):\/\//i.test(haystack)) {
     errors.push('html must not contain external or file URLs (use local /libs/ or /assets/<alias>)')
   }
-  if (/\b(?:javascript|vbscript):/i.test(scrubbed)) {
+  if (/\b(?:javascript|vbscript):/i.test(haystack)) {
     errors.push('html must not contain javascript: or vbscript: URLs')
   }
-  if (/(?:src|href|action|formaction|poster|data)\s*=\s*(['"`]?)\s*\/\//i.test(scrubbed)
-    || /url\s*\(\s*(['"`]?)\s*\/\//i.test(scrubbed)) {
+  if (/(?:src|srcset|href|action|formaction|poster|data)\s*=\s*(['"`]?)\s*\/\//i.test(haystack)
+    || /url\s*\(\s*(['"`]?)\s*\/\//i.test(haystack)
+    || /@import\s+(?:url\s*\(\s*)?(['"`]?)\s*\/\//i.test(haystack)) {
     errors.push('html must not contain protocol-relative // URLs')
   }
-  if (/\b(?:WebSocket|EventSource|sendBeacon)\b/.test(scrubbed)) {
+  if (/\b(?:WebSocket|EventSource|sendBeacon)\b/.test(haystack)) {
     errors.push('html must not use WebSocket, EventSource, or sendBeacon')
   }
 
-  const dataMatches = scrubbed.match(/data:[^\s"'`)<>]{1,128}/gi) ?? []
-  for (const sample of dataMatches) {
-    // Re-extract full token around index when matching raster data URIs.
-    if (/^data:image\/(?:png|jpeg|webp);base64,/i.test(sample)) continue
-    errors.push(`unsupported data: URI in html (${sample.slice(0, 48)})`)
-    break
-  }
-  // Check complete data:image/... URIs do not smuggle trailing garbage or non-base64 svg
-  const fullDataUris = scrubbed.match(/data:image\/[^\s"'`)<>]+/gi) ?? []
-  for (const uri of fullDataUris) {
+  const dataUriRe = /(?:^|[\s"'`(=,;])(data:(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+|[,;])[^\s"'`)`<>]*)/gi
+  const dataMatches = [...scrubbed.matchAll(dataUriRe), ...normalized.matchAll(dataUriRe)]
+  for (const match of dataMatches) {
+    const uri = match[1].replace(/\s+/g, '')
     if (!SAFE_RASTER_DATA_RE.test(uri)) {
-      errors.push('data:image URIs in html are restricted to png/jpeg/webp base64 up to 200 KB')
+      if (/^data:image\//i.test(uri)) {
+        errors.push('data:image URIs in html are restricted to png/jpeg/webp base64 up to 200 KB')
+      } else {
+        errors.push(`unsupported data: URI in html (${uri.slice(0, 48)})`)
+      }
       break
     }
   }

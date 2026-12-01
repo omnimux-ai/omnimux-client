@@ -179,16 +179,24 @@ export function buildAirgapBrowserArgs(userDataDir, { proxyUrl, webgl = false, w
     '--proxy-bypass-list=<-loopback>',
     '--disable-quic',
     '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     ...gpuArgs,
     'about:blank',
   ]
 }
 
-async function discoverDevToolsEndpoint(userDataDir, { signal, budgetMs = PORT_DISCOVERY_TIMEOUT_MS } = {}) {
+async function discoverDevToolsEndpoint(userDataDir, { signal, browserChild, budgetMs = PORT_DISCOVERY_TIMEOUT_MS } = {}) {
   const portFile = join(userDataDir, 'DevToolsActivePort')
   const deadline = Date.now() + budgetMs
   while (Date.now() < deadline) {
-    if (signal?.aborted) throw new ClipDomainError('motion-canceled', 'Motion rendering canceled.')
+    if (signal?.aborted) {
+      throw signal.reason instanceof ClipDomainError
+        ? signal.reason
+        : new ClipDomainError('motion-canceled', 'Motion rendering canceled.')
+    }
+    if (browserChild && browserChild.exitCode !== null) {
+      throw new ClipDomainError('motion-render-failed', `Headless Chromium exited unexpectedly (code=${browserChild.exitCode}).`)
+    }
     try {
       const text = await readFile(portFile, 'utf8')
       const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
@@ -201,7 +209,7 @@ async function discoverDevToolsEndpoint(userDataDir, { signal, budgetMs = PORT_D
     }
     await new Promise((resolve) => setTimeout(resolve, 40))
   }
-  throw new ClipDomainError('motion-render-failed', 'Headless Chromium did not report a DevTools debugging port in time.')
+  throw new ClipDomainError('motion-render-timeout', 'Headless Chromium did not report a DevTools debugging port in time.')
 }
 
 function createCdpClient(wsUrl) {
@@ -371,31 +379,51 @@ export async function renderHeadlessMotionClip({
   }
 
   const runtimeScript = buildMotionRuntimeScript(spec)
-  const sceneServer = await createSceneServer({
-    html: spec.html,
-    runtimeScript,
-    resolvedAssets,
-  })
-  const guardProxy = await createAirgapGuardProxy({
-    allowedPort: sceneServer.port,
-    capabilityToken: sceneServer.token,
-  })
-
-  await mkdir(tmpRoot, { recursive: true, mode: 0o700 })
-  const userDataDir = await mkdtemp(join(tmpRoot, 'motion-cdp-'))
+  let sceneServer = null
+  let guardProxy = null
+  let userDataDir = null
   let browserChild = null
   let cdp = null
   let encoder = null
   let cdpBlockedCount = 0
+  let shuttingDownBrowser = false
+  let activeLoadReject = null
 
   const renderAbort = new AbortController()
+  const abortError = () => renderAbort.signal.reason instanceof ClipDomainError
+    ? renderAbort.signal.reason
+    : new ClipDomainError('motion-canceled', 'Motion clip render was canceled.')
   const deadlineTimer = totalTimeoutMs > 0
     ? setTimeout(() => renderAbort.abort(new ClipDomainError('motion-render-timeout', `Motion clip render exceeded ${totalTimeoutMs}ms.`)), totalTimeoutMs)
     : null
   const onParentAbort = () => renderAbort.abort(new ClipDomainError('motion-canceled', 'Motion clip render was canceled.'))
   signal?.addEventListener?.('abort', onParentAbort, { once: true })
+  const onRenderAbort = () => {
+    activeLoadReject?.(abortError())
+    if (cdp) {
+      cdp.close()
+      cdp = null
+    }
+    if (!shuttingDownBrowser && browserChild) {
+      killBrowserChild(browserChild)
+    }
+  }
+  renderAbort.signal.addEventListener('abort', onRenderAbort, { once: true })
 
   try {
+    sceneServer = await createSceneServer({
+      html: spec.html,
+      runtimeScript,
+      resolvedAssets,
+    })
+    guardProxy = await createAirgapGuardProxy({
+      allowedPort: sceneServer.port,
+      capabilityToken: sceneServer.token,
+    })
+
+    await mkdir(tmpRoot, { recursive: true, mode: 0o700 })
+    userDataDir = await mkdtemp(join(tmpRoot, 'motion-cdp-'))
+
     const args = buildAirgapBrowserArgs(userDataDir, {
       proxyUrl: guardProxy.proxyUrl,
       webgl: spec.webgl,
@@ -411,8 +439,19 @@ export async function renderHeadlessMotionClip({
     browserChild.on('error', (err) => {
       renderAbort.abort(new ClipDomainError('motion-render-failed', `Chromium failed to launch: ${err?.message ?? err}`))
     })
+    browserChild.on('exit', (code, exitSignal) => {
+      if (!shuttingDownBrowser && !renderAbort.signal.aborted) {
+        renderAbort.abort(
+          new ClipDomainError(
+            'motion-render-failed',
+            `Headless Chromium exited unexpectedly (code=${code ?? 'null'}, signal=${exitSignal ?? 'none'}): ${browserStderr.slice(-300)}`,
+          ),
+        )
+      }
+    })
 
-    const endpoint = await discoverDevToolsEndpoint(userDataDir, { signal: renderAbort.signal })
+    const endpoint = await discoverDevToolsEndpoint(userDataDir, { signal: renderAbort.signal, browserChild })
+    if (renderAbort.signal.aborted) throw abortError()
     cdp = createCdpClient(`ws://127.0.0.1:${endpoint.port}${endpoint.wsPath}`)
     await cdp.ready()
 
@@ -475,6 +514,7 @@ export async function renderHeadlessMotionClip({
     const loadPromise = new Promise((resolve, reject) => {
       loadResolve = resolve
       loadReject = reject
+      activeLoadReject = reject
     })
     const offLoad = cdp.on('Page.loadEventFired', (msg) => {
       if (msg?.sessionId === sessionId) loadResolve()
@@ -482,12 +522,14 @@ export async function renderHeadlessMotionClip({
     const navTimer = setTimeout(() => loadReject(new ClipDomainError('motion-render-timeout', 'Motion scene navigation timed out.')), NAV_TIMEOUT_MS)
 
     try {
+      if (renderAbort.signal.aborted) throw abortError()
       const nav = await cdp.send('Page.navigate', { url: sceneServer.entryUrl }, sessionId, NAV_TIMEOUT_MS)
       if (nav?.errorText) {
         throw new ClipDomainError('motion-render-failed', `Navigation failed: ${nav.errorText}`)
       }
       await loadPromise
     } finally {
+      activeLoadReject = null
       clearTimeout(navTimer)
       offLoad()
     }
@@ -586,8 +628,10 @@ export async function renderHeadlessMotionClip({
       ffmpegVersion: ff.version,
     }
   } finally {
+    shuttingDownBrowser = true
     if (deadlineTimer) clearTimeout(deadlineTimer)
     signal?.removeEventListener?.('abort', onParentAbort)
+    renderAbort.signal.removeEventListener('abort', onRenderAbort)
     if (encoder) {
       await encoder.abort().catch((err) => {
         console.warn('[omnimux-clip] Motion encoder abort cleanup error:', err?.message ?? err)
@@ -598,14 +642,20 @@ export async function renderHeadlessMotionClip({
       procs.delete(browserChild)
       killBrowserChild(browserChild)
     }
-    await guardProxy.close().catch((err) => {
-      console.warn('[omnimux-clip] Airgap proxy teardown warning:', err?.message ?? err)
-    })
-    await sceneServer.close().catch((err) => {
-      console.warn('[omnimux-clip] Scene server teardown warning:', err?.message ?? err)
-    })
-    await rm(userDataDir, { recursive: true, force: true, maxRetries: 3 }).catch((err) => {
-      console.warn('[omnimux-clip] Motion temp profile cleanup warning:', err?.message ?? err)
-    })
+    if (guardProxy) {
+      await guardProxy.close().catch((err) => {
+        console.warn('[omnimux-clip] Airgap proxy teardown warning:', err?.message ?? err)
+      })
+    }
+    if (sceneServer) {
+      await sceneServer.close().catch((err) => {
+        console.warn('[omnimux-clip] Scene server teardown warning:', err?.message ?? err)
+      })
+    }
+    if (userDataDir) {
+      await rm(userDataDir, { recursive: true, force: true, maxRetries: 3 }).catch((err) => {
+        console.warn('[omnimux-clip] Motion temp profile cleanup warning:', err?.message ?? err)
+      })
+    }
   }
 }

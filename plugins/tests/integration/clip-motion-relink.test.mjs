@@ -7,6 +7,7 @@ import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { apply as applyAssets } from '../../plugins/omnimux-assets/src/index.js'
 import { createMediaResolver } from '../../plugins/omnimux/src/host/media-resolver.js'
 import { createClipDispatcher, registerClipRoutes } from '../../plugins/omnimux-clip/src/http/routes.js'
 import { authorizeClipEditOperations } from '../../plugins/omnimux-clip/src/media/authorizeToolMedia.js'
@@ -274,4 +275,102 @@ test('end-to-end motion clip render -> media-transfer HTTP fetch -> import_media
   current = native.useProjectStore.getState().getFullProject()
   assert.equal(current.mediaLibrary.items[0].omnimuxSource.digest, v1.sha256)
   assert.equal(current.timeline.tracks.find((tr) => tr.id === 'v_main').clips[0].duration, 4)
+})
+
+test('saveToAssets persists long slash-containing motion clip names into real omnimux-assets and recovers when asset is deleted', async (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'clip-motion-assets-')))
+  const priorHome = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  let assetLibrary
+  let assetsHttpHandler
+  let assetsCleanup
+  applyAssets({
+    provide(name, value) {
+      if (name === 'assetLibrary') assetLibrary = value
+    },
+    webServer: {
+      register(route) {
+        assetsHttpHandler = route.handler
+        return () => {}
+      },
+    },
+    get(name) {
+      if (name === 'connection') return { requestRejection: () => undefined }
+      return undefined
+    },
+    effect(fn) {
+      assetsCleanup = fn()
+    },
+    tools: { register() {} },
+    systemPrompt: { section() {} },
+  })
+  const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: { DSH_HOME: home } }))
+  let seq = 0
+  const motionService = createMotionClipService({
+    paths,
+    getAssetLibrary: () => assetLibrary,
+    chromeProbe: async () => '/mock/chrome',
+    ffmpegProbe: async () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', version: '7.1', missing: false }),
+    renderer: async ({ outputMp4Path }) => {
+      seq += 1
+      writeFileSync(outputMp4Path, fakeMp4(`asset-${seq}`))
+      return {
+        probe: { codec: 'h264', pixFmt: 'yuv420p', width: 1080, height: 1920, nbFrames: 60, durationSec: 2 },
+        previewBuffers: { start: TINY_PNG, mid: TINY_PNG, end: TINY_PNG },
+        blockedRequests: 0,
+        ffmpegVersion: '7.1',
+      }
+    },
+  })
+  t.after(() => {
+    motionService.dispose()
+    if (typeof assetsCleanup === 'function') assetsCleanup()
+    if (priorHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = priorHome
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  const html = '<html><body><script>window.__OMNIMUX_MOTION__.onFrame(() => {})</script></body></html>'
+  const v1 = await motionService.render({
+    name: 'Revenue/Q4 Breakdown Chart Exceeding Forty Characters',
+    html,
+    saveToAssets: true,
+  })
+  assert.ok(v1.assetId)
+  const stored1 = assetLibrary.getAsset(v1.assetId)
+  assert.ok(stored1.name.length <= 40)
+  assert.equal(stored1.name.includes('/'), false)
+  assert.equal(stored1.files.length, 1)
+
+  const v2 = await motionService.render({
+    motionClipId: v1.motionClipId,
+    expectedVersion: 1,
+    params: { bump: true },
+    saveToAssets: true,
+  })
+  assert.equal(v2.assetId, v1.assetId)
+  assert.equal(assetLibrary.getAsset(v1.assetId).files.length, 2)
+
+  // Deleting library asset via real omnimux-assets HTTP delete route forces clean fallback creation of a new asset on v3
+  let delStatus = 0
+  await assetsHttpHandler(
+    Object.assign(Readable.from([Buffer.from(JSON.stringify({ id: v1.assetId }))]), {
+      method: 'POST',
+      url: '/omnimux/assets/library/delete',
+      headers: { host: '127.0.0.1' },
+    }),
+    {
+      writeHead(s) { delStatus = s },
+      end() {},
+    },
+  )
+  assert.equal(delStatus, 200)
+  const v3 = await motionService.render({
+    motionClipId: v1.motionClipId,
+    expectedVersion: 2,
+    params: { bump: 3 },
+    saveToAssets: true,
+  })
+  assert.ok(v3.assetId && v3.assetId !== v1.assetId)
+  assert.ok(assetLibrary.getAsset(v3.assetId).name.length <= 40)
 })

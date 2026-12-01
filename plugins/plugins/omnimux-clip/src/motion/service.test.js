@@ -8,7 +8,7 @@ import { describe, it } from 'node:test'
 import { ClipDomainError } from '../errors.js'
 import { createClipDispatcher, registerClipRoutes } from '../http/routes.js'
 import { collectUnreferencedBlobs, createClipVaultMediaProvider } from '../media/clipVault.js'
-import { ensureClipDirs, resolveClipPaths } from '../paths.js'
+import { ensureClipDirs, motionLedgerPath, resolveClipPaths } from '../paths.js'
 import { createProjectStore } from '../store/projectStore.js'
 import { createClipTools } from '../tools.js'
 import { createMotionClipService } from './service.js'
@@ -49,6 +49,7 @@ function makeFixture(t, extra = {}) {
     paths,
     getMediaResolver: extra.getMediaResolver,
     getAssetLibrary: extra.getAssetLibrary,
+    getWorkflowClip: extra.getWorkflowClip,
     renderer,
     chromeProbe: extra.chromeProbe ?? (async () => '/mock/chrome'),
     ffmpegProbe: extra.ffmpegProbe ?? (async () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', version: '7.1', missing: false })),
@@ -228,5 +229,70 @@ describe('motion clip service and HTTP parity', () => {
     const resFfmpeg = await noFfmpeg.callHttp('POST', '/motion-clips/render', { html })
     assert.equal(resFfmpeg.status, 503)
     assert.equal(resFfmpeg.body.error, 'motion-ffmpeg-missing')
+  })
+
+  it('serializes expectedVersion updates under concurrency and maps asset/ledger domain errors', async (t) => {
+    const fx = makeFixture(t, {
+      renderer: async ({ spec, outputMp4Path }) => {
+        await new Promise((resolve) => setTimeout(resolve, 40))
+        writeFileSync(outputMp4Path, fakeMp4Bytes(`${spec.name}-${JSON.stringify(spec.params)}`))
+        return {
+          probe: { codec: 'h264', pixFmt: 'yuv420p', width: spec.width, height: spec.height, nbFrames: spec.totalFrames, durationSec: spec.durationSec },
+          previewBuffers: { start: TINY_PNG, mid: TINY_PNG, end: TINY_PNG },
+          blockedRequests: 0,
+          ffmpegVersion: '7.1',
+        }
+      },
+    })
+    const html = '<html><body><script>window.__OMNIMUX_MOTION__.onFrame(() => {})</script></body></html>'
+    const v1 = await fx.service.render({ name: 'Race Clip', html, params: { step: 1 } })
+    assert.equal(v1.version, 1)
+
+    // Fire two concurrent expectedVersion: 1 updates -> strictly 1 succeeds as v2, 1 fails 409 conflict
+    const results = await Promise.allSettled([
+      fx.service.render({ motionClipId: v1.motionClipId, expectedVersion: 1, params: { step: 2 } }),
+      fx.service.render({ motionClipId: v1.motionClipId, expectedVersion: 1, params: { step: 3 } }),
+    ])
+    const fulfilled = results.filter((r) => r.status === 'fulfilled')
+    const rejected = results.filter((r) => r.status === 'rejected')
+    assert.equal(fulfilled.length, 1)
+    assert.equal(fulfilled[0].value.version, 2)
+    assert.equal(rejected.length, 1)
+    assert.equal(rejected[0].reason.code, 'motion-version-conflict')
+    assert.equal(rejected[0].reason.details?.currentVersion, 2)
+
+    // Corrupt meta.json -> HTTP 500 motion-render-failed (never 400 invalid-json)
+    writeFileSync(motionLedgerPath(fx.paths, v1.motionClipId), '{not valid json')
+    const corruptRes = await fx.callHttp('GET', `/motion-clips/${v1.motionClipId}`)
+    assert.equal(corruptRes.status, 500)
+    assert.equal(corruptRes.body.error, 'motion-render-failed')
+
+    // resolveSceneAssets boundary / missing mapping
+    const boundaryFx = makeFixture(t, {
+      getMediaResolver: () => ({
+        stat: async () => ({ status: 'missing' }),
+        open: async () => { throw new Error('should not open') },
+      }),
+      getWorkflowClip: () => ({
+        resolveProjectAsset() {
+          const err = new Error('outside workspace')
+          err.code = 'outside-project-boundary'
+          throw err
+        },
+      }),
+    })
+    const deniedRes = await boundaryFx.callHttp('POST', '/motion-clips/render', {
+      html,
+      assets: [{ alias: 'a', workspaceId: 'ws_1', projectAssetId: 'pa_foreign' }],
+    })
+    assert.equal(deniedRes.status, 403)
+    assert.equal(deniedRes.body.error, 'path-denied')
+
+    const missingRes = await boundaryFx.callHttp('POST', '/motion-clips/render', {
+      html,
+      assets: [{ alias: 'a', libraryAssetId: 'ast_missing', fileId: 'fil_missing' }],
+    })
+    assert.equal(missingRes.status, 400)
+    assert.equal(missingRes.body.error, 'media_missing')
   })
 })

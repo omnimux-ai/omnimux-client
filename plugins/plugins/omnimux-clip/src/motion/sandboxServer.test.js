@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import { connect as netConnect } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { buildAirgapBrowserArgs, isAllowedSceneSubresourceUrl, renderHeadlessMotionClip } from './headlessRenderer.js'
 import { buildMotionRuntimeScript } from './motionRuntimeScript.js'
 import { createAirgapGuardProxy, createSceneServer, injectRuntimeAndRewriteHtml } from './sandboxServer.js'
 
@@ -119,5 +123,49 @@ describe('sandboxServer', () => {
     assert.ok(out.includes('"/tok1/runtime.js"'))
     assert.ok(out.includes('"/tok1/libs/gsap.min.js"'))
     assert.ok(!out.includes('/tok1/tok1/'))
+
+    const bodyOnlyOut = injectRuntimeAndRewriteHtml('<body class="x">hi</body>', { token: 'tok1' })
+    assert.match(bodyOnlyOut, /<head>[\s\S]*<\/head><body class="x">/)
+  })
+
+  it('hardens Chromium args, enforces CDP subresource allowlist, and fails fast without leaking on early exit', async () => {
+    const args = buildAirgapBrowserArgs('/tmp/profile', { proxyUrl: 'http://127.0.0.1:9999', webgl: false })
+    assert.ok(args.includes('--force-webrtc-ip-handling-policy=disable_non_proxied_udp'))
+    assert.ok(args.includes('--proxy-bypass-list=<-loopback>'))
+    assert.ok(args.includes('--disable-gpu'))
+
+    const opts = { scenePort: 41234, capabilityToken: 'tok123' }
+    assert.equal(isAllowedSceneSubresourceUrl('about:blank', opts), true)
+    assert.equal(isAllowedSceneSubresourceUrl('http://127.0.0.1:41234/tok123/libs/gsap.min.js', opts), true)
+    assert.equal(isAllowedSceneSubresourceUrl('blob:http://127.0.0.1:41234/uuid', opts), true)
+    assert.equal(isAllowedSceneSubresourceUrl('data:image/png;base64,iVBOR', opts), true)
+    assert.equal(isAllowedSceneSubresourceUrl('http://localhost:41234/tok123/index.html', opts), false)
+    assert.equal(isAllowedSceneSubresourceUrl('http://127.0.0.1:45120/omnimux-clip/api/projects', opts), false)
+    assert.equal(isAllowedSceneSubresourceUrl('data:image/svg+xml;utf8,<svg/>', opts), false)
+
+    const fakeChild = Object.assign(new EventEmitter(), {
+      exitCode: null,
+      stderr: null,
+      kill() {},
+    })
+    const startedAt = Date.now()
+    await assert.rejects(
+      renderHeadlessMotionClip({
+        spec: { name: 'early-exit', html: '<html></html>', width: 320, height: 320, fps: 30, durationSec: 1, totalFrames: 30, webgl: false, params: {}, assets: [] },
+        outputMp4Path: join(tmpdir(), `early-exit-${Date.now()}.mp4`),
+        tmpRoot: tmpdir(),
+        chromePath: '/mock/chrome',
+        ffmpegBin: { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', version: '7.1', missing: false },
+        spawnImpl: () => {
+          setTimeout(() => {
+            fakeChild.exitCode = 1
+            fakeChild.emit('exit', 1, null)
+          }, 20)
+          return fakeChild
+        },
+      }),
+      (err) => err?.code === 'motion-render-failed',
+    )
+    assert.ok(Date.now() - startedAt < 2000, 'Early Chromium exit should abort well before 15s timeout')
   })
 })

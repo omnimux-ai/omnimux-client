@@ -111,4 +111,20 @@ describe('sceneValidator', () => {
     assert.equal(updated.html, VALID_HTML)
     assert.deepEqual(updated.params, { value: 99 })
   })
+
+  it('avoids data: false positives in JS identifiers and blocks obfuscated schemes, srcset, and @import', () => {
+    const cleanJsAndBacktickImg = `<html><body><script>const obj = { data: value }; const tag = "metadata:v1"; const p = \`data:image/png;base64,iVBOR\`;</script></body></html>`
+    assert.deepEqual(scanSceneHtml(cleanJsAndBacktickImg), [])
+
+    for (const evasiveHtml of [
+      '<iframe src="da\tta:text/html,<script>1</script>"></iframe>',
+      '<iframe src="&#100;ata:text/html,<script>1</script>"></iframe>',
+      '<script src="ht\ttps://evil.com/x.js"></script>',
+      '<img srcset="//evil.com/a.png 1x" />',
+      '<style>@import "//evil.com/a.css";</style>',
+    ]) {
+      const errs = scanSceneHtml(evasiveHtml)
+      assert.ok(errs.length > 0, `Expected scanSceneHtml to block evasive input: ${evasiveHtml}`)
+    }
+  })
 })

@@ -26,6 +26,8 @@ const SECURITY_CSP = [
   "connect-src 'none'",
   "frame-src 'none'",
   "object-src 'none'",
+  "worker-src 'none'",
+  "form-action 'none'",
   "base-uri 'none'",
 ].join('; ')
 
@@ -73,6 +75,9 @@ export function injectRuntimeAndRewriteHtml(html, { token }) {
 
   if (/<head\b[^>]*>/i.test(rewritten)) {
     return rewritten.replace(/<head\b([^>]*)>/i, `<head$1>\n${bootstrapHead}`)
+  }
+  if (/<body\b[^>]*>/i.test(rewritten)) {
+    return rewritten.replace(/<body\b([^>]*)>/i, `<head>\n${bootstrapHead}\n</head><body$1>`)
   }
   return `<!doctype html><html><head><meta charset="utf-8">\n${bootstrapHead}\n</head><body>${rewritten}</body></html>`
 }

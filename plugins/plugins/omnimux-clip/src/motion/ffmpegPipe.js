@@ -67,6 +67,7 @@ async function runControlled({ cmd, args, timeoutMs = 15_000, signal = null, pro
         console.warn('[omnimux-clip] Motion child SIGKILL warning:', err?.message ?? err)
       }
     }, DEFAULT_STOP_GRACE_MS)
+    escalateTimer.unref?.()
   }
 
   const onAbort = () => { aborted = true; stopChild() }
@@ -219,6 +220,7 @@ export function openFfmpegPngEncoder({
         console.warn('[omnimux-clip] Motion encoder SIGKILL warning:', err?.message ?? err)
       }
     }, DEFAULT_STOP_GRACE_MS)
+    escalateTimer.unref?.()
   }
 
   const onAbort = () => { aborted = true; stopChild() }
@@ -229,16 +231,20 @@ export function openFfmpegPngEncoder({
   }
 
   const done = new Promise((resolve, reject) => {
-    child.on('error', (err) => {
-      exited = true
-      reject(new ClipDomainError('motion-render-failed', `FFmpeg failed to spawn: ${truncateTail(err?.message || err)}`))
-    })
-    child.on('close', (code) => {
-      exited = true
+    const cleanupProcessTracking = () => {
       if (killTimer) clearTimeout(killTimer)
       if (escalateTimer) clearTimeout(escalateTimer)
       signal?.removeEventListener?.('abort', onAbort)
       if (procs) procs.delete(child)
+    }
+    child.on('error', (err) => {
+      exited = true
+      cleanupProcessTracking()
+      reject(new ClipDomainError('motion-render-failed', `FFmpeg failed to spawn: ${truncateTail(err?.message || err)}`))
+    })
+    child.on('close', (code) => {
+      exited = true
+      cleanupProcessTracking()
       if (aborted) {
         reject(new ClipDomainError('motion-canceled', 'Motion encode was canceled.'))
         return
@@ -266,7 +272,12 @@ export function openFfmpegPngEncoder({
         throw new ClipDomainError('motion-render-failed', 'FFmpeg input stream closed unexpectedly.')
       }
       if (!child.stdin.write(pngBuffer)) {
-        await Promise.race([once(child.stdin, 'drain'), done])
+        try {
+          await Promise.race([once(child.stdin, 'drain'), done])
+        } catch (err) {
+          if (err instanceof ClipDomainError) throw err
+          throw new ClipDomainError('motion-render-failed', `FFmpeg pipe drain failed: ${truncateTail(err?.message || err)}`)
+        }
       }
     },
     async finish() {

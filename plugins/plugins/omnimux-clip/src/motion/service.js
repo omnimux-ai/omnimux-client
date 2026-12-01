@@ -19,7 +19,61 @@ const MAX_RENDER_CONCURRENT = 1
 const MAX_TOTAL_SCENE_ASSET_BYTES = 32 * 1024 * 1024
 const MAX_SINGLE_ASSET_BYTES = 16 * 1024 * 1024
 const MAX_VERSION_HISTORY = 20
+const ASSET_NAME_MAX = 40
 const VALID_PREVIEW_FRAMES = new Set(['0', 'mid', 'end'])
+
+function formatMotionAssetName(specName, motionClipId, uniqueSuffix = '') {
+  const safeBase = String(specName || 'Motion Clip')
+    .replace(/[\u0000-\u001f/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || 'Motion Clip'
+  let suffix = ` (${motionClipId}${uniqueSuffix})`
+  if (suffix.length >= ASSET_NAME_MAX) {
+    suffix = ` (${motionClipId.slice(-12)}${uniqueSuffix})`.slice(0, ASSET_NAME_MAX - 1)
+  }
+  const maxBase = Math.max(1, ASSET_NAME_MAX - suffix.length)
+  const trimmedBase = safeBase.slice(0, maxBase).trim() || 'Clip'
+  return `${trimmedBase}${suffix}`
+    .replace(/[\u0000-\u001f/]+/g, ' ')
+    .trim()
+    .slice(0, ASSET_NAME_MAX)
+}
+
+function mapAssetLibrarySaveError(err) {
+  if (err instanceof ClipDomainError) return err
+  const code = String(err?.code ?? '')
+  if (code === 'name-invalid' || code === 'name-required') {
+    return new ClipDomainError('motion-invalid-scene', String(err?.message || 'Invalid asset display name for motion clip.'))
+  }
+  if (code === 'name-conflict') {
+    return new ClipDomainError('motion-version-conflict', String(err?.message || 'Asset library display name already exists.'))
+  }
+  return new ClipDomainError(
+    'asset-library-unavailable',
+    `Asset library save failed: ${String(err?.code ?? err?.message ?? 'unknown').slice(0, 96)}`,
+  )
+}
+
+function mapAssetResolutionError(error, alias) {
+  if (error instanceof ClipDomainError) return error
+  const code = String(error?.code ?? '')
+  if (code === 'access-denied' || code === 'outside-project-boundary' || code === 'path-denied') {
+    return ClipDomainError.pathDenied(`Access denied or unavailable for motion scene asset "${alias}".`)
+  }
+  if (code === 'needs-provider' || code === 'asset-library-unavailable') {
+    return new ClipDomainError('media-resolver-unavailable', `Required Host media provider is unavailable for "${alias}".`)
+  }
+  if (code === 'invalid-media-handle') {
+    return new ClipDomainError('motion-invalid-scene', `Invalid media handle for motion scene asset "${alias}".`)
+  }
+  if (code === 'ENOENT' || code === 'not-found' || code === 'asset-not-found' || code === 'file-not-found' || code === 'media-missing') {
+    return ClipDomainError.mediaMissing(`Motion scene asset "${alias}" was not found.`)
+  }
+  return new ClipDomainError(
+    'media-resolver-unavailable',
+    `Failed to resolve motion scene asset "${alias}": ${String(code || error?.message || 'unknown').slice(0, 96)}`,
+  )
+}
 
 function createSemaphore(limit) {
   let active = 0
@@ -141,7 +195,12 @@ async function resolveSceneAssets({ assets, getMediaResolver, getAssetLibrary, g
         if (!assetLibrary || typeof assetLibrary.getAsset !== 'function') {
           throw new ClipDomainError('media-resolver-unavailable', 'Asset library service is unavailable.')
         }
-        const asset = assetLibrary.getAsset(entry.libraryAssetId)
+        let asset
+        try {
+          asset = assetLibrary.getAsset(entry.libraryAssetId)
+        } catch (err) {
+          throw mapAssetResolutionError(err, entry.alias)
+        }
         const files = Array.isArray(asset?.files) ? asset.files.filter((f) => f && !f.isDirectory) : []
         fileId = files[0]?.id
         if (!fileId) throw ClipDomainError.mediaMissing(`Library asset has no files: ${entry.libraryAssetId}`)
@@ -152,16 +211,37 @@ async function resolveSceneAssets({ assets, getMediaResolver, getAssetLibrary, g
       if (!workflow || typeof workflow.resolveProjectAsset !== 'function' || !entry.workspaceId) {
         throw new ClipDomainError('needs-workflow-clip', 'Workflow project asset resolution requires workflowClip and workspaceId.')
       }
-      const asset = workflow.resolveProjectAsset(entry.workspaceId, entry.projectAssetId, sessionId)
+      let asset
+      try {
+        asset = workflow.resolveProjectAsset(entry.workspaceId, entry.projectAssetId, sessionId)
+      } catch (err) {
+        throw mapAssetResolutionError(err, entry.alias)
+      }
       if (!asset?.handle) throw ClipDomainError.mediaMissing(`Project asset not found: ${entry.projectAssetId}`)
       handle = asset.handle
     }
 
-    const statRes = await resolver.stat(handle, { sessionId }, signal)
+    let statRes
+    try {
+      statRes = await resolver.stat(handle, { sessionId }, signal)
+    } catch (err) {
+      throw mapAssetResolutionError(err, entry.alias)
+    }
     if (statRes?.status !== 'ok' || !statRes.canonicalHandle) {
+      if (statRes?.status === 'missing' || statRes?.status === 'not-found') {
+        throw ClipDomainError.mediaMissing(`Motion scene asset "${entry.alias}" could not be found.`)
+      }
+      if (statRes?.status === 'unavailable' || statRes?.status === 'needs-provider') {
+        throw new ClipDomainError('media-resolver-unavailable', `Host media provider unavailable for "${entry.alias}".`)
+      }
       throw ClipDomainError.pathDenied(`Access denied or unavailable for motion scene asset "${entry.alias}".`)
     }
-    const opened = await resolver.open(statRes.canonicalHandle, { sessionId }, signal)
+    let opened
+    try {
+      opened = await resolver.open(statRes.canonicalHandle, { sessionId }, signal)
+    } catch (err) {
+      throw mapAssetResolutionError(err, entry.alias)
+    }
     if (!Number.isSafeInteger(opened?.size) || opened.size <= 0 || opened.size > MAX_SINGLE_ASSET_BYTES) {
       throw new ClipDomainError('motion-invalid-scene', `Scene asset "${entry.alias}" size is invalid or exceeds 16 MiB.`)
     }
@@ -170,8 +250,12 @@ async function resolveSceneAssets({ assets, getMediaResolver, getAssetLibrary, g
       throw new ClipDomainError('motion-invalid-scene', 'Total mounted scene assets exceed 32 MiB limit.')
     }
     const chunks = []
-    for await (const chunk of opened.openRange(0, opened.size - 1, signal)) {
-      chunks.push(chunk)
+    try {
+      for await (const chunk of opened.openRange(0, opened.size - 1, signal)) {
+        chunks.push(chunk)
+      }
+    } catch (err) {
+      throw mapAssetResolutionError(err, entry.alias)
     }
     resolved.push({
       alias: entry.alias,
@@ -208,7 +292,12 @@ export function createMotionClipService({
       }
       throw err
     }
-    const parsed = JSON.parse(raw)
+    let parsed
+    try {
+      parsed = JSON.parse(raw)
+    } catch (err) {
+      throw new ClipDomainError('motion-render-failed', `Motion clip ledger is corrupted: ${motionClipId}`, { motionClipId })
+    }
     if (!parsed || typeof parsed !== 'object' || parsed.motionClipId !== motionClipId) {
       throw new ClipDomainError('motion-render-failed', `Motion clip ledger is corrupted: ${motionClipId}`, { motionClipId })
     }
@@ -221,42 +310,49 @@ export function createMotionClipService({
     return readFile(htmlFile, 'utf8')
   }
 
+  async function prepareUpdateContext(input, id) {
+    const current = await readLedger(id)
+    if (!Number.isInteger(input.expectedVersion) || input.expectedVersion !== current.version) {
+      throw new ClipDomainError(
+        'motion-version-conflict',
+        `Motion clip ${id} version conflict: expected ${String(input.expectedVersion)}, current is ${current.version}.`,
+        { motionClipId: id, currentVersion: current.version },
+      )
+    }
+    const prevHtml = await readVersionHtml(id, current.version).catch((err) => {
+      console.warn('[omnimux-clip] Failed reading previous scene.html:', err?.message ?? err)
+      return undefined
+    })
+    return {
+      existing: current,
+      fallback: {
+        name: current.name,
+        width: current.width,
+        height: current.height,
+        fps: current.fps,
+        durationSec: current.durationSec,
+        webgl: current.webgl,
+        params: current.params,
+        assets: current.assets,
+        ...(prevHtml ? { html: prevHtml } : {}),
+      },
+    }
+  }
+
   async function render(rawInput, { sessionId, signal } = {}) {
     if (disposeController.signal.aborted) {
       throw new ClipDomainError('motion-canceled', 'omnimux-clip plugin has unloaded.')
     }
     const input = rawInput && typeof rawInput === 'object' ? rawInput : {}
+    const requestedId = input.motionClipId !== undefined ? assertMotionClipId(input.motionClipId) : null
     let existing = null
     let fallback = {}
 
-    if (input.motionClipId !== undefined) {
-      const id = assertMotionClipId(input.motionClipId)
-      existing = await readLedger(id)
-      if (!Number.isInteger(input.expectedVersion) || input.expectedVersion !== existing.version) {
-        throw new ClipDomainError(
-          'motion-version-conflict',
-          `Motion clip ${id} version conflict: expected ${String(input.expectedVersion)}, current is ${existing.version}.`,
-          { motionClipId: id, currentVersion: existing.version },
-        )
-      }
-      const prevHtml = await readVersionHtml(id, existing.version).catch((err) => {
-        console.warn('[omnimux-clip] Failed reading previous scene.html:', err?.message ?? err)
-        return undefined
-      })
-      fallback = {
-        name: existing.name,
-        width: existing.width,
-        height: existing.height,
-        fps: existing.fps,
-        durationSec: existing.durationSec,
-        webgl: existing.webgl,
-        params: existing.params,
-        assets: existing.assets,
-        ...(prevHtml ? { html: prevHtml } : {}),
-      }
+    if (requestedId) {
+      ({ existing, fallback } = await prepareUpdateContext(input, requestedId))
     }
 
-    const spec = validateMotionRenderInput(input, { isUpdate: Boolean(existing), fallback })
+    let spec = validateMotionRenderInput(input, { isUpdate: Boolean(existing), fallback })
 
     if (input.validateOnly === true) {
       const [chromeBin, ff] = await Promise.all([
@@ -290,6 +386,11 @@ export function createMotionClipService({
 
     try {
       releaseLock = await acquire(combinedSignal)
+      if (requestedId) {
+        // Re-read inside the exclusive render lock to eliminate TOCTOU races with concurrent renders/deletes.
+        ({ existing, fallback } = await prepareUpdateContext(input, requestedId))
+        spec = validateMotionRenderInput(input, { isUpdate: true, fallback })
+      }
       await mkdir(motionBaseDir, { recursive: true, mode: 0o700 })
       await mkdir(paths.tmpDir, { recursive: true, mode: 0o700 })
 
@@ -329,22 +430,6 @@ export function createMotionClipService({
         signal: combinedSignal,
       })
 
-      const clipDir = motionClipDir(paths, motionClipId)
-      const verDir = assertInsideClipRoot(clipDir, join(clipDir, `v${nextVersion}`))
-      const thumbsDir = assertInsideClipRoot(verDir, join(verDir, 'thumbs'))
-      await mkdir(thumbsDir, { recursive: true, mode: 0o700 })
-
-      await writeAtomicFile(assertInsideClipRoot(verDir, join(verDir, 'scene.html')), Buffer.from(spec.html, 'utf8'))
-      if (renderResult.previewBuffers?.start) {
-        await writeAtomicFile(assertInsideClipRoot(thumbsDir, join(thumbsDir, '0.png')), renderResult.previewBuffers.start)
-      }
-      if (renderResult.previewBuffers?.mid) {
-        await writeAtomicFile(assertInsideClipRoot(thumbsDir, join(thumbsDir, 'mid.png')), renderResult.previewBuffers.mid)
-      }
-      if (renderResult.previewBuffers?.end) {
-        await writeAtomicFile(assertInsideClipRoot(thumbsDir, join(thumbsDir, 'end.png')), renderResult.previewBuffers.end)
-      }
-
       let assetId = existing?.assetId
       if (input.saveToAssets === true) {
         const assetLibrary = getAssetLibrary?.()
@@ -352,23 +437,42 @@ export function createMotionClipService({
           throw new ClipDomainError('asset-library-unavailable', 'Asset library service is unavailable for saveToAssets.')
         }
         const fileSpec = [{ path: vaultBlobPath(paths, persisted.sha256), original_name: `${motionClipId}-v${nextVersion}.mp4` }]
+        let attachedDone = false
         if (assetId && typeof assetLibrary.attachFiles === 'function') {
-          const attached = await assetLibrary.attachFiles({ assetId, files: fileSpec })
-          assetId = attached?.asset?.id || assetId
-        } else if (typeof assetLibrary.saveTypedAsset === 'function') {
+          try {
+            const attached = await assetLibrary.attachFiles({ assetId, files: fileSpec })
+            assetId = attached?.asset?.id || assetId
+            attachedDone = true
+          } catch (err) {
+            if (err?.code === 'asset-not-found' || err?.code === 'not-found') {
+              console.warn('[omnimux-clip] Linked motion asset missing in library; recreating:', assetId)
+              assetId = undefined
+            } else {
+              throw mapAssetLibrarySaveError(err)
+            }
+          }
+        }
+        if (!attachedDone && typeof assetLibrary.saveTypedAsset === 'function') {
           const uniqueSuffix = nextVersion > 1 ? ` v${nextVersion}` : ''
-          const saved = await assetLibrary.saveTypedAsset({
-            name: `${spec.name.slice(0, 80)} (${motionClipId}${uniqueSuffix})`,
-            type: 'custom',
-            description: `L2 代码动效片段 (${spec.width}x${spec.height}, ${spec.fps}fps, ${spec.durationSec}s)`,
-            tags: ['代码动效'],
-            files: fileSpec,
-            source: 'motion-clip',
-          })
-          assetId = saved?.asset?.id || assetId
+          try {
+            const saved = await assetLibrary.saveTypedAsset({
+              name: formatMotionAssetName(spec.name, motionClipId, uniqueSuffix),
+              type: 'custom',
+              description: `L2 代码动效片段 (${spec.width}x${spec.height}, ${spec.fps}fps, ${spec.durationSec}s)`,
+              tags: ['代码动效'],
+              files: fileSpec,
+              source: 'motion-clip',
+            })
+            assetId = saved?.asset?.id || assetId
+          } catch (err) {
+            throw mapAssetLibrarySaveError(err)
+          }
         }
       }
 
+      const clipDir = motionClipDir(paths, motionClipId)
+      const verDir = assertInsideClipRoot(clipDir, join(clipDir, `v${nextVersion}`))
+      const thumbsDir = assertInsideClipRoot(verDir, join(verDir, 'thumbs'))
       const nowIso = new Date().toISOString()
       const versionRecord = {
         version: nextVersion,
@@ -406,7 +510,26 @@ export function createMotionClipService({
         updatedAt: nowIso,
         versions,
       }
-      await writeAtomicFile(motionLedgerPath(paths, motionClipId), Buffer.from(JSON.stringify(meta, null, 2), 'utf8'))
+
+      try {
+        await mkdir(thumbsDir, { recursive: true, mode: 0o700 })
+        await writeAtomicFile(assertInsideClipRoot(verDir, join(verDir, 'scene.html')), Buffer.from(spec.html, 'utf8'))
+        if (renderResult.previewBuffers?.start) {
+          await writeAtomicFile(assertInsideClipRoot(thumbsDir, join(thumbsDir, '0.png')), renderResult.previewBuffers.start)
+        }
+        if (renderResult.previewBuffers?.mid) {
+          await writeAtomicFile(assertInsideClipRoot(thumbsDir, join(thumbsDir, 'mid.png')), renderResult.previewBuffers.mid)
+        }
+        if (renderResult.previewBuffers?.end) {
+          await writeAtomicFile(assertInsideClipRoot(thumbsDir, join(thumbsDir, 'end.png')), renderResult.previewBuffers.end)
+        }
+        await writeAtomicFile(motionLedgerPath(paths, motionClipId), Buffer.from(JSON.stringify(meta, null, 2), 'utf8'))
+      } catch (err) {
+        await rm(verDir, { recursive: true, force: true, maxRetries: 3 }).catch((rmErr) => {
+          console.warn('[omnimux-clip] Rollback cleanup warning after failed motion ledger write:', rmErr?.message ?? rmErr)
+        })
+        throw err
+      }
 
       return toPublicSummary(meta)
     } finally {
@@ -460,10 +583,15 @@ export function createMotionClipService({
 
   async function remove(motionClipId) {
     const id = assertMotionClipId(motionClipId)
-    const dir = motionClipDir(paths, id)
-    await readLedger(id)
-    await rm(dir, { recursive: true, force: true, maxRetries: 3 })
-    return { deleted: true, motionClipId: id }
+    const releaseLock = await acquire(disposeController.signal)
+    try {
+      const dir = motionClipDir(paths, id)
+      await readLedger(id)
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 })
+      return { deleted: true, motionClipId: id }
+    } finally {
+      releaseLock()
+    }
   }
 
   async function resolveVaultHandle(motionClipId) {
