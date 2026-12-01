@@ -43,11 +43,18 @@ export const CLIP_CSS = `
   padding-inline: 9px;
   font-size: 12px;
 }
+.omnimux-clip-stage .omnimux-clip-export-recipe {
+  height: 30px;
+  padding-inline: 9px;
+  font-size: 12px;
+}
 /* Keep the Button ring above the host's important global focus outline. */
-.omnimux-clip-stage .omnimux-clip-ai-edit:focus-visible {
+.omnimux-clip-stage .omnimux-clip-ai-edit:focus-visible,
+.omnimux-clip-stage .omnimux-clip-export-recipe:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary) !important;
 }
-.omnimux-clip-stage .omnimux-clip-ai-edit-content {
+.omnimux-clip-stage .omnimux-clip-ai-edit-content,
+.omnimux-clip-stage .omnimux-clip-export-recipe-content {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -84,13 +91,15 @@ export const CLIP_CSS = `
   }
 }
 @container clip-stage (width < 560px) {
-  .omnimux-clip-stage .editor-shell .omnimux-clip-ai-edit {
+  .omnimux-clip-stage .editor-shell .omnimux-clip-ai-edit,
+  .omnimux-clip-stage .editor-shell .omnimux-clip-export-recipe {
     width: 30px;
     min-width: 30px;
     min-height: 30px;
     padding: 0;
   }
-  .omnimux-clip-stage .omnimux-clip-ai-edit-label {
+  .omnimux-clip-stage .omnimux-clip-ai-edit-label,
+  .omnimux-clip-stage .omnimux-clip-export-recipe-label {
     display: none;
   }
 }

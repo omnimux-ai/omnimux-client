@@ -59,6 +59,10 @@ Clip 路由保存在编辑器内部。构建脚本将导入的样式限定在 `.
 1. **轨道头控制 (`timeline/TrackHeader.tsx`)**：非重命名状态下移除 `.workspace-track-name` 常驻文本节点，保留 `aria-label` 与右键重命名 `<Input>`；显隐控件升级为 `Eye` / `EyeOff`；所有含音频能力轨道（`video`、`audio` 及含音频素材轨）渲染 `Volume2` / `VolumeX` 静音开关（`data-testid="track-mute-btn"`）；每条轨道右侧渲染 `Trash2` 删除按钮（`data-testid="track-delete-btn"`，锁定禁用、空轨直删可撤销、含片段轨打开非阻塞锚定确认气泡 `data-testid="track-delete-confirm-popover"`）。
 2. **播放期间实时静音同步 (`Preview.tsx`)**：监听 `timelineTracks` 变更并在 `audioGraphRef.current` 已激活时调用 `syncTrackStates(...)`，确保视频与音频轨在播放中一键静音或取消静音即时生效。
 
+### 3.4 时间轴存为配方最小接缝 (`Toolbar.tsx`)
+
+触发按钮与导出弹窗实现全部位于 `openreel/` 外部目录 `src/client/recipes/`（`ClipExportRecipeButton.tsx`、`ClipExportRecipeDialog.tsx`、`clip-export-recipe.css`，消费 `dsh-ui-kit` 与 allowlist 语义 `--dsw-*` Token）。`openreel/web/components/editor/Toolbar.tsx` 仅保留 `<ClipExportRecipeButton />` 与按需懒加载 `<ClipExportRecipeDialog />` 的声明式挂载接缝。
+
 ## 4. 验收
 
 合入前以工作树候选构建验证宿主样式、亮暗菜单和弹窗、窄屏、中英文切换、旧工程加载、空时间轴首个视频入轨和画布导出。时间轴调整、拖动和修剪期间检查宿主 `body` 的内联样式。画布分别核对源流重封装和逐帧编码输出，检查浏览器播放、`moov`、回执及关联节点。真实浏览器结果、构建和单测分别记录。[插件开发与交付](../../README.md#本地开发与交付)

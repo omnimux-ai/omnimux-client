@@ -13,7 +13,8 @@ import { isReferenceId } from '../timeline/nativeProjectFields.js'
 import { analyzeProjectTranscript } from '../timeline/analyzeTranscript.js'
 import { createProjectStore } from '../store/projectStore.js'
 import { listClipTemplates } from '../templates/catalog.js'
-import { createDefaultRecipeStore, runRecipeRead, runRecipeSave } from '../recipes/store.js'
+import { builtinTemplateIds, createDefaultRecipeStore, runRecipeRead, runRecipeSave } from '../recipes/store.js'
+import { runRecipeExportFromProject } from '../recipes/extract.js'
 import { requestRejection } from './request-authorization.js'
 
 export const CLIP_API_PREFIX = '/omnimux-clip/api'
@@ -529,6 +530,18 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
             ...analysis,
           },
         }
+      }
+
+      const exportRecipeRoute = path.match(/^\/projects\/([^/]+)\/export-recipe$/)
+      if (exportRecipeRoute && method === 'POST') {
+        const id = assertProjectId(decodeURIComponent(exportRecipeRoute[1]))
+        const body = objectBody(req.body ?? {})
+        const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
+        const result = await runRecipeExportFromProject(
+          { store, recipeStore, getKnownTemplateIds: builtinTemplateIds() },
+          { ...body, projectId: id },
+        )
+        return { status: result.created ? 201 : 200, body: result }
       }
 
       const project = path.match(/^\/projects\/([^/]+)(?:\/(save-export|materialize))?$/)
