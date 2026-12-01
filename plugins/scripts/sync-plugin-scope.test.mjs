@@ -199,6 +199,87 @@ describe('sync-to-app named-plugin scope', () => {
     assert.equal(readFileSync(join(fixture.managedKit, 'lib', 'index.js'), 'utf8'), 'stale-kit')
   })
 
+  it('fails before materialization when a named plugin sees kit subpath export drift despite identical lib/index.js', () => {
+    const fixture = setupFixture()
+    mkdirSync(join(fixture.kit, 'src'), { recursive: true })
+    writeFileSync(join(fixture.kit, 'src', 'release-channel.js'), 'export const channel = "development"\n', 'utf8')
+    writeFileSync(join(fixture.kit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '1.0.0',
+      exports: {
+        '.': './lib/index.js',
+        './release-channel': './src/release-channel.js',
+      },
+    }), 'utf8')
+
+    const result = run(fixture, ['--skip-build', `--target=${fixture.targetHome}`, 'omnimux-assets'])
+
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /dsh-ui-kit 漂移/)
+    assert.match(result.stderr, /完整 yarn omnimux:sync/)
+    assert.equal(events(fixture), '')
+  })
+
+  it('fails before materialization when a named plugin sees stale or missing exported kit target files', () => {
+    const exportsMap = {
+      '.': './lib/index.js',
+      './release-channel': './src/release-channel.js',
+    }
+    for (const mode of ['missing', 'stale']) {
+      const fixture = setupFixture()
+      mkdirSync(join(fixture.kit, 'src'), { recursive: true })
+      writeFileSync(join(fixture.kit, 'src', 'release-channel.js'), 'export const channel = "new"\n', 'utf8')
+      writeFileSync(join(fixture.kit, 'package.json'), JSON.stringify({
+        name: 'dsh-ui-kit',
+        version: '1.0.0',
+        exports: exportsMap,
+      }), 'utf8')
+      writeFileSync(join(fixture.managedKit, 'package.json'), JSON.stringify({
+        name: 'dsh-ui-kit',
+        version: '0.0.0',
+        exports: exportsMap,
+      }), 'utf8')
+      if (mode === 'stale') {
+        mkdirSync(join(fixture.managedKit, 'src'), { recursive: true })
+        writeFileSync(join(fixture.managedKit, 'src', 'release-channel.js'), 'export const channel = "old"\n', 'utf8')
+      }
+
+      const result = run(fixture, ['--skip-build', `--target=${fixture.targetHome}`, 'omnimux-assets'])
+
+      assert.notEqual(result.status, 0, `${mode} mode must fail`)
+      assert.match(result.stderr, /dsh-ui-kit 漂移/)
+      assert.match(result.stderr, /完整 yarn omnimux:sync/)
+      assert.equal(events(fixture), '')
+    }
+  })
+
+  it('succeeds when named sync sees matching exports and exported target files even if package versions differ', () => {
+    const exportsMap = {
+      '.': './lib/index.js',
+      './release-channel': './src/release-channel.js',
+    }
+    const fixture = setupFixture()
+    mkdirSync(join(fixture.kit, 'src'), { recursive: true })
+    mkdirSync(join(fixture.managedKit, 'src'), { recursive: true })
+    writeFileSync(join(fixture.kit, 'src', 'release-channel.js'), 'export const channel = "current"\n', 'utf8')
+    writeFileSync(join(fixture.managedKit, 'src', 'release-channel.js'), 'export const channel = "current"\n', 'utf8')
+    writeFileSync(join(fixture.kit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '1.0.0',
+      exports: exportsMap,
+    }), 'utf8')
+    writeFileSync(join(fixture.managedKit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '0.0.0',
+      exports: exportsMap,
+    }), 'utf8')
+
+    const result = run(fixture, ['--skip-build', `--target=${fixture.targetHome}`, 'omnimux-assets'])
+
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+    assert.match(events(fixture), /stable:.*omnimux-assets/)
+  })
+
   it('uses the standard profile name for a case-sensitive target home', () => {
     const fixture = setupFixture({ homeSegment: 'Case Sensitive Home' })
     const result = run(fixture, ['--skip-build', `--target=${fixture.targetHome}`, 'omnimux-assets'])

@@ -514,6 +514,75 @@ try {
 EOF
 }
 
+dsh_ui_kit_matches_source() {
+  local source_dir="$1"
+  local target_dir="$2"
+  node --input-type=commonjs - "$source_dir" "$target_dir" <<'EOF'
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+
+const [sourceDir, targetDir] = process.argv.slice(2)
+
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'))
+}
+
+function collectExportFiles(exportsValue, files) {
+  if (typeof exportsValue === 'string') {
+    if (exportsValue !== './package.json' && !exportsValue.includes('*')) {
+      files.add(exportsValue)
+    }
+    return
+  }
+  if (Array.isArray(exportsValue)) {
+    for (const item of exportsValue) collectExportFiles(item, files)
+    return
+  }
+  if (exportsValue && typeof exportsValue === 'object') {
+    for (const value of Object.values(exportsValue)) collectExportFiles(value, files)
+  }
+}
+
+function resolveContained(rootDir, relPath) {
+  if (!relPath.startsWith('./')) {
+    throw new Error(`Invalid relative export target: ${relPath}`)
+  }
+  const rootResolved = path.resolve(rootDir)
+  const fileResolved = path.resolve(rootResolved, relPath)
+  const rel = path.relative(rootResolved, fileResolved)
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(`Export target escapes package root: ${relPath}`)
+  }
+  return fileResolved
+}
+
+try {
+  const sourcePkg = readJson(path.join(sourceDir, 'package.json'))
+  const targetPkg = readJson(path.join(targetDir, 'package.json'))
+  assert.deepStrictEqual(sourcePkg.exports ?? null, targetPkg.exports ?? null)
+
+  const files = new Set(['./lib/index.js'])
+  collectExportFiles(sourcePkg.exports, files)
+
+  for (const relPath of files) {
+    const srcFile = resolveContained(sourceDir, relPath)
+    const dstFile = resolveContained(targetDir, relPath)
+    if (fs.lstatSync(srcFile).isSymbolicLink() || fs.lstatSync(dstFile).isSymbolicLink()) {
+      process.exit(1)
+    }
+    const srcBytes = fs.readFileSync(srcFile)
+    const dstBytes = fs.readFileSync(dstFile)
+    if (!srcBytes.equals(dstBytes)) {
+      process.exit(1)
+    }
+  }
+} catch {
+  process.exit(1)
+}
+EOF
+}
+
 assert_dsh_ui_kit_scope_is_ready() {
   local name package_file requires_kit=0
   for name in "${BUILD_PLUGINS[@]}"; do
@@ -531,19 +600,18 @@ assert_dsh_ui_kit_scope_is_ready() {
 
   assert_managed_dsh_ui_kit_is_ready || exit 1
 
-  local source_kit="$DSH_UI_KIT_DIR/lib/index.js"
-  if [ ! -f "$source_kit" ]; then
-    echo "❌ 命名插件依赖 dsh-ui-kit，但无法读取 ${source_kit}。" >&2
+  local source_kit_pkg="$DSH_UI_KIT_DIR/package.json"
+  local source_kit_index="$DSH_UI_KIT_DIR/lib/index.js"
+  if [ ! -f "$source_kit_pkg" ] || [ ! -f "$source_kit_index" ]; then
+    echo "❌ 命名插件依赖 dsh-ui-kit，但无法读取 ${DSH_UI_KIT_DIR}。" >&2
     echo "   单插件同步不会重建 shared kit；请先修复 kit 构建，或执行无插件参数的完整 yarn omnimux:sync。" >&2
     exit 1
   fi
 
-  local source_hash target_hash profile target_kit
-  source_hash=$(shasum -a 256 "$source_kit" | awk '{print $1}')
+  local profile managed_kit
   for profile in "${TARGET_PROFILES[@]}"; do
-    target_kit="$(managed_dsh_ui_kit_dir "$profile")/lib/index.js"
-    target_hash=$(shasum -a 256 "$target_kit" | awk '{print $1}')
-    if [ "$source_hash" != "$target_hash" ]; then
+    managed_kit="$(managed_dsh_ui_kit_dir "$profile")"
+    if ! dsh_ui_kit_matches_source "$DSH_UI_KIT_DIR" "$managed_kit"; then
       echo "❌ dsh-ui-kit 漂移: ${profile}。" >&2
       echo "   单插件同步不会覆盖 shared kit；请执行无插件参数的完整 yarn omnimux:sync。" >&2
       exit 1

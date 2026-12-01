@@ -33,13 +33,14 @@
 1. 完成插件自身单测、客户端构建与令牌检查，并补齐双语界面词表及必要的中枢工具契约。
 2. 在插件 `package.json` 移除 `"private": true`（若该包需要通过 npm 分发），保持 `"dsh.bundle.listedByDefault": false`。
 3. 将插件从 [plugin-tiers.json](../app/config/plugin-tiers.json) 的 `alpha` 移入 `beta`，在 [桌面端依赖清单](../app/dsh-desktop-next/package.json) 添加对应 `link:../../plugins/plugins/<name>` 依赖。
-4. 运行 `corepack pnpm --dir plugins run build:all` 与 `node scripts/bundle-lock.mjs`，并补齐桌面打包兼容测试（`protected-bundles-compat` / `beta-plugins`）。
+4. 保持中枢 [plugin-lifecycle.json](../plugins/plugins/omnimux/src/plugin-lifecycle.json) 的门禁条目以及插件服务端 `apply()` 中的运行时渠道拦截（`isProductionReleaseChannel()`，若存在）处于生效状态，确保 `beta` 阶段在 `production` 渠道仍默认隐藏与禁用。
+5. 运行 `corepack pnpm --dir plugins run build:all` 与 `node scripts/bundle-lock.mjs`，并补齐桌面打包兼容测试（`protected-bundles-compat` / `beta-plugins`）。
 
 ### `beta` 晋级至 `preview`（面向用户预装与市场上架）
 
-1. 移除插件 `package.json` 中的 `"dsh.bundle.listedByDefault": false`，从 `plugin-lifecycle.json` 的 `alpha` 门禁移除，并按产品文案与市场规范补充市场卡片元数据（如 `plugins/plugins/omnimux-market/catalog`、`icons` 等）。
+1. 移除插件 `package.json` 中的 `"dsh.bundle.listedByDefault": false`，同时从 [plugin-lifecycle.json](../plugins/plugins/omnimux/src/plugin-lifecycle.json) 移除 `alpha` 门禁条目，并移除插件服务端 `apply()`（`src/index.js`）内独立的 `isProductionReleaseChannel()` 生产渠道提前返回守卫，防止前端入口已曝光而服务端工具或路由在生产渠道被跳过；按产品文案与市场规范补充市场卡片元数据（如 `plugins/plugins/omnimux-market/catalog`、`icons` 等）。
 2. 将插件从 `plugin-tiers.json` 的 `beta` 移入 `preview`。
-3. 验证 [市场索引生成](../app/scripts/build-plugin-index.mjs) 与 [索引核验](../app/scripts/verify-plugin-index.mjs) 结果，确保 `marketablePlugins()` 与桌面侧栏表现一致。
+3. 验证 [市场索引生成](../app/scripts/build-plugin-index.mjs) 与 [索引核验](../app/scripts/verify-plugin-index.mjs) 结果，确认 `marketablePlugins()`、桌面侧栏展示以及生产渠道下服务端工具注册均一致可用。
 
 ### 插件下线至 `retired`
 
