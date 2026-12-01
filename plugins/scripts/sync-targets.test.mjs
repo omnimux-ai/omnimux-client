@@ -1,7 +1,7 @@
 import { describe, it, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -539,6 +539,512 @@ describe('OmniMux Profile Target Selection Matrix', () => {
       assert.ok(!existsSync(join(profile, '.materialize-snapshots', 'plugins', 'omnimux')))
     } finally {
       rmSync(kitHome, { recursive: true, force: true })
+    }
+  })
+
+  it('requires the managed kit source when a selected plugin declares a semver dsh-ui-kit range', () => {
+    const semverHome = join(tmpdir(), 'test-semver-missing-kit-source-' + Date.now())
+    const semverPlugins = join(semverHome, 'plugins')
+    const profile = join(semverHome, '.omnimux-dev', 'profiles', 'omnimux')
+    copySyncScripts(semverHome)
+    const semverGitPath = fakeGitPath(semverHome, semverHome, '')
+    cpSync(fixturePlugins, semverPlugins, { recursive: true })
+    mkdirSync(join(profile, 'node_modules', 'dsh-ui-kit'), { recursive: true })
+    writeFileSync(join(profile, 'package.json'), JSON.stringify({
+      name: 'semver-missing-kit-source-profile', private: true, dependencies: {}, dsh: { profile: { bundles: [] } },
+    }, null, 2) + '\n')
+    writeFileSync(join(profile, 'node_modules', 'dsh-ui-kit', 'package.json'), JSON.stringify({ name: 'dsh-ui-kit', version: '1.0.0', main: 'index.js' }) + '\n')
+    writeFileSync(join(profile, 'node_modules', 'dsh-ui-kit', 'index.js'), "module.exports = { revision: 'node-modules-only' }\n")
+    writeFileSync(join(semverPlugins, 'omnimux-assets', 'package.json'), JSON.stringify({
+      name: 'omnimux-assets',
+      version: '1.0.0',
+      main: 'index.js',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+      dependencies: { 'dsh-ui-kit': '^0.1.0' },
+    }, null, 2) + '\n')
+
+    try {
+      const manifestBefore = readFileSync(join(profile, 'package.json'), 'utf8')
+      const result = spawnSync('bash', [join(semverHome, 'scripts', 'sync-stable.sh'), 'omnimux-assets'], {
+        cwd: semverHome,
+        env: {
+          ...syncEnv({ HOME: semverHome, OMNIMUX_PLUGINS_DIR: semverPlugins }),
+          PATH: `${semverGitPath}:${process.env.PATH}`,
+        },
+        encoding: 'utf8',
+      })
+      assert.notEqual(result.status, 0)
+      assert.match(result.stderr, /缺少受管 dsh-ui-kit/)
+      assert.equal(readFileSync(join(profile, 'package.json'), 'utf8'), manifestBefore)
+      assert.ok(!existsSync(join(profile, '.materialize-snapshots', 'plugins', 'omnimux-assets')))
+    } finally {
+      rmSync(semverHome, { recursive: true, force: true })
+    }
+  })
+
+  it('rewrites semver dsh-ui-kit dependencies to the managed snapshot and resolves new subpath exports', () => {
+    const semverHome = join(tmpdir(), 'test-semver-managed-kit-' + Date.now())
+    const semverPlugins = join(semverHome, 'plugins')
+    const profile = join(semverHome, '.omnimux-dev', 'profiles', 'omnimux')
+    const managedKit = join(profile, '.materialize-snapshots', 'plugins', 'dsh-ui-kit')
+    const staleNestedKit = join(profile, 'node_modules', 'omnimux-assets', 'node_modules', 'dsh-ui-kit')
+
+    copySyncScripts(semverHome)
+    const semverGitPath = fakeGitPath(semverHome, semverHome, '')
+    cpSync(fixturePlugins, semverPlugins, { recursive: true })
+    mkdirSync(managedKit, { recursive: true })
+    mkdirSync(staleNestedKit, { recursive: true })
+    writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
+    writeFileSync(join(profile, 'package.json'), JSON.stringify({
+      name: 'semver-managed-kit-profile',
+      private: true,
+      dependencies: {
+        'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit',
+      },
+      dsh: { profile: { bundles: [] } },
+    }, null, 2) + '\n')
+    writeFileSync(join(managedKit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '0.1.0',
+      type: 'module',
+      main: './index.js',
+      exports: {
+        '.': './index.js',
+        './release-channel': './release-channel.js',
+        './package.json': './package.json',
+      },
+      files: ['index.js', 'release-channel.js'],
+    }, null, 2) + '\n')
+    writeFileSync(join(managedKit, 'index.js'), 'export const kit = true\n')
+    writeFileSync(join(managedKit, 'release-channel.js'), "export const channelSentinel = 'managed-kit-release-channel'\n")
+    writeFileSync(join(staleNestedKit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '0.1.0',
+      type: 'module',
+      main: './index.js',
+      exports: { '.': './index.js' },
+    }, null, 2) + '\n')
+    writeFileSync(join(staleNestedKit, 'index.js'), 'export const kit = false\n')
+
+    writeFileSync(join(semverPlugins, 'omnimux-assets', 'package.json'), JSON.stringify({
+      name: 'omnimux-assets',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+      dependencies: { 'dsh-ui-kit': '^0.1.0' },
+    }, null, 2) + '\n')
+    writeFileSync(
+      join(semverPlugins, 'omnimux-assets', 'index.js'),
+      "import { channelSentinel } from 'dsh-ui-kit/release-channel'\nexport const sentinel = channelSentinel\nexport function apply() {}\n",
+    )
+
+    try {
+      const result = spawnSync('bash', [join(semverHome, 'scripts', 'sync-stable.sh'), 'omnimux-assets'], {
+        cwd: semverHome,
+        env: {
+          ...syncEnv({ HOME: semverHome, OMNIMUX_PLUGINS_DIR: semverPlugins }),
+          PATH: `${semverGitPath}:${process.env.PATH}`,
+        },
+        encoding: 'utf8',
+      })
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+      const stagedPkg = JSON.parse(readFileSync(join(profile, '.materialize-snapshots', 'plugins', 'omnimux-assets', 'package.json'), 'utf8'))
+      assert.equal(stagedPkg.dependencies['dsh-ui-kit'], 'file:../dsh-ui-kit')
+      assert.equal(existsSync(staleNestedKit), false)
+      const requireFromInstalledPlugin = createRequire(join(profile, 'node_modules', 'omnimux-assets', 'package.json'))
+      const resolvedSubpath = requireFromInstalledPlugin.resolve('dsh-ui-kit/release-channel')
+      assert.equal(realpathSync(resolvedSubpath).startsWith(realpathSync(join(profile, 'node_modules'))), true)
+      const loaded = requireFromInstalledPlugin('./index.js')
+      assert.equal(loaded.sentinel, 'managed-kit-release-channel')
+    } finally {
+      rmSync(semverHome, { recursive: true, force: true })
+    }
+  })
+
+  it('fails closed before writing when a selected plugin has malformed dependencies or invalid dsh-ui-kit specs', () => {
+    const cases = [
+      {
+        label: 'array dependencies',
+        dependencies: [],
+        expectedLine: (manifestFile) => `Error: Invalid dependencies field in ${manifestFile}`,
+      },
+      {
+        label: 'empty file spec',
+        dependencies: { 'dsh-ui-kit': 'file:' },
+        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "file:"`,
+      },
+      {
+        label: 'invalid semver spec',
+        dependencies: { 'dsh-ui-kit': '^not-a-version' },
+        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "^not-a-version"`,
+      },
+      {
+        label: 'overflow semver major',
+        dependencies: { 'dsh-ui-kit': '9007199254740992.0.0' },
+        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "9007199254740992.0.0"`,
+      },
+      {
+        label: 'workspace protocol spec',
+        dependencies: { 'dsh-ui-kit': 'workspace:*' },
+        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "workspace:*"`,
+      },
+    ]
+    for (const testCase of cases) {
+      const invalidHome = join(tmpdir(), 'test-invalid-kit-spec-' + Date.now() + '-' + Math.random().toString(16).slice(2))
+      const invalidPlugins = join(invalidHome, 'plugins')
+      const profile = join(invalidHome, '.omnimux-dev', 'profiles', 'omnimux')
+      const managedKit = join(profile, '.materialize-snapshots', 'plugins', 'dsh-ui-kit')
+      const manifestFile = join(invalidPlugins, 'omnimux-assets', 'package.json')
+
+      copySyncScripts(invalidHome)
+      const invalidGitPath = fakeGitPath(invalidHome, invalidHome, '')
+      cpSync(fixturePlugins, invalidPlugins, { recursive: true })
+      mkdirSync(managedKit, { recursive: true })
+      writeFileSync(join(managedKit, 'package.json'), JSON.stringify({ name: 'dsh-ui-kit', version: '0.1.0', main: './index.js' }, null, 2) + '\n')
+      writeFileSync(join(managedKit, 'index.js'), 'export const kit = true\n')
+      writeFileSync(join(profile, 'package.json'), JSON.stringify({
+        name: 'invalid-kit-spec-profile',
+        private: true,
+        dependencies: { 'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit' },
+        dsh: { profile: { bundles: [] } },
+      }, null, 2) + '\n')
+      writeFileSync(manifestFile, JSON.stringify({
+        name: 'omnimux-assets',
+        version: '1.0.0',
+        main: 'index.js',
+        dsh: { bundle: { patch: './cordis.patch.yml' } },
+        dependencies: testCase.dependencies,
+      }, null, 2) + '\n')
+
+      try {
+        const manifestBefore = readFileSync(join(profile, 'package.json'), 'utf8')
+        const result = spawnSync('bash', [join(invalidHome, 'scripts', 'sync-stable.sh'), 'omnimux-assets'], {
+          cwd: invalidHome,
+          env: {
+            ...syncEnv({ HOME: invalidHome, OMNIMUX_PLUGINS_DIR: invalidPlugins }),
+            PATH: `${invalidGitPath}:${process.env.PATH}`,
+          },
+          encoding: 'utf8',
+        })
+        const expectedLine = testCase.expectedLine(manifestFile)
+        assert.notEqual(result.status, 0, `${testCase.label} must fail closed`)
+        assert.ok(
+          result.stderr.split(/\r?\n/).includes(expectedLine),
+          `${testCase.label} stderr must contain exact line: ${expectedLine}\nActual stderr:\n${result.stderr}`,
+        )
+        assert.equal(readFileSync(join(profile, 'package.json'), 'utf8'), manifestBefore, `${testCase.label} must not mutate profile`)
+        assert.equal(existsSync(join(profile, '.materialize-snapshots', 'plugins', 'omnimux-assets')), false, `${testCase.label} must not write snapshot`)
+      } finally {
+        rmSync(invalidHome, { recursive: true, force: true })
+      }
+    }
+  })
+
+  it('accepts spaced comparator ranges and heals a broken selected snapshot during sync', () => {
+    const healHome = join(tmpdir(), 'test-heal-selected-snapshot-' + Date.now())
+    const healPlugins = join(healHome, 'plugins')
+    const profile = join(healHome, '.omnimux-dev', 'profiles', 'omnimux')
+    const managedKit = join(profile, '.materialize-snapshots', 'plugins', 'dsh-ui-kit')
+    const brokenAssetsSnapshot = join(profile, '.materialize-snapshots', 'plugins', 'omnimux-assets')
+
+    copySyncScripts(healHome)
+    const healGitPath = fakeGitPath(healHome, healHome, '')
+    cpSync(fixturePlugins, healPlugins, { recursive: true })
+    mkdirSync(managedKit, { recursive: true })
+    mkdirSync(brokenAssetsSnapshot, { recursive: true })
+    writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
+    writeFileSync(join(profile, 'package.json'), JSON.stringify({
+      name: 'heal-selected-snapshot-profile',
+      private: true,
+      dependencies: {
+        'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit',
+        'omnimux-assets': 'file:.materialize-snapshots/plugins/omnimux-assets',
+      },
+      dsh: { profile: { bundles: [] } },
+    }, null, 2) + '\n')
+    writeFileSync(join(managedKit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '0.1.0',
+      type: 'module',
+      main: './index.js',
+      exports: {
+        '.': './index.js',
+        './release-channel': './release-channel.js',
+        './package.json': './package.json',
+      },
+      files: ['index.js', 'release-channel.js'],
+    }, null, 2) + '\n')
+    writeFileSync(join(managedKit, 'index.js'), 'export const kit = true\n')
+    writeFileSync(join(managedKit, 'release-channel.js'), "export const channelSentinel = 'healed-managed-kit'\n")
+    writeFileSync(join(brokenAssetsSnapshot, 'package.json'), JSON.stringify({
+      name: 'omnimux-assets',
+      version: '1.0.0',
+      main: 'index.js',
+      dependencies: { 'dsh-ui-kit': 'workspace:*' },
+    }, null, 2) + '\n')
+    writeFileSync(join(brokenAssetsSnapshot, 'index.js'), "module.exports = { stale: true }\n")
+
+    writeFileSync(join(healPlugins, 'omnimux-assets', 'package.json'), JSON.stringify({
+      name: 'omnimux-assets',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+      dependencies: { 'dsh-ui-kit': '>= 0.1.0 <2.0.0' },
+    }, null, 2) + '\n')
+    writeFileSync(
+      join(healPlugins, 'omnimux-assets', 'index.js'),
+      "import { channelSentinel } from 'dsh-ui-kit/release-channel'\nexport const sentinel = channelSentinel\nexport function apply() {}\n",
+    )
+
+    try {
+      const result = spawnSync('bash', [join(healHome, 'scripts', 'sync-stable.sh'), 'omnimux-assets'], {
+        cwd: healHome,
+        env: {
+          ...syncEnv({ HOME: healHome, OMNIMUX_PLUGINS_DIR: healPlugins }),
+          PATH: `${healGitPath}:${process.env.PATH}`,
+        },
+        encoding: 'utf8',
+      })
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+      const healedPkg = JSON.parse(readFileSync(join(brokenAssetsSnapshot, 'package.json'), 'utf8'))
+      assert.equal(healedPkg.dependencies['dsh-ui-kit'], 'file:../dsh-ui-kit')
+      const requireFromInstalledPlugin = createRequire(join(profile, 'node_modules', 'omnimux-assets', 'package.json'))
+      assert.equal(requireFromInstalledPlugin('./index.js').sentinel, 'healed-managed-kit')
+    } finally {
+      rmSync(healHome, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects a named sync that would retain a non-canonical semver dsh-ui-kit snapshot', () => {
+    for (const withManagedKit of [false, true]) {
+      const retainedHome = join(tmpdir(), 'test-retained-semver-kit-' + Date.now() + '-' + Math.random().toString(16).slice(2))
+      const retainedPlugins = join(retainedHome, 'plugins')
+      const profile = join(retainedHome, '.omnimux-dev', 'profiles', 'omnimux')
+      const retainedAssets = join(profile, '.materialize-snapshots', 'plugins', 'omnimux-assets')
+      copySyncScripts(retainedHome)
+      const retainedGitPath = fakeGitPath(retainedHome, retainedHome, '')
+      cpSync(fixturePlugins, retainedPlugins, { recursive: true })
+      mkdirSync(retainedAssets, { recursive: true })
+      writeFileSync(join(retainedAssets, 'package.json'), JSON.stringify({
+        name: 'omnimux-assets',
+        version: '1.0.0',
+        main: 'index.js',
+        dependencies: { 'dsh-ui-kit': '^0.1.0' },
+      }, null, 2) + '\n')
+      writeFileSync(join(retainedAssets, 'index.js'), "module.exports = { revision: 'retained-semver' }\n")
+      if (withManagedKit) {
+        const managedKit = join(profile, '.materialize-snapshots', 'plugins', 'dsh-ui-kit')
+        mkdirSync(managedKit, { recursive: true })
+        writeFileSync(join(managedKit, 'package.json'), JSON.stringify({ name: 'dsh-ui-kit', version: '0.1.0', main: './index.js' }, null, 2) + '\n')
+        writeFileSync(join(managedKit, 'index.js'), 'export const kit = true\n')
+      }
+      writeFileSync(join(profile, 'package.json'), JSON.stringify({
+        name: 'retained-semver-profile',
+        private: true,
+        dependencies: {
+          'omnimux-assets': 'file:.materialize-snapshots/plugins/omnimux-assets',
+        },
+        dsh: { profile: { bundles: [] } },
+      }, null, 2) + '\n')
+
+      try {
+        const manifestBefore = readFileSync(join(profile, 'package.json'), 'utf8')
+        const result = spawnSync('bash', [join(retainedHome, 'scripts', 'sync-stable.sh'), 'omnimux-video'], {
+          cwd: retainedHome,
+          env: {
+            ...syncEnv({ HOME: retainedHome, OMNIMUX_PLUGINS_DIR: retainedPlugins }),
+            PATH: `${retainedGitPath}:${process.env.PATH}`,
+          },
+          encoding: 'utf8',
+        })
+        assert.notEqual(result.status, 0)
+        assert.match(result.stderr, withManagedKit ? /非受管 dsh-ui-kit 依赖/ : /缺少受管 dsh-ui-kit/)
+        assert.equal(readFileSync(join(profile, 'package.json'), 'utf8'), manifestBefore)
+        assert.equal(existsSync(join(profile, '.materialize-snapshots', 'plugins', 'omnimux-video')), false)
+      } finally {
+        rmSync(retainedHome, { recursive: true, force: true })
+      }
+    }
+  })
+
+  it('accepts tilde-gt semver ranges in fallback mode without repo semver', () => {
+    const fallbackHome = join(tmpdir(), 'test-tilde-gt-fallback-' + Date.now() + '-' + Math.random().toString(16).slice(2))
+    const fallbackPlugins = join(fallbackHome, 'plugins')
+    const profile = join(fallbackHome, '.omnimux-dev', 'profiles', 'omnimux')
+    const managedKit = join(profile, '.materialize-snapshots', 'plugins', 'dsh-ui-kit')
+
+    copySyncScripts(fallbackHome)
+    const fallbackGitPath = fakeGitPath(fallbackHome, fallbackHome, '')
+    cpSync(fixturePlugins, fallbackPlugins, { recursive: true })
+    mkdirSync(managedKit, { recursive: true })
+    writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
+    writeFileSync(join(profile, 'package.json'), JSON.stringify({
+      name: 'tilde-gt-fallback-profile',
+      private: true,
+      dependencies: {
+        'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit',
+      },
+      dsh: { profile: { bundles: [] } },
+    }, null, 2) + '\n')
+    writeFileSync(join(managedKit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '0.1.0',
+      type: 'module',
+      main: './index.js',
+      exports: {
+        '.': './index.js',
+        './release-channel': './release-channel.js',
+        './package.json': './package.json',
+      },
+      files: ['index.js', 'release-channel.js'],
+    }, null, 2) + '\n')
+    writeFileSync(join(managedKit, 'index.js'), 'export const kit = true\n')
+    writeFileSync(join(managedKit, 'release-channel.js'), "export const channelSentinel = 'tilde-gt-managed-kit'\n")
+    writeFileSync(join(fallbackPlugins, 'omnimux-assets', 'package.json'), JSON.stringify({
+      name: 'omnimux-assets',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+      dependencies: { 'dsh-ui-kit': '~> 0.1.0' },
+    }, null, 2) + '\n')
+    writeFileSync(
+      join(fallbackPlugins, 'omnimux-assets', 'index.js'),
+      "import { channelSentinel } from 'dsh-ui-kit/release-channel'\nexport const sentinel = channelSentinel\nexport function apply() {}\n",
+    )
+
+    try {
+      const result = spawnSync('bash', [join(fallbackHome, 'scripts', 'sync-stable.sh'), 'omnimux-assets'], {
+        cwd: fallbackHome,
+        env: {
+          ...syncEnv({ HOME: fallbackHome, OMNIMUX_PLUGINS_DIR: fallbackPlugins }),
+          PATH: `${fallbackGitPath}:${process.env.PATH}`,
+        },
+        encoding: 'utf8',
+      })
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+      const materializedPkg = JSON.parse(readFileSync(join(profile, '.materialize-snapshots', 'plugins', 'omnimux-assets', 'package.json'), 'utf8'))
+      assert.equal(materializedPkg.dependencies['dsh-ui-kit'], 'file:../dsh-ui-kit')
+      const requireFromInstalledPlugin = createRequire(join(profile, 'node_modules', 'omnimux-assets', 'package.json'))
+      assert.equal(requireFromInstalledPlugin('./index.js').sentinel, 'tilde-gt-managed-kit')
+    } finally {
+      rmSync(fallbackHome, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects an unrelated named sync when opt-in omnimux-bots retains a non-canonical dsh-ui-kit snapshot', () => {
+    const botsHome = join(tmpdir(), 'test-bots-retained-kit-' + Date.now() + '-' + Math.random().toString(16).slice(2))
+    const botsPlugins = join(botsHome, 'plugins')
+    const profile = join(botsHome, '.omnimux-dev', 'profiles', 'omnimux')
+    const managedKit = join(profile, '.materialize-snapshots', 'plugins', 'dsh-ui-kit')
+    const retainedBots = join(profile, '.materialize-snapshots', 'plugins', 'omnimux-bots')
+
+    copySyncScripts(botsHome)
+    const botsGitPath = fakeGitPath(botsHome, botsHome, '')
+    cpSync(fixturePlugins, botsPlugins, { recursive: true })
+    mkdirSync(managedKit, { recursive: true })
+    mkdirSync(retainedBots, { recursive: true })
+    writeFileSync(join(managedKit, 'package.json'), JSON.stringify({ name: 'dsh-ui-kit', version: '0.1.0', main: './index.js' }, null, 2) + '\n')
+    writeFileSync(join(managedKit, 'index.js'), 'export const kit = true\n')
+    writeFileSync(join(retainedBots, 'package.json'), JSON.stringify({
+      name: 'omnimux-bots',
+      version: '0.1.0',
+      main: 'index.js',
+      dependencies: { 'dsh-ui-kit': '^0.1.0' },
+    }, null, 2) + '\n')
+    writeFileSync(join(retainedBots, 'index.js'), "module.exports = { revision: 'retained-bots' }\n")
+    writeFileSync(join(profile, 'package.json'), JSON.stringify({
+      name: 'bots-retained-kit-profile',
+      private: true,
+      dependencies: {
+        'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit',
+        'omnimux-bots': 'file:.materialize-snapshots/plugins/omnimux-bots',
+      },
+      dsh: { profile: { bundles: [] } },
+    }, null, 2) + '\n')
+
+    try {
+      const manifestBefore = readFileSync(join(profile, 'package.json'), 'utf8')
+      const result = spawnSync('bash', [join(botsHome, 'scripts', 'sync-stable.sh'), 'omnimux-video'], {
+        cwd: botsHome,
+        env: {
+          ...syncEnv({ HOME: botsHome, OMNIMUX_PLUGINS_DIR: botsPlugins }),
+          PATH: `${botsGitPath}:${process.env.PATH}`,
+        },
+        encoding: 'utf8',
+      })
+      assert.notEqual(result.status, 0, 'unselected opt-in omnimux-bots with non-canonical kit must fail closed')
+      assert.match(result.stderr, /非受管 dsh-ui-kit 依赖/)
+      assert.ok(result.stderr.includes('omnimux-bots'), `stderr should name omnimux-bots: ${result.stderr}`)
+      assert.ok(result.stderr.includes('^0.1.0'), `stderr should show ^0.1.0: ${result.stderr}`)
+      assert.equal(readFileSync(join(profile, 'package.json'), 'utf8'), manifestBefore)
+      assert.equal(existsSync(join(profile, '.materialize-snapshots', 'plugins', 'omnimux-video')), false)
+    } finally {
+      rmSync(botsHome, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects unselected legacy node_modules self-references for unlisted source plugins and opt-in omnimux-bots', () => {
+    const cases = [
+      {
+        label: 'unlisted source plugin omnimux-viewer',
+        pluginName: 'omnimux-viewer',
+        dependencies: { 'omnimux-viewer': 'file:node_modules/omnimux-viewer' },
+        seedSourcePlugin: true,
+        expectedError: /非产品旧自引用 omnimux-viewer/,
+      },
+      {
+        label: 'opt-in plugin omnimux-bots',
+        pluginName: 'omnimux-bots',
+        dependencies: { 'omnimux-bots': 'file:node_modules/omnimux-bots' },
+        seedSourcePlugin: false,
+        expectedError: /未选中的旧物化依赖 omnimux-bots/,
+      },
+    ]
+    for (const testCase of cases) {
+      const legacyHome = join(tmpdir(), 'test-legacy-selfref-' + Date.now() + '-' + Math.random().toString(16).slice(2))
+      const legacyPlugins = join(legacyHome, 'plugins')
+      const profile = join(legacyHome, '.omnimux-dev', 'profiles', 'omnimux')
+      const legacyModuleDir = join(profile, 'node_modules', testCase.pluginName)
+
+      copySyncScripts(legacyHome)
+      const legacyGitPath = fakeGitPath(legacyHome, legacyHome, '')
+      cpSync(fixturePlugins, legacyPlugins, { recursive: true })
+      mkdirSync(legacyModuleDir, { recursive: true })
+      writeFileSync(join(legacyModuleDir, 'package.json'), JSON.stringify({ name: testCase.pluginName, version: '0.1.0', main: 'index.js' }, null, 2) + '\n')
+      writeFileSync(join(legacyModuleDir, 'index.js'), 'module.exports = {}\n')
+      if (testCase.seedSourcePlugin) {
+        const unlistedSrc = join(legacyPlugins, testCase.pluginName)
+        mkdirSync(unlistedSrc, { recursive: true })
+        writeFileSync(join(unlistedSrc, 'package.json'), JSON.stringify({ name: testCase.pluginName, version: '0.1.0', main: 'index.js' }, null, 2) + '\n')
+        writeFileSync(join(unlistedSrc, 'index.js'), 'module.exports = {}\n')
+      }
+      writeFileSync(join(profile, 'package.json'), JSON.stringify({
+        name: 'legacy-selfref-profile',
+        private: true,
+        dependencies: testCase.dependencies,
+        dsh: { profile: { bundles: [] } },
+      }, null, 2) + '\n')
+
+      try {
+        const manifestBefore = readFileSync(join(profile, 'package.json'), 'utf8')
+        const result = spawnSync('bash', [join(legacyHome, 'scripts', 'sync-stable.sh'), 'omnimux-video'], {
+          cwd: legacyHome,
+          env: {
+            ...syncEnv({ HOME: legacyHome, OMNIMUX_PLUGINS_DIR: legacyPlugins }),
+            PATH: `${legacyGitPath}:${process.env.PATH}`,
+          },
+          encoding: 'utf8',
+        })
+        assert.notEqual(result.status, 0, `${testCase.label} must fail closed`)
+        assert.match(result.stderr, testCase.expectedError, `${testCase.label} stderr must explain rejection`)
+        assert.equal(readFileSync(join(profile, 'package.json'), 'utf8'), manifestBefore, `${testCase.label} must not mutate profile`)
+        assert.equal(existsSync(join(profile, '.materialize-snapshots', 'plugins', 'omnimux-video')), false, `${testCase.label} must not write snapshot`)
+      } finally {
+        rmSync(legacyHome, { recursive: true, force: true })
+      }
     }
   })
 
