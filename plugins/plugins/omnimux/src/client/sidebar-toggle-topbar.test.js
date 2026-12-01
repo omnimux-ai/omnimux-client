@@ -2337,6 +2337,26 @@ describe('Nav-rail Chrome offsets and direct new-session trigger', () => {
     assert.match(css, /calc\(100vw\s*-\s*var\(--omnimux-nav-rail-width,\s*52px\)/)
     assert.match(css, /html:not\(\[data-fullscreen\]\)\[data-omnimux-nav-rail-active="1"\]\[data-omnimux-nav-view="business"\]\s+body\[data-dsh-desktop-platform="darwin"\]/)
   })
+
+  it('business 视图未带 data-omnimux-left-collapsed 时强制 --omnimux-sidebar-width 为 0px 并注入独占 100vw-52px 规则与红绿灯避让', () => {
+    const doc = setup('<!doctype html><html data-platform="darwin" data-omnimux-nav-rail-active="1" data-omnimux-nav-view="business"><body><div class="dshDesktopFrame"><div class="tabBar_n" data-dsh-better-sidebar><div class="tabList_m"></div></div></div></body></html>')
+    applyTopbarToggleCssVars(doc, { collapsed: false, leftRailW: 280 })
+    assert.equal(
+      doc.documentElement.style.getPropertyValue('--omnimux-sidebar-width'),
+      '0px',
+      'business 全屏态下即便 leftCollapsed 尚未补全，侧栏变量必须为 0px 以免出现 280px 空白带',
+    )
+    syncNativeRightbarControls(doc)
+    const css = doc.getElementById('omnimux-rightbar-chrome-styles')?.textContent || ''
+    assert.match(
+      css,
+      /html\[data-omnimux-nav-rail-active="1"\]\[data-omnimux-nav-view="business"\]\s+\[data-sidebar-right-panel="fullscreen"\][\s\S]*left:\s*var\(--omnimux-nav-rail-width,\s*52px\)\s*!important;\s*width:\s*calc\(100vw\s*-\s*var\(--omnimux-nav-rail-width,\s*52px\)\)\s*!important/,
+    )
+    assert.match(
+      css,
+      /html\[data-platform="darwin"\]:not\(\[data-fullscreen\]\)\[data-omnimux-nav-rail-active="1"\]\[data-omnimux-nav-view="business"\]\s+\[data-sidebar-right-panel="fullscreen"\]\s+\[data-dockkit-strip\][\s\S]*padding-left:\s*34px\s*!important/,
+    )
+  })
 })
 
 async function waitFor(predicate, timeoutMs = 500) {

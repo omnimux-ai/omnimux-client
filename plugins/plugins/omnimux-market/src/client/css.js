@@ -311,9 +311,11 @@ html[data-omnimux-composer-mode='marketing'] .sh-picker-wrap:has([data-omnimux-s
 .search-box .dshUk-SearchField-root,.search-box .dshUk-SearchField-stretch,.search-box [class*="SearchField-root"]{width:100%;max-width:none}
 .search-box [class*="SearchField-root"] input,.search-box .dshUk-SearchField-root input{border:none !important;background:transparent !important;border-radius:0 !important;padding:0 !important;height:100% !important;outline:none !important;box-shadow:none !important}
 .search-box > input{width:100%;height:32px;box-sizing:border-box;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:0 12px 0 32px;color:var(--dsw-alias-label-primary);font-size:13px;outline:none}
-.search-box > input::placeholder{color:var(--dsw-alias-label-caption,var(--dsw-alias-text-muted,#555861))}
+.search-box > input::placeholder{color:var(--dsw-alias-label-secondary)}
+body[data-ds-dark-theme] .search-box > input::placeholder{color:var(--dsw-alias-label-tertiary)}
 .search-box > input:focus{border-color:var(--dsw-alias-border-focus,var(--dsw-alias-border-l1,rgba(255,255,255,.3)))}
-.search-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);width:13px;height:13px;fill:var(--dsw-alias-label-caption,var(--dsw-alias-text-muted,#686b74));pointer-events:none}
+.search-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);width:13px;height:13px;fill:var(--dsw-alias-label-secondary);pointer-events:none}
+body[data-ds-dark-theme] .search-icon{fill:var(--dsw-alias-label-tertiary)}
 .mine-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:16px}
 .mine-dropdown-wrap{position:relative;display:inline-flex}
 .mine-dropdown-menu{position:absolute;top:calc(100% + 4px);left:0;background:var(--dsw-alias-bg-elevated,#1c1c1f);border:1px solid var(--dsw-alias-border-l2,rgba(255,255,255,.1));border-radius:8px;padding:4px;min-width:130px;max-height:280px;overflow-y:auto;box-shadow:var(--dsw-alias-shadow-overlay,0 8px 24px var(--dsw-alias-shadow-color,rgba(0,0,0,.5)));z-index:100;display:flex;flex-direction:column;gap:2px;scrollbar-width:thin;animation:sh-popover-enter var(--omnimux-motion-dur-fast,140ms) var(--omnimux-motion-ease-out,cubic-bezier(0.16, 1, 0.3, 1)) forwards}
@@ -330,7 +332,8 @@ html[data-omnimux-composer-mode='marketing'] .sh-picker-wrap:has([data-omnimux-s
 .pill-dropdown.open .pill-arrow,.pill-dropdown[aria-expanded="true"] .pill-arrow{transform:rotate(180deg)}
 .auto-update-wrap{display:inline-flex;align-items:center;gap:8px;margin-left:12px;font-size:12px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-text-secondary,#92959e));user-select:none}
 .category-bar{display:flex;align-items:center;gap:6px;margin-bottom:20px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
-.category-label{flex:none;font-size:12px;line-height:28px;color:var(--dsw-alias-label-caption,#9ca3af);margin-right:4px;white-space:nowrap}
+.category-label{flex:none;font-size:12px;line-height:28px;color:var(--dsw-alias-label-secondary);margin-right:4px;white-space:nowrap}
+body[data-ds-dark-theme] .category-label{color:var(--dsw-alias-label-tertiary)}
 .category-bar::-webkit-scrollbar{display:none}
 @container (max-width:1060px){.category-bar{flex-wrap:wrap;row-gap:8px;overflow-x:visible}}
 [data-omx-section="explore-more"]{scroll-margin-top:116px}
@@ -340,6 +343,7 @@ html[data-omnimux-composer-mode='marketing'] .sh-picker-wrap:has([data-omnimux-s
 .cat-btn.active,.sh-mkt .cat-btn.active{background:var(--dsw-alias-interactive-bg-active,rgba(255,255,255,.16));color:var(--dsw-alias-label-primary,#ffffff);border-color:var(--dsw-alias-border-l3,rgba(255,255,255,.28));font-weight:700;box-shadow:none}
 .featured-section{margin-bottom:28px}
 .featured-title{font-size:20px;font-weight:600;color:var(--dsw-alias-label-primary,#ffffff);margin:0 0 14px}
+.featured-title.omx-plaza-section-title,.omx-plaza-section-title{margin:0;font-size:13px;line-height:18px;font-weight:600;letter-spacing:0.02em;color:var(--dsw-alias-label-secondary)}
 .featured-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
 @media (max-width:1200px){.featured-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:860px){.featured-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -369,7 +373,8 @@ html[data-omnimux-composer-mode='marketing'] .sh-picker-wrap:has([data-omnimux-s
 .regular-section{margin-top:8px}
 .regular-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 .regular-title-row{display:flex;align-items:baseline;gap:6px;font-size:15px;font-weight:600;color:var(--dsw-alias-label-primary,#fff)}
-.regular-title-count{font-size:13px;font-weight:400;color:var(--dsw-alias-label-caption,#686b74)}
+.regular-title-count{font-size:12px;line-height:18px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary)}
+body[data-ds-dark-theme] .regular-title-count{color:var(--dsw-alias-label-tertiary)}
 .regular-controls{display:flex;align-items:center;gap:14px}
 .filter-item{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-text-secondary,#92959e));cursor:pointer;user-select:none}
 .filter-circle{width:13px;height:13px;border:1.5px solid var(--dsw-alias-border-default,#4a4d55);border-radius:50%;display:flex;align-items:center;justify-content:center;transition:border-color var(--omnimux-motion-dur-fast,140ms) var(--omnimux-motion-ease-out,cubic-bezier(0.16, 1, 0.3, 1)),background-color var(--omnimux-motion-dur-fast,140ms) var(--omnimux-motion-ease-out,cubic-bezier(0.16, 1, 0.3, 1))}
@@ -547,18 +552,25 @@ html[data-omnimux-composer-mode='marketing'] .sh-picker-wrap:has([data-omnimux-s
   display: none !important;
 }
 
-/* 1:1 复刻 3:2 营销技能卡片与置顶网格（严格一行五个） */
+/* 紧凑自适应营销技能卡片与置顶网格（宽容器 5 列满行，窄容器单行横滚防孤卡） */
 .cards-grid, .featured-grid {
   display:grid !important; grid-template-columns:repeat(5, minmax(0, 1fr)) !important; gap:16px !important;
 }
-@media (max-width:1440px){.cards-grid, .featured-grid{grid-template-columns:repeat(4, minmax(0, 1fr)) !important; gap:14px !important;}}
-@media (max-width:1100px){.cards-grid, .featured-grid{grid-template-columns:repeat(3, minmax(0, 1fr)) !important; gap:12px !important;}}
-@media (max-width:768px){.cards-grid, .featured-grid{grid-template-columns:repeat(2, minmax(0, 1fr)) !important; gap:10px !important;}}
-@media (max-width:480px){.cards-grid, .featured-grid{grid-template-columns:1fr !important;}}
+@container (max-width:1059px){
+  .cards-grid, .featured-grid{grid-template-columns:repeat(3, minmax(0, 1fr)) !important; gap:12px !important;}
+  .featured-section .cards-grid, .featured-section .featured-grid{
+    grid-template-columns:none !important; grid-auto-flow:column !important;
+    grid-auto-columns:minmax(220px, 1fr) !important; overflow-x:auto !important;
+    scroll-snap-type:x proximity; scrollbar-width:none; padding-bottom:4px;
+  }
+  .featured-section .cards-grid::-webkit-scrollbar, .featured-section .featured-grid::-webkit-scrollbar{display:none}
+}
+@container (max-width:720px){.cards-grid, .featured-grid{grid-template-columns:repeat(2, minmax(0, 1fr)) !important; gap:10px !important;}}
+@container (max-width:460px){.cards-grid, .featured-grid{grid-template-columns:1fr !important;}}
 
 .sh-mkt .omx-skill-card,
 .omx-skill-card {
-  position:relative; width:100%; aspect-ratio:3 / 2; min-height:152px;
+  position:relative; width:100%; min-height:136px; height:100%;
   padding:14px 16px 12px; border-radius:14px; overflow:hidden;
   background-color:var(--dsw-alias-card-fill);
   border:1px solid var(--dsw-alias-border-l2);
@@ -671,8 +683,12 @@ body[data-ds-dark-theme] .omx-skill-card .omnimux-creatify-badge-new {
 }
 .sh-mkt .omx-skill-card-category,
 .omx-skill-card-category {
-  font-size:12px; line-height:16px; color:var(--dsw-alias-label-tertiary);
+  font-size:12px; line-height:16px; color:var(--dsw-alias-label-secondary);
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;
+}
+body[data-ds-dark-theme] .sh-mkt .omx-skill-card-category,
+body[data-ds-dark-theme] .omx-skill-card-category {
+  color:var(--dsw-alias-label-tertiary);
 }
 .omnimux-creatify-quick-try-btn {
   position:relative; z-index:3; pointer-events:auto;

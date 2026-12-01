@@ -240,4 +240,14 @@ describe('syncCollapsedPanelFill', () => {
     assert.equal(syncCollapsedPanelFill(doc), true)
     assert.equal(panel.style.getPropertyValue('width'), '1588px')
   })
+
+  it('business 视图未带 data-omnimux-left-collapsed 时仍按 52px 导航轨铺满（零 280px 空白带）', (t) => {
+    const { doc, panel } = makeNativeEnv(t)
+    doc.documentElement.setAttribute('data-omnimux-nav-rail-active', '1')
+    doc.documentElement.setAttribute('data-omnimux-nav-view', 'business')
+    doc.documentElement.removeAttribute(LEFT_COLLAPSED_ATTR)
+    assert.equal(syncCollapsedPanelFill(doc), true)
+    assert.equal(panel.style.getPropertyValue('width'), '1868px')
+    assert.equal(panel.style.getPropertyPriority('width'), 'important')
+  })
 })

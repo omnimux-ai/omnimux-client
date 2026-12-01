@@ -2502,8 +2502,8 @@ html[data-omnimux-rightbar-open="true"]:not([data-omnimux-rightbar-fullscreen="t
   display:flex; align-items:center; justify-content:space-between;
 }
 .omnimux-creatify-section-title {
-  font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:0.08em;
-  color:var(--dsw-alias-label-tertiary, rgba(255,255,255,0.55));
+  font-size:13px; line-height:18px; font-weight:600; letter-spacing:0.02em;
+  color:var(--dsw-alias-label-secondary);
 }
 .omnimux-creatify-see-all-btn {
   display:inline-flex; align-items:center; gap:4px; font-size:12px;
@@ -2651,8 +2651,11 @@ body[data-ds-dark-theme] .omnimux-skill-card .omnimux-creatify-badge-new {
   display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0;
 }
 .omnimux-skill-card .omx-skill-card-category {
-  font-size:12px; line-height:16px; color:var(--dsw-alias-label-tertiary);
+  font-size:12px; line-height:16px; color:var(--dsw-alias-label-secondary);
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;
+}
+body[data-ds-dark-theme] .omnimux-skill-card .omx-skill-card-category {
+  color:var(--dsw-alias-label-tertiary);
 }
 .omnimux-skill-card-btn {
   flex:none; display:inline-flex; align-items:center; justify-content:center; gap:5px;

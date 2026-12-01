@@ -474,7 +474,7 @@ export async function openWorkbench(opts = {}) {
     if (targetMode === WORKBENCH_FOCUS.gui) {
       beginProgrammatic()
       const doc = hostDocument()
-      if (resolved.needsNavigation && timeoutMs > 0) {
+      if (!isHostRightSidebarFullscreen(doc) && timeoutMs > 0) {
         await waitForFullscreenEnterControl(doc, Math.min(timeoutMs, 1000), canApplyPostCommitLayout)
         if (!canApplyPostCommitLayout()) return false
       }

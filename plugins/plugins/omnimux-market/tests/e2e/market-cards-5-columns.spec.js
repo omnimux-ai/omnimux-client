@@ -28,14 +28,13 @@ test('E2E-1 CSS 规则验证：卡片网格默认设置为一行 5 列自适应'
 });
 
 test('E2E-2 响应式阶梯衰减断点验证：平滑兼容不同尺寸视口', () => {
-  // 1440px -> 4 列
-  assert.match(cssSrc, /@media\s*\(max-width:\s*1440px\)\s*\{\s*\.cards-grid,\s*\.featured-grid\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)\s*!important/);
-  // 1100px -> 3 列
-  assert.match(cssSrc, /@media\s*\(max-width:\s*1100px\)\s*\{\s*\.cards-grid,\s*\.featured-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)\s*!important/);
-  // 768px -> 2 列
-  assert.match(cssSrc, /@media\s*\(max-width:\s*768px\)\s*\{\s*\.cards-grid,\s*\.featured-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)\s*!important/);
-  // 480px -> 1 列
-  assert.match(cssSrc, /@media\s*\(max-width:\s*480px\)\s*\{\s*\.cards-grid,\s*\.featured-grid\s*\{[^}]*grid-template-columns:\s*1fr\s*!important/);
+  // 1059px 容器阈值：常规区 3 列，置顶精选区转为单行横向滚动防止孤卡
+  assert.match(cssSrc, /@container\s*\(max-width:\s*1059px\)\s*\{[\s\S]*?\.cards-grid,\s*\.featured-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)\s*!important/);
+  assert.match(cssSrc, /@container\s*\(max-width:\s*1059px\)\s*\{[\s\S]*?\.featured-section\s+\.cards-grid,\s*\.featured-section\s+\.featured-grid\s*\{[^}]*grid-auto-flow:\s*column\s*!important/);
+  // 720px -> 2 列
+  assert.match(cssSrc, /@container\s*\(max-width:\s*720px\)\s*\{\s*\.cards-grid,\s*\.featured-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)\s*!important/);
+  // 460px -> 1 列
+  assert.match(cssSrc, /@container\s*\(max-width:\s*460px\)\s*\{\s*\.cards-grid,\s*\.featured-grid\s*\{[^}]*grid-template-columns:\s*1fr\s*!important/);
 });
 
 test('E2E-3 卡片内部排版与极光流光算法适配：标题与胶囊尺寸和谐', () => {
