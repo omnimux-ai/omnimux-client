@@ -173,3 +173,17 @@ test('安装后新增无关 DOM 节点不得清掉用户手动收起的中间栏
   assert.equal(root.hasAttribute(CONVERSATION_COLLAPSED_ATTR), true, '无关节点插入不得改变手动收起状态')
   uninstall()
 })
+
+test('全屏态下若 data-omnimux-conversation-collapsed 被外部移除，监听自愈补回折叠防止撕裂对话列', async () => {
+  const doc = fixture('fullscreen')
+  const root = doc.documentElement
+  const uninstall = installFullscreenCollapseSync(doc)
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(root.hasAttribute(CONVERSATION_COLLAPSED_ATTR), true, '初始全屏应处于折叠态')
+
+  // 模拟切 Tab 或宿主渲染期间属性被误摘除
+  root.removeAttribute(CONVERSATION_COLLAPSED_ATTR)
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(root.hasAttribute(CONVERSATION_COLLAPSED_ATTR), true, '全屏状态下必须自动补回折叠属性')
+  uninstall()
+})

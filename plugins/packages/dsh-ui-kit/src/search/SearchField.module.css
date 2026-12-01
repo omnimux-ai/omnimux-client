@@ -65,7 +65,11 @@
 }
 
 .input::placeholder {
-  color: var(--dsw-alias-label-dimmed);
+  color: var(--dsw-alias-label-secondary);
+}
+
+body[data-ds-dark-theme] .input::placeholder {
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .input:disabled {

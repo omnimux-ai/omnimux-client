@@ -35,6 +35,7 @@ const RUNTIME_BUNDLE = esbuild.buildSync({
       import { installSidebarActivation } from './workbench/sidebar-activation.js'
       import { bindWorkbenchDeps } from './workbench/host-adapter.js'
       import { installNavRail } from './nav-rail.js'
+      import { WORKBENCH_SPLIT_MIN_CSS } from './workbench/split-layout.js'
       window.__NAV_RAIL_E2E = {
         React,
         flushSync,
@@ -48,6 +49,7 @@ const RUNTIME_BUNDLE = esbuild.buildSync({
         installSidebarActivation,
         bindWorkbenchDeps,
         installNavRail,
+        WORKBENCH_SPLIT_MIN_CSS,
       }
     `,
     resolveDir: HERE,
@@ -796,4 +798,83 @@ test('Chromium E2E：动态检测到更新时显现更新按钮并更新文案�
   assert.equal(metrics.cleared.height, 0)
   assert.equal(metrics.cleared.hasUpdate, 'false')
   assert.equal(metrics.cleared.ariaLabel, '应用更新')
+})
+
+test('Chromium E2E：business 全屏即便缺 data-omnimux-left-collapsed 也零 280px 空白带，避让红绿灯且不被分屏 min 规则夹窄', () => {
+  const metrics = runStyleDomProbe({
+    name: 'nav-rail-business-void-e2e',
+    viewportHeight: 900,
+    styles: HOST_CSS,
+    html: buildE2eHtml(),
+    measure: () => {
+      const round = (n) => Math.round(n * 100) / 100
+      const rect = (el) => {
+        const r = el.getBoundingClientRect()
+        return { left: round(r.left), right: round(r.right), top: round(r.top), width: round(r.width), height: round(r.height) }
+      }
+      const e2e = window.__NAV_RAIL_E2E
+      const root = document.documentElement
+      const panel = document.getElementById('e2e-right-panel')
+      const tabStrip = document.getElementById('e2e-tab-strip')
+      const rail = document.getElementById('omnimux-nav-rail')
+
+      // 注入 split-layout.js 真实 min-chrome 样式并模拟从「项目」全屏切 tab 后未携带 collapse 属性的极端状态
+      const splitStyle = document.createElement('style')
+      splitStyle.id = 'omnimux-split-conversation-min-chrome'
+      splitStyle.textContent = e2e.WORKBENCH_SPLIT_MIN_CSS
+      document.head.appendChild(splitStyle)
+      root.style.setProperty('--omnimux-workbench-split-max', '1100px')
+      root.style.setProperty('--omnimux-sidebar-width', '280px')
+
+      // 切换到 business 全屏态，并刻意移除 left/conversation collapsed 属性检验双保险防御
+      root.setAttribute('data-omnimux-nav-view', 'business')
+      root.removeAttribute('data-omnimux-left-collapsed')
+      root.removeAttribute('data-omnimux-conversation-collapsed')
+      panel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+      panel.setAttribute('data-sidebar-right-open', 'true')
+      panel.setAttribute('data-omnimux-workbench-panel', '')
+      // 宿主全屏时 panel 是 fixed 独占
+      panel.style.position = 'fixed'
+      panel.style.top = '0'
+      panel.style.bottom = '0'
+
+      const railRect = rect(rail)
+      const panelRect = rect(panel)
+      const stripStyle = getComputedStyle(tabStrip)
+      const withoutCollapsed = {
+        railRight: railRect.right,
+        panelLeft: panelRect.left,
+        panelWidth: panelRect.width,
+        viewportWidth: window.innerWidth,
+        voidPx: round(panelRect.left - railRect.right),
+        stripPadLeft: parseFloat(stripStyle.paddingLeft),
+      }
+
+      // 同时覆盖常态已折叠 frame（.AppFrame_frame__e2e[data-sidebar-collapsed]）+ 陈旧 280px CSS 变量，确保无高优先级选择器覆盖
+      const frame = document.querySelector('.AppFrame_frame__e2e')
+      frame.setAttribute('data-sidebar-collapsed', '')
+      root.setAttribute('data-omnimux-left-collapsed', '')
+      root.style.setProperty('--omnimux-sidebar-width', '280px')
+      const collapsedPanelRect = rect(panel)
+      const withCollapsedFrame = {
+        panelLeft: collapsedPanelRect.left,
+        panelWidth: collapsedPanelRect.width,
+        voidPx: round(collapsedPanelRect.left - railRect.right),
+        stripPadLeft: parseFloat(getComputedStyle(tabStrip).paddingLeft),
+      }
+
+      return { withoutCollapsed, withCollapsedFrame }
+    },
+  })
+
+  for (const [label, m] of [
+    ['未带 left-collapsed 属性', metrics.withoutCollapsed],
+    ['携带 frame[data-sidebar-collapsed] + 陈旧 280px 变量', metrics.withCollapsedFrame],
+  ]) {
+    assert.equal(m.voidPx, 0, `${label}：business 全屏面板左侧与 52px 导航轨之间不得存在 280px 空白带`)
+    assert.equal(m.panelLeft, 52, `${label}：panelLeft 应精确贴紧 52px 导航轨`)
+    assert.equal(m.panelWidth, metrics.withoutCollapsed.viewportWidth - 52, `${label}：全屏面板宽度应占满 100vw - 52px`)
+    assert.ok(m.panelLeft + m.stripPadLeft >= 84, `${label}：macOS 窗口模式下标签条首项须避让红绿灯安全区 (>= 84px)`)
+  }
+  assert.equal(metrics.withoutCollapsed.railRight, 52)
 })
