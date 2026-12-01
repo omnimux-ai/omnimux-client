@@ -1363,7 +1363,10 @@ export function installNavRail(doc = resolveDoc()) {
     return false
   }
 
-  const syncAll = () => {
+  let syncing = false
+  let syncDirty = false
+
+  const runSyncPass = () => {
     if (syncOnboardingMode()) return
     if (!observedFooter || !observedFooter.isConnected) {
       bindFooterObserver?.()
@@ -1457,6 +1460,24 @@ export function installNavRail(doc = resolveDoc()) {
       win?.__omnimuxSidebar?.place?.()
     } catch (error) {
       console.debug('[omnimux-nav-rail] coordinator place during sync failed', error)
+    }
+  }
+
+  const syncAll = () => {
+    if (syncing) {
+      syncDirty = true
+      return
+    }
+    syncing = true
+    let passes = 0
+    try {
+      do {
+        syncDirty = false
+        runSyncPass()
+        passes += 1
+      } while (syncDirty && passes < 4)
+    } finally {
+      syncing = false
     }
   }
 
