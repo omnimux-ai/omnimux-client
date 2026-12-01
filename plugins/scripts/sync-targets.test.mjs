@@ -664,17 +664,38 @@ describe('OmniMux Profile Target Selection Matrix', () => {
 
   it('fails closed before writing when a selected plugin has malformed dependencies or invalid dsh-ui-kit specs', () => {
     const cases = [
-      { label: 'array dependencies', dependencies: [], expectedError: /Invalid dependencies field/ },
-      { label: 'empty file spec', dependencies: { 'dsh-ui-kit': 'file:' }, expectedError: /Invalid dsh-ui-kit dependency spec/ },
-      { label: 'invalid semver spec', dependencies: { 'dsh-ui-kit': '^not-a-version' }, expectedError: /Invalid dsh-ui-kit dependency spec/ },
-      { label: 'overflow semver major', dependencies: { 'dsh-ui-kit': '9007199254740992.0.0' }, expectedError: /Invalid dsh-ui-kit dependency spec/ },
-      { label: 'workspace protocol spec', dependencies: { 'dsh-ui-kit': 'workspace:*' }, expectedError: /Invalid dsh-ui-kit dependency spec/ },
+      {
+        label: 'array dependencies',
+        dependencies: [],
+        expectedLine: (manifestFile) => `Error: Invalid dependencies field in ${manifestFile}`,
+      },
+      {
+        label: 'empty file spec',
+        dependencies: { 'dsh-ui-kit': 'file:' },
+        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "file:"`,
+      },
+      {
+        label: 'invalid semver spec',
+        dependencies: { 'dsh-ui-kit': '^not-a-version' },
+        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "^not-a-version"`,
+      },
+      {
+        label: 'overflow semver major',
+        dependencies: { 'dsh-ui-kit': '9007199254740992.0.0' },
+        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "9007199254740992.0.0"`,
+      },
+      {
+        label: 'workspace protocol spec',
+        dependencies: { 'dsh-ui-kit': 'workspace:*' },
+        expectedLine: (manifestFile) => `Error: Invalid dsh-ui-kit dependency spec in ${manifestFile}: "workspace:*"`,
+      },
     ]
     for (const testCase of cases) {
       const invalidHome = join(tmpdir(), 'test-invalid-kit-spec-' + Date.now() + '-' + Math.random().toString(16).slice(2))
       const invalidPlugins = join(invalidHome, 'plugins')
       const profile = join(invalidHome, '.omnimux-dev', 'profiles', 'omnimux')
       const managedKit = join(profile, '.materialize-snapshots', 'plugins', 'dsh-ui-kit')
+      const manifestFile = join(invalidPlugins, 'omnimux-assets', 'package.json')
 
       copySyncScripts(invalidHome)
       const invalidGitPath = fakeGitPath(invalidHome, invalidHome, '')
@@ -688,7 +709,7 @@ describe('OmniMux Profile Target Selection Matrix', () => {
         dependencies: { 'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit' },
         dsh: { profile: { bundles: [] } },
       }, null, 2) + '\n')
-      writeFileSync(join(invalidPlugins, 'omnimux-assets', 'package.json'), JSON.stringify({
+      writeFileSync(manifestFile, JSON.stringify({
         name: 'omnimux-assets',
         version: '1.0.0',
         main: 'index.js',
@@ -706,8 +727,12 @@ describe('OmniMux Profile Target Selection Matrix', () => {
           },
           encoding: 'utf8',
         })
+        const expectedLine = testCase.expectedLine(manifestFile)
         assert.notEqual(result.status, 0, `${testCase.label} must fail closed`)
-        assert.match(result.stderr, testCase.expectedError, `${testCase.label} stderr must match expected error`)
+        assert.ok(
+          result.stderr.split(/\r?\n/).includes(expectedLine),
+          `${testCase.label} stderr must contain exact line: ${expectedLine}\nActual stderr:\n${result.stderr}`,
+        )
         assert.equal(readFileSync(join(profile, 'package.json'), 'utf8'), manifestBefore, `${testCase.label} must not mutate profile`)
         assert.equal(existsSync(join(profile, '.materialize-snapshots', 'plugins', 'omnimux-assets')), false, `${testCase.label} must not write snapshot`)
       } finally {
