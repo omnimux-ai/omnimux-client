@@ -12,10 +12,13 @@ import {
   SIDEBAR_ORIGINAL_TOGGLE_ATTR,
   TOPBAR_NEW_SESSION_ATTR,
   TOPBAR_MACOS_INSET_PX,
+  TOPBAR_DARWIN_WINDOWED_SIZE_PX,
+  TOPBAR_DARWIN_WINDOWED_TOP_PX,
   TOPBAR_TOGGLE_GAP_PX,
   TOPBAR_TOGGLE_LEFT_PX,
   TOPBAR_TOGGLE_RIGHT_MARGIN_PX,
   TOPBAR_TOGGLE_SIZE_PX,
+  TOPBAR_TOGGLE_TOP_PX,
   TOPBAR_TOGGLE_Z_INDEX,
   applyTopbarToggleCssVars,
   computeChromeLayout,
@@ -742,7 +745,7 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
     assert.equal(computed('workbench-tabbar').paddingLeft, 'var(--omnimux-tabbar-pad-left,0px)')
     assert.equal(
       computed('workbench-tabbar').height,
-      'calc(var(--omnimux-topbar-toggle-size) + 2 * var(--omnimux-topbar-toggle-top) + 1px)',
+      'var(--omnimux-topbar-tabbar-height,41px)',
     )
   })
 
@@ -908,9 +911,13 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
 
     const windowed = computeChromeLayout(doc)
     assert.equal(windowed.toggleLeft, TOPBAR_MACOS_INSET_PX)
-    assert.equal(windowed.newSessionLeft, 124)
-    assert.equal(windowed.newSessionLeft + TOPBAR_TOGGLE_SIZE_PX, 156)
+    assert.equal(windowed.toggleSize, TOPBAR_DARWIN_WINDOWED_SIZE_PX)
+    assert.equal(windowed.toggleTop, TOPBAR_DARWIN_WINDOWED_TOP_PX)
+    assert.equal(windowed.newSessionLeft, 120)
+    assert.equal(windowed.newSessionLeft + windowed.toggleSize, 148)
     assert.equal(doc.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-left'), '84px')
+    assert.equal(doc.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-size'), '28px')
+    assert.equal(doc.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-top'), '10px')
 
     doc.documentElement.setAttribute('data-fullscreen', '')
     await new Promise(resolve => setTimeout(resolve, 20))
@@ -962,7 +969,7 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
         assert.equal(headerStyle.paddingTop, '10px', 'DP-003 must not override official 10px header padding-top')
         const chrome = computeChromeLayout(doc)
         const title = { x: (state === 'expanded' ? 280 : 0) + 20 + rowPad, y: 10, width: 260.5, height: 28 }
-        const toggle = { x: chrome.toggleLeft, y: 4, width: TOPBAR_TOGGLE_SIZE_PX, height: TOPBAR_TOGGLE_SIZE_PX }
+        const toggle = { x: chrome.toggleLeft, y: chrome.toggleTop, width: chrome.toggleSize, height: chrome.toggleSize }
         if (state === 'expanded') {
           assert.equal(chrome.newSessionLeft, null)
           assert.equal(title.x, 300)
@@ -971,17 +978,17 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
           assert.equal(title.x, 84)
           assert.equal(toggle.x, TOPBAR_TOGGLE_LEFT_PX)
           assert.equal(chrome.newSessionLeft, 48)
-          assert.ok(chrome.newSessionLeft + TOPBAR_TOGGLE_SIZE_PX <= title.x, 'collapsed fullscreen cluster right edge (80px) must fit inside 84px official clearance')
+          assert.ok(chrome.newSessionLeft + chrome.toggleSize <= title.x, 'collapsed fullscreen cluster right edge (80px) must fit inside 84px official clearance')
         } else {
           assert.equal(rowPad, 140)
           assert.equal(title.x, 160)
           assert.equal(toggle.x, TOPBAR_MACOS_INSET_PX)
-          assert.equal(chrome.newSessionLeft, 124)
-          assert.ok(chrome.newSessionLeft + TOPBAR_TOGGLE_SIZE_PX <= title.x, 'collapsed windowed cluster right edge (156px) must fit inside 160px official clearance')
+          assert.equal(chrome.newSessionLeft, 120)
+          assert.ok(chrome.newSessionLeft + chrome.toggleSize <= title.x, 'collapsed windowed cluster right edge (148px) must fit inside 160px official clearance')
         }
         const newSession = chrome.newSessionLeft === null
           ? null
-          : { x: chrome.newSessionLeft, y: 4, width: TOPBAR_TOGGLE_SIZE_PX, height: TOPBAR_TOGGLE_SIZE_PX }
+          : { x: chrome.newSessionLeft, y: chrome.toggleTop, width: chrome.toggleSize, height: chrome.toggleSize }
         assert.equal(intersects(title, toggle), false, 'title must not intersect the open-sidebar control')
         assert.equal(intersects(title, newSession), false, 'title must not intersect the new-session control')
       }
@@ -2459,15 +2466,65 @@ describe('Nav-rail Chrome offsets and direct new-session trigger', () => {
     const macHomeDoc = setup('<!doctype html><html data-platform="darwin" data-omnimux-nav-rail-active="1" data-omnimux-left-collapsed="1"><body><div class="vcssFG_frame" data-sidebar-collapsed=""></div></body></html>')
     const macHomeLayout = computeChromeLayout(macHomeDoc)
     assert.equal(macHomeLayout.toggleLeft, 84)
-    assert.equal(macHomeLayout.newSessionLeft, 124)
+    assert.equal(macHomeLayout.toggleSize, 28)
+    assert.equal(macHomeLayout.toggleTop, 10)
+    assert.equal(macHomeLayout.newSessionLeft, 120)
 
     const webHomeDoc = setup('<!doctype html><html data-platform="web" data-omnimux-nav-rail-active="1" data-omnimux-left-collapsed="1"><body><div class="vcssFG_frame" data-sidebar-collapsed=""></div></body></html>')
     const webHomeLayout = computeChromeLayout(webHomeDoc)
     assert.equal(webHomeLayout.toggleLeft, 60)
+    assert.equal(webHomeLayout.toggleSize, 32)
+    assert.equal(webHomeLayout.toggleTop, 4)
 
     const macBizDoc = setup('<!doctype html><html data-platform="darwin" data-omnimux-nav-rail-active="1" data-omnimux-nav-view="business"><body><div class="vcssFG_frame" data-sidebar-collapsed=""></div></body></html>')
     const macBizLayout = computeChromeLayout(macBizDoc)
     assert.equal(macBizLayout.tabPadLeft, 34)
+  })
+
+  it('aligns macOS windowed toggle and new-session to traffic-light axis (28x28 @ top: 10px) while keeping fullscreen and Web at 32x32 @ top: 4px', () => {
+    const macWin = setup('<!doctype html><html data-platform="darwin"><body><div class="vcssFG_frame"><div class="vcssFG_sidebarCol"><div class="OgAdAW_topStrip"><button type="button" data-sidebar-toggle>T</button></div></div></div></body></html>')
+    applyTopbarToggleCssVars(macWin)
+    const macLayout = computeChromeLayout(macWin)
+    assert.equal(macLayout.toggleSize, 28)
+    assert.equal(macLayout.toggleTop, 10)
+    assert.equal(macLayout.toggleTop + macLayout.toggleSize / 2, 24)
+    assert.equal(macWin.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-size'), '28px')
+    assert.equal(macWin.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-top'), '10px')
+
+    macWin.documentElement.setAttribute('data-fullscreen', '')
+    applyTopbarToggleCssVars(macWin)
+    const fsLayout = computeChromeLayout(macWin)
+    assert.equal(fsLayout.toggleSize, 32)
+    assert.equal(fsLayout.toggleTop, 4)
+    assert.equal(macWin.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-size'), '32px')
+    assert.equal(macWin.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-top'), '4px')
+
+    const winDoc = setup('<!doctype html><html data-platform="win32"><body><div class="vcssFG_frame"></div></body></html>')
+    applyTopbarToggleCssVars(winDoc)
+    assert.equal(computeChromeLayout(winDoc).toggleSize, 32)
+    assert.equal(computeChromeLayout(winDoc).toggleTop, 4)
+  })
+
+  it('decouples workbench tabBar height (41px) from --omnimux-topbar-toggle-top on darwin windowed', () => {
+    const doc = setup(`<!doctype html><html data-platform="darwin" data-omnimux-sidebar-toggle-topbar style="--omnimux-topbar-toggle-size:28px;--omnimux-topbar-toggle-top:10px;"><body>
+      <div data-dsh-better-sidebar>
+        <div class="nArs4W_toggleCluster" id="cluster"></div>
+        <div data-dsh-panel-host="true">
+          <div class="nArs4W_panel"><div id="wb-tabbar" class="nArs4W_tabBar"></div></div>
+        </div>
+      </div>
+    </body></html>`)
+    const style = doc.createElement('style')
+    style.textContent = PRODUCT_STAGE_CHROME
+    doc.head.append(style)
+    assert.equal(
+      doc.defaultView.getComputedStyle(doc.getElementById('wb-tabbar')).height,
+      'var(--omnimux-topbar-tabbar-height,41px)',
+    )
+    assert.equal(
+      doc.defaultView.getComputedStyle(doc.getElementById('cluster')).top,
+      'calc((var(--omnimux-topbar-tabbar-height,41px) - var(--omnimux-topbar-toggle-size,32px)) / 2)',
+    )
   })
 
   it('RIGHTBAR_CHROME_STYLES includes 5.6 nav-rail width subtraction rules', () => {

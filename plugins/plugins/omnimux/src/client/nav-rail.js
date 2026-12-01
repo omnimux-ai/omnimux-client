@@ -206,6 +206,28 @@ html:not([data-fullscreen]) body[data-dsh-desktop-platform="darwin"][data-dsh-de
   pointer-events: auto;
 }
 
+/* macOS 桌面端统一左侧视觉表面：以宿主 data-next-material 为单一真源，清除 .sidebarCol 蓝紫 wash 渐变，
+   让 52px 导航轨与工作区侧边栏共享同一连续中性底色，消除红绿灯下方颜色断层；[data-sidebar-drawer] 维持实底浮层。 */
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) [class*="frame"]:not([data-sidebar-drawer]) [class*="sidebarCol"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) .dshDesktopFrame:not([data-sidebar-drawer]) [class*="sidebarCol"] {
+  background: color-mix(in srgb, var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)) 82%, transparent);
+}
+
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"][data-next-material="off"] #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"][data-next-material="off"] [class*="frame"]:not([data-sidebar-drawer]) [class*="sidebarCol"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"][data-next-material="off"] .dshDesktopFrame:not([data-sidebar-drawer]) [class*="sidebarCol"] {
+  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"] #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"],
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"] [class*="frame"]:not([data-sidebar-drawer]) [class*="sidebarCol"],
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"] .dshDesktopFrame:not([data-sidebar-drawer]) [class*="sidebarCol"] {
+    background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
+  }
+}
+
 .omnimux-nav-rail-group {
   flex: none;
   display: flex;
