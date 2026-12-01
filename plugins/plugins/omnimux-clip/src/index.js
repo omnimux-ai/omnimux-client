@@ -5,6 +5,8 @@ import { createClipVaultMediaProvider } from './media/clipVault.js'
 import { createMediaTransferRegistry } from './media/mediaTransfer.js'
 import { ensureClipDirs, resolveClipPaths } from './paths.js'
 import { createProjectStore } from './store/projectStore.js'
+import { createDefaultRecipeStore } from './recipes/store.js'
+import { createRecipeBatchService } from './recipes/batch.js'
 import { createClipEditorSeam } from './seam/clipEditor.js'
 import { CLIP_PROMPT, createClipTools, registerClipTools } from './tools.js'
 import { registerClipSkills } from './clip-skills.js'
@@ -39,10 +41,24 @@ export function apply(ctx) {
   const getWorkflowClip = () => ctx.get?.('workflowClip')
   const getMediaResolver = () => ctx.get?.('mediaResolver')
   const getAssetLibrary = () => ctx.get?.('assetLibrary')
+  const getProductsLibrary = () => ctx.get?.('productsLibrary')
   const mediaTransfers = createMediaTransferRegistry()
   const broker = createClipCommandBroker({ getHubEvents, getWorkflowClip })
   const exportJobs = createExportJobs({ paths, getWorkflowClip })
-  const dispatcher = createClipDispatcher({ paths, store, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, mediaTransfers })
+  const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
+  const recipeBatch = createRecipeBatchService({ paths, store, recipeStore, getProductsLibrary })
+  const dispatcher = createClipDispatcher({
+    paths,
+    store,
+    broker,
+    exportJobs,
+    getWorkflowClip,
+    getMediaResolver,
+    getAssetLibrary,
+    getProductsLibrary,
+    recipeBatch,
+    mediaTransfers,
+  })
   const tools = createClipTools({
     store,
     broker,
@@ -50,10 +66,12 @@ export function apply(ctx) {
     getWorkflowClip,
     getMediaResolver,
     getAssetLibrary,
+    getProductsLibrary,
+    recipeBatch,
     mediaTransfers,
     getAttachments: () => ctx.get?.('attachments'),
   })
-  ctx.effect?.(() => () => { broker.dispose(); mediaTransfers.clear() }, 'omnimux-clip: live commands')
+  ctx.effect?.(() => () => { broker.dispose(); mediaTransfers.clear(); recipeBatch.dispose() }, 'omnimux-clip: live commands')
 
   if (typeof ctx.provide === 'function') {
     ctx.provide('clipEditor', createClipEditorSeam({ store }))

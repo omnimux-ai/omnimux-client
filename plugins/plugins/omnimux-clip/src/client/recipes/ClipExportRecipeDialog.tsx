@@ -6,7 +6,6 @@ import {
   DialogClose,
   DialogContent,
   DialogDescription,
-  DialogHeader,
   DialogTitle,
   Input,
   Label,
@@ -277,7 +276,7 @@ export function ClipExportRecipeDialog({
         style={dialogStyle}
         data-testid="clip-export-recipe-dialog"
       >
-        <DialogHeader className="clip-export-recipe-header">
+        <div className="clip-export-recipe-header">
           <div className="clip-export-recipe-header-text">
             <DialogTitle className="clip-export-recipe-title">{t('Save timeline as recipe')}</DialogTitle>
             <DialogDescription className="clip-export-recipe-desc">
@@ -289,7 +288,7 @@ export function ClipExportRecipeDialog({
               <X size={16} aria-hidden="true" />
             </IconButton>
           </DialogClose>
-        </DialogHeader>
+        </div>
 
         <div className="clip-export-recipe-body">
           {loadingPreview ? (
@@ -369,7 +368,7 @@ export function ClipExportRecipeDialog({
               )}
 
               <div className="clip-export-recipe-field">
-                <Label htmlFor="export-recipe-name" className="clip-export-recipe-label">{t('Recipe name')}</Label>
+                <Label htmlFor="export-recipe-name" className="clip-export-recipe-label">{t('Replication recipe name')}</Label>
                 <Input
                   id="export-recipe-name"
                   className="clip-export-recipe-input"
@@ -408,7 +407,7 @@ export function ClipExportRecipeDialog({
               <div className="clip-export-recipe-footer">
                 <Button type="button" variant="ghost" size="sm" onClick={onClose}>{t('Cancel')}</Button>
                 <Button type="submit" variant="primary" size="sm" disabled={!canSubmit}>
-                  {saving ? t('Saving...') : t('Save recipe')}
+                  {saving ? t('Saving...') : t('Save replication recipe')}
                 </Button>
               </div>
             </form>

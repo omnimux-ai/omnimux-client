@@ -15,6 +15,7 @@ import { createProjectStore } from '../store/projectStore.js'
 import { listClipTemplates } from '../templates/catalog.js'
 import { builtinTemplateIds, createDefaultRecipeStore, runRecipeRead, runRecipeSave } from '../recipes/store.js'
 import { runRecipeExportFromProject } from '../recipes/extract.js'
+import { createRecipeBatchService, runRecipeBatch } from '../recipes/batch.js'
 import { requestRejection } from './request-authorization.js'
 
 export const CLIP_API_PREFIX = '/omnimux-clip/api'
@@ -181,9 +182,16 @@ function objectBody(body) {
   return body
 }
 
-export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, mediaTransfers }) {
+export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, mediaTransfers }) {
   ensureClipDirs(paths)
   store ??= createProjectStore({ paths, fs })
+  let fallbackRecipeBatch
+  const getRecipeBatch = () => recipeBatch ?? (fallbackRecipeBatch ??= createRecipeBatchService({
+    paths,
+    store,
+    recipeStore: createDefaultRecipeStore({ getAssetLibrary }),
+    getProductsLibrary,
+  }))
 
   function getWorkflow(binding, sessionId) {
     if (!sessionId) throw new ClipDomainError('WINDOW_UNAUTHORIZED', 'An authenticated Clip window in the canvas conversation is required.')
@@ -542,6 +550,59 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           { ...body, projectId: id },
         )
         return { status: result.created ? 201 : 200, body: result }
+      }
+
+      if (path === '/recipe-batches') {
+        if (method === 'GET') {
+          const limitRaw = searchParams.get('limit')
+          const limit = limitRaw === null ? undefined : Number(limitRaw)
+          if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 100)) {
+            throw ClipDomainError.invalidJson('limit must be an integer from 1 to 100.')
+          }
+          return {
+            status: 200,
+            body: await runRecipeBatch(getRecipeBatch(), {
+              action: 'list',
+              ...(searchParams.has('recipeAssetId') ? { recipeAssetId: searchParams.get('recipeAssetId') } : {}),
+              ...(limit !== undefined ? { limit } : {}),
+            }),
+          }
+        }
+        if (method === 'POST') {
+          const body = objectBody(req.body)
+          const result = await runRecipeBatch(getRecipeBatch(), {
+            action: 'create',
+            recipeAssetId: body.recipeAssetId,
+            productIds: body.productIds,
+            projectNamePrefix: body.projectNamePrefix,
+            wait: body.wait === true,
+          })
+          return { status: 201, body: result }
+        }
+      }
+
+      const recipeBatchMatch = path.match(/^\/recipe-batches\/([^/]+)(?:\/(cancel|retry))?$/)
+      if (recipeBatchMatch) {
+        const batchId = decodeURIComponent(recipeBatchMatch[1])
+        const action = recipeBatchMatch[2]
+        if (!action && method === 'GET') {
+          return { status: 200, body: await runRecipeBatch(getRecipeBatch(), { action: 'get', batchId }) }
+        }
+        if (action === 'cancel' && method === 'POST') {
+          return { status: 200, body: await runRecipeBatch(getRecipeBatch(), { action: 'cancel', batchId }) }
+        }
+        if (action === 'retry' && method === 'POST') {
+          const body = req.body === undefined ? {} : objectBody(req.body)
+          return {
+            status: 200,
+            body: await runRecipeBatch(getRecipeBatch(), {
+              action: 'retry',
+              batchId,
+              productIds: body.productIds,
+              wait: body.wait === true,
+            }),
+          }
+        }
       }
 
       const project = path.match(/^\/projects\/([^/]+)(?:\/(save-export|materialize))?$/)
