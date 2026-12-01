@@ -16,6 +16,7 @@ import { listClipTemplates } from '../templates/catalog.js'
 import { builtinTemplateIds, createDefaultRecipeStore, runRecipeRead, runRecipeSave } from '../recipes/store.js'
 import { runRecipeExportFromProject } from '../recipes/extract.js'
 import { createRecipeBatchService, runRecipeBatch } from '../recipes/batch.js'
+import { createMotionClipService, runMotionClipAction } from '../motion/service.js'
 import { requestRejection } from './request-authorization.js'
 
 export const CLIP_API_PREFIX = '/omnimux-clip/api'
@@ -35,6 +36,9 @@ const MEDIA_BYTES_PATH = /^\/projects\/([^/]+)\/media\/([^/]+)\/bytes$/
 const MEDIA_RECONCILE_PATH = /^\/projects\/([^/]+)\/media\/reconcile$/
 const MEDIA_TRANSFER_PATH = /^\/media-transfer\/([A-Za-z0-9_-]{32,128})$/
 const LIVE_PATH = /^\/live\/(lease|renew|release|claim|receipt)$/
+const MAX_MOTION_RENDER_BYTES = 512 * 1024
+const MOTION_CLIP_PATH = /^\/motion-clips\/([^/]+)$/
+const MOTION_PREVIEW_PATH = /^\/motion-clips\/([^/]+)\/preview\/(0|mid|end)$/
 
 function parseByteRange(header, size) {
   if (!header || typeof header !== 'string') return { kind: 'full', start: 0, end: Math.max(0, size - 1) }
@@ -182,7 +186,7 @@ function objectBody(body) {
   return body
 }
 
-export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, mediaTransfers }) {
+export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers }) {
   ensureClipDirs(paths)
   store ??= createProjectStore({ paths, fs })
   let fallbackRecipeBatch
@@ -191,6 +195,13 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
     store,
     recipeStore: createDefaultRecipeStore({ getAssetLibrary }),
     getProductsLibrary,
+  }))
+  let fallbackMotionService
+  const getMotion = () => motionService ?? (fallbackMotionService ??= createMotionClipService({
+    paths,
+    getMediaResolver,
+    getAssetLibrary,
+    getWorkflowClip,
   }))
 
   function getWorkflow(binding, sessionId) {
@@ -605,6 +616,59 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         }
       }
 
+      if (path === '/motion-clips' && method === 'GET') {
+        const limitRaw = searchParams.get('limit')
+        const limit = limitRaw === null ? undefined : Number(limitRaw)
+        if (limit !== undefined && !(Number.isInteger(limit) && limit >= 1 && limit <= 100)) {
+          throw ClipDomainError.invalidJson('limit must be an integer from 1 to 100.')
+        }
+        return {
+          status: 200,
+          body: await runMotionClipAction(getMotion(), { action: 'list', ...(limit !== undefined ? { limit } : {}) }),
+        }
+      }
+
+      if (path === '/motion-clips/render' && method === 'POST') {
+        const body = objectBody(req.body)
+        const sessionId = req.window?.getViewport()?.sessionId
+        const result = await runMotionClipAction(
+          getMotion(),
+          { ...body, action: 'render' },
+          { sessionId, signal: req.signal },
+        )
+        return { status: body.motionClipId !== undefined ? 200 : 201, body: result }
+      }
+
+      const motionPreview = path.match(MOTION_PREVIEW_PATH)
+      if (motionPreview && (method === 'GET' || method === 'HEAD')) {
+        const id = decodeURIComponent(motionPreview[1])
+        const frameKey = motionPreview[2]
+        const data = await getMotion().readPreviewFrame(id, frameKey)
+        return {
+          status: 200,
+          binary: data.buffer,
+          headers: {
+            'Content-Type': 'image/png',
+            'Content-Length': String(data.buffer.length),
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "sandbox; default-src 'none'",
+            'Cross-Origin-Resource-Policy': 'same-origin',
+            'Cache-Control': 'no-store',
+          },
+        }
+      }
+
+      const motionClip = path.match(MOTION_CLIP_PATH)
+      if (motionClip) {
+        const id = decodeURIComponent(motionClip[1])
+        if (method === 'GET') {
+          return { status: 200, body: await runMotionClipAction(getMotion(), { action: 'get', motionClipId: id }) }
+        }
+        if (method === 'DELETE') {
+          return { status: 200, body: await runMotionClipAction(getMotion(), { action: 'delete', motionClipId: id }) }
+        }
+      }
+
       const project = path.match(/^\/projects\/([^/]+)(?:\/(save-export|materialize))?$/)
       if (project) {
         const id = assertProjectId(decodeURIComponent(project[1]))
@@ -673,13 +737,24 @@ export function registerClipRoutes(webServer, dispatcher, deps = {}) {
           tempPath = await writeRawUpload(req, paths.tmpDir, fs)
         }
         const wantsBody = !tempPath && (method === 'POST' || method === 'PUT')
-        const body = wantsBody ? await readJsonBody(req, path === '/live/receipt' ? { maxBytes: MAX_RECEIPT_BYTES } : {}) : undefined
+        const bodyMaxBytes = path === '/live/receipt'
+          ? MAX_RECEIPT_BYTES
+          : path === '/motion-clips/render'
+            ? MAX_MOTION_RENDER_BYTES
+            : undefined
+        const body = wantsBody ? await readJsonBody(req, bodyMaxBytes ? { maxBytes: bodyMaxBytes } : {}) : undefined
         if (wantsBody && body === null) throw ClipDomainError.invalidJson()
         const result = await dispatcher.dispatch({
           method, url: req.url, body, window, tempPath, exportUpload,
           headers: req.headers, signal: abort.signal,
           exportProof: req.headers?.[EXPORT_UPLOAD_PROOF_HEADER],
         })
+        if (result.binary !== undefined) {
+          res.writeHead(result.status, result.headers)
+          if (method === 'HEAD') res.end()
+          else res.end(result.binary)
+          return
+        }
         if (result.mediaStream) {
           res.writeHead(result.status, result.headers)
           if (method === 'HEAD') {
