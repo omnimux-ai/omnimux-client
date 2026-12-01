@@ -101,7 +101,7 @@ describe('PRODUCT_STAGE_CHROME', () => {
     )
     assert.match(PRODUCT_STAGE_CHROME, /data-omnimux-topbar-new-session/)
     assert.match(PRODUCT_STAGE_CHROME, /--omnimux-topbar-new-session-left/)
-    assert.match(PRODUCT_STAGE_CHROME, /z-index:\s*(50|9999)/)
+    assert.match(PRODUCT_STAGE_CHROME, /z-index:\s*310\b/)
     // Settings modal must outrank body-portaled better-sidebar + cluster while open,
     // and escape the gui-mode #root width squeeze that otherwise clips it.
     assert.match(
