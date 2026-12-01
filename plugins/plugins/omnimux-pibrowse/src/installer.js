@@ -384,12 +384,15 @@ export function createInstaller(opts) {
 
     coreInFlight = (async () => {
       try {
-        const agentCheck = await validateAgentBinaryFile(agentBinaryPath, opts.platform ?? process.platform)
-        if (!agentCheck.ok) {
-          throw new PibrowseError('agent-not-installed', agentCheck.reason || 'Install or configure fury-agent before installing Chromium Core')
-        }
         if (abortSignal.aborted || coreAbortController !== abortController) {
           throw new PibrowseError('download-cancelled', 'Download cancelled')
+        }
+        const agentCheck = await validateAgentBinaryFile(agentBinaryPath, opts.platform ?? process.platform)
+        if (abortSignal.aborted || coreAbortController !== abortController) {
+          throw new PibrowseError('download-cancelled', 'Download cancelled')
+        }
+        if (!agentCheck.ok) {
+          throw new PibrowseError('agent-not-installed', agentCheck.reason || 'Install or configure fury-agent before installing Chromium Core')
         }
         const verified = await downloadFile({
           url: asset.url,

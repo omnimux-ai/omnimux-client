@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import http from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -210,6 +211,57 @@ describe('GET /omnimux/tiktok-selection/assets/media/:itemId/:slotId', () => {
       assert.throws(() => sendMediaStream(throwingRes, 200, mediaRes2), /socket gone/)
       await new Promise((r) => setTimeout(r, 20))
       await assert.rejects(() => mediaRes2.fileHandle.stat(), /closed|EBADF/i)
+
+      // Case 3: already-closed response passed to sendMediaStream closes fileHandle without piping
+      const mediaRes3 = await stack.dispatcher.getAssetMedia({ itemId, slotId: 'img_fd' })
+      const preClosedRes = makeMockStreamResponse()
+      preClosedRes.destroyed = true
+      sendMediaStream(preClosedRes, 200, mediaRes3)
+      assert.equal(preClosedRes.headersSent, false)
+      await new Promise((r) => setTimeout(r, 20))
+      await assert.rejects(() => mediaRes3.fileHandle.stat(), /closed|EBADF/i)
+
+      // Case 4: real Node http.Server connection aborts while async getAssetMedia is in flight
+      let openedHandle = null
+      let releaseSlowMedia
+      const origGetAssetMedia = stack.dispatcher.getAssetMedia
+      const slowDispatcher = {
+        ...stack.dispatcher,
+        async getAssetMedia(args) {
+          openedHandle = await origGetAssetMedia(args)
+          await new Promise((resolve) => { releaseSlowMedia = resolve })
+          return openedHandle
+        },
+      }
+      let registeredRoute = null
+      registerSelectionRoutes(
+        { register(r) { registeredRoute = r; return () => {} } },
+        slowDispatcher,
+        undefined,
+        { getConnection: () => ({ requestRejection: () => undefined }) },
+      )
+      const server = http.createServer((req, res) => {
+        void registeredRoute.handler(req, res)
+      })
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+      try {
+        const { port } = server.address()
+        await new Promise((resolve) => {
+          const clientReq = http.get(`http://127.0.0.1:${port}${ROUTE_PREFIX}/assets/media/${itemId}/img_fd`)
+          clientReq.on('error', () => {})
+          setTimeout(() => {
+            clientReq.destroy()
+            setTimeout(() => {
+              releaseSlowMedia?.()
+              setTimeout(resolve, 40)
+            }, 30)
+          }, 30)
+        })
+        assert.ok(openedHandle?.fileHandle, 'dispatcher opened handle before client abort')
+        await assert.rejects(() => openedHandle.fileHandle.stat(), /closed|EBADF/i)
+      } finally {
+        await new Promise((resolve) => server.close(resolve))
+      }
     } finally {
       stack.cleanup()
     }

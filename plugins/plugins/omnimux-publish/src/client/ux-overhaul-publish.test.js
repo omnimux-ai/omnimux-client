@@ -496,4 +496,111 @@ describe('omnimux-publish UX overhaul (Issue #432)', () => {
       globalThis.fetch = prevFetch
     }
   })
+
+  it('useFeedData blocks stale loadList closure captured on previous tab from overwriting newer active tab', async () => {
+    const { useFeedData } = loadModule('./usePublishFeed.js')
+    const prevFetch = globalThis.fetch
+    const recordQueries = []
+    globalThis.fetch = async (url) => {
+      const s = String(url)
+      if (s.includes('/records')) {
+        const status = new URL(s, 'http://localhost/').searchParams.get('status') || 'all'
+        recordQueries.push(status)
+        return new Response(JSON.stringify({ records: [{ id: `rec_${status}` }] }), { status: 200 })
+      }
+      if (s.includes('/state')) {
+        return new Response(JSON.stringify({ rev: '1', counts: { total: 1, draft: 1, submitted: 0, reviewing: 0, published: 1, failed: 0 } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    }
+
+    let apiState
+    function Harness({ tab }) {
+      apiState = useFeedData(tab, true, 'list')
+      return h('div', null, apiState.records.map((r) => r.id).join(','))
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => { root.render(h(Harness, { tab: 'drafts' })) })
+      await flushUi()
+      const staleDraftsLoadList = apiState.loadList
+      assert.equal(host.textContent, 'rec_draft')
+
+      await act(async () => { root.render(h(Harness, { tab: 'published' })) })
+      await flushUi()
+      assert.equal(host.textContent, 'rec_published')
+
+      // Invoking the stale loadList closure from drafts MUST NOT query drafts or overwrite published
+      let okResult
+      await act(async () => { okResult = await staleDraftsLoadList() })
+      await flushUi()
+      assert.equal(okResult, false)
+      assert.equal(host.textContent, 'rec_published')
+      assert.deepEqual(recordQueries, ['draft', 'published'])
+    } finally {
+      act(() => { root.unmount() })
+      host.remove()
+      globalThis.fetch = prevFetch
+    }
+  })
+
+  it('Composer intercepts Manage Accounts navigation with UnsavedChangesDialog when modified', async () => {
+    const { Composer } = loadModule('./Composer/index.jsx')
+    const prevFetch = globalThis.fetch
+    let savedDrafts = 0
+    globalThis.fetch = async (url, opts) => {
+      const s = String(url)
+      if (s.includes('/capabilities')) return new Response(JSON.stringify({ platforms: {} }), { status: 200 })
+      if (s.includes('/accounts')) return new Response(JSON.stringify({ accounts: [] }), { status: 200 })
+      if (s.includes('/omnimux/publish/drafts') && opts?.method === 'POST') {
+        savedDrafts += 1
+        return new Response(JSON.stringify({ record: { id: `draft_${savedDrafts}` } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    }
+
+    let managedCalls = 0
+    let backedCalls = 0
+    const ui = mount(h(Composer, {
+      t: tZh,
+      onBack: () => { backedCalls += 1 },
+      onManageAccounts: () => { managedCalls += 1 },
+      onSubmitted: () => {},
+      onSaved: () => {},
+    }))
+    try {
+      await flushUi()
+      const imageCard = [...ui.host.querySelectorAll('button')].find((b) => b.textContent.includes(zh['type.image']))
+      act(() => { imageCard.click() })
+      const titleInput = ui.host.querySelector(`input[placeholder="${zh['form.titlePlaceholder']}"]`)
+      await act(async () => {
+        const proto = dom.window.HTMLInputElement.prototype
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value').set
+        setter.call(titleInput, 'Unsaved Title Before Accounts')
+        titleInput._valueTracker?.setValue('')
+        titleInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+        titleInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+      })
+
+      const addAcctBtn = [...ui.host.querySelectorAll('button')].find((b) => b.textContent === zh['acct.add'])
+      assert.ok(addAcctBtn, 'empty AccountPanel manage accounts CTA missing')
+      act(() => { addAcctBtn.click() })
+      assert.equal(managedCalls, 0, 'Manage Accounts must wait for UnsavedChangesDialog when Composer is dirty')
+
+      const dialog = document.body.querySelector('[role="dialog"]')
+      assert.ok(dialog, 'UnsavedChangesDialog must open when leaving to Manage Accounts with unsaved edits')
+      const saveGoBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent === zh['form.unsaved.saveAndBack'])
+      await act(async () => { saveGoBtn.click() })
+      await flushUi()
+      assert.equal(savedDrafts, 1)
+      assert.equal(managedCalls, 1)
+      assert.equal(backedCalls, 0)
+    } finally {
+      ui.close()
+      globalThis.fetch = prevFetch
+    }
+  })
 })

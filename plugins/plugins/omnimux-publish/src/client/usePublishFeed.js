@@ -92,6 +92,12 @@ export function useFeedData(tab, open, viewName) {
   const [revision, setRevision] = useState(undefined)
   const reqSeqRef = useRef(0)
   const mountedRef = useRef(true)
+  const activeTabRef = useRef(tab)
+  const openRef = useRef(open)
+  const viewNameRef = useRef(viewName)
+  activeTabRef.current = tab
+  openRef.current = open
+  viewNameRef.current = viewName
 
   useEffect(() => {
     mountedRef.current = true
@@ -102,10 +108,22 @@ export function useFeedData(tab, open, viewName) {
   }, [])
 
   const loadList = useCallback(async () => {
+    const targetTab = tab
+    if (!mountedRef.current || targetTab !== activeTabRef.current || !openRef.current || viewNameRef.current !== 'list') {
+      return false
+    }
     const seq = ++reqSeqRef.current
     setListLoading(true)
-    const res = await fetchFeedData(tab)
-    if (!mountedRef.current || seq !== reqSeqRef.current) return false
+    const res = await fetchFeedData(targetTab)
+    if (
+      !mountedRef.current
+      || seq !== reqSeqRef.current
+      || targetTab !== activeTabRef.current
+      || !openRef.current
+      || viewNameRef.current !== 'list'
+    ) {
+      return false
+    }
     if (res.ok) {
       setRecords(res.records)
       if (res.counts) setCounts(res.counts)

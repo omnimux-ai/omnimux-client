@@ -96,6 +96,7 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
   const [settingsOpen, setSettingsOpen] = useState(true)
   const [legacyOptionsOpen, setLegacyOptionsOpen] = useState(false)
   const [leaveOpen, setLeaveOpen] = useState(false)
+  const pendingLeaveRef = useRef(null)
   const savedFingerprintRef = useRef(EMPTY_COMPOSER_FINGERPRINT)
   const fileInputRef = useRef(null)
 
@@ -431,13 +432,24 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
   )
   const isDirty = type !== '' && (uploading || currentFingerprint !== savedFingerprintRef.current)
 
-  const handleAttemptBack = useCallback(() => {
+  const attemptLeave = useCallback((nextAction) => {
+    if (typeof nextAction !== 'function') return
     if (uploadingRef.current || isDirty) {
+      pendingLeaveRef.current = nextAction
       setLeaveOpen(true)
       return
     }
-    onBack()
-  }, [isDirty, onBack])
+    nextAction()
+  }, [isDirty])
+
+  const handleAttemptBack = useCallback(() => {
+    attemptLeave(onBack)
+  }, [attemptLeave, onBack])
+
+  const handleAttemptManageAccounts = useMemo(
+    () => (typeof onManageAccounts === 'function' ? () => { attemptLeave(onManageAccounts) } : undefined),
+    [attemptLeave, onManageAccounts],
+  )
 
   /**
    * 保存草稿（新建或更新，含账号挂载——Host 走与 assign 工具同一条校验）。
@@ -623,7 +635,7 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
       <AccountPanel
         t={t}
         selectedIds={accountIds}
-        onManageAccounts={onManageAccounts}
+        onManageAccounts={handleAttemptManageAccounts}
         onRowsLoaded={(rows) => { setAllAccountRows(rows) }}
         onChange={(ids, rows) => {
           setAccountIds(ids)
@@ -649,8 +661,8 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
               <div role="alert" className="omnimux-publish-mode-banner error" data-testid="scope-missing-banner">
                 <div className="omnimux-publish-mode-banner-head">
                   <span className="omnimux-publish-mode-banner-title">{t('form.scopeMissing.title')}</span>
-                  {typeof onManageAccounts === 'function' ? (
-                    <Button type="button" size="xs" variant="outline" onClick={onManageAccounts}>
+                  {typeof handleAttemptManageAccounts === 'function' ? (
+                    <Button type="button" size="xs" variant="outline" onClick={handleAttemptManageAccounts}>
                       {t('form.scopeMissing.action')}
                     </Button>
                   ) : null}
@@ -971,16 +983,23 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
         open={leaveOpen}
         saving={busy}
         uploading={uploading}
-        onContinue={() => { setLeaveOpen(false) }}
-        onDiscard={() => {
+        onContinue={() => {
+          pendingLeaveRef.current = null
           setLeaveOpen(false)
-          onBack()
+        }}
+        onDiscard={() => {
+          const next = pendingLeaveRef.current || onBack
+          pendingLeaveRef.current = null
+          setLeaveOpen(false)
+          next()
         }}
         onSaveAndBack={() => {
           if (uploadingRef.current) return
+          const next = pendingLeaveRef.current || onBack
           void persistDraft().then((savedId) => {
+            pendingLeaveRef.current = null
             setLeaveOpen(false)
-            if (savedId) onBack()
+            if (savedId) next()
           })
         }}
       />

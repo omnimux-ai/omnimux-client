@@ -108,6 +108,8 @@ export function useAccounts() {
   const accountsRef = useRef(sessionCache.accounts)
   /** @type {import('react').MutableRefObject<{ stop: () => void } | null>} */
   const watchRef = useRef(null)
+  const mountedRef = useRef(true)
+  const verifyEpochRef = useRef(0)
 
   /**
    * Single funnel for account-list mutations so the ref mirror (used for
@@ -146,7 +148,12 @@ export function useAccounts() {
   }, [commitAccounts])
 
   const refresh = useCallback(() => {
-    return listAccounts().then(applyListResult).catch((caught) => {
+    verifyEpochRef.current += 1
+    return listAccounts().then((res) => {
+      if (!mountedRef.current) return false
+      return applyListResult(res)
+    }).catch((caught) => {
+      if (!mountedRef.current) return false
       setError(caught instanceof Error ? caught.message : String(caught))
       sessionCache.phase = 'ready'
       setPhase('ready')
@@ -162,6 +169,7 @@ export function useAccounts() {
    * Stops the current connect-flow poll, if any. Idempotent.
    */
   const stopWatch = useCallback(() => {
+    verifyEpochRef.current += 1
     const watch = watchRef.current
     watchRef.current = null
     if (watch) watch.stop()
@@ -229,9 +237,14 @@ export function useAccounts() {
 
   const verifyConnect = useCallback(async (platform, baselineById, baselineCount, targetAccountId = '') => {
     const watchAtStart = watchRef.current
+    const startEpoch = ++verifyEpochRef.current
     const result = await listAccounts()
+    const stale = !mountedRef.current || startEpoch !== verifyEpochRef.current || watchRef.current !== watchAtStart
+    if (stale) {
+      return { ok: false, detected: false, stale: true, row: null, status: result.status }
+    }
     if (result.status === 401) {
-      if (watchRef.current && watchRef.current === watchAtStart) stopWatch()
+      stopWatch()
       sessionCache.phase = 'need-login'
       setPhase('need-login')
       commitAccounts([])
@@ -244,7 +257,7 @@ export function useAccounts() {
     const rows = Array.isArray(body.accounts) ? body.accounts : []
     const match = findConnectedChange(platform, rows, baselineById, baselineCount, targetAccountId)
     if (match.detected) {
-      if (watchRef.current && watchRef.current === watchAtStart) stopWatch()
+      stopWatch()
       commitAccounts(rows)
       setError('')
     }
@@ -252,7 +265,14 @@ export function useAccounts() {
   }, [commitAccounts, stopWatch])
 
   // Unmount: stop any running poll so no timer leaks past the component.
-  useEffect(() => () => { stopWatch() }, [stopWatch])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      verifyEpochRef.current += 1
+      stopWatch()
+    }
+  }, [stopWatch])
 
   /**
    * Optimistic metadata patch; rolls the row back and surfaces an error if
@@ -261,6 +281,7 @@ export function useAccounts() {
    * @param {{ group?: string | null, agent_usable?: boolean }} body
    */
   const patch = useCallback((id, body) => {
+    verifyEpochRef.current += 1
     const key = String(id)
     const previous = accountsRef.current
     const target = previous.find((row) => String(row.id) === key)
@@ -300,6 +321,7 @@ export function useAccounts() {
    * @param {string} id
    */
   const disconnect = useCallback((id) => {
+    verifyEpochRef.current += 1
     const key = String(id)
     setBusy(key)
     setError('')

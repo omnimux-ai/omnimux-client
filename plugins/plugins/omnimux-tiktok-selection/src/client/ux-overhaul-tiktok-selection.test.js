@@ -568,4 +568,158 @@ describe('omnimux-tiktok-selection UX overhaul (Issue #432)', () => {
       globalThis.clearInterval = prevClearInterval
     }
   })
+
+  it('LibraryAssetsPanel reloads with live filters after async mutation and ThreeGatePanel does not self-starve under slow >2s polls', async () => {
+    const prevFetch = globalThis.fetch
+    const prevSetInterval = globalThis.setInterval
+    const prevClearInterval = globalThis.clearInterval
+
+    // Part 1: LibraryAssetsPanel mutation finishes after filter change -> uses latest query
+    let resolveRemove
+    const libUrls = []
+    globalThis.fetch = async (url, opts = {}) => {
+      const s = String(url)
+      const path = s.split('?')[0].replace('/omnimux/tiktok-selection', '')
+      if (path === '/library') {
+        libUrls.push(s)
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [{
+              id: 'lib-live-1',
+              productId: 'p-live-1',
+              title: 'Live Filter Product',
+              region: 'US',
+              selectionStatus: 'pending_review',
+              assetStatus: 'none',
+              generatedImages: [],
+              generatedVideos: [],
+              metrics: {},
+            }],
+          }),
+        }
+      }
+      if (path === '/library/remove' && (opts.method || 'GET').toUpperCase() === 'POST') {
+        return new Promise((resolve) => { resolveRemove = resolve })
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    }
+
+    const libUi = mount(h(LibraryAssetsPanel, {
+      assetsOnly: false,
+      overview: { regions: [{ code: 'US', labelZh: '美国', labelEn: 'United States' }] },
+      t: tZh,
+      onNotify: () => {},
+    }))
+    try {
+      await flushUi()
+      const checkbox = libUi.host.querySelector('tbody input[type="checkbox"]')
+      await act(async () => { checkbox.click() })
+      await act(async () => { findButton(libUi.host, zh.batchRemove).click() })
+      await flushUi()
+      const confirmBtn = findButton(libUi.host.querySelector('[role="dialog"]'), zh.confirmRemove)
+      await act(async () => { confirmBtn.click() })
+      await flushUi()
+      assert.equal(typeof resolveRemove, 'function')
+
+      const queryInput = libUi.host.querySelector(`input[placeholder="${zh.queryPlaceholder}"]`)
+      assert.ok(queryInput, 'query input missing')
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set
+        setter.call(queryInput, 'FRESH_LIVE')
+        queryInput._valueTracker?.setValue('')
+        queryInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+        queryInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+      })
+
+      const callsBeforeResolve = libUrls.length
+      resolveRemove({ ok: true, status: 200, json: async () => ({ ok: true, removedCount: 1 }) })
+      await flushUi()
+      assert.equal(libUrls.length > callsBeforeResolve, true)
+      assert.ok(libUrls[libUrls.length - 1].includes('query=FRESH_LIVE'), `expected live query=FRESH_LIVE, got ${libUrls[libUrls.length - 1]}`)
+    } finally {
+      libUi.close()
+    }
+
+    // Part 2: ThreeGatePanel slow >2s poll is not invalidated by overlapping timer tick
+    const intervals = []
+    let timerSeq = 900
+    globalThis.setInterval = (fn, ms, ...rest) => {
+      if (Number(ms) === 2000) {
+        const id = ++timerSeq
+        intervals.push({ id, fn })
+        return id
+      }
+      return prevSetInterval(fn, ms, ...rest)
+    }
+    globalThis.clearInterval = (id) => {
+      const idx = intervals.findIndex((entry) => entry.id === id)
+      if (idx >= 0) intervals.splice(idx, 1)
+      prevClearInterval(id)
+    }
+
+    let listPollCount = 0
+    let resolveSlowTasksList = null
+    let holdNextTasksList = false
+    let serverStatus = 'g2_running'
+    const makeSlowTask = (status) => ({
+      id: 'OMSEL-SLOW-1',
+      status,
+      criteria: { source: 'rank', region: 'US' },
+      startedAt: '2026-12-01T10:00:00.000Z',
+      logs: [],
+      metrics: { fetchedPages: 1, g1: { input: 10, pass: 5, fail: 5 }, g2: { input: 5, pass: 5, fail: 0 }, g3: { input: 0, pass: 0, fail: 0 }, ingestedCount: 0 },
+      gateItems: { g1: [], g2: [], g3: [] },
+    })
+
+    globalThis.fetch = async (url) => {
+      const path = String(url).split('?')[0].replace('/omnimux/tiktok-selection', '')
+      if (path === '/tasks') {
+        listPollCount += 1
+        if (holdNextTasksList) {
+          holdNextTasksList = false
+          return new Promise((resolve) => { resolveSlowTasksList = resolve })
+        }
+        return { ok: true, status: 200, json: async () => ({ tasks: [makeSlowTask(serverStatus)] }) }
+      }
+      if (path === '/tasks/OMSEL-SLOW-1') {
+        return { ok: true, status: 200, json: async () => ({ task: makeSlowTask(serverStatus) }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    }
+
+    const slowUi = mount(h(ThreeGatePanel, {
+      overview: { regions: [{ code: 'US', labelZh: '美国', labelEn: 'United States' }], categories: [], snapshots: [] },
+      t: tZh,
+      onNotify: () => {},
+    }))
+    try {
+      await flushUi()
+      await act(async () => { findButton(slowUi.host, 'OMSEL-SLOW-1').click() })
+      await flushUi()
+      assert.ok(slowUi.host.textContent.includes(zh.gateG2Running))
+
+      holdNextTasksList = true
+      serverStatus = 'completed'
+      const pollsBefore = listPollCount
+      await act(async () => { intervals[intervals.length - 1].fn() })
+      await flushUi()
+      assert.equal(listPollCount, pollsBefore + 1)
+
+      // Overlapping 2s tick fires while first poll is still in flight -> must skip, not invalidate tick 1
+      await act(async () => { intervals[intervals.length - 1].fn() })
+      await flushUi()
+      assert.equal(listPollCount, pollsBefore + 1, 'overlapping slow poll tick must be skipped')
+
+      resolveSlowTasksList({ ok: true, status: 200, json: async () => ({ tasks: [makeSlowTask('completed')] }) })
+      await flushUi()
+      assert.ok(slowUi.host.textContent.includes(zh.gateCompleted), 'slow first poll must still commit completed status')
+    } finally {
+      slowUi.close()
+      globalThis.fetch = prevFetch
+      globalThis.setInterval = prevSetInterval
+      globalThis.clearInterval = prevClearInterval
+    }
+  })
 })

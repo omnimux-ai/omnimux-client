@@ -90,6 +90,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
   const detailSeqRef = useRef(0)
   const pollDetailSeqRef = useRef(0)
   const activeTaskIdRef = useRef(null)
+  const pollInFlightRef = useRef(false)
   const isEn = t('allOption') === 'All'
 
   useEffect(() => {
@@ -123,7 +124,10 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
   )
 
   const refreshTasks = useCallback(
-    async (keepActiveId) => {
+    async (keepActiveId, opts = {}) => {
+      const fromPoll = opts?.fromPoll === true
+      if (fromPoll && pollInFlightRef.current) return
+      if (fromPoll) pollInFlightRef.current = true
       const listSeq = ++listSeqRef.current
       const pollSeq = keepActiveId ? ++pollDetailSeqRef.current : 0
       const startEpoch = detailSeqRef.current
@@ -148,6 +152,8 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
       } catch (err) {
         if (!mountedRef.current || listSeq !== listSeqRef.current) return
         onNotify(err?.message || t('loadTasksFailed'), true)
+      } finally {
+        if (fromPoll) pollInFlightRef.current = false
       }
     },
     [onNotify, t],
@@ -171,7 +177,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
     if (!anyTaskRunning) return undefined
     const targetId = activeTask?.id || null
     const timer = setInterval(() => {
-      void refreshTasks(targetId)
+      void refreshTasks(targetId, { fromPoll: true })
     }, 2000)
     return () => clearInterval(timer)
   }, [anyTaskRunning, activeTask?.id, refreshTasks])

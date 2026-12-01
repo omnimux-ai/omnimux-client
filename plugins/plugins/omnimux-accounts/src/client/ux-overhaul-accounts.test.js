@@ -567,6 +567,38 @@ describe('omnimux-accounts UX overhaul (Issue #432)', () => {
           await scheduledTimers[0].fn()
         })
         assert.equal(newWatchHit?.id, 'acc-new')
+
+        // Case 4: stale verifyConnect resolving with 401 or 200 match after a newer watcher starts must not mutate phase or accounts
+        accountRows = [{ id: 'acc-1', provider: 'tiktok_direct', platform: 'tiktok', status: 'expired' }]
+        await act(async () => { await apiRef.refresh() })
+        await flushUi()
+        assert.equal(apiRef.phase, 'ready')
+        assert.equal(apiRef.accounts.length, 1)
+
+        const baseForStale = snapshotConnectBaseline(accountRows)
+        verifyCount = 1 // Next fetch (verifyCount === 2) holds on resolveStaleVerifyList
+        const stale401Verify = apiRef.verifyConnect('tiktok', baseForStale, 1, 'acc-1')
+        await flushUi()
+        apiRef.watchConnect('tiktok', () => {}, '')
+        resolveStaleVerifyList({ ok: false, status: 401, headers: { get: () => 'application/json' }, json: async () => ({ error: 'unauthorized' }) })
+        const res401 = await stale401Verify
+        assert.equal(res401.stale, true)
+        assert.equal(apiRef.phase, 'ready', 'stale 401 verifyConnect must not flip phase to need-login')
+        assert.equal(apiRef.accounts.length, 1, 'stale 401 verifyConnect must not clear accounts')
+
+        verifyCount = 1
+        const stale200Verify = apiRef.verifyConnect('tiktok', baseForStale, 1, 'acc-1')
+        await flushUi()
+        apiRef.watchConnect('tiktok', () => {}, '')
+        resolveStaleVerifyList({
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ accounts: [{ id: 'acc-1', provider: 'tiktok_direct', platform: 'tiktok', status: 'active' }] }),
+        })
+        const res200 = await stale200Verify
+        assert.equal(res200.stale, true)
+        assert.equal(apiRef.accounts[0]?.status, 'expired', 'stale 200 verifyConnect must not overwrite account list')
       } finally {
         uiHook.close()
       }

@@ -74,6 +74,8 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
   const [studioTab, setStudioTab] = useState('image')
   const loadSeqRef = useRef(0)
   const mountedRef = useRef(true)
+  const filtersRef = useRef({ query, region, selectionStatus, assetStatus, assetsOnly })
+  filtersRef.current = { query, region, selectionStatus, assetStatus, assetsOnly }
 
   useEffect(() => {
     mountedRef.current = true
@@ -86,18 +88,20 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
   const loadItems = useCallback(
     async (overrides = {}) => {
       const seq = ++loadSeqRef.current
-      const nextQuery = overrides.query !== undefined ? overrides.query : query
-      const nextRegion = overrides.region !== undefined ? overrides.region : region
-      const nextSel = overrides.selectionStatus !== undefined ? overrides.selectionStatus : selectionStatus
-      const nextAsset = overrides.assetStatus !== undefined ? overrides.assetStatus : assetStatus
+      const live = filtersRef.current
+      const nextQuery = overrides.query !== undefined ? overrides.query : live.query
+      const nextRegion = overrides.region !== undefined ? overrides.region : live.region
+      const nextSel = overrides.selectionStatus !== undefined ? overrides.selectionStatus : live.selectionStatus
+      const nextAsset = overrides.assetStatus !== undefined ? overrides.assetStatus : live.assetStatus
+      const isAssetsOnly = live.assetsOnly
       setLoading(true)
       try {
         const res = await api.listLibrary({
           query: nextQuery,
           region: nextRegion,
-          selectionStatus: assetsOnly ? 'all' : nextSel,
+          selectionStatus: isAssetsOnly ? 'all' : nextSel,
           assetStatus: nextAsset,
-          assetsOnly: assetsOnly ? true : undefined,
+          assetsOnly: isAssetsOnly ? true : undefined,
         })
         if (!mountedRef.current || seq !== loadSeqRef.current) return
         const nextItems = res.items || []
@@ -112,7 +116,7 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
         }
       }
     },
-    [query, region, selectionStatus, assetStatus, assetsOnly, onNotify, t],
+    [assetsOnly, onNotify, t],
   )
 
   useEffect(() => {
@@ -246,6 +250,7 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
   }
 
   function handleReset() {
+    filtersRef.current = { query: '', region: '', selectionStatus: 'all', assetStatus: 'all', assetsOnly }
     setQuery('')
     setRegion('')
     setSelectionStatus('all')

@@ -342,6 +342,17 @@ test('cancelInstall aborts active downloading only, cleans temp file, and resets
     releaseExtract()
     const installedRes = await pExtract
     assert.equal(installedRes.ok, true)
+
+    // Cancelling while agent validation fails must still resolve to cancelled/idle, never error
+    const missingAgent = join(tmp, 'missing-agent-binary')
+    const missingInstaller = createInstaller({ paths, configStore, platform: 'darwin', arch: 'arm64' })
+    const pMissing = missingInstaller.installCore({ agentBinaryPath: missingAgent })
+    assert.equal(missingInstaller.getStatus().core.status, 'downloading')
+    const cancelledMissing = missingInstaller.cancelInstall('core')
+    assert.deepEqual(cancelledMissing.cancelled, ['core'])
+    await assert.rejects(() => pMissing, (err) => err.code === 'download-cancelled')
+    assert.equal(missingInstaller.getStatus().core.status, 'idle')
+    assert.equal(missingInstaller.getStatus().core.error, null)
   } finally {
     await rm(tmp, { recursive: true, force: true })
   }
