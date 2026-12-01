@@ -68,11 +68,19 @@ async function fetchFeedData(tab) {
   const hostStatus = TAB_FILTER[tab] || 'submitted'
   try {
     const [recRes, stateRes] = await Promise.all([listRecords({ status: hostStatus }), getState(undefined)])
+    if (!recRes?.ok) {
+      return {
+        ok: false,
+        needLogin: recRes?.status === 401 || recRes?.status === 403,
+        records: [],
+        counts: null,
+      }
+    }
     const records = extractRecordsFromResponse(recRes)
     const counts = extractCountsFromResponse(stateRes)
-    return { ok: true, records, counts }
+    return { ok: true, needLogin: false, records, counts }
   } catch {
-    return { ok: false, records: [], counts: null }
+    return { ok: false, needLogin: false, records: [], counts: null }
   }
 }
 
@@ -80,6 +88,7 @@ export function useFeedData(tab, open, viewName) {
   const [records, setRecords] = useState([])
   const [counts, setCounts] = useState({ total: 0, draft: 0, submitted: 0, reviewing: 0, published: 0, failed: 0 })
   const [listLoading, setListLoading] = useState(false)
+  const [listError, setListError] = useState('')
   const [revision, setRevision] = useState(undefined)
 
   const loadList = useCallback(async () => {
@@ -88,6 +97,9 @@ export function useFeedData(tab, open, viewName) {
     if (res.ok) {
       setRecords(res.records)
       if (res.counts) setCounts(res.counts)
+      setListError('')
+    } else {
+      setListError(res.needLogin ? 'need_login' : 'load_failed')
     }
     setListLoading(false)
     return res.ok
@@ -99,7 +111,7 @@ export function useFeedData(tab, open, viewName) {
     return undefined
   }, [open, viewName, loadList])
 
-  return { records, counts, listLoading, revision, setRevision, setCounts, loadList }
+  return { records, counts, listLoading, listError, revision, setRevision, setCounts, loadList }
 }
 
 function applyStateRevision(body, opts) {
@@ -175,6 +187,8 @@ export function useBatchOperations(opts) {
   const { records, filteredRecords, loadList, showToast, t } = opts
   const [isBatchMode, setIsBatchMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState(new Set())
+  const [pendingBatchDelete, setPendingBatchDelete] = useState(false)
+  const [busyBatchDelete, setBusyBatchDelete] = useState(false)
   const deleteDialog = useDraftDeleteDialog(t, showToast, loadList)
 
   // Lists reload on tab switch / polling. Drop selections whose records left the
@@ -212,33 +226,52 @@ export function useBatchOperations(opts) {
   }, [loadList])
 
   const handleBatchRetry = useCallback(async () => {
-    await executeBatchRetry(records, selectedIds, showToast, onBatchDone)
-  }, [records, selectedIds, showToast, onBatchDone])
+    await executeBatchRetry(records, selectedIds, showToast, onBatchDone, t)
+  }, [records, selectedIds, showToast, onBatchDone, t])
 
-  const handleBatchDeleteDrafts = useCallback(async () => {
-    await executeBatchDeleteDrafts(records, selectedIds, showToast, onBatchDone)
-  }, [records, selectedIds, showToast, onBatchDone])
+  const handleBatchDeleteDrafts = useCallback(() => {
+    const hasDraft = records.some((r) => selectedIds.has(String(r.id)) && r.status === 'draft')
+    if (!hasDraft) {
+      void executeBatchDeleteDrafts(records, selectedIds, showToast, onBatchDone, t)
+      return
+    }
+    setPendingBatchDelete(true)
+  }, [records, selectedIds, showToast, onBatchDone, t])
+
+  const confirmBatchDeleteDrafts = useCallback(async () => {
+    setBusyBatchDelete(true)
+    try {
+      await executeBatchDeleteDrafts(records, selectedIds, showToast, onBatchDone, t)
+    } finally {
+      setBusyBatchDelete(false)
+      setPendingBatchDelete(false)
+    }
+  }, [records, selectedIds, showToast, onBatchDone, t])
 
   return {
     isBatchMode,
     setIsBatchMode,
     selectedIds,
+    pendingBatchDelete,
+    setPendingBatchDelete,
+    busyBatchDelete,
     handleToggleSelect,
     handleToggleAll,
     handleBatchRetry,
     handleBatchDeleteDrafts,
+    confirmBatchDeleteDrafts,
     ...deleteDialog,
   }
 }
 
-export function useFeedActions(data, filteredRecords, showToast) {
+export function useFeedActions(data, filteredRecords, showToast, t) {
   const handleSingleRetry = useCallback(async (record) => {
-    await executeSingleRetry(record, showToast, () => { void data.loadList() })
-  }, [showToast, data])
+    await executeSingleRetry(record, showToast, () => { void data.loadList() }, t)
+  }, [showToast, data, t])
 
   const handleExport = useCallback(() => {
-    exportCsv(filteredRecords, showToast)
-  }, [filteredRecords, showToast])
+    exportCsv(filteredRecords, showToast, t)
+  }, [filteredRecords, showToast, t])
 
   return { handleSingleRetry, handleExport }
 }
@@ -247,11 +280,23 @@ export function useFeedTracking() {
   const [toastMsg, setToastMsg] = useState('')
   const [tracking, setTracking] = useState(false)
   const startedAtRef = useRef(0)
+  const toastTimerRef = useRef(0)
   const [detailTick, setDetailTick] = useState(0)
 
   const showToast = useCallback((msg) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     setToastMsg(msg)
-    setTimeout(() => setToastMsg(''), 3000)
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = 0
+      setToastMsg('')
+    }, 3000)
+  }, [])
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current)
+      toastTimerRef.current = 0
+    }
   }, [])
 
   const startTracking = useCallback(() => {
@@ -298,13 +343,14 @@ export function usePublishFeed(opts) {
   }, [data.records, filters])
 
   const batch = useBatchOperations({ records: data.records, filteredRecords, loadList: data.loadList, showToast: track.showToast, t })
-  const actions = useFeedActions(data, filteredRecords, track.showToast)
+  const actions = useFeedActions(data, filteredRecords, track.showToast, t)
 
   return {
     ...filters,
     records: data.records,
     counts: data.counts,
     listLoading: data.listLoading,
+    listError: data.listError,
     loadList: data.loadList,
     filteredRecords,
     ...batch,

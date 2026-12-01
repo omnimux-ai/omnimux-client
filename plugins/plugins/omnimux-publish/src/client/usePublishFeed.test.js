@@ -130,7 +130,7 @@ test('exportCsv warns when empty', () => {
   assert.equal(toast, '当前无记录可导出')
 })
 
-test('executeSingleRetry triggers task retry and shows toast', async () => {
+test('executeSingleRetry triggers task retry without redundant success toast', async () => {
   const origFetch = globalThis.fetch
   globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, status: 200 }), { status: 200 })
   try {
@@ -142,7 +142,7 @@ test('executeSingleRetry triggers task retry and shows toast', async () => {
     }
 
     await executeSingleRetry(rec, (msg) => { toast = msg }, () => { successCalled = true })
-    assert.equal(toast, '已下发重试')
+    assert.equal(toast, '')
     assert.equal(successCalled, true)
   } finally {
     globalThis.fetch = origFetch
@@ -282,12 +282,12 @@ test('retry excludes legacy sources and does not report a rejected request as su
 test('executeDeleteDraft handles success and failure', async () => {
   const origFetch = globalThis.fetch
   try {
-    // Success case
+    // Success case (row disappears in UI, no redundant success toast)
     globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, status: 200 }), { status: 200 })
     let toast = ''
     let successCalled = false
     await executeDeleteDraft({ id: 'draft_1' }, (k) => k, (msg) => { toast = msg }, () => { successCalled = true })
-    assert.equal(toast, '已删除草稿')
+    assert.equal(toast, '')
     assert.equal(successCalled, true)
 
     // Failure case

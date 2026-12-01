@@ -13,7 +13,7 @@ function formatMb(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1)
 }
 
-function getCoreProgressMeta(installer) {
+function getCoreProgressMeta(installer, t) {
   const coreState = installer?.core
   if (coreState?.status === 'downloading') {
     const pct = coreState.progress?.percent ?? 0
@@ -21,17 +21,19 @@ function getCoreProgressMeta(installer) {
     const tot = coreState.progress?.totalBytes ? formatMb(coreState.progress.totalBytes) : null
     return {
       active: true,
+      cancellable: true,
       percent: pct,
       label: tot
-        ? `正在下载 Chromium 157 内核（${pct}%，${dl} / ${tot} MB）`
-        : `正在下载 Chromium 157 内核（${dl} MB）`,
+        ? `${t('downloadingCore')} (${pct}%, ${dl} / ${tot} MB)`
+        : `${t('downloadingCore')} (${dl} MB)`,
     }
   }
   if (coreState?.status === 'extracting') {
     return {
       active: true,
+      cancellable: false,
       percent: 100,
-      label: '正在解压并校验 Chromium 157 内核...',
+      label: t('extractingCore'),
     }
   }
   const ipcDl = installer?.ipcCoreDownload
@@ -41,13 +43,14 @@ function getCoreProgressMeta(installer) {
     const tot = ipcDl.total > 0 ? formatMb(ipcDl.total) : null
     return {
       active: true,
+      cancellable: false,
       percent: pct,
       label: tot
-        ? `正在下载 Chromium 157 内核（${pct}%，${dl} / ${tot} MB）`
-        : `正在下载 Chromium 157 内核（${dl} MB）`,
+        ? `${t('downloadingCore')} (${pct}%, ${dl} / ${tot} MB)`
+        : `${t('downloadingCore')} (${dl} MB)`,
     }
   }
-  return { active: false, percent: null, label: null }
+  return { active: false, cancellable: false, percent: null, label: null }
 }
 
 function resolveHeaderBadge(overview, t) {
@@ -90,20 +93,28 @@ export function PibrowseStage({ t, stage, store, visible = true }) {
   const [overview, setOverview] = useState(null)
   const [refreshing, setRefreshing] = useState(false)
   const [installingCore, setInstallingCore] = useState(false)
+  const [cancellingCore, setCancellingCore] = useState(false)
   const [loadError, setLoadError] = useState(null)
   const [toast, setToast] = useState(null)
   const [everOpened, setEverOpened] = useState(visible)
   const overviewInFlightRef = useRef(false)
+  const toastTimerRef = useRef(null)
   const prevInstallErrorsRef = useRef({ agentUpdatedAt: null, coreUpdatedAt: null, ipcError: null })
 
   useEffect(() => {
     if (visible) setEverOpened(true)
   }, [visible])
 
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+  }, [])
+
   // Toast strictly reserved for errors, actionable recovery prompts, or clipboard copy receipt.
   const notify = useCallback((message, isError = false) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     setToast({ message, isError })
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null
       setToast((cur) => (cur?.message === message ? null : cur))
     }, 4000)
   }, [])
@@ -120,7 +131,7 @@ export function PibrowseStage({ t, stage, store, visible = true }) {
       setOverview(data)
       setLoadError(null)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to load PiBrowse overview'
+      const msg = err instanceof Error ? err.message : t('errorLoadOverview')
       if (!silent) {
         setLoadError(msg)
         notify(msg, true)
@@ -129,7 +140,7 @@ export function PibrowseStage({ t, stage, store, visible = true }) {
       overviewInFlightRef.current = false
       if (!silent) setRefreshing(false)
     }
-  }, [notify])
+  }, [notify, t])
 
   useEffect(() => {
     if (visible) void loadOverview()
@@ -138,7 +149,7 @@ export function PibrowseStage({ t, stage, store, visible = true }) {
   const agentInstallActive =
     overview?.installer?.agent?.status === 'downloading' ||
     overview?.installer?.agent?.status === 'extracting'
-  const coreProgress = getCoreProgressMeta(overview?.installer)
+  const coreProgress = getCoreProgressMeta(overview?.installer, t)
   const anyInstallActive = agentInstallActive || coreProgress.active
 
   useEffect(() => {
@@ -191,11 +202,23 @@ export function PibrowseStage({ t, stage, store, visible = true }) {
       await api.runtime({ action: 'install_core', background: true })
       await loadOverview({ silent: true })
     } catch (err) {
-      notify(err instanceof Error ? err.message : '下载 Chromium Core 失败', true)
+      notify(err instanceof Error ? err.message : t('errorInstallCore'), true)
     } finally {
       setInstallingCore(false)
     }
-  }, [loadOverview, notify])
+  }, [loadOverview, notify, t])
+
+  const handleCancelCoreDownload = useCallback(async () => {
+    setCancellingCore(true)
+    try {
+      await api.runtime({ action: 'cancel_install', target: 'core' })
+      await loadOverview({ silent: true })
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setCancellingCore(false)
+    }
+  }, [loadOverview, notify, t])
 
   const handleClose = () => {
     const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
@@ -233,13 +256,13 @@ export function PibrowseStage({ t, stage, store, visible = true }) {
     : !overview.platform?.prebuiltSupported && !overview.agent?.installed
       ? overview.platform.unsupportedGuidance
       : !overview.agent?.installed
-        ? '尚未安装 fury-agent，请前往「环境与运行态」下载校验或手动指定本地二进制路径。'
+        ? t('setupMissingAgent')
         : agentNeedsAuth
           ? overview.installer.agent.error
           : showMissingCoreBanner
             ? coreProgress.active
               ? coreProgress.label
-              : coreProblem || '尚未安装 Chromium 157 内核，启动窗口前需先下载安装 Core 或配置本地 FURY_CORE。'
+              : coreProblem || t('setupMissingCore')
             : coreProblem
               ? coreProblem
               : overview.widevine?.available === false
@@ -300,6 +323,16 @@ export function PibrowseStage({ t, stage, store, visible = true }) {
                 )}
               </div>
               <div className="omnimux-pibrowse-row">
+                {showMissingCoreBanner && coreProgress.cancellable && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={cancellingCore}
+                    onClick={handleCancelCoreDownload}
+                  >
+                    {t('cancelDownload')}
+                  </Button>
+                )}
                 {showMissingCoreBanner && overview?.platform?.prebuiltSupported && (
                   <Button
                     variant="primary"
@@ -335,6 +368,7 @@ export function PibrowseStage({ t, stage, store, visible = true }) {
               t={t}
               onNotify={notify}
               onOverviewChanged={loadOverview}
+              onOpenEnv={() => setActiveTab('env')}
             />
           )}
           {activeTab === 'team' && (
@@ -343,6 +377,7 @@ export function PibrowseStage({ t, stage, store, visible = true }) {
               t={t}
               onNotify={notify}
               onOverviewChanged={loadOverview}
+              onOpenEnv={() => setActiveTab('env')}
             />
           )}
           {activeTab === 'env' && (

@@ -12,7 +12,7 @@ import {
 import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
 
-export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }) {
+export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged, onOpenEnv }) {
   const [extensions, setExtensions] = useState([])
   const [teamProjects, setTeamProjects] = useState([])
   const [teamProfiles, setTeamProfiles] = useState([])
@@ -58,15 +58,21 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
     }
   }, [overview?.team?.configuredServerUrl, serverUrl])
 
+  useEffect(() => {
+    if (shareOpen && !shareProfileId && localProfiles.length > 0) {
+      setShareProfileId(String(localProfiles[0].id))
+    }
+  }, [shareOpen, shareProfileId, localProfiles])
+
   const loadData = useCallback(async () => {
     if (sidecarRunning) {
       const [extRes, localRes] = await Promise.all([
         api.listExtensions().catch((err) => {
-          onNotify(err instanceof Error ? err.message : '加载扩展列表失败', true)
+          onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
           return { extensions: [] }
         }),
         api.listProfiles({}).catch((err) => {
-          onNotify(err instanceof Error ? err.message : '加载本地配置失败', true)
+          onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
           return { profiles: [] }
         }),
       ])
@@ -79,15 +85,15 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
     if (team.signedIn) {
       const [projRes, profRes, memRes] = await Promise.all([
         api.teamSync({ action: 'list_projects' }).catch((err) => {
-          onNotify(err instanceof Error ? err.message : '加载团队项目失败', true)
+          onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
           return { projects: [] }
         }),
         api.teamSync({ action: 'list_profiles' }).catch((err) => {
-          onNotify(err instanceof Error ? err.message : '加载团队配置失败', true)
+          onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
           return { profiles: [] }
         }),
         api.teamSync({ action: 'list_members' }).catch((err) => {
-          onNotify(err instanceof Error ? err.message : '加载团队成员失败', true)
+          onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
           return { members: [] }
         }),
       ])
@@ -99,7 +105,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
       setTeamProfiles([])
       setTeamMembers([])
     }
-  }, [sidecarRunning, team.signedIn, onNotify])
+  }, [sidecarRunning, team.signedIn, onNotify, t])
 
   useEffect(() => {
     void loadData()
@@ -107,7 +113,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
 
   const handlePickExtension = async () => {
     const picked = await requestFilePicker(
-      { mode: 'file', title: '选择 .crx 扩展包文件' },
+      { mode: 'file', title: t('pickExtTitle') },
       async () => ({ ok: false, status: 503, body: { path: null } }),
     )
     if (picked?.ok && picked.body?.path) {
@@ -118,7 +124,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
 
   const handleInstallExtension = async () => {
     if (!extSource.trim()) {
-      onNotify('请输入扩展路径或 Chrome Web Store ID', true)
+      onNotify(t('enterExtensionSource'), true)
       return
     }
     setBusyId('ext-install')
@@ -128,13 +134,14 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
       setInstallExtOpen(false)
       await Promise.all([loadData(), onOverviewChanged()])
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '安装扩展失败', true)
+      onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
       setBusyId(null)
     }
   }
 
   const handleTeamLogin = async () => {
+    if (!serverUrl.trim() || !email.trim() || !password) return
     setBusyId('team-login')
     try {
       const res = await api.teamLogin({
@@ -145,7 +152,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
         rememberOrgKey,
       })
       if (res?.totpRequired) {
-        onNotify('请输入二步验证 TOTP 动态码', true)
+        onNotify(t('totpRequiredMsg'), true)
         return
       }
       setPassword('')
@@ -153,13 +160,14 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
       setLoginOpen(false)
       await Promise.all([onOverviewChanged(), loadData()])
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '登录 Team Server 失败', true)
+      onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
       setBusyId(null)
     }
   }
 
   const handleTeamSignup = async () => {
+    if (!serverUrl.trim() || !inviteToken.trim() || !email.trim() || !password) return
     setBusyId('team-signup')
     try {
       await api.teamSignup({
@@ -173,13 +181,14 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
       setSignupOpen(false)
       await Promise.all([onOverviewChanged(), loadData()])
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '邀请注册失败', true)
+      onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
       setBusyId(null)
     }
   }
 
   const handleTeamUnlock = async () => {
+    if (!password) return
     setBusyId('team-unlock')
     try {
       await api.teamUnlock(password)
@@ -187,7 +196,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
       setUnlockOpen(false)
       await Promise.all([onOverviewChanged(), loadData()])
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '解锁组织根密钥失败', true)
+      onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
       setBusyId(null)
     }
@@ -196,11 +205,11 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
   const handleHandover = async () => {
     const target = teamMembers.find((m) => String(m.id) === handoverMemberId)
     if (!target || !target.public_key) {
-      onNotify('请选择拥有有效公钥的成员', true)
+      onNotify(t('enterValidMember'), true)
       return
     }
     if (!handoverCodeInput.trim()) {
-      onNotify('请输入线下核对后的 8 位公钥核验码', true)
+      onNotify(t('enterVerifyCode'), true)
       return
     }
     setBusyId('handover')
@@ -215,7 +224,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
       setHandoverCodeInput('')
       await loadData()
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '密钥交接失败', true)
+      onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
       setBusyId(null)
     }
@@ -228,7 +237,19 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
       setAuditEvents(Array.isArray(res?.events) ? res.events : [])
       setAuditOpen(true)
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '查询审计日志失败', true)
+      onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleStartSidecar = async () => {
+    setBusyId('start-sidecar')
+    try {
+      await api.runtime({ action: 'start' })
+      await Promise.all([onOverviewChanged(), loadData()])
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
       setBusyId(null)
     }
@@ -252,9 +273,23 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
             </Button>
           </div>
           {!sidecarRunning ? (
-            <EmptyState compact title="启动 Sidecar 后管理浏览器扩展" />
+            <EmptyState
+              compact
+              title={t('stoppedExtensionsTitle')}
+              action={
+                overview?.agent?.installed ? (
+                  <Button variant="primary" size="sm" loading={busyId === 'start-sidecar'} onClick={handleStartSidecar}>
+                    {t('startSidecar')}
+                  </Button>
+                ) : (
+                  <Button variant="primary" size="sm" onClick={onOpenEnv}>
+                    {t('goEnv')}
+                  </Button>
+                )
+              }
+            />
           ) : extensions.length === 0 ? (
-            <EmptyState compact title="尚未安装浏览器扩展" />
+            <EmptyState compact title={t('emptyExtensionsTitle')} />
           ) : (
             <div className="omnimux-pibrowse-kv-list">
               {extensions.map((ext) => (
@@ -280,31 +315,31 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
           <div className="omnimux-pibrowse-card-head">
             <h2 className="omnimux-pibrowse-card-title">{t('teamTitle')}</h2>
             {team.hasOrgKey ? (
-              <Badge variant="success">已解锁 ORK</Badge>
+              <Badge variant="success">{t('teamSignedInUnlocked')}</Badge>
             ) : team.pendingHandover ? (
-              <Badge variant="warning">等待管理员交接密钥</Badge>
+              <Badge variant="warning">{t('teamPendingHandover')}</Badge>
             ) : team.signedIn ? (
-              <Badge variant="warning">ORK 已锁定</Badge>
+              <Badge variant="warning">{t('teamLocked')}</Badge>
             ) : (
-              <Badge variant="neutral">未连接</Badge>
+              <Badge variant="neutral">{t('teamDisconnected')}</Badge>
             )}
           </div>
 
           <div className="omnimux-pibrowse-kv-list">
             <div className="omnimux-pibrowse-kv">
-              <span className="omnimux-pibrowse-kv-k">服务器</span>
+              <span className="omnimux-pibrowse-kv-k">{t('teamServerLabel')}</span>
               <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
-                {team.configuredServerUrl || '未配置'}
+                {team.configuredServerUrl || t('teamNotConfigured')}
               </span>
             </div>
             <div className="omnimux-pibrowse-kv">
-              <span className="omnimux-pibrowse-kv-k">当前成员</span>
+              <span className="omnimux-pibrowse-kv-k">{t('teamMemberLabel')}</span>
               <span className="omnimux-pibrowse-kv-v">
-                {team.email ? `${team.email} (${team.role || 'member'})` : '未登录'}
+                {team.email ? `${team.email} (${team.role || 'member'})` : t('teamNotSignedIn')}
               </span>
             </div>
             <div className="omnimux-pibrowse-kv">
-              <span className="omnimux-pibrowse-kv-k">公钥核验码</span>
+              <span className="omnimux-pibrowse-kv-k">{t('teamVerifyCodeLabel')}</span>
               <span className="omnimux-pibrowse-row">
                 <span className="omnimux-pibrowse-mono">{team.verifyCode || '—'}</span>
                 {team.verifyCode && (
@@ -317,9 +352,9 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
               </span>
             </div>
             <div className="omnimux-pibrowse-kv">
-              <span className="omnimux-pibrowse-kv-k">密钥代次</span>
+              <span className="omnimux-pibrowse-kv-k">{t('teamKeyGenLabel')}</span>
               <span className="omnimux-pibrowse-kv-v omnimux-pibrowse-mono">
-                {team.keyGeneration ? `gen ${team.keyGeneration}` : '—'}
+                {team.keyGeneration ? `v${team.keyGeneration}` : '—'}
               </span>
             </div>
           </div>
@@ -359,9 +394,9 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
         <div className="omnimux-pibrowse-card">
           <div className="omnimux-pibrowse-card-head">
             <div className="omnimux-pibrowse-row">
-              <h2 className="omnimux-pibrowse-card-title">团队加密同步配置</h2>
-              <Badge variant="neutral">项目 {teamProjects.length}</Badge>
-              <Badge variant="neutral">成员 {teamMembers.length}</Badge>
+              <h2 className="omnimux-pibrowse-card-title">{t('teamSyncedSection')}</h2>
+              <Badge variant="neutral">{t('teamProjectsCount')} {teamProjects.length}</Badge>
+              <Badge variant="neutral">{t('teamMembersCount')} {teamMembers.length}</Badge>
             </div>
             <div className="omnimux-pibrowse-row">
               <Button variant="outline" size="sm" onClick={() => setProjectOpen(true)}>
@@ -372,24 +407,24 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
                   {t('teamShareLocal')}
                 </Button>
               )}
-              <Button variant="ghost" size="sm" onClick={() => handleOpenAudit(undefined)}>
+              <Button variant="ghost" size="sm" loading={busyId === 'audit'} onClick={() => handleOpenAudit(undefined)}>
                 {t('teamAudit')}
               </Button>
             </div>
           </div>
 
           {teamProfiles.length === 0 ? (
-            <EmptyState compact title="当前团队暂无已同步配置文件" />
+            <EmptyState compact title={t('teamNoProfiles')} />
           ) : (
             <div className="omnimux-pibrowse-table-wrap">
               <table className="omnimux-pibrowse-table">
                 <thead>
                   <tr>
-                    <th>团队配置</th>
-                    <th>项目</th>
-                    <th>分布式锁</th>
-                    <th>代次</th>
-                    <th>操作</th>
+                    <th>{t('colTeamProfile')}</th>
+                    <th>{t('colProject')}</th>
+                    <th>{t('colLockStatus')}</th>
+                    <th>{t('colGeneration')}</th>
+                    <th>{t('colActions')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -398,15 +433,15 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
                     return (
                       <tr key={tp.id}>
                         <td><strong>{tp.name || tp.id}</strong></td>
-                        <td>{tp.project_name || tp.project_id || '默认项目'}</td>
+                        <td>{tp.project_name || tp.project_id || t('defaultProject')}</td>
                         <td>
                           {locked ? (
-                            <Badge variant="warning">已锁定（{tp.locked_by || tp.lock_holder}）</Badge>
+                            <Badge variant="warning">{`${t('lockTakenByPrefix')}${tp.locked_by || tp.lock_holder}`}</Badge>
                           ) : (
-                            <Badge variant="success">空闲</Badge>
+                            <Badge variant="success">{t('lockFree')}</Badge>
                           )}
                         </td>
-                        <td className="omnimux-pibrowse-mono">gen {tp.key_generation || team.keyGeneration || 1}</td>
+                        <td className="omnimux-pibrowse-mono">v{tp.key_generation || team.keyGeneration || 1}</td>
                         <td>
                           <div className="omnimux-pibrowse-row-nowrap">
                             <Button
@@ -424,7 +459,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
                                   })
                                   await Promise.all([loadData(), onOverviewChanged()])
                                 } catch (err) {
-                                  onNotify(err instanceof Error ? err.message : '加锁启动失败', true)
+                                  onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
                                 } finally {
                                   setBusyId(null)
                                 }
@@ -458,14 +493,19 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
         footer={
           <div className="omnimux-pibrowse-row">
             <Button variant="outline" onClick={() => setInstallExtOpen(false)}>{t('cancel')}</Button>
-            <Button variant="primary" loading={busyId === 'ext-install'} onClick={handleInstallExtension}>
-              {t('confirm')}
+            <Button
+              variant="primary"
+              disabled={!extSource.trim()}
+              loading={busyId === 'ext-install'}
+              onClick={handleInstallExtension}
+            >
+              {t('installExtensionSubmit')}
             </Button>
           </div>
         }
       >
         <InputField
-          label="本地 .crx 扩展包路径或 32 位 Chrome Web Store ID"
+          label={t('extensionSourceLabel')}
           required
           value={extSource}
           onChange={(e) => setExtSource(e.target.value)}
@@ -479,20 +519,25 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
         footer={
           <div className="omnimux-pibrowse-row">
             <Button variant="outline" onClick={() => setLoginOpen(false)}>{t('cancel')}</Button>
-            <Button variant="primary" loading={busyId === 'team-login'} onClick={handleTeamLogin}>
+            <Button
+              variant="primary"
+              disabled={!serverUrl.trim() || !email.trim() || !password}
+              loading={busyId === 'team-login'}
+              onClick={handleTeamLogin}
+            >
               {t('teamLogin')}
             </Button>
           </div>
         }
       >
         <div className="omnimux-pibrowse-field">
-          <InputField label="Team Server URL" required value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} placeholder="https://team.example.com" />
-          <InputField label="邮箱" required type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <InputField label="主密码（本地 Argon2id 解锁私钥）" required type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          <InputField label="TOTP 二步验证码（可选）" value={totp} onChange={(e) => setTotp(e.target.value)} />
+          <InputField label={t('teamServerUrlLabel')} required value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} placeholder="https://team.example.com" />
+          <InputField label={t('teamEmailLabel')} required type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <InputField label={t('teamMasterPasswordLabel')} required type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <InputField label={t('teamTotpLabel')} value={totp} onChange={(e) => setTotp(e.target.value)} />
           <label className="omnimux-pibrowse-check-row">
             <input type="checkbox" checked={rememberOrgKey} onChange={(e) => setRememberOrgKey(e.target.checked)} />
-            <span>在本地 0600 会话文件记住组织根密钥（ORK）</span>
+            <span>{t('teamRememberKeyLabel')}</span>
           </label>
         </div>
       </ModalDialog>
@@ -504,18 +549,23 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
         footer={
           <div className="omnimux-pibrowse-row">
             <Button variant="outline" onClick={() => setSignupOpen(false)}>{t('cancel')}</Button>
-            <Button variant="primary" loading={busyId === 'team-signup'} onClick={handleTeamSignup}>
-              {t('confirm')}
+            <Button
+              variant="primary"
+              disabled={!serverUrl.trim() || !inviteToken.trim() || !email.trim() || !password}
+              loading={busyId === 'team-signup'}
+              onClick={handleTeamSignup}
+            >
+              {t('teamSignupSubmit')}
             </Button>
           </div>
         }
       >
         <div className="omnimux-pibrowse-field">
-          <InputField label="Team Server URL" required value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} />
-          <InputField label="邀请码（Invite Token）" required value={inviteToken} onChange={(e) => setInviteToken(e.target.value)} />
-          <InputField label="邮箱" required type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <InputField label="昵称（可选）" value={signupName} onChange={(e) => setSignupName(e.target.value)} />
-          <InputField label="设置主密码" required type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <InputField label={t('teamServerUrlLabel')} required value={serverUrl} onChange={(e) => setServerUrl(e.target.value)} />
+          <InputField label={t('teamInviteTokenLabel')} required value={inviteToken} onChange={(e) => setInviteToken(e.target.value)} />
+          <InputField label={t('teamEmailLabel')} required type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <InputField label={t('teamNicknameLabel')} value={signupName} onChange={(e) => setSignupName(e.target.value)} />
+          <InputField label={t('teamSetPasswordLabel')} required type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </div>
       </ModalDialog>
 
@@ -526,34 +576,45 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
         footer={
           <div className="omnimux-pibrowse-row">
             <Button variant="outline" onClick={() => setUnlockOpen(false)}>{t('cancel')}</Button>
-            <Button variant="primary" loading={busyId === 'team-unlock'} onClick={handleTeamUnlock}>
-              {t('confirm')}
+            <Button
+              variant="primary"
+              disabled={!password}
+              loading={busyId === 'team-unlock'}
+              onClick={handleTeamUnlock}
+            >
+              {t('teamUnlockSubmit')}
             </Button>
           </div>
         }
       >
-        <InputField label="输入主密码解锁本地 ORK" required type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <InputField label={t('teamUnlockPasswordLabel')} required type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
       </ModalDialog>
 
       <ModalDialog
         open={handoverOpen}
         onClose={() => setHandoverOpen(false)}
-        title="成员公钥核验与密钥交接"
+        title={t('teamHandoverTitle')}
         footer={
           <div className="omnimux-pibrowse-row">
             <Button variant="outline" onClick={() => setHandoverOpen(false)}>{t('cancel')}</Button>
-            <Button variant="primary" loading={busyId === 'handover'} onClick={handleHandover}>
-              封装并下发 ORK
+            <Button
+              variant="primary"
+              disabled={!handoverMemberId || !handoverCodeInput.trim()}
+              loading={busyId === 'handover'}
+              onClick={handleHandover}
+            >
+              {t('teamHandoverSubmit')}
             </Button>
           </div>
         }
       >
         <div className="omnimux-pibrowse-field">
-          <span className="omnimux-pibrowse-label">选择目标成员</span>
+          <span className="omnimux-pibrowse-label">{t('teamSelectMemberLabel')}</span>
           <DropdownSelect
-            aria-label="选择交接成员"
-            value={handoverMemberId}
-            options={teamMembers.map((m) => ({ value: String(m.id), label: `${m.email || m.id} (${m.verifyCode || '无公钥'})` }))}
+            aria-label={t('teamSelectMemberLabel')}
+            placeholder={t('selectMemberPlaceholder')}
+            value={handoverMemberId || undefined}
+            options={teamMembers.map((m) => ({ value: String(m.id), label: `${m.email || m.id} (${m.verifyCode || t('noPublicKey')})` }))}
             onChange={setHandoverMemberId}
           />
           {selectedHandoverMember?.verifyCode && (
@@ -567,7 +628,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
             </div>
           )}
           <InputField
-            label="再次输入线下核对的 8 位核验码"
+            label={t('teamVerifyCodeInputLabel')}
             required
             value={handoverCodeInput}
             onChange={(e) => setHandoverCodeInput(e.target.value)}
@@ -585,6 +646,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
             <Button variant="outline" onClick={() => setProjectOpen(false)}>{t('cancel')}</Button>
             <Button
               variant="primary"
+              disabled={!projectName.trim()}
               loading={busyId === 'create-proj'}
               onClick={async () => {
                 setBusyId('create-proj')
@@ -594,18 +656,18 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
                   setProjectOpen(false)
                   await loadData()
                 } catch (err) {
-                  onNotify(err instanceof Error ? err.message : '创建项目失败', true)
+                  onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
                 } finally {
                   setBusyId(null)
                 }
               }}
             >
-              {t('confirm')}
+              {t('createProjectSubmit')}
             </Button>
           </div>
         }
       >
-        <InputField label="项目名称" required value={projectName} onChange={(e) => setProjectName(e.target.value)} />
+        <InputField label={t('teamProjectNameLabel')} required value={projectName} onChange={(e) => setProjectName(e.target.value)} />
       </ModalDialog>
 
       <ModalDialog
@@ -617,6 +679,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
             <Button variant="outline" onClick={() => setShareOpen(false)}>{t('cancel')}</Button>
             <Button
               variant="primary"
+              disabled={!shareProfileId}
               loading={busyId === 'share-local'}
               onClick={async () => {
                 setBusyId('share-local')
@@ -629,31 +692,33 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
                   setShareOpen(false)
                   await loadData()
                 } catch (err) {
-                  onNotify(err instanceof Error ? err.message : '上传配置失败', true)
+                  onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
                 } finally {
                   setBusyId(null)
                 }
               }}
             >
-              {t('confirm')}
+              {t('shareLocalSubmit')}
             </Button>
           </div>
         }
       >
         <div className="omnimux-pibrowse-field">
-          <span className="omnimux-pibrowse-label">本地配置</span>
+          <span className="omnimux-pibrowse-label">{t('teamLocalProfileLabel')}</span>
           <DropdownSelect
-            aria-label="选择本地配置"
-            value={shareProfileId}
+            aria-label={t('teamLocalProfileLabel')}
+            placeholder={t('selectLocalProfilePlaceholder')}
+            value={shareProfileId || undefined}
             options={localProfiles.map((p) => ({ value: String(p.id), label: p.name || p.id }))}
             onChange={setShareProfileId}
           />
-          <span className="omnimux-pibrowse-label">目标团队项目</span>
+          <span className="omnimux-pibrowse-label">{t('teamTargetProjectLabel')}</span>
           <DropdownSelect
-            aria-label="选择目标团队项目"
-            value={shareProjectId}
+            aria-label={t('teamTargetProjectLabel')}
+            placeholder={t('defaultProject')}
+            value={shareProjectId === 'all' ? undefined : shareProjectId}
             options={[
-              { value: 'all', label: t('allOption') },
+              { value: 'all', label: t('defaultProject') },
               ...teamProjects.map((p) => ({ value: String(p.id), label: p.name || p.id })),
             ]}
             onChange={setShareProjectId}
@@ -668,14 +733,50 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
         size="lg"
         footer={<Button variant="primary" onClick={() => setAuditOpen(false)}>{t('close')}</Button>}
       >
-        <pre className="omnimux-pibrowse-log">{JSON.stringify(auditEvents, null, 2)}</pre>
+        <div className="omnimux-pibrowse-modal-stack">
+          {auditEvents.length === 0 ? (
+            <EmptyState compact title={t('auditEmpty')} />
+          ) : (
+            <div className="omnimux-pibrowse-table-wrap">
+              <table className="omnimux-pibrowse-table">
+                <thead>
+                  <tr>
+                    <th>{t('auditColTime')}</th>
+                    <th>{t('auditColActor')}</th>
+                    <th>{t('auditColAction')}</th>
+                    <th>{t('auditColTarget')}</th>
+                    <th>{t('auditColDetail')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auditEvents.map((ev, idx) => (
+                    <tr key={ev.id || `${ev.created_at || ev.ts || idx}-${idx}`}>
+                      <td className="omnimux-pibrowse-mono">
+                        {ev.created_at || ev.timestamp || ev.ts || '—'}
+                      </td>
+                      <td>{ev.actor || ev.user_email || ev.member_id || '—'}</td>
+                      <td><Badge variant="neutral">{ev.action || ev.event || '—'}</Badge></td>
+                      <td className="omnimux-pibrowse-mono">{ev.target_id || ev.profile_id || ev.target || '—'}</td>
+                      <td className="omnimux-pibrowse-muted">{ev.detail || ev.message || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <details className="omnimux-pibrowse-details">
+            <summary>{t('rawDiagnostics')}</summary>
+            <pre className="omnimux-pibrowse-log">{JSON.stringify(auditEvents, null, 2)}</pre>
+          </details>
+        </div>
       </ModalDialog>
 
       <ConfirmModal
         open={Boolean(removeExtTarget)}
         onClose={() => setRemoveExtTarget(null)}
-        title="移除浏览器扩展"
-        message={`确认移除扩展「${removeExtTarget?.name || removeExtTarget?.id || ''}」？`}
+        title={t('removeExtensionTitle')}
+        message={`${t('removeExtensionMsgPrefix')}${removeExtTarget?.name || removeExtTarget?.id || ''}${t('removeExtensionMsgSuffix')}`}
         confirmLabel={t('removeExtension')}
         cancelLabel={t('cancel')}
         confirmVariant="danger"
@@ -689,7 +790,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
             setRemoveExtTarget(null)
             await Promise.all([loadData(), onOverviewChanged()])
           } catch (err) {
-            onNotify(err instanceof Error ? err.message : '移除扩展失败', true)
+            onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
           } finally {
             setBusyId(null)
           }
@@ -699,8 +800,8 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
       <ConfirmModal
         open={rotateConfirmOpen}
         onClose={() => setRotateConfirmOpen(false)}
-        title="轮换组织根密钥（ORK）"
-        message="将生成新一代 ORK 并重新封装所有成员密钥、代理 DEK、Cookie 密钥与分享包密钥，现有浏览器 Cookie 保持可用。"
+        title={t('rotateOrkTitle')}
+        message={t('rotateOrkMsg')}
         confirmLabel={t('teamRotateOrk')}
         cancelLabel={t('cancel')}
         confirmVariant="danger"
@@ -712,7 +813,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
             setRotateConfirmOpen(false)
             await Promise.all([onOverviewChanged(), loadData()])
           } catch (err) {
-            onNotify(err instanceof Error ? err.message : '轮换组织密钥失败', true)
+            onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
           } finally {
             setBusyId(null)
           }
@@ -722,8 +823,8 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
       <ConfirmModal
         open={disconnectConfirmOpen}
         onClose={() => setDisconnectConfirmOpen(false)}
-        title="断开 Team Server 连接"
-        message="将注销当前会话并清除本地内存与 0600 会话文件中的 ORK 密钥。"
+        title={t('disconnectTitle')}
+        message={t('disconnectMsg')}
         confirmLabel={t('teamDisconnect')}
         cancelLabel={t('cancel')}
         confirmVariant="danger"
@@ -735,7 +836,7 @@ export function ExtensionsTeamPanel({ overview, t, onNotify, onOverviewChanged }
             setDisconnectConfirmOpen(false)
             await Promise.all([onOverviewChanged(), loadData()])
           } catch (err) {
-            onNotify(err instanceof Error ? err.message : '断开连接失败', true)
+            onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
           } finally {
             setBusyId(null)
           }

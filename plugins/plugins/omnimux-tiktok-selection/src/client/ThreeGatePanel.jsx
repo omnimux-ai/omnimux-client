@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Badge,
   Button,
@@ -11,20 +11,44 @@ import {
 } from 'dsh-ui-kit'
 import { api } from './api.js'
 
-const STATUS_BADGE = {
-  queued: { label: '排队', variant: 'neutral' },
-  g1_running: { label: 'G1中', variant: 'info' },
-  g2_running: { label: 'G2中', variant: 'info' },
-  g3_running: { label: 'G3中', variant: 'info' },
-  completed: { label: '已完成', variant: 'success' },
-  stopped: { label: '已停止', variant: 'warning' },
-  failed: { label: '失败', variant: 'danger' },
+const ACTIVE_TASK_STATUSES = new Set(['queued', 'g1_running', 'g2_running', 'g3_running'])
+
+function isTaskActive(task) {
+  return Boolean(task && ACTIVE_TASK_STATUSES.has(task.status))
 }
 
-const CONCLUSION_BADGE = {
-  pass: { label: '通过', variant: 'success' },
-  fail: { label: '淘汰', variant: 'danger' },
-  incomplete: { label: '未完成', variant: 'warning' },
+function getStatusMeta(status, t) {
+  switch (status) {
+    case 'queued':
+      return { label: t('gateQueued'), variant: 'neutral' }
+    case 'g1_running':
+      return { label: t('gateG1Running'), variant: 'info' }
+    case 'g2_running':
+      return { label: t('gateG2Running'), variant: 'info' }
+    case 'g3_running':
+      return { label: t('gateG3Running'), variant: 'info' }
+    case 'completed':
+      return { label: t('gateCompleted'), variant: 'success' }
+    case 'stopped':
+      return { label: t('gateStopped'), variant: 'warning' }
+    case 'failed':
+      return { label: t('gateFailed'), variant: 'error' }
+    default:
+      return { label: status || '—', variant: 'neutral' }
+  }
+}
+
+function getConclusionMeta(conclusion, t) {
+  switch (conclusion) {
+    case 'pass':
+      return { label: t('conclusionPass'), variant: 'success' }
+    case 'fail':
+      return { label: t('conclusionFail'), variant: 'error' }
+    case 'incomplete':
+      return { label: t('conclusionIncomplete'), variant: 'warning' }
+    default:
+      return { label: conclusion || '—', variant: 'neutral' }
+  }
 }
 
 export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
@@ -60,38 +84,68 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
   const [conclusionFilter, setConclusionFilter] = useState('all')
   const [evidenceItem, setEvidenceItem] = useState(null)
 
+  const wasPollingRef = useRef(false)
+  const isEn = t('allOption') === 'All'
+
   const regionOptions = useMemo(
-    () => (overview?.regions || [{ code: 'US', labelZh: '美国' }]).map((r) => ({ value: r.code, label: `${r.labelZh} (${r.code})` })),
-    [overview]
+    () =>
+      (overview?.regions || [{ code: 'US', labelZh: '美国', labelEn: 'United States' }]).map((r) => ({
+        value: r.code,
+        label: `${isEn ? r.labelEn || r.code : r.labelZh || r.code} (${r.code})`,
+      })),
+    [overview, isEn],
   )
   const categoryOptions = useMemo(
-    () => [{ value: '', label: '全部类目' }, ...(overview?.categories || []).map((c) => ({ value: c, label: c }))],
-    [overview]
+    () => [{ value: '', label: t('allCategories') }, ...(overview?.categories || []).map((c) => ({ value: c, label: c }))],
+    [overview, t],
   )
   const snapshotOptions = useMemo(
     () => [
-      { value: '', label: '未指定快照' },
+      { value: '', label: t('unsetSnapshot') },
       ...(overview?.snapshots || []).map((s) => ({ value: s.id, label: `${s.name} (${s.itemCount})` })),
     ],
-    [overview]
+    [overview, t],
   )
 
-  async function refreshTasks(keepActiveId = activeTask?.id) {
-    try {
-      const res = await api.listTasks()
-      setTasks(res.tasks || [])
-      if (keepActiveId) {
-        const detail = await api.getTask(keepActiveId)
-        setActiveTask(detail.task)
+  const refreshTasks = useCallback(
+    async (keepActiveId) => {
+      try {
+        const res = await api.listTasks()
+        const nextTasks = res.tasks || []
+        setTasks(nextTasks)
+        if (keepActiveId) {
+          const detail = await api.getTask(keepActiveId)
+          setActiveTask(detail.task)
+        }
+      } catch (err) {
+        onNotify(err?.message || t('loadTasksFailed'), true)
       }
-    } catch (err) {
-      onNotify(err?.message || '读取选品任务失败', true)
-    }
-  }
+    },
+    [onNotify, t],
+  )
 
   useEffect(() => {
-    refreshTasks(null)
-  }, [])
+    void refreshTasks(null)
+  }, [refreshTasks])
+
+  const activeTaskRunning = isTaskActive(activeTask)
+  const anyTaskRunning = activeTaskRunning || tasks.some(isTaskActive)
+
+  useEffect(() => {
+    if (wasPollingRef.current && !anyTaskRunning) {
+      onLibraryChanged?.()
+    }
+    wasPollingRef.current = anyTaskRunning
+  }, [anyTaskRunning, onLibraryChanged])
+
+  useEffect(() => {
+    if (!anyTaskRunning) return undefined
+    const targetId = activeTask?.id || null
+    const timer = setInterval(() => {
+      void refreshTasks(targetId)
+    }, 2000)
+    return () => clearInterval(timer)
+  }, [anyTaskRunning, activeTask?.id, refreshTasks])
 
   function buildCriteria() {
     return {
@@ -124,7 +178,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
       const res = await api.gateDryRun(buildCriteria())
       setDryRunResult(res)
     } catch (err) {
-      onNotify(err?.message || '试拉预估失败', true)
+      onNotify(err?.message || t('dryRunFailed'), true)
     } finally {
       setDryRunLoading(false)
     }
@@ -136,16 +190,15 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
       const task = await api.createTask({
         criteria: { ...buildCriteria(), concurrency: Number(concurrency) || 4 },
         estimate: dryRunResult || undefined,
-        awaitCompletion: true,
+        awaitCompletion: false,
       })
       setDryRunResult(null)
       setActiveTask(task)
-      setActiveGate('g3')
+      setActiveGate(task?.gateItems?.g3?.length ? 'g3' : task?.gateItems?.g2?.length ? 'g2' : 'g1')
       await refreshTasks(task.id)
       onLibraryChanged?.()
-      onNotify(`三闸任务 ${task.id} 已完成，入库 ${task.metrics?.ingestedCount ?? 0} 个商品`)
     } catch (err) {
-      onNotify(err?.message || '创建三闸任务失败', true)
+      onNotify(err?.message || t('createTaskFailed'), true)
     } finally {
       setCreating(false)
     }
@@ -157,18 +210,19 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
       setActiveTask(res.task)
       setActiveGate(res.task.gateItems?.g3?.length ? 'g3' : res.task.gateItems?.g2?.length ? 'g2' : 'g1')
     } catch (err) {
-      onNotify(err?.message || '读取任务详情失败', true)
+      onNotify(err?.message || t('loadTaskDetailFailed'), true)
     }
   }
 
   async function handleTaskControl(taskId, action, extra = {}) {
     try {
-      const res = await api.controlTask(taskId, { action, ...extra })
+      const payload = action === 'clone_run' ? { action, awaitCompletion: false, ...extra } : { action, ...extra }
+      const res = await api.controlTask(taskId, payload)
       if (res.task) setActiveTask(res.task)
       await refreshTasks(res.task?.id || taskId)
       onLibraryChanged?.()
     } catch (err) {
-      onNotify(err?.message || '操作失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     }
   }
 
@@ -178,59 +232,69 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
     return raw.filter((item) => item.conclusion === conclusionFilter)
   }, [activeTask, activeGate, conclusionFilter])
 
+  const evidenceSignals = useMemo(() => {
+    if (!evidenceItem) return []
+    const raw = evidenceItem.evidence && typeof evidenceItem.evidence === 'object' ? evidenceItem.evidence : {}
+    return Object.entries(raw)
+      .filter(([, val]) => val !== undefined && val !== null && typeof val !== 'object')
+      .map(([k, val]) => ({ key: k, value: String(val) }))
+  }, [evidenceItem])
+
+  const activeStatusMeta = activeTask ? getStatusMeta(activeTask.status, t) : null
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div className="omnimux-ttsel-stack-16">
       <div className="omnimux-ttsel-card">
         <div className="omnimux-ttsel-grid">
           <div className="omnimux-ttsel-field">
-            <span className="omnimux-ttsel-label">数据源</span>
+            <span className="omnimux-ttsel-label">{t('dataSourceLabel')}</span>
             <DropdownSelect
-              aria-label="三闸数据源"
+              aria-label={t('dataSourceLabel')}
               value={source}
               options={[
-                { value: 'rank', label: '热销榜' },
-                { value: 'search', label: '关键词搜索' },
-                { value: 'snapshot', label: '导入快照' },
+                { value: 'rank', label: t('sourceRankOption') },
+                { value: 'search', label: t('sourceSearchOption') },
+                { value: 'snapshot', label: t('sourceSnapshotOption') },
               ]}
               onChange={setSource}
             />
           </div>
           <div className="omnimux-ttsel-field">
-            <span className="omnimux-ttsel-label">站点</span>
-            <DropdownSelect aria-label="三闸站点" value={region} options={regionOptions} onChange={setRegion} />
+            <span className="omnimux-ttsel-label">{t('regionLabel')}</span>
+            <DropdownSelect aria-label={t('regionLabel')} value={region} options={regionOptions} onChange={setRegion} />
           </div>
           {source === 'search' && (
-            <InputField label="关键词" value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="商品关键词" />
+            <InputField label={t('keywordLabel')} value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder={t('keywordPlaceholder')} />
           )}
           {source === 'snapshot' && (
             <div className="omnimux-ttsel-field">
-              <span className="omnimux-ttsel-label">选择快照</span>
-              <DropdownSelect aria-label="选择快照" value={snapshotId} options={snapshotOptions} onChange={setSnapshotId} />
+              <span className="omnimux-ttsel-label">{t('selectSnapshotPlaceholder')}</span>
+              <DropdownSelect aria-label={t('selectSnapshotPlaceholder')} value={snapshotId} options={snapshotOptions} onChange={setSnapshotId} />
             </div>
           )}
           <div className="omnimux-ttsel-field">
-            <span className="omnimux-ttsel-label">类目</span>
-            <DropdownSelect aria-label="三闸类目" value={category} options={categoryOptions} onChange={setCategory} />
+            <span className="omnimux-ttsel-label">{t('categoryLabel')}</span>
+            <DropdownSelect aria-label={t('categoryLabel')} value={category} options={categoryOptions} onChange={setCategory} />
           </div>
-          <InputField label="总销量上限" value={totalSalesMax} onChange={(e) => setTotalSalesMax(e.target.value)} suffix="件" />
-          <InputField label="近7天销量下限" value={sales7dMin} onChange={(e) => setSales7dMin(e.target.value)} suffix="件" />
-          <InputField label="带货达人数上限" value={creatorsMax} onChange={(e) => setCreatorsMax(e.target.value)} suffix="人" />
-          <InputField label="佣金率下限" value={commissionMin} onChange={(e) => setCommissionMin(e.target.value)} suffix="%" />
-          <InputField label="加速倍数下限" value={accelMin} onChange={(e) => setAccelMin(e.target.value)} suffix="倍" />
-          <InputField label="最多拉取页数" value={maxPages} onChange={(e) => setMaxPages(e.target.value)} suffix="页" />
+          <InputField label={t('totalSalesMaxLabel')} value={totalSalesMax} onChange={(e) => setTotalSalesMax(e.target.value)} suffix={t('unitPieces')} />
+          <InputField label={t('sales7dMinLabel')} value={sales7dMin} onChange={(e) => setSales7dMin(e.target.value)} suffix={t('unitPieces')} />
+          <InputField label={t('creatorsMaxLabel')} value={creatorsMax} onChange={(e) => setCreatorsMax(e.target.value)} suffix={t('unitCreators')} />
+          <InputField label={t('commissionMinLabel')} value={commissionMin} onChange={(e) => setCommissionMin(e.target.value)} suffix="%" />
+          <InputField label={t('accelMinLabel')} value={accelMin} onChange={(e) => setAccelMin(e.target.value)} suffix={t('unitTimes')} />
+          <InputField label={t('maxPagesLabel')} value={maxPages} onChange={(e) => setMaxPages(e.target.value)} suffix={t('unitPages')} />
         </div>
 
         {showAdvanced && (
           <div className="omnimux-ttsel-grid">
-            <InputField label="评分下限" value={ratingMin} onChange={(e) => setRatingMin(e.target.value)} />
-            <InputField label="上架天数上限" value={listedDaysMax} onChange={(e) => setListedDaysMax(e.target.value)} suffix="天" />
-            <InputField label="28天加速基数" value={accelBase28dMin} onChange={(e) => setAccelBase28dMin(e.target.value)} suffix="件" />
-            <InputField label="G2 商品卡占比下限" value={g2MinCardRatio} onChange={(e) => setG2MinCardRatio(e.target.value)} suffix="%" />
-            <InputField label="G2 视频占比上限" value={g2MaxVideoRatio} onChange={(e) => setG2MaxVideoRatio(e.target.value)} suffix="%" />
-            <InputField label="入库上限" value={maxIngest} onChange={(e) => setMaxIngest(e.target.value)} suffix="个" />
-            <label className="omnimux-ttsel-check-row" style={{ alignSelf: 'end', height: '32px' }}>
+            <InputField label={t('ratingMinLabel')} value={ratingMin} onChange={(e) => setRatingMin(e.target.value)} />
+            <InputField label={t('listedDaysMaxLabel')} value={listedDaysMax} onChange={(e) => setListedDaysMax(e.target.value)} suffix={t('unitDays')} />
+            <InputField label={t('accelBase28dLabel')} value={accelBase28dMin} onChange={(e) => setAccelBase28dMin(e.target.value)} suffix={t('unitPieces')} />
+            <InputField label={t('g2CardMinLabel')} value={g2MinCardRatio} onChange={(e) => setG2MinCardRatio(e.target.value)} suffix="%" />
+            <InputField label={t('g2VideoMaxLabel')} value={g2MaxVideoRatio} onChange={(e) => setG2MaxVideoRatio(e.target.value)} suffix="%" />
+            <InputField label={t('maxIngestLabel')} value={maxIngest} onChange={(e) => setMaxIngest(e.target.value)} suffix={t('unitItems')} />
+            <label className="omnimux-ttsel-check-row omnimux-ttsel-check-end">
               <input type="checkbox" checked={useAiAudit} onChange={(e) => setUseAiAudit(e.target.checked)} />
-              <span>启用 G3 AI 合规审查</span>
+              <span>{t('enableG3AiAudit')}</span>
             </label>
           </div>
         )}
@@ -240,7 +304,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
             {t('dryRunEstimate')}
           </Button>
           <Button variant="ghost" onClick={() => setShowAdvanced((v) => !v)}>
-            {showAdvanced ? '收起高级闸口' : '更多条件 (6)'}
+            {showAdvanced ? t('collapseAdvanced') : t('moreConditions')}
           </Button>
         </div>
       </div>
@@ -249,12 +313,15 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
         <div className="omnimux-ttsel-card">
           <div className="omnimux-ttsel-row">
             <strong>{activeTask.id}</strong>
-            <Badge variant={STATUS_BADGE[activeTask.status]?.variant || 'neutral'}>
-              {STATUS_BADGE[activeTask.status]?.label || activeTask.status}
-            </Badge>
+            <Badge variant={activeStatusMeta.variant}>{activeStatusMeta.label}</Badge>
             <Badge>{activeTask.criteria?.region}</Badge>
-            <Badge variant="info">已入库 {activeTask.metrics?.ingestedCount ?? 0}</Badge>
+            <Badge variant="info">{t('ingestedCountPrefix')}{activeTask.metrics?.ingestedCount ?? 0}</Badge>
             <div className="omnimux-ttsel-row-end">
+              {isTaskActive(activeTask) && (
+                <Button size="sm" variant="danger" onClick={() => handleTaskControl(activeTask.id, 'stop')}>
+                  {t('stopTask')}
+                </Button>
+              )}
               <Button size="sm" variant="secondary" onClick={() => refreshTasks(activeTask.id)}>
                 {t('refresh')}
               </Button>
@@ -265,67 +332,69 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
                 {t('cloneAndRun')}
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setActiveTask(null)}>
-                返回列表
+                {t('backToList')}
               </Button>
             </div>
           </div>
 
-          <div className="omnimux-ttsel-stepper" role="tablist" aria-label="三闸漏斗阶段">
+          <div className="omnimux-ttsel-stepper" role="tablist" aria-label={t('funnelStepsAria')}>
             <div className="omnimux-ttsel-step">
-              <strong>启动条件</strong>
+              <strong>{t('stepStartTitle')}</strong>
               <div className="omnimux-ttsel-step-metrics">
                 <span>{activeTask.criteria?.source}</span>
                 <span>{activeTask.criteria?.region}</span>
-                <span>{activeTask.metrics?.fetchedPages ?? 0} 页</span>
+                <span>{activeTask.metrics?.fetchedPages ?? 0} {t('unitPages')}</span>
               </div>
             </div>
             {[
-              { id: 'g1', title: 'G1 量化初筛', m: activeTask.metrics?.g1 },
-              { id: 'g2', title: 'G2 渠道核验', m: activeTask.metrics?.g2 },
-              { id: 'g3', title: 'G3 风控入库', m: activeTask.metrics?.g3 },
+              { id: 'g1', title: t('stepG1Title'), m: activeTask.metrics?.g1 },
+              { id: 'g2', title: t('stepG2Title'), m: activeTask.metrics?.g2 },
+              { id: 'g3', title: t('stepG3Title'), m: activeTask.metrics?.g3 },
             ].map((stage) => (
-              <button
+              <Button
                 key={stage.id}
-                type="button"
-                className="omnimux-ttsel-step"
+                variant="ghost"
+                className="omnimux-ttsel-step omnimux-ttsel-step-btn"
                 data-active={activeGate === stage.id ? 'true' : 'false'}
                 onClick={() => setActiveGate(stage.id)}
               >
                 <strong>{stage.title}</strong>
                 <div className="omnimux-ttsel-step-metrics">
-                  <span>输入 {stage.m?.input ?? 0}</span>
-                  <Badge variant="success">通过 {stage.m?.pass ?? 0}</Badge>
-                  <Badge variant="danger">淘汰 {stage.m?.fail ?? 0}</Badge>
-                  {(stage.m?.incomplete ?? 0) > 0 && <Badge variant="warning">未完成 {stage.m.incomplete}</Badge>}
+                  <span>{t('inputLabel')} {stage.m?.input ?? 0}</span>
+                  <Badge variant="success">{t('conclusionPass')} {stage.m?.pass ?? 0}</Badge>
+                  <Badge variant="error">{t('conclusionFail')} {stage.m?.fail ?? 0}</Badge>
+                  {(stage.m?.incomplete ?? 0) > 0 && (
+                    <Badge variant="warning">{t('conclusionIncomplete')} {stage.m.incomplete}</Badge>
+                  )}
                 </div>
-              </button>
+              </Button>
             ))}
             <div className="omnimux-ttsel-step">
-              <strong>选品库沉淀</strong>
+              <strong>{t('stepIngestTitle')}</strong>
               <div className="omnimux-ttsel-step-metrics">
-                <Badge variant="info">入库 {activeTask.metrics?.ingestedCount ?? 0}</Badge>
+                <Badge variant="info">{t('ingestedCountPrefix')}{activeTask.metrics?.ingestedCount ?? 0}</Badge>
               </div>
             </div>
           </div>
 
           <div className="omnimux-ttsel-row">
-            <strong>执行日志</strong>
+            <strong>{t('execLogs')}</strong>
             <div className="omnimux-ttsel-row-end">
               <CopyButton text={(activeTask.logs || []).join('\n')} />
             </div>
           </div>
-          <div className="omnimux-ttsel-log">{(activeTask.logs || []).join('\n') || '暂无日志'}</div>
+          <div className="omnimux-ttsel-log">{(activeTask.logs || []).join('\n') || t('noLogsYet')}</div>
 
           <div className="omnimux-ttsel-row">
-            <strong>{activeGate.toUpperCase()} 判定明细</strong>
+            <strong>{activeGate.toUpperCase()} {t('gateDetailsSuffix')}</strong>
             <DropdownSelect
-              aria-label="结论筛选"
+              aria-label={t('filterConclusionAria')}
               value={conclusionFilter}
               options={[
-                { value: 'all', label: '全部结论' },
-                { value: 'pass', label: '仅通过' },
-                { value: 'fail', label: '仅淘汰' },
-                { value: 'incomplete', label: '仅未完成' },
+                { value: 'all', label: t('conclusionAll') },
+                { value: 'pass', label: t('conclusionOnlyPass') },
+                { value: 'fail', label: t('conclusionOnlyFail') },
+                { value: 'incomplete', label: t('conclusionOnlyIncomplete') },
               ]}
               onChange={setConclusionFilter}
             />
@@ -335,57 +404,58 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
             <table className="omnimux-ttsel-table">
               <thead>
                 <tr>
-                  <th>结论</th>
-                  <th>商品</th>
-                  <th>原因码</th>
-                  <th>原因摘要</th>
-                  <th>关键指标</th>
-                  <th>操作</th>
+                  <th>{t('colConclusion')}</th>
+                  <th>{t('colProduct')}</th>
+                  <th>{t('colReasonCode')}</th>
+                  <th>{t('colReasonSummary')}</th>
+                  <th>{t('colKeyMetrics')}</th>
+                  <th>{t('colActions')}</th>
                 </tr>
               </thead>
               <tbody>
-                {gateRows.map((row) => (
-                  <tr key={row.id}>
-                    <td>
-                      <Badge variant={CONCLUSION_BADGE[row.conclusion]?.variant || 'neutral'}>
-                        {CONCLUSION_BADGE[row.conclusion]?.label || row.conclusion}
-                      </Badge>
-                    </td>
-                    <td>
-                      <div className="omnimux-ttsel-prod-cell">
-                        <div className="omnimux-ttsel-title-clamp">{row.title}</div>
-                      </div>
-                    </td>
-                    <td className="omnimux-ttsel-num">{row.reasonCode}</td>
-                    <td>{row.shortReason}</td>
-                    <td className="omnimux-ttsel-num">
-                      {activeGate === 'g1'
-                        ? `7日 ${row.metrics?.sales7d ?? '—'} 加速 ${row.metrics?.accelRatio ?? '—'}x`
-                        : activeGate === 'g2'
-                          ? `商品卡 ${row.metrics?.productCardRatio ?? '—'}% 视频 ${row.metrics?.videoRatio ?? '—'}%`
-                          : `风险 ${row.metrics?.riskLevel || '—'} 品牌 ${row.metrics?.brandRisk || '—'}`}
-                    </td>
-                    <td>
-                      <div className="omnimux-ttsel-row">
-                        <Button size="sm" variant="secondary" onClick={() => setEvidenceItem(row)}>
-                          {t('viewEvidence')}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            handleTaskControl(activeTask.id, 'override_row', {
-                              itemId: row.id,
-                              rowAction: row.conclusion === 'pass' ? 'ignore' : 'force_pass',
-                            })
-                          }
-                        >
-                          {row.conclusion === 'pass' ? '忽略' : '放行'}
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {gateRows.map((row) => {
+                  const conclusionMeta = getConclusionMeta(row.conclusion, t)
+                  return (
+                    <tr key={row.id}>
+                      <td>
+                        <Badge variant={conclusionMeta.variant}>{conclusionMeta.label}</Badge>
+                      </td>
+                      <td>
+                        <div className="omnimux-ttsel-prod-cell">
+                          <div className="omnimux-ttsel-title-clamp">{row.title}</div>
+                        </div>
+                      </td>
+                      <td className="omnimux-ttsel-num">{row.reasonCode}</td>
+                      <td>{row.shortReason}</td>
+                      <td className="omnimux-ttsel-num">
+                        {activeGate === 'g1'
+                          ? `7d ${row.metrics?.sales7d ?? '—'} | ${row.metrics?.accelRatio ?? '—'}x`
+                          : activeGate === 'g2'
+                            ? `${row.metrics?.productCardRatio ?? '—'}% / ${row.metrics?.videoRatio ?? '—'}%`
+                            : `${row.metrics?.riskLevel || '—'} / ${row.metrics?.brandRisk || '—'}`}
+                      </td>
+                      <td>
+                        <div className="omnimux-ttsel-row">
+                          <Button size="sm" variant="secondary" onClick={() => setEvidenceItem(row)}>
+                            {t('viewEvidence')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() =>
+                              handleTaskControl(activeTask.id, 'override_row', {
+                                itemId: row.id,
+                                rowAction: row.conclusion === 'pass' ? 'ignore' : 'force_pass',
+                              })
+                            }
+                          >
+                            {row.conclusion === 'pass' ? t('actionIgnore') : t('actionForcePass')}
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -394,7 +464,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
 
       <div className="omnimux-ttsel-card">
         <div className="omnimux-ttsel-row">
-          <strong>选品任务列表 ({tasks.length})</strong>
+          <strong>{t('tasksListTitle')} ({tasks.length})</strong>
           <div className="omnimux-ttsel-row-end">
             <Button size="sm" variant="secondary" onClick={() => refreshTasks(activeTask?.id)}>
               {t('refresh')}
@@ -402,62 +472,72 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
           </div>
         </div>
         {tasks.length === 0 ? (
-          <EmptyState title="暂无选品任务" />
+          <EmptyState title={t('noTasksYet')} />
         ) : (
           <div className="omnimux-ttsel-table-wrap">
             <table className="omnimux-ttsel-table">
               <thead>
                 <tr>
-                  <th>任务ID</th>
-                  <th>状态</th>
+                  <th>{t('colTaskId')}</th>
+                  <th>{t('colStatus')}</th>
                   <th>G1</th>
                   <th>G2</th>
                   <th>G3</th>
-                  <th>入库数</th>
-                  <th>数据源</th>
-                  <th>站点</th>
-                  <th>开始时间</th>
-                  <th>操作</th>
+                  <th>{t('colIngestCount')}</th>
+                  <th>{t('dataSourceLabel')}</th>
+                  <th>{t('regionLabel')}</th>
+                  <th>{t('colStartTime')}</th>
+                  <th>{t('colActions')}</th>
                 </tr>
               </thead>
               <tbody>
-                {tasks.map((task) => (
-                  <tr key={task.id}>
-                    <td className="omnimux-ttsel-num">
-                      <Button size="sm" variant="ghost" onClick={() => handleOpenTask(task.id)}>
-                        {task.id}
-                      </Button>
-                    </td>
-                    <td>
-                      <Badge variant={STATUS_BADGE[task.status]?.variant || 'neutral'}>
-                        {STATUS_BADGE[task.status]?.label || task.status}
-                      </Badge>
-                    </td>
-                    <td className="omnimux-ttsel-num">
-                      {task.metrics?.g1?.pass ?? 0}/{task.metrics?.g1?.input ?? 0}
-                    </td>
-                    <td className="omnimux-ttsel-num">
-                      {task.metrics?.g2?.pass ?? 0}/{task.metrics?.g2?.input ?? 0}
-                    </td>
-                    <td className="omnimux-ttsel-num">
-                      {task.metrics?.g3?.pass ?? 0}/{task.metrics?.g3?.input ?? 0}
-                    </td>
-                    <td className="omnimux-ttsel-num">{task.metrics?.ingestedCount ?? 0}</td>
-                    <td>{task.criteria?.source}</td>
-                    <td>{task.criteria?.region}</td>
-                    <td className="omnimux-ttsel-num">{new Date(task.startedAt).toLocaleString('zh-CN')}</td>
-                    <td>
-                      <div className="omnimux-ttsel-row">
-                        <Button size="sm" variant="secondary" onClick={() => handleOpenTask(task.id)}>
-                          查看
+                {tasks.map((task) => {
+                  const statusMeta = getStatusMeta(task.status, t)
+                  const active = isTaskActive(task)
+                  return (
+                    <tr key={task.id}>
+                      <td className="omnimux-ttsel-num">
+                        <Button size="sm" variant="ghost" onClick={() => handleOpenTask(task.id)}>
+                          {task.id}
                         </Button>
-                        <Button size="sm" variant="ghost" onClick={() => handleTaskControl(task.id, 'clone_run')}>
-                          再跑
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td>
+                        <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+                      </td>
+                      <td className="omnimux-ttsel-num">
+                        {task.metrics?.g1?.pass ?? 0}/{task.metrics?.g1?.input ?? 0}
+                      </td>
+                      <td className="omnimux-ttsel-num">
+                        {task.metrics?.g2?.pass ?? 0}/{task.metrics?.g2?.input ?? 0}
+                      </td>
+                      <td className="omnimux-ttsel-num">
+                        {task.metrics?.g3?.pass ?? 0}/{task.metrics?.g3?.input ?? 0}
+                      </td>
+                      <td className="omnimux-ttsel-num">{task.metrics?.ingestedCount ?? 0}</td>
+                      <td>{task.criteria?.source}</td>
+                      <td>{task.criteria?.region}</td>
+                      <td className="omnimux-ttsel-num">
+                        {new Date(task.startedAt).toLocaleString(isEn ? 'en-US' : 'zh-CN')}
+                      </td>
+                      <td>
+                        <div className="omnimux-ttsel-row">
+                          <Button size="sm" variant="secondary" onClick={() => handleOpenTask(task.id)}>
+                            {t('viewTask')}
+                          </Button>
+                          {active ? (
+                            <Button size="sm" variant="danger" onClick={() => handleTaskControl(task.id, 'stop')}>
+                              {t('stopTask')}
+                            </Button>
+                          ) : (
+                            <Button size="sm" variant="ghost" onClick={() => handleTaskControl(task.id, 'clone_run')}>
+                              {t('rerunTask')}
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -467,7 +547,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
       <ModalDialog
         open={Boolean(dryRunResult)}
         onClose={() => setDryRunResult(null)}
-        title="确认创建三闸选品任务"
+        title={t('confirmCreateTaskTitle')}
         size="lg"
         footer={
           <div className="omnimux-ttsel-row">
@@ -481,15 +561,25 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
         }
       >
         {dryRunResult && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div className="omnimux-ttsel-stack-14">
             <div className="omnimux-ttsel-kv-grid">
-              <div className="omnimux-ttsel-kv"><span className="omnimux-ttsel-kv-k">匹配总数</span><span className="omnimux-ttsel-kv-v">{dryRunResult.matchedTotal}</span></div>
-              <div className="omnimux-ttsel-kv"><span className="omnimux-ttsel-kv-k">本次处理上限</span><span className="omnimux-ttsel-kv-v">{dryRunResult.maxProcessCount} 个</span></div>
+              <div className="omnimux-ttsel-kv">
+                <span className="omnimux-ttsel-kv-k">{t('matchedTotalLabel')}</span>
+                <span className="omnimux-ttsel-kv-v">{dryRunResult.matchedTotal}</span>
+              </div>
+              <div className="omnimux-ttsel-kv">
+                <span className="omnimux-ttsel-kv-k">{t('maxProcessLabel')}</span>
+                <span className="omnimux-ttsel-kv-v">{dryRunResult.maxProcessCount}</span>
+              </div>
             </div>
             <div className="omnimux-ttsel-table-wrap">
-              <table className="omnimux-ttsel-table" style={{ minWidth: '100%' }}>
+              <table className="omnimux-ttsel-table omnimux-ttsel-table-compact">
                 <thead>
-                  <tr><th>阶段</th><th>预计最大调用</th><th>说明</th></tr>
+                  <tr>
+                    <th>{t('stageHeader')}</th>
+                    <th>{t('maxCallsHeader')}</th>
+                    <th>{t('noteHeader')}</th>
+                  </tr>
                 </thead>
                 <tbody>
                   {(dryRunResult.stages || []).map((st) => (
@@ -502,7 +592,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
                 </tbody>
               </table>
             </div>
-            <InputField label="并发数 (1-8)" value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />
+            <InputField label={t('concurrencyLabel')} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />
             <div className="omnimux-ttsel-label">{dryRunResult.summary}</div>
           </div>
         )}
@@ -511,17 +601,50 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
       <Drawer
         open={Boolean(evidenceItem)}
         onClose={() => setEvidenceItem(null)}
-        title={evidenceItem ? `${evidenceItem.gate.toUpperCase()} 证据 ${evidenceItem.productId}` : '判定证据'}
+        title={
+          evidenceItem
+            ? `${evidenceItem.gate.toUpperCase()} ${t('evidenceTitleSuffix')} ${evidenceItem.productId}`
+            : t('evidenceDrawerFallback')
+        }
         width={560}
       >
         {evidenceItem && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div className="omnimux-ttsel-stack-14">
             <div className="omnimux-ttsel-kv-grid">
-              <div className="omnimux-ttsel-kv"><span className="omnimux-ttsel-kv-k">结论</span><span className="omnimux-ttsel-kv-v">{CONCLUSION_BADGE[evidenceItem.conclusion]?.label}</span></div>
-              <div className="omnimux-ttsel-kv"><span className="omnimux-ttsel-kv-k">原因码</span><span className="omnimux-ttsel-kv-v">{evidenceItem.reasonCode}</span></div>
+              <div className="omnimux-ttsel-kv">
+                <span className="omnimux-ttsel-kv-k">{t('colConclusion')}</span>
+                <span className="omnimux-ttsel-kv-v">
+                  {getConclusionMeta(evidenceItem.conclusion, t).label}
+                </span>
+              </div>
+              <div className="omnimux-ttsel-kv">
+                <span className="omnimux-ttsel-kv-k">{t('colReasonCode')}</span>
+                <span className="omnimux-ttsel-kv-v">{evidenceItem.reasonCode}</span>
+              </div>
             </div>
-            <div className="omnimux-ttsel-card">{evidenceItem.detailReason}</div>
-            <div className="omnimux-ttsel-evidence-pre">{JSON.stringify(evidenceItem.evidence || {}, null, 2)}</div>
+            {evidenceItem.detailReason && (
+              <div className="omnimux-ttsel-card">
+                <span className="omnimux-ttsel-label">{t('evidenceDetailLabel')}</span>
+                <div>{evidenceItem.detailReason}</div>
+              </div>
+            )}
+            {evidenceSignals.length > 0 && (
+              <div className="omnimux-ttsel-card">
+                <span className="omnimux-ttsel-label">{t('evidenceSignalsLabel')}</span>
+                <div className="omnimux-ttsel-kv-list">
+                  {evidenceSignals.map((sig) => (
+                    <div key={sig.key} className="omnimux-ttsel-kv">
+                      <span className="omnimux-ttsel-kv-k">{sig.key}</span>
+                      <span className="omnimux-ttsel-kv-v">{sig.value}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <details className="omnimux-ttsel-details">
+              <summary>{t('rawEvidence')}</summary>
+              <div className="omnimux-ttsel-evidence-pre">{JSON.stringify(evidenceItem.evidence || {}, null, 2)}</div>
+            </details>
           </div>
         )}
       </Drawer>

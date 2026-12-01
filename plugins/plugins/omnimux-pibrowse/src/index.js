@@ -241,7 +241,7 @@ export function apply(ctx, config = {}) {
   ctx.tools.register({
     name: 'pibrowse_manage_runtime',
     description:
-      'Start, stop, or restart the fury-agent sidecar, install verified agent/Core binaries, reuse a detected standalone PiBrowse installation, probe/restart MCP, or clear cached archives (clear_cache requires confirm: true). Custom binary path overrides are restricted to direct UI settings.',
+      'Start, stop, or restart the fury-agent sidecar, install verified agent/Core binaries, cancel an in-flight download, reuse a detected standalone PiBrowse installation, probe/restart MCP, or clear cached archives (clear_cache requires confirm: true). Custom binary path overrides are restricted to direct UI settings.',
     parameters: objectParams({
       action: {
         type: 'string',
@@ -253,6 +253,7 @@ export function apply(ctx, config = {}) {
           'restart',
           'install_agent',
           'install_core',
+          'cancel_install',
           'core_download_status',
           'reuse_standalone',
           'probe_agent',
@@ -261,6 +262,11 @@ export function apply(ctx, config = {}) {
           'clear_cache',
         ],
         description: 'Runtime lifecycle or installer operation to run',
+      },
+      target: {
+        type: 'string',
+        enum: ['agent', 'core', 'all'],
+        description: 'Target runtime download to cancel when action=cancel_install (default all)',
       },
       stopProfiles: { type: 'boolean', description: 'Stop running browser profiles when action=stop' },
       confirm: { type: 'boolean', description: 'Must be true when action=clear_cache' },

@@ -46,6 +46,18 @@ async function bundleComponent(relativeEntry, exportName) {
               React.createElement('select', { value, 'aria-label': ariaLabel, onChange: (e) => onChange?.(e.target.value) },
                 options.map((o) => React.createElement('option', { key: o.value, value: o.value }, o.label)))
             export const Toolbar = ({ children }) => React.createElement('div', null, children)
+            export const ModalDialog = ({ open, title, children, footer }) => (open
+              ? React.createElement('div', { role: 'dialog', 'aria-label': title || '' }, children, footer)
+              : null)
+            export const ConfirmModal = ({ open, title, message, onConfirm, onClose, confirmLabel, cancelLabel }) => (open
+              ? React.createElement(
+                'div',
+                { role: 'dialog', 'aria-label': title || '' },
+                message ? React.createElement('p', null, message) : null,
+                React.createElement('button', { type: 'button', onClick: onClose }, cancelLabel || 'Cancel'),
+                React.createElement('button', { type: 'button', onClick: onConfirm }, confirmLabel || 'Confirm'),
+              )
+              : null)
           `,
         }))
       },

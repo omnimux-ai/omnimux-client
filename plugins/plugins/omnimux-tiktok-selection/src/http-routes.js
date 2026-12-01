@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs'
 import { SelectionError, httpStatusForError } from './errors.js'
 
 export const ROUTE_PREFIX = '/omnimux/tiktok-selection'
@@ -42,6 +43,22 @@ export function sendJson(res, status, body) {
   }
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
   res.end(text)
+}
+
+export function sendMediaStream(res, status, stream) {
+  res.writeHead(status, {
+    'Content-Type': stream.mime,
+    'Content-Length': String(stream.size),
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, max-age=30',
+  })
+  createReadStream(stream.absolutePath).on('error', () => {
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: 'internal', message: 'Media stream failed' })
+      return
+    }
+    res.destroy()
+  }).pipe(res)
 }
 
 export async function readJsonBody(req) {
@@ -128,6 +145,16 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/assets/generate') {
         return { status: 200, body: await dispatcher.generateAssets(body) }
       }
+      const mediaMatch = /^\/assets\/media\/([^/]+)\/([^/]+)$/.exec(pathname)
+      if (method === 'GET' && mediaMatch) {
+        return {
+          status: 200,
+          stream: await dispatcher.getAssetMedia({
+            itemId: decodeURIComponent(mediaMatch[1]),
+            slotId: decodeURIComponent(mediaMatch[2]),
+          }),
+        }
+      }
       if (method === 'GET' && pathname === '/schedules') {
         return { status: 200, body: await dispatcher.manageSchedule({ action: 'list' }) }
       }
@@ -212,7 +239,11 @@ export function registerSelectionRoutes(webServer, dispatcher, logger, deps = {}
           secFetchSite: headerOf(req, 'sec-fetch-site'),
           body,
         })
-        sendJson(res, result.status, result.body)
+        if (result.stream) {
+          sendMediaStream(res, result.status, result.stream)
+        } else {
+          sendJson(res, result.status, result.body)
+        }
       } catch (err) {
         logger?.warn?.('omnimux-tiktok-selection: request failed', { error: err?.message })
         sendJson(res, httpStatusForError(err), { error: err?.code || 'internal', message: err?.message || 'internal error' })

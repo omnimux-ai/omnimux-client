@@ -218,3 +218,99 @@ test('real createInstaller.installCore transitions synchronously to downloading,
     await rm(tmp, { recursive: true, force: true })
   }
 })
+
+test('cancelInstall aborts active downloading only, cleans temp file, and resets status to idle', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'pb-cancel-'))
+  try {
+    const paths = resolvePibrowsePaths({ rootDir: tmp, platform: 'darwin' })
+    const configStore = createConfigStore({ configFile: paths.configFile })
+    const fakeAgent = join(tmp, 'fury-agent')
+    await writeFile(fakeAgent, '#!/bin/sh\necho ok\n', { mode: 0o755 })
+
+    let sawAbort = false
+    let releaseSecondChunk = null
+    let inExtract = false
+    let releaseExtract = null
+
+    const installer = createInstaller({
+      paths,
+      configStore,
+      platform: 'darwin',
+      arch: 'arm64',
+      fetchImpl: (_url, init) => {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-length': '100' }),
+          body: (async function* () {
+            yield Buffer.from('chunk-1')
+            await new Promise((resolve) => {
+              releaseSecondChunk = resolve
+              init?.signal?.addEventListener?.('abort', () => {
+                sawAbort = true
+                resolve()
+              })
+            })
+            yield Buffer.from('chunk-2')
+          })(),
+        })
+      },
+      execFileImpl: async (_file, args) => {
+        if (args[0] === 'install-core') {
+          inExtract = true
+          await new Promise((resolve) => { releaseExtract = resolve })
+        }
+        return { stdout: '', stderr: '' }
+      },
+    })
+
+    const installPromise = installer.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 30 && !releaseSecondChunk; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    assert.equal(installer.getStatus().core.status, 'downloading')
+
+    const cancelRes = installer.cancelInstall('core')
+    assert.equal(cancelRes.ok, true)
+    assert.deepEqual(cancelRes.cancelled, ['core'])
+    assert.equal(installer.getStatus().core.status, 'idle')
+    assert.equal(installer.getStatus().core.error, null)
+    assert.equal(sawAbort, true)
+
+    await assert.rejects(() => installPromise, (err) => err.code === 'download-cancelled')
+    assert.equal(installer.getStatus().core.status, 'idle')
+    const dlFiles = await readdir(paths.downloadsDir)
+    assert.equal(dlFiles.some((f) => f.endsWith('.part')), false, '.part file must be removed after cancel')
+
+    // Never cancels once status has moved into extracting
+    const dummyArchive = join(paths.downloadsDir, 'core.tar.gz')
+    await writeFile(dummyArchive, 'ok')
+    const extractInstaller = createInstaller({
+      paths,
+      configStore,
+      platform: 'darwin',
+      arch: 'arm64',
+      downloadFileImpl: async () => ({ path: dummyArchive, sha256: '0'.repeat(64), sizeBytes: 128 }),
+      execFileImpl: async (_file, args) => {
+        if (args[0] === 'install-core') {
+          inExtract = true
+          await new Promise((resolve) => { releaseExtract = resolve })
+        }
+        return { stdout: '', stderr: '' }
+      },
+    })
+    const pExtract = extractInstaller.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 40 && !inExtract; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    assert.equal(extractInstaller.getStatus().core.status, 'extracting')
+    const midExtractCancel = extractInstaller.cancelInstall('core')
+    assert.deepEqual(midExtractCancel.cancelled, [])
+    assert.equal(extractInstaller.getStatus().core.status, 'extracting')
+    releaseExtract()
+    const installedRes = await pExtract
+    assert.equal(installedRes.ok, true)
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
+})

@@ -29,7 +29,10 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
   const [createOpen, setCreateOpen] = useState(false)
   const [batchOpen, setBatchOpen] = useState(false)
   const [mirrorOpen, setMirrorOpen] = useState(false)
+  const [trashTarget, setTrashTarget] = useState(null)
+  const [rerandomizeTarget, setRerandomizeTarget] = useState(null)
   const [purgeTarget, setPurgeTarget] = useState(null)
+  const [emptyTrashOpen, setEmptyTrashOpen] = useState(false)
 
   const [formName, setFormName] = useState('')
   const [formPersona, setFormPersona] = useState('all')
@@ -56,11 +59,11 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
       const [pRes, personaRes, proxyRes] = await Promise.all([
         api.listProfiles({}),
         api.listPersonas().catch((err) => {
-          onNotify(err instanceof Error ? err.message : '加载 Persona 失败', true)
+          onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
           return { personas: [] }
         }),
         api.listProxies().catch((err) => {
-          onNotify(err instanceof Error ? err.message : '加载代理池失败', true)
+          onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
           return { proxies: [] }
         }),
       ])
@@ -70,18 +73,18 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
       setPersonas(Array.isArray(personaRes?.personas) ? personaRes.personas : [])
       setProxies(Array.isArray(proxyRes?.proxies) ? proxyRes.proxies : [])
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '加载配置文件失败', true)
+      onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
     } finally {
       setLoading(false)
     }
-  }, [overview?.sidecar?.running, onNotify])
+  }, [overview?.sidecar?.running, onNotify, t])
 
   useEffect(() => {
     void loadData()
   }, [loadData])
 
   const groupOptions = useMemo(() => {
-    const items = [{ value: 'all', label: t('allOption') }]
+    const items = [{ value: 'all', label: t('filterGroupPlaceholder') }]
     for (const g of groups) {
       const id = String(g?.id ?? g?.name ?? '')
       if (!id) continue
@@ -92,7 +95,7 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
 
   const statusOptions = useMemo(
     () => [
-      { value: 'all', label: t('allOption') },
+      { value: 'all', label: t('filterStatusPlaceholder') },
       { value: 'running', label: t('statusRunningOpt') },
       { value: 'stopped', label: t('statusStoppedOpt') },
     ],
@@ -100,7 +103,7 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
   )
 
   const personaOptions = useMemo(() => {
-    const items = [{ value: 'all', label: t('allOption') }]
+    const items = [{ value: 'all', label: t('randomFingerprint') }]
     for (const p of personas) {
       const id = String(p?.id ?? p?.name ?? '')
       if (!id) continue
@@ -111,7 +114,7 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
   }, [personas, t])
 
   const proxyOptions = useMemo(() => {
-    const items = [{ value: 'all', label: t('allOption') }]
+    const items = [{ value: 'all', label: t('directConnection') }]
     for (const px of proxies) {
       const id = String(px?.id ?? '')
       if (!id) continue
@@ -119,6 +122,14 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
     }
     return items
   }, [proxies, t])
+
+  const hasActiveFilters = trashView ? Boolean(search.trim()) : groupFilter !== 'all' || statusFilter !== 'all' || Boolean(search.trim())
+
+  const handleResetFilters = () => {
+    setGroupFilter('all')
+    setStatusFilter('all')
+    setSearch('')
+  }
 
   const visibleRows = useMemo(() => {
     const base = trashView ? trash : profiles
@@ -148,8 +159,10 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
     try {
       await fn()
       await Promise.all([loadData(), onOverviewChanged()])
+      return true
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : '操作失败', true)
+      onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
+      return false
     } finally {
       setBusyId(null)
     }
@@ -157,7 +170,7 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
 
   const handleCreateProfile = async () => {
     if (!formName.trim()) {
-      onNotify('请输入配置名称', true)
+      onNotify(t('enterProfileName'), true)
       return
     }
     await runAction('create', async () => {
@@ -174,11 +187,17 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
     })
   }
 
+  const numericBatchCount = Number(batchCount)
+  const batchValid = Boolean(
+    batchPrefix.trim() && Number.isInteger(numericBatchCount) && numericBatchCount >= 1 && numericBatchCount <= 50,
+  )
+
   const handleBatchCreate = async () => {
+    if (!batchValid) return
     await runAction('batch', async () => {
       await api.batchCreateProfiles({
         prefix: batchPrefix.trim() || 'Profile',
-        count: Number(batchCount) || 1,
+        count: numericBatchCount,
         ...(formPersona !== 'all' ? { persona: formPersona } : {}),
         ...(formProxyId !== 'all' ? { proxyId: formProxyId } : {}),
       })
@@ -193,7 +212,7 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
     }
     const running = profiles.filter((p) => p.running)
     if (running.length < 2) {
-      onNotify('请至少启动两个配置文件窗口后再开启多窗同步', true)
+      onNotify(t('needTwoRunningProfiles'), true)
       return
     }
     setMirrorSource(running[0].id)
@@ -202,6 +221,7 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
   }
 
   const handleConfirmMirror = async () => {
+    if (!mirrorSource || mirrorTargets.length === 0) return
     await runAction('mirror', async () => {
       await api.manageExtensions({
         action: 'mirror_start',
@@ -210,6 +230,20 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
       })
       setMirrorOpen(false)
     })
+  }
+
+  const handleEmptyTrash = async () => {
+    const items = [...trash]
+    if (items.length === 0) {
+      setEmptyTrashOpen(false)
+      return
+    }
+    const ok = await runAction('empty-trash', async () => {
+      for (const item of items) {
+        await api.manageProfiles({ action: 'purge', profileId: item.id, confirm: true })
+      }
+    })
+    if (ok) setEmptyTrashOpen(false)
   }
 
   const statItems = [
@@ -223,19 +257,19 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
       key: 'running',
       label: t('statRunning'),
       value: String(overview?.stats?.runningProfiles ?? profiles.filter((p) => p.running).length),
-      extra: mirrorActive ? '镜像同步运行中' : '镜像同步未开启',
+      extra: mirrorActive ? t('statMirrorActive') : t('statMirrorIdle'),
     },
     {
       key: 'proxies',
       label: t('statProxies'),
       value: String(overview?.stats?.proxiesTotal ?? proxies.length),
-      extra: overview?.config?.geoipPath ? '离线 GeoIP 已配置' : '在线探测',
+      extra: overview?.config?.geoipPath ? t('statGeoipReady') : t('statGeoipOnline'),
     },
     {
       key: 'tools',
       label: t('statTools'),
       value: String((overview?.mcp?.mountedToolsCount || 0) + 8),
-      extra: `MCP ${overview?.mcp?.mountedToolsCount || 0} / 宿主 8`,
+      extra: `${t('statToolsMcpPrefix')}${overview?.mcp?.mountedToolsCount || 0} / ${t('statToolsExtraPrefix')}`,
     },
   ]
 
@@ -244,16 +278,21 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
       <>
         <StatBar items={statItems} />
         <EmptyState
-          title={overview?.agent?.installed ? 'Sidecar 尚未启动' : '尚未完成运行环境初始化'}
+          title={overview?.agent?.installed ? t('engineStoppedTitle') : t('engineInitTitle')}
           action={
             overview?.agent?.installed ? (
-              <Button
-                variant="primary"
-                loading={busyId === 'start-sidecar'}
-                onClick={() => runAction('start-sidecar', () => api.runtime({ action: 'start' }))}
-              >
-                {t('startSidecar')}
-              </Button>
+              <div className="omnimux-pibrowse-row">
+                <Button
+                  variant="primary"
+                  loading={busyId === 'start-sidecar'}
+                  onClick={() => runAction('start-sidecar', () => api.runtime({ action: 'start' }))}
+                >
+                  {t('startSidecar')}
+                </Button>
+                <Button variant="secondary" onClick={onOpenEnv}>
+                  {t('goEnv')}
+                </Button>
+              </div>
             ) : (
               <Button variant="primary" onClick={onOpenEnv}>
                 {t('goEnv')}
@@ -272,18 +311,24 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
       <FilterBar
         filters={
           <>
-            <DropdownSelect
-              aria-label="分组筛选"
-              value={groupFilter}
-              options={groupOptions}
-              onChange={setGroupFilter}
-            />
-            <DropdownSelect
-              aria-label="状态筛选"
-              value={statusFilter}
-              options={statusOptions}
-              onChange={setStatusFilter}
-            />
+            {!trashView && (
+              <>
+                <DropdownSelect
+                  aria-label={t('filterGroupAria')}
+                  placeholder={t('filterGroupPlaceholder')}
+                  value={groupFilter === 'all' ? undefined : groupFilter}
+                  options={groupOptions}
+                  onChange={setGroupFilter}
+                />
+                <DropdownSelect
+                  aria-label={t('filterStatusAria')}
+                  placeholder={t('filterStatusPlaceholder')}
+                  value={statusFilter === 'all' ? undefined : statusFilter}
+                  options={statusOptions}
+                  onChange={setStatusFilter}
+                />
+              </>
+            )}
             <SearchField
               value={search}
               onValueChange={setSearch}
@@ -294,23 +339,40 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
         }
         actions={
           <div className="omnimux-pibrowse-row">
-            <Button
-              variant={mirrorActive ? 'primary' : 'outline'}
-              size="sm"
-              loading={busyId === 'mirror'}
-              onClick={handleMirrorToggle}
-            >
-              {mirrorActive ? t('mirrorStop') : t('mirrorStart')}
-            </Button>
+            {!trashView && (
+              <Button
+                variant={mirrorActive ? 'primary' : 'outline'}
+                size="sm"
+                loading={busyId === 'mirror'}
+                onClick={handleMirrorToggle}
+              >
+                {mirrorActive ? t('mirrorStop') : t('mirrorStart')}
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={() => setTrashView((v) => !v)}>
               {trashView ? t('backToProfiles') : `${t('trashToggle')} (${trash.length})`}
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setBatchOpen(true)}>
-              {t('batchCreate')}
-            </Button>
-            <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-              {t('newProfile')}
-            </Button>
+            {trashView ? (
+              trash.length > 0 && (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  loading={busyId === 'empty-trash'}
+                  onClick={() => setEmptyTrashOpen(true)}
+                >
+                  {t('emptyTrash')}
+                </Button>
+              )
+            ) : (
+              <>
+                <Button variant="secondary" size="sm" onClick={() => setBatchOpen(true)}>
+                  {t('batchCreate')}
+                </Button>
+                <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+                  {t('newProfile')}
+                </Button>
+              </>
+            )}
           </div>
         }
       />
@@ -318,9 +380,21 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
       {visibleRows.length === 0 ? (
         <EmptyState
           compact
-          title={loading ? '正在加载配置列表' : trashView ? '回收站为空' : '暂无匹配的配置文件'}
+          title={
+            loading
+              ? t('loadingProfiles')
+              : trashView
+                ? t('emptyTrashState')
+                : hasActiveFilters
+                  ? t('emptyFilteredState')
+                  : t('emptyProfilesState')
+          }
           action={
-            !loading && !trashView ? (
+            !loading && hasActiveFilters ? (
+              <Button variant="outline" size="sm" onClick={handleResetFilters}>
+                {t('resetFilters')}
+              </Button>
+            ) : !loading && !trashView ? (
               <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
                 {t('newProfile')}
               </Button>
@@ -332,11 +406,11 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
           <table className="omnimux-pibrowse-table">
             <thead>
               <tr>
-                <th>名称</th>
-                <th>设备 Persona</th>
-                <th>代理</th>
-                <th>状态</th>
-                <th>操作</th>
+                <th>{t('colName')}</th>
+                <th>{t('colPersona')}</th>
+                <th>{t('colProxy')}</th>
+                <th>{t('colStatus')}</th>
+                <th>{t('colActions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -344,10 +418,14 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
                 <tr key={row.id}>
                   <td>
                     <div><strong>{row.name || row.id}</strong></div>
-                    <div className="omnimux-pibrowse-muted">{row.project_id || row.group_id || row.group || '默认分组'}</div>
+                    <div className="omnimux-pibrowse-muted">
+                      {row.project_id || row.group_id || row.group || t('defaultGroup')}
+                    </div>
                   </td>
-                  <td className="omnimux-pibrowse-mono">{row.persona_id || row.persona || '默认随机'}</td>
-                  <td>{row.proxy?.name || row.proxy?.host || row.proxy_id || '直连'}</td>
+                  <td className="omnimux-pibrowse-mono">
+                    {row.persona_id || row.persona || t('randomFingerprint')}
+                  </td>
+                  <td>{row.proxy?.name || row.proxy?.host || row.proxy_id || t('directLabel')}</td>
                   <td>
                     {row.running ? (
                       <Badge variant="success">{t('statusRunningOpt')}</Badge>
@@ -418,22 +496,14 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() =>
-                              runAction(row.id, () =>
-                                api.manageProfiles({ action: 'rerandomize', profileId: row.id }),
-                              )
-                            }
+                            onClick={() => setRerandomizeTarget(row)}
                           >
                             {t('rerandomize')}
                           </Button>
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() =>
-                              runAction(row.id, () =>
-                                api.manageProfiles({ action: 'trash', profileId: row.id }),
-                              )
-                            }
+                            onClick={() => setTrashTarget(row)}
                           >
                             {t('moveToTrash')}
                           </Button>
@@ -455,40 +525,47 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
         footer={
           <div className="omnimux-pibrowse-row">
             <Button variant="outline" onClick={() => setCreateOpen(false)}>{t('cancel')}</Button>
-            <Button variant="primary" loading={busyId === 'create'} onClick={handleCreateProfile}>
-              {t('confirm')}
+            <Button
+              variant="primary"
+              disabled={!formName.trim()}
+              loading={busyId === 'create'}
+              onClick={handleCreateProfile}
+            >
+              {t('createProfileSubmit')}
             </Button>
           </div>
         }
       >
         <div className="omnimux-pibrowse-field">
           <InputField
-            label="配置名称"
+            label={t('fieldProfileName')}
             required
             value={formName}
             onChange={(e) => setFormName(e.target.value)}
-            placeholder="例如 US-TikTok-01"
+            placeholder={t('placeholderProfileName')}
           />
           <div className="omnimux-pibrowse-field">
-            <span className="omnimux-pibrowse-label">设备 Persona</span>
+            <span className="omnimux-pibrowse-label">{t('fieldPersona')}</span>
             <DropdownSelect
-              aria-label="选择 Persona"
-              value={formPersona}
+              aria-label={t('ariaSelectPersona')}
+              placeholder={t('randomFingerprint')}
+              value={formPersona === 'all' ? undefined : formPersona}
               options={personaOptions}
               onChange={setFormPersona}
             />
           </div>
           <div className="omnimux-pibrowse-field">
-            <span className="omnimux-pibrowse-label">绑定代理</span>
+            <span className="omnimux-pibrowse-label">{t('fieldProxy')}</span>
             <DropdownSelect
-              aria-label="选择代理"
-              value={formProxyId}
+              aria-label={t('ariaSelectProxy')}
+              placeholder={t('directConnection')}
+              value={formProxyId === 'all' ? undefined : formProxyId}
               options={proxyOptions}
               onChange={setFormProxyId}
             />
           </div>
           <InputField
-            label="启动页 URL"
+            label={t('fieldStartUrl')}
             value={formStartUrl}
             onChange={(e) => setFormStartUrl(e.target.value)}
             placeholder="https://example.com"
@@ -503,20 +580,26 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
         footer={
           <div className="omnimux-pibrowse-row">
             <Button variant="outline" onClick={() => setBatchOpen(false)}>{t('cancel')}</Button>
-            <Button variant="primary" loading={busyId === 'batch'} onClick={handleBatchCreate}>
-              {t('confirm')}
+            <Button
+              variant="primary"
+              disabled={!batchValid}
+              loading={busyId === 'batch'}
+              onClick={handleBatchCreate}
+            >
+              {t('batchCreateSubmit')}
             </Button>
           </div>
         }
       >
         <div className="omnimux-pibrowse-field">
           <InputField
-            label="名称前缀"
+            label={t('fieldBatchPrefix')}
+            required
             value={batchPrefix}
             onChange={(e) => setBatchPrefix(e.target.value)}
           />
           <InputField
-            label="创建数量（1-50）"
+            label={t('fieldBatchCount')}
             type="number"
             min="1"
             max="50"
@@ -524,10 +607,11 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
             onChange={(e) => setBatchCount(e.target.value)}
           />
           <div className="omnimux-pibrowse-field">
-            <span className="omnimux-pibrowse-label">设备 Persona</span>
+            <span className="omnimux-pibrowse-label">{t('fieldPersona')}</span>
             <DropdownSelect
-              aria-label="批量 Persona"
-              value={formPersona}
+              aria-label={t('ariaBatchPersona')}
+              placeholder={t('randomFingerprint')}
+              value={formPersona === 'all' ? undefined : formPersona}
               options={personaOptions}
               onChange={setFormPersona}
             />
@@ -542,16 +626,21 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
         footer={
           <div className="omnimux-pibrowse-row">
             <Button variant="outline" onClick={() => setMirrorOpen(false)}>{t('cancel')}</Button>
-            <Button variant="primary" loading={busyId === 'mirror'} onClick={handleConfirmMirror}>
-              {t('confirm')}
+            <Button
+              variant="primary"
+              disabled={!mirrorSource || mirrorTargets.length === 0}
+              loading={busyId === 'mirror'}
+              onClick={handleConfirmMirror}
+            >
+              {t('mirrorStartSubmit')}
             </Button>
           </div>
         }
       >
         <div className="omnimux-pibrowse-field">
-          <span className="omnimux-pibrowse-label">主控窗口</span>
+          <span className="omnimux-pibrowse-label">{t('fieldMasterWindow')}</span>
           <DropdownSelect
-            aria-label="主控窗口"
+            aria-label={t('fieldMasterWindow')}
             value={mirrorSource}
             options={profiles.filter((p) => p.running).map((p) => ({ value: p.id, label: p.name || p.id }))}
             onChange={(val) => {
@@ -560,16 +649,54 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
             }}
           />
           <div className="omnimux-pibrowse-muted">
-            跟随窗口数量：{mirrorTargets.length}
+            {t('followersCountPrefix')}{mirrorTargets.length}
           </div>
         </div>
       </ModalDialog>
 
       <ConfirmModal
+        open={Boolean(rerandomizeTarget)}
+        onClose={() => setRerandomizeTarget(null)}
+        title={t('rerandomizeTitle')}
+        message={`${t('rerandomizeMsgPrefix')}${rerandomizeTarget?.name || rerandomizeTarget?.id || ''}${t('rerandomizeMsgSuffix')}`}
+        confirmLabel={t('rerandomize')}
+        cancelLabel={t('cancel')}
+        confirmVariant="danger"
+        confirmLoading={busyId === rerandomizeTarget?.id}
+        onConfirm={() => {
+          const target = rerandomizeTarget
+          if (!target) return
+          void runAction(target.id, async () => {
+            await api.manageProfiles({ action: 'rerandomize', profileId: target.id })
+            setRerandomizeTarget(null)
+          })
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(trashTarget)}
+        onClose={() => setTrashTarget(null)}
+        title={t('trashConfirmTitle')}
+        message={`${t('trashConfirmMsgPrefix')}${trashTarget?.name || trashTarget?.id || ''}${t('trashConfirmMsgSuffix')}`}
+        confirmLabel={t('moveToTrash')}
+        cancelLabel={t('cancel')}
+        confirmVariant="danger"
+        confirmLoading={busyId === trashTarget?.id}
+        onConfirm={() => {
+          const target = trashTarget
+          if (!target) return
+          void runAction(target.id, async () => {
+            await api.manageProfiles({ action: 'trash', profileId: target.id })
+            setTrashTarget(null)
+          })
+        }}
+      />
+
+      <ConfirmModal
         open={Boolean(purgeTarget)}
         onClose={() => setPurgeTarget(null)}
-        title="彻底清除配置文件"
-        message={`即将永久删除「${purgeTarget?.name || purgeTarget?.id || ''}」及其隔离数据目录，此操作不可撤销。`}
+        title={t('purgeTitle')}
+        message={`${t('purgeMsgPrefix')}${purgeTarget?.name || purgeTarget?.id || ''}${t('purgeMsgSuffix')}`}
         confirmLabel={t('purge')}
         cancelLabel={t('cancel')}
         confirmVariant="danger"
@@ -582,6 +709,18 @@ export function ProfilesPanel({ overview, t, onNotify, onOverviewChanged, onOpen
             setPurgeTarget(null)
           })
         }}
+      />
+
+      <ConfirmModal
+        open={emptyTrashOpen}
+        onClose={() => setEmptyTrashOpen(false)}
+        title={t('emptyTrashTitle')}
+        message={t('emptyTrashMsg')}
+        confirmLabel={t('emptyTrash')}
+        cancelLabel={t('cancel')}
+        confirmVariant="danger"
+        confirmLoading={busyId === 'empty-trash'}
+        onConfirm={handleEmptyTrash}
       />
     </>
   )

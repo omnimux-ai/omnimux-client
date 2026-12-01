@@ -70,6 +70,10 @@ test('all 8 pibrowse_* tools register cleanly, return lossless JSON offline, and
     assert.equal(disconnectTeam.ok, false)
     assert.equal(disconnectTeam.error, 'confirmation-required')
 
+    const cancelRuntime = await tools.get('pibrowse_manage_runtime').execute({ action: 'cancel_install', target: 'core' })
+    assert.equal(cancelRuntime.ok, true)
+    assert.deepEqual(cancelRuntime.cancelled, [])
+
     for (const d of effects.reverse()) d()
   } finally {
     await rm(tmp, { recursive: true, force: true })
@@ -556,6 +560,21 @@ test('Core missing launch error maps to 503 core-not-installed, configure_paths 
     assert.equal(coreInstallCalledWith, paths.managedAgentPath)
     assert.equal(ipcCalls.some((c) => c.method === 'core.download'), false)
     resolveDownload()
+
+    // 3b. cancel_install delegates via HTTP runtime route
+    let cancelledTargets = []
+    mockInstaller.cancelInstall = (target) => {
+      cancelledTargets.push(target)
+      return { ok: true, cancelled: ['core'], installer: mockInstaller.getStatus() }
+    }
+    const cancelHttpRes = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/pibrowse/runtime',
+      body: { action: 'cancel_install', target: 'core' },
+    })
+    assert.equal(cancelHttpRes.status, 200)
+    assert.equal(cancelHttpRes.body.ok, true)
+    assert.deepEqual(cancelledTargets, ['core'])
 
     // 4. configure_paths changing geoipPath does NOT restart sidecar; changing corePath DOES restart sidecar
     await dispatcher.manageRuntime({ action: 'configure_paths', geoipPath: '/tmp/GeoLite2-City.mmdb' })

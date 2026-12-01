@@ -1,3 +1,5 @@
+import { realpathSync, statSync } from 'node:fs'
+import { extname, sep } from 'node:path'
 import {
   DEFAULT_GATE_CRITERIA,
   OPERATIONAL_LIMITS,
@@ -5,6 +7,17 @@ import {
   TIKTOK_REGIONS,
 } from './constants.js'
 import { SelectionError } from './errors.js'
+
+const ASSET_MEDIA_MIME_BY_EXT = Object.freeze({
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+})
 
 function requireConfirm(confirm, actionLabel) {
   if (confirm !== true) {
@@ -286,6 +299,56 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
     throw new SelectionError('invalid-request', `Unsupported settings action: ${action}`)
   }
 
+  async function getAssetMedia({ itemId, slotId } = {}) {
+    const cleanItemId = String(itemId || '').trim()
+    const cleanSlotId = String(slotId || '').trim()
+    if (!cleanItemId || !cleanSlotId) {
+      throw new SelectionError('invalid-request', 'itemId and slotId are required')
+    }
+    const item = store.getLibraryItem(cleanItemId)
+    if (!item) {
+      throw new SelectionError('not-found', `Library item ${cleanItemId} not found`)
+    }
+    const slots = [...(item.generatedImages || []), ...(item.generatedVideos || [])]
+    const slot = slots.find((entry) => entry && entry.id === cleanSlotId && entry.status === 'ready' && entry.path)
+    if (!slot) {
+      throw new SelectionError('not-found', `Media slot ${cleanSlotId} not found`)
+    }
+    let assetsRootReal
+    try {
+      assetsRootReal = realpathSync(store.paths.assetsDir)
+    } catch {
+      throw new SelectionError('not-found', 'Assets directory missing')
+    }
+    let fileReal
+    try {
+      fileReal = realpathSync(slot.path)
+    } catch {
+      throw new SelectionError('not-found', 'Media file missing')
+    }
+    if (!fileReal.startsWith(assetsRootReal + sep)) {
+      throw new SelectionError('forbidden', 'Media path escapes assets directory')
+    }
+    let st
+    try {
+      st = statSync(fileReal)
+    } catch {
+      throw new SelectionError('not-found', 'Media file missing')
+    }
+    if (!st.isFile()) {
+      throw new SelectionError('not-found', 'Media file missing')
+    }
+    const mime = ASSET_MEDIA_MIME_BY_EXT[extname(fileReal).toLowerCase()]
+    if (!mime) {
+      throw new SelectionError('invalid-request', 'Unsupported media type')
+    }
+    return {
+      absolutePath: fileReal,
+      mime,
+      size: st.size,
+    }
+  }
+
   return {
     getOverview,
     queryRank,
@@ -302,6 +365,7 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
     updateStatus,
     removeProducts,
     generateAssets,
+    getAssetMedia,
     manageSchedule,
     listRuns,
     manageRiskWords,

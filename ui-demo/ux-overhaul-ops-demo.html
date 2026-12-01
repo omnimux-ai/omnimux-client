@@ -1,0 +1,773 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-viewport="desktop">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniMux 运营域 5 插件体验升级交互演示</title>
+  <style>
+    :root {
+      --bg-canvas: #0f1116;
+      --bg-surface: #171a22;
+      --bg-elevated: #202430;
+      --bg-inset: #12141b;
+      --border-l1: rgba(255, 255, 255, 0.1);
+      --border-l2: rgba(255, 255, 255, 0.18);
+      --text-1: #f4f6fa;
+      --text-2: #a8b0bf;
+      --text-3: #7c8598;
+      --brand: #5b86ff;
+      --brand-soft: rgba(91, 134, 255, 0.16);
+      --danger: #f25f5c;
+      --danger-soft: rgba(242, 95, 92, 0.14);
+      --ok: #38b87c;
+      --ok-soft: rgba(56, 184, 124, 0.14);
+      --warn: #e9a23b;
+      --warn-soft: rgba(233, 162, 59, 0.14);
+      --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.45);
+    }
+
+    html[data-theme="light"] {
+      --bg-canvas: #f4f5f8;
+      --bg-surface: #ffffff;
+      --bg-elevated: #f8f9fc;
+      --bg-inset: #eef1f7;
+      --border-l1: rgba(15, 23, 42, 0.1);
+      --border-l2: rgba(15, 23, 42, 0.2);
+      --text-1: #16181f;
+      --text-2: #525969;
+      --text-3: #747d91;
+      --brand: #2f5cf0;
+      --brand-soft: rgba(47, 92, 240, 0.12);
+      --danger: #d9383a;
+      --danger-soft: rgba(217, 56, 58, 0.1);
+      --ok: #1d8f58;
+      --ok-soft: rgba(29, 143, 88, 0.1);
+      --warn: #b77211;
+      --warn-soft: rgba(183, 114, 17, 0.12);
+      --shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      background: var(--bg-canvas);
+      color: var(--text-1);
+      line-height: 1.45;
+      overflow-x: hidden;
+    }
+
+    .demo-shell {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 20px 18px 48px;
+      transition: max-width 0.2s ease;
+    }
+
+    html[data-viewport="mobile"] .demo-shell {
+      max-width: 390px;
+      padding: 12px 10px 36px;
+      border-left: 1px dashed var(--border-l2);
+      border-right: 1px dashed var(--border-l2);
+      min-height: 100vh;
+    }
+
+    .topbar, .panel-card, .sub-box {
+      border: 1px solid var(--border-l1);
+      border-radius: 12px;
+      background: var(--bg-surface);
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
+
+    .topbar-title { font-size: 15px; font-weight: 600; margin: 0; }
+    .topbar-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .tab-btn, .pill-btn, .action-btn {
+      border: 1px solid var(--border-l2);
+      background: var(--bg-elevated);
+      color: var(--text-1);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+    }
+
+    .tab-btn[aria-selected="true"], .pill-btn[aria-pressed="true"], .action-btn.primary {
+      background: var(--brand-soft);
+      border-color: var(--brand);
+      color: var(--brand);
+      font-weight: 600;
+    }
+
+    .action-btn.danger {
+      background: var(--danger-soft);
+      border-color: var(--danger);
+      color: var(--danger);
+      font-weight: 600;
+    }
+
+    .action-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .panel-card { padding: 16px; margin-bottom: 14px; }
+
+    .sub-box {
+      padding: 12px;
+      background: var(--bg-inset);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    html[data-viewport="mobile"] .grid-2 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    html[data-viewport="mobile"] .card-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .row-between {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .row-gap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--border-l2);
+      color: var(--text-2);
+      background: var(--bg-elevated);
+    }
+
+    .badge.ok { color: var(--ok); background: var(--ok-soft); border-color: var(--ok); }
+    .badge.danger { color: var(--danger); background: var(--danger-soft); border-color: var(--danger); }
+    .badge.warn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); }
+
+    .muted { color: var(--text-2); font-size: 12px; margin: 0; }
+    .tiny { color: var(--text-3); font-size: 11px; margin: 0; }
+    .h3 { margin: 0; font-size: 14px; font-weight: 600; }
+
+    .kv-list {
+      display: grid;
+      grid-template-columns: 110px minmax(0, 1fr);
+      gap: 6px 10px;
+      font-size: 12px;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-l1);
+      background: var(--bg-surface);
+    }
+
+    .kv-k { color: var(--text-3); }
+    .kv-v { color: var(--text-1); overflow-wrap: anywhere; }
+
+    .alert-box {
+      padding: 9px 11px;
+      border-radius: 8px;
+      font-size: 12px;
+      border: 1px solid var(--danger);
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .empty-card {
+      padding: 18px 14px;
+      border: 1px dashed var(--border-l2);
+      border-radius: 10px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      background: var(--bg-surface);
+    }
+
+    .item-card {
+      border: 1px solid var(--border-l1);
+      border-radius: 10px;
+      padding: 10px;
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .media-thumb {
+      height: 76px;
+      border-radius: 8px;
+      border: 1px solid var(--border-l1);
+      background: linear-gradient(135deg, var(--brand-soft), var(--bg-elevated));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      color: var(--text-2);
+    }
+
+    .table-wrap { overflow-x: auto; border: 1px solid var(--border-l1); border-radius: 8px; background: var(--bg-surface); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 7px 9px; text-align: left; border-bottom: 1px solid var(--border-l1); white-space: nowrap; }
+    th { color: var(--text-2); font-weight: 600; background: var(--bg-elevated); }
+
+    .hidden { display: none !important; }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(8, 10, 14, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 100;
+    }
+    .modal-backdrop[data-open="true"] { display: flex; }
+
+    .modal-panel {
+      width: 100%;
+      max-width: 440px;
+      border-radius: 12px;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-pop);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    details.disclosure {
+      border: 1px solid var(--border-l1);
+      border-radius: 8px;
+      padding: 8px 10px;
+      background: var(--bg-surface);
+      font-size: 12px;
+    }
+    details.disclosure summary { cursor: pointer; color: var(--text-2); font-weight: 600; }
+    pre.raw-json {
+      margin: 8px 0 0;
+      padding: 8px;
+      border-radius: 6px;
+      background: var(--bg-inset);
+      font-size: 11px;
+      color: var(--text-2);
+      overflow-x: auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-shell">
+    <div class="topbar">
+      <h1 class="topbar-title">OmniMux 运营域 5 插件体验改造演示</h1>
+      <div class="topbar-controls">
+        <button id="themeBtn" type="button" class="pill-btn" aria-pressed="false">浅色主题</button>
+        <button id="viewportBtn" type="button" class="pill-btn" aria-pressed="false">窄屏视图</button>
+      </div>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="插件场景切换">
+      <button type="button" class="tab-btn" role="tab" data-tab="accounts" aria-selected="true">账号</button>
+      <button type="button" class="tab-btn" role="tab" data-tab="analytics" aria-selected="false">数据分析</button>
+      <button type="button" class="tab-btn" role="tab" data-tab="publish" aria-selected="false">内容发布</button>
+      <button type="button" class="tab-btn" role="tab" data-tab="pibrowse" aria-selected="false">指纹浏览器</button>
+      <button type="button" class="tab-btn" role="tab" data-tab="tiktok" aria-selected="false">跟爆选品</button>
+    </div>
+
+    <!-- 1. omnimux-accounts -->
+    <section id="scene-accounts" class="panel-card">
+      <div class="grid-2">
+        <div class="sub-box">
+          <div class="row-between">
+            <h3 class="h3">改造前：假闭环问题</h3>
+            <span class="badge warn">旧版</span>
+          </div>
+          <p class="muted">标题使用「账号矩阵」并附带推广副标题；空状态仍显示 4 张零值指标卡以及「即将支持：Instagram / YouTube / X」。</p>
+          <div class="item-card">
+            <div class="row-between">
+              <span class="h3">首项写「平台」</span>
+              <span class="badge danger">弹窗无校验</span>
+            </div>
+            <p class="tiny">「完成授权」等价于「取消」直接关窗；卡片视图缺少复选框，过期账号缺少重新授权入口，单条断连弹窗按钮反向。</p>
+          </div>
+        </div>
+
+        <div class="sub-box">
+          <div class="row-between">
+            <h3 class="h3">改造后：状态核验闭环</h3>
+            <span class="badge ok">新版</span>
+          </div>
+          <div class="row-between">
+            <span class="h3">账号</span>
+            <div class="row-gap">
+              <button type="button" class="tab-btn" aria-selected="true">全部</button>
+              <button type="button" class="tab-btn" aria-selected="false">TikTok</button>
+              <button id="accConnectBtn" type="button" class="action-btn primary">添加账号</button>
+            </div>
+          </div>
+          <div class="card-grid">
+            <label class="item-card">
+              <div class="row-between">
+                <span class="row-gap"><input type="checkbox" id="accSel1" /> <strong>品牌主号</strong></span>
+                <span class="badge ok">已连接</span>
+              </div>
+              <span class="tiny">有效期还剩 28 天</span>
+              <div class="row-gap">
+                <button type="button" class="action-btn danger" data-modal="acc-disconnect">断开连接</button>
+              </div>
+            </label>
+            <label class="item-card">
+              <div class="row-between">
+                <span class="row-gap"><input type="checkbox" id="accSel2" /> <strong>带货副号</strong></span>
+                <span class="badge warn">已过期</span>
+              </div>
+              <span class="tiny">授权已失效，点击下方即可续期</span>
+              <div class="row-gap">
+                <button id="accReauthBtn" type="button" class="action-btn primary" data-modal="acc-connect">重新授权</button>
+                <button type="button" class="action-btn danger" data-modal="acc-disconnect">断开连接</button>
+              </div>
+            </label>
+          </div>
+          <div class="row-between">
+            <span class="tiny">筛选无结果时提供直接复位入口</span>
+            <button type="button" class="action-btn">重置筛选</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. omnimux-analytics -->
+    <section id="scene-analytics" class="panel-card hidden">
+      <div class="grid-2">
+        <div class="sub-box">
+          <div class="row-between">
+            <h3 class="h3">改造前：假数据死按钮</h3>
+            <span class="badge warn">旧版</span>
+          </div>
+          <p class="muted">存在未实现「私信」页签；拉取失败后仍显示 7 张零值图表、虚假示例账号 `@omnimux_official（主账号）` 还有长期加载提示。</p>
+          <div class="item-card">
+            <p class="tiny">缺失导出和空状态翻译键；报错要求重启后端；中文语境混入整句英文图表标题及中点符号。</p>
+          </div>
+        </div>
+
+        <div class="sub-box">
+          <div class="row-between">
+            <h3 class="h3">改造后：失败态收口</h3>
+            <span class="badge ok">新版</span>
+          </div>
+          <div class="row-between">
+            <span class="h3">数据分析</span>
+            <div class="row-gap">
+              <button id="anaStateToggle" type="button" class="pill-btn" aria-pressed="false">模拟失败态</button>
+              <button id="anaExportBtn" type="button" class="action-btn">导出</button>
+            </div>
+          </div>
+          <div id="anaLoadedView" class="sub-box">
+            <div class="row-gap">
+              <button type="button" class="tab-btn" aria-selected="true">全部</button>
+              <button type="button" class="tab-btn" aria-selected="false">内容表现</button>
+              <button type="button" class="tab-btn" aria-selected="false">策略洞察</button>
+            </div>
+            <div class="kv-list">
+              <span class="kv-k">账号筛选</span><span class="kv-v">全部</span>
+              <span class="kv-k">更新状态</span><span class="kv-v">最近同步 2 分钟前</span>
+              <span class="kv-k">频率分档</span><span class="kv-v">1 至 5 篇每周</span>
+            </div>
+          </div>
+          <div id="anaEmptyView" class="empty-card hidden">
+            <strong>暂时无法加载数据，请点击重试</strong>
+            <span class="tiny">隐藏筛选栏以及 7 张空图表，同时禁用导出按钮，直接给出有效操作</span>
+            <div class="row-gap">
+              <button type="button" class="action-btn primary">重试</button>
+              <button type="button" class="action-btn">绑定账号</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. omnimux-publish -->
+    <section id="scene-publish" class="panel-card hidden">
+      <div class="grid-2">
+        <div class="sub-box">
+          <div class="row-between">
+            <h3 class="h3">改造前：误删丢稿隐患</h3>
+            <span class="badge warn">旧版</span>
+          </div>
+          <p class="muted">批量删除草稿直接执行无确认弹窗；编辑草稿点返回直接丢失已填内容；表格堆满英文表头以及 8 列空短横线。</p>
+          <div class="item-card">
+            <p class="tiny">排序表头为空函数；错误态和加载态未透传给表格；文案暴露内部字段名称。</p>
+          </div>
+        </div>
+
+        <div class="sub-box">
+          <div class="row-between">
+            <h3 class="h3">改造后：守卫可排列表</h3>
+            <span class="badge ok">新版</span>
+          </div>
+          <div class="row-between">
+            <span class="h3">内容发布</span>
+            <div class="row-gap">
+              <button id="pubUnsavedBtn" type="button" class="action-btn" data-modal="pub-unsaved">返回列表</button>
+              <button id="pubBatchDeleteBtn" type="button" class="action-btn danger" data-modal="pub-batch-delete">删除草稿</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>内容</th>
+                  <th>发布账号</th>
+                  <th>更新时间</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>新品首屏演示</td>
+                  <td>品牌主号</td>
+                  <td>10 分钟前</td>
+                  <td><span class="badge warn">草稿</span></td>
+                  <td><button type="button" class="action-btn">重试</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="row-between">
+            <span class="tiny">未登录状态直接给出登录按钮</span>
+            <button type="button" class="action-btn primary">登录账号</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. omnimux-pibrowse -->
+    <section id="scene-pibrowse" class="panel-card hidden">
+      <div class="grid-2">
+        <div class="sub-box">
+          <div class="row-between">
+            <h3 class="h3">改造前：裸操作风险高</h3>
+            <span class="badge warn">旧版</span>
+          </div>
+          <p class="muted">强制接管、重随机指纹、停止引擎全部无二次确认；回收站保留无效双「全部」下拉；全部弹窗只写「确认」且下载无法取消。</p>
+          <div class="item-card">
+            <p class="tiny">界面堆砌 Sidecar、FURY_SOCKET、ORK、Argon2id、gen 1 还有大段原始 JSON 文本。</p>
+          </div>
+        </div>
+
+        <div class="sub-box">
+          <div class="row-between">
+            <h3 class="h3">改造后：清晰安全守卫</h3>
+            <span class="badge ok">新版</span>
+          </div>
+          <div class="row-gap">
+            <button type="button" class="tab-btn" aria-selected="true">配置列表</button>
+            <button type="button" class="tab-btn" aria-selected="false">代理规则</button>
+            <button type="button" class="tab-btn" aria-selected="false">扩展团队</button>
+            <button type="button" class="tab-btn" aria-selected="false">运行环境</button>
+          </div>
+          <div class="kv-list">
+            <span class="kv-k">新建默认值</span><span class="kv-v">默认随机 ｜ 直连（不使用代理）</span>
+            <span class="kv-k">引擎下载</span><span class="kv-v">内置内核下载中 42% <button type="button" class="action-btn">取消下载</button></span>
+          </div>
+          <div class="row-gap">
+            <button type="button" class="action-btn danger" data-modal="pi-takeover">强制接管</button>
+            <button type="button" class="action-btn danger" data-modal="pi-reseed">重置指纹</button>
+            <button type="button" class="action-btn danger" data-modal="pi-stop-engine">停止引擎</button>
+          </div>
+          <details class="disclosure">
+            <summary>诊断详情</summary>
+            <pre class="raw-json">{ "engine": "running", "proxy": "direct" }</pre>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. omnimux-tiktok-selection -->
+    <section id="scene-tiktok" class="panel-card hidden">
+      <div class="grid-2">
+        <div class="sub-box">
+          <div class="row-between">
+            <h3 class="h3">改造前：原始文本墙</h3>
+            <span class="badge warn">旧版</span>
+          </div>
+          <p class="muted">素材工坊直接打印原始 JSON 数组，缺失生成视频预览；三闸创建阻塞无停止按钮；删除风险词直接提交无弹窗。</p>
+          <div class="item-card">
+            <p class="tiny">ConfirmModal 错传属性导致加载态和正文缺失；多处 Badge 错传 danger 导致失色。</p>
+          </div>
+        </div>
+
+        <div class="sub-box">
+          <div class="row-between">
+            <h3 class="h3">改造后：真实预览守卫</h3>
+            <span class="badge ok">新版</span>
+          </div>
+          <div class="item-card">
+            <div class="row-between">
+              <span class="h3">三闸筛选任务 108</span>
+              <div class="row-gap">
+                <span class="badge warn">二闸分析中</span>
+                <button type="button" class="action-btn danger">停止</button>
+              </div>
+            </div>
+            <div class="kv-list">
+              <span class="kv-k">销量增速</span><span class="kv-v">近 7 天较 28 天提升 2.4 倍</span>
+              <span class="kv-k">风险审查</span><span class="badge danger">低风险品牌冲突</span>
+            </div>
+          </div>
+          <div class="card-grid">
+            <div class="item-card">
+              <div class="media-thumb">产品首图预览</div>
+              <span class="tiny">首帧主图已就绪</span>
+            </div>
+            <div class="item-card">
+              <div class="media-thumb">带货视频预览</div>
+              <span class="tiny">结构化脚本（开场 / 卖点 / 镜头节拍）</span>
+            </div>
+          </div>
+          <div class="row-gap">
+            <button type="button" class="action-btn danger" data-modal="tt-delete-word">删除词条</button>
+            <button type="button" class="action-btn danger" data-modal="tt-reset">恢复默认</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Shared Modal Overlay -->
+  <div id="modalBackdrop" class="modal-backdrop" data-open="false" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-panel">
+      <h3 id="modalTitle" class="h3">确认操作</h3>
+      <p id="modalBody" class="muted"></p>
+      <div id="modalAlert" class="alert-box hidden"></div>
+      <div id="modalActions" class="row-between"></div>
+    </div>
+  </div>
+
+  <script>
+    const html = document.documentElement;
+    const themeBtn = document.getElementById('themeBtn');
+    const viewportBtn = document.getElementById('viewportBtn');
+    themeBtn.addEventListener('click', () => {
+      const next = html.dataset.theme === 'dark' ? 'light' : 'dark';
+      html.dataset.theme = next;
+      themeBtn.setAttribute('aria-pressed', String(next === 'light'));
+      themeBtn.textContent = next === 'light' ? '深色主题' : '浅色主题';
+    });
+    viewportBtn.addEventListener('click', () => {
+      const next = html.dataset.viewport === 'desktop' ? 'mobile' : 'desktop';
+      html.dataset.viewport = next;
+      viewportBtn.setAttribute('aria-pressed', String(next === 'mobile'));
+      viewportBtn.textContent = next === 'mobile' ? '桌面视图' : '窄屏视图';
+    });
+
+    const tabs = [...document.querySelectorAll('.tabs .tab-btn')];
+    const scenes = {
+      accounts: document.getElementById('scene-accounts'),
+      analytics: document.getElementById('scene-analytics'),
+      publish: document.getElementById('scene-publish'),
+      pibrowse: document.getElementById('scene-pibrowse'),
+      tiktok: document.getElementById('scene-tiktok'),
+    };
+    tabs.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.tab;
+        tabs.forEach((t) => t.setAttribute('aria-selected', String(t === btn)));
+        Object.entries(scenes).forEach(([id, el]) => el.classList.toggle('hidden', id !== key));
+      });
+    });
+
+    const anaToggle = document.getElementById('anaStateToggle');
+    const anaLoaded = document.getElementById('anaLoadedView');
+    const anaEmpty = document.getElementById('anaEmptyView');
+    const anaExport = document.getElementById('anaExportBtn');
+    anaToggle.addEventListener('click', () => {
+      const nextFail = anaEmpty.classList.contains('hidden');
+      anaEmpty.classList.toggle('hidden', !nextFail);
+      anaLoaded.classList.toggle('hidden', nextFail);
+      anaExport.disabled = nextFail;
+      anaToggle.setAttribute('aria-pressed', String(nextFail));
+      anaToggle.textContent = nextFail ? '正常数据态' : '模拟失败态';
+    });
+
+    const backdrop = document.getElementById('modalBackdrop');
+    const modalTitle = document.getElementById('modalTitle');
+    const modalBody = document.getElementById('modalBody');
+    const modalAlert = document.getElementById('modalAlert');
+    const modalActions = document.getElementById('modalActions');
+    let lastTrigger = null;
+
+    const MODAL_SPECS = {
+      'acc-connect': {
+        title: '连接 TikTok 账号',
+        body: '请在系统浏览器中完成授权，然后点击完成授权立即检测连接状态。',
+        buttons: [
+          { label: '取消', cls: 'action-btn', close: true },
+          { label: '完成授权', cls: 'action-btn primary', alert: '尚未检测到新授权账号，请在浏览器确认登录后重试。' },
+        ],
+      },
+      'acc-disconnect': {
+        title: '确认断开账号连接？',
+        body: '将清除本地登录态与授权凭据，但不会删除平台上的已发布作品。',
+        buttons: [
+          { label: '取消', cls: 'action-btn', close: true },
+          { label: '断开连接', cls: 'action-btn danger', close: true },
+        ],
+      },
+      'pub-unsaved': {
+        title: '保存未发布的草稿修改？',
+        body: '当前标题与视频参数尚未保存，直接返回会丢失本轮调整。',
+        buttons: [
+          { label: '继续编辑', cls: 'action-btn', close: true },
+          { label: '放弃修改', cls: 'action-btn danger', close: true },
+          { label: '保存并返回', cls: 'action-btn primary', close: true },
+        ],
+      },
+      'pub-batch-delete': {
+        title: '确认删除这 2 篇草稿？',
+        body: '仅移除选中的未发布草稿，已发布或正在处理的任务不受影响。',
+        buttons: [
+          { label: '取消', cls: 'action-btn', close: true },
+          { label: '删除草稿', cls: 'action-btn danger', close: true },
+        ],
+      },
+      'pi-takeover': {
+        title: '确认强制接管该配置？',
+        body: '当前由成员 Alice 占用，强行接管会中断对方正在运行的浏览器会话。',
+        buttons: [
+          { label: '取消', cls: 'action-btn', close: true },
+          { label: '强制接管', cls: 'action-btn danger', close: true },
+        ],
+      },
+      'pi-reseed': {
+        title: '确认重置浏览器指纹？',
+        body: '会生成全新的设备指纹参数，频繁更换可能触发目标站风控校验。',
+        buttons: [
+          { label: '取消', cls: 'action-btn', close: true },
+          { label: '重置指纹', cls: 'action-btn danger', close: true },
+        ],
+      },
+      'pi-stop-engine': {
+        title: '确认停止浏览器引擎？',
+        body: '将同时关闭所有运行中的浏览器窗口，请先保存网页未提交内容。',
+        buttons: [
+          { label: '取消', cls: 'action-btn', close: true },
+          { label: '停止引擎', cls: 'action-btn danger', close: true },
+        ],
+      },
+      'tt-delete-word': {
+        title: '确认删除该风险词条？',
+        body: '删除后后续选品筛选将不再拦截该词。',
+        buttons: [
+          { label: '取消', cls: 'action-btn', close: true },
+          { label: '删除词条', cls: 'action-btn danger', close: true },
+        ],
+      },
+      'tt-reset': {
+        title: '确认恢复默认选品设置？',
+        body: '会重置自定义提示词、排除类目与筛选阈值设置。',
+        buttons: [
+          { label: '取消', cls: 'action-btn', close: true },
+          { label: '恢复默认', cls: 'action-btn danger', close: true },
+        ],
+      },
+    };
+
+    function closeModal() {
+      backdrop.dataset.open = 'false';
+      modalAlert.classList.add('hidden');
+      lastTrigger?.focus?.();
+    }
+
+    function openModal(id, trigger) {
+      const spec = MODAL_SPECS[id];
+      if (!spec) return;
+      lastTrigger = trigger;
+      modalTitle.textContent = spec.title;
+      modalBody.textContent = spec.body;
+      modalAlert.classList.add('hidden');
+      modalAlert.textContent = '';
+      modalActions.innerHTML = '';
+      spec.buttons.forEach((b) => {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = b.cls;
+        el.textContent = b.label;
+        el.addEventListener('click', () => {
+          if (b.alert) {
+            modalAlert.textContent = b.alert;
+            modalAlert.classList.remove('hidden');
+            return;
+          }
+          if (b.close) closeModal();
+        });
+        modalActions.appendChild(el);
+      });
+      backdrop.dataset.open = 'true';
+      modalActions.querySelector('button')?.focus();
+    }
+
+    document.querySelectorAll('[data-modal]').forEach((el) => {
+      el.addEventListener('click', () => openModal(el.dataset.modal, el));
+    });
+    document.getElementById('accConnectBtn').addEventListener('click', (e) => openModal('acc-connect', e.currentTarget));
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && backdrop.dataset.open === 'true') closeModal();
+    });
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) closeModal();
+    });
+  </script>
+</body>
+</html>

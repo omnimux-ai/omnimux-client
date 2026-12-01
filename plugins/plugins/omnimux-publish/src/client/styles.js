@@ -141,7 +141,7 @@ const CSS = `
   padding: 9px 14px;
   border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.16));
-  background: var(--dsw-alias-bg-elevated, #1c1c1f);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary, #ffffff);
   font-size: 13px;
   line-height: 18px;

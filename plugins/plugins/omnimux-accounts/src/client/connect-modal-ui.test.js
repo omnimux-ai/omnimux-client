@@ -18,12 +18,12 @@ describe('ConnectModal UI & Geometry Contract', () => {
     assert.doesNotMatch(modalJsx, /PlatformChip/, 'PlatformChip should be replaced by official brand icon')
   })
 
-  it('renders platform grid, coming channels strip and row-oriented cards in styles.js', () => {
+  it('renders platform grid and row-oriented cards without unshipped coming channels in ConnectModal', () => {
     assert.match(STYLES, /\.omnimux-accounts-platform-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/)
     assert.match(STYLES, /\.omnimux-accounts-platform-btn\s*\{[^}]*flex-direction:\s*row;/)
     assert.match(STYLES, /\.omnimux-accounts-brand-icon\s*\{[^}]*width:\s*42px;/)
     assert.match(STYLES, /\.omnimux-accounts-brand-icon\s*\{[^}]*height:\s*42px;/)
-    assert.match(STYLES, /\.omnimux-accounts-coming-strip\s*\{/)
+    assert.doesNotMatch(modalJsx, /omnimux-accounts-coming-section/)
     assert.match(STYLES, /\.omnimux-accounts-modal-security\s*\{/)
   })
 

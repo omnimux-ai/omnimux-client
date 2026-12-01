@@ -46,7 +46,13 @@ export async function downloadAndVerifyFile(opts) {
   }
 
   try {
-    const response = await fetchImpl(opts.url, { redirect: 'follow' })
+    if (opts.signal?.aborted) {
+      throw new PibrowseError('download-cancelled', 'Download cancelled')
+    }
+    const response = await fetchImpl(opts.url, {
+      redirect: 'follow',
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    })
     if (!response.ok || !response.body) {
       throw new PibrowseError(
         'install-failed',
@@ -65,6 +71,9 @@ export async function downloadAndVerifyFile(opts) {
 
     try {
       for await (const chunk of response.body) {
+        if (opts.signal?.aborted) {
+          throw new PibrowseError('download-cancelled', 'Download cancelled')
+        }
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
         hash.update(buf)
         downloadedBytes += buf.length
@@ -114,6 +123,11 @@ export async function downloadAndVerifyFile(opts) {
     }
   } catch (err) {
     await rm(partPath, { force: true }).catch(() => {})
+    if (opts.signal?.aborted || (err && typeof err === 'object' && err.name === 'AbortError')) {
+      throw err instanceof PibrowseError && err.code === 'download-cancelled'
+        ? err
+        : new PibrowseError('download-cancelled', 'Download cancelled')
+    }
     throw err
   }
 }
@@ -133,12 +147,15 @@ export async function downloadAndVerifyFile(opts) {
  */
 export function createInstaller(opts) {
   const execFile = opts.execFileImpl ?? defaultExecFile
+  const downloadFile = opts.downloadFileImpl ?? downloadAndVerifyFile
   const state = {
     agent: { status: 'idle', progress: null, error: null, updatedAt: null },
     core: { status: 'idle', progress: null, error: null, updatedAt: null },
   }
   let agentInFlight = null
   let coreInFlight = null
+  let agentAbortController = null
+  let coreAbortController = null
 
   function getStatus() {
     return {
@@ -270,18 +287,23 @@ export function createInstaller(opts) {
     const asset = PINNED_UPSTREAM.assets[info.targetKey].dmg
     const dmgPath = join(opts.paths.downloadsDir, asset.filename)
 
+    agentAbortController = new AbortController()
+    const abortSignal = agentAbortController.signal
+
     agentInFlight = (async () => {
       state.agent = { status: 'downloading', progress: { downloadedBytes: 0, totalBytes: asset.sizeBytes, percent: 0 }, error: null, updatedAt: Date.now() }
       try {
-        const verified = await downloadAndVerifyFile({
+        const verified = await downloadFile({
           url: asset.url,
           destPath: dmgPath,
           expectedSha256: asset.sha256,
           fetchImpl: opts.fetchImpl,
+          signal: abortSignal,
           onProgress: (progress) => {
             state.agent = { status: 'downloading', progress, error: null, updatedAt: Date.now() }
           },
         })
+        agentAbortController = null
         state.agent = { status: 'extracting', progress: { downloadedBytes: verified.sizeBytes, totalBytes: verified.sizeBytes, percent: 100 }, error: null, updatedAt: Date.now() }
         try {
           await extractAgentFromDmg(verified.path, asset.appRelativeAgentPath, opts.paths.managedAgentPath)
@@ -302,14 +324,19 @@ export function createInstaller(opts) {
           probe,
         }
       } catch (err) {
-        state.agent = {
-          status: 'error',
-          progress: state.agent.progress,
-          error: err instanceof Error ? err.message : String(err),
-          updatedAt: Date.now(),
+        if ((err instanceof PibrowseError && err.code === 'download-cancelled') || (err && err.name === 'AbortError')) {
+          state.agent = { status: 'idle', progress: null, error: null, updatedAt: Date.now() }
+        } else {
+          state.agent = {
+            status: 'error',
+            progress: state.agent.progress,
+            error: err instanceof Error ? err.message : String(err),
+            updatedAt: Date.now(),
+          }
         }
         throw err
       } finally {
+        agentAbortController = null
         agentInFlight = null
       }
     })()
@@ -336,6 +363,8 @@ export function createInstaller(opts) {
 
     // Transition synchronously so background callers observe `downloading` immediately.
     state.core = { status: 'downloading', progress: { downloadedBytes: 0, totalBytes: asset.sizeBytes, percent: 0 }, error: null, updatedAt: Date.now() }
+    coreAbortController = new AbortController()
+    const abortSignal = coreAbortController.signal
 
     coreInFlight = (async () => {
       try {
@@ -343,15 +372,20 @@ export function createInstaller(opts) {
         if (!agentCheck.ok) {
           throw new PibrowseError('agent-not-installed', agentCheck.reason || 'Install or configure fury-agent before installing Chromium Core')
         }
-        const verified = await downloadAndVerifyFile({
+        if (abortSignal.aborted) {
+          throw new PibrowseError('download-cancelled', 'Download cancelled')
+        }
+        const verified = await downloadFile({
           url: asset.url,
           destPath: archivePath,
           expectedSha256: asset.sha256,
           fetchImpl: opts.fetchImpl,
+          signal: abortSignal,
           onProgress: (progress) => {
             state.core = { status: 'downloading', progress, error: null, updatedAt: Date.now() }
           },
         })
+        coreAbortController = null
         state.core = { status: 'extracting', progress: { downloadedBytes: verified.sizeBytes, totalBytes: verified.sizeBytes, percent: 100 }, error: null, updatedAt: Date.now() }
         const coreEnv = { ...process.env }
         delete coreEnv.FURY_API_PORT
@@ -378,14 +412,19 @@ export function createInstaller(opts) {
           chromiumVersion: PINNED_UPSTREAM.chromiumVersion,
         }
       } catch (err) {
-        state.core = {
-          status: 'error',
-          progress: state.core.progress,
-          error: err instanceof Error ? err.message : String(err),
-          updatedAt: Date.now(),
+        if ((err instanceof PibrowseError && err.code === 'download-cancelled') || (err && err.name === 'AbortError')) {
+          state.core = { status: 'idle', progress: null, error: null, updatedAt: Date.now() }
+        } else {
+          state.core = {
+            status: 'error',
+            progress: state.core.progress,
+            error: err instanceof Error ? err.message : String(err),
+            updatedAt: Date.now(),
+          }
         }
         throw err
       } finally {
+        coreAbortController = null
         coreInFlight = null
       }
     })()
@@ -410,12 +449,39 @@ export function createInstaller(opts) {
     }
   }
 
+  /**
+   * Abort active managed download(s) strictly while in the `downloading` phase.
+   * Never aborts extraction/install steps once archive verification has passed.
+   * @param {'agent' | 'core' | 'all'} [target='all']
+   */
+  function cancelInstall(target = 'all') {
+    const cancelled = []
+    if ((target === 'agent' || target === 'all') && state.agent.status === 'downloading' && agentAbortController) {
+      agentAbortController.abort()
+      agentAbortController = null
+      state.agent = { status: 'idle', progress: null, error: null, updatedAt: Date.now() }
+      cancelled.push('agent')
+    }
+    if ((target === 'core' || target === 'all') && state.core.status === 'downloading' && coreAbortController) {
+      coreAbortController.abort()
+      coreAbortController = null
+      state.core = { status: 'idle', progress: null, error: null, updatedAt: Date.now() }
+      cancelled.push('core')
+    }
+    return {
+      ok: true,
+      cancelled,
+      installer: getStatus(),
+    }
+  }
+
   return {
     getStatus,
     probeAgentBinary,
     extractAgentFromDmg,
     installAgent,
     installCore,
+    cancelInstall,
     clearCache,
   }
 }

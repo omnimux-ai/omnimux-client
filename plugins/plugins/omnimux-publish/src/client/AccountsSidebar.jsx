@@ -349,6 +349,20 @@ export function AccountsSidebar({ t }) {
     setPhase('need-login')
   }, [])
 
+  const handleSignIn = useCallback(() => {
+    const gate = typeof window !== 'undefined' ? window.__omnimuxAuth : undefined
+    if (gate && typeof gate.ensureLogin === 'function') {
+      gate.ensureLogin({
+        kind: 'explicit',
+        action: 'accounts',
+        reason: tRef.current('acct.needLogin'),
+        onSuccess: () => { void loadAccounts() },
+      })
+    } else {
+      void loadAccounts()
+    }
+  }, [loadAccounts])
+
   /** 仅打开确认框；取消/关闭不会发送 DELETE。 */
   const handleDisconnectRequest = useCallback((row) => {
     setDisconnectError('')
@@ -450,6 +464,9 @@ export function AccountsSidebar({ t }) {
           <>
             <div className="omnimux-publish-accounts-note">{t('acct.needLogin')}</div>
             <div className="omnimux-publish-accounts-note">{t('acct.needLogin.hint')}</div>
+            <Button variant="primary" size="sm" onClick={handleSignIn}>
+              {t('acct.login')}
+            </Button>
           </>
         ) : (
           <>
