@@ -352,6 +352,25 @@ for PROFILE in "${PROFILES[@]}"; do
     ensure_managed_kit
   fi
 
+  source_declares_dsh_ui_kit() {
+    node - "$1" <<'EOF'
+const fs = require('node:fs')
+const pkg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
+if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) {
+  throw new Error(`Invalid package manifest: ${process.argv[2]}`)
+}
+const deps = pkg.dependencies
+if (!deps || !Object.hasOwn(deps, 'dsh-ui-kit')) {
+  process.stdout.write('0')
+  process.exit(0)
+}
+if (typeof deps['dsh-ui-kit'] !== 'string' || deps['dsh-ui-kit'].trim().length === 0) {
+  throw new Error(`Invalid dsh-ui-kit dependency spec in ${process.argv[2]}`)
+}
+process.stdout.write('1')
+EOF
+  }
+
   # Validate every selected source and its stable-kit prerequisite before
   # materializing the first one, so a missing kit cannot leave a partial sync.
   for name in "${PROFILE_TARGET_PLUGINS[@]}"; do
@@ -360,7 +379,7 @@ for PROFILE in "${PROFILES[@]}"; do
       echo "✗ 源码缺失: $src" >&2
       exit 1
     fi
-    needs_kit=$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.stdout.write(typeof p.dependencies?.['dsh-ui-kit']==='string'&&p.dependencies['dsh-ui-kit'].startsWith('file:')?'1':'0')" "$src/package.json")
+    needs_kit=$(source_declares_dsh_ui_kit "$src/package.json")
     if [ "$needs_kit" = "1" ]; then
       ensure_managed_kit
     fi
@@ -389,7 +408,7 @@ EOF
   materialize_plugin_source() {
     local name="$1" src="$2" dst="$MANAGED_SOURCE_ROOT/$1"
     local needs_kit
-    needs_kit=$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.stdout.write(typeof p.dependencies?.['dsh-ui-kit']==='string'&&p.dependencies['dsh-ui-kit'].startsWith('file:')?'1':'0')" "$src/package.json")
+    needs_kit=$(source_declares_dsh_ui_kit "$src/package.json")
     mkdir -p "$dst"
     rsync -aL --delete \
       --exclude node_modules \
@@ -863,8 +882,14 @@ for (const name of plugins) {
   verifyPackedFiles(name, sourceRoot, installedRoot)
   if (sourcePackage.dependencies?.['dsh-ui-kit'] === 'file:../dsh-ui-kit') {
     const resolvedKitPackage = require.resolve('dsh-ui-kit/package.json', { paths: [installedRoot] })
-    if (!inside(fs.realpathSync(path.join(profile, 'node_modules')), resolvedKitPackage) || fingerprint(resolvedKitPackage) !== fingerprint(path.join(managedRoot, 'dsh-ui-kit', 'package.json'))) {
+    const managedKitDir = path.join(managedRoot, 'dsh-ui-kit')
+    const resolvedKitRoot = path.dirname(resolvedKitPackage)
+    if (!inside(profileModules, fs.realpathSync(resolvedKitPackage)) || fingerprint(resolvedKitPackage) !== fingerprint(path.join(managedKitDir, 'package.json'))) {
       throw new Error(`已安装包 dsh-ui-kit 解析错误: ${name}`)
+    }
+    const profileKitDir = path.join(profile, 'node_modules', 'dsh-ui-kit')
+    if (!isFile(path.join(profileKitDir, 'package.json')) || fs.realpathSync(resolvedKitRoot) !== fs.realpathSync(profileKitDir)) {
+      verifyPackedFiles('dsh-ui-kit', managedKitDir, resolvedKitRoot)
     }
   }
   console.log(`  ✓ 已核验 ${name}@${sourcePackage.version} ${entry} + ${packed.length} 个打包文件`)
