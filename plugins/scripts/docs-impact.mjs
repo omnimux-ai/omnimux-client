@@ -13,7 +13,6 @@ export const SUBSYSTEM_DOCUMENTS = {
 }
 
 const pickerPaths = [
-  /^app\/dsh-plugin-desktop\/src\/(?:native-file-picker[^/]*|electron-shell-generation\.ts|preload\.ts)$/,
   /^app\/dsh-desktop-next\/src\/(?:main|preload-app)\.ts$/,
   /^plugins\/packages\/dsh-ui-kit\/src\/native-file-picker[^/]*$/,
   /^(?:app\/docs\/architecture(?:\.en)?\.md|specs\/native-file-picker\.spec\.md)$/,

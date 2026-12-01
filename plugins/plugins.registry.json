@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-11-30T03:26:39.311Z",
+  "updatedAt": "2026-12-01T13:27:38.310Z",
   "topology": {
     "tiers": [
       {
@@ -23,9 +23,9 @@
       }
     ],
     "summary": {
-      "totalPlugins": 15,
-      "totalTools": 125,
-      "totalSeams": 11
+      "totalPlugins": 16,
+      "totalTools": 127,
+      "totalSeams": 13
     }
   },
   "plugins": [
@@ -337,6 +337,58 @@
       "path": "plugins/omnimux-assets"
     },
     {
+      "id": "omnimux-bots",
+      "name": "omnimux-bots",
+      "version": "0.1.0",
+      "tier": "tier-1-app",
+      "entrypoint": "src/index.js",
+      "status": "alpha",
+      "description": "在原生工作区旁打开 Bot 主对话和任务会话。",
+      "tags": [
+        "bot",
+        "workspace",
+        "session"
+      ],
+      "capabilities": {
+        "tools": [
+          {
+            "name": "omnimux_bot_start_task",
+            "summary": "从当前 Bot 的主对话新建任务并发送任务说明",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          }
+        ],
+        "seamsProvided": [
+          "omnimuxBots",
+          "omnimuxBotsClient"
+        ],
+        "seamsConsumed": [
+          "omnimuxHubEventClient"
+        ],
+        "slots": [
+          {
+            "target": "omnimux.bots.tree",
+            "componentPath": "src/client/tree.jsx"
+          },
+          {
+            "target": "sidebar.right.pane.tab",
+            "componentPath": "src/client/inspector.jsx"
+          }
+        ],
+        "storageDomains": [
+          "omnimux_bots"
+        ]
+      },
+      "dependencies": {
+        "requiredPlugins": [
+          "omnimux"
+        ],
+        "systemBinaries": []
+      },
+      "path": "plugins/omnimux-bots"
+    },
+    {
       "id": "omnimux-browser",
       "name": "omnimux-browser",
       "version": "0.1.0",
@@ -524,6 +576,13 @@
           {
             "name": "clip_recipe_save",
             "summary": "新建复刻配方，或凭 etag 更新已有配方",
+            "category": "clip",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "clip_recipe_export",
+            "summary": "从保存的剪辑工程时间轴反向导出复刻配方",
             "category": "clip",
             "isWriteOperation": true,
             "requiresAuth": false

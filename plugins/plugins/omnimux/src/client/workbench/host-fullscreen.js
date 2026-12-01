@@ -173,6 +173,41 @@ function resolveHostSetFocus() {
   return api && typeof api.setFocus === 'function' ? api.setFocus.bind(api) : null
 }
 
+/** 同帧微任务幂等守卫：防止同一次同步事件链里重复点击翻转按钮造成 `true → false → true` 抵消。 */
+const pendingModeClicks = new WeakMap()
+
+/** @param {Document | undefined} doc */
+function getPendingModeClick(doc) {
+  return doc && typeof doc === 'object' ? pendingModeClicks.get(doc) || null : null
+}
+
+/**
+ * 记录一次同帧待提交的模式按钮点击，并在微任务结束后释放，不阻断后续正常用户连点。
+ * @param {Document | undefined} doc
+ * @param {'push' | 'fullscreen'} target
+ * @param {Element | null} panel
+ */
+function recordPendingModeClick(doc, target, panel) {
+  if (!doc || typeof doc !== 'object') return
+  const entry = { target, panel: panel || null }
+  pendingModeClicks.set(doc, entry)
+  const schedule = typeof queueMicrotask === 'function'
+    ? queueMicrotask
+    : (fn) => Promise.resolve().then(fn)
+  schedule(() => {
+    if (pendingModeClicks.get(doc) === entry) {
+      pendingModeClicks.delete(doc)
+    }
+  })
+}
+
+/** 测试专用：清理同帧模式点击防重入状态。 */
+export function resetHostFullscreenGuardForTests(doc) {
+  if (doc && typeof doc === 'object') {
+    pendingModeClicks.delete(doc)
+  }
+}
+
 /**
  * 退出宿主右侧侧栏全屏。非全屏时是纯 no-op（返回 `false`，不产生点击）。
  *
@@ -183,10 +218,17 @@ function resolveHostSetFocus() {
 export function exitHostRightSidebarFullscreen(doc, deps = {}) {
   if (!isHostRightSidebarFullscreen(doc)) return false
 
+  const currentPanel = findHostRightPanel(doc)
+  const pending = getPendingModeClick(doc)
+  if (pending && pending.target === 'push' && (!pending.panel || !currentPanel || pending.panel === currentPanel)) {
+    return true
+  }
+
   const button = findHostFullscreenExitButton(doc)
   if (button) {
     try {
       button.click()
+      recordPendingModeClick(doc, 'push', currentPanel)
       return true
     } catch {
       // 点击抛错时走下面的降级动作。
@@ -244,10 +286,17 @@ export function findHostFullscreenEnterButton(doc) {
 export function enterHostRightSidebarFullscreen(doc, deps = {}) {
   if (isHostRightSidebarFullscreen(doc)) return false
 
+  const currentPanel = findHostRightPanel(doc)
+  const pending = getPendingModeClick(doc)
+  if (pending && pending.target === 'fullscreen' && (!pending.panel || !currentPanel || pending.panel === currentPanel)) {
+    return true
+  }
+
   const button = findHostFullscreenEnterButton(doc)
   if (button) {
     try {
       button.click()
+      recordPendingModeClick(doc, 'fullscreen', currentPanel)
       return true
     } catch {
       // 点击抛错时走下面的降级动作。

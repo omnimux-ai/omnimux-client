@@ -395,6 +395,28 @@ describe('auth-gate store', () => {
     assert.deepEqual(cancelled, ['cancelled'])
   })
 
+  it('keeps the onboarding dialog scoped to pending first-run requests', async () => {
+    const { gate, run } = install({ loggedIn: false })
+    const onboarding = { kind: 'explicit', reason: 'desktop-onboarding', keepOnRetry: true }
+
+    await gate.ensureLogin({ kind: 'explicit', reason: 'account' })
+    assert.notEqual(getSnapshot().onboarding, true)
+    await gate.ensureLogin(onboarding)
+    assert.equal(getSnapshot().onboarding, true)
+    gate.begin()
+    run.captured().onState('expired')
+    await gate.ensureLogin({ kind: 'explicit', reason: 'account' })
+    assert.equal(getSnapshot().reason, 'account')
+    assert.equal(getSnapshot().onboarding, true)
+    cancel()
+
+    await gate.ensureLogin(onboarding)
+    assert.equal(getSnapshot().onboarding, true)
+    cancel()
+    await gate.ensureLogin({ kind: 'explicit' })
+    assert.equal(getSnapshot().onboarding, false)
+  })
+
   it('resetting clears queued intents and returns to closed', async () => {
     const { gate, run } = install({ loggedIn: false })
     await gate.ensureLogin({ onSuccess: () => {} })

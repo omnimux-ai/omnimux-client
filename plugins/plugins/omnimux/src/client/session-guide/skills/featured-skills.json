@@ -155,9 +155,9 @@
       "title": "火柴人视频导演",
       "titleZh": "火柴人视频导演",
       "titleEn": "Stickman Video Director",
-      "summary": "将文案或主题改编为一分钟火柴人动画解说短片，输出六幕导演提案与跨幕锁定提示词。",
-      "summaryZh": "将文案或主题改编为一分钟火柴人动画解说短片，输出六幕导演提案与跨幕锁定提示词。",
-      "summaryEn": "Turn copy into a one-minute stick-figure explainer with a six-scene proposal and locked video prompts.",
+      "summary": "将文案改编为一分钟火柴人短片，输出六幕提案与提示词",
+      "summaryZh": "将文案改编为一分钟火柴人短片，输出六幕提案与提示词",
+      "summaryEn": "Turn copy into a 1-min stick-figure explainer with 6-scene prompts.",
       "category": "storytelling-script",
       "scenario": "scene-video",
       "tags": [

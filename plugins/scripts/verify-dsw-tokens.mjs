@@ -11,15 +11,12 @@
  *    只有这 8 张表里 `--dsw-*: value` 定义的 Token 才算全局运行时真源；不要只扫
  *    `design-platform.css`（会误杀 `--dsw-radius-*` / `--dsw-elevation-*` / `--dsw-font-*`）。
  *
- * 2. 双壳交集：产品仓有 `app/dsh-desktop-next`（活跃 Electron 壳，锁定 `@deepseek-ai/dsh-client-ui-theme@0.2.2-rc.5`，
- *    450 个 Token）与 `app/dsh-plugin-desktop`（冻结的 Cordis 插件壳，锁定 `0.2.1-rc.3`，403 个 Token；
- *    双版本交集 402 个 Token，当前插件对 rc.5 新增 48 个 Token 的引用为 0）。两者都依赖
- *    `@deepseek-ai/dsh-client-ui-theme` 与 `@deepseek-ai/dsh-web-app` 并加载同一套 Harness Web UI，
- *    因此交集就是上述 8 张运行时样式表（以活跃线 rc.5 的 450 Token 快照为白名单）。两壳自己的 native-ui
- *    样式（`dsh-desktop-next/src/native-ui/theme.css`、`dsh-plugin-desktop/src/native-ui/**`）
- *    与 `dsh-desktop-next/src/web-document.ts` 的启动态样式里出现的全部 `--dsw-*` 定义，
- *    经核对都是上游 8 张表的子集（新增于本地时只会被计入「插件作用域内本地定义」）。
- *    非运行时测试夹具/快照里的定义从不算真源。
+ * 2. 活跃桌面壳口径：产品仓仅保留单一活跃桌面壳 `app/dsh-desktop-next`（依赖通过 `dsh-version.json`
+ *    锁定的 `@deepseek-ai/dsh-client-ui-theme` 与 `@deepseek-ai/dsh-web-app`，共 450 个 Token），
+ *    运行时真源即上述 8 张运行时样式表（以 450 Token 快照为白名单）。桌面壳自身的 native-ui
+ *    样式（`dsh-desktop-next/src/native-ui/theme.css`）与 `dsh-desktop-next/src/web-document.ts`
+ *    启动态样式里出现的全部 `--dsw-*` 定义，经核对都是上游 8 张表的子集（新增于本地时只会被计入
+ *    「插件作用域内本地定义」）。非运行时测试夹具/快照里的定义从不算真源。
  *
  * 3. CI 约束：`quality-gate.yml` 的 `actions/checkout@v4` 未配置 `submodules: true`，
  *    CI 里没有 `app/deepseek-harness`。因此本门禁把上游真源固化为
@@ -729,7 +726,7 @@ export function writeAllowlist({ repoRoot = REPO_ROOT, allowlistPath = DEFAULT_A
   const generated = generateUpstreamAllowlist(repoRoot)
   const payload = {
     version: 1,
-    description: 'Runtime --dsw-* token truth extracted from the 8 ui-theme stylesheets both desktop shells inject (#264).',
+    description: 'Runtime --dsw-* token truth extracted from the 8 ui-theme stylesheets the desktop shell injects (#264).',
     source: {
       package: '@deepseek-ai/dsh-client-ui-theme',
       harnessCommit: generated.harnessCommit,

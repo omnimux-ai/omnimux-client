@@ -63,8 +63,9 @@ function findPanel(doc) {
 function measureEnv(doc) {
   const win = hostWindow(doc)
   const root = doc?.documentElement
-  const leftCollapsed = Boolean(root?.hasAttribute?.(LEFT_COLLAPSED_ATTR))
   const navRailWidth = readNavRailWidthPx(doc)
+  const inBusinessView = navRailWidth > 0 && root?.getAttribute?.('data-omnimux-nav-view') === 'business'
+  const leftCollapsed = Boolean(root?.hasAttribute?.(LEFT_COLLAPSED_ATTR)) || inBusinessView
   let leftRailRight = null
   if (!leftCollapsed) {
     try {
@@ -162,7 +163,7 @@ export function installCollapsedPanelFill(doc = typeof document !== 'undefined' 
     observer.observe(root, {
       attributes: true,
       subtree: true,
-      attributeFilter: [COLLAPSED_ATTR, LEFT_COLLAPSED_ATTR, 'data-omnimux-nav-rail-active', 'style', 'data-sidebar-right-open', 'data-sidebar-right-panel', 'hidden', 'aria-hidden'],
+      attributeFilter: [COLLAPSED_ATTR, LEFT_COLLAPSED_ATTR, 'data-omnimux-nav-rail-active', 'data-omnimux-nav-view', 'style', 'data-sidebar-right-open', 'data-sidebar-right-panel', 'hidden', 'aria-hidden'],
     })
   }
   let isApplying = false

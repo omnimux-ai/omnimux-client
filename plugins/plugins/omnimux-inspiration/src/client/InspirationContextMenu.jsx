@@ -72,7 +72,7 @@ export function hydrateCardMenuEntries(entries) {
       const next = {
         id: entry.id,
         label: entry.hint
-          ? <Tooltip label={entry.hint} side="bottom" delayMs={500} maxWidth={300} portal><span>{entry.label}</span></Tooltip>
+          ? <Tooltip label={entry.hint} side="bottom" delayMs={500} maxWidth={300} portal><span className="omx-menu-hint-target">{entry.label}</span></Tooltip>
           : entry.label,
         ...(entry.iconKey ? { icon: iconForKey(entry.iconKey) } : {}),
         ...(entry.shortcut ? { shortcut: entry.shortcut } : {}),

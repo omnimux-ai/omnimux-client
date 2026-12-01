@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Runtime --dsw-* token truth extracted from the 8 ui-theme stylesheets both desktop shells inject (#264).",
+  "description": "Runtime --dsw-* token truth extracted from the 8 ui-theme stylesheets the desktop shell injects (#264).",
   "source": {
     "package": "@deepseek-ai/dsh-client-ui-theme",
     "harnessCommit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",

@@ -35,7 +35,6 @@ export async function runLiveQa(args, { root = process.cwd(), now = () => Date.n
     report.evidenceDir = evidenceDir
     mkdirSync(evidenceDir, { recursive: true })
     const registry = await captureStageContracts(root)
-    if (stages.includes('studio')) registry.push(...await captureStageContracts(root, ['studio']))
     report.targets = registry.filter(entry => stages.includes(entry.stage))
     assert.ok(report.targets.length, 'Zero stage targets')
     report.assertions.push({ name: 'actual-sidebar-contracts', pass: true, count: report.targets.length })

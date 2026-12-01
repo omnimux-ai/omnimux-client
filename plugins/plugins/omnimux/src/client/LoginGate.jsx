@@ -10,7 +10,9 @@ import {
   describeLoginGate,
   runLoginGateIntent,
 } from './login-gate-view.js'
+import { OnboardingLoginDialog } from './OnboardingLoginDialog.jsx'
 import { injectHubStyles } from './styles.js'
+import { openAuthUrl as openVerificationUrl } from './use-omnimux-auth.js'
 
 function GateBrandLogo() {
   const { viewBox, inner } = parseLogoSvg(resolveHeroLogoSvg())
@@ -27,10 +29,6 @@ function GateBrandLogo() {
   )
 }
 
-function openVerificationUrl(url) {
-  if (typeof url === 'string' && url) window.open(url, '_blank', 'noopener,noreferrer')
-}
-
 /**
  * Unified Login gate modal. Renders only while the gate store is not
  * `closed`; otherwise returns null so it never occupies the stage or claims a
@@ -45,13 +43,13 @@ export function LoginGate({ t }) {
   const allowBackdropDismiss = view.phase !== 'starting' && view.phase !== 'waiting'
 
   useEffect(() => {
-    if (!view.visible || !allowBackdropDismiss) return undefined
+    if (!view.visible || !allowBackdropDismiss || gate.onboarding) return undefined
     const onKey = (event) => {
       if (event.key === 'Escape') cancel()
     }
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey) }
-  }, [view.visible, allowBackdropDismiss])
+  }, [view.visible, allowBackdropDismiss, gate.onboarding])
 
   if (!view.visible) return null
   if (typeof document === 'undefined' || !document.body) return null
@@ -64,6 +62,10 @@ export function LoginGate({ t }) {
 
   const onCta = () => {
     runLoginGateIntent(view, { begin, retry, openUrl: openVerificationUrl })
+  }
+
+  if (gate.onboarding) {
+    return <OnboardingLoginDialog t={t} view={view} failedDetail={failedDetail} onAction={onCta} onClose={() => { cancel() }} />
   }
 
   return createPortal(

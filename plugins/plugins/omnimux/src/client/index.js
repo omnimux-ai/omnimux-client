@@ -357,13 +357,6 @@ export function apply(ctx) {
     ctx.effect(() => installUserMessageAttachmentsEnhancer(document), 'omnimux: user message attachments enhancer')
     ctx.effect(() => installAssistantMessageMediaEnhancer(document), 'omnimux: assistant message media enhancer')
     ctx.effect(() => installPromptFenceGenerate(document), 'omnimux: prompt fence generate')
-    if (typeof ctx.inject === 'function') {
-      ctx.inject(['betterSidebar', 'sessions', 'uiConversation'], (inner) => {
-        const sidebar = inner.betterSidebar ?? inner.get?.('betterSidebar')
-        if (sidebar && typeof sidebar.registerTab === 'function') {
-        }
-      })
-    }
     ctx.inject(['commandUi', 'sessions'], (inner) => {
       guideSessions = inner.sessions
       inner.effect(() => {

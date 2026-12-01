@@ -88,7 +88,7 @@ Bot 插件直接复用 DS Bot 的 `threads.js`，固定于 `v0.4.3` 的提交 `5
 * **出品方**：DeepSeek AI 团队
 * **开源许可证**：[MIT License](https://opensource.org/licenses/MIT)
 * **在 OmniMux 中的定位**：
-  * OmniMux 的核心插件运行底座与 Agent 工具调用宿主（当前锁定 `0.2.1-rc.3`）；
+  * OmniMux 的核心插件运行底座与 Agent 工具调用宿主（当前锁定 `0.2.3-alpha.2`）；
   * OmniMux 严格遵循 DSH 插件规范开发，不修改 harness 核心源码，全量复用其沙箱、会话与上下文调度能力。
 * **致谢辞**：向 DeepSeek 团队开源如此卓越的 Agent 运行时与 Harness 架构致以崇高敬意！
 

@@ -2,6 +2,7 @@ import { getActiveClipSession, getActiveClipStageStore } from "../../../../stage
 import { notifyCanvasClose } from "../../../../CanvasBridge.js";
 import { useClipEditorActions } from "../../../../live/EditorSeat.jsx";
 import { ClipAiEditButton } from "../../../../live/ClipAiEditButton.jsx";
+import { ClipExportRecipeButton } from "../../../../recipes/ClipExportRecipeButton";
 import { ClipModeToggle } from "../../../../simple-mode/ClipModeToggle.jsx";
 import { ClipDrawerToggle } from "../../../../simple-mode/ClipDrawerToggle.jsx";
 import { useClipT } from "../../../../i18n/index.js";
@@ -44,6 +45,7 @@ import { clipNow } from "../../../../i18n/index.js";
 // Dialogs that only open on demand stay out of the editor chunk (bundle-budgets.json).
 const CompressDialog = lazy(() => import("./CompressDialog").then((m) => ({ default: m.CompressDialog })));
 const ExportDialog = lazy(() => import("./ExportDialog").then((m) => ({ default: m.ExportDialog })));
+const ClipExportRecipeDialog = lazy(() => import("../../../../recipes/ClipExportRecipeDialog").then((m) => ({ default: m.ClipExportRecipeDialog })));
 const ScreenRecorder = lazy(() => import("./ScreenRecorder").then((m) => ({ default: m.ScreenRecorder })));
 const ProjectPackageDialog = lazy(() => import("./ProjectPackageDialog").then((m) => ({ default: m.ProjectPackageDialog })));
 
@@ -68,6 +70,8 @@ export const Toolbar: React.FC<{ canvasMode?: boolean }> = ({ canvasMode: isCanv
   // Dialogs are fetched the first time they open and then stay mounted so their close animation still plays.
   const compressLatched = useLatch(isCompressOpen);
   const [isShareOpen, setIsShareOpen] = useState(false);
+  const [isExportRecipeOpen, setIsExportRecipeOpen] = useState(false);
+  const exportRecipeLatched = useLatch(isExportRecipeOpen);
   const importMedia = useProjectStore((state) => state.importMedia);
   // Export renders the chosen sequence (default: the active one) as if it were open.
   const exportSequenceId = useUIStore((state) => state.exportSequenceId);
@@ -301,6 +305,7 @@ export const Toolbar: React.FC<{ canvasMode?: boolean }> = ({ canvasMode: isCanv
         exportControl={<>
           <ClipModeToggle />
           <ClipAiEditButton />
+          <ClipExportRecipeButton compact disabled={!hasTimelineContent || !project?.id} onOpen={() => setIsExportRecipeOpen(true)} />
           {isDesktop ? <span className="mobile-native-export"><DesktopExportButton compact /></span> : <EditorExportControl
             state={exportState} disabled={!hasTimelineContent} compact onOpen={openExportDialog} onCancel={handleCancelExport} onDismissError={resetError} />}
         </>}
@@ -332,6 +337,11 @@ export const Toolbar: React.FC<{ canvasMode?: boolean }> = ({ canvasMode: isCanv
         <div data-toolbar-section="right" className="openreel-toolbar-right inline-flex items-center gap-2.5">
         <ClipModeToggle />
         <ClipAiEditButton />
+        <ClipExportRecipeButton
+          disabled={!hasTimelineContent || !project?.id}
+          style={isCanvasMode ? { WebkitAppRegion: "no-drag" } as React.CSSProperties : undefined}
+          onOpen={() => setIsExportRecipeOpen(true)}
+        />
         {isDesktop ? <DesktopExportButton /> : <EditorExportControl
           state={exportState} disabled={!hasTimelineContent} onOpen={openExportDialog}
           style={isCanvasMode ? { WebkitAppRegion: "no-drag" } as React.CSSProperties : undefined}
@@ -393,6 +403,16 @@ export const Toolbar: React.FC<{ canvasMode?: boolean }> = ({ canvasMode: isCanv
       {isShareOpen && (
         <Suspense fallback={null}>
           <ProjectPackageDialog onClose={() => setIsShareOpen(false)} />
+        </Suspense>
+      )}
+      {exportRecipeLatched && project?.id && (
+        <Suspense fallback={null}>
+          <ClipExportRecipeDialog
+            isOpen={isExportRecipeOpen}
+            onClose={() => setIsExportRecipeOpen(false)}
+            projectId={project.id}
+            defaultProjectName={project.name}
+          />
         </Suspense>
       )}
 

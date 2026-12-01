@@ -44,6 +44,13 @@ export function ClipEditorActions({ onExit, runtime, view, canvasImport, childre
   const media = runtime?.mediaHandoff
   const canBridgeMedia = Boolean(media && canCompose)
   const canRelinkMedia = Boolean(runtime?.session?.inspectMediaReconcile && canCompose)
+  const flushProject = useCallback(async () => {
+    const owner = runtime?.session?.getOwner?.()
+    if (!owner || typeof runtime?.session?.save !== 'function') {
+      return { persisted: false, synchronized: false, missing: true }
+    }
+    return await runtime.session.save(owner)
+  }, [runtime])
   const inspectMediaReconcile = useCallback(() => runtime?.session?.inspectMediaReconcile?.(), [runtime])
   const applyMediaReconcile = useCallback(actions => runtime?.session?.applyMediaReconcile?.(actions), [runtime])
   const captureMediaEditor = useCallback(() => media?.captureEditor(view.id), [media, view.id])
@@ -52,7 +59,7 @@ export function ClipEditorActions({ onExit, runtime, view, canvasImport, childre
     () => media?.getIncoming(view.id, view.mediaReturnId))
   const acknowledgeReturnedMedia = useCallback(id => media?.acknowledge(view.id, id), [media, view.id])
   return <EditorActionsContext.Provider value={{ onExit, compose, canCompose, canBridgeMedia, canRelinkMedia,
-    inspectMediaReconcile, applyMediaReconcile,
+    flushProject, inspectMediaReconcile, applyMediaReconcile,
     captureMediaEditor, openCanvasForMedia, returnedMedia, acknowledgeReturnedMedia, canvasImport }}>{children}</EditorActionsContext.Provider>
 }
 

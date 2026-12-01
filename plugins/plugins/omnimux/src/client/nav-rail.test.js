@@ -890,4 +890,211 @@ describe('nav-rail 固定左侧导航轨', () => {
       disposeRail()
     }
   })
+
+  it('全屏业务页（异步 toggleFullscreen）点击固定轨「首页」仅触发一次退出点击且恢复展开次级栏', async () => {
+    const { win, doc, frame } = setupDom()
+    const waitFor = async (predicate, timeoutMs = 800) => {
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline) {
+        if (predicate()) return
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      assert.fail('condition not met before timeout')
+    }
+    let activeRightTab = 'omnimux-market:plaza'
+    const rightPanel = doc.getElementById('official-right-panel')
+    rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+    rightPanel.setAttribute('data-sidebar-right-open', 'true')
+    const conv = doc.querySelector('[data-slot="conversation"]')
+    conv.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 800, right: 0, bottom: 800, x: 0, y: 0 })
+    doc.querySelector('#session-1')?.setAttribute('aria-selected', 'false')
+
+    const exitBtn = doc.createElement('button')
+    exitBtn.type = 'button'
+    exitBtn.setAttribute('data-sidebar-right-mode', 'push')
+    let toggleClicks = 0
+    // 模拟真实宿主 toggleFullscreen：首次点击排队到微任务翻转，若同帧连点两次则互相抵消保留 fullscreen
+    exitBtn.addEventListener('click', () => {
+      toggleClicks += 1
+      queueMicrotask(() => {
+        if (toggleClicks % 2 === 1) {
+          activeRightTab = null
+          rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+          rightPanel.removeAttribute('data-sidebar-right-open')
+          conv.getBoundingClientRect = () => ({ left: 316, top: 0, width: 900, height: 800, right: 1216, bottom: 800, x: 316, y: 0 })
+          doc.querySelector('#session-1')?.setAttribute('aria-selected', 'true')
+        } else {
+          rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+          rightPanel.setAttribute('data-sidebar-right-open', 'true')
+        }
+      })
+    })
+    rightPanel.appendChild(exitBtn)
+
+    const fakeSidebarRight = {
+      isExpanded: () => activeRightTab !== null,
+      active: () => (activeRightTab ? { id: activeRightTab, kind: activeRightTab } : null),
+    }
+    bindWorkbenchDeps({ sidebarRight: fakeSidebarRight })
+    win.__omnimuxWorkbench = { getSnapshot: () => ({ sessionId: 'session-1' }) }
+
+    const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: fakeSidebarRight }, notify: () => {} })
+    const disposeTopbar = installSidebarToggleTopbar(doc)
+    const disposeRail = installNavRail(doc)
+
+    try {
+      assert.equal(computeCurrentNavRailState(doc).view, 'business')
+      doc.querySelector('[data-omnimux-rail-item="home"]').click()
+      assert.equal(toggleClicks, 1, '回首页仅得调用 1 次宿主全屏切换，禁止同帧双重抵消')
+      await waitFor(() => rightPanel.getAttribute('data-sidebar-right-panel') === 'push' && doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR) === 'home')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, '回到首页后次级会话栏应保持展开，不得被 syncAll 误重收')
+
+      // 覆盖跨任务/rAF 延迟提交：进入全屏业务页后再次点首页，setTimeout(12ms) 延迟翻转期间同样不能误重收次级栏
+      activeRightTab = 'omnimux-market:plaza'
+      rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+      rightPanel.setAttribute('data-sidebar-right-open', 'true')
+      conv.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 800, right: 0, bottom: 800, x: 0, y: 0 })
+      doc.querySelector('#session-1')?.setAttribute('aria-selected', 'false')
+      await waitFor(() => doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR) === 'business')
+
+      const delayedExitBtn = doc.createElement('button')
+      delayedExitBtn.type = 'button'
+      delayedExitBtn.setAttribute('data-sidebar-right-mode', 'push')
+      let delayedClicks = 0
+      delayedExitBtn.addEventListener('click', () => {
+        delayedClicks += 1
+        setTimeout(() => {
+          activeRightTab = null
+          rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+          rightPanel.removeAttribute('data-sidebar-right-open')
+          conv.getBoundingClientRect = () => ({ left: 316, top: 0, width: 900, height: 800, right: 1216, bottom: 800, x: 316, y: 0 })
+          doc.querySelector('#session-1')?.setAttribute('aria-selected', 'true')
+        }, 12)
+      })
+      exitBtn.replaceWith(delayedExitBtn)
+
+      doc.querySelector('[data-omnimux-rail-item="home"]').click()
+      assert.equal(delayedClicks, 1)
+      await waitFor(() => doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR) === 'home')
+      await new Promise((r) => setTimeout(r, 20))
+      assert.equal(delayedClicks, 1)
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, '异步帧提交期间 syncAll 不得提前反悔折叠次级栏')
+    } finally {
+      delete win.__omnimuxWorkbench
+      disposeRail()
+      disposeTopbar()
+      disposeActivation()
+    }
+  })
+
+  it('处于 business 视图且次级栏被误展开时，syncAll 与监听自动自愈折叠', async () => {
+    const { doc, frame } = setupDom()
+    const waitFor = async (predicate, timeoutMs = 800) => {
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline) {
+        if (predicate()) return
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      assert.fail('condition not met before timeout')
+    }
+    let activeRightTab = 'omnimux-market:plaza'
+    const rightPanel = doc.getElementById('official-right-panel')
+    rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+    rightPanel.setAttribute('data-sidebar-right-open', 'true')
+    const conv = doc.querySelector('[data-slot="conversation"]')
+    conv.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 800, right: 0, bottom: 800, x: 0, y: 0 })
+    doc.querySelector('#session-1')?.setAttribute('aria-selected', 'false')
+
+    const fakeSidebarRight = {
+      isExpanded: () => activeRightTab !== null,
+      active: () => (activeRightTab ? { id: activeRightTab, kind: activeRightTab } : null),
+    }
+    bindWorkbenchDeps({ sidebarRight: fakeSidebarRight })
+    const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: fakeSidebarRight }, notify: () => {} })
+    const disposeRail = installNavRail(doc)
+
+    try {
+      await waitFor(() => doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR) === 'business' && frame.hasAttribute('data-sidebar-collapsed'))
+
+      // 模拟全屏失败但次级栏已被误展开：同在 business 视图应由 containerObserver 自愈再次折叠
+      frame.removeAttribute('data-sidebar-collapsed')
+      await waitFor(() => frame.hasAttribute('data-sidebar-collapsed'))
+      assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'business')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true, '滞留 business 态时必须自愈收起次级栏，防止左侧 280px 空洞')
+    } finally {
+      disposeRail()
+      disposeActivation()
+    }
+  })
+
+  it('切入 business 视图若官方侧栏 toggle 异步提交（微任务 / 12ms 帧），仅点击 1 次不二次抵消且落定后仍可自愈', async () => {
+    const waitFor = async (predicate, timeoutMs = 800) => {
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline) {
+        if (predicate()) return
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      assert.fail('condition not met before timeout')
+    }
+    for (const [modeName, scheduleCommit] of [
+      ['queueMicrotask', (fn) => queueMicrotask(fn)],
+      ['setTimeout(12ms)', (fn) => setTimeout(fn, 12)],
+    ]) {
+      const { doc, frame } = setupDom()
+      const origToggle = doc.querySelector('.toggle_qa')
+      const asyncToggle = origToggle.cloneNode(true)
+      origToggle.replaceWith(asyncToggle)
+
+      let sidebarClicks = 0
+      asyncToggle.addEventListener('click', () => {
+        sidebarClicks += 1
+        const targetNext = !frame.hasAttribute('data-sidebar-collapsed')
+        scheduleCommit(() => {
+          if (targetNext) frame.setAttribute('data-sidebar-collapsed', '')
+          else frame.removeAttribute('data-sidebar-collapsed')
+          asyncToggle.setAttribute('aria-label', targetNext ? '展开侧边栏' : '收起侧边栏')
+        })
+      })
+
+      let activeRightTab = null
+      const rightPanel = doc.getElementById('official-right-panel')
+      const conv = doc.querySelector('[data-slot="conversation"]')
+      const fakeSidebarRight = {
+        isExpanded: () => activeRightTab !== null,
+        active: () => (activeRightTab ? { id: activeRightTab, kind: activeRightTab } : null),
+      }
+      bindWorkbenchDeps({ sidebarRight: fakeSidebarRight })
+      const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: fakeSidebarRight }, notify: () => {} })
+      const disposeTopbar = installSidebarToggleTopbar(doc)
+      const disposeRail = installNavRail(doc)
+
+      try {
+        assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'home')
+
+        // 切换到全屏业务页，此时异步侧栏按钮在微任务 / 12ms 后才写入 data-sidebar-collapsed
+        activeRightTab = 'omnimux-market:plaza'
+        rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+        rightPanel.setAttribute('data-sidebar-right-open', 'true')
+        conv.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 800, right: 0, bottom: 800, x: 0, y: 0 })
+        doc.querySelector('#session-1')?.setAttribute('aria-selected', 'false')
+
+        await waitFor(() => frame.hasAttribute('data-sidebar-collapsed') && doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR) === 'business')
+        await new Promise((r) => setTimeout(r, 20))
+        assert.equal(sidebarClicks, 1, `${modeName}：rootObserver 重入不得再次点击异步折叠按钮造成抵消`)
+        assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true, `${modeName}：提交后次级栏必须保持折叠`)
+
+        // 落定之后外部误展开次级栏，守卫已随 shell 提交释放，必须立即自愈补回折叠
+        frame.removeAttribute('data-sidebar-collapsed')
+        await waitFor(() => frame.hasAttribute('data-sidebar-collapsed'))
+        assert.equal(sidebarClicks, 2, `${modeName}：落定后外部误展开应触发自愈折叠`)
+        assert.equal(frame.hasAttribute('data-sidebar-collapsed'), true)
+      } finally {
+        disposeRail()
+        disposeTopbar()
+        disposeActivation()
+        dom?.window.close()
+        dom = undefined
+      }
+    }
+  })
 })

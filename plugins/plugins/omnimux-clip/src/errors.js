@@ -184,6 +184,7 @@ export const CLIP_STATUS_BY_CODE = {
   'template-not-found': 404,
   'template-invalid': 400,
   'recipe-invalid': 400,
+  'recipe-extract-empty': 400,
   'recipe-not-found': 404,
   'recipe-conflict': 409,
   'asset-library-unavailable': 503,
