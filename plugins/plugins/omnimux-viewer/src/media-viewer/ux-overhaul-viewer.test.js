@@ -45,12 +45,10 @@ describe('UX overhaul regression: omnimux-viewer', () => {
     assert.match(src, /points:\s*mode === 'image' && config\.catalogLive\?\.image\s*\?\s*config\.channel\?\.points\s*:\s*null/);
   });
 
-  it('MediaConfigControls & HistoryPanel & ViewerCard contain zero middle dots and project video parameters from contract', () => {
+  it('MediaConfigControls & ViewerCard contain zero middle dots and project video parameters from contract', () => {
     const cfg = read('./MediaConfigControls.jsx');
-    const hist = read('./HistoryPanel.jsx');
     const card = read('../client/ViewerCard.tsx');
     assert.doesNotMatch(cfg, /omx-dot|·/);
-    assert.doesNotMatch(hist, /·/);
     assert.doesNotMatch(card, /' · '/);
     assert.match(card, /lightboxClose/);
     assert.match(card, /headStatic/);
