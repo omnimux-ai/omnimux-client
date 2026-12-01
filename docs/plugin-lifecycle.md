@@ -40,13 +40,13 @@
 
 1. 移除插件 `package.json` 中的 `"dsh.bundle.listedByDefault": false`，同时从 [plugin-lifecycle.json](../plugins/plugins/omnimux/src/plugin-lifecycle.json) 移除 `alpha` 门禁条目（若存在），并移除插件服务端 `apply()`（`src/index.js`）内独立的 `isProductionReleaseChannel()` 生产渠道提前返回守卫（若存在），防止前端入口已曝光而服务端工具或路由在生产渠道被跳过；按产品文案与市场规范补充市场卡片元数据（如 `plugins/plugins/omnimux-market/catalog`、`icons` 等）。
 2. 将插件从 `plugin-tiers.json` 的 `beta` 移入 `preview`。
-3. 验证 [市场索引生成](../app/scripts/build-plugin-index.mjs) 与 [索引核验](../app/scripts/verify-plugin-index.mjs) 结果，确认 `marketablePlugins()`、桌面侧栏展示以及生产渠道下服务端工具注册均一致可用。
+3. 运行 `corepack pnpm --dir plugins run build:all`、`node scripts/bundle-lock.mjs` 与 `node scripts/workspace-check.mjs --check`，并验证 [市场索引生成](../app/scripts/build-plugin-index.mjs) 与 [索引核验](../app/scripts/verify-plugin-index.mjs) 结果，确认 `marketablePlugins()`、桌面侧栏展示以及生产渠道下服务端工具注册均一致可用。
 
 ### 插件下线至 `retired`
 
 1. 删除 `plugins/plugins/<name>` 目录，并清理 `app/dsh-desktop-next/package.json` 中的依赖条目（若存在）以及 `plugin-lifecycle.json` 与同步脚本名单中的条目（若存在）。
 2. 在 `plugin-tiers.json` 将其移入 `retired`（桌面启动迁移逻辑 [preset-profile](../app/dsh-desktop-next/src/preset-profile.ts) 会继续识别退役插件名，禁止重新加入 `preview` / `beta` / `alpha`）。
-3. 若下线插件原属于随包分发的 `preview` 或 `beta`，同步更新 [bundle-lock.mjs](../scripts/bundle-lock.mjs)、[verify-app-local-plugins.mjs](../scripts/verify-app-local-plugins.mjs) 与 [verify-plugin-builds.mjs](../scripts/verify-plugin-builds.mjs) 中预期的桌面端 `omnimux*` 依赖数量，重新生成 `bundle.lock.json` 并运行对齐校验（`node scripts/workspace-check.mjs --check`）；若仅下线 `alpha` 插件，则无需改动桌面依赖与 `bundle.lock.json`，仅运行对齐校验即可。
+3. 若下线插件原属于随包分发的 `preview` 或 `beta`，同步更新 [bundle-lock.mjs](../scripts/bundle-lock.mjs)、[verify-app-local-plugins.mjs](../scripts/verify-app-local-plugins.mjs) 与 [verify-plugin-builds.mjs](../scripts/verify-plugin-builds.mjs) 中预期的桌面端 `omnimux*` 依赖数量；凡下线改动涉及桌面依赖或任意随包插件文件（包括清理中枢 `omnimux/src/plugin-lifecycle.json` 条目，即使下线的是 `alpha` 插件），均须视改动范围运行 `corepack pnpm --dir plugins run build:all`、重新生成 `bundle.lock.json`（`node scripts/bundle-lock.mjs`）并执行 `node scripts/workspace-check.mjs --check`。
 
 ## 验证入口
 
