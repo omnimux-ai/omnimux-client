@@ -151,11 +151,15 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       'omnimux-accounts',
       'omnimux-publish',
       'omnimux-analytics',
+      'omnimux-pibrowse',
+      'omnimux-tiktok-selection',
     ])
     assert.deepEqual(alphaToolPrefixes, [
       'omnimux_accounts_',
       'omnimux_publish_',
       'omnimux_analytics_',
+      'pibrowse_',
+      'tiktok_selection_',
     ])
   })
 

@@ -32,6 +32,8 @@ export function registerMoreMenuEntry(t) {
     if (!sidebar || typeof sidebar.registerExploreItem !== 'function') return false
     const off = sidebar.registerExploreItem({
       id: EXPLORE_ITEM_ID,
+      entryId: 'omnimux-pibrowse-entry',
+      pluginId: 'omnimux-pibrowse',
       label: resolveWorkbenchTitle(t),
       iconSvg: PIBROWSE_ICON_SVG,
       tabId: PIBROWSE_TAB_ID,

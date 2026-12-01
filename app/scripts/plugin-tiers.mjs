@@ -16,11 +16,12 @@
  *                   other plugin registers against (the sidebar). Removing one
  *                   breaks the rest, so it is not an optional choice.
  *   preview         preinstalled and listed in the market
- *   beta            internal testing: neither preinstalled nor listed
+ *   beta            internal testing: bundled with listedByDefault=false, neither preinstalled nor listed
+ *   alpha           local Dev R&D only: excluded from release app.asar, market index, and npm publish
  *   retired         no longer shipped; a stale reference must fail loudly
  */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -28,7 +29,7 @@ const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const TIERS_PATH = join(ROOT_DIR, 'config', 'plugin-tiers.json')
 
 /** Tier names in shipping order. */
-export const TIER_NAMES = ['infrastructure', 'preview', 'beta', 'retired']
+export const TIER_NAMES = ['infrastructure', 'preview', 'beta', 'alpha', 'retired']
 
 /**
  * Read and validate the tier file.
@@ -101,13 +102,22 @@ export function marketablePlugins(path = TIERS_PATH) {
 }
 
 /**
+ * Local Dev R&D-only plugins that must never enter release bundles, market index, or npm.
+ * @param {string} [path] - Override for tests.
+ * @returns {string[]}
+ */
+export function devOnlyPlugins(path = TIERS_PATH) {
+  return [...readPluginTiers(path).alpha]
+}
+
+/**
  * Plugins that must NOT be preinstalled or marketed.
  * @param {string} [path] - Override for tests.
  * @returns {string[]}
  */
 export function withheldPlugins(path = TIERS_PATH) {
   const tiers = readPluginTiers(path)
-  return [...tiers.beta, ...tiers.retired]
+  return [...tiers.beta, ...tiers.alpha, ...tiers.retired]
 }
 
 /**
@@ -117,7 +127,7 @@ export function withheldPlugins(path = TIERS_PATH) {
  * tier is exactly the drift this file exists to prevent.
  * @param {string} name - Plugin package name.
  * @param {string} [path] - Override for tests.
- * @returns {'infrastructure' | 'preview' | 'beta' | 'retired' | undefined}
+ * @returns {'infrastructure' | 'preview' | 'beta' | 'alpha' | 'retired' | undefined}
  */
 export function tierOf(name, path = TIERS_PATH) {
   const tiers = readPluginTiers(path)
@@ -125,4 +135,122 @@ export function tierOf(name, path = TIERS_PATH) {
     if (tiers[tier].includes(name)) return tier
   }
   return undefined
+}
+
+/**
+ * Validate cross-repo alignment between `app/config/plugin-tiers.json`,
+ * `app/dsh-desktop-next/package.json`, `plugins/plugins/*`, and runtime
+ * `plugins/plugins/omnimux/src/plugin-lifecycle.json`.
+ * @param {{ repoRoot?: string, tiersPath?: string }} [options]
+ * @returns {{ ok: boolean, problems: string[], tiers: Record<string, string[]> }}
+ */
+export function verifyPluginTierAlignment(options = {}) {
+  const repoRoot = options.repoRoot ?? resolve(ROOT_DIR, '..')
+  const tiersPath = options.tiersPath ?? join(repoRoot, 'app', 'config', 'plugin-tiers.json')
+  const tiers = readPluginTiers(tiersPath)
+  const problems = []
+
+  const desktopPkgPath = join(repoRoot, 'app', 'dsh-desktop-next', 'package.json')
+  const desktopPkg = JSON.parse(readFileSync(desktopPkgPath, 'utf8'))
+  const desktopDeps = new Set(Object.keys(desktopPkg.dependencies ?? {}))
+
+  const pluginsDir = join(repoRoot, 'plugins', 'plugins')
+  const localPlugins = new Map()
+  if (existsSync(pluginsDir)) {
+    for (const entry of readdirSync(pluginsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const pkgPath = join(pluginsDir, entry.name, 'package.json')
+      if (!existsSync(pkgPath)) continue
+      const manifest = JSON.parse(readFileSync(pkgPath, 'utf8'))
+      localPlugins.set(entry.name, manifest)
+    }
+  }
+
+  const lifecyclePath = join(pluginsDir, 'omnimux', 'src', 'plugin-lifecycle.json')
+  const lifecycle = existsSync(lifecyclePath) ? JSON.parse(readFileSync(lifecyclePath, 'utf8')) : {}
+
+  const bundledExpected = new Set([...tiers.infrastructure, ...tiers.preview, ...tiers.beta])
+  for (const name of bundledExpected) {
+    if (!desktopDeps.has(name)) {
+      problems.push(`${desktopPkgPath}: missing bundled dependency ${name} declared in plugin-tiers.json`)
+    }
+  }
+  for (const name of desktopDeps) {
+    if (name !== 'dsh-better-sidebar' && !name.startsWith('omnimux')) continue
+    if (!bundledExpected.has(name)) {
+      problems.push(`${desktopPkgPath}: unexpected bundled dependency ${name} outside infrastructure/preview/beta`)
+    }
+  }
+
+  const declaredLocal = new Set([...tiers.preview, ...tiers.beta, ...tiers.alpha])
+  for (const dirName of localPlugins.keys()) {
+    if (!declaredLocal.has(dirName)) {
+      problems.push(`plugins/plugins/${dirName}: undeclared in app/config/plugin-tiers.json`)
+    }
+  }
+
+  for (const name of tiers.preview) {
+    if (!localPlugins.has(name)) {
+      problems.push(`tiers.preview plugin ${name} is missing under plugins/plugins/${name}`)
+    }
+    if (lifecycle[name]?.stage === 'alpha') {
+      problems.push(`tiers.preview plugin ${name} cannot be marked stage=alpha in plugin-lifecycle.json`)
+    }
+  }
+
+  for (const name of tiers.beta) {
+    const manifest = localPlugins.get(name)
+    if (!manifest) {
+      problems.push(`tiers.beta plugin ${name} is missing under plugins/plugins/${name}`)
+      continue
+    }
+    if (manifest.dsh?.bundle?.listedByDefault !== false) {
+      problems.push(`tiers.beta plugin ${name} must set dsh.bundle.listedByDefault=false`)
+    }
+  }
+
+  for (const name of tiers.alpha) {
+    if (desktopDeps.has(name)) {
+      problems.push(`tiers.alpha plugin ${name} must NOT be in app/dsh-desktop-next/package.json dependencies`)
+    }
+    const manifest = localPlugins.get(name)
+    if (!manifest) {
+      problems.push(`tiers.alpha plugin ${name} is missing under plugins/plugins/${name}`)
+      continue
+    }
+    if (manifest.private !== true) {
+      problems.push(`tiers.alpha plugin ${name} must set private=true in package.json`)
+    }
+    if (manifest.dsh?.bundle?.listedByDefault !== false) {
+      problems.push(`tiers.alpha plugin ${name} must set dsh.bundle.listedByDefault=false`)
+    }
+    if (lifecycle[name]?.stage !== 'alpha') {
+      problems.push(`tiers.alpha plugin ${name} must set stage=alpha in plugins/plugins/omnimux/src/plugin-lifecycle.json`)
+    }
+  }
+
+  for (const name of tiers.retired) {
+    if (desktopDeps.has(name)) {
+      problems.push(`tiers.retired plugin ${name} must NOT be in app/dsh-desktop-next/package.json dependencies`)
+    }
+    if (localPlugins.has(name)) {
+      problems.push(`tiers.retired plugin ${name} still exists under plugins/plugins/${name}`)
+    }
+  }
+
+  return { ok: problems.length === 0, problems, tiers }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes('--check')) {
+    const report = verifyPluginTierAlignment()
+    if (!report.ok) {
+      for (const problem of report.problems) console.error(`plugin-tiers: ${problem}`)
+      process.exitCode = 1
+    } else {
+      console.log(
+        `plugin-tiers: OK (${report.tiers.preview.length} preview, ${report.tiers.beta.length} beta, ${report.tiers.alpha.length} alpha, ${report.tiers.retired.length} retired)`,
+      )
+    }
+  }
 }

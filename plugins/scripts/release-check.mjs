@@ -113,8 +113,41 @@ export function parseArguments(argv) {
  * @param {string} repoRoot
  * @returns {string[]}
  */
+/**
+ * 读取根目录 `app/config/plugin-tiers.json` 中不允许发 npm 的档位（alpha / retired）。
+ * 临时单测仓库目录没有 tiers 文件时返回空 Map；文件存在时校验 schema 结构。
+ * @param {string} repoRoot
+ * @param {(path: string) => string} [readFile]
+ * @returns {Map<string, 'alpha'|'retired'>}
+ */
+export function readNonPublishableTierPlugins(repoRoot, readFile = path => readFileSync(path, 'utf8')) {
+  const blocked = new Map()
+  let raw
+  try {
+    raw = readFile(join(repoRoot, 'app', 'config', 'plugin-tiers.json'))
+  } catch {
+    return blocked
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return blocked
+  }
+  const tiers = parsed?.tiers
+  if (!tiers || typeof tiers !== 'object') return blocked
+  for (const tier of ['alpha', 'retired']) {
+    if (!Array.isArray(tiers[tier])) continue
+    for (const name of tiers[tier]) {
+      if (typeof name === 'string' && name) blocked.set(name, tier)
+    }
+  }
+  return blocked
+}
+
 export function listPublishablePackages(repoRoot) {
   const pluginsRoot = join(repoRoot, 'plugins', 'plugins')
+  const nonPublishable = readNonPublishableTierPlugins(repoRoot)
   let entries
   try {
     entries = readdirSync(pluginsRoot, { withFileTypes: true })
@@ -125,9 +158,15 @@ export function listPublishablePackages(repoRoot) {
     .filter(entry => entry.isDirectory())
     .map(entry => entry.name)
     .filter(name => {
+      if (nonPublishable.has(name)) return false
       try {
         const manifest = JSON.parse(readFileSync(join(pluginsRoot, name, 'package.json'), 'utf8'))
-        return manifest.private !== true && typeof manifest.name === 'string' && manifest.name.startsWith(PUBLISHABLE_NAME_PREFIX)
+        return (
+          manifest.private !== true
+          && !nonPublishable.has(manifest.name)
+          && typeof manifest.name === 'string'
+          && manifest.name.startsWith(PUBLISHABLE_NAME_PREFIX)
+        )
       } catch {
         return false
       }
@@ -223,6 +262,15 @@ export function runReleaseCheck({ packageDir, repoRoot, allowPublished = false, 
   }
   if (manifest) {
     const problems = checkManifest({ manifest, packageDir, remoteUrl: deps.gitRemoteUrl() })
+    if (manifest.private === true) {
+      problems.push(`${manifest.name ?? packageDir} 声明了 private: true，不得发布到 npm`)
+    }
+    const nonPublishable = readNonPublishableTierPlugins(repoRoot, deps.readFile)
+    const dirName = packageDir.split('/').filter(Boolean).pop()
+    const blockedTier = nonPublishable.get(manifest.name) ?? (dirName ? nonPublishable.get(dirName) : undefined)
+    if (blockedTier) {
+      problems.push(`${manifest.name ?? dirName} 处于 plugin-tiers.${blockedTier} 档位，不得发布到 npm`)
+    }
     if (problems.length === 0) {
       add('manifest', 'pass', `${manifest.name}@${manifest.version}（name/version/repository 完整）`)
     } else {

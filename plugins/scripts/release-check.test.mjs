@@ -186,6 +186,8 @@ test('listPublishablePackages returns an empty list when the plugin tree is abse
 test('every publishable package in this repository carries publishable metadata and semver-only runtime deps', () => {
   const packageDirs = listPublishablePackages(REPO_ROOT)
   assert.ok(packageDirs.length >= 12, `expected at least 12 publishable packages, got ${packageDirs.length}`)
+  assert.equal(packageDirs.includes('plugins/plugins/omnimux-pibrowse'), false, 'alpha plugin must be excluded from npm list')
+  assert.equal(packageDirs.includes('plugins/plugins/omnimux-tiktok-selection'), false, 'alpha plugin must be excluded from npm list')
   for (const packageDir of packageDirs) {
     const manifest = JSON.parse(readFileSync(join(REPO_ROOT, packageDir, 'package.json'), 'utf8'))
     assert.deepEqual(
@@ -314,4 +316,41 @@ test('formatResults renders one pass/fail/skip line per check', () => {
     { status: 'info', message: 'note' },
   ]).split('\n')
   assert.deepEqual(lines, ['✓ ok', '✗ broken', '- skipped', 'ℹ note'])
+})
+
+test('runReleaseCheck rejects private packages and alpha/retired tiers explicitly', () => {
+  const tiersJson = JSON.stringify({
+    tiers: {
+      infrastructure: ['dsh-better-sidebar'],
+      preview: ['omnimux'],
+      beta: ['omnimux-accounts'],
+      alpha: ['omnimux-pibrowse'],
+      retired: ['omnimux-forms'],
+    },
+  })
+  const result = runReleaseCheck({
+    packageDir: 'plugins/plugins/omnimux-pibrowse',
+    repoRoot: '/repo',
+    deps: {
+      ...makeDeps(),
+      readFile: (path) => {
+        if (path.endsWith('plugin-tiers.json')) return tiersJson
+        return JSON.stringify({
+          name: 'omnimux-pibrowse',
+          version: '0.1.0',
+          private: true,
+          repository: {
+            type: 'git',
+            url: 'git+https://github.com/omnimux-ai/omnimux-client.git',
+            directory: 'plugins/plugins/omnimux-pibrowse',
+          },
+        })
+      },
+    },
+  })
+  assert.equal(result.ok, false)
+  assert.deepEqual(failedIds(result), ['manifest', 'manifest'])
+  const messages = result.results.filter(item => item.status === 'fail').map(item => item.message)
+  assert.ok(messages.some(msg => msg.includes('private: true')))
+  assert.ok(messages.some(msg => msg.includes('plugin-tiers.alpha')))
 })

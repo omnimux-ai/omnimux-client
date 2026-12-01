@@ -10,7 +10,7 @@
     "note": { "type": "string" },
     "tiers": {
       "type": "object",
-      "required": ["infrastructure", "preview", "beta", "retired"],
+      "required": ["infrastructure", "preview", "beta", "alpha", "retired"],
       "additionalProperties": false,
       "properties": {
         "infrastructure": {
@@ -28,6 +28,12 @@
         "beta": {
           "type": "array",
           "description": "Internal testing. Not preinstalled, not listed in the market; installable only by an explicit user action.",
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "uniqueItems": true
+        },
+        "alpha": {
+          "type": "array",
+          "description": "Local Dev R&D only. Must remain private, excluded from release app.asar, market index, and npm publish.",
           "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
           "uniqueItems": true
         },

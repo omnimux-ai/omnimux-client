@@ -88,6 +88,8 @@ test('built lib/client.js wraps omnimux-pibrowse module factory and registers si
   const dispose = loadedModule.registerMoreMenuEntry((k) => (k === 'nav' ? '指纹浏览器' : k))
   assert.equal(registered.length, 1)
   assert.equal(registered[0].id, 'pibrowse')
+  assert.equal(registered[0].entryId, 'omnimux-pibrowse-entry')
+  assert.equal(registered[0].pluginId, 'omnimux-pibrowse')
   assert.equal(registered[0].label, '指纹浏览器')
   assert.equal(registered[0].tabId, 'omnimux-pibrowse:workbench')
   assert.match(registered[0].iconSvg, /^<svg\b/)

@@ -20,6 +20,7 @@ import {
   getConvergedRowsForTests,
   getPinnedRowsForTests,
   installSidebarGlobal,
+  isAlphaExploreItem,
   resetSidebarCoordinatorForTests,
   resolveExploreMenuItems,
   setReleaseChannelForTests,
@@ -372,6 +373,20 @@ test('发布渠道过滤：开发版保留全部入口，正式版只过滤 Alph
   const prod = filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'production')
   assert.deepEqual(prod.map((item) => item.label), ['应用', '图像生成', '视频剪辑'])
   assert.equal(resolveExploreMenuItems().length, EXPLORE_MENU_ITEMS.length, '开发版默认渠道返回全部入口')
+
+  const localAlphaItems = [
+    { id: 'pibrowse', label: '指纹浏览器', tabId: 'omnimux-pibrowse:workbench' },
+    { id: 'tiktok-selection', label: '跟爆选品', tabId: 'omnimux-tiktok-selection:workbench' },
+    { id: 'omnimux-clip', label: '视频剪辑', tabId: 'omnimux-clip:workbench' },
+  ]
+  assert.equal(isAlphaExploreItem(localAlphaItems[0]), true)
+  assert.equal(isAlphaExploreItem(localAlphaItems[1]), true)
+  assert.equal(isAlphaExploreItem(localAlphaItems[2]), false)
+  assert.deepEqual(
+    filterExploreItemsForChannel(localAlphaItems, 'production').map((item) => item.id),
+    ['omnimux-clip'],
+    '仅传 tabId 的本地 Alpha 插件入口也必须在正式版过滤',
+  )
 })
 
 test('正式版渠道：Alpha 行注册不创建元素、不进收敛集合，菜单只剩非 Alpha 项', async () => {
@@ -418,6 +433,10 @@ test('侧栏全局 seam 暴露 Alpha 判定与统一说明，供插件自注册�
   const api = SIDEBAR_GLOBAL()
   assert.equal(typeof api.isAlphaEntry, 'function', '必须暴露 isAlphaEntry')
   assert.equal(api.isAlphaEntry('omnimux-accounts-entry'), true, 'accounts 已在 lifecycle 列为 Alpha')
+  assert.equal(api.isAlphaEntry('omnimux-pibrowse'), true, '指纹浏览器（omnimux-pibrowse）已在 lifecycle 列为 Alpha')
+  assert.equal(api.isAlphaEntry('omnimux-pibrowse-entry'), true, '指纹浏览器入口 id 已列为 Alpha')
+  assert.equal(api.isAlphaEntry('omnimux-tiktok-selection'), true, '跟爆选品（omnimux-tiktok-selection）已在 lifecycle 列为 Alpha')
+  assert.equal(api.isAlphaEntry('omnimux-tiktok-selection-entry'), true, '跟爆选品入口 id 已列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-device'), true, '手机管理（omnimux-device）已列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-device-entry'), true, '手机管理入口 id 已列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-social-harvest'), false, '社交采收（omnimux-social-harvest）已下线移除')
