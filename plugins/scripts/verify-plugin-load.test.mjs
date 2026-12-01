@@ -42,6 +42,13 @@ test('fixture plugin with declared inject passes', async () => {
   assert.deepEqual(failures, [])
 })
 
+test('the Bot host entry can load with a storage global and the Agent registry', async () => {
+  const pkg = discoverPlugins().find(entry => entry.name === 'omnimux-bots')
+  assert.ok(pkg?.hostEntry, 'the Bot host entry must be available')
+  const failures = await checkPackage({ ...pkg, clientEntry: undefined, clientDeclared: false })
+  assert.deepEqual(failures, [])
+})
+
 test('normalizeInject handles array and object forms', () => {
   assert.deepEqual(normalizeInject(['a', 'b']), ['a', 'b'])
   assert.deepEqual(normalizeInject({ a: null, b: { required: false } }), ['a', 'b'])

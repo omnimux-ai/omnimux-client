@@ -280,6 +280,10 @@ describe('auth http dispatcher', () => {
           assert.deepEqual(deps, ['webServer', 'connection'])
           return // This HTTP-only fixture has no connection service.
         }
+        if (deps[0] === 'webServer' && deps.includes('omnimuxBots')) {
+          assert.deepEqual(deps, ['webServer', 'omnimuxBots'])
+          return // This HTTP-only fixture has no Bot domain service.
+        }
         if (deps[0] === 'webServer') {
           assert.deepEqual(deps, ['webServer'])
           callback({
@@ -396,6 +400,10 @@ describe('auth http dispatcher', () => {
         if (deps.includes('connection')) {
           assert.deepEqual(deps, ['webServer', 'connection'])
           return // This HTTP-only fixture has no connection service.
+        }
+        if (deps[0] === 'webServer' && deps.includes('omnimuxBots')) {
+          assert.deepEqual(deps, ['webServer', 'omnimuxBots'])
+          return // This HTTP-only fixture has no Bot domain service.
         }
         if (deps[0] === 'webServer') {
           assert.deepEqual(deps, ['webServer'])

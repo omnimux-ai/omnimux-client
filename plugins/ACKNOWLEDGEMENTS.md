@@ -75,6 +75,12 @@ OmniMux 的诞生与演进离不开全球开源社区与先锋项目的杰出贡
 
 ---
 
+### 7. `omnimux-bots`（Bot 会话与任务）
+
+Bot 插件直接复用 DS Bot 的 `threads.js`，固定于 `v0.4.3` 的提交 `5a9dc8d3dc9e2dc22679a97e7028476ace62640c`。线程模块使用 Apache-2.0，保留了 Fei2411 和 DS Bot 贡献者的版权声明。[DS Bot 源码](https://github.com/Fei-Craft/DS-Bot/tree/5a9dc8d3dc9e2dc22679a97e7028476ace62640c) [许可](plugins/omnimux-bots/src/vendor/LICENSE) [NOTICE](plugins/omnimux-bots/src/vendor/NOTICE)
+
+---
+
 ## 二、底层宿主与核心基础设施 (Core Host & Infrastructure)
 
 ### 1. DeepSeek Harness (DSH)

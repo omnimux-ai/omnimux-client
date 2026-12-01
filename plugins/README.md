@@ -18,6 +18,8 @@
 
 已有账号、发布、运营分析等插件保留其技术职责，但不因存在源码而成为当前对外承诺。安装阶段以[插件生命周期清单](plugins/omnimux/src/plugin-lifecycle.json)为准，真实可用性以能力记录及当前验收为准，不维护第二份正式可用徽章或素材数量表。
 
+内测插件 `omnimux-bots` 在首页工作区旁提供 Bot 主对话与任务，使用同一个 DSH 对话界面。[Bot 插件说明](plugins/omnimux-bots/README.md)
+
 ## 文档入口
 
 | 需要了解什么 | 入口 |

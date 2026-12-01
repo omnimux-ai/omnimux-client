@@ -1,0 +1,73 @@
+import { createBotClient, bindComposerBlocks, ownSession } from './store.js'
+import { BotDetailsAction, BotTree } from './tree.jsx'
+import { BotInspector } from './inspector.jsx'
+import { NS, zh, en } from './locales.js'
+import { bindBotConversationPresentation } from './conversation-presentation.js'
+import styles from './styles.css'
+
+export const name = 'omnimux-bots'
+export const inject = ['slots', 'locale', 'uiWorkspace', 'omnimuxHubEventClient']
+const TAB = 'omnimux-bot-details'
+
+export function apply(ctx) {
+  const t = ctx.locale.bind(NS)
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'omnimux-bots: translations')
+  ctx.effect(() => {
+    const el = document.createElement('style')
+    el.textContent = styles
+    document.head.append(el)
+    return () => el.remove()
+  }, 'omnimux-bots: styles')
+  const client = createBotClient({ fetcher: globalThis.fetch, events: ctx.omnimuxHubEventClient })
+  const dispose = ctx.reflect.provide('omnimuxBotsClient', client)
+  ctx.effect(() => () => {
+    client.dispose()
+    void dispose()
+  }, 'omnimux-bots: client store')
+  const openSession = sessionId => ctx.uiWorkspace.openSession(sessionId)
+  const injectData = () => ({ hooks: { bots: client }, run: client.run, refresh: client.refresh, openSession })
+  ctx.effect(() => ctx.slots.inject('omnimux.bots.tree', () => ctx.slots.register({
+    name: 'omnimux.bots.tree', id: 'omnimux-bots', locale: NS, inject: injectData,
+  }, BotTree)), 'omnimux-bots: sidebar tree')
+  ctx.inject(['conversation'], scope => {
+    scope.effect(() => bindComposerBlocks(client, scope.conversation.blocks, scope.locale, () => t('blocked')), 'omnimux-bots: composer blocks')
+  })
+  ctx.inject(['uiConversation', 'sessions', 'sidebarRight'], scope => {
+    scope.effect(() => bindBotConversationPresentation(client, scope), 'omnimux-bots: native conversation presentation')
+  })
+  ctx.inject(['sidebarRight', 'sidebarRightTabs'], scope => {
+    const sidebar = scope.sidebarRight
+    let pendingDetails
+    function showDetails(sessionId) {
+      if (sidebar.mounted.getSnapshot() !== sessionId || !ownSession(client.getSnapshot().bots, sessionId)) return
+      sidebar.openContent(TAB, { sessionId }, { key: sessionId, destination: 'sidebar' })
+    }
+    function navigate(sessionId, { details, from } = {}) {
+      const mounted = sidebar.mounted.getSnapshot()
+      if (mounted === sessionId || (from !== undefined && mounted !== from)) return
+      pendingDetails = details ? { from, sessionId } : undefined
+      openSession(sessionId)
+    }
+    function revealPendingDetails(sessionId) {
+      if (pendingDetails?.sessionId !== sessionId || sidebar.mounted.getSnapshot() !== sessionId) return
+      pendingDetails = undefined
+      showDetails(sessionId)
+    }
+    scope.effect(() => sidebar.mounted.subscribe(() => {
+      const id = sidebar.mounted.getSnapshot()
+      if (pendingDetails && id !== undefined && id !== pendingDetails.sessionId && id !== pendingDetails.from) {
+        pendingDetails = undefined
+      }
+    }), 'omnimux-bots: pending inspector navigation')
+    scope.effect(() => scope.sidebarRightTabs.register({ id: TAB, kind: TAB, title: () => t('details') }), 'omnimux-bots: inspector type')
+    scope.effect(() => scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
+      name: 'sidebar.right.pane.tab', key: TAB, locale: NS, inject: () => ({ ...injectData(), openSession: navigate }),
+    }, BotInspector)), 'omnimux-bots: inspector body')
+    scope.effect(() => scope.slots.inject('conversation.session.header.actions', () => scope.slots.register({
+      name: 'conversation.session.header.actions', id: TAB, locale: NS,
+      inject: sessionId => ({
+        hooks: { bots: client }, sessionId, openDetails: () => showDetails(sessionId), revealPendingDetails,
+      }),
+    }, BotDetailsAction)), 'omnimux-bots: conversation action')
+  })
+}

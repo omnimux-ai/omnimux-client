@@ -536,18 +536,28 @@ export async function checkPlugin({ module, services, config, label, timeoutMs =
 /**
  * Per-service faithful stubs for the contract surface plugins actually touch at
  * apply() time. `permissionPresets` ships names + a defaultPreset the plugin
- * validates against; `storageDomain` must resolve .open() to a domain whose
- * .table(name) is Map-like ({get, set, put, delete, entries}).
+ * validates against. `storageDomain.open(spec)` serves the declared initial
+ * global record and Map-like tables without writing to a profile.
  */
 function stubFor(name, opts = {}) {
+  if (name === 'clientModules') {
+    const { dsh } = JSON.parse(readFileSync(join(repoRoot, '..', 'dsh-version.json'), 'utf8'))
+    return { graph: () => ({ release: { version: dsh.runtimePackageVersion, commit: dsh.commit.slice(0, 7) } }) }
+  }
   if (name === 'permissionPresets') {
     return { names: ['read-only', 'ask'], defaultPreset: 'read-only', optionOf: (n) => n, set: () => {} }
   }
   if (name === 'storageDomain') {
     return {
-      open: async () => {
+      open: async (spec) => {
         const store = new Map()
+        let globalValue = spec?.global ? structuredClone(spec.global.initial) : undefined
+        const global = spec?.global === undefined ? undefined : {
+          get: () => globalValue,
+          set: async (value) => { globalValue = value },
+        }
         return {
+          ...(global === undefined ? {} : { global }),
           table: () => ({
             get: (k) => store.get(k),
             set: (k, v) => { store.set(k, v) },
@@ -563,6 +573,7 @@ function stubFor(name, opts = {}) {
   if (name === 'agents') {
     return {
       roots: () => [],
+      list: () => [],
       get: () => undefined,
       create: async () => ({ agent: { session: {}, whenIdle: async () => {} } }),
       withoutInitiator: async (fn) => fn?.(),
@@ -593,7 +604,7 @@ function stubFor(name, opts = {}) {
   }
   if (name === 'slots') {
     return {
-      inject: () => ({}),
+      inject: () => () => {},
       register: () => () => {},
       provide: () => () => {},
       list: () => [],

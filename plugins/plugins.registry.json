@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-01T13:12:31.871Z",
+  "updatedAt": "2026-12-01T16:16:31.080Z",
   "topology": {
     "tiers": [
       {
@@ -23,9 +23,9 @@
       }
     ],
     "summary": {
-      "totalPlugins": 15,
-      "totalTools": 127,
-      "totalSeams": 12
+      "totalPlugins": 16,
+      "totalTools": 129,
+      "totalSeams": 14
     }
   },
   "plugins": [
@@ -337,6 +337,58 @@
       "path": "plugins/omnimux-assets"
     },
     {
+      "id": "omnimux-bots",
+      "name": "omnimux-bots",
+      "version": "0.1.0",
+      "tier": "tier-1-app",
+      "entrypoint": "src/index.js",
+      "status": "alpha",
+      "description": "在原生工作区旁打开 Bot 主对话和任务会话。",
+      "tags": [
+        "bot",
+        "workspace",
+        "session"
+      ],
+      "capabilities": {
+        "tools": [
+          {
+            "name": "omnimux_bot_start_task",
+            "summary": "从当前 Bot 的主对话新建任务并发送任务说明",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          }
+        ],
+        "seamsProvided": [
+          "omnimuxBots",
+          "omnimuxBotsClient"
+        ],
+        "seamsConsumed": [
+          "omnimuxHubEventClient"
+        ],
+        "slots": [
+          {
+            "target": "omnimux.bots.tree",
+            "componentPath": "src/client/tree.jsx"
+          },
+          {
+            "target": "sidebar.right.pane.tab",
+            "componentPath": "src/client/inspector.jsx"
+          }
+        ],
+        "storageDomains": [
+          "omnimux_bots"
+        ]
+      },
+      "dependencies": {
+        "requiredPlugins": [
+          "omnimux"
+        ],
+        "systemBinaries": []
+      },
+      "path": "plugins/omnimux-bots"
+    },
+    {
       "id": "omnimux-browser",
       "name": "omnimux-browser",
       "version": "0.1.0",
@@ -496,7 +548,8 @@
       ],
       "skills": [
         "skills/clip-craft/SKILL.md",
-        "skills/clip-recreate/SKILL.md"
+        "skills/clip-recreate/SKILL.md",
+        "skills/clip-motion-code/SKILL.md"
       ],
       "capabilities": {
         "tools": [
@@ -538,6 +591,13 @@
           {
             "name": "clip_recipe_batch",
             "summary": "按同一复刻配方与多个商品顺序创建并管理批量套拍工程队列",
+            "category": "clip",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "clip_motion_clip",
+            "summary": "在断网无头沙箱渲染 L2 HTML/GSAP/Three.js 代码动效镜头并管理热替换版本",
             "category": "clip",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -640,6 +700,11 @@
           "owner": "omnimux-clip"
         },
         "clip-recreate": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-clip"
+        },
+        "clip-motion-code": {
           "origin": "first-party",
           "license": "SEE LICENSE IN LICENSE",
           "owner": "omnimux-clip"

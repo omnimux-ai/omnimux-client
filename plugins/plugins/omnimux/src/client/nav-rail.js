@@ -206,6 +206,28 @@ html:not([data-fullscreen]) body[data-dsh-desktop-platform="darwin"][data-dsh-de
   pointer-events: auto;
 }
 
+/* macOS 桌面端统一左侧视觉表面：以宿主 data-next-material 为单一真源，清除 .sidebarCol 蓝紫 wash 渐变，
+   让 52px 导航轨与工作区侧边栏共享同一连续中性底色，消除红绿灯下方颜色断层；[data-sidebar-drawer] 维持实底浮层。 */
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) [class*="frame"]:not([data-sidebar-drawer]) [class*="sidebarCol"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) .dshDesktopFrame:not([data-sidebar-drawer]) [class*="sidebarCol"] {
+  background: color-mix(in srgb, var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)) 82%, transparent);
+}
+
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"][data-next-material="off"] #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"][data-next-material="off"] [class*="frame"]:not([data-sidebar-drawer]) [class*="sidebarCol"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"][data-next-material="off"] .dshDesktopFrame:not([data-sidebar-drawer]) [class*="sidebarCol"] {
+  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"],
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) [class*="frame"]:not([data-sidebar-drawer]) [class*="sidebarCol"],
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) .dshDesktopFrame:not([data-sidebar-drawer]) [class*="sidebarCol"] {
+    background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
+  }
+}
+
 .omnimux-nav-rail-group {
   flex: none;
   display: flex;
@@ -805,11 +827,12 @@ export function setSecondarySidebarCollapsed(doc, collapsed) {
     const marked = doc.querySelector(`[${SIDEBAR_ORIGINAL_TOGGLE_ATTR}="1"]`)
     const official = marked || findVisibleOfficialSidebarToggle(doc) || findOfficialSidebarToggle(doc)
     if (official) {
-      triggerClick(official)
+      // Write re-entrancy guard before synchronous host listeners can re-enter syncAll().
       pendingSecondaryCollapseClicks.set(doc, {
         target: targetCollapsed,
         until: Date.now() + SECONDARY_COLLAPSE_PENDING_MS,
       })
+      triggerClick(official)
       syncLeftCollapsedHtmlAttr(doc)
       ensureSidebarToggleTopbar(doc, { allowBodyFallback: targetCollapsed })
       return true
@@ -1361,21 +1384,23 @@ export function installNavRail(doc = resolveDoc()) {
     if (state.view !== 'business') {
       clearHomeExitTransition(doc)
     }
-    if (prevView !== state.view) {
-      const leavingHome = prevView === 'home' || prevView === null
+    const oldView = prevView
+    prevView = state.view
+    if (oldView !== state.view) {
+      const leavingHome = oldView === 'home' || oldView === null
       if (state.view === 'business' && leavingHome) {
         setSecondarySidebarCollapsed(doc, true)
-      } else if (state.view === 'home' && prevView === 'business') {
+      } else if (state.view === 'home' && oldView === 'business') {
         ensureSidebarToggleTopbar(doc, { allowBodyFallback: isLeftSidebarCollapsed(doc) })
       }
-      prevView = state.view
     } else if (state.view === 'business' && !isLeftSidebarCollapsed(doc) && !isHomeExitTransitionActive(doc)) {
       setSecondarySidebarCollapsed(doc, true)
     }
-    if (state.view === 'home' && !prevSplit && state.isSplit) {
+    const wasSplit = prevSplit
+    prevSplit = state.isSplit
+    if (state.view === 'home' && !wasSplit && state.isSplit) {
       setSecondarySidebarCollapsed(doc, true)
     }
-    prevSplit = state.isSplit
 
     for (const item of NAV_RAIL_TOP_ITEMS) {
       const btn = rail.querySelector(`[data-omnimux-rail-item="${item.id}"]`)

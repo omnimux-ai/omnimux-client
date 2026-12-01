@@ -34,6 +34,7 @@ process.env.COREPACK_HOME ??= `${process.env.HOME}/.cache/node/corepack`
 
 let syncStable
 let gitPath
+const BOTS_PLUGIN_ID = 'omnimux-bots'
 const allPlugins = [...new Set([...syncStablePluginIds(), ...alphaPluginIds])]
 
 describe('Alpha release materialization policy', { concurrency: false }, () => {
@@ -45,6 +46,17 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
   const readManifest = (home, target) => JSON.parse(readFileSync(manifestPath(home, target), 'utf8'))
   const markerPath = (home, target) => join(profileDir(home, target), '.materialize-snapshots/plugins/omnimux/src/release-channel.json')
   const readChannel = (home, target) => JSON.parse(readFileSync(markerPath(home, target), 'utf8')).channel
+
+  function assertPluginAbsent(home, target, name) {
+    const profile = profileDir(home, target)
+    const manifest = readManifest(home, target)
+    const virtualEntries = readdirSync(join(profile, 'node_modules/.pnpm'))
+    assert.equal(Object.hasOwn(manifest.dependencies, name), false, `${name} dependency in ${target}`)
+    assert.equal(manifest.dsh.profile.bundles.includes(name), false, `${name} bundle in ${target}`)
+    assert.equal(readdirSync(join(profile, '.materialize-snapshots/plugins')).includes(name), false, `${name} snapshot in ${target}`)
+    assert.equal(readdirSync(join(profile, 'node_modules')).includes(name), false, `${name} installation in ${target}`)
+    assert.equal(virtualEntries.some(entry => entry === name || entry.startsWith(`${name}@`)), false, `${name} virtual store entry in ${target}`)
+  }
 
   function writePackage(dir, name) {
     mkdirSync(dir, { recursive: true })
@@ -82,18 +94,21 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
   function seedProfile(home, target, excludedPlugins = new Set()) {
     const profile = profileDir(home, target)
     const managed = join(profile, '.materialize-snapshots/plugins')
+    const effectiveExcluded = new Set(excludedPlugins)
+    // Keep Bots absent from Dev before sync even if the script's default list regresses.
+    if (target === '.omnimux-dev') effectiveExcluded.add(BOTS_PLUGIN_ID)
     const dependencies = {}
     const bundles = []
     mkdirSync(join(profile, 'node_modules/.pnpm'), { recursive: true })
     writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n')
     for (const name of allPlugins) {
-      if (excludedPlugins.has(name)) continue
+      if (effectiveExcluded.has(name)) continue
       writePackage(join(managed, name), name)
       dependencies[name] = `file:.materialize-snapshots/plugins/${name}`
       bundles.push(name)
     }
     for (const name of alphaPluginIds) {
-      if (excludedPlugins.has(name)) continue
+      if (effectiveExcluded.has(name)) continue
       writePackage(join(profile, 'node_modules', name), name)
       mkdirSync(join(profile, 'node_modules/.pnpm', `${name}@file+fixture`), { recursive: true })
     }
@@ -107,7 +122,13 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
   }
 
   function gitEnvironment(home) {
-    const env = { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }
+    const env = {
+      ...process.env,
+      HOME: home,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      OMNIMUX_SYNC_TARGETS: '',
+    }
     for (const key of Object.keys(env)) {
       if (key.startsWith('GIT_') && !['GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL'].includes(key)) delete env[key]
       if (key.startsWith('OMNIMUX_ALLOW_UNMERGED_')) delete env[key]
@@ -143,8 +164,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       cwd: root,
       encoding: 'utf8',
       env: {
-        ...process.env,
-        HOME: home,
+        ...gitEnvironment(home),
         PATH: gitPath,
         CI: 'true',
         npm_config_offline: 'true',
@@ -170,6 +190,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
   it('uses the lifecycle registry as the exact Alpha plugin and tool-prefix source', () => {
     assert.deepEqual(alphaPluginIds, [
       'omnimux-accounts',
+      BOTS_PLUGIN_ID,
       'omnimux-publish',
       'omnimux-analytics',
       'omnimux-pibrowse',
@@ -177,6 +198,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     ])
     assert.deepEqual(alphaToolPrefixes, [
       'omnimux_accounts_',
+      'omnimux_bot_',
       'omnimux_publish_',
       'omnimux_analytics_',
       'pibrowse_',
@@ -200,7 +222,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     assert.equal(realpathSync(result.stdout.trim()), realpathSync(join(profile, 'node_modules')))
   })
 
-  it('keeps every Alpha plugin and a development marker in the default Dev target', () => {
+  it('leaves Bots absent during default Dev sync and keeps the other Alpha plugins', () => {
     const cleanHome = join(fixtureRoot, 'clean-default-dev-home')
     const cleanRunner = join(fixtureRoot, 'clean-default-dev-runner')
     copySyncScripts(cleanRunner)
@@ -233,6 +255,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       symlinkSync(join(sourceDir, 'node_modules'), join(targetDir, 'node_modules'))
     }
     seedProfile(cleanHome, '.omnimux-dev', devOnlySet)
+    assertPluginAbsent(cleanHome, '.omnimux-dev', BOTS_PLUGIN_ID)
     const manifestBefore = readManifest(cleanHome, '.omnimux-dev')
     for (const name of devOnlySet) {
       assert.equal(Object.hasOwn(manifestBefore.dependencies, name), false)
@@ -254,8 +277,9 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       },
     })
     assert.equal(result.status, 0, result.stderr || result.stdout)
+    assertPluginAbsent(cleanHome, '.omnimux-dev', BOTS_PLUGIN_ID)
     const manifest = readManifest(cleanHome, '.omnimux-dev')
-    for (const name of alphaPluginIds) {
+    for (const name of alphaPluginIds.filter(id => id !== BOTS_PLUGIN_ID)) {
       assert.equal(manifest.dependencies[name], `file:.materialize-snapshots/plugins/${name}`)
       assert.ok(manifest.dsh.profile.bundles.includes(name))
       assert.ok(existsSync(join(profileDir(cleanHome, '.omnimux-dev'), '.materialize-snapshots/plugins', name)))
@@ -273,10 +297,27 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     assert.equal(readChannel(cleanHome, '.omnimux-dev'), 'development')
   })
 
+  it('installs and enables Bots when explicitly selected for Dev sync', () => {
+    const home = join(fixtureRoot, 'bots-opt-in-home')
+    seedProfile(home, '.omnimux-dev')
+    assertPluginAbsent(home, '.omnimux-dev', BOTS_PLUGIN_ID)
+    const result = run(home, [BOTS_PLUGIN_ID])
+    assert.equal(result.status, 0, result.stderr || result.stdout)
+
+    const manifest = readManifest(home, '.omnimux-dev')
+    assert.equal(manifest.dependencies['omnimux-bots'], 'file:.materialize-snapshots/plugins/omnimux-bots')
+    assert.deepEqual(manifest.dsh.profile.bundles.filter(name => name === BOTS_PLUGIN_ID), [BOTS_PLUGIN_ID])
+    const profile = profileDir(home, '.omnimux-dev')
+    for (const directory of ['.materialize-snapshots/plugins', 'node_modules']) {
+      const installed = JSON.parse(readFileSync(join(profile, directory, BOTS_PLUGIN_ID, 'package.json'), 'utf8'))
+      assert.equal(installed.name, BOTS_PLUGIN_ID)
+    }
+  })
+
   it('filters every Alpha remnant from Prod even when an Alpha plugin is explicitly selected', () => {
     const devManifestBefore = readFileSync(manifestPath(fixtureRoot, '.omnimux-dev'), 'utf8')
     const devMarkerBefore = readFileSync(markerPath(fixtureRoot, '.omnimux-dev'), 'utf8')
-    const result = run(fixtureRoot, ['--prod', 'omnimux-accounts'])
+    const result = run(fixtureRoot, ['--prod', 'omnimux-accounts', BOTS_PLUGIN_ID])
     assert.equal(result.status, 0, result.stderr || result.stdout)
 
     const profile = profileDir(fixtureRoot, '.omnimux')

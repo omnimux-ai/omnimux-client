@@ -1118,3 +1118,216 @@ window.cancelAnimationFrame = (id) => clearTimeout(id);
   assert.equal(metrics.fullscreenExpandedHit.hitTarget, true)
   assert.equal(metrics.modalCoversToggle, true, 'z-index: 1000 模态层必须盖住 310 顶栏按钮')
 })
+
+test('Chromium E2E：macOS 窗口态折叠钮 28x28 居中红绿灯（top=10/y=24）、41px 标签栏解耦与双主题左区统一去蓝雾', () => {
+  const upstreamDarwinSurfaceCss = `
+html[data-platform='darwin'], html[data-platform='darwin'] body { background: transparent !important; }
+html[data-platform='darwin'] .AppFrame_frame__e2e { background: transparent !important; }
+[data-platform='darwin'] .AppFrame_frame__e2e:not([data-sidebar-drawer]) .AppFrame_sidebarCol__e2e {
+  background:
+    linear-gradient(
+      to bottom,
+      var(--dsw-specific-sidebar-wash-top),
+      var(--dsw-specific-sidebar-wash-top-clear) 35%,
+      var(--dsw-specific-sidebar-wash-bottom-clear) 68%,
+      var(--dsw-specific-sidebar-wash-bottom)
+    ),
+    var(--dsw-specific-sidebar-tint);
+  border-right: none;
+}
+:root, html[data-theme='dark'] {
+  --dsw-alias-bg-base: rgb(21, 21, 23);
+  --dsw-alias-bg-layer-1: rgb(35, 35, 36);
+  --dsw-specific-sidebar-fill: rgb(27, 27, 28);
+  --dsw-specific-sidebar-tint: color-mix(in srgb, color-mix(in srgb, var(--dsw-specific-sidebar-fill) 97%, rgb(122 155 240)) 40%, transparent);
+  --dsw-specific-sidebar-wash-bottom: rgb(143 137 184 / 0.09);
+  --dsw-specific-sidebar-wash-bottom-clear: rgb(143 137 184 / 0);
+  --dsw-specific-sidebar-wash-top: rgb(122 155 240 / 0.1);
+  --dsw-specific-sidebar-wash-top-clear: rgb(122 155 240 / 0);
+}
+html[data-theme='light'] {
+  --dsw-alias-bg-base: rgb(255, 255, 255);
+  --dsw-alias-bg-layer-1: rgb(255, 255, 255);
+  --dsw-specific-sidebar-fill: rgb(249, 250, 251);
+  --dsw-specific-sidebar-tint: color-mix(in srgb, var(--dsw-specific-sidebar-fill) 50%, transparent);
+  --dsw-specific-sidebar-wash-bottom: rgb(143 137 184 / 0.07);
+  --dsw-specific-sidebar-wash-top: rgb(122 155 240 / 0.08);
+}
+`
+  const html = buildE2eHtml()
+    .replace(
+      "<script>document.documentElement.setAttribute('data-platform', 'darwin')</script>",
+      `<script>
+document.documentElement.setAttribute('data-platform', 'darwin');
+document.documentElement.setAttribute('data-theme', 'dark');
+document.documentElement.dataset.nextMaterial = 'transparent';
+window.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 16);
+window.cancelAnimationFrame = (id) => clearTimeout(id);
+</script>`,
+    )
+    .replace(
+      '<div class="SidebarRoot_topStrip__e2e">',
+      '<div class="SidebarRoot_topStrip__e2e x_topStrip" data-window-drag>',
+    )
+    .replace(
+      '<button type="button" class="toggle_e2e" aria-label="收起侧边栏">T</button>',
+      '<button type="button" data-sidebar-toggle class="toggle_e2e" aria-label="收起侧边栏">T</button>',
+    )
+    .replace(
+      '<div class="SidebarRoot_logoRow__e2e">OmniMux</div>',
+      '<div class="SidebarRoot_logoRow__e2e x_logoRow" data-window-drag><span class="brand_e2e">OmniMux</span></div>',
+    )
+    .replace(
+      '<div class="SidebarRoot_root__e2e">',
+      '<div class="SidebarRoot_root__e2e x_root">',
+    )
+    .replace(
+      "else frame.removeAttribute('data-sidebar-collapsed')",
+      `else frame.removeAttribute('data-sidebar-collapsed')
+    const rootCol = document.querySelector('.SidebarRoot_root__e2e')
+    if (next) rootCol?.classList.add('x_collapsed')
+    else rootCol?.classList.remove('x_collapsed')`,
+    )
+    .replace(
+      '</div>\n<script>',
+      `<div data-dsh-better-sidebar style="position:fixed;top:0;right:0;width:400px;"><div data-dsh-panel-host="true"><div class="nArs4W_panel"><div id="wb-tabbar" class="nArs4W_tabBar"><span class="nArs4W_tabList"></span></div></div></div></div>\n</div>\n<script>`,
+    )
+
+  const metrics = runStyleDomProbe({
+    name: 'nav-rail-alignment-surface-e2e',
+    styles: `${HOST_CSS}\n${DARWIN_ELECTRON_NEXT_CSS}\n${upstreamDarwinSurfaceCss}`,
+    html,
+    viewportWidth: 1366,
+    viewportHeight: 786,
+    measure: () => {
+      const nextFrames = () => new Promise((r) => setTimeout(r, 50))
+      const snapRect = (el) => {
+        if (!el) return null
+        const b = el.getBoundingClientRect()
+        return {
+          left: Math.round(b.left),
+          top: Math.round(b.top),
+          width: Math.round(b.width),
+          height: Math.round(b.height),
+          centerY: Math.round(b.top + b.height / 2),
+        }
+      }
+      const readSurface = () => {
+        const rail = document.getElementById('omnimux-nav-rail')
+        const sidebar = document.querySelector('.AppFrame_sidebarCol__e2e')
+        const center = document.querySelector('.AppFrame_centerCol__e2e')
+        return {
+          railBg: getComputedStyle(rail).backgroundColor,
+          railBgImg: getComputedStyle(rail).backgroundImage,
+          sidebarBg: getComputedStyle(sidebar).backgroundColor,
+          sidebarBgImg: getComputedStyle(sidebar).backgroundImage,
+          centerBg: getComputedStyle(center).backgroundColor,
+        }
+      }
+
+      ;(async () => {
+        await nextFrames()
+        const toggleBtn = document.querySelector('[data-omnimux-sidebar-toggle-topbar="1"]')
+        const frame = document.querySelector('.AppFrame_frame__e2e')
+        const tabbar = document.getElementById('wb-tabbar')
+
+        const expandedWindowed = snapRect(toggleBtn)
+        const tabbarHeight = Math.round(tabbar.getBoundingClientRect().height)
+
+        toggleBtn.click()
+        await nextFrames()
+        const newSessionBtn = document.querySelector('[data-omnimux-topbar-new-session="1"]')
+        const collapsedWindowed = {
+          toggle: snapRect(toggleBtn),
+          newSession: snapRect(newSessionBtn),
+        }
+
+        document.documentElement.setAttribute('data-fullscreen', 'true')
+        await nextFrames()
+        const collapsedFullscreen = snapRect(toggleBtn)
+        document.documentElement.removeAttribute('data-fullscreen')
+        toggleBtn.click()
+        await nextFrames()
+
+        // 暗色透明 vs 暗色关闭材质
+        document.documentElement.setAttribute('data-theme', 'dark')
+        document.documentElement.dataset.nextMaterial = 'transparent'
+        await nextFrames()
+        const darkTransparent = readSurface()
+
+        document.documentElement.dataset.nextMaterial = 'off'
+        await nextFrames()
+        const darkOff = readSurface()
+
+        // 浅色透明 vs 浅色关闭材质
+        document.documentElement.setAttribute('data-theme', 'light')
+        document.documentElement.dataset.nextMaterial = 'transparent'
+        await nextFrames()
+        const lightTransparent = readSurface()
+
+        document.documentElement.dataset.nextMaterial = 'off'
+        await nextFrames()
+        const lightOff = readSurface()
+
+        // 窄屏抽屉模式保持实底不透底
+        document.documentElement.setAttribute('data-theme', 'dark')
+        document.documentElement.dataset.nextMaterial = 'transparent'
+        frame.setAttribute('data-sidebar-drawer', '')
+        await nextFrames()
+        const drawerSurface = readSurface()
+        frame.removeAttribute('data-sidebar-drawer')
+
+        document.title = 'RESULT:' + JSON.stringify({
+          done: true,
+          expandedWindowed,
+          tabbarHeight,
+          collapsedWindowed,
+          collapsedFullscreen,
+          darkTransparent,
+          darkOff,
+          lightTransparent,
+          lightOff,
+          drawerSurface,
+        })
+      })()
+      return { done: false }
+    },
+    waitForCompletion: true,
+  })
+
+  assert.equal(metrics.done, true)
+  assert.deepEqual(metrics.expandedWindowed, { left: 84, top: 10, width: 28, height: 28, centerY: 24 })
+  assert.equal(metrics.tabbarHeight, 41, 'macOS 窗口态 top: 10px 不得把标签栏撑高，应保持 41px')
+  assert.deepEqual(metrics.collapsedWindowed.toggle, { left: 84, top: 10, width: 28, height: 28, centerY: 24 })
+  assert.deepEqual(metrics.collapsedWindowed.newSession, { left: 120, top: 10, width: 28, height: 28, centerY: 24 })
+  assert.deepEqual(metrics.collapsedFullscreen, { left: 60, top: 4, width: 32, height: 32, centerY: 20 })
+
+  const parseCssColor = (raw) => {
+    const srgb = /^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)$/.exec(raw)
+    if (srgb) {
+      return [
+        Math.round(Number(srgb[1]) * 255),
+        Math.round(Number(srgb[2]) * 255),
+        Math.round(Number(srgb[3]) * 255),
+        srgb[4] === undefined ? 1 : Number(srgb[4]),
+      ]
+    }
+    const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)$/.exec(raw)
+    if (rgb) {
+      return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), rgb[4] === undefined ? 1 : Number(rgb[4])]
+    }
+    assert.fail(`Unexpected CSS color format: ${raw}`)
+  }
+
+  for (const [label, s, expectRgba] of [
+    ['darkTransparent', metrics.darkTransparent, [27, 27, 28, 0.82]],
+    ['darkOff', metrics.darkOff, [27, 27, 28, 1]],
+    ['lightTransparent', metrics.lightTransparent, [249, 250, 251, 0.82]],
+    ['lightOff', metrics.lightOff, [249, 250, 251, 1]],
+  ]) {
+    assert.equal(s.railBg, s.sidebarBg, `${label}: 52px 左轨与侧边栏底色必须完全一致`)
+    assert.deepEqual(parseCssColor(s.railBg), expectRgba, `${label}: 左区底色须严格匹配中性预期值`)
+    assert.equal(s.sidebarBgImg, 'none', `${label}: 必须彻底清除上游蓝紫 wash 渐变`)
+  }
+  assert.deepEqual(parseCssColor(metrics.drawerSurface.sidebarBg), [27, 27, 28, 1], '抽屉态侧边栏必须保留实底表面，不被毛玻璃覆盖')
+})
