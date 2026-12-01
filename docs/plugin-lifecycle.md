@@ -34,7 +34,7 @@
 2. 在插件 `package.json` 移除 `"private": true`（若该包需要通过 npm 分发），保持 `"dsh.bundle.listedByDefault": false`。
 3. 将插件从 [plugin-tiers.json](../app/config/plugin-tiers.json) 的 `alpha` 移入 `beta`，在 [桌面端依赖清单](../app/dsh-desktop-next/package.json) 添加对应 `link:../../plugins/plugins/<name>` 依赖。
 4. 保持中枢 [plugin-lifecycle.json](../plugins/plugins/omnimux/src/plugin-lifecycle.json) 的门禁条目以及插件服务端 `apply()` 中的运行时渠道拦截（`isProductionReleaseChannel()`，若存在）处于生效状态，确保 `beta` 阶段在 `production` 渠道仍默认隐藏与禁用。
-5. 运行 `corepack pnpm --dir plugins run build:all` 与 `node scripts/bundle-lock.mjs`，并补齐桌面打包兼容测试（`protected-bundles-compat` / `beta-plugins`）。
+5. 同步更新 [bundle-lock.mjs](../scripts/bundle-lock.mjs)、[verify-app-local-plugins.mjs](../scripts/verify-app-local-plugins.mjs) 与 [verify-plugin-builds.mjs](../scripts/verify-plugin-builds.mjs) 中预期的桌面端 `omnimux*` 依赖数量，然后运行 `corepack pnpm --dir plugins run build:all`、`node scripts/bundle-lock.mjs` 与 `node scripts/workspace-check.mjs --check`，并补齐桌面打包兼容测试（`protected-bundles-compat` / `beta-plugins`）。
 
 ### `beta` 晋级至 `preview`（面向用户预装与市场上架）
 
@@ -44,9 +44,9 @@
 
 ### 插件下线至 `retired`
 
-1. 删除 `plugins/plugins/<name>` 目录与 `app/dsh-desktop-next/package.json` 中的依赖条目，并清理 `plugin-lifecycle.json` 与同步脚本名单。
+1. 删除 `plugins/plugins/<name>` 目录，并清理 `app/dsh-desktop-next/package.json` 中的依赖条目（若存在）以及 `plugin-lifecycle.json` 与同步脚本名单中的条目（若存在）。
 2. 在 `plugin-tiers.json` 将其移入 `retired`（桌面启动迁移逻辑 [preset-profile](../app/dsh-desktop-next/src/preset-profile.ts) 会继续识别退役插件名，禁止重新加入 `preview` / `beta` / `alpha`）。
-3. 重新生成 `bundle.lock.json` 并运行对齐校验。
+3. 若下线插件原属于随包分发的 `preview` 或 `beta`，同步更新 [bundle-lock.mjs](../scripts/bundle-lock.mjs)、[verify-app-local-plugins.mjs](../scripts/verify-app-local-plugins.mjs) 与 [verify-plugin-builds.mjs](../scripts/verify-plugin-builds.mjs) 中预期的桌面端 `omnimux*` 依赖数量，重新生成 `bundle.lock.json` 并运行对齐校验（`node scripts/workspace-check.mjs --check`）；若仅下线 `alpha` 插件，则无需改动桌面依赖与 `bundle.lock.json`，仅运行对齐校验即可。
 
 ## 验证入口
 
