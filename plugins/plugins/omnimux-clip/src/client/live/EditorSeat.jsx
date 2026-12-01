@@ -46,9 +46,10 @@ export function ClipEditorActions({ onExit, runtime, view, canvasImport, childre
   const canRelinkMedia = Boolean(runtime?.session?.inspectMediaReconcile && canCompose)
   const flushProject = useCallback(async () => {
     const owner = runtime?.session?.getOwner?.()
-    if (owner && typeof runtime?.session?.save === 'function') {
-      await runtime.session.save(owner)
+    if (!owner || typeof runtime?.session?.save !== 'function') {
+      return { persisted: false, synchronized: false, missing: true }
     }
+    return await runtime.session.save(owner)
   }, [runtime])
   const inspectMediaReconcile = useCallback(() => runtime?.session?.inspectMediaReconcile?.(), [runtime])
   const applyMediaReconcile = useCallback(actions => runtime?.session?.applyMediaReconcile?.(actions), [runtime])

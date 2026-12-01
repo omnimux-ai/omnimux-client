@@ -13,9 +13,14 @@ function roundSec(value) {
 }
 
 function clampName(raw, fallback = '导出复刻配方') {
-  const cleaned = (safeText(raw, RECIPE_NAME_MAX) || '').replace(/\s+/g, ' ').trim()
-  if (cleaned.length > 0) return cleaned.slice(0, RECIPE_NAME_MAX).trim() || fallback
-  return fallback
+  const cleaned = (safeText(raw, RECIPE_NAME_MAX * 2) || '').replace(/\s+/g, ' ').trim()
+  if (!cleaned) return fallback
+  let out = ''
+  for (const ch of cleaned) {
+    if (out.length + ch.length > RECIPE_NAME_MAX) break
+    out += ch
+  }
+  return out.trim() || fallback
 }
 
 function normalizeTagList(input, fallback) {
@@ -49,7 +54,7 @@ function transitionMapFor(project) {
     ...items(project?.timeline?.tracks).flatMap((track) => items(track?.transitions)),
   ]
   for (const tr of allTransitions) {
-    if (!tr || !tr.clipAId) continue
+    if (!tr || !tr.clipAId || tr.edge === 'in') continue
     const type = safeText(tr.type, 64) || 'cut'
     const durationSec = finite(tr.duration)
     map.set(tr.clipAId, {
@@ -60,29 +65,47 @@ function transitionMapFor(project) {
   return map
 }
 
-function graphicInstancesForSegment(project, startSec, endSec) {
+function graphicInstancesForSegment(project, clipsByTrack, startSec, endSec) {
   const byId = new Map()
-  for (const inst of items(project?.graphicInstances)) {
+  const instList = items(project?.graphicInstances)
+  for (const inst of instList) {
     if (inst?.id) byId.set(inst.id, inst)
   }
   const matched = []
   const seenInst = new Set()
-  for (const track of items(project?.timeline?.tracks)) {
-    for (const clip of items(track?.clips)) {
+  const pushInstance = (instId, fallbackTemplateId) => {
+    if (!instId || seenInst.has(instId)) return
+    const inst = byId.get(instId)
+    const templateId = safeText(inst?.template?.id ?? inst?.templateId ?? fallbackTemplateId, 128)
+    if (!templateId) return
+    seenInst.add(instId)
+    const params = inst?.values && typeof inst.values === 'object' && !Array.isArray(inst.values)
+      ? inst.values
+      : undefined
+    matched.push({ templateId, ...(params && Object.keys(params).length > 0 ? { params } : {}) })
+  }
+
+  // Canonical OpenReel GraphicInstance entries live on project.graphicInstances with startTime/duration and template.id.
+  for (const inst of instList) {
+    if (!inst?.id) continue
+    const iStart = finite(inst.startTime)
+    const iDur = finite(inst.duration)
+    if (iStart === undefined || iDur === undefined || iDur <= 0) continue
+    const iEnd = iStart + iDur
+    if (iEnd <= startSec + 1e-4 || iStart >= endSec - 1e-4) continue
+    pushInstance(inst.id)
+  }
+
+  // Also scan expanded overlay clips (textClips/shapeClips/svgClips) and track clips carrying metadata.graphicInstanceId.
+  for (const entries of clipsByTrack.values()) {
+    for (const { clip } of entries) {
       const instId = clip?.metadata?.graphicInstanceId
       if (!instId || seenInst.has(instId)) continue
       const cStart = finite(clip.startTime, 0)
       const cDur = finite(clip.duration, 0)
       const cEnd = cStart + cDur
       if (cEnd <= startSec + 1e-4 || cStart >= endSec - 1e-4) continue
-      const inst = byId.get(instId)
-      const templateId = safeText(inst?.templateId ?? clip?.metadata?.templateId, 128)
-      if (!templateId) continue
-      seenInst.add(instId)
-      const params = inst?.values && typeof inst.values === 'object' && !Array.isArray(inst.values)
-        ? inst.values
-        : undefined
-      matched.push({ templateId, ...(params && Object.keys(params).length > 0 ? { params } : {}) })
+      pushInstance(instId, clip?.metadata?.templateId)
     }
   }
   return matched
@@ -304,7 +327,7 @@ export function extractRecipeFromProject(envelopeOrProject, options = {}) {
       slotIds.push(ensureSlot(entry, entry.track ?? block.track, role))
     }
     const copy = textCopyForRange(allTextEntries, subtitles, startSec, endSec)
-    const graphics = graphicInstancesForSegment(project, startSec, endSec)
+    const graphics = graphicInstancesForSegment(project, clipsByTrack, startSec, endSec)
     const lastClipId = block.entries[block.entries.length - 1]?.clip?.id ?? block.clip?.id
     const tr = transitions.get(lastClipId) ?? { type: 'cut' }
     return {
@@ -337,7 +360,12 @@ export function extractRecipeFromProject(envelopeOrProject, options = {}) {
   const minDur = roundSec(Math.max(0.5, segTotalSec - Math.min(2, segTotalSec * 0.15)))
   const maxDur = roundSec(Math.max(segTotalSec + 0.5, segTotalSec * 1.15))
 
-  const duckClip = audioClips.find((c) => c?.metadata?.liveDucking && typeof c.metadata.liveDucking.enabled === 'boolean')
+  const readDucking = (clip) => {
+    const cfg = clip?.metadata?.liveDucking ?? clip?.metadata?.audioDucking
+    return cfg && typeof cfg.enabled === 'boolean' ? cfg : undefined
+  }
+  const duckConfig = audioClips.map(readDucking).find((cfg) => cfg?.enabled === true)
+    ?? audioClips.map(readDucking).find(Boolean)
   const firstSubStyle = subtitles.find((s) => s?.style)?.style || allTextEntries.find((e) => e.clip?.style)?.clip?.style
   const captionStyle = safeText(
     firstSubStyle?.animationStyle || firstSubStyle?.position || (subtitles.length > 0 ? 'segment-bottom' : 'clean-title'),
@@ -368,8 +396,8 @@ export function extractRecipeFromProject(envelopeOrProject, options = {}) {
     },
     audio: {
       ...(audioClips.length > 0 ? { music: { mood: 'rhythm' } } : {}),
-      ducking: duckClip
-        ? { enabled: duckClip.metadata.liveDucking.enabled, ...(finite(duckClip.metadata.liveDucking.amountDb) !== undefined ? { amountDb: duckClip.metadata.liveDucking.amountDb } : {}) }
+      ducking: duckConfig
+        ? { enabled: duckConfig.enabled, ...(finite(duckConfig.amountDb) !== undefined ? { amountDb: duckConfig.amountDb } : {}) }
         : { enabled: audioClips.length > 1, ...(audioClips.length > 1 ? { amountDb: 6 } : {}) },
     },
     captions: {

@@ -514,4 +514,6 @@ export const zhEditorChrome = {
   "Summary": "摘要",
   "Saving...": "正在保存…",
   "Save recipe": "保存配方",
+  "Resolve the project save conflict before saving a recipe.": "请先解决当前工程的保存冲突，再存为配方。",
+  "Save your timeline changes to the host before exporting a recipe.": "当前时间轴改动尚未同步到宿主，请保存同步后再导出配方。",
 }

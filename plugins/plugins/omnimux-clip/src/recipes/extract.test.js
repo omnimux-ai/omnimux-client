@@ -220,15 +220,95 @@ describe('extractRecipeFromProject & R2a export parity', () => {
     )
   })
 
-  it('wires ClipExportRecipeButton inside Toolbar right section before EditorExportControl without middle dot regressions', () => {
+  it('extracts canonical OpenReel GraphicInstance.template.id, ignores in-edge transitions, picks enabled ducking, and truncates safely around surrogate pairs', () => {
+    const emojiTitle = `${'A'.repeat(39)}😀`
+    const p = createNativeProject('clip_canonical_gfx', emojiTitle)
+    p.settings = { ...p.settings, width: 1080, height: 1920, frameRate: 30 }
+    const videoTrack = makeTrack('tr_video', 'video')
+    const graphicsTrack = makeTrack('tr_gfx', 'graphics')
+    const audioTrack = makeTrack('tr_audio', 'audio')
+    p.timeline.tracks = [videoTrack, graphicsTrack, audioTrack]
+    p.mediaLibrary.items.push(
+      { id: 'med_1', name: 'Clip 1', type: 'video', metadata: { duration: 3, width: 1080, height: 1920 } },
+      { id: 'med_2', name: 'Clip 2', type: 'video', metadata: { duration: 4, width: 1080, height: 1920 } },
+      { id: 'med_vo', name: 'VO', type: 'audio', metadata: { duration: 4 } },
+      { id: 'med_bgm', name: 'BGM', type: 'audio', metadata: { duration: 7 } },
+    )
+    videoTrack.clips.push(
+      { id: 'c_1', trackId: videoTrack.id, mediaId: 'med_1', name: 'Shot 1', startTime: 0, duration: 3, inPoint: 0, outPoint: 3 },
+      { id: 'c_2', trackId: videoTrack.id, mediaId: 'med_2', name: 'Shot 2', startTime: 3, duration: 4, inPoint: 0, outPoint: 4 },
+    )
+    // Edge "in" on c_2 must not turn into seg_2.transitionOut, and must not clobber an explicit "out" on c_1
+    p.timeline.transitions = [
+      { id: 'tr_out_1', clipAId: 'c_1', edge: 'out', type: 'dissolve', duration: 0.35 },
+      { id: 'tr_in_1', clipAId: 'c_1', edge: 'in', type: 'wipe', duration: 0.25 },
+      { id: 'tr_in_2', clipAId: 'c_2', edge: 'in', type: 'crossfade', duration: 0.5 },
+    ]
+    p.graphicInstances = [
+      {
+        id: 'gi_1',
+        name: 'Lower Third',
+        trackId: graphicsTrack.id,
+        startTime: 0.2,
+        duration: 2.0,
+        template: { id: 'tpl-lower-third', category: 'titles', name: 'Lower Third' },
+        values: { title: 'Opening', accent: '#ffffff' },
+      },
+    ]
+    p.textClips = [
+      {
+        id: 'txt_layer_1',
+        trackId: graphicsTrack.id,
+        text: 'Opening',
+        startTime: 0.2,
+        duration: 2.0,
+        metadata: { graphicInstanceId: 'gi_1', graphicLayerId: 'layer_title' },
+      },
+    ]
+    audioTrack.clips.push(
+      {
+        id: 'c_vo', trackId: audioTrack.id, mediaId: 'med_vo', name: 'VO', startTime: 0, duration: 4, inPoint: 0, outPoint: 4,
+        metadata: { audioDucking: { enabled: false } },
+      },
+      {
+        id: 'c_bgm', trackId: audioTrack.id, mediaId: 'med_bgm', name: 'BGM', startTime: 0, duration: 7, inPoint: 0, outPoint: 7,
+        metadata: { audioDucking: { enabled: true, amountDb: 10 } },
+      },
+    )
+    p.timeline.duration = 7
+
+    const out = extractRecipeFromProject({ projectId: 'clip_canonical_gfx', project: p })
+    assert.equal(out.recipe.name.length <= RECIPE_NAME_MAX, true)
+    assert.equal(out.recipe.name.isWellFormed(), true)
+    assert.equal(out.recipe.name, 'A'.repeat(39))
+    assert.equal(out.recipe.segments[0].graphics.length, 1)
+    assert.deepEqual(out.recipe.segments[0].graphics[0], {
+      templateId: 'tpl-lower-third',
+      params: { title: 'Opening', accent: '#ffffff' },
+    })
+    assert.deepEqual(out.recipe.segments[0].transitionOut, { type: 'dissolve', durationSec: 0.35 })
+    assert.deepEqual(out.recipe.segments[1].transitionOut, { type: 'cut' })
+    assert.deepEqual(out.recipe.audio.ducking, { enabled: true, amountDb: 10 })
+    assert.equal(validateRecipe(out.recipe).ok, true)
+  })
+
+  it('wires ClipExportRecipeButton inside Toolbar right section and places UI outside openreel/ without silent catches or raw status hex classes', () => {
     const toolbarSrc = readFileSync(join(CLIP_ROOT, 'src/client/openreel/web/components/editor/Toolbar.tsx'), 'utf8')
-    const btnSrc = readFileSync(join(CLIP_ROOT, 'src/client/openreel/web/components/editor/ClipExportRecipeButton.tsx'), 'utf8')
-    const dlgSrc = readFileSync(join(CLIP_ROOT, 'src/client/openreel/web/components/editor/ClipExportRecipeDialog.tsx'), 'utf8')
+    const btnSrc = readFileSync(join(CLIP_ROOT, 'src/client/recipes/ClipExportRecipeButton.tsx'), 'utf8')
+    const dlgSrc = readFileSync(join(CLIP_ROOT, 'src/client/recipes/ClipExportRecipeDialog.tsx'), 'utf8')
+    const seatSrc = readFileSync(join(CLIP_ROOT, 'src/client/live/EditorSeat.jsx'), 'utf8')
+    const cssSrc = readFileSync(join(CLIP_ROOT, 'src/client/recipes/clip-export-recipe.css'), 'utf8')
     const rightIdx = toolbarSrc.indexOf('data-toolbar-section="right"')
     const aiIdx = toolbarSrc.indexOf('<ClipAiEditButton', rightIdx)
     const recipeBtnIdx = toolbarSrc.indexOf('<ClipExportRecipeButton', rightIdx)
     const exportIdx = toolbarSrc.indexOf('<EditorExportControl', rightIdx)
     assert.ok(rightIdx > -1 && aiIdx > rightIdx && recipeBtnIdx > aiIdx && exportIdx > recipeBtnIdx)
+    assert.ok(toolbarSrc.includes('../../../../recipes/ClipExportRecipeButton'))
+    assert.ok(toolbarSrc.includes('../../../../recipes/ClipExportRecipeDialog'))
     assert.ok(!btnSrc.includes('\u00b7') && !dlgSrc.includes('\u00b7'))
+    assert.ok(!dlgSrc.includes('.catch(() => {})') && !dlgSrc.includes('text-status-'))
+    assert.ok(dlgSrc.includes('result?.conflict') && dlgSrc.includes('result.synchronized === false') && dlgSrc.includes('useVisibleEditorPane'))
+    assert.ok(seatSrc.includes('return await runtime.session.save(owner)'))
+    assert.ok(cssSrc.includes('--dsw-alias-state-error-primary') && !cssSrc.includes('#'))
   })
 })

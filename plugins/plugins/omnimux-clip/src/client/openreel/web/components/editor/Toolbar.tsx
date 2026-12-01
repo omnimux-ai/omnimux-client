@@ -2,7 +2,7 @@ import { getActiveClipSession, getActiveClipStageStore } from "../../../../stage
 import { notifyCanvasClose } from "../../../../CanvasBridge.js";
 import { useClipEditorActions } from "../../../../live/EditorSeat.jsx";
 import { ClipAiEditButton } from "../../../../live/ClipAiEditButton.jsx";
-import { ClipExportRecipeButton } from "./ClipExportRecipeButton";
+import { ClipExportRecipeButton } from "../../../../recipes/ClipExportRecipeButton";
 import { ClipModeToggle } from "../../../../simple-mode/ClipModeToggle.jsx";
 import { ClipDrawerToggle } from "../../../../simple-mode/ClipDrawerToggle.jsx";
 import { useClipT } from "../../../../i18n/index.js";
@@ -45,7 +45,7 @@ import { clipNow } from "../../../../i18n/index.js";
 // Dialogs that only open on demand stay out of the editor chunk (bundle-budgets.json).
 const CompressDialog = lazy(() => import("./CompressDialog").then((m) => ({ default: m.CompressDialog })));
 const ExportDialog = lazy(() => import("./ExportDialog").then((m) => ({ default: m.ExportDialog })));
-const ClipExportRecipeDialog = lazy(() => import("./ClipExportRecipeDialog").then((m) => ({ default: m.ClipExportRecipeDialog })));
+const ClipExportRecipeDialog = lazy(() => import("../../../../recipes/ClipExportRecipeDialog").then((m) => ({ default: m.ClipExportRecipeDialog })));
 const ScreenRecorder = lazy(() => import("./ScreenRecorder").then((m) => ({ default: m.ScreenRecorder })));
 const ProjectPackageDialog = lazy(() => import("./ProjectPackageDialog").then((m) => ({ default: m.ProjectPackageDialog })));
 
