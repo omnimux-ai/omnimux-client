@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -220,6 +220,50 @@ describe('plugin release tiers', () => {
     assert.ok(
       installedPeerReport.problems.some((line) => line.includes('omnimux -> omnimux-alpha')),
       `expected installed node_modules peer check failure, got: ${installedPeerReport.problems.join('; ')}`,
+    )
+
+    // Symlinked app/* workspace package must preserve symlink resolution context and scan app/ workspace manifests.
+    rmSync(join(fakeRoot, 'app', 'dsh-desktop-next', 'node_modules'), { recursive: true, force: true })
+    mkdirSync(join(fakeRoot, 'app', 'dsh-community-market'), { recursive: true })
+    mkdirSync(join(fakeRoot, 'app', 'dsh-desktop-next', 'node_modules', 'helper-pkg'), { recursive: true })
+    writeFileSync(
+      join(fakeRoot, 'app', 'dsh-desktop-next', 'package.json'),
+      JSON.stringify({
+        dependencies: {
+          'dsh-better-sidebar': '1.0.0',
+          omnimux: 'link:../../plugins/plugins/omnimux',
+          'dsh-community-market': '0.1.0-dev.0',
+        },
+      }),
+    )
+    writeFileSync(
+      join(fakeRoot, 'app', 'dsh-community-market', 'package.json'),
+      JSON.stringify({ name: 'dsh-community-market', dependencies: { 'omnimux-alpha': 'workspace:*' } }),
+    )
+    const appWorkspaceReport = verifyPluginTierAlignment({ repoRoot: fakeRoot })
+    assert.equal(appWorkspaceReport.ok, false)
+    assert.ok(
+      appWorkspaceReport.problems.some((line) => line.includes('dsh-community-market -> omnimux-alpha')),
+      `expected app/ workspace closure failure, got: ${appWorkspaceReport.problems.join('; ')}`,
+    )
+
+    writeFileSync(
+      join(fakeRoot, 'app', 'dsh-community-market', 'package.json'),
+      JSON.stringify({ name: 'dsh-community-market', dependencies: { 'helper-pkg': '1.0.0' } }),
+    )
+    writeFileSync(
+      join(fakeRoot, 'app', 'dsh-desktop-next', 'node_modules', 'helper-pkg', 'package.json'),
+      JSON.stringify({ name: 'helper-pkg', dependencies: { 'omnimux-alpha': 'workspace:*' } }),
+    )
+    symlinkSync(
+      join(fakeRoot, 'app', 'dsh-community-market'),
+      join(fakeRoot, 'app', 'dsh-desktop-next', 'node_modules', 'dsh-community-market'),
+    )
+    const symlinkContextReport = verifyPluginTierAlignment({ repoRoot: fakeRoot })
+    assert.equal(symlinkContextReport.ok, false)
+    assert.ok(
+      symlinkContextReport.problems.some((line) => line.includes('dsh-community-market -> helper-pkg -> omnimux-alpha')),
+      `expected symlinked node_modules context failure, got: ${symlinkContextReport.problems.join('; ')}`,
     )
   })
 })

@@ -30,10 +30,20 @@ const MANIFEST = {
 
 const NOT_PUBLISHED = { status: 1, stderr: 'npm error code E404\nnpm error 404 Not Found' }
 const PUBLISHED = { status: 0, stdout: '0.1.8\n' }
+const VALID_TIERS = {
+  tiers: {
+    infrastructure: ['dsh-better-sidebar'],
+    preview: ['omnimux', 'omnimux-workflow'],
+    beta: ['omnimux-accounts'],
+    alpha: [],
+    retired: [],
+  },
+}
 
 function makeDeps(overrides = {}) {
   return {
-    readFile: () => JSON.stringify(overrides.manifest ?? MANIFEST),
+    fileExists: () => true,
+    readFile: path => JSON.stringify(path.endsWith('plugin-tiers.json') ? VALID_TIERS : (overrides.manifest ?? MANIFEST)),
     gitBranch: () => 'main',
     gitStatus: () => '',
     gitRemoteUrl: () => 'https://github.com/omnimux-ai/omnimux-client.git',
@@ -172,6 +182,8 @@ test('listPublishablePackages lists only non-private omnimux packages, sorted by
     writeManifest('omnimux-accounts', { name: 'omnimux-accounts', version: '0.1.3' })
     writeManifest('private-tool', { name: 'omnimux-private', version: '1.0.0', private: true })
     writeManifest('other', { name: 'other-tool', version: '1.0.0' })
+    mkdirSync(join(root, 'app', 'config'), { recursive: true })
+    writeFileSync(join(root, 'app', 'config', 'plugin-tiers.json'), JSON.stringify(VALID_TIERS))
     mkdirSync(join(plugins, 'no-manifest'), { recursive: true })
     assert.deepEqual(listPublishablePackages(root), ['plugins/plugins/omnimux-accounts', 'plugins/plugins/omnimux-workflow'])
   } finally {
@@ -262,9 +274,13 @@ test('runReleaseCheckAll fails when any package fails and keeps per-package resu
   const deps = {
     ...makeDeps(),
     npmView: ({ name }) => (name === 'omnimux-accounts' ? PUBLISHED : NOT_PUBLISHED),
-    readFile: path => JSON.stringify(path.endsWith('omnimux-accounts/package.json')
-      ? { ...MANIFEST, name: 'omnimux-accounts', version: '0.1.3', repository: { ...MANIFEST.repository, directory: 'plugins/plugins/omnimux-accounts' } }
-      : MANIFEST),
+    readFile: (path) => {
+      if (path.endsWith('plugin-tiers.json')) return JSON.stringify(VALID_TIERS)
+      if (path.endsWith('omnimux-accounts/package.json')) {
+        return JSON.stringify({ ...MANIFEST, name: 'omnimux-accounts', version: '0.1.3', repository: { ...MANIFEST.repository, directory: 'plugins/plugins/omnimux-accounts' } })
+      }
+      return JSON.stringify(MANIFEST)
+    },
   }
   const result = runReleaseCheckAll({
     packageDirs: ['plugins/plugins/omnimux', 'plugins/plugins/omnimux-accounts'],
@@ -290,7 +306,11 @@ test('runReleaseCheckAll passes when every package is publishable', () => {
     repoRoot: '/repo',
     deps: {
       ...makeDeps(),
-      readFile: path => JSON.stringify(path.endsWith('omnimux-accounts/package.json') ? accountsManifest : MANIFEST),
+      readFile: path => JSON.stringify(
+        path.endsWith('plugin-tiers.json')
+          ? VALID_TIERS
+          : (path.endsWith('omnimux-accounts/package.json') ? accountsManifest : MANIFEST),
+      ),
     },
   })
   assert.equal(result.ok, true)
@@ -397,6 +417,21 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
       JSON.stringify({ tiers: { infrastructure: [], preview: ['dup'], beta: [], alpha: ['dup'], retired: [] } }),
     )
     assert.throws(() => listPublishablePackages(brokenDiskRoot), /同时出现在/)
+
+    rmSync(join(brokenDiskRoot, 'app', 'config', 'plugin-tiers.json'))
+    assert.throws(() => listPublishablePackages(brokenDiskRoot), /缺少分层配置文件/)
+
+    const missingTierResult = runReleaseCheck({
+      packageDir: 'plugins/plugins/omnimux',
+      repoRoot: 'fixture-repo',
+      deps: {
+        ...makeDeps(),
+        fileExists: () => false,
+      },
+    })
+    assert.equal(missingTierResult.ok, false)
+    assert.deepEqual(failedIds(missingTierResult), ['manifest'])
+    assert.match(missingTierResult.results.find(item => item.id === 'manifest').message, /缺少分层配置文件/)
   } finally {
     rmSync(brokenDiskRoot, { recursive: true, force: true })
   }

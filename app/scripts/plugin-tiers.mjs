@@ -174,6 +174,7 @@ export function verifyPluginTierAlignment(options = {}) {
   }
   scanWorkspaceGroup(['plugins', 'plugins'], true)
   scanWorkspaceGroup(['plugins', 'packages'], false)
+  scanWorkspaceGroup(['app'], false)
 
   const lifecyclePath = join(repoRoot, 'plugins', 'plugins', 'omnimux', 'src', 'plugin-lifecycle.json')
   const lifecycle = existsSync(lifecyclePath) ? JSON.parse(readFileSync(lifecyclePath, 'utf8')) : {}
@@ -207,7 +208,7 @@ export function verifyPluginTierAlignment(options = {}) {
   ])
   const resolveDepPackages = (fromDir, depName, spec) => {
     const candidates = []
-    const seenReal = new Set()
+    const seenContexts = new Set()
     const pushIfNew = (dir, manifest) => {
       let realDir = dir
       try {
@@ -215,9 +216,10 @@ export function verifyPluginTierAlignment(options = {}) {
       } catch {
         // Keep literal path if realpath is unavailable.
       }
-      if (seenReal.has(realDir)) return
-      seenReal.add(realDir)
-      candidates.push({ dir, realDir, manifest })
+      const contextKey = `${dir}=>${realDir}`
+      if (seenContexts.has(contextKey)) return
+      seenContexts.add(contextKey)
+      candidates.push({ dir, realDir, contextKey, manifest })
     }
     if (typeof spec === 'string' && (spec.startsWith('link:') || spec.startsWith('file:'))) {
       const rawTarget = spec.replace(/^(?:link:|file:)/u, '')
@@ -227,13 +229,22 @@ export function verifyPluginTierAlignment(options = {}) {
         pushIfNew(targetDir, JSON.parse(readFileSync(pkgPath, 'utf8')))
       }
     }
-    for (let cursor = fromDir; ; cursor = dirname(cursor)) {
-      const nmPkgPath = join(cursor, 'node_modules', depName, 'package.json')
-      if (existsSync(nmPkgPath)) {
-        pushIfNew(dirname(nmPkgPath), JSON.parse(readFileSync(nmPkgPath, 'utf8')))
-        break
+    const searchBases = [fromDir]
+    try {
+      const realFrom = realpathSync(fromDir)
+      if (realFrom !== fromDir) searchBases.push(realFrom)
+    } catch {
+      // Keep original directory only.
+    }
+    for (const searchBase of searchBases) {
+      for (let cursor = searchBase; ; cursor = dirname(cursor)) {
+        const nmPkgPath = join(cursor, 'node_modules', depName, 'package.json')
+        if (existsSync(nmPkgPath)) {
+          pushIfNew(dirname(nmPkgPath), JSON.parse(readFileSync(nmPkgPath, 'utf8')))
+          break
+        }
+        if (cursor === repoRoot || cursor === dirname(cursor)) break
       }
-      if (cursor === repoRoot || cursor === dirname(cursor)) break
     }
     const workspacePkg = workspaceManifests.get(depName)
     if (workspacePkg) {
@@ -241,7 +252,8 @@ export function verifyPluginTierAlignment(options = {}) {
     }
     return candidates
   }
-  const visitedDirs = new Set([realpathSync(desktopDir)])
+  const desktopReal = realpathSync(desktopDir)
+  const visitedContexts = new Set([`${desktopDir}=>${desktopReal}`])
   const queue = [{ dir: desktopDir, manifest: desktopPkg, chain: ['dsh-desktop-next'] }]
   while (queue.length > 0) {
     const current = queue.shift()
@@ -261,8 +273,8 @@ export function verifyPluginTierAlignment(options = {}) {
           )
           continue
         }
-        if (visitedDirs.has(next.realDir)) continue
-        visitedDirs.add(next.realDir)
+        if (visitedContexts.has(next.contextKey)) continue
+        visitedContexts.add(next.contextKey)
         queue.push({ dir: next.dir, manifest: next.manifest, chain: [...current.chain, depName] })
       }
     }

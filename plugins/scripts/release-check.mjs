@@ -115,7 +115,7 @@ export function parseArguments(argv) {
  */
 /**
  * 读取根目录 `app/config/plugin-tiers.json` 中不允许发 npm 的档位（alpha / retired）。
- * 文件不存在时返回 `{ ok: true, blocked: new Map() }`；存在但 JSON 破损或字段非法时显式失败（fail-closed）。
+ * 对齐 `app/scripts/plugin-tiers.mjs`：缺失、无法解析、缺必填档位、名称非法或跨档重复时一律显式失败（fail-closed）。
  * @param {string} repoRoot
  * @param {{ readFile?: (path: string) => string, fileExists?: (path: string) => boolean }} [io]
  * @returns {{ ok: boolean, blocked: Map<string, 'alpha'|'retired'>, error?: string }}
@@ -126,15 +126,12 @@ export function readNonPublishableTierPlugins(repoRoot, io = {}) {
   const readFile = io.readFile ?? (path => readFileSync(path, 'utf8'))
   const fileExists = io.fileExists
   if (typeof fileExists === 'function' && !fileExists(tiersPath)) {
-    return { ok: true, blocked }
+    return { ok: false, blocked, error: `缺少分层配置文件 ${tiersPath}` }
   }
   let raw
   try {
     raw = readFile(tiersPath)
   } catch (error) {
-    if (error?.code === 'ENOENT' || /ENOENT/u.test(String(error?.message ?? ''))) {
-      return { ok: true, blocked }
-    }
     return { ok: false, blocked, error: `无法读取 ${tiersPath}：${error.message}` }
   }
   let parsed
@@ -142,10 +139,6 @@ export function readNonPublishableTierPlugins(repoRoot, io = {}) {
     parsed = JSON.parse(raw)
   } catch (error) {
     return { ok: false, blocked, error: `无法解析 ${tiersPath}：${error.message}` }
-  }
-  // 单包 Mock（deps.readFile 仅返回 package.json）不含 tiers 且也没有显式 fileExists 指示配置存在。
-  if (typeof fileExists !== 'function' && parsed?.tiers === undefined && typeof parsed?.name === 'string') {
-    return { ok: true, blocked }
   }
   const tiers = parsed?.tiers
   if (!tiers || typeof tiers !== 'object' || Array.isArray(tiers)) {
@@ -175,17 +168,17 @@ export function readNonPublishableTierPlugins(repoRoot, io = {}) {
 
 export function listPublishablePackages(repoRoot) {
   const pluginsRoot = join(repoRoot, 'plugins', 'plugins')
-  const tierReport = readNonPublishableTierPlugins(repoRoot, { fileExists: existsSync })
-  if (!tierReport.ok) {
-    throw new Error(tierReport.error)
-  }
-  const nonPublishable = tierReport.blocked
   let entries
   try {
     entries = readdirSync(pluginsRoot, { withFileTypes: true })
   } catch {
     return []
   }
+  const tierReport = readNonPublishableTierPlugins(repoRoot, { fileExists: existsSync })
+  if (!tierReport.ok) {
+    throw new Error(tierReport.error)
+  }
+  const nonPublishable = tierReport.blocked
   return entries
     .filter(entry => entry.isDirectory())
     .map(entry => entry.name)

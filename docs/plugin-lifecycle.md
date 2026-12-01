@@ -16,7 +16,7 @@
 
 - **构建分层与运行时门禁的分工**：[plugin-tiers.json](../app/config/plugin-tiers.json) 决定一个插件是否打包进桌面端、是否进入市场索引以及能否发布到 npm；[plugin-lifecycle.json](../plugins/plugins/omnimux/src/plugin-lifecycle.json) 由中枢在运行时读取，用于在 `production` 渠道屏蔽工具前缀（[能力门禁](../plugins/plugins/omnimux/src/gate/guard.js)）和隐藏侧栏或「更多」菜单入口（[侧栏协调器](../plugins/plugins/omnimux/src/client/sidebar-coordinator.js)）。
 - **`alpha` 插件的双重隔离**：`tiers.alpha` 中的插件不写入 [桌面端依赖清单](../app/dsh-desktop-next/package.json)（含 `dependencies`、`optionalDependencies` 与传递依赖闭包），因此离线安装包、桌面自动更新产物与市场索引都不包含对应代码或图标；同时在插件自身包清单声明 `private: true` 与 `dsh.bundle.listedByDefault: false`，并在服务端 `apply()` 与 [侧栏协调器](../plugins/plugins/omnimux/src/client/sidebar-coordinator.js) 通过运行时渠道门禁及 `plugin-lifecycle.json` 拦截 `production` 渠道下的工具注册与入口曝光。
-- **Dev 环境行为**：本地研发执行 `cd app && corepack yarn omnimux:sync` 时，[Dev 同步脚本](../plugins/scripts/sync-to-app.sh) 与 [稳定物化脚本](../plugins/scripts/sync-stable.sh) 会构建并同步默认名单（`DEFAULT_PLUGINS` / `ALL_PLUGINS`，含 `alpha` 插件共 13 个插件；不含未纳入默认同步名单的浏览器伴侣桥接包 `omnimux-browser` 与壳内嵌查看器 `omnimux-viewer`）到共享 Dev Profile；使用 `--prod` 或构建正式桌面发布包时不包含 `alpha`。
+- **Dev 环境行为**：本地研发执行 `cd app && corepack yarn omnimux:sync` 时，[Dev 同步脚本](../plugins/scripts/sync-to-app.sh) 与 [稳定物化脚本](../plugins/scripts/sync-stable.sh) 会构建并同步默认名单（`DEFAULT_PLUGINS` / `ALL_PLUGINS`，含 `alpha` 插件共 13 个插件；不含未纳入默认同步名单的浏览器伴侣桥接包 `omnimux-browser`、独立扩展工作区 `dsh-browser-extension` 与壳内嵌查看器 `omnimux-viewer`）到共享 Dev Profile；使用 `--prod` 或构建正式桌面发布包时不包含 `alpha`。
 
 ## 包清单与版本号约定
 
