@@ -99,3 +99,52 @@ test('HMR routes declare auth required and admit webServer peer when requestReje
   assert.equal(allowed.status, 200)
   assert.deepEqual(JSON.parse(allowed.body).entries, rows)
 })
+
+test('HMR epoch remains stable across plugin remounts on the same underlying clientModules service', () => {
+  const cordisOriginal = Symbol.for('cordis.original')
+
+  function wrapCordisProxy(target) {
+    return Object.assign(
+      {
+        graph: () => target.graph(),
+        onRebuilt: listener => target.onRebuilt(listener),
+      },
+      Object.fromEntries([[cordisOriginal, target]]),
+    )
+  }
+
+  function mountAndReadEpoch(clientModules) {
+    const bus = createHubEventBus()
+    const cleanups = []
+    const routes = []
+    const ctx = {
+      effect(factory) { cleanups.push(factory()) },
+      clientModules,
+      webServer: { register(route) { routes.push(route); return () => {} } },
+      connection: {},
+    }
+    mountWebSocketHmr(ctx, bus, () => {})
+    const route = routes.find(row => row.path === SNAPSHOT_PATH)
+    const response = {}
+    route.handler(
+      { headers: { origin: 'http://127.0.0.1' }, method: 'GET' },
+      { writeHead(s) { response.status = s }, end(b) { response.body = b } },
+      { id: 'peer-1' },
+    )
+    assert.equal(response.status, 200)
+    const epoch = JSON.parse(response.body).epoch
+    assert.equal(typeof epoch, 'string')
+    assert.ok(epoch.length > 0)
+    for (const cleanup of cleanups.reverse()) cleanup()
+    return epoch
+  }
+
+  const sharedClientModules = { graph: () => ({ entries: [] }), onRebuilt: () => () => {} }
+  const firstMountEpoch = mountAndReadEpoch(wrapCordisProxy(sharedClientModules))
+  const secondMountEpoch = mountAndReadEpoch(wrapCordisProxy(sharedClientModules))
+  assert.equal(secondMountEpoch, firstMountEpoch)
+
+  const restartedClientModules = { graph: () => ({ entries: [] }), onRebuilt: () => () => {} }
+  const restartedEpoch = mountAndReadEpoch(wrapCordisProxy(restartedClientModules))
+  assert.notEqual(restartedEpoch, firstMountEpoch)
+})

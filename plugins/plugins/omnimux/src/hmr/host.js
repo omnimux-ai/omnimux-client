@@ -4,6 +4,37 @@ import { isLocalRequest } from '../workbench/http-routes.js'
 export const REBUILT_EVENT = 'omnimux:hmr:rebuilt'
 export const SNAPSHOT_PATH = '/omnimux/hmr/revisions'
 
+const CORDIS_ORIGINAL = Symbol.for('cordis.original')
+const EPOCH_MAP_KEY = Symbol.for('omnimux.hmr.clientModulesEpochs')
+
+function unwrapCordisTarget(service) {
+  let target = service
+  const seen = new Set()
+  while (target && typeof target === 'object' && !seen.has(target)) {
+    seen.add(target)
+    const original = Reflect.get(target, CORDIS_ORIGINAL)
+    if (!original || typeof original !== 'object' || original === target) break
+    target = original
+  }
+  return target
+}
+
+function resolveClientModulesEpoch(clientModules) {
+  const key = unwrapCordisTarget(clientModules)
+  if (!key || typeof key !== 'object') return randomUUID()
+  let epochs = globalThis[EPOCH_MAP_KEY]
+  if (!(epochs instanceof WeakMap)) {
+    epochs = new WeakMap()
+    Object.defineProperty(globalThis, EPOCH_MAP_KEY, { value: epochs, configurable: true })
+  }
+  let epoch = epochs.get(key)
+  if (typeof epoch !== 'string') {
+    epoch = randomUUID()
+    epochs.set(key, epoch)
+  }
+  return epoch
+}
+
 /**
  * Keep the official watcher and publish its notifications on the hub socket.
  * The profile must disable the official client-hmr row to avoid dual HMR activation.
@@ -15,7 +46,7 @@ export function mountWebSocketHmr(ctx, hubEvents, applyWatcher) {
   if (ctx.clientModules.graph().entries.some(row => row.id === '@deepseek-ai/dsh-client-hmr')) {
     throw new Error('WebSocket HMR requires the official client-hmr row to be disabled')
   }
-  const epoch = randomUUID()
+  const epoch = resolveClientModulesEpoch(ctx.clientModules)
   const authorizeRequest = (req, peer) => {
     const admittedPeer = peer !== undefined && peer !== null && typeof peer === 'object'
     const connection = ctx.get?.('connection') ?? ctx.connection
