@@ -2668,6 +2668,27 @@ dialog.omnimux-inspiration-preview-layer::backdrop { background: transparent; ba
   border-radius: 10px;
   animation: omnimux-popover-enter var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
+.omx-card-context-menu button[role="menuitem"]:has(.omx-menu-hint-target) {
+  position: relative;
+}
+.omx-card-context-menu button[role="menuitem"] > span:has(> .omx-menu-hint-target) {
+  display: flex;
+  align-items: center;
+  overflow: visible;
+}
+.omx-menu-hint-target {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.omx-menu-hint-target::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
 body:has([role="menu"].omx-card-context-menu) [role="menu"][style*="--dsh-submenu-parent"] {
   min-width: 196px;
   background: var(--dsw-alias-card-fill);

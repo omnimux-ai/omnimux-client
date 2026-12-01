@@ -1,5 +1,6 @@
 import { basename } from 'node:path'
 import { VideoError } from '../errors.js'
+import { sanitizeLosslessJson } from '../lossless-json.js'
 import { mapHubError } from './hub-errors.js'
 import { assertLocalVideo } from './pack-video.js'
 import { renderReversePromptParts, VIDEO_REVERSE_PROMPT_SCHEMA } from './schemas.js'
@@ -161,21 +162,26 @@ export async function executeVideoReversePrompt(input) {
   if (dest) await writeDest(dest, parts.prompt)
   if (appendixDest && parts.appendix) await writeDest(appendixDest, parts.appendix)
 
-  return {
+  const resolvedModel = typeof runResult.model === 'string' && runResult.model.trim()
+    ? runResult.model
+    : (typeof model === 'string' ? model : '')
+  const jobId = typeof runResult.jobId === 'string' && runResult.jobId.trim() ? runResult.jobId : ''
+
+  return sanitizeLosslessJson({
     mode: 'live',
     kind: 'reverse_prompt',
-    model: typeof runResult.model === 'string' ? runResult.model : model,
+    model: resolvedModel,
     prompt: parts.prompt,
-    appendix: parts.appendix || undefined,
+    ...(parts.appendix ? { appendix: parts.appendix } : {}),
     parsed: true,
     rawText: JSON.stringify(data),
     data,
-    jobId: typeof runResult.jobId === 'string' ? runResult.jobId : undefined,
+    ...(jobId ? { jobId } : {}),
     repaired: runResult.repaired === true,
-    dest: dest || undefined,
-    appendixDest: appendixDest || undefined,
+    ...(dest ? { dest } : {}),
+    ...(appendixDest ? { appendixDest } : {}),
     identityMode,
     video: packed.name,
     bytes: packed.bytes,
-  }
+  })
 }

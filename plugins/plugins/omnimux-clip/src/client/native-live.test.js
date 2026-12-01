@@ -1196,3 +1196,101 @@ test('Phase 2 real BeatDetectionEngine, extractHighlights, and sync_clips_to_bea
     (error) => error.code === 'invalid-json',
   )
 })
+
+test('R1.5 beat detection: compressed commercial audio with continuous bed, stereo right-only, white noise, and pure silence (#507)', async () => {
+  const bgmFile = new File(['pcm synth'], 'bgm-r15.wav', { type: 'audio/wav' })
+  const bgmItem = {
+    id: 'bgm-media',
+    name: 'BGM R1.5',
+    blob: bgmFile,
+    type: 'audio',
+    metadata: { duration: 12, fileSize: 100, codec: 'pcm', sampleRate: 44100, channels: 1, hasVideo: false, hasAudio: true },
+    thumbnailUrl: null,
+    waveformData: null,
+    fileHandle: null,
+  }
+  const currentProject = store().project
+  useProjectStore.setState({
+    project: { ...currentProject, mediaLibrary: { ...currentProject.mediaLibrary, items: [...currentProject.mediaLibrary.items, bgmItem] } },
+  })
+
+  const makeBuffer = (channels, sampleRate = 44100) => ({
+    sampleRate,
+    length: channels[0].length,
+    numberOfChannels: channels.length,
+    duration: channels[0].length / sampleRate,
+    getChannelData: (ch) => channels[ch],
+    copyFromChannel: (dest, ch, start = 0) => {
+      dest.set(channels[ch].subarray(start, start + dest.length))
+    },
+    copyToChannel: () => {},
+  })
+  const makeCompressedBeatBed = (bpm, durationSec = 12, bgFloor = 0.28) => {
+    const sampleRate = 44100
+    const len = Math.floor(durationSec * sampleRate)
+    const interval = 60 / bpm
+    return Float32Array.from({ length: len }, (_, i) => {
+      const t = i / sampleRate
+      let v = bgFloor * Math.sin(2 * Math.PI * 220 * t) + (bgFloor * 0.7) * Math.sin(2 * Math.PI * 330 * t)
+      const bi = Math.floor(t / interval)
+      const dt = t - bi * interval
+      if (dt >= 0 && dt < 0.06) {
+        v += (bi % 4 === 0 ? 0.85 : 0.45) * Math.exp(-dt * 45) * Math.sin(2 * Math.PI * 140 * dt)
+      }
+      return Math.tanh(v)
+    })
+  }
+
+  // 1) Compressed 140 BPM bed (old RMS-slope detector returned 120 BPM with confidence 0)
+  const buf140 = makeBuffer([makeCompressedBeatBed(140, 12, 0.28)])
+  const r140 = await executeNativeAnalyze(
+    { mode: 'beats', mediaId: 'bgm-media', minBpm: 60, maxBpm: 200, sensitivity: 0.5 },
+    { assertCurrent, decodeAudioBuffer: async () => buf140 },
+  )
+  assert.ok(r140.confidence > 0.4, `expected compressed 140 BPM confidence > 0.4, got ${r140.confidence}`)
+  assert.ok(Math.abs(r140.bpm - 140) <= 4, `expected ~140 BPM, got ${r140.bpm}`)
+  assert.ok(r140.beatCount >= 16)
+
+  // 2) Compressed 104 BPM bed (ensures non-120 tempo isn't stuck on 120 fallback)
+  const buf104 = makeBuffer([makeCompressedBeatBed(104, 12, 0.25)])
+  const r104 = await executeNativeAnalyze(
+    { mode: 'beats', mediaId: 'bgm-media', minBpm: 60, maxBpm: 200, sensitivity: 0.5 },
+    { assertCurrent, decodeAudioBuffer: async () => buf104 },
+  )
+  assert.ok(r104.confidence > 0.4, `expected compressed 104 BPM confidence > 0.4, got ${r104.confidence}`)
+  assert.ok(Math.abs(r104.bpm - 104) <= 4, `expected ~104 BPM, got ${r104.bpm}`)
+
+  // 3) Stereo audio with signal only on right channel (ch1) must still detect beats
+  const rightOnly = makeCompressedBeatBed(128, 12, 0.22)
+  const leftSilent = new Float32Array(rightOnly.length)
+  const bufStereo = makeBuffer([leftSilent, rightOnly])
+  const rStereo = await executeNativeAnalyze(
+    { mode: 'beats', mediaId: 'bgm-media', minBpm: 60, maxBpm: 200, sensitivity: 0.5 },
+    { assertCurrent, decodeAudioBuffer: async () => bufStereo },
+  )
+  assert.ok(rStereo.confidence > 0.4, `expected right-channel stereo confidence > 0.4, got ${rStereo.confidence}`)
+  assert.ok(Math.abs(rStereo.bpm - 128) <= 4, `expected ~128 BPM on right channel, got ${rStereo.bpm}`)
+
+  // 4) Pure silence must return confidence 0 and zero fabricated beats
+  const bufSilent = makeBuffer([new Float32Array(44100 * 5)])
+  const rSilent = await executeNativeAnalyze(
+    { mode: 'beats', mediaId: 'bgm-media', minBpm: 60, maxBpm: 200, sensitivity: 0.5 },
+    { assertCurrent, decodeAudioBuffer: async () => bufSilent },
+  )
+  assert.equal(rSilent.confidence, 0)
+  assert.equal(rSilent.beatCount, 0)
+  assert.equal(rSilent.downbeatCount, 0)
+
+  // 5) Deterministic stationary white noise must stay low-confidence (< 0.2)
+  let seed = 42
+  const noise = Float32Array.from({ length: 44100 * 10 }, () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return (seed / 0x100000000) * 0.6 - 0.3
+  })
+  const bufNoise = makeBuffer([noise])
+  const rNoise = await executeNativeAnalyze(
+    { mode: 'beats', mediaId: 'bgm-media', minBpm: 60, maxBpm: 200, sensitivity: 0.5 },
+    { assertCurrent, decodeAudioBuffer: async () => bufNoise },
+  )
+  assert.ok(rNoise.confidence < 0.2, `expected white noise confidence < 0.2, got ${rNoise.confidence}`)
+})
