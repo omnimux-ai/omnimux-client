@@ -73,7 +73,7 @@
       "version": "0.1.2",
       "path": "plugins/plugins/omnimux-publish",
       "spec": "link:../../plugins/plugins/omnimux-publish",
-      "contentHash": "sha256:7a00c8019f8f3fd8e16899df6e5c5a67d65e6749cde0c9323a16a7378659f06e"
+      "contentHash": "sha256:ebbb4ec5b5a3af607590cf81be090f029ac287d940e24b4e017188e96c5cf358"
     },
     {
       "name": "omnimux-video",

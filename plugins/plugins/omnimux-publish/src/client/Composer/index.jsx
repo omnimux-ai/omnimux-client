@@ -65,7 +65,7 @@ const EMPTY_COMPOSER_FINGERPRINT = computeComposerFingerprint({
  *   onSaved: () => void,
  * }} props
  */
-export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, onSaved }) {
+export function Composer({ t, draftId, onBack, onManageAccounts: rawOnManageAccounts, onSubmitted, onSaved }) {
   const [editingId, setEditingId] = useState(draftId || '')
   const [type, setType] = useState('')
   const [title, setTitle] = useState('')
@@ -446,9 +446,9 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
     attemptLeave(onBack)
   }, [attemptLeave, onBack])
 
-  const handleAttemptManageAccounts = useMemo(
-    () => (typeof onManageAccounts === 'function' ? () => { attemptLeave(onManageAccounts) } : undefined),
-    [attemptLeave, onManageAccounts],
+  const onManageAccounts = useMemo(
+    () => (typeof rawOnManageAccounts === 'function' ? () => { attemptLeave(rawOnManageAccounts) } : undefined),
+    [attemptLeave, rawOnManageAccounts],
   )
 
   /**
@@ -635,7 +635,7 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
       <AccountPanel
         t={t}
         selectedIds={accountIds}
-        onManageAccounts={handleAttemptManageAccounts}
+        onManageAccounts={onManageAccounts}
         onRowsLoaded={(rows) => { setAllAccountRows(rows) }}
         onChange={(ids, rows) => {
           setAccountIds(ids)
@@ -661,8 +661,8 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
               <div role="alert" className="omnimux-publish-mode-banner error" data-testid="scope-missing-banner">
                 <div className="omnimux-publish-mode-banner-head">
                   <span className="omnimux-publish-mode-banner-title">{t('form.scopeMissing.title')}</span>
-                  {typeof handleAttemptManageAccounts === 'function' ? (
-                    <Button type="button" size="xs" variant="outline" onClick={handleAttemptManageAccounts}>
+                  {typeof onManageAccounts === 'function' ? (
+                    <Button type="button" size="xs" variant="outline" onClick={onManageAccounts}>
                       {t('form.scopeMissing.action')}
                     </Button>
                   ) : null}
