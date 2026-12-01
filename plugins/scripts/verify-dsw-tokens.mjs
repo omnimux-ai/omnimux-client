@@ -726,7 +726,7 @@ export function writeAllowlist({ repoRoot = REPO_ROOT, allowlistPath = DEFAULT_A
   const generated = generateUpstreamAllowlist(repoRoot)
   const payload = {
     version: 1,
-    description: 'Runtime --dsw-* token truth extracted from the 8 ui-theme stylesheets both desktop shells inject (#264).',
+    description: 'Runtime --dsw-* token truth extracted from the 8 ui-theme stylesheets the desktop shell injects (#264).',
     source: {
       package: '@deepseek-ai/dsh-client-ui-theme',
       harnessCommit: generated.harnessCommit,

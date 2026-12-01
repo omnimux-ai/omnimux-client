@@ -6,7 +6,7 @@ export const SNAPSHOT_PATH = '/omnimux/hmr/revisions'
 
 /**
  * Keep the official watcher and publish its notifications on the hub socket.
- * The profile must disable the official client-hmr row so no EventSource opens.
+ * The profile must disable the official client-hmr row to avoid dual HMR activation.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  * @param {ReturnType<import('../events/hub-event-bus.js').createHubEventBus>} hubEvents
  * @param {Function} applyWatcher Official dsh-client-hmr public apply export.

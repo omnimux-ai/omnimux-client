@@ -15,4 +15,4 @@
 4. **老会话与存量设置兼容（零选择器污染）**：
    - 不再在 `presets/` 物理留存历史别名目录（避免 DSH `agent-preset-registry` 将其暴露到下拉选择器）；
    - 运行时由中枢 `plugins/plugins/omnimux/src/host/retired-presets.js` 对 `manifest.json` 登记的 `retiredPresetRedirects`（及 `expert-*`）执行透明重定向至 `omni-agent`，保证历史会话恢复与冷历史读取不报 `agent-preset/not-found`，同时 `list()` / `remoteExportList()` 严格仅返回 2 项；
-   - 桌面端启动期由 `app/dsh-desktop-next/src/setup-wizard-settings.ts` 自动将旧配置中的退役 `selectedDefault` 迁移至 `omni-agent`，保留用户自定义预设不受影响。
+   - 旧桌面壳退役前曾在启动期调用迁移；当前 `app/dsh-desktop-next/src/setup-wizard-settings.ts` 仅保留 `migrateLegacyAgentPresetSettings` 迁移辅助函数与单测（尚未接入 Next 启动主路径），运行时由前述中枢 `retired-presets.js` 与 `cordis.patch.yml` 的 `omni-agent` 默认值兜底兼容，用户自定义预设不受影响。

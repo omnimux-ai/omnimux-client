@@ -26,7 +26,6 @@ test('official watcher is reused, rebuild is bridged, and snapshot retains authe
   const rows = [{ id: 'omnimux', rev: 'v2' }]
   const ctx = {
     effect(factory) { cleanups.push(factory()) },
-    extend(properties) { return Object.assign(Object.create(this), properties) },
     clientModules: { graph: () => ({ entries: rows }), onRebuilt(fn) { rebuilt = fn; return () => { rebuilt = null } } },
     webServer: { register(route) {
       assert.equal(this, ctx.webServer)
@@ -81,7 +80,6 @@ test('HMR routes declare auth required and admit webServer peer when requestReje
   const rows = [{ id: 'omnimux', rev: 'v3' }]
   const ctx = {
     effect(factory) { factory() },
-    extend(properties) { return Object.assign(Object.create(this), properties) },
     clientModules: { graph: () => ({ entries: rows }), onRebuilt: () => () => {} },
     webServer: { register(route) { routes.push(route); return () => {} } },
     connection: {},

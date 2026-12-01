@@ -11,7 +11,7 @@ const row = {
   subsystem: pickerId,
   document: 'app/docs/architecture.md',
   decision: 'unchanged',
-  behavior: 'The same callback receives the selected path in both shells.',
+  behavior: 'The same callback receives the selected path in the desktop shell.',
   evidence: 'Ran the picker contract test.',
 }
 
