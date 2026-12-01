@@ -664,10 +664,11 @@ describe('OmniMux Profile Target Selection Matrix', () => {
 
   it('fails closed before writing when a selected plugin has malformed dependencies or invalid dsh-ui-kit specs', () => {
     const cases = [
-      { label: 'array dependencies', dependencies: [] },
-      { label: 'empty file spec', dependencies: { 'dsh-ui-kit': 'file:' } },
-      { label: 'invalid semver spec', dependencies: { 'dsh-ui-kit': '^not-a-version' } },
-      { label: 'workspace protocol spec', dependencies: { 'dsh-ui-kit': 'workspace:*' } },
+      { label: 'array dependencies', dependencies: [], expectedError: /Invalid dependencies field/ },
+      { label: 'empty file spec', dependencies: { 'dsh-ui-kit': 'file:' }, expectedError: /Invalid dsh-ui-kit dependency spec/ },
+      { label: 'invalid semver spec', dependencies: { 'dsh-ui-kit': '^not-a-version' }, expectedError: /Invalid dsh-ui-kit dependency spec/ },
+      { label: 'overflow semver major', dependencies: { 'dsh-ui-kit': '9007199254740992.0.0' }, expectedError: /Invalid dsh-ui-kit dependency spec/ },
+      { label: 'workspace protocol spec', dependencies: { 'dsh-ui-kit': 'workspace:*' }, expectedError: /Invalid dsh-ui-kit dependency spec/ },
     ]
     for (const testCase of cases) {
       const invalidHome = join(tmpdir(), 'test-invalid-kit-spec-' + Date.now() + '-' + Math.random().toString(16).slice(2))
@@ -706,11 +707,88 @@ describe('OmniMux Profile Target Selection Matrix', () => {
           encoding: 'utf8',
         })
         assert.notEqual(result.status, 0, `${testCase.label} must fail closed`)
+        assert.match(result.stderr, testCase.expectedError, `${testCase.label} stderr must match expected error`)
         assert.equal(readFileSync(join(profile, 'package.json'), 'utf8'), manifestBefore, `${testCase.label} must not mutate profile`)
         assert.equal(existsSync(join(profile, '.materialize-snapshots', 'plugins', 'omnimux-assets')), false, `${testCase.label} must not write snapshot`)
       } finally {
         rmSync(invalidHome, { recursive: true, force: true })
       }
+    }
+  })
+
+  it('accepts spaced comparator ranges and heals a broken selected snapshot during sync', () => {
+    const healHome = join(tmpdir(), 'test-heal-selected-snapshot-' + Date.now())
+    const healPlugins = join(healHome, 'plugins')
+    const profile = join(healHome, '.omnimux-dev', 'profiles', 'omnimux')
+    const managedKit = join(profile, '.materialize-snapshots', 'plugins', 'dsh-ui-kit')
+    const brokenAssetsSnapshot = join(profile, '.materialize-snapshots', 'plugins', 'omnimux-assets')
+
+    copySyncScripts(healHome)
+    const healGitPath = fakeGitPath(healHome, healHome, '')
+    cpSync(fixturePlugins, healPlugins, { recursive: true })
+    mkdirSync(managedKit, { recursive: true })
+    mkdirSync(brokenAssetsSnapshot, { recursive: true })
+    writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
+    writeFileSync(join(profile, 'package.json'), JSON.stringify({
+      name: 'heal-selected-snapshot-profile',
+      private: true,
+      dependencies: {
+        'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit',
+        'omnimux-assets': 'file:.materialize-snapshots/plugins/omnimux-assets',
+      },
+      dsh: { profile: { bundles: [] } },
+    }, null, 2) + '\n')
+    writeFileSync(join(managedKit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '0.1.0',
+      type: 'module',
+      main: './index.js',
+      exports: {
+        '.': './index.js',
+        './release-channel': './release-channel.js',
+        './package.json': './package.json',
+      },
+      files: ['index.js', 'release-channel.js'],
+    }, null, 2) + '\n')
+    writeFileSync(join(managedKit, 'index.js'), 'export const kit = true\n')
+    writeFileSync(join(managedKit, 'release-channel.js'), "export const channelSentinel = 'healed-managed-kit'\n")
+    writeFileSync(join(brokenAssetsSnapshot, 'package.json'), JSON.stringify({
+      name: 'omnimux-assets',
+      version: '1.0.0',
+      main: 'index.js',
+      dependencies: { 'dsh-ui-kit': 'workspace:*' },
+    }, null, 2) + '\n')
+    writeFileSync(join(brokenAssetsSnapshot, 'index.js'), "module.exports = { stale: true }\n")
+
+    writeFileSync(join(healPlugins, 'omnimux-assets', 'package.json'), JSON.stringify({
+      name: 'omnimux-assets',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+      dsh: { bundle: { patch: './cordis.patch.yml' } },
+      dependencies: { 'dsh-ui-kit': '>= 0.1.0 <2.0.0' },
+    }, null, 2) + '\n')
+    writeFileSync(
+      join(healPlugins, 'omnimux-assets', 'index.js'),
+      "import { channelSentinel } from 'dsh-ui-kit/release-channel'\nexport const sentinel = channelSentinel\nexport function apply() {}\n",
+    )
+
+    try {
+      const result = spawnSync('bash', [join(healHome, 'scripts', 'sync-stable.sh'), 'omnimux-assets'], {
+        cwd: healHome,
+        env: {
+          ...syncEnv({ HOME: healHome, OMNIMUX_PLUGINS_DIR: healPlugins }),
+          PATH: `${healGitPath}:${process.env.PATH}`,
+        },
+        encoding: 'utf8',
+      })
+      assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
+      const healedPkg = JSON.parse(readFileSync(join(brokenAssetsSnapshot, 'package.json'), 'utf8'))
+      assert.equal(healedPkg.dependencies['dsh-ui-kit'], 'file:../dsh-ui-kit')
+      const requireFromInstalledPlugin = createRequire(join(profile, 'node_modules', 'omnimux-assets', 'package.json'))
+      assert.equal(requireFromInstalledPlugin('./index.js').sentinel, 'healed-managed-kit')
+    } finally {
+      rmSync(healHome, { recursive: true, force: true })
     }
   })
 

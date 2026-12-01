@@ -334,11 +334,14 @@ for PROFILE in "${PROFILES[@]}"; do
   }
 
   source_declares_dsh_ui_kit() {
-    node - "$1" <<'EOF'
+    node - "$1" "${2:-}" <<'EOF'
 const fs = require('node:fs')
-const pkg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
+const path = require('node:path')
+const { createRequire } = require('node:module')
+const [manifestPath, packageRoot] = process.argv.slice(2)
+const pkg = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
 if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) {
-  throw new Error(`Invalid package manifest: ${process.argv[2]}`)
+  throw new Error(`Invalid package manifest: ${manifestPath}`)
 }
 const deps = pkg.dependencies
 if (deps === undefined) {
@@ -346,7 +349,7 @@ if (deps === undefined) {
   process.exit(0)
 }
 if (!deps || typeof deps !== 'object' || Array.isArray(deps)) {
-  throw new Error(`Invalid dependencies field in ${process.argv[2]}`)
+  throw new Error(`Invalid dependencies field in ${manifestPath}`)
 }
 if (!Object.hasOwn(deps, 'dsh-ui-kit')) {
   process.stdout.write('0')
@@ -354,24 +357,36 @@ if (!Object.hasOwn(deps, 'dsh-ui-kit')) {
 }
 const spec = deps['dsh-ui-kit']
 if (typeof spec !== 'string' || spec.length === 0 || spec !== spec.trim()) {
-  throw new Error(`Invalid dsh-ui-kit dependency spec in ${process.argv[2]}`)
+  throw new Error(`Invalid dsh-ui-kit dependency spec in ${manifestPath}`)
 }
 function isValidFileSpec(raw) {
   if (!raw.startsWith('file:')) return false
   const target = raw.slice(5)
   return target.length > 0 && !/[\s\0]/.test(target)
 }
+function loadSemver() {
+  if (!packageRoot) return null
+  for (const candidate of [path.join(packageRoot, 'package.json'), path.join(packageRoot, '..', 'package.json')]) {
+    if (!fs.existsSync(candidate)) continue
+    try {
+      return createRequire(candidate)('semver')
+    } catch {}
+  }
+  return null
+}
 function isWildcardToken(part) {
   return part === '*' || part === 'x' || part === 'X'
 }
 function isNumericPart(part) {
-  return /^(?:0|[1-9]\d*)$/.test(part)
+  return /^(?:0|[1-9]\d*)$/.test(part) && part.length <= 16 && Number.isSafeInteger(Number(part))
 }
 function isPartialVersion(raw) {
-  if (!raw || raw.startsWith('v') || raw.startsWith('=')) return false
-  const plusIdx = raw.indexOf('+')
-  const withoutBuild = plusIdx >= 0 ? raw.slice(0, plusIdx) : raw
-  const build = plusIdx >= 0 ? raw.slice(plusIdx + 1) : null
+  if (!raw) return false
+  const normalized = raw.startsWith('v') || raw.startsWith('V') ? raw.slice(1) : raw
+  if (!normalized || normalized.startsWith('=')) return false
+  const plusIdx = normalized.indexOf('+')
+  const withoutBuild = plusIdx >= 0 ? normalized.slice(0, plusIdx) : normalized
+  const build = plusIdx >= 0 ? normalized.slice(plusIdx + 1) : null
   if (build !== null && !/^[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/.test(build)) return false
   const dashIdx = withoutBuild.indexOf('-')
   const core = dashIdx >= 0 ? withoutBuild.slice(0, dashIdx) : withoutBuild
@@ -402,11 +417,12 @@ function isComparator(token) {
   return Boolean(match && isPartialVersion(match[2]))
 }
 function isValidSemverRange(raw) {
+  if (raw.length > 256) return false
   if (raw === '*') return true
   const branches = raw.split('||')
   if (branches.length === 0) return false
   for (const rawBranch of branches) {
-    const branch = rawBranch.trim()
+    const branch = rawBranch.trim().replace(/(<=|>=|<|>|=|\^|~)\s+(?=[^\s<>=^~|-])/g, '$1')
     if (!branch) return false
     const hyphenParts = branch.split(/\s+-\s+/)
     if (hyphenParts.length === 2) {
@@ -420,8 +436,10 @@ function isValidSemverRange(raw) {
   }
   return true
 }
-if (!isValidFileSpec(spec) && !isValidSemverRange(spec)) {
-  throw new Error(`Invalid dsh-ui-kit dependency spec in ${process.argv[2]}: ${JSON.stringify(spec)}`)
+const semverLib = loadSemver()
+const isValidSemver = semverLib ? semverLib.validRange(spec) !== null : isValidSemverRange(spec)
+if (!isValidFileSpec(spec) && !isValidSemver) {
+  throw new Error(`Invalid dsh-ui-kit dependency spec in ${manifestPath}: ${JSON.stringify(spec)}`)
 }
 process.stdout.write('1')
 EOF
@@ -434,9 +452,11 @@ EOF
   fi
   for name in "${MANAGED_PLUGINS[@]-}"; do
     [ -n "$name" ] || continue
-    retained_needs_kit=$(source_declares_dsh_ui_kit "$MANAGED_SOURCE_ROOT/$name/package.json")
-    if [ "$retained_needs_kit" = "1" ]; then
-      requires_managed_kit=1
+    if ! targets_plugin "$name"; then
+      retained_needs_kit=$(source_declares_dsh_ui_kit "$MANAGED_SOURCE_ROOT/$name/package.json" "$PACKAGE_ROOT")
+      if [ "$retained_needs_kit" = "1" ]; then
+        requires_managed_kit=1
+      fi
     fi
   done
   if [ "$requires_managed_kit" -eq 1 ]; then
@@ -461,7 +481,7 @@ EOF
       echo "✗ 源码缺失: $src" >&2
       exit 1
     fi
-    needs_kit=$(source_declares_dsh_ui_kit "$src/package.json")
+    needs_kit=$(source_declares_dsh_ui_kit "$src/package.json" "$PACKAGE_ROOT")
     if [ "$needs_kit" = "1" ]; then
       ensure_managed_kit
     fi
@@ -490,7 +510,7 @@ EOF
   materialize_plugin_source() {
     local name="$1" src="$2" dst="$MANAGED_SOURCE_ROOT/$1"
     local needs_kit
-    needs_kit=$(source_declares_dsh_ui_kit "$src/package.json")
+    needs_kit=$(source_declares_dsh_ui_kit "$src/package.json" "$PACKAGE_ROOT")
     mkdir -p "$dst"
     rsync -aL --delete \
       --exclude node_modules \
