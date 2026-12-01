@@ -5,10 +5,9 @@ name: Publish npm package (Trusted Publishing)
 # npm 端可信发布者必须与此文件一致：
 #   Provider=GitHub Actions / Owner=omnimux-ai / Repository=omnimux-client
 #   Workflow filename=publish.yml / Environment 留空
-# 注意：本仓 plugins/ 是插件工作区根，workflow 的 run 步骤默认在该目录下执行。
 # 版本变更按仓库合并规则经 PR 合入；获得发布授权后由维护者手动触发本 workflow。
 #
-# packages=all（默认）会展开 12 个活跃包；dry_run 默认 true。dry-run 下：
+# packages=all（默认）会展开全部活跃包；dry_run 默认 true。dry-run 下：
 #   - 未发布版本走 npm publish --dry-run；
 #   - 已发布版本（当前为 omnimux@0.1.8）走 npm pack --dry-run；
 # 真实发布下：all 跳过已发布版本并给出 warning；显式点名已发布包会在 preflight 失败。

@@ -19,7 +19,7 @@ function runPilotFixture(root) {
   const prFile = join(root, 'pr.json')
   const implementer = join(root, 'implement.cjs')
   const git = (...args) => execFileSync('git', ['-C', checkout, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
-  for (const path of [checkout, tools, join(checkout, 'plugins'), join(checkout, 'app', 'dsh-plugin-desktop', 'src')]) {
+  for (const path of [checkout, tools, join(checkout, 'plugins'), join(checkout, 'app', 'dsh-desktop-next', 'src')]) {
     mkdirSync(path, { recursive: true })
   }
   writeFileSync(join(checkout, '.gitignore'), '.worktrees/\nnode_modules/\n/.workbuddy/evidence/\n/plugins/.workbuddy/pipeline/\n')
@@ -30,7 +30,7 @@ function runPilotFixture(root) {
   writeFileSync(join(checkout, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n')
   cpSync(here, join(checkout, 'plugins', 'scripts'), { recursive: true })
   if (existsSync(join(repoRoot, 'node_modules'))) symlinkSync(realpathSync(join(repoRoot, 'node_modules')), join(checkout, 'plugins', 'node_modules'))
-  const source = 'app/dsh-plugin-desktop/src/native-file-picker.ts'
+  const source = 'app/dsh-desktop-next/src/preload-app.ts'
   writeFileSync(join(checkout, source), 'export const pickerResult = 1\n')
   git('init', '-b', 'main')
   git('config', 'user.email', 'fixture@example.com')
