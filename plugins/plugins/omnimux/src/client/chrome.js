@@ -19,6 +19,7 @@ import { installSidebarToggleTopbar, setTopbarGeometryHook } from './sidebar-tog
 import { installSidebarPanelChrome } from './sidebar-panel-chrome.js'
 import { installNavRail } from './nav-rail.js'
 import { installCollapsedPanelFill } from './rightbar-collapsed-fill.js'
+import { registerBotWorkspace } from './bot-workspace/index.js'
 import { NS, en, zh } from './locales.js'
 import {
   bindWorkbenchDeps,
@@ -70,6 +71,9 @@ export function installHubChrome(ctx) {
   // Optional services: layout/sessions ship with the web client; betterSidebar
   // is a community plugin. Never read them on the top-level inject list.
   if (typeof ctx.inject === 'function') {
+    ctx.inject(['omnimuxBotsClient', 'modules', 'workspaces', 'sessions'], (inner) => {
+      inner.effect(() => registerBotWorkspace(inner), 'omnimux: Bot workspace slot')
+    }, 'omnimux: Bot and project navigation')
     // layout service is ready asynchronously; align rightbar track & subscribe for global panel switches.
     ctx.inject(['layout', 'sessions'], (inner) => {
       workbench.bind({ layout: inner.layout, sessions: inner.sessions })

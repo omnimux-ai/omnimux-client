@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-01T15:14:45.459Z",
+  "updatedAt": "2026-12-01T16:16:31.080Z",
   "topology": {
     "tiers": [
       {
@@ -23,9 +23,9 @@
       }
     ],
     "summary": {
-      "totalPlugins": 15,
-      "totalTools": 128,
-      "totalSeams": 12
+      "totalPlugins": 16,
+      "totalTools": 129,
+      "totalSeams": 14
     }
   },
   "plugins": [
@@ -335,6 +335,58 @@
         "systemBinaries": []
       },
       "path": "plugins/omnimux-assets"
+    },
+    {
+      "id": "omnimux-bots",
+      "name": "omnimux-bots",
+      "version": "0.1.0",
+      "tier": "tier-1-app",
+      "entrypoint": "src/index.js",
+      "status": "alpha",
+      "description": "在原生工作区旁打开 Bot 主对话和任务会话。",
+      "tags": [
+        "bot",
+        "workspace",
+        "session"
+      ],
+      "capabilities": {
+        "tools": [
+          {
+            "name": "omnimux_bot_start_task",
+            "summary": "从当前 Bot 的主对话新建任务并发送任务说明",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          }
+        ],
+        "seamsProvided": [
+          "omnimuxBots",
+          "omnimuxBotsClient"
+        ],
+        "seamsConsumed": [
+          "omnimuxHubEventClient"
+        ],
+        "slots": [
+          {
+            "target": "omnimux.bots.tree",
+            "componentPath": "src/client/tree.jsx"
+          },
+          {
+            "target": "sidebar.right.pane.tab",
+            "componentPath": "src/client/inspector.jsx"
+          }
+        ],
+        "storageDomains": [
+          "omnimux_bots"
+        ]
+      },
+      "dependencies": {
+        "requiredPlugins": [
+          "omnimux"
+        ],
+        "systemBinaries": []
+      },
+      "path": "plugins/omnimux-bots"
     },
     {
       "id": "omnimux-browser",

@@ -396,6 +396,14 @@ superseded_by: null
 
 ---
 
+### 3.17 `omnimux-bots`（Bot 会话与任务）
+
+| 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
+|---|---|---|---|---|---|
+| 为当前 Bot 创建独立任务会话，向该会话投递任务说明 | Bots → 新建任务 / `POST /omnimux/bots` 的 `createTask` | `omnimux_bot_start_task` | L1 | `Implemented` | 否 |
+
+工具入参为 `title` 和 `brief`。工具返回 `botId`、`taskId` 和 `sessionId`。只有当前 Bot 主对话的 Agent 可以调用，宿主从执行上下文取得 Bot 归属。项目会话、任务会话及历史分段无法调用。人工可在 Bot 详情中续开分段或结束任务，守卫和持久化由同一服务处理。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范
 
 当开发团队需要为任何插件开发新功能时，必须遵循以下 **SOP 5 步闭环**，实现「方案自制定、代码双面写、工具自动查」：

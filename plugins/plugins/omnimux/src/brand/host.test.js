@@ -8,7 +8,7 @@ describe('host brand boot', () => {
     const taps = []
     const ctx = {
       inject(deps, callback) {
-        if (deps.includes('connection') || deps.includes('commands')) return
+        if (deps.some(dep => ['connection', 'commands', 'omnimuxBots'].includes(dep))) return
         callback({
           webServer: {
             register() {},

@@ -145,15 +145,18 @@ export function verifyLicenseConsistency(root = repoRoot) {
       // 检查 5: 上游许可原文文件存在且含登记版权行
       for (const up of entry.upstream || []) {
         const textFile = join(pluginDir, up.textFile)
+        const noticeFile = up.noticeFile && join(pluginDir, up.noticeFile)
+        const separateNotice = noticeFile && noticeFile !== textFile && existsSync(noticeFile)
         if (!existsSync(textFile)) {
           errors.push('[' + dir + '] 缺少上游许可原文 "' + up.textFile + '"（' + up.project + '）')
         } else {
           const text = readFileSync(textFile, 'utf8')
-          if (!text.includes(up.copyright)) {
-            errors.push('[' + dir + '] "' + up.textFile + '" 中找不到登记的版权行 "' + up.copyright + '"')
+          const notice = separateNotice ? readFileSync(noticeFile, 'utf8') : ''
+          if (!text.includes(up.copyright) && !notice.includes(up.copyright)) {
+            errors.push('[' + dir + '] 上游许可和声明中找不到登记的版权行 "' + up.copyright + '"')
           }
         }
-        if (up.noticeFile && up.noticeFile !== up.textFile && !existsSync(join(pluginDir, up.noticeFile))) {
+        if (noticeFile && noticeFile !== textFile && !separateNotice) {
           errors.push('[' + dir + '] 缺少上游声明文件 "' + up.noticeFile + '"（' + up.project + '）')
         }
         if (up.commit === null || up.commit === undefined) {

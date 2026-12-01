@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Verify the desktop shell resolves the 13 OmniMux plugins from this repository
+ * Verify the desktop shell resolves its OmniMux plugins from this repository
  * through `link:` entries, never from an npm tarball.
  *
  * Usage:
@@ -9,6 +9,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { desktopPluginSpecs } from './desktop-plugin-specs.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const desktopDir = join(repoRoot, 'app', 'dsh-desktop-next')
@@ -20,10 +21,7 @@ function fail(message) {
 }
 
 const manifest = JSON.parse(readFileSync(join(desktopDir, 'package.json'), 'utf8'))
-const specs = Object.entries(manifest.dependencies ?? {})
-  .filter(([name]) => name.startsWith('omnimux'))
-  .sort(([a], [b]) => a.localeCompare(b))
-if (specs.length !== 13) fail(`expected 13 omnimux dependencies, found ${specs.length}`)
+const specs = desktopPluginSpecs(manifest.dependencies)
 
 let failed = 0
 for (const [name, spec] of specs) {

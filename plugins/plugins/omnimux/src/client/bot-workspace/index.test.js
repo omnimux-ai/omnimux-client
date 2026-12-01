@@ -1,0 +1,327 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { BOT_TREE_SLOT, registerBotWorkspace } from './index.js'
+
+// The production slot ledger is in the checked-in desktop runtime. Running
+// it keeps cardinality, declaration ownership, and notification behavior real.
+const archive = fileURLToPath(new URL('../../../../../../app/vendor/dsh-runtime/0.2.3-alpha.2/deepseek-ai-dsh-client-ui-slots-0.2.3-alpha.2.tgz', import.meta.url))
+const ledgerCode = execFileSync('tar', ['-xOf', archive, 'package/lib/index.js'])
+const { SlotCore } = await import(`data:text/javascript;base64,${ledgerCode.toString('base64')}`)
+
+const SLOT = 'sidebar.workspaces'
+const FLOW = 'sidebar.workspaces.directoryFlow'
+const FLOW_ALIAS = 'omnimux.bots.projects.directoryFlow'
+const ROW = 'sidebar.workspaces.session.row.action'
+const ROW_ALIAS = 'omnimux.bots.projects.row.action'
+const SINGLE = { kind: 'single', scope: 'root' }
+const LIST = { kind: 'list', scope: 'root' }
+const INLINE = { ...LIST, inline: true }
+const NATIVE_CHILDREN = {
+  [FLOW]: SINGLE,
+  [ROW]: LIST,
+  'sidebar.session.row.leading': INLINE,
+  'sidebar.session.row.trailing': INLINE,
+  'sidebar.session.row.hover': LIST,
+}
+const RELEASE = { version: '0.2.3-alpha.2', commit: '4b399c3' }
+const settled = () => new Promise(resolve => setImmediate(resolve))
+
+function observable(initial) {
+  let value = initial
+  const listeners = new Set()
+  return {
+    getSnapshot: () => value,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    set(next) {
+      value = next
+      for (const listener of [...listeners]) listener()
+    },
+  }
+}
+
+class TestSlots extends SlotCore {
+  inject(name, setup) {
+    let dispose
+    const sync = () => {
+      dispose?.()
+      dispose = this.spec(name) === undefined ? undefined : setup()
+    }
+    const unsubscribe = this.subscribeDeclaration(name, sync)
+    sync()
+    return () => {
+      unsubscribe()
+      dispose?.()
+    }
+  }
+}
+
+function fixture(release = RELEASE) {
+  const slots = new TestSlots()
+  const sectionScroller = () => () => ({ bindScrollerRef: () => {} })
+  const nativeStore = { create: () => ({}) }
+  const open = () => {}
+  const startSession = () => {}
+  const inject = () => ({ open, startSession, hooks: { directoryFlow: observable(true) } })
+  const bots = observable({ ownedSessionIds: new Set(['bot-current', 'bot-old', 'bot-room']) })
+  const workspaceA = Object.freeze({ workspaceId: 'ws-a', path: '/a', title: 'Same title', sessionIds: Object.freeze(['project', 'bot-current', 'bot-old']) })
+  const workspaceB = Object.freeze({ workspaceId: 'ws-b', path: '/a/child', title: 'Same title', sessionIds: Object.freeze(['bot-current']) })
+  const workspaceC = Object.freeze({ workspaceId: 'ws-c', path: '/a-other', title: 'Same title', sessionIds: Object.freeze([]) })
+  const workspaces = observable(Object.freeze({
+    items: Object.freeze([workspaceA, workspaceB, workspaceC]), phase: 'ready', state: 'idle', error: null,
+    pinnedSessionIds: Object.freeze(['bot-current', 'project']), archivedSessionIds: Object.freeze(['bot-old', 'ungrouped']),
+  }))
+  const ids = Object.freeze(['project', 'ungrouped', 'bot-current', 'bot-old', 'bot-room'])
+  const sessions = observable(Object.freeze({
+    ids, byId: Object.freeze(Object.fromEntries(ids.map(id => [id, { id }]))),
+    projectionsBySession: Object.freeze({ project: { values: {} }, 'bot-room': { values: {} } }), phase: 'ready',
+  }))
+  const ctx = {
+    slots, locale: { resolveText: dict => dict.zh }, modules: { manifest: { release } },
+    omnimuxBotsClient: bots, workspaces: { list: workspaces }, sessions: { list: sessions },
+  }
+  const renderNative = () => slots.register({
+    name: SLOT, module: '@deepseek-ai/dsh-client-ui-workspace',
+    children: NATIVE_CHILDREN, store: nativeStore, locale: 'workspace', inject,
+  }, () => null)
+  const renderShell = () => slots.register({
+    name: 'root', children: { [SLOT]: { ...SINGLE, inject: { hooks: { sectionScroller } } } },
+  }, () => null)
+  return { ctx, slots, bots, workspaces, sessions, renderShell, renderNative, nativeStore, open, startSession }
+}
+
+function renderBotTree(slots) {
+  return slots.register({ name: BOT_TREE_SLOT }, () => null)
+}
+
+function managedEntry(slots) {
+  return slots.entriesOfSlot(SLOT)[0]
+}
+
+test('managed sidebar projects Bot ownership from all row sources without altering workspace identity or the Host lists', async () => {
+  const { ctx, slots, bots, workspaces, sessions, renderShell, renderNative, nativeStore, startSession, open } = fixture()
+  const dispose = registerBotWorkspace(ctx)
+  renderShell()
+  renderNative()
+  await settled()
+  const entry = managedEntry(slots)
+  assert.equal(entry.store, nativeStore)
+  assert.equal(entry.locale, 'workspace')
+  const bindings = entry.inject()
+  assert.equal(bindings.startSession, startSession)
+  assert.equal(bindings.open, open)
+  const view = bindings.hooks
+  const rawWorkspaces = workspaces.getSnapshot()
+  const rawSessions = sessions.getSnapshot()
+  assert.equal(view.workspaces.getSnapshot(), rawWorkspaces)
+  const removeTree = renderBotTree(slots)
+  const projected = view.workspaces.getSnapshot()
+  assert.deepEqual(projected.items.map(workspace => [workspace.workspaceId, workspace.path, workspace.title, workspace.sessionIds]), [
+    ['ws-a', '/a', 'Same title', ['project']],
+    ['ws-b', '/a/child', 'Same title', []],
+    ['ws-c', '/a-other', 'Same title', []],
+  ])
+  assert.equal(projected.items[2], rawWorkspaces.items[2])
+  assert.deepEqual(projected.pinnedSessionIds, ['project'])
+  assert.deepEqual(projected.archivedSessionIds, ['ungrouped'])
+  assert.deepEqual(view.sessions.getSnapshot().ids, ['project', 'ungrouped'])
+  assert.deepEqual(Object.keys(view.sessions.getSnapshot().byId), ['project', 'ungrouped'])
+  const projectedSessions = view.sessions.getSnapshot()
+  const projectedOwnership = view.projectOwnership.getSnapshot()
+  assert.deepEqual(projectedSessions.projectionsBySession, { project: { values: {} } })
+  bots.set({ ownedSessionIds: ['bot-old', 'bot-room', 'bot-current'] })
+  assert.equal(view.workspaces.getSnapshot(), projected)
+  assert.equal(view.sessions.getSnapshot(), projectedSessions)
+  assert.equal(view.projectOwnership.getSnapshot(), projectedOwnership)
+  assert.equal(workspaces.getSnapshot(), rawWorkspaces)
+  assert.equal(sessions.getSnapshot(), rawSessions)
+  assert.equal(rawSessions.byId['bot-old'].id, 'bot-old')
+
+  let observed = 0
+  const stop = view.sessions.subscribe(() => { observed += 1 })
+  bots.set({ ownedSessionIds: ['project', 'bot-room'] })
+  assert.ok(observed > 0)
+  assert.deepEqual(view.workspaces.getSnapshot().items[0].sessionIds, ['bot-current', 'bot-old'])
+  assert.deepEqual(view.sessions.getSnapshot().ids, ['ungrouped', 'bot-current', 'bot-old'])
+  stop()
+  const before = observed
+  removeTree()
+  await settled()
+  assert.equal(observed, before)
+  assert.equal(view.workspaces.getSnapshot(), rawWorkspaces)
+  assert.equal(view.sessions.getSnapshot(), rawSessions)
+  dispose()
+})
+
+test('mirrors effective native directory and row contributions, preserving stable identities during late registration', async () => {
+  const { ctx, slots, renderShell, renderNative } = fixture()
+  renderShell()
+  const disconnectNative = renderNative()
+  const upstream = managedEntry(slots)
+  const BrowserPicker = () => null
+  const DesktopPicker = () => null
+  const PinAction = () => null
+  const browser = slots.register({ name: FLOW }, BrowserPicker)
+  const pin = slots.register({ name: ROW, id: 'pin', order: 200 }, PinAction)
+  const stop = registerBotWorkspace(ctx)
+  let region = managedEntry(slots)
+  assert.notEqual(region, upstream)
+  assert.equal(slots.entriesOfSlot(FLOW_ALIAS)[0].component, BrowserPicker)
+  const pinnedMirror = slots.entriesOfSlot(ROW_ALIAS)[0]
+  assert.equal(pinnedMirror.component, PinAction)
+
+  const nativePick = () => 'picked'
+  const inject = () => ({ pick: nativePick })
+  const handle = { create: () => ({}) }
+  const desktop = slots.register({ name: FLOW, priority: -1, locale: 'directory', inject, store: handle }, DesktopPicker)
+  await settled()
+  const replacement = slots.entriesOfSlot(FLOW_ALIAS)[0]
+  assert.equal(replacement.component, DesktopPicker)
+  assert.equal(replacement.inject, inject)
+  assert.equal(replacement.locale, 'directory')
+  assert.equal(replacement.store, handle)
+  assert.equal(replacement.options.priority, -1)
+  assert.equal(slots.entriesOfSlot(ROW_ALIAS)[0], pinnedMirror)
+  assert.equal(managedEntry(slots), region)
+
+  desktop()
+  await settled()
+  assert.equal(slots.entriesOfSlot(FLOW_ALIAS)[0].component, BrowserPicker)
+  assert.equal(managedEntry(slots), region)
+  disconnectNative()
+  await settled()
+  assert.equal(slots.spec(BOT_TREE_SLOT), undefined)
+  const disconnectReload = renderNative()
+  await settled()
+  const reloadedNative = slots.entries(SLOT).find(entry => entry.module === upstream.module)
+  assert.ok(reloadedNative)
+  assert.notEqual(managedEntry(slots), region)
+  stop()
+  assert.equal(managedEntry(slots), reloadedNative)
+  assert.equal(slots.spec(FLOW_ALIAS), undefined)
+  assert.ok(slots.spec(FLOW))
+  browser()
+  pin()
+  disconnectReload()
+})
+
+test('passes native scroll and action bindings through in both sidebar widths', () => {
+  const { ctx, slots, renderShell, nativeStore, open, startSession } = fixture()
+  renderShell()
+  const expandSidebar = () => {}
+  const scroller = () => ({ bindScrollerRef: () => {} })
+  let nativeProps
+  function Native(props) {
+    nativeProps = props
+    return createElement('main', null, props.t('section.workspaces'), props.t('section.sessions'))
+  }
+  slots.register({ name: SLOT, module: '@deepseek-ai/dsh-client-ui-workspace', children: NATIVE_CHILDREN,
+    store: nativeStore, locale: 'workspace', inject: () => ({ open, startSession }) }, Native)
+  const dispose = registerBotWorkspace(ctx)
+  renderBotTree(slots)
+  const entry = managedEntry(slots)
+  const calls = []
+  const renderSlot = (name, owner, options) => {
+    calls.push({ name, owner, options })
+    return owner.wide ? createElement('aside', null, 'Bots') : createElement('button', { 'aria-label': 'Bots' })
+  }
+  const props = {
+    wide: true, expandSidebar, renderSlot, t: key => key,
+    useSectionScroller: scroller, startSession, open,
+    useBotTreeAvailable: selector => selector(true),
+    useProjectOwnership: selector => selector(new Set()),
+  }
+  assert.equal(renderToStaticMarkup(createElement(entry.component, props)), '<aside>Bots</aside><main>项目section.sessions</main>')
+  assert.equal(nativeProps.useSectionScroller, scroller)
+  assert.equal(nativeProps.startSession, startSession)
+  assert.equal(nativeProps.open, open)
+  assert.equal(nativeProps.expandSidebar, expandSidebar)
+  assert.deepEqual(calls, [{ name: BOT_TREE_SLOT, owner: { wide: true, expandSidebar }, options: undefined }])
+  nativeProps.renderSlot(ROW, { sessionId: 'project' }, { only: 'pin' })
+  assert.deepEqual(calls.at(-1), { name: ROW_ALIAS, owner: { sessionId: 'project' }, options: { only: 'pin' } })
+  assert.equal(renderToStaticMarkup(createElement(entry.component, { ...props, wide: false })), '<button aria-label="Bots"></button><main>项目section.sessions</main>')
+  assert.deepEqual(calls.at(-1), { name: BOT_TREE_SLOT, owner: { wide: false, expandSidebar }, options: undefined })
+  assert.equal(nativeProps.wide, false)
+  dispose()
+})
+
+test('uses the owner route only for the managed Projects search and passes through native search with no Bots', async t => {
+  const { ctx, slots, bots, renderShell, nativeStore } = fixture()
+  renderShell()
+  const nativeResult = { items: [{ sessionId: 'bot-old', snippet: 'marker' }], hasMore: true }
+  const nativeSearch = async () => nativeResult
+  ctx.sessions.search = nativeSearch
+  let browserProps
+  slots.register({
+    name: SLOT, module: '@deepseek-ai/dsh-client-ui-workspace', children: NATIVE_CHILDREN,
+    store: nativeStore, locale: 'workspace', inject: () => ({ searchSessions: nativeSearch, searchResultLimit: 20 }),
+  }, props => { browserProps = props; return null })
+  const native = managedEntry(slots)
+  const dispose = registerBotWorkspace(ctx)
+  t.after(dispose)
+  const entry = managedEntry(slots)
+  const bindings = entry.inject()
+  function render() {
+    renderToStaticMarkup(createElement(entry.component, {
+      ...bindings, t: key => key, renderSlot: () => null, wide: true,
+      useBotTreeAvailable: selector => selector(bindings.hooks.botTreeAvailable.getSnapshot()),
+      useProjectOwnership: selector => selector(bindings.hooks.projectOwnership.getSnapshot()),
+    }))
+  }
+  const scopedResult = { items: [{ sessionId: 'project', snippet: 'marker' }], hasMore: false }
+  const transport = t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ ok: true, result: scopedResult })))
+  const controller = new AbortController()
+
+  render()
+  assert.equal(browserProps.searchSessions, nativeSearch)
+  assert.equal(await browserProps.searchSessions('marker', controller.signal), nativeResult)
+  const removeTree = renderBotTree(slots)
+  render()
+  assert.equal(browserProps.searchResultLimit, 20)
+  assert.deepEqual(await browserProps.searchSessions('marker', controller.signal), scopedResult)
+  assert.equal(transport.mock.callCount(), 1)
+  const [path, request] = transport.mock.calls[0].arguments
+  assert.equal(path, '/omnimux/bots')
+  assert.equal(request.signal, controller.signal)
+  assert.deepEqual(JSON.parse(request.body), { action: 'searchProjects', query: 'marker' })
+  assert.equal(ctx.sessions.search, nativeSearch)
+  assert.equal(native.inject().searchSessions, nativeSearch)
+
+  bots.set({ ownedSessionIds: [] })
+  render()
+  assert.equal(browserProps.searchSessions, nativeSearch)
+  removeTree()
+})
+
+test('unknown pin and unsupported child topology leave the native browser elected', async () => {
+  const unsupported = fixture({ version: RELEASE.version, commit: 'abcdef0' })
+  unsupported.renderShell()
+  unsupported.renderNative()
+  const nativeUnsupported = managedEntry(unsupported.slots)
+  assert.equal(registerBotWorkspace(unsupported.ctx), undefined)
+  assert.equal(managedEntry(unsupported.slots), nativeUnsupported)
+  assert.equal(unsupported.slots.spec(BOT_TREE_SLOT), undefined)
+
+  const { ctx, slots, renderShell, renderNative } = fixture()
+  renderShell()
+  renderNative()
+  const native = managedEntry(slots)
+  const removeNested = slots.register({ name: FLOW, children: { 'picker.unsupported': SINGLE } }, () => null)
+  const stop = registerBotWorkspace(ctx)
+  assert.equal(managedEntry(slots), native)
+  removeNested()
+  await settled()
+  const managed = managedEntry(slots)
+  assert.notEqual(managed, native)
+  slots.reportEntryError(SLOT, managed, new Error('failed to render'), { abdicate: true })
+  await settled()
+  assert.equal(managedEntry(slots), native)
+  assert.equal(slots.spec(BOT_TREE_SLOT), undefined)
+  stop()
+})
