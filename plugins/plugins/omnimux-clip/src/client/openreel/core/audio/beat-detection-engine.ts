@@ -31,17 +31,24 @@ const DEFAULT_BEAT_DETECTION_CONFIG: BeatDetectionConfig = {
 };
 
 function mixToMono(audioBuffer: AudioBuffer): Float32Array {
-  const channels = Math.max(1, audioBuffer.numberOfChannels || 1);
+  const channels = Math.floor(audioBuffer.numberOfChannels || 0);
+  const length = audioBuffer.length;
+  if (channels <= 0 || length <= 0) {
+    return new Float32Array(0);
+  }
   if (channels === 1) {
     return audioBuffer.getChannelData(0);
   }
-  const length = audioBuffer.length;
   const mixed = new Float32Array(length);
   const invChannels = 1 / channels;
   for (let ch = 0; ch < channels; ch++) {
     const channelData = audioBuffer.getChannelData(ch);
-    for (let i = 0; i < length; i++) {
-      mixed[i] += channelData[i] * invChannels;
+    const limit = Math.min(length, channelData.length);
+    for (let i = 0; i < limit; i++) {
+      const sample = channelData[i];
+      if (Number.isFinite(sample)) {
+        mixed[i] += sample * invChannels;
+      }
     }
   }
   return mixed;
@@ -50,14 +57,17 @@ function mixToMono(audioBuffer: AudioBuffer): Float32Array {
 function measureSignalLevel(samples: Float32Array): { rms: number; peak: number } {
   let sumSq = 0;
   let peak = 0;
+  let finiteCount = 0;
   for (let i = 0; i < samples.length; i++) {
     const s = samples[i];
+    if (!Number.isFinite(s)) continue;
+    finiteCount++;
     const abs = Math.abs(s);
     if (abs > peak) peak = abs;
     sumSq += s * s;
   }
   return {
-    rms: Math.sqrt(sumSq / Math.max(1, samples.length)),
+    rms: finiteCount > 0 ? Math.sqrt(sumSq / finiteCount) : 0,
     peak,
   };
 }
@@ -87,7 +97,8 @@ function computeSpectralFluxEnvelope(
   for (let frame = 0; frame < numFrames; frame++) {
     const offset = frame * hopSize;
     for (let i = 0; i < frameSize; i++) {
-      windowed[i] = samples[offset + i] * hann[i];
+      const sample = samples[offset + i];
+      windowed[i] = Number.isFinite(sample) ? sample * hann[i] : 0;
     }
     const { real, imag } = fft.forward(windowed);
     let flux = 0;
@@ -149,8 +160,13 @@ function estimateTempoAndConfidence(
   }
 
   const maxSearchLag = Math.min(numFrames - 1, maxLag * 2);
-  const ac = new Float64Array(maxSearchLag + 1);
-  for (let lag = Math.max(1, minLag >> 1); lag <= maxSearchLag; lag++) {
+  // Measure background autocorrelation baseline across a broad 40-240 BPM band so narrow ranges (including minBpm === maxBpm) do not self-cancel.
+  const baseMinLag = Math.max(2, Math.floor((60 * fps) / Math.max(240, maxBpm)));
+  const baseMaxLag = Math.min(numFrames - 2, Math.ceil((60 * fps) / Math.min(40, minBpm)));
+  const acMinLag = Math.max(1, Math.min(minLag >> 1, baseMinLag));
+  const acMaxLag = Math.min(numFrames - 1, Math.max(maxSearchLag, baseMaxLag));
+  const ac = new Float64Array(acMaxLag + 1);
+  for (let lag = acMinLag; lag <= acMaxLag; lag++) {
     let dot = 0;
     let normA = 0;
     let normB = 0;
@@ -165,8 +181,10 @@ function estimateTempoAndConfidence(
     ac[lag] = normA > 0 && normB > 0 ? dot / Math.sqrt(normA * normB) : 0;
   }
 
+  const medianStart = baseMinLag <= baseMaxLag ? Math.max(acMinLag, baseMinLag) : minLag;
+  const medianEnd = baseMinLag <= baseMaxLag ? Math.min(acMaxLag, baseMaxLag) : maxLag;
   const slice: number[] = [];
-  for (let lag = minLag; lag <= maxLag; lag++) {
+  for (let lag = medianStart; lag <= medianEnd; lag++) {
     slice.push(ac[lag]);
   }
   slice.sort((a, b) => a - b);
@@ -220,9 +238,14 @@ export class BeatDetectionEngine {
 
   constructor(config: Partial<BeatDetectionConfig> = {}) {
     const merged = { ...DEFAULT_BEAT_DETECTION_CONFIG, ...config };
-    const minBpm = Math.max(20, merged.minBpm);
-    const maxBpm = Math.max(minBpm, merged.maxBpm);
-    const sensitivity = Math.min(1, Math.max(0.05, merged.sensitivity));
+    const rawMinBpm = Number.isFinite(merged.minBpm) ? merged.minBpm : DEFAULT_BEAT_DETECTION_CONFIG.minBpm;
+    const rawMaxBpm = Number.isFinite(merged.maxBpm) ? merged.maxBpm : DEFAULT_BEAT_DETECTION_CONFIG.maxBpm;
+    const rawSensitivity = Number.isFinite(merged.sensitivity)
+      ? merged.sensitivity
+      : DEFAULT_BEAT_DETECTION_CONFIG.sensitivity;
+    const minBpm = Math.max(20, rawMinBpm);
+    const maxBpm = Math.max(minBpm, rawMaxBpm);
+    const sensitivity = Math.min(1, Math.max(0.05, rawSensitivity));
     this.config = {
       ...merged,
       minBpm,
@@ -235,10 +258,19 @@ export class BeatDetectionEngine {
     audioBuffer: AudioBuffer,
   ): Promise<BeatAnalysisResult> {
     const sampleRate = audioBuffer.sampleRate;
-    const duration = audioBuffer.duration;
+    const rawDuration = audioBuffer.duration;
+    const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0;
     const fallbackBpm = Math.max(this.config.minBpm, Math.min(this.config.maxBpm, 120));
 
-    if (!sampleRate || sampleRate <= 0 || audioBuffer.length <= 0 || duration <= 0) {
+    if (
+      !Number.isFinite(sampleRate) ||
+      sampleRate <= 0 ||
+      !Number.isFinite(audioBuffer.length) ||
+      audioBuffer.length <= 0 ||
+      !Number.isFinite(audioBuffer.numberOfChannels) ||
+      audioBuffer.numberOfChannels <= 0 ||
+      duration <= 0
+    ) {
       return { bpm: fallbackBpm, confidence: 0, beats: [], duration, downbeats: [] };
     }
 

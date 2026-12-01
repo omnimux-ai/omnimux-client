@@ -20,6 +20,7 @@ const built = await build({
       export { EffectsBridge } from './openreel/web/bridges/effects-bridge';
       export { getMediaBridge } from './openreel/web/bridges/media-bridge';
       export { shouldProbeAudioStreamsWithFfmpeg } from './openreel/core/media/media-import-service';
+      export { BeatDetectionEngine } from './openreel/core/audio/beat-detection-engine';
       export { projectAssetUrlFromHandle } from './live/bridged-media';`,
     resolveDir: directory,
     loader: 'ts',
@@ -58,7 +59,7 @@ globalThis.OffscreenCanvas = TestCanvas
 globalThis.self = {}
 const module = { exports: {} }
 new Function('require', 'module', 'exports', built.outputFiles[0].text)(require, module, module.exports)
-const { executeNativeAnalyze, executeNativeEdit, captureNativeFrames, executeNativeView, readNativeSnapshot, useProjectStore,
+const { BeatDetectionEngine, executeNativeAnalyze, executeNativeEdit, captureNativeFrames, executeNativeView, readNativeSnapshot, useProjectStore,
   useTimelineStore, useUIStore, useEngineStore, getMediaEngine, EffectsBridge, getMediaBridge,
   shouldProbeAudioStreamsWithFfmpeg, projectAssetUrlFromHandle } = module.exports
 mock.method(EffectsBridge.prototype, 'initialize', async () => {})
@@ -1293,4 +1294,47 @@ test('R1.5 beat detection: compressed commercial audio with continuous bed, ster
     { assertCurrent, decodeAudioBuffer: async () => bufNoise },
   )
   assert.ok(rNoise.confidence < 0.2, `expected white noise confidence < 0.2, got ${rNoise.confidence}`)
+
+  // 6) Degenerate tight range (minBpm === maxBpm === 128) still detects true 128 BPM with positive confidence & beats
+  const bufExact128 = makeBuffer([makeCompressedBeatBed(128, 12, 0.25)])
+  const rExact128 = await executeNativeAnalyze(
+    { mode: 'beats', mediaId: 'bgm-media', minBpm: 128, maxBpm: 128, sensitivity: 0.5 },
+    { assertCurrent, decodeAudioBuffer: async () => bufExact128 },
+  )
+  assert.equal(rExact128.bpm, 128)
+  assert.ok(rExact128.confidence > 0.4, `expected minBpm === maxBpm === 128 confidence > 0.4, got ${rExact128.confidence}`)
+  assert.ok(rExact128.beatCount >= 16)
+
+  // 7) Zero-channel buffer, NaN duration, NaN constructor config, and mixed NaN samples are handled cleanly without throwing or leaking NaN
+  const zeroChBuf = { sampleRate: 44100, length: 44100, numberOfChannels: 0, duration: 1, getChannelData() { throw new Error('no channel 0') } }
+  const directZero = await new BeatDetectionEngine().analyzeAudioBuffer(zeroChBuf)
+  assert.deepEqual(directZero, { bpm: 120, confidence: 0, beats: [], duration: 1, downbeats: [] })
+  const nanDurationBuf = { sampleRate: 44100, length: 44100, numberOfChannels: 1, duration: Number.NaN, getChannelData: () => new Float32Array(44100) }
+  const directNanDur = await new BeatDetectionEngine().analyzeAudioBuffer(nanDurationBuf)
+  assert.deepEqual(directNanDur, { bpm: 120, confidence: 0, beats: [], duration: 0, downbeats: [] })
+  const nanCfgResult = await new BeatDetectionEngine({
+    minBpm: Number.NaN,
+    maxBpm: Number.NaN,
+    sensitivity: Number.NaN,
+  }).analyzeAudioBuffer(buf140)
+  assert.ok(Number.isFinite(nanCfgResult.bpm) && Math.abs(nanCfgResult.bpm - 140) <= 4 && nanCfgResult.confidence > 0.4)
+  await assert.rejects(
+    executeNativeAnalyze({ mode: 'beats', mediaId: 'bgm-media' }, { assertCurrent, decodeAudioBuffer: async () => zeroChBuf }),
+    (error) => error.code === 'audio-analysis-failed',
+  )
+  const nanSamples = makeCompressedBeatBed(120, 6, 0.2)
+  nanSamples.set([Number.NaN, Number.POSITIVE_INFINITY], 100)
+  const bufWithNaN = makeBuffer([nanSamples])
+  const rWithNaN = await executeNativeAnalyze(
+    { mode: 'beats', mediaId: 'bgm-media', minBpm: 60, maxBpm: 200 },
+    { assertCurrent, decodeAudioBuffer: async () => bufWithNaN },
+  )
+  assert.ok(Number.isFinite(rWithNaN.bpm) && Number.isFinite(rWithNaN.confidence) && rWithNaN.confidence > 0.3)
+  const stereoNanLeft = new Float32Array(44100 * 6)
+  stereoNanLeft.fill(Number.NaN, 500, 600)
+  const stereoCleanRight = makeCompressedBeatBed(128, 6, 0.22)
+  const directStereoNaN = await new BeatDetectionEngine().analyzeAudioBuffer(makeBuffer([stereoNanLeft, stereoCleanRight]))
+  assert.ok(Number.isFinite(directStereoNaN.bpm) && Math.abs(directStereoNaN.bpm - 128) <= 4 && directStereoNaN.confidence > 0.3)
+  assert.ok(directStereoNaN.beats.every((b) => Number.isFinite(b.time) && Number.isFinite(b.strength)))
+  assert.ok(directStereoNaN.downbeats.every((d) => Number.isFinite(d)))
 })
