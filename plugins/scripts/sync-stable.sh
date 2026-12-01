@@ -184,6 +184,9 @@ fi
 
 # 产品树垂直（含产品库 / 插件市场 / 剪辑）+ omnimux-video + omnimux-analytics（埋点）+ omnimux-publish（发布中心）
 ALL_PLUGINS=(omnimux omnimux-accounts omnimux-analytics omnimux-assets omnimux-clip omnimux-inspiration omnimux-market omnimux-pibrowse omnimux-products omnimux-publish omnimux-tiktok-selection omnimux-video omnimux-workflow)
+# 按需显式选中的可选产品插件（默认全量 sync 不主动安装，但若已安装则必须受同等级快照预检与复检保护）
+OPT_IN_PLUGINS=(omnimux-bots)
+PRODUCT_PLUGINS=("${ALL_PLUGINS[@]}" "${OPT_IN_PLUGINS[@]}")
 
 if [ ${#PLUGINS[@]} -gt 0 ]; then
   TARGET_PLUGINS=("${PLUGINS[@]}")
@@ -250,12 +253,18 @@ for PROFILE in "${PROFILES[@]}"; do
     return 1
   }
 
-  is_product_plugin() {
+  is_listed_product_plugin() {
     local candidate="$1"
-    for known in "${ALL_PLUGINS[@]}"; do
+    for known in "${PRODUCT_PLUGINS[@]}"; do
       [ "$known" = "$candidate" ] && return 0
     done
     return 1
+  }
+
+  is_product_plugin() {
+    local candidate="$1"
+    is_listed_product_plugin "$candidate" && return 0
+    [ -f "$PLUGINS_ROOT/$candidate/package.json" ]
   }
 
   syncs_all_plugins=1
@@ -288,7 +297,7 @@ for PROFILE in "${PROFILES[@]}"; do
   # `file:node_modules/<name>` is an obsolete self-reference, not a source
   # we can preserve. A sync can establish the new layout only when its caller
   # explicitly selected every still-legacy package from the current source.
-  for name in "${ALL_PLUGINS[@]}"; do
+  for name in "${PRODUCT_PLUGINS[@]}"; do
     if [ "$RELEASE_CHANNEL" = "production" ] && is_alpha_plugin "$name"; then
       continue
     fi
@@ -317,6 +326,23 @@ for PROFILE in "${PROFILES[@]}"; do
         ;;
     esac
   done
+  while IFS= read -r retained_name; do
+    [ -n "$retained_name" ] || continue
+    if [ "$retained_name" = "dsh-ui-kit" ] || is_listed_product_plugin "$retained_name"; then
+      continue
+    fi
+    if [ "$RELEASE_CHANNEL" = "production" ] && is_alpha_plugin "$retained_name"; then
+      continue
+    fi
+    if [ ! -f "$PLUGINS_ROOT/$retained_name/package.json" ]; then
+      continue
+    fi
+    if [ ! -f "$MANAGED_SOURCE_ROOT/$retained_name/package.json" ]; then
+      echo "✗ 受管物化源缺失: $MANAGED_SOURCE_ROOT/$retained_name" >&2
+      exit 1
+    fi
+    add_managed_plugin "$retained_name"
+  done < <(node -e "const fs=require('fs');try{const m=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));for(const [n,s] of Object.entries(m.dependencies||{}))if(s==='file:.materialize-snapshots/plugins/'+n)process.stdout.write(n+'\\n')}catch{}" "$PROFILE/package.json")
 
   ensure_managed_kit() {
     if [ ! -f "$MANAGED_KIT_SOURCE/package.json" ]; then
@@ -413,7 +439,7 @@ function isPartialVersion(raw) {
   return true
 }
 function isComparator(token) {
-  const match = /^(<=|>=|<|>|=|\^|~)?(.+)$/.exec(token)
+  const match = /^(<=|>=|<|>|=|\^|~>|~)?(.+)$/.exec(token)
   return Boolean(match && isPartialVersion(match[2]))
 }
 function isValidSemverRange(raw) {
@@ -422,7 +448,7 @@ function isValidSemverRange(raw) {
   const branches = raw.split('||')
   if (branches.length === 0) return false
   for (const rawBranch of branches) {
-    const branch = rawBranch.trim().replace(/(<=|>=|<|>|=|\^|~)\s+(?=[^\s<>=^~|-])/g, '$1')
+    const branch = rawBranch.trim().replace(/(<=|>=|<|>|=|\^|~>|~)\s+(?=[^\s<>=^~|-])/g, '$1')
     if (!branch) return false
     const hyphenParts = branch.split(/\s+-\s+/)
     if (hyphenParts.length === 2) {
@@ -467,7 +493,7 @@ EOF
     if ! targets_plugin "$name"; then
       retained_kit_spec=$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));const deps=p.dependencies;if(deps&&Object.hasOwn(deps,'dsh-ui-kit'))process.stdout.write(String(deps['dsh-ui-kit']))" "$MANAGED_SOURCE_ROOT/$name/package.json")
       if [ -n "$retained_kit_spec" ] && [ "$retained_kit_spec" != "file:../dsh-ui-kit" ]; then
-        echo "✗ 检测到未选中的受管快照 ${name} 仍使用非受管 dsh-ui-kit 依赖（${retained_kit_spec}）；请运行完整 sync 重建受管快照。" >&2
+        echo "✗ 检测到未选中的受管快照 ${name} 仍使用非受管 dsh-ui-kit 依赖（${retained_kit_spec}）；请显式选中 ${name} 或运行完整 sync 重建受管快照。" >&2
         exit 1
       fi
     fi
