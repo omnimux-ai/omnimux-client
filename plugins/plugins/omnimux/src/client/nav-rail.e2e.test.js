@@ -878,3 +878,243 @@ test('Chromium E2E：business 全屏即便缺 data-omnimux-left-collapsed 也零
   }
   assert.equal(metrics.withoutCollapsed.railRight, 52)
 })
+
+const DARWIN_ELECTRON_NEXT_CSS = `
+/* Verbatim darwin app-region rules from app/deepseek-harness/packages/client/web/src/base.css */
+:where(html[data-platform='darwin'] *) {
+  -webkit-app-region: initial;
+}
+html[data-platform='darwin'] [data-window-drag] {
+  -webkit-app-region: drag;
+}
+html[data-platform='darwin'] body > :not(#root) {
+  -webkit-app-region: no-drag;
+}
+html[data-platform='darwin'] :where([data-window-drag], [data-window-drag-controls]) :is(
+  button, a, input, select, textarea, summary, [contenteditable='true'], [tabindex],
+  [role='dialog'], [role='alertdialog'], [role='menu'], [role='listbox'], [role='tooltip'],
+  [role='button'], [role='link'], [role='tab'], [role='menuitem'], [role='menuitemcheckbox'],
+  [role='menuitemradio'], [role='option'], [role='checkbox'], [role='radio'], [role='switch'],
+  [role='slider'], [role='combobox'], [role='textbox']
+):where(:not([data-window-drag-exclude] *)) {
+  -webkit-app-region: no-drag;
+}
+
+/* Verbatim dsh-desktop-next/src/client/styles.ts macOS sidebar lift rules */
+html[data-platform='darwin'] [class*='_topStrip'] {
+  pointer-events: none;
+}
+html[data-platform='darwin'] [class*='_topStrip'] > * {
+  pointer-events: auto;
+}
+html[data-platform='darwin']:not([data-fullscreen]) [class*='_root']:not([class*='_collapsed']) > [class*='_topStrip'] + [class*='_logoRow'] {
+  height: 52px;
+  margin-top: -52px;
+  margin-right: 44px;
+  margin-bottom: 0;
+  padding-left: 80px;
+}
+html[data-platform='darwin'][data-fullscreen] [class*='_root']:not([class*='_collapsed']) > [class*='_topStrip'] + [class*='_logoRow'] {
+  height: 52px;
+  margin-top: -52px;
+  margin-right: 0;
+  margin-bottom: 0;
+  padding-left: 44px;
+}
+`
+
+test('Chromium E2E：macOS Electron DOM 序 app-region 下窗口化/全屏展开、折叠与模态叠层均可点击', () => {
+  const html = buildE2eHtml()
+    .replace(
+      "<script>document.documentElement.setAttribute('data-platform', 'darwin')</script>",
+      `<script>
+document.documentElement.setAttribute('data-platform', 'darwin');
+window.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 16);
+window.cancelAnimationFrame = (id) => clearTimeout(id);
+</script>`,
+    )
+    .replace(
+      '<div class="SidebarRoot_topStrip__e2e">',
+      '<div class="SidebarRoot_topStrip__e2e x_topStrip" data-window-drag>',
+    )
+    .replace(
+      '<button type="button" class="toggle_e2e" aria-label="收起侧边栏">T</button>',
+      '<button type="button" data-sidebar-toggle class="toggle_e2e" aria-label="收起侧边栏">T</button>',
+    )
+    .replace(
+      '<div class="SidebarRoot_logoRow__e2e">OmniMux</div>',
+      '<div class="SidebarRoot_logoRow__e2e x_logoRow" data-window-drag><span class="brand_e2e">OmniMux</span></div>',
+    )
+    .replace(
+      '<div class="AppFrame_centerCol__e2e" data-slot="conversation"></div>',
+      '<div class="AppFrame_centerCol__e2e" data-slot="conversation"><header data-window-drag style="height:40px">会话标题</header></div>',
+    )
+    .replace(
+      '<div data-dockkit-strip id="e2e-tab-strip">',
+      '<div data-dockkit-strip id="e2e-tab-strip" data-window-drag>',
+    )
+    .replace(
+      '<div class="SidebarRoot_root__e2e">',
+      '<div class="SidebarRoot_root__e2e x_root">',
+    )
+    .replace(
+      "else frame.removeAttribute('data-sidebar-collapsed')",
+      `else frame.removeAttribute('data-sidebar-collapsed')
+    const rootCol = document.querySelector('.SidebarRoot_root__e2e')
+    if (next) rootCol?.classList.add('x_collapsed')
+    else rootCol?.classList.remove('x_collapsed')`,
+    )
+
+  const metrics = runStyleDomProbe({
+    name: 'topbar-toggle-electron-drag-hit',
+    viewportHeight: 820,
+    styles: `${HOST_CSS}\n${DARWIN_ELECTRON_NEXT_CSS}`,
+    html,
+    measure: () => {
+      const inspectElectronPoint = (x, y, targetEl) => {
+        const regions = []
+        for (const el of document.querySelectorAll('*')) {
+          const style = getComputedStyle(el)
+          const region = style.getPropertyValue('-webkit-app-region').trim()
+          if (!region || region === 'none' || style.visibility !== 'visible' || ['none', 'contents', 'inline'].includes(style.display)) {
+            continue
+          }
+          const box = el.getBoundingClientRect()
+          if (box.width <= 0 || box.height <= 0) continue
+          regions.push({ region, box, label: el.tagName + (el.className ? '.' + String(el.className).split(/\s+/)[0] : '') })
+        }
+        let decided = 'none'
+        let owner = 'none'
+        for (const entry of regions) {
+          if (x >= entry.box.left && x < entry.box.right && y >= entry.box.top && y < entry.box.bottom) {
+            decided = entry.region
+            owner = entry.label
+          }
+        }
+        const topEl = document.elementFromPoint(x, y)
+        return {
+          x: Math.round(x * 100) / 100,
+          y: Math.round(y * 100) / 100,
+          decided,
+          draggable: decided === 'drag',
+          owner,
+          hitTarget: Boolean(targetEl && topEl && (targetEl === topEl || targetEl.contains(topEl))),
+          topTag: topEl?.tagName || null,
+        }
+      }
+
+      const frame = document.querySelector('.AppFrame_frame__e2e')
+      const rightPanel = document.getElementById('e2e-right-panel')
+      const rootEl = document.getElementById('root')
+      const logoRow = document.querySelector('.SidebarRoot_logoRow__e2e')
+      const toggleBtn = document.querySelector('[data-omnimux-sidebar-toggle-topbar="1"]')
+
+      // 切到分屏模式以匹配截图（左轨 52 + 会话栏 + 对话 + 右栏工作台）
+      rightPanel.setAttribute('data-sidebar-right-open', 'true')
+      rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+
+      const tRect = toggleBtn.getBoundingClientRect()
+      const lRect = logoRow.getBoundingClientRect()
+      const windowedExpandedHit = inspectElectronPoint(tRect.left + tRect.width / 2, tRect.top + tRect.height / 2, toggleBtn)
+      // 避开按钮、落在品牌文字/空白区域的 logoRow 仍必须保持可拖拽
+      const brandDragPointX = Math.max(tRect.right + 20, lRect.left + 120)
+      const brandDragHit = inspectElectronPoint(brandDragPointX, lRect.top + lRect.height / 2, logoRow)
+      const domOrder = {
+        parentTag: toggleBtn.parentElement?.tagName,
+        afterRoot: Boolean(rootEl && (rootEl.compareDocumentPosition(toggleBtn) & 4)),
+        afterLogoRow: Boolean(logoRow && (logoRow.compareDocumentPosition(toggleBtn) & 4)),
+        tRect: { left: tRect.left, top: tRect.top, width: tRect.width, height: tRect.height },
+        lRect: { left: lRect.left, top: lRect.top, width: lRect.width, height: lRect.height },
+      }
+
+      const nextFrames = () => new Promise((resolve) => {
+        setTimeout(resolve, 50)
+      })
+
+      ;(async () => {
+        // 1) 真实点击折叠工作区侧边栏
+        toggleBtn.click()
+        await nextFrames()
+        const afterCollapse = {
+          frameCollapsed: frame.hasAttribute('data-sidebar-collapsed'),
+          htmlCollapsed: document.documentElement.hasAttribute('data-omnimux-left-collapsed'),
+        }
+
+        // 读取折叠态按钮与新对话钮的 app-region 命中
+        const newSessionBtn = document.querySelector('[data-omnimux-topbar-new-session="1"]')
+        const nRect = newSessionBtn?.getBoundingClientRect()
+        const cRect = toggleBtn.getBoundingClientRect()
+        const collapsedToggleHit = inspectElectronPoint(cRect.left + cRect.width / 2, cRect.top + cRect.height / 2, toggleBtn)
+        const collapsedNewSessionHit = nRect
+          ? inspectElectronPoint(nRect.left + nRect.width / 2, nRect.top + nRect.height / 2, newSessionBtn)
+          : null
+
+        // 2) 真实点击重新展开工作区侧边栏
+        toggleBtn.click()
+        await nextFrames()
+        const afterExpand = {
+          frameCollapsed: frame.hasAttribute('data-sidebar-collapsed'),
+          htmlCollapsed: document.documentElement.hasAttribute('data-omnimux-left-collapsed'),
+        }
+
+        // 3) macOS 原生全屏展开态（logoRow margin-right: 0 铺满侧栏顶部）
+        document.documentElement.setAttribute('data-fullscreen', 'true')
+        await nextFrames()
+        const fsRect = toggleBtn.getBoundingClientRect()
+        const fullscreenExpandedHit = inspectElectronPoint(fsRect.left + fsRect.width / 2, fsRect.top + fsRect.height / 2, toggleBtn)
+        document.documentElement.removeAttribute('data-fullscreen')
+        await nextFrames()
+
+        // 4) z-index 1000 模态遮罩必须压过 310 顶栏按钮
+        const modal = document.createElement('div')
+        modal.setAttribute('role', 'dialog')
+        modal.setAttribute('aria-modal', 'true')
+        modal.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(0,0,0,0.5);'
+        document.body.appendChild(modal)
+        const curRect = toggleBtn.getBoundingClientRect()
+        const modalTopEl = document.elementFromPoint(curRect.left + curRect.width / 2, curRect.top + curRect.height / 2)
+        const modalCoversToggle = modalTopEl === modal || modal.contains(modalTopEl)
+        modal.remove()
+
+        document.title = 'RESULT:' + JSON.stringify({
+          done: true,
+          domOrder,
+          windowedExpandedHit,
+          brandDragHit,
+          afterCollapse,
+          collapsedToggleHit,
+          collapsedNewSessionHit,
+          afterExpand,
+          fullscreenExpandedHit,
+          modalCoversToggle,
+        })
+      })()
+      return { done: false }
+    },
+    waitForCompletion: true,
+  })
+
+  assert.equal(metrics.done, true)
+  assert.equal(metrics.windowedExpandedHit.draggable, false, `窗口化展开态按钮中心不得被窗口拖拽区捕获 (owner=${metrics.windowedExpandedHit.owner})`)
+  assert.equal(metrics.windowedExpandedHit.hitTarget, true, '窗口化展开态按钮中心 elementFromPoint 必须命中按钮自身')
+  assert.equal(metrics.brandDragHit.draggable, true, '空白 .logoRow 品牌区必须保持窗口可拖拽')
+
+  assert.equal(metrics.domOrder.parentTag, 'BODY')
+  assert.equal(metrics.domOrder.afterRoot, true, '顶栏按钮必须排在 #root 之后')
+  assert.equal(metrics.domOrder.afterLogoRow, true, '顶栏按钮必须排在 .logoRow[data-window-drag] 之后')
+
+  assert.equal(metrics.afterCollapse.frameCollapsed, true, '点击左上角收起钮后必须真实收起侧边栏')
+  assert.equal(metrics.afterCollapse.htmlCollapsed, true)
+  assert.equal(metrics.collapsedToggleHit.draggable, false, '折叠态展开钮不得被窗口拖拽区捕获')
+  assert.equal(metrics.collapsedToggleHit.hitTarget, true)
+  assert.ok(metrics.collapsedNewSessionHit, '折叠态必须注入新对话钮')
+  assert.equal(metrics.collapsedNewSessionHit.draggable, false, '折叠态新对话钮不得被窗口拖拽区捕获')
+  assert.equal(metrics.collapsedNewSessionHit.hitTarget, true)
+
+  assert.equal(metrics.afterExpand.frameCollapsed, false, '再次点击展开钮后必须真实展开侧边栏')
+  assert.equal(metrics.afterExpand.htmlCollapsed, false)
+
+  assert.equal(metrics.fullscreenExpandedHit.draggable, false, `全屏展开态按钮中心不得被 logoRow 拖拽区捕获 (owner=${metrics.fullscreenExpandedHit.owner})`)
+  assert.equal(metrics.fullscreenExpandedHit.hitTarget, true)
+  assert.equal(metrics.modalCoversToggle, true, 'z-index: 1000 模态层必须盖住 310 顶栏按钮')
+})
