@@ -1,4 +1,5 @@
 import { VideoError } from '../errors.js'
+import { sanitizeLosslessJson } from '../lossless-json.js'
 import { mapHubError } from './hub-errors.js'
 import { assertLocalVideo } from './pack-video.js'
 import { renderAnalyzeMarkdown, VIDEO_ANALYZE_SCHEMA } from './schemas.js'
@@ -93,16 +94,21 @@ export async function executeVideoAnalyze(input) {
   const dest = typeof input.dest === 'string' ? input.dest.trim() : ''
   if (dest) await writeDest(dest, markdown)
 
-  return {
+  const resolvedModel = typeof runResult.model === 'string' && runResult.model.trim()
+    ? runResult.model
+    : (typeof model === 'string' ? model : '')
+  const jobId = typeof runResult.jobId === 'string' && runResult.jobId.trim() ? runResult.jobId : ''
+
+  return sanitizeLosslessJson({
     mode: 'live',
     kind: 'analyze',
-    model: typeof runResult.model === 'string' ? runResult.model : model,
+    model: resolvedModel,
     text: markdown,
     data,
-    jobId: typeof runResult.jobId === 'string' ? runResult.jobId : undefined,
+    ...(jobId ? { jobId } : {}),
     repaired: runResult.repaired === true,
-    dest: dest || undefined,
+    ...(dest ? { dest } : {}),
     video: packed.name,
     bytes: packed.bytes,
-  }
+  })
 }

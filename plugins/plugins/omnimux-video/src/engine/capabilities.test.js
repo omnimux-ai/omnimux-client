@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { VideoError } from '../errors.js'
+import { isLosslessJson } from '../lossless-json.js'
 import * as probe from './capabilities/probe.js'
 import * as trim from './capabilities/trim.js'
 import * as merge from './capabilities/merge.js'
@@ -358,6 +359,22 @@ test('scene: parseSceneTimestamps extracts pts_time', () => {
 test('scene: frameFilename zero-padded', () => {
   assert.equal(scene.frameFilename(1), 'frame-001.jpg')
   assert.equal(scene.frameFilename(12), 'frame-012.jpg')
+})
+
+test('scene: execute omits undefined end on last scene so result is lossless JSON (#507)', async () => {
+  const out = await scene.execute(
+    { videoUrl: '/a.mp4', extractFrames: false },
+    {
+      dest: '/frames',
+      tmpDir: '/tmp/scene',
+      addFile() {},
+      materialize: async (p) => p,
+      runFfmpeg: async () => ({ stderr: 'pts_time:1.25\npts_time:4.5\n' }),
+    },
+  )
+  assert.deepEqual(out.result.scenes, [{ start: 1.25, end: 4.5 }, { start: 4.5 }])
+  assert.equal('end' in out.result.scenes[1], false)
+  assert.equal(isLosslessJson(out), true)
 })
 
 // ---------------------------------------------------------------------------

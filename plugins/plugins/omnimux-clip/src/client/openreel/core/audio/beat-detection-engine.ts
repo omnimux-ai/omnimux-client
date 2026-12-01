@@ -1,8 +1,4 @@
-import {
-  BeatDetectionProcessor,
-  getBeatDetectionProcessor,
-  initWasmBeatDetection,
-} from "../wasm/beat-detection";
+import { FFT } from "./fft";
 
 export interface Beat {
   readonly time: number;
@@ -34,40 +30,284 @@ const DEFAULT_BEAT_DETECTION_CONFIG: BeatDetectionConfig = {
   hopSize: 512,
 };
 
+function mixToMono(audioBuffer: AudioBuffer): Float32Array {
+  const channels = Math.floor(audioBuffer.numberOfChannels || 0);
+  const length = audioBuffer.length;
+  if (channels <= 0 || length <= 0) {
+    return new Float32Array(0);
+  }
+  if (channels === 1) {
+    return audioBuffer.getChannelData(0);
+  }
+  const mixed = new Float32Array(length);
+  const invChannels = 1 / channels;
+  for (let ch = 0; ch < channels; ch++) {
+    const channelData = audioBuffer.getChannelData(ch);
+    const limit = Math.min(length, channelData.length);
+    for (let i = 0; i < limit; i++) {
+      const sample = channelData[i];
+      if (Number.isFinite(sample)) {
+        mixed[i] += sample * invChannels;
+      }
+    }
+  }
+  return mixed;
+}
+
+function measureSignalLevel(samples: Float32Array): { rms: number; peak: number } {
+  let sumSq = 0;
+  let peak = 0;
+  let finiteCount = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (!Number.isFinite(s)) continue;
+    finiteCount++;
+    const abs = Math.abs(s);
+    if (abs > peak) peak = abs;
+    sumSq += s * s;
+  }
+  return {
+    rms: finiteCount > 0 ? Math.sqrt(sumSq / finiteCount) : 0,
+    peak,
+  };
+}
+
+function computeSpectralFluxEnvelope(
+  samples: Float32Array,
+  sampleRate: number,
+  frameSize: number,
+  hopSize: number,
+): { onsetEnv: Float32Array; lowFlux: Float32Array } | null {
+  const numFrames = Math.floor((samples.length - frameSize) / hopSize) + 1;
+  if (numFrames < 8) return null;
+
+  const fft = new FFT(frameSize);
+  const hann = new Float32Array(frameSize);
+  for (let i = 0; i < frameSize; i++) {
+    hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (frameSize - 1)));
+  }
+
+  const halfBins = (frameSize >> 1) + 1;
+  const windowed = new Float32Array(frameSize);
+  const prevLogMag = new Float32Array(halfBins);
+  const rawFlux = new Float32Array(numFrames);
+  const lowFlux = new Float32Array(numFrames);
+  const lowBinLimit = Math.max(4, Math.min(halfBins - 1, Math.round((250 * frameSize) / sampleRate)));
+
+  for (let frame = 0; frame < numFrames; frame++) {
+    const offset = frame * hopSize;
+    for (let i = 0; i < frameSize; i++) {
+      const sample = samples[offset + i];
+      windowed[i] = Number.isFinite(sample) ? sample * hann[i] : 0;
+    }
+    const { real, imag } = fft.forward(windowed);
+    let flux = 0;
+    let low = 0;
+    for (let k = 1; k < halfBins; k++) {
+      const mag = Math.hypot(real[k], imag[k]);
+      const logMag = Math.log1p(10 * mag);
+      if (frame > 0 && logMag > prevLogMag[k]) {
+        const diff = logMag - prevLogMag[k];
+        flux += diff;
+        if (k <= lowBinLimit) low += diff;
+      }
+      prevLogMag[k] = logMag;
+    }
+    rawFlux[frame] = flux;
+    lowFlux[frame] = low;
+  }
+
+  // Subtract local sliding mean (~0.4s window) so steady sustained textures do not inflate onsets.
+  const fps = sampleRate / hopSize;
+  const halfWindow = Math.max(4, Math.round(0.2 * fps));
+  const prefix = new Float64Array(numFrames + 1);
+  for (let i = 0; i < numFrames; i++) {
+    prefix[i + 1] = prefix[i] + rawFlux[i];
+  }
+
+  const onsetEnv = new Float32Array(numFrames);
+  let envSumSq = 0;
+  for (let i = 0; i < numFrames; i++) {
+    const a = Math.max(0, i - halfWindow);
+    const b = Math.min(numFrames, i + halfWindow + 1);
+    const localMean = (prefix[b] - prefix[a]) / (b - a);
+    const value = Math.max(0, rawFlux[i] - localMean);
+    onsetEnv[i] = value;
+    envSumSq += value * value;
+  }
+
+  const envRms = Math.sqrt(envSumSq / numFrames);
+  if (envRms < 1e-6) return null;
+  for (let i = 0; i < numFrames; i++) {
+    onsetEnv[i] /= envRms;
+  }
+
+  return { onsetEnv, lowFlux };
+}
+
+function estimateTempoAndConfidence(
+  onsetEnv: Float32Array,
+  fps: number,
+  minBpm: number,
+  maxBpm: number,
+): { bpm: number; confidence: number } {
+  const numFrames = onsetEnv.length;
+  const fallbackBpm = Math.max(minBpm, Math.min(maxBpm, 120));
+  const minLag = Math.max(2, Math.floor((60 * fps) / maxBpm));
+  const maxLag = Math.min(numFrames - 2, Math.ceil((60 * fps) / minBpm));
+  if (minLag > maxLag) {
+    return { bpm: fallbackBpm, confidence: 0 };
+  }
+
+  const maxSearchLag = Math.min(numFrames - 1, maxLag * 2);
+  // Measure background autocorrelation baseline across a broad 40-240 BPM band so narrow ranges (including minBpm === maxBpm) do not self-cancel.
+  const baseMinLag = Math.max(2, Math.floor((60 * fps) / Math.max(240, maxBpm)));
+  const baseMaxLag = Math.min(numFrames - 2, Math.ceil((60 * fps) / Math.min(40, minBpm)));
+  const acMinLag = Math.max(1, Math.min(minLag >> 1, baseMinLag));
+  const acMaxLag = Math.min(numFrames - 1, Math.max(maxSearchLag, baseMaxLag));
+  const ac = new Float64Array(acMaxLag + 1);
+  for (let lag = acMinLag; lag <= acMaxLag; lag++) {
+    let dot = 0;
+    let normA = 0;
+    let normB = 0;
+    const limit = numFrames - lag;
+    for (let t = 0; t < limit; t++) {
+      const x = onsetEnv[t];
+      const y = onsetEnv[t + lag];
+      dot += x * y;
+      normA += x * x;
+      normB += y * y;
+    }
+    ac[lag] = normA > 0 && normB > 0 ? dot / Math.sqrt(normA * normB) : 0;
+  }
+
+  const medianStart = baseMinLag <= baseMaxLag ? Math.max(acMinLag, baseMinLag) : minLag;
+  const medianEnd = baseMinLag <= baseMaxLag ? Math.min(acMaxLag, baseMaxLag) : maxLag;
+  const slice: number[] = [];
+  for (let lag = medianStart; lag <= medianEnd; lag++) {
+    slice.push(ac[lag]);
+  }
+  slice.sort((a, b) => a - b);
+  const medianAc = slice[slice.length >> 1] ?? 0;
+
+  let bestLag = minLag;
+  let bestScore = -1;
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    const bpmAtLag = (60 * fps) / lag;
+    const octaveDist = Math.log2(bpmAtLag / 120);
+    const prior = Math.exp(-0.5 * (octaveDist / 0.55) ** 2);
+    const dbl = lag * 2 <= maxSearchLag ? ac[lag * 2] : 0;
+    const score = (0.75 * ac[lag] + 0.25 * dbl) * (0.55 + 0.45 * prior);
+    if (score > bestScore) {
+      bestScore = score;
+      bestLag = lag;
+    }
+  }
+
+  // Fold double-time metrical level up when half-lag retains >= 78% autocorrelation below 160 BPM.
+  const doubleBpmLag = Math.round(bestLag / 2);
+  if (
+    doubleBpmLag >= minLag &&
+    doubleBpmLag >= 2 &&
+    (60 * fps) / doubleBpmLag <= Math.min(maxBpm, 160) &&
+    ac[doubleBpmLag] >= 0.78 * ac[bestLag]
+  ) {
+    bestLag = doubleBpmLag;
+  }
+
+  let refinedLag = bestLag;
+  if (bestLag > minLag && bestLag < maxLag) {
+    const y0 = ac[bestLag - 1];
+    const y1 = ac[bestLag];
+    const y2 = ac[bestLag + 1];
+    const denom = 2 * (y0 - 2 * y1 + y2);
+    if (Math.abs(denom) > 1e-9) {
+      refinedLag = bestLag + Math.max(-0.5, Math.min(0.5, (y0 - y2) / denom));
+    }
+  }
+
+  const bpm = Math.max(minBpm, Math.min(maxBpm, Math.round((60 * fps) / refinedLag)));
+  const excessAc = Math.max(0, ac[bestLag] - medianAc) / Math.max(0.15, 1 - medianAc);
+  const confidence = Math.max(0, Math.min(1, Number((excessAc * 1.35).toFixed(3))));
+  return { bpm, confidence };
+}
+
 export class BeatDetectionEngine {
   private config: BeatDetectionConfig;
   private audioContext: AudioContext | OfflineAudioContext | null = null;
-  private wasmProcessor: BeatDetectionProcessor;
-  private wasmInitialized: boolean = false;
 
   constructor(config: Partial<BeatDetectionConfig> = {}) {
-    this.config = { ...DEFAULT_BEAT_DETECTION_CONFIG, ...config };
-    this.wasmProcessor = getBeatDetectionProcessor();
-    this.initWasm();
-  }
-
-  private async initWasm(): Promise<void> {
-    if (this.wasmInitialized) return;
-    try {
-      await initWasmBeatDetection();
-      await this.wasmProcessor.ensureWasm();
-      this.wasmInitialized = true;
-    } catch {
-      this.wasmInitialized = false;
-    }
+    const merged = { ...DEFAULT_BEAT_DETECTION_CONFIG, ...config };
+    const rawMinBpm = Number.isFinite(merged.minBpm) ? merged.minBpm : DEFAULT_BEAT_DETECTION_CONFIG.minBpm;
+    const rawMaxBpm = Number.isFinite(merged.maxBpm) ? merged.maxBpm : DEFAULT_BEAT_DETECTION_CONFIG.maxBpm;
+    const rawSensitivity = Number.isFinite(merged.sensitivity)
+      ? merged.sensitivity
+      : DEFAULT_BEAT_DETECTION_CONFIG.sensitivity;
+    const minBpm = Math.max(20, rawMinBpm);
+    const maxBpm = Math.max(minBpm, rawMaxBpm);
+    const sensitivity = Math.min(1, Math.max(0.05, rawSensitivity));
+    this.config = {
+      ...merged,
+      minBpm,
+      maxBpm,
+      sensitivity,
+    };
   }
 
   async analyzeAudioBuffer(
     audioBuffer: AudioBuffer,
   ): Promise<BeatAnalysisResult> {
-    const channelData = audioBuffer.getChannelData(0);
     const sampleRate = audioBuffer.sampleRate;
-    const duration = audioBuffer.duration;
+    const rawDuration = audioBuffer.duration;
+    const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 0;
+    const fallbackBpm = Math.max(this.config.minBpm, Math.min(this.config.maxBpm, 120));
 
-    const onsets = this.detectOnsets(channelData, sampleRate);
-    const { bpm, confidence } = this.calculateBpm(onsets, duration);
-    const beats = this.generateBeats(bpm, duration, onsets);
-    const downbeats = this.detectDownbeats(beats);
+    if (
+      !Number.isFinite(sampleRate) ||
+      sampleRate <= 0 ||
+      !Number.isFinite(audioBuffer.length) ||
+      audioBuffer.length <= 0 ||
+      !Number.isFinite(audioBuffer.numberOfChannels) ||
+      audioBuffer.numberOfChannels <= 0 ||
+      duration <= 0
+    ) {
+      return { bpm: fallbackBpm, confidence: 0, beats: [], duration, downbeats: [] };
+    }
+
+    const monoSamples = mixToMono(audioBuffer);
+    const { rms, peak } = measureSignalLevel(monoSamples);
+    if (rms < 1e-4 || peak < 1e-3) {
+      return { bpm: fallbackBpm, confidence: 0, beats: [], duration, downbeats: [] };
+    }
+
+    const frameSize = sampleRate >= 32000 ? 1024 : 512;
+    const hopSize = frameSize >> 1;
+    const fps = sampleRate / hopSize;
+    const spectral = computeSpectralFluxEnvelope(monoSamples, sampleRate, frameSize, hopSize);
+    if (!spectral) {
+      return { bpm: fallbackBpm, confidence: 0, beats: [], duration, downbeats: [] };
+    }
+
+    const { onsetEnv, lowFlux } = spectral;
+    const { bpm, confidence } = estimateTempoAndConfidence(
+      onsetEnv,
+      fps,
+      this.config.minBpm,
+      this.config.maxBpm,
+    );
+    if (confidence < 0.05) {
+      return { bpm, confidence: 0, beats: [], duration, downbeats: [] };
+    }
+
+    const { beats, downbeats } = this.trackBeatsAndDownbeats(
+      onsetEnv,
+      lowFlux,
+      bpm,
+      fps,
+      hopSize,
+      sampleRate,
+      duration,
+    );
 
     return {
       bpm,
@@ -94,234 +334,95 @@ export class BeatDetectionEngine {
     return this.analyzeFromBlob(blob);
   }
 
-  /**
-   * Detects onset events (significant energy increases) in audio using RMS energy analysis.
-   * Algorithm: Extract RMS energy in windows, smooth for stability, apply adaptive threshold,
-   * find peaks (local maxima with sufficient rise), enforce minimum spacing between detections.
-   *
-   * This is more robust than spectral methods for real-world audio with variable dynamics.
-   */
-  private detectOnsets(samples: Float32Array, sampleRate: number): number[] {
-    const { windowSize, hopSize, sensitivity } = this.config;
-    const onsets: number[] = [];
-
-    const numFrames = Math.floor((samples.length - windowSize) / hopSize);
-    const energiesF32 = new Float32Array(numFrames);
-
-    this.wasmProcessor.computeRMSEnergies(samples, windowSize, hopSize, energiesF32);
-
-    const smoothedF32 = new Float32Array(numFrames);
-    this.wasmProcessor.smoothArray(energiesF32, smoothedF32, 5);
-
-    const smoothedEnergies = Array.from(smoothedF32);
-    // Step 3: Compute dynamic threshold based on local statistics and sensitivity
-    const threshold = this.calculateAdaptiveThreshold(
-      smoothedEnergies,
-      sensitivity,
-    );
-
-    // Step 4: Detect peaks (onsets) with multiple constraints
-    let lastOnsetFrame = -10;
-    // Minimum 100ms between onsets to avoid detecting echoes/reverb as separate onsets
-    const minFramesBetweenOnsets = Math.floor((sampleRate / hopSize) * 0.1);
-
-    for (let i = 1; i < smoothedEnergies.length - 1; i++) {
-      const current = smoothedEnergies[i];
-      const prev = smoothedEnergies[i - 1];
-      const localThreshold = threshold[i];
-
-      // Must be local maximum in time
-      const isLocalMax =
-        current > smoothedEnergies[i - 1] && current >= smoothedEnergies[i + 1];
-      // Must exceed adaptive threshold at this point
-      const isAboveThreshold = current > localThreshold;
-      // Must show sufficient energy rise (indicates attack phase, not just high sustained energy)
-      const hasRise = current - prev > localThreshold * 0.3;
-      // Enforce minimum spacing between detections (prevents duplicate detections)
-      const notTooClose = i - lastOnsetFrame >= minFramesBetweenOnsets;
-
-      if (isLocalMax && isAboveThreshold && hasRise && notTooClose) {
-        const timeInSeconds = (i * hopSize) / sampleRate;
-        onsets.push(timeInSeconds);
-        lastOnsetFrame = i;
-      }
-    }
-
-    return onsets;
-  }
-
-  /**
-   * Computes per-frame dynamic thresholds using local statistics.
-   * Combines median (robust to outliers) and mean (captures overall level).
-   * Sensitivity parameter: 0 (strict, few false positives) to 1 (loose, more detections).
-   * Local context window accounts for audio dynamics (e.g., quiet intro vs loud chorus).
-   */
-  private calculateAdaptiveThreshold(
-    energies: number[],
-    sensitivity: number,
-  ): number[] {
-    const medianWindowSize = 50;
-    const thresholds: number[] = [];
-
-    for (let i = 0; i < energies.length; i++) {
-      const start = Math.max(0, i - medianWindowSize);
-      const end = Math.min(energies.length, i + medianWindowSize);
-      const windowArr = new Float32Array(energies.slice(start, end));
-
-      const median = this.wasmProcessor.calculateMedian(windowArr);
-      const mean = this.wasmProcessor.calculateMean(windowArr);
-
-      const threshold = median + (mean - median) * (1 - sensitivity);
-      thresholds.push(threshold * (1.5 - sensitivity * 0.5));
-    }
-
-    return thresholds;
-  }
-
-  private calculateBpm(
-    onsets: number[],
-    duration: number,
-  ): { bpm: number; confidence: number } {
-    if (onsets.length < 4) {
-      return { bpm: 120, confidence: 0 };
-    }
-
-    const intervals: number[] = [];
-    for (let i = 1; i < onsets.length; i++) {
-      intervals.push(onsets[i] - onsets[i - 1]);
-    }
-
-    const { minBpm, maxBpm } = this.config;
-    const minInterval = 60 / maxBpm;
-    const maxInterval = 60 / minBpm;
-
-    const validIntervals = intervals.filter(
-      (i) => i >= minInterval && i <= maxInterval,
-    );
-
-    if (validIntervals.length < 3) {
-      return { bpm: 120, confidence: 0 };
-    }
-
-    const bpmCandidates = new Map<number, number>();
-    const bpmResolution = 1;
-
-    for (const interval of validIntervals) {
-      const bpm = Math.round(60 / interval / bpmResolution) * bpmResolution;
-      if (bpm >= minBpm && bpm <= maxBpm) {
-        bpmCandidates.set(bpm, (bpmCandidates.get(bpm) || 0) + 1);
-      }
-
-      const doubleBpm =
-        Math.round(120 / interval / bpmResolution) * bpmResolution;
-      if (doubleBpm >= minBpm && doubleBpm <= maxBpm) {
-        bpmCandidates.set(doubleBpm, (bpmCandidates.get(doubleBpm) || 0) + 0.5);
-      }
-
-      const halfBpm = Math.round(30 / interval / bpmResolution) * bpmResolution;
-      if (halfBpm >= minBpm && halfBpm <= maxBpm) {
-        bpmCandidates.set(halfBpm, (bpmCandidates.get(halfBpm) || 0) + 0.3);
-      }
-    }
-
-    let bestBpm = 120;
-    let bestScore = 0;
-
-    for (const [bpm, score] of bpmCandidates) {
-      if (score > bestScore) {
-        bestScore = score;
-        bestBpm = bpm;
-      }
-    }
-
-    const expectedBeats = (duration * bestBpm) / 60;
-    const actualBeats = onsets.length;
-    const confidence = Math.min(
-      1,
-      Math.max(0, 1 - Math.abs(expectedBeats - actualBeats) / expectedBeats),
-    );
-
-    return { bpm: bestBpm, confidence };
-  }
-
-  private generateBeats(
+  private trackBeatsAndDownbeats(
+    onsetEnv: Float32Array,
+    lowFlux: Float32Array,
     bpm: number,
+    fps: number,
+    hopSize: number,
+    sampleRate: number,
     duration: number,
-    onsets: number[],
-  ): Beat[] {
-    const beatInterval = 60 / bpm;
-    const beats: Beat[] = [];
+  ): { beats: Beat[]; downbeats: number[] } {
+    const numFrames = onsetEnv.length;
+    const period = (60 * fps) / bpm;
+    const phaseSteps = Math.max(16, Math.round(period));
 
-    let firstBeatTime = 0;
-    if (onsets.length > 0) {
-      const firstOnset = onsets[0];
-      const offsetBeats = Math.round(firstOnset / beatInterval);
-      firstBeatTime = firstOnset - offsetBeats * beatInterval;
-      while (firstBeatTime < 0) firstBeatTime += beatInterval;
-    }
-
-    let beatIndex = 0;
-    for (let time = firstBeatTime; time < duration; time += beatInterval) {
-      const nearestOnset = this.findNearestOnset(
-        time,
-        onsets,
-        beatInterval * 0.3,
-      );
-      const strength = nearestOnset !== null ? 1 : 0.5;
-
-      beats.push({
-        time: nearestOnset !== null ? nearestOnset : time,
-        strength,
-        index: beatIndex,
-      });
-
-      beatIndex++;
-    }
-
-    return beats;
-  }
-
-  private findNearestOnset(
-    time: number,
-    onsets: number[],
-    tolerance: number,
-  ): number | null {
-    let nearest: number | null = null;
-    let minDist = tolerance;
-
-    for (const onset of onsets) {
-      const dist = Math.abs(onset - time);
-      if (dist < minDist) {
-        minDist = dist;
-        nearest = onset;
+    let bestPhase = 0;
+    let bestPhaseScore = -1;
+    for (let step = 0; step < phaseSteps; step++) {
+      const phi = (step / phaseSteps) * period;
+      let score = 0;
+      let count = 0;
+      for (let f = phi; f < numFrames; f += period) {
+        const idx = Math.round(f);
+        const w =
+          (onsetEnv[idx] ?? 0) +
+          0.5 * ((onsetEnv[idx - 1] ?? 0) + (onsetEnv[idx + 1] ?? 0));
+        score += w;
+        count++;
+      }
+      const avg = count > 0 ? score / count : 0;
+      if (avg > bestPhaseScore) {
+        bestPhaseScore = avg;
+        bestPhase = phi;
       }
     }
 
-    return nearest;
-  }
+    const snapRadius = Math.max(1, Math.round(period * (0.08 + this.config.sensitivity * 0.14)));
+    const rawBeats: Array<{ time: number; env: number; low: number }> = [];
+    let maxEnv = 1e-6;
 
-  private detectDownbeats(beats: Beat[]): number[] {
-    if (beats.length < 4) {
-      return beats.filter((_, i) => i % 4 === 0).map((b) => b.time);
+    for (let f = bestPhase; f < numFrames; f += period) {
+      const center = Math.round(f);
+      let bestIdx = center;
+      let bestVal = onsetEnv[center] ?? 0;
+      const startIdx = Math.max(0, center - snapRadius);
+      const endIdx = Math.min(numFrames - 1, center + snapRadius);
+      for (let j = startIdx; j <= endIdx; j++) {
+        if (onsetEnv[j] > bestVal) {
+          bestVal = onsetEnv[j];
+          bestIdx = j;
+        }
+      }
+      const time = (bestIdx * hopSize) / sampleRate;
+      if (time < duration) {
+        if (rawBeats.length > 0 && time <= rawBeats[rawBeats.length - 1].time + 1e-4) {
+          continue;
+        }
+        if (bestVal > maxEnv) maxEnv = bestVal;
+        rawBeats.push({ time, env: bestVal, low: lowFlux[bestIdx] ?? 0 });
+      }
+    }
+
+    const beats: Beat[] = rawBeats.map((entry, index) => ({
+      time: entry.time,
+      strength: Math.max(0.2, Math.min(1, entry.env / maxEnv)),
+      index,
+    }));
+
+    let bestBarPhase = 0;
+    let bestBarScore = -1;
+    const barPeriod = Math.min(4, Math.max(1, beats.length));
+    for (let phase = 0; phase < barPeriod; phase++) {
+      let score = 0;
+      let count = 0;
+      for (let i = phase; i < beats.length; i += 4) {
+        score += beats[i].strength + rawBeats[i].low * 0.05;
+        count++;
+      }
+      const avg = count > 0 ? score / count : 0;
+      if (avg > bestBarScore) {
+        bestBarScore = avg;
+        bestBarPhase = phase;
+      }
     }
 
     const downbeats: number[] = [];
-    const strongBeats = beats.filter((b) => b.strength > 0.7);
-
-    if (strongBeats.length > 0) {
-      const firstStrong = strongBeats[0];
-      const firstIndex = beats.findIndex((b) => b.time === firstStrong.time);
-
-      for (let i = firstIndex; i < beats.length; i += 4) {
-        downbeats.push(beats[i].time);
-      }
-    } else {
-      for (let i = 0; i < beats.length; i += 4) {
-        downbeats.push(beats[i].time);
-      }
+    for (let i = bestBarPhase; i < beats.length; i += 4) {
+      downbeats.push(beats[i].time);
     }
 
-    return downbeats;
+    return { beats, downbeats };
   }
 
   generateBeatMarkersAtInterval(
@@ -373,8 +474,8 @@ export class BeatDetectionEngine {
   }
 
   dispose(): void {
-    if (this.audioContext && this.audioContext instanceof AudioContext) {
-      this.audioContext.close();
+    if (this.audioContext && "close" in this.audioContext && typeof this.audioContext.close === "function") {
+      void this.audioContext.close();
       this.audioContext = null;
     }
   }

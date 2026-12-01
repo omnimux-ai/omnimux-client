@@ -11,6 +11,7 @@ import { createRoot } from 'react-dom/client'
 import { buildCardMenuEntries } from './card-actions.js'
 import { toInspirationCardRow } from './inspiration-card.js'
 import { zh } from './locales.js'
+import { INSPIRATION_CSS } from './styles.js'
 import { DOM_RENDER_LOADERS } from '../../tests/fixtures/dom-render-build.mjs'
 import { uiKitShimPlugin } from '../../tests/fixtures/ui-kit-shim-plugin.mjs'
 
@@ -389,4 +390,71 @@ describe('InspirationCard & InspirationContextMenu DOM contract', () => {
   })
 
   after(() => {})
+})
+
+describe('disabled save-recipe hint full-row hit target (#507)', () => {
+  it('wraps hint label in omx-menu-hint-target and styles full-row hit overlay', async () => {
+    assert.match(INSPIRATION_CSS, /\.omx-menu-hint-target::after\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;/)
+    assert.match(INSPIRATION_CSS, /\.omx-card-context-menu\s+button\[role="menuitem"\]:has\(\.omx-menu-hint-target\)\s*\{[^}]*position:\s*relative;/)
+
+    const { InspirationContextMenu } = await loadBundle()
+    const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+      url: 'http://localhost:3000',
+      pretendToBeVisual: true,
+    })
+    const prevGlobals = {
+      HTMLButtonElement: globalThis.HTMLButtonElement,
+      HTMLElement: globalThis.HTMLElement,
+      Element: globalThis.Element,
+      Node: globalThis.Node,
+      HTMLIFrameElement: globalThis.HTMLIFrameElement,
+      MutationObserver: globalThis.MutationObserver,
+      window: globalThis.window,
+      document: globalThis.document,
+      IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
+    }
+    Object.assign(globalThis, {
+      window: dom.window,
+      document: dom.window.document,
+      IS_REACT_ACT_ENVIRONMENT: true,
+      HTMLButtonElement: dom.window.HTMLButtonElement,
+      HTMLElement: dom.window.HTMLElement,
+      Element: dom.window.Element,
+      Node: dom.window.Node,
+      HTMLIFrameElement: dom.window.HTMLIFrameElement,
+      MutationObserver: dom.window.MutationObserver,
+    })
+
+    const root = createRoot(dom.window.document.getElementById('host'))
+    const hintText = '先完成拆解'
+    const menu = buildCardMenuEntries({
+      t: (key) => (key === 'card.menu.saveRecipeHint' ? hintText : (key === 'card.menu.saveRecipe' ? '存为配方' : key)),
+      local: true,
+      canSaveRecipe: false,
+      awaitingAnalysis: true,
+      onSaveRecipe() {},
+      onReplicate() {},
+    })
+
+    try {
+      await act(async () => {
+        root.render(React.createElement(InspirationContextMenu, {
+          open: true,
+          point: { x: 100, y: 100 },
+          entries: menu.entries,
+          onSelect: () => {},
+          onClose: () => {},
+        }))
+      })
+      const target = dom.window.document.querySelector('.omx-card-context-menu .omx-menu-hint-target')
+      assert.ok(target, 'disabled entry with hint must render .omx-menu-hint-target span')
+      assert.equal(target.textContent, '存为配方')
+      const row = target.closest('button[role="menuitem"]')
+      assert.ok(row?.disabled, 'menu item button must remain disabled')
+    } finally {
+      await act(async () => root.unmount())
+      Object.assign(globalThis, prevGlobals)
+      dom.window.close()
+    }
+  })
 })

@@ -10,6 +10,7 @@ import { executeVideoAnalyze } from './analyze.js'
 import { assertLocalVideo } from './pack-video.js'
 import { executeVideoReversePrompt, resolveIdentityMode } from './reverse.js'
 import { renderAnalyzeMarkdown } from './schemas.js'
+import { isLosslessJson } from '../lossless-json.js'
 
 const UNDERSTAND = { ...parseVideoConfig(undefined).understand, defaultModel: 'gemini-3.8-flash' }
 
@@ -228,6 +229,46 @@ describe('tool registration', () => {
     assert.ok(tools.video_reverse_prompt.parameters.properties.identity_mode.enum.includes('A'))
     assert.equal(tools.video_analyze.parameters.properties.prompt_path, undefined)
     assert.equal(tools.video_reverse_prompt.parameters.properties.prompt_path, undefined)
+  })
+
+  it('produces strictly lossless JSON when optional dest/jobId/appendix fields are omitted (#507)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-lossless-'))
+    const video = tinyMp4(dir)
+    const analyzeWithDirtyNested = { ...ANALYZE_DATA, extra: undefined, drift: -0 }
+    const reverseWithoutAppendix = { ...REVERSE_DATA, appendix: '', extra: undefined }
+    try {
+      const headlessSkill = {
+        async run(request) {
+          return {
+            mode: 'live',
+            data: request.skillName === 'video-analyze' ? analyzeWithDirtyNested : reverseWithoutAppendix,
+          }
+        },
+      }
+      const tools = new Map()
+      apply({
+        tools: { register(tool) { tools.set(tool.name, tool) } },
+        provide() {},
+        get(name) { return name === 'headlessSkill' ? headlessSkill : undefined },
+      })
+
+      const analyzed = await tools.get('video_analyze').execute({ video })
+      assert.equal(isLosslessJson(analyzed), true, 'video_analyze output must be lossless JSON')
+      assert.equal('dest' in analyzed, false)
+      assert.equal('jobId' in analyzed, false)
+      assert.equal('extra' in analyzed.data, false)
+      assert.equal(Object.is(analyzed.data.drift, 0), true)
+
+      const reversed = await tools.get('video_reverse_prompt').execute({ video })
+      assert.equal(isLosslessJson(reversed), true, 'video_reverse_prompt output must be lossless JSON')
+      assert.equal('dest' in reversed, false)
+      assert.equal('appendixDest' in reversed, false)
+      assert.equal('appendix' in reversed, false)
+      assert.equal('jobId' in reversed, false)
+      assert.equal('extra' in reversed.data, false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('declares tools injection (not textComplete) and executes through ctx.get("headlessSkill")', async () => {
