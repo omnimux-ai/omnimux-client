@@ -318,7 +318,7 @@ test('formatResults renders one pass/fail/skip line per check', () => {
   assert.deepEqual(lines, ['✓ ok', '✗ broken', '- skipped', 'ℹ note'])
 })
 
-test('runReleaseCheck rejects private packages and alpha/retired tiers explicitly', () => {
+test('runReleaseCheck rejects private packages and alpha/retired tiers explicitly, failing closed on malformed tier config', () => {
   const tiersJson = JSON.stringify({
     tiers: {
       infrastructure: ['dsh-better-sidebar'],
@@ -330,9 +330,10 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
   })
   const result = runReleaseCheck({
     packageDir: 'plugins/plugins/omnimux-pibrowse',
-    repoRoot: '/repo',
+    repoRoot: 'fixture-repo',
     deps: {
       ...makeDeps(),
+      fileExists: path => path.endsWith('plugin-tiers.json'),
       readFile: (path) => {
         if (path.endsWith('plugin-tiers.json')) return tiersJson
         return JSON.stringify({
@@ -353,4 +354,38 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
   const messages = result.results.filter(item => item.status === 'fail').map(item => item.message)
   assert.ok(messages.some(msg => msg.includes('private: true')))
   assert.ok(messages.some(msg => msg.includes('plugin-tiers.alpha')))
+
+  const malformedResult = runReleaseCheck({
+    packageDir: 'plugins/plugins/omnimux-pibrowse',
+    repoRoot: 'fixture-repo',
+    deps: {
+      ...makeDeps(),
+      fileExists: path => path.endsWith('plugin-tiers.json'),
+      readFile: (path) => {
+        if (path.endsWith('plugin-tiers.json')) return '{ malformed json'
+        return JSON.stringify({
+          name: 'omnimux-pibrowse',
+          version: '0.1.0',
+          repository: {
+            type: 'git',
+            url: 'git+https://github.com/omnimux-ai/omnimux-client.git',
+            directory: 'plugins/plugins/omnimux-pibrowse',
+          },
+        })
+      },
+    },
+  })
+  assert.equal(malformedResult.ok, false)
+  assert.deepEqual(failedIds(malformedResult), ['manifest'])
+  assert.match(malformedResult.results.find(item => item.status === 'fail').message, /无法解析/)
+
+  const brokenDiskRoot = mkdtempSync(join(tmpdir(), 'release-check-bad-tiers-'))
+  try {
+    mkdirSync(join(brokenDiskRoot, 'app', 'config'), { recursive: true })
+    mkdirSync(join(brokenDiskRoot, 'plugins', 'plugins', 'omnimux'), { recursive: true })
+    writeFileSync(join(brokenDiskRoot, 'app', 'config', 'plugin-tiers.json'), JSON.stringify({ tiers: { alpha: 'bad' } }))
+    assert.throws(() => listPublishablePackages(brokenDiskRoot), /tiers\.alpha 必须是非空插件名数组/)
+  } finally {
+    rmSync(brokenDiskRoot, { recursive: true, force: true })
+  }
 })

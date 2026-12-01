@@ -33,3 +33,5 @@
   - 原仅校验 `withheldPlugins` 合并 `beta` 与 `retired`；现按契约同时涵盖 `alpha`（`dev-only`），故更新夹具与期望数组 `['testing', 'dev-only', 'gone']`。
 - `plugins/scripts/sync-release-policy.test.mjs` :: `uses the lifecycle registry as the exact Alpha plugin and tool-prefix source`
   - 原断言精确等于重构前的 3 个内测插件及其工具前缀；现 `plugin-lifecycle.json` 按需求新增 `omnimux-pibrowse`（`pibrowse_`）与 `omnimux-tiktok-selection`（`tiktok_selection_`），故同步扩展精确列表。
+- `plugins/scripts/sync-release-policy.test.mjs` :: `keeps every Alpha plugin and a development marker in the default Dev target`
+  - 原用例直接对预先种好全部插件的 `fixtureRoot` 运行 `sync-stable.sh`；为增强真实性，改从不含任何 `alpha` 插件且尚未构建 `lib/client.js` 的干净环境起步，调用默认 `scripts/sync-to-app.sh` 实测触发两款 `alpha` 插件的客户端构建与 `.omnimux-dev` 物化落盘。

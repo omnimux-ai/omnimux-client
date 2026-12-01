@@ -22,7 +22,7 @@
  * 退出码：0 = 全部通过（--allow-published 下已发布仅为提示）；1 = 存在失败项；2 = 参数错误。
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { verifyPublishSource } from './verify-publish-source.mjs'
@@ -115,39 +115,60 @@ export function parseArguments(argv) {
  */
 /**
  * 读取根目录 `app/config/plugin-tiers.json` 中不允许发 npm 的档位（alpha / retired）。
- * 临时单测仓库目录没有 tiers 文件时返回空 Map；文件存在时校验 schema 结构。
+ * 文件不存在时返回 `{ ok: true, blocked: new Map() }`；存在但 JSON 破损或字段非法时显式失败（fail-closed）。
  * @param {string} repoRoot
- * @param {(path: string) => string} [readFile]
- * @returns {Map<string, 'alpha'|'retired'>}
+ * @param {{ readFile?: (path: string) => string, fileExists?: (path: string) => boolean }} [io]
+ * @returns {{ ok: boolean, blocked: Map<string, 'alpha'|'retired'>, error?: string }}
  */
-export function readNonPublishableTierPlugins(repoRoot, readFile = path => readFileSync(path, 'utf8')) {
+export function readNonPublishableTierPlugins(repoRoot, io = {}) {
   const blocked = new Map()
+  const tiersPath = join(repoRoot, 'app', 'config', 'plugin-tiers.json')
+  const readFile = io.readFile ?? (path => readFileSync(path, 'utf8'))
+  const fileExists = io.fileExists
+  if (typeof fileExists === 'function' && !fileExists(tiersPath)) {
+    return { ok: true, blocked }
+  }
   let raw
   try {
-    raw = readFile(join(repoRoot, 'app', 'config', 'plugin-tiers.json'))
-  } catch {
-    return blocked
+    raw = readFile(tiersPath)
+  } catch (error) {
+    if (error?.code === 'ENOENT' || /ENOENT/u.test(String(error?.message ?? ''))) {
+      return { ok: true, blocked }
+    }
+    return { ok: false, blocked, error: `无法读取 ${tiersPath}：${error.message}` }
   }
   let parsed
   try {
     parsed = JSON.parse(raw)
-  } catch {
-    return blocked
+  } catch (error) {
+    return { ok: false, blocked, error: `无法解析 ${tiersPath}：${error.message}` }
+  }
+  // 单包 Mock（deps.readFile 仅返回 package.json）不含 tiers 且也没有显式 fileExists 指示配置存在。
+  if (typeof fileExists !== 'function' && parsed?.tiers === undefined && typeof parsed?.name === 'string') {
+    return { ok: true, blocked }
   }
   const tiers = parsed?.tiers
-  if (!tiers || typeof tiers !== 'object') return blocked
+  if (!tiers || typeof tiers !== 'object' || Array.isArray(tiers)) {
+    return { ok: false, blocked, error: `${tiersPath} 缺少有效的 tiers 对象` }
+  }
   for (const tier of ['alpha', 'retired']) {
-    if (!Array.isArray(tiers[tier])) continue
+    if (!Array.isArray(tiers[tier]) || tiers[tier].some(name => typeof name !== 'string' || !name)) {
+      return { ok: false, blocked, error: `${tiersPath}: tiers.${tier} 必须是非空插件名数组` }
+    }
     for (const name of tiers[tier]) {
-      if (typeof name === 'string' && name) blocked.set(name, tier)
+      blocked.set(name, tier)
     }
   }
-  return blocked
+  return { ok: true, blocked }
 }
 
 export function listPublishablePackages(repoRoot) {
   const pluginsRoot = join(repoRoot, 'plugins', 'plugins')
-  const nonPublishable = readNonPublishableTierPlugins(repoRoot)
+  const tierReport = readNonPublishableTierPlugins(repoRoot, { fileExists: existsSync })
+  if (!tierReport.ok) {
+    throw new Error(tierReport.error)
+  }
+  const nonPublishable = tierReport.blocked
   let entries
   try {
     entries = readdirSync(pluginsRoot, { withFileTypes: true })
@@ -265,11 +286,18 @@ export function runReleaseCheck({ packageDir, repoRoot, allowPublished = false, 
     if (manifest.private === true) {
       problems.push(`${manifest.name ?? packageDir} 声明了 private: true，不得发布到 npm`)
     }
-    const nonPublishable = readNonPublishableTierPlugins(repoRoot, deps.readFile)
-    const dirName = packageDir.split('/').filter(Boolean).pop()
-    const blockedTier = nonPublishable.get(manifest.name) ?? (dirName ? nonPublishable.get(dirName) : undefined)
-    if (blockedTier) {
-      problems.push(`${manifest.name ?? dirName} 处于 plugin-tiers.${blockedTier} 档位，不得发布到 npm`)
+    const tierReport = readNonPublishableTierPlugins(repoRoot, {
+      readFile: deps.readFile,
+      fileExists: deps.fileExists,
+    })
+    if (!tierReport.ok) {
+      problems.push(tierReport.error)
+    } else {
+      const dirName = packageDir.split('/').filter(Boolean).pop()
+      const blockedTier = tierReport.blocked.get(manifest.name) ?? (dirName ? tierReport.blocked.get(dirName) : undefined)
+      if (blockedTier) {
+        problems.push(`${manifest.name ?? dirName} 处于 plugin-tiers.${blockedTier} 档位，不得发布到 npm`)
+      }
     }
     if (problems.length === 0) {
       add('manifest', 'pass', `${manifest.name}@${manifest.version}（name/version/repository 完整）`)
@@ -345,6 +373,7 @@ function runCommand(command, args) {
 
 function defaultDeps(repoRoot) {
   return {
+    fileExists: path => existsSync(path),
     readFile: path => readFileSync(path, 'utf8'),
     gitBranch: () => runCommand('git', ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim() || null,
     gitStatus: () => runCommand('git', ['status', '--porcelain', '--untracked-files=no']).stdout,

@@ -169,5 +169,43 @@ describe('plugin release tiers', () => {
     assert.ok(brokenReport.problems.some((line) => line.includes('must set private=true')))
     assert.ok(brokenReport.problems.some((line) => line.includes('must set dsh.bundle.listedByDefault=false')))
     assert.ok(brokenReport.problems.some((line) => line.includes('must set stage=alpha')))
+
+    // Also fail on optionalDependencies and transitive plugin dependencies reaching alpha.
+    writeFileSync(
+      join(fakeRoot, 'plugins', 'plugins', 'omnimux-alpha', 'package.json'),
+      JSON.stringify({ name: 'omnimux-alpha', private: true, dsh: { bundle: { listedByDefault: false } } }),
+    )
+    writeFileSync(
+      join(fakeRoot, 'plugins', 'plugins', 'omnimux', 'src', 'plugin-lifecycle.json'),
+      JSON.stringify({ 'omnimux-alpha': { stage: 'alpha', toolPrefixes: ['alpha_'] } }),
+    )
+    writeFileSync(
+      join(fakeRoot, 'app', 'dsh-desktop-next', 'package.json'),
+      JSON.stringify({
+        dependencies: { 'dsh-better-sidebar': '1.0.0', omnimux: 'link:../../plugins/plugins/omnimux' },
+        optionalDependencies: { 'omnimux-alpha': 'link:../../plugins/plugins/omnimux-alpha' },
+      }),
+    )
+    const optionalReport = verifyPluginTierAlignment({ repoRoot: fakeRoot })
+    assert.equal(optionalReport.ok, false)
+    assert.ok(optionalReport.problems.some((line) => line.includes('unexpected production dependency omnimux-alpha')))
+    assert.ok(optionalReport.problems.some((line) => line.includes('production closure reaches tiers.alpha package omnimux-alpha')))
+
+    writeFileSync(
+      join(fakeRoot, 'app', 'dsh-desktop-next', 'package.json'),
+      JSON.stringify({
+        dependencies: { 'dsh-better-sidebar': '1.0.0', omnimux: 'link:../../plugins/plugins/omnimux' },
+      }),
+    )
+    writeFileSync(
+      join(fakeRoot, 'plugins', 'plugins', 'omnimux', 'package.json'),
+      JSON.stringify({ name: 'omnimux', dependencies: { 'omnimux-alpha': 'workspace:*' } }),
+    )
+    const transitiveReport = verifyPluginTierAlignment({ repoRoot: fakeRoot })
+    assert.equal(transitiveReport.ok, false)
+    assert.ok(
+      transitiveReport.problems.some((line) => line.includes('omnimux -> omnimux-alpha')),
+      `expected transitive closure failure, got: ${transitiveReport.problems.join('; ')}`,
+    )
   })
 })

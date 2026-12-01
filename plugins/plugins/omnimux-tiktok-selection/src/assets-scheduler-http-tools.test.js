@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -586,6 +586,39 @@ describe('HTTP secret guard (sendJson)', () => {
       sendJson(res, 200, payload)
       assert.equal(res.out.status, 500, JSON.stringify(payload))
       assert.deepEqual(JSON.parse(res.out.body), { error: 'refused to emit a secret' })
+    }
+  })
+
+  it('production release channel blocks apply from registering tools, prompts, skills, or routes', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'ttsel-prod-gate-'))
+    try {
+      const markerDir = join(tmp, 'profiles', 'omnimux', '.materialize-snapshots', 'plugins', 'omnimux', 'src')
+      mkdirSync(markerDir, { recursive: true })
+      writeFileSync(join(markerDir, 'release-channel.json'), JSON.stringify({ channel: 'production' }))
+
+      const registeredTools = []
+      const registeredRoutes = []
+      const promptSections = []
+      const ctx = {
+        logger: { info() {}, warn() {} },
+        tools: { register(def) { registeredTools.push(def.name) } },
+        webServer: { register(def) { registeredRoutes.push(def) } },
+        systemPrompt: { section(def) { promptSections.push(def.name) } },
+        effect(fn) { return fn() },
+        inject(services, fn) { fn(ctx) },
+      }
+
+      const res = apply(ctx, { home: tmp, rootDir: tmp })
+      assert.deepEqual(res, { disabled: true, channel: 'production' })
+      assert.deepEqual(registeredTools, [])
+      assert.deepEqual(registeredRoutes, [])
+      assert.deepEqual(promptSections, [])
+
+      const explicitRes = apply(ctx, { rootDir: tmp, releaseChannel: 'production' })
+      assert.deepEqual(explicitRes, { disabled: true, channel: 'production' })
+      assert.deepEqual(registeredTools, [])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
     }
   })
 })

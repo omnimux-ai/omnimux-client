@@ -150,23 +150,32 @@ export function verifyPluginTierAlignment(options = {}) {
   const tiers = readPluginTiers(tiersPath)
   const problems = []
 
-  const desktopPkgPath = join(repoRoot, 'app', 'dsh-desktop-next', 'package.json')
+  const desktopDir = join(repoRoot, 'app', 'dsh-desktop-next')
+  const desktopPkgPath = join(desktopDir, 'package.json')
   const desktopPkg = JSON.parse(readFileSync(desktopPkgPath, 'utf8'))
   const desktopDeps = new Set(Object.keys(desktopPkg.dependencies ?? {}))
 
-  const pluginsDir = join(repoRoot, 'plugins', 'plugins')
+  const workspaceManifests = new Map()
   const localPlugins = new Map()
-  if (existsSync(pluginsDir)) {
-    for (const entry of readdirSync(pluginsDir, { withFileTypes: true })) {
+  const scanWorkspaceGroup = (relGroup, recordAsLocal) => {
+    const groupDir = join(repoRoot, ...relGroup)
+    if (!existsSync(groupDir)) return
+    for (const entry of readdirSync(groupDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
-      const pkgPath = join(pluginsDir, entry.name, 'package.json')
+      const pkgDir = join(groupDir, entry.name)
+      const pkgPath = join(pkgDir, 'package.json')
       if (!existsSync(pkgPath)) continue
       const manifest = JSON.parse(readFileSync(pkgPath, 'utf8'))
-      localPlugins.set(entry.name, manifest)
+      if (recordAsLocal) localPlugins.set(entry.name, manifest)
+      if (typeof manifest.name === 'string' && manifest.name) {
+        workspaceManifests.set(manifest.name, { dir: pkgDir, manifest })
+      }
     }
   }
+  scanWorkspaceGroup(['plugins', 'plugins'], true)
+  scanWorkspaceGroup(['plugins', 'packages'], false)
 
-  const lifecyclePath = join(pluginsDir, 'omnimux', 'src', 'plugin-lifecycle.json')
+  const lifecyclePath = join(repoRoot, 'plugins', 'plugins', 'omnimux', 'src', 'plugin-lifecycle.json')
   const lifecycle = existsSync(lifecyclePath) ? JSON.parse(readFileSync(lifecyclePath, 'utf8')) : {}
 
   const bundledExpected = new Set([...tiers.infrastructure, ...tiers.preview, ...tiers.beta])
@@ -175,10 +184,71 @@ export function verifyPluginTierAlignment(options = {}) {
       problems.push(`${desktopPkgPath}: missing bundled dependency ${name} declared in plugin-tiers.json`)
     }
   }
-  for (const name of desktopDeps) {
+  const inspectNonDevDeps = (manifest) => {
+    const optionalPeers = manifest.peerDependenciesMeta ?? {}
+    return [
+      ...Object.entries(manifest.dependencies ?? {}),
+      ...Object.entries(manifest.optionalDependencies ?? {}),
+      ...Object.entries(manifest.peerDependencies ?? {}).filter(([dep]) => optionalPeers[dep]?.optional !== true),
+    ]
+  }
+  for (const [name] of inspectNonDevDeps(desktopPkg)) {
     if (name !== 'dsh-better-sidebar' && !name.startsWith('omnimux')) continue
     if (!bundledExpected.has(name)) {
-      problems.push(`${desktopPkgPath}: unexpected bundled dependency ${name} outside infrastructure/preview/beta`)
+      problems.push(`${desktopPkgPath}: unexpected production dependency ${name} outside infrastructure/preview/beta`)
+    }
+  }
+
+  // Walk production closure (dependencies, optionalDependencies, non-optional peerDependencies)
+  // across workspace manifests and installed node_modules so Alpha/retired cannot enter transitively.
+  const forbiddenClosureTiers = new Map([
+    ...tiers.alpha.map(name => [name, 'alpha']),
+    ...tiers.retired.map(name => [name, 'retired']),
+  ])
+  const resolveDepPackage = (fromDir, depName, spec) => {
+    if (typeof spec === 'string' && (spec.startsWith('link:') || spec.startsWith('file:'))) {
+      const rawTarget = spec.replace(/^(?:link:|file:)/u, '')
+      const targetDir = resolve(fromDir, rawTarget)
+      const pkgPath = join(targetDir, 'package.json')
+      if (existsSync(pkgPath)) {
+        return { dir: targetDir, manifest: JSON.parse(readFileSync(pkgPath, 'utf8')) }
+      }
+    }
+    const workspacePkg = workspaceManifests.get(depName)
+    if (workspacePkg) return workspacePkg
+    for (let cursor = fromDir; ; cursor = dirname(cursor)) {
+      const nmPkgPath = join(cursor, 'node_modules', depName, 'package.json')
+      if (existsSync(nmPkgPath)) {
+        return { dir: dirname(nmPkgPath), manifest: JSON.parse(readFileSync(nmPkgPath, 'utf8')) }
+      }
+      if (cursor === repoRoot || cursor === dirname(cursor)) break
+    }
+    return undefined
+  }
+  const visitedDirs = new Set([desktopDir])
+  const queue = [{ dir: desktopDir, manifest: desktopPkg, chain: ['dsh-desktop-next'] }]
+  while (queue.length > 0) {
+    const current = queue.shift()
+    for (const [depName, spec] of inspectNonDevDeps(current.manifest)) {
+      const forbiddenTier = forbiddenClosureTiers.get(depName)
+      if (forbiddenTier) {
+        problems.push(
+          `production closure reaches tiers.${forbiddenTier} package ${depName} via ${[...current.chain, depName].join(' -> ')}`,
+        )
+        continue
+      }
+      const next = resolveDepPackage(current.dir, depName, spec)
+      if (!next) continue
+      const pkgTier = forbiddenClosureTiers.get(next.manifest.name)
+      if (pkgTier) {
+        problems.push(
+          `production closure reaches tiers.${pkgTier} package ${next.manifest.name} via ${[...current.chain, depName].join(' -> ')}`,
+        )
+        continue
+      }
+      if (visitedDirs.has(next.dir)) continue
+      visitedDirs.add(next.dir)
+      queue.push({ dir: next.dir, manifest: next.manifest, chain: [...current.chain, depName] })
     }
   }
 
