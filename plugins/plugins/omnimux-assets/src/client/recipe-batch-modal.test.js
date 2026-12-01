@@ -86,10 +86,19 @@ async function loadRecipeBatchModal() {
   return mod.exports.RecipeBatchModal
 }
 
-async function flushUi() {
+async function flushUi(ms = 20) {
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await new Promise((resolve) => setTimeout(resolve, ms))
   })
+}
+
+async function waitForUi(predicate, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return
+    await flushUi(15)
+  }
+  throw new Error('waitForUi timed out')
 }
 
 describe('recipe batch modal helpers & locales (#514)', () => {
@@ -193,6 +202,37 @@ describe('recipe batch modal helpers & locales (#514)', () => {
       }
       if (url === '/omnimux-clip/api/recipe-batches/batch_ui_1') {
         pollCount += 1
+        if (pollCount === 1) {
+          // Identical status & updatedAt as POST response: must keep polling!
+          return {
+            ok: true,
+            status: 200,
+            async json() {
+              return {
+                batchId: 'batch_ui_1',
+                recipeAssetId: 'ast_recipe_1',
+                recipeName: '高赞测试配方',
+                status: 'running',
+                counts: { total: 2, queued: 1, running: 1, done: 0, failed: 0, canceled: 0 },
+                items: [
+                  { productId: 'prd_1', productName: '柔光防晒霜', status: 'running' },
+                  { productId: 'prd_2', productName: '纯文案护手霜', status: 'queued' },
+                ],
+                updatedAt: 1,
+              }
+            },
+          }
+        }
+        if (pollCount === 2) {
+          // Transient poll error: must recover and continue polling!
+          return {
+            ok: false,
+            status: 502,
+            async json() {
+              return { error: 'bad-gateway', message: 'temporary poll glitch' }
+            },
+          }
+        }
         return {
           ok: true,
           status: 200,
@@ -252,11 +292,11 @@ describe('recipe batch modal helpers & locales (#514)', () => {
     const startBtn = Array.from(rootEl.querySelectorAll('button')).find((b) => b.textContent.includes(zh['recipeBatch.start']))
     assert.ok(startBtn)
     await act(async () => { startBtn.click() })
-    await flushUi()
+    await waitForUi(() => pollCount >= 3 && rootEl.textContent.includes('秋日 - 柔光防晒霜'))
 
     assert.equal(createdBodies.length, 1)
     assert.deepEqual(createdBodies[0].productIds, ['prd_1', 'prd_2'])
-    assert.ok(pollCount >= 1)
+    assert.ok(pollCount >= 3)
     assert.ok(rootEl.textContent.includes('秋日 - 柔光防晒霜'))
 
     const openBtns = Array.from(rootEl.querySelectorAll('button')).filter((b) => b.textContent.includes(zh['recipeBatch.openClip']))

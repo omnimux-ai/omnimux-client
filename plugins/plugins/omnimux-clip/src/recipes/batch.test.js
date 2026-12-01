@@ -117,6 +117,16 @@ describe('recipe batch assembly & sequential service (#514)', () => {
     assert.equal(assembled.project.settings.height, 1920)
     assert.equal(assembled.project.timeline.subtitles[0].text, '烟酰胺精华液 来咯：14 天提亮肤色不黏腻')
     assert.equal(assembled.project.timeline.subtitles[1].text, '到手价 ¥169')
+    assert.equal(assembled.project.timeline.markers.length, 2)
+    for (const marker of assembled.project.timeline.markers) {
+      assert.equal(marker.color, '#3b82f6')
+    }
+    const tr = assembled.project.timeline.tracks[0].transitions[0]
+    assert.equal(tr.clipAId, 'clip_seg_1')
+    assert.equal(tr.clipBId, 'clip_seg_2')
+    assert.equal(tr.edge, undefined)
+    assert.equal(tr.type, 'crossfade')
+    assert.deepEqual(tr.params, { curve: 'ease' })
 
     const expectedSha = createHash('sha256').update(TINY_PNG).digest('hex')
     const mediaItem = assembled.project.mediaLibrary.items[0]
@@ -253,8 +263,40 @@ describe('recipe batch assembly & sequential service (#514)', () => {
     const recovered = svcRestarted.get('batch_crashed_1')
     assert.equal(recovered.items[0].status, 'failed')
     assert.equal(recovered.items[0].errorCode, 'batch-interrupted')
-    assert.equal(recovered.items[1].status, 'queued')
-    assert.equal(recovered.status, 'queued')
+    assert.equal(recovered.items[1].status, 'failed')
+    assert.equal(recovered.items[1].errorCode, 'batch-interrupted')
+    assert.equal(recovered.status, 'failed')
+
+    await assert.rejects(
+      svcRestarted.retry('batch_crashed_1', { productIds: [] }),
+      (err) => err instanceof ClipDomainError && err.code === 'batch-invalid',
+    )
+
+    const resumed = await runRecipeBatch(svcRestarted, { action: 'retry', batchId: 'batch_crashed_1', wait: true })
+    assert.equal(resumed.status, 'done')
+    assert.deepEqual(resumed.counts, { total: 2, queued: 0, running: 0, done: 2, failed: 0, canceled: 0 })
+
+    // Disposing mid-flight aborts cleanly and prevents post-dispose project saves.
+    const countBeforeDispose = store.list().projects.length
+    const svcDispose = createRecipeBatchService({
+      paths,
+      store,
+      recipeStore,
+      getProductsLibrary,
+      onItemStep: async (phase) => {
+        if (phase === 'running') svcDispose.dispose()
+      },
+    })
+    const disposedRes = await runRecipeBatch(svcDispose, {
+      action: 'create',
+      recipeAssetId: savedRecipe.assetId,
+      productIds: ['prd_alpha', 'prd_textonly'],
+      wait: true,
+    })
+    assert.equal(disposedRes.status, 'failed')
+    assert.equal(disposedRes.items[0].errorCode, 'batch-interrupted')
+    assert.equal(disposedRes.items[1].errorCode, 'batch-interrupted')
+    assert.equal(store.list().projects.length, countBeforeDispose)
   })
 
   it('HTTP /recipe-batches* routes and clip_recipe_batch tool share the same service cleanly', async (t) => {

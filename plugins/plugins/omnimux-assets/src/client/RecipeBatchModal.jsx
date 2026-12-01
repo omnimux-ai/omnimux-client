@@ -119,22 +119,35 @@ export function RecipeBatchModal({
 
   useEffect(() => {
     if (step !== 'queue' || !batch?.batchId || isTerminal) return undefined
+    let active = true
+    let timer = null
     const controller = new AbortController()
-    const timer = setTimeout(async () => {
-      const res = await getRecipeBatchRequest(batch.batchId, { signal: controller.signal })
-      if (!mountedRef.current || controller.signal.aborted || res.aborted) return
-      if (res.ok && res.batch) {
-        setBatch(res.batch)
-        setQueueError('')
-      } else if (res.error) {
-        setQueueError(res.error)
-      }
-    }, pollIntervalMs)
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
+    const batchId = batch.batchId
+    const schedule = () => {
+      if (!active) return
+      timer = setTimeout(async () => {
+        if (!active || controller.signal.aborted) return
+        const res = await getRecipeBatchRequest(batchId, { signal: controller.signal })
+        if (!active || !mountedRef.current || controller.signal.aborted || res.aborted) return
+        if (res.ok && res.batch) {
+          setBatch(res.batch)
+          setQueueError('')
+          if (!isBatchTerminalStatus(res.batch.status)) {
+            schedule()
+          }
+          return
+        }
+        if (res.error) setQueueError(res.error)
+        schedule()
+      }, pollIntervalMs)
     }
-  }, [step, batch?.batchId, batch?.status, batch?.updatedAt, isTerminal, pollIntervalMs])
+    schedule()
+    return () => {
+      active = false
+      controller.abort()
+      if (timer !== null) clearTimeout(timer)
+    }
+  }, [step, batch?.batchId, isTerminal, pollIntervalMs])
 
   const filteredProducts = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -274,7 +287,17 @@ export function RecipeBatchModal({
         </Button>
       ) : (
         <>
-          <Button type="button" variant="ghost" disabled={queueBusy} onClick={() => setStep('select')}>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={queueBusy}
+            onClick={() => {
+              setStep('select')
+              if (products.length === 0 && !loadingProducts) {
+                void loadProducts()
+              }
+            }}
+          >
             {t('recipeBatch.backToSelect')}
           </Button>
           {retryableCount > 0 ? (

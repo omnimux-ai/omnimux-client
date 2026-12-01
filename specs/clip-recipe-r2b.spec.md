@@ -19,7 +19,7 @@ R2b 的目标是交付端到端 **单配方多商品批量套拍队列**：
 2. **严格真源媒体入库 vs 占位符捏造**：
    - 仅当商品存在可读的真实栅格图片/视频路径时，通过临时副本经 `inspectStagedMedia` 与 `persistToClipVault` 写入内容寻址存储；对数字商品或无可用实拍图商品生成含字幕与分段脚本的占位空轨并明确记录 `warnings`，不发明虚拟 URL 或绕过校验。
 3. **跨插件隔离口径**：
-   - 宿主侧通过 Cordis `productsLibrary` 只读接缝通信；浏览器客户端遵循插件边界门禁，`omnimux-assets` 仅请求 `/omnimux/products/state`、`/omnimux-clip/api/recipes/:id` 与 `/omnimux-clip/api/recipe-batches*`，不引入任何 `omnimux-clip` 源码。
+   - 宿主侧通过 Cordis `productsLibrary` 只读接缝通信；浏览器客户端遵循插件边界门禁，`omnimux-assets` 仅请求 `/omnimux/products/state` 与 `/omnimux-clip/api/recipe-batches*`，不引入任何 `omnimux-clip` 源码。
 
 ## 假设
 

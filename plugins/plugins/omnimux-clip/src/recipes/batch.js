@@ -21,6 +21,40 @@ const ASPECT_DIMENSIONS = Object.freeze({
   '3:4': { width: 1080, height: 1440, frameRate: 30 },
   '4:3': { width: 1440, height: 1080, frameRate: 30 },
 })
+const DEFAULT_MARKER_COLOR = '#3b82f6'
+const DEFAULT_TRANSITION_PARAMS = Object.freeze({
+  crossfade: { curve: 'ease' },
+  dipToBlack: { curve: 'ease', holdDuration: 0.1 },
+  dipToWhite: { curve: 'ease', holdDuration: 0.1 },
+  wipe: { curve: 'ease', direction: 'left', softness: 0 },
+  slide: { curve: 'ease', direction: 'left', pushOut: false },
+  zoom: { curve: 'ease', scale: 2, center: { x: 0.5, y: 0.5 } },
+  push: { curve: 'ease', direction: 'left' },
+  circleReveal: { curve: 'ease', center: { x: 0.5, y: 0.5 } },
+  blur: { curve: 'ease', intensity: 1 },
+  whipPan: { curve: 'ease', direction: 'left', blurIntensity: 1 },
+  radialWipe: { curve: 'ease', startAngle: -90, clockwise: true },
+  pixelate: { curve: 'ease', maxPixelSize: 48 },
+  glitch: { curve: 'ease', intensity: 0.08, slices: 12 },
+  blinds: { curve: 'ease', count: 8, direction: 'vertical' },
+  diamondReveal: { curve: 'ease', center: { x: 0.5, y: 0.5 } },
+  spin: { curve: 'ease', rotations: 1 },
+  flip: { curve: 'ease', axis: 'horizontal' },
+  splitReveal: { curve: 'ease', orientation: 'horizontal' },
+  flash: { curve: 'ease', intensity: 1 },
+  filmBurn: { curve: 'ease', intensity: 1, warmth: 0.75 },
+  mosaic: { curve: 'ease', tiles: 8, randomness: 0.85 },
+  ripple: { curve: 'ease', amplitude: 0.04, waves: 3 },
+  pageTurn: { curve: 'ease' },
+  colorSplit: { curve: 'ease' },
+})
+const TRANSITION_ALIASES = Object.freeze({
+  dissolve: 'crossfade',
+  fade: 'crossfade',
+  fadeblack: 'dipToBlack',
+  fadewhite: 'dipToWhite',
+  whip: 'whipPan',
+})
 
 function roundSec(value) {
   return Number(Math.max(0, value).toFixed(3))
@@ -247,7 +281,7 @@ export async function buildProjectFromRecipeAndProduct({
         volume: 1,
         transform: nativeTransform({ fitMode: 'cover' }),
       })
-      createdClipIds.push({ index, clipId, transitionOut: seg.transitionOut })
+      createdClipIds.push({ index, clipId, duration: durSec, transitionOut: seg.transitionOut })
     }
 
     project.timeline.subtitles.push({
@@ -263,6 +297,7 @@ export async function buildProjectFromRecipeAndProduct({
       time: startSec,
       timeSec: startSec,
       label: truncateUtf16(seg.role || seg.id || `片段 ${index + 1}`, 40) || `片段 ${index + 1}`,
+      color: DEFAULT_MARKER_COLOR,
     })
 
     cursor = roundSec(cursor + durSec)
@@ -271,15 +306,20 @@ export async function buildProjectFromRecipeAndProduct({
   for (let i = 0; i < createdClipIds.length - 1; i += 1) {
     const current = createdClipIds[i]
     const next = createdClipIds[i + 1]
-    const trType = current.transitionOut?.type
-    if (trType && trType !== 'cut' && trType !== 'none') {
+    const rawType = typeof current.transitionOut?.type === 'string' ? current.transitionOut.type.trim() : ''
+    if (rawType && rawType !== 'cut' && rawType !== 'none') {
+      const canonicalType = TRANSITION_ALIASES[rawType]
+        ?? (Object.hasOwn(DEFAULT_TRANSITION_PARAMS, rawType) ? rawType : 'crossfade')
+      const maxDur = Math.max(0.05, Math.min(current.duration, next.duration))
+      const requestedDur = finite(current.transitionOut.durationSec, 0.35)
+      const trDuration = roundSec(Math.min(maxDur, Math.max(0.05, requestedDur)))
       videoTrack.transitions.push({
         id: `tr_seg_${current.index + 1}`,
         clipAId: current.clipId,
         clipBId: next.clipId,
-        edge: 'out',
-        type: trType,
-        duration: roundSec(finite(current.transitionOut.durationSec, 0.35)),
+        type: canonicalType,
+        duration: trDuration,
+        params: { ...DEFAULT_TRANSITION_PARAMS[canonicalType] },
       })
     }
   }
@@ -415,7 +455,7 @@ export function createRecipeBatchService({
     for (const batch of list) {
       if (!Array.isArray(batch?.items)) continue
       for (const item of batch.items) {
-        if (item.status === 'running') {
+        if (item.status === 'running' || item.status === 'queued') {
           item.status = 'failed'
           item.errorCode = 'batch-interrupted'
           item.errorMessage = 'Batch execution was interrupted before completion. Retry to resume.'
@@ -471,12 +511,21 @@ export function createRecipeBatchService({
       }
 
       if (disposed) {
+        const stopTs = now()
         nextItem.status = 'failed'
         nextItem.errorCode = 'batch-interrupted'
         nextItem.errorMessage = 'Batch service stopped before completion.'
-        nextItem.finishedAt = now()
+        nextItem.finishedAt = stopTs
+        for (const rem of batch.items) {
+          if (rem.status === 'queued') {
+            rem.status = 'failed'
+            rem.errorCode = 'batch-interrupted'
+            rem.errorMessage = 'Batch service stopped before completion.'
+            rem.finishedAt = stopTs
+          }
+        }
         batch.status = computeBatchStatus(batch.items)
-        batch.updatedAt = now()
+        batch.updatedAt = stopTs
         saveState()
         break
       }
@@ -512,7 +561,21 @@ export function createRecipeBatchService({
           projectNamePrefix: batch.projectNamePrefix,
           now: now(),
         })
-        if (canceledIds.has(batchId)) {
+        if (disposed) {
+          const stopTs = now()
+          nextItem.status = 'failed'
+          nextItem.errorCode = 'batch-interrupted'
+          nextItem.errorMessage = 'Batch service stopped before completion.'
+          nextItem.finishedAt = stopTs
+          for (const rem of batch.items) {
+            if (rem.status === 'queued') {
+              rem.status = 'failed'
+              rem.errorCode = 'batch-interrupted'
+              rem.errorMessage = 'Batch service stopped before completion.'
+              rem.finishedAt = stopTs
+            }
+          }
+        } else if (canceledIds.has(batchId)) {
           nextItem.status = 'canceled'
           nextItem.finishedAt = now()
         } else {
@@ -658,7 +721,18 @@ export function createRecipeBatchService({
     if (activeWorkers.has(batchId) || batch.items.some((item) => item.status === 'running')) {
       throw new ClipDomainError('batch-conflict', 'Cannot retry while batch items are still running.')
     }
-    const targetSet = Array.isArray(productIds) && productIds.length > 0 ? new Set(productIds) : null
+    let targetSet = null
+    if (productIds !== undefined) {
+      if (!Array.isArray(productIds) || productIds.length === 0) {
+        throw new ClipDomainError('batch-invalid', 'productIds must be a non-empty array of product IDs or handles.')
+      }
+      targetSet = new Set()
+      for (const rawId of productIds) {
+        const pid = typeof rawId === 'string' ? rawId.trim() : ''
+        if (!pid) throw new ClipDomainError('batch-invalid', 'productIds cannot contain empty values.')
+        targetSet.add(pid)
+      }
+    }
     const retryable = batch.items.filter((item) => (
       (item.status === 'failed' || item.status === 'canceled')
       && (!targetSet || targetSet.has(item.productId))
