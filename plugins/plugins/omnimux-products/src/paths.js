@@ -19,6 +19,7 @@ export function resolveProductsPaths(opts = {}) {
   const home = resolveDshHome(opts.homeDir, opts.env)
   const dir = join(home, 'omnimux', 'products')
   return {
+    trustedRoot: home,
     dir,
     libraryFile: join(dir, 'library.json'),
     mediaDir: join(dir, 'media'),

@@ -88,8 +88,8 @@ describe('products client · link import copy', () => {
     const expected = {
       'add.urlImport.placeholder': ['粘贴商品或品牌落地页链接，智能解析填写项...', 'Paste product link to auto-fill fields...'],
       'add.urlImport.button': ['智能解析', 'Auto Fill'],
+      'add.urlImport.cancel': ['取消', 'Cancel'],
       'add.urlImport.loading': ['正在解析...', 'Parsing...'],
-      'add.urlImport.success': ['解析成功，已自动填入目标项', 'Product info extracted and auto-filled'],
       'add.urlImport.invalidUrl': ['请输入合法的网页链接', 'Please enter a valid URL'],
       'add.urlImport.failed': ['解析失败，请检查链接或手动输入', 'Failed to parse link, please fill manually'],
       'add.urlImport.empty': ['未能提取到有效商品信息，请手动输入', 'No usable product info found, please fill manually'],
@@ -378,8 +378,8 @@ describe('products client · link bar wiring', () => {
     assert.match(source, /event\.preventDefault\(\)/)
     assert.match(source, /loading=\{phase === 'loading'\}/)
     assert.match(source, /setMessage\(t\('add\.urlImport\.loading'\)\)/)
-    // Success has two flavours: the model read the page, or only the page rules did.
-    assert.match(source, /setMessage\(t\(data\.analysis\?\.mode === 'heuristic' \? 'add\.urlImport\.degraded' : 'add\.urlImport\.success'\)\)/)
+    // Clean fill speaks through the populated fields themselves; only degraded fallback speaks inline.
+    assert.match(source, /setMessage\(data\.analysis\?\.mode === 'heuristic' \? t\('add\.urlImport\.degraded'\) : ''\)/)
     assert.match(source, /setMessage\(t\('add\.urlImport\.failed'\)\)/)
     assert.match(source, /setMessage\(t\('add\.urlImport\.invalidUrl'\)\)/)
     assert.match(source, /role="status"/)

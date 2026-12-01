@@ -234,7 +234,7 @@ function useInspirationFilters() {
   }, [])
 
   return {
-    tab, setTab,
+    tab, setTab, tabRef,
     q, setQ,
     platform, setPlatform,
     type, setType,
@@ -436,9 +436,10 @@ function useFeedData(options) {
  * @param {{ setItems: Function, setLandedItem: Function, setSelectedItem: Function, refreshData: Function }} options
  */
 function useImportWatch(options) {
-  const { setItems, setLandedItem, setSelectedItem, refreshData } = options
+  const { setItems, setLandedItem, setSelectedItem, refreshData, backgroundImportingRef } = options
   const pollerRef = useRef(null)
   const settersRef = useRef({ setItems, setLandedItem, setSelectedItem, refreshData })
+  settersRef.current = { setItems, setLandedItem, setSelectedItem, refreshData }
   const [importFailed, setImportFailed] = useState(null)
 
   useEffect(() => {
@@ -458,10 +459,14 @@ function useImportWatch(options) {
       deps: {
         fetchItem: (id) => getLocalInspiration(id),
         onItem: (item) => {
+          if (!isImportingRow(item) && item?.id != null) {
+            backgroundImportingRef?.current?.delete(String(item.id))
+          }
           applyItem(item)
           if (!isImportingRow(item)) void settersRef.current.refreshData()
         },
         onRemove: (id) => {
+          backgroundImportingRef?.current?.delete(String(id))
           const setters = settersRef.current
           setters.setItems((prev) => filterOutItemsByIds(prev, [id]))
           const removeMatching = (prev) => prev && String(prev.id) === String(id) ? null : prev
@@ -476,7 +481,9 @@ function useImportWatch(options) {
           const detail = importErrorDetail(item)
           if (detail) setImportFailed({ key: 'add.analysisFailed', detail })
         },
-        onFailed: (item) => {
+        onFailed: (item, id) => {
+          const failedId = item?.id ?? id
+          if (failedId != null) backgroundImportingRef?.current?.delete(String(failedId))
           applyItem(item)
           void settersRef.current.refreshData()
           // Retryable by design: importing the same URL again reuses this row's id
@@ -502,9 +509,14 @@ function useImportWatch(options) {
  */
 export function useInspirationFeed({ active, collectionId = '' }) {
   const filters = useInspirationFilters()
-  const { tab, setTab } = filters
+  const { tab, setTab, tabRef } = filters
   const data = useFeedData({ active, filters, collectionId })
   const { items, setItems, backendPlatforms, hasMore, loading, loadingMore, loadData, refreshData } = data
+  const refreshDataRef = useRef(refreshData)
+  refreshDataRef.current = refreshData
+  const collectionIdRef = useRef(collectionId)
+  collectionIdRef.current = collectionId
+  const backgroundImportingRef = useRef(new Map())
 
   const [selectedItem, setSelectedItem] = useState(null)
   const [importOpen, setImportOpen] = useState(false)
@@ -516,12 +528,16 @@ export function useInspirationFeed({ active, collectionId = '' }) {
   const sentinelRef = useRef(null)
 
   const dropLanded = useCallback((ids) => {
-    if (!ids) { setLandedItem(null); return }
+    if (!ids) {
+      setLandedItem(null)
+      return
+    }
     const removed = new Set((ids || []).map((id) => String(id)))
     setLandedItem((prev) => (prev && removed.has(String(prev.id)) ? null : prev))
   }, [])
 
   const handleItemsRemoved = useCallback((ids) => {
+    for (const id of ids || []) backgroundImportingRef.current.delete(String(id))
     dropLanded(ids)
     // Deletion also changes collection previews and membership metadata. Reload
     // the current scope rather than reconstructing that authority in the client.
@@ -531,28 +547,33 @@ export function useInspirationFeed({ active, collectionId = '' }) {
   const replicate = useReplicateToChat()
   const selection = useFeedSelection({ items, selectedItem, setSelectedItem, setItems, onRemoved: handleItemsRemoved })
   useEffect(() => { selection.clearSelection() }, [tab, collectionId, selection.clearSelection])
-  const watch = useImportWatch({ setItems, setLandedItem, setSelectedItem, refreshData })
+  const watch = useImportWatch({ setItems, setLandedItem, setSelectedItem, refreshData, backgroundImportingRef })
 
   useSentinelObserver({ sentinelRef, hasMore, loading, loadingMore, loadData })
 
   // Rebuild the watch set from whatever the feed actually holds, so a page that
   // was closed while an import ran resumes watching it on its very first load.
+  // Keep any background-imported rows started while on non-local tabs or other
+  // collections so `sync(withLandedItem(...))` never drops active `importing` jobs.
   useEffect(() => {
-    watch.pollerRef.current?.sync(withLandedItem(items, landedItem, tab))
-  }, [items, landedItem, tab, watch.pollerRef])
+    const visibleRows = withLandedItem(items, landedItem, tab)
+    const extraPending = [...backgroundImportingRef.current.values()]
+    watch.pollerRef.current?.sync(extraPending.length > 0 ? [...visibleRows, ...extraPending] : visibleRows)
+  }, [items, landedItem, tab, collectionId, watch.pollerRef])
 
   // The pin is a reveal window, not a second list: it expires on its own, and it
-  // is dropped as soon as the grid moves to a tab that cannot hold a local row.
+  // is dropped as soon as the grid moves to a tab or collection that cannot hold it.
   const landedId = landedItem?.id
+  const landedCollectionId = String(landedItem?.collection_id || '')
   useEffect(() => {
     if (landedId == null) return undefined
-    if (!CONTENT_LANDING_TABS.includes(tab)) {
+    if (!CONTENT_LANDING_TABS.includes(tab) || String(collectionId || '') !== landedCollectionId) {
       setLandedItem(null)
       return undefined
     }
     const timer = setTimeout(() => setLandedItem(null), LANDED_PIN_MS)
     return () => clearTimeout(timer)
-  }, [landedId, tab])
+  }, [landedId, landedCollectionId, tab, collectionId])
 
   /**
    * A content import landed in the local library: prepend the row, keep the grid
@@ -564,31 +585,46 @@ export function useInspirationFeed({ active, collectionId = '' }) {
    * @param {object} newItem the stored row, or the 202 placeholder of a
    *   background job the grid will keep polling
    */
-  const handleImportSuccess = useCallback((newItem) => {
+  const handleImportSuccess = useCallback((newItem, options = {}) => {
     if (!newItem) return
+    const background = Boolean(options?.background)
+    const currentTab = tabRef.current
+    const activeCollectionId = String(collectionIdRef.current || '')
+    const itemCollectionId = String(newItem.collection_id || '')
     // A local row must never sit in the list currently on screen: on 爆款趋势
     // (a cloud-only feed) a prepended row would render until the tab switch's
     // refetch finishes. `landedItem` + `withLandedItem` is the one mechanism
-    // that shows the imported card, and only on tabs that can hold local rows.
-    setLandedItem(newItem)
-    // 爆款趋势 cannot show a local row, so the grid follows the import to 灵感库.
-    setTab((prev) => tabAfterContentImport(prev))
-    if (CONTENT_LANDING_TABS.includes(tab)) void refreshData()
-    if (isImportingRow(newItem)) watch.pollerRef.current?.track([newItem.id])
+    // that shows the imported card, and only on tabs & collections that match it.
+    if (!background || (CONTENT_LANDING_TABS.includes(currentTab) && activeCollectionId === itemCollectionId)) {
+      setLandedItem(newItem)
+    }
+    // Late background reconciliation must not yank the user off the current tab
+    // (which would also unmount RivalAccountsPanel / a reopened import dialog).
+    if (!background) {
+      // 爆款趋势 cannot show a local row, so the grid follows the import to 灵感库.
+      setTab((prev) => tabAfterContentImport(prev))
+    }
+    if (CONTENT_LANDING_TABS.includes(currentTab)) void refreshDataRef.current()
+    if (isImportingRow(newItem) && newItem.id != null) {
+      backgroundImportingRef.current.set(String(newItem.id), newItem)
+      watch.pollerRef.current?.track([newItem.id])
+    } else if (newItem.id != null) {
+      backgroundImportingRef.current.delete(String(newItem.id))
+    }
     const plat = (newItem?.source_platform || newItem?.platform || '').trim().toLowerCase()
     if (plat && plat !== 'unknown') {
       const canonical = plat === 'twitter' ? 'x' : plat
       setImportedPlatforms((prev) => (prev.includes(canonical) ? prev : [...prev, canonical]))
     }
-  }, [tab, setTab, refreshData, watch.pollerRef])
+  }, [setTab, tabRef, watch.pollerRef])
 
   /**
    * An account import landed in the 对标账号 workbench. The panel mounts fresh on
    * that tab and loads the account list itself, so the new account card is what
    * the user sees; an account is not a library row, so nothing enters the grid.
    */
-  const handleAccountImported = useCallback(() => {
-    setTab('rivals')
+  const handleAccountImported = useCallback((_account, options = {}) => {
+    if (!options?.background) setTab('rivals')
   }, [setTab])
 
   const handleItemUpdated = useCallback((updatedItem) => {

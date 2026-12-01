@@ -10,7 +10,7 @@
 
 围绕「商品与资产 → 灵感拆解 → 画布编排与多模态生成 → 时间轴剪辑 → 复盘」工作流，本目录包含执行中枢（`omnimux`），以及商品库（`omnimux-products`）、创作资产库（`omnimux-assets`）、灵感库（`omnimux-inspiration`）、无限画布（`omnimux-workflow`）、视频剪辑工坊（`omnimux-clip`）、浏览器伴侣（`omnimux-browser`）、技能与插件市场（`omnimux-market`），以及持续演进中的账号/发布/复盘与视频辅助插件（`omnimux-accounts`、`omnimux-publish`、`omnimux-analytics`、`omnimux-video`）。
 
-各插件当前发布档位以 [`app/config/plugin-tiers.json`](../app/config/plugin-tiers.json) 和 [插件生命周期清单](plugins/omnimux/src/plugin-lifecycle.json) 为准。不承诺保证爆款、保证销量、防封号或尚未实现的国内平台（抖音/小红书/视频号/快手/B站）自动分发。
+各插件当前发布档位以 [`app/config/plugin-tiers.json`](../app/config/plugin-tiers.json) 和 [插件生命周期清单](plugins/omnimux/src/plugin-lifecycle.json) 为准，分层流转与版本治理规则见 [插件分层与治理规范](../docs/plugin-lifecycle.md)。不承诺保证爆款、保证销量、防封号或尚未实现的国内平台（抖音/小红书/视频号/快手/B站）自动分发。
 
 ## 工程结构与能力状态
 

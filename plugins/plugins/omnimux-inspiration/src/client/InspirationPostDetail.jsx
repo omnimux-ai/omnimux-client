@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Button, CopyButton, Drawer, IconButton, InputField, Tabs } from 'dsh-ui-kit'
+import { Badge, Button, CopyButton, Drawer, IconButton, InputField, Tabs, createPortalSafe } from 'dsh-ui-kit'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, ExternalLink, FileText, Film, Minus, Plus, RotateCcw, Sparkles, X, ZoomIn } from 'lucide-react'
 import { getPostBody, getPostMedia, analysisTargetKey, getTargetAnalysis, getBodyTranslation, analysisDirections, hasRunningAnalysis, decideAnalysisPollOutcome, detectPostVariant, headlessStageLocaleKey, matchHeadlessSkillEvent, samePostIdentity, stablePostKey, isTargetMediaCompatible, assessPromotionDraft } from './post-detail.js'
 import { getInspirationPreviewData, parseDocAnalysis, renderPlainBreakdownText, scriptCopyText, deconstructionCopyText } from './inspiration-preview-data.js'
@@ -48,6 +48,14 @@ function AnalysisResult({ result, t, onSeek }) {
     </section>}
     {!data.shots.length && data.segments.length > 0 && <ol className="omnimux-inspiration-modal-script-list">{data.segments.map(segment => <li key={segment.id}><Button variant="ghost" size="sm" onClick={() => onSeek(segment.start || 0)}>{segment.startLabel || t('post.body')}</Button><span>{segment.text}</span></li>)}</ol>}
   </>
+}
+
+/** Preserve two-decimal clip duration without rounding short videos down to zero. */
+function formatDefaultClipEnd(duration) {
+  if (!Number.isFinite(duration) || duration <= 0) return ''
+  const scaled = Math.floor(Number((duration * 100).toPrecision(12))) / 100
+  if (scaled > 0 && scaled <= duration) return String(scaled)
+  return String(duration)
 }
 
 function ReferenceButton({ selected, onClick, t, disabled }) {
@@ -110,9 +118,21 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
   const [failedMedia, setFailedMedia] = useState({})
   const [failedImages, setFailedImages] = useState({})
   const [drawer, setDrawer] = useState(false)
+  const [draftDirty, setDraftDirty] = useState(false)
+  const [confirmCloseDrawer, setConfirmCloseDrawer] = useState(false)
+  const keepEditingRef = useRef(null)
+  const discardDialogRef = useRef(null)
+  const discardReturnFocusRef = useRef(null)
+  useEffect(() => {
+    if (!confirmCloseDrawer) return
+    keepEditingRef.current?.focus()
+  }, [confirmCloseDrawer])
   const [draft, setDraft] = useState(() => reconcileCreationDraft(item, item.creation_draft || createEmptyCreationDraft(item)))
+  const savedDraftRef = useRef(draft)
   const currentDraftRef = useRef(draft)
   currentDraftRef.current = draft
+  const autoClipEndIndicesRef = useRef(new Set())
+  const manualClipEndRef = useRef(new Set())
   const [savingAction, setSavingAction] = useState('')
   const saving = Boolean(savingAction)
   const savingRef = useRef(false)
@@ -292,9 +312,58 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
     const reduceMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     analysisSectionRef.current?.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
   }, [initialTab, postIdentity])
+  const dismissDiscardConfirm = () => {
+    const savedFocus = discardReturnFocusRef.current
+    discardReturnFocusRef.current = null
+    const hostDialog = root.current?.closest('dialog')
+    const drawerRoot = hostDialog?.querySelector('.omnimux-post-creation-drawer')
+      || (typeof document !== 'undefined' ? document.querySelector('.omnimux-post-creation-drawer') : null)
+    const focusTarget = savedFocus && savedFocus.isConnected && !savedFocus.disabled && drawerRoot?.contains(savedFocus)
+      ? savedFocus
+      : drawerRoot?.querySelector('button:not([disabled]), textarea:not([disabled]), input:not([disabled])')
+    if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus()
+    setConfirmCloseDrawer(false)
+  }
+  const requestCloseDrawer = () => {
+    if (savingRef.current) return
+    if (draftDirty) {
+      discardReturnFocusRef.current = typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null
+      setConfirmCloseDrawer(true)
+    } else {
+      setDrawer(false)
+    }
+  }
+  useEffect(() => {
+    const currentItem = currentItemRef.current
+    const baseline = reconcileCreationDraft(currentItem, currentItem.creation_draft || createEmptyCreationDraft(currentItem))
+    savedDraftRef.current = baseline
+    autoClipEndIndicesRef.current.clear()
+    manualClipEndRef.current.clear()
+    setDraft(baseline)
+    setDraftDirty(false)
+    setDraftError('')
+    setSaved(false)
+    setConfirmCloseDrawer(false)
+  }, [postIdentity])
   useEffect(() => {
     if (!image && !drawer) return
     const cancel = (event) => {
+      if (event.key === 'Tab' && confirmCloseDrawer) {
+        const dialogNode = discardDialogRef.current
+        const btns = dialogNode ? [...dialogNode.querySelectorAll('button:not([disabled])')] : []
+        if (btns.length > 0) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          const currentIndex = btns.indexOf(document.activeElement)
+          const nextIndex = event.shiftKey
+            ? (currentIndex <= 0 ? btns.length - 1 : currentIndex - 1)
+            : (currentIndex < 0 || currentIndex >= btns.length - 1 ? 0 : currentIndex + 1)
+          btns[nextIndex].focus()
+        }
+        return
+      }
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
         if (!image) return
         event.preventDefault()
@@ -306,22 +375,64 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
       event.preventDefault()
       event.stopImmediatePropagation()
       if (image) setImage(null)
-      else setDrawer(false)
+      else if (confirmCloseDrawer) dismissDiscardConfirm()
+      else requestCloseDrawer()
     }
     window.addEventListener('keydown', cancel, true)
     return () => window.removeEventListener('keydown', cancel, true)
-  }, [image, drawer])
+  }, [image, drawer, draftDirty, confirmCloseDrawer])
   const container = () => root.current?.closest('dialog') || root.current?.closest('.omnimux-inspiration-modal-container') || (typeof document !== 'undefined' ? document.body : root.current)
-  const changeDraft = (next) => { if (savingRef.current) return; setDraft(current => reconcileCreationDraft(item, current, next)); setSaved(false); setDraftError('') }
+  const changeDraft = (next) => { if (savingRef.current) return; setDraft(current => reconcileCreationDraft(item, current, next)); setDraftDirty(true); setSaved(false); setDraftError('') }
   const toggleReference = (reference) => {
     if (savingRef.current) return
     const exists = hasReference(reference)
     const next = exists ? selected.filter(entry => refKey(entry) !== refKey(reference)) : [...selected, reference]
     const clips = (draft.clips || []).filter(clip => next.some(entry => entry.kind === 'media' && entry.media_index === clip.media_index))
+    if (exists && reference.kind === 'media') {
+      autoClipEndIndicesRef.current.delete(reference.media_index)
+      manualClipEndRef.current.delete(reference.media_index)
+    }
     if (!exists && reference.kind === 'media' && media.find(value => value.index === reference.media_index)?.type === 'video') {
-      clips.push({ media_index: reference.media_index, start_seconds: '', end_seconds: '' })
+      const videoAsset = media.find(value => value.index === reference.media_index)
+      const duration = dimensions[reference.media_index]?.duration ?? videoAsset?.duration
+      const defaultEnd = formatDefaultClipEnd(duration)
+      manualClipEndRef.current.delete(reference.media_index)
+      autoClipEndIndicesRef.current.add(reference.media_index)
+      clips.push({ media_index: reference.media_index, start_seconds: '0', end_seconds: defaultEnd })
     }
     changeDraft({ references: next, clips })
+  }
+  const recordVideoMetadata = (assetIndex, node) => {
+    const duration = node.duration
+    setDimensions(value => ({ ...value, [assetIndex]: { width: node.videoWidth, height: node.videoHeight, duration } }))
+    if (!Number.isFinite(duration) || duration <= 0) return
+    const defaultEnd = formatDefaultClipEnd(duration)
+    if (savedDraftRef.current && Array.isArray(savedDraftRef.current.clips)) {
+      let savedChanged = false
+      const nextSavedClips = savedDraftRef.current.clips.map(clip => {
+        if (clip.media_index !== assetIndex || String(clip.end_seconds ?? '').trim() !== '') return clip
+        savedChanged = true
+        return { ...clip, end_seconds: defaultEnd }
+      })
+      if (savedChanged) {
+        savedDraftRef.current = reconcileCreationDraft(currentItemRef.current, savedDraftRef.current, { clips: nextSavedClips })
+      }
+    }
+    const isAutoManaged = autoClipEndIndicesRef.current.has(assetIndex)
+    const isManuallyEdited = manualClipEndRef.current.has(assetIndex)
+    setDraft(current => {
+      const list = Array.isArray(current.clips) ? current.clips : []
+      let changed = false
+      const nextClips = list.map(clip => {
+        if (clip.media_index !== assetIndex) return clip
+        const currentEnd = String(clip.end_seconds ?? '').trim()
+        const canReplace = isAutoManaged || (currentEnd === '' && !isManuallyEdited)
+        if (!canReplace || currentEnd === defaultEnd) return clip
+        changed = true
+        return { ...clip, end_seconds: defaultEnd }
+      })
+      return changed ? reconcileCreationDraft(item, current, { clips: nextClips }) : current
+    })
   }
   const chooseTarget = (next) => { setTarget(next); setMobilePane('analysis') }
   const seek = (seconds, index = target.scope === 'media' ? target.media_index : media.find(value => value.type === 'video')?.index) => {
@@ -332,7 +443,9 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
     const reduceMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     mediaNodes.current.get(index)?.scrollIntoView?.({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' })
     node.currentTime = Number(seconds) || 0
-    node.play?.().catch(() => {})
+    node.play?.().catch((err) => {
+      console.warn('[omnimux-inspiration] clip preview play failed:', err?.message || err)
+    })
     return node
   }
   const previewClip = (clip) => {
@@ -466,6 +579,9 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
   useEffect(() => {
     setDraft(current => reconcileCreationDraft(item, current))
   }, [item])
+  useEffect(() => {
+    if (!draftDirty) savedDraftRef.current = draft
+  }, [draft, draftDirty])
   const clipError = (draft.clips || []).some(clip => clip.start_seconds === '' || clip.end_seconds === '' || !Number.isFinite(Number(clip.start_seconds)) || !Number.isFinite(Number(clip.end_seconds)) || Number(clip.start_seconds) < 0 || Number(clip.end_seconds) <= Number(clip.start_seconds) || (dimensions[clip.media_index]?.duration && Number(clip.end_seconds) > dimensions[clip.media_index].duration))
   const save = async (prepare = false) => {
     if (savingRef.current || !selected.length) return
@@ -520,7 +636,11 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
       const persisted = updated?.id ? updated : savedRow
       promotedIdRef.current = String(persisted.id)
       // Update draft state before item promotion so [item] reconciliation preserves manual/auto basis.
+      savedDraftRef.current = payload
+      autoClipEndIndicesRef.current.clear()
+      manualClipEndRef.current.clear()
       setDraft(payload)
+      setDraftDirty(false)
       onItemUpdated?.(persisted)
       setSaved(true)
       if (prepare) {
@@ -577,7 +697,7 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
       hasReference={asset => hasReference({ kind: 'media', media_index: asset.index })}
     /> : media.map(asset => <article key={asset.id} ref={node => node ? mediaNodes.current.set(asset.index, node) : mediaNodes.current.delete(asset.index)} className="omnimux-post-media" data-media-id={asset.id}>
       <div className="omnimux-inspiration-modal-player-box omnimux-post-media-viewer">
-        {asset.type === 'video' ? <video ref={node => node ? videos.current.set(asset.index, node) : videos.current.delete(asset.index)} src={asset.url} poster={asset.poster || pickCoverSrc(item) || undefined} hidden={Boolean(failedMedia[asset.id])} controls playsInline preload="metadata" className="omnimux-inspiration-player-frame" aria-label={asset.label} onError={() => setFailedMedia(value => ({ ...value, [asset.id]: true }))} onLoadedMetadata={event => { const node = event.currentTarget; setDimensions(value => ({ ...value, [asset.index]: { width: node.videoWidth, height: node.videoHeight, duration: node.duration } })) }} />
+        {asset.type === 'video' ? <video ref={node => node ? videos.current.set(asset.index, node) : videos.current.delete(asset.index)} src={asset.url} poster={asset.poster || pickCoverSrc(item) || undefined} hidden={Boolean(failedMedia[asset.id])} controls playsInline preload="metadata" className="omnimux-inspiration-player-frame" aria-label={asset.label} onError={() => setFailedMedia(value => ({ ...value, [asset.id]: true }))} onLoadedMetadata={event => recordVideoMetadata(asset.index, event.currentTarget)} />
           : <Button className="omnimux-post-image-open" variant="ghost" aria-label={`${copy('openImage')} ${asset.label}`} onClick={() => { setImage(asset); setZoom(1) }}><img src={asset.url} alt={asset.title || asset.label} className="omnimux-inspiration-modal-cover-bg" onError={() => setFailedImages(value => ({ ...value, [asset.id]: true }))} onLoad={event => { const node = event.currentTarget; setDimensions(value => ({ ...value, [asset.index]: { width: node.naturalWidth, height: node.naturalHeight } })) }} /><span className="omnimux-post-image-caption"><ZoomIn size={14} />{copy('openImage')}</span></Button>}
       {failedMedia[asset.id] && pickCoverSrc(item) && <img src={pickCoverSrc(item)} alt={copy('videoCover')} className="omnimux-inspiration-modal-cover-bg" />}
       </div>
@@ -652,17 +772,66 @@ export function InspirationPostDetail({ item, t, onItemUpdated, onReplicate, rep
     <Drawer open={Boolean(image)} onClose={() => setImage(null)} title={<div className="omnimux-post-drawer-heading"><span>{image?.label || copy('image')}</span><IconButton variant="ghost" aria-label={t('close')} onClick={() => setImage(null)}><X size={16} /></IconButton></div>} closable={false} className="omnimux-post-lightbox" width="100%" container={container} closeOnEsc={false} footer={image && <ReferenceButton disabled={saving} selected={hasReference({ kind: 'media', media_index: image.index })} onClick={() => toggleReference({ kind: 'media', media_index: image.index })} t={t} />}>
       {image && <><div className="omnimux-post-lightbox-tools"><IconButton variant="ghost" aria-label={copy('previousImage')} disabled={imageLightboxPosition <= 0} onClick={() => stepImage(-1)}><ChevronLeft size={16} /></IconButton><span className="omnimux-post-lightbox-counter">{imageLightboxPosition + 1} / {imageMedia.length}</span><IconButton variant="ghost" aria-label={copy('nextImage')} disabled={imageLightboxPosition < 0 || imageLightboxPosition >= imageMedia.length - 1} onClick={() => stepImage(1)}><ChevronRight size={16} /></IconButton><IconButton variant="ghost" aria-label={copy('zoomOut')} onClick={() => setZoom(value => Math.max(1, value - .5))}><Minus size={16} /></IconButton><Button size="sm" variant="ghost" leadingIcon={<RotateCcw size={14} />} onClick={() => setZoom(1)}>{zoom === 1 ? copy('fit') : `${Math.round(zoom * 100)}%`}</Button><IconButton variant="ghost" aria-label={copy('zoomIn')} onClick={() => setZoom(value => Math.min(4, value + .5))}><Plus size={16} /></IconButton>{safeMediaLinkHref(image.url) && <a href={safeMediaLinkHref(image.url)} target="_blank" rel="noopener noreferrer">{copy('openOriginal')}</a>}</div><div className={`omnimux-post-lightbox-canvas ${zoom > 1 ? 'is-zoomed' : ''}`}><img src={image.url} alt={image.title || image.label} style={zoom > 1 ? { width: `${(dimensions[image.index]?.width || 600) * zoom}px`, maxWidth: 'none', maxHeight: 'none' } : undefined} /></div></>}
     </Drawer>
-    <Drawer open={drawer} onClose={() => setDrawer(false)} title={<div className="omnimux-post-drawer-heading"><span>{copy('creationTitle')}</span><IconButton variant="ghost" aria-label={t('close')} onClick={() => setDrawer(false)}><X size={16} /></IconButton></div>} closable={false} width={460} container={container} closeOnEsc={false} className="omnimux-post-creation-drawer" footer={<div className="omnimux-post-draft-actions"><Button variant="secondary" loading={savingAction === 'draft'} disabled={saving || !selected.length} onClick={() => save(false)}>{copy('saveDraft')}</Button><Button variant="primary" loading={savingAction === 'chat' || replicateBusy} disabled={saving || !selected.length || !onReplicate || manualStale || clipError} onClick={() => save(true)}>{copy('useInChat')}</Button></div>}>
+    <Drawer open={drawer} onClose={requestCloseDrawer} title={<div className="omnimux-post-drawer-heading"><span>{copy('creationTitle')}</span><IconButton variant="ghost" aria-label={t('close')} onClick={requestCloseDrawer}><X size={16} /></IconButton></div>} closable={false} width={460} container={container} closeOnEsc={false} className="omnimux-post-creation-drawer" footer={<div className="omnimux-post-draft-actions"><Button variant="secondary" loading={savingAction === 'draft'} disabled={saving || !selected.length} onClick={() => save(false)}>{copy('saveDraft')}</Button><Button variant="primary" loading={savingAction === 'chat' || replicateBusy} disabled={saving || !selected.length || !onReplicate || manualStale || clipError} onClick={() => save(true)}>{copy('useInChat')}</Button></div>}>
       <div className="omnimux-post-draft-content">
         <section><h4>{copy('reference')}</h4>{selected.map(ref => <div className="omnimux-post-draft-reference" key={refKey(ref)}><span>{ref.kind === 'media' ? <Film size={15} /> : <FileText size={15} />}{labelFor(ref)}</span><Button size="sm" variant="ghost" disabled={saving} onClick={() => toggleReference(ref)}>{copy('remove')}</Button></div>)}</section>
-        {(draft.clips || []).map(clip => <fieldset className="omnimux-post-clip" key={clip.media_index}><legend>{labelFor({ kind: 'media', media_index: clip.media_index })} {copy('clip')}</legend><p>{copy('clipHint')}</p><div>{['start_seconds', 'end_seconds'].map(field => <InputField key={field} label={copy(field === 'start_seconds' ? 'start' : 'end')} disabled={saving} type="number" min="0" step="0.1" value={clip[field]} onChange={event => changeDraft({ clips: draft.clips.map(value => value.media_index === clip.media_index ? { ...value, [field]: event.target.value } : value) })} />)}<Button size="sm" variant="ghost" disabled={clipError} onClick={() => previewClip(clip)}>{copy('previewClip')}</Button></div></fieldset>)}
+        {(draft.clips || []).map(clip => <fieldset className="omnimux-post-clip" key={clip.media_index}><legend>{labelFor({ kind: 'media', media_index: clip.media_index })} {copy('clip')}</legend><p>{copy('clipHint')}</p><div>{['start_seconds', 'end_seconds'].map(field => <InputField key={field} label={copy(field === 'start_seconds' ? 'start' : 'end')} disabled={saving} type="number" min="0" step="any" value={clip[field]} onChange={event => { if (field === 'end_seconds') { autoClipEndIndicesRef.current.delete(clip.media_index); manualClipEndRef.current.add(clip.media_index) } changeDraft({ clips: draft.clips.map(value => value.media_index === clip.media_index ? { ...value, [field]: event.target.value } : value) }) }} />)}<Button size="sm" variant="ghost" disabled={clipError} onClick={() => previewClip(clip)}>{copy('previewClip')}</Button></div></fieldset>)}
         <section><h4>{copy('purpose')}</h4><div className="omnimux-post-purpose">{['idea', 'story', 'script', 'motion', 'visual', 'scene'].map(value => <Button key={value} size="sm" variant={draft.purpose === value ? 'secondary' : 'ghost'} aria-pressed={draft.purpose === value} disabled={saving} onClick={() => changeDraft({ purpose: value })}>{copy(`purpose.${value}`)}</Button>)}</div></section>
         <label className="omnimux-post-draft-field">{copy('intent')}<textarea disabled={saving} rows={3} value={draft.intent || ''} placeholder={copy('intentPlaceholder')} onChange={event => changeDraft({ intent: event.target.value })} /></label>
         <label className="omnimux-post-draft-field">{copy('draftText')}<textarea disabled={saving} rows={9} value={draft.text || ''} onChange={event => changeDraft({ text: event.target.value, manual: true, basis })} /></label>
-        {manualStale && <div className="omnimux-post-warning" role="status"><p>{copy('manualChanged')}</p><Button size="sm" variant="secondary" disabled={saving} onClick={() => changeDraft({ manual: false })}>{copy('rebuildDraft')}</Button><Button size="sm" variant="ghost" disabled={saving} onClick={() => { if (savingRef.current) return; setDraft(current => confirmCreationDraftBasis(item, current)); setSaved(false) }}>{copy('keepDraft')}</Button></div>}
+        {manualStale && <div className="omnimux-post-warning" role="status"><p>{copy('manualChanged')}</p><Button size="sm" variant="secondary" disabled={saving} onClick={() => changeDraft({ manual: false })}>{copy('rebuildDraft')}</Button><Button size="sm" variant="ghost" disabled={saving} onClick={() => { if (savingRef.current) return; setDraft(current => confirmCreationDraftBasis(item, current)); setDraftDirty(true); setSaved(false); setDraftError('') }}>{copy('keepDraft')}</Button></div>}
         {draftError && <p role="alert" className="omnimux-inspiration-error-text">{draftError}</p>}{saved && <p role="status">{copy('saved')}</p>}
         <p className="omnimux-post-help">{copy('noAutoSend')}</p>
       </div>
     </Drawer>
+    {confirmCloseDrawer ? createPortalSafe(
+      <div
+        className="omnimux-post-discard-backdrop"
+        role="presentation"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) dismissDiscardConfirm()
+        }}
+      >
+        <div
+          ref={discardDialogRef}
+          className="omnimux-post-discard-dialog"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="omnimux-post-discard-title"
+          aria-describedby="omnimux-post-discard-desc"
+        >
+          <h3 id="omnimux-post-discard-title" className="omnimux-post-discard-title">{t('post.draftUnsavedTitle')}</h3>
+          <p id="omnimux-post-discard-desc" className="omnimux-post-discard-message">{t('post.draftUnsavedMessage')}</p>
+          <div className="omnimux-post-discard-actions">
+            <Button ref={keepEditingRef} variant="outline" onClick={dismissDiscardConfirm}>{t('post.draftKeepEditing')}</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                discardReturnFocusRef.current = null
+                setConfirmCloseDrawer(false)
+                autoClipEndIndicesRef.current.clear()
+                manualClipEndRef.current.clear()
+                const restoredDraft = reconcileCreationDraft(currentItemRef.current, savedDraftRef.current)
+                setDraft(restoredDraft)
+                setDraftDirty(false)
+                setDraftError('')
+                setSaved(false)
+                setDrawer(false)
+                const restoredHasRefs = Array.isArray(restoredDraft.references) && restoredDraft.references.length > 0
+                const trigger = restoredHasRefs
+                  ? root.current?.querySelector('.omnimux-inspiration-modal-replicate')
+                  : null
+                const fallbackFocus = root.current?.querySelector(
+                  'button:not([disabled]):not(.omnimux-inspiration-modal-replicate), a[href], input:not([disabled]), textarea:not([disabled])',
+                )
+                const focusTarget = (trigger && !trigger.disabled ? trigger : null) || fallbackFocus
+                if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus()
+              }}
+            >{t('post.draftDiscard')}</Button>
+          </div>
+        </div>
+      </div>,
+      container,
+    ) : null}
   </div>
 }

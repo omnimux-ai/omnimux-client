@@ -22,7 +22,7 @@
  * 退出码：0 = 全部通过（--allow-published 下已发布仅为提示）；1 = 存在失败项；2 = 参数错误。
  */
 import { spawnSync } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { verifyPublishSource } from './verify-publish-source.mjs'
@@ -113,23 +113,89 @@ export function parseArguments(argv) {
  * @param {string} repoRoot
  * @returns {string[]}
  */
+/**
+ * 读取根目录 `app/config/plugin-tiers.json` 中不允许发 npm 的档位（alpha / retired）。
+ * 对齐 `app/scripts/plugin-tiers.mjs`：缺失、无法解析、缺必填档位、名称非法或跨档重复时一律显式失败（fail-closed）。
+ * @param {string} repoRoot
+ * @param {{ readFile?: (path: string) => string, fileExists?: (path: string) => boolean }} [io]
+ * @returns {{ ok: boolean, blocked: Map<string, 'alpha'|'retired'>, error?: string }}
+ */
+export function readNonPublishableTierPlugins(repoRoot, io = {}) {
+  const blocked = new Map()
+  const tiersPath = join(repoRoot, 'app', 'config', 'plugin-tiers.json')
+  const readFile = io.readFile ?? (path => readFileSync(path, 'utf8'))
+  const fileExists = io.fileExists
+  if (typeof fileExists === 'function' && !fileExists(tiersPath)) {
+    return { ok: false, blocked, error: `缺少分层配置文件 ${tiersPath}` }
+  }
+  let raw
+  try {
+    raw = readFile(tiersPath)
+  } catch (error) {
+    return { ok: false, blocked, error: `无法读取 ${tiersPath}：${error.message}` }
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    return { ok: false, blocked, error: `无法解析 ${tiersPath}：${error.message}` }
+  }
+  const tiers = parsed?.tiers
+  if (!tiers || typeof tiers !== 'object' || Array.isArray(tiers)) {
+    return { ok: false, blocked, error: `${tiersPath} 缺少有效的 tiers 对象` }
+  }
+  const seen = new Map()
+  for (const tier of ['infrastructure', 'preview', 'beta', 'alpha', 'retired']) {
+    if (!Array.isArray(tiers[tier])) {
+      return { ok: false, blocked, error: `${tiersPath}: tiers.${tier} 必须是数组` }
+    }
+    for (const name of tiers[tier]) {
+      if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]*$/u.test(name)) {
+        return { ok: false, blocked, error: `${tiersPath}: tiers.${tier} 包含非法插件名 ${JSON.stringify(name)}` }
+      }
+      const previous = seen.get(name)
+      if (previous !== undefined) {
+        return { ok: false, blocked, error: `${tiersPath}: ${name} 同时出现在 tiers.${previous} 与 tiers.${tier}` }
+      }
+      seen.set(name, tier)
+      if (tier === 'alpha' || tier === 'retired') {
+        blocked.set(name, tier)
+      }
+    }
+  }
+  return { ok: true, blocked }
+}
+
 export function listPublishablePackages(repoRoot) {
   const pluginsRoot = join(repoRoot, 'plugins', 'plugins')
   let entries
   try {
     entries = readdirSync(pluginsRoot, { withFileTypes: true })
-  } catch {
-    return []
+  } catch (error) {
+    if (error?.code === 'ENOENT') return []
+    throw error
   }
+  const tierReport = readNonPublishableTierPlugins(repoRoot, { fileExists: existsSync })
+  if (!tierReport.ok) {
+    throw new Error(tierReport.error)
+  }
+  const nonPublishable = tierReport.blocked
   return entries
     .filter(entry => entry.isDirectory())
     .map(entry => entry.name)
     .filter(name => {
+      if (nonPublishable.has(name)) return false
       try {
         const manifest = JSON.parse(readFileSync(join(pluginsRoot, name, 'package.json'), 'utf8'))
-        return manifest.private !== true && typeof manifest.name === 'string' && manifest.name.startsWith(PUBLISHABLE_NAME_PREFIX)
-      } catch {
-        return false
+        return (
+          manifest.private !== true
+          && !nonPublishable.has(manifest.name)
+          && typeof manifest.name === 'string'
+          && manifest.name.startsWith(PUBLISHABLE_NAME_PREFIX)
+        )
+      } catch (error) {
+        if (error?.code === 'ENOENT') return false
+        throw error
       }
     })
     .sort()
@@ -223,6 +289,22 @@ export function runReleaseCheck({ packageDir, repoRoot, allowPublished = false, 
   }
   if (manifest) {
     const problems = checkManifest({ manifest, packageDir, remoteUrl: deps.gitRemoteUrl() })
+    if (manifest.private === true) {
+      problems.push(`${manifest.name ?? packageDir} 声明了 private: true，不得发布到 npm`)
+    }
+    const tierReport = readNonPublishableTierPlugins(repoRoot, {
+      readFile: deps.readFile,
+      fileExists: deps.fileExists,
+    })
+    if (!tierReport.ok) {
+      problems.push(tierReport.error)
+    } else {
+      const dirName = packageDir.split('/').filter(Boolean).pop()
+      const blockedTier = tierReport.blocked.get(manifest.name) ?? (dirName ? tierReport.blocked.get(dirName) : undefined)
+      if (blockedTier) {
+        problems.push(`${manifest.name ?? dirName} 处于 plugin-tiers.${blockedTier} 档位，不得发布到 npm`)
+      }
+    }
     if (problems.length === 0) {
       add('manifest', 'pass', `${manifest.name}@${manifest.version}（name/version/repository 完整）`)
     } else {
@@ -297,6 +379,7 @@ function runCommand(command, args) {
 
 function defaultDeps(repoRoot) {
   return {
+    fileExists: path => existsSync(path),
     readFile: path => readFileSync(path, 'utf8'),
     gitBranch: () => runCommand('git', ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim() || null,
     gitStatus: () => runCommand('git', ['status', '--porcelain', '--untracked-files=no']).stdout,

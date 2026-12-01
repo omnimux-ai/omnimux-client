@@ -12,7 +12,7 @@ describe('replicate CTA failure feedback', () => {
   it('mirrors non-replicating ctaStatus into the existing viewport toast', () => {
     assert.match(
       sectionSource,
-      /const status = feed\.ctaStatus[\s\S]{0,200}if \(!status \|\| status === 'card\.cta\.replicating'\) return[\s\S]{0,120}showToast\(t\(status\)\)/,
+      /const status = feed\.ctaStatus[\s\S]{0,200}if \(!status \|\| status === 'card\.cta\.replicating'\) return[\s\S]{0,160}showToast\(t\(status\),\s*\{\s*tone:/,
       'replicate failures must go through showToast, not only #omnimux-inspiration-cta-status',
     )
     assert.match(sectionSource, /className=\{`omnimux-inspiration-toast/, 'the toast element must stay the existing product component')

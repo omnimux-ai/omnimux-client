@@ -364,7 +364,7 @@ describe('D1 账号行四态健康标记（#3111）', () => {
       assert.equal(coolingWarning.querySelector(`#${describedBy}`)?.getAttribute('role'), 'tooltip', 'the tooltip must expose its role')
       assert.equal(coolingWarning.querySelector(`#${describedBy}`)?.textContent.trim(), coolingWarning.getAttribute('aria-label'), 'the tooltip must carry the health reason')
       assert.ok(coolingWarning, '冷却行显示警告图标')
-      assert.match(coolingWarning.getAttribute('aria-label'), /^冷却中 · \d+ 分钟后恢复$/, '冷却原因在图标悬停提示里')
+      assert.match(coolingWarning.getAttribute('aria-label'), /^冷却中，\d+ 分钟后恢复$/, '冷却原因在图标悬停提示里')
 
       const reimport = rowById(mounted.container, 'ra_reimport')
       assert.equal(reimport.getAttribute('data-health'), 'reimport')

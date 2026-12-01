@@ -507,7 +507,7 @@ export function CloudAssetCard(props) {
 
   const addLabel = added ? t('card.addedToConversation') : t('card.addToConversation')
   const saveLabel = saved ? t('card.savedToLocal') : t('card.saveToLocal')
-  const previewLabel = `${asset.name} · ${t('card.view')}`
+  const previewLabel = `${asset.name} ${t('card.view')}`
   // A voice card carries one of five restrained dark washes, picked by row id so
   // it never changes between renders. Other kinds declare no theme.
   const theme = canPlay && !showArt ? cloudAudioTheme(asset.id) : undefined
@@ -533,8 +533,8 @@ export function CloudAssetCard(props) {
           className={canPlay ? PLAYABLE_THUMB_CLASS : THUMB_CLASS}
           role={canPlay ? 'button' : undefined}
           tabIndex={canPlay ? 0 : undefined}
-          aria-label={canPlay ? `${asset.name} · ${playing ? t('cloud.action.pause') : t('cloud.action.play')}` : undefined}
-          title={canPlay ? `${asset.name} · ${playing ? t('cloud.action.pause') : t('cloud.action.play')}` : undefined}
+          aria-label={canPlay ? `${asset.name} ${playing ? t('cloud.action.pause') : t('cloud.action.play')}` : undefined}
+          title={canPlay ? `${asset.name} ${playing ? t('cloud.action.pause') : t('cloud.action.play')}` : undefined}
           aria-pressed={canPlay ? (playing ? 'true' : 'false') : undefined}
           onClick={canPlay ? handlePlayClick : undefined}
           onKeyDown={canPlay ? activateRowKeydown(togglePlay) : undefined}

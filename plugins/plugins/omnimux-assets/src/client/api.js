@@ -351,11 +351,13 @@ export function listFiles(id, subPath = '') {
 /**
  * @param {string} [type]
  * @param {number | undefined} [arev]
+ * @param {number | undefined} [lrev]
  */
-export function listArtifacts(type, arev) {
+export function listArtifacts(type, arev, lrev) {
   const query = new URLSearchParams()
   if (type) query.set('type', type)
   if (Number.isFinite(/** @type {number} */ (arev))) query.set('arev', String(arev))
+  if (Number.isFinite(/** @type {number} */ (lrev))) query.set('lrev', String(lrev))
   const suffix = query.toString() ? `?${query}` : ''
   return assetsRequest(`/omnimux/assets/artifacts${suffix}`)
 }

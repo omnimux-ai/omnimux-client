@@ -321,7 +321,7 @@ if [ "${#TARGET_PROFILES[@]}" -gt 0 ]; then
   fi
 fi
 
-DEFAULT_PLUGINS=(omnimux omnimux-accounts omnimux-analytics omnimux-assets omnimux-clip omnimux-inspiration omnimux-market omnimux-products omnimux-publish omnimux-video omnimux-workflow)
+DEFAULT_PLUGINS=(omnimux omnimux-accounts omnimux-analytics omnimux-assets omnimux-clip omnimux-inspiration omnimux-market omnimux-pibrowse omnimux-products omnimux-publish omnimux-tiktok-selection omnimux-video omnimux-workflow)
 if [ ${#PLUGINS[@]} -eq 0 ]; then
   PLUGINS=("${DEFAULT_PLUGINS[@]}")
 fi
@@ -514,6 +514,155 @@ try {
 EOF
 }
 
+dsh_ui_kit_matches_source() {
+  local source_dir="$1"
+  local target_dir="$2"
+  node --input-type=commonjs - "$source_dir" "$target_dir" <<'EOF'
+const fs = require('node:fs')
+const path = require('node:path')
+
+const [sourceDir, targetDir] = process.argv.slice(2)
+
+function normalizeRelPath(raw) {
+  if (typeof raw !== 'string' || raw.length === 0 || path.isAbsolute(raw)) {
+    throw new Error(`Invalid relative target: ${raw}`)
+  }
+  return raw.startsWith('./') ? raw : `./${raw}`
+}
+
+function resolveContained(rootDir, relPath) {
+  const normalized = normalizeRelPath(relPath)
+  const rootResolved = path.resolve(rootDir)
+  const fileResolved = path.resolve(rootResolved, normalized)
+  const rel = path.relative(rootResolved, fileResolved)
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(`Target escapes package root: ${relPath}`)
+  }
+  return { normalized, fileResolved }
+}
+
+function assertRealDirectory(dirPath) {
+  const resolved = path.resolve(dirPath)
+  const stat = fs.lstatSync(resolved)
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error(`Real directory required: ${dirPath}`)
+  }
+}
+
+function assertNoSymlinkPath(rootDir, relPath) {
+  const { normalized, fileResolved } = resolveContained(rootDir, relPath)
+  if (fs.lstatSync(fileResolved).isSymbolicLink()) {
+    throw new Error(`Symlink rejected: ${relPath}`)
+  }
+  const rootReal = fs.realpathSync(rootDir)
+  const expectedReal = path.resolve(rootReal, normalized)
+  if (fs.realpathSync(fileResolved) !== expectedReal) {
+    throw new Error(`Symlinked ancestor rejected: ${relPath}`)
+  }
+  return fileResolved
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function stripTopLevelVersion(pkg) {
+  if (!isPlainObject(pkg)) {
+    throw new Error('package.json must be a JSON object')
+  }
+  const out = Object.create(null)
+  for (const key of Object.keys(pkg)) {
+    if (key === 'version') continue
+    const desc = Object.getOwnPropertyDescriptor(pkg, key)
+    Object.defineProperty(out, key, {
+      value: desc.value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  return out
+}
+
+function deepEqualOrdered(a, b) {
+  if (Object.is(a, b)) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqualOrdered(a[i], b[i])) return false
+    }
+    return true
+  }
+  const aKeys = Object.keys(a)
+  const bKeys = Object.keys(b)
+  if (aKeys.length !== bKeys.length) return false
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const key = aKeys[i]
+    if (key !== bKeys[i]) return false
+    const aVal = Object.getOwnPropertyDescriptor(a, key).value
+    const bVal = Object.getOwnPropertyDescriptor(b, key).value
+    if (!deepEqualOrdered(aVal, bVal)) return false
+  }
+  return true
+}
+
+function addTarget(raw, files) {
+  if (typeof raw !== 'string' || raw.includes('*')) return
+  const normalized = normalizeRelPath(raw)
+  if (normalized !== './package.json') {
+    files.add(normalized)
+  }
+}
+
+function collectExportFiles(exportsValue, files) {
+  if (typeof exportsValue === 'string') {
+    addTarget(exportsValue, files)
+    return
+  }
+  if (Array.isArray(exportsValue)) {
+    for (const item of exportsValue) collectExportFiles(item, files)
+    return
+  }
+  if (isPlainObject(exportsValue)) {
+    for (const value of Object.values(exportsValue)) collectExportFiles(value, files)
+  }
+}
+
+try {
+  assertRealDirectory(sourceDir)
+  assertRealDirectory(targetDir)
+  const sourcePkgPath = assertNoSymlinkPath(sourceDir, './package.json')
+  const targetPkgPath = assertNoSymlinkPath(targetDir, './package.json')
+  const sourcePkg = JSON.parse(fs.readFileSync(sourcePkgPath, 'utf8'))
+  const targetPkg = JSON.parse(fs.readFileSync(targetPkgPath, 'utf8'))
+
+  if (!deepEqualOrdered(stripTopLevelVersion(sourcePkg), stripTopLevelVersion(targetPkg))) {
+    process.exit(1)
+  }
+
+  const files = new Set(['./lib/index.js'])
+  addTarget(sourcePkg.main, files)
+  addTarget(sourcePkg.module, files)
+  collectExportFiles(sourcePkg.exports, files)
+
+  for (const relPath of files) {
+    const srcFile = assertNoSymlinkPath(sourceDir, relPath)
+    const dstFile = assertNoSymlinkPath(targetDir, relPath)
+    const srcBytes = fs.readFileSync(srcFile)
+    const dstBytes = fs.readFileSync(dstFile)
+    if (!srcBytes.equals(dstBytes)) {
+      process.exit(1)
+    }
+  }
+} catch {
+  process.exit(1)
+}
+EOF
+}
+
 assert_dsh_ui_kit_scope_is_ready() {
   local name package_file requires_kit=0
   for name in "${BUILD_PLUGINS[@]}"; do
@@ -531,19 +680,18 @@ assert_dsh_ui_kit_scope_is_ready() {
 
   assert_managed_dsh_ui_kit_is_ready || exit 1
 
-  local source_kit="$DSH_UI_KIT_DIR/lib/index.js"
-  if [ ! -f "$source_kit" ]; then
-    echo "❌ 命名插件依赖 dsh-ui-kit，但无法读取 ${source_kit}。" >&2
+  local source_kit_pkg="$DSH_UI_KIT_DIR/package.json"
+  local source_kit_index="$DSH_UI_KIT_DIR/lib/index.js"
+  if [ ! -f "$source_kit_pkg" ] || [ ! -f "$source_kit_index" ]; then
+    echo "❌ 命名插件依赖 dsh-ui-kit，但无法读取 ${DSH_UI_KIT_DIR}。" >&2
     echo "   单插件同步不会重建 shared kit；请先修复 kit 构建，或执行无插件参数的完整 yarn omnimux:sync。" >&2
     exit 1
   fi
 
-  local source_hash target_hash profile target_kit
-  source_hash=$(shasum -a 256 "$source_kit" | awk '{print $1}')
+  local profile managed_kit
   for profile in "${TARGET_PROFILES[@]}"; do
-    target_kit="$(managed_dsh_ui_kit_dir "$profile")/lib/index.js"
-    target_hash=$(shasum -a 256 "$target_kit" | awk '{print $1}')
-    if [ "$source_hash" != "$target_hash" ]; then
+    managed_kit="$(managed_dsh_ui_kit_dir "$profile")"
+    if ! dsh_ui_kit_matches_source "$DSH_UI_KIT_DIR" "$managed_kit"; then
       echo "❌ dsh-ui-kit 漂移: ${profile}。" >&2
       echo "   单插件同步不会覆盖 shared kit；请执行无插件参数的完整 yarn omnimux:sync。" >&2
       exit 1
@@ -571,7 +719,7 @@ build_one() {
       echo "→ build $name (package)"
       (cd "$dir" && npm run build --silent)
       ;;
-    omnimux-accounts|omnimux-assets|omnimux-products|omnimux-inspiration|omnimux-clip|omnimux-analytics|omnimux-publish|omnimux-video)
+    omnimux-accounts|omnimux-assets|omnimux-products|omnimux-inspiration|omnimux-clip|omnimux-analytics|omnimux-pibrowse|omnimux-publish|omnimux-tiktok-selection|omnimux-video)
       # 插件可以没有客户端面（纯服务端插件）：没有构建脚本就跳过，口径与 build:all 的
       # resolvePluginBuildTask 一致，不能凭空假设脚本存在。
       if [ -f "$dir/scripts/build-client.mjs" ]; then

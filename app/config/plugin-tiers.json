@@ -23,6 +23,10 @@
       "omnimux-publish",
       "omnimux-video"
     ],
+    "alpha": [
+      "omnimux-pibrowse",
+      "omnimux-tiktok-selection"
+    ],
     "retired": [
       "omnimux-automation",
       "omnimux-forms",

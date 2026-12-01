@@ -1,10 +1,21 @@
 import { importProductFromUrl } from './link-importer.js'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { open as fsOpen } from 'node:fs/promises'
+import { createServer, request as httpRequest } from 'node:http'
+import { connect as netConnect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
-import { createHubSeams, createProductsDispatcher, sendJson } from './http-routes.js'
+import { crc32, deflateSync } from 'node:zlib'
+import { attachPage, createEphemeralPublicProxy, launchBrowser } from './cdp-client.js'
+import { createHubSeams, createProductsDispatcher, registerProductsRoutes, sendJson, sendPreview } from './http-routes.js'
+import { captureSiteScreenshots } from './site-shots.js'
+import { persistSiteScreenshots } from './site-shots-store.js'
+import { persistProductImages } from './product-images.js'
+import { fetchTikTokShopProductViaHub } from './tiktok-shop-import.js'
 import { createDraftMediaRegistry } from './draft-media.js'
 import { createLibraryStore } from './library.js'
 
@@ -696,5 +707,920 @@ describe('products routes · draft media read-only preview', () => {
     })
     assert.equal(restMedia.status, 200)
     assert.ok(restMedia.stream)
+  })
+})
+
+describe('ProductsDispatcher & registerProductsRoutes URL import cancellation', () => {
+  it('returns 499 immediately without invoking importFromUrl when signal is already aborted', async () => {
+    let called = 0
+    const { dispatcher } = makeDispatcher({
+      importFromUrl: async () => {
+        called += 1
+        return { name: 'should-not-run' }
+      },
+    })
+    const controller = new AbortController()
+    controller.abort()
+    const res = await dispatcher.dispatch({
+      ...post('/omnimux/products/import-from-link', { url: 'https://example.com/item' }),
+      signal: controller.signal,
+    })
+    assert.equal(res.status, 499)
+    assert.equal(res.body.error, 'link-import-aborted')
+    assert.equal(called, 0)
+  })
+
+  it('propagates caller AbortSignal through importProductFromUrl and writes zero orphan media files', async () => {
+    const mediaDir = join(root, 'abort-media')
+    const controller = new AbortController()
+    let modelSignal = null
+    let persistCalled = false
+    let releaseModel
+    const hub = {
+      pageFetch: async () => ({ pageContent: '# Widget\n\nCompact travel mug', title: 'Widget' }),
+      headlessSkill: {
+        run: (opts) => {
+          modelSignal = opts?.signal ?? null
+          return new Promise((resolve) => { releaseModel = resolve })
+        },
+      },
+    }
+    const fetcher = async () => new Response(
+      '<html><head><title>Widget Travel Mug</title></head><body><h1>Widget Travel Mug</h1><p>Insulated bottle $29</p><img src="https://cdn.example.com/hero.png" /></body></html>',
+      { status: 200, headers: { 'content-type': 'text/html' } },
+    )
+    const pending = importProductFromUrl({
+      url: 'https://shop.example.com/widget',
+      kind: 'physical',
+      fetcher,
+      hub,
+      paths: { mediaDir, libraryFile: join(root, 'store', 'library.json') },
+      persistProductImages: async () => {
+        persistCalled = true
+        return []
+      },
+      signal: controller.signal,
+    })
+    for (let i = 0; i < 40 && !modelSignal; i += 1) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    assert.ok(modelSignal, 'headlessSkill.run must receive caller AbortSignal')
+    assert.equal(modelSignal.aborted, false)
+    controller.abort()
+    assert.equal(modelSignal.aborted, true)
+    releaseModel?.({ data: { fields: { name: 'Widget' } } })
+    await assert.rejects(
+      pending,
+      (err) => err?.code === 'link-import-aborted',
+    )
+    assert.equal(persistCalled, false)
+    assert.equal(existsSync(mediaDir), false)
+  })
+
+  it('propagates client HTTP abort from registerProductsRoutes into importFromUrl signal', async () => {
+    let seenSignal = null
+    let importStarted
+    const startedPromise = new Promise((resolve) => { importStarted = resolve })
+    let releaseImport
+    const { dispatcher } = makeDispatcher({
+      importFromUrl: ({ signal }) => {
+        seenSignal = signal
+        importStarted()
+        return new Promise((resolve) => { releaseImport = resolve })
+      },
+    })
+
+    let mountedRoute = null
+    const mockWebServer = {
+      register: (route) => {
+        mountedRoute = route
+        return () => {}
+      },
+    }
+    const dispose = registerProductsRoutes(mockWebServer, dispatcher, {
+      getConnection: () => ({ requestRejection: () => undefined }),
+    })
+    const server = createServer((req, res) => {
+      void mountedRoute.handler(req, res, undefined)
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const addr = server.address()
+    const port = typeof addr === 'object' && addr ? addr.port : 0
+
+    try {
+      const clientAbort = new AbortController()
+      const reqPromise = fetch(`http://127.0.0.1:${port}/omnimux/products/import-from-link`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ url: 'https://shop.example.com/slow' }),
+        signal: clientAbort.signal,
+      }).catch((err) => err)
+
+      await startedPromise
+      assert.ok(seenSignal, 'registerProductsRoutes must pass AbortSignal into importFromUrl')
+      assert.equal(seenSignal.aborted, false)
+
+      clientAbort.abort()
+      await reqPromise
+      for (let i = 0; i < 40 && !seenSignal.aborted; i += 1) {
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      assert.equal(seenSignal.aborted, true, 'aborting HTTP request must abort downstream importFromUrl signal')
+    } finally {
+      releaseImport?.({ name: 'aborted' })
+      dispose()
+      await new Promise((resolve) => server.close(() => resolve()))
+    }
+  })
+
+  it('forwards signal through createHubSeams.pageFetch and unblocks hanging uncancellable hub.pageFetch on abort', async () => {
+    const received = []
+    const ctx = {
+      get: (name) => (name === 'pageFetch'
+        ? { fetch: async (req, exec) => { received.push([req, exec]); return { pageContent: '# Ok', title: 'Ok' } } }
+        : undefined),
+    }
+    const seams = createHubSeams(ctx)
+    const c1 = new AbortController()
+    await seams.pageFetch('https://shop.example.com/a', { signal: c1.signal })
+    assert.equal(received.length, 1)
+    assert.deepEqual(received[0][0], { url: 'https://shop.example.com/a' })
+    assert.equal(received[0][1]?.signal, c1.signal)
+
+    // Hanging uncancellable hub.pageFetch must not keep importProductFromUrl pinned once caller aborts
+    const c2 = new AbortController()
+    let releaseFetcher
+    const pending = importProductFromUrl({
+      url: 'https://shop.example.com/hung-hub',
+      fetcher: (_u, init) => new Promise((_resolve, reject) => {
+        releaseFetcher = reject
+        init?.signal?.addEventListener?.('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+      }),
+      hub: {
+        pageFetch: () => new Promise(() => {}),
+      },
+      signal: c2.signal,
+    })
+    await new Promise((r) => setTimeout(r, 15))
+    c2.abort()
+    await assert.rejects(pending, (err) => err?.code === 'link-import-aborted')
+    assert.equal(typeof releaseFetcher, 'function')
+  })
+
+  it('aborts fetchTikTokShopProductViaHub before falling back to shop_product_v1', async () => {
+    const calls = []
+    let seenSignal = null
+    const controller = new AbortController()
+    const pending = fetchTikTokShopProductViaHub({
+      url: 'https://shop.tiktok.com/view/product/1729400000000000001',
+      signal: controller.signal,
+      socialData: (payload, exec) => {
+        calls.push(payload.capability)
+        seenSignal = exec?.signal ?? null
+        if (payload.capability === 'shop_product') {
+          controller.abort()
+          return Promise.resolve({ data: {} })
+        }
+        return Promise.resolve({ data: {} })
+      },
+    })
+    await assert.rejects(pending, (err) => err?.code === 'link-import-aborted')
+    assert.equal(seenSignal, controller.signal, 'hub.socialData must receive caller AbortSignal in exec options')
+    assert.deepEqual(calls, ['shop_product'], 'aborted v3 lookup must never start shop_product_v1 fallback')
+  })
+
+  it('skips browser launch when captureSiteScreenshots is pre-aborted and disposes live browser immediately on abort', async () => {
+    let locateCount = 0
+    const preAborted = new AbortController()
+    preAborted.abort()
+    const preRes = await captureSiteScreenshots({
+      url: 'https://example.com',
+      kind: 'digital',
+      signal: preAborted.signal,
+      locate: () => {
+        locateCount += 1
+        return '/usr/bin/chrome'
+      },
+    })
+    assert.equal(locateCount, 0)
+    assert.equal(preRes.report.status, 'failed')
+
+    let disposeCalls = 0
+    const midController = new AbortController()
+    const midPromise = captureSiteScreenshots({
+      url: 'https://example.com',
+      kind: 'digital',
+      budgetMs: 10000,
+      signal: midController.signal,
+      locate: () => '/usr/bin/chrome',
+      launch: async () => ({
+        dispose: async () => { disposeCalls += 1 },
+      }),
+      attach: async () => new Promise(() => {}),
+    })
+    for (let i = 0; i < 30 && disposeCalls === 0; i += 1) {
+      if (i === 2) midController.abort()
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    const midRes = await midPromise
+    assert.equal(disposeCalls, 1, 'aborting captureSiteScreenshots must dispose launched browser immediately')
+    assert.equal(midRes.report.status, 'failed')
+  })
+
+  it('aborts launchBrowser during startup discovery, waits for child exit + proxy close + profile cleanup', async () => {
+    const controller = new AbortController()
+    const profileDir = join(root, 'launch-abort-profile')
+    mkdirSync(profileDir, { recursive: true })
+    let spawnCount = 0
+    let proxyClosed = false
+    let childExited = false
+    const killedSignals = []
+    const fakeChild = Object.assign(new EventEmitter(), {
+      exitCode: null,
+      signalCode: null,
+      kill: (sig) => {
+        killedSignals.push(sig)
+        setTimeout(() => {
+          fakeChild.signalCode = sig
+          childExited = true
+          fakeChild.emit('exit', null, sig)
+        }, 25)
+        return true
+      },
+    })
+    const startedAt = Date.now()
+    const pending = captureSiteScreenshots({
+      url: 'https://example.com',
+      kind: 'digital',
+      budgetMs: 5000,
+      signal: controller.signal,
+      locate: () => '/usr/bin/chrome',
+      launch: launchBrowser,
+      launchOptions: {
+        createProxy: async () => ({
+          url: 'http://127.0.0.1:49999',
+          close: async () => {
+            await new Promise((r) => setTimeout(r, 1100))
+            proxyClosed = true
+          },
+        }),
+        userDataDir: profileDir,
+        budgetMs: 5000,
+        spawnImpl: () => {
+          spawnCount += 1
+          return fakeChild
+        },
+        read: () => {
+          throw new Error('ENOENT')
+        },
+      },
+    })
+    for (let i = 0; i < 40 && spawnCount === 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    assert.equal(spawnCount, 1)
+    assert.equal(existsSync(profileDir), true)
+    controller.abort()
+    const res = await pending
+    const elapsedMs = Date.now() - startedAt
+    assert.equal(res.report.status, 'failed')
+    assert.equal(killedSignals.includes('SIGKILL'), true, 'aborting launchBrowser must send SIGKILL to spawned child')
+    assert.equal(childExited, true, 'aborting captureSiteScreenshots must wait for child exit before returning')
+    assert.equal(proxyClosed, true, 'aborting captureSiteScreenshots must wait for ephemeral proxy close (>1000ms) before returning')
+    assert.equal(existsSync(profileDir), false, 'aborting launchBrowser must remove temporary profile directory')
+    assert.ok(elapsedMs >= 1050 && elapsedMs < 3500, `expected full teardown wait without hanging until budgetMs, took ${elapsedMs}ms`)
+  })
+
+  it('aborts launchBrowser and cleans up child, proxy, and profile when budgetMs expires during real fetchVersionAt', async () => {
+    const profileDir = join(root, 'budget-version-profile')
+    mkdirSync(profileDir, { recursive: true })
+    const sockets = new Set()
+    let requestReceived = false
+    let requestClosed = false
+    const versionServer = createServer((req, _res) => {
+      requestReceived = true
+      req.once('close', () => { requestClosed = true })
+      req.once('aborted', () => { requestClosed = true })
+      // Intentionally leave response open so real fetchVersionAt blocks until budget expiry aborts it.
+    })
+    versionServer.on('connection', (sock) => {
+      sockets.add(sock)
+      sock.once('close', () => { sockets.delete(sock) })
+    })
+    await new Promise((resolve) => versionServer.listen(0, '127.0.0.1', resolve))
+    const versionPort = versionServer.address().port
+
+    let spawnCount = 0
+    let proxyClosed = false
+    let childExited = false
+    const killedSignals = []
+    const fakeChild = Object.assign(new EventEmitter(), {
+      exitCode: null,
+      signalCode: null,
+      kill: (sig) => {
+        killedSignals.push(sig)
+        setTimeout(() => {
+          fakeChild.signalCode = sig
+          childExited = true
+          fakeChild.emit('exit', null, sig)
+        }, 25)
+        return true
+      },
+    })
+
+    try {
+      const res = await captureSiteScreenshots({
+        url: 'https://example.com',
+        kind: 'digital',
+        budgetMs: 60,
+        locate: () => '/usr/bin/chrome',
+        launch: launchBrowser,
+        launchOptions: {
+          createProxy: async () => ({
+            url: 'http://127.0.0.1:49998',
+            close: async () => {
+              await new Promise((r) => setTimeout(r, 80))
+              proxyClosed = true
+            },
+          }),
+          userDataDir: profileDir,
+          budgetMs: 5000,
+          spawnImpl: () => {
+            spawnCount += 1
+            return fakeChild
+          },
+          read: () => `${versionPort}\n/devtools/browser`,
+        },
+      })
+      assert.equal(spawnCount, 1)
+      assert.equal(res.report.status, 'failed')
+      assert.equal(res.report.reason, 'budget-exceeded')
+      assert.equal(killedSignals.includes('SIGKILL'), true, 'budget expiry during fetchVersionAt must send SIGKILL to child')
+      assert.equal(childExited, true, 'budget expiry during fetchVersionAt must wait for child exit before returning')
+      assert.equal(proxyClosed, true, 'budget expiry during fetchVersionAt must wait for proxy close before returning')
+      assert.equal(existsSync(profileDir), false, 'budget expiry during fetchVersionAt must remove profile dir before returning')
+      assert.equal(requestReceived, true)
+      for (let i = 0; i < 20 && !requestClosed; i += 1) {
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      assert.equal(requestClosed, true, 'aborting fetchVersionAt must close the in-flight HTTP request before test cleanup')
+    } finally {
+      for (const sock of sockets) sock.destroy()
+      await new Promise((resolve) => versionServer.close(() => resolve()))
+    }
+  })
+
+  it('rolls back partial screenshot files on mid-write abort and cleans .tmp on handle.close() failure', async () => {
+    const mediaDir = join(root, 'abort-shots-media')
+    const controller = new AbortController()
+    let openCalls = 0
+    const rows = await persistSiteScreenshots({
+      url: 'https://example.com',
+      mediaDir,
+      signal: controller.signal,
+      outcomes: [
+        { kind: 'desktop', ok: true, buffer: Buffer.from('png-1') },
+        { kind: 'mobile', ok: true, buffer: Buffer.from('png-2') },
+      ],
+      deps: {
+        open: async (file, flags, mode) => {
+          openCalls += 1
+          const handle = await fsOpen(file, flags, mode)
+          if (openCalls === 1) controller.abort()
+          return handle
+        },
+      },
+    })
+    assert.deepEqual(rows, [])
+    assert.equal(openCalls, 1)
+    assert.deepEqual(readdirSync(mediaDir), [], 'aborted persistSiteScreenshots using real writeAtomic must roll back every written file')
+
+    const closeFailDir = join(root, 'close-fail-shots-media')
+    let shotsCloseCalls = 0
+    let shotsHandleClosed = false
+    const closeErrRows = await persistSiteScreenshots({
+      url: 'https://example.com',
+      mediaDir: closeFailDir,
+      outcomes: [{ kind: 'desktop', ok: true, buffer: Buffer.from('png-close-fail') }],
+      deps: {
+        open: async (file, flags, mode) => {
+          const realHandle = await fsOpen(file, flags, mode)
+          return {
+            stat: () => realHandle.stat(),
+            chmod: (m) => realHandle.chmod(m),
+            writeFile: (buf) => realHandle.writeFile(buf),
+            sync: () => realHandle.sync(),
+            close: async () => {
+              shotsCloseCalls += 1
+              if (shotsCloseCalls === 1) throw new Error('close-io-error')
+              await realHandle.close()
+              shotsHandleClosed = true
+            },
+          }
+        },
+      },
+    })
+    assert.deepEqual(closeErrRows, [])
+    assert.equal(shotsCloseCalls, 2, 'writeAtomic cleanup must retry closing still-open handle after first close() rejects')
+    assert.equal(shotsHandleClosed, true, 'writeAtomic cleanup must finish closing real handle')
+    assert.deepEqual(readdirSync(closeFailDir), [], 'writeAtomic handle.close() failure must remove .tmp file')
+  })
+
+  it('aborts launchBrowser and awaits late createProxy close before returning when budgetMs expires during createProxy', async () => {
+    const profileDir = join(root, 'budget-late-proxy-profile')
+    mkdirSync(profileDir, { recursive: true })
+    const events = []
+    let spawnCount = 0
+    const res = await captureSiteScreenshots({
+      url: 'https://example.com',
+      kind: 'digital',
+      budgetMs: 30,
+      locate: () => '/usr/bin/chrome',
+      launch: launchBrowser,
+      launchOptions: {
+        userDataDir: profileDir,
+        createProxy: async () => {
+          await new Promise((r) => setTimeout(r, 70))
+          events.push('proxy-created')
+          return {
+            url: 'http://127.0.0.1:49997',
+            close: async () => {
+              await new Promise((r) => setTimeout(r, 40))
+              events.push('proxy-closed')
+            },
+          }
+        },
+        spawnImpl: () => {
+          spawnCount += 1
+          return null
+        },
+      },
+    })
+    events.push('returned')
+    assert.equal(res.report.status, 'failed')
+    assert.equal(res.report.reason, 'budget-exceeded')
+    assert.equal(spawnCount, 0)
+    assert.equal(existsSync(profileDir), false)
+    assert.deepEqual(events, ['proxy-created', 'proxy-closed', 'returned'])
+  })
+
+  it('cleans up product image .tmp files on writeAtomic handle.close() and rename() failures', async () => {
+    const closeFailDir = join(root, 'close-fail-product-images')
+    let imgCloseCalls = 0
+    let imgHandleClosed = false
+    const closeRows = await persistProductImages({
+      url: 'https://cdn.example.com/product',
+      images: ['https://cdn.example.com/p1.png'],
+      mediaDir: closeFailDir,
+      fetcher: async () => new Response(Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      }),
+      deps: {
+        open: async (file, flags, mode) => {
+          const realHandle = await fsOpen(file, flags, mode)
+          return {
+            stat: () => realHandle.stat(),
+            chmod: (m) => realHandle.chmod(m),
+            writeFile: (buf) => realHandle.writeFile(buf),
+            sync: () => realHandle.sync(),
+            close: async () => {
+              imgCloseCalls += 1
+              if (imgCloseCalls === 1) throw new Error('img-close-io-error')
+              await realHandle.close()
+              imgHandleClosed = true
+            },
+          }
+        },
+      },
+    })
+    assert.deepEqual(closeRows, [])
+    assert.equal(imgCloseCalls, 2, 'product-images writeAtomic cleanup must retry closing still-open handle after first close() rejects')
+    assert.equal(imgHandleClosed, true, 'product-images writeAtomic cleanup must finish closing real handle')
+    assert.deepEqual(readdirSync(closeFailDir), [], 'product-images writeAtomic handle.close() failure must remove .tmp file')
+
+    const renameFailDir = join(root, 'rename-fail-product-images')
+    const renameRows = await persistProductImages({
+      url: 'https://cdn.example.com/product',
+      images: ['https://cdn.example.com/p2.png'],
+      mediaDir: renameFailDir,
+      fetcher: async () => new Response(Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      }),
+      deps: {
+        rename: async () => {
+          throw new Error('img-rename-io-error')
+        },
+      },
+    })
+    assert.deepEqual(renameRows, [])
+    assert.deepEqual(readdirSync(renameFailDir), [], 'product-images writeAtomic rename() failure must remove .tmp file')
+  })
+
+  it('returns budget-exceeded instead of captured when budgetMs expires synchronously or asynchronously during handle.dispose()', async () => {
+    for (const mode of ['sync', 'async']) {
+      let disposed = false
+      let captureCalls = 0
+      const res = await captureSiteScreenshots({
+        url: 'https://example.com',
+        kind: 'digital',
+        budgetMs: 15,
+        settleMs: 0,
+        retrySettleMs: 0,
+        locate: () => '/usr/bin/chrome',
+        launch: async () => ({
+          dispose: async () => {
+            if (mode === 'sync') {
+              const until = Date.now() + 55
+              while (Date.now() < until) {}
+            } else {
+              await new Promise((r) => setTimeout(r, 55))
+            }
+            disposed = true
+          },
+        }),
+        attach: async () => ({
+          navigate: async () => {},
+          capture: async () => {
+            captureCalls += 1
+            return Buffer.from('fast-frame')
+          },
+          close: async () => {},
+        }),
+      })
+      assert.equal(captureCalls, 2, `${mode} dispose overrun still ran both captures before teardown`)
+      assert.equal(disposed, true, `${mode} dispose must complete before captureSiteScreenshots settles`)
+      assert.equal(res.report.status, 'failed', `${mode} dispose overrun must fail instead of returning captured`)
+      assert.equal(res.report.reason, 'budget-exceeded', `${mode} dispose overrun must report budget-exceeded`)
+      assert.deepEqual(res.outcomes, [], `${mode} dispose overrun must discard stale viewport outcomes`)
+    }
+  })
+
+  it('returns budget-exceeded without launching when synchronous locate() exceeds budgetMs', async () => {
+    for (const located of ['/usr/bin/chrome', null]) {
+      let launchCalls = 0
+      const res = await captureSiteScreenshots({
+        url: 'https://example.com',
+        kind: 'digital',
+        budgetMs: 15,
+        locate: () => {
+          const until = Date.now() + 55
+          while (Date.now() < until) {}
+          return located
+        },
+        launch: async () => {
+          launchCalls += 1
+          return { dispose: async () => {} }
+        },
+      })
+      assert.equal(launchCalls, 0)
+      assert.equal(res.report.status, 'failed')
+      assert.equal(res.report.reason, 'budget-exceeded')
+      assert.deepEqual(res.outcomes, [])
+    }
+  })
+
+  it('deducts synchronous locate() duration from remaining screenshot budgetMs before arming launch timer', async () => {
+    const start = performance.now()
+    let launchAborted = false
+    let disposed = false
+    const res = await captureSiteScreenshots({
+      url: 'https://example.com',
+      kind: 'digital',
+      budgetMs: 180,
+      locate: () => {
+        const until = performance.now() + 130
+        while (performance.now() < until) {}
+        return '/usr/bin/chrome'
+      },
+      launch: async (_bin, opts) => await new Promise((resolve, reject) => {
+        const onAbort = () => {
+          launchAborted = true
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+        }
+        if (opts?.signal?.aborted) {
+          onAbort()
+          return
+        }
+        opts?.signal?.addEventListener('abort', onAbort, { once: true })
+        setTimeout(() => {
+          disposed = true
+          resolve({ dispose: async () => {} })
+        }, 5000).unref?.()
+      }),
+    })
+    const elapsedMs = performance.now() - start
+    assert.equal(launchAborted, true)
+    assert.equal(disposed, false)
+    assert.equal(res.report.status, 'failed')
+    assert.equal(res.report.reason, 'budget-exceeded')
+    assert.deepEqual(res.outcomes, [])
+    assert.ok(elapsedMs < 260, `elapsedMs=${Math.round(elapsedMs)} exceeded overall 180ms budget window after 130ms sync locate()`)
+  })
+
+  it('does not dial upstream after proxy.close() completes while HTTP or CONNECT DNS lookup is pending', async () => {
+    const waiters = []
+    let upstreamHttpCalls = 0
+    let upstreamConnectCalls = 0
+    const proxy = await createEphemeralPublicProxy({
+      resolver: async () => await new Promise((resolve) => {
+        waiters.push(resolve)
+      }),
+      httpRequestImpl: () => {
+        upstreamHttpCalls += 1
+        return new EventEmitter()
+      },
+      connectImpl: () => {
+        upstreamConnectCalls += 1
+        return new EventEmitter()
+      },
+    })
+
+    const httpReq = httpRequest({
+      host: '127.0.0.1',
+      port: proxy.port,
+      method: 'GET',
+      path: 'http://delayed-dns.example/test',
+    })
+    httpReq.on('error', () => {})
+    httpReq.end()
+
+    const tunnel = netConnect({ host: '127.0.0.1', port: proxy.port })
+    tunnel.on('error', () => {})
+    tunnel.write('CONNECT delayed-dns.example:443 HTTP/1.1\r\nHost: delayed-dns.example:443\r\n\r\n')
+
+    const waitUntil = Date.now() + 1000
+    while (waiters.length < 2 && Date.now() < waitUntil) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    assert.equal(waiters.length, 2, 'both plain HTTP and CONNECT requests must be awaiting DNS lookup')
+
+    await proxy.close()
+    for (const resolveDns of waiters) {
+      resolveDns([{ address: '93.184.216.34', family: 4 }])
+    }
+    await new Promise((r) => setTimeout(r, 30))
+
+    assert.equal(upstreamHttpCalls, 0, 'closed proxy must not start HTTP upstream request after late DNS resolution')
+    assert.equal(upstreamConnectCalls, 0, 'closed proxy must not open CONNECT upstream socket after late DNS resolution')
+  })
+
+  it('rejects in-flight CDP commands and navigation immediately on WebSocket close with zero unhandled rejections', async () => {
+    const unhandled = []
+    const onUnhandled = (reason) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const makeFakeWs = (holdMethod) => {
+        const listeners = new Map()
+        const ws = {
+          readyState: 1,
+          OPEN: 1,
+          addEventListener(type, fn) {
+            if (!listeners.has(type)) listeners.set(type, new Set())
+            listeners.get(type).add(fn)
+          },
+          removeEventListener(type, fn) {
+            listeners.get(type)?.delete(fn)
+          },
+          emit(type, evt = {}) {
+            for (const fn of [...(listeners.get(type) ?? [])]) fn(evt)
+          },
+          send(raw) {
+            const msg = JSON.parse(String(raw))
+            if (msg.method === holdMethod) return
+            queueMicrotask(() => {
+              const result = msg.method === 'Target.createTarget'
+                ? { targetId: 'target-1' }
+                : msg.method === 'Target.attachToTarget'
+                  ? { sessionId: 'sess-1' }
+                  : {}
+              ws.emit('message', { data: JSON.stringify({ id: msg.id, result }) })
+            })
+          },
+          close(code = 1006, reason = 'ws closed') {
+            ws.readyState = 3
+            ws.emit('close', { code, reason })
+          },
+        }
+        return ws
+      }
+
+      const desktop = { kind: 'desktop', width: 1440, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false }
+
+      // Case A: WebSocket closes while Page.captureScreenshot is pending.
+      const wsShot = makeFakeWs('Page.captureScreenshot')
+      const pageShot = await attachPage({ webSocketDebuggerUrl: 'ws://127.0.0.1/mock' }, desktop, {
+        socketFactory: () => wsShot,
+        timeoutMs: 30,
+      })
+      const shotPromise = pageShot.capture()
+      queueMicrotask(() => wsShot.close(1006, 'transport dropped'))
+      await assert.rejects(() => shotPromise, /transport dropped|closed/i)
+
+      // Case B: WebSocket closes while waitForEvent(Page.loadEventFired) awaits load AFTER Page.navigate returns.
+      const wsNav = makeFakeWs(null)
+      const pageNav = await attachPage({ webSocketDebuggerUrl: 'ws://127.0.0.1/mock' }, desktop, {
+        socketFactory: () => wsNav,
+        timeoutMs: 120,
+      })
+      const navPromise = pageNav.navigate('https://example.com/slow', 120)
+      setTimeout(() => wsNav.close(1006, 'socket reset'), 15)
+      await assert.rejects(() => navPromise, /CDP connection closed|socket reset/i)
+
+      await new Promise((r) => setTimeout(r, 150))
+      assert.equal(unhandled.length, 0, 'navigation timeout + socket close must not trigger unhandledRejection')
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
+  it('redacts hub.pageFetch error messages and URLs in warnings across active and post-abort failures', async () => {
+    const warnings = []
+    const origWarn = console.warn
+    console.warn = (...args) => { warnings.push(args.map((x) => String(x)).join(' ')) }
+    try {
+      const secretMsg = 'UPSTREAM_BODY_LEAK https://internal-secret.example/?token=topsecret123'
+      const controller = new AbortController()
+      let rejectLateFetch
+      const usableHtml = [
+        '<html><head><title>Aurora Coffee Mug 350ml</title>',
+        '<meta name="description" content="Double-wall ceramic travel mug keeps drinks hot for 6 hours." />',
+        '<meta property="og:title" content="Aurora Coffee Mug 350ml" />',
+        '</head><body><h1>Aurora Coffee Mug 350ml</h1>',
+        '<p>Price: $29.90. Non-slip silicone base and matte finish.</p>',
+        '<ul><li>350ml capacity</li><li>6-hour heat retention</li></ul>',
+        '</body></html>',
+      ].join('')
+      await importProductFromUrl({
+        url: 'https://example.com/item-1',
+        hub: {
+          pageFetch: () => Promise.reject(Object.assign(new Error(secretMsg), { code: 'ECONNRESET', status: 502 })),
+        },
+        fetcher: async () => new Response(usableHtml, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+      })
+      const latePromise = importProductFromUrl({
+        url: 'https://example.com/item-2',
+        signal: controller.signal,
+        hub: {
+          pageFetch: () => new Promise((_, reject) => { rejectLateFetch = reject }),
+        },
+        fetcher: async () => new Response(usableHtml, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        }),
+      })
+      await Promise.resolve()
+      controller.abort()
+      await assert.rejects(() => latePromise, (err) => err?.code === 'link-import-aborted')
+      rejectLateFetch?.(Object.assign(new Error(secretMsg), { code: 'ETIMEDOUT', status: 504 }))
+      await new Promise((r) => setTimeout(r, 15))
+
+      const joined = warnings.join('\n')
+      assert.match(joined, /ECONNRESET/)
+      assert.match(joined, /502/)
+      assert.match(joined, /ETIMEDOUT/)
+      assert.equal(joined.includes('UPSTREAM_BODY_LEAK'), false)
+      assert.equal(joined.includes('topsecret123'), false)
+      assert.equal(joined.includes('internal-secret.example'), false)
+    } finally {
+      console.warn = origWarn
+    }
+  })
+
+  it('enforces budgetMs with injected now clock and runs blank-frame retry only when remaining budget covers retrySettleMs', async () => {
+    const makeChunk = (type, data) => {
+      const len = Buffer.alloc(4)
+      len.writeUInt32BE(data.length, 0)
+      const typeBuf = Buffer.from(type, 'ascii')
+      const crc = Buffer.alloc(4)
+      crc.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])) >>> 0, 0)
+      return Buffer.concat([len, typeBuf, data, crc])
+    }
+    const makePngBuf = (blank, padBytes = 0) => {
+      const ihdr = Buffer.alloc(13)
+      ihdr.writeUInt32BE(1440, 0)
+      ihdr.writeUInt32BE(900, 4)
+      ihdr.writeUInt8(8, 8)
+      ihdr.writeUInt8(6, 9)
+      const p0 = blank ? Buffer.from([0, 0, 0, 0xff]) : Buffer.from([0x10, 0x20, 0x30, 0xff])
+      const p1 = blank ? Buffer.from([0, 0, 0, 0xff]) : Buffer.from([0xf0, 0x40, 0x50, 0xff])
+      const row0 = Buffer.concat([Buffer.from([0]), p0, ...Array.from({ length: 1439 }, () => p1)])
+      const rest = Buffer.concat([Buffer.from([0]), ...Array.from({ length: 1440 }, () => p1)])
+      const raw = Buffer.concat([row0, ...Array.from({ length: 899 }, () => rest)])
+      const parts = [Buffer.from('89504e470d0a1a0a', 'hex'), makeChunk('IHDR', ihdr), makeChunk('IDAT', deflateSync(raw))]
+      if (padBytes > 0) parts.push(makeChunk('tEXt', Buffer.concat([Buffer.from('pad\0', 'ascii'), Buffer.alloc(padBytes, 0x41)])))
+      parts.push(makeChunk('IEND', Buffer.alloc(0)))
+      return Buffer.concat(parts)
+    }
+    const blankBuf = makePngBuf(true, 0)
+    const richBuf = makePngBuf(false, 64 * 1024)
+
+    // Case 1: Remaining budget (1000ms) <= retrySettleMs + RETRY_CAPTURE_HEADROOM_MS (1100ms) skips blank-frame retry.
+    let nowA = 0
+    let desktopShotsA = 0
+    const resA = await captureSiteScreenshots({
+      url: 'https://example.com/blank-skip',
+      kind: 'digital',
+      budgetMs: 1050,
+      retrySettleMs: 100,
+      navTimeoutMs: 50,
+      settleMs: 20,
+      now: () => nowA,
+      sleep: async (ms) => { nowA += ms },
+      locate: () => '/usr/bin/mock-chrome',
+      launch: async () => ({ endpoint: { webSocketDebuggerUrl: 'ws://127.0.0.1/mock' }, close: async () => {} }),
+      attach: async (_handle, spec) => ({
+        navigate: async () => { nowA = Math.max(nowA, 50) },
+        capture: async () => {
+          if (spec.kind === 'desktop') desktopShotsA += 1
+          return blankBuf
+        },
+        close: async () => {},
+      }),
+    })
+    assert.ok(Array.isArray(resA.outcomes))
+    assert.equal(desktopShotsA, 1, 'remaining budget <= retrySettleMs + headroom must skip blank retry on desktop')
+
+    // Case 2: Remaining budget (1480ms) > retrySettleMs + RETRY_CAPTURE_HEADROOM_MS (1100ms) waits retrySettleMs and promotes recovered frame.
+    let nowB = 0
+    let desktopShotsB = 0
+    const resB = await captureSiteScreenshots({
+      url: 'https://example.com/blank-retry',
+      kind: 'digital',
+      budgetMs: 1500,
+      retrySettleMs: 100,
+      navTimeoutMs: 50,
+      settleMs: 10,
+      now: () => nowB,
+      sleep: async (ms) => { nowB += ms },
+      locate: () => '/usr/bin/mock-chrome',
+      launch: async () => ({ endpoint: { webSocketDebuggerUrl: 'ws://127.0.0.1/mock' }, close: async () => {} }),
+      attach: async (_handle, spec) => ({
+        navigate: async () => { nowB = Math.max(nowB, 10) },
+        capture: async () => {
+          if (spec.kind !== 'desktop') return richBuf
+          desktopShotsB += 1
+          return desktopShotsB === 1 ? blankBuf : richBuf
+        },
+        close: async () => {},
+      }),
+    })
+    assert.ok(Array.isArray(resB.outcomes))
+    assert.equal(desktopShotsB, 2, 'remaining budget > retrySettleMs + headroom must retry once and recover on desktop')
+    const desktopOutcome = resB.outcomes.find((o) => o.kind === 'desktop')
+    assert.equal(desktopOutcome?.ok, true)
+    assert.equal(desktopOutcome?.buffer?.length, richBuf.length)
+  })
+
+  it('adds Content-Disposition: attachment for SVG sendPreview and scrubs late socialData abort warning messages', async () => {
+    const svgFile = join(root, 'legacy.svg')
+    writeFileSync(svgFile, '<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    let headStatus = 0
+    let headHeaders = {}
+    const fakeRes = new PassThrough()
+    fakeRes.writeHead = (status, headers) => {
+      headStatus = status
+      headHeaders = headers
+    }
+    const drained = new Promise((resolve) => {
+      fakeRes.once('finish', resolve)
+    })
+    fakeRes.resume()
+    sendPreview(fakeRes, 200, { absolutePath: svgFile, mime: 'image/svg+xml; charset=utf-8', size: 42 })
+    await drained
+    assert.equal(headStatus, 200)
+    assert.equal(headHeaders['Content-Disposition'], 'attachment')
+    assert.match(String(headHeaders['Content-Security-Policy'] || ''), /sandbox/)
+
+    const warnings = []
+    const prevWarn = console.warn
+    console.warn = (a, b) => { warnings.push([String(a), String(b)]) }
+    try {
+      const controller = new AbortController()
+      let rejectLate
+      const pending = new Promise((_, reject) => { rejectLate = reject })
+      const err = new Error('Bearer secret_tok_xyz_12345 at https://private.invalid/path')
+      err.code = 'ECONNRESET'
+      const promise = fetchTikTokShopProductViaHub({
+        url: 'https://shop.tiktok.com/view/product/1729400000000000001',
+        signal: controller.signal,
+        socialData: () => pending,
+      })
+      controller.abort()
+      await assert.rejects(promise, /aborted/i)
+      rejectLate(err)
+      await new Promise((r) => setTimeout(r, 10))
+      assert.equal(warnings.length >= 1, true)
+      const serialized = warnings.map((row) => row.join(' ')).join('\n')
+      assert.ok(serialized.includes('code=ECONNRESET'))
+      assert.equal(serialized.includes('secret_tok_xyz_12345'), false)
+      assert.equal(serialized.includes('private.invalid'), false)
+    } finally {
+      console.warn = prevWarn
+    }
   })
 })

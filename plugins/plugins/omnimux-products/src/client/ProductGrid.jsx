@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button, IconButton, MediaCard } from 'dsh-ui-kit'
 import { previewUrl } from './api.js'
 import { BoxIcon, CheckIcon, ChatIcon, SparkIcon } from './icons.jsx'
@@ -30,12 +30,75 @@ function stopCardActivation(event) {
   if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
 }
 
-/** Product tab uses the same MediaCard and tray styles as the local asset tab. */
+function ProductChatButton({ translate, product, onAddToChat }) {
+  const [recentAdded, setRecentAdded] = useState(false)
+  const timerRef = useRef(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (timerRef.current) clearTimeout(timerRef.current)
+    }
+  }, [])
+
+  const label = recentAdded
+    ? (translate('card.addedToChat') || '已加入')
+    : (translate('add.chatButton') || '加入对话')
+
+  return (
+    <IconButton
+      variant="ghost"
+      size="xs"
+      className="omnimux-assets-quick-add"
+      aria-label={label}
+      title={label}
+      onKeyDown={stopCardActivation}
+      onClick={async (event) => {
+        event.stopPropagation()
+        if (typeof onAddToChat !== 'function') return
+        try {
+          const result = await onAddToChat(product)
+          if (!mountedRef.current || (result && result.ok === false)) return
+          setRecentAdded(true)
+          if (timerRef.current) clearTimeout(timerRef.current)
+          timerRef.current = setTimeout(() => {
+            if (mountedRef.current) setRecentAdded(false)
+          }, 1600)
+        } catch (err) {
+          console.warn('[omnimux-products] add product to chat failed:', err)
+        }
+      }}
+    >
+      {recentAdded ? <CheckIcon size={13} /> : <ChatIcon size={13} />}
+    </IconButton>
+  )
+}
+
+/**
+ * Product tab uses the same MediaCard and tray styles as the local asset tab.
+ * @param {{
+ *   t?: (key: string) => string,
+ *   products: any[],
+ *   emptyLabel?: string,
+ *   emptyActionLabel?: string,
+ *   emptyAction?: import('react').ReactNode,
+ *   showEmptyAction?: boolean,
+ *   onEmptyAction?: () => void,
+ *   onOpen?: (product: any) => void,
+ *   onAddToChat?: (product: any) => any,
+ *   selectedIds?: Set<string>,
+ *   onToggleSelect?: (product: any) => void,
+ * }} props
+ */
 export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAction, showEmptyAction = true, onEmptyAction, onOpen, onAddToChat, selectedIds, onToggleSelect }) {
   const translate = typeof t === 'function' ? t : () => ''
   const safeEmptyLabel = emptyLabel || translate('empty.all')
   const safeEmptyActionLabel = emptyActionLabel ?? translate('add.button')
   if (products.length === 0) {
+    // 空状态的创建入口与动作行同源：宿主给一个现成的节点就用它（形态分流菜单），
+    // 没给才退回单按钮的老形态。
     const action = emptyAction ?? (safeEmptyActionLabel && onEmptyAction ? (
       <Button variant="primary" size="sm" onClick={onEmptyAction}>
         {safeEmptyActionLabel}
@@ -49,7 +112,6 @@ export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAc
     )
   }
 
-  const addLabel = translate('add.chatButton') || '添加到会话'
   const selectLabel = translate('select.toggle')
   return (
     <div className="omnimux-assets-local-grid omnimux-products-grid">
@@ -87,17 +149,7 @@ export function ProductGrid({ t, products, emptyLabel, emptyActionLabel, emptyAc
                 ) : null}
                 {onAddToChat ? (
                   <div className="omnimux-assets-card-corner">
-                    <IconButton
-                      variant="ghost"
-                      size="xs"
-                      className="omnimux-assets-quick-add"
-                      aria-label={addLabel}
-                      title={addLabel}
-                      onKeyDown={stopCardActivation}
-                      onClick={(event) => { event.stopPropagation(); onAddToChat(product) }}
-                    >
-                      <ChatIcon size={13} />
-                    </IconButton>
+                    <ProductChatButton translate={translate} product={product} onAddToChat={onAddToChat} />
                   </div>
                 ) : null}
               </div>

@@ -13,7 +13,7 @@
  * (`onAccountImported`) and is the shell's to follow up on.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button, InputField, ModalDialog } from 'dsh-ui-kit'
 import { classifyRivalInput, importRivalAccount } from './rival-api.js'
 import { CollapsibleTagsField } from './import-dialog-controls.jsx'
@@ -25,6 +25,24 @@ export function RivalImportDialog({ open, t, onClose, onImported, onAccountImpor
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [classified, setClassified] = useState(null)
+  const sessionGenRef = useRef(0)
+  const callbacksRef = useRef({ onClose, onImported, onAccountImported })
+  callbacksRef.current = { onClose, onImported, onAccountImported }
+
+  useEffect(() => () => {
+    sessionGenRef.current += 1
+  }, [])
+
+  useEffect(() => {
+    if (!open) {
+      sessionGenRef.current += 1
+      setUrl('')
+      setTags('')
+      setLoading(false)
+      setError(null)
+      setClassified(null)
+    }
+  }, [open])
 
   if (!open) return null
 
@@ -37,10 +55,12 @@ export function RivalImportDialog({ open, t, onClose, onImported, onAccountImpor
   const handleClassify = async () => {
     const value = url.trim()
     if (!value) return
+    const gen = sessionGenRef.current
     setLoading(true)
     setError(null)
     try {
       const res = await classifyRivalInput(value)
+      if (sessionGenRef.current !== gen) return
       if (!res?.ok) {
         setClassified(null)
         setError(res?.body?.error || t('rivalAccounts.import.error'))
@@ -48,9 +68,12 @@ export function RivalImportDialog({ open, t, onClose, onImported, onAccountImpor
       }
       setClassified(res.body?.data || null)
     } catch (err) {
+      if (sessionGenRef.current !== gen) return
       setError(String(err?.message || err))
     } finally {
-      setLoading(false)
+      if (sessionGenRef.current === gen) {
+        setLoading(false)
+      }
     }
   }
 
@@ -58,10 +81,12 @@ export function RivalImportDialog({ open, t, onClose, onImported, onAccountImpor
     event.preventDefault()
     const value = url.trim()
     if (!value) return
+    const gen = sessionGenRef.current
     setLoading(true)
     setError(null)
     try {
       const resolved = classified ?? (await classifyRivalInput(value)).body?.data
+      if (sessionGenRef.current !== gen) return
       if (!resolved) {
         setError(t('rivalAccounts.import.error'))
         return
@@ -69,10 +94,16 @@ export function RivalImportDialog({ open, t, onClose, onImported, onAccountImpor
       if (resolved.kind === 'account') {
         const res = await importRivalAccount({ url: value, tags: tagList() })
         if (!res?.ok) {
-          setError(res?.body?.error || t('rivalAccounts.import.error'))
+          if (sessionGenRef.current === gen) {
+            setError(res?.body?.error || t('rivalAccounts.import.error'))
+          }
           return
         }
-        await onAccountImported?.(res.body?.data)
+        await callbacksRef.current.onAccountImported?.(
+          res.body?.data,
+          sessionGenRef.current === gen ? undefined : { background: true },
+        )
+        if (sessionGenRef.current === gen) callbacksRef.current.onClose?.()
         return
       }
       if (resolved.kind === 'content') {
@@ -84,17 +115,26 @@ export function RivalImportDialog({ open, t, onClose, onImported, onAccountImpor
           background: true,
         })
         if (res?.ok && res.body?.data) {
-          await onImported(res.body.data)
+          await callbacksRef.current.onImported?.(
+            res.body.data,
+            sessionGenRef.current === gen ? undefined : { background: true },
+          )
+          if (sessionGenRef.current === gen) callbacksRef.current.onClose?.()
           return
         }
-        setError(res?.body?.error || t('add.error'))
+        if (sessionGenRef.current === gen) {
+          setError(res?.body?.error || t('add.error'))
+        }
         return
       }
       setError(t('rivalAccounts.import.unrecognized'))
     } catch (err) {
+      if (sessionGenRef.current !== gen) return
       setError(String(err?.message || err))
     } finally {
-      setLoading(false)
+      if (sessionGenRef.current === gen) {
+        setLoading(false)
+      }
     }
   }
 

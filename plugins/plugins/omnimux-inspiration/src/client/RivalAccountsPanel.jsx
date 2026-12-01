@@ -9,14 +9,14 @@
  * account column and this timeline read the same numbers.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { RivalFeedGrid } from './RivalFeedGrid.jsx'
 import { RivalTimeline } from './RivalTimeline.jsx'
 import { RivalImportDialog } from './RivalImportDialog.jsx'
 import { RivalPostPreviewModal } from './RivalPostPreviewModal.jsx'
 import { InspirationPreviewModal } from './InspirationPreviewModal.jsx'
 import { getLocalInspiration } from './api.js'
-import { convertRivalPost, markRivalPostDone } from './rival-api.js'
+import { convertRivalPost } from './rival-api.js'
 import { addRivalPostToSession } from './rival-add-to-chat.js'
 import { oneClickReplicate } from './replicate-to-chat.js'
 import { feedEmptyKind } from './rival-feed-empty.js'
@@ -24,6 +24,7 @@ import { toRivalPost } from './rival-filter.js'
 import { buildRivalPlatformOptions } from './rival-platforms.js'
 import { injectRivalStyles } from './rival-styles.js'
 import { injectRivalTokens } from './rival-tokens.js'
+import { useRivalDoneState } from './use-rival-done-state.js'
 
 /**
  * Platform filter options, built from the module's own platform names.
@@ -57,9 +58,30 @@ export function RivalAccountsPanel(props) {
   const [notice, setNotice] = useState(null)
   const [busyId, setBusyId] = useState(null)
   const [deconstructBusyId, setDeconstructBusyId] = useState(null)
-  // Optimistic「已处理」set: the POST is asynchronous and the row must flip the
-  // moment the user clicks it, exactly like the retired grid did (#3432 review).
-  const [doneIds, setDoneIds] = useState(() => new Set())
+  const localDoneState = useRivalDoneState({
+    cards: feed.doneState ? [] : feed.cards,
+    feedRevision: feed.feedRevision,
+    feedLoadTicket: feed.feedLoadTicket,
+    getLatestReadTicket: feed.getLatestReadTicket,
+  })
+  const activeDoneState = feed.doneState ?? localDoneState
+  const {
+    timelineCards,
+    pendingDoneIds,
+    doneNotice,
+    clearDoneNotice,
+    handleMarkDone,
+    handleUnmarkDone,
+  } = activeDoneState
+
+  useEffect(() => {
+    if (doneNotice) setNotice(null)
+  }, [doneNotice])
+
+  const setPanelNotice = useCallback((next) => {
+    if (next) clearDoneNotice()
+    setNotice(next)
+  }, [clearDoneNotice])
 
   useEffect(() => {
     injectRivalStyles()
@@ -88,14 +110,14 @@ export function RivalAccountsPanel(props) {
     try {
       const result = await addRivalPostToSession(toRivalPost(card), { id: card.account_id })
       if (!result?.ok && result?.error !== 'busy') {
-        setNotice({ key: result?.key || 'rivalAccounts.post.attachFailed' })
+        setPanelNotice({ key: result?.key || 'rivalAccounts.post.attachFailed' })
         return
       }
-      setNotice(null)
+      setPanelNotice(null)
     } finally {
       setBusyId(null)
     }
-  }, [busyId])
+  }, [busyId, setPanelNotice])
 
   /**
    * 「AI 拆解」：作品先走既有 to-inspiration 链路入库并跑自动解析（E13，
@@ -113,26 +135,26 @@ export function RivalAccountsPanel(props) {
       })
       const data = res?.body?.data || {}
       if (!res?.ok || !data.inspiration_id) {
-        setNotice({ key: 'rivalAccounts.post.attachFailed' })
+        setPanelNotice({ key: 'rivalFeed.toast.deconstructFailed' })
         return
       }
       const item = await getLocalInspiration(String(data.inspiration_id))
       const row = item?.body?.data || null
       if (row) {
         setDeconstructRow(row)
-        setNotice({ key: 'rivalFeed.toast.deconstruct' })
+        setPanelNotice(null)
       } else {
-        setNotice({ key: 'rivalAccounts.post.attachFailed' })
+        setPanelNotice({ key: 'rivalFeed.toast.deconstructFailed' })
       }
     } catch {
       // A transport-level failure (rejected fetch) is the same user-facing
       // answer as a refused one: without this catch it leaked as an unhandled
       // rejection and the user saw nothing.
-      setNotice({ key: 'rivalAccounts.post.attachFailed' })
+      setPanelNotice({ key: 'rivalFeed.toast.deconstructFailed' })
     } finally {
       setDeconstructBusyId(null)
     }
-  }, [deconstructBusyId])
+  }, [deconstructBusyId, setPanelNotice])
 
   /**
    * The deconstruct modal's「立即复刻」is NOT the card's replicate: the modal
@@ -150,71 +172,18 @@ export function RivalAccountsPanel(props) {
     try {
       return await oneClickReplicate(row, {
         onStatus: (key) => {
-          setNotice(key ? { key } : null)
+          setPanelNotice(key ? { key } : null)
         },
       })
     } catch (error) {
-      setNotice({ key: 'rivalAccounts.post.attachFailed' })
+      setPanelNotice({ key: 'rivalAccounts.post.attachFailed' })
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     } finally {
       setBusyId(null)
     }
-  }, [busyId])
-
-  /**
-   * 「标为已处理」：先做本地乐观翻转（行立即 is-done、按钮消失），再提交
-   * 端点；提交失败时回滚本地状态并给出该动作自己的失败文案 (#3434).
-   */
-  const handleMarkDone = useCallback(async (card) => {
-    const accountId = String(card?.account_id || card?.account?.id || '')
-    const postId = String(card?.post_id || card?.id || '')
-    const ticket = String(card?.id || '')
-    const flip = (on) => {
-      if (!ticket) return
-      setDoneIds((previous) => {
-        if (on === previous.has(ticket)) return previous
-        const next = new Set(previous)
-        if (on) next.add(ticket)
-        else next.delete(ticket)
-        return next
-      })
-    }
-    flip(true)
-    if (!accountId || !postId) return
-    try {
-      const result = await markRivalPostDone(accountId, postId)
-      if (result && result.ok === false) {
-        flip(false)
-        setNotice({ key: 'rivalFeed.toast.markDoneFailed' })
-        return
-      }
-      setNotice({ key: 'rivalFeed.toast.markDone' })
-    } catch {
-      flip(false)
-      setNotice({ key: 'rivalFeed.toast.markDoneFailed' })
-    }
-  }, [])
+  }, [busyId, setPanelNotice])
 
   const emptyKind = feedEmptyKind(feed)
-
-  // The optimistic set is a view of the current feed page: rows that disappear
-  // with a selection change must not linger and mask a later Host state.
-  useEffect(() => {
-    setDoneIds((previous) => {
-      if (previous.size === 0) return previous
-      const live = new Set(feed.cards.map((card) => String(card?.id ?? '')))
-      const next = new Set([...previous].filter((id) => live.has(id)))
-      return next.size === previous.size ? previous : next
-    })
-  }, [feed.cards])
-
-  // Merge the optimistic「已处理」set over the Host cards without mutating them.
-  const timelineCards = useMemo(() => {
-    if (doneIds.size === 0) return feed.cards
-    return feed.cards.map((card) => (
-      doneIds.has(String(card?.id ?? '')) ? { ...card, done: true, state: 'done' } : card
-    ))
-  }, [feed.cards, doneIds])
 
   /**
    * The only notice this panel still owns is a failed 复刻 — the answer to the
@@ -224,8 +193,12 @@ export function RivalAccountsPanel(props) {
    * this panel's business, and rendering it here pushed the grid down by a row
    * every time something was imported.
    */
-  const noticeText = notice ? t(notice.key) : null
-  const dismissNotice = () => setNotice(null)
+  const activeNotice = notice ?? doneNotice
+  const noticeText = activeNotice ? t(activeNotice.key) : null
+  const dismissNotice = () => {
+    setNotice(null)
+    clearDoneNotice()
+  }
 
   return (
     <div className="omnimux-rival-root" data-active={active ? 'true' : 'false'}>
@@ -258,6 +231,7 @@ export function RivalAccountsPanel(props) {
           cards={timelineCards}
           t={t}
           busyId={busyId}
+          pendingDoneIds={pendingDoneIds}
           hasMore={feed.hasMore === true}
           loadingMore={feed.loadingMore === true}
           canLoadMore={feed.hasMore === true && feed.loadingMore !== true && feed.loading !== true && !feed.fetching && !feed.error && !feed.fetchPhase}
@@ -266,6 +240,7 @@ export function RivalAccountsPanel(props) {
           onReplicate={handleReplicate}
           onDeconstruct={handleDeconstruct}
           onMarkDone={handleMarkDone}
+          onUnmarkDone={handleUnmarkDone}
         />
       ) : (
         <RivalFeedGrid
@@ -287,14 +262,12 @@ export function RivalAccountsPanel(props) {
         open={importOpen}
         t={t}
         onClose={() => setImportOpen(false)}
-        onImported={async (item) => {
-          setImportOpen(false)
-          onImported?.(item)
+        onImported={async (item, meta) => {
+          onImported?.(item, meta)
         }}
-        onAccountImported={async (account) => {
-          setImportOpen(false)
+        onAccountImported={async (account, meta) => {
           // 账号不是这里的私事：切页、重读筛选器与作品流、提示成功都由外壳收口。
-          onAccountImported?.(account)
+          onAccountImported?.(account, meta)
         }}
       />
 

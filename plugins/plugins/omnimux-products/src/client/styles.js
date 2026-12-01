@@ -695,8 +695,8 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* The inline "one per line" hint, e.g. 产品供给 · 每行一项. The separator is
-   decoration, so it stays out of the text a screen reader announces. */
+/* The inline "one per line" hint, e.g. 产品供给（每行一项）. The separator is
+   parentheses-free whitespace, keeping screen reader output clean. */
 .omnimux-products-field-tag {
   flex: none;
   font-size: 12px;
@@ -704,10 +704,20 @@ html body .omnimux-products-subscreen[data-window-drag-exclude] [role="button"],
   font-weight: 400;
   color: var(--dsw-alias-label-tertiary);
 }
-.omnimux-products-field-tag::before {
-  content: '·';
-  margin-right: 4px;
-  color: var(--dsw-alias-label-dimmed);
+.omnimux-products-seg-pct {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.omnimux-products-seg-pct > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.omnimux-products-seg-unit {
+  flex: none;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
 }
 
 /* One angle, one card: a bounded surface with its own header, so the angle

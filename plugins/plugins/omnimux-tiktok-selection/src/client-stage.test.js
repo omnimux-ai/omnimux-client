@@ -209,6 +209,8 @@ test('registerMoreMenuEntry retries until window.__omnimuxSidebar becomes ready 
     await new Promise((resolve) => setTimeout(resolve, 110))
     assert.equal(registered.length, 1)
     assert.equal(registered.at(0)?.id, 'tiktok-selection')
+    assert.equal(registered.at(0)?.entryId, 'omnimux-tiktok-selection-entry')
+    assert.equal(registered.at(0)?.pluginId, 'omnimux-tiktok-selection')
     assert.equal(registered.at(0)?.label, '跟爆选品')
     assert.equal(registered.at(0)?.tabId, 'omnimux-tiktok-selection:workbench')
   } finally {
@@ -299,6 +301,8 @@ test('built lib/client.js wraps omnimux-tiktok-selection factory and registers M
     const dispose = loadedModule.registerMoreMenuEntry((k) => (k === 'nav' ? '跟爆选品' : k))
     assert.equal(registered.length, 1)
     assert.equal(registered.at(0)?.id, 'tiktok-selection')
+    assert.equal(registered.at(0)?.entryId, 'omnimux-tiktok-selection-entry')
+    assert.equal(registered.at(0)?.pluginId, 'omnimux-tiktok-selection')
     assert.equal(registered.at(0)?.label, '跟爆选品')
     assert.equal(registered.at(0)?.tabId, 'omnimux-tiktok-selection:workbench')
     assert.match(registered.at(0)?.iconSvg, /^<svg\b/)

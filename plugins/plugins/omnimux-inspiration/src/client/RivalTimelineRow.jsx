@@ -40,11 +40,13 @@ const ICON_PLAY = (
  *   onReplicate?: (card: Record<string, any>) => void,
  *   onDeconstruct?: (card: Record<string, any>) => void,
  *   onMarkDone?: (card: Record<string, any>) => void,
+ *   onUnmarkDone?: (card: Record<string, any>) => void,
  *   busy?: boolean,
+ *   donePending?: boolean,
  * }} props
  */
 export function RivalTimelineRow(props) {
-  const { card, t, onDetail, onReplicate, onDeconstruct, onMarkDone, busy } = props
+  const { card, t, onDetail, onReplicate, onDeconstruct, onMarkDone, onUnmarkDone, busy, donePending = false } = props
   const [avatarFailed, setAvatarFailed] = useState(false)
   const [mediaFailed, setMediaFailed] = useState(false)
   const [videoFailed, setVideoFailed] = useState(false)
@@ -148,7 +150,7 @@ export function RivalTimelineRow(props) {
         card={card}
         theme={embedTheme()}
         lang={embedWidgetLang(locale)}
-        title={`${authorName} · ${t(`platform.${platform === 'twitter' ? 'x' : platform}`)}`}
+        title={`${authorName} ${t(`platform.${platform === 'twitter' ? 'x' : platform}`)}`}
         onState={setEmbedState}
       />
     )
@@ -178,7 +180,7 @@ export function RivalTimelineRow(props) {
       data-embed-mounted={mountEmbed ? 'true' : 'false'}
       tabIndex={0}
       role="article"
-      aria-label={`${authorName} · ${posted}`}
+      aria-label={`${authorName} ${posted}`}
       onClick={openDetail}
       onKeyDown={(event) => {
         if ((event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget) {
@@ -202,7 +204,7 @@ export function RivalTimelineRow(props) {
             <RivalPlatformMark platform={platform} />
           </span>
           {handle ? <span className="omnimux-rival-timeline-handle">{handle}</span> : null}
-          <span className="omnimux-rival-timeline-time">· {posted}</span>
+          <span className="omnimux-rival-timeline-time">{posted}</span>
           {stateLabel ? <span className="omnimux-rival-timeline-state">{stateLabel}</span> : null}
         </header>
 
@@ -331,9 +333,22 @@ export function RivalTimelineRow(props) {
                 size="xs"
                 className="omnimux-rival-timeline-act"
                 data-act="markDone"
+                disabled={donePending}
                 onClick={(event) => { stop(event); onMarkDone(card) }}
               >
                 {t('rivalFeed.card.markDone')}
+              </Button>
+            ) : null}
+            {done && Boolean(card?.done_at) && typeof onUnmarkDone === 'function' ? (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="omnimux-rival-timeline-act"
+                data-act="unmarkDone"
+                disabled={donePending}
+                onClick={(event) => { stop(event); onUnmarkDone(card) }}
+              >
+                {t('rivalFeed.card.unmarkDone')}
               </Button>
             ) : null}
           </div>

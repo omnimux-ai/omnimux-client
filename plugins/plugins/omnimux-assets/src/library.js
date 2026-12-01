@@ -13,6 +13,7 @@ import { bucketOf, extOf, previewMimeOf, scanDir, scanFile, statStatus } from '.
 import { AssetsError, newRecordId } from './mappings.js'
 import { formatAssetUri, isAssetUri, parseAssetUri, toAssetUri } from './protocol.js'
 import { copyIntoVault, copyIntoVaultSync, isInsideDir, resolveVaultRelPath } from './ingest.js'
+import { clampUtf16Safe } from './client/format.js'
 import {
   TEXT_FILE_MAX_BYTES,
   isEditableTextExt,
@@ -36,15 +37,33 @@ export const TYPE_CITE = Object.freeze({
 })
 
 const TYPE_SET = new Set(ASSET_TYPES)
-const NAME_MAX = 40
+export const NAME_MAX = 40
 const DESCRIPTION_MAX = 4000
 const HANDLE_FORBIDDEN = /[/\u0000-\u001f]/
+
+/**
+ * Derive a valid asset display name within `NAME_MAX` without failing on long prompts or slashes.
+ *
+ * @param {unknown} rawName
+ * @param {unknown} [fallbackId]
+ * @returns {string}
+ */
+export { clampUtf16Safe }
+
+export function sanitizePromotedAssetName(rawName, fallbackId = 'asset') {
+  const clean = (value) => clampUtf16Safe(str(value).replace(/[/\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim(), NAME_MAX).trim()
+  const candidate = clean(rawName)
+  if (candidate) return candidate
+  const fallback = clean(fallbackId)
+  return fallback || 'asset'
+}
 
 /**
  * @param {unknown} value
  */
 function str(value) {
-  return typeof value === 'string' ? value : ''
+  if (typeof value !== 'string') return ''
+  return typeof value.toWellFormed === 'function' ? value.toWellFormed() : value
 }
 
 /**
@@ -273,6 +292,7 @@ function normalizeFiles(files, fs, opts = {}) {
 export function createLibraryStore(opts = {}) {
   const fs = { ...DEFAULT_FS, ...(opts.fs ?? {}) }
   const paths = opts.paths ?? {}
+  const trustedRoot = paths.trustedRoot || ''
   const vaultRoot = paths.dir || (paths.libraryFile ? dirname(paths.libraryFile) : '')
   const filesDir = paths.filesDir || (vaultRoot ? join(vaultRoot, 'data', 'files') : '')
   const textVersionsDir = paths.textVersionsDir || (vaultRoot ? join(vaultRoot, 'data', 'text-versions') : '')
@@ -375,6 +395,7 @@ export function createLibraryStore(opts = {}) {
         sourceAbs: source,
         destDir: managedDirOf(assetId),
         vaultRoot,
+        trustedRoot,
         originalName: file.original_name || basename(source.replace(/\/+$/, '')),
         fs,
       })
@@ -426,6 +447,7 @@ export function createLibraryStore(opts = {}) {
           sourceAbs: source,
           destDir: managedDirOf(asset.id),
           vaultRoot,
+          trustedRoot,
           originalName: file.original_name || basename(source.replace(/\/+$/, '')),
           fs,
         })
@@ -471,19 +493,23 @@ export function createLibraryStore(opts = {}) {
   /**
    * @param {string} assetId
    * @param {unknown} files
+   * @param {{ requireExisting?: boolean, verifiedFds?: Map<string, number> }} [opts]
    */
-  async function materializeIncomingFiles(assetId, files) {
-    const sources = normalizeFiles(files, fs, { requireExisting: false })
+  async function materializeIncomingFiles(assetId, files, opts = {}) {
+    const sources = normalizeFiles(files, fs, { requireExisting: Boolean(opts.requireExisting) })
     if (!filesDir || !vaultRoot) return sources
     const out = []
     for (const file of sources) {
       const source = str(file.real_path)
       if (!source) continue
+      const verifiedFd = opts.verifiedFds instanceof Map ? opts.verifiedFds.get(source) : undefined
       const copied = await copyIntoVault({
         sourceAbs: source,
         destDir: managedDirOf(assetId),
         vaultRoot,
+        trustedRoot,
         originalName: file.original_name,
+        ...(typeof verifiedFd === 'number' ? { sourceFd: verifiedFd } : {}),
         fs,
       })
       out.push({
@@ -530,6 +556,7 @@ export function createLibraryStore(opts = {}) {
         sourceAbs: source,
         destDir,
         vaultRoot,
+        trustedRoot,
         originalName: file.original_name,
         fs,
       })
@@ -655,17 +682,37 @@ export function createLibraryStore(opts = {}) {
 
   /**
    * 按来源字符串精确查一条资产，形态同 get()（浅拷贝，files 逐条浅拷贝）。
-   * 同一来源可能有多条（例如旧记录缺文件后又新建）：取 updated_at 最新的一条。
+   * 同一来源可能有多条（例如旧记录缺文件或磁盘文件失踪后又新建）：按 updated_at 从新到旧排序；
+   * 传 `{ requireFiles: true }` 时按实化视图（`viewOf(materializeAssetSync(...)).files.length > 0`）筛选，
+   * 确保新近的 0 文件或磁盘缺文件记录不会遮蔽较早但仍完好的有效副本。
    * @param {unknown} source
+   * @param {{ requireFiles?: boolean }} [opts]
    */
-  function findBySource(source) {
+  function findBySource(source, opts = {}) {
     const key = String(source)
-    let found = null
-    for (const asset of state.assets) {
-      if (String(asset.source) !== key) continue
-      if (!found || String(asset.updated_at) >= String(found.updated_at)) found = asset
+    const requireFiles = Boolean(opts?.requireFiles)
+    const candidates = []
+    for (let idx = 0; idx < state.assets.length; idx += 1) {
+      const asset = state.assets[idx]
+      if (String(asset.source) === key) candidates.push({ asset, idx })
     }
-    return found ? { ...found, files: found.files.map((file) => ({ ...file })) } : null
+    if (candidates.length === 0) return null
+    candidates.sort((a, b) => {
+      const cmp = String(b.asset.updated_at).localeCompare(String(a.asset.updated_at))
+      return cmp !== 0 ? cmp : b.idx - a.idx
+    })
+    if (!requireFiles) {
+      const found = candidates[0].asset
+      return { ...found, files: found.files.map((file) => ({ ...file })) }
+    }
+    for (const { asset } of candidates) {
+      if (!Array.isArray(asset.files) || asset.files.length === 0) continue
+      const view = viewOf(materializeAssetSync(asset), fs, vaultRoot)
+      if (view.files.length > 0) {
+        return { ...asset, files: asset.files.map((file) => ({ ...file })) }
+      }
+    }
+    return null
   }
 
   /**
@@ -678,49 +725,65 @@ export function createLibraryStore(opts = {}) {
     return viewOf(materializeAssetSync(live || found), fs, vaultRoot)
   }
 
+  /** @type {Set<string>} */
+  const pendingHandles = new Set()
+
   /**
    * @param {{ name: unknown, type?: unknown, description?: unknown, tags?: unknown, files?: unknown, source?: string }} input
+   * @param {{ requireExisting?: boolean, requireFiles?: boolean, verifiedFds?: Map<string, number> }} [addOpts]
    */
-  async function add(input) {
+  async function add(input, addOpts = {}) {
     const name = normalizeName(input?.name)
     const handle = handleOf(name)
-    if (state.assets.some((asset) => asset.handle === handle)) {
+    if (state.assets.some((asset) => asset.handle === handle) || pendingHandles.has(handle)) {
       throw new AssetsError('name-conflict', 'an asset with this name already exists')
     }
     const type = normalizeType(input?.type)
     const description = normalizeDescription(input?.description)
     const tags = normalizeTags(input?.tags)
-    const now = new Date().toISOString()
-    const asset = {
-      id: newRecordId('ast'),
-      name,
-      handle,
-      type,
-      description,
-      tags,
-      files: [],
-      cover_file_id: null,
-      source: str(input?.source) || 'manual',
-      created_at: now,
-      updated_at: now,
-    }
-    asset.files = await materializeIncomingFiles(asset.id, input?.files)
-    asset.cover_file_id = asset.files[0]?.id ?? null
-    state.assets.push(asset)
-    state.revision += 1
+    pendingHandles.add(handle)
     try {
-      persist()
-    } catch (error) {
-      // 提交失败不留幽灵资产：撤回本次内存变更并回收已复制的受管文件，
-      // 账本保持上一次成功状态。不借 remove()/persist() 二次落盘 ——
-      // 落盘刚才已证明不可用，再写一次只会再次失败并掩盖原错。
-      const index = state.assets.indexOf(asset)
-      if (index >= 0) state.assets.splice(index, 1)
-      state.revision -= 1
-      recycleManagedDir(asset.id)
-      throw error
+      const now = new Date().toISOString()
+      const asset = {
+        id: newRecordId('ast'),
+        name,
+        handle,
+        type,
+        description,
+        tags,
+        files: [],
+        cover_file_id: null,
+        source: str(input?.source) || 'manual',
+        created_at: now,
+        updated_at: now,
+      }
+      asset.files = await materializeIncomingFiles(asset.id, input?.files, {
+        requireExisting: Boolean(addOpts.requireExisting),
+        verifiedFds: addOpts.verifiedFds,
+      })
+      if (addOpts.requireFiles && asset.files.length === 0) {
+        recycleManagedDir(asset.id)
+        throw new AssetsError('path-not-found', 'promoted artifact file could not be materialized')
+      }
+      asset.cover_file_id = asset.files[0]?.id ?? null
+      state.assets.push(asset)
+      state.revision += 1
+      try {
+        persist()
+      } catch (error) {
+        // 提交失败不留幽灵资产：撤回本次内存变更并回收已复制的受管文件，
+        // 账本保持上一次成功状态。不借 remove()/persist() 二次落盘 ——
+        // 落盘刚才已证明不可用，再写一次只会再次失败并掩盖原错。
+        const index = state.assets.indexOf(asset)
+        if (index >= 0) state.assets.splice(index, 1)
+        state.revision -= 1
+        recycleManagedDir(asset.id)
+        throw error
+      }
+      return viewOf(asset, fs, vaultRoot)
+    } finally {
+      pendingHandles.delete(handle)
     }
-    return viewOf(asset, fs, vaultRoot)
   }
 
   /**
@@ -733,7 +796,7 @@ export function createLibraryStore(opts = {}) {
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'name')) {
       const name = normalizeName(patch.name)
       const handle = handleOf(name)
-      if (handle !== found.handle && state.assets.some((asset) => asset.handle === handle)) {
+      if (handle !== found.handle && (state.assets.some((asset) => asset.handle === handle) || pendingHandles.has(handle))) {
         throw new AssetsError('name-conflict', 'an asset with this name already exists')
       }
       found.name = name

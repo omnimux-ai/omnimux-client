@@ -73,13 +73,13 @@ describe('AssetGrid 16:10 horizontal tray and restrained card actions contract',
 
   it('contains complete i18n locales for card actions in zh and en', () => {
     assert.equal(zh['card.view'], '查看详情')
-    assert.equal(zh['card.addToConversation'], '添加到会话')
-    assert.equal(zh['card.addedToConversation'], '已添加')
+    assert.equal(zh['card.addToConversation'], '加入对话')
+    assert.equal(zh['card.addedToConversation'], '已加入')
     assert.equal(zh['card.actions'], '操作')
     assert.equal(zh['list.updatedAt'], '更新时间')
     assert.equal(zh['list.selectAll'], '全选资产')
     assert.equal(zh['list.moreActions'], '更多操作')
-    assert.equal(zh['select.addToConversation'], '批量加入会话')
+    assert.equal(zh['select.addToConversation'], '批量加入对话')
 
     assert.equal(en['card.view'], 'View Details')
     assert.equal(en['card.addToConversation'], 'Add to Chat')

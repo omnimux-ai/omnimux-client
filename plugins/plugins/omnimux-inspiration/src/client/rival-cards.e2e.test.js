@@ -882,7 +882,7 @@ describe('账号监控 — 时间线内嵌官方卡片 (#3542)', () => {
     await settle(mounted.container, () => calls.some((call) => call.options.theme === 'light'))
     assert.equal(host.querySelectorAll('iframe').length, 1, 'a theme/language change must not stack a second official card')
     assert.equal(xRow.classList.contains('is-embed-card'), true, 'the rebuilt embed keeps the whole-card layout')
-    assert.deepEqual(actionsOf(xRow), ['original', 'replicate', 'deconstruct'], 'the remaining actions stay after the rebuild (标为已处理 was the clicked one)')
+    assert.deepEqual(actionsOf(xRow), ['original', 'replicate', 'deconstruct', 'unmarkDone'], 'remaining actions stay and markDone turns into reversible unmarkDone after rebuild')
     mounted.container.ownerDocument.documentElement.removeAttribute('data-theme')
     delete globalThis.window.twttr
     resetTwitterWidgetsLoader()

@@ -587,3 +587,36 @@ test('Core missing launch error maps to 503 core-not-installed, configure_paths 
     await rm(tmp, { recursive: true, force: true })
   }
 })
+
+test('production release channel blocks apply from registering tools, prompts, MCP, or routes', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'pb-prod-gate-'))
+  try {
+    const markerDir = join(tmp, 'profiles', 'omnimux', '.materialize-snapshots', 'plugins', 'omnimux', 'src')
+    await mkdir(markerDir, { recursive: true })
+    await writeFile(join(markerDir, 'release-channel.json'), JSON.stringify({ channel: 'production' }))
+
+    const registeredTools = []
+    const registeredRoutes = []
+    const promptSections = []
+    const ctx = {
+      logger: { info() {}, warn() {} },
+      tools: { register(def) { registeredTools.push(def.name) } },
+      webServer: { register(def) { registeredRoutes.push(def) } },
+      systemPrompt: { section(def) { promptSections.push(def.name) } },
+      effect(fn) { return fn() },
+      inject(services, fn) { fn(ctx) },
+    }
+
+    const res = apply(ctx, { home: tmp, rootDir: tmp, socketDir: tmp, autoRegisterMcp: false })
+    assert.deepEqual(res, { disabled: true, channel: 'production' })
+    assert.deepEqual(registeredTools, [])
+    assert.deepEqual(registeredRoutes, [])
+    assert.deepEqual(promptSections, [])
+
+    const explicitRes = apply(ctx, { rootDir: tmp, socketDir: tmp, autoRegisterMcp: false, releaseChannel: 'production' })
+    assert.deepEqual(explicitRes, { disabled: true, channel: 'production' })
+    assert.deepEqual(registeredTools, [])
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
+})
