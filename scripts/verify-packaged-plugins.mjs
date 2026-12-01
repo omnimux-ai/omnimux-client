@@ -2,7 +2,7 @@
 /**
  * Verify a prepared desktop payload carries this repository's product plugins.
  *
- * The Next shell copies the 13 `omnimux*` bundles from `plugins/plugins/*` (through the
+ * The Next shell copies the `omnimux*` bundles from `plugins/plugins/*` (through the
  * `link:` specs in `app/dsh-desktop-next/package.json`) when it materializes
  * `app/dsh-desktop-next/.desktop-build/payload`. This check reads that payload and
  * proves each package is the local one: the version and main-entry bytes match the
@@ -16,6 +16,7 @@ import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
+import { desktopPluginSpecs } from './desktop-plugin-specs.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const { values } = parseArgs({
@@ -44,9 +45,17 @@ function digest(path) {
 
 if (!existsSync(payloadRoot)) fail(`no prepared payload at ${payloadRoot}; run the packaging prebuild first`)
 if (!existsSync(lockPath)) fail(`no bundle lock at ${lockPath}; run node scripts/bundle-lock.mjs`)
+const desktopManifest = readJson(join(repoRoot, 'app', 'dsh-desktop-next', 'package.json'))
+const expectedNames = desktopPluginSpecs(desktopManifest.dependencies).map(([name]) => name).sort()
 const lock = readJson(lockPath)
 const plugins = lock.plugins
-if (!Array.isArray(plugins) || plugins.length !== 13) fail(`bundle lock must list 13 plugins, found ${plugins?.length ?? 0}`)
+if (!Array.isArray(plugins) || plugins.length !== expectedNames.length) {
+  fail(`bundle lock must list ${expectedNames.length} plugins, found ${plugins?.length ?? 0}`)
+}
+const lockNames = plugins.map(plugin => plugin?.name).sort()
+if (lockNames.some((name, index) => name !== expectedNames[index])) {
+  fail(`bundle lock plugin set [${lockNames.join(', ')}] does not match expected [${expectedNames.join(', ')}]`)
+}
 
 const modules = join(payloadRoot, 'node_modules')
 if (!existsSync(modules)) fail(`payload has no node_modules: ${modules}`)

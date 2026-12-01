@@ -16,7 +16,7 @@ export function taskStatus(task, native) {
 }
 
 export function SessionRow({ sessionId, selected, openSession, label, icon: Icon, state, t }) {
-  return <button type="button" className="omx-bot-session" title={label}
+  return <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-session" title={label}
     aria-current={sessionId === selected ? 'page' : undefined} onClick={() => openSession(sessionId)}>
     <Icon size={14} aria-hidden="true" />
     <span>{label}</span>
@@ -67,7 +67,7 @@ export function BotTree({ t, wide, expandSidebar, useBots, useSessions, useWorks
   const ready = phase === 'ready'
   return <section className="omx-bots-tree" aria-label={t('bots')}>
     <div className="omx-bot-line">
-      <button type="button" className="omx-bot-group" aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(!expanded)}>
+      <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(!expanded)}>
         <Chevron size={12} aria-hidden="true" /><span>{t('bots')}</span>
       </button>
       <IconButton variant="ghost" size="xs" title={t('createBot')} aria-label={t('createBot')} disabled={!ready}
