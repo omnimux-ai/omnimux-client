@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -337,6 +337,34 @@ describe('sync-to-app named-plugin scope', () => {
         },
       },
     }), 'utf8')
+
+    const result = run(fixture, ['--skip-build', `--target=${fixture.targetHome}`, 'omnimux-assets'])
+
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /dsh-ui-kit 漂移/)
+    assert.match(result.stderr, /完整 yarn omnimux:sync/)
+    assert.equal(events(fixture), '')
+  })
+
+  it('fails before materialization when a named plugin sees an own __proto__ manifest field drift', () => {
+    const fixture = setupFixture()
+    writeFileSync(join(fixture.kit, 'package.json'), '{"name":"dsh-ui-kit","version":"1.0.0"}\n', 'utf8')
+    writeFileSync(join(fixture.managedKit, 'package.json'), '{"name":"dsh-ui-kit","version":"0.0.0","__proto__":{"polluted":true}}\n', 'utf8')
+
+    const result = run(fixture, ['--skip-build', `--target=${fixture.targetHome}`, 'omnimux-assets'])
+
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /dsh-ui-kit 漂移/)
+    assert.match(result.stderr, /完整 yarn omnimux:sync/)
+    assert.equal(events(fixture), '')
+  })
+
+  it('fails before materialization when the managed dsh-ui-kit root directory is a symlink', () => {
+    const fixture = setupFixture({ kitTarget: 'current-kit' })
+    const redirected = join(fixture.fixture, 'redirected-managed-kit')
+    writeFileSync(join(fixture.managedKit, 'package.json'), JSON.stringify({ name: 'dsh-ui-kit', version: '1.0.0' }), 'utf8')
+    renameSync(fixture.managedKit, redirected)
+    symlinkSync(redirected, fixture.managedKit, 'dir')
 
     const result = run(fixture, ['--skip-build', `--target=${fixture.targetHome}`, 'omnimux-assets'])
 

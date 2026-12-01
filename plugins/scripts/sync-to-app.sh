@@ -541,6 +541,14 @@ function resolveContained(rootDir, relPath) {
   return { normalized, fileResolved }
 }
 
+function assertRealDirectory(dirPath) {
+  const resolved = path.resolve(dirPath)
+  const stat = fs.lstatSync(resolved)
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error(`Real directory required: ${dirPath}`)
+  }
+}
+
 function assertNoSymlinkPath(rootDir, relPath) {
   const { normalized, fileResolved } = resolveContained(rootDir, relPath)
   if (fs.lstatSync(fileResolved).isSymbolicLink()) {
@@ -562,10 +570,16 @@ function stripTopLevelVersion(pkg) {
   if (!isPlainObject(pkg)) {
     throw new Error('package.json must be a JSON object')
   }
-  const out = {}
+  const out = Object.create(null)
   for (const key of Object.keys(pkg)) {
     if (key === 'version') continue
-    out[key] = pkg[key]
+    const desc = Object.getOwnPropertyDescriptor(pkg, key)
+    Object.defineProperty(out, key, {
+      value: desc.value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
   }
   return out
 }
@@ -588,7 +602,9 @@ function deepEqualOrdered(a, b) {
   for (let i = 0; i < aKeys.length; i += 1) {
     const key = aKeys[i]
     if (key !== bKeys[i]) return false
-    if (!deepEqualOrdered(a[key], b[key])) return false
+    const aVal = Object.getOwnPropertyDescriptor(a, key).value
+    const bVal = Object.getOwnPropertyDescriptor(b, key).value
+    if (!deepEqualOrdered(aVal, bVal)) return false
   }
   return true
 }
@@ -616,6 +632,8 @@ function collectExportFiles(exportsValue, files) {
 }
 
 try {
+  assertRealDirectory(sourceDir)
+  assertRealDirectory(targetDir)
   const sourcePkgPath = assertNoSymlinkPath(sourceDir, './package.json')
   const targetPkgPath = assertNoSymlinkPath(targetDir, './package.json')
   const sourcePkg = JSON.parse(fs.readFileSync(sourcePkgPath, 'utf8'))

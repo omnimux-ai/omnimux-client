@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `infrastructure` | 底座基础设施（如 `dsh-better-sidebar`） | 是 | 是（最先加载） | 否 | 按包属性决定 | 是 |
 | `preview` | 公开预览可用插件 | 是 | 是（随 `preview` 档预装） | 是 | 允许 | 是 |
-| `beta` | 受保护的内部测试插件 | 是（`listedByDefault: false`） | 否（`withheld`） | 否 | 允许 | 是（受 `plugin-lifecycle.json` 渠道门禁控制） |
+| `beta` | 受保护的内部测试插件 | 是（`listedByDefault: false`） | 否（`withheld`） | 否 | 允许 | 是（列入 `plugin-lifecycle.json` 时同时受渠道门禁控制） |
 | `alpha` | 仅限本地 Dev 研发测试的内测插件 | 否（不进 `dsh-desktop-next` 依赖） | 否（`withheld`） | 否 | 否（强制 `private: true`） | 是（默认仅本地研发物化） |
 | `retired` | 已下线移除的插件 | 否 | 否（`withheld`） | 否 | 否 | 否 |
 
@@ -38,7 +38,7 @@
 
 ### `beta` 晋级至 `preview`（面向用户预装与市场上架）
 
-1. 移除插件 `package.json` 中的 `"dsh.bundle.listedByDefault": false`，同时从 [plugin-lifecycle.json](../plugins/plugins/omnimux/src/plugin-lifecycle.json) 移除 `alpha` 门禁条目，并移除插件服务端 `apply()`（`src/index.js`）内独立的 `isProductionReleaseChannel()` 生产渠道提前返回守卫，防止前端入口已曝光而服务端工具或路由在生产渠道被跳过；按产品文案与市场规范补充市场卡片元数据（如 `plugins/plugins/omnimux-market/catalog`、`icons` 等）。
+1. 移除插件 `package.json` 中的 `"dsh.bundle.listedByDefault": false`，同时从 [plugin-lifecycle.json](../plugins/plugins/omnimux/src/plugin-lifecycle.json) 移除 `alpha` 门禁条目（若存在），并移除插件服务端 `apply()`（`src/index.js`）内独立的 `isProductionReleaseChannel()` 生产渠道提前返回守卫（若存在），防止前端入口已曝光而服务端工具或路由在生产渠道被跳过；按产品文案与市场规范补充市场卡片元数据（如 `plugins/plugins/omnimux-market/catalog`、`icons` 等）。
 2. 将插件从 `plugin-tiers.json` 的 `beta` 移入 `preview`。
 3. 验证 [市场索引生成](../app/scripts/build-plugin-index.mjs) 与 [索引核验](../app/scripts/verify-plugin-index.mjs) 结果，确认 `marketablePlugins()`、桌面侧栏展示以及生产渠道下服务端工具注册均一致可用。
 
