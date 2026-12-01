@@ -280,6 +280,72 @@ describe('sync-to-app named-plugin scope', () => {
     assert.match(events(fixture), /stable:.*omnimux-assets/)
   })
 
+  it('fails before materialization when a named plugin sees package.json manifest drift despite matching exports and files', () => {
+    const exportsMap = {
+      '.': './lib/index.js',
+      './release-channel': './src/release-channel.js',
+    }
+    const fixture = setupFixture()
+    mkdirSync(join(fixture.kit, 'src'), { recursive: true })
+    mkdirSync(join(fixture.managedKit, 'src'), { recursive: true })
+    writeFileSync(join(fixture.kit, 'src', 'release-channel.js'), 'export const channel = "current"\n', 'utf8')
+    writeFileSync(join(fixture.managedKit, 'src', 'release-channel.js'), 'export const channel = "current"\n', 'utf8')
+    writeFileSync(join(fixture.kit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '1.0.0',
+      type: 'module',
+      exports: exportsMap,
+    }), 'utf8')
+    writeFileSync(join(fixture.managedKit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '0.0.0',
+      type: 'commonjs',
+      exports: exportsMap,
+    }), 'utf8')
+
+    const result = run(fixture, ['--skip-build', `--target=${fixture.targetHome}`, 'omnimux-assets'])
+
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /dsh-ui-kit 漂移/)
+    assert.match(result.stderr, /完整 yarn omnimux:sync/)
+    assert.equal(events(fixture), '')
+  })
+
+  it('fails before materialization when a named plugin sees reordered conditional export keys', () => {
+    const fixture = setupFixture()
+    writeFileSync(join(fixture.kit, 'lib', 'esm.js'), 'export default "esm"\n', 'utf8')
+    writeFileSync(join(fixture.kit, 'lib', 'fallback.js'), 'export default "fallback"\n', 'utf8')
+    writeFileSync(join(fixture.managedKit, 'lib', 'esm.js'), 'export default "esm"\n', 'utf8')
+    writeFileSync(join(fixture.managedKit, 'lib', 'fallback.js'), 'export default "fallback"\n', 'utf8')
+    writeFileSync(join(fixture.kit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '1.0.0',
+      exports: {
+        '.': {
+          import: './lib/esm.js',
+          default: './lib/fallback.js',
+        },
+      },
+    }), 'utf8')
+    writeFileSync(join(fixture.managedKit, 'package.json'), JSON.stringify({
+      name: 'dsh-ui-kit',
+      version: '0.0.0',
+      exports: {
+        '.': {
+          default: './lib/fallback.js',
+          import: './lib/esm.js',
+        },
+      },
+    }), 'utf8')
+
+    const result = run(fixture, ['--skip-build', `--target=${fixture.targetHome}`, 'omnimux-assets'])
+
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /dsh-ui-kit 漂移/)
+    assert.match(result.stderr, /完整 yarn omnimux:sync/)
+    assert.equal(events(fixture), '')
+  })
+
   it('uses the standard profile name for a case-sensitive target home', () => {
     const fixture = setupFixture({ homeSegment: 'Case Sensitive Home' })
     const result = run(fixture, ['--skip-build', `--target=${fixture.targetHome}`, 'omnimux-assets'])

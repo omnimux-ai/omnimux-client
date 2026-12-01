@@ -518,59 +518,121 @@ dsh_ui_kit_matches_source() {
   local source_dir="$1"
   local target_dir="$2"
   node --input-type=commonjs - "$source_dir" "$target_dir" <<'EOF'
-const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 
 const [sourceDir, targetDir] = process.argv.slice(2)
 
-function readJson(file) {
-  return JSON.parse(fs.readFileSync(file, 'utf8'))
+function normalizeRelPath(raw) {
+  if (typeof raw !== 'string' || raw.length === 0 || path.isAbsolute(raw)) {
+    throw new Error(`Invalid relative target: ${raw}`)
+  }
+  return raw.startsWith('./') ? raw : `./${raw}`
+}
+
+function resolveContained(rootDir, relPath) {
+  const normalized = normalizeRelPath(relPath)
+  const rootResolved = path.resolve(rootDir)
+  const fileResolved = path.resolve(rootResolved, normalized)
+  const rel = path.relative(rootResolved, fileResolved)
+  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(`Target escapes package root: ${relPath}`)
+  }
+  return { normalized, fileResolved }
+}
+
+function assertNoSymlinkPath(rootDir, relPath) {
+  const { normalized, fileResolved } = resolveContained(rootDir, relPath)
+  if (fs.lstatSync(fileResolved).isSymbolicLink()) {
+    throw new Error(`Symlink rejected: ${relPath}`)
+  }
+  const rootReal = fs.realpathSync(rootDir)
+  const expectedReal = path.resolve(rootReal, normalized)
+  if (fs.realpathSync(fileResolved) !== expectedReal) {
+    throw new Error(`Symlinked ancestor rejected: ${relPath}`)
+  }
+  return fileResolved
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function stripTopLevelVersion(pkg) {
+  if (!isPlainObject(pkg)) {
+    throw new Error('package.json must be a JSON object')
+  }
+  const out = {}
+  for (const key of Object.keys(pkg)) {
+    if (key === 'version') continue
+    out[key] = pkg[key]
+  }
+  return out
+}
+
+function deepEqualOrdered(a, b) {
+  if (Object.is(a, b)) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqualOrdered(a[i], b[i])) return false
+    }
+    return true
+  }
+  const aKeys = Object.keys(a)
+  const bKeys = Object.keys(b)
+  if (aKeys.length !== bKeys.length) return false
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const key = aKeys[i]
+    if (key !== bKeys[i]) return false
+    if (!deepEqualOrdered(a[key], b[key])) return false
+  }
+  return true
+}
+
+function addTarget(raw, files) {
+  if (typeof raw !== 'string' || raw.includes('*')) return
+  const normalized = normalizeRelPath(raw)
+  if (normalized !== './package.json') {
+    files.add(normalized)
+  }
 }
 
 function collectExportFiles(exportsValue, files) {
   if (typeof exportsValue === 'string') {
-    if (exportsValue !== './package.json' && !exportsValue.includes('*')) {
-      files.add(exportsValue)
-    }
+    addTarget(exportsValue, files)
     return
   }
   if (Array.isArray(exportsValue)) {
     for (const item of exportsValue) collectExportFiles(item, files)
     return
   }
-  if (exportsValue && typeof exportsValue === 'object') {
+  if (isPlainObject(exportsValue)) {
     for (const value of Object.values(exportsValue)) collectExportFiles(value, files)
   }
 }
 
-function resolveContained(rootDir, relPath) {
-  if (!relPath.startsWith('./')) {
-    throw new Error(`Invalid relative export target: ${relPath}`)
-  }
-  const rootResolved = path.resolve(rootDir)
-  const fileResolved = path.resolve(rootResolved, relPath)
-  const rel = path.relative(rootResolved, fileResolved)
-  if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-    throw new Error(`Export target escapes package root: ${relPath}`)
-  }
-  return fileResolved
-}
-
 try {
-  const sourcePkg = readJson(path.join(sourceDir, 'package.json'))
-  const targetPkg = readJson(path.join(targetDir, 'package.json'))
-  assert.deepStrictEqual(sourcePkg.exports ?? null, targetPkg.exports ?? null)
+  const sourcePkgPath = assertNoSymlinkPath(sourceDir, './package.json')
+  const targetPkgPath = assertNoSymlinkPath(targetDir, './package.json')
+  const sourcePkg = JSON.parse(fs.readFileSync(sourcePkgPath, 'utf8'))
+  const targetPkg = JSON.parse(fs.readFileSync(targetPkgPath, 'utf8'))
+
+  if (!deepEqualOrdered(stripTopLevelVersion(sourcePkg), stripTopLevelVersion(targetPkg))) {
+    process.exit(1)
+  }
 
   const files = new Set(['./lib/index.js'])
+  addTarget(sourcePkg.main, files)
+  addTarget(sourcePkg.module, files)
   collectExportFiles(sourcePkg.exports, files)
 
   for (const relPath of files) {
-    const srcFile = resolveContained(sourceDir, relPath)
-    const dstFile = resolveContained(targetDir, relPath)
-    if (fs.lstatSync(srcFile).isSymbolicLink() || fs.lstatSync(dstFile).isSymbolicLink()) {
-      process.exit(1)
-    }
+    const srcFile = assertNoSymlinkPath(sourceDir, relPath)
+    const dstFile = assertNoSymlinkPath(targetDir, relPath)
     const srcBytes = fs.readFileSync(srcFile)
     const dstBytes = fs.readFileSync(dstFile)
     if (!srcBytes.equals(dstBytes)) {
