@@ -408,6 +408,27 @@ export function collectUnreferencedBlobs({ paths, now = Date.now(), graceMs = 7 
   }
   scanJsonDir(paths.projectsDir)
   scanJsonDir(join(paths.projectsDir, '.backups'))
+  const motionDir = paths.motionDir ?? join(paths.dir, 'motion')
+  if (existsSync(motionDir)) {
+    for (const entry of readdirSync(motionDir)) {
+      const ledgerFile = join(motionDir, entry, 'meta.json')
+      if (!existsSync(ledgerFile)) continue
+      try {
+        const meta = JSON.parse(readFileSync(ledgerFile, 'utf8'))
+        const latestSha = meta?.vaultHandle?.sha256
+        if (typeof latestSha === 'string' && /^[a-f0-9]{64}$/u.test(latestSha)) referenced.add(latestSha)
+        if (Array.isArray(meta?.versions)) {
+          for (const ver of meta.versions) {
+            if (typeof ver?.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(ver.sha256)) {
+              referenced.add(ver.sha256)
+            }
+          }
+        }
+      } catch (error) {
+        console.warn('[ClipVault] Skipping unreadable motion clip ledger during GC scan.', entry, error?.message ?? String(error))
+      }
+    }
+  }
 
   const root = join(resolve(paths.blobsDir), 'sha256')
   if (!existsSync(root)) return { scanned: 0, removed: 0, kept: 0 }
