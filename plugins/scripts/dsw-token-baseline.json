@@ -3,15 +3,6 @@
   "description": "Soft-shrink ratchet baseline for existing undefined --dsw-* references (#264). Only actual <= baseline is enforced; shrink freely via --update-baseline.",
   "entries": {
     "plugins/plugins/omnimux": {
-      "src/client/DshPluginsSection.jsx": {
-        "count": 2,
-        "tokens": [
-          "--dsw-text-primary",
-          "--dsw-text-secondary"
-        ],
-        "bare": 0,
-        "fallback": 2
-      },
       "src/client/attachments/dockStyles.ts": {
         "count": 1,
         "tokens": [
@@ -60,16 +51,6 @@
         ],
         "bare": 0,
         "fallback": 3
-      },
-      "src/client/composer-mode/styles.js": {
-        "count": 4,
-        "tokens": [
-          "--dsw-alias-shadow-sm",
-          "--dsw-alias-text-secondary",
-          "--dsw-alias-text-strong"
-        ],
-        "bare": 4,
-        "fallback": 0
       },
       "src/client/composer-quick-shortcuts/styles.js": {
         "count": 2,
