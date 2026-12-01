@@ -323,9 +323,15 @@ export function createRivalDispatcher(deps) {
         }), 202)
 
       case 'post-done': {
-        if (method !== 'POST') return fail(405, 'method-not-allowed', 'Only POST is accepted')
-        const result = service.markPostDone(route.id, route.postId)
-        return ok(result)
+        if (method === 'POST') {
+          const result = service.markPostDone(route.id, route.postId)
+          return ok(result)
+        }
+        if (method === 'DELETE') {
+          const result = service.unmarkPostDone(route.id, route.postId)
+          return ok(result)
+        }
+        return fail(405, 'method-not-allowed', 'Only POST or DELETE is accepted')
       }
 
       case 'post-media':

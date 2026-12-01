@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button, DropdownSelect, IconButton, InputField } from 'dsh-ui-kit'
 import { CloseIcon } from './icons.jsx'
 
@@ -132,13 +132,15 @@ export const STRATEGY_SECTIONS = [
   },
 ]
 
-const PRIORITY_OPTIONS = [
-  { value: '1', label: '1' },
-  { value: '2', label: '2' },
-  { value: '3', label: '3' },
-  { value: '4', label: '4' },
-  { value: '5', label: '5' },
-]
+function priorityOptions(t) {
+  return [
+    { value: '1', label: t('strategy.priority1') },
+    { value: '2', label: t('strategy.priority2') },
+    { value: '3', label: t('strategy.priority3') },
+    { value: '4', label: t('strategy.priority4') },
+    { value: '5', label: t('strategy.priority5') },
+  ]
+}
 
 /** `角度 01` — zero-padded from the current position, so a removal reshuffles it. */
 function angleIndexText(t, index) {
@@ -178,7 +180,7 @@ export function StrategyFieldLabel(props) {
  * }} props
  */
 export function LabeledTextarea(props) {
-  const { label, subLabel, rows, value, placeholder, onChange } = props
+  const { label, subLabel, rows, value, placeholder, onChange, onBlur } = props
   const controlId = useId()
 
   return (
@@ -193,6 +195,7 @@ export function LabeledTextarea(props) {
         value={value}
         placeholder={placeholder}
         onChange={onChange}
+        onBlur={onBlur}
       />
     </div>
   )
@@ -201,6 +204,17 @@ export function LabeledTextarea(props) {
 export function StrategyField(props) {
   const { t, field, strategy, patchStrategy } = props
   const value = getPath(strategy, field.path)
+  const isList = field.type === 'list'
+  const canonicalListText = isList ? linesOf(value) : ''
+  const [listDraft, setListDraft] = useState(canonicalListText)
+
+  useEffect(() => {
+    if (!isList) return
+    if (linesOf(listOf(listDraft)) !== canonicalListText) {
+      setListDraft(canonicalListText)
+    }
+  }, [isList, canonicalListText])
+
   const label = t(field.labelKey)
   const subLabel = field.subLabelKey ? t(field.subLabelKey) : undefined
   const placeholder = field.placeholderKey ? t(field.placeholderKey) : undefined
@@ -208,7 +222,12 @@ export function StrategyField(props) {
     patchStrategy((next) => { setPath(next, field.path, event.target.value) })
   }
   const onListChange = (event) => {
-    patchStrategy((next) => { setPath(next, field.path, listOf(event.target.value)) })
+    const raw = event.target.value
+    setListDraft(raw)
+    patchStrategy((next) => { setPath(next, field.path, listOf(raw)) })
+  }
+  const onListBlur = () => {
+    setListDraft((current) => linesOf(listOf(current)))
   }
 
   const control = field.type === 'input'
@@ -225,9 +244,10 @@ export function StrategyField(props) {
         label={label}
         subLabel={subLabel}
         rows={field.rows || 2}
-        value={field.type === 'list' ? linesOf(value) : value}
+        value={isList ? listDraft : value}
         placeholder={placeholder}
-        onChange={field.type === 'list' ? onListChange : onTextChange}
+        onChange={isList ? onListChange : onTextChange}
+        onBlur={isList ? onListBlur : undefined}
       />
     )
 
@@ -293,7 +313,7 @@ export function AngleRow(props) {
         <DropdownSelect
           className="omnimux-products-angle-priority"
           value={String(angle.priority || 3)}
-          options={PRIORITY_OPTIONS}
+          options={priorityOptions(t)}
           aria-label={t('strategy.anglePriority')}
           onChange={onPriorityChange}
         />
@@ -341,7 +361,7 @@ export function AnglesSection(props) {
     <section className="omnimux-products-section">
       <div className="omnimux-products-section-head">
         <div className="omnimux-products-section-title">{t('strategy.angles')}</div>
-        <Button variant="outline" size="xs" onClick={onAddAngle}>
+        <Button variant="outline" size="xs" disabled={angles.length >= 10} onClick={onAddAngle}>
           {t('strategy.addAngle')}
         </Button>
       </div>
@@ -379,13 +399,18 @@ export function SegmentRow(props) {
         placeholder={t('strategy.segmentName')}
         onChange={onNameChange}
       />
-      <InputField
-        type="number"
-        min={0}
-        max={100}
-        value={row.percentage}
-        onChange={onPercentageChange}
-      />
+      <div className="omnimux-products-seg-pct">
+        <InputField
+          type="number"
+          min={0}
+          max={100}
+          value={row.percentage}
+          placeholder={t('strategy.segmentPercent')}
+          aria-label={t('strategy.segmentPercent')}
+          onChange={onPercentageChange}
+        />
+        <span className="omnimux-products-seg-unit" aria-hidden="true">%</span>
+      </div>
       <IconButton
         variant="ghost"
         size="xs"
@@ -457,7 +482,7 @@ export function MarketSection(props) {
       </div>
       <div className="omnimux-products-section-head">
         <span className="omnimux-products-label">{t('strategy.segments')}</span>
-        <Button variant="outline" size="xs" onClick={onAddSegment}>
+        <Button variant="outline" size="xs" disabled={market.customer_segments.length >= 10} onClick={onAddSegment}>
           {t('strategy.addSegment')}
         </Button>
       </div>
@@ -472,7 +497,7 @@ export function MarketSection(props) {
       ))}
       <div className="omnimux-products-section-head">
         <span className="omnimux-products-label">{t('strategy.competitors')}</span>
-        <Button variant="outline" size="xs" onClick={onAddCompetitor}>
+        <Button variant="outline" size="xs" disabled={market.competitors.length >= 10} onClick={onAddCompetitor}>
           {t('strategy.addCompetitor')}
         </Button>
       </div>

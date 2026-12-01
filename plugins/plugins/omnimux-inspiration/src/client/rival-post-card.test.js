@@ -332,7 +332,7 @@ describe('RivalPostCard — 已处理样式（V14）', () => {
       assert.equal(pill.textContent.trim(), '爆款 23k/h')
       // The hover layer's fourth position shows the state text, not a button.
       const stateText = mediaCard.querySelector('.omnimux-rival-act-state')
-      assert.equal(stateText?.textContent.trim(), '已互动 · 09:12')
+      assert.equal(stateText?.textContent.trim(), '已互动 09:12')
       assert.equal(mediaCard.querySelector('[data-act="markDone"]'), null, 'processed cards have no mark-done button')
 
       const textCard = byType(mounted.container, 'text')

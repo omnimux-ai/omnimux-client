@@ -62,7 +62,7 @@ export function timelineStateText(card, t) {
   if (card?.state === 'interacted' || card?.interacted_at) {
     const at = Date.parse(String(card?.interacted_at || ''))
     const template = String(t('rivalFeed.card.interacted'))
-    if (!Number.isFinite(at)) return template.replace(/\s*·\s*\{time\}/, '')
+    if (!Number.isFinite(at)) return template.replace(/\s*(?:·\s*)?\{time\}/, '')
     const date = new Date(at)
     return template.replace('{time}', `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`)
   }

@@ -4,7 +4,7 @@ import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
 import { Readable } from 'node:stream'
 import { createUnzip, createBrotliDecompress } from 'node:zlib'
-import { isPrivateHost, isSyntheticProxyIpv4, normalizeHostname } from './public-host.js'
+import { isAllowedPublicPort, isPrivateHost, isSyntheticProxyIpv4, normalizeHostname } from './public-host.js'
 
 /** Resolve once inside the socket lookup: the checked answer is the connected address. */
 export function publicLookup(resolver = lookup, options = {}) {
@@ -39,8 +39,14 @@ export function publicLookup(resolver = lookup, options = {}) {
 /** Single-hop HTTP transport; no redirects or additional DNS lookup are delegated. */
 export function publicFetch(input, init = {}, deps = {}) {
   const url = new URL(input)
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || isPrivateHost(url.hostname)) {
-    return Promise.reject(new Error('remote URL must use a public HTTP(S) host'))
+  if (
+    !['http:', 'https:'].includes(url.protocol)
+    || url.username
+    || url.password
+    || !isAllowedPublicPort(url.protocol, url.port)
+    || isPrivateHost(url.hostname)
+  ) {
+    return Promise.reject(new Error('remote URL must use a public HTTP(S) host on a standard port'))
   }
   const request = deps.request ?? (url.protocol === 'https:' ? httpsRequest : httpRequest)
   return new Promise((resolve, reject) => {
@@ -73,10 +79,17 @@ export function publicFetch(input, init = {}, deps = {}) {
         if (encoding === 'gzip' || encoding === 'deflate' || encoding === 'br') {
           body = encoding === 'br' ? createBrotliDecompress() : createUnzip()
           incoming.on('error', (error) => body.destroy(error))
-          body.on('close', () => incoming.destroy())
+          body.on('close', () => {
+            if (!incoming.destroyed) incoming.destroy()
+            if (!req.destroyed) req.destroy()
+          })
           incoming.pipe(body)
           headers.delete('content-length')
           headers.delete('content-encoding')
+        } else {
+          incoming.on('close', () => {
+            if (!incoming.readableEnded && !incoming.complete && !req.destroyed) req.destroy()
+          })
         }
         resolve(new Response(Readable.toWeb(body), { status, headers }))
       } catch (error) {

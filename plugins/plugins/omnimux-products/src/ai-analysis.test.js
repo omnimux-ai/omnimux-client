@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { mountHeadlessSkill } from '../../omnimux/src/headless/mount.js'
 import {
   ANALYSIS_MODES,
   analyzeLandingPage,
@@ -879,5 +880,145 @@ describe('ai-analysis · one import through Hub headlessSkill', () => {
     assert.equal(result.mode, ANALYSIS_MODES.HEURISTIC)
     assert.match(result.reason, /JSON Schema 校验/)
     assert.equal(result.fields, null)
+  })
+
+  it('isolates concurrent cancellable identical URL analyses so cancelling one never aborts or stalls the other', async () => {
+    const createDedupHeadlessSkill = () => {
+      const inflight = new Map()
+      const entries = []
+      const buildDedup = (req) => (
+        req?.ownerPlugin && req?.targetId && req?.skillName && req?.inputFingerprint
+          ? `${req.ownerPlugin}::${req.targetId}::${req.skillName}::${req.inputFingerprint}`
+          : null
+      )
+      return {
+        entries,
+        headlessSkill: {
+          run(req) {
+            const key = buildDedup(req)
+            if (key && inflight.has(key)) {
+              return inflight.get(key)
+            }
+            const controller = new AbortController()
+            let resolveRun
+            let rejectRun
+            const entry = {
+              req,
+              signal: controller.signal,
+              resolve: (val) => resolveRun(val),
+              reject: (err) => rejectRun(err),
+            }
+            entries.push(entry)
+            const onAbort = () => {
+              controller.abort()
+              rejectRun(Object.assign(new Error('Task cancelled'), { name: 'AbortError' }))
+            }
+            if (req.signal?.aborted) {
+              onAbort()
+              return Promise.reject(Object.assign(new Error('Task cancelled'), { name: 'AbortError' }))
+            }
+            req.signal?.addEventListener('abort', onAbort, { once: true })
+            const promise = new Promise((res, rej) => {
+              resolveRun = res
+              rejectRun = rej
+            }).finally(() => {
+              if (key) inflight.delete(key)
+              req.signal?.removeEventListener('abort', onAbort)
+            })
+            if (key) inflight.set(key, promise)
+            return promise
+          },
+        },
+      }
+    }
+
+    // Case A: Cancelling first concurrent import leaves second identical import running to completion.
+    const harnessA = createDedupHeadlessSkill()
+    const ac1 = new AbortController()
+    const ac2 = new AbortController()
+    const samplePage = page({ title: 'MiniMax 开放平台', text: '一站式多模态模型服务' })
+    const p1 = analyzeLandingPage({ hub: { headlessSkill: harnessA.headlessSkill }, kind: 'digital', url: DIGITAL_URL, page: samplePage, signal: ac1.signal })
+    const p2 = analyzeLandingPage({ hub: { headlessSkill: harnessA.headlessSkill }, kind: 'digital', url: DIGITAL_URL, page: samplePage, signal: ac2.signal })
+    assert.equal(harnessA.entries.length, 2, 'concurrent cancellable analyses must create independent jobs instead of deduplicating onto a shared job')
+
+    ac1.abort()
+    const r1 = await p1
+    assert.equal(r1.mode, ANALYSIS_MODES.HEURISTIC)
+    assert.equal(harnessA.entries[0].signal.aborted, true)
+    assert.equal(harnessA.entries[1].signal.aborted, false, 'aborting first import must not abort second concurrent import')
+
+    harnessA.entries[1].resolve({ data: BRAND_PAYLOAD, model: 'hub-default-model' })
+    const r2 = await p2
+    assert.equal(r2.mode, ANALYSIS_MODES.MODEL)
+    assert.equal(r2.fields.name, 'MiniMax 开放平台')
+
+    // Case B: Cancelling second concurrent import rejects immediately without waiting for first import.
+    const harnessB = createDedupHeadlessSkill()
+    const ac3 = new AbortController()
+    const ac4 = new AbortController()
+    const p3 = analyzeLandingPage({ hub: { headlessSkill: harnessB.headlessSkill }, kind: 'digital', url: DIGITAL_URL, page: samplePage, signal: ac3.signal })
+    const p4 = analyzeLandingPage({ hub: { headlessSkill: harnessB.headlessSkill }, kind: 'digital', url: DIGITAL_URL, page: samplePage, signal: ac4.signal })
+    assert.equal(harnessB.entries.length, 2)
+
+    ac4.abort()
+    const r4 = await p4
+    assert.equal(r4.mode, ANALYSIS_MODES.HEURISTIC)
+    assert.equal(harnessB.entries[1].signal.aborted, true)
+    assert.equal(harnessB.entries[0].signal.aborted, false)
+
+    harnessB.entries[0].resolve({ data: BRAND_PAYLOAD, model: 'hub-default-model' })
+    const r3 = await p3
+    assert.equal(r3.mode, ANALYSIS_MODES.MODEL)
+  })
+
+  it('isolates concurrent cancellable identical URL analyses through real Hub mountHeadlessSkill', async () => {
+    const executions = []
+    const hubCtx = {
+      provide() {},
+      effect() {},
+      get() { return undefined },
+    }
+    const headlessSkill = mountHeadlessSkill(hubCtx, {
+      skills: {
+        get: async (name) => ({ name, content: 'Brand strategy skill instructions.' }),
+      },
+      textComplete: {
+        execute: async (req) => new Promise((resolve, reject) => {
+          const entry = { req, signal: req.signal, resolve, reject }
+          executions.push(entry)
+          if (req.signal?.aborted) {
+            reject(Object.assign(new Error('Task cancelled'), { name: 'AbortError' }))
+            return
+          }
+          req.signal?.addEventListener('abort', () => {
+            reject(Object.assign(new Error('Task cancelled'), { name: 'AbortError' }))
+          }, { once: true })
+        }),
+      },
+      hubEvents: { emit() {} },
+    })
+
+    const ac1 = new AbortController()
+    const ac2 = new AbortController()
+    const samplePage = page({ title: 'MiniMax 开放平台', text: '一站式多模态模型服务' })
+    const p1 = analyzeLandingPage({ hub: { headlessSkill }, kind: 'digital', url: DIGITAL_URL, page: samplePage, signal: ac1.signal })
+    const p2 = analyzeLandingPage({ hub: { headlessSkill }, kind: 'digital', url: DIGITAL_URL, page: samplePage, signal: ac2.signal })
+
+    const waitDeadline = Date.now() + 1000
+    while (executions.length < 2 && Date.now() < waitDeadline) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    assert.equal(executions.length, 2, 'real Hub mountHeadlessSkill must launch 2 separate jobs when signal is passed')
+
+    ac1.abort()
+    const r1 = await p1
+    assert.equal(r1.mode, ANALYSIS_MODES.HEURISTIC)
+    assert.equal(executions[0].signal.aborted, true)
+    assert.equal(executions[1].signal.aborted, false, 'aborting 1st import must not abort 2nd Hub headless job')
+
+    executions[1].resolve({ mode: 'live', text: JSON.stringify(BRAND_PAYLOAD), model: 'hub-default-model' })
+    const r2 = await p2
+    assert.equal(r2.mode, ANALYSIS_MODES.MODEL)
+    assert.equal(r2.fields.name, 'MiniMax 开放平台')
   })
 })

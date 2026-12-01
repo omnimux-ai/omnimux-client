@@ -74,7 +74,7 @@ export function AccountFilterRow({ row, t, selected = false, onSelect, onMore, o
       : health === 'cooling'
         ? t('rivalAccounts.health.cooling').replace('{n}', String(cooling ?? 1))
         : ''
-  const warningTitle = warningText ? [warningText, quotaReason].filter(Boolean).join(' · ') : ''
+  const warningTitle = warningText ? [warningText, quotaReason].filter(Boolean).join('；') : ''
   const warningId = `omnimux-rival-warning-${row.id}`
   const [tipPos, setTipPos] = useState(null)
 

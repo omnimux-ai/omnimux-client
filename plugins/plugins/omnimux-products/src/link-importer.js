@@ -1345,24 +1345,81 @@ export function isUsableImport(fields) {
 }
 
 /**
+ * @param {AbortSignal | undefined} signal
+ */
+function throwIfAborted(signal) {
+  if (signal?.aborted) {
+    throw new LinkImportError('link-import-aborted', 'product link import aborted')
+  }
+}
+
+/**
  * @param {typeof fetch} fetcher
  * @param {string} url
  * @param {RequestInit} init
  * @param {number} timeoutMs
+ * @param {AbortSignal} [callerSignal]
  * @returns {Promise<Response>}
  */
-function withTimeout(fetcher, url, init, timeoutMs) {
-  const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+function withTimeout(fetcher, url, init, timeoutMs, callerSignal) {
+  throwIfAborted(callerSignal)
+  const timeoutSignal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
     ? AbortSignal.timeout(timeoutMs)
     : undefined
+  let signal = timeoutSignal
+  if (callerSignal && timeoutSignal && typeof AbortSignal.any === 'function') {
+    signal = AbortSignal.any([timeoutSignal, callerSignal])
+  } else if (callerSignal) {
+    signal = callerSignal
+  }
   return fetcher(url, signal ? { ...init, signal } : init)
 }
+
+const MAX_TEXT_BYTES = MAX_TEXT_CHARS * 4
 
 /**
  * @param {Response} response
  * @returns {Promise<string>}
  */
 async function readCapped(response) {
+  if (!response) return ''
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder('utf-8', { fatal: false })
+    let bytesRead = 0
+    let out = ''
+    let stoppedEarly = false
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value || value.byteLength === 0) continue
+        const remainingBytes = MAX_TEXT_BYTES - bytesRead
+        if (remainingBytes <= 0) {
+          stoppedEarly = true
+          break
+        }
+        const slice = value.byteLength > remainingBytes ? value.subarray(0, remainingBytes) : value
+        bytesRead += slice.byteLength
+        out += decoder.decode(slice, { stream: true })
+        if (out.length >= MAX_TEXT_CHARS || slice.byteLength < value.byteLength || bytesRead >= MAX_TEXT_BYTES) {
+          stoppedEarly = true
+          break
+        }
+      }
+      if (!stoppedEarly) out += decoder.decode()
+    } finally {
+      if (stoppedEarly) {
+        try {
+          await reader.cancel()
+        } catch (err) {
+          console.warn('[omnimux-products] capped text stream cancel failed:', err?.code || err?.name || 'error')
+        }
+      }
+      reader.releaseLock()
+    }
+    return out.length > MAX_TEXT_CHARS ? out.slice(0, MAX_TEXT_CHARS) : out
+  }
   if (typeof response.text !== 'function') return ''
   const value = String((await response.text()) ?? '')
   return value.length > MAX_TEXT_CHARS ? value.slice(0, MAX_TEXT_CHARS) : value
@@ -1388,7 +1445,7 @@ function headerOf(response, name) {
  * network. A transport failure (DNS, reset, timeout) is a read failure and is
  * reported as one, never as an internal error.
  *
- * @param {{ url: string, fetcher: typeof fetch, timeoutMs: number }} input
+ * @param {{ url: string, fetcher: typeof fetch, timeoutMs: number, signal?: AbortSignal }} input
  * @returns {Promise<{ html: string, finalUrl: string }>}
  */
 async function fetchPageDocument(input) {
@@ -1396,15 +1453,19 @@ async function fetchPageDocument(input) {
   const visited = new Set([target])
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+      throwIfAborted(input.signal)
       const response = await withTimeout(input.fetcher, target, {
         method: 'GET',
         redirect: 'manual',
         headers: { accept: ACCEPT_HTML, 'accept-language': 'zh-CN,zh;q=0.9,en;q=0.8', 'user-agent': USER_AGENT },
-      }, input.timeoutMs)
+      }, input.timeoutMs, input.signal)
       const status = Number(response?.status ?? 0)
       if (REDIRECT_STATUSES.has(status)) {
         const location = headerOf(response, 'location')
-        await response.body?.cancel().catch(() => {})
+        await response.body?.cancel().catch((error) => {
+          console.warn('[omnimux-products] redirect body cancel failed:', messageOf(error))
+        })
+        throwIfAborted(input.signal)
         if (!location) {
           throw new LinkImportError('link-import-failed', `the page redirected with HTTP ${String(status)} but sent no target`)
         }
@@ -1418,10 +1479,12 @@ async function fetchPageDocument(input) {
         throw new LinkImportError('link-import-failed', `the page responded HTTP ${String(status)}`)
       }
       const html = await readCapped(response)
+      throwIfAborted(input.signal)
       if (!html.trim()) throw new LinkImportError('link-import-empty', 'the page returned an empty body')
       return { html, finalUrl: target }
     }
   } catch (error) {
+    throwIfAborted(input.signal)
     if (error instanceof LinkImportError) throw error
     throw new LinkImportError('link-import-failed', `the page could not be read: ${messageOf(error)}`)
   }
@@ -1437,22 +1500,97 @@ function messageOf(error) {
   return String(error ?? 'unknown error')
 }
 
+const SAFE_READ_ERROR_NAMES = new Set([
+  'AbortError',
+  'TimeoutError',
+  'TypeError',
+  'RangeError',
+  'LinkImportError',
+  'OmnimuxError',
+])
+
+/**
+ * Redact untrusted error messages (which may echo upstream bodies or URLs) into
+ * an allowlisted failure code and HTTP status for diagnostics logging.
+ * @param {unknown} error
+ */
+function summarizeHubReadError(error) {
+  const errObj = error && typeof error === 'object' ? /** @type {{ code?: unknown, name?: unknown, status?: unknown, statusCode?: unknown }} */ (error) : null
+  const rawCode = typeof errObj?.code === 'string' && /^[a-z0-9][a-z0-9._-]{0,47}$/i.test(errObj.code.trim())
+    ? errObj.code.trim()
+    : null
+  const rawName = typeof errObj?.name === 'string' && SAFE_READ_ERROR_NAMES.has(errObj.name)
+    ? errObj.name
+    : null
+  const code = rawCode || rawName || 'hub-read-error'
+  const rawStatus = Number(errObj?.status ?? errObj?.statusCode)
+  const status = Number.isInteger(rawStatus) && rawStatus >= 100 && rawStatus <= 599 ? rawStatus : null
+  return status !== null ? `code=${code} status=${status}` : `code=${code}`
+}
+
+/**
+ * Race an external promise against an AbortSignal so uncancellable seams cannot
+ * keep importProductFromUrl pinned after caller cancellation.
+ *
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {AbortSignal | undefined} signal
+ * @param {T} onAbortValue
+ * @returns {Promise<T>}
+ */
+async function raceWithSignal(promise, signal, onAbortValue) {
+  const pending = Promise.resolve(promise)
+  if (!signal) return pending
+  let racedOut = Boolean(signal.aborted)
+  if (racedOut) {
+    pending.catch((error) => {
+      console.warn('[omnimux-products] ignored late hub.pageFetch settlement after abort:', summarizeHubReadError(error))
+    })
+    return onAbortValue
+  }
+  let onAbort
+  const aborted = new Promise((resolve) => {
+    onAbort = () => {
+      racedOut = true
+      resolve(onAbortValue)
+    }
+    signal.addEventListener?.('abort', onAbort, { once: true })
+  })
+  pending.catch((error) => {
+    if (racedOut) {
+      console.warn('[omnimux-products] ignored late hub.pageFetch settlement after abort:', summarizeHubReadError(error))
+    }
+  })
+  try {
+    return await Promise.race([pending, aborted])
+  } finally {
+    if (onAbort) signal.removeEventListener?.('abort', onAbort)
+  }
+}
+
 /**
  * Ask the hub to read the page (OmniMux Jina Reader, markdown out). A missing
  * seam or a failed read is not an error here: the caller still has its own GET.
  *
- * @param {{ hub: Record<string, unknown> | null, url: string }} input
+ * @param {{ hub: Record<string, unknown> | null, url: string, signal?: AbortSignal }} input
  * @returns {Promise<{ pageContent: string, title: string } | null>}
  */
 async function readViaHub(input) {
-  if (!input.hub || typeof input.hub.pageFetch !== 'function') return null
+  if (input.signal?.aborted || !input.hub || typeof input.hub.pageFetch !== 'function') return null
   try {
-    const answer = await input.hub.pageFetch(input.url)
+    const answer = await raceWithSignal(
+      input.signal ? input.hub.pageFetch(input.url, { signal: input.signal }) : input.hub.pageFetch(input.url),
+      input.signal,
+      null,
+    )
+    if (input.signal?.aborted || !answer) return null
     const row = answer && typeof answer === 'object' ? /** @type {Record<string, unknown>} */ (answer) : {}
     const pageContent = typeof row.pageContent === 'string' ? row.pageContent.trim() : ''
     if (!pageContent) return null
     return { pageContent, title: typeof row.title === 'string' ? row.title.trim() : '' }
-  } catch {
+  } catch (error) {
+    if (input.signal?.aborted) return null
+    console.warn('[omnimux-products] hub.pageFetch failed:', summarizeHubReadError(error))
     return null
   }
 }
@@ -1461,12 +1599,13 @@ async function readViaHub(input) {
  * The vertical's own guarded GET. Kept as a promise-returning step so both page
  * reads can run together and fail independently.
  *
- * @param {{ url: string, fetcher: typeof fetch | null, timeoutMs: number }} input
+ * @param {{ url: string, fetcher: typeof fetch | null, timeoutMs: number, signal?: AbortSignal }} input
  * @returns {Promise<{ html: string, finalUrl: string }>}
  */
 async function readPageDocument(input) {
+  throwIfAborted(input.signal)
   if (!input.fetcher) throw new LinkImportError('link-import-failed', 'no fetch implementation is available')
-  return fetchPageDocument({ url: input.url, fetcher: input.fetcher, timeoutMs: input.timeoutMs })
+  return fetchPageDocument({ url: input.url, fetcher: input.fetcher, timeoutMs: input.timeoutMs, signal: input.signal })
 }
 
 /**
@@ -1496,15 +1635,16 @@ function pageFromMarkdown(hubPage) {
  * the guarded GET keeps structured extraction exact. Either read may fail alone;
  * the draft is assembled from whatever came back.
  *
- * @param {{ url: string, fetcher: typeof fetch | null, timeoutMs: number, hub: Record<string, unknown> | null }} input
+ * @param {{ url: string, fetcher: typeof fetch | null, timeoutMs: number, hub: Record<string, unknown> | null, signal?: AbortSignal }} input
  * @returns {Promise<{ page: ParsedPage, markdown: string, title: string, finalUrl: string }>}
  * @throws {LinkImportError} neither read produced a page
  */
 async function readPageSource(input) {
   const [hubSettled, fetchSettled] = await Promise.allSettled([
-    readViaHub({ hub: input.hub, url: input.url }),
+    readViaHub({ hub: input.hub, url: input.url, signal: input.signal }),
     readPageDocument(input),
   ])
+  throwIfAborted(input.signal)
   const hubPage = hubSettled.status === 'fulfilled' ? hubSettled.value : null
   const fetched = fetchSettled.status === 'fulfilled' ? fetchSettled.value : null
 
@@ -1595,10 +1735,13 @@ export function mergeAnalysisDraft(fields, analysis, input) {
  * An injected seam that throws is swallowed the same way.
  *
  * @param {Function | null | undefined} capture
- * @param {{ url: string, kind: string, requestedKind?: 'physical' | 'digital' }} input
+ * @param {{ url: string, kind: string, requestedKind?: 'physical' | 'digital', signal?: AbortSignal }} input
  * @returns {Promise<{ outcomes: object[], report: object }>}
  */
 function startScreenshotCapture(capture, input) {
+  if (input.signal?.aborted) {
+    return Promise.resolve({ outcomes: [], report: reportOf([], SCREENSHOT_REASON.CAPTURE_FAILED) })
+  }
   if (input.requestedKind === 'physical') {
     return Promise.resolve({ outcomes: [], report: reportOf([], SCREENSHOT_REASON.NOT_DIGITAL) })
   }
@@ -1607,7 +1750,12 @@ function startScreenshotCapture(capture, input) {
   }
   let started = null
   try {
-    started = capture({ url: input.url, kind: 'digital', budgetMs: SCREENSHOT_BUDGET_MS })
+    started = capture({
+      url: input.url,
+      kind: 'digital',
+      budgetMs: SCREENSHOT_BUDGET_MS,
+      ...(input.signal ? { signal: input.signal } : {}),
+    })
   } catch (error) {
     return Promise.resolve({ outcomes: [], report: reportOf([], SCREENSHOT_REASON.CAPTURE_FAILED) })
   }
@@ -1627,22 +1775,29 @@ function startScreenshotCapture(capture, input) {
  * orphan PNG on disk (spec §2.2 invariant 5).
  *
  * @param {{ outcomes: object[], report: object }} capture
- * @param {{ url: string, persist?: Function, paths?: object }} input
+ * @param {{ url: string, persist?: Function, paths?: object, signal?: AbortSignal }} input
  * @returns {Promise<{ media: object[], cover_media_id: string | null, screenshots: object }>}
  */
 async function assembleScreenshotDraft(capture, input) {
+  throwIfAborted(input.signal)
   const frames = capture.outcomes.filter((row) => row?.ok === true && row?.buffer)
   const persist = input.persist ?? persistSiteScreenshots
   /** @type {object[]} */
   let media = []
   if (frames.length > 0 && typeof persist === 'function') {
     try {
-      const written = await persist({ outcomes: frames, url: input.url, paths: input.paths })
+      const written = await persist({
+        outcomes: frames,
+        url: input.url,
+        paths: input.paths,
+        signal: input.signal,
+      })
       media = Array.isArray(written) ? written : []
     } catch {
       media = []
     }
   }
+  throwIfAborted(input.signal)
   // Frames were captured but nothing reached the disk: report the loss in-band
   // rather than claiming a success the media list cannot back up.
   const screenshots = frames.length > 0 && media.length === 0
@@ -1664,10 +1819,11 @@ async function assembleScreenshotDraft(capture, input) {
  * answers, just with an empty gallery.
  *
  * @param {string[]} images
- * @param {{ url: string, paths?: object, fetcher?: Function | null, persist?: Function, host?: string }} input
+ * @param {{ url: string, paths?: object, fetcher?: Function | null, persist?: Function, host?: string, signal?: AbortSignal }} input
  * @returns {Promise<{ media: object[], cover_media_id: string | null }>}
  */
 export async function assembleProductImageDraft(images, input) {
+  throwIfAborted(input.signal)
   const urls = Array.isArray(images) ? images : []
   const persist = input.persist ?? persistProductImages
   /** @type {object[]} */
@@ -1680,12 +1836,14 @@ export async function assembleProductImageDraft(images, input) {
         host: input.host,
         paths: input.paths,
         fetcher: input.fetcher,
+        signal: input.signal,
       })
       media = Array.isArray(written) ? written : []
     } catch {
       media = []
     }
   }
+  throwIfAborted(input.signal)
   return { media, cover_media_id: media.length > 0 ? media[0].id : null }
 }
 
@@ -1704,6 +1862,7 @@ export async function assembleProductImageDraft(images, input) {
  *   kind?: 'physical' | 'digital',
  *   model?: string,
  *   language?: string,
+ *   signal?: AbortSignal,
  *   hub?: { headlessSkill?: { run: Function }, pageFetch?: Function, socialData?: Function } | null,
  *   fetcher?: typeof fetch,
  *   timeoutMs?: number,
@@ -1716,6 +1875,8 @@ export async function assembleProductImageDraft(images, input) {
  * @throws {LinkImportError}
  */
 export async function importProductFromUrl(args) {
+  const signal = args?.signal
+  throwIfAborted(signal)
   const url = normalizeImportUrl(args?.url)
   const requestedKind = args?.kind === 'digital' ? 'digital' : 'physical'
   // What the caller actually asked for, or `null` when it left the question open
@@ -1730,7 +1891,9 @@ export async function importProductFromUrl(args) {
   // TikTok Shop physical listings: prefer official social-data models over HTML/Jina.
   if (requestedKind === 'physical' && isTikTokShopProductUrl(url) && hub && typeof hub.socialData === 'function') {
     try {
-      const shop = await fetchTikTokShopProductViaHub({ url, socialData: hub.socialData })
+      throwIfAborted(signal)
+      const shop = await fetchTikTokShopProductViaHub({ url, socialData: hub.socialData, signal })
+      throwIfAborted(signal)
       const fields = buildProductFields({
         url,
         kind: 'physical',
@@ -1783,9 +1946,11 @@ export async function importProductFromUrl(args) {
         paths,
         fetcher: shopImageFetcher,
         persist: args?.persistProductImages,
+        signal,
       })
       return { ...draft, ...gallery }
     } catch (error) {
+      throwIfAborted(signal)
       if (error instanceof LinkImportError) throw error
       if (/** @type {any} */ (error)?.code === 'link-import-empty') {
         throw new LinkImportError('link-import-empty', error.message || 'no product information was found on the page')
@@ -1797,7 +1962,8 @@ export async function importProductFromUrl(args) {
     }
   }
 
-  const source = await readPageSource({ url, fetcher, timeoutMs, hub })
+  const source = await readPageSource({ url, fetcher, timeoutMs, hub, signal })
+  throwIfAborted(signal)
   // A page that advertises no goods at all is a brand / software site, even when
   // the form was left on the physical default.
   const kind = isDigitalLandingPage({ kind: requestedKind, page: source.page, url }) ? 'digital' : 'physical'
@@ -1812,6 +1978,7 @@ export async function importProductFromUrl(args) {
     url,
     kind,
     requestedKind: explicitKind,
+    signal,
   })
 
   const [analysis, capture] = await Promise.all([
@@ -1824,9 +1991,11 @@ export async function importProductFromUrl(args) {
       title: source.title,
       model: args?.model,
       language: args?.language,
+      signal,
     }),
     shots,
   ])
+  throwIfAborted(signal)
 
   const draft = mergeAnalysisDraft(fields, analysis, { url, kind })
   if (!isUsableImport(draft)) {
@@ -1838,6 +2007,7 @@ export async function importProductFromUrl(args) {
       url,
       paths,
       persist: args?.persistScreenshots,
+      signal,
     })
     return { ...draft, ...screenshots }
   }
@@ -1848,6 +2018,7 @@ export async function importProductFromUrl(args) {
     paths,
     fetcher,
     persist: args?.persistProductImages,
+    signal,
   })
   return { ...draft, ...gallery }
 }

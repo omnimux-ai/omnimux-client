@@ -19,6 +19,7 @@ export function resolveAssetsPaths(opts = {}) {
   const home = resolveDshHome(opts.homeDir, opts.env)
   const dir = join(home, 'omnimux', 'assets')
   return {
+    trustedRoot: home,
     dir,
     mappingsFile: join(dir, 'mappings.json'),
     libraryFile: join(dir, 'library.json'),

@@ -5,13 +5,14 @@ import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 
 /**
  * @param {string} path
- * @param {{ method?: string, body?: unknown }} [opts]
+ * @param {{ method?: string, body?: unknown, signal?: AbortSignal }} [opts]
  */
 export async function productsRequest(path, opts = {}) {
   const response = await fetch(path, {
     method: opts.method ?? 'GET',
     headers: opts.body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    ...(opts.signal ? { signal: opts.signal } : {}),
   })
   let json = {}
   try {
@@ -91,11 +92,13 @@ export function isHttpUrl(value) {
  * the dialog stays the only writer.
  * @param {string} url
  * @param {'physical' | 'digital'} [kind]
+ * @param {{ signal?: AbortSignal }} [opts]
  */
-export function importFromLink(url, kind) {
+export function importFromLink(url, kind, opts = {}) {
   return productsRequest('/omnimux/products/import-from-link', {
     method: 'POST',
     body: kind === 'digital' || kind === 'physical' ? { url, kind } : { url },
+    signal: opts?.signal,
   })
 }
 

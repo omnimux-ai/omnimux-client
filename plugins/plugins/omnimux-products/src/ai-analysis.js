@@ -712,7 +712,9 @@ export async function analyzeLandingPage(input) {
       label: digital ? '数字商品品牌策略分析' : '实物商品链接信息提取',
       ownerPlugin: 'omnimux-products',
       targetId: url || kind,
-      inputFingerprint,
+      // Omit dedup fingerprint when caller attaches an AbortSignal so cancelling
+      // one HTTP import never cancels or stalls a concurrent identical import.
+      ...(input?.signal ? {} : { inputFingerprint }),
       ...(requestedModel ? { model: requestedModel } : {}),
       maxTokens: digital ? MAX_TOKENS_DIGITAL : MAX_TOKENS_PHYSICAL,
       ...(input?.signal ? { signal: input.signal } : {}),

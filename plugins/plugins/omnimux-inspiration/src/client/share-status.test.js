@@ -168,10 +168,10 @@ describe('share status — cloud entries never render an upload step', () => {
     const skipped = { share_status: 'done', share_media_skipped: 'video' }
     assert.equal(
       shareMediaNotice(skipped, t),
-      '云端视频素材当前不可访问（上游存储问题，工单 No. 257），本次仅分享封面与文案',
+      '云端视频暂不可访问，本次仅分享封面与文案',
     )
-    assert.match(shareMediaNotice({ share_media_skipped: 'image' }, t), /云端图片素材当前不可访问/)
-    assert.match(shareMediaNotice(skipped, (key) => t(key, en)), /cloud video asset is not reachable/)
+    assert.match(shareMediaNotice({ share_media_skipped: 'image' }, t), /云端图片暂不可访问/)
+    assert.match(shareMediaNotice(skipped, (key) => t(key, en)), /Cloud video is unavailable right now/)
 
     // Nothing to say when nothing was dropped.
     assert.equal(shareMediaNotice({}, t), '')

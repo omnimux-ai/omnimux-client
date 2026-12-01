@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, ConfirmModal, Divider, EmptyState, FilterBar, IconButton, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
-import { ChatIcon, GridIcon, ImportIcon, ListIcon, PlusIcon } from './icons.jsx'
+import { ChatIcon, GridIcon, ListIcon, PlusIcon } from './icons.jsx'
 import { AddAssetDialog, ASSET_TYPE_KEYS } from './AddAssetDialog.jsx'
 import { AssetBrowse } from './AssetBrowse.jsx'
 import { AssetGrid } from './AssetGrid.jsx'
@@ -72,20 +72,19 @@ function AssetsActionRow(props) {
       </div>
     )
   }
+  if (sourceTab === 'cloud') {
+    return null
+  }
   const onAdd = () => {
     feed.setCreating(feed.filterType || 'character')
     feed.setFormError('')
-  }
-  const onImport = () => {
-    feed.setError(t('import.notice'))
-    setTimeout(() => feed.setError(''), 3000)
   }
 
   return (
     <div className="omnimux-assets-action-row">
       {sourceTab === 'product' ? (
         <>
-          <CreateProductMenu t={t} onSelect={onOpenCreateProduct} label="添加产品" />
+          <CreateProductMenu t={t} onSelect={onOpenCreateProduct} label={t('product.create')} />
           <Button
             variant="secondary"
             leadingIcon={<ChatIcon />}
@@ -101,14 +100,9 @@ function AssetsActionRow(props) {
           </Button>
         </>
       ) : (
-        <>
-          <Button variant="primary" leadingIcon={<PlusIcon />} onClick={onAdd}>
-            {t('add.button')}
-          </Button>
-          <Button variant="outline" leadingIcon={<ImportIcon />} onClick={onImport}>
-            {t('import.button')}
-          </Button>
-        </>
+        <Button variant="primary" leadingIcon={<PlusIcon />} onClick={onAdd}>
+          {t('add.button')}
+        </Button>
       )}
     </div>
   )
@@ -216,9 +210,9 @@ function AssetsFilterBar(props) {
               onClear={() => feed.setQuery('')}
             />
           </div>
-          {sourceTab === 'product' ? null : (
+          {sourceTab === 'local' ? (
             <AssetsViewToggle t={t} viewMode={feed.viewMode} onViewModeChange={feed.setViewMode} />
-          )}
+          ) : null}
         </div>
       }
     />
@@ -362,7 +356,32 @@ function AssetsMainView(props) {
 }
 
 function AssetsBody(props) {
-  const { t, productT = t, feed, emptyProps, onPreview, onCloudPreview, cloudSave, sourceTab, visible, productKindTab, productIntent, onProductViewChange, onOpenProductConversation, onEditDetail, onBatchReplicate, generationsSource, generationsType } = props
+  const {
+    t,
+    productT = t,
+    feed,
+    emptyProps,
+    onPreview,
+    onCloudPreview,
+    cloudSave,
+    sourceTab,
+    visible,
+    productKindTab,
+    productIntent,
+    onProductViewChange,
+    onOpenProductConversation,
+    onEditDetail,
+    onBatchReplicate,
+    generationsSource,
+    generationsType,
+    promotedArtifactIds,
+    onPromotedIdsChange,
+    promotingArtifactIds,
+    onPromotingIdsChange,
+    promoteVersionRef,
+    promotedAtVersionRef,
+    inFlightPromoteIdsRef,
+  } = props
   const onOpenAdd = () => {
     feed.setCreating(feed.filterType || 'character')
     feed.setFormError('')
@@ -379,6 +398,13 @@ function AssetsBody(props) {
             filterSource={generationsSource}
             filterType={generationsType}
             onPreview={onPreview}
+            promotedIds={promotedArtifactIds}
+            onPromotedIdsChange={onPromotedIdsChange}
+            promotingIds={promotingArtifactIds}
+            onPromotingIdsChange={onPromotingIdsChange}
+            promoteVersionRef={promoteVersionRef}
+            promotedAtVersionRef={promotedAtVersionRef}
+            inFlightPromoteIdsRef={inFlightPromoteIdsRef}
           />
         </div>
       </div>
@@ -465,11 +491,25 @@ function AddAssetDialogItem(props) {
 function ConfirmRemoveDialogItem(props) {
   const { t, feed } = props
   const { pendingRemove, setPendingRemove, busy, handleConfirmDelete } = feed
+  const isBatch = Array.isArray(pendingRemove.ids)
+    ? pendingRemove.ids.length > 1
+    : Boolean(pendingRemove.isBatch)
   const name = String(pendingRemove.names[0] ?? '')
-  const removeTitle = pendingRemove.isBatch
-    ? t('confirm.deleteSelected').replace('{n}', String(pendingRemove.ids.length))
-    : (t('mapping.removeTitle')?.replace('{name}', name) || t('confirm.deleteTitle').replace('{name}', name))
-  const message = name ? `${t('mapping.removeHint')}（关联资产: ${name}）` : t('mapping.removeHint')
+  const countStr = String(pendingRemove.ids.length)
+  const removeTitle = isBatch
+    ? t('select.removeTitle').replace('{n}', () => countStr)
+    : (t('mapping.removeTitle')?.replace('{name}', () => name) || t('remove.title').replace('{name}', () => name))
+  const batchHint = t('mapping.removeHintBatch')
+  const singleHint = t('mapping.removeHintSingle')
+  const message = isBatch
+    ? (batchHint && batchHint !== 'mapping.removeHintBatch'
+        ? batchHint.replace('{n}', () => countStr)
+        : t('mapping.removeHint'))
+    : (name
+        ? (singleHint && singleHint !== 'mapping.removeHintSingle'
+            ? singleHint.replace('{name}', () => name)
+            : `${t('mapping.removeHint')}（关联资产：${name}）`)
+        : t('mapping.removeHint'))
   return (
     <ConfirmModal
       open
@@ -559,6 +599,11 @@ export function AssetsStage(props) {
     return requested === 'product' ? 'product' : 'local'
   })()
   const [sourceTab, setSourceTab] = useState(requestedSourceTab)
+  useEffect(() => {
+    if (sourceTab !== 'local') {
+      feed.clearSelection?.()
+    }
+  }, [sourceTab, feed.clearSelection])
   const [productKindTab, setProductKindTab] = useState('all')
   /** 交给 ProductTab 就地展开二级页的意图；nonce 用于重复点击同一产品时也能重开。 */
   const [productIntent, setProductIntent] = useState(null)
@@ -570,6 +615,11 @@ export function AssetsStage(props) {
   const [productView, setProductView] = useState(null)
   const [generationsSource, setGenerationsSource] = useState('all')
   const [generationsType, setGenerationsType] = useState('all')
+  const [promotedArtifactIds, setPromotedArtifactIds] = useState(() => new Set())
+  const [promotingArtifactIds, setPromotingArtifactIds] = useState(() => new Set())
+  const promoteVersionRef = useRef(0)
+  const promotedAtVersionRef = useRef(new Map())
+  const inFlightPromoteIdsRef = useRef(new Set())
   // 深链可能在该 Tab 已挂载后才到达（例如 Agent 自动跟随复用已有 Tab）。
   useEffect(() => {
     const requested = tab?.meta?.filterType ?? tab?.view?.filterType
@@ -748,7 +798,7 @@ export function AssetsStage(props) {
           onTypeChange={setGenerationsType}
         />
       ) : null}
-      <AssetsSelectionBar t={t} feed={feed} />
+      {sourceTab === 'local' ? <AssetsSelectionBar t={t} feed={feed} /> : null}
       {feed.error !== '' ? <p className="omnimux-assets-error">{feed.error}</p> : null}
       {cloudSave.notice !== '' ? <p className="omnimux-assets-cloud-notice">{cloudSave.notice}</p> : null}
       </div>
@@ -770,6 +820,13 @@ export function AssetsStage(props) {
         onBatchReplicate={setBatchRecipeAsset}
         generationsSource={generationsSource}
         generationsType={generationsType}
+        promotedArtifactIds={promotedArtifactIds}
+        onPromotedIdsChange={setPromotedArtifactIds}
+        promotingArtifactIds={promotingArtifactIds}
+        onPromotingIdsChange={setPromotingArtifactIds}
+        promoteVersionRef={promoteVersionRef}
+        promotedAtVersionRef={promotedAtVersionRef}
+        inFlightPromoteIdsRef={inFlightPromoteIdsRef}
       />
       <AssetsDialogs
         t={t}

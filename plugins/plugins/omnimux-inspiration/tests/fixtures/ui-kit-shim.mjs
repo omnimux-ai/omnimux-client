@@ -18,6 +18,12 @@ import React from 'react'
 
 const h = React.createElement
 
+export function createPortalSafe(children, container) {
+  if (typeof document === 'undefined' || typeof globalThis.__dshShimPortal !== 'function') return children
+  const target = typeof container === 'function' ? (container() || document.body) : (container || document.body)
+  return target ? globalThis.__dshShimPortal(children, target) : null
+}
+
 // 生产 Button 的 DOM 形状（packages/dsh-ui-kit/src/button/Button.tsx）：
 // <button disabled={disabled||loading} aria-busy={loading} aria-disabled>
 //   <span class="slot" aria-hidden>{icon|spinner}</span>

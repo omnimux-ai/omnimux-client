@@ -38,7 +38,7 @@ describe('Product library integration into Assets stage', () => {
     assert.match(stageJsx, /<CreateProductMenu\b/)
     assert.match(stageJsx, /\{t\('product\.chatButton'\) \|\| '对话中添加'\}/)
     assert.match(stageJsx, /\{t\('add\.button'\)\}/)
-    assert.match(stageJsx, /\{t\('import\.button'\)\}/)
+    assert.doesNotMatch(stageJsx, /\{t\('import\.button'\)\}/)
   })
 
   it('mounts ProductTab under AssetsBody when sourceTab is product', () => {

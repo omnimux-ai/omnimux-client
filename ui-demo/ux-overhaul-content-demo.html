@@ -1,0 +1,850 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-viewport="desktop">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OmniMux Studio：内容与资产四插件 UX 重构交互演示</title>
+  <style>
+    :root {
+      --bg-canvas: #0f1014;
+      --bg-surface: #171921;
+      --bg-elevated: #1f222c;
+      --bg-inset: #13151b;
+      --border-l1: rgba(255, 255, 255, 0.1);
+      --border-l2: rgba(255, 255, 255, 0.18);
+      --text-1: #f4f5f7;
+      --text-2: #a9b0be;
+      --text-3: #767e8f;
+      --brand: #4f7cff;
+      --brand-soft: rgba(79, 124, 255, 0.16);
+      --danger: #f25f5c;
+      --danger-soft: rgba(242, 95, 92, 0.14);
+      --ok: #38b87c;
+      --ok-soft: rgba(56, 184, 124, 0.14);
+      --warn: #e9a23b;
+      --warn-soft: rgba(233, 162, 59, 0.14);
+      --shadow-pop: 0 14px 36px rgba(0, 0, 0, 0.42);
+    }
+
+    html[data-theme="light"] {
+      --bg-canvas: #f3f4f7;
+      --bg-surface: #ffffff;
+      --bg-elevated: #f8f9fc;
+      --bg-inset: #eceff5;
+      --border-l1: rgba(15, 23, 42, 0.1);
+      --border-l2: rgba(15, 23, 42, 0.18);
+      --text-1: #16181f;
+      --text-2: #525969;
+      --text-3: #7e8699;
+      --brand: #2f5cf0;
+      --brand-soft: rgba(47, 92, 240, 0.12);
+      --danger: #d9383a;
+      --danger-soft: rgba(217, 56, 58, 0.1);
+      --ok: #1d8f58;
+      --ok-soft: rgba(29, 143, 88, 0.1);
+      --warn: #b77211;
+      --warn-soft: rgba(183, 114, 17, 0.12);
+      --shadow-pop: 0 12px 32px rgba(15, 23, 42, 0.14);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      background: var(--bg-canvas);
+      color: var(--text-1);
+      line-height: 1.45;
+      overflow-x: hidden;
+    }
+
+    .demo-shell {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 20px 18px 48px;
+      transition: max-width 0.2s ease;
+    }
+
+    html[data-viewport="mobile"] .demo-shell {
+      max-width: 390px;
+      padding: 12px 10px 36px;
+      border-left: 1px dashed var(--border-l2);
+      border-right: 1px dashed var(--border-l2);
+      min-height: 100vh;
+    }
+
+    .topbar, .panel-card, .sub-box {
+      border: 1px solid var(--border-l1);
+      border-radius: 12px;
+      background: var(--bg-surface);
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
+    .topbar-title { font-size: 15px; font-weight: 600; margin: 0; }
+    .topbar-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .tab-btn, .pill-btn, .action-btn {
+      border: 1px solid var(--border-l2);
+      background: var(--bg-elevated);
+      color: var(--text-1);
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+    }
+    .tab-btn[aria-selected="true"], .pill-btn[aria-pressed="true"], .action-btn.primary {
+      background: var(--brand-soft);
+      border-color: var(--brand);
+      color: var(--brand);
+      font-weight: 600;
+    }
+    .action-btn.danger {
+      background: var(--danger-soft);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+    .action-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .panel-card { padding: 16px; margin-bottom: 14px; }
+    .sub-box {
+      padding: 12px;
+      background: var(--bg-inset);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    html[data-viewport="mobile"] .grid-2 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .section-title { font-size: 14px; font-weight: 600; margin: 0; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .badge.before { background: var(--warn-soft); color: var(--warn); }
+    .badge.after { background: var(--ok-soft); color: var(--ok); }
+    .badge.danger { background: var(--danger-soft); color: var(--danger); }
+
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .muted { color: var(--text-2); font-size: 12px; margin: 0; }
+    .hidden { display: none !important; }
+
+    input[type="text"], input[type="number"], textarea, select {
+      width: 100%;
+      border-radius: 8px;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-surface);
+      color: var(--text-1);
+      padding: 7px 10px;
+      font: inherit;
+      font-size: 12.5px;
+    }
+    label.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-2); }
+    .input-with-unit { display: flex; align-items: center; gap: 6px; }
+    .input-with-unit > input { flex: 1; min-width: 0; }
+    .unit-tag { font-size: 12px; color: var(--text-2); flex: none; }
+
+    .notice {
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-surface);
+    }
+    .notice.error { border-color: var(--danger); background: var(--danger-soft); color: var(--danger); }
+    .notice.ok { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+    .notice.info { border-color: var(--brand); background: var(--brand-soft); color: var(--text-1); }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-l1);
+      overflow-x: auto;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 40;
+    }
+    .modal-card {
+      width: min(400px, 100%);
+      border-radius: 12px;
+      border: 1px solid var(--border-l2);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-pop);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal-title { font-size: 14px; font-weight: 600; margin: 0; }
+  </style>
+</head>
+<body>
+  <div class="demo-shell">
+    <header class="topbar">
+      <h1 class="topbar-title">OmniMux 内容与资产域 4 插件 UX 重构交互对照演示</h1>
+      <div class="topbar-controls">
+        <button type="button" class="pill-btn" id="btnMode" aria-pressed="true">重构后视图</button>
+        <button type="button" class="pill-btn" id="btnTheme" aria-pressed="false">主题：深色</button>
+        <button type="button" class="pill-btn" id="btnViewport" aria-pressed="false">视口：1280px</button>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="插件演示页签">
+      <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="inspiration">灵感社区</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="assets">资产库</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="products">产品库</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="browser">浏览器连接</button>
+    </nav>
+
+    <section class="panel-card" data-panel="inspiration">
+      <div class="section-head">
+        <h2 class="section-title" id="inspTitle">灵感社区</h2>
+        <span class="badge after" data-role="modeBadge">重构后</span>
+      </div>
+      <div class="grid-2">
+        <div class="sub-box">
+          <div class="row-between">
+            <select id="inspSort" aria-label="排序">
+              <option value="hot">热门</option>
+              <option value="views">sort.views</option>
+            </select>
+            <button type="button" class="action-btn" id="btnInspError">模拟收藏失败</button>
+          </div>
+          <div id="inspToast" class="notice hidden"></div>
+          <div class="row-between">
+            <button type="button" class="action-btn" id="btnMarkDone">标为已处理</button>
+            <button type="button" class="action-btn" id="btnDeconstructFail">模拟 AI 拆解失败</button>
+          </div>
+          <div id="inspRivalBanner" class="notice hidden"></div>
+        </div>
+        <div class="sub-box">
+          <p class="muted" id="inspShareMsg"></p>
+          <div class="row-between">
+            <span class="muted" id="inspImportHint"></span>
+            <button type="button" class="action-btn" id="btnOpenImport">导入灵感弹窗</button>
+          </div>
+          <div class="row-between">
+            <span class="muted" id="inspClipSummary"></span>
+            <button type="button" class="action-btn" id="btnClipAction">带入新会话</button>
+          </div>
+          <div id="inspClipResult" class="notice hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel-card hidden" data-panel="assets">
+      <div class="section-head">
+        <h2 class="section-title" id="assetsStageTitle">资产库</h2>
+        <span class="badge after" data-role="modeBadge">重构后</span>
+      </div>
+      <div class="row" style="margin-bottom:10px;">
+        <button type="button" class="pill-btn" id="assetsTabLocal" aria-pressed="true">本地资产</button>
+        <button type="button" class="pill-btn" id="assetsTabCloud" aria-pressed="false">公共</button>
+        <button type="button" class="pill-btn" id="assetsTabGen" aria-pressed="false">AI生成</button>
+      </div>
+      <div class="grid-2">
+        <div class="sub-box" id="assetsToolbarBox"></div>
+        <div class="sub-box" id="assetsBodyBox"></div>
+      </div>
+    </section>
+
+    <section class="panel-card hidden" data-panel="products">
+      <div class="section-head">
+        <h2 class="section-title" id="prodStageTitle">产品库</h2>
+        <span class="badge after" data-role="modeBadge">重构后</span>
+      </div>
+      <div class="grid-2">
+        <div class="sub-box">
+          <label class="field">
+            <span>核心沟通要点（每行一项：按 Enter 换行不应被吞掉）</span>
+            <textarea id="prodDosInput" rows="3"></textarea>
+          </label>
+          <div class="row">
+            <label class="field" style="flex:1; min-width:120px;">
+              <span>切入角度优先级</span>
+              <select id="prodPriority"></select>
+            </label>
+            <label class="field" style="flex:1; min-width:120px;">
+              <span>受众占比</span>
+              <div class="input-with-unit">
+                <input type="number" id="prodSegmentPct" min="0" max="100" value="35" placeholder="占比" aria-label="受众占比" />
+                <span class="unit-tag">%</span>
+              </div>
+            </label>
+          </div>
+          <label class="field">
+            <span>解析填充的商品名称</span>
+            <input type="text" id="prodNameInput" placeholder="等待链接解析自动填充" />
+          </label>
+        </div>
+        <div class="sub-box">
+          <div class="row-between">
+            <span class="muted" id="prodSectionName">链接导入</span>
+          </div>
+          <label class="field">
+            <span>商品详情页链接</span>
+            <input type="url" id="prodImportUrl" value="https://shop.example.com/product/serum" placeholder="粘贴商品或 SaaS 官网链接" />
+          </label>
+          <div class="row">
+            <button type="button" class="action-btn primary" id="btnUrlImport">从链接导入</button>
+            <button type="button" class="action-btn" id="btnUrlCancel">取消导入</button>
+            <button type="button" class="action-btn" id="btnUrlComplete">完成解析</button>
+          </div>
+          <div id="prodImportStatus" class="muted"></div>
+          <div class="row-between">
+            <span class="muted" id="prodAngleCount">角度数量：10 / 10</span>
+            <button type="button" class="action-btn" id="btnAddAngle">添加角度</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel-card hidden" data-panel="browser">
+      <div class="section-head">
+        <h2 class="section-title">浏览器配对</h2>
+        <span class="badge after" data-role="modeBadge">重构后</span>
+      </div>
+      <div class="grid-2">
+        <div class="sub-box" id="browserSettingsBox"></div>
+        <div class="sub-box" id="browserPairingBox"></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop hidden" id="demoModal" role="dialog" aria-modal="true" aria-labelledby="demoModalTitle">
+    <div class="modal-card">
+      <h3 class="modal-title" id="demoModalTitle"></h3>
+      <p class="muted" id="demoModalBody"></p>
+      <label class="field hidden" id="demoModalField">
+        <span id="demoModalFieldLabel">帖子链接</span>
+        <input type="url" id="demoModalInput" />
+      </label>
+      <div class="row" style="justify-content:flex-end;">
+        <button type="button" class="action-btn" id="btnModalCancel">取消</button>
+        <button type="button" class="action-btn danger" id="btnModalConfirm">移除所选项</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const state = {
+        mode: 'after',
+        theme: 'dark',
+        viewport: 'desktop',
+        assetsTab: 'local',
+        assetsLocalCount: 3,
+        assetsGenStage: 'error',
+        assetsPromoted: false,
+        inspDone: false,
+        inspClipSent: false,
+        lastImportUrl: 'https://www.tiktok.com/@stale-demo/video/999',
+        browserState: 'disconnected',
+        browserAddrOpen: true,
+        browserCopied: false,
+        browserCopyFallback: false,
+        pairMode: 'pending',
+        pairBusy: false,
+        pairResult: '',
+        pairTone: 'info',
+        prodLoading: false,
+      };
+
+      const btnMode = document.getElementById('btnMode');
+      const btnTheme = document.getElementById('btnTheme');
+      const btnViewport = document.getElementById('btnViewport');
+      const modal = document.getElementById('demoModal');
+      const modalField = document.getElementById('demoModalField');
+      const modalFieldLabel = document.getElementById('demoModalFieldLabel');
+      const modalInput = document.getElementById('demoModalInput');
+      let modalConfirmCb = null;
+      let modalCloseCb = null;
+
+      function openModal(title, body, confirmLabel, onConfirm, inputOpts = null) {
+        document.getElementById('demoModalTitle').textContent = title;
+        document.getElementById('demoModalBody').textContent = body;
+        document.getElementById('btnModalConfirm').textContent = confirmLabel;
+        if (inputOpts) {
+          modalField.classList.remove('hidden');
+          modalFieldLabel.textContent = inputOpts.label || '帖子链接';
+          modalInput.placeholder = inputOpts.placeholder || '';
+          modalInput.value = inputOpts.value || '';
+        } else {
+          modalField.classList.add('hidden');
+          modalInput.value = '';
+        }
+        modalConfirmCb = onConfirm;
+        modalCloseCb = inputOpts?.onClose || null;
+        modal.classList.remove('hidden');
+      }
+      function closeModal() {
+        if (modalCloseCb) modalCloseCb(modalInput.value);
+        modal.classList.add('hidden');
+        modalField.classList.add('hidden');
+        modalConfirmCb = null;
+        modalCloseCb = null;
+      }
+      document.getElementById('btnModalCancel').addEventListener('click', closeModal);
+      document.getElementById('btnModalConfirm').addEventListener('click', () => {
+        if (modalConfirmCb) modalConfirmCb(modalInput.value);
+        closeModal();
+      });
+
+      function renderInspiration() {
+        const isAfter = state.mode === 'after';
+        const sortSel = document.getElementById('inspSort');
+        sortSel.options[1].text = isAfter ? '播放量' : 'sort.views';
+        document.getElementById('inspShareMsg').textContent = isAfter
+          ? '云端视频暂不可访问，本次仅分享封面与文案'
+          : '云端视频素材当前不可访问（上游存储问题，旧版暴露内部追踪编号），本次仅分享封面与文案';
+        document.getElementById('inspImportHint').textContent = isAfter
+          ? '支持平台：TikTok、Instagram、YouTube、X、抖音、小红书（重开清空旧链接）'
+          : '占位含未支持的 Facebook / Threads，且关闭重开残留上次 URL';
+        document.getElementById('inspClipSummary').textContent = isAfter
+          ? '视频片段默认 0 - 15 秒，可直接带入新会话'
+          : '起止秒数初始为空，未手填前「带入新会话」被禁用';
+        document.getElementById('btnClipAction').disabled = !isAfter;
+        const clipRes = document.getElementById('inspClipResult');
+        if (isAfter && state.inspClipSent) {
+          clipRes.classList.remove('hidden');
+          clipRes.textContent = '已将 0 - 15 秒视频片段草稿带入新会话（不自动发送）';
+        } else {
+          clipRes.classList.add('hidden');
+          clipRes.textContent = '';
+        }
+        const doneBtn = document.getElementById('btnMarkDone');
+        doneBtn.textContent = isAfter
+          ? (state.inspDone ? '取消已处理' : '标为已处理')
+          : (state.inspDone ? '已处理（无法撤销）' : '标为已处理');
+      }
+
+      document.getElementById('btnInspError').addEventListener('click', () => {
+        const el = document.getElementById('inspToast');
+        el.classList.remove('hidden');
+        if (state.mode === 'after') {
+          el.className = 'notice error';
+          el.textContent = '[!] 更新收藏状态失败，请重试';
+        } else {
+          el.className = 'notice';
+          el.textContent = '[✓] 更新收藏状态失败，请重试（误用成功打钩图标）';
+        }
+      });
+
+      document.getElementById('btnMarkDone').addEventListener('click', () => {
+        if (state.mode === 'before' && state.inspDone) return;
+        state.inspDone = !state.inspDone;
+        const banner = document.getElementById('inspRivalBanner');
+        if (state.mode === 'before') {
+          banner.className = 'notice';
+          banner.textContent = '已标记为已处理（持久横幅推挤下方列表）';
+          banner.classList.remove('hidden');
+        } else {
+          banner.classList.add('hidden');
+        }
+        renderInspiration();
+      });
+
+      document.getElementById('btnDeconstructFail').addEventListener('click', () => {
+        const banner = document.getElementById('inspRivalBanner');
+        banner.className = 'notice error';
+        banner.textContent = state.mode === 'after'
+          ? '拆解失败，请稍后重试'
+          : '添加到会话失败，请稍后重试（错用收藏/添加报错）';
+        banner.classList.remove('hidden');
+      });
+
+      document.getElementById('btnOpenImport').addEventListener('click', () => {
+        const isAfter = state.mode === 'after';
+        openModal(
+          '导入灵感',
+          isAfter
+            ? '每次打开已自动清空上次链接，并仅提示实际支持的平台。'
+            : '保留上次关闭前的 URL 与报错，且占位提示含不支持的 Facebook / Threads。',
+          '开始导入',
+          (value) => {
+            if (!isAfter && typeof value === 'string' && value.trim()) {
+              state.lastImportUrl = value.trim();
+            }
+          },
+          {
+            label: '帖子链接',
+            placeholder: isAfter
+              ? '粘贴 TikTok / Instagram / YouTube / X / 抖音 / 小红书 链接'
+              : '粘贴 TikTok / Instagram / Facebook / Threads 链接',
+            value: isAfter ? '' : state.lastImportUrl,
+            onClose: (value) => {
+              if (!isAfter && typeof value === 'string') {
+                state.lastImportUrl = value;
+              }
+            },
+          },
+        );
+      });
+
+      document.getElementById('btnClipAction').addEventListener('click', () => {
+        if (state.mode !== 'after') return;
+        state.inspClipSent = !state.inspClipSent;
+        renderInspiration();
+      });
+
+      function renderAssets() {
+        const isAfter = state.mode === 'after';
+        document.getElementById('assetsStageTitle').textContent = isAfter ? '资产库' : '资产中心';
+        ['local', 'cloud', 'gen'].forEach((k) => {
+          const btn = document.getElementById(`assetsTab${k[0].toUpperCase()}${k.slice(1)}`);
+          btn.setAttribute('aria-pressed', String(state.assetsTab === k));
+        });
+        const toolbar = document.getElementById('assetsToolbarBox');
+        const body = document.getElementById('assetsBodyBox');
+        if (!isAfter) {
+          toolbar.innerHTML =
+            '<div class="row"><button type="button" class="action-btn primary">添加资产</button>' +
+            '<button type="button" class="action-btn" id="btnFakeImport">导入资产包</button>' +
+            '<span class="muted">网格 / 列表切换（在公共与AI生成无效）</span></div>' +
+            '<div id="assetsFakeNotice" class="muted"></div>';
+          document.getElementById('btnFakeImport').addEventListener('click', () => {
+            document.getElementById('assetsFakeNotice').textContent = '错误：导入资产包功能即将上线';
+          });
+          body.innerHTML = '<div class="muted">批量删除标题：confirm.deleteSelected（关联资产: 角色1）<br>AI 生成「设为资产」传无效 type="material" 且 files=[]</div>';
+        } else {
+          const showViewToggle = state.assetsTab === 'local';
+          toolbar.innerHTML = state.assetsTab === 'cloud'
+            ? '<p class="muted">公共目录为只读浏览，不显示本地创建/伪导入入口及无效视图切换</p>'
+            : (state.assetsTab === 'gen'
+              ? '<div class="row"><button type="button" class="action-btn primary">去生成</button><span class="badge after">筛选：全部</span></div>'
+              : '<div class="row-between"><button type="button" class="action-btn primary">添加资产</button>' +
+                (showViewToggle ? '<span class="muted">网格 / 列表切换仅在本地资产呈现</span>' : '') + '</div>');
+
+          if (state.assetsTab === 'gen') {
+            if (state.assetsGenStage === 'error') {
+              body.innerHTML =
+                '<div class="notice error">加载生成物失败，请重试</div>' +
+                '<div class="row"><button type="button" class="action-btn" id="btnGenRetry">重试</button></div>';
+              document.getElementById('btnGenRetry').addEventListener('click', () => {
+                state.assetsGenStage = 'skeleton';
+                renderAssets();
+                window.setTimeout(() => {
+                  state.assetsGenStage = 'ready';
+                  renderAssets();
+                }, 80);
+              });
+            } else if (state.assetsGenStage === 'skeleton') {
+              body.innerHTML = '<div class="muted" id="genRetryStatus">正在加载 AI 生成记录（骨架屏占位）…</div>';
+            } else {
+              body.innerHTML =
+                '<div class="row-between">' +
+                '<span class="muted" id="genRetryStatus">海边防晒精修图.png（通过 artifact_id 校验并复制真实文件）</span>' +
+                `<button type="button" class="action-btn primary" id="btnPromoteArtifact" ${state.assetsPromoted ? 'disabled' : ''}>${state.assetsPromoted ? '已是资产' : '设为资产'}</button>` +
+                '</div>' +
+                '<div class="row"><button type="button" class="action-btn" id="btnGenReloadFail">模拟刷新失败</button></div>';
+              document.getElementById('btnPromoteArtifact').addEventListener('click', () => {
+                if (state.assetsPromoted) return;
+                state.assetsPromoted = true;
+                state.assetsLocalCount += 1;
+                renderAssets();
+              });
+              document.getElementById('btnGenReloadFail').addEventListener('click', () => {
+                state.assetsGenStage = 'error';
+                renderAssets();
+              });
+            }
+          } else if (state.assetsTab === 'cloud') {
+            body.innerHTML = '<div class="row-between"><span class="muted">公共资产仅支持预览与加入对话，无本地删除或批量删除动作</span></div>';
+          } else {
+            body.innerHTML =
+              `<div class="row-between"><span class="muted" id="assetsLocalCount">当前本地资产：${state.assetsLocalCount} 项</span>` +
+              `<div class="row"><button type="button" class="action-btn danger" id="btnAssetsBatchDel" ${state.assetsLocalCount < 2 ? 'disabled' : ''}>删除已选 2 项</button>` +
+              '<button type="button" class="action-btn" id="btnAssetsResetCount">重置数量</button></div></div>';
+            document.getElementById('btnAssetsBatchDel').addEventListener('click', () => {
+              openModal('确认从资产库移除这 2 项？', '仅从资产库移除引用，本地磁盘源文件不受影响。', '删除资产', () => {
+                state.assetsLocalCount = Math.max(0, state.assetsLocalCount - 2);
+                renderAssets();
+              });
+            });
+            document.getElementById('btnAssetsResetCount').addEventListener('click', () => {
+              state.assetsLocalCount = 3;
+              renderAssets();
+            });
+          }
+        }
+      }
+
+      ['local', 'cloud', 'gen'].forEach((k) => {
+        document.getElementById(`assetsTab${k[0].toUpperCase()}${k.slice(1)}`).addEventListener('click', () => {
+          state.assetsTab = k;
+          renderAssets();
+        });
+      });
+
+      const dosInput = document.getElementById('prodDosInput');
+      dosInput.value = '突出 3 秒对比\n强调零添加配方';
+      dosInput.addEventListener('input', () => {
+        if (state.mode === 'before') {
+          dosInput.value = dosInput.value.split('\n').map((s) => s.trim()).filter(Boolean).join('\n');
+        }
+      });
+
+      function renderProducts() {
+        const isAfter = state.mode === 'after';
+        document.getElementById('prodStageTitle').textContent = isAfter ? '产品库' : '商品与产品库';
+        document.getElementById('prodSectionName').textContent = isAfter ? '链接导入' : '链接投放';
+        const pri = document.getElementById('prodPriority');
+        pri.innerHTML = '';
+        for (let i = 1; i <= 5; i += 1) {
+          const opt = document.createElement('option');
+          opt.value = String(i);
+          opt.textContent = isAfter ? (i === 1 ? '优先级 1（最高）' : `优先级 ${i}`) : String(i);
+          pri.appendChild(opt);
+        }
+        document.getElementById('btnAddAngle').disabled = isAfter;
+        const btnImport = document.getElementById('btnUrlImport');
+        const btnCancel = document.getElementById('btnUrlCancel');
+        const btnComplete = document.getElementById('btnUrlComplete');
+        const urlEl = document.getElementById('prodImportUrl');
+        urlEl.disabled = state.prodLoading;
+        btnImport.disabled = state.prodLoading || !urlEl.value.trim();
+        btnCancel.style.display = isAfter && state.prodLoading ? 'inline-flex' : 'none';
+        btnComplete.style.display = state.prodLoading ? 'inline-flex' : 'none';
+        document.getElementById('prodImportStatus').textContent = state.prodLoading
+          ? '正在解析商品链接…'
+          : (isAfter ? '' : '解析成功，已自动填入目标项（冗余成功播报）');
+      }
+
+      document.getElementById('prodImportUrl').addEventListener('input', renderProducts);
+      document.getElementById('btnUrlImport').addEventListener('click', () => {
+        state.prodLoading = true;
+        renderProducts();
+      });
+      document.getElementById('btnUrlCancel').addEventListener('click', () => {
+        state.prodLoading = false;
+        renderProducts();
+      });
+      document.getElementById('btnUrlComplete').addEventListener('click', () => {
+        state.prodLoading = false;
+        document.getElementById('prodNameInput').value = '清透轻薄防晒乳 50ml';
+        renderProducts();
+      });
+
+      function renderBrowser() {
+        const isAfter = state.mode === 'after';
+        const sBox = document.getElementById('browserSettingsBox');
+        const pBox = document.getElementById('browserPairingBox');
+        const demoBridgeAddr = 'ws://127.0.0.1:39001/ext/bridge';
+        if (!isAfter) {
+          sBox.innerHTML = '<div class="muted">浏览器桥地址（无实时连接状态、无错误重试）</div>' +
+            `<div class="mono">${demoBridgeAddr}</div>` +
+            '<div class="row"><button type="button" class="action-btn">复制</button></div>';
+          pBox.innerHTML = '<div class="muted">配对页（过期态仍渲染可用按钮，接口报错也假提示已授权）</div>' +
+            '<div class="mono">授权码：——————</div>' +
+            '<div class="row"><button type="button" class="action-btn primary" id="btnFakePairApprove">确认授权</button></div>' +
+            '<div id="pairFakeRes" class="muted"></div>';
+          document.getElementById('btnFakePairApprove').addEventListener('click', () => {
+            document.getElementById('pairFakeRes').textContent = '✓ 已授权（实际后台返回 404 已过期！）';
+          });
+        } else {
+          const isError = state.browserState === 'error';
+          const isConnected = state.browserState === 'connected';
+          const badgeClass = isConnected ? 'after' : 'before';
+          const badgeLabel = isError
+            ? '浏览器扩展：连接状态不可用'
+            : `浏览器扩展：${isConnected ? '已连接' : '未连接'}`;
+          sBox.innerHTML = `<div class="row-between"><span class="badge ${badgeClass}">${badgeLabel}</span>` +
+            '<div class="row"><button type="button" class="action-btn" id="btnBrowserStateCycle">切换状态</button></div></div>' +
+            (isError
+              ? '<div class="notice error row-between"><span>暂时无法读取连接状态</span><button type="button" class="action-btn" id="btnBrowserRetry">重试</button></div>'
+              : '') +
+            `<button type="button" class="action-btn" id="btnToggleAdv" aria-expanded="${state.browserAddrOpen}">高级连接地址</button>` +
+            (state.browserAddrOpen
+              ? `<div class="row-between"><span class="mono">${demoBridgeAddr}</span>` +
+                '<div class="row">' +
+                `<button type="button" class="action-btn" id="btnBrowserCopy">${state.browserCopied ? '已复制' : '复制'}</button>` +
+                '<button type="button" class="action-btn" id="btnToggleCopyFail">模拟剪贴板受限</button>' +
+                '</div></div>' +
+                (state.browserCopyFallback ? '<div class="notice info">已选中地址，请按 Ctrl/⌘+C 复制</div>' : '')
+              : '');
+          document.getElementById('btnBrowserStateCycle').addEventListener('click', () => {
+            const order = ['disconnected', 'connected', 'error'];
+            const next = order[(order.indexOf(state.browserState) + 1) % order.length];
+            state.browserState = next;
+            state.browserAddrOpen = next !== 'connected';
+            state.browserCopyFallback = false;
+            renderBrowser();
+          });
+          const retryBtn = document.getElementById('btnBrowserRetry');
+          if (retryBtn) {
+            retryBtn.addEventListener('click', () => {
+              state.browserState = 'connected';
+              state.browserAddrOpen = false;
+              renderBrowser();
+            });
+          }
+          document.getElementById('btnToggleAdv').addEventListener('click', () => {
+            state.browserAddrOpen = !state.browserAddrOpen;
+            if (!state.browserAddrOpen) state.browserCopyFallback = false;
+            renderBrowser();
+          });
+          const copyBtn = document.getElementById('btnBrowserCopy');
+          if (copyBtn) {
+            copyBtn.addEventListener('click', () => {
+              state.browserCopied = true;
+              state.browserCopyFallback = false;
+              renderBrowser();
+            });
+          }
+          const copyFailBtn = document.getElementById('btnToggleCopyFail');
+          if (copyFailBtn) {
+            copyFailBtn.addEventListener('click', () => {
+              state.browserCopied = false;
+              state.browserCopyFallback = true;
+              renderBrowser();
+            });
+          }
+
+          pBox.innerHTML =
+            '<div class="row-between"><span class="muted">配对状态预览</span>' +
+            `<button type="button" class="action-btn" id="btnTogglePairMode">${state.pairMode === 'pending' ? '切换为已过期' : '切换为待授权'}</button></div>` +
+            (state.pairMode === 'expired'
+              ? '<div class="notice error">此配对请求已过期，请在浏览器扩展中重新发起（无误触按钮，支持亮/暗双主题）</div>'
+              : '<div class="mono">授权码：842-915（待授权）</div>' +
+                '<div class="row">' +
+                `<button type="button" class="action-btn primary" id="btnPairApprove" ${state.pairBusy ? 'disabled' : ''}>确认授权</button>` +
+                `<button type="button" class="action-btn" id="btnPairCancel" ${state.pairBusy ? 'disabled' : ''}>取消授权</button>` +
+                `<button type="button" class="action-btn" id="btnPairFailResolve" ${state.pairBusy ? '' : 'disabled'}>模拟 403 失败</button>` +
+                '</div>' +
+                (state.pairResult ? `<div id="pairRealErr" class="notice ${state.pairTone || 'info'}">${state.pairResult}</div>` : ''));
+          document.getElementById('btnTogglePairMode').addEventListener('click', () => {
+            state.pairMode = state.pairMode === 'pending' ? 'expired' : 'pending';
+            state.pairBusy = false;
+            state.pairResult = '';
+            state.pairTone = 'info';
+            renderBrowser();
+          });
+          const approveBtn = document.getElementById('btnPairApprove');
+          const cancelBtn = document.getElementById('btnPairCancel');
+          const failResolveBtn = document.getElementById('btnPairFailResolve');
+          if (approveBtn && cancelBtn && failResolveBtn) {
+            approveBtn.addEventListener('click', () => {
+              state.pairBusy = true;
+              state.pairResult = '正在校验授权，双按钮同步禁用防重复提交…';
+              state.pairTone = 'info';
+              renderBrowser();
+            });
+            cancelBtn.addEventListener('click', () => {
+              state.pairBusy = false;
+              state.pairResult = '已取消本次配对请求';
+              state.pairTone = 'info';
+              renderBrowser();
+            });
+            failResolveBtn.addEventListener('click', () => {
+              state.pairBusy = false;
+              state.pairResult = '授权请求未通过校验（403），保留当前页面与按钮供重试';
+              state.pairTone = 'error';
+              renderBrowser();
+            });
+          }
+        }
+      }
+
+      function renderAll() {
+        const isAfter = state.mode === 'after';
+        btnMode.textContent = `${isAfter ? '重构后视图' : '重构前视图'}`;
+        btnMode.setAttribute('aria-pressed', String(isAfter));
+        document.querySelectorAll('[data-role="modeBadge"]').forEach((el) => {
+          el.textContent = isAfter ? '重构后' : '重构前';
+          el.className = `badge ${isAfter ? 'after' : 'before'}`;
+        });
+        renderInspiration();
+        renderAssets();
+        renderProducts();
+        renderBrowser();
+      }
+
+      btnMode.addEventListener('click', () => {
+        state.mode = state.mode === 'after' ? 'before' : 'after';
+        renderAll();
+      });
+      btnTheme.addEventListener('click', () => {
+        state.theme = state.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', state.theme);
+        btnTheme.textContent = `主题：${state.theme === 'dark' ? '深色' : '浅色'}`;
+        btnTheme.setAttribute('aria-pressed', String(state.theme === 'light'));
+      });
+      btnViewport.addEventListener('click', () => {
+        state.viewport = state.viewport === 'desktop' ? 'mobile' : 'desktop';
+        document.documentElement.setAttribute('data-viewport', state.viewport);
+        btnViewport.textContent = `视口：${state.viewport === 'desktop' ? '1280px' : '390px'}`;
+        btnViewport.setAttribute('aria-pressed', String(state.viewport === 'mobile'));
+      });
+
+      document.querySelectorAll('[role="tab"]').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const target = tab.dataset.tab;
+          document.querySelectorAll('[role="tab"]').forEach((t) => {
+            t.setAttribute('aria-selected', String(t === tab));
+          });
+          document.querySelectorAll('[data-panel]').forEach((panel) => {
+            panel.classList.toggle('hidden', panel.dataset.panel !== target);
+          });
+        });
+      });
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
