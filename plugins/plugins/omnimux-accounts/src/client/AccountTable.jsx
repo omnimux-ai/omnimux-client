@@ -157,7 +157,7 @@ export function AccountTable(props) {
                           size="xs"
                           className="omnimux-accounts-reauth-btn"
                           disabled={disabled}
-                          onClick={() => { onReauthorize(platform) }}
+                          onClick={() => { onReauthorize(platform, id) }}
                         >
                           {t('action.reauthorize')}
                         </Button>
@@ -180,7 +180,7 @@ export function AccountTable(props) {
                 </TableCell>
                 <TableCell>
                   <span className="omnimux-accounts-cellmenu">
-                    <AccountMenu t={t} name={name} disabled={disabled} needsReauth={needsReauth} onReauthorize={needsReauth && typeof onReauthorize === 'function' ? () => { onReauthorize(platform) } : undefined} onDisconnect={() => { onDisconnect(id, name) }} />
+                    <AccountMenu t={t} name={name} disabled={disabled} needsReauth={needsReauth} onReauthorize={needsReauth && typeof onReauthorize === 'function' ? () => { onReauthorize(platform, id) } : undefined} onDisconnect={() => { onDisconnect(id, name) }} />
                   </span>
                 </TableCell>
               </TableRow>

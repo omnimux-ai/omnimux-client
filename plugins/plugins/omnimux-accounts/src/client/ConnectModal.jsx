@@ -33,8 +33,9 @@ function mapConnectError(t, status, rawMessage = '') {
  *   t: (key: string) => string,
  *   accounts?: Array<Record<string, unknown>>,
  *   initialPlatform?: string,
- *   watchConnect: (platform: string, onChange: (row: Record<string, unknown> | null) => void) => () => void,
- *   verifyConnect?: (platform: string, baselineById: ReturnType<typeof snapshotConnectBaseline>, baselineCount: number) => Promise<{ ok: boolean, detected: boolean, row: Record<string, unknown> | null, status?: number }>,
+ *   targetAccountId?: string,
+ *   watchConnect: (platform: string, onChange: (row: Record<string, unknown> | null) => void, targetAccountId?: string) => () => void,
+ *   verifyConnect?: (platform: string, baselineById: ReturnType<typeof snapshotConnectBaseline>, baselineCount: number, targetAccountId?: string) => Promise<{ ok: boolean, detected: boolean, row: Record<string, unknown> | null, status?: number }>,
  *   onClose: () => void,
  *   onConnected: (row: Record<string, unknown> | null) => void,
  * }} props
@@ -43,6 +44,7 @@ export function ConnectModal({
   t,
   accounts = [],
   initialPlatform = '',
+  targetAccountId = '',
   watchConnect,
   verifyConnect,
   onClose,
@@ -56,27 +58,35 @@ export function ConnectModal({
   const [checkError, setCheckError] = useState('')
   const firstPlatformRef = useRef(null)
   const autoStartedRef = useRef(false)
+  const flowTokenRef = useRef(0)
+  const closedRef = useRef(false)
+  const targetAccountIdRef = useRef('')
   const baselineRef = useRef({ byId: snapshotConnectBaseline(accounts), count: 0 })
   /** @type {import('react').MutableRefObject<(() => void) | null>} */
   const stopRef = useRef(null)
 
   useEffect(() => {
+    closedRef.current = false
     if (initialPlatform !== '' && !autoStartedRef.current) {
       autoStartedRef.current = true
-      void startConnect(initialPlatform)
-      return
+      void startConnect(initialPlatform, targetAccountId)
+    } else {
+      firstPlatformRef.current?.focus()
     }
-    firstPlatformRef.current?.focus()
-  }, [initialPlatform])
-
-  useEffect(() => () => {
-    const stop = stopRef.current
-    stopRef.current = null
-    if (stop) stop()
-  }, [])
+    return () => {
+      closedRef.current = true
+      autoStartedRef.current = false
+      flowTokenRef.current += 1
+      const stop = stopRef.current
+      stopRef.current = null
+      if (stop) stop()
+    }
+  }, [initialPlatform, targetAccountId])
 
   /** Every user-driven exit: stop the poll, hand refresh back to the owner. */
   function handleClose() {
+    closedRef.current = true
+    flowTokenRef.current += 1
     const stop = stopRef.current
     stopRef.current = null
     if (stop) stop()
@@ -85,9 +95,20 @@ export function ConnectModal({
 
   /**
    * @param {string} id
+   * @param {string} [explicitTargetId]
    */
-  async function startConnect(id) {
+  async function startConnect(id, explicitTargetId = '') {
+    if (closedRef.current) return
+    const token = ++flowTokenRef.current
+    const prevStop = stopRef.current
+    stopRef.current = null
+    if (prevStop) prevStop()
+
     const key = String(id || '').toLowerCase()
+    const resolvedTargetId = typeof explicitTargetId === 'string' && explicitTargetId !== ''
+      ? explicitTargetId
+      : (initialPlatform !== '' && key === String(initialPlatform).toLowerCase() ? targetAccountId : '')
+    targetAccountIdRef.current = resolvedTargetId
     baselineRef.current = {
       byId: snapshotConnectBaseline(accounts),
       count: accounts.filter((row) => String(row.platform || '').toLowerCase() === key).length,
@@ -100,6 +121,7 @@ export function ConnectModal({
     setAuthUrl('')
     try {
       const result = await connectAccount(id)
+      if (closedRef.current || token !== flowTokenRef.current) return
       if (result.status === 401) {
         handleClose()
         return
@@ -116,24 +138,28 @@ export function ConnectModal({
       if (url) window.open(url, '_blank', 'noopener,noreferrer')
       setPhase('waiting')
       stopRef.current = watchConnect(id, (row) => {
+        if (closedRef.current || token !== flowTokenRef.current) return
         stopRef.current = null
         onConnected(row)
-      })
+      }, resolvedTargetId)
     } catch (caught) {
+      if (closedRef.current || token !== flowTokenRef.current) return
       setError(mapConnectError(t, undefined, caught instanceof Error ? caught.message : String(caught)))
       setPhase('error')
     }
   }
 
   async function handleCheckDone() {
-    if (checkState === 'checking') return
+    if (checkState === 'checking' || closedRef.current) return
+    const token = flowTokenRef.current
     setCheckState('checking')
     setCheckError('')
     try {
       const base = baselineRef.current
+      const scopedTargetId = targetAccountIdRef.current
       let res
       if (typeof verifyConnect === 'function') {
-        res = await verifyConnect(platform, base.byId, base.count)
+        res = await verifyConnect(platform, base.byId, base.count, scopedTargetId)
       } else {
         const listRes = await listAccounts()
         if (listRes.status === 401) {
@@ -143,10 +169,11 @@ export function ConnectModal({
         } else {
           const body = listRes.body && typeof listRes.body === 'object' ? /** @type {Record<string, unknown>} */ (listRes.body) : {}
           const rows = Array.isArray(body.accounts) ? body.accounts : []
-          const match = findConnectedChange(platform, rows, base.byId, base.count)
+          const match = findConnectedChange(platform, rows, base.byId, base.count, scopedTargetId)
           res = { ok: true, detected: match.detected, row: match.row, status: 200 }
         }
       }
+      if (closedRef.current || token !== flowTokenRef.current) return
       if (res.status === 401) {
         handleClose()
         return
@@ -165,6 +192,7 @@ export function ConnectModal({
       }
       setCheckState('not-detected')
     } catch (caught) {
+      if (closedRef.current || token !== flowTokenRef.current) return
       setCheckState('idle')
       setCheckError(mapConnectError(t, undefined, caught instanceof Error ? caught.message : String(caught)))
     }

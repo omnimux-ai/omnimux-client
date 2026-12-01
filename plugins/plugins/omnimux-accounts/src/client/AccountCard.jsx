@@ -103,13 +103,13 @@ export function AccountCard({
             size="xs"
             className="omnimux-accounts-reauth-btn"
             disabled={disabled}
-            onClick={() => { onReauthorize(platform) }}
+            onClick={() => { onReauthorize(platform, id) }}
           >
             {t('action.reauthorize')}
           </Button>
         ) : null}
       </div>
-      <AccountMenu t={t} name={name} disabled={disabled} needsReauth={needsReauth} onReauthorize={needsReauth && typeof onReauthorize === 'function' ? () => { onReauthorize(platform) } : undefined} onDisconnect={() => { onDisconnect(id, name) }} />
+      <AccountMenu t={t} name={name} disabled={disabled} needsReauth={needsReauth} onReauthorize={needsReauth && typeof onReauthorize === 'function' ? () => { onReauthorize(platform, id) } : undefined} onDisconnect={() => { onDisconnect(id, name) }} />
     </article>
   )
 }

@@ -335,4 +335,246 @@ describe('omnimux-accounts UX overhaul (Issue #432)', () => {
     ui.close()
     globalThis.fetch = prevFetch
   })
+
+  it('findConnectedChange ignores updated_at-only or non-active changes and scopes detection to targetAccountId', () => {
+    const { AccountCard } = loadModule('./AccountCard.jsx')
+    const { AccountTable } = loadModule('./AccountTable.jsx')
+
+    const baseRows = [
+      { id: 'acc-1', platform: 'tiktok', status: 'expired', expires_at: '2026-01-01T00:00:00Z', connected_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', agent_usable: true },
+      { id: 'acc-2', platform: 'tiktok', status: 'expired', expires_at: '2026-01-01T00:00:00Z', connected_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', agent_usable: true },
+    ]
+    const baseline = snapshotConnectBaseline(baseRows)
+
+    // Metadata-only updated_at / agent_usable change must NOT count as connected
+    const metaEdited = [
+      { ...baseRows[0], agent_usable: false, updated_at: '2026-07-01T00:00:00Z' },
+      baseRows[1],
+    ]
+    assert.deepEqual(findConnectedChange('tiktok', metaEdited, baseline, 2), { detected: false, row: null })
+
+    // Non-active status with bumped expires_at must NOT count as connected
+    const stillExpired = [
+      { ...baseRows[0], status: 'expired', expires_at: '2026-08-01T00:00:00Z' },
+      baseRows[1],
+    ]
+    assert.deepEqual(findConnectedChange('tiktok', stillExpired, baseline, 2), { detected: false, row: null })
+
+    // Scoped targetAccountId ('acc-1'): recovering 'acc-2' or adding 'acc-3' must NOT match 'acc-1'
+    const otherRecovered = [
+      baseRows[0],
+      { ...baseRows[1], status: 'active', expires_at: '2026-09-01T00:00:00Z' },
+      { id: 'acc-3', platform: 'tiktok', status: 'active' },
+    ]
+    assert.deepEqual(findConnectedChange('tiktok', otherRecovered, baseline, 2, 'acc-1'), { detected: false, row: null })
+
+    // Scoped targetAccountId ('acc-1') matches once 'acc-1' itself becomes active
+    const targetRecovered = [
+      { ...baseRows[0], status: 'active', expires_at: '2026-09-01T00:00:00Z' },
+      baseRows[1],
+    ]
+    const targetedMatch = findConnectedChange('tiktok', targetRecovered, baseline, 2, 'acc-1')
+    assert.equal(targetedMatch.detected, true)
+    assert.equal(targetedMatch.row?.id, 'acc-1')
+
+    // AccountCard & AccountTable forward (platform, id) cleanly to onReauthorize
+    const reauthCalls = []
+    const uiCard = mount(h(AccountCard, {
+      t: tZh,
+      account: baseRows[0],
+      selected: false,
+      busy: '',
+      onToggleSelect: () => {},
+      onReauthorize: (platform, accountId) => { reauthCalls.push(['card', platform, accountId]) },
+      onAgentToggle: () => {},
+      onDisconnect: () => {},
+    }))
+    act(() => {
+      uiCard.host.querySelector('.omnimux-accounts-reauth-btn').click()
+    })
+    uiCard.close()
+
+    const uiTable = mount(h(AccountTable, {
+      t: tZh,
+      accounts: [baseRows[0]],
+      selected: new Set(),
+      sortKey: 'display_name',
+      sortDir: 'asc',
+      busy: '',
+      onSortHeader: () => {},
+      onToggleSelect: () => {},
+      onToggleSelectAll: () => {},
+      onReauthorize: (platform, accountId) => { reauthCalls.push(['table', platform, accountId]) },
+      onAgentToggle: () => {},
+      onDisconnect: () => {},
+    }))
+    act(() => {
+      uiTable.host.querySelector('.omnimux-accounts-reauth-btn').click()
+    })
+    uiTable.close()
+
+    assert.deepEqual(reauthCalls, [
+      ['card', 'tiktok', 'acc-1'],
+      ['table', 'tiktok', 'acc-1'],
+    ])
+  })
+
+  it('ConnectModal drops late connect/verify callbacks after close and verifyConnect preserves newer watchers', async () => {
+    const { ConnectModal } = loadModule('./ConnectModal.jsx')
+    const { useAccounts } = loadModule('./use-accounts.js')
+    const prevFetch = globalThis.fetch
+    const prevOpen = window.open
+    const prevSetTimeout = globalThis.setTimeout
+    const prevClearTimeout = globalThis.clearTimeout
+
+    // Case 1: Closing modal while connectAccount is still in flight drops the late auth_url / watch
+    let resolveConnect
+    let watchStarted = 0
+    let connectedCount = 0
+    window.open = () => null
+    globalThis.fetch = async (url, opts) => {
+      if (String(url).includes('/accounts') && opts?.method === 'POST') {
+        return new Promise((resolve) => { resolveConnect = resolve })
+      }
+      return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ accounts: [] }) }
+    }
+    const uiLateConnect = mount(h(ConnectModal, {
+      t: tZh,
+      accounts: [],
+      initialPlatform: 'tiktok',
+      watchConnect: () => {
+        watchStarted += 1
+        return () => {}
+      },
+      onClose: () => {},
+      onConnected: () => { connectedCount += 1 },
+    }))
+    try {
+      await flushUi()
+      assert.equal(typeof resolveConnect, 'function')
+      uiLateConnect.close()
+      resolveConnect({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ auth_url: 'https://example.com/oauth' }),
+      })
+      await flushUi()
+      assert.equal(watchStarted, 0, 'watchConnect must not start after modal closed')
+      assert.equal(connectedCount, 0)
+
+      // Case 2: Closing modal while verifyConnect is in flight drops late onConnected
+      let resolveVerify
+      globalThis.fetch = async (url, opts) => {
+        if (String(url).includes('/accounts') && opts?.method === 'POST') {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({ auth_url: 'https://example.com/oauth' }),
+          }
+        }
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ accounts: [] }) }
+      }
+      const uiLateVerify = mount(h(ConnectModal, {
+        t: tZh,
+        accounts: [],
+        initialPlatform: 'tiktok',
+        watchConnect: () => () => {},
+        verifyConnect: async () => new Promise((resolve) => { resolveVerify = resolve }),
+        onClose: () => {},
+        onConnected: () => { connectedCount += 1 },
+      }))
+      try {
+        await flushUi()
+        const doneBtn = [...document.body.querySelectorAll('button')].find((b) => b.textContent === zh['connect.done'])
+        assert.ok(doneBtn)
+        act(() => { doneBtn.click() })
+        await flushUi()
+        assert.equal(typeof resolveVerify, 'function')
+        uiLateVerify.close()
+        resolveVerify({ ok: true, detected: true, row: { id: 'late-1' }, status: 200 })
+        await flushUi()
+        assert.equal(connectedCount, 0, 'onConnected must not fire after modal closes')
+      } finally {
+        uiLateVerify.close()
+      }
+
+      // Case 3: verifyConnect completing from an earlier check must NOT stop a newer watchConnect started while in flight
+      let resolveStaleVerifyList
+      let verifyCount = 0
+      let accountRows = [{ id: 'acc-1', provider: 'tiktok_direct', platform: 'tiktok', status: 'expired' }]
+      globalThis.fetch = async (url) => {
+        if (String(url).includes('/accounts')) {
+          verifyCount += 1
+          if (verifyCount === 2) {
+            return new Promise((resolve) => { resolveStaleVerifyList = resolve })
+          }
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({ accounts: accountRows }),
+          }
+        }
+        return { ok: false, status: 404, json: async () => ({}) }
+      }
+      const scheduledTimers = []
+      let fakeId = 100
+      globalThis.setTimeout = (fn, ms, ...rest) => {
+        if (Number(ms) >= 4000) {
+          const id = ++fakeId
+          scheduledTimers.push({ id, fn })
+          return id
+        }
+        return prevSetTimeout(fn, ms, ...rest)
+      }
+      globalThis.clearTimeout = (id) => {
+        const idx = scheduledTimers.findIndex((entry) => entry.id === id)
+        if (idx >= 0) scheduledTimers.splice(idx, 1)
+        prevClearTimeout(id)
+      }
+
+      let apiRef
+      function HookHarness() {
+        apiRef = useAccounts()
+        return h('div', null, apiRef.phase)
+      }
+      const uiHook = mount(h(HookHarness))
+      try {
+        await flushUi()
+        const verifyBaseline = snapshotConnectBaseline(accountRows)
+        const pendingVerify = apiRef.verifyConnect('tiktok', verifyBaseline, 1, 'acc-1')
+        await flushUi()
+        assert.equal(typeof resolveStaleVerifyList, 'function')
+
+        let newWatchHit = null
+        apiRef.watchConnect('tiktok', (row) => { newWatchHit = row }, '')
+        assert.equal(scheduledTimers.length, 1)
+
+        // Resolve earlier verifyConnect with matching acc-1 -> must NOT stop the newer watchConnect!
+        resolveStaleVerifyList({
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ accounts: [{ id: 'acc-1', provider: 'tiktok_direct', platform: 'tiktok', status: 'active' }] }),
+        })
+        await pendingVerify
+        assert.equal(scheduledTimers.length, 1, 'stale verifyConnect must preserve newer watcher timer')
+
+        accountRows = [{ id: 'acc-new', provider: 'tiktok_direct', platform: 'tiktok', status: 'active' }]
+        await act(async () => {
+          await scheduledTimers[0].fn()
+        })
+        assert.equal(newWatchHit?.id, 'acc-new')
+      } finally {
+        uiHook.close()
+      }
+    } finally {
+      globalThis.setTimeout = prevSetTimeout
+      globalThis.clearTimeout = prevClearTimeout
+      globalThis.fetch = prevFetch
+      window.open = prevOpen
+    }
+  })
 })

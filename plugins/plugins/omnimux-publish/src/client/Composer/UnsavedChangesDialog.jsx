@@ -15,6 +15,7 @@ export function UnsavedChangesDialog({
   t,
   open,
   saving = false,
+  uploading = false,
   onContinue,
   onDiscard,
   onSaveAndBack,
@@ -34,7 +35,7 @@ export function UnsavedChangesDialog({
           <Button variant="ghost" disabled={saving} onClick={onDiscard}>
             {t('form.unsaved.discard')}
           </Button>
-          <Button variant="primary" loading={saving} disabled={saving} onClick={onSaveAndBack}>
+          <Button variant="primary" loading={saving} disabled={saving || uploading} onClick={onSaveAndBack}>
             {t('form.unsaved.saveAndBack')}
           </Button>
         </>

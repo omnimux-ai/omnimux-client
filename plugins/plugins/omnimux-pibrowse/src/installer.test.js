@@ -280,7 +280,39 @@ test('cancelInstall aborts active downloading only, cleans temp file, and resets
     await assert.rejects(() => installPromise, (err) => err.code === 'download-cancelled')
     assert.equal(installer.getStatus().core.status, 'idle')
     const dlFiles = await readdir(paths.downloadsDir)
-    assert.equal(dlFiles.some((f) => f.endsWith('.part')), false, '.part file must be removed after cancel')
+    assert.equal(dlFiles.some((f) => f.includes('.part')), false, '.part file must be removed after cancel')
+
+    // Cancelling right as download resolves must abort before entering extracting
+    const lateArchive = join(paths.downloadsDir, 'late-core.tar.gz')
+    await writeFile(lateArchive, 'late-archive')
+    let execCalledOnCancel = 0
+    let releaseLateDownload
+    const lateInstaller = createInstaller({
+      paths,
+      configStore,
+      platform: 'darwin',
+      arch: 'arm64',
+      downloadFileImpl: async () => {
+        await new Promise((resolve) => { releaseLateDownload = resolve })
+        return { path: lateArchive, sha256: '0'.repeat(64), sizeBytes: 64 }
+      },
+      execFileImpl: async () => {
+        execCalledOnCancel += 1
+        return { stdout: '', stderr: '' }
+      },
+    })
+    const pLate = lateInstaller.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 40 && !releaseLateDownload; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    const lateCancelRes = lateInstaller.cancelInstall('core')
+    assert.deepEqual(lateCancelRes.cancelled, ['core'])
+    releaseLateDownload()
+    await assert.rejects(() => pLate, (err) => err.code === 'download-cancelled')
+    assert.equal(execCalledOnCancel, 0, 'execFileImpl must not run after download cancellation')
+    assert.equal(lateInstaller.getStatus().core.status, 'idle')
+    const afterLateDlFiles = await readdir(paths.downloadsDir)
+    assert.equal(afterLateDlFiles.includes('late-core.tar.gz'), false, 'resolved archive must be removed when cancelled')
 
     // Never cancels once status has moved into extracting
     const dummyArchive = join(paths.downloadsDir, 'core.tar.gz')

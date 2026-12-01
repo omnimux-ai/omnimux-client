@@ -409,4 +409,163 @@ describe('omnimux-tiktok-selection UX overhaul (Issue #432)', () => {
     assert.equal(callsRisk.some((c) => c.path === '/settings' && c.body?.action === 'reset'), true)
     riskUi.close()
   })
+
+  it('LibraryAssetsPanel and ThreeGatePanel drop stale out-of-order responses and stopped-task poll overwrites', async () => {
+    const prevFetch = globalThis.fetch
+    const prevSetInterval = globalThis.setInterval
+    const prevClearInterval = globalThis.clearInterval
+
+    // 1. LibraryAssetsPanel: slower initial query resolves after newer explicit query
+    let resolveSlowLibrary
+    let libCall = 0
+    globalThis.fetch = async (url) => {
+      const path = String(url).split('?')[0].replace('/omnimux/tiktok-selection', '')
+      if (path === '/library') {
+        libCall += 1
+        if (libCall === 1) {
+          return new Promise((resolve) => { resolveSlowLibrary = resolve })
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [{
+              id: 'lib-fresh',
+              productId: 'p-fresh',
+              title: 'Fresh Query Product',
+              region: 'US',
+              selectionStatus: 'pending_review',
+              assetStatus: 'none',
+              generatedImages: [],
+              generatedVideos: [],
+              metrics: {},
+            }],
+          }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    }
+
+    const libUi = mount(h(LibraryAssetsPanel, {
+      assetsOnly: false,
+      overview: { regions: [{ code: 'US', labelZh: '美国', labelEn: 'United States' }] },
+      t: tZh,
+      onNotify: () => {},
+    }))
+    try {
+      await flushUi()
+      assert.equal(typeof resolveSlowLibrary, 'function')
+      await act(async () => { findButton(libUi.host, zh.reset).click() })
+      await flushUi()
+      assert.ok(libUi.host.textContent.includes('Fresh Query Product'))
+
+      resolveSlowLibrary({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          items: [{
+            id: 'lib-stale',
+            productId: 'p-stale',
+            title: 'Stale Old Product',
+            region: 'US',
+            selectionStatus: 'pending_review',
+            assetStatus: 'none',
+            generatedImages: [],
+            generatedVideos: [],
+            metrics: {},
+          }],
+        }),
+      })
+      await flushUi()
+      assert.ok(libUi.host.textContent.includes('Fresh Query Product'))
+      assert.equal(libUi.host.textContent.includes('Stale Old Product'), false)
+    } finally {
+      libUi.close()
+    }
+
+    // 2. ThreeGatePanel: stale background poll settling after stop must not revert stopped task
+    const intervals = []
+    let nextTimerId = 500
+    globalThis.setInterval = (fn, ms, ...rest) => {
+      if (Number(ms) === 2000) {
+        const id = ++nextTimerId
+        intervals.push({ id, fn })
+        return id
+      }
+      return prevSetInterval(fn, ms, ...rest)
+    }
+    globalThis.clearInterval = (id) => {
+      const idx = intervals.findIndex((entry) => entry.id === id)
+      if (idx >= 0) intervals.splice(idx, 1)
+      prevClearInterval(id)
+    }
+
+    let currentStatus = 'g2_running'
+    let resolveStalePollGet = null
+    let holdNextPollGet = false
+    const makeTask = (status) => ({
+      id: 'OMSEL-RACE-1',
+      status,
+      criteria: { source: 'rank', region: 'US' },
+      startedAt: '2026-12-01T10:00:00.000Z',
+      logs: [],
+      metrics: { fetchedPages: 1, g1: { input: 10, pass: 5, fail: 5 }, g2: { input: 5, pass: 0, fail: 0 }, g3: { input: 0, pass: 0, fail: 0 }, ingestedCount: 0 },
+      gateItems: { g1: [], g2: [], g3: [] },
+    })
+
+    globalThis.fetch = async (url, opts = {}) => {
+      const method = (opts.method || 'GET').toUpperCase()
+      const path = String(url).split('?')[0].replace('/omnimux/tiktok-selection', '')
+      if (method === 'GET' && path === '/tasks') {
+        return { ok: true, status: 200, json: async () => ({ tasks: [makeTask(currentStatus)] }) }
+      }
+      if (method === 'GET' && path === '/tasks/OMSEL-RACE-1') {
+        if (holdNextPollGet) {
+          holdNextPollGet = false
+          return new Promise((resolve) => { resolveStalePollGet = resolve })
+        }
+        return { ok: true, status: 200, json: async () => ({ task: makeTask(currentStatus) }) }
+      }
+      if (method === 'POST' && path === '/tasks/OMSEL-RACE-1/control') {
+        currentStatus = 'stopped'
+        return { ok: true, status: 200, json: async () => ({ ok: true, task: makeTask('stopped') }) }
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    }
+
+    const gateUi = mount(h(ThreeGatePanel, {
+      overview: { regions: [{ code: 'US', labelZh: '美国', labelEn: 'United States' }], categories: [], snapshots: [] },
+      t: tZh,
+      onNotify: () => {},
+    }))
+    try {
+      await flushUi()
+      await act(async () => { findButton(gateUi.host, 'OMSEL-RACE-1').click() })
+      await flushUi()
+      assert.ok(gateUi.host.textContent.includes(zh.gateG2Running))
+      assert.ok(intervals.length >= 1, 'polling interval should be registered')
+
+      // Trigger poll whose getTask resolves stale running state late
+      holdNextPollGet = true
+      await act(async () => { intervals[intervals.length - 1].fn() })
+      await flushUi()
+      assert.equal(typeof resolveStalePollGet, 'function')
+
+      // Stop task before stale poll resolves
+      await act(async () => { findButton(gateUi.host, zh.stopTask).click() })
+      await flushUi()
+      assert.ok(gateUi.host.textContent.includes(zh.gateStopped))
+
+      // Resolve stale poll with g2_running -> stopped task state must persist
+      resolveStalePollGet({ ok: true, status: 200, json: async () => ({ task: makeTask('g2_running') }) })
+      await flushUi()
+      assert.ok(gateUi.host.textContent.includes(zh.gateStopped))
+      assert.equal(gateUi.host.textContent.includes(zh.gateG2Running), false)
+    } finally {
+      gateUi.close()
+      globalThis.fetch = prevFetch
+      globalThis.setInterval = prevSetInterval
+      globalThis.clearInterval = prevClearInterval
+    }
+  })
 })

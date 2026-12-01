@@ -115,7 +115,15 @@ export async function downloadAndVerifyFile(opts) {
       )
     }
 
+    if (opts.signal?.aborted) {
+      throw new PibrowseError('download-cancelled', 'Download cancelled')
+    }
+
     await rename(partPath, opts.destPath)
+    if (opts.signal?.aborted) {
+      await rm(opts.destPath, { force: true }).catch(() => {})
+      throw new PibrowseError('download-cancelled', 'Download cancelled')
+    }
     return {
       path: opts.destPath,
       sha256: actualSha256,
@@ -287,8 +295,9 @@ export function createInstaller(opts) {
     const asset = PINNED_UPSTREAM.assets[info.targetKey].dmg
     const dmgPath = join(opts.paths.downloadsDir, asset.filename)
 
-    agentAbortController = new AbortController()
-    const abortSignal = agentAbortController.signal
+    const abortController = new AbortController()
+    agentAbortController = abortController
+    const abortSignal = abortController.signal
 
     agentInFlight = (async () => {
       state.agent = { status: 'downloading', progress: { downloadedBytes: 0, totalBytes: asset.sizeBytes, percent: 0 }, error: null, updatedAt: Date.now() }
@@ -300,9 +309,15 @@ export function createInstaller(opts) {
           fetchImpl: opts.fetchImpl,
           signal: abortSignal,
           onProgress: (progress) => {
-            state.agent = { status: 'downloading', progress, error: null, updatedAt: Date.now() }
+            if (!abortSignal.aborted && agentAbortController === abortController) {
+              state.agent = { status: 'downloading', progress, error: null, updatedAt: Date.now() }
+            }
           },
         })
+        if (abortSignal.aborted || agentAbortController !== abortController) {
+          if (verified?.path) await rm(verified.path, { force: true }).catch(() => {})
+          throw new PibrowseError('download-cancelled', 'Download cancelled')
+        }
         agentAbortController = null
         state.agent = { status: 'extracting', progress: { downloadedBytes: verified.sizeBytes, totalBytes: verified.sizeBytes, percent: 100 }, error: null, updatedAt: Date.now() }
         try {
@@ -363,8 +378,9 @@ export function createInstaller(opts) {
 
     // Transition synchronously so background callers observe `downloading` immediately.
     state.core = { status: 'downloading', progress: { downloadedBytes: 0, totalBytes: asset.sizeBytes, percent: 0 }, error: null, updatedAt: Date.now() }
-    coreAbortController = new AbortController()
-    const abortSignal = coreAbortController.signal
+    const abortController = new AbortController()
+    coreAbortController = abortController
+    const abortSignal = abortController.signal
 
     coreInFlight = (async () => {
       try {
@@ -372,7 +388,7 @@ export function createInstaller(opts) {
         if (!agentCheck.ok) {
           throw new PibrowseError('agent-not-installed', agentCheck.reason || 'Install or configure fury-agent before installing Chromium Core')
         }
-        if (abortSignal.aborted) {
+        if (abortSignal.aborted || coreAbortController !== abortController) {
           throw new PibrowseError('download-cancelled', 'Download cancelled')
         }
         const verified = await downloadFile({
@@ -382,9 +398,15 @@ export function createInstaller(opts) {
           fetchImpl: opts.fetchImpl,
           signal: abortSignal,
           onProgress: (progress) => {
-            state.core = { status: 'downloading', progress, error: null, updatedAt: Date.now() }
+            if (!abortSignal.aborted && coreAbortController === abortController) {
+              state.core = { status: 'downloading', progress, error: null, updatedAt: Date.now() }
+            }
           },
         })
+        if (abortSignal.aborted || coreAbortController !== abortController) {
+          if (verified?.path) await rm(verified.path, { force: true }).catch(() => {})
+          throw new PibrowseError('download-cancelled', 'Download cancelled')
+        }
         coreAbortController = null
         state.core = { status: 'extracting', progress: { downloadedBytes: verified.sizeBytes, totalBytes: verified.sizeBytes, percent: 100 }, error: null, updatedAt: Date.now() }
         const coreEnv = { ...process.env }

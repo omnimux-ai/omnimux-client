@@ -46,19 +46,45 @@ export function sendJson(res, status, body) {
 }
 
 export function sendMediaStream(res, status, stream) {
-  res.writeHead(status, {
-    'Content-Type': stream.mime,
-    'Content-Length': String(stream.size),
-    'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'private, max-age=30',
-  })
-  createReadStream(stream.absolutePath).on('error', () => {
-    if (!res.headersSent) {
-      sendJson(res, 500, { error: 'internal', message: 'Media stream failed' })
-      return
+  let rs = null
+  let cleaned = false
+  const closeHandle = () => {
+    if (stream?.fileHandle && typeof stream.fileHandle.close === 'function') {
+      void stream.fileHandle.close().catch(() => {})
     }
-    res.destroy()
-  }).pipe(res)
+  }
+  const cleanup = () => {
+    if (cleaned) return
+    cleaned = true
+    if (rs && !rs.destroyed) rs.destroy()
+    closeHandle()
+  }
+  res.once('close', cleanup)
+  res.once('error', cleanup)
+  try {
+    res.writeHead(status, {
+      'Content-Type': stream.mime,
+      'Content-Length': String(stream.size),
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, max-age=30',
+    })
+    rs = stream.fileHandle && typeof stream.fileHandle.createReadStream === 'function'
+      ? stream.fileHandle.createReadStream({ autoClose: true })
+      : createReadStream(stream.absolutePath)
+    rs.once('close', cleanup)
+    rs.on('error', () => {
+      cleanup()
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: 'internal', message: 'Media stream failed' })
+        return
+      }
+      if (!res.destroyed) res.destroy()
+    })
+    rs.pipe(res)
+  } catch (err) {
+    cleanup()
+    throw err
+  }
 }
 
 export async function readJsonBody(req) {

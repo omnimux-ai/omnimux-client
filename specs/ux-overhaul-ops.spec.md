@@ -59,3 +59,11 @@
 - `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `executeDeleteDraft handles success and failure`
   - 原断言期望删除单条草稿成功后调用 Toast 输出 `'已删除草稿'`。
   - 变更理由：草稿删除后列表行已即时移除，无需再弹成功复读 Toast，改为断言成功分支 `toast === ''` 同时保留失败分支报错断言与 `ux-overhaul-publish.test.js` 批量删草稿 ConfirmModal 校验。
+
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `executeBatchDeleteDrafts deletes only drafts in selection`
+  - 原断言期望批量删除草稿全部成功后调用 Toast 输出 `'已删除 2 条草稿'`。
+  - 变更理由：遵循「Show, Don't Tell」原则，批量删除成功后列表已刷新并移除对应草稿行，不再弹窗复读正常成功回执（部分失败、空选择与异常仍保留明确报错/引导 Toast），改为断言无报错时 `toast === ''` 并在 `ux-overhaul-publish.test.js` 验证部分失败报错回执。
+
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `executeBatchDeleteDrafts ignores selections that are no longer in the list`
+  - 原断言期望批量删除已选草稿成功后调用 Toast 输出 `'已删除 1 条草稿'`。
+  - 变更理由：与上方一致，遵循「Show, Don't Tell」契约去除无报错清理的成功复读 Toast，仅在部分失败或无有效草稿可删时保留反馈，并在原用例断言 `toast === ''`。

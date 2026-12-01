@@ -205,4 +205,70 @@ describe('omnimux-analytics UX overhaul (Issue #432)', () => {
     assert.equal(uiFilter.host.innerHTML.includes('⚠'), false)
     uiFilter.close()
   })
+
+  it('AnalyticsStage navigates to Accounts when EmptyState or Banner fires open_accounts or reauth', async () => {
+    const prevMock = process.env.OMNIMUX_ANALYTICS_MOCK
+    delete process.env.OMNIMUX_ANALYTICS_MOCK
+    const prevFetch = globalThis.fetch
+    const prevQuota = window.__omnimuxQuota
+    const prevWorkbench = window.__omnimuxWorkbench
+    const { AnalyticsStage } = loadModule('./AnalyticsStage.jsx')
+    const { DASHBOARD_FIXTURE } = loadModule('./api.js')
+
+    const openedTabs = []
+    window.__omnimuxWorkbench = {
+      open: (target) => { openedTabs.push(target) },
+    }
+    window.__omnimuxQuota = { ensureQuota: () => ({ ok: true }) }
+
+    try {
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          ...DASHBOARD_FIXTURE,
+          emptyState: { code: 'no_accounts', action: 'open_accounts' },
+        }),
+      })
+      const uiNoAccounts = mount(h(AnalyticsStage, { t: tZh, visible: true }))
+      try {
+        await flushUi()
+        const bindBtn = uiNoAccounts.host.querySelector('[data-code="no_accounts"] button')
+        assert.ok(bindBtn, 'no_accounts CTA button missing')
+        act(() => { bindBtn.click() })
+      } finally {
+        uiNoAccounts.close()
+      }
+
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({
+          ...DASHBOARD_FIXTURE,
+          emptyState: { code: 'auth_expired', action: 'reauth' },
+        }),
+      })
+      const uiReauth = mount(h(AnalyticsStage, { t: tZh, visible: true }))
+      try {
+        await flushUi()
+        const reauthBtn = uiReauth.host.querySelector('[data-code="auth_expired"] button')
+        assert.ok(reauthBtn, 'auth_expired Banner reauth button missing')
+        act(() => { reauthBtn.click() })
+      } finally {
+        uiReauth.close()
+      }
+
+      assert.deepEqual(openedTabs, [
+        { tabId: 'omnimux-accounts:library' },
+        { tabId: 'omnimux-accounts:library' },
+      ])
+    } finally {
+      globalThis.fetch = prevFetch
+      window.__omnimuxQuota = prevQuota
+      window.__omnimuxWorkbench = prevWorkbench
+      if (prevMock !== undefined) process.env.OMNIMUX_ANALYTICS_MOCK = prevMock
+    }
+  })
 })

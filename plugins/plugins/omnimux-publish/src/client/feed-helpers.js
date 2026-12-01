@@ -185,8 +185,6 @@ export async function executeBatchDeleteDrafts(records, selectedIds, showToast, 
       `已删除 ${deletedCount} 条草稿，${failedCount} 条失败`,
     )
     showToast(firstError ? `${base} (${firstError})` : base)
-  } else {
-    showToast(msg(t, 'toast.batchDeleted', { count: deletedCount }, `已删除 ${deletedCount} 条草稿`))
   }
   onSuccess?.()
 }

@@ -1,4 +1,5 @@
-import { realpathSync, statSync } from 'node:fs'
+import { constants as fsConstants, lstatSync, realpathSync } from 'node:fs'
+import { open as openFile } from 'node:fs/promises'
 import { extname, sep } from 'node:path'
 import {
   DEFAULT_GATE_CRITERIA,
@@ -329,23 +330,43 @@ export function createSelectionDispatcher({ store, dataSource, threeGate, assets
     if (!fileReal.startsWith(assetsRootReal + sep)) {
       throw new SelectionError('forbidden', 'Media path escapes assets directory')
     }
-    let st
-    try {
-      st = statSync(fileReal)
-    } catch {
-      throw new SelectionError('not-found', 'Media file missing')
-    }
-    if (!st.isFile()) {
-      throw new SelectionError('not-found', 'Media file missing')
-    }
     const mime = ASSET_MEDIA_MIME_BY_EXT[extname(fileReal).toLowerCase()]
     if (!mime) {
       throw new SelectionError('invalid-request', 'Unsupported media type')
     }
-    return {
-      absolutePath: fileReal,
-      mime,
-      size: st.size,
+    let lst
+    try {
+      lst = lstatSync(fileReal)
+    } catch {
+      throw new SelectionError('not-found', 'Media file missing')
+    }
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      throw new SelectionError('forbidden', 'Media target is not a regular file')
+    }
+    let fh
+    try {
+      const nofollowFlag = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0
+      fh = await openFile(fileReal, fsConstants.O_RDONLY | nofollowFlag)
+    } catch (err) {
+      if (err && typeof err === 'object' && (err.code === 'ELOOP' || err.code === 'EACCES' || err.code === 'EPERM')) {
+        throw new SelectionError('forbidden', 'Media file rejected')
+      }
+      throw new SelectionError('not-found', 'Media file missing')
+    }
+    try {
+      const fst = await fh.stat()
+      if (!fst.isFile() || fst.dev !== lst.dev || fst.ino !== lst.ino) {
+        throw new SelectionError('forbidden', 'Media file changed during validation')
+      }
+      return {
+        fileHandle: fh,
+        absolutePath: fileReal,
+        mime,
+        size: fst.size,
+      }
+    } catch (err) {
+      await fh.close().catch(() => {})
+      throw err
     }
   }
 

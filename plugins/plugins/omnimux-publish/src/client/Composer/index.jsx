@@ -84,6 +84,7 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const uploadingRef = useRef(false)
   const [tiktokOptions, setTiktokOptions] = useState(() => normalizeTikTokOptions(DEFAULT_TIKTOK_OPTIONS))
   /** @type {[Record<string, { loading: boolean, data: Record<string, unknown> | null, error: string | null }>, Function]} */
   const [creatorInfoMap, setCreatorInfoMap] = useState({})
@@ -333,40 +334,45 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
   const handleFiles = useCallback(async (files) => {
     const list = Array.from(files || [])
     if (list.length === 0) return
+    uploadingRef.current = true
     setUploading(true)
     setError('')
-    const rejected = []
-    const accepted = []
-    for (const file of list) {
-      const mime = String(file.type || '')
-      const looksLikeImage = mime !== '' ? mime.startsWith('image/') : /\.(png|gif|bmp|tiff?|avif|heic)$/i.test(String(file.name || ''))
-      if (type === 'image' && looksLikeImage && !isSupportedImageFormat(mime, file.name)) {
-        rejected.push(String(file.name || 'image'))
-        continue
-      }
-      accepted.push(file)
-    }
-    if (rejected.length > 0) setError(t('form.imageFormatRejected', { names: rejected.join('、') }))
-    for (const file of accepted) {
-      try {
-        const result = await uploadMedia(file)
-        if (result.ok && result.body && result.body.media) {
-          const media = result.body.media
-          setMediaList((prev) => [...prev, {
-            id: String(media.id),
-            kind: String(media.kind),
-            filename: String(media.filename),
-            content_type: String(media.content_type || file.type || ''),
-            duration_sec: typeof media.duration_sec === 'number' && Number.isFinite(media.duration_sec) ? media.duration_sec : null,
-          }])
-        } else {
-          setError(t('form.uploadFailed', { reason: errorText(result.body, result.status) }))
+    try {
+      const rejected = []
+      const accepted = []
+      for (const file of list) {
+        const mime = String(file.type || '')
+        const looksLikeImage = mime !== '' ? mime.startsWith('image/') : /\.(png|gif|bmp|tiff?|avif|heic)$/i.test(String(file.name || ''))
+        if (type === 'image' && looksLikeImage && !isSupportedImageFormat(mime, file.name)) {
+          rejected.push(String(file.name || 'image'))
+          continue
         }
-      } catch (caught) {
-        setError(t('form.uploadFailed', { reason: caught instanceof Error ? caught.message : String(caught) }))
+        accepted.push(file)
       }
+      if (rejected.length > 0) setError(t('form.imageFormatRejected', { names: rejected.join('、') }))
+      for (const file of accepted) {
+        try {
+          const result = await uploadMedia(file)
+          if (result.ok && result.body && result.body.media) {
+            const media = result.body.media
+            setMediaList((prev) => [...prev, {
+              id: String(media.id),
+              kind: String(media.kind),
+              filename: String(media.filename),
+              content_type: String(media.content_type || file.type || ''),
+              duration_sec: typeof media.duration_sec === 'number' && Number.isFinite(media.duration_sec) ? media.duration_sec : null,
+            }])
+          } else {
+            setError(t('form.uploadFailed', { reason: errorText(result.body, result.status) }))
+          }
+        } catch (caught) {
+          setError(t('form.uploadFailed', { reason: caught instanceof Error ? caught.message : String(caught) }))
+        }
+      }
+    } finally {
+      uploadingRef.current = false
+      setUploading(false)
     }
-    setUploading(false)
   }, [t, type])
 
   /**
@@ -423,10 +429,10 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
     }),
     [title, description, topicsRaw, mediaList, coverMediaId, photoCoverIndex, isAigc, accountIds, tiktokOptions, legacyOptionsOpen],
   )
-  const isDirty = type !== '' && currentFingerprint !== savedFingerprintRef.current
+  const isDirty = type !== '' && (uploading || currentFingerprint !== savedFingerprintRef.current)
 
   const handleAttemptBack = useCallback(() => {
-    if (isDirty) {
+    if (uploadingRef.current || isDirty) {
       setLeaveOpen(true)
       return
     }
@@ -439,6 +445,7 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
    * @returns {Promise<string | null>} record id
    */
   const persistDraft = useCallback(async (opts = {}) => {
+    if (uploadingRef.current) return null
     setBusy(true)
     setError('')
     setNotice('')
@@ -963,12 +970,14 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
         t={t}
         open={leaveOpen}
         saving={busy}
+        uploading={uploading}
         onContinue={() => { setLeaveOpen(false) }}
         onDiscard={() => {
           setLeaveOpen(false)
           onBack()
         }}
         onSaveAndBack={() => {
+          if (uploadingRef.current) return
           void persistDraft().then((savedId) => {
             setLeaveOpen(false)
             if (savedId) onBack()

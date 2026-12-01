@@ -203,7 +203,7 @@ test('executeBatchDeleteDrafts deletes only drafts in selection', async () => {
     ]
 
     await executeBatchDeleteDrafts(records, new Set(['draft_1', 'sub_2', 'draft_3']), (msg) => { toast = msg }, () => { successCalled = true })
-    assert.equal(toast, '已删除 2 条草稿')
+    assert.equal(toast, '')
     assert.equal(successCalled, true)
     assert.equal(calls.length, 2)
   } finally {
@@ -222,7 +222,7 @@ test('executeBatchDeleteDrafts ignores selections that are no longer in the list
     let toast = ''
     const records = [{ id: 'draft_1', status: 'draft' }]
     await executeBatchDeleteDrafts(records, new Set(['ghost', 'draft_1']), (msg) => { toast = msg }, () => {})
-    assert.equal(toast, '已删除 1 条草稿')
+    assert.equal(toast, '')
     assert.equal(calls.length, 1)
     assert.equal(calls[0].body.draft_id, 'draft_1')
   } finally {

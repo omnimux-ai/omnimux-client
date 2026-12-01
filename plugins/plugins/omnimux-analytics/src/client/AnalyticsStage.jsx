@@ -119,7 +119,7 @@ export function AnalyticsStage({ t, stage, store, visible = true }) {
       }
     } else if (action === 'sync') {
       void analyticsStore.syncNow()
-    } else if (action === 'bind') {
+    } else if (action === 'bind' || action === 'open_accounts' || action === 'reauth') {
       openAccounts()
     }
   }

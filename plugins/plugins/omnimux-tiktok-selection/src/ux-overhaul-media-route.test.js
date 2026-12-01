@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 import { createAssetsPipeline } from './assets-pipeline.js'
 import { createDataSourceAdapter } from './datasource.js'
 import { createSelectionDispatcher } from './dispatcher.js'
-import { createHttpHandler, registerSelectionRoutes, ROUTE_PREFIX } from './http-routes.js'
+import { createHttpHandler, registerSelectionRoutes, ROUTE_PREFIX, sendMediaStream } from './http-routes.js'
 import { createSelectionScheduler } from './scheduler.js'
 import { createSelectionStore } from './store.js'
 import { createThreeGateEngine } from './three-gate.js'
@@ -171,6 +171,46 @@ describe('GET /omnimux/tiktok-selection/assets/media/:itemId/:slotId', () => {
       assert.equal(resMissing.status, 404)
     } finally {
       rmSync(outsideDir, { recursive: true, force: true })
+      stack.cleanup()
+    }
+  })
+
+  it('closes opened FileHandle on premature response close or writeHead error without leaking descriptors', async () => {
+    const stack = makeTestStack()
+    try {
+      const { added } = stack.store.ingestProducts([{ productId: 'prod-fd-1', region: 'US', title: 'FD Product' }])
+      const itemId = added[0].id
+      const prodDir = join(stack.store.paths.assetsDir, 'prod-fd-1')
+      mkdirSync(prodDir, { recursive: true })
+      const imgFile = join(prodDir, 'big.png')
+      writeFileSync(imgFile, Buffer.alloc(128 * 1024, 65))
+      stack.store.updateLibraryItem(itemId, {
+        generatedImages: [{ id: 'img_fd', kind: 'image', status: 'ready', path: imgFile }],
+      })
+
+      // Case 1: premature response close destroys stream and closes fileHandle
+      const mediaRes1 = await stack.dispatcher.getAssetMedia({ itemId, slotId: 'img_fd' })
+      assert.ok(mediaRes1.fileHandle, 'getAssetMedia must return validated fileHandle')
+      const abortRes = makeMockStreamResponse()
+      let closedPromise = new Promise((resolve) => { abortRes.once('close', resolve) })
+      abortRes.write = () => {
+        abortRes.destroy()
+        return false
+      }
+      sendMediaStream(abortRes, 200, mediaRes1)
+      await closedPromise
+      await new Promise((r) => setTimeout(r, 20))
+      await assert.rejects(() => mediaRes1.fileHandle.stat(), /closed|EBADF/i)
+
+      // Case 2: synchronous writeHead failure closes fileHandle immediately
+      const mediaRes2 = await stack.dispatcher.getAssetMedia({ itemId, slotId: 'img_fd' })
+      const throwingRes = new EventEmitter()
+      throwingRes.writeHead = () => { throw new Error('socket gone') }
+      throwingRes.destroy = () => {}
+      assert.throws(() => sendMediaStream(throwingRes, 200, mediaRes2), /socket gone/)
+      await new Promise((r) => setTimeout(r, 20))
+      await assert.rejects(() => mediaRes2.fileHandle.stat(), /closed|EBADF/i)
+    } finally {
       stack.cleanup()
     }
   })

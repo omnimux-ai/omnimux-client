@@ -50,6 +50,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
   const [view, setView] = useState(readStoredView)
   const [modalOpen, setModalOpen] = useState(false)
   const [connectPlatform, setConnectPlatform] = useState('')
+  const [connectAccountId, setConnectAccountId] = useState('')
   const [selected, setSelected] = useState(() => new Set())
   const [bulkProgress, setBulkProgress] = useState(null) // null | { done, total }
   const [confirmTarget, setConfirmTarget] = useState(null) // null | { kind: 'single', id: string, name: string } | { kind: 'bulk' }
@@ -73,6 +74,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     if (!active) {
       setModalOpen(false)
       setConnectPlatform('')
+      setConnectAccountId('')
       setConfirmTarget(null)
       return undefined
     }
@@ -133,14 +135,16 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     setSortDir('asc')
   }
 
-  const openConnect = (targetPlatform = '') => {
+  const openConnect = (targetPlatform = '', targetAccountId = '') => {
     setConnectPlatform(typeof targetPlatform === 'string' ? targetPlatform : '')
+    setConnectAccountId(typeof targetAccountId === 'string' ? targetAccountId : '')
     setModalOpen(true)
   }
 
   const closeConnect = () => {
     setModalOpen(false)
     setConnectPlatform('')
+    setConnectAccountId('')
     void refresh()
   }
 
@@ -150,6 +154,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
   const handleConnected = (_row) => {
     setModalOpen(false)
     setConnectPlatform('')
+    setConnectAccountId('')
     setSectionError('')
     void refresh()
   }
@@ -388,7 +393,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
           onSortHeader={onSortHeader}
           onToggleSelect={toggleSelect}
           onToggleSelectAll={toggleSelectAll}
-          onReauthorize={(targetPlatform) => { openConnect(targetPlatform) }}
+          onReauthorize={(targetPlatform, targetAccountId) => { openConnect(targetPlatform, targetAccountId) }}
           onAgentToggle={(id, next) => { void patch(id, { agent_usable: next }) }}
           onDisconnect={(id, name) => { setConfirmTarget({ kind: 'single', id, name }) }}
         />
@@ -402,7 +407,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
               selected={selected.has(String(account.id))}
               busy={combinedBusy}
               onToggleSelect={toggleSelect}
-              onReauthorize={(targetPlatform) => { openConnect(targetPlatform) }}
+              onReauthorize={(targetPlatform, targetAccountId) => { openConnect(targetPlatform, targetAccountId) }}
               onAgentToggle={(id, next) => { void patch(id, { agent_usable: next }) }}
               onDisconnect={(id, name) => { setConfirmTarget({ kind: 'single', id, name }) }}
             />
@@ -435,6 +440,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
           t={t}
           accounts={accounts}
           initialPlatform={connectPlatform}
+          targetAccountId={connectAccountId}
           watchConnect={watchConnect}
           verifyConnect={verifyConnect}
           onClose={closeConnect}

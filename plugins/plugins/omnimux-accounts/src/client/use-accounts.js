@@ -30,10 +30,12 @@ export function snapshotConnectBaseline(rows) {
  * @param {Array<Record<string, unknown>>} rows
  * @param {Map<string, { status: string, updated_at: string, expires_at: string, connected_at: string }>} baselineById
  * @param {number} baselineCount
+ * @param {string} [targetAccountId]
  * @returns {{ detected: boolean, row: Record<string, unknown> | null }}
  */
-export function findConnectedChange(platform, rows, baselineById, baselineCount) {
+export function findConnectedChange(platform, rows, baselineById, baselineCount, targetAccountId = '') {
   const key = String(platform || '').toLowerCase()
+  const targetKey = String(targetAccountId || '')
   /** @type {Record<string, unknown> | null} */
   let fresh = null
   /** @type {Record<string, unknown> | null} */
@@ -41,25 +43,34 @@ export function findConnectedChange(platform, rows, baselineById, baselineCount)
   let count = 0
   for (const row of Array.isArray(rows) ? rows : []) {
     const rowPlatform = String(row.platform || '').toLowerCase()
-    if (rowPlatform === key) count += 1
+    if (key === '' ? false : rowPlatform === key) count += 1
     const id = String(row.id)
+    if (targetKey !== '' && id !== targetKey) continue
     const prev = baselineById.get(id)
     if (!prev) {
-      if (fresh === null) fresh = row
+      if (fresh === null && (key === '' || rowPlatform === key) && (targetKey === '' || String(row.status || '') === 'active')) {
+        fresh = row
+      }
       continue
     }
     if (key === '' || rowPlatform === key) {
-      const recovered = (prev.status === 'expired' || prev.status === 'expiring' || prev.status === 'error')
-        && String(row.status || '') === 'active'
-      const renewed = (typeof row.expires_at === 'string' && row.expires_at !== '' && row.expires_at !== prev.expires_at)
+      const isActive = String(row.status || '') === 'active'
+      const recovered = (prev.status === 'expired' || prev.status === 'expiring' || prev.status === 'error') && isActive
+      const renewed = isActive && (
+        (typeof row.expires_at === 'string' && row.expires_at !== '' && row.expires_at !== prev.expires_at)
         || (typeof row.connected_at === 'string' && row.connected_at !== '' && row.connected_at !== prev.connected_at)
-        || (typeof row.updated_at === 'string' && row.updated_at !== '' && row.updated_at !== prev.updated_at)
+      )
       if ((recovered || renewed) && reauthed === null) reauthed = row
     }
   }
+  if (targetKey !== '') {
+    if (reauthed !== null) return { detected: true, row: reauthed }
+    if (fresh !== null) return { detected: true, row: fresh }
+    return { detected: false, row: null }
+  }
   if (fresh !== null) return { detected: true, row: fresh }
   if (reauthed !== null) return { detected: true, row: reauthed }
-  if (count > baselineCount) return { detected: true, row: null }
+  if (key !== '' && count > baselineCount) return { detected: true, row: null }
   return { detected: false, row: null }
 }
 
@@ -166,9 +177,10 @@ export function useAccounts() {
    * timer can never outlive the modal.
    * @param {string} platform
    * @param {(row: Record<string, unknown> | null) => void} onChange
+   * @param {string} [targetAccountId]
    * @returns {() => void} stop
    */
-  const watchConnect = useCallback((platform, onChange) => {
+  const watchConnect = useCallback((platform, onChange, targetAccountId = '') => {
     stopWatch()
     const key = String(platform || '').toLowerCase()
     const baselineById = snapshotConnectBaseline(accountsRef.current)
@@ -198,7 +210,7 @@ export function useAccounts() {
         if (result.ok && result.status === 200) {
           const body = result.body && typeof result.body === 'object' ? /** @type {Record<string, unknown>} */ (result.body) : {}
           const rows = Array.isArray(body.accounts) ? body.accounts : []
-          const match = findConnectedChange(platform, rows, baselineById, baselineCount)
+          const match = findConnectedChange(platform, rows, baselineById, baselineCount, targetAccountId)
           if (match.detected) {
             stop()
             onChange(match.row)
@@ -215,10 +227,11 @@ export function useAccounts() {
     return stop
   }, [stopWatch])
 
-  const verifyConnect = useCallback(async (platform, baselineById, baselineCount) => {
+  const verifyConnect = useCallback(async (platform, baselineById, baselineCount, targetAccountId = '') => {
+    const watchAtStart = watchRef.current
     const result = await listAccounts()
     if (result.status === 401) {
-      stopWatch()
+      if (watchRef.current && watchRef.current === watchAtStart) stopWatch()
       sessionCache.phase = 'need-login'
       setPhase('need-login')
       commitAccounts([])
@@ -229,9 +242,9 @@ export function useAccounts() {
     }
     const body = result.body && typeof result.body === 'object' ? /** @type {Record<string, unknown>} */ (result.body) : {}
     const rows = Array.isArray(body.accounts) ? body.accounts : []
-    const match = findConnectedChange(platform, rows, baselineById, baselineCount)
+    const match = findConnectedChange(platform, rows, baselineById, baselineCount, targetAccountId)
     if (match.detected) {
-      stopWatch()
+      if (watchRef.current && watchRef.current === watchAtStart) stopWatch()
       commitAccounts(rows)
       setError('')
     }

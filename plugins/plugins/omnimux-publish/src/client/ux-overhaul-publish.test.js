@@ -369,4 +369,131 @@ describe('omnimux-publish UX overhaul (Issue #432)', () => {
       globalThis.fetch = prevFetch
     }
   })
+
+  it('Composer disables Save & Exit while upload is in flight and saves uploaded media once finished', async () => {
+    const { Composer } = loadModule('./Composer/index.jsx')
+    const prevFetch = globalThis.fetch
+    let resolveUpload
+    const uploadPromise = new Promise((resolve) => { resolveUpload = resolve })
+    const savedBodies = []
+    globalThis.fetch = async (url, opts) => {
+      const s = String(url)
+      if (s.includes('/capabilities')) return new Response(JSON.stringify({ platforms: {} }), { status: 200 })
+      if (s.includes('/accounts')) return new Response(JSON.stringify({ accounts: [] }), { status: 200 })
+      if (s.includes('/omnimux/publish/media') && opts?.method === 'POST') return uploadPromise
+      if (s.includes('/omnimux/publish/drafts') && opts?.method === 'POST') {
+        savedBodies.push(JSON.parse(String(opts.body || '{}')))
+        return new Response(JSON.stringify({ record: { id: 'draft_with_media' } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    }
+
+    let backed = 0
+    const ui = mount(h(Composer, {
+      t: tZh,
+      onBack: () => { backed += 1 },
+      onSubmitted: () => {},
+      onSaved: () => {},
+    }))
+    try {
+      await flushUi()
+      const imageCard = [...ui.host.querySelectorAll('button')].find((b) => b.textContent.includes(zh['type.image']))
+      act(() => { imageCard.click() })
+      const fileInput = ui.host.querySelector('input[type="file"]')
+      assert.ok(fileInput, 'file input missing')
+      const fakeFile = new dom.window.File(['img'], 'photo.jpg', { type: 'image/jpeg' })
+      Object.defineProperty(fileInput, 'files', { configurable: true, value: [fakeFile] })
+      act(() => {
+        fileInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+      })
+      const backBtn = [...ui.host.querySelectorAll('button')].find((b) => b.textContent.includes(zh['form.back']))
+      act(() => { backBtn.click() })
+      const dialog = document.body.querySelector('[role="dialog"]')
+      assert.ok(dialog, 'UnsavedChangesDialog should open while upload is running')
+      const saveExitBtn = [...dialog.querySelectorAll('button')].find((b) => b.textContent === zh['form.unsaved.saveAndBack'])
+      assert.ok(saveExitBtn)
+      assert.equal(saveExitBtn.disabled, true, 'Save & Exit must be disabled during upload')
+      act(() => { saveExitBtn.click() })
+      assert.equal(savedBodies.length, 0, 'Save & Exit must not submit draft before upload resolves')
+
+      resolveUpload(new Response(JSON.stringify({
+        media: { id: 'm_delayed_1', kind: 'image', filename: 'photo.jpg', content_type: 'image/jpeg' },
+      }), { status: 200 }))
+      await flushUi()
+      assert.equal(saveExitBtn.disabled, false, 'Save & Exit should re-enable once upload finishes')
+      await act(async () => { saveExitBtn.click() })
+      await flushUi()
+      assert.equal(backed, 1)
+      assert.equal(savedBodies.length, 1)
+      assert.deepEqual(savedBodies[0].payload.media, [{ media_id: 'm_delayed_1' }])
+    } finally {
+      ui.close()
+      globalThis.fetch = prevFetch
+    }
+  })
+
+  it('useFeedData drops stale tab responses when requests settle out of order', async () => {
+    const { useFeedData } = loadModule('./usePublishFeed.js')
+    const prevFetch = globalThis.fetch
+    let resolveFirstRecords
+    const firstRecordsPromise = new Promise((resolve) => { resolveFirstRecords = resolve })
+    let recordsCallCount = 0
+    globalThis.fetch = async (url) => {
+      const s = String(url)
+      if (s.includes('/records')) {
+        recordsCallCount += 1
+        if (recordsCallCount === 1) return firstRecordsPromise
+        return new Response(JSON.stringify({ records: [{ id: 'rec_newer' }] }), { status: 200 })
+      }
+      if (s.includes('/state')) {
+        return new Response(JSON.stringify({ rev: String(recordsCallCount), counts: { total: 1, draft: 0, submitted: 0, reviewing: 0, published: 0, failed: 0 } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    }
+
+    function Harness({ tab }) {
+      const state = useFeedData(tab, true, 'list')
+      return h('div', { 'data-loading': String(state.listLoading) }, state.records.map((r) => r.id).join(','))
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(Harness, { tab: 'draft' })) })
+      await flushUi()
+      act(() => { root.render(h(Harness, { tab: 'all' })) })
+      await flushUi()
+      assert.equal(host.textContent, 'rec_newer')
+
+      resolveFirstRecords(new Response(JSON.stringify({ records: [{ id: 'rec_stale' }] }), { status: 200 }))
+      await flushUi()
+      assert.equal(host.textContent, 'rec_newer')
+      assert.equal(host.firstElementChild.getAttribute('data-loading'), 'false')
+    } finally {
+      act(() => { root.unmount() })
+      host.remove()
+      globalThis.fetch = prevFetch
+    }
+  })
+
+  it('executeBatchDeleteDrafts omits routine toast on clean deletion while keeping error feedback on partial failure', async () => {
+    const { executeBatchDeleteDrafts } = loadModule('./feed-helpers.js')
+    const prevFetch = globalThis.fetch
+    const toasts = []
+    let refreshed = 0
+    try {
+      globalThis.fetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 })
+      await executeBatchDeleteDrafts([{ id: 'd1', status: 'draft' }], new Set(['d1']), (m) => { toasts.push(m) }, () => { refreshed += 1 }, tZh)
+      assert.deepEqual(toasts, [])
+      assert.equal(refreshed, 1)
+
+      globalThis.fetch = async () => new Response(JSON.stringify({ error: 'locked' }), { status: 409 })
+      await executeBatchDeleteDrafts([{ id: 'd2', status: 'draft' }], new Set(['d2']), (m) => { toasts.push(m) }, () => { refreshed += 1 }, tZh)
+      assert.equal(toasts.length, 1)
+      assert.ok(toasts[0].includes('失败'))
+    } finally {
+      globalThis.fetch = prevFetch
+    }
+  })
 })

@@ -85,7 +85,22 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
   const [evidenceItem, setEvidenceItem] = useState(null)
 
   const wasPollingRef = useRef(false)
+  const mountedRef = useRef(true)
+  const listSeqRef = useRef(0)
+  const detailSeqRef = useRef(0)
+  const pollDetailSeqRef = useRef(0)
+  const activeTaskIdRef = useRef(null)
   const isEn = t('allOption') === 'All'
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      listSeqRef.current += 1
+      detailSeqRef.current += 1
+      pollDetailSeqRef.current += 1
+    }
+  }, [])
 
   const regionOptions = useMemo(
     () =>
@@ -109,15 +124,29 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
 
   const refreshTasks = useCallback(
     async (keepActiveId) => {
+      const listSeq = ++listSeqRef.current
+      const pollSeq = keepActiveId ? ++pollDetailSeqRef.current : 0
+      const startEpoch = detailSeqRef.current
       try {
         const res = await api.listTasks()
+        if (!mountedRef.current || listSeq !== listSeqRef.current) return
         const nextTasks = res.tasks || []
         setTasks(nextTasks)
         if (keepActiveId) {
+          if (startEpoch !== detailSeqRef.current || activeTaskIdRef.current !== keepActiveId) return
           const detail = await api.getTask(keepActiveId)
+          if (
+            !mountedRef.current
+            || pollSeq !== pollDetailSeqRef.current
+            || startEpoch !== detailSeqRef.current
+            || activeTaskIdRef.current !== keepActiveId
+          ) {
+            return
+          }
           setActiveTask(detail.task)
         }
       } catch (err) {
+        if (!mountedRef.current || listSeq !== listSeqRef.current) return
         onNotify(err?.message || t('loadTasksFailed'), true)
       }
     },
@@ -185,6 +214,7 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
   }
 
   async function handleConfirmCreate() {
+    const opEpoch = ++detailSeqRef.current
     setCreating(true)
     try {
       const task = await api.createTask({
@@ -192,37 +222,54 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
         estimate: dryRunResult || undefined,
         awaitCompletion: false,
       })
+      if (!mountedRef.current) return
       setDryRunResult(null)
-      setActiveTask(task)
-      setActiveGate(task?.gateItems?.g3?.length ? 'g3' : task?.gateItems?.g2?.length ? 'g2' : 'g1')
-      await refreshTasks(task.id)
-      onLibraryChanged?.()
+      if (opEpoch === detailSeqRef.current) {
+        detailSeqRef.current += 1
+        activeTaskIdRef.current = task?.id || null
+        setActiveTask(task)
+        setActiveGate(task?.gateItems?.g3?.length ? 'g3' : task?.gateItems?.g2?.length ? 'g2' : 'g1')
+      }
+      await refreshTasks(task?.id || activeTaskIdRef.current)
+      if (mountedRef.current) onLibraryChanged?.()
     } catch (err) {
-      onNotify(err?.message || t('createTaskFailed'), true)
+      if (mountedRef.current) onNotify(err?.message || t('createTaskFailed'), true)
     } finally {
-      setCreating(false)
+      if (mountedRef.current) setCreating(false)
     }
   }
 
   async function handleOpenTask(id) {
+    const opEpoch = ++detailSeqRef.current
+    activeTaskIdRef.current = id
     try {
       const res = await api.getTask(id)
+      if (!mountedRef.current || opEpoch !== detailSeqRef.current || activeTaskIdRef.current !== id) return
       setActiveTask(res.task)
       setActiveGate(res.task.gateItems?.g3?.length ? 'g3' : res.task.gateItems?.g2?.length ? 'g2' : 'g1')
     } catch (err) {
+      if (!mountedRef.current || opEpoch !== detailSeqRef.current) return
       onNotify(err?.message || t('loadTaskDetailFailed'), true)
     }
   }
 
   async function handleTaskControl(taskId, action, extra = {}) {
+    const opEpoch = ++detailSeqRef.current
     try {
       const payload = action === 'clone_run' ? { action, awaitCompletion: false, ...extra } : { action, ...extra }
       const res = await api.controlTask(taskId, payload)
-      if (res.task) setActiveTask(res.task)
-      await refreshTasks(res.task?.id || taskId)
-      onLibraryChanged?.()
+      if (!mountedRef.current) return
+      if (res.task && opEpoch === detailSeqRef.current) {
+        detailSeqRef.current += 1
+        activeTaskIdRef.current = res.task.id || taskId
+        setActiveTask(res.task)
+      }
+      await refreshTasks(opEpoch === detailSeqRef.current - 1 ? (res.task?.id || taskId) : activeTaskIdRef.current)
+      if (mountedRef.current) onLibraryChanged?.()
     } catch (err) {
-      onNotify(err?.message || t('opFailed'), true)
+      if (mountedRef.current && opEpoch === detailSeqRef.current) {
+        onNotify(err?.message || t('opFailed'), true)
+      }
     }
   }
 
@@ -331,7 +378,15 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
               <Button size="sm" variant="secondary" onClick={() => handleTaskControl(activeTask.id, 'clone_run')}>
                 {t('cloneAndRun')}
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setActiveTask(null)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  detailSeqRef.current += 1
+                  activeTaskIdRef.current = null
+                  setActiveTask(null)
+                }}
+              >
                 {t('backToList')}
               </Button>
             </div>

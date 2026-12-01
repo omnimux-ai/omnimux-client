@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Badge,
   Button,
@@ -72,9 +72,20 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
 
   const [studioItem, setStudioItem] = useState(null)
   const [studioTab, setStudioTab] = useState('image')
+  const loadSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      loadSeqRef.current += 1
+    }
+  }, [])
 
   const loadItems = useCallback(
     async (overrides = {}) => {
+      const seq = ++loadSeqRef.current
       const nextQuery = overrides.query !== undefined ? overrides.query : query
       const nextRegion = overrides.region !== undefined ? overrides.region : region
       const nextSel = overrides.selectionStatus !== undefined ? overrides.selectionStatus : selectionStatus
@@ -88,13 +99,17 @@ export function LibraryAssetsPanel({ assetsOnly = false, overview, t, onNotify, 
           assetStatus: nextAsset,
           assetsOnly: assetsOnly ? true : undefined,
         })
+        if (!mountedRef.current || seq !== loadSeqRef.current) return
         const nextItems = res.items || []
         setItems(nextItems)
         setStudioItem((cur) => (cur ? nextItems.find((x) => x.id === cur.id) || cur : null))
       } catch (err) {
+        if (!mountedRef.current || seq !== loadSeqRef.current) return
         onNotify(err?.message || t('opFailed'), true)
       } finally {
-        setLoading(false)
+        if (mountedRef.current && seq === loadSeqRef.current) {
+          setLoading(false)
+        }
       }
     },
     [query, region, selectionStatus, assetStatus, assetsOnly, onNotify, t],
