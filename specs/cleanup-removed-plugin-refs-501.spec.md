@@ -28,4 +28,4 @@
 - `plugins/scripts/studio-live-qa.test.mjs` :: `community Tab acceptance still rejects wrong, hidden, duplicate, loading and error content`
   - 原断言：针对 `omnimux-studio:workspace` 社区 Tab 构造假状态验证 `assertStageState`。
   - 变更理由：同上，`omnimux-studio` 已迁出本仓，对应测试随 `studio-live-qa.test.mjs` 退役。
-  - 新期望与证据：`live-qa.test.mjs` 覆盖现行全部阶段的状态探针断言并通过。
+  - 新期望与证据：`live-qa.test.mjs` 既在阶段发现与契约用例中覆盖全部现行阶段（`STAGE_CONTENT`），又以代表性夹具（`assets`、`analytics`、`inspiration`、`market`）验证 `assertStageState` / `readStageState` 状态探针断言并全部通过。
