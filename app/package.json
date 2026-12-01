@@ -867,6 +867,7 @@
     "build": "yarn workspace dsh-community-market build && yarn workspace dsh-desktop-next build",
     "typecheck": "yarn workspace dsh-desktop-next typecheck && yarn workspace dsh-community-market typecheck",
     "test": "yarn workspace dsh-desktop-next test && yarn workspace dsh-community-market test",
+    "e2e:golden": "yarn workspace dsh-desktop-next e2e:golden",
     "test:bilingual-docs": "node --test scripts/bilingual-docs.test.mjs",
     "check:bilingual-docs": "yarn test:bilingual-docs && node scripts/verify-bilingual-docs.mjs",
     "test:architecture-gates": "node --test scripts/market-dependency-direction.test.mjs scripts/verify-desktop-boundaries.test.mjs",
