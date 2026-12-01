@@ -270,7 +270,7 @@ import { IconPlusOutline16, IconRefreshOutline16 } from '@deepseek-ai/dsh-client
 
 ### 10. GenWaveCard
 
-1:1 移植自 `omnimux-dsh/.tmp/chatgpt-gen-loading-card.html` 的点阵生成动效卡（canvas 绘制 28×29 点阵 + 尺寸/亮度双波场 + 同层椭圆进度胶囊）。**固定深色既定视觉**：色值封装在 `genWavePalette.ts`（实测色），不消费 `--dsw-alias-*`；深色宿主直接放置即可。
+点阵生成动效卡（canvas 绘制 28×29 点阵 + 尺寸/亮度双波场 + 同层椭圆进度胶囊）。**固定深色既定视觉**：色值封装在 `genWavePalette.ts`（实测色），不消费 `--dsw-alias-*`；深色宿主直接放置即可。
 
 ```tsx
 import { GenWaveCard } from 'dsh-ui-kit'

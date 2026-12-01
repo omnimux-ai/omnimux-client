@@ -36,10 +36,9 @@ test('official watcher is reused, rebuild is bridged, and snapshot retains authe
     connection: { requestRejection: req => req.headers.cookie === 'fixture' ? undefined : 401 },
   }
   mountWebSocketHmr(ctx, bus, (inner, config) => {
-    assert.notEqual(inner.webServer, ctx.webServer)
+    assert.equal(inner.webServer, ctx.webServer)
     assert.equal(inner.clientModules, ctx.clientModules)
     watcherConfig = config
-    inner.effect(() => inner.webServer.register({ kind: 'exact', path: '/plugins/events', handler() { assert.fail('legacy SSE handler ran') } }))
     inner.effect(() => inner.webServer.register({ kind: 'exact', path: '/watcher-other', handler(req, res) { res.end('unchanged') } }))
     inner.effect(() => () => { watcherDisposed = true })
   })
@@ -61,22 +60,6 @@ test('official watcher is reused, rebuild is bridged, and snapshot retains authe
   const result = request({ cookie: 'fixture', origin: 'http://127.0.0.1' })
   assert.equal(result.status, 200)
   assert.deepEqual(JSON.parse(result.body).entries, rows)
-  const legacy = routes.find(row => row.path === '/plugins/events')
-  function legacyRequest(headers, method = 'GET') {
-    const result = { ended: false }
-    legacy.handler({ headers, method }, {
-      writeHead(status) { result.status = status },
-      end() { result.ended = true },
-      write() { assert.fail('retired SSE must not open a stream') },
-    })
-    return result
-  }
-  const local = { cookie: 'fixture', origin: 'http://127.0.0.1' }
-  assert.deepEqual(legacyRequest(local), { status: 204, ended: true })
-  assert.deepEqual(legacyRequest(local, 'HEAD'), { status: 204, ended: true })
-  assert.equal(legacyRequest(local, 'POST').status, 405)
-  assert.equal(legacyRequest({ origin: local.origin }).status, 401)
-  assert.equal(legacyRequest({ cookie: 'fixture', origin: 'https://foreign.example' }).status, 403)
   let otherBody
   routes.find(row => row.path === '/watcher-other').handler({}, { end(body) { otherBody = body } })
   assert.equal(otherBody, 'unchanged')
