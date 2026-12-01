@@ -56,7 +56,10 @@ import {
   requestRailActivationSync,
   resolveFixedRailState,
 } from './workbench/sidebar-activation.js'
-import { releaseCurrentProductStage } from './workbench/sidebar-controller.js'
+import {
+  releaseCurrentProductStage,
+  withForcedWorkbenchFocus,
+} from './workbench/sidebar-controller.js'
 import { setWorkbenchFocus } from './workbench/split-layout.js'
 
 export const NAV_RAIL_ID = 'omnimux-nav-rail'
@@ -735,8 +738,10 @@ function activatePinnedShortcut(doc, entry) {
     }
     return false
   }
-  activateExploreItem(entry.item)
-  return true
+  return withForcedWorkbenchFocus('gui', () => {
+    activateExploreItem(entry.item)
+    return true
+  })
 }
 
 /**
@@ -1219,7 +1224,9 @@ export function installNavRail(doc = resolveDoc()) {
       row.addEventListener('click', () => {
         closeFallbackMoreMenu()
         syncAll()
-        activateExploreItem(item)
+        withForcedWorkbenchFocus('gui', () => {
+          activateExploreItem(item)
+        })
       })
 
       const pinBtn = doc.createElement('button')
@@ -1358,9 +1365,8 @@ export function installNavRail(doc = resolveDoc()) {
     }
 
     // 边缘触发次级会话栏自动收起，并在 business 视图下兜底保持折叠态，绝不滞留 280px 空洞
-    if (state.view !== 'business') {
-      clearHomeExitTransition(doc)
-    }
+    const wasHomeExit = isHomeExitTransitionActive(doc)
+    const returningFromBusiness = prevView === 'business' && state.view === 'home'
     if (prevView !== state.view) {
       const leavingHome = prevView === 'home' || prevView === null
       if (state.view === 'business' && leavingHome) {
@@ -1369,10 +1375,10 @@ export function installNavRail(doc = resolveDoc()) {
         ensureSidebarToggleTopbar(doc, { allowBodyFallback: isLeftSidebarCollapsed(doc) })
       }
       prevView = state.view
-    } else if (state.view === 'business' && !isLeftSidebarCollapsed(doc) && !isHomeExitTransitionActive(doc)) {
+    } else if (state.view === 'business' && !isLeftSidebarCollapsed(doc) && !wasHomeExit) {
       setSecondarySidebarCollapsed(doc, true)
     }
-    if (state.view === 'home' && !prevSplit && state.isSplit) {
+    if (state.view === 'home' && !prevSplit && state.isSplit && !returningFromBusiness && !wasHomeExit) {
       setSecondarySidebarCollapsed(doc, true)
     }
     prevSplit = state.isSplit
@@ -1621,7 +1627,9 @@ export function installNavRail(doc = resolveDoc()) {
     if (pinnedItem) {
       closeFallbackMoreMenu()
       clearHomeExitTransition(doc)
-      activatePinnedEntry(pinnedItem.entryId, pinnedItem.tabId, pinnedItem.label)
+      withForcedWorkbenchFocus('gui', () => {
+        activatePinnedEntry(pinnedItem.entryId, pinnedItem.tabId, pinnedItem.label)
+      })
       requestRailActivationSync()
       syncAll()
       return

@@ -317,6 +317,26 @@ async function waitForFullscreenEnterControl(doc, maxWaitMs, isStillCurrent) {
   return isStillCurrent() && hasFullscreenOrControl()
 }
 
+let forcedWorkbenchFocus = null
+
+/**
+ * 固定导航轨一级入口激活期间，作用域内强制指定工作台目标焦距（如 `'gui'`），
+ * 同时保持无参调用 `createWorkbenchSidebarStore().open()` 的兼容契约。
+ * @template T
+ * @param {'gui' | 'split' | 'chat' | null | undefined} focus
+ * @param {() => T} fn
+ * @returns {T}
+ */
+export function withForcedWorkbenchFocus(focus, fn) {
+  const prev = forcedWorkbenchFocus
+  forcedWorkbenchFocus = focus || null
+  try {
+    return fn()
+  } finally {
+    forcedWorkbenchFocus = prev
+  }
+}
+
 /**
  * Open a workbench tab in the right panel. Never claims a product stage.
  * @param {{ tabId?: string, id?: string, title?: string, path?: string,
@@ -327,6 +347,7 @@ async function waitForFullscreenEnterControl(doc, maxWaitMs, isStillCurrent) {
 export async function openWorkbench(opts = {}) {
   const tabId = typeof opts.tabId === 'string' ? opts.tabId : ''
   if (!tabId) return false
+  const forcedFocus = opts.focus || forcedWorkbenchFocus || undefined
   const reqSeq = ++openRequestSeq
   const sessions = getWorkbenchSessions()
   const initialSession = currentSessionId(sessions)
@@ -469,7 +490,7 @@ export async function openWorkbench(opts = {}) {
       && !hostDocument()?.documentElement?.dataset?.dshProductStage
       && (expectedAfterReady === undefined || currentSessionId(sessions) === expectedAfterReady)
     )
-    const targetMode = opts.focus || resolveTargetFocusMode(sessionId, tabId)
+    const targetMode = forcedFocus || resolveTargetFocusMode(sessionId, tabId)
     setWorkbenchFocus(targetMode, getAttachedStore(), {}, tabId, { persistUserIntent: false })
     if (targetMode === WORKBENCH_FOCUS.gui) {
       beginProgrammatic()
@@ -681,8 +702,9 @@ function openSidebarStore(options, tabId, path) {
   const api = getWorkbenchApi()
   if (api && typeof api.open === 'function') {
     const title = resolveStoreTitle(options, tabId)
+    const focus = forcedWorkbenchFocus || undefined
     // 左侧一级入口：进页面意图，默认右侧全屏（Issue #2516）
-    void api.open({ tabId, title, ...(path ? { path } : {}) })
+    void api.open({ tabId, title, ...(path ? { path } : {}), ...(focus ? { focus } : {}) })
   }
 }
 

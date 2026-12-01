@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { JSDOM } from 'jsdom'
 import { installWorkbenchGlobal, resetWorkbenchForTests } from '../workbench.js'
-import { WORKBENCH_FOCUS } from './focus-state.js'
+import { resetWorkbenchFocusMemory, WORKBENCH_FOCUS } from './focus-state.js'
 import {
   bindWorkbenchDeps,
   currentSessionId,
@@ -23,6 +23,7 @@ import {
   recordMountedSessionId,
 } from './host-adapter.js'
 import { createTabViewportReconciler } from './tab-viewport-reconciler.js'
+import { createWorkbenchSidebarStore, withForcedWorkbenchFocus } from './sidebar-controller.js'
 
 const DOM_GLOBALS = [
   'window',
@@ -837,4 +838,46 @@ test('同会话干净首页（右栏关闭）点击「技能/专家」仍等待�
   const ok = await env.api.open({ tabId: 'omnimux-market:plaza', title: '技能/专家', timeoutMs: 500 })
   assert.equal(ok, true)
   assert.equal(fullscreenClicks, 1, '同会话从右栏关闭态打开业务页必须等待并点击全屏按钮，不得落成分屏')
+})
+
+test('withForcedWorkbenchFocus(gui) 覆盖会话 explicit=split 记忆，并保持异步打开链路以全屏落定', async () => {
+  let fullscreenClicks = 0
+  const env = createHostHarness({
+    initialMounted: 's-split-mem',
+    sessionIds: ['s-split-mem'],
+    sessionsById: { 's-split-mem': { id: 's-split-mem', updatedAt: 2000 } },
+    workspaces: [{ workspaceId: 'ws-1', path: '/work/a', sessionIds: ['s-split-mem'] }],
+    domBody: `
+      <div class="dshDesktopFrame">
+        <div data-sidebar-right-panel="push" data-sidebar-right-open="true">
+          <button data-sidebar-right-mode="fullscreen" id="enter-fs"></button>
+        </div>
+      </div>
+    `,
+  })
+  env.win.localStorage.setItem(
+    'omnimux-workbench-focus:v1:s-split-mem',
+    JSON.stringify({ 'omnimux-market:plaza': { mode: 'split', explicit: true } }),
+  )
+  resetWorkbenchFocusMemory()
+  env.doc.getElementById('enter-fs').addEventListener('click', () => {
+    fullscreenClicks += 1
+    env.doc.querySelector('[data-sidebar-right-panel]')?.setAttribute('data-sidebar-right-panel', 'fullscreen')
+  })
+
+  const store = createWorkbenchSidebarStore({ tabId: 'omnimux-market:plaza', title: '技能/专家' })
+
+  // 未包 withForcedWorkbenchFocus 时尊重会话 explicit=split，不进入全屏
+  store.open()
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(fullscreenClicks, 0, '直接调 sidebar store 时尊重已有 explicit=split 记录')
+
+  // 经固定栏 withForcedWorkbenchFocus('gui') 激活同一 sidebar store，必须覆盖 explicit=split 进入全屏
+  withForcedWorkbenchFocus('gui', () => store.open())
+  await new Promise((r) => setTimeout(r, 40))
+  assert.equal(fullscreenClicks, 1, 'withForcedWorkbenchFocus(gui) 必须覆盖会话 split 记忆并点击宿主全屏按钮')
+  assert.equal(
+    env.doc.querySelector('[data-sidebar-right-panel]')?.getAttribute('data-sidebar-right-panel'),
+    'fullscreen',
+  )
 })

@@ -11,6 +11,7 @@ import { installSidebarPanelChrome, MORE_MENU_SELECTOR } from './sidebar-panel-c
 import { installSidebarToggleTopbar } from './sidebar-toggle-topbar.js'
 import { installSidebarActivation, resetSidebarActivationForTests } from './workbench/sidebar-activation.js'
 import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './workbench/host-adapter.js'
+import { createWorkbenchSidebarStore } from './workbench/sidebar-controller.js'
 import {
   NAV_RAIL_PINNED_MORE_STORAGE_KEY,
   resetNavRailPinsForTests,
@@ -1095,6 +1096,193 @@ describe('nav-rail 固定左侧导航轨', () => {
         dom?.window.close()
         dom = undefined
       }
+    }
+  })
+
+  it('从全屏业务页首次点「首页」回到 push 分栏态时，次级侧栏保持展开而不被 syncAll 重折，而干净首页首开分栏仍折叠', async () => {
+    const waitFor = async (predicate, timeoutMs = 800) => {
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline) {
+        if (predicate()) return
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      assert.fail('condition not met before timeout')
+    }
+    const { doc, frame, win } = setupDom({ collapsed: true })
+    const origToggle = doc.querySelector('.toggle_qa')
+    const toggleBtn = origToggle.cloneNode(true)
+    origToggle.replaceWith(toggleBtn)
+
+    let sidebarClicks = 0
+    toggleBtn.addEventListener('click', () => {
+      sidebarClicks += 1
+      const targetNext = !frame.hasAttribute('data-sidebar-collapsed')
+      setTimeout(() => {
+        if (targetNext) frame.setAttribute('data-sidebar-collapsed', '')
+        else frame.removeAttribute('data-sidebar-collapsed')
+        toggleBtn.setAttribute('aria-label', targetNext ? '展开侧边栏' : '收起侧边栏')
+      }, 12)
+    })
+
+    let activeRightTab = 'omnimux-market:plaza'
+    const rightPanel = doc.getElementById('official-right-panel')
+    const conv = doc.querySelector('[data-slot="conversation"]')
+    rightPanel.setAttribute('data-sidebar-right-panel', 'fullscreen')
+    rightPanel.setAttribute('data-sidebar-right-open', 'true')
+    conv.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 800, right: 0, bottom: 800, x: 0, y: 0 })
+    doc.querySelector('#session-1')?.setAttribute('aria-selected', 'false')
+
+    const exitBtn = doc.createElement('button')
+    exitBtn.type = 'button'
+    exitBtn.setAttribute('data-sidebar-right-mode', 'push')
+    exitBtn.addEventListener('click', () => {
+      // 模拟真实宿主退出全屏但保留技能/专家在 push 分栏态（isSplit === true）
+      setTimeout(() => {
+        rightPanel.setAttribute('data-sidebar-right-panel', 'push')
+        rightPanel.setAttribute('data-sidebar-right-open', 'true')
+        conv.getBoundingClientRect = () => ({ left: 316, top: 0, width: 520, height: 800, right: 836, bottom: 800, x: 316, y: 0 })
+        doc.querySelector('#session-1')?.setAttribute('aria-selected', 'true')
+      }, 12)
+    })
+    rightPanel.appendChild(exitBtn)
+
+    const fakeSidebarRight = {
+      isExpanded: () => activeRightTab !== null,
+      active: () => (activeRightTab ? { id: activeRightTab, kind: activeRightTab } : null),
+    }
+    bindWorkbenchDeps({ sidebarRight: fakeSidebarRight })
+    win.__omnimuxWorkbench = { getSnapshot: () => ({ sessionId: 'session-1' }) }
+
+    const disposeActivation = installSidebarActivation({ document: doc, deps: { sidebarRight: fakeSidebarRight }, notify: () => {} })
+    const disposeTopbar = installSidebarToggleTopbar(doc)
+    const disposeRail = installNavRail(doc)
+
+    try {
+      await waitFor(() => doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR) === 'business')
+      const clicksBeforeHome = sidebarClicks
+
+      doc.querySelector('[data-omnimux-rail-item="home"]').click()
+      await waitFor(() => (
+        doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR) === 'home'
+        && rightPanel.getAttribute('data-sidebar-right-panel') === 'push'
+        && !frame.hasAttribute('data-sidebar-collapsed')
+      ))
+      await new Promise((r) => setTimeout(r, 60))
+
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false, '从全屏点首页回到 push 分栏态时，次级会话栏不得被 !prevSplit && state.isSplit 误重折')
+      assert.equal(doc.documentElement.hasAttribute('data-omnimux-left-collapsed'), false, 'html[data-omnimux-left-collapsed] 必须同步保持展开')
+      assert.equal(sidebarClicks - clicksBeforeHome, 1, '回到首页展开次级栏只应触发 1 次 toggle')
+
+      // 第二场景：干净首页（右栏关闭）在没有返回过渡窗口后首开 push 分栏，仍应按 D8 自动收起次级栏
+      const { doc: doc2, frame: frame2, win: win2 } = setupDom({ collapsed: false })
+      let activeTab2 = null
+      const rightPanel2 = doc2.getElementById('official-right-panel')
+      const conv2 = doc2.querySelector('[data-slot="conversation"]')
+      const fakeSidebarRight2 = {
+        isExpanded: () => activeTab2 !== null,
+        active: () => (activeTab2 ? { id: activeTab2, kind: activeTab2 } : null),
+      }
+      bindWorkbenchDeps({ sidebarRight: fakeSidebarRight2 })
+      win2.__omnimuxWorkbench = { getSnapshot: () => ({ sessionId: 'session-2' }) }
+      const dAct2 = installSidebarActivation({ document: doc2, deps: { sidebarRight: fakeSidebarRight2 }, notify: () => {} })
+      const dTop2 = installSidebarToggleTopbar(doc2)
+      const dRail2 = installNavRail(doc2)
+      try {
+        assert.equal(frame2.hasAttribute('data-sidebar-collapsed'), false)
+        activeTab2 = 'omnimux-market:plaza'
+        rightPanel2.setAttribute('data-sidebar-right-panel', 'push')
+        rightPanel2.setAttribute('data-sidebar-right-open', 'true')
+        conv2.getBoundingClientRect = () => ({ left: 316, top: 0, width: 520, height: 800, right: 836, bottom: 800, x: 316, y: 0 })
+        await waitFor(() => frame2.hasAttribute('data-sidebar-collapsed'))
+        assert.equal(frame2.hasAttribute('data-sidebar-collapsed'), true, '干净首页首开分栏应保持 D8 自动折叠行为')
+      } finally {
+        dRail2()
+        dTop2()
+        dAct2()
+      }
+    } finally {
+      disposeRail()
+      disposeTopbar()
+      disposeActivation()
+    }
+  })
+
+  it('固定栏与探索/固定快捷入口点击已注册条目时强制注入 focus=gui，覆盖 createWorkbenchSidebarStore 默认缺省', () => {
+    const { doc, win } = setupDom({ withOfficialMore: false })
+    installSidebarGlobal()
+    const api = SIDEBAR_GLOBAL()
+    const openedCalls = []
+    win.__omnimuxWorkbench = {
+      open: (opts) => openedCalls.push(opts),
+      subscribe: () => () => {},
+      getSnapshot: () => ({ sessionId: 'session-1' }),
+    }
+
+    const marketStore = createWorkbenchSidebarStore({ tabId: 'omnimux-market:plaza', title: '技能/专家' })
+    const marketBtn = doc.createElement('button')
+    marketBtn.type = 'button'
+    marketBtn.addEventListener('click', () => marketStore.open())
+    const disposeMarketRow = api.register({
+      id: 'omnimux-market-entry',
+      rank: 4.1,
+      create: () => marketBtn,
+    })
+
+    const clipStore = createWorkbenchSidebarStore({ tabId: 'omnimux-clip:studio', title: '视频剪辑' })
+    const clipBtn = doc.createElement('button')
+    clipBtn.type = 'button'
+    clipBtn.addEventListener('click', () => clipStore.open())
+    const disposeClipRow = api.register({
+      id: 'omnimux-clip-entry',
+      rank: 6.1,
+      create: () => clipBtn,
+    })
+
+    const disposeActivation = installSidebarActivation({ document: doc, notify: () => {} })
+    const disposeRail = installNavRail(doc)
+
+    try {
+      // 直接调用 sidebar store 仍保持无 focus 参数，兼容现有契约
+      marketStore.open()
+      assert.deepEqual(openedCalls[0], { tabId: 'omnimux-market:plaza', title: '技能/专家' })
+
+      // 通过固定导航轨「技能/专家」点击同一已注册条目 → 必须注入 focus: 'gui'
+      doc.querySelector('[data-omnimux-rail-item="market"]').click()
+      assert.equal(openedCalls.length, 2)
+      assert.deepEqual(openedCalls[1], {
+        tabId: 'omnimux-market:plaza',
+        title: '技能/专家',
+        focus: 'gui',
+      })
+
+      // 兄弟路径 1：降级「更多」菜单点击收敛业务项 → 同样注入 focus: 'gui'
+      doc.querySelector('[data-omnimux-rail-item="more"]').click()
+      const menuRow = doc.querySelector('#omnimux-nav-rail-more-menu [data-omnimux-more-item="clip"] .omnimux-nav-rail-more-item')
+      assert.ok(menuRow, '降级更多菜单应渲染已注册探索项')
+      menuRow.click()
+      assert.equal(openedCalls.length, 3)
+      assert.deepEqual(openedCalls[2], {
+        tabId: 'omnimux-clip:studio',
+        title: '视频剪辑',
+        focus: 'gui',
+      })
+
+      // 兄弟路径 2：固定快捷入口点击 → 同样注入 focus: 'gui'
+      setPinnedMoreItem('clip', true)
+      const pinnedBtn = doc.querySelector('[data-omnimux-rail-pinned="clip"]')
+      assert.ok(pinnedBtn, '固定后导航轨应出现固定快捷入口')
+      pinnedBtn.click()
+      assert.equal(openedCalls.length, 4)
+      assert.deepEqual(openedCalls[3], {
+        tabId: 'omnimux-clip:studio',
+        title: '视频剪辑',
+        focus: 'gui',
+      })
+    } finally {
+      disposeRail()
+      disposeActivation()
+      disposeClipRow()
+      disposeMarketRow()
     }
   })
 })

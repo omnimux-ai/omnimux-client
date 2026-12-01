@@ -18,6 +18,7 @@ import {
   resolveCurrentTabId,
 } from './tab-viewport-reconciler.js'
 import { enterHostRightSidebarFullscreen } from './host-fullscreen.js'
+import { ensureConversationVisible } from './ensure-conversation-visible.js'
 import { resetConversationCollapseForTests } from '../conversation-collapse.js'
 
 let dom
@@ -194,4 +195,40 @@ test('installTabViewportReconciler lifecycle: install and uninstall without leak
   assert.equal(win.__omnimuxEnterRightSidebarFullscreen, enterHostRightSidebarFullscreen, '公开缝必须就是中枢唯一实现')
   unsub()
   assert.equal(win.__omnimuxEnterRightSidebarFullscreen, undefined, '卸载后公开缝必须按身份回收')
+})
+
+test('ensureConversationVisible 程序化退出全屏回到分栏态时受调和器程序化锁保护，不误写 explicit=split', async () => {
+  const doc = setupDom(
+    '<div data-sidebar-right-panel="fullscreen" data-sidebar-right-open="true"><button data-sidebar-right-mode="push" id="exit"></button></div>',
+  )
+  const { state, storage, reconciler } = harness(doc, { tab: 'omnimux-market:plaza', isFs: true })
+  doc.defaultView.__omnimuxTabViewport = reconciler
+  reconciler.sync()
+
+  const panel = doc.querySelector('[data-sidebar-right-panel]')
+  doc.getElementById('exit').addEventListener('click', () => {
+    panel.setAttribute('data-sidebar-right-panel', 'push')
+    state.isFs = false
+    reconciler.sync()
+  })
+
+  const result = ensureConversationVisible(
+    doc,
+    { setFocus: () => {} },
+    { sessionId: 'sess-1' },
+  )
+  reconciler.sync()
+
+  assert.equal(result.hostFullscreenExited, true)
+  assert.equal(storage['omnimux-market:plaza'], undefined, '点击首页程序化退出全屏绝不得写成用户手势 explicit=split')
+
+  await new Promise((r) => setTimeout(r, 95))
+  // 程序化锁超时释放后，真实用户后续手动进入全屏并退出分栏仍可正常记录
+  state.isFs = true
+  reconciler.sync()
+  state.isFs = false
+  reconciler.sync()
+  assert.equal(storage['omnimux-market:plaza']?.mode, WORKBENCH_FOCUS.split)
+  assert.equal(storage['omnimux-market:plaza']?.explicit, true)
+  reconciler.reset()
 })
