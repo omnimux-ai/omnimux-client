@@ -89,4 +89,27 @@ describe('dsh-ui-kit release-channel runtime guard', () => {
       else process.env.OMNIMUX_RELEASE_CHANNEL = prevEnv
     }
   })
+
+  it('fails closed on non-ENOENT marker read errors such as ENOTDIR even when another marker says development', () => {
+    const blockedRoot = mkdtempSync(join(tmpdir(), 'dsh-enotdir-home-'))
+    const siblingRoot = mkdtempSync(join(tmpdir(), 'dsh-sibling-dev-'))
+    roots.push(blockedRoot, siblingRoot)
+
+    // First candidate under blockedRoot hits ENOTDIR because `profiles` is a regular file, not a directory.
+    writeFileSync(join(blockedRoot, 'profiles'), 'not-a-directory\n')
+
+    const pluginEntry = join(siblingRoot, 'node_modules', 'omnimux-alpha', 'src', 'index.js')
+    const hubMarkerDir = join(siblingRoot, 'node_modules', 'omnimux', 'src')
+    mkdirSync(join(siblingRoot, 'node_modules', 'omnimux-alpha', 'src'), { recursive: true })
+    mkdirSync(hubMarkerDir, { recursive: true })
+    writeFileSync(join(hubMarkerDir, 'release-channel.json'), JSON.stringify({ channel: 'development' }))
+
+    assert.equal(
+      isProductionReleaseChannel({
+        moduleUrl: pathToFileURL(pluginEntry).href,
+        config: { home: blockedRoot },
+      }),
+      true,
+    )
+  })
 })

@@ -1,14 +1,20 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const VALID_CHANNELS = new Set(['development', 'production'])
 
 function readMarkerChannel(filePath) {
-  if (!existsSync(filePath)) return undefined
+  let raw
+  try {
+    raw = readFileSync(filePath, 'utf8')
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined
+    return 'production'
+  }
   let parsed
   try {
-    parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+    parsed = JSON.parse(raw)
   } catch {
     return 'production'
   }
