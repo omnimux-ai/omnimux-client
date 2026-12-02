@@ -104,5 +104,6 @@ export async function prepareReferencePayload(payload, options) {
     result.metadata = await prepareH3MetadataMedia(result.metadata, prepare)
   }
   if (typeof result.audio_url === 'string') result.audio_url = await prepare(result.audio_url, 'audio')
+  if (typeof result.prompt_simple === 'string') result.prompt_simple = await prepare(result.prompt_simple, 'audio')
   return result
 }

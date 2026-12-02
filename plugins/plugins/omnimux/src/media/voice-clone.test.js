@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { executeOmnimuxAudio } from './audio.js'
+import { clearGatewayUploadCache } from './gateway-upload.js'
 import { assertGuardSubmit } from '../catalog/contract/submit-guard/index.js'
 import { TASK_PATH, taskPathFor } from './vendors/omnimux.js'
 
@@ -83,8 +84,7 @@ test('audio models resolve their task endpoints by lane', () => {
   assert.equal(taskPathFor('audio', undefined), TASK_PATH.audio)
 })
 
-// 2026-10-21 网关对账 #3516：indextts-2 上游渠道停用 → voice_clone 仅登记不上架。
-// AutoDL 的提交载荷与 lane 契约仍然保留（unlisted 放行断言），listing 依赖的提交必须 fail-closed。
+// indextts-2（AutoDL 通道）保留 prompt_simple 单值参考音公网 URL 与 lane 契约，且在未托管本地源时 fail-closed 拦截。
 test('indextts-2 voice_clone keeps the AutoDL payload contract and submits when listed', async (t) => {
   const plan = assertGuardSubmit(voiceCloneRequest, {
     seam: 'audioGenerate', capability: 'audio', outputType: 'audio', requireListed: false,
@@ -194,4 +194,143 @@ test('a failed audio task reports failure instead of writing an artifact', async
   const { promise } = run({ dest, model: 'suno', operation: 'text_to_music', prompt: 'fails' }, { failPoll: true })
   await assert.rejects(promise)
   assert.equal(existsSync(dest), false)
+})
+
+const VALID_WAV = Buffer.concat([
+  Buffer.from('524946462400000057415645666d74201000000001000100401f0000803e0000020010006461746100000000', 'hex'),
+])
+
+function isolateDshHome(t, dir) {
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  clearGatewayUploadCache()
+  t.after(() => {
+    clearGatewayUploadCache()
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+  })
+}
+
+test('voice_clone hosts a local audio sample via gateway upload before submitting to AutoDL', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'voice-clone-host-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  isolateDshHome(t, dir)
+
+  const samplePath = join(dir, 'sample.wav')
+  writeFileSync(samplePath, VALID_WAV)
+  const calls = []
+  const fetcher = async (url, request) => {
+    const target = String(url)
+    const method = request?.method ?? 'GET'
+    const isJson = !target.includes('/upload-slot') && typeof request?.body === 'string'
+    calls.push({ method, url: target, body: isJson ? JSON.parse(request.body) : null })
+    if (target.endsWith('/v1/files/upload/presign')) {
+      return Response.json({ data: { file_id: 'file_1', upload_url: 'https://upload.example.test/upload-slot' } })
+    }
+    if (target === 'https://upload.example.test/upload-slot') {
+      return new Response(null, { status: 200 })
+    }
+    if (target.endsWith('/v1/files/upload/confirm')) {
+      return Response.json({ data: { file_url: 'https://cdn.example.test/hosted-sample.wav' } })
+    }
+    if (target.endsWith('/v1/tasks/autodl') && method === 'POST') {
+      return Response.json({ task_id: 'task_autodl_hosted' })
+    }
+    if (target.endsWith('/artifacts')) {
+      return Response.json({ artifacts: [{ url: 'https://cdn.example.test/cloned-out.mp3' }] })
+    }
+    if (target.includes('/v1/tasks/task_autodl_hosted')) {
+      return Response.json({ status: 'completed', outputs: [{ type: 'audio', url: 'https://cdn.example.test/cloned-out.mp3' }] })
+    }
+    return new Response(AUDIO_BYTES, { headers: { 'content-type': 'audio/mpeg' } })
+  }
+
+  const dest = join(dir, 'cloned-hosted.mp3')
+  const result = await executeOmnimuxAudio({
+    dest,
+    model: 'indextts-2',
+    operation: 'voice_clone',
+    prompt: TEXT,
+    audioTrack: { type: 'audio', role: 'audio_track', pathOrUrl: samplePath },
+    env: { OMNIMUX_API_KEY: 'sk-fixture', OMNIMUX_BASE_URL: 'https://gateway.example.test/v1' },
+    store: { async resolve() { return 'fixture-token' } },
+    fetcher,
+    media: {},
+    pollIntervalMs: 1,
+    deadlineMs: 2000,
+  })
+  assert.equal(result.mode, 'live')
+  const submit = calls.find((c) => c.method === 'POST' && c.url.endsWith('/v1/tasks/autodl'))
+  assert.ok(submit, 'AutoDL POST must run after gateway upload')
+  assert.equal(submit.body.prompt_simple, 'https://cdn.example.test/hosted-sample.wav')
+})
+
+test('voice_clone routes prompt_simple through referenceStorage when enabled without falling back to gateway relay', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'voice-clone-refstorage-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  isolateDshHome(t, dir)
+
+  const samplePath = join(dir, 'sample.wav')
+  writeFileSync(samplePath, VALID_WAV)
+  let networkCalls = 0
+  const fetcher = async () => {
+    networkCalls += 1
+    assert.fail('referenceStorage failure must stop before gateway upload relay or AutoDL POST')
+  }
+
+  await assert.rejects(
+    executeOmnimuxAudio({
+      dest: join(dir, 'cloned-refstorage.mp3'),
+      model: 'indextts-2',
+      operation: 'voice_clone',
+      prompt: TEXT,
+      audioTrack: { type: 'audio', role: 'audio_track', pathOrUrl: samplePath },
+      env: { OMNIMUX_API_KEY: 'sk-fixture', OMNIMUX_BASE_URL: 'https://gateway.example.test/v1' },
+      store: { async resolve() { return 'fixture-token' } },
+      credentials: { async resolve() { return undefined } },
+      runtimeSettings: {
+        referenceStorage: {
+          enabled: true,
+          endpoint: 'https://storage.example.test',
+          bucket: 'reference-media',
+          region: 'auto',
+          publicBaseUrl: 'https://media.example.test',
+          credentialId: '0123456789abcdef0123456789abcdef',
+        },
+      },
+      fetcher,
+      media: {},
+      pollIntervalMs: 1,
+      deadlineMs: 2000,
+    }),
+    /参考素材云存储/,
+  )
+  assert.equal(networkCalls, 0)
+})
+
+test('voice_clone refuses unhosted local path or data URI in prompt_simple fail-closed when uploadLocalAssets is false', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'voice-clone-unhosted-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  isolateDshHome(t, dir)
+
+  const samplePath = join(dir, 'sample.wav')
+  writeFileSync(samplePath, VALID_WAV)
+  const dataUri = `data:audio/wav;base64,${VALID_WAV.toString('base64')}`
+
+  for (const unhostedSource of [samplePath, dataUri]) {
+    const { calls, promise } = run({
+      dest: join(dir, 'blocked.mp3'),
+      uploadLocalAssets: false,
+      model: 'indextts-2',
+      operation: 'voice_clone',
+      prompt: TEXT,
+      audioTrack: { type: 'audio', role: 'audio_track', pathOrUrl: unhostedSource },
+    })
+    await assert.rejects(promise, (error) => {
+      assert.equal(error.code, 'omnimux-invalid-request')
+      assert.equal(error.details?.field, 'prompt_simple')
+      return true
+    })
+    assert.equal(calls.some((c) => c.method === 'POST'), false, 'unhosted prompt_simple must reject before POST /v1/tasks/autodl')
+  }
 })

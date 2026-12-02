@@ -289,7 +289,6 @@ models:
   # 公网 URL）/emo_control_method（文档推荐「与音色参考音频相同」）；emo_happy/
   # emo_sad/emo_angry ∈ [0,1] 可选；轮询 GET /v1/tasks/{task_id}，产物经
   # GET /v1/tasks/{task_id}/artifacts 收取 WAV 直链。
-  # 2026-10-21 网关对账 #3516：上游渠道全部停用，仅登记不开放。
   - id: "indextts-2"
     label: "Index TTS2 声音克隆"
     family: "indextts"
