@@ -150,13 +150,13 @@ export function MediaLineageDrawer({
               ))}
             </div>
           ) : (
-            <div className="omx-mv-prompt-box is-empty">未记录模型参数</div>
+            <div className="omx-mv-lineage-prompt is-empty">未记录模型参数</div>
           )}
         </div>
 
         <div>
           <div className="omx-mv-lineage-section__title">{tr(t, 'mediaViewer.lineage.prompt', '提示词')}</div>
-          <div className={`omx-mv-prompt-box ${promptText ? '' : 'is-empty'}`} data-omx-lineage-prompt="true">
+          <div className={`omx-mv-lineage-prompt ${promptText ? '' : 'is-empty'}`} data-omx-lineage-prompt="true">
             {promptText || tr(t, 'mediaViewer.lineage.noPrompt', '未记录生成提示词')}
           </div>
         </div>
@@ -191,7 +191,7 @@ export function MediaLineageDrawer({
               })}
             </div>
           ) : (
-            <div className="omx-mv-prompt-box is-empty" data-omx-lineage-refs-empty="true">
+            <div className="omx-mv-lineage-prompt is-empty" data-omx-lineage-refs-empty="true">
               {tr(t, 'mediaViewer.lineage.noReferences', '无输入参考')}
             </div>
           )}
