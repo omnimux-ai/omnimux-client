@@ -48,4 +48,11 @@ describe('ConnectModal UI & Geometry Contract', () => {
     assert.match(iconsJsx, /export function ShieldCheckIcon/)
     assert.match(iconsJsx, /export function PlusIcon/)
   })
+
+  it('uses single/double column modifiers when fewer than 3 platforms are enabled (#552)', () => {
+    assert.match(STYLES, /\.omnimux-accounts-platform-grid--single\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/)
+    assert.match(STYLES, /\.omnimux-accounts-platform-grid--double\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/)
+    assert.match(modalJsx, /omnimux-accounts-platform-grid--single/)
+    assert.match(modalJsx, /omnimux-accounts-platform-grid--double/)
+  })
 })

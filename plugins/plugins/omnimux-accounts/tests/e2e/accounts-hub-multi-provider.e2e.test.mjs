@@ -254,4 +254,34 @@ describe('Unified Accounts Hub E2E (#541)', () => {
       globalThis.fetch = prevFetch
     }
   })
+
+  it('ConnectModal applies single-column grid modifier when only 1 shipped platform exists', async () => {
+    const ConnectModal = loadClientExport('ConnectModal.jsx', 'ConnectModal')
+    const zhMap = new Map(Object.entries(zh))
+    const tZh = (key) => zhMap.get(key) ?? key
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(React.createElement(ConnectModal, {
+          t: tZh,
+          accounts: [],
+          watchConnect: () => () => {},
+          onClose: () => {},
+          onConnected: () => {},
+        }))
+      })
+      await flush()
+      const grid = document.body.querySelector('.omnimux-accounts-platform-grid')
+      assert.ok(grid)
+      assert.equal(grid.classList.contains('omnimux-accounts-platform-grid--single'), true)
+      const tkBtn = [...grid.querySelectorAll('button')].find((b) => b.textContent?.includes('TikTok'))
+      assert.ok(tkBtn)
+      assert.ok(tkBtn.textContent?.includes(zhMap.get('platform.desc.tiktok')))
+    } finally {
+      await act(async () => { root.unmount() })
+      host.remove()
+    }
+  })
 })
