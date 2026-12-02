@@ -195,7 +195,7 @@ export const MessageImages = memo(function MessageImages({
                 // A failed chip retries instead of opening a viewer with nothing
                 // in it, so the compact shape answers a failure the same way the
                 // assistant's stage does.
-                aria-label={failed ? `${label} · ${copy.app.mediaLoadFailed}` : copy.app.openNamedImage(label)}
+                aria-label={failed ? `${label}, ${copy.app.mediaLoadFailed}` : copy.app.openNamedImage(label)}
                 title={failed ? copy.app.mediaLoadFailed : undefined}
                 onClick={() => {
                   if (failed) {
@@ -317,10 +317,10 @@ export const MessageImages = memo(function MessageImages({
             const label = labelOf(attachment)
             const kindLabel = fileKindLabel(attachment, copy)
             const detail = typeof attachment.bytes === 'number'
-              ? `${formatProducedBytes(attachment.bytes)} · ${kindLabel}`
+              ? `${formatProducedBytes(attachment.bytes)}, ${kindLabel}`
               : kindLabel
             return (
-              <div key={`${key}:${position}`} className="file-card" aria-label={`${label} · ${detail}`}>
+              <div key={`${key}:${position}`} className="file-card" aria-label={`${label}, ${detail}`}>
                 <span className="file-card-icon" aria-hidden="true"><FileIcon /></span>
                 <span className="file-card-name" title={label}>{label}</span>
                 <span className="file-card-meta">
@@ -446,8 +446,17 @@ function useMediaSources(
     for (const item of memoized) {
       const key = producedMediaKey(item)
       const request = item.source === 'attachment'
-        ? api.rpc('session.attachment', { sessionId, attachmentId: item.attachmentId })
-          .then((value) => mediaResponseDataUrl(value, item))
+        ? api.rpc('session.attachment', {
+          sessionId,
+          attachment: {
+            attachmentId: item.attachmentId,
+            mediaType: item.mediaType,
+            bytes: item.bytes,
+            width: item.width,
+            height: item.height,
+            ...(item.name === undefined ? {} : { name: item.name }),
+          },
+        }).then((value) => mediaResponseDataUrl(value, item))
         : api.rpc(PRODUCED_MEDIA_RPC_METHOD, { sessionId, path: item.path })
           .then((value) => producedMediaResponseDataUrl(value, item))
       request.then((url) => {

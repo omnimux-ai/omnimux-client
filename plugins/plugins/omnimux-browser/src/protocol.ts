@@ -32,6 +32,8 @@ export const BRIDGE_STATUS_PATH = '/ext/bridge-status'
  */
 export interface BridgeConfig {
   wsUrl: string
+  pid?: number
+  startedAt?: number
   locale?: string
   modelGroups?: unknown
   channel?: 'dev' | 'prod'

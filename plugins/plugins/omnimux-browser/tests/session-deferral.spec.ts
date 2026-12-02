@@ -104,7 +104,11 @@ describe('withSessionDeferral', () => {
     const created = await wrapped.call(request('session.create', { cwd: '/work' }))
     if (!created.ok) throw new Error('create failed')
     const id = (created.value as { sessionId: string }).sessionId
-    const prompt = request('session.prompt', { sessionId: id, mode: 'queue', content: [] }, 'prompt')
+    const prompt = request('session.prompt', {
+      sessionId: id,
+      mode: 'queue',
+      content: [{ type: 'text', text: 'Summarize this page.' }],
+    }, 'prompt')
 
     await wrapped.call(prompt)
 
@@ -163,9 +167,56 @@ describe('withSessionDeferral', () => {
     const second = await provisionalId(wrapped, 'c2')
 
     await wrapped.call(request('session.history', { sessionId: first }))
-    await wrapped.call(request('session.history', { sessionId: second }))
+    await expect(wrapped.call(request('session.history', { sessionId: second }))).resolves.toMatchObject({ ok: true })
     expect(sessionHistory).toHaveBeenCalledOnce()
     expect(withSessionDeferral(api, false)).toBe(api)
+  })
+
+  it('refuses empty continue prompts against provisional sessions with provisional-session', async () => {
+    const { api, sessionCreate, sessionPrompt } = apiHarness()
+    const wrapped = withSessionDeferral(api, true)
+    const id = await provisionalId(wrapped)
+
+    await expect(wrapped.call(request('session.prompt', { sessionId: id, mode: 'queue', content: [] }, 'continue'))).resolves.toEqual({
+      ok: false,
+      error: { code: 'provisional-session', message: 'this session has no generation to continue', details: {} },
+    })
+    expect(sessionCreate).not.toHaveBeenCalled()
+    expect(sessionPrompt).not.toHaveBeenCalled()
+  })
+
+  it.each(['business failure', 'exception'])('holds deferred selectModel on %s and retries without recreating the Session', async (kind) => {
+    const { api, call, sessionCreate, sessionPrompt, sessionHistory } = apiHarness()
+    const original = call.getMockImplementation()!
+    const failure = { ok: false as const, error: { code: 'session/model-unavailable', message: 'model unavailable', details: {} } }
+    const select = vi.fn<() => Promise<HostRpcResult>>()
+    if (kind === 'exception') select.mockRejectedValueOnce(new Error('model unavailable'))
+    else select.mockResolvedValueOnce(failure)
+    select.mockResolvedValue({ ok: true, value: { selected: { provider: 'p', model: 'chosen' } } })
+    call.mockImplementation((req) => (req.method === 'session.selectModel' ? select() : original(req)))
+    const wrapped = withSessionDeferral(api, true)
+    const id = await provisionalId(wrapped)
+
+    await expect(wrapped.call(request('session.selectModel', { sessionId: id, provider: 'p', model: 'chosen' }))).resolves.toEqual({
+      ok: true,
+      value: { selected: { provider: 'p', model: 'chosen' } },
+    })
+
+    const first = wrapped.call(request('session.prompt', { sessionId: id }, 'first'))
+    if (kind === 'exception') await expect(first).rejects.toThrow('model unavailable')
+    else await expect(first).resolves.toEqual(failure)
+    expect(sessionPrompt).not.toHaveBeenCalled()
+    await wrapped.call(request('session.history', { sessionId: id }))
+    expect(sessionHistory).toHaveBeenCalledOnce()
+
+    vi.useFakeTimers()
+    vi.advanceTimersByTime(31 * 60_000)
+    await provisionalId(wrapped, 'another-session')
+    await expect(wrapped.call(request('session.prompt', { sessionId: id }, 'retry')))
+      .resolves.toEqual({ ok: true, value: { accepted: true } })
+    expect(sessionCreate).toHaveBeenCalledOnce()
+    expect(select).toHaveBeenCalledTimes(2)
+    expect(sessionPrompt).toHaveBeenCalledOnce()
   })
 })
 

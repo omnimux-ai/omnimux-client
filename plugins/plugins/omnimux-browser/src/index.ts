@@ -56,6 +56,7 @@ import { bindTextSessionModel } from './text-session-model.ts'
 import { withSessionWorkspace } from './session-workspace.ts'
 import { purgeSessionFiles, type SessionPurgeDeps } from './session-purge.ts'
 import { resolveToken } from './token.ts'
+import { authorizeExtensionBridgeRequest, EXTENSION_ORIGIN_RE } from './extension-origin-auth.ts'
 import {
   createRemoteHostApi,
   type BrowserHostConnection,
@@ -80,9 +81,6 @@ const DEFAULT_MAX_INTERACTIVE_ITEMS = 60
 
 /** Default directory backing the browser extension's session group. */
 const DEFAULT_SESSION_WORKSPACE_PATH = dshHomePath('browser-sessions')
-
-/** Durable session storage root written by the JSONL persistence plugin. */
-const SESSIONS_ROOT = dshHomePath('sessions')
 
 /** Default: sessions materialize only on the first message (open-and-close leaves no trace). */
 const DEFAULT_DEFER_SESSION_CREATE = true
@@ -464,7 +462,7 @@ function mountBridge(
       // protects both active and idle sessions, including in other processes.
     }
     const deps: SessionPurgeDeps = {
-      sessionsRoot: SESSIONS_ROOT,
+      sessionsRoot: dshHomePath('sessions'),
       runningSessionIds,
       acquireOwnership: async (id) => {
         const persistence = ctx.get('sessionPersistence')
@@ -474,6 +472,17 @@ function mountBridge(
         return persistence.open(id as Parameters<typeof persistence.open>[0], 'write')
       },
       archiveSession: async (id) => {
+        const workspace = await api.call({
+          rpcId: randomUUID(),
+          method: 'workspace.list',
+          payload: {},
+          signal: new AbortController().signal,
+        })
+        if (!workspace.ok) throw new Error(workspace.error.message)
+        if (!isRecord(workspace.value) || !Array.isArray(workspace.value.archivedSessionIds)) {
+          throw new TypeError('workspace.list returned an invalid archive set')
+        }
+        const wasArchived = workspace.value.archivedSessionIds.includes(id)
         const archived = await api.call({
           rpcId: randomUUID(),
           method: 'workspace.archiveSession',
@@ -481,6 +490,27 @@ function mountBridge(
           signal: new AbortController().signal,
         })
         if (!archived.ok) throw new Error(archived.error.message)
+        if (wasArchived) return
+        return async () => {
+          const restored = await api.call({
+            rpcId: randomUUID(),
+            method: 'workspace.unarchiveSession',
+            payload: { sessionId: id },
+            signal: new AbortController().signal,
+          })
+          if (!restored.ok) throw new Error(restored.error.message)
+        }
+      },
+      waitForArchiveCleanup: async (id) => {
+        const worktrees = ctx.get('worktrees' as never) as {
+          cleanupOf?: (sessionId: string, revision: number | null) => Promise<{ status?: string; revision?: number } | null | undefined>
+        } | undefined
+        if (typeof worktrees?.cleanupOf !== 'function') return
+        const pending = await worktrees.cleanupOf(id, null)
+        const cleanup = pending?.status === 'scheduled' && pending.revision !== undefined
+          ? await worktrees.cleanupOf(id, pending.revision)
+          : pending
+        if (cleanup?.status === 'failed') throw new Error('worktree cleanup failed')
       },
     }
     await purgeSessionFiles(deps, sessionId)
@@ -556,6 +586,16 @@ function mountBridge(
     setModelMode,
   })
 
+  const bridgeStartedAt = Date.now()
+
+  ctx.effect(
+    () => ctx.on('webserver/authorize', (request, policy) => authorizeExtensionBridgeRequest(request, policy, {
+      port: () => ctx.webServer.port,
+      isLoopback: isLoopbackAddress,
+    }), { prepend: true }),
+    'bridge-browser: extension origin authorization',
+  )
+
   const route: WebUpgradeRoute & { auth: 'anonymous' } = {
     path: BRIDGE_PATH,
     auth: 'anonymous',
@@ -574,13 +614,21 @@ function mountBridge(
     path: BRIDGE_CONFIG_PATH,
     auth: 'anonymous',
     handler: (req, res) => {
+      const rawOrigin = req.headers.origin
+      const extOrigin = typeof rawOrigin === 'string' && EXTENSION_ORIGIN_RE.test(rawOrigin.trim())
+        ? rawOrigin.trim()
+        : undefined
       res.writeHead(200, {
         'content-type': 'application/json',
-        'access-control-allow-origin': '*',
-        'access-control-allow-methods': 'GET, OPTIONS',
-        'access-control-allow-headers': '*',
-        'access-control-allow-private-network': 'true',
+        'vary': 'Origin',
         'cache-control': 'no-store, no-cache, must-revalidate',
+        ...(extOrigin !== undefined
+          ? {
+              'access-control-allow-origin': extOrigin,
+              'access-control-allow-methods': 'GET, OPTIONS',
+              'access-control-allow-headers': 'content-type',
+            }
+          : {}),
       })
       if (req.method === 'OPTIONS') {
         res.end()
@@ -589,6 +637,8 @@ function mountBridge(
       res.end(JSON.stringify({
         ...bridgeInstanceIdentity(),
         wsUrl: `ws://127.0.0.1:${ctx.webServer.port}${BRIDGE_PATH}`,
+        pid: process.pid,
+        startedAt: bridgeStartedAt,
         locale: getDshHostLocale(),
         modelGroups: loadSubscriptionModelGroups(),
       } satisfies BridgeConfig))

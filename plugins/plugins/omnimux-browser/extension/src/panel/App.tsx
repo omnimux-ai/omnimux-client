@@ -7,13 +7,16 @@
  * @module
  */
 
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BRIDGE_FETCH_MEDIA_METHOD, DEFAULT_SNAPSHOT_MAX_CHARS } from 'omnimux-browser/src/protocol.ts'
 import type { BridgeCaps } from 'omnimux-browser/src/protocol.ts'
 import type { ServerFrame } from 'omnimux-browser/src/protocol.ts'
 import type { BridgeState } from '../background/bridge.ts'
 import type { AffinityTab, TabAffinityDecision, TabAffinityState } from '../background/tab-affinity.ts'
 import { connectPanel, PanelRpcError, type PanelApi, type PanelSettings } from './api.ts'
+import { DISCOVERY_PORTS } from '../shared/discovery-ports.ts'
+import { isNearScrollBottom } from './scroll.ts'
+import { SessionObservations, type ProjectionChange, type SessionState } from './session-observations.ts'
 import { renderMarkdown } from './markdown.ts'
 import omnimuxUrl from '../../assets/icons/omnimux-256.png'
 import type { PageSceneInfo } from './components/SceneBadge.tsx'
@@ -29,7 +32,7 @@ import { catalogToModelGroups, ModelSelector, type ModelGroup } from './componen
 import { AutoModelPicker, MODEL_MODE_STORAGE_PREFIX } from './components/AutoModelPicker.tsx'
 import { CloseIcon, SearchIcon, MenuIcon, ArrowUpIcon, SquareIcon, MessageSquareIcon, PlusIcon as PlusSvgIcon, PaperclipIcon, SidebarPanelIcon, TwitterXIcon, PlatformMarkIcon, SaveIcon, BinocularsIcon, MoreHorizontalIcon } from './components/icons.tsx'
 import type { ApprovalDecision, ApprovalRequest } from '../security/approval.ts'
-import { getUiLocale, safeGetStorage, safeSetStorage, safeRemoveStorage } from '../i18n.ts'
+import { getUiLocale, safeGetStorage, safeSetStorage, safeRemoveStorage, saveUiLocalePreference } from '../i18n.ts'
 import type { UiLocale } from '../i18n.ts'
 import {
   FEATURE_FLAG,
@@ -1055,6 +1058,7 @@ export function App(): React.JSX.Element {
   const [addingImages, setAddingImages] = useState(false)
   const [busy, setBusy] = useState(false)
   const [working, setWorking] = useState(false)
+  const [continuable, setContinuable] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [uiScale, setUiScale] = useState(DEFAULT_UI_SCALE)
@@ -1118,11 +1122,8 @@ export function App(): React.JSX.Element {
   const addingImagesRef = useRef(false)
   const sendingRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const imageProjectionRef = useRef<{
-    sessionId: string | null
-    seq: number
-    limits: ImageAttachmentLimits | null
-  }>({ sessionId: null, seq: Number.NEGATIVE_INFINITY, limits: null })
+  const observationsRef = useRef(new SessionObservations())
+  const observedImageSessionRef = useRef<string | null>(null)
   const sessionChangingRef = useRef(false)
   const sessionTransitionRef = useRef(0)
   const sessionInitializationRef = useRef(false)
@@ -1142,6 +1143,28 @@ export function App(): React.JSX.Element {
   const seqRef = useRef(0)
   const sessionRef = useRef<string | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const atBottomRef = useRef(true)
+  const [atBottom, setAtBottom] = useState(true)
+
+  function syncScrollBottom(): void {
+    const element = scrollRef.current
+    if (element === null) return
+    const next = isNearScrollBottom(element)
+    atBottomRef.current = next
+    setAtBottom((current) => current === next ? current : next)
+  }
+
+  function stickConversationToBottom(): void {
+    atBottomRef.current = true
+    setAtBottom(true)
+  }
+
+  function scrollMessagesToBottom(behavior: ScrollBehavior = 'smooth'): void {
+    const element = scrollRef.current
+    if (element === null) return
+    stickConversationToBottom()
+    element.scrollTo?.({ top: element.scrollHeight, behavior })
+  }
 
   const [pageScene, setPageScene] = useState<PageSceneInfo | null>(null)
   const [detectedMedia, setDetectedMedia] = useState<SniffedMediaItem[]>([])
@@ -1582,7 +1605,7 @@ export function App(): React.JSX.Element {
 
     // 2. 备选：直连本地候选端口（全量 import-url 及 local 直存保底）
     if (!saved) {
-      const candidatePorts = [targetPort, 45120, 43120, 3080].filter((p, i, arr) => arr.indexOf(p) === i)
+      const candidatePorts = [targetPort, ...DISCOVERY_PORTS].filter((p, i, arr) => arr.indexOf(p) === i)
       for (const port of candidatePorts) {
         const targetBase = `http://127.0.0.1:${port}`
         try {
@@ -1716,7 +1739,7 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const probe = async () => {
       if (manualLocale !== 'auto') return
-      for (const port of [43120, 45120, 44120]) {
+      for (const port of DISCOVERY_PORTS) {
         try {
           const res = await loopbackFetch(`http://127.0.0.1:${port}/ext/bridge-config`, {
             signal: AbortSignal.timeout(1000),
@@ -1754,7 +1777,7 @@ export function App(): React.JSX.Element {
       const sessionId = sessionRef.current
       // The projection for this session has already arrived without image input:
       // waiting longer cannot change the answer.
-      if (sessionId !== null && imageProjectionRef.current.sessionId === sessionId) return null
+      if (sessionId !== null && observedImageSessionRef.current === sessionId) return null
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
     return imageLimitsRef.current
@@ -1940,7 +1963,7 @@ export function App(): React.JSX.Element {
   const [sessionEpoch, setSessionEpoch] = useState(0)
   const lastStateRef = useRef<BridgeState | null>(null)
   useEffect(() => {
-    const offStatus = api.onStatus((next, nextCaps, boundSettings, connection) => {
+    const offStatus = api.onStatus((next, nextCaps, boundSettings, connection, pairingOutcome) => {
       setState(next)
       setCaps(nextCaps)
       // A completed pairing travels with the status that switches the view:
@@ -1950,6 +1973,11 @@ export function App(): React.JSX.Element {
         setSettings((current) => ({ ...current, bridgeUrl: boundSettings.bridgeUrl, token: boundSettings.token }))
       }
       if (next === 'connected') settlePairing(null)
+      else if (pairingOutcome !== undefined) {
+        settlePairing(pairingOutcome.state === 'expired'
+          ? (locale === 'en' ? 'Pairing expired' : '配对已过期')
+          : (locale === 'en' ? 'Pairing cancelled' : '配对已取消'))
+      }
       const previous = lastStateRef.current
       lastStateRef.current = next
       if (next !== 'connected' || connection === undefined) {
@@ -1970,17 +1998,20 @@ export function App(): React.JSX.Element {
         sessionRef.current = null
         setResumeHint({ ready: false, sessionId: null })
         sessionRuntimeRef.current.clear()
+        observationsRef.current.clear()
+        observedImageSessionRef.current = null
         toolCallNamesRef.current.clear()
         assistantStreamsRef.current.clear()
         followSnapshotsRef.current.clear()
         pendingHistoriesRef.current.clear()
         streamRefreshRef.current.clear()
+        stickConversationToBottom()
         setStreamRow(null)
         setRows([])
         updateDraft((current) => ({ ...current, images: [] }))
         setImageLimits(null)
         imageLimitsRef.current = null
-        imageProjectionRef.current = { sessionId: null, seq: Number.NEGATIVE_INFINITY, limits: null }
+        setContinuable(false)
         setSessionTitle(null)
         setWorking(false)
         setStopping(false)
@@ -1989,6 +2020,10 @@ export function App(): React.JSX.Element {
         stoppingRef.current = false
         clearQuestions()
         setSessionEpoch((epoch) => epoch + 1)
+      }
+      if (previous !== null && next !== previous && next === 'connected' && sessionRef.current !== null) {
+        // Reconnect re-establishes subscription and history baseline for the live session.
+        void refreshHistory(sessionRef.current)
       }
     })
     const offEvent = api.onEvent((frame) => { void onFrame(frame) })
@@ -2042,10 +2077,25 @@ export function App(): React.JSX.Element {
     if (sessionId !== undefined && queuedApproval !== undefined) void focusApprovalSession(queuedApproval)
   }, [queuedApproval?.id, queuedApproval?.sessionId, sessionChanging, state])
 
-  // Auto-scroll to the newest row.
+  // Stick to the newest row only while the user is already near the bottom.
+  useLayoutEffect(() => {
+    if (!atBottomRef.current) return
+    // Scroll before ResizeObserver measures new content, without intermediate
+    // smooth-scroll events disabling follow while content keeps growing.
+    scrollRef.current?.scrollTo?.({ top: scrollRef.current.scrollHeight, behavior: 'instant' })
+  }, [rows, streamRow, working, continuable])
+
+  // Sibling chrome (session picker, question card, errors, attachments) can
+  // resize the scrollport without a scroll event; keep bottom state honest.
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
-  }, [rows, streamRow, working])
+    if (showSettings) return
+    const element = scrollRef.current
+    if (element === null || typeof ResizeObserver === 'undefined') return
+    syncScrollBottom()
+    const observer = new ResizeObserver(() => { syncScrollBottom() })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [showSettings, question, error, showSessionPicker, draftImages.length, selection])
 
   // ===== 任务刻度轨 =====
 
@@ -2085,8 +2135,9 @@ export function App(): React.JSX.Element {
     taskN: copy.app.railTaskN,
   }), [copy])
 
-  /** 消息区滚动时推算视口内最近轮次，驱动刻度「当前轮」高亮。 */
+  /** 消息区滚动时同步贴底状态并推算视口内最近轮次，驱动刻度「当前轮」高亮。 */
   function handleMessagesScroll(): void {
+    syncScrollBottom()
     const scroller = scrollRef.current
     if (scroller === null) return
     const marks = scroller.querySelectorAll<HTMLElement>('[data-turn]')
@@ -2159,34 +2210,41 @@ export function App(): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingLocate, rows])
 
-  function applyImageProjection(sessionId: string, seq: number, value: unknown): void {
-    if (sessionRef.current !== sessionId || !Number.isSafeInteger(seq)) return
-    const previous = imageProjectionRef.current
-    if (previous.sessionId === sessionId && seq <= previous.seq) return
-    const limits = parseImageAttachmentLimits(value)
-    imageProjectionRef.current = { sessionId, seq, limits }
+  function applyObservedSession(sessionId: string): void {
+    if (sessionRef.current !== sessionId) return
+    const observations = observationsRef.current
+    const observed = observations.state(sessionId)
+    if (observed !== undefined) {
+      setWorking(observed.running)
+      if (!observed.running) {
+        stoppingRef.current = false
+        setStopping(false)
+      }
+    }
+    const limits = parseImageAttachmentLimits(observations.value(sessionId, 'imageLimits'))
+    observedImageSessionRef.current = sessionId
     imageLimitsRef.current = limits
     setImageLimits(limits)
-  }
-
-  function applyHistoryImageProjection(sessionId: string, projections: HistoryPage['projections']): void {
-    if (projections === undefined) {
-      applyImageProjection(sessionId, -1, undefined)
-      return
-    }
-    const values = projections.values
-    applyImageProjection(
-      sessionId,
-      projections.asOfSeq,
-      typeof values === 'object' && values !== null ? values.imageLimits : undefined,
-    )
+    setContinuable(observations.canContinue(sessionId))
   }
 
   /** Live frame handling: session events append rows; turn/end reconciles with history. */
   async function onFrame(frame: ServerFrame): Promise<void> {
     if (frame.t !== 'event') return
+    if (frame.frame.method === 'session/state') {
+      const { sessionId, ...observed } = frame.frame.payload as SessionState & { sessionId: string }
+      if (!observationsRef.current.setState(sessionId, observed)) return
+      sessionRuntimeRef.current.setRunning(sessionId, observed.running)
+      applyObservedSession(sessionId)
+      return
+    }
     if (frame.frame.method === 'session/assistant-stream') {
-      const payload = frame.frame.payload as { sessionId?: unknown; snapshotId?: unknown; frame?: unknown } | undefined
+      const payload = frame.frame.payload as {
+        sessionId?: unknown
+        snapshotId?: unknown
+        frame?: unknown
+        history?: HistoryPage
+      } | undefined
       if (typeof payload?.sessionId !== 'string' || typeof payload.frame !== 'object' || payload.frame === null) return
       const sessionId = payload.sessionId
       const stream = assistantStreamsRef.current.get(sessionId) ?? new AssistantStreamView()
@@ -2203,7 +2261,8 @@ export function App(): React.JSX.Element {
         // beat it through the RPC channel. Other pending cuts may belong to a
         // newer follower whose baseline is still queued behind this one.
         pendingHistoriesRef.current.delete(payload.snapshotId)
-        if (pending !== undefined) applyHistory(sessionId, pending.history)
+        const history = payload.history ?? pending?.history
+        if (history !== undefined) applyHistory(sessionId, history)
       }
       setStreamRow(stream.row())
       if (update === 'rebaseline') await rebaselineStream(sessionId)
@@ -2229,14 +2288,19 @@ export function App(): React.JSX.Element {
       && frame.frame.payload !== null) {
       const projection = frame.frame.payload as {
         sessionId?: unknown
+        changes?: unknown
         key?: unknown
         value?: unknown
         seq?: unknown
       }
-      if (typeof projection.sessionId === 'string'
-        && projection.key === 'imageLimits'
-        && typeof projection.seq === 'number') {
-        applyImageProjection(projection.sessionId, projection.seq, projection.value)
+      if (typeof projection.sessionId === 'string' && typeof projection.seq === 'number') {
+        if (Array.isArray(projection.changes)) {
+          observationsRef.current.change(projection.sessionId, projection.seq, projection.changes as ProjectionChange[])
+          applyObservedSession(projection.sessionId)
+        } else if (typeof projection.key === 'string') {
+          observationsRef.current.change(projection.sessionId, projection.seq, [{ key: projection.key, val: projection.value }])
+          applyObservedSession(projection.sessionId)
+        }
       }
       return
     }
@@ -2259,7 +2323,9 @@ export function App(): React.JSX.Element {
       return
     }
     if (payload.event.type === 'turn/start') {
-      sessionRuntimeRef.current.startTurn(payload.sessionId)
+      if (observationsRef.current.state(payload.sessionId) === undefined) {
+        sessionRuntimeRef.current.setRunning(payload.sessionId, true)
+      }
       if (payload.sessionId !== sessionRef.current) return
       const declared = turnNumberOf(payload.event)
       liveTurnRef.current = declared ?? liveTurnRef.current + 1
@@ -2267,15 +2333,22 @@ export function App(): React.JSX.Element {
       setFailedTurn(null)
       stoppingRef.current = false
       setStopping(false)
-      setWorking(true)
+      if (observationsRef.current.state(payload.sessionId) === undefined) {
+        setWorking(true)
+      }
       return
     }
     if (payload.event.type === 'turn/end') {
-      sessionRuntimeRef.current.finishTurn(payload.sessionId)
+      sessionRuntimeRef.current.clearQuestions(payload.sessionId)
+      if (observationsRef.current.state(payload.sessionId) === undefined) {
+        sessionRuntimeRef.current.setRunning(payload.sessionId, false)
+      }
       if (payload.sessionId !== sessionRef.current) return
       stoppingRef.current = false
       setStopping(false)
-      setWorking(false)
+      if (observationsRef.current.state(payload.sessionId) === undefined) {
+        setWorking(false)
+      }
       clearQuestions()
       const turnError = errorFromTurnEnd(payload.event, locale)
       if (turnError) {
@@ -2301,7 +2374,9 @@ export function App(): React.JSX.Element {
       return
     }
     if (payload.event.type === 'tool/call') {
-      setWorking(true)
+      if (observationsRef.current.state(payload.sessionId) === undefined) {
+        setWorking(true)
+      }
       const callId = payload.event.data?.callId
       const toolName = payload.event.data?.name
       if (typeof callId === 'string' && typeof toolName === 'string') {
@@ -2392,6 +2467,8 @@ export function App(): React.JSX.Element {
   function applyHistory(id: string, history: HistoryPage): void {
     if (sessionRef.current !== id) return
     const followed = followSnapshotsRef.current.get(id)
+    // A baseline may arrive by pushed event first and then via RPC; apply once to keep live appends.
+    if (history.snapshotId !== undefined && followed?.id === history.snapshotId && followed.applied) return
     // A newer history request may have replaced this follower while the RPC
     // response was travelling. Its older cut cannot replace the current view.
     if (history.snapshotId !== undefined && followed !== undefined && followed.id !== history.snapshotId) {
@@ -2413,7 +2490,8 @@ export function App(): React.JSX.Element {
       followed.applied = true
       followed.suffix = []
     }
-    applyHistoryImageProjection(id, history.projections)
+    observationsRef.current.baseline(id, history.projections ?? { asOfSeq: -1, values: {} })
+    applyObservedSession(id)
     // 任务轨数据源：turnOutline 轮次摘要与 inbox 排队都来自同一份会话投影。
     const projectionValues = history.projections?.values
     setTurnOutline(turnOutlineEntries(projectionValues?.turnOutline))
@@ -2467,10 +2545,10 @@ export function App(): React.JSX.Element {
 
   async function createSession(transition: number): Promise<void> {
     const payload: Record<string, unknown> = {}
-    if (selectedWorkspace?.path) {
-      payload.cwd = selectedWorkspace.path
-    } else if (selectedWorkspace?.id && selectedWorkspace.id !== 'default') {
+    if (selectedWorkspace?.id && selectedWorkspace.id !== 'default' && !selectedWorkspace.id.startsWith('custom-')) {
       payload.workspaceId = selectedWorkspace.id
+    } else if (selectedWorkspace?.path) {
+      payload.cwd = selectedWorkspace.path
     }
     const created = await api.rpc<{ sessionId: string }>('session.create', payload)
     if (sessionTransitionRef.current !== transition) return
@@ -2679,7 +2757,10 @@ export function App(): React.JSX.Element {
       void api.clearSelection().catch(() => {})
     }
     setImageLimits(null)
-    imageProjectionRef.current = { sessionId: null, seq: Number.NEGATIVE_INFINITY, limits: null }
+    imageLimitsRef.current = null
+    observedImageSessionRef.current = null
+    setContinuable(false)
+    stickConversationToBottom()
     setWorking(nextWorking)
     setStopping(false)
     stoppingRef.current = false
@@ -2830,17 +2911,19 @@ export function App(): React.JSX.Element {
     if (textOverride === undefined) {
       updateDraft(() => emptyComposerDraft())
     }
+    stickConversationToBottom()
     setBusy(true)
     setWorking(true)
+    setContinuable(false)
     setError(null)
     // 不渲染乐观行：live user/message 事件即时回显，避免同一消息出现两行。
     try {
       if (id === null) {
         const createPayload: Record<string, unknown> = {}
-        if (selectedWorkspace?.path) {
-          createPayload.cwd = selectedWorkspace.path
-        } else if (selectedWorkspace?.id && selectedWorkspace.id !== 'default') {
+        if (selectedWorkspace?.id && selectedWorkspace.id !== 'default' && !selectedWorkspace.id.startsWith('custom-')) {
           createPayload.workspaceId = selectedWorkspace.id
+        } else if (selectedWorkspace?.path) {
+          createPayload.cwd = selectedWorkspace.path
         }
         const created = await api.rpc<{ sessionId: string }>('session.create', createPayload)
         sessionRef.current = created.sessionId
@@ -2890,9 +2973,35 @@ export function App(): React.JSX.Element {
       if (sessionRef.current === id) {
         setError(imageErrorMessage(cause, copy, imageLimits ?? undefined))
         setWorking(false)
+        if (id !== null) applyObservedSession(id)
         if (textOverride === undefined) {
           updateDraft((current) => restoreSubmittedDraft(current, submittedDraft))
         }
+      }
+    } finally {
+      setBusy(false)
+      sendingRef.current = false
+    }
+  }
+
+  /** Continue an interrupted assistant turn without requiring a new text prompt. */
+  async function continueGeneration(): Promise<void> {
+    const id = sessionRef.current
+    if (id === null || sendingRef.current || sessionChangingRef.current
+      || !observationsRef.current.canContinue(id)) return
+    stickConversationToBottom()
+    sendingRef.current = true
+    setBusy(true)
+    setWorking(true)
+    setContinuable(false)
+    setError(null)
+    try {
+      await api.rpc('session.prompt', { sessionId: id, mode: 'queue', content: [] })
+    } catch (cause) {
+      if (sessionRef.current === id) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+        setWorking(false)
+        applyObservedSession(id)
       }
     } finally {
       setBusy(false)
@@ -2910,9 +3019,12 @@ export function App(): React.JSX.Element {
     try {
       await api.rpc('session.cancel', { sessionId: id })
       if (sessionRef.current === id) {
-        sessionRuntimeRef.current.finishTurn(id)
-        setWorking(false)
+        sessionRuntimeRef.current.clearQuestions(id)
         clearQuestions()
+        if (observationsRef.current.state(id) === undefined) {
+          sessionRuntimeRef.current.setRunning(id, false)
+          setWorking(false)
+        }
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -3433,9 +3545,11 @@ export function App(): React.JSX.Element {
                 setManualLocale(val)
                 if (val === 'zh' || val === 'en') {
                   safeSetStorage('omnimux_manual_locale', val)
+                  void saveUiLocalePreference(val).catch(() => {})
                   setLocale(val)
                 } else {
                   safeRemoveStorage('omnimux_manual_locale')
+                  void saveUiLocalePreference('auto').catch(() => {})
                   const dshPref = safeGetStorage('dsh_configured_locale') as UiLocale | null
                   setLocale(dshPref || getUiLocale())
                 }
@@ -3930,6 +4044,7 @@ export function App(): React.JSX.Element {
           </div>
         </section>
       )}
+      <div className="messages-pane">
       <div className="messages" ref={scrollRef} onScroll={handleMessagesScroll}>
         {pageScene && (
           <div className="empty empty-hero-layout" style={{ width: '100%', margin: '8px auto 16px' }}>
@@ -4011,6 +4126,28 @@ export function App(): React.JSX.Element {
             <span>{rows[rows.length - 1]?.kind === 'tool' ? copy.app.organizingResults : copy.app.thinking}</span>
           </div>
         )}
+        {continuable && !working && question === null && (
+          <button
+            type="button"
+            className="continue-generation"
+            disabled={state !== 'connected' || sessionChanging || sessionRef.current === null || busy}
+            onClick={() => { void continueGeneration() }}
+          >
+            {copy.app.continueGeneration}
+          </button>
+        )}
+      </div>
+      {!atBottom && (
+        <button
+          type="button"
+          className="scroll-to-bottom"
+          aria-label={copy.app.scrollToBottom}
+          title={copy.app.scrollToBottom}
+          onClick={() => scrollMessagesToBottom()}
+        >
+          <ChevronDownIcon size={18} />
+        </button>
+      )}
       </div>
       <TurnRail
         items={railItems}

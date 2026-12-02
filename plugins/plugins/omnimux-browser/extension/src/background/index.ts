@@ -73,7 +73,8 @@ import {
   type ApprovalPrompt,
   type ApprovalRequest,
 } from '../security/approval.ts'
-import { getUiLocale } from '../i18n.ts'
+import { getUiLocale, loadUiLocalePreference, watchUiLocalePreference } from '../i18n.ts'
+import { bindOpenedTabAffinity } from './open-tab-binding.ts'
 import { InteractionResponseRouter } from './responses.ts'
 import {
   actionCoveredByTrustedOrigins,
@@ -247,30 +248,46 @@ async function discoverBridge(shouldContinue: () => boolean = () => true): Promi
   return undefined
 }
 
-/** Avoid opening a noisy loopback WebSocket until the local bridge responds. */
+/** Whether a bridge WebSocket URL points at a local loopback instance. */
+function isLocalBridgeAddress(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.hostname === '127.0.0.1'
+      || parsed.hostname === 'localhost'
+      || parsed.hostname === '::1'
+      || parsed.hostname === '[::1]'
+  } catch {
+    return false
+  }
+}
+
+/** Normalize loopback aliases (`localhost`, `[::1]`) to the extension CSP's `127.0.0.1`. */
+function canonicalLoopbackUrl(raw: string): string {
+  if (!isLocalBridgeAddress(raw)) return raw
+  try {
+    const parsed = new URL(raw)
+    parsed.hostname = '127.0.0.1'
+    return parsed.toString()
+  } catch {
+    return raw
+  }
+}
+
+/** Avoid opening a noisy loopback WebSocket until the local bridge responds cleanly on /ext/bridge-config. */
 async function probeBridge(url: string): Promise<boolean> {
   try {
-    const target = new URL(url)
-    if (target.hostname !== '127.0.0.1') return true
+    if (!isLocalBridgeAddress(url)) return true
+    const target = new URL(canonicalLoopbackUrl(url))
     target.protocol = target.protocol === 'wss:' ? 'https:' : 'http:'
     target.pathname = BRIDGE_CONFIG_PATH
     target.search = ''
     target.hash = ''
     const response = await loopbackFetch(target, { signal: AbortSignal.timeout(1_200) }).catch(() => null)
-    if (response !== null) {
-      if (response.ok) {
-        const body = await response.json().catch(() => ({})) as { wsUrl?: unknown }
-        if (typeof body.wsUrl === 'string' && body.wsUrl.startsWith('ws://')) return true
-      }
-      // 只要端口上有 HTTP 服务应答（哪怕 404/403/401），说明实例存活，放行 WebSocket 握手
-      return true
-    }
-    // 兜底探测端口根路径
-    target.pathname = '/'
-    const rootRes = await loopbackFetch(target, { signal: AbortSignal.timeout(800) }).catch(() => null)
-    return rootRes !== null
+    if (response === null || !response.ok) return false
+    const body = await response.json().catch(() => null) as { wsUrl?: unknown } | null
+    return typeof body?.wsUrl === 'string' && /^wss?:\/\//i.test(body.wsUrl)
   } catch {
-    return true
+    return false
   }
 }
 
@@ -487,6 +504,10 @@ function normalizeSettings(candidate: Settings): Settings {
   }
 }
 
+/** The background worker formats approval prompts and tool errors, so sync persisted locale changes. */
+void loadUiLocalePreference()
+watchUiLocalePreference()
+
 /** Settings load is shared by every lazy connection trigger. */
 let settingsLoaded = false
 const settingsReady = loadSettings().then((loaded) => {
@@ -505,25 +526,27 @@ function disarmBridgeKeepalive(): void {
 
 /**
  * Tell every open panel the connection state, and optionally the settings a
- * pairing just bound.
- *
- * A panel reads its form from storage once when it mounts, so one that was
- * already open when the approval landed would keep showing an empty address
- * and token. Pairing passes the bound pair here instead of waiting for a
- * reopen.
+ * pairing just bound or an immediate pairing cancellation/expiry notice.
  */
-function panelStatus(boundSettings?: { bridgeUrl: string; token: string }) {
+function panelStatus(
+  boundSettings?: { bridgeUrl: string; token: string },
+  pairingOutcome?: { state: 'cancelled' | 'expired' },
+) {
   return {
     type: 'status',
     state: bridge?.state ?? ('stopped' as BridgeState),
     caps,
     ...(bridge?.connection === undefined ? {} : { connection: bridge.connection }),
     ...(boundSettings === undefined ? {} : { settings: boundSettings }),
+    ...(pairingOutcome === undefined ? {} : { pairingOutcome }),
   }
 }
 
-function broadcastStatus(boundSettings?: { bridgeUrl: string; token: string }): void {
-  const payload = panelStatus(boundSettings)
+function broadcastStatus(
+  boundSettings?: { bridgeUrl: string; token: string },
+  pairingOutcome?: { state: 'cancelled' | 'expired' },
+): void {
+  const payload = panelStatus(boundSettings, pairingOutcome)
   for (const port of panelPorts) {
     try { port.postMessage(payload) } catch { /* port already closed */ }
   }
@@ -1190,12 +1213,11 @@ async function resolveOpenTabWindow(sessionId?: string): Promise<{ windowId: num
   return affinityFailure('missing')
 }
 
-function bindOpenedTab(tab: chrome.tabs.Tab, sessionId?: string): boolean {
+function bindOpenedTab(tab: chrome.tabs.Tab, sessionId?: string, active = true): boolean {
   const summary = summarizeTab(tab)
   if (summary === null) return false
+  if (!bindOpenedTabAffinity(tabAffinity, summary, { active, sessionId })) return false
   const sid = sessionId?.trim()
-  if (sid !== undefined && sid !== '') tabAffinity.rebindActive(summary, sid)
-  else tabAffinity.rebindActive(summary)
   if (sid !== undefined && sid !== '') {
     void pageSessionContexts.ready.then(() => {
       pageSessionContexts.bind(sid, { id: summary.tabId, ...summary })
@@ -1456,7 +1478,7 @@ function routeToolCall(call: ToolCall): void {
           budget,
           (prompt) => authorizeToolCall(prompt, controller.signal, target.windowId, call.sessionId, unrestrictedAccess),
           controller.signal,
-          (tab) => bindOpenedTab(tab, call.sessionId),
+          (tab) => bindOpenedTab(tab, call.sessionId, call.args.active !== false),
           (tabId) => tabAffinity.allowsTarget(tabId, call.sessionId),
           commitAction,
         ))
@@ -1575,9 +1597,14 @@ async function startBridge(): Promise<void> {
   // reconnects by saving settings or switching the dsh instance; an evicted
   // client must never auto-reclaim it.
   if (bridge?.evicted === true) return
-  let url = settings.bridgeUrl
+  let url = canonicalLoopbackUrl(settings.bridgeUrl)
   if (url === '') {
     url = await discoverBridge(() => revision === bridgeStartRevision) ?? ''
+    if (revision === bridgeStartRevision && url !== '') {
+      discoveredBridgeUrl = canonicalLoopbackUrl(url)
+      const base = httpBaseFromBridgeUrl(discoveredBridgeUrl)
+      if (base !== null) discoveredHostBase = base
+    }
   }
   // Discovery is asynchronous; a newer settings update may have started while
   // its fetches were in flight.
@@ -1938,6 +1965,7 @@ async function startPairing(): Promise<{ ok: true; approveUrl: string; code: str
         const attempt = pairingAttempt
         if (attempt === null) return
         if (Date.now() > deadline) {
+          broadcastStatus(undefined, { state: 'expired' })
           stopPairing()
           return
         }
@@ -1947,12 +1975,16 @@ async function startPairing(): Promise<{ ok: true; approveUrl: string; code: str
           )
           const body = await status.json() as { state?: unknown; token?: unknown }
           if (body.state === 'cancelled') {
+            broadcastStatus(undefined, { state: 'cancelled' })
             stopPairing()
             return
           }
           if (body.state !== 'approved') {
             // Nothing to wait for once the request is gone.
-            if (body.state === 'unknown' || body.state === 'expired') stopPairing()
+            if (body.state === 'unknown' || body.state === 'expired') {
+              broadcastStatus(undefined, { state: 'expired' })
+              stopPairing()
+            }
             return
           }
           const token = typeof body.token === 'string' ? body.token.trim() : ''
@@ -1991,20 +2023,6 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
   if (msg.type !== 'PAIR_START') return
   void startPairing().then(sendResponse, () => sendResponse({ ok: false, message: 'pairing failed' }))
   return true
-})
-
-chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
-  if (typeof message !== 'object' || message === null) return
-  const msg = message as { type?: unknown; payload?: { port?: number } }
-  if (msg.type === 'SWITCH_DSH_PORT' && msg.payload?.port) {
-    const port = msg.payload.port
-    void chrome.storage.local.set({ omnimux_target_port: String(port) }).catch(() => {})
-    settings.bridgeUrl = `ws://127.0.0.1:${port}/ext/bridge`
-    void persistSettings({ bridgeUrl: settings.bridgeUrl }).catch(() => {})
-    startBridge()
-    sendResponse({ ok: true })
-    return true
-  }
 })
 
 const floatingMediaGrants = createMediaGrants(chrome.runtime.id, chrome.runtime.getURL('panel/index.html'))
@@ -2743,7 +2761,10 @@ chrome.runtime.onConnect.addListener((port) => {
             // Connection settings are live for the background bridge, not just
             // open panels: restart now so queued submissions and notifications
             // move to the new endpoint without waiting for a panel reopen.
-            if (connectionChanged) await startBridge()
+            if (connectionChanged) {
+              resetEvictedBridge()
+              await startBridge()
+            }
             broadcastStatus()
             if (requestId !== undefined) {
               try { port.postMessage({ type: 'settings.result', id: requestId, ok: true }) } catch { /* port closed */ }
@@ -3174,31 +3195,61 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
     sendResponse({ ok: tabId !== undefined })
     return true
   }
+  if (m?.type === 'SWITCH_DSH_PORT' || m?.type === 'SETTINGS_UPDATED') {
+    const runtimeId = typeof chrome !== 'undefined' ? chrome.runtime?.id : undefined
+    const ownExtensionPrefix = typeof chrome !== 'undefined' && typeof chrome.runtime?.getURL === 'function'
+      ? chrome.runtime.getURL('')
+      : ''
+    const senderExtensionMismatch = runtimeId !== undefined && sender?.id !== runtimeId
+    const senderUrl = typeof sender?.url === 'string' ? sender.url : undefined
+    const senderOrigin = typeof (sender as { origin?: unknown } | undefined)?.origin === 'string'
+      ? (sender as { origin: string }).origin
+      : undefined
+    const senderTabNotOwn = sender?.tab !== undefined && (
+      (senderUrl !== undefined && (ownExtensionPrefix === '' || !senderUrl.startsWith(ownExtensionPrefix)))
+      || (senderOrigin !== undefined && (ownExtensionPrefix === '' || !`${senderOrigin}/`.startsWith(ownExtensionPrefix)))
+    )
+    if (senderExtensionMismatch || senderTabNotOwn) {
+      sendResponse({ ok: false, message: 'untrusted sender' })
+      return false
+    }
+  }
   if (m?.type === 'SWITCH_DSH_PORT') {
     const port = m.payload?.port
     const bridgeUrl = (typeof m.payload?.bridgeUrl === 'string' && m.payload.bridgeUrl)
       || (typeof port === 'number' ? `ws://127.0.0.1:${port}/ext/bridge` : undefined)
     const token = typeof m.payload?.token === 'string' ? m.payload.token : undefined
-    if (bridgeUrl) {
-      const patch: Partial<Settings> = { bridgeUrl }
-      if (token !== undefined) patch.token = token
-      void persistSettings(patch).then(async () => {
-        bridgeStartRevision += 1
-        armBridgeKeepalive()
-        await startBridge()
-        broadcastStatus()
-        sendResponse({ ok: true })
-      })
-      return true
+    if (typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535) {
+      void Promise.resolve(chrome.storage?.local?.set?.({ omnimux_target_port: String(port) })).catch(() => {})
     }
-  } else if (m?.type === 'SETTINGS_UPDATED') {
-    const nextSettings = (m.payload ?? {}) as Partial<Settings>
-    void persistSettings(nextSettings).then(async () => {
+    if (!bridgeUrl) {
+      sendResponse({ ok: false, message: 'invalid bridgeUrl' })
+      return false
+    }
+    const patch: Partial<Settings> = { bridgeUrl }
+    if (token !== undefined) patch.token = token
+    void persistSettings(patch).then(async () => {
       bridgeStartRevision += 1
+      resetEvictedBridge()
       armBridgeKeepalive()
       await startBridge()
       broadcastStatus()
       sendResponse({ ok: true })
+    }).catch((err: unknown) => {
+      sendResponse({ ok: false, message: err instanceof Error ? err.message : String(err) })
+    })
+    return true
+  } else if (m?.type === 'SETTINGS_UPDATED') {
+    const nextSettings = (m.payload ?? {}) as Partial<Settings>
+    void persistSettings(nextSettings).then(async () => {
+      bridgeStartRevision += 1
+      resetEvictedBridge()
+      armBridgeKeepalive()
+      await startBridge()
+      broadcastStatus()
+      sendResponse({ ok: true })
+    }).catch((err: unknown) => {
+      sendResponse({ ok: false, message: err instanceof Error ? err.message : String(err) })
     })
     return true
   } else if (m?.type === 'DSH_FETCH_IMAGE_DATA_URL') {

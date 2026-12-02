@@ -1007,4 +1007,86 @@ describe('background bridge lifecycle', () => {
       method: 'bridge.injectBrowserSnapshot',
     }))
   })
+
+  it.each([
+    ['localhost', 'ws://localhost:3080/ext/bridge'],
+    ['IPv6 loopback', 'ws://[::1]:3080/ext/bridge'],
+  ])('reaches a manual %s address through the CSP-allowed 127.0.0.1 loopback origin', async (_alias, bridgeUrl) => {
+    const chromeMock = mockChrome({
+      localGet: async () => ({ dshSettings: { bridgeUrl } }),
+    })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const target = new URL(String(input))
+      if (target.hostname !== '127.0.0.1') throw new TypeError('blocked by connect-src')
+      if (target.port !== '3080' || target.pathname !== '/ext/bridge-config') return new Response(null, { status: 404 })
+      return new Response(JSON.stringify({ wsUrl: 'ws://127.0.0.1:3080/ext/bridge' }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    await import('../src/background/index.ts')
+
+    const panel = panelPort()
+    chromeMock.onConnect.emit(panel.port)
+    await vi.waitFor(() => { expect(FakeWebSocket.instances).toHaveLength(1) })
+
+    expect(FakeWebSocket.instances[0]!.url).toBe('ws://127.0.0.1:3080/ext/bridge')
+    expect(String(fetchMock.mock.calls[0]![0])).toBe('http://127.0.0.1:3080/ext/bridge-config')
+  })
+
+  it('does not connect WebSocket when loopback /ext/bridge-config returns 404 (strict probeBridge)', async () => {
+    const chromeMock = mockChrome({
+      localGet: async () => ({ dshSettings: { bridgeUrl: 'ws://127.0.0.1:45120/ext/bridge' } }),
+    })
+    const fetchMock = vi.fn(async () => new Response('not found', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    await import('../src/background/index.ts')
+
+    const panel = panelPort()
+    chromeMock.onConnect.emit(panel.port)
+    await vi.waitFor(() => { expect(fetchMock).toHaveBeenCalled() })
+    await new Promise((resolve) => { setTimeout(resolve, 20) })
+
+    expect(FakeWebSocket.instances).toHaveLength(0)
+  })
+
+  it('rejects foreign sender on SWITCH_DSH_PORT and resets evicted state on trusted port switch', async () => {
+    const setMock = vi.fn(async () => {})
+    const chromeMock = mockChrome({
+      localGet: async () => ({ dshSettings: { bridgeUrl: 'wss://bridge.example/ext/bridge', token: 'tok' } }),
+      localSet: setMock,
+    })
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ wsUrl: 'ws://127.0.0.1:45120/ext/bridge' }), { status: 200 })))
+    await import('../src/background/index.ts')
+
+    const panel = panelPort()
+    chromeMock.onConnect.emit(panel.port)
+    await vi.waitFor(() => { expect(FakeWebSocket.instances).toHaveLength(1) })
+    const first = FakeWebSocket.instances[0]!
+    first.open()
+    await Promise.resolve()
+    // Evict this browser (close 4000).
+    first.close(4000, 'replaced')
+    await Promise.resolve()
+
+    const onMsg = chrome.runtime.onMessage as unknown as { emit: (...args: unknown[]) => void }
+    const untrustedReply = vi.fn()
+    onMsg.emit({ type: 'SWITCH_DSH_PORT', payload: { port: 45120 } }, { id: 'evil-extension' }, untrustedReply)
+    expect(untrustedReply).toHaveBeenCalledWith({ ok: false, message: 'untrusted sender' })
+    const webTabReply = vi.fn()
+    onMsg.emit(
+      { type: 'SWITCH_DSH_PORT', payload: { port: 45120 } },
+      { id: 'test-extension', tab: { id: 9 }, url: 'https://evil.example/page' },
+      webTabReply,
+    )
+    expect(webTabReply).toHaveBeenCalledWith({ ok: false, message: 'untrusted sender' })
+    expect(FakeWebSocket.instances).toHaveLength(1)
+
+    const trustedReply = vi.fn()
+    onMsg.emit({ type: 'SWITCH_DSH_PORT', payload: { port: 45120 } }, { id: 'test-extension' }, trustedReply)
+    await vi.waitFor(() => { expect(trustedReply).toHaveBeenCalledWith({ ok: true }) })
+    await vi.waitFor(() => { expect(FakeWebSocket.instances).toHaveLength(2) })
+    expect(FakeWebSocket.instances[1]!.url).toBe('ws://127.0.0.1:45120/ext/bridge')
+  })
 })
