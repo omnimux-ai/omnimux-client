@@ -250,7 +250,6 @@
     "prepare-local-plugins.mjs",
     "profile-lock-archive.py",
     "public-plugin-apply.test.mjs",
-    "publish-card-qa-entry.mjs",
     "publish-matrix.mjs",
     "publish-matrix.test.mjs",
     "publish-workflow.test.mjs",

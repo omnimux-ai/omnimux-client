@@ -192,6 +192,52 @@ export function IconPlus(props = {}) {
   )
 }
 
+export function IconPlayFilled(props = {}) {
+  return createElement(
+    'svg',
+    {
+      width: props.size || 16,
+      height: props.size || 16,
+      viewBox: '0 0 16 16',
+      fill: 'currentColor',
+      className: props.className,
+      'aria-hidden': 'true',
+    },
+    createElement('path', { key: 'p', d: 'M5.2 3.4a.7.7 0 0 1 1.06-.6l6.7 4.2a.7.7 0 0 1 0 1.2l-6.7 4.2a.7.7 0 0 1-1.06-.6V3.4z' }),
+  )
+}
+
+export function IconClapperboard(props = {}) {
+  return svg(
+    props,
+    createElement('rect', { key: 'b', x: '2.4', y: '4.4', width: '11.2', height: '8.6', rx: '1.6' }),
+    createElement('path', { key: 'c', d: 'M2.4 7h11.2M5.2 4.4l1.4 2.6M9.4 4.4l1.4 2.6' }),
+  )
+}
+
+export function IconCube(props = {}) {
+  return svg(
+    props,
+    createElement('path', { key: 'o', d: 'M8 2.3 13 5.1v5.8L8 13.7l-5-2.8V5.1L8 2.3z' }),
+    createElement('path', { key: 'i', d: 'M3 5.1 8 7.9l5-2.8M8 7.9v5.8' }),
+  )
+}
+
+export function IconShirt(props = {}) {
+  return svg(
+    props,
+    createElement('path', { key: 's', d: 'M5.6 3.2 3 4.8l1.2 2.4L5.5 6.6v6.2h5V6.6l1.3.6L13 4.8l-2.6-1.6a2.6 2.6 0 0 1-4.8 0z' }),
+  )
+}
+
+export function IconFilmReel(props = {}) {
+  return svg(
+    props,
+    createElement('rect', { key: 'r', x: '2.2', y: '3.2', width: '11.6', height: '9.6', rx: '2' }),
+    createElement('path', { key: 'p', d: 'M5 3.2v9.6M11 3.2v9.6M2.2 6.4h2.8M2.2 9.6h2.8M11 6.4h2.8M11 9.6h2.8' }),
+  )
+}
+
 /**
  * Original geometric category badge icons for all 18 taxonomy traits + animals
  * (authored fresh using geometric shapes, zero copied third-party SVG paths).

@@ -42,7 +42,7 @@ function harness(t, execute = async () => result) {
   const call = (body = request, extra = {}) => dispatcher.dispatch({
     method: 'POST', url, body, origin: 'http://127.0.0.1:45120', ...extra,
   });
-  return { call, calls, state, store, workspace, url };
+  return { call, dispatch: call, calls, state, store, workspace, url };
 }
 
 test('workflow STT defaults to Doubao SRT without writing the graph or starting audio generation', async (t) => {
@@ -175,4 +175,74 @@ test('mounted workflow Host registers the route and resolves ctx.get speechToTex
   const localResp = await call(url, localFileReq);
   assert.equal(localResp.status, 200);
   assert.deepEqual(calls, [{ model, audio: '/tmp/audio_voice.mp3', response_format: 'srt' }]);
+});
+
+test('workflow STT verbose_json forwards sanitized optional language, duration, words and segments from the seam', async (t) => {
+  const cleanWords = [
+    { word: 'Hello', start: 0.1, end: 0.6 },
+    { word: 'OmniMux', start: 0.7, end: 1.4 },
+  ];
+  const cleanSegments = [
+    {
+      id: 0,
+      start: 0.1,
+      end: 1.4,
+      text: 'Hello OmniMux',
+      words: cleanWords,
+    },
+  ];
+  const verboseResult = {
+    mode: 'live',
+    model,
+    text: 'Hello OmniMux',
+    language: 'en',
+    duration: 2.4,
+    words: [
+      ...cleanWords,
+      { word: '', start: 1.5, end: 1.6 },
+      { word: 'bad-order', start: 2.0, end: 1.5 },
+    ],
+    segments: [
+      ...cleanSegments,
+      { id: 1, start: -1, end: 0.5, text: 'negative' },
+      { id: 2, start: 1.5, end: 2.0, text: '   ' },
+    ],
+  };
+  const h = harness(t, async () => verboseResult);
+  const response = await h.dispatch({ ...request, responseFormat: 'verbose_json' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(h.calls, [{ model, audio: request.audioPath, response_format: 'verbose_json' }]);
+  assert.deepEqual(response.body, {
+    ok: true,
+    code: 0,
+    message: '',
+    model,
+    text: 'Hello OmniMux',
+    language: 'en',
+    duration: 2.4,
+    words: cleanWords,
+    segments: cleanSegments,
+    data: {
+      model,
+      text: 'Hello OmniMux',
+      language: 'en',
+      duration: 2.4,
+      words: cleanWords,
+      segments: cleanSegments,
+    },
+  });
+
+  const nonVerboseResp = await h.dispatch({ ...request, responseFormat: 'json' });
+  assert.equal(nonVerboseResp.status, 200);
+  assert.deepEqual(nonVerboseResp.body, {
+    ok: true,
+    code: 0,
+    message: '',
+    model,
+    text: 'Hello OmniMux',
+    data: {
+      model,
+      text: 'Hello OmniMux',
+    },
+  });
 });

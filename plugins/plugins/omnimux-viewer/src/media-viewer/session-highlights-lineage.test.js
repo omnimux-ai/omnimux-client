@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 import {
@@ -378,4 +379,22 @@ test('CSS & locales invariants: real DSW tokens only, zero backdrop-filter, zero
     assert.equal(zh[key].includes('·'), false, `zh[${key}] must not contain middle dot`);
     assert.equal(en[key].includes('·'), false, `en[${key}] must not contain middle dot`);
   }
+});
+
+test('gallery badge contrast in dark theme and lineage prompt box overflow guard', () => {
+  const badgeRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-gallery-card__badge\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(badgeRule, /background:\s*var\(--dsw-alias-bg-layer-1\)/);
+  assert.match(badgeRule, /color:\s*var\(--dsw-alias-label-primary\)/);
+  assert.doesNotMatch(badgeRule, /--dsw-alias-label-primary-foreground/);
+
+  assert.equal(HIGHLIGHTS_LINEAGE_CSS.includes('.omx-mv-prompt-box'), false, 'Drawer CSS must not collide with Composer .omx-mv-prompt-box');
+  const promptRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-lineage-prompt\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(promptRule, /box-sizing:\s*border-box/);
+  assert.match(promptRule, /max-width:\s*100%/);
+  const bodyRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-lineage-drawer__body\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(bodyRule, /overflow-x:\s*hidden/);
+
+  const drawerSrc = readFileSync(new URL('./MediaLineageDrawer.jsx', import.meta.url), 'utf8');
+  assert.equal(drawerSrc.includes('omx-mv-lineage-prompt'), true);
+  assert.equal(drawerSrc.includes('omx-mv-prompt-box'), false);
 });

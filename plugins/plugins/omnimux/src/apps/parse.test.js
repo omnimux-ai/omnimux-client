@@ -84,10 +84,7 @@ describe('loadBundledCatalog', () => {
   it('reads the shipped official catalog', () => {
     const parsed = loadBundledCatalog()
     assert.equal(parsed.schema, 1)
-    assert.equal(parsed.apps[0].id, 'accounts')
-    assert.equal(parsed.apps[0].spec.name, 'omnimux-accounts')
-    assert.equal(parsed.apps[0].spec.source, 'bundled')
-    assert.equal(parsed.apps[0].spec.version, undefined)
+    assert.deepEqual(parsed.apps, [])
   })
 
   it('fails when the bundled file is missing', () => {

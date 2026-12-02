@@ -18,20 +18,20 @@
       "omnimux-workflow"
     ],
     "beta": [
-      "omnimux-accounts",
       "omnimux-analytics",
-      "omnimux-bots",
-      "omnimux-publish"
+      "omnimux-bots"
     ],
     "alpha": [
       "omnimux-influencer",
-      "omnimux-pibrowse",
       "omnimux-social",
       "omnimux-tiktok-selection"
     ],
     "retired": [
+      "omnimux-accounts",
       "omnimux-automation",
       "omnimux-forms",
+      "omnimux-pibrowse",
+      "omnimux-publish",
       "omnimux-social-harvest"
     ]
   }

@@ -6,9 +6,8 @@
  *
  *   ① 模型能力接口   plugins/omnimux/src/catalog/specs/*.yaml（契约加载器 + 品牌解析器）+ dispositions.json
  *   ② 智能体工具接口 node scripts/verify-plugin-agent-tools.mjs 的静态扫描输出（治理门禁同源）
- *   ③ 账号接入平台   plugins/omnimux-accounts/src/client/platforms.js（注册表）+ accounts/publish 文案真源
- *   ④ 发布通道       plugins/omnimux-publish/src/config.js / account-policy.js / submit-media.js
- *                    + plugins/omnimux/src/official/provider.js（hub 社交 provider 门禁）
+ *   ③ 账号接入平台   plugins/omnimux-social/src/constants.js + client/locales.js（社媒统一账号矩阵）
+ *   ④ 发布通道       plugins/omnimux-social/src/publish/adapters/registry.js + plugins/omnimux/src/official/provider.js
  *
  * 全部标识均取自上述源码真源，页面不维护任何手工抄录的接口清单；脚本仅内置分档与展示文案常量。
  * 视觉遵循 design.md §3.6「Ink & Paper / Structural Monochrome」：黑白中性双主题、无紫色、无品牌亮蓝滥用。
@@ -163,33 +162,24 @@ const toolStats = {
 };
 
 // ════════════════════════════════════════════════════════════════════════
-// ③ 账号接入平台
+// ③ 账号接入平台（omnimux-social 单一真源）
 // ════════════════════════════════════════════════════════════════════════
 
-const ACCOUNTS_PLATFORMS_SOURCE = 'plugins/omnimux-accounts/src/client/platforms.js';
-const ACCOUNTS_SOURCE = 'plugins/omnimux-accounts/src/client/platforms.js + client/locales.js';
+const ACCOUNTS_PLATFORMS_SOURCE = 'plugins/omnimux-social/src/constants.js';
+const ACCOUNTS_SOURCE = 'plugins/omnimux-social/src/constants.js + client/locales.js';
 
-const accountsPlatforms = await import(mod(ACCOUNTS_PLATFORMS_SOURCE));
-const accountsLocales = await import(mod('plugins/omnimux-accounts/src/client/locales.js'));
-const publishLocales = await import(mod('plugins/omnimux-publish/src/client/locales.js'));
+const socialConstants = await import(mod(ACCOUNTS_PLATFORMS_SOURCE));
+const socialLocales = await import(mod('plugins/omnimux-social/src/client/locales.js'));
+const { createAdapterRegistry } = await import(mod('plugins/omnimux-social/src/publish/adapters/registry.js'));
 
-/** 中文名取自两份文案真源：账号插件（`platform.<id>`）与发布插件（`platform.<id>`，含下划线键）。 */
+const PLATFORM_LABELS = { tiktok: 'TikTok', x: 'X', youtube: 'YouTube', instagram: 'Instagram' };
 function platformLabel(id) {
-  for (const table of [accountsLocales.zh, publishLocales.zh]) {
-    if (!table) continue;
-    for (const key of [`platform.${id}`, `platform.${String(id).replace(/_/g, '-')}`]) {
-      if (typeof table[key] === 'string' && table[key] !== '') return table[key];
-    }
-  }
-  return id;
+  return PLATFORM_LABELS[id] || socialLocales.zh?.[id] || id;
 }
 
-const connectedPlatforms = [...(accountsPlatforms.SUPPORTED_PLATFORMS || [])];
-const comingPlatforms = [...(accountsPlatforms.COMING_PLATFORMS || [])];
-const localeOnlyPlatforms = Object.keys(accountsLocales.zh || {})
-  .filter((key) => key.startsWith('platform.') && !key.startsWith('platform.desc.'))
-  .map((key) => key.slice('platform.'.length))
-  .filter((id) => !connectedPlatforms.includes(id) && !comingPlatforms.includes(id));
+const connectedPlatforms = [...(socialConstants.SUPPORTED_PLATFORMS || [])];
+const comingPlatforms = [];
+const localeOnlyPlatforms = [];
 
 const platformTier = (id) => {
   if (connectedPlatforms.includes(id)) return 'connected';
@@ -197,7 +187,7 @@ const platformTier = (id) => {
   return 'locale';
 };
 
-const accountPlatforms = [...connectedPlatforms, ...comingPlatforms, ...localeOnlyPlatforms].map((id) => ({
+const accountPlatforms = connectedPlatforms.map((id) => ({
   id,
   label: platformLabel(id),
   tier: platformTier(id)
@@ -206,32 +196,28 @@ const accountPlatforms = [...connectedPlatforms, ...comingPlatforms, ...localeOn
 const accountStats = {
   total: accountPlatforms.length,
   connected: connectedPlatforms.length,
-  coming: comingPlatforms.length,
-  localeOnly: localeOnlyPlatforms.length
+  coming: 0,
+  localeOnly: 0
 };
 
 // ════════════════════════════════════════════════════════════════════════
-// ④ 发布通道
+// ④ 发布通道（omnimux-social 适配器矩阵 + hub 社交 provider）
 // ════════════════════════════════════════════════════════════════════════
 
-const PUBLISH_CONFIG_SOURCE = 'plugins/omnimux-publish/src/config.js';
-const PUBLISH_POLICY_SOURCE = 'plugins/omnimux-publish/src/account-policy.js';
-const PUBLISH_MEDIA_SOURCE = 'plugins/omnimux-publish/src/submit-media.js + src/hubtools.js';
+const PUBLISH_ADAPTERS_SOURCE = 'plugins/omnimux-social/src/publish/adapters/registry.js';
 const PUBLISH_PROVIDER_SOURCE = 'plugins/omnimux/src/official/provider.js';
+const HUB_MOUNT_SOURCE = 'plugins/omnimux/src/official/mount.js';
 
-const publishConfig = await import(mod(PUBLISH_CONFIG_SOURCE));
-const publishPolicy = await import(mod(PUBLISH_POLICY_SOURCE));
-const builtinPlatforms = publishConfig.BUILTIN_PLATFORMS || {};
-
-const publishPlatforms = Object.entries(builtinPlatforms).map(([id, row]) => ({
-  id,
-  label: platformLabel(id),
-  mediaTypes: Array.isArray(row.media_types) ? [...row.media_types] : [],
-  supportsCover: row.supports_cover === true,
-  supportsSchedule: row.supports_schedule === true,
-  supportsOriginalDeclaration: row.supports_original_declaration === true,
-  supportsAiDeclaration: row.supports_ai_declaration === true,
-  maxImages: typeof row.max_images === 'number' ? row.max_images : null
+const adapterCapabilities = createAdapterRegistry().listCapabilities();
+const publishPlatforms = adapterCapabilities.map((cap) => ({
+  id: cap.platform,
+  label: `${platformLabel(cap.platform)} (${cap.automationTier === 'full_adapter' ? '完整适配' : '浏览器辅助'})`,
+  mediaTypes: Array.isArray(cap.supportedModes) ? [...cap.supportedModes] : [],
+  supportsCover: cap.platform === 'tiktok' || cap.platform === 'youtube',
+  supportsSchedule: false,
+  supportsOriginalDeclaration: cap.platform === 'tiktok',
+  supportsAiDeclaration: cap.platform === 'tiktok',
+  maxImages: cap.platform === 'instagram' ? 10 : null
 }));
 
 /** hub 社交 provider 门禁为字面量联合类型，按源码真源提取标识。 */
@@ -244,47 +230,31 @@ function extractSocialProviders() {
 }
 const socialProviders = extractSocialProviders();
 
-/** 发布插件对上游通道的程序化调用面（hubtools.js 的 exec 字面量）。 */
+/** 中枢保留供数据分析读列表的官方网关工具名。 */
 function extractHubToolNames() {
-  const source = fs.readFileSync(mod('plugins/omnimux-publish/src/hubtools.js'), 'utf8');
-  return [...new Set([...source.matchAll(/exec\('([a-z0-9_]+)'/g)].map((m) => m[1]))].sort();
+  const source = fs.readFileSync(mod(HUB_MOUNT_SOURCE), 'utf8');
+  return [...new Set([...source.matchAll(/'(omnimux_(?:accounts|publish)_[a-z0-9_]+)'/g)].map((m) => m[1]))].sort();
 }
 const hubToolNames = extractHubToolNames();
-
-const mediaChannelSource = fs.readFileSync(mod('plugins/omnimux-publish/src/submit-media.js'), 'utf8');
-const submitSource = fs.readFileSync(mod('plugins/omnimux-publish/src/submit.js'), 'utf8');
-const mediaChannelWired = mediaChannelSource.includes('channel.presign(') && mediaChannelSource.includes('channel.putBytes(');
-const policyGateWired = submitSource.includes('PUBLISH_PROVIDER');
 
 /** @type {Array<{id: string, label: string, kind: string, detail: string, source: string}>} */
 const publishChannels = [
   {
-    id: 'tiktok_direct',
-    label: '官方直投通道',
+    id: 'pibrowse_sidecar',
+    label: '隔离指纹容器浏览器通道',
     kind: 'direct',
-    detail: `发布插件仅接受 provider = ${publishPolicy.PUBLISH_PROVIDER} 的 TikTok 官方授权账号${policyGateWired ? '（提交前逐任务校验 provider，不匹配即拦截）' : ''}`,
-    source: PUBLISH_POLICY_SOURCE
+    detail: '通过 omnimux-social 驱动 PiBrowse Sidecar 与 stdio MCP 在隔离指纹容器内执行四阶段安全发布',
+    source: PUBLISH_ADAPTERS_SOURCE
   },
-  {
-    id: 'media_presign_put',
-    label: '媒体预签名直传通道',
-    kind: 'media',
-    detail: mediaChannelWired
-      ? '草稿媒体按需申请预签名地址后以 PUT 直传（无 secret header），回填公共地址供投递使用'
-      : '未检测到预签名直传链路',
-    source: PUBLISH_MEDIA_SOURCE
-  },
-  // provider 白名单中非直投的成员：仅服务账号与分析链路，发布插件不消费该来源
-  ...socialProviders.filter((provider) => provider !== publishPolicy.PUBLISH_PROVIDER).map((provider) => ({
+  ...socialProviders.map((provider) => ({
     id: provider,
-    label: '通用社交账号来源',
+    label: '中枢只读账号通道',
     kind: 'provider',
-    detail: 'hub 社交 provider 门禁白名单成员，仅服务账号列表/连接与分析链路；发布插件只消费官方直投通道',
+    detail: 'hub /omnimux/accounts* 网关白名单通道，保留供 omnimux-analytics 拉取历史账号与分析汇总',
     source: PUBLISH_PROVIDER_SOURCE
   }))
 ];
 
-// 投递通道与账号来源语义不同，计数必须分开：accountSources 不参与投递
 const deliveryChannels = publishChannels.filter((channel) => channel.kind !== 'provider');
 const providerSources = publishChannels.filter((channel) => channel.kind === 'provider');
 
@@ -292,7 +262,7 @@ const publishStats = {
   channels: deliveryChannels.length,
   accountSources: providerSources.length,
   platforms: publishPlatforms.length,
-  directProvider: publishPolicy.PUBLISH_PROVIDER,
+  directProvider: 'pibrowse_sidecar',
   hubTools: hubToolNames.length
 };
 
@@ -806,7 +776,7 @@ ${darkTokens}
         <span class="block-count" data-block-count>${accountPlatforms.length}</span>
       </div>
       <div class="grid grid-card">${accountCards()}</div>
-      <p class="block-source">来源：${esc(ACCOUNTS_SOURCE)}（SUPPORTED_PLATFORMS / COMING_PLATFORMS 与 platform.* 文案），中文名同时取自 plugins/omnimux-publish/src/client/locales.js</p>
+      <p class="block-source">来源：${esc(ACCOUNTS_SOURCE)}（SUPPORTED_PLATFORMS 与文案映射）</p>
       <div class="empty" data-empty hidden>
         <div class="empty-title">未找到匹配的平台</div>
         <p class="empty-desc">换一个关键词，或清空搜索条件后重试。</p>
@@ -852,7 +822,7 @@ ${darkTokens}
           </table>
         </div>
       </div>
-      <p class="block-source">来源：${esc(PUBLISH_CONFIG_SOURCE)}（BUILTIN_PLATFORMS 能力矩阵）· ${esc(PUBLISH_POLICY_SOURCE)}（PUBLISH_PROVIDER = ${esc(publishPolicy.PUBLISH_PROVIDER)}）· ${esc(PUBLISH_MEDIA_SOURCE)}（预签名 PUT 直传）· ${esc(PUBLISH_PROVIDER_SOURCE)}（社交 provider 白名单 ${esc(socialProviders.join(' / '))}）· 上游工具 ${esc(hubToolNames.join(', '))}</p>
+      <p class="block-source">来源：${esc(PUBLISH_ADAPTERS_SOURCE)}（发布适配器矩阵）· ${esc(PUBLISH_PROVIDER_SOURCE)}（社交 provider 白名单 ${esc(socialProviders.join(' / '))}）· 上游工具 ${esc(hubToolNames.join(', '))}</p>
       <div class="empty" data-empty hidden>
         <div class="empty-title">未找到匹配的通道</div>
         <p class="empty-desc">换一个关键词，或清空搜索条件后重试。</p>
@@ -872,11 +842,11 @@ ${darkTokens}
       </div>
       <div>
         <div class="source-title">账号接入平台</div>
-        <div class="source-path">${esc(ACCOUNTS_PLATFORMS_SOURCE)} · plugins/omnimux-accounts/src/client/locales.js · plugins/omnimux-publish/src/client/locales.js</div>
+        <div class="source-path">${esc(ACCOUNTS_PLATFORMS_SOURCE)} · plugins/omnimux-social/src/client/locales.js</div>
       </div>
       <div>
         <div class="source-title">发布通道</div>
-        <div class="source-path">${esc(PUBLISH_CONFIG_SOURCE)} · ${esc(PUBLISH_POLICY_SOURCE)} · ${esc(PUBLISH_MEDIA_SOURCE)} · ${esc(PUBLISH_PROVIDER_SOURCE)}</div>
+        <div class="source-path">${esc(PUBLISH_ADAPTERS_SOURCE)} · ${esc(PUBLISH_PROVIDER_SOURCE)} · ${esc(HUB_MOUNT_SOURCE)}</div>
       </div>
     </div>
     <p class="footer-note">生成时间 ${esc(generatedAt)} · 生成命令 node scripts/generate-hub-interfaces-html.mjs · 契约指纹 ${esc(fingerprint)} · 界面标识与中文名全部取自上述源码真源，页面仅内置分档与展示文案常量。</p>

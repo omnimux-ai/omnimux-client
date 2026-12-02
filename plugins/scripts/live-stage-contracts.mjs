@@ -7,15 +7,12 @@ import { join } from 'node:path'
 // Only published sidebar surfaces belong to `all`; canvas, clip, and forms have no
 // independent visible sidebar row. Selectors identify content, not page chrome.
 export const STAGE_CONTENT = Object.freeze({
-  accounts: '.omnimux-accounts-stage-body',
   workflow: '.omnimux-workflow-library-body',
   assets: '.omnimux-assets-body',
   inspiration: '.omnimux-inspiration-stage-body',
-  publish: '.omnimux-publish-viewport',
   analytics: '.omnimux-analytics-stage-body',
   market: '.sh-plaza-body',
   'tiktok-selection': '.omnimux-ttsel-stage-body',
-  pibrowse: '.omnimux-pibrowse-stage-body',
   social: '.omnimux-social-stage-body',
   influencer: '.omnimux-influencer-stage-body',
 })

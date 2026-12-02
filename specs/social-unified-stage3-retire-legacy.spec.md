@@ -1,0 +1,733 @@
+# Stage 3 (#566): Retire Legacy Social Plugins (`omnimux-accounts`, `omnimux-publish`, `omnimux-pibrowse`)
+
+- **Related Issues / PRs**: Follows Stage 1 (#564 / PR #572) and Stage 2 (#565 / PR #577); resolves #566.
+- **Tier Status**: `omnimux-accounts`, `omnimux-publish`, and `omnimux-pibrowse` move to `tiers.retired`; unified `omnimux-social` remains in `tiers.alpha` (local Dev-only, excluded from production release bundles, market index, and npm).
+
+## 1. Scope & Locked Architectural Decisions
+
+1. **Retire Only the Three Standalone Plugins**:
+   - Remove `plugins/plugins/omnimux-accounts/`, `plugins/plugins/omnimux-publish/`, `plugins/plugins/omnimux-pibrowse/`, and obsolete QA helper `plugins/scripts/publish-card-qa-entry.mjs`.
+   - Record all three IDs in `app/config/plugin-tiers.json` (`tiers.retired`), remove desktop manifest dependencies (`app/dsh-desktop-next/package.json`), update `app/scripts/build-plugin-index.mjs` and desktop profile migration tests so managed profiles prune retired bundles unless explicitly user-installed.
+2. **Retain Hub `/omnimux/accounts*` Bridge & Redirect Analytics UI**:
+   - Preserve `omnimux` Core Hub `/omnimux/accounts*` HTTP routes and `omnimuxAccounts` runtime seam because `omnimux-analytics` reads `/omnimux/accounts?provider=zernio`.
+   - Redirect `omnimux-analytics` account-management workbench jumps to `omnimux-social:workbench`, remove `accounts_` / `pibrowse_` / `publish_` prefix mappings from `omnimux-analytics/src/config.js`, and remove legacy standalone entries from `omnimux-market`, Hub `plugin-lifecycle.json`, `WORKBENCH_OCCUPANTS`, `EXPLORE_MENU_ITEMS`, and `apps/catalog.json`.
+3. **Production Gate Fail-Closed Preservation**:
+   - Guard `omnimux_accounts_*` and `omnimux_publish_*` via `HUB_GATED_TOOL_PREFIXES` in `plugins/plugins/omnimux/src/gate/guard.js` so deleting legacy plugin entries from `plugin-lifecycle.json` never leaks Hub-registered tools into `production`.
+4. **Preserve Tool-Domain Denylist & Alpha Boundary**:
+   - Keep existing fail-closed denylist entries (`publish_accounts`, `pibrowse`) in expert tool domain validation intact.
+   - Keep `omnimux-social` in `tiers.alpha` (`private: true`), registered dynamically as a single converged `社媒运营` (`omnimux-social:workbench`) entry in Dev mode only.
+
+## 2. Verification & Governance
+
+- Refresh lockfiles (`pnpm-lock.yaml`, `app/yarn.lock`, `bundle.lock.json`), plugin registry (`plugins/plugins.registry.json`), and baselines (`license-registry.json`, `dsw-token-baseline.json`, `governance-manifest.json`, `agent-tools-suite/budget-baseline.json`).
+- Pass `node scripts/workspace-check.mjs --check`, `app/` typecheck/build/profile tests, `plugins` package tests & static gates, `verify-plugin-agent-tools.mjs`, and `verify-test-standard-declarations.mjs`.
+- Verify live `--dev` bundle sync and browser UI (`omnimux-social:workbench` + `omnimux-analytics` bridge + zero legacy social entries).
+
+## 旧标准变更
+
+Stage 3 (#566) formally retires standalone `omnimux-accounts`, `omnimux-publish`, and `omnimux-pibrowse` after their unified replacement `omnimux-social` landed and passed Dev verification in Stages 1–2 (#564, #565). Deleted legacy plugin test suites are superseded by `plugins/plugins/omnimux-social` coverage and `plugins/plugins/omnimux/tests/e2e/retire-legacy-social-plugins.e2e.test.js`; modified cross-repo suites update tier counts, publishable package counts, workbench/sidebar fixtures, analytics handoff targets, and CI gate fixtures to match the retired state without weakening fail-closed guarantees.
+
+### Removed Legacy Plugin Test Suites (`omnimux-accounts`, `omnimux-publish`, `omnimux-pibrowse`)
+
+Reason: Entire legacy standalone plugins were retired and deleted (`git rm`); equivalent unified social capabilities and production-gate blocks are verified in `plugins/plugins/omnimux-social` and `retire-legacy-social-plugins.e2e.test.js`.
+
+- `plugins/plugins/omnimux-accounts/src/account-meta.test.js` :: `*`
+- `plugins/plugins/omnimux-accounts/src/client/accounts-section-disconnect.test.js` :: `*`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `401 → ensureLogin → replays the original call once`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `402 → notify once, no retry`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `accounts api authGuard`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `accounts api quotaGuard`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `accounts api whenAuthReady`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `calls cb immediately when the hub global is already ready`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `calls cb once the hub global becomes ready`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `cancel → returns the original 401 without replaying`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `disposer stops further polling`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `distinguishes an empty source from malformed, failed and unauthenticated lists`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `does not throw when the gate global is absent`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `does nothing without a window global`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `fixes every account operation to tiktok_direct and filters same-name foreign rows`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `keeps list polling passive and rechecks a denied account edit on user retry`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `listAllAccounts merges providers, deduplicates, and surfaces partial provider failures without dropping healthy rows`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `passes through a non-401 result untouched`
+- `plugins/plugins/omnimux-accounts/src/client/api.test.js` :: `preserves authentication, permission and business failures without opening the balance dialog`
+- `plugins/plugins/omnimux-accounts/src/client/chips.test.js` :: `Avatar freeze (referrerPolicy + fallback, no client cache)`
+- `plugins/plugins/omnimux-accounts/src/client/chips.test.js` :: `Avatar geometry contract`
+- `plugins/plugins/omnimux-accounts/src/client/chips.test.js` :: `does not persist avatars in IndexedDB or localStorage`
+- `plugins/plugins/omnimux-accounts/src/client/chips.test.js` :: `keeps the raster and fallback at 40×40`
+- `plugins/plugins/omnimux-accounts/src/client/chips.test.js` :: `sets referrerPolicy="no-referrer" on the raster <img>`
+- `plugins/plugins/omnimux-accounts/src/client/chips.test.js` :: `still flips to the letter fallback onError`
+- `plugins/plugins/omnimux-accounts/src/client/connect-modal-ui.test.js` :: `ConnectModal UI & Geometry Contract`
+- `plugins/plugins/omnimux-accounts/src/client/connect-modal-ui.test.js` :: `consumes PlatformBrandIcon, ArrowRightIcon and ShieldCheckIcon`
+- `plugins/plugins/omnimux-accounts/src/client/connect-modal-ui.test.js` :: `defines subtitles and platform descriptions across Chinese and English locales`
+- `plugins/plugins/omnimux-accounts/src/client/connect-modal-ui.test.js` :: `exports PlatformBrandIcon, ArrowRightIcon and ShieldCheckIcon in icons.jsx`
+- `plugins/plugins/omnimux-accounts/src/client/connect-modal-ui.test.js` :: `renders platform grid and row-oriented cards without unshipped coming channels in ConnectModal`
+- `plugins/plugins/omnimux-accounts/src/client/connect-modal-ui.test.js` :: `uses single/double column modifiers when fewer than 3 platforms are enabled (#552)`
+- `plugins/plugins/omnimux-accounts/src/client/platform-brand-icon.test.js` :: `*`
+- `plugins/plugins/omnimux-accounts/src/client/seat-and-drawer.test.js` :: `*`
+- `plugins/plugins/omnimux-accounts/src/client/stage-ux-spacing.test.js` :: `Accounts Stage UX & Spacing Contract (Issue #303)`
+- `plugins/plugins/omnimux-accounts/src/client/stage-ux-spacing.test.js` :: `declares standard four-layer spacing in styles.js`
+- `plugins/plugins/omnimux-accounts/src/client/stage-ux-spacing.test.js` :: `defines 6 sort keys in locales`
+- `plugins/plugins/omnimux-accounts/src/client/stage-ux-spacing.test.js` :: `defines Chinese and English subtitles in locales`
+- `plugins/plugins/omnimux-accounts/src/client/stage-ux-spacing.test.js` :: `exposes all 6 sort options in FilterBar`
+- `plugins/plugins/omnimux-accounts/src/client/stage-ux-spacing.test.js` :: `formats platform Tabs with simplified "全部" and standard localized labels`
+- `plugins/plugins/omnimux-accounts/src/client/stage-ux-spacing.test.js` :: `implements Layer 2 ActionRow with PlusIcon and removes .omnimux-accounts-cta`
+- `plugins/plugins/omnimux-accounts/src/client/stage-ux-spacing.test.js` :: `passes concise title to PageHeader in AccountsStage`
+- `plugins/plugins/omnimux-accounts/src/client/stage-ux-spacing.test.js` :: `provides DEFAULT_SORT_DIRECTIONS for all 6 dimensions`
+- `plugins/plugins/omnimux-accounts/src/client/stage-ux-spacing.test.js` :: `sorts correctly on all 6 dimensions`
+- `plugins/plugins/omnimux-accounts/src/client/styles.test.js` :: `*`
+- `plugins/plugins/omnimux-accounts/src/client/ux-overhaul-accounts.test.js` :: `AccountCard and AccountTable expose selection checkboxes, Reauthorize CTA for problem statuses, and no card middle dot`
+- `plugins/plugins/omnimux-accounts/src/client/ux-overhaul-accounts.test.js` :: `AccountsSection uses ConfirmModal for single disconnect and provides Reset Filters on empty search results`
+- `plugins/plugins/omnimux-accounts/src/client/ux-overhaul-accounts.test.js` :: `ConnectModal drops late connect/verify callbacks after close and verifyConnect preserves newer watchers`
+- `plugins/plugins/omnimux-accounts/src/client/ux-overhaul-accounts.test.js` :: `ConnectModal hides unshipped coming channels, keeps waiting modal open until authorized, and sanitizes 500 errors`
+- `plugins/plugins/omnimux-accounts/src/client/ux-overhaul-accounts.test.js` :: `detects new accounts, platform increases, and re-authorized existing accounts without false positives`
+- `plugins/plugins/omnimux-accounts/src/client/ux-overhaul-accounts.test.js` :: `findConnectedChange ignores updated_at-only or non-active changes and scopes detection to targetAccountId`
+- `plugins/plugins/omnimux-accounts/src/client/ux-overhaul-accounts.test.js` :: `keeps zh and en locales symmetrical and free of middle-dot separators`
+- `plugins/plugins/omnimux-accounts/src/client/ux-overhaul-accounts.test.js` :: `omnimux-accounts UX overhaul (Issue #432)`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `accepts a Date for now`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `accountKey isolates colliding ids across providers without breaking legacy fixture rows`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `applies exact platform / group / status filters case-insensitively`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `combines filters with AND semantics`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `counts connected (active+expiring), attention (expired+error), platforms, total`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `derives unique sorted values and drops blanks`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `does not mutate the input array`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `filterAccounts`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `filters by statusGroup (connected -> active+expiring, needsAttention -> expired+error)`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `formats past and future times with sensible units`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `handles empty, missing and unknown statuses`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `keeps zh relative text when locale is zh (no en/zh mix)`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `lists only statuses present in the data in display order`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `matches query across name, username, platform, group and id`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `option derivation`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `relativeTime`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `returns empty for missing or invalid input`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `returns everything with empty filters`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `selectAllState reports all / some / count over visible rows`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `selectRows keeps input order and accepts Set or array of ids`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `selection helpers`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `sortAccounts`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `sorts by display_name with a username fallback, missing values last`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `sorts by platform and by last_used_at`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `sorts statuses by severity and falls back for unknown keys`
+- `plugins/plugins/omnimux-accounts/src/client/view.test.js` :: `summarize`
+- `plugins/plugins/omnimux-accounts/src/client/workbench-seat.test.js` :: `accounts workbench seat (sidebar must not claim overlay)`
+- `plugins/plugins/omnimux-accounts/src/client/workbench-seat.test.js` :: `client apply mounts the sidebar with a null product stage and registers tab`
+- `plugins/plugins/omnimux-accounts/src/client/workbench-seat.test.js` :: `sidebar entry uses the workbench store, not the product stage`
+- `plugins/plugins/omnimux-accounts/src/client/workbench-seat.test.js` :: `stage component has no in-tab FocusBar and does not claim overlay`
+- `plugins/plugins/omnimux-accounts/src/filter.test.js` :: `filterAccounts`
+- `plugins/plugins/omnimux-accounts/src/filter.test.js` :: `filters by platform and group`
+- `plugins/plugins/omnimux-accounts/src/filter.test.js` :: `lists distinct platforms and groups`
+- `plugins/plugins/omnimux-accounts/src/filter.test.js` :: `uniqueValues`
+- `plugins/plugins/omnimux-accounts/src/multi-provider.test.js` :: `accounts_list merges tiktok_direct + zernio, normalizes aliases, and attaches seat & lane`
+- `plugins/plugins/omnimux-accounts/src/multi-provider.test.js` :: `accounts_list preserves healthy provider rows and surfaces partial failures via provider_errors`
+- `plugins/plugins/omnimux-accounts/src/multi-provider.test.js` :: `accounts_list throws when every queried provider fails or rejects invalid provider`
+- `plugins/plugins/omnimux-accounts/src/tools.test.js` :: `omnimux-accounts tools lifecycle`
+- `plugins/plugins/omnimux-accounts/tests/e2e/accounts-hub-multi-provider.e2e.test.mjs` :: `ConnectModal applies single-column grid modifier when only 1 shipped platform exists`
+- `plugins/plugins/omnimux-accounts/tests/e2e/accounts-hub-multi-provider.e2e.test.mjs` :: `ConnectModal maps structured SOCIAL_SEAT_CAP error to actionable Chinese guidance`
+- `plugins/plugins/omnimux-accounts/tests/e2e/accounts-hub-multi-provider.e2e.test.mjs` :: `Unified Accounts Hub E2E (#541)`
+- `plugins/plugins/omnimux-accounts/tests/e2e/accounts-hub-multi-provider.e2e.test.mjs` :: `keeps zh/en locales symmetrical without middle dots and zero undefined --dsw-* debt`
+- `plugins/plugins/omnimux-accounts/tests/e2e/accounts-hub-multi-provider.e2e.test.mjs` :: `merges tiktok_direct + zernio, renders inspector drawer with channel/lane/capabilities, and handles partial provider failure`
+- `plugins/plugins/omnimux-accounts/tests/e2e/connect-modal-flow.spec.js` :: `ConnectModal E2E & Visual Hierarchy Flow`
+- `plugins/plugins/omnimux-accounts/tests/e2e/connect-modal-flow.spec.js` :: `ensures platform button cards preserve direct horizontal row layout without inner wrappers`
+- `plugins/plugins/omnimux-accounts/tests/e2e/connect-modal-flow.spec.js` :: `hides unshipped coming channels from ConnectModal and EmptyState`
+- `plugins/plugins/omnimux-accounts/tests/e2e/connect-modal-flow.spec.js` :: `keeps TikTok chromatic layers and dual-theme icon/chip token contrast valid in ConnectModal & styles`
+- `plugins/plugins/omnimux-accounts/tests/e2e/connect-modal-flow.spec.js` :: `provides bilingual strings for coming channels hint and platform descriptions`
+- `plugins/plugins/omnimux-accounts/tests/e2e/connect-modal-flow.spec.js` :: `renders 3-column grid for primary supported platforms without single-item blank`
+- `plugins/plugins/omnimux-pibrowse/src/client-stage.test.js` :: `built lib/client.js wraps omnimux-pibrowse module factory and registers sidebar + workbench tab`
+- `plugins/plugins/omnimux-pibrowse/src/client-stage.test.js` :: `locales have complete zh/en keys without middle dots or prohibited marketing copy`
+- `plugins/plugins/omnimux-pibrowse/src/client-stage.test.js` :: `styles.js defines canonical stage scroll/sticky rules and local --dsw-bg alias without backdrop-filter`
+- `plugins/plugins/omnimux-pibrowse/src/dispatcher-http-tools.test.js` :: `Core missing launch error maps to 503 core-not-installed, configure_paths restarts sidecar, and install_core uses verified installer`
+- `plugins/plugins/omnimux-pibrowse/src/dispatcher-http-tools.test.js` :: `HTTP routes & dispatcher scrub proxy passwords, block cross-site writes, and prevent deleting referenced proxies`
+- `plugins/plugins/omnimux-pibrowse/src/dispatcher-http-tools.test.js` :: `all 8 pibrowse_* tools register cleanly, return lossless JSON offline, and enforce confirm: true guards`
+- `plugins/plugins/omnimux-pibrowse/src/dispatcher-http-tools.test.js` :: `dispatcher normalizes upstream v0.5.5 Profile/Proxy/Extension/Reseed IPC payloads strictly`
+- `plugins/plugins/omnimux-pibrowse/src/dispatcher-http-tools.test.js` :: `production release channel blocks apply from registering tools, prompts, MCP, or routes`
+- `plugins/plugins/omnimux-pibrowse/src/http-route-auth.test.js` :: `omnimux-pibrowse HTTP route Host session auth (issue #355)`
+- `plugins/plugins/omnimux-pibrowse/src/http-route-auth.test.js` :: `rejects unauthenticated requests with 401 and missing connection with 503`
+- `plugins/plugins/omnimux-pibrowse/src/installer.test.js` :: `cancelInstall aborts active downloading only, cleans temp file, and resets status to idle`
+- `plugins/plugins/omnimux-pibrowse/src/installer.test.js` :: `downloadAndVerifyFile succeeds on matching SHA-256 and deletes temp file on mismatch`
+- `plugins/plugins/omnimux-pibrowse/src/installer.test.js` :: `extractAgentFromDmg extracts binary with 0755 and always detaches DMG even on failure`
+- `plugins/plugins/omnimux-pibrowse/src/installer.test.js` :: `installer blocks unsupported platforms, detects Gatekeeper SIGKILL, and clears cache safely`
+- `plugins/plugins/omnimux-pibrowse/src/installer.test.js` :: `parseHdiutilMountPoint extracts mount-point from plist XML`
+- `plugins/plugins/omnimux-pibrowse/src/installer.test.js` :: `real createInstaller.installCore transitions synchronously to downloading, deduplicates concurrent calls, and handles missing agent`
+- `plugins/plugins/omnimux-pibrowse/src/mcp-bridge.test.js` :: `mcpBridge matches real DSH mcpManager/tools contracts, neutralizes FURY_API_PORT, and withdraws on dispose`
+- `plugins/plugins/omnimux-pibrowse/src/paths-and-platform.test.js` :: `getPlatformInfo reports prebuilt support accurately for darwin-arm64 vs unsupported targets`
+- `plugins/plugins/omnimux-pibrowse/src/paths-and-platform.test.js` :: `probeWidevineCdm detects Chrome CDM read-only and returns honest warning when absent`
+- `plugins/plugins/omnimux-pibrowse/src/paths-and-platform.test.js` :: `resolveAgentBinary and probeCoreInstallation detect managed, custom, and standalone paths`
+- `plugins/plugins/omnimux-pibrowse/src/paths-and-platform.test.js` :: `resolvePibrowsePaths isolates data under $DSH_HOME/omnimux/pibrowse and keeps Unix socket < 104B`
+- `plugins/plugins/omnimux-pibrowse/src/paths-and-platform.test.js` :: `validateUserPath rejects traversal, null bytes, empty strings, and relative paths`
+- `plugins/plugins/omnimux-pibrowse/src/security-hardening.test.js` :: `HTTP configure_paths requires confirm: true for executable overrides and validates fury-agent binary integrity (issue #358)`
+- `plugins/plugins/omnimux-pibrowse/src/security-hardening.test.js` :: `Unix socket uses a user-private 0700 directory and refuses adoption/IPC on untrusted dir, mode, symlink, or UID (issue #358)`
+- `plugins/plugins/omnimux-pibrowse/src/security-hardening.test.js` :: `corePath, managedAgentPath, standaloneAgent, and installer reject arbitrary executables and symlinks (issue #358)`
+- `plugins/plugins/omnimux-pibrowse/src/security-hardening.test.js` :: `fresh-install missing socketDir, mcpBridge trust gate, symlink non-chmod, and umask 0002 socket tightening (issue #358)`
+- `plugins/plugins/omnimux-pibrowse/src/security-hardening.test.js` :: `pibrowse_manage_runtime agent tool excludes configure_paths and refuses arbitrary executable overrides (issue #358)`
+- `plugins/plugins/omnimux-pibrowse/src/sidecar-and-ipc.test.js` :: `sidecar starts real Unix socket IPC, propagates Coded errors, and cleanly tears down processes & socket`
+- `plugins/plugins/omnimux-pibrowse/src/team-client-and-sync.test.js` :: `normaliseServerUrl strips trailing slash and rejects non-http protocols`
+- `plugins/plugins/omnimux-pibrowse/src/team-client-and-sync.test.js` :: `team-client full E2E flow: TOTP login, key handover, ORK rotation, distributed lock + unlock-on-fail, anti-rollback, and upload`
+- `plugins/plugins/omnimux-pibrowse/src/team-crypto.test.js` :: `X25519 sealTo/openSealed roundtrips and rejects low-order all-zero public key`
+- `plugins/plugins/omnimux-pibrowse/src/team-crypto.test.js` :: `XChaCha20-Poly1305 wrap/unwrap roundtrips and rejects tampered ciphertext or wrong key`
+- `plugins/plugins/omnimux-pibrowse/src/team-crypto.test.js` :: `deriveUserKey native Argon2id and worker_threads @noble/hashes fallback produce identical keys`
+- `plugins/plugins/omnimux-pibrowse/src/team-crypto.test.js` :: `full Team E2E key hierarchy: enrol, handover, proxy creds, bundle rewrap, and cookie key survival across ORK rotation`
+- `plugins/plugins/omnimux-pibrowse/src/team-crypto.test.js` :: `hchacha20 matches RFC draft-irtf-cfrg-xchacha §2.2.1 test vector byte-for-byte`
+- `plugins/plugins/omnimux-pibrowse/src/ux-overhaul-pibrowse.test.js` :: `guards profile trash & identity reset via ConfirmModal, hides filters in Trash, empties trash, and resets empty filters`
+- `plugins/plugins/omnimux-pibrowse/src/ux-overhaul-pibrowse.test.js` :: `guards unsaved blocklist edits, renders structured proxy diagnostics & audit table, and provides stopped-engine CTA`
+- `plugins/plugins/omnimux-pibrowse/src/ux-overhaul-pibrowse.test.js` :: `omnimux-pibrowse UX overhaul (Issue #432)`
+- `plugins/plugins/omnimux-pibrowse/src/ux-overhaul-pibrowse.test.js` :: `renders complete English copy without CJK leakage across all 4 tabs and rejects middle dots`
+- `plugins/plugins/omnimux-pibrowse/src/ux-overhaul-pibrowse.test.js` :: `shows Cancel Download button ONLY while status === downloading and calls cancel_install`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `AccountSource.list 三分支`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `accountAvailability`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `active/expiring + agent_usable !== false are usable; others are not`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `computeStatus normalizes statuses and derives from expires_at`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `corrupt overlay degrades to pure site rows`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `get(id) finds a merged row`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `listFromPayload accepts envelope variations`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `mergeMeta only overrides keys that are actually set`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `merges site rows with the accounts.json overlay`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `needs-hub propagates (hub 未装载要明确报错，不是空列表)`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `needs-omnimux degrades explicitly (不静默)`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `passes through boolean capabilities and drops non-boolean or missing capabilities safely`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `passes through seat whitelist and rejects frozen or unactivated seats with SOCIAL_SEAT_EXPIRED (#412)`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `pickAccount / listFromPayload / computeStatus / mergeMeta (hub 等价复刻)`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `platform filter applies`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `preserves same-name account providers and rejects overlay changes to provider`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `readOverlayForAuthorization and requirePublishingAccounts fail closed when accounts.json is corrupt or malformed (#541)`
+- `plugins/plugins/omnimux-publish/src/accounts.test.js` :: `whitelists fields and normalizes numeric ids to strings`
+- `plugins/plugins/omnimux-publish/src/client/AccountsSidebar.seat.test.js` :: `AccountsSidebar seat billing interactions (#412)`
+- `plugins/plugins/omnimux-publish/src/client/AccountsSidebar.seat.test.js` :: `renders zero seat UI and preserves legacy 402 error text when billing_mode is off`
+- `plugins/plugins/omnimux-publish/src/client/AccountsSidebar.seat.test.js` :: `supports zero-credit account loading, manual seat renewal with sync lock, 402 quota notify/retry, disabled 90d limit item, non-renewable frozen guard, and cap-blocked authorize`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `accepts https auth_url`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `accountStatusTone`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `computes accountSeatDisplay renewal previews (+30d from expires_at when active, from now when frozen)`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `derives authorizeSeatNotice for all 4 seat states and returns null when billing_mode=off`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `detects 401 / 403 / needs-omnimux`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `detects the first row whose id is not in the baseline`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `display name / handle fallback`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `empty / blank query matches everything`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `empty query returns every row`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `extractAccounts`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `filterAccounts（搜索过滤全量列表）`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `handle prefixes @ and hides when empty`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `handles empty baselines and malformed rows`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `isNeedsLogin`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `maps known statuses to tones`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `maps structured seat error codes via seatErrorMessage`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `matches display_name / username / name case-insensitively`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `matchesAccountQuery（大小写不敏感 substring）`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `normalizes malformed bodies to []`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `pickAuthUrl（仅 https 透出）`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `prefers display_name, then name, then username, then id`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `query narrows the list case-insensitively`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `rejects non-https and malformed bodies`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `returns rows from { accounts: [...] }`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `seat billing pure view helpers (#412)`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `tolerates malformed input`
+- `plugins/plugins/omnimux-publish/src/client/account-sidebar-view.test.js` :: `轮询检测（findNewAccount / snapshotAccountIds）`
+- `plugins/plugins/omnimux-publish/src/client/accounts-capability-badges.test.js` :: `AccountsSidebar renders capability badges to distinguish same-name accounts (including handleless rows)`
+- `plugins/plugins/omnimux-publish/src/client/accounts-capability-badges.test.js` :: `Issue #341: AccountsSidebar capability badges and RecordDetail account names`
+- `plugins/plugins/omnimux-publish/src/client/accounts-capability-badges.test.js` :: `RecordDetail keeps raw account_id when /omnimux/accounts fails or rejects`
+- `plugins/plugins/omnimux-publish/src/client/accounts-capability-badges.test.js` :: `RecordDetail resolves official subtask account_id to display name, isolates colliding non-official rows, and falls back safely`
+- `plugins/plugins/omnimux-publish/src/client/accounts-capability-badges.test.js` :: `accountCapabilityBadge maps Direct post, Inbox draft, No publish scope, and legacy rows`
+- `plugins/plugins/omnimux-publish/src/client/api.test.js` :: `*`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `TikTok draft capabilities & server media limit compatibility (#185)`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `accountUsable（可用性判定，与 Host 同义）`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `active/expiring usable; expired/error/agent_off not`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `aggregates cover / limit / conflicts for an image draft`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `cover enabled only when every selected platform supports it`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `coverDecision（封面置灰判定）`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `distinguishes protocol cap from explicit server-delivered media limit`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `formCapabilities（表单整体裁剪视图）`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `groupAccountsByPlatform（两级勾选分组）`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `groups, sorts platforms, and marks usability per row`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `imageLimit（图片数量上限）`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `looks up matrix rows case-insensitively and tolerates unknown platforms`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `marks accounts without upload_draft or publish_direct as unusable`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `parseTopics`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `platformRow / supportsType`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `splits on spaces and commas, strips leading #`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `states the 1–35 photo carousel range while keeping server-delivered limits dynamic`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `takes the minimum across selected platforms; undefined when unlimited`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `tolerates missing selections`
+- `plugins/plugins/omnimux-publish/src/client/capabilities.test.js` :: `video draft with image-only platform surfaces type conflicts`
+- `plugins/plugins/omnimux-publish/src/client/card-thumbnail.test.js` :: `pickThumbnailId: cover_media_id 优先于首图`
+- `plugins/plugins/omnimux-publish/src/client/card-thumbnail.test.js` :: `pickThumbnailId: 图文无封面时用 media_ids[0] 兜底`
+- `plugins/plugins/omnimux-publish/src/client/card-thumbnail.test.js` :: `pickThumbnailId: 空/异常输入安全返回空串`
+- `plugins/plugins/omnimux-publish/src/client/card-thumbnail.test.js` :: `pickThumbnailId: 视频无封面不回退首图`
+- `plugins/plugins/omnimux-publish/src/client/card-thumbnail.test.js` :: `pickThumbnailId: 视频有封面仍用封面`
+- `plugins/plugins/omnimux-publish/src/client/composer-direct-post.test.js` :: `AC-01/03/04/06/07/08/09: full Direct Post video compliance lifecycle (no default privacy, unchecked interactions, independent dual commercial checkboxes, SELF_ONLY reset, dynamic links, Scheme A publish consent)`
+- `plugins/plugins/omnimux-publish/src/client/composer-direct-post.test.js` :: `AC-01/AC-10: explicit empty privacy_level_options fail closed without fabricated options`
+- `plugins/plugins/omnimux-publish/src/client/composer-direct-post.test.js` :: `AC-05 & Decision #2 Scheme A: Photo post omits Duet/Stitch from DOM and Sandbox SELF_ONLY disables Branded Content`
+- `plugins/plugins/omnimux-publish/src/client/composer-direct-post.test.js` :: `AC-10/11/13: over-duration video alert, can_post:false fail-closed retry with force=1, and multi-direct account intersection`
+- `plugins/plugins/omnimux-publish/src/client/composer-direct-post.test.js` :: `AC-10: creator-info structured SOCIAL_TIKTOK error renders category, log id, and force retry recovery`
+- `plugins/plugins/omnimux-publish/src/client/composer-direct-post.test.js` :: `AC-12: RecordDetail renders direct-processing-notice for Direct Post and keeps it isolated from inbox draft notice`
+- `plugins/plugins/omnimux-publish/src/client/composer-draft-mode.test.js` :: `RecordDetail does not flash private notice for in-flight submitted draft upload subtask`
+- `plugins/plugins/omnimux-publish/src/client/composer-draft-mode.test.js` :: `RecordDetail shows inbox guide, suppresses private notice, and enables manual refresh for sent_to_inbox`
+- `plugins/plugins/omnimux-publish/src/client/composer-draft-mode.test.js` :: `RecordDetail surfaces exact gateway media-limit error message on retry failure without swallowing it`
+- `plugins/plugins/omnimux-publish/src/client/composer-draft-mode.test.js` :: `draft_only account skips creator-info, hides Direct Post options, and shows inbox draft banner`
+- `plugins/plugins/omnimux-publish/src/client/composer-draft-mode.test.js` :: `legacy_unknown account defaults to collapsed without creator-info until expanded`
+- `plugins/plugins/omnimux-publish/src/client/composer-draft-mode.test.js` :: `mixed draft_only + direct selection sends creator-info only for the direct account`
+- `plugins/plugins/omnimux-publish/src/client/composer-draft-mode.test.js` :: `no_publish_scope account renders scope-missing banner, reconnect button, and disables submit`
+- `plugins/plugins/omnimux-publish/src/client/composer-draft-mode.test.js` :: `publish_direct account fetches creator-info and renders Direct Post options`
+- `plugins/plugins/omnimux-publish/src/client/english-locale-views.test.js` :: `AccountPanel uses singular English label for 1 selected account and plural for 2`
+- `plugins/plugins/omnimux-publish/src/client/english-locale-views.test.js` :: `AssetCard renders English status badges and channel count without CJK`
+- `plugins/plugins/omnimux-publish/src/client/english-locale-views.test.js` :: `Composer renders "No video yet" for empty video preview and "No image yet" for empty image preview`
+- `plugins/plugins/omnimux-publish/src/client/english-locale-views.test.js` :: `Issue #340: English locale renders zero hardcoded Chinese in Publish views`
+- `plugins/plugins/omnimux-publish/src/client/english-locale-views.test.js` :: `RecordsTable renders English status badges without CJK`
+- `plugins/plugins/omnimux-publish/src/client/english-locale-views.test.js` :: `locales expose symmetric zh/en keys for video preview empty state and channels`
+- `plugins/plugins/omnimux-publish/src/client/english-locale-views.test.js` :: `statusText(status, t) returns localized labels in English and Chinese with safe fallback`
+- `plugins/plugins/omnimux-publish/src/client/image-format.test.js` :: `accepts JPEG and WebP MIME types`
+- `plugins/plugins/omnimux-publish/src/client/image-format.test.js` :: `falls back to the extension when MIME is missing`
+- `plugins/plugins/omnimux-publish/src/client/image-format.test.js` :: `ignores MIME parameters and case`
+- `plugins/plugins/omnimux-publish/src/client/image-format.test.js` :: `isSupportedImageFormat`
+- `plugins/plugins/omnimux-publish/src/client/image-format.test.js` :: `keeps the supported MIME list in sync with docs (WebP/JPEG only)`
+- `plugins/plugins/omnimux-publish/src/client/image-format.test.js` :: `rejects PNG and other image formats`
+- `plugins/plugins/omnimux-publish/src/client/image-format.test.js` :: `returns only unsupported image rows and keeps names for the message`
+- `plugins/plugins/omnimux-publish/src/client/image-format.test.js` :: `tolerates non-array input`
+- `plugins/plugins/omnimux-publish/src/client/image-format.test.js` :: `unsupportedImageRows`
+- `plugins/plugins/omnimux-publish/src/client/locales-cta.test.js` :: `Publish New CTA label (no double plus)`
+- `plugins/plugins/omnimux-publish/src/client/locales-cta.test.js` :: `PublishActionRow pairs action.new with IconPlusOutline16 leadingIcon`
+- `plugins/plugins/omnimux-publish/src/client/locales-cta.test.js` :: `action.new / tab.new do not prefix "+" (leadingIcon supplies the glyph)`
+- `plugins/plugins/omnimux-publish/src/client/metrics-display.test.js` :: `METRIC_KEYS 严格包含 8 个标准全称键`
+- `plugins/plugins/omnimux-publish/src/client/metrics-display.test.js` :: `TABLE_COLUMNS 严格闭合为 14 列，指标列宽 56px`
+- `plugins/plugins/omnimux-publish/src/client/metrics-display.test.js` :: `formatMetric 诚实空槽返回 -，有效数字返回字符串`
+- `plugins/plugins/omnimux-publish/src/client/metrics-display.test.js` :: `metrics-display: 8 维指标格式化与 14 列 Table 结构`
+- `plugins/plugins/omnimux-publish/src/client/provider-isolation.test.js` :: `account load failure is not rendered as an empty official account list`
+- `plugins/plugins/omnimux-publish/src/client/provider-isolation.test.js` :: `empty official account list renders acct.add button when onManageAccounts is provided`
+- `plugins/plugins/omnimux-publish/src/client/provider-isolation.test.js` :: `historical nonofficial tasks remain viewable without retry or upstream refresh`
+- `plugins/plugins/omnimux-publish/src/client/provider-isolation.test.js` :: `old draft keeps its selection until explicitly cleared and counts only official IDs`
+- `plugins/plugins/omnimux-publish/src/client/provider-isolation.test.js` :: `record detail renders the pre-review private notice only for live official subtasks`
+- `plugins/plugins/omnimux-publish/src/client/publish-account-handoff.test.js` :: `PublishStage & AccountPanel account handoff interaction`
+- `plugins/plugins/omnimux-publish/src/client/publish-account-handoff.test.js` :: `does not update state when a late AccountPanel fetch resolves after unmount`
+- `plugins/plugins/omnimux-publish/src/client/publish-account-handoff.test.js` :: `handles repeated manage-accounts handoff cleanly under StrictMode`
+- `plugins/plugins/omnimux-publish/src/client/publish-account-handoff.test.js` :: `redirects PublishStage manage-accounts CTA to omnimux-accounts:library without DELETE`
+- `plugins/plugins/omnimux-publish/src/client/publish-account-handoff.test.js` :: `triggers AccountPanel onManageAccounts callback from empty add button`
+- `plugins/plugins/omnimux-publish/src/client/record-detail-private-notice.test.js` :: `RecordDetail private-visibility notice (Issue #3913)`
+- `plugins/plugins/omnimux-publish/src/client/record-detail-private-notice.test.js` :: `hides for non-official and source-less historical tasks`
+- `plugins/plugins/omnimux-publish/src/client/record-detail-private-notice.test.js` :: `hides the notice when the record was published with a wider privacy level`
+- `plugins/plugins/omnimux-publish/src/client/record-detail-private-notice.test.js` :: `hides when no upstream post id exists yet`
+- `plugins/plugins/omnimux-publish/src/client/record-detail-private-notice.test.js` :: `hides while the task is still submitting or failed`
+- `plugins/plugins/omnimux-publish/src/client/record-detail-private-notice.test.js` :: `keeps the notice for SELF_ONLY and for legacy records without options`
+- `plugins/plugins/omnimux-publish/src/client/record-detail-private-notice.test.js` :: `privacy-aware private notice`
+- `plugins/plugins/omnimux-publish/src/client/record-detail-private-notice.test.js` :: `shows for a submitted, reviewing or published direct task with a post id`
+- `plugins/plugins/omnimux-publish/src/client/record-detail-private-notice.test.js` :: `suppresses private notice for sent_to_inbox and in-flight draft uploads while enabling inbox notice`
+- `plugins/plugins/omnimux-publish/src/client/record-detail-private-notice.test.js` :: `tolerates empty and malformed input`
+- `plugins/plugins/omnimux-publish/src/client/row-action-menu.test.js` :: `native row menu opens, selects actions, closes and respects record status`
+- `plugins/plugins/omnimux-publish/src/client/stage-callbacks.test.js` :: `*`
+- `plugins/plugins/omnimux-publish/src/client/stage-icons.test.js` :: `IconCalendarOutline16 renders valid svg element with calendar frame`
+- `plugins/plugins/omnimux-publish/src/client/stage-icons.test.js` :: `IconFolderOutline16 renders valid svg element with default 16px size`
+- `plugins/plugins/omnimux-publish/src/client/stage-icons.test.js` :: `IconGridOutline16 renders valid svg element with 4 grid rects`
+- `plugins/plugins/omnimux-publish/src/client/stage-icons.test.js` :: `IconListOutline16 renders valid svg element with lines`
+- `plugins/plugins/omnimux-publish/src/client/stage-icons.test.js` :: `Stage Icons (Track D Hotfix: missing primitives补齐)`
+- `plugins/plugins/omnimux-publish/src/client/stage-icons.test.js` :: `custom size and className pass through correctly`
+- `plugins/plugins/omnimux-publish/src/client/status-display.test.js` :: `STATUS_LABEL 聚合与展示态完整且无死角`
+- `plugins/plugins/omnimux-publish/src/client/status-display.test.js` :: `aggregateStatus 遵循共享契约：in-flight 优先于失败`
+- `plugins/plugins/omnimux-publish/src/client/status-display.test.js` :: `displayStatus 仅从子任务真源投影 reviewing，不信任缓存 aggregate/subtask_summary`
+- `plugins/plugins/omnimux-publish/src/client/status-display.test.js` :: `status-display: 单真源 re-export 与六态中文映射`
+- `plugins/plugins/omnimux-publish/src/client/status-display.test.js` :: `算法直接 re-export 共享纯函数（同一函数引用，无本地拷贝）`
+- `plugins/plugins/omnimux-publish/src/client/styles-composer.test.js` :: `*`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `ArrowLeft 在第一项循环到最后一项`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `ArrowLeft 移到上一项并 focus + click`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `ArrowRight 在最后一项循环到第一项`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `ArrowRight 移到下一项并 focus + click`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `End 在已是最后一项时仍 focus + click 最后一项`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `End 跳到最后一项`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `Home 在已是第一项时仍 focus + click 第一项`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `Home 跳到第一项`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `handleTabKey`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `target 不在 tab 列表时按第一项起算（ArrowRight → 第二项）`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `仅一项时四个导航键都落到该项`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `空 tablist 不抛错、不 preventDefault`
+- `plugins/plugins/omnimux-publish/src/client/tab-keyboard.test.js` :: `非导航键不拦截、不切换`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `TAB_FILTER semantic freeze (#188)`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `buildCsvContent generates valid CSV string with BOM`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `compareRecords handles all sort options`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `executeBatchDeleteDrafts deletes only drafts in selection`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `executeBatchDeleteDrafts explains an empty target set instead of reporting zero deletions`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `executeBatchDeleteDrafts ignores selections that are no longer in the list`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `executeBatchRetry retries all failed subtasks`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `executeDeleteDraft handles success and failure`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `executeSingleRetry triggers task retry without redundant success toast`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `exportCsv warns when empty`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `filterRecord filters by tab, query, typeFilter and modeFilter`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `matchesSearchQuery tests title, description, and topics`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `matchesTab correctly filters records according to tab rules`
+- `plugins/plugins/omnimux-publish/src/client/usePublishFeed.test.js` :: `retry excludes legacy sources and does not report a rejected request as success`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `AccountPanel and AccountsSidebar expose Sign-in CTA when hub returns 401`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `Composer disables Save & Exit while upload is in flight and saves uploaded media once finished`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `Composer intercepts Manage Accounts navigation with UnsavedChangesDialog when modified`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `Composer skips leave prompt when untouched and opens 3-way UnsavedChangesDialog when modified`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `PublishStage opens ConfirmModal for batch draft delete before deleting`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `PublishViewport surfaces list errors with Retry action and sorts table columns interactively`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `RecordsTable hides all-empty metric columns and shows populated metric columns cleanly`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `executeBatchDeleteDrafts omits routine toast on clean deletion while keeping error feedback on partial failure`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `keeps zh and en locales aligned and free of middle-dot separators in UI strings`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `omnimux-publish UX overhaul (Issue #432)`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `useFeedData blocks stale loadList closure captured on previous tab from overwriting newer active tab`
+- `plugins/plugins/omnimux-publish/src/client/ux-overhaul-publish.test.js` :: `useFeedData drops stale tab responses when requests settle out of order`
+- `plugins/plugins/omnimux-publish/src/client/workbench-seat.test.js` :: `client apply mounts the sidebar with a null product stage and registers tab`
+- `plugins/plugins/omnimux-publish/src/client/workbench-seat.test.js` :: `publish workbench seat (sidebar must not claim overlay)`
+- `plugins/plugins/omnimux-publish/src/client/workbench-seat.test.js` :: `sidebar entry uses the workbench store, not the product stage`
+- `plugins/plugins/omnimux-publish/src/client/workbench-seat.test.js` :: `stage component has no in-tab FocusBar and does not claim overlay`
+- `plugins/plugins/omnimux-publish/src/config.test.js` :: `*`
+- `plugins/plugins/omnimux-publish/src/contracts.test.js` :: `checkJs reaches the real dependency closure and rejects illegal status/contracts`
+- `plugins/plugins/omnimux-publish/src/creator-info-cache.test.js` :: `caches healthy creator_info within TTL, expires after TTL, and supports force:true bust`
+- `plugins/plugins/omnimux-publish/src/creator-info-cache.test.js` :: `coalesces concurrent in-flight calls for the same account_id`
+- `plugins/plugins/omnimux-publish/src/creator-info-cache.test.js` :: `createCreatorInfoCache (60s TTL, in-flight coalescing, error exclusion, force bust)`
+- `plugins/plugins/omnimux-publish/src/creator-info-cache.test.js` :: `never caches an explicit empty privacy response, then re-fetches a healthy one`
+- `plugins/plugins/omnimux-publish/src/creator-info-cache.test.js` :: `never caches errors or can_post:false responses so retries re-check immediately`
+- `plugins/plugins/omnimux-publish/src/creator-info-cache.test.js` :: `rejects error envelopes, degraded data, and explicit empty privacy options from the cache`
+- `plugins/plugins/omnimux-publish/src/http-routes-security.test.js` :: `keeps same-origin and native no-origin calls`
+- `plugins/plugins/omnimux-publish/src/http-routes-security.test.js` :: `publish local write guard`
+- `plugins/plugins/omnimux-publish/src/http-routes-security.test.js` :: `rejects a localhost origin whose port does not match the Host header`
+- `plugins/plugins/omnimux-publish/src/http-routes-security.test.js` :: `rejects same-site browser origins`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `GET /omnimux/publish/capabilities serves the merged matrix (表单裁剪数据源)`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `GET /omnimux/publish/records filters the three tabs`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `GET /omnimux/publish/state and /dsh-publish/state answer revision and cheap polling`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `GET creator-info surfaces SOCIAL_TIKTOK_* status code and structured diagnostics`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `POST /dsh-publish/media ingests raw bytes (sha256 入库)`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `POST /dsh-publish/records/submit starts in background and answers immediately`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `PublishError codes map to HTTP statuses`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `allows no-origin (curl / Electron IPC) and loopback origins`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `assertLocalWrite（自实现 loopback 校验）`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `assignAccounts and HTTP POST fail closed with account-policy-unavailable (503) when accounts.json is corrupt (#541)`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `assignAccounts validates availability and conflicts (与 submit 同一份校验)`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `createDraft with a media path imports through the MediaStore`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `cross-origin POST → 403（跨源写拒绝）`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `dispatcher methods back both faces: createDraft + listRecords + capabilities + importPath`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `dispatcher 同源约束（工具面 = HTTP 面同一函数）`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `draft result carries media rows (kind/filename) for browser-side restore`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `drafts/delete without confirm → 400 confirm-required`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `invalid JSON body → 400`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `local POST drafts → 200 with record view`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `read-only draft detail restores media and saving the restored payload preserves references`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `refuses cross-site and non-loopback origins`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `refuses to emit bodies containing tokens`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `registerPublishRoutes: 前缀路由全家`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `rejects unauthenticated requests with 401 and missing connection with 503 (issue #355)`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `sendJson secret guard（自实现）`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `unknown route → 404`
+- `plugins/plugins/omnimux-publish/src/http-routes.test.js` :: `updateDraft with account_ids routes through the assign validation path（同源）`
+- `plugins/plugins/omnimux-publish/src/hubtools-runtime.test.js` :: `HubPublishChannel with real DSH 0.2.2-rc.5 ToolRuntime + executeToolBatch (#185)`
+- `plugins/plugins/omnimux-publish/src/hubtools-runtime.test.js` :: `completes POST /omnimux/publish/drafts end-to-end through real ToolRuntime without 502`
+- `plugins/plugins/omnimux-publish/src/hubtools-runtime.test.js` :: `enforces tools.guard() policy interception and forwards agent through real ToolRuntime`
+- `plugins/plugins/omnimux-publish/src/hubtools-runtime.test.js` :: `honors AbortSignal cancellation (pre-aborted and in-flight) through real ToolExecutionPipeline`
+- `plugins/plugins/omnimux-publish/src/hubtools-runtime.test.js` :: `invokes all 5 registered hub tools through real ToolRuntime.execute batch pipeline and unwraps envelopes`
+- `plugins/plugins/omnimux-publish/src/hubtools-runtime.test.js` :: `propagates domain errors, UNKNOWN_TOOL, and generic throws cleanly through real ToolExecutionPipeline`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `DSH 0.2.2-rc.5 batch contract & 0.2.1-rc.3 fallback (#185)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `HubPublishChannel error mapping`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `HubPublishChannel lazy resolution`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `PUTs bytes with content-type and no auth header`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `calls omnimux_accounts_creator_info with the publishing provider`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `create/get pass agent through to ctx.tools.execute (exec.agent 透传)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `creatorInfo (TikTok 发布能力)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `defaults to PUT and empty headers when the gateway omits them`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `drops host and collapses case-duplicate header names`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `extract helpers`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `extractPostId normalizes numbers and accepts post_id fallbacks`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `extractRawStatus returns null when status is missing`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `fails loudly on a non-PUT upload method instead of guessing`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `falls back to legacy single-call execute ONLY when executionMode exists without setExecutor (DSH 0.2.1-rc.3)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `fills in a live AbortSignal on create/presign when opts omit signal`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `fills in a live AbortSignal when execute is called without one (UI/HTTP 路径)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `keeps the legacy content-type-only request when no ticket headers exist`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `maps UNKNOWN_TOOL to needs-hub`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `maps needs-omnimux from an error result`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `maps non-2xx to upload-failed`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `maps structured quota-exceeded tool errors without any UI global`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `network failure maps to upload-failed with the cause`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `parses a trailing structured TikTok tag before legacy text classification`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `passes through signed headers and upload_method`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `prefers omnimuxAccounts seam when available and maps seam errors to PublishError (#541)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `preserves quota-exceeded when a non-TikTok error includes an arbitrary upstream_code`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `preserves structured SOCIAL_SEAT_* tail tags and envelopes without downgrading to hub-tool-error (#412)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `presign / create / get payload handling`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `presign fails deterministically on missing url fields (防御性解析)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `presign header normalization (Issue #3943)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `presign omits content_type when absent`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `presign returns upload_url + public_url from the data envelope`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `presign ticket headers (Issue #3938)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `probes with tools.executable on 0.2.2-rc.5 and falls back to tools.get on the 0.2.1-rc.3 shell`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `putBytes (预签名自授权 PUT)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `putBytes never sends host and keeps a single content-type`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `putBytes replays signed headers (Issue #3938)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `rejects malformed or empty batch results loudly with hub-tool-error`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `resolves tools lazily at call time (not construction time)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `sends canonical ToolBatchInput by default and matches results by callId`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `sends every signed header, including if-none-match`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `signal passes through to ctx.tools.execute`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `surfaces SOCIAL_TIKTOK_* structured errors and never downgrades them to quota/needs-omnimux`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `surfaces generic tool errors as hub-tool-error with text`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `throws needs-hub when ctx.tools is unavailable`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `throws needs-hub when the tool is not registered (hub 未装载)`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `unwraps success:false envelopes into a deterministic error`
+- `plugins/plugins/omnimux-publish/src/hubtools.test.js` :: `unwraps success:false with a structured SOCIAL_TIKTOK_* envelope into a typed error`
+- `plugins/plugins/omnimux-publish/src/index.test.js` :: `apply() 工具面`
+- `plugins/plugins/omnimux-publish/src/index.test.js` :: `bad config fails explicitly at apply time（坏配置显式失败）`
+- `plugins/plugins/omnimux-publish/src/index.test.js` :: `lazily injects webServer (inject 声明 + 惰性挂载)`
+- `plugins/plugins/omnimux-publish/src/index.test.js` :: `registers exactly the 9 publish_* tools with complete object schemas`
+- `plugins/plugins/omnimux-publish/src/index.test.js` :: `registers the publish:ops prompt section and effect cleanups`
+- `plugins/plugins/omnimux-publish/src/index.test.js` :: `tools execute against the same dispatcher as the HTTP face（同源）`
+- `plugins/plugins/omnimux-publish/src/index.test.js` :: `中断恢复在 apply 时执行（遗留 submitting → failed）`
+- `plugins/plugins/omnimux-publish/src/media-duration.test.js` :: `MediaStore video duration persistence & lazy backfill`
+- `plugins/plugins/omnimux-publish/src/media-duration.test.js` :: `parses MP4 mvhd version 0 and version 1 durations including 64-bit extended boxes`
+- `plugins/plugins/omnimux-publish/src/media-duration.test.js` :: `parses WebM/MKV EBML Segment/Info durations (float32 & float64)`
+- `plugins/plugins/omnimux-publish/src/media-duration.test.js` :: `probeVideoDurationSec (pure JS MP4/MOV/WebM parser)`
+- `plugins/plugins/omnimux-publish/src/media-duration.test.js` :: `probes duration_sec on video import and lazily backfills legacy media.json records without duration_sec`
+- `plugins/plugins/omnimux-publish/src/media-duration.test.js` :: `returns null safely for non-video, truncated, or malformed buffers`
+- `plugins/plugins/omnimux-publish/src/media-security.test.js` :: `does not map .svg to image/svg+xml and rejects active document types in MediaStore.importBuffer`
+- `plugins/plugins/omnimux-publish/src/media-security.test.js` :: `forces attachment download and application/octet-stream for legacy non-safe media types on GET /media/content`
+- `plugins/plugins/omnimux-publish/src/media-security.test.js` :: `infers safe MIME on POST /media when Content-Type is application/octet-stream and serves inline`
+- `plugins/plugins/omnimux-publish/src/media-security.test.js` :: `omnimux-publish media content isolation and MIME allowlist (issue #356)`
+- `plugins/plugins/omnimux-publish/src/media-security.test.js` :: `rejects HTML, SVG, and script uploads on POST /omnimux/publish/media with 415`
+- `plugins/plugins/omnimux-publish/src/media-security.test.js` :: `rejects active document extensions in importBuffer and importPath even without explicit content_type`
+- `plugins/plugins/omnimux-publish/src/media-security.test.js` :: `serves allowed raster/video media with sandbox CSP and nosniff headers`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `MediaStore content addressing`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `deduplicates identical content (sha256 addressing)`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `derives content type from extension`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `derives kind from content type`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `empty buffer rejected`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `enforces the size limit (大小限额)`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `importBuffer stores bytes at media/<sha256> with 0600 and indexes the row`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `importPath copies a local file without touching the source`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `importPath rejects missing paths and non-files`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `kind and content-type helpers`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `open() flags missing content under an existing index row`
+- `plugins/plugins/omnimux-publish/src/media.test.js` :: `video/image kinds flow through import`
+- `plugins/plugins/omnimux-publish/src/path-boundary-security.test.js` :: `blocks case-insensitive sensitive path bypasses, custom DSH_HOME secrets, and UNC paths in MediaStore.importPath`
+- `plugins/plugins/omnimux-publish/src/path-boundary-security.test.js` :: `omnimux-publish local path boundaries (issue #357)`
+- `plugins/plugins/omnimux-publish/src/path-boundary-security.test.js` :: `rejects local file path refs on HTTP POST /drafts and POST /drafts/update`
+- `plugins/plugins/omnimux-publish/src/path-boundary-security.test.js` :: `rejects symlinks, sensitive credential paths, out-of-root paths, and active web files in MediaStore.importPath`
+- `plugins/plugins/omnimux-publish/src/r1-r2.test.js` :: `404 for a missing content file under an existing index row`
+- `plugins/plugins/omnimux-publish/src/r1-r2.test.js` :: `R1：GET /dsh-publish/media/content（完整 handler）`
+- `plugins/plugins/omnimux-publish/src/r1-r2.test.js` :: `R2：POST /dsh-publish/records/submit 不静默失败`
+- `plugins/plugins/omnimux-publish/src/r1-r2.test.js` :: `answers 404 media-not-found for unknown ids（不再 500）`
+- `plugins/plugins/omnimux-publish/src/r1-r2.test.js` :: `legacy non-official account fails submit validation with details`
+- `plugins/plugins/omnimux-publish/src/r1-r2.test.js` :: `record.error 在下一次 materialize 时被清掉（重提交不留旧错误）`
+- `plugins/plugins/omnimux-publish/src/r1-r2.test.js` :: `serves uploaded bytes with the stored content type and length`
+- `plugins/plugins/omnimux-publish/src/r1-r2.test.js` :: `validation 阶段失败（未登录）→ 4xx JSON 直达调用方，不是 started:true`
+- `plugins/plugins/omnimux-publish/src/r1-r2.test.js` :: `后台 dispatch 整段意外失败 → record.error 落账本 + revision bump（轮询可见）`
+- `plugins/plugins/omnimux-publish/src/r1-r2.test.js` :: `正常路径回归：prepare 通过 + 后台 create 完成，子任务 submitted，record.error 为空`
+- `plugins/plugins/omnimux-publish/src/record-boundary.test.js` :: `keeps store methods and clone isolation stable`
+- `plugins/plugins/omnimux-publish/src/record-boundary.test.js` :: `keeps unknown persisted task states without inventing publishing or success`
+- `plugins/plugins/omnimux-publish/src/record-boundary.test.js` :: `rejects incomplete disk records without rewriting or losing original data`
+- `plugins/plugins/omnimux-publish/src/record-boundary.test.js` :: `validates media disk rows without rewriting an incomplete index`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `aggregateStatus`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `always produces one of the six aggregate states without mutating input`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `calculateSubtaskSummary`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `counts array and dictionary inputs identically and ignores non-object entries`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `displayStatus`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `distinguishes failed from partial_failed`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `does not project reviewing over a terminal aggregate`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `does not promote unknown states or trust cached aggregate fields`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `gives every known in-flight state priority over terminal outcomes`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `handles sent_to_inbox cleanly across single, mixed, failed and in-flight subtasks`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `projects reviewing tasks without making reviewing an aggregate state`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `returns draft for absent, empty, or malformed subtasks`
+- `plugins/plugins/omnimux-publish/src/shared/record-status.test.js` :: `returns published only when every valid task is published`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-capabilities.test.js` :: `accountMaxMediaItems`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-capabilities.test.js` :: `accountPublishMode & resolveSelectionPublishMode`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-capabilities.test.js` :: `classifies single accounts deterministically`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-capabilities.test.js` :: `pickAccountCapabilities`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-capabilities.test.js` :: `reads explicit server-supplied limit and ignores invalid values`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-capabilities.test.js` :: `resolves selection precedence: no_publish_scope > direct > draft_only > legacy_unknown`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-capabilities.test.js` :: `whitelists boolean flags and optional positive integer media limits`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `TikTok structured error classification`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `accepts every documented privacy level`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `accepts the default combination`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `aggregateCreatorInfo`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `allows dual your_brand + branded_content when privacy is non-private and checks allowedPrivacyLevels`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `buildCreateTikTokOptions`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `clears commercial sub-flags when commercial_content is false`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `computes privacy intersection, minimum duration, and disabled interaction union across multiple direct accounts`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `does not downgrade SOCIAL_TIKTOK errors to quota/needs-omnimux text and formats diagnostics`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `does not misclassify non-TikTok quota errors carrying an arbitrary upstream_code`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `drops unknown privacy levels back to SELF_ONLY`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `exposes official TikTok legal policy URLs`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `fails closed on an explicit empty privacy list instead of fabricating fallback levels`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `fails closed on can_post:false, upstream rate-limit errors, and empty privacy intersection`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `falls back to all levels only on the legacy null path and fails closed on explicit empty/unknown options`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `fills defaults and keeps booleans strict`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `includes commercial disclosure and music confirmation only when chosen`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `keeps structured social error fields and log ids on blocked accounts`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `maps interaction toggles and privacy level`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `normalizeTikTokOptions`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `omits allow_duet and allow_stitch for image posts and enforces account-disabled interactions`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `parses the hub trailing tag and prefers upstream codes over generic codes`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `privacyChoices`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `refuses branded content with SELF_ONLY`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `requires a commercial kind and music confirmation`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `returns undefined when nothing was stored`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `tiktokOptionProblems`
+- `plugins/plugins/omnimux-publish/src/shared/tiktok-options.test.js` :: `trusts creator-info options when present`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `RecordStore persistence discipline`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `aggregate: partial failures surface as partial_failed`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `assignAccounts rejects duplicates`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `creates a draft with normalized fields`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `delete requires draft status`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `draft CRUD`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `draft filter returns only drafts (草稿箱)`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `failed filter returns records with failed subtasks; published only all-published`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `findTaskAnywhere locates tasks across records`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `marks leftover submitting tasks as failed(interrupted) on load`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `matchesStatusFilter semantics`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `materializes one subtask per account and flips the record to submitted`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `projects submitted records with no tasks as draft without changing the ledger status`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `re-exports the actual shared implementation, not an algorithm copy`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `recover is a no-op when nothing is in flight`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `rejects invalid type`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `reloads state from disk (revision and records survive)`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `reviewing filter returns records with reviewing subtasks (待审核 = 过滤视图)`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `shared aggregate integration`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `submit materialization and the subtask ledger`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `submitted filter returns everything submitted (发布记录)`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `submitted records with no reviewing tasks do not match reviewing`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `taskId 即落盘：updateTask persists post_id and status transition`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `type filter and pagination apply`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `updates drafts and refuses to update submitted records`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `writes records.json with 0600 inside a 0700 dir, atomically (no tmp leftovers)`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `三 tab 过滤与聚合状态`
+- `plugins/plugins/omnimux-publish/src/store.test.js` :: `中断恢复（recover）`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `SubmitService.dispose（卸载清理）`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `SubmitService.refresh（statusMap 映射）`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `SubmitService.retryTask`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `SubmitService.run happy path`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `SubmitService.run 失败隔离与降级`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `TikTok Direct Post compliance, preflight creator_info, duration guard & is_aigc (#186)`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `TikTok draft upload (video.upload / sent_to_inbox) (#185)`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `TikTok draft_only mode, SEND_TO_USER_INBOX, and gateway media-limit passthrough (#185)`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `TikTok publish options`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `a failing retry lands back on failed with the error`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `blocks branded content with SELF_ONLY before any upload`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `blocks direct accounts omitting settings.tiktok_options (closes Agent/API bypass)`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `blocks no_publish_scope accounts fail-closed before any presign or create call`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `blocks over-duration video and creator can_post:false before any presign or create`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `composeContent`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `forwards is_aigc on video direct post, enforces disabled interactions, preserves dual commercial flags, and shares 60s creatorInfoCache`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `forwards photo carousel draft metadata and strips tiktok_options for draft_only image accounts`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `in-flight Map 幂等：并发重复 submit 返回同一 promise，create 只跑一遍`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `joins title, description, and topic tags`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `leaves tiktok_options out when the draft has none`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `maps SEND_TO_USER_INBOX to sent_to_inbox and allows later manual refresh to published`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `maps SEND_TO_USER_INBOX to sent_to_inbox and still allows manual refresh to published`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `maps raw published → published（终态 + settled_at）`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `maps raw review → reviewing（待审核）`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `marks submitting tasks interrupted on unload`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `needs-omnimux during refresh propagates immediately`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `non-official account is rejected and its draft remains unchanged`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `only failed tasks are retryable`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `passes settings.tiktok_options into the create tool`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `persists structured upstream_code and log_id diagnostics on a failed Direct Post create`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `preserves exact gateway SOCIAL_OPS_MAX_MEDIA_ITEMS rejection message on submit and retry without overwriting to 35`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `presigns once per media, creates per account, taskId 即落盘`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `provider isolation before side effects`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `re-presigns when the upload mapping is missing (兜底)`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `re-running a submitted record is rejected (record-not-draft)`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `rejects a legacy Zernio draft without uploading or changing its content`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `rejects non-official and unknown historical tasks before retry or refresh`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `retries a failed account reusing uploaded media（无新 presign）`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `revalidates source between prepare and background dispatch`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `revalidates the current account before retry mutations and uploads`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `skips terminal tasks and surfaces per-task sync errors`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `strips Direct Post tiktok_options for draft_only video accounts and tags publish_mode=draft`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `strips Direct Post tiktok_options on draft_only video upload and forwards MEDIA_UPLOAD fields on photo draft`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `unknown raw status keeps the current task status but stores raw_status`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `上传字节 PUT 失败同样落 failed`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `单账号 create 失败不阻塞其他账号（失败隔离）`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `媒体上传失败 → 全部子任务 failed(upload-failed)，可 retry`
+- `plugins/plugins/omnimux-publish/src/submit.test.js` :: `未登录（needs-omnimux）→ submit 明确报错，不物化子任务`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `accepts a usable official account`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `accepts a well-formed image draft`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `accepts a well-formed video draft`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `allows phase=assign for incomplete drafts before privacy_level is selected`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `blocks direct accounts when settings.tiktok_options is omitted (prevents Agent/API bypass)`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `carries structured details for the tool/HTTP faces`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `distinguishes missing selection and missing platform capability definitions`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `enforces JPEG/WebP format, cover index, single video, and server-supplied max_media_items`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `enforces JPEG/WebP only and photo_cover_index bounds for TikTok photo carousel`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `enforces allowedPrivacyLevels, creator blocked status, and video duration ceiling`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `enforces cover, image count and media type capabilities after source validation`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `fails closed when selected account lacks both upload_draft and publish_direct`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `normalizes media refs with path or media_id`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `parseDraftPayload`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `parses cover and rejects bad topics`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `rejects accounts explicitly lacking both upload_draft and publish_direct`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `rejects expired and Agent-disabled official accounts`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `rejects frozen and unactivated account seats with SOCIAL_SEAT_EXPIRED (#412)`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `rejects image draft without title / images`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `rejects media entries without path/media_id`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `rejects missing, unknown, Zernio and forged non-TikTok sources`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `rejects mixed media and multiple videos for TikTok draft_only accounts`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `rejects non-object payloads`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `rejects unknown media kinds and non-image covers`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `rejects video draft without a video file`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `skips Direct Post tiktok_options validation for draft_only accounts`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `validateContent（草稿内容自身校验）`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `validateForSubmit: TikTok Direct Post compliance (#186)`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `validateForSubmit: TikTok draft mode and server media limits (#185)`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `validateForSubmit: TikTok draft_only & no_publish_scope rules (#185)`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `validateForSubmit: official account source, availability and capabilities`
+- `plugins/plugins/omnimux-publish/src/validate.test.js` :: `validationError 形态`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-asset-card-layout.e2e.test.mjs` :: `cards are equal height: title reserves two lines and thumbnails cover the 112px box`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-asset-card-layout.e2e.test.mjs` :: `cover renders media thumbnail with vector-type fallback and no duplicated type text`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-asset-card-layout.e2e.test.mjs` :: `no exempt-ui04 marker leaks into card source and no emoji icons remain`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-asset-card-layout.e2e.test.mjs` :: `publish asset card layout E2E (Issue #3961)`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-asset-card-layout.e2e.test.mjs` :: `tiktok platform badge uses TikTok brand silhouette and --dsw-alias-label-on-color`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-asset-card-layout.e2e.test.mjs` :: `tiktok platform badge uses vector music icon instead of emoji in both views`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-back-button.e2e.test.mjs` :: `keeps 返回列表 out of macOS PageHeader drag region and returns to list on real clicks across all subscreens`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-back-button.e2e.test.mjs` :: `publish subscreen back button clickability E2E`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-direct-post-186.e2e.test.mjs` :: `TikTok Direct Post compliance E2E (Issue #186)`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-direct-post-186.e2e.test.mjs` :: `keeps DirectPostOptions modularized, uses semantic tokens without backdrop-filter, and provides bilingual compliance links`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-direct-post-186.e2e.test.mjs` :: `routes GET /creator-info through 60s cache, supports force=1 bust, and shares cache with POST /records/submit prepare`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-seat-billing-412.e2e.test.mjs` :: `Social account seat billing E2E (Issue #412)`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-seat-billing-412.e2e.test.mjs` :: `blocks POST /records/submit for frozen seats with HTTP 409 SOCIAL_SEAT_EXPIRED before media upload or post creation`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-seat-billing-412.e2e.test.mjs` :: `keeps seat billing locales symmetric across zh/en without middle dots and avoids raw colors in seat styles`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-tiktok-flow.e2e.test.mjs` :: `TikTok publish minimal loop E2E contracts (Issue #3898)`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-tiktok-flow.e2e.test.mjs` :: `removes unsupported modeFilter dropdown and calendar view switcher from PublishControlBar and PublishViewport`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-tiktok-flow.e2e.test.mjs` :: `restores StageViewSwitch (publish / accounts) inside sticky header and mounts AccountsSidebar`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-tiktok-flow.e2e.test.mjs` :: `shows the pre-review private-visibility notice for a live TikTok direct subtask`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-tiktok-flow.e2e.test.mjs` :: `upgrades AccountsSidebar search control to SearchField and binds handleTabKey on StageViewSwitch`
+- `plugins/plugins/omnimux-publish/tests/e2e/publish-tiktok-flow.e2e.test.mjs` :: `wires empty AccountPanel in Composer to jump directly to Accounts view via onManageAccounts`
+
+### Updated Downstream & Repository Gate Assertions
+
+Reason: Downstream tier checks, Hub workbench/sidebar/apps/guard tests, Analytics handoff/prefix mappings, Market/Products layout tests, and release-policy/gate tests referenced the 3 retired plugins or pre-retirement package counts (`12` publishable packages -> `11` after retiring `omnimux-accounts` and `omnimux-publish`, empty `apps/catalog.json`, `omnimux-social:workbench` replacement target).
+
+- `app/scripts/plugin-tiers.test.mjs` :: `reads the shipped config with the expected tiers`
+- `plugins/plugins/omnimux-analytics/src/client/ux-overhaul-analytics.test.js` :: `AnalyticsStage navigates to Accounts when EmptyState or Banner fires open_accounts or reauth`
+- `plugins/plugins/omnimux-analytics/src/mapper.test.js` :: `maps every product plugin tool prefix`
+- `plugins/plugins/omnimux-market/src/client/ux-overhaul-market.test.js` :: `M-03: PluginsColumnTab removes fake localStorage switches and uses honest 4-char categories`
+- `plugins/plugins/omnimux-products/src/client/all-plugins-stage-spacing.test.js` :: `omnimux-accounts defines standard ActionRow and 6 sort keys`
+- `plugins/plugins/omnimux-products/src/client/all-plugins-stage-spacing.test.js` :: `omnimux-publish defines standard 8px 20px 12px ActionRow padding`
+- `plugins/plugins/omnimux/src/apps/install-accept.test.js` :: `installs and removes the official row through the plugin dispatcher`
+- `plugins/plugins/omnimux/src/apps/install-accept.test.js` :: `is available, installed, then available again after remove`
+- `plugins/plugins/omnimux/src/apps/install-accept.test.js` :: `official accounts row install state`
+- `plugins/plugins/omnimux/src/apps/parse.test.js` :: `reads the shipped official catalog`
+- `plugins/plugins/omnimux/src/client/explore-more-menu.test.js` :: `Alpha 内测项带行内标识，非 Alpha 项保持纯字符串文案（Issue #3823）`
+- `plugins/plugins/omnimux/src/client/model-settings-section.test.js` :: `covers sibling OmniMux bundles`
+- `plugins/plugins/omnimux/src/client/nav-rail.test.js` :: `固定「更多」菜单入口至左侧栏：条件显示分隔线、一键直达、互斥高亮、异步插件、渠道过滤与右键取消固定`
+- `plugins/plugins/omnimux/src/client/settings-placement.test.js` :: `AccountsStage is rendered as a workbench tab`
+- `plugins/plugins/omnimux/src/client/settings-placement.test.js` :: `AccountsStage supports right panel store attachment and visibility`
+- `plugins/plugins/omnimux/src/client/settings-placement.test.js` :: `registers accounts as a pinned workbench tab, not a Settings seat`
+- `plugins/plugins/omnimux/src/client/sidebar-coordinator.test.js` :: `omnimux-pibrowse 收敛至官方更多菜单，不作为独立行挂入侧栏，可通过 registerExploreItem 注册入口`
+- `plugins/plugins/omnimux/src/client/sidebar-coordinator.test.js` :: `侧栏全局 seam 暴露 Alpha 判定与统一说明，供插件自注册菜单复用`
+- `plugins/plugins/omnimux/src/client/sidebar-coordinator.test.js` :: `发布渠道过滤：开发版保留全部入口，正式版只过滤 Alpha 测试版`
+- `plugins/plugins/omnimux/src/client/stage-mutual-exclusion.test.js` :: `declares all known first-level product stage classes in STAGE_CSS_CLASS_MAP`
+- `plugins/plugins/omnimux/src/client/stage-mutual-exclusion.test.js` :: `scopes mutual exclusion to sibling stage roots, not descendants`
+- `plugins/plugins/omnimux/src/client/ui-convergence-contract.test.js` :: `AC-2: 下拉选择器触发器与选项文案必须遵守黄金契约，消灭「全部平台」拼接`
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `default focus matrix: canvas and all libraries default to gui (Issue #2006)`
+- `plugins/plugins/omnimux/src/client/workbench.test.js` :: `resolveWorkbenchTabTitle prefers opts, then getTab, then human fallback (#345)`
+- `plugins/plugins/omnimux/tests/e2e/retire-forms-social-harvest.e2e.test.js` :: `E2E: retired plugins have zero active UI/runtime entry while session-prefill stays operational`
+- `plugins/scripts/check-plugin-files.test.mjs` :: `omnimux-accounts Host entry is self-contained`
+- `plugins/scripts/check-tracked-artifacts.test.mjs` :: `从 git ls-files 输出抽出违规路径`
+- `plugins/scripts/check-tracked-artifacts.test.mjs` :: `失败文案要求 git rm --cached 并现场 build`
+- `plugins/scripts/check-tracked-artifacts.test.mjs` :: `识别全仓各插件 lib/client.js、workflow dist 与 canvas.js，放过源码`
+- `plugins/scripts/publish-matrix.test.mjs` :: `parseArguments defaults to all packages and dry-run true`
+- `plugins/scripts/release-check.test.mjs` :: `every publishable package in this repository carries publishable metadata and semver-only runtime deps`
+- `plugins/scripts/release-check.test.mjs` :: `listPublishablePackages lists only non-private omnimux packages, sorted by directory`
+- `plugins/scripts/release-check.test.mjs` :: `runReleaseCheckAll fails when any package fails and keeps per-package results`
+- `plugins/scripts/sync-release-policy.test.mjs` :: `keeps Alpha in non-production profiles during a mixed-target sync and excludes retired ~/.dsh`
+- `plugins/scripts/sync-release-policy.test.mjs` :: `preserves the named plugin scope when sync-to-app targets Dev and Prod together`
+- `plugins/scripts/sync-release-policy.test.mjs` :: `uses the lifecycle registry as the exact Alpha plugin and tool-prefix source`
+- `plugins/scripts/ui-audit.behavior.test.mjs` :: `AccountTable sort callbacks and busy state consume TableHead correctly`
+- `plugins/scripts/ui-audit.behavior.test.mjs` :: `Composer TypeCard is an action button and invokes the chosen media action`
+- `plugins/scripts/ui-audit.behavior.test.mjs` :: `Publish RecordsTable retains native sorting controls and callback fields`
+- `plugins/scripts/verify-fix-regression-test.test.mjs` :: `路径与标题分类覆盖产品源码、测试、构建产物与标签`
+- `plugins/scripts/worktree-web-qa.test.mjs` :: `worktree-web-qa: end-to-end execution on accounts stage in worktree`
+- `plugins/scripts/worktree-web-qa.test.mjs` :: `worktree-web-qa: selectStages handles valid and invalid inputs`

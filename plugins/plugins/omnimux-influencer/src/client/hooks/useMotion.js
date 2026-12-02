@@ -37,6 +37,15 @@ export function useMotion({ motionRole, visualStyles = [], motionPresets = [] })
     }))
   }, [mode])
 
+  const applyModeDraft = useCallback((targetMode, patch) => {
+    const safeMode = ['motion', 'replace', 'recreate'].includes(targetMode) ? targetMode : 'motion'
+    setMode(safeMode)
+    setDrafts((prev) => ({
+      ...prev,
+      [safeMode]: { ...prev[safeMode], ...patch },
+    }))
+  }, [])
+
   const constraints = motionRole?.constraints || {}
 
   const clamped = useMemo(
@@ -127,6 +136,7 @@ export function useMotion({ motionRole, visualStyles = [], motionPresets = [] })
     effectiveParams: clamped.params,
     constraints,
     updateCurrent,
+    applyModeDraft,
     addCharacterUrl,
     removeCharacterAt,
     applyMotionPreset,

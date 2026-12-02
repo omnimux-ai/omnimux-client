@@ -41,8 +41,8 @@ test('路径与标题分类覆盖产品源码、测试、构建产物与标签',
   assert.equal(isProductCodePath(TEST_FILE), false)
 
   assert.equal(isTestFilePath(TEST_FILE), true)
-  assert.equal(isTestFilePath('plugins/plugins/omnimux-publish/src/contracts.type-test.ts'), true)
-  assert.equal(isProductCodePath('plugins/plugins/omnimux-publish/src/contracts.type-test.ts'), false)
+  assert.equal(isTestFilePath('plugins/plugins/omnimux-social/src/contracts.type-test.ts'), true)
+  assert.equal(isProductCodePath('plugins/plugins/omnimux-social/src/contracts.type-test.ts'), false)
   assert.equal(isTestFilePath('app/scripts/verify-desktop-acceptance.test.mjs'), true)
   assert.equal(isTestFilePath('plugins/scripts/verify-fix-regression-test.test.mjs'), true)
   assert.equal(isTestFilePath('plugins/scripts/test-dx-pipeline.mjs'), true)

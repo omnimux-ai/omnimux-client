@@ -12291,7 +12291,6 @@ __metadata:
     micromark-util-sanitize-uri: "npm:^2.0.1"
     micromark-util-symbol: "npm:^2.0.1"
     omnimux: "link:../../plugins/plugins/omnimux"
-    omnimux-accounts: "link:../../plugins/plugins/omnimux-accounts"
     omnimux-analytics: "link:../../plugins/plugins/omnimux-analytics"
     omnimux-assets: "link:../../plugins/plugins/omnimux-assets"
     omnimux-bots: "link:../../plugins/plugins/omnimux-bots"
@@ -12300,7 +12299,6 @@ __metadata:
     omnimux-inspiration: "link:../../plugins/plugins/omnimux-inspiration"
     omnimux-market: "link:../../plugins/plugins/omnimux-market"
     omnimux-products: "link:../../plugins/plugins/omnimux-products"
-    omnimux-publish: "link:../../plugins/plugins/omnimux-publish"
     omnimux-video: "link:../../plugins/plugins/omnimux-video"
     omnimux-viewer: "link:../../plugins/plugins/omnimux-viewer"
     omnimux-workflow: "link:../../plugins/plugins/omnimux-workflow"
@@ -16037,12 +16035,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"omnimux-accounts@link:../../plugins/plugins/omnimux-accounts::locator=dsh-desktop-next%40workspace%3Adsh-desktop-next":
-  version: 0.0.0-use.local
-  resolution: "omnimux-accounts@link:../../plugins/plugins/omnimux-accounts::locator=dsh-desktop-next%40workspace%3Adsh-desktop-next"
-  languageName: node
-  linkType: soft
-
 "omnimux-analytics@link:../../plugins/plugins/omnimux-analytics::locator=dsh-desktop-next%40workspace%3Adsh-desktop-next":
   version: 0.0.0-use.local
   resolution: "omnimux-analytics@link:../../plugins/plugins/omnimux-analytics::locator=dsh-desktop-next%40workspace%3Adsh-desktop-next"
@@ -16088,12 +16080,6 @@ __metadata:
 "omnimux-products@link:../../plugins/plugins/omnimux-products::locator=dsh-desktop-next%40workspace%3Adsh-desktop-next":
   version: 0.0.0-use.local
   resolution: "omnimux-products@link:../../plugins/plugins/omnimux-products::locator=dsh-desktop-next%40workspace%3Adsh-desktop-next"
-  languageName: node
-  linkType: soft
-
-"omnimux-publish@link:../../plugins/plugins/omnimux-publish::locator=dsh-desktop-next%40workspace%3Adsh-desktop-next":
-  version: 0.0.0-use.local
-  resolution: "omnimux-publish@link:../../plugins/plugins/omnimux-publish::locator=dsh-desktop-next%40workspace%3Adsh-desktop-next"
   languageName: node
   linkType: soft
 

@@ -12,7 +12,7 @@ cd "$root"
 
 echo "==> 1. Running core plugin unit tests..."
 corepack pnpm --filter omnimux test
-corepack pnpm --filter omnimux-accounts test
+corepack pnpm --filter omnimux-social test
 corepack pnpm --filter omnimux-analytics test
 
 echo "==> 2. Verifying cordis propagation..."

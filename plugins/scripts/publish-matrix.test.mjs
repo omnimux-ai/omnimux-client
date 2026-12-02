@@ -50,8 +50,8 @@ function plan(options = {}) {
 
 test('parseArguments defaults to all packages and dry-run true', () => {
   assert.deepEqual(parseArguments([]), { packages: 'all', dryRun: true, help: false })
-  assert.deepEqual(parseArguments(['--packages', 'omnimux-accounts,omnimux-video', '--dry-run', 'false']), {
-    packages: 'omnimux-accounts,omnimux-video',
+  assert.deepEqual(parseArguments(['--packages', 'omnimux-assets,omnimux-video', '--dry-run', 'false']), {
+    packages: 'omnimux-assets,omnimux-video',
     dryRun: false,
     help: false,
   })

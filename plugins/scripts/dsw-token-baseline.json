@@ -122,16 +122,6 @@
         "fallback": 1
       }
     },
-    "plugins/plugins/omnimux-accounts": {
-      "src/client/styles.js": {
-        "count": 1,
-        "tokens": [
-          "--dsw-bg"
-        ],
-        "bare": 0,
-        "fallback": 1
-      }
-    },
     "plugins/plugins/omnimux-analytics": {
       "src/client/components/FollowerEvolution.jsx": {
         "count": 3,
@@ -323,40 +313,6 @@
         ],
         "bare": 7,
         "fallback": 5
-      }
-    },
-    "plugins/plugins/omnimux-publish": {
-      "src/client/styles.js": {
-        "count": 70,
-        "tokens": [
-          "--dsw-alias-backdrop-bg",
-          "--dsw-alias-bg-elevated",
-          "--dsw-alias-brand",
-          "--dsw-alias-brand-border",
-          "--dsw-alias-brand-subtle",
-          "--dsw-alias-label-inverse",
-          "--dsw-alias-platform-sph",
-          "--dsw-alias-platform-tiktok",
-          "--dsw-alias-platform-xhs",
-          "--dsw-alias-state-draft-subtle",
-          "--dsw-alias-state-error",
-          "--dsw-alias-state-error-subtle",
-          "--dsw-alias-state-error-text",
-          "--dsw-alias-state-partial-subtle",
-          "--dsw-alias-state-partial-text",
-          "--dsw-alias-state-publishing",
-          "--dsw-alias-state-publishing-subtle",
-          "--dsw-alias-state-success",
-          "--dsw-alias-state-success-subtle",
-          "--dsw-alias-state-success-text",
-          "--dsw-alias-state-warn",
-          "--dsw-alias-state-warn-subtle",
-          "--dsw-alias-state-warn-text",
-          "--dsw-alias-thumb-bg",
-          "--dsw-bg"
-        ],
-        "bare": 0,
-        "fallback": 70
       }
     },
     "plugins/plugins/omnimux-tiktok-selection": {

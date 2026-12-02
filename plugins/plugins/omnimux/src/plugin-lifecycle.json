@@ -1,23 +1,11 @@
 {
-  "omnimux-accounts": {
-    "stage": "alpha",
-    "toolPrefixes": ["omnimux_accounts_"]
-  },
   "omnimux-bots": {
     "stage": "alpha",
     "toolPrefixes": ["omnimux_bot_"]
   },
-  "omnimux-publish": {
-    "stage": "alpha",
-    "toolPrefixes": ["omnimux_publish_"]
-  },
   "omnimux-analytics": {
     "stage": "alpha",
     "toolPrefixes": ["omnimux_analytics_"]
-  },
-  "omnimux-pibrowse": {
-    "stage": "alpha",
-    "toolPrefixes": ["pibrowse_"]
   },
   "omnimux-social": {
     "stage": "alpha",

@@ -275,3 +275,41 @@ test('gemini-3.8-flash-tts dispatches to cliRunner without needing remote auth (
   assert.equal(cliCalls[0].args[2], '你好，这是来自 Gemini TTS 的测试')
 })
 
+test('generateSpeech sniffs valid audio magic bytes and rejects non-audio under application/octet-stream', async (t) => {
+  const aac48kBytes = Buffer.from([0xff, 0xf1, 0x4c, 0x80, 0x02, 0x1f, 0xfc])
+  const id3Mp3Bytes = Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x01, 0x02])
+
+  for (const [label, audioBytes] of [
+    ['48kHz ADTS AAC', aac48kBytes],
+    ['ID3 MP3', id3Mp3Bytes],
+  ]) {
+    const dest = destFor(t)
+    const result = await speak({
+      dest,
+      prompt: `Octet-stream test ${label}`,
+      env,
+      fetcher: async () => new Response(audioBytes, {
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream' },
+      }),
+    })
+    assert.equal(result.mode, 'live')
+    assert.deepEqual(readFileSync(dest), audioBytes, `${label} should pass magic sniff and write dest`)
+  }
+
+  const badDest = destFor(t)
+  await assert.rejects(
+    () => speak({
+      dest: badDest,
+      prompt: 'Octet-stream html payload',
+      env,
+      fetcher: async () => new Response(Buffer.from('<html>error</html>'), {
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream' },
+      }),
+    }),
+    (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-response',
+  )
+  assert.equal(existsSync(badDest), false, 'non-audio octet-stream must not write destination file')
+})
+

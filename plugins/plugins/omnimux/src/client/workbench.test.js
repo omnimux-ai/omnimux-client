@@ -169,9 +169,8 @@ test('default focus matrix: canvas and all libraries default to gui (Issue #2006
   const libraries = [
     'omnimux-clip:studio',
     'omnimux-assets:library',
-    'omnimux-accounts:library',
+    'omnimux-social:workbench',
     'omnimux-inspiration:library',
-    'omnimux-publish:library',
     'omnimux-analytics:library',
     'omnimux-workflow:library',
     'omnimux-market:plaza',
@@ -181,7 +180,9 @@ test('default focus matrix: canvas and all libraries default to gui (Issue #2006
     assert.ok(isWorkbenchTab(lib), `${lib} must be recognized as workbench tab`)
   }
   assert.equal(WORKBENCH_OCCUPANTS.includes('omnimux-forms:tasks'), false)
-  assert.equal(WORKBENCH_OCCUPANTS.length, 9)
+  assert.equal(WORKBENCH_OCCUPANTS.includes('omnimux-accounts:library'), false)
+  assert.equal(WORKBENCH_OCCUPANTS.includes('omnimux-publish:library'), false)
+  assert.equal(WORKBENCH_OCCUPANTS.length, 8)
 })
 
 test('workbenchDefaultWidthPx gives the panel everything the ratio column does not take', () => {
@@ -1718,12 +1719,15 @@ test('resolveWorkbenchTabTitle prefers opts, then getTab, then human fallback (#
     '资产库',
   )
   assert.equal(
-    resolveWorkbenchTabTitle('omnimux-accounts:library', '', () => ({ title: 'omnimux-accounts:library' })),
-    WORKBENCH_TAB_TITLE_FALLBACKS['omnimux-accounts:library'],
+    resolveWorkbenchTabTitle('omnimux-social:workbench', '', () => ({ title: 'omnimux-social:workbench' })),
+    WORKBENCH_TAB_TITLE_FALLBACKS['omnimux-social:workbench'],
   )
   // 产品库已并入资产库：旧 Tab 类型不再是 occupant，也不再有人类可读兜底标题。
   assert.equal(WORKBENCH_TAB_TITLE_FALLBACKS['omnimux-products:library'], undefined)
   assert.equal(WORKBENCH_TAB_TITLE_FALLBACKS_EN['omnimux-products:library'], undefined)
+  assert.equal(WORKBENCH_TAB_TITLE_FALLBACKS['omnimux-accounts:library'], undefined)
+  assert.equal(WORKBENCH_TAB_TITLE_FALLBACKS['omnimux-publish:library'], undefined)
+  assert.equal(WORKBENCH_TAB_TITLE_FALLBACKS['omnimux-pibrowse:workbench'], undefined)
   assert.equal(
     resolveWorkbenchTabTitle('omnimux-assets:library', undefined, undefined),
     '资产库',
@@ -1733,8 +1737,8 @@ test('resolveWorkbenchTabTitle prefers opts, then getTab, then human fallback (#
     '技能/专家',
   )
   assert.notEqual(
-    resolveWorkbenchTabTitle('omnimux-publish:library', '', () => null),
-    'omnimux-publish:library',
+    resolveWorkbenchTabTitle('omnimux-analytics:library', '', () => null),
+    'omnimux-analytics:library',
   )
   assert.equal(WORKBENCH_TAB_TITLE_FALLBACKS_EN['omnimux-market:plaza'], 'Skills & Experts')
   assert.equal(WORKBENCH_TAB_TITLE_FALLBACKS_EN['omnimux-workflow:canvas'], 'Creative Canvas')
