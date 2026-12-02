@@ -39,6 +39,7 @@ import {
 } from './api.js'
 import { runLogin } from './use-omnimux-auth.js'
 import { requiresOfficialSignIn } from '../settings/runtime-mode.js'
+import { getForcedWorkbenchFocus, withForcedWorkbenchFocus } from './workbench/forced-focus.js'
 
 /** Global key the hub installs and vertical plugins read. */
 export const AUTH_GLOBAL_KEY = '__omnimuxAuth'
@@ -291,7 +292,14 @@ export async function ensureLogin(opts = {}) {
     }
     return
   }
-  const intent = makeIntent(opts)
+  const capturedFocus = getForcedWorkbenchFocus()
+  const wrappedOpts = capturedFocus && typeof opts.onSuccess === 'function'
+    ? {
+        ...opts,
+        onSuccess: (result) => withForcedWorkbenchFocus(capturedFocus, () => opts.onSuccess(result)),
+      }
+    : opts
+  const intent = makeIntent(wrappedOpts)
   if (
     AUTH_GATE_POLICY.suppressNavigationAfterCancel &&
     intent.kind === 'nav' &&

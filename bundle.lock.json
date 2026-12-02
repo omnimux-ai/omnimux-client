@@ -10,7 +10,7 @@
       "version": "0.1.8",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:c70bf536b95996f1dd8aecdae230900d6e1b3886f908e1e5e4b22666286ee39f"
+      "contentHash": "sha256:6fb4ebfc97546cb4a005785e89ca7849ade5ba2460722cc5dc63c941c96b7191"
     },
     {
       "name": "omnimux-accounts",

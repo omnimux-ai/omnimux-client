@@ -19,6 +19,7 @@ import {
 import { describeLoginGate } from './login-gate-view.js'
 import { logout, peekStatusCache, rememberLoggedInStatus, resetStatusCache } from './api-auth.js'
 import { runLogin } from './use-omnimux-auth.js'
+import { getForcedWorkbenchFocus, withForcedWorkbenchFocus } from './workbench/forced-focus.js'
 
 /**
  * A controllable fake device flow. `start()` drives the gate into `waiting`
@@ -672,5 +673,44 @@ describe('auth-gate store', () => {
     assert.match(source, /void getStatusCached\(\)\.catch\(\(\) => \{\}\)/)
     assert.match(source, /import \{ getStatusCached \} from '\.\/api\.js'/)
     assert.doesNotMatch(source, /await getStatusCached\(/)
+  })
+
+  it('access=cloud 异步鉴权恢复时仍接力保留 withForcedWorkbenchFocus', async () => {
+    resetAuthGate()
+    const win = {}
+    installAuthGlobal(win, {
+      peekCache: () => null,
+      getStatusCached: async () => {
+        await new Promise((r) => setTimeout(r, 15))
+        return { ok: true, status: 200, body: { logged_in: true, username: 'ada' } }
+      },
+      runLogin: makeRunLogin().fn,
+    })
+
+    let observedWrapped = undefined
+    let observedPlain = undefined
+    const pendingWrapped = withForcedWorkbenchFocus('gui', () =>
+      ensureLogin({
+        kind: 'explicit',
+        action: 'cloud-entry',
+        onSuccess: () => {
+          observedWrapped = getForcedWorkbenchFocus()
+        },
+      }),
+    )
+    assert.equal(getForcedWorkbenchFocus(), null, '同步作用域退出后模块焦点应已清空')
+    await pendingWrapped
+    assert.equal(observedWrapped, 'gui', '异步 getStatusCached 解析后执行 onSuccess 时仍须恢复 gui 焦距')
+    assert.equal(getForcedWorkbenchFocus(), null, '异步回调结束后须清理还原')
+
+    resetStatusCache()
+    await ensureLogin({
+      kind: 'explicit',
+      action: 'cloud-entry',
+      onSuccess: () => {
+        observedPlain = getForcedWorkbenchFocus()
+      },
+    })
+    assert.equal(observedPlain, null, '未带强制焦距包裹时不得擅自注入')
   })
 })

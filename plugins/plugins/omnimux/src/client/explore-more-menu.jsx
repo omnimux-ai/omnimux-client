@@ -29,6 +29,7 @@ import {
   togglePinnedMoreItem,
 } from './nav-rail-pins.js'
 import { getRailSignals, getRailVerdict, resolveFixedRailState } from './workbench/sidebar-activation.js'
+import { withForcedWorkbenchFocus } from './workbench/sidebar-controller.js'
 
 /** 官方「更多」菜单的 seat 名（root 作用域 list）。 */
 export const EXPLORE_MORE_MENU_SLOT = 'sidebar.panellist.actions'
@@ -249,7 +250,9 @@ export function createExploreMoreMenuContent({ MenuItemButton, IconPinOutlineReg
                 }
                 onSelect={() => {
                   onDismiss?.()
-                  activateExploreItem(item)
+                  withForcedWorkbenchFocus('gui', () => {
+                    activateExploreItem(item)
+                  })
                 }}
               >
                 {exploreMoreMenuLabel(item)}

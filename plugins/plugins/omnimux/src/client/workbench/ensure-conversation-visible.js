@@ -1,4 +1,4 @@
-import { exitHostRightSidebarFullscreen } from './host-fullscreen.js'
+import { exitHostRightSidebarFullscreen, isHostRightSidebarFullscreen } from './host-fullscreen.js'
 import { loadSessionThreeColumn } from '../conversation-collapse.js'
 
 /**
@@ -17,6 +17,14 @@ import { loadSessionThreeColumn } from '../conversation-collapse.js'
  * @returns {{ hostFullscreenExited: boolean, collapseCleared: boolean, sessionFullscreen: boolean }}
  */
 export function ensureConversationVisible(doc, api, opts = {}) {
+  const reconciler = doc?.defaultView?.__omnimuxTabViewport
+    || (typeof window !== 'undefined' ? window.__omnimuxTabViewport : null)
+  if (isHostRightSidebarFullscreen(doc) && typeof reconciler?.suppressModeGesture === 'function') {
+    try {
+      reconciler.suppressModeGesture()
+    } catch {}
+  }
+
   let hostFullscreenExited = false
   try {
     hostFullscreenExited = Boolean(exitHostRightSidebarFullscreen(doc))

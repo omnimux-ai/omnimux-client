@@ -42,6 +42,9 @@ import {
   findHostFullscreenEnterButton,
   isHostRightSidebarFullscreen,
 } from './host-fullscreen.js'
+import { getForcedWorkbenchFocus, withForcedWorkbenchFocus } from './forced-focus.js'
+
+export { getForcedWorkbenchFocus, withForcedWorkbenchFocus }
 
 export const WORKBENCH_GLOBAL_KEY = '__omnimuxWorkbench'
 
@@ -327,6 +330,7 @@ async function waitForFullscreenEnterControl(doc, maxWaitMs, isStillCurrent) {
 export async function openWorkbench(opts = {}) {
   const tabId = typeof opts.tabId === 'string' ? opts.tabId : ''
   if (!tabId) return false
+  const forcedFocus = opts.focus || getForcedWorkbenchFocus() || undefined
   const reqSeq = ++openRequestSeq
   const sessions = getWorkbenchSessions()
   const initialSession = currentSessionId(sessions)
@@ -469,7 +473,7 @@ export async function openWorkbench(opts = {}) {
       && !hostDocument()?.documentElement?.dataset?.dshProductStage
       && (expectedAfterReady === undefined || currentSessionId(sessions) === expectedAfterReady)
     )
-    const targetMode = opts.focus || resolveTargetFocusMode(sessionId, tabId)
+    const targetMode = forcedFocus || resolveTargetFocusMode(sessionId, tabId)
     setWorkbenchFocus(targetMode, getAttachedStore(), {}, tabId, { persistUserIntent: false })
     if (targetMode === WORKBENCH_FOCUS.gui) {
       beginProgrammatic()
@@ -681,8 +685,9 @@ function openSidebarStore(options, tabId, path) {
   const api = getWorkbenchApi()
   if (api && typeof api.open === 'function') {
     const title = resolveStoreTitle(options, tabId)
+    const focus = getForcedWorkbenchFocus() || undefined
     // 左侧一级入口：进页面意图，默认右侧全屏（Issue #2516）
-    void api.open({ tabId, title, ...(path ? { path } : {}) })
+    void api.open({ tabId, title, ...(path ? { path } : {}), ...(focus ? { focus } : {}) })
   }
 }
 
