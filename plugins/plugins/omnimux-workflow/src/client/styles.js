@@ -2385,6 +2385,7 @@ export const WORKFLOW_CSS = `
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .omnimux-assets-tab .omnimux-assets-card-title {

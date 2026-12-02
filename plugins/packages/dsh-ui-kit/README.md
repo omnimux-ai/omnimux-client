@@ -191,6 +191,7 @@ import { IconPlusOutline16, IconRefreshOutline16 } from '@deepseek-ai/dsh-client
 | `size` | `default` 32px · `sm` 28px · `xs` 24px |
 | `loading` | 内置 `IconLoadingOutline16` 旋转；同时 disabled |
 | `leadingIcon` / `trailingIcon` | 16px 图标槽 |
+| 复合多子元素 | 传入 2 个及以上 React 元素子节点时自动启用 `display: contents` 标签槽，避免外层 `flex-direction` / `gap` / `justify-content` 失效；单标签保持常规盒模型与截断 |
 | IconButton `aria-label` | 必填；缺 `title` 时用作 Tooltip |
 
 ---
