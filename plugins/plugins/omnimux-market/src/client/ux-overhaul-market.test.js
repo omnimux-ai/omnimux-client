@@ -206,17 +206,209 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
   })
 
   it('M-03: PluginsColumnTab removes fake localStorage switches and uses honest 4-char categories', () => {
-    const { PluginsColumnTab } = loadClientModule('./plugins-column.js', {
+    const { PluginsColumnTab, OMNIMUX_PLUGINS_CATALOG, PREVIEW_PLUGINS_CATALOG } = loadClientModule('./plugins-column.js', {
       modules: { './boot.js': { h } },
     })
-    const zhDict = { locale: 'zh' }
-    const tree = PluginsColumnTab({ searchQuery: '', tr: (k) => zhDict[k] || '', isEn: false })
-    assert.equal(collectNodes(tree, (n) => n.props?.role === 'switch').length, 0)
-    const catTitles = collectNodes(tree, (n) => n.props?.className === 'sh-plugins-category-title').map((n) => n.children[0])
-    assert.deepEqual(catTitles, ['内容创作', '视频媒体', '社媒运营', '系统能力'])
-    const badges = collectNodes(tree, (n) => n.props?.className?.includes('sh-tag')).map((n) => n.children[0])
-    assert.ok(badges.includes('核心内置'))
-    assert.ok(badges.includes('已内置'))
+    const tr = (k) => (k === 'locale' ? 'zh' : '')
+
+    const prodTree = PluginsColumnTab({ searchQuery: '', tr, isEn: false })
+    assert.equal(collectNodes(prodTree, (n) => n.props?.role === 'switch').length, 0)
+    const prodTitles = collectNodes(prodTree, (n) => n.props?.className === 'sh-plugins-category-title').map((n) => n.children[0])
+    assert.deepEqual(prodTitles, ['内容创作', '视频媒体', '系统能力'])
+    const prodCards = collectNodes(prodTree, (n) => n.props?.className?.includes('sh-plugin-card'))
+    assert.equal(prodCards.length, PREVIEW_PLUGINS_CATALOG.length)
+    assert.equal(prodCards.length, 9)
+    for (const phantom of ['omnimux-studio', 'omnimux-video-preview', 'omnimux-intercept', 'omnimux-device', 'omnimux-apps']) {
+      assert.equal(prodCards.some((n) => n.props?.['data-plugin-id'] === phantom), false, `phantom ${phantom} must stay absent`)
+    }
+    const prodBadges = collectNodes(prodTree, (n) => n.props?.className?.includes('sh-tag')).map((n) => n.children[0])
+    assert.ok(prodBadges.includes('核心内置'))
+    assert.ok(prodBadges.includes('已内置'))
+
+    const devTree = PluginsColumnTab({
+      searchQuery: '',
+      tr,
+      isEn: false,
+      pluginsStatus: 'ready',
+      releaseChannel: 'development',
+      installedPlugins: OMNIMUX_PLUGINS_CATALOG,
+    })
+    const devTitles = collectNodes(devTree, (n) => n.props?.className === 'sh-plugins-category-title').map((n) => n.children[0])
+    assert.deepEqual(devTitles, ['内容创作', '视频媒体', '社媒运营', '系统能力'])
+    const devBadges = collectNodes(devTree, (n) => n.props?.className?.includes('sh-tag')).map((n) => n.children[0])
+    assert.ok(devBadges.includes('核心内置'))
+    assert.ok(devBadges.includes('已内置'))
+    assert.ok(devBadges.includes('内测版'))
+    assert.ok(devBadges.includes('本地研发'))
+
+    const idleTree = PluginsColumnTab({ searchQuery: '', tr, isEn: false, pluginsStatus: 'idle', installedPlugins: null })
+    assert.equal(collectNodes(idleTree, (n) => n.props?.className?.includes('is-skeleton')).length, 6)
+    assert.equal(collectNodes(idleTree, (n) => n.props?.className?.includes('sh-plugins-empty-container')).length, 0)
+
+    const failClosedAlphaTree = PluginsColumnTab({
+      searchQuery: '',
+      tr,
+      isEn: false,
+      pluginsStatus: 'ready',
+      installedPlugins: [
+        ...OMNIMUX_PLUGINS_CATALOG,
+        OMNIMUX_PLUGINS_CATALOG[0],
+      ],
+    })
+    const failClosedIds = collectNodes(failClosedAlphaTree, (n) => n.props?.className?.includes('sh-plugin-card')).map((n) => n.props?.['data-plugin-id'])
+    assert.equal(failClosedIds.includes('omnimux-pibrowse'), false, 'omitted releaseChannel must fail-closed hide alpha')
+    assert.equal(failClosedIds.filter((id) => id === OMNIMUX_PLUGINS_CATALOG[0].id).length, 1, 'duplicate plugin IDs must be deduplicated')
+
+    const loadingTree = PluginsColumnTab({ searchQuery: '', tr, isEn: false, pluginsStatus: 'loading', installedPlugins: null })
+    assert.equal(collectNodes(loadingTree, (n) => n.props?.className?.includes('is-skeleton')).length, 6)
+
+    let retried = 0
+    const errTree = PluginsColumnTab({
+      searchQuery: '',
+      tr,
+      isEn: false,
+      pluginsStatus: 'error',
+      pluginsError: 'manifest missing',
+      installedPlugins: null,
+      onRetryPlugins: () => { retried += 1 },
+    })
+    const retryBtn = collectNodes(errTree, (n) => n.props?.className?.includes('sh-plugins-error-retry'))[0]
+    assert.ok(retryBtn, 'error view must expose Retry button')
+    retryBtn.props.onClick()
+    assert.equal(retried, 1)
+  })
+
+  it('M-03b: SkillPlaza drives PluginsColumnTab from api(installedPlugins) and recovers via Retry button', async () => {
+    const apiCalls = []
+    let failFirstPluginsCall = true
+    const { OMNIMUX_PLUGINS_CATALOG } = loadClientModule('./plugins-column.js', {
+      modules: { './boot.js': { h } },
+    })
+    const apiMock = async (method, payload, opts) => {
+      apiCalls.push({ method, payload, opts })
+      if (method === 'installedPlugins') {
+        if (failFirstPluginsCall) {
+          failFirstPluginsCall = false
+          throw new Error('profile manifest unreadable')
+        }
+        return { ok: true, releaseChannel: 'development', profileName: 'omnimux', items: OMNIMUX_PLUGINS_CATALOG }
+      }
+      if (method === 'list') return { ok: true, items: [], providerSlugs: [] }
+      if (method === 'search') return { ok: true, items: [], total: 0, hasMore: false }
+      return { ok: true }
+    }
+
+    const states = new Map()
+    const effectSlots = new Map()
+    const callbackSlots = new Map()
+    const pendingEffects = []
+    let stateIdx = 0
+    let effectIdx = 0
+    let cbIdx = 0
+
+    const useState = (init) => {
+      const i = stateIdx++
+      if (!states.has(i)) {
+        const slot = {
+          value: typeof init === 'function' ? init() : init,
+          setter: null,
+        }
+        slot.setter = (next) => {
+          slot.value = typeof next === 'function' ? next(slot.value) : next
+        }
+        states.set(i, slot)
+      }
+      const slot = states.get(i)
+      return [slot.value, slot.setter]
+    }
+    const useEffect = (fn, deps) => {
+      const i = effectIdx++
+      const prev = effectSlots.get(i)
+      const changed = !prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((d, k) => !Object.is(d, prev.deps.at(k)))
+      if (changed) pendingEffects.push({ i, fn, deps })
+    }
+    const useCallback = (fn, deps) => {
+      const i = cbIdx++
+      const prev = callbackSlots.get(i)
+      if (!prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((d, k) => !Object.is(d, prev.deps.at(k)))) {
+        callbackSlots.set(i, { fn, deps })
+      }
+      return callbackSlots.get(i).fn
+    }
+    const useRef = (init) => ({ current: init })
+    const MockButton = (props) => h('button', { ...props, 'data-boot-button': 'true' })
+
+    const { SkillPlaza } = loadClientModule('./skill-plaza.js', {
+      modules: {
+        './boot.js': {
+          React: { useContext: () => null, createContext: () => ({ Provider: 'Provider' }) },
+          Button: MockButton,
+          SkillShelf,
+          h,
+          useState,
+          useEffect,
+          useCallback,
+          useRef,
+        },
+        './api.js': {
+          API_CACHE_TTL_MS: 60000,
+          api: apiMock,
+          apiCache: new Map(),
+          apiCacheKey: (m, p) => `${m}:${JSON.stringify(p || {})}`,
+        },
+        './skills-ui.js': { Drawer: () => null, Overlay: () => null },
+        './session-create.js': { createSkillSession: () => {} },
+        './runtime-state.js': { marketRuntime: { plazaSessions: [], plazaWorkspaces: [] } },
+      },
+    })
+
+    const renderAndFlush = async () => {
+      let tree
+      for (let pass = 0; pass < 6; pass += 1) {
+        stateIdx = 0
+        effectIdx = 0
+        cbIdx = 0
+        tree = SkillPlaza({})
+        if (pendingEffects.length === 0) break
+        const batch = pendingEffects.splice(0, pendingEffects.length)
+        for (const item of batch) {
+          const prevSlot = effectSlots.get(item.i)
+          if (typeof prevSlot?.cleanup === 'function') prevSlot.cleanup()
+          const cleanup = item.fn()
+          effectSlots.set(item.i, { deps: item.deps, cleanup })
+        }
+        await Promise.resolve()
+        await Promise.resolve()
+      }
+      return tree
+    }
+
+    const initialTree = await renderAndFlush()
+    const pluginsTabBtn = collectNodes(
+      initialTree,
+      (n) => n.type === 'button' && n.props?.className?.split(' ').includes('nav-tab') && collectNodes(n, (c) => c.type === 'span' && c.children?.includes('插件专栏')).length > 0,
+    )[0]
+    assert.ok(pluginsTabBtn, 'SkillPlaza nav bar must include 插件专栏 tab button')
+
+    pluginsTabBtn.props.onClick()
+    const errorTree = await renderAndFlush()
+    const errAlert = collectNodes(errorTree, (n) => n.props?.className === 'sh-plugins-error-container')[0]
+    assert.ok(errAlert, 'failed installedPlugins fetch must render error container')
+    const retryBtn = collectNodes(errorTree, (n) => n.props?.className === 'sh-plugins-error-retry')[0]
+    assert.ok(retryBtn, 'failed installedPlugins fetch must render Retry button')
+    assert.equal(retryBtn.props?.['data-boot-button'], 'true', 'SkillPlaza must pass Boot Button component through tabContentOpts')
+
+    retryBtn.props.onClick()
+    const recoveredTree = await renderAndFlush()
+    const pluginCalls = apiCalls.filter((c) => c.method === 'installedPlugins')
+    assert.equal(pluginCalls.length, 2)
+    assert.equal(pluginCalls[0].payload, undefined)
+    assert.equal(pluginCalls[1].payload?.refresh, true)
+    assert.equal(pluginCalls[1].opts?.skipCache, true)
+    const cards = collectNodes(recoveredTree, (n) => n.props?.className?.includes('sh-plugin-card'))
+    assert.equal(cards.length, 16)
+    const badges = collectNodes(recoveredTree, (n) => n.props?.className?.includes('sh-tag')).map((n) => n.children[0])
+    assert.ok(badges.includes('本地研发'))
   })
 
   it('M-04/M-05: MineToolbar hides volatile autoUpdate, uses 全部, and MineCard replaces destructive switch with Uninstall button', async () => {

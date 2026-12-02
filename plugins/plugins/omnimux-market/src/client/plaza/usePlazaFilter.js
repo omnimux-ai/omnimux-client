@@ -341,6 +341,11 @@ export function usePlazaState(initialSubmitted, hooks) {
   const [confirmUninstallItem, setConfirmUninstallItem] = stateFn(null);
   const [confirmUninstallError, setConfirmUninstallError] = stateFn('');
   const [confirmUninstalling, setConfirmUninstalling] = stateFn(false);
+  const [installedPlugins, setInstalledPlugins] = stateFn(null);
+  const [pluginsStatus, setPluginsStatus] = stateFn('idle');
+  const [pluginsError, setPluginsError] = stateFn('');
+  const [pluginsReleaseChannel, setPluginsReleaseChannel] = stateFn('');
+  const [pluginsReloadSeq, setPluginsReloadSeq] = stateFn(0);
   return {
     mainTab, setMainTab, category, setCategory, page, setPage, searchQuery, setSearchQuery,
     submitted, setSubmitted, uninstalledOnly, setUninstalledOnly, autoUpdate, setAutoUpdate,
@@ -360,6 +365,11 @@ export function usePlazaState(initialSubmitted, hooks) {
     confirmUninstallItem, setConfirmUninstallItem,
     confirmUninstallError, setConfirmUninstallError,
     confirmUninstalling, setConfirmUninstalling,
+    installedPlugins, setInstalledPlugins,
+    pluginsStatus, setPluginsStatus,
+    pluginsError, setPluginsError,
+    pluginsReleaseChannel, setPluginsReleaseChannel,
+    pluginsReloadSeq, setPluginsReloadSeq,
   };
 }
 

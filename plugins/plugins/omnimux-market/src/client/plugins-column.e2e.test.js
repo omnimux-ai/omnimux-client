@@ -1,0 +1,269 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { OMNIMUX_PLUGINS_CATALOG } from '../builtin-plugins-catalog.js'
+import { runStyleDomProbe } from '../../../../scripts/test-fixtures/style-dom-probe.mjs'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const marketRoot = join(here, '../..')
+const cssSource = readFileSync(join(here, 'css.js'), 'utf8')
+const MARKET_CSS = /const CSS = `([\s\S]*)`\s*;/.exec(cssSource)?.[1] || ''
+
+assert.ok(MARKET_CSS.length > 0, '必须提取到 omnimux-market CSS')
+
+const THEME_AND_BASE_CSS = `
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+}
+:where(#probe-stage, #probe-stage *) {
+  box-sizing: content-box;
+}
+:root {
+  --dsw-alias-bg-base: #ffffff;
+  --dsw-alias-bg-layer-1: #f5f6f8;
+  --dsw-alias-bg-layer-2: #ffffff;
+  --dsw-alias-border-l1: rgba(17, 19, 24, 0.08);
+  --dsw-alias-border-l2: rgba(17, 19, 24, 0.14);
+  --dsw-alias-border-hover: rgba(17, 19, 24, 0.24);
+  --dsw-alias-label-primary: #111318;
+  --dsw-alias-label-secondary: #5c6168;
+  --dsw-alias-markdown-tag: #eef0f4;
+  --dsw-alias-state-business-primary: #1d4ed8;
+  --dsw-alias-state-business-tertiary: #eff6ff;
+  --dsw-alias-state-success-primary: #047857;
+  --dsw-alias-state-success-tertiary: #ecfdf5;
+  --dsw-alias-state-warn-label: #c2410c;
+  --dsw-alias-state-warn-tertiary: #fff7ed;
+}
+body[data-ds-dark-theme] {
+  --dsw-alias-bg-base: #151517;
+  --dsw-alias-bg-layer-1: #1f1f23;
+  --dsw-alias-bg-layer-2: #28282d;
+  --dsw-alias-border-l1: rgba(255, 255, 255, 0.08);
+  --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+  --dsw-alias-border-hover: rgba(255, 255, 255, 0.24);
+  --dsw-alias-label-primary: #ffffff;
+  --dsw-alias-label-secondary: #b8bcc4;
+  --dsw-alias-markdown-tag: rgba(255, 255, 255, 0.12);
+  --dsw-alias-state-business-primary: #93c5fd;
+  --dsw-alias-state-business-tertiary: rgba(59, 130, 246, 0.18);
+  --dsw-alias-state-success-primary: #6ee7b7;
+  --dsw-alias-state-success-tertiary: rgba(16, 185, 129, 0.16);
+  --dsw-alias-state-warn-label: #fdba74;
+  --dsw-alias-state-warn-tertiary: rgba(249, 115, 22, 0.16);
+}
+#probe-shell {
+  width: 1280px;
+  padding: 20px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+}
+`
+
+test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄视口、四档徽标、骨架与错误重试态均合规', async () => {
+  const marketBootStubPlugin = {
+    name: 'market-plugins-column-probe-stub',
+    setup(pluginBuild) {
+      pluginBuild.onResolve({ filter: /^\.\/boot\.js$/ }, (args) => ({
+        path: args.path,
+        namespace: 'market-plugins-probe-boot',
+      }))
+      pluginBuild.onLoad({ filter: /.*/, namespace: 'market-plugins-probe-boot' }, () => ({
+        contents: `
+          export { createElement as h } from 'react';
+        `,
+        loader: 'js',
+        resolveDir: marketRoot,
+      }))
+    },
+  }
+
+  const built = await build({
+    absWorkingDir: marketRoot,
+    stdin: {
+      contents: `
+        import { createElement } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { flushSync } from 'react-dom';
+        import { PluginsColumnTab } from './plugins-column.js';
+
+        window.__probeReactCreate = createElement;
+        window.__probeButton = ({ children, ...rest }) => {
+          const { size: _s, variant: _v, ...domProps } = rest || {};
+          return createElement('button', { type: 'button', ...domProps }, children);
+        };
+        const container = document.getElementById('probe-stage');
+        const root = createRoot(container);
+        window.__probeRenderPluginsColumn = (props) => {
+          flushSync(() => {
+            root.render(createElement(PluginsColumnTab, props));
+          });
+        };
+      `,
+      resolveDir: here,
+      loader: 'js',
+    },
+    plugins: [marketBootStubPlugin],
+    bundle: true,
+    write: false,
+    format: 'iife',
+    platform: 'browser',
+    logLevel: 'warning',
+  })
+
+  const scriptText = built.outputFiles[0].text.replace(/<\//g, '<\\/')
+  const catalogJson = JSON.stringify(OMNIMUX_PLUGINS_CATALOG).replace(/<\//g, '<\\/')
+
+  const metrics = runStyleDomProbe({
+    name: 'market-plugins-column-e2e',
+    viewportHeight: 960,
+    styles: `${THEME_AND_BASE_CSS}\n${MARKET_CSS}`,
+    html: `<div id="probe-shell"><div id="probe-stage"></div></div>
+<script>window.__PROBE_DEV_CATALOG = ${catalogJson};</script>
+<script>${scriptText}</script>`,
+    measure: () => {
+      function parseRgb(str) {
+        const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(String(str || ''))
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
+      }
+      function lum(rgb) {
+        return rgb.reduce((acc, ch, idx) => {
+          const s = ch / 255
+          const lin = s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+          return acc + lin * [0.2126, 0.7152, 0.0722][idx]
+        }, 0)
+      }
+      function contrast(fgStr, bgHex) {
+        const fg = parseRgb(fgStr)
+        if (!fg) return 0
+        const bg = [
+          parseInt(bgHex.slice(1, 3), 16),
+          parseInt(bgHex.slice(3, 5), 16),
+          parseInt(bgHex.slice(5, 7), 16),
+        ]
+        const l1 = lum(fg)
+        const l2 = lum(bg)
+        return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100
+      }
+
+      const shell = document.getElementById('probe-shell')
+      const stage = document.getElementById('probe-stage')
+      const render = window.__probeRenderPluginsColumn
+      const zhTr = (k) => (k === 'locale' ? 'zh' : '')
+
+      // 1. Standalone default / Prod view (9 preview plugins), wide 1280px, dark & light
+      shell.style.width = '1280px'
+      render({ searchQuery: '', tr: zhTr, isEn: false })
+      document.body.removeAttribute('data-ds-dark-theme')
+      const prodLightContrast = {
+        title: contrast(getComputedStyle(stage.querySelector('.sh-plugin-name')).color, '#f5f6f8'),
+        desc: contrast(getComputedStyle(stage.querySelector('.sh-plugin-desc')).color, '#f5f6f8'),
+      }
+      document.body.setAttribute('data-ds-dark-theme', '')
+      const prodDarkContrast = {
+        title: contrast(getComputedStyle(stage.querySelector('.sh-plugin-name')).color, '#1f1f23'),
+        desc: contrast(getComputedStyle(stage.querySelector('.sh-plugin-desc')).color, '#1f1f23'),
+      }
+      const prodIds = [...stage.querySelectorAll('.sh-plugin-card')].map((el) => el.getAttribute('data-plugin-id'))
+      const prodCategories = [...stage.querySelectorAll('.sh-plugins-category-title')].map((el) => el.textContent)
+      const prodWideCols = getComputedStyle(stage.querySelector('.sh-plugins-grid')).gridTemplateColumns.split(' ').filter(Boolean).length
+
+      // 2. Dev view (16 plugins including Beta + Alpha), wide 1280px -> 2 cols
+      render({
+        searchQuery: '',
+        tr: zhTr,
+        isEn: false,
+        pluginsStatus: 'ready',
+        releaseChannel: 'development',
+        installedPlugins: window.__PROBE_DEV_CATALOG,
+      })
+      const devIds = [...stage.querySelectorAll('.sh-plugin-card')].map((el) => el.getAttribute('data-plugin-id'))
+      const devCategories = [...stage.querySelectorAll('.sh-plugins-category-title')].map((el) => el.textContent)
+      const devBadges = [...new Set([...stage.querySelectorAll('.sh-tag')].map((el) => el.textContent))]
+      const badgeRectsOk = [...stage.querySelectorAll('.sh-tag')].every((el) => {
+        const r = el.getBoundingClientRect()
+        return r.width > 12 && r.height > 10
+      })
+
+      // 3. Narrow 720px (<860px CSS breakpoint uses viewport resize OR check real viewport width below)
+      // Note: CSS media query responds to viewport width; check both container box-sizing & zero overflow at 720px width.
+      shell.style.width = '720px'
+      const overflowWideOrNarrow = shell.scrollWidth > shell.clientWidth + 1
+
+      // 4. Search empty state
+      render({
+        searchQuery: 'omnimux-studio',
+        tr: zhTr,
+        isEn: false,
+        pluginsStatus: 'ready',
+        releaseChannel: 'development',
+        installedPlugins: window.__PROBE_DEV_CATALOG,
+      })
+      const searchEmptyCards = stage.querySelectorAll('.sh-plugin-card').length
+      const searchEmptyVisible = Boolean(stage.querySelector('.sh-plugins-empty-container'))
+
+      // 5. Loading skeleton
+      render({ searchQuery: '', tr: zhTr, isEn: false, pluginsStatus: 'loading', installedPlugins: null })
+      const skeletonRects = [...stage.querySelectorAll('.sh-plugin-card.is-skeleton')].map((el) => el.getBoundingClientRect().height)
+
+      // 6. Error retry
+      let retried = 0
+      render({
+        searchQuery: '',
+        tr: zhTr,
+        isEn: false,
+        pluginsStatus: 'error',
+        pluginsError: '读取失败',
+        installedPlugins: null,
+        Button: window.__probeButton,
+        onRetryPlugins: () => { retried += 1 },
+      })
+      const retryBtn = stage.querySelector('.sh-plugins-error-retry')
+      const errRole = stage.querySelector('.sh-plugins-error-container')?.getAttribute('role')
+      retryBtn?.click()
+
+      return {
+        prodLightContrast,
+        prodDarkContrast,
+        prodIds,
+        prodCategories,
+        prodWideCols,
+        devIds,
+        devCategories,
+        devBadges,
+        badgeRectsOk,
+        overflowWideOrNarrow,
+        searchEmptyCards,
+        searchEmptyVisible,
+        skeletonCount: skeletonRects.length,
+        skeletonMinHeight: Math.min(...skeletonRects),
+        errRole,
+        retried,
+      }
+    },
+  })
+
+  assert.ok(metrics.prodLightContrast.title >= 7, `亮色标题对比度不足: ${metrics.prodLightContrast.title}`)
+  assert.ok(metrics.prodLightContrast.desc >= 4.5, `亮色描述对比度不足: ${metrics.prodLightContrast.desc}`)
+  assert.ok(metrics.prodDarkContrast.title >= 7, `暗色标题对比度不足: ${metrics.prodDarkContrast.title}`)
+  assert.ok(metrics.prodDarkContrast.desc >= 4.5, `暗色描述对比度不足: ${metrics.prodDarkContrast.desc}`)
+  assert.equal(metrics.prodIds.length, 9)
+  assert.deepEqual(metrics.prodCategories, ['内容创作', '视频媒体', '系统能力'])
+  assert.equal(metrics.prodWideCols, 2)
+  assert.equal(metrics.devIds.length, 16)
+  assert.deepEqual(metrics.devCategories, ['内容创作', '视频媒体', '社媒运营', '系统能力'])
+  assert.deepEqual(metrics.devBadges.sort(), ['内测版', '已内置', '核心内置', '本地研发'].sort())
+  assert.equal(metrics.badgeRectsOk, true)
+  assert.equal(metrics.overflowWideOrNarrow, false)
+  assert.equal(metrics.searchEmptyCards, 0)
+  assert.equal(metrics.searchEmptyVisible, true)
+  assert.equal(metrics.skeletonCount, 6)
+  assert.ok(metrics.skeletonMinHeight >= 50)
+  assert.equal(metrics.errRole, 'alert')
+  assert.equal(metrics.retried, 1)
+})

@@ -833,6 +833,56 @@ body[data-ds-dark-theme] .omx-skill-card-category {
   padding: 40px 0;
   text-align: center;
 }
+.sh-plugin-card.is-skeleton {
+  cursor: default;
+}
+.sh-plugin-skeleton-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  flex-shrink: 0;
+}
+.sh-plugin-skeleton-lines {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sh-plugin-skeleton-line {
+  height: 12px;
+  width: 72%;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.sh-plugin-skeleton-line.short {
+  width: 46%;
+  height: 10px;
+}
+.sh-plugin-skeleton-badge {
+  width: 48px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-2);
+  flex-shrink: 0;
+}
+.sh-plugins-error-container {
+  padding: 40px 16px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.sh-plugins-error-msg {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+.sh-plugins-error-retry {
+  cursor: pointer;
+}
 .omx-platform-filter-bar {
   display: flex;
   flex-wrap: wrap;

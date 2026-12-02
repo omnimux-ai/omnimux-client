@@ -354,6 +354,12 @@
         expertStage: state.expertStage, setExpertStage: state.setExpertStage,
         expertMarketError: state.expertMarketError, onDismissExpertError,
         tr, isEn, expertMarketToggling: state.expertMarketToggling, onToggleExpert: onToggleExp,
+        installedPlugins: state.installedPlugins,
+        pluginsStatus: state.pluginsStatus,
+        pluginsError: state.pluginsError,
+        releaseChannel: state.pluginsReleaseChannel,
+        Button: typeof Button !== "undefined" ? Button : undefined,
+        onRetryPlugins: () => state.setPluginsReloadSeq((n) => n + 1),
         mainTab: state.mainTab, filteredMine, setOpen: state.setOpen, handleSwitchToggle: onToggleSwitch, category: state.category, hasQuery, hasMore: effectiveHasMore,
         onMore: () => state.setPage(state.page + 1),
         featuredItems,
@@ -410,6 +416,39 @@
         };
         api("expertMarketList").then(onListSuccess).catch(onListError);
       }, [state.mainTab, state.setExpertMarketItems, state.setExpertMarketError]);
+    }
+
+    function usePlazaInstalledPluginsEffect(state) {
+      const refresh = state.pluginsReloadSeq > 0;
+      useEffect(() => {
+        if (state.mainTab !== "plugins") return;
+        let cancelled = false;
+        state.setPluginsError("");
+        state.setPluginsStatus("loading");
+        const payload = refresh ? { refresh: true } : undefined;
+        api("installedPlugins", payload, refresh ? { skipCache: true } : undefined)
+          .then((d) => {
+            if (cancelled) return;
+            if (d && Array.isArray(d.items)) {
+              state.setInstalledPlugins(d.items);
+              if (typeof state.setPluginsReleaseChannel === "function") {
+                state.setPluginsReleaseChannel(typeof d.releaseChannel === "string" ? d.releaseChannel : "production");
+              }
+              state.setPluginsStatus("ready");
+              return;
+            }
+            state.setPluginsError("无效的插件清单响应");
+            state.setPluginsStatus("error");
+          })
+          .catch((err) => {
+            if (cancelled) return;
+            const message = err instanceof Error ? err.message : String(err || "无法加载已安装插件列表");
+            console.warn(`[omnimux-market] installedPlugins failed: ${message}`);
+            state.setPluginsError(message);
+            state.setPluginsStatus("error");
+          });
+        return () => { cancelled = true; };
+      }, [state.mainTab, state.pluginsReloadSeq, state.setInstalledPlugins, state.setPluginsStatus, state.setPluginsError, state.setPluginsReleaseChannel]);
     }
 
     function mapInstalledRow(it) {
@@ -532,6 +571,7 @@
       const state = usePlazaState((props && props.submittedQuery) ?? "", hooks);
 
       usePlazaExpertEffect(state);
+      usePlazaInstalledPluginsEffect(state);
       const loadInstalled = usePlazaInstalledLoader(state);
       usePlazaSearchEffect(state, resolvePlazaSearchDeps(hooks.useEffect));
 

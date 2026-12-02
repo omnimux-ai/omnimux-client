@@ -3,7 +3,7 @@
     /** Client L1 soft cache: method+payload → last ok body. Soft TTL ~90s. */
     const apiCache = new Map();
     const API_CACHE_TTL_MS = 90_000;
-    const API_CACHE_READ = new Set(["search", "plugins", "pluginCategories", "experts", "connectors", "expertMarketList"]);
+    const API_CACHE_READ = new Set(["search", "plugins", "installedPlugins", "pluginCategories", "experts", "connectors", "expertMarketList"]);
 
     function apiCacheKey(method, payload) {
       const { refresh, ...rest } = payload || {};
@@ -35,6 +35,7 @@
       if (method === "install" || method === "uninstall" || method === "pluginInstall" || method === "catalogInstall" || method === "catalogUninstall" || method === "catalogSummon" || method === "expertMarketInstall" || method === "expertMarketDisable") {
         invalidateApiCache("search:");
         invalidateApiCache("plugins:");
+        invalidateApiCache("installedPlugins:");
         invalidateApiCache("experts:");
         invalidateApiCache("connectors:");
         invalidateApiCache("pluginCategories:");
