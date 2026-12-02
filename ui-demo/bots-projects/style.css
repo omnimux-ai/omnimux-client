@@ -366,14 +366,18 @@ body { background: var(--dsw-alias-bg-base); }
   .wb-compose-space { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
 }
 @media (max-width: 480px) {
-  .wb-window { padding: 0 8px; gap: 6px; }
-  .wb-traffic { gap: 3px; margin-right: 2px; }
-  .wb-traffic i { width: 6px; height: 6px; }
+  .wb { grid-template-rows: 52px minmax(0, 1fr); }
+  .wb-window { padding: 0 6px; gap: 4px; }
+  .wb-traffic { gap: 2px; margin-right: 1px; }
+  .wb-traffic i { width: 5px; height: 5px; }
   .wb-brand { font-size: 14px; }
   .wb-window-name { display: none; }
-  .wb-demo { gap: 3px; }
-  .wb-switch button { min-width: 42px; padding: 2px 6px; font-size: 12px; }
+  .wb-demo { gap: 2px; }
+  .wb-switch button { min-width: 42px; min-height: 42px; height: auto; padding: 2px 5px; font-size: 12px; }
+  .wb .wb-top-btn { min-width: 42px; min-height: 42px; height: auto; padding: 0 8px; justify-content: center; }
   .wb .wb-top-btn span { display: none; }
+  .wb .wb-rail :is(.wb-rail-home, .wb-rail-sample) { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+  .wb-rail-home::before { left: -3px; }
   .wb-log-heading { margin-bottom: 14px; }
   .wb-task-card { flex-wrap: wrap; }
   .wb .wb-task-card { padding: 9px; column-gap: 8px; row-gap: 6px; }
@@ -381,9 +385,39 @@ body { background: var(--dsw-alias-bg-base); }
   .wb-task-mark .wb-ico { width: 15px; height: 15px; }
   .wb-task-tail { gap: 2px; }
   .wb-mail-body p { font-size: 14px; }
-  .wb .wb-send { width: 42px; height: 42px; }
-  .wb-desktop .wb-icon-btn:not(.wb-rail-home), .wb .wb-adopt, .wb .wb-node, .wb .wb-fold, .wb .wb-btn-primary, .wb .wb-btn-secondary, .wb .wb-btn-danger, .wb .wb-mini-btn { min-height: 42px; }
-  .wb-add-session { min-height: 42px; }
+  .wb-member-chip { height: auto; min-height: 28px; }
+  .wb .wb-send { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+  .wb .wb-icon-btn,
+  .wb .wb-create,
+  .wb .wb-tree-toggle { min-width: 42px; min-height: 42px; }
+  .wb .wb-group,
+  .wb .wb-branch,
+  .wb .wb-node { height: auto; }
+  .wb .wb-adopt,
+  .wb .wb-node,
+  .wb .wb-fold,
+  .wb .wb-btn-primary,
+  .wb .wb-btn-secondary,
+  .wb .wb-btn-danger,
+  .wb .wb-btn-danger-outline,
+  .wb .wb-mini-btn,
+  .wb .wb-add-session,
+  .wb .wb-continue,
+  .wb .wb-section-head,
+  .wb .wb-popover-item,
+  .wb .wb-engine-opt { min-height: 42px; }
+  .wb .wb-adopt,
+  .wb .wb-btn-primary,
+  .wb .wb-btn-secondary,
+  .wb .wb-btn-danger,
+  .wb .wb-btn-danger-outline,
+  .wb .wb-mini-btn,
+  .wb .wb-add-session,
+  .wb .wb-continue { min-width: 42px; }
+  .wb .wb-tabs button,
+  .wb .wb-seg-bar button { height: auto; min-height: 42px; }
+  .wb .wb-chip-stop,
+  .wb .wb-link-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 42px; min-height: 42px; padding: 0 8px; }
 }
 @media (max-height: 620px) {
   .wb-chat-header { padding-top: 8px; padding-bottom: 8px; }

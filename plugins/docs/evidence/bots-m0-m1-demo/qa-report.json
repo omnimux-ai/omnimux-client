@@ -20,11 +20,13 @@
       "docClientW": 1440,
       "bodyScrollW": 1440,
       "bodyClientW": 1440,
-      "tinyTextCount": 0
+      "tinyTextCount": 0,
+      "overflowOk": true
     },
     {
       "label": "task-header-bar-approve-and-resume",
-      "ok": true
+      "ok": true,
+      "barItemsRemaining": 0
     },
     {
       "label": "1v1-ask-back-answer-work",
@@ -32,11 +34,14 @@
     },
     {
       "label": "room-keeps-sidebar-expanded",
-      "ok": true
+      "ok": true,
+      "navWidth": 256,
+      "detailHeading": "群聊详情"
     },
     {
       "label": "room-mention-popover-visible",
-      "ok": true
+      "ok": true,
+      "popoverAlpha": 1
     },
     {
       "label": "desktop-1440-light-room-mention",
@@ -45,7 +50,17 @@
       "docClientW": 1440,
       "bodyScrollW": 1440,
       "bodyClientW": 1440,
-      "tinyTextCount": 0
+      "tinyTextCount": 0,
+      "overflowOk": true
+    },
+    {
+      "label": "room-mention-keyboard-caret-preserved",
+      "ok": true,
+      "caretBeforeDown": 4,
+      "caretAfterDown": 4,
+      "draftAfterEnter": "你好 @内容运营 ",
+      "caretAfterEnter": 9,
+      "caretAfterEsc": 10
     },
     {
       "label": "room-send-mention-message",
@@ -60,15 +75,18 @@
     {
       "label": "desktop-1440-dark-team-modal",
       "ok": true,
+      "darkAttr": "dark",
       "docScrollW": 1440,
       "docClientW": 1440,
       "bodyScrollW": 1440,
       "bodyClientW": 1440,
-      "tinyTextCount": 0
+      "tinyTextCount": 0,
+      "overflowOk": true
     },
     {
       "label": "private-archives-double-confirm-release",
-      "ok": true
+      "ok": true,
+      "archAfter": 0
     },
     {
       "label": "empty-to-default-main-to-assemble",
@@ -79,18 +97,29 @@
       "label": "mobile-390-light-main",
       "ok": true,
       "docScrollW": 390,
-      "docClientW": 390
-    },
-    {
-      "label": "mobile-touch-target-ge-42",
-      "ok": true,
-      "touchBtnH": 42
+      "docClientW": 390,
+      "bodyScrollW": 390,
+      "bodyClientW": 390,
+      "tinyTextCount": 0,
+      "overflowOk": true
     },
     {
       "label": "mobile-390-dark-detail-drawer",
       "ok": true,
       "docScrollW": 390,
-      "docClientW": 390
+      "docClientW": 390,
+      "bodyScrollW": 390,
+      "bodyClientW": 390,
+      "tinyTextCount": 0,
+      "overflowOk": true
+    },
+    {
+      "label": "mobile-touch-target-ge-42",
+      "ok": true,
+      "minButtonWidth": 42,
+      "minButtonHeight": 42,
+      "badCount": 0,
+      "badSamples": []
     }
   ]
 }

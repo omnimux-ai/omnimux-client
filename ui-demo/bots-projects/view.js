@@ -543,6 +543,7 @@ function inspectorSettings(vm) {
 
 function inspector(vm, project) {
   const isProject = vm.selected?.kind === 'project'
+  const isRoom = vm.selected?.kind === 'room'
   let content = ''
   if (isProject) {
     const rows = vm.nodes.filter(node => node.kind === 'project' && node.parent === project?.id)
@@ -559,8 +560,10 @@ function inspector(vm, project) {
     content = `${tabsBar}<div class="wb-tab-panel">${body}</div>`
   }
 
-  return `<aside class="wb-detail" id="wb-detail" data-drawer-panel="detail" aria-label="${isProject ? '项目详情' : 'Bot 详情'}" ${vm.drawer === 'detail' ? 'role="dialog" aria-modal="true"' : ''}>
-    <div class="wb-panel-heading"><h2>${icon(isProject ? 'folder' : 'detail')}${isProject ? '项目详情' : 'Bot 详情'}</h2>${iconButton('drawer', 'close', 'close', '关闭详情', 'wb-close')}</div>
+  const panelTitle = isProject ? '项目详情' : (isRoom ? '群聊详情' : 'Bot 详情')
+  const panelIcon = isProject ? 'folder' : (isRoom ? 'group' : 'detail')
+  return `<aside class="wb-detail" id="wb-detail" data-drawer-panel="detail" aria-label="${panelTitle}" ${vm.drawer === 'detail' ? 'role="dialog" aria-modal="true"' : ''}>
+    <div class="wb-panel-heading"><h2>${icon(panelIcon)}${panelTitle}</h2>${iconButton('drawer', 'close', 'close', '关闭详情', 'wb-close')}</div>
     <div class="wb-detail-scroll" tabindex="0" aria-label="详情内容">${content}</div>
   </aside>`
 }

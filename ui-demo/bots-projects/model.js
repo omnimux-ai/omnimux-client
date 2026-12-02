@@ -620,10 +620,15 @@ export function createBot(state, input = {}, time = '09:45') {
   if (isFirst && isPrivate) return '首个 Bot 会自动设为 Main Bot，不能设为隐私 Bot。'
   const id = String(input.id || `bot-${Date.now().toString(36)}-${Object.keys(state.bots ?? {}).length + 1}`)
   const workDir = String(input.workDir ?? (isPrivate ? `private/${id}` : 'projects/lantern-launch')).trim()
+  const extraDirs = isPrivate ? [] : (Array.isArray(input.extraDirs) ? input.extraDirs : [])
   if (isPrivate && hasOverlapPath(state, workDir, id)) {
     return '隐私 Bot 目录不能与团队、群聊或其他 Bot 目录重叠。'
   }
-  const sectionId = isPrivate ? 'private-team' : (input.sectionId || 'content-team')
+  if (!isPrivate && hasPrivateOverlap(state, [workDir, ...extraDirs], id)) {
+    return '普通 Bot 目录不能与隐私 Bot 或隐私保护档案目录重叠。'
+  }
+  const fallbackSectionId = (state.sections ?? []).find(s => s.id !== 'private-team')?.id || 'content-team'
+  const sectionId = isPrivate ? 'private-team' : (input.sectionId || fallbackSectionId)
   if (!state.sections.some(s => s.id === sectionId)) {
     state.sections.push({ id: sectionId, label: sectionId === 'private-team' ? '独立审校' : '内容创作团队', collapsed: false })
   }
@@ -636,7 +641,7 @@ export function createBot(state, input = {}, time = '09:45') {
     model: input.model || 'default',
     effort: input.effort || 'medium',
     workDir,
-    extraDirs: isPrivate ? [] : (Array.isArray(input.extraDirs) ? input.extraDirs : []),
+    extraDirs,
     instructions: String(input.instructions ?? '按职责高质量完成团队协作。').trim(),
     private: isPrivate,
     status: 'idle',
@@ -818,21 +823,44 @@ export function addGroupTodo(state, roomId, text) {
   room.todos.push({ id: `td-${room.todos.length + 1}`, text: clean, done: false })
 }
 
-export function rememberItem(state, scope, targetId, topic, text, time = '09:58') {
+const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000
+const SECRET_PATTERNS = [
+  /\bsk-[a-zA-Z0-9_-]{12,}/,
+  /\bghp_[a-zA-Z0-9]{12,}/,
+  /\bapi[_-]?key\b/i,
+  /\bBearer\s+\S{6,}/i,
+  /\bAKIA[0-9A-Z]{8,}\b/,
+  /-----BEGIN\s+(?:[A-Z0-9]+\s+)*PRIVATE\s+KEY-----/,
+]
+
+function normalizeMemoryText(text) {
+  return String(text ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+export function rememberItem(state, scope, targetId, topic, text, time = '09:58', now = Date.now()) {
   const cleanText = String(text ?? '').trim()
   const cleanTopic = String(topic ?? '通用').trim() || '通用'
   if (!cleanText) return '记忆内容不能为空。'
-  if (/(?:sk-[a-zA-Z0-9]{12,}|ghp_[a-zA-Z0-9]{12,}|api[_-]?key)/i.test(cleanText)) {
+  if (cleanText.length > 300) return '单条记忆不能超过 300 个字符。'
+  if (SECRET_PATTERNS.some(pattern => pattern.test(cleanText))) {
     return '检测到疑似密钥或凭据，已阻止写入记忆。'
   }
-  const entry = { id: `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`, topic: cleanTopic, text: cleanText, pinned: false, updatedAt: time }
-  if (scope === 'team') {
-    state.memories.team.unshift(entry)
-  } else if (scope === 'group') {
-    ;(state.memories.groups[targetId] ??= []).unshift(entry)
-  } else {
-    ;(state.memories.bots[targetId] ??= []).unshift(entry)
+  const list = scope === 'team'
+    ? state.memories.team
+    : (scope === 'group' ? (state.memories.groups[targetId] ??= []) : (state.memories.bots[targetId] ??= []))
+  const normalized = normalizeMemoryText(cleanText)
+  if (list.some(e => normalizeMemoryText(e.text) === normalized && (now - (typeof e.ts === 'number' ? e.ts : now)) <= FOURTEEN_DAYS_MS)) {
+    return '14 天内已存在相同记忆条目，已跳过重复写入。'
   }
+  const entry = {
+    id: `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    topic: cleanTopic,
+    text: cleanText,
+    pinned: false,
+    updatedAt: time,
+    ts: now,
+  }
+  list.unshift(entry)
   state.memoryJournal.unshift({ id: `j-${state.memoryJournal.length + 1}`, scope, targetId, action: 'remember', entry, undone: false })
   return ''
 }
@@ -898,13 +926,29 @@ export function readOwnChat(state, botId, query = '') {
 }
 
 function normalizePath(p) {
-  return String(p ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  const raw = String(p ?? '').replace(/\\/g, '/').trim()
+  if (!raw) return ''
+  const stack = []
+  for (const seg of raw.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (stack.length > 0 && stack[stack.length - 1] !== '..') {
+        stack.pop()
+      } else if (!raw.startsWith('/')) {
+        stack.push('..')
+      }
+      continue
+    }
+    stack.push(seg)
+  }
+  return stack.length ? stack.join('/') : '.'
 }
 
 function pathsOverlap(a, b) {
   const pa = normalizePath(a)
   const pb = normalizePath(b)
   if (!pa || !pb) return false
+  if (pa === '.' || pb === '.') return true
   return pa === pb || pa.startsWith(`${pb}/`) || pb.startsWith(`${pa}/`)
 }
 
@@ -916,9 +960,25 @@ function hasOverlapPath(state, candidateDir, selfBotId) {
   }
   for (const room of Object.values(state.rooms ?? {})) {
     if (pathsOverlap(candidateDir, room.workDir)) return true
+    if ((room.extraDirs ?? []).some(d => pathsOverlap(candidateDir, d))) return true
   }
   for (const arch of state.privateArchives ?? []) {
     if (pathsOverlap(candidateDir, arch.workDir)) return true
+  }
+  return false
+}
+
+function hasPrivateOverlap(state, candidateDirs, selfBotId) {
+  const dirs = (Array.isArray(candidateDirs) ? candidateDirs : [candidateDirs]).filter(Boolean)
+  for (const dir of dirs) {
+    for (const bot of Object.values(state.bots ?? {})) {
+      if (bot.id === selfBotId || !bot.private) continue
+      if (pathsOverlap(dir, bot.workDir)) return true
+      if ((bot.extraDirs ?? []).some(d => pathsOverlap(dir, d))) return true
+    }
+    for (const arch of state.privateArchives ?? []) {
+      if (pathsOverlap(dir, arch.workDir)) return true
+    }
   }
   return false
 }
@@ -940,7 +1000,14 @@ export function togglePrivacy(state, botId) {
     return ''
   }
   bot.private = false
-  bot.sectionId = 'content-team'
+  const fallbackSection = (state.sections ?? []).find(s => s.id !== 'private-team')
+  if (fallbackSection) {
+    bot.sectionId = fallbackSection.id
+  } else {
+    state.sections ??= []
+    state.sections.unshift({ id: 'default-team', label: '团队成员', collapsed: false })
+    bot.sectionId = 'default-team'
+  }
   return ''
 }
 
@@ -956,7 +1023,8 @@ export function setBotEngine(state, botId, modelId) {
 export function deleteBot(state, botId, time = '09:59') {
   const bot = state.bots?.[botId]
   if (!bot) return '找不到指定 Bot。'
-  if (isMainBot(state, botId) && Object.keys(state.bots).length > 1) {
+  const remainingMains = (state.mainBotIds ?? []).filter(id => id !== botId && state.bots?.[id] && !state.bots[id].private)
+  if (isMainBot(state, botId) && Object.keys(state.bots).length > 1 && remainingMains.length === 0) {
     return '删除 Main Bot 前请先指定其他非隐私 Bot 为 Main Bot。'
   }
   if (bot.private) {

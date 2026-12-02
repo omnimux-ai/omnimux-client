@@ -884,14 +884,18 @@ body { background: var(--dsw-alias-bg-base); }
   .wb-compose-space { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
 }
 @media (max-width: 480px) {
-  .wb-window { padding: 0 8px; gap: 6px; }
-  .wb-traffic { gap: 3px; margin-right: 2px; }
-  .wb-traffic i { width: 6px; height: 6px; }
+  .wb { grid-template-rows: 52px minmax(0, 1fr); }
+  .wb-window { padding: 0 6px; gap: 4px; }
+  .wb-traffic { gap: 2px; margin-right: 1px; }
+  .wb-traffic i { width: 5px; height: 5px; }
   .wb-brand { font-size: 14px; }
   .wb-window-name { display: none; }
-  .wb-demo { gap: 3px; }
-  .wb-switch button { min-width: 42px; padding: 2px 6px; font-size: 12px; }
+  .wb-demo { gap: 2px; }
+  .wb-switch button { min-width: 42px; min-height: 42px; height: auto; padding: 2px 5px; font-size: 12px; }
+  .wb .wb-top-btn { min-width: 42px; min-height: 42px; height: auto; padding: 0 8px; justify-content: center; }
   .wb .wb-top-btn span { display: none; }
+  .wb .wb-rail :is(.wb-rail-home, .wb-rail-sample) { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+  .wb-rail-home::before { left: -3px; }
   .wb-log-heading { margin-bottom: 14px; }
   .wb-task-card { flex-wrap: wrap; }
   .wb .wb-task-card { padding: 9px; column-gap: 8px; row-gap: 6px; }
@@ -899,9 +903,39 @@ body { background: var(--dsw-alias-bg-base); }
   .wb-task-mark .wb-ico { width: 15px; height: 15px; }
   .wb-task-tail { gap: 2px; }
   .wb-mail-body p { font-size: 14px; }
-  .wb .wb-send { width: 42px; height: 42px; }
-  .wb-desktop .wb-icon-btn:not(.wb-rail-home), .wb .wb-adopt, .wb .wb-node, .wb .wb-fold, .wb .wb-btn-primary, .wb .wb-btn-secondary, .wb .wb-btn-danger, .wb .wb-mini-btn { min-height: 42px; }
-  .wb-add-session { min-height: 42px; }
+  .wb-member-chip { height: auto; min-height: 28px; }
+  .wb .wb-send { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+  .wb .wb-icon-btn,
+  .wb .wb-create,
+  .wb .wb-tree-toggle { min-width: 42px; min-height: 42px; }
+  .wb .wb-group,
+  .wb .wb-branch,
+  .wb .wb-node { height: auto; }
+  .wb .wb-adopt,
+  .wb .wb-node,
+  .wb .wb-fold,
+  .wb .wb-btn-primary,
+  .wb .wb-btn-secondary,
+  .wb .wb-btn-danger,
+  .wb .wb-btn-danger-outline,
+  .wb .wb-mini-btn,
+  .wb .wb-add-session,
+  .wb .wb-continue,
+  .wb .wb-section-head,
+  .wb .wb-popover-item,
+  .wb .wb-engine-opt { min-height: 42px; }
+  .wb .wb-adopt,
+  .wb .wb-btn-primary,
+  .wb .wb-btn-secondary,
+  .wb .wb-btn-danger,
+  .wb .wb-btn-danger-outline,
+  .wb .wb-mini-btn,
+  .wb .wb-add-session,
+  .wb .wb-continue { min-width: 42px; }
+  .wb .wb-tabs button,
+  .wb .wb-seg-bar button { height: auto; min-height: 42px; }
+  .wb .wb-chip-stop,
+  .wb .wb-link-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 42px; min-height: 42px; padding: 0 8px; }
 }
 @media (max-height: 620px) {
   .wb-chat-header { padding-top: 8px; padding-bottom: 8px; }
@@ -3401,10 +3435,15 @@ function createBot(state, input = {}, time = '09:45') {
   if (isFirst && isPrivate) return '首个 Bot 会自动设为 Main Bot，不能设为隐私 Bot。'
   const id = String(input.id || `bot-${Date.now().toString(36)}-${Object.keys(state.bots ?? {}).length + 1}`)
   const workDir = String(input.workDir ?? (isPrivate ? `private/${id}` : 'projects/lantern-launch')).trim()
+  const extraDirs = isPrivate ? [] : (Array.isArray(input.extraDirs) ? input.extraDirs : [])
   if (isPrivate && hasOverlapPath(state, workDir, id)) {
     return '隐私 Bot 目录不能与团队、群聊或其他 Bot 目录重叠。'
   }
-  const sectionId = isPrivate ? 'private-team' : (input.sectionId || 'content-team')
+  if (!isPrivate && hasPrivateOverlap(state, [workDir, ...extraDirs], id)) {
+    return '普通 Bot 目录不能与隐私 Bot 或隐私保护档案目录重叠。'
+  }
+  const fallbackSectionId = (state.sections ?? []).find(s => s.id !== 'private-team')?.id || 'content-team'
+  const sectionId = isPrivate ? 'private-team' : (input.sectionId || fallbackSectionId)
   if (!state.sections.some(s => s.id === sectionId)) {
     state.sections.push({ id: sectionId, label: sectionId === 'private-team' ? '独立审校' : '内容创作团队', collapsed: false })
   }
@@ -3417,7 +3456,7 @@ function createBot(state, input = {}, time = '09:45') {
     model: input.model || 'default',
     effort: input.effort || 'medium',
     workDir,
-    extraDirs: isPrivate ? [] : (Array.isArray(input.extraDirs) ? input.extraDirs : []),
+    extraDirs,
     instructions: String(input.instructions ?? '按职责高质量完成团队协作。').trim(),
     private: isPrivate,
     status: 'idle',
@@ -3599,21 +3638,44 @@ function addGroupTodo(state, roomId, text) {
   room.todos.push({ id: `td-${room.todos.length + 1}`, text: clean, done: false })
 }
 
-function rememberItem(state, scope, targetId, topic, text, time = '09:58') {
+const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000
+const SECRET_PATTERNS = [
+  /\bsk-[a-zA-Z0-9_-]{12,}/,
+  /\bghp_[a-zA-Z0-9]{12,}/,
+  /\bapi[_-]?key\b/i,
+  /\bBearer\s+\S{6,}/i,
+  /\bAKIA[0-9A-Z]{8,}\b/,
+  /-----BEGIN\s+(?:[A-Z0-9]+\s+)*PRIVATE\s+KEY-----/,
+]
+
+function normalizeMemoryText(text) {
+  return String(text ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function rememberItem(state, scope, targetId, topic, text, time = '09:58', now = Date.now()) {
   const cleanText = String(text ?? '').trim()
   const cleanTopic = String(topic ?? '通用').trim() || '通用'
   if (!cleanText) return '记忆内容不能为空。'
-  if (/(?:sk-[a-zA-Z0-9]{12,}|ghp_[a-zA-Z0-9]{12,}|api[_-]?key)/i.test(cleanText)) {
+  if (cleanText.length > 300) return '单条记忆不能超过 300 个字符。'
+  if (SECRET_PATTERNS.some(pattern => pattern.test(cleanText))) {
     return '检测到疑似密钥或凭据，已阻止写入记忆。'
   }
-  const entry = { id: `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`, topic: cleanTopic, text: cleanText, pinned: false, updatedAt: time }
-  if (scope === 'team') {
-    state.memories.team.unshift(entry)
-  } else if (scope === 'group') {
-    ;(state.memories.groups[targetId] ??= []).unshift(entry)
-  } else {
-    ;(state.memories.bots[targetId] ??= []).unshift(entry)
+  const list = scope === 'team'
+    ? state.memories.team
+    : (scope === 'group' ? (state.memories.groups[targetId] ??= []) : (state.memories.bots[targetId] ??= []))
+  const normalized = normalizeMemoryText(cleanText)
+  if (list.some(e => normalizeMemoryText(e.text) === normalized && (now - (typeof e.ts === 'number' ? e.ts : now)) <= FOURTEEN_DAYS_MS)) {
+    return '14 天内已存在相同记忆条目，已跳过重复写入。'
   }
+  const entry = {
+    id: `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    topic: cleanTopic,
+    text: cleanText,
+    pinned: false,
+    updatedAt: time,
+    ts: now,
+  }
+  list.unshift(entry)
   state.memoryJournal.unshift({ id: `j-${state.memoryJournal.length + 1}`, scope, targetId, action: 'remember', entry, undone: false })
   return ''
 }
@@ -3679,13 +3741,29 @@ function readOwnChat(state, botId, query = '') {
 }
 
 function normalizePath(p) {
-  return String(p ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  const raw = String(p ?? '').replace(/\\/g, '/').trim()
+  if (!raw) return ''
+  const stack = []
+  for (const seg of raw.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (stack.length > 0 && stack[stack.length - 1] !== '..') {
+        stack.pop()
+      } else if (!raw.startsWith('/')) {
+        stack.push('..')
+      }
+      continue
+    }
+    stack.push(seg)
+  }
+  return stack.length ? stack.join('/') : '.'
 }
 
 function pathsOverlap(a, b) {
   const pa = normalizePath(a)
   const pb = normalizePath(b)
   if (!pa || !pb) return false
+  if (pa === '.' || pb === '.') return true
   return pa === pb || pa.startsWith(`${pb}/`) || pb.startsWith(`${pa}/`)
 }
 
@@ -3697,9 +3775,25 @@ function hasOverlapPath(state, candidateDir, selfBotId) {
   }
   for (const room of Object.values(state.rooms ?? {})) {
     if (pathsOverlap(candidateDir, room.workDir)) return true
+    if ((room.extraDirs ?? []).some(d => pathsOverlap(candidateDir, d))) return true
   }
   for (const arch of state.privateArchives ?? []) {
     if (pathsOverlap(candidateDir, arch.workDir)) return true
+  }
+  return false
+}
+
+function hasPrivateOverlap(state, candidateDirs, selfBotId) {
+  const dirs = (Array.isArray(candidateDirs) ? candidateDirs : [candidateDirs]).filter(Boolean)
+  for (const dir of dirs) {
+    for (const bot of Object.values(state.bots ?? {})) {
+      if (bot.id === selfBotId || !bot.private) continue
+      if (pathsOverlap(dir, bot.workDir)) return true
+      if ((bot.extraDirs ?? []).some(d => pathsOverlap(dir, d))) return true
+    }
+    for (const arch of state.privateArchives ?? []) {
+      if (pathsOverlap(dir, arch.workDir)) return true
+    }
   }
   return false
 }
@@ -3721,7 +3815,14 @@ function togglePrivacy(state, botId) {
     return ''
   }
   bot.private = false
-  bot.sectionId = 'content-team'
+  const fallbackSection = (state.sections ?? []).find(s => s.id !== 'private-team')
+  if (fallbackSection) {
+    bot.sectionId = fallbackSection.id
+  } else {
+    state.sections ??= []
+    state.sections.unshift({ id: 'default-team', label: '团队成员', collapsed: false })
+    bot.sectionId = 'default-team'
+  }
   return ''
 }
 
@@ -3737,7 +3838,8 @@ function setBotEngine(state, botId, modelId) {
 function deleteBot(state, botId, time = '09:59') {
   const bot = state.bots?.[botId]
   if (!bot) return '找不到指定 Bot。'
-  if (isMainBot(state, botId) && Object.keys(state.bots).length > 1) {
+  const remainingMains = (state.mainBotIds ?? []).filter(id => id !== botId && state.bots?.[id] && !state.bots[id].private)
+  if (isMainBot(state, botId) && Object.keys(state.bots).length > 1 && remainingMains.length === 0) {
     return '删除 Main Bot 前请先指定其他非隐私 Bot 为 Main Bot。'
   }
   if (bot.private) {
@@ -4328,6 +4430,7 @@ function inspectorSettings(vm) {
 
 function inspector(vm, project) {
   const isProject = vm.selected?.kind === 'project'
+  const isRoom = vm.selected?.kind === 'room'
   let content = ''
   if (isProject) {
     const rows = vm.nodes.filter(node => node.kind === 'project' && node.parent === project?.id)
@@ -4344,8 +4447,10 @@ function inspector(vm, project) {
     content = `${tabsBar}<div class="wb-tab-panel">${body}</div>`
   }
 
-  return `<aside class="wb-detail" id="wb-detail" data-drawer-panel="detail" aria-label="${isProject ? '项目详情' : 'Bot 详情'}" ${vm.drawer === 'detail' ? 'role="dialog" aria-modal="true"' : ''}>
-    <div class="wb-panel-heading"><h2>${icon(isProject ? 'folder' : 'detail')}${isProject ? '项目详情' : 'Bot 详情'}</h2>${iconButton('drawer', 'close', 'close', '关闭详情', 'wb-close')}</div>
+  const panelTitle = isProject ? '项目详情' : (isRoom ? '群聊详情' : 'Bot 详情')
+  const panelIcon = isProject ? 'folder' : (isRoom ? 'group' : 'detail')
+  return `<aside class="wb-detail" id="wb-detail" data-drawer-panel="detail" aria-label="${panelTitle}" ${vm.drawer === 'detail' ? 'role="dialog" aria-modal="true"' : ''}>
+    <div class="wb-panel-heading"><h2>${icon(panelIcon)}${panelTitle}</h2>${iconButton('drawer', 'close', 'close', '关闭详情', 'wb-close')}</div>
     <div class="wb-detail-scroll" tabindex="0" aria-label="详情内容">${content}</div>
   </aside>`
 }
@@ -4457,6 +4562,8 @@ const transient = {
   mentionOpen: false,
   mentionQuery: '',
   mentionIndex: 0,
+  mentionAnchorCaret: null,
+  pendingDraftCaret: null,
   storageError: '',
   error: '',
 }
@@ -4546,6 +4653,7 @@ function detectMention(value, caret) {
   if (!state.selectedId?.startsWith('room:')) {
     transient.mentionOpen = false
     transient.mentionQuery = ''
+    transient.mentionAnchorCaret = null
     return
   }
   const before = value.slice(0, caret ?? value.length)
@@ -4554,23 +4662,31 @@ function detectMention(value, caret) {
     transient.mentionOpen = true
     transient.mentionQuery = m[1]
     transient.mentionIndex = 0
+    transient.mentionAnchorCaret = caret ?? value.length
   } else {
     transient.mentionOpen = false
     transient.mentionQuery = ''
+    transient.mentionAnchorCaret = null
   }
 }
 
 function insertMention(name) {
   const draft = state.drafts[state.selectedId] ?? ''
   const editor = root.querySelector('#draft')
-  const caret = editor?.selectionStart ?? draft.length
+  const caret = document.activeElement?.id === 'draft'
+    ? (editor?.selectionStart ?? draft.length)
+    : (transient.mentionAnchorCaret ?? editor?.selectionStart ?? draft.length)
   const before = draft.slice(0, caret)
   const after = draft.slice(caret)
-  const replaced = before.replace(/@[^\s@]{0,20}$/, `@${name} `)
-  const next = replaced.includes(`@${name} `) ? replaced + after : `${before}${before && !before.endsWith(' ') ? ' ' : ''}@${name} ${after}`
-  state.drafts[state.selectedId] = next
+  const prefix = /@[^\s@]{0,20}$/.test(before)
+    ? before.replace(/@[^\s@]{0,20}$/, `@${name} `)
+    : `${before}${before && !before.endsWith(' ') ? ' ' : ''}@${name} `
+  state.drafts[state.selectedId] = prefix + after
   transient.mentionOpen = false
   transient.mentionQuery = ''
+  transient.mentionIndex = 0
+  transient.mentionAnchorCaret = null
+  transient.pendingDraftCaret = prefix.length
 }
 
 function act(action, id = '') {
@@ -4617,11 +4733,15 @@ function act(action, id = '') {
       transient.mentionOpen = false
       transient.error = sendDraft(state, time)
       break
-    case 'trigger-mention':
+    case 'trigger-mention': {
+      const editor = root.querySelector('#draft')
+      const draft = state.drafts[state.selectedId] ?? ''
       transient.mentionOpen = !transient.mentionOpen
       transient.mentionQuery = ''
       transient.mentionIndex = 0
+      transient.mentionAnchorCaret = transient.mentionOpen ? (editor?.selectionStart ?? draft.length) : null
       break
+    }
     case 'pick-mention':
       insertMention(id)
       break
@@ -4751,6 +4871,11 @@ function act(action, id = '') {
   else focus = findButton(action, id)
   if (!focus && oldDrawer) focus = drawerFocus()[0]
   focus?.focus({ preventScroll: true })
+  if (action === 'pick-mention' && focus?.id === 'draft') {
+    const pos = transient.pendingDraftCaret ?? focus.value.length
+    transient.pendingDraftCaret = null
+    focus.setSelectionRange(pos, pos)
+  }
 }
 
 root.addEventListener('click', event => {
@@ -4805,18 +4930,28 @@ root.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229) return
   if (transient.mentionOpen && event.target.id === 'draft') {
     const items = [...root.querySelectorAll('.wb-popover-item')]
+    const start = event.target.selectionStart ?? event.target.value.length
+    const end = event.target.selectionEnd ?? start
     if (event.key === 'ArrowDown' && items.length) {
       event.preventDefault()
       transient.mentionIndex = (transient.mentionIndex + 1) % items.length
       paint()
-      root.querySelector('#draft')?.focus()
+      const editor = root.querySelector('#draft')
+      if (editor) {
+        editor.focus()
+        editor.setSelectionRange(start, end)
+      }
       return
     }
     if (event.key === 'ArrowUp' && items.length) {
       event.preventDefault()
       transient.mentionIndex = (transient.mentionIndex - 1 + items.length) % items.length
       paint()
-      root.querySelector('#draft')?.focus()
+      const editor = root.querySelector('#draft')
+      if (editor) {
+        editor.focus()
+        editor.setSelectionRange(start, end)
+      }
       return
     }
     if (event.key === 'Enter' && items.length) {
@@ -4828,8 +4963,13 @@ root.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
       event.preventDefault()
       transient.mentionOpen = false
+      transient.mentionAnchorCaret = null
       paint()
-      root.querySelector('#draft')?.focus()
+      const editor = root.querySelector('#draft')
+      if (editor) {
+        editor.focus()
+        editor.setSelectionRange(start, end)
+      }
       return
     }
   }

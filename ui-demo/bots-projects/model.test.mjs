@@ -29,6 +29,7 @@ import {
   releasePrivateArchive,
 } from './model.js'
 import { resolveLogicalSession, threadCurrentOfPart, logicalAddressOf } from './vendor/threads.js'
+import { renderWorkbench } from './view.js'
 
 const time = '10:00'
 
@@ -208,4 +209,54 @@ test('privacy invariants, privateArchives retention on delete, double-confirm re
   assert.equal(state.bots.visual.model, 'local-codex-cli')
   assert.equal(nextPart(state, time, 'visual'), '')
   assert.equal(state.threads.bots.visual.segments.length, 1)
+})
+
+test('rememberItem enforces 300-char limit, 14-day duplicate guard, and expanded secret filters', () => {
+  const state = createDemo()
+  const baseNow = 1_700_000_000_000
+
+  assert.ok(rememberItem(state, 'team', 'team', '超长', '测'.repeat(301), time, baseNow))
+  assert.equal(rememberItem(state, 'team', 'team', '边界', '测'.repeat(300), time, baseNow), '')
+
+  assert.ok(rememberItem(state, 'team', 'team', '重复', state.memories.team[0].text, time, baseNow + 1000))
+  assert.equal(rememberItem(state, 'team', 'team', '独特', '首屏 3 秒先点亮营灯', time, baseNow), '')
+  assert.ok(rememberItem(state, 'team', 'team', '重复', '  首屏 3 秒先点亮营灯  ', time, baseNow + 13 * 24 * 60 * 60 * 1000))
+  assert.equal(rememberItem(state, 'team', 'team', '过期后可写', '首屏 3 秒先点亮营灯', time, baseNow + 15 * 24 * 60 * 60 * 1000), '')
+
+  const bearerToken = ['Bearer', 'sampleTokenValue12345'].join(' ')
+  const awsKey = ['AKIA', 'IOSFODNN7EXAMPLE'].join('')
+  const pemHeader = ['-----BEGIN', 'RSA', 'PRIVATE', 'KEY-----'].join(' ')
+  assert.ok(rememberItem(state, 'team', 'team', '凭证1', `Authorization: ${bearerToken}`, time, baseNow))
+  assert.ok(rememberItem(state, 'team', 'team', '凭证2', `aws=${awsKey}`, time, baseNow))
+  assert.ok(rememberItem(state, 'team', 'team', '凭证3', pemHeader, time, baseNow))
+})
+
+test('path overlap resolves .. segments, checks room.extraDirs, and enforces bidirectional private isolation', () => {
+  const state = createDemo()
+  assert.ok(createBot(state, { name: '穿透隐私', role: '审校', private: true, workDir: 'private/other/../legal-review' }, time))
+  assert.ok(createBot(state, { name: '群额外目录重叠', role: '审校', private: true, workDir: './projects/media-library/sub' }, time))
+
+  assert.ok(createBot(state, { name: '越权普通Bot', role: '分析', private: false, workDir: 'private/legal-review' }, time))
+  assert.ok(createBot(state, { name: '越权额外目录', role: '分析', private: false, workDir: 'projects/ok', extraDirs: ['private/other/../legacy-legal'] }, time))
+  assert.equal(createBot(state, { name: '合规普通Bot', role: '分析', private: false, workDir: 'projects/analytics' }, time), '')
+})
+
+test('multi-Main Bot deletion, dynamic togglePrivacy fallback section, and room detail heading', () => {
+  const state = createDemo()
+  assert.equal(createBot(state, { id: 'co-main', name: '联合主编', role: '主编', isMain: true, workDir: 'projects/lantern-launch' }, time), '')
+  assert.equal(isMainBot(state, 'co-main'), true)
+  assert.equal(deleteBot(state, 'co-main', time), '')
+  assert.equal(isMainBot(state, 'editor'), true)
+  assert.ok(deleteBot(state, 'editor', time))
+
+  state.sections = [{ id: 'ops-team', label: '运营团队', collapsed: false }, { id: 'private-team', label: '独立审校', collapsed: false }]
+  assert.equal(togglePrivacy(state, 'legal'), '')
+  assert.equal(state.bots.legal.private, false)
+  assert.equal(state.bots.legal.sectionId, 'ops-team')
+
+  selectNode(state, 'room:room-launch')
+  const fakeRoot = { innerHTML: '' }
+  renderWorkbench(fakeRoot, viewModel(state))
+  assert.match(fakeRoot.innerHTML, /群聊详情/)
+  assert.doesNotMatch(fakeRoot.innerHTML, /<h2>.*Bot 详情<\/h2>/)
 })

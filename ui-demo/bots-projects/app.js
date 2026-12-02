@@ -38,6 +38,8 @@ const transient = {
   mentionOpen: false,
   mentionQuery: '',
   mentionIndex: 0,
+  mentionAnchorCaret: null,
+  pendingDraftCaret: null,
   storageError: '',
   error: '',
 }
@@ -127,6 +129,7 @@ function detectMention(value, caret) {
   if (!state.selectedId?.startsWith('room:')) {
     transient.mentionOpen = false
     transient.mentionQuery = ''
+    transient.mentionAnchorCaret = null
     return
   }
   const before = value.slice(0, caret ?? value.length)
@@ -135,23 +138,31 @@ function detectMention(value, caret) {
     transient.mentionOpen = true
     transient.mentionQuery = m[1]
     transient.mentionIndex = 0
+    transient.mentionAnchorCaret = caret ?? value.length
   } else {
     transient.mentionOpen = false
     transient.mentionQuery = ''
+    transient.mentionAnchorCaret = null
   }
 }
 
 function insertMention(name) {
   const draft = state.drafts[state.selectedId] ?? ''
   const editor = root.querySelector('#draft')
-  const caret = editor?.selectionStart ?? draft.length
+  const caret = document.activeElement?.id === 'draft'
+    ? (editor?.selectionStart ?? draft.length)
+    : (transient.mentionAnchorCaret ?? editor?.selectionStart ?? draft.length)
   const before = draft.slice(0, caret)
   const after = draft.slice(caret)
-  const replaced = before.replace(/@[^\s@]{0,20}$/, `@${name} `)
-  const next = replaced.includes(`@${name} `) ? replaced + after : `${before}${before && !before.endsWith(' ') ? ' ' : ''}@${name} ${after}`
-  state.drafts[state.selectedId] = next
+  const prefix = /@[^\s@]{0,20}$/.test(before)
+    ? before.replace(/@[^\s@]{0,20}$/, `@${name} `)
+    : `${before}${before && !before.endsWith(' ') ? ' ' : ''}@${name} `
+  state.drafts[state.selectedId] = prefix + after
   transient.mentionOpen = false
   transient.mentionQuery = ''
+  transient.mentionIndex = 0
+  transient.mentionAnchorCaret = null
+  transient.pendingDraftCaret = prefix.length
 }
 
 function act(action, id = '') {
@@ -198,11 +209,15 @@ function act(action, id = '') {
       transient.mentionOpen = false
       transient.error = sendDraft(state, time)
       break
-    case 'trigger-mention':
+    case 'trigger-mention': {
+      const editor = root.querySelector('#draft')
+      const draft = state.drafts[state.selectedId] ?? ''
       transient.mentionOpen = !transient.mentionOpen
       transient.mentionQuery = ''
       transient.mentionIndex = 0
+      transient.mentionAnchorCaret = transient.mentionOpen ? (editor?.selectionStart ?? draft.length) : null
       break
+    }
     case 'pick-mention':
       insertMention(id)
       break
@@ -332,6 +347,11 @@ function act(action, id = '') {
   else focus = findButton(action, id)
   if (!focus && oldDrawer) focus = drawerFocus()[0]
   focus?.focus({ preventScroll: true })
+  if (action === 'pick-mention' && focus?.id === 'draft') {
+    const pos = transient.pendingDraftCaret ?? focus.value.length
+    transient.pendingDraftCaret = null
+    focus.setSelectionRange(pos, pos)
+  }
 }
 
 root.addEventListener('click', event => {
@@ -386,18 +406,28 @@ root.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229) return
   if (transient.mentionOpen && event.target.id === 'draft') {
     const items = [...root.querySelectorAll('.wb-popover-item')]
+    const start = event.target.selectionStart ?? event.target.value.length
+    const end = event.target.selectionEnd ?? start
     if (event.key === 'ArrowDown' && items.length) {
       event.preventDefault()
       transient.mentionIndex = (transient.mentionIndex + 1) % items.length
       paint()
-      root.querySelector('#draft')?.focus()
+      const editor = root.querySelector('#draft')
+      if (editor) {
+        editor.focus()
+        editor.setSelectionRange(start, end)
+      }
       return
     }
     if (event.key === 'ArrowUp' && items.length) {
       event.preventDefault()
       transient.mentionIndex = (transient.mentionIndex - 1 + items.length) % items.length
       paint()
-      root.querySelector('#draft')?.focus()
+      const editor = root.querySelector('#draft')
+      if (editor) {
+        editor.focus()
+        editor.setSelectionRange(start, end)
+      }
       return
     }
     if (event.key === 'Enter' && items.length) {
@@ -409,8 +439,13 @@ root.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
       event.preventDefault()
       transient.mentionOpen = false
+      transient.mentionAnchorCaret = null
       paint()
-      root.querySelector('#draft')?.focus()
+      const editor = root.querySelector('#draft')
+      if (editor) {
+        editor.focus()
+        editor.setSelectionRange(start, end)
+      }
       return
     }
   }
