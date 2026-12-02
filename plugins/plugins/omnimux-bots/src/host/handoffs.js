@@ -635,6 +635,18 @@ export function createHandoffsService(ctx, {
       },
     })
     whole.delete(work.workId)
+    if (res.settled) {
+      scheduler?.notifyWorkSettled?.({ outcome: 'stopped', ...res })
+      for (const childId of res.stoppedChildren ?? []) {
+        const childWork = db.getWork(childId)
+        scheduler?.notifyWorkSettled?.({
+          outcome: 'stopped',
+          workId: childId,
+          status: childWork?.status ?? 'stopped',
+          work: childWork,
+        })
+      }
+    }
     if (res.wokenParents?.length > 0 || res.wokenAskers?.length > 0) {
       void scheduler?.kickScheduler?.().catch(() => {})
     }
@@ -677,6 +689,10 @@ export function createHandoffsService(ctx, {
     if (TERMINAL_STATUSES.has(found.status)) return { cancelled: false, workId: found.workId }
     const snap = cancelWork(found.workId, { reason, by: 'user', cascadeChildren: true })
     await scheduler?.abortWorkExecution?.(found.workId, { reason, by: 'user', cascadeChildren: true }).catch(() => {})
+    for (const childId of snap?.stoppedChildren ?? []) {
+      await scheduler?.abortWorkExecution?.(childId, { reason, by: 'user', cascadeChildren: false }).catch(() => {})
+    }
+    await getBotTasks?.()?.flushSettled?.()
     onStateChanged?.()
     return { cancelled: Boolean(snap), ...(snap ?? { workId: found.workId }) }
   }
@@ -788,13 +804,20 @@ export function createHandoffsService(ctx, {
     const stoppedIds = []
     for (const work of active) {
       if (work.originKind === 'request_dedup') continue
-      db.stopWork(work.workId, { reason: 'Bot was deleted', by: botId, cascadeChildren: false })
+      const res = db.stopWork(work.workId, { reason: 'Bot was deleted', by: botId, cascadeChildren: false })
+      if (res.settled) scheduler?.notifyWorkSettled?.({ outcome: 'stopped', ...res })
       stoppedIds.push(work.workId)
     }
     const outgoingCalls = db.listCalls({ status: 'open', limit: 500 })
       .filter(call => call.callerBotId === botId && call.calleeBotId !== botId)
     for (const call of outgoingCalls) {
-      cancelWork(call.childWorkId, { by: botId, reason: 'The calling Bot was deleted.' })
+      const snap = cancelWork(call.childWorkId, { by: botId, reason: 'The calling Bot was deleted.' })
+      if (snap) {
+        void scheduler?.abortWorkExecution?.(call.childWorkId, { reason: 'The calling Bot was deleted.', by: botId, cascadeChildren: false }).catch(() => {})
+        for (const childId of snap.stoppedChildren ?? []) {
+          void scheduler?.abortWorkExecution?.(childId, { reason: 'The calling Bot was deleted.', by: botId, cascadeChildren: false }).catch(() => {})
+        }
+      }
     }
     void scheduler?.kickScheduler?.().catch(() => {})
     return stoppedIds
@@ -1323,6 +1346,9 @@ export function createHandoffsService(ctx, {
         if (!snap) continue
         cancelledRefs.push(snap.ref ? `#${snap.ref}` : snap.id)
         await scheduler?.abortWorkExecution?.(item.id, { reason, by: sender.id, cascadeChildren: true }).catch(() => {})
+        for (const childId of snap.stoppedChildren ?? []) {
+          await scheduler?.abortWorkExecution?.(childId, { reason, by: sender.id, cascadeChildren: false }).catch(() => {})
+        }
         if (snap.to && botOf?.(snap.to) && snap.state !== 'paused') {
           const noteText = reason || `Work ${snap.ref ? `#${snap.ref} ` : ''}was cancelled.`
           scheduler?.dispatchNote?.(
@@ -1337,6 +1363,7 @@ export function createHandoffsService(ctx, {
           )
         }
       }
+      await getBotTasks?.()?.flushSettled?.()
       void scheduler?.kickScheduler?.().catch(() => {})
       onStateChanged?.()
       return `Cancelled ${cancelledRefs.join(', ')} silently. Target Bot was not woken.`

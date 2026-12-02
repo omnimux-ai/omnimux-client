@@ -241,9 +241,18 @@ export function createScheduler(ctx, {
   const isReadOnly = () => Boolean(readOnly || isQuarantined?.() || !lock.owns())
   const isStopped = () => disposed || !coordDb || coordDb.isClosed?.() || isReadOnly()
 
-  const emitWorkSettled = (payload) => {
+  const emitWorkSettled = (payload = {}) => {
+    if (disposed) return
+    const work = payload.work
+    const workId = payload.workId ?? work?.workId
+    const status = payload.status ?? work?.status ?? payload.outcome
+    const normalized = {
+      ...payload,
+      ...(workId !== undefined ? { workId } : {}),
+      ...(status !== undefined ? { status } : {}),
+    }
     for (const listener of workSettledListeners) {
-      try { listener(payload) } catch (err) { warn('omnimux-bots: work settled listener failed', err) }
+      try { listener(normalized) } catch (err) { warn('omnimux-bots: work settled listener failed', err) }
     }
   }
 
@@ -1339,7 +1348,18 @@ export function createScheduler(ctx, {
       if (existing) {
         sessionId ??= resolveLogicalSession?.(existing.logicalAddress) ?? existing.sessionId
         settledResult = coordDb.stopWork(workId, { reason, by, cascadeChildren })
-        if (settledResult.settled) emitWorkSettled({ outcome: 'stopped', ...settledResult })
+        if (settledResult.settled) {
+          emitWorkSettled({ outcome: 'stopped', ...settledResult })
+          for (const childId of settledResult.stoppedChildren ?? []) {
+            const childWork = coordDb.getWork(childId)
+            emitWorkSettled({
+              outcome: 'stopped',
+              workId: childId,
+              status: childWork?.status ?? 'stopped',
+              work: childWork,
+            })
+          }
+        }
       }
     }
 
@@ -1372,6 +1392,10 @@ export function createScheduler(ctx, {
           }
         }
       }
+    }
+
+    for (const childId of settledResult?.stoppedChildren ?? []) {
+      await abortWorkExecution(childId, { reason, by, cascadeChildren: false }).catch(() => {})
     }
 
     queueMicrotask(() => { void kickScheduler() })
@@ -1422,6 +1446,7 @@ export function createScheduler(ctx, {
     adoptLiveWork,
     abortWorkExecution,
     addWorkSettledListener,
+    notifyWorkSettled: emitWorkSettled,
     close,
   }
 }

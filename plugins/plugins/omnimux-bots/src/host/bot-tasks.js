@@ -112,6 +112,8 @@ export function createBotTasksService(ctx, {
   const claimedAutoHandoffMsgs = new Map()
   const pendingStripAutoHandoffMsgs = new Map()
   const strippedEmptyTurnSessions = new Map()
+  const turnEndDepth = new Map()
+  const pendingReconciles = new Set()
   const replacedIds = new Set()
   const skipInterceptIds = new Set()
   const startCallMemo = new Map()
@@ -856,24 +858,30 @@ export function createBotTasksService(ctx, {
       && w.originKind !== 'request_dedup'
       && w.meta?.deliverTo !== 'user',
     )
+    const isNonTerminalPeer = w => isPeerCandidate(w) && !TERMINAL_TASK_STATUSES.has(w.status)
+
+    let firstTerminalHint
     for (const candidateId of hintWorkIds) {
       if (typeof candidateId !== 'string' || candidateId === '' || candidateId.startsWith('fg:')) continue
       const w = db.getWork(candidateId)
-      if (isPeerCandidate(w)) return w
+      if (isNonTerminalPeer(w)) return w
+      if (firstTerminalHint === undefined && isPeerCandidate(w)) {
+        firstTerminalHint = w
+      }
     }
     if (typeof botId === 'string' && botId !== '') {
       const activeForBot = db.listWorks({ botId, activeOnly: true, limit: 200 })
-      const hit = activeForBot.find(w => isPeerCandidate(w) && w.sessionId === sessionId)
+      const hit = activeForBot.find(w => isNonTerminalPeer(w) && w.sessionId === sessionId)
       if (hit) return hit
     }
     const activeAll = db.listWorks({ activeOnly: true, limit: 200 })
-    const anyHit = activeAll.find(w => isPeerCandidate(w) && w.sessionId === sessionId)
+    const anyHit = activeAll.find(w => isNonTerminalPeer(w) && w.sessionId === sessionId)
     if (anyHit) return anyHit
     const bySess = db.getWorkBySessionId(sessionId)
-    if (isPeerCandidate(bySess) && !TERMINAL_TASK_STATUSES.has(bySess.status)) {
+    if (isNonTerminalPeer(bySess)) {
       return bySess
     }
-    return undefined
+    return firstTerminalHint
   }
 
   function mustIsolateHiddenWork(bot, sessionId) {
@@ -1247,12 +1255,81 @@ export function createBotTasksService(ctx, {
       const reason = event.data?.reason
       if (reason?.kind === 'aborted' && reason.reason?.kind === 'disposed') return
 
+      turnEndDepth.set(id, (turnEndDepth.get(id) ?? 0) + 1)
       queueMicrotask(() => {
         void handleTaskTurnEnd(found.bot, found.task, reason, { strippedEmptyTurn })
           .catch(err => warn('omnimux-bots: handleTaskTurnEnd failed', err))
+          .finally(() => {
+            const left = (turnEndDepth.get(id) ?? 1) - 1
+            if (left <= 0) turnEndDepth.delete(id)
+            else turnEndDepth.set(id, left)
+          })
       })
     })
     : () => {}
+
+  async function reconcileSettledWork(event = {}) {
+    if (disposed) return
+    const settledWorkId = event.workId ?? event.work?.workId
+    if (typeof settledWorkId !== 'string' || settledWorkId === '') return
+    const rawStatus = event.status ?? event.work?.status ?? event.outcome
+    const terminalStatus = rawStatus === 'completed' || rawStatus === 'done'
+      ? 'done'
+      : (rawStatus === 'failed'
+          ? 'failed'
+          : (rawStatus === 'stopped' || rawStatus === 'cancelled' ? 'stopped' : undefined))
+    if (!terminalStatus || !TERMINAL_TASK_STATUSES.has(terminalStatus)) return
+
+    const state = getState?.()
+    if (!state?.bots) return
+
+    const matches = []
+    for (const bot of Object.values(state.bots)) {
+      if (!bot) continue
+      for (const task of bot.tasks ?? []) {
+        if (!task || !ACTIVE_TASK_STATUSES.has(task.status)) continue
+        if (task.origin !== 'fg-handoff' && task.origin !== 'bot-handoff' && task.origin !== 'task') continue
+        if (taskWorkIdOf(task) !== settledWorkId) continue
+        matches.push({ bot, task })
+      }
+    }
+
+    for (const { bot, task } of matches) {
+      if (disposed || settling.has(task.id) || delivering.has(task.id)) continue
+      const sid = task.sessionId
+      if (sid && (turnEndDepth.get(sid) ?? 0) > 0) continue
+      if (sid && scheduler?.isLiveTurn?.(sid)) continue
+      if (sid && scheduler?.activeClaims?.has(sid) && ctx.agents?.get?.(sid)?.status === 'running') continue
+
+      const work = event.work ?? (hasCoordDb() ? coordDb().getWork(settledWorkId) : undefined)
+      const text = terminalStatus === 'done' ? (work?.resultSummary ?? '') : ''
+      const error = terminalStatus !== 'done'
+        ? (work?.error?.message ?? (terminalStatus === 'stopped' ? 'Stopped' : 'Failed'))
+        : undefined
+      await settleTask(bot, task, terminalStatus, {
+        text,
+        error,
+        notifyForeground: false,
+        settleWork: false,
+      })
+      if (sid) approvals?.cancelApprovalsForSession?.(sid)
+    }
+  }
+
+  const offWorkSettled = scheduler?.addWorkSettledListener?.((event = {}) => {
+    if (disposed) return
+    const p = Promise.resolve()
+      .then(() => reconcileSettledWork(event))
+      .catch(err => warn('omnimux-bots: reconcileSettledWork failed', err))
+      .finally(() => { pendingReconciles.delete(p) })
+    pendingReconciles.add(p)
+  })
+
+  async function flushSettled() {
+    while (pendingReconciles.size > 0) {
+      await Promise.allSettled([...pendingReconciles])
+    }
+  }
 
   async function handleTaskTurnEnd(bot, task, reason, { strippedEmptyTurn = false } = {}) {
     if (disposed || settling.has(task.id) || delivering.has(task.id)) return
@@ -1627,6 +1704,7 @@ export function createBotTasksService(ctx, {
   function close() {
     if (disposed) return
     disposed = true
+    offWorkSettled?.()
     offInboxInserted()
     offInboxClaimed()
     offAutoHandoffPreStep()
@@ -1638,6 +1716,7 @@ export function createBotTasksService(ctx, {
     claimedAutoHandoffMsgs.clear()
     pendingStripAutoHandoffMsgs.clear()
     strippedEmptyTurnSessions.clear()
+    turnEndDepth.clear()
     replacedIds.clear()
     skipInterceptIds.clear()
     startCallMemo.clear()
@@ -1655,6 +1734,7 @@ export function createBotTasksService(ctx, {
     mustIsolateHiddenWork,
     moveForegroundToBackground,
     reconcileTasksAfterRestart,
+    flushSettled,
     tasksView,
     readTaskReportContent,
     taskBySession,

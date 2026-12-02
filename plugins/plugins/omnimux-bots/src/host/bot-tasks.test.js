@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { createApprovalsService } from './approvals.js'
 import { createBotTasksService } from './bot-tasks.js'
 import { createHandoffsService } from './handoffs.js'
 import { createScheduler } from './scheduler.js'
@@ -1123,4 +1124,643 @@ test('auto fg-handoff preserves peer workId across Turn 1 ask_back ending during
   assert.equal(w2Done.status, 'done')
   assert.equal(w2Done.resultSummary, 'Real W2 reply')
   assert.equal(state.bots['bot-worker'].tasks.find(tk => tk.id === movedTask2.id).status, 'done')
+})
+
+test('cancelling parked waiting work reconciles fg-handoff movedTask, bot-handoff task, cascade-stopped children, and pending approvals without a live turn (1G & 1I)', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-tasks-cancel-parked-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const dshHome = join(root, 'dsh')
+  const teamDir = join(root, 'team')
+  const teamDirB = join(root, 'team-b')
+  for (const d of [dshHome, teamDir, teamDirB]) mkdirSync(d, { recursive: true })
+
+  const handlers = new Map()
+  const sessions = new Map()
+  const agents = new Map()
+  const tools = new Map()
+  let seq = 0
+
+  const emitEvent = (session, type, data) => {
+    const event = Object.freeze({ seq: session.events.length, type, data })
+    for (const fn of handlers.get('session/event') ?? []) fn(session, event)
+    for (const fn of handlers.get('internal/dispatch') ?? []) fn('emit', 'session/event', [session, event])
+    session.events.push(event)
+  }
+
+  const createDshInbox = (agentRef) => ({
+    nextTurn: [],
+    nextStep: [],
+    claim(target, turn) {
+      const claimed = this.nextStep.splice(0, this.nextStep.length)
+      if (target === 'next-turn' && this.nextTurn.length > 0) {
+        claimed.push(...this.nextTurn.splice(0, 1))
+      }
+      for (const message of claimed) {
+        for (const fn of handlers.get('agent/inbox/claimed') ?? []) {
+          fn({ agent: agentRef(), message, turn })
+        }
+      }
+      return claimed
+    },
+    insert(target, message) {
+      if (target === 'next-step') this.nextStep.push(message)
+      else this.nextTurn.push(message)
+      for (const fn of handlers.get('agent/inbox/inserted') ?? []) {
+        fn({ agent: agentRef(), message })
+      }
+    },
+    remove(id) {
+      for (const bucket of [this.nextStep, this.nextTurn]) {
+        const idx = bucket.findIndex(m => m.id === id)
+        if (idx !== -1) {
+          bucket.splice(idx, 1)
+          return true
+        }
+      }
+      return false
+    },
+  })
+
+  const makeBotSession = (id) => {
+    const s = { id, header: { id, cwd: teamDir, isSeeded: false }, events: [] }
+    sessions.set(id, s)
+    let a
+    a = { id, session: s, status: 'idle', inbox: createDshInbox(() => a), cancel() {} }
+    agents.set(id, a)
+    return { s, a }
+  }
+  makeBotSession('sess-caller')
+  makeBotSession('sess-worker-a')
+  makeBotSession('sess-worker-b')
+
+  let state = {
+    revision: 1,
+    bots: {
+      'bot-caller': { id: 'bot-caller', name: 'CallerB', workspaceId: 'ws-team', workDir: teamDir, sessionId: 'sess-caller', tasks: [], segments: [] },
+      'bot-a': { id: 'bot-a', name: 'WorkerA', workspaceId: 'ws-team', workDir: teamDir, sessionId: 'sess-worker-a', tasks: [], segments: [] },
+      'bot-b': { id: 'bot-b', name: 'WorkerB', workDir: teamDirB, sessionId: 'sess-worker-b', tasks: [], segments: [] },
+    },
+    rooms: {},
+    operations: {},
+    completedMoveOps: {},
+  }
+  let owned = indexSessions(state)
+
+  const ctx = {
+    on(event, fn, opts) {
+      const list = handlers.get(event) ?? []
+      if (opts?.prepend) list.unshift(fn)
+      else list.push(fn)
+      handlers.set(event, list)
+      return () => { handlers.set(event, (handlers.get(event) ?? []).filter(x => x !== fn)) }
+    },
+    tools: {
+      register(def, opts) {
+        tools.set(def.name, { def, opts })
+        return () => tools.delete(def.name)
+      },
+    },
+    agents: { get: id => agents.get(id), list: () => [...agents.values()] },
+    sessions: { get: id => sessions.get(id), async flush() { return true } },
+    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    get: () => undefined,
+    sessionQuery: {
+      async observeSession(id) {
+        const s = sessions.get(id)
+        if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+        return { ...structuredClone(s), source: 'live', inheritedEventCount: 0, [Symbol.dispose]() {} }
+      },
+    },
+    sessionController: {
+      async create({ sessionId, cwd }) {
+        const s = { id: sessionId, header: { id: sessionId, cwd: cwd ?? teamDir, isSeeded: false }, events: [] }
+        sessions.set(sessionId, s)
+        let a
+        a = { id: sessionId, session: s, status: 'idle', inbox: createDshInbox(() => a), cancel() {} }
+        agents.set(sessionId, a)
+        return { sessionId }
+      },
+      async fork({ sessionId }) {
+        const forkedId = `sess-fork-${++seq}`
+        const s = { id: forkedId, header: { id: forkedId, cwd: teamDir, isSeeded: true }, events: [...(sessions.get(sessionId)?.events ?? [])] }
+        sessions.set(forkedId, s)
+        let a
+        a = { id: forkedId, session: s, status: 'idle', inbox: createDshInbox(() => a), cancel() {} }
+        agents.set(forkedId, a)
+        return { sessionId: forkedId }
+      },
+      async resolveAgent(id) { return { agent: agents.get(id) } },
+      async rename() {},
+      async prompt(input) {
+        const a = agents.get(input.sessionId)
+        const msg = { id: input.requestId, role: 'user', content: input.content, source: input.source }
+        a?.inbox.insert(input.mode === 'steer' ? 'next-step' : 'next-turn', msg)
+        return { accepted: true }
+      },
+    },
+    logger: { warn() {} },
+  }
+
+  const inputBlocked = sid => Boolean(owned.get(sid)?.blocked)
+  const resolveLogical = (addr) => {
+    if (addr?.startsWith('foreground:')) return state.bots[addr.slice('foreground:'.length)]?.sessionId
+    if (addr?.startsWith('task:')) {
+      const tid = addr.slice('task:'.length)
+      for (const b of Object.values(state.bots)) {
+        const found = b.tasks.find(x => x.id === tid || x.workId === tid)
+        if (found) return found.status === 'done' || found.status === 'failed' || found.status === 'stopped' ? undefined : found.sessionId
+      }
+    }
+    return undefined
+  }
+
+  let scheduler
+  let handoffs
+  let botTasks
+  const approvals = createApprovalsService(ctx, {
+    ownerOf: sid => owned.get(sid),
+    getCoordDb: () => scheduler?.coordDb,
+    getReadOnly: () => scheduler?.isReadOnly?.() === true,
+  })
+  t.after(() => approvals.close())
+
+  scheduler = createScheduler(ctx, {
+    dshHome,
+    getState: () => state,
+    botOf: id => state.bots[id],
+    chatOf: id => state.bots[id]?.sessionId,
+    teamDirOf: () => teamDir,
+    resolveLogicalSession: resolveLogical,
+    inputBlocked,
+    waitsForApproval: sid => approvals.waitsForApproval(sid),
+    approvalsView: () => approvals.approvalsView(),
+    answerText: (workId, reply, name) => handoffs.answerText(workId, reply, name),
+    keepResultFile: (id, text) => handoffs.keepResultFile(id, text),
+  })
+  t.after(() => scheduler.close())
+
+  handoffs = createHandoffsService(ctx, {
+    dshHome,
+    getState: () => state,
+    ownerOf: sid => owned.get(sid),
+    botOf: id => state.bots[id],
+    roster: {
+      isMain: id => id === 'bot-caller',
+      resolveBotRef: ref => Object.values(state.bots).find(b => b.id === ref || b.name === ref),
+    },
+    scheduler,
+    getBotTasks: () => botTasks,
+    resolveLogicalSession: resolveLogical,
+    teamDirOf: () => teamDir,
+  })
+  t.after(() => handoffs.close())
+
+  botTasks = createBotTasksService(ctx, {
+    dshHome,
+    getState: () => state,
+    async commitState(next) {
+      state = next
+      owned = indexSessions(state)
+    },
+    ownerOf: sid => owned.get(sid),
+    botOf: id => state.bots[id],
+    scheduler,
+    handoffs,
+    approvals,
+    getTeamDir: () => teamDir,
+    mintId: kind => `${kind}-${++seq}`,
+  })
+  t.after(() => botTasks.close())
+
+  const delegateTool = tools.get('omnimux_bot_delegate').def
+  const askBackTool = tools.get('omnimux_bot_ask_back').def
+  const cancelWorkTool = tools.get('omnimux_bot_cancel_work').def
+
+  // --- (i) 1G: fg-handoff movedTask parked in 'waiting_work' cancelled via omnimux_bot_cancel_work ---
+  const oldFgA = state.bots['bot-a'].sessionId
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1G', request_id: 'req-1g' }, { agent: agents.get('sess-caller'), callId: 'c-1g-del' })
+  const w1 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.kind === 'task')
+  assert.ok(w1)
+
+  const a1 = agents.get(oldFgA)
+  const s1 = sessions.get(oldFgA)
+  const c1 = a1.inbox.claim('next-turn', 1)
+  emitEvent(s1, 'turn/start', { turn: 1 })
+  emitEvent(s1, 'user/message', { source: c1[0].source })
+  await askBackTool.execute({ question: 'Need format for 1G' }, { agent: a1, callId: 'c-1g-ask', concludeTurn() {} })
+  emitEvent(s1, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  assert.equal(scheduler.coordDb.getWork(w1.workId).status, 'waiting')
+
+  const moveRes = await botTasks.moveForegroundToBackground({ botId: 'bot-a', expectedSessionId: oldFgA, operationId: 'op-1g' })
+  const movedTask = state.bots['bot-a'].tasks.find(tk => tk.id === moveRes.taskId)
+  assert.equal(movedTask.workId, w1.workId)
+  assert.equal(movedTask.status, 'waiting_work')
+  assert.equal(owned.get(oldFgA)?.blocked, false)
+
+  // Open a pending hidden approval on movedTask.sessionId to verify it gets cancelled cleanly
+  const approvalPromise = Promise.all((handlers.get('approval/request') ?? []).map(fn => fn({
+    agent: agents.get(oldFgA),
+    toolName: 'shell',
+    reason: 'Pending while parked',
+  }, () => Promise.resolve('allow'))))
+  await Promise.resolve()
+  assert.equal(approvals.waitsForApproval(oldFgA), true)
+
+  // Cancel parked W1 via omnimux_bot_cancel_work (no live turn on oldFgA!)
+  await cancelWorkTool.execute({ target: w1.workId, reason: 'Cancel parked 1G' }, { agent: agents.get('sess-caller'), callId: 'c-1g-cancel' })
+
+  assert.equal(scheduler.coordDb.getWork(w1.workId).status, 'stopped')
+  assert.equal(state.bots['bot-a'].tasks.find(tk => tk.id === movedTask.id).status, 'stopped')
+  assert.equal(owned.get(oldFgA)?.blocked, true)
+  assert.equal(approvals.waitsForApproval(oldFgA), false)
+  const approvalOutcomes = await approvalPromise
+  assert.deepEqual(approvalOutcomes, ['cancelled'])
+
+  // --- (ii) 1I: bot-handoff task parked in 'waiting_work' (ask_back) cancelled via cancelWorkByUser ---
+  const fgA2 = agents.get(state.bots['bot-a'].sessionId)
+  fgA2.status = 'running'
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1I ask_back', request_id: 'req-1i-ask' }, { agent: agents.get('sess-caller'), callId: 'c-1i-del' })
+  const w2 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.workId !== w1.workId && w.kind === 'task')
+  assert.ok(w2)
+  const botHandoffTaskA = state.bots['bot-a'].tasks.find(tk => tk.workId === w2.workId && tk.origin === 'bot-handoff')
+  assert.ok(botHandoffTaskA)
+  fgA2.status = 'idle'
+
+  const taskAgentA = agents.get(botHandoffTaskA.sessionId)
+  const taskSessA = sessions.get(botHandoffTaskA.sessionId)
+  const c2 = taskAgentA.inbox.claim('next-turn', 1)
+  emitEvent(taskSessA, 'turn/start', { turn: 1 })
+  emitEvent(taskSessA, 'user/message', { source: c2[0].source })
+  await askBackTool.execute({ question: 'Need clarification for 1I' }, { agent: taskAgentA, callId: 'c-1i-ask', concludeTurn() {} })
+  emitEvent(taskSessA, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await new Promise(resolve => setTimeout(resolve, 20))
+
+  assert.equal(scheduler.coordDb.getWork(w2.workId).status, 'waiting')
+  assert.equal(state.bots['bot-a'].tasks.find(tk => tk.id === botHandoffTaskA.id).status, 'waiting_work')
+
+  const cancelRes = await handoffs.cancelWorkByUser(w2.workId, { reason: 'User cancelled parked 1I' })
+  assert.equal(cancelRes.cancelled, true)
+  assert.equal(scheduler.coordDb.getWork(w2.workId).status, 'stopped')
+  assert.equal(state.bots['bot-a'].tasks.find(tk => tk.id === botHandoffTaskA.id).status, 'stopped')
+  assert.equal(owned.get(botHandoffTaskA.sessionId)?.blocked, true)
+
+  // --- (iii) Cascade cancellation of parent bot-handoff + parked child bot-handoff task ---
+  fgA2.status = 'running'
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Task 1I cascade parent', request_id: 'req-1i-parent' }, { agent: agents.get('sess-caller'), callId: 'c-1i-pdel' })
+  const w2b = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.workId !== w1.workId && w.workId !== w2.workId && w.kind === 'task')
+  assert.ok(w2b)
+  const botHandoffTaskA2 = state.bots['bot-a'].tasks.find(tk => tk.workId === w2b.workId && tk.origin === 'bot-handoff')
+  assert.ok(botHandoffTaskA2)
+  fgA2.status = 'idle'
+
+  const taskAgentA2 = agents.get(botHandoffTaskA2.sessionId)
+  const taskSessA2 = sessions.get(botHandoffTaskA2.sessionId)
+  const c2b = taskAgentA2.inbox.claim('next-turn', 1)
+  emitEvent(taskSessA2, 'turn/start', { turn: 1 })
+  emitEvent(taskSessA2, 'user/message', { source: c2b[0].source })
+
+  const fgB = agents.get(state.bots['bot-b'].sessionId)
+  fgB.status = 'running'
+  await delegateTool.execute({ to: 'WorkerB', goal: 'Task 1I child', request_id: 'req-1i-child' }, { agent: taskAgentA2, callId: 'c-1i-child-del' })
+  const w3 = scheduler.coordDb.listWorks({ botId: 'bot-b' }).find(w => w.kind === 'task')
+  assert.ok(w3)
+  const botHandoffTaskB = state.bots['bot-b'].tasks.find(tk => tk.workId === w3.workId && tk.origin === 'bot-handoff')
+  assert.ok(botHandoffTaskB)
+  fgB.status = 'idle'
+
+  const taskAgentB = agents.get(botHandoffTaskB.sessionId)
+  const taskSessB = sessions.get(botHandoffTaskB.sessionId)
+  const c3 = taskAgentB.inbox.claim('next-turn', 1)
+  emitEvent(taskSessB, 'turn/start', { turn: 1 })
+  emitEvent(taskSessB, 'user/message', { source: c3[0].source })
+  for (let i = 0; i < 6; i++) {
+    handoffs.recordWorkProgress({
+      workId: w3.workId,
+      unresolvedKey: 'stalled-child',
+      outputDigest: 'stuck',
+      errorSignature: 'EAGAIN',
+    })
+  }
+  emitEvent(taskSessB, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  emitEvent(taskSessA2, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await new Promise(resolve => setTimeout(resolve, 20))
+
+  assert.equal(scheduler.coordDb.getWork(w2b.workId).status, 'paused')
+  assert.equal(scheduler.coordDb.getWork(w3.workId).status, 'paused')
+  assert.equal(state.bots['bot-a'].tasks.find(tk => tk.id === botHandoffTaskA2.id).status, 'waiting_work')
+  assert.equal(state.bots['bot-b'].tasks.find(tk => tk.id === botHandoffTaskB.id).status, 'waiting_work')
+
+  const cascadeCancelRes = await handoffs.cancelWorkByUser(w2b.workId, { reason: 'User cancelled cascade 1I' })
+  assert.equal(cascadeCancelRes.cancelled, true)
+  assert.equal(scheduler.coordDb.getWork(w2b.workId).status, 'stopped')
+  assert.equal(scheduler.coordDb.getWork(w3.workId).status, 'stopped')
+  assert.equal(state.bots['bot-a'].tasks.find(tk => tk.id === botHandoffTaskA2.id).status, 'stopped')
+  assert.equal(state.bots['bot-b'].tasks.find(tk => tk.id === botHandoffTaskB.id).status, 'stopped')
+  assert.equal(owned.get(botHandoffTaskA2.sessionId)?.blocked, true)
+  assert.equal(owned.get(botHandoffTaskB.sessionId)?.blocked, true)
+})
+
+test('findPeerWorkOnSession prefers non-terminal queued work #W2 over terminal hint #W1 completed during fork() (1J)', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-tasks-1j-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const dshHome = join(root, 'dsh')
+  const teamDir = join(root, 'team')
+  for (const d of [dshHome, teamDir]) mkdirSync(d, { recursive: true })
+
+  const handlers = new Map()
+  const sessions = new Map()
+  const agents = new Map()
+  const tools = new Map()
+  let seq = 0
+  let pendingForkGate = null
+
+  const emitEvent = (session, type, data) => {
+    const event = Object.freeze({ seq: session.events.length, type, data })
+    for (const fn of handlers.get('session/event') ?? []) fn(session, event)
+    for (const fn of handlers.get('internal/dispatch') ?? []) fn('emit', 'session/event', [session, event])
+    session.events.push(event)
+  }
+
+  const createDshInbox = (agentRef) => ({
+    nextTurn: [],
+    nextStep: [],
+    claim(target, turn) {
+      const claimed = this.nextStep.splice(0, this.nextStep.length)
+      if (target === 'next-turn' && this.nextTurn.length > 0) {
+        claimed.push(...this.nextTurn.splice(0, 1))
+      }
+      for (const message of claimed) {
+        for (const fn of handlers.get('agent/inbox/claimed') ?? []) {
+          fn({ agent: agentRef(), message, turn })
+        }
+      }
+      return claimed
+    },
+    insert(target, message) {
+      if (target === 'next-step') this.nextStep.push(message)
+      else this.nextTurn.push(message)
+      for (const fn of handlers.get('agent/inbox/inserted') ?? []) {
+        fn({ agent: agentRef(), message })
+      }
+    },
+    remove(id) {
+      for (const bucket of [this.nextStep, this.nextTurn]) {
+        const idx = bucket.findIndex(m => m.id === id)
+        if (idx !== -1) {
+          bucket.splice(idx, 1)
+          return true
+        }
+      }
+      return false
+    },
+  })
+
+  const runPreStepWaterfall = (payload, terminal) => {
+    const list = [...(handlers.get('agent/pre-step') ?? [])]
+    let i = 0
+    const next = () => (i < list.length ? list[i++](payload, next) : terminal())
+    return Promise.resolve(next())
+  }
+
+  const makeBotSession = (id) => {
+    const s = { id, header: { id, cwd: teamDir, isSeeded: false }, events: [] }
+    sessions.set(id, s)
+    let a
+    a = { id, session: s, status: 'idle', inbox: createDshInbox(() => a), cancel() {} }
+    agents.set(id, a)
+    return { s, a }
+  }
+  makeBotSession('sess-caller')
+  makeBotSession('sess-worker-a')
+  makeBotSession('sess-worker-b')
+
+  let state = {
+    revision: 1,
+    bots: {
+      'bot-caller': { id: 'bot-caller', name: 'CallerB', workspaceId: 'ws-team', workDir: teamDir, sessionId: 'sess-caller', tasks: [], segments: [] },
+      'bot-a': { id: 'bot-a', name: 'WorkerA', workspaceId: 'ws-team', workDir: teamDir, sessionId: 'sess-worker-a', tasks: [], segments: [] },
+      'bot-b': { id: 'bot-b', name: 'WorkerB', workspaceId: 'ws-team', workDir: teamDir, sessionId: 'sess-worker-b', tasks: [], segments: [] },
+    },
+    rooms: {},
+    operations: {},
+    completedMoveOps: {},
+  }
+  let owned = indexSessions(state)
+
+  const ctx = {
+    on(event, fn, opts) {
+      const list = handlers.get(event) ?? []
+      if (opts?.prepend) list.unshift(fn)
+      else list.push(fn)
+      handlers.set(event, list)
+      return () => { handlers.set(event, (handlers.get(event) ?? []).filter(x => x !== fn)) }
+    },
+    tools: {
+      register(def, opts) {
+        tools.set(def.name, { def, opts })
+        return () => tools.delete(def.name)
+      },
+    },
+    agents: { get: id => agents.get(id), list: () => [...agents.values()] },
+    sessions: { get: id => sessions.get(id), async flush() { return true } },
+    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    get: () => undefined,
+    sessionQuery: {
+      async observeSession(id) {
+        const s = sessions.get(id)
+        if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+        return { ...structuredClone(s), source: 'live', inheritedEventCount: 0, [Symbol.dispose]() {} }
+      },
+    },
+    sessionController: {
+      async fork({ sessionId }) {
+        if (pendingForkGate) await pendingForkGate()
+        const forkedId = `sess-fork-${++seq}`
+        const s = { id: forkedId, header: { id: forkedId, cwd: teamDir, isSeeded: true }, events: [...(sessions.get(sessionId)?.events ?? [])] }
+        sessions.set(forkedId, s)
+        let a
+        a = { id: forkedId, session: s, status: 'idle', inbox: createDshInbox(() => a), cancel() {} }
+        agents.set(forkedId, a)
+        return { sessionId: forkedId }
+      },
+      async resolveAgent(id) { return { agent: agents.get(id) } },
+      async rename() {},
+      async prompt(input) {
+        const a = agents.get(input.sessionId)
+        const msg = { id: input.requestId, role: 'user', content: input.content, source: input.source }
+        a?.inbox.insert(input.mode === 'steer' ? 'next-step' : 'next-turn', msg)
+        return { accepted: true }
+      },
+    },
+    logger: { warn() {} },
+  }
+
+  const inputBlocked = sid => Boolean(owned.get(sid)?.blocked)
+  const offIndexGate = ctx.on('agent/pre-step', ({ agent }, next) => (
+    inputBlocked(agent.id) ? Promise.resolve({ kind: 'reject' }) : next()
+  ), { prepend: true })
+  t.after(offIndexGate)
+
+  const resolveLogical = (addr) => {
+    if (addr?.startsWith('foreground:')) return state.bots[addr.slice('foreground:'.length)]?.sessionId
+    if (addr?.startsWith('task:')) {
+      const tid = addr.slice('task:'.length)
+      for (const b of Object.values(state.bots)) {
+        const found = b.tasks.find(x => x.id === tid || x.workId === tid)
+        if (found) return found.status === 'done' || found.status === 'failed' || found.status === 'stopped' ? undefined : found.sessionId
+      }
+    }
+    return undefined
+  }
+
+  let scheduler
+  let handoffs
+  let botTasks
+
+  scheduler = createScheduler(ctx, {
+    dshHome,
+    getState: () => state,
+    botOf: id => state.bots[id],
+    chatOf: id => state.bots[id]?.sessionId,
+    teamDirOf: () => teamDir,
+    resolveLogicalSession: resolveLogical,
+    inputBlocked,
+    answerText: (workId, reply, name) => handoffs.answerText(workId, reply, name),
+    keepResultFile: (id, text) => handoffs.keepResultFile(id, text),
+  })
+  t.after(() => scheduler.close())
+
+  handoffs = createHandoffsService(ctx, {
+    dshHome,
+    getState: () => state,
+    ownerOf: sid => owned.get(sid),
+    botOf: id => state.bots[id],
+    roster: {
+      isMain: id => id === 'bot-caller',
+      resolveBotRef: ref => Object.values(state.bots).find(b => b.id === ref || b.name === ref),
+    },
+    scheduler,
+    getBotTasks: () => botTasks,
+    resolveLogicalSession: resolveLogical,
+    teamDirOf: () => teamDir,
+  })
+  t.after(() => handoffs.close())
+
+  botTasks = createBotTasksService(ctx, {
+    dshHome,
+    getState: () => state,
+    async commitState(next) {
+      state = next
+      owned = indexSessions(state)
+    },
+    ownerOf: sid => owned.get(sid),
+    botOf: id => state.bots[id],
+    scheduler,
+    handoffs,
+    approvals: { cancelApprovalsForSession: () => 0 },
+    getTeamDir: () => teamDir,
+    mintId: kind => `${kind}-${++seq}`,
+  })
+  t.after(() => botTasks.close())
+
+  const delegateTool = tools.get('omnimux_bot_delegate').def
+  const oldSid = 'sess-worker-a'
+  const workerAgent = agents.get(oldSid)
+  const workerSess = sessions.get(oldSid)
+
+  // 1. Start #W1 on oldSid (isolated/read mode so WorkerB can concurrently hold teamDir write lock)
+  const { work: w1 } = handoffs.createCall({
+    workId: 'w-1j-1',
+    callerBotId: 'bot-caller',
+    calleeBotId: 'bot-a',
+    title: 'W1 work',
+    workspaceMode: 'isolated',
+    initialMessage: { kind: 'request', bodyPreview: 'Run W1', payload: { role: 'request', text: 'Run W1' } },
+  })
+  await scheduler.kickScheduler({ botId: 'bot-a', workId: w1.workId })
+  const w1Claim = workerAgent.inbox.claim('next-turn', 1)
+  assert.equal(w1Claim.length, 1)
+  emitEvent(workerSess, 'turn/start', { turn: 1 })
+  emitEvent(workerSess, 'user/message', { source: w1Claim[0].source })
+  assert.equal(scheduler.coordDb.getWork(w1.workId).status, 'running')
+
+  // 2. Acquire workspace-write lock on teamDir via WorkerB so #W2 stays 'queued' on oldSid
+  await delegateTool.execute({ to: 'WorkerB', goal: 'Hold write lock', request_id: 'req-1j-lock' }, { agent: agents.get('sess-caller'), callId: 'c-lock' })
+  const wLock = scheduler.coordDb.listWorks({ botId: 'bot-b' }).find(w => w.kind === 'task')
+  assert.equal(scheduler.coordDb.getWork(wLock.workId).status, 'running')
+
+  // 3. Queue #W2 (when: 'queue') on WorkerA -> deferred in 'queued' on oldSid due to workspace-write lock
+  await delegateTool.execute({ to: 'WorkerA', goal: 'Queued W2', when: 'queue', request_id: 'req-1j-w2' }, { agent: agents.get('sess-caller'), callId: 'c-w2' })
+  const w2 = scheduler.coordDb.listWorks({ botId: 'bot-a' }).find(w => w.workId !== w1.workId && w.kind === 'task')
+  assert.ok(w2)
+  assert.equal(scheduler.coordDb.getWork(w2.workId).status, 'queued')
+  assert.equal(scheduler.coordDb.getWork(w2.workId).sessionId, oldSid)
+
+  // 4. Insert next-turn user message while fork() is pending
+  let releaseFork
+  pendingForkGate = () => new Promise((resolve) => { releaseFork = resolve })
+  const userMsg = { id: 'usr-1j', role: 'user', content: [{ type: 'text', text: 'Interrupt user msg' }], source: { kind: 'user', rpcId: 'rpc-1j' } }
+  workerAgent.inbox.insert('next-turn', userMsg)
+
+  // 5. Complete #W1 BEFORE fork() resolves! (#W2 remains 'queued' due to WorkerB's write lock)
+  emitEvent(workerSess, 'assistant/message', { message: { content: [{ type: 'text', text: 'W1 done' }] } })
+  emitEvent(workerSess, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(scheduler.coordDb.getWork(w1.workId).status, 'done')
+  assert.equal(scheduler.coordDb.getWork(w2.workId).status, 'queued')
+
+  // Open Turn 2 (userMsg claimed) and release fork()
+  emitEvent(workerSess, 'turn/start', { turn: 2 })
+  const claimedUser = workerAgent.inbox.claim('next-turn', 2)
+  const runtimeCtx = { id: 'ctx-1j', role: 'user', content: [{ type: 'text', text: '<runtime/>' }], source: { kind: 'runtime-context' } }
+  const preStep2 = runPreStepWaterfall(
+    { agent: workerAgent, messages: claimedUser, turn: 2, step: 1 },
+    () => ({ kind: 'enter', messages: [...claimedUser, runtimeCtx] }),
+  )
+  await new Promise(resolve => setTimeout(resolve, 15))
+  releaseFork()
+  const dec2 = await preStep2
+  await new Promise(resolve => setTimeout(resolve, 25))
+  assert.deepEqual(dec2, { kind: 'enter', messages: [] })
+
+  emitEvent(workerSess, 'turn/end', { turn: 2, reason: { kind: 'completed' } })
+  await new Promise(resolve => setTimeout(resolve, 25))
+
+  // Verify movedTask is linked to #W2 (NOT terminal #W1!), is NOT 'done', and oldSid is NOT blocked
+  const movedTask = state.bots['bot-a'].tasks.find(tk => tk.sessionId === oldSid)
+  assert.ok(movedTask)
+  assert.equal(movedTask.workId, w2.workId)
+  assert.notEqual(movedTask.status, 'done')
+  assert.equal(movedTask.status, 'running')
+  assert.equal(owned.get(oldSid)?.blocked, false)
+
+  // 6. Release WorkerB's write lock -> kickScheduler claims & delivers #W2 to oldSid, and #W2 completes normally!
+  const lockAgent = agents.get('sess-worker-b')
+  const lockSess = sessions.get('sess-worker-b')
+  const lockClaim = lockAgent.inbox.claim('next-turn', 1)
+  emitEvent(lockSess, 'turn/start', { turn: 1 })
+  emitEvent(lockSess, 'user/message', { source: lockClaim[0].source })
+  emitEvent(lockSess, 'assistant/message', { message: { content: [{ type: 'text', text: 'Lock released' }] } })
+  emitEvent(lockSess, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await new Promise(resolve => setTimeout(resolve, 35))
+
+  assert.equal(scheduler.coordDb.getWork(wLock.workId).status, 'done')
+  assert.equal(scheduler.coordDb.getWork(w2.workId).status, 'running')
+  const w2Claim = workerAgent.inbox.claim('next-turn', 3)
+  assert.equal(w2Claim.length, 1)
+  assert.match(w2Claim[0].content[0].text, /Queued W2/)
+
+  emitEvent(workerSess, 'turn/start', { turn: 3 })
+  emitEvent(workerSess, 'user/message', { source: w2Claim[0].source })
+  emitEvent(workerSess, 'step/start', { turn: 3, step: 1 })
+  emitEvent(workerSess, 'assistant/message', { message: { content: [{ type: 'text', text: 'W2 completed after lock' }] } })
+  emitEvent(workerSess, 'turn/end', { turn: 3, reason: { kind: 'completed' } })
+  await new Promise(resolve => setTimeout(resolve, 35))
+
+  const w2Done = scheduler.coordDb.getWork(w2.workId)
+  assert.equal(w2Done.status, 'done')
+  assert.equal(w2Done.resultSummary, 'W2 completed after lock')
+  assert.equal(state.bots['bot-a'].tasks.find(tk => tk.id === movedTask.id).status, 'done')
 })

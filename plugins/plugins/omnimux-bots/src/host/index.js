@@ -246,6 +246,7 @@ async function mountRuntime(ctx, domain) {
       if (taskId) {
         approvals.cancelApprovalsForSession(stoppedSessionIds?.[0])
         await scheduler.abortWorkExecution(taskAddress(taskId), { reason, by: actorId, cascadeChildren: true }).catch(() => {})
+        await botTasks?.flushSettled?.()
         return
       }
       approvals.cancelApprovalsForBot(botId)
@@ -261,10 +262,14 @@ async function mountRuntime(ctx, domain) {
         const activeWorks = scheduler.coordDb.listWorks({ botId, activeOnly: true, limit: 200 })
           .filter(w => w.kind !== 'foreground' && w.originKind !== 'request_dedup')
         for (const w of activeWorks) {
-          handoffs.cancelWork(w.workId, { by: actorId, reason, cascadeChildren: true })
+          const snap = handoffs.cancelWork(w.workId, { by: actorId, reason, cascadeChildren: true })
           await scheduler.abortWorkExecution(w.workId, { reason, by: actorId, cascadeChildren: true }).catch(() => {})
+          for (const childId of snap?.stoppedChildren ?? []) {
+            await scheduler.abortWorkExecution(childId, { reason, by: actorId, cascadeChildren: false }).catch(() => {})
+          }
         }
       }
+      await botTasks?.flushSettled?.()
       if (actorId && actorId !== 'user' && bot) {
         const actorName = state.bots?.[actorId]?.name ?? 'Main Bot'
         scheduler.dispatchNote(`fg:${bot.id}`, `[Stopped by ${actorName}]\n${reason}`, {
