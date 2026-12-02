@@ -156,7 +156,7 @@ test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄�
       const render = window.__probeRenderPluginsColumn
       const zhTr = (k) => (k === 'locale' ? 'zh' : '')
 
-      // 1. Standalone default / Prod view (9 preview plugins), wide 1280px, dark & light
+      // 1. Standalone default / Prod view (10 preview plugins), wide 1280px, dark & light
       shell.style.width = '1280px'
       render({ searchQuery: '', tr: zhTr, isEn: false })
       document.body.removeAttribute('data-ds-dark-theme')

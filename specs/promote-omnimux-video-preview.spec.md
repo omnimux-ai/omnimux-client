@@ -1,28 +1,31 @@
 # 晋级 `omnimux-video` 至 `preview` 并统一 `video_analyze` 工具指引（#547）
 
 - **工单**：[#547](https://github.com/omnimux-ai/omnimux-client/issues/547)
-- **影响范围**：`app/config/plugin-tiers.json`、`plugins/plugins/omnimux-video`、`plugins/plugins/omnimux-market`、`plugins/plugins/omnimux`、`plugins/plugins/omnimux-inspiration`
+- **影响范围**：`app/config/plugin-tiers.json`、`README.md`、`docs/README.zh-CN.md`、`plugins/README.md`、`plugins/plugins/omnimux-video`、`plugins/plugins/omnimux-market`、`plugins/plugins/omnimux`、`plugins/plugins/omnimux-inspiration`、`plugins/plugins/omnimux-assets`
 
 ## 背景与根因
 
-1. `omnimux-video@0.1.2` 已在 npm 发布且内置本地 `ffmpeg` 能力检测（缺少时明确给出 `ffmpeg-missing` 安装提示），但此前停留在 `beta` 档并声明 `"listedByDefault": false`，导致新建和默认 `preview` 配置无法开箱使用视频拆解与切镜抽帧工具。
-2. `omnimux` 的统一引用导航（`plugins/plugins/omnimux/src/workbench/reference-navigation.js`）与 `omnimux-inspiration` 的 `inspiration_create` 工具描述仍指引已下线工具名 `video_breakdown_analyze` 及 `url` 参数，而非当前实际注册的 `video_analyze`（参数 `video`）。
+1. `omnimux-video@0.1.2` 已在 npm 发布且内置本地 `ffmpeg` 能力检测（缺少时明确给出 `ffmpeg-missing` 安装提示），但此前停留在 `beta` 档并声明 `"listedByDefault": false`，导致新建和默认 `preview` 配置无法开箱使用视频拆解与切镜抽帧工具；同时中英文 README 与 `plugins/README.md` 仍将其列在 `Beta` 组。
+2. `omnimux` 的统一引用导航（`plugins/plugins/omnimux/src/workbench/reference-navigation.js`）、`virtual-reference.md` 与 `omnimux-inspiration` 的 `inspiration_create` 工具描述仍指引已下线工具名 `video_breakdown_analyze` 及 `url` 参数，而非当前实际注册的 `video_analyze`（参数 `video`）。
+3. `video_analyze` / `video_reverse_prompt`、`reference-navigation.js` 与 `virtual-reference.md` 声明直接接收 `@inspiration/...` 与 `@asset/...` 虚拟引用，但 `plugins/plugins/omnimux-video/src/understand/pack-video.js`（`assertLocalVideo`）此前在无域解析接口时直接以 `video path must be absolute` 拒收。
 
 ## 假设
 
-1. 将 `omnimux-video` 从 `beta` 移入 `preview`、移除 `"listedByDefault": false` 并同步 `omnimux-market` 的 1:1 内置目录，可通过分层校验、桌面发行索引预演（含在线 npm `assertPublished()` 检查）及市场端到端测试。
-2. 将引用导航与灵感入库描述切换为 `video_analyze`（`video` 参数）后，Agent 首次收到 `@inspiration/` 或视频网址导入结果时能直接命中真实注册工具。
+1. 将 `omnimux-video` 从 `beta` 移入 `preview`、移除 `"listedByDefault": false` 并同步 `omnimux-market` 1:1 目录及双语文档（`README.md`、`docs/README.zh-CN.md`、`plugins/README.md`），可通过分层校验、桌面发行索引预演（含在线 npm `assertPublished()` 检查）及市场端到端测试。
+2. 由 `omnimux-inspiration` 提供 `inspirationLibrary.resolveLocalVideo`、`omnimux-assets` 扩展 `assetLibrary.resolveLocalVideo`（仅读各自受管存储并做越权与符号链接 containment 检查），`omnimux-video` 经受保 `readSeat(ctx, ...)` 读取并在 `assertLocalVideo` 解析为物理绝对路径，可使 `video_analyze` / `video_reverse_prompt` 原生消费 `@inspiration/...` 与 `@asset/...` 且保持插件边界隔离与 fail-closed 安全性。
 
 ## 证伪方式
 
 1. 在修改 `reference-navigation.js` 前先行更新 `context-injector.test.js` 与 `reference-navigation.test.js` 断言，运行 `node --test` 在修复前 2 项新增/更新用例失败；应用修复后 18/18 全绿，且 `omnimux-inspiration/src/tools.test.js` 验证 `inspiration_create` 描述命中 `video_analyze` 并排除 `video_breakdown_analyze`。
-2. 发行前在 `app/` 执行 `plugin-tiers.mjs --check`、`test:release-guards`、`next-profile-upgrade.spec.ts` 及临时目录 `build-plugin-index.mjs` + `verify-plugin-index.mjs` 预演，确认 8 个已描述 `preview` 插件（含 `omnimux-video@0.1.2`）索引完整。
+2. `omnimux-inspiration/src/resolve-local-video.test.js`、`omnimux-assets/src/resolve-local-video.test.js` 与 `omnimux-video/src/understand/understand.test.js` 验证：`@inspiration/...` 与 `@asset/...` 无域服务或遇 `..`/符号链接/越权路径时 fail-closed 拒绝，接入域服务后 `video_analyze` 与 `video_reverse_prompt` 将其真实解析为受管绝对路径并送入 `headlessSkill.run`。
+3. 发行前在 `app/` 执行 `plugin-tiers.mjs --check`、`test:release-guards`、`next-profile-upgrade.spec.ts` 及临时目录 `build-plugin-index.mjs` + `verify-plugin-index.mjs` 预演，确认 8 个已描述 `preview` 插件（含 `omnimux-video@0.1.2`）索引完整。
 
 ## 实施范围
 
-- `app/config/plugin-tiers.json` 与 `plugins/plugins/omnimux-video/package.json`：晋级 `omnimux-video` 至 `preview`，保留 `ffmpeg-missing` 清晰提示且不打包原生 `ffmpeg`。
+- `app/config/plugin-tiers.json`、`README.md`、`docs/README.zh-CN.md`、`plugins/README.md` 与 `plugins/plugins/omnimux-video/package.json`：晋级 `omnimux-video` 至 `preview`，同步双语交付状态说明，保留 `ffmpeg-missing` 清晰提示且不打包原生 `ffmpeg`。
 - `plugins/plugins/omnimux-market/src/builtin-plugins-catalog.js`、`lib/builtin-plugins-catalog.js` 与目录单测：`omnimux-video` 同步为 `preview`，`preview` 插件总数从 9 升至 10（总内置插件数仍为 16）。
-- `plugins/plugins/omnimux/src/workbench/reference-navigation.js`、`plugins/plugins/omnimux-inspiration/src/index.js` 及关联测试：改用 `video_analyze` 与 `video` 参数。
+- `plugins/plugins/omnimux/src/workbench/reference-navigation.js`、`plugins/plugins/omnimux/src/agents/contracts/virtual-reference.md`、`plugins/plugins/omnimux-inspiration/src/index.js` 及关联测试：改用 `video_analyze` 与 `video` 参数。
+- `plugins/plugins/omnimux-inspiration`（`local-store.js` / `resolve-local-video.js` / `index.js`）、`plugins/plugins/omnimux-assets`（`resolve-local-video.js` / `index.js`）与 `plugins/plugins/omnimux-video`（`understand/pack-video.js` / `analyze.js` / `reverse.js` / `index.js`）：通过 Cordis 域服务接口安全解析 `@inspiration/...` 与 `@asset/...` 虚拟引用。
 
 ## 旧标准变更
 
