@@ -1,0 +1,562 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Badge, Button, IconButton, IconCloseOutline16, InputField, createPortalSafe } from 'dsh-ui-kit'
+import {
+  IconChecklistOutlineRegular, IconLayersOutlineRegular,
+  IconPaperPlaneOutlineRegular, IconStopFillRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import { TaskReportModal, errorKey } from './commands.jsx'
+import {
+  approvalsForChat,
+  isActiveTask,
+  ownSession,
+  pausedWorksForBot,
+  resolveApprovalReason,
+  tasksForChat,
+  worksForBot,
+} from './store.js'
+
+const EMPTY_SUB = () => () => {}
+
+function useResolvedSnapshot(useBots, botsClient) {
+  const subscribed = useSyncExternalStore(
+    botsClient?.subscribe ?? EMPTY_SUB,
+    botsClient?.getSnapshot ?? (() => undefined),
+  )
+  return typeof useBots === 'function' ? useBots(s => s) : subscribed
+}
+
+function useResolvedStatus(useSessionStatus, sessionId, session) {
+  const statuses = typeof useSessionStatus === 'function' ? useSessionStatus(s => s) : undefined
+  const fromStore = statuses?.get?.(sessionId)
+  if (fromStore) return fromStore
+  if (session && (!session.id || session.id === sessionId)) return session
+  return undefined
+}
+
+export function originLabelKey(origin) {
+  if (origin === 'bot-handoff') return 'originBotHandoff'
+  if (origin === 'fg-handoff') return 'originFgHandoff'
+  if (origin === 'api') return 'originApi'
+  return 'originTask'
+}
+
+export function workStatusLabelKey(status) {
+  if (status === 'queued') return 'workStatusQueued'
+  if (status === 'waiting') return 'workStatusWaiting'
+  if (status === 'paused') return 'workStatusPaused'
+  if (status === 'needs_verification') return 'workStatusNeedsVerification'
+  return 'workStatusRunning'
+}
+
+export function pauseReasonLabelKey(reason) {
+  if (reason === 'idle_loop') return 'pauseReasonIdleLoop'
+  if (reason === 'ask_back_limit') return 'pauseReasonAskBackLimit'
+  if (reason === 'rework_limit') return 'pauseReasonReworkLimit'
+  if (reason === 'interrupted_tools') return 'pauseReasonInterruptedTools'
+  return 'pauseReasonPaused'
+}
+
+export function taskStatusBadgeVariant(status) {
+  if (status === 'done') return 'success'
+  if (status === 'failed') return 'error'
+  if (status === 'waiting_approval') return 'warning'
+  if (status === 'running') return 'brand'
+  return 'default'
+}
+
+export function taskStatusLabelKey(status) {
+  if (status === 'waiting_approval') return 'waitingApproval'
+  if (status === 'waiting_work') return 'waiting'
+  if (status === 'done' || status === 'failed' || status === 'stopped' || status === 'running') return status
+  return 'waiting'
+}
+
+function computePopoverPosition(triggerEl) {
+  const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
+  const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
+  const width = Math.min(392, Math.max(260, vw - 16))
+  const rect = triggerEl?.getBoundingClientRect?.() ?? { top: 40, bottom: 40, right: width + 16, left: 16 }
+  const anchorRight = rect.right > 0 ? rect.right : width + 16
+  const left = Math.max(8, Math.min(anchorRight - width, vw - width - 8))
+  const rawTop = (rect.bottom > 0 ? rect.bottom : 40) + 6
+  const top = Math.max(8, Math.min(rawTop, Math.max(8, vh - 220)))
+  return { top, left, width }
+}
+
+export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus, hooks, openSession }) {
+  const botsClient = hooks?.bots
+  const snapshot = useResolvedSnapshot(useBots, botsClient)
+  const nativeStatus = useResolvedStatus(useSessionStatus, sessionId, session)
+  const bots = snapshot?.bots ?? []
+  const match = ownSession(bots, sessionId)
+  const botId = match?.bot?.id
+  const scopeKey = `${sessionId ?? ''}:${botId ?? ''}`
+
+  const [lastScopeKey, setLastScopeKey] = useState(scopeKey)
+  const [popoverOpen, setPopoverOpen] = useState(false)
+  const [popoverPos, setPopoverPos] = useState({ top: 48, left: 16, width: 360 })
+  const [draftByTask, setDraftByTask] = useState({})
+  const [busyKey, setBusyKey] = useState()
+  const [actionError, setActionError] = useState()
+  const [reportTask, setReportTask] = useState()
+
+  if (lastScopeKey !== scopeKey) {
+    setLastScopeKey(scopeKey)
+    setPopoverOpen(false)
+    setDraftByTask({})
+    setBusyKey(undefined)
+    setActionError(undefined)
+    setReportTask(undefined)
+  }
+
+  const triggerRef = useRef(null)
+  const popoverRef = useRef(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  useEffect(() => {
+    if (!popoverOpen) return
+    const updatePos = () => setPopoverPos(computePopoverPosition(triggerRef.current))
+    updatePos()
+    const onKeyDown = event => {
+      if (event.key === 'Escape' && !reportTask) setPopoverOpen(false)
+    }
+    const onPointerDown = event => {
+      if (reportTask) return
+      const target = event.target
+      if (popoverRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      setPopoverOpen(false)
+    }
+    window.addEventListener('resize', updatePos)
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('resize', updatePos)
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [popoverOpen, reportTask])
+
+  if (!match || !snapshot) return null
+
+  const tasks = tasksForChat(snapshot, sessionId)
+  const activeTasks = tasks.filter(isActiveTask)
+  const works = worksForBot(snapshot, match.bot.id, match.task)
+  const paused = pausedWorksForBot(snapshot, match.bot.id, match.task)
+  const approvals = approvalsForChat(snapshot, sessionId, match.bot.id, match.task)
+  const isForegroundRunning = Boolean(match.current && !match.task && nativeStatus?.running)
+  const readOnly = snapshot.readOnly === true
+  const urgentCount = approvals.length + paused.length
+  const activeCount = activeTasks.length + works.length
+  const hasSummaryItems = tasks.length > 0 || works.length > 0 || urgentCount > 0
+
+  if (!hasSummaryItems && !isForegroundRunning) return null
+
+  const botNameById = new Map(bots.map(b => [b.id, b.name]))
+  const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
+
+  async function runGuarded(key, fn) {
+    if (busyKey !== undefined) return
+    setBusyKey(key)
+    setActionError(undefined)
+    try {
+      return await fn()
+    } catch (cause) {
+      if (mountedRef.current) setActionError(cause?.code ?? 'internal')
+      return undefined
+    } finally {
+      if (mountedRef.current) setBusyKey(undefined)
+    }
+  }
+
+  async function handleFgHandoff() {
+    if (!botsClient?.fgHandoff || readOnly) return
+    const result = await runGuarded('fg-handoff', () => botsClient.fgHandoff({
+      botId: match.bot.id,
+      expectedSessionId: sessionId,
+    }))
+    if (result?.sessionId) {
+      setPopoverOpen(false)
+      openSession?.(result.sessionId)
+    }
+  }
+
+  async function handleSendTask(task) {
+    if (!botsClient?.sendTask || readOnly) return
+    const draft = String(draftByTask[task.id] ?? '')
+    const text = draft.trim()
+    if (!text) return
+    if (busyKey !== undefined) return
+    setBusyKey(`send:${task.id}`)
+    setActionError(undefined)
+    setDraftByTask(prev => ({ ...prev, [task.id]: '' }))
+    try {
+      await botsClient.sendTask(task.id, { text, steer: true })
+    } catch (cause) {
+      if (mountedRef.current) {
+        setDraftByTask(prev => ({ ...prev, [task.id]: draft }))
+        setActionError(cause?.code ?? 'internal')
+      }
+    } finally {
+      if (mountedRef.current) setBusyKey(undefined)
+    }
+  }
+
+  const pillLabel = urgentCount > 0
+    ? t('taskPillUrgent', { count: urgentCount })
+    : t('taskPillActive', { count: activeCount || tasks.length })
+
+  const popoverStyle = {
+    '--omx-popover-top': `${popoverPos.top}px`,
+    '--omx-popover-left': `${popoverPos.left}px`,
+    '--omx-popover-width': `${popoverPos.width}px`,
+  }
+
+  return <div className="omx-task-header-actions">
+    {isForegroundRunning && <Button
+      size="xs"
+      variant="outline"
+      leadingIcon={<IconLayersOutlineRegular size={13} />}
+      disabled={readOnly || busyKey !== undefined}
+      loading={busyKey === 'fg-handoff'}
+      onClick={handleFgHandoff}
+    >
+      {t('moveToBackground')}
+    </Button>}
+
+    {hasSummaryItems && <Button
+      ref={triggerRef}
+      size="xs"
+      variant={urgentCount > 0 ? 'secondary' : 'outline'}
+      className="omx-task-pill"
+      leadingIcon={<IconChecklistOutlineRegular size={13} />}
+      aria-expanded={popoverOpen}
+      aria-haspopup="dialog"
+      onClick={() => {
+        if (!popoverOpen) setPopoverPos(computePopoverPosition(triggerRef.current))
+        setPopoverOpen(prev => !prev)
+      }}
+    >
+      <span>{pillLabel}</span>
+      {urgentCount > 0 && <Badge size="sm" variant="warning" count={urgentCount} />}
+    </Button>}
+
+    {popoverOpen && createPortalSafe(
+      <div
+        ref={popoverRef}
+        className="omx-task-popover"
+        role="dialog"
+        aria-label={t('taskOverviewTitle')}
+        style={popoverStyle}
+      >
+        <div className="omx-task-popover-head">
+          <div className="omx-task-meta">
+            <span className="omx-task-popover-title">{t('taskOverviewTitle')}</span>
+            {readOnly && <Badge size="sm" variant="neutral">{t('readonly')}</Badge>}
+          </div>
+          <IconButton
+            size="xs"
+            variant="ghost"
+            aria-label={t('close')}
+            onClick={() => setPopoverOpen(false)}
+          >
+            <IconCloseOutline16 size={14} />
+          </IconButton>
+        </div>
+
+        {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
+
+        {approvals.map(entry => (
+          <div key={entry.id} className="omx-approval-card">
+            <div className="omx-task-meta">
+              <Badge size="sm" variant="warning">{t('pendingApprovals')}</Badge>
+              {entry.toolName && <Badge size="sm" variant="neutral">{entry.toolName}</Badge>}
+              {entry.taskTitle && <span className="omx-task-name">{entry.taskTitle}</span>}
+            </div>
+            <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
+            <div className="omx-task-actions">
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={readOnly || entry.answerable === false || busyKey !== undefined}
+                loading={busyKey === `approve:${entry.id}`}
+                onClick={() => void runGuarded(`approve:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'allowed-once'))}
+              >
+                {t('allowOnce')}
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={readOnly || entry.answerable === false || busyKey !== undefined}
+                loading={busyKey === `reject:${entry.id}`}
+                onClick={() => void runGuarded(`reject:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'rejected'))}
+              >
+                {t('reject')}
+              </Button>
+            </div>
+          </div>
+        ))}
+
+        {paused.map(work => (
+          <div key={work.id} className="omx-pause-card">
+            <div className="omx-task-meta">
+              <Badge size="sm" variant="warning">{`#${work.ref ?? work.id}`}</Badge>
+              <span className="omx-task-name">
+                {[work.fromName ?? botNameById.get(work.from) ?? work.from, work.toName ?? botNameById.get(work.to) ?? work.to].filter(Boolean).join(' -> ')}
+              </span>
+            </div>
+            <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
+            {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
+            <div className="omx-task-actions">
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={readOnly || busyKey !== undefined}
+                loading={busyKey === `resume:${work.id}`}
+                onClick={() => void runGuarded(`resume:${work.id}`, () => botsClient.resumeWork(work.id, { resumeChain: true }))}
+              >
+                {t('resumeWork')}
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={readOnly || busyKey !== undefined}
+                loading={busyKey === `cancel:${work.id}`}
+                onClick={() => void runGuarded(`cancel:${work.id}`, () => botsClient.cancelWork(work.id, {}))}
+              >
+                {t('cancelWork')}
+              </Button>
+            </div>
+          </div>
+        ))}
+
+        {works.length > 0 && <div className="omx-task-section">
+          <span className="omx-task-section-title">{t('delegations')}</span>
+          {works.map(work => (
+            <div key={work.workId} className="omx-work-card">
+              <div className="omx-task-meta">
+                <Badge size="sm" variant="neutral">{`#${work.ref ?? work.workId}`}</Badge>
+                <span className="omx-task-name">
+                  {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
+                </span>
+                <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
+              </div>
+              <div className="omx-task-actions">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={readOnly || busyKey !== undefined}
+                  loading={busyKey === `cancel:${work.workId}`}
+                  onClick={() => void runGuarded(`cancel:${work.workId}`, () => botsClient.cancelWork(work.workId, {}))}
+                >
+                  {t('cancelWork')}
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>}
+
+        {tasks.length > 0 && <div className="omx-task-section">
+          <span className="omx-task-section-title">{t('tasks')}</span>
+          {tasks.map(task => {
+            const active = isActiveTask(task)
+            const draft = draftByTask[task.id] ?? ''
+            return <div key={task.id} className="omx-task-card">
+              <div className="omx-task-meta">
+                <span className="omx-task-name">{task.title}</span>
+                <Badge size="sm" variant={taskStatusBadgeVariant(task.status)}>{t(taskStatusLabelKey(task.status))}</Badge>
+                <Badge size="sm" variant="neutral">{t(originLabelKey(task.origin))}</Badge>
+              </div>
+              <div className="omx-task-actions">
+                {task.sessionId && task.sessionId !== sessionId && <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setPopoverOpen(false)
+                    openSession?.(task.sessionId)
+                  }}
+                >
+                  {t('openTaskSession')}
+                </Button>}
+                {botsClient?.readTaskReport && <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => {
+                    setPopoverOpen(false)
+                    setReportTask(task)
+                  }}
+                >
+                  {t('viewReport')}
+                </Button>}
+                {active && botsClient?.stopTask && <Button
+                  size="xs"
+                  variant="outline"
+                  leadingIcon={<IconStopFillRegular size={11} />}
+                  disabled={readOnly || busyKey !== undefined}
+                  loading={busyKey === `stop:${task.id}`}
+                  onClick={() => void runGuarded(`stop:${task.id}`, () => botsClient.stopTask(task.id, {}))}
+                >
+                  {t('stopTask')}
+                </Button>}
+              </div>
+              {active && botsClient?.sendTask && <div className="omx-task-send-row">
+                <div className="omx-task-send-input">
+                  <InputField
+                    aria-label={t('followUpPlaceholder')}
+                    placeholder={t('followUpPlaceholder')}
+                    value={draft}
+                    disabled={readOnly || busyKey === `send:${task.id}`}
+                    onChange={event => setDraftByTask(prev => ({ ...prev, [task.id]: event.target.value }))}
+                  />
+                </div>
+                <Button
+                  size="xs"
+                  variant="primary"
+                  leadingIcon={<IconPaperPlaneOutlineRegular size={12} />}
+                  disabled={readOnly || !draft.trim() || busyKey !== undefined}
+                  loading={busyKey === `send:${task.id}`}
+                  onClick={() => void handleSendTask(task)}
+                >
+                  {t('sendFollowUp')}
+                </Button>
+              </div>}
+            </div>
+          })}
+        </div>}
+      </div>,
+      document.body,
+    )}
+
+    {reportTask && <TaskReportModal
+      open
+      task={reportTask}
+      botId={match.bot.id}
+      readTaskReport={botsClient?.readTaskReport}
+      t={t}
+      onClose={() => setReportTask(undefined)}
+    />}
+  </div>
+}
+
+export function TaskActionDock({ t, sessionId, useBots, hooks }) {
+  const botsClient = hooks?.bots
+  const snapshot = useResolvedSnapshot(useBots, botsClient)
+  const bots = snapshot?.bots ?? []
+  const match = ownSession(bots, sessionId)
+  const botId = match?.bot?.id
+  const scopeKey = `${sessionId ?? ''}:${botId ?? ''}`
+
+  const [lastScopeKey, setLastScopeKey] = useState(scopeKey)
+  const [busyKey, setBusyKey] = useState()
+  const [actionError, setActionError] = useState()
+
+  if (lastScopeKey !== scopeKey) {
+    setLastScopeKey(scopeKey)
+    setBusyKey(undefined)
+    setActionError(undefined)
+  }
+
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  if (!match || !snapshot) return null
+
+  const paused = pausedWorksForBot(snapshot, match.bot.id, match.task)
+  const approvals = approvalsForChat(snapshot, sessionId, match.bot.id, match.task)
+  if (paused.length === 0 && approvals.length === 0) return null
+
+  const readOnly = snapshot.readOnly === true
+  const botNameById = new Map(bots.map(b => [b.id, b.name]))
+  const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
+
+  async function runGuarded(key, fn) {
+    if (busyKey !== undefined) return
+    setBusyKey(key)
+    setActionError(undefined)
+    try {
+      return await fn()
+    } catch (cause) {
+      if (mountedRef.current) setActionError(cause?.code ?? 'internal')
+      return undefined
+    } finally {
+      if (mountedRef.current) setBusyKey(undefined)
+    }
+  }
+
+  return <section className="omx-task-dock" aria-label={t('taskDockLabel')}>
+    {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}
+    {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
+
+    {approvals.map(entry => (
+      <div key={entry.id} className="omx-approval-card">
+        <div className="omx-task-meta">
+          <Badge size="sm" variant="warning">{t('pendingApprovals')}</Badge>
+          {entry.botId && <span className="omx-task-name">{botNameById.get(entry.botId) ?? entry.botId}</span>}
+          {entry.taskTitle && <Badge size="sm" variant="neutral">{entry.taskTitle}</Badge>}
+          {entry.toolName && <Badge size="sm" variant="neutral">{entry.toolName}</Badge>}
+        </div>
+        <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
+        <div className="omx-task-actions">
+          <Button
+            size="xs"
+            variant="primary"
+            disabled={readOnly || entry.answerable === false || busyKey !== undefined}
+            loading={busyKey === `approve:${entry.id}`}
+            onClick={() => void runGuarded(`approve:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'allowed-once'))}
+          >
+            {t('allowOnce')}
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={readOnly || entry.answerable === false || busyKey !== undefined}
+            loading={busyKey === `reject:${entry.id}`}
+            onClick={() => void runGuarded(`reject:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'rejected'))}
+          >
+            {t('reject')}
+          </Button>
+        </div>
+      </div>
+    ))}
+
+    {paused.map(work => (
+      <div key={work.id} className="omx-pause-card">
+        <div className="omx-task-meta">
+          <Badge size="sm" variant="warning">{`#${work.ref ?? work.id}`}</Badge>
+          <span className="omx-task-name">
+            {[work.fromName ?? botNameById.get(work.from) ?? work.from, work.toName ?? botNameById.get(work.to) ?? work.to].filter(Boolean).join(' -> ')}
+          </span>
+        </div>
+        <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
+        {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
+        <div className="omx-task-actions">
+          <Button
+            size="xs"
+            variant="primary"
+            disabled={readOnly || busyKey !== undefined}
+            loading={busyKey === `resume:${work.id}`}
+            onClick={() => void runGuarded(`resume:${work.id}`, () => botsClient.resumeWork(work.id, { resumeChain: true }))}
+          >
+            {t('resumeWork')}
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={readOnly || busyKey !== undefined}
+            loading={busyKey === `cancel:${work.id}`}
+            onClick={() => void runGuarded(`cancel:${work.id}`, () => botsClient.cancelWork(work.id, {}))}
+          >
+            {t('cancelWork')}
+          </Button>
+        </div>
+      </div>
+    ))}
+  </section>
+}

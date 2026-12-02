@@ -26,6 +26,7 @@ async function compileClientUiBundle() {
         export { createBotClient, isMainBot, ownSession } from './store.js'
         export { BotTree } from './tree.jsx'
         export { BotInspector } from './inspector.jsx'
+        export { TaskHeaderBar, TaskActionDock } from './TaskHeaderBar.jsx'
         export { BotFormModal, DeleteBotConfirmModal, errorKey } from './commands.jsx'
         export { zh, en } from './locales.js'
         export { default as stylesCss } from './styles.css'
@@ -107,7 +108,15 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
   const { createRoot } = require('react-dom/client')
 
   const db = initialSnapshot
-    ? structuredClone(initialSnapshot)
+    ? {
+        readOnly: false,
+        tasks: [],
+        works: [],
+        pausedWorks: [],
+        waiting: {},
+        approvals: [],
+        ...structuredClone(initialSnapshot),
+      }
     : {
         revision: 1,
         bots: [],
@@ -118,8 +127,15 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
         prefs: {},
         ownedSessionIds: [],
         blockedSessionIds: [],
+        readOnly: false,
+        tasks: [],
+        works: [],
+        pausedWorks: [],
+        waiting: {},
+        approvals: [],
       }
 
+  const reportContents = new Map()
   const requests = []
   let seq = 1
   const events = {
@@ -148,6 +164,7 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
   }
 
   let nextActionError = null
+  let nextSubrouteError = null
   const catalogsData = {
     models: [
       {
@@ -187,10 +204,102 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
   async function fetcher(url, options = {}) {
     const pathStr = String(url)
     const parsedBody = options.body ? JSON.parse(options.body) : undefined
-    requests.push({ path: pathStr, method: options.method ?? 'GET', body: parsedBody })
+    const headers = Object.fromEntries(new Headers(options.headers).entries())
+    requests.push({ path: pathStr, method: options.method ?? 'GET', headers, body: parsedBody })
 
     if (pathStr.startsWith('/omnimux/bots/catalogs')) {
       return Response.json({ ok: true, result: catalogsData })
+    }
+    const reportMatch = /^\/omnimux\/bots\/tasks\/([^/]+)\/report(?:\?(.*))?$/.exec(pathStr)
+    if (reportMatch && (options.method ?? 'GET') === 'GET') {
+      const taskId = decodeURIComponent(reportMatch[1])
+      const params = new URLSearchParams(reportMatch[2] ?? '')
+      const offset = Number(params.get('offset') ?? 0)
+      const limit = Number(params.get('limit') ?? 8000)
+      const fullText = reportContents.get(taskId) ?? 'Default task report output'
+      const chunk = fullText.slice(offset, offset + limit)
+      return Response.json({
+        ok: true,
+        result: {
+          taskId,
+          title: taskId,
+          status: 'running',
+          totalLength: fullText.length,
+          offset,
+          limit,
+          hasMore: offset + chunk.length < fullText.length,
+          content: chunk,
+        },
+      })
+    }
+    if (options.method === 'POST' && pathStr.startsWith('/omnimux/bots/')) {
+      assert.equal(headers['content-type'], 'application/json')
+      if (nextSubrouteError) {
+        const code = nextSubrouteError
+        nextSubrouteError = null
+        return Response.json({ ok: false, code }, { status: 409 })
+      }
+    }
+    const sendMatch = /^\/omnimux\/bots\/tasks\/([^/]+)\/send$/.exec(pathStr)
+    if (sendMatch && options.method === 'POST') {
+      const taskId = decodeURIComponent(sendMatch[1])
+      return Response.json({ ok: true, result: { taskId, botId: 'bot-1', sessionId: 's-task' } })
+    }
+    const stopMatch = /^\/omnimux\/bots\/tasks\/([^/]+)\/stop$/.exec(pathStr)
+    if (stopMatch && options.method === 'POST') {
+      const taskId = decodeURIComponent(stopMatch[1])
+      for (const bot of db.bots) {
+        const tItem = (bot.tasks ?? []).find(x => x.id === taskId)
+        if (tItem) tItem.status = 'stopped'
+      }
+      for (const tItem of db.tasks ?? []) {
+        if (tItem.id === taskId) tItem.status = 'stopped'
+      }
+      events.emit('omnimux:bots-changed')
+      return Response.json({ ok: true, result: { stopped: true, taskId } })
+    }
+    if (pathStr === '/omnimux/bots/fg-handoff' && options.method === 'POST') {
+      const bot = db.bots.find(b => b.id === parsedBody.botId)
+      assert.ok(bot)
+      const taskId = `task-fg-${++seq}`
+      const sessionId = `s-fg-${seq}`
+      const createdTask = {
+        id: taskId,
+        botId: bot.id,
+        sessionId,
+        title: '后台接续任务',
+        status: 'running',
+        origin: 'fg-handoff',
+        startedAt: Date.now(),
+        segments: [],
+      }
+      bot.tasks = [...(bot.tasks ?? []), createdTask]
+      db.tasks = [...(db.tasks ?? []), createdTask]
+      recomputeOwned()
+      events.emit('omnimux:bots-changed')
+      return Response.json({ ok: true, result: { sessionId, taskId, moved: true } })
+    }
+    const resumeMatch = /^\/omnimux\/bots\/works\/([^/]+)\/resume$/.exec(pathStr)
+    if (resumeMatch && options.method === 'POST') {
+      const workId = decodeURIComponent(resumeMatch[1])
+      db.pausedWorks = (db.pausedWorks ?? []).filter(w => w.id !== workId)
+      events.emit('omnimux:bots-changed')
+      return Response.json({ ok: true, result: { resumed: true, resumedWorkIds: [workId], queuedWorkIds: [workId] } })
+    }
+    const cancelMatch = /^\/omnimux\/bots\/works\/([^/]+)\/cancel$/.exec(pathStr)
+    if (cancelMatch && options.method === 'POST') {
+      const workId = decodeURIComponent(cancelMatch[1])
+      db.pausedWorks = (db.pausedWorks ?? []).filter(w => w.id !== workId)
+      db.works = (db.works ?? []).filter(w => w.workId !== workId)
+      events.emit('omnimux:bots-changed')
+      return Response.json({ ok: true, result: { cancelled: true, workId } })
+    }
+    const approveMatch = /^\/omnimux\/bots\/approvals\/([^/]+)\/resolve$/.exec(pathStr)
+    if (approveMatch && options.method === 'POST') {
+      const approvalId = decodeURIComponent(approveMatch[1])
+      db.approvals = (db.approvals ?? []).filter(a => a.id !== approvalId)
+      events.emit('omnimux:bots-approval')
+      return Response.json({ ok: true, result: { approvalId, outcome: parsedBody.decision } })
     }
     if (pathStr === '/omnimux/bots' && !options.body) {
       return Response.json({ ok: true, snapshot: structuredClone(db) })
@@ -310,6 +419,12 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
   const tabStore = makeStore({ tab: { navigation: { params: { sessionId: undefined } } } })
   const openedSessions = []
 
+  const openSession = sid => {
+    openedSessions.push(sid)
+    sessionsStore.set({ ids: [sid], byId: { [sid]: { retainedBy: { mainView: 1 } } } })
+    tabStore.set({ tab: { navigation: { params: { sessionId: sid } } } })
+  }
+
   const translate = (key, params = {}) => String(ui.zh[key] ?? ui.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '')
 
   function App() {
@@ -318,14 +433,34 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
     const useWorkspaces = sel => sel(React.useSyncExternalStore(workspacesStore.subscribe, workspacesStore.getSnapshot))
     const useSessionStatus = sel => sel(React.useSyncExternalStore(statusStore.subscribe, statusStore.getSnapshot))
     const useTabInfo = () => React.useSyncExternalStore(tabStore.subscribe, tabStore.getSnapshot)
-    const openSession = sid => {
-      openedSessions.push(sid)
-      sessionsStore.set({ ids: [sid], byId: { [sid]: { retainedBy: { mainView: 1 } } } })
-      tabStore.set({ tab: { navigation: { params: { sessionId: sid } } } })
-    }
+    const activeSessionId = useTabInfo().tab.navigation.params?.sessionId
     return React.createElement(
       'div',
       null,
+      React.createElement(
+        'div',
+        { 'data-testid': 'header-actions-root' },
+        React.createElement(ui.TaskHeaderBar, {
+          t: translate,
+          sessionId: activeSessionId,
+          useBots,
+          useSessionStatus,
+          hooks: { bots: client },
+          openSession,
+        }),
+      ),
+      React.createElement(
+        'div',
+        { 'data-testid': 'input-dock-root' },
+        React.createElement(ui.TaskActionDock, {
+          t: translate,
+          sessionId: activeSessionId,
+          useBots,
+          useSessionStatus,
+          hooks: { bots: client },
+          openSession,
+        }),
+      ),
       React.createElement(ui.BotTree, {
         t: translate,
         wide: true,
@@ -344,6 +479,7 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
         useTabInfo,
         useBots,
         useSessionStatus,
+        hooks: { bots: client },
         openSession,
         run: client.run,
         readCatalogs: client.readCatalogs,
@@ -383,10 +519,13 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
     db,
     requests,
     openedSessions,
+    openSession,
+    reportContents,
     workspacesStore,
     statusStore,
     dispose,
     setNextActionError(code) { nextActionError = code },
+    setNextSubrouteError(code) { nextSubrouteError = code },
     async mount() {
       await act(async () => {
         root.render(React.createElement(App))
@@ -599,11 +738,13 @@ test('5-tab BotInspector switches tabs, honors M4/M5/M6 placeholders, protects M
   const headerDeleteBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="删除 Bot"]')
   assert.equal(headerDeleteBtn.disabled, true)
 
-  // Check Tasks tab -> shows 分镜评审 + M2 placeholder
+  // Check Tasks tab -> shows live M2 active task controls (no M1 placeholder)
   await h.act(async () => { tabs[1].click() })
   await h.flush()
   assert.match(h.container.textContent, /分镜评审/)
-  assert.match(h.container.textContent, /M2 阶段接入/)
+  assert.match(h.container.textContent, /活跃任务/)
+  assert.match(h.container.textContent, /查看报告/)
+  assert.equal(h.container.textContent.includes('M2 阶段接入'), false)
 
   // Check Memory tab -> honest M4 placeholder
   await h.act(async () => { tabs[2].click() })
@@ -925,4 +1066,204 @@ test('BotInspector resets modal state and remounts form cleanly when switching b
   await h.act(async () => { betaRow.click() })
   await h.flush()
   assert.equal(Boolean(h.dom.window.document.querySelector('[role="dialog"]')), false)
+})
+
+test('TaskHeaderBar and TaskActionDock render nothing for project sessions, portal popover to body, handle sendTask/stopTask/report pagination, fg-handoff, paused/approvals, and readOnly', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-lead',
+          name: '主编',
+          role: 'Lead',
+          sessionId: 's-lead',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [
+            { id: 'task-bg', title: '脚本拆解', sessionId: 's-task-bg', status: 'running', origin: 'bot-handoff', startedAt: 200, segments: [] },
+            { id: 'task-done', title: '前期调研', sessionId: 's-task-done', status: 'done', origin: 'task', startedAt: 100, endedAt: 150, segments: [] },
+            { id: 'task-stopped', title: '已停任务', sessionId: 's-task-stopped', status: 'stopped', origin: 'task', startedAt: 50, segments: [] },
+            { id: 'task-failed', title: '失败任务', sessionId: 's-task-failed', status: 'failed', origin: 'task', startedAt: 40, segments: [] },
+          ],
+        },
+        {
+          id: 'bot-writer',
+          name: '文案',
+          role: 'Writer',
+          sessionId: 's-writer',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-lead'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-lead', 's-task-bg', 's-task-done', 's-task-stopped', 's-task-failed', 's-writer'],
+      blockedSessionIds: [],
+      readOnly: false,
+      tasks: [
+        { id: 'task-bg', botId: 'bot-lead', sessionId: 's-task-bg', title: '脚本拆解', status: 'running', origin: 'bot-handoff', startedAt: 200, hasReport: true },
+        { id: 'task-done', botId: 'bot-lead', sessionId: 's-task-done', title: '前期调研', status: 'done', origin: 'task', startedAt: 100, endedAt: 150, hasReport: true },
+        { id: 'task-stopped', botId: 'bot-lead', sessionId: 's-task-stopped', title: '已停任务', status: 'stopped', origin: 'task', startedAt: 50, hasReport: false },
+        { id: 'task-failed', botId: 'bot-lead', sessionId: 's-task-failed', title: '失败任务', status: 'failed', origin: 'task', startedAt: 40, hasReport: false },
+      ],
+      works: [
+        { workId: 'w-active', ref: 'W1', kind: 'delegate', fromBotId: 'bot-lead', toBotId: 'bot-writer', status: 'running', rootWorkId: 'w-active', updatedAt: 200 },
+      ],
+      pausedWorks: [
+        { id: 'w-paused', ref: 'W2', from: 'bot-lead', fromName: '主编', to: 'bot-writer', toName: '文案', reason: 'idle_loop', kind: 'no_progress', goal: '确认首段视角', at: 205 },
+      ],
+      waiting: { 'bot-lead': { bots: ['bot-writer'], rooms: [], for: [], waits: [{ id: 'w-active', to: 'bot-writer', name: '文案' }] } },
+      approvals: [
+        { id: 'app-hidden-1', sessionId: 's-task-bg', botId: 'bot-lead', taskId: 'task-bg', taskTitle: '脚本拆解', toolName: 'write', reason: 'Write outline.md', displayReason: { zh: '写入 outline.md 需要确认', en: 'Confirm write' }, answerable: true },
+      ],
+    },
+  })
+  h.reportContents.set('task-bg', `${'A'.repeat(8000)}${'B'.repeat(250)}`)
+  await h.mount()
+
+  const headerRoot = h.container.querySelector('[data-testid="header-actions-root"]')
+  const dockRoot = h.container.querySelector('[data-testid="input-dock-root"]')
+
+  // 1. Project session renders 0 DOM nodes in TaskHeaderBar and TaskActionDock
+  await h.act(async () => { h.openSession('project-session-xyz') })
+  await h.flush()
+  assert.equal(headerRoot.children.length, 0)
+  assert.equal(dockRoot.children.length, 0)
+
+  // 2. BotTree reflects hidden task statuses (running, stopped, failed, waitingApproval) without useSessionStatus
+  const leadToggle = h.container.querySelector('.omx-bot-line button[aria-expanded]')
+  await h.act(async () => { leadToggle.click() })
+  await h.flush()
+  const taskRows = [...h.container.querySelectorAll('.omx-bot-children .omx-bot-session')]
+  assert.equal(taskRows.find(el => el.textContent.includes('脚本拆解'))?.querySelector('.omx-bot-status-dot')?.getAttribute('data-state'), 'waitingApproval')
+  assert.equal(taskRows.find(el => el.textContent.includes('已停任务'))?.querySelector('.omx-bot-status-dot')?.getAttribute('data-state'), 'stopped')
+  assert.equal(taskRows.find(el => el.textContent.includes('失败任务'))?.querySelector('.omx-bot-status-dot')?.getAttribute('data-state'), 'failed')
+
+  // 3. Switch to Bot foreground session (running) -> fg-handoff button & TaskHeaderBar pill + TaskActionDock cards appear
+  await h.act(async () => {
+    h.openSession('s-lead')
+    h.statusStore.set(new Map([['s-lead', { running: true }]]))
+  })
+  await h.flush()
+
+  assert.ok(dockRoot.querySelector('.omx-approval-card'))
+  assert.ok(dockRoot.querySelector('.omx-pause-card'))
+  assert.match(dockRoot.textContent, /写入 outline\.md 需要确认/)
+  assert.match(dockRoot.textContent, /连续空转暂停/)
+
+  // 4. Open TaskHeaderBar popover -> must portal to document.body, NOT inside headerRoot
+  const pillBtn = headerRoot.querySelector('.omx-task-pill')
+  assert.ok(pillBtn)
+  await h.act(async () => { pillBtn.click() })
+  await h.flush()
+
+  const popover = h.dom.window.document.body.querySelector('.omx-task-popover')
+  assert.ok(popover)
+  assert.equal(headerRoot.contains(popover), false)
+  assert.equal(h.dom.window.document.body.contains(popover), true)
+  assert.equal(popover.textContent.includes('·'), false)
+
+  // 5. sendTask error restores draft; retry succeeds
+  const followUpInput = popover.querySelector('input[placeholder="输入追问或纠偏指令"]')
+  const setInputVal = (el, val) => {
+    const setter = Object.getOwnPropertyDescriptor(h.dom.window.HTMLInputElement.prototype, 'value').set
+    setter.call(el, val)
+    el.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+  }
+  await h.act(async () => { setInputVal(followUpInput, '补充成本对比') })
+  h.setNextSubrouteError('conflict')
+  const sendBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '发送指令')
+  await h.act(async () => { sendBtn.click() })
+  await h.flush()
+  assert.equal(followUpInput.value, '补充成本对比')
+  assert.ok(popover.querySelector('[role="alert"]'))
+
+  await h.act(async () => { sendBtn.click() })
+  await h.flush()
+  assert.equal(followUpInput.value, '')
+  const sendReq = h.requests.find(r => r.path === '/omnimux/bots/tasks/task-bg/send' && r.method === 'POST')
+  assert.equal(sendReq.body.text, '补充成本对比')
+  assert.equal(sendReq.body.steer, true)
+
+  // 6. TaskReportModal pagination inside popover
+  const viewReportBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '查看报告')
+  await h.act(async () => { viewReportBtn.click() })
+  await h.flush()
+  const reportPre = h.dom.window.document.querySelector('.omx-report-pre')
+  assert.ok(reportPre)
+  assert.equal(reportPre.textContent.length, 8000)
+  const loadMoreBtn = [...h.dom.window.document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === '加载更多')
+  assert.ok(loadMoreBtn)
+  await h.act(async () => { loadMoreBtn.click() })
+  await h.flush()
+  assert.equal(h.dom.window.document.querySelector('.omx-report-pre').textContent.length, 8250)
+  const closeReportBtn = [...h.dom.window.document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === '关闭')
+  await h.act(async () => { closeReportBtn.click() })
+  await h.flush()
+
+  // 7. Re-open popover and stop task via popover
+  await h.act(async () => { pillBtn.click() })
+  await h.flush()
+  const popoverReopened = h.dom.window.document.body.querySelector('.omx-task-popover')
+  assert.ok(popoverReopened)
+  const stopTaskBtn = [...popoverReopened.querySelectorAll('button')].find(b => b.textContent.trim() === '停止任务')
+  await h.act(async () => { stopTaskBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/tasks/task-bg/stop' && r.method === 'POST'))
+
+  // 8. Switch Bot session -> popover resets closed; switch back -> fg-handoff moves to background session
+  await h.act(async () => { h.openSession('s-writer') })
+  await h.flush()
+  assert.equal(Boolean(h.dom.window.document.body.querySelector('.omx-task-popover')), false)
+
+  await h.act(async () => { h.openSession('s-lead') })
+  await h.flush()
+  const fgBtn = [...headerRoot.querySelectorAll('button')].find(b => b.textContent.includes('转入后台'))
+  assert.ok(fgBtn)
+  await h.act(async () => { fgBtn.click() })
+  await h.flush()
+  const fgReq = h.requests.find(r => r.path === '/omnimux/bots/fg-handoff' && r.method === 'POST')
+  assert.equal(fgReq.body.botId, 'bot-lead')
+  assert.equal(h.openedSessions.at(-1).startsWith('s-fg-'), true)
+
+  // 9. Switch back to s-lead and resolve approval + resume paused work in TaskActionDock
+  await h.act(async () => { h.openSession('s-lead') })
+  await h.flush()
+  const allowBtn = [...dockRoot.querySelectorAll('button')].find(b => b.textContent.trim() === '允许一次')
+  await h.act(async () => { allowBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/approvals/app-hidden-1/resolve' && r.body.decision === 'allowed-once'))
+  assert.equal(Boolean(dockRoot.querySelector('.omx-approval-card')), false)
+
+  const resumeBtn = [...dockRoot.querySelectorAll('button')].find(b => b.textContent.trim() === '继续执行')
+  await h.act(async () => { resumeBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/works/w-paused/resume' && r.method === 'POST'))
+  assert.equal(Boolean(dockRoot.querySelector('.omx-pause-card')), false)
+  assert.equal(dockRoot.children.length, 0)
+
+  // 10. ReadOnly secondary window disables mutating actions in TaskActionDock and TaskHeaderBar
+  h.db.readOnly = true
+  h.db.approvals = [{ id: 'app-ro', sessionId: 's-lead', botId: 'bot-lead', toolName: 'bash', reason: 'Run check', answerable: false }]
+  h.db.pausedWorks = [{ id: 'w-ro', ref: 'W9', from: 'bot-lead', fromName: '主编', to: 'bot-writer', toName: '文案', reason: 'ask_back_limit', goal: 'Check', at: 300 }]
+  await h.act(async () => {
+    await h.client.refresh()
+  })
+  await h.flush()
+  assert.match(dockRoot.textContent, /只读副窗口/)
+  for (const btn of dockRoot.querySelectorAll('button')) {
+    assert.equal(btn.disabled, true)
+  }
+  const roFgBtn = [...headerRoot.querySelectorAll('button')].find(b => b.textContent.includes('转入后台'))
+  assert.equal(roFgBtn?.disabled, true)
+
+  // 11. Opaque popover CSS rule verification
+  const css = readFileSync(join(here, 'styles.css'), 'utf8')
+  assert.match(css, /\.omx-task-popover\s*\{[\s\S]*background:\s*var\(--dsw-alias-bg-layer-2\)/)
+  assert.equal(h.dom.window.document.body.textContent.includes('·'), false)
 })

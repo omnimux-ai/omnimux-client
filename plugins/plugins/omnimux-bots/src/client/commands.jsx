@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Button, ConfirmModal, DropdownSelect, IconButton, IconCloseOutline16, InputField, ModalDialog } from 'dsh-ui-kit'
+import { Badge, Button, ConfirmModal, DropdownSelect, IconButton, IconCloseOutline16, InputField, ModalDialog } from 'dsh-ui-kit'
 import { IconAgentPresetOutlineRegular, Switch, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   BOT_NAME_MAX,
@@ -40,6 +40,7 @@ export function errorKey(code) {
   if (code === 'busy') return 'busy'
   if (code === 'workspace-not-found') return 'workspaceMissing'
   if (code === 'forbidden') return 'forbidden'
+  if (code === 'readonly') return 'readonly'
   if (code === 'conflict') return 'conflict'
   if (code === 'limit') return 'limit'
   if (code === 'stale' || code === 'not-found' || code === 'closed') return 'stale'
@@ -656,5 +657,87 @@ export function CreateDialog({ target, t, workspaces = [], sections = [], readCa
         <Button type="submit" variant="primary" disabled={!canCreate} loading={busy}>{t('createTask')}</Button>
       </div>
     </form>
+  </ModalDialog>
+}
+
+export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose }) {
+  const [loading, setLoading] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [errorCode, setErrorCode] = useState()
+  const [content, setContent] = useState('')
+  const [totalLength, setTotalLength] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [status, setStatus] = useState(task?.status)
+
+  useEffect(() => {
+    if (!open || !task?.id || typeof readTaskReport !== 'function') return
+    let cancelled = false
+    setLoading(true)
+    setErrorCode(undefined)
+    setContent('')
+    setTotalLength(0)
+    setHasMore(false)
+    setStatus(task.status)
+    readTaskReport(task.id, { botId, offset: 0, limit: 8000 }).then(page => {
+      if (cancelled || !page) return
+      setContent(String(page.content ?? ''))
+      setTotalLength(Number(page.totalLength ?? 0))
+      setHasMore(Boolean(page.hasMore))
+      if (page.status) setStatus(page.status)
+    }).catch(cause => {
+      if (!cancelled) setErrorCode(cause?.code ?? 'internal')
+    }).finally(() => {
+      if (!cancelled) setLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [open, task?.id, task?.status, botId, readTaskReport])
+
+  async function handleLoadMore() {
+    if (!task?.id || typeof readTaskReport !== 'function' || loadingMore) return
+    setLoadingMore(true)
+    setErrorCode(undefined)
+    try {
+      const page = await readTaskReport(task.id, { botId, offset: content.length, limit: 8000 })
+      if (!page) return
+      setContent(prev => prev + String(page.content ?? ''))
+      setTotalLength(Number(page.totalLength ?? 0))
+      setHasMore(Boolean(page.hasMore))
+    } catch (cause) {
+      setErrorCode(cause?.code ?? 'internal')
+    } finally {
+      setLoadingMore(false)
+    }
+  }
+
+  if (!open || !task) return null
+  const badgeVariant = status === 'done'
+    ? 'success'
+    : (status === 'failed' ? 'error' : (status === 'waiting_approval' ? 'warning' : 'default'))
+  const statusKey = status === 'waiting_approval' ? 'waitingApproval' : (status === 'waiting_work' ? 'waiting' : status)
+
+  return <ModalDialog
+    open={open}
+    size="lg"
+    title={task.title || t('taskReportTitle')}
+    onClose={onClose}
+    closeLabel={t('close')}
+    footer={<div className="omx-bot-form-actions">
+      {hasMore && <Button size="sm" variant="outline" loading={loadingMore} onClick={handleLoadMore}>
+        {t('loadMoreReport')}
+      </Button>}
+      <Button size="sm" variant="primary" onClick={onClose}>{t('close')}</Button>
+    </div>}
+  >
+    <div className="omx-report-body">
+      <div className="omx-task-meta">
+        {statusKey && <Badge size="sm" variant={badgeVariant}>{t(statusKey)}</Badge>}
+        {totalLength > 0 && <span className="omx-bot-caption">
+          {t('reportTruncatedHint', { loaded: content.length, total: totalLength })}
+        </span>}
+      </div>
+      {loading && <p className="omx-bot-caption" role="status">{t('reportLoading')}</p>}
+      {errorCode && <p className="omx-task-error" role="alert">{t(errorKey(errorCode))}</p>}
+      {!loading && !errorCode && <pre className="omx-report-pre">{content}</pre>}
+    </div>
   </ModalDialog>
 }
