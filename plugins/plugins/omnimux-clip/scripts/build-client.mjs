@@ -326,4 +326,42 @@ mkdirSync(dirname(templatesOutFile), { recursive: true })
 writeFileSync(templatesOutFile, templatesCode)
 console.log(`wrote ${templatesOutFile} (${Buffer.byteLength(templatesCode)} bytes)`)
 
+const headlessEditOutFile = join(root, 'lib', 'openreel-headless-edit.js')
+
+const headlessEditResult = await esbuild.build({
+  absWorkingDir: root,
+  entryPoints: ['src/live/openreel-headless-entry.ts'],
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'es2022',
+  write: false,
+  minifyWhitespace: true,
+  minifySyntax: true,
+  legalComments: 'none',
+  logLevel: 'info',
+  sourcemap: false,
+  external: ['node:*', 'yaml'],
+  banner: {
+    js: "import { createRequire as __headlessCreateRequire } from 'node:module'; const require = __headlessCreateRequire(import.meta.url);",
+  },
+  plugins: [
+    openreelAliasPlugin,
+    stubPlugin(/stores\/project-store$/, 'export const useProjectStore = { getState: () => ({ hasOpenProject: false }) };'),
+    stubPlugin(/\/decode-worker$/, 'export function createDecodeWorkerUrl() { return ""; }'),
+    stubPlugin(/\?(?:worker&url|clip-worker|url)$/, 'export default "";'),
+  ],
+  nodePaths: [
+    join(root, 'node_modules'),
+    join(root, '../../node_modules'),
+  ],
+})
+
+const headlessEditCode = headlessEditResult.outputFiles[0]?.text
+if (!headlessEditCode) throw new Error('esbuild produced no headless edit output')
+
+mkdirSync(dirname(headlessEditOutFile), { recursive: true })
+writeFileSync(headlessEditOutFile, headlessEditCode)
+console.log(`wrote ${headlessEditOutFile} (${Buffer.byteLength(headlessEditCode)} bytes)`)
+
 console.log(`wrote ${outFile} (${Buffer.byteLength(wrapped)} bytes)`)

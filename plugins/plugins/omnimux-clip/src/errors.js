@@ -196,6 +196,7 @@ export const CLIP_STATUS_BY_CODE = {
   'graphic-member-readonly': 409,
   'keyframe-out-of-range': 400,
   'subtitle-invalid': 400,
+  'media-metadata-unavailable': 422,
   'audio-analysis-failed': 422,
   'motion-invalid-scene': 400,
   'motion-not-found': 404,

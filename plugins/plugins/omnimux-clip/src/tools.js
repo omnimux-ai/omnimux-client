@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { ClipDomainError, clipErrorValue, isClipRevision, isClipToken, safeClipLabel } from './errors.js'
 import { readCanvasBinding, resolveWorkflowBinding, sameBinding } from './live/command-broker.js'
+import { createHeadlessEditRunner } from './live/headlessEdit.js'
 import { MAX_SNAPSHOT_FRAMES, persistSnapshot } from './live/snapshot.js'
 import { authorizeClipEditOperations } from './media/authorizeToolMedia.js'
 import { reconcileProjectMedia } from './media/reconcile.js'
@@ -15,7 +16,8 @@ import { runRecipeExportFromProject } from './recipes/extract.js'
 import { BATCH_MAX_PRODUCTS, createRecipeBatchService, runRecipeBatch } from './recipes/batch.js'
 import { createMotionClipService, runMotionClipAction } from './motion/service.js'
 import { analyzeProjectTranscript } from './timeline/analyzeTranscript.js'
-import { MEDIA_HANDLE_SCOPES, TRACK_TYPES, isRecord, isReferenceId, safeText, sourceProjection } from './timeline/nativeProjectFields.js'
+import { projectEditResult, readFields } from './timeline/editProjection.js'
+import { TRACK_TYPES, isRecord, isReferenceId, safeText, sourceProjection } from './timeline/nativeProjectFields.js'
 import { diagnoseNativeProject, enrichDiagnosticsWithReconcile, nativeProjectView } from './timeline/nativeProjectView.js'
 
 const DIMENSIONS = { landscape: [1920, 1080, '16:9'], portrait: [1080, 1920, '9:16'], square: [1080, 1080, '1:1'] }
@@ -328,21 +330,6 @@ const TRACK_FIELDS = 'id index name type locked syncLock hidden muted solo soloS
 const CLIP_FIELDS = 'id name trackId trackIndex trackType kind startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed volume audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
 const STYLE_FIELDS = 'fontFamily fontSize fontWeight color backgroundColor strokeColor strokeWidth textAlign position highlightColor upcomingColor shadowColor shadowBlur boxPaddingX boxPaddingY boxRadius safeMargin'
 
-function readFields(row, keys) {
-  const selected = {}
-  for (const key of keys.split(' ')) {
-    const value = row?.[key]
-    if (key === 'id' || key.endsWith('Id')) {
-      if (isReferenceId(value)) selected[key] = value
-    } else if (typeof value === 'string') {
-      selected[key] = safeText(value, key === 'text' ? 4000 : key === 'comment' ? 1000 : 160)
-    } else if (typeof value === 'boolean' || Number.isFinite(value)) {
-      selected[key] = value
-    }
-  }
-  return selected
-}
-
 function readItems(rows, keys, withStyle = false) {
   if (!Array.isArray(rows) || !rows.every(isRecord)) {
     throw new ClipDomainError('INVALID_RECEIPT', 'The native snapshot is missing its requested projection.')
@@ -458,40 +445,6 @@ function validateView(result, command) {
   return { action, durationSec, playheadSec, isPlaying, selectedClipIds, revision }
 }
 
-const EDIT_RESULT_FIELDS = 'type trackId clipId mediaId rightClipId transitionId instanceId templateId applicationId markerId startSec durationSec sourceInSec sourceOutSec atSec fromSec toSec timeSec label color kind created updated reused relinked versionUpdated ungrouped keyframeCount preset clampedClipCount speed volume muted mode count closed minSilenceSec subtitleCount animationStyle cutDurationSec syncMode bpm beatCount audioType captionTrackId'
-
-function projectEditResult(row) {
-  const result = readFields(row, EDIT_RESULT_FIELDS)
-  for (const key of ['createdClipIds', 'removedClipIds', 'updatedClipIds', 'memberClipIds', 'addedOverlayClipIds']) {
-    if (Array.isArray(row[key])) result[key] = row[key].filter(isReferenceId)
-  }
-  if (MEDIA_HANDLE_SCOPES.includes(row.scope)) result.scope = row.scope
-  const source = sourceProjection(row.omnimuxSource)
-  if (source) result.omnimuxSource = source
-  if (isRecord(row.transition)) result.transition = readFields(row.transition, 'type durationSec')
-  if (isRecord(row.liveDucking) && typeof row.liveDucking.enabled === 'boolean') {
-    result.liveDucking = readFields(row.liveDucking, 'enabled amountDb attackMs releaseMs holdMs')
-  }
-  if (Array.isArray(row.syncedClips)) {
-    result.syncedClips = row.syncedClips
-      .filter(isRecord)
-      .map((entry) => readFields(entry, 'clipId startSec durationSec'))
-  }
-  if (Array.isArray(row.adjustedClips)) {
-    result.adjustedClips = row.adjustedClips
-      .filter(isRecord)
-      .map((entry) => readFields(entry, 'clipId trackId previousOutSec outSec previousDurationSec durationSec'))
-  }
-  if (Array.isArray(row.removed)) {
-    result.removed = row.removed.filter(isRecord).map((range) => ({
-      ...readFields(range, 'fromSec toSec'),
-      createdClipIds: Array.isArray(range.createdClipIds) ? range.createdClipIds.filter(isReferenceId) : [],
-      removedClipIds: Array.isArray(range.removedClipIds) ? range.removedClipIds.filter(isReferenceId) : [],
-    }))
-  }
-  return result
-}
-
 function validateEdit(result, command) {
   const { operations, validateOnly } = command.args
   if (result.projectId !== command.projectId || !isClipRevision(result.revision)
@@ -575,6 +528,64 @@ export function createClipTools({
     const { requestId, baseRevision, baseRevisionEpoch, projectId, windowInstanceId, ...parameters } = args
     return broker.run({ operation, sessionId: session?.id, signal: exec?.signal, selector: targetFor(args), requestId, baseRevision, baseRevisionEpoch,
       args: parameters, timeoutMs, ...options })
+  }
+
+  const headlessEdit = createHeadlessEditRunner({
+    store,
+    hasLiveLease: (id, sid) => Boolean(broker?.hasLiveLease?.(id, { sessionId: sid })),
+    getWorkflowClip,
+    getMediaResolver,
+    getAssetLibrary,
+    getMotionService,
+    mediaTransfers,
+  })
+
+  function openProject(args, exec) {
+    if (!broker) throw new ClipDomainError('EDITOR_OFFLINE', 'The Clip Host cannot open the live editor.')
+    const selector = targetFor(args)
+    const { projectId, binding } = selector
+    const sessionId = sessionOf(exec)?.id
+    return broker.open({ selector, requestId: args.requestId, signal: exec?.signal, sessionId, timeoutMs: 22_000,
+      resolveTarget() {
+        const saved = store.exists(projectId) ? store.load(projectId) : null
+        if (saved?.binding && binding && !sameBinding(saved.binding, binding)) {
+          throw new ClipDomainError('clip-binding-mismatch', 'The Clip project belongs to another composition node.')
+        }
+        const target = binding ?? saved?.binding
+        if (target) {
+          resolveWorkflowBinding(getWorkflowClip?.(), target, sessionId)
+          return { projectId, mode: 'canvas', binding: target }
+        }
+        if (projectId.startsWith('clip_node_')) throw ClipDomainError.projectNotMaterialized(projectId)
+        if (!saved) store.load(projectId)
+        return { projectId, mode: 'standalone' }
+      },
+    })
+  }
+
+  async function maybeAutoOpen(args, exec) {
+    if (args.autoOpen !== true) {
+      if (!Object.hasOwn(args, 'autoOpen')) return args
+      const { autoOpen: _ignored, ...rest } = args
+      return rest
+    }
+    if (!args.projectId) {
+      throw ClipDomainError.invalidJson('autoOpen requires projectId.')
+    }
+    const { autoOpen: _ignored, ...rest } = args
+    const openRequestId = typeof args.requestId === 'string' && args.requestId.length <= 123
+      ? `${args.requestId}:open`
+      : undefined
+    const opened = await openProject({
+      projectId: args.projectId,
+      ...(args.windowInstanceId !== undefined ? { windowInstanceId: args.windowInstanceId } : {}),
+      ...(openRequestId !== undefined ? { requestId: openRequestId } : {}),
+    }, exec)
+    return {
+      ...rest,
+      projectId: opened.projectId,
+      windowInstanceId: args.windowInstanceId ?? opened.windowInstanceId,
+    }
   }
 
   function tool(name, description, timeoutMs, fields, run, output = jsonOut) {
@@ -734,28 +745,7 @@ export function createClipTools({
         return { projectId, name, mode: 'standalone', aspectRatio, fps, revision, durationSec: 0 }
       }),
     tool('clip_open', 'Open a specific Clip project in its native standalone tab or canvas node. Use only when the user requests opening it.', 25_000,
-      { ...targetArgs, ...bindingArgs, projectId: required(projectIdArg) }, (args, exec) => {
-        if (!broker) throw new ClipDomainError('EDITOR_OFFLINE', 'The Clip Host cannot open the live editor.')
-        const selector = targetFor(args)
-        const { projectId, binding } = selector
-        const sessionId = sessionOf(exec)?.id
-        return broker.open({ selector, requestId: args.requestId, signal: exec?.signal, sessionId, timeoutMs: 22_000,
-          resolveTarget() {
-            const saved = store.exists(projectId) ? store.load(projectId) : null
-            if (saved?.binding && binding && !sameBinding(saved.binding, binding)) {
-              throw new ClipDomainError('clip-binding-mismatch', 'The Clip project belongs to another composition node.')
-            }
-            const target = binding ?? saved?.binding
-            if (target) {
-              resolveWorkflowBinding(getWorkflowClip?.(), target, sessionId)
-              return { projectId, mode: 'canvas', binding: target }
-            }
-            if (projectId.startsWith('clip_node_')) throw ClipDomainError.projectNotMaterialized(projectId)
-            if (!saved) store.load(projectId)
-            return { projectId, mode: 'standalone' }
-          },
-        })
-      }),
+      { ...targetArgs, ...bindingArgs, projectId: required(projectIdArg) }, (args, exec) => openProject(args, exec)),
     tool('clip_get', 'Read a native Clip snapshot with revision and revisionEpoch. Prefers the visible editor, or reads a saved project by ID. A live read also returns windowInstanceId. Views: summary, tracks, clips, full. Times are seconds.', 15_000,
       { ...targetArgs, ...viewArgs }, async (args, exec) => {
         if (args.fromSec !== undefined && args.toSec !== undefined && args.toSec < args.fromSec) {
@@ -776,13 +766,29 @@ export function createClipTools({
           required: ['revision', 'revisionEpoch'],
         },
       }),
-    tool('clip_edit', 'Apply an atomic OpenReel edit batch with one undo step. All times are seconds. validateOnly checks a batch without saving. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline.', 180_000,
+    tool('clip_edit', 'Apply an atomic OpenReel edit batch. Routes through the visible editor when it holds an active lease; executes headlessly on saved projectId when no live editor holds a lease or retained canvas. All times are seconds. validateOnly checks a batch without saving. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline.', 180_000,
       { ...targetArgs, ...revisionArgs, description: required(string(300)), operations: required(arrayOf(editUnion, 100, 1)),
         validateOnly: boolean, confirmDestructive: boolean }, (args, exec) => {
         if (!args.description.trim()) throw ClipDomainError.invalidJson('description is required.')
-        const cwd = sessionOf(exec)?.header?.cwd
-        return live('clip_edit', 175_000, { ...args, description: args.description.trim(), validateOnly: args.validateOnly === true,
-          confirmDestructive: args.confirmDestructive === true }, exec, {
+        const normalized = {
+          ...args,
+          description: args.description.trim(),
+          validateOnly: args.validateOnly === true,
+          confirmDestructive: args.confirmDestructive === true,
+        }
+        const session = sessionOf(exec)
+        const cwd = session?.header?.cwd
+        const canUseHeadless = Boolean(normalized.projectId && !normalized.windowInstanceId)
+          && !(broker?.hasLiveLease?.(normalized.projectId, { sessionId: session?.id }))
+          && store.exists(assertProjectId(normalized.projectId))
+        if (canUseHeadless) {
+          return headlessEdit.runHeadlessEdit(normalized, {
+            sessionId: session?.id,
+            cwd,
+            signal: exec?.signal,
+          })
+        }
+        return live('clip_edit', 175_000, normalized, exec, {
           checkRevision: true, validateResult: validateEdit,
           prepareArgs: (input, command, sessionId) => authorizeClipEditOperations(input, {
             command,
@@ -804,14 +810,22 @@ export function createClipTools({
         if (args.action === 'select_clips' && !Array.isArray(args.clipIds)) throw ClipDomainError.invalidJson('select_clips requires clipIds.')
         return live('clip_view', 10_000, args, exec, { validateResult: validateView })
       }),
-    tool('clip_snapshot', 'Capture up to six real PNG frames from the visible OpenReel preview at the specified times or across a range in seconds.', 60_000,
+    tool('clip_snapshot', 'Capture up to six real PNG frames from the visible OpenReel preview at the specified times or across a range in seconds. Pass autoOpen=true with projectId to open an unopened project first (defaults to false).', 60_000,
       { ...targetArgs, times: arrayOf(seconds, MAX_SNAPSHOT_FRAMES, 1), fromSec: seconds, toSec: seconds,
-        count: { ...integer, minimum: 1, maximum: MAX_SNAPSHOT_FRAMES } }, async (args, exec) => {
+        count: { ...integer, minimum: 1, maximum: MAX_SNAPSHOT_FRAMES },
+        autoOpen: { ...boolean, description: 'When true and projectId is provided, open the project in the visible editor if it is not yet open before capturing frames. Defaults to false.' } }, async (args, exec) => {
         const wantsRange = args.fromSec !== undefined || args.toSec !== undefined || args.count !== undefined
         if (wantsRange && (args.times || args.fromSec === undefined || args.toSec === undefined || args.toSec <= args.fromSec)) {
           throw ClipDomainError.invalidJson('Specify times or a valid fromSec/toSec range.')
         }
-        return withAttachments(await live('clip_snapshot', 55_000, args, exec, {
+        const { autoOpen, ...rest } = args
+        if (autoOpen !== true) {
+          return withAttachments(await live('clip_snapshot', 55_000, rest, exec, {
+            validateResult: (result, command) => persistSnapshot(store.paths, result, command),
+          }))
+        }
+        const resolvedArgs = await maybeAutoOpen(args, exec)
+        return withAttachments(await live('clip_snapshot', 55_000, resolvedArgs, exec, {
           validateResult: (result, command) => persistSnapshot(store.paths, result, command),
         }))
       }, {
@@ -834,15 +848,19 @@ export function createClipTools({
         )
         return enrichDiagnosticsWithReconcile(base, reconciled)
       }),
-    tool('clip_export', 'Render and save an MP4 for the visible Clip project. Set confirm only when the user explicitly asks for an export. Returns the saved file and actual canvas commit status.', 300_000,
-      { ...targetArgs, ...revisionArgs, confirm: required(boolean), resolution: choices('720p', '1080p', '4k'), fps: positive }, (args, exec) => {
+    tool('clip_export', 'Render and save an MP4 for the visible Clip project. Set confirm only when the user explicitly asks for an export. Pass autoOpen=true with projectId to open the project before exporting (defaults to false). Returns the saved file and actual canvas commit status.', 300_000,
+      { ...targetArgs, ...revisionArgs, confirm: required(boolean), resolution: choices('720p', '1080p', '4k'), fps: positive,
+        autoOpen: { ...boolean, description: 'When true and projectId is provided, open the project in the visible editor before starting the export. Defaults to false.' } }, (args, exec) => {
         if (args.confirm !== true) throw new ClipDomainError('CONFIRMATION_REQUIRED', 'Clip export requires an explicit request from the user.')
         if (!exportJobs) throw ClipDomainError.exportEncodeFailed('The Clip export service is unavailable.')
-        return live('clip_export', 295_000, args, exec, { checkRevision: true,
+        const { autoOpen, ...rest } = args
+        const runLiveExport = (target) => live('clip_export', 295_000, target, exec, { checkRevision: true,
           prepare: ({ requestId, projectId, baseRevision, binding, revisionEpoch, editorInstanceId, draftWriterId }) =>
             exportJobs.begin({ requestId, projectId, projectRevision: baseRevision, binding, revisionEpoch, editorInstanceId, draftWriterId }),
           observe: ({ exportJobId }) => exportResult(exportJobs, exportJobId),
         })
+        if (autoOpen !== true) return runLiveExport(rest)
+        return maybeAutoOpen(args, exec).then(runLiveExport)
       }),
   ]
 }
@@ -870,7 +888,7 @@ export function registerClipTools(ctx, tools) {
   else register()
 }
 
-export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. All tool times are seconds.
-Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open only when asked to open a specific editor.
-Use clip_edit for the requested changes (including import_media, relink_media, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true.
+export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live or saved clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. All tool times are seconds.
+Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
+Use clip_edit for the requested changes (including import_media, relink_media, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project, it routes exclusively to the live editor. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true.
 On REVISION_CONFLICT, read the current revision and reconsider the edit. For outcome-unknown, recheck the same request ID. Follow skills/clip-craft/SKILL.md for editing decisions and skills/clip-recreate/SKILL.md for reference recreation workflows.`

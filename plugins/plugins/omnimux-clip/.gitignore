@@ -1,2 +1,3 @@
 lib/client.js
 lib/openreel-templates.js
+lib/openreel-headless-edit.js

@@ -104,6 +104,10 @@ export function createWindowRegistry({ now = Date.now } = {}) {
       return [...connections.values()].map(entry => entry.window)
         .filter(window => window.getViewport()?.sessionId === sessionId)
     },
+    getAllWindows() {
+      return [...connections.values()].map(entry => entry.window)
+        .filter(window => window.isAlive())
+    },
     async refreshViewports(sessionId, signal) {
       if (!sessionId || sessionId === 'default' || signal?.aborted) return []
       // A session switch can precede its first HTTP viewport. Query each live
