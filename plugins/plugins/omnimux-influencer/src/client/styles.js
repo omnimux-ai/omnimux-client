@@ -154,7 +154,9 @@ export const STYLES = `
   padding: 0 8px;
   border: 1px solid transparent;
 }
-.omnimux-influencer-stage .inf-seg-btn[data-active="true"] {
+.omnimux-influencer-stage .inf-seg-btn[data-active="true"],
+.omnimux-influencer-stage .inf-seg-btn[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"]),
+.omnimux-influencer-stage .inf-seg-btn[data-active="true"]:active:not(:disabled):not([aria-disabled="true"]) {
   background: var(--inf-bg);
   color: var(--inf-txt);
   font-weight: 600;
@@ -409,7 +411,9 @@ export const STYLES = `
   gap: 4px;
   white-space: nowrap;
 }
-.omnimux-influencer-stage .inf-motion-tab-btn[data-active="true"] {
+.omnimux-influencer-stage .inf-motion-tab-btn[data-active="true"],
+.omnimux-influencer-stage .inf-motion-tab-btn[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"]),
+.omnimux-influencer-stage .inf-motion-tab-btn[data-active="true"]:active:not(:disabled):not([aria-disabled="true"]) {
   background: var(--inf-bg);
   color: var(--inf-txt);
   font-weight: 600;
@@ -649,6 +653,14 @@ export const STYLES = `
   border-color: var(--inf-brand-fill);
   font-weight: 600;
 }
+.omnimux-influencer-stage .inf-chip-btn[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"]),
+.omnimux-influencer-stage .inf-chip-btn[data-active="true"]:active:not(:disabled):not([aria-disabled="true"]),
+.inf-modal-scope .inf-chip-btn[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"]),
+.inf-modal-scope .inf-chip-btn[data-active="true"]:active:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--inf-brand-hover);
+  color: var(--inf-on-primary);
+  border-color: var(--inf-brand-hover);
+}
 
 /* Bottom Generate Bar */
 .inf-gen-bar {
@@ -838,6 +850,12 @@ export const STYLES = `
   border-color: var(--inf-brand-fill);
   font-weight: 600;
 }
+.omnimux-influencer-stage .inf-explore-pill[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"]),
+.omnimux-influencer-stage .inf-explore-pill[data-active="true"]:active:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--inf-brand-hover);
+  color: var(--inf-on-primary);
+  border-color: var(--inf-brand-hover);
+}
 
 /* Borderless 4-Column Media Grids (Explore + History) */
 .inf-grid-cards {
@@ -968,6 +986,12 @@ export const STYLES = `
   background: var(--inf-surface);
   color: var(--inf-txt);
   border: 1px solid var(--inf-line-strong);
+}
+.omnimux-influencer-stage .inf-hover-act-btn.inf-hover-act-btn:hover:not(:disabled):not([aria-disabled="true"]),
+.omnimux-influencer-stage .inf-hover-act-btn.inf-hover-act-btn:active:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--inf-surface-2);
+  color: var(--inf-txt);
+  border-color: var(--inf-line-strong);
 }
 .inf-card-status-overlay {
   position: absolute;
@@ -1355,10 +1379,15 @@ export const STYLES = `
   border-radius: 999px;
   font-size: 12px;
 }
-.inf-mobile-btn.inf-mobile-btn[data-active="true"] {
+.omnimux-influencer-stage .inf-mobile-btn[data-active="true"] {
   background: var(--inf-brand-fill);
   color: var(--inf-on-primary);
   font-weight: 600;
+}
+.omnimux-influencer-stage .inf-mobile-btn[data-active="true"]:hover:not(:disabled):not([aria-disabled="true"]),
+.omnimux-influencer-stage .inf-mobile-btn[data-active="true"]:active:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--inf-brand-hover);
+  color: var(--inf-on-primary);
 }
 @media (max-width: 767px) {
   .omnimux-influencer-stage-body {

@@ -9,6 +9,7 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { clampMotionParams } from './domain/model-eligibility.js'
 import { zh, en } from './locales.js'
+import { STYLES } from './styles.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const pkgRoot = join(here, '..', '..')
@@ -621,6 +622,61 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       act(() => { root.unmount() })
       globalThis.fetch = prevFetch
       host.remove()
+    }
+  })
+
+  it('preserves active and overlay button contrast across hover and active states over dsh-ui-kit button rules', () => {
+    // dsh-ui-kit Button.module.css uses :hover:not(:disabled):not([aria-disabled="true"]) at (0, 4, 0) specificity.
+    // Every active/overlay button rule in styles.js must defend >= (0, 6, 0) specificity on both :hover and :active.
+    const hoverGuardSpecs = [
+      {
+        name: 'sidebar segmented mode buttons',
+        selector: '.omnimux-influencer-stage .inf-seg-btn[data-active="true"]',
+        requiredDecls: ['background: var(--inf-bg)', 'color: var(--inf-txt)'],
+      },
+      {
+        name: 'motion mode tabs',
+        selector: '.omnimux-influencer-stage .inf-motion-tab-btn[data-active="true"]',
+        requiredDecls: ['background: var(--inf-bg)', 'color: var(--inf-txt)'],
+      },
+      {
+        name: 'stage parameter/filter chips',
+        selector: '.omnimux-influencer-stage .inf-chip-btn[data-active="true"]',
+        requiredDecls: ['background: var(--inf-brand-hover)', 'color: var(--inf-on-primary)', 'border-color: var(--inf-brand-hover)'],
+      },
+      {
+        name: 'modal scope filter chips',
+        selector: '.inf-modal-scope .inf-chip-btn[data-active="true"]',
+        requiredDecls: ['background: var(--inf-brand-hover)', 'color: var(--inf-on-primary)', 'border-color: var(--inf-brand-hover)'],
+      },
+      {
+        name: 'explore category pills',
+        selector: '.omnimux-influencer-stage .inf-explore-pill[data-active="true"]',
+        requiredDecls: ['background: var(--inf-brand-hover)', 'color: var(--inf-on-primary)', 'border-color: var(--inf-brand-hover)'],
+      },
+      {
+        name: 'mobile bottom nav buttons',
+        selector: '.omnimux-influencer-stage .inf-mobile-btn[data-active="true"]',
+        requiredDecls: ['background: var(--inf-brand-hover)', 'color: var(--inf-on-primary)'],
+      },
+      {
+        name: 'history hover card action pills',
+        selector: '.omnimux-influencer-stage .inf-hover-act-btn.inf-hover-act-btn',
+        requiredDecls: ['background: var(--inf-surface-2)', 'color: var(--inf-txt)'],
+      },
+    ]
+
+    const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    for (const spec of hoverGuardSpecs) {
+      for (const pseudo of [':hover', ':active']) {
+        const expectedSel = `${spec.selector}${pseudo}:not(:disabled):not([aria-disabled="true"])`
+        const ruleRe = new RegExp(`${escapeRe(expectedSel)}[^{]*\\{([^}]*)\\}`)
+        const match = STYLES.match(ruleRe)
+        assert.ok(match, `Missing >= (0,6,0) ${pseudo} specificity guard for ${spec.name}: ${expectedSel}`)
+        for (const decl of spec.requiredDecls) {
+          assert.ok(match[1].includes(decl), `${spec.name} ${pseudo} rule must include "${decl}"`)
+        }
+      }
     }
   })
 })
