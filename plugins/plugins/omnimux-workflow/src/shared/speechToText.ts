@@ -22,9 +22,27 @@ export interface SpeechToTextRequest {
   responseFormat?: TranscriptionFormat;
 }
 
+export interface SpeechToTextWordTiming {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface SpeechToTextSegmentTiming {
+  id?: number | string;
+  start: number;
+  end: number;
+  text: string;
+  words?: SpeechToTextWordTiming[];
+}
+
 export interface SpeechToTextResult {
   text: string;
   model: string;
+  language?: string;
+  duration?: number;
+  words?: SpeechToTextWordTiming[];
+  segments?: SpeechToTextSegmentTiming[];
 }
 
 export interface SpeechToTextResponse extends SpeechToTextResult {
@@ -39,5 +57,13 @@ export interface SpeechToTextSeam {
     model: string;
     audio: string;
     response_format: TranscriptionFormat;
-  }): Promise<{ mode: 'live'; model: string; text: string }>;
+  }): Promise<{
+    mode: 'live';
+    model: string;
+    text: string;
+    language?: string;
+    duration?: number;
+    words?: SpeechToTextWordTiming[];
+    segments?: SpeechToTextSegmentTiming[];
+  }>;
 }

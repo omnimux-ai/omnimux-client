@@ -363,3 +363,24 @@ test('STT verbose_json preserves sanitized language, duration, segments, and wor
   })
   assert.deepEqual(wrappedVerbose, verbose)
 })
+
+test('STT sends word and segment timestamp_granularities only for verbose_json', async () => {
+  const verboseCapture = {}
+  await executeOmnimuxSpeechToText({
+    ...request,
+    response_format: 'verbose_json',
+    fetcher: sttFetcher(verboseCapture, { text: 'word timed', words: [], segments: [] }),
+  })
+  assert.deepEqual(verboseCapture.init.body.getAll('timestamp_granularities[]'), ['word', 'segment'])
+
+  for (const response_format of ['json', 'text', 'srt', 'vtt']) {
+    const captured = {}
+    const payload = response_format === 'json' ? { text: 'plain' } : 'plain'
+    await executeOmnimuxSpeechToText({
+      ...request,
+      response_format,
+      fetcher: sttFetcher(captured, payload),
+    })
+    assert.deepEqual(captured.init.body.getAll('timestamp_granularities[]'), [], response_format)
+  }
+})
