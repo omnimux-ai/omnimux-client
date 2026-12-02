@@ -129,3 +129,27 @@ test('existing public media is verified but never copied into user storage', asy
   assert.equal(d.calls.length, 0)
   assert.equal(checks, 1)
 })
+
+test('voice_clone prompt_simple prepares local audio and verifies remote audio while keeping script text intact', async () => {
+  const d = deps()
+  const checks = []
+  d.upload = async (source) => `https://media.example.test/${source.split('/').at(-1)}`
+  d.verifyRemote = async (url, opts) => { checks.push([url, opts.expectedType]) }
+
+  const localResult = await prepareReferencePayload({
+    model: 'indextts-2',
+    prompt_text: '/tmp/not-uploaded-script.wav',
+    prompt_simple: '/tmp/voice-sample.wav',
+  }, d)
+  assert.equal(localResult.prompt_simple, 'https://media.example.test/voice-sample.wav')
+  assert.equal(localResult.prompt_text, '/tmp/not-uploaded-script.wav')
+  assert.equal(d.calls.length, 0) // custom d.upload returned directly
+
+  const remoteResult = await prepareReferencePayload({
+    model: 'indextts-2',
+    prompt_text: 'Keep text untouched',
+    prompt_simple: 'https://existing.example.test/voice-sample.wav',
+  }, d)
+  assert.equal(remoteResult.prompt_simple, 'https://existing.example.test/voice-sample.wav')
+  assert.deepEqual(checks, [['https://existing.example.test/voice-sample.wav', 'audio']])
+})

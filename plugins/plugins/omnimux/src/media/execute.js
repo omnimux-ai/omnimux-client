@@ -28,7 +28,7 @@ import {
   acquireMediaTaskLock,
   recordMediaCollectionFailure,
 } from './task-store.js'
-import { hostLocalAssetsIfNeeded, isRemoteGateway } from './gateway-upload.js'
+import { hostLocalAssetsIfNeeded, isLocalMediaSource, isRemoteGateway } from './gateway-upload.js'
 import { appendMediaTaskLog } from './task-log.js'
 import { resolveScenarioChoice, resolveMediaProviderChoice, DEFAULT_MEDIA_MODELS, assertScenarioRequestIntent } from '../settings/runtime-mode.js'
 import { resolveExecutionPlan } from './execution-plan.js'
@@ -610,7 +610,7 @@ export async function executeOmnimuxMedia(capability, input) {
   }
 
   const shouldHost = (input.uploadLocalAssets ?? !input.runtime) && isRemoteGateway(route.baseUrl) && Boolean(auth.apiKey)
-  const useReferenceStorage = ['image', 'video'].includes(capability) && input.runtimeSettings?.referenceStorage?.enabled === true
+  const useReferenceStorage = ['image', 'video', 'audio'].includes(capability) && input.runtimeSettings?.referenceStorage?.enabled === true
   const hostH3Metadata = !managedVideo && !isByok && guardPlan.modelId === H3_AUTODL_MODEL
   const finalInput = useReferenceStorage
     ? await prepareReferencePayload(mappedInput, {
@@ -629,6 +629,20 @@ export async function executeOmnimuxMedia(capability, input) {
         hostH3Metadata,
       })
       : mappedInput
+
+  if (
+    !isByok
+    && guardPlan.modelId === 'indextts-2'
+    && guardPlan.operationId === 'voice_clone'
+    && typeof finalInput.prompt_simple === 'string'
+    && (isLocalMediaSource(finalInput.prompt_simple) || !/^https?:\/\//i.test(finalInput.prompt_simple.trim()))
+  ) {
+    throw new OmnimuxError(
+      'omnimux-invalid-request',
+      'indextts-2 voice_clone requires prompt_simple to be a public HTTP(S) URL; local paths and data: URIs cannot be sent unhosted to /v1/tasks/autodl',
+      { details: { model: guardPlan.modelId, operation: guardPlan.operationId, field: 'prompt_simple' } },
+    )
+  }
 
   if (managedVideo) assertEffectiveVideoRouteCurrent(route, plannedCatalog)
   {
