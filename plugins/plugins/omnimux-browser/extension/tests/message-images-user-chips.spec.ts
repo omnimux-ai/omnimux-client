@@ -69,7 +69,8 @@ function fakeApi(images: readonly ProducedAttachmentRef[]): Harness {
   const api = {
     rpc(method: string, payload?: unknown): Promise<unknown> {
       if (method !== 'session.attachment') throw new Error(`unexpected rpc ${method}`)
-      const attachmentId = String((payload as { attachmentId?: unknown } | undefined)?.attachmentId ?? '')
+      const attachment = (payload as { attachment?: { attachmentId?: unknown } } | undefined)?.attachment
+      const attachmentId = String(attachment?.attachmentId ?? '')
       calls.push(attachmentId)
       const entry = byId.get(attachmentId)
       if (entry === undefined) throw new Error(`unknown attachment ${attachmentId}`)

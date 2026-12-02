@@ -551,7 +551,9 @@ function tabManagementApproval(call: ToolCall, tab?: chrome.tabs.Tab): ApprovalP
     kind: 'action',
     action: call.name,
     summary: call.name === 'browser_follow_tab'
-      ? (locale === 'zh' ? `跟随标签页 ${tab?.id ?? '?'}：${display}` : `Follow tab ${tab?.id ?? '?'}: ${display}`)
+      ? (call.args.activate === true
+        ? (locale === 'zh' ? `跟随并切换到标签页 ${tab?.id ?? '?'}：${display}` : `Follow and activate tab ${tab?.id ?? '?'}: ${display}`)
+        : (locale === 'zh' ? `跟随标签页 ${tab?.id ?? '?'}：${display}` : `Follow tab ${tab?.id ?? '?'}: ${display}`))
       : (locale === 'zh' ? `关闭标签页 ${tab?.id ?? '?'}：${display}` : `Close tab ${tab?.id ?? '?'}: ${display}`),
     origins: origin === undefined ? [] : [origin],
     canTrust: false,
@@ -628,11 +630,30 @@ async function dispatchTabManagementTool(
 
   if (call.name === 'browser_follow_tab') {
     if (context.followTab === undefined) return unavailable('The browser could not bind the selected tab in this session.')
+    const activate = call.args.activate === true
     context.commitAction?.()
     await context.followTab(current)
+    if (activate) {
+      if (current.windowId !== undefined) {
+        try {
+          await chrome.windows.update(current.windowId, { focused: true })
+        } catch {
+          return unavailable(`Tab ${tabId} was followed but its window could not be focused.`)
+        }
+      }
+      try {
+        await chrome.tabs.update(tabId, { active: true })
+      } catch {
+        return unavailable(`Tab ${tabId} was followed but could not be activated.`)
+      }
+    }
     return {
       ok: true,
-      result: { text: `Tab ${tabId} is now the controlled tab. Call browser_snapshot before operating its page.` },
+      result: {
+        text: activate
+          ? `Tab ${tabId} is now the controlled and active tab. Call browser_snapshot before operating its page.`
+          : `Tab ${tabId} is now the controlled tab. Call browser_snapshot before operating its page.`,
+      },
     }
   }
   if (call.name === 'browser_close_tab') {
@@ -877,6 +898,7 @@ export async function dispatchOpenTab(
   if (parsed === undefined) {
     return { ok: false, error: { code: 'action-failed', message: 'url must be a complete http or https URL.' } }
   }
+  const active = call.args.active !== false
 
   const approval = approvalPromptForCall(call, sharePageContent, [])
   if (approval !== undefined) {
@@ -888,7 +910,7 @@ export async function dispatchOpenTab(
   let created: chrome.tabs.Tab
   try {
     // No URL yet: register the readiness wait before the http(s) navigation.
-    created = await chrome.tabs.create({ active: true, windowId })
+    created = await chrome.tabs.create({ active, windowId })
   } catch (error: unknown) {
     return {
       ok: false,

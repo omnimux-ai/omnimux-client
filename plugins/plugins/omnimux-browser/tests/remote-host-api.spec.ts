@@ -21,12 +21,23 @@ function harness(options: {
   invoke?: TypertGatewayLike['invoke']
   open?: TypertGatewayLike['wireStream']['open']
   fetch?: ReturnType<HostConnectionLike['createSharedFetchHandler']>['fetch']
+  withObservers?: boolean
 } = {}) {
   const invoke = vi.fn(options.invoke ?? (async () => ({ accepted: true })))
   const peer = new Peer(new Context(), { principal: { kind: 'owner' } })
-  const open = vi.fn(options.open ?? (async (_endpoint, _payload, _uplink, _peer, signal) => ({
-    async *[Symbol.asyncIterator]() { await abortWait(signal) },
-  })))
+  const open = vi.fn<TypertGatewayLike['wireStream']['open']>(async (...args) => {
+    const [endpoint, , , , signal] = args
+    if (!options.withObservers && (endpoint === 'session/observeProjections' || endpoint === 'session/observeState')) {
+      return {
+        async *[Symbol.asyncIterator]() {
+          if (endpoint === 'session/observeProjections') yield { type: 'ready' }
+          await abortWait(signal)
+        },
+      }
+    }
+    if (options.open !== undefined) return options.open(...args)
+    return { async *[Symbol.asyncIterator]() { await abortWait(signal) } }
+  })
   const fetch = vi.fn(options.fetch ?? (async (request, _peer) => {
     const body = await request.clone().json() as { rpcId: string }
     return Response.json({ type: 'server-response', rpcId: body.rpcId, result: { ok: true } })
@@ -143,8 +154,9 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
     } })
     await api.call(call('session.history', { sessionId: 'session-1', beforeSeq: 5 }))
     expect(invoke).toHaveBeenCalledWith(expect.objectContaining({
-      namespace: 'session', method: 'page',
-      args: { request: { address: { kind: 'session', sessionId: 'session-1' }, throughSeq: 8, beforeSeq: 5 } },
+      namespace: 'session',
+      method: 'events',
+      args: { request: { address: { kind: 'session', sessionId: 'session-1' }, beforeSeq: 5 } },
     }))
     abort.abort()
     await events.return?.()
@@ -311,10 +323,14 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
         request: {
           address: { kind: 'session', sessionId: 'session-1' },
           maxMessages: 2,
+          activate: false,
           assistantStream: true,
         },
       },
     }, expect.any(Object), expect.objectContaining({ principal: { kind: 'owner' } }), expect.any(AbortSignal))
+    const endpoints = open.mock.calls.map(([endpoint]) => endpoint)
+    expect(endpoints.indexOf('session/observeProjections')).toBeLessThan(endpoints.indexOf('session/follow'))
+    expect(endpoints).toContain('session/observeState')
     abort.abort()
     await events.return?.()
   })
@@ -343,6 +359,7 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
         request: {
           address: { kind: 'session', sessionId: 'session-one-shot' },
           maxMessages: 12,
+          activate: false,
           assistantStream: true,
         },
       },
@@ -370,14 +387,13 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
     expect(invoke).not.toHaveBeenCalled()
   })
 
-  it('pages older history with a Host-legal throughSeq, never MAX_SAFE_INTEGER', async () => {
+  it('reads older history through passive session/events without opening a follower', async () => {
     const { api, invoke, open } = harness({
       invoke: async ({ namespace, method, args }) => {
-        if (`${namespace}/${method}` !== 'session/page') throw new Error(`${namespace}/${method}`)
+        if (`${namespace}/${method}` !== 'session/events') throw new Error(`${namespace}/${method}`)
         expect(args).toEqual({
           request: {
             address: { kind: 'session', sessionId: 'session-1' },
-            throughSeq: 42,
             beforeSeq: 10,
             maxMessages: 20,
           },
@@ -386,16 +402,6 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
           records: [{ type: 'event', event: { type: 'user/message', seq: 9, time: 1, data: {} } }],
           hasMore: true,
         }
-      },
-      open: async (endpoint) => {
-        if (endpoint === 'session/follow') {
-          return {
-            async *[Symbol.asyncIterator]() {
-              yield { type: 'snapshot', cursor: 42, records: [], hasMore: false }
-            },
-          }
-        }
-        throw new Error(endpoint)
       },
     })
 
@@ -410,30 +416,15 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
         hasMore: true,
       },
     })
-    expect(open).toHaveBeenCalledWith('session/follow', {
-      args: { request: { address: { kind: 'session', sessionId: 'session-1' }, assistantStream: true } },
-    }, expect.any(Object), expect.objectContaining({ principal: { kind: 'owner' } }), expect.any(AbortSignal))
+    expect(open).not.toHaveBeenCalled()
     expect(invoke).toHaveBeenCalledOnce()
-    const pageArgs = invoke.mock.calls[0]?.[0]?.args as { request: { throughSeq: number } }
-    expect(pageArgs.request.throughSeq).toBe(42)
-    expect(pageArgs.request.throughSeq).not.toBe(Number.MAX_SAFE_INTEGER)
   })
 
-  it('fails closed when session/page returns a malformed history page', async () => {
+  it('reports malformed session/events pages', async () => {
     const { api } = harness({
       invoke: async ({ namespace, method }) => {
-        if (`${namespace}/${method}` !== 'session/page') throw new Error(`${namespace}/${method}`)
+        if (`${namespace}/${method}` !== 'session/events') throw new Error(`${namespace}/${method}`)
         return { records: 'not-an-array' }
-      },
-      open: async (endpoint) => {
-        if (endpoint === 'session/follow') {
-          return {
-            async *[Symbol.asyncIterator]() {
-              yield { type: 'snapshot', cursor: 5, records: [], hasMore: false }
-            },
-          }
-        }
-        throw new Error(endpoint)
       },
     })
 
@@ -444,16 +435,16 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
       ok: false,
       error: {
         code: 'internal',
-        message: 'session/page returned an invalid history page',
+        message: 'session/events returned an invalid history page',
         details: {},
       },
     })
   })
 
-  it('fails closed when session/page records omit a usable event envelope', async () => {
+  it('reports session/events records without a usable event envelope', async () => {
     const { api } = harness({
       invoke: async ({ namespace, method }) => {
-        if (`${namespace}/${method}` !== 'session/page') throw new Error(`${namespace}/${method}`)
+        if (`${namespace}/${method}` !== 'session/events') throw new Error(`${namespace}/${method}`)
         return {
           records: [
             { type: 'event', event: { type: 'user/message', seq: 1, time: 1, data: {} } },
@@ -461,16 +452,6 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
           ],
           hasMore: false,
         }
-      },
-      open: async (endpoint) => {
-        if (endpoint === 'session/follow') {
-          return {
-            async *[Symbol.asyncIterator]() {
-              yield { type: 'snapshot', cursor: 5, records: [], hasMore: false }
-            },
-          }
-        }
-        throw new Error(endpoint)
       },
     })
 
@@ -491,6 +472,7 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
     let releaseStale!: () => void
     let releaseFresh!: () => void
     let staleClosed = false
+    let opened = 0
     const staleGate = new Promise<void>((resolve) => { releaseStale = resolve })
     const freshGate = new Promise<void>((resolve) => { releaseFresh = resolve })
     const { api } = harness({
@@ -504,10 +486,9 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
           }
         }
         if (endpoint !== 'session/follow') throw new Error(endpoint)
-        const sessionId = (payload as {
-          args: { request: { address: { sessionId: string } } }
-        }).args.request.address.sessionId
-        const stale = sessionId === 'session-old'
+        expect((payload as { args: { request: { address: { sessionId: string } } } })
+          .args.request.address.sessionId).toBe('session-new')
+        const stale = ++opened === 1
         return {
           async *[Symbol.asyncIterator]() {
             try {
@@ -531,7 +512,7 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
     const events = api.events(abort.signal)[Symbol.asyncIterator]()
     const nextEvent = events.next()
 
-    await expect(api.call(call('session.history', { sessionId: 'session-old' })))
+    await expect(api.call(call('session.history', { sessionId: 'session-new' })))
       .resolves.toMatchObject({ ok: true })
     await expect(api.call(call('session.history', { sessionId: 'session-new' })))
       .resolves.toMatchObject({ ok: true })
@@ -773,5 +754,136 @@ describe('dsh 0.2.1-rc.3 Remote Host adapter', () => {
     })
     abort.abort()
     await expect(pending).resolves.toEqual({ done: true, value: undefined })
+  })
+
+  it('keeps concurrent session followers isolated across distinct sessions', async () => {
+    const closed: string[] = []
+    let pushA!: (event: unknown) => void
+    const eventA = new Promise<unknown>((resolve) => { pushA = resolve })
+    const { api } = harness({
+      open: async (endpoint, payload, _uplink, _peer, signal) => {
+        if (endpoint === '$events') {
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { type: 'ready', clientId: 'client-multi', host: { home: '/home/test' } }
+              await abortWait(signal)
+            },
+          }
+        }
+        if (endpoint !== 'session/follow') throw new Error(endpoint)
+        const sid = (payload as { args: { request: { address: { sessionId: string } } } }).args.request.address.sessionId
+        return {
+          async *[Symbol.asyncIterator]() {
+            try {
+              yield { type: 'snapshot', cursor: 0, records: [], hasMore: false }
+              if (sid === 'session-a') {
+                yield await eventA
+              }
+              await abortWait(signal)
+            } finally {
+              closed.push(sid)
+            }
+          },
+        }
+      },
+    })
+
+    const abort = new AbortController()
+    const events = api.events(abort.signal)[Symbol.asyncIterator]()
+    const nextEvent = events.next()
+    await expect(api.call(call('session.history', { sessionId: 'session-a' }))).resolves.toMatchObject({ ok: true })
+    await expect(api.call(call('session.history', { sessionId: 'session-b' }))).resolves.toMatchObject({ ok: true })
+    expect(closed).toEqual([])
+
+    pushA({ type: 'event', event: { type: 'turn/start', seq: 1, time: 2, data: {} } })
+    await expect(nextEvent).resolves.toMatchObject({
+      value: {
+        method: 'session/event',
+        payload: { sessionId: 'session-a', event: { type: 'turn/start', seq: 1 } },
+      },
+    })
+    abort.abort()
+    await events.return?.()
+  })
+
+  it('maps session.state and workspace.unarchiveSession and emits projection/state/history-baseline frames', async () => {
+    const baseline = { revision: 1, activeAttempt: { attemptId: 'att-1', turn: 0, step: 0, startedAfterSeq: 0, nextIndex: 0, stream: [] } }
+    const { api, invoke, open } = harness({
+      withObservers: true,
+      open: async (endpoint, _payload, _uplink, _peer, signal) => {
+        if (endpoint === '$events') {
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { type: 'ready', clientId: 'client-obs', host: { home: '/home/test' } }
+              await abortWait(signal)
+            },
+          }
+        }
+        if (endpoint === 'session/observeProjections') {
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { type: 'ready' }
+              yield { type: 'projection', seq: 1, changes: [{ key: 'title', val: 'Stale' }] }
+              yield { type: 'projection', seq: 3, changes: [{ key: 'title', val: 'Fresh Title' }] }
+              await abortWait(signal)
+            },
+          }
+        }
+        if (endpoint === 'session/observeState') {
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { cursor: 2, active: true, running: true, queue: [], pendingInput: [] }
+              await abortWait(signal)
+            },
+          }
+        }
+        if (endpoint === 'session/follow') {
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield {
+                type: 'snapshot',
+                cursor: 2,
+                records: [],
+                hasMore: false,
+                projections: { asOfSeq: 2, values: {} },
+                assistantStream: baseline,
+              }
+              await abortWait(signal)
+            },
+          }
+        }
+        throw new Error(endpoint)
+      },
+    })
+
+    await api.call(call('session.state', { sessionId: 'session-obs' }))
+    await api.call(call('workspace.unarchiveSession', { sessionId: 'session-obs' }))
+    expect(invoke).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      namespace: 'session', method: 'state', args: { request: { sessionId: 'session-obs' } },
+    }))
+    expect(invoke).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      namespace: 'workspace', method: 'unarchiveSession', args: { request: { sessionId: 'session-obs' } },
+    }))
+
+    const abort = new AbortController()
+    const events = api.events(abort.signal)[Symbol.asyncIterator]()
+    const firstFrame = events.next()
+    await vi.waitFor(() => { expect(open).toHaveBeenCalledWith('$events', { args: {} }, expect.any(Object), expect.any(Object), expect.any(AbortSignal)) })
+    await expect(api.call(call('session.history', { sessionId: 'session-obs' }))).resolves.toMatchObject({ ok: true })
+    const collected = [await firstFrame, await events.next(), await events.next()]
+    const methods = collected.map(item => (item.value as { method: string; payload: unknown }))
+    expect(methods.find(m => m.method === 'session/assistant-stream')?.payload).toMatchObject({
+      sessionId: 'session-obs',
+      history: { events: [], hasMore: false, assistantStream: baseline },
+      frame: { type: 'snapshot', baseline },
+    })
+    expect(methods.filter(m => m.method === 'session/projection').map(m => m.payload)).toEqual([
+      { sessionId: 'session-obs', type: 'projection', seq: 3, changes: [{ key: 'title', val: 'Fresh Title' }] },
+    ])
+    expect(methods.find(m => m.method === 'session/state')?.payload).toMatchObject({
+      sessionId: 'session-obs', active: true, running: true,
+    })
+    abort.abort()
+    await events.return?.()
   })
 })

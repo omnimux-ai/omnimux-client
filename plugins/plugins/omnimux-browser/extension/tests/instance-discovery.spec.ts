@@ -201,8 +201,8 @@ describe('instance-discovery shared module', () => {
 
   it('状态文案与字典逐字一致（zh / en）', () => {
     const online = { id: 'x', port: 1, nameZh: '', nameEn: '', status: 'online' as const, latencyMs: 42, isRecommended: false, isCustom: false }
-    expect(instanceStatusText(online, 'zh')).toBe('在线 · 42ms')
-    expect(instanceStatusText(online, 'en')).toBe('Online · 42ms')
+    expect(instanceStatusText(online, 'zh')).toBe('在线 42ms')
+    expect(instanceStatusText(online, 'en')).toBe('Online 42ms')
     expect(instanceStatusText({ ...online, status: 'unavailable' }, 'zh')).toBe('未开放')
     expect(instanceStatusText({ ...online, status: 'unavailable' }, 'en')).toBe('Unavailable')
     expect(instanceStatusText({ ...online, status: 'offline' }, 'zh')).toBe('离线')

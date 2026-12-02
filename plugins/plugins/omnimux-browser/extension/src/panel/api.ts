@@ -80,6 +80,7 @@ interface StatusMessage {
   connection?: BridgeConnection
   /** Connection settings a pairing just bound, for an already-open panel to fill in. */
   settings?: { bridgeUrl: string; token: string }
+  pairingOutcome?: { state: 'cancelled' | 'expired' }
 }
 
 interface EventMessage {
@@ -193,6 +194,7 @@ export interface PanelApi {
     caps: BridgeCaps | null,
     boundSettings?: { bridgeUrl: string; token: string },
     connection?: BridgeConnection,
+    pairingOutcome?: { state: 'cancelled' | 'expired' },
   ) => void): () => void
   onEvent(callback: (frame: ServerFrame) => void): () => void
   onApprovalRequest(callback: (request: ApprovalRequest) => void): () => void
@@ -244,6 +246,7 @@ export function connectPanel(): PanelApi {
     caps: BridgeCaps | null,
     boundSettings?: { bridgeUrl: string; token: string },
     connection?: BridgeConnection,
+    pairingOutcome?: { state: 'cancelled' | 'expired' },
   ) => void>()
   const eventListeners = new Set<(frame: ServerFrame) => void>()
   const approvalListeners = new Set<(request: ApprovalRequest) => void>()
@@ -298,7 +301,10 @@ export function connectPanel(): PanelApi {
         break
       }
       case 'status':
-        for (const listener of statusListeners) listener(msg.state, msg.caps, msg.settings, msg.connection)
+        for (const listener of statusListeners) {
+          if (msg.pairingOutcome === undefined) listener(msg.state, msg.caps, msg.settings, msg.connection)
+          else listener(msg.state, msg.caps, msg.settings, msg.connection, msg.pairingOutcome)
+        }
         break
       case 'event':
         for (const listener of eventListeners) listener(msg.frame)

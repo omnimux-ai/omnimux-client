@@ -214,6 +214,13 @@ function mountContext(
   const gateway = {
     wireStream: {
       open: async (endpoint: string, _payload: unknown, _uplink: AsyncIterable<unknown>, _peer: PeerScope, signal: AbortSignal): Promise<AsyncIterable<unknown>> => {
+        if (endpoint === 'workspace/follow') {
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { type: 'baseline', value: { items: [{ workspaceId: 'default' }], archivedSessionIds: [] } }
+            },
+          }
+        }
         if (endpoint !== '$events') throw new Error(`unexpected stub stream ${endpoint}`)
         return {
           async *[Symbol.asyncIterator]() {
@@ -477,6 +484,13 @@ function strictMountContext(): {
   const gateway = {
     wireStream: {
       open: async (endpoint: string, _payload: unknown, _uplink: AsyncIterable<unknown>, _peer: PeerScope, signal: AbortSignal): Promise<AsyncIterable<unknown>> => {
+        if (endpoint === 'workspace/follow') {
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { type: 'baseline', value: { items: [{ workspaceId: 'default' }], archivedSessionIds: [] } }
+            },
+          }
+        }
         if (endpoint !== '$events') throw new Error(`unexpected stub stream ${endpoint}`)
         return {
           async *[Symbol.asyncIterator]() {
@@ -523,6 +537,74 @@ function strictMountContext(): {
     tools: { register: () => () => {} },
     agents: { get: (id: string) => created.has(id) ? textAgent : undefined },
     get: (key: string) => key === 'typertGateway' ? gateway : key === 'connection' ? connection : key === 'decisions' ? decisions : key === 'llm' ? textRegistry : undefined,
+    on: () => () => {},
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    effect: (fn: () => unknown) => fn(),
+  }
+  return { context: context as unknown as Context, invokes, upgradeRoute: () => upgrade! }
+}
+
+function purgeMountContext(cleanupOf: (sessionId: string, revision: number | null) => Promise<{ status: string; revision: number } | null>) {
+  const invokes: Array<{ namespace: string; method: string; args: Record<string, unknown> }> = []
+  const textAgent = stubTextAgent()
+  const gateway = {
+    wireStream: {
+      open: async (endpoint: string, _payload: unknown, _uplink: AsyncIterable<unknown>, _peer: PeerScope, signal: AbortSignal): Promise<AsyncIterable<unknown>> => {
+        if (endpoint === 'workspace/follow') {
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { type: 'baseline', value: { items: [{ workspaceId: 'default' }], archivedSessionIds: [] } }
+            },
+          }
+        }
+        if (endpoint !== '$events') throw new Error(`unexpected stub stream ${endpoint}`)
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: 'ready', clientId: 'stub-client', host: { home: '/' } }
+            await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+          },
+        }
+      },
+      failure: (error: unknown) => ({ code: 'internal', message: String(error), details: {} }),
+    },
+    invoke: async (request: { namespace: string; method: string; args: Record<string, unknown> }) => {
+      invokes.push(request)
+      if (request.namespace === 'session' && request.method === 'list') return { items: [] }
+      if (request.namespace === 'workspace' && request.method === 'list') {
+        return { workspaces: [{ id: 'default', name: 'Default' }], archivedSessionIds: [] }
+      }
+      return {}
+    },
+  }
+  const connection = {
+    browserPeer: new Peer(new Context(), { principal: { kind: 'owner' } }),
+    createSharedFetchHandler: () => ({ fetch: async () => new Response('not found', { status: 404 }) }),
+  }
+  const sessionPersistence = { open: async () => ({ close: async () => {} }) }
+  const worktrees = { cleanupOf }
+  let upgrade: { path: string; handler: (req: unknown, socket: unknown, head: unknown) => void } | undefined
+  const context = {
+    webServer: {
+      port: 0,
+      registerUpgrade: (route: { path: string; handler: (req: unknown, socket: unknown, head: unknown) => void }) => {
+        upgrade = route
+        return () => {}
+      },
+      register: () => () => {},
+    },
+    tools: { register: () => () => {} },
+    agents: { get: () => textAgent },
+    get: (key: string) => key === 'typertGateway'
+      ? gateway
+      : key === 'connection'
+        ? connection
+        : key === 'sessionPersistence'
+          ? sessionPersistence
+          : key === 'worktrees'
+            ? worktrees
+            : key === 'llm'
+              ? textRegistry
+              : undefined,
     on: () => () => {},
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     effect: (fn: () => unknown) => fn(),
@@ -635,5 +717,87 @@ describe('pinTextGenerationSession order contract', () => {
     )).rejects.toThrow('could not materialize session session-1: boom')
     expect(selectModel).not.toHaveBeenCalled()
     expect(pin).not.toHaveBeenCalled()
+  })
+})
+
+describe('mounted session.purge worktree cleanup (0.2.3-alpha.2)', () => {
+  it('passes sessionId directly to worktrees.cleanupOf without sessionQuery.inspectSession and rolls back archive on failure', { timeout: 30000 }, async () => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-purge-worktree-'))
+    dirs.push(home)
+    vi.stubEnv('DSH_HOME', home)
+    const id1 = 'session-00000000-0000-0000-0000-000000000001'
+    const id2 = 'session-00000000-0000-0000-0000-000000000002'
+    for (const id of [id1, id2]) {
+      const sessionDir = join(home, 'sessions', 'default', id)
+      await mkdir(sessionDir, { recursive: true })
+      await writeFile(join(sessionDir, 'events.jsonl'), '{"type":"session/start"}\n')
+    }
+
+    const cleanupOf = vi.fn(async (sessionId: string, revision: number | null) => {
+      if (revision === null) return { status: 'scheduled', revision: 7 }
+      return { status: 'done', revision: 7 }
+    })
+    const host = purgeMountContext(cleanupOf)
+    await apply(host.context, { token: 'fixed-token', ...VALID, sessionWorkspacePath: '' })
+
+    const route = host.upgradeRoute()
+    const server = createServer()
+    server.on('upgrade', (req, socket, head) => { route.handler(req, socket, head) })
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+    const port = (server.address() as { port: number }).port
+
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ext/bridge`)
+    const frames: RpcFrame[] = []
+    ws.on('message', (data) => { frames.push(JSON.parse(data.toString()) as RpcFrame) })
+    await new Promise<void>((resolve, reject) => {
+      ws.on('error', reject)
+      ws.on('open', () => { resolve() })
+    })
+    ws.send(JSON.stringify({
+      t: 'hello',
+      token: 'fixed-token',
+      caps: { textOnly: true, snapshotMaxChars: 32000, maxInteractiveItems: 60 },
+    }))
+    await waitForFrame(() => frames.some((frame) => frame.t === 'hello.ok'))
+
+    ws.send(JSON.stringify({
+      t: 'rpc',
+      id: 'purge-ok',
+      method: BRIDGE_SESSION_PURGE_METHOD,
+      payload: { sessionId: id1 },
+    }))
+    await waitForFrame(() => rpcFrame(frames, 'purge-ok') !== undefined)
+    expect(rpcFrame(frames, 'purge-ok')).toEqual({
+      t: 'rpc.result',
+      id: 'purge-ok',
+      ok: true,
+      result: { purged: true },
+    })
+    expect(cleanupOf.mock.calls).toEqual([
+      [id1, null],
+      [id1, 7],
+    ])
+    expect(host.invokes.filter((entry) => entry.namespace === 'workspace' && entry.method === 'unarchiveSession')).toHaveLength(0)
+
+    // Failure path: failed worktree cleanup must roll back archiveSession via workspace.unarchiveSession.
+    cleanupOf.mockResolvedValueOnce({ status: 'failed', revision: 8 })
+    ws.send(JSON.stringify({
+      t: 'rpc',
+      id: 'purge-fail',
+      method: BRIDGE_SESSION_PURGE_METHOD,
+      payload: { sessionId: id2 },
+    }))
+    await waitForFrame(() => rpcFrame(frames, 'purge-fail') !== undefined)
+    const failFrame = rpcFrame(frames, 'purge-fail')!
+    expect(failFrame.ok).toBe(false)
+    expect(failFrame.error?.message).toContain('worktree cleanup failed')
+    expect(host.invokes).toEqual(expect.arrayContaining([expect.objectContaining({
+      namespace: 'workspace',
+      method: 'unarchiveSession',
+      args: { request: { sessionId: id2 } },
+    })]))
+
+    ws.close()
+    await new Promise<void>((resolve) => { server.close(() => resolve()) })
   })
 })

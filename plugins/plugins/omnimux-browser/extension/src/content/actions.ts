@@ -290,23 +290,67 @@ async function clickAction(args: Record<string, unknown>, ctx: ActionContext): P
   return withPageDelta(`Clicked [${index}].`, ctx)
 }
 
+/**
+ * The nearest editable host, or null when a `contenteditable="false"` island
+ * blocks editing.
+ */
+function editingHost(el: HTMLElement): HTMLElement | null {
+  const boundary = el.closest('[contenteditable]')
+  if (!(boundary instanceof HTMLElement)) return null
+  return boundary.getAttribute('contenteditable') === 'false' ? null : boundary
+}
+
+/**
+ * Whether the element can receive rich-text input.
+ * `isContentEditable` is the browser's own answer; the boundary walk also covers
+ * jsdom environments where `isContentEditable` is unimplemented.
+ */
+function isEditable(el: Element): el is HTMLElement {
+  return el instanceof HTMLElement && (el.isContentEditable || editingHost(el) !== null)
+}
+
+/**
+ * Insert text into a rich-text host through the browser's editing pipeline
+ * (`execCommand('insertText')`) so Lexical, Draft.js and ProseMirror observe
+ * `beforeinput`/`input`; fall back to direct `textContent` write + `input` event.
+ */
+function typeIntoContentEditable(el: HTMLElement, text: string, replace: boolean): void {
+  const host = editingHost(el) ?? el
+  host.focus()
+  const selection = host.ownerDocument.getSelection()
+  if (selection !== null) {
+    const range = host.ownerDocument.createRange()
+    range.selectNodeContents(host)
+    if (!replace) range.collapse(false)
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }
+  const doc = host.ownerDocument
+  if (typeof doc.execCommand === 'function') {
+    try {
+      if (doc.execCommand('insertText', false, text)) return
+    } catch {
+      // Fall through to the direct-write path below.
+    }
+  }
+  if (replace) host.textContent = ''
+  host.textContent = `${host.textContent ?? ''}${text}`
+  host.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
 async function typeAction(args: Record<string, unknown>, ctx: ActionContext): Promise<ActionResult> {
   const index = numberArg(args, 'index')
   const text = typeof args.text === 'string' ? args.text : ''
   if (text === '') throw new ActionError('bad-args', 'text must not be empty.')
   const replace = args.replace === true
   const el = elementOrThrow(ctx.ids, index)
-  const contentEditable = el instanceof HTMLElement && el.isContentEditable
-  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || contentEditable)) {
-    throw new ActionError('action-failed', `Element [${index}] is not editable (${el.tagName.toLowerCase()}).`)
-  }
-  if (contentEditable) {
-    if (replace) el.textContent = ''
-    el.textContent = `${el.textContent ?? ''}${text}`
-    el.dispatchEvent(new Event('input', { bubbles: true }))
+  if (isEditable(el)) {
+    typeIntoContentEditable(el, text, replace)
   } else if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     if (replace) setNativeValue(el, '')
     setNativeValue(el, `${el.value}${text}`)
+  } else {
+    throw new ActionError('action-failed', `Element [${index}] is not editable (${el.tagName.toLowerCase()}).`)
   }
   await waitForPageSettled(TYPE_SETTLE)
   return withPageDelta(`Entered ${text.length} characters into [${index}].`, ctx)

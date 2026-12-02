@@ -98,7 +98,7 @@ describe('WorkspaceSelector (Dynamic Instance Discovery) Suite', () => {
     expect(items.length).toBe(1 + Object.keys(KNOWN_INSTANCE_NAMES).length - 1)
     expect(items[0].textContent).toContain('OmniMux Dev')
     expect(items[0].textContent).toContain('推荐')
-    expect(items[0].textContent).toMatch(/在线 · \d+ms/)
+    expect(items[0].textContent).toMatch(/在线 \d+ms/)
 
     // 离线行禁用且点击不触发选择
     const offlineRow = Array.from(items).find((el) => el.textContent?.includes('44120'))!

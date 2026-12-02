@@ -203,6 +203,7 @@ export interface PanelCopy {
     composerHelp: string
     sendMessage: string
     stopTurn: string
+    continueGeneration: string
     stoppingTurn: string
     addImages: string
     imageUnavailable: string
@@ -240,6 +241,7 @@ export interface PanelCopy {
     selectionAttached: string
     selectionTruncated: string
     removeSelection: string
+    scrollToBottom: string
     /** 任务刻度轨与排队坞文案。 */
     queueDockBadge: (count: number) => string
     queueSteer: string
@@ -296,8 +298,8 @@ const EN: PanelCopy = {
     allowOnce: 'Allow once',
     alwaysAllowReads: 'Always allow reads',
     trustSession: 'Trust this domain for this session',
-    readFootnote: 'Esc to deny · You can disable automatic reading in Settings at any time',
-    actionFootnote: 'Esc to deny · Temporary trust ends when the side panel closes · Typed content is never shown',
+    readFootnote: 'Esc to deny; you can disable automatic reading in Settings at any time',
+    actionFootnote: 'Esc to deny; temporary trust ends when the side panel closes; typed content is never shown',
   },
   tool: {
     running: 'Working on page',
@@ -499,9 +501,10 @@ const EN: PanelCopy = {
     thinking: 'Thinking',
     connectedPlaceholder: 'Tell me what you want to do on this page…',
     disconnectedPlaceholder: 'Connect to dsh to get started',
-    composerHelp: 'Enter to send · Shift + Enter for a new line',
+    composerHelp: 'Enter to send, Shift + Enter for a new line',
     sendMessage: 'Send message',
     stopTurn: 'Stop generating',
+    continueGeneration: 'Continue generating',
     stoppingTurn: 'Stopping…',
     addImages: 'Add images',
     imageUnavailable: 'This dsh host does not advertise image input',
@@ -538,6 +541,7 @@ const EN: PanelCopy = {
     selectionAttached: 'Selected text',
     selectionTruncated: '(truncated)',
     removeSelection: 'Remove the selected text',
+    scrollToBottom: 'Scroll to latest',
     queueDockBadge: (count) => `${count} queued messages`,
     queueSteer: 'Steer queued message',
     queueSteerUnavailable: 'Steering is available only while the agent is running',
@@ -606,8 +610,8 @@ const ZH: PanelCopy = {
     allowOnce: '仅允许这一次',
     alwaysAllowReads: '始终允许读取',
     trustSession: '本次会话信任此域',
-    readFootnote: 'Esc 拒绝 · 可随时在设置中关闭自动读取',
-    actionFootnote: 'Esc 拒绝 · 关闭侧栏后临时信任失效 · 输入内容不会显示',
+    readFootnote: 'Esc 拒绝，可随时在设置中关闭自动读取',
+    actionFootnote: 'Esc 拒绝，关闭侧栏后临时信任失效，输入内容不会显示',
   },
   tool: {
     running: '正在操作页面',
@@ -809,9 +813,10 @@ const ZH: PanelCopy = {
     thinking: '正在思考',
     connectedPlaceholder: '告诉我想在这个页面做什么…',
     disconnectedPlaceholder: '连接 dsh 后即可开始',
-    composerHelp: 'Enter 发送 · Shift + Enter 换行',
+    composerHelp: 'Enter 发送，Shift + Enter 换行',
     sendMessage: '发送消息',
     stopTurn: '停止生成',
+    continueGeneration: '继续生成',
     stoppingTurn: '正在停止…',
     addImages: '添加图片',
     imageUnavailable: '当前 dsh 宿主未声明图片输入能力',
@@ -848,6 +853,7 @@ const ZH: PanelCopy = {
     selectionAttached: '选中的网页内容',
     selectionTruncated: '（已截断）',
     removeSelection: '移除选中内容',
+    scrollToBottom: '回到最新消息',
     queueDockBadge: (count) => `${count} 条排队消息`,
     queueSteer: '插话发送',
     queueSteerUnavailable: '仅运行中可插话发送',

@@ -69,11 +69,12 @@ export function withSessionWorkspace(
   return {
     async call(call: HostRpcCall): Promise<HostRpcResult> {
       if (call.method !== 'session.create' || !isRecord(call.payload)) return api.call(call)
-      if (call.payload.workspaceId !== undefined) return api.call(call)
+      const hasExplicitCwd = typeof call.payload.cwd === 'string' && call.payload.cwd.trim() !== ''
+      if (call.payload.workspaceId !== undefined || hasExplicitCwd) return api.call(call)
       const workspaceId = await ensureWorkspace()
       if (workspaceId === undefined) return api.call(call)
       const payload: Record<string, unknown> = { ...call.payload, workspaceId }
-      delete payload.cwd
+      if ('cwd' in payload) delete payload.cwd
       return api.call({ ...call, payload })
     },
     events: signal => api.events(signal),

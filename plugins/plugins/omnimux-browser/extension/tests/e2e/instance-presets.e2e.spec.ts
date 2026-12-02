@@ -68,7 +68,7 @@ describe('E2E: 实例选择器动态发现', () => {
     expect(rows.length).toBe(Object.keys(KNOWN_INSTANCE_NAMES).length)
     expect(rows[0].textContent).toContain('OmniMux Dev')
     expect(rows[0].textContent).toContain('推荐')
-    expect(rows[0].textContent).toMatch(/在线 · \d+ms/)
+    expect(rows[0].textContent).toMatch(/在线 \d+ms/)
     expect(rows[0].classList.contains('disabled')).toBe(false)
 
     await act(async () => {
