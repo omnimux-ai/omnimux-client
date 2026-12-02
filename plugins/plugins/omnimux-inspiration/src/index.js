@@ -14,6 +14,7 @@ import { registerRivalTools, RIVAL_TOOL_NAMES } from './rival/rival-agent-tools.
 import { RIVAL_MEDIA_DIR_NAME } from './rival/constants.js'
 import { registerInspirationSkills } from './inspiration-skills.js'
 import { createTextCompleteAdapter, createVideoAnalyzeAdapter } from './hub-tools.js'
+import { resolveInspirationLocalVideo } from './resolve-local-video.js'
 
 export const name = 'omnimux-inspiration'
 export const inject = ['tools']
@@ -209,6 +210,12 @@ export function apply(ctx) {
   const store = createLocalStore({ paths })
   void RIVAL_MEDIA_DIR_NAME
   registerInspirationSkills(ctx)
+
+  if (typeof ctx.provide === 'function') {
+    ctx.provide('inspirationLibrary', {
+      resolveLocalVideo: (ref) => resolveInspirationLocalVideo({ store, paths }, ref),
+    })
+  }
 
   const resolveSocialData = () => (typeof ctx.get === 'function' ? ctx.get('socialData') : undefined)
   const socialFetcher = createSocialFetcher({ resolveSocialData, fallback: fallbackResolveSocial })
@@ -588,7 +595,7 @@ export function apply(ctx) {
 
   ctx.tools.register({
     name: 'inspiration_create',
-    description: 'Save a social media video URL to the local inspiration library with automatic media download. For instant video breakdown, shots analysis, and live sidebar preview, use video_breakdown_analyze.',
+    description: 'Save a social media video URL to the local inspiration library with automatic media download. For instant video breakdown and shots analysis, use video_analyze.',
     parameters: objectParams({
       url: { type: 'string', required: true, description: 'Social URL (TikTok, Instagram, YouTube, X)' },
       tags: { type: 'array', items: { type: 'string' }, description: 'Custom tags' },

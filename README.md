@@ -408,9 +408,9 @@ Release maturity and promotion rules are tracked in [`app/config/plugin-tiers.js
 | **Execution Hub & Model Routing** | `Preview` | Account login, official route & BYOK endpoints, unified multimodal generation, and timeout recovery |
 | **Product & Creative Asset Libraries** | `Preview` | Landing-page parsing, `@Product` mentions, six local asset types, and 6,380+ built-in cloud assets (digital humans, scenes, props, hooks, styles & audio) |
 | **Inspiration Library & Browser Companion** | `Preview` | Post import, original copy & translation preservation, per-object breakdown, local collections, and Chrome hover capture |
-| **Infinite Canvas & Clip Studio** | `Preview` | Visual DAG orchestration, subgraph/checkpoint execution, multi-track timeline editing, AI Edit bridge, and local MP4 export |
+| **Infinite Canvas, Clip & Video Studio** | `Preview` | Visual DAG orchestration, subgraph/checkpoint execution, multi-track timeline editing, AI Edit bridge, video breakdown & local FFmpeg processing (`omnimux-video`), and local MP4 export |
 | **Plugin & Skill Market** | `Preview` | 120+ built-in skills, 100+ experts, plugins, and 12 MCP connectors |
-| **Accounts, Publishing & Analytics** | `Beta` | `omnimux-accounts`, `omnimux-publish`, `omnimux-analytics`, and `omnimux-video` for international channel scheduling and review |
+| **Accounts, Publishing & Analytics** | `Beta` | `omnimux-accounts`, `omnimux-publish`, and `omnimux-analytics` for international channel scheduling and review |
 | **Local Dev R&D Experiments** | `Alpha` | `omnimux-pibrowse` and `omnimux-tiktok-selection` remain local Dev-only (`private: true`, excluded from release bundles, market index, and npm) |
 | **Upcoming Direction** | `Planned` | Team asset & knowledge collaboration, broader commerce connectors, and performance-linked production feedback loops |
 

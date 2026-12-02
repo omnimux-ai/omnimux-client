@@ -49,10 +49,11 @@ describe('Reference navigation', () => {
   })
 
   it('builds a navigation block naming the reference, the tool and the forbidden action', () => {
+    assert.equal(RECOMMENDED_BREAKDOWN_TOOL, 'video_analyze')
     const hint = buildReferenceNavigationHint('- [视频]: @inspiration/insp_ad704927.mp4')
 
     assert.match(hint, /@inspiration\/insp_ad704927\.mp4/)
-    assert.match(hint, new RegExp(RECOMMENDED_BREAKDOWN_TOOL))
+    assert.match(hint, /video_analyze 的 video 参数/)
     assert.match(hint, /在本地磁盘查找它们的对应文件/)
     assert.match(hint, /glob \/ find \/ bash/)
     assert.match(hint, /<reference_navigation>/)

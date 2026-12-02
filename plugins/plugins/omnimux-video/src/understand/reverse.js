@@ -94,6 +94,8 @@ export function buildReverseUserText(opts) {
  *   targetId?: string,
  *   signal?: AbortSignal,
  *   headlessSkill?: { run: (request: object) => Promise<any> } | (() => unknown),
+ *   inspirationLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
+ *   assetLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
  *   understand: { defaultModel: string, maxTokens: number },
  * }} input
  */
@@ -103,7 +105,10 @@ export async function executeVideoReversePrompt(input) {
     throw new VideoError('needs-provider', 'video_reverse_prompt requires hub headlessSkill')
   }
 
-  const packed = await assertLocalVideo(input.video)
+  const packed = await assertLocalVideo(input.video, {
+    inspirationLibrary: input.inspirationLibrary,
+    assetLibrary: input.assetLibrary,
+  })
   const identityMode = resolveIdentityMode(input.identityMode ?? 'A')
   const model = typeof input.model === 'string' && input.model.trim()
     ? input.model.trim()
