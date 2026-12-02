@@ -199,6 +199,17 @@ export const OMNIMUX_PLUGINS_CATALOG = Object.freeze([
         isProtected: false,
     }),
     Object.freeze({
+        id: 'omnimux-social',
+        categoryId: 'social-marketing',
+        iconKey: 'social',
+        tier: 'alpha',
+        titleZh: '社媒运营',
+        titleEn: 'Social Ops',
+        descZh: '统一管理多平台社媒账号矩阵、防关联一致性预检与隔离指纹浏览器环境。',
+        descEn: 'Manage multi-platform social accounts, anti-association checks, and isolated browser runtime.',
+        isProtected: false,
+    }),
+    Object.freeze({
         id: 'omnimux',
         categoryId: 'agents-automation',
         iconKey: 'core',

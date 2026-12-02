@@ -103,6 +103,14 @@ export const STAGE_PAGES = [
     ],
   },
   {
+    plugin: 'omnimux-social',
+    label: '社媒运营',
+    styles: 'plugins/omnimux-social/src/client/styles.js',
+    pages: [
+      'plugins/omnimux-social/src/client/SocialStage.jsx',
+    ],
+  },
+  {
     plugin: 'omnimux-workflow',
     label: '创作画布',
     styles: 'plugins/omnimux-workflow/src/client/styles.js',

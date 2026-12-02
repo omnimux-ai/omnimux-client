@@ -443,6 +443,24 @@ superseded_by: null
 | 查看单条网络请求头、耗时与正文，默认对 `Authorization`/`Cookie` 及鉴权正文脱敏 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_get_request` | `browser_devtools_get_request` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
 | 读取单条网络请求的请求体或响应体并格式化 JSON，鉴权正文默认脱敏 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_request_body` | `browser_devtools_request_body` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
 
+---
+
+### 3.19 `omnimux-social`（社媒运营工作台）
+
+- **功能域**：多平台社媒账号矩阵、静态防关联一致性预检（`ConsistencyGuard`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
+- **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。
+- **状态**：Stage 1 已实装 6 个管理与预检工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
+
+| 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
+|---|---|---|---|---|---|
+| 查询社媒账号实体、绑定容器、代理出口与一致性评级 | 账号矩阵列表 / `GET /omnimux/social/accounts` | `social_accounts_list` | L2 | `Implemented` | 否 |
+| 新建或更新账号、绑定容器、启停浏览窗、只读登录探测或归档/删除 | 账号弹窗与详情抽屉 / `POST\|PATCH\|DELETE /omnimux/social/accounts` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
+| 静态校验账号与代理出口的时区、语言一致性和同平台共享出口密度 | 矩阵预检与详情抽屉 / `POST /omnimux/social/accounts/consistency` | `social_consistency_check` | L2 | `Implemented` | 否 |
+| 查询浏览器驱动兼容态、Sidecar、Chromium Core、Widevine、MCP 与账号/团队总览 | 运行环境总览 / `GET /omnimux/social/overview` | `social_runtime_status` | L2 | `Implemented` | 否 |
+| 启停 Sidecar、安装组件、管理指纹容器、代理测活/换 IP、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
+| 查询 Team Server 项目成员与审计日志、分布式锁启停、本地上传与断开 | 团队同步面板 / `POST /omnimux/social/team/sync` | `social_team_sync` | L1 | `Implemented` | 条件 (`action=disconnect` 需 `confirm: true`) |
+| 切换账号 `agent_usable` Owner 授权开关与设置自定义二进制路径 | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` | — | UI-Only | `UI-Only` | 豁免 (Owner 锁定 / 仅直接 UI) |
+
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范
 
 当开发团队需要为任何插件开发新功能时，必须遵循以下 **SOP 5 步闭环**，实现「方案自制定、代码双面写、工具自动查」：

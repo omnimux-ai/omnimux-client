@@ -1,0 +1,365 @@
+import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
+import { createAccountsStore } from './accounts/store.js'
+import { PLUGIN_ID, SOCIAL_TOOL_NAMES } from './constants.js'
+import { createSocialDispatcher } from './dispatcher.js'
+import { createConfigStore } from './engine/config-store.js'
+import { createInstaller } from './engine/installer.js'
+import { createIpcClient } from './engine/ipc-client.js'
+import { createMcpBridge } from './engine/mcp-bridge.js'
+import { createPiBrowseDriver } from './engine/pibrowse-driver.js'
+import { resolveAgentBinary } from './engine/platform.js'
+import { createSidecarSupervisor } from './engine/sidecar.js'
+import { createTeamClient } from './engine/team-client.js'
+import { SocialError } from './errors.js'
+import { registerSocialRoutes } from './http-routes.js'
+import { resolveSocialPaths } from './paths.js'
+import { redactAny, redactLogLine, toLosslessJson } from './redact.js'
+
+export const name = PLUGIN_ID
+export const inject = ['tools']
+export { SOCIAL_TOOL_NAMES }
+
+const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts, static anti-association checks, and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Use social_* tools for accounts, consistency checks, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable (UI owner only) or expose secrets.`
+
+function objectParams(fields) {
+  const properties = {}
+  const required = []
+  for (const [key, spec] of Object.entries(fields)) {
+    const { required: isRequired, ...rest } = spec
+    properties[key] = rest
+    if (isRequired) required.push(key)
+  }
+  return {
+    type: 'object',
+    properties,
+    ...(required.length > 0 ? { required } : {}),
+    additionalProperties: false,
+  }
+}
+
+const jsonOut = {
+  schema: { type: 'object', additionalProperties: true },
+  render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+}
+
+export function apply(ctx, config = {}) {
+  if (isProductionReleaseChannel({ moduleUrl: import.meta.url, config })) {
+    ctx.logger?.info?.(`${PLUGIN_ID}: skipped tool and route registration in production release channel`)
+    return { disabled: true, channel: 'production' }
+  }
+
+  const paths = resolveSocialPaths({
+    home: config.home,
+    dshHome: config.dshHome,
+    rootDir: config.rootDir,
+    socketPath: config.socketPath,
+    socketDir: config.socketDir,
+    platform: config.platform,
+  })
+
+  const configStore = createConfigStore({ configFile: paths.configFile, logger: ctx.logger })
+  const ipcClient = createIpcClient({
+    socketPath: paths.socketPath,
+    defaultTimeoutMs: config.ipcTimeoutMs ?? 15_000,
+    logger: ctx.logger,
+  })
+  const installer = createInstaller({
+    paths,
+    configStore,
+    platform: config.platform,
+    arch: config.arch,
+    fetchImpl: config.fetchImpl,
+    execFileImpl: config.execFileImpl,
+    logger: ctx.logger,
+  })
+  const sidecar = createSidecarSupervisor({
+    paths,
+    configStore,
+    ipcClient,
+    spawnImpl: config.spawnImpl,
+    platform: config.platform,
+    startupTimeoutMs: config.startupTimeoutMs,
+    shutdownTimeoutMs: config.shutdownTimeoutMs,
+    standaloneCandidates: config.standaloneCandidates,
+    logger: ctx.logger,
+  })
+
+  let currentMcpManager = null
+  const mcpBridge = createMcpBridge({
+    paths,
+    configStore,
+    platform: config.platform,
+    logger: ctx.logger,
+    getMcpManager: () => currentMcpManager ?? ctx.get?.('mcpManager') ?? ctx.mcpManager ?? null,
+    getToolsService: () => ctx.tools ?? ctx.get?.('tools') ?? null,
+    mcpArgs: config.mcpArgs,
+  })
+
+  const teamClient = createTeamClient({
+    paths,
+    configStore,
+    ipcClient,
+    fetchImpl: config.fetchImpl,
+    kdfOpts: config.kdfOpts,
+    logger: ctx.logger,
+  })
+
+  const driver = config.driver ?? createPiBrowseDriver({
+    paths,
+    configStore,
+    ipcClient,
+    installer,
+    sidecar,
+    mcpBridge,
+    platform: config.platform,
+    arch: config.arch,
+    widevineProbeOpts: config.widevineProbeOpts,
+    standaloneCandidates: config.standaloneCandidates,
+    logger: ctx.logger,
+  })
+
+  const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile, logger: ctx.logger })
+  const dispatcher = createSocialDispatcher({
+    driver,
+    accountsStore,
+    teamClient,
+    configStore,
+    logger: ctx.logger,
+  })
+
+  // Fix #1: honor config.autoStartSidecar asynchronously on startup when fury-agent binary resolves
+  const autoStartPromise = Promise.resolve().then(async () => {
+    const cfg = await configStore.load()
+    if (cfg.autoStartSidecar !== true && config.autoStartSidecar !== true) return { skipped: true }
+    const agent = await resolveAgentBinary({
+      paths,
+      config: cfg,
+      platform: config.platform,
+      standaloneCandidates: config.standaloneCandidates,
+    })
+    if (!agent.installed || !agent.path) return { skipped: true, reason: 'agent-missing' }
+    await sidecar.start()
+    return { started: true }
+  }).catch((err) => {
+    ctx.logger?.warn?.('omnimux-social: autoStartSidecar startup attempt failed', {
+      error: redactLogLine(err instanceof Error ? err.message : String(err)),
+    })
+    return { started: false, error: err instanceof Error ? err.message : String(err) }
+  })
+
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(
+      () => () => {
+        void Promise.resolve(driver.dispose())
+          .catch((err) => {
+            ctx.logger?.warn?.('omnimux-social: driver dispose failed', {
+              error: redactLogLine(err instanceof Error ? err.message : String(err)),
+            })
+          })
+          .finally(() => {
+            void teamClient.dispose().catch((err) => {
+              ctx.logger?.warn?.('omnimux-social: teamClient dispose failed', {
+                error: redactLogLine(err instanceof Error ? err.message : String(err)),
+              })
+            })
+          })
+      },
+      'omnimux-social: lifecycle',
+    )
+  }
+
+  const mountHttp = (httpCtx) => {
+    const webServer = httpCtx.webServer ?? httpCtx.get?.('webServer')
+    if (!webServer || typeof webServer.register !== 'function') return
+    const mount = () => registerSocialRoutes(webServer, dispatcher, ctx.logger, {
+      getConnection: () => httpCtx.get?.('connection') ?? ctx.get?.('connection'),
+    })
+    if (typeof httpCtx.effect === 'function') httpCtx.effect(mount, 'omnimux-social: http routes')
+    else mount()
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['webServer'], mountHttp)
+  else mountHttp(ctx)
+
+  const mountMcp = (mcpCtx) => {
+    const manager = mcpCtx.mcpManager ?? mcpCtx.get?.('mcpManager')
+    if (!manager || typeof manager.register !== 'function') return
+    currentMcpManager = manager
+    if (typeof mcpCtx.on === 'function') {
+      const offStatus = mcpCtx.on('mcp-manager/status', (serverName, status) => {
+        mcpBridge.handleManagerStatusEvent(serverName, status)
+      })
+      if (typeof mcpCtx.effect === 'function') {
+        mcpCtx.effect(() => () => {
+          offStatus?.()
+          mcpBridge.dispose()
+          if (currentMcpManager === manager) currentMcpManager = null
+        }, 'omnimux-social: mcp bridge')
+      }
+    } else if (typeof mcpCtx.effect === 'function') {
+      mcpCtx.effect(() => () => {
+        mcpBridge.dispose()
+        if (currentMcpManager === manager) currentMcpManager = null
+      }, 'omnimux-social: mcp bridge')
+    }
+    if (config.autoRegisterMcp !== false) {
+      void mcpBridge.sync({ force: false }).catch((err) => {
+        ctx.logger?.warn?.('omnimux-social: initial mcpBridge sync failed', {
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
+    }
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['mcpManager'], mountMcp)
+  else mountMcp(ctx)
+
+  const mountPrompt = (promptCtx) => {
+    const promptService = promptCtx.systemPrompt ?? promptCtx.get?.('systemPrompt')
+    if (!promptService || typeof promptService.section !== 'function') return
+    const register = () =>
+      promptService.section({
+        name: 'social:ops',
+        order: 74,
+        text: SOCIAL_SYSTEM_PROMPT,
+      })
+    if (typeof promptCtx.effect === 'function') promptCtx.effect(register, 'social:ops')
+    else register()
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['systemPrompt'], mountPrompt)
+  else mountPrompt(ctx)
+
+  async function safeTool(fn, args) {
+    try {
+      return toLosslessJson(await fn(args || {}))
+    } catch (err) {
+      const code = err instanceof SocialError ? err.code : 'internal'
+      const message = redactLogLine(err instanceof Error ? err.message : String(err))
+      const details = err instanceof SocialError && err.details ? redactAny(err.details) : undefined
+      ctx.logger?.warn?.('omnimux-social: tool execution returned error', { code, message })
+      return toLosslessJson({ ok: false, error: code, message, ...(details ? { details } : {}) })
+    }
+  }
+
+  ctx.tools.register({
+    name: 'social_accounts_list',
+    description: 'Query managed social accounts, bound browser profile IDs, proxy exits, login states, and consistency ratings.',
+    parameters: objectParams({
+      platform: { type: 'string', description: 'Optional platform filter: tiktok, x, youtube, instagram' },
+      group: { type: 'string', description: 'Optional group filter' },
+      status: { type: 'string', enum: ['active', 'paused', 'archived'], description: 'Account lifecycle status filter' },
+      agentUsable: { type: 'boolean', description: 'Filter by owner-granted AI usability' },
+      search: { type: 'string', description: 'Match handle or group substring' },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.listAccounts(a), args),
+  })
+
+  ctx.tools.register({
+    name: 'social_accounts_manage',
+    description: 'Create or edit social accounts, bind isolated browser profiles, launch windows, probe login, or archive/delete (confirm: true). AI cannot toggle agent_usable.',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['create', 'update', 'bind_profile', 'launch_browser', 'stop_browser', 'probe_login', 'archive', 'restore', 'delete'],
+        description: 'Account action to execute',
+      },
+      accountId: { type: 'string', description: 'Target account ID' },
+      platform: { type: 'string', enum: ['tiktok', 'x', 'youtube', 'instagram'], description: 'Target platform' },
+      handle: { type: 'string', description: 'Account handle (e.g. @studio)' },
+      displayName: { type: 'string', description: 'Display name' },
+      group: { type: 'string', description: 'Account group tag' },
+      profileId: { type: 'string', description: 'Fingerprint browser profile ID' },
+      proxyId: { type: 'string', description: 'Proxy pool ID' },
+      confirm: { type: 'boolean', description: 'Required true when action=delete' },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.manageAccount(a, { caller: 'agent' }), args),
+  })
+
+  ctx.tools.register({
+    name: 'social_consistency_check',
+    description: 'Statically evaluate timezone/language alignment with proxy country and detect shared-IP collisions across same-platform accounts.',
+    parameters: objectParams({
+      accountId: { type: 'string', description: 'Optional account ID; checks entire matrix when omitted' },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.checkConsistency(a), args),
+  })
+
+  ctx.tools.register({
+    name: 'social_runtime_status',
+    description: 'Inspect isolated browser driver compatibility, sidecar state, Chromium Core, Widevine status, MCP tools, and team sync summary.',
+    parameters: objectParams({}),
+    output: jsonOut,
+    execute: (args) => safeTool(() => dispatcher.getOverview(), args),
+  })
+
+  ctx.tools.register({
+    name: 'social_runtime_manage',
+    description: 'Control sidecar lifecycle, install Core/binaries, manage fingerprint profiles, proxies, blocklists, or extensions/mirror (confirm: true for deletes/purge/clear_cache).',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: [
+          'start', 'stop', 'restart', 'install_agent', 'install_core', 'cancel_install', 'reuse_standalone', 'clear_cache',
+          'probe_mcp', 'reconnect_mcp', 'list_profiles', 'upsert_profile', 'clone_profile', 'rerandomize', 'reset_fingerprint',
+          'trash_profile', 'restore_profile', 'purge', 'detect_suite', 'list_proxies', 'upsert_proxy', 'check_proxy',
+          'diagnose_proxy', 'rotate_proxy', 'delete_proxy', 'list_blocklists', 'get_blocklist', 'save_blocklist',
+          'bind_blocklist', 'delete_blocklist', 'list_extensions', 'install_extension', 'remove_extension',
+          'mirror_status', 'mirror_start', 'mirror_stop',
+        ],
+        description: 'Runtime, profile, proxy, blocklist, or extension action',
+      },
+      profileId: { type: 'string', description: 'Target profile ID' },
+      proxyId: { type: 'string', description: 'Target proxy ID' },
+      name: { type: 'string', description: 'Name for profile, proxy, or blocklist' },
+      content: { type: 'string', description: 'Blocklist rules text' },
+      source: { type: 'string', description: 'Extension .crx path or store ID' },
+      extensionId: { type: 'string', description: 'Extension ID for removal' },
+      confirm: { type: 'boolean', description: 'Required true for clear_cache, purge, delete_proxy, delete_blocklist, remove_extension' },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.manageRuntime(a, { caller: 'agent' }), args),
+  })
+
+  ctx.tools.register({
+    name: 'social_team_sync',
+    description: 'Operate E2EE Team Server projects, members, distributed profile locks, local uploads, audit logs, or disconnect (confirm: true).',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: [
+          'status', 'probe', 'list_projects', 'create_project', 'list_profiles', 'list_members',
+          'launch_profile', 'stop_profile', 'share_local_profile', 'audit_logs', 'disconnect',
+        ],
+        description: 'Team Server E2EE operation',
+      },
+      serverUrl: { type: 'string', description: 'Team Server URL when probing' },
+      projectId: { type: 'string', description: 'Project ID filter or target' },
+      profileId: { type: 'string', description: 'Synced profile ID' },
+      localProfileId: { type: 'string', description: 'Local profile ID for upload' },
+      name: { type: 'string', description: 'Project or profile name' },
+      force: { type: 'boolean', description: 'Force takeover lock on launch_profile' },
+      limit: { type: 'number', description: 'Audit log page size (1-200)' },
+      confirm: { type: 'boolean', description: 'Required true when action=disconnect' },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.manageTeamSync(a), args),
+  })
+
+  return {
+    paths,
+    configStore,
+    ipcClient,
+    installer,
+    sidecar,
+    mcpBridge,
+    teamClient,
+    driver,
+    accountsStore,
+    dispatcher,
+    autoStartPromise,
+  }
+}

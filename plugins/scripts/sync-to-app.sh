@@ -321,7 +321,7 @@ if [ "${#TARGET_PROFILES[@]}" -gt 0 ]; then
   fi
 fi
 
-DEFAULT_PLUGINS=(omnimux omnimux-accounts omnimux-analytics omnimux-assets omnimux-clip omnimux-inspiration omnimux-market omnimux-pibrowse omnimux-products omnimux-publish omnimux-tiktok-selection omnimux-video omnimux-workflow)
+DEFAULT_PLUGINS=(omnimux omnimux-accounts omnimux-analytics omnimux-assets omnimux-clip omnimux-inspiration omnimux-market omnimux-pibrowse omnimux-products omnimux-publish omnimux-social omnimux-tiktok-selection omnimux-video omnimux-workflow)
 if [ ${#PLUGINS[@]} -eq 0 ]; then
   PLUGINS=("${DEFAULT_PLUGINS[@]}")
 fi
@@ -719,7 +719,7 @@ build_one() {
       echo "→ build $name (package)"
       (cd "$dir" && npm run build --silent)
       ;;
-    omnimux-accounts|omnimux-assets|omnimux-products|omnimux-inspiration|omnimux-clip|omnimux-analytics|omnimux-pibrowse|omnimux-publish|omnimux-tiktok-selection|omnimux-video)
+    omnimux-accounts|omnimux-assets|omnimux-products|omnimux-inspiration|omnimux-clip|omnimux-analytics|omnimux-pibrowse|omnimux-publish|omnimux-social|omnimux-tiktok-selection|omnimux-video)
       # 插件可以没有客户端面（纯服务端插件）：没有构建脚本就跳过，口径与 build:all 的
       # resolvePluginBuildTask 一致，不能凭空假设脚本存在。
       if [ -f "$dir/scripts/build-client.mjs" ]; then

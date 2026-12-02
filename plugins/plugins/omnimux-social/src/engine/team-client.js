@@ -1,0 +1,758 @@
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { SocialError } from '../errors.js'
+import { redactAny, redactLogLine } from '../redact.js'
+import {
+  deriveLaunchKeys,
+  enrol,
+  generateOrgKey,
+  openProxyCredentials,
+  rewrapBundleKey,
+  rewrapDataKey,
+  sealProxyCredentials,
+  unlockOrgKey,
+  verifyCode,
+  wrapCookieKey,
+  wrapForMember,
+} from './team-crypto.js'
+
+const LOCK_TTL_SECONDS = 300
+
+async function writeJsonAtomic(filePath, doc, logger) {
+  await mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  await writeFile(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 })
+  try {
+    await rename(tmp, filePath)
+  } catch (err) {
+    await rm(tmp, { force: true }).catch((rmErr) => {
+      logger?.warn?.('omnimux-social: temp file cleanup failed', { error: rmErr?.message })
+    })
+    throw err
+  }
+}
+
+function normaliseServerUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new SocialError('invalid-input', 'Team Server URL is required')
+  }
+  let parsed
+  try {
+    parsed = new URL(raw.trim())
+  } catch (err) {
+    throw new SocialError('invalid-input', `Invalid Team Server URL: ${err?.message || raw}`)
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new SocialError('invalid-input', 'Team Server URL must use https:// or http://')
+  }
+  return parsed.toString().replace(/\/+$/, '')
+}
+
+/**
+ * E2EE Team Server client with:
+ * - Fix #2: shareLocalProfile resolves proxy credentials via proxies.list when localProfile.proxy === null && localProfile.proxy_id
+ * - Fix #3: activeLocks atomically persisted (0o600) to paths.teamLocksFile, hydrated, pruned, and cleaned on stop/disconnect/dispose.
+ */
+export function createTeamClient(opts) {
+  const fetchImpl = opts.fetchImpl ?? globalThis.fetch
+  const logger = opts.logger
+  const activeLocks = new Map()
+  let hydrated = false
+
+  let session = {
+    serverUrl: null,
+    token: null,
+    email: null,
+    role: null,
+    memberId: null,
+    orgId: null,
+    orgName: null,
+    keyGeneration: 1,
+    publicKeyB64: null,
+    verifyCode: null,
+    secretKey: null,
+    orgKey: null,
+    kdfSaltB64: null,
+    wrappedPrivateKeyB64: null,
+    wrappedOrkB64: null,
+  }
+
+  function clearSecrets() {
+    if (session.secretKey) session.secretKey.fill(0)
+    if (session.orgKey) session.orgKey.fill(0)
+    session = {
+      serverUrl: null,
+      token: null,
+      email: null,
+      role: null,
+      memberId: null,
+      orgId: null,
+      orgName: null,
+      keyGeneration: 1,
+      publicKeyB64: null,
+      verifyCode: null,
+      secretKey: null,
+      orgKey: null,
+      kdfSaltB64: null,
+      wrappedPrivateKeyB64: null,
+      wrappedOrkB64: null,
+    }
+  }
+
+  async function persistLocks() {
+    if (!opts.paths?.teamLocksFile) return
+    const now = Date.now()
+    const entries = {}
+    for (const [profileId, info] of activeLocks.entries()) {
+      if (typeof info?.expiresAt === 'number' && info.expiresAt <= now) {
+        activeLocks.delete(profileId)
+        continue
+      }
+      entries[profileId] = {
+        lockToken: info.lockToken,
+        expiresAt: info.expiresAt,
+      }
+    }
+    await writeJsonAtomic(opts.paths.teamLocksFile, { version: 1, locks: entries }, logger)
+  }
+
+  function pruneExpiredLocks(now = Date.now()) {
+    let changed = false
+    for (const [profileId, info] of activeLocks.entries()) {
+      if (typeof info?.expiresAt === 'number' && info.expiresAt <= now) {
+        activeLocks.delete(profileId)
+        changed = true
+      }
+    }
+    return changed
+  }
+
+  async function hydrateFromDisk() {
+    if (hydrated) {
+      if (pruneExpiredLocks()) await persistLocks()
+      return
+    }
+    hydrated = true
+
+    try {
+      const rawSession = await readFile(opts.paths.teamSessionFile, 'utf8')
+      const doc = JSON.parse(rawSession)
+      session = {
+        ...session,
+        serverUrl: doc.serverUrl || null,
+        token: doc.token || null,
+        email: doc.email || null,
+        role: doc.role || null,
+        memberId: doc.memberId || null,
+        orgId: doc.orgId || null,
+        orgName: doc.orgName || null,
+        keyGeneration: Number(doc.keyGeneration || 1),
+        publicKeyB64: doc.publicKeyB64 || null,
+        verifyCode: doc.verifyCode || null,
+        kdfSaltB64: doc.kdfSaltB64 || null,
+        wrappedPrivateKeyB64: doc.wrappedPrivateKeyB64 || null,
+        wrappedOrkB64: doc.wrappedOrkB64 || null,
+        orgKey: doc.orgKeyB64 ? Buffer.from(doc.orgKeyB64, 'base64') : null,
+      }
+    } catch (err) {
+      if (err?.code !== 'ENOENT') {
+        logger?.warn?.('omnimux-social: failed hydrating team-session.json', {
+          error: redactLogLine(err instanceof Error ? err.message : String(err)),
+        })
+      }
+    }
+
+    if (opts.paths?.teamLocksFile) {
+      try {
+        const rawLocks = await readFile(opts.paths.teamLocksFile, 'utf8')
+        const lockDoc = JSON.parse(rawLocks)
+        const locksObj = lockDoc?.locks && typeof lockDoc.locks === 'object' ? lockDoc.locks : {}
+        const now = Date.now()
+        let droppedExpired = false
+        for (const [profileId, info] of Object.entries(locksObj)) {
+          if (!info || typeof info !== 'object') continue
+          const expiresAt = Number(info.expiresAt || 0)
+          if (expiresAt > now && typeof info.lockToken === 'string') {
+            activeLocks.set(profileId, { lockToken: info.lockToken, expiresAt })
+          } else {
+            droppedExpired = true
+          }
+        }
+        if (droppedExpired) await persistLocks()
+      } catch (err) {
+        if (err?.code !== 'ENOENT') {
+          logger?.warn?.('omnimux-social: failed hydrating team-locks.json', {
+            error: redactLogLine(err instanceof Error ? err.message : String(err)),
+          })
+        }
+      }
+    }
+  }
+
+  async function persistSession(rememberOrgKey = false) {
+    const payload = {
+      serverUrl: session.serverUrl,
+      token: session.token,
+      email: session.email,
+      role: session.role,
+      memberId: session.memberId,
+      orgId: session.orgId,
+      orgName: session.orgName,
+      keyGeneration: session.keyGeneration,
+      publicKeyB64: session.publicKeyB64,
+      verifyCode: session.verifyCode,
+      kdfSaltB64: session.kdfSaltB64,
+      wrappedPrivateKeyB64: session.wrappedPrivateKeyB64,
+      wrappedOrkB64: session.wrappedOrkB64,
+      ...(rememberOrgKey && session.orgKey ? { orgKeyB64: session.orgKey.toString('base64') } : {}),
+    }
+    await writeJsonAtomic(opts.paths.teamSessionFile, payload, logger)
+  }
+
+  async function apiRequest(serverUrl, method, path, body, authToken) {
+    if (typeof fetchImpl !== 'function') {
+      throw new SocialError('team-offline', 'Global fetch is unavailable')
+    }
+    const url = `${normaliseServerUrl(serverUrl)}${path}`
+    const headers = { Accept: 'application/json' }
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    if (authToken) headers.Authorization = `Bearer ${authToken}`
+
+    let res
+    try {
+      res = await fetchImpl(url, {
+        method,
+        headers,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      })
+    } catch (err) {
+      throw new SocialError('team-offline', `Cannot reach Team Server: ${err instanceof Error ? err.message : String(err)}`)
+    }
+
+    const text = await res.text()
+    let data = null
+    if (text) {
+      try {
+        data = JSON.parse(text)
+      } catch (err) {
+        if (!res.ok) {
+          throw new SocialError('team-error', `Team Server HTTP ${res.status}`, { status: res.status })
+        }
+        throw new SocialError('team-error', `Invalid JSON from Team Server: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+
+    if (!res.ok) {
+      const msg = data?.error || data?.message || `Team Server HTTP ${res.status}`
+      const code =
+        res.status === 401
+          ? data?.totp_required ? 'totp-required' : 'unauthorized'
+          : res.status === 403
+            ? 'forbidden'
+            : res.status === 404
+              ? 'not-found'
+              : res.status === 409
+                ? 'profile-locked'
+                : 'team-error'
+      throw new SocialError(code, String(msg), {
+        status: res.status,
+        ...(data && typeof data === 'object' ? redactAny(data) : {}),
+      })
+    }
+    return data
+  }
+
+  function requireSignedIn() {
+    if (!session.serverUrl || !session.token) {
+      throw new SocialError('unauthorized', 'Not signed in to a Team Server')
+    }
+  }
+
+  function requireOrgKey() {
+    requireSignedIn()
+    if (!session.orgKey) {
+      throw new SocialError('team-locked', 'Organization Root Key (ORK) is locked')
+    }
+  }
+
+  async function getStatus() {
+    await hydrateFromDisk()
+    const cfg = await opts.configStore.load()
+    return {
+      configuredServerUrl: session.serverUrl || cfg.teamServerUrl || null,
+      signedIn: Boolean(session.serverUrl && session.token),
+      hasOrgKey: Boolean(session.orgKey),
+      pendingHandover: Boolean(session.serverUrl && session.token && !session.orgKey && !session.wrappedOrkB64),
+      email: session.email,
+      role: session.role,
+      memberId: session.memberId,
+      orgId: session.orgId,
+      orgName: session.orgName,
+      keyGeneration: session.keyGeneration,
+      verifyCode: session.verifyCode,
+      rememberOrgKey: Boolean(cfg.rememberOrgKey),
+      activeLocks: [...activeLocks.entries()].map(([profileId, info]) => ({
+        profileId,
+        expiresAt: info.expiresAt,
+      })),
+    }
+  }
+
+  async function probeServer(serverUrl) {
+    const base = normaliseServerUrl(serverUrl)
+    const health = await apiRequest(base, 'GET', '/v1/health')
+    return { ok: true, serverUrl: base, health: redactAny(health) }
+  }
+
+  async function finishLogin(base, payload, password, rememberOrgKey) {
+    const token = payload?.token || payload?.session_token
+    if (!token) throw new SocialError('team-error', 'Team Server login response omitted token')
+    const keyGen = Number(payload.key_generation ?? payload.org?.key_generation ?? 1)
+    await opts.configStore.assertAndRecordOrkGeneration(base, keyGen)
+
+    let unlocked = null
+    if (payload.kdf_salt && payload.wrapped_private_key) {
+      unlocked = await unlockOrgKey({
+        password,
+        kdfSaltB64: payload.kdf_salt,
+        wrappedPrivateKeyB64: payload.wrapped_private_key,
+        wrappedOrkB64: payload.wrapped_ork || null,
+        kdfOpts: opts.kdfOpts,
+      })
+    }
+
+    clearSecrets()
+    session = {
+      serverUrl: base,
+      token,
+      email: payload.email || payload.member?.email || null,
+      role: payload.role || payload.member?.role || 'member',
+      memberId: payload.member_id || payload.member?.id || null,
+      orgId: payload.org_id || payload.org?.id || null,
+      orgName: payload.org_name || payload.org?.name || null,
+      keyGeneration: keyGen,
+      publicKeyB64: unlocked?.publicKeyB64 || payload.public_key || null,
+      verifyCode: unlocked?.verifyCode || (payload.public_key ? verifyCode(payload.public_key) : null),
+      secretKey: unlocked?.secretKey || null,
+      orgKey: unlocked?.orgKey || null,
+      kdfSaltB64: payload.kdf_salt || null,
+      wrappedPrivateKeyB64: payload.wrapped_private_key || null,
+      wrappedOrkB64: payload.wrapped_ork || null,
+    }
+
+    const remember = rememberOrgKey !== undefined
+      ? Boolean(rememberOrgKey)
+      : Boolean((await opts.configStore.load()).rememberOrgKey)
+    await opts.configStore.update({ teamServerUrl: base, rememberOrgKey: remember })
+    await persistSession(remember)
+    return { ok: true, status: await getStatus() }
+  }
+
+  async function login({ serverUrl, email, password, totp, rememberOrgKey }) {
+    await hydrateFromDisk()
+    const base = normaliseServerUrl(serverUrl || (await opts.configStore.load()).teamServerUrl)
+    if (!email || !password) throw new SocialError('invalid-input', 'Email and password are required')
+    const res = await apiRequest(base, 'POST', '/v1/auth/login', {
+      email: String(email).trim(),
+      password: String(password),
+      ...(totp ? { totp: String(totp).trim() } : {}),
+    })
+    if (res?.totp_required && res?.challenge_token) {
+      if (!totp) return { ok: false, totpRequired: true, message: 'TOTP verification code is required' }
+      const totpRes = await apiRequest(base, 'POST', '/v1/auth/login/totp', {
+        challenge_token: res.challenge_token,
+        code: String(totp).trim(),
+      })
+      return finishLogin(base, totpRes, password, rememberOrgKey)
+    }
+    return finishLogin(base, res, password, rememberOrgKey)
+  }
+
+  async function signupWithInvite({ serverUrl, inviteToken, email, password, name }) {
+    const base = normaliseServerUrl(serverUrl)
+    if (!inviteToken || !email || !password) {
+      throw new SocialError('invalid-input', 'inviteToken, email, and password are required')
+    }
+    const enrolled = await enrol(password, { createOrgKey: false, kdfOpts: opts.kdfOpts })
+    try {
+      const res = await apiRequest(base, 'POST', '/v1/auth/signup', {
+        invite_token: String(inviteToken).trim(),
+        email: String(email).trim(),
+        password: String(password),
+        ...(name ? { name: String(name).trim() } : {}),
+        kdf_salt: enrolled.kdfSaltB64,
+        public_key: enrolled.publicKeyB64,
+        wrapped_private_key: enrolled.wrappedPrivateKeyB64,
+      })
+      clearSecrets()
+      session = {
+        serverUrl: base,
+        token: res?.token || res?.session_token || null,
+        email: String(email).trim(),
+        role: res?.role || 'member',
+        memberId: res?.member_id || res?.member?.id || null,
+        orgId: res?.org_id || res?.org?.id || null,
+        orgName: res?.org_name || res?.org?.name || null,
+        keyGeneration: Number(res?.key_generation || 1),
+        publicKeyB64: enrolled.publicKeyB64,
+        verifyCode: enrolled.verifyCode,
+        secretKey: Buffer.from(enrolled.secretKey),
+        orgKey: null,
+        kdfSaltB64: enrolled.kdfSaltB64,
+        wrappedPrivateKeyB64: enrolled.wrappedPrivateKeyB64,
+        wrappedOrkB64: null,
+      }
+      await opts.configStore.update({ teamServerUrl: base })
+      if (session.token) await persistSession(false)
+      return { ok: true, verifyCode: enrolled.verifyCode, status: await getStatus() }
+    } finally {
+      enrolled.secretKey.fill(0)
+    }
+  }
+
+  async function unlockSessionWithPassword(password) {
+    await hydrateFromDisk()
+    requireSignedIn()
+    try {
+      const me = await apiRequest(session.serverUrl, 'GET', '/v1/auth/me', undefined, session.token)
+      if (me && typeof me === 'object') {
+        session.kdfSaltB64 = me.kdf_salt || session.kdfSaltB64
+        session.wrappedPrivateKeyB64 = me.wrapped_private_key || session.wrappedPrivateKeyB64
+        if (me.wrapped_ork !== undefined) session.wrappedOrkB64 = me.wrapped_ork
+        const rawKeyGen = me.key_generation ?? me.org?.key_generation
+        if (rawKeyGen !== undefined && rawKeyGen !== null) {
+          const meKeyGen = Number(rawKeyGen)
+          await opts.configStore.assertAndRecordOrkGeneration(session.serverUrl, meKeyGen)
+          session.keyGeneration = meKeyGen
+        }
+      }
+    } catch (err) {
+      if (err instanceof SocialError && ['unauthorized', 'forbidden', 'rollback-detected', 'invalid-input'].includes(err.code)) {
+        throw err
+      }
+      logger?.warn?.('omnimux-social: /v1/auth/me refresh failed during unlock', {
+        error: redactLogLine(err instanceof Error ? err.message : String(err)),
+      })
+    }
+    if (!session.kdfSaltB64 || !session.wrappedPrivateKeyB64) {
+      throw new SocialError('team-error', 'Account key material is unavailable from server')
+    }
+    const unlocked = await unlockOrgKey({
+      password,
+      kdfSaltB64: session.kdfSaltB64,
+      wrappedPrivateKeyB64: session.wrappedPrivateKeyB64,
+      wrappedOrkB64: session.wrappedOrkB64,
+      kdfOpts: opts.kdfOpts,
+    })
+    if (session.secretKey) session.secretKey.fill(0)
+    if (session.orgKey) session.orgKey.fill(0)
+    session.secretKey = unlocked.secretKey
+    session.orgKey = unlocked.orgKey
+    session.publicKeyB64 = unlocked.publicKeyB64
+    session.verifyCode = unlocked.verifyCode
+    const cfg = await opts.configStore.load()
+    await persistSession(Boolean(cfg.rememberOrgKey))
+    return { ok: true, status: await getStatus() }
+  }
+
+  async function disconnect() {
+    await hydrateFromDisk()
+    if (session.serverUrl && session.token) {
+      await apiRequest(session.serverUrl, 'POST', '/v1/auth/logout', {}, session.token).catch((err) => {
+        logger?.warn?.('omnimux-social: team logout failed during disconnect', { error: err?.message })
+      })
+    }
+    activeLocks.clear()
+    await persistLocks()
+    clearSecrets()
+    await rm(opts.paths.teamSessionFile, { force: true }).catch((err) => {
+      logger?.warn?.('omnimux-social: failed removing team-session.json', { error: err?.message })
+    })
+    if (opts.paths?.teamLocksFile) {
+      await rm(opts.paths.teamLocksFile, { force: true }).catch((err) => {
+        logger?.warn?.('omnimux-social: failed removing team-locks.json', { error: err?.message })
+      })
+    }
+    return { ok: true, status: await getStatus() }
+  }
+
+  async function listProjects() {
+    await hydrateFromDisk()
+    requireSignedIn()
+    const data = await apiRequest(session.serverUrl, 'GET', '/v1/projects', undefined, session.token)
+    return { ok: true, projects: redactAny(Array.isArray(data) ? data : data?.projects || []) }
+  }
+
+  async function createProject({ name, description }) {
+    await hydrateFromDisk()
+    requireSignedIn()
+    if (!name || !String(name).trim()) throw new SocialError('invalid-input', 'Project name is required')
+    const data = await apiRequest(
+      session.serverUrl,
+      'POST',
+      '/v1/projects',
+      { name: String(name).trim(), ...(description ? { description: String(description) } : {}) },
+      session.token,
+    )
+    return { ok: true, project: redactAny(data) }
+  }
+
+  async function listProfiles(projectId) {
+    await hydrateFromDisk()
+    requireSignedIn()
+    const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''
+    const data = await apiRequest(session.serverUrl, 'GET', `/v1/profiles${query}`, undefined, session.token)
+    return { ok: true, profiles: redactAny(Array.isArray(data) ? data : data?.profiles || []) }
+  }
+
+  async function listMembers() {
+    await hydrateFromDisk()
+    requireSignedIn()
+    const data = await apiRequest(session.serverUrl, 'GET', '/v1/members', undefined, session.token)
+    const members = (Array.isArray(data) ? data : data?.members || []).map((m) => ({
+      ...redactAny(m),
+      verifyCode: m?.public_key ? verifyCode(m.public_key) : null,
+    }))
+    return { ok: true, members }
+  }
+
+  async function handoverKey({ memberId, memberPublicKeyB64, expectedVerifyCode }) {
+    await hydrateFromDisk()
+    requireOrgKey()
+    if (!memberId || !memberPublicKeyB64) throw new SocialError('invalid-input', 'memberId and memberPublicKeyB64 are required')
+    if (typeof expectedVerifyCode !== 'string' || !expectedVerifyCode.trim()) {
+      throw new SocialError('invalid-input', 'expectedVerifyCode is required')
+    }
+    const computedCode = verifyCode(memberPublicKeyB64)
+    if (expectedVerifyCode.trim() !== computedCode) {
+      throw new SocialError('conflict', `Verify code mismatch: expected ${expectedVerifyCode.trim()}, computed ${computedCode}`)
+    }
+    const wrappedOrk = wrapForMember(session.orgKey, memberPublicKeyB64)
+    const data = await apiRequest(
+      session.serverUrl,
+      'POST',
+      `/v1/members/${encodeURIComponent(memberId)}/key`,
+      { wrapped_ork: wrappedOrk, key_generation: session.keyGeneration || 1 },
+      session.token,
+    )
+    return { ok: true, verifyCode: computedCode, result: redactAny(data) }
+  }
+
+  async function rotateOrgKey() {
+    await hydrateFromDisk()
+    requireOrgKey()
+    if (session.role !== 'admin') throw new SocialError('forbidden', 'Only org admins can rotate the ORK')
+    const oldOrk = Buffer.from(session.orgKey)
+    const newOrk = generateOrgKey()
+    try {
+      const [membersRes, profilesRes] = await Promise.all([
+        apiRequest(session.serverUrl, 'GET', '/v1/members', undefined, session.token),
+        apiRequest(session.serverUrl, 'GET', '/v1/profiles', undefined, session.token),
+      ])
+      const members = Array.isArray(membersRes) ? membersRes : membersRes?.members || []
+      const profiles = Array.isArray(profilesRes) ? profilesRes : profilesRes?.profiles || []
+
+      const wrappedOrks = {}
+      for (const m of members) {
+        if (m?.id && m?.public_key) wrappedOrks[m.id] = wrapForMember(newOrk, m.public_key)
+      }
+      const wrappedKeys = {}
+      for (const p of profiles) {
+        if (!p?.id) continue
+        const patch = {}
+        if (p.wrapped_cookie_key) patch.wrapped_cookie_key = rewrapDataKey(oldOrk, newOrk, p.wrapped_cookie_key)
+        if (p.wrapped_proxy_dek) patch.wrapped_proxy_dek = rewrapDataKey(oldOrk, newOrk, p.wrapped_proxy_dek)
+        if (p.bundle_key?.startsWith('fury:ork1:')) patch.bundle_key = rewrapBundleKey(oldOrk, newOrk, p.bundle_key)
+        if (Object.keys(patch).length > 0) wrappedKeys[p.id] = patch
+      }
+
+      const nextGen = (session.keyGeneration || 1) + 1
+      await apiRequest(
+        session.serverUrl,
+        'POST',
+        '/v1/org/rotate-key',
+        { new_generation: nextGen, wrapped_orks: wrappedOrks, wrapped_keys: wrappedKeys },
+        session.token,
+      )
+      await opts.configStore.assertAndRecordOrkGeneration(session.serverUrl, nextGen)
+      session.orgKey = Buffer.from(newOrk)
+      session.keyGeneration = nextGen
+      const cfg = await opts.configStore.load()
+      await persistSession(Boolean(cfg.rememberOrgKey))
+      return { ok: true, keyGeneration: nextGen }
+    } finally {
+      oldOrk.fill(0)
+      newOrk.fill(0)
+    }
+  }
+
+  async function launchTeamProfile({ profileId, projectId, force = false, cdp = false }) {
+    await hydrateFromDisk()
+    requireOrgKey()
+    if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
+    const lockRes = await apiRequest(
+      session.serverUrl,
+      'POST',
+      `/v1/profiles/${encodeURIComponent(profileId)}/lock`,
+      { ttl_seconds: LOCK_TTL_SECONDS, force: Boolean(force) },
+      session.token,
+    )
+    const lockToken = lockRes?.lock_token || lockRes?.token
+    if (!lockToken) throw new SocialError('team-error', 'Server lock response omitted lock_token')
+
+    const ttlMs = (lockRes?.ttl_seconds || LOCK_TTL_SECONDS) * 1000
+    activeLocks.set(profileId, { lockToken, expiresAt: Date.now() + ttlMs })
+    await persistLocks()
+
+    try {
+      const profilesRes = await listProfiles(projectId)
+      const remoteProfile = profilesRes.profiles.find((p) => p.id === profileId)
+      let proxy = null
+      if (remoteProfile?.wrapped_proxy_dek && remoteProfile?.proxy_credentials_enc) {
+        proxy = openProxyCredentials(session.orgKey, remoteProfile.wrapped_proxy_dek, remoteProfile.proxy_credentials_enc)
+      }
+      const launchKeys = deriveLaunchKeys({
+        orgKey: session.orgKey,
+        profileId,
+        wrappedCookieKeyB64: remoteProfile?.wrapped_cookie_key || null,
+      })
+
+      const res = await opts.ipcClient.call('profiles.launch', {
+        id: profileId,
+        cdp: Boolean(cdp),
+        profile_key: launchKeys.profileKeyHex,
+        cookie_key: launchKeys.cookieKeyHex,
+        ...(proxy ? { proxy_override: proxy } : {}),
+      })
+      return { ok: true, profileId, lockAcquired: true, launchResult: redactAny(res) }
+    } catch (err) {
+      await apiRequest(
+        session.serverUrl,
+        'DELETE',
+        `/v1/profiles/${encodeURIComponent(profileId)}/lock`,
+        { lock_token: lockToken },
+        session.token,
+      ).catch((relErr) => {
+        logger?.warn?.('omnimux-social: failed releasing lock after launch failure', { error: relErr?.message })
+      })
+      activeLocks.delete(profileId)
+      await persistLocks()
+      throw err
+    }
+  }
+
+  async function stopTeamProfile({ profileId }) {
+    await hydrateFromDisk()
+    requireSignedIn()
+    if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
+    const stopRes = await opts.ipcClient.call('profiles.stop', { id: profileId }).catch((err) => ({ ok: false, error: err?.message }))
+    const existing = activeLocks.get(profileId)
+    if (existing) {
+      await apiRequest(
+        session.serverUrl,
+        'DELETE',
+        `/v1/profiles/${encodeURIComponent(profileId)}/lock`,
+        { lock_token: existing.lockToken },
+        session.token,
+      ).catch((relErr) => {
+        logger?.warn?.('omnimux-social: remote lock delete warning', { error: relErr?.message })
+      })
+      activeLocks.delete(profileId)
+      await persistLocks()
+    }
+    return { ok: true, profileId, stopped: stopRes }
+  }
+
+  async function shareLocalProfile({ localProfileId, projectId, name }) {
+    await hydrateFromDisk()
+    requireOrgKey()
+    if (!localProfileId) throw new SocialError('invalid-input', 'localProfileId is required')
+    const listRes = await opts.ipcClient.call('profiles.list', {})
+    const allLocal = Array.isArray(listRes) ? listRes : listRes?.profiles || []
+    const localProfile = allLocal.find((p) => p.id === localProfileId)
+    if (!localProfile) throw new SocialError('not-found', `Local profile "${localProfileId}" not found`)
+
+    // Fix #2: if localProfile.proxy is null but proxy_id is set, query proxies.list so credentials are sealed
+    let resolvedProxy = localProfile.proxy || null
+    if (!resolvedProxy && localProfile.proxy_id) {
+      const proxiesRes = await opts.ipcClient.call('proxies.list', {})
+      const allProxies = Array.isArray(proxiesRes) ? proxiesRes : proxiesRes?.proxies || []
+      resolvedProxy = allProxies.find((px) => px.id === localProfile.proxy_id) || null
+    }
+
+    let sealedProxy = null
+    if (resolvedProxy && resolvedProxy.host) {
+      const proxyPayload = {
+        kind: resolvedProxy.kind || 'http',
+        host: resolvedProxy.host,
+        port: resolvedProxy.port,
+        username: resolvedProxy.username || null,
+        password: resolvedProxy.password || null,
+      }
+      sealedProxy = sealProxyCredentials(session.orgKey, proxyPayload)
+      proxyPayload.password = null
+      proxyPayload.username = null
+    }
+
+    const wrappedCookieKey = wrapCookieKey(session.orgKey, localProfileId)
+    const data = await apiRequest(
+      session.serverUrl,
+      'POST',
+      '/v1/profiles',
+      {
+        local_profile_id: localProfileId,
+        project_id: projectId || localProfile.project_id || null,
+        name: name || localProfile.name,
+        wrapped_cookie_key: wrappedCookieKey,
+        ...(sealedProxy
+          ? {
+              wrapped_proxy_dek: sealedProxy.wrappedDekB64,
+              proxy_credentials_enc: sealedProxy.credentialsEncB64,
+            }
+          : {}),
+      },
+      session.token,
+    )
+    return { ok: true, shared: redactAny(data) }
+  }
+
+  async function listAuditLogs({ profileId, limit = 50 } = {}) {
+    await hydrateFromDisk()
+    requireSignedIn()
+    const safeLimit = Math.max(1, Math.min(200, Number(limit) || 50))
+    const params = new URLSearchParams({ limit: String(safeLimit) })
+    if (profileId) params.set('profile_id', profileId)
+    const data = await apiRequest(session.serverUrl, 'GET', `/v1/audit?${params.toString()}`, undefined, session.token)
+    return { ok: true, logs: redactAny(Array.isArray(data) ? data : data?.logs || []) }
+  }
+
+  async function dispose() {
+    activeLocks.clear()
+    if (opts.paths?.teamLocksFile) {
+      await rm(opts.paths.teamLocksFile, { force: true }).catch((err) => {
+        logger?.warn?.('omnimux-social: failed removing team-locks.json on dispose', { error: err?.message })
+      })
+    }
+    clearSecrets()
+  }
+
+  return {
+    getStatus,
+    probeServer,
+    login,
+    signupWithInvite,
+    unlockSessionWithPassword,
+    disconnect,
+    listProjects,
+    createProject,
+    listProfiles,
+    listMembers,
+    handoverKey,
+    rotateOrgKey,
+    launchTeamProfile,
+    stopTeamProfile,
+    shareLocalProfile,
+    listAuditLogs,
+    dispose,
+  }
+}

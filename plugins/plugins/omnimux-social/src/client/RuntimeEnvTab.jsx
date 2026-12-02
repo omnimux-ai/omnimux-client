@@ -1,0 +1,411 @@
+import { useEffect, useState } from 'react'
+import { Badge, Button, ConfirmModal, InputField, ModalDialog } from 'dsh-ui-kit'
+import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
+import { api } from './api.js'
+
+export function RuntimeEnvTab({
+  overview,
+  profiles,
+  proxies,
+  blocklists,
+  extensions,
+  t,
+  notify,
+  reloadAll,
+}) {
+  const [busyKey, setBusyKey] = useState(null)
+  const [pathsOpen, setPathsOpen] = useState(false)
+  const [clearCacheOpen, setClearCacheOpen] = useState(false)
+  const [deleteProxyTarget, setDeleteProxyTarget] = useState(null)
+  const [disconnectOpen, setDisconnectOpen] = useState(false)
+
+  const [agentPathInput, setAgentPathInput] = useState(overview?.config?.agentPath || '')
+  const [corePathInput, setCorePathInput] = useState(overview?.config?.corePath || '')
+  const [newProfileName, setNewProfileName] = useState('')
+  const [proxyKind, setProxyKind] = useState('http')
+  const [proxyHost, setProxyHost] = useState('')
+  const [proxyPort, setProxyPort] = useState('')
+  const [proxyUser, setProxyUser] = useState('')
+  const [proxyPass, setProxyPass] = useState('')
+  const [teamUrl, setTeamUrl] = useState(overview?.team?.configuredServerUrl || '')
+  const [teamEmail, setTeamEmail] = useState('')
+  const [teamPassword, setTeamPassword] = useState('')
+
+  useEffect(() => {
+    setAgentPathInput(overview?.config?.agentPath || '')
+    setCorePathInput(overview?.config?.corePath || '')
+    if (overview?.team?.configuredServerUrl) setTeamUrl(overview.team.configuredServerUrl)
+  }, [overview?.config?.agentPath, overview?.config?.corePath, overview?.team?.configuredServerUrl])
+
+  const sidecar = overview?.sidecar || {}
+  const platform = overview?.platform || {}
+  const agent = overview?.agent || {}
+  const core = overview?.core || {}
+  const widevine = overview?.widevine || {}
+  const mcp = overview?.mcp || {}
+  const team = overview?.team || {}
+
+  const runAction = async (key, fn) => {
+    setBusyKey(key)
+    try {
+      await fn()
+      await reloadAll({ silent: true })
+      return true
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      return false
+    } finally {
+      setBusyKey(null)
+    }
+  }
+
+  const pickFile = async (setter, mode, title) => {
+    const res = await requestFilePicker(
+      { mode, title },
+      async () => ({ ok: false, status: 503, body: { path: null } }),
+    )
+    if (res?.ok && res.body?.path) setter(res.body.path)
+  }
+
+  return (
+    <>
+      <div className="omnimux-social-two-col">
+        <div className="omnimux-social-card">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('envDriverCard')}</h2>
+            <Badge variant={sidecar.running ? 'success' : sidecar.state === 'error' ? 'error' : 'neutral'}>
+              {sidecar.running ? t('statusRunning') : sidecar.state === 'error' ? t('statusError') : t('statusStopped')}
+            </Badge>
+          </div>
+          <div className="omnimux-social-kv-list">
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('envPlatformLabel')}</span>
+              <span className="omnimux-social-kv-v omnimux-social-mono">{platform.targetKey || 'unknown'}</span>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('envSocketLabel')}</span>
+              <span className="omnimux-social-kv-v omnimux-social-mono">{overview?.paths?.socketPath || ''}</span>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('envDataDirLabel')}</span>
+              <span className="omnimux-social-kv-v omnimux-social-mono">{overview?.paths?.dataDir || ''}</span>
+            </div>
+          </div>
+          <div className="omnimux-social-row">
+            {sidecar.running ? (
+              <>
+                <Button variant="secondary" size="sm" loading={busyKey === 'restart'} onClick={() => runAction('restart', () => api.runtime({ action: 'restart' }))}>
+                  {t('restartSidecar')}
+                </Button>
+                <Button variant="outline" size="sm" loading={busyKey === 'stop'} onClick={() => runAction('stop', () => api.runtime({ action: 'stop' }))}>
+                  {t('stopSidecar')}
+                </Button>
+              </>
+            ) : (
+              <Button variant="primary" size="sm" loading={busyKey === 'start'} onClick={() => runAction('start', () => api.runtime({ action: 'start' }))}>
+                {t('startSidecar')}
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={() => setPathsOpen(true)}>
+              {t('configurePaths')}
+            </Button>
+          </div>
+        </div>
+
+        <div className="omnimux-social-card">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('envCoreCard')}</h2>
+            <Badge variant={core.installed ? 'success' : 'warning'}>
+              {core.installed ? t('statusRunning') : t('statusNeedsSetup')}
+            </Badge>
+          </div>
+          <div className="omnimux-social-kv-list">
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">fury-agent</span>
+              <span className="omnimux-social-kv-v omnimux-social-mono">{agent.path || t('unassigned')}</span>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">Chromium Core</span>
+              <span className="omnimux-social-kv-v omnimux-social-mono">{core.path || t('unassigned')}</span>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">Widevine</span>
+              <span className="omnimux-social-kv-v">{widevine.available ? 'Available' : 'Not Bundled'}</span>
+            </div>
+          </div>
+          <div className="omnimux-social-row">
+            {platform.prebuiltSupported && (
+              <Button variant="secondary" size="sm" loading={busyKey === 'install_agent'} onClick={() => runAction('install_agent', () => api.runtime({ action: 'install_agent' }))}>
+                {t('installAgent')}
+              </Button>
+            )}
+            <Button variant="outline" size="sm" loading={busyKey === 'reuse'} onClick={() => runAction('reuse', () => api.runtime({ action: 'reuse_standalone' }))}>
+              {t('reuseStandalone')}
+            </Button>
+            {sidecar.running && (
+              <Button variant="primary" size="sm" loading={busyKey === 'install_core'} onClick={() => runAction('install_core', () => api.runtime({ action: 'install_core' }))}>
+                {t('installCore')}
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={() => setClearCacheOpen(true)}>
+              {t('clearCache')}
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <div className="omnimux-social-card">
+        <div className="omnimux-social-card-head">
+          <h2 className="omnimux-social-card-title">{t('envMcpCard')}</h2>
+          <Badge variant={mcp.registered ? 'success' : 'neutral'}>
+            {`${mcp.liveToolsCount ?? 0} / ${mcp.expectedToolsCount ?? 19}`}
+          </Badge>
+        </div>
+        <div className="omnimux-social-row">
+          <Button variant="outline" size="sm" loading={busyKey === 'probe_mcp'} onClick={() => runAction('probe_mcp', () => api.runtime({ action: 'probe_mcp' }))}>
+            {t('probeMcp')}
+          </Button>
+          <Button variant="secondary" size="sm" loading={busyKey === 'reconnect_mcp'} onClick={() => runAction('reconnect_mcp', () => api.runtime({ action: 'reconnect_mcp' }))}>
+            {t('reconnectMcp')}
+          </Button>
+        </div>
+      </div>
+
+      <div className="omnimux-social-card">
+        <div className="omnimux-social-card-head">
+          <h2 className="omnimux-social-card-title">{t('profilesTitle')}</h2>
+          <Badge variant="neutral">{profiles.length}</Badge>
+        </div>
+        <div className="omnimux-social-row">
+          <InputField
+            value={newProfileName}
+            placeholder={t('profileNamePlaceholder')}
+            onChange={(e) => setNewProfileName(e.target.value)}
+            aria-label={t('profileNamePlaceholder')}
+          />
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!sidecar.running || !newProfileName.trim()}
+            loading={busyKey === 'add_profile'}
+            onClick={() =>
+              runAction('add_profile', async () => {
+                await api.upsertProfile({ name: newProfileName.trim() })
+                setNewProfileName('')
+              })
+            }
+          >
+            {t('addProfile')}
+          </Button>
+        </div>
+        <div className="omnimux-social-item-list">
+          {profiles.map((prof) => (
+            <div key={prof.id} className="omnimux-social-list-row">
+              <div>
+                <div className="omnimux-social-card-title">{prof.name}</div>
+                <div className="omnimux-social-subline omnimux-social-mono">{prof.id}</div>
+              </div>
+              <div className="omnimux-social-row">
+                <Button
+                  variant={prof.running ? 'outline' : 'secondary'}
+                  size="xs"
+                  loading={busyKey === `prof_${prof.id}`}
+                  onClick={() =>
+                    runAction(`prof_${prof.id}`, () =>
+                      prof.running ? api.stopProfile(prof.id) : api.launchProfile(prof.id),
+                    )
+                  }
+                >
+                  {prof.running ? t('stopBrowser') : t('openBrowser')}
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="omnimux-social-card">
+        <div className="omnimux-social-card-head">
+          <h2 className="omnimux-social-card-title">{t('proxiesTitle')}</h2>
+          <Badge variant="neutral">{proxies.length}</Badge>
+        </div>
+        <div className="omnimux-social-row">
+          <InputField value={proxyKind} placeholder={t('proxyKindPlaceholder')} onChange={(e) => setProxyKind(e.target.value)} aria-label={t('proxyKindPlaceholder')} />
+          <InputField value={proxyHost} placeholder={t('proxyHostPlaceholder')} onChange={(e) => setProxyHost(e.target.value)} aria-label={t('proxyHostPlaceholder')} />
+          <InputField value={proxyPort} placeholder={t('proxyPortPlaceholder')} onChange={(e) => setProxyPort(e.target.value)} aria-label={t('proxyPortPlaceholder')} />
+          <InputField value={proxyUser} placeholder={t('proxyUserPlaceholder')} onChange={(e) => setProxyUser(e.target.value)} aria-label={t('proxyUserPlaceholder')} />
+          <InputField type="password" value={proxyPass} placeholder={t('proxyPassPlaceholder')} onChange={(e) => setProxyPass(e.target.value)} aria-label={t('proxyPassPlaceholder')} />
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!sidecar.running || !proxyHost.trim() || !proxyPort.trim()}
+            loading={busyKey === 'add_proxy'}
+            onClick={() =>
+              runAction('add_proxy', async () => {
+                await api.upsertProxy({ kind: proxyKind, host: proxyHost.trim(), port: Number(proxyPort), username: proxyUser || undefined, password: proxyPass || undefined })
+                setProxyHost('')
+                setProxyPort('')
+                setProxyUser('')
+                setProxyPass('')
+              })
+            }
+          >
+            {t('addProxy')}
+          </Button>
+        </div>
+        <div className="omnimux-social-item-list">
+          {proxies.map((px) => (
+            <div key={px.id} className="omnimux-social-list-row">
+              <div>
+                <div className="omnimux-social-card-title">{px.name || `${px.host}:${px.port}`}</div>
+                <div className="omnimux-social-subline omnimux-social-mono">
+                  {`${px.kind || 'http'}://${px.host}:${px.port}${px.last_country ? ` (${px.last_country} ${px.last_ip || ''})` : ''}`}
+                </div>
+              </div>
+              <div className="omnimux-social-row">
+                <Button variant="secondary" size="xs" loading={busyKey === `chk_${px.id}`} onClick={() => runAction(`chk_${px.id}`, () => api.checkProxy({ proxyId: px.id }))}>
+                  {t('proxyCheck')}
+                </Button>
+                <Button variant="outline" size="xs" onClick={() => setDeleteProxyTarget(px)}>
+                  {t('proxyDelete')}
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="omnimux-social-two-col">
+        <div className="omnimux-social-card">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('blocklistsTitle')}</h2>
+            <Badge variant="neutral">{blocklists.length}</Badge>
+          </div>
+          <div className="omnimux-social-subline">{`Extensions ${extensions.length}`}</div>
+        </div>
+
+        <div className="omnimux-social-card">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('extensionsTeamTitle')}</h2>
+            <Badge variant={team.signedIn ? 'success' : 'neutral'}>
+              {team.signedIn ? (team.email || 'Signed In') : t('statusStopped')}
+            </Badge>
+          </div>
+          {!team.signedIn ? (
+            <div className="omnimux-social-kv-list">
+              <InputField value={teamUrl} placeholder={t('teamServerLabel')} onChange={(e) => setTeamUrl(e.target.value)} aria-label={t('teamServerLabel')} />
+              <InputField value={teamEmail} placeholder={t('teamEmailLabel')} onChange={(e) => setTeamEmail(e.target.value)} aria-label={t('teamEmailLabel')} />
+              <InputField type="password" value={teamPassword} placeholder={t('teamPasswordLabel')} onChange={(e) => setTeamPassword(e.target.value)} aria-label={t('teamPasswordLabel')} />
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!teamUrl.trim() || !teamEmail.trim() || !teamPassword}
+                loading={busyKey === 'team_login'}
+                onClick={() => runAction('team_login', () => api.teamLogin({ serverUrl: teamUrl, email: teamEmail, password: teamPassword }))}
+              >
+                {t('teamLogin')}
+              </Button>
+            </div>
+          ) : (
+            <Button variant="outline" size="sm" onClick={() => setDisconnectOpen(true)}>
+              {t('teamDisconnect')}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <ModalDialog
+        open={pathsOpen}
+        onClose={() => setPathsOpen(false)}
+        title={t('configurePaths')}
+        footer={
+          <div className="omnimux-social-row">
+            <Button variant="secondary" onClick={() => setPathsOpen(false)}>{t('cancel')}</Button>
+            <Button
+              variant="primary"
+              loading={busyKey === 'paths'}
+              onClick={async () => {
+                const ok = await runAction('paths', () =>
+                  api.configurePaths({
+                    agentPath: agentPathInput.trim() || null,
+                    corePath: corePathInput.trim() || null,
+                  }),
+                )
+                if (ok) setPathsOpen(false)
+              }}
+            >
+              {t('save')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="omnimux-social-kv-list">
+          <div className="omnimux-social-field-group">
+            <label className="omnimux-social-field-label">{t('pathAgentLabel')}</label>
+            <div className="omnimux-social-row">
+              <InputField value={agentPathInput} onChange={(e) => setAgentPathInput(e.target.value)} aria-label={t('pathAgentLabel')} />
+              <Button variant="outline" size="sm" onClick={() => pickFile(setAgentPathInput, 'file', t('pathAgentLabel'))}>
+                {t('browse')}
+              </Button>
+            </div>
+          </div>
+          <div className="omnimux-social-field-group">
+            <label className="omnimux-social-field-label">{t('pathCoreLabel')}</label>
+            <div className="omnimux-social-row">
+              <InputField value={corePathInput} onChange={(e) => setCorePathInput(e.target.value)} aria-label={t('pathCoreLabel')} />
+              <Button variant="outline" size="sm" onClick={() => pickFile(setCorePathInput, 'directory', t('pathCoreLabel'))}>
+                {t('browse')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </ModalDialog>
+
+      <ConfirmModal
+        open={clearCacheOpen}
+        onClose={() => setClearCacheOpen(false)}
+        title={t('clearCache')}
+        message={t('confirmClearCache')}
+        confirmVariant="danger"
+        confirmLabel={t('clearCache')}
+        cancelLabel={t('cancel')}
+        confirmLoading={busyKey === 'clear_cache'}
+        onConfirm={() => {
+          setClearCacheOpen(false)
+          void runAction('clear_cache', () => api.runtime({ action: 'clear_cache', confirm: true }))
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteProxyTarget)}
+        onClose={() => setDeleteProxyTarget(null)}
+        title={t('proxyDelete')}
+        message={t('confirmDeleteProxyDesc')}
+        confirmVariant="danger"
+        confirmLabel={t('proxyDelete')}
+        cancelLabel={t('cancel')}
+        confirmLoading={busyKey === 'del_proxy'}
+        onConfirm={() => {
+          const target = deleteProxyTarget
+          setDeleteProxyTarget(null)
+          if (target) void runAction('del_proxy', () => api.deleteProxy({ proxyId: target.id, confirm: true }))
+        }}
+      />
+
+      <ConfirmModal
+        open={disconnectOpen}
+        onClose={() => setDisconnectOpen(false)}
+        title={t('teamDisconnect')}
+        message={t('confirmDisconnectDesc')}
+        confirmVariant="danger"
+        confirmLabel={t('teamDisconnect')}
+        cancelLabel={t('cancel')}
+        confirmLoading={busyKey === 'team_disconnect'}
+        onConfirm={() => {
+          setDisconnectOpen(false)
+          void runAction('team_disconnect', () => api.teamSync({ action: 'disconnect', confirm: true }))
+        }}
+      />
+    </>
+  )
+}

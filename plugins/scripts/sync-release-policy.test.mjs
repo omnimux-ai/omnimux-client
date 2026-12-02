@@ -72,7 +72,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
     writeFileSync(join(dir, 'index.js'), `module.exports = ${JSON.stringify(name)}\n`)
     writeFileSync(join(dir, 'cordis.patch.yml'), '[]\n')
-    if (name === 'omnimux-pibrowse' || name === 'omnimux-tiktok-selection') {
+    if (name === 'omnimux-pibrowse' || name === 'omnimux-social' || name === 'omnimux-tiktok-selection') {
       mkdirSync(join(dir, 'scripts'), { recursive: true })
       writeFileSync(
         join(dir, 'scripts/build-client.mjs'),
@@ -194,6 +194,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       'omnimux-publish',
       'omnimux-analytics',
       'omnimux-pibrowse',
+      'omnimux-social',
       'omnimux-tiktok-selection',
     ])
     assert.deepEqual(alphaToolPrefixes, [
@@ -202,6 +203,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       'omnimux_publish_',
       'omnimux_analytics_',
       'pibrowse_',
+      'social_',
       'tiktok_selection_',
     ])
   })
@@ -238,7 +240,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     writeFileSync(join(cleanHome, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/dsh-ui-kit/package.json'), '{"name":"dsh-ui-kit","version":"0.1.0"}\n')
     writeFileSync(join(managedKitDir, 'index.js'), 'export {}\n')
 
-    const devOnlySet = new Set(['omnimux-pibrowse', 'omnimux-tiktok-selection'])
+    const devOnlySet = new Set(['omnimux-pibrowse', 'omnimux-social', 'omnimux-tiktok-selection'])
     for (const name of devOnlySet) {
       const targetDir = join(cleanRunner, 'plugins', name)
       const sourceDir = join(root, 'plugins', name)

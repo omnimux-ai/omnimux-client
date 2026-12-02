@@ -1,0 +1,226 @@
+import { useState } from 'react'
+import { Badge, Button, ConfirmModal, Drawer, DropdownSelect } from 'dsh-ui-kit'
+import { api } from './api.js'
+import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+
+function consistencyVariant(level) {
+  if (level === 'pass') return 'success'
+  if (level === 'high') return 'error'
+  return 'warning'
+}
+
+export function AccountInspectorDrawer({
+  account,
+  profiles,
+  proxies,
+  t,
+  onClose,
+  onNotify,
+  onChanged,
+}) {
+  const [busy, setBusy] = useState(false)
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+
+  if (!account) return null
+
+  const plat = resolvePlatformInfo(account.platform)
+  const cons = account.consistency || { level: 'warn', score: 0, checks: [], remediation: [] }
+
+  const profileOptions = [
+    { value: 'none', label: t('unassigned') },
+    ...profiles.map((p) => ({ value: p.id, label: p.name || p.id })),
+  ]
+  const proxyOptions = [
+    { value: 'none', label: t('unassigned') },
+    ...proxies.map((px) => ({ value: px.id, label: `${px.name || px.host}:${px.port}` })),
+  ]
+
+  const runAction = async (fn, { closeOnSuccess = false } = {}) => {
+    setBusy(true)
+    try {
+      await fn()
+      await onChanged()
+      if (closeOnSuccess) onClose()
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <Drawer
+        open={Boolean(account)}
+        onClose={onClose}
+        title={t('inspectorTitle')}
+        width={440}
+        footer={
+          <div className="omnimux-social-toolbar-row">
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={busy}
+              onClick={() => setConfirmDeleteOpen(true)}
+            >
+              {t('deleteAccount')}
+            </Button>
+            <div className="omnimux-social-row">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  runAction(() =>
+                    api.updateAccount(account.id, {
+                      status: account.status === 'archived' ? 'active' : 'archived',
+                    }),
+                  )
+                }
+              >
+                {account.status === 'archived' ? t('restoreAccount') : t('archiveAccount')}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy || !account.profileId}
+                onClick={() => runAction(() => api.launchAccountBrowser(account.id))}
+              >
+                {t('openBrowser')}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <div className="omnimux-social-drawer-section">
+          <div className="omnimux-social-card-head">
+            <div className="omnimux-social-card-title">
+              <PlatformGlyph platform={account.platform} size={16} />
+              <span>{account.handle}</span>
+            </div>
+            <Badge variant={consistencyVariant(cons.level)}>
+              {`${cons.level.toUpperCase()} ${cons.score}`}
+            </Badge>
+          </div>
+          <div className="omnimux-social-kv-list">
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('colPlatform')}</span>
+              <span className="omnimux-social-kv-v">{plat.label}</span>
+            </div>
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('colGroup')}</span>
+              <span className="omnimux-social-kv-v">{account.group || 'default'}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="omnimux-social-drawer-section">
+          <h3 className="omnimux-social-section-title">{t('inspectorSectionEnv')}</h3>
+          <div className="omnimux-social-field-group">
+            <label className="omnimux-social-field-label">{t('colProfile')}</label>
+            <DropdownSelect
+              value={account.profileId || 'none'}
+              options={profileOptions}
+              disabled={busy}
+              onChange={(val) =>
+                runAction(() => api.updateAccount(account.id, { profileId: val === 'none' ? null : val }))
+              }
+              aria-label={t('colProfile')}
+            />
+          </div>
+          <div className="omnimux-social-field-group">
+            <label className="omnimux-social-field-label">{t('colProxy')}</label>
+            <DropdownSelect
+              value={account.proxyId || 'none'}
+              options={proxyOptions}
+              disabled={busy}
+              onChange={(val) =>
+                runAction(() => api.updateAccount(account.id, { proxyId: val === 'none' ? null : val }))
+              }
+              aria-label={t('colProxy')}
+            />
+          </div>
+          <div className="omnimux-social-row">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                runAction(() =>
+                  api.updateAccount(account.id, {
+                    action: 'bind_profile',
+                    createProfile: true,
+                  }),
+                )
+              }
+            >
+              {t('bindProfile')}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              onClick={() => runAction(() => api.probeAccountLogin(account.id))}
+            >
+              {t('probeLogin')}
+            </Button>
+          </div>
+        </div>
+
+        <div className="omnimux-social-drawer-section">
+          <div className="omnimux-social-card-head">
+            <h3 className="omnimux-social-section-title">{t('inspectorSectionConsistency')}</h3>
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={busy}
+              onClick={() => runAction(() => api.checkAccountConsistency(account.id))}
+            >
+              {t('runConsistency')}
+            </Button>
+          </div>
+          <div className="omnimux-social-item-list">
+            {(cons.checks || []).map((chk) => (
+              <div key={chk.id} className="omnimux-social-check-item">
+                <span>{chk.message}</span>
+                <Badge variant={consistencyVariant(chk.level)}>{chk.level}</Badge>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="omnimux-social-drawer-section">
+          <h3 className="omnimux-social-section-title">{t('inspectorSectionSecurity')}</h3>
+          <div className="omnimux-social-toolbar-row">
+            <span className="omnimux-social-subline">{t('agentUsableOwnerNote')}</span>
+            <Button
+              variant={account.agent_usable ? 'primary' : 'outline'}
+              size="sm"
+              role="switch"
+              aria-checked={Boolean(account.agent_usable)}
+              disabled={busy}
+              onClick={() => runAction(() => api.setAgentUsable(account.id, !account.agent_usable))}
+            >
+              {account.agent_usable ? t('agentUsableOn') : t('agentUsableOff')}
+            </Button>
+          </div>
+        </div>
+      </Drawer>
+
+      <ConfirmModal
+        open={confirmDeleteOpen}
+        onClose={() => setConfirmDeleteOpen(false)}
+        title={t('confirmDeleteAccountTitle')}
+        message={t('confirmDeleteAccountDesc')}
+        confirmVariant="danger"
+        confirmLabel={t('deleteAccount')}
+        cancelLabel={t('cancel')}
+        confirmLoading={busy}
+        onConfirm={() => {
+          setConfirmDeleteOpen(false)
+          void runAction(() => api.deleteAccount(account.id, true), { closeOnSuccess: true })
+        }}
+      />
+    </>
+  )
+}

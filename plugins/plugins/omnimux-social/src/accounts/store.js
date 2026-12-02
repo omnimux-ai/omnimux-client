@@ -1,0 +1,184 @@
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { ACCOUNT_STATUSES, LOGIN_STATES, SUPPORTED_PLATFORMS } from '../constants.js'
+import { SocialError } from '../errors.js'
+
+const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
+const STATUS_SET = new Set(ACCOUNT_STATUSES)
+const LOGIN_SET = new Set(LOGIN_STATES)
+
+function cleanPlatform(raw) {
+  const val = String(raw || '').trim().toLowerCase()
+  const mapped = val === 'twitter' ? 'x' : val
+  if (!PLATFORM_SET.has(mapped)) {
+    throw new SocialError('invalid-input', `Unsupported platform "${raw}". Allowed: ${SUPPORTED_PLATFORMS.join(', ')}`)
+  }
+  return mapped
+}
+
+function normalizeHandle(raw) {
+  const val = String(raw || '').trim()
+  if (!val) throw new SocialError('invalid-input', 'Account handle is required')
+  return val.startsWith('@') ? val : `@${val}`
+}
+
+/**
+ * Atomic JSON account matrix store under $DSH_HOME/omnimux/social/accounts.json.
+ * Enforces strict UI-Only owner lock on `agent_usable`.
+ */
+export function createAccountsStore({ accountsFile, now = () => new Date().toISOString(), logger }) {
+  async function readAll() {
+    let parsed
+    try {
+      parsed = JSON.parse(await readFile(accountsFile, 'utf8'))
+    } catch (err) {
+      if (err?.code === 'ENOENT') return []
+      logger?.warn?.('omnimux-social: accounts.json read failed', { error: err?.message })
+      throw new SocialError('runtime-unavailable', 'Failed reading accounts ledger')
+    }
+    const items = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.accounts) ? parsed.accounts : null
+    if (!items) throw new SocialError('runtime-unavailable', 'Invalid accounts ledger format')
+    return items
+  }
+
+  async function writeAll(accounts) {
+    await mkdir(dirname(accountsFile), { recursive: true, mode: 0o700 })
+    const tmp = `${accountsFile}.${process.pid}.${Date.now()}.tmp`
+    await writeFile(tmp, `${JSON.stringify({ version: 1, accounts }, null, 2)}\n`, { mode: 0o600 })
+    try {
+      await rename(tmp, accountsFile)
+    } catch (err) {
+      await rm(tmp, { force: true }).catch((rmErr) => {
+        logger?.warn?.('omnimux-social: accounts temp cleanup warning', { error: rmErr?.message })
+      })
+      throw err
+    }
+  }
+
+  async function list(filter = {}) {
+    const all = await readAll()
+    return all.filter((acc) => {
+      if (filter.platform && filter.platform !== 'all' && acc.platform !== cleanPlatform(filter.platform)) return false
+      if (filter.group && filter.group !== 'all' && acc.group !== filter.group) return false
+      if (filter.status && filter.status !== 'all' && acc.status !== filter.status) return false
+      if (filter.loginState && filter.loginState !== 'all' && acc.loginState !== filter.loginState) return false
+      if (typeof filter.agentUsable === 'boolean' && Boolean(acc.agent_usable) !== filter.agentUsable) return false
+      if (filter.search) {
+        const q = String(filter.search).trim().toLowerCase()
+        const hay = `${acc.handle} ${acc.displayName || ''} ${acc.group || ''} ${acc.platform}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }
+
+  async function getById(id) {
+    if (!id) throw new SocialError('invalid-input', 'Account id is required')
+    const all = await readAll()
+    const item = all.find((acc) => acc.id === id)
+    if (!item) throw new SocialError('not-found', `Account "${id}" not found`)
+    return item
+  }
+
+  async function create(input = {}, { caller = 'ui' } = {}) {
+    if (caller === 'agent' && Object.hasOwn(input, 'agent_usable')) {
+      throw new SocialError(
+        'account-permission-owner-only',
+        'AI authorization toggle (agent_usable) is locked to direct UI owner actions only',
+      )
+    }
+    const all = await readAll()
+    const platform = cleanPlatform(input.platform || 'tiktok')
+    const handle = normalizeHandle(input.handle)
+    const duplicate = all.find(
+      (item) => item.platform === platform && item.handle.toLowerCase() === handle.toLowerCase() && item.status !== 'archived',
+    )
+    if (duplicate) {
+      throw new SocialError('conflict', `Account "${handle}" on "${platform}" already exists`)
+    }
+    const ts = now()
+    const loginState = LOGIN_SET.has(input.loginState) ? input.loginState : 'needs_login'
+    const status = STATUS_SET.has(input.status) ? input.status : 'active'
+    const record = {
+      id: input.id || `acc_${randomUUID().slice(0, 8)}`,
+      platform,
+      handle,
+      displayName: typeof input.displayName === 'string' && input.displayName.trim() ? input.displayName.trim() : handle,
+      group: typeof input.group === 'string' && input.group.trim() ? input.group.trim() : 'default',
+      profileId: typeof input.profileId === 'string' && input.profileId.trim() ? input.profileId.trim() : null,
+      proxyId: typeof input.proxyId === 'string' && input.proxyId.trim() ? input.proxyId.trim() : null,
+      status,
+      loginState,
+      agent_usable: caller === 'ui' && typeof input.agent_usable === 'boolean' ? input.agent_usable : false,
+      notes: typeof input.notes === 'string' ? input.notes : '',
+      lastProbedAt: input.lastProbedAt || null,
+      lastUsedAt: input.lastUsedAt || null,
+      createdAt: ts,
+      updatedAt: ts,
+    }
+    all.push(record)
+    await writeAll(all)
+    return record
+  }
+
+  async function update(id, patch = {}, { caller = 'ui' } = {}) {
+    if (caller === 'agent' && (Object.hasOwn(patch, 'agent_usable') || Object.hasOwn(patch, 'agentUsable'))) {
+      throw new SocialError(
+        'account-permission-owner-only',
+        'Only direct owner actions in the UI may enable or disable agent_usable for an account',
+      )
+    }
+    const all = await readAll()
+    const idx = all.findIndex((item) => item.id === id)
+    if (idx === -1) throw new SocialError('not-found', `Account "${id}" not found`)
+    const cur = all[idx]
+    const next = { ...cur }
+
+    if (patch.platform !== undefined) next.platform = cleanPlatform(patch.platform)
+    if (patch.handle !== undefined) next.handle = normalizeHandle(patch.handle)
+    if (patch.displayName !== undefined) next.displayName = String(patch.displayName || '').trim() || next.handle
+    if (patch.group !== undefined) next.group = String(patch.group || '').trim() || 'default'
+    if (patch.profileId !== undefined) next.profileId = patch.profileId ? String(patch.profileId).trim() : null
+    if (patch.proxyId !== undefined) next.proxyId = patch.proxyId ? String(patch.proxyId).trim() : null
+    if (patch.notes !== undefined) next.notes = String(patch.notes || '')
+    if (patch.lastProbedAt !== undefined) next.lastProbedAt = patch.lastProbedAt
+    if (patch.lastUsedAt !== undefined) next.lastUsedAt = patch.lastUsedAt
+    if (patch.loginState !== undefined) {
+      if (!LOGIN_SET.has(patch.loginState)) {
+        throw new SocialError('invalid-input', `Invalid loginState "${patch.loginState}"`)
+      }
+      next.loginState = patch.loginState
+    }
+    if (patch.status !== undefined) {
+      if (!STATUS_SET.has(patch.status)) {
+        throw new SocialError('invalid-input', `Invalid status "${patch.status}"`)
+      }
+      next.status = patch.status
+    }
+    if (caller === 'ui' && (typeof patch.agent_usable === 'boolean' || typeof patch.agentUsable === 'boolean')) {
+      next.agent_usable = Boolean(patch.agent_usable ?? patch.agentUsable)
+    }
+    next.updatedAt = now()
+    all[idx] = next
+    await writeAll(all)
+    return next
+  }
+
+  async function remove(id) {
+    const all = await readAll()
+    const idx = all.findIndex((item) => item.id === id)
+    if (idx === -1) throw new SocialError('not-found', `Account "${id}" not found`)
+    const [removed] = all.splice(idx, 1)
+    await writeAll(all)
+    return removed
+  }
+
+  return {
+    list,
+    getById,
+    create,
+    update,
+    remove,
+  }
+}

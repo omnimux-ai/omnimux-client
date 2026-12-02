@@ -1,0 +1,64 @@
+export class SocialError extends Error {
+  /**
+   * @param {string} code
+   * @param {string} message
+   * @param {object} [details]
+   */
+  constructor(code, message, details = undefined) {
+    super(message)
+    this.name = 'SocialError'
+    this.code = code
+    if (details !== undefined) this.details = details
+  }
+}
+
+const CODE_HTTP_STATUS = Object.freeze({
+  'invalid-input': 400,
+  'invalid-json': 400,
+  'confirmation-required': 400,
+  unauthorized: 401,
+  'totp-required': 401,
+  'account-permission-owner-only': 403,
+  'permission-denied': 403,
+  forbidden: 403,
+  'not-local': 403,
+  'not-found': 404,
+  conflict: 409,
+  'profile-locked': 409,
+  'team-locked': 423,
+  'sidecar-not-running': 503,
+  'runtime-unavailable': 503,
+  'team-offline': 503,
+  'unsupported-platform': 400,
+  'rollback-detected': 409,
+})
+
+/**
+ * @param {unknown} err
+ * @returns {number}
+ */
+export function httpStatusForError(err) {
+  if (err instanceof SocialError && typeof err.details?.status === 'number') {
+    return err.details.status
+  }
+  if (err instanceof SocialError && Object.hasOwn(CODE_HTTP_STATUS, err.code)) {
+    return CODE_HTTP_STATUS[err.code]
+  }
+  return 500
+}
+
+/**
+ * Normalize raw Core launch errors into clear Chinese + English remediation text.
+ * @param {unknown} message
+ * @returns {string}
+ */
+export function normalizeCoreLaunchError(message) {
+  const text = String(message || '')
+  if (/ENOENT|core.*not found|chromium.*missing|executable/i.test(text)) {
+    return `未找到可用 Chromium 内核，请在「运行环境」下载 Core 或在 UI 中指定合法内核路径 (${text})`
+  }
+  if (/widevine/i.test(text)) {
+    return `Chromium 启动提示 Widevine 组件异常（插件不捆绑 DRM 组件，不影响标准社媒环境）：${text}`
+  }
+  return text || '启动浏览器容器失败'
+}
