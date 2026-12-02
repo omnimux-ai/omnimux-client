@@ -322,3 +322,89 @@ test('handoffs enforce wait-graph cycles, concurrent barrier waking once, ask_ba
   assert.equal(existsSync(orphanPath), false)
   assert.equal(existsSync(spillPath), true)
 })
+
+test('D1 silent note prepended before waking reply still enforces follow_up_to echo guard and returnAddress preserves task/room context', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-ho-shadow-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const h = createHandoffsFixture(root)
+  t.after(() => h.cleanup())
+
+  const db = h.scheduler.coordDb
+  const delegate = h.tools.get('omnimux_bot_delegate').def
+  const mainSess = h.sessions.get('sess-main')
+  const mainAgent = h.agents.get('sess-main')
+
+  // Create a completed work W1 so Main receives a reply turn
+  const { work: w1 } = db.createWork({
+    workId: 'w-done-1',
+    workRef: 'W1',
+    botId: 'bot-dev',
+    kind: 'task',
+    logicalAddress: 'task:w-done-1',
+    status: 'done',
+    sessionId: 'sess-dev',
+  })
+  const fgMain = db.ensureForegroundWork({ botId: 'bot-main', sessionId: 'sess-main', workspaceDir: h.teamDir }).work
+  h.scheduler.dispatchNote(fgMain.workId, 'Silent FYI note', { senderBotId: 'bot-qa' })
+  db.receiveMessage({
+    workId: fgMain.workId,
+    kind: 'result',
+    senderBotId: 'bot-dev',
+    bodyPreview: 'W1 finished',
+    payload: {
+      role: 'reply',
+      replyTo: w1.workId,
+      workRef: 'W1',
+      renderedText: '[Work #W1 completed]\nDone',
+      source: { replyTo: w1.workId, workRef: 'W1', resultRef: 'W1' },
+    },
+    wake: true,
+  })
+
+  await h.scheduler.kickScheduler({ botId: 'bot-main' })
+  const delivered = h.prompts.at(-1)
+  assert.ok(delivered)
+  const preStepHandlers = [...(h.scheduler ? [] : [])]
+  void preStepHandlers
+
+  // Emit turn/start, then note user/message FIRST, then waking reply user/message SECOND (real DSH order)
+  h.emitSessionEvent(mainSess, { type: 'turn/start', data: { turn: 1 } })
+  h.emitSessionEvent(mainSess, {
+    type: 'user/message',
+    data: { source: { kind: BOTS_SOURCE_KIND, form: 'relay', role: 'note', silent: true, coordWorkId: fgMain.workId, coordNoteSeq: 1 } },
+  })
+  h.emitSessionEvent(mainSess, {
+    type: 'user/message',
+    data: { source: { kind: 'user', rpcId: delivered.requestId } },
+  })
+
+  // Without follow_up_to, echo guard MUST reject with conflict
+  await assert.rejects(
+    delegate.execute({ to: 'Dev', goal: 'Echo work', request_id: 'req-shadow-echo' }, { agent: mainAgent, callId: 'c-echo' }),
+    { code: 'conflict' },
+  )
+
+  // With follow_up_to: W1, succeeds
+  const ok = await delegate.execute(
+    { to: 'Dev', goal: 'Follow up', follow_up_to: 'W1', request_id: 'req-shadow-ok' },
+    { agent: mainAgent, callId: 'c-ok' },
+  )
+  assert.match(ok, /Delegated work #W/)
+
+  // Manual task session without coordDb work row preserves task:<id> returnAddress
+  const manualTask = { id: 'manual-t-1', title: 'Manual', sessionId: 'sess-manual-t1', status: 'running', segments: [] }
+  h.state.bots['bot-main'].tasks.push(manualTask)
+  const manualSess = { id: 'sess-manual-t1', header: { id: 'sess-manual-t1', cwd: h.teamDir }, events: [] }
+  h.sessions.set('sess-manual-t1', manualSess)
+  const manualAgent = { id: 'sess-manual-t1', session: manualSess, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, cancel() {} }
+  h.agents.set('sess-manual-t1', manualAgent)
+  h.owners.set('sess-manual-t1', { bot: h.state.bots['bot-main'], task: manualTask })
+
+  await delegate.execute(
+    { to: 'QA', goal: 'Check manual task artifact', request_id: 'req-manual-ret' },
+    { agent: manualAgent, callId: 'c-manual-ret' },
+  )
+  const qaWork = db.listWorks({ botId: 'bot-qa' }).find(w => w.title === 'Check manual task artifact')
+  const qaCall = db.listCalls({ childWorkId: qaWork.workId, limit: 1 })[0]
+  assert.equal(qaCall.returnAddress, 'task:manual-t-1')
+})

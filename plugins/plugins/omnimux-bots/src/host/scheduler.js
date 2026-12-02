@@ -19,6 +19,7 @@ import {
   createBotUserMessage,
   deliverPrompt,
   headOf,
+  isContextOnlySource,
   isWakingMessage,
   queryDeliveryStatus,
   textOf,
@@ -374,7 +375,8 @@ export function createScheduler(ctx, {
       coordDb.rebindSession(work.workId, sessionId)
     }
 
-    const throughSeq = claimedInboxSeq
+    const deliveredSeqs = unreadMessages.map(m => m?.seq).filter(Number.isInteger)
+    const throughSeq = deliveredSeqs.reduce((max, seq) => (seq > max ? seq : max), 0)
     const { deliveryKey } = coordDb.beginDeliveryAttempt({
       workId: work.workId,
       claimToken,
@@ -389,6 +391,7 @@ export function createScheduler(ctx, {
       claimedInboxSeq,
       deliveryKey,
       throughSeq,
+      deliveredSeqs,
       logicalAddress: work.logicalAddress,
     }
     activeClaims.set(sessionId, claimRecord)
@@ -412,6 +415,7 @@ export function createScheduler(ctx, {
       idempotencyKey: deliveryKey,
       coordWorkId: work.workId,
       coordThroughSeq: throughSeq,
+      coordDeliveredSeqs: deliveredSeqs,
       coordRevision: claimedRevision,
       ...(work.kind !== 'foreground' ? { work: work.workId } : (typeof msgPayload.work === 'string' ? { work: msgPayload.work } : {})),
       ...(work.workRef ? { workRef: work.workRef } : {}),
@@ -731,10 +735,14 @@ export function createScheduler(ctx, {
     if (event.type === 'user/message') {
       const rawSrc = event.data?.source
       const fallbackMeta = rawSrc?.rpcId ? pendingDeliveryMeta.get(rawSrc.rpcId) : undefined
-      const src = fallbackMeta ? { ...fallbackMeta, ...rawSrc } : rawSrc
+      const src = fallbackMeta
+        ? { ...fallbackMeta, ...rawSrc, kind: fallbackMeta.kind ?? rawSrc?.kind }
+        : rawSrc
       const turnEntry = liveTurns.get(sessionId)
       if (turnEntry && src) {
-        turnEntry.info ??= src
+        if (!turnEntry.info || (isContextOnlySource(turnEntry.info) && !isContextOnlySource(src))) {
+          turnEntry.info = src
+        }
       }
       if (!isStopped()) {
         const currentTurn = turnEntry?.turn
@@ -744,7 +752,13 @@ export function createScheduler(ctx, {
         if (src?.coordWorkId && Number.isInteger(src.coordExactSeq)) {
           try { coordDb.ackInboxSeq(src.coordWorkId, src.coordExactSeq, { turn: currentTurn }) } catch {}
         }
-        if (src?.coordWorkId && Number.isInteger(src.coordThroughSeq)) {
+        if (src?.coordWorkId && Array.isArray(src.coordDeliveredSeqs)) {
+          for (const seq of src.coordDeliveredSeqs) {
+            if (Number.isInteger(seq)) {
+              try { coordDb.ackInboxSeq(src.coordWorkId, seq, { turn: currentTurn }) } catch {}
+            }
+          }
+        } else if (src?.coordWorkId && Number.isInteger(src.coordThroughSeq) && src.coordThroughSeq > 0) {
           try { coordDb.ackInbox(src.coordWorkId, src.coordThroughSeq, { turn: currentTurn }) } catch {}
         }
       }
@@ -806,16 +820,36 @@ export function createScheduler(ctx, {
       const work = coordDb.getWork(active.workId)
       if (!work || TERMINAL_WORK_STATUSES.has(work.status)) return
 
+      const ackDeliveredForActive = () => {
+        if (!Array.isArray(active.deliveredSeqs)) return active.throughSeq
+        const hasUnreadInterleavedNote = coordDb.listInbox(active.workId, { unreadOnly: true, includeNotes: true })
+          .some(m => m.kind === 'note' && m.seq <= (active.throughSeq ?? 0))
+        if (!hasUnreadInterleavedNote) return active.throughSeq
+        for (const seq of active.deliveredSeqs) {
+          if (Number.isInteger(seq)) {
+            try { coordDb.ackInboxSeq(active.workId, seq) } catch {}
+          }
+        }
+        return undefined
+      }
+
       const isYielded = fallbackYield !== undefined || reason?.kind === 'yielded'
       if (isYielded || work.kind === 'foreground') {
-        coordDb.yieldWork({
-          workId: active.workId,
-          claimToken: active.claimToken,
-          nextStatus: isYielded ? 'waiting' : 'idle',
-          expectedRevision: active.claimedRevision,
-          expectedInboxSeq: active.claimedInboxSeq,
-          ackThroughSeq: active.throughSeq,
-        })
+        if (active.claimToken) {
+          coordDb.yieldWork({
+            workId: active.workId,
+            claimToken: active.claimToken,
+            nextStatus: isYielded ? 'waiting' : 'idle',
+            expectedRevision: active.claimedRevision,
+            expectedInboxSeq: active.claimedInboxSeq,
+            ackThroughSeq: ackDeliveredForActive(),
+          })
+        } else {
+          ackDeliveredForActive()
+          if (isYielded && work.kind !== 'foreground') {
+            try { coordDb.parkWaiting(active.workId) } catch {}
+          }
+        }
         queueMicrotask(() => { void kickScheduler() })
         return
       }
@@ -851,14 +885,19 @@ export function createScheduler(ctx, {
       const hasJobs = runningJobsCount(sessionId) > 0
       const hasApproval = waitsForApproval?.(sessionId) === true
       if (openReqWaits.length > 0 || hasJobs || hasApproval) {
-        coordDb.yieldWork({
-          workId: active.workId,
-          claimToken: active.claimToken,
-          nextStatus: 'waiting',
-          expectedRevision: active.claimedRevision,
-          expectedInboxSeq: active.claimedInboxSeq,
-          ackThroughSeq: active.throughSeq,
-        })
+        if (active.claimToken) {
+          coordDb.yieldWork({
+            workId: active.workId,
+            claimToken: active.claimToken,
+            nextStatus: 'waiting',
+            expectedRevision: active.claimedRevision,
+            expectedInboxSeq: active.claimedInboxSeq,
+            ackThroughSeq: ackDeliveredForActive(),
+          })
+        } else {
+          ackDeliveredForActive()
+          try { coordDb.parkWaiting(active.workId) } catch {}
+        }
         queueMicrotask(() => { void kickScheduler() })
         return
       }
@@ -886,7 +925,7 @@ export function createScheduler(ctx, {
           expectedRevision: active.claimedRevision,
           expectedInboxSeq: active.claimedInboxSeq,
         }),
-        ackThroughSeq: active.throughSeq,
+        ackThroughSeq: ackDeliveredForActive(),
         summary: headOf(fullText, TEXT_KEPT),
         ...(resultRef ? { resultRef } : {}),
         resultMeta: buildResultMeta(work, 'done', fullText),

@@ -363,3 +363,104 @@ test('D4 yieldToolTurn concludes tool turn and yields work cleanly to waiting on
   h.emitSessionEvent(agent.session, { type: 'turn/end', data: {} })
   assert.equal(db.getWork('w-ask').status, 'waiting')
 })
+
+test('D1 silent note prepended before waking reply preserves reply turnEntry.info and BOTS_SOURCE_KIND', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-d1-shadow-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const bots = {
+    botA: { id: 'botA', name: 'Alpha', sessionId: 'sess-a', workDir: root },
+  }
+  const h = createSchedulerHarness(root, { bots })
+  t.after(() => h.cleanup())
+
+  const sessA = { id: 'sess-a', header: { id: 'sess-a', cwd: root }, events: [] }
+  h.sessions.set('sess-a', sessA)
+  const agentA = { id: 'sess-a', session: sessA, status: 'idle', inbox: { nextTurn: [], nextStep: [] } }
+  h.agents.set('sess-a', agentA)
+
+  const db = h.scheduler.coordDb
+  const fg = db.ensureForegroundWork({ botId: 'botA', sessionId: 'sess-a', workspaceDir: root }).work
+  const noteRes = h.scheduler.dispatchNote(fg.workId, 'Silent FYI before reply', { senderBotId: 'botB' })
+  db.receiveMessage({
+    workId: fg.workId,
+    kind: 'result',
+    senderBotId: 'botB',
+    bodyPreview: 'Completed W1',
+    payload: {
+      role: 'reply',
+      replyTo: 'w-1',
+      workRef: 'W1',
+      renderedText: '[Work #W1 completed]\nDone',
+      source: { replyTo: 'w-1', workRef: 'W1', resultRef: 'W1' },
+    },
+    wake: true,
+  })
+
+  await h.scheduler.kickScheduler({ botId: 'botA' })
+  const delivered = h.prompts.at(-1)
+  assert.ok(delivered)
+  const wakeMsg = createBotUserMessage(delivered.content, { kind: BOTS_SOURCE_KIND, rpcId: delivered.requestId })
+  const step1 = await h.runPreStep(agentA, 1, [wakeMsg])
+  assert.equal(step1.messages.length, 2)
+  assert.equal(step1.messages[0].source.role, 'note')
+
+  h.emitSessionEvent(sessA, { type: 'turn/start', data: { turn: 1 } })
+  // DSH emits prepended note first, then waking message second (with rawSrc.kind === 'user' from sessionController.prompt)
+  h.emitSessionEvent(sessA, { type: 'user/message', data: { source: step1.messages[0].source } })
+  h.emitSessionEvent(sessA, { type: 'user/message', data: { source: { kind: 'user', rpcId: delivered.requestId } } })
+
+  const info = h.scheduler.liveTurnInfo('sess-a')
+  assert.equal(info.kind, BOTS_SOURCE_KIND)
+  assert.equal(info.role, 'reply')
+  assert.equal(info.resultRef, 'W1')
+  assert.equal(db.listInbox(noteRes.workId, { unreadOnly: true, includeNotes: true }).length, 0)
+})
+
+test('waking user/message ack and turn/end never swallow un-bundled silent notes (trailing or interleaved)', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-d1-noswallow-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const bots = {
+    botA: { id: 'botA', name: 'Alpha', sessionId: 'sess-a', workDir: root },
+  }
+  const h = createSchedulerHarness(root, { bots })
+  t.after(() => h.cleanup())
+
+  const sessA = { id: 'sess-a', header: { id: 'sess-a', cwd: root }, events: [] }
+  h.sessions.set('sess-a', sessA)
+  h.agents.set('sess-a', { id: 'sess-a', session: sessA, status: 'idle', inbox: { nextTurn: [], nextStep: [] } })
+
+  const db = h.scheduler.coordDb
+  const fg = db.ensureForegroundWork({ botId: 'botA', sessionId: 'sess-a', workspaceDir: root }).work
+
+  // Case 1: request at seq=1, silent note at seq=2; waking user/message fires without pre-step note attachment
+  db.receiveMessage({ workId: fg.workId, kind: 'request', bodyPreview: 'Req 1', payload: { text: 'Req 1' }, wake: true })
+  const trailingNote = h.scheduler.dispatchNote(fg.workId, 'Trailing silent note', { senderBotId: 'botB' })
+  assert.equal(trailingNote.seq, 2)
+
+  await h.scheduler.kickScheduler({ botId: 'botA' })
+  const p1 = h.prompts.at(-1)
+  assert.ok(p1)
+  assert.equal(db.getWork(fg.workId).lastDeliveredSeq, 1)
+  h.emitSessionEvent(sessA, { type: 'turn/start', data: { turn: 1 } })
+  h.emitSessionEvent(sessA, { type: 'user/message', data: { source: { kind: 'user', rpcId: p1.requestId } } })
+  const afterAck1 = db.listInbox(fg.workId, { unreadOnly: true, includeNotes: true })
+  assert.deepEqual(afterAck1.map(m => m.seq), [2])
+
+  h.emitSessionEvent(sessA, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  const afterEnd1 = db.listInbox(fg.workId, { unreadOnly: true, includeNotes: true })
+  assert.deepEqual(afterEnd1.map(m => m.seq), [2])
+
+  // Case 2: interleaved silent note at seq=2 (still unread) + new request at seq=3
+  db.receiveMessage({ workId: fg.workId, kind: 'request', bodyPreview: 'Req 2', payload: { text: 'Req 2' }, wake: true })
+  await h.scheduler.kickScheduler({ botId: 'botA' })
+  const p2 = h.prompts.at(-1)
+  assert.ok(p2)
+  assert.equal(db.getWork(fg.workId).lastDeliveredSeq, 3)
+  h.emitSessionEvent(sessA, { type: 'turn/start', data: { turn: 2 } })
+  h.emitSessionEvent(sessA, { type: 'user/message', data: { source: { kind: 'user', rpcId: p2.requestId } } })
+  h.emitSessionEvent(sessA, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  const afterEnd2 = db.listInbox(fg.workId, { unreadOnly: true, includeNotes: true })
+  assert.deepEqual(afterEnd2.map(m => m.seq), [2])
+})

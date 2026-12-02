@@ -307,3 +307,148 @@ test('start_task falls back cleanly when context > 60% or different workdir, and
   assert.deepEqual(replay, moved)
   assert.equal(h.getState().bots['bot-1'].sessionId, moved.sessionId)
 })
+
+test('concurrent task completions on the same Bot serialize cleanly and failed auto fg-handoff does not drop inbox messages', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-tasks-race-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const dshHome = join(root, 'dsh')
+  const teamDir = join(root, 'team')
+  for (const d of [dshHome, teamDir]) mkdirSync(d, { recursive: true })
+
+  const handlers = new Map()
+  const tools = new Map()
+  const sessions = new Map()
+  const agents = new Map()
+  let seq = 0
+  let commitDelayMs = 0
+  let failCommit = false
+
+  const bot = {
+    id: 'bot-1',
+    name: 'Reviewer',
+    workspaceId: 'ws-team',
+    workDir: teamDir,
+    sessionId: 'sess-fg',
+    tasks: [],
+    segments: [],
+  }
+  let state = { revision: 1, bots: { [bot.id]: bot }, rooms: {}, operations: {}, completedMoveOps: {} }
+  let owned = indexSessions(state)
+  const fgSess = { id: 'sess-fg', header: { id: 'sess-fg', cwd: teamDir, isSeeded: false }, events: [] }
+  sessions.set('sess-fg', fgSess)
+  const fgInbox = {
+    nextTurn: [],
+    nextStep: [],
+    remove(id) {
+      const idx = this.nextTurn.findIndex(m => m.id === id)
+      if (idx === -1) return false
+      this.nextTurn.splice(idx, 1)
+      return true
+    },
+  }
+  const fgAgent = { id: 'sess-fg', session: fgSess, status: 'running', inbox: fgInbox, cancel() {} }
+  agents.set('sess-fg', fgAgent)
+
+  const ctx = {
+    on(event, fn, opts) {
+      const list = handlers.get(event) ?? []
+      if (opts?.prepend) list.unshift(fn)
+      else list.push(fn)
+      handlers.set(event, list)
+      return () => { handlers.set(event, (handlers.get(event) ?? []).filter(x => x !== fn)) }
+    },
+    tools: { register(def, opts) { tools.set(def.name, { def, opts }); return () => tools.delete(def.name) } },
+    agents: { get: id => agents.get(id), list: () => [...agents.values()] },
+    sessions: { get: id => sessions.get(id), async flush() { return true } },
+    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    get: () => undefined,
+    sessionQuery: {
+      async observeSession(id) {
+        const s = sessions.get(id)
+        if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+        return { ...structuredClone(s), source: 'live', inheritedEventCount: 0, [Symbol.dispose]() {} }
+      },
+    },
+    sessionController: {
+      async create({ sessionId, cwd }) {
+        const s = { id: sessionId, header: { id: sessionId, cwd: cwd ?? teamDir, isSeeded: false }, events: [] }
+        sessions.set(sessionId, s)
+        agents.set(sessionId, { id: sessionId, session: s, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, cancel() {} })
+        return { sessionId }
+      },
+      async resolveAgent(id) { return { agent: agents.get(id) } },
+      async rename() {},
+      async prompt() { return { accepted: true } },
+    },
+    logger: { warn() {} },
+  }
+
+  const scheduler = createScheduler(ctx, {
+    dshHome,
+    getState: () => state,
+    botOf: id => state.bots[id],
+    chatOf: id => state.bots[id]?.sessionId,
+    teamDirOf: () => teamDir,
+    inputBlocked: () => false,
+  })
+  t.after(() => scheduler.close())
+
+  const botTasks = createBotTasksService(ctx, {
+    dshHome,
+    getState: () => state,
+    async commitState(next) {
+      if (commitDelayMs > 0) await new Promise(resolve => setTimeout(resolve, commitDelayMs))
+      if (failCommit) throw new Error('Simulated commit failure')
+      state = next
+      owned = indexSessions(state)
+    },
+    ownerOf: sid => owned.get(sid),
+    botOf: id => state.bots[id],
+    scheduler,
+    handoffs: { resolveWorkForSession: () => undefined, keepResultFile: () => undefined, resolveWork: () => undefined },
+    approvals: { cancelApprovalsForSession: () => 0 },
+    getTeamDir: () => teamDir,
+    mintId: kind => `${kind}-${++seq}`,
+  })
+  t.after(() => botTasks.close())
+
+  // 1. Start 2 tasks on the same Bot and complete them concurrently with async commitState delay
+  const startTool = tools.get('omnimux_bot_start_task').def
+  const fgExec = { agent: fgAgent, callId: 'c-1' }
+  await startTool.execute({ title: 'Task A', brief: 'Work A' }, fgExec)
+  await startTool.execute({ title: 'Task B', brief: 'Work B' }, { agent: fgAgent, callId: 'c-2' })
+  const [taskA, taskB] = state.bots['bot-1'].tasks
+  assert.equal(taskA.status, 'running')
+  assert.equal(taskB.status, 'running')
+
+  commitDelayMs = 15
+  for (const fn of handlers.get('session/event') ?? []) {
+    fn(sessions.get(taskA.sessionId), { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    fn(sessions.get(taskB.sessionId), { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  }
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal(state.bots['bot-1'].tasks.find(x => x.id === taskA.id).status, 'done')
+  assert.equal(state.bots['bot-1'].tasks.find(x => x.id === taskB.id).status, 'done')
+
+  // 2. Auto fg-handoff failure must NOT remove user message from agent.inbox
+  commitDelayMs = 0
+  failCommit = true
+  scheduler.coordDb.createWork({
+    workId: 'w-peer-fail',
+    botId: 'bot-1',
+    kind: 'task',
+    logicalAddress: 'task:w-peer-fail',
+    status: 'running',
+    originKind: 'bot',
+    sessionId: 'sess-fg',
+  })
+  scheduler.activeClaims.set('sess-fg', { workId: 'w-peer-fail', claimToken: 'clm-1' })
+  const usrMsg = { id: 'msg-keep-1', role: 'user', content: [{ type: 'text', text: 'Do not drop me' }], source: { kind: 'user', rpcId: 'rpc-keep-1' } }
+  fgInbox.nextTurn.push(usrMsg)
+  for (const fn of handlers.get('agent/inbox/inserted') ?? []) fn({ agent: fgAgent, message: usrMsg })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(fgInbox.nextTurn.length, 1)
+  assert.equal(fgInbox.nextTurn[0].id, 'msg-keep-1')
+  assert.equal(state.bots['bot-1'].sessionId, 'sess-fg')
+})

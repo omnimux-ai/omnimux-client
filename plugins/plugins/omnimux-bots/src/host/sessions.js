@@ -122,7 +122,7 @@ async function findAdmission(ctx, sessionId, requestId, text, signal, { allowSee
       for (const message of messages) {
         if (seen.has(message.id)) continue
         seen.add(message.id)
-        if (i < observed.inheritedEventCount || message.source.kind !== 'user' || message.source.rpcId !== requestId) continue
+        if (i < observed.inheritedEventCount || message?.source?.kind !== 'user' || message?.source?.rpcId !== requestId) continue
         const [part] = message.content
         if (message.content.length !== 1 || part.type !== 'text' || part.text !== text) return false
         if (session) await flushNativeSession(ctx, session)

@@ -304,6 +304,7 @@ async function mountRuntime(ctx, domain) {
     dshHome: getDshHome(),
     getState: () => state,
     commitState: commitDirect,
+    withStateLock: serialize,
     ownerOf: sessionId => owned.get(sessionId),
     botOf: botId => state.bots?.[botId],
     roomOf: roomId => state.rooms?.[roomId],
@@ -331,7 +332,7 @@ async function mountRuntime(ctx, domain) {
     closingParts.add(closedSessionId)
     try {
       if (!agent) {
-        const pending = await hasPendingNativeInput(ctx, closedSessionId, signal)
+        const pending = await hasPendingNativeInput(ctx, closedSessionId, signal, { allowSeeded: true })
         agent = ctx.agents.get(closedSessionId)
         requireIdle(agent, pending)
       }
@@ -359,7 +360,7 @@ async function mountRuntime(ctx, domain) {
       operation = { ...operation, stage: 'dispatching' }
       await save(key, operation)
     }
-    await deliver(ctx, { sessionId: operation.sessionId, requestId: `omnimux-bot:${key}`, text, recover }, runnerSignal)
+    await deliver(ctx, { sessionId: operation.sessionId, requestId: `omnimux-bot:${key}`, text, recover, allowSeeded: true }, runnerSignal)
     const complete = { ...operation, stage: 'complete' }
     await save(key, complete)
     return receipt(complete)
@@ -392,7 +393,7 @@ async function mountRuntime(ctx, domain) {
     if (task) {
       currentSession(state, bot, taskAddress(task.id), input.expectedSessionId)
       const live = ctx.agents.get(task.sessionId)
-      const pending = !live && await hasPendingNativeInput(ctx, task.sessionId, operation ? runnerSignal : signal)
+      const pending = !live && await hasPendingNativeInput(ctx, task.sessionId, operation ? runnerSignal : signal, { allowSeeded: true })
       requireIdle(live ?? ctx.agents.get(task.sessionId), pending)
     }
 
@@ -464,7 +465,21 @@ async function mountRuntime(ctx, domain) {
       logicalAddress: taskAddress(task.id), sessionId,
     }
     signal?.throwIfAborted()
-    return saveClosingPart(key, operation, { ...bot, tasks }, sessionId, signal).then(() => receipt(operation))
+    return saveClosingPart(key, operation, { ...bot, tasks }, sessionId, signal).then(() => {
+      const coordWorkId = task.workId ?? task.exchangeId ?? taskAddress(task.id)
+      if (coordWorkId && scheduler?.coordDb && !scheduler.coordDb.isClosed?.() && !scheduler.isReadOnly?.()) {
+        const dbWork = scheduler.coordDb.getWork(coordWorkId)
+        if (dbWork && dbWork.status !== 'done' && dbWork.status !== 'failed' && dbWork.status !== 'stopped') {
+          try {
+            const res = scheduler.coordDb.settleWork({ workId: coordWorkId, outcome: 'done', force: true, summary: task.summary ?? 'done' })
+            if (res.wokenParents?.length > 0 || res.wokenAskers?.length > 0) {
+              void scheduler.kickScheduler().catch(() => {})
+            }
+          } catch {}
+        }
+      }
+      return receipt(operation)
+    })
   }
 
   function send(input, key, fingerprint, operation, signal) {

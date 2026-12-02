@@ -88,6 +88,7 @@ export function createBotTasksService(ctx, {
   dshHome,
   getState,
   commitState,
+  withStateLock,
   ownerOf,
   botOf,
   roomOf,
@@ -107,10 +108,20 @@ export function createBotTasksService(ctx, {
   const settling = new Set()
   const delivering = new Set()
   const handoffing = new Map()
+  const pendingAutoHandoffMsgs = new Map()
   const replacedIds = new Set()
   const skipInterceptIds = new Set()
   const startCallMemo = new Map()
+  let localStateChain = Promise.resolve()
   let disposed = false
+
+  const runWithStateLock = typeof withStateLock === 'function'
+    ? withStateLock
+    : (fn) => {
+        const next = localStateChain.then(() => fn())
+        localStateChain = next.then(() => undefined, () => undefined)
+        return next
+      }
 
   const coordDb = () => scheduler?.coordDb
   const hasCoordDb = () => {
@@ -324,16 +335,19 @@ export function createBotTasksService(ctx, {
     }
 
     // Commit task state BEFORE applying model/permission/writable roots so indexSessions sees ownership.
-    const state = getState()
-    const latestBot = findBot(state, bot.id)
-    const nextBot = {
-      ...latestBot,
-      tasks: [...(latestBot.tasks ?? []), nextTask],
-    }
-    await commitState({
-      ...state,
-      bots: { ...state.bots, [latestBot.id]: nextBot },
-    }, { sessionId })
+    const nextBot = await runWithStateLock(async () => {
+      const state = getState()
+      const latestBot = findBot(state, bot.id)
+      const updatedBot = {
+        ...latestBot,
+        tasks: [...(latestBot.tasks ?? []), nextTask],
+      }
+      await commitState({
+        ...state,
+        bots: { ...state.bots, [latestBot.id]: updatedBot },
+      }, { sessionId })
+      return updatedBot
+    })
 
     // Re-apply Bot model (C16-safe), permissions, and writable roots on forked or fresh task session.
     if (bot.model || bot.appliedModel) {
@@ -399,9 +413,10 @@ export function createBotTasksService(ctx, {
     try {
       const reportFile = text ? writeReportFile(task.id, text) : task.reportFile
       const now = Date.now()
-      const state = getState()
-      const latestBot = state.bots?.[bot.id]
-      if (latestBot) {
+      await runWithStateLock(async () => {
+        const state = getState()
+        const latestBot = state.bots?.[bot.id]
+        if (!latestBot) return
         const nextTasks = (latestBot.tasks ?? []).map((entry) => {
           if (entry.id !== task.id) return entry
           return {
@@ -421,7 +436,7 @@ export function createBotTasksService(ctx, {
             [latestBot.id]: { ...latestBot, tasks: nextTasks },
           },
         })
-      }
+      })
 
       const coordWorkId = taskWorkIdOf(task)
       let wokenParents = []
@@ -520,7 +535,13 @@ export function createBotTasksService(ctx, {
     const { fork, events } = await shouldForkTask(bot, fromSessionId, resolvedDir)
     const { sessionId, forked, task } = await openTaskSession(bot, fromSessionId, baseTask, { workDir: resolvedDir, fork })
 
+    const contextNote = forked ? '' : summarizeRecentSessionContext(events)
+    const dirNote = resolvedDir ? `\nWorking directory: ${resolvedDir}` : ''
+    const reportDest = owner.room ? `your session in group "${owner.room.name}"` : 'your own chat'
+    const prompt = `${detail}${dirNote}${contextNote}\n\nDo this work here. When you finish, your final reply is sent back to ${reportDest}, so make it complete and self-contained.`
+
     const deliveryKey = `task:${id}:${randomUUID().slice(0, 8)}`
+    let exactSeq
     if (writableCoordDb()) {
       const db = coordDb()
       try {
@@ -555,22 +576,28 @@ export function createBotTasksService(ctx, {
           } else {
             db.rebindSession(taskWorkId, sessionId)
           }
+          const recv = db.receiveMessage({
+            workId: taskWorkId,
+            kind: 'request',
+            senderAddress: foregroundAddress(bot.id),
+            senderBotId: bot.id,
+            bodyPreview: headOf(prompt, 400),
+            payload: { role: 'task', taskId: id, text: prompt, renderedText: prompt },
+            dshIdempotencyKey: deliveryKey,
+            wake: false,
+          })
+          exactSeq = recv?.message?.seq
           scheduler.recordDirectDeliveryAttempt({
             workId: taskWorkId,
             idempotencyKey: deliveryKey,
             sessionId,
-            meta: { coordWorkId: taskWorkId, role: 'task', taskId: id },
+            meta: { coordWorkId: taskWorkId, ...(Number.isInteger(exactSeq) ? { coordExactSeq: exactSeq } : {}), role: 'task', taskId: id },
           })
         })
       } catch (err) {
         warn('omnimux-bots: registering task work in coordDb failed', err)
       }
     }
-
-    const contextNote = forked ? '' : summarizeRecentSessionContext(events)
-    const dirNote = resolvedDir ? `\nWorking directory: ${resolvedDir}` : ''
-    const reportDest = owner.room ? `your session in group "${owner.room.name}"` : 'your own chat'
-    const prompt = `${detail}${dirNote}${contextNote}\n\nDo this work here. When you finish, your final reply is sent back to ${reportDest}, so make it complete and self-contained.`
 
     try {
       await deliverPrompt(ctx, {
@@ -584,6 +611,7 @@ export function createBotTasksService(ctx, {
           role: 'task',
           taskId: id,
           coordWorkId: taskWorkId,
+          ...(Number.isInteger(exactSeq) ? { coordExactSeq: exactSeq } : {}),
           idempotencyKey: deliveryKey,
         },
       })
@@ -608,18 +636,24 @@ export function createBotTasksService(ctx, {
 
     delivering.add(task.id)
     try {
-      const state = getState()
-      const latestBot = findBot(state, bot.id)
-      const now = Date.now()
-      await commitState({
-        ...state,
-        bots: {
-          ...state.bots,
-          [latestBot.id]: {
-            ...latestBot,
-            tasks: (latestBot.tasks ?? []).map(t => (t.id === task.id ? { ...t, status: 'running', updatedAt: now } : t)),
+      await runWithStateLock(async () => {
+        const state = getState()
+        const latestBot = findBot(state, bot.id)
+        const latestTask = (latestBot.tasks ?? []).find(t => t.id === task.id)
+        if (!latestTask || !ACTIVE_TASK_STATUSES.has(latestTask.status)) {
+          throw new BotError('conflict', `Task "${task.title}" is ${latestTask?.status ?? 'missing'} and cannot receive messages.`)
+        }
+        const now = Date.now()
+        await commitState({
+          ...state,
+          bots: {
+            ...state.bots,
+            [latestBot.id]: {
+              ...latestBot,
+              tasks: (latestBot.tasks ?? []).map(t => (t.id === task.id ? { ...t, status: 'running', updatedAt: now } : t)),
+            },
           },
-        },
+        })
       })
 
       const deliveryKey = `task-send:${task.id}:${randomUUID().slice(0, 8)}`
@@ -829,39 +863,71 @@ export function createBotTasksService(ctx, {
       }
 
       const now = Date.now()
+      const activeClaim = scheduler?.activeClaims?.get(oldSid)
+      const liveInfo = scheduler?.liveTurnInfo?.(oldSid)
+      const activeWorkId = activeClaim?.workId
+        ?? (typeof liveInfo?.coordWorkId === 'string' && !liveInfo.coordWorkId.startsWith('fg:') ? liveInfo.coordWorkId : undefined)
+      const activeClaimWork = activeWorkId && hasCoordDb() ? coordDb().getWork(activeWorkId) : undefined
+      const activePeerWork = activeClaimWork && activeClaimWork.kind !== 'foreground' ? activeClaimWork : undefined
       const movedTask = {
         id: taskId,
         title: oneLine(`Background: ${bot.name}`, TITLE_MAX),
         sessionId: oldSid,
         segments: [],
         origin: 'fg-handoff',
+        ...(activePeerWork ? { workId: activePeerWork.workId } : {}),
+        ...(activePeerWork?.parentWorkId ? { parentWorkId: activePeerWork.parentWorkId } : {}),
         status: 'running',
         startedAt: now,
         updatedAt: now,
       }
 
-      const latestState = getState()
-      const latestBot = findBot(latestState, bot.id)
-      const nextBot = structuredClone(latestBot)
-      if (!pushThreadPart(nextBot, oldSid, actualNewSid, { sessionId: oldSid, endedAt: now })) {
-        // Ensure foreground switches cleanly even if segments array was empty.
-        nextBot.segments = [...(nextBot.segments ?? []), { sessionId: oldSid, endedAt: now }]
-        nextBot.sessionId = actualNewSid
-      }
-      // Note: do NOT keep oldSid in both bot.segments AND task.sessionId (indexSessions enforces uniqueness!).
-      // Remove oldSid from bot.segments because movedTask owns oldSid!
-      nextBot.segments = (nextBot.segments ?? []).filter(s => s.sessionId !== oldSid)
-      nextBot.tasks = [...(nextBot.tasks ?? []), movedTask]
-
-      const nextCompletedOps = { ...(latestState.completedMoveOps ?? {}) }
       const receipt = { sessionId: actualNewSid, taskId, moved: true }
-      if (opKey) nextCompletedOps[opKey] = receipt
+      const nextBot = await runWithStateLock(async () => {
+        const latestState = getState()
+        const latestBot = findBot(latestState, bot.id)
+        if (latestBot.sessionId !== oldSid) {
+          throw new BotError('stale', 'This conversation has already moved on.')
+        }
+        const updatedBot = structuredClone(latestBot)
+        if (!pushThreadPart(updatedBot, oldSid, actualNewSid, { sessionId: oldSid, endedAt: now })) {
+          // Ensure foreground switches cleanly even if segments array was empty.
+          updatedBot.segments = [...(updatedBot.segments ?? []), { sessionId: oldSid, endedAt: now }]
+          updatedBot.sessionId = actualNewSid
+        }
+        // Note: do NOT keep oldSid in both bot.segments AND task.sessionId (indexSessions enforces uniqueness!).
+        // Remove oldSid from bot.segments because movedTask owns oldSid!
+        updatedBot.segments = (updatedBot.segments ?? []).filter(s => s.sessionId !== oldSid)
+        updatedBot.tasks = [...(updatedBot.tasks ?? []), movedTask]
 
-      await commitState({
-        ...latestState,
-        bots: { ...latestState.bots, [latestBot.id]: nextBot },
-        completedMoveOps: nextCompletedOps,
-      }, { sessionId: actualNewSid })
+        // Migrate any Bot operations (e.g. createBot / send) pointing at oldSid as foreground:<botId>
+        // so indexSessions recognizes oldSid's new ownership under task:<taskId> while preserving idempotency.
+        const fgAddr = foregroundAddress(latestBot.id)
+        const taskAddr = taskAddress(taskId)
+        const nextOperations = {}
+        for (const [opKeyIter, op] of Object.entries(latestState.operations ?? {})) {
+          if (op && op.botId === latestBot.id && op.sessionId === oldSid && op.logicalAddress === fgAddr) {
+            nextOperations[opKeyIter] = {
+              ...op,
+              logicalAddress: taskAddr,
+              taskId,
+            }
+          } else {
+            nextOperations[opKeyIter] = op
+          }
+        }
+
+        const nextCompletedOps = { ...(latestState.completedMoveOps ?? {}) }
+        if (opKey) nextCompletedOps[opKey] = receipt
+
+        await commitState({
+          ...latestState,
+          bots: { ...latestState.bots, [latestBot.id]: updatedBot },
+          operations: nextOperations,
+          completedMoveOps: nextCompletedOps,
+        }, { sessionId: actualNewSid })
+        return updatedBot
+      })
 
       if (writableCoordDb()) {
         const db = coordDb()
@@ -869,9 +935,8 @@ export function createBotTasksService(ctx, {
           db.transaction(() => {
             const fg = db.getForegroundWork(bot.id)
             if (fg) db.rebindSession(fg.workId, actualNewSid)
-            const activeClaim = scheduler?.activeClaims?.get(oldSid)
-            if (activeClaim) {
-              db.rebindSession(activeClaim.workId, oldSid)
+            if (activePeerWork) {
+              db.rebindSession(activePeerWork.workId, oldSid)
             }
           })
         } catch {}
@@ -911,7 +976,13 @@ export function createBotTasksService(ctx, {
       if (!owner?.foreground || !owner.bot) return
       if (!mustIsolateHiddenWork(owner.bot, id)) return
       if (typeof agent?.inbox?.remove !== 'function') return
-      if (!agent.inbox.remove(message.id)) return
+
+      let pendingSet = pendingAutoHandoffMsgs.get(id)
+      if (!pendingSet) {
+        pendingSet = new Set()
+        pendingAutoHandoffMsgs.set(id, pendingSet)
+      }
+      pendingSet.add(message.id)
 
       const text = textOf(message.content)
       void moveForegroundToBackground({
@@ -919,15 +990,42 @@ export function createBotTasksService(ctx, {
         expectedSessionId: id,
         operationId: `auto-fg:${message.id}`,
       }).then(async (res) => {
-        if (res?.sessionId && text) {
+        if (!res?.sessionId) return
+        const removed = agent.inbox.remove(message.id)
+        if (!removed) return
+        if (text || (Array.isArray(message.content) && message.content.length > 0)) {
           await deliverPrompt(ctx, {
             sessionId: res.sessionId,
             requestId: message.source?.rpcId ?? `fwd-${message.id}`,
+            content: message.content,
             text,
             mode: 'queue',
+            source: { ...(message.source ?? {}), kind: message.source?.kind ?? 'user' },
           })
         }
-      }).catch(err => warn('omnimux-bots: auto fg-handoff failed', err))
+      }).catch(err => warn('omnimux-bots: auto fg-handoff failed', err)).finally(() => {
+        pendingSet.delete(message.id)
+        if (pendingSet.size === 0) pendingAutoHandoffMsgs.delete(id)
+      })
+    })
+    : () => {}
+
+  const offAutoHandoffPreStep = typeof ctx.on === 'function'
+    ? ctx.on('agent/pre-step', async ({ agent, messages } = {}, next) => {
+      const id = agent?.id ?? agent?.session?.id
+      if (id && pendingAutoHandoffMsgs.has(id)) {
+        const owner = ownerOf?.(id)
+        const pendingMove = owner?.bot ? handoffing.get(owner.bot.id) : undefined
+        if (pendingMove) {
+          await pendingMove.catch(() => {})
+        }
+        const postOwner = ownerOf?.(id)
+        const pendingIds = pendingAutoHandoffMsgs.get(id)
+        if (postOwner?.task && Array.isArray(messages) && pendingIds && messages.some(m => m?.id && pendingIds.has(m.id))) {
+          return { kind: 'reject' }
+        }
+      }
+      return typeof next === 'function' ? next() : { kind: 'enter', messages: [] }
     })
     : () => {}
 
@@ -946,6 +1044,31 @@ export function createBotTasksService(ctx, {
         }
         return
       }
+      if (event?.type === 'turn/start') {
+        const found = taskBySession(id)
+        if (found?.task?.status === 'waiting_work') {
+          queueMicrotask(() => {
+            if (disposed || !scheduler?.isLiveTurn?.(id)) return
+            void runWithStateLock(async () => {
+              const state = getState()
+              const latestBot = state.bots?.[found.bot.id]
+              const latestTask = latestBot?.tasks?.find(t => t.id === found.task.id)
+              if (!latestBot || latestTask?.status !== 'waiting_work' || !scheduler?.isLiveTurn?.(id)) return
+              await commitState({
+                ...state,
+                bots: {
+                  ...state.bots,
+                  [latestBot.id]: {
+                    ...latestBot,
+                    tasks: (latestBot.tasks ?? []).map(t => (t.id === found.task.id ? { ...t, status: 'running', updatedAt: Date.now() } : t)),
+                  },
+                },
+              }).catch(() => {})
+            })
+          })
+        }
+        return
+      }
       if (event?.type !== 'turn/end') return
       const found = taskBySession(id)
       if (!found || !ACTIVE_TASK_STATUSES.has(found.task.status)) return
@@ -961,81 +1084,99 @@ export function createBotTasksService(ctx, {
     : () => {}
 
   async function handleTaskTurnEnd(bot, task, reason) {
-    if (disposed || !ACTIVE_TASK_STATUSES.has(task.status) || settling.has(task.id) || delivering.has(task.id)) return
-    const isBotHandoff = task.origin === 'bot-handoff'
+    if (disposed || settling.has(task.id) || delivering.has(task.id)) return
+    const initialState = getState()
+    const currentBot = initialState?.bots?.[bot.id] ?? bot
+    const currentTask = currentBot?.tasks?.find(t => t.id === task.id) ?? task
+    if (!ACTIVE_TASK_STATUSES.has(currentTask.status)) return
+
+    const coordWorkId = taskWorkIdOf(currentTask)
+    const dbWork = coordWorkId && hasCoordDb() ? coordDb().getWork(coordWorkId) : undefined
+    const isPeerWork = currentTask.origin === 'bot-handoff'
+      || (currentTask.origin === 'fg-handoff' && Boolean(currentTask.workId) && dbWork?.originKind !== 'task')
 
     if (reason?.kind === 'aborted') {
-      await settleTask(bot, task, 'stopped', {
+      await settleTask(currentBot, currentTask, 'stopped', {
         error: String(reason.reason?.reason ?? reason.reason?.kind ?? 'cancelled'),
-        notifyForeground: !isBotHandoff,
-        settleWork: !isBotHandoff,
+        notifyForeground: !isPeerWork,
+        settleWork: !isPeerWork,
       })
       return
     }
 
-    const evidence = await readSessionEvidence(ctx, task.sessionId)
+    const evidence = await readSessionEvidence(ctx, currentTask.sessionId)
     const said = evidence.status === 'ok' ? extractLastReply(evidence.events) : ''
 
     if (reason?.kind === 'error') {
       const msg = reason.error?.message ?? reason.error?.code ?? 'model call failed'
-      await settleTask(bot, task, 'failed', {
+      await settleTask(currentBot, currentTask, 'failed', {
         text: said,
         error: msg,
-        notifyForeground: !isBotHandoff,
-        settleWork: !isBotHandoff,
+        notifyForeground: !isPeerWork,
+        settleWork: !isPeerWork,
       })
       return
     }
 
-    if (runningJobs(task.sessionId).length > 0) return
+    if (runningJobs(currentTask.sessionId).length > 0) return
 
-    if (approvals?.waitsForApproval?.(task.sessionId)) {
-      const state = getState()
-      const latestBot = state.bots?.[bot.id]
-      if (latestBot) {
+    const setTaskStatus = async (status) => {
+      await runWithStateLock(async () => {
+        const state = getState()
+        const latestBot = state.bots?.[currentBot.id]
+        const latestTask = latestBot?.tasks?.find(t => t.id === currentTask.id)
+        if (!latestBot || !latestTask || !ACTIVE_TASK_STATUSES.has(latestTask.status) || latestTask.status === status) return
         await commitState({
           ...state,
           bots: {
             ...state.bots,
             [latestBot.id]: {
               ...latestBot,
-              tasks: (latestBot.tasks ?? []).map(t => (t.id === task.id ? { ...t, status: 'waiting_approval', updatedAt: Date.now() } : t)),
+              tasks: (latestBot.tasks ?? []).map(t => (t.id === currentTask.id ? { ...t, status, updatedAt: Date.now() } : t)),
             },
           },
         }).catch(() => {})
-      }
+      })
+    }
+
+    if (approvals?.waitsForApproval?.(currentTask.sessionId)) {
+      await setTaskStatus('waiting_approval')
       return
     }
 
-    const coordWorkId = taskWorkIdOf(task)
+    const latestDbWork = coordWorkId && hasCoordDb() ? coordDb().getWork(coordWorkId) : undefined
     const openWaits = coordWorkId && hasCoordDb()
       ? coordDb().listWaits({ workId: coordWorkId, status: 'open', limit: 20 }).filter(w => w.required)
       : []
-    if (openWaits.length > 0) {
-      if (writableCoordDb() && coordWorkId) {
+    if (openWaits.length > 0 || latestDbWork?.status === 'waiting' || latestDbWork?.status === 'paused' || latestDbWork?.status === 'needs_verification') {
+      if (openWaits.length > 0 && writableCoordDb() && coordWorkId && !isPeerWork) {
         try { coordDb().parkWaiting(coordWorkId) } catch {}
       }
-      const state = getState()
-      const latestBot = state.bots?.[bot.id]
-      if (latestBot) {
-        await commitState({
-          ...state,
-          bots: {
-            ...state.bots,
-            [latestBot.id]: {
-              ...latestBot,
-              tasks: (latestBot.tasks ?? []).map(t => (t.id === task.id ? { ...t, status: 'waiting_work', updatedAt: Date.now() } : t)),
-            },
-          },
-        }).catch(() => {})
+      await setTaskStatus('waiting_work')
+      return
+    }
+
+    if (isPeerWork && latestDbWork && (latestDbWork.status === 'queued' || latestDbWork.status === 'running')) {
+      if (currentTask.status === 'waiting_work') {
+        await setTaskStatus('running')
       }
       return
     }
 
-    await settleTask(bot, task, 'done', {
+    if (isPeerWork && latestDbWork && TERMINAL_TASK_STATUSES.has(latestDbWork.status)) {
+      await settleTask(currentBot, currentTask, latestDbWork.status, {
+        text: latestDbWork.resultSummary || said,
+        error: latestDbWork.error?.message,
+        notifyForeground: false,
+        settleWork: false,
+      })
+      return
+    }
+
+    await settleTask(currentBot, currentTask, 'done', {
       text: said,
-      notifyForeground: !isBotHandoff,
-      settleWork: !isBotHandoff,
+      notifyForeground: !isPeerWork,
+      settleWork: !isPeerWork,
     })
   }
 
@@ -1051,17 +1192,21 @@ export function createBotTasksService(ctx, {
 
         const coordWorkId = taskWorkIdOf(task)
         const dbWork = coordWorkId && hasCoordDb() ? coordDb().getWork(coordWorkId) : undefined
+        const isPeerWork = task.origin === 'bot-handoff'
+          || (task.origin === 'fg-handoff' && Boolean(task.workId) && dbWork?.originKind !== 'task')
         if (dbWork) {
           if (dbWork.status === 'needs_verification' || dbWork.status === 'paused' || dbWork.status === 'waiting') {
             if (task.status !== 'waiting_work') {
-              const cur = getState()
-              const b = cur.bots?.[bot.id]
-              if (b) {
-                await commitState({
-                  ...cur,
-                  bots: { ...cur.bots, [b.id]: { ...b, tasks: b.tasks.map(t => (t.id === task.id ? { ...t, status: 'waiting_work', updatedAt: Date.now() } : t)) } },
-                }).catch(() => {})
-              }
+              await runWithStateLock(async () => {
+                const cur = getState()
+                const b = cur.bots?.[bot.id]
+                if (b) {
+                  await commitState({
+                    ...cur,
+                    bots: { ...cur.bots, [b.id]: { ...b, tasks: b.tasks.map(t => (t.id === task.id ? { ...t, status: 'waiting_work', updatedAt: Date.now() } : t)) } },
+                  }).catch(() => {})
+                }
+              })
             }
             continue
           }
@@ -1072,7 +1217,7 @@ export function createBotTasksService(ctx, {
             await settleTask(bot, task, dbWork.status, {
               text: dbWork.resultSummary ?? '',
               error: dbWork.error?.message,
-              notifyForeground: true,
+              notifyForeground: !isPeerWork,
               settleWork: false,
             })
             continue
@@ -1082,7 +1227,7 @@ export function createBotTasksService(ctx, {
         if (liveAgent?.status === 'running') continue
         // Preserve idle waiting_work tasks that have no active coordDb work record (e.g. manual M1 tasks).
         if (!dbWork && task.status === 'waiting_work') continue
-        await settleTask(bot, task, 'stopped', { error: 'Interrupted by host restart', notifyForeground: true })
+        await settleTask(bot, task, 'stopped', { error: 'Interrupted by host restart', notifyForeground: !isPeerWork })
       }
     }
   }
@@ -1292,10 +1437,12 @@ export function createBotTasksService(ctx, {
     if (disposed) return
     disposed = true
     offInboxInserted()
+    offAutoHandoffPreStep()
     offTaskTurnEnd()
     for (const release of disposers.reverse()) {
       try { release?.() } catch {}
     }
+    pendingAutoHandoffMsgs.clear()
     replacedIds.clear()
     skipInterceptIds.clear()
     startCallMemo.clear()

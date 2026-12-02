@@ -904,6 +904,8 @@ export function createHandoffsService(ctx, {
     fromSessionId,
     fromPart,
     parentWorkId,
+    roomId,
+    taskId,
     follows,
     toUser,
     when,
@@ -915,6 +917,16 @@ export function createHandoffsService(ctx, {
       && when !== 'queue'
       && typeof targetTasks?.shouldSpawnPeerTask === 'function'
       && targetTasks.shouldSpawnPeerTask(target.id)
+    const callerReturnAddr = returnAddress(
+      { state: getState?.(), existingCoordDb: coordDb },
+      {
+        sessionId: fromSessionId,
+        botId: sender.id,
+        workId: parentWorkId,
+        ...(roomId ? { roomId } : {}),
+        ...(taskId ? { taskId } : {}),
+      },
+    ) ?? foregroundAddress(sender.id)
 
     if (useBotHandoff) {
       const workId = `w_${randomUUID()}`
@@ -923,7 +935,7 @@ export function createHandoffsService(ctx, {
         parentWorkId: parentWorkId ?? ensureForegroundWorkForBot(sender.id)?.workId,
         callerBotId: sender.id,
         calleeBotId: target.id,
-        returnAddr: returnAddress({ ownerOf: undefined, existingCoordDb: coordDb }, { sessionId: fromSessionId, botId: sender.id, workId: parentWorkId }) ?? foregroundAddress(sender.id),
+        returnAddr: callerReturnAddr,
         title: headOf(text.trim(), 80),
         priority,
         initialMessage: {
@@ -1007,7 +1019,7 @@ export function createHandoffsService(ctx, {
       parentWorkId: parentWorkId ?? ensureForegroundWorkForBot(sender.id)?.workId,
       callerBotId: sender.id,
       calleeBotId: target.id,
-      returnAddr: returnAddress({ existingCoordDb: coordDb }, { sessionId: fromSessionId, botId: sender.id, workId: parentWorkId }) ?? foregroundAddress(sender.id),
+      returnAddr: callerReturnAddr,
       title: headOf(text.trim(), 80),
       priority,
       initialMessage: {
@@ -1127,6 +1139,8 @@ export function createHandoffsService(ctx, {
         fromSessionId: sessionId,
         fromPart: sessionId,
         parentWorkId,
+        ...(owner.room?.id ? { roomId: owner.room.id } : {}),
+        ...(owner.task?.id ? { taskId: owner.task.id } : {}),
         follows: followUp || undefined,
         toUser: deliverTo === 'user',
         when,

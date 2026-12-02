@@ -576,3 +576,223 @@ test('a Bot start-task tool is scoped, authority-bound, idempotent, and disposed
   assert.equal(taskAgent.prompts.size, 0)
   for (const handlers of state.handlers.values()) assert.equal(handlers.size, 0)
 })
+
+test('fg-handoff migrates createBot operations, allowSeeded supports cold forked sessions, peer ask_back yields cleanly, and startTask SIGKILL replays brief', async t => {
+  const model = fixture()
+  const { state, ctx } = model
+  state.allowDirectProvision = true
+  let forkSeq = 0
+  ctx.sessionController.fork = async ({ sessionId }) => {
+    const src = state.live.get(sessionId) ?? state.persisted.get(sessionId)
+    const forkedId = `forked-seed-${++forkSeq}`
+    const forked = {
+      id: forkedId,
+      header: { id: forkedId, cwd: src?.header?.cwd ?? '/fixture/project', isSeeded: true },
+      events: structuredClone(src?.events ?? []),
+    }
+    state.persisted.set(forkedId, structuredClone(forked))
+    state.live.set(forkedId, forked)
+    const agent = {
+      id: forkedId,
+      session: forked,
+      status: 'idle',
+      inbox: {
+        nextTurn: [],
+        nextStep: [],
+        remove(id) {
+          const idx = this.nextTurn.findIndex(m => m.id === id)
+          if (idx === -1) return false
+          this.nextTurn.splice(idx, 1)
+          return true
+        },
+      },
+      cancel() {},
+      whenIdle: async () => {},
+    }
+    state.controllers.set(forkedId, agent)
+    for (const fn of state.handlers.get('agent/created') ?? []) fn({ agent })
+    return { sessionId: forkedId }
+  }
+  const emitEvent = (session, type, data) => {
+    const event = Object.freeze({ seq: session.events.length, type, data })
+    for (const fn of state.handlers.get('session/event') ?? []) fn(session, event)
+    for (const fn of state.handlers.get('internal/dispatch') ?? []) fn('emit', 'session/event', [session, event])
+    session.events.push(event)
+  }
+
+  const { runtime } = await makeRuntime(t, model)
+
+  // 1. Create Main & Worker Bots via runtime.run (populates state.operations)
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'cb-main', name: 'MainBot', workspaceId: 'workspace-fixture' })
+  const workerBot = await runtime.run({ action: 'createBot', requestId: 'cb-worker', name: 'WorkerBot', workspaceId: 'workspace-fixture' })
+
+  // 2. Manual POST /omnimux/bots/fg-handoff on a created Bot (P6B1) -> succeeds and allows send on cold forked foreground
+  const fgHandoff = await runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: 'fg-handoff',
+    body: { botId: mainBot.botId, expectedSessionId: mainBot.sessionId, operationId: 'manual-fg-1' },
+  })
+  assert.equal(fgHandoff.moved, true)
+  const mainForkSid = fgHandoff.sessionId
+  assert.equal(state.persisted.get(mainForkSid).header.isSeeded, true)
+
+  // Evict live agents -> cold forked foreground session works with runtime.run({ action: 'send' }) (P6B2)
+  model.evict()
+  await runtime.run({
+    action: 'send',
+    requestId: 'send-seeded-fg',
+    botId: mainBot.botId,
+    logicalAddress: `foreground:${mainBot.botId}`,
+    expectedSessionId: mainForkSid,
+    text: 'Continue in forked foreground',
+  })
+
+  // 3. start_task (<= 60% fork -> isSeeded: true) works after cold agent eviction for send, nextPart, finishTask (P6B2)
+  const startTaskDef = state.rootTools.get('omnimux_bot_start_task').definition
+  await ctx.sessionController.resolveAgent(mainForkSid)
+  const mainFgAgent = state.controllers.get(mainForkSid)
+  for (const sess of [state.live.get(mainForkSid), state.persisted.get(mainForkSid)]) {
+    sess.events.push(
+      { seq: sess.events.length, type: 'user/message', data: { content: [{ type: 'text', text: 'Prep' }], source: { kind: 'user' } } },
+      { seq: sess.events.length + 1, type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Ready' }] }, usage: { inputTokens: 1000 } } },
+      { seq: sess.events.length + 2, type: 'turn/end', data: { reason: { kind: 'completed' } } },
+    )
+  }
+  const startedStr = await startTaskDef.execute({ title: 'Seeded Task', brief: 'Verify seeded lifecycle' }, { agent: mainFgAgent, callId: 'call-seed-task' })
+  assert.match(startedStr, /forked chat context/)
+  const seededTask = runtime.snapshot().tasks.find(tk => tk.title === 'Seeded Task')
+  assert.equal(state.persisted.get(seededTask.sessionId).header.isSeeded, true)
+
+  model.evict()
+  await runtime.run({
+    action: 'send',
+    requestId: 'send-seeded-task',
+    botId: mainBot.botId,
+    logicalAddress: `task:${seededTask.id}`,
+    expectedSessionId: seededTask.sessionId,
+    text: 'Follow up on seeded task',
+  })
+  model.evict()
+  const rolled = await runtime.run({
+    action: 'nextPart',
+    requestId: 'next-seeded-task',
+    botId: mainBot.botId,
+    taskId: seededTask.id,
+    expectedSessionId: seededTask.sessionId,
+  })
+  assert.notEqual(rolled.sessionId, seededTask.sessionId)
+  model.evict()
+  await runtime.run({
+    action: 'finishTask',
+    requestId: 'finish-seeded-task',
+    botId: mainBot.botId,
+    taskId: seededTask.id,
+    expectedSessionId: rolled.sessionId,
+  })
+  assert.equal(runtime.snapshot().tasks.find(tk => tk.id === seededTask.id).status, 'done')
+
+  // 4. Peer delegation #W1 -> auto fg-handoff via agent/inbox/inserted -> ask_back -> answer_work -> completion (Finding 1 + P6B1)
+  await ctx.sessionController.resolveAgent(mainForkSid)
+  await ctx.sessionController.resolveAgent(workerBot.sessionId)
+  const workerAgent = state.controllers.get(workerBot.sessionId)
+  workerAgent.inbox.remove = function remove(id) {
+    const idx = this.nextTurn.findIndex(m => m.id === id)
+    if (idx === -1) return false
+    this.nextTurn.splice(idx, 1)
+    return true
+  }
+  const delegateDef = state.rootTools.get('omnimux_bot_delegate').definition
+  const askBackDef = state.rootTools.get('omnimux_bot_ask_back').definition
+  const answerDef = state.rootTools.get('omnimux_bot_answer_work').definition
+
+  const delOut = await delegateDef.execute(
+    { to: 'WorkerBot', goal: 'Compute report', request_id: 'del-w1' },
+    { agent: state.controllers.get(mainForkSid), callId: 'c-del-w1' },
+  )
+  assert.match(delOut, /Delegated work #W/)
+  const w1 = runtime.snapshot().works.find(w => w.toBotId === workerBot.botId)
+  assert.ok(w1)
+
+  const oldWorkerSid = workerBot.sessionId
+  const workerSess = state.live.get(oldWorkerSid)
+  emitEvent(workerSess, 'turn/start', { turn: 1 })
+  emitEvent(workerSess, 'user/message', { source: { kind: 'omnimux-bots', role: 'request', coordWorkId: w1.workId } })
+  runtime.scheduler.noteTurnInfo(oldWorkerSid, { kind: 'omnimux-bots', role: 'request', coordWorkId: w1.workId })
+
+  // User inserts message into worker's foreground while #W1 is running -> triggers auto fg-handoff
+  const userMsg = { id: 'usr-msg-1', role: 'user', content: [{ type: 'text', text: 'User chat while busy' }], source: { kind: 'user', rpcId: 'rpc-usr-1' } }
+  workerAgent.inbox.nextTurn.push(userMsg)
+  for (const fn of state.handlers.get('agent/inbox/inserted') ?? []) fn({ agent: workerAgent, message: userMsg })
+  await new Promise(resolve => setTimeout(resolve, 30))
+
+  const workerAfterHandoff = runtime.snapshot().bots.find(b => b.id === workerBot.botId)
+  assert.notEqual(workerAfterHandoff.sessionId, oldWorkerSid)
+  const newWorkerFgSid = workerAfterHandoff.sessionId
+  assert.equal(workerAgent.inbox.nextTurn.length, 0)
+  assert.ok(state.calls.some(([kind, p]) => kind === 'prompt' && p.sessionId === newWorkerFgSid && p.content[0].text === 'User chat while busy'))
+  const movedTask = workerAfterHandoff.tasks.find(tk => tk.sessionId === oldWorkerSid)
+  assert.equal(movedTask.workId, w1.workId)
+
+  // #W1 calls ask_back -> turn/end must park movedTask in waiting_work (NOT done/blocked!)
+  let concluded = false
+  await askBackDef.execute(
+    { question: 'Need format preference?' },
+    { agent: workerAgent, callId: 'c-ask-w1', concludeTurn() { concluded = true } },
+  )
+  assert.equal(concluded, true)
+  emitEvent(workerSess, 'turn/end', { reason: { kind: 'completed' } })
+  await new Promise(resolve => setTimeout(resolve, 20))
+
+  const movedAfterAsk = runtime.snapshot().tasks.find(tk => tk.id === movedTask.id)
+  assert.equal(movedAfterAsk.status, 'waiting_work')
+  assert.equal(runtime.snapshot().blockedSessionIds.includes(oldWorkerSid), false)
+  assert.equal(runtime.scheduler.coordDb.getWork(w1.workId).status, 'waiting')
+
+  // Caller answers -> #W1 resumes on oldWorkerSid and completes without leaking into newWorkerFgSid
+  const callsBeforeAnswer = state.calls.filter(([kind, p]) => kind === 'prompt' && p.sessionId === newWorkerFgSid).length
+  await answerDef.execute({ work_id: w1.ref, answer: 'Use markdown' }, { agent: state.controllers.get(mainForkSid), callId: 'c-ans-w1' })
+  assert.ok(state.calls.some(([kind, p]) => kind === 'prompt' && p.sessionId === oldWorkerSid && /Use markdown/.test(p.content[0].text)))
+  emitEvent(workerSess, 'turn/start', { turn: 2 })
+  emitEvent(workerSess, 'assistant/message', { message: { content: [{ type: 'text', text: 'Final markdown report' }] } })
+  emitEvent(workerSess, 'turn/end', { reason: { kind: 'completed' } })
+  await new Promise(resolve => setTimeout(resolve, 20))
+
+  assert.equal(runtime.snapshot().tasks.find(tk => tk.id === movedTask.id).status, 'done')
+  assert.equal(runtime.scheduler.coordDb.getWork(w1.workId).status, 'done')
+  const callsAfterComplete = state.calls.filter(([kind, p]) => kind === 'prompt' && p.sessionId === newWorkerFgSid).length
+  assert.equal(callsAfterComplete, callsBeforeAnswer)
+
+  // New forked foreground session remains usable for send
+  await runtime.run({
+    action: 'send',
+    requestId: 'send-after-fg-handoff',
+    botId: workerBot.botId,
+    logicalAddress: `foreground:${workerBot.botId}`,
+    expectedSessionId: newWorkerFgSid,
+    text: 'Follow up in new worker chat',
+  })
+
+  // 5. startTask SIGKILL before initial JSONL persistence replays brief on cold restart (NOT '(continue work)')
+  await startTaskDef.execute(
+    { title: 'SIGKILL Task', brief: 'Survive pre-JSONL SIGKILL with original brief' },
+    { agent: state.controllers.get(mainForkSid), callId: 'call-sigkill-real' },
+  )
+  const sigkillTask = runtime.snapshot().tasks.find(tk => tk.title === 'SIGKILL Task')
+  assert.ok(sigkillTask)
+  // Simulate SIGKILL before the initial prompt event was flushed to persisted JSONL on disk
+  state.persisted.set(sigkillTask.sessionId, {
+    id: sigkillTask.sessionId,
+    header: { id: sigkillTask.sessionId, cwd: '/fixture/project', isSeeded: false },
+    events: [],
+  })
+
+  await runtime.close()
+  model.evict()
+  const callsBeforeRestart = state.calls.length
+  const restarted = await makeRuntime(t, model)
+  const replayedCalls = state.calls.slice(callsBeforeRestart).filter(([kind, p]) => kind === 'prompt' && p.sessionId === sigkillTask.sessionId)
+  assert.equal(replayedCalls.length, 1)
+  assert.match(replayedCalls[0][1].content[0].text, /Survive pre-JSONL SIGKILL with original brief/)
+  assert.notEqual(replayedCalls[0][1].content[0].text, '(continue work)')
+  assert.equal(restarted.runtime.snapshot().tasks.find(tk => tk.id === sigkillTask.id).status, 'running')
+})
