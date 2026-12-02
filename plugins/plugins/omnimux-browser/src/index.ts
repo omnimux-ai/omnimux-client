@@ -40,6 +40,8 @@ import {
   MIN_SNAPSHOT_MAX_CHARS,
   type BridgeConfig,
   type TextGenerationRequest,
+  type TweetWriterOutcome,
+  type TweetWriterRequest,
 } from './protocol.ts'
 import { createBridgeStatusRoute, createPairingRoutes } from './pairing-routes.ts'
 import {
@@ -278,6 +280,74 @@ export function browserBridgePrompt(connected: boolean): string {
   return connected ? BROWSER_PROMPT_CONNECTED.text : ''
 }
 
+type TweetWriterHubResult = {
+  taskId?: unknown
+  mode?: unknown
+  lang?: unknown
+  winner?: unknown
+  extractedSpark?: unknown
+  candidateCount?: unknown
+  candidates?: unknown
+  topScore?: unknown
+  similarityScore?: unknown
+}
+
+/**
+ * Resolve and invoke the Hub `tweetWriter` seam per call, mapping typed
+ * OmnimuxError codes into wire-safe {@link TweetWriterOutcome} values.
+ */
+export async function invokeBridgeTweetWriter(
+  ctx: Pick<Context, 'get'>,
+  request: TweetWriterRequest,
+  signal: AbortSignal,
+): Promise<TweetWriterOutcome> {
+  const service = ctx.get('tweetWriter') as {
+    generate?: (input: TweetWriterRequest, options?: { signal?: AbortSignal }) => Promise<TweetWriterHubResult>
+  } | undefined
+  if (typeof service?.generate !== 'function') {
+    return { status: 'unavailable', message: '推文专用服务未挂载' }
+  }
+  try {
+    const out = await service.generate(request, { signal })
+    const winner = typeof out?.winner === 'string' ? out.winner.trim() : ''
+    const taskId = typeof out?.taskId === 'string' && out.taskId.trim() ? out.taskId.trim() : 'xtw_unknown'
+    if (!winner) {
+      return { status: 'failed', code: 'empty-result', message: '推文生成未返回正文' }
+    }
+    const candidateCount = typeof out?.candidateCount === 'number' && Number.isInteger(out.candidateCount) && out.candidateCount >= 0
+      ? out.candidateCount
+      : Array.isArray(out?.candidates) ? out.candidates.length : 1
+    return {
+      status: 'ok',
+      taskId,
+      mode: out?.mode === 'remake' || out?.mode === 'reply' ? out.mode : request.mode,
+      lang: out?.lang === 'zh' || out?.lang === 'en' ? out.lang : request.lang,
+      winner,
+      ...(typeof out?.extractedSpark === 'string' && out.extractedSpark.trim()
+        ? { extractedSpark: out.extractedSpark.trim() }
+        : {}),
+      candidateCount,
+      ...(typeof out?.topScore === 'number' && Number.isFinite(out.topScore) ? { topScore: out.topScore } : {}),
+      ...(typeof out?.similarityScore === 'number' && Number.isFinite(out.similarityScore) ? { similarityScore: out.similarityScore } : {}),
+    }
+  } catch (error: unknown) {
+    const code = isRecord(error) && typeof error.code === 'string' ? error.code : undefined
+    const message = error instanceof Error ? error.message : String(error)
+    if (code === 'needs-omnimux' || code === 'official-credential-required' || code === 'omnimux-unconfigured') {
+      return { status: 'needs-auth', code, message }
+    }
+    if (code === 'official-account-changed' || code === 'official-account-key-mismatch' || code === 'official-credential-unavailable') {
+      return { status: 'needs-auth', code: 'needs-omnimux', message }
+    }
+    if (code === 'quota-exceeded') return { status: 'quota-exceeded', message }
+    if (code === 'tweet-writer-similarity-rejected') return { status: 'similarity-rejected', message }
+    if (code === 'tweet-writer-timeout') return { status: 'timeout', message }
+    if (code === 'cancelled') return { status: 'cancelled' }
+    if (code === 'capability-disabled') return { status: 'unavailable', message }
+    return { status: 'failed', ...(code ? { code } : {}), message }
+  }
+}
+
 /**
  * Mount the bridge: resolve the token, register the upgrade route, the tool
  * set, and an optional system-prompt section, all effect-scoped for HMR.
@@ -456,6 +526,7 @@ function mountBridge(
       maxInteractiveItems: resolved.maxInteractiveItems,
       locale: hostLocale,
       imageAssetSave: true,
+      tweetWriter: true,
     },
     injectBrowserSnapshot: (sessionId, snapshot) => { browserContext.inject(sessionId, snapshot) },
     purgeSession,
@@ -475,6 +546,7 @@ function mountBridge(
       if (typeof service?.execute !== 'function') throw new Error('Text completion service unavailable')
       return service.execute(request)
     },
+    tweetWriter: (request, { signal }) => invokeBridgeTweetWriter(ctx, request, signal),
     evaluateDecision: async (args, { signal }) => {
       const decisions = ctx.get('decisions') as { evaluate?: AutoModelEvaluate } | undefined
       if (typeof decisions?.evaluate !== 'function') throw new Error('Decision service unavailable')

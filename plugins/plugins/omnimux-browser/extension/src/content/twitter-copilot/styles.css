@@ -68,6 +68,7 @@
   z-index: 999999;
   width: 270px;
   max-width: calc(100vw - 24px);
+  box-sizing: border-box;
   background: #121214;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 12px;
@@ -147,11 +148,37 @@
   background: rgba(255, 255, 255, 0.08);
 }
 
+.omnimux-copilot-menu-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
 .omnimux-copilot-menu-item__name {
   font-size: 13px;
   font-weight: 600;
   color: #ffffff;
   line-height: 18px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.omnimux-copilot-menu-item__badge {
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fafafa;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .omnimux-copilot-menu-item__desc {

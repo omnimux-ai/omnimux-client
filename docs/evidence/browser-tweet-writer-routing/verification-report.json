@@ -1,0 +1,69 @@
+{
+  "spec": "specs/browser-tweet-writer-routing.spec.md",
+  "scenes": {
+    "REPLY_DETAIL": {
+      "viewport": "1280x800",
+      "theme": "dark",
+      "locale": "zh",
+      "badgeLabel": "推文专用",
+      "badgedItems": [
+        "ai-tweet-reply-high",
+        "ai-tweet-comment",
+        "twitter-reply-en"
+      ],
+      "unbadgedItems": [
+        "ai-tweet-reply-follow",
+        "cmqolx85u000x1fbggacvllkj"
+      ],
+      "injectedCharLength": 108,
+      "preservedLineBreak": true,
+      "wittyReplyUsedSession": true,
+      "hasMiddleDot": false,
+      "anyClippedOrWrapped": false
+    },
+    "POST_NEW": {
+      "viewport": "1280x800",
+      "theme": "light-host-page",
+      "locale": "zh",
+      "clickedItemId": "twitter-post-en",
+      "badgeLabel": "推文专用",
+      "emptyDraftBadges": [
+        "ai-hot-tweets",
+        "twitter-post-en"
+      ],
+      "filledDraftBadges": [],
+      "remakePassedSpark": false,
+      "remakeMode": "remake",
+      "remakeLang": "en",
+      "remakeEnableRank": false,
+      "hasMiddleDot": false
+    },
+    "POST_QUOTE": {
+      "viewport": "375x812",
+      "theme": "dark",
+      "locale": "zh",
+      "badgeLabel": "推文专用",
+      "docOverflow": false,
+      "outsideViewport": false,
+      "badgedItems": [
+        "ai-retweet",
+        "ai-quote-debate"
+      ],
+      "unbadgedItems": [
+        "ai-quote-summary",
+        "ai-quote-endorse"
+      ],
+      "failLoud402Toast": "OmniMux 额度不足，请充值后继续使用。",
+      "sessionFallbackCountOn402": 0,
+      "hasMiddleDot": false,
+      "measuredInnerWidth": 375,
+      "measuredInnerHeight": 812
+    }
+  },
+  "summary": {
+    "tweetWriterJobsSubmitted": 3,
+    "decideCallsObserved": 1,
+    "copilotLogEntriesRecorded": 4,
+    "allAssertionsPassed": true
+  }
+}

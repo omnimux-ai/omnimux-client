@@ -46,9 +46,12 @@ import {
   BRIDGE_CONFIG_PATH,
   BRIDGE_PATH,
   BRIDGE_COMPLETE_TEXT_METHOD,
+  BRIDGE_TWEET_WRITER_METHOD,
   BRIDGE_EVALUATE_DECISION_METHOD,
   BRIDGE_APPEND_COPILOT_LOG_METHOD,
   BRIDGE_TEXT_GENERATION_METHOD,
+  parseTweetWriterOutcome,
+  parseTweetWriterRequest,
 } from 'omnimux-browser/src/protocol.ts'
 import { BridgeClient, type BridgeState } from './bridge.ts'
 import { createRpc } from './rpc.ts'
@@ -1816,7 +1819,20 @@ async function ensureBridgeForGeneration(timeoutMs = 5000): Promise<void> {
     : 'Timed out connecting to dsh — make sure OmniMux is running and retry')
 }
 
-async function gatewayRpc(method: string, payload: unknown): Promise<unknown> {
+const TWEET_WRITER_RPC_TIMEOUT_MS = 95_000
+
+async function waitForBridgeCaps(timeoutMs = 2_000): Promise<BridgeCaps | null> {
+  if (caps !== null) return caps
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (caps !== null) return caps
+    if (bridge === null || !bridge.connected) return null
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  }
+  return caps
+}
+
+async function gatewayRpc(method: string, payload: unknown, options?: { timeoutMs?: number }): Promise<unknown> {
   if (rpc === null || bridge === null || !bridge.connected) {
     const zh = getUiLocale() === 'zh'
     // An unfilled pairing token is the dominant cause of a refused connection:
@@ -1831,7 +1847,7 @@ async function gatewayRpc(method: string, payload: unknown): Promise<unknown> {
       ? '未连接 dsh（请检查设置中的地址与 token）'
       : 'dsh is not connected (check the bridge address and token in Settings)')
   }
-  return rpc.request(method, payload)
+  return rpc.request(method, payload, options)
 }
 
 // ---- DSH instance / port switch listener ----
@@ -3250,6 +3266,65 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
         const first = sessionError instanceof Error ? sessionError.message : String(sessionError)
         const second = fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
         sendResponse({ ok: false, message: first === second ? first : `${first}；回退失败：${second}` })
+      }
+    })()
+    return true
+  } else if (m?.type === 'DSH_TWITTER_COPILOT_TWEET_WRITER') {
+    const rawPayload = (m as { payload?: unknown }).payload
+    void (async () => {
+      const zh = getUiLocale() === 'zh'
+      try {
+        await ensureBridgeForGeneration()
+      } catch (error) {
+        sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      const negotiated = await waitForBridgeCaps()
+      if (negotiated === null) {
+        sendResponse({
+          ok: true,
+          outcome: {
+            status: 'unavailable',
+            message: zh ? '桌面桥接握手尚未完成，请稍后重试。' : 'Desktop bridge handshake did not finish — please retry.',
+          },
+        })
+        return
+      }
+      if (negotiated.tweetWriter !== true) {
+        sendResponse({
+          ok: true,
+          outcome: {
+            status: 'unavailable',
+            message: zh
+              ? '当前桌面端版本不支持推文专用接口，请升级桌面应用后重试。'
+              : 'This OmniMux desktop version does not support Tweet AI yet — update the app and retry.',
+          },
+        })
+        return
+      }
+      const validRequest = parseTweetWriterRequest(rawPayload)
+      if (validRequest === undefined) {
+        sendResponse({
+          ok: false,
+          message: zh ? '推文专用接口请求参数无效' : 'Invalid Tweet AI request payload',
+        })
+        return
+      }
+      try {
+        const rawOutcome = await gatewayRpc(BRIDGE_TWEET_WRITER_METHOD, validRequest, {
+          timeoutMs: TWEET_WRITER_RPC_TIMEOUT_MS,
+        })
+        const outcome = parseTweetWriterOutcome(rawOutcome)
+        if (outcome === null) {
+          sendResponse({
+            ok: false,
+            message: zh ? '推文专用接口返回格式异常' : 'Invalid response from Tweet AI service',
+          })
+          return
+        }
+        sendResponse({ ok: true, outcome })
+      } catch (error) {
+        sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) })
       }
     })()
     return true

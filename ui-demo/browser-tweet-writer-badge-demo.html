@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>推特就地助手分流与角标演示</title>
+<style>
+  :root {
+    --page-bg: #f4f4f5;
+    --card-bg: #ffffff;
+    --card-border: #e4e4e7;
+    --text-primary: #18181b;
+    --text-secondary: #52525b;
+    --x-canvas-bg: #ffffff;
+    --x-canvas-border: #e4e4e7;
+    --x-tweet-text: #0f1419;
+    --x-tweet-sub: #536471;
+    --omnimux-motion-dur-fast: 140ms;
+    --omnimux-motion-dur-base: 200ms;
+    --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  body[data-theme="dark"] {
+    --page-bg: #09090b;
+    --card-bg: #121214;
+    --card-border: rgba(255, 255, 255, 0.12);
+    --text-primary: #f4f4f5;
+    --text-secondary: #a1a1aa;
+    --x-canvas-bg: #000000;
+    --x-canvas-border: #2f3336;
+    --x-tweet-text: #e7e9ea;
+    --x-tweet-sub: #71767b;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--page-bg);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 20px;
+    background: var(--card-bg);
+    border-bottom: 1px solid var(--card-border);
+  }
+
+  .toolbar__title {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .toolbar__controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .ctrl-btn {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid var(--card-border);
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .ctrl-btn[aria-pressed="true"] {
+    background: var(--text-primary);
+    color: var(--card-bg);
+    border-color: var(--text-primary);
+  }
+
+  .workspace {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    transition: max-width var(--omnimux-motion-dur-base) var(--omnimux-motion-ease-out);
+  }
+
+  body[data-viewport="narrow"] .workspace {
+    max-width: 375px;
+    padding: 12px;
+  }
+
+  .section-card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 14px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .section-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .section-card__title {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0;
+  }
+
+  .section-card__controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .three-col-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  body[data-viewport="narrow"] .compare-grid,
+  body[data-viewport="narrow"] .three-col-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  @media (max-width: 960px) {
+    .three-col-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 680px) {
+    .compare-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .x-surface {
+    background: var(--x-canvas-bg);
+    border: 1px solid var(--x-canvas-border);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .surface-label {
+    align-self: flex-start;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--x-tweet-sub);
+  }
+
+  .composer-preview {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--x-canvas-border);
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--x-tweet-text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .composer-preview__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--x-tweet-sub);
+  }
+
+  .composer-preview__text--filled {
+    color: var(--x-tweet-text);
+  }
+
+  .omnimux-copilot-anchor-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 9999px;
+    background: #18181b;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    flex-shrink: 0;
+  }
+
+  /* Production dropdown CSS parity with extension/src/content/twitter-copilot/styles.css */
+  .omnimux-copilot-dropdown {
+    width: 270px;
+    max-width: 100%;
+    background: #121214;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    padding: 6px;
+    color: #f3f4f6;
+  }
+
+  .omnimux-copilot-dropdown__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px 6px 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    margin-bottom: 4px;
+    gap: 8px;
+  }
+
+  .omnimux-copilot-dropdown__title {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .omnimux-copilot-dropdown__badge {
+    font-size: 10px;
+    font-weight: 500;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 1px 6px;
+    border-radius: 9999px;
+    line-height: 14px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .omnimux-copilot-dropdown__list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 2px 0;
+  }
+
+  .omnimux-copilot-menu-item {
+    display: flex;
+    flex-direction: column;
+    padding: 8px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    text-align: left;
+    outline: none;
+    width: 100%;
+    box-sizing: border-box;
+    transition: background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  }
+
+  .omnimux-copilot-menu-item:hover,
+  .omnimux-copilot-menu-item:focus-visible {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .omnimux-copilot-menu-item__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .omnimux-copilot-menu-item__name {
+    font-size: 13px;
+    font-weight: 600;
+    color: #ffffff;
+    line-height: 18px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .omnimux-copilot-menu-item__badge {
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 14px;
+    padding: 1px 6px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #fafafa;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .omnimux-copilot-menu-item__desc {
+    font-size: 11px;
+    color: #a1a1aa;
+    line-height: 15px;
+    margin-top: 2px;
+    white-space: normal;
+  }
+
+  .toast-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .omnimux-copilot-toast-preview {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 16px;
+    border-radius: 9999px;
+    background: #18181b;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    font-size: 13px;
+    font-weight: 500;
+    color: #ffffff;
+    max-width: 100%;
+  }
+
+  .omnimux-copilot-toast-preview[data-tone="success"] { color: #4ade80; }
+  .omnimux-copilot-toast-preview[data-tone="error"] { color: #f87171; }
+  .omnimux-copilot-toast-preview[data-tone="info"] { color: #ffffff; }
+
+  .injected-sample {
+    width: 100%;
+    border: 1px solid var(--x-canvas-border);
+    background: var(--x-canvas-bg);
+    color: var(--x-tweet-text);
+    border-radius: 10px;
+    padding: 12px;
+    font-size: 13px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+  }
+</style>
+</head>
+<body data-theme="dark" data-locale="zh" data-draft="empty" data-viewport="desktop">
+  <header class="toolbar">
+    <div class="toolbar__title">推特助手方案 A 分流与视觉角标演示</div>
+    <div class="toolbar__controls">
+      <button type="button" class="ctrl-btn" id="btn-theme-dark" aria-pressed="true">深色底</button>
+      <button type="button" class="ctrl-btn" id="btn-theme-light" aria-pressed="false">浅色底</button>
+      <button type="button" class="ctrl-btn" id="btn-locale-zh" aria-pressed="true">中文</button>
+      <button type="button" class="ctrl-btn" id="btn-locale-en" aria-pressed="false">English</button>
+      <button type="button" class="ctrl-btn" id="btn-vp-desktop" aria-pressed="true">桌面视口</button>
+      <button type="button" class="ctrl-btn" id="btn-vp-narrow" aria-pressed="false">窄屏 375px</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="section-card">
+      <div class="section-card__head">
+        <h2 class="section-card__title">1. 修改前后对比（以推文回帖助手为例）</h2>
+      </div>
+      <div class="compare-grid" id="compare-grid"></div>
+    </section>
+
+    <section class="section-card">
+      <div class="section-card__head">
+        <h2 class="section-card__title">2. 纳入方案 A 的三大场景菜单（含创作助手草稿动态显隐）</h2>
+        <div class="section-card__controls">
+          <button type="button" class="ctrl-btn" id="btn-draft-empty" aria-pressed="true">创作框为空（热帖复刻态）</button>
+          <button type="button" class="ctrl-btn" id="btn-draft-filled" aria-pressed="false">创作框有草稿（隐藏角标）</button>
+        </div>
+      </div>
+      <div class="three-col-grid" id="scenes-grid"></div>
+    </section>
+
+    <section class="section-card">
+      <div class="section-card__head">
+        <h2 class="section-card__title">3. 专用接口反馈与多段保留示例</h2>
+        <div class="section-card__controls">
+          <button type="button" class="ctrl-btn" data-toast-kind="loading" aria-pressed="true">加载态</button>
+          <button type="button" class="ctrl-btn" data-toast-kind="success" aria-pressed="false">成功填入</button>
+          <button type="button" class="ctrl-btn" data-toast-kind="auth" aria-pressed="false">未登录</button>
+          <button type="button" class="ctrl-btn" data-toast-kind="quota" aria-pressed="false">额度不足</button>
+          <button type="button" class="ctrl-btn" data-toast-kind="sim" aria-pressed="false">相似度拒稿</button>
+        </div>
+      </div>
+      <div class="toast-bar">
+        <div class="omnimux-copilot-toast-preview" id="toast-preview" data-tone="info"></div>
+      </div>
+      <div class="injected-sample" id="injected-sample"></div>
+    </section>
+  </main>
+
+<script>
+const GHOST_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" fill-rule="evenodd" stroke="none" aria-hidden="true"><path d="M11.6666 0.0318c-0.3531 0.1143 -0.4928 0.4573 -0.3938 0.9653c0.1626 0.8155 -0.0813 1.5877 -0.6757 2.1618c-0.315 0.3023 -0.6325 0.4852 -1.448 0.8383c-1.697 0.7316 -2.8808 1.5979 -3.869 2.835c-0.9806 1.2219 -1.6233 2.6775 -1.8951 4.2907c-0.1067 0.6427 -0.1372 1.0924 -0.1194 1.8494c0.0178 0.8536 0.0457 1.0644 0.348 2.6953c0.2591 1.3972 0.2185 2.4845 -0.1219 3.2085c-0.1575 0.3379 -0.3023 0.5386 -0.6529 0.9069c-0.3226 0.3404 -0.4623 0.5208 -0.5716 0.7367c-0.2871 0.5614 -0.2108 1.1559 0.2032 1.608c0.1956 0.2134 0.4141 0.3556 0.6732 0.442c0.1753 0.0584 0.2464 0.0686 0.5208 0.0686c0.4725 0.0025 0.63 -0.0508 1.2854 -0.4319c0.3861 -0.2236 0.5284 -0.2718 0.7977 -0.2744c0.1905 -0.0025 0.2312 0.0076 0.3556 0.0711c0.2032 0.1067 0.4192 0.3429 0.6071 0.6656c0.4649 0.7977 0.7316 1.0593 1.2676 1.2499c0.1753 0.061 0.2312 0.0686 0.5386 0.0686c0.3709 -0.0025 0.4979 -0.0279 0.8078 -0.1677c0.282 -0.127 0.5157 -0.3048 0.9349 -0.7113c0.4395 -0.4242 0.63 -0.5767 0.9196 -0.7189c0.4801 -0.2413 1.0669 -0.2591 1.5725 -0.0483c0.2794 0.1194 0.5284 0.3074 0.9857 0.7443c0.4573 0.4369 0.7291 0.6376 1.0263 0.7621c0.3861 0.1575 0.8459 0.1981 1.1965 0.0991c0.5513 -0.1524 0.8764 -0.4598 1.3743 -1.3032c0.1981 -0.3379 0.3963 -0.5487 0.597 -0.6427c0.127 -0.0584 0.1829 -0.0686 0.3658 -0.0686c0.2591 0.0025 0.3887 0.0457 0.7367 0.254c0.7367 0.4395 1.1813 0.5462 1.7249 0.4166c0.2921 -0.0711 0.4903 -0.1804 0.7011 -0.3938c0.3633 -0.3633 0.5132 -0.8459 0.409 -1.3286c-0.0788 -0.3734 -0.2236 -0.6021 -0.6961 -1.1025c-0.1677 -0.1778 -0.3582 -0.3963 -0.4217 -0.4877c-0.1702 -0.2363 -0.3379 -0.6097 -0.4293 -0.9501c-0.0788 -0.2972 -0.0788 -0.2998 -0.0788 -0.9704c-0.0025 -0.7469 0.0229 -1.0111 0.1778 -1.8164c0.094 -0.4903 0.2134 -1.2499 0.2693 -1.702c0.0203 -0.1804 0.033 -0.5792 0.033 -1.1305c-0.0025 -0.9044 -0.0152 -1.0695 -0.155 -1.8291c-0.4928 -2.6979 -2.106 -4.974 -4.4532 -6.2899c-0.5843 -0.3277 -0.6808 -0.4623 -0.7926 -1.1203c-0.0737 -0.4344 -0.1524 -0.7062 -0.3023 -1.0187c-0.5055 -1.0593 -1.5471 -2.0323 -2.5531 -2.3803c-0.249 -0.0864 -0.6198 -0.1092 -0.8002 -0.0508ZM7.4242 11.5396A0.9526 0.9526 0 0 1 9.3295 11.5396L9.3295 14.0037A0.9526 0.9526 0 0 1 7.4242 14.0037ZM14.6388 11.5396A0.9526 0.9526 0 0 1 16.5441 11.5396L16.5441 14.0037A0.9526 0.9526 0 0 1 14.6388 14.0037Z"/></svg>`;
+
+const MENUS = {
+  REPLY_DETAIL: {
+    zh: '推文回帖助手',
+    en: 'Tweet Reply Copilot',
+    items: [
+      { id: 'ai-tweet-reply-high', name: '高赞神评生成', nameEn: 'High-Praise Tweet Reply', desc: '提供增量信息与强烈共鸣，抢占热门推文评论前排吸粉', descEn: 'Deliver information delta and resonance to win top spots', dedicated: true },
+      { id: 'ai-tweet-comment', name: '专业深度探讨', nameEn: 'Professional Discussion', desc: '输出结构化干货与技术见解，塑造专家人设', descEn: 'Provide structured domain knowledge and technical analysis', dedicated: true },
+      { id: 'ai-tweet-reply-follow', name: '同行互关建联', nameEn: 'Peer Networking Reply', desc: '真诚得体的同行破冰互动，拉近距离促进互相关注', descEn: 'Authentic peer connection to foster mutual follow', dedicated: false },
+      { id: 'cmqolx85u000x1fbggacvllkj', name: '机智幽默回怼', nameEn: 'Witty Comeback', desc: '面对争议性推文或抬杠评论，用高级幽默机智反击化解尴尬', descEn: 'Smart, comedic counter-arguments to disarm bad takes', dedicated: false },
+      { id: 'twitter-reply-en', name: '地道英文评论', nameEn: 'Native English Comment', desc: '采用海外本土日常俚语与自然表达，拒绝生硬机翻', descEn: 'Casual, idiomatic native English comment for X', dedicated: true },
+    ],
+  },
+  POST_NEW: {
+    zh: '推特创作助手',
+    en: 'Tweet Composer Copilot',
+    items: [
+      { id: 'ai-hot-tweets', name: '爆款推文复刻', nameEn: 'Rewrite Viral Tweet', desc: '提炼底层逻辑与吸睛钩子，创作高传播原创推文', descEn: 'Extract hooks and recreate high-engagement viral tweets', dedicatedWhenNoDraft: true },
+      { id: 'ai-tweet-threads', name: '行业长推串 (Threads)', nameEn: 'Thread Breakdown', desc: '将长篇经验或复杂见解拆解为序号连贯的推文连载总览', descEn: 'Break down complex knowledge into a structured thread', dedicated: false },
+      { id: 'ai-tweet-insight', name: '金句观点提炼', nameEn: 'Sharp Insights', desc: '将冗长思路提炼成短小精悍、发人深省的独立金句', descEn: 'Distill raw ideas into quotable one-liners', dedicated: false },
+      { id: 'ai-tweet-imitation', name: '热点借势发帖', nameEn: 'Trending Topic Post', desc: '紧跟当下热门话题与趋势，结合自身定位借势发帖', descEn: 'Ride breaking trends with a distinct personal viewpoint', dedicated: false },
+      { id: 'twitter-post-en', name: '地道英文原创', nameEn: 'Global English Tweet', desc: '采用海外本土日常俚语与极简表达，创作原生英文推文', descEn: 'Authentic casual English tweet for global tech X', dedicatedWhenNoDraft: true },
+    ],
+  },
+  POST_QUOTE: {
+    zh: '引用转发助手',
+    en: 'Quote Retweet Copilot',
+    items: [
+      { id: 'ai-retweet', name: '增量视角补充', nameEn: 'Value-Add Retweet', desc: '对被引用的推文补充一线实战数据、案例或延伸论点', descEn: 'Add unique perspectives or contrast to quote retweets', dedicated: true },
+      { id: 'ai-quote-summary', name: '核心要点提炼', nameEn: 'Executive Summary', desc: '提炼被引用推文的 2 到 3 个精髓结论，帮粉丝快速消化', descEn: 'Summarize key takeaways from the quoted tweet', dedicated: false },
+      { id: 'ai-quote-debate', name: '批判碰撞探讨', nameEn: 'Constructive Contrast', desc: '礼貌提出不同视角或反直觉前提，激发受众深度讨论', descEn: 'Present a counter-intuitive trade-off to spark debate', dedicated: true },
+      { id: 'ai-quote-endorse', name: '真诚背书推荐', nameEn: 'Endorse & Amplify', desc: '诚恳推崇原作者的优质发现或产品，沉淀人脉社交资产', descEn: 'Genuinely endorse and amplify the original creator', dedicated: false },
+    ],
+  },
+};
+
+const TOASTS = {
+  loading: { tone: 'info', zh: 'AI 正在调用推文专用引擎生成：高赞神评生成...', en: 'Generating via Tweet AI: High-Praise Tweet Reply...' },
+  success: { tone: 'success', zh: '已填入推文输入框，请复核后点击发帖！', en: 'Filled into the tweet box — review, then hit Post.' },
+  auth: { tone: 'error', zh: '请先登录 OmniMux 账号并在设置中启用调用密钥。', en: 'Sign in to OmniMux and enable your API key in Settings first.' },
+  quota: { tone: 'error', zh: 'OmniMux 额度不足，请充值后继续使用推文专用接口。', en: 'Insufficient OmniMux credits for Tweet AI generation.' },
+  sim: { tone: 'error', zh: '复刻草稿与原帖过于接近，未通过原创度检查，请更换热帖或先写草稿。', en: 'Draft was too close to the source post. Try another trending post or enter your own draft.' },
+};
+
+let state = {
+  theme: 'dark',
+  locale: 'zh',
+  draft: 'empty',
+  viewport: 'desktop',
+  toastKind: 'loading',
+};
+
+function renderMenuCard(sceneKey, showBadges, showComposerBar) {
+  const menu = MENUS[sceneKey];
+  const locale = state.locale;
+  const hasDraft = state.draft === 'filled';
+  const badgeLabel = locale === 'en' ? 'Tweet AI' : '推文专用';
+  const title = locale === 'en' ? menu.en : menu.zh;
+  const rows = menu.items.map((item) => {
+    const isDedicated = Boolean(item.dedicated || (item.dedicatedWhenNoDraft && !hasDraft));
+    const badgeHtml = showBadges && isDedicated
+      ? `<span class="omnimux-copilot-menu-item__badge">${badgeLabel}</span>`
+      : '';
+    return `
+      <button type="button" class="omnimux-copilot-menu-item">
+        <div class="omnimux-copilot-menu-item__head">
+          <span class="omnimux-copilot-menu-item__name">${locale === 'en' ? item.nameEn : item.name}</span>
+          ${badgeHtml}
+        </div>
+        <span class="omnimux-copilot-menu-item__desc">${locale === 'en' ? item.descEn : item.desc}</span>
+      </button>
+    `;
+  }).join('');
+
+  const composerBar = showComposerBar
+    ? `<div class="composer-preview">
+         <span class="composer-preview__text ${hasDraft ? 'composer-preview__text--filled' : ''}">
+           ${hasDraft
+             ? (locale === 'en' ? 'Draft: Why multi-agent demos fail without checks' : '草稿：大多数多 Agent 演示失败是因为缺少验证环节')
+             : (locale === 'en' ? 'What is happening?! (empty draft)' : '有什么新鲜事？（发帖框为空）')}
+         </span>
+         <span class="omnimux-copilot-anchor-btn">${GHOST_SVG}</span>
+       </div>`
+    : '';
+
+  return `
+    ${composerBar}
+    <div class="omnimux-copilot-dropdown">
+      <div class="omnimux-copilot-dropdown__header">
+        <div class="omnimux-copilot-dropdown__title">
+          ${GHOST_SVG}
+          <span>${title}</span>
+        </div>
+        <span class="omnimux-copilot-dropdown__badge">OmniMux AI</span>
+      </div>
+      <div class="omnimux-copilot-dropdown__list">${rows}</div>
+    </div>
+  `;
+}
+
+function render() {
+  document.body.setAttribute('data-theme', state.theme);
+  document.body.setAttribute('data-locale', state.locale);
+  document.body.setAttribute('data-draft', state.draft);
+  document.body.setAttribute('data-viewport', state.viewport);
+
+  const compare = document.getElementById('compare-grid');
+  compare.innerHTML = `
+    <div class="x-surface">
+      <div class="surface-label">${state.locale === 'en' ? 'Before: no route badge' : '修改前：无法区分专用接口与本地模型'}</div>
+      ${renderMenuCard('REPLY_DETAIL', false, false)}
+    </div>
+    <div class="x-surface">
+      <div class="surface-label">${state.locale === 'en' ? 'After: Tweet AI badges mark dedicated routes' : '修改后：推文专用角标标识已分流项'}</div>
+      ${renderMenuCard('REPLY_DETAIL', true, false)}
+    </div>
+  `;
+
+  const scenes = document.getElementById('scenes-grid');
+  scenes.innerHTML = `
+    <div class="x-surface">
+      <div class="surface-label">REPLY_DETAIL</div>
+      ${renderMenuCard('REPLY_DETAIL', true, false)}
+    </div>
+    <div class="x-surface">
+      <div class="surface-label">POST_NEW</div>
+      ${renderMenuCard('POST_NEW', true, true)}
+    </div>
+    <div class="x-surface">
+      <div class="surface-label">POST_QUOTE</div>
+      ${renderMenuCard('POST_QUOTE', true, false)}
+    </div>
+  `;
+
+  const toastMeta = TOASTS[state.toastKind];
+  const toastEl = document.getElementById('toast-preview');
+  toastEl.setAttribute('data-tone', toastMeta.tone);
+  toastEl.textContent = state.locale === 'en' ? toastMeta.en : toastMeta.zh;
+
+  const sampleEl = document.getElementById('injected-sample');
+  sampleEl.textContent = state.locale === 'en'
+    ? 'Multi-paragraph output preserved verbatim:\n\n1. Cheap models save token cost on simple extraction, not on edge-case recovery.\n\n2. One rework loop wipes out an entire month of token savings.'
+    : '保留多段输出示例（不受旧版 120 字单段截断限制）：\n\n前提是交付质量真的稳定。很多团队算账只看单次 token 单价，没把复杂边界漏检带来的返工成本算进去。\n\n在 B2B 交付里，一次客诉和人工兜底的工时，往往比省下来的模型差价贵出好几倍。';
+}
+
+document.getElementById('btn-theme-dark').addEventListener('click', () => {
+  state.theme = 'dark';
+  document.getElementById('btn-theme-dark').setAttribute('aria-pressed', 'true');
+  document.getElementById('btn-theme-light').setAttribute('aria-pressed', 'false');
+  render();
+});
+document.getElementById('btn-theme-light').addEventListener('click', () => {
+  state.theme = 'light';
+  document.getElementById('btn-theme-dark').setAttribute('aria-pressed', 'false');
+  document.getElementById('btn-theme-light').setAttribute('aria-pressed', 'true');
+  render();
+});
+document.getElementById('btn-locale-zh').addEventListener('click', () => {
+  state.locale = 'zh';
+  document.getElementById('btn-locale-zh').setAttribute('aria-pressed', 'true');
+  document.getElementById('btn-locale-en').setAttribute('aria-pressed', 'false');
+  render();
+});
+document.getElementById('btn-locale-en').addEventListener('click', () => {
+  state.locale = 'en';
+  document.getElementById('btn-locale-zh').setAttribute('aria-pressed', 'false');
+  document.getElementById('btn-locale-en').setAttribute('aria-pressed', 'true');
+  render();
+});
+document.getElementById('btn-vp-desktop').addEventListener('click', () => {
+  state.viewport = 'desktop';
+  document.getElementById('btn-vp-desktop').setAttribute('aria-pressed', 'true');
+  document.getElementById('btn-vp-narrow').setAttribute('aria-pressed', 'false');
+  render();
+});
+document.getElementById('btn-vp-narrow').addEventListener('click', () => {
+  state.viewport = 'narrow';
+  document.getElementById('btn-vp-desktop').setAttribute('aria-pressed', 'false');
+  document.getElementById('btn-vp-narrow').setAttribute('aria-pressed', 'true');
+  render();
+});
+document.getElementById('btn-draft-empty').addEventListener('click', () => {
+  state.draft = 'empty';
+  document.getElementById('btn-draft-empty').setAttribute('aria-pressed', 'true');
+  document.getElementById('btn-draft-filled').setAttribute('aria-pressed', 'false');
+  render();
+});
+document.getElementById('btn-draft-filled').addEventListener('click', () => {
+  state.draft = 'filled';
+  document.getElementById('btn-draft-empty').setAttribute('aria-pressed', 'false');
+  document.getElementById('btn-draft-filled').setAttribute('aria-pressed', 'true');
+  render();
+});
+document.querySelectorAll('[data-toast-kind]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.toastKind = btn.getAttribute('data-toast-kind');
+    document.querySelectorAll('[data-toast-kind]').forEach((b) => {
+      b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+    });
+    render();
+  });
+});
+
+render();
+</script>
+</body>
+</html>

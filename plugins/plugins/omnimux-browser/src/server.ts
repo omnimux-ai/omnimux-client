@@ -26,6 +26,7 @@ import type { BrowserHostApi } from './host-api.ts'
 import {
   BRIDGE_FETCH_MEDIA_METHOD,
   BRIDGE_COMPLETE_TEXT_METHOD,
+  BRIDGE_TWEET_WRITER_METHOD,
   BRIDGE_EVALUATE_DECISION_METHOD,
   BRIDGE_APPEND_COPILOT_LOG_METHOD,
   BRIDGE_INJECT_BROWSER_SNAPSHOT_METHOD,
@@ -40,6 +41,7 @@ import {
   TEXT_GENERATION_MAX_OPTION_CHARS,
   parseBridgeFrame,
   parseTextGenerationRequest,
+  parseTweetWriterRequest,
   type BridgeFrame,
   type BridgeCaps,
   type ClientFrame,
@@ -50,6 +52,8 @@ import {
   type ProducedMediaRequest,
   type TextGenerationRequest,
   type ToolErrorCode,
+  type TweetWriterOutcome,
+  type TweetWriterRequest,
 } from './protocol.ts'
 import { fetchMediaBytes } from './media-fetch.ts'
 import { parseImageAssetPayload } from './image-assets.ts'
@@ -155,6 +159,8 @@ export interface BridgeServerDeps {
   pinTextGeneration?: (request: TextGenerationRequest) => Promise<void>
   /** Unary Hub text completion; never a session submission receipt. */
   completeText?: (request: { prompt: string; system: string; model?: string; maxTokens: number; signal: AbortSignal }) => Promise<unknown>
+  /** Dedicated X tweet remake/reply service for {@link BRIDGE_TWEET_WRITER_METHOD}. */
+  tweetWriter?: (request: TweetWriterRequest, ctx: { signal: AbortSignal }) => Promise<TweetWriterOutcome>
   /** One Jev choice decision for {@link BRIDGE_EVALUATE_DECISION_METHOD}. */
   evaluateDecision?: (
     args: { state: string; choices: Record<string, string>; instructions: string },
@@ -600,6 +606,58 @@ export class BridgeServer {
       }
       return
     }
+    if (frame.method === BRIDGE_TWEET_WRITER_METHOD) {
+      const request = parseTweetWriterRequest(frame.payload)
+      if (request === undefined) {
+        sendFrame(conn.ws, {
+          t: 'rpc.result',
+          id: frame.id,
+          ok: false,
+          error: {
+            code: 'bad-request',
+            message: 'mode, lang and bounded sourceText are required; URL scraping and extra fields are forbidden',
+          },
+        })
+        return
+      }
+      if (!this.deps.tweetWriter) {
+        sendFrame(conn.ws, {
+          t: 'rpc.result',
+          id: frame.id,
+          ok: true,
+          result: { status: 'unavailable', message: 'Tweet writer service unavailable' } satisfies TweetWriterOutcome,
+        })
+        return
+      }
+      const deadline = new AbortController()
+      const signal = AbortSignal.any([conn.abort.signal, deadline.signal])
+      const timer = setTimeout(() => deadline.abort(new Error('Tweet writer timed out')), TWEET_WRITER_TIMEOUT_MS)
+      let onAbort: (() => void) | undefined
+      try {
+        signal.throwIfAborted()
+        const aborted = new Promise<never>((_resolve, reject) => {
+          onAbort = () => reject(signal.reason)
+          signal.addEventListener('abort', onAbort, { once: true })
+          if (signal.aborted) onAbort()
+        })
+        const outcome = await Promise.race([this.deps.tweetWriter(request, { signal }), aborted])
+        sendFrame(conn.ws, { t: 'rpc.result', id: frame.id, ok: true, result: outcome })
+      } catch (error: unknown) {
+        let outcome: TweetWriterOutcome
+        if (conn.abort.signal.aborted) {
+          outcome = { status: 'cancelled' }
+        } else if (deadline.signal.aborted) {
+          outcome = { status: 'timeout', message: '推文生成超时，请稍后重试' }
+        } else {
+          outcome = { status: 'failed', message: error instanceof Error ? error.message : String(error) }
+        }
+        sendFrame(conn.ws, { t: 'rpc.result', id: frame.id, ok: true, result: outcome })
+      } finally {
+        clearTimeout(timer)
+        if (onAbort) signal.removeEventListener('abort', onAbort)
+      }
+      return
+    }
     if (frame.method === BRIDGE_EVALUATE_DECISION_METHOD) {
       const args = parseDecisionArgs(frame.payload)
       if (args === undefined) {
@@ -882,6 +940,9 @@ function optionalCompletionModel(value: unknown): string | undefined | null {
 
 /** Decision budget for {@link BRIDGE_EVALUATE_DECISION_METHOD}; callers fall back to rules past it. */
 export const DECISION_TIMEOUT_MS = 3_000
+
+/** End-to-end host budget for {@link BRIDGE_TWEET_WRITER_METHOD}. */
+export const TWEET_WRITER_TIMEOUT_MS = 90_000
 
 /** Bounded `{state, choices, instructions}` for one Jev choice decision. */
 export function parseDecisionArgs(payload: unknown):
