@@ -49,11 +49,11 @@ test('Harness step admission exposes the 5 task tools only to the foreground own
     [task.id, { bot, task: { id: 't1', sessionId: task.id, title: 'Proofreading' } }],
   ])
   const scopesRuntime = mountBotAgentScopes({
-    on: root.on.bind(root), agents: { list: () => agents }, logger: { warn: (_message, cause) => { throw cause } },
+    on: (event, listener) => root.on(event, listener), agents: { list: () => agents }, logger: { warn: (_message, cause) => { throw cause } },
   }, id => owners.get(id))
   const tasksRuntime = createBotTasksService({
     tools: root.tools,
-    on: root.on.bind(root),
+    on: (event, listener) => root.on(event, listener),
     agents: { get: id => agents.find(a => a.id === id), list: () => agents },
     sessions: { get: () => undefined },
     sessionQuery: { observeSession: async () => { throw new Error('unused') } },
@@ -61,7 +61,7 @@ test('Harness step admission exposes the 5 task tools only to the foreground own
     logger: { warn: (_message, cause) => { throw cause } },
   }, {
     dshHome: '',
-    getState: () => ({ bots: { [bot.id]: bot }, rooms: {} }),
+    getState: () => ({ bots: { bot }, rooms: {} }),
     commitState: async () => {},
     ownerOf: id => owners.get(id),
     botOf: id => (id === bot.id ? bot : undefined),

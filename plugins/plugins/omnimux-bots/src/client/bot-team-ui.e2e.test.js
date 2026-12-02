@@ -1184,8 +1184,9 @@ test('TaskHeaderBar and TaskActionDock render nothing for project sessions, port
   // 5. sendTask error restores draft; retry succeeds
   const followUpInput = popover.querySelector('input[placeholder="输入追问或纠偏指令"]')
   const setInputVal = (el, val) => {
-    const setter = Object.getOwnPropertyDescriptor(h.dom.window.HTMLInputElement.prototype, 'value').set
-    setter.call(el, val)
+    const prev = el.value
+    el.value = val
+    if (el._valueTracker) el._valueTracker.setValue(prev === val ? `${val}__reset` : prev)
     el.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
   }
   await h.act(async () => { setInputVal(followUpInput, '补充成本对比') })
@@ -1346,8 +1347,14 @@ test('DSH bindInjectSources strips hooks: TaskHeaderBar, TaskActionDock, and Bot
   })
 
   const slotEntries = []
+  const zhLocaleMap = new Map(Object.entries(h.ui.zh))
+  const enLocaleMap = new Map(Object.entries(h.ui.en))
+  const translateWithMap = (key, params = {}) => {
+    const paramMap = new Map(Object.entries(params ?? {}))
+    return String(zhLocaleMap.get(key) ?? enLocaleMap.get(key) ?? key).replace(/\{(\w+)\}/g, (_, k) => paramMap.get(k) ?? '')
+  }
   const fakeLocale = {
-    bind: () => (key, params = {}) => String(h.ui.zh[key] ?? h.ui.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? ''),
+    bind: () => translateWithMap,
     register: () => () => {},
     subscribe: () => () => {},
   }
@@ -1423,18 +1430,17 @@ test('DSH bindInjectSources strips hooks: TaskHeaderBar, TaskActionDock, and Bot
     const keyedSources = face?.keyedHooks
     if (sources === undefined && keyedSources === undefined) return face
     const { hooks: _hooks, keyedHooks: _keyedHooks, ...rest } = face
-    const bound = { ...rest }
-    for (const [name, source] of Object.entries(sources ?? {})) {
-      const hookName = `use${name[0].toUpperCase()}${name.slice(1)}`
-      bound[hookName] = selector => {
+    const hookEntries = Object.entries(sources ?? {}).map(([name, source]) => [
+      `use${name.charAt(0).toUpperCase()}${name.slice(1)}`,
+      selector => {
         const snap = h.React.useSyncExternalStore(source.subscribe, source.getSnapshot)
         return typeof selector === 'function' ? selector(snap) : snap
-      }
-    }
-    return bound
+      },
+    ])
+    return { ...rest, ...Object.fromEntries(hookEntries) }
   }
 
-  const translate = (key, params = {}) => String(h.ui.zh[key] ?? h.ui.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '')
+  const translate = translateWithMap
 
   function SlotHarnessApp() {
     const useSessionStatus = sel => sel(h.React.useSyncExternalStore(h.statusStore.subscribe, h.statusStore.getSnapshot))
@@ -1506,9 +1512,10 @@ test('DSH bindInjectSources strips hooks: TaskHeaderBar, TaskActionDock, and Bot
 
   const followUpInput = popover.querySelector('input[placeholder="输入追问或纠偏指令"]')
   assert.ok(followUpInput, 'sendTask follow-up input must render when hooks is stripped by bindInjectSources')
-  const setter = Object.getOwnPropertyDescriptor(h.dom.window.HTMLInputElement.prototype, 'value').set
   await h.act(async () => {
-    setter.call(followUpInput, 'DSH runtime follow-up')
+    const prev = followUpInput.value
+    followUpInput.value = 'DSH runtime follow-up'
+    if (followUpInput._valueTracker) followUpInput._valueTracker.setValue(prev === 'DSH runtime follow-up' ? 'DSH runtime follow-up__reset' : prev)
     followUpInput.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
   })
   const sendBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '发送指令')
@@ -1664,9 +1671,10 @@ test('stale async rejections from a previous Bot/session never leak error, draft
   const popover = h.dom.window.document.body.querySelector('.omx-task-popover')
   const followUpInput = popover.querySelector('input[placeholder="输入追问或纠偏指令"]')
   assert.ok(followUpInput)
-  const setter = Object.getOwnPropertyDescriptor(h.dom.window.HTMLInputElement.prototype, 'value').set
   await h.act(async () => {
-    setter.call(followUpInput, 'Leaked draft?')
+    const prev = followUpInput.value
+    followUpInput.value = 'Leaked draft?'
+    if (followUpInput._valueTracker) followUpInput._valueTracker.setValue(prev === 'Leaked draft?' ? 'Leaked draft?__reset' : prev)
     followUpInput.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
   })
   const sendBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '发送指令')
@@ -1798,9 +1806,10 @@ test('synchronous rapid double-clicks before React re-render dispatch at most 1 
   const popover = h.dom.window.document.body.querySelector('.omx-task-popover')
   const followUpInput = popover.querySelector('input[placeholder="输入追问或纠偏指令"]')
   assert.ok(followUpInput, 'sendTask follow-up input must render when hooks is stripped by bindInjectSources')
-  const setter = Object.getOwnPropertyDescriptor(h.dom.window.HTMLInputElement.prototype, 'value').set
   await h.act(async () => {
-    setter.call(followUpInput, 'Once only')
+    const prev = followUpInput.value
+    followUpInput.value = 'Once only'
+    if (followUpInput._valueTracker) followUpInput._valueTracker.setValue(prev === 'Once only' ? 'Once only__reset' : prev)
     followUpInput.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
   })
   const sendBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '发送指令')

@@ -123,7 +123,9 @@ function fixture() {
         const { sessionId, cwd } = input
         assert.equal(input.workspaceId, undefined)
         assert.equal(cwd, directory)
-        assert.ok(state.allowDirectProvision || Object.values(state.saved.operations).some(op => op.sessionId === sessionId && op.stage === 'provisioning'))
+        if (!state.allowDirectProvision) {
+          assert.ok(Object.values(state.saved.operations).some(op => op.sessionId === sessionId && op.stage === 'provisioning'))
+        }
         assert.ok(!state.persisted.has(sessionId))
         state.calls.push(['create', sessionId])
         if (state.replaceIdentity) return { sessionId: 'other-native-session' }
@@ -545,8 +547,8 @@ test('a client disconnect after admission starts cannot cancel work or duplicate
 
 test('a Bot start-task tool is scoped, authority-bound, idempotent, and disposed on close', async t => {
   const { state, runtime } = await makeRuntime(t)
-  state.allowDirectProvision = true
   const foreground = await runtime.run(newBot)
+  state.allowDirectProvision = true
   const agent = state.controllers.get(foreground.sessionId)
   const [prompt] = agent.prompts
   assert.match(prompt.text({ session: agent.session }), /内容运营/u)
@@ -561,17 +563,19 @@ test('a Bot start-task tool is scoped, authority-bound, idempotent, and disposed
   const first = await definition.execute(args, exec)
   assert.equal(typeof first, 'string')
   assert.match(first, /镜头交接/u)
-  assert.equal(await definition.execute(args, exec), first)
+  assert.deepEqual(await definition.execute(args, exec), first)
   const tasks = runtime.snapshot().tasks.filter(task => task.botId === foreground.botId)
   assert.equal(tasks.length, 1)
   const task = tasks[0]
   const taskAgent = state.controllers.get(task.sessionId)
+  assert.deepEqual([...taskAgent.tools.keys()], [])
   assert.equal(options.when({ agent: taskAgent }), false)
   assert.match([...taskAgent.prompts][0].text({ session: taskAgent.session }), /镜头交接/u)
   assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
   await assert.rejects(runtime.run(newTask(foreground.botId, { requestId: 'tool:reserved' })), { code: 'invalid' })
   await runtime.close()
   assert.equal(state.closes, 1)
+  assert.equal(agent.tools.size, 0)
   assert.equal(state.rootTools.size, 0)
   assert.equal(taskAgent.prompts.size, 0)
   for (const handlers of state.handlers.values()) assert.equal(handlers.size, 0)
@@ -580,7 +584,6 @@ test('a Bot start-task tool is scoped, authority-bound, idempotent, and disposed
 test('fg-handoff migrates createBot operations, allowSeeded supports cold forked sessions, peer ask_back yields cleanly, and startTask SIGKILL replays brief', async t => {
   const model = fixture()
   const { state, ctx } = model
-  state.allowDirectProvision = true
   let forkSeq = 0
   ctx.sessionController.fork = async ({ sessionId }) => {
     const src = state.live.get(sessionId) ?? state.persisted.get(sessionId)
@@ -625,6 +628,7 @@ test('fg-handoff migrates createBot operations, allowSeeded supports cold forked
   // 1. Create Main & Worker Bots via runtime.run (populates state.operations)
   const mainBot = await runtime.run({ action: 'createBot', requestId: 'cb-main', name: 'MainBot', workspaceId: 'workspace-fixture' })
   const workerBot = await runtime.run({ action: 'createBot', requestId: 'cb-worker', name: 'WorkerBot', workspaceId: 'workspace-fixture' })
+  state.allowDirectProvision = true
 
   // 2. Manual POST /omnimux/bots/fg-handoff on a created Bot (P6B1) -> succeeds and allows send on cold forked foreground
   const fgHandoff = await runtime.handleHttpRequest({
@@ -800,7 +804,6 @@ test('fg-handoff migrates createBot operations, allowSeeded supports cold forked
 test('stopBot and deleteBot do not self-deadlock on serialize when cascade-stopping parked child works on another Bot', async t => {
   const model = fixture()
   const { state, ctx } = model
-  state.allowDirectProvision = true
   const originalOn = ctx.on
   ctx.on = (event, listener, opts) => {
     const dispose = originalOn(event, listener)
@@ -831,6 +834,7 @@ test('stopBot and deleteBot do not self-deadlock on serialize when cascade-stopp
   const mainBot = await runtime.run({ action: 'createBot', requestId: 'dl-main', name: 'MainBot', workspaceId: 'workspace-fixture' })
   const callerA = await runtime.run({ action: 'createBot', requestId: 'dl-caller-a', name: 'CallerA', workspaceId: 'workspace-fixture' })
   const workerB = await runtime.run({ action: 'createBot', requestId: 'dl-worker-b', name: 'WorkerB', workspaceId: 'workspace-fixture' })
+  state.allowDirectProvision = true
 
   const startTaskDef = state.rootTools.get('omnimux_bot_start_task').definition
   const delegateDef = state.rootTools.get('omnimux_bot_delegate').definition

@@ -155,3 +155,22 @@
 
 1. **若宿主门禁或 DSH 适配假设失效**：在工作树执行 `corepack pnpm --dir plugins run check:boundaries`、`verify:tools`、`test:agent-tools`、`verify:licenses`、`verify:plugin-load` 或隔离桌面 `verify-desktop-acceptance.mjs` 时，任一工具声明、边界约束、C16 默认模型还原或 D1/D4 协作用例失败（如默认模型被改写、便签触发额外唤醒或 `ask_back` 提前结案），即证伪对应假设，须立即停止推进后续里程碑并修正宿主桥或回退逻辑。
 2. **若演示/规格或隐私隔离假设失效**：运行 `node ui-demo/bots-projects/build.mjs --verify-vendor`、`model.test.mjs`、`copy-lint.mjs`、`ui-gate.mjs` 或 Playwright 交互走查时，出现 vendor 哈希漂移、非法 `--dsw-*` Token、中点 `·`、横向溢出、控制台错误、`realBeyond` 软链逃逸或隐私泄漏，即证伪当前设计已达标，必须回修实现与演示并重验至全绿。
+
+---
+
+## 旧标准变更
+
+以下 2 条既有具名测试用例因本规格 §3.1 已批准的 M2 `omnimux_bot_start_task` 契约演进（返回值由 `{ botId, taskId, sessionId }` 切换为结构化文本摘要加 `output: { schema, render }`，以及后台任务 5 工具统一收口至 `createBotTasksService` 并对前台会话可见）而同步更新断言，原有作用域隔离、幂等性、权限校验与关闭释放约束全部保留：
+
+- `plugins/plugins/omnimux-bots/src/host/scope.test.js` :: `Harness step admission exposes the start tool only to the foreground owner`
+  - 原断言：`assert.deepEqual(await names(foreground), ['omnimux_bot_start_task'])`（仅 1 个启动工具）。
+  - 变更理由：M2 交付后台任务 5 工具闭环（`omnimux_bot_start_task`、`omnimux_bot_task_send`、`omnimux_bot_task_stop`、`omnimux_bot_task_list`、`omnimux_bot_task_read`），全部挂入 `createBotTasksService` 且仅对前台会话暴露。
+  - 新期望证据：更名为 `Harness step admission exposes the 5 task tools only to the foreground owner`，断言 `names(foreground)` 精确等于上述 5 个工具，`[child, task, other]` 仍返回 `[]`，`root.tools.schemas().length === 5`，关闭后全部清空。
+- `plugins/plugins/omnimux-bots/src/host/index.test.js` :: `a Bot start-task tool is scoped, authority-bound, idempotent, and disposed on close`
+  - 原断言：`assert.equal(first.botId, foreground.botId)` 与 `runtime.run(newTask(first.botId, ...))`。
+  - 变更理由：按 §3.1 将 `omnimux_bot_start_task` 返回值从对象切换为结构化文本摘要，故字符串不存在 `.botId` 属性。
+  - 新期望证据：保留 `assert.deepEqual(await definition.execute(args, exec), first)`、`assert.deepEqual([...taskAgent.tools.keys()], [])` 与 `assert.equal(agent.tools.size, 0)`，并新增断言 `typeof first === 'string'`、`/镜头交接/u` 匹配、`runtime.snapshot().tasks` 仅新增 1 条属于 `foreground.botId` 的任务、`options.when({ agent: taskAgent }) === false`、`state.rootTools.size === 0` 与 `newTask(foreground.botId, { requestId: 'tool:reserved' })` 拒收 `{ code: 'invalid' }`。
+- `plugins/plugins/omnimux-bots/src/client/bot-team-ui.e2e.test.js` :: `5-tab BotInspector switches tabs, honors M4/M5/M6 placeholders, protects Main Bot deletion, and deletes via ConfirmModal`
+  - 原断言：`assert.match(h.container.textContent, /M2 阶段接入/)`（M1 阶段尚未交付 M2 任务控制面板时的诚实占位文案）。
+  - 变更理由：M2 已正式交付 `BotInspector` Tasks 标签页真实任务控制面板并移除 `M2 阶段接入` 占位文案。
+  - 新期望证据：断言 Tasks 标签页展示 `/分镜评审/`、`/活跃任务/`、`/查看报告/` 且 `h.container.textContent.includes('M2 阶段接入') === false`，M4/M5/M6 占位与主 Bot 删改保护断言完整保留。
