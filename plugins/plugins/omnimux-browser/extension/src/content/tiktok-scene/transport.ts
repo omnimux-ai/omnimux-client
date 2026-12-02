@@ -14,6 +14,7 @@
 import { TIKTOK_RUNTIME_MESSAGE } from './messages.ts'
 import type { TiktokAction } from './copy.ts'
 import type { ExportOutcome } from '../../background/media-export.ts'
+import { isExtensionContextInvalidated } from '../../shared/extension-context.ts'
 
 /** Delivers one runtime message and answers with whatever the worker replied. */
 export type ShortcutSender = (message: Record<string, unknown>) => Promise<unknown>
@@ -43,10 +44,17 @@ export function readExportOutcome(response: unknown): ExportOutcome {
 
 /** The default transport: the extension's own runtime channel. */
 function defaultSender(message: Record<string, unknown>): Promise<unknown> {
-  if (typeof chrome === 'undefined' || chrome.runtime?.sendMessage === undefined) {
+  if (typeof chrome === 'undefined' || chrome === null || isExtensionContextInvalidated()) {
     return Promise.reject(new Error('runtime messaging unavailable'))
   }
-  return chrome.runtime.sendMessage(message)
+  try {
+    if (typeof chrome.runtime?.sendMessage !== 'function') {
+      return Promise.reject(new Error('runtime messaging unavailable'))
+    }
+    return Promise.resolve(chrome.runtime.sendMessage(message))
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)))
+  }
 }
 
 /**

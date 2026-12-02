@@ -25,6 +25,11 @@ import {
 } from './routing.ts'
 import { findHumanizeViolations, sanitizeDedicatedTweetText, sanitizeTweetText } from './sanitizer.ts'
 import type { TweetWriterOutcome } from 'omnimux-browser/src/protocol.ts'
+import {
+  isExtensionContextInvalidated,
+  isExtensionContextInvalidatedError,
+  safeGetUiLanguage,
+} from '../../shared/extension-context.ts'
 import type { CopilotMenuItem, PerspectiveDecision, SeedPickDecision, TwitterCopilotScene, TwitterContext } from './types.ts'
 
 declare const chrome: any
@@ -79,7 +84,7 @@ export function detectCopilotLocale(): 'zh' | 'en' {
     }
   } catch {}
 
-  const browserLang = (typeof chrome !== 'undefined' && chrome.i18n?.getUILanguage?.()) || navigator.language || ''
+  const browserLang = safeGetUiLanguage() || navigator.language || ''
   return browserLang.toLowerCase().startsWith('zh') ? 'zh' : 'en'
 }
 
@@ -380,12 +385,18 @@ export function buildCopilotLogEntry(input: {
 }
 
 function sendCopilotLog(entry: Record<string, unknown>): void {
+  if (typeof chrome === 'undefined' || chrome === null || isExtensionContextInvalidated()) return
   try {
-    void chrome.runtime.sendMessage({ type: 'DSH_TWITTER_COPILOT_LOG', entry }).catch((e: unknown) => {
-      console.warn('[Copilot] log write failed:', e)
+    const pending = chrome.runtime?.sendMessage?.({ type: 'DSH_TWITTER_COPILOT_LOG', entry })
+    void Promise.resolve(pending).catch((e: unknown) => {
+      if (!isExtensionContextInvalidatedError(e)) {
+        console.warn('[Copilot] log write failed:', e)
+      }
     })
   } catch (e) {
-    console.warn('[Copilot] log write failed:', e)
+    if (!isExtensionContextInvalidatedError(e)) {
+      console.warn('[Copilot] log write failed:', e)
+    }
   }
 }
 
