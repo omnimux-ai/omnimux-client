@@ -205,3 +205,68 @@ test('media-viewer-store: localStorage persistence and restore', () => {
     globalThis.window = originalWindow;
   }
 });
+
+test('media-viewer-store: preserves lineage/turn metadata on merge and strips inline data URLs in lineage references', () => {
+  const storage = new Map();
+  const mockLocalStorage = {
+    getItem: (key) => storage.get(key) || null,
+    setItem: (key, val) => storage.set(key, String(val)),
+    removeItem: (key) => storage.delete(key),
+    clear: () => storage.clear(),
+  };
+  const originalWindow = globalThis.window;
+  globalThis.window = { localStorage: mockLocalStorage };
+
+  try {
+    const store = createMediaViewerStore();
+    const added = store.addMedia({
+      id: 'item_lineage_1',
+      sessionId: 'sess_lin',
+      url: 'https://cdn.example.com/shot1.png',
+      type: 'image',
+      title: '初始夜景',
+      aspectRatio: '9:16',
+      turn: 7,
+      source: 'chat',
+      canonicalKey: 'file:shot1.png',
+      filename: 'shot1.png',
+      prompt: 'Portrait in warm sunlight',
+      lineage: {
+        model: 'seedream-5-0-pro',
+        aspectRatio: '9:16',
+        references: [
+          { role: 'reference', label: '角色定妆', type: 'image', url: 'data:image/png;base64,AAAA', filename: 'char.png' },
+          { role: 'reference', label: '参考场景', type: 'image', url: 'https://cdn.example.com/ref2.png' },
+        ],
+      },
+    });
+
+    // Updating by URL without re-specifying title/aspectRatio/turn/lineage when activeId is empty preserves existing metadata
+    store.setActiveId(null);
+    const merged = store.addMedia({
+      url: 'https://cdn.example.com/shot1.png',
+      sessionId: 'sess_lin',
+      resolution: '2k',
+    });
+    assert.equal(merged.id, added.id);
+    assert.equal(store.getSnapshot().activeId, added.id);
+    assert.equal(merged.title, '初始夜景');
+    assert.equal(merged.aspectRatio, '9:16');
+    assert.equal(merged.turn, 7);
+    assert.equal(merged.source, 'chat');
+    assert.equal(merged.canonicalKey, 'file:shot1.png');
+    assert.equal(merged.lineage?.model, 'seedream-5-0-pro');
+
+    // Persisted localStorage copy strips data: URLs in lineage.references while preserving labels/https refs
+    const persisted = JSON.parse(mockLocalStorage.getItem('omnimux:media-viewer:store:v1'));
+    const savedItem = persisted.mediaList.find((m) => m.id === added.id);
+    assert.ok(savedItem);
+    assert.equal(savedItem.turn, 7);
+    assert.equal(savedItem.lineage.references.length, 2);
+    assert.equal(savedItem.lineage.references[0].url, undefined);
+    assert.equal(savedItem.lineage.references[0].filename, 'char.png');
+    assert.equal(savedItem.lineage.references[1].url, 'https://cdn.example.com/ref2.png');
+  } finally {
+    globalThis.window = originalWindow;
+  }
+});

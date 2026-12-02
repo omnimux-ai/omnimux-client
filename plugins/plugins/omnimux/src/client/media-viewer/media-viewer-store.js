@@ -33,14 +33,34 @@ function loadPersistedState() {
  * 内嵌 data: 参考图可达数 MB，落盘会撑爆 localStorage 配额并让整份持久化失败；
  * 只剥离素材字节，保留原模型、渠道、操作与参数；收取原 taskRef 不依赖完整输入。
  */
-function withoutInlineRequest(m) {
-  const refs = m.request?.references;
-  if (!Array.isArray(refs) || !refs.some((r) => typeof r?.url === 'string' && r.url.startsWith('data:'))) return m;
-  const references = refs.map((ref) => {
-    if (typeof ref?.url !== 'string' || !ref.url.startsWith('data:')) return ref;
+function stripInlineRefDataUrls(refs) {
+  if (!Array.isArray(refs) || !refs.some((r) => (
+    (typeof r?.url === 'string' && r.url.startsWith('data:')) ||
+    (typeof r?.pathOrUrl === 'string' && r.pathOrUrl.startsWith('data:'))
+  ))) {
+    return { changed: false, references: refs };
+  }
+  const cleaned = refs.map((ref) => {
+    const hasInline = (typeof ref?.url === 'string' && ref.url.startsWith('data:')) ||
+      (typeof ref?.pathOrUrl === 'string' && ref.pathOrUrl.startsWith('data:'));
+    if (!hasInline) return ref;
     return Object.fromEntries(Object.entries(ref).filter(([, value]) => !(typeof value === 'string' && value.startsWith('data:'))));
   });
-  const projected = { ...m, request: { ...m.request, references }, requestReplayable: false };
+  return { changed: true, references: cleaned };
+}
+
+function withoutInlineRequest(m) {
+  const reqRefs = stripInlineRefDataUrls(m.request?.references);
+  const lineageRefs = stripInlineRefDataUrls(m.lineage?.references);
+  if (!reqRefs.changed && !lineageRefs.changed) return m;
+  const projected = { ...m };
+  if (reqRefs.changed) {
+    projected.request = { ...m.request, references: reqRefs.references };
+    projected.requestReplayable = false;
+  }
+  if (lineageRefs.changed) {
+    projected.lineage = { ...m.lineage, references: lineageRefs.references };
+  }
   const terminal = m.recoverable === false && m.failure?.code === 'omnimux-failed';
   if (m.status === 'failed' && (!m.taskRef || terminal)) {
     projected.failure = { ...(m.failure || {}), retryable: false };
@@ -157,18 +177,29 @@ export function createMediaViewerStore(initialState = {}) {
       let nextList;
       if (existingIndex >= 0) {
         nextList = [...state.mediaList];
-        nextList[existingIndex] = { ...nextList[existingIndex], ...newItem };
+        const prev = nextList[existingIndex];
+        const merged = { ...prev, ...newItem, id: item.id || prev.id };
+        if (!item.title && prev.title) merged.title = prev.title;
+        if (!item.duration && prev.duration) merged.duration = prev.duration;
+        if (!item.aspectRatio && prev.aspectRatio) merged.aspectRatio = prev.aspectRatio;
+        for (const key of ['turn', 'messageId', 'source', 'canonicalKey', 'filename', 'prompt', 'request', 'lineage']) {
+          if (newItem[key] === undefined && prev[key] !== undefined) {
+            merged[key] = prev[key];
+          }
+        }
+        nextList[existingIndex] = merged;
       } else {
         nextList = [...state.mediaList, newItem];
       }
 
+      const savedItem = existingIndex >= 0 ? nextList[existingIndex] : newItem;
       state = {
         ...state,
         mediaList: nextList,
-        activeId: state.activeId || id,
+        activeId: state.activeId || savedItem.id,
       };
       notify();
-      return newItem;
+      return savedItem;
     },
 
     updateMedia(id, patch) {
@@ -176,7 +207,8 @@ export function createMediaViewerStore(initialState = {}) {
       const idx = state.mediaList.findIndex((m) => m.id === id);
       if (idx < 0) return null;
       const nextList = [...state.mediaList];
-      nextList[idx] = { ...nextList[idx], ...patch };
+      const definedPatch = Object.fromEntries(Object.entries(patch || {}).filter(([, v]) => v !== undefined));
+      nextList[idx] = { ...nextList[idx], ...definedPatch };
       state = {
         ...state,
         mediaList: nextList,

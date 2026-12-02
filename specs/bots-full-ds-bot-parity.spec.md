@@ -1,0 +1,157 @@
+# OmniMux Bots 全量对齐 DS Bot v0.4.3 规格
+
+将 `omnimux-bots` 从 `v0.1.0` 最小单 Bot 与后台子任务能力演进为与上游开源参考 DS Bot `v0.4.3`（固定提交 `5a9dc8d3dc9e2dc22679a97e7028476ace62640c`，Apache-2.0）六大核心域全量对齐的多 Bot 团队协同系统，按 **M0+M1 → M2 → M3 → M4 → M5 → M6** 六个有序垂直里程碑端到端交付。关联离线演示见[六支柱交互演示](../ui-demo/bots-projects-demo.html)，基础插件说明见[omnimux-bots README](../plugins/plugins/omnimux-bots/README.md)。
+
+---
+
+## 1. 六大核心支柱与 OmniMux 架构边界
+
+### 1.1 六大核心支柱
+
+1. **建队与 Main Bot 体系（Pillar 1 · M0+M1）**：Main Bot 分级角色权限、状态模型 `botDomain` v2、Bot 与分组侧栏（`sections`）、个体运行配置（名称/角色/指令/独立模型与思考强度/Agent 预设/权限预设/最多 8 个 `extraDirs`/颜色与头像）、五个基础团队工具，以及五标签右侧 `BotInspector` 骨架。
+2. **1v1 跨 Bot 协作与后台任务闭环（Pillar 2 · M2）**：基于 `node:sqlite` 的 5 表协调真相库（`works` / `calls` / `inbox` / `waits` / `ready`）、Call & Return 工单派活（`#W…`）、阻塞反问（`ask_back`）与回复（`answer_work`）、零唤醒静默便签（`note`）、等待图 BFS 判环、硬信号停滞暂停、忙态前台 `bot-handoff` 自动分流、`fg-handoff` 前台转后台，以及后台任务 5 工具闭环与 `TaskHeaderBar`。
+3. **多 Bot 群聊协作与主视图（Pillar 3 · M3）**：群聊实体（2–12 名非隐私成员、`admin` / `everyone` 回复模式）、只追加 JSONL 账本（`ledger/group-<roomId>.jsonl` 与 1v1 `pair-*.jsonl`，32 MiB LRU + 尾行截断自愈）、三态零回声协议（`visible` / `invite` / `call`，Bot 正文 `@Name` 仅高亮不唤醒）、成员隐藏原生 Session、SQLite 持久化 `room-reports`、群任务板（`group_task`）、群共享待办（`group_todo`）、群 Goal 分阶段验收（`group_goal`），以及挂载在 DSH 原生 `main` keyed slot（`omnimux-bots:room`）的群聊主视图与 `@` 补全输入。
+4. **分层记忆、上下文管家与跨段检索（Pillar 4 · M4）**：Bot / 群 / 团队三作用域 Markdown 记忆（`pending.json` 原子发布 WAL + `journal.jsonl` 单条撤销）、`agent/pre-step` 四层读取机制（2% 常驻快照、增量水位更新、BM25 自动召回最多 5 条、按需读写工具）、空闲审查（过滤外部不可信注入）与每日整理（支持整批撤销）、SQLite FTS5 trigram 跨段与脱敏工具输出索引（`chat-index.sqlite`）、上下文管家自动压缩检查点 `[Checkpoint N]` 与原子换段 `[Handoff]` 交接包（零 LLM 确认）。
+5. **隐私 Bot 单向隔离边界（Pillar 5 · M5）**：插件最早挂载 `tools/execute` 全局隔离屏障；仅用户 HTTP 操作可开关 `private`；禁任 Main Bot、禁入群聊、禁复制；强制独占非重叠 `workDir` 且零 `extraDirs`（经 `realBeyond` 规范化防软链逃逸）；拦截其他 Bot 文件/Shell/搜索/会话工具读取隐私目录、隐私记忆、隐私 Session ID 与共享宿主数据库；隐私 Bot 外发/外写强制弹 `ctx.approval.request` 审批并做 TOCTOU 二次路径复验；强制非 `'never'` 审批策略；删除后通过 `privateArchives` 持续保护目录与历史 Session ID。
+6. **本地 CLI 智能体接入（Pillar 6 · M6）**：通过 Hub 桥注册 `LocalAgentAdapter`（`local-*` 路由），支持 Claude Code（`stream-json`）、Codex CLI（`app-server --listen stdio://`）与通用 ACP（20+ CLI 及自定义 `local-acp-<id>`）；惰性零子进程探测；`cleanEnv()` 剥离宿主密钥与内部变量并使用隔离 Profile；`dshSessionId ↔ cliSessionId` 映射与 `LOCAL_AGENT_SESSION_LOST` 换段；回环 HTTP/stdio MCP 暴露角色与隐私过滤后的团队工具与 `omnimux_bot_approve_cli_action` 审批桥接。
+
+### 1.2 OmniMux Hub 复用边界与禁止项
+
+- **复用现有生态，不造平行壳层**：浏览器控制、连接器商店、账号、工作流编排、定时任务与桌面壳由 OmniMux 与 DSH `0.2.3-alpha.2`（`4b399c39`）现有模块提供（`omnimux-browser`、`omnimux-market`、`omnimux-accounts`、`omnimux-workflow`、`schedules`、`dsh-desktop-next`），`omnimux-bots` 不引入平行外壳、`mail_*`、`group_relay` 伪工具劫持或 `show_view` 路由劫持。
+- **不占顶级设置导航**：遵循 Hub [settings-placement.test.js](../plugins/plugins/omnimux/src/client/settings-placement.test.js)，单 Bot 与群聊设置放在右侧 `BotInspector`（`sidebar.right.pane.tab`）及 `ModalDialog`，全局团队与本地 CLI 配置放在 `plugins.detail.section` 与 Bots 区「团队设置」弹窗。
+- **Hub 受控服务桥（`omnimuxBotLlmBridge`）**：非 Hub 插件禁直访 `ctx.llm`（见 [verify-plugin-boundaries.mjs](../plugins/scripts/verify-plugin-boundaries.mjs)）。Hub 在 [bot-llm-bridge.js](../plugins/plugins/omnimux/src/host/bot-llm-bridge.js)（经 [apply.js](../plugins/plugins/omnimux/src/host/apply.js) `ctx.reflect.provide('omnimuxBotLlmBridge', ...)`）提供 4 个最小受控能力：`listSelectableModels()`、`completeAuxiliary({ provider, model, system, prompt, maxTokens, reasoning, cacheKey, signal })`、`registerLocalAgentAdapter(routes, adapter)`、`registerZeroLlmInterceptor(predicate, fixedReply)`（不修改被深冻结的 `llm/stream` `options` 对象）。
+- **首页群聊侧栏保持展开（`HOME_SCOPED_MAIN_PANELS`）**：Hub [nav-rail.js](../plugins/plugins/omnimux/src/client/nav-rail.js) 与 [sidebar-activation.js](../plugins/plugins/omnimux/src/client/workbench/sidebar-activation.js) 维护 `HOME_SCOPED_MAIN_PANELS = new Set(['omnimux-bots:room'])`，确保切入群聊主视图时 `readOfficialGlobalPanelId()` 返回 `null`、左侧 Bots / 群聊 / 项目栏保持展开。
+- **HTTP 与事件通道**：Hub [bot-http.js](../plugins/plugins/omnimux/src/host/bot-http.js) 保留 `/omnimux/bots` 兼容并开放细分子路由 `/omnimux/bots/*`（`auth: 'required'`、`owner`、`sameOrigin`，256 KB 正文上限、`room-rows` 分页），广播 `omnimux:bots-changed`、`omnimux:bots-room-event`、`omnimux:bots-approval`。
+- **UI 设计系统真源**：仅消费 [dsh-ui-kit](../plugins/packages/dsh-ui-kit/README.md) 与宿主 `--dsw-alias-*` / `--dsw-specific-*` 白名单 Token，弹窗/下拉浮层（包含从 `conversation.input.dock` 与 `conversation.session.header.actions` 打开的菜单）均 Portal 至 `document.body` 并使用实底不透明背景，禁止中点 `·`。
+
+### 1.3 DSH `0.2.3-alpha.2`（`4b399c39`）运行时适配清单
+
+| 编号 | 宿主能力现状 | 适配实现位置 | 适配策略 |
+|---|---|---|---|
+| **C16** | `sessionController.selectModel` 会改写全局 `agentDefaultModel` | `omnimux-bots/src/host/runtime-config.js` | 按 Bot 串行化 `selectModel` 调用，并在每次调用后立即 `await ctx.agentDefaultModel.saveSelection(prior)` 还原用户默认模型。 |
+| **D1** | 缺少静默无唤醒入队原语 | `omnimux-bots/src/host/scheduler.js` | `omnimux_bot_note` 仅写 SQLite `inbox(kind='note', wake=0)`；`agent/pre-step` 仅在真实唤醒回合第 1 步附带，并在 `session/event` 观测到持久化 `user/message` 后按行 `ackInboxSeq`。 |
+| **D2** | 无独立的崩溃冷日志读取器 | `omnimux-bots/src/host/scheduler.js` | 启动扫描 `listInterruptedWorks()` 后调用 `ctx.sessionQuery.observeSession({ projectionMode: 'none' })` 对账，运行中则接管、未入队则重排、工具中断或日志不可读置为 `needs_verification`。 |
+| **D3** | 单 Session 运行与同目录写锁边界 | `omnimux-bots/src/host/scheduler.js` | `kickScheduler` 单飞泵按 `priority_rank` 认领 `ready` 工单，强制单 Session 互斥与同目录写锁互斥（绝不阻塞用户前台对话）。 |
+| **D4** | DSH `0.2.3-alpha.2` 无 `exec.yieldTurn()` | `omnimux-bots/src/host/scheduler.js` | `omnimux_bot_ask_back` 调用 `exec.concludeTurn()` 并登记 `yieldedSessions`，在 `agent/pre-step`（`step > 1`）返回 `{ kind: 'enter', messages: [] }` 确定性让出回合同时保持工单 `waiting`。 |
+| **Policy Guard** | `user-approval` 在策略为 `'never'` 时会短路 `'approval/request'` | `omnimux-bots/src/host/privacy.js` | 隐私 Bot 严禁 `effectivePolicy === 'never'`（强制收敛为 `'ask'` / `'always'`），确保外发与外写审批卡片必然弹出并在通过后执行 TOCTOU 二次校验。 |
+
+---
+
+## 2. DS Bot v0.4.3 全量对齐表
+
+### 2.1 28 个 `omnimux_bot_*` 工具契约表
+
+所有工具均通过 `defineTool` 声明字面顺序 `name` → `description` → `parameters` → `output: { schema, render }`，单工具声明不超过 2000 字符，1:1 登记至 [dsh.manifest.json](../plugins/plugins/omnimux-bots/dsh.manifest.json) 与 [工具契约清单 §3.17](../plugins/docs/contracts/plugin-agent-tools-inventory.md)。
+
+| # | 里程碑 | OmniMux 工具名 | DS Bot `v0.4.3` 原名 | 核心参数 | 可见作用域（`when`） | `output: { schema, render }` | `confirm` |
+|---|---|---|---|---|---|---|---|
+| 1 | M1 | `omnimux_bot_list` | `list_bots` | `bot?`, `group?` | 全部 Bot 会话 | 文本摘要 + 列表渲染 | 否 |
+| 2 | M1 | `omnimux_bot_create` | `create_bot` | `name`, `role`, `instructions`, `brief?`, `model?`, `effort?`, `work_dir?`, `section?`, `avatar?` | 仅 Main Bot（主聊/群内） | Bot 对象摘要 + 卡片渲染 | 否 |
+| 3 | M1 | `omnimux_bot_update` | `update_bot` | `bot?`, `name?`, `role?`, `instructions?`, `color?`, `avatar?`, `model?`, `effort?`, `work_dir?`, `extra_dirs?`, `section?` | 全员改自己 / Main 改非隐私他人 | 更新字段摘要 + 卡片渲染 | 否 |
+| 4 | M1 | `omnimux_bot_stop` | `stop_bot` | `bot`, `reason?` | 仅 Main Bot | 中止状态摘要 + 状态渲染 | 否 |
+| 5 | M1 | `omnimux_bot_list_models` | `list_bot_models` | 无 | 全部 Bot 会话 | 模型列表摘要 + 表格渲染 | 否 |
+| 6 | M2 | `omnimux_bot_delegate` | `delegate_work` | `to`, `goal`, `follow_up_to?`, `deliver_to?`, `when?`, `request_id?` | 全部 Bot（非群后台任务） | 工单 `#W…` 摘要 + 工单渲染 | 否 |
+| 7 | M2 | `omnimux_bot_ask_back` | `ask_back` | `question`, `work_id?` | 被派活执行中会话 | 反问阻塞回执 + 卡片渲染 | 否 |
+| 8 | M2 | `omnimux_bot_answer_work` | `answer_work` | `answer`, `work_id?` | 派活方会话 | 恢复工单回执 + 状态渲染 | 否 |
+| 9 | M2 | `omnimux_bot_cancel_work` | `cancel_work` | `target`, `reason?` | 派活方 / Main Bot | 取消计数摘要 + 状态渲染 | 否 |
+| 10 | M2 | `omnimux_bot_note` | `note_bot` | `to`, `note` | 私聊会话 | 静默入队回执 + 便签渲染 | 否 |
+| 11 | M2 | `omnimux_bot_start_task` | `task_start` | `title`, `brief`, `workdir?` | Bot 主聊与群会话 | 字符串回执（M2 起对齐 DS Bot）+ 卡片渲染 | 否 |
+| 12 | M2 | `omnimux_bot_task_send` | `task_send` | `task`, `text` | Bot 主聊与群会话 | 追加指令回执 + 状态渲染 | 否 |
+| 13 | M2 | `omnimux_bot_task_stop` | `task_stop` | `task` | Bot 主聊与群会话 | 停止任务回执 + 状态渲染 | 否 |
+| 14 | M2 | `omnimux_bot_task_list` | `task_list` | 无 | Bot 主聊与群会话 | 任务列表摘要 + 列表渲染 | 否 |
+| 15 | M2 | `omnimux_bot_task_read` | `task_read` | `task` | Bot 主聊与群会话 | 分页全文摘要 + 文本渲染 | 否 |
+| 16 | M3 | `omnimux_bot_group_create` | `create_group` | `members`, `name?`, `notice?`, `avatar?`, `admin?`, `mode?`, `section?` | 仅 Main Bot | 群聊摘要 + 卡片渲染 | 否 |
+| 17 | M3 | `omnimux_bot_group_update` | `update_group` | `group`, `name?`, `avatar?`, `notice?`, `add_members?`, `remove_members?`, `admin?`, `mode?`, `work_dir?`, `extra_dirs?`, `section?` | Main Bot / 群管理员 | 群变更摘要 + 状态渲染 | 否 |
+| 18 | M3 | `omnimux_bot_group_delete` | `delete_group` | `group`, `confirm` | 仅 Main Bot | 归档删除回执 + 确认渲染 | **是（`confirm: true`）** |
+| 19 | M3 | `omnimux_bot_group_post` | `post_to_group` | `group`, `message`, `intent?`, `report_back?` | Main 任意群 / 成员本群 | 发帖与回报 ID 摘要 + 卡片渲染 | 否 |
+| 20 | M3 | `omnimux_bot_group_read` | `read_group_chat` | `group`, `seq?`, `before_seq?`, `query?` | Main 任意群 / 成员本群 | 账本行列表摘要 + 消息渲染 | 否 |
+| 21 | M3/M4 | `omnimux_bot_read_own_chat` | `read_own_chat` | `query?`, `around?`, `part?`, `call_id?`, `offset?`, `group?` | 全部 Bot 会话 | 跨段检索结果 + 片段渲染 | 否 |
+| 22 | M3 | `omnimux_bot_group_task` | `group_task` | `action`, `goal?`, `id?`, `status?`, `progress?`, `result?`, `reason?`, `bot?`, `group?` | 仅群内成员会话 | 群任务板变更摘要 + 列表渲染 | 否 |
+| 23 | M3 | `omnimux_bot_group_todo` | `group_todo` | `group`, `action`, `text?`, `id?`, `done?` | 群内及可见群会话 | 待办清单摘要 + 清单渲染 | 否 |
+| 24 | M3 | `omnimux_bot_group_goal` | `group_goal` | `group`, `action`, `title?`, `brief?`, `objective?`, `acceptance?`, `constraints?`, `stages?`, `items?`, `bot?`, `task_id?`, `stage?`, `status?`, `note?`, `evidence?` | Main / 管理员写；成员只读 | 群 Goal 状态摘要 + 阶段渲染 | 否 |
+| 25 | M4 | `omnimux_bot_remember` | `bot_remember` | `text`, `replace?`, `topic?`, `until?`, `pin?`, `always?`, `scope?` | 全部 Bot 会话 | 记忆写入回执 + 条目渲染 | 否 |
+| 26 | M4 | `omnimux_bot_forget` | `bot_forget` | `entry`, `topic?`, `always?`, `scope?` | 全部 Bot 会话 | 删除与撤销 ID 摘要 + 状态渲染 | 否 |
+| 27 | M4 | `omnimux_bot_recall` | `bot_recall` | `query?`, `topic?`, `scope?` | 全部 Bot 会话 | BM25 / 主题全文摘要 + 片段渲染 | 否 |
+| 28 | M6 | `omnimux_bot_approve_cli_action` | `approve_agent_action` | `action`, `detail?` | 仅本地 CLI Bot 会话 | `{ decision: 'allow' | 'deny' }` | 否 |
+
+### 2.2 Apache-2.0 `src/vendor/*` 合规复用矩阵
+
+仅将无宿主耦合的纯逻辑核以固定上游 commit `5a9dc8d3dc9e2dc22679a97e7028476ace62640c` 纳入 `plugins/plugins/omnimux-bots/src/vendor/`，逐文件记录字节数与 SHA-256 至 [license-registry.json](../plugins/scripts/license-registry.json) 与 [omnimux-bots LICENSE](../plugins/plugins/omnimux-bots/LICENSE)；凡需裁剪或替换品牌/工具依赖的模块，必须按 Apache-2.0 §4(b) 在文件头注明修改日期与变更说明。
+
+| 里程碑 | 目标文件（`src/vendor/...`） | DS Bot `v0.4.3` 源文件 | 裁剪与 §4(b) 改造说明 |
+|---|---|---|---|
+| M1（已引入） | `threads.js` | `ds-bot/src/host/threads.js` | 原封复用（已登记） |
+| M2 | `coordination-db.js` | `ds-bot/src/host/coordination-db.js` | `node:sqlite` 5 表协调状态机；若调整品牌前缀须附 §4(b) 修改声明 |
+| M2 | `handoff-budget.js` | `ds-bot/src/host/handoff-budget.js` | 纯字节预算与结果裁剪，原封复用 |
+| M3 | `mentions.js` | `ds-bot/src/shared/mentions.js` | 纯 `@Name`/`@all` 跨端一致解析，原封复用 |
+| M3 | `room-message.js` | `ds-bot/src/host/room-message.js` | 三态零回声纯协议函数，原封复用 |
+| M3 | `group-replies.js` | `ds-bot/src/shared/group-replies.js` | 纯回复合并助手，原封复用 |
+| M3 | `goals-reducer.js` | `ds-bot/src/host/goals.js`（L1–458） | **§4(b) 抽取改造**：仅提取纯 Goal 状态机与归一化函数，剥离 `defineTool` 与宿主耦合逻辑 |
+| M4 | `memory-entries.js` | `ds-bot/src/host/memory-entries.js` | 纯 Markdown 记忆解析与密钥过滤，原封复用 |
+| M4 | `memory-search.js` | `ds-bot/src/host/memory-search.js` | 纯 BM25 评分与索引构建，原封复用 |
+| M4 | `memory-pending.js` | `ds-bot/src/host/memory-pending.js` | 纯 `pending.json` WAL 校验，原封复用 |
+| M4 | `steward.js` | `ds-bot/src/host/steward.js` | **§4(b) 适配**：上下文管家阈值与提示模板去品牌/宿主直调，通过桥接调用 `completeAuxiliary` |
+| M4 | `context-pack.js` | `ds-bot/src/host/context-pack.js` | **§4(b) 适配**：检查点/交接/重放打包纯逻辑与工具名对齐 `omnimux_bot_*` |
+| M4 | `context-messages.js` | `ds-bot/src/host/context-messages.js` | **§4(b) 适配**：消息裁剪与交接封套格式化对齐 OmniMux 工具契约 |
+| M6 | `local-agents/lines.js` | `ds-bot/src/host/local-agents/lines.js` | 64 MiB 行分帧纯传输原语，原封复用 |
+| M6 | `local-agents/jsonrpc.js` | `ds-bot/src/host/local-agents/jsonrpc.js` | 纯 JSON-RPC 2.0 对端协议，原封复用 |
+| M6 | `local-agents/mcp.js` | `ds-bot/src/host/local-agents/mcp.js` | **§4(b) 适配**：`serverInfo` 对齐 `omnimux-bots`，Tool 名对齐 `omnimux_bot_*` |
+| M6 | `local-agents/mcp-stdio.js` | `ds-bot/src/host/local-agents/mcp-stdio.js` | **§4(b) 适配**：环境变量前缀与日志标识去品牌化 |
+
+---
+
+## 3. 调研与显式范围/契约演进决策
+
+### 3.1 `omnimux_bot_start_task` M2 契约演进（Survey #1）
+
+- **M1 基线保持**：M1 保持 `v0.1.0` 既有输入 `{ title, brief }` 与 JSON 返回 `{ botId, taskId, sessionId }`，确保现有基线门禁与单测零破坏。
+- **M2 显式切换**：M2 将 `omnimux_bot_start_task` 升级为 DS Bot `task_start` 对等契约，增加可选 `workdir` 参数，返回值切换为结构化文本摘要（含任务 ID、标题与路由提示）加 `output: { schema, render }`，并同步在 M2 PR 中更新 [scope.test.js](../plugins/plugins/omnimux-bots/src/host/scope.test.js)、[index.test.js](../plugins/plugins/omnimux-bots/src/host/index.test.js)、`dsh.manifest.json` 与 `plugin-agent-tools-inventory.md` §3.17。
+
+### 3.2 `omnimux_bot_read_own_chat` M3 → M4 演进（Survey #2）
+
+- **M3 轻量可用**：M3 先行交付 `omnimux_bot_read_own_chat` 的当前会话 `sessionController.page` 内存扫描回退实现，满足成员在群聊/私聊内回溯近期自身对话的需求。
+- **M4 全量升级**：M4 引入 `<dataDir>/chat-index.sqlite`（FTS5 trigram + 脱敏 `tool_outputs` 表）与 `parts.js` 分段交接机制后，无缝升级为支持跨分段全文检索、`around` 锚点窗口定位、旧段交接笔记读取与 `call_id` 工具输出分页回溯。
+
+### 3.3 首启默认 Main Bot 与隐私 Bot 删除后保护（已批准产品决策）
+
+- **首启默认 Main Bot 策略**：
+  1. 当 `omnimux-bots` 已启用且 Bot 列表为空时，侧栏空态同时提供「创建默认主 Bot」一键引导与「自定义创建」弹窗入口，不自动污染或干扰纯项目会话用户。
+  2. 用户通过任意入口创建团队中的首个 Bot 时，自动将其纳入 `mainBotIds`（设为 Main Bot）；Main Bot 不可设为隐私 Bot（`private: true`），团队内有存活 Bot 时至少保留 1 个非隐私 Main Bot。
+  3. 存量 `v1` 状态迁移至 `v2` 时，首个已有 Bot 自动成为 Main Bot。
+- **隐私 Bot 删除后保护（`privateArchives`）**：
+  1. 删除隐私 Bot 时，系统**不删除**用户原工作目录中的任何真实文件，而是将原 `workDir` 规范路径、归档标识与历史 Session ID 写入 `state.privateArchives`。
+  2. 只要条目仍在 `privateArchives` 中，`privacy.js` 对其他所有 Bot 及群聊继续屏蔽该路径树与 Session ID。
+  3. 仅当用户在团队设置弹窗中经二次确认弹窗显式「解除保护」后，才从 `privateArchives` 移除对应保护条目。
+
+---
+
+## 4. 跨里程碑验收标准（AC-1 至 AC-9）
+
+每个垂直里程碑 PR 合并前，须跑通仓内全部自动化门禁、Node 24 `dist:mac-smoke` 打包，并在隔离桌面应用中使用免密钥 Mock 模型通过 `app/scripts/verify-desktop-acceptance.mjs` 校验（绑定最终 HEAD SHA 与 `inputsSha256`，`status: "verified"`，`0` 意外浏览器错误，覆盖亮/暗双主题、打开态浮层与 `390px` 窄屏）：
+
+- **AC-1（首页与草稿隔离回归）**：在项目会话保留未发送草稿，在 Bots、任务、群聊与项目间切换并刷新后，各会话草稿互不覆盖、左侧树分组与折叠态正常恢复。
+- **AC-2（归属隔离与项目搜索过滤）**：Bot 主对话、后台任务、历史分段与群成员会话的 Session ID 均被归属索引屏蔽，不出现在项目目录树，且项目正文搜索（包括 20+ Bot 会话干扰）不泄漏任何 Bot/群会话。
+- **AC-3（幂等投递与 `SIGKILL` 冷恢复）**：同一 `request_id` 重试不重复建单或重发消息；`SIGKILL` 重启宿主后，`coordination.sqlite`、`ledger/*.jsonl` 与待处理收件箱完成冷恢复对账，不丢报、不双发。
+- **AC-4（Beta 门禁与双主题/窄屏自适应）**：新 Profile 默认关闭 `omnimux-bots`，显式启用并在升级后保留；亮/暗双主题、打开态菜单/弹窗及 `390px` 窄屏抽屉下无横向溢出、对比度合规、键盘 `Escape`/焦点陷阱正常。
+- **AC-5（M1 · 团队、Main Bot 与运行配置闭环）**：空态提供「创建默认主 Bot」与「自定义创建」；首个 Bot 自动成为 Main Bot；向 Main Bot 发送建队请求后连续调用 `omnimux_bot_create` 在侧栏生成带角色/指令的团队成员；普通 Bot 无权调用 `create`/`stop`；切换单 Bot 模型不污染全局默认模型（C16）；`extraDirs` 命中目录自动放行写入；编辑与 `ConfirmModal` 删除生效。
+- **AC-6（M2 · 1v1 协作与后台任务闭环）**：Main Bot 并发调用 `omnimux_bot_delegate` 派活（`#W1`、`#W2`），验证 `ask_back` 挂起让回合（D4）与 `answer_work` 恢复、零唤醒 `omnimux_bot_note` 仅在下一次唤醒第 1 步附带并在 `user/message` 后 ack（D1）、前台忙态自动派生 `bot-handoff`、`TaskHeaderBar` 展示活跃任务/停滞暂停「继续」/隐藏审批卡片，以及 `omnimux_bot_task_send/stop/list/read` 闭环。
+- **AC-7（M3 · 多 Bot 群聊协作与主视图）**：切入 `omnimux-bots:room` 主视图时首页左侧 Bots / 群聊 / 项目栏保持展开；用户发言与 `@` 补全按 `resolveUserInvite` 唤醒；Bot 正文 `@Name` 仅高亮不自动唤醒（零回声）；群内委派按 `room_work` 栅栏汇总；`room-reports` 在群轮次与审批落定后原子回报发起方；`group_task` / `group_todo` / `group_goal` 实时更新；`omnimux_bot_group_delete` 触发 `confirm: true`；隐藏成员审批与「全部停止」生效。
+- **AC-8（M4 · 分层记忆、管家与跨段检索）**：个人/群/团队三层记忆通过 `pending.json` 原子发布并可在 `MemoryPanel` 执行单条撤销与整理整批撤销；`agent/pre-step` 生效 4 层读取（含 2% 上限与 BM25 召回）；`omnimux_bot_remember` 拦截密钥与 14 天重复写入；长对话触发检查点或原子换段交接包（零 LLM 确认）；`omnimux_bot_read_own_chat` 通过 FTS5 精确找回旧段与 `call_id` 工具输出。
+- **AC-9（M5 隐私单向隔离与 M6 本地 CLI 智能体）**：
+  - **M5（AC-9a）**：仅用户 HTTP 可开启 `private`；禁任 Main Bot、禁入群、零 `extraDirs`、目录非重叠与 `realBeyond` 软链逃逸拦截；其他 Bot 文件/Shell/搜索/会话工具无法触及隐私目录/记忆/Session ID/共享 DB；隐私 Bot 外发外写强制弹审批并做 TOCTOU 二次校验；删除隐私 Bot 后 `privateArchives` 持续屏蔽直到团队设置二次确认解除。
+  - **M6（AC-9b）**：支持免密钥本地 Fake CLI（Claude `stream-json` / Codex JSON-RPC / ACP stdio）探测、`cleanEnv()` 隔离、增量对话、`LOCAL_AGENT_SESSION_LOST` 换段、回环 HTTP/stdio MCP 鉴权与团队工具调用，以及 `omnimux_bot_approve_cli_action` 审批桥接。
+
+---
+
+## 5. Quality Loop 契约
+
+## 假设
+
+1. **宿主能力与门禁边界成立**：固定提交 `4b399c39` 的 DSH `0.2.3-alpha.2` 与现有 Hub `omnimux` 允许通过 `ctx.reflect.provide` 暴露 `omnimuxBotLlmBridge` 并通过 `HOME_SCOPED_MAIN_PANELS` 保留群聊主视图左侧栏，且所有 `omnimux_bot_*` 工具声明可满足 `verify-plugin-agent-tools.mjs` 的字符上限与相似度阈值。
+2. **DSH 运行时回退路径确定有效**：在缺少 `exec.yieldTurn()` 与原语级零唤醒便签的宿主版本上，M2 的 `concludeTurn() + agent/pre-step` 让回合策略与 `inbox(kind='note', wake=0) + session/event` 确认机制能够等价实现不提前结案的阻塞反问与零唤醒便签。
+3. **Apache-2.0 纯逻辑核与桌面包装可独立验收**：DS Bot `v0.4.3` 的纯逻辑核心在剥离 `defineTool` 与宿主耦合后可在 Node 24 与 Chromium/Electron 44 下独立通过单测，离线 6 支柱演示与隔离 `dist:mac-smoke` + Mock LLM 能够提前暴露跨组件布局、Token、许可与数据契约缺陷。
+
+## 证伪方式
+
+1. **若宿主门禁或 DSH 适配假设失效**：在工作树执行 `corepack pnpm --dir plugins run check:boundaries`、`verify:tools`、`test:agent-tools`、`verify:licenses`、`verify:plugin-load` 或隔离桌面 `verify-desktop-acceptance.mjs` 时，任一工具声明、边界约束、C16 默认模型还原或 D1/D4 协作用例失败（如默认模型被改写、便签触发额外唤醒或 `ask_back` 提前结案），即证伪对应假设，须立即停止推进后续里程碑并修正宿主桥或回退逻辑。
+2. **若演示/规格或隐私隔离假设失效**：运行 `node ui-demo/bots-projects/build.mjs --verify-vendor`、`model.test.mjs`、`copy-lint.mjs`、`ui-gate.mjs` 或 Playwright 交互走查时，出现 vendor 哈希漂移、非法 `--dsw-*` Token、中点 `·`、横向溢出、控制台错误、`realBeyond` 软链逃逸或隐私泄漏，即证伪当前设计已达标，必须回修实现与演示并重验至全绿。

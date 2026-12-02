@@ -11,6 +11,7 @@ import { atomicJson, privateDirectory, readPrivateFile } from './private-files.t
 import { DESKTOP_HOME_DIRECTORY_NAME, DESKTOP_USER_DATA_DIRECTORY_NAME } from './product-identity.ts'
 
 export const DATA_DIRECTORY_VARIABLE = 'DSH_DESKTOP_NEXT_HOME'
+export const DATA_LOCATION_ROOT_VARIABLE = 'DSH_DESKTOP_NEXT_LOCATION_ROOT'
 const LOCATION_FILE = 'desktop-next-location.json'
 const LAST_HOME_FILE = 'desktop-next-last-home.json'
 
@@ -34,7 +35,9 @@ export function dataDirectoryLocationRoot(
   appData: () => string,
   packageRoot: string,
   userDataDirectoryName: string = DESKTOP_USER_DATA_DIRECTORY_NAME,
+  locationRootOverride?: string,
 ): string {
+  if (locationRootOverride && isAbsolute(locationRootOverride)) return resolve(locationRootOverride)
   return packaged ? join(appData(), userDataDirectoryName, 'home') : join(packageRoot, '.desktop-next', 'home')
 }
 

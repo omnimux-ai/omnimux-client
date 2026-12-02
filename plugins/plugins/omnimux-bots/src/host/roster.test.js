@@ -1,0 +1,399 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { createRosterService } from './roster.js'
+import { createRuntimeConfig } from './runtime-config.js'
+import { INITIAL_STATE } from './state.js'
+
+function makeRosterFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'omx-roster-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const teamDir = join(root, 'team')
+  const dshHome = join(root, 'dsh')
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(dshHome, { recursive: true })
+
+  let state = structuredClone(INITIAL_STATE)
+  let seq = 0
+  const calls = []
+  const agents = new Map()
+  const delivered = []
+
+  const ctx = {
+    logger: { warn() {} },
+    agents: { get: id => agents.get(id), list: () => [...agents.values()] },
+    sessions: { get: id => ({ id }) },
+    workspaceRegistry: {
+      get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined),
+      archiveSession: async (id) => { calls.push(['archiveSession', id]) },
+    },
+    sessionController: {
+      rename: async ({ sessionId, title }) => { calls.push(['rename', sessionId, title]) },
+      cancel: async ({ sessionId }) => { calls.push(['controllerCancel', sessionId]) },
+      selectModel: async (sel) => ({ selected: sel }),
+    },
+  }
+
+  const runtimeConfig = createRuntimeConfig(ctx, { getState: () => state })
+  const roster = createRosterService(ctx, {
+    getState: () => state,
+    commitState: async (next) => { state = structuredClone(next) },
+    runtimeConfig,
+    getTeamDir: () => teamDir,
+    getDataRoots: () => [dshHome],
+    provisionSession: async (_ctx, req) => {
+      calls.push(['provision', req.sessionId, req.title])
+      agents.set(req.sessionId, {
+        id: req.sessionId,
+        cancel(opts) { calls.push(['agentCancel', req.sessionId, opts]) },
+        whenIdle: async () => {},
+      })
+    },
+    deliverMessage: async (msg) => { delivered.push(msg) },
+    mintId: prefix => `${prefix}-${++seq}`,
+  })
+
+  return { root, teamDir, dshHome, ctx, roster, agents, calls, delivered, getState: () => state }
+}
+
+test('first non-private Bot becomes Main Bot automatically, private Bots cannot be Main Bot, and Main Bot invariants hold', async t => {
+  const f = makeRosterFixture(t)
+  const privDir = join(f.root, 'priv')
+  mkdirSync(privDir, { recursive: true })
+
+  // Private Bot cannot be created as Main Bot and does not take Main Bot slot
+  await assert.rejects(() => f.roster.createBot({ name: 'PrivMain', workDir: privDir, private: true, main: true }), { code: 'forbidden' })
+  const privBot = await f.roster.createBot({ name: 'Vault', workDir: privDir, private: true })
+  assert.deepEqual(f.getState().mainBotIds, [])
+
+  // First non-private Bot auto-promotes to Main Bot
+  const mainBot = await f.roster.createBot({ name: 'Chief', workspaceId: 'ws-team', brief: 'Coordinate team' })
+  assert.deepEqual(f.getState().mainBotIds, [mainBot.id])
+  assert.equal(f.delivered.length, 1)
+  assert.match(f.delivered[0].text, /Coordinate team/)
+
+  const workerBot = await f.roster.createBot({ name: 'Writer', workspaceId: 'ws-team' })
+  assert.deepEqual(f.getState().mainBotIds, [mainBot.id])
+
+  // Cannot demote sole Main Bot or delete Main Bot while other non-private Bots exist
+  await assert.rejects(() => f.roster.setMain(mainBot.id, false), { code: 'conflict' })
+  await assert.rejects(() => f.roster.deleteBot(mainBot.id), { code: 'conflict' })
+
+  // Cannot promote private Bot to Main Bot
+  await assert.rejects(() => f.roster.setMain(privBot.id, true), { code: 'forbidden' })
+
+  // Replace Main Bot, then delete old Main Bot cleanly
+  await f.roster.setMain(workerBot.id, true, { replace: mainBot.id })
+  assert.deepEqual(f.getState().mainBotIds, [workerBot.id])
+  await f.roster.deleteBot(mainBot.id)
+  assert.equal(f.getState().bots[mainBot.id], undefined)
+
+  // Deleting private Bot records workDir + sessionIds in privateArchives
+  await f.roster.deleteBot(privBot.id)
+  assert.equal(f.getState().privateArchives.length, 1)
+  assert.equal(f.getState().privateArchives[0].workDir, await import('./folders.js').then(m => m.realBeyond(privDir)))
+  assert.ok(f.getState().privateArchives[0].sessionIds.includes(privBot.sessionId))
+})
+
+test('holdName prevents concurrent duplicate Bot creation', async t => {
+  const f = makeRosterFixture(t)
+  let releaseProvision
+  const provisionStarted = new Promise(resolve => {
+    const slowRoster = createRosterService(f.ctx, {
+      getState: f.getState,
+      commitState: async () => {},
+      runtimeConfig: createRuntimeConfig(f.ctx, { getState: f.getState }),
+      getTeamDir: () => f.teamDir,
+      getDataRoots: () => [f.dshHome],
+      provisionSession: () => new Promise(done => {
+        releaseProvision = done
+        resolve()
+      }),
+      mintId: p => `${p}-1`,
+    })
+    f.slowRoster = slowRoster
+  })
+
+  const first = f.slowRoster.createBot({ name: 'Analyst', workspaceId: 'ws-team' })
+  await provisionStarted
+  await assert.rejects(() => f.slowRoster.createBot({ name: '  analyst ', workspaceId: 'ws-team' }), { code: 'conflict' })
+  releaseProvision()
+  await first
+})
+
+test('sections CRUD and stopBot via agent.cancel work cleanly', async t => {
+  const f = makeRosterFixture(t)
+  const mainBot = await f.roster.createBot({ name: 'Chief', workspaceId: 'ws-team' })
+  const worker = await f.roster.createBot({ name: 'Editor', workspaceId: 'ws-team' })
+
+  const secA = await f.roster.saveSection({ name: 'Content', color: 'blue', items: [worker.id] })
+  const secB = await f.roster.saveSection({ name: 'Ops', color: 'green' })
+  assert.equal(f.getState().bots[worker.id].sectionId, secA.id)
+
+  const reordered = await f.roster.reorderSections([secB.id, secA.id])
+  assert.deepEqual(reordered.map(s => s.id), [secB.id, secA.id])
+
+  await f.roster.deleteSection(secA.id)
+  assert.equal(f.getState().bots[worker.id].sectionId, undefined)
+
+  const stopRes = await f.roster.stopBot(worker.id, { reason: 'User cancelled', actorId: mainBot.id })
+  assert.deepEqual(stopRes.stoppedSessionIds, [worker.sessionId])
+  assert.ok(f.calls.some(([kind, sid, opts]) => kind === 'agentCancel' && sid === worker.sessionId && opts.reason === 'omnimux-bots/stopped'))
+})
+
+test('roster.updateBot truncates >40-char name before holdName so concurrent createBot collides cleanly', async t => {
+  const f = makeRosterFixture(t)
+  const bot1 = await f.roster.createBot({ name: 'Alpha', workspaceId: 'ws-team' })
+  let releaseCreate
+  const createEntered = new Promise(resolve => {
+    const slowRoster = createRosterService(f.ctx, {
+      getState: f.getState,
+      commitState: async (next) => {
+        // emulate commitState inside f
+        await f.roster.setMain(bot1.id, true).catch(() => {})
+      },
+      runtimeConfig: createRuntimeConfig(f.ctx, { getState: f.getState }),
+      getTeamDir: () => f.teamDir,
+      getDataRoots: () => [f.dshHome],
+      provisionSession: () => new Promise(done => {
+        releaseCreate = done
+        resolve()
+      }),
+      mintId: p => `${p}-slow`,
+    })
+    f.slowRoster = slowRoster
+  })
+
+  const longA = `${'a'.repeat(40)}1`
+  const longB = `${'a'.repeat(40)}2`
+  const creating = f.slowRoster.createBot({ name: longA, workspaceId: 'ws-team' })
+  await createEntered
+  await assert.rejects(
+    () => f.slowRoster.updateBot({ botId: bot1.id, name: longB }),
+    { code: 'conflict' },
+  )
+  releaseCreate()
+  await creating.catch(() => {})
+})
+
+test('roster persists appliedModel/appliedEffort/sessionModelSelections and clears them when model is cleared', async t => {
+  const f = makeRosterFixture(t)
+  const created = await f.roster.createBot({
+    name: 'ModelBot',
+    workspaceId: 'ws-team',
+    model: 'deepseek/deepseek-chat',
+    effort: 'high',
+  })
+  assert.equal(f.getState().bots[created.id].appliedModel, 'deepseek/deepseek-chat')
+  assert.equal(f.getState().bots[created.id].appliedEffort, 'high')
+  assert.equal(f.getState().sessionModelSelections[created.sessionId]?.resolved?.provider, 'deepseek')
+  assert.equal(f.getState().sessionModelSelections[created.sessionId]?.resolved?.model, 'deepseek-chat')
+  assert.equal(f.getState().sessionModelSelections[created.sessionId]?.resolved?.reasoningEffort, 'high')
+
+  await f.roster.updateBot({ botId: created.id, model: null })
+  assert.equal(f.getState().bots[created.id].model, undefined)
+  assert.equal(f.getState().bots[created.id].appliedModel, undefined)
+  assert.equal(f.getState().bots[created.id].appliedEffort, undefined)
+})
+
+test('roster rejects private Bot overlapping existing workspaceId-only Bot', async t => {
+  const f = makeRosterFixture(t)
+  await f.roster.createBot({ name: 'WsBot', workspaceId: 'ws-team' })
+  const privSub = join(f.teamDir, 'priv-sub')
+  mkdirSync(privSub, { recursive: true })
+  await assert.rejects(
+    () => f.roster.createBot({ name: 'PrivInWs', workDir: privSub, private: true }),
+    { code: 'conflict' },
+  )
+})
+
+test('deleteBot does not invoke onBotDeleted if commitState throws', async t => {
+  const f = makeRosterFixture(t)
+  const mainBot = await f.roster.createBot({ name: 'Chief', workspaceId: 'ws-team' })
+  const worker = await f.roster.createBot({ name: 'Helper', workspaceId: 'ws-team' })
+  assert.ok(mainBot.id)
+
+  const deletedCallbacks = []
+  const failingRoster = createRosterService(f.ctx, {
+    getState: f.getState,
+    commitState: async () => { throw new Error('disk write failed') },
+    runtimeConfig: createRuntimeConfig(f.ctx, { getState: f.getState }),
+    getTeamDir: () => f.teamDir,
+    getDataRoots: () => [f.dshHome],
+    provisionSession: async () => {},
+    onBotDeleted: id => { deletedCallbacks.push(id) },
+    mintId: p => `${p}-fail`,
+  })
+
+  await assert.rejects(() => failingRoster.deleteBot(worker.id), { message: 'disk write failed' })
+  assert.deepEqual(deletedCallbacks, [])
+})
+
+test('updateBot clears unsupported effort when switching models without explicit effort', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-roster-effort-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const teamDir = join(root, 'team')
+  const dshHome = join(root, 'dsh')
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(dshHome, { recursive: true })
+
+  let state = structuredClone(INITIAL_STATE)
+  let seq = 0
+  const selectCalls = []
+  const models = [
+    {
+      ref: 'deepseek/deepseek-chat',
+      id: 'deepseek-chat',
+      provider: 'deepseek',
+      name: 'DeepSeek Chat',
+      selectable: true,
+      reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }] },
+    },
+    {
+      ref: 'openai/gpt-5',
+      id: 'gpt-5',
+      provider: 'openai',
+      name: 'GPT-5',
+      selectable: true,
+      reasoning: { efforts: [{ id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }] },
+    },
+    {
+      ref: 'anthropic/claude-opus',
+      id: 'claude-opus',
+      provider: 'anthropic',
+      name: 'Claude Opus',
+      selectable: true,
+      reasoning: { efforts: [{ id: 'high', name: 'High' }] },
+    },
+  ]
+
+  const ctx = {
+    logger: { warn() {} },
+    agents: { get: () => undefined, list: () => [] },
+    sessions: { get: id => ({ id }) },
+    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir } : undefined) },
+    sessionController: {
+      selectModel: async (sel) => {
+        selectCalls.push(sel)
+        return { selected: sel }
+      },
+    },
+    get(name) {
+      if (name === 'omnimuxBotLlmBridge') {
+        return {
+          listSelectableModels: async () => models,
+          resolveModelInfo: async (provider, model) => models.find(m => m.provider === provider && m.id === model),
+        }
+      }
+      return undefined
+    },
+  }
+
+  const runtimeConfig = createRuntimeConfig(ctx, { getState: () => state })
+  const roster = createRosterService(ctx, {
+    getState: () => state,
+    commitState: async (next) => { state = structuredClone(next) },
+    runtimeConfig,
+    getTeamDir: () => teamDir,
+    getDataRoots: () => [dshHome],
+    provisionSession: async () => {},
+    mintId: prefix => `${prefix}-${++seq}`,
+  })
+
+  const bot = await roster.createBot({
+    name: 'Reasoner',
+    workspaceId: 'ws-team',
+    model: 'deepseek/deepseek-chat',
+    effort: 'medium',
+  })
+  assert.equal(bot.effort, 'medium')
+
+  // Switching to openai/gpt-5 (supports medium) retains effort
+  const retained = await roster.updateBot({ botId: bot.id, model: 'openai/gpt-5' })
+  assert.equal(retained.effort, 'medium')
+  assert.equal(retained.appliedEffort, 'medium')
+
+  // Switching to anthropic/claude-opus (only supports high) clears stale medium effort
+  selectCalls.length = 0
+  const cleared = await roster.updateBot({ botId: bot.id, model: 'anthropic/claude-opus' })
+  assert.equal(cleared.model, 'anthropic/claude-opus')
+  assert.equal(cleared.effort, undefined)
+  assert.equal(cleared.appliedEffort, undefined)
+  assert.equal(state.bots[bot.id].effort, undefined)
+  assert.equal(state.bots[bot.id].appliedEffort, undefined)
+  assert.deepEqual(selectCalls, [{ sessionId: bot.sessionId, provider: 'anthropic', model: 'claude-opus' }])
+})
+
+test('updateBot accepts permission: null, deletes bot.permission, and reapplies default permission preset', async t => {
+  const { parseInput } = await import('./state.js')
+  const parsed = parseInput({ action: 'updateBot', requestId: 'req-perm-null', botId: 'bot-1', permission: null })
+  assert.equal(parsed.permission, null)
+
+  const root = mkdtempSync(join(tmpdir(), 'omx-roster-perm-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const teamDir = join(root, 'team')
+  const dshHome = join(root, 'dsh')
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(dshHome, { recursive: true })
+
+  let state = structuredClone(INITIAL_STATE)
+  let seq = 0
+  const permCalls = []
+  const sessionsById = new Map()
+  const agentsById = new Map()
+
+  const ctx = {
+    logger: { warn() {} },
+    agents: { get: id => agentsById.get(id), list: () => [...agentsById.values()] },
+    sessions: { get: id => sessionsById.get(id) },
+    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir } : undefined) },
+    get(name) {
+      if (name === 'permissionPresets') {
+        return {
+          names: ['read-only', 'ask', 'danger-full-access'],
+          defaultPreset: 'read-only',
+          resolve: (preset) => preset,
+          set(session, preset) {
+            permCalls.push([session.id, preset])
+          },
+        }
+      }
+      return undefined
+    },
+  }
+
+  const runtimeConfig = createRuntimeConfig(ctx, { getState: () => state })
+  const roster = createRosterService(ctx, {
+    getState: () => state,
+    commitState: async (next) => { state = structuredClone(next) },
+    runtimeConfig,
+    getTeamDir: () => teamDir,
+    getDataRoots: () => [dshHome],
+    provisionSession: async (_ctx, req) => {
+      const session = { id: req.sessionId }
+      sessionsById.set(req.sessionId, session)
+      agentsById.set(req.sessionId, { id: req.sessionId, session })
+    },
+    mintId: prefix => `${prefix}-${++seq}`,
+  })
+
+  const bot = await roster.createBot({
+    name: 'PermBot',
+    workspaceId: 'ws-team',
+    permission: 'ask',
+  })
+  assert.equal(bot.permission, 'ask')
+  assert.deepEqual(permCalls, [[bot.sessionId, 'ask']])
+
+  permCalls.length = 0
+  await assert.rejects(
+    () => roster.updateBot({ botId: bot.id, permission: null }, { actor: 'bot-1' }),
+    { code: 'forbidden' },
+  )
+  const cleared = await roster.updateBot({ botId: bot.id, permission: null })
+  assert.equal(cleared.permission, undefined)
+  assert.equal(state.bots[bot.id].permission, undefined)
+  assert.deepEqual(permCalls, [[bot.sessionId, 'read-only']])
+})

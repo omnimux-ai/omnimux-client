@@ -525,15 +525,16 @@ body { background: var(--dsw-alias-bg-base); }
   --subtle: var(--dsw-alias-label-tertiary);
   --line: var(--dsw-alias-border-l2);
   --base: var(--dsw-alias-bg-base);
+  --overlay: var(--dsw-alias-bg-overlay);
   --side: var(--dsw-specific-sidebar-fill);
   --soft: var(--dsw-alias-bg-module-platform);
   --hover: var(--dsw-alias-interactive-bg-hover);
   --focus: var(--dsw-alias-state-business-primary);
   --editor-ink: color-mix(in srgb, var(--dsw-alias-state-success-primary) 27%, var(--ink));
   --editor-paper: color-mix(in srgb, var(--dsw-alias-state-success-primary) 13%, var(--side));
-  --nav-width: clamp(200px, 16vw, 232px);
-  --detail-width: clamp(300px, 25vw, 368px);
-  --sheet-inset: clamp(23px, 3.8vw, 76px);
+  --nav-width: clamp(220px, 18vw, 256px);
+  --detail-width: clamp(316px, 26vw, 384px);
+  --sheet-inset: clamp(20px, 3.6vw, 68px);
   height: 100%; height: 100dvh; overflow: hidden; isolation: isolate;
   display: grid; grid-template-rows: 46px minmax(0, 1fr); position: relative;
   color: var(--ink); background: var(--base);
@@ -549,12 +550,13 @@ body { background: var(--dsw-alias-bg-base); }
 .wb button:hover:not(:disabled) { background-color: var(--hover); }
 .wb button:active:not(:disabled) { background-color: var(--dsw-alias-interactive-bg-active); }
 .wb :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.wb button:disabled { cursor: default; }
+.wb button:disabled { cursor: default; opacity: .58; }
 .wb ::selection { background: var(--dsw-alias-bg-document-selection); }
 .wb-ico { display: inline-block; width: 18px; height: 18px; flex: none; vertical-align: middle; }
 .wb .wb-icon-btn { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 7px; color: var(--secondary); }
 .wb-ellipsis { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .wb-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 .wb-window { display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--side); border-bottom: 1px solid var(--line); min-width: 0; z-index: 2; }
 .wb-traffic { height: 16px; display: flex; gap: 6px; align-items: center; margin-right: 5px; }
 .wb-traffic i { width: 10px; height: 10px; border-radius: 50%; background: var(--dsw-alias-state-error-secondary); }
@@ -562,10 +564,13 @@ body { background: var(--dsw-alias-bg-base); }
 .wb-traffic i:nth-child(3) { background: var(--dsw-alias-state-success-secondary); }
 .wb-brand { font-size: 15px; font-weight: 680; letter-spacing: -.65px; }
 .wb-window-name { border-left: 1px solid var(--line); padding-left: 12px; font-size: 13px; color: var(--secondary); }
-.wb-demo { display: flex; align-items: center; gap: 4px; margin-left: auto; }
-.wb-switch { display: flex; align-items: center; padding: 2px; border-radius: 8px; margin-right: 5px; background: var(--dsw-specific-sidebar-nav-item-active); }
-.wb-switch button { min-width: 57px; padding: 2px 10px; height: 27px; border-radius: 6px; color: var(--secondary); font-size: 13px; }
+.wb-demo { display: flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; }
+.wb-switch { display: flex; align-items: center; padding: 2px; border-radius: 8px; background: var(--dsw-specific-sidebar-nav-item-active); }
+.wb-switch button { min-width: 52px; padding: 2px 9px; height: 27px; border-radius: 6px; color: var(--secondary); font-size: 12px; white-space: nowrap; }
 .wb-switch button[aria-pressed="true"] { background: var(--dsw-alias-button-elevated-fill); color: var(--ink); box-shadow: 0 1px 3px var(--dsw-alias-bg-mask-2); font-weight: 600; }
+.wb .wb-top-btn { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--base); font-size: 12px; color: var(--ink); white-space: nowrap; }
+.wb .wb-top-btn .wb-ico { width: 14px; height: 14px; color: var(--secondary); }
+
 .wb-desktop { display: grid; grid-template-columns: 52px var(--nav-width) minmax(0, 1fr) var(--detail-width); min-height: 0; position: relative; }
 .wb-rail { grid-column: 1; display: flex; align-items: center; flex-direction: column; gap: 9px; padding: 17px 0 14px; background: var(--soft); border-right: 1px solid var(--line); }
 .wb-monogram { width: 32px; height: 32px; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 3px; margin-bottom: 15px; }
@@ -578,64 +583,126 @@ body { background: var(--dsw-alias-bg-base); }
 .wb-rail-sample { color: var(--subtle); }
 .wb-rail-user { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--line); color: var(--secondary); background: var(--base); border-radius: 50%; margin-top: auto; }
 .wb-rail-user .wb-ico { width: 17px; height: 17px; }
+
 .wb-sidebar, .wb-detail { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .wb-sidebar { grid-column: 2; background: var(--side); border-right: 1px solid var(--line); }
-.wb-panel-heading { min-height: 60px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between; flex: none; }
+.wb-panel-heading { min-height: 54px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; flex: none; }
 .wb-panel-heading h2 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 630; line-height: 1.4; }
 .wb-panel-heading h2 .wb-ico { width: 16px; height: 16px; color: var(--secondary); }
 .wb .wb-close, .wb .wb-nav-toggle, .wb .wb-detail-toggle, .wb-scrim { display: none; }
 .wb-tree, .wb-detail-scroll, .wb-chat-scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-scrollbar-bg-l1) transparent; overscroll-behavior: contain; }
 .wb-tree { flex: 1; min-height: 0; padding: 0 9px 16px; }
-.wb-tree section + section { margin-top: 21px; border-top: 1px solid var(--line); padding-top: 13px; }
+.wb-tree section + section { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.wb-group-row { display: flex; align-items: center; gap: 4px; }
+.wb-group-title { font-size: 13px; font-weight: 600; color: var(--secondary); padding: 4px 9px; }
 .wb .wb-fold { display: flex; align-items: center; text-align: left; gap: 8px; width: 100%; border-radius: 6px; padding: 0 9px; }
 .wb-fold-indicator { display: grid; place-items: center; margin-left: auto; flex: none; color: var(--secondary); }
 .wb-fold-indicator .wb-ico { height: 13px; width: 13px; }
 .wb .wb-group { height: 32px; color: var(--secondary); font-weight: 600; font-size: 13px; margin-bottom: 3px; }
-.wb-group small { min-width: 18px; line-height: 18px; text-align: center; font-size: 13px; font-weight: 450; color: var(--secondary); border-radius: 5px; background: var(--dsw-specific-sidebar-nav-item-active); }
-.wb .wb-branch { height: 37px; font-size: 14px; font-weight: 570; min-width: 0; }
-.wb-branch-icon { width: 22px; height: 22px; display: grid; place-items: center; color: var(--secondary); }
+.wb-group small, .wb-count-pill { min-width: 18px; line-height: 18px; text-align: center; font-size: 12px; font-weight: 500; color: var(--secondary); border-radius: 5px; background: var(--dsw-specific-sidebar-nav-item-active); padding: 0 4px; margin-left: auto; }
+.wb-section-block + .wb-section-block { margin-top: 8px; }
+.wb .wb-section-head { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 4px 9px; border-radius: 5px; font-size: 12px; font-weight: 580; color: var(--secondary); }
+.wb .wb-section-head .wb-ico { width: 12px; height: 12px; }
+.wb .wb-branch { height: 36px; font-size: 14px; font-weight: 560; min-width: 0; }
+.wb .wb-bot-row[aria-current="page"] { background: var(--dsw-specific-sidebar-nav-item-active); font-weight: 620; }
+.wb-bot-label { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; }
+.wb-tag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; font-size: 12px; font-weight: 550; background: var(--soft); color: var(--secondary); white-space: nowrap; flex: none; }
+.wb-tag.is-main { background: var(--dsw-alias-state-business-tertiary); color: var(--dsw-alias-state-business-primary); }
+.wb-tag.is-priv { background: var(--dsw-alias-state-warn-tertiary); color: var(--dsw-alias-state-warn-label); }
+.wb-tag.is-cli { background: var(--dsw-alias-state-success-tertiary); color: var(--dsw-alias-state-success-primary); }
+.wb-tag.is-zero { background: var(--soft); color: var(--secondary); }
+.wb-tag.is-note { margin-top: 6px; background: var(--dsw-alias-state-business-tertiary); color: var(--dsw-alias-state-business-primary); }
+
+.wb-branch-icon { width: 22px; height: 22px; display: grid; place-items: center; color: var(--secondary); flex: none; }
 .wb-branch-icon.is-bot { background: var(--editor-paper); color: var(--editor-ink); border-radius: 6px; }
-.wb-branch-icon.is-bot .wb-ico { width: 16px; height: 16px; }
+.wb-branch-icon.is-bot.is-tint-blue { background: var(--dsw-alias-state-business-tertiary); color: var(--dsw-alias-state-business-primary); }
+.wb-branch-icon.is-bot.is-tint-amber { background: var(--dsw-alias-state-warn-tertiary); color: var(--dsw-alias-state-warn-primary); }
+.wb-branch-icon.is-bot.is-tint-violet { background: color-mix(in srgb, var(--dsw-static-violet-400) 16%, var(--side)); color: var(--dsw-static-violet-400); }
+.wb-branch-icon.is-bot.is-tint-red { background: var(--dsw-alias-state-warn-tertiary); color: var(--dsw-alias-state-error-primary); }
+.wb-branch-icon.is-bot .wb-ico { width: 15px; height: 15px; }
 .wb-branch-row { display: flex; align-items: center; }
 .wb .wb-create { width: 28px; height: 32px; color: var(--secondary); }
 .wb-create .wb-ico, .wb-tree-toggle .wb-ico { width: 14px; height: 14px; }
-.wb .wb-tree-toggle { width: 32px; height: 32px; }
-.wb-tree-folder + .wb-tree-folder { margin-top: 9px; }
+.wb .wb-tree-toggle { width: 28px; height: 32px; }
+.wb-tree-folder + .wb-tree-folder { margin-top: 5px; }
 .wb-children { border-left: 1px solid var(--line); margin-left: 20px; padding-left: 7px; }
 .wb .wb-node { width: 100%; min-width: 0; display: flex; align-items: center; gap: 8px; height: 33px; padding: 0 8px; text-align: left; font-size: 13px; border-radius: 6px; color: var(--secondary); }
 .wb-node .wb-ico { height: 15px; width: 15px; }
 .wb .wb-node[aria-current="page"] { color: var(--ink); background: var(--dsw-specific-sidebar-nav-item-active); font-weight: 600; }
 .wb-node-state { width: 6px; height: 6px; flex: none; margin-left: auto; border-radius: 50%; background: var(--dsw-alias-state-warn-primary); }
+.wb-node-state.is-idle { background: var(--subtle); opacity: .55; }
+.wb-node-state.is-running { background: var(--dsw-alias-state-business-primary); }
+.wb-node-state.is-warn { background: var(--dsw-alias-state-warn-primary); }
 .wb-node-state.is-done { background: var(--dsw-alias-state-success-primary); }
 .wb-no-sessions { display: block; padding: 6px 8px; color: var(--secondary); font-size: 13px; }
-.wb-local { font-size: 13px; display: flex; align-items: center; gap: 8px; color: var(--secondary); padding: 15px 18px; border-top: 1px solid var(--line); }
+.wb-local { font-size: 13px; display: flex; align-items: center; gap: 8px; color: var(--secondary); padding: 13px 16px; border-top: 1px solid var(--line); }
 .wb-local .wb-ico { width: 15px; height: 15px; }
 
+.wb-onboard-card { padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--base); display: grid; gap: 10px; margin-top: 6px; }
+.wb-onboard-card p { font-size: 13px; color: var(--secondary); line-height: 1.5; }
+.wb-onboard-actions { display: grid; gap: 7px; }
+
 .wb-main { grid-column: 3; min-width: 0; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: var(--base); }
-.wb-chat-header { padding: 23px var(--sheet-inset) 22px; border-bottom: 1px solid var(--line); }
+.wb-chat-header { padding: 18px var(--sheet-inset) 16px; border-bottom: 1px solid var(--line); display: grid; gap: 10px; }
 .wb-breadcrumb { min-height: 22px; display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--secondary); }
 .wb-breadcrumb > .wb-ico { width: 12px; height: 12px; color: var(--subtle); }
-.wb-title { display: flex; align-items: center; gap: 10px; min-width: 0; margin-top: 7px; }
+.wb-title { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
 .wb-title h1 { font-size: 20px; font-weight: 600; line-height: 28px; letter-spacing: -.4px; overflow-wrap: anywhere; }
 .wb-title .wb-detail-toggle { margin-left: auto; }
+.wb-goal-pill { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 6px; font-size: 12px; font-weight: 560; background: var(--dsw-alias-state-business-tertiary); color: var(--dsw-alias-state-business-primary); }
+
+.wb-room-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 4px; }
+.wb-room-members { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wb-member-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border-radius: 6px; font-size: 12px; background: var(--side); border: 1px solid var(--line); color: var(--ink); }
+.wb-member-chip.is-busy { border-color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-state-business-tertiary); }
+.wb-member-chip small { font-size: 12px; color: var(--secondary); }
+.wb .wb-chip-stop { font-size: 12px; color: var(--dsw-alias-state-error-primary); padding: 0 4px; border-radius: 4px; }
+
+.wb-task-header-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; border-radius: 9px; background: var(--side); border: 1px solid var(--line); }
+.wb-bar-summary { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--ink); }
+.wb-bar-summary .wb-ico { width: 14px; height: 14px; color: var(--dsw-alias-state-business-primary); }
+.wb-bar-item { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 8px; border-radius: 6px; background: var(--base); border: 1px solid var(--line); font-size: 12px; color: var(--secondary); }
+.wb-bar-item.is-warn { border-color: var(--dsw-alias-state-warn-primary); }
+.wb-bar-actions { display: inline-flex; gap: 6px; }
+
 .wb-chat-scroll { min-height: 0; }
 .wb-chat-scroll:focus-visible, .wb-detail-scroll:focus-visible { outline-offset: -3px; }
-.wb-paper { width: min(100%, 910px); margin: 0 auto; padding: 29px var(--sheet-inset) 22px; }
-.wb-log-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 22px; }
+.wb-paper { width: min(100%, 910px); margin: 0 auto; padding: 24px var(--sheet-inset) 22px; }
+.wb-log-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 20px; }
 .wb-log-heading h2 { font-size: 13px; line-height: 20px; font-weight: 600; color: var(--secondary); }
 .wb-log-heading > span { font-size: 13px; color: var(--secondary); border-left: 1px solid var(--line); padding-left: 10px; line-height: 13px; }
-.wb-mail { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 13px; position: relative; padding-bottom: 23px; }
+.wb-mail { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 13px; position: relative; padding-bottom: 20px; }
 .wb-mail:not(:last-child)::before { content: ''; position: absolute; top: 40px; bottom: 6px; left: 16.5px; width: 1px; background: var(--line); }
 .wb-mail:last-child { padding-bottom: 0; }
 .wb-avatar { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: var(--soft); color: var(--secondary); border: 1px solid var(--line); }
 .wb-avatar.is-editor { background: var(--editor-paper); color: var(--editor-ink); border-color: color-mix(in srgb, var(--editor-ink) 14%, transparent); }
 .wb-avatar .wb-ico { width: 19px; height: 19px; }
 .wb-mail-body { min-width: 0; }
-.wb-mail-body header { min-height: 24px; display: flex; align-items: center; flex-wrap: wrap; gap: 11px; }
+.wb-mail-body header { min-height: 24px; display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
 .wb-mail-body header strong { font-size: 14px; font-weight: 630; overflow-wrap: anywhere; }
 .wb-mail-body header time { font-size: 13px; color: var(--secondary); }
-.wb-mail-body > p { font-size: 15px; line-height: 1.8; padding-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.wb .wb-task-card { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; margin-top: 13px; border: 1px solid var(--line); border-radius: 11px; min-height: 78px; padding: 13px 14px; background: var(--side); }
+.wb-mail-body > p { font-size: 15px; line-height: 1.75; padding-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-mention { background: var(--dsw-alias-state-business-tertiary); color: var(--dsw-alias-state-business-primary); padding: 1px 5px; border-radius: 4px; font-weight: 560; }
+
+.wb-inline-card { margin-top: 10px; margin-bottom: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--side); display: grid; gap: 8px; }
+.wb-inline-card.is-subtle { background: var(--soft); }
+.wb-inline-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.wb-inline-card-head span, .wb-inline-card-head time { color: var(--secondary); font-size: 12px; }
+.wb-inline-card p { font-size: 13px; color: var(--secondary); line-height: 1.55; }
+.wb-inline-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.wb-inline-input, .wb-search-input, .wb-field input, .wb-field textarea { width: 100%; min-width: 0; flex: 1; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 7px; background: var(--base); color: var(--ink); font: inherit; font-size: 13px; }
+
+.wb .wb-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 0 12px; border-radius: 7px; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); font-size: 13px; font-weight: 560; white-space: nowrap; }
+.wb .wb-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+.wb .wb-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--base); color: var(--ink); font-size: 13px; white-space: nowrap; }
+.wb .wb-btn-danger { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 32px; padding: 0 12px; border-radius: 7px; background: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-label-on-color); font-size: 13px; font-weight: 560; white-space: nowrap; }
+.wb .wb-btn-danger-outline { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 30px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--dsw-alias-state-error-secondary); color: var(--dsw-alias-state-error-primary); background: var(--base); font-size: 12px; white-space: nowrap; }
+.wb .wb-mini-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 28px; padding: 0 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--base); color: var(--ink); font-size: 12px; white-space: nowrap; }
+.wb .wb-mini-btn.is-primary { background: var(--dsw-alias-button-primary-fill); border-color: transparent; color: var(--dsw-alias-label-primary-foreground); }
+.wb .wb-mini-btn .wb-ico { width: 13px; height: 13px; }
+.wb .wb-link-btn { font-size: 12px; color: var(--dsw-alias-state-business-primary); padding: 2px 6px; border-radius: 5px; }
+
+.wb .wb-task-card { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; margin-top: 12px; border: 1px solid var(--line); border-radius: 11px; min-height: 74px; padding: 12px 14px; background: var(--side); }
 .wb-task-mark { flex: none; height: 40px; width: 34px; display: grid; place-items: center; background: var(--base); border: 1px solid var(--line); border-radius: 7px; color: var(--editor-ink); box-shadow: 2px 2px 0 var(--dsw-specific-sidebar-nav-item-active); }
 .wb-task-summary { min-width: 0; display: grid; gap: 4px; }
 .wb-task-summary small { color: var(--secondary); font-size: 13px; }
@@ -646,15 +713,15 @@ body { background: var(--dsw-alias-bg-base); }
 .wb-state i { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-state-warn-primary); }
 .wb-state.is-done i { background: var(--dsw-alias-state-success-primary); }
 .wb-empty { color: var(--secondary); font-size: 14px; padding: 6px 0; }
-.wb-compose-space { width: min(100%, 910px); margin: auto; padding: 12px var(--sheet-inset) 25px; }
+.wb-compose-space { width: min(100%, 910px); margin: auto; padding: 10px var(--sheet-inset) 22px; }
 .wb-composer { border: 1px solid var(--dsw-alias-border-l3); border-radius: 13px; background: var(--dsw-specific-input-major); box-shadow: 0 2px 6px var(--dsw-alias-bg-skeleton); padding: 11px 12px 9px 15px; }
 .wb-composer:focus-within { border-color: var(--focus); }
-.wb-composer textarea { display: block; width: 100%; min-height: 45px; max-height: 24vh; resize: vertical; color: var(--ink); background: transparent; border: 0; border-radius: 0; padding: 0; font: inherit; line-height: 1.55; }
+.wb-composer textarea { display: block; width: 100%; min-height: 44px; max-height: 24vh; resize: vertical; color: var(--ink); background: transparent; border: 0; border-radius: 0; padding: 0; font: inherit; line-height: 1.55; }
 .wb-composer textarea:focus { outline: none; }
 .wb-composer textarea::placeholder { color: var(--secondary); opacity: 1; }
 .wb-compose-tools, .wb-compose-actions, .wb-recipient { display: flex; align-items: center; }
 .wb-compose-tools { justify-content: space-between; gap: 8px; margin-top: 6px; }
-.wb-compose-actions { flex: none; gap: 5px; }
+.wb-compose-actions { flex: none; gap: 6px; }
 .wb-recipient { min-width: 0; gap: 6px; color: var(--secondary); font-size: 13px; }
 .wb-recipient .wb-ico { height: 15px; width: 15px; }
 .wb .wb-send { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
@@ -666,14 +733,47 @@ body { background: var(--dsw-alias-bg-base); }
 
 .wb-detail { grid-column: 4; border-left: 1px solid var(--line); background: var(--side); }
 .wb-detail .wb-panel-heading { min-height: 52px; border-bottom: 1px solid var(--line); }
-.wb-detail-scroll { flex: 1; min-height: 0; padding: 16px 18px 26px; }
-.wb-brief-head { margin-bottom: 18px; }
+.wb-detail-scroll { flex: 1; min-height: 0; padding: 12px 16px 24px; }
+.wb-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 8px; background: var(--dsw-specific-sidebar-nav-item-active); margin-bottom: 14px; }
+.wb-tabs button { height: 28px; border-radius: 6px; font-size: 12px; color: var(--secondary); font-weight: 500; }
+.wb-tabs button[aria-selected="true"] { background: var(--base); color: var(--ink); font-weight: 620; box-shadow: 0 1px 2px var(--dsw-alias-bg-mask-2); }
+.wb-insp-group { display: grid; gap: 14px; }
+.wb-meta-card { padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--base); display: grid; gap: 8px; }
+.wb-meta-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wb-muted { font-size: 13px; color: var(--secondary); line-height: 1.5; overflow-wrap: anywhere; }
+.wb-kv { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; padding-top: 4px; border-top: 1px solid var(--line); }
+.wb-kv span { color: var(--secondary); flex: none; }
+.wb-kv strong { font-weight: 550; text-align: right; overflow-wrap: anywhere; }
+.wb-subsec { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.wb-subsec h4 { font-size: 13px; font-weight: 620; }
+.wb-subsec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wb-work-row { padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--base); display: grid; gap: 4px; font-size: 13px; }
+.wb-work-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wb-work-row p { font-size: 13px; color: var(--secondary); line-height: 1.45; overflow-wrap: anywhere; }
+.wb-work-row small { font-size: 12px; color: var(--secondary); overflow-wrap: anywhere; }
+.wb-stage-list { display: grid; gap: 6px; }
+.wb-stage-list li { display: flex; justify-content: space-between; padding: 6px 9px; border-radius: 6px; background: var(--base); border: 1px solid var(--line); font-size: 12px; }
+.wb-stage-list li.is-active { border-color: var(--dsw-alias-state-business-primary); font-weight: 600; }
+.wb-stage-list li.is-done { color: var(--dsw-alias-state-success-primary); }
+.wb-todo-row { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 4px 0; cursor: pointer; }
+.wb-todo-row .is-done { text-decoration: line-through; color: var(--subtle); }
+.wb-seg-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--dsw-specific-sidebar-nav-item-active); }
+.wb-seg-bar button { height: 28px; border-radius: 6px; font-size: 12px; color: var(--secondary); }
+.wb-seg-bar button[aria-pressed="true"] { background: var(--base); color: var(--ink); font-weight: 600; }
+.wb-mem-list { display: grid; gap: 8px; }
+.wb-journal-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--secondary); padding: 6px 8px; border-radius: 7px; background: var(--base); border: 1px solid var(--line); }
+.wb-engine-list { display: grid; gap: 6px; }
+.wb .wb-engine-opt { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--base); font-size: 13px; text-align: left; }
+.wb .wb-engine-opt.is-active { border-color: var(--dsw-alias-state-business-primary); background: var(--dsw-alias-state-business-tertiary); }
+.wb-engine-opt small { font-size: 12px; color: var(--secondary); }
+
+.wb-brief-head { margin-bottom: 12px; }
 .wb-brief-meta { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
 .wb-brief-meta > span:first-child { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; color: var(--secondary); }
 .wb-brief-meta .wb-ico { width: 15px; height: 15px; }
-.wb-brief-head h3 { font-size: 19px; line-height: 1.5; font-weight: 610; margin: 9px 0 2px; }
+.wb-brief-head h3 { font-size: 18px; line-height: 1.5; font-weight: 610; margin: 7px 0 2px; }
 .wb-brief-head > p, .wb-path { color: var(--secondary); font-size: 13px; }
-.wb-boards { display: grid; gap: 13px; }
+.wb-boards { display: grid; gap: 12px; }
 .wb-board { min-width: 0; background: var(--base); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .wb-board.is-chosen { border-color: color-mix(in srgb, var(--editor-ink) 45%, var(--line)); }
 .wb-board-head { display: flex; gap: 8px; align-items: center; padding: 7px 11px; }
@@ -687,7 +787,6 @@ body { background: var(--dsw-alias-bg-base); }
 .wb-still i { right: 8px; bottom: 8px; border-right: 1px solid; border-bottom: 1px solid; }
 .wb-shot-caption { position: absolute; left: 10px; bottom: 8px; padding: 1px 5px; border-radius: 3px; color: var(--dsw-alias-label-on-color); background: color-mix(in srgb, var(--dsw-alias-hovercard-bg) 85%, transparent); font-size: 13px; font-weight: 480; letter-spacing: .02em; }
 .wb-art { display: block; width: 100%; height: clamp(84px, 11.7vh, 118px); }
-/* Storyboard pigments follow the host's illustration and status roles. */
 .wb-art {
   --snow: var(--dsw-alias-label-on-color);
   --char: var(--dsw-alias-hovercard-bg);
@@ -723,7 +822,7 @@ body { background: var(--dsw-alias-bg-base); }
 .wb-shot-copy p { color: var(--secondary); font-size: 13px; line-height: 1.6; text-wrap: pretty; }
 .wb .wb-adopt { display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin: 3px 0 0 -5px; padding: 0 6px; height: 30px; color: var(--ink); font-size: 13px; font-weight: 570; border-radius: 5px; }
 .wb-adopt .wb-ico { width: 14px; height: 14px; }
-.wb-history { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 20px; }
+.wb-history { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
 .wb-history h3, .wb-project-sessions h3 { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 13px; font-weight: 600; }
 .wb-history h3 .wb-ico { width: 15px; height: 15px; color: var(--secondary); }
 .wb-history li { position: relative; display: grid; grid-template-columns: 41px 1fr; align-items: baseline; gap: 8px; padding: 0 0 8px 12px; font-size: 13px; overflow-wrap: anywhere; }
@@ -736,11 +835,29 @@ body { background: var(--dsw-alias-bg-base); }
 .wb-path { margin-top: 4px; overflow-wrap: anywhere; }
 .wb-project-sessions { border-top: 1px solid var(--line); padding-top: 16px; }
 .wb .wb-add-session { margin-top: 12px; border: 1px solid var(--line); background: var(--base); }
-.wb-errors { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: max-content; max-width: min(90vw, 560px); z-index: 10; padding: 9px 14px; border-radius: 8px; color: var(--dsw-alias-toast-label); background: var(--dsw-alias-toast-bg); box-shadow: 0 4px 16px var(--dsw-alias-bg-mask-1); font-size: 13px; overflow-wrap: anywhere; }
+
+/* Portal Popover & Modals (solid opaque surfaces at .wb root) */
+.wb-popover { position: absolute; z-index: 20; min-width: 220px; max-width: min(320px, calc(100vw - 24px)); padding: 6px; border-radius: 10px; background: var(--overlay); border: 1px solid var(--dsw-alias-border-l3); box-shadow: 0 8px 24px var(--dsw-alias-bg-mask-2); display: grid; gap: 2px; }
+.wb .wb-popover-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 7px 10px; border-radius: 7px; font-size: 13px; text-align: left; }
+.wb .wb-popover-item.is-active { background: var(--dsw-specific-sidebar-nav-item-active); }
+.wb-popover-item span { font-size: 12px; color: var(--secondary); }
+
+.wb-modal-backdrop { position: fixed; inset: 0; z-index: 30; background: var(--dsw-alias-bg-mask-1); display: grid; place-items: center; padding: 16px; }
+.wb-modal { width: min(460px, 100%); max-height: calc(100dvh - 32px); overflow-y: auto; border-radius: 12px; background: var(--overlay); border: 1px solid var(--dsw-alias-border-l3); box-shadow: 0 12px 32px var(--dsw-alias-bg-mask-2); padding: 18px; display: grid; gap: 14px; }
+.wb-modal.is-compact { width: min(390px, 100%); }
+.wb-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.wb-modal-head h3 { font-size: 16px; font-weight: 620; }
+.wb-modal-body { display: grid; gap: 12px; }
+.wb-field { display: grid; gap: 5px; font-size: 13px; }
+.wb-field span { font-weight: 560; color: var(--secondary); }
+.wb-check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.wb-modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+
+.wb-errors { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: max-content; max-width: min(90vw, 560px); z-index: 40; padding: 9px 14px; border-radius: 8px; color: var(--dsw-alias-toast-label); background: var(--dsw-alias-toast-bg); box-shadow: 0 4px 16px var(--dsw-alias-bg-mask-1); font-size: 13px; overflow-wrap: anywhere; }
 .wb-errors p + p { margin-top: 5px; }
 
 @media (max-width: 1120px) {
-  .wb { --nav-width: 205px; --sheet-inset: clamp(20px, 4vw, 55px); }
+  .wb { --nav-width: 214px; --sheet-inset: clamp(18px, 4vw, 52px); }
   .wb-desktop { grid-template-columns: 52px var(--nav-width) minmax(0,1fr); }
   .wb-detail { display: none; }
   .wb .wb-detail-toggle { display: inline-grid; }
@@ -750,41 +867,75 @@ body { background: var(--dsw-alias-bg-base); }
   .wb .wb-scrim, .wb .wb-scrim:hover:not(:disabled), .wb .wb-scrim:active:not(:disabled) { position: absolute; inset: 0; background: var(--dsw-alias-bg-mask-1); z-index: 4; cursor: default; border-radius: 0; }
 }
 @media (max-width: 760px) {
-  .wb { --sheet-inset: clamp(15px, 4.5vw, 30px); }
-  .wb-desktop { grid-template-columns: 52px minmax(0,1fr); }
+  .wb { --sheet-inset: clamp(14px, 4.2vw, 28px); }
+  .wb-desktop { grid-template-columns: 48px minmax(0,1fr); }
   .wb-sidebar { display: none; }
   .wb-main { grid-column: 2; }
-  .wb .wb-nav-toggle { display: inline-grid; margin-left: -5px; }
-  .wb[data-drawer="nav"] .wb-sidebar { display: flex; position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(287px, calc(100% - 34px)); box-shadow: 8px 0 28px var(--dsw-alias-bg-mask-2); }
+  .wb .wb-nav-toggle { display: inline-grid; margin-left: -4px; }
+  .wb[data-drawer="nav"] .wb-sidebar { display: flex; position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(296px, calc(100% - 28px)); box-shadow: 8px 0 28px var(--dsw-alias-bg-mask-2); }
   .wb[data-drawer="nav"] .wb-sidebar .wb-close { display: inline-grid; }
   .wb[data-drawer="nav"] .wb-scrim { display: block; }
-  .wb-chat-header { padding-top: 11px; padding-bottom: 13px; }
+  .wb-chat-header { padding-top: 11px; padding-bottom: 12px; }
   .wb-title { margin-top: 0; }
   .wb-mail { grid-template-columns: 29px minmax(0,1fr); gap: 9px; }
   .wb-avatar { width: 29px; height: 29px; border-radius: 8px; }
   .wb-mail:not(:last-child)::before { left: 14px; top: 34px; }
-  .wb-paper { padding-top: 20px; }
+  .wb-paper { padding-top: 18px; }
   .wb-compose-space { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
 }
 @media (max-width: 480px) {
-  .wb-window { padding: 0 8px; gap: 6px; }
-  .wb-traffic { gap: 3px; margin-right: 2px; }
-  .wb-traffic i { width: 6px; height: 6px; }
+  .wb { grid-template-rows: 52px minmax(0, 1fr); }
+  .wb-window { padding: 0 6px; gap: 4px; }
+  .wb-traffic { gap: 2px; margin-right: 1px; }
+  .wb-traffic i { width: 5px; height: 5px; }
+  .wb-brand { font-size: 14px; }
   .wb-window-name { display: none; }
-  .wb-demo { gap: 0; }
-  .wb-switch { margin-right: 2px; }
-  .wb-switch button { min-width: 47px; padding: 2px 6px; }
-  .wb-log-heading { margin-bottom: 15px; }
+  .wb-demo { gap: 2px; }
+  .wb-switch button { min-width: 42px; min-height: 42px; height: auto; padding: 2px 5px; font-size: 12px; }
+  .wb .wb-top-btn { min-width: 42px; min-height: 42px; height: auto; padding: 0 8px; justify-content: center; }
+  .wb .wb-top-btn span { display: none; }
+  .wb .wb-rail :is(.wb-rail-home, .wb-rail-sample) { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+  .wb-rail-home::before { left: -3px; }
+  .wb-log-heading { margin-bottom: 14px; }
   .wb-task-card { flex-wrap: wrap; }
   .wb .wb-task-card { padding: 9px; column-gap: 8px; row-gap: 6px; }
   .wb-task-mark { width: 26px; height: 30px; }
   .wb-task-mark .wb-ico { width: 15px; height: 15px; }
   .wb-task-tail { gap: 2px; }
-  .wb-task-tail .wb-state { font-size: 13px; }
   .wb-mail-body p { font-size: 14px; }
-  .wb .wb-send { width: 40px; height: 40px; }
-  .wb-desktop .wb-icon-btn:not(.wb-rail-home), .wb .wb-adopt, .wb .wb-node, .wb .wb-fold { min-height: 42px; }
-  .wb-add-session { min-height: 42px; }
+  .wb-member-chip { height: auto; min-height: 28px; }
+  .wb .wb-send { width: 42px; height: 42px; min-width: 42px; min-height: 42px; }
+  .wb .wb-icon-btn,
+  .wb .wb-create,
+  .wb .wb-tree-toggle { min-width: 42px; min-height: 42px; }
+  .wb .wb-group,
+  .wb .wb-branch,
+  .wb .wb-node { height: auto; }
+  .wb .wb-adopt,
+  .wb .wb-node,
+  .wb .wb-fold,
+  .wb .wb-btn-primary,
+  .wb .wb-btn-secondary,
+  .wb .wb-btn-danger,
+  .wb .wb-btn-danger-outline,
+  .wb .wb-mini-btn,
+  .wb .wb-add-session,
+  .wb .wb-continue,
+  .wb .wb-section-head,
+  .wb .wb-popover-item,
+  .wb .wb-engine-opt { min-height: 42px; }
+  .wb .wb-adopt,
+  .wb .wb-btn-primary,
+  .wb .wb-btn-secondary,
+  .wb .wb-btn-danger,
+  .wb .wb-btn-danger-outline,
+  .wb .wb-mini-btn,
+  .wb .wb-add-session,
+  .wb .wb-continue { min-width: 42px; }
+  .wb .wb-tabs button,
+  .wb .wb-seg-bar button { height: auto; min-height: 42px; }
+  .wb .wb-chip-stop,
+  .wb .wb-link-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 42px; min-height: 42px; padding: 0 8px; }
 }
 @media (max-height: 620px) {
   .wb-chat-header { padding-top: 8px; padding-bottom: 8px; }
@@ -1466,6 +1617,12 @@ For more information on this, and how to apply and follow the GNU AGPL, see
 
 threads.js (17732 bytes, SHA-256 eed00a8b47a9d6a44a57354b4710b0a6621bc9088a379edc8e77859575c4c741)
 https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/threads.js
+
+mentions.js (4059 bytes, SHA-256 a011d792da173dcf86f3a480ea8b9f8411528bf0b9a99db36a37e6b0e0aeecec)
+https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/shared/mentions.js
+
+room-message.js (7575 bytes, SHA-256 9a51a6c1fd95ab1cb3b5e91b6fc15177d771d5469309ec9c5ea437e45b2d5cb4)
+https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/room-message.js
 
 LICENSE (11357 bytes, SHA-256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4)
 https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/LICENSE
@@ -2411,95 +2568,678 @@ function install(rt) {
 
 return { currentSession, ACTIVE_TASK_STATUSES, isActiveTask, activeTasksOf, taskOfSession, isTaskSession, threadOf, threadSegments, threadCurrent, threadOfPart, threadCurrentOfPart, addressedSession, sessionRoomId, isMissingSessionError, pushThreadPart, taskSessionIds, openSessions, retiredTaskSessionIds, successorOfMovedPart, sameConversation, ownChatSessions, foregroundAddress, taskAddress, roomMemberAddress, parseLogicalAddress, resolveLogicalSession, logicalAddressOf, returnAddress, install }
 })()
-// ./model.js
+// ./vendor/mentions.js
 const __demoModule1 = (() => {
-const { foregroundAddress, taskAddress, resolveLogicalSession, pushThreadPart } = __demoModule0
+// "@Name" is read by one rule everywhere: the group host picks who answers with it,
+// and the client draws the same mentions in the bubbles, so what the user sees called
+// is what gets called. Pure, so both sides import it.
+
+const ALL_WORDS = ['all', 'everyone', '所有人', '全体']
+// The speaker names a group log and a Bot's own chat give the user ("User: …",
+// "You: …"). A Bot with one of them would read as the user.
+const USER_NAMES = ['user', 'you']
+// The name a group log line goes by. A Bot named before such names were refused still
+// never reads as the user.
+const speakerOf = line => (line.botId !== undefined && USER_NAMES.includes(String(line.who ?? '').trim().toLowerCase()) ? `Bot "${line.who}"` : line.who)
+// A letter, digit, "_" or "-" after a name means a longer word ("@Mi" in "@MiniMax"),
+// and "/", "\" or a "." that goes on into a word mean a path: DSH writes a file
+// reference as "@docs/guide.md", which must not call a Bot named Docs. A letter,
+// digit, "_", "." or "/" before "@" means an address ("a@b", "medium.com/@Writer").
+const NAME_GOES_ON = /^(?:[a-z0-9_\-/\\]|\.[a-z0-9_-])/i
+const ADDRESS_BEFORE = /[a-z0-9_./]/i
+// Code and Markdown links, with or without a title, are literal text.
+const LITERAL = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\[[^\]\n]*\]\([^)\s]*(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g
+
+const fitsAt = (text, at, word) => text.slice(at, at + word.length).toLowerCase() === word.toLowerCase()
+  && !NAME_GOES_ON.test(text.slice(at + word.length))
+const overlaps = (spans, start, end) => spans.some(span => start < span.end && span.start < end)
+
+// What a Bot may be named: something "@" can call without a second reading.
+function nameProblem(name) {
+  const text = String(name ?? '').trim()
+  if (text === '') return 'A Bot needs a name'
+  if (/[@`\r\n]/.test(text)) return 'A Bot name cannot contain @, ` or a line break'
+  if (ALL_WORDS.includes(text.toLowerCase())) return `"${text}" calls everyone in a group, so it cannot be a Bot name`
+  if (USER_NAMES.includes(text.toLowerCase())) return `"${text}" stands for the user in a chat, so it cannot be a Bot name`
+  return undefined
+}
+
+// DSH writes each referenced conversation into the message once as "@label"; that one
+// occurrence per listed label is a reference, not a call. Longest labels go first so
+// "@K notes" is never read as the label "K".
+function referenceSpans(text, labels = []) {
+  const spans = []
+  for (const label of [...labels].sort((a, b) => b.length - a.length)) {
+    const mention = `@${label}`
+    for (let at = text.indexOf(mention); at !== -1; at = text.indexOf(mention, at + 1)) {
+      const end = at + mention.length
+      if ((at > 0 && ADDRESS_BEFORE.test(text[at - 1])) || NAME_GOES_ON.test(text.slice(end)) || overlaps(spans, at, end)) continue
+      spans.push({ start: at, end, label })
+      break
+    }
+  }
+  return spans.sort((a, b) => a.start - b.start)
+}
+
+// Every "@Name" and "@all" outside code, links and references, in order. Longest names
+// match first, so "@新 Bot 2" is never "@新 Bot"; a name may hold spaces.
+function mentionSpans(text, bots, { references = [] } = {}) {
+  const value = String(text ?? '')
+  const skip = [
+    ...[...value.matchAll(LITERAL)].map(match => ({ start: match.index, end: match.index + match[0].length })),
+    ...referenceSpans(value, references),
+  ]
+  const byLength = bots.filter(bot => bot?.name).sort((a, b) => b.name.length - a.name.length)
+  const spans = []
+  for (let at = value.indexOf('@'); at !== -1; at = value.indexOf('@', at + 1)) {
+    if ((at > 0 && ADDRESS_BEFORE.test(value[at - 1])) || overlaps(skip, at, at + 1)) continue
+    const bot = byLength.find(candidate => fitsAt(value, at + 1, candidate.name))
+    const all = bot ? undefined : ALL_WORDS.find(word => fitsAt(value, at + 1, word))
+    if (!bot && !all) continue
+    const end = at + 1 + (bot ? bot.name.length : all.length)
+    spans.push(bot ? { start: at, end, bot } : { start: at, end, all: true })
+    at = end - 1
+  }
+  return spans
+}
+
+return { ALL_WORDS, USER_NAMES, speakerOf, nameProblem, referenceSpans, mentionSpans }
+})()
+// ./vendor/room-message.js
+const __demoModule2 = (() => {
+// Pure 3-way group message protocol helpers:
+//   - `visible` (legacy alias `note`): written to the group ledger; 0 model wakes, 0 calls, 0 waits.
+//   - `invite`: user message / kickoff / goal cue; grants 1 speaking opportunity (may [PASS]), no owed deliverable.
+//   - `call` (legacy alias `request`): explicit Bot-to-Bot delegation in a group; opens SQLite room_work + call + wait.
+//   - `result`: settles an open `call` back to its fixed caller; never creates a new delegation edge.
+//
+// Invariant: The transcript is public to the room (`visible`). Only explicit protocol
+// envelopes address recipients. Body `@Name` text written by a Bot is display-only and
+// never parsed into new `call` edges or automatic wakes.
+
+const ROOM_MESSAGE_KINDS = Object.freeze(['visible', 'invite', 'call'])
+
+const uniqueIds = (ids) => [...new Set((Array.isArray(ids) ? ids : []).filter(id => typeof id === 'string' && id !== ''))]
+
+const roomVisible = () => ({ kind: 'visible' })
+// Backward-compatible alias: legacy callers/tests using `roomNote()` emit zero-wake visible routes.
+const roomNote = () => ({ kind: 'note' })
+
+const roomInvite = (ids, { ordered = false, reason } = {}) => ({
+  kind: 'invite',
+  to: uniqueIds(ids),
+  ...(ordered ? { ordered: true } : {}),
+  ...(reason ? { reason } : {}),
+})
+
+const roomCall = (ids, { expectsResult = true, follows, callId, parentWorkId } = {}) => ({
+  kind: 'call',
+  to: uniqueIds(ids),
+  ...(expectsResult ? { expectsResult: true } : {}),
+  ...(follows ? { follows } : {}),
+  ...(callId ? { callId } : {}),
+  ...(parentWorkId ? { parentWorkId } : {}),
+})
+
+// Backward-compatible alias for explicit Bot-to-Bot delegation envelopes.
+const roomRequest = (ids, opts = {}) => ({
+  kind: 'request',
+  to: uniqueIds(ids),
+  ...(opts.expectsResult === true ? { expectsResult: true } : {}),
+  ...(opts.follows ? { follows: opts.follows } : {}),
+  ...(opts.callId ? { callId: opts.callId } : {}),
+  ...(opts.parentWorkId ? { parentWorkId: opts.parentWorkId } : {}),
+})
+
+const roomResult = (caller, callId) => ({
+  kind: 'result',
+  to: typeof caller === 'string' && caller !== '' ? [caller] : [],
+  ...(callId ? { callId, batch: callId } : {}),
+})
+
+const isVisibleRoute = route => route === undefined || route === null || route.kind === 'visible' || route.kind === 'note'
+const isInviteRoute = route => route?.kind === 'invite'
+const isCallRoute = route => route?.kind === 'call' || route?.kind === 'request'
+const isResultRoute = route => route?.kind === 'result'
+
+// Resolves explicit envelope recipients (`invite` / `call` / `request` / `result`),
+// excluding the sender and any non-member id. Always returns `[]` for `visible` / `note`.
+function addressedMembers(route, members, senderId) {
+  if (!route || isVisibleRoute(route) || !Array.isArray(route.to)) return []
+  if (!['invite', 'call', 'request', 'result'].includes(route.kind)) return []
+  const byId = new Map((members ?? []).map(member => [member.id, member]))
+  return uniqueIds(route.to)
+    .filter(id => id !== senderId && byId.has(id))
+    .map(id => byId.get(id))
+}
+
+// Explicit Bot-to-Bot delegation targets ONLY. Never infers callees from body text,
+// invites, or result envelopes.
+function explicitCallees(route, members, senderId) {
+  if (!isCallRoute(route)) return []
+  return addressedMembers(route, members, senderId)
+}
+
+// Strict zero-echo replacement for legacy `newCallees`: only an explicit `call`/`request`
+// route may create delegation edges. Never falls back to body `@Name` (`named`).
+function newCallees(route, speakers = []) {
+  if (!isCallRoute(route)) return []
+  const allowed = new Set(uniqueIds(route.to))
+  return (speakers ?? []).filter(member => member !== undefined && allowed.has(typeof member === 'string' ? member : member.id))
+}
+
+// Resolves who a user message invites to speak (`invite` only, never a Bot `call`).
+function resolveUserInvite({ members = [], adminId = null, mode = 'admin', mentions = { all: false, found: [] } } = {}) {
+  const admin = adminId ? members.find(bot => bot.id === adminId) : undefined
+  const found = (mentions?.found ?? []).filter(Boolean)
+  if (found.length > 0 && mentions?.all !== true) {
+    return roomInvite(found.map(bot => bot.id), { ordered: false, reason: 'user_mention' })
+  }
+  if (mentions?.all !== true && mode === 'admin' && admin !== undefined) {
+    return roomInvite([admin.id], { ordered: false, reason: 'user_admin' })
+  }
+  const orderedMembers = admin !== undefined
+    ? [admin, ...members.filter(bot => bot.id !== admin.id)]
+    : [...members]
+  return roomInvite(orderedMembers.map(bot => bot.id), {
+    ordered: mentions?.all !== true && orderedMembers.length > 1,
+    reason: mentions?.all === true ? 'user_all' : 'user_everyone',
+  })
+}
+
+// Classifies a Bot's speech inside a group turn under the 3-way protocol:
+// - Answering a completed result (`resultRef`) -> `visible` (zero echo).
+// - Answering an open delegated `call` (`activeCallId` / `askedBy`) -> `result` to fixed caller.
+// - Otherwise (answering a user `invite` or posting a status/progress update) -> `visible` (0 wakes).
+// Body `@Name` mentions written by a Bot are strictly display-only and never create `call` edges.
+function classifyBotGroupSpeech({ resultRef, activeCallId, askedBy } = {}) {
+  if (resultRef) return roomVisible()
+  if (activeCallId && askedBy) return roomResult(askedBy, activeCallId)
+  if (askedBy) return roomResult(askedBy)
+  return roomVisible()
+}
+
+// Directed wait-cycle check for group Bot-to-Bot delegations:
+// Returns true if `targetBotId` is already (directly or transitively) waiting on `callerBotId`
+// in `roomId`, so `callerBotId -> targetBotId` would form a wait cycle.
+//
+// Accepts either a `coordination-db.js` handle (primary path) or a legacy `roomBatches` map.
+function waitsOnMember(coordDbOrBatches, roomId, callerBotId, targetBotId, { callerWorkId } = {}) {
+  if (!coordDbOrBatches || !roomId || !callerBotId || !targetBotId) return false
+  if (callerBotId === targetBotId) return true
+
+  // SQLite coordination ledger path: inspect open `call` wait graph via `detectWaitCycle`.
+  if (typeof coordDbOrBatches.detectWaitCycle === 'function' && typeof coordDbOrBatches.listWorks === 'function') {
+    const callerWorks = callerWorkId
+      ? [{ workId: callerWorkId }]
+      : coordDbOrBatches.listWorks({ botId: callerBotId, kind: 'room_work', roomId, activeOnly: true })
+    if (callerWorks.length === 0) return false
+    const targetWorks = coordDbOrBatches.listWorks({ botId: targetBotId, kind: 'room_work', roomId, activeOnly: true })
+    if (targetWorks.length === 0) return false
+    for (const cw of callerWorks) {
+      for (const tw of targetWorks) {
+        if (cw.workId === tw.workId) continue
+        if (coordDbOrBatches.detectWaitCycle(cw.workId, tw.workId, { kinds: ['call'] }).hasCycle) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
+  // Legacy plain-object `batches` fallback (kept only for legacy unit tests).
+  const parents = new Map()
+  for (const batch of Object.values(coordDbOrBatches ?? {})) {
+    if (batch?.roomId !== roomId) continue
+    for (const child of batch.pending ?? []) {
+      if (!parents.has(child)) parents.set(child, [])
+      parents.get(child).push(batch.by)
+    }
+  }
+  const seen = new Set([callerBotId])
+  for (const id of seen) {
+    for (const parent of parents.get(id) ?? []) {
+      if (parent === targetBotId) return true
+      seen.add(parent)
+    }
+  }
+  return false
+}
+
+return { ROOM_MESSAGE_KINDS, roomVisible, roomNote, roomInvite, roomCall, roomRequest, roomResult, isVisibleRoute, isInviteRoute, isCallRoute, isResultRoute, addressedMembers, explicitCallees, newCallees, resolveUserInvite, classifyBotGroupSpeech, waitsOnMember }
+})()
+// ./model.js
+const __demoModule3 = (() => {
+const { foregroundAddress, taskAddress, roomMemberAddress, resolveLogicalSession, pushThreadPart } = __demoModule0
+const { mentionSpans, speakerOf, ALL_WORDS, nameProblem } = __demoModule1
+const { resolveUserInvite, classifyBotGroupSpeech } = __demoModule2
 
 
-// All entities and transcripts here are local examples. Only the thread operations above come from DS Bot.
+
+
+// All entities and transcripts here are local examples. Only thread, mention, and room-message helpers come from DS Bot.
 const projects = [
   { id: 'launch', label: '新品发布', path: 'projects/lantern-launch' },
   { id: 'media', label: '素材站', path: 'projects/media-library' },
 ]
-const bot = { id: 'editor', label: '内容运营' }
-const reviewAddress = taskAddress('review')
-const homeAddress = foregroundAddress(bot.id)
+
 const openingNames = { A: '场景开场', B: '产品开场' }
 
-function line(author, text, time, kind = 'normal') {
-  return { author, text, time, kind }
+const INSPECTOR_TABS = [
+  { id: 'overview', label: '概览' },
+  { id: 'tasks', label: '任务' },
+  { id: 'memory', label: '记忆' },
+  { id: 'segments', label: '分段' },
+  { id: 'settings', label: '设置' },
+]
+
+const LOCAL_ENGINES = [
+  { id: 'default', label: 'DeepSeek Chat (云端)', effort: 'medium', isLocal: false, cliStatus: '已就绪' },
+  { id: 'local-claude-code', label: 'Claude Code CLI', effort: 'high', isLocal: true, cliStatus: '已登录' },
+  { id: 'local-codex-cli', label: 'Codex CLI', effort: 'high', isLocal: true, cliStatus: '已登录' },
+  { id: 'local-acp-gemini', label: 'Gemini ACP', effort: 'medium', isLocal: true, cliStatus: '已探测' },
+]
+
+function line(author, text, time, kind = 'normal', extra = {}) {
+  return { author, text, time, kind, ...extra }
 }
 
-function createDemo(theme = 'light') {
+function buildFullTeamSeed(theme = 'light') {
   return {
-    version: 1, theme, variant: 'after', selectedId: 'home', lastProject: 'checklist', afterId: 'home', folded: [],
+    version: 2,
+    theme,
+    variant: 'after',
+    selectedId: 'home',
+    lastProject: 'checklist',
+    afterId: 'home',
+    folded: [],
+    inspectorTab: 'overview',
+    memoryScope: 'bot',
+    memoryQuery: '',
+    segmentQuery: '',
+    sections: [
+      { id: 'content-team', label: '内容创作团队', collapsed: false },
+      { id: 'private-team', label: '独立审校', collapsed: false },
+    ],
+    mainBotIds: ['editor'],
+    bots: {
+      editor: {
+        id: 'editor', name: '内容运营', role: '主编', tint: 'green', sectionId: 'content-team',
+        model: 'default', effort: 'medium', workDir: 'projects/lantern-launch', extraDirs: ['projects/media-library'],
+        instructions: '统筹新品短片排期、拆解任务给专家 Bot，并汇总决策给用户。',
+        private: false, status: 'idle',
+      },
+      strategist: {
+        id: 'strategist', name: '选题策划', role: '选题', tint: 'blue', sectionId: 'content-team',
+        model: 'default', effort: 'medium', workDir: 'projects/lantern-launch', extraDirs: [],
+        instructions: '提炼产品卖点与前 3 秒开场钩子。',
+        private: false, status: 'idle',
+      },
+      writer: {
+        id: 'writer', name: '文案编导', role: '编导', tint: 'amber', sectionId: 'content-team',
+        model: 'default', effort: 'high', workDir: 'projects/lantern-launch', extraDirs: ['projects/media-library'],
+        instructions: '编写口播脚本、分镜节奏与字幕规范。',
+        private: false, status: 'waiting_work',
+      },
+      visual: {
+        id: 'visual', name: '视觉编辑', role: '视觉', tint: 'violet', sectionId: 'content-team',
+        model: 'local-claude-code', effort: 'high', workDir: 'projects/media-library', extraDirs: [],
+        instructions: '借助本地 CLI 处理分镜草图与素材校色。',
+        private: false, status: 'waiting_approval',
+      },
+      legal: {
+        id: 'legal', name: '法务审校', role: '法务', tint: 'red', sectionId: 'private-team',
+        model: 'default', effort: 'medium', workDir: 'private/legal-review', extraDirs: [],
+        instructions: '仅在独立隐私目录审校宣传用语与合规边界。',
+        private: true, status: 'idle',
+      },
+    },
+    rooms: {
+      'room-launch': {
+        id: 'room-launch',
+        name: '内容创作群',
+        adminId: 'editor',
+        mode: 'admin',
+        sectionId: 'content-team',
+        workDir: 'projects/lantern-launch',
+        extraDirs: ['projects/media-library'],
+        notice: '统一使用「露营灯秋夜篇」视觉规范，禁止虚构续航参数。',
+        members: ['editor', 'strategist', 'writer', 'visual'],
+        sessions: {
+          editor: 'room-launch-editor',
+          strategist: 'room-launch-strategist',
+          writer: 'room-launch-writer',
+          visual: 'room-launch-visual',
+        },
+        busyBots: ['writer'],
+        pausedBots: [],
+        goal: {
+          title: '完成露营灯秋夜短片首期方案',
+          status: 'active',
+          stageIndex: 1,
+          stages: [
+            { name: '选题立项', status: 'done' },
+            { name: '脚本分镜', status: 'active' },
+            { name: '上线定稿', status: 'pending' },
+          ],
+        },
+        tasks: [
+          { id: 'gt-1', title: '输出 3 个首屏钩子备选', assignee: 'strategist', status: 'done', progress: '已完成 3 组方案' },
+          { id: 'gt-2', title: '撰写 30 秒口播脚本', assignee: 'writer', status: 'running', progress: '第 2 幕润色中' },
+        ],
+        todos: [
+          { id: 'td-1', text: '确认实拍色温 2700K 参数', done: true },
+          { id: 'td-2', text: '补齐折叠结构特写镜头', done: false },
+        ],
+        ledger: [
+          {
+            seq: 1, who: '我', botId: undefined, time: '09:35',
+            text: '@选题策划 @文案编导 今晚先定 30 秒短片的开场和分镜。',
+            route: resolveUserInvite({
+              members: [{ id: 'editor', name: '内容运营' }, { id: 'strategist', name: '选题策划' }, { id: 'writer', name: '文案编导' }, { id: 'visual', name: '视觉编辑' }],
+              adminId: 'editor',
+              mode: 'admin',
+              mentions: { all: false, found: [{ id: 'strategist', name: '选题策划' }, { id: 'writer', name: '文案编导' }] },
+            }),
+          },
+          {
+            seq: 2, who: '选题策划', botId: 'strategist', time: '09:37',
+            text: '我已整理 3 个钩子，@文案编导 可以优先用「帐篷微光」切入。',
+            route: classifyBotGroupSpeech({}),
+            zeroEcho: true,
+          },
+          {
+            seq: 3, who: '文案编导', botId: 'writer', time: '09:39',
+            text: '收到，脚本初稿已完成 80%，正在补第 2 幕折叠特写。',
+            route: classifyBotGroupSpeech({ activeCallId: 'call-1', askedBy: 'editor' }),
+          },
+        ],
+        roomReports: [
+          { id: 'R1', time: '09:40', summary: '内容创作群阶段汇报：选题策划已交付 3 组钩子，文案编导推进至第 2 幕。' },
+        ],
+      },
+    },
     projectNodes: [
       { id: 'checklist', label: '上线清单', kind: 'project', parent: 'launch' },
       { id: 'landing', label: '落地页文案', kind: 'project', parent: 'launch' },
       { id: 'footage', label: '夜景素材整理', kind: 'project', parent: 'media' },
       { id: 'catalog', label: '素材命名规范', kind: 'project', parent: 'media' },
     ],
-    threads: { bots: { editor: { id: 'editor', sessionId: 'home-01', segments: [], tasks: [
-      { id: 'review', sessionId: 'review-01', segments: [], status: 'waiting_approval' },
-    ] } } },
+    threads: {
+      bots: {
+        editor: {
+          id: 'editor',
+          sessionId: 'home-01',
+          segments: [{ sessionId: 'home-00', endedAt: 1700000000000, note: '第 1 段完成了新品定位与受众对齐（露营家庭与轻户外玩家）。' }],
+          tasks: [{ id: 'review', sessionId: 'review-01', segments: [], status: 'waiting_approval' }],
+        },
+        strategist: {
+          id: 'strategist',
+          sessionId: 'strat-01',
+          segments: [{ sessionId: 'strat-00', endedAt: 1700000001000, note: '第 1 段调研了夜间盲操、帐篷照明两个高频痛点。' }],
+          tasks: [],
+        },
+        writer: { id: 'writer', sessionId: 'writer-01', segments: [], tasks: [] },
+        visual: { id: 'visual', sessionId: 'visual-01', segments: [], tasks: [] },
+        legal: { id: 'legal', sessionId: 'legal-01', segments: [], tasks: [] },
+      },
+    },
     messages: {
+      'home-00': [
+        line('我', '先明确这次折叠露营灯的核心卖点。', '09:10'),
+        line('内容运营', '定位已确认：主打夜间盲操开灯与口袋便携折叠体积。', '09:11'),
+      ],
       'home-01': [
         line('我', '这周五上线折叠露营灯。先看短片的前 3 秒，再定剪辑方向。', '09:40'),
         line('内容运营', '我挑了两个能在 3 秒内看懂的镜头：一个从入夜的营地切入，一个直接拍灯怎么展开。', '09:41'),
         line('内容运营', '两版开场已放进评审，选好就按那一版剪。', '09:44', 'assignment'),
+        line('内容运营', '同时已拉起内容创作群，并向选题策划与文案编导并行派活 #W1、#W2。', '09:45', 'report', { reportId: 'R1' }),
       ],
       'review-01': [
         line('内容运营', '给同一盏折叠灯试两种开场。前三秒只讲一件事，之后都接营地实拍。', '09:41'),
         line('开场评审', 'A 从帐篷内的暗处起镜，一盏灯点亮整桌。B 从手掌里的折叠灯起镜，拉开灯体后切全景。你想先让观众看到哪一幕？', '09:44'),
       ],
+      'strat-00': [
+        line('内容运营', '盘点竞品最常被吐槽的夜间开关问题。', '09:05'),
+        line('选题策划', '实测夜间盲操按钮和调光档位是最容易演示的痛点。', '09:07'),
+      ],
+      'strat-01': [
+        line('内容运营', '梳理露营灯首屏 3 秒痛点清单。', '09:42'),
+        line('选题策划', '已产出 3 条痛点对比，推荐第 1 条夜间盲操场景。', '09:43'),
+      ],
+      'writer-01': [
+        line('内容运营', '请编写 30 秒短片口播稿与分镜表。', '09:42'),
+        line('文案编导', '正在撰写第 2 幕。需要确认口播风格：偏硬核参数对比，还是偏露营氛围叙事？', '09:44', 'ask_back', { workId: 'W2' }),
+      ],
+      'visual-01': [
+        line('内容运营', '用本地 Claude Code CLI 输出两版开场分镜线稿与 LUT 参数。', '09:42'),
+        line('视觉编辑', '分镜草图已完成，写入素材目录前等待一次目录审批。', '09:44'),
+      ],
+      'legal-01': [
+        line('我', '检查「48 小时续航」宣传语在隐私目录的测试报告。', '09:20'),
+        line('法务审校', '仅在低亮 15 流明档可标注 48 小时，须在字幕补充「实验室低亮档测试」。', '09:22'),
+      ],
       checklist: [
         line('我', '周五发布折叠露营灯，上线前还有哪些素材要确认？', '09:31'),
         line('Agent', '产品图和规格表已齐。还要定短片开场、补夜景封面，再核一次落地页的续航数据。', '09:32'),
       ],
-      landing: [line('我', '把折叠露营灯的首屏文案缩短。', '09:15'), line('Agent', '首屏可以写「把一盏营灯，收进口袋」。下一屏用实拍说明折叠后的尺寸。', '09:16')],
-      footage: [line('我', '按镜头用途整理昨晚的营地素材。', '09:08'), line('Agent', '分成了营地全景、桌面照明和收纳特写。营地全景里有两个固定机位可以接片尾。', '09:09')],
-      catalog: [line('Agent', '这批镜头沿用「场景_机位_序号」，例如 camp_wide_02。', '09:12')],
+      landing: [
+        line('我', '把折叠露营灯的首屏文案缩短。', '09:15'),
+        line('Agent', '首屏可以写「把一盏营灯，收进口袋」。下一屏用实拍说明折叠后的尺寸。', '09:16'),
+      ],
+      footage: [
+        line('我', '按镜头用途整理昨晚的营地素材。', '09:08'),
+        line('Agent', '分成了营地全景、桌面照明和收纳特写。营地全景里有两个固定机位可以接片尾。', '09:09'),
+      ],
+      catalog: [
+        line('Agent', '这批镜头沿用「场景_机位_序号」，例如 camp_wide_02。', '09:12'),
+      ],
     },
-    choice: null, drafts: {}, activities: [
-      { time: '09:44', text: '两版开场待选择' }, { time: '09:41', text: '内容运营创建了开场评审' },
+    works: [
+      { id: 'W1', from: 'editor', to: 'strategist', goal: '梳理露营灯首屏 3 秒痛点清单', status: 'done', result: '已产出 3 条痛点对比，推荐第 1 条夜间盲操。' },
+      { id: 'W2', from: 'editor', to: 'writer', goal: '编写 30 秒短片口播稿与分镜表', status: 'waiting_work', question: '口播偏硬核参数对比，还是偏露营氛围叙事？', answer: '' },
+      { id: 'W3', from: 'editor', to: 'visual', goal: '输出分镜草图并写入素材目录', status: 'stalled', reason: '等待确认是否复用旧版营地 LUT' },
+    ],
+    notes: [
+      { id: 'note-1', from: 'editor', to: 'writer', text: '片尾字幕字号保持 14px 以上，不加促销倒计时。', time: '09:43', acked: false },
+    ],
+    approvals: [
+      { id: 'appr-1', botId: 'visual', title: '允许视觉编辑写入 projects/media-library/storyboard.json', status: 'pending' },
+    ],
+    memories: {
+      bots: {
+        editor: [{ id: 'm-1', topic: '品牌口径', text: '折叠露营灯续航统一标称 48 小时低亮档', pinned: true, updatedAt: '09:30' }],
+        strategist: [{ id: 'm-4', topic: '痛点排序', text: '夜间盲操开关优先级高于防泼水测试', pinned: false, updatedAt: '09:32' }],
+        writer: [],
+        visual: [],
+        legal: [{ id: 'm-5', topic: '合规提示', text: '所有续航数值需加注实验室低亮档测试条件', pinned: true, updatedAt: '09:22' }],
+      },
+      groups: {
+        'room-launch': [{ id: 'm-2', topic: '视觉规范', text: '暖光色温固定 2700K，禁止过度冷色调滤镜', pinned: false, updatedAt: '09:36' }],
+      },
+      team: [
+        { id: 'm-3', topic: '命名约定', text: '镜头素材按 场景_机位_序号 命名，如 camp_wide_02', pinned: true, updatedAt: '09:12' },
+      ],
+    },
+    memoryJournal: [
+      { id: 'j-1', scope: 'bot', targetId: 'editor', action: 'remember', entry: { id: 'm-1', topic: '品牌口径', text: '折叠露营灯续航统一标称 48 小时低亮档', pinned: true, updatedAt: '09:30' }, undone: false },
+    ],
+    tidyBatches: [
+      {
+        id: 'tidy-1',
+        time: '09:38',
+        summary: '合并 2 条重复的色温说明并归档旧条目',
+        scope: 'group',
+        targetId: 'room-launch',
+        removed: [{ id: 'm-old-1', topic: '旧色温备忘', text: '帐篷画面暖色调为主', pinned: false, updatedAt: '09:05' }],
+        undone: false,
+      },
+    ],
+    privateArchives: [
+      { id: 'arch-1', botName: '旧法务专员', workDir: 'private/legacy-legal', sessionIds: ['priv-legacy-01'], deletedAt: '昨天 18:20' },
+    ],
+    choice: null,
+    drafts: {},
+    activities: [
+      { time: '09:45', text: '主 Bot 并行委派 #W1、#W2' },
+      { time: '09:44', text: '两版开场待选择' },
+      { time: '09:41', text: '内容运营创建了开场评审' },
     ],
   }
 }
 
+function createDemo(theme = 'light', mode = 'after') {
+  const state = buildFullTeamSeed(theme)
+  if (mode === 'empty') {
+    state.variant = 'empty'
+    state.sections = []
+    state.mainBotIds = []
+    state.bots = {}
+    state.rooms = {}
+    state.threads.bots = {}
+    state.works = []
+    state.notes = []
+    state.approvals = []
+    state.selectedId = 'checklist'
+    state.afterId = 'checklist'
+  } else if (mode === 'before') {
+    state.variant = 'before'
+    state.selectedId = 'checklist'
+  }
+  return state
+}
+
 function reviewTask(state) {
-  return state.threads.bots.editor.tasks.find(task => task.id === 'review')
+  return state.threads?.bots?.editor?.tasks?.find(task => task.id === 'review')
+}
+
+function isMainBot(state, botId) {
+  return (state.mainBotIds ?? []).includes(botId)
 }
 
 function nodesOf(state) {
-  return [
-    { id: 'home', label: '主对话', kind: 'home', parent: bot.id },
-    { id: 'review', label: '开场评审', kind: 'task', parent: bot.id, status: state.choice ? '已完成' : '等待选择' },
-    ...state.projectNodes,
-  ]
+  const out = []
+  for (const bot of Object.values(state.bots ?? {})) {
+    const thread = state.threads?.bots?.[bot.id]
+    if (!thread) continue
+    const homeId = bot.id === 'editor' ? 'home' : `bot:${bot.id}`
+    out.push({
+      id: homeId,
+      botId: bot.id,
+      label: bot.name,
+      role: bot.role,
+      tint: bot.tint,
+      kind: 'home',
+      parent: bot.id,
+      sectionId: bot.sectionId,
+      isMain: isMainBot(state, bot.id),
+      private: Boolean(bot.private),
+      isLocalCli: String(bot.model ?? '').startsWith('local-'),
+      status: bot.status ?? 'idle',
+    })
+    for (const task of thread.tasks ?? []) {
+      const statusLabel = task.id === 'review' ? (state.choice ? '已完成' : '等待选择') : (task.status === 'done' ? '已完成' : '进行中')
+      out.push({
+        id: task.id,
+        botId: bot.id,
+        label: task.title ?? (task.id === 'review' ? '开场评审' : task.id),
+        kind: 'task',
+        parent: bot.id,
+        status: statusLabel,
+      })
+    }
+  }
+  for (const room of Object.values(state.rooms ?? {})) {
+    out.push({
+      id: `room:${room.id}`,
+      roomId: room.id,
+      label: room.name,
+      kind: 'room',
+      parent: room.sectionId,
+      memberCount: room.members.length,
+    })
+  }
+  out.push(...(state.projectNodes ?? []))
+  return out
 }
 
 function liveSession(state, nodeId) {
-  if (nodeId === 'home') return resolveLogicalSession(state.threads, homeAddress)
-  if (nodeId === 'review') return resolveLogicalSession(state.threads, reviewAddress)
-  return state.projectNodes.find(node => node.id === nodeId)?.id
+  if (nodeId === 'home') return resolveLogicalSession(state.threads, foregroundAddress('editor'))
+  if (nodeId?.startsWith('bot:')) return resolveLogicalSession(state.threads, foregroundAddress(nodeId.slice(4)))
+  if (nodeId === 'review') return resolveLogicalSession(state.threads, taskAddress('review'))
+  if (nodeId?.startsWith('room:')) return nodeId
+  return state.projectNodes?.find(node => node.id === nodeId)?.id
 }
 
 function history(state, node) {
+  if (!node) return []
   if (node.kind === 'project') return state.messages[node.id] ?? []
-  const thread = node.kind === 'home' ? state.threads.bots.editor : reviewTask(state)
+  if (node.kind === 'room') {
+    const room = state.rooms?.[node.roomId]
+    return (room?.ledger ?? []).map(entry => ({
+      author: speakerOf(entry),
+      botId: entry.botId,
+      text: entry.text,
+      time: entry.time,
+      kind: entry.zeroEcho ? 'zero-echo' : 'normal',
+      route: entry.route,
+      zeroEcho: Boolean(entry.zeroEcho),
+    }))
+  }
+  const thread = node.kind === 'home'
+    ? state.threads?.bots?.[node.botId]
+    : state.threads?.bots?.[node.botId]?.tasks?.find(t => t.id === node.id)
   if (!thread) return []
-  const parts = thread.segments.map(segment => segment.sessionId).concat(thread.sessionId)
+  const parts = (thread.segments ?? []).map(segment => segment.sessionId).concat(thread.sessionId)
   return parts.flatMap(id => state.messages[id] ?? [])
 }
 
 function viewModel(state, transient = {}) {
   const nodes = nodesOf(state)
-  const selected = nodes.find(node => node.id === state.selectedId)
+  let selected = nodes.find(node => node.id === state.selectedId)
+  if (!selected) {
+    selected = nodes.find(node => node.kind === 'project') ?? nodes[0]
+  }
+  const activeBot = selected?.botId ? state.bots?.[selected.botId] : undefined
+  const activeRoom = selected?.kind === 'room' ? state.rooms?.[selected.roomId] : undefined
+  const editorBot = state.bots?.editor
   return {
-    theme: state.theme, variant: state.variant, folded: state.folded, nodes, projects, selected, bot,
-    choice: state.choice, activities: state.activities, messages: history(state, selected),
-    draft: state.drafts[selected.id] ?? '', part: (reviewTask(state)?.segments.length ?? 0) + 1,
-    status: state.choice ? '已完成' : '等待选择', drawer: null, storageError: '', error: '', ...transient,
+    theme: state.theme,
+    variant: state.variant,
+    folded: state.folded ?? [],
+    inspectorTab: state.inspectorTab ?? 'overview',
+    memoryScope: state.memoryScope ?? 'bot',
+    memoryQuery: state.memoryQuery ?? '',
+    segmentQuery: state.segmentQuery ?? '',
+    nodes,
+    projects,
+    sections: state.sections ?? [],
+    bots: Object.values(state.bots ?? {}),
+    botsById: state.bots ?? {},
+    mainBotIds: state.mainBotIds ?? [],
+    rooms: Object.values(state.rooms ?? {}),
+    selected,
+    bot: editorBot ?? { id: 'editor', label: '内容运营' },
+    activeBot,
+    activeRoom,
+    choice: state.choice,
+    activities: state.activities ?? [],
+    works: state.works ?? [],
+    notes: state.notes ?? [],
+    approvals: state.approvals ?? [],
+    memories: state.memories ?? { bots: {}, groups: {}, team: [] },
+    memoryJournal: state.memoryJournal ?? [],
+    tidyBatches: state.tidyBatches ?? [],
+    privateArchives: state.privateArchives ?? [],
+    messages: history(state, selected),
+    segmentHits: readOwnChat(state, activeBot?.id ?? Object.keys(state.bots ?? {})[0] ?? 'editor', state.segmentQuery),
+    draft: state.drafts?.[selected?.id] ?? '',
+    part: (reviewTask(state)?.segments.length ?? 0) + 1,
+    status: state.choice ? '已完成' : '等待选择',
+    drawer: null,
+    storageError: '',
+    error: '',
+    ...transient,
   }
 }
 
@@ -2509,14 +3249,29 @@ function selectNode(state, id) {
   state.selectedId = id
   if (node.kind === 'project') state.lastProject = id
   if (state.variant === 'after') state.afterId = id
-  const ancestors = [node.parent, node.kind === 'project' ? 'projects' : 'bots']
-  state.folded = state.folded.filter(key => !ancestors.includes(key))
+  const ancestors = [node.parent, node.kind === 'project' ? 'projects' : (node.kind === 'room' ? 'rooms' : 'bots')]
+  state.folded = (state.folded ?? []).filter(key => !ancestors.includes(key))
 }
 
 function selectVariant(state, variant) {
-  if (!['before', 'after'].includes(variant) || state.variant === variant) return
+  if (!['before', 'after', 'empty'].includes(variant) || state.variant === variant) return
+  if (variant === 'empty') {
+    const fresh = createDemo(state.theme, 'empty')
+    Object.assign(state, fresh)
+    return
+  }
+  if (state.variant === 'empty' && variant === 'after') {
+    const fresh = createDemo(state.theme, 'after')
+    Object.assign(state, fresh)
+    return
+  }
   state.variant = variant
-  selectNode(state, variant === 'before' ? state.lastProject : state.afterId)
+  if (variant === 'before') {
+    selectNode(state, state.lastProject || 'checklist')
+  } else {
+    const fallback = nodesOf(state).find(n => n.id === state.afterId) ? state.afterId : (nodesOf(state).find(n => n.kind === 'home')?.id ?? state.lastProject)
+    selectNode(state, fallback)
+  }
 }
 
 function newSession(state, projectId) {
@@ -2533,18 +3288,67 @@ const closedTaskMessage = '这项任务已结束或已移除。消息没有发�
 
 function sendDraft(state, time) {
   const nodeId = state.selectedId
-  const text = (state.drafts[nodeId] ?? '').trim()
+  const text = (state.drafts?.[nodeId] ?? '').trim()
   if (!text) return ''
   const sessionId = liveSession(state, nodeId)
   if (!sessionId) return closedTaskMessage
+
+  if (nodeId.startsWith('room:')) {
+    const roomId = nodeId.slice(5)
+    const room = state.rooms?.[roomId]
+    if (!room) return closedTaskMessage
+    const members = room.members.map(id => state.bots[id]).filter(Boolean)
+    const spans = mentionSpans(text, members)
+    const foundBots = spans.filter(s => s.bot).map(s => s.bot)
+    const hasAll = spans.some(s => s.all)
+    const route = resolveUserInvite({
+      members,
+      adminId: room.adminId,
+      mode: room.mode,
+      mentions: { all: hasAll, found: foundBots },
+    })
+    const seq = room.ledger.length + 1
+    room.ledger.push({ seq, who: '我', botId: undefined, time, text, route })
+    const targets = route.to.map(id => state.bots[id]).filter(Boolean)
+    const first = targets[0] ?? members[0]
+    if (first) {
+      const replyRoute = classifyBotGroupSpeech({})
+      room.ledger.push({
+        seq: seq + 1,
+        who: first.name,
+        botId: first.id,
+        time,
+        text: `${targets.length > 1 ? `已按${route.reason === 'user_all' ? '全员' : '点名'}路由响应` : '收到'}：${text}`,
+        route: replyRoute,
+        zeroEcho: spans.length > 0,
+      })
+    }
+    state.drafts[nodeId] = ''
+    return ''
+  }
+
   const messages = state.messages[sessionId] ??= []
   const project = state.projectNodes.find(node => node.id === nodeId)
   if (project && messages.length === 0) project.label = [...text].slice(0, 18).join('')
   messages.push(line('我', text, time))
+
+  // Deliver any queued zero-wake notes on this Bot's real wake turn (D1 parity).
+  const node = nodesOf(state).find(n => n.id === nodeId)
+  if (node?.kind === 'home' && node.botId) {
+    const pendingNotes = (state.notes ?? []).filter(n => n.to === node.botId && !n.acked)
+    for (const note of pendingNotes) {
+      note.acked = true
+      messages.push(line(state.bots[note.from]?.name ?? '团队成员', `静默便签已随本次唤醒送达：${note.text}`, time, 'note'))
+    }
+  }
+
   if (nodeId === 'review') {
     messages.push(line('开场评审', '这条补充已记入开场评审。', time))
   } else if (nodeId === 'home') {
     messages.push(line('内容运营', '收到了，已记在我们的主对话里。', time))
+  } else if (node?.kind === 'home') {
+    const bot = state.bots[node.botId]
+    messages.push(line(bot?.name ?? 'Bot', `收到，已按「${bot?.role ?? '专员'}」职责记入对话。`, time))
   } else {
     messages.push(line('Agent', '已记入这条项目会话。', time))
   }
@@ -2566,26 +3370,527 @@ function chooseOpening(state, choice, time) {
   return ''
 }
 
-function nextPart(state, time) {
-  const sessionId = liveSession(state, 'review')
-  if (!sessionId) return closedTaskMessage
-  const current = reviewTask(state)
-  const successor = `review-${String(current.segments.length + 2).padStart(2, '0')}`
-  const moved = pushThreadPart(state.threads.bots.editor, sessionId, successor, { sessionId, endedAt: Date.now() })
-  if (!moved) return '找不到任务的当前会话，无法继续分段。'
-  state.messages[successor] = []
-  state.activities.unshift({ time, text: `开场评审续至第 ${current.segments.length + 1} 段` })
+function nextPart(state, time, targetId = 'review') {
+  if (targetId === 'review') {
+    const sessionId = liveSession(state, 'review')
+    if (!sessionId) return closedTaskMessage
+    const current = reviewTask(state)
+    const successor = `review-${String(current.segments.length + 2).padStart(2, '0')}`
+    const moved = pushThreadPart(state.threads.bots.editor, sessionId, successor, { sessionId, endedAt: Date.now() })
+    if (!moved) return '找不到任务的当前会话，无法继续分段。'
+    state.messages[successor] = []
+    state.activities.unshift({ time, text: `开场评审续至第 ${current.segments.length + 1} 段` })
+    return ''
+  }
+  const bot = state.bots?.[targetId]
+  const thread = state.threads?.bots?.[targetId]
+  if (!bot || !thread) return '找不到当前 Bot 会话，无法续段。'
+  const oldSession = thread.sessionId
+  const successor = `${targetId}-${String(thread.segments.length + 2).padStart(2, '0')}`
+  const moved = pushThreadPart(thread, oldSession, successor, {
+    sessionId: oldSession,
+    endedAt: Date.now(),
+    note: `第 ${thread.segments.length + 1} 段交接完成，承接 ${bot.name} 上下文。`,
+  })
+  if (!moved) return '无法切换新分段。'
+  state.messages[successor] = [
+    line(bot.name, `[Handoff] 已开启第 ${thread.segments.length + 1} 段，上一段交接笔记已存档。`, time, 'handoff'),
+  ]
+  state.activities.unshift({ time, text: `${bot.name} 续至第 ${thread.segments.length + 1} 段` })
   return ''
 }
 
-return { createDemo, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart }
+function createDefaultMainBot(state, time = '09:40') {
+  if (Object.keys(state.bots ?? {}).length > 0) return '团队中已有 Bot。'
+  state.variant = 'after'
+  state.sections = [{ id: 'content-team', label: '内容创作团队', collapsed: false }]
+  const bot = {
+    id: 'editor', name: '内容运营', role: '主编', tint: 'green', sectionId: 'content-team',
+    model: 'default', effort: 'medium', workDir: 'projects/lantern-launch', extraDirs: [],
+    instructions: '作为团队主 Bot 负责统筹建队、拆解任务与汇总进展。',
+    private: false, status: 'idle',
+  }
+  state.bots = { editor: bot }
+  state.mainBotIds = ['editor']
+  state.threads.bots = { editor: { id: 'editor', sessionId: 'home-01', segments: [], tasks: [] } }
+  state.messages['home-01'] = [
+    line('内容运营', '我是默认主 Bot，已设为团队负责人。可以随时让我组建专员并拉群协作。', time),
+  ]
+  state.memories.bots = { editor: [] }
+  state.selectedId = 'home'
+  state.afterId = 'home'
+  return ''
+}
+
+function createBot(state, input = {}, time = '09:45') {
+  const name = String(input.name ?? '').trim()
+  const err = nameProblem(name)
+  if (err) return err
+  if (Object.values(state.bots ?? {}).some(b => b.name.toLowerCase() === name.toLowerCase())) {
+    return `已存在同名 Bot「${name}」。`
+  }
+  const role = String(input.role ?? '专员').trim() || '专员'
+  const isPrivate = Boolean(input.private)
+  const isFirst = Object.keys(state.bots ?? {}).length === 0
+  if (isFirst && isPrivate) return '首个 Bot 会自动设为 Main Bot，不能设为隐私 Bot。'
+  const id = String(input.id || `bot-${Date.now().toString(36)}-${Object.keys(state.bots ?? {}).length + 1}`)
+  const workDir = String(input.workDir ?? (isPrivate ? `private/${id}` : 'projects/lantern-launch')).trim()
+  const extraDirs = isPrivate ? [] : (Array.isArray(input.extraDirs) ? input.extraDirs : [])
+  if (isPrivate && hasOverlapPath(state, workDir, id)) {
+    return '隐私 Bot 目录不能与团队、群聊或其他 Bot 目录重叠。'
+  }
+  if (!isPrivate && hasPrivateOverlap(state, [workDir, ...extraDirs], id)) {
+    return '普通 Bot 目录不能与隐私 Bot 或隐私保护档案目录重叠。'
+  }
+  const fallbackSectionId = (state.sections ?? []).find(s => s.id !== 'private-team')?.id || 'content-team'
+  const sectionId = isPrivate ? 'private-team' : (input.sectionId || fallbackSectionId)
+  if (!state.sections.some(s => s.id === sectionId)) {
+    state.sections.push({ id: sectionId, label: sectionId === 'private-team' ? '独立审校' : '内容创作团队', collapsed: false })
+  }
+  const bot = {
+    id,
+    name,
+    role,
+    tint: input.tint || (isPrivate ? 'red' : 'blue'),
+    sectionId,
+    model: input.model || 'default',
+    effort: input.effort || 'medium',
+    workDir,
+    extraDirs,
+    instructions: String(input.instructions ?? '按职责高质量完成团队协作。').trim(),
+    private: isPrivate,
+    status: 'idle',
+  }
+  state.variant = 'after'
+  state.bots[id] = bot
+  if (isFirst || (input.isMain && !isPrivate)) {
+    if (!state.mainBotIds.includes(id)) state.mainBotIds.push(id)
+  }
+  const sessionId = id === 'editor' ? 'home-01' : `${id}-01`
+  state.threads.bots[id] = { id, sessionId, segments: [], tasks: [] }
+  state.messages[sessionId] = [
+    line(name, `你好，我是${name}（${role}）。${input.brief ? `已收到简报：${input.brief}` : '随时可以开始工作。'}`, time),
+  ]
+  state.memories.bots[id] ??= []
+  state.selectedId = id === 'editor' ? 'home' : `bot:${id}`
+  state.afterId = state.selectedId
+  state.activities.unshift({ time, text: `创建了 ${name}` })
+  return ''
+}
+
+function assembleContentTeam(state, time = '09:46') {
+  if (!state.bots?.editor) createDefaultMainBot(state, time)
+  const specs = [
+    { id: 'strategist', name: '选题策划', role: '选题', tint: 'blue', model: 'default', workDir: 'projects/lantern-launch', instructions: '提炼产品卖点与前 3 秒开场钩子。' },
+    { id: 'writer', name: '文案编导', role: '编导', tint: 'amber', model: 'default', workDir: 'projects/lantern-launch', instructions: '编写口播脚本与分镜表。' },
+    { id: 'visual', name: '视觉编辑', role: '视觉', tint: 'violet', model: 'local-claude-code', workDir: 'projects/media-library', instructions: '处理分镜草图与素材校色。' },
+  ]
+  for (const spec of specs) {
+    if (!state.bots[spec.id]) createBot(state, spec, time)
+  }
+  if (!state.rooms['room-launch']) {
+    state.rooms['room-launch'] = {
+      id: 'room-launch',
+      name: '内容创作群',
+      adminId: 'editor',
+      mode: 'admin',
+      sectionId: 'content-team',
+      workDir: 'projects/lantern-launch',
+      extraDirs: ['projects/media-library'],
+      notice: '统一使用「露营灯秋夜篇」视觉规范，禁止虚构续航参数。',
+      members: ['editor', 'strategist', 'writer', 'visual'],
+      sessions: {
+        editor: 'room-launch-editor',
+        strategist: 'room-launch-strategist',
+        writer: 'room-launch-writer',
+        visual: 'room-launch-visual',
+      },
+      busyBots: [],
+      pausedBots: [],
+      goal: {
+        title: '完成露营灯秋夜短片首期方案',
+        status: 'active',
+        stageIndex: 0,
+        stages: [
+          { name: '选题立项', status: 'active' },
+          { name: '脚本分镜', status: 'pending' },
+          { name: '上线定稿', status: 'pending' },
+        ],
+      },
+      tasks: [],
+      todos: [{ id: 'td-new-1', text: '对齐首期短片开场节奏', done: false }],
+      ledger: [
+        { seq: 1, who: '内容运营', botId: 'editor', time, text: '已拉齐选题策划、文案编导与视觉编辑，准备开始分工。', route: classifyBotGroupSpeech({}) },
+      ],
+      roomReports: [],
+    }
+  }
+  state.selectedId = 'home'
+  state.messages['home-01']?.push(line('内容运营', '已创建选题策划、文案编导、视觉编辑 3 位专家并建立「内容创作群」。', time))
+  state.activities.unshift({ time, text: '主 Bot 完成团队组建与拉群' })
+  return ''
+}
+
+function delegateWork(state, toBotId, goal, time = '09:50') {
+  const target = state.bots?.[toBotId]
+  if (!target) return '找不到目标 Bot。'
+  const id = `W${state.works.length + 1}`
+  state.works.unshift({ id, from: 'editor', to: toBotId, goal, status: 'running', result: '' })
+  target.status = 'running'
+  state.activities.unshift({ time, text: `派活 #${id} 给 ${target.name}` })
+  return ''
+}
+
+function answerWork(state, workId, answer, time = '09:52') {
+  const work = state.works.find(w => w.id === workId)
+  const text = String(answer ?? '').trim()
+  if (!work || !text) return '请输入回复内容。'
+  work.answer = text
+  work.status = 'done'
+  work.result = `已按「${text}」完成修订并交付。`
+  const target = state.bots?.[work.to]
+  if (target) target.status = 'idle'
+  const targetSession = state.threads?.bots?.[work.to]?.sessionId
+  if (targetSession) {
+    state.messages[targetSession]?.push(line('内容运营', `关于 #${work.id} 的回复：${text}`, time))
+    state.messages[targetSession]?.push(line(target?.name ?? 'Bot', `收到，#${work.id} 已按要求定稿并回传主 Bot。`, time))
+  }
+  state.messages['home-01']?.push(line('内容运营', `工单 #${work.id}（${target?.name ?? work.to}）已结案：${work.result}`, time, 'report'))
+  state.activities.unshift({ time, text: `回答并结案 #${work.id}` })
+  return ''
+}
+
+function resumeStalledWork(state, workId, time = '09:54') {
+  const work = state.works.find(w => w.id === workId)
+  if (!work) return '未找到对应工单。'
+  work.status = 'done'
+  work.result = '已恢复执行并输出最终交付物。'
+  const bot = state.bots?.[work.to]
+  if (bot && bot.status === 'waiting_approval') bot.status = 'idle'
+  state.activities.unshift({ time, text: `恢复停滞工单 #${work.id}` })
+  return ''
+}
+
+function sendNote(state, toBotId, noteText, time = '09:53') {
+  const target = state.bots?.[toBotId]
+  const text = String(noteText ?? '').trim()
+  if (!target || !text) return '请选择 Bot 并输入便签内容。'
+  const id = `note-${state.notes.length + 1}`
+  state.notes.unshift({ id, from: 'editor', to: toBotId, text, time, acked: false })
+  state.activities.unshift({ time, text: `向 ${target.name} 留了零唤醒便签` })
+  return ''
+}
+
+function resolveApproval(state, approvalId, decision, time = '09:55') {
+  const item = state.approvals.find(a => a.id === approvalId)
+  if (!item || item.status !== 'pending') return ''
+  item.status = decision === 'allow' ? 'allowed' : 'denied'
+  const bot = state.bots?.[item.botId]
+  if (bot && bot.status === 'waiting_approval') bot.status = 'idle'
+  state.activities.unshift({ time, text: `${decision === 'allow' ? '允许' : '拒绝'}：${item.title}` })
+  return ''
+}
+
+function stopRoomBots(state, roomId, targetBotId = '', time = '09:56') {
+  const room = state.rooms?.[roomId]
+  if (!room) return ''
+  if (targetBotId) {
+    room.busyBots = room.busyBots.filter(id => id !== targetBotId)
+    if (state.bots[targetBotId]) state.bots[targetBotId].status = 'idle'
+    state.activities.unshift({ time, text: `已停止群成员 ${state.bots[targetBotId]?.name ?? targetBotId}` })
+  } else {
+    for (const id of room.busyBots) {
+      if (state.bots[id]) state.bots[id].status = 'idle'
+    }
+    room.busyBots = []
+    state.activities.unshift({ time, text: `已停止「${room.name}」全部活跃成员` })
+  }
+  return ''
+}
+
+function advanceGroupGoal(state, roomId, time = '09:57') {
+  const room = state.rooms?.[roomId]
+  if (!room?.goal) return ''
+  const stages = room.goal.stages
+  const idx = room.goal.stageIndex
+  if (stages[idx]) stages[idx].status = 'done'
+  if (idx + 1 < stages.length) {
+    room.goal.stageIndex = idx + 1
+    stages[idx + 1].status = 'active'
+    state.activities.unshift({ time, text: `群 Goal 推进至「${stages[idx + 1].name}」` })
+  } else {
+    room.goal.status = 'done'
+    state.activities.unshift({ time, text: `群 Goal 已全部完成` })
+  }
+  return ''
+}
+
+function toggleGroupTodo(state, roomId, todoId) {
+  const room = state.rooms?.[roomId]
+  const todo = room?.todos?.find(t => t.id === todoId)
+  if (todo) todo.done = !todo.done
+}
+
+function addGroupTodo(state, roomId, text) {
+  const room = state.rooms?.[roomId]
+  const clean = String(text ?? '').trim()
+  if (!room || !clean) return
+  room.todos.push({ id: `td-${room.todos.length + 1}`, text: clean, done: false })
+}
+
+const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000
+const SECRET_PATTERNS = [
+  /\bsk-[a-zA-Z0-9_-]{12,}/,
+  /\bghp_[a-zA-Z0-9]{12,}/,
+  /\bapi[_-]?key\b/i,
+  /\bBearer\s+\S{6,}/i,
+  /\bAKIA[0-9A-Z]{8,}\b/,
+  /-----BEGIN\s+(?:[A-Z0-9]+\s+)*PRIVATE\s+KEY-----/,
+]
+
+function normalizeMemoryText(text) {
+  return String(text ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function rememberItem(state, scope, targetId, topic, text, time = '09:58', now = Date.now()) {
+  const cleanText = String(text ?? '').trim()
+  const cleanTopic = String(topic ?? '通用').trim() || '通用'
+  if (!cleanText) return '记忆内容不能为空。'
+  if (cleanText.length > 300) return '单条记忆不能超过 300 个字符。'
+  if (SECRET_PATTERNS.some(pattern => pattern.test(cleanText))) {
+    return '检测到疑似密钥或凭据，已阻止写入记忆。'
+  }
+  const list = scope === 'team'
+    ? state.memories.team
+    : (scope === 'group' ? (state.memories.groups[targetId] ??= []) : (state.memories.bots[targetId] ??= []))
+  const normalized = normalizeMemoryText(cleanText)
+  if (list.some(e => normalizeMemoryText(e.text) === normalized && (now - (typeof e.ts === 'number' ? e.ts : now)) <= FOURTEEN_DAYS_MS)) {
+    return '14 天内已存在相同记忆条目，已跳过重复写入。'
+  }
+  const entry = {
+    id: `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    topic: cleanTopic,
+    text: cleanText,
+    pinned: false,
+    updatedAt: time,
+    ts: now,
+  }
+  list.unshift(entry)
+  state.memoryJournal.unshift({ id: `j-${state.memoryJournal.length + 1}`, scope, targetId, action: 'remember', entry, undone: false })
+  return ''
+}
+
+function forgetItem(state, scope, targetId, entryId) {
+  const list = scope === 'team' ? state.memories.team : (scope === 'group' ? state.memories.groups[targetId] : state.memories.bots[targetId])
+  if (!Array.isArray(list)) return ''
+  const idx = list.findIndex(e => e.id === entryId)
+  if (idx === -1) return ''
+  const [removed] = list.splice(idx, 1)
+  state.memoryJournal.unshift({ id: `j-${state.memoryJournal.length + 1}`, scope, targetId, action: 'forget', entry: removed, undone: false })
+  return ''
+}
+
+function undoMemoryChange(state, journalId) {
+  const j = state.memoryJournal.find(item => item.id === journalId)
+  if (!j || j.undone) return ''
+  const list = j.scope === 'team'
+    ? state.memories.team
+    : (j.scope === 'group' ? (state.memories.groups[j.targetId] ??= []) : (state.memories.bots[j.targetId] ??= []))
+  if (j.action === 'remember') {
+    const idx = list.findIndex(e => e.id === j.entry.id)
+    if (idx !== -1) list.splice(idx, 1)
+  } else if (j.action === 'forget') {
+    if (!list.some(e => e.id === j.entry.id)) list.unshift(j.entry)
+  }
+  j.undone = true
+  return ''
+}
+
+function undoTidyBatch(state, batchId) {
+  const batch = state.tidyBatches.find(b => b.id === batchId)
+  if (!batch || batch.undone) return ''
+  const list = batch.scope === 'team'
+    ? state.memories.team
+    : (batch.scope === 'group' ? (state.memories.groups[batch.targetId] ??= []) : (state.memories.bots[batch.targetId] ??= []))
+  for (const item of batch.removed ?? []) {
+    if (!list.some(e => e.id === item.id)) list.push(item)
+  }
+  batch.undone = true
+  return ''
+}
+
+function readOwnChat(state, botId, query = '') {
+  const thread = state.threads?.bots?.[botId]
+  if (!thread) return []
+  const q = String(query ?? '').trim().toLowerCase()
+  const parts = [
+    ...(thread.segments ?? []).map((seg, idx) => ({ part: idx + 1, sessionId: seg.sessionId, note: seg.note, current: false })),
+    { part: (thread.segments ?? []).length + 1, sessionId: thread.sessionId, note: '当前分段', current: true },
+  ]
+  const hits = []
+  for (const p of parts) {
+    const msgs = state.messages?.[p.sessionId] ?? []
+    msgs.forEach((msg, index) => {
+      if (!q || msg.text.toLowerCase().includes(q) || msg.author.toLowerCase().includes(q)) {
+        const around = msgs.slice(Math.max(0, index - 1), Math.min(msgs.length, index + 2)).map(m => `${m.author}: ${m.text}`)
+        hits.push({ part: p.part, sessionId: p.sessionId, current: p.current, text: msg.text, time: msg.time, around })
+      }
+    })
+  }
+  return hits
+}
+
+function normalizePath(p) {
+  const raw = String(p ?? '').replace(/\\/g, '/').trim()
+  if (!raw) return ''
+  const stack = []
+  for (const seg of raw.split('/')) {
+    if (!seg || seg === '.') continue
+    if (seg === '..') {
+      if (stack.length > 0 && stack[stack.length - 1] !== '..') {
+        stack.pop()
+      } else if (!raw.startsWith('/')) {
+        stack.push('..')
+      }
+      continue
+    }
+    stack.push(seg)
+  }
+  return stack.length ? stack.join('/') : '.'
+}
+
+function pathsOverlap(a, b) {
+  const pa = normalizePath(a)
+  const pb = normalizePath(b)
+  if (!pa || !pb) return false
+  if (pa === '.' || pb === '.') return true
+  return pa === pb || pa.startsWith(`${pb}/`) || pb.startsWith(`${pa}/`)
+}
+
+function hasOverlapPath(state, candidateDir, selfBotId) {
+  for (const bot of Object.values(state.bots ?? {})) {
+    if (bot.id === selfBotId) continue
+    if (pathsOverlap(candidateDir, bot.workDir)) return true
+    if ((bot.extraDirs ?? []).some(d => pathsOverlap(candidateDir, d))) return true
+  }
+  for (const room of Object.values(state.rooms ?? {})) {
+    if (pathsOverlap(candidateDir, room.workDir)) return true
+    if ((room.extraDirs ?? []).some(d => pathsOverlap(candidateDir, d))) return true
+  }
+  for (const arch of state.privateArchives ?? []) {
+    if (pathsOverlap(candidateDir, arch.workDir)) return true
+  }
+  return false
+}
+
+function hasPrivateOverlap(state, candidateDirs, selfBotId) {
+  const dirs = (Array.isArray(candidateDirs) ? candidateDirs : [candidateDirs]).filter(Boolean)
+  for (const dir of dirs) {
+    for (const bot of Object.values(state.bots ?? {})) {
+      if (bot.id === selfBotId || !bot.private) continue
+      if (pathsOverlap(dir, bot.workDir)) return true
+      if ((bot.extraDirs ?? []).some(d => pathsOverlap(dir, d))) return true
+    }
+    for (const arch of state.privateArchives ?? []) {
+      if (pathsOverlap(dir, arch.workDir)) return true
+    }
+  }
+  return false
+}
+
+function togglePrivacy(state, botId) {
+  const bot = state.bots?.[botId]
+  if (!bot) return '找不到指定 Bot。'
+  if (!bot.private) {
+    if (isMainBot(state, botId)) return 'Main Bot 不可设为隐私 Bot。'
+    if (Object.values(state.rooms ?? {}).some(room => room.members.includes(botId))) {
+      return '群聊成员不可设为隐私 Bot，请先移出群聊。'
+    }
+    if (hasOverlapPath(state, bot.workDir, botId)) {
+      return `当前目录「${bot.workDir}」与其他 Bot 或归档保护目录重叠，请先指定独占目录。`
+    }
+    bot.private = true
+    bot.extraDirs = []
+    bot.sectionId = 'private-team'
+    return ''
+  }
+  bot.private = false
+  const fallbackSection = (state.sections ?? []).find(s => s.id !== 'private-team')
+  if (fallbackSection) {
+    bot.sectionId = fallbackSection.id
+  } else {
+    state.sections ??= []
+    state.sections.unshift({ id: 'default-team', label: '团队成员', collapsed: false })
+    bot.sectionId = 'default-team'
+  }
+  return ''
+}
+
+function setBotEngine(state, botId, modelId) {
+  const bot = state.bots?.[botId]
+  const engine = LOCAL_ENGINES.find(e => e.id === modelId)
+  if (!bot || !engine) return '未知模型或 CLI 引擎。'
+  bot.model = engine.id
+  bot.effort = engine.effort
+  return ''
+}
+
+function deleteBot(state, botId, time = '09:59') {
+  const bot = state.bots?.[botId]
+  if (!bot) return '找不到指定 Bot。'
+  const remainingMains = (state.mainBotIds ?? []).filter(id => id !== botId && state.bots?.[id] && !state.bots[id].private)
+  if (isMainBot(state, botId) && Object.keys(state.bots).length > 1 && remainingMains.length === 0) {
+    return '删除 Main Bot 前请先指定其他非隐私 Bot 为 Main Bot。'
+  }
+  if (bot.private) {
+    const thread = state.threads?.bots?.[botId]
+    const sessionIds = [
+      ...(thread?.segments ?? []).map(s => s.sessionId),
+      ...(thread?.sessionId ? [thread.sessionId] : []),
+    ]
+    state.privateArchives.unshift({
+      id: `arch-${state.privateArchives.length + 1}`,
+      botName: bot.name,
+      workDir: bot.workDir,
+      sessionIds,
+      deletedAt: time,
+    })
+  }
+  delete state.bots[botId]
+  delete state.threads.bots[botId]
+  state.mainBotIds = (state.mainBotIds ?? []).filter(id => id !== botId)
+  for (const room of Object.values(state.rooms ?? {})) {
+    room.members = room.members.filter(id => id !== botId)
+  }
+  if (Object.keys(state.bots).length === 0) {
+    state.variant = 'empty'
+    state.selectedId = state.lastProject || 'checklist'
+  } else {
+    const nextNode = nodesOf(state).find(n => n.kind === 'home') ?? nodesOf(state)[0]
+    state.selectedId = nextNode?.id ?? 'checklist'
+  }
+  state.activities.unshift({ time, text: `已删除 ${bot.name}${bot.private ? '（目录已保留在隐私档案保护）' : ''}` })
+  return ''
+}
+
+function releasePrivateArchive(state, archiveId, confirmed = false) {
+  if (!confirmed) return '需要二次确认才能解除隐私目录保护。'
+  state.privateArchives = (state.privateArchives ?? []).filter(a => a.id !== archiveId)
+  return ''
+}
+
+return { INSPECTOR_TABS, LOCAL_ENGINES, createDemo, isMainBot, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart, createDefaultMainBot, createBot, assembleContentTeam, delegateWork, answerWork, resumeStalledWork, sendNote, resolveApproval, stopRoomBots, advanceGroupGoal, toggleGroupTodo, addGroupTodo, rememberItem, forgetItem, undoMemoryChange, undoTidyBatch, readOwnChat, togglePrivacy, setBotEngine, deleteBot, releasePrivateArchive }
 })()
 // ./view.js
-const __demoModule2 = (() => {
-// The offline shell owns state and event delegation. Everything from its model is text.
-const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const __demoModule4 = (() => {
+const { INSPECTOR_TABS, LOCAL_ENGINES, isMainBot } = __demoModule3
+const { mentionSpans } = __demoModule1
+
+
+
+const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 function html(value) {
-  return String(value ?? '').replace(/[&<>"']/g, char => entities[char]);
+  return String(value ?? '').replace(/[&<>"']/g, char => entities[char])
 }
 
 const strokes = {
@@ -2594,12 +3899,19 @@ const strokes = {
   tiles: '<rect x="3.1" y="3.1" width="5.6" height="5.6" rx="1.5"/><rect x="11.3" y="3.1" width="5.6" height="5.6" rx="1.5"/><rect x="3.1" y="11.3" width="5.6" height="5.6" rx="1.5"/><rect x="11.3" y="11.3" width="5.6" height="5.6" rx="1.5"/>',
   layers: '<path d="m3 7.2 7-4 7 4-7 4zM3 10.1l7 4 7-4M3 13.2l7 4 7-4"/>',
   chat: '<path d="M4.3 3.9h11.4c1 0 1.8.8 1.8 1.8V12c0 1-.8 1.8-1.8 1.8H9.2L4.5 17v-3.2h-.2c-1 0-1.8-.8-1.8-1.8V5.7c0-1 .8-1.8 1.8-1.8Z"/>',
+  group: '<circle cx="7.5" cy="7.5" r="2.3"/><circle cx="13.2" cy="8.2" r="1.9"/><path d="M3.2 15.5c.5-2.2 2.1-3.4 4.3-3.4s3.8 1.2 4.3 3.4M12 12.6c1.9 0 3.3 1 3.8 2.9"/>',
   task: '<rect x="4" y="3.5" width="12" height="13.5" rx="2"/><path d="M7.5 7.3h5M7.5 10.4h5M7.5 13.4h3"/>',
   robot: '<rect x="2.7" y="6" width="14.6" height="10.7" rx="3.4"/><path d="M10 3v3M7 10.6v1.5m6-1.5v1.5"/>',
-  chevron: '<path d="m7.6 4.9 5 5-5 5"/>', down: '<path d="m5.2 7.8 4.8 4.8 4.8-4.8"/>',
-  plus: '<path d="M10 4.3v11.4M4.3 10h11.4"/>', close: '<path d="m5 5 10 10m0-10L5 15"/>',
-  send: '<path d="M10 15.8V4.5m-5 5 5-5 5 5"/>', arrow: '<path d="M3.7 10h12.6m-4.7-4.7 4.7 4.7-4.7 4.7"/>',
-  check: '<path d="m4 10 3.5 3.5 8-8"/>', sun: '<circle cx="10" cy="10" r="3.3"/><path d="M10 1.7v1.6m0 13.4v1.6m8.3-8.3h-1.6m-13.4 0H1.7m14.2-5.9-1.2 1.2m-9.4 9.4-1.2 1.2m11.8 0-1.2-1.2M5.3 5.3 4.1 4.1"/>',
+  lock: '<rect x="4.5" y="9" width="11" height="7.5" rx="1.8"/><path d="M6.8 9V6.8a3.2 3.2 0 0 1 6.4 0V9"/>',
+  terminal: '<rect x="3" y="4" width="14" height="12" rx="2"/><path d="m6.5 8.5 2.5 2-2.5 2M10.5 12.5h3"/>',
+  chevron: '<path d="m7.6 4.9 5 5-5 5"/>',
+  down: '<path d="m5.2 7.8 4.8 4.8 4.8-4.8"/>',
+  plus: '<path d="M10 4.3v11.4M4.3 10h11.4"/>',
+  close: '<path d="m5 5 10 10m0-10L5 15"/>',
+  send: '<path d="M10 15.8V4.5m-5 5 5-5 5 5"/>',
+  arrow: '<path d="M3.7 10h12.6m-4.7-4.7 4.7 4.7-4.7 4.7"/>',
+  check: '<path d="m4 10 3.5 3.5 8-8"/>',
+  sun: '<circle cx="10" cy="10" r="3.3"/><path d="M10 1.7v1.6m0 13.4v1.6m8.3-8.3h-1.6m-13.4 0H1.7m14.2-5.9-1.2 1.2m-9.4 9.4-1.2 1.2m11.8 0-1.2-1.2M5.3 5.3 4.1 4.1"/>',
   moon: '<path d="M15.9 12.5A7 7 0 0 1 7.5 3.8a6.9 6.9 0 1 0 8.4 8.7Z"/>',
   reset: '<path d="M3.7 8.2a6.4 6.4 0 1 1 .6 5M3.2 4.2v4.3h4.4"/>',
   nav: '<rect x="2.6" y="3.7" width="14.8" height="12.6" rx="2"/><path d="M7.7 4.2v11.6"/>',
@@ -2609,63 +3921,153 @@ const strokes = {
   branch: '<circle cx="5.5" cy="4.4" r="1.7"/><circle cx="5.5" cy="15.6" r="1.7"/><circle cx="14.4" cy="5.7" r="1.7"/><path d="M5.5 6.1v7.8m.2-2.6c5.3 0 8.7-.5 8.7-3.9"/>',
   history: '<circle cx="10" cy="10" r="6.6"/><path d="M10 5.9v4.4l3 1.8"/>',
   inspiration: '<rect x="3" y="3.4" width="9.5" height="13.2" rx="2"/><path d="m12.5 8.1 4.5-2v7.8l-4.5-2"/>',
+  settings: '<circle cx="10" cy="10" r="2.6"/><path d="M10 3.2v1.6m0 10.4v1.6M3.2 10h1.6m10.4 0h1.6m-2-4.8 1.1-1.1m-9.8 9.8 1.1-1.1m8.7 0 1.1 1.1M5.2 5.2l1.1 1.1"/>',
+  undo: '<path d="M4.5 8.2H12a3.8 3.8 0 1 1 0 7.6H8.5"/><path d="M7.2 5.3 4.2 8.2l3 2.9"/>',
   more: '<g fill="currentColor" stroke="none"><circle cx="4.3" cy="10" r="1.2"/><circle cx="10" cy="10" r="1.2"/><circle cx="15.7" cy="10" r="1.2"/></g>',
-};
-function icon(name) {
-  return `<svg class="wb-ico" aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">${strokes[name]}</svg>`;
-}
-function action(name, id = '') {
-  return `type="button" data-action="${html(name)}" data-id="${html(id)}"`;
-}
-function iconButton(name, id, glyph, label, classes = '', extra = '') {
-  return `<button ${action(name, id)} class="wb-icon-btn ${classes}" aria-label="${html(label)}" title="${html(label)}" ${extra}>${icon(glyph)}</button>`;
-}
-function badge(status, closed) {
-  return `<span class="wb-state ${closed ? 'is-done' : ''}"><i aria-hidden="true"></i>${html(status)}</span>`;
-}
-function windowBar(vm) {
-  const dark = vm.theme === 'dark';
-  return `<header class="wb-window"><div class="wb-traffic" aria-hidden="true"><i></i><i></i><i></i></div>
-    <div class="wb-brand">OmniMux</div><span class="wb-window-name">工作台</span>
-    <div class="wb-demo" role="group" aria-label="演示控件"><div class="wb-switch" role="group" aria-label="工作台版本">
-      ${[['before', '改动前'], ['after', '双会话']].map(([id, label]) => `<button ${action('variant', id)} aria-pressed="${vm.variant === id}">${label}</button>`).join('')}</div>
-      ${iconButton('reset', '', 'reset', '重置演示')}${iconButton('theme', 'toggle', dark ? 'sun' : 'moon', dark ? '切换到亮色主题' : '切换到暗色主题')}</div></header>`;
-}
-function rail(vm) {
-  const before = vm.variant === 'before';
-  const home = before ? vm.nodes.find(node => node.kind === 'project') : vm.nodes.find(node => node.id === 'home');
-  return `<nav class="wb-rail" aria-label="应用导航"><div class="wb-monogram" aria-label="OmniMux"><span></span><span></span></div>
-    ${home ? iconButton('select', home.id, 'home', '首页', 'wb-rail-home', 'aria-current="page"') : `<span class="wb-rail-home">${icon('home')}</span>`}
-    ${[['folder', '项目'], ['tiles', '技能专家'], ['layers', '资产库'], ['inspiration', '灵感社区'], ['more', '更多']].map(([glyph, label]) => `<span class="wb-rail-sample" role="img" aria-label="${label}（展示）" title="${label}（展示）">${icon(glyph)}</span>`).join('')}
-    <span class="wb-rail-user" aria-label="我" title="我">${icon('person')}</span></nav>`;
-}
-function nodeRow(vm, node) {
-  const current = vm.selected.id === node.id;
-  return `<button ${action('select', node.id)} class="wb-node" ${current ? 'aria-current="page"' : ''} title="${html(node.label)}">${icon(node.kind === 'task' ? 'task' : 'chat')}<span class="wb-ellipsis">${html(node.label)}</span>${node.id === 'review' ? `<i class="wb-node-state ${vm.choice ? 'is-done' : ''}" aria-label="${html(vm.status)}"></i>` : ''}</button>`;
-}
-function foldButton(vm, id, label, glyph, count) {
-  const open = !vm.folded.includes(id);
-  return `<button ${action('fold', id)} class="wb-fold ${glyph ? 'wb-branch' : 'wb-group'}" aria-expanded="${open}" aria-controls="tree-${html(id)}" title="${html(label)}">${glyph ? `<span class="wb-branch-icon ${glyph === 'robot' ? 'is-bot' : ''}">${icon(glyph)}</span>` : ''}<span class="wb-ellipsis">${html(label)}</span>${count != null ? `<small>${html(count)}</small>` : ''}<span class="wb-fold-indicator">${icon(open ? 'down' : 'chevron')}</span></button>`;
-}
-function projectBranch(vm, project) {
-  const rows = vm.nodes.filter(node => node.kind === 'project' && node.parent === project.id);
-  return `<div class="wb-tree-folder"><div class="wb-branch-row">${foldButton(vm, project.id, project.label, 'folder')}${iconButton('new-session', project.id, 'plus', `在${project.label}新建会话`, 'wb-create')}</div>
-    <div class="wb-children" id="tree-${html(project.id)}" ${vm.folded.includes(project.id) ? 'hidden' : ''}>${rows.map(node => nodeRow(vm, node)).join('') || '<span class="wb-no-sessions">暂无会话</span>'}</div></div>`;
-}
-function sidebar(vm) {
-  const after = vm.variant === 'after';
-  const botNodes = vm.nodes.filter(node => node.kind === 'home' || node.kind === 'task');
-  return `<aside id="wb-nav" data-drawer-panel="nav" class="wb-sidebar" aria-label="会话导航" ${vm.drawer === 'nav' ? 'role="dialog" aria-modal="true"' : ''}><div class="wb-panel-heading"><h2>会话</h2>${iconButton('drawer', 'close', 'close', '关闭导航', 'wb-close')}</div><nav class="wb-tree" aria-label="会话树">
-    ${after ? `<section>${foldButton(vm, 'bots', 'Bots', null, 1)}<div id="tree-bots" ${vm.folded.includes('bots') ? 'hidden' : ''}>
-      <div class="wb-branch-row"><button ${action('select', 'home')} class="wb-fold wb-branch" title="${html(`打开${vm.bot.label}的主对话`)}" aria-label="${html(`打开${vm.bot.label}的主对话`)}"><span class="wb-branch-icon is-bot">${icon('robot')}</span><span class="wb-ellipsis">${html(vm.bot.label)}</span></button>${iconButton('fold', vm.bot.id, vm.folded.includes(vm.bot.id) ? 'chevron' : 'down', `${vm.folded.includes(vm.bot.id) ? '展开' : '折叠'}${vm.bot.label}会话`, 'wb-tree-toggle', `aria-expanded="${!vm.folded.includes(vm.bot.id)}" aria-controls="tree-${html(vm.bot.id)}"`)}</div><div class="wb-children" id="tree-${html(vm.bot.id)}" ${vm.folded.includes(vm.bot.id) ? 'hidden' : ''}>${botNodes.map(node => nodeRow(vm, node)).join('')}</div></div></section>` : ''}
-    <section>${foldButton(vm, 'projects', after ? '项目' : '工作区', null, vm.projects.length)}<div id="tree-projects" ${vm.folded.includes('projects') ? 'hidden' : ''}>${vm.projects.map(project => projectBranch(vm, project)).join('')}</div></section>
-    </nav><div class="wb-local">${icon('layers')} 离线演示</div></aside>`;
 }
 
-// Two original storyboard stills. Geometry and palette are local to the offline demo.
-const pine = '<path d="m0 0-4 11 2-.6-5.8 9.2 3.2-1.1-7 10.6 8.8-1.9-.4 7.5h2.5l-.3-7.5 8.5 1.7-6.8-10.5 3.1 1.2-5.2-9 1.8.5z"/>';
+function icon(name) {
+  return `<svg class="wb-ico" aria-hidden="true" focusable="false" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">${strokes[name] ?? strokes.chat}</svg>`
+}
+
+function action(name, id = '', extra = '') {
+  return `type="button" data-action="${html(name)}" data-id="${html(id)}" ${extra}`
+}
+
+function iconButton(name, id, glyph, label, classes = '', extra = '') {
+  return `<button ${action(name, id, extra)} class="wb-icon-btn ${classes}" aria-label="${html(label)}" title="${html(label)}">${icon(glyph)}</button>`
+}
+
+function badge(status, closed) {
+  return `<span class="wb-state ${closed ? 'is-done' : ''}"><i aria-hidden="true"></i>${html(status)}</span>`
+}
+
+function statusDotClass(status) {
+  if (status === 'running') return 'is-running'
+  if (status === 'waiting_approval' || status === 'waiting_work') return 'is-warn'
+  if (status === 'done') return 'is-done'
+  return 'is-idle'
+}
+
+function windowBar(vm) {
+  const dark = vm.theme === 'dark'
+  return `<header class="wb-window"><div class="wb-traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="wb-brand">OmniMux</div><span class="wb-window-name">工作台</span>
+    <div class="wb-demo" role="group" aria-label="演示控件">
+      <div class="wb-switch" role="group" aria-label="工作台视图">
+        ${[['before', '改动前'], ['empty', '空态'], ['after', '完整团队']].map(([id, label]) => `<button ${action('variant', id)} aria-pressed="${vm.variant === id}">${label}</button>`).join('')}
+      </div>
+      ${vm.variant === 'after' ? `<button ${action('open-modal', 'team-settings')} class="wb-top-btn" aria-label="团队设置">${icon('settings')}<span>团队设置</span></button>` : ''}
+      ${iconButton('reset', '', 'reset', '重置演示')}
+      ${iconButton('theme', 'toggle', dark ? 'sun' : 'moon', dark ? '切换到亮色主题' : '切换到暗色主题')}
+    </div></header>`
+}
+
+function rail(vm) {
+  const before = vm.variant === 'before'
+  const home = before
+    ? vm.nodes.find(node => node.kind === 'project')
+    : (vm.nodes.find(node => node.id === 'home') ?? vm.nodes.find(node => node.kind === 'project'))
+  return `<nav class="wb-rail" aria-label="应用导航"><div class="wb-monogram" aria-label="OmniMux"><span></span><span></span></div>
+    ${home ? iconButton('select', home.id, 'home', '首页', 'wb-rail-home', 'aria-current="page"') : `<span class="wb-rail-home">${icon('home')}</span>`}
+    ${[['folder', '项目'], ['tiles', '技能专家'], ['layers', '资产库'], ['inspiration', '灵感社区'], ['more', '更多']].map(([glyph, label]) => `<span class="wb-rail-sample" role="img" aria-label="${label}" title="${label}">${icon(glyph)}</span>`).join('')}
+    <span class="wb-rail-user" aria-label="当前账户" title="当前账户">${icon('person')}</span></nav>`
+}
+
+function nodeRow(vm, node) {
+  const current = vm.selected?.id === node.id
+  const glyph = node.kind === 'task' ? 'task' : (node.kind === 'room' ? 'group' : 'chat')
+  return `<button ${action('select', node.id)} class="wb-node" ${current ? 'aria-current="page"' : ''} title="${html(node.label)}">
+    ${icon(glyph)}<span class="wb-ellipsis">${html(node.label)}</span>
+    ${node.id === 'review' ? `<i class="wb-node-state ${vm.choice ? 'is-done' : ''}" aria-label="${html(vm.status)}"></i>` : ''}
+    ${node.kind === 'room' ? `<small class="wb-count-pill">${html(node.memberCount)}</small>` : ''}
+  </button>`
+}
+
+function foldButton(vm, id, label, glyph, count) {
+  const open = !vm.folded.includes(id)
+  return `<button ${action('fold', id)} class="wb-fold ${glyph ? 'wb-branch' : 'wb-group'}" aria-expanded="${open}" aria-controls="tree-${html(id)}" title="${html(label)}">${glyph ? `<span class="wb-branch-icon ${glyph === 'robot' ? 'is-bot' : ''}">${icon(glyph)}</span>` : ''}<span class="wb-ellipsis">${html(label)}</span>${count != null ? `<small>${html(count)}</small>` : ''}<span class="wb-fold-indicator">${icon(open ? 'down' : 'chevron')}</span></button>`
+}
+
+function botBranch(vm, botNode) {
+  const tasks = vm.nodes.filter(n => n.kind === 'task' && n.botId === botNode.botId)
+  const folded = vm.folded.includes(botNode.botId)
+  const current = vm.selected?.id === botNode.id
+  return `<div class="wb-tree-folder">
+    <div class="wb-branch-row">
+      <button ${action('select', botNode.id)} class="wb-fold wb-branch wb-bot-row" ${current ? 'aria-current="page"' : ''} title="${html(botNode.label)}">
+        <span class="wb-branch-icon is-bot is-tint-${html(botNode.tint || 'green')}">${icon(botNode.private ? 'lock' : (botNode.isLocalCli ? 'terminal' : 'robot'))}</span>
+        <span class="wb-bot-label"><span class="wb-ellipsis">${html(botNode.label)}</span>${botNode.isMain ? '<span class="wb-tag is-main">主</span>' : ''}${botNode.private ? '<span class="wb-tag is-priv">隐私</span>' : ''}${botNode.isLocalCli ? '<span class="wb-tag is-cli">CLI</span>' : ''}</span>
+        <i class="wb-node-state ${statusDotClass(botNode.status)}" aria-label="${html(botNode.status)}"></i>
+      </button>
+      ${tasks.length ? iconButton('fold', botNode.botId, folded ? 'chevron' : 'down', `${folded ? '展开' : '折叠'}${botNode.label}任务`, 'wb-tree-toggle', `aria-expanded="${!folded}" aria-controls="tree-${html(botNode.botId)}"`) : ''}
+    </div>
+    ${tasks.length ? `<div class="wb-children" id="tree-${html(botNode.botId)}" ${folded ? 'hidden' : ''}>${tasks.map(t => nodeRow(vm, t)).join('')}</div>` : ''}
+  </div>`
+}
+
+function projectBranch(vm, project) {
+  const rows = vm.nodes.filter(node => node.kind === 'project' && node.parent === project.id)
+  return `<div class="wb-tree-folder"><div class="wb-branch-row">${foldButton(vm, project.id, project.label, 'folder')}${iconButton('new-session', project.id, 'plus', `在${project.label}新建会话`, 'wb-create')}</div>
+    <div class="wb-children" id="tree-${html(project.id)}" ${vm.folded.includes(project.id) ? 'hidden' : ''}>${rows.map(node => nodeRow(vm, node)).join('') || '<span class="wb-no-sessions">暂无会话</span>'}</div></div>`
+}
+
+function sidebar(vm) {
+  const after = vm.variant === 'after'
+  const empty = vm.variant === 'empty'
+  const botNodes = vm.nodes.filter(node => node.kind === 'home')
+  const roomNodes = vm.nodes.filter(node => node.kind === 'room')
+
+  let botsSection = ''
+  if (empty) {
+    botsSection = `<section class="wb-empty-bots">
+      <div class="wb-group-row"><span class="wb-group-title">Bots</span></div>
+      <div class="wb-onboard-card">
+        <p>启用后可在此创建团队成员，普通项目会话保持独立。</p>
+        <div class="wb-onboard-actions">
+          <button ${action('create-default-main')} class="wb-btn-primary">创建默认主 Bot</button>
+          <button ${action('open-modal', 'create-bot')} class="wb-btn-secondary">自定义创建</button>
+        </div>
+      </div>
+    </section>`
+  } else if (after) {
+    const sections = vm.sections.length ? vm.sections : [{ id: 'content-team', label: '内容创作团队' }]
+    const grouped = sections.map(sec => {
+      const members = botNodes.filter(b => b.sectionId === sec.id)
+      if (!members.length) return ''
+      const secKey = `sec:${sec.id}`
+      const isOpen = !vm.folded.includes(secKey)
+      return `<div class="wb-section-block">
+        <button ${action('fold', secKey)} class="wb-section-head" aria-expanded="${isOpen}">
+          <span>${html(sec.label)}</span>${icon(isOpen ? 'down' : 'chevron')}
+        </button>
+        <div class="wb-section-body" ${isOpen ? '' : 'hidden'}>${members.map(b => botBranch(vm, b)).join('')}</div>
+      </div>`
+    }).join('')
+
+    botsSection = `<section>
+      <div class="wb-group-row">${foldButton(vm, 'bots', 'Bots', null, botNodes.length)}${iconButton('open-modal', 'create-bot', 'plus', '新建 Bot', 'wb-create')}</div>
+      <div id="tree-bots" ${vm.folded.includes('bots') ? 'hidden' : ''}>${grouped}</div>
+    </section>
+    <section>
+      <div class="wb-group-row">${foldButton(vm, 'rooms', '群聊', null, roomNodes.length)}</div>
+      <div id="tree-rooms" ${vm.folded.includes('rooms') ? 'hidden' : ''}>${roomNodes.map(r => nodeRow(vm, r)).join('') || '<span class="wb-no-sessions">暂无群聊</span>'}</div>
+    </section>`
+  }
+
+  return `<aside id="wb-nav" data-drawer-panel="nav" class="wb-sidebar" aria-label="会话导航" ${vm.drawer === 'nav' ? 'role="dialog" aria-modal="true"' : ''}>
+    <div class="wb-panel-heading"><h2>会话</h2>${iconButton('drawer', 'close', 'close', '关闭导航', 'wb-close')}</div>
+    <nav class="wb-tree" aria-label="会话树">
+      ${botsSection}
+      <section>${foldButton(vm, 'projects', vm.variant === 'before' ? '工作区' : '项目', null, vm.projects.length)}<div id="tree-projects" ${vm.folded.includes('projects') ? 'hidden' : ''}>${vm.projects.map(project => projectBranch(vm, project)).join('')}</div></section>
+    </nav>
+    <div class="wb-local">${icon('layers')} 离线演示</div>
+  </aside>`
+}
+
+const pine = '<path d="m0 0-4 11 2-.6-5.8 9.2 3.2-1.1-7 10.6 8.8-1.9-.4 7.5h2.5l-.3-7.5 8.5 1.7-6.8-10.5 3.1 1.2-5.2-9 1.8.5z"/>'
 function trees(specs) {
-  return specs.map(([x, y, scale]) => `<g transform="translate(${x} ${y}) scale(${scale})">${pine}</g>`).join('');
+  return specs.map(([x, y, scale]) => `<g transform="translate(${x} ${y}) scale(${scale})">${pine}</g>`).join('')
 }
 function landscape() {
   return `<svg class="wb-art wb-scene" viewBox="0 0 300 114" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
@@ -2677,7 +4079,7 @@ function landscape() {
     <path class="bank" d="M0 80q46 9 71 10t66-6q26-7 54-4t53-10l56 5v39H0Z"/>
     <g class="tent-outline" stroke-width="1.3" stroke-linejoin="round"><path class="tent-side" d="m143 94 18-29 26 6 14 22-25 4Z"/><path class="tent-face" d="m143 94 18-29 17 32Z"/><path class="tent-door" d="m151 94 10-18 8 20Z"/></g>
     <path class="ripples" fill="none" d="m140 97 4-6m54-2 5 6m-44-30 4-3"/><g class="forest">${trees([[0,2,2.68],[20,21,2.01],[36,46,1.3],[267,51,1.3],[286,24,2.35],[301,13,2.8]])}</g>
-    <path class="foreground" d="m0 94 25-1 25 4 32-1 43 9 39 4 30-4 21-1 16-4 37-1 32-9v24H0Z"/></svg>`;
+    <path class="foreground" d="m0 94 25-1 25 4 32-1 43 9 39 4 30-4 21-1 16-4 37-1 32-9v24H0Z"/></svg>`
 }
 function lantern() {
   return `<svg class="wb-art wb-product" viewBox="0 0 300 114" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
@@ -2687,92 +4089,492 @@ function lantern() {
     <path class="rim-line" fill="none" stroke-width="4" d="M145 30v-8c0-9 7-15 15-15s15 6 15 15v8"/>
     <path class="lamp-core" d="M132 31h55l-2 10 4 4-4 5 4 5-4 5 4 5-4 5 4 5-4 5 2 10h-57l2-10-4-5 4-5-4-5 4-5-4-5 4-5-4-5 4-4z"/>
     <g class="fold-lines" fill="none" stroke-width="1.3"><path d="m132 41 26 5 27-5m-57 4 30 5 31-5m-57 5 26 5 27-5m-57 5 30 5 31-5m-57 5 26 5 27-5m-57 5 30 5 31-5m-57 5 26 5 27-5m-57 5 30 5 31-5m-57 5 26 4 27-4"/></g>
-    <g class="caps"><rect x="129" y="27" width="60" height="10" rx="4"/><rect x="128" y="86" width="62" height="11" rx="4"/></g><path class="rim-light" fill="none" stroke-width="1.4" d="M134 30h49m-51 60h53"/><rect class="lamp-core" x="153" y="90" width="11" height="3" rx="1.4"/></g></svg>`;
+    <g class="caps"><rect x="129" y="27" width="60" height="10" rx="4"/><rect x="128" y="86" width="62" height="11" rx="4"/></g><path class="rim-light" fill="none" stroke-width="1.4" d="M134 30h49m-51 60h53"/><rect class="lamp-core" x="153" y="90" width="11" height="3" rx="1.4"/></g></svg>`
 }
+
+function renderMentionText(text, members) {
+  const spans = mentionSpans(text, members)
+  if (!spans.length) return html(text)
+  let cursor = 0
+  const chunks = []
+  for (const span of spans) {
+    if (span.start > cursor) chunks.push(html(text.slice(cursor, span.start)))
+    chunks.push(`<mark class="wb-mention">${html(text.slice(span.start, span.end))}</mark>`)
+    cursor = span.end
+  }
+  if (cursor < text.length) chunks.push(html(text.slice(cursor)))
+  return chunks.join('')
+}
+
 function taskCard(vm, review) {
-  const finished = Boolean(vm.choice);
+  const finished = Boolean(vm.choice)
   return `<button ${action('select', 'review')} class="wb-task-card" aria-label="打开任务：${html(review.label)}">
-    <span class="wb-task-mark">${icon(finished ? 'check' : 'branch')}</span><span class="wb-task-summary"><small>${finished ? '已完成的任务' : '正在做的任务'}</small><strong>${html(review.label)}</strong></span><span class="wb-task-tail">${badge(vm.status, finished)}${icon('chevron')}</span></button>`;
+    <span class="wb-task-mark">${icon(finished ? 'check' : 'branch')}</span><span class="wb-task-summary"><small>${finished ? '已完成的任务' : '正在做的任务'}</small><strong>${html(review.label)}</strong></span><span class="wb-task-tail">${badge(vm.status, finished)}${icon('chevron')}</span></button>`
 }
+
+function taskHeaderBar(vm) {
+  if (vm.variant !== 'after' || vm.selected?.kind === 'project') return ''
+  const pendingApprovals = vm.approvals.filter(a => a.status === 'pending')
+  const stalledWorks = vm.works.filter(w => w.status === 'stalled')
+  const activeWorks = vm.works.filter(w => w.status !== 'done')
+  if (!pendingApprovals.length && !activeWorks.length) return ''
+
+  const approvalChip = pendingApprovals.map(a => `<div class="wb-bar-item is-warn">
+    <span>待审批：${html(a.title)}</span>
+    <div class="wb-bar-actions">
+      <button ${action('approve', `${a.id}:allow`)} class="wb-mini-btn is-primary">允许一次</button>
+      <button ${action('approve', `${a.id}:deny`)} class="wb-mini-btn">拒绝</button>
+    </div>
+  </div>`).join('')
+
+  const stalledChip = stalledWorks.map(w => `<div class="wb-bar-item">
+    <span>停滞暂停 #${html(w.id)}：${html(w.reason || w.goal)}</span>
+    <button ${action('resume-work', w.id)} class="wb-mini-btn is-primary">继续</button>
+  </div>`).join('')
+
+  const countPill = activeWorks.length
+    ? `<span class="wb-bar-summary">${icon('branch')}并行工单 ${html(activeWorks.length)} 项</span>`
+    : ''
+
+  return `<div class="wb-task-header-bar" aria-label="后台任务栏">${countPill}${stalledChip}${approvalChip}</div>`
+}
+
 function conversation(vm, project) {
-  const current = vm.selected;
-  const inProject = current.kind === 'project';
-  const isTask = current.kind === 'task';
-  const owner = inProject ? project?.label : vm.bot.label;
-  const review = vm.nodes.find(node => node.id === 'review');
+  const current = vm.selected
+  const inProject = current.kind === 'project'
+  const isTask = current.kind === 'task'
+  const isRoom = current.kind === 'room'
+  const owner = inProject ? project?.label : (isRoom ? '群聊' : (vm.activeBot?.name ?? vm.bot.name ?? 'Bots'))
+  const review = vm.nodes.find(node => node.id === 'review')
+  const roomMembers = isRoom ? vm.activeRoom.members.map(id => vm.botsById[id]).filter(Boolean) : []
+
   const entries = vm.messages.map(message => {
-    const mine = message.author === '我';
-    const assignment = message.kind === 'assignment' && current.kind === 'home' && review;
+    const mine = message.author === '我'
+    const assignment = message.kind === 'assignment' && current.id === 'home' && review
+    const askBack = message.kind === 'ask_back'
+    const workObj = askBack ? vm.works.find(w => w.id === message.workId) : null
+    const bodyHtml = isRoom ? renderMentionText(message.text, roomMembers) : html(message.text)
+
+    let extraCard = ''
+    if (assignment) extraCard = taskCard(vm, review)
+    if (askBack && workObj && workObj.status === 'waiting_work') {
+      extraCard = `<div class="wb-inline-card">
+        <div class="wb-inline-card-head"><strong>阻塞反问 #${html(workObj.id)}</strong><span>等待回复</span></div>
+        <p>${html(workObj.question)}</p>
+        <div class="wb-inline-form">
+          <input type="text" id="ask-back-${html(workObj.id)}" class="wb-inline-input" placeholder="输入回复以恢复工单…" value="偏露营氛围叙事，前 3 秒先给帐篷微光。">
+          <button ${action('answer-work', workObj.id)} class="wb-btn-primary">回复并恢复</button>
+        </div>
+      </div>`
+    }
+    if (message.kind === 'report' && message.reportId) {
+      const rep = vm.rooms?.[0]?.roomReports?.find(r => r.id === message.reportId)
+      if (rep) {
+        extraCard = `<div class="wb-inline-card is-subtle">
+          <div class="wb-inline-card-head"><strong>群汇报 ${html(rep.id)}</strong><time>${html(rep.time)}</time></div>
+          <p>${html(rep.summary)}</p>
+        </div>`
+      }
+    }
+    if (message.kind === 'note') {
+      extraCard = '<span class="wb-tag is-note">零唤醒便签已送达</span>'
+    }
+
     return `<li class="wb-mail"><div class="wb-avatar ${mine ? 'is-me' : 'is-editor'}" aria-hidden="true">${mine ? icon('person') : icon('robot')}</div>
-      <div class="wb-mail-body"><header><strong>${html(message.author)}</strong><time>${html(message.time)}</time></header><p>${html(message.text)}</p>${assignment ? taskCard(vm, review) : ''}</div></li>`;
-  }).join('');
-  const target = current.kind === 'home' ? vm.bot.label : current.label;
-  return `<main class="wb-main"><header class="wb-chat-header"><div class="wb-breadcrumb">${iconButton('drawer','nav','nav','打开会话导航','wb-nav-toggle','aria-controls="wb-nav"')}
-    <span>${inProject ? (vm.variant === 'before' ? '工作区' : '项目') : 'Bots'}</span>${icon('chevron')}<span class="wb-ellipsis">${html(owner)}</span></div>
-    <div class="wb-title"><h1>${html(current.label)}</h1>${isTask && current.id === 'review' ? badge(vm.status, Boolean(vm.choice)) : ''}${iconButton('drawer','detail','detail','打开详情','wb-detail-toggle','aria-controls="wb-detail"')}</div></header>
-    <div class="wb-chat-scroll" data-chat-scroll tabindex="0" aria-label="对话记录"><div class="wb-paper"><div class="wb-log-heading"><h2>对话记录</h2><span>${html(vm.messages.length)} 条</span></div>
-    ${entries ? `<ol class="wb-mail-list">${entries}</ol>` : '<p class="wb-empty">还没有消息。</p>'}</div></div>
-    <div class="wb-compose-space"><div class="wb-composer"><label class="wb-sr" for="draft">消息草稿</label><textarea id="draft" rows="2" placeholder="输入消息…">${html(vm.draft)}</textarea>
-    <div class="wb-compose-tools"><span class="wb-recipient">${icon(inProject ? 'chat' : 'robot')}<span class="wb-ellipsis">${html(target)}</span></span><div class="wb-compose-actions">
-    ${isTask && !vm.choice && current.status !== '已完成' && vm.status !== '已完成' ? `<button ${action('part', current.id)} class="wb-continue" title="开始当前任务的下一段">${icon('branch')}续段${Number(vm.part) > 1 ? `<small>第 ${html(vm.part)} 段</small>` : ''}</button>` : ''}
-    <button ${action('send')} class="wb-send" title="发送消息" aria-label="发送消息" ${String(vm.draft ?? '').trim() ? '' : 'disabled'}>${icon('send')}</button></div></div></div></div></main>`;
+      <div class="wb-mail-body"><header><strong>${html(message.author)}</strong><time>${html(message.time)}</time>${message.zeroEcho ? '<span class="wb-tag is-zero">仅展示不唤醒</span>' : ''}</header><p>${bodyHtml}</p>${extraCard}</div></li>`
+  }).join('')
+
+  let roomBanner = ''
+  if (isRoom && vm.activeRoom) {
+    const busy = vm.activeRoom.busyBots.map(id => vm.botsById[id]).filter(Boolean)
+    roomBanner = `<div class="wb-room-strip">
+      <div class="wb-room-members">
+        ${roomMembers.map(m => `<span class="wb-member-chip ${vm.activeRoom.busyBots.includes(m.id) ? 'is-busy' : ''}">
+          ${html(m.name)}${vm.activeRoom.adminId === m.id ? '<small>管</small>' : ''}
+          ${vm.activeRoom.busyBots.includes(m.id) ? `<button ${action('stop-room-bot', `${vm.activeRoom.id}:${m.id}`)} class="wb-chip-stop" aria-label="停止 ${html(m.name)}">停止</button>` : ''}
+        </span>`).join('')}
+      </div>
+      ${busy.length ? `<button ${action('stop-room-all', vm.activeRoom.id)} class="wb-btn-danger-outline">全部停止</button>` : ''}
+    </div>`
+  }
+
+  let soloTeamBanner = ''
+  if (vm.variant === 'after' && current.id === 'home' && vm.bots.length === 1 && !vm.rooms.length) {
+    soloTeamBanner = `<div class="wb-inline-card">
+      <div class="wb-inline-card-head"><strong>主 Bot 就绪</strong><span>一键建队</span></div>
+      <p>当前仅有主 Bot「内容运营」。让主 Bot 创建选题策划、文案编导与视觉编辑并拉群协作。</p>
+      <button ${action('assemble-team')} class="wb-btn-primary">生成 3 位专家并建群</button>
+    </div>`
+  }
+
+  const target = isRoom ? vm.activeRoom.name : (current.kind === 'home' ? (vm.activeBot?.name ?? current.label) : current.label)
+  const canContinue = isTask && !vm.choice && current.status !== '已完成' && vm.status !== '已完成'
+  const canBotContinue = vm.variant === 'after' && current.kind === 'home' && current.botId
+  const goal = isRoom ? vm.activeRoom?.goal : null
+  const activeStage = goal?.stages?.[goal.stageIndex]
+
+  return `<main class="wb-main">
+    <header class="wb-chat-header">
+      <div class="wb-breadcrumb">${iconButton('drawer', 'nav', 'nav', '打开会话导航', 'wb-nav-toggle', 'aria-controls="wb-nav"')}
+        <span>${inProject ? (vm.variant === 'before' ? '工作区' : '项目') : (isRoom ? '群聊' : 'Bots')}</span>${icon('chevron')}<span class="wb-ellipsis">${html(owner)}</span>
+      </div>
+      <div class="wb-title">
+        <h1>${html(current.label)}</h1>
+        ${isTask && current.id === 'review' ? badge(vm.status, Boolean(vm.choice)) : ''}
+        ${goal ? `<span class="wb-goal-pill">Goal：${html(activeStage?.name ?? '已完成')}</span>` : ''}
+        ${iconButton('drawer', 'detail', 'detail', '打开详情', 'wb-detail-toggle', 'aria-controls="wb-detail"')}
+      </div>
+      ${roomBanner}
+      ${taskHeaderBar(vm)}
+    </header>
+    <div class="wb-chat-scroll" data-chat-scroll tabindex="0" aria-label="对话记录">
+      <div class="wb-paper">
+        <div class="wb-log-heading"><h2>对话记录</h2><span>共 ${html(vm.messages.length)} 条</span></div>
+        ${soloTeamBanner}
+        ${entries ? `<ol class="wb-mail-list">${entries}</ol>` : '<p class="wb-empty">还没有消息。</p>'}
+      </div>
+    </div>
+    <div class="wb-compose-space">
+      <div class="wb-composer">
+        <label class="wb-sr" for="draft">消息草稿</label>
+        <textarea id="draft" rows="2" placeholder="${isRoom ? '输入消息，键入 @ 提及群成员…' : '输入消息…'}">${html(vm.draft)}</textarea>
+        <div class="wb-compose-tools">
+          <span class="wb-recipient">${icon(inProject ? 'chat' : (isRoom ? 'group' : 'robot'))}<span class="wb-ellipsis">${html(target)}</span></span>
+          <div class="wb-compose-actions">
+            ${isRoom ? `<button ${action('trigger-mention')} class="wb-continue" title="提及群成员">@ 成员</button>` : ''}
+            ${canContinue ? `<button ${action('part', current.id)} class="wb-continue" title="开始当前任务的下一段">${icon('branch')}续段${Number(vm.part) > 1 ? `<small>第 ${html(vm.part)} 段</small>` : ''}</button>` : ''}
+            ${canBotContinue ? `<button ${action('part', current.botId)} class="wb-continue" title="切换至下一对话分段">${icon('branch')}换段</button>` : ''}
+            <button ${action('send')} class="wb-send" title="发送消息" aria-label="发送消息" ${String(vm.draft ?? '').trim() ? '' : 'disabled'}>${icon('send')}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>`
 }
+
 const boards = [
   { key: 'A', title: '场景开场', shot: '傍晚的营地', copy: '帐篷隐入暮色，桌上的一盏灯先亮起来。', art: landscape },
   { key: 'B', title: '产品开场', shot: '手里的微光', copy: '手指提起灯柄，折叠灯罩逐层展开，暖光透出。', art: lantern },
-];
+]
+
 function storyboard(board, choice) {
-  const chosen = choice === board.key;
+  const chosen = choice === board.key
   return `<article class="wb-board ${chosen ? 'is-chosen' : ''}"><div class="wb-board-head"><span class="wb-version">${board.key}</span><h4>${board.title}</h4>${chosen ? `<span class="wb-adopted">${icon('check')}已采用</span>` : ''}</div>
     <div class="wb-still">${board.art()}<span class="wb-shot-caption">${board.shot}</span><i aria-hidden="true"></i></div><div class="wb-shot-copy"><p>${board.copy}</p>
-    ${!choice ? `<button ${action('decision', board.key)} class="wb-adopt" aria-label="采用 ${board.key} 版，${board.title}">采用 ${board.key} 版${icon('arrow')}</button>` : ''}</div></article>`;
+    ${!choice ? `<button ${action('decision', board.key)} class="wb-adopt" aria-label="采用 ${board.key} 版，${board.title}">采用 ${board.key} 版${icon('arrow')}</button>` : ''}</div></article>`
 }
+
 function activity(vm) {
-  if (!vm.activities.length) return '';
-  return `<section class="wb-history"><h3>${icon('history')}任务动态</h3><ol>${vm.activities.map(entry => `<li><time>${html(entry.time)}</time><span>${html(entry.text)}</span></li>`).join('')}</ol></section>`;
+  if (!vm.activities.length) return ''
+  return `<section class="wb-history"><h3>${icon('history')}任务动态</h3><ol>${vm.activities.map(entry => `<li><time>${html(entry.time)}</time><span>${html(entry.text)}</span></li>`).join('')}</ol></section>`
 }
-function inspector(vm, project) {
-  const isProject = vm.selected.kind === 'project';
-  let content;
-  if (isProject) {
-    const rows = vm.nodes.filter(node => node.kind === 'project' && node.parent === project?.id);
-    content = `<div class="wb-project-insight"><span class="wb-project-icon">${icon('folder')}</span><h3>${html(project?.label)}</h3><p class="wb-path">${html(project?.path)}</p></div><section class="wb-project-sessions"><h3>项目会话</h3>${rows.map(node => nodeRow(vm, node)).join('')}${project ? `<button ${action('new-session', project.id)} class="wb-add-session">${icon('plus')}新建会话</button>` : ''}</section>`;
-  } else {
-    content = `<div class="wb-brief-head"><div class="wb-brief-meta"><span>${icon('film')}投放短片</span>${badge(vm.status, Boolean(vm.choice))}</div><h3>折叠露营灯</h3><p>开场分镜 / 前 3 秒</p></div><div class="wb-boards">${boards.map(board => storyboard(board, vm.choice)).join('')}</div>${activity(vm)}`;
+
+function inspectorOverview(vm) {
+  if (vm.selected.kind === 'room' && vm.activeRoom) {
+    const room = vm.activeRoom
+    const goal = room.goal
+    return `<div class="wb-insp-group">
+      <div class="wb-meta-card">
+        <h3>${html(room.name)}</h3>
+        <p class="wb-muted">${html(room.notice)}</p>
+        <div class="wb-kv"><span>回复模式</span><strong>${room.mode === 'admin' ? '管理员先答' : '全员并行'}</strong></div>
+        <div class="wb-kv"><span>群目录</span><strong>${html(room.workDir)}</strong></div>
+      </div>
+      ${goal ? `<section class="wb-subsec">
+        <div class="wb-subsec-head"><h4>阶段目标</h4>${goal.status !== 'done' ? `<button ${action('advance-goal', room.id)} class="wb-mini-btn is-primary">推进阶段</button>` : '<span class="wb-tag is-main">已达成</span>'}</div>
+        <p class="wb-muted">${html(goal.title)}</p>
+        <ol class="wb-stage-list">${goal.stages.map(s => `<li class="is-${s.status}">${html(s.name)}<span>${s.status === 'done' ? '完成' : (s.status === 'active' ? '当前' : '待办')}</span></li>`).join('')}</ol>
+      </section>` : ''}
+      <section class="wb-subsec">
+        <h4>群任务</h4>
+        ${room.tasks.map(t => `<div class="wb-work-row"><strong>${html(t.title)}</strong><span>${html(vm.botsById[t.assignee]?.name ?? t.assignee)}</span><small>${html(t.progress)}</small></div>`).join('') || '<p class="wb-muted">暂无群任务</p>'}
+      </section>
+      <section class="wb-subsec">
+        <h4>共享待办</h4>
+        ${room.todos.map(td => `<label class="wb-todo-row"><input type="checkbox" ${action('toggle-todo', `${room.id}:${td.id}`)} ${td.done ? 'checked' : ''}><span class="${td.done ? 'is-done' : ''}">${html(td.text)}</span></label>`).join('')}
+        <div class="wb-inline-form">
+          <input type="text" id="new-todo-text" class="wb-inline-input" placeholder="新增共享待办…">
+          <button ${action('add-todo', room.id)} class="wb-mini-btn">添加</button>
+        </div>
+      </section>
+    </div>`
   }
-  return `<aside class="wb-detail" id="wb-detail" data-drawer-panel="detail" aria-label="${isProject ? '项目详情' : '内容决策'}" ${vm.drawer === 'detail' ? 'role="dialog" aria-modal="true"' : ''}><div class="wb-panel-heading"><h2>${icon(isProject ? 'folder' : 'detail')}${isProject ? '项目详情' : '内容决策'}</h2>${iconButton('drawer', 'close', 'close', '关闭详情', 'wb-close')}</div><div class="wb-detail-scroll" tabindex="0" aria-label="详情内容">${content}</div></aside>`;
+
+  const bot = vm.activeBot ?? vm.bots[0]
+  if (!bot) return ''
+  const engine = LOCAL_ENGINES.find(e => e.id === bot.model)
+  return `<div class="wb-insp-group">
+    <div class="wb-meta-card">
+      <div class="wb-meta-head"><strong>${html(bot.name)}</strong><span class="wb-tag">${html(bot.role)}</span>${isMainBot(vm, bot.id) ? '<span class="wb-tag is-main">Main</span>' : ''}</div>
+      <p class="wb-muted">${html(bot.instructions)}</p>
+      <div class="wb-kv"><span>运行引擎</span><strong>${html(engine?.label ?? bot.model)}</strong></div>
+      <div class="wb-kv"><span>主目录</span><strong>${html(bot.workDir)}</strong></div>
+      <div class="wb-kv"><span>额外目录</span><strong>${html((bot.extraDirs ?? []).join(', ') || '无')}</strong></div>
+    </div>
+    ${vm.selected.id === 'review' ? `<div class="wb-brief-head"><div class="wb-brief-meta"><span>${icon('film')}投放短片</span>${badge(vm.status, Boolean(vm.choice))}</div><h3>折叠露营灯</h3><p>开场分镜 / 前 3 秒</p></div><div class="wb-boards">${boards.map(board => storyboard(board, vm.choice)).join('')}</div>` : ''}
+    ${activity(vm)}
+  </div>`
 }
+
+function inspectorTasks(vm) {
+  const showBoards = vm.selected.kind === 'task' || vm.selected.id === 'home'
+  return `<div class="wb-insp-group">
+    <section class="wb-subsec">
+      <h4>1v1 协作工单</h4>
+      ${vm.works.map(w => `<div class="wb-work-row">
+        <div class="wb-work-top"><strong>#${html(w.id)} ${html(vm.botsById[w.to]?.name ?? w.to)}</strong><span class="wb-tag">${w.status === 'done' ? '已结案' : (w.status === 'waiting_work' ? '待回复' : (w.status === 'stalled' ? '停滞暂停' : '运行中'))}</span></div>
+        <p>${html(w.goal)}</p>
+        ${w.status === 'stalled' ? `<button ${action('resume-work', w.id)} class="wb-mini-btn is-primary">继续执行</button>` : ''}
+        ${w.result ? `<small class="wb-muted">${html(w.result)}</small>` : ''}
+      </div>`).join('') || '<p class="wb-muted">暂无委派工单</p>'}
+    </section>
+    <section class="wb-subsec">
+      <h4>零唤醒便签</h4>
+      ${vm.notes.map(n => `<div class="wb-work-row"><strong>给 ${html(vm.botsById[n.to]?.name ?? n.to)}</strong><p>${html(n.text)}</p><small>${n.acked ? '已随唤醒送达' : '未唤醒待送达'}</small></div>`).join('') || '<p class="wb-muted">暂无便签</p>'}
+      ${vm.bots.length > 1 ? `<div class="wb-inline-form">
+        <input type="text" id="quick-note-text" class="wb-inline-input" placeholder="给文案编导留静默便签…">
+        <button ${action('send-note', 'writer')} class="wb-mini-btn">留便签</button>
+      </div>` : ''}
+    </section>
+    ${showBoards ? `<section class="wb-subsec"><h4>开场分镜评审</h4><div class="wb-boards">${boards.map(board => storyboard(board, vm.choice)).join('')}</div></section>` : ''}
+  </div>`
+}
+
+function inspectorMemory(vm) {
+  const scope = vm.memoryScope
+  const botId = vm.activeBot?.id ?? vm.bots[0]?.id ?? 'editor'
+  const roomId = vm.activeRoom?.id ?? vm.rooms[0]?.id ?? 'room-launch'
+  const targetId = scope === 'team' ? 'team' : (scope === 'group' ? roomId : botId)
+  const rawList = scope === 'team'
+    ? vm.memories.team
+    : (scope === 'group' ? (vm.memories.groups[roomId] ?? []) : (vm.memories.bots[botId] ?? []))
+  const q = vm.memoryQuery.trim().toLowerCase()
+  const items = q ? rawList.filter(e => e.text.toLowerCase().includes(q) || e.topic.toLowerCase().includes(q)) : rawList
+
+  return `<div class="wb-insp-group">
+    <div class="wb-seg-bar" role="group" aria-label="记忆作用域">
+      ${[['bot', '个人'], ['group', '群聊'], ['team', '团队']].map(([id, label]) => `<button ${action('memory-scope', id)} aria-pressed="${scope === id}">${label}</button>`).join('')}
+    </div>
+    <input type="search" id="memory-search" class="wb-search-input" placeholder="检索记忆条目…" value="${html(vm.memoryQuery)}">
+    <div class="wb-inline-form">
+      <input type="text" id="memory-add-text" class="wb-inline-input" placeholder="新增一条团队或角色记忆…">
+      <button ${action('remember', `${scope}:${targetId}`)} class="wb-mini-btn is-primary">记住</button>
+    </div>
+    <div class="wb-mem-list">
+      ${items.map(e => `<div class="wb-work-row">
+        <div class="wb-work-top"><strong>${html(e.topic)}</strong><button ${action('forget', `${scope}:${targetId}:${e.id}`)} class="wb-link-btn">遗忘</button></div>
+        <p>${html(e.text)}</p>
+      </div>`).join('') || '<p class="wb-muted">当前作用域暂无匹配记忆。</p>'}
+    </div>
+    <section class="wb-subsec">
+      <h4>变更撤销</h4>
+      ${vm.memoryJournal.filter(j => !j.undone).slice(0, 3).map(j => `<div class="wb-journal-row">
+        <span>${j.action === 'remember' ? '写入' : '删除'}「${html(j.entry.topic)}」</span>
+        <button ${action('undo-memory', j.id)} class="wb-mini-btn">${icon('undo')}撤销</button>
+      </div>`).join('') || '<p class="wb-muted">暂无可撤销单条记录</p>'}
+      ${vm.tidyBatches.filter(b => !b.undone).map(b => `<div class="wb-journal-row">
+        <span>整理批次：${html(b.summary)}</span>
+        <button ${action('undo-tidy', b.id)} class="wb-mini-btn">${icon('undo')}整批撤销</button>
+      </div>`).join('')}
+    </section>
+  </div>`
+}
+
+function inspectorSegments(vm) {
+  const botId = vm.activeBot?.id ?? vm.bots[0]?.id ?? 'editor'
+  const hits = vm.segmentHits ?? []
+  return `<div class="wb-insp-group">
+    <div class="wb-subsec-head"><h4>跨段检索</h4><button ${action('part', botId)} class="wb-mini-btn">新建分段</button></div>
+    <input type="search" id="segment-search" class="wb-search-input" placeholder="搜索历史分段内容（如 盲操 / 露营）…" value="${html(vm.segmentQuery)}">
+    <div class="wb-mem-list">
+      ${hits.slice(0, 6).map(hit => `<div class="wb-work-row">
+        <div class="wb-work-top"><strong>第 ${html(hit.part)} 段</strong><small>${hit.current ? '当前段' : '历史归档'}</small></div>
+        <p>${html(hit.text)}</p>
+        <small class="wb-muted">上下文：${html(hit.around.join(' / '))}</small>
+      </div>`).join('') || '<p class="wb-muted">未检索到匹配对话片段。</p>'}
+    </div>
+  </div>`
+}
+
+function inspectorSettings(vm) {
+  const bot = vm.activeBot ?? vm.bots[0]
+  if (!bot) return ''
+  const mainFlag = isMainBot(vm, bot.id)
+  return `<div class="wb-insp-group">
+    <section class="wb-subsec">
+      <h4>模型与本地 CLI</h4>
+      <div class="wb-engine-list">
+        ${LOCAL_ENGINES.map(e => `<button ${action('set-engine', `${bot.id}:${e.id}`)} class="wb-engine-opt ${bot.model === e.id ? 'is-active' : ''}">
+          <span>${html(e.label)}</span><small>${html(e.cliStatus)}</small>
+        </button>`).join('')}
+      </div>
+    </section>
+    <section class="wb-subsec">
+      <h4>隐私隔离边界</h4>
+      <p class="wb-muted">团队内 Agent 隔离边界（非 OS 级沙箱），开启后禁任 Main Bot 与入群。</p>
+      <div class="wb-kv"><span>当前状态</span><strong>${bot.private ? '已开启隐私隔离' : '普通团队成员'}</strong></div>
+      <button ${action('toggle-privacy', bot.id)} class="wb-btn-secondary" ${mainFlag ? 'disabled title="Main Bot 不可设为隐私 Bot"' : ''}>${bot.private ? '关闭隐私模式' : '开启隐私模式'}</button>
+    </section>
+    <section class="wb-subsec">
+      <h4>隐私目录保护</h4>
+      ${vm.privateArchives.map(a => `<div class="wb-work-row">
+        <div class="wb-work-top"><strong>${html(a.botName)}</strong><button ${action('open-modal', `release:${a.id}`)} class="wb-link-btn">解除保护</button></div>
+        <small>${html(a.workDir)}（${html(a.sessionIds.length)} 个历史会话）</small>
+      </div>`).join('') || '<p class="wb-muted">暂无已删隐私保护记录。</p>'}
+    </section>
+    <section class="wb-subsec">
+      <button ${action('open-modal', `delete-bot:${bot.id}`)} class="wb-btn-danger-outline">删除 ${html(bot.name)}</button>
+    </section>
+  </div>`
+}
+
+function inspector(vm, project) {
+  const isProject = vm.selected?.kind === 'project'
+  const isRoom = vm.selected?.kind === 'room'
+  let content = ''
+  if (isProject) {
+    const rows = vm.nodes.filter(node => node.kind === 'project' && node.parent === project?.id)
+    content = `<div class="wb-project-insight"><span class="wb-project-icon">${icon('folder')}</span><h3>${html(project?.label)}</h3><p class="wb-path">${html(project?.path)}</p></div><section class="wb-project-sessions"><h3>项目会话</h3>${rows.map(node => nodeRow(vm, node)).join('')}${project ? `<button ${action('new-session', project.id)} class="wb-add-session">${icon('plus')}新建会话</button>` : ''}</section>`
+  } else {
+    const tab = vm.inspectorTab || 'overview'
+    const tabsBar = `<div class="wb-tabs" role="tablist" aria-label="详情视图">${INSPECTOR_TABS.map(t => `<button ${action('tab', t.id)} role="tab" aria-selected="${tab === t.id}">${t.label}</button>`).join('')}</div>`
+    let body = ''
+    if (tab === 'overview') body = inspectorOverview(vm)
+    else if (tab === 'tasks') body = inspectorTasks(vm)
+    else if (tab === 'memory') body = inspectorMemory(vm)
+    else if (tab === 'segments') body = inspectorSegments(vm)
+    else body = inspectorSettings(vm)
+    content = `${tabsBar}<div class="wb-tab-panel">${body}</div>`
+  }
+
+  const panelTitle = isProject ? '项目详情' : (isRoom ? '群聊详情' : 'Bot 详情')
+  const panelIcon = isProject ? 'folder' : (isRoom ? 'group' : 'detail')
+  return `<aside class="wb-detail" id="wb-detail" data-drawer-panel="detail" aria-label="${panelTitle}" ${vm.drawer === 'detail' ? 'role="dialog" aria-modal="true"' : ''}>
+    <div class="wb-panel-heading"><h2>${icon(panelIcon)}${panelTitle}</h2>${iconButton('drawer', 'close', 'close', '关闭详情', 'wb-close')}</div>
+    <div class="wb-detail-scroll" tabindex="0" aria-label="详情内容">${content}</div>
+  </aside>`
+}
+
+function portalOverlay(vm) {
+  const parts = []
+  if (vm.mentionOpen && vm.activeRoom) {
+    const members = vm.activeRoom.members.map(id => vm.botsById[id]).filter(Boolean)
+    const q = (vm.mentionQuery ?? '').toLowerCase()
+    const list = [
+      { id: 'all', name: '所有人', role: '全员通知' },
+      ...members.map(m => ({ id: m.id, name: m.name, role: m.role })),
+    ].filter(item => !q || item.name.toLowerCase().includes(q))
+    if (list.length) {
+      parts.push(`<div class="wb-popover" role="listbox" aria-label="提及成员">
+        ${list.map((item, idx) => `<button ${action('pick-mention', item.name)} role="option" aria-selected="${idx === (vm.mentionIndex ?? 0)}" class="wb-popover-item ${idx === (vm.mentionIndex ?? 0) ? 'is-active' : ''}">
+          <strong>@${html(item.name)}</strong><span>${html(item.role)}</span>
+        </button>`).join('')}
+      </div>`)
+    }
+  }
+
+  if (vm.modal) {
+    let dialog = ''
+    if (vm.modal.type === 'create-bot') {
+      dialog = `<div class="wb-modal" role="dialog" aria-modal="true" aria-label="自定义创建 Bot">
+        <div class="wb-modal-head"><h3>自定义创建 Bot</h3>${iconButton('close-modal', '', 'close', '关闭弹窗')}</div>
+        <div class="wb-modal-body">
+          <label class="wb-field"><span>名称</span><input id="form-bot-name" type="text" value="数据复盘" placeholder="输入 Bot 名称"></label>
+          <label class="wb-field"><span>角色短标</span><input id="form-bot-role" type="text" value="复盘" placeholder="2 到 4 字角色"></label>
+          <label class="wb-field"><span>工作目录</span><input id="form-bot-dir" type="text" value="projects/lantern-launch"></label>
+          <label class="wb-field"><span>指令</span><textarea id="form-bot-inst" rows="2">追踪上线首周点击与转化数据，产出日报。</textarea></label>
+          <label class="wb-check"><input id="form-bot-priv" type="checkbox"><span>启用隐私隔离模式</span></label>
+        </div>
+        <div class="wb-modal-foot">
+          <button ${action('close-modal')} class="wb-btn-secondary">取消</button>
+          <button ${action('submit-create-bot')} class="wb-btn-primary">创建 Bot</button>
+        </div>
+      </div>`
+    } else if (vm.modal.type === 'team-settings') {
+      dialog = `<div class="wb-modal" role="dialog" aria-modal="true" aria-label="团队设置">
+        <div class="wb-modal-head"><h3>团队设置</h3>${iconButton('close-modal', '', 'close', '关闭弹窗')}</div>
+        <div class="wb-modal-body">
+          <section class="wb-subsec">
+            <h4>本地 CLI 探测状态</h4>
+            ${LOCAL_ENGINES.filter(e => e.isLocal).map(e => `<div class="wb-kv"><span>${html(e.label)}</span><strong>${html(e.cliStatus)}</strong></div>`).join('')}
+          </section>
+          <section class="wb-subsec">
+            <h4>已删除隐私 Bot 保护档案</h4>
+            ${vm.privateArchives.map(a => `<div class="wb-work-row">
+              <div class="wb-work-top"><strong>${html(a.botName)}</strong><button ${action('open-modal', `release:${a.id}`)} class="wb-mini-btn">解除保护</button></div>
+              <small>${html(a.workDir)}（保留 ${html(a.sessionIds.length)} 个历史会话，删除于 ${html(a.deletedAt)}）</small>
+            </div>`).join('') || '<p class="wb-muted">当前无受保护的已删隐私档案。</p>'}
+          </section>
+        </div>
+        <div class="wb-modal-foot"><button ${action('close-modal')} class="wb-btn-primary">完成</button></div>
+      </div>`
+    } else if (vm.modal.type === 'confirm-release') {
+      const arch = vm.privateArchives.find(a => a.id === vm.modal.archiveId)
+      dialog = `<div class="wb-modal is-compact" role="alertdialog" aria-modal="true" aria-label="解除隐私目录保护">
+        <div class="wb-modal-head"><h3>解除「${html(arch?.botName ?? '')}」目录保护？</h3>${iconButton('close-modal', '', 'close', '关闭弹窗')}</div>
+        <div class="wb-modal-body"><p class="wb-muted">解除后其他 Bot 将可访问目录「${html(arch?.workDir ?? '')}」，原磁盘文件不会被删除。</p></div>
+        <div class="wb-modal-foot">
+          <button ${action('close-modal')} class="wb-btn-secondary">取消</button>
+          <button ${action('confirm-release-archive', arch?.id ?? '')} class="wb-btn-danger">解除目录保护</button>
+        </div>
+      </div>`
+    } else if (vm.modal.type === 'confirm-delete-bot') {
+      const bot = vm.botsById[vm.modal.botId]
+      dialog = `<div class="wb-modal is-compact" role="alertdialog" aria-modal="true" aria-label="删除 Bot">
+        <div class="wb-modal-head"><h3>删除「${html(bot?.name ?? '')}」？</h3>${iconButton('close-modal', '', 'close', '关闭弹窗')}</div>
+        <div class="wb-modal-body"><p class="wb-muted">${bot?.private ? '删除隐私 Bot 后将自动保留目录与会话 ID 至隐私保护档案，原磁盘文件不删。' : '删除后关联历史归档保留，正在运行的任务将同步停止。'}</p></div>
+        <div class="wb-modal-foot">
+          <button ${action('close-modal')} class="wb-btn-secondary">取消</button>
+          <button ${action('confirm-delete-bot', bot?.id ?? '')} class="wb-btn-danger">删除 Bot</button>
+        </div>
+      </div>`
+    }
+    if (dialog) parts.push(`<div class="wb-modal-backdrop">${dialog}</div>`)
+  }
+  return parts.join('')
+}
+
 function renderWorkbench(root, vm) {
-  const project = vm.projects.find(item => item.id === vm.selected.parent);
-  const drawer = ['nav', 'detail'].includes(vm.drawer) ? vm.drawer : '';
-  const errors = [vm.error, vm.storageError].filter(Boolean);
+  const project = vm.projects.find(item => item.id === vm.selected?.parent)
+  const drawer = ['nav', 'detail'].includes(vm.drawer) ? vm.drawer : ''
+  const errors = [vm.error, vm.storageError].filter(Boolean)
   root.innerHTML = `<div class="wb" data-drawer="${drawer}">${windowBar(vm)}<div class="wb-desktop">${rail(vm)}${sidebar(vm)}${conversation(vm, project)}
     ${drawer ? `<button ${action('drawer', 'close')} class="wb-scrim" aria-label="关闭抽屉"></button>` : ''}${inspector(vm, project)}</div>
-    ${errors.length ? `<div class="wb-errors" role="alert">${errors.map(error => `<p>${html(error)}</p>`).join('')}</div>` : ''}</div>`;
+    ${portalOverlay(vm)}
+    ${errors.length ? `<div class="wb-errors" role="alert">${errors.map(error => `<p>${html(error)}</p>`).join('')}</div>` : ''}</div>`
 }
 
 return { renderWorkbench }
 })()
 // ./app.js
-const __demoModule3 = (() => {
-const { createDemo, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart } = __demoModule1
-const { renderWorkbench } = __demoModule2
+const __demoModule5 = (() => {
+const { createDemo, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart, createDefaultMainBot, createBot, assembleContentTeam, answerWork, resumeStalledWork, sendNote, resolveApproval, stopRoomBots, advanceGroupGoal, toggleGroupTodo, addGroupTodo, rememberItem, forgetItem, undoMemoryChange, undoTidyBatch, togglePrivacy, setBotEngine, deleteBot, releasePrivateArchive } = __demoModule3
+const { renderWorkbench } = __demoModule4
 
 
 
 const root = document.querySelector('#app')
-const storageKey = 'omnimux.demo.bots-projects.v1'
+const storageKey = 'omnimux.demo.bots-projects.v2'
 const systemTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-const transient = { drawer: null, storageError: '', error: '' }
+const transient = {
+  drawer: null,
+  modal: null,
+  mentionOpen: false,
+  mentionQuery: '',
+  mentionIndex: 0,
+  mentionAnchorCaret: null,
+  pendingDraftCaret: null,
+  storageError: '',
+  error: '',
+}
 const scrollPositions = new Map()
-let state = createDemo(systemTheme)
+let state = createDemo(systemTheme, 'after')
 
 function loadSnapshot(raw) {
   const saved = JSON.parse(raw)
-  if (saved?.version !== 1) throw new Error('Unsupported demo version')
-  // Reading the active view also checks the selected thread and session history.
+  if (saved?.version !== 2) throw new Error('Unsupported demo version')
   const vm = viewModel(saved)
-  if (!['after', 'before'].includes(vm.variant) || !Array.isArray(vm.messages) || !Array.isArray(vm.activities)) {
+  if (!['after', 'before', 'empty'].includes(vm.variant) || !Array.isArray(vm.messages) || !Array.isArray(vm.activities)) {
     throw new Error('Incomplete demo state')
   }
   return saved
@@ -2794,6 +4596,19 @@ function save() {
   }
 }
 
+function positionPopover() {
+  const pop = root.querySelector('.wb-popover')
+  const composer = root.querySelector('.wb-composer')
+  const wb = root.querySelector('.wb')
+  if (!pop || !composer || !wb) return
+  const cRect = composer.getBoundingClientRect()
+  const wRect = wb.getBoundingClientRect()
+  const left = Math.max(12, Math.min(cRect.left - wRect.left, wRect.width - pop.offsetWidth - 12))
+  const bottom = Math.max(12, wRect.bottom - cRect.top + 8)
+  pop.style.left = `${left}px`
+  pop.style.bottom = `${bottom}px`
+}
+
 function paint() {
   document.documentElement.dataset.theme = state.theme
   document.body.toggleAttribute('data-ds-dark-theme', state.theme === 'dark')
@@ -2805,6 +4620,13 @@ function paint() {
       if (element !== panel) element.inert = true
     }
   }
+  if (transient.modal) {
+    const desktop = root.querySelector('.wb-desktop')
+    const header = root.querySelector('header.wb-window')
+    if (desktop) desktop.inert = true
+    if (header) header.inert = true
+  }
+  positionPopover()
   const pane = root.querySelector('[data-chat-scroll]')
   if (pane) pane.scrollTop = scrollPositions.get(state.selectedId) ?? 0
 }
@@ -2814,7 +4636,7 @@ function currentTime() {
 }
 
 function visibleButtons(container = root) {
-  return [...container.querySelectorAll('button:not(:disabled), [href], summary, textarea, [tabindex="0"]')]
+  return [...container.querySelectorAll('button:not(:disabled), [href], summary, input, textarea, [tabindex="0"]')]
     .filter(element => element.getClientRects().length && !element.closest('[inert]'))
 }
 
@@ -2827,6 +4649,46 @@ function drawerFocus() {
   return panel ? visibleButtons(panel) : []
 }
 
+function detectMention(value, caret) {
+  if (!state.selectedId?.startsWith('room:')) {
+    transient.mentionOpen = false
+    transient.mentionQuery = ''
+    transient.mentionAnchorCaret = null
+    return
+  }
+  const before = value.slice(0, caret ?? value.length)
+  const m = before.match(/(?:^|\s)@([^\s@]{0,20})$/)
+  if (m) {
+    transient.mentionOpen = true
+    transient.mentionQuery = m[1]
+    transient.mentionIndex = 0
+    transient.mentionAnchorCaret = caret ?? value.length
+  } else {
+    transient.mentionOpen = false
+    transient.mentionQuery = ''
+    transient.mentionAnchorCaret = null
+  }
+}
+
+function insertMention(name) {
+  const draft = state.drafts[state.selectedId] ?? ''
+  const editor = root.querySelector('#draft')
+  const caret = document.activeElement?.id === 'draft'
+    ? (editor?.selectionStart ?? draft.length)
+    : (transient.mentionAnchorCaret ?? editor?.selectionStart ?? draft.length)
+  const before = draft.slice(0, caret)
+  const after = draft.slice(caret)
+  const prefix = /@[^\s@]{0,20}$/.test(before)
+    ? before.replace(/@[^\s@]{0,20}$/, `@${name} `)
+    : `${before}${before && !before.endsWith(' ') ? ' ' : ''}@${name} `
+  state.drafts[state.selectedId] = prefix + after
+  transient.mentionOpen = false
+  transient.mentionQuery = ''
+  transient.mentionIndex = 0
+  transient.mentionAnchorCaret = null
+  transient.pendingDraftCaret = prefix.length
+}
+
 function act(action, id = '') {
   const oldDrawer = transient.drawer
   const pane = root.querySelector('[data-chat-scroll]')
@@ -2837,6 +4699,7 @@ function act(action, id = '') {
     case 'select':
       selectNode(state, id)
       transient.drawer = null
+      transient.mentionOpen = false
       break
     case 'fold':
       state.folded = state.folded.includes(id) ? state.folded.filter(key => key !== id) : [...state.folded, id]
@@ -2848,6 +4711,8 @@ function act(action, id = '') {
     case 'variant':
       selectVariant(state, id)
       transient.drawer = null
+      transient.modal = null
+      transient.mentionOpen = false
       break
     case 'theme':
       state.theme = state.theme === 'light' ? 'dark' : 'light'
@@ -2855,33 +4720,162 @@ function act(action, id = '') {
     case 'drawer':
       transient.drawer = id === 'close' || oldDrawer === id ? null : id
       break
+    case 'tab':
+      state.inspectorTab = id
+      break
     case 'part':
-      transient.error = nextPart(state, time)
+      transient.error = nextPart(state, time, id)
       break
     case 'decision':
       transient.error = chooseOpening(state, id, time)
       break
     case 'send':
+      transient.mentionOpen = false
       transient.error = sendDraft(state, time)
       break
+    case 'trigger-mention': {
+      const editor = root.querySelector('#draft')
+      const draft = state.drafts[state.selectedId] ?? ''
+      transient.mentionOpen = !transient.mentionOpen
+      transient.mentionQuery = ''
+      transient.mentionIndex = 0
+      transient.mentionAnchorCaret = transient.mentionOpen ? (editor?.selectionStart ?? draft.length) : null
+      break
+    }
+    case 'pick-mention':
+      insertMention(id)
+      break
+    case 'create-default-main':
+      transient.error = createDefaultMainBot(state, time)
+      break
+    case 'assemble-team':
+      transient.error = assembleContentTeam(state, time)
+      break
+    case 'answer-work': {
+      const input = root.querySelector(`#ask-back-${id}`)
+      transient.error = answerWork(state, id, input?.value ?? '', time)
+      break
+    }
+    case 'resume-work':
+      transient.error = resumeStalledWork(state, id, time)
+      break
+    case 'send-note': {
+      const input = root.querySelector('#quick-note-text')
+      transient.error = sendNote(state, id, input?.value ?? '补一句同步便签', time)
+      if (!transient.error && input) input.value = ''
+      break
+    }
+    case 'approve': {
+      const [aid, decision] = id.split(':')
+      transient.error = resolveApproval(state, aid, decision, time)
+      break
+    }
+    case 'stop-room-bot': {
+      const [rid, bid] = id.split(':')
+      stopRoomBots(state, rid, bid, time)
+      break
+    }
+    case 'stop-room-all':
+      stopRoomBots(state, id, '', time)
+      break
+    case 'advance-goal':
+      advanceGroupGoal(state, id, time)
+      break
+    case 'toggle-todo': {
+      const [rid, tid] = id.split(':')
+      toggleGroupTodo(state, rid, tid)
+      break
+    }
+    case 'add-todo': {
+      const input = root.querySelector('#new-todo-text')
+      addGroupTodo(state, id, input?.value ?? '')
+      if (input) input.value = ''
+      break
+    }
+    case 'memory-scope':
+      state.memoryScope = id
+      break
+    case 'remember': {
+      const [scope, targetId] = id.split(':')
+      const input = root.querySelector('#memory-add-text')
+      transient.error = rememberItem(state, scope, targetId, '工作备忘', input?.value ?? '', time)
+      if (!transient.error && input) input.value = ''
+      break
+    }
+    case 'forget': {
+      const [scope, targetId, entryId] = id.split(':')
+      forgetItem(state, scope, targetId, entryId)
+      break
+    }
+    case 'undo-memory':
+      undoMemoryChange(state, id)
+      break
+    case 'undo-tidy':
+      undoTidyBatch(state, id)
+      break
+    case 'toggle-privacy':
+      transient.error = togglePrivacy(state, id)
+      break
+    case 'set-engine': {
+      const [bid, eid] = id.split(':')
+      transient.error = setBotEngine(state, bid, eid)
+      break
+    }
+    case 'open-modal':
+      if (id === 'create-bot') transient.modal = { type: 'create-bot' }
+      else if (id === 'team-settings') transient.modal = { type: 'team-settings' }
+      else if (id.startsWith('release:')) transient.modal = { type: 'confirm-release', archiveId: id.slice(8) }
+      else if (id.startsWith('delete-bot:')) transient.modal = { type: 'confirm-delete-bot', botId: id.slice(11) }
+      break
+    case 'close-modal':
+      transient.modal = null
+      break
+    case 'submit-create-bot': {
+      const name = root.querySelector('#form-bot-name')?.value ?? ''
+      const role = root.querySelector('#form-bot-role')?.value ?? ''
+      const workDir = root.querySelector('#form-bot-dir')?.value ?? ''
+      const instructions = root.querySelector('#form-bot-inst')?.value ?? ''
+      const priv = Boolean(root.querySelector('#form-bot-priv')?.checked)
+      transient.error = createBot(state, { name, role, workDir, instructions, private: priv }, time)
+      if (!transient.error) transient.modal = null
+      break
+    }
+    case 'confirm-delete-bot':
+      transient.error = deleteBot(state, id, time)
+      if (!transient.error) transient.modal = null
+      break
+    case 'confirm-release-archive':
+      transient.error = releasePrivateArchive(state, id, true)
+      if (!transient.error) transient.modal = null
+      break
     case 'reset':
-      if (!window.confirm('重置此演示的会话、草稿和开场选择？')) return
-      state = createDemo(state.theme)
+      state = createDemo(state.theme, 'after')
       transient.drawer = null
+      transient.modal = null
+      transient.mentionOpen = false
       scrollPositions.clear()
       break
     default:
       return
   }
-  if ((action === 'send' || action === 'decision') && !transient.error) scrollPositions.set(state.selectedId, Number.MAX_SAFE_INTEGER)
+  if ((action === 'send' || action === 'decision' || action === 'answer-work') && !transient.error) {
+    scrollPositions.set(state.selectedId, Number.MAX_SAFE_INTEGER)
+  }
   save()
   paint()
+
   let focus
   if (action === 'drawer') focus = transient.drawer ? drawerFocus()[0] : findButton('drawer', oldDrawer)
-  else if (action === 'send' || action === 'new-session' || (oldDrawer && action === 'select')) focus = root.querySelector('#draft')
+  else if (action === 'open-modal') focus = root.querySelector('.wb-modal input, .wb-modal button')
+  else if (action === 'send' || action === 'new-session' || action === 'pick-mention' || (oldDrawer && action === 'select')) focus = root.querySelector('#draft')
   else focus = findButton(action, id)
   if (!focus && oldDrawer) focus = drawerFocus()[0]
   focus?.focus({ preventScroll: true })
+  if (action === 'pick-mention' && focus?.id === 'draft') {
+    const pos = transient.pendingDraftCaret ?? focus.value.length
+    transient.pendingDraftCaret = null
+    focus.setSelectionRange(pos, pos)
+  }
 }
 
 root.addEventListener('click', event => {
@@ -2889,17 +4883,44 @@ root.addEventListener('click', event => {
   if (button && !button.disabled) act(button.dataset.action, button.dataset.id)
 })
 
+root.addEventListener('change', event => {
+  const input = event.target.closest('input[type="checkbox"][data-action]')
+  if (input) act(input.dataset.action, input.dataset.id)
+})
+
 root.addEventListener('input', event => {
-  if (event.target.id !== 'draft') return
-  state.drafts[state.selectedId] = event.target.value
+  const target = event.target
+  if (target.id === 'memory-search') {
+    const pos = target.selectionStart
+    state.memoryQuery = target.value
+    paint()
+    const el = root.querySelector('#memory-search')
+    if (el) { el.focus(); el.setSelectionRange(pos, pos) }
+    return
+  }
+  if (target.id === 'segment-search') {
+    const pos = target.selectionStart
+    state.segmentQuery = target.value
+    paint()
+    const el = root.querySelector('#segment-search')
+    if (el) { el.focus(); el.setSelectionRange(pos, pos) }
+    return
+  }
+  if (target.id !== 'draft') return
+  state.drafts[state.selectedId] = target.value
+  const wasMentionOpen = transient.mentionOpen
+  const prevQuery = transient.mentionQuery
+  detectMention(target.value, target.selectionStart)
   const previousError = transient.storageError
   save()
-  if (transient.storageError !== previousError) {
-    const offset = event.target.selectionStart
+  if (transient.storageError !== previousError || transient.mentionOpen !== wasMentionOpen || transient.mentionQuery !== prevQuery) {
+    const offset = target.selectionStart
     paint()
     const editor = root.querySelector('#draft')
-    editor.focus()
-    editor.setSelectionRange(offset, offset)
+    if (editor) {
+      editor.focus()
+      editor.setSelectionRange(offset, offset)
+    }
   }
   const send = root.querySelector('button[data-action="send"]')
   if (send) send.disabled = !state.drafts[state.selectedId].trim()
@@ -2907,9 +4928,59 @@ root.addEventListener('input', event => {
 
 root.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229) return
+  if (transient.mentionOpen && event.target.id === 'draft') {
+    const items = [...root.querySelectorAll('.wb-popover-item')]
+    const start = event.target.selectionStart ?? event.target.value.length
+    const end = event.target.selectionEnd ?? start
+    if (event.key === 'ArrowDown' && items.length) {
+      event.preventDefault()
+      transient.mentionIndex = (transient.mentionIndex + 1) % items.length
+      paint()
+      const editor = root.querySelector('#draft')
+      if (editor) {
+        editor.focus()
+        editor.setSelectionRange(start, end)
+      }
+      return
+    }
+    if (event.key === 'ArrowUp' && items.length) {
+      event.preventDefault()
+      transient.mentionIndex = (transient.mentionIndex - 1 + items.length) % items.length
+      paint()
+      const editor = root.querySelector('#draft')
+      if (editor) {
+        editor.focus()
+        editor.setSelectionRange(start, end)
+      }
+      return
+    }
+    if (event.key === 'Enter' && items.length) {
+      event.preventDefault()
+      const picked = items[transient.mentionIndex] ?? items[0]
+      if (picked) act('pick-mention', picked.dataset.id)
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      transient.mentionOpen = false
+      transient.mentionAnchorCaret = null
+      paint()
+      const editor = root.querySelector('#draft')
+      if (editor) {
+        editor.focus()
+        editor.setSelectionRange(start, end)
+      }
+      return
+    }
+  }
   if (event.key === 'Enter' && !event.shiftKey && event.target.id === 'draft') {
     event.preventDefault()
     if (state.drafts[state.selectedId]?.trim()) act('send')
+  }
+  if (event.key === 'Escape' && transient.modal) {
+    event.preventDefault()
+    act('close-modal')
+    return
   }
   if (event.key === 'Escape' && transient.drawer) {
     event.preventDefault()
@@ -2930,6 +5001,7 @@ root.addEventListener('keydown', event => {
 })
 
 window.addEventListener('resize', () => {
+  positionPopover()
   if (!transient.drawer) return
   const button = root.querySelector(`button[data-action="drawer"][data-id="${transient.drawer}"]`)
   if (button && !button.getClientRects().length) act('drawer', 'close')

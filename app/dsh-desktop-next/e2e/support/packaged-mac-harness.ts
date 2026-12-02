@@ -1,0 +1,517 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { chromium, type Browser, type Page } from 'playwright'
+import {
+  assertSandboxIsolation,
+  buildIsolatedSandboxEnv,
+  collectDescendantPids,
+  isPidAlive,
+  waitForProcessesToExit,
+  type GoldenSandbox,
+} from './electron-harness.ts'
+import {
+  attachRuntimeOracle,
+  assertDiagnosticsClean,
+  type RuntimeOracle,
+  type RuntimeOracleOptions,
+} from './runtime-oracle.ts'
+
+export interface PackagedBuildInfo {
+  product?: string
+  version?: string
+  channel?: string
+  releaseChannel?: string
+  shell?: string
+  builtAt?: string
+  repo?: {
+    branch?: string
+    commit?: string
+    commitShort?: string
+    dirty?: boolean
+  }
+}
+
+export interface LaunchPackagedMacOptions {
+  appOrDmgPath: string
+  gatewayBaseUrl?: string
+  env?: Record<string, string | undefined>
+  oracleOptions?: RuntimeOracleOptions
+  launchTimeoutMs?: number
+  readyTimeoutMs?: number
+}
+
+export interface PackagedMacSession {
+  readonly sandbox: GoldenSandbox
+  readonly appPath: string
+  readonly buildInfo: PackagedBuildInfo
+  readonly browser: Browser
+  readonly page: Page
+  readonly oracle: RuntimeOracle
+  readonly mainPid: number | undefined
+  dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
+  captureFailureArtifacts(label: string): Promise<string>
+  killSigkill(options?: { skipOracleAssert?: boolean }): Promise<void>
+  close(options?: {
+    skipOracleAssert?: boolean
+    skipDiagnosticsAssert?: boolean
+    allowedDiagnosticPatterns?: readonly RegExp[]
+    requireDiagnosticsNonEmpty?: boolean
+  }): Promise<void>
+}
+
+export interface MountedAppBundle {
+  readonly appPath: string
+  readonly buildInfo: PackagedBuildInfo
+  dispose(): void
+}
+
+function sanitizeFilename(label: string): string {
+  return label.replace(/[^A-Za-z0-9._-]+/gu, '-').replace(/^-+|-+$/gu, '') || 'failure'
+}
+
+function findDevToolsActivePort(root: string): string | undefined {
+  const candidates = [
+    join(root, 'electron-user-data', 'DevToolsActivePort'),
+    join(root, 'DevToolsActivePort'),
+  ]
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  const visit = (directory: string, depth: number): string | undefined => {
+    if (depth > 3) return undefined
+    let names: string[]
+    try {
+      names = readdirSync(directory)
+    } catch {
+      return undefined
+    }
+    for (const name of names) {
+      const target = join(directory, name)
+      let isDirectory = false
+      try {
+        isDirectory = statSync(target).isDirectory()
+      } catch {
+        continue
+      }
+      if (!isDirectory && name === 'DevToolsActivePort') return target
+      if (isDirectory && name !== 'node_modules') {
+        const nested = visit(target, depth + 1)
+        if (nested !== undefined) return nested
+      }
+    }
+    return undefined
+  }
+  return visit(root, 0)
+}
+
+class FatalWaitError extends Error {}
+
+function readPackagedLogsTail(desktopNextHome: string): string {
+  const logsDir = join(desktopNextHome, 'logs')
+  if (!existsSync(logsDir)) return '<no logs dir>'
+  try {
+    const files = readdirSync(logsDir).filter(f => f.endsWith('.jsonl')).sort()
+    if (files.length === 0) return '<no jsonl logs>'
+    const latest = join(logsDir, files.at(-1)!)
+    return readFileSync(latest, 'utf8').split('\n').slice(-20).join('\n')
+  } catch (err) {
+    return `<log read failed: ${String(err)}>`
+  }
+}
+
+async function waitFor<T>(
+  label: string,
+  timeoutMs: number,
+  probe: () => T | undefined | Promise<T | undefined>,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  let lastError: unknown
+  while (Date.now() < deadline) {
+    try {
+      const value = await probe()
+      if (value !== undefined) return value
+    } catch (error) {
+      if (error instanceof FatalWaitError) throw error
+      lastError = error
+    }
+    await new Promise(resolveDelay => setTimeout(resolveDelay, 100))
+  }
+  throw new Error(
+    `${label} timed out after ${String(timeoutMs)}ms${lastError === undefined ? '' : `: ${lastError instanceof Error ? lastError.message : String(lastError)}`}`,
+  )
+}
+
+export function resolvePackagedAppBundle(appOrDmgPath: string): MountedAppBundle {
+  const resolved = resolve(appOrDmgPath)
+  if (!existsSync(resolved)) {
+    throw new Error(`Packaged OmniMux artifact not found at ${resolved}`)
+  }
+
+  let mountPoint: string | undefined
+  let appPath = resolved
+  if (resolved.endsWith('.dmg')) {
+    mountPoint = mkdtempSync(join(tmpdir(), 'omnimux-dmg-mount-'))
+    execFileSync('hdiutil', ['attach', resolved, '-mountpoint', mountPoint, '-nobrowse', '-readonly'], {
+      stdio: 'ignore',
+    })
+    const entries = readdirSync(mountPoint)
+    const appDirName = entries.find(entry => entry.endsWith('.app'))
+    if (!appDirName) {
+      try {
+        execFileSync('hdiutil', ['detach', mountPoint, '-force'], { stdio: 'ignore' })
+      } catch {
+        // Ignore cleanup failure while throwing.
+      }
+      rmSync(mountPoint, { recursive: true, force: true })
+      throw new Error(`Mounted DMG ${resolved} contained no .app bundle`)
+    }
+    appPath = join(mountPoint, appDirName)
+  }
+
+  const executable = join(appPath, 'Contents', 'MacOS', 'OmniMux')
+  if (!existsSync(executable)) {
+    if (mountPoint) {
+      try {
+        execFileSync('hdiutil', ['detach', mountPoint, '-force'], { stdio: 'ignore' })
+      } catch {
+        // Ignore cleanup failure while throwing.
+      }
+      rmSync(mountPoint, { recursive: true, force: true })
+    }
+    throw new Error(`Packaged executable not found at ${executable}`)
+  }
+
+  const buildInfoPath = join(appPath, 'Contents', 'Resources', 'build-info.json')
+  const buildInfo = existsSync(buildInfoPath)
+    ? (JSON.parse(readFileSync(buildInfoPath, 'utf8')) as PackagedBuildInfo)
+    : {}
+
+  let disposed = false
+  return {
+    appPath,
+    buildInfo,
+    dispose() {
+      if (disposed) return
+      disposed = true
+      if (mountPoint) {
+        try {
+          execFileSync('hdiutil', ['detach', mountPoint, '-force'], { stdio: 'ignore' })
+        } catch {
+          // Best-effort detach.
+        }
+        rmSync(mountPoint, { recursive: true, force: true })
+      }
+    },
+  }
+}
+
+export async function launchPackagedMacApp(
+  sandbox: GoldenSandbox,
+  options: LaunchPackagedMacOptions,
+): Promise<PackagedMacSession> {
+  assertSandboxIsolation(sandbox)
+  const prodOverridePath = join(homedir(), 'Library', 'Application Support', 'OmniMux', 'home', 'desktop-next-location.json')
+  if (existsSync(prodOverridePath)) {
+    throw new Error(
+      `Refusing to launch packaged OmniMux while host location override exists at ${prodOverridePath}`,
+    )
+  }
+
+  const mounted = resolvePackagedAppBundle(options.appOrDmgPath)
+  const launchTimeoutMs = options.launchTimeoutMs ?? 45_000
+  const readyTimeoutMs = options.readyTimeoutMs ?? 45_000
+  const executable = join(mounted.appPath, 'Contents', 'MacOS', 'OmniMux')
+
+  rmSync(join(sandbox.desktopNextHome, 'electron-user-data', 'DevToolsActivePort'), { force: true })
+  rmSync(join(sandbox.desktopNextHome, 'DevToolsActivePort'), { force: true })
+
+  const env = buildIsolatedSandboxEnv(sandbox, {
+    gatewayBaseUrl: options.gatewayBaseUrl,
+    env: options.env,
+  })
+
+  const capturedStderr: string[] = []
+  const capturedStdout: string[] = []
+  // Ad-hoc smoke builds change CDHash on every rebuild; without --use-mock-keychain,
+  // macOS Keychain blocks Chromium's OSCrypt cookie-store load on loopback WebSockets.
+  const launchArgs = [
+    '--remote-debugging-port=0',
+    ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
+  ]
+  const child: ChildProcess = spawn(executable, launchArgs, {
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  child.stdout?.setEncoding('utf8')
+  child.stderr?.setEncoding('utf8')
+  child.stdout?.on('data', (chunk: string) => {
+    capturedStdout.push(chunk)
+    if (capturedStdout.length > 100) capturedStdout.shift()
+  })
+  child.stderr?.on('data', (chunk: string) => {
+    capturedStderr.push(chunk)
+    if (capturedStderr.length > 100) capturedStderr.shift()
+  })
+
+  const mainPid = child.pid
+  let browser: Browser | undefined
+  let closed = false
+
+  try {
+    const portFile = await waitFor('DevToolsActivePort', launchTimeoutMs, () => {
+      if (child.exitCode !== null) {
+        throw new FatalWaitError(
+          `Packaged OmniMux exited early (${String(child.exitCode)}): stdout=${capturedStdout.join('').slice(-500)} stderr=${capturedStderr.join('').slice(-500)} logs=${readPackagedLogsTail(sandbox.desktopNextHome)}`,
+        )
+      }
+      return findDevToolsActivePort(sandbox.desktopNextHome)
+    })
+    const port = Number.parseInt(readFileSync(portFile, 'utf8').split('\n')[0] ?? '', 10)
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+      throw new Error(`Invalid DevToolsActivePort value in ${portFile}`)
+    }
+
+    let lastTargetsJson = '[]'
+    let lastFetchNote = ''
+    await waitFor('CDP dsh-app page target', readyTimeoutMs, async () => {
+      if (child.exitCode !== null) {
+        throw new FatalWaitError(
+          `Packaged OmniMux exited early (${String(child.exitCode)}): stdout=${capturedStdout.join('').slice(-500)} stderr=${capturedStderr.join('').slice(-500)} logs=${readPackagedLogsTail(sandbox.desktopNextHome)}`,
+        )
+      }
+      try {
+        const res = await fetch(`http://127.0.0.1:${String(port)}/json/list`)
+        lastFetchNote = `http=${String(res.status)}`
+        if (!res.ok) return undefined
+        const targets = (await res.json()) as Array<{ type?: string; url?: string; title?: string }>
+        lastTargetsJson = JSON.stringify(targets.map(t => ({ type: t.type, url: t.url, title: t.title })))
+        const readyTarget = targets.find(t => t.type === 'page' && typeof t.url === 'string' && t.url.startsWith('dsh-app://'))
+        if (readyTarget) return readyTarget
+      } catch (err) {
+        lastFetchNote = `fetchErr=${String(err)}`
+      }
+      return undefined
+    }).catch(error => {
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}; ${lastFetchNote}; targets=${lastTargetsJson}; stdout=${capturedStdout.join('').slice(-500)}; stderr=${capturedStderr.join('').slice(-800)}; logs=${readPackagedLogsTail(sandbox.desktopNextHome)}`,
+      )
+    })
+
+    browser = await waitFor('CDP browser connect', launchTimeoutMs, async () => {
+      try {
+        return await chromium.connectOverCDP(`http://127.0.0.1:${String(port)}`)
+      } catch {
+        return undefined
+      }
+    })
+
+    let lastContextPages = '[]'
+    const page = await waitFor('dsh-app renderer page', readyTimeoutMs, async () => {
+      const snapshot = browser!.contexts().map(c => c.pages().map(p => p.url()))
+      lastContextPages = JSON.stringify(snapshot)
+      for (const context of browser!.contexts()) {
+        for (const candidate of context.pages()) {
+          if (candidate.url().startsWith('dsh-app://')) return candidate
+        }
+      }
+      const firstContext = browser!.contexts()[0]
+      if (firstContext) {
+        for (const candidate of firstContext.pages()) {
+          if (candidate.url() !== 'about:blank') return candidate
+        }
+      }
+      return undefined
+    }).catch(error => {
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}; targets=${lastTargetsJson}; contextPages=${lastContextPages}; stderr=${capturedStderr.join('').slice(-800)}`,
+      )
+    })
+
+    const oracle = attachRuntimeOracle(page, options.oracleOptions)
+
+    await page.waitForFunction(
+      () => location.href.startsWith('dsh-app://') && document.readyState !== 'loading',
+      undefined,
+      { timeout: readyTimeoutMs },
+    )
+
+    const dismissPreviewNoticeIfPresent = async (timeoutMs = 3_000): Promise<boolean> => {
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline) {
+        const clicked = await page.evaluate(() => {
+          const dialog = document.querySelector('[role="dialog"], dialog')
+          if (!dialog) return false
+          const text = dialog.textContent ?? ''
+          if (!/(?:内测声明|预览版说明|Preview Notice|Beta Notice)/u.test(text)) return false
+          const buttons = Array.from(dialog.querySelectorAll('button'))
+          const target = buttons.find(btn => /^(?:继续|Continue)$/u.test((btn.textContent ?? '').trim()))
+          if (!target) return false
+          target.click()
+          return true
+        })
+        if (clicked) {
+          await new Promise(resolveDelay => setTimeout(resolveDelay, 150))
+          return true
+        }
+        await new Promise(resolveDelay => setTimeout(resolveDelay, 150))
+      }
+      return false
+    }
+
+    const captureFailureArtifacts = async (label: string): Promise<string> => {
+      const baseOutDir = process.env.OMNIMUX_E2E_ARTIFACT_DIR
+        ? resolve(process.env.OMNIMUX_E2E_ARTIFACT_DIR)
+        : join(tmpdir(), 'omnimux-e2e-failures')
+      const outDir = join(baseOutDir, `${sanitizeFilename(label)}-${String(Date.now())}`)
+      mkdirSync(outDir, { recursive: true })
+
+      try {
+        if (!page.isClosed()) {
+          await page.screenshot({ path: join(outDir, 'screenshot.png'), fullPage: true })
+          writeFileSync(join(outDir, 'dom.html'), await page.content(), 'utf8')
+        }
+      } catch {
+        // Ignore capture failures when renderer is already gone.
+      }
+
+      const logsDir = join(sandbox.desktopNextHome, 'logs')
+      if (existsSync(logsDir)) {
+        const destLogs = join(outDir, 'logs')
+        mkdirSync(destLogs, { recursive: true })
+        for (const file of readdirSync(logsDir)) {
+          try {
+            copyFileSync(join(logsDir, file), join(destLogs, file))
+          } catch {
+            // Ignore transient log errors.
+          }
+        }
+      }
+
+      if (capturedStderr.length > 0) {
+        writeFileSync(join(outDir, 'stderr.txt'), capturedStderr.join(''), 'utf8')
+      }
+      if (capturedStdout.length > 0) {
+        writeFileSync(join(outDir, 'stdout.txt'), capturedStdout.join(''), 'utf8')
+      }
+      return outDir
+    }
+
+    const killSigkill: PackagedMacSession['killSigkill'] = async (killOptions = {}) => {
+      if (closed) return
+      closed = true
+
+      const trackedPids = mainPid ? collectDescendantPids(mainPid) : []
+      oracle.detach()
+      if (!killOptions.skipOracleAssert) {
+        oracle.assertClean(`packaged session ${sandbox.name} (before SIGKILL)`)
+      }
+
+      for (const pid of trackedPids) {
+        if (isPidAlive(pid)) {
+          try {
+            process.kill(pid, 'SIGKILL')
+          } catch {
+            // Already dead.
+          }
+        }
+      }
+
+      try {
+        await Promise.race([
+          browser?.close(),
+          new Promise(resolveTimeout => setTimeout(resolveTimeout, 2_000)),
+        ])
+      } catch {
+        // Ignore CDP close errors after SIGKILL.
+      }
+
+      const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
+      mounted.dispose()
+      if (leftover.length > 0) {
+        throw new Error(`Orphan packaged OmniMux process(es) survived SIGKILL: ${leftover.join(', ')}`)
+      }
+    }
+
+    const close: PackagedMacSession['close'] = async (closeOptions = {}) => {
+      if (closed) return
+      closed = true
+
+      const trackedPids = mainPid ? collectDescendantPids(mainPid) : []
+      oracle.detach()
+
+      try {
+        await Promise.race([
+          browser?.close(),
+          new Promise(resolveTimeout => setTimeout(resolveTimeout, 3_000)),
+        ])
+      } catch {
+        // Ignore CDP close errors.
+      }
+
+      if (child.exitCode === null) {
+        try {
+          child.kill('SIGTERM')
+        } catch {
+          // Already dead.
+        }
+      }
+
+      const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
+      if (leftover.length > 0) {
+        for (const pid of trackedPids) {
+          if (isPidAlive(pid)) {
+            try {
+              process.kill(pid, 'SIGKILL')
+            } catch {
+              // Already dead.
+            }
+          }
+        }
+        await waitForProcessesToExit(trackedPids, sandbox.rootDir, 3_000)
+      }
+
+      mounted.dispose()
+
+      if (!closeOptions.skipOracleAssert) {
+        oracle.assertClean(`packaged session ${sandbox.name}`)
+      }
+      if (!closeOptions.skipDiagnosticsAssert) {
+        assertDiagnosticsClean(sandbox.desktopNextHome, {
+          allowedPatterns: closeOptions.allowedDiagnosticPatterns,
+          requireNonEmpty: closeOptions.requireDiagnosticsNonEmpty ?? true,
+        })
+      }
+    }
+
+    return {
+      sandbox,
+      appPath: mounted.appPath,
+      buildInfo: mounted.buildInfo,
+      browser,
+      page,
+      oracle,
+      mainPid,
+      dismissPreviewNoticeIfPresent,
+      captureFailureArtifacts,
+      killSigkill,
+      close,
+    }
+  } catch (error) {
+    try {
+      await browser?.close()
+    } catch {
+      // Ignore cleanup error.
+    }
+    if (child.exitCode === null) {
+      try {
+        child.kill('SIGKILL')
+      } catch {
+        // Ignore.
+      }
+    }
+    mounted.dispose()
+    throw error
+  }
+}

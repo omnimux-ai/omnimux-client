@@ -25,7 +25,13 @@ export function apply(ctx) {
     void dispose()
   }, 'omnimux-bots: client store')
   const openSession = sessionId => ctx.uiWorkspace.openSession(sessionId)
-  const injectData = () => ({ hooks: { bots: client }, run: client.run, refresh: client.refresh, openSession })
+  const injectData = () => ({
+    hooks: { bots: client },
+    run: client.run,
+    refresh: client.refresh,
+    readCatalogs: client.readCatalogs,
+    openSession,
+  })
   ctx.effect(() => ctx.slots.inject('omnimux.bots.tree', () => ctx.slots.register({
     name: 'omnimux.bots.tree', id: 'omnimux-bots', locale: NS, inject: injectData,
   }, BotTree)), 'omnimux-bots: sidebar tree')

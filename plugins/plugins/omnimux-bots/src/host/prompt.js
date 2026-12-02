@@ -1,0 +1,111 @@
+import { MAX_EXTRA_DIRS } from '../protocol.js'
+
+const TEAM_RULES = [
+  '## How your Bot team works',
+  '- Every Bot keeps its own long-lived conversation with the user, role, instructions, model, and working folders.',
+  '- Call omnimux_bot_list whenever you need up-to-date information on team members, their models, or what each Bot is doing right now.',
+  '- Call omnimux_bot_update to adjust your own name, role, color, instructions, model, thinking effort, working folder, or extra folders. Only a Main Bot may update another non-private Bot.',
+  '- Only the user may change Bot permissions, agent presets, or privacy settings.',
+  '- Reply in the user\'s language and keep messages direct and concise.',
+].join('\n')
+
+const MAIN_RULES = [
+  '## You are a Main Bot',
+  '- You coordinate the user\'s Bot team: create specialists, assign tasks, adjust non-private Bot settings, and summarize outcomes.',
+  '- Call omnimux_bot_create when the user wants a new specialist Bot (check omnimux_bot_list first to avoid duplicates).',
+  '- Call omnimux_bot_list_models before setting or changing a model or thinking effort when the user asks for a specific model.',
+  '- Call omnimux_bot_stop to immediately interrupt a non-private Bot turn or background task when the user asks to stop it.',
+].join('\n')
+
+export function formatExtraFoldersSection(dirs) {
+  if (!Array.isArray(dirs) || dirs.length === 0) return ''
+  const capped = dirs.slice(0, MAX_EXTRA_DIRS)
+  return [
+    '## Your extra folders',
+    `Besides your working folder, you also work in ${capped.length === 1 ? 'this folder' : 'these folders'}:`,
+    ...capped.map(dir => `- ${dir}`),
+    'Use full paths for files there. File edits inside these folders are covered by workspace-write extra folder approval.',
+  ].join('\n')
+}
+
+export function renderBotIdentity(owner, { isMain = false } = {}) {
+  if (!owner || owner.blocked || !owner.bot) return ''
+  const { bot, task, foreground } = owner
+  if (task && !foreground) {
+    return [
+      '# Your identity',
+      `You are working for the OmniMux Bot named ${JSON.stringify(bot.name)} on the task named ${JSON.stringify(task.title)}.`,
+      bot.role ? `Your role: ${bot.role}.` : '',
+      bot.instructions ? `\n${bot.instructions}` : '',
+      'Keep your work and results in this task conversation.',
+    ].filter(Boolean).join('\n')
+  }
+  return [
+    '# Your identity',
+    `You are ${bot.name}, an OmniMux Bot on the user's team.${bot.role ? ` Your role: ${bot.role}.` : ''}`,
+    foreground ? 'This is your foreground conversation. Use omnimux_bot_start_task when the user asks to delegate separate background work.' : '',
+    bot.instructions ? `\n${bot.instructions}` : '',
+    ...(isMain ? ['', MAIN_RULES] : []),
+  ].filter(Boolean).join('\n')
+}
+
+export function mountBotPrompts(ctx, { ownerOf, isMain, extraDirsOfSession } = {}) {
+  const promptSvc = ctx.systemPrompt ?? ctx.get?.('systemPrompt')
+  if (typeof promptSvc?.section !== 'function') {
+    return { globalRegistered: false, close() {} }
+  }
+
+  const resolveActiveOwner = (context) => {
+    const id = context?.agent?.id ?? context?.session?.id
+    if (!id) return undefined
+    const owner = ownerOf?.(id)
+    if (!owner || owner.blocked) return undefined
+    const liveAgent = ctx.agents?.get?.(id)
+    if (context?.session && liveAgent?.session && context.session !== liveAgent.session) {
+      return undefined
+    }
+    return { id, owner }
+  }
+
+  const offTeamRules = promptSvc.section({
+    name: 'omnimux-bot-team-rules',
+    order: 640,
+    interpolate: false,
+    text: (context) => {
+      const hit = resolveActiveOwner(context)
+      return hit?.owner?.bot ? TEAM_RULES : ''
+    },
+  })
+
+  const offExtraFolders = promptSvc.section({
+    name: 'omnimux-bot-extra-folders',
+    order: 642,
+    interpolate: false,
+    text: (context) => {
+      const hit = resolveActiveOwner(context)
+      if (!hit?.owner?.bot) return ''
+      const dirs = extraDirsOfSession?.(hit.id) ?? hit.owner.bot.extraDirs ?? []
+      return formatExtraFoldersSection(dirs)
+    },
+  })
+
+  const offIdentity = promptSvc.section({
+    name: 'omnimux-bot-identity',
+    order: 10300,
+    interpolate: false,
+    text: (context) => {
+      const hit = resolveActiveOwner(context)
+      if (!hit?.owner?.bot) return ''
+      return renderBotIdentity(hit.owner, { isMain: Boolean(isMain?.(hit.owner.bot.id)) })
+    },
+  })
+
+  return {
+    globalRegistered: true,
+    close() {
+      offIdentity?.()
+      offExtraFolders?.()
+      offTeamRules?.()
+    },
+  }
+}

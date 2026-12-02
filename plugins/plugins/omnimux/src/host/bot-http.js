@@ -3,9 +3,11 @@ import { requestRejection } from './request-authorization.js'
 
 const BOTS_ROUTE = '/omnimux/bots'
 const MAX_BODY_BYTES = 32 * 1024
+const SUBROUTE_MAX_BODY_BYTES = 256 * 1024
 const STATUS = new Map([
-  ['invalid', 400], ['bad-request', 400], ['not-found', 404], ['workspace-not-found', 404],
+  ['invalid', 400], ['bad-request', 400], ['forbidden', 403], ['not-found', 404], ['workspace-not-found', 404],
   ['closed', 409], ['stale', 409], ['conflict', 409], ['busy', 409], ['limit', 409],
+  ['body-too-large', 413],
   ['unavailable', 503], ['unknown-delivery', 503], ['creation-unknown', 503],
 ])
 
@@ -38,20 +40,23 @@ function sameOrigin(req) {
   }
 }
 
-async function readBody(req) {
+async function readBody(req, maxBytes = MAX_BODY_BYTES, { optional = false } = {}) {
   const length = req.headers['content-length']
-  if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > MAX_BODY_BYTES)) {
+  if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > maxBytes)) {
     return { status: 413, code: 'body-too-large' }
   }
   const chunks = []
   let total = 0
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     total += chunk.length
-    if (total > MAX_BODY_BYTES) {
+    if (total > maxBytes) {
       req.resume()
       return { status: 413, code: 'body-too-large' }
     }
     chunks.push(chunk)
+  }
+  if (total === 0 && optional) {
+    return { data: undefined }
   }
   try {
     return { data: JSON.parse(Buffer.concat(chunks, total).toString('utf8')) }
@@ -61,16 +66,28 @@ async function readBody(req) {
   }
 }
 
+function parseRequestUrl(req) {
+  try {
+    return new URL(req.url || BOTS_ROUTE, 'http://127.0.0.1')
+  } catch {
+    return new URL(BOTS_ROUTE, 'http://127.0.0.1')
+  }
+}
+
 export function registerBotRoutes(webServer, runtime, onError, getSessionQuery) {
-  return webServer.register({
-    kind: 'exact', path: BOTS_ROUTE, auth: 'required',
-    async handler(req, res, peer) {
-      if (!peer) return json(res, 503, { ok: false, code: 'unavailable' })
-      if (peer.principal?.kind !== 'owner' || peer.signal?.aborted) {
-        return json(res, 403, { ok: false, code: 'forbidden' })
-      }
-      const rejection = requestRejection(req, undefined, peer)
-      if (rejection !== undefined) return json(res, rejection, { ok: false, code: 'forbidden' })
+  const createHandler = ({ subroute = false } = {}) => async function handler(req, res, peer) {
+    if (!peer) return json(res, 503, { ok: false, code: 'unavailable' })
+    if (peer.principal?.kind !== 'owner' || peer.signal?.aborted) {
+      return json(res, 403, { ok: false, code: 'forbidden' })
+    }
+    const rejection = requestRejection(req, undefined, peer)
+    if (rejection !== undefined) return json(res, rejection, { ok: false, code: 'forbidden' })
+
+    const url = parseRequestUrl(req)
+    const pathname = url.pathname
+    const isSubroute = subroute || (pathname !== BOTS_ROUTE && pathname.startsWith(`${BOTS_ROUTE}/`))
+
+    if (!isSubroute) {
       if (req.method === 'GET') {
         try {
           return json(res, 200, { ok: true, snapshot: runtime.snapshot() })
@@ -91,7 +108,7 @@ export function registerBotRoutes(webServer, runtime, onError, getSessionQuery) 
       res.once('close', abort)
       const signal = peer.signal ? AbortSignal.any([disconnect.signal, peer.signal]) : disconnect.signal
       try {
-        const body = await readBody(req)
+        const body = await readBody(req, MAX_BODY_BYTES)
         if (body.status) return json(res, body.status, { ok: false, code: body.code })
         const result = body.data?.action === 'searchProjects'
           ? await searchProjectSessions(body.data.query, {
@@ -106,6 +123,74 @@ export function registerBotRoutes(webServer, runtime, onError, getSessionQuery) 
       } finally {
         res.off('close', abort)
       }
-    },
+    }
+
+    const method = String(req.method || 'GET').toUpperCase()
+    if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+      res.setHeader('allow', 'GET, HEAD, POST, PUT, PATCH, DELETE')
+      return json(res, 405, { ok: false, code: 'method-not-allowed' })
+    }
+    const isMutating = method !== 'GET' && method !== 'HEAD'
+    if (isMutating && !sameOrigin(req)) {
+      return json(res, 403, { ok: false, code: 'forbidden' })
+    }
+    const contentType = req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase()
+    if ((method === 'POST' || method === 'PUT' || method === 'PATCH') && contentType !== 'application/json') {
+      return json(res, 415, { ok: false, code: 'invalid' })
+    }
+    if (method === 'DELETE' && contentType !== undefined && contentType !== 'application/json') {
+      return json(res, 415, { ok: false, code: 'invalid' })
+    }
+
+    const disconnect = new AbortController()
+    const abort = () => disconnect.abort()
+    res.once('close', abort)
+    const signal = peer.signal ? AbortSignal.any([disconnect.signal, peer.signal]) : disconnect.signal
+    try {
+      let bodyData
+      if (isMutating) {
+        const body = await readBody(req, SUBROUTE_MAX_BODY_BYTES, { optional: method === 'DELETE' })
+        if (body.status) return json(res, body.status, { ok: false, code: body.code })
+        bodyData = body.data
+      }
+      if (typeof runtime.handleHttpRequest !== 'function') {
+        return json(res, 404, { ok: false, code: 'not-found' })
+      }
+      const query = Object.fromEntries(url.searchParams.entries())
+      const subpath = pathname.slice(BOTS_ROUTE.length + 1)
+      const result = await runtime.handleHttpRequest({
+        method,
+        pathname,
+        subpath,
+        query,
+        body: bodyData,
+        signal,
+      })
+      if (result === undefined) {
+        return json(res, 404, { ok: false, code: 'not-found' })
+      }
+      return json(res, 200, { ok: true, result })
+    } catch (error) {
+      if (signal.aborted && res.destroyed) return
+      if (peer.signal?.aborted) return json(res, 403, { ok: false, code: 'forbidden' })
+      return requestError(res, error, onError)
+    } finally {
+      res.off('close', abort)
+    }
+  }
+
+  // Register prefix first, then exact so single-route test mocks capture the exact route
+  // while real WebServer keeps both separate registrations active.
+  const offPrefix = webServer.register({
+    kind: 'prefix', path: BOTS_ROUTE, auth: 'required',
+    handler: createHandler({ subroute: true }),
   })
+  const offExact = webServer.register({
+    kind: 'exact', path: BOTS_ROUTE, auth: 'required',
+    handler: createHandler({ subroute: false }),
+  })
+  return () => {
+    offExact?.()
+    offPrefix?.()
+  }
 }

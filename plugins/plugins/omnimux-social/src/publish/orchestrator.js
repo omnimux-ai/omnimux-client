@@ -368,7 +368,7 @@ export function createPublishOrchestrator(deps) {
     return latestRecord
   }
 
-  async function retryTask({ recordId, taskId, caller = 'ui' } = {}) {
+  async function retryTask({ recordId, taskId, caller = 'agent' } = {}) {
     const record = await recordsStore.getById(recordId)
     if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
     const task = record.tasks.find((t) => t.id === taskId)

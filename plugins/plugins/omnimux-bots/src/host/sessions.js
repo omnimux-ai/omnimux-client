@@ -1,3 +1,4 @@
+import { isFolder } from './folders.js'
 import { BotError } from './state.js'
 
 function assertSession(header, sessionId) {
@@ -45,8 +46,19 @@ export async function flushNativeSession(ctx, session) {
   }
 }
 
-export async function provisionSession(ctx, { sessionId, workspaceId, title }, signal) {
-  const workspace = await resolveWorkspace(ctx, workspaceId)
+export async function provisionSession(ctx, { sessionId, workspaceId, cwd: explicitCwd, title, agentPreset }, signal) {
+  let targetPath = explicitCwd
+  let workspace
+  if (workspaceId !== undefined) {
+    workspace = await resolveWorkspace(ctx, workspaceId)
+    targetPath ??= workspace.path
+  } else if (targetPath !== undefined) {
+    if (!(await isFolder(targetPath))) {
+      throw new BotError('workspace-not-found', `The selected working directory (${targetPath}) is unavailable.`)
+    }
+  } else {
+    throw new BotError('workspace-not-found', 'A workspace or working directory is required.')
+  }
   let alreadyTitled = false
   // The reservation predates the native write. A cold exact-ID read lets a retry
   // recover a partial create without asking create() to reuse a blank Session.
@@ -54,7 +66,7 @@ export async function provisionSession(ctx, { sessionId, workspaceId, title }, s
   if (existing) {
     try {
       assertSession(existing.header, sessionId)
-      if (existing.header.cwd !== workspace.path) {
+      if (existing.header.cwd !== targetPath) {
         throw new BotError('conflict', 'The reserved Bot session belongs to a different directory.')
       }
       alreadyTitled = existing.events.some(event => event.type === 'session/title' && event.data.source.kind === 'user')
@@ -69,17 +81,21 @@ export async function provisionSession(ctx, { sessionId, workspaceId, title }, s
   } else {
     // A working directory gives the Agent its project context without enrolling
     // it as a candidate for native Workspace blank-session reuse.
-    if (ctx.workspaceRegistry.get(workspaceId) !== workspace) {
+    if (workspaceId !== undefined && ctx.workspaceRegistry.get(workspaceId) !== workspace) {
       throw new BotError('workspace-not-found', 'The selected workspace directory is unavailable.')
     }
-    const created = await ctx.sessionController.create({ sessionId, cwd: workspace.path })
+    const created = await ctx.sessionController.create({
+      sessionId,
+      cwd: targetPath,
+      ...(agentPreset ? { agentPreset } : {}),
+    })
     if (created.sessionId !== sessionId) {
       throw new BotError('conflict', 'The native host returned an unexpected Bot session identity.')
     }
   }
   const session = ctx.sessions.get(sessionId)
   assertSession(session?.header, sessionId)
-  if (session.header.cwd !== workspace.path) {
+  if (session.header.cwd !== targetPath) {
     throw new BotError('conflict', 'The Bot session directory could not be verified.')
   }
   if (!alreadyTitled) await ctx.sessionController.rename({ sessionId, title })

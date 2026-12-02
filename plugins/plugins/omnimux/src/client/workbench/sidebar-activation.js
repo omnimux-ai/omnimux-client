@@ -71,6 +71,9 @@ export const PRODUCT_STAGE_TO_RAIL_ID = Object.freeze({
   'omnimux-inspiration': 'inspiration',
 })
 
+/** 保持在首页（home rail）下的主工作区面板白名单（不折叠左侧 Bots/群聊/项目栏）。 */
+export const HOME_SCOPED_MAIN_PANELS = new Set(['omnimux-bots:room'])
+
 /** 左栏有对应行的 Tab 身份表（也是裁决的唯一合法取值域）。 */
 export const RAIL_TAB_IDS = Object.freeze(Object.keys(WORKBENCH_TAB_TITLE_FALLBACKS))
 const RAIL_TAB_BY_TITLE = new Map(
@@ -210,7 +213,8 @@ export function resolveFixedRailState(input = {}) {
     }
   }
 
-  const panelKey = typeof officialPanelId === 'string' ? officialPanelId.trim() : ''
+  const rawPanelKey = typeof officialPanelId === 'string' ? officialPanelId.trim() : ''
+  const panelKey = rawPanelKey && !HOME_SCOPED_MAIN_PANELS.has(rawPanelKey) ? rawPanelKey : ''
   if (panelKey) {
     return resolveMoreOrPinned(panelKey, `panel:${panelKey}`)
   }
@@ -224,16 +228,18 @@ export function resolveFixedRailState(input = {}) {
     return resolveMoreOrPinned(matchExploreItemId(stageKey, exploreItems))
   }
 
+  const rawActiveTabKey = typeof signals?.activeTabKey === 'string' ? signals.activeTabKey.trim() : ''
+  const activeTabKey = rawActiveTabKey && !HOME_SCOPED_MAIN_PANELS.has(rawActiveTabKey) ? rawActiveTabKey : ''
   const isFullscreenWorkbench = Boolean(
     signals?.panelExpanded === true
     && signals?.conversationVisible !== true
-    && (verdict?.winner === 'row' || Boolean(signals?.activeTabKey)),
+    && (verdict?.winner === 'row' || Boolean(activeTabKey)),
   )
   const isRowOnlyWithoutConversation = verdict?.winner === 'row' && signals?.conversationVisible !== true
   if (isFullscreenWorkbench || isRowOnlyWithoutConversation) {
     const tabKey = verdict?.winner === 'row'
       ? verdict.tabId
-      : (mapNativeTabKeyToRailTab(signals?.activeTabKey) || signals?.activeTabKey)
+      : (mapNativeTabKeyToRailTab(activeTabKey) || activeTabKey)
     const pinnedId = typeof tabKey === 'string' ? FIXED_RAIL_PINNED_TABS[tabKey] : undefined
     if (pinnedId) {
       return { railId: pinnedId, view: 'business', activeMoreItemId: null, isSplit: false }

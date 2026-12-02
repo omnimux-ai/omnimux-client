@@ -95,6 +95,8 @@ export function MediaViewerComposer({
   onDirectSubmit,
   initialMode = 'image',
   disabled = false,
+  externalPrefill = null,
+  onExternalPrefillConsumed,
   t,
 }) {
   const store = getGlobalMediaViewerStore();
@@ -167,6 +169,19 @@ export function MediaViewerComposer({
       },
     });
   }, [handedOff, setMode, closePopovers]);
+
+  const consumedPrefillTokenRef = useRef(null);
+  useEffect(() => {
+    if (!externalPrefill?.prompt || !externalPrefill?.token) return;
+    if (consumedPrefillTokenRef.current === externalPrefill.token) return;
+    consumedPrefillTokenRef.current = externalPrefill.token;
+    setPrompt(externalPrefill.prompt);
+    setUserPromptSuffix(externalPrefill.prompt);
+    userPromptSuffixRef.current = externalPrefill.prompt;
+    setMode(externalPrefill.kind === 'video' ? 'video' : 'image');
+    closePopovers();
+    onExternalPrefillConsumed?.(externalPrefill.token);
+  }, [externalPrefill, setMode, closePopovers, onExternalPrefillConsumed]);
 
   useEffect(() => {
     if (!notice) return undefined;
