@@ -262,6 +262,17 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     const loadingTree = PluginsColumnTab({ searchQuery: '', tr, isEn: false, pluginsStatus: 'loading', installedPlugins: null })
     assert.equal(collectNodes(loadingTree, (n) => n.props?.className?.includes('is-skeleton')).length, 6)
 
+    const reloadStaleTree = PluginsColumnTab({
+      searchQuery: '',
+      tr,
+      isEn: false,
+      pluginsStatus: 'loading',
+      releaseChannel: 'development',
+      installedPlugins: OMNIMUX_PLUGINS_CATALOG,
+    })
+    assert.equal(collectNodes(reloadStaleTree, (n) => n.props?.className?.includes('is-skeleton')).length, 6)
+    assert.equal(collectNodes(reloadStaleTree, (n) => Boolean(n.props?.['data-plugin-id'])).length, 0, 'loading state must hide stale cards')
+
     let retried = 0
     const ForwardButton = React.forwardRef((props, ref) => h('button', { ...props, ref, 'data-forward-ref': 'true' }))
     const errTree = PluginsColumnTab({

@@ -423,6 +423,10 @@
       useEffect(() => {
         if (state.mainTab !== "plugins") return;
         let cancelled = false;
+        state.setInstalledPlugins(null);
+        if (typeof state.setPluginsReleaseChannel === "function") {
+          state.setPluginsReleaseChannel("");
+        }
         state.setPluginsError("");
         state.setPluginsStatus("loading");
         const payload = refresh ? { refresh: true } : undefined;

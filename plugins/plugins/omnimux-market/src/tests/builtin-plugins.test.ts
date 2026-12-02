@@ -276,6 +276,22 @@ test('handleApi installedPlugins returns 200 for active profile and explicit 500
   const badBundlesRes = mockRes()
   await handleApi(mockPostReq({ method: 'installedPlugins' }), badBundlesRes as unknown as ServerResponse, withDefaults({}))
   assert.equal(badBundlesRes.statusCode, 500)
+
+  const nonStringBundleDir = join(tempHome, 'non-string-bundle-profile')
+  mkdirSync(nonStringBundleDir, { recursive: true })
+  writeFileSync(join(nonStringBundleDir, 'package.json'), JSON.stringify({ name: 'bad-elem', dsh: { profile: { bundles: [123, 'omnimux'] } } }))
+  setActiveProfileContextProvider(() => ({ ctxProfileDir: nonStringBundleDir, home: tempHome }))
+  const nonStringBundleRes = mockRes()
+  await handleApi(mockPostReq({ method: 'installedPlugins' }), nonStringBundleRes as unknown as ServerResponse, withDefaults({}))
+  assert.equal(nonStringBundleRes.statusCode, 500)
+
+  const nonStringDepDir = join(tempHome, 'non-string-dep-profile')
+  mkdirSync(nonStringDepDir, { recursive: true })
+  writeFileSync(join(nonStringDepDir, 'package.json'), JSON.stringify({ name: 'bad-dep', dependencies: { omnimux: 123 } }))
+  setActiveProfileContextProvider(() => ({ ctxProfileDir: nonStringDepDir, home: tempHome }))
+  const nonStringDepRes = mockRes()
+  await handleApi(mockPostReq({ method: 'installedPlugins' }), nonStringDepRes as unknown as ServerResponse, withDefaults({}))
+  assert.equal(nonStringDepRes.statusCode, 500)
 })
 
 test('resolveActiveProfileDirAsync & resolveRuntimeReleaseChannelAsync isolate same-name profiles, ambient flags, corrupt markers, and prioritize cordis.root over env defaults', async (t) => {
@@ -324,6 +340,19 @@ test('resolveActiveProfileDirAsync & resolveRuntimeReleaseChannelAsync isolate s
     },
   })
   assert.equal(resolved, rootProfileDir)
+
+  const nullProfileRoot = join(tempHome, 'null-profile-root')
+  mkdirSync(nullProfileRoot, { recursive: true })
+  writeFileSync(join(nullProfileRoot, 'package.json'), JSON.stringify({ name: 'not-a-profile', dsh: { profile: null } }))
+  const validFallbackDir = join(tempHome, 'profiles', 'env-fallback')
+  assert.equal(
+    await resolveActiveProfileDirAsync({
+      rootBaseUrl: pathToFileURL(join(nullProfileRoot, 'package.json')).href,
+      home: tempHome,
+      env: { DSH_PROFILE_DIR: validFallbackDir },
+    }),
+    validFallbackDir,
+  )
 })
 
 test('host webServer guard rejects unauthorized requests and serves authorized installedPlugins from ctx.profileContext and cordis.root', async (t) => {

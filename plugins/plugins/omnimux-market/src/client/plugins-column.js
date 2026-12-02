@@ -238,7 +238,7 @@ function PluginsColumnTab(opts = {}) {
     onRetryPlugins,
   } = opts;
 
-  if ((pluginsStatus === "loading" || pluginsStatus === "idle") && !Array.isArray(installedPlugins)) {
+  if (pluginsStatus === "loading" || pluginsStatus === "idle") {
     return renderSkeletonCards();
   }
 

@@ -40,7 +40,7 @@ async function hasProfileManifest(dirPath) {
     try {
         const raw = await readFile(join(dirPath, 'package.json'), 'utf8');
         const parsed = JSON.parse(raw);
-        return Boolean(parsed && typeof parsed === 'object' && parsed.dsh && typeof parsed.dsh.profile === 'object');
+        return Boolean(isPlainObject(parsed) && isPlainObject(parsed.dsh) && isPlainObject(parsed.dsh.profile));
     }
     catch {
         return false;
@@ -190,16 +190,18 @@ function collectInstalledIds(manifest) {
     const installedIds = new Set();
     if (hasBundles) {
         for (const bundleId of profileObj.bundles) {
-            if (typeof bundleId === 'string' && bundleId.trim() !== '') {
-                installedIds.add(bundleId.trim());
+            if (typeof bundleId !== 'string' || bundleId.trim() === '') {
+                throw new Error('Invalid profile manifest: dsh.profile.bundles entries must be non-empty strings');
             }
+            installedIds.add(bundleId.trim());
         }
     }
     if (hasDeps) {
         for (const [depName, spec] of Object.entries(manifest.dependencies)) {
-            if (typeof spec === 'string' && spec.trim() !== '') {
-                installedIds.add(depName);
+            if (depName.trim() === '' || typeof spec !== 'string' || spec.trim() === '') {
+                throw new Error('Invalid profile manifest: dependencies entries must be non-empty string specs');
             }
+            installedIds.add(depName);
         }
     }
     return installedIds;
