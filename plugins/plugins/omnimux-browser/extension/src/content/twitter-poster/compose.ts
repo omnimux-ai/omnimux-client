@@ -13,6 +13,10 @@
 
 import type { PendingPosterPayload, PosterTheme } from './types.ts'
 import { parsePosterTheme } from './themes.ts'
+import {
+  isExtensionContextInvalidated,
+  isExtensionContextInvalidatedError,
+} from '../../shared/extension-context.ts'
 
 export const POSTER_PENDING_KEY = 'omnimux_x_poster_pending'
 export const POSTER_THEME_KEY = 'omnimux_x_poster_theme'
@@ -80,12 +84,20 @@ interface StorageArea {
 }
 
 function storage(): StorageArea | null {
-  if (typeof chrome === 'undefined' || chrome.storage?.local === undefined) return null
-  const local = chrome.storage.local
-  return {
-    get: (key) => Promise.resolve(local.get(key)) as Promise<Record<string, unknown>>,
-    set: (values) => Promise.resolve(local.set(values)),
-    remove: (key) => Promise.resolve(local.remove(key)),
+  if (typeof chrome === 'undefined' || chrome === null || isExtensionContextInvalidated()) return null
+  try {
+    const local = chrome.storage?.local
+    if (local === undefined || local === null) return null
+    return {
+      get: (key) => Promise.resolve(local.get(key)) as Promise<Record<string, unknown>>,
+      set: (values) => Promise.resolve(local.set(values)),
+      remove: (key) => Promise.resolve(local.remove(key)),
+    }
+  } catch (error) {
+    if (!isExtensionContextInvalidatedError(error)) {
+      console.debug('[omnimux-browser] poster storage unavailable:', error)
+    }
+    return null
   }
 }
 
@@ -113,31 +125,57 @@ export async function savePendingPoster(payload: PendingPosterPayload): Promise<
 export async function readPendingPoster(now = Date.now()): Promise<PendingPosterPayload | null> {
   const area = storage()
   if (area === null) return null
-  const stored = await area.get(POSTER_PENDING_KEY)
-  const parsed = parsePendingPoster(stored?.[POSTER_PENDING_KEY], now)
-  if (parsed === null) {
-    await clearPendingPoster()
+  try {
+    const stored = await area.get(POSTER_PENDING_KEY)
+    const parsed = parsePendingPoster(stored?.[POSTER_PENDING_KEY], now)
+    if (parsed === null) {
+      await clearPendingPoster()
+      return null
+    }
+    return parsed
+  } catch (error) {
+    if (!isExtensionContextInvalidatedError(error)) {
+      console.debug('[omnimux-browser] readPendingPoster failed:', error)
+    }
     return null
   }
-  return parsed
 }
 
 /** Removes the payload so it cannot be applied twice. */
 export async function clearPendingPoster(): Promise<void> {
-  await storage()?.remove(POSTER_PENDING_KEY)
+  try {
+    await storage()?.remove(POSTER_PENDING_KEY)
+  } catch (error) {
+    if (!isExtensionContextInvalidatedError(error)) {
+      console.debug('[omnimux-browser] clearPendingPoster failed:', error)
+    }
+  }
 }
 
 /** Reads the last theme choice; the modal opens on it. */
 export async function readPosterTheme(): Promise<PosterTheme> {
   const area = storage()
   if (area === null) return parsePosterTheme(undefined)
-  const stored = await area.get(POSTER_THEME_KEY)
-  return parsePosterTheme(stored?.[POSTER_THEME_KEY])
+  try {
+    const stored = await area.get(POSTER_THEME_KEY)
+    return parsePosterTheme(stored?.[POSTER_THEME_KEY])
+  } catch (error) {
+    if (!isExtensionContextInvalidatedError(error)) {
+      console.debug('[omnimux-browser] readPosterTheme failed:', error)
+    }
+    return parsePosterTheme(undefined)
+  }
 }
 
 /** Saves the theme choice; a failed write must not block generation. */
 export async function savePosterTheme(theme: PosterTheme): Promise<void> {
-  await storage()?.set({ [POSTER_THEME_KEY]: theme })
+  try {
+    await storage()?.set({ [POSTER_THEME_KEY]: theme })
+  } catch (error) {
+    if (!isExtensionContextInvalidatedError(error)) {
+      console.debug('[omnimux-browser] savePosterTheme failed:', error)
+    }
+  }
 }
 
 function isVisibleTextarea(element: Element): boolean {

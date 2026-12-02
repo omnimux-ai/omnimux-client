@@ -19,7 +19,8 @@ import type { CapturedPost } from './capture/index.ts'
 import { captureAccount, mergeAccountSnapshots } from './capture/account.ts'
 import { planRelayChunks } from '../shared/media-relay.ts'
 import { ElementIds } from './ids.ts'
-import { SelectionWatcher } from './selection.ts'
+import { createContentSelectionWatcher, registerContentScript } from './runtime-lifecycle.ts'
+import { safeInvokeSendResponse } from '../shared/extension-context.ts'
 import { detectPageType, detectPlatform } from './page-sensor.ts'
 import type { SnapshotBudget } from './snapshot.ts'
 
@@ -28,13 +29,7 @@ let budget: SnapshotBudget = { maxItems: 60, maxForms: 30, maxChars: DEFAULT_SNA
 
 const ids = new ElementIds()
 
-const selectionWatcher = new SelectionWatcher((selection) => {
-  void chrome.runtime.sendMessage({ type: 'DSH_SELECTION', selection }).catch(() => {})
-})
-
-const CONTENT_SCRIPT_LISTENER = '__dshBrowserContentScriptListener__'
-const CONTENT_SELECTION_WATCHER = '__dshBrowserSelectionWatcher__'
-type ContentListener = typeof onMessage
+const selectionWatcher = createContentSelectionWatcher()
 
 /** A tool-call result for the bridge. */
 export interface ToolResult {
@@ -140,8 +135,8 @@ function onMessage(message: unknown, _sender: chrome.runtime.MessageSender, send
       return
     }
     void relayMediaBytes(request.sessionId, request.index, request.url).then(
-      (response) => sendResponse(response),
-      (error) => sendResponse({ ok: false, error: String(error instanceof Error ? error.message : error) }),
+      (response) => safeInvokeSendResponse(sendResponse, response),
+      (error) => safeInvokeSendResponse(sendResponse, { ok: false, error: String(error instanceof Error ? error.message : error) }),
     )
     return true
   }
@@ -201,11 +196,11 @@ function onMessage(message: unknown, _sender: chrome.runtime.MessageSender, send
     budget: actionBudget,
     includePageDelta: actionMsg.includePageDelta === true,
   }).then(
-    (result) => { sendResponse({ ok: true, result }) },
+    (result) => { safeInvokeSendResponse(sendResponse, { ok: true, result }) },
     (error: unknown) => {
       const code = error instanceof ActionError ? error.code : 'action-failed'
       const messageText = error instanceof Error ? error.message : String(error)
-      sendResponse({ ok: false, error: { code, message: messageText } })
+      safeInvokeSendResponse(sendResponse, { ok: false, error: { code, message: messageText } })
     },
   )
   return true // async response
@@ -214,35 +209,7 @@ function onMessage(message: unknown, _sender: chrome.runtime.MessageSender, send
 // executeScript is used to recover tabs opened before extension install/reload.
 // Replace any stale listener left in the isolated world so a reload always
 // installs a listener belonging to the current extension context.
-const contentGlobal = globalThis as typeof globalThis & {
-  [CONTENT_SCRIPT_LISTENER]?: ContentListener
-  [CONTENT_SELECTION_WATCHER]?: { dispose: () => void }
-}
-const previousListener = contentGlobal[CONTENT_SCRIPT_LISTENER]
-if (previousListener !== undefined) {
-  try { chrome.runtime.onMessage.removeListener(previousListener) } catch { /* stale extension context */ }
-}
-// A replaced content script keeps its page listeners until this instance
-// releases them: `selectionchange` is a document listener, not an extension one.
-contentGlobal[CONTENT_SELECTION_WATCHER]?.dispose()
-contentGlobal[CONTENT_SCRIPT_LISTENER] = onMessage
-contentGlobal[CONTENT_SELECTION_WATCHER] = selectionWatcher
-chrome.runtime.onMessage.addListener(onMessage)
-
-// A navigation action answers before unloading. The replacement content
-// script announces when the new document can accept its automatic snapshot,
-// and learns from the reply whether a side panel wants selection reports.
-void chrome.runtime.sendMessage({ type: 'DSH_CONTENT_READY' }).then((response: unknown) => {
-  if (typeof response !== 'object' || response === null) return
-  const ready = response as {
-    selectionWatch?: unknown
-    selectionWatchEpoch?: unknown
-    selectionWatchRevision?: unknown
-  }
-  const epoch = typeof ready.selectionWatchEpoch === 'string' ? ready.selectionWatchEpoch : undefined
-  const revision = typeof ready.selectionWatchRevision === 'number' ? ready.selectionWatchRevision : undefined
-  selectionWatcher.setEnabled(ready.selectionWatch === true, revision, epoch)
-}).catch(() => {})
+registerContentScript({ onMessage, selectionWatcher })
 
 // Mount OmniMux FAB & Immersive Workstation companion
 import('./fab-companion.ts').then(({ initFabCompanion }) => {
@@ -353,10 +320,16 @@ function sendAccountRefresh(type: string, payload: Record<string, unknown>): Pro
   return new Promise((resolve) => {
     try {
       chrome.runtime.sendMessage({ type, payload }, (response) => {
-        if (chrome.runtime?.lastError || !response) resolve({ ok: false, error: 'extension-unavailable' })
-        else resolve(response)
+        try {
+          if (chrome.runtime?.lastError || !response) resolve({ ok: false, error: 'extension-unavailable' })
+          else resolve(response)
+        } catch (error) {
+          console.debug('[omnimux-browser] account refresh callback failed:', error)
+          resolve({ ok: false, error: 'extension-unavailable' })
+        }
       })
-    } catch {
+    } catch (error) {
+      console.debug('[omnimux-browser] account refresh send failed:', error)
       resolve({ ok: false, error: 'extension-unavailable' })
     }
   })

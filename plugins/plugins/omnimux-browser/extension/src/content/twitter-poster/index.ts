@@ -18,6 +18,11 @@ import { openPosterModal, type PosterModalHandle } from './modal.ts'
 import { PosterTooLongError, renderPosterPages } from './render.ts'
 import { DEFAULT_POSTER_THEME } from './themes.ts'
 import {
+  isExtensionContextInvalidated,
+  isExtensionContextInvalidatedError,
+  safeGetUiLanguage,
+} from '../../shared/extension-context.ts'
+import {
   isComposePath,
   readPendingPoster,
   readPosterTheme,
@@ -75,13 +80,7 @@ export function detectPosterLocale(): PosterLocale {
   const htmlLang = (document.documentElement.lang || '').toLowerCase()
   if (htmlLang.startsWith('zh')) return 'zh'
   if (htmlLang.startsWith('en')) return 'en'
-  const uiLanguage = (() => {
-    try {
-      return chrome.i18n?.getUILanguage?.() ?? ''
-    } catch {
-      return ''
-    }
-  })()
+  const uiLanguage = safeGetUiLanguage()
   const language = (uiLanguage || navigator.language || '').toLowerCase()
   return language.startsWith('zh') ? 'zh' : 'en'
 }
@@ -113,16 +112,36 @@ function fetchAvatarDataUrl(url: string): Promise<string> {
     // The avatar is decoration; a slow image host must not hold the composer
     // navigation hostage.
     const timer = setTimeout(() => resolve(''), 8000)
+    if (typeof chrome === 'undefined' || chrome === null || isExtensionContextInvalidated()) {
+      clearTimeout(timer)
+      resolve('')
+      return
+    }
     try {
+      if (typeof chrome.runtime?.sendMessage !== 'function') {
+        clearTimeout(timer)
+        resolve('')
+        return
+      }
       chrome.runtime.sendMessage({ type: 'DSH_FETCH_IMAGE_DATA_URL', url }, (response: AvatarResponse | undefined) => {
         clearTimeout(timer)
-        if (chrome.runtime.lastError) {
+        try {
+          if (chrome.runtime?.lastError) {
+            resolve('')
+            return
+          }
+          resolve(response?.ok === true && typeof response.dataUrl === 'string' ? response.dataUrl : '')
+        } catch (error) {
+          if (!isExtensionContextInvalidatedError(error)) {
+            console.debug('[omnimux-browser] poster avatar callback failed:', error)
+          }
           resolve('')
-          return
         }
-        resolve(response?.ok === true && typeof response.dataUrl === 'string' ? response.dataUrl : '')
       })
-    } catch {
+    } catch (error) {
+      if (!isExtensionContextInvalidatedError(error)) {
+        console.debug('[omnimux-browser] poster avatar send failed:', error)
+      }
       clearTimeout(timer)
       resolve('')
     }
