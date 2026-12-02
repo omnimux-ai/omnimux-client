@@ -11,9 +11,9 @@ import {
   agentModelSource,
   agentScanUrl,
   agentUpdatesUrl,
-  canImportCliAuth,
   countInstalledAgents,
   isAgentSelectable,
+  resolveAgentFooterPlan,
   resolveAgentPanelViewState,
   shouldAutoRefresh,
 } from './agent-live-view.js'
@@ -56,6 +56,13 @@ function oauthMethodLabel(t, method, preferAltBrowser) {
   if (method === 'device_code' || method === 'device') return t('runtime.oauthDeviceCta')
   if (method === 'copy_code' || method === 'manual_code') return t('runtime.oauthManualCta')
   return preferAltBrowser ? t('runtime.oauthBrowserAltCta') : t('runtime.oauthBrowserCta')
+}
+
+function oauthPrimaryLabel(t, method, isOnboarding) {
+  if (!isOnboarding) return oauthMethodLabel(t, method, false)
+  if (method === 'device_code' || method === 'device') return t('runtime.oauthDeviceContinueCta')
+  if (method === 'copy_code' || method === 'manual_code') return t('runtime.oauthManualContinueCta')
+  return t('runtime.oauthBrowserContinueCta')
 }
 
 /**
@@ -736,8 +743,9 @@ function AgentPanel({
   const selectedSub = selected && selected.subscription && typeof selected.subscription === 'object' ? selected.subscription : null
   const subSupported = Boolean(selectedSub && selectedSub.supported === true)
   const subConnected = Boolean(selectedSub && selectedSub.connected === true)
-  const subOAuthMethods = Array.isArray(selectedSub?.oauthMethods) ? selectedSub.oauthMethods : []
-  const subCanImport = canImportCliAuth(selected)
+  const subOAuthMethods = Array.isArray(selectedSub?.oauthMethods)
+    ? selectedSub.oauthMethods.map((method) => (typeof method === 'string' ? method.trim() : '')).filter(Boolean)
+    : []
   const subImportReason = typeof selectedSub?.cliImport?.reason === 'string' ? selectedSub.cliImport.reason : ''
   const selectedOAuth = oauthAttempt && selected && oauthAttempt.agentId === selected.id && ACTIVE_OAUTH_STATUSES.has(oauthAttempt.status)
     ? oauthAttempt
@@ -745,13 +753,24 @@ function AgentPanel({
   const selectedUpdate = selected && updates[selected.id] && typeof updates[selected.id] === 'object' ? updates[selected.id] : null
   const showSelectedUpdate = selectedUpdate !== null && selectedUpdate.state === 'available' && selectedUpdate.supported === true
   const updateVersion = selectedUpdate && typeof selectedUpdate.latest === 'string' ? selectedUpdate.latest : ''
+  const isOnboarding = typeof onVerified === 'function'
   const showModelSelector = Boolean(selected && (selected.installed === true || subConnected))
-  const showContinueFooter = Boolean(
-    !selected
-    || !subSupported
-    || subConnected
-    || (subOAuthMethods.length === 0 && !subCanImport && selected.installed === true),
+  const showImportWarning = Boolean(
+    subSupported
+    && !subConnected
+    && !selectedOAuth
+    && (subImportReason === 'keyring-or-external' || subImportReason === 'api-key-mode'),
   )
+  const hasSelectedUtilityActions = Boolean(
+    (subConnected && subOAuthMethods.length > 0 && !selectedOAuth)
+    || subConnected
+    || showSelectedUpdate
+    || testedId === selected?.id,
+  )
+  const hasSelectedSection = Boolean(
+    selected && (showModelSelector || showImportWarning || selectedOAuth || hasSelectedUtilityActions),
+  )
+  const footerPlan = resolveAgentFooterPlan({ selected, selectedOAuth })
   const modelOptions = (() => {
     const agentModels = agent && Array.isArray(agent.models)
       ? selected.models.filter((model) => typeof model === 'string' && model.trim())
@@ -802,25 +821,27 @@ function AgentPanel({
       </div>
 
       {viewState === 'loading' ? (
-        <div
-          className="omx-agent-grid omx-agent-skeleton-grid"
-          role="status"
-          aria-busy="true"
-          aria-label={t('runtime.scanning')}
-          data-agent-scan-state="loading"
-        >
-          {Array.from({ length: AGENT_SKELETON_COUNT }, (_, index) => (
-            <div key={index} className="omx-agent-skeleton-card" aria-hidden="true">
-              <span className="omx-agent-skeleton-icon" />
-              <span className="omx-agent-skeleton-copy">
-                <span className="omx-agent-skeleton-head">
-                  <span className="omx-agent-skeleton-bar is-title" />
-                  <span className="omx-agent-skeleton-bar is-badge" />
+        <div className="omx-agent-grid-wrap">
+          <div
+            className="omx-agent-grid omx-agent-skeleton-grid"
+            role="status"
+            aria-busy="true"
+            aria-label={t('runtime.scanning')}
+            data-agent-scan-state="loading"
+          >
+            {Array.from({ length: AGENT_SKELETON_COUNT }, (_, index) => (
+              <div key={index} className="omx-agent-skeleton-card" aria-hidden="true">
+                <span className="omx-agent-skeleton-icon" />
+                <span className="omx-agent-skeleton-copy">
+                  <span className="omx-agent-skeleton-head">
+                    <span className="omx-agent-skeleton-bar is-title" />
+                    <span className="omx-agent-skeleton-bar is-badge" />
+                  </span>
+                  <span className="omx-agent-skeleton-bar is-sub" />
                 </span>
-                <span className="omx-agent-skeleton-bar is-sub" />
-              </span>
-            </div>
-          ))}
+              </div>
+            ))}
+          </div>
         </div>
       ) : null}
 
@@ -838,52 +859,78 @@ function AgentPanel({
       ) : null}
 
       {agents.length > 0 ? (
-        <div
-          className={`omx-agent-grid is-loaded${viewState === 'rescanning' ? ' is-scanning' : ''}`}
-          aria-busy={viewState === 'rescanning' ? 'true' : undefined}
-          data-agent-scan-state={viewState}
-        >
-          {agents.map((row) => {
-            const selectable = isAgentSelectable(row)
-            const isSelected = selectedAgent === row.id
-            const badge = agentConnectionBadge(t, row)
-            return (
-              <Button
-                key={row.id}
-                variant="ghost"
-                className={`omx-agent-card ${isSelected ? 'selected' : ''} ${selectable ? '' : 'disabled'}`}
-                disabled={!selectable}
-                aria-pressed={isSelected ? 'true' : 'false'}
-                onClick={() => {
-                  if (!selectable) return
-                  if (row.id !== selectedAgent) {
-                    setAgentModel(row.id === value.runtimeAgentId ? (value.runtimeAgentModel || '') : '')
-                  }
-                  setSelectedAgent(row.id)
-                  setTestedId('')
-                  setError('')
-                  setNotice('')
-                }}
-              >
-                <span className="omx-agent-icon" data-agent-icon={row.id} aria-hidden="true"><AgentBrandIcon id={row.id} name={row.name} /></span>
-                <span className="omx-agent-card-copy">
-                  <span className="omx-agent-card-head">
-                    <span className="omx-agent-name">{row.name}</span>
-                    {badge ? <span className="omx-agent-badge" data-kind={badge.kind}>{badge.label}</span> : null}
+        <div className="omx-agent-grid-wrap">
+          <div
+            className={`omx-agent-grid is-loaded${viewState === 'rescanning' ? ' is-scanning' : ''}`}
+            aria-busy={viewState === 'rescanning' ? 'true' : undefined}
+            data-agent-scan-state={viewState}
+          >
+            {agents.map((row) => {
+              const selectable = isAgentSelectable(row)
+              const isSelected = selectedAgent === row.id
+              const badge = agentConnectionBadge(t, row)
+              return (
+                <Button
+                  key={row.id}
+                  variant="ghost"
+                  className={`omx-agent-card ${isSelected ? 'selected' : ''} ${selectable ? '' : 'disabled'}`}
+                  disabled={!selectable}
+                  aria-pressed={isSelected ? 'true' : 'false'}
+                  onClick={() => {
+                    if (!selectable) return
+                    if (row.id !== selectedAgent) {
+                      setAgentModel(row.id === value.runtimeAgentId ? (value.runtimeAgentModel || '') : '')
+                    }
+                    setSelectedAgent(row.id)
+                    setTestedId('')
+                    setError('')
+                    setNotice('')
+                  }}
+                >
+                  <span className="omx-agent-icon" data-agent-icon={row.id} aria-hidden="true"><AgentBrandIcon id={row.id} name={row.name} /></span>
+                  <span className="omx-agent-card-copy">
+                    <span className="omx-agent-card-head">
+                      <span className="omx-agent-name">{row.name}</span>
+                      {badge ? <span className="omx-agent-badge" data-kind={badge.kind}>{badge.label}</span> : null}
+                    </span>
+                    <span className="omx-agent-version">
+                      {agentCardSubtitle(t, row)}
+                    </span>
                   </span>
-                  <span className="omx-agent-version">
-                    {agentCardSubtitle(t, row)}
-                  </span>
-                </span>
-              </Button>
-            )
-          })}
+                </Button>
+              )
+            })}
+          </div>
         </div>
       ) : null}
 
-      {selected ? (
+      {hasSelectedSection ? (
         <div className="omx-agent-model-section">
-          {subSupported && !subConnected && !selectedOAuth ? (
+          {showModelSelector ? (
+            <>
+              <div className="omx-agent-model-label">
+                <span>{t('runtime.modelLabel')}</span>
+                <span className="omx-agent-model-target">{selected.name}</span>
+                {agentModelSource(selected) ? (
+                  <span className="omx-agent-source" data-source={agentModelSource(selected)}>
+                    {t(agentModelSource(selected) === 'live' ? 'runtime.modelsLive' : 'runtime.modelsPreset')}
+                  </span>
+                ) : null}
+              </div>
+              {agentModelSource(selected) === 'preset' ? (
+                <p className="omx-agent-source-hint">{t('runtime.modelsPresetHint')}</p>
+              ) : null}
+              <DropdownSelect
+                id={`omx-agent-model-${selected.id}`}
+                value={agentModel || ''}
+                options={modelOptions}
+                disabled={busy}
+                onChange={handleModelChange}
+              />
+            </>
+          ) : null}
+
+          {showImportWarning ? (
             <>
               {subImportReason === 'keyring-or-external' ? (
                 <p className="omx-agent-warn" role="status">{t('runtime.cliImportKeyringHint')}</p>
@@ -891,29 +938,6 @@ function AgentPanel({
               {subImportReason === 'api-key-mode' ? (
                 <p className="omx-agent-warn" role="status">{t('runtime.cliImportApiKeyHint')}</p>
               ) : null}
-              <div className="omx-agent-detail-actions">
-                {subCanImport ? (
-                  <Button
-                    variant="primary"
-                    disabled={busy || importingId === selected.id}
-                    onClick={() => { void importCliAuth(selected) }}
-                  >
-                    {importingId === selected.id
-                      ? t('runtime.cliImporting')
-                      : t('runtime.cliImportCta', { name: selected.name })}
-                  </Button>
-                ) : null}
-                {subOAuthMethods.map((method, index) => (
-                  <Button
-                    key={method}
-                    variant={!subCanImport && index === 0 ? 'primary' : 'secondary'}
-                    disabled={busy}
-                    onClick={() => { void startOAuth(selected, method) }}
-                  >
-                    {oauthMethodLabel(t, method, subCanImport && method === 'browser')}
-                  </Button>
-                ))}
-              </div>
             </>
           ) : null}
 
@@ -974,64 +998,89 @@ function AgentPanel({
             </div>
           ) : null}
 
-          {showModelSelector ? (
-            <>
-              <div className="omx-agent-model-label">
-                <span>{t('runtime.modelLabel')}</span>
-                <span className="omx-agent-model-target">{selected.name}</span>
-                {agentModelSource(selected) ? (
-                  <span className="omx-agent-source" data-source={agentModelSource(selected)}>
-                    {t(agentModelSource(selected) === 'live' ? 'runtime.modelsLive' : 'runtime.modelsPreset')}
-                  </span>
-                ) : null}
-              </div>
-              {agentModelSource(selected) === 'preset' ? (
-                <p className="omx-agent-source-hint">{t('runtime.modelsPresetHint')}</p>
+          {hasSelectedUtilityActions ? (
+            <div className="omx-agent-selected-actions">
+              {subConnected && subOAuthMethods.length > 0 && !selectedOAuth ? (
+                <Button variant="secondary" disabled={busy} onClick={() => { void startOAuth(selected, subOAuthMethods[0]) }}>
+                  {t('runtime.oauthReauthCta')}
+                </Button>
               ) : null}
-              <DropdownSelect
-                id={`omx-agent-model-${selected.id}`}
-                value={agentModel || ''}
-                options={modelOptions}
-                disabled={busy}
-                onChange={handleModelChange}
-              />
-            </>
+              {subConnected ? (
+                <Button
+                  variant="ghost"
+                  disabled={busy || disconnectingId === selected.id}
+                  onClick={() => setConfirmDisconnectTarget(selected)}
+                >
+                  {disconnectingId === selected.id ? t('runtime.oauthDisconnecting') : t('runtime.oauthDisconnectCta')}
+                </Button>
+              ) : null}
+              {showSelectedUpdate ? (
+                <Button variant="ghost" disabled={busy || updatingId === selected.id} onClick={(event) => { void updateAgent(event, selected) }}>
+                  {updatingId === selected.id ? t('runtime.cliUpdating') : (updateVersion ? t('runtime.cliUpdateTo', { version: updateVersion }) : t('runtime.cliUpdate'))}
+                </Button>
+              ) : null}
+              {testedId === selected.id ? <span className="omx-status-pass">{t('runtime.programChecked')}</span> : null}
+            </div>
           ) : null}
-
-          <div className="omx-agent-selected-actions">
-            {subConnected && subOAuthMethods.length > 0 && !selectedOAuth ? (
-              <Button variant="secondary" disabled={busy} onClick={() => { void startOAuth(selected, subOAuthMethods[0]) }}>
-                {t('runtime.oauthReauthCta')}
-              </Button>
-            ) : null}
-            {subConnected ? (
-              <Button
-                variant="ghost"
-                disabled={busy || disconnectingId === selected.id}
-                onClick={() => setConfirmDisconnectTarget(selected)}
-              >
-                {disconnectingId === selected.id ? t('runtime.oauthDisconnecting') : t('runtime.oauthDisconnectCta')}
-              </Button>
-            ) : null}
-            {showSelectedUpdate ? (
-              <Button variant="ghost" disabled={busy || updatingId === selected.id} onClick={(event) => { void updateAgent(event, selected) }}>
-                {updatingId === selected.id ? t('runtime.cliUpdating') : (updateVersion ? t('runtime.cliUpdateTo', { version: updateVersion }) : t('runtime.cliUpdate'))}
-              </Button>
-            ) : null}
-            {testedId === selected.id ? <span className="omx-status-pass">{t('runtime.programChecked')}</span> : null}
-          </div>
         </div>
       ) : null}
 
-      {showContinueFooter ? (
-        <div className="omx-agent-footer">
-          <Button
-            variant="primary"
-            disabled={busy || scanning || !selected || (!selected.installed && !subConnected)}
-            onClick={() => { void continueWithAgent() }}
-          >
-            {t('runtime.continue')}
-          </Button>
+      {footerPlan.visible && footerPlan.primary ? (
+        <div
+          className="omx-agent-footer"
+          data-has-selection={selected ? 'true' : 'false'}
+          data-footer-kind={footerPlan.primary.kind}
+        >
+          {footerPlan.secondary.length > 0 ? (
+            <div className="omx-agent-footer-secondary">
+              {footerPlan.secondary.map((action) => (
+                <Button
+                  key={action.method}
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => { void startOAuth(selected, action.method) }}
+                >
+                  {oauthMethodLabel(t, action.method, footerPlan.primary.kind === 'import' && action.method === 'browser')}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+          {footerPlan.primary.kind === 'import' ? (
+            <Button
+              variant="primary"
+              className="omx-agent-footer-primary"
+              data-agent-footer-primary="import"
+              loading={importingId === selected.id}
+              disabled={busy || importingId === selected.id}
+              onClick={() => { void importCliAuth(selected) }}
+            >
+              {importingId === selected.id
+                ? t('runtime.cliImporting')
+                : isOnboarding
+                  ? t('runtime.cliImportContinueCta')
+                  : t('runtime.cliImportCta', { name: selected.name })}
+            </Button>
+          ) : footerPlan.primary.kind === 'oauth' ? (
+            <Button
+              variant="primary"
+              className="omx-agent-footer-primary"
+              data-agent-footer-primary="oauth"
+              disabled={busy}
+              onClick={() => { void startOAuth(selected, footerPlan.primary.method) }}
+            >
+              {oauthPrimaryLabel(t, footerPlan.primary.method, isOnboarding)}
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              className="omx-agent-footer-primary"
+              data-agent-footer-primary="continue"
+              disabled={busy || scanning || !selected || (!selected.installed && !subConnected)}
+              onClick={() => { void continueWithAgent() }}
+            >
+              {t('runtime.continue')}
+            </Button>
+          )}
         </div>
       ) : null}
 

@@ -155,3 +155,53 @@ export function agentCardSubtitle(t, agent) {
   }
   return agentStatusText(t, agent)
 }
+
+/**
+ * Derive the footer CTA arrangement for AgentPanel so a single primary commit
+ * action stays anchored at the bottom-right unless an inline OAuth box owns
+ * the primary flow.
+ * @param {{
+ *   selected?: { installed?: boolean, subscription?: { supported?: boolean, connected?: boolean, oauthMethods?: string[], cliImport?: { importable?: boolean } } } | null,
+ *   selectedOAuth?: object | null,
+ * }} state
+ * @returns {{
+ *   visible: boolean,
+ *   primary: { kind: 'import' | 'continue' } | { kind: 'oauth', method: string } | null,
+ *   secondary: Array<{ kind: 'oauth', method: string }>,
+ * }}
+ */
+export function resolveAgentFooterPlan({ selected, selectedOAuth }) {
+  if (selectedOAuth) {
+    return { visible: false, primary: null, secondary: [] }
+  }
+  const sub = selected && selected.subscription && typeof selected.subscription === 'object'
+    ? selected.subscription
+    : null
+  const subSupported = Boolean(sub && sub.supported === true)
+  const subConnected = Boolean(sub && sub.connected === true)
+  if (!selected || !subSupported || subConnected) {
+    return { visible: true, primary: { kind: 'continue' }, secondary: [] }
+  }
+  const rawMethods = Array.isArray(sub?.oauthMethods) ? sub.oauthMethods : []
+  const methods = []
+  for (const method of rawMethods) {
+    if (typeof method !== 'string') continue
+    const trimmed = method.trim()
+    if (trimmed && !methods.includes(trimmed)) methods.push(trimmed)
+  }
+  if (canImportCliAuth(selected)) {
+    return {
+      visible: true,
+      primary: { kind: 'import' },
+      secondary: methods.map((method) => ({ kind: 'oauth', method })),
+    }
+  }
+  if (methods.length > 0) {
+    return {
+      visible: true,
+      primary: { kind: 'oauth', method: methods[0] },
+      secondary: methods.slice(1).map((method) => ({ kind: 'oauth', method })),
+    }
+  }
+  return { visible: true, primary: { kind: 'continue' }, secondary: [] }
+}

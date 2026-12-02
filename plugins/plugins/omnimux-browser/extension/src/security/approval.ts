@@ -13,6 +13,8 @@ export interface ApprovalPrompt {
   origins: string[]
   /** True only when one stable origin can safely be added to the action allowlist. */
   canTrust: boolean
+  /** True when the user can trust this capability for the current browser session only (never saved permanently). */
+  canTrustSession?: boolean
 }
 
 /** Correlated request delivered to every open side-panel view. */

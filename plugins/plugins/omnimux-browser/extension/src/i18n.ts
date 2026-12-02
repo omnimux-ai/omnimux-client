@@ -1,3 +1,5 @@
+import { safeAddChromeListener, safeGetUiLanguage } from './shared/extension-context.ts'
+
 /** Languages supported by the extension UI. */
 export type UiLocale = 'en' | 'zh'
 
@@ -81,17 +83,11 @@ export function getUiLocale(): UiLocale {
 
   // 1. In browser extension runtime, check chrome.i18n.getUILanguage first
   // which accurately reflects user system / browser UI locale
-  if (typeof chrome !== 'undefined' && chrome.i18n?.getUILanguage) {
-    try {
-      const uiLang = chrome.i18n.getUILanguage()
-      if (uiLang && typeof uiLang === 'string') {
-        const normalized = uiLang.trim().toLowerCase()
-        if (normalized === 'zh' || normalized.startsWith('zh-')) return 'zh'
-        if (normalized === 'en' || normalized.startsWith('en-')) return 'en'
-      }
-    } catch (err) {
-      void err
-    }
+  const uiLang = safeGetUiLanguage()
+  if (uiLang) {
+    const normalized = uiLang.trim().toLowerCase()
+    if (normalized === 'zh' || normalized.startsWith('zh-')) return 'zh'
+    if (normalized === 'en' || normalized.startsWith('en-')) return 'en'
   }
 
   // 2. Primary browser preferred language
@@ -132,13 +128,13 @@ export async function saveUiLocalePreference(value: UiLocalePreference): Promise
 
 /** Watch `chrome.storage.onChanged` for UI locale updates across panel & background worker. */
 export function watchUiLocalePreference(onChange?: (locale: UiLocale) => void): () => void {
-  const onChanged = typeof chrome !== 'undefined' ? chrome.storage?.onChanged : undefined
-  if (onChanged?.addListener === undefined) return () => {}
   const listener = (changes: Record<string, chrome.storage.StorageChange>, areaName: string): void => {
     if (areaName !== 'local' || !(UI_LOCALE_STORAGE_KEY in changes)) return
     setUiLocalePreference(changes[UI_LOCALE_STORAGE_KEY]?.newValue)
     onChange?.(getUiLocale())
   }
-  onChanged.addListener(listener)
-  return () => { onChanged.removeListener?.(listener) }
+  return safeAddChromeListener(
+    () => (typeof chrome !== 'undefined' && chrome !== null ? chrome.storage?.onChanged : undefined),
+    listener,
+  )
 }

@@ -118,6 +118,8 @@ export interface BridgeServerDeps {
   toolTimeoutMs: number
   /** Capabilities to echo in `hello.ok` (negotiated snapshot budgets). */
   caps: BridgeCaps
+  /** Optional observer notified whenever client capabilities change or retract on disconnect. */
+  onCapsChange?: (clientCaps: BridgeCaps | undefined) => void
   /** Seed a followed-page snapshot into a live or deferred Agent session. */
   injectBrowserSnapshot: (sessionId: string, snapshot: string) => void | Promise<void>
   /**
@@ -363,6 +365,11 @@ export class BridgeServer {
     return this.current?.clientCaps
   }
 
+  /** @returns whether the connected extension currently advertises Chrome DevTools support. */
+  devToolsSupported(): boolean {
+    return this.current?.clientCaps?.devTools === true
+  }
+
   /**
    * Subscribe to bridge connection-state changes. The listener receives the
    * new state synchronously; connection replacement (one extension replacing
@@ -396,6 +403,11 @@ export class BridgeServer {
   }
 
   private notifyCapsChange(caps: BridgeCaps | undefined): void {
+    try {
+      this.deps.onCapsChange?.(caps)
+    } catch (error) {
+      console.warn('[bridge-browser] onCapsChange callback failed:', error)
+    }
     for (const listener of [...this.capsListeners]) {
       try {
         listener(caps)
@@ -434,6 +446,7 @@ export class BridgeServer {
         this.promote(ws, remoteAddress, frame.caps)
         return
       }
+      if (this.current?.ws !== ws) return
       this.handleReadyFrame(frame)
     }
     const onClose = (): void => {
@@ -498,6 +511,12 @@ export class BridgeServer {
         break
       case 'tool.result':
         this.settleTool(frame.id, frame.ok, frame.ok ? frame.result : frame.error)
+        break
+      case 'caps.update':
+        if (this.current !== null) {
+          this.current.clientCaps = frame.caps
+          this.notifyCapsChange(frame.caps)
+        }
         break
       case 'pong':
       case 'hello':

@@ -15,6 +15,7 @@ export interface PanelCopy {
     allowOnce: string
     alwaysAllowReads: string
     trustSession: string
+    trustDevToolsSession: string
     readFootnote: string
     actionFootnote: string
   }
@@ -74,6 +75,12 @@ export interface PanelCopy {
     sharingOff: string
     unrestrictedBrowserAccess: string
     unrestrictedBrowserAccessHelp: string
+    devtoolsEnabled: string
+    devtoolsEnabledHelp: string
+    devtoolsWarning: string
+    devtoolsUnsupported: string
+    devtoolsAttached: (tabId?: number) => string
+    devtoolsDetached: string
     language: string
     languageHelp: string
     languageFollowDsh: string
@@ -328,6 +335,7 @@ const EN: PanelCopy = {
     allowOnce: 'Allow once',
     alwaysAllowReads: 'Always allow reads',
     trustSession: 'Trust this domain for this session',
+    trustDevToolsSession: 'Trust developer tools this session',
     readFootnote: 'Esc to deny; you can disable automatic reading in Settings at any time',
     actionFootnote: 'Esc to deny; temporary trust ends when the side panel closes; typed content is never shown',
   },
@@ -358,6 +366,15 @@ const EN: PanelCopy = {
       browser_screenshot: 'Capture screenshot',
       browser_clipboard: 'Use clipboard',
       browser_upload: 'Upload files',
+      browser_devtools_elements: 'Inspect element',
+      browser_devtools_set_element_style: 'Edit element style',
+      browser_devtools_set_element_attribute: 'Edit attribute',
+      browser_console_eval: 'Run page script',
+      browser_console_logs: 'Read console logs',
+      browser_devtools_network: 'Control network capture',
+      browser_devtools_list_requests: 'List network requests',
+      browser_devtools_get_request: 'Inspect request detail',
+      browser_devtools_request_body: 'Read request body',
     },
     overflow: (shown, total) => `${shown.join(' → ')} → ${total - shown.length} more`,
   },
@@ -408,6 +425,12 @@ const EN: PanelCopy = {
     sharingOff: 'Off',
     unrestrictedBrowserAccess: 'Allow unrestricted browser control',
     unrestrictedBrowserAccessHelp: 'Perform actions without confirmation dialogs',
+    devtoolsEnabled: 'Enable Chrome DevTools tools',
+    devtoolsEnabledHelp: 'Off by default. Exposes 9 CDP tools when enabled.',
+    devtoolsWarning: 'High privilege: lets the assistant inspect DOM/CSS, run page JavaScript, and capture network headers/bodies (Chrome shows a debugging bar). Always requires explicit confirmation and is never bypassed by unrestricted access or trusted domains.',
+    devtoolsUnsupported: 'Chrome debugger API is unavailable in this browser build.',
+    devtoolsAttached: (tabId) => tabId === undefined ? 'Debugger attached' : `Debugger attached (tab ${tabId})`,
+    devtoolsDetached: 'Debugger detached',
     language: 'Language',
     languageHelp: 'Panel display language',
     languageFollowDsh: 'Follow DSH Configuration (Auto)',
@@ -675,6 +698,7 @@ const ZH: PanelCopy = {
     allowOnce: '仅允许这一次',
     alwaysAllowReads: '始终允许读取',
     trustSession: '本次会话信任此域',
+    trustDevToolsSession: '本次会话允许开发者工具',
     readFootnote: 'Esc 拒绝，可随时在设置中关闭自动读取',
     actionFootnote: 'Esc 拒绝，关闭侧栏后临时信任失效，输入内容不会显示',
   },
@@ -705,6 +729,15 @@ const ZH: PanelCopy = {
       browser_screenshot: '截取屏幕',
       browser_clipboard: '读写剪贴板',
       browser_upload: '上传本地文件',
+      browser_devtools_elements: '检查页面元素',
+      browser_devtools_set_element_style: '修改元素样式',
+      browser_devtools_set_element_attribute: '读写元素属性',
+      browser_console_eval: '执行页面脚本',
+      browser_console_logs: '读取控制台日志',
+      browser_devtools_network: '控制网络抓包',
+      browser_devtools_list_requests: '查看网络请求',
+      browser_devtools_get_request: '检查请求详情',
+      browser_devtools_request_body: '读取请求正文',
     },
     overflow: (shown, total) => `${shown.join(' → ')} 等${total}个工具`,
   },
@@ -755,6 +788,12 @@ const ZH: PanelCopy = {
     sharingOff: '关闭',
     unrestrictedBrowserAccess: '允许模型完全控制浏览器',
     unrestrictedBrowserAccessHelp: '无需弹窗二次确认即可操作网页与标签页',
+    devtoolsEnabled: '启用浏览器开发者工具',
+    devtoolsEnabledHelp: '默认关闭；手动开启后才会向助手注册 9 项 CDP 调试工具',
+    devtoolsWarning: '高权限提示：开启后模型可检查 DOM 与样式、在页面执行 JS 表达式并捕获网络请求头与响应体（浏览器会显示调试提示栏）；完整控制开关与免确认域名白名单均不放行本组操作。',
+    devtoolsUnsupported: '当前浏览器构建不支持 Chrome debugger 接口。',
+    devtoolsAttached: (tabId) => tabId === undefined ? '调试器已附加' : `调试器已附加（标签页 ${tabId}）`,
+    devtoolsDetached: '调试器未附加',
     language: '界面语言',
     languageHelp: '侧边栏界面显示语言',
     languageFollowDsh: '跟随 DSH 运行时配置（自动）',
