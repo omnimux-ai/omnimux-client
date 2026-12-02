@@ -50,7 +50,7 @@ export async function createBotRuntime(ctx) {
 
 async function mountRuntime(ctx, domain) {
   const rawInitial = domain.global.get()
-  const wasV1 = rawInitial?.mainBotIds === undefined
+  const wasV1 = !Array.isArray(rawInitial?.mainBotIds)
   let state = migrateStateV1ToV2(rawInitial, {
     resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
   })
@@ -140,6 +140,15 @@ async function mountRuntime(ctx, domain) {
     await persistNextState(next, { attachSessionId: sessionId })
   }
 
+  const completedReceipts = new Map()
+  function serialize(work) {
+    const queued = chain.then(() => work())
+    // A detached caller does not cancel a reservation, and a rejected mutation
+    // must not poison the admission chain for later callers.
+    chain = queued.then(() => undefined, () => undefined)
+    return queued
+  }
+
   const runtimeConfig = createRuntimeConfig(ctx, {
     getState: () => state,
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
@@ -160,6 +169,11 @@ async function mountRuntime(ctx, domain) {
     provisionSession,
     deliverMessage: ({ sessionId, requestId, text }) => deliver(ctx, { sessionId, requestId, text, recover: false }, runnerSignal),
     mintId: mint,
+    onBotDeleted(deletedBotId) {
+      for (const [k, entry] of completedReceipts) {
+        if (entry?.botId === deletedBotId) completedReceipts.delete(k)
+      }
+    },
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
 
@@ -242,8 +256,13 @@ async function mountRuntime(ctx, domain) {
     }
 
     if (input.action === 'createBot' && hasV2CreateFields(input)) {
-      const created = await roster.createBot(input, { actor: 'user' })
-      return { botId: created.id, sessionId: created.sessionId }
+      const created = await roster.createBot(input, {
+        actor: 'user',
+        operation: { key, fingerprint },
+      })
+      const out = { botId: created.id, sessionId: created.sessionId }
+      completedReceipts.set(key, { fingerprint, botId: created.id, result: out })
+      return out
     }
 
     if (!operation) {
@@ -320,8 +339,6 @@ async function mountRuntime(ctx, domain) {
     return post(key, operation, input.text)
   }
 
-  const completedReceipts = new Map()
-
   async function execute(input, signal, sourceAgent) {
     if (closing || quarantined) throw new BotError('unavailable', 'The Bot runtime is unavailable.')
     signal?.throwIfAborted()
@@ -363,7 +380,7 @@ async function mountRuntime(ctx, domain) {
       case 'updateBot': {
         const updated = await roster.updateBot(input, { actor })
         const out = { bot: structuredClone(updated) }
-        completedReceipts.set(key, { fingerprint, result: out })
+        completedReceipts.set(key, { fingerprint, botId: updated.id, result: out })
         return out
       }
       case 'deleteBot': {
@@ -374,7 +391,16 @@ async function mountRuntime(ctx, domain) {
       case 'setMain': {
         const mainBotIds = await roster.setMain(input.botId, input.main, { primary: input.primary, replace: input.replace })
         const out = { mainBotIds }
-        completedReceipts.set(key, { fingerprint, result: out })
+        completedReceipts.set(key, { fingerprint, botId: input.botId, result: out })
+        return out
+      }
+      case 'stopBot': {
+        const out = await roster.stopBot(input.botId, {
+          taskId: input.taskId,
+          reason: input.reason,
+          actorId: actor,
+        })
+        completedReceipts.set(key, { fingerprint, botId: out.botId, result: out })
         return out
       }
       case 'saveSection': {
@@ -397,7 +423,7 @@ async function mountRuntime(ctx, domain) {
       case 'setFlags': {
         const updated = await roster.setFlags(input.botId, input)
         const out = { bot: structuredClone(updated) }
-        completedReceipts.set(key, { fingerprint, result: out })
+        completedReceipts.set(key, { fingerprint, botId: updated.id, result: out })
         return out
       }
     }
@@ -405,15 +431,20 @@ async function mountRuntime(ctx, domain) {
 
   async function run(input, signal, sourceAgent) {
     const parsed = parseInput(input)
-    const queued = chain.then(() => execute(parsed, signal, sourceAgent))
-    // A detached caller does not cancel a reservation, and a rejected mutation
-    // must not poison the admission chain for later callers.
-    chain = queued.then(() => undefined, () => undefined)
+    const queued = serialize(() => execute(parsed, signal, sourceAgent))
     try {
       return await queued
     } catch (cause) {
       if (cause instanceof BotError || (signal?.aborted && cause === signal.reason)) throw cause
       throw new BotError('unavailable', 'The Bot session operation failed.', { cause })
+    }
+  }
+
+  function decodePathParam(raw) {
+    try {
+      return decodeURIComponent(raw)
+    } catch (cause) {
+      throw new BotError('invalid', 'Malformed URL path parameter.', { cause })
     }
   }
 
@@ -462,18 +493,24 @@ async function mountRuntime(ctx, domain) {
     }
     const botMatch = /^bots\/([^/]+)$/.exec(cleanSubpath)
     if (botMatch && method === 'PATCH') {
-      return run({ ...(body ?? {}), action: 'updateBot', botId: decodeURIComponent(botMatch[1]), requestId }, signal)
+      return run({ ...(body ?? {}), action: 'updateBot', botId: decodePathParam(botMatch[1]), requestId }, signal)
     }
     if (botMatch && method === 'DELETE') {
-      return run({ action: 'deleteBot', botId: decodeURIComponent(botMatch[1]), requestId }, signal)
+      return run({ action: 'deleteBot', botId: decodePathParam(botMatch[1]), requestId }, signal)
     }
     const mainMatch = /^bots\/([^/]+)\/main$/.exec(cleanSubpath)
     if (mainMatch && method === 'POST') {
-      return run({ ...(body ?? {}), action: 'setMain', botId: decodeURIComponent(mainMatch[1]), requestId }, signal)
+      return run({ ...(body ?? {}), action: 'setMain', botId: decodePathParam(mainMatch[1]), requestId }, signal)
     }
     const stopMatch = /^bots\/([^/]+)\/stop$/.exec(cleanSubpath)
     if (stopMatch && method === 'POST') {
-      return roster.stopBot(decodeURIComponent(stopMatch[1]), { ...(body ?? {}), actorId: 'user' })
+      return run({
+        action: 'stopBot',
+        botId: decodePathParam(stopMatch[1]),
+        ...(body?.taskId !== undefined ? { taskId: body.taskId } : {}),
+        ...(body?.reason !== undefined ? { reason: body.reason } : {}),
+        requestId,
+      }, signal)
     }
     if (method === 'POST' && cleanSubpath === 'sections') {
       return run({ ...(body ?? {}), action: 'saveSection', requestId }, signal)
@@ -483,10 +520,10 @@ async function mountRuntime(ctx, domain) {
     }
     const secMatch = /^sections\/([^/]+)$/.exec(cleanSubpath)
     if (secMatch && method === 'PATCH') {
-      return run({ ...(body ?? {}), action: 'saveSection', id: decodeURIComponent(secMatch[1]), requestId }, signal)
+      return run({ ...(body ?? {}), action: 'saveSection', id: decodePathParam(secMatch[1]), requestId }, signal)
     }
     if (secMatch && method === 'DELETE') {
-      return run({ action: 'deleteSection', id: decodeURIComponent(secMatch[1]), requestId }, signal)
+      return run({ action: 'deleteSection', id: decodePathParam(secMatch[1]), requestId }, signal)
     }
     return undefined
   }
@@ -515,10 +552,22 @@ async function mountRuntime(ctx, domain) {
     isMain: botId => roster.isMain(botId),
     extraDirsOfSession: extraFolders.extraDirsOfSession,
   })
+  const serializedRoster = Object.freeze({
+    ...roster,
+    createBot: (input, opts) => serialize(() => roster.createBot(input, opts)),
+    updateBot: (input, opts) => serialize(() => roster.updateBot(input, opts)),
+    deleteBot: botId => serialize(() => roster.deleteBot(botId)),
+    setMain: (botId, enabled, opts) => serialize(() => roster.setMain(botId, enabled, opts)),
+    stopBot: (botId, opts) => serialize(() => roster.stopBot(botId, opts)),
+    saveSection: input => serialize(() => roster.saveSection(input)),
+    deleteSection: id => serialize(() => roster.deleteSection(id)),
+    reorderSections: ids => serialize(() => roster.reorderSections(ids)),
+    setFlags: (botId, input) => serialize(() => roster.setFlags(botId, input)),
+  })
   const teamTools = mountBotTeamTools(ctx, {
     getState: () => state,
     ownerOf: sessionId => owned.get(sessionId),
-    roster,
+    roster: serializedRoster,
     runtimeConfig,
     extraFolders,
     getTeamDir,
@@ -527,6 +576,7 @@ async function mountRuntime(ctx, domain) {
   const scopes = mountBotAgentScopes(ctx, sessionId => owned.get(sessionId), run, {
     isMain: botId => roster.isMain(botId),
     useGlobalPrompts: prompts.globalRegistered,
+    extraFolders,
   })
 
   return {

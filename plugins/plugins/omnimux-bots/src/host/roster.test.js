@@ -142,3 +142,69 @@ test('sections CRUD and stopBot via agent.cancel work cleanly', async t => {
   assert.deepEqual(stopRes.stoppedSessionIds, [worker.sessionId])
   assert.ok(f.calls.some(([kind, sid, opts]) => kind === 'agentCancel' && sid === worker.sessionId && opts.reason === 'omnimux-bots/stopped'))
 })
+
+test('roster.updateBot truncates >40-char name before holdName so concurrent createBot collides cleanly', async t => {
+  const f = makeRosterFixture(t)
+  const bot1 = await f.roster.createBot({ name: 'Alpha', workspaceId: 'ws-team' })
+  let releaseCreate
+  const createEntered = new Promise(resolve => {
+    const slowRoster = createRosterService(f.ctx, {
+      getState: f.getState,
+      commitState: async (next) => {
+        // emulate commitState inside f
+        await f.roster.setMain(bot1.id, true).catch(() => {})
+      },
+      runtimeConfig: createRuntimeConfig(f.ctx, { getState: f.getState }),
+      getTeamDir: () => f.teamDir,
+      getDataRoots: () => [f.dshHome],
+      provisionSession: () => new Promise(done => {
+        releaseCreate = done
+        resolve()
+      }),
+      mintId: p => `${p}-slow`,
+    })
+    f.slowRoster = slowRoster
+  })
+
+  const longA = `${'a'.repeat(40)}1`
+  const longB = `${'a'.repeat(40)}2`
+  const creating = f.slowRoster.createBot({ name: longA, workspaceId: 'ws-team' })
+  await createEntered
+  await assert.rejects(
+    () => f.slowRoster.updateBot({ botId: bot1.id, name: longB }),
+    { code: 'conflict' },
+  )
+  releaseCreate()
+  await creating.catch(() => {})
+})
+
+test('roster persists appliedModel/appliedEffort/sessionModelSelections and clears them when model is cleared', async t => {
+  const f = makeRosterFixture(t)
+  const created = await f.roster.createBot({
+    name: 'ModelBot',
+    workspaceId: 'ws-team',
+    model: 'deepseek/deepseek-chat',
+    effort: 'high',
+  })
+  assert.equal(f.getState().bots[created.id].appliedModel, 'deepseek/deepseek-chat')
+  assert.equal(f.getState().bots[created.id].appliedEffort, 'high')
+  assert.equal(f.getState().sessionModelSelections[created.sessionId]?.resolved?.provider, 'deepseek')
+  assert.equal(f.getState().sessionModelSelections[created.sessionId]?.resolved?.model, 'deepseek-chat')
+  assert.equal(f.getState().sessionModelSelections[created.sessionId]?.resolved?.reasoningEffort, 'high')
+
+  await f.roster.updateBot({ botId: created.id, model: null })
+  assert.equal(f.getState().bots[created.id].model, undefined)
+  assert.equal(f.getState().bots[created.id].appliedModel, undefined)
+  assert.equal(f.getState().bots[created.id].appliedEffort, undefined)
+})
+
+test('roster rejects private Bot overlapping existing workspaceId-only Bot', async t => {
+  const f = makeRosterFixture(t)
+  await f.roster.createBot({ name: 'WsBot', workspaceId: 'ws-team' })
+  const privSub = join(f.teamDir, 'priv-sub')
+  mkdirSync(privSub, { recursive: true })
+  await assert.rejects(
+    () => f.roster.createBot({ name: 'PrivInWs', workDir: privSub, private: true }),
+    { code: 'conflict' },
+  )
+})

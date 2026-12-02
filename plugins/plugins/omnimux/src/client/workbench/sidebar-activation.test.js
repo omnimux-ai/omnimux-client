@@ -456,4 +456,15 @@ test('resolveFixedRailState maps Home, Split, Product Stage, Official Panel, and
     activeMoreItemId: null,
     isSplit: false,
   })
+
+  const botRoomActiveTabState = resolveFixedRailState({
+    verdict: { winner: 'none', reason: 'tab-has-no-rail-row' },
+    signals: { panelExpanded: true, conversationVisible: false, activeTabKey: 'omnimux-bots:room' },
+  })
+  assert.deepEqual(botRoomActiveTabState, {
+    railId: 'home',
+    view: 'home',
+    activeMoreItemId: null,
+    isSplit: false,
+  })
 })

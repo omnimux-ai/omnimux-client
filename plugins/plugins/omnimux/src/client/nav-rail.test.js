@@ -1384,6 +1384,11 @@ describe('nav-rail 固定左侧导航轨', () => {
       doc.body.appendChild(roomPanel)
       assert.equal(computeCurrentNavRailState(doc).view, 'home')
 
+      // DOM fallback path with data-global-panel="true" + data-panel-id="omnimux-bots:room" also returns home
+      roomPanel.setAttribute('data-global-panel', 'true')
+      roomPanel.setAttribute('data-panel-id', 'omnimux-bots:room')
+      assert.equal(computeCurrentNavRailState(doc).view, 'home')
+
       // activateHomeView does not call selectPanel(null) when omnimux-bots:room is active
       currentPanel = 'omnimux-bots:room'
       const result = activateHomeView(doc)

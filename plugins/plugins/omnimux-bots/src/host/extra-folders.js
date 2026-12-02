@@ -35,7 +35,14 @@ export function fileTargetsOf(name, args) {
 
 export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDataRoots } = {}) {
   const escalating = new Map()
+  const rootDisposers = new Map()
   const callKey = (sessionId, callId) => `${sessionId}\n${callId}`
+
+  function sessionKeyOf(sessionOrId) {
+    if (!sessionOrId) return undefined
+    if (typeof sessionOrId === 'string') return sessionOrId
+    return sessionOrId.id ?? sessionOrId.header?.id ?? sessionOrId
+  }
 
   function extraDirsOfSession(sessionId) {
     const owner = ownerOf?.(sessionId)
@@ -46,14 +53,34 @@ export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDat
       .slice(0, MAX_EXTRA_DIRS)
   }
 
-  function registerWritableRoots(session, dirs) {
+  function clearWritableRoots(sessionOrId) {
+    const key = sessionKeyOf(sessionOrId)
+    if (!key) return
+    const prev = rootDisposers.get(key)
+    if (!prev) return
+    rootDisposers.delete(key)
+    for (const dispose of prev.reverse()) {
+      try { dispose?.() } catch (err) { ctx.logger?.warn?.('omnimux-bots: failed to dispose writable root', err) }
+    }
+  }
+
+  function syncWritableRoots(session, dirs) {
+    const key = sessionKeyOf(session)
+    if (!key) return []
+    clearWritableRoots(key)
+    const owner = ownerOf?.(key)
+    if (owner?.bot?.private === true) return []
     const policy = ctx.get?.('sandboxPolicy')
     if (!session || typeof policy?.registerWritableRoot !== 'function') return []
     const disposers = []
     for (const dir of dirs ?? []) {
       if (typeof dir === 'string' && dir) {
-        disposers.push(policy.registerWritableRoot(session, dir))
+        const dispose = policy.registerWritableRoot(session, dir)
+        if (typeof dispose === 'function') disposers.push(dispose)
       }
+    }
+    if (disposers.length > 0) {
+      rootDisposers.set(key, disposers)
     }
     return disposers
   }
@@ -124,10 +151,18 @@ export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDat
     for (const target of call.targets) {
       let resolvedPath
       if (typeof fsSvc?.resolve === 'function' && typeof fsSvc.processPath === 'function' && typeof fsSvc.processPathFromHostPath === 'function') {
-        resolvedPath = fsSvc.processPath(await fsSvc.resolve(target, { cwd: base }))
-        if (fsSvc.processPathFromHostPath(resolvedPath) !== resolvedPath) return false
+        try {
+          resolvedPath = fsSvc.processPath(await fsSvc.resolve(target, { cwd: base }))
+          if (fsSvc.processPathFromHostPath(resolvedPath) !== resolvedPath) return false
+        } catch {
+          return false
+        }
       } else {
-        resolvedPath = await realBeyond(resolve(base, target))
+        try {
+          resolvedPath = await realBeyond(resolve(base, target))
+        } catch {
+          return false
+        }
       }
       if (!roots.some(root => within(resolvedPath, root))) return false
       if (await isGuardedDataDir(resolvedPath, { dataRoots, teamDir: getTeamDir?.() })) return false
@@ -138,6 +173,7 @@ export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDat
           bots: state?.bots ?? {},
           privateArchives: state?.privateArchives ?? [],
           excludeBotId: owner.bot.id,
+          resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
         })
       } catch {
         return false
@@ -177,14 +213,26 @@ export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDat
     }, { prepend: true })
     : () => {}
 
+  const offAgentDisposed = typeof ctx.on === 'function'
+    ? ctx.on('agent/disposed', ({ agent }) => {
+      clearWritableRoots(agent?.session ?? agent?.id)
+    })
+    : () => {}
+
   return {
     extraDirsOfSession,
-    registerWritableRoots,
+    syncWritableRoots,
+    clearWritableRoots,
+    registerWritableRoots: syncWritableRoots,
     approveFolder,
     approveExtraDirs,
     close() {
+      offAgentDisposed()
       offApprovalRequest()
       offToolsExecute()
+      for (const key of [...rootDisposers.keys()]) {
+        clearWritableRoots(key)
+      }
       escalating.clear()
     },
   }

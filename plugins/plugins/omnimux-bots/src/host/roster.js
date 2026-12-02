@@ -7,7 +7,7 @@ import {
   SECTION_COLORS,
   SECTION_NAME_MAX,
 } from '../protocol.js'
-import { ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
+import { foregroundAddress, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
 import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, unquote } from './folders.js'
 import { BotError, findBot } from './state.js'
 
@@ -32,9 +32,11 @@ export function createRosterService(ctx, {
   provisionSession,
   deliverMessage,
   mintId,
+  onBotDeleted,
   warn = (msg, err) => ctx.logger?.warn?.(msg, err),
 } = {}) {
   const heldNames = new Set()
+  const resolveWorkspacePath = id => ctx.workspaceRegistry?.get?.(id)?.path
 
   function findBotByName(name) {
     const key = normalizeName(name)
@@ -113,6 +115,7 @@ export function createRosterService(ctx, {
           rooms: state.rooms,
           privateArchives: state.privateArchives,
           excludeBotId,
+          resolveWorkspacePath,
         })
       }
     }
@@ -130,13 +133,14 @@ export function createRosterService(ctx, {
           rooms: state.rooms,
           privateArchives: state.privateArchives,
           excludeBotId,
+          resolveWorkspacePath,
         })
       }
     }
     return { cleanedWorkDir, cleanedExtras }
   }
 
-  async function createBot(input, { actor = 'user' } = {}) {
+  async function createBot(input, { actor = 'user', operation } = {}) {
     runtimeConfig.assertUserOnlyConfigPatch(input, actor)
     const cleanName = String(input.name ?? '').trim().slice(0, BOT_NAME_MAX)
     if (!cleanName) throw new BotError('invalid', 'Bot name cannot be empty.')
@@ -174,7 +178,7 @@ export function createRosterService(ctx, {
         isPrivate,
       })
       const workspaceDir = input.workspaceId
-        ? ctx.workspaceRegistry?.get?.(input.workspaceId)?.path
+        ? resolveWorkspacePath(input.workspaceId)
         : undefined
       if (workspaceDir) {
         await checkDirectoryOverlap({
@@ -183,6 +187,7 @@ export function createRosterService(ctx, {
           bots: getState().bots,
           rooms: getState().rooms,
           privateArchives: getState().privateArchives,
+          resolveWorkspacePath,
         })
       }
 
@@ -196,7 +201,7 @@ export function createRosterService(ctx, {
         agentPreset: presetId,
       })
 
-      const state = getState()
+      const preModelState = getState()
       const hasV2Metadata = input.role !== undefined
         || input.instructions !== undefined
         || input.color !== undefined
@@ -214,9 +219,6 @@ export function createRosterService(ctx, {
         || input.brief !== undefined
         || input.main !== undefined
 
-      const resolvedSectionId = !isPrivate
-        ? resolveSectionInput(state, { section: input.section, sectionId: input.sectionId })
-        : undefined
       const color = isValidColor(currentColor(input.color)) ? currentColor(input.color) : undefined
 
       const nextBot = {
@@ -236,11 +238,30 @@ export function createRosterService(ctx, {
         ...(presetId ? { agentPreset: presetId } : {}),
         ...(permission ? { permission } : {}),
         ...(cleanedExtras && cleanedExtras.length > 0 ? { extraDirs: cleanedExtras } : {}),
-        ...(resolvedSectionId ? { sectionId: resolvedSectionId } : {}),
         ...(isPrivate ? { private: true } : {}),
         ...(input.createdBy !== undefined ? { createdBy: input.createdBy } : {}),
         ...(hasV2Metadata ? { createdAt: Date.now() } : {}),
       }
+
+      const pendingSelections = { ...(preModelState.sessionModelSelections ?? {}) }
+      if (modelRef) {
+        await runtimeConfig.applyBotModel(nextBot, {
+          sessions: [sessionId],
+          sessionModelSelections: pendingSelections,
+        }).catch(err => warn('omnimux-bots: applyBotModel failed', err))
+      }
+
+      // Re-read state immediately before committing after all async awaits
+      const state = getState()
+      if (findBotByName(cleanName)) {
+        throw new BotError('conflict', `A Bot named "${cleanName}" already exists.`)
+      }
+      const nextSections = structuredClone(state.sections ?? [])
+      const workingState = { ...state, sections: nextSections }
+      const resolvedSectionId = !isPrivate
+        ? resolveSectionInput(workingState, { section: input.section, sectionId: input.sectionId })
+        : undefined
+      if (resolvedSectionId) nextBot.sectionId = resolvedSectionId
 
       const nextMainIds = [...(state.mainBotIds ?? [])]
       const hasNonPrivateMain = nextMainIds.some(id => state.bots[id] && state.bots[id].private !== true)
@@ -248,22 +269,33 @@ export function createRosterService(ctx, {
         if (!nextMainIds.includes(botId)) nextMainIds.push(botId)
       }
 
+      const nextOperations = { ...(state.operations ?? {}) }
+      if (operation?.key && operation?.fingerprint) {
+        nextOperations[operation.key] = {
+          action: 'createBot',
+          fingerprint: operation.fingerprint,
+          botId,
+          logicalAddress: foregroundAddress(botId),
+          sessionId,
+          stage: 'complete',
+        }
+      }
+
       const nextState = {
-        ...state,
+        ...workingState,
         bots: { ...state.bots, [botId]: nextBot },
         mainBotIds: nextMainIds,
+        operations: nextOperations,
+        sessionModelSelections: { ...(state.sessionModelSelections ?? {}), ...pendingSelections },
       }
       await commitState(nextState, { sessionId })
 
-      if (modelRef) {
-        await runtimeConfig.applyBotModel(nextBot, { sessions: [sessionId] }).catch(err => warn('omnimux-bots: applyBotModel failed', err))
-      }
       if (permission) {
         await runtimeConfig.applyPermission(nextBot, sessionId).catch(err => warn('omnimux-bots: applyPermission failed', err))
       }
       if (cleanedExtras?.length) {
-        const session = ctx.sessions?.get?.(sessionId)
-        extraFolders?.registerWritableRoots?.(session, cleanedExtras)
+        const session = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session
+        extraFolders?.syncWritableRoots?.(session, cleanedExtras)
       }
 
       if (typeof input.brief === 'string' && input.brief.trim() !== '') {
@@ -302,14 +334,18 @@ export function createRosterService(ctx, {
       throw new BotError('forbidden', 'A Main Bot cannot be made private; demote it first.')
     }
 
+    let candidateName
+    if (input.name !== undefined) {
+      candidateName = String(input.name).trim().slice(0, BOT_NAME_MAX)
+      if (!candidateName) throw new BotError('invalid', 'Bot name cannot be empty.')
+    }
+
     const performUpdate = async () => {
       const currentState = getState()
       const target = findBot(currentState, input.botId)
 
       let nextName = target.name
-      if (input.name !== undefined) {
-        const candidateName = String(input.name).trim().slice(0, BOT_NAME_MAX)
-        if (!candidateName) throw new BotError('invalid', 'Bot name cannot be empty.')
+      if (candidateName !== undefined) {
         const clash = findBotByName(candidateName)
         if (clash && clash.id !== target.id) {
           throw new BotError('conflict', `A Bot named "${candidateName}" already exists.`)
@@ -330,7 +366,7 @@ export function createRosterService(ctx, {
           ? null
           : await runtimeConfig.resolveModel(input.model)
       }
-      const effortRef = modelRef === undefined ? (target.model ?? target.appliedModel) : (modelRef ?? target.appliedModel)
+      const effortRef = modelRef === undefined ? (target.model ?? target.appliedModel) : modelRef
       if (input.effort !== undefined && input.effort !== null && input.effort !== '' && !effortRef) {
         throw new BotError('invalid', 'Pick a model before choosing a thinking level.')
       }
@@ -346,8 +382,57 @@ export function createRosterService(ctx, {
         isPrivate: nextPrivate,
         excludeBotId: target.id,
       })
+      if (nextPrivate && !effectiveWorkDir && target.workspaceId) {
+        const wsDir = resolveWorkspacePath(target.workspaceId)
+        if (wsDir) {
+          await checkDirectoryOverlap({
+            dir: wsDir,
+            isPrivate: true,
+            bots: getState().bots,
+            rooms: getState().rooms,
+            privateArchives: getState().privateArchives,
+            excludeBotId: target.id,
+            resolveWorkspacePath,
+          })
+        }
+      }
 
-      const updatedBot = { ...target, name: nextName }
+      let modelResult
+      if (input.model !== undefined || input.effort !== undefined) {
+        const modelTarget = { ...target }
+        if (input.model !== undefined) {
+          if (modelRef === null) {
+            delete modelTarget.model
+            delete modelTarget.appliedModel
+            delete modelTarget.appliedEffort
+            if (input.effort === undefined) delete modelTarget.effort
+          } else {
+            modelTarget.model = modelRef
+          }
+        }
+        if (input.effort !== undefined) {
+          if (effortId === null) delete modelTarget.effort
+          else modelTarget.effort = effortId
+        }
+        modelResult = await runtimeConfig.applyBotModel(modelTarget, {
+          sessions: ownChatSessions(target),
+        }).catch((err) => {
+          warn('omnimux-bots: applyBotModel failed', err)
+          return undefined
+        })
+      }
+
+      // Re-read state immediately before committing after all async awaits
+      const latestState = getState()
+      const latestTarget = findBot(latestState, input.botId)
+      if (candidateName !== undefined) {
+        const clash = findBotByName(candidateName)
+        if (clash && clash.id !== latestTarget.id) {
+          throw new BotError('conflict', `A Bot named "${candidateName}" already exists.`)
+        }
+      }
+
+      const updatedBot = { ...latestTarget, name: candidateName !== undefined ? candidateName : latestTarget.name }
       if (input.role !== undefined) updatedBot.role = String(input.role).trim().slice(0, BOT_ROLE_MAX)
       if (input.instructions !== undefined) updatedBot.instructions = String(input.instructions).trim()
       if (input.color !== undefined) {
@@ -360,12 +445,26 @@ export function createRosterService(ctx, {
         else updatedBot.avatar = input.avatar
       }
       if (input.model !== undefined) {
-        if (modelRef === null) delete updatedBot.model
-        else updatedBot.model = modelRef
+        if (modelRef === null) {
+          delete updatedBot.model
+          delete updatedBot.appliedModel
+          delete updatedBot.appliedEffort
+          if (input.effort === undefined) delete updatedBot.effort
+        } else {
+          updatedBot.model = modelRef
+        }
       }
       if (input.effort !== undefined) {
         if (effortId === null) delete updatedBot.effort
         else updatedBot.effort = effortId
+      }
+      if (modelResult?.cleared) {
+        delete updatedBot.appliedModel
+        delete updatedBot.appliedEffort
+      } else if (modelResult?.appliedModel) {
+        updatedBot.appliedModel = modelResult.appliedModel
+        if (modelResult.appliedEffort) updatedBot.appliedEffort = modelResult.appliedEffort
+        else delete updatedBot.appliedEffort
       }
       if (presetId !== undefined) {
         if (presetId === null) delete updatedBot.agentPreset
@@ -385,8 +484,15 @@ export function createRosterService(ctx, {
         else updatedBot.extraDirs = cleanedExtras
       }
 
-      const nextSections = structuredClone(currentState.sections ?? [])
-      const workingState = { ...currentState, sections: nextSections }
+      const nextSections = structuredClone(latestState.sections ?? [])
+      const nextSelections = { ...(latestState.sessionModelSelections ?? {}) }
+      if (modelResult?.clearedSessionIds) {
+        for (const sid of modelResult.clearedSessionIds) delete nextSelections[sid]
+      }
+      if (modelResult?.selections) {
+        Object.assign(nextSelections, modelResult.selections)
+      }
+      const workingState = { ...latestState, sections: nextSections, sessionModelSelections: nextSelections }
       if (input.section !== undefined || input.sectionId !== undefined) {
         const secId = resolveSectionInput(workingState, { section: input.section, sectionId: input.sectionId })
         if (secId === null || secId === undefined) delete updatedBot.sectionId
@@ -394,33 +500,30 @@ export function createRosterService(ctx, {
       }
       if (typeof input.pinned === 'boolean') updatedBot.pinned = input.pinned
       if (typeof input.hidden === 'boolean') {
-        if (input.hidden && isMain(target.id)) throw new BotError('conflict', 'A Main Bot cannot be hidden.')
+        if (input.hidden && isMain(latestTarget.id)) throw new BotError('conflict', 'A Main Bot cannot be hidden.')
         updatedBot.hidden = input.hidden
       }
 
       await commitState({
         ...workingState,
-        bots: { ...workingState.bots, [target.id]: updatedBot },
+        bots: { ...workingState.bots, [latestTarget.id]: updatedBot },
       })
 
-      if (nextName !== target.name) {
-        await ctx.sessionController?.rename?.({ sessionId: target.sessionId, title: nextName }).catch(() => {})
-      }
-      if (input.model !== undefined || input.effort !== undefined) {
-        await runtimeConfig.applyBotModel(updatedBot).catch(err => warn('omnimux-bots: applyBotModel failed', err))
+      if (updatedBot.name !== latestTarget.name) {
+        await ctx.sessionController?.rename?.({ sessionId: latestTarget.sessionId, title: updatedBot.name }).catch(() => {})
       }
       if (permission !== undefined) {
         await runtimeConfig.applyPermission(updatedBot, updatedBot.sessionId).catch(err => warn('omnimux-bots: applyPermission failed', err))
       }
-      if (input.extraDirs !== undefined && updatedBot.extraDirs?.length) {
-        const session = ctx.sessions?.get?.(updatedBot.sessionId)
-        extraFolders?.registerWritableRoots?.(session, updatedBot.extraDirs)
+      if (input.extraDirs !== undefined) {
+        const session = ctx.sessions?.get?.(updatedBot.sessionId) ?? ctx.agents?.get?.(updatedBot.sessionId)?.session
+        extraFolders?.syncWritableRoots?.(session, updatedBot.extraDirs ?? [])
       }
       return updatedBot
     }
 
-    if (input.name !== undefined && normalizeName(input.name) !== normalizeName(bot.name)) {
-      return holdName(input.name, performUpdate)
+    if (candidateName !== undefined && normalizeName(candidateName) !== normalizeName(bot.name)) {
+      return holdName(candidateName, performUpdate)
     }
     return performUpdate()
   }
@@ -460,7 +563,6 @@ export function createRosterService(ctx, {
   }
 
   async function stopBot(botId, { taskId, reason, actorId } = {}) {
-    const state = getState()
     const bot = resolveBotRef(botId)
     if (actorId !== undefined && actorId !== 'user') {
       if (!isMain(actorId)) throw new BotError('forbidden', 'Only a Main Bot can stop other Bots.')
@@ -469,22 +571,13 @@ export function createRosterService(ctx, {
     }
 
     let targets = []
-    let updatedBot = bot
     if (taskId) {
       const task = (bot.tasks ?? []).find(t => t.id === taskId)
       if (!task) throw new BotError('not-found', `Task "${taskId}" not found for ${bot.name}.`)
       targets = [task.sessionId]
-      updatedBot = {
-        ...bot,
-        tasks: bot.tasks.map(t => (t.id === taskId ? { ...t, status: 'done', updatedAt: Date.now() } : t)),
-      }
     } else {
       const activeTaskSessions = (bot.tasks ?? []).filter(t => t.status !== 'done').map(t => t.sessionId)
       targets = [...new Set([bot.sessionId, ...activeTaskSessions].filter(Boolean))]
-      updatedBot = {
-        ...bot,
-        tasks: (bot.tasks ?? []).map(t => (t.status !== 'done' ? { ...t, status: 'done', updatedAt: Date.now() } : t)),
-      }
     }
 
     for (const sid of targets) {
@@ -501,14 +594,28 @@ export function createRosterService(ctx, {
       }
     }
 
+    // Re-read state immediately before committing after async cancel/whenIdle awaits
+    const latestState = getState()
+    const latestBot = findBot(latestState, bot.id)
+    const now = Date.now()
+    const updatedBot = taskId
+      ? {
+          ...latestBot,
+          tasks: (latestBot.tasks ?? []).map(t => (t.id === taskId ? { ...t, status: 'done', updatedAt: now } : t)),
+        }
+      : {
+          ...latestBot,
+          tasks: (latestBot.tasks ?? []).map(t => (t.status !== 'done' ? { ...t, status: 'done', updatedAt: now } : t)),
+        }
+
     await commitState({
-      ...state,
-      bots: { ...state.bots, [bot.id]: updatedBot },
+      ...latestState,
+      bots: { ...latestState.bots, [latestBot.id]: updatedBot },
     })
 
     return {
-      botId: bot.id,
-      name: bot.name,
+      botId: latestBot.id,
+      name: latestBot.name,
       stoppedSessionIds: targets,
       reason: String(reason ?? '').trim() || 'Stopped by request.',
     }
@@ -537,6 +644,16 @@ export function createRosterService(ctx, {
     delete nextBots[botId]
 
     const nextMains = (currentState.mainBotIds ?? []).filter(id => id !== botId)
+    const nextOperations = {}
+    for (const [opKey, op] of Object.entries(currentState.operations ?? {})) {
+      if (op?.botId !== botId) nextOperations[opKey] = op
+    }
+    const nextSelections = { ...(currentState.sessionModelSelections ?? {}) }
+    for (const sid of sessionIds) {
+      delete nextSelections[sid]
+      extraFolders?.clearWritableRoots?.(sid)
+    }
+
     const nextArchives = [...(currentState.privateArchives ?? [])]
     if (latestBot.private === true) {
       const filtered = nextArchives.filter(entry => entry.id !== botId)
@@ -551,10 +668,14 @@ export function createRosterService(ctx, {
       nextArchives.splice(0, nextArchives.length, ...filtered)
     }
 
+    onBotDeleted?.(botId)
+
     await commitState({
       ...currentState,
       bots: nextBots,
       mainBotIds: nextMains,
+      operations: nextOperations,
+      sessionModelSelections: nextSelections,
       privateArchives: nextArchives,
     })
 

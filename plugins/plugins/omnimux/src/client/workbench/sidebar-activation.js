@@ -228,16 +228,18 @@ export function resolveFixedRailState(input = {}) {
     return resolveMoreOrPinned(matchExploreItemId(stageKey, exploreItems))
   }
 
+  const rawActiveTabKey = typeof signals?.activeTabKey === 'string' ? signals.activeTabKey.trim() : ''
+  const activeTabKey = rawActiveTabKey && !HOME_SCOPED_MAIN_PANELS.has(rawActiveTabKey) ? rawActiveTabKey : ''
   const isFullscreenWorkbench = Boolean(
     signals?.panelExpanded === true
     && signals?.conversationVisible !== true
-    && (verdict?.winner === 'row' || Boolean(signals?.activeTabKey)),
+    && (verdict?.winner === 'row' || Boolean(activeTabKey)),
   )
   const isRowOnlyWithoutConversation = verdict?.winner === 'row' && signals?.conversationVisible !== true
   if (isFullscreenWorkbench || isRowOnlyWithoutConversation) {
     const tabKey = verdict?.winner === 'row'
       ? verdict.tabId
-      : (mapNativeTabKeyToRailTab(signals?.activeTabKey) || signals?.activeTabKey)
+      : (mapNativeTabKeyToRailTab(activeTabKey) || activeTabKey)
     const pinnedId = typeof tabKey === 'string' ? FIXED_RAIL_PINNED_TABS[tabKey] : undefined
     if (pinnedId) {
       return { railId: pinnedId, view: 'business', activeMoreItemId: null, isSplit: false }

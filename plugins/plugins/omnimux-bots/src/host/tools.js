@@ -159,7 +159,11 @@ export function mountBotTeamTools(ctx, {
         ...(args.brief !== undefined ? { brief: args.brief } : {}),
         ...(args.model !== undefined ? { model: args.model } : {}),
         ...(args.effort !== undefined ? { effort: args.effort } : {}),
-        ...(workDir !== undefined ? { workDir } : (owner.bot.workspaceId ? { workspaceId: owner.bot.workspaceId } : {})),
+        ...(workDir !== undefined
+          ? { workDir }
+          : (owner.bot.workspaceId
+            ? { workspaceId: owner.bot.workspaceId }
+            : (owner.bot.workDir ? { workDir: owner.bot.workDir } : {}))),
         ...(extraDirs !== undefined ? { extraDirs } : {}),
         ...(args.section_id !== undefined ? { section: args.section_id } : {}),
         createdBy: owner.bot.id,

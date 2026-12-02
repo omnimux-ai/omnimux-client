@@ -320,3 +320,37 @@ test('apply mounts omnimuxBotLlmBridge via reflect.provide and forwards typed Bo
   assert.equal(registeredRoutes.some((r) => r.path === '/omnimux/bots' && r.kind === 'prefix'), true)
   assert.equal(registeredRoutes.some((r) => r.path === '/omnimux/bots' && r.kind === 'exact'), true)
 })
+
+test('completeAuxiliary accumulates multi-block text responses without overwriting earlier blocks', async () => {
+  const llm = {
+    stream() {
+      return (async function* () {
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'First. ' } }
+        yield { type: 'block-start', index: 1, blockType: 'text' }
+        yield { type: 'block-end', index: 1, block: { type: 'text', text: 'Second block.' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+  const bridge = createBotLlmBridge({ get: (name) => (name === 'llm' ? llm : undefined) })
+  const res = await bridge.completeAuxiliary({ provider: 'deepseek', model: 'deepseek-chat', prompt: 'hi' })
+  assert.equal(res.text, 'First. Second block.')
+  assert.equal(res.blocks.length, 2)
+
+  // Also test multi-block with text-delta + block-end and unindexed chunks
+  const llmDelta = {
+    stream() {
+      return (async function* () {
+        yield { type: 'text-delta', index: 0, text: 'Alpha ' }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'Alpha ' } }
+        yield { type: 'text-delta', index: 1, text: 'Beta' }
+        yield { type: 'block-end', index: 1, block: { type: 'text', text: 'Beta' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+  const bridgeDelta = createBotLlmBridge({ get: (name) => (name === 'llm' ? llmDelta : undefined) })
+  const resDelta = await bridgeDelta.completeAuxiliary({ provider: 'deepseek', model: 'deepseek-chat', prompt: 'hi' })
+  assert.equal(resDelta.text, 'Alpha Beta')
+})

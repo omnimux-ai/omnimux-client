@@ -248,6 +248,22 @@ test('/omnimux/bots/* subroutes enforce owner auth, sameOrigin, 256KB body limit
     headers: { origin: ORIGIN },
   })
   assert.equal(delRes.status, 200)
+
+  // Invalid BotError maps to HTTP 400 rather than 500
+  const errQa = setup({
+    handleHttpRequest() {
+      throw Object.assign(new Error('Malformed URL path parameter.'), { code: 'invalid' })
+    },
+  })
+  const badUrlRes = await errQa.request({
+    targetRoute: errQa.prefixRoute,
+    method: 'PATCH',
+    url: '/omnimux/bots/bots/%ZZ',
+    headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    chunks: ['{}'],
+  })
+  assert.equal(badUrlRes.status, 400)
+  assert.deepEqual(badUrlRes.body, { ok: false, code: 'invalid' })
   assert.deepEqual(delRes.body, { ok: true, result: { deleted: true } })
 
   // Unknown subroute returns 404

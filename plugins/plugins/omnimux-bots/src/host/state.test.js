@@ -132,3 +132,15 @@ test('parseInput validates v1 and v2 actions and rejects unknown fields', () => 
   assert.equal(v2Create.action, 'createBot')
   assert.equal(v2Create.workDir, '/tmp/writer')
 })
+
+test('migrateStateV1ToV2 handles mainBotIds: null without throwing TypeError', () => {
+  const migrated = migrateStateV1ToV2({
+    revision: 2,
+    bots: {
+      'bot-1': { id: 'bot-1', name: 'Chief', sessionId: 'sess-1', tasks: [], segments: [] },
+    },
+    operations: {},
+    mainBotIds: null,
+  })
+  assert.deepEqual(migrated.mainBotIds, ['bot-1'])
+})

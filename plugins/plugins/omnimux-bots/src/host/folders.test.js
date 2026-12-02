@@ -107,3 +107,25 @@ test('checkDirectoryOverlap enforces bidirectional isolation against private Bot
   await checkDirectoryOverlap({ dir: cleanDir, isPrivate: false, bots, privateArchives })
   await checkDirectoryOverlap({ dir: cleanDir, isPrivate: true, bots, privateArchives })
 })
+
+test('checkDirectoryOverlap resolves workspaceId-only Bots when checking private Bot overlap', async t => {
+  const root = makeTempDir('omx-overlap-ws-')
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const wsDir = join(root, 'ws-only-dir')
+  const privSub = join(wsDir, 'priv-sub')
+  mkdirSync(privSub, { recursive: true })
+
+  const bots = {
+    'bot-ws': { id: 'bot-ws', name: 'WsBot', workspaceId: 'ws-only', extraDirs: [] },
+  }
+  await assert.rejects(
+    () => checkDirectoryOverlap({
+      dir: privSub,
+      isPrivate: true,
+      bots,
+      resolveWorkspacePath: id => (id === 'ws-only' ? wsDir : undefined),
+    }),
+    { code: 'conflict' },
+  )
+})

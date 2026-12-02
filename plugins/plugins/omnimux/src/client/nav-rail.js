@@ -673,7 +673,11 @@ function readOfficialGlobalPanelId(doc) {
   try {
     const activePanelEl = doc?.querySelector?.('[data-global-panel]:not([hidden])')
     const attrPanel = activePanelEl?.getAttribute?.('data-global-panel')
-    if (typeof attrPanel === 'string' && HOME_SCOPED_MAIN_PANELS.has(attrPanel.trim())) {
+    const attrPanelId = activePanelEl?.getAttribute?.('data-panel-id')
+    if (
+      (typeof attrPanel === 'string' && HOME_SCOPED_MAIN_PANELS.has(attrPanel.trim()))
+      || (typeof attrPanelId === 'string' && HOME_SCOPED_MAIN_PANELS.has(attrPanelId.trim()))
+    ) {
       return null
     }
     if (typeof attrPanel === 'string' && OFFICIAL_PANEL_IDS.includes(attrPanel)) {

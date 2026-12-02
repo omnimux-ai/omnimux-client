@@ -122,6 +122,7 @@ export async function checkDirectoryOverlap({
   rooms = {},
   privateArchives = [],
   excludeBotId,
+  resolveWorkspacePath,
 } = {}) {
   if (typeof dir !== 'string' || dir.trim() === '') return
   const candidate = await realBeyond(dir)
@@ -131,7 +132,10 @@ export async function checkDirectoryOverlap({
     if (!bot || bot.id === excludeBotId) continue
     const botIsPrivate = bot.private === true
     if (!isPrivate && !botIsPrivate) continue
-    const botDirs = [bot.workDir, ...(bot.extraDirs ?? [])].filter(Boolean)
+    const wsDir = !bot.workDir && bot.workspaceId && typeof resolveWorkspacePath === 'function'
+      ? resolveWorkspacePath(bot.workspaceId)
+      : undefined
+    const botDirs = [bot.workDir, wsDir, ...(bot.extraDirs ?? [])].filter(Boolean)
     for (const rawDir of botDirs) {
       const existing = await realBeyond(rawDir)
       if (overlaps(candidate, existing)) {

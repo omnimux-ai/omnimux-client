@@ -92,45 +92,84 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
     const run = selecting.then(async () => {
       const route = { provider, model, ...(reasoningEffort !== undefined ? { reasoningEffort } : {}) }
       const defaults = defaultsService()
-      const before = defaults?.currentSelection?.()
-      const result = await ctx.sessionController.selectModel({
-        sessionId,
-        provider,
-        model,
-        ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
-      })
+      const rawBefore = defaults?.currentSelection?.()
+      const before = rawBefore && typeof rawBefore === 'object' ? { ...rawBefore } : undefined
+      let result
+      let threw = false
+      try {
+        result = await ctx.sessionController.selectModel({
+          sessionId,
+          provider,
+          model,
+          ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+        })
+      } catch (err) {
+        threw = true
+        throw err
+      } finally {
+        const saved = result?.selected ?? route
+        const shouldRestore = threw || !sameSelection(before, saved)
+        if (before?.provider && before?.model && shouldRestore && typeof defaults?.saveSelection === 'function') {
+          await defaults.saveSelection(before).catch(err => warn('omnimux-bots: failed to restore agentDefaultModel', err))
+        }
+      }
       const saved = result?.selected ?? route
+      const selectionRecord = { requested: { ...route }, resolved: { ...saved } }
       const state = getState?.()
       if (state) {
         state.sessionModelSelections ??= {}
-        state.sessionModelSelections[sessionId] = { requested: { ...route }, resolved: { ...saved } }
+        state.sessionModelSelections[sessionId] = selectionRecord
       }
-      if (before?.provider && before?.model && !sameSelection(before, saved) && typeof defaults?.saveSelection === 'function') {
-        await defaults.saveSelection(before)
-      }
-      return result ?? { selected: saved }
+      return { ...(result ?? { selected: saved }), selectionRecord }
     })
     selecting = run.catch(() => {})
     return run
   }
 
-  async function applyBotModel(bot, { sessions } = {}) {
-    if (!bot?.model) return undefined
+  async function applyBotModel(bot, { sessions, sessionModelSelections } = {}) {
+    const targetSessions = (sessions ?? ownChatSessions(bot)).filter(Boolean)
+    if (!bot?.model) {
+      delete bot.appliedModel
+      delete bot.appliedEffort
+      const defaultSel = defaultsService()?.currentSelection?.()
+      if (defaultSel?.provider && defaultSel?.model && typeof ctx.sessionController?.selectModel === 'function') {
+        for (const sessionId of targetSessions) {
+          await selectSessionModel(sessionId, {
+            provider: defaultSel.provider,
+            model: defaultSel.model,
+            ...(defaultSel.reasoningEffort !== undefined ? { reasoningEffort: defaultSel.reasoningEffort } : {}),
+          }).catch(err => warn('omnimux-bots: failed to revert session model', err))
+        }
+      }
+      const state = getState?.()
+      for (const sessionId of targetSessions) {
+        if (state?.sessionModelSelections) delete state.sessionModelSelections[sessionId]
+        if (sessionModelSelections) delete sessionModelSelections[sessionId]
+      }
+      return { cleared: true, clearedSessionIds: targetSessions, selections: {} }
+    }
     const route = splitModelRef(bot.model)
     if (!route) return undefined
-    const targetSessions = sessions ?? ownChatSessions(bot)
     const selection = {
       ...route,
       ...(bot.effort ? { reasoningEffort: bot.effort } : {}),
     }
+    const selections = {}
     for (const sessionId of targetSessions) {
-      if (!sessionId) continue
-      await selectSessionModel(sessionId, selection)
+      const res = await selectSessionModel(sessionId, selection)
+      if (res?.selectionRecord) {
+        selections[sessionId] = res.selectionRecord
+        if (sessionModelSelections) sessionModelSelections[sessionId] = res.selectionRecord
+      }
     }
     bot.appliedModel = bot.model
     if (bot.effort) bot.appliedEffort = bot.effort
     else delete bot.appliedEffort
-    return bot.appliedModel
+    return {
+      appliedModel: bot.appliedModel,
+      ...(bot.appliedEffort ? { appliedEffort: bot.appliedEffort } : {}),
+      selections,
+    }
   }
 
   async function validateAgentPreset(presetId) {
@@ -241,6 +280,20 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
     return wanted
   }
 
+  function supportsPreset(service, name) {
+    if (!service || typeof service.set !== 'function') return false
+    if (Array.isArray(service.names)) return service.names.includes(name)
+    if (typeof service.resolve === 'function') {
+      try {
+        service.resolve(name)
+        return true
+      } catch {
+        return false
+      }
+    }
+    return false
+  }
+
   async function applyPermission(bot, sessionId) {
     if (!bot?.permission || !sessionId) return undefined
     const service = permService()
@@ -256,8 +309,12 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
       if (!reviewAvailable()) throw new BotError('unavailable', 'Approval review is unavailable.')
       if (typeof sandbox?.setMode === 'function') {
         sandbox.setMode(agent.session, 'workspace-write')
-      } else if (typeof service?.set === 'function') {
+      } else if (supportsPreset(service, 'workspace-write')) {
+        service.set(agent.session, 'workspace-write')
+      } else if (supportsPreset(service, 'ask')) {
         service.set(agent.session, 'ask')
+      } else if (typeof service?.set === 'function') {
+        service.set(agent.session, 'workspace-write')
       }
       approval.setPolicy(agent, 'ask')
       return 'review'

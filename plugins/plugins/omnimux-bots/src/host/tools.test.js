@@ -246,4 +246,16 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
     () => byName.get('omnimux_bot_stop').execute({ bot_id: privBot.id }, { agent: mainAgent, callId: 'c14' }),
     { code: 'forbidden' },
   )
+
+  // `omnimux_bot_create` without `work_dir` falls back to Main Bot's `workDir` when `workspaceId` is absent
+  const customMainDir = join(rootDir, 'custom-main')
+  mkdirSync(customMainDir, { recursive: true })
+  const customMain = await roster.createBot({ name: 'CustomMain', workDir: customMainDir, main: true, role: '主理' })
+  const customMainAgent = agentsMap.get(customMain.sessionId)
+  const inheritedRes = await byName.get('omnimux_bot_create').execute({
+    name: 'Helper', role: '助手', instructions: 'Assist CustomMain',
+  }, { agent: customMainAgent, callId: 'c15' })
+  assert.match(inheritedRes, /Created Helper/)
+  const helperBot = Object.values(state.bots).find(b => b.name === 'Helper')
+  assert.equal(helperBot.workDir, customMain.workDir)
 })

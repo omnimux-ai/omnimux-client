@@ -155,3 +155,83 @@ test('listPermissionPresets handles verify-plugin-load minimal stubs, excludes a
   assert.deepEqual(fullCatalog.options.map(o => o.value), ['read-only', 'ask', 'review'])
   assert.equal(fullRc.validatePermissionPreset('review', { actor: 'user' }), 'review')
 })
+
+test('C16: selectSessionModel restores agentDefaultModel via try/finally when selectModel mutates global default and rejects', async () => {
+  let globalDefault = { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'low' }
+  const restoreCalls = []
+  const ctx = {
+    get(name) {
+      if (name === 'agentDefaultModel') {
+        return {
+          currentSelection: () => ({ ...globalDefault }),
+          async saveSelection(next) {
+            globalDefault = { ...next }
+            restoreCalls.push({ ...next })
+          },
+        }
+      }
+      return undefined
+    },
+    sessionController: {
+      async selectModel({ provider, model }) {
+        globalDefault = { provider, model }
+        throw new Error('upstream selectModel error')
+      },
+    },
+  }
+  const rc = createRuntimeConfig(ctx, { getState: () => ({ sessionModelSelections: {} }) })
+  await assert.rejects(
+    () => rc.selectSessionModel('s1', { provider: 'anthropic', model: 'claude-sonnet' }),
+    /upstream selectModel error/,
+  )
+  assert.deepEqual(globalDefault, { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'low' })
+  assert.equal(restoreCalls.length, 1)
+})
+
+test('applyPermission("review") succeeds with real DSH PermissionPresetService (workspace-write) and SandboxPolicyService (no setMode)', async () => {
+  const presetCalls = []
+  const policyCalls = []
+  const session = { id: 'sess-review' }
+  const agent = { id: 'sess-review', session }
+  const knownPresets = new Set(['workspace-write', 'danger-full-access'])
+
+  const ctx = {
+    agents: { get: id => (id === 'sess-review' ? agent : undefined) },
+    get(name) {
+      if (name === 'permissionPresets') {
+        return {
+          names: ['workspace-write', 'danger-full-access'],
+          defaultPreset: 'workspace-write',
+          resolve(preset) {
+            if (!knownPresets.has(preset)) {
+              throw new Error(`permission: unknown preset "${preset}"`)
+            }
+            return { sandbox: preset, approval: preset === 'workspace-write' ? 'ask' : 'never' }
+          },
+          set(targetSession, preset) {
+            this.resolve(preset)
+            presetCalls.push([targetSession, preset])
+          },
+        }
+      }
+      if (name === 'sandboxPolicy') {
+        // Real DSH SandboxPolicyService has resolve/registerWritableRoot/overrideOf and NO .setMode()
+        return { resolve: () => ({ mode: 'workspace-write' }), registerWritableRoot: () => () => {} }
+      }
+      if (name === 'approval') {
+        return {
+          setPolicy(targetAgent, policy) {
+            policyCalls.push([targetAgent, policy])
+          },
+        }
+      }
+      return undefined
+    },
+  }
+
+  const rc = createRuntimeConfig(ctx, { getState: () => ({}) })
+  const applied = await rc.applyPermission({ permission: 'review' }, 'sess-review')
+  assert.equal(applied, 'review')
+  assert.deepEqual(presetCalls, [[session, 'workspace-write']])
+  assert.deepEqual(policyCalls, [[agent, 'ask']])
+})

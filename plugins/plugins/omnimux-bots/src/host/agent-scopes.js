@@ -2,7 +2,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { renderBotIdentity } from './prompt.js'
 import { BotError, hash } from './state.js'
 
-export function mountBotAgentScopes(ctx, ownerOf, runTool, { isMain, useGlobalPrompts = false } = {}) {
+export function mountBotAgentScopes(ctx, ownerOf, runTool, { isMain, useGlobalPrompts = false, extraFolders } = {}) {
   const registrations = new Map()
 
   function detach(agent) {
@@ -19,6 +19,13 @@ export function mountBotAgentScopes(ctx, ownerOf, runTool, { isMain, useGlobalPr
     const dispose = []
     registrations.set(agent, dispose)
     try {
+      if (extraFolders && bot?.private !== true && agent.session) {
+        const dirs = extraFolders.extraDirsOfSession?.(agent.id) ?? bot.extraDirs ?? []
+        if (dirs.length > 0) {
+          extraFolders.syncWritableRoots?.(agent.session, dirs)
+        }
+        dispose.push(() => extraFolders.clearWritableRoots?.(agent.session ?? agent.id))
+      }
       // When global `ctx.systemPrompt` is unavailable (e.g. narrow unit fixtures),
       // attach the order-10300 identity section on the agent scope directly.
       if (!useGlobalPrompts && typeof agent.ctx?.systemPrompt?.section === 'function') {

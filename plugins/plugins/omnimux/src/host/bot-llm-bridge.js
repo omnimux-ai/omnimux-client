@@ -139,7 +139,10 @@ function streamError(code, message, failure, cause) {
 }
 
 async function consumeStream(stream) {
-  let text = ''
+  const blockTexts = new Map()
+  const blockOrder = []
+  const unindexedFinalized = []
+  let pendingUnindexed = ''
   const blocks = []
   let usage
   let finish
@@ -149,15 +152,35 @@ async function consumeStream(stream) {
       continue
     }
     if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
-      text += chunk.text
+      if (chunk.index !== undefined && chunk.index !== null) {
+        if (!blockTexts.has(chunk.index)) {
+          blockTexts.set(chunk.index, '')
+          blockOrder.push(chunk.index)
+        }
+        blockTexts.set(chunk.index, blockTexts.get(chunk.index) + chunk.text)
+      } else {
+        pendingUnindexed += chunk.text
+      }
       continue
     }
     if (chunk.type === 'block-end' && chunk.block && typeof chunk.block === 'object') {
       if (chunk.block.type === 'reasoning' || chunk.block.type === 'thinking') continue
       blocks.push(chunk.block)
       if (chunk.block.type === 'text' && typeof chunk.block.text === 'string') {
-        if (!text.trim() || chunk.block.text.length >= text.length) {
-          text = chunk.block.text
+        if (chunk.index !== undefined && chunk.index !== null) {
+          if (!blockTexts.has(chunk.index)) {
+            blockOrder.push(chunk.index)
+          }
+          const streamed = blockTexts.get(chunk.index) ?? ''
+          if (!streamed || chunk.block.text.length >= streamed.length) {
+            blockTexts.set(chunk.index, chunk.block.text)
+          }
+        } else {
+          const finalText = !pendingUnindexed || chunk.block.text.length >= pendingUnindexed.length
+            ? chunk.block.text
+            : pendingUnindexed
+          unindexedFinalized.push(finalText)
+          pendingUnindexed = ''
         }
       }
       continue
@@ -170,6 +193,8 @@ async function consumeStream(stream) {
       finish = chunk.reason
     }
   }
+  const indexedText = blockOrder.map((key) => blockTexts.get(key) ?? '').join('')
+  const text = `${indexedText}${unindexedFinalized.join('')}${pendingUnindexed}`
   return { text, blocks, usage, finish }
 }
 

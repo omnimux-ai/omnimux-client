@@ -24,7 +24,7 @@ const nullableDirPath = z.union([z.string().max(4096), z.null()])
 const optionalLabel = z.union([z.string().max(120), z.null()])
 
 const action = z.enum([
-  'createBot', 'updateBot', 'deleteBot', 'setMain',
+  'createBot', 'updateBot', 'deleteBot', 'setMain', 'stopBot',
   'saveSection', 'deleteSection', 'reorderSections', 'setFlags',
   'createTask', 'nextPart', 'finishTask', 'send',
 ])
@@ -94,6 +94,13 @@ const input = z.discriminatedUnion('action', [
     main: z.boolean(),
     primary: z.boolean().optional(),
     replace: id.optional(),
+  }),
+  z.strictObject({
+    action: z.literal('stopBot'),
+    requestId,
+    botId: z.string().trim().min(1).max(160),
+    taskId: id.optional(),
+    reason: z.string().max(2000).optional(),
   }),
   z.strictObject({
     action: z.literal('saveSection'),
@@ -253,7 +260,7 @@ export const botDomain = defineDomain({
 export function migrateStateV1ToV2(rawState, { resolveWorkspacePath } = {}) {
   const next = structuredClone(rawState ?? INITIAL_STATE)
   const bots = next.bots && typeof next.bots === 'object' ? next.bots : {}
-  const wasV1 = next.mainBotIds === undefined
+  const wasV1 = !Array.isArray(next.mainBotIds)
 
   if (wasV1) {
     const nonPrivate = Object.values(bots)
