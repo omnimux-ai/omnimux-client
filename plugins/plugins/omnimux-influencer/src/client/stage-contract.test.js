@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
+import { clampMotionParams } from './domain/model-eligibility.js'
 import { zh, en } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -29,8 +30,14 @@ const basePrimitives = {
   __esModule: true,
   Tooltip: ({ children }) => children,
   Input: (props) => h('input', props),
-  Modal: ({ open, title, description, children, footer }) => (open
-    ? h('div', { role: 'dialog', 'aria-label': title || '' }, title, description, children, footer)
+  Modal: ({ open, title, description, headless, backdropBlur, className = '', children, footer }) => (open
+    ? h('div', {
+      role: 'dialog',
+      className,
+      'aria-label': title || '',
+      'data-headless': headless ? 'true' : 'false',
+      'data-backdrop-blur': backdropBlur === false ? 'false' : 'true',
+    }, headless ? null : title, headless ? null : description, children, footer)
     : null),
   Menu: ({ open, items = [], onSelect, anchor, children }) => h(
     'div',
@@ -302,6 +309,317 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       assert.equal([...subscribed.values()].every((set) => set.size === 0), true, 'all event subscriptions must unmount cleanly')
       globalThis.fetch = prevFetch
       window.__omnimuxHubEvents = prevHubEvents
+      host.remove()
+    }
+  })
+
+  it('enforces 1:1 cloud parity contracts: CSS non-shrinking & contrast tokens, builder default/tier toast, motion banners/style modal/enums, explore drawers, and localized capabilities', async () => {
+    const stylesSrc = readFileSync(join(here, 'styles.js'), 'utf8')
+    assert.match(stylesSrc, /\.inf-acc\s*\{[^}]*\bflex:\s*none\b/, '.inf-acc must declare flex: none to prevent sidebar card clipping')
+    assert.match(stylesSrc, /\.inf-opt-card\.inf-opt-card\s*\{[^}]*\bheight:\s*auto\b/, 'tile buttons must override dsh-ui-kit 32px height constraint')
+    assert.match(stylesSrc, /--inf-on-primary:\s*var\(--dsw-alias-label-primary-foreground\)/, 'active chips must pair primary-fill with label-primary-foreground')
+    assert.match(stylesSrc, /--inf-switch-track:\s*var\(--dsw-alias-bg-overlay\)/, 'prompt switch track must maintain contrast in light theme')
+    assert.match(stylesSrc, /--inf-well:\s*var\(--dsw-alias-interactive-bg-hover\)/, 'segment wells must stay visibly distinct in light theme')
+    assert.match(stylesSrc, /\.inf-chip-btn\[data-active="true"\][^}]*color:\s*var\(--inf-on-primary\)/, 'active chips must use --inf-on-primary')
+    assert.match(stylesSrc, /\.inf-modal-scope\b/, 'portaled dialogs/modals must define .inf-modal-scope custom properties')
+    assert.match(stylesSrc, /\.inf-lightbox-dialog\.inf-lightbox-dialog\s*\{[^}]*background:\s*var\(--dsw-alias-bg-base\)/, 'lightbox dialog must use opaque base surface')
+
+    const presetsData = JSON.parse(readFileSync(join(pkgRoot, 'data', 'presets.json'), 'utf8'))
+    const motionExploreData = JSON.parse(readFileSync(join(pkgRoot, 'data', 'motion-explore.json'), 'utf8'))
+    const visualStylesData = JSON.parse(readFileSync(join(pkgRoot, 'data', 'motion-visual-styles.json'), 'utf8'))
+
+    const prevFetch = globalThis.fetch
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            auth: { logged_in: true, authenticated: true },
+            taxonomy,
+            presets: { hero: presetsData.hero || [], items: presetsData.items.slice(0, 6) },
+            motionExplore: {
+              hero: motionExploreData.hero,
+              presets: motionExploreData.presets.slice(0, 6),
+              community: motionExploreData.community.slice(0, 4),
+            },
+            visualStyles: visualStylesData.slice(0, 4),
+            localPresets: [
+              {
+                id: 'local_1',
+                name: 'Local studio persona',
+                previewUrl: 'http://localhost/local-persona.png',
+                picks: { gender: ['female'] },
+              },
+            ],
+            tasks: [
+              {
+                task_id: 'task_rec_1',
+                kind: 'recreate',
+                status: 'SUCCESS',
+                created_at: '2026-12-02 15:00:00',
+                model: 'kling-3-motion',
+                group: 'default',
+                prompt: 'Recreate dance clip',
+                outputUrl: 'http://localhost/recreate-out.mp4',
+                properties: {
+                  input: JSON.stringify({
+                    mode: 'recreate',
+                    aspect_ratio: 'adaptive',
+                    resolution: '1080p',
+                    duration_sec: -1,
+                    sound: true,
+                    subject_image_urls: ['http://localhost/ref-a.png'],
+                  }),
+                },
+              },
+            ],
+            references: { uploaded: [], generated: [], library: [] },
+            modelConfig: {
+              roles: {
+                sheetImage: {
+                  role: 'sheetImage',
+                  status: 'default',
+                  effectiveModel: 'seedream-5',
+                  effectiveGroup: 'default',
+                  constraints: { operations: ['text_to_image', 'image_to_image'], resolutions: ['2k'], groups: [] },
+                },
+                motionVideo: {
+                  role: 'motionVideo',
+                  status: 'default',
+                  effectiveModel: 'kling-3-motion',
+                  effectiveGroup: 'default',
+                  constraints: {
+                    supportsReferenceVideo: true,
+                    durations: [-1, 5, 10],
+                    resolutions: ['720p', '1080p'],
+                    aspectRatios: ['adaptive', '9:16', '16:9'],
+                    maxReferenceImages: 10,
+                    supportsSound: true,
+                    groups: [],
+                  },
+                },
+                recreateImage: {
+                  role: 'recreateImage',
+                  status: 'default',
+                  effectiveModel: 'seedream-5',
+                  effectiveGroup: 'default',
+                  constraints: { operations: ['image_to_image', 'multi_reference'], groups: [] },
+                },
+                motionPlanner: { role: 'motionPlanner', status: 'default', effectiveModel: 'gemini-3-flash', effectiveGroup: 'default', constraints: { modalities: ['text', 'video'], groups: [] } },
+                recreatePlanner: { role: 'recreatePlanner', status: 'default', effectiveModel: 'gemini-3-flash', effectiveGroup: 'default', constraints: { modalities: ['text', 'image', 'video'], groups: [] } },
+              },
+              eligible: {},
+            },
+          }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(h(InfluencerStage, { t: tZh, visible: true }))
+      })
+      await act(async () => { await new Promise((r) => setTimeout(r, 30)) })
+
+      // 1. Sidebar header omits Hub signed in pill when logged_in=true; zero Close clutter
+      assert.equal(host.querySelector('.inf-side-head')?.textContent.includes('执行中枢已登录'), false)
+      assert.equal(host.querySelector('.inf-tabs-bar')?.textContent.includes('关闭'), false)
+
+      // 2. Default tier is total (极致) with hydrated traits, in-place expand, and tier-switch toast on 猫
+      const totalTile = host.querySelector('[data-tier-id="total"]')
+      assert.equal(totalTile?.getAttribute('data-selected'), 'true', 'default tier must be total (极致)')
+      const summaryTextEl = host.querySelector('.inf-summary-text')
+      assert.notEqual(summaryTextEl?.textContent.trim(), '未选择特征', 'default traits must hydrate automatically')
+
+      const expandBtn = [...host.querySelectorAll('.inf-summary-actions button')].find((b) => b.textContent?.includes('展开更多'))
+      assert.ok(expandBtn, '展开更多 button missing')
+      await act(async () => { expandBtn.click() })
+      assert.equal(host.querySelector('.inf-summary-text')?.getAttribute('data-expanded'), 'true')
+      assert.ok([...host.querySelectorAll('.inf-summary-actions button')].some((b) => b.textContent?.includes('收起')))
+
+      const catTile = host.querySelector('[data-tier-id="cats"]')
+      assert.ok(catTile, '猫 tier tile missing')
+      await act(async () => { catTile.click() })
+      assert.equal(catTile.getAttribute('data-selected'), 'true')
+      const toastEl = host.querySelector('.inf-toast')
+      assert.match(toastEl?.textContent || '', /当前档位下有 \d+ 个选项不可见，已移除/, 'switching tier must announce removed trait count toast')
+
+      // 3. Narrow nav has 4 balanced tabs (新建 / 灵感库 / 历史记录 / 模型配置)
+      const mobileTabs = [...host.querySelectorAll('.inf-mobile-nav button')].map((b) => b.textContent?.trim())
+      assert.deepEqual(mobileTabs, ['新建', '灵感库', '历史记录', '模型配置'])
+
+      // 4. Explore 5-card fanned hero, localized headline/tabs, and inspector drawers
+      assert.equal(host.querySelectorAll('.inf-fan-card').length, 5, 'Explore hero must render 5 fanned collage cards')
+      assert.match(host.textContent, /你的达人，你的爆款/)
+      const exploreTabLabels = [...host.querySelectorAll('.inf-explore-tabs [role="tab"]')].map((b) => b.textContent?.trim())
+      assert.deepEqual(exploreTabLabels, ['AI 达人', '动作预设', '社区热门', '本地预设'])
+
+      // Verify keyboard activation on local preset opens PresetPreviewDialog (parity with click)
+      const localTab = [...host.querySelectorAll('.inf-explore-tabs [role="tab"]')].find((b) => b.textContent?.includes('本地预设'))
+      await act(async () => { localTab.click() })
+      const localCard = host.querySelector('[data-explore-grid="local"] .inf-media-card')
+      assert.ok(localCard, 'local preset card missing')
+      await act(async () => {
+        localCard.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+      const localDialog = document.querySelector('[role="dialog"]')
+      assert.ok(localDialog, 'Enter on local preset must open PresetPreviewDialog')
+      assert.equal(localDialog.getAttribute('data-headless'), 'true')
+      assert.equal(localDialog.getAttribute('data-backdrop-blur'), 'false')
+      assert.match(localDialog.textContent, /移除/)
+      await act(async () => {
+        const closeBtn = [...localDialog.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === '关闭')
+        closeBtn?.click()
+      })
+      const aiExploreTab = [...host.querySelectorAll('.inf-explore-tabs [role="tab"]')].find((b) => b.textContent?.includes('AI 达人'))
+      await act(async () => { aiExploreTab.click() })
+
+      const firstAiCard = host.querySelector('[data-explore-grid="presets"] .inf-media-card')
+      assert.ok(firstAiCard, 'AI 达人 card missing')
+      await act(async () => { firstAiCard.click() })
+      const aiDialog = document.querySelector('[role="dialog"]')
+      assert.ok(aiDialog, 'PresetPreviewDialog must open')
+      assert.match(aiDialog.textContent, /角色参数/)
+      assert.match(aiDialog.textContent, /套用此形象/)
+      await act(async () => {
+        const closeBtn = [...aiDialog.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === '关闭')
+        closeBtn?.click()
+      })
+
+      const motionPresetTab = [...host.querySelectorAll('.inf-explore-tabs [role="tab"]')].find((b) => b.textContent?.includes('动作预设'))
+      await act(async () => { motionPresetTab.click() })
+      const firstMotionCard = host.querySelector('[data-explore-grid="motionPresets"] .inf-media-card')
+      assert.ok(firstMotionCard, '动作预设 video card missing')
+      await act(async () => { firstMotionCard.click() })
+      async function captureCopiedText(copyBtn) {
+        let copied = ''
+        const prevExec = document.execCommand
+        document.execCommand = (cmd) => {
+          if (cmd === 'copy') {
+            copied = String(document.activeElement?.value || document.querySelector('textarea[readonly]')?.value || '')
+            return true
+          }
+          return false
+        }
+        try {
+          await act(async () => { copyBtn.click() })
+          await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+        } finally {
+          if (prevExec === undefined) delete document.execCommand
+          else document.execCommand = prevExec
+        }
+        return copied
+      }
+
+      const mvDialog = document.querySelector('[role="dialog"]')
+      assert.ok(mvDialog, 'MotionPresetDialog must open')
+      assert.match(mvDialog.textContent, /使用这个动作/)
+      assert.match(mvDialog.textContent, /视频时长/)
+      // Verify CopyButton uses `text` prop (not stray HTML `value`) and copies actual prompt
+      const mvCopyBtn = [...mvDialog.querySelectorAll('button')].find((b) => (b.textContent || '').includes('复制') || (b.getAttribute('aria-label') || '').includes('复制'))
+      assert.ok(mvCopyBtn, 'MotionPresetDialog CopyButton missing')
+      assert.equal(mvCopyBtn.hasAttribute('value'), false, 'CopyButton must receive text prop instead of value attr')
+      const copiedText = await captureCopiedText(mvCopyBtn)
+      assert.ok(copiedText.length > 0, 'MotionPresetDialog CopyButton must copy non-empty prompt text')
+      await act(async () => {
+        const closeBtn = [...mvDialog.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === '关闭')
+        closeBtn?.click()
+      })
+
+      // 5. Switch to 动态视频: check banners, 爆款复刻 tab, prompt toggle, clickable 自动时长 (-1), Style modal
+      const motionSurfaceBtn = [...host.querySelectorAll('.inf-seg-btn')].find((b) => b.textContent?.includes('动态视频'))
+      await act(async () => { motionSurfaceBtn.click() })
+      assert.match(host.querySelector('.inf-mode-banner-title')?.textContent || '', /动作迁移/)
+      assert.equal(host.querySelector('.inf-mode-banner-media img')?.getAttribute('src'), '/omnimux/influencer/static/motion-transfer-preview.webp')
+
+      const recreateSubTab = [...host.querySelectorAll('.inf-motion-tab-btn')].find((b) => b.textContent?.includes('爆款复刻'))
+      assert.ok(recreateSubTab, 'Motion subtab 3 must be labeled 爆款复刻 rather than 套用此形象')
+      assert.equal(host.querySelector('.inf-motion-tabs')?.textContent.includes('套用此形象'), false)
+      await act(async () => { recreateSubTab.click() })
+      assert.equal(host.querySelector('.inf-mode-banner-media img')?.getAttribute('src'), '/omnimux/influencer/static/recreate-preview.webp')
+
+      // Switch back to motion tab, expand 提示词 switch and verify clickable 自动时长 (-1)
+      const swapSubTab = [...host.querySelectorAll('.inf-motion-tab-btn')].find((b) => b.textContent?.includes('运动交换'))
+      await act(async () => { swapSubTab.click() })
+      const promptSwitch = host.querySelector('[role="switch"]')
+      assert.equal(promptSwitch?.getAttribute('aria-checked'), 'false', 'Prompt card starts collapsed like cloud')
+      await act(async () => { promptSwitch.click() })
+      assert.match(host.textContent, /自适应/)
+      const autoDurChip = [...host.querySelectorAll('.inf-chip-btn')].find((b) => b.textContent?.trim() === '自动时长')
+      assert.ok(autoDurChip, '自动时长 chip missing')
+      await act(async () => { autoDurChip.click() })
+      assert.equal(autoDurChip.getAttribute('data-active'), 'true', 'clicking 自动时长 (-1) must persist selection without clamping to 5')
+      assert.equal(/\badaptive\b|-1s/.test(host.textContent), false, 'raw adaptive/-1s values must not leak in Chinese UI')
+
+      // Open 选择风格 dialog
+      const styleRowBtn = host.querySelector('.inf-style-row')
+      await act(async () => { styleRowBtn.click() })
+      const styleDialog = document.querySelector('[role="dialog"]')
+      assert.ok(styleDialog, 'MotionStyleDialog must open')
+      const styleCards = [...styleDialog.querySelectorAll('.inf-style-card')]
+      assert.ok(styleCards.length >= 2)
+      assert.match(styleCards[0].textContent || '', /不使用风格/)
+      assert.match(styleDialog.textContent, /应用风格/)
+      await act(async () => {
+        const closeBtn = [...styleDialog.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === '关闭' || b.textContent?.includes('取消'))
+        closeBtn?.click()
+      })
+
+      // 6. Open HistoryPreviewDialog: verify duration_sec (-1 -> 自动时长), CopyButton text, and cross-mode Regenerate
+      const historyTabBtn = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('历史记录'))
+      await act(async () => { historyTabBtn.click() })
+      const histCard = host.querySelector('[data-history-grid] .inf-media-card, .inf-history-grid .inf-media-card, .inf-media-card')
+      assert.ok(histCard, 'history task card missing')
+      await act(async () => { histCard.click() })
+      const histDialog = document.querySelector('[role="dialog"]')
+      assert.ok(histDialog, 'HistoryPreviewDialog must open')
+      assert.match(histDialog.textContent, /自动时长/)
+      assert.match(histDialog.textContent, /自适应/)
+      const histCopyBtn = [...histDialog.querySelectorAll('button')].find((b) => (b.textContent || '').includes('复制') || (b.getAttribute('aria-label') || '').includes('复制'))
+      assert.ok(histCopyBtn && !histCopyBtn.hasAttribute('value'), 'HistoryPreviewDialog CopyButton must pass text prop')
+      const histCopied = await captureCopiedText(histCopyBtn)
+      assert.equal(histCopied, 'Recreate dance clip')
+
+      // Click Regenerate while active mode was motion: must switch to recreate AND populate recreate draft
+      const regenBtn = [...histDialog.querySelectorAll('button')].find((b) => b.textContent?.includes('重新生成'))
+      assert.ok(regenBtn, 'Regenerate button missing in HistoryPreviewDialog')
+      await act(async () => { regenBtn.click() })
+      const activeMotionTabAfter = [...host.querySelectorAll('.inf-motion-tab-btn')].find((b) => b.getAttribute('data-active') === 'true')
+      assert.match(activeMotionTabAfter?.textContent || '', /爆款复刻/, 'cross-mode Regenerate must activate recreate mode')
+      const promptSwitchAfter = host.querySelector('[role="switch"]')
+      if (promptSwitchAfter?.getAttribute('aria-checked') === 'false') {
+        await act(async () => { promptSwitchAfter.click() })
+      }
+      const promptInputAfter = host.querySelector('textarea')
+      assert.equal(promptInputAfter?.value, 'Recreate dance clip', 'cross-mode Regenerate must hydrate prompt into recreate draft')
+      const activeDurAfter = [...host.querySelectorAll('.inf-chip-btn')].find((b) => b.textContent?.trim() === '自动时长')
+      assert.equal(activeDurAfter?.getAttribute('data-active'), 'true')
+
+      // 7. Switch to 模型配置 and confirm localized capabilities (文生图 / 图生图 / 多图参考) and zero middle dots
+      const modelsTabBtn = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('模型配置'))
+      await act(async () => { modelsTabBtn.click() })
+      assert.match(host.textContent, /文生图/)
+      assert.match(host.textContent, /图生图/)
+      assert.match(host.textContent, /多图参考/)
+      assert.equal(host.textContent.includes('text_to_image'), false, 'raw snake_case operations must be localized')
+      assert.equal(host.textContent.includes('multi_reference'), false, 'multi_reference operation must be localized')
+      assert.equal(host.textContent.includes('·'), false, 'entire stage must contain zero middle dots')
+
+      // Direct clampMotionParams regression guard for -1 ("auto duration")
+      const keptAuto = clampMotionParams({ durationSec: -1, aspectRatio: 'adaptive', resolution: '720p' }, { durations: [-1, 5, 10], aspectRatios: ['adaptive', '9:16'], resolutions: ['720p'] })
+      assert.equal(keptAuto.params.durationSec, -1)
+      assert.equal(keptAuto.adjustments.length, 0)
+      const clampedFromAuto = clampMotionParams({ durationSec: -1, aspectRatio: '9:16', resolution: '720p' }, { durations: [6, 10], aspectRatios: ['9:16'], resolutions: ['720p'] })
+      assert.equal(clampedFromAuto.params.durationSec, 6)
+      assert.deepEqual(clampedFromAuto.adjustments, [{ field: 'durationSec', from: -1, to: 6 }])
+    } finally {
+      act(() => { root.unmount() })
+      globalThis.fetch = prevFetch
       host.remove()
     }
   })

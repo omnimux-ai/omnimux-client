@@ -34,18 +34,41 @@ const ROLE_META = [
   },
 ]
 
+function formatOperationLabel(op, t) {
+  const key = `cap.${String(op || '').trim()}`
+  const localized = t(key)
+  return localized && localized !== key ? localized : String(op || '')
+}
+
+function formatDurationValue(dur, t) {
+  const num = Number(dur)
+  if (num === -1) return t('param.autoDuration')
+  return `${dur}s`
+}
+
+function formatAspectRatioValue(ar, t) {
+  if (ar === 'adaptive') return t('param.adaptive')
+  return String(ar || '')
+}
+
 function capabilityBadges(t, roleKey, roleState) {
   const c = roleState?.constraints || {}
   const pills = []
   if (roleKey === 'motionVideo') {
     pills.push(c.supportsReferenceVideo ? t('Supports reference video') : t('Image/Text to video only'))
-    if (c.durations?.length) pills.push(`${t('Duration')}: ${c.durations.join('/')}s`)
+    if (c.durations?.length) {
+      pills.push(`${t('Duration')}: ${c.durations.map((d) => formatDurationValue(d, t)).join('/')}`)
+    }
     if (c.resolutions?.length) pills.push(`${t('Resolution')}: ${c.resolutions.join('/')}`)
-    if (c.aspectRatios?.length) pills.push(`${t('Aspect ratio')}: ${c.aspectRatios.join('/')}`)
+    if (c.aspectRatios?.length) {
+      pills.push(`${t('Aspect ratio')}: ${c.aspectRatios.map((ar) => formatAspectRatioValue(ar, t)).join('/')}`)
+    }
     if (c.maxReferenceImages) pills.push(`${t('Max images')}: ${c.maxReferenceImages}`)
     if (c.supportsSound) pills.push(t('Audio toggle supported'))
   } else if (roleKey === 'sheetImage' || roleKey === 'recreateImage') {
-    if (c.operations?.length) pills.push(c.operations.join(', '))
+    if (c.operations?.length) {
+      for (const op of c.operations) pills.push(formatOperationLabel(op, t))
+    }
     if (c.maxReferenceImages) pills.push(`${t('Max images')}: ${c.maxReferenceImages}`)
     if (c.resolutions?.length) pills.push(c.resolutions.join('/'))
   } else {
@@ -68,6 +91,7 @@ export function ModelConfigPanel({
 
   const delistedRoles = ROLE_META.filter((r) => roles[r.key]?.status === 'delisted')
   const unavailableRoles = ROLE_META.filter((r) => roles[r.key]?.status === 'group_unavailable')
+  const isSignedIn = Boolean(auth?.logged_in ?? auth?.authenticated)
 
   return (
     <div className="inf-stack-md">
@@ -77,8 +101,8 @@ export function ModelConfigPanel({
           <p className="inf-models-subtitle">{t('Models subtitle')}</p>
         </div>
         <div className="inf-row-wrap">
-          <Badge variant={Boolean(auth?.logged_in ?? auth?.authenticated) ? 'success' : 'warning'} size="sm">
-            {Boolean(auth?.logged_in ?? auth?.authenticated) ? t('Hub signed in') : t('Hub not signed in')}
+          <Badge variant={isSignedIn ? 'success' : 'warning'} size="sm">
+            {isSignedIn ? t('Hub signed in') : t('Hub not signed in')}
           </Badge>
           <Button size="sm" variant="secondary" disabled={saving} onClick={() => onResetDefaults()}>
             {t('Reset defaults')}
