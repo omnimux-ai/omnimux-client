@@ -27,8 +27,13 @@ describe('ugc-ad-replicate native skill & clip-recreate alignment (#551)', () =>
       'video_analyze',
       'video_reverse_prompt',
       'video_process',
+      'audio_extract',
+      'startSeconds',
+      'durationSeconds',
       'omnimux_audio_voices',
       'omnimux_audio_submit',
+      'voice_clone',
+      'audioTrack',
       'omnimux_speech_to_text',
       'omnimux_image_submit',
       'omnimux_video_submit',
@@ -44,6 +49,8 @@ describe('ugc-ad-replicate native skill & clip-recreate alignment (#551)', () =>
     ]) {
       assert.ok(body.includes(token), `ugc-ad-replicate/SKILL.md must include ${token}`)
     }
+    assert.equal(body.includes('seed-tts-3.0'), false, 'must not reference uncataloged model ID seed-tts-3.0')
+    assert.equal(body.includes('prompt_simple'), false, 'must not instruct nonexistent tool parameter prompt_simple')
   })
 
   it('aligns clip-recreate SKILL.md with ugc-ad-replicate and excludes dead breakdown tool names', () => {

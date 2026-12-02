@@ -34,11 +34,11 @@ description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统�
 
 1. **生成全片统一母带配音**：
    - 先调用 `omnimux_audio_voices` 查询当前可用音色与克隆支持；
-   - 通过 `omnimux_audio_submit` 一次性合成整条广告的完整旁白/口播母带（如使用 `indextts-2` 传入受管参考音频 `prompt_simple` 做音色克隆，或使用当前网关在线拟真 TTS 如 `seed-tts-3.0`）；
+   - 通过 `omnimux_audio_submit` 一次性合成整条广告的完整旁白/口播母带（音色克隆场景按 `indextts-2` 与 `operation: "voice_clone"` 传入受管参考音频 `audioTrack`、`audio` 或 `references`，支持 `https://` URL 或在参考音频托管启用时传入本地路径；常规拟真配音按 `omnimux_audio_voices` 与当前网关目录实际可用的在线 TTS 模型及 `voice` 参数调用）；
    - **严禁按单句多次独立合成拼凑**，避免换镜后音色、混响或语速突兀跳跃。
 2. **词级 ASR 对齐并反锁每镜时长**：
    - 对生成好的统一母带调用 `omnimux_speech_to_text`（开启词级时间戳输出，如 `verbose_json` 形态）提取逐词起止时间；
-   - 据此反推并锁定每个出镜句段与 B-roll 镜头的精确时长配额，再用 `video_process`（`capability: "video_trim"` 或 `"audio_prepare"`）按出镜镜时间窗裁出对应口播驱动音频切片。
+   - 据此反推并锁定每个出镜句段与 B-roll 镜头的精确时长配额，再用 `video_process`（`capability: "audio_extract"`，传 `videoUrl`、`startSeconds` 与 `durationSeconds`）按出镜镜时间窗裁出对应口播驱动音频切片。
 3. **生成角色三视图与商品锚定素材**：
    - 根据改编定妆方案调用 `omnimux_image_submit` 生成角色正面/侧面/半身三视图或关键起始帧，结合实拍商品图制作锚定参考；
    - 调用 `assets_create` 将确认后的角色定妆照、场景风格参考与统一母带存入资产库以便跨镜与后续批次复用。
