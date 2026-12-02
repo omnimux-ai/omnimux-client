@@ -20,6 +20,15 @@ export type ViewerKey =
   | 'mediaViewer.history.partialFailed'
   | 'mediaViewer.kind.image' | 'mediaViewer.kind.video'
   | 'mediaViewer.cost.estimated' | 'mediaViewer.cost.unit' | 'mediaViewer.cost.hint'
+  | 'mediaViewer.view.canvas' | 'mediaViewer.view.highlights'
+  | 'mediaViewer.filter.all' | 'mediaViewer.filter.image' | 'mediaViewer.filter.video'
+  | 'mediaViewer.lineage.toggle' | 'mediaViewer.lineage.title'
+  | 'mediaViewer.lineage.prompt' | 'mediaViewer.lineage.noPrompt'
+  | 'mediaViewer.lineage.params' | 'mediaViewer.lineage.references' | 'mediaViewer.lineage.noReferences'
+  | 'mediaViewer.lineage.copyPrompt' | 'mediaViewer.lineage.copied'
+  | 'mediaViewer.lineage.reusePrompt' | 'mediaViewer.lineage.viewInChat'
+  | 'mediaViewer.lineage.viewInChatUnavailable' | 'mediaViewer.lineage.viewInChatNotFound'
+  | 'mediaViewer.share.export' | 'mediaViewer.share.empty'
 
 /** Simplified Chinese copy. */
 export const zh: Record<ViewerKey, string> = {
@@ -62,6 +71,26 @@ export const zh: Record<ViewerKey, string> = {
   'mediaViewer.cost.estimated': '预估消耗',
   'mediaViewer.cost.unit': '积分',
   'mediaViewer.cost.hint': '预估值，实际以执行中枢结算为准',
+  'mediaViewer.view.canvas': '画布',
+  'mediaViewer.view.highlights': '画廊',
+  'mediaViewer.filter.all': '全部',
+  'mediaViewer.filter.image': '图片',
+  'mediaViewer.filter.video': '视频',
+  'mediaViewer.lineage.toggle': '生成详情',
+  'mediaViewer.lineage.title': '生成详情',
+  'mediaViewer.lineage.prompt': '提示词',
+  'mediaViewer.lineage.noPrompt': '未记录生成提示词',
+  'mediaViewer.lineage.params': '生成参数',
+  'mediaViewer.lineage.references': '输入参考',
+  'mediaViewer.lineage.noReferences': '无输入参考',
+  'mediaViewer.lineage.copyPrompt': '复制提示词',
+  'mediaViewer.lineage.copied': '已复制',
+  'mediaViewer.lineage.reusePrompt': '复用提示词',
+  'mediaViewer.lineage.viewInChat': '定位到对话',
+  'mediaViewer.lineage.viewInChatUnavailable': '无关联对话轮次',
+  'mediaViewer.lineage.viewInChatNotFound': '未在当前对话视图中找到对应消息',
+  'mediaViewer.share.export': '导出分享页',
+  'mediaViewer.share.empty': '当前会话暂无可展示的媒体资产',
 }
 
 /** English copy. */
@@ -105,4 +134,24 @@ export const en: Record<ViewerKey, string> = {
   'mediaViewer.cost.estimated': 'Estimated',
   'mediaViewer.cost.unit': 'credits',
   'mediaViewer.cost.hint': 'Estimate only; final charge is settled by the hub',
+  'mediaViewer.view.canvas': 'Canvas',
+  'mediaViewer.view.highlights': 'Highlights',
+  'mediaViewer.filter.all': 'All',
+  'mediaViewer.filter.image': 'Images',
+  'mediaViewer.filter.video': 'Videos',
+  'mediaViewer.lineage.toggle': 'Details',
+  'mediaViewer.lineage.title': 'Generation Details',
+  'mediaViewer.lineage.prompt': 'Prompt',
+  'mediaViewer.lineage.noPrompt': 'No prompt recorded',
+  'mediaViewer.lineage.params': 'Parameters',
+  'mediaViewer.lineage.references': 'Input References',
+  'mediaViewer.lineage.noReferences': 'No input references',
+  'mediaViewer.lineage.copyPrompt': 'Copy prompt',
+  'mediaViewer.lineage.copied': 'Copied',
+  'mediaViewer.lineage.reusePrompt': 'Reuse prompt',
+  'mediaViewer.lineage.viewInChat': 'View in chat',
+  'mediaViewer.lineage.viewInChatUnavailable': 'No linked chat turn',
+  'mediaViewer.lineage.viewInChatNotFound': 'Linked message not found in current chat view',
+  'mediaViewer.share.export': 'Export share page',
+  'mediaViewer.share.empty': 'No media assets in this session yet',
 }

@@ -496,3 +496,41 @@ test('assistantMessageMediaEnhancer: thumbnails adapt aspect ratio dynamically o
   }
 });
 
+test('assistantMessageMediaEnhancer: stamps turn/source/canonicalKey in store and correlation data attributes in DOM', () => {
+  resetAutoOpenedForTests();
+  const store = getGlobalMediaViewerStore();
+  const dom = new JSDOM(`
+    <!DOCTYPE html>
+    <html>
+      <body>
+        <div class="flowItem" data-chat-turn="12" data-chat-flow-kind="tool" data-turn-process-hidden hidden>
+          <img src="https://cdn.example.com/outputs/shot-12.png" alt="镜号12" />
+        </div>
+        <div class="flowItem" data-chat-turn="12" data-chat-flow-kind="assistant-step">
+          <div class="bubble">Done</div>
+        </div>
+      </body>
+    </html>
+  `);
+  const doc = dom.window.document;
+  const turnNodes = Array.from(doc.querySelectorAll<HTMLElement>('[data-chat-turn="12"]'));
+  assert.equal(enhanceTurnMedia('12', turnNodes, doc), true);
+
+  const tail = doc.querySelector<HTMLElement>('.omx-chat-media-tail');
+  assert.ok(tail, 'Tail element must be mounted');
+  assert.equal(tail.getAttribute('data-omx-media-turn'), '12');
+  const ids = (tail.getAttribute('data-omx-media-ids') || '').split(',').filter(Boolean);
+  assert.equal(ids.length, 1);
+
+  const card = tail.querySelector<HTMLElement>('[data-omx-media-id]');
+  assert.ok(card, 'Single card must stamp data-omx-media-id');
+  assert.equal(card.getAttribute('data-omx-media-id'), ids[0]);
+
+  const stored = store.getSnapshot().mediaList.find((m) => m.id === ids[0]);
+  assert.ok(stored, 'Item must be registered in GlobalMediaViewerStore');
+  assert.equal(stored.turn, 12);
+  assert.equal(stored.source, 'chat');
+  assert.equal(stored.filename, 'shot-12.png');
+  assert.equal(stored.canonicalKey, 'file:shot-12.png');
+});
+
