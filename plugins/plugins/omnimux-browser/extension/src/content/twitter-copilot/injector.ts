@@ -4,6 +4,7 @@
  * so Twitter's official post/reply button activates instantly.
  */
 
+import { COMPOSER_TEXTAREA_SELECTOR } from './extractor.ts'
 import { sanitizeDedicatedTweetText, sanitizeTweetText } from './sanitizer.ts'
 
 /**
@@ -36,34 +37,63 @@ export const COPILOT_TOAST_TEXT_COLOR: Record<'success' | 'info' | 'error', stri
 export const COPILOT_PULSE_OUTLINE = '2px solid #ffffff'
 export const COPILOT_PULSE_SHADOW = '0 0 0 3px rgba(0, 0, 0, 0.55)'
 
+export interface CapturedComposerTarget {
+  textarea: HTMLElement
+  container: HTMLElement
+}
+
+export interface InjectTweetTextOptions {
+  preserveFormatting?: boolean
+  capturedTarget?: CapturedComposerTarget | null
+}
+
+function isTooBroadComposerContainer(el: Element | null | undefined): boolean {
+  return !el || el === document.body || el === document.documentElement || el.tagName === 'BODY' || el.tagName === 'HTML'
+}
+
+/**
+ * Capture the owning composer container and textarea for an anchor button
+ * without degrading to page-wide document queries.
+ */
+export function findComposerTargetForAnchor(
+  anchorButton: HTMLElement | null | undefined,
+): CapturedComposerTarget | null {
+  if (!anchorButton || !anchorButton.isConnected) return null
+  let cur: HTMLElement | null = anchorButton.parentElement
+  while (cur && !isTooBroadComposerContainer(cur)) {
+    const found = cur.querySelector(COMPOSER_TEXTAREA_SELECTOR) as HTMLElement | null
+    if (found) {
+      return { textarea: found, container: cur }
+    }
+    cur = cur.parentElement
+  }
+  return null
+}
+
 export async function injectTweetText(
   rawText: string,
   anchorButton?: HTMLElement,
   locale: 'zh' | 'en' = 'zh',
-  options?: { preserveFormatting?: boolean },
+  options?: InjectTweetTextOptions,
 ): Promise<boolean> {
   const text = options?.preserveFormatting ? sanitizeDedicatedTweetText(rawText) : sanitizeTweetText(rawText, locale)
   if (!text) return false
 
   // 1. Locate the tweet textarea corresponding to this anchor button
-  // 严格物理锚定：传入图标时，必须基于图标所在局部容器查找，绝不退化到全局 document，防止误注入
+  // 严格物理锚定：传入图标时，必须基于图标所在局部容器查找（若图标在异步生成期间被重绘卸载，仅回退到点击前捕获的同一局部容器），绝不退化到全局 document
   let targetArea: HTMLElement | null = null
 
-  const isTooBroad = (el: Element | null | undefined): boolean =>
-    !el || el === document.body || el === document.documentElement || el.tagName === 'BODY' || el.tagName === 'HTML'
-
   if (anchorButton) {
-    // 优先沿 DOM 树向上逐级回溯最近包含推特输入框的祖先容器（严格物理隔离：彻底覆盖推特首页常驻发帖区、弹窗发帖区、推文详情回帖区等全场景，但绝不向全局退化）
-    let cur: HTMLElement | null = anchorButton.parentElement
-    while (cur && !isTooBroad(cur)) {
-      const found = cur.querySelector(
-        'div[data-testid="tweetTextarea_0"][role="textbox"], div[role="textbox"][contenteditable="true"]',
-      ) as HTMLElement | null
-      if (found) {
-        targetArea = found
-        break
+    const liveTarget = findComposerTargetForAnchor(anchorButton)
+    if (liveTarget) {
+      targetArea = liveTarget.textarea
+    } else if (!anchorButton.isConnected && options?.capturedTarget) {
+      const { textarea, container } = options.capturedTarget
+      if (textarea.isConnected) {
+        targetArea = textarea
+      } else if (container.isConnected && !isTooBroadComposerContainer(container)) {
+        targetArea = container.querySelector(COMPOSER_TEXTAREA_SELECTOR) as HTMLElement | null
       }
-      cur = cur.parentElement
     }
   } else {
     // 未指定锚点图标时（如无界面的直接调用），优先使用当前获得焦点的输入框，其次才按选择器查找

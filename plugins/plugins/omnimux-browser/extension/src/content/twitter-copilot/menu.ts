@@ -11,7 +11,7 @@ import {
   extractTwitterContext,
   findAnchorComposerContainer,
 } from './extractor.ts'
-import { injectTweetText, showCopilotToast } from './injector.ts'
+import { findComposerTargetForAnchor, injectTweetText, showCopilotToast } from './injector.ts'
 import { COPILOT_KEYWORDS_STORAGE_KEY } from './settings.ts'
 import { buildJevDecisionArgs, classifyPerspectiveByRules, getPerspective, buildSeedPickArgs, SEED_PICK_NONE } from './perspectives.ts'
 import {
@@ -407,6 +407,7 @@ async function handleExecuteItem(
   locale: 'zh' | 'en',
 ) {
   const traceId = newTraceId()
+  const capturedTarget = findComposerTargetForAnchor(anchorButton)
   const ctx = extractTwitterContext(anchorButton, scene, { keywords: await readKeywordSetting() })
   if (scene === 'POST_NEW' && !(ctx.draftText || '').trim()) {
     showCopilotToast(locale === 'en' ? 'Reading For you and Following…' : '正在读取「为你推荐」和「正在关注」的帖子…', 'info')
@@ -496,7 +497,7 @@ async function handleExecuteItem(
         ...(outcome.similarityScore !== undefined ? { similarityScore: outcome.similarityScore } : {}),
       }
       if (text) {
-        await injectTweetText(raw, anchorButton, locale, { preserveFormatting: true })
+        await injectTweetText(raw, anchorButton, locale, { preserveFormatting: true, capturedTarget })
         sendCopilotLog(buildCopilotLogEntry({ traceId, ctx, itemId: item.id, locale, seedPick, generation, outcome: { status: 'injected' } }))
       } else {
         showCopilotToast(
@@ -538,7 +539,7 @@ async function handleExecuteItem(
     }
 
     if (text) {
-      await injectTweetText(text, anchorButton, locale)
+      await injectTweetText(text, anchorButton, locale, { capturedTarget })
       sendCopilotLog(buildCopilotLogEntry({ traceId, ctx, itemId: item.id, locale, perspective, seedPick, generation, outcome: { status: 'injected' } }))
     } else {
       showCopilotToast(

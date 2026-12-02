@@ -216,6 +216,8 @@ export function resolveTweetWriterRoute(
   return { engine: 'session', reason: 'plan-a-session-route' }
 }
 
+const GENERIC_GATEWAY_FAILURE_RE = /^(?:task request failed|server_error)$/i
+
 /**
  * Map a failed or non-ok {@link TweetWriterOutcome} into an actionable bilingual user toast.
  */
@@ -253,8 +255,12 @@ export function formatTweetWriterError(
           : '推文专用接口暂不可用，请确认桌面端版本并检查服务状态。')
     case 'cancelled':
       return en ? 'Tweet generation cancelled.' : '已取消推文生成。'
-    case 'failed':
-      return outcome.message?.trim()
-        || (en ? 'Tweet AI request failed, please retry.' : '推文专用接口调用失败，请稍后重试。')
+    case 'failed': {
+      const rawMessage = outcome.message?.trim()
+      if (!rawMessage || GENERIC_GATEWAY_FAILURE_RE.test(rawMessage)) {
+        return en ? 'Tweet AI request failed, please retry.' : '推文专用接口调用失败，请稍后重试。'
+      }
+      return rawMessage
+    }
   }
 }
