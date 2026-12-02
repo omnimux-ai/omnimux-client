@@ -110,6 +110,15 @@ export const STAGE_PAGES = [
       'plugins/omnimux-workflow/src/client/projects/ProjectLibraryPage.jsx',
     ],
   },
+  {
+    plugin: 'omnimux-influencer',
+    label: '角色工作台',
+    paned: true,
+    styles: 'plugins/omnimux-influencer/src/client/styles.js',
+    pages: [
+      'plugins/omnimux-influencer/src/client/InfluencerStage.jsx',
+    ],
+  },
 ]
 
 /**

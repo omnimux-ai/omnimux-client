@@ -74,6 +74,17 @@ export const OMNIMUX_PLUGINS_CATALOG = Object.freeze([
         descEn: 'Sellable objects library: specs, selling points extraction, and media references.',
         isProtected: false,
     }),
+    Object.freeze({
+        id: 'omnimux-influencer',
+        categoryId: 'content-creation',
+        iconKey: 'influencer',
+        tier: 'alpha',
+        titleZh: '角色工作台',
+        titleEn: 'Character Studio',
+        descZh: '虚拟角色定制、多视图生成、动作迁移与复刻工作台。',
+        descEn: 'Character design, multi-view sheets, motion transfer, and video recreation studio.',
+        isProtected: false,
+    }),
     // 2. 视频媒体
     Object.freeze({
         id: 'omnimux-clip',

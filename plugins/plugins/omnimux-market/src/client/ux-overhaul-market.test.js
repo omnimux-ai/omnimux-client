@@ -419,7 +419,7 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
 
     pluginsTabBtn.props.onClick()
     const firstSuccessTree = await renderAndFlush()
-    assert.equal(collectNodes(firstSuccessTree, (n) => n.props?.className?.includes('sh-plugin-card')).length, 16)
+    assert.equal(collectNodes(firstSuccessTree, (n) => n.props?.className?.includes('sh-plugin-card')).length, OMNIMUX_PLUGINS_CATALOG.length)
 
     // Switch back to Skill tab then re-enter Plugins tab -> first render before effects flush must show skeletons, then alert + Retry replaces stale cards
     discoverTabBtn.props.onClick()
@@ -450,7 +450,7 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     assert.equal(pluginCalls[2].payload?.refresh, true)
     assert.equal(pluginCalls[2].opts?.skipCache, true)
     const cards = collectNodes(recoveredTree, (n) => n.props?.className?.includes('sh-plugin-card'))
-    assert.equal(cards.length, 16)
+    assert.equal(cards.length, OMNIMUX_PLUGINS_CATALOG.length)
     const badges = collectNodes(recoveredTree, (n) => n.props?.className?.includes('sh-tag')).map((n) => n.children[0])
     assert.ok(badges.includes('本地研发'))
   })

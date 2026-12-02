@@ -411,7 +411,7 @@ Release maturity and promotion rules are tracked in [`app/config/plugin-tiers.js
 | **Infinite Canvas, Clip & Video Studio** | `Preview` | Visual DAG orchestration, subgraph/checkpoint execution, multi-track timeline editing, AI Edit bridge, video breakdown & local FFmpeg processing (`omnimux-video`), and local MP4 export |
 | **Plugin & Skill Market** | `Preview` | 120+ built-in skills, 100+ experts, plugins, and 12 MCP connectors |
 | **Accounts, Publishing & Analytics** | `Beta` | `omnimux-accounts`, `omnimux-publish`, and `omnimux-analytics` for international channel scheduling and review |
-| **Local Dev R&D Experiments** | `Alpha` | `omnimux-pibrowse` and `omnimux-tiktok-selection` remain local Dev-only (`private: true`, excluded from release bundles, market index, and npm) |
+| **Local Dev R&D Experiments** | `Alpha` | `omnimux-influencer`, `omnimux-pibrowse`, and `omnimux-tiktok-selection` remain local Dev-only (`private: true`, excluded from release bundles, market index, and npm) |
 | **Upcoming Direction** | `Planned` | Team asset & knowledge collaboration, broader commerce connectors, and performance-linked production feedback loops |
 
 > **Scope notice:** OmniMux does not currently provide automated publishing to domestic Chinese social platforms (Douyin, Xiaohongshu, WeChat Channels, Kuaishou, Bilibili), nor does it guarantee viral reach, ad conversions, or account standing.
