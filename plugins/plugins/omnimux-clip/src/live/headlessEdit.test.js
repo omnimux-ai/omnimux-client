@@ -1,0 +1,647 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import { crc32, deflateSync } from 'node:zlib'
+import { ClipDomainError } from '../errors.js'
+import { createExportJobs } from '../export-jobs.js'
+import { createClipVaultMediaProvider } from '../media/clipVault.js'
+import { createMediaTransferRegistry } from '../media/mediaTransfer.js'
+import { ensureClipDirs, projectJsonPath, resolveClipPaths } from '../paths.js'
+import { createNativeProject } from '../store/nativeProject.js'
+import { createProjectStore } from '../store/projectStore.js'
+import { createClipTools, registerClipTools } from '../tools.js'
+import { createClipCommandBroker } from './command-broker.js'
+
+const binding = { workspaceId: 'ws_canvas_hl', nodeId: 'comp_hl', projectId: 'clip_node_canvas_hl' }
+const execSessionA = { agent: { session: { id: 'chat-a' } }, session: { id: 'chat-a' } }
+
+function makeSamplePng(width = 16, height = 16) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4)
+    len.writeUInt32BE(data.length, 0)
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data])
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(crc32(body) >>> 0, 0)
+    return Buffer.concat([len, body, crc])
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 6
+  const rows = Buffer.alloc((4 * width + 1) * height)
+  rows[1] = 255
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+function makeSampleWav(durationSec = 2, sampleRate = 8000) {
+  const channels = 1
+  const bitsPerSample = 16
+  const sampleCount = Math.round(durationSec * sampleRate)
+  const dataSize = sampleCount * channels * (bitsPerSample / 8)
+  const buf = Buffer.alloc(44 + dataSize)
+  buf.write('RIFF', 0, 'ascii')
+  buf.writeUInt32LE(36 + dataSize, 4)
+  buf.write('WAVE', 8, 'ascii')
+  buf.write('fmt ', 12, 'ascii')
+  buf.writeUInt32LE(16, 16)
+  buf.writeUInt16LE(1, 20)
+  buf.writeUInt16LE(channels, 22)
+  buf.writeUInt32LE(sampleRate, 24)
+  buf.writeUInt32LE(sampleRate * channels * (bitsPerSample / 8), 28)
+  buf.writeUInt16LE(channels * (bitsPerSample / 8), 32)
+  buf.writeUInt16LE(bitsPerSample, 34)
+  buf.write('data', 36, 'ascii')
+  buf.writeUInt32LE(dataSize, 40)
+  return buf
+}
+
+function setupHarness(t, { exportJobs } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'omnimux-clip-headless-'))
+  const workspaceDir = join(home, 'workspace')
+  mkdirSync(workspaceDir, { recursive: true })
+  const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
+  const store = createProjectStore({ paths })
+  const mediaTransfers = createMediaTransferRegistry()
+  const vaultProvider = createClipVaultMediaProvider({ paths })
+  const windows = []
+  const savedDrafts = []
+  const workflowClip = {
+    resolveBinding(value, sessionId) {
+      if (
+        value?.workspaceId === binding.workspaceId
+        && value?.nodeId === binding.nodeId
+        && value?.projectId === binding.projectId
+        && sessionId === 'chat-a'
+      ) {
+        return { ...binding, title: 'Headless Canvas Comp' }
+      }
+      throw Object.assign(new Error('forbidden'), { code: 'outside-project-boundary' })
+    },
+    saveDraft(value) {
+      savedDrafts.push(value)
+    },
+  }
+  const mediaResolver = {
+    async stat(handle) {
+      if (handle?.scope === 'clip-vault') return vaultProvider.stat(handle)
+      return { status: 'not_found', exists: false }
+    },
+    async open(handle) {
+      if (handle?.scope === 'clip-vault') return vaultProvider.open(handle)
+      throw Object.assign(new Error('not found'), { code: 'media-not-found' })
+    },
+  }
+  const getHubEvents = () => ({
+    getWindows: (sessionId) => windows.filter(({ info }) => info.getViewport()?.sessionId === sessionId).map(({ info }) => info),
+  })
+  const broker = createClipCommandBroker({ getHubEvents, getWorkflowClip: () => workflowClip, pollMs: 5 })
+  const resolvedExportJobs = exportJobs ?? createExportJobs({ paths, getWorkflowClip: () => workflowClip })
+  const rawTools = createClipTools({
+    store,
+    broker,
+    exportJobs: resolvedExportJobs,
+    getWorkflowClip: () => workflowClip,
+    getMediaResolver: () => mediaResolver,
+    mediaTransfers,
+  })
+  const registered = []
+  registerClipTools({ tools: { register: (tool) => { registered.push(tool); return () => {} } } }, rawTools)
+  const tools = new Map(registered.map((tool) => [tool.name, tool]))
+
+  t.after(() => {
+    broker.dispose()
+    mediaTransfers.clear()
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  function connectWindow(id, sessionId = 'chat-a') {
+    let current
+    let alive = true
+    const events = []
+    const info = {
+      windowInstanceId: id,
+      isAlive: () => alive,
+      getViewport: () => (alive ? current : null),
+      send(type, payload) {
+        events.push({ type, payload })
+        return alive
+      },
+    }
+    const client = {
+      id,
+      info,
+      events,
+      editor(projectId, canvasBinding, overrides = {}) {
+        const mode = canvasBinding ? 'canvas' : 'standalone'
+        const editor = {
+          mode,
+          projectId,
+          editorInstanceId: `editor-${id}`,
+          tabInstanceId: `tab:${id}`,
+          title: projectId,
+          revision: 1,
+          ...canvasBinding,
+          ...overrides,
+        }
+        current = {
+          ok: true,
+          sessionId,
+          surface: {
+            tabId: canvasBinding ? 'omnimux-workflow:canvas' : 'omnimux-clip:studio',
+            instanceId: editor.tabInstanceId,
+            panelOpen: true,
+          },
+          view: { extra: { ...(canvasBinding ? { workspaceId: canvasBinding.workspaceId } : {}), clip: editor } },
+        }
+        return editor
+      },
+      hide() {
+        current = { ok: true, sessionId, surface: { tabId: 'other', instanceId: `tab:other-${id}`, panelOpen: true }, view: null }
+      },
+      retainCanvas(value) {
+        current = { ...current, viewportDetails: { clip: { retainedCanvas: value } } }
+      },
+      disconnect() {
+        alive = false
+      },
+    }
+    client.hide()
+    windows.push(client)
+    return client
+  }
+
+  return {
+    home,
+    workspaceDir,
+    paths,
+    store,
+    broker,
+    tools,
+    savedDrafts,
+    connectWindow,
+    execute: (name, args, exec = execSessionA) => tools.get(name).execute(args, exec),
+    execWithCwd: { session: { id: 'chat-a', header: { cwd: workspaceDir } } },
+  }
+}
+
+describe('omnimux-clip headless assembly & autoOpen (#559)', () => {
+  it('assembles a complete saved project headlessly using OpenReel core without any open window', async (t) => {
+    const h = setupHarness(t)
+    writeFileSync(join(h.workspaceDir, 'hero.png'), makeSamplePng(16, 16))
+    writeFileSync(join(h.workspaceDir, 'voiceover.wav'), makeSampleWav(2, 8000))
+
+    const created = await h.execute('clip_create', { name: 'Headless UGC', resolution: 'portrait', fps: 30 })
+    assert.equal(created.revision, 1)
+
+    const editRes = await h.execute('clip_edit', {
+      projectId: created.projectId,
+      baseRevision: 1,
+      baseRevisionEpoch: 0,
+      requestId: 'hl-assemble-1',
+      description: 'Assemble visuals, voiceover, subtitles, marker, and title text headlessly',
+      operations: [
+        { type: 'import_media', path: 'hero.png', durationSec: 2, startSec: 0 },
+        { type: 'import_media', path: 'voiceover.wav', startSec: 0 },
+        {
+          type: 'import_subtitles',
+          cues: [{
+            id: 'sub-1',
+            text: 'Meet your new daily favorite.',
+            startSec: 0,
+            endSec: 1.8,
+            words: [
+              { text: 'Meet', startSec: 0, endSec: 0.4 },
+              { text: 'your', startSec: 0.4, endSec: 0.8 },
+              { text: 'daily', startSec: 0.8, endSec: 1.3 },
+              { text: 'favorite.', startSec: 1.3, endSec: 1.8 },
+            ],
+          }],
+        },
+        { type: 'set_marker', timeSec: 0, label: 'Hook', kind: 'chapter' },
+        { type: 'add_text', kind: 'title', content: 'Daily Favorite', startSec: 0.1, durationSec: 1.5 },
+      ],
+    }, h.execWithCwd)
+
+    assert.equal(editRes.executionMode, 'headless')
+    assert.equal(editRes.persisted, true)
+    assert.equal(editRes.synchronized, true)
+    assert.equal(editRes.undoStep, false)
+    assert.equal(editRes.revision, 2)
+    assert.equal(editRes.revisionEpoch, 0)
+    assert.equal(editRes.durationSec, 2)
+    assert.equal(editRes.results[0].scope, 'clip-vault')
+    assert.equal(editRes.results[1].scope, 'clip-vault')
+    assert.equal(editRes.results[2].subtitleCount, 1)
+
+    // Idempotent replay with same requestId
+    const replay = await h.execute('clip_edit', {
+      projectId: created.projectId,
+      baseRevision: 1,
+      baseRevisionEpoch: 0,
+      requestId: 'hl-assemble-1',
+      description: 'Assemble visuals, voiceover, subtitles, marker, and title text headlessly',
+      operations: [
+        { type: 'import_media', path: 'hero.png', durationSec: 2, startSec: 0 },
+        { type: 'import_media', path: 'voiceover.wav', startSec: 0 },
+        {
+          type: 'import_subtitles',
+          cues: [{
+            id: 'sub-1',
+            text: 'Meet your new daily favorite.',
+            startSec: 0,
+            endSec: 1.8,
+            words: [
+              { text: 'Meet', startSec: 0, endSec: 0.4 },
+              { text: 'your', startSec: 0.4, endSec: 0.8 },
+              { text: 'daily', startSec: 0.8, endSec: 1.3 },
+              { text: 'favorite.', startSec: 1.3, endSec: 1.8 },
+            ],
+          }],
+        },
+        { type: 'set_marker', timeSec: 0, label: 'Hook', kind: 'chapter' },
+        { type: 'add_text', kind: 'title', content: 'Daily Favorite', startSec: 0.1, durationSec: 1.5 },
+      ],
+    }, h.execWithCwd)
+    assert.deepEqual(replay, editRes)
+
+    // Different args with same requestId -> REQUEST_ID_CONFLICT
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId: created.projectId,
+        requestId: 'hl-assemble-1',
+        description: 'Changed description',
+        operations: [{ type: 'set_marker', timeSec: 1, label: 'Other' }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'REQUEST_ID_CONFLICT',
+    )
+
+    // Saved projection & diagnostics confirm valid, gap-free timeline with resolved vault media
+    const full = await h.execute('clip_get', { projectId: created.projectId, view: 'full' })
+    assert.equal(full.revision, 2)
+    assert.equal(full.subtitleCount, 1)
+    assert.equal(full.markerCount, 1)
+    assert.equal(full.missingMediaCount, 0)
+    const diag = await h.execute('clip_diagnostics', { projectId: created.projectId })
+    assert.equal(diag.ok, true, JSON.stringify(diag.issues))
+
+    // Graphic template add + update + remove also works headlessly via OpenReel core
+    const templates = await h.execute('clip_templates', { kind: 'graphic' })
+    const templateId = templates.graphicTemplates[0].id
+    const addedGraphic = await h.execute('clip_edit', {
+      projectId: created.projectId,
+      baseRevision: 2,
+      description: 'Add and parameterize graphic template headlessly',
+      operations: [{ type: 'add_graphic_instance', templateId, startSec: 0.1, durationSec: 1.5 }],
+    })
+    assert.equal(addedGraphic.revision, 3)
+    const graphicFull = await h.execute('clip_get', { projectId: created.projectId, view: 'full' })
+    assert.equal(graphicFull.graphicInstanceCount, 1)
+
+    // Stale baseRevision and non-zero baseRevisionEpoch both fail CAS cleanly
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId: created.projectId,
+        baseRevision: 1,
+        description: 'Stale write',
+        operations: [{ type: 'set_marker', timeSec: 1, label: 'Late' }],
+      }),
+      (err) => err instanceof ClipDomainError && err.code === 'REVISION_CONFLICT',
+    )
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId: created.projectId,
+        baseRevision: 3,
+        baseRevisionEpoch: 1,
+        description: 'Wrong epoch',
+        operations: [{ type: 'set_marker', timeSec: 1, label: 'Epoch' }],
+      }),
+      (err) => err instanceof ClipDomainError && err.code === 'REVISION_CONFLICT',
+    )
+  })
+
+  it('enforces validateOnly dry-run, confirmDestructive, relink_media clamp, and beat requirements headlessly', async (t) => {
+    const h = setupHarness(t)
+    writeFileSync(join(h.workspaceDir, 'voice-2s.wav'), makeSampleWav(2, 8000))
+    writeFileSync(join(h.workspaceDir, 'voice-1s.wav'), makeSampleWav(1, 8000))
+    const { projectId } = await h.execute('clip_create', { name: 'Headless Edit Ops' })
+
+    const imported = await h.execute('clip_edit', {
+      projectId,
+      baseRevision: 1,
+      description: 'Import 2s audio track',
+      operations: [{ type: 'import_media', path: 'voice-2s.wav', startSec: 0 }],
+    }, h.execWithCwd)
+    const { mediaId, clipId } = imported.results[0]
+    const savedBeforeDryRun = readFileSync(projectJsonPath(h.paths, projectId), 'utf8')
+
+    // validateOnly must leave saved JSON untouched
+    const dry = await h.execute('clip_edit', {
+      projectId,
+      baseRevision: 2,
+      validateOnly: true,
+      description: 'Dry run split',
+      operations: [{ type: 'split_clip', clipId, atSec: 1 }],
+    })
+    assert.equal(dry.validateOnly, true)
+    assert.equal(dry.persisted, false)
+    assert.equal(dry.revision, 2)
+    assert.equal(readFileSync(projectJsonPath(h.paths, projectId), 'utf8'), savedBeforeDryRun)
+
+    // sync_clips_to_beats without explicit beats[] fails closed with EDITOR_NOT_VISIBLE headlessly
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId,
+        baseRevision: 2,
+        description: 'Implicit audio beat sync',
+        operations: [{ type: 'sync_clips_to_beats', clipIds: [clipId] }],
+      }),
+      (err) => err instanceof ClipDomainError && err.code === 'EDITOR_NOT_VISIBLE',
+    )
+
+    // Explicit beats[] works headlessly
+    const beatSynced = await h.execute('clip_edit', {
+      projectId,
+      baseRevision: 2,
+      description: 'Sync with explicit beats',
+      operations: [{ type: 'sync_clips_to_beats', clipIds: [clipId], beats: [0, 0.5, 1, 1.5], syncMode: 'preserve-duration' }],
+    })
+    assert.equal(beatSynced.revision, 3)
+
+    // relink_media blocks mismatched digest unless allowVersionUpdate=true, then clamps duration
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId,
+        baseRevision: 3,
+        description: 'Relink without confirmation',
+        operations: [{ type: 'relink_media', mediaId, source: { path: 'voice-1s.wav' } }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'media-version-mismatch',
+    )
+    const relinked = await h.execute('clip_edit', {
+      projectId,
+      baseRevision: 3,
+      description: 'Relink shortened voiceover',
+      operations: [{ type: 'relink_media', mediaId, source: { path: 'voice-1s.wav' }, allowVersionUpdate: true }],
+    }, h.execWithCwd)
+    assert.equal(relinked.revision, 4)
+    assert.equal(relinked.results[0].versionUpdated, true)
+    assert.equal(relinked.results[0].clampedClipCount, 1)
+    assert.equal(relinked.durationSec, 1)
+
+    // Destructive track removal requires confirmDestructive=true
+    const audioTrack = (await h.execute('clip_get', { projectId, view: 'tracks' })).tracks.find((tr) => tr.type === 'audio')
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId,
+        baseRevision: 4,
+        description: 'Remove populated track without confirmation',
+        operations: [{ type: 'remove_track', trackId: audioTrack.id }],
+      }),
+      (err) => err instanceof ClipDomainError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+    const cleared = await h.execute('clip_edit', {
+      projectId,
+      baseRevision: 4,
+      confirmDestructive: true,
+      description: 'Confirmed remove track',
+      operations: [{ type: 'remove_track', trackId: audioTrack.id }],
+    })
+    assert.equal(cleared.revision, 5)
+    assert.equal(cleared.durationSec, 0)
+  })
+
+  it('never runs headlessly when an active live lease or retained canvas exists for the project', async (t) => {
+    const h = setupHarness(t)
+    h.store.create('live-proj', createNativeProject('live-proj', 'Live Proj'))
+    const diskBefore = readFileSync(projectJsonPath(h.paths, 'live-proj'), 'utf8')
+
+    // Case 1: Active lease in another session blocks headless write completely
+    const winA = h.connectWindow('win-a', 'chat-a')
+    const leaseRes = h.broker.lease(winA.info, winA.editor('live-proj'))
+    assert.ok(leaseRes.leaseId)
+    assert.equal(h.broker.hasLiveLease('live-proj', { sessionId: 'chat-a' }), true)
+    assert.equal(h.broker.hasLiveLease('live-proj', { sessionId: 'chat-b' }), true)
+
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId: 'live-proj',
+        description: 'Cross-session edit must not bypass live lease',
+        operations: [{ type: 'add_track', trackType: 'video' }],
+      }, { session: { id: 'chat-b' } }),
+      (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE',
+    )
+    assert.equal(readFileSync(projectJsonPath(h.paths, 'live-proj'), 'utf8'), diskBefore)
+
+    // Case 2: Same-session clip_edit dispatches to live broker (not headless)
+    const pendingLive = h.execute('clip_edit', {
+      projectId: 'live-proj',
+      baseRevision: 1,
+      requestId: 'live-routed-edit',
+      description: 'Route to active live window',
+      operations: [{ type: 'add_track', trackType: 'video' }],
+    })
+    assert.equal(winA.events.length, 1)
+    assert.equal(winA.events[0].type, 'omnimux:clip:command')
+    const claimed = await h.broker.claim(winA.info, { leaseId: leaseRes.leaseId, requestId: 'live-routed-edit' })
+    await h.broker.receipt(winA.info, {
+      leaseId: leaseRes.leaseId,
+      requestId: 'live-routed-edit',
+      receiptToken: claimed.command.receiptToken,
+      result: {
+        projectId: 'live-proj',
+        revision: 2,
+        undoStep: true,
+        persisted: true,
+        synchronized: true,
+        results: [{ type: 'add_track', trackId: 'tr-live-1' }],
+      },
+    })
+    const liveResult = await pendingLive
+    assert.equal(liveResult.undoStep, true)
+    assert.equal(liveResult.executionMode, undefined)
+
+    // Case 3: Retained canvas binding on alive window blocks headless mutation even if lease was released
+    h.broker.release(winA.info, { leaseId: leaseRes.leaseId })
+    h.store.create(binding.projectId, createNativeProject(binding.projectId, 'Canvas Saved'), { binding })
+    h.broker.lease(winA.info, winA.editor('other-proj'))
+    winA.retainCanvas(binding)
+    const canvasDiskBefore = readFileSync(projectJsonPath(h.paths, binding.projectId), 'utf8')
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId: binding.projectId,
+        baseRevision: 1,
+        description: 'Retained canvas must not edit headlessly',
+        operations: [{ type: 'add_track', trackType: 'video' }],
+      }),
+      (err) => err instanceof ClipDomainError && err.code === 'AMBIGUOUS_TARGET',
+    )
+    assert.equal(readFileSync(projectJsonPath(h.paths, binding.projectId), 'utf8'), canvasDiskBefore)
+
+    // Clearing retained canvas enables headless canvas edit + draft notification with binding & revision
+    winA.retainCanvas(null)
+    const canvasHeadless = await h.execute('clip_edit', {
+      projectId: binding.projectId,
+      baseRevision: 1,
+      description: 'Headless canvas edit after releasing retained view',
+      operations: [{ type: 'add_track', trackType: 'video', name: 'Headless Canvas Track' }],
+    })
+    assert.equal(canvasHeadless.executionMode, 'headless')
+    assert.equal(canvasHeadless.revision, 2)
+    assert.deepEqual(h.savedDrafts.at(-1), { ...binding, revision: 2 })
+
+    // Case 4: Acquiring a live lease while a headless edit is in flight aborts persistence cleanly
+    const lateWin = h.connectWindow('win-late', 'chat-a')
+    const pngBytes = makeSamplePng(16, 16)
+    const pngSha = createHash('sha256').update(pngBytes).digest('hex')
+    const raceProject = await h.execute('clip_create', { name: 'Race Check' })
+    const raceDiskBefore = readFileSync(projectJsonPath(h.paths, raceProject.projectId), 'utf8')
+    let leaseAttachedDuringEdit = false
+    const blockingTools = createClipTools({
+      store: h.store,
+      broker: h.broker,
+      getMediaResolver: () => ({
+        async stat(handle) {
+          if (!leaseAttachedDuringEdit) {
+            leaseAttachedDuringEdit = true
+            h.broker.lease(lateWin.info, lateWin.editor(raceProject.projectId))
+          }
+          return {
+            status: 'ok',
+            canonicalHandle: handle,
+            currentSha256: pngSha,
+            mimeType: 'image/png',
+            size: pngBytes.length,
+            displayName: 'toctou.png',
+          }
+        },
+        async open() {
+          return {
+            size: pngBytes.length,
+            async *openRange() {
+              yield pngBytes
+            },
+          }
+        },
+      }),
+      mediaTransfers: createMediaTransferRegistry(),
+    })
+    const blockingEdit = blockingTools.find((tool) => tool.name === 'clip_edit')
+    await assert.rejects(
+      () => blockingEdit.execute({
+        projectId: raceProject.projectId,
+        baseRevision: 1,
+        description: 'Race against live editor attach',
+        operations: [{ type: 'import_media', libraryAssetId: 'ast_toctou', fileId: 'fil_toctou', durationSec: 1 }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'REVISION_CONFLICT',
+    )
+    assert.equal(leaseAttachedDuringEdit, true)
+    assert.equal(readFileSync(projectJsonPath(h.paths, raceProject.projectId), 'utf8'), raceDiskBefore)
+  })
+
+  it('supports opt-in autoOpen on clip_snapshot and clip_export while keeping fail-closed defaults', async (t) => {
+    const begins = []
+    const exportJobs = {
+      begin(options) {
+        begins.push(options)
+        return { exportJobId: 1, uploadToken: 'tok_auto_open' }
+      },
+      get: () => ({
+        status: 'file-saved',
+        fileSaved: true,
+        canvasCommitted: false,
+        output: { durationMs: 1500, width: 1280, height: 720, videoPath: '/verified/out.mp4' },
+      }),
+    }
+    const h = setupHarness(t, { exportJobs })
+    h.store.create('snap-proj', createNativeProject('snap-proj', 'Snap Proj'))
+
+    // No window connected: autoOpen=true reports EDITOR_OFFLINE
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'snap-proj', times: [0], autoOpen: true }),
+      (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE',
+    )
+
+    const win = h.connectWindow('win-auto')
+
+    // Validation & confirmation guards must fail BEFORE triggering open
+    await assert.rejects(
+      () => h.execute('clip_export', { projectId: 'snap-proj', confirm: false, autoOpen: true }),
+      (err) => err instanceof ClipDomainError && err.code === 'CONFIRMATION_REQUIRED',
+    )
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'snap-proj', times: [0], fromSec: 0, toSec: 1, autoOpen: true }),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+    )
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { times: [0], autoOpen: true }),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && err.message.includes('autoOpen requires projectId'),
+    )
+    assert.deepEqual(win.events, [])
+    assert.equal(begins.length, 0)
+
+    // Default autoOpen=false still fails closed when editor is hidden on another tab
+    await assert.rejects(
+      () => h.execute('clip_snapshot', { projectId: 'snap-proj', times: [0] }),
+      (err) => err instanceof ClipDomainError && err.code === 'EDITOR_NOT_VISIBLE',
+    )
+    await assert.rejects(
+      () => h.execute('clip_export', { projectId: 'snap-proj', confirm: true }),
+      (err) => err instanceof ClipDomainError && err.code === 'EDITOR_NOT_VISIBLE',
+    )
+    assert.deepEqual(win.events, [])
+
+    // autoOpen=true opens the target project cleanly and delivers snapshot frames
+    const snapPromise = h.execute('clip_snapshot', {
+      projectId: 'snap-proj',
+      times: [0],
+      autoOpen: true,
+      requestId: 'snap-auto-req',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(win.events[0].type, 'omnimux:clip:open')
+    assert.equal(win.events[0].payload.requestId, 'snap-auto-req:open')
+    const { leaseId } = h.broker.lease(win.info, win.editor('snap-proj', undefined, { revision: 1, revisionEpoch: 0 }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(win.events[1].type, 'omnimux:clip:command')
+    const claimedSnap = await h.broker.claim(win.info, { leaseId, requestId: 'snap-auto-req' })
+    const pngBytes = makeSamplePng(8, 8)
+    await h.broker.receipt(win.info, {
+      leaseId,
+      requestId: 'snap-auto-req',
+      receiptToken: claimedSnap.command.receiptToken,
+      result: { revision: 1, frames: [{ timeSec: 0, base64: pngBytes.toString('base64') }] },
+    })
+    const snapResult = await snapPromise
+    assert.equal(snapResult.frames.length, 1)
+    assert.deepEqual(readFileSync(snapResult.frames[0].path), pngBytes)
+
+    // Hide editor again, then autoOpen=true on clip_export opens & completes export
+    h.broker.release(win.info, { leaseId })
+    win.hide()
+    const exportPromise = h.execute('clip_export', {
+      projectId: 'snap-proj',
+      confirm: true,
+      autoOpen: true,
+      resolution: '720p',
+      requestId: 'exp-auto-req',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(win.events.at(-1).type, 'omnimux:clip:open')
+    const reLease = h.broker.lease(win.info, win.editor('snap-proj', undefined, { revision: 1, revisionEpoch: 0 }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await h.broker.claim(win.info, { leaseId: reLease.leaseId, requestId: 'exp-auto-req' })
+    const expResult = await exportPromise
+    assert.equal(expResult.fileSaved, true)
+    assert.equal(expResult.output.videoPath, '/verified/out.mp4')
+  })
+})

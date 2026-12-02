@@ -54,7 +54,14 @@ const clipCases = {
   clip_open: { args: { projectId }, error: 'EDITOR_OFFLINE' },
   clip_edit: {
     args: { projectId, baseRevision: 1, description: 'Add a video track', operations: [{ type: 'add_track', trackType: 'video' }], validateOnly: true },
-    error: 'EDITOR_OFFLINE',
+    check(result) {
+      assert.deepEqual(
+        [result.projectId, result.revision, result.revisionEpoch, result.executionMode, result.validateOnly, result.persisted, result.synchronized, result.undoStep],
+        [projectId, 1, 0, 'headless', true, false, false, false],
+      );
+      assert.equal(result.results.length, 1);
+      assert.equal(result.results[0].type, 'add_track');
+    },
   },
   clip_view: { args: { projectId, action: 'seek', toSec: 0.5 }, error: 'EDITOR_OFFLINE' },
   clip_snapshot: { args: { projectId, times: [0.5] }, emptyError: 'EDITOR_OFFLINE', error: 'EDITOR_OFFLINE' },
@@ -95,6 +102,9 @@ async function testClipExecution(tool, ctx, clipCase) {
 
     if (tool.name === 'clip_get') {
       await expectError({ projectId: 'clip_node_offline_fixture' }, 'project-not-materialized');
+    }
+    if (tool.name === 'clip_edit') {
+      await expectError({ projectId: 'clip_node_offline_fixture', description: 'Unmaterialized canvas', operations: [{ type: 'add_track', trackType: 'video' }] }, 'EDITOR_OFFLINE');
     }
     if (tool.name === 'clip_export') {
       await expectError({ projectId, confirm: false }, 'CONFIRMATION_REQUIRED');

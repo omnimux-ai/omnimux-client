@@ -633,6 +633,28 @@ export function createClipCommandBroker({
     return statusValue(record)
   }
 
+  function hasLiveLease(projectId, { sessionId, includeRetained = true } = {}) {
+    if (!projectId || disposed) return false
+    sweep()
+    for (const current of leases.values()) {
+      if (current.projectId !== projectId) continue
+      if (!current.window?.isAlive?.() || current.expiresAt <= now() || current.invalidated) continue
+      if (!liveError(current)) return true
+    }
+    if (includeRetained && typeof sessionId === 'string' && sessionId && sessionId !== 'default') {
+      const windows = getHubEvents?.()?.getWindows?.(sessionId) ?? []
+      for (const window of windows) {
+        if (!window?.isAlive?.()) continue
+        const viewport = window.getViewport?.()
+        if (viewport?.sessionId === sessionId && viewport?.ok === true
+          && viewport?.viewportDetails?.clip?.retainedCanvas?.projectId === projectId) {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
   function dispose() {
     disposed = true
     for (const record of active) expire(record, new ClipDomainError('EDITOR_OFFLINE', 'The Clip Host stopped.'))
@@ -641,5 +663,5 @@ export function createClipCommandBroker({
     completed.clear()
   }
 
-  return { lease, renew, release, claim, receipt, run, open, dispose }
+  return { lease, renew, release, claim, receipt, run, open, hasLiveLease, dispose }
 }

@@ -26,7 +26,11 @@ const destructive = () => new ClipDomainError('CONFIRMATION_REQUIRED', 'Deleting
 
 export class NativeDraft {
   private readonly executor = new ActionExecutor()
-  constructor(public project: Project, readonly confirmDestructive: boolean) {}
+  constructor(
+    public project: Project,
+    readonly confirmDestructive: boolean,
+    readonly allowHostPersistedMedia = false,
+  ) {}
 
   async action(type: string, params: Fields): Promise<void> {
     // The executor validates and applies the same actions as the editor, with
@@ -158,7 +162,8 @@ export async function addMediaClip(draft: NativeDraft, operation: Fields, media:
   const trackId = operation.trackId ?? (importPlacement ? project.timeline.tracks.find(track => !track.locked && mediaTrackAccepts(track, media))?.id : undefined)
   const track = requireTrack(project, trackId)
   if (!mediaTrackAccepts(track, media)) invalid('Choose a compatible media track')
-  if (media.isPlaceholder || !(media.blob || media.fileHandle || media.nativeSource)) throw ClipDomainError.mediaMissing('The source media must be available in the editor')
+  const hasMediaBytes = Boolean(media.blob || media.fileHandle || media.nativeSource || (draft.allowHostPersistedMedia && media.missing === false))
+  if (media.isPlaceholder || !hasMediaBytes) throw ClipDomainError.mediaMissing('The source media must be available in the editor')
   const window = subclipRange(media)
   const startTime = seconds(operation, 'startSec', 'startTimeMs') ?? (operation.append === false ? 0 : getTrackItems(project, track.id).reduce((end, item) => Math.max(end, endOf(item)), 0))
   const inPoint = seconds(operation, 'sourceInSec', 'sourceInMs') ?? window?.start ?? 0
