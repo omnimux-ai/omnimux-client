@@ -234,7 +234,13 @@ export async function launchPackagedMacApp(
 
   const capturedStderr: string[] = []
   const capturedStdout: string[] = []
-  const child: ChildProcess = spawn(executable, ['--remote-debugging-port=0'], {
+  // Ad-hoc smoke builds change CDHash on every rebuild; without --use-mock-keychain,
+  // macOS Keychain blocks Chromium's OSCrypt cookie-store load on loopback WebSockets.
+  const launchArgs = [
+    '--remote-debugging-port=0',
+    ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
+  ]
+  const child: ChildProcess = spawn(executable, launchArgs, {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
