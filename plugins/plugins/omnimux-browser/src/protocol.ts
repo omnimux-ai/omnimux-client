@@ -78,6 +78,7 @@ export const BRIDGE_SESSION_PURGE_METHOD = 'bridge.session.purge'
  */
 export const BRIDGE_FETCH_MEDIA_METHOD = 'bridge.fetchMedia'
 export const BRIDGE_COMPLETE_TEXT_METHOD = 'bridge.completeText'
+export const BRIDGE_TWEET_WRITER_METHOD = 'omnimux.tweetWriter'
 
 /**
  * Internal RPC: one bounded Jev choice decision (Issue #3100). The host
@@ -203,6 +204,196 @@ export function parseTextGenerationRequest(payload: unknown): TextGenerationRequ
     model,
     provider,
     ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+  }
+}
+
+/** Longest accepted `idempotencyKey` for {@link BRIDGE_TWEET_WRITER_METHOD}. */
+export const TWEET_WRITER_MAX_IDEMPOTENCY_KEY_CHARS = 128
+
+/** Longest accepted `sourceText` for {@link BRIDGE_TWEET_WRITER_METHOD}. */
+export const TWEET_WRITER_MAX_SOURCE_CHARS = 4_000
+
+/** Longest accepted `spark` for {@link BRIDGE_TWEET_WRITER_METHOD}. */
+export const TWEET_WRITER_MAX_SPARK_CHARS = 500
+
+/** Maximum candidate count accepted by {@link BRIDGE_TWEET_WRITER_METHOD}. */
+export const TWEET_WRITER_MAX_CANDIDATES = 6
+
+const TWEET_WRITER_CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/
+const TWEET_WRITER_FORBIDDEN_FIELDS = new Set([
+  'source_url',
+  'post_url',
+  'quote_url',
+  'tweet_url',
+  'url',
+  'urls',
+])
+const TWEET_WRITER_ALLOWED_FIELDS = new Set([
+  'mode',
+  'sourceText',
+  'lang',
+  'spark',
+  'candidateCount',
+  'enableRank',
+  'idempotencyKey',
+])
+
+/** Payload of {@link BRIDGE_TWEET_WRITER_METHOD}. */
+export interface TweetWriterRequest {
+  mode: 'remake' | 'reply'
+  sourceText: string
+  lang: 'zh' | 'en'
+  spark?: string
+  candidateCount?: number
+  enableRank?: boolean
+  idempotencyKey?: string
+}
+
+export type TweetWriterAuthCode =
+  | 'needs-omnimux'
+  | 'official-credential-required'
+  | 'omnimux-unconfigured'
+
+/** Tagged outcome of {@link BRIDGE_TWEET_WRITER_METHOD}. */
+export type TweetWriterOutcome =
+  | {
+      status: 'ok'
+      taskId: string
+      mode: 'remake' | 'reply'
+      lang: 'zh' | 'en'
+      winner: string
+      extractedSpark?: string
+      candidateCount: number
+      topScore?: number
+      similarityScore?: number
+    }
+  | { status: 'unavailable'; message: string }
+  | { status: 'needs-auth'; code: TweetWriterAuthCode; message: string }
+  | { status: 'quota-exceeded'; message: string }
+  | { status: 'similarity-rejected'; message: string }
+  | { status: 'timeout'; message: string }
+  | { status: 'cancelled' }
+  | { status: 'failed'; code?: string; message: string }
+
+/**
+ * Validate a {@link TweetWriterRequest} over the bridge.
+ * Strictly enforces an allowlist and rejects any third-party URL scraping field.
+ */
+export function parseTweetWriterRequest(payload: unknown): TweetWriterRequest | undefined {
+  if (!isRecord(payload)) return undefined
+  for (const key of Object.keys(payload)) {
+    if (TWEET_WRITER_FORBIDDEN_FIELDS.has(key.trim().toLowerCase())) return undefined
+    if (!TWEET_WRITER_ALLOWED_FIELDS.has(key)) return undefined
+  }
+  const { mode, sourceText, lang, spark, candidateCount, enableRank, idempotencyKey } = payload
+  if (mode !== 'remake' && mode !== 'reply') return undefined
+  if (lang !== 'zh' && lang !== 'en') return undefined
+  if (typeof sourceText !== 'string') return undefined
+  const trimmedSource = sourceText.trim()
+  if (!trimmedSource || trimmedSource.length > TWEET_WRITER_MAX_SOURCE_CHARS) return undefined
+
+  let normalizedSpark: string | undefined
+  if (spark !== undefined && spark !== null) {
+    if (typeof spark !== 'string') return undefined
+    const trimmedSpark = spark.trim()
+    if (trimmedSpark.length > TWEET_WRITER_MAX_SPARK_CHARS) return undefined
+    if (trimmedSpark) normalizedSpark = trimmedSpark
+  }
+
+  let normalizedCandidateCount: number | undefined
+  if (candidateCount !== undefined && candidateCount !== null) {
+    if (
+      typeof candidateCount !== 'number'
+      || !Number.isInteger(candidateCount)
+      || candidateCount < 1
+      || candidateCount > TWEET_WRITER_MAX_CANDIDATES
+    ) {
+      return undefined
+    }
+    normalizedCandidateCount = candidateCount
+  }
+
+  let normalizedEnableRank: boolean | undefined
+  if (enableRank !== undefined && enableRank !== null) {
+    if (typeof enableRank !== 'boolean') return undefined
+    normalizedEnableRank = enableRank
+  }
+
+  let normalizedIdempotencyKey: string | undefined
+  if (idempotencyKey !== undefined && idempotencyKey !== null) {
+    if (typeof idempotencyKey !== 'string') return undefined
+    const trimmedKey = idempotencyKey.trim()
+    if (
+      !trimmedKey
+      || trimmedKey.length > TWEET_WRITER_MAX_IDEMPOTENCY_KEY_CHARS
+      || TWEET_WRITER_CONTROL_CHAR_RE.test(trimmedKey)
+    ) {
+      return undefined
+    }
+    normalizedIdempotencyKey = trimmedKey
+  }
+
+  return {
+    mode,
+    sourceText: trimmedSource,
+    lang,
+    ...(normalizedSpark === undefined ? {} : { spark: normalizedSpark }),
+    ...(normalizedCandidateCount === undefined ? {} : { candidateCount: normalizedCandidateCount }),
+    ...(normalizedEnableRank === undefined ? {} : { enableRank: normalizedEnableRank }),
+    ...(normalizedIdempotencyKey === undefined ? {} : { idempotencyKey: normalizedIdempotencyKey }),
+  }
+}
+
+/** Validate a {@link TweetWriterOutcome} that arrived over the bridge. */
+export function parseTweetWriterOutcome(value: unknown): TweetWriterOutcome | null {
+  if (!isRecord(value)) return null
+  switch (value.status) {
+    case 'ok':
+      return typeof value.taskId === 'string' && value.taskId.trim() !== ''
+        && (value.mode === 'remake' || value.mode === 'reply')
+        && (value.lang === 'zh' || value.lang === 'en')
+        && typeof value.winner === 'string' && value.winner.trim() !== ''
+        && typeof value.candidateCount === 'number' && Number.isInteger(value.candidateCount) && value.candidateCount >= 0
+        && (value.extractedSpark === undefined || typeof value.extractedSpark === 'string')
+        && (value.topScore === undefined || (typeof value.topScore === 'number' && Number.isFinite(value.topScore)))
+        && (value.similarityScore === undefined || (typeof value.similarityScore === 'number' && Number.isFinite(value.similarityScore)))
+        ? {
+            status: 'ok',
+            taskId: value.taskId.trim(),
+            mode: value.mode,
+            lang: value.lang,
+            winner: value.winner,
+            ...(typeof value.extractedSpark === 'string' && value.extractedSpark.trim()
+              ? { extractedSpark: value.extractedSpark.trim() }
+              : {}),
+            candidateCount: value.candidateCount,
+            ...(typeof value.topScore === 'number' ? { topScore: value.topScore } : {}),
+            ...(typeof value.similarityScore === 'number' ? { similarityScore: value.similarityScore } : {}),
+          }
+        : null
+    case 'unavailable':
+    case 'quota-exceeded':
+    case 'similarity-rejected':
+    case 'timeout':
+      return typeof value.message === 'string' ? { status: value.status, message: value.message } : null
+    case 'needs-auth':
+      return (value.code === 'needs-omnimux' || value.code === 'official-credential-required' || value.code === 'omnimux-unconfigured')
+        && typeof value.message === 'string'
+        ? { status: 'needs-auth', code: value.code, message: value.message }
+        : null
+    case 'cancelled':
+      return { status: 'cancelled' }
+    case 'failed':
+      return typeof value.message === 'string'
+        && (value.code === undefined || typeof value.code === 'string')
+        ? {
+            status: 'failed',
+            ...(typeof value.code === 'string' ? { code: value.code } : {}),
+            message: value.message,
+          }
+        : null
+    default:
+      return null
   }
 }
 
@@ -452,6 +643,11 @@ export interface BridgeCaps {
    * RPC answers with `unavailable`.
    */
   imageAssetSave?: true
+  /**
+   * Host-side dedicated tweet-writer service exists. Absent on older hosts:
+   * dedicated tweet routes fail loudly instead of falling back silently.
+   */
+  tweetWriter?: true
 }
 
 /** Frames sent by the extension to the bridge plugin. */

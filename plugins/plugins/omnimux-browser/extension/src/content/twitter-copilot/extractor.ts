@@ -87,6 +87,51 @@ export function detectTwitterScene(anchorButton: HTMLElement): TwitterCopilotSce
   return 'POST_NEW'
 }
 
+export const COMPOSER_TEXTAREA_SELECTOR =
+  'div[data-testid="tweetTextarea_0"][role="textbox"], div[role="textbox"][contenteditable="true"]'
+
+function isTooBroadComposerAncestor(el: Element | null | undefined): boolean {
+  return (
+    !el ||
+    el === document.body ||
+    el === document.documentElement ||
+    el.tagName === 'BODY' ||
+    el.tagName === 'HTML' ||
+    el.tagName === 'MAIN' ||
+    el.getAttribute('data-testid') === 'primaryColumn'
+  )
+}
+
+/**
+ * Locate the isolated composer container owning `anchorButton`.
+ * Supports X's nested home composer toolbar wrapper while refusing page-level fallbacks.
+ */
+export function findAnchorComposerContainer(anchorButton: HTMLElement): HTMLElement | null {
+  const scopedCandidates = [
+    anchorButton.closest('[data-testid="tweetTextarea_0_label"]')?.parentElement,
+    anchorButton.closest('[role="dialog"]'),
+    anchorButton.closest('form'),
+    anchorButton.closest('article'),
+  ]
+  for (const candidate of scopedCandidates) {
+    if (
+      candidate instanceof HTMLElement &&
+      !isTooBroadComposerAncestor(candidate) &&
+      candidate.querySelector(COMPOSER_TEXTAREA_SELECTOR)
+    ) {
+      return candidate
+    }
+  }
+
+  let cur: HTMLElement | null = anchorButton.parentElement
+  for (let i = 0; i < 14 && cur && !isTooBroadComposerAncestor(cur); i++, cur = cur.parentElement) {
+    const count = cur.querySelectorAll(COMPOSER_TEXTAREA_SELECTOR).length
+    if (count > 1) break
+    if (count === 1) return cur
+  }
+  return null
+}
+
 export function extractTwitterContext(
   anchorButton: HTMLElement,
   scene: TwitterCopilotScene,
@@ -105,26 +150,10 @@ export function extractTwitterContext(
 
   // 1. Extract draft text from current textarea
   // 严格从图标所属的局部容器查找，绝不向全局 document 退化，避免误取页面上其他编辑框内容
-  const isTooBroad = (el: Element | null | undefined): boolean =>
-    !el || el === document.body || el === document.documentElement || el.tagName === 'BODY' || el.tagName === 'HTML'
-
-  const parentContainer =
-    anchorButton.parentElement && !isTooBroad(anchorButton.parentElement) &&
-    anchorButton.parentElement.querySelector('div[data-testid="tweetTextarea_0"][role="textbox"], div[role="textbox"][contenteditable="true"]')
-      ? anchorButton.parentElement
-      : null
-
-  const composerContainer =
-    anchorButton.closest('[data-testid="tweetTextarea_0_label"]')?.parentElement ||
-    anchorButton.closest('[role="dialog"]') ||
-    anchorButton.closest('form') ||
-    anchorButton.closest('article') ||
-    parentContainer
+  const composerContainer = findAnchorComposerContainer(anchorButton)
 
   const textarea = composerContainer
-    ? (composerContainer.querySelector(
-        'div[data-testid="tweetTextarea_0"][role="textbox"], div[role="textbox"][contenteditable="true"]',
-      ) as HTMLElement | null)
+    ? (composerContainer.querySelector(COMPOSER_TEXTAREA_SELECTOR) as HTMLElement | null)
     : null
 
   if (textarea) {

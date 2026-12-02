@@ -4,7 +4,7 @@
  * so Twitter's official post/reply button activates instantly.
  */
 
-import { sanitizeTweetText } from './sanitizer.ts'
+import { sanitizeDedicatedTweetText, sanitizeTweetText } from './sanitizer.ts'
 
 /**
  * 填入层文案（双语）。菜单层已按 detectCopilotLocale 全量双语，此处保持同一份语言口径。
@@ -36,8 +36,13 @@ export const COPILOT_TOAST_TEXT_COLOR: Record<'success' | 'info' | 'error', stri
 export const COPILOT_PULSE_OUTLINE = '2px solid #ffffff'
 export const COPILOT_PULSE_SHADOW = '0 0 0 3px rgba(0, 0, 0, 0.55)'
 
-export async function injectTweetText(rawText: string, anchorButton?: HTMLElement, locale: 'zh' | 'en' = 'zh'): Promise<boolean> {
-  const text = sanitizeTweetText(rawText, locale)
+export async function injectTweetText(
+  rawText: string,
+  anchorButton?: HTMLElement,
+  locale: 'zh' | 'en' = 'zh',
+  options?: { preserveFormatting?: boolean },
+): Promise<boolean> {
+  const text = options?.preserveFormatting ? sanitizeDedicatedTweetText(rawText) : sanitizeTweetText(rawText, locale)
   if (!text) return false
 
   // 1. Locate the tweet textarea corresponding to this anchor button
