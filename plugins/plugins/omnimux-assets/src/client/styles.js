@@ -1673,6 +1673,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   color: var(--dsw-alias-label-primary-foreground);
 }
 .omnimux-assets-cloud-dimension-option-label {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

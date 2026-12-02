@@ -420,14 +420,14 @@ export function ThreeGatePanel({ overview, t, onNotify, onLibraryChanged }) {
                 onClick={() => setActiveGate(stage.id)}
               >
                 <strong>{stage.title}</strong>
-                <div className="omnimux-ttsel-step-metrics">
+                <span className="omnimux-ttsel-step-metrics">
                   <span>{t('inputLabel')} {stage.m?.input ?? 0}</span>
                   <Badge variant="success">{t('conclusionPass')} {stage.m?.pass ?? 0}</Badge>
                   <Badge variant="error">{t('conclusionFail')} {stage.m?.fail ?? 0}</Badge>
                   {(stage.m?.incomplete ?? 0) > 0 && (
                     <Badge variant="warning">{t('conclusionIncomplete')} {stage.m.incomplete}</Badge>
                   )}
-                </div>
+                </span>
               </Button>
             ))}
             <div className="omnimux-ttsel-step">

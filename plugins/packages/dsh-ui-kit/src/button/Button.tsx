@@ -38,6 +38,48 @@ const SIZE_CLASS: Record<ButtonSize, string | undefined> = {
   xs: cssClass(css.xs, "xs"),
 };
 
+const REACT_ELEMENT_TYPE = Symbol.for("react.element");
+const REACT_TRANSITIONAL_ELEMENT_TYPE = Symbol.for("react.transitional.element");
+const REACT_FRAGMENT_TYPE = Symbol.for("react.fragment");
+
+interface ElementLike {
+  $$typeof?: symbol;
+  type?: unknown;
+  props?: { children?: ReactNode };
+}
+
+function isReactElementNode(node: unknown): node is ElementLike {
+  if (typeof node !== "object" || node === null) return false;
+  const tag = (node as ElementLike).$$typeof;
+  return tag === REACT_ELEMENT_TYPE || tag === REACT_TRANSITIONAL_ELEMENT_TYPE;
+}
+
+function countElementChildren(children: ReactNode): number {
+  if (children == null || typeof children !== "object") return 0;
+  if (isReactElementNode(children)) {
+    return children.type === REACT_FRAGMENT_TYPE
+      ? countElementChildren(children.props?.children)
+      : 1;
+  }
+  if (Symbol.iterator in children) {
+    let count = 0;
+    for (const item of children as Iterable<ReactNode>) {
+      count += countElementChildren(item);
+      if (count >= 2) return count;
+    }
+    return count;
+  }
+  return 0;
+}
+
+/**
+ * Detect composite buttons passing 2+ React element children so `.labelContents`
+ * unwraps the label span for outer flex/grid layout.
+ */
+export function hasMultipleElementChildren(children: ReactNode): boolean {
+  return countElementChildren(children) >= 2;
+}
+
 /**
  * 32 / 28 / 24 workbench button. Consumes `--dsw-alias-*` tokens so light and
  * dark both follow the host theme (including OmniMux full-shell tint).
@@ -59,6 +101,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   ref,
 ) {
   const isDisabled = Boolean(disabled) || loading;
+  const multiElementChildren = hasMultipleElementChildren(children);
   return (
     <button
       {...rest}
@@ -85,7 +128,17 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
           ? <span className={css.slot} aria-hidden="true">{leadingIcon}</span>
           : null}
       {children != null && children !== ""
-        ? <span className={cx(css.label, loading && css.loadingLabel)}>{children}</span>
+        ? (
+          <span
+            className={cx(
+              css.label,
+              multiElementChildren && css.labelContents,
+              loading && css.loadingLabel,
+            )}
+          >
+            {children}
+          </span>
+        )
         : null}
       {!loading && trailingIcon != null
         ? <span className={css.slot} aria-hidden="true">{trailingIcon}</span>

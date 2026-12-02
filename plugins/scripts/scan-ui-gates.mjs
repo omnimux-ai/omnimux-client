@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /**
  * scripts/scan-ui-gates.mjs
- * UI01~UI10 Static Scanner for OmniMux UI Design Guidelines
+ * UI01~UI12 Static Scanner for OmniMux UI Design Guidelines
  * Contract: design.md (L1), docs/contracts/ui-design-guidelines.md, Issue #20
  *
- * UI01~UI10 全面纳入 FATAL 门禁，任何违规均导致 process.exit(1) 阻断 CI 与构建。
+ * UI01~UI12 全面纳入 FATAL 门禁，任何违规均导致 process.exit(1) 阻断 CI 与构建。
  */
 
 import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { findUi12Violations } from './guard-ui-rules.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..')
@@ -134,6 +135,17 @@ function reportError(code, file, line, msg) {
 function reportWarn(code, file, line, msg) {
   const rel = relative(REPO_ROOT, file).replace(/\\/g, '/')
   warnings.push(`[${code}] ${rel}:${line} ${msg}`)
+}
+
+/**
+ * Collect UI12 violations for a single source text (delegates to guard-ui-rules.mjs SSOT).
+ * @param {string} content
+ * @param {string} [filePath]
+ * @returns {string[]}
+ */
+export function collectUi12Violations(content, filePath = 'fixture.jsx') {
+  return findUi12Violations(content, { requireDshUiKitImport: true })
+    .map((v) => `[${v.ruleCode}] ${filePath}:${v.lineNum} ${v.message}`)
 }
 
 // 1. Collect all client files across plugins
@@ -284,11 +296,15 @@ for (const file of clientFiles) {
       }
     }
   })
+
+  // UI12: Composite <Button> & [hidden] display guard
+  for (const v of findUi12Violations(content, { requireDshUiKitImport: true })) {
+    reportError(v.ruleCode, file, v.lineNum, v.message)
+  }
 }
 
 // Summary Output
-console.log('== OmniMux UI01~UI10 规范静态门禁扫描 ==')
-console.log(`扫描完成：共分析 ${clientFiles.length} 个客户端视图源文件。`)
+const isMain = Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
 // 按规则码汇总，避免 WARN 截断掩盖真实违规量
 function summarize(list) {
@@ -300,22 +316,27 @@ function summarize(list) {
   return [...byCode.entries()].sort((a, b) => a[0].localeCompare(b[0]))
 }
 
-if (warnings.length > 0) {
-  console.log(`\n⚠ 发现 ${warnings.length} 处 UI 建议项 (WARN):`)
-  for (const [code, n] of summarize(warnings)) console.log(`  ${code}: ${n} 处`)
-  const WARN_PREVIEW = Number(process.env.OMNIMUX_UI_WARN_PREVIEW ?? 10)
-  console.log(`  --- 明细预览 (前 ${WARN_PREVIEW} 条，全量设置 OMNIMUX_UI_WARN_PREVIEW=0 关闭预览) ---`)
-  warnings.slice(0, WARN_PREVIEW).forEach((w) => console.log(`    ${w}`))
-}
+if (isMain) {
+  console.log('== OmniMux UI01~UI12 规范静态门禁扫描 ==')
+  console.log(`扫描完成：共分析 ${clientFiles.length} 个客户端视图源文件。`)
 
-if (errors.length > 0) {
-  console.log(`\n✗ 发现 ${errors.length} 处严重违规 (FAIL):`)
-  for (const [code, n] of summarize(errors)) console.log(`  ${code}: ${n} 处`)
-  errors.forEach((e) => console.log(`    ${e}`))
-  console.log('\n📖 必读文档：请阅读项目根目录 [design.md](design.md)（§1.1 官方 Token 体系、§2.1 32px 控件基准高、§2.2 8px 圆角体系、§3 色彩映射表、§4.2 字阶白名单）')
-  console.log('👉 修复指引：原生控件改用 dsh-ui-kit，硬编码色值改用 var(--dsw-alias-*)，特化场景使用 // exempt-ui0* 显式豁免。')
-  process.exit(1)
-} else {
-  console.log('✓ UI01~UI10 静态扫描全部合规（0 违规拦截）。')
-  process.exit(0)
+  if (warnings.length > 0) {
+    console.log(`\n⚠ 发现 ${warnings.length} 处 UI 建议项 (WARN):`)
+    for (const [code, n] of summarize(warnings)) console.log(`  ${code}: ${n} 处`)
+    const WARN_PREVIEW = Number(process.env.OMNIMUX_UI_WARN_PREVIEW ?? 10)
+    console.log(`  --- 明细预览 (前 ${WARN_PREVIEW} 条，全量设置 OMNIMUX_UI_WARN_PREVIEW=0 关闭预览) ---`)
+    warnings.slice(0, WARN_PREVIEW).forEach((w) => console.log(`    ${w}`))
+  }
+
+  if (errors.length > 0) {
+    console.log(`\n✗ 发现 ${errors.length} 处严重违规 (FAIL):`)
+    for (const [code, n] of summarize(errors)) console.log(`  ${code}: ${n} 处`)
+    errors.forEach((e) => console.log(`    ${e}`))
+    console.log('\n📖 必读文档：请阅读项目根目录 [design.md](design.md)（§1.1 官方 Token 体系、§2.1 32px 控件基准高、§2.2 8px 圆角体系、§3 色彩映射表、§4.2 字阶白名单）')
+    console.log('👉 修复指引：原生控件改用 dsh-ui-kit，硬编码色值改用 var(--dsw-alias-*)，特化场景使用 // exempt-ui0* 显式豁免。')
+    process.exit(1)
+  } else {
+    console.log('✓ UI01~UI12 静态扫描全部合规（0 违规拦截）。')
+    process.exit(0)
+  }
 }

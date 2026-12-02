@@ -1,6 +1,6 @@
 /**
  * scripts/guard-ui-rules.mjs
- * UI01~UI10 Detection & Target Scope Engine for PreToolUse Hook & Scanner
+ * UI01~UI12 Detection & Target Scope Engine for PreToolUse Hook & Scanner
  * Contract: design.md (L1), docs/contracts/ui-design-guidelines.md
  */
 
@@ -292,6 +292,179 @@ export function inspectUICode(codeContent, filePath = '', lineOffset = 0) {
       }
     }
   })
+
+  violations.push(...findUi12Violations(codeContent, { lineOffset }))
+
+  return violations
+}
+
+/**
+ * UI12 Detection Engine (single source of truth for Hook & static scanner):
+ * - UI12a: Forbid nested block `<div>` elements inside dsh-ui-kit `<Button>...</Button>`.
+ * - UI12b: Forbid `.hidden` / `setAttribute('hidden', ...)` paired with explicit CSS
+ *   `display: flex|inline-flex|grid|inline-grid|block` unless protected by `[hidden] { display: none }` or `:not([hidden])`.
+ * @param {string} content
+ * @param {{ lineOffset?: number, requireDshUiKitImport?: boolean }} [options]
+ * @returns {Array<Object>}
+ */
+export function findUi12Violations(content, { lineOffset = 0, requireDshUiKitImport = false } = {}) {
+  const violations = []
+  if (!content || typeof content !== 'string') return violations
+  const lines = content.split('\n')
+
+  // UI12a: Composite <Button> nested <div> check
+  if (/\bButton\b/.test(content) && (!requireDshUiKitImport || content.includes('dsh-ui-kit'))) {
+    let idx = 0
+    while ((idx = content.indexOf('<Button', idx)) !== -1) {
+      const nextCh = content[idx + 7]
+      if (nextCh && /[A-Za-z0-9_]/.test(nextCh)) {
+        idx += 7
+        continue
+      }
+      let i = idx + 7
+      let brace = 0
+      let quote = null
+      while (i < content.length) {
+        const ch = content[i]
+        if (quote) {
+          if (ch === '\\') {
+            i += 2
+            continue
+          }
+          if (ch === quote) quote = null
+        } else {
+          if (ch === '"' || ch === "'" || ch === '`') quote = ch
+          else if (ch === '{') brace += 1
+          else if (ch === '}') brace = Math.max(0, brace - 1)
+          else if (ch === '>' && brace === 0) break
+        }
+        i += 1
+      }
+      if (i >= content.length) break
+      const attrs = content.slice(idx + 7, i)
+      if (attrs.trim().endsWith('/')) {
+        idx = i + 1
+        continue
+      }
+      const closeIdx = content.indexOf('</Button>', i + 1)
+      if (closeIdx === -1) break
+      const body = content.slice(i + 1, closeIdx)
+      const bodyStartLine = content.slice(0, i + 1).split('\n').length
+      const bodyLines = body.split('\n')
+      for (let offset = 0; offset < bodyLines.length; offset += 1) {
+        const lineText = bodyLines[offset]
+        const sourceLine = lines[bodyStartLine + offset - 1] ?? lineText
+        if (/<div\b/.test(lineText) && !sourceLine.includes('exempt-ui12')) {
+          violations.push({
+            ruleCode: 'UI12',
+            ruleName: '复合按钮禁嵌 div 与 [hidden] 防覆写',
+            lineNum: bodyStartLine + offset + lineOffset,
+            lineText,
+            message: '禁止在 dsh-ui-kit <Button> 内嵌套 <div>，应改用 phrasing 元素（<span>）或结构组件（SelectableTile）',
+            fix: '将 <Button> 内部的 <div> 改为 <span>（或改用 SelectableTile），多元素布局由 dsh-ui-kit Button 自动展开',
+            designSection: '[design.md](design.md) & Issue #538',
+          })
+        }
+      }
+      idx = closeIdx + 9
+    }
+  }
+
+  // UI12b: `.hidden` paired with author `display` layout without `[hidden] { display: none; }`
+  if (/\.hidden\s*=|setAttribute\s*\(\s*['"]hidden['"]/.test(content)) {
+    const constStrings = new Map()
+    for (const m of content.matchAll(/\bconst\s+([A-Z0-9_]+)\s*=\s*['"]([^'"]+)['"]/g)) {
+      constStrings.set(m[1], m[2])
+    }
+    const resolveValue = (expr) => {
+      const trimmed = expr.trim()
+      const strMatch = trimmed.match(/^['"]([^'"]+)['"]$/)
+      if (strMatch) return strMatch[1]
+      if (constStrings.has(trimmed)) return constStrings.get(trimmed)
+      return null
+    }
+
+    const hiddenVars = new Map()
+    lines.forEach((lineText, idx) => {
+      if (lineText.includes('exempt-ui12')) return
+      const m1 = lineText.match(/\b([A-Za-z_$][\w$]*)\.hidden\s*=/)
+      if (m1 && !hiddenVars.has(m1[1])) hiddenVars.set(m1[1], idx + 1)
+      const m2 = lineText.match(/\b([A-Za-z_$][\w$]*)\.setAttribute\s*\(\s*['"]hidden['"]/)
+      if (m2 && !hiddenVars.has(m2[1])) hiddenVars.set(m2[1], idx + 1)
+    })
+
+    if (hiddenVars.size > 0) {
+      const targetSelectors = new Map()
+      for (const [varName, rawLineNum] of hiddenVars.entries()) {
+        const escaped = varName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        for (const m of content.matchAll(new RegExp(`\\b${escaped}\\.id\\s*=\\s*([^;\\n]+)`, 'g'))) {
+          const idVal = resolveValue(m[1])
+          if (idVal) targetSelectors.set(`#${idVal}`, rawLineNum)
+        }
+        for (const m of content.matchAll(new RegExp(`\\b${escaped}\\.className\\s*=\\s*(['"\`])([^'"\`]+)\\1`, 'g'))) {
+          for (const cls of m[2].trim().split(/\s+/).filter(Boolean)) {
+            targetSelectors.set(`.${cls}`, rawLineNum)
+          }
+        }
+        for (const m of content.matchAll(new RegExp(`\\b${escaped}\\.classList\\.add\\s*\\(([^)]+)\\)`, 'g'))) {
+          for (const part of m[1].split(',')) {
+            const cls = resolveValue(part)
+            if (cls) targetSelectors.set(`.${cls}`, rawLineNum)
+          }
+        }
+      }
+
+      if (targetSelectors.size > 0) {
+        const resolvedContent = content
+          .replace(/\$\{([A-Z0-9_]+)\}/g, (full, name) => constStrings.get(name) ?? full)
+          .replace(/\/\*[\s\S]*?\*\//g, '')
+        const cssRules = []
+        for (const m of resolvedContent.matchAll(/([^{};`]+?)\{([^{}]+)\}/g)) {
+          const selectorText = m[1].trim()
+          const bodyText = m[2]
+          if (!selectorText || /\b(?:function|return|const|let|var|if|for|while|export|import)\b/.test(selectorText)) continue
+          if (!/\bdisplay\s*:/i.test(bodyText)) continue
+          cssRules.push({ selectorText, bodyText })
+        }
+
+        for (const [token, rawLineNum] of targetSelectors.entries()) {
+          const escapedToken = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          const compoundRe = new RegExp(`(?:^|[\\s>+~])${escapedToken}(?=$|[.:\\[#])`)
+          const matchesTargetBranch = (selectorText) => selectorText
+            .split(',')
+            .map((branch) => branch.trim())
+            .filter(Boolean)
+            .some((branch) => compoundRe.test(branch.split(/[\s>+~]+/).pop() || ''))
+
+          const hasAuthorDisplay = cssRules.some(({ selectorText, bodyText }) => (
+            matchesTargetBranch(selectorText)
+            && !selectorText.includes(':not([hidden])')
+            && !selectorText.includes('[hidden]')
+            && /\bdisplay\s*:\s*(?:flex|inline-flex|grid|inline-grid|block)\b/i.test(bodyText)
+          ))
+          if (!hasAuthorDisplay) continue
+
+          const hasHiddenDisplayNone = cssRules.some(({ selectorText, bodyText }) => (
+            matchesTargetBranch(selectorText)
+            && selectorText.includes('[hidden]')
+            && !selectorText.includes(':not([hidden])')
+            && /\bdisplay\s*:\s*none\b/i.test(bodyText)
+          ))
+          if (!hasHiddenDisplayNone) {
+            violations.push({
+              ruleCode: 'UI12',
+              ruleName: '复合按钮禁嵌 div 与 [hidden] 防覆写',
+              lineNum: rawLineNum + lineOffset,
+              lineText: lines[rawLineNum - 1] ?? '',
+              message: `目标 [${token}] 同时使用 .hidden 显隐与显式 display 布局，但缺少 ${token}[hidden] { display: none; } 守卫，会导致隐藏元素子内容仍绘制在视口内`,
+              fix: `补充 ${token}[hidden] { display: none; }，或将显式布局选择器改写为 ${token}:not([hidden]) { display: ... }`,
+              designSection: '[design.md](design.md) & Issue #538',
+            })
+          }
+        }
+      }
+    }
+  }
 
   return violations
 }
