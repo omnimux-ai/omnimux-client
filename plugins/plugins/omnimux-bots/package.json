@@ -17,10 +17,7 @@
   },
   "files": [
     "src",
-    "!src/client/conversation-presentation.test.js",
-    "!src/client/store.test.js",
-    "!src/host/index.test.js",
-    "!src/host/scope.test.js",
+    "!src/**/*.test.js",
     "lib/client.js",
     "scripts/build-client.mjs",
     "cordis.patch.yml",

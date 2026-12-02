@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { foregroundAddress, pushThreadPart, resolveLogicalSession, taskAddress } from '../vendor/threads.js'
 import { mountBotAgentScopes } from './agent-scopes.js'
+import { installExtraFolders } from './extra-folders.js'
+import { dshHomeOf } from './folders.js'
+import { mountBotPrompts } from './prompt.js'
+import { createRosterService } from './roster.js'
+import { createRuntimeConfig } from './runtime-config.js'
 import { deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace } from './sessions.js'
-import { BotError, botDomain, findBot, hash, indexSessions, parseInput } from './state.js'
+import { BotError, botDomain, findBot, hash, indexSessions, migrateStateV1ToV2, parseInput } from './state.js'
+import { mountBotTeamTools } from './tools.js'
 
 function findTask(bot, taskId) {
   const task = bot.tasks.find(entry => entry.id === taskId)
@@ -35,15 +41,22 @@ function mint(kind) {
 export async function createBotRuntime(ctx) {
   const domain = await ctx.storageDomain.open(botDomain)
   try {
-    return mountRuntime(ctx, domain)
+    return await mountRuntime(ctx, domain)
   } catch (cause) {
     await domain.close()
     throw cause
   }
 }
 
-function mountRuntime(ctx, domain) {
-  let state = domain.global.get()
+async function mountRuntime(ctx, domain) {
+  const rawInitial = domain.global.get()
+  const wasV1 = rawInitial?.mainBotIds === undefined
+  let state = migrateStateV1ToV2(rawInitial, {
+    resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+  })
+  if (wasV1 && Object.keys(state.bots ?? {}).length > 0) {
+    await domain.global.set(state).catch(() => {})
+  }
   let owned = indexSessions(state)
   let quarantined = false
   let closing = false
@@ -53,33 +66,33 @@ function mountRuntime(ctx, domain) {
   const listeners = new Set()
   const runnerSignal = new AbortController().signal
 
+  const getTeamDir = () => {
+    for (const bot of Object.values(state.bots ?? {})) {
+      if (bot.workspaceId) {
+        const ws = ctx.workspaceRegistry?.get?.(bot.workspaceId)
+        if (ws?.path) return ws.path
+      }
+    }
+    return undefined
+  }
+  const getDataRoots = () => [dshHomeOf(process.env.DSH_HOME)]
+
   function snapshot() {
     if (quarantined) throw new BotError('unavailable', 'Bot storage must be reopened.')
     return {
       revision: state.revision,
       bots: structuredClone(Object.values(state.bots)),
+      mainBotIds: [...(state.mainBotIds ?? [])],
+      sections: structuredClone(state.sections ?? []),
+      rooms: structuredClone(Object.values(state.rooms ?? {})),
+      privateArchives: structuredClone(state.privateArchives ?? []),
+      prefs: structuredClone(state.prefs ?? {}),
       ownedSessionIds: [...owned.keys()],
       blockedSessionIds: [...owned].filter(([, owner]) => owner.blocked).map(([sessionId]) => sessionId),
     }
   }
 
-  async function save(key, operation, bots = state.bots) {
-    const next = {
-      revision: state.revision + 1, bots, operations: { ...state.operations, [key]: operation },
-    }
-    const nextOwned = indexSessions(next)
-    try {
-      await domain.global.set(next)
-    } catch (cause) {
-      if (cause?.code === 'unknown-state') {
-        quarantined = true
-        owned = new Map([...owned, ...nextOwned])
-      }
-      throw new BotError('unavailable', 'Bot storage could not commit this change.', { cause })
-    }
-    state = next
-    owned = nextOwned
-    scopes.attach(ctx.agents.get(operation.sessionId))
+  function notifySubscribers() {
     for (const listener of listeners) {
       try {
         listener(snapshot())
@@ -88,6 +101,67 @@ function mountRuntime(ctx, domain) {
       }
     }
   }
+
+  async function persistNextState(nextCandidate, { attachSessionId } = {}) {
+    const nextOwned = indexSessions(nextCandidate)
+    try {
+      await domain.global.set(nextCandidate)
+    } catch (cause) {
+      if (cause?.code === 'unknown-state') {
+        quarantined = true
+        owned = new Map([...owned, ...nextOwned])
+      }
+      throw new BotError('unavailable', 'Bot storage could not commit this change.', { cause })
+    }
+    state = nextCandidate
+    owned = nextOwned
+    if (attachSessionId) {
+      scopes.attach(ctx.agents.get(attachSessionId))
+    }
+    notifySubscribers()
+  }
+
+  async function save(key, operation, bots = state.bots, extraState = {}) {
+    const next = {
+      ...state,
+      ...extraState,
+      revision: state.revision + 1,
+      bots,
+      operations: { ...state.operations, [key]: operation },
+    }
+    await persistNextState(next, { attachSessionId: operation.sessionId })
+  }
+
+  async function commitDirect(nextState, { sessionId } = {}) {
+    const next = {
+      ...nextState,
+      revision: state.revision + 1,
+    }
+    await persistNextState(next, { attachSessionId: sessionId })
+  }
+
+  const runtimeConfig = createRuntimeConfig(ctx, {
+    getState: () => state,
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
+  const extraFolders = installExtraFolders(ctx, {
+    getState: () => state,
+    ownerOf: sessionId => owned.get(sessionId),
+    getTeamDir,
+    getDataRoots,
+  })
+  const roster = createRosterService(ctx, {
+    getState: () => state,
+    commitState: commitDirect,
+    runtimeConfig,
+    extraFolders,
+    getTeamDir,
+    getDataRoots,
+    provisionSession,
+    deliverMessage: ({ sessionId, requestId, text }) => deliver(ctx, { sessionId, requestId, text, recover: false }, runnerSignal),
+    mintId: mint,
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
 
   function requireIdle(agent, pending = false) {
     if (pending || agent?.status === 'running' || agent?.inbox.nextTurn.length || agent?.inbox.nextStep.length) {
@@ -136,6 +210,26 @@ function mountRuntime(ctx, domain) {
     return receipt(complete)
   }
 
+  function hasV2CreateFields(input) {
+    return input.role !== undefined
+      || input.instructions !== undefined
+      || input.color !== undefined
+      || input.avatar !== undefined
+      || input.model !== undefined
+      || input.effort !== undefined
+      || input.agentPreset !== undefined
+      || input.permission !== undefined
+      || input.workDir !== undefined
+      || input.extraDirs !== undefined
+      || input.sectionId !== undefined
+      || input.section !== undefined
+      || input.main !== undefined
+      || input.brief !== undefined
+      || input.pickModel !== undefined
+      || input.private !== undefined
+      || input.createdBy !== undefined
+  }
+
   async function provision(input, key, operation, fingerprint, signal) {
     const bot = input.action === 'createBot' ? undefined : findBot(state, input.botId)
     const workspaceId = bot?.workspaceId ?? input.workspaceId
@@ -145,6 +239,11 @@ function mountRuntime(ctx, domain) {
       const live = ctx.agents.get(task.sessionId)
       const pending = !live && await hasPendingNativeInput(ctx, task.sessionId, operation ? runnerSignal : signal)
       requireIdle(live ?? ctx.agents.get(task.sessionId), pending)
+    }
+
+    if (input.action === 'createBot' && hasV2CreateFields(input)) {
+      const created = await roster.createBot(input, { actor: 'user' })
+      return { botId: created.id, sessionId: created.sessionId }
     }
 
     if (!operation) {
@@ -182,7 +281,10 @@ function mountRuntime(ctx, domain) {
         }
         await saveClosingPart(key, operation, nextBot, task.sessionId, runnerSignal)
       } else {
-        await save(key, operation, { ...state.bots, [botId]: nextBot })
+        const extraState = input.action === 'createBot'
+          ? { mainBotIds: (state.mainBotIds ?? []).length === 0 ? [botId] : [...state.mainBotIds] }
+          : {}
+        await save(key, operation, { ...state.bots, [botId]: nextBot }, extraState)
       }
     }
     if (operation.stage === 'complete') return receipt(operation)
@@ -218,6 +320,8 @@ function mountRuntime(ctx, domain) {
     return post(key, operation, input.text)
   }
 
+  const completedReceipts = new Map()
+
   async function execute(input, signal, sourceAgent) {
     if (closing || quarantined) throw new BotError('unavailable', 'The Bot runtime is unavailable.')
     signal?.throwIfAborted()
@@ -232,12 +336,21 @@ function mountRuntime(ctx, domain) {
     }
     const key = hash(input.requestId)
     const fingerprint = hash(JSON.stringify(input))
+    const priorReceipt = completedReceipts.get(key)
+    if (priorReceipt) {
+      if (priorReceipt.fingerprint !== fingerprint) {
+        throw new BotError('conflict', 'This request identity was already used for different Bot work.')
+      }
+      return structuredClone(priorReceipt.result)
+    }
     const prior = state.operations[key]
     if (prior && prior.fingerprint !== fingerprint) {
       throw new BotError('conflict', 'This request identity was already used for different Bot work.')
     }
     if (prior?.stage === 'complete') return receipt(prior)
     if (prior?.stage === 'invalidated') throw new BotError('conflict', 'The reserved Bot session could not be verified.')
+    const actor = sourceAgent ? owned.get(sourceAgent.id)?.bot?.id : 'user'
+
     switch (input.action) {
       case 'createBot':
       case 'createTask':
@@ -247,6 +360,46 @@ function mountRuntime(ctx, domain) {
         return finishTask(input, key, fingerprint, signal)
       case 'send':
         return send(input, key, fingerprint, prior, signal)
+      case 'updateBot': {
+        const updated = await roster.updateBot(input, { actor })
+        const out = { bot: structuredClone(updated) }
+        completedReceipts.set(key, { fingerprint, result: out })
+        return out
+      }
+      case 'deleteBot': {
+        const out = await roster.deleteBot(input.botId)
+        completedReceipts.set(key, { fingerprint, result: out })
+        return out
+      }
+      case 'setMain': {
+        const mainBotIds = await roster.setMain(input.botId, input.main, { primary: input.primary, replace: input.replace })
+        const out = { mainBotIds }
+        completedReceipts.set(key, { fingerprint, result: out })
+        return out
+      }
+      case 'saveSection': {
+        const sec = await roster.saveSection(input)
+        const out = { section: structuredClone(sec) }
+        completedReceipts.set(key, { fingerprint, result: out })
+        return out
+      }
+      case 'deleteSection': {
+        const out = await roster.deleteSection(input.id)
+        completedReceipts.set(key, { fingerprint, result: out })
+        return out
+      }
+      case 'reorderSections': {
+        const sections = await roster.reorderSections(input.ids)
+        const out = { sections: structuredClone(sections) }
+        completedReceipts.set(key, { fingerprint, result: out })
+        return out
+      }
+      case 'setFlags': {
+        const updated = await roster.setFlags(input.botId, input)
+        const out = { bot: structuredClone(updated) }
+        completedReceipts.set(key, { fingerprint, result: out })
+        return out
+      }
     }
   }
 
@@ -262,6 +415,80 @@ function mountRuntime(ctx, domain) {
       if (cause instanceof BotError || (signal?.aborted && cause === signal.reason)) throw cause
       throw new BotError('unavailable', 'The Bot session operation failed.', { cause })
     }
+  }
+
+  async function handleHttpRequest({ method, subpath, query = {}, body, signal } = {}) {
+    const cleanSubpath = String(subpath ?? '').replace(/^\/+|\/+$/g, '')
+    if (method === 'GET') {
+      if (cleanSubpath === 'state') return snapshot()
+      if (cleanSubpath === 'models') {
+        return {
+          models: await runtimeConfig.listSelectableModels({
+            fresh: query.fresh === '1' || query.fresh === 'true',
+            includeUnavailable: query.includeUnavailable === '1' || query.includeUnavailable === 'true',
+          }),
+        }
+      }
+      if (cleanSubpath === 'presets') {
+        return {
+          agentPresets: await runtimeConfig.listAgentPresets({
+            fit: query.fit === '1' || query.fit === 'true',
+          }),
+        }
+      }
+      if (cleanSubpath === 'permissions') {
+        return runtimeConfig.listPermissionPresets()
+      }
+      if (cleanSubpath === 'catalogs') {
+        const [models, agentPresets] = await Promise.all([
+          runtimeConfig.listSelectableModels({ fresh: query.fresh === '1' || query.fresh === 'true' }),
+          runtimeConfig.listAgentPresets({ fit: query.fit === '1' || query.fit === 'true' }),
+        ])
+        return {
+          models,
+          agentPresets,
+          permissions: runtimeConfig.listPermissionPresets(),
+        }
+      }
+      return undefined
+    }
+
+    const requestId = body?.requestId ?? `http-${randomUUID()}`
+    if (method === 'POST' && cleanSubpath === 'actions') {
+      return run(body, signal)
+    }
+    if (method === 'POST' && cleanSubpath === 'bots') {
+      return run({ ...(body ?? {}), action: 'createBot', requestId }, signal)
+    }
+    const botMatch = /^bots\/([^/]+)$/.exec(cleanSubpath)
+    if (botMatch && method === 'PATCH') {
+      return run({ ...(body ?? {}), action: 'updateBot', botId: decodeURIComponent(botMatch[1]), requestId }, signal)
+    }
+    if (botMatch && method === 'DELETE') {
+      return run({ action: 'deleteBot', botId: decodeURIComponent(botMatch[1]), requestId }, signal)
+    }
+    const mainMatch = /^bots\/([^/]+)\/main$/.exec(cleanSubpath)
+    if (mainMatch && method === 'POST') {
+      return run({ ...(body ?? {}), action: 'setMain', botId: decodeURIComponent(mainMatch[1]), requestId }, signal)
+    }
+    const stopMatch = /^bots\/([^/]+)\/stop$/.exec(cleanSubpath)
+    if (stopMatch && method === 'POST') {
+      return roster.stopBot(decodeURIComponent(stopMatch[1]), { ...(body ?? {}), actorId: 'user' })
+    }
+    if (method === 'POST' && cleanSubpath === 'sections') {
+      return run({ ...(body ?? {}), action: 'saveSection', requestId }, signal)
+    }
+    if (method === 'POST' && cleanSubpath === 'sections/reorder') {
+      return run({ ...(body ?? {}), action: 'reorderSections', requestId }, signal)
+    }
+    const secMatch = /^sections\/([^/]+)$/.exec(cleanSubpath)
+    if (secMatch && method === 'PATCH') {
+      return run({ ...(body ?? {}), action: 'saveSection', id: decodeURIComponent(secMatch[1]), requestId }, signal)
+    }
+    if (secMatch && method === 'DELETE') {
+      return run({ action: 'deleteSection', id: decodeURIComponent(secMatch[1]), requestId }, signal)
+    }
+    return undefined
   }
 
   function inputBlocked(sessionId) {
@@ -282,11 +509,30 @@ function mountRuntime(ctx, domain) {
   const offStep = ctx.on('agent/pre-step', ({ agent }, next) => {
     return inputBlocked(agent.id) ? Promise.resolve({ kind: 'reject' }) : next()
   }, { prepend: true })
-  const scopes = mountBotAgentScopes(ctx, sessionId => owned.get(sessionId), run)
+
+  const prompts = mountBotPrompts(ctx, {
+    ownerOf: sessionId => owned.get(sessionId),
+    isMain: botId => roster.isMain(botId),
+    extraDirsOfSession: extraFolders.extraDirsOfSession,
+  })
+  const teamTools = mountBotTeamTools(ctx, {
+    getState: () => state,
+    ownerOf: sessionId => owned.get(sessionId),
+    roster,
+    runtimeConfig,
+    extraFolders,
+    getTeamDir,
+    getDataRoots,
+  })
+  const scopes = mountBotAgentScopes(ctx, sessionId => owned.get(sessionId), run, {
+    isMain: botId => roster.isMain(botId),
+    useGlobalPrompts: prompts.globalRegistered,
+  })
 
   return {
     snapshot,
     run: (input, signal) => run(input, signal),
+    handleHttpRequest,
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
@@ -297,6 +543,9 @@ function mountRuntime(ctx, domain) {
       disposal = chain.then(async () => {
         listeners.clear()
         scopes.close()
+        teamTools.close()
+        prompts.close()
+        extraFolders.close()
         offStep()
         offInput()
         await domain.close()

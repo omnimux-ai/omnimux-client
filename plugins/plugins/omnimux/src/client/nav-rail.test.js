@@ -1352,4 +1352,47 @@ describe('nav-rail 固定左侧导航轨', () => {
       disposeActivation()
     }
   })
+
+  it('HOME_SCOPED_MAIN_PANELS 中的 omnimux-bots:room 激活时保持首页视图且不折叠次级侧栏', () => {
+    const { doc, frame } = setupDom()
+    const win = doc.defaultView
+    let currentPanel = 'omnimux-bots:room'
+    let selectPanelArg
+    win.__omnimuxWorkbenchLayout = {
+      panelInfo: {
+        getSnapshot: () => ({ activePanelId: currentPanel }),
+      },
+      selectPanel(next) {
+        selectPanelArg = next
+        currentPanel = next
+      },
+    }
+    const disposeActivation = installSidebarActivation({ document: doc, notify: () => {} })
+    const disposeRail = installNavRail(doc)
+
+    try {
+      const state = computeCurrentNavRailState(doc)
+      assert.equal(state.view, 'home')
+      assert.equal(state.railId, 'home')
+      assert.equal(doc.documentElement.getAttribute(NAV_RAIL_VIEW_ATTR), 'home')
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false)
+
+      // DOM fallback path with data-global-panel="omnimux-bots:room" also returns home
+      currentPanel = null
+      const roomPanel = doc.createElement('div')
+      roomPanel.setAttribute('data-global-panel', 'omnimux-bots:room')
+      doc.body.appendChild(roomPanel)
+      assert.equal(computeCurrentNavRailState(doc).view, 'home')
+
+      // activateHomeView does not call selectPanel(null) when omnimux-bots:room is active
+      currentPanel = 'omnimux-bots:room'
+      const result = activateHomeView(doc)
+      assert.equal(result.closedGlobalPanel, false)
+      assert.equal(selectPanelArg, undefined)
+      assert.equal(frame.hasAttribute('data-sidebar-collapsed'), false)
+    } finally {
+      disposeRail()
+      disposeActivation()
+    }
+  })
 })

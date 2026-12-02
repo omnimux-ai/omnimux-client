@@ -401,8 +401,13 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 为当前 Bot 创建独立任务会话，向该会话投递任务说明 | Bots → 新建任务 / `POST /omnimux/bots` 的 `createTask` | `omnimux_bot_start_task` | L1 | `Implemented` | 否 |
+| 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组与可见群聊 | Bots 列表 / `GET /omnimux/bots/state` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
+| 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、目录与开场简报） | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、指令、模型、思考强度与目录 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 仅主 Bot 可用：立即中止目标非隐私 Bot 的运行回合或后台任务并静默记录原因 | 停止 Bot / `POST /omnimux/bots/bots/:id/stop` | `omnimux_bot_stop` | L1 | `Implemented` | 否 |
+| 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
 
-工具入参为 `title` 和 `brief`。工具返回 `botId`、`taskId` 和 `sessionId`。只有当前 Bot 主对话的 Agent 可以调用，宿主从执行上下文取得 Bot 归属。项目会话、任务会话及历史分段无法调用。人工可在 Bot 详情中续开分段或结束任务，守卫和持久化由同一服务处理。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，新增 M1 团队配置与成员管理工具（均声明 `output: { schema, render }`）。主对话工具由宿主页签作用域与 `when` 门控联合限制，权限、Agent 预设与隐私开关仅允许用户经 HTTP 修改，所有 Bot 工具拒改权限与隐私。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范
 

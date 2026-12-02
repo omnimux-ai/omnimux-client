@@ -1,7 +1,8 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { renderBotIdentity } from './prompt.js'
 import { BotError, hash } from './state.js'
 
-export function mountBotAgentScopes(ctx, ownerOf, runTool) {
+export function mountBotAgentScopes(ctx, ownerOf, runTool, { isMain, useGlobalPrompts = false } = {}) {
   const registrations = new Map()
 
   function detach(agent) {
@@ -14,24 +15,24 @@ export function mountBotAgentScopes(ctx, ownerOf, runTool) {
   function attach(agent) {
     const owner = ownerOf(agent?.id)
     if (!owner || owner.blocked || registrations.has(agent)) return
-    const { bot, task, foreground } = owner
+    const { bot, foreground } = owner
     const dispose = []
     registrations.set(agent, dispose)
     try {
-      dispose.push(agent.ctx.systemPrompt.section({
-        name: 'omnimux-bot-identity',
-        order: 10,
-        interpolate: false,
-        text: ({ session }) => {
-          if (session !== agent.session || ownerOf(agent.id)?.blocked) return ''
-          const name = JSON.stringify(bot.name)
-          if (foreground) {
-            return `You are the OmniMux Bot named ${name}. This is your foreground conversation. Use omnimux_bot_start_task when the user asks you to delegate separate work. Task results remain in the task conversation.`
-          }
-          return `You are working for the OmniMux Bot named ${name} on the task named ${JSON.stringify(task.title)}. Keep your work and results in this task conversation.`
-        },
-      }))
-      if (foreground) {
+      // When global `ctx.systemPrompt` is unavailable (e.g. narrow unit fixtures),
+      // attach the order-10300 identity section on the agent scope directly.
+      if (!useGlobalPrompts && typeof agent.ctx?.systemPrompt?.section === 'function') {
+        dispose.push(agent.ctx.systemPrompt.section({
+          name: 'omnimux-bot-identity',
+          order: 10300,
+          interpolate: false,
+          text: ({ session }) => {
+            if (session !== agent.session || ownerOf(agent.id)?.blocked) return ''
+            return renderBotIdentity(owner, { isMain: Boolean(isMain?.(bot.id)) })
+          },
+        }))
+      }
+      if (foreground && typeof agent.ctx?.tools?.register === 'function') {
         const canStartTask = candidate => candidate === agent && ownerOf(agent.id)?.foreground === true
         dispose.push(agent.ctx.tools.register(defineTool({
           name: 'omnimux_bot_start_task',

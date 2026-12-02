@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { createRosterService } from './roster.js'
+import { createRuntimeConfig } from './runtime-config.js'
+import { INITIAL_STATE } from './state.js'
+
+function makeRosterFixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'omx-roster-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const teamDir = join(root, 'team')
+  const dshHome = join(root, 'dsh')
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(dshHome, { recursive: true })
+
+  let state = structuredClone(INITIAL_STATE)
+  let seq = 0
+  const calls = []
+  const agents = new Map()
+  const delivered = []
+
+  const ctx = {
+    logger: { warn() {} },
+    agents: { get: id => agents.get(id), list: () => [...agents.values()] },
+    sessions: { get: id => ({ id }) },
+    workspaceRegistry: {
+      get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined),
+      archiveSession: async (id) => { calls.push(['archiveSession', id]) },
+    },
+    sessionController: {
+      rename: async ({ sessionId, title }) => { calls.push(['rename', sessionId, title]) },
+      cancel: async ({ sessionId }) => { calls.push(['controllerCancel', sessionId]) },
+      selectModel: async (sel) => ({ selected: sel }),
+    },
+  }
+
+  const runtimeConfig = createRuntimeConfig(ctx, { getState: () => state })
+  const roster = createRosterService(ctx, {
+    getState: () => state,
+    commitState: async (next) => { state = structuredClone(next) },
+    runtimeConfig,
+    getTeamDir: () => teamDir,
+    getDataRoots: () => [dshHome],
+    provisionSession: async (_ctx, req) => {
+      calls.push(['provision', req.sessionId, req.title])
+      agents.set(req.sessionId, {
+        id: req.sessionId,
+        cancel(opts) { calls.push(['agentCancel', req.sessionId, opts]) },
+        whenIdle: async () => {},
+      })
+    },
+    deliverMessage: async (msg) => { delivered.push(msg) },
+    mintId: prefix => `${prefix}-${++seq}`,
+  })
+
+  return { root, teamDir, dshHome, ctx, roster, agents, calls, delivered, getState: () => state }
+}
+
+test('first non-private Bot becomes Main Bot automatically, private Bots cannot be Main Bot, and Main Bot invariants hold', async t => {
+  const f = makeRosterFixture(t)
+  const privDir = join(f.root, 'priv')
+  mkdirSync(privDir, { recursive: true })
+
+  // Private Bot cannot be created as Main Bot and does not take Main Bot slot
+  await assert.rejects(() => f.roster.createBot({ name: 'PrivMain', workDir: privDir, private: true, main: true }), { code: 'forbidden' })
+  const privBot = await f.roster.createBot({ name: 'Vault', workDir: privDir, private: true })
+  assert.deepEqual(f.getState().mainBotIds, [])
+
+  // First non-private Bot auto-promotes to Main Bot
+  const mainBot = await f.roster.createBot({ name: 'Chief', workspaceId: 'ws-team', brief: 'Coordinate team' })
+  assert.deepEqual(f.getState().mainBotIds, [mainBot.id])
+  assert.equal(f.delivered.length, 1)
+  assert.match(f.delivered[0].text, /Coordinate team/)
+
+  const workerBot = await f.roster.createBot({ name: 'Writer', workspaceId: 'ws-team' })
+  assert.deepEqual(f.getState().mainBotIds, [mainBot.id])
+
+  // Cannot demote sole Main Bot or delete Main Bot while other non-private Bots exist
+  await assert.rejects(() => f.roster.setMain(mainBot.id, false), { code: 'conflict' })
+  await assert.rejects(() => f.roster.deleteBot(mainBot.id), { code: 'conflict' })
+
+  // Cannot promote private Bot to Main Bot
+  await assert.rejects(() => f.roster.setMain(privBot.id, true), { code: 'forbidden' })
+
+  // Replace Main Bot, then delete old Main Bot cleanly
+  await f.roster.setMain(workerBot.id, true, { replace: mainBot.id })
+  assert.deepEqual(f.getState().mainBotIds, [workerBot.id])
+  await f.roster.deleteBot(mainBot.id)
+  assert.equal(f.getState().bots[mainBot.id], undefined)
+
+  // Deleting private Bot records workDir + sessionIds in privateArchives
+  await f.roster.deleteBot(privBot.id)
+  assert.equal(f.getState().privateArchives.length, 1)
+  assert.equal(f.getState().privateArchives[0].workDir, await import('./folders.js').then(m => m.realBeyond(privDir)))
+  assert.ok(f.getState().privateArchives[0].sessionIds.includes(privBot.sessionId))
+})
+
+test('holdName prevents concurrent duplicate Bot creation', async t => {
+  const f = makeRosterFixture(t)
+  let releaseProvision
+  const provisionStarted = new Promise(resolve => {
+    const slowRoster = createRosterService(f.ctx, {
+      getState: f.getState,
+      commitState: async () => {},
+      runtimeConfig: createRuntimeConfig(f.ctx, { getState: f.getState }),
+      getTeamDir: () => f.teamDir,
+      getDataRoots: () => [f.dshHome],
+      provisionSession: () => new Promise(done => {
+        releaseProvision = done
+        resolve()
+      }),
+      mintId: p => `${p}-1`,
+    })
+    f.slowRoster = slowRoster
+  })
+
+  const first = f.slowRoster.createBot({ name: 'Analyst', workspaceId: 'ws-team' })
+  await provisionStarted
+  await assert.rejects(() => f.slowRoster.createBot({ name: '  analyst ', workspaceId: 'ws-team' }), { code: 'conflict' })
+  releaseProvision()
+  await first
+})
+
+test('sections CRUD and stopBot via agent.cancel work cleanly', async t => {
+  const f = makeRosterFixture(t)
+  const mainBot = await f.roster.createBot({ name: 'Chief', workspaceId: 'ws-team' })
+  const worker = await f.roster.createBot({ name: 'Editor', workspaceId: 'ws-team' })
+
+  const secA = await f.roster.saveSection({ name: 'Content', color: 'blue', items: [worker.id] })
+  const secB = await f.roster.saveSection({ name: 'Ops', color: 'green' })
+  assert.equal(f.getState().bots[worker.id].sectionId, secA.id)
+
+  const reordered = await f.roster.reorderSections([secB.id, secA.id])
+  assert.deepEqual(reordered.map(s => s.id), [secB.id, secA.id])
+
+  await f.roster.deleteSection(secA.id)
+  assert.equal(f.getState().bots[worker.id].sectionId, undefined)
+
+  const stopRes = await f.roster.stopBot(worker.id, { reason: 'User cancelled', actorId: mainBot.id })
+  assert.deepEqual(stopRes.stoppedSessionIds, [worker.sessionId])
+  assert.ok(f.calls.some(([kind, sid, opts]) => kind === 'agentCancel' && sid === worker.sessionId && opts.reason === 'omnimux-bots/stopped'))
+})

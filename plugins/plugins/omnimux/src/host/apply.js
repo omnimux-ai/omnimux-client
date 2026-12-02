@@ -30,6 +30,7 @@ import { createMediaInspector } from '../media/inspect.js'
 import { createSessionModelPreference } from '../session/model-preference.js'
 import { registerSessionModelRoutes } from '../session/http.js'
 import { registerBotRoutes } from './bot-http.js'
+import { createBotLlmBridge } from './bot-llm-bridge.js'
 import { registerDirectMediaRoutes } from '../media/direct-http.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
 import { mountSpeechToText } from '../media/stt-mount.js'
@@ -331,7 +332,18 @@ export function apply(ctx, config = {}) {
       botCtx.effect(() => registerBotRoutes(botCtx.webServer, botCtx.omnimuxBots, () => {
         console.warn('[omnimux] Bot request failed at the Host')
       }, () => ctx.get?.('sessionQuery')), 'omnimux: Bot HTTP')
-      botCtx.effect(() => botCtx.omnimuxBots.subscribe(() => hubEvents.emit({ type: 'omnimux:bots-changed' })), 'omnimux: Bot invalidation')
+      botCtx.effect(() => botCtx.omnimuxBots.subscribe((event) => {
+        if (event?.type === 'room-event') {
+          hubEvents.emit({ type: 'omnimux:bots-room-event', payload: event.payload })
+        } else if (event?.type === 'approval') {
+          hubEvents.emit({ type: 'omnimux:bots-approval', payload: event.payload })
+        } else {
+          hubEvents.emit({
+            type: 'omnimux:bots-changed',
+            ...(event?.payload !== undefined ? { payload: event.payload } : {}),
+          })
+        }
+      }), 'omnimux: Bot invalidation')
     })
     ctx.inject(['webServer', 'connection'], (streamCtx) => {
       streamCtx.effect(() => registerHubEventStream(streamCtx.webServer, {
@@ -613,6 +625,7 @@ export function apply(ctx, config = {}) {
   mountSessionModelInjector(ctx, { preference: sessionModelPreference })
   if (typeof ctx.on === 'function') mountCommentInjector(ctx)
   mountContractsPrompt(ctx)
+  ctx.reflect?.provide?.('omnimuxBotLlmBridge', createBotLlmBridge(ctx, { listCatalog }))
   if (typeof ctx.provide === 'function') {
     ctx.provide('modelCatalog', { list: listCatalog, isAccountScoped: accountCatalog.isAccountScoped })
     ctx.provide('generationProducts', generationProducts)

@@ -8,12 +8,17 @@ const HOST = '127.0.0.1:23567'
 const ORIGIN = `http://${HOST}`
 const OWNER = { principal: { kind: 'owner' } }
 
-function setup({ getSessionQuery, ownedSessionIds = [] } = {}) {
-  let route
+function setup({ getSessionQuery, ownedSessionIds = [], handleHttpRequest } = {}) {
+  const routes = new Map()
   let unavailable = false
   const requests = []
   const snapshot = { bots: [], ownedSessionIds, blockedSessionIds: [] }
-  registerBotRoutes({ register(value) { route = value; return () => {} } }, {
+  const dispose = registerBotRoutes({
+    register(value) {
+      routes.set(`${value.kind}:${value.path}`, value)
+      return () => { routes.delete(`${value.kind}:${value.path}`) }
+    },
+  }, {
     snapshot() {
       if (unavailable) throw Object.assign(new Error('Storage needs recovery'), { code: 'unavailable' })
       return snapshot
@@ -23,17 +28,20 @@ function setup({ getSessionQuery, ownedSessionIds = [] } = {}) {
       if (input.action === 'send') throw Object.assign(new Error('Old Session'), { code: 'stale' })
       return { sessionId: 'session-new' }
     },
+    ...(handleHttpRequest ? { handleHttpRequest } : {}),
   }, undefined, getSessionQuery)
-  async function request({ method = 'GET', headers, chunks = [], peer = OWNER, missingPeer = false, onResponse } = {}) {
+  const route = routes.get('exact:/omnimux/bots')
+  const prefixRoute = routes.get('prefix:/omnimux/bots')
+  async function request({ method = 'GET', url = '/omnimux/bots', targetRoute = route, headers, chunks = [], peer = OWNER, missingPeer = false, onResponse } = {}) {
     const req = Object.assign(Readable.from(chunks.map(chunk => Buffer.from(chunk))), {
-      method, headers: { host: HOST, ...headers }, socket: { encrypted: false },
+      method, url, headers: { host: HOST, ...headers }, socket: { encrypted: false },
     })
     const res = Object.assign(new EventEmitter(), {
       writeHead(status, fields) { this.status = status; this.headers = fields },
       end(body) { this.writableEnded = true; this.body = JSON.parse(body) },
     })
     onResponse?.(res)
-    await route.handler(req, res, missingPeer ? undefined : peer)
+    await targetRoute.handler(req, res, missingPeer ? undefined : peer)
     return res
   }
   function search(query, requestOptions = {}, extra = {}) {
@@ -45,7 +53,7 @@ function setup({ getSessionQuery, ownedSessionIds = [] } = {}) {
       ...options,
     })
   }
-  return { route, request, requests, snapshot, search, closeStorage: () => { unavailable = true } }
+  return { route, prefixRoute, routes, dispose, request, requests, snapshot, search, closeStorage: () => { unavailable = true } }
 }
 
 test('Bot reads require an admitted owner and preserve storage failures', async () => {
@@ -174,4 +182,80 @@ test('Project search forwards HTTP disconnect and owner revocation to the native
     assert.equal(response.status, abortPeer ? 403 : undefined)
     assert.equal(response.listenerCount('close'), 0)
   }
+})
+
+test('/omnimux/bots/* subroutes enforce owner auth, sameOrigin, 256KB body limit, and clean disposal', async () => {
+  const handled = []
+  const qa = setup({
+    handleHttpRequest(req) {
+      handled.push(req)
+      if (req.subpath === 'models') return { models: ['deepseek/deepseek-chat'] }
+      if (req.subpath === 'bots/bot-1' && req.method === 'PATCH') return { updated: req.body }
+      if (req.subpath === 'bots/bot-1' && req.method === 'DELETE') return { deleted: true }
+      return undefined
+    },
+  })
+
+  assert.equal(qa.prefixRoute.auth, 'required')
+  assert.equal(qa.prefixRoute.kind, 'prefix')
+
+  // Auth checks on GET subroutes
+  assert.equal((await qa.request({ targetRoute: qa.prefixRoute, url: '/omnimux/bots/models', missingPeer: true })).status, 503)
+  assert.equal((await qa.request({ targetRoute: qa.prefixRoute, url: '/omnimux/bots/models', peer: { principal: { kind: 'view' } } })).status, 403)
+  assert.equal((await qa.request({ targetRoute: qa.prefixRoute, url: '/omnimux/bots/models', headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
+
+  // Valid GET subroute
+  const modelsRes = await qa.request({ targetRoute: qa.prefixRoute, url: '/omnimux/bots/models?fresh=1' })
+  assert.equal(modelsRes.status, 200)
+  assert.deepEqual(modelsRes.body, { ok: true, result: { models: ['deepseek/deepseek-chat'] } })
+  assert.equal(handled[0].query.fresh, '1')
+
+  // Mutating subroutes enforce sameOrigin and accept >32KB up to 256KB
+  assert.equal((await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'PATCH',
+    url: '/omnimux/bots/bots/bot-1',
+    headers: { 'content-type': 'application/json' },
+    chunks: ['{}'],
+  })).status, 403)
+
+  const mediumPayload = JSON.stringify({ instructions: 'a'.repeat(48_000) })
+  const mediumRes = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'PATCH',
+    url: '/omnimux/bots/bots/bot-1',
+    headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    chunks: [mediumPayload],
+  })
+  assert.equal(mediumRes.status, 200)
+  assert.equal(mediumRes.body.result.updated.instructions.length, 48_000)
+
+  const tooBigPayload = JSON.stringify({ instructions: 'b'.repeat(260 * 1024) })
+  const tooBigRes = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'PATCH',
+    url: '/omnimux/bots/bots/bot-1',
+    headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    chunks: [tooBigPayload],
+  })
+  assert.equal(tooBigRes.status, 413)
+
+  // DELETE subroute without body
+  const delRes = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'DELETE',
+    url: '/omnimux/bots/bots/bot-1',
+    headers: { origin: ORIGIN },
+  })
+  assert.equal(delRes.status, 200)
+  assert.deepEqual(delRes.body, { ok: true, result: { deleted: true } })
+
+  // Unknown subroute returns 404
+  const notFoundRes = await qa.request({ targetRoute: qa.prefixRoute, url: '/omnimux/bots/unknown' })
+  assert.equal(notFoundRes.status, 404)
+
+  // Combined disposer removes both registrations
+  assert.equal(qa.routes.size, 2)
+  qa.dispose()
+  assert.equal(qa.routes.size, 0)
 })

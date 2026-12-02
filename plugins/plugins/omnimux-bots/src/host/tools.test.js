@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { ToolsService } from '@deepseek-ai/dsh-tools'
+import { installExtraFolders } from './extra-folders.js'
+import { createRosterService } from './roster.js'
+import { createRuntimeConfig } from './runtime-config.js'
+import { INITIAL_STATE } from './state.js'
+import { mountBotTeamTools } from './tools.js'
+
+const require = createRequire(import.meta.url)
+const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
+const promptRequire = createRequire(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json'))
+const { Context } = toolsRequire('@deepseek-ai/cordis')
+const { SystemPrompt } = toolsRequire('@deepseek-ai/dsh-system-prompt')
+const { createScope } = toolsRequire('@deepseek-ai/dsh-scope')
+const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
+
+test('5 M1 tools enforce when gating, execute double-checks, approval requests, and output.render', async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const teamDir = join(rootDir, 'team')
+  const extDir = join(rootDir, 'external')
+  const privDir = join(rootDir, 'priv')
+  const dshHome = join(rootDir, 'dsh')
+  for (const d of [teamDir, extDir, privDir, dshHome]) mkdirSync(d, { recursive: true })
+
+  const root = new Context()
+  const projFiber = root.plugin(SessionProjectionRegistry)
+  const promptFiber = root.plugin(SystemPrompt)
+  const toolsFiber = root.plugin(ToolsService)
+  await projFiber
+  await promptFiber
+  await toolsFiber
+  const loopFiber = root.plugin({ name: 'test-loop', inject: ['systemPrompt', 'tools'], apply() {} })
+  await loopFiber
+  t.after(async () => {
+    await loopFiber.dispose()
+    await toolsFiber.dispose()
+    await promptFiber.dispose()
+    await projFiber.dispose()
+  })
+
+  let state = structuredClone(INITIAL_STATE)
+  let seq = 0
+  let approvalAnswer = 'allowed-once'
+  const approvalRequests = []
+  const agentsMap = new Map()
+  const owners = new Map()
+
+  const bridge = {
+    listSelectableModels: async () => [
+      {
+        ref: 'deepseek/deepseek-chat',
+        id: 'deepseek-chat',
+        provider: 'deepseek',
+        providerName: 'DeepSeek',
+        name: 'DeepSeek Chat',
+        supportsImage: true,
+        isLocalCli: false,
+        reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
+      },
+    ],
+  }
+
+  const fakeCtx = {
+    tools: root.tools,
+    logger: { warn() {} },
+    agents: { get: id => agentsMap.get(id), list: () => [...agentsMap.values()] },
+    sessions: { get: id => ({ id }) },
+    on: () => () => {},
+    get: (name) => {
+      if (name === 'omnimuxBotLlmBridge') return bridge
+      if (name === 'approval') {
+        return {
+          request: async (req) => {
+            approvalRequests.push(req)
+            return approvalAnswer
+          },
+        }
+      }
+      if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'workspace-write', workspaceRoot: teamDir }) }
+      return undefined
+    },
+    workspaceRegistry: {
+      get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined),
+    },
+    sessionController: {
+      rename: async () => {},
+      cancel: async () => {},
+      selectModel: async sel => ({ selected: sel }),
+    },
+  }
+
+  const runtimeConfig = createRuntimeConfig(fakeCtx, { getState: () => state })
+  const extraFolders = installExtraFolders(fakeCtx, {
+    getState: () => state,
+    ownerOf: id => owners.get(id),
+    getTeamDir: () => teamDir,
+    getDataRoots: () => [dshHome],
+  })
+  const roster = createRosterService(fakeCtx, {
+    getState: () => state,
+    commitState: async (next) => {
+      state = structuredClone(next)
+      owners.clear()
+      for (const b of Object.values(state.bots)) {
+        owners.set(b.sessionId, { bot: b, foreground: true })
+      }
+    },
+    runtimeConfig,
+    extraFolders,
+    getTeamDir: () => teamDir,
+    getDataRoots: () => [dshHome],
+    provisionSession: async (_c, req) => {
+      const scope = createScope(loopFiber.ctx, { id: req.sessionId })
+      const agent = {
+        id: req.sessionId,
+        session: { id: req.sessionId, header: { cwd: req.cwd ?? teamDir } },
+        ctx: scope.ctx,
+        cancel() {},
+        whenIdle: async () => {},
+      }
+      agentsMap.set(req.sessionId, agent)
+    },
+    mintId: p => `${p}-${++seq}`,
+  })
+
+  const mainBot = await roster.createBot({ name: 'Chief', workspaceId: 'ws-team', role: '主理人' })
+  const memberBot = await roster.createBot({ name: 'Writer', workspaceId: 'ws-team', role: '文案' })
+  const privBot = await roster.createBot({ name: 'Vault', workDir: privDir, private: true, role: '隐私' })
+
+  const projectScope = createScope(loopFiber.ctx, { id: 'project-1' })
+  const projectAgent = { id: 'project-1', ctx: projectScope.ctx }
+
+  const toolsMount = mountBotTeamTools(fakeCtx, {
+    getState: () => state,
+    ownerOf: id => owners.get(id),
+    roster,
+    runtimeConfig,
+    extraFolders,
+    getTeamDir: () => teamDir,
+    getDataRoots: () => [dshHome],
+  })
+  t.after(() => toolsMount.close())
+
+  const toolNamesFor = async (agent) => {
+    const toolSet = await root.tools.resolve({
+      agent,
+      modelSelection: { provider: 'fixture', model: 'fixture' },
+      signal: new AbortController().signal,
+    })
+    try {
+      return root.tools.schemas(agent, toolSet).map(s => s.name).sort()
+    } finally {
+      toolSet.dispose()
+    }
+  }
+
+  const mainAgent = agentsMap.get(mainBot.sessionId)
+  const memberAgent = agentsMap.get(memberBot.sessionId)
+
+  // Verify `when` gating across Main Bot, Member Bot, and Project session
+  assert.deepEqual(await toolNamesFor(projectAgent), [])
+  assert.deepEqual(await toolNamesFor(memberAgent), ['omnimux_bot_list', 'omnimux_bot_list_models', 'omnimux_bot_update'])
+  assert.deepEqual(await toolNamesFor(mainAgent), [
+    'omnimux_bot_create', 'omnimux_bot_list', 'omnimux_bot_list_models', 'omnimux_bot_stop', 'omnimux_bot_update',
+  ])
+
+  const byName = new Map(toolsMount.definitions.map(d => [d.name, d]))
+  for (const def of toolsMount.definitions) {
+    assert.deepEqual(def.output.render({}, 'sample'), [{ type: 'text', text: 'sample' }])
+  }
+
+  // `omnimux_bot_list` redacts private Bot details
+  const listed = await byName.get('omnimux_bot_list').execute({}, { agent: mainAgent, callId: 'c1' })
+  assert.match(listed, /Chief/)
+  assert.match(listed, /Writer/)
+  assert.match(listed, /private Bot, closed to other Bots/)
+  assert.equal(listed.includes(privDir), false)
+
+  // `omnimux_bot_list_models` returns models and reasoning efforts
+  const modelsText = await byName.get('omnimux_bot_list_models').execute({}, { agent: memberAgent, callId: 'c2' })
+  assert.match(modelsText, /deepseek\/deepseek-chat/)
+  assert.match(modelsText, /efforts: low, high/)
+
+  // `execute` double-checks reject non-Main calling create or stop
+  await assert.rejects(
+    () => byName.get('omnimux_bot_create').execute({ name: 'Rogue', role: 'x', instructions: 'y' }, { agent: memberAgent, callId: 'c3' }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => byName.get('omnimux_bot_stop').execute({ bot_id: mainBot.id }, { agent: memberAgent, callId: 'c4' }),
+    { code: 'forbidden' },
+  )
+
+  // `omnimux_bot_create` requires approval for external work_dir
+  approvalAnswer = 'rejected'
+  await assert.rejects(
+    () => byName.get('omnimux_bot_create').execute({
+      name: 'Designer', role: '设计', instructions: 'Make visuals', work_dir: extDir,
+    }, { agent: mainAgent, callId: 'c5' }),
+    { code: 'forbidden' },
+  )
+  assert.equal(approvalRequests.length, 1)
+
+  approvalAnswer = 'allowed-once'
+  const createdMsg = await byName.get('omnimux_bot_create').execute({
+    name: 'Designer', role: '设计', instructions: 'Make visuals', work_dir: extDir,
+  }, { agent: mainAgent, callId: 'c6' })
+  assert.match(createdMsg, /Created Designer/)
+
+  // `omnimux_bot_update` refuses permission/agentPreset/private mutations and cross-Bot member edits
+  await assert.rejects(
+    () => byName.get('omnimux_bot_update').execute({ permission: 'danger-full-access' }, { agent: memberAgent, callId: 'c7' }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => byName.get('omnimux_bot_update').execute({ agentPreset: 'other' }, { agent: mainAgent, callId: 'c8' }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => byName.get('omnimux_bot_update').execute({ private: true }, { agent: mainAgent, callId: 'c9' }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => byName.get('omnimux_bot_update').execute({ bot_id: mainBot.id, role: 'Boss' }, { agent: memberAgent, callId: 'c10' }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => byName.get('omnimux_bot_update').execute({ bot_id: privBot.id, role: 'Hacked' }, { agent: mainAgent, callId: 'c11' }),
+    { code: 'forbidden' },
+  )
+
+  const selfUpdated = await byName.get('omnimux_bot_update').execute({ role: '主笔' }, { agent: memberAgent, callId: 'c12' })
+  assert.match(selfUpdated, /Updated Writer/)
+  assert.equal(state.bots[memberBot.id].role, '主笔')
+
+  // `omnimux_bot_stop` stops member Bot and refuses private Bot
+  const stoppedMsg = await byName.get('omnimux_bot_stop').execute({ bot_id: memberBot.id, reason: 'Done' }, { agent: mainAgent, callId: 'c13' })
+  assert.match(stoppedMsg, /Stopped Writer/)
+  await assert.rejects(
+    () => byName.get('omnimux_bot_stop').execute({ bot_id: privBot.id }, { agent: mainAgent, callId: 'c14' }),
+    { code: 'forbidden' },
+  )
+})
