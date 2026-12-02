@@ -202,9 +202,13 @@ export function HistoryPreviewDialog({
   const activeUrl = showingMv ? multiViewChild.outputUrl : task.outputUrl
   const createdDisplay = formatCreatedAt(task.created_at || task.createdAt)
   const ratioDisplay = meta.aspect_ratio === 'adaptive' ? t('param.adaptive') : meta.aspect_ratio
-  const durationDisplay = meta.duration === -1
+  const rawDuration = meta.duration_sec ?? meta.duration
+  const durationNum = Number(rawDuration)
+  const durationDisplay = durationNum === -1
     ? t('param.autoDuration')
-    : (meta.duration ? String(meta.duration) : '')
+    : (Number.isFinite(durationNum) && durationNum > 0
+      ? `${durationNum}s`
+      : (rawDuration ? String(rawDuration) : ''))
 
   return (
     <Modal
@@ -317,7 +321,7 @@ export function HistoryPreviewDialog({
               <div className="inf-prompt-box">
                 <div className="inf-row-between">
                   <span className="inf-section-label">{t('Prompt')}</span>
-                  <CopyButton value={meta.brief || task.prompt} size="xs" />
+                  <CopyButton text={meta.brief || task.prompt} label={t('Copy')} copiedLabel={t('Copied')} size="xs" />
                 </div>
                 <p className="inf-prompt-copy">{meta.brief || task.prompt}</p>
               </div>
@@ -532,7 +536,7 @@ export function MotionPresetDialog({ t, open, item, onClose, onApplyMotion, onAp
                 <div className="inf-row-between">
                   <span className="inf-section-label">{t('Prompt')}</span>
                   <span className="inf-row-wrap">
-                    <CopyButton value={promptText} size="xs" />
+                    <CopyButton text={promptText} label={t('Copy')} copiedLabel={t('Copied')} size="xs" />
                     {promptText.length > 90 ? (
                       <Button size="xs" variant="ghost" onClick={() => setExpandPrompt((v) => !v)}>
                         {expandPrompt ? t('Show less') : t('See all')}
@@ -555,7 +559,9 @@ export function MotionPresetDialog({ t, open, item, onClose, onApplyMotion, onAp
               {item.durationSec ? (
                 <div className="inf-kv-row">
                   <span className="inf-kv-key">{t('Video duration')}</span>
-                  <span className="inf-kv-val">{`${item.durationSec} ${t('seconds')}`}</span>
+                  <span className="inf-kv-val">
+                    {Number(item.durationSec) === -1 ? t('param.autoDuration') : `${item.durationSec} ${t('seconds')}`}
+                  </span>
                 </div>
               ) : null}
             </div>

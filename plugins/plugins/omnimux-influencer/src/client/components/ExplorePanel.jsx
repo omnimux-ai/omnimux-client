@@ -16,7 +16,6 @@ export function ExplorePanel({
   localPresets = [],
   onSelectPreset,
   onSelectMotionExplore,
-  onApplyLocalPreset,
 }) {
   const [activeTab, setActiveTab] = useState('presets') // presets | motionPresets | community | local
   const presetItems = useMemo(() => presets?.items || [], [presets])
@@ -144,28 +143,29 @@ export function ExplorePanel({
       {resolvedTab === 'local' ? (
         localPresets.length > 0 ? (
           <div className="inf-grid-cards" data-explore-grid="local">
-            {localPresets.map((lp) => (
-              <div
-                key={lp.id}
-                role="button"
-                tabIndex={0}
-                className="inf-media-card"
-                data-kind="portrait"
-                aria-label={lp.name}
-                onClick={() => (
-                  onSelectPreset({
-                    ...lp,
-                    isLocal: true,
-                    preview: { path: lp.previewUrl },
-                    sheet: { path: lp.previewUrl },
-                  })
-                )}
-                onKeyDown={(e) => handleCardKeyDown(e, () => onApplyLocalPreset(lp))}
-              >
-                <span className="inf-local-pill">{t('Local')}</span>
-                {lp.previewUrl ? <img src={lp.previewUrl} alt={lp.name} loading="lazy" /> : null}
-              </div>
-            ))}
+            {localPresets.map((lp) => {
+              const openLocalPreset = () => onSelectPreset({
+                ...lp,
+                isLocal: true,
+                preview: { path: lp.previewUrl },
+                sheet: { path: lp.previewUrl },
+              })
+              return (
+                <div
+                  key={lp.id}
+                  role="button"
+                  tabIndex={0}
+                  className="inf-media-card"
+                  data-kind="portrait"
+                  aria-label={lp.name}
+                  onClick={openLocalPreset}
+                  onKeyDown={(e) => handleCardKeyDown(e, openLocalPreset)}
+                >
+                  <span className="inf-local-pill">{t('Local')}</span>
+                  {lp.previewUrl ? <img src={lp.previewUrl} alt={lp.name} loading="lazy" /> : null}
+                </div>
+              )
+            })}
           </div>
         ) : (
           <EmptyState title={t('No local presets yet')} description={t('Use sidebar traits to generate a new character')} />

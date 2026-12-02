@@ -272,11 +272,17 @@ export function InfluencerStage({ t, store, visible = true }) {
 
   const handleRegenerateVideo = async (task) => {
     const meta = parseTaskMeta(task)
-    motion.setMode(['motion', 'replace', 'recreate'].includes(task.kind) ? task.kind : 'motion')
-    motion.updateCurrent({
-      prompt: task.prompt || '',
+    const targetMode = ['motion', 'replace', 'recreate'].includes(task.kind) ? task.kind : 'motion'
+    const rawDuration = meta.duration_sec ?? meta.duration
+    const durationNum = rawDuration === undefined || rawDuration === null || rawDuration === '' ? NaN : Number(rawDuration)
+    motion.applyModeDraft(targetMode, {
+      prompt: task.prompt || meta.prompt || '',
       aspectRatio: meta.aspect_ratio || motion.effectiveParams.aspectRatio,
       resolution: meta.resolution || motion.effectiveParams.resolution,
+      ...(Number.isFinite(durationNum) ? { durationSec: durationNum } : {}),
+      ...(typeof meta.sound === 'boolean' ? { sound: meta.sound } : {}),
+      ...(Array.isArray(meta.subject_image_urls) ? { characterUrls: meta.subject_image_urls } : {}),
+      ...(targetMode !== 'recreate' && typeof meta.video_url === 'string' ? { videoUrl: meta.video_url } : {}),
     })
     setSurface('motion')
     setMobilePane('sidebar')
@@ -504,10 +510,6 @@ export function InfluencerStage({ t, store, visible = true }) {
                 localPresets={overview?.localPresets || []}
                 onSelectPreset={(preset) => setPresetModal(preset)}
                 onSelectMotionExplore={(item) => setMotionPresetModal(item)}
-                onApplyLocalPreset={(lp) => {
-                  builder.applyPreset(lp)
-                  setSurface('design')
-                }}
               />
             ) : null}
 

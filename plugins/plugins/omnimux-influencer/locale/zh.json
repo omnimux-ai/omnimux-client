@@ -786,6 +786,7 @@
   "analyzing": "分析中",
   "cap.image_to_image": "图生图",
   "cap.image_to_video": "图生视频",
+  "cap.multi_reference": "多图参考",
   "cap.text_to_image": "文生图",
   "cap.text_to_video": "文生视频",
   "cap.video_to_video": "视频生视频",

@@ -786,6 +786,7 @@
   "analyzing": "Analyzing",
   "cap.image_to_image": "Image to Image",
   "cap.image_to_video": "Image to Video",
+  "cap.multi_reference": "Multi-reference",
   "cap.text_to_image": "Text to Image",
   "cap.text_to_video": "Text to Video",
   "cap.video_to_video": "Video to Video",
