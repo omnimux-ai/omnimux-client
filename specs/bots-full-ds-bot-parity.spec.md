@@ -81,7 +81,7 @@
 | 里程碑 | 目标文件（`src/vendor/...`） | DS Bot `v0.4.3` 源文件 | 裁剪与 §4(b) 改造说明 |
 |---|---|---|---|
 | M1（已引入） | `threads.js` | `ds-bot/src/host/threads.js` | 原封复用（已登记） |
-| M2 | `coordination-db.js` | `ds-bot/src/host/coordination-db.js` | `node:sqlite` 5 表协调状态机；若调整品牌前缀须附 §4(b) 修改声明 |
+| M2 | `coordination-db.js` | `ds-bot/src/host/coordination-db.js` | **§4(b) 适配**：`node:sqlite` 5 表协调状态机；剥离 DS Bot 宿主生命周期 `install(rt)`（L3442–3551）与未用辅助 `isFatalCorruptError`（L19–21），更新文件头注释与 L569 损坏告警前缀 `'ds-bot: ...'` → `'omnimux-bots: ...'`，并在文件头与 `LICENSE` 附 Apache-2.0 §4(b) 修改声明 |
 | M2 | `handoff-budget.js` | `ds-bot/src/host/handoff-budget.js` | 纯字节预算与结果裁剪，原封复用 |
 | M3 | `mentions.js` | `ds-bot/src/shared/mentions.js` | 纯 `@Name`/`@all` 跨端一致解析，原封复用 |
 | M3 | `room-message.js` | `ds-bot/src/host/room-message.js` | 三态零回声纯协议函数，原封复用 |

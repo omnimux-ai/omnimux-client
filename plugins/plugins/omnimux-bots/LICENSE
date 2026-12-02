@@ -7,6 +7,16 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: eed00a8b47a9d6a44a57354b4710b0a6621bc9088a379edc8e77859575c4c741
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
+src/vendor/handoff-budget.js is the unmodified DS Bot v0.4.3 implementation of UTF-8 byte-budget calculation and history trimming.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/handoff-budget.js
+SHA-256: b8f8000aaad93abe2a8edb9907ff6d3aa1d9922d125aebeeec9cdd0b142293a3
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/coordination-db.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-02: updated file header comment, omitted DS Bot host-coupled install(rt) and unused isFatalCorruptError, and updated corrupt-DB warning prefix from 'ds-bot:' to 'omnimux-bots:').
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/coordination-db.js
+SHA-256: bbdcd3f794cad6deb59d571508074d3a0599e1c141d487c58b7d74912b64105b
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
 The rest of this package is licensed under the GNU Affero General Public License,
 version 3 only, with the additional terms in the accompanying NOTICE.
 

@@ -39,7 +39,11 @@
           "copyright": "Copyright 2026 Fei2411 and the DS Bot contributors",
           "noticeFile": "src/vendor/NOTICE",
           "textFile": "src/vendor/LICENSE",
-          "paths": ["src/vendor/threads.js"]
+          "paths": [
+            "src/vendor/threads.js",
+            "src/vendor/coordination-db.js",
+            "src/vendor/handoff-budget.js"
+          ]
         }
       ]
     },
