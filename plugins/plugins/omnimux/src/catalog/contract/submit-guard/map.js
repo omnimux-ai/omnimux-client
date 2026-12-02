@@ -213,36 +213,21 @@ export function mapValidatedPlanToVendor(args) {
       if (urls.length) {
         const family = args.family || args.model?.family
         const isSeedream = family === 'seedream' || String(args.modelId ?? '').startsWith('seedream')
-        const isOpenAi = family === 'openai' || args.model?.family === 'openai' || String(args.modelId ?? '').startsWith('gpt-image')
-        const isGrok = family === 'grok' || String(args.modelId ?? '').startsWith('grok')
 
         logical.image = urls[0]
         if (urls.length > 1) {
           logical.references = urls.map((pathOrUrl) => ({ type: 'image', role: 'reference', pathOrUrl }))
         }
 
-        if (isOpenAi) {
-          vendor.image = urls[0]
-          // 上游能力合同公布 reference_images{min:0,max:16}（Issue #3142）。多图必须真的发出去，
-          // 否则会变成「画布可连 16 张、实际只发首图」的虚假声明。images 在 imageGenerate 的
-          // vendorFields 白名单内，与 Grok/通用家族的字段写法一致。
-          if (urls.length > 1) {
-            vendor.images = urls
-          }
-        } else if (isSeedream) {
+        if (isSeedream) {
           vendor.image = urls[0]
           vendor.image_urls = urls
-        } else if (isGrok) {
-          vendor.image = urls[0]
-          if (urls.length > 1) {
-            vendor.images = urls
-          }
+        } else if (urls.length > 1) {
+          // Upstream openai-compatible adapter rejects `images` alongside legacy single-image `image`
+          // ("images 不能与旧版单图字段同时使用"), and gateway-upload does not host `vendor.references`.
+          vendor.images = urls
         } else {
           vendor.image = urls[0]
-          if (urls.length > 1) {
-            vendor.images = urls
-            vendor.references = urls.map((pathOrUrl) => ({ type: 'image', role: 'reference', pathOrUrl }))
-          }
         }
       }
     }
