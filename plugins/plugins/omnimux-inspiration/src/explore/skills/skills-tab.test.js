@@ -107,7 +107,7 @@ test('featured-skills-data: 快照文件格式与约束', () => {
   assert.equal(snapshot.schema, 'omnimux.session-guide.featured-skills/v1')
   assert.ok(Array.isArray(snapshot.skills))
   assert.ok(Array.isArray(snapshot.categories))
-  assert.equal(snapshot.skills.length, 36, '精选技能必须有 36 条（Phase A 垂直精品全量入库）')
+  assert.equal(snapshot.skills.length, 37, '精选技能必须有 37 条（Phase A 垂直精品全量入库 + UGC 逐镜复刻）')
   assert.equal(snapshot.categories.length, 6, '在册场景分类必须为 6 个有成员的真实场景')
   for (const s of snapshot.skills) {
     assert.ok(s.id && s.title, '技能条目必须包含 id 与 title')

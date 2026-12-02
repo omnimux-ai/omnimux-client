@@ -1044,6 +1044,35 @@
         "repo": "",
         "path": "skills/omnimux-trend-discovery"
       }
+    },
+    {
+      "id": "sk-omx-ugc-ad-replicate",
+      "title": "UGC 广告逐镜复刻",
+      "titleZh": "UGC 广告逐镜复刻",
+      "titleEn": "UGC Ad Shot-by-Shot Replicate",
+      "summary": "三轮确认门控、统一母带配音、分镜头路由生片与双帧对照复刻 UGC 广告",
+      "summaryZh": "三轮确认门控、统一母带配音、分镜头路由生片与双帧对照复刻 UGC 广告",
+      "summaryEn": "Replicate UGC video ads shot-by-shot with 3-gate sign-off, unified master narration, routed video generation, visual QC retakes, and Clip assembly.",
+      "category": "video-ads",
+      "scenario": "scene-replicate",
+      "tags": [
+        "视频广告",
+        "AIGC 创作",
+        "电商"
+      ],
+      "cover": "catalog/covers/skills/skill-card-4.webp",
+      "avatar": "",
+      "badge": "",
+      "skill": "ugc-ad-replicate",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 4,
+      "coverFile": "skill-card-4.webp",
+      "downloads": 180,
+      "sourceRef": {
+        "repo": "",
+        "path": "catalog/skills/ugc-ad-replicate"
+      }
     }
   ],
   "categories": [
@@ -1055,7 +1084,7 @@
     {
       "id": "scene-replicate",
       "title": "爆款复刻",
-      "count": 6
+      "count": 7
     },
     {
       "id": "scene-visual",

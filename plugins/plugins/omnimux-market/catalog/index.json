@@ -1772,6 +1772,52 @@
       "scenario": "scene-tools"
     },
     {
+      "id": "sk-omx-ugc-ad-replicate",
+      "tab": "skills",
+      "kind": "skill",
+      "title": "UGC 广告逐镜复刻",
+      "subtitle": "视频广告",
+      "summary": "三轮确认门控、统一母带配音、分镜头路由生片与双帧对照复刻 UGC 广告",
+      "category": "video-ads",
+      "tags": [
+        "视频广告",
+        "AIGC 创作",
+        "电商"
+      ],
+      "skill": "ugc-ad-replicate",
+      "source": {
+        "type": "bundled",
+        "path": "catalog/skills/ugc-ad-replicate"
+      },
+      "recommended": true,
+      "downloads": 180,
+      "cover": {
+        "asset": "catalog/covers/skills/skill-card-4.webp",
+        "alt": "UGC 广告逐镜复刻"
+      },
+      "titleZh": "UGC 广告逐镜复刻",
+      "titleEn": "UGC Ad Shot-by-Shot Replicate",
+      "summaryZh": "三轮确认门控、统一母带配音、分镜头路由生片与双帧对照复刻 UGC 广告",
+      "summaryEn": "Replicate UGC video ads shot-by-shot with 3-gate sign-off, unified master narration, routed video generation, visual QC retakes, and Clip assembly.",
+      "isHot": false,
+      "isNew": false,
+      "coverIndex": 4,
+      "coverFile": "skill-card-4.webp",
+      "badge": "",
+      "installFlow": "session-guide",
+      "sessionPrefill": "/ugc-ad-replicate\n请运行 UGC 广告逐镜复刻 (UGC Ad Shot-by-Shot Replicate) 技能，按三轮确认门控拆解参考广告并完成统一配音、分镜生成与双帧对照成片。",
+      "homeCover": {
+        "asset": "catalog/covers/skills/skill-card-4.webp",
+        "alt": "UGC 广告逐镜复刻"
+      },
+      "author": "OmniMux",
+      "origin": "first-party",
+      "license": "MIT",
+      "owner": "omnimux-market",
+      "installType": "marketplace",
+      "scenario": "scene-replicate"
+    },
+    {
       "id": "exp-ad-creative-strategist",
       "tab": "experts",
       "kind": "expert",
