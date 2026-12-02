@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="zh-CN" data-ds-theme-source="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>移除「更多」菜单死入口「应用」前后对比演示</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #ffffff;
+    --dsw-alias-bg-layer-1: #f5f6f8;
+    --dsw-alias-bg-layer-2: #ffffff;
+    --dsw-alias-card-fill: #fafafa;
+    --dsw-specific-sidebar-fill: #f5f6f8;
+    --dsw-alias-label-primary: #111318;
+    --dsw-alias-label-secondary: #535862;
+    --dsw-alias-label-tertiary: #666c78;
+    --dsw-alias-border-l1: rgba(17, 19, 24, 0.08);
+    --dsw-alias-border-l2: rgba(17, 19, 24, 0.12);
+    --dsw-alias-border-l3: rgba(17, 19, 24, 0.2);
+    --dsw-alias-interactive-bg-hover: rgba(17, 19, 24, 0.06);
+    --dsw-alias-interactive-bg-active: rgba(17, 19, 24, 0.11);
+    --dsw-alias-bg-mask-1: rgba(17, 19, 24, 0.14);
+    --dsw-alias-status-danger: #d92d20;
+    --dsw-alias-status-success: #067647;
+  }
+
+  body[data-ds-dark-theme] {
+    --dsw-alias-bg-base: #151517;
+    --dsw-alias-bg-layer-1: #1b1b1d;
+    --dsw-alias-bg-layer-2: #222225;
+    --dsw-alias-card-fill: #202024;
+    --dsw-specific-sidebar-fill: #1b1b1c;
+    --dsw-alias-label-primary: #f9fafb;
+    --dsw-alias-label-secondary: #cfd3d6;
+    --dsw-alias-label-tertiary: #9aa0a8;
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.08);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.13);
+    --dsw-alias-border-l3: rgba(255, 255, 255, 0.22);
+    --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+    --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+    --dsw-alias-bg-mask-1: rgba(0, 0, 0, 0.36);
+    --dsw-alias-status-danger: #f97066;
+    --dsw-alias-status-success: #47cd89;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .demo-bar {
+    position: sticky;
+    top: 0;
+    z-index: 200;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    font-size: 13px;
+  }
+  .demo-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .demo-btn {
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 7px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .demo-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+  .demo-btn.active {
+    background: var(--dsw-alias-interactive-bg-active);
+    border-color: var(--dsw-alias-border-l3);
+    color: var(--dsw-alias-label-primary);
+    font-weight: 600;
+  }
+
+  .stage {
+    padding: 20px;
+    display: flex;
+    justify-content: center;
+  }
+  .shell {
+    width: 1080px;
+    max-width: 100%;
+    height: 620px;
+    display: flex;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--dsw-alias-bg-base);
+    transition: width 180ms ease;
+  }
+  .shell.narrow {
+    width: 420px;
+  }
+
+  .nav-rail {
+    width: 52px;
+    flex: none;
+    background: var(--dsw-specific-sidebar-fill);
+    border-right: 1px solid var(--dsw-alias-border-l1);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 0 12px;
+    gap: 6px;
+  }
+  .rail-item {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    position: relative;
+  }
+  .rail-item:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+  .rail-item.active {
+    background: var(--dsw-alias-interactive-bg-active);
+    color: var(--dsw-alias-label-primary);
+  }
+  .rail-item[data-dead="true"] {
+    box-shadow: inset 0 0 0 1px var(--dsw-alias-status-danger);
+    color: var(--dsw-alias-status-danger);
+  }
+  .rail-divider {
+    width: 24px;
+    height: 1px;
+    background: var(--dsw-alias-border-l1);
+    margin: 4px 0;
+  }
+
+  .workbench {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 18px 20px;
+    gap: 14px;
+    background: var(--dsw-alias-bg-base);
+  }
+  .workbench-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .workbench-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .status-pill {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-card-fill);
+    color: var(--dsw-alias-label-secondary);
+  }
+  .status-pill[data-kind="dead"] {
+    color: var(--dsw-alias-status-danger);
+    border-color: var(--dsw-alias-status-danger);
+  }
+  .status-pill[data-kind="ok"] {
+    color: var(--dsw-alias-status-success);
+    border-color: var(--dsw-alias-status-success);
+  }
+
+  .more-menu {
+    width: 236px;
+    padding: 6px;
+    border-radius: 10px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    box-shadow: 0 10px 28px var(--dsw-alias-bg-mask-1);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .more-menu[hidden] {
+    display: none;
+  }
+  .menu-sep {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--dsw-alias-border-l1);
+  }
+  .menu-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .menu-row:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+  .menu-row[data-dead="true"] {
+    color: var(--dsw-alias-status-danger);
+  }
+  .menu-alpha {
+    margin-left: auto;
+    padding: 0 5px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 4px;
+    color: var(--dsw-alias-label-secondary);
+    font-size: 11px;
+    line-height: 16px;
+  }
+
+  .stage-body {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  .shell.narrow .stage-body {
+    grid-template-columns: 1fr;
+  }
+  .preview-pane {
+    padding: 16px;
+    border-radius: 10px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-card-fill);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .preview-pane h2 {
+    margin: 0 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .preview-log {
+    margin: 10px 0 0;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l1);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+  }
+</style>
+</head>
+<body>
+  <div class="demo-bar">
+    <div class="demo-controls">
+      <button type="button" class="demo-btn" data-mode-btn="before">改前（含死入口「应用」）</button>
+      <button type="button" class="demo-btn active" data-mode-btn="after">改后（已移除「应用」）</button>
+    </div>
+    <div class="demo-controls">
+      <button type="button" class="demo-btn active" data-theme-btn="light">浅色主题</button>
+      <button type="button" class="demo-btn" data-theme-btn="dark">深色主题</button>
+      <button type="button" class="demo-btn active" data-width-btn="desktop">桌面宽度</button>
+      <button type="button" class="demo-btn" data-width-btn="narrow">窄屏 420px</button>
+      <button type="button" class="demo-btn active" id="toggle-menu-btn">菜单打开态</button>
+    </div>
+  </div>
+
+  <main class="stage">
+    <div class="shell" id="shell" data-mode="after">
+      <aside class="nav-rail" aria-label="固定左侧导航轨">
+        <button type="button" class="rail-item" title="首页">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2.5 7.2 8 2.5l5.5 4.7V13.5h-4v-3.5h-3v3.5h-4V7.2Z"/></svg>
+        </button>
+        <button type="button" class="rail-item active" id="more-trigger" title="更多">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/></svg>
+        </button>
+        <div class="rail-divider"></div>
+        <div id="pinned-rail"></div>
+      </aside>
+
+      <section class="workbench">
+        <div class="workbench-head">
+          <h1 class="workbench-title" id="mode-heading">改后：移除「应用」死入口（保留 6 项探索入口）</h1>
+          <span class="status-pill" id="action-status" data-kind="ok">等待点击菜单项</span>
+        </div>
+
+        <div class="stage-body">
+          <div class="more-menu" id="more-menu" role="menu" aria-label="更多菜单"></div>
+          <div class="preview-pane">
+            <h2 id="preview-title">页面与事件结果</h2>
+            <div id="preview-desc">点击左侧「更多」菜单或已固定的导航轨图标，查看当前打开的页面或静默无响应行为。</div>
+            <pre class="preview-log" id="preview-log">当前内置探索项数量：6
+历史 localStorage 固定键：["apps", "image-generation"]
+已过滤并渲染到左侧轨：["image-generation"]</pre>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+<script>
+  const ICON_APPS = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="1.5" width="5" height="5" rx="1"/><rect x="9.5" y="1.5" width="5" height="5" rx="1"/><rect x="1.5" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/></svg>';
+  const ICON_IMAGE = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2"/><circle cx="5.5" cy="6" r="1.2"/><path d="m2.5 12 3.8-3.8 2.6 2.6 2.2-2.2 2.4 2.4"/></svg>';
+  const ICON_CLIP = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.75"/><path d="M6.4 5.6v4.8L10.6 8 6.4 5.6Z" fill="currentColor" stroke="none"/></svg>';
+  const ICON_PUBLISH = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 1.5 7 9M14.5 1.5 10 14.5l-3-4.5-4.5-3 12-5.5z"/></svg>';
+  const ICON_ACCOUNTS = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5" r="3"/><path d="M2.5 14a5.5 5.5 0 0 1 11 0"/></svg>';
+  const ICON_DEVICE = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="1.5" width="8" height="13" rx="2"/><circle cx="8" cy="11.5" r="0.75" fill="currentColor" stroke="none"/></svg>';
+  const ICON_ANALYTICS = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2 14h12"/><path d="M4 11l3-4 3 2 4-5"/></svg>';
+  const ICON_PANEL = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2"/><path d="M1.75 6.25h12.5"/></svg>';
+
+  const PANELS = [{ id: 'plugins', label: '插件' }];
+  const ALL_ITEMS = [
+    { id: 'apps', label: '应用', icon: ICON_APPS, dead: true },
+    { id: 'image-generation', label: '图像生成', icon: ICON_IMAGE, tabId: 'omnimux:media-viewer' },
+    { id: 'clip', label: '视频剪辑', icon: ICON_CLIP, tabId: 'omnimux-clip:studio', dividerAfter: true },
+    { id: 'publish', label: '发布', icon: ICON_PUBLISH, alpha: true, tabId: 'omnimux-publish:library' },
+    { id: 'accounts', label: '账号', icon: ICON_ACCOUNTS, alpha: true, tabId: 'omnimux-accounts:library' },
+    { id: 'device', label: '移动设备', icon: ICON_DEVICE, alpha: true, tabId: 'omnimux-device:library', dividerAfter: true },
+    { id: 'analytics', label: '数据分析', icon: ICON_ANALYTICS, alpha: true, tabId: 'omnimux-analytics:library' }
+  ];
+  const PINNED_STORAGE = ['apps', 'image-generation'];
+
+  const state = { mode: 'after', menuOpen: true };
+
+  function currentItems() {
+    return state.mode === 'before' ? ALL_ITEMS : ALL_ITEMS.filter((item) => item.id !== 'apps');
+  }
+
+  function handleActivate(item) {
+    const pill = document.getElementById('action-status');
+    const title = document.getElementById('preview-title');
+    const desc = document.getElementById('preview-desc');
+    const log = document.getElementById('preview-log');
+
+    if (item.dead) {
+      pill.dataset.kind = 'dead';
+      pill.textContent = '无响应（派发 omnimux-app-open 后无监听）';
+      title.textContent = '点击「应用」无反应';
+      desc.textContent = 'converged.get("omnimux-apps-entry") 为空，omnimux-app-open({ id: "apps" }) 无任何有效处理器，页面保持静止。';
+      log.textContent = 'dispatchEvent(new CustomEvent("omnimux-app-open", { detail: { id: "apps" } }))\n=> return true (未打开任何页面或 Tab)';
+      return;
+    }
+
+    pill.dataset.kind = 'ok';
+    pill.textContent = '已打开 ' + item.label;
+    title.textContent = '工作台已打开：' + item.label;
+    desc.textContent = item.panel
+      ? '通过官方面板通道打开「' + item.label + '」。'
+      : '通过 window.__omnimuxWorkbench.open({ tabId: "' + item.tabId + '", title: "' + item.label + '" }) 正常跳转。';
+    log.textContent = item.panel
+      ? 'layout.selectPanel("' + item.id + '")'
+      : 'window.__omnimuxWorkbench.open({ tabId: "' + item.tabId + '", title: "' + item.label + '" })';
+  }
+
+  function render() {
+    const shell = document.getElementById('shell');
+    shell.dataset.mode = state.mode;
+    const items = currentItems();
+    const menu = document.getElementById('more-menu');
+    menu.hidden = !state.menuOpen;
+    menu.innerHTML = '';
+
+    for (const panel of PANELS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'menu-row';
+      btn.innerHTML = ICON_PANEL + '<span>' + panel.label + '</span>';
+      btn.onclick = () => handleActivate({ ...panel, panel: true });
+      menu.appendChild(btn);
+    }
+
+    items.forEach((item, index) => {
+      if (index === 0 || items[index - 1].dividerAfter) {
+        const sep = document.createElement('div');
+        sep.className = 'menu-sep';
+        sep.setAttribute('role', 'separator');
+        menu.appendChild(sep);
+      }
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'menu-row';
+      if (item.dead) btn.dataset.dead = 'true';
+      btn.innerHTML = item.icon + '<span>' + item.label + '</span>' + (item.alpha ? '<span class="menu-alpha">Alpha</span>' : '');
+      btn.onclick = () => handleActivate(item);
+      menu.appendChild(btn);
+    });
+
+    const rail = document.getElementById('pinned-rail');
+    rail.innerHTML = '';
+    const resolvedPinned = PINNED_STORAGE
+      .map((id) => items.find((item) => item.id === id))
+      .filter(Boolean);
+    for (const entry of resolvedPinned) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rail-item';
+      btn.title = entry.label;
+      if (entry.dead) btn.dataset.dead = 'true';
+      btn.innerHTML = entry.icon;
+      btn.onclick = () => handleActivate(entry);
+      rail.appendChild(btn);
+    }
+
+    document.getElementById('mode-heading').textContent = state.mode === 'before'
+      ? '改前：含死入口「应用」（共 7 项探索入口）'
+      : '改后：移除「应用」死入口（保留 6 项探索入口）';
+
+    document.getElementById('preview-log').textContent =
+      '当前内置探索项数量：' + items.length + '\n' +
+      '历史 localStorage 固定键：' + JSON.stringify(PINNED_STORAGE) + '\n' +
+      '已过滤并渲染到左侧轨：' + JSON.stringify(resolvedPinned.map((x) => x.id));
+  }
+
+  document.querySelectorAll('[data-mode-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.mode = btn.dataset.modeBtn;
+      document.querySelectorAll('[data-mode-btn]').forEach((b) => b.classList.toggle('active', b === btn));
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const dark = btn.dataset.themeBtn === 'dark';
+      document.body.toggleAttribute('data-ds-dark-theme', dark);
+      document.querySelectorAll('[data-theme-btn]').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.querySelectorAll('[data-width-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const narrow = btn.dataset.widthBtn === 'narrow';
+      document.getElementById('shell').classList.toggle('narrow', narrow);
+      document.querySelectorAll('[data-width-btn]').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.getElementById('toggle-menu-btn').addEventListener('click', (event) => {
+    state.menuOpen = !state.menuOpen;
+    event.currentTarget.classList.toggle('active', state.menuOpen);
+    render();
+  });
+
+  render();
+</script>
+</body>
+</html>

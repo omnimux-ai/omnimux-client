@@ -579,25 +579,26 @@ test('Chromium E2E：「更多」菜单固定按钮对齐/分隔线保留、左�
       })
 
       // 验证未固定态：默认隐藏（opacity 0）且分组分隔线可见（未受 :first-child 规则误藏）
-      const appsRow = material.querySelector('[data-omnimux-more-item="apps"]')
-      const appsSep = appsRow.querySelector('[role="separator"]')
-      const appsBtn = appsRow.querySelector('button[role="menuitem"]')
-      const appsPinAnchor = appsRow.querySelector('.omnimux-explore-more-pin-anchor')
-      const appsPinBtn = appsRow.querySelector('[data-omnimux-pin-toggle="apps"]')
-      const appsSepDisplay = getComputedStyle(appsSep).display
-      const unpinnedOpacity = getComputedStyle(appsPinAnchor).opacity
-      const appsBtnRect = rect(appsBtn)
-      const appsPinRect = rect(appsPinBtn)
-      const pinCenterDeltaY = Math.abs((appsPinRect.top + appsPinRect.height / 2) - (appsBtnRect.top + appsBtnRect.height / 2))
-      const appsPadRight = getComputedStyle(appsBtn).paddingRight
+      const hasDeadAppsRow = Boolean(material.querySelector('[data-omnimux-more-item="apps"]'))
+      const firstMoreRow = material.querySelector('[data-omnimux-more-item="image-generation"]')
+      const firstMoreSep = firstMoreRow.querySelector('[role="separator"]')
+      const firstMoreBtn = firstMoreRow.querySelector('button[role="menuitem"]')
+      const firstMorePinAnchor = firstMoreRow.querySelector('.omnimux-explore-more-pin-anchor')
+      const firstMorePinBtn = firstMoreRow.querySelector('[data-omnimux-pin-toggle="image-generation"]')
+      const firstMoreSepDisplay = getComputedStyle(firstMoreSep).display
+      const unpinnedOpacity = getComputedStyle(firstMorePinAnchor).opacity
+      const firstMoreBtnRect = rect(firstMoreBtn)
+      const firstMorePinRect = rect(firstMorePinBtn)
+      const pinCenterDeltaY = Math.abs((firstMorePinRect.top + firstMorePinRect.height / 2) - (firstMoreBtnRect.top + firstMoreBtnRect.height / 2))
+      const firstMorePadRight = getComputedStyle(firstMoreBtn).paddingRight
 
       // 点击 6 项固定（验证菜单内固定后常显 + 左侧栏「更多」下方可滚动且不挤出底部系统按钮）
-      for (const pinId of ['panel:schedules', 'apps', 'image-generation', 'clip', 'publish', 'accounts']) {
+      for (const pinId of ['panel:schedules', 'image-generation', 'clip', 'publish', 'accounts', 'analytics']) {
         const btn = material.querySelector(`[data-omnimux-pin-toggle="${pinId}"]`)
         if (btn) btn.click()
       }
       e2e.flushSync(() => {})
-      const appsPinnedOpacity = getComputedStyle(appsPinAnchor).opacity
+      const firstMorePinnedOpacity = getComputedStyle(firstMorePinAnchor).opacity
 
       const pinnedSection = document.querySelector('[data-omnimux-rail-pinned-section="1"]')
       const pinnedList = document.querySelector('.omnimux-nav-rail-pinned-list')
@@ -632,11 +633,12 @@ test('Chromium E2E：「更多」菜单固定按钮对齐/分隔线保留、左�
       menuHost.remove()
 
       return {
-        appsSepDisplay,
+        hasDeadAppsRow,
+        firstMoreSepDisplay,
         unpinnedOpacity,
-        appsPinnedOpacity,
+        firstMorePinnedOpacity,
         pinCenterDeltaY,
-        appsPadRight,
+        firstMorePadRight,
         railMetrics,
         ctxBg,
         remainingAfterContextUnpin: pinnedList.querySelectorAll('[data-omnimux-rail-pinned]').length,
@@ -644,11 +646,12 @@ test('Chromium E2E：「更多」菜单固定按钮对齐/分隔线保留、左�
     },
   })
 
-  assert.equal(metrics.appsSepDisplay, 'block', '外包行后分组分隔线必须保持可见')
+  assert.equal(metrics.hasDeadAppsRow, false, '官方「更多」菜单不得再渲染已下线的 apps 死入口')
+  assert.equal(metrics.firstMoreSepDisplay, 'block', '外包行后分组分隔线必须保持可见')
   assert.equal(metrics.unpinnedOpacity, '0', '未固定图钉在默认未悬停态下必须隐藏')
-  assert.equal(metrics.appsPinnedOpacity, '1', '固定后即使带分隔线的行图钉也必须常显')
+  assert.equal(metrics.firstMorePinnedOpacity, '1', '固定后即使带分隔线的行图钉也必须常显')
   assert.ok(metrics.pinCenterDeltaY <= 1, `带分隔线行的图钉中心必须与按钮垂直居中（偏差 ${metrics.pinCenterDeltaY}px）`)
-  assert.equal(metrics.appsPadRight, '34px', '菜单按钮右侧必须预留 34px 防文案碰撞图钉')
+  assert.equal(metrics.firstMorePadRight, '34px', '菜单按钮右侧必须预留 34px 防文案碰撞图钉')
   assert.equal(metrics.railMetrics.sectionVisible, true)
   assert.ok(metrics.railMetrics.pinnedCount >= 4)
   assert.equal(metrics.railMetrics.firstPinnedRect.width, 36)

@@ -368,10 +368,10 @@ test('开发版：Alpha 内测项不挂 DOM，核心常驻项挂回侧栏', asyn
 test('发布渠道过滤：开发版保留全部入口，正式版只过滤 Alpha 测试版', () => {
   const dev = filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'development')
   assert.deepEqual(dev.map((item) => item.label), [
-    '应用', '图像生成', '视频剪辑', '发布', '账号', '移动设备', '数据分析',
+    '图像生成', '视频剪辑', '发布', '账号', '移动设备', '数据分析',
   ])
   const prod = filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'production')
-  assert.deepEqual(prod.map((item) => item.label), ['应用', '图像生成', '视频剪辑'])
+  assert.deepEqual(prod.map((item) => item.label), ['图像生成', '视频剪辑'])
   assert.equal(resolveExploreMenuItems().length, EXPLORE_MENU_ITEMS.length, '开发版默认渠道返回全部入口')
 
   const localAlphaItems = [
@@ -419,7 +419,7 @@ test('正式版渠道：Alpha 行注册不创建元素、不进收敛集合，�
       assert.equal(converged.has(`omnimux-${name}-entry`), false, `正式版 Alpha ${name} 不得进入收敛集合`)
     }
     assert.equal(clipCreated, 1, '非 Alpha 收敛项仍正常创建以进入「更多」菜单')
-    assert.deepEqual(resolveExploreMenuItems().map((item) => item.label), ['应用', '图像生成', '视频剪辑'])
+    assert.deepEqual(resolveExploreMenuItems().map((item) => item.label), ['图像生成', '视频剪辑'])
   } finally {
     alphaDisposers.forEach((dispose) => dispose())
     disposeClip()
@@ -782,7 +782,7 @@ test('运行时注册接缝：action 优先于 tabId，非法形状与 id 冲突
   assert.equal(resolveExploreMenuItems().length, EXPLORE_MENU_ITEMS.length, '非法输入不改变菜单集合')
 
   // AC5：与内置 id 冲突时不注册
-  const conflict = api.registerExploreItem({ id: 'apps', label: '伪装应用', iconSvg: '<svg></svg>' })
+  const conflict = api.registerExploreItem({ id: 'image-generation', label: '伪装图像生成', iconSvg: '<svg></svg>' })
   assert.equal(resolveExploreMenuItems().length, EXPLORE_MENU_ITEMS.length, '内置 id 冲突项被忽略')
   conflict()
 
@@ -1070,4 +1070,21 @@ test('nav-rail 激活时固定行与内联新建项目行从次级会话栏分�
     disposeWorkflow()
     resetSidebarCoordinatorForTests()
   }
+})
+
+test('移除回归：「更多」菜单内置白名单不再包含已下线的「应用」死入口', () => {
+  assert.equal(
+    EXPLORE_MENU_ITEMS.some(
+      (item) => item.id === 'apps' || item.pluginId === 'omnimux-apps' || item.entryId === 'omnimux-apps-entry' || item.label === '应用',
+    ),
+    false,
+    '内置清单必须移除已下线的「应用」死入口',
+  )
+  assert.equal(
+    resolveExploreMenuItems().some((item) => item.id === 'apps' || item.label === '应用'),
+    false,
+    '解析后的「更多」菜单不得出现「应用」空壳入口',
+  )
+  assert.equal(filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'development')[0]?.id, 'image-generation')
+  assert.equal(filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'production')[0]?.id, 'image-generation')
 })
