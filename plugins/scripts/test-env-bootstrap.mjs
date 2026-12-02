@@ -30,6 +30,102 @@ const hostLayout = (io) => {
   // 由调用方后续的 accessSync 与真实运行暴露缺件。
   return defaultHostLayout();
 };
+
+/**
+ * Copy a runtime-bundled package out of an Electron `.asar` archive using the
+ * host Electron binary under `ELECTRON_RUN_AS_NODE=1`, because plain Node cannot
+ * traverse inside `.asar` archives. Always inherits parent `process.env` per repo policy.
+ */
+function extractArchivedPackage({ executable, archiveRoot, packageName, destination, spawnSyncFn = spawnSync }) {
+  const srcDir = join(archiveRoot, 'node_modules', packageName);
+  const inlineCopy = [
+    'const fs=require("node:fs"),path=require("node:path");',
+    'const [src,dst]=process.argv.slice(1);',
+    'if(!fs.existsSync(path.join(src,"package.json")))process.exit(2);',
+    'function copyTree(s,d){',
+    'fs.mkdirSync(d,{recursive:true,mode:0o700});',
+    'for(const name of fs.readdirSync(s)){',
+    'const sp=path.join(s,name),dp=path.join(d,name);',
+    'if(fs.statSync(sp).isDirectory())copyTree(sp,dp);',
+    'else fs.copyFileSync(sp,dp);',
+    '}}',
+    'copyTree(src,dst);',
+  ].join('');
+  const res = spawnSyncFn(
+    executable,
+    ['-e', inlineCopy, srcDir, destination],
+    { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', timeout: 30000 },
+  );
+  return res?.status === 0;
+}
+
+/**
+ * Materialize non-`@deepseek-ai/*` profile bundles (for example `dsh-better-sidebar`)
+ * that live inside the desktop runtime rather than `~/.omnimux-dev/profiles/omnimux`,
+ * and register them in the isolated profile's `package.json` without touching Dev.
+ */
+function materializeMissingRuntimeBundles({ io, layout, deps, omnimuxProfileDir, targetNodeModules, root }) {
+  const localManifestPath = join(omnimuxProfileDir, 'package.json');
+  if (!io.existsSync(localManifestPath)) return;
+  const registry = JSON.parse(io.readFileSync(localManifestPath, 'utf8'));
+  const bundles = Array.isArray(registry?.dsh?.profile?.bundles) ? registry.dsh.profile.bundles : [];
+  if (bundles.length === 0) return;
+
+  registry.dependencies = registry.dependencies ?? {};
+  const appPkgRoot = layout?.wrapper ? dirname(dirname(layout.wrapper)) : '';
+  const fallbackRoots = [
+    join(root, 'app', 'dsh-desktop-next', 'node_modules'),
+    join(deps.repositoryRoot ?? repositoryRoot, 'app', 'dsh-desktop-next', 'node_modules'),
+  ];
+  let manifestUpdated = false;
+
+  for (const pkg of bundles) {
+    if (typeof pkg !== 'string' || !pkg || pkg.startsWith('@deepseek-ai/')) continue;
+    const dstPkgDir = join(targetNodeModules, pkg);
+    const dstManifest = join(dstPkgDir, 'package.json');
+
+    if (!io.existsSync(dstManifest)) {
+      if (appPkgRoot.includes('.asar')) {
+        if (typeof deps.extractArchivedPackage === 'function') {
+          deps.extractArchivedPackage({ executable: layout.executable, archiveRoot: appPkgRoot, packageName: pkg, destination: dstPkgDir });
+        } else if (io === fs) {
+          extractArchivedPackage({
+            executable: layout.executable,
+            archiveRoot: appPkgRoot,
+            packageName: pkg,
+            destination: dstPkgDir,
+            spawnSyncFn: deps.spawnSync ?? spawnSync,
+          });
+        }
+      } else if (appPkgRoot && io.existsSync(join(appPkgRoot, 'node_modules', pkg, 'package.json'))) {
+        io.cpSync(join(appPkgRoot, 'node_modules', pkg), dstPkgDir, { recursive: true, force: true });
+      }
+
+      if (!io.existsSync(dstManifest)) {
+        for (const candidateRoot of fallbackRoots) {
+          const candidateDir = join(candidateRoot, pkg);
+          if (io.existsSync(join(candidateDir, 'package.json'))) {
+            io.cpSync(candidateDir, dstPkgDir, { recursive: true, force: true });
+            break;
+          }
+        }
+      }
+    }
+
+    if (io.existsSync(dstManifest)) {
+      if (!registry.dependencies[pkg]) {
+        registry.dependencies[pkg] = `file:${dstPkgDir}`;
+        manifestUpdated = true;
+      }
+    } else {
+      process.stderr.write(`[test-env] 运行时 bundle 物化失败 ${pkg}：未找到可用运行时源码\n`);
+    }
+  }
+
+  if (manifestUpdated) {
+    io.writeFileSync(localManifestPath, JSON.stringify(registry, null, 2) + '\n', { mode: 0o600 });
+  }
+}
 const OFFICIAL_ENDPOINT = 'https://api.deepseek.com';
 const SYNTHETIC_KEY = 'QA-SYNTHETIC-NOT-A-REAL-KEY';
 /**
@@ -1035,7 +1131,7 @@ export function createTestEnvironmentStarter(deps = {}) {
     }
     if (options.taskPlugins !== undefined) throw failure('OPTIONS');
     let layout;
-    try { layout = hostLayout(io); } catch (error) { throw failure('RUNTIME_MISSING', error.hint); }
+    try { layout = (deps.hostLayout ?? hostLayout)(io); } catch (error) { throw failure('RUNTIME_MISSING', error.hint); }
     try { io.accessSync(layout.executable, fs.constants.X_OK); } catch { throw failure('RUNTIME_MISSING'); }
     let privateDir, mock, child, exited = false, closed = false, cleaning = false, cleanupPromise, startupReject;
     const observations = { contract: 'none', userFresh: 'unknown', taskBinding: 'unknown', runtimeStarted: false, unexpectedExit: false, events: [], rawOutputRetained: false };
@@ -1488,6 +1584,8 @@ export function createTestEnvironmentStarter(deps = {}) {
                 process.stderr.write(`[test-env] 插件物化失败 ${pkg}：${error?.message ?? error}\n`)
               }
             }
+            // 4. 运行时内建基础设施 bundle（例如 dsh-better-sidebar）从应用包内析出至隔离 profile
+            materializeMissingRuntimeBundles({ io, layout, deps, omnimuxProfileDir, targetNodeModules, root });
           } catch {}
         }
       } catch {}
