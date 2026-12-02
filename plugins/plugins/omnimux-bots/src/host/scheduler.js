@@ -227,6 +227,7 @@ export function createScheduler(ctx, {
   const activeWorkClaims = new Map()
   const liveTurns = new Map()
   const fallbackYieldedSessions = new Map()
+  const strippedEmptyTurns = new Map()
   const pendingFallbackNoteAcks = new Map()
   const pendingDeliveryMeta = new Map()
   const dispatchErrorListeners = new Map()
@@ -393,6 +394,7 @@ export function createScheduler(ctx, {
       throughSeq,
       deliveredSeqs,
       logicalAddress: work.logicalAddress,
+      delivering: true,
     }
     activeClaims.set(sessionId, claimRecord)
     activeWorkClaims.set(work.workId, sessionId)
@@ -434,9 +436,11 @@ export function createScheduler(ctx, {
         mode: msgPayload.steer === true ? 'steer' : 'queue',
         source: sourceMeta,
       })
+      claimRecord.delivering = false
       if (!readOnly) enforceSecureDbPermissions(dbPath)
       return 'dispatched'
     } catch (error) {
+      claimRecord.delivering = false
       if (error?.delivered === true) {
         warn('omnimux-bots: post-enqueue flush failed for work', error)
         onError?.(work.workId, error)
@@ -709,6 +713,19 @@ export function createScheduler(ctx, {
     }
   }
 
+  function markStrippedEmptyTurn(sessionId, turn) {
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    const entry = liveTurns.get(sessionId)
+    const effectiveTurn = Number.isInteger(turn) ? turn : entry?.turn
+    if (strippedEmptyTurns.size >= 200) {
+      strippedEmptyTurns.delete(strippedEmptyTurns.keys().next().value)
+    }
+    strippedEmptyTurns.set(sessionId, { turn: effectiveTurn, at: Date.now() })
+    if (entry && (effectiveTurn === undefined || entry.turn === undefined || entry.turn === effectiveTurn)) {
+      entry.strippedEmpty = true
+    }
+  }
+
   function handleSessionEvent(session, event) {
     if (!session || !event) return
     const sessionId = session.id ?? session.header?.id
@@ -717,11 +734,18 @@ export function createScheduler(ctx, {
     if (event.type === 'turn/start') {
       const turnNum = event.data?.turn
       const existing = liveTurns.get(sessionId)
+      const strippedMark = strippedEmptyTurns.get(sessionId)
+      if (strippedMark && Number.isInteger(turnNum) && Number.isInteger(strippedMark.turn) && strippedMark.turn !== turnNum) {
+        strippedEmptyTurns.delete(sessionId)
+      }
       liveTurns.set(sessionId, {
         turn: turnNum,
         since: existing?.since ?? Date.now(),
         texts: [],
+        steps: 0,
+        toolCalls: 0,
         info: existing?.info,
+        strippedEmpty: false,
       })
       if (!isStopped()) {
         const active = activeClaims.get(sessionId)
@@ -729,6 +753,22 @@ export function createScheduler(ctx, {
           try { coordDb.recordActiveTurn(active.workId, turnNum, { claimToken: active.claimToken }) } catch {}
         }
       }
+      return
+    }
+
+    if (event.type === 'step/start') {
+      strippedEmptyTurns.delete(sessionId)
+      const turnEntry = liveTurns.get(sessionId)
+      if (turnEntry) {
+        turnEntry.steps = (turnEntry.steps ?? 0) + 1
+        turnEntry.strippedEmpty = false
+      }
+      return
+    }
+
+    if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
+      const turnEntry = liveTurns.get(sessionId)
+      if (turnEntry) turnEntry.toolCalls = (turnEntry.toolCalls ?? 0) + 1
       return
     }
 
@@ -786,6 +826,8 @@ export function createScheduler(ctx, {
       const fallbackYield = fallbackYieldedSessions.get(sessionId)
       if (fallbackYield !== undefined) fallbackYieldedSessions.delete(sessionId)
       pendingFallbackNoteAcks.delete(sessionId)
+      const strippedMark = strippedEmptyTurns.get(sessionId)
+      if (strippedMark !== undefined) strippedEmptyTurns.delete(sessionId)
 
       if (isStopped()) return
 
@@ -813,11 +855,59 @@ export function createScheduler(ctx, {
         return
       }
 
+      const eventTurn = event.data?.turn
+      const matchesStrippedTurn = strippedMark !== undefined && (
+        strippedMark.turn === undefined
+        || (turnEntry?.turn ?? eventTurn) === undefined
+        || strippedMark.turn === (turnEntry?.turn ?? eventTurn)
+      )
+      const isStrippedEmptyTurn = Boolean(
+        (matchesStrippedTurn || turnEntry?.strippedEmpty === true)
+        && (turnEntry?.steps ?? 0) === 0
+        && (turnEntry?.texts?.length ?? 0) === 0
+        && (turnEntry?.toolCalls ?? 0) === 0,
+      )
+      const ranForActive = Boolean(
+        turnEntry?.info?.coordWorkId === active.workId
+        || (active.deliveryKey && turnEntry?.info?.idempotencyKey === active.deliveryKey)
+        || (turnEntry?.info === undefined && ((turnEntry?.texts?.length ?? 0) > 0 || (turnEntry?.toolCalls ?? 0) > 0)),
+      )
+      const liveAgent = ctx.agents?.get?.(sessionId)
+      const activeMsgPendingInInbox = Boolean(
+        liveAgent?.inbox && (
+          (liveAgent.inbox.nextStep ?? []).some(m =>
+            (active.deliveryKey && (m?.source?.idempotencyKey === active.deliveryKey || m?.source?.rpcId === active.deliveryKey))
+            || m?.source?.coordWorkId === active.workId)
+          || (liveAgent.inbox.nextTurn ?? []).some(m =>
+            (active.deliveryKey && (m?.source?.idempotencyKey === active.deliveryKey || m?.source?.rpcId === active.deliveryKey))
+            || m?.source?.coordWorkId === active.workId)
+        ),
+      )
+
+      const work = coordDb.getWork(active.workId)
+      const isYielded = fallbackYield !== undefined || reason?.kind === 'yielded'
+      if (
+        !active.forceSettle
+        && !isYielded
+        && work
+        && work.kind !== 'foreground'
+        && !TERMINAL_WORK_STATUSES.has(work.status)
+        && reason?.kind !== 'error'
+        && reason?.kind !== 'blocked'
+        && reason?.kind !== 'aborted'
+        && !ranForActive
+        && (isStrippedEmptyTurn || active.delivering === true || activeMsgPendingInInbox)
+      ) {
+        // Turn ended without running this work's own prompt (e.g. a stripped empty step===1
+        // user-handoff turn while #W1 is still queued in agent.inbox or delivery is in-flight).
+        // Preserve activeClaims / pendingDeliveryMeta so Turn 2 executes and settles it.
+        return
+      }
+
       activeClaims.delete(sessionId)
       if (activeWorkClaims.get(active.workId) === sessionId) activeWorkClaims.delete(active.workId)
       if (active.deliveryKey) pendingDeliveryMeta.delete(active.deliveryKey)
 
-      const work = coordDb.getWork(active.workId)
       if (!work || TERMINAL_WORK_STATUSES.has(work.status)) return
 
       const ackDeliveredForActive = () => {
@@ -833,7 +923,6 @@ export function createScheduler(ctx, {
         return undefined
       }
 
-      const isYielded = fallbackYield !== undefined || reason?.kind === 'yielded'
       if (isYielded || work.kind === 'foreground') {
         if (active.claimToken) {
           coordDb.yieldWork({
@@ -1262,6 +1351,7 @@ export function createScheduler(ctx, {
     }
 
     if (typeof sessionId === 'string' && sessionId !== '') {
+      strippedEmptyTurns.delete(sessionId)
       const jobsSvc = ctx.get?.('jobs')
       if (typeof jobsSvc?.list === 'function' && typeof jobsSvc?.kill === 'function') {
         for (const job of jobsSvc.list(sessionId) ?? []) {
@@ -1297,6 +1387,7 @@ export function createScheduler(ctx, {
     activeWorkClaims.clear()
     liveTurns.clear()
     fallbackYieldedSessions.clear()
+    strippedEmptyTurns.clear()
     pendingFallbackNoteAcks.clear()
     pendingDeliveryMeta.clear()
     pendingBotIds.clear()
@@ -1324,6 +1415,7 @@ export function createScheduler(ctx, {
     activeClaims,
     kickScheduler,
     yieldToolTurn,
+    markStrippedEmptyTurn,
     dispatchNote,
     recordDirectDeliveryAttempt,
     handleSessionEvent,

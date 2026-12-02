@@ -111,6 +111,7 @@ export function createBotTasksService(ctx, {
   const pendingAutoHandoffMsgs = new Map()
   const claimedAutoHandoffMsgs = new Map()
   const pendingStripAutoHandoffMsgs = new Map()
+  const strippedEmptyTurnSessions = new Map()
   const replacedIds = new Set()
   const skipInterceptIds = new Set()
   const startCallMemo = new Map()
@@ -771,12 +772,14 @@ export function createBotTasksService(ctx, {
       pendingAutoHandoffMsgs.delete(bot.sessionId)
       claimedAutoHandoffMsgs.delete(bot.sessionId)
       pendingStripAutoHandoffMsgs.delete(bot.sessionId)
+      strippedEmptyTurnSessions.delete(bot.sessionId)
     }
     for (const task of bot.tasks ?? []) {
       if (task.sessionId) {
         pendingAutoHandoffMsgs.delete(task.sessionId)
         claimedAutoHandoffMsgs.delete(task.sessionId)
         pendingStripAutoHandoffMsgs.delete(task.sessionId)
+        strippedEmptyTurnSessions.delete(task.sessionId)
       }
       approvals?.cancelApprovalsForSession?.(task.sessionId)
       dropReportFile(task.reportFile)
@@ -835,15 +838,56 @@ export function createBotTasksService(ctx, {
     return { ...task, sessionId }
   }
 
+  function markStrippedEmptySession(sessionId, turn) {
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    const effectiveTurn = Number.isInteger(turn) ? turn : scheduler?.liveTurnEntry?.(sessionId)?.turn
+    if (strippedEmptyTurnSessions.size >= 200) {
+      strippedEmptyTurnSessions.delete(strippedEmptyTurnSessions.keys().next().value)
+    }
+    strippedEmptyTurnSessions.set(sessionId, { turn: effectiveTurn, at: Date.now() })
+  }
+
+  function findPeerWorkOnSession(botId, sessionId, ...hintWorkIds) {
+    if (!hasCoordDb() || !sessionId) return undefined
+    const db = coordDb()
+    const isPeerCandidate = w => Boolean(
+      w
+      && w.kind !== 'foreground'
+      && w.originKind !== 'request_dedup'
+      && w.meta?.deliverTo !== 'user',
+    )
+    for (const candidateId of hintWorkIds) {
+      if (typeof candidateId !== 'string' || candidateId === '' || candidateId.startsWith('fg:')) continue
+      const w = db.getWork(candidateId)
+      if (isPeerCandidate(w)) return w
+    }
+    if (typeof botId === 'string' && botId !== '') {
+      const activeForBot = db.listWorks({ botId, activeOnly: true, limit: 200 })
+      const hit = activeForBot.find(w => isPeerCandidate(w) && w.sessionId === sessionId)
+      if (hit) return hit
+    }
+    const activeAll = db.listWorks({ activeOnly: true, limit: 200 })
+    const anyHit = activeAll.find(w => isPeerCandidate(w) && w.sessionId === sessionId)
+    if (anyHit) return anyHit
+    const bySess = db.getWorkBySessionId(sessionId)
+    if (isPeerCandidate(bySess) && !TERMINAL_TASK_STATUSES.has(bySess.status)) {
+      return bySess
+    }
+    return undefined
+  }
+
   function mustIsolateHiddenWork(bot, sessionId) {
     if (!bot || !sessionId || sessionId !== bot.sessionId) return false
     if (scheduler?.activeClaims?.has(sessionId)) {
       const claim = scheduler.activeClaims.get(sessionId)
       const w = hasCoordDb() ? coordDb().getWork(claim.workId) : undefined
-      if (w && w.kind !== 'foreground') return true
+      if (w && w.kind !== 'foreground' && w.meta?.deliverTo !== 'user') return true
     }
     const info = scheduler?.liveTurnInfo?.(sessionId)
     if (info && info.kind === BOTS_SOURCE_KIND && info.role === 'request' && info.audience !== 'user') {
+      return true
+    }
+    if (findPeerWorkOnSession(bot.id, sessionId)) {
       return true
     }
     return false
@@ -872,6 +916,17 @@ export function createBotTasksService(ctx, {
       let actualNewSid = freshSid
       let forked = false
 
+      // Capture live claim/turn & peer work BEFORE awaiting fork()/provisionSession()
+      // so Turn 1 yielding/ending during fork() never drops activePeerWork linkage.
+      const preClaim = scheduler?.activeClaims?.get(oldSid)
+      const preLive = scheduler?.liveTurnInfo?.(oldSid)
+      const prePeerWork = findPeerWorkOnSession(
+        bot.id,
+        oldSid,
+        preClaim?.workId,
+        typeof preLive?.coordWorkId === 'string' ? preLive.coordWorkId : undefined,
+      )
+
       if (typeof ctx.sessionController?.fork === 'function') {
         try {
           const res = await ctx.sessionController.fork({ sessionId: oldSid })
@@ -895,12 +950,29 @@ export function createBotTasksService(ctx, {
       }
 
       const now = Date.now()
-      const activeClaim = scheduler?.activeClaims?.get(oldSid)
-      const liveInfo = scheduler?.liveTurnInfo?.(oldSid)
-      const activeWorkId = activeClaim?.workId
-        ?? (typeof liveInfo?.coordWorkId === 'string' && !liveInfo.coordWorkId.startsWith('fg:') ? liveInfo.coordWorkId : undefined)
-      const activeClaimWork = activeWorkId && hasCoordDb() ? coordDb().getWork(activeWorkId) : undefined
-      const activePeerWork = activeClaimWork && activeClaimWork.kind !== 'foreground' ? activeClaimWork : undefined
+      const postClaim = scheduler?.activeClaims?.get(oldSid)
+      const postLive = scheduler?.liveTurnInfo?.(oldSid)
+      const activePeerWork = findPeerWorkOnSession(
+        bot.id,
+        oldSid,
+        postClaim?.workId,
+        typeof postLive?.coordWorkId === 'string' ? postLive.coordWorkId : undefined,
+        prePeerWork?.workId,
+        preClaim?.workId,
+        typeof preLive?.coordWorkId === 'string' ? preLive.coordWorkId : undefined,
+      )
+      let initialTaskStatus = 'running'
+      if (activePeerWork && TERMINAL_TASK_STATUSES.has(activePeerWork.status)) {
+        initialTaskStatus = activePeerWork.status
+      } else if (
+        activePeerWork?.status === 'waiting'
+        || activePeerWork?.status === 'paused'
+        || activePeerWork?.status === 'needs_verification'
+      ) {
+        initialTaskStatus = 'waiting_work'
+      } else if (approvals?.waitsForApproval?.(oldSid)) {
+        initialTaskStatus = 'waiting_approval'
+      }
       const movedTask = {
         id: taskId,
         title: oneLine(`Background: ${bot.name}`, TITLE_MAX),
@@ -909,9 +981,16 @@ export function createBotTasksService(ctx, {
         origin: 'fg-handoff',
         ...(activePeerWork ? { workId: activePeerWork.workId } : {}),
         ...(activePeerWork?.parentWorkId ? { parentWorkId: activePeerWork.parentWorkId } : {}),
-        status: 'running',
+        status: initialTaskStatus,
         startedAt: now,
         updatedAt: now,
+        ...(TERMINAL_TASK_STATUSES.has(initialTaskStatus) ? { endedAt: now } : {}),
+        ...(TERMINAL_TASK_STATUSES.has(initialTaskStatus) && activePeerWork?.resultSummary
+          ? { summary: headOf(activePeerWork.resultSummary, TEXT_KEPT) }
+          : {}),
+        ...(TERMINAL_TASK_STATUSES.has(initialTaskStatus) && activePeerWork?.error?.message
+          ? { error: headOf(String(activePeerWork.error.message), 1000) }
+          : {}),
       }
 
       const receipt = { sessionId: actualNewSid, taskId, moved: true }
@@ -967,7 +1046,7 @@ export function createBotTasksService(ctx, {
           db.transaction(() => {
             const fg = db.getForegroundWork(bot.id)
             if (fg) db.rebindSession(fg.workId, actualNewSid)
-            if (activePeerWork) {
+            if (activePeerWork && !TERMINAL_TASK_STATUSES.has(activePeerWork.status)) {
               db.rebindSession(activePeerWork.workId, oldSid)
             }
           })
@@ -1061,7 +1140,7 @@ export function createBotTasksService(ctx, {
   // pre-step short-circuits (e.g. fallbackYieldedSessions), while still delegating via
   // next() so index.js inputBlocked continues to reject genuinely blocked/quarantined sessions.
   const offAutoHandoffPreStep = typeof ctx.on === 'function'
-    ? ctx.on('agent/pre-step', async ({ agent, messages, step = 1 } = {}, next) => {
+    ? ctx.on('agent/pre-step', async ({ agent, messages, turn, step = 1 } = {}, next) => {
       const id = agent?.id ?? agent?.session?.id
       if (id && (pendingAutoHandoffMsgs.has(id) || pendingStripAutoHandoffMsgs.has(id))) {
         const pendingIds = pendingAutoHandoffMsgs.get(id)
@@ -1093,6 +1172,8 @@ export function createBotTasksService(ctx, {
           }
           const stripped = decision.messages.filter(m => !m?.id || !interceptedIds.has(m.id))
           if (step === 1 && !stripped.some(isWakingMessage)) {
+            markStrippedEmptySession(id, turn)
+            scheduler?.markStrippedEmptyTurn?.(id, turn)
             return { kind: 'enter', messages: [] }
           }
           return { ...decision, messages: stripped }
@@ -1117,7 +1198,16 @@ export function createBotTasksService(ctx, {
         }
         return
       }
+      if (event?.type === 'step/start') {
+        strippedEmptyTurnSessions.delete(id)
+        return
+      }
       if (event?.type === 'turn/start') {
+        const turnNum = event.data?.turn
+        const prevStripped = strippedEmptyTurnSessions.get(id)
+        if (prevStripped && Number.isInteger(turnNum) && Number.isInteger(prevStripped.turn) && prevStripped.turn !== turnNum) {
+          strippedEmptyTurnSessions.delete(id)
+        }
         const found = taskBySession(id)
         if (found?.task?.status === 'waiting_work') {
           queueMicrotask(() => {
@@ -1144,19 +1234,27 @@ export function createBotTasksService(ctx, {
       }
       if (event?.type !== 'turn/end') return
       pendingStripAutoHandoffMsgs.delete(id)
+      const strippedMark = strippedEmptyTurnSessions.get(id)
+      if (strippedMark !== undefined) strippedEmptyTurnSessions.delete(id)
+      const eventTurn = event.data?.turn
+      const strippedEmptyTurn = strippedMark !== undefined && (
+        strippedMark.turn === undefined
+        || eventTurn === undefined
+        || strippedMark.turn === eventTurn
+      )
       const found = taskBySession(id)
       if (!found || !ACTIVE_TASK_STATUSES.has(found.task.status)) return
       const reason = event.data?.reason
       if (reason?.kind === 'aborted' && reason.reason?.kind === 'disposed') return
 
       queueMicrotask(() => {
-        void handleTaskTurnEnd(found.bot, found.task, reason)
+        void handleTaskTurnEnd(found.bot, found.task, reason, { strippedEmptyTurn })
           .catch(err => warn('omnimux-bots: handleTaskTurnEnd failed', err))
       })
     })
     : () => {}
 
-  async function handleTaskTurnEnd(bot, task, reason) {
+  async function handleTaskTurnEnd(bot, task, reason, { strippedEmptyTurn = false } = {}) {
     if (disposed || settling.has(task.id) || delivering.has(task.id)) return
     const initialState = getState()
     const currentBot = initialState?.bots?.[bot.id] ?? bot
@@ -1164,9 +1262,13 @@ export function createBotTasksService(ctx, {
     if (!ACTIVE_TASK_STATUSES.has(currentTask.status)) return
 
     const coordWorkId = taskWorkIdOf(currentTask)
-    const dbWork = coordWorkId && hasCoordDb() ? coordDb().getWork(coordWorkId) : undefined
+    const fallbackPeerWork = !currentTask.workId && currentTask.origin === 'fg-handoff' && hasCoordDb()
+      ? findPeerWorkOnSession(currentBot.id, currentTask.sessionId)
+      : undefined
+    const effectiveWorkId = currentTask.workId ?? fallbackPeerWork?.workId ?? coordWorkId
+    const dbWork = effectiveWorkId && hasCoordDb() ? coordDb().getWork(effectiveWorkId) : undefined
     const isPeerWork = currentTask.origin === 'bot-handoff'
-      || (currentTask.origin === 'fg-handoff' && Boolean(currentTask.workId) && dbWork?.originKind !== 'task')
+      || (currentTask.origin === 'fg-handoff' && Boolean(currentTask.workId || fallbackPeerWork) && dbWork?.originKind !== 'task')
 
     if (reason?.kind === 'aborted') {
       await settleTask(currentBot, currentTask, 'stopped', {
@@ -1217,23 +1319,39 @@ export function createBotTasksService(ctx, {
       return
     }
 
-    const latestDbWork = coordWorkId && hasCoordDb() ? coordDb().getWork(coordWorkId) : undefined
-    const openWaits = coordWorkId && hasCoordDb()
-      ? coordDb().listWaits({ workId: coordWorkId, status: 'open', limit: 20 }).filter(w => w.required)
+    const latestDbWork = effectiveWorkId && hasCoordDb() ? coordDb().getWork(effectiveWorkId) : undefined
+    const openWaits = effectiveWorkId && hasCoordDb()
+      ? coordDb().listWaits({ workId: effectiveWorkId, status: 'open', limit: 20 }).filter(w => w.required)
       : []
     if (openWaits.length > 0 || latestDbWork?.status === 'waiting' || latestDbWork?.status === 'paused' || latestDbWork?.status === 'needs_verification') {
-      if (openWaits.length > 0 && writableCoordDb() && coordWorkId && !isPeerWork) {
-        try { coordDb().parkWaiting(coordWorkId) } catch {}
+      if (openWaits.length > 0 && writableCoordDb() && effectiveWorkId && !isPeerWork) {
+        try { coordDb().parkWaiting(effectiveWorkId) } catch {}
       }
       await setTaskStatus('waiting_work')
       return
     }
 
-    if (isPeerWork && latestDbWork && (latestDbWork.status === 'queued' || latestDbWork.status === 'running')) {
+    if ((isPeerWork || strippedEmptyTurn) && latestDbWork && (latestDbWork.status === 'queued' || latestDbWork.status === 'running')) {
       if (currentTask.status === 'waiting_work') {
         await setTaskStatus('running')
       }
       return
+    }
+
+    if (strippedEmptyTurn) {
+      const liveWorkOnSession = findPeerWorkOnSession(currentBot.id, currentTask.sessionId, effectiveWorkId)
+      if (liveWorkOnSession && !TERMINAL_TASK_STATUSES.has(liveWorkOnSession.status)) {
+        if (
+          liveWorkOnSession.status === 'waiting'
+          || liveWorkOnSession.status === 'paused'
+          || liveWorkOnSession.status === 'needs_verification'
+        ) {
+          await setTaskStatus('waiting_work')
+        } else if (currentTask.status === 'waiting_work') {
+          await setTaskStatus('running')
+        }
+        return
+      }
     }
 
     if (isPeerWork && latestDbWork && TERMINAL_TASK_STATUSES.has(latestDbWork.status)) {
@@ -1519,6 +1637,7 @@ export function createBotTasksService(ctx, {
     pendingAutoHandoffMsgs.clear()
     claimedAutoHandoffMsgs.clear()
     pendingStripAutoHandoffMsgs.clear()
+    strippedEmptyTurnSessions.clear()
     replacedIds.clear()
     skipInterceptIds.clear()
     startCallMemo.clear()

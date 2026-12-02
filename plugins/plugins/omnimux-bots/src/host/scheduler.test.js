@@ -464,3 +464,71 @@ test('waking user/message ack and turn/end never swallow un-bundled silent notes
   const afterEnd2 = db.listInbox(fg.workId, { unreadOnly: true, includeNotes: true })
   assert.deepEqual(afterEnd2.map(m => m.seq), [2])
 })
+
+test('scheduler preserves activeClaims on stripped empty step=1 turn/end while still settling genuine empty replies', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-empty-turn-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const bots = {
+    botA: { id: 'botA', name: 'Alpha', sessionId: 'sess-a', workDir: root },
+  }
+  const h = createSchedulerHarness(root, { bots })
+  t.after(() => h.cleanup())
+
+  const sessA = { id: 'sess-a', header: { id: 'sess-a', cwd: root }, events: [] }
+  h.sessions.set('sess-a', sessA)
+  const agentA = { id: 'sess-a', session: sessA, status: 'idle', inbox: { nextTurn: [], nextStep: [] } }
+  h.agents.set('sess-a', agentA)
+
+  const db = h.scheduler.coordDb
+  // 1. Stripped empty step=1 turn/end while w-queued is still pending in agent.inbox must NOT settle w-queued
+  db.createWork({
+    workId: 'w-queued',
+    botId: 'botA',
+    kind: 'task',
+    logicalAddress: 'task:w-queued',
+    status: 'queued',
+    sessionId: 'sess-a',
+  })
+  db.receiveMessage({ workId: 'w-queued', kind: 'request', bodyPreview: 'Real work', payload: { text: 'Real work' }, dshIdempotencyKey: 'k-wq', wake: true })
+  await h.scheduler.kickScheduler({ workId: 'w-queued' })
+  const delivered = h.prompts.at(-1)
+  assert.ok(delivered)
+  agentA.inbox.nextTurn.push(createBotUserMessage(delivered.content, delivered.source))
+
+  h.emitSessionEvent(sessA, { type: 'turn/start', data: { turn: 1 } })
+  h.scheduler.markStrippedEmptyTurn('sess-a', 1)
+  h.emitSessionEvent(sessA, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+
+  assert.equal(db.getWork('w-queued').status, 'running')
+  assert.equal(h.scheduler.activeClaims.has('sess-a'), true)
+
+  // Turn 2 executes w-queued and settles with its real reply
+  const claimedMsg = agentA.inbox.nextTurn.shift()
+  h.emitSessionEvent(sessA, { type: 'turn/start', data: { turn: 2 } })
+  h.emitSessionEvent(sessA, { type: 'user/message', data: { source: claimedMsg.source } })
+  h.emitSessionEvent(sessA, { type: 'step/start', data: { turn: 2, step: 1 } })
+  h.emitSessionEvent(sessA, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Real answer' }] } } })
+  h.emitSessionEvent(sessA, { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } })
+  assert.equal(db.getWork('w-queued').status, 'done')
+  assert.equal(db.getWork('w-queued').resultSummary, 'Real answer')
+
+  // 2. Genuine empty reply (user/message + step/start ran with 0 assistant text) still settles as done
+  db.createWork({
+    workId: 'w-empty-ok',
+    botId: 'botA',
+    kind: 'task',
+    logicalAddress: 'task:w-empty-ok',
+    status: 'queued',
+    sessionId: 'sess-a',
+  })
+  db.receiveMessage({ workId: 'w-empty-ok', kind: 'request', bodyPreview: 'Silent', payload: { text: 'Silent' }, dshIdempotencyKey: 'k-we', wake: true })
+  await h.scheduler.kickScheduler({ workId: 'w-empty-ok' })
+  const deliveredEmpty = h.prompts.at(-1)
+  h.emitSessionEvent(sessA, { type: 'turn/start', data: { turn: 3 } })
+  h.emitSessionEvent(sessA, { type: 'user/message', data: { source: { kind: 'user', rpcId: deliveredEmpty.requestId } } })
+  h.emitSessionEvent(sessA, { type: 'step/start', data: { turn: 3, step: 1 } })
+  h.emitSessionEvent(sessA, { type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } })
+  assert.equal(db.getWork('w-empty-ok').status, 'done')
+  assert.equal(db.getWork('w-empty-ok').resultSummary, '')
+})
