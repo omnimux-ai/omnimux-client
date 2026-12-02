@@ -377,8 +377,17 @@ superseded_by: null
 | 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、指令、模型、思考强度与目录 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：立即中止目标非隐私 Bot 的运行回合或后台任务并静默记录原因 | 停止 Bot / `POST /omnimux/bots/bots/:id/stop` | `omnimux_bot_stop` | L1 | `Implemented` | 否 |
 | 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
+| 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告、工作目录与权限预设 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录与分组仅主 Bot 可改） | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 仅主 Bot 可用：永久删除群聊并清理账本记录与进行中的成员回合 | 删除群聊确认框 / `DELETE /omnimux/bots/groups/:id` | `omnimux_bot_group_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
+| 向群聊投递请求、邀请或只读通知，支持在请求模式附带 `report_back` 等待群聊全量结算回执 | 群聊发言输入框 / `POST /omnimux/bots/groups/:id/post` | `omnimux_bot_group_post` | L1 | `Implemented` | 否 |
+| 按消息序号、向上翻页游标或关键词查询群聊账本历史消息 | 群聊记录与检索 / `GET /omnimux/bots/groups/:id/rows` | `omnimux_bot_group_read` | L2 | `Implemented` | 否 |
+| 跨回合分页或按关键词检索当前 Bot 私有 1v1 对话或可见群聊历史 | Bot 历史检索 | `omnimux_bot_read_own_chat` | L2 | `Implemented` | 否 |
+| 仅群成员会话内可用：维护群聊任务看板（`open`、`update`、`complete`、`cancel`、`show`） | 群任务看板 / `POST /omnimux/bots/groups/:id/tasks` | `omnimux_bot_group_task` | L1 | `Implemented` | 否 |
+| 查看或维护群聊共享待办清单（`list`、`add`、`check`、`remove`、`clear`，上限 100 项） | 群待办清单 / `POST /omnimux/bots/groups/:id/todos` | `omnimux_bot_group_todo` | L1 | `Implemented` | 否 |
+| 查看（全可见 Bot）或推进（主 Bot 与群管理员）群聊分阶段目标生命周期（11 个动作） | 群目标面板 / `POST /omnimux/bots/groups/:id/goal` | `omnimux_bot_group_goal` | L1 | `Implemented` | 否 |
 
-工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，新增 M1 团队配置与成员管理工具（均声明 `output: { schema, render }`）。主对话工具由宿主页签作用域与 `when` 门控联合限制，权限、Agent 预设与隐私开关仅允许用户经 HTTP 修改，所有 Bot 工具拒改权限与隐私。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置与 M3 多 Bot 群聊全量工具（均声明 `output: { schema, render }`）。主对话与群聊工具由宿主页签作用域与 `when` 门控联合限制，成员隐私开关仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
 ---
 

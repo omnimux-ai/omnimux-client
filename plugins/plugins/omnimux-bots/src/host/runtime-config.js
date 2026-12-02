@@ -295,12 +295,12 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
     return false
   }
 
-  async function applyPermission(bot, sessionId) {
+  async function applyPermission(bot, sessionId, room) {
     if (!sessionId) return undefined
     const service = permService()
     const approval = approvalService()
     const sandbox = sandboxPolicy()
-    let effective = bot?.permission
+    let effective = room?.permission ?? bot?.permission
     if (!effective) {
       try {
         effective = listPermissionPresets().defaultPreset

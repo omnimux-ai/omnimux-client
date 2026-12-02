@@ -213,6 +213,7 @@ const room = z.strictObject({
   admin: z.union([id, z.null()]).optional(),
   mode: z.enum(['everyone', 'admin']).optional(),
   notice: z.string().max(2000).optional(),
+  avatar: avatarSchema.optional(),
   workDir: z.string().min(1).optional(),
   extraDirs: z.array(z.string().min(1)).max(8).optional(),
   permission: z.string().max(64).optional(),
@@ -220,6 +221,17 @@ const room = z.strictObject({
   sessions: z.record(id, id).optional(),
   segments: z.record(id, z.array(segment)).optional(),
   named: z.boolean().optional(),
+  seq: z.number().int().nonnegative().optional(),
+  log: z.array(z.record(z.string(), z.unknown())).optional(),
+  seen: z.record(id, z.number().int().nonnegative()).optional(),
+  tasks: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  todos: z.array(z.record(z.string(), z.unknown())).optional(),
+  goal: z.record(z.string(), z.unknown()).optional(),
+  pastGoals: z.array(z.record(z.string(), z.unknown())).optional(),
+  folderNotice: z.string().max(4096).optional(),
+  memberDirs: z.record(id, z.string().max(4096)).optional(),
+  idlePaused: z.union([z.boolean(), z.record(z.string(), z.unknown())]).optional(),
+  stoppedAt: z.number().int().nonnegative().optional(),
   createdAt: z.number().int().nonnegative().optional(),
   createdBy: z.union([z.string().max(160), z.null()]).optional(),
   pinned: z.boolean().optional(),
@@ -332,6 +344,11 @@ export function hash(value) {
 export function findBot(stateObj, botId) {
   if (Object.hasOwn(stateObj.bots, botId)) return stateObj.bots[botId]
   throw new BotError('not-found', 'Bot not found.')
+}
+
+export function findRoom(stateObj, roomId) {
+  if (stateObj?.rooms && Object.hasOwn(stateObj.rooms, roomId)) return stateObj.rooms[roomId]
+  throw new BotError('not-found', 'Group chat not found.')
 }
 
 /** Project ownership once per persisted write. A provisioning Session is owned before its native row exists. */

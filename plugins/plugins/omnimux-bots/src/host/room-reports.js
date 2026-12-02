@@ -1,0 +1,581 @@
+import { randomUUID } from 'node:crypto'
+import { ACTIVE_TASK_STATUSES, roomMemberAddress } from '../vendor/threads.js'
+
+const REPORT_WORK_PREFIX = 'room-report:'
+const REPORT_CALL_PREFIX = 'call:report:'
+const STOPPED_RELAYS_KEPT = 200
+const TERMINAL_STATUSES = new Set(['done', 'failed', 'stopped'])
+
+const reportWorkId = id => (String(id).startsWith(REPORT_WORK_PREFIX) ? String(id) : `${REPORT_WORK_PREFIX}${id}`)
+const reportCallId = id => `${REPORT_CALL_PREFIX}${id}`
+const isPrivateBot = bot => bot?.private === true
+
+export function isReportWork(work) {
+  return Boolean(
+    work && (
+      work.meta?.kind === 'room_report'
+      || (typeof work.workId === 'string' && work.workId.startsWith(REPORT_WORK_PREFIX))
+    ),
+  )
+}
+
+export function createRoomReportsService({
+  getCoordDb,
+  getReadOnly,
+  botOf,
+  roomOf,
+  ledger,
+  approvals,
+  botTasks,
+  handoffs,
+  scheduler,
+  hasActiveRoomTurns,
+  hasActiveRoomCalls,
+  activeInRoom,
+  exitMemberRoomCalls,
+  markGoalIdleOnStartup,
+  warn = () => {},
+} = {}) {
+  const db = () => {
+    const handle = getCoordDb?.() ?? scheduler?.coordDb
+    return handle && !handle.isClosed?.() ? handle : null
+  }
+  const writableDb = () => {
+    const handle = db()
+    if (!handle || handle.readonly === true || getReadOnly?.() === true) return null
+    return handle
+  }
+
+  const inFlightLate = new Map()
+  const stoppedRelays = new Set()
+  let disposed = false
+
+  const enterLate = (roomId) => {
+    inFlightLate.set(roomId, (inFlightLate.get(roomId) ?? 0) + 1)
+  }
+  const leaveLate = (roomId) => {
+    const next = (inFlightLate.get(roomId) ?? 1) - 1
+    if (next <= 0) inFlightLate.delete(roomId)
+    else inFlightLate.set(roomId, next)
+  }
+
+  const rememberStoppedRelay = (id) => {
+    if (typeof id !== 'string' || id === '') return
+    stoppedRelays.add(id)
+    if (stoppedRelays.size > STOPPED_RELAYS_KEPT) {
+      stoppedRelays.delete(stoppedRelays.values().next().value)
+    }
+  }
+
+  function projectReport(work) {
+    if (!isReportWork(work)) return undefined
+    const meta = work.meta ?? {}
+    const statePatch = work.apiMeta ?? {}
+    const merged = { ...meta, ...statePatch }
+    const reportId = merged.reportId
+      ?? (work.workId.startsWith(REPORT_WORK_PREFIX) ? work.workId.slice(REPORT_WORK_PREFIX.length) : work.workId)
+    return {
+      id: reportId,
+      workId: work.workId,
+      parentWorkId: work.parentWorkId ?? merged.parentWorkId,
+      roomId: work.roomId ?? merged.roomId,
+      botId: work.botId ?? merged.botId,
+      name: merged.name ?? botOf?.(work.botId)?.name ?? 'Bot',
+      status: merged.status ?? 'tracking',
+      fromSeq: merged.fromSeq,
+      ...(Array.isArray(merged.ids) ? { ids: merged.ids } : {}),
+      ...(merged.paused === true || work.status === 'paused' ? { paused: true } : {}),
+      passed: Array.isArray(merged.passed) ? merged.passed : [],
+      failed: Array.isArray(merged.failed) ? merged.failed : [],
+      worked: merged.worked === true,
+      stopped: merged.stopped === true,
+      neverStarted: merged.neverStarted === true,
+      at: merged.at ?? work.createdAt ?? Date.now(),
+      ...(merged.fromTaskId ? { fromTaskId: merged.fromTaskId } : {}),
+      ...(merged.fromRoomId ? { fromRoomId: merged.fromRoomId } : {}),
+      ...(merged.fromPart ? { fromPart: merged.fromPart } : {}),
+      ...(merged.returnAddress ? { returnAddress: merged.returnAddress } : {}),
+    }
+  }
+
+  function listActiveReports(roomId) {
+    const handle = db()
+    if (!handle) return []
+    return handle.listWorks({
+      kind: 'room_work',
+      ...(roomId !== undefined ? { roomId } : {}),
+      activeOnly: true,
+      limit: 500,
+    }).map(projectReport).filter(Boolean)
+  }
+
+  function getReportById(id) {
+    if (typeof id !== 'string' || id === '') return undefined
+    const handle = db()
+    if (!handle) return undefined
+    const work = handle.getWork(reportWorkId(id))
+    if (!work || TERMINAL_STATUSES.has(work.status)) return undefined
+    return projectReport(work)
+  }
+
+  function patchReport(id, patch) {
+    const handle = writableDb()
+    if (!handle || typeof id !== 'string' || id === '') return undefined
+    const wId = reportWorkId(id)
+    const work = handle.getWork(wId)
+    if (!work || TERMINAL_STATUSES.has(work.status)) return undefined
+    const updated = handle.updateApiMeta(wId, current => (
+      typeof patch === 'function' ? patch(current) : { ...current, ...patch }
+    ))
+    return projectReport(updated)
+  }
+
+  function resolveCallerParentWork(handle, senderId, { parentWorkId, fromTaskId, fromRoomId } = {}) {
+    if (typeof parentWorkId === 'string' && parentWorkId !== '') {
+      const explicit = handle.getWork(parentWorkId)
+      if (explicit && !TERMINAL_STATUSES.has(explicit.status)) return explicit
+    }
+    if (typeof fromTaskId === 'string' && fromTaskId !== '') {
+      const taskWork = handle.getWork(`task:${fromTaskId}`) ?? handle.getWorkByLogicalAddress(`task:${fromTaskId}`)
+      if (taskWork && !TERMINAL_STATUSES.has(taskWork.status)) return taskWork
+    }
+    if (typeof fromRoomId === 'string' && fromRoomId !== '') {
+      const roomWorks = handle.listWorks({
+        botId: senderId,
+        kind: 'room_work',
+        roomId: fromRoomId,
+        activeOnly: true,
+        limit: 20,
+      })
+      const callerRoomWork = roomWorks.find(w => !isReportWork(w))
+      if (callerRoomWork) return callerRoomWork
+      const byAddr = handle.getWorkByLogicalAddress(roomMemberAddress(fromRoomId, senderId))
+      if (byAddr && !TERMINAL_STATUSES.has(byAddr.status)) return byAddr
+    }
+    return handoffs?.ensureForegroundWorkForBot?.(senderId) ?? handle.ensureForegroundWork({
+      botId: senderId,
+      sessionId: botOf?.(senderId)?.sessionId ?? senderId,
+      workspaceDir: botOf?.(senderId)?.workDir,
+      privacyScoped: isPrivateBot(botOf?.(senderId)),
+    }).work
+  }
+
+  function openRoomReportCall(room, {
+    id,
+    botId,
+    name,
+    status = 'tracking',
+    fromSeq = (room?.seq ?? 0) + 1,
+    ids,
+    paused = false,
+    parentWorkId,
+    returnAddress,
+    fromTaskId,
+    fromRoomId,
+    fromPart,
+  } = {}) {
+    const handle = writableDb()
+    if (!handle || !room || !botId) return undefined
+    const reportId = id ?? randomUUID()
+    const wId = reportWorkId(reportId)
+    const bot = botOf?.(botId)
+
+    return handle.transaction(() => {
+      const existing = handle.getWork(wId)
+      if (existing && !TERMINAL_STATUSES.has(existing.status)) {
+        const updated = handle.updateApiMeta(wId, current => ({
+          ...current,
+          status,
+          fromSeq,
+          ...(Array.isArray(ids) ? { ids } : {}),
+          ...(paused ? { paused: true } : {}),
+        }))
+        return projectReport(updated)
+      }
+      const parentWork = resolveCallerParentWork(handle, botId, { parentWorkId, fromTaskId, fromRoomId })
+      const lockedReturn = returnAddress ?? parentWork.logicalAddress
+      const at = Date.now()
+      const meta = {
+        kind: 'room_report',
+        reportId,
+        roomId: room.id,
+        botId,
+        name: name ?? bot?.name ?? 'Bot',
+        status,
+        fromSeq,
+        ...(Array.isArray(ids) ? { ids } : {}),
+        ...(paused ? { paused: true } : {}),
+        passed: [],
+        failed: [],
+        worked: false,
+        stopped: false,
+        neverStarted: false,
+        at,
+        ...(fromTaskId ? { fromTaskId } : {}),
+        ...(fromRoomId ? { fromRoomId } : {}),
+        ...(fromPart ? { fromPart } : {}),
+        parentWorkId: parentWork.workId,
+        returnAddress: lockedReturn,
+      }
+      const created = handle.createWork({
+        workId: wId,
+        botId,
+        kind: 'room_work',
+        logicalAddress: `room-report:${room.id}:${reportId}`,
+        status: paused ? 'paused' : 'waiting',
+        priority: 'background',
+        parentWorkId: parentWork.workId,
+        roomId: room.id,
+        title: `Group report from "${room.name}"`,
+        originKind: 'group_report',
+        visibility: isPrivateBot(bot) ? 'private' : 'direct',
+        privacyScoped: isPrivateBot(bot),
+        meta,
+      })
+      if (created.created) {
+        try {
+          handle.createCall({
+            callId: reportCallId(reportId),
+            parentWorkId: parentWork.workId,
+            childWorkId: wId,
+            callerBotId: botId,
+            calleeBotId: botId,
+            returnAddress: lockedReturn,
+            visibleScope: isPrivateBot(bot) ? 'private' : 'direct',
+            roomId: room.id,
+            required: true,
+            meta: { kind: 'room_report', reportId, roomId: room.id, role: 'report' },
+          })
+        } catch (error) {
+          warn('omnimux-bots: attaching report call failed', error)
+        }
+      }
+      return projectReport(created.work)
+    })
+  }
+
+  function dropRoomReport(id) {
+    const handle = writableDb()
+    if (!handle || typeof id !== 'string' || id === '') return
+    const wId = reportWorkId(id)
+    const work = handle.getWork(wId)
+    if (!work || TERMINAL_STATUSES.has(work.status)) return
+    handle.stopWork(wId, { reason: 'Report cancelled before delivery' })
+  }
+
+  const hasRoomReportFor = (roomId, botId) => listActiveReports(roomId)
+    .some(report => report.botId === botId && report.status === 'tracking' && !Array.isArray(report.ids))
+
+  function trackScopedReport(room, botId, reportId, ids, afterSeq) {
+    const existing = reportId ? getReportById(reportId) : undefined
+    if (existing) {
+      return patchReport(reportId, {
+        status: 'tracking',
+        ...(afterSeq !== undefined ? { fromSeq: afterSeq } : {}),
+        ...(Array.isArray(ids) ? { ids } : {}),
+      })
+    }
+    return openRoomReportCall(room, {
+      id: reportId,
+      botId,
+      name: botOf?.(botId)?.name,
+      status: 'tracking',
+      fromSeq: afterSeq,
+      ids,
+    })
+  }
+
+  function expandScopedReports(roomId, callerId, callees) {
+    if (!callerId || !Array.isArray(callees) || callees.length === 0) return
+    for (const report of listActiveReports(roomId)) {
+      if (report.status !== 'tracking' || !Array.isArray(report.ids)) continue
+      if (!report.ids.includes(callerId)) continue
+      const nextIds = [...report.ids]
+      let changed = false
+      for (const peer of callees) {
+        const peerId = typeof peer === 'string' ? peer : peer?.id
+        if (peerId && !nextIds.includes(peerId)) {
+          nextIds.push(peerId)
+          changed = true
+        }
+      }
+      if (changed) patchReport(report.id, { ids: nextIds })
+    }
+  }
+
+  function recordRoundOnReports(room, round, { aborted = false } = {}) {
+    for (const report of listActiveReports(room.id)) {
+      if (report.status !== 'tracking') continue
+      const names = Array.isArray(report.ids) ? report.ids.map(id => botOf?.(id)?.name).filter(Boolean) : undefined
+      const passedAdd = names === undefined ? (round.passed ?? []) : (round.passed ?? []).filter(n => names.includes(n))
+      const failedAdd = names === undefined ? (round.failed ?? []) : (round.failed ?? []).filter(n => names.includes(n))
+      const passed = [...new Set([...(report.passed ?? []), ...passedAdd])]
+      const failed = [...new Set([...(report.failed ?? []), ...failedAdd])]
+      const worked = report.worked === true || (round.slots ?? []).some(
+        slot => slot?.worked === true && (!Array.isArray(report.ids) || report.ids.includes(slot.id)),
+      )
+      const stopped = report.stopped === true || aborted
+      if (
+        passed.length !== (report.passed?.length ?? 0)
+        || failed.length !== (report.failed?.length ?? 0)
+        || worked !== report.worked
+        || stopped !== report.stopped
+      ) {
+        patchReport(report.id, { passed, failed, worked, stopped })
+      }
+    }
+  }
+
+  function hasOpenApprovalsInRoom(roomId, memberIds) {
+    const open = approvals?.approvalsView?.() ?? []
+    return open.some(a => a.roomId === roomId && (!Array.isArray(memberIds) || memberIds.includes(a.botId)))
+  }
+
+  function hasActiveRoomBgTasks(roomId, memberIds, ignoreTaskId) {
+    const tasks = botTasks?.tasksView?.() ?? []
+    return tasks.some(
+      t => t.roomId === roomId
+        && t.id !== ignoreTaskId
+        && ACTIVE_TASK_STATUSES.has(t.status)
+        && (!Array.isArray(memberIds) || memberIds.includes(t.botId)),
+    )
+  }
+
+  function hasPausedRoomWork(roomId) {
+    const handle = db()
+    if (!handle) return false
+    return handle.listWorks({ kind: 'room_work', roomId, status: 'paused', limit: 20 })
+      .some(work => !isReportWork(work))
+  }
+
+  function isReportBusy(room, report, { startup = false } = {}) {
+    if (report.status !== 'tracking') {
+      if (!startup) return true
+      if (hasActiveRoomTurns?.(room.id)) return true
+      return false
+    }
+    if ((inFlightLate.get(room.id) ?? 0) > 0) return true
+    if (hasActiveRoomTurns?.(room.id)) return true
+
+    const memberIds = Array.isArray(report.ids) ? report.ids : (room.members ?? [])
+    if (hasOpenApprovalsInRoom(room.id, Array.isArray(report.ids) ? report.ids : undefined)) return true
+    if (hasActiveRoomBgTasks(room.id, Array.isArray(report.ids) ? report.ids : undefined, report.fromTaskId)) return true
+    if (memberIds.some(id => (room.members ?? []).includes(id) && activeInRoom?.(room, id, report.fromTaskId))) return true
+    if (hasActiveRoomCalls?.(room.id, {
+      ...(Array.isArray(report.ids) ? { memberIds: report.ids } : {}),
+      ignoreTaskId: report.fromTaskId,
+      ignoreBotId: report.botId,
+    })) {
+      return true
+    }
+
+    if (!Array.isArray(report.ids)) {
+      const activeGoalAdmin = room.admin && (room.members ?? []).includes(room.admin) && botOf?.(room.admin) !== undefined
+      if (room.goal?.status === 'active' && room.goal.idle !== true && activeGoalAdmin) {
+        if (!startup) return true
+        markGoalIdleOnStartup?.(room.id)
+      }
+    }
+    return false
+  }
+
+  async function deliverRoomReport(room, report, { deleted = false, neverStarted = false } = {}) {
+    const handle = writableDb()
+    const bot = botOf?.(report.botId)
+    if (!bot) {
+      if (handle) handle.stopWork(report.workId, { reason: 'Report caller deleted' })
+      return
+    }
+    let text
+    if (deleted) {
+      text = `Group "${room.name}" was deleted before it finished.`
+    } else if (neverStarted || report.neverStarted === true) {
+      text = report.stopped === true
+        ? `Work in "${room.name}" was stopped before your post started.`
+        : `Your post in "${room.name}" did not start before restart.`
+    } else {
+      const from = report.fromSeq ?? ((room.seq ?? 0) + 1)
+      const bookId = `group-${room.id}`
+      const allRows = (ledger?.range?.(bookId, from, room.seq) ?? [])
+        .filter(record => record.event === undefined && record.openingPost !== true && !(record.session === true && record.botId === undefined))
+      const rows = Array.isArray(report.ids) ? allRows.filter(row => report.ids.includes(row.botId)) : allRows
+      const lines = rows
+        .filter(row => row.kind === undefined && typeof row.text === 'string' && row.text.trim() !== '')
+        .map(row => `${row.who ?? botOf?.(row.botId)?.name ?? 'Member'}: ${row.text}`)
+      const repliedNames = new Set(rows.filter(row => row.kind === undefined).map(row => row.who))
+      const stoppedNames = [...new Set(rows.filter(row => row.kind === 'stopped').map(row => row.who).filter(Boolean))]
+      const passed = [...new Set(report.passed ?? [])].filter(name => !repliedNames.has(name) && !stoppedNames.includes(name))
+      const failedRows = rows.filter(row => row.kind === 'failed')
+      const failedNames = [...new Set([...(report.failed ?? []), ...failedRows.map(row => row.who).filter(Boolean)])]
+      const goal = !Array.isArray(report.ids)
+        ? (room.goal ?? (room.pastGoals ?? []).findLast(past => (past?.endedAt ?? 0) >= report.at))
+        : undefined
+      const goalLine = !goal ? ''
+        : goal.status === 'complete' && (goal.endedAt ?? 0) >= report.at
+          ? `Goal "${goal.title}" completed.\nSummary: ${goal.summary}\nEvidence: ${goal.evidence}`
+          : goal.status === 'stopped' && (goal.endedAt ?? 0) >= report.at
+            ? `Goal "${goal.title}" was stopped${goal.reason ? `: ${goal.reason}` : ''}.`
+            : goal.status === 'paused'
+              ? `Goal "${goal.title}" is paused; waiting for the user in "${room.name}".`
+              : goal.status === 'drafting' || (goal.status === 'active' && goal.idle === true)
+                ? `Goal "${goal.title}" is waiting for input from the user in "${room.name}".`
+                : ''
+      const pausedLine = report.paused === true || (!Array.isArray(report.ids) && hasPausedRoomWork(room.id))
+        ? `Paused in "${room.name}": members made no measurable progress; waiting for the user there.`
+        : ''
+      const goalStopped = goal?.status === 'stopped' && (goal.endedAt ?? 0) >= report.at
+      const stoppedLine = report.stopped === true && !goalStopped
+        ? `Work in "${room.name}" was stopped before finishing.`
+        : report.stopped !== true && stoppedNames.length > 0
+          ? `Stopped before finishing: ${stoppedNames.join(', ')}.`
+          : ''
+      const failedLine = failedNames.length > 0
+        ? `Could not answer due to model failure: ${failedNames.join(', ')}.`
+        : ''
+      text = [
+        goalLine,
+        lines.length > 0
+          ? `Replies to your post (oldest first):\n${lines.join('\n')}`
+          : (goalLine === '' && stoppedLine === '' && pausedLine === '' ? 'Nobody replied to your post.' : ''),
+        pausedLine,
+        stoppedLine,
+        passed.length > 0 ? `Stayed silent: ${passed.join(', ')}.` : '',
+        failedLine,
+      ].filter(Boolean).join('\n\n') || 'Nobody replied to your post.'
+    }
+
+    const long = handoffs?.spillLongMessage
+      ? await handoffs.spillLongMessage(text, `Group report from ${room.name}.txt`)
+      : { text, spilled: false }
+    const body = long?.text ?? text
+
+    if (!handle) return
+    const outcome = deleted || report.stopped === true ? 'stopped' : 'done'
+    const renderedText = `[Group chat "${room.name}" | replies to your post]\n${body}`
+    const resultMeta = {
+      role: 'report',
+      roomId: room.id,
+      replyTo: report.id,
+      renderedText,
+      ...(long?.files ? { files: long.files } : {}),
+      ...(long?.length !== undefined ? { length: long.length } : {}),
+      source: { replyTo: report.id },
+    }
+    const settled = handle.settleWork({
+      workId: report.workId,
+      outcome,
+      force: true,
+      summary: body,
+      resultRef: long?.bodyRef,
+      resultMeta,
+    })
+    if (settled.alreadyTerminal) return
+
+    const kickIds = new Set(settled.wokenParents ?? [])
+    for (const call of settled.settledCalls ?? []) {
+      if (call?.parentWorkId && handle.getWork(call.parentWorkId)?.status === 'queued') {
+        kickIds.add(call.parentWorkId)
+      }
+    }
+    if ((settled.settledCalls?.length ?? 0) === 0) {
+      const fallbackParent = resolveCallerParentWork(handle, report.botId, {
+        parentWorkId: report.parentWorkId,
+        fromTaskId: report.fromTaskId,
+        fromRoomId: report.fromRoomId,
+      })
+      if (fallbackParent) {
+        const recv = handle.receiveMessage({
+          workId: fallbackParent.workId,
+          kind: 'result',
+          dedupKey: `call:${reportCallId(report.id)}:result`,
+          senderAddress: `room-report:${room.id}:${report.id}`,
+          senderBotId: report.botId,
+          bodyRef: long?.bodyRef,
+          bodyPreview: body.slice(0, 400),
+          payload: resultMeta,
+          wake: true,
+        })
+        if (recv.readyEnqueued || recv.work?.status === 'queued') {
+          kickIds.add(fallbackParent.workId)
+        }
+      }
+    }
+    for (const parentId of kickIds) {
+      await scheduler?.kickScheduler?.({ workId: parentId }).catch(err => warn('omnimux-bots: kicking scheduler for room report failed', err))
+    }
+  }
+
+  async function settleRoomReports(roomId, { startup = false } = {}) {
+    if (!writableDb() || disposed) return
+    const ready = []
+    for (const report of listActiveReports(roomId)) {
+      if (!botOf?.(report.botId)) {
+        dropRoomReport(report.id)
+        continue
+      }
+      const room = roomOf?.(report.roomId)
+      if (!room) {
+        ready.push({ room: { id: report.roomId, name: 'a group chat' }, report, deleted: true, neverStarted: false })
+        continue
+      }
+      if (isReportBusy(room, report, { startup })) continue
+      const neverStarted = report.status !== 'tracking' || report.neverStarted === true
+      ready.push({ room, report, deleted: false, neverStarted })
+    }
+    for (const item of ready) {
+      await deliverRoomReport(item.room, item.report, { deleted: item.deleted, neverStarted: item.neverStarted })
+    }
+  }
+
+  async function forgetRoomReports(room) {
+    inFlightLate.delete(room.id)
+    const active = listActiveReports(room.id)
+    for (const report of active) {
+      await deliverRoomReport(room, report, { deleted: true })
+    }
+  }
+
+  async function forgetBotRoomReports(botId, touchedRooms = []) {
+    for (const report of listActiveReports()) {
+      if (report.botId === botId) dropRoomReport(report.id)
+    }
+    for (const room of touchedRooms) {
+      await exitMemberRoomCalls?.(room, botId)
+      await settleRoomReports(room.id)
+    }
+  }
+
+  function stopRoomReports(roomId) {
+    for (const report of listActiveReports(roomId)) {
+      if (report.status === 'queued') {
+        rememberStoppedRelay(report.id)
+        patchReport(report.id, { neverStarted: true, stopped: true, status: 'tracking' })
+      } else if (report.stopped !== true) {
+        patchReport(report.id, { stopped: true })
+      }
+    }
+  }
+
+  return {
+    listActiveReports,
+    getReportById,
+    patchReport,
+    openRoomReportCall,
+    dropRoomReport,
+    hasRoomReportFor,
+    trackScopedReport,
+    expandScopedReports,
+    recordRoundOnReports,
+    settleRoomReports,
+    forgetRoomReports,
+    forgetBotRoomReports,
+    stopRoomReports,
+    enterLate,
+    leaveLate,
+    close() {
+      disposed = true
+      inFlightLate.clear()
+      stoppedRelays.clear()
+    },
+  }
+}

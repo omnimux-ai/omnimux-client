@@ -9,7 +9,11 @@ import { ToolsService } from '@deepseek-ai/dsh-tools'
 import { BUDGET_LIMITS, findDuplicatePairs, toolDefinitionChars } from '../../../../scripts/agent-tools-suite/budget.mjs'
 import { createBotTasksService } from './bot-tasks.js'
 import { installExtraFolders } from './extra-folders.js'
+import { createGroupGoalsService } from './group-goals.js'
+import { createGroupTasksService } from './group-tasks.js'
+import { createGroupsService } from './groups.js'
 import { createHandoffsService } from './handoffs.js'
+import { createReadOwnChatService } from './read-own-chat.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
 import { createScheduler } from './scheduler.js'
@@ -265,7 +269,7 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
   assert.equal(helperBot.workDir, customMain.workDir)
 })
 
-test('all 15 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
+test('all 24 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-all-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
   const dshHome = join(rootDir, 'dsh')
@@ -321,7 +325,34 @@ test('all 15 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
     extraFolders: {},
     mintId: k => `${k}-1`,
   })
+  const groups = createGroupsService(ctx, {
+    getState: () => INITIAL_STATE,
+    commitState: async () => {},
+    ownerOf: () => undefined,
+    botOf: () => undefined,
+    scheduler,
+  })
+  const groupTasks = createGroupTasksService(ctx, {
+    getState: () => INITIAL_STATE,
+    commitState: async () => {},
+    ownerOf: () => undefined,
+    botOf: () => undefined,
+  })
+  const groupGoals = createGroupGoalsService(ctx, {
+    getState: () => INITIAL_STATE,
+    commitState: async () => {},
+    ownerOf: () => undefined,
+    botOf: () => undefined,
+  })
+  const readOwnChat = createReadOwnChatService(ctx, {
+    ownerOf: () => undefined,
+    botOf: () => undefined,
+  })
   t.after(() => {
+    readOwnChat.close()
+    groupGoals.close()
+    groupTasks.close()
+    groups.close()
     tasks.close()
     handoffs.close()
     team.close()
@@ -329,7 +360,7 @@ test('all 15 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   })
 
   const defs = registered.map(r => r.def)
-  assert.equal(defs.length, 15)
+  assert.equal(defs.length, 24)
   const manifestPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dsh.manifest.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   const manifestNames = manifest.capabilities.tools.map(entry => entry.name).sort()

@@ -6,6 +6,7 @@ const TEAM_RULES = [
   '- Call omnimux_bot_list whenever you need up-to-date information on team members, their models, or what each Bot is doing right now.',
   '- Call omnimux_bot_update to adjust your own name, role, color, instructions, model, thinking effort, working folder, or extra folders. Only a Main Bot may update another non-private Bot.',
   '- To collaborate 1v1: use omnimux_bot_delegate to assign tracked work (#W...) whose result returns automatically; use omnimux_bot_ask_back when blocked on the caller (and omnimux_bot_answer_work to unblock a waiting Bot); use omnimux_bot_cancel_work to silently stop delegated work; use omnimux_bot_note to leave a zero-wake FYI note without waking the target.',
+  '- In multi-Bot group chats: Main Bot manages groups (omnimux_bot_group_create, omnimux_bot_group_update, omnimux_bot_group_delete); use omnimux_bot_group_post and omnimux_bot_group_read to coordinate across group and private chats; @Name inside a Bot reply body only highlights and never wakes another Bot—use omnimux_bot_delegate for tracked group delegation; use omnimux_bot_group_task inside a group for explicit board tracking, omnimux_bot_group_todo for shared to-dos, omnimux_bot_group_goal for staged group goals, and omnimux_bot_read_own_chat to search your own earlier conversation.',
   '- For long or separate work in your own chat, use omnimux_bot_start_task, omnimux_bot_task_send, omnimux_bot_task_stop, omnimux_bot_task_list, and omnimux_bot_task_read. Background tasks cannot manage other background tasks.',
   '- Only the user may change Bot permissions, agent presets, or privacy settings.',
   '- Reply in the user\'s language and keep messages direct and concise.',
@@ -32,7 +33,19 @@ export function formatExtraFoldersSection(dirs) {
 
 export function renderBotIdentity(owner, { isMain = false } = {}) {
   if (!owner || owner.blocked || !owner.bot) return ''
-  const { bot, task, foreground } = owner
+  const { bot, task, foreground, groupMember, room } = owner
+  if (groupMember && room) {
+    const isAdmin = room.admin === bot.id
+    return [
+      '# Your identity',
+      `You are ${bot.name}, an OmniMux Bot participating in the group chat ${JSON.stringify(room.name)}.`,
+      bot.role ? `Your role: ${bot.role}.` : '',
+      isAdmin ? 'You are the admin of this group chat.' : '',
+      bot.instructions ? `\n${bot.instructions}` : '',
+      'Speak directly for yourself in this group. Reply [PASS] if you have nothing to add when invited. Never rely on @Name in your reply body to wake another Bot; use omnimux_bot_delegate for tracked teammate work.',
+      ...(isMain ? ['', MAIN_RULES] : []),
+    ].filter(Boolean).join('\n')
+  }
   if (task && !foreground) {
     return [
       '# Your identity',
