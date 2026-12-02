@@ -626,56 +626,96 @@ describe('omnimux-influencer client bundle & stage contract', () => {
   })
 
   it('preserves active and overlay button contrast across hover and active states over dsh-ui-kit button rules', () => {
-    // dsh-ui-kit Button.module.css uses :hover:not(:disabled):not([aria-disabled="true"]) at (0, 4, 0) specificity.
-    // Every active/overlay button rule in styles.js must defend >= (0, 6, 0) specificity on both :hover and :active.
-    const hoverGuardSpecs = [
-      {
-        name: 'sidebar segmented mode buttons',
-        selector: '.omnimux-influencer-stage .inf-seg-btn[data-active="true"]',
-        requiredDecls: ['background: var(--inf-bg)', 'color: var(--inf-txt)'],
-      },
-      {
-        name: 'motion mode tabs',
-        selector: '.omnimux-influencer-stage .inf-motion-tab-btn[data-active="true"]',
-        requiredDecls: ['background: var(--inf-bg)', 'color: var(--inf-txt)'],
-      },
-      {
-        name: 'stage parameter/filter chips',
-        selector: '.omnimux-influencer-stage .inf-chip-btn[data-active="true"]',
-        requiredDecls: ['background: var(--inf-brand-hover)', 'color: var(--inf-on-primary)', 'border-color: var(--inf-brand-hover)'],
-      },
-      {
-        name: 'modal scope filter chips',
-        selector: '.inf-modal-scope .inf-chip-btn[data-active="true"]',
-        requiredDecls: ['background: var(--inf-brand-hover)', 'color: var(--inf-on-primary)', 'border-color: var(--inf-brand-hover)'],
-      },
-      {
-        name: 'explore category pills',
-        selector: '.omnimux-influencer-stage .inf-explore-pill[data-active="true"]',
-        requiredDecls: ['background: var(--inf-brand-hover)', 'color: var(--inf-on-primary)', 'border-color: var(--inf-brand-hover)'],
-      },
-      {
-        name: 'mobile bottom nav buttons',
-        selector: '.omnimux-influencer-stage .inf-mobile-btn[data-active="true"]',
-        requiredDecls: ['background: var(--inf-brand-hover)', 'color: var(--inf-on-primary)'],
-      },
-      {
-        name: 'history hover card action pills',
-        selector: '.omnimux-influencer-stage .inf-hover-act-btn.inf-hover-act-btn',
-        requiredDecls: ['background: var(--inf-surface-2)', 'color: var(--inf-txt)'],
-      },
+    // Audit every JSX <Button>/<IconButton> custom className that customizes background against dsh-ui-kit specificity.
+    // dsh-ui-kit Button.module.css uses :hover:not(:disabled):not([aria-disabled="true"]) at (0, 4, 0),
+    // and [aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) at (0, 5, 0).
+    const jsxFiles = [
+      join(here, 'InfluencerStage.jsx'),
+      join(here, 'components', 'BuilderPanel.jsx'),
+      join(here, 'components', 'MotionPanel.jsx'),
+      join(here, 'components', 'ExplorePanel.jsx'),
+      join(here, 'components', 'HistoryPanel.jsx'),
+      join(here, 'components', 'ModelConfigPanel.jsx'),
+      join(here, 'components', 'Dialogs.jsx'),
     ]
-
-    const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    for (const spec of hoverGuardSpecs) {
-      for (const pseudo of [':hover', ':active']) {
-        const expectedSel = `${spec.selector}${pseudo}:not(:disabled):not([aria-disabled="true"])`
-        const ruleRe = new RegExp(`${escapeRe(expectedSel)}[^{]*\\{([^}]*)\\}`)
-        const match = STYLES.match(ruleRe)
-        assert.ok(match, `Missing >= (0,6,0) ${pseudo} specificity guard for ${spec.name}: ${expectedSel}`)
-        for (const decl of spec.requiredDecls) {
-          assert.ok(match[1].includes(decl), `${spec.name} ${pseudo} rule must include "${decl}"`)
+    const buttonClasses = new Set()
+    const buttonWithAriaPressed = new Set()
+    for (const file of jsxFiles) {
+      const src = readFileSync(file, 'utf8')
+      for (const m of src.matchAll(/<(?:Button|IconButton)\b([\s\S]*?)>/g)) {
+        const attrs = m[1]
+        const cls = attrs.match(/className=["']([^"']+)["']/)?.[1]
+        if (!cls) continue
+        for (const token of cls.split(/\s+/).filter(Boolean)) {
+          buttonClasses.add(token)
+          if (/\baria-pressed\b/.test(attrs)) buttonWithAriaPressed.add(token)
         }
+      }
+    }
+
+    const rules = []
+    for (const m of STYLES.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = m[1].split(',').map((s) => s.trim()).filter(Boolean)
+      const body = m[2]
+      for (const sel of selectors) rules.push({ sel, body })
+    }
+    const calcSpec = (sel) => {
+      // Count classes (.x), attribute selectors ([x]), and non-:not pseudo-classes (expanding :not(...) args per CSS4).
+      let cleaned = sel
+      let b = 0
+      const countAttrs = (s) => (s.match(/\[[^\]]+\]/g) || []).length
+      const countClasses = (s) => (s.match(/\.[A-Za-z_-][A-Za-z0-9_-]*/g) || []).length
+      b += countAttrs(cleaned)
+      cleaned = cleaned.replace(/\[[^\]]+\]/g, ' ')
+      b += countClasses(cleaned)
+      cleaned = cleaned.replace(/\.[A-Za-z_-][A-Za-z0-9_-]*/g, ' ')
+      b += (cleaned.replace(/:not\(/g, '(').match(/:[A-Za-z-]+/g) || []).length
+      return b
+    }
+
+    // Classes intentionally relying purely on dsh-ui-kit variant fills/hover (layout-only modifiers)
+    const layoutOnlyModifiers = new Set(['inf-cta-primary', 'inf-pill-cta', 'inf-acc-trigger'])
+    const styledButtonClasses = [...buttonClasses].filter((cls) => !layoutOnlyModifiers.has(cls))
+    assert.ok(styledButtonClasses.includes('inf-mv-tile'), 'JSX audit must discover inf-mv-tile')
+    assert.ok(styledButtonClasses.includes('inf-opt-card'), 'JSX audit must discover inf-opt-card')
+    assert.ok(styledButtonClasses.includes('inf-upload-box-dashed'), 'JSX audit must discover inf-upload-box-dashed')
+
+    for (const cls of styledButtonClasses) {
+      assert.equal(
+        rules.some((r) => r.sel.includes(`.${cls}`) && /\bbackground\s*:/.test(r.body)),
+        true,
+        `${cls} overrides Button styling in STYLES; classify as styled or layoutOnly`,
+      )
+      const minSpec = buttonWithAriaPressed.has(cls) ? 6 : 5
+      for (const pseudo of [':hover:not(:disabled):not([aria-disabled="true"])', ':active:not(:disabled):not([aria-disabled="true"])']) {
+        const guarded = rules.filter(
+          (r) =>
+            r.sel.includes(`.${cls}`)
+            && r.sel.includes(pseudo)
+            && /\bbackground\s*:/.test(r.body)
+            && /\bcolor\s*:/.test(r.body)
+            && calcSpec(r.sel) >= minSpec,
+        )
+        assert.ok(
+          guarded.length > 0,
+          `Missing >= (0,${minSpec},0) ${pseudo} rule with background + color for .${cls}`,
+        )
+      }
+    }
+
+    // Extra targeted checks for [aria-pressed="true"] selected option tiles in stage & modal scopes
+    for (const scope of ['.omnimux-influencer-stage', '.inf-modal-scope']) {
+      for (const pseudo of [':hover:not(:disabled):not([aria-disabled="true"])', ':active:not(:disabled):not([aria-disabled="true"])']) {
+        const selectedRule = rules.find(
+          (r) =>
+            r.sel.includes(scope)
+            && r.sel.includes('.inf-opt-card')
+            && r.sel.includes('[data-selected="true"]')
+            && r.sel.includes(pseudo)
+            && calcSpec(r.sel) >= 7
+            && /\bbackground:\s*var\(--inf-surface\)/.test(r.body),
+        )
+        assert.ok(selectedRule, `Missing >= (0,7,0) selected ${pseudo} rule for ${scope} .inf-opt-card`)
       }
     }
   })
