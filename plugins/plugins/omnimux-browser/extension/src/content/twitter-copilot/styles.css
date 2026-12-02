@@ -169,16 +169,25 @@
 }
 
 .omnimux-copilot-menu-item__badge {
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 14px;
-  padding: 1px 6px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.14);
-  color: #fafafa;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  white-space: nowrap;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.56);
   flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+
+.omnimux-copilot-menu-item__badge svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.omnimux-copilot-menu-item:hover .omnimux-copilot-menu-item__badge,
+.omnimux-copilot-menu-item:focus-visible .omnimux-copilot-menu-item__badge {
+  color: #ffffff;
 }
 
 .omnimux-copilot-menu-item__desc {
