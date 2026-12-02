@@ -1,14 +1,26 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import { apply } from '../index.js'
+import { httpStatusForError, normalizeCoreLaunchError } from '../errors.js'
 import { createConfigStore } from './config-store.js'
 import { createTeamClient } from './team-client.js'
-import { generateOrgKey, openProxyCredentials } from './team-crypto.js'
+import {
+  enrol,
+  generateOrgKey,
+  newKeypair,
+  openProxyCredentials,
+  openSealed,
+  sealProxyCredentials,
+  unwrap,
+  wrap,
+  wrapCookieKey,
+} from './team-crypto.js'
 
 const tempDirs = []
 async function makeDir() {
@@ -286,5 +298,141 @@ describe('Stage 1 regression tests for PiBrowse fixes #1, #2, and #3 (v0.5.5 con
     assert.equal(unlockCalls.length, 3)
     assert.ok(unlockCalls[2].url.includes('prof_team_3/unlock'))
     await assert.rejects(() => stat(paths.teamLocksFile), { code: 'ENOENT' })
+  })
+
+  it('v0.5.5 rotateOrgKey hits /v1/org/rotation-material & /v1/org/rotate-key, re-wraps all objects, updates wrappedOrkB64, and enforces generation monotonicity', async () => {
+    const dir = await makeDir()
+    const paths = {
+      configFile: join(dir, 'config.json'),
+      teamSessionFile: join(dir, 'team-session.json'),
+      teamLocksFile: join(dir, 'team-locks.json'),
+    }
+    const configStore = createConfigStore({ configFile: paths.configFile })
+    const peerKp = newKeypair()
+    const adminEnrolled = await enrol('admin-pass-123', {
+      createOrgKey: true,
+      kdfOpts: { memoryKiB: 1024, iterations: 1, parallelism: 1 },
+    })
+    const oldOrk = Buffer.from(adminEnrolled.orgKey)
+    const oldProxySealed = sealProxyCredentials(oldOrk, { password: 'p-secret', rotate_url: 'https://rot.example' })
+    const oldCookieWrapped = wrapCookieKey(oldOrk, 'prof_r1')
+    const bundleRawKey = generateOrgKey()
+    const oldBundleKey = `fury:ork1:${wrap(oldOrk, bundleRawKey).toString('base64')}`
+
+    const requests = []
+    let nextGen = 2
+    const server = createHttpServer((req, res) => {
+      const chunks = []
+      req.on('data', (c) => chunks.push(c))
+      req.on('end', () => {
+        const rawBody = Buffer.concat(chunks).toString('utf8')
+        const parsed = rawBody ? JSON.parse(rawBody) : null
+        requests.push({ method: req.method, url: req.url, body: parsed })
+        res.setHeader('Content-Type', 'application/json')
+        if (req.method === 'POST' && req.url === '/v1/auth/login') {
+          res.end(JSON.stringify({
+            session_token: 'tok_admin_1',
+            role: 'admin',
+            member_id: 'mem_admin',
+            org_id: 'org_1',
+            org_name: 'Social Team',
+            key_generation: 1,
+            kdf_salt: adminEnrolled.kdfSaltB64,
+            wrapped_private_key: adminEnrolled.wrappedPrivateKeyB64,
+            wrapped_ork: adminEnrolled.wrappedOrkB64,
+            public_key: adminEnrolled.publicKeyB64,
+          }))
+          return
+        }
+        if (req.method === 'GET' && req.url === '/v1/org/rotation-material') {
+          res.end(JSON.stringify({
+            next_generation: nextGen,
+            members: [
+              { id: 'mem_admin', public_key: adminEnrolled.publicKeyB64 },
+              { id: 'mem_peer', public_key: peerKp.publicKey.toString('base64') },
+            ],
+            proxies: [{ id: 'px_r1', wrapped_dek: oldProxySealed.wrappedDekB64 }],
+            profiles: [{ id: 'prof_r1', wrapped_cookie_key: oldCookieWrapped }],
+            bundles: [{ id: 'bun_r1', bundle_key: oldBundleKey }],
+          }))
+          return
+        }
+        if (req.method === 'POST' && req.url === '/v1/org/rotate-key') {
+          res.end(JSON.stringify({ ok: true, key_generation: parsed.key_generation }))
+          return
+        }
+        res.statusCode = 404
+        res.end(JSON.stringify({ error: 'unexpected route' }))
+      })
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+
+    try {
+      const addr = server.address()
+      const baseUrl = `http://127.0.0.1:${addr.port}`
+      const client = createTeamClient({
+        paths,
+        configStore,
+        ipcClient: { call: async () => ({}) },
+        kdfOpts: { memoryKiB: 1024, iterations: 1, parallelism: 1 },
+      })
+
+      await client.login({ serverUrl: baseUrl, email: 'admin@example.com', password: 'admin-pass-123' })
+      const rotated = await client.rotateOrgKey()
+      assert.equal(rotated.ok, true)
+      assert.equal(rotated.keyGeneration, 2)
+      assert.equal(rotated.rewrappedMembers, 2)
+      assert.equal(rotated.rewrappedProxies, 1)
+      assert.equal(rotated.rewrappedProfiles, 1)
+      assert.equal(rotated.rewrappedBundles, 1)
+
+      const matReq = requests.find((r) => r.url === '/v1/org/rotation-material')
+      const rotReq = requests.find((r) => r.url === '/v1/org/rotate-key')
+      assert.ok(matReq, 'expected GET /v1/org/rotation-material')
+      assert.ok(rotReq, 'expected POST /v1/org/rotate-key')
+      assert.equal(rotReq.body.key_generation, 2)
+      assert.equal(rotReq.body.new_generation, undefined)
+      assert.equal(rotReq.body.members.length, 2)
+      assert.equal(rotReq.body.proxies.length, 1)
+      assert.equal(rotReq.body.profiles.length, 1)
+      assert.equal(rotReq.body.bundles.length, 1)
+
+      const peerEntry = rotReq.body.members.find((m) => m.member_id === 'mem_peer')
+      const newOrk = openSealed(peerKp.secretKey, Buffer.from(peerEntry.wrapped_ork, 'base64'))
+      assert.equal(Buffer.compare(newOrk, oldOrk) === 0, false)
+
+      const openedProxy = openProxyCredentials(newOrk, rotReq.body.proxies[0].wrapped_dek, oldProxySealed.credentialsEncB64)
+      assert.equal(openedProxy.password, 'p-secret')
+
+      const unwrappedCookie = unwrap(newOrk, Buffer.from(rotReq.body.profiles[0].wrapped_cookie_key, 'base64'))
+      assert.equal(unwrappedCookie.length, 32)
+
+      const bundleCipher = rotReq.body.bundles[0].bundle_key
+      assert.ok(bundleCipher.startsWith('fury:ork1:'))
+      const openedBundle = unwrap(newOrk, Buffer.from(bundleCipher.slice('fury:ork1:'.length), 'base64'))
+      assert.deepEqual(openedBundle, bundleRawKey)
+
+      const diskSession = JSON.parse(await readFile(paths.teamSessionFile, 'utf8'))
+      assert.equal(diskSession.keyGeneration, 2)
+      const selfUnsealed = openSealed(adminEnrolled.secretKey, Buffer.from(diskSession.wrappedOrkB64, 'base64'))
+      assert.deepEqual(selfUnsealed, newOrk)
+
+      await assert.rejects(() => client.rotateOrgKey(), { code: 'rollback-detected' })
+      nextGen = 1
+      await assert.rejects(() => client.rotateOrgKey(), { code: 'rollback-detected' })
+    } finally {
+      oldOrk.fill(0)
+      adminEnrolled.secretKey.fill(0)
+      adminEnrolled.orgKey.fill(0)
+      peerKp.secretKey.fill(0)
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('normalizeCoreLaunchError maps "no core binary" to HTTP 503 core-not-installed', () => {
+    const mapped = normalizeCoreLaunchError(new Error('no core binary found in managed runtime'))
+    assert.equal(mapped.code, 'core-not-installed')
+    assert.equal(httpStatusForError(mapped), 503)
+    assert.match(mapped.message, /Chromium|Core|内核/)
   })
 })

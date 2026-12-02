@@ -111,7 +111,7 @@ export function AccountTable({
       cell: ({ row }) => (
         <div className="omnimux-social-row">
           <Button variant="secondary" size="xs" onClick={() => onSelect(row)}>
-            {t('inspectorTitle')}
+            {t('inspectAction')}
           </Button>
           <Button
             variant="primary"

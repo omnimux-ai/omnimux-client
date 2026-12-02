@@ -40,6 +40,7 @@ const CODE_HTTP_STATUS = Object.freeze({
   'team-error': 502,
   'sidecar-not-running': 503,
   'sidecar-offline': 503,
+  'core-not-installed': 503,
   'runtime-unavailable': 503,
   'team-offline': 503,
   'ipc-timeout': 504,
@@ -60,23 +61,26 @@ export function httpStatusForError(err) {
 }
 
 /**
- * Normalize raw Core launch errors into clear Chinese + English remediation text.
+ * Normalize raw Core launch errors into structured domain errors or remediation text.
  * @param {unknown} errOrMsg
- * @returns {string}
+ * @returns {SocialError | string}
  */
 export function normalizeCoreLaunchError(errOrMsg) {
-  if (errOrMsg instanceof SocialError) {
-    const mapped = normalizeCoreLaunchError(errOrMsg.message)
-    return mapped === errOrMsg.message
-      ? errOrMsg
-      : new SocialError(errOrMsg.code, mapped, errOrMsg.details)
-  }
-  const text = String(errOrMsg || '')
-  if (/ENOENT|core.*not found|chromium.*missing|executable/i.test(text)) {
-    return `未找到可用 Chromium 内核，请在「运行环境」下载 Core 或在 UI 中指定合法内核路径 (${text})`
+  const details = errOrMsg instanceof SocialError ? errOrMsg.details : undefined
+  const text = errOrMsg instanceof Error ? errOrMsg.message : String(errOrMsg || '')
+  if (/no core binary|ENOENT|core.*not found|chromium.*missing|executable/i.test(text)) {
+    return new SocialError(
+      'core-not-installed',
+      `未找到可用 Chromium 内核，请在「运行环境」下载 Core 或在 UI 中指定合法内核路径 (${text})`,
+      { ...(details || {}), upstreamMessage: text },
+    )
   }
   if (/widevine/i.test(text)) {
-    return `Chromium 启动提示 Widevine 组件异常（插件不捆绑 DRM 组件，不影响标准社媒环境）：${text}`
+    const mappedMsg = `Chromium 启动提示 Widevine 组件异常（插件不捆绑 DRM 组件，不影响标准社媒环境）：${text}`
+    return errOrMsg instanceof SocialError
+      ? new SocialError(errOrMsg.code, mappedMsg, details)
+      : mappedMsg
   }
+  if (errOrMsg instanceof SocialError) return errOrMsg
   return text || '启动浏览器容器失败'
 }

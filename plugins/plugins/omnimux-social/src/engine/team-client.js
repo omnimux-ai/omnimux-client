@@ -571,42 +571,90 @@ export function createTeamClient(opts) {
     const oldOrk = Buffer.from(session.orgKey)
     const newOrk = generateOrgKey()
     try {
-      const [membersRes, profilesRes] = await Promise.all([
-        apiRequest(session.serverUrl, 'GET', '/v1/members', undefined, session.token),
-        apiRequest(session.serverUrl, 'GET', '/v1/profiles', undefined, session.token),
-      ])
-      const members = Array.isArray(membersRes) ? membersRes : membersRes?.members || []
-      const profiles = Array.isArray(profilesRes) ? profilesRes : profilesRes?.profiles || []
+      const prep = await apiRequest(session.serverUrl, 'GET', '/v1/org/rotation-material', undefined, session.token)
+      const members = Array.isArray(prep?.members) ? prep.members : []
+      const proxies = Array.isArray(prep?.proxies) ? prep.proxies : []
+      const profiles = Array.isArray(prep?.profiles) ? prep.profiles : []
+      const bundles = Array.isArray(prep?.bundles) ? prep.bundles : []
 
-      const wrappedOrks = {}
-      for (const m of members) {
-        if (m?.id && m?.public_key) wrappedOrks[m.id] = wrapForMember(newOrk, m.public_key)
-      }
-      const wrappedKeys = {}
-      for (const p of profiles) {
-        if (!p?.id) continue
-        const patch = {}
-        if (p.wrapped_cookie_key) patch.wrapped_cookie_key = rewrapDataKey(oldOrk, newOrk, p.wrapped_cookie_key)
-        if (p.wrapped_dek) patch.wrapped_dek = rewrapDataKey(oldOrk, newOrk, p.wrapped_dek)
-        if (p.wrapped_proxy_dek) patch.wrapped_proxy_dek = rewrapDataKey(oldOrk, newOrk, p.wrapped_proxy_dek)
-        if (p.bundle_key?.startsWith('fury:ork1:')) patch.bundle_key = rewrapBundleKey(oldOrk, newOrk, p.bundle_key)
-        if (Object.keys(patch).length > 0) wrappedKeys[p.id] = patch
+      const cfgBefore = await opts.configStore.load()
+      const genKey = String(session.serverUrl || '').replace(/\/+$/, '').toLowerCase()
+      const seenGen = Number(cfgBefore.orkGenerations?.[genKey] || 0)
+      const currentGen = Math.max(seenGen, Number(session.keyGeneration || 0))
+      const rawNextGen = prep?.next_generation ?? currentGen + 1
+      const nextGeneration = Number(rawNextGen)
+      if (!Number.isInteger(nextGeneration) || nextGeneration <= currentGen) {
+        throw new SocialError(
+          'rollback-detected',
+          `Refusing ORK rotation to non-advancing generation ${String(rawNextGen)} (current ${currentGen})`,
+          { current: currentGen, received: rawNextGen, serverUrl: session.serverUrl },
+        )
       }
 
-      const nextGen = (session.keyGeneration || 1) + 1
-      await apiRequest(
+      const memberKeys = members
+        .filter((m) => m?.id && m?.public_key)
+        .map((m) => ({
+          member_id: m.id,
+          wrapped_ork: wrapForMember(newOrk, m.public_key),
+        }))
+      const proxyDeks = proxies
+        .filter((p) => p?.id && p?.wrapped_dek)
+        .map((p) => ({
+          proxy_id: p.id,
+          wrapped_dek: rewrapDataKey(oldOrk, newOrk, p.wrapped_dek),
+        }))
+      const cookieKeys = profiles
+        .filter((p) => p?.id)
+        .map((p) => {
+          const sourceWrapped = p.wrapped_cookie_key || wrapCookieKey(oldOrk, p.id)
+          return {
+            profile_id: p.id,
+            wrapped_cookie_key: rewrapDataKey(oldOrk, newOrk, sourceWrapped),
+          }
+        })
+      const bundleKeys = bundles
+        .filter((b) => b?.id && typeof b?.bundle_key === 'string')
+        .map((b) => ({
+          bundle_id: b.id,
+          bundle_key: rewrapBundleKey(oldOrk, newOrk, b.bundle_key),
+        }))
+
+      const res = await apiRequest(
         session.serverUrl,
         'POST',
         '/v1/org/rotate-key',
-        { new_generation: nextGen, wrapped_orks: wrappedOrks, wrapped_keys: wrappedKeys },
+        {
+          key_generation: nextGeneration,
+          members: memberKeys,
+          proxies: proxyDeks,
+          profiles: cookieKeys,
+          bundles: bundleKeys,
+        },
         session.token,
       )
-      await opts.configStore.assertAndRecordOrkGeneration(session.serverUrl, nextGen)
+
+      const selfWrappedOrk =
+        memberKeys.find((m) => session.memberId && m.member_id === session.memberId)?.wrapped_ork ||
+        (session.publicKeyB64 ? wrapForMember(newOrk, session.publicKeyB64) : null)
+
+      session.orgKey.fill(0)
       session.orgKey = Buffer.from(newOrk)
-      session.keyGeneration = nextGen
+      session.keyGeneration = nextGeneration
+      if (selfWrappedOrk) {
+        session.wrappedOrkB64 = selfWrappedOrk
+      }
+      await opts.configStore.assertAndRecordOrkGeneration(session.serverUrl, nextGeneration)
       const cfg = await opts.configStore.load()
       await persistSession(Boolean(cfg.rememberOrgKey))
-      return { ok: true, keyGeneration: nextGen }
+      return {
+        ok: true,
+        keyGeneration: nextGeneration,
+        rewrappedMembers: memberKeys.length,
+        rewrappedProxies: proxyDeks.length,
+        rewrappedProfiles: cookieKeys.length,
+        rewrappedBundles: bundleKeys.length,
+        result: redactAny(res),
+      }
     } finally {
       oldOrk.fill(0)
       newOrk.fill(0)
