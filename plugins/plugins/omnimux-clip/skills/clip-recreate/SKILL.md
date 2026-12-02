@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Clip Recreate — 参考视频复刻编排层
 
-本 Skill 负责「看参考 -> 拆节奏 -> 换内容 -> 装工程 -> 对照验收」。时间轴精度、安全区、诊断和导出的执行纪律遵守 `clip-craft`，这里不重复参数表。
+本 Skill 负责「看参考 -> 拆节奏 -> 换内容 -> 装工程 -> 对照验收」。时间轴精度、安全区、诊断和导出的执行纪律遵守 `clip-craft`，这里不重复参数表；涉及三轮确认门控、统一母带配音、角色三视图锁定、出镜对口型/无声空镜分模型并发与关键帧自动抽检重拍的完整制片闭环，协同上游市场技能 `ugc-ad-replicate` 执行。
 
 ## 适用边界
 
@@ -28,7 +28,8 @@ disable-model-invocation: true
 
 ### 3. 盘点模板并补齐缺口素材
 - 调用 `clip_templates` 检索内置与受管资产库模板，只使用真实返回的 `templateId` 与参数 `id`。
-- 缺口配音、BGM、画面或 B-roll 通过 Hub 既有生成工具（`omnimux_audio_submit`、`omnimux_image_submit`、`omnimux_video_submit`）或画布生成，等任务落盘拿到有效句柄再进 Clip，不拿未完成任务 ID 占位。
+- 配音与画面遵循协同制片规范：口播优先经 `omnimux_audio_submit` 一次生成统一母带音频，并用 `omnimux_speech_to_text` 提取词级时间戳反锁镜头时长；出镜对口型镜头路由 `minimax-h3-video` 等数字人模型（锁定人物参考图 + 对应时间窗音频切片），无声 B-roll 先用 `video_reverse_prompt` 逆向提示词并显式禁止人物张嘴口播后再调 `omnimux_video_submit` 生成。
+- 生成素材落盘后先经 `video_process`（`video_thumbnail_extract` / `media_metadata`）完成关键帧抽检与外观一致性质检（必要时有上限重拍），拿到有效句柄再进 Clip，不拿未完成任务 ID 占位。
 
 ### 4. 在 omnimux-clip 原子装配
 - 先用 `clip_list`、`clip_create`、`clip_get` 获取有效 `projectId`、`revision` 与 `revisionEpoch`。

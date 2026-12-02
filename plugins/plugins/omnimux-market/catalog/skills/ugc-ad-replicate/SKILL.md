@@ -1,0 +1,79 @@
+---
+name: ugc-ad-replicate
+description: "UGC 广告逐镜复刻专家。打通「三轮确认门控 -> 统一母带配音与词级对齐 -> 角色三视图与商品锚定 -> 按出镜对口型与空镜分模型并发生片 -> 关键帧自动抽检重拍 -> Clip 多轨装配与双帧对照」完整闭环（UGC ad shot-by-shot replication with 3-gate workflow, unified voiceover, lip-sync vs B-roll routing, visual QC retakes, and Clip assembly）。"
+---
+
+# UGC 广告逐镜复刻技能（UGC Ad Replication）
+
+负责将一条爆款或参考 UGC 广告视频，以三轮可控门控、统一音色母带与人物/商品一致性锁定为前提，高质量逐镜复刻为可直接在 `omnimux-clip` 微调与导出的成片工程。
+
+## 工具面与输入契约
+
+- 视频理解与本地预处理优先使用 `omnimux-video`：`video_analyze`、`video_reverse_prompt`、`video_process`（子能力含 `media_metadata`、`video_scene_detect`、`video_split`、`video_thumbnail_extract`、`audio_extract`、`audio_prepare`、`video_trim`、`video_merge`、`video_export`）。
+- 若输入为 `@inspiration/...` 或 `@asset/...` 虚拟引用，可直接作为 `video_analyze` / `video_reverse_prompt` 的 `video` 入参；若需读取商品卖点或灵感元信息，先调用 `products_get`、`inspiration_get`、`assets_list` / `assets_get`。
+- 禁止使用任何中点符号或臆造不存在的工具名；真实语音、图像、视频与工作流工具统一走 Hub 已注册工具面（`omnimux_audio_voices`、`omnimux_audio_submit`、`omnimux_speech_to_text`、`omnimux_image_submit`、`omnimux_video_submit`、`workflow_create`、`workflow_node_add`、`workflow_connect`、`workflow_run`、`assets_create`）与 Clip 工具面（`clip_list`、`clip_create`、`clip_get`、`clip_edit`、`clip_snapshot`、`clip_diagnostics`、`clip_export`）。
+
+---
+
+## 第一轮门控：参考拆解与目标对齐
+
+1. **提取视听结构与真实切点**：
+   - 调用 `video_analyze` 获取五维拆解与结构化分镜列表；
+   - 调用 `video_process`（`capability: "media_metadata"` 与 `"video_scene_detect"`）提取原片画幅、帧率、精确时长与真实转场切点；按需要用 `video_split` 切分单镜并使用 `audio_extract` 抽离原片音频；
+   - 对含口播的视频调用 `omnimux_speech_to_text` 提取原片脚本、语速与停连结构。
+2. **输出分镜与改编方案表**：
+   - 明确列出每镜时间码、镜头景别、类别（`Talking Head 出镜口播` / `Silent B-roll 产品空镜`）、核心动作与卖点映射；
+   - 标注目标商品（经 `products_get` 核对真实规格与卖点，禁止虚构宣传词）。
+3. **第一轮暂停确认（门控 #1）**：
+   - 向用户呈现拆解结果与拟改编剧本、语种（如英文拟真配音 / 中文口播）、音色路线（自备音频克隆或网关在线 TTS）与人物替换需求；
+   - 未获用户确认前，**禁止进入批量配音、生图或生视频阶段**。
+
+---
+
+## 第二轮门控：统一母带配音、词级对齐与视觉定妆
+
+1. **生成全片统一母带配音**：
+   - 先调用 `omnimux_audio_voices` 查询当前可用音色与克隆支持；
+   - 通过 `omnimux_audio_submit` 一次性合成整条广告的完整旁白/口播母带（音色克隆场景按 `indextts-2` 与 `operation: "voice_clone"` 传入受管参考音频 `audioTrack`、`audio` 或 `references`，支持 `https://` URL 或在参考音频托管启用时传入本地路径；常规拟真配音按 `omnimux_audio_voices` 与当前网关目录实际可用的在线 TTS 模型及 `voice` 参数调用）；
+   - **严禁按单句多次独立合成拼凑**，避免换镜后音色、混响或语速突兀跳跃。
+2. **词级 ASR 对齐并反锁每镜时长**：
+   - 对生成好的统一母带调用 `omnimux_speech_to_text`（开启词级时间戳输出，如 `verbose_json` 形态）提取逐词起止时间；
+   - 据此反推并锁定每个出镜句段与 B-roll 镜头的精确时长配额，再用 `video_process`（`capability: "audio_extract"`，传 `videoUrl`、`startSeconds` 与 `durationSeconds`）按出镜镜时间窗裁出对应口播驱动音频切片。
+3. **生成角色三视图与商品锚定素材**：
+   - 根据改编定妆方案调用 `omnimux_image_submit` 生成角色正面/侧面/半身三视图或关键起始帧，结合实拍商品图制作锚定参考；
+   - 调用 `assets_create` 将确认后的角色定妆照、场景风格参考与统一母带存入资产库以便跨镜与后续批次复用。
+4. **第二轮暂停确认（门控 #2）**：
+   - 向用户汇报母带音频路径、实测词级总时长、每镜时间预算与角色三视图/商品锚定预览；
+   - 确认配音质感与人物商品外观一致后，方可消耗视频生成配额。
+
+---
+
+## 第三轮执行：分模型并发生片、视觉抽检重拍与双帧对照装配
+
+### 1. 按镜头类型路由生片（可结合画布并发编排）
+
+- 镜头数多且存在依赖或批次重跑需求时，可用 `workflow_create`、`workflow_node_add`、`workflow_connect` 与 `workflow_run` 在无限画布组织并行生图/生视频拓扑；也可按独立镜头并发提交 `omnimux_video_submit`。
+- **出镜口型镜头（Talking Head / A-roll）**：
+  - 路由至数字人对口型通道（如 `minimax-h3-video`），同时传入本镜锁定的人物定妆参考图与第二轮切出的本镜驱动音频切片。
+- **产品演示与无声空镜（B-roll）**：
+  - 先对参考对应镜头调 `video_reverse_prompt` 逆向 I2V 运镜与动作提示词（按需传 `identity_mode` 与 `duration`）；
+  - 再调用 `omnimux_video_submit` 生成无声 B-roll，提示词**必须显式禁止张嘴说话、禁止口型变化及任何口播旁白**，避免后期配音出现无效口型穿帮。
+
+### 2. 自动视觉抽检与有上限重拍（Visual QC）
+
+- 每个镜头生成完成后，立即调用 `video_process`（`capability: "media_metadata"` 与 `"video_thumbnail_extract"`）核查实际时长、分辨率与画幅，并抽取首、中、尾关键帧。
+- 对照定妆锚定图与原片分镜表执行视觉抽检：
+  - 核对人物面容/服装/发色是否漂移；
+  - 核对商品外观、文字标签或包装比例是否畸变；
+  - 核对手部姿态、画面撕裂、多余字幕水印及空镜是否意外张嘴。
+- 发现明显缺陷时，针对性修正提示词或更换更清晰的定妆参考图重拍；**单个镜头最多自动重拍 2 次**。两次重拍仍存在轻微瑕疵时，诚实标注风险帧并在下一步交由 Clip 裁剪窗口或用户人工裁夺，严禁死循环重试。
+
+### 3. Clip 多轨装配、双帧对照与诚实交付
+
+- 快速预览拼接时可先用 `video_process`（`capability: "video_merge"`）产出无字幕粗剪样片供检查；标准交付遵守 `clip-craft` 与 `clip-recreate` 规范：
+  1. 调用 `clip_list`、`clip_create`、`clip_get` 创建或读取 Clip 工程；
+  2. 通过 `clip_edit` 将全部达标镜头视频按锁定时间码依次上主轨，并在音频轨铺入**完整统一的母带配音**（严禁混入 B-roll 杂音），同时按 `omnimux_speech_to_text` 返回的词级时间戳导入动态字幕；
+  3. 必跑 `clip_diagnostics` 检查黑场缝隙、轨道重叠、素材越界与缺失引用，直至清零阻断项。
+- **双帧对照验收（第三轮门控 #3）**：
+  - 挑选开场钩子、核心卖点特写与结尾 CTA 等 3 至 6 个关键时间点，用 `video_process`（`video_thumbnail_extract`）抽取原片对应帧，再用 `clip_snapshot` 截取复刻工程同时间点画面帧做并排视觉对照；
+  - 向用户展示对照结果、字幕同步检查与剩余微调点；仅当用户明确要求导出成片或已确认定稿时，执行 `clip_export`（显式传 `confirm: true`）输出最终成片。

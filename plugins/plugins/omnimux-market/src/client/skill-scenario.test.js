@@ -28,7 +28,7 @@ test('场景 taxonomy：6 个垂直场景，每个都有成员，36 个技能无
     assert.ok(officialSkills.some((item) => item.scenario === row.id), `${row.id} 必须有官方成员`)
   }
   const counts = skillScenarioCounts()
-  assert.equal(counts.total, 36)
+  assert.equal(counts.total, 37)
   assert.equal(counts.total, officialSkills.length)
   assert.equal(Object.values(counts.byId).reduce((sum, n) => sum + n, 0), officialSkills.length)
 
@@ -55,7 +55,7 @@ test('场景分类栏：全部 + 6 个垂直场景，数量为真实目录计数
   const categories = buildWorkshopCategories(null)
   assert.equal(categories.length, 7)
   assert.equal(categories[0].id, '')
-  assert.equal(categories[0].count, 36)
+  assert.equal(categories[0].count, 37)
   for (const category of categories.slice(1)) {
     assert.ok(category.count > 0, `${category.id} 数量必须为正`)
   }
