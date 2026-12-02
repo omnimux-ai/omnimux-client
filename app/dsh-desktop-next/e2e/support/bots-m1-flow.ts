@@ -250,12 +250,20 @@ async function readComposerText(page: Page): Promise<string> {
 async function setComposerText(page: Page, text: string): Promise<void> {
   const editor = page.locator('[data-composer-card] [contenteditable="true"]').first()
   await editor.waitFor({ state: 'visible', timeout: 20_000 })
-  await editor.click()
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a')
-  await page.keyboard.press('Backspace')
-  if (text.length > 0) {
-    await editor.type(text, { delay: 4 })
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await editor.click()
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a')
+    await page.keyboard.press('Backspace')
+    if (text.length > 0) {
+      await editor.type(text, { delay: 4 })
+    }
+    const actual = (await editor.innerText()).trim()
+    if (actual === text) {
+      return
+    }
+    await page.waitForTimeout(100)
   }
+  assert.equal((await editor.innerText()).trim(), text, 'Composer text mismatch after retries')
 }
 
 async function sendComposerPrompt(page: Page, text: string): Promise<void> {
