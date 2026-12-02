@@ -81,7 +81,7 @@ export interface MountWorkflowHostOptions {
   gateway?: GenerationGateway;
   /** Gateway selection override (default: env OMNIMUX_WORKFLOW_GATEWAY / auto). */
   gatewayMode?: GatewayMode;
-  /** Max concurrent in-flight hub seam calls (default 2). */
+  /** Explicit global cap on concurrent in-flight hub seam calls (overrides default decoupled submit/per-modality pools). */
   seamConcurrency?: number;
   /** Env source for gateway knobs (tests); defaults to process.env. */
   env?: NodeJS.ProcessEnv;

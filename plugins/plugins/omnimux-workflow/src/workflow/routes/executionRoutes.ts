@@ -2,6 +2,7 @@
  * Execution collection, item, control, and SSE event stream.
  */
 import { WORKFLOW_ROUTE_PREFIX } from '../../shared/api';
+import { isValidMaxParallel } from '../../shared/canvasTypes.ts';
 import type { ResolveExecutionProjectFile } from '../execution/executionMediaSource.ts';
 import type { RunSnapshotProof } from '../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
 import { buildInitialOutputs } from '../execution/executionInputs.ts';
@@ -30,6 +31,7 @@ function isRunSnapshotProof(value: unknown): value is RunSnapshotProof {
 const STATUS_BY_CODE: Record<string, number> = {
   'invalid-json': 400,
   'invalid-id': 400,
+  'invalid-max-parallel': 400,
   'invalid-snapshot': 400,
   'name-required': 400,
   'name-too-long': 400,
@@ -108,10 +110,18 @@ export function createExecutionRoutes(opts: {
         const problem = jsonBodyProblem(req.body);
         if (problem) return problem;
         const body = req.body as { mode?: unknown; nodeIds?: unknown; expectedVersion?: unknown; groupId?: unknown; graphHash?: unknown;
-          graph?: unknown; expectedInput?: unknown };
+          graph?: unknown; expectedInput?: unknown; maxParallel?: unknown; max_parallel?: unknown };
         if (body.expectedVersion !== undefined && (!Number.isSafeInteger(body.expectedVersion) || (body.expectedVersion as number) < 0)) {
           return { status: 400, body: { error: 'invalid-version', message: 'expectedVersion 必须是非负整数' } };
         }
+        if (body.maxParallel !== undefined && body.max_parallel !== undefined && body.maxParallel !== body.max_parallel) {
+          return { status: 400, body: { error: 'invalid-max-parallel', message: 'maxParallel 与 max_parallel 参数冲突' } };
+        }
+        const rawMaxParallel = body.maxParallel !== undefined ? body.maxParallel : body.max_parallel;
+        if (rawMaxParallel !== undefined && !isValidMaxParallel(rawMaxParallel)) {
+          return { status: 400, body: { error: 'invalid-max-parallel', message: 'maxParallel 必须是 1 到 16 之间的整数' } };
+        }
+        const requestedMaxParallel = rawMaxParallel;
         const parsedGraph = body.graph === undefined ? null : executionGraphSchema.safeParse(body.graph);
         if (parsedGraph && !parsedGraph.success) {
           return { status: 400, body: { error: 'invalid-graph', message: 'graph snapshot 不合法' } };
@@ -192,6 +202,7 @@ export function createExecutionRoutes(opts: {
           }
           const initialOutputs = buildInitialOutputs(sourceGraph, subgraph.nodeIdSet, { mediaDir: opts.mediaDir ?? '', resolveProjectFile: opts.resolveProjectFile });
 
+          const effectiveMaxParallel = requestedMaxParallel ?? snapshot.settings.maxParallel;
           const entry = executionManager.createExecution({
             workspaceId: snapshot.id,
             nodes: subgraph.nodes as unknown as Array<{ id: string; type: string; data?: Record<string, unknown> }>,
@@ -199,7 +210,7 @@ export function createExecutionRoutes(opts: {
             ...(groupId || graphHash
               ? { request: { mode, nodeIds: normalizeNodeIds(body.nodeIds), ...(groupId ? { groupId } : {}), ...(graphHash ? { graphHash } : {}) } }
               : {}),
-            maxParallel: snapshot.settings.maxParallel,
+            maxParallel: effectiveMaxParallel,
             initialOutputs,
             ...recovery,
           });
@@ -211,6 +222,7 @@ export function createExecutionRoutes(opts: {
                 workspaceId: entry.context.workflowId,
                 status: entry.context.status,
                 totalNodes: subgraph.nodes.length,
+                maxParallel: effectiveMaxParallel,
                 createdAt: entry.createdAt,
               },
             },

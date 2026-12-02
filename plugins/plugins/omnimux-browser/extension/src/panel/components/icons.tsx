@@ -481,3 +481,46 @@ export function TrashIcon({ size = 14, className }: { size?: number; className?:
     </SvgIcon>
   )
 }
+
+/** Shield-family icons representing each permission posture cleanly. */
+export function PermissionPresetIcon({
+  preset,
+  size = 16,
+  className,
+}: {
+  preset: string
+  size?: number
+  className?: string
+}) {
+  const shield = (
+    <path d="M12 2.5 19.5 5.5v5.1c0 4.9-3.2 8.9-7.5 10.6-4.3-1.7-7.5-5.7-7.5-10.6V5.5L12 2.5Z" />
+  )
+  let detail: React.ReactNode
+  if (preset === 'read-only') {
+    detail = <path d="m8.8 11.8 2.2 2.2 4.3-4.6" />
+  } else if (preset === 'workspace-write') {
+    detail = <path d="M8.5 15h3.2M9.2 12.2l4.1-4.1 1.6 1.6-4.1 4.1-1.9.3.3-1.9Z" />
+  } else if (preset === 'danger-full-access') {
+    detail = (
+      <>
+        <line x1="12" y1="7.8" x2="12" y2="12.6" />
+        <circle cx="12" cy="15.8" r="0.8" fill="currentColor" stroke="none" />
+      </>
+    )
+  } else if (preset === 'auto') {
+    detail = <path d="m12 7.5 1.1 2.7 2.7 1.1-2.7 1.1L12 15l-1.1-2.6-2.7-1.1 2.7-1.1L12 7.5Z" />
+  } else {
+    detail = (
+      <>
+        <line x1="8.5" y1="10" x2="15.5" y2="10" />
+        <line x1="8.5" y1="14" x2="13.5" y2="14" />
+      </>
+    )
+  }
+  return (
+    <SvgIcon size={size} className={className}>
+      {shield}
+      {detail}
+    </SvgIcon>
+  )
+}

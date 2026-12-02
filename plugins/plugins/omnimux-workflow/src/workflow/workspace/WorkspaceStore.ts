@@ -22,6 +22,7 @@ import { resolveProjectPaths, assertProjectWriteSafe } from '../../projects/path
 import {
   DEFAULT_CANVAS_SETTINGS,
   SNAPSHOT_SCHEMA_VERSION,
+  isValidMaxParallel,
   type CanvasWorkspaceSnapshot,
   type SaveCanvasWorkspacePayload,
   type WorkspaceSummary,
@@ -53,7 +54,7 @@ export interface WorkspaceStore {
   /** Absolute canvas.json path after lazy migrate. */
   canvasFileOf(id: string): string;
   list(): WorkspaceSummary[];
-  create(name: string | undefined, id?: string): CanvasWorkspaceSnapshot;
+  create(name: string | undefined, id?: string, options?: { maxParallel?: number }): CanvasWorkspaceSnapshot;
   get(id: string): CanvasWorkspaceSnapshot;
   save(id: string, payload: SaveCanvasWorkspacePayload): WorkspaceSaveResult;
   remove(id: string): void;
@@ -190,7 +191,7 @@ export function createWorkspaceStore(opts: {
       return rows;
     },
 
-    create(name: string | undefined, explicitId?: string): CanvasWorkspaceSnapshot {
+    create(name: string | undefined, explicitId?: string, options?: { maxParallel?: number }): CanvasWorkspaceSnapshot {
       // M2 QA fix #1: validate BEFORE writing anything to disk. Without this
       // a >200-char name was persisted by create() but rejected by the read
       // side (workspaceSnapshotSchema), leaving an unreadable "zombie"
@@ -200,6 +201,9 @@ export function createWorkspaceStore(opts: {
           'name-too-long',
           `workspace name exceeds ${MAX_WORKSPACE_NAME_LENGTH} characters (got ${name.trim().length})`,
         );
+      }
+      if (options?.maxParallel !== undefined && !isValidMaxParallel(options.maxParallel)) {
+        throw new WorkflowStoreError('invalid-snapshot', 'maxParallel 必须是 1 到 16 之间的整数');
       }
       const id = explicitId === undefined ? newWorkspaceId() : explicitId;
       if (typeof id !== 'string' || !isWorkspaceId(id)) throw new WorkflowStoreError('invalid-id', 'invalid workspace id');
@@ -211,7 +215,10 @@ export function createWorkspaceStore(opts: {
         version: 0,
         nodes: [],
         edges: [],
-        settings: { ...DEFAULT_CANVAS_SETTINGS },
+        settings: {
+          ...DEFAULT_CANVAS_SETTINGS,
+          ...(options?.maxParallel !== undefined ? { maxParallel: options.maxParallel } : {}),
+        },
         metadata: {
           createdAt: now,
           updatedAt: now,

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
 import {
   localSlashEntries,
   parseCommandDirectory,
@@ -9,6 +11,7 @@ import {
   slashEntries,
   slashQuery,
 } from '../src/panel/commands.ts'
+import { PermissionPresetIcon } from '../src/panel/components/icons.tsx'
 import {
   isExperimentalPreset,
   isSelectablePreset,
@@ -101,5 +104,35 @@ describe('panel slash commands, skills, permissions, and image paste/drop helper
 
     expect(transferredImageFiles(dt)).toEqual([png])
     expect(transferredImageFiles(null)).toEqual([])
+  })
+
+  it('renders distinct shield icons per permission mode and prevents dark-theme disabled bleed', () => {
+    const presets = ['read-only', 'workspace-write', 'danger-full-access', 'auto', 'custom'] as const
+    const rendered = presets.map((preset) => renderToStaticMarkup(PermissionPresetIcon({ preset, size: 17 })))
+    for (const markup of rendered) {
+      expect(markup).toContain('<svg')
+      expect(markup).toContain('width="17"')
+    }
+    expect(new Set(rendered).size).toBe(presets.length)
+
+    const styles = readFileSync(`${process.cwd()}/src/panel/styles.css`, 'utf8')
+    expect(styles).toContain('.composer-actions button:not(.amp-panel button):not(.composer-chip button):disabled')
+    expect(styles).not.toMatch(/^\.composer-actions button:disabled\s*\{/m)
+    expect(PANEL_COPY.zh.app.slashProvisional).not.toContain('·')
+    expect(PANEL_COPY.en.app.slashProvisional).not.toContain('·')
+  })
+
+  it('surfaces Host skills in slash entries while host commands remain empty before first prompt', () => {
+    const entries = slashEntries(
+      [],
+      [{ name: 'ui-review', description: 'UI review', modelInvocable: true }],
+      localSlashEntries(PANEL_COPY.zh),
+    )
+    expect(entries.map((entry) => entry.name)).toEqual(['ui-review', 'model'])
+    expect(resolveComposerLine('/ui-review check header', {
+      commands: [],
+      skills: [{ name: 'ui-review', description: 'UI review', modelInvocable: true }],
+      local: localSlashEntries(PANEL_COPY.zh),
+    })).toEqual({ kind: 'skill', name: 'ui-review' })
   })
 })

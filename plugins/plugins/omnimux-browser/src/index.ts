@@ -424,16 +424,115 @@ function mountBridge(
     },
   }
 
+  type ProvisionalSkillRegistry = {
+    list?: (options?: { cwd?: string; scope?: unknown; signal?: AbortSignal }) => Promise<readonly {
+      name: string
+      path?: string
+      description?: string
+      whenToUse?: string
+      invocation?: { modelInvocable?: boolean; userInvocable?: boolean }
+    }[]>
+  }
+  type ProvisionalAgentPresets = {
+    acquireScope?: (id?: string) => Promise<({ key?: unknown } & Partial<AsyncDisposable>) | undefined>
+  }
+  type ProvisionalWorkingDirectory = {
+    defaultDirectory?: string
+  }
+
+  const resolveProvisionalCwd = async (
+    createPayload: Readonly<Record<string, unknown>>,
+    signal: AbortSignal,
+  ): Promise<string | undefined> => {
+    if (typeof createPayload.cwd === 'string' && createPayload.cwd.trim() !== '') {
+      return createPayload.cwd.trim()
+    }
+    const workspaceId = typeof createPayload.workspaceId === 'string' && createPayload.workspaceId.trim() !== ''
+      ? createPayload.workspaceId.trim()
+      : undefined
+    if (workspaceId !== undefined) {
+      try {
+        const listed = await hostApi.call({
+          rpcId: randomUUID(),
+          method: 'workspace.list',
+          payload: {},
+          signal,
+        })
+        if (listed.ok && isRecord(listed.value) && Array.isArray(listed.value.items)) {
+          for (const entry of listed.value.items) {
+            if (!isRecord(entry)) continue
+            if (entry.workspaceId !== workspaceId && entry.id !== workspaceId) continue
+            const candidate = typeof entry.path === 'string' && entry.path.trim() !== ''
+              ? entry.path.trim()
+              : typeof entry.cwd === 'string' && entry.cwd.trim() !== ''
+              ? entry.cwd.trim()
+              : undefined
+            if (candidate !== undefined) return candidate
+          }
+        }
+      } catch (error: unknown) {
+        if (signal.aborted) throw error
+      }
+    }
+    const fallbackCwd = resolved.sessionWorkspacePath.trim()
+    if (fallbackCwd !== '') return fallbackCwd
+    const workingDirectory = ctx.get('workingDirectory' as never) as ProvisionalWorkingDirectory | undefined
+    return typeof workingDirectory?.defaultDirectory === 'string' && workingDirectory.defaultDirectory.trim() !== ''
+      ? workingDirectory.defaultDirectory.trim()
+      : undefined
+  }
+
+  const listProvisionalSkills = async (
+    createPayload: Readonly<Record<string, unknown>>,
+    signal: AbortSignal,
+  ) => {
+    const skillRegistry = ctx.get('skills' as never) as ProvisionalSkillRegistry | undefined
+    if (typeof skillRegistry?.list !== 'function') return []
+    const cwd = await resolveProvisionalCwd(createPayload, signal)
+    const presets = ctx.get('agentPresets' as never) as ProvisionalAgentPresets | undefined
+    let lease: ({ key?: unknown } & Partial<AsyncDisposable>) | undefined
+    if (typeof presets?.acquireScope === 'function') {
+      try {
+        lease = await presets.acquireScope()
+      } catch {
+        lease = undefined
+      }
+    }
+    try {
+      const skills = await skillRegistry.list({
+        ...(cwd === undefined ? {} : { cwd }),
+        ...(lease?.key === undefined ? {} : { scope: lease.key }),
+        signal,
+      })
+      return skills
+        .filter((skill) => skill.invocation?.userInvocable !== false)
+        .map((skill) => ({
+          name: skill.name,
+          ...(typeof skill.path === 'string' && skill.path !== '' ? { path: skill.path } : {}),
+          description: typeof skill.description === 'string' ? skill.description : '',
+          ...(typeof skill.whenToUse === 'string' && skill.whenToUse !== '' ? { whenToUse: skill.whenToUse } : {}),
+          modelInvocable: skill.invocation?.modelInvocable === true,
+        }))
+    } finally {
+      await lease?.[Symbol.asyncDispose]?.()
+    }
+  }
+
   // Auto-model routing wraps the gateway adapter directly; session deferral
-  // stays outermost so a provisional session materializes before selectModel
-  // runs, and workspace grouping sits between the two. The deferral handle is
-  // kept because the explicit text model is bound to a live Agent.
+  // stays outermost so a provisional session materializes before selectModel/
+  // setPermission run, and workspace grouping sits between the two. The deferral
+  // handle is kept because the explicit text model is bound to a live Agent.
   const workspaceApi = withSessionWorkspace(
     withAutoModelRouting(hostApi, routerDeps),
     resolved.sessionWorkspacePath,
     message => { ctx.logger.warn(message) },
   )
-  const deferral = createSessionDeferral(workspaceApi, resolved.deferSessionCreate, ctx.get('attachments')?.imageLimits)
+  const deferral = createSessionDeferral(
+    workspaceApi,
+    resolved.deferSessionCreate,
+    ctx.get('attachments')?.imageLimits,
+    { listProvisionalSkills },
+  )
   const api = deferral?.api ?? workspaceApi
   const browserContext = new BrowserContextInjector(ctx.agents)
   // rc.3 dropped `agent/session-start`; `agent/created` is the registry event a

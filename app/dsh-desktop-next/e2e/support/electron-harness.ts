@@ -320,6 +320,9 @@ export function buildIsolatedSandboxEnv(
     if (value === undefined) delete env[key]
     else env[key] = value
   }
+  if (process.platform === 'linux' && env.OMNIMUX_E2E_LOCALE === 'en') {
+    env.LANG = 'en_US.UTF-8'
+  }
   return env
 }
 
@@ -347,6 +350,9 @@ export async function launchGoldenElectron(
 
   const launchArgs = [
     mainEntry,
+    ...(process.platform === 'darwin' && env.OMNIMUX_E2E_LOCALE === 'en'
+      ? ['-AppleLanguages', '(en)']
+      : []),
     ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
   ]
 

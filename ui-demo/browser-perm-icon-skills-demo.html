@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Issue #568 — 权限图标按钮与首消息前技能菜单演示</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f8f8f9;
+      --canvas-deep: #f0f1f3;
+      --surface: #ffffff;
+      --ink: #111827;
+      --ink-strong: #030712;
+      --muted: #4b5563;
+      --faint: #9ca3af;
+      --line: rgba(0, 0, 0, 0.08);
+      --line-strong: rgba(0, 0, 0, 0.14);
+      --blue-soft: rgba(17, 24, 39, 0.08);
+      --blue-wash: rgba(17, 24, 39, 0.04);
+      --danger: #dc2626;
+      --danger-soft: rgba(239, 68, 68, 0.12);
+      --danger-border: rgba(239, 68, 68, 0.25);
+      --shadow: 0 10px 28px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04);
+      --focus-ring: 0 0 0 2px rgba(0, 0, 0, 0.18);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --canvas: #000000;
+      --canvas-deep: #09090b;
+      --surface: #141416;
+      --ink: #f3f4f6;
+      --ink-strong: #ffffff;
+      --muted: rgba(255, 255, 255, 0.72);
+      --faint: rgba(255, 255, 255, 0.40);
+      --line: rgba(255, 255, 255, 0.08);
+      --line-strong: rgba(255, 255, 255, 0.14);
+      --blue-soft: rgba(255, 255, 255, 0.12);
+      --blue-wash: rgba(255, 255, 255, 0.06);
+      --danger: #f87171;
+      --danger-soft: rgba(239, 68, 68, 0.12);
+      --danger-border: rgba(239, 68, 68, 0.25);
+      --shadow: 0 16px 36px rgba(0, 0, 0, 0.85);
+      --focus-ring: 0 0 0 2px rgba(255, 255, 255, 0.25);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--canvas);
+      color: var(--ink);
+      padding: 18px 14px 32px;
+    }
+    .demo-shell {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .demo-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+    }
+    .demo-toolbar h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink-strong);
+    }
+    .toolbar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .seg-btn {
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--line-strong);
+      background: var(--canvas-deep);
+      color: var(--ink);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .seg-btn.active {
+      background: var(--ink-strong);
+      color: var(--canvas);
+      border-color: var(--ink-strong);
+    }
+    .preset-gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px;
+    }
+    .preset-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+      font: inherit;
+      text-align: left;
+    }
+    .preset-card.selected {
+      background: var(--blue-soft);
+      border-color: var(--ink-strong);
+    }
+    .preset-card-icon {
+      display: inline-flex;
+      width: 28px;
+      height: 28px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      background: var(--canvas-deep);
+      flex: 0 0 auto;
+    }
+    .preset-card-icon[data-preset="danger-full-access"] {
+      color: var(--danger);
+      background: var(--danger-soft);
+    }
+    .preset-card-copy strong {
+      display: block;
+      font-size: 12.5px;
+      color: var(--ink-strong);
+    }
+    .preset-card-copy small {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .comparison-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+    .panel-frame {
+      position: relative;
+      border: 1px solid var(--line-strong);
+      border-radius: 16px;
+      background: var(--canvas-deep);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+    .frame-tag {
+      display: inline-flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .frame-tag strong { color: var(--ink-strong); }
+    .slash-menu {
+      border: 1px solid var(--line-strong);
+      border-radius: 14px;
+      background: var(--surface);
+      padding: 6px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .slash-menu-group-title {
+      padding: 5px 9px 2px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+    }
+    .slash-menu-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      width: 100%;
+      padding: 7px 9px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 12.5px;
+      text-align: left;
+      cursor: pointer;
+    }
+    .slash-menu-row:hover,
+    .slash-menu-row.isActive {
+      background: var(--blue-wash);
+      color: var(--ink-strong);
+    }
+    .slash-menu-name { font-weight: 700; flex: 0 0 auto; }
+    .slash-menu-detail {
+      color: var(--muted);
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      flex: 1 1 auto;
+    }
+    .slash-menu-badge {
+      flex: 0 0 auto;
+      padding: 1px 6px;
+      border-radius: 6px;
+      border: 1px solid var(--line-strong);
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .slash-menu-footnote {
+      margin-top: 4px;
+      padding: 6px 9px 3px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .composer-box {
+      border: 1px solid var(--line-strong);
+      border-radius: 16px;
+      background: var(--surface);
+      padding: 10px 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+    }
+    .composer-draft {
+      width: 100%;
+      min-height: 24px;
+      border: 0;
+      background: transparent;
+      color: var(--ink-strong);
+      font: inherit;
+      font-size: 14px;
+      outline: none;
+      resize: none;
+    }
+    .composer-actions {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .composer-actions-start {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .clean-add-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex: 0 0 auto;
+    }
+    .clean-add-btn:hover { background: var(--blue-wash); color: var(--ink-strong); }
+    .model-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 8px;
+      border-radius: 8px;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12.5px;
+      min-width: 0;
+      flex: 0 1 auto;
+    }
+    .model-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .send-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 0;
+      background: var(--ink-strong);
+      color: var(--canvas);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+      cursor: pointer;
+    }
+    /* Before state exact bug reproduction */
+    .before-disabled-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 9px;
+      border-radius: 8px;
+      border: 1px solid #e3e7ee;
+      background: #e8ebf1;
+      color: #aeb6c4;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      opacity: 0.55;
+      cursor: default;
+      flex: 0 0 auto;
+    }
+    /* After state: compact monochrome icon button */
+    .composer-chip { position: static; display: inline-flex; flex: 0 0 auto; }
+    .composer-chip-trigger {
+      display: inline-flex;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease;
+    }
+    .composer-chip-trigger:hover:not(:disabled),
+    .composer-chip-trigger[aria-expanded="true"] {
+      border-color: var(--line-strong);
+      background: var(--blue-wash);
+      color: var(--ink-strong);
+    }
+    .composer-chip-trigger[data-preset="danger-full-access"] {
+      color: var(--danger);
+    }
+    .composer-chip-trigger[data-preset="danger-full-access"]:hover:not(:disabled),
+    .composer-chip-trigger[data-preset="danger-full-access"][aria-expanded="true"] {
+      border-color: var(--danger-border);
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+    .composer-chip-trigger:active:not(:disabled) { transform: scale(0.96); }
+    .composer-chip-trigger:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    .composer-chip-menu {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 8px);
+      z-index: 40;
+      min-width: 212px;
+      max-width: min(268px, calc(100vw - 24px));
+      padding: 5px;
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .composer-chip-menu[hidden] { display: none; }
+    .composer-chip-menu button {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 9px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      text-align: left;
+      cursor: pointer;
+    }
+    .composer-chip-menu button:hover { background: var(--blue-wash); color: var(--ink-strong); }
+    .composer-chip-menu button.isSelected { background: var(--blue-soft); color: var(--ink-strong); }
+    .composer-chip-option-icon { display: inline-flex; width: 15px; height: 15px; align-items: center; justify-content: center; flex: 0 0 auto; color: var(--muted); }
+    .composer-chip-option-icon[data-preset="danger-full-access"] { color: var(--danger); }
+    .composer-chip-option-label { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .composer-chip-option-check { flex: 0 0 auto; color: var(--ink-strong); }
+    .preset-badge {
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-size: 9.5px;
+      font-weight: 700;
+    }
+    .chip-menu-footnote {
+      margin-top: 4px;
+      padding: 6px 9px 3px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 10.5px;
+    }
+    .status-bar {
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .status-bar strong { color: var(--ink-strong); }
+  </style>
+</head>
+<body>
+  <div class="demo-shell">
+    <div class="demo-toolbar">
+      <h1>Issue #568 修复对照：权限图标按钮与首消息前技能菜单</h1>
+      <div class="toolbar-controls">
+        <button type="button" class="seg-btn active" id="btnDark" onclick="setTheme('dark')">暗色主题</button>
+        <button type="button" class="seg-btn" id="btnLight" onclick="setTheme('light')">亮色主题</button>
+        <button type="button" class="seg-btn" id="btnToggleMenu" onclick="toggleAfterMenu()">开关权限下拉</button>
+        <button type="button" class="seg-btn" id="btnToggleSlash" onclick="toggleAfterSlash()">切换 / 菜单</button>
+      </div>
+    </div>
+
+    <div class="preset-gallery" id="presetGallery"></div>
+
+    <div class="comparison-grid">
+      <section class="panel-frame" aria-label="Before">
+        <div class="frame-tag"><strong>修改前（问题复现）</strong><span>未发首条消息（草稿会话）</span></div>
+        <div class="slash-menu">
+          <div class="slash-menu-group-title">面板内置</div>
+          <button type="button" class="slash-menu-row isActive">
+            <span class="slash-menu-name">/model</span>
+            <span class="slash-menu-detail">选择下一轮模型</span>
+          </button>
+          <div class="slash-menu-footnote">发送首条消息创建会话后可用</div>
+        </div>
+        <div class="composer-box">
+          <textarea class="composer-draft" rows="1" readonly>/</textarea>
+          <div class="composer-actions">
+            <div class="composer-actions-start">
+              <span class="clean-add-btn" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </span>
+              <span class="model-pill"><span>deepseek-v4-1-fl...</span></span>
+              <button type="button" class="before-disabled-pill" disabled aria-label="权限模式">完全权限 ⌄</button>
+            </div>
+            <button type="button" class="send-btn" aria-label="发送">↑</button>
+          </div>
+        </div>
+        <div class="status-bar">
+          <span>问题：<strong>未发消息时禁用 + 暗色浅灰硬编码 + 无技能列表</strong></span>
+        </div>
+      </section>
+
+      <section class="panel-frame" aria-label="After" id="afterPanel">
+        <div class="frame-tag"><strong>修改后（可点图标 + 实时技能）</strong><span id="sessionStateLabel">草稿会话（待首条消息生效）</span></div>
+        <div class="slash-menu" id="afterSlashMenu">
+          <div class="slash-menu-group-title">技能</div>
+          <button type="button" class="slash-menu-row isActive" onclick="pickSkill('/ui-review ')">
+            <span class="slash-menu-name">/ui-review</span>
+            <span class="slash-menu-detail">检查界面层级、对比度与窄屏布局</span>
+          </button>
+          <button type="button" class="slash-menu-row" onclick="pickSkill('/x-post-polish ')">
+            <span class="slash-menu-name">/x-post-polish</span>
+            <span class="slash-menu-detail">优化公开文案结构并去除模板味</span>
+          </button>
+          <button type="button" class="slash-menu-row" onclick="pickSkill('/team-plan ')">
+            <span class="slash-menu-name">/team-plan</span>
+            <span class="slash-menu-detail">仅用户显式调用的规划流程</span>
+            <span class="slash-menu-badge">仅用户</span>
+          </button>
+          <div class="slash-menu-group-title">面板内置</div>
+          <button type="button" class="slash-menu-row">
+            <span class="slash-menu-name">/model</span>
+            <span class="slash-menu-detail">选择下一轮模型</span>
+          </button>
+          <div class="slash-menu-footnote">会话命令将在首条消息创建会话后可用</div>
+        </div>
+
+        <div class="composer-box">
+          <textarea class="composer-draft" id="afterInput" rows="1">/</textarea>
+          <div class="composer-actions">
+            <div class="composer-actions-start">
+              <button type="button" class="clean-add-btn" aria-label="添加图片">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </button>
+              <span class="model-pill"><span>deepseek-v4-1-fl...</span></span>
+              <div class="composer-chip">
+                <button
+                  type="button"
+                  class="composer-chip-trigger"
+                  id="afterPermTrigger"
+                  data-preset="workspace-write"
+                  aria-expanded="true"
+                  aria-haspopup="listbox"
+                  aria-label="权限模式：工作区可改"
+                  title="工作区可改（发送首条消息创建会话时生效）"
+                  onclick="toggleAfterMenu()"
+                ></button>
+                <div class="composer-chip-menu" id="afterPermMenu" role="listbox"></div>
+              </div>
+            </div>
+            <button type="button" class="send-btn" aria-label="发送" onclick="simulateSend()">↑</button>
+          </div>
+        </div>
+        <div class="status-bar">
+          <span>当前预选：<strong id="selectedPresetLabel">工作区可改</strong></span>
+          <span id="replayLog">未触发 session.create（发送首条消息后回放）</span>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const PRESETS = [
+      { value: 'read-only', label: '仅可查看', help: '只读浏览网页与项目' },
+      { value: 'workspace-write', label: '工作区可改', help: '允许在工作区内修改' },
+      { value: 'danger-full-access', label: '完全权限', help: '直接执行高风险操作' },
+      { value: 'auto', label: '自动审查', help: '独立审查风险调用', exp: true },
+      { value: 'custom', label: '自定义', help: '派生自当前配置文件' },
+    ]
+    const MENU_OPTIONS = PRESETS.slice(0, 4)
+    let currentPreset = 'danger-full-access'
+    let menuOpen = true
+    let slashOpen = true
+
+    function iconSvg(preset, size = 16) {
+      const shield = '<path d="M12 2.5 19.5 5.5v5.1c0 4.9-3.2 8.9-7.5 10.6-4.3-1.7-7.5-5.7-7.5-10.6V5.5L12 2.5Z"/>'
+      let inner = '<line x1="8.5" y1="10" x2="15.5" y2="10"/><line x1="8.5" y1="14" x2="13.5" y2="14"/>'
+      if (preset === 'read-only') {
+        inner = '<path d="m8.8 11.8 2.2 2.2 4.3-4.6"/>'
+      } else if (preset === 'workspace-write') {
+        inner = '<path d="M8.5 15h3.2M9.2 12.2l4.1-4.1 1.6 1.6-4.1 4.1-1.9.3.3-1.9Z"/>'
+      } else if (preset === 'danger-full-access') {
+        inner = '<line x1="12" y1="7.8" x2="12" y2="12.6"/><circle cx="12" cy="15.8" r="0.7" fill="currentColor" stroke="none"/>'
+      } else if (preset === 'auto') {
+        inner = '<path d="m12 7.5 1.1 2.7 2.7 1.1-2.7 1.1L12 15l-1.1-2.6-2.7-1.1 2.7-1.1L12 7.5Z"/>'
+      }
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shield}${inner}</svg>`
+    }
+
+    function render() {
+      const gallery = document.getElementById('presetGallery')
+      gallery.innerHTML = PRESETS.map((p) => `
+        <button type="button" class="preset-card ${p.value === currentPreset ? 'selected' : ''}" onclick="selectPreset('${p.value}')">
+          <span class="preset-card-icon" data-preset="${p.value}">${iconSvg(p.value, 17)}</span>
+          <span class="preset-card-copy">
+            <strong>${p.label}</strong>
+            <small>${p.help}</small>
+          </span>
+        </button>
+      `).join('')
+
+      const active = PRESETS.find((p) => p.value === currentPreset) || PRESETS[0]
+      const trigger = document.getElementById('afterPermTrigger')
+      trigger.setAttribute('data-preset', currentPreset)
+      trigger.setAttribute('aria-expanded', menuOpen ? 'true' : 'false')
+      trigger.setAttribute('aria-label', `权限模式：${active.label}`)
+      trigger.setAttribute('title', `${active.label}（发送首条消息创建会话时生效）`)
+      trigger.innerHTML = iconSvg(currentPreset, 17)
+
+      const menu = document.getElementById('afterPermMenu')
+      menu.hidden = !menuOpen
+      menu.innerHTML = MENU_OPTIONS.map((opt) => {
+        const selected = opt.value === currentPreset
+        return `
+          <button type="button" class="${selected ? 'isSelected' : ''}" onclick="selectPreset('${opt.value}')">
+            <span class="composer-chip-option-icon" data-preset="${opt.value}">${iconSvg(opt.value, 15)}</span>
+            <span class="composer-chip-option-label">${opt.label}</span>
+            ${opt.exp ? '<span class="preset-badge">EXP</span>' : ''}
+            ${selected ? '<svg class="composer-chip-option-check" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
+          </button>
+        `
+      }).join('') + '<div class="chip-menu-footnote">新建会话默认：完全权限</div>'
+
+      document.getElementById('afterSlashMenu').style.display = slashOpen ? 'flex' : 'none'
+      document.getElementById('selectedPresetLabel').textContent = active.label
+    }
+
+    window.setTheme = (theme) => {
+      document.documentElement.setAttribute('data-theme', theme)
+      document.getElementById('btnDark').classList.toggle('active', theme === 'dark')
+      document.getElementById('btnLight').classList.toggle('active', theme === 'light')
+    }
+    window.toggleAfterMenu = () => { menuOpen = !menuOpen; render() }
+    window.toggleAfterSlash = () => { slashOpen = !slashOpen; render() }
+    window.selectPreset = (val) => {
+      currentPreset = val
+      menuOpen = false
+      render()
+    }
+    window.pickSkill = (text) => {
+      document.getElementById('afterInput').value = text
+      slashOpen = false
+      render()
+    }
+    window.simulateSend = () => {
+      document.getElementById('sessionStateLabel').textContent = '已创建真实会话'
+      document.getElementById('replayLog').textContent = `已物化回放 session.setPermission(${currentPreset}) + session.prompt`
+    }
+    render()
+  </script>
+</body>
+</html>

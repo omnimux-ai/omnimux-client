@@ -15,8 +15,8 @@ DeepSeek Harness（dsh）的工作流无限画布插件：拖拽节点、连线�
 | M1 脚手架 | 四区目录（client/canvas/host/shared）+ 三 bundle 构建；React 19 island 桥（宿主 React 18 与 island 双 React 共存）；侧边栏「工作流」入口 + product-stage 全屏页；`--wb-*` 主题变量层 + 暗色跟随 |
 | M2 编辑器 | React Flow 画布 + MaterialNode（prompt/模型/参数配置面板）；连接校验链（类型矩阵/环检测/mutation gateway）；撤销重做/剪贴板/右键菜单；1s 防抖自动保存 + 乐观锁（409 冲突保护） |
 | M3 执行引擎 | Kahn 拓扑分层调度 + maxParallel 节流并行；暂停/恢复/取消/单步/断点；11 事件 SSE 协议（带回放缓冲）；执行记录持久化 + 重启断点恢复；节点执行徽标 + 下游边流动动画 |
-| M4 真实生成 | OmniMuxSeamClient 经 cordis seam 消费执行中枢（不 import hub、零三方依赖、不落 key）；三模式装配（omnimux/mock/auto）+ 晚绑定单向升级；seam 并发上限（默认 2）；能力目录真数据；组/子集执行（上游闭包） |
-| M5 产品化 | **Agent 工具**（workflow_list / workflow_run / workflow_snapshot）+ workflow:ops 系统提示词；性能基线（200 节点 DAG 实测，见下）；渲染优化（节点 memo 修复 + 视口裁剪） |
+| M4 真实生成 | OmniMuxSeamClient 经 cordis seam 消费执行中枢（不 import hub、零三方依赖、不落 key）；三模式装配（omnimux/mock/auto）+ 晚绑定单向升级；按模态隔离的 seam 并发池（提交 6 / 生图 6 / 视频 4 / 音频 4 / 文本 6）与 429 有界退避；能力目录真数据；组/子集执行（上游闭包） |
+| M5 产品化 | **Agent 工具**（含 workflow_create / workflow_list / workflow_run / workflow_snapshot 等）+ workflow:ops 系统提示词；性能基线（200 节点 DAG 实测，见下）；渲染优化（节点 memo 修复 + 视口裁剪） |
 
 ## Agent 工具（M5）
 
@@ -26,8 +26,9 @@ dsh 会话里的 Agent 可通过宿主侧工具指挥画布（注册在 cordis `
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
+| `workflow_create` | `name?`、`max_parallel?`（1 到 16 整数，默认 4） | 创建空画布工作区并返回元数据；支持初始化 `settings.maxParallel`。 |
 | `workflow_list` | `include_executions?: boolean` | 列出工作区（id/name/version/nodeCount/updatedAt，新→旧）；`include_executions=true` 附带最近 5 条执行概览（状态 + 进度） |
-| `workflow_run` | `workspace_id \| workspace_name`、`execution_id?`、`mode: full\|subset\|single`、`node_ids?`、`wait?`、`timeout_ms?`（默认 120000） | 创建执行。`subset` 执行指定节点及有效上游，`single` 使用已有输入执行指定节点。`wait=true` 等待终态或超时。传返回的 `executionId` 作为 `execution_id` 查询或等待原执行。分组节点按[执行契约](../../docs/contracts/canvas-generation.md#执行和恢复)校验和恢复。 |
+| `workflow_run` | `workspace_id \| workspace_name`、`execution_id?`、`mode: full\|subset\|single`、`node_ids?`、`wait?`、`timeout_ms?`（默认 120000）、`max_parallel?`（1 到 16 整数，禁止与 `execution_id` 混用） | 创建执行（可用 `max_parallel` 覆盖本次运行并行度）。`subset` 执行指定节点及有效上游，`single` 使用已有输入执行指定节点。`wait=true` 等待终态或超时。传返回的 `executionId` 作为 `execution_id` 查询或等待原执行。分组节点按[执行契约](../../docs/contracts/canvas-generation.md#执行和恢复)校验和恢复。 |
 | `workflow_snapshot` | `workspace_id`、`include_nodes?: boolean`、`node_id?` | 查看画布摘要或完整结构。传入 `node_id` 可查看指定节点的当前分组、方式、参数和目录版本。 |
 | `workflow_node_update` | `workspace_id`、`node_id`、`patch` | 更新属性。网关分组切换和参数编辑按[选择规则](../../docs/contracts/canvas-generation.md#选择和素材)执行。更换起始图时，先用 `workflow_snapshot` 的 `include_nodes=true` 读取当前绑定，再单独传入 `patch.swap_reference_images`。`slot` 为有序参考图卡槽名称，`first_edge_id` 和 `second_edge_id` 分别为当前起始图与待交换图片的连线 ID |
 
@@ -83,11 +84,11 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 
 ## 执行引擎（M3）
 
-- **调度**：Gxgen ExecutionScheduler 全量移植（TypeScript strict 化，算法语义不变）——Kahn 拓扑分层、maxParallel 并行节流（默认 3，读工作区 settings）、Promise 挂起式暂停/恢复、取消（含在途任务 abort）、单步模式、500ms 防抖 DAG 状态落盘
+- **调度**：Gxgen ExecutionScheduler 全量移植（TypeScript strict 化，算法语义不变）——Kahn 拓扑分层、maxParallel 并行节流（默认 4，可在 1 到 16 之间配置，读工作区 settings 或单次请求覆盖）、Promise 挂起式暂停/恢复、取消（含在途任务 abort）、单步模式、500ms 防抖 DAG 状态落盘
 - **协议**：11 种 SSE 事件（execution_start / node_start / node_progress / node_complete / node_error / node_skipped / execution_paused / execution_resumed / execution_complete / execution_error / execution_cancelled），与 Gxgen 前端协议逐字段对齐；事件带回放缓冲（迟订阅也能拿到完整序列）
 - **断点恢复**：执行记录与 DAG 状态持久化到 `$DSH_HOME/omnimux/workflow/executions/<id>/`（execution.json + dag-state.json，原子写）；宿主重挂载时自动恢复（fromPersistedState），暂停的执行保持暂停等待手动恢复，崩溃时在途节点自动回置 pending
 - **HTTP API**（`/omnimux-workflow/*` 为 canonical 前缀，legacy `/dsh-workflow/*` 全量别名兼容）：
-  - `POST /omnimux-workflow/api/workspaces/:id/executions` `{mode: 'full'|'subset', nodeIds?}`
+  - `POST /omnimux-workflow/api/workspaces/:id/executions` `{mode: 'full'|'subset', nodeIds?, maxParallel? | max_parallel?}`（1 到 16 整数）
   - `GET  .../executions`（列表）/ `GET .../executions/:execId`（状态快照）
   - `POST .../executions/:execId/pause | resume | cancel`
   - `GET .../executions/:execId/events`（SSE，text/event-stream）
@@ -130,8 +131,8 @@ npm run build      # 显式重建：dist/index.js、lib/client.js、lib/canvas.j
 
 ### 并发与限流
 
-- 节点级并发：工作区 `settings.maxParallel`（=1 串行，N>1 批量，M3 既有行为，真实网关下不变）
-- **seam 级并发上限**：对 hub 的在途请求数上限，默认保守 **2**，`OMNIMUX_WORKFLOW_MAX_SEAM_CONCURRENCY` 或 `mountWorkflowHost({ seamConcurrency })` 可调——宽 DAG 不容易触发 hub 侧限流
+- 节点级并发：工作区 `settings.maxParallel`（默认 4，1 到 16 整数；=1 串行，N>1 批量；可通过 `workflow_create`、`workflow_run` 或 `POST /executions` 的 `max_parallel`/`maxParallel` 设置）
+- **seam 级并发池与 429 退避**：默认将短生命周期任务提交（`submitSemaphore`，默认 `6`，`OMNIMUX_WORKFLOW_MAX_SEAM_SUBMIT_CONCURRENCY` 可调）与长耗时模态等待/对账池解耦（默认 `image: 6`、`video: 4`、`audio: 4`、`text: 6`，`OMNIMUX_WORKFLOW_MAX_SEAM_CONCURRENCY_{IMAGE,VIDEO,AUDIO,TEXT}` 可调），防止慢视频阻塞生图/音频支路。若显式设置 `OMNIMUX_WORKFLOW_MAX_SEAM_CONCURRENCY` 或 `mountWorkflowHost({ seamConcurrency })`，则退回单一全局信号量覆盖全部分类。捕获瞬态 HTTP 429 限流时（排除 `quota-exceeded` 及非 429 状态），会在睡眠前先释放信号量槽位，按 `Retry-After` 或指数抖动最多重试 3 次，且全链路响应 `AbortSignal` 中止不泄漏槽位。
 - 组/子集执行：右键选中多个节点 →「**执行选中节点（含上游）**」；右键单节点 →「**执行此节点（含上游）**」（subset 模式，见[执行范围规则](../../docs/contracts/canvas-generation.md#执行和恢复)）
 
 ### 错误处理

@@ -203,7 +203,12 @@ export {
   createOmnimuxSeamClient,
   SeamGatewayError,
   SEAM_CONCURRENCY_ENV,
+  SEAM_SUBMIT_CONCURRENCY_ENV,
+  SEAM_MODALITY_CONCURRENCY_ENV,
   DEFAULT_SEAM_CONCURRENCY,
+  DEFAULT_SUBMIT_CONCURRENCY,
+  DEFAULT_MODALITY_CONCURRENCY,
+  DEFAULT_RATE_LIMIT_MAX_RETRIES,
 } from './workflow/seam/omnimuxGateway';
 export {
   assembleGateway,

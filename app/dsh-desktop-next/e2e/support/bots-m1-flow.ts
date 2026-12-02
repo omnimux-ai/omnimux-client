@@ -219,7 +219,7 @@ async function navigateToPluginsPage(page: Page): Promise<void> {
 
   const pluginsMenuItem = page
     .locator('[role="menu"] [role="menuitem"], #omnimux-nav-rail-more-menu [role="menuitem"]')
-    .filter({ hasText: /^(?:浏览更多插件|插件|Browse more plugins|Plugins)$/iu })
+    .filter({ hasText: /^(?:浏览更多插件|插件|Browse (?:more|other) plugins|Plugins)$/iu })
     .first()
   await pluginsMenuItem.waitFor({ state: 'visible', timeout: 10_000 })
   await pluginsMenuItem.click()
@@ -298,7 +298,7 @@ async function ensureLeftSidebarVisible(page: Page): Promise<void> {
   await tree.waitFor({ state: 'visible', timeout: 10_000 })
 }
 
-async function ensureBotInspectorOpen(page: Page, expectedTitle?: string): Promise<Locator> {
+async function ensureBotInspectorOpen(page: Page, expectedTitle?: string | RegExp): Promise<Locator> {
   const base = expectedTitle
     ? page.locator('.omx-bot-inspector >> visible=true').filter({ hasText: expectedTitle })
     : page.locator('.omx-bot-inspector >> visible=true')
@@ -306,7 +306,7 @@ async function ensureBotInspectorOpen(page: Page, expectedTitle?: string): Promi
   if ((await inspector.count()) > 0 && (await inspector.isVisible())) {
     return inspector
   }
-  const detailsBtn = page.locator('button[aria-label="Bot 详情"]').first()
+  const detailsBtn = page.locator('button[aria-label="Bot 详情"], button[aria-label="Bot details"]').first()
   await detailsBtn.waitFor({ state: 'visible', timeout: 15_000 })
   await detailsBtn.click()
   await inspector.waitFor({ state: 'visible', timeout: 15_000 })
@@ -534,8 +534,8 @@ export async function runBotsM1ParityFlow(
 
   const onboardCard = session.page.locator('.omx-bot-onboard-card')
   await onboardCard.waitFor({ state: 'visible', timeout: 15_000 })
-  const createDefaultMainBtn = onboardCard.locator('button', { hasText: '创建默认主 Bot' })
-  const customCreateBtn = onboardCard.locator('button', { hasText: '自定义创建' })
+  const createDefaultMainBtn = onboardCard.locator('button', { hasText: /^(?:创建默认主 Bot|Create default Main Bot)$/u })
+  const customCreateBtn = onboardCard.locator('button', { hasText: /^(?:自定义创建|Custom create)$/u })
   await createDefaultMainBtn.waitFor({ state: 'visible', timeout: 10_000 })
   await customCreateBtn.waitFor({ state: 'visible', timeout: 10_000 })
   await recordStep(
@@ -546,9 +546,9 @@ export async function runBotsM1ParityFlow(
   )
 
   await createDefaultMainBtn.click()
-  const mainBotRow = session.page.locator('.omx-bots-tree .omx-bot-session', { hasText: '主助理' }).first()
+  const mainBotRow = session.page.locator('.omx-bots-tree .omx-bot-session', { hasText: /(?:主助理|Coordinator)/u }).first()
   await mainBotRow.waitFor({ state: 'visible', timeout: 20_000 })
-  const mainBadge = session.page.locator('.omx-bots-tree .omx-bot-main-badge', { hasText: '主 Bot' }).first()
+  const mainBadge = session.page.locator('.omx-bots-tree .omx-bot-main-badge', { hasText: /^(?:主 Bot|Main)$/u }).first()
   await mainBadge.waitFor({ state: 'visible', timeout: 10_000 })
 
   // Verify Main Bot composer did NOT receive the project draft, then test bidirectional draft isolation.
@@ -571,8 +571,14 @@ export async function runBotsM1ParityFlow(
   await session.page.waitForTimeout(200)
   assert.equal(await readComposerText(session.page), mainBotDraft, 'Main Bot draft must remain intact across switch')
 
-  const mainInspector = await ensureBotInspectorOpen(session.page, '主助理')
-  const expectedTabs = ['概览', '任务', '记忆', '分段', '设置']
+  const mainInspector = await ensureBotInspectorOpen(session.page, /(?:主助理|Coordinator)/u)
+  const expectedTabs = [
+    /^(?:概览|Overview)/u,
+    /^(?:任务|Tasks)/u,
+    /^(?:记忆|Memory)/u,
+    /^(?:分段|Parts)/u,
+    /^(?:设置|Settings)/u,
+  ]
   for (const label of expectedTabs) {
     await mainInspector.locator('[role="tab"]', { hasText: label }).waitFor({ state: 'visible', timeout: 10_000 })
   }
@@ -671,9 +677,9 @@ export async function runBotsM1ParityFlow(
 
   // Phase 4 (AC-5): C16 model switch + workspace-write + BotFormModal edit + extraDirs auto-approval write + ConfirmModal delete
   const plannerInspector = await ensureBotInspectorOpen(session.page, '策划编辑')
-  await plannerInspector.locator('[role="tab"]', { hasText: '设置' }).click()
-  await selectDropdownOption(session.page, plannerInspector.locator('button[aria-label="模型"]'), /gpt-5\.6-sol/iu)
-  await selectDropdownOption(session.page, plannerInspector.locator('button[aria-label="权限预设"]'), /workspace-write/iu)
+  await plannerInspector.locator('[role="tab"]', { hasText: /^(?:设置|Settings)/u }).click()
+  await selectDropdownOption(session.page, plannerInspector.locator('button[aria-label="模型"], button[aria-label="Model"]'), /gpt-5\.6-sol/iu)
+  await selectDropdownOption(session.page, plannerInspector.locator('button[aria-label="权限预设"], button[aria-label="Permission preset"]'), /workspace-write/iu)
   await session.page.waitForTimeout(300)
 
   const snapshotAfterModel = await fetchBotsSnapshot(session.page)
@@ -723,7 +729,7 @@ export async function runBotsM1ParityFlow(
   await ensureLeftSidebarVisible(session.page)
   await plannerRow.click()
   const plannerEditInspector = await ensureBotInspectorOpen(session.page, '策划编辑')
-  await plannerEditInspector.locator('button[aria-label="编辑 Bot"]').click()
+  await plannerEditInspector.locator('button[aria-label="编辑 Bot"], button[aria-label="Edit bot"]').click()
 
   const editDialog = session.page.locator('[role="dialog"]').last()
   await editDialog.waitFor({ state: 'visible', timeout: 10_000 })
@@ -732,16 +738,16 @@ export async function runBotsM1ParityFlow(
   mkdirSync(extraDir, { recursive: true })
   const extraTargetFile = join(extraDir, 'deliverable.md')
 
-  const roleInput = editDialog.locator('input[placeholder="例如 主编、编导"]')
+  const roleInput = editDialog.locator('input[placeholder="例如 主编、编导"], input[placeholder="e.g. Lead, Editor"]')
   await roleInput.fill('首席策划')
-  const extraDirInput = editDialog.locator('input[aria-label="附加可读目录"]')
+  const extraDirInput = editDialog.locator('input[aria-label="附加可读目录"], input[aria-label="Extra directories"]')
   await extraDirInput.fill(extraDir)
-  await editDialog.locator('button', { hasText: '添加目录' }).click()
+  await editDialog.locator('button', { hasText: /^(?:添加目录|Add folder)$/u }).click()
   await editDialog.locator('.omx-bot-dir-chip', { hasText: extraDir }).waitFor({ state: 'visible', timeout: 5_000 })
-  await editDialog.locator('button[type="submit"]', { hasText: '保存' }).click()
+  await editDialog.locator('button[type="submit"]', { hasText: /^(?:保存|Save)$/u }).click()
   await editDialog.waitFor({ state: 'hidden', timeout: 15_000 })
 
-  await plannerEditInspector.locator('[role="tab"]', { hasText: '概览' }).click()
+  await plannerEditInspector.locator('[role="tab"]', { hasText: /^(?:概览|Overview)/u }).click()
   await plannerEditInspector.locator('text=首席策划').first().waitFor({ state: 'visible', timeout: 10_000 })
   await plannerEditInspector.locator('dd', { hasText: extraDir }).first().waitFor({ state: 'visible', timeout: 10_000 })
 
@@ -790,19 +796,23 @@ export async function runBotsM1ParityFlow(
   // Main Bot delete guard + ConfirmModal delete of specialist
   await ensureLeftSidebarVisible(session.page)
   await mainBotRow.click()
-  const mainDeleteInspector = await ensureBotInspectorOpen(session.page, '主助理')
-  const mainDeleteBtn = mainDeleteInspector.locator('button[aria-label="删除 Bot"]')
+  const mainDeleteInspector = await ensureBotInspectorOpen(session.page, /(?:主助理|Coordinator)/u)
+  const mainDeleteBtn = mainDeleteInspector.locator('button[aria-label="删除 Bot"], button[aria-label="Delete bot"]')
   assert.equal(await mainDeleteBtn.isDisabled(), true, 'Main Bot delete must be guarded while non-private specialists exist')
 
   const deletedSpecialistName = '质检员'
   await ensureLeftSidebarVisible(session.page)
   await sectionBlock.locator('.omx-bot-session', { hasText: deletedSpecialistName }).first().click()
   const deleteInspector = await ensureBotInspectorOpen(session.page, deletedSpecialistName)
-  await deleteInspector.locator('button[aria-label="删除 Bot"]').click()
+  await deleteInspector.locator('button[aria-label="删除 Bot"], button[aria-label="Delete bot"]').click()
 
-  const confirmDialog = session.page.locator('[role="dialog"]', { hasText: `删除 Bot「${deletedSpecialistName}」` }).last()
+  const confirmDialog = session.page
+    .locator('[role="dialog"]', {
+      hasText: new RegExp(`(?:删除 Bot「${deletedSpecialistName}」|Delete bot "${deletedSpecialistName}"\\?)`, 'u'),
+    })
+    .last()
   await confirmDialog.waitFor({ state: 'visible', timeout: 10_000 })
-  await confirmDialog.locator('button', { hasText: '删除 Bot' }).click()
+  await confirmDialog.locator('button', { hasText: /^(?:删除 Bot|Delete bot)$/u }).click()
   await confirmDialog.waitFor({ state: 'hidden', timeout: 15_000 })
   await session.page.waitForFunction(
     deleted => !Array.from(document.querySelectorAll('.omx-bots-tree .omx-bot-session')).some(el => (el.textContent ?? '').includes(deleted)),
@@ -820,7 +830,7 @@ export async function runBotsM1ParityFlow(
   await ensureLeftSidebarVisible(session.page)
   const directorRow = sectionBlock.locator('.omx-bot-session', { hasText: '视觉导演' }).first()
   const directorLine = directorRow.locator('..')
-  await directorLine.locator('button[aria-label="新建任务"]').click()
+  await directorLine.locator('button[aria-label="新建任务"], button[aria-label="New task"]').click()
   const taskDialog = session.page.locator('[role="dialog"]').last()
   await taskDialog.waitFor({ state: 'visible', timeout: 10_000 })
   await taskDialog.locator('input').first().fill('TASK_HIDDEN_AC2')
@@ -853,7 +863,7 @@ export async function runBotsM1ParityFlow(
       return leaked
     },
     {
-      botNames: ['主助理', '策划编辑', '视觉导演', '分镜师', 'TASK_HIDDEN_AC2'],
+      botNames: ['主助理', 'Coordinator', '策划编辑', '视觉导演', '分镜师', 'TASK_HIDDEN_AC2'],
       ownedIds: snapshotBeforeSearch.ownedSessionIds,
     },
   )
@@ -960,11 +970,11 @@ export async function runBotsM1ParityFlow(
 
     // Open BotFormModal and Model DropdownSelect menu
     await ensureLeftSidebarVisible(session.page)
-    await session.page.locator('.omx-bots-tree button[aria-label="新建 Bot"]').click()
+    await session.page.locator('.omx-bots-tree button[aria-label="新建 Bot"], .omx-bots-tree button[aria-label="New bot"]').click()
     const modal = session.page.locator('[role="dialog"]').last()
     await modal.waitFor({ state: 'visible', timeout: 10_000 })
 
-    const modelTrigger = modal.locator('button[aria-label="模型"]').first()
+    const modelTrigger = modal.locator('button[aria-label="模型"], button[aria-label="Model"]').first()
     await modelTrigger.click()
     const openMenu = session.page.locator('[role="menu"]').last()
     await openMenu.waitFor({ state: 'visible', timeout: 10_000 })

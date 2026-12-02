@@ -19,6 +19,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { DEFAULT_MAX_PARALLEL } from '../../shared/canvasTypes.ts';
 import {
   ExecutionStatus,
   type NodeStateSnapshot,
@@ -127,7 +128,7 @@ export function loadExecutionRecord(
     nodeOutputs: raw.nodeOutputs ?? {},
     mediaAssets: raw.mediaAssets ?? {},
     breakpoints: raw.breakpoints ?? [],
-    maxParallel: raw.maxParallel ?? 3,
+    maxParallel: raw.maxParallel ?? DEFAULT_MAX_PARALLEL,
     nodes: raw.nodes,
     edges: raw.edges ?? [],
     progress: raw.progress ?? { total: raw.nodes.length, completed: 0, percentage: 0 },

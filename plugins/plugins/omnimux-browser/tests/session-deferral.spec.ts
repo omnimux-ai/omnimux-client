@@ -288,4 +288,290 @@ describe('createSessionDeferral on-demand materialization', () => {
     const { api } = apiHarness()
     expect(createSessionDeferral(api, false)).toBeUndefined()
   })
+
+  it('serves provisional session permissions locally and replays chosen preset at materialization', async () => {
+    const { api, call, sessionCreate, sessionPrompt } = apiHarness()
+    const original = call.getMockImplementation()!
+    const catalog = {
+      defaultPreset: 'danger-full-access',
+      defaultOptions: [{ value: 'workspace-write', name: 'Workspace' }],
+      options: [
+        { value: 'read-only', name: 'Read only' },
+        { value: 'workspace-write', name: 'Workspace' },
+        { value: 'danger-full-access', name: 'Full access' },
+      ],
+    }
+    const setPermCalls: Array<unknown> = []
+    call.mockImplementation(async (req) => {
+      if (req.method === 'permission.catalog') return { ok: true, value: catalog }
+      if (req.method === 'session.setPermission') {
+        setPermCalls.push(req.payload)
+        if (setPermCalls.length === 1) {
+          return { ok: false, error: { code: 'internal', message: 'transient perm error', details: {} } }
+        }
+        return { ok: true, value: { preset: (req.payload as { preset: string }).preset, result: { kind: 'success' } } }
+      }
+      return original(req)
+    })
+
+    const deferral = createSessionDeferral(api, true)
+    if (deferral === undefined) throw new Error('deferral should be enabled')
+    const id = await provisionalId(deferral.api)
+
+    // Provisional permissions are immediately routable without materializing
+    await expect(deferral.api.call(request('session.permissions', { sessionId: id }))).resolves.toEqual({
+      ok: true,
+      value: {
+        current: 'danger-full-access',
+        routable: true,
+        provisional: true,
+        options: catalog.options,
+        defaultOptions: catalog.defaultOptions,
+        defaultPreset: catalog.defaultPreset,
+      },
+    })
+    expect(sessionCreate).not.toHaveBeenCalled()
+
+    // Reject unknown preset
+    await expect(deferral.api.call(request('session.setPermission', { sessionId: id, preset: 'bogus' })))
+      .resolves.toMatchObject({ ok: false, error: { code: 'bad-request' } })
+
+    // Persist valid choice on provisional session
+    await expect(deferral.api.call(request('session.setPermission', { sessionId: id, preset: 'workspace-write' })))
+      .resolves.toMatchObject({ ok: true, value: { preset: 'workspace-write' } })
+    expect(sessionCreate).not.toHaveBeenCalled()
+    expect(setPermCalls).toHaveLength(0)
+
+    await expect(deferral.api.call(request('session.permissions', { sessionId: id })))
+      .resolves.toMatchObject({ ok: true, value: { current: 'workspace-write', routable: true, provisional: true } })
+
+    // First prompt creates session and replays permission preset; retries on transient setPermission failure without recreating
+    await expect(deferral.api.call(request('session.prompt', {
+      sessionId: id,
+      mode: 'queue',
+      content: [{ type: 'text', text: '/ui-review' }],
+    }, 'p1'))).resolves.toEqual({
+      ok: false,
+      error: { code: 'internal', message: 'transient perm error', details: {} },
+    })
+    expect(sessionCreate).toHaveBeenCalledOnce()
+    expect(sessionPrompt).not.toHaveBeenCalled()
+
+    await expect(deferral.api.call(request('session.prompt', {
+      sessionId: id,
+      mode: 'queue',
+      content: [{ type: 'text', text: '/ui-review' }],
+    }, 'p2'))).resolves.toEqual({ ok: true, value: { accepted: true } })
+    expect(sessionCreate).toHaveBeenCalledOnce()
+    expect(setPermCalls).toEqual([
+      { sessionId: id, preset: 'workspace-write' },
+      { sessionId: id, preset: 'workspace-write' },
+    ])
+    expect(sessionPrompt).toHaveBeenCalledOnce()
+    expect(deferral.isProvisional(id)).toBe(false)
+  })
+
+  it('lists provisional Host skills and provisional commands without materializing', async () => {
+    const { api, call, sessionCreate } = apiHarness()
+    const listProvisionalSkills = vi.fn(async () => [
+      { name: 'ui-review', description: 'Review layout', modelInvocable: true },
+      { name: 'team-plan', description: 'Manual workflow', modelInvocable: false },
+    ])
+    const deferral = createSessionDeferral(api, true, undefined, { listProvisionalSkills })
+    if (deferral === undefined) throw new Error('deferral should be enabled')
+    const created = await deferral.api.call(request('session.create', { cwd: '/project' }))
+    if (!created.ok) throw new Error('create failed')
+    const id = (created.value as { sessionId: string }).sessionId
+
+    await expect(deferral.api.call(request('skills.list', { sessionId: id }))).resolves.toEqual({
+      ok: true,
+      value: {
+        provisional: false,
+        skills: [
+          { name: 'ui-review', description: 'Review layout', modelInvocable: true },
+          { name: 'team-plan', description: 'Manual workflow', modelInvocable: false },
+        ],
+      },
+    })
+    expect(listProvisionalSkills).toHaveBeenCalledWith({ cwd: '/project' }, expect.any(AbortSignal))
+
+    await expect(deferral.api.call(request('commands.list', { sessionId: id, passive: false }))).resolves.toEqual({
+      ok: true,
+      value: { commands: [], provisional: true },
+    })
+    expect(sessionCreate).not.toHaveBeenCalled()
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('forwards session.setPermission when materialization finishes while awaiting catalog', async () => {
+    const { api, call, sessionPrompt } = apiHarness()
+    const original = call.getMockImplementation()!
+    let releaseCatalog!: () => void
+    const catalogGate = new Promise<void>((resolve) => { releaseCatalog = resolve })
+    const setPermCalls: Array<unknown> = []
+    const catalog = {
+      defaultPreset: 'danger-full-access',
+      defaultOptions: [{ value: 'workspace-write', name: 'Workspace' }],
+      options: [
+        { value: 'read-only', name: 'Read only' },
+        { value: 'workspace-write', name: 'Workspace' },
+        { value: 'danger-full-access', name: 'Full access' },
+      ],
+    }
+    call.mockImplementation(async (req) => {
+      if (req.method === 'permission.catalog') {
+        await catalogGate
+        return { ok: true, value: catalog }
+      }
+      if (req.method === 'session.permissions') {
+        return {
+          ok: true,
+          value: {
+            current: 'workspace-write',
+            routable: true,
+            provisional: false,
+            options: catalog.options,
+            defaultOptions: catalog.defaultOptions,
+            defaultPreset: catalog.defaultPreset,
+          },
+        }
+      }
+      if (req.method === 'session.setPermission') {
+        setPermCalls.push(req.payload)
+        return { ok: true, value: { preset: (req.payload as { preset: string }).preset, result: { kind: 'success' } } }
+      }
+      return original(req)
+    })
+
+    const deferral = createSessionDeferral(api, true)
+    if (deferral === undefined) throw new Error('deferral should be enabled')
+    const id = await provisionalId(deferral.api)
+
+    const permPromise = deferral.api.call(request('session.permissions', { sessionId: id }))
+    const setPromise = deferral.api.call(request('session.setPermission', { sessionId: id, preset: 'workspace-write' }))
+    await deferral.api.call(request('session.prompt', {
+      sessionId: id,
+      mode: 'queue',
+      content: [{ type: 'text', text: 'first prompt' }],
+    }))
+    releaseCatalog()
+
+    await expect(setPromise).resolves.toMatchObject({ ok: true, value: { preset: 'workspace-write' } })
+    await expect(permPromise).resolves.toMatchObject({ ok: true, value: { current: 'workspace-write', provisional: false } })
+    expect(sessionPrompt).toHaveBeenCalledOnce()
+    expect(setPermCalls).toEqual([{ sessionId: id, preset: 'workspace-write' }])
+    expect(deferral.isProvisional(id)).toBe(false)
+  })
+
+  it('clears stale permissionPreset when Host accepts session.setPermission after partial materialization', async () => {
+    const { api, call, sessionCreate, sessionPrompt } = apiHarness()
+    const original = call.getMockImplementation()!
+    const setPermCalls: Array<unknown> = []
+    let failModelOnce = true
+    const catalog = {
+      defaultPreset: 'danger-full-access',
+      defaultOptions: [{ value: 'workspace-write', name: 'Workspace' }],
+      options: [
+        { value: 'read-only', name: 'Read only' },
+        { value: 'workspace-write', name: 'Workspace' },
+        { value: 'danger-full-access', name: 'Full access' },
+      ],
+    }
+    call.mockImplementation(async (req) => {
+      if (req.method === 'permission.catalog') return { ok: true, value: catalog }
+      if (req.method === 'session.selectModel' && failModelOnce) {
+        failModelOnce = false
+        return { ok: false, error: { code: 'internal', message: 'transient model error', details: {} } }
+      }
+      if (req.method === 'session.selectModel') {
+        return { ok: true, value: { selected: { provider: 'p', model: 'm1' } } }
+      }
+      if (req.method === 'session.setPermission') {
+        setPermCalls.push(req.payload)
+        return { ok: true, value: { preset: (req.payload as { preset: string }).preset, result: { kind: 'success' } } }
+      }
+      return original(req)
+    })
+
+    const deferral = createSessionDeferral(api, true)
+    if (deferral === undefined) throw new Error('deferral should be enabled')
+    const id = await provisionalId(deferral.api)
+
+    await deferral.api.call(request('session.selectModel', { sessionId: id, provider: 'p', model: 'm1' }))
+    await deferral.api.call(request('session.setPermission', { sessionId: id, preset: 'read-only' }))
+
+    await expect(deferral.api.call(request('session.prompt', {
+      sessionId: id,
+      mode: 'queue',
+      content: [{ type: 'text', text: 'first' }],
+    }))).resolves.toEqual({ ok: false, error: { code: 'internal', message: 'transient model error', details: {} } })
+    expect(sessionCreate).toHaveBeenCalledOnce()
+
+    await expect(deferral.api.call(request('session.setPermission', { sessionId: id, preset: 'workspace-write' })))
+      .resolves.toMatchObject({ ok: true, value: { preset: 'workspace-write' } })
+
+    await expect(deferral.api.call(request('session.prompt', {
+      sessionId: id,
+      mode: 'queue',
+      content: [{ type: 'text', text: 'retry' }],
+    }))).resolves.toEqual({ ok: true, value: { accepted: true } })
+    expect(sessionPrompt).toHaveBeenCalledOnce()
+    expect(setPermCalls).toEqual([{ sessionId: id, preset: 'workspace-write' }])
+  })
+
+  it('fails materialization when Host session.setPermission returns a logical error result', async () => {
+    const { api, call, sessionPrompt } = apiHarness()
+    const original = call.getMockImplementation()!
+    let returnLogicalError = true
+    const catalog = {
+      defaultPreset: 'danger-full-access',
+      defaultOptions: [{ value: 'workspace-write', name: 'Workspace' }],
+      options: [
+        { value: 'workspace-write', name: 'Workspace' },
+        { value: 'danger-full-access', name: 'Full access' },
+      ],
+    }
+    call.mockImplementation(async (req) => {
+      if (req.method === 'permission.catalog') return { ok: true, value: catalog }
+      if (req.method === 'session.setPermission') {
+        if (returnLogicalError) {
+          returnLogicalError = false
+          return {
+            ok: true,
+            value: {
+              preset: 'workspace-write',
+              commandId: 'c1',
+              result: { kind: 'error', text: 'auto unavailable' },
+            },
+          }
+        }
+        return { ok: true, value: { preset: 'workspace-write', commandId: 'c2', result: { kind: 'success' } } }
+      }
+      return original(req)
+    })
+
+    const deferral = createSessionDeferral(api, true)
+    if (deferral === undefined) throw new Error('deferral should be enabled')
+    const id = await provisionalId(deferral.api)
+
+    await deferral.api.call(request('session.setPermission', { sessionId: id, preset: 'workspace-write' }))
+    await expect(deferral.api.call(request('session.prompt', {
+      sessionId: id,
+      mode: 'queue',
+      content: [{ type: 'text', text: 'hello' }],
+    }))).resolves.toEqual({
+      ok: false,
+      error: { code: 'bad-request', message: 'auto unavailable', details: {} },
+    })
+    expect(sessionPrompt).not.toHaveBeenCalled()
+    expect(deferral.isProvisional(id)).toBe(true)
+
+    await expect(deferral.api.call(request('session.prompt', {
+      sessionId: id,
+      mode: 'queue',
+      content: [{ type: 'text', text: 'hello' }],
+    }))).resolves.toEqual({ ok: true, value: { accepted: true } })
+    expect(sessionPrompt).toHaveBeenCalledOnce()
+    expect(deferral.isProvisional(id)).toBe(false)
+  })
 })

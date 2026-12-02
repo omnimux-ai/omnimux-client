@@ -6,6 +6,7 @@
 import { resolveTableAbsPath, TablePathError } from '../storage/tablePath.ts';
 import { mutateWorkspaceGraph } from '../graph/GraphMutator.ts';
 import { createMaterialNode } from '../../shared/graph/nodeFactory.ts';
+import { isValidMaxParallel } from '../../shared/canvasTypes.ts';
 import { resolveNodeKind, type MaterialType, type MaterialTool } from '../../shared/graph/materialNode.ts';
 import type { CanvasInputMutation } from '../../shared/graph/canvasInputMutationGateway.ts';
 import type { CapabilityCatalog } from '../../shared/api.ts';
@@ -244,11 +245,23 @@ export function createWorkflowCreateTool(deps: WorkflowAgentDeps): AgentToolSpec
         type: 'string',
         description: 'Workspace name (max 200 chars; default 未命名工作流)',
       },
+      max_parallel: {
+        type: 'integer',
+        description: 'Optional max parallel node executions (integer 1-16, default 4)',
+      },
     }),
     output: jsonOut,
     async execute(args, exec?: unknown) {
+      if (args.max_parallel !== undefined && !isValidMaxParallel(args.max_parallel)) {
+        return errorBody('invalid-args', 'max_parallel must be an integer between 1 and 16');
+      }
       try {
-        const workspace = store.create(readString(args, 'name'));
+        const maxParallel = args.max_parallel as number | undefined;
+        const workspace = store.create(
+          readString(args, 'name'),
+          undefined,
+          maxParallel !== undefined ? { maxParallel } : undefined,
+        );
         // Issue #2104：画布诞生即登记工作区项目，否则项目页看不到它。
         const sessionContext = extractSessionContext(exec);
         await bindCanvasWorkspaceProject(deps, workspace.id, workspace.name, sessionContext);
