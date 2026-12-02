@@ -31,6 +31,7 @@ import type { ResolveExecutionProjectFile } from './executionMediaSource.ts';
 import type { CapabilityCatalog } from '../../shared/api.ts';
 import { createWorkflowLogger } from './logger.ts';
 import type { PublishPlan } from '../../canvas/editor/components/publish/publishTypes.ts';
+import { DEFAULT_MAX_PARALLEL } from '../../shared/canvasTypes.ts';
 
 const logger = createWorkflowLogger('HeadlessExecutionSeam');
 
@@ -263,7 +264,7 @@ export function createHeadlessExecutionSeam(deps: HeadlessExecutionSeamDeps): He
       // 1. Resolve workflow graph (Fail-Closed: Never fallback to empty graph or mock data!)
       let rawNodes: Array<{ id: string; type?: string; data?: Record<string, unknown>; [key: string]: unknown }> = [];
       let rawEdges: Array<{ id?: string; source: string; target: string; data?: Record<string, unknown>; targetHandle?: string | null; [key: string]: unknown }> = [];
-      let maxParallel = 3;
+      let maxParallel = DEFAULT_MAX_PARALLEL;
 
       if (params.snapshot && Array.isArray(params.snapshot.nodes)) {
         rawNodes = structuredClone(params.snapshot.nodes);

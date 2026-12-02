@@ -18,6 +18,7 @@
  */
 
 import { cloneJson, isFiniteNumber, isPlainObject } from './structure.ts';
+import { DEFAULT_MAX_PARALLEL } from '../canvasTypes.ts';
 
 export const OMNIMUX_WORKFLOW_FILE_KIND = 'omnimux-workflow' as const;
 export const OMNIMUX_WORKFLOW_FILE_VERSION = 1 as const;
@@ -92,7 +93,7 @@ export type WorkflowFileParseResult =
   | { ok: true; file: OmnimuxWorkflowFile }
   | { ok: false; error: WorkflowFileError };
 
-const DEFAULT_SETTINGS: WorkflowFileSettings = { maxParallel: 3, failStrategy: 'fail-fast' };
+const DEFAULT_SETTINGS: WorkflowFileSettings = { maxParallel: DEFAULT_MAX_PARALLEL, failStrategy: 'fail-fast' };
 
 const RUNTIME_NODE_KEYS = [
   'selected', 'dragging', 'resizing', 'measured', 'handles', 'internals',

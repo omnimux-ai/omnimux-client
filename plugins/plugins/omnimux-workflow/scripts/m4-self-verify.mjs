@@ -11,7 +11,7 @@
  *   4. 回退路径：无 seam → mock 网关（static-stub 目录）；
  *      OMNIMUX_WORKFLOW_GATEWAY=mock 强制 mock；=omnimux 且无 seam →
  *      needs-provider 节点错误（不静默 mock）
- *   5. 并发上限：宽 DAG + maxParallel=8 下 seam 并发 ≤ 2（默认保守值）
+ *   5. 并发上限：宽 DAG + maxParallel=8 下 image 长轮询并发 ≤ 6（默认按模态池上限）
  *   6. 能力目录：source=omnimux + 真实模型 id（env 覆盖生效）
  *
  * Usage: node scripts/m4-self-verify.mjs   (exit 0 = all checks passed)
@@ -99,6 +99,8 @@ function createFakeHub(opts = {}) {
     polls: 0,
     concurrent: 0,
     maxConcurrent: 0,
+    pollConcurrent: 0,
+    maxPollConcurrent: 0,
     textCalls: 0,
   };
   const pollDelayMs = opts.pollDelayMs ?? 30;
@@ -110,11 +112,17 @@ function createFakeHub(opts = {}) {
       try {
         if (req.taskId) {
           state.polls += 1;
-          await sleep(pollDelayMs, req.signal);
-          if (opts.failPollWith) throw opts.failPollWith;
-          mkdirSync(dirname(req.dest), { recursive: true });
-          writeFileSync(req.dest, `fake-${capability}-${req.taskId}`);
-          return { mode: 'live', taskId: req.taskId, url: `https://cdn.test/${capability}/${req.taskId}` };
+          state.pollConcurrent += 1;
+          state.maxPollConcurrent = Math.max(state.maxPollConcurrent, state.pollConcurrent);
+          try {
+            await sleep(pollDelayMs, req.signal);
+            if (opts.failPollWith) throw opts.failPollWith;
+            mkdirSync(dirname(req.dest), { recursive: true });
+            writeFileSync(req.dest, `fake-${capability}-${req.taskId}`);
+            return { mode: 'live', taskId: req.taskId, url: `https://cdn.test/${capability}/${req.taskId}` };
+          } finally {
+            state.pollConcurrent -= 1;
+          }
         }
         state.submits += 1;
         if (opts.failSubmitWith) throw opts.failSubmitWith;
@@ -155,8 +163,13 @@ function mount(dir, { seamHub = null, gatewayMode, seamConcurrency, env = {} } =
       return () => {};
     },
   };
-  const ctx = { webServer };
-  if (seamHub) ctx.get = (name) => seamHub.seams[name];
+  const ctx = {
+    webServer,
+    get(name) {
+      if (name === 'connection') return { requestRejection: () => undefined };
+      return seamHub?.seams[name];
+    },
+  };
   const opts = {
     paths: {
       root: dir,
@@ -384,12 +397,12 @@ try {
     rmSync(join(dir, 'slow'), { recursive: true, force: true });
   }
 
-  // ---- 5. 并发上限（默认 2）----
+  // ---- 5. 并发上限（image 模态池默认 6）----
   const wideHub = createFakeHub({ pollDelayMs: 50 });
   const mountedWide = mount(join(dir, 'wide'), { seamHub: wideHub, env: {} });
   try {
     const wsWide = await createGraph(mountedWide.handler, {
-      nodes: ['a', 'b', 'c', 'd'].map((id) => materialNode(id, 'image')),
+      nodes: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => materialNode(id, 'image')),
       maxParallel: 8,
     });
     const execWide = await call(mountedWide.handler, {
@@ -403,9 +416,9 @@ try {
       'event: execution_complete',
     );
     check('5a. 宽 DAG（maxParallel=8）经 fake seam 全部完成', sseWide.ok);
-    check('5b. seam 并发被压到默认上限 2',
-      wideHub.state.maxConcurrent <= 2,
-      `maxConcurrent=${wideHub.state.maxConcurrent}`);
+    check('5b. image 长轮询并发被压到默认模态上限 6',
+      wideHub.state.maxPollConcurrent >= 3 && wideHub.state.maxPollConcurrent <= 6,
+      `maxPollConcurrent=${wideHub.state.maxPollConcurrent}`);
   } finally {
     mountedWide.dispose();
     rmSync(join(dir, 'wide'), { recursive: true, force: true });
