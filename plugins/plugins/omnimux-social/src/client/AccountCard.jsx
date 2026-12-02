@@ -45,7 +45,16 @@ export function AccountCard({
     <div
       className="omnimux-social-card omnimux-social-card-interactive"
       data-account-id={account.id}
+      role="button"
+      tabIndex={0}
+      aria-label={account.handle}
       onClick={() => onSelect(account)}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault()
+          onSelect(account)
+        }
+      }}
     >
       <div className="omnimux-social-card-head">
         <div className="omnimux-social-card-title">

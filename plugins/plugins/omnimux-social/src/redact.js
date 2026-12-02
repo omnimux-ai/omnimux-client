@@ -1,127 +1,220 @@
-const SECRET_KEYS = new Set([
+const SECRET_KEY_NAMES = new Set([
   'password',
-  'passphrase',
+  'passwd',
+  'pass',
   'secret',
-  'secretKey',
-  'secret_key',
-  'orgKey',
-  'orgKeyB64',
-  'org_key',
-  'wrapped_private_key',
-  'wrappedPrivateKeyB64',
-  'wrapped_ork',
-  'wrappedOrkB64',
   'token',
-  'session_token',
   'access_token',
+  'accesstoken',
   'refresh_token',
-  'cookie',
-  'cookies',
+  'refreshtoken',
+  'session_token',
+  'sessiontoken',
+  'lock_token',
+  'locktoken',
+  'challenge_token',
+  'challengetoken',
+  'totp',
+  'totp_code',
+  'totpcode',
+  'totp_secret',
+  'totpsecret',
+  'org_key',
+  'orgkey',
+  'org_key_b64',
+  'orgkeyb64',
+  'ork',
+  'org_root_key',
+  'orgrootkey',
+  'user_key',
+  'userkey',
+  'private_key',
+  'privatekey',
+  'secret_key',
+  'secretkey',
+  'profile_key',
+  'profilekey',
+  'cookie_key',
+  'cookiekey',
+  'os_crypt_key',
+  'oscryptkey',
+  'dek',
+  'bundle_key',
+  'bundlekey',
+  'wrapped_private_key',
+  'wrappedprivatekey',
+  'wrapped_ork',
+  'wrappedork',
+  'wrapped_dek',
+  'wrappeddek',
+  'wrapped_proxy_dek',
+  'wrappedproxydek',
+  'wrapped_cookie_key',
+  'wrappedcookiekey',
+  'proxy_credentials_enc',
+  'proxycredentialsenc',
+  'credentials_enc',
+  'credentialsenc',
   'authorization',
-  'Authorization',
 ])
 
-/**
- * @param {unknown} line
- * @returns {string}
- */
-export function redactLogLine(line) {
-  let out = String(line ?? '')
-  out = out.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[REDACTED]')
-  out = out.replace(/((?:socks5|https?):\/\/[^:\s/@]+:)([^@\s/]+)(@)/gi, '$1[REDACTED]$3')
-  out = out.replace(/("(?:password|token|secret|cookie|authorization|orgKeyB64|wrappedOrkB64|wrappedPrivateKeyB64)"\s*:\s*")([^"]*)(")/gi, '$1[REDACTED]$3')
-  return out
-}
+export const SECRET_VALUE_PATTERN =
+  /sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:https?|socks5h?|socks4a?):\/\/[^/\s:@"'`]+:(?!\*\*\*@)[^/\s@"'`]+@|(?:password|passwd|access_token|refresh_token|session_token|lock_token|rotate_url|api[_-]?key|client_secret|authorization|profile_key|cookie_key|org_root_key|private_key)\s*["']?\s*[:=]\s*["']?(?!\[REDACTED\])[A-Za-z0-9+/=._:-]{6,}/i
 
 /**
- * @param {unknown} value
- * @returns {boolean}
- */
-export function containsLeakedSecret(value) {
-  const text = typeof value === 'string' ? value : JSON.stringify(value)
-  if (!text) return false
-  if (/-----BEGIN (?:[A-Z ]+)?PRIVATE KEY-----/.test(text)) return true
-  if (/"orgKeyB64"\s*:\s*"[A-Za-z0-9+/=]{16,}"/.test(text)) return true
-  if (/"password"\s*:\s*"(?!\[REDACTED\])[^"]+"/.test(text)) return true
-  return false
-}
-
-/**
- * @param {unknown} input
- * @param {WeakSet<object>} [seen]
- * @returns {unknown}
- */
-export function redactAny(input, seen = new WeakSet()) {
-  if (input === null || input === undefined) return input
-  if (typeof input === 'string') return redactLogLine(input)
-  if (typeof input !== 'object') return input
-  if (Buffer.isBuffer(input) || input instanceof Uint8Array) return '[REDACTED_BYTES]'
-  if (seen.has(input)) return '[Circular]'
-  seen.add(input)
-  if (Array.isArray(input)) {
-    return input.map((item) => redactAny(item, seen))
-  }
-  const out = {}
-  for (const [key, val] of Object.entries(input)) {
-    if (SECRET_KEYS.has(key)) {
-      if (val !== null && val !== undefined && val !== '') {
-        out[key] = '[REDACTED]'
-      } else {
-        out[key] = null
-      }
-      continue
-    }
-    out[key] = redactAny(val, seen)
-  }
-  return out
-}
-
-/**
- * @param {object} profile
- * @returns {object}
- */
-export function redactProfile(profile) {
-  if (!profile || typeof profile !== 'object') return profile
-  const clean = redactAny(profile)
-  if (clean && typeof clean === 'object' && clean.proxy) {
-    clean.proxy = redactProxy(clean.proxy)
-  }
-  return clean
-}
-
-/**
- * @param {object} proxy
- * @returns {object}
- */
-export function redactProxy(proxy) {
-  if (!proxy || typeof proxy !== 'object') return proxy
-  const out = { ...proxy }
-  if (out.password) {
-    out.hasPassword = true
-    out.password = '[REDACTED]'
-  } else {
-    out.hasPassword = Boolean(out.hasPassword)
-    out.password = null
-  }
-  if (typeof out.rotate_url === 'string' && out.rotate_url) {
-    out.rotate_url = redactLogLine(out.rotate_url)
-  }
-  return out
-}
-
-/**
- * Lossless JSON normalization (preserving BigInt / Dates / stripping undefined).
- * @param {unknown} value
- * @returns {unknown}
+ * Recursively convert any value into lossless JSON (zero `undefined` properties,
+ * zero sparse array holes, no NaN/Infinity).
  */
 export function toLosslessJson(value) {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'boolean' || typeof value === 'string') return value
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null
+  }
   if (typeof value === 'bigint') return value.toString()
-  if (value === undefined || value === null || typeof value !== 'object') return value
-  if (Array.isArray(value)) return value.map((item) => toLosslessJson(item))
+  if (value instanceof Date) return value.toISOString()
+  if (Array.isArray(value)) {
+    const out = []
+    for (let i = 0; i < value.length; i += 1) {
+      const item = value[i]
+      out.push(item === undefined ? null : toLosslessJson(item))
+    }
+    return out
+  }
+  if (typeof value === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue
+      out[k] = toLosslessJson(v)
+    }
+    return out
+  }
+  return String(value)
+}
+
+/**
+ * Strip inline credentials from proxy URLs such as `socks5://user:pass@host:port`,
+ * `socks5h://`, `socks4://`, `socks4a://`, `http://`, or `https://`.
+ */
+export function redactUrlCredentials(raw) {
+  if (typeof raw !== 'string' || !raw) return ''
+  return raw.replace(
+    /(\b(?:https?|socks5h?|socks4a?):\/\/)([^/\s:@]+):([^/\s@]+)@/gi,
+    '$1$2:***@',
+  )
+}
+
+/**
+ * Redact a proxy record coming from `fury-agent` IPC or Team Server.
+ * Never exposes plaintext proxy `password`, inline URL password, or `rotate_url`.
+ */
+export function redactProxy(proxy) {
+  if (!proxy || typeof proxy !== 'object') return null
   const out = {}
-  for (const [k, v] of Object.entries(value)) {
-    if (v === undefined) continue
-    out[k] = toLosslessJson(v)
+  const hasPassword = Boolean(
+    (typeof proxy.password === 'string' && proxy.password.length > 0 && proxy.password !== '[REDACTED]') ||
+    proxy.has_password === true ||
+    proxy.hasPassword === true ||
+    (typeof proxy.url === 'string' && /:[^/\s@]+@/.test(proxy.url)) ||
+    (typeof proxy.endpoint === 'string' && /:[^/\s@]+@/.test(proxy.endpoint)) ||
+    (typeof proxy.server === 'string' && /:[^/\s@]+@/.test(proxy.server)),
+  )
+  const hasRotateUrl = Boolean(
+    (typeof proxy.rotate_url === 'string' && proxy.rotate_url.length > 0) ||
+    (typeof proxy.rotateUrl === 'string' && proxy.rotateUrl.length > 0) ||
+    proxy.has_rotate_url === true ||
+    proxy.hasRotateUrl === true,
+  )
+  for (const [key, value] of Object.entries(proxy)) {
+    if (value === undefined) continue
+    const lower = key.toLowerCase()
+    if (SECRET_KEY_NAMES.has(lower)) continue
+    if (lower === 'rotate_url' || lower === 'rotateurl') continue
+    out[key] = redactAny(value)
+  }
+  out.hasPassword = hasPassword
+  out.hasRotateUrl = hasRotateUrl
+  return out
+}
+
+/**
+ * Redact a profile object returned from `fury-agent` IPC.
+ */
+export function redactProfile(profile) {
+  if (!profile || typeof profile !== 'object') return null
+  const out = {}
+  for (const [key, value] of Object.entries(profile)) {
+    if (value === undefined) continue
+    const lower = key.toLowerCase()
+    if (SECRET_KEY_NAMES.has(lower)) continue
+    if (lower === 'proxy' && value && typeof value === 'object') {
+      out[key] = redactProxy(/** @type {Record<string, unknown>} */ (value))
+      continue
+    }
+    out[key] = redactAny(value)
   }
   return out
+}
+
+/**
+ * Deeply scrub secret keys and URL credentials from arbitrary payloads.
+ */
+export function redactAny(value) {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'string') return redactUrlCredentials(value)
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return typeof value === 'number' && !Number.isFinite(value) ? null : value
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactAny(item))
+  }
+  if (typeof value === 'object') {
+    const rec = /** @type {Record<string, unknown>} */ (value)
+    if (
+      ('host' in rec || 'scheme' in rec || 'protocol' in rec || 'url' in rec || 'endpoint' in rec || 'server' in rec) &&
+      ('password' in rec || 'rotate_url' in rec || 'rotateUrl' in rec || 'port' in rec)
+    ) {
+      return redactProxy(rec)
+    }
+    const out = {}
+    for (const [key, v] of Object.entries(rec)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue
+      const lower = key.toLowerCase()
+      if (SECRET_KEY_NAMES.has(lower)) continue
+      if (lower === 'rotate_url' || lower === 'rotateurl') {
+        out.hasRotateUrl = typeof v === 'string' && v.length > 0
+        continue
+      }
+      out[key] = redactAny(v)
+    }
+    return out
+  }
+  return String(value)
+}
+
+/**
+ * Scrub a single log or error line of Bearer tokens, inline URL credentials,
+ * and key/secret/rotate_url parameters.
+ */
+export function redactLogLine(line) {
+  if (typeof line !== 'string') return ''
+  return redactUrlCredentials(line)
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]')
+    .replace(
+      /((?:password|passwd|token|access_token|refresh_token|session_token|lock_token|challenge_token|secret|profile_key|cookie_key|org_key|private_key|rotate_url|ork|dek)\s*[:=]\s*["']?)[^\s"',}]+/gi,
+      '$1[REDACTED]',
+    )
+}
+
+/**
+ * Guard serialized outbound JSON text or object against accidental secret emission.
+ */
+export function containsLeakedSecret(input) {
+  if (input === null || input === undefined) return false
+  if (typeof input === 'string') return SECRET_VALUE_PATTERN.test(input)
+  try {
+    return SECRET_VALUE_PATTERN.test(JSON.stringify(input) || '')
+  } catch {
+    return SECRET_VALUE_PATTERN.test(String(input))
+  }
 }

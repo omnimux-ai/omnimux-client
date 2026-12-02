@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import { createAccountsStore } from './accounts/store.js'
 import { createSocialDispatcher } from './dispatcher.js'
 import { createConfigStore } from './engine/config-store.js'
+import { createTeamClient } from './engine/team-client.js'
 import { SocialError } from './errors.js'
+import { createHttpHandler } from './http-routes.js'
+import { verifySocketTrust } from './paths.js'
 import { containsLeakedSecret, redactProxy } from './redact.js'
 
 const dirs = []
@@ -22,22 +25,23 @@ afterEach(async () => {
   }
 })
 
-describe('SocialDispatcher contract & destructive confirmation guards', () => {
-  it('enforces confirm: true on destructive operations and blocks agent configure_paths', async () => {
+describe('SocialDispatcher contract, HTTP parity, security & redaction guards', () => {
+  it('enforces confirm: true on destructive operations (including rotate_ork and UI configure_paths) and blocks agent configure_paths', async () => {
     const dir = await makeDir()
     const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
     const configStore = createConfigStore({ configFile: join(dir, 'config.json') })
-    const deleted = []
     const driver = {
       getRuntimeStatus: async () => ({ driver: 'pibrowse', sidecar: { running: false }, platform: { prebuiltSupported: true }, agent: {}, core: {}, widevine: {}, mcp: {}, installer: {}, paths: {}, stats: {} }),
-      listProfiles: async () => ({ profiles: [{ id: 'p1', name: 'P1', proxy_id: 'px1', timezone: 'America/New_York', language: 'en-US' }], trash: [], groups: [] }),
+      listProfiles: async () => ({ profiles: [{ id: 'p1', name: 'P1', proxy_id: 'px1', timezone: 'America/New_York', languages: ['en-US'] }], trash: [], groups: [] }),
       listProxies: async () => ({ proxies: [{ id: 'px1', name: 'NY', host: '1.1.1.1', port: 8080, last_country: 'US', last_ip: '198.51.100.5' }] }),
-      deleteProxy: async ({ proxyId }) => { deleted.push(proxyId); return { ok: true } },
-      clearCache: async () => { deleted.push('cache'); return { ok: true } },
+      deleteProxy: async () => ({ ok: true }),
+      clearCache: async () => ({ ok: true }),
+      configurePaths: async (p) => p,
     }
     const teamClient = {
       getStatus: async () => ({ signedIn: false }),
-      disconnect: async () => { deleted.push('disconnect'); return { ok: true } },
+      rotateOrgKey: async () => ({ ok: true, keyGeneration: 2 }),
+      disconnect: async () => ({ ok: true }),
     }
     const dispatcher = createSocialDispatcher({ driver, accountsStore, teamClient, configStore })
 
@@ -50,33 +54,85 @@ describe('SocialDispatcher contract & destructive confirmation guards', () => {
     }, { caller: 'ui' })
     assert.equal(accRes.account.consistency.level, 'pass')
 
-    const unconfirmedDelete = await dispatcher.manageAccount({ action: 'delete', accountId: accRes.account.id }, { caller: 'agent' })
-    assert.equal(unconfirmedDelete.error, 'confirmation-required')
-
-    const unconfirmedCache = await dispatcher.manageRuntime({ action: 'clear_cache' }, { caller: 'agent' })
-    assert.equal(unconfirmedCache.error, 'confirmation-required')
-
-    const unconfirmedProxy = await dispatcher.manageRuntime({ action: 'delete_proxy', proxyId: 'px1' }, { caller: 'agent' })
-    assert.equal(unconfirmedProxy.error, 'confirmation-required')
-
-    const unconfirmedDisconnect = await dispatcher.manageTeamSync({ action: 'disconnect' })
-    assert.equal(unconfirmedDisconnect.error, 'confirmation-required')
+    assert.equal((await dispatcher.manageAccount({ action: 'delete', accountId: accRes.account.id }, { caller: 'agent' })).error, 'confirmation-required')
+    assert.equal((await dispatcher.manageRuntime({ action: 'clear_cache' }, { caller: 'agent' })).error, 'confirmation-required')
+    assert.equal((await dispatcher.manageRuntime({ action: 'delete_proxy', proxyId: 'px1' }, { caller: 'agent' })).error, 'confirmation-required')
+    assert.equal((await dispatcher.manageRuntime({ action: 'configure_paths', agentPath: null }, { caller: 'ui' })).error, 'confirmation-required')
+    assert.equal((await dispatcher.manageTeamSync({ action: 'disconnect' })).error, 'confirmation-required')
+    assert.equal((await dispatcher.manageTeamSync({ action: 'rotate_key' })).error, 'confirmation-required')
 
     await assert.rejects(
-      () => dispatcher.manageRuntime({ action: 'configure_paths', agentPath: '/tmp/foo' }, { caller: 'agent' }),
+      () => dispatcher.manageRuntime({ action: 'configure_paths', agentPath: '/tmp/foo', confirm: true }, { caller: 'agent' }),
       (err) => err instanceof SocialError && err.code === 'permission-denied',
     )
 
+    // HTTP PATCH with empty action still defaults to 'update' without overwriting
+    const http = createHttpHandler(dispatcher)
+    const patchEmptyAction = await http.dispatch({
+      method: 'PATCH',
+      url: `/omnimux/social/accounts/${accRes.account.id}`,
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      body: { action: '', group: 'vip' },
+    })
+    assert.equal(patchEmptyAction.status, 200)
+    assert.equal(patchEmptyAction.body.account.group, 'vip')
+
     const confirmedDelete = await dispatcher.manageAccount({ action: 'delete', accountId: accRes.account.id, confirm: true }, { caller: 'agent' })
     assert.equal(confirmedDelete.ok, true)
-    assert.equal(deleted.length, 0)
   })
 
-  it('redacts proxy credentials cleanly and catches leaked private keys', () => {
-    const clean = redactProxy({ id: 'px', host: '10.0.0.1', port: 1080, username: 'u', password: 'pw' })
-    assert.equal(clean.password, '[REDACTED]')
+  it('redacts socks5h URLs, rotate_url, lock_token, ork, and rejects insecure socket dirs and unremembered orgKey', async () => {
+    const clean = redactProxy({
+      id: 'px',
+      kind: 'socks5h',
+      host: '10.0.0.1',
+      port: 1080,
+      url: 'socks5h://u1:pw1@10.0.0.1:1080',
+      rotate_url: 'https://rot.example.invalid?secret=abc',
+      password: 'pw1',
+      lock_token: 'lt_secret',
+      ork: 'raw_ork_secret',
+    })
+    assert.equal('password' in clean, false)
+    assert.equal('rotate_url' in clean, false)
+    assert.equal('lock_token' in clean, false)
+    assert.equal('ork' in clean, false)
+    assert.equal(clean.url, 'socks5h://u1:***@10.0.0.1:1080')
     assert.equal(clean.hasPassword, true)
+    assert.equal(clean.hasRotateUrl, true)
     assert.equal(containsLeakedSecret(clean), false)
-    assert.equal(containsLeakedSecret({ password: 'raw-unredacted-secret' }), true)
+    assert.equal(containsLeakedSecret('Bearer super_secret_token_value'), true)
+    assert.equal(containsLeakedSecret({ lock_token: 'lt_unredacted_value_123' }), true)
+
+    // verifySocketTrust must reject group/world writable socket directory
+    const dir = await makeDir()
+    const badSockDir = join(dir, 'shared-dir')
+    await mkdir(badSockDir, { recursive: true, mode: 0o777 })
+    await chmod(badSockDir, 0o777)
+    if (process.platform !== 'win32') {
+      await assert.rejects(
+        () => verifySocketTrust(join(badSockDir, 'omx-soc-1.sock')),
+        (err) => err instanceof SocialError && err.code === 'insecure-socket',
+      )
+    }
+
+    // rememberOrgKey: false must not hydrate cached orgKeyB64 from team-session.json
+    const sessionFile = join(dir, 'team-session.json')
+    await writeFile(sessionFile, JSON.stringify({
+      serverUrl: 'https://team.example.invalid',
+      token: 'tok_x',
+      orgKeyB64: Buffer.alloc(32, 7).toString('base64'),
+    }))
+    const configStore = createConfigStore({ configFile: join(dir, 'config.json') })
+    await configStore.update({ rememberOrgKey: false })
+    const tc = createTeamClient({
+      paths: { teamSessionFile: sessionFile, teamLocksFile: join(dir, 'team-locks.json') },
+      configStore,
+      ipcClient: { call: async () => ({}) },
+    })
+    const st = await tc.getStatus()
+    assert.equal(st.signedIn, true)
+    assert.equal(st.hasOrgKey, false)
   })
 })

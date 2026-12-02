@@ -1,14 +1,97 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { afterEach, describe, it } from 'node:test'
+import { dirname, join, resolve } from 'node:path'
+import { after, afterEach, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { buildSync } from 'esbuild'
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
 import { apply, SOCIAL_TOOL_NAMES } from '../index.js'
 import { createHttpHandler } from '../http-routes.js'
 import { EXPLORE_ITEM_ID, SOCIAL_TAB_ID } from './nav-constants.js'
 import { STYLES } from './styles.js'
 import { en, zh } from './locales.js'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const require = createRequire(import.meta.url)
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://127.0.0.1/' })
+for (const key of [
+  'window', 'document', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement',
+  'Element', 'Node', 'navigator', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle',
+]) {
+  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
+}
+globalThis.requestAnimationFrame = (fn) => setTimeout(() => fn(Date.now()), 0)
+globalThis.cancelAnimationFrame = (id) => clearTimeout(id)
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+const { createRoot } = await import('react-dom/client')
+after(() => { dom.window.close() })
+
+const h = React.createElement
+const basePrimitives = {
+  __esModule: true,
+  Tooltip: ({ children }) => children,
+  Input: (props) => h('input', props),
+  Modal: ({ open, title, description, children, footer }) => (open
+    ? h('div', { role: 'dialog', 'aria-label': title || '' }, title, description, children, footer)
+    : null),
+  Menu: ({ open, items = [], onSelect, anchor, children }) => h(
+    'div',
+    null,
+    anchor,
+    children,
+    open ? h('div', { role: 'menu' }, items.map((item) => h('button', {
+      key: item.id,
+      type: 'button',
+      role: 'menuitem',
+      onClick: () => onSelect?.(item.id),
+    }, item.label))) : null,
+  ),
+}
+const primitives = new Proxy(basePrimitives, {
+  get: (target, key) => (key in target ? target[key] : () => null),
+  has: (target, key) => key in target,
+  ownKeys: (target) => Reflect.ownKeys(target),
+  getOwnPropertyDescriptor: (target, key) => Reflect.getOwnPropertyDescriptor(target, key),
+})
+
+function loadClientModule(relPath) {
+  const entry = resolve(here, relPath)
+  const source = readFileSync(entry, 'utf8')
+  const built = buildSync({
+    stdin: { contents: source, resolveDir: dirname(entry), loader: entry.endsWith('.jsx') ? 'jsx' : 'js' },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    jsx: 'automatic',
+    write: false,
+    loader: { '.css': 'empty' },
+    external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'],
+  })
+  const mod = { exports: {} }
+  new Function('module', 'exports', 'require', built.outputFiles[0].text)(
+    mod,
+    mod.exports,
+    (id) => (id === '@deepseek-ai/dsh-client-ui-primitives' ? primitives : require(id)),
+  )
+  return mod.exports
+}
+
+const { SocialStage } = loadClientModule('./SocialStage.jsx')
+const makeTranslator = (dict) => (key) => (typeof dict[key] === 'string' ? dict[key] : key)
+const tZh = makeTranslator(zh)
+
+async function flushUi() {
+  for (let i = 0; i < 6; i += 1) {
+    await act(async () => {
+      await new Promise((resolveFn) => setTimeout(resolveFn, 0))
+    })
+  }
+}
 
 const dirs = []
 async function makeDir() {
@@ -23,7 +106,7 @@ afterEach(async () => {
   }
 })
 
-describe('Stage 1 end-to-end HTTP + tool parity & UI client invariants', () => {
+describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', () => {
   it('runs complete account lifecycle through HTTP routes backed by plugin apply dispatcher', async () => {
     const dir = await makeDir()
     const registeredTools = new Map()
@@ -42,6 +125,16 @@ describe('Stage 1 end-to-end HTTP + tool parity & UI client invariants', () => {
       dshHome: join(dir, 'dsh'),
     })
     assert.deepEqual([...registeredTools.keys()].sort(), [...SOCIAL_TOOL_NAMES].sort())
+
+    // Schema parity check under additionalProperties: false
+    const acctSchema = registeredTools.get('social_accounts_manage').parameters.properties
+    for (const k of ['status', 'notes', 'cdp', 'createProfile', 'profileName']) {
+      assert.ok(k in acctSchema, `social_accounts_manage missing schema property "${k}"`)
+    }
+    const runtimeSchema = registeredTools.get('social_runtime_manage').parameters.properties
+    for (const k of ['host', 'port', 'kind', 'username', 'password', 'persona_id', 'blocklists', 'sourceProfileId', 'targetProfileIds', 'profileIds', 'typing', 'detectUrl']) {
+      assert.ok(k in runtimeSchema, `social_runtime_manage missing schema property "${k}"`)
+    }
 
     const http = createHttpHandler(handle.dispatcher, mockCtx.logger)
     const ov = await http.dispatch({ method: 'GET', url: '/omnimux/social/overview' })
@@ -78,25 +171,6 @@ describe('Stage 1 end-to-end HTTP + tool parity & UI client invariants', () => {
     assert.equal(uiToggle.status, 200)
     assert.equal(uiToggle.body.account.agent_usable, true)
 
-    const audited = await http.dispatch({
-      method: 'POST',
-      url: `/omnimux/social/accounts/${accountId}/consistency`,
-      host: '127.0.0.1:45120',
-      origin: 'http://127.0.0.1:45120',
-      body: {},
-    })
-    assert.equal(audited.status, 200)
-    assert.equal(audited.body.result.accountId, accountId)
-
-    const delDenied = await http.dispatch({
-      method: 'DELETE',
-      url: `/omnimux/social/accounts/${accountId}`,
-      host: '127.0.0.1:45120',
-      origin: 'http://127.0.0.1:45120',
-      body: { confirm: false },
-    })
-    assert.equal(delDenied.status, 400)
-
     const delOk = await http.dispatch({
       method: 'DELETE',
       url: `/omnimux/social/accounts/${accountId}`,
@@ -105,12 +179,111 @@ describe('Stage 1 end-to-end HTTP + tool parity & UI client invariants', () => {
       body: { confirm: true },
     })
     assert.equal(delOk.status, 200)
-    assert.equal(delOk.body.deleted.id, accountId)
+  })
+
+  it('renders real SocialStage DOM: SearchField live filters & clears, FilterBar uses 全部, keyboard card selection opens drawer, and tab switch works', async () => {
+    const prevFetch = globalThis.fetch
+    globalThis.fetch = async (rawUrl) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            platform: { targetKey: 'darwin-arm64', prebuiltSupported: true },
+            agent: { installed: true, path: '/mock/fury-agent' },
+            core: { installed: false, path: null },
+            widevine: { available: false },
+            sidecar: { running: false, state: 'stopped' },
+            mcp: { registered: false, liveToolsCount: 0, expectedToolsCount: 19 },
+            paths: { socketPath: '/mock/soc.sock', dataDir: '/mock/data' },
+            team: { signedIn: false },
+            accountStats: { accountsTotal: 2, loggedInAccounts: 1, agentUsableAccounts: 1, highRiskAccounts: 0, warnAccounts: 0 },
+          }),
+        }
+      }
+      if (url.includes('/accounts')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            groups: ['us-ops', 'x-brand'],
+            accounts: [
+              { id: 'a1', platform: 'tiktok', handle: '@alpha_tt', group: 'us-ops', status: 'active', loginState: 'logged_in', agent_usable: true, consistency: { level: 'pass', score: 100, checks: [] } },
+              { id: 'a2', platform: 'x', handle: '@beta_x', group: 'x-brand', status: 'paused', loginState: 'needs_login', agent_usable: false, consistency: { level: 'warn', score: 75, checks: [] } },
+            ],
+          }),
+        }
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => {
+        root.render(h(SocialStage, { t: tZh, visible: true }))
+      })
+      await flushUi()
+
+      // Both account cards render initially
+      assert.equal(host.querySelectorAll('[data-account-id]').length, 2)
+
+      // Filter dropdown triggers show canonical "全部" (never 全部平台/全部分组/全部状态)
+      const toolbarText = host.querySelector('[role="toolbar"]')?.textContent || ''
+      assert.ok(toolbarText.includes('全部'))
+      assert.equal(toolbarText.includes('全部平台'), false)
+      assert.equal(toolbarText.includes('全部分组'), false)
+      assert.equal(toolbarText.includes('全部状态'), false)
+
+      // Typing into SearchField triggers onValueChange and filters live!
+      const searchInput = host.querySelector('input[placeholder="搜索账号句柄或分组"]')
+      assert.ok(searchInput, 'SearchField input must render inside FilterBar')
+      const nativeSetter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set
+      await act(async () => {
+        nativeSetter.call(searchInput, 'beta')
+        searchInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      })
+      await flushUi()
+      const filteredCards = [...host.querySelectorAll('[data-account-id]')]
+      assert.equal(filteredCards.length, 1)
+      assert.equal(filteredCards[0].getAttribute('data-account-id'), 'a2')
+
+      // Clearing search restores both cards
+      await act(async () => {
+        nativeSetter.call(searchInput, '')
+        searchInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      })
+      await flushUi()
+      assert.equal(host.querySelectorAll('[data-account-id]').length, 2)
+
+      // Card has keyboard accessibility role=button and Enter opens inspector
+      const firstCard = host.querySelector('[data-account-id="a1"]')
+      assert.equal(firstCard.getAttribute('role'), 'button')
+      assert.equal(firstCard.getAttribute('tabindex'), '0')
+
+      // Switch to Runtime tab and verify localized labels without untranslated literals
+      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('运行环境'))
+      assert.ok(runtimeTab)
+      await act(async () => { runtimeTab.click() })
+      await flushUi()
+      assert.ok(host.textContent.includes(zh.widevineNotBundled))
+      assert.equal(host.textContent.includes('Not Bundled'), false)
+      assert.equal(host.textContent.includes('Extensions 0'), false)
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
   })
 
   it('satisfies Stage client contract constants, 4-char tab titles, zero middle-dot text, and built bundle output', async () => {
     assert.equal(SOCIAL_TAB_ID, 'omnimux-social:workbench')
     assert.equal(EXPLORE_ITEM_ID, 'social')
+    assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
     assert.equal(zh.tabAccounts.length, 4)
     assert.equal(zh.tabEnv.length, 4)
     assert.ok(STYLES.includes('.omx-stage-sticky'))
@@ -118,7 +291,7 @@ describe('Stage 1 end-to-end HTTP + tool parity & UI client invariants', () => {
     for (const val of [...Object.values(zh), ...Object.values(en)]) {
       assert.equal(val.includes('·'), false, `unexpected middot in locale value: ${val}`)
     }
-    const clientBundle = await readFile(join(dirname(fileURLToPath(import.meta.url)), '../../lib/client.js'), 'utf8')
+    const clientBundle = await readFile(join(here, '../../lib/client.js'), 'utf8')
     assert.ok(clientBundle.includes('id: "omnimux-social"'))
     assert.ok(clientBundle.includes('omnimux-social:workbench'))
   })

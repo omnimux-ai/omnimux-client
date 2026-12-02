@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import { dirname } from 'node:path'
-import { SocialError } from '../errors.js'
-import { redactAny, redactLogLine } from '../redact.js'
+import { SocialError, normalizeCoreLaunchError } from '../errors.js'
+import { redactAny, redactLogLine, redactUrlCredentials } from '../redact.js'
 import {
   deriveLaunchKeys,
   enrol,
@@ -20,7 +22,7 @@ const LOCK_TTL_SECONDS = 300
 
 async function writeJsonAtomic(filePath, doc, logger) {
   await mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}.tmp`
   await writeFile(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 })
   try {
     await rename(tmp, filePath)
@@ -49,9 +51,12 @@ function normaliseServerUrl(raw) {
 }
 
 /**
- * E2EE Team Server client with:
- * - Fix #2: shareLocalProfile resolves proxy credentials via proxies.list when localProfile.proxy === null && localProfile.proxy_id
- * - Fix #3: activeLocks atomically persisted (0o600) to paths.teamLocksFile, hydrated, pruned, and cleaned on stop/disconnect/dispose.
+ * E2EE Team Server client aligned with `v0.5.5` wire contracts:
+ * - Honors `cfg.rememberOrgKey` on disk hydration (`team-session.json`)
+ * - Fix #2: `shareLocalProfile` queries `proxies.list` when `localProfile.proxy === null && localProfile.proxy_id`,
+ *   extracts inline URL credentials (`url`/`endpoint`/`server`) and `rotate_url`/`rotateUrl`, seals via `sealProxyCredentials`, and zeroes plaintext
+ * - Fix #3: `activeLocks` atomically persisted (`0o600`) to `team-locks.json`, hydrated & pruned on startup,
+ *   updated on `stopTeamProfile` & `disconnect`, and best-effort remotely unlocked on `dispose`.
  */
 export function createTeamClient(opts) {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
@@ -99,23 +104,6 @@ export function createTeamClient(opts) {
     }
   }
 
-  async function persistLocks() {
-    if (!opts.paths?.teamLocksFile) return
-    const now = Date.now()
-    const entries = {}
-    for (const [profileId, info] of activeLocks.entries()) {
-      if (typeof info?.expiresAt === 'number' && info.expiresAt <= now) {
-        activeLocks.delete(profileId)
-        continue
-      }
-      entries[profileId] = {
-        lockToken: info.lockToken,
-        expiresAt: info.expiresAt,
-      }
-    }
-    await writeJsonAtomic(opts.paths.teamLocksFile, { version: 1, locks: entries }, logger)
-  }
-
   function pruneExpiredLocks(now = Date.now()) {
     let changed = false
     for (const [profileId, info] of activeLocks.entries()) {
@@ -127,12 +115,29 @@ export function createTeamClient(opts) {
     return changed
   }
 
+  async function persistLocks() {
+    if (!opts.paths?.teamLocksFile) return
+    pruneExpiredLocks()
+    const entries = {}
+    for (const [profileId, info] of activeLocks.entries()) {
+      entries[profileId] = {
+        lockToken: info.lockToken,
+        expiresAt: info.expiresAt,
+        serverUrl: info.serverUrl || null,
+      }
+    }
+    await writeJsonAtomic(opts.paths.teamLocksFile, { version: 1, locks: entries }, logger)
+  }
+
   async function hydrateFromDisk() {
     if (hydrated) {
       if (pruneExpiredLocks()) await persistLocks()
       return
     }
     hydrated = true
+
+    const cfg = await opts.configStore.load()
+    const rememberOrgKey = Boolean(cfg.rememberOrgKey)
 
     try {
       const rawSession = await readFile(opts.paths.teamSessionFile, 'utf8')
@@ -152,7 +157,7 @@ export function createTeamClient(opts) {
         kdfSaltB64: doc.kdfSaltB64 || null,
         wrappedPrivateKeyB64: doc.wrappedPrivateKeyB64 || null,
         wrappedOrkB64: doc.wrappedOrkB64 || null,
-        orgKey: doc.orgKeyB64 ? Buffer.from(doc.orgKeyB64, 'base64') : null,
+        orgKey: rememberOrgKey && doc.orgKeyB64 ? Buffer.from(doc.orgKeyB64, 'base64') : null,
       }
     } catch (err) {
       if (err?.code !== 'ENOENT') {
@@ -172,8 +177,12 @@ export function createTeamClient(opts) {
         for (const [profileId, info] of Object.entries(locksObj)) {
           if (!info || typeof info !== 'object') continue
           const expiresAt = Number(info.expiresAt || 0)
-          if (expiresAt > now && typeof info.lockToken === 'string') {
-            activeLocks.set(profileId, { lockToken: info.lockToken, expiresAt })
+          if (expiresAt > now && typeof info.lockToken === 'string' && info.lockToken) {
+            activeLocks.set(profileId, {
+              lockToken: info.lockToken,
+              expiresAt,
+              serverUrl: info.serverUrl || session.serverUrl || null,
+            })
           } else {
             droppedExpired = true
           }
@@ -235,9 +244,7 @@ export function createTeamClient(opts) {
       try {
         data = JSON.parse(text)
       } catch (err) {
-        if (!res.ok) {
-          throw new SocialError('team-error', `Team Server HTTP ${res.status}`, { status: res.status })
-        }
+        if (!res.ok) throw new SocialError('team-error', `Team Server HTTP ${res.status}`, { status: res.status })
         throw new SocialError('team-error', `Invalid JSON from Team Server: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
@@ -273,6 +280,26 @@ export function createTeamClient(opts) {
     if (!session.orgKey) {
       throw new SocialError('team-locked', 'Organization Root Key (ORK) is locked')
     }
+  }
+
+  async function releaseAllLocksBestEffort() {
+    const serverUrl = session.serverUrl
+    const token = session.token
+    for (const [profileId, info] of activeLocks.entries()) {
+      const targetServer = info?.serverUrl || serverUrl
+      if (targetServer && token && info?.lockToken) {
+        await apiRequest(
+          targetServer,
+          'POST',
+          `/v1/profiles/${encodeURIComponent(profileId)}/unlock`,
+          { lock_token: info.lockToken },
+          token,
+        ).catch((err) => {
+          logger?.warn?.('omnimux-social: failed releasing team lock', { profileId, error: err?.message })
+        })
+      }
+    }
+    activeLocks.clear()
   }
 
   async function getStatus() {
@@ -457,13 +484,12 @@ export function createTeamClient(opts) {
 
   async function disconnect() {
     await hydrateFromDisk()
+    await releaseAllLocksBestEffort()
     if (session.serverUrl && session.token) {
       await apiRequest(session.serverUrl, 'POST', '/v1/auth/logout', {}, session.token).catch((err) => {
         logger?.warn?.('omnimux-social: team logout failed during disconnect', { error: err?.message })
       })
     }
-    activeLocks.clear()
-    await persistLocks()
     clearSecrets()
     await rm(opts.paths.teamSessionFile, { force: true }).catch((err) => {
       logger?.warn?.('omnimux-social: failed removing team-session.json', { error: err?.message })
@@ -561,6 +587,7 @@ export function createTeamClient(opts) {
         if (!p?.id) continue
         const patch = {}
         if (p.wrapped_cookie_key) patch.wrapped_cookie_key = rewrapDataKey(oldOrk, newOrk, p.wrapped_cookie_key)
+        if (p.wrapped_dek) patch.wrapped_dek = rewrapDataKey(oldOrk, newOrk, p.wrapped_dek)
         if (p.wrapped_proxy_dek) patch.wrapped_proxy_dek = rewrapDataKey(oldOrk, newOrk, p.wrapped_proxy_dek)
         if (p.bundle_key?.startsWith('fury:ork1:')) patch.bundle_key = rewrapBundleKey(oldOrk, newOrk, p.bundle_key)
         if (Object.keys(patch).length > 0) wrappedKeys[p.id] = patch
@@ -586,50 +613,85 @@ export function createTeamClient(opts) {
     }
   }
 
-  async function launchTeamProfile({ profileId, projectId, force = false, cdp = false }) {
+  async function launchTeamProfile({ profileId, force = false, cdp = false, background = false }) {
     await hydrateFromDisk()
     requireOrgKey()
-    if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
-    const lockRes = await apiRequest(
+    if (!profileId || !String(profileId).trim()) {
+      throw new SocialError('invalid-input', 'profileId is required')
+    }
+    const cfg = await opts.configStore.load()
+    const grant = await apiRequest(
       session.serverUrl,
       'POST',
       `/v1/profiles/${encodeURIComponent(profileId)}/lock`,
-      { ttl_seconds: LOCK_TTL_SECONDS, force: Boolean(force) },
+      {
+        machine_id: cfg.machineId || 'local',
+        machine_name: hostname(),
+        ttl_seconds: LOCK_TTL_SECONDS,
+        force: Boolean(force),
+      },
       session.token,
     )
-    const lockToken = lockRes?.lock_token || lockRes?.token
-    if (!lockToken) throw new SocialError('team-error', 'Server lock response omitted lock_token')
 
-    const ttlMs = (lockRes?.ttl_seconds || LOCK_TTL_SECONDS) * 1000
-    activeLocks.set(profileId, { lockToken, expiresAt: Date.now() + ttlMs })
+    const lockToken = grant?.lock_token || grant?.token
+    if (!lockToken) {
+      throw new SocialError('team-error', 'Team Server lock response did not include lock_token')
+    }
+
+    const ttlMs = (Number(grant?.ttl_seconds) || LOCK_TTL_SECONDS) * 1000
+    const expiresAt = grant?.expires_at ? Date.parse(grant.expires_at) || Date.now() + ttlMs : Date.now() + ttlMs
+    activeLocks.set(profileId, { lockToken, expiresAt, serverUrl: session.serverUrl })
     await persistLocks()
 
+    const generation = Number(grant.key_generation ?? session.keyGeneration ?? 1)
     try {
-      const profilesRes = await listProfiles(projectId)
-      const remoteProfile = profilesRes.profiles.find((p) => p.id === profileId)
-      let proxy = null
-      if (remoteProfile?.wrapped_proxy_dek && remoteProfile?.proxy_credentials_enc) {
-        proxy = openProxyCredentials(session.orgKey, remoteProfile.wrapped_proxy_dek, remoteProfile.proxy_credentials_enc)
+      await opts.configStore.assertAndRecordOrkGeneration(session.serverUrl, generation)
+
+      let profileSpec = grant.spec && typeof grant.spec === 'object' ? { ...grant.spec } : { id: profileId }
+      const dek = grant.wrapped_dek || grant.wrapped_proxy_dek
+      const enc = grant.credentials_enc || grant.proxy_credentials_enc
+      if (dek && enc) {
+        const creds = openProxyCredentials(session.orgKey, dek, enc)
+        profileSpec = {
+          ...profileSpec,
+          proxy: {
+            ...(profileSpec.proxy && typeof profileSpec.proxy === 'object' ? profileSpec.proxy : {}),
+            ...creds,
+          },
+        }
       }
-      const launchKeys = deriveLaunchKeys({
+
+      const keys = deriveLaunchKeys({
         orgKey: session.orgKey,
         profileId,
-        wrappedCookieKeyB64: remoteProfile?.wrapped_cookie_key || null,
+        wrappedCookieKeyB64: grant.wrapped_cookie_key || null,
       })
 
-      const res = await opts.ipcClient.call('profiles.launch', {
+      const launched = await opts.ipcClient.call('profile.launch', {
         id: profileId,
+        server: { url: session.serverUrl, token: session.token },
+        lock_token: lockToken,
+        profile: profileSpec,
+        profile_key: keys.profileKeyHex,
+        cookie_key: keys.cookieKeyHex,
+        key_generation: generation,
         cdp: Boolean(cdp),
-        profile_key: launchKeys.profileKeyHex,
-        cookie_key: launchKeys.cookieKeyHex,
-        ...(proxy ? { proxy_override: proxy } : {}),
+        background: Boolean(background),
       })
-      return { ok: true, profileId, lockAcquired: true, launchResult: redactAny(res) }
+
+      return {
+        ok: true,
+        profileId,
+        lockAcquired: true,
+        keyGeneration: generation,
+        expiresAt,
+        launch: redactAny(launched),
+      }
     } catch (err) {
       await apiRequest(
         session.serverUrl,
-        'DELETE',
-        `/v1/profiles/${encodeURIComponent(profileId)}/lock`,
+        'POST',
+        `/v1/profiles/${encodeURIComponent(profileId)}/unlock`,
         { lock_token: lockToken },
         session.token,
       ).catch((relErr) => {
@@ -637,6 +699,8 @@ export function createTeamClient(opts) {
       })
       activeLocks.delete(profileId)
       await persistLocks()
+      const mapped = normalizeCoreLaunchError(err)
+      if (mapped instanceof SocialError) throw mapped
       throw err
     }
   }
@@ -645,22 +709,25 @@ export function createTeamClient(opts) {
     await hydrateFromDisk()
     requireSignedIn()
     if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
-    const stopRes = await opts.ipcClient.call('profiles.stop', { id: profileId }).catch((err) => ({ ok: false, error: err?.message }))
+    const stopRes = await opts.ipcClient.call('profile.stop', { id: profileId }).catch((err) => {
+      if (err instanceof SocialError && err.code === 'sidecar-offline') return null
+      throw err
+    })
     const existing = activeLocks.get(profileId)
-    if (existing) {
+    if (existing?.lockToken) {
       await apiRequest(
-        session.serverUrl,
-        'DELETE',
-        `/v1/profiles/${encodeURIComponent(profileId)}/lock`,
+        existing.serverUrl || session.serverUrl,
+        'POST',
+        `/v1/profiles/${encodeURIComponent(profileId)}/unlock`,
         { lock_token: existing.lockToken },
         session.token,
       ).catch((relErr) => {
-        logger?.warn?.('omnimux-social: remote lock delete warning', { error: relErr?.message })
+        logger?.warn?.('omnimux-social: unlock after stop warning', { profileId, error: relErr?.message })
       })
       activeLocks.delete(profileId)
       await persistLocks()
     }
-    return { ok: true, profileId, stopped: stopRes }
+    return { ok: true, profileId, stopped: redactAny(stopRes) }
   }
 
   async function shareLocalProfile({ localProfileId, projectId, name }) {
@@ -669,51 +736,77 @@ export function createTeamClient(opts) {
     if (!localProfileId) throw new SocialError('invalid-input', 'localProfileId is required')
     const listRes = await opts.ipcClient.call('profiles.list', {})
     const allLocal = Array.isArray(listRes) ? listRes : listRes?.profiles || []
-    const localProfile = allLocal.find((p) => p.id === localProfileId)
-    if (!localProfile) throw new SocialError('not-found', `Local profile "${localProfileId}" not found`)
+    const localProfile = allLocal.find((p) => p && p.id === localProfileId) || null
+    if (!localProfile || typeof localProfile !== 'object') {
+      throw new SocialError('not-found', `Local profile "${localProfileId}" not found`)
+    }
 
-    // Fix #2: if localProfile.proxy is null but proxy_id is set, query proxies.list so credentials are sealed
-    let resolvedProxy = localProfile.proxy || null
-    if (!resolvedProxy && localProfile.proxy_id) {
+    const spec = { ...localProfile }
+    // Fix #2: resolve proxy_id via proxies.list when localProfile.proxy is null
+    let resolvedProxy = spec.proxy && typeof spec.proxy === 'object' ? { ...spec.proxy } : null
+    if (!resolvedProxy && spec.proxy_id) {
       const proxiesRes = await opts.ipcClient.call('proxies.list', {})
       const allProxies = Array.isArray(proxiesRes) ? proxiesRes : proxiesRes?.proxies || []
-      resolvedProxy = allProxies.find((px) => px.id === localProfile.proxy_id) || null
+      const match = allProxies.find((px) => px && px.id === spec.proxy_id) || null
+      if (match && typeof match === 'object') resolvedProxy = { ...match }
     }
 
     let sealedProxy = null
-    if (resolvedProxy && resolvedProxy.host) {
-      const proxyPayload = {
-        kind: resolvedProxy.kind || 'http',
-        host: resolvedProxy.host,
-        port: resolvedProxy.port,
-        username: resolvedProxy.username || null,
-        password: resolvedProxy.password || null,
+    if (resolvedProxy) {
+      let inlineUser = null
+      let inlinePass = null
+      for (const urlField of ['url', 'endpoint', 'server']) {
+        if (typeof resolvedProxy[urlField] === 'string' && resolvedProxy[urlField]) {
+          const match = resolvedProxy[urlField].match(/^(?:https?|socks5h?|socks4a?):\/\/([^/\s:@]+):([^/\s@]+)@/i)
+          if (match) {
+            try {
+              inlineUser = inlineUser || decodeURIComponent(match[1])
+              inlinePass = inlinePass || decodeURIComponent(match[2])
+            } catch {
+              inlineUser = inlineUser || match[1]
+              inlinePass = inlinePass || match[2]
+            }
+            resolvedProxy[urlField] = redactUrlCredentials(resolvedProxy[urlField])
+          }
+        }
       }
-      sealedProxy = sealProxyCredentials(session.orgKey, proxyPayload)
-      proxyPayload.password = null
-      proxyPayload.username = null
+      const rawPassword = resolvedProxy.password || inlinePass || null
+      const rawRotateUrl = resolvedProxy.rotate_url || resolvedProxy.rotateUrl || null
+      if (rawPassword || rawRotateUrl || resolvedProxy.host) {
+        sealedProxy = sealProxyCredentials(session.orgKey, {
+          kind: resolvedProxy.kind || 'http',
+          host: resolvedProxy.host || null,
+          port: resolvedProxy.port || null,
+          username: resolvedProxy.username || inlineUser || null,
+          password: rawPassword,
+          rotate_url: rawRotateUrl,
+        })
+      }
+      resolvedProxy.password = null
+      resolvedProxy.rotate_url = null
+      if ('rotateUrl' in resolvedProxy) resolvedProxy.rotateUrl = null
+      spec.proxy = resolvedProxy
     }
 
-    const wrappedCookieKey = wrapCookieKey(session.orgKey, localProfileId)
-    const data = await apiRequest(
+    const created = await apiRequest(
       session.serverUrl,
       'POST',
       '/v1/profiles',
       {
-        local_profile_id: localProfileId,
-        project_id: projectId || localProfile.project_id || null,
-        name: name || localProfile.name,
-        wrapped_cookie_key: wrappedCookieKey,
+        name: name || spec.name || localProfileId,
+        project_id: projectId || spec.project_id || null,
+        spec,
+        wrapped_cookie_key: wrapCookieKey(session.orgKey, localProfileId),
         ...(sealedProxy
           ? {
-              wrapped_proxy_dek: sealedProxy.wrappedDekB64,
-              proxy_credentials_enc: sealedProxy.credentialsEncB64,
+              wrapped_dek: sealedProxy.wrappedDekB64,
+              credentials_enc: sealedProxy.credentialsEncB64,
             }
           : {}),
       },
       session.token,
     )
-    return { ok: true, shared: redactAny(data) }
+    return { ok: true, profile: redactAny(created) }
   }
 
   async function listAuditLogs({ profileId, limit = 50 } = {}) {
@@ -723,11 +816,11 @@ export function createTeamClient(opts) {
     const params = new URLSearchParams({ limit: String(safeLimit) })
     if (profileId) params.set('profile_id', profileId)
     const data = await apiRequest(session.serverUrl, 'GET', `/v1/audit?${params.toString()}`, undefined, session.token)
-    return { ok: true, logs: redactAny(Array.isArray(data) ? data : data?.logs || []) }
+    return { ok: true, events: redactAny(Array.isArray(data) ? data : data?.events || data?.logs || []) }
   }
 
   async function dispose() {
-    activeLocks.clear()
+    await releaseAllLocksBestEffort()
     if (opts.paths?.teamLocksFile) {
       await rm(opts.paths.teamLocksFile, { force: true }).catch((err) => {
         logger?.warn?.('omnimux-social: failed removing team-locks.json on dispose', { error: err?.message })

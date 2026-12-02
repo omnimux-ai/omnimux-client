@@ -103,7 +103,7 @@ export function createHttpHandler(dispatcher, logger) {
         return withConfirmStatus(await dispatcher.manageRuntime(body, { caller: 'ui' }))
       }
       if (method === 'POST' && pathname === '/runtime/paths') {
-        return { status: 200, body: await dispatcher.configurePaths(body, { caller: 'ui' }) }
+        return withConfirmStatus(await dispatcher.configurePaths(body, { caller: 'ui' }))
       }
 
       // Accounts Matrix & Consistency
@@ -165,7 +165,7 @@ export function createHttpHandler(dispatcher, logger) {
         }
         if (method === 'PATCH' || method === 'POST') {
           return withConfirmStatus(
-            await dispatcher.manageAccount({ action: body.action || 'update', ...body, accountId }, { caller: 'ui' }),
+            await dispatcher.manageAccount({ ...body, action: body.action || 'update', accountId }, { caller: 'ui' }),
           )
         }
         if (method === 'DELETE') {

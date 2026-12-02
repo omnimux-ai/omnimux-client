@@ -65,15 +65,15 @@ export function AccountsMatrixTab({
   ]
 
   const platformOptions = [
-    { value: 'all', label: t('filterAllPlatforms') },
+    { value: 'all', label: t('filterAll') },
     ...SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label })),
   ]
   const groupOptions = [
-    { value: 'all', label: t('filterAllGroups') },
+    { value: 'all', label: t('filterAll') },
     ...groups.map((g) => ({ value: g, label: g })),
   ]
   const statusOptions = [
-    { value: 'all', label: t('filterAllStatus') },
+    { value: 'all', label: t('filterAll') },
     { value: 'active', label: t('statusActive') },
     { value: 'paused', label: t('statusPaused') },
     { value: 'archived', label: t('statusArchived') },
@@ -144,62 +144,69 @@ export function AccountsMatrixTab({
     <>
       <StatBar items={kpiItems} />
 
-      <FilterBar>
-        <SearchField
-          value={search}
-          placeholder={t('searchPlaceholder')}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <DropdownSelect
-          value={platformFilter}
-          options={platformOptions}
-          onChange={setPlatformFilter}
-          aria-label={t('filterAllPlatforms')}
-        />
-        <DropdownSelect
-          value={groupFilter}
-          options={groupOptions}
-          onChange={setGroupFilter}
-          aria-label={t('filterAllGroups')}
-        />
-        <DropdownSelect
-          value={statusFilter}
-          options={statusOptions}
-          onChange={setStatusFilter}
-          aria-label={t('filterAllStatus')}
-        />
-
-        <div className="omnimux-social-row-end">
-          <Button
-            variant="outline"
-            size="sm"
-            loading={auditing}
-            onClick={handleAuditMatrix}
-          >
-            <ShieldIcon size={14} />
-            <span>{t('checkAllConsistency')}</span>
-          </Button>
-          <Button
-            variant={viewMode === 'cards' ? 'secondary' : 'outline'}
-            size="sm"
-            onClick={() => setViewMode('cards')}
-          >
-            <GridViewIcon size={14} />
-            <span>{t('viewCards')}</span>
-          </Button>
-          <Button
-            variant={viewMode === 'table' ? 'secondary' : 'outline'}
-            size="sm"
-            onClick={() => setViewMode('table')}
-          >
-            <TableViewIcon size={14} />
-            <span>{t('viewTable')}</span>
-          </Button>
-          <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
-            {t('addAccount')}
-          </Button>
-        </div>
-      </FilterBar>
+      <FilterBar
+        search={
+          <SearchField
+            value={search}
+            placeholder={t('searchPlaceholder')}
+            onValueChange={setSearch}
+          />
+        }
+        filters={
+          <>
+            <DropdownSelect
+              value={platformFilter}
+              options={platformOptions}
+              onChange={setPlatformFilter}
+              aria-label={t('colPlatform')}
+            />
+            <DropdownSelect
+              value={groupFilter}
+              options={groupOptions}
+              onChange={setGroupFilter}
+              aria-label={t('colGroup')}
+            />
+            <DropdownSelect
+              value={statusFilter}
+              options={statusOptions}
+              onChange={setStatusFilter}
+              aria-label={t('colStatus')}
+            />
+          </>
+        }
+        actions={
+          <div className="omnimux-social-row">
+            <Button
+              variant="outline"
+              size="sm"
+              loading={auditing}
+              onClick={handleAuditMatrix}
+            >
+              <ShieldIcon size={14} />
+              <span>{t('checkAllConsistency')}</span>
+            </Button>
+            <Button
+              variant={viewMode === 'cards' ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={() => setViewMode('cards')}
+            >
+              <GridViewIcon size={14} />
+              <span>{t('viewCards')}</span>
+            </Button>
+            <Button
+              variant={viewMode === 'table' ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={() => setViewMode('table')}
+            >
+              <TableViewIcon size={14} />
+              <span>{t('viewTable')}</span>
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
+              {t('addAccount')}
+            </Button>
+          </div>
+        }
+      />
 
       {filteredAccounts.length === 0 ? (
         <EmptyState

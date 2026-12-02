@@ -4,17 +4,44 @@ export const MCP_SERVER_NAME = 'omnimux-social-browser'
 export const MCP_TOOL_PREFIX = `mcp__${MCP_SERVER_NAME}__fury_`
 export const STORAGE_REL_DIR = 'omnimux/social'
 export const SOCKET_PREFIX = 'omx-soc-'
+export const SHARED_BUNDLE_PREFIX = 'fury:ork1:'
+export const SEAL_INFO = 'fury-seal-v1'
+export const HKDF_DOMAIN_PROFILE = 'fury-profile-v1'
+export const HKDF_DOMAIN_OSCRYPT = 'fury-oscrypt-v1'
+export const HKDF_DOMAIN_FINGERPRINT = 'fury-oscrypt-id-v1'
+export const VERIFY_CODE_PREFIX = 'fury verify code v1\0'
 
 export const PINNED_UPSTREAM = Object.freeze({
   project: 'PiBrowse',
   repo: 'https://github.com/aronhy/pibrowse',
+  upstreamBase: 'https://github.com/furyteamtop/fury-antidetect-browser',
   owner: 'aronhy',
   repoName: 'pibrowse',
   releaseTag: 'v0.5.5',
+  version: '0.5.5',
   sourceCommit: 'c72bc3654e7c70d6d5b654c30ee105e99cd60cba',
   prebuiltTarget: 'darwin-arm64',
   chromiumMajor: '157',
+  chromiumVersion: '157.0.8103.39',
   license: 'AGPL-3.0-or-later',
+  supportedPrebuiltTargets: Object.freeze(['darwin-arm64']),
+  assets: Object.freeze({
+    'darwin-arm64': Object.freeze({
+      dmg: Object.freeze({
+        filename: 'pibrowse-0.5.5-macos-arm64.dmg',
+        url: 'https://github.com/aronhy/pibrowse/releases/download/v0.5.5/pibrowse-0.5.5-macos-arm64.dmg',
+        sizeBytes: 12690152,
+        sha256: '33cbc6dd190b47dfca5ff2c3f0dc4c62735c21dd78f8d4005b85efe24f8c1183',
+        appRelativeAgentPath: 'PiBrowse.app/Contents/MacOS/fury-agent',
+      }),
+      core: Object.freeze({
+        filename: 'pibrowse-core-0.5.5-macos-arm64.tar.xz',
+        url: 'https://github.com/aronhy/pibrowse/releases/download/v0.5.5/pibrowse-core-0.5.5-macos-arm64.tar.xz',
+        sizeBytes: 119633052,
+        sha256: 'a2fedc58e4b8b63ffec8a517aadf59ba7abc13526baf7a49c53b0f29d817a80a',
+      }),
+    }),
+  }),
 })
 
 export const SUPPORTED_PLATFORMS = Object.freeze(['tiktok', 'x', 'youtube', 'instagram'])
@@ -32,23 +59,30 @@ export const SOCIAL_TOOL_NAMES = Object.freeze([
 ])
 
 export const UPSTREAM_MCP_TOOL_NAMES = Object.freeze([
-  'fury_profiles_list',
-  'fury_profiles_launch',
-  'fury_profiles_stop',
-  'fury_profiles_create',
-  'fury_profiles_update',
-  'fury_profiles_delete',
-  'fury_pages_list',
-  'fury_pages_open',
-  'fury_pages_close',
-  'fury_pages_navigate',
-  'fury_pages_snapshot',
-  'fury_pages_click',
-  'fury_pages_type',
-  'fury_pages_press',
-  'fury_pages_scroll',
-  'fury_pages_screenshot',
-  'fury_cookies_list',
-  'fury_cookies_set',
-  'fury_warm_run',
+  'fury_status',
+  'fury_list_profiles',
+  'fury_list_proxies',
+  'fury_list_personas',
+  'fury_create_profiles',
+  'fury_update_profile',
+  'fury_add_proxies',
+  'fury_move_to_trash',
+  'fury_start_profile',
+  'fury_stop_profile',
+  'fury_open_url',
+  'fury_read_page',
+  'fury_click',
+  'fury_type',
+  'fury_screenshot',
+  'fury_warm_up',
+  'fury_warm_status',
+  'fury_farm_plan',
+  'fury_farm_status',
 ])
+
+export const ARGON2_PARAMS = Object.freeze({
+  memoryKiB: 262144,
+  iterations: 3,
+  parallelism: 1,
+  dkLen: 32,
+})

@@ -15,22 +15,34 @@ export class SocialError extends Error {
 const CODE_HTTP_STATUS = Object.freeze({
   'invalid-input': 400,
   'invalid-json': 400,
+  'invalid-path': 400,
   'confirmation-required': 400,
+  'unsupported-platform': 400,
+  'agent-not-installed': 400,
+  'checksum-mismatch': 400,
   unauthorized: 401,
   'totp-required': 401,
   'account-permission-owner-only': 403,
   'permission-denied': 403,
+  'gatekeeper-blocked': 403,
   forbidden: 403,
   'not-local': 403,
   'not-found': 404,
   conflict: 409,
   'profile-locked': 409,
+  'proxy-in-use': 409,
+  'rollback-detected': 409,
   'team-locked': 423,
+  'download-cancelled': 499,
+  'insecure-socket': 500,
+  'install-failed': 500,
+  'ipc-error': 502,
+  'team-error': 502,
   'sidecar-not-running': 503,
+  'sidecar-offline': 503,
   'runtime-unavailable': 503,
   'team-offline': 503,
-  'unsupported-platform': 400,
-  'rollback-detected': 409,
+  'ipc-timeout': 504,
 })
 
 /**
@@ -49,11 +61,17 @@ export function httpStatusForError(err) {
 
 /**
  * Normalize raw Core launch errors into clear Chinese + English remediation text.
- * @param {unknown} message
+ * @param {unknown} errOrMsg
  * @returns {string}
  */
-export function normalizeCoreLaunchError(message) {
-  const text = String(message || '')
+export function normalizeCoreLaunchError(errOrMsg) {
+  if (errOrMsg instanceof SocialError) {
+    const mapped = normalizeCoreLaunchError(errOrMsg.message)
+    return mapped === errOrMsg.message
+      ? errOrMsg
+      : new SocialError(errOrMsg.code, mapped, errOrMsg.details)
+  }
+  const text = String(errOrMsg || '')
   if (/ENOENT|core.*not found|chromium.*missing|executable/i.test(text)) {
     return `未找到可用 Chromium 内核，请在「运行环境」下载 Core 或在 UI 中指定合法内核路径 (${text})`
   }

@@ -246,6 +246,8 @@ export function createSocialDispatcher(deps) {
         if (caller === 'agent') {
           throw new SocialError('permission-denied', 'configure_paths is restricted to direct UI settings')
         }
+        const guard = requireConfirm(params.confirm, 'configure_paths')
+        if (guard) return guard
         const cfg = await driver.configurePaths({
           agentPath: params.agentPath,
           corePath: params.corePath,
@@ -275,7 +277,11 @@ export function createSocialDispatcher(deps) {
       case 'clone_profile':
         return driver.cloneProfile({ profileId: params.profileId, name: params.name, count: params.count })
       case 'rerandomize':
-        return driver.randomizeFingerprint({ profileId: params.profileId })
+        return driver.randomizeFingerprint({
+          profileId: params.profileId,
+          persona: params.persona,
+          personaId: params.personaId || params.persona_id,
+        })
       case 'reset_fingerprint':
         return driver.resetFingerprint({ profileId: params.profileId })
       case 'trash':
@@ -318,7 +324,7 @@ export function createSocialDispatcher(deps) {
       case 'get_blocklist':
         return driver.getBlocklist({ name: params.name })
       case 'save_blocklist':
-        return driver.saveBlocklist({ name: params.name, content: params.content })
+        return driver.saveBlocklist({ name: params.name, content: params.content, text: params.text })
       case 'bind_blocklist':
         return driver.bindBlocklist({ profileId: params.profileId, blocklists: params.blocklists })
       case 'delete_blocklist': {
@@ -372,8 +378,12 @@ export function createSocialDispatcher(deps) {
         return teamClient.listMembers()
       case 'handover_key':
         return teamClient.handoverKey(params)
-      case 'rotate_key':
+      case 'rotate_ork':
+      case 'rotate_key': {
+        const guard = requireConfirm(params.confirm, 'rotate_ork')
+        if (guard) return guard
         return teamClient.rotateOrgKey()
+      }
       case 'launch_profile':
         return teamClient.launchTeamProfile(params)
       case 'stop_profile':

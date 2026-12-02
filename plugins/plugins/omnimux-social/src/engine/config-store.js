@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { SocialError } from '../errors.js'
@@ -14,8 +15,7 @@ const DEFAULT_CONFIG = Object.freeze({
 })
 
 /**
- * Atomic JSON configuration store under $DSH_HOME/omnimux/social/config.json.
- * @param {{ configFile: string, logger?: { warn?: Function } }} opts
+ * Atomic JSON configuration store under `$DSH_HOME/omnimux/social/config.json`.
  */
 export function createConfigStore({ configFile, logger }) {
   let cache = null
@@ -23,7 +23,7 @@ export function createConfigStore({ configFile, logger }) {
   async function writeAtomic(doc) {
     const dir = dirname(configFile)
     await mkdir(dir, { recursive: true, mode: 0o700 })
-    const tmp = `${configFile}.${process.pid}.${Date.now()}.tmp`
+    const tmp = `${configFile}.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}.tmp`
     await writeFile(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 })
     try {
       await rename(tmp, configFile)

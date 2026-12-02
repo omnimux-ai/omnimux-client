@@ -9,6 +9,12 @@ function consistencyVariant(level) {
   return 'warning'
 }
 
+function consistencyLabel(level, t) {
+  if (level === 'pass') return t('consistencyPass')
+  if (level === 'high') return t('consistencyHigh')
+  return t('consistencyWarn')
+}
+
 export function AccountInspectorDrawer({
   account,
   profiles,
@@ -99,7 +105,7 @@ export function AccountInspectorDrawer({
               <span>{account.handle}</span>
             </div>
             <Badge variant={consistencyVariant(cons.level)}>
-              {`${cons.level.toUpperCase()} ${cons.score}`}
+              {`${consistencyLabel(cons.level, t)} ${cons.score}`}
             </Badge>
           </div>
           <div className="omnimux-social-kv-list">
@@ -183,7 +189,7 @@ export function AccountInspectorDrawer({
             {(cons.checks || []).map((chk) => (
               <div key={chk.id} className="omnimux-social-check-item">
                 <span>{chk.message}</span>
-                <Badge variant={consistencyVariant(chk.level)}>{chk.level}</Badge>
+                <Badge variant={consistencyVariant(chk.level)}>{consistencyLabel(chk.level, t)}</Badge>
               </div>
             ))}
           </div>

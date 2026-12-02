@@ -68,7 +68,6 @@ export function useSocialData({ visible, t }) {
       const msg = err instanceof Error ? err.message : t('errorLoadOverview')
       if (!silent) {
         setLoadError(msg)
-        notify(msg, true)
       }
     } finally {
       inFlightRef.current = false

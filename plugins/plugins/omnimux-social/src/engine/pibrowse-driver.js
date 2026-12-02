@@ -1,7 +1,8 @@
-import { lstat } from 'node:fs/promises'
 import { PINNED_UPSTREAM, UPSTREAM_MCP_TOOL_NAMES } from '../constants.js'
 import { SocialError, normalizeCoreLaunchError } from '../errors.js'
 import { validateUserPath } from '../paths.js'
+import { redactAny, redactProfile, redactProxy } from '../redact.js'
+import { assertBrowserEngineDriver } from './driver.js'
 import {
   getPlatformInfo,
   probeCoreInstallation,
@@ -11,8 +12,6 @@ import {
   validateAgentBinaryFile,
   validateCoreExecutableFile,
 } from './platform.js'
-import { redactAny, redactProfile, redactProxy } from '../redact.js'
-import { assertBrowserEngineDriver } from './driver.js'
 
 function cleanOptionalId(val) {
   if (typeof val !== 'string') return null
@@ -58,9 +57,10 @@ export function normalizeProfilePayload(body = {}, existing = null, opts = {}) {
   }
 
   const explicitPersona = cleanOptionalId(body.persona_id) ?? cleanOptionalId(body.persona)
-  const personaId = explicitPersona ?? cleanOptionalId(existing?.persona_id) ?? cleanOptionalId(opts.fallbackPersonaId) ?? ''
+  const personaId =
+    explicitPersona ?? cleanOptionalId(existing?.persona_id) ?? cleanOptionalId(opts.fallbackPersonaId) ?? ''
   if (!opts.allowEmptyPersona && !personaId) {
-    throw new SocialError('invalid-input', 'A valid Persona ID is required')
+    throw new SocialError('invalid-input', 'A valid Persona ID is required (call personas.list first)')
   }
 
   let startUrls = Array.isArray(existing?.start_urls) ? existing.start_urls.map(String).filter(Boolean) : []
@@ -71,29 +71,63 @@ export function normalizeProfilePayload(body = {}, existing = null, opts = {}) {
     startUrls = raw ? [raw] : []
   }
 
-  const allowNoProxy = typeof body.allow_no_proxy === 'boolean'
-    ? body.allow_no_proxy
-    : typeof body.allowNoProxy === 'boolean'
-      ? body.allowNoProxy
-      : existing
-        ? Boolean(existing.allow_no_proxy)
-        : !proxyId
+  const allowNoProxy =
+    typeof body.allow_no_proxy === 'boolean'
+      ? body.allow_no_proxy
+      : typeof body.allowNoProxy === 'boolean'
+        ? body.allowNoProxy
+        : existing
+          ? Boolean(existing.allow_no_proxy)
+          : !proxyId
+
+  const fpSeed =
+    typeof body.fp_seed === 'number' && Number.isFinite(body.fp_seed)
+      ? Math.trunc(body.fp_seed)
+      : typeof existing?.fp_seed === 'number' && Number.isFinite(existing.fp_seed)
+        ? Math.trunc(existing.fp_seed)
+        : 0
 
   return {
     id,
     project_id: projectId,
     name,
     notes: typeof body.notes === 'string' ? body.notes : String(existing?.notes ?? ''),
-    tags: Array.isArray(body.tags) ? body.tags.map(String) : Array.isArray(existing?.tags) ? existing.tags.map(String) : [],
+    tags: Array.isArray(body.tags)
+      ? body.tags.map(String)
+      : Array.isArray(existing?.tags)
+        ? existing.tags.map(String)
+        : [],
     status: typeof body.status === 'string' ? body.status : String(existing?.status ?? ''),
-    blocklists: Array.isArray(body.blocklists) ? body.blocklists.map(String) : Array.isArray(existing?.blocklists) ? existing.blocklists.map(String) : [],
-    start_urls: startUrls,
+    blocklists: Array.isArray(body.blocklists)
+      ? body.blocklists.map(String)
+      : Array.isArray(existing?.blocklists)
+        ? existing.blocklists.map(String)
+        : [],
+    inline_lists: Array.isArray(body.inline_lists)
+      ? body.inline_lists
+      : Array.isArray(existing?.inline_lists)
+        ? existing.inline_lists
+        : [],
     persona_id: personaId,
-    proxy_id: proxyId,
+    fp_seed: fpSeed,
     allow_no_proxy: allowNoProxy,
-    fp_seed: typeof body.fp_seed === 'number' && Number.isFinite(body.fp_seed) ? Math.trunc(body.fp_seed) : Math.trunc(existing?.fp_seed || 0),
-    created_at: existing?.created_at ?? null,
-    updated_at: existing?.updated_at ?? null,
+    proxy: null,
+    proxy_id: proxyId,
+    timezone: body.timezone !== undefined ? (body.timezone ? String(body.timezone) : null) : (existing?.timezone ?? null),
+    languages:
+      body.languages !== undefined
+        ? Array.isArray(body.languages)
+          ? body.languages.map(String)
+          : null
+        : (existing?.languages ?? null),
+    overrides:
+      body.overrides && typeof body.overrides === 'object' && !Array.isArray(body.overrides)
+        ? body.overrides
+        : existing?.overrides && typeof existing.overrides === 'object' && !Array.isArray(existing.overrides)
+          ? existing.overrides
+          : {},
+    start_urls: startUrls,
+    last_opened_at: existing?.last_opened_at ?? null,
   }
 }
 
@@ -104,9 +138,11 @@ export function normalizeProxyPayload(body = {}, existing = null) {
   const port = typeof rawPort === 'number' ? rawPort : Number.parseInt(String(rawPort || ''), 10)
   if (!host) throw new SocialError('invalid-input', 'Proxy host is required')
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new SocialError('invalid-input', 'Proxy port must be 1-65535')
+    throw new SocialError('invalid-input', 'Proxy port must be an integer between 1 and 65535')
   }
-  const kind = String(body.kind || body.scheme || body.protocol || existing?.kind || 'http').trim().toLowerCase()
+  const kind = String(body.kind || body.scheme || body.protocol || existing?.kind || 'http')
+    .trim()
+    .toLowerCase()
   const name = String(body.name ?? existing?.name ?? `${host}:${port}`).trim() || `${host}:${port}`
   return {
     id,
@@ -120,13 +156,20 @@ export function normalizeProxyPayload(body = {}, existing = null) {
     last_ip: existing?.last_ip ?? null,
     last_timezone: existing?.last_timezone ?? null,
     last_location: existing?.last_location ?? null,
-    rotate_url: body.rotate_url || body.rotateUrl || existing?.rotate_url || null,
-    checker_url: body.checker_url || body.checkerUrl || existing?.checker_url || null,
+    rotate_url:
+      body.rotate_url !== undefined || body.rotateUrl !== undefined
+        ? (body.rotate_url || body.rotateUrl ? String(body.rotate_url || body.rotateUrl) : null)
+        : (existing?.rotate_url ?? null),
+    checker_url:
+      body.checker_url !== undefined || body.checkerUrl !== undefined
+        ? (body.checker_url || body.checkerUrl ? String(body.checker_url || body.checkerUrl) : null)
+        : (existing?.checker_url ?? null),
   }
 }
 
 /**
- * PiBrowseDriver implementing BrowserEngineDriver over out-of-process fury-agent + MCP.
+ * PiBrowseDriver implementing `BrowserEngineDriver` over out-of-process
+ * `fury-agent v0.5.5` NDJSON IPC + stdio MCP.
  */
 export function createPiBrowseDriver(deps) {
   const { paths, configStore, ipcClient, installer, sidecar, mcpBridge, logger } = deps
@@ -134,6 +177,16 @@ export function createPiBrowseDriver(deps) {
   async function ensureSidecarRunning() {
     if (sidecar.getStatus().running) return sidecar.getStatus()
     return sidecar.start()
+  }
+
+  async function findLocalProfile(profileId) {
+    const res = await ipcClient.call('profiles.list', {})
+    return asArray(res, 'profiles').find((p) => p && p.id === profileId) || null
+  }
+
+  async function resolveFallbackPersonaId() {
+    const personas = await ipcClient.call('personas.list', {})
+    return pickDefaultPersonaId(personas, deps.platform)
   }
 
   const driver = {
@@ -186,7 +239,9 @@ export function createPiBrowseDriver(deps) {
         if (statusRes && typeof statusRes === 'object') {
           const runtimeCoreRaw = typeof statusRes.core === 'string' && statusRes.core.trim() ? statusRes.core.trim() : null
           const runtimeCoreExe = runtimeCoreRaw ? await resolveCoreExecutable(runtimeCoreRaw, deps.platform) : null
-          const coreProblem = invalidConfiguredCoreProblem || (typeof statusRes.core_problem === 'string' ? statusRes.core_problem.trim() || null : null)
+          const coreProblem =
+            invalidConfiguredCoreProblem ||
+            (typeof statusRes.core_problem === 'string' ? statusRes.core_problem.trim() || null : null)
           if (!effectiveCore.installed && !config.corePath && runtimeCoreExe) {
             effectiveCore = { installed: true, source: 'sidecar', path: runtimeCoreExe, problem: coreProblem }
           } else {
@@ -271,8 +326,17 @@ export function createPiBrowseDriver(deps) {
     },
 
     async downloadCore() {
-      await ensureSidecarRunning()
-      return installer.installCore({ ipcClient })
+      const config = await configStore.load()
+      const agent = await resolveAgentBinary({
+        paths,
+        config,
+        platform: deps.platform,
+        standaloneCandidates: deps.standaloneCandidates,
+      })
+      if (!agent.installed || !agent.path) {
+        throw new SocialError('agent-not-installed', 'Install or configure fury-agent before installing Chromium Core')
+      }
+      return installer.installCore({ agentBinaryPath: agent.path })
     },
 
     async clearCache() {
@@ -286,7 +350,7 @@ export function createPiBrowseDriver(deps) {
           patch.agentPath = null
         } else {
           const checked = await validateAgentBinaryFile(agentPath, deps.platform)
-          if (!checked.valid) throw new SocialError('invalid-input', checked.error)
+          if (!checked.ok) throw new SocialError('invalid-input', checked.reason || checked.error)
           patch.agentPath = checked.path
         }
       }
@@ -294,15 +358,24 @@ export function createPiBrowseDriver(deps) {
         if (!corePath) {
           patch.corePath = null
         } else {
-          const checked = await validateCoreExecutableFile(corePath, deps.platform)
-          if (!checked.valid) throw new SocialError('invalid-input', checked.error)
-          patch.corePath = checked.path
+          const resolvedCore = await resolveCoreExecutable(corePath, deps.platform)
+          if (resolvedCore) {
+            patch.corePath = resolvedCore
+          } else {
+            const checked = await validateCoreExecutableFile(corePath, deps.platform)
+            if (!checked.ok) throw new SocialError('invalid-input', checked.reason || checked.error)
+            patch.corePath = checked.path
+          }
         }
       }
       if (typeof autoStartSidecar === 'boolean') {
         patch.autoStartSidecar = autoStartSidecar
       }
-      return configStore.update(patch)
+      const next = await configStore.update(patch)
+      await mcpBridge.sync({ force: false }).catch((err) => {
+        logger?.warn?.('omnimux-social: mcp sync after path change warning', { error: err?.message })
+      })
+      return next
     },
 
     async listProfiles(query = {}) {
@@ -315,73 +388,108 @@ export function createPiBrowseDriver(deps) {
       return {
         profiles: asArray(profilesRes, 'profiles').map(redactProfile),
         trash: asArray(trashRes, 'profiles').map(redactProfile),
-        groups: asArray(groupsRes, 'projects'),
+        groups: redactAny(asArray(groupsRes, 'projects')),
       }
     },
 
     async listPersonas() {
       if (!sidecar.getStatus().running) return { personas: [] }
       const res = await ipcClient.call('personas.list', {})
-      return { personas: asArray(res, 'personas') }
+      return { personas: redactAny(asArray(res, 'personas')) }
     },
 
     async upsertProfile(body = {}) {
       await ensureSidecarRunning()
-      const [{ profiles }, { personas }] = await Promise.all([
-        driver.listProfiles(),
-        driver.listPersonas().catch((err) => { logger?.warn?.('omnimux-social: personas fallback', { error: err?.message }); return { personas: [] } }),
-      ])
-      const existing = body.id ? profiles.find((p) => p.id === body.id) || null : null
-      const payload = normalizeProfilePayload(body, existing, { fallbackPersonaId: pickDefaultPersonaId(personas, deps.platform) })
-      const saved = await ipcClient.call('profiles.upsert', { profile: payload })
-      return { ok: true, profile: redactProfile(saved?.profile || saved) }
+      if (!body || typeof body !== 'object') {
+        throw new SocialError('invalid-input', 'Profile payload object is required')
+      }
+      const existing = typeof body.id === 'string' && body.id.trim()
+        ? await findLocalProfile(body.id.trim())
+        : null
+      const hasPersona = Boolean(cleanOptionalId(body.persona_id) ?? cleanOptionalId(body.persona) ?? cleanOptionalId(existing?.persona_id))
+      const fallbackPersonaId = hasPersona ? '' : await resolveFallbackPersonaId()
+      const payload = normalizeProfilePayload(body, existing, { fallbackPersonaId })
+      const created = await ipcClient.call('profiles.upsert', payload)
+      const id = created?.id || payload.id
+      return { ok: true, id, profile: redactProfile({ ...payload, ...created, id }) }
     },
 
     async batchCreateProfiles(body = {}) {
       await ensureSidecarRunning()
-      const { personas } = await driver.listPersonas()
-      const count = Math.max(1, Math.min(20, Number(body.count) || 1))
-      const basePayload = normalizeProfilePayload({ ...body, name: body.prefix || body.name || 'Social' }, null, {
-        fallbackPersonaId: pickDefaultPersonaId(personas, deps.platform),
+      const count = Math.min(50, Math.max(1, Number(body.count) || 1))
+      const prefix = String(body.prefix || body.name || 'Social').trim() || 'Social'
+      const templateInput = {
+        ...(body.template && typeof body.template === 'object' ? body.template : {}),
+        name: prefix,
+        ...(body.persona_id || body.persona ? { persona_id: body.persona_id || body.persona } : {}),
+        ...(body.project_id || body.groupId ? { project_id: body.project_id || body.groupId } : {}),
+        ...(body.proxy_id || body.proxyId ? { proxy_id: body.proxy_id || body.proxyId } : {}),
+        ...(body.start_urls || body.startUrl ? { start_urls: body.start_urls || [body.startUrl] } : {}),
+      }
+      const template = normalizeProfilePayload(templateInput, null, { allowEmptyPersona: true, allowEmptyName: true })
+      const res = await ipcClient.call('profiles.createMany', {
+        count,
+        name_pattern: `${prefix}-{n}`,
+        template,
       })
-      const created = await ipcClient.call('profiles.createMany', { template: basePayload, count })
-      return { ok: true, profiles: asArray(created, 'profiles').map(redactProfile) }
+      return { ok: true, result: redactAny(res) }
     },
 
-    async launchProfile({ id, cdp = false } = {}) {
+    async launchProfile({ id, url, cdp = false, background = false } = {}) {
       if (!id) throw new SocialError('invalid-input', 'profile id is required')
       await ensureSidecarRunning()
       try {
-        const res = await ipcClient.call('profiles.launch', { id, cdp: Boolean(cdp) })
-        return { ok: true, profileId: id, launch: redactAny(res) }
+        const res = await ipcClient.call('profile.launch', {
+          id,
+          ...(url ? { url } : {}),
+          cdp: Boolean(cdp),
+          background: Boolean(background),
+        })
+        return { ok: true, id, profileId: id, launch: redactAny(res) }
       } catch (err) {
-        throw new SocialError('runtime-unavailable', normalizeCoreLaunchError(err instanceof Error ? err.message : String(err)))
+        const mapped = normalizeCoreLaunchError(err)
+        if (mapped instanceof SocialError) throw mapped
+        throw new SocialError('runtime-unavailable', mapped)
       }
     },
 
     async stopProfile({ id } = {}) {
       if (!id) throw new SocialError('invalid-input', 'profile id is required')
       await ensureSidecarRunning()
-      const res = await ipcClient.call('profiles.stop', { id })
-      return { ok: true, profileId: id, stopped: redactAny(res) }
+      const res = await ipcClient.call('profile.stop', { id })
+      return { ok: true, id, profileId: id, stopped: redactAny(res) }
     },
 
     async cloneProfile({ profileId, name, count }) {
+      if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
       await ensureSidecarRunning()
-      const res = await ipcClient.call('profiles.clone', { id: profileId, ...(name ? { name } : {}), ...(count ? { count } : {}) })
-      return { ok: true, result: redactAny(res) }
+      const res = await ipcClient.call('profiles.clone', {
+        id: profileId,
+        ...(name ? { name } : {}),
+        ...(count ? { count: Number(count) } : {}),
+      })
+      return { ok: true, profile: redactAny(res) }
     },
 
-    async randomizeFingerprint({ profileId }) {
+    async randomizeFingerprint({ profileId, persona, personaId }) {
+      if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
       await ensureSidecarRunning()
-      const res = await ipcClient.call('profiles.randomize_fp', { id: profileId })
-      return { ok: true, result: redactProfile(res) }
+      const requestedPersona = cleanOptionalId(personaId) ?? cleanOptionalId(persona)
+      if (requestedPersona) {
+        const existing = await findLocalProfile(profileId)
+        if (!existing) throw new SocialError('not-found', `Profile "${profileId}" not found`)
+        if (existing.running) throw new SocialError('conflict', 'Stop the running profile before changing Persona or reseeding')
+        await ipcClient.call('profiles.upsert', normalizeProfilePayload({ persona_id: requestedPersona }, existing))
+      }
+      const res = await ipcClient.call('profiles.reseed', { id: profileId })
+      return { ok: true, profile: redactAny(res) }
     },
 
     async resetFingerprint({ profileId }) {
+      if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
       await ensureSidecarRunning()
-      const res = await ipcClient.call('profiles.reset_fp', { id: profileId })
-      return { ok: true, result: redactProfile(res) }
+      const res = await ipcClient.call('profiles.reseed', { id: profileId })
+      return { ok: true, profile: redactAny(res) }
     },
 
     async listTrash() {
@@ -391,30 +499,44 @@ export function createPiBrowseDriver(deps) {
     },
 
     async trashProfile({ profileId }) {
+      if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
       await ensureSidecarRunning()
       const res = await ipcClient.call('profiles.delete', { id: profileId })
-      return { ok: true, result: redactAny(res) }
+      return { ok: true, trashed: profileId, result: redactAny(res) }
     },
 
     async restoreTrash({ profileId }) {
+      if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
       await ensureSidecarRunning()
       const res = await ipcClient.call('profiles.restore', { id: profileId })
-      return { ok: true, result: redactAny(res) }
+      return { ok: true, restored: profileId, profile: redactProfile(res) }
     },
 
     async purgeTrash({ profileId }) {
+      if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
       await ensureSidecarRunning()
       const res = await ipcClient.call('profiles.purge', { id: profileId })
-      return { ok: true, result: redactAny(res) }
+      return { ok: true, purged: profileId, result: redactAny(res) }
     },
 
     async checkFingerprint({ profileId, detectUrl }) {
+      if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
       await ensureSidecarRunning()
-      const res = await ipcClient.call('profiles.launch', {
-        id: profileId,
-        ...(detectUrl ? { start_urls: [detectUrl] } : {}),
-      })
-      return { ok: true, result: redactAny(res) }
+      let res
+      try {
+        res = await ipcClient.call('profile.launch', { id: profileId, cdp: true, background: false })
+      } catch (err) {
+        const mapped = normalizeCoreLaunchError(err)
+        if (mapped instanceof SocialError) throw mapped
+        throw new SocialError('runtime-unavailable', mapped)
+      }
+      const targetUrl = detectUrl || res?.probe_url || 'https://browserleaks.com/'
+      if (targetUrl) {
+        await ipcClient.call('page.navigate', { id: profileId, url: targetUrl }).catch((err) => {
+          logger?.warn?.('omnimux-social: detect_suite page.navigate warning', { error: err?.message })
+        })
+      }
+      return { ok: true, profileId, detectUrl: targetUrl, launch: redactAny(res) }
     },
 
     async listProxies() {
@@ -425,70 +547,140 @@ export function createPiBrowseDriver(deps) {
 
     async upsertProxy(body = {}) {
       await ensureSidecarRunning()
-      const { proxies } = await driver.listProxies()
-      const existing = body.id ? proxies.find((p) => p.id === body.id) || null : null
+      let existing = null
+      if (typeof body.id === 'string' && body.id.trim()) {
+        const list = await ipcClient.call('proxies.list', {})
+        existing = asArray(list, 'proxies').find((p) => p && p.id === body.id.trim()) || null
+      }
       const payload = normalizeProxyPayload(body, existing)
-      const saved = await ipcClient.call('proxies.upsert', { proxy: payload })
-      return { ok: true, proxy: redactProxy(saved?.proxy || saved) }
+      const res = await ipcClient.call('proxies.upsert', payload)
+      const id = res?.id || payload.id
+      return { ok: true, id, proxy: redactProxy({ ...payload, ...res, id }) }
     },
 
     async importProxies(body = {}) {
       await ensureSidecarRunning()
-      const lines = Array.isArray(body.lines) ? body.lines : String(body.text || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-      const res = await ipcClient.call('proxies.import', { lines })
-      return { ok: true, proxies: asArray(res, 'proxies').map(redactProxy) }
-    },
-
-    async deleteProxy({ proxyId }) {
-      await ensureSidecarRunning()
-      const { profiles } = await driver.listProfiles()
-      const refs = profiles.filter((p) => p.proxy_id === proxyId || p.proxy?.id === proxyId)
-      if (refs.length > 0) {
-        throw new SocialError('conflict', `Proxy "${proxyId}" is still referenced by ${refs.length} profile(s)`)
-      }
-      const res = await ipcClient.call('proxies.delete', { id: proxyId })
+      const text = typeof body.text === 'string'
+        ? body.text.trim()
+        : Array.isArray(body.lines)
+          ? body.lines.map((l) => String(l).trim()).filter(Boolean).join('\n')
+          : ''
+      if (!text) throw new SocialError('invalid-input', 'At least one proxy line is required')
+      const res = await ipcClient.call('proxies.importMany', {
+        text,
+        ...(body.namePrefix ? { name_prefix: String(body.namePrefix) } : {}),
+      })
       return { ok: true, result: redactAny(res) }
     },
 
-    async checkProxy({ proxyId, action = 'check', geoipPath }) {
+    async deleteProxy({ proxyId }) {
+      if (!proxyId) throw new SocialError('invalid-input', 'proxyId is required')
       await ensureSidecarRunning()
-      if (geoipPath) {
-        const clean = validateUserPath(geoipPath, { label: 'geoipPath' })
-        await lstat(clean)
+      const profilesRes = await ipcClient.call('profiles.list', {}).catch((err) => {
+        logger?.warn?.('omnimux-social: failed checking profile references before deleteProxy', { error: err?.message })
+        return []
+      })
+      const refs = asArray(profilesRes, 'profiles').filter(
+        (p) => p?.proxy_id === proxyId || p?.proxy?.id === proxyId,
+      )
+      if (refs.length > 0) {
+        throw new SocialError(
+          'proxy-in-use',
+          `Proxy "${proxyId}" is still referenced by ${refs.length} profile(s): ${refs.map((p) => p.name || p.id).join(', ')}`,
+          { referencingProfileIds: refs.map((p) => p.id) },
+        )
       }
-      const method = action === 'rotate' ? 'proxies.rotate' : action === 'diagnose' ? 'proxies.diagnose' : 'proxies.check'
-      const res = await ipcClient.call(method, { id: proxyId, ...(geoipPath ? { geoip_path: geoipPath } : {}) })
-      return { ok: true, action, result: redactAny(res) }
+      const res = await ipcClient.call('proxies.delete', { id: proxyId })
+      return { ok: true, deleted: proxyId, result: redactAny(res) }
+    },
+
+    async checkProxy({ proxyId, action = 'check', geoipPath }) {
+      if (!proxyId) throw new SocialError('invalid-input', 'proxyId is required')
+      await ensureSidecarRunning()
+      let effectiveGeoip = (await configStore.load()).geoipPath
+      if (geoipPath) {
+        effectiveGeoip = validateUserPath(geoipPath, { label: 'geoipPath' })
+        await configStore.update({ geoipPath: effectiveGeoip })
+      }
+      const checkerUrl = effectiveGeoip ? `https://ipinfo.io/json|${effectiveGeoip}` : undefined
+
+      if (action === 'check') {
+        const list = await ipcClient.call('proxies.list', {})
+        const found = asArray(list, 'proxies').find((p) => p && p.id === proxyId)
+        if (!found) throw new SocialError('not-found', `Proxy "${proxyId}" not found`)
+        const proxyUrl =
+          found.url ||
+          `${found.kind || found.scheme || found.protocol || 'http'}://${found.username ? `${encodeURIComponent(found.username)}:${encodeURIComponent(found.password || '')}@` : ''}${found.host}:${found.port}`
+        const effChecker = checkerUrl || found.checker_url || undefined
+        const res = await ipcClient.call(
+          'proxies.check',
+          { id: proxyId, url: proxyUrl, ...(effChecker ? { checker_url: effChecker } : {}) },
+          { timeoutMs: 20_000 },
+        )
+        return { ok: true, action, proxyId, result: redactAny(res) }
+      }
+      if (action === 'diagnose') {
+        const res = await ipcClient.call(
+          'proxies.diagnose',
+          { id: proxyId, ...(checkerUrl ? { checker_url: checkerUrl } : {}) },
+          { timeoutMs: 25_000 },
+        )
+        return { ok: true, action, proxyId, result: redactAny(res) }
+      }
+      if (action === 'rotate') {
+        const res = await ipcClient.call('proxies.rotate', { id: proxyId }, { timeoutMs: 20_000 })
+        return { ok: true, action, proxyId, result: redactAny(res) }
+      }
+      throw new SocialError('invalid-input', `Unknown proxy check action "${action}"`)
     },
 
     async listBlocklists() {
       if (!sidecar.getStatus().running) return { blocklists: [] }
       const res = await ipcClient.call('blocklists.list', {})
-      return { blocklists: asArray(res, 'blocklists') }
+      return { blocklists: redactAny(asArray(res, 'blocklists')) }
     },
 
     async getBlocklist({ name }) {
+      if (!name) throw new SocialError('invalid-input', 'Blocklist name is required')
       await ensureSidecarRunning()
-      const res = await ipcClient.call('blocklists.get', { name })
-      return { ok: true, blocklist: res }
+      const res = await ipcClient.call('blocklists.read', { name })
+      return {
+        ok: true,
+        blocklist: redactAny({
+          name: res?.name || name,
+          text: res?.text ?? res?.content ?? '',
+          content: res?.text ?? res?.content ?? '',
+        }),
+      }
     },
 
-    async saveBlocklist({ name, content }) {
+    async saveBlocklist({ name, content, text }) {
+      const bodyText = typeof text === 'string' ? text : typeof content === 'string' ? content : null
+      if (!name || bodyText === null) {
+        throw new SocialError('invalid-input', 'Blocklist name and content string are required')
+      }
       await ensureSidecarRunning()
-      const res = await ipcClient.call('blocklists.save', { name, content })
-      return { ok: true, blocklist: res }
+      const res = await ipcClient.call('blocklists.upsert', { name, text: bodyText })
+      return { ok: true, blocklist: redactAny(res) }
     },
 
     async bindBlocklist({ profileId, blocklists }) {
+      if (!profileId || !Array.isArray(blocklists)) {
+        throw new SocialError('invalid-input', 'profileId and blocklists array are required')
+      }
       await ensureSidecarRunning()
-      const res = await ipcClient.call('blocklists.bind', { id: profileId, blocklists: Array.isArray(blocklists) ? blocklists : [] })
-      return { ok: true, result: res }
+      const existing = await findLocalProfile(profileId)
+      if (!existing) throw new SocialError('not-found', `Profile "${profileId}" not found`)
+      const payload = normalizeProfilePayload({ blocklists }, existing)
+      const res = await ipcClient.call('profiles.upsert', payload)
+      return { ok: true, profile: redactProfile({ ...payload, ...res }) }
     },
 
     async deleteBlocklist({ name }) {
+      if (!name) throw new SocialError('invalid-input', 'Blocklist name is required')
       await ensureSidecarRunning()
       const res = await ipcClient.call('blocklists.delete', { name })
-      return { ok: true, result: res }
+      return { ok: true, deleted: name, result: redactAny(res) }
     },
 
     async listExtensions({ profileId } = {}) {
@@ -497,42 +689,103 @@ export function createPiBrowseDriver(deps) {
         ipcClient.call(profileId ? 'extensions.list' : 'extensions.list_all', profileId ? { profile_id: profileId } : {}),
         ipcClient.call('mirror.status', {}).catch((err) => { logger?.warn?.('omnimux-social: mirror.status failed', { error: err?.message }); return { active: false } }),
       ])
-      return { extensions: asArray(extRes, 'extensions'), mirror: mirrorRes }
+      return { extensions: redactAny(asArray(extRes, 'extensions')), mirror: redactAny(mirrorRes) }
     },
 
     async installExtension({ source, kind, profileId, profileIds }) {
+      if (!source) throw new SocialError('invalid-input', 'Extension source (.crx path or 32-char Store ID) is required')
       await ensureSidecarRunning()
-      const res = await ipcClient.call('extensions.install', { source, ...(kind ? { kind } : {}), ...(profileId ? { profile_id: profileId } : {}), ...(profileIds ? { profile_ids: profileIds } : {}) })
-      return { ok: true, result: redactAny(res) }
+      let targetIds =
+        Array.isArray(profileIds) && profileIds.length > 0
+          ? profileIds.map(String)
+          : profileId
+            ? [String(profileId)]
+            : []
+      if (targetIds.length === 0) {
+        const list = await ipcClient.call('profiles.list', {})
+        targetIds = asArray(list, 'profiles').map((p) => p?.id).filter(Boolean)
+      }
+      if (targetIds.length === 0) {
+        throw new SocialError('invalid-input', 'Create at least one browser profile before installing an extension')
+      }
+      const trimmedSource = String(source).trim()
+      const resolvedKind =
+        kind || (/^[a-p]{32}$/.test(trimmedSource) ? 'store' : trimmedSource.toLowerCase().endsWith('.crx') ? 'crx' : 'unsupported')
+      let res
+      if (resolvedKind === 'store') {
+        res = await ipcClient.call('extensions.install_from_store', {
+          ext_id: trimmedSource,
+          profile_ids: targetIds,
+        })
+      } else if (resolvedKind === 'crx') {
+        const crxPath = validateUserPath(trimmedSource, { label: 'extensionPath' })
+        const installed = []
+        for (const pid of targetIds) {
+          const single = await ipcClient.call('extensions.install', { profile_id: pid, path: crxPath })
+          installed.push({ profileId: pid, extension: single })
+        }
+        res = installed.length === 1 ? installed[0].extension : { installed }
+      } else {
+        throw new SocialError(
+          'invalid-input',
+          'Upstream fury-agent v0.5.5 only accepts .crx extension packages or 32-character Chrome Web Store IDs',
+        )
+      }
+      return { ok: true, extension: redactAny(res) }
     },
 
     async removeExtension({ extensionId, profileId }) {
+      if (!extensionId) throw new SocialError('invalid-input', 'extensionId is required')
       await ensureSidecarRunning()
-      const res = await ipcClient.call('extensions.remove', { id: extensionId, ...(profileId ? { profile_id: profileId } : {}) })
-      return { ok: true, result: redactAny(res) }
+      let targetIds = profileId ? [String(profileId)] : []
+      if (targetIds.length === 0) {
+        const allExts = await ipcClient.call('extensions.list_all', {})
+        const found = asArray(allExts, 'extensions').find((e) => e && e.id === extensionId)
+        if (Array.isArray(found?.profiles)) {
+          targetIds = found.profiles.map((p) => (typeof p === 'string' ? p : p?.id)).filter(Boolean)
+        }
+      }
+      if (targetIds.length === 0) {
+        throw new SocialError('invalid-input', 'profileId is required to remove an extension')
+      }
+      const results = []
+      for (const pid of targetIds) {
+        const r = await ipcClient.call('extensions.remove', { id: extensionId, profile_id: pid })
+        results.push({ profileId: pid, result: r })
+      }
+      return { ok: true, removed: extensionId, result: redactAny(results.length === 1 ? results[0].result : { removedFrom: results }) }
     },
 
     async getMirrorStatus() {
       if (!sidecar.getStatus().running) return { active: false }
-      return ipcClient.call('mirror.status', {})
+      return redactAny(await ipcClient.call('mirror.status', {}))
     },
 
-    async startMirror({ sourceProfileId, targetProfileIds, typing = true }) {
+    async startMirror({ profileIds, sourceProfileId, targetProfileIds, typing = true }) {
       await ensureSidecarRunning()
-      return ipcClient.call('mirror.start', {
-        source_id: sourceProfileId,
-        target_ids: Array.isArray(targetProfileIds) ? targetProfileIds : [],
-        typing: Boolean(typing),
+      const ids =
+        Array.isArray(profileIds) && profileIds.length >= 2
+          ? profileIds.map(String)
+          : sourceProfileId && Array.isArray(targetProfileIds) && targetProfileIds.length > 0
+            ? [String(sourceProfileId), ...targetProfileIds.map(String)]
+            : []
+      if (ids.length < 2) {
+        throw new SocialError('invalid-input', 'At least two profile IDs are required for mirror_start')
+      }
+      const res = await ipcClient.call('mirror.start', {
+        profile_ids: ids,
+        ...(typeof typing === 'boolean' ? { typing } : {}),
       })
+      return { ok: true, mirror: redactAny(res) }
     },
 
     async stopMirror() {
       await ensureSidecarRunning()
-      return ipcClient.call('mirror.stop', {})
+      return redactAny(await ipcClient.call('mirror.stop', {}))
     },
 
     async probeMcp() {
-      return mcpBridge.getStatus()
+      return mcpBridge.probe()
     },
 
     async reconnectMcp() {

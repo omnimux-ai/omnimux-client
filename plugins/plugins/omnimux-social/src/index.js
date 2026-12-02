@@ -61,6 +61,9 @@ export function apply(ctx, config = {}) {
   const ipcClient = createIpcClient({
     socketPath: paths.socketPath,
     defaultTimeoutMs: config.ipcTimeoutMs ?? 15_000,
+    platform: config.platform,
+    uid: config.uid,
+    lstatImpl: config.lstatImpl,
     logger: ctx.logger,
   })
   const installer = createInstaller({
@@ -69,6 +72,7 @@ export function apply(ctx, config = {}) {
     platform: config.platform,
     arch: config.arch,
     fetchImpl: config.fetchImpl,
+    downloadFileImpl: config.downloadFileImpl,
     execFileImpl: config.execFileImpl,
     logger: ctx.logger,
   })
@@ -78,6 +82,8 @@ export function apply(ctx, config = {}) {
     ipcClient,
     spawnImpl: config.spawnImpl,
     platform: config.platform,
+    uid: config.uid,
+    lstatImpl: config.lstatImpl,
     startupTimeoutMs: config.startupTimeoutMs,
     shutdownTimeoutMs: config.shutdownTimeoutMs,
     standaloneCandidates: config.standaloneCandidates,
@@ -89,6 +95,9 @@ export function apply(ctx, config = {}) {
     paths,
     configStore,
     platform: config.platform,
+    uid: config.uid,
+    lstatImpl: config.lstatImpl,
+    standaloneCandidates: config.standaloneCandidates,
     logger: ctx.logger,
     getMcpManager: () => currentMcpManager ?? ctx.get?.('mcpManager') ?? ctx.mcpManager ?? null,
     getToolsService: () => ctx.tools ?? ctx.get?.('tools') ?? null,
@@ -127,18 +136,29 @@ export function apply(ctx, config = {}) {
     logger: ctx.logger,
   })
 
-  // Fix #1: honor config.autoStartSidecar asynchronously on startup when fury-agent binary resolves
+  let disposed = false
+
+  // Fix #1: honor config.autoStartSidecar asynchronously with dispose guard and sync MCP
   const autoStartPromise = Promise.resolve().then(async () => {
     const cfg = await configStore.load()
+    if (disposed) return { skipped: true, reason: 'disposed' }
     if (cfg.autoStartSidecar !== true && config.autoStartSidecar !== true) return { skipped: true }
     const agent = await resolveAgentBinary({
       paths,
       config: cfg,
       platform: config.platform,
       standaloneCandidates: config.standaloneCandidates,
+      uid: config.uid,
     })
+    if (disposed) return { skipped: true, reason: 'disposed' }
     if (!agent.installed || !agent.path) return { skipped: true, reason: 'agent-missing' }
     await sidecar.start()
+    if (disposed) return { skipped: true, reason: 'disposed' }
+    await mcpBridge.sync({ force: false }).catch((syncErr) => {
+      ctx.logger?.warn?.('omnimux-social: autoStartSidecar mcp sync warning', {
+        error: redactLogLine(syncErr instanceof Error ? syncErr.message : String(syncErr)),
+      })
+    })
     return { started: true }
   }).catch((err) => {
     ctx.logger?.warn?.('omnimux-social: autoStartSidecar startup attempt failed', {
@@ -150,6 +170,7 @@ export function apply(ctx, config = {}) {
   if (typeof ctx.effect === 'function') {
     ctx.effect(
       () => () => {
+        disposed = true
         void Promise.resolve(driver.dispose())
           .catch((err) => {
             ctx.logger?.warn?.('omnimux-social: driver dispose failed', {
@@ -270,6 +291,11 @@ export function apply(ctx, config = {}) {
       group: { type: 'string', description: 'Account group tag' },
       profileId: { type: 'string', description: 'Fingerprint browser profile ID' },
       proxyId: { type: 'string', description: 'Proxy pool ID' },
+      status: { type: 'string', enum: ['active', 'paused', 'archived'], description: 'Account lifecycle status' },
+      notes: { type: 'string', description: 'Optional account notes' },
+      cdp: { type: 'boolean', description: 'Enable CDP debugging when launching browser' },
+      createProfile: { type: 'boolean', description: 'Create a new browser profile when binding without profileId' },
+      profileName: { type: 'string', description: 'Optional name for newly created profile when binding' },
       confirm: { type: 'boolean', description: 'Required true when action=delete' },
     }),
     output: jsonOut,
@@ -303,20 +329,48 @@ export function apply(ctx, config = {}) {
         required: true,
         enum: [
           'start', 'stop', 'restart', 'install_agent', 'install_core', 'cancel_install', 'reuse_standalone', 'clear_cache',
-          'probe_mcp', 'reconnect_mcp', 'list_profiles', 'upsert_profile', 'clone_profile', 'rerandomize', 'reset_fingerprint',
-          'trash_profile', 'restore_profile', 'purge', 'detect_suite', 'list_proxies', 'upsert_proxy', 'check_proxy',
-          'diagnose_proxy', 'rotate_proxy', 'delete_proxy', 'list_blocklists', 'get_blocklist', 'save_blocklist',
-          'bind_blocklist', 'delete_blocklist', 'list_extensions', 'install_extension', 'remove_extension',
-          'mirror_status', 'mirror_start', 'mirror_stop',
+          'probe_mcp', 'reconnect_mcp', 'list_profiles', 'upsert_profile', 'batch_profiles', 'launch_profile', 'stop_profile',
+          'clone_profile', 'rerandomize', 'reset_fingerprint', 'trash_profile', 'trash_list', 'restore_profile', 'purge',
+          'detect_suite', 'list_proxies', 'upsert_proxy', 'import_proxies', 'check_proxy', 'diagnose_proxy', 'rotate_proxy',
+          'delete_proxy', 'list_blocklists', 'get_blocklist', 'save_blocklist', 'bind_blocklist', 'delete_blocklist',
+          'list_extensions', 'install_extension', 'remove_extension', 'mirror_status', 'mirror_start', 'mirror_stop',
         ],
         description: 'Runtime, profile, proxy, blocklist, or extension action',
       },
       profileId: { type: 'string', description: 'Target profile ID' },
       proxyId: { type: 'string', description: 'Target proxy ID' },
+      personaId: { type: 'string', description: 'Persona ID for profile creation or rerandomization' },
+      persona_id: { type: 'string', description: 'Persona ID alias for profile payload' },
+      proxy_id: { type: 'string', description: 'Proxy ID alias for profile payload' },
+      project_id: { type: 'string', description: 'Project ID for profile payload' },
       name: { type: 'string', description: 'Name for profile, proxy, or blocklist' },
+      prefix: { type: 'string', description: 'Profile name prefix for batch creation' },
+      count: { type: 'number', description: 'Count for clone_profile or batch_profiles' },
+      cdp: { type: 'boolean', description: 'Enable CDP port when launching profile' },
+      stopProfiles: { type: 'boolean', description: 'Stop running profiles when stopping sidecar' },
+      target: { type: 'string', enum: ['agent', 'core', 'all'], description: 'Install target to cancel' },
+      kind: { type: 'string', description: 'Proxy scheme (http/socks5) or extension kind (store/crx)' },
+      host: { type: 'string', description: 'Proxy host or IP' },
+      port: { type: 'number', description: 'Proxy TCP port (1-65535)' },
+      username: { type: 'string', description: 'Optional proxy username' },
+      password: { type: 'string', description: 'Optional proxy password' },
+      url: { type: 'string', description: 'Optional proxy URL' },
+      rotate_url: { type: 'string', description: 'Optional proxy IP rotation URL' },
+      text: { type: 'string', description: 'Proxy import text lines or blocklist rules text' },
+      lines: { type: 'array', items: { type: 'string' }, description: 'Proxy lines for import_proxies' },
+      geoipPath: { type: 'string', description: 'Optional GeoIP mmdb path for proxy checks' },
       content: { type: 'string', description: 'Blocklist rules text' },
-      source: { type: 'string', description: 'Extension .crx path or store ID' },
+      blocklists: { type: 'array', items: { type: 'string' }, description: 'Blocklist names to bind to a profile' },
+      source: { type: 'string', description: 'Extension .crx path or 32-char store ID' },
       extensionId: { type: 'string', description: 'Extension ID for removal' },
+      profileIds: { type: 'array', items: { type: 'string' }, description: 'Target profile IDs for extension install or mirror' },
+      sourceProfileId: { type: 'string', description: 'Leader profile ID for multi-window mirror' },
+      targetProfileIds: { type: 'array', items: { type: 'string' }, description: 'Follower profile IDs for multi-window mirror' },
+      typing: { type: 'boolean', description: 'Mirror keyboard events across windows' },
+      detectUrl: { type: 'string', description: 'Probe URL for detect_suite' },
+      start_urls: { type: 'array', items: { type: 'string' }, description: 'Startup URLs for browser profile' },
+      timezone: { type: 'string', description: 'Profile IANA timezone override' },
+      languages: { type: 'array', items: { type: 'string' }, description: 'Profile navigator languages' },
       confirm: { type: 'boolean', description: 'Required true for clear_cache, purge, delete_proxy, delete_blocklist, remove_extension' },
     }),
     output: jsonOut,

@@ -130,7 +130,7 @@ export function RuntimeEnvTab({
             </div>
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">Widevine</span>
-              <span className="omnimux-social-kv-v">{widevine.available ? 'Available' : 'Not Bundled'}</span>
+              <span className="omnimux-social-kv-v">{widevine.available ? t('widevineAvailable') : t('widevineNotBundled')}</span>
             </div>
           </div>
           <div className="omnimux-social-row">
@@ -281,14 +281,14 @@ export function RuntimeEnvTab({
             <h2 className="omnimux-social-card-title">{t('blocklistsTitle')}</h2>
             <Badge variant="neutral">{blocklists.length}</Badge>
           </div>
-          <div className="omnimux-social-subline">{`Extensions ${extensions.length}`}</div>
+          <div className="omnimux-social-subline">{`${t('extensionsCountLabel')} ${extensions.length}`}</div>
         </div>
 
         <div className="omnimux-social-card">
           <div className="omnimux-social-card-head">
             <h2 className="omnimux-social-card-title">{t('extensionsTeamTitle')}</h2>
             <Badge variant={team.signedIn ? 'success' : 'neutral'}>
-              {team.signedIn ? (team.email || 'Signed In') : t('statusStopped')}
+              {team.signedIn ? (team.email || t('teamSignedInFallback')) : t('statusStopped')}
             </Badge>
           </div>
           {!team.signedIn ? (
@@ -329,6 +329,7 @@ export function RuntimeEnvTab({
                   api.configurePaths({
                     agentPath: agentPathInput.trim() || null,
                     corePath: corePathInput.trim() || null,
+                    confirm: true,
                   }),
                 )
                 if (ok) setPathsOpen(false)

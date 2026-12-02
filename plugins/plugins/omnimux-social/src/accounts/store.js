@@ -24,8 +24,8 @@ function normalizeHandle(raw) {
 }
 
 /**
- * Atomic JSON account matrix store under $DSH_HOME/omnimux/social/accounts.json.
- * Enforces strict UI-Only owner lock on `agent_usable`.
+ * Atomic JSON account matrix store under `$DSH_HOME/omnimux/social/accounts.json`.
+ * Enforces strict UI-Only owner lock on `agent_usable` / `agentUsable`.
  */
 export function createAccountsStore({ accountsFile, now = () => new Date().toISOString(), logger }) {
   async function readAll() {
@@ -44,7 +44,7 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
 
   async function writeAll(accounts) {
     await mkdir(dirname(accountsFile), { recursive: true, mode: 0o700 })
-    const tmp = `${accountsFile}.${process.pid}.${Date.now()}.tmp`
+    const tmp = `${accountsFile}.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}.tmp`
     await writeFile(tmp, `${JSON.stringify({ version: 1, accounts }, null, 2)}\n`, { mode: 0o600 })
     try {
       await rename(tmp, accountsFile)
@@ -62,8 +62,8 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
       if (filter.platform && filter.platform !== 'all' && acc.platform !== cleanPlatform(filter.platform)) return false
       if (filter.group && filter.group !== 'all' && acc.group !== filter.group) return false
       if (filter.status && filter.status !== 'all' && acc.status !== filter.status) return false
-      if (filter.loginState && filter.loginState !== 'all' && acc.loginState !== filter.loginState) return false
       if (typeof filter.agentUsable === 'boolean' && Boolean(acc.agent_usable) !== filter.agentUsable) return false
+      if (filter.loginState && filter.loginState !== 'all' && acc.loginState !== filter.loginState) return false
       if (filter.search) {
         const q = String(filter.search).trim().toLowerCase()
         const hay = `${acc.handle} ${acc.displayName || ''} ${acc.group || ''} ${acc.platform}`.toLowerCase()
@@ -82,7 +82,7 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
   }
 
   async function create(input = {}, { caller = 'ui' } = {}) {
-    if (caller === 'agent' && Object.hasOwn(input, 'agent_usable')) {
+    if (caller === 'agent' && (Object.hasOwn(input, 'agent_usable') || Object.hasOwn(input, 'agentUsable'))) {
       throw new SocialError(
         'account-permission-owner-only',
         'AI authorization toggle (agent_usable) is locked to direct UI owner actions only',
@@ -110,7 +110,11 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
       proxyId: typeof input.proxyId === 'string' && input.proxyId.trim() ? input.proxyId.trim() : null,
       status,
       loginState,
-      agent_usable: caller === 'ui' && typeof input.agent_usable === 'boolean' ? input.agent_usable : false,
+      agent_usable: caller === 'ui' && typeof input.agent_usable === 'boolean'
+        ? input.agent_usable
+        : caller === 'ui' && typeof input.agentUsable === 'boolean'
+          ? input.agentUsable
+          : false,
       notes: typeof input.notes === 'string' ? input.notes : '',
       lastProbedAt: input.lastProbedAt || null,
       lastUsedAt: input.lastUsedAt || null,
