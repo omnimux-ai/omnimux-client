@@ -64,7 +64,7 @@ export function createSubmitService(deps) {
     if (record.status !== 'draft') {
       throw new PublishError('record-not-draft', `record ${recordId} 已提交过（只能对 draft 一键发布；失败账号请用 retry）`)
     }
-    const { accounts: accountRows, degraded } = await accounts.list()
+    const { accounts: accountRows, degraded } = await accounts.list({ requireAuthOverlay: true })
     if (degraded === 'needs-omnimux') {
       throw new PublishError('needs-omnimux', 'OmniMux 未登录：发布需要登录态。请先在 OmniMux 登录或设置 OMNIMUX_ACCESS_TOKEN。')
     }

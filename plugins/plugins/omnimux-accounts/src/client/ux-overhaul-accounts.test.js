@@ -505,7 +505,24 @@ describe('omnimux-accounts UX overhaul (Issue #432)', () => {
       let verifyCount = 0
       let accountRows = [{ id: 'acc-1', provider: 'tiktok_direct', platform: 'tiktok', status: 'expired' }]
       globalThis.fetch = async (url) => {
-        if (String(url).includes('/accounts')) {
+        const s = String(url)
+        if (s.includes('/accounts/seats')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({ billing_mode: 'off', vacant_seats: [] }),
+          }
+        }
+        if (s.includes('/accounts') && s.includes('provider=zernio')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({ accounts: [] }),
+          }
+        }
+        if (s.includes('/accounts')) {
           verifyCount += 1
           if (verifyCount === 2) {
             return new Promise((resolve) => { resolveStaleVerifyList = resolve })
