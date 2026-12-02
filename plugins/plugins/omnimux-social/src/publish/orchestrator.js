@@ -1,0 +1,435 @@
+import { SocialError } from '../errors.js'
+import { evaluateAccountConsistency } from '../engine/consistency.js'
+import { resolveExitKey } from '../risk/controller.js'
+import { createAdapterRegistry } from './adapters/registry.js'
+
+/**
+ * Guard against blind duplicate retries.
+ * Strictly returns `false` for `uncertain` tasks (or any task whose submit click was already dispatched).
+ * @param {object | null | undefined} task
+ * @returns {boolean}
+ */
+export function isRetryableTask(task) {
+  if (!task || typeof task !== 'object') return false
+  if (task.status === 'uncertain' || task.ambiguousAfterSubmit === true) return false
+  if (task.status === 'published' || task.status === 'cancelled') return false
+  if (task.status === 'awaiting_confirm' || task.status === 'submitting') return false
+  return task.status === 'failed' || task.status === 'needs_human_auth' || task.status === 'draft'
+}
+
+/**
+ * 4-Stage browser-safe publish orchestrator (`draft -> preflight -> inject -> awaiting_confirm -> submitting -> published|needs_human_auth|failed|uncertain`).
+ *
+ * @param {{
+ *   accountsStore: object,
+ *   driver: object,
+ *   mediaStore: object,
+ *   recordsStore: object,
+ *   riskController: object,
+ *   adapters?: ReturnType<typeof createAdapterRegistry>,
+ *   logger?: object,
+ * }} deps
+ */
+export function createPublishOrchestrator(deps) {
+  const { accountsStore, driver, mediaStore, recordsStore, riskController, logger } = deps
+  const adapters = deps.adapters || createAdapterRegistry()
+
+  async function loadRuntimeContext() {
+    const accounts = await accountsStore.list()
+    let profiles = []
+    let proxies = []
+    try {
+      const profRes = await driver.listProfiles({})
+      profiles = Array.isArray(profRes?.profiles) ? profRes.profiles : []
+    } catch (err) {
+      logger?.warn?.('omnimux-social: listProfiles unavailable during publish context', { error: err?.message })
+    }
+    try {
+      const proxyRes = await driver.listProxies()
+      proxies = Array.isArray(proxyRes?.proxies) ? proxyRes.proxies : []
+    } catch (err) {
+      logger?.warn?.('omnimux-social: listProxies unavailable during publish context', { error: err?.message })
+    }
+    return {
+      accounts,
+      accountsById: new Map(accounts.map((a) => [a.id, a])),
+      profilesById: new Map(profiles.map((p) => [p.id, p])),
+      proxiesById: new Map(proxies.map((p) => [p.id, p])),
+      profiles,
+      proxies,
+    }
+  }
+
+  function assertAccountAgentUsable(account, caller) {
+    if (caller === 'agent' && account.agent_usable !== true) {
+      throw new SocialError(
+        'account-not-usable',
+        `Account "${account.handle}" (${account.id}) has agent_usable=false; owner must enable AI permission in the UI first`,
+      )
+    }
+  }
+
+  function selectTargetTasks(record, taskId) {
+    if (taskId) {
+      const found = record.tasks.find((t) => t.id === taskId)
+      if (!found) throw new SocialError('not-found', `Publish task "${taskId}" not found`)
+      return [found]
+    }
+    return record.tasks
+  }
+
+  async function stageMedia(input = {}) {
+    return mediaStore.stageMedia(input)
+  }
+
+  async function createDraft(input = {}, { caller = 'ui' } = {}) {
+    const platform = String(input.platform || '').trim().toLowerCase()
+    const adapter = adapters.get(platform)
+    const ids = Array.isArray(input.accountIds) ? input.accountIds.map(String).filter(Boolean) : []
+    if (ids.length === 0) {
+      throw new SocialError('invalid-input', 'At least one accountId is required')
+    }
+
+    const ctxData = await loadRuntimeContext()
+    const selectedAccounts = ids.map((id) => {
+      const acc = ctxData.accountsById.get(id)
+      if (!acc) throw new SocialError('not-found', `Account "${id}" not found`)
+      if (acc.platform !== platform) {
+        throw new SocialError('invalid-input', `Account "${acc.handle}" (${acc.platform}) does not match publish platform "${platform}"`)
+      }
+      if (acc.status === 'archived') {
+        throw new SocialError('conflict', `Archived account "${acc.handle}" cannot be used for publishing`)
+      }
+      assertAccountAgentUsable(acc, caller)
+      const proxy = acc.proxyId ? ctxData.proxiesById.get(acc.proxyId) || null : null
+      return {
+        ...acc,
+        exitKey: resolveExitKey({ account: acc, proxy }),
+        studioUrl: adapter.studioUrl,
+      }
+    })
+
+    const media = await mediaStore.resolveMediaItems({
+      mediaHashes: input.mediaHashes,
+      mediaPaths: input.mediaPaths,
+    })
+
+    return recordsStore.create({
+      platform,
+      title: input.title,
+      caption: input.caption,
+      tags: input.tags,
+      mode: input.mode,
+      media,
+      accounts: selectedAccounts,
+    })
+  }
+
+  async function runPreflight({ recordId, taskId, caller = 'ui' } = {}) {
+    const record = await recordsStore.getById(recordId)
+    if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const adapter = adapters.get(record.platform)
+    const ctxData = await loadRuntimeContext()
+    const targets = selectTargetTasks(record, taskId)
+
+    let latestRecord = record
+    for (const task of targets) {
+      if (task.status === 'uncertain' || task.ambiguousAfterSubmit) {
+        throw new SocialError(
+          'uncertain-locked',
+          `Task "${task.id}" is in uncertain state and cannot run preflight until manually verified`,
+        )
+      }
+      const account = ctxData.accountsById.get(task.accountId)
+      if (!account) {
+        const res = await recordsStore.updateTask(recordId, task.id, {
+          status: 'failed',
+          reasonCode: 'not-found',
+          message: 'Account record no longer exists',
+        })
+        latestRecord = res.record
+        continue
+      }
+      assertAccountAgentUsable(account, caller)
+
+      const profile = account.profileId ? ctxData.profilesById.get(account.profileId) || { id: account.profileId } : null
+      const proxy = account.proxyId ? ctxData.proxiesById.get(account.proxyId) || null : null
+      const exitKey = resolveExitKey({ account, proxy })
+
+      if (!profile) {
+        const res = await recordsStore.updateTask(recordId, task.id, {
+          status: 'failed',
+          reasonCode: 'profile-required',
+          exitKey,
+          message: 'Bind an isolated fingerprint browser profile before publishing.',
+        })
+        latestRecord = res.record
+        continue
+      }
+
+      const consistency = evaluateAccountConsistency({
+        account,
+        profile,
+        proxy,
+        allAccounts: ctxData.accounts,
+        allProxies: ctxData.proxies,
+      })
+      if (consistency.level === 'high') {
+        const res = await recordsStore.updateTask(recordId, task.id, {
+          status: 'failed',
+          reasonCode: 'consistency-high-risk',
+          exitKey,
+          message: consistency.warnings.join('; ') || 'High anti-association consistency risk blocked preflight.',
+        })
+        latestRecord = res.record
+        continue
+      }
+
+      const riskGate = await riskController.checkPreflight({ account, exitKey })
+      if (!riskGate.allowed) {
+        const res = await recordsStore.updateTask(recordId, task.id, {
+          status: 'failed',
+          reasonCode: riskGate.code,
+          exitKey,
+          message: riskGate.reason,
+        })
+        latestRecord = res.record
+        continue
+      }
+
+      let sessionRes
+      try {
+        sessionRes = await adapter.inspectSession({ driver, account, profile, record })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        const code = err instanceof SocialError ? err.code : 'runtime-unavailable'
+        sessionRes = { ok: false, status: 'failed', reasonCode: code, studioUrl: adapter.studioUrl, message: msg }
+      }
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status: sessionRes.status || (sessionRes.ok ? 'preflight' : 'failed'),
+        reasonCode: sessionRes.reasonCode || null,
+        exitKey,
+        studioUrl: sessionRes.studioUrl || adapter.studioUrl,
+        message: sessionRes.message || 'Preflight passed',
+      })
+      latestRecord = res.record
+    }
+    return latestRecord
+  }
+
+  async function injectDraft({ recordId, taskId, caller = 'ui' } = {}) {
+    const record = await recordsStore.getById(recordId)
+    if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const adapter = adapters.get(record.platform)
+    const ctxData = await loadRuntimeContext()
+    const targets = selectTargetTasks(record, taskId)
+
+    let latestRecord = record
+    for (const task of targets) {
+      if (task.status === 'uncertain' || task.ambiguousAfterSubmit) {
+        throw new SocialError('uncertain-locked', `Task "${task.id}" is uncertain and locked against automatic re-injection`)
+      }
+      const account = ctxData.accountsById.get(task.accountId)
+      if (!account) throw new SocialError('not-found', `Account "${task.accountId}" not found`)
+      assertAccountAgentUsable(account, caller)
+      const profile = account.profileId ? ctxData.profilesById.get(account.profileId) || { id: account.profileId } : null
+      if (!profile) throw new SocialError('invalid-input', `Account "${account.handle}" has no bound browser profile`)
+
+      await recordsStore.updateTask(recordId, task.id, { status: 'inject', historyDetail: 'inject_started' })
+      let outcome
+      try {
+        outcome = await adapter.injectDraft({ driver, account, profile, record, task })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        const code = err instanceof SocialError ? err.code : 'runtime-unavailable'
+        outcome = { ok: false, status: 'failed', reasonCode: code, studioUrl: adapter.studioUrl, message: msg }
+      }
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status: outcome.status || (outcome.ok ? 'awaiting_confirm' : 'failed'),
+        reasonCode: outcome.reasonCode || null,
+        studioUrl: outcome.studioUrl || adapter.studioUrl,
+        message: outcome.message || 'Draft prepared in Creator Studio; awaiting single-click confirmation.',
+      })
+      latestRecord = res.record
+    }
+    return latestRecord
+  }
+
+  async function confirmPublish({ recordId, taskId, confirm, caller = 'ui' } = {}) {
+    if (confirm !== true) {
+      throw new SocialError('confirmation-required', 'Final single-click publish requires explicit confirm: true')
+    }
+    const record = await recordsStore.getById(recordId)
+    if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const adapter = adapters.get(record.platform)
+    const ctxData = await loadRuntimeContext()
+    const targets = selectTargetTasks(record, taskId)
+
+    let latestRecord = record
+    for (const task of targets) {
+      if (task.status === 'uncertain' || task.ambiguousAfterSubmit) {
+        throw new SocialError('uncertain-locked', `Task "${task.id}" is uncertain and must be manually resolved before any action`)
+      }
+      if (task.status === 'published') continue
+      if (task.status !== 'awaiting_confirm') {
+        throw new SocialError('conflict', `Task "${task.id}" is in "${task.status}" stage; inject draft before confirm_publish`)
+      }
+
+      const account = ctxData.accountsById.get(task.accountId)
+      if (!account) throw new SocialError('not-found', `Account "${task.accountId}" not found`)
+      assertAccountAgentUsable(account, caller)
+      const profile = account.profileId ? ctxData.profilesById.get(account.profileId) || null : null
+      const proxy = account.proxyId ? ctxData.proxiesById.get(account.proxyId) || null : null
+      const exitKey = task.exitKey || resolveExitKey({ account, proxy })
+
+      const slot = await riskController.acquireWriteSlot({ account, taskId: task.id, exitKey })
+      let outcome
+      try {
+        await recordsStore.updateTask(recordId, task.id, { status: 'submitting', historyDetail: 'single_click_submit' })
+        outcome = await adapter.submitDraft({ driver, account, profile, record, task })
+      } finally {
+        slot.release()
+      }
+
+      if (outcome.status === 'published') {
+        await riskController.recordWriteSuccess({ accountId: account.id, exitKey, detail: `published:${record.id}` })
+      } else if (outcome.status === 'failed') {
+        await riskController.recordWriteFailure({
+          accountId: account.id,
+          exitKey,
+          reason: outcome.reasonCode || outcome.message || 'submit_failed',
+          severe: outcome.severe === true,
+        })
+      }
+
+      const updated = await recordsStore.updateTask(recordId, task.id, {
+        status: outcome.status || 'uncertain',
+        ambiguousAfterSubmit: Boolean(outcome.ambiguousAfterSubmit || outcome.status === 'uncertain'),
+        reasonCode: outcome.reasonCode || null,
+        publishedUrl: outcome.publishedUrl || null,
+        studioUrl: outcome.studioUrl || task.studioUrl || adapter.studioUrl,
+        message: outcome.message || null,
+      })
+      latestRecord = updated.record
+    }
+    return latestRecord
+  }
+
+  async function retryTask({ recordId, taskId, caller = 'ui' } = {}) {
+    const record = await recordsStore.getById(recordId)
+    if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const task = record.tasks.find((t) => t.id === taskId)
+    if (!task) throw new SocialError('not-found', `Publish task "${taskId}" not found`)
+    if (!isRetryableTask(task)) {
+      throw new SocialError(
+        task.status === 'uncertain' || task.ambiguousAfterSubmit ? 'uncertain-locked' : 'conflict',
+        task.status === 'uncertain' || task.ambiguousAfterSubmit
+          ? `Task "${taskId}" is in uncertain state (isRetryableTask=false); verify in Creator Studio and call resolve_uncertain instead of retrying`
+          : `Task "${taskId}" in state "${task.status}" is not retryable`,
+      )
+    }
+    const ctxData = await loadRuntimeContext()
+    const account = ctxData.accountsById.get(task.accountId)
+    if (account) assertAccountAgentUsable(account, caller)
+
+    await recordsStore.updateTask(recordId, taskId, {
+      status: 'draft',
+      reasonCode: null,
+      message: 'Queued for clean preflight retry',
+    })
+    return runPreflight({ recordId, taskId, caller })
+  }
+
+  async function resolveUncertain({ recordId, taskId, resolution, reason, confirm } = {}) {
+    if (confirm !== true) {
+      throw new SocialError('confirmation-required', 'Resolving an uncertain task requires explicit confirm: true')
+    }
+    if (resolution !== 'confirmed_published' && resolution !== 'confirmed_not_published') {
+      throw new SocialError('invalid-input', 'resolution must be "confirmed_published" or "confirmed_not_published"')
+    }
+    const record = await recordsStore.getById(recordId)
+    if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const task = record.tasks.find((t) => t.id === taskId)
+    if (!task) throw new SocialError('not-found', `Publish task "${taskId}" not found`)
+    if (task.status !== 'uncertain') {
+      throw new SocialError('conflict', `Task "${taskId}" is "${task.status}", not uncertain`)
+    }
+
+    const nextStatus = resolution === 'confirmed_published' ? 'published' : 'failed'
+    if (resolution === 'confirmed_published') {
+      await riskController.recordWriteSuccess({
+        accountId: task.accountId,
+        exitKey: task.exitKey,
+        detail: `human_resolved_published:${record.id}`,
+      })
+    }
+
+    const updated = await recordsStore.updateTask(recordId, taskId, {
+      status: nextStatus,
+      ambiguousAfterSubmit: false,
+      humanResolution: {
+        resolution,
+        reason: typeof reason === 'string' && reason.trim() ? reason.trim() : resolution,
+        at: new Date().toISOString(),
+      },
+      reasonCode: resolution,
+      message: typeof reason === 'string' && reason.trim() ? reason.trim() : `Manually verified as ${resolution}`,
+    })
+    return updated.record
+  }
+
+  async function listRecords(query = {}) {
+    return recordsStore.list(query)
+  }
+
+  async function getRecord(recordId) {
+    const rec = await recordsStore.getById(recordId)
+    if (!rec) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    return rec
+  }
+
+  async function deleteRecord({ recordId, confirm } = {}) {
+    if (confirm !== true) {
+      throw new SocialError('confirmation-required', 'Deleting a publish record requires explicit confirm: true')
+    }
+    const removed = await recordsStore.remove(recordId)
+    return { ok: true, deleted: recordId, record: removed }
+  }
+
+  function getSummaryFromRecords(records = []) {
+    let awaitingConfirm = 0
+    let uncertain = 0
+    let needsHumanAuth = 0
+    let published = 0
+    for (const r of records) {
+      for (const t of r.tasks || []) {
+        if (t.status === 'awaiting_confirm') awaitingConfirm += 1
+        else if (t.status === 'uncertain') uncertain += 1
+        else if (t.status === 'needs_human_auth') needsHumanAuth += 1
+        else if (t.status === 'published') published += 1
+      }
+    }
+    return {
+      recordsTotal: records.length,
+      awaitingConfirm,
+      uncertain,
+      needsHumanAuth,
+      published,
+    }
+  }
+
+  return {
+    adapters,
+    stageMedia,
+    listRecords,
+    getRecord,
+    createDraft,
+    runPreflight,
+    injectDraft,
+    confirmPublish,
+    retryTask,
+    resolveUncertain,
+    deleteRecord,
+    getSummaryFromRecords,
+  }
+}

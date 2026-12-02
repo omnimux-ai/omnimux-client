@@ -271,6 +271,66 @@ export function createHttpHandler(dispatcher, logger) {
         return withConfirmStatus(await dispatcher.manageTeamSync(body))
       }
 
+      // Publish Hub
+      if (method === 'GET' && pathname === '/publish/records') {
+        return { status: 200, body: await dispatcher.listPublishRecords(query) }
+      }
+      if (method === 'POST' && pathname === '/publish/media/stage') {
+        return { status: 200, body: await dispatcher.managePublish({ ...body, action: 'stage_media' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/publish/records') {
+        return { status: 200, body: await dispatcher.managePublish({ ...body, action: 'create_draft' }, { caller: 'ui' }) }
+      }
+      const pubGetMatch = /^\/publish\/records\/([^/]+)$/.exec(pathname)
+      if (pubGetMatch) {
+        const recordId = decodeURIComponent(pubGetMatch[1])
+        if (method === 'GET') {
+          return { status: 200, body: await dispatcher.managePublish({ action: 'get', recordId }, { caller: 'ui' }) }
+        }
+        if (method === 'DELETE') {
+          return withConfirmStatus(
+            await dispatcher.managePublish(
+              { action: 'delete', recordId, confirm: body.confirm ?? query.confirm },
+              { caller: 'ui' },
+            ),
+          )
+        }
+      }
+      const pubActionMatch = /^\/publish\/records\/([^/]+)\/(preflight|inject|confirm|retry|resolve-uncertain)$/.exec(pathname)
+      if (method === 'POST' && pubActionMatch) {
+        const recordId = decodeURIComponent(pubActionMatch[1])
+        const op = pubActionMatch[2]
+        const actionMap = {
+          preflight: 'preflight',
+          inject: 'inject',
+          confirm: 'confirm_publish',
+          retry: 'retry_task',
+          'resolve-uncertain': 'resolve_uncertain',
+        }
+        return withConfirmStatus(
+          await dispatcher.managePublish({ ...body, action: actionMap[op], recordId }, { caller: 'ui' }),
+        )
+      }
+
+      // Risk Guard
+      if (method === 'GET' && pathname === '/risk/overview') {
+        return { status: 200, body: await dispatcher.getRiskOverview() }
+      }
+      if (method === 'POST' && pathname === '/risk/stage') {
+        return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'set_stage' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/risk/probe') {
+        return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'run_probe' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/risk/clear-lock') {
+        return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'clear_lock' }, { caller: 'ui' }) }
+      }
+      if (method === 'POST' && pathname === '/risk/override') {
+        return withConfirmStatus(
+          await dispatcher.manageRisk({ ...body, action: 'manual_override' }, { caller: 'ui' }),
+        )
+      }
+
       return { status: 404, body: { ok: false, error: 'not-found', message: `Unknown route: ${method} ${pathname}` } }
     } catch (err) {
       const status = httpStatusForError(err)

@@ -122,11 +122,11 @@ export function RuntimeEnvTab({
           <div className="omnimux-social-kv-list">
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">fury-agent</span>
-              <span className="omnimux-social-kv-v omnimux-social-mono">{agent.path || t('unassigned')}</span>
+              <span className="omnimux-social-kv-v omnimux-social-mono">{agent.path || t('notInstalled')}</span>
             </div>
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">Chromium Core</span>
-              <span className="omnimux-social-kv-v omnimux-social-mono">{core.path || t('unassigned')}</span>
+              <span className="omnimux-social-kv-v omnimux-social-mono">{core.path || t('notInstalled')}</span>
             </div>
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">Widevine</span>

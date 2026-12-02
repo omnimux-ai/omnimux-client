@@ -467,9 +467,9 @@ superseded_by: null
 
 ### 3.20 `omnimux-social`（社媒运营工作台）
 
-- **功能域**：多平台社媒账号矩阵、静态防关联一致性预检（`ConsistencyGuard`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
+- **功能域**：多平台社媒账号矩阵、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段浏览器安全发布（`PublishOrchestrator`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
 - **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。
-- **状态**：Stage 1 已实装 6 个管理与预检工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
+- **状态**：Stage 2 已实装 8 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
@@ -479,7 +479,9 @@ superseded_by: null
 | 查询浏览器驱动兼容态、Sidecar、Chromium Core、Widevine、MCP 与账号/团队总览 | 运行环境总览 / `GET /omnimux/social/overview` | `social_runtime_status` | L2 | `Implemented` | 否 |
 | 启停 Sidecar、安装组件、管理指纹容器、代理测活/换 IP、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
 | 查询 Team Server 项目成员与审计日志、分布式锁启停、本地上传与断开 | 团队同步面板 / `POST /omnimux/social/team/sync` | `social_team_sync` | L1 | `Implemented` | 条件 (`action=disconnect` 需 `confirm: true`) |
-| 切换账号 `agent_usable` Owner 授权开关与设置自定义二进制路径 | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` | — | UI-Only | `UI-Only` | 豁免 (Owner 锁定 / 仅直接 UI) |
+| 创建发布草稿、按 SHA-256 暂存媒体、执行预检/注入/单点确认发布与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*` | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
+| 查询跨号风控配额与 900s 出口熔断器、设置非受限阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 否 |
+| 切换账号 `agent_usable` Owner 授权开关、自定义二进制路径与审计级风控强制覆盖 `manualOverride` | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` / `POST /omnimux/social/risk/override` | — | UI-Only | `UI-Only` | 强制 (`manualOverride` 需 Owner UI + `confirm: true` + 审计原因) |
 
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范
 

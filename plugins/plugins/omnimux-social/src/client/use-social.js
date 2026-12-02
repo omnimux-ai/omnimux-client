@@ -5,6 +5,8 @@ export function useSocialData({ visible, t }) {
   const [overview, setOverview] = useState(null)
   const [accounts, setAccounts] = useState([])
   const [groups, setGroups] = useState([])
+  const [publishRecords, setPublishRecords] = useState([])
+  const [riskOverview, setRiskOverview] = useState(null)
   const [profiles, setProfiles] = useState([])
   const [proxies, setProxies] = useState([])
   const [blocklists, setBlocklists] = useState([])
@@ -38,13 +40,17 @@ export function useSocialData({ visible, t }) {
       setLoadError(null)
     }
     try {
-      const [ovRes, accRes] = await Promise.all([
+      const [ovRes, accRes, pubRes, riskRes] = await Promise.all([
         api.getOverview(),
         api.listAccounts(),
+        api.listPublishRecords().catch((err) => { notify(err?.message || t('errorOperation'), true); return { records: [] } }),
+        api.getRiskOverview().catch((err) => { notify(err?.message || t('errorOperation'), true); return null }),
       ])
       setOverview(ovRes)
       setAccounts(Array.isArray(accRes?.accounts) ? accRes.accounts : [])
       setGroups(Array.isArray(accRes?.groups) ? accRes.groups : [])
+      setPublishRecords(Array.isArray(pubRes?.records) ? pubRes.records : [])
+      setRiskOverview(riskRes)
 
       if (ovRes?.sidecar?.running) {
         const [profRes, proxyRes, blRes, extRes] = await Promise.all([
@@ -83,6 +89,8 @@ export function useSocialData({ visible, t }) {
     overview,
     accounts,
     groups,
+    publishRecords,
+    riskOverview,
     profiles,
     proxies,
     blocklists,

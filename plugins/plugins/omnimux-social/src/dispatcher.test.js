@@ -135,4 +135,47 @@ describe('SocialDispatcher contract, HTTP parity, security & redaction guards', 
     assert.equal(st.signedIn, true)
     assert.equal(st.hasOrgKey, false)
   })
+
+  it('filters list_profiles by string query in JS and rejects agent manual_override while enforcing seam parity', async () => {
+    const dir = await makeDir()
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    const configStore = createConfigStore({ configFile: join(dir, 'config.json') })
+    const driver = {
+      getRuntimeStatus: async () => ({ driver: 'pibrowse', sidecar: { running: true }, platform: { prebuiltSupported: true }, agent: {}, core: {}, widevine: {}, mcp: {}, installer: {}, paths: {}, stats: {} }),
+      listProfiles: async () => ({
+        profiles: [
+          { id: 'p_us', name: 'US Studio', proxy_id: 'px1' },
+          { id: 'p_uk', name: 'UK Creator', proxy_id: 'px2' },
+        ],
+        trash: [],
+        groups: [],
+      }),
+      listProxies: async () => ({ proxies: [{ id: 'px1', host: '1.1.1.1', port: 8080, last_ip: '198.51.100.77' }] }),
+    }
+    const dispatcher = createSocialDispatcher({
+      driver,
+      accountsStore,
+      teamClient: { getStatus: async () => ({ signedIn: false }) },
+      configStore,
+      riskController: {
+        getOverview: async () => ({ accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }),
+        manualOverride: async (_args, { caller }) => {
+          if (caller !== 'ui') throw new SocialError('permission-denied', 'UI only')
+          return { stage: 'active' }
+        },
+      },
+    })
+
+    const filtered = await dispatcher.manageRuntime({ action: 'list_profiles', query: 'uk' }, { caller: 'agent' })
+    assert.equal(filtered.profiles.length, 1)
+    assert.equal(filtered.profiles[0].id, 'p_uk')
+
+    const acc = await accountsStore.create({ platform: 'tiktok', handle: '@seam_user', profileId: 'p_us', proxyId: 'px1' })
+    await assert.rejects(
+      () => dispatcher.manageRisk({ action: 'manual_override', accountId: acc.id, reason: 'try agent', confirm: true }, { caller: 'agent' }),
+      (err) => err instanceof SocialError && err.code === 'permission-denied',
+    )
+    const okUi = await dispatcher.manageRisk({ action: 'manual_override', accountId: acc.id, reason: 'owner', confirm: true }, { caller: 'ui' })
+    assert.equal(okUi.ok, true)
+  })
 })

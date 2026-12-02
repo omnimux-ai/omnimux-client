@@ -119,18 +119,37 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       effect: () => {},
     }
 
+    const providedServices = new Map()
+    mockCtx.provide = (name, value) => { providedServices.set(name, value) }
+
     const handle = apply(mockCtx, {
       releaseChannel: 'development',
       home: dir,
       dshHome: join(dir, 'dsh'),
     })
+    assert.ok(providedServices.has('omnimuxSocial'), 'omnimuxSocial Cordis seam must be provided')
+    assert.equal(typeof providedServices.get('omnimuxSocial').listAccounts, 'function')
+    assert.equal(typeof providedServices.get('omnimuxSocial').managePublish, 'function')
     assert.deepEqual([...registeredTools.keys()].sort(), [...SOCIAL_TOOL_NAMES].sort())
+    assert.equal(SOCIAL_TOOL_NAMES.length, 8)
+    assert.ok(SOCIAL_TOOL_NAMES.includes('social_publish_manage'))
+    assert.ok(SOCIAL_TOOL_NAMES.includes('social_risk_manage'))
 
     // Schema parity check under additionalProperties: false
     const acctSchema = registeredTools.get('social_accounts_manage').parameters.properties
     for (const k of ['status', 'notes', 'cdp', 'createProfile', 'profileName']) {
       assert.ok(k in acctSchema, `social_accounts_manage missing schema property "${k}"`)
     }
+    const pubSchema = registeredTools.get('social_publish_manage').parameters.properties
+    for (const k of ['recordId', 'taskId', 'platform', 'title', 'caption', 'accountIds', 'resolution', 'confirm']) {
+      assert.ok(k in pubSchema, `social_publish_manage missing schema property "${k}"`)
+    }
+    const riskSchema = registeredTools.get('social_risk_manage').parameters.properties
+    for (const k of ['action', 'accountId', 'stage', 'exitKey']) {
+      assert.ok(k in riskSchema, `social_risk_manage missing schema property "${k}"`)
+    }
+    // manual_override is UI-Only and must never be offered in the agent tool action enum
+    assert.equal(riskSchema.action.enum.includes('manual_override'), false)
     const runtimeSchema = registeredTools.get('social_runtime_manage').parameters.properties
     for (const k of ['host', 'port', 'kind', 'username', 'password', 'persona_id', 'blocklists', 'sourceProfileId', 'targetProfileIds', 'profileIds', 'typing', 'detectUrl']) {
       assert.ok(k in runtimeSchema, `social_runtime_manage missing schema property "${k}"`)
@@ -170,6 +189,15 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     })
     assert.equal(uiToggle.status, 200)
     assert.equal(uiToggle.body.account.agent_usable, true)
+
+    // Verify seam allows agent create_draft after uiToggle enabled agent_usable
+    const seamDraft = await providedServices.get('omnimuxSocial').managePublish({
+      action: 'create_draft',
+      platform: 'tiktok',
+      title: 'Seam Draft',
+      accountIds: [accountId],
+    })
+    assert.equal(seamDraft.ok, true)
 
     const delOk = await http.dispatch({
       method: 'DELETE',
@@ -265,12 +293,30 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       assert.equal(firstCard.getAttribute('role'), 'button')
       assert.equal(firstCard.getAttribute('tabindex'), '0')
 
-      // Switch to Runtime tab and verify localized labels without untranslated literals
+      // Switch to Publish tab and verify uncertain record blocks blind retry & shows manual verification
+      const publishTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('内容发布'))
+      assert.ok(publishTab)
+      await act(async () => { publishTab.click() })
+      await flushUi()
+      assert.ok(host.textContent.includes(zh.pubAddDraft))
+      const pubToolbarText = host.querySelector('[role="toolbar"]')?.textContent || ''
+      assert.ok(pubToolbarText.includes('全部'))
+
+      // Switch to Risk Guard tab and verify 0/3 -> 3/3 probe & manualOverride controls
+      const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('风控守卫'))
+      assert.ok(riskTab)
+      await act(async () => { riskTab.click() })
+      await flushUi()
+      assert.ok(host.textContent.includes(zh.riskBreakersTitle))
+      assert.ok(host.textContent.includes(zh.riskAccountsTitle))
+
+      // Switch to Runtime tab and verify localized labels without untranslated literals or unassigned binary path
       const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('运行环境'))
       assert.ok(runtimeTab)
       await act(async () => { runtimeTab.click() })
       await flushUi()
       assert.ok(host.textContent.includes(zh.widevineNotBundled))
+      assert.ok(host.textContent.includes(zh.notInstalled))
       assert.equal(host.textContent.includes('Not Bundled'), false)
       assert.equal(host.textContent.includes('Extensions 0'), false)
     } finally {
@@ -285,9 +331,12 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     assert.equal(EXPLORE_ITEM_ID, 'social')
     assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
     assert.equal(zh.tabAccounts.length, 4)
+    assert.equal(zh.tabPublish.length, 4)
+    assert.equal(zh.tabRisk.length, 4)
     assert.equal(zh.tabEnv.length, 4)
     assert.ok(STYLES.includes('.omx-stage-sticky'))
     assert.ok(STYLES.includes('.omx-stage-scroll'))
+    assert.ok(STYLES.includes('.omnimux-social-filterbar'))
     for (const val of [...Object.values(zh), ...Object.values(en)]) {
       assert.equal(val.includes('·'), false, `unexpected middot in locale value: ${val}`)
     }

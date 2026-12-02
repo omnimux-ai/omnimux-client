@@ -77,4 +77,20 @@ export const api = {
   teamLogin: (body) => request('/team/login', { method: 'POST', body }),
   teamUnlock: (password) => request('/team/unlock', { method: 'POST', body: { password } }),
   teamSync: (body) => request('/team/sync', { method: 'POST', body }),
+
+  listPublishRecords: (query) => request(`/publish/records${buildQuery(query)}`),
+  stagePublishMedia: (body) => request('/publish/media/stage', { method: 'POST', body }),
+  createPublishDraft: (body) => request('/publish/records', { method: 'POST', body }),
+  preflightPublish: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/preflight`, { method: 'POST', body }),
+  injectPublish: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/inject`, { method: 'POST', body }),
+  confirmPublish: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/confirm`, { method: 'POST', body }),
+  retryPublishTask: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/retry`, { method: 'POST', body }),
+  resolveUncertainPublish: (id, body = {}) => request(`/publish/records/${encodeURIComponent(id)}/resolve-uncertain`, { method: 'POST', body }),
+  deletePublishRecord: (id, confirm = true) => request(`/publish/records/${encodeURIComponent(id)}`, { method: 'DELETE', body: { confirm } }),
+
+  getRiskOverview: () => request('/risk/overview'),
+  setRiskStage: (body) => request('/risk/stage', { method: 'POST', body }),
+  runRiskProbe: (body) => request('/risk/probe', { method: 'POST', body }),
+  clearRiskLock: (body) => request('/risk/clear-lock', { method: 'POST', body }),
+  manualRiskOverride: (body) => request('/risk/override', { method: 'POST', body }),
 }

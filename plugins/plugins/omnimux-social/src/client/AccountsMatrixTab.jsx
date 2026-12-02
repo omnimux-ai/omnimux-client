@@ -145,6 +145,7 @@ export function AccountsMatrixTab({
       <StatBar items={kpiItems} />
 
       <FilterBar
+        className="omnimux-social-filterbar"
         search={
           <SearchField
             value={search}

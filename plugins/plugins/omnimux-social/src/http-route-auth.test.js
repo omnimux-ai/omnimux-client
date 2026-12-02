@@ -49,5 +49,10 @@ describe('omnimux-social HTTP route Host session auth', () => {
     const resPeer = mockRes()
     await routeMissing.handler({ method: 'GET', url: `${ROUTE_PREFIX}/overview`, headers: {} }, resPeer, { principal: { kind: 'owner' } })
     assert.equal(resPeer.status, 200)
+
+    // Stage 2 publish & risk routes enforce Host session auth as well
+    const pub401 = mockRes()
+    await route401.handler({ method: 'POST', url: `${ROUTE_PREFIX}/risk/override`, headers: {} }, pub401)
+    assert.equal(pub401.status, 401)
   })
 })

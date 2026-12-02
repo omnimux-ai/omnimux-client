@@ -2,6 +2,7 @@ import { evaluateAccountConsistency, evaluateMatrixConsistency } from './engine/
 import { probeAccountLogin } from './accounts/login-probe.js'
 import { SocialError } from './errors.js'
 import { redactAny } from './redact.js'
+import { resolveExitKey } from './risk/controller.js'
 
 function requireConfirm(confirm, actionLabel) {
   if (confirm !== true) {
@@ -19,7 +20,7 @@ function requireConfirm(confirm, actionLabel) {
  * and `ctx.tools` (`social_*` tools).
  */
 export function createSocialDispatcher(deps) {
-  const { driver, accountsStore, teamClient, configStore, logger } = deps
+  const { driver, accountsStore, teamClient, configStore, riskController, publishOrchestrator, logger } = deps
 
   async function safeLoadDriverContext() {
     const [{ profiles }, { proxies }] = await Promise.all([
@@ -63,10 +64,12 @@ export function createSocialDispatcher(deps) {
   }
 
   async function getOverview() {
-    const [runtime, accounts, team] = await Promise.all([
+    const [runtime, accounts, team, driverCtx, records] = await Promise.all([
       driver.getRuntimeStatus(),
       listAccounts(),
       teamClient.getStatus(),
+      riskController ? safeLoadDriverContext() : Promise.resolve({ profiles: [], proxies: [] }),
+      publishOrchestrator ? publishOrchestrator.listRecords() : Promise.resolve([]),
     ])
     const rows = accounts.accounts || []
     const summary = {
@@ -77,10 +80,18 @@ export function createSocialDispatcher(deps) {
       highRiskAccounts: rows.filter((a) => a.consistency?.level === 'high').length,
       warnAccounts: rows.filter((a) => a.consistency?.level === 'warn').length,
     }
+    const riskOverview = riskController
+      ? await riskController.getOverview({ accounts: rows, proxies: driverCtx.proxies })
+      : null
+    const publishSummary = publishOrchestrator
+      ? publishOrchestrator.getSummaryFromRecords(records)
+      : null
     return {
       ...runtime,
       team,
       accountStats: summary,
+      ...(riskOverview ? { riskSummary: riskOverview.summary } : {}),
+      ...(publishSummary ? { publishSummary } : {}),
     }
   }
 
@@ -261,8 +272,17 @@ export function createSocialDispatcher(deps) {
         return { ok: true, mcp: await driver.reconnectMcp() }
 
       // Profiles
-      case 'list_profiles':
+      case 'list_profiles': {
+        if (typeof params.query === 'string') {
+          const needle = params.query.trim().toLowerCase()
+          const listed = await driver.listProfiles({})
+          const profiles = Array.isArray(listed?.profiles)
+            ? (needle ? listed.profiles.filter((p) => JSON.stringify(p).toLowerCase().includes(needle)) : listed.profiles)
+            : []
+          return { ok: true, ...listed, profiles }
+        }
         return { ok: true, ...(await driver.listProfiles(params.query || {})) }
+      }
       case 'list_personas':
         return { ok: true, ...(await driver.listPersonas()) }
       case 'upsert_profile':
@@ -406,6 +426,189 @@ export function createSocialDispatcher(deps) {
     return manageRuntime({ ...body, action: 'configure_paths' }, opts)
   }
 
+  async function listPublishRecords(query = {}) {
+    if (!publishOrchestrator) {
+      return { ok: true, records: [], summary: { recordsTotal: 0, awaitingConfirm: 0, uncertain: 0, needsHumanAuth: 0, published: 0 } }
+    }
+    const records = await publishOrchestrator.listRecords(query)
+    return {
+      ok: true,
+      records,
+      summary: publishOrchestrator.getSummaryFromRecords(records),
+    }
+  }
+
+  async function managePublish(params = {}, opts = {}) {
+    if (!publishOrchestrator) {
+      throw new SocialError('runtime-unavailable', 'Publish orchestrator is not configured')
+    }
+    const caller = opts.caller === 'agent' ? 'agent' : 'ui'
+    const action = String(params.action || '').trim()
+
+    switch (action) {
+      case 'list':
+        return listPublishRecords({
+          status: params.status,
+          platform: params.platform,
+          accountId: params.accountId,
+        })
+      case 'get':
+        return { ok: true, record: await publishOrchestrator.getRecord(params.recordId) }
+      case 'stage_media':
+        return {
+          ok: true,
+          media: await publishOrchestrator.stageMedia({
+            sourcePath: params.sourcePath,
+            mimeType: params.mimeType,
+            kind: params.kind,
+          }),
+        }
+      case 'create_draft': {
+        const record = await publishOrchestrator.createDraft(params, { caller })
+        return { ok: true, record }
+      }
+      case 'preflight': {
+        const record = await publishOrchestrator.runPreflight({
+          recordId: params.recordId,
+          taskId: params.taskId,
+          caller,
+        })
+        return { ok: true, record }
+      }
+      case 'inject': {
+        const record = await publishOrchestrator.injectDraft({
+          recordId: params.recordId,
+          taskId: params.taskId,
+          caller,
+        })
+        return { ok: true, record }
+      }
+      case 'confirm_publish': {
+        const guard = requireConfirm(params.confirm, 'confirm_publish')
+        if (guard) return guard
+        const record = await publishOrchestrator.confirmPublish({
+          recordId: params.recordId,
+          taskId: params.taskId,
+          confirm: params.confirm,
+          caller,
+        })
+        return { ok: true, record }
+      }
+      case 'retry_task': {
+        const record = await publishOrchestrator.retryTask({
+          recordId: params.recordId,
+          taskId: params.taskId,
+          caller,
+        })
+        return { ok: true, record }
+      }
+      case 'resolve_uncertain': {
+        const guard = requireConfirm(params.confirm, 'resolve_uncertain')
+        if (guard) return guard
+        const record = await publishOrchestrator.resolveUncertain({
+          recordId: params.recordId,
+          taskId: params.taskId,
+          resolution: params.resolution,
+          reason: params.reason,
+          confirm: params.confirm,
+          caller,
+        })
+        return { ok: true, record }
+      }
+      case 'delete': {
+        const guard = requireConfirm(params.confirm, 'publish_delete')
+        if (guard) return guard
+        return publishOrchestrator.deleteRecord({
+          recordId: params.recordId,
+          confirm: params.confirm,
+        })
+      }
+      default:
+        throw new SocialError('invalid-input', `Unknown publish action "${action}"`)
+    }
+  }
+
+  async function getRiskOverview() {
+    if (!riskController) {
+      return { ok: true, accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }
+    }
+    const [accounts, driverCtx] = await Promise.all([
+      accountsStore.list(),
+      safeLoadDriverContext(),
+    ])
+    const data = await riskController.getOverview({
+      accounts,
+      proxies: driverCtx.proxies,
+    })
+    return { ok: true, ...data }
+  }
+
+  async function manageRisk(params = {}, opts = {}) {
+    if (!riskController) {
+      throw new SocialError('runtime-unavailable', 'RiskController is not configured')
+    }
+    const caller = opts.caller === 'agent' ? 'agent' : 'ui'
+    const action = String(params.action || '').trim()
+
+    switch (action) {
+      case 'overview':
+        return getRiskOverview()
+      case 'set_stage': {
+        const risk = await riskController.setStage({
+          accountId: params.accountId,
+          stage: params.stage,
+          caller,
+        })
+        return { ok: true, risk }
+      }
+      case 'run_probe': {
+        const acc = await accountsStore.getById(params.accountId)
+        const res = await riskController.runRecoveryProbe({
+          accountId: acc.id,
+          caller,
+          probeFn: async () => {
+            const probe = await probeAccountLogin({ account: acc, driver, logger })
+            await accountsStore.update(
+              acc.id,
+              { loginState: probe.loginState, lastProbedAt: probe.probedAt },
+              { caller: 'ui' },
+            )
+            return {
+              ok: probe.loginState === 'logged_in',
+              healthy: probe.loginState === 'logged_in',
+              loginState: probe.loginState,
+              reason: probe.message || probe.loginState,
+              probe,
+            }
+          },
+        })
+        return res
+      }
+      case 'clear_lock':
+        return riskController.clearExitLock({ exitKey: params.exitKey, caller })
+      case 'manual_override': {
+        const acc = await accountsStore.getById(params.accountId)
+        const driverCtx = await safeLoadDriverContext()
+        const proxy = acc.proxyId ? driverCtx.proxies.find((p) => p.id === acc.proxyId) || null : null
+        const resolvedExitKey = params.exitKey || resolveExitKey({ account: acc, proxy })
+        const risk = await riskController.manualOverride(
+          {
+            accountId: acc.id,
+            stage: params.stage || 'active',
+            reason: params.reason,
+            confirm: params.confirm,
+            exitKey: resolvedExitKey,
+            clearExitBreaker: params.clearExitBreaker !== false,
+          },
+          { caller },
+        )
+        return { ok: true, risk }
+      }
+      default:
+        throw new SocialError('invalid-input', `Unknown risk action "${action}"`)
+    }
+  }
+
   return {
     getOverview,
     listAccounts,
@@ -415,6 +618,10 @@ export function createSocialDispatcher(deps) {
     manageRuntime,
     manageTeamSync,
     configurePaths,
+    listPublishRecords,
+    managePublish,
+    getRiskOverview,
+    manageRisk,
     configStore,
   }
 }
