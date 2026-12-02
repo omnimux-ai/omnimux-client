@@ -9,6 +9,7 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { clampMotionParams } from './domain/model-eligibility.js'
 import { zh, en } from './locales.js'
+import { STYLES } from './styles.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const pkgRoot = join(here, '..', '..')
@@ -621,6 +622,101 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       act(() => { root.unmount() })
       globalThis.fetch = prevFetch
       host.remove()
+    }
+  })
+
+  it('preserves active and overlay button contrast across hover and active states over dsh-ui-kit button rules', () => {
+    // Audit every JSX <Button>/<IconButton> custom className that customizes background against dsh-ui-kit specificity.
+    // dsh-ui-kit Button.module.css uses :hover:not(:disabled):not([aria-disabled="true"]) at (0, 4, 0),
+    // and [aria-pressed="true"]:hover:not(:disabled):not([aria-disabled="true"]) at (0, 5, 0).
+    const jsxFiles = [
+      join(here, 'InfluencerStage.jsx'),
+      join(here, 'components', 'BuilderPanel.jsx'),
+      join(here, 'components', 'MotionPanel.jsx'),
+      join(here, 'components', 'ExplorePanel.jsx'),
+      join(here, 'components', 'HistoryPanel.jsx'),
+      join(here, 'components', 'ModelConfigPanel.jsx'),
+      join(here, 'components', 'Dialogs.jsx'),
+    ]
+    const buttonClasses = new Set()
+    const buttonWithAriaPressed = new Set()
+    for (const file of jsxFiles) {
+      const src = readFileSync(file, 'utf8')
+      for (const m of src.matchAll(/<(?:Button|IconButton)\b([\s\S]*?)>/g)) {
+        const attrs = m[1]
+        const cls = attrs.match(/className=["']([^"']+)["']/)?.[1]
+        if (!cls) continue
+        for (const token of cls.split(/\s+/).filter(Boolean)) {
+          buttonClasses.add(token)
+          if (/\baria-pressed\b/.test(attrs)) buttonWithAriaPressed.add(token)
+        }
+      }
+    }
+
+    const rules = []
+    for (const m of STYLES.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = m[1].split(',').map((s) => s.trim()).filter(Boolean)
+      const body = m[2]
+      for (const sel of selectors) rules.push({ sel, body })
+    }
+    const calcSpec = (sel) => {
+      // Count classes (.x), attribute selectors ([x]), and non-:not pseudo-classes (expanding :not(...) args per CSS4).
+      let cleaned = sel
+      let b = 0
+      const countAttrs = (s) => (s.match(/\[[^\]]+\]/g) || []).length
+      const countClasses = (s) => (s.match(/\.[A-Za-z_-][A-Za-z0-9_-]*/g) || []).length
+      b += countAttrs(cleaned)
+      cleaned = cleaned.replace(/\[[^\]]+\]/g, ' ')
+      b += countClasses(cleaned)
+      cleaned = cleaned.replace(/\.[A-Za-z_-][A-Za-z0-9_-]*/g, ' ')
+      b += (cleaned.replace(/:not\(/g, '(').match(/:[A-Za-z-]+/g) || []).length
+      return b
+    }
+
+    // Classes intentionally relying purely on dsh-ui-kit variant fills/hover (layout-only modifiers)
+    const layoutOnlyModifiers = new Set(['inf-cta-primary', 'inf-pill-cta', 'inf-acc-trigger'])
+    const styledButtonClasses = [...buttonClasses].filter((cls) => !layoutOnlyModifiers.has(cls))
+    assert.ok(styledButtonClasses.includes('inf-mv-tile'), 'JSX audit must discover inf-mv-tile')
+    assert.ok(styledButtonClasses.includes('inf-opt-card'), 'JSX audit must discover inf-opt-card')
+    assert.ok(styledButtonClasses.includes('inf-upload-box-dashed'), 'JSX audit must discover inf-upload-box-dashed')
+
+    for (const cls of styledButtonClasses) {
+      assert.equal(
+        rules.some((r) => r.sel.includes(`.${cls}`) && /\bbackground\s*:/.test(r.body)),
+        true,
+        `${cls} overrides Button styling in STYLES; classify as styled or layoutOnly`,
+      )
+      const minSpec = buttonWithAriaPressed.has(cls) ? 6 : 5
+      for (const pseudo of [':hover:not(:disabled):not([aria-disabled="true"])', ':active:not(:disabled):not([aria-disabled="true"])']) {
+        const guarded = rules.filter(
+          (r) =>
+            r.sel.includes(`.${cls}`)
+            && r.sel.includes(pseudo)
+            && /\bbackground\s*:/.test(r.body)
+            && /\bcolor\s*:/.test(r.body)
+            && calcSpec(r.sel) >= minSpec,
+        )
+        assert.ok(
+          guarded.length > 0,
+          `Missing >= (0,${minSpec},0) ${pseudo} rule with background + color for .${cls}`,
+        )
+      }
+    }
+
+    // Extra targeted checks for [aria-pressed="true"] selected option tiles in stage & modal scopes
+    for (const scope of ['.omnimux-influencer-stage', '.inf-modal-scope']) {
+      for (const pseudo of [':hover:not(:disabled):not([aria-disabled="true"])', ':active:not(:disabled):not([aria-disabled="true"])']) {
+        const selectedRule = rules.find(
+          (r) =>
+            r.sel.includes(scope)
+            && r.sel.includes('.inf-opt-card')
+            && r.sel.includes('[data-selected="true"]')
+            && r.sel.includes(pseudo)
+            && calcSpec(r.sel) >= 7
+            && /\bbackground:\s*var\(--inf-surface\)/.test(r.body),
+        )
+        assert.ok(selectedRule, `Missing >= (0,7,0) selected ${pseudo} rule for ${scope} .inf-opt-card`)
+      }
     }
   })
 })
