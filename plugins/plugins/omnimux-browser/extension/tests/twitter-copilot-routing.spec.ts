@@ -39,6 +39,7 @@ import { injectTweetText } from '../src/content/twitter-copilot/injector.ts'
 import { toggleCopilotMenu, disposeCopilotListeners } from '../src/content/twitter-copilot/menu.ts'
 import {
   DEDICATED_BADGE_LABEL,
+  DEDICATED_CLOUD_ICON_SVG,
   buildSeedSourceText,
   formatTweetWriterError,
   resolveTweetWriterRoute,
@@ -234,7 +235,10 @@ describe('twitter-copilot Plan A routing, badges, and Fail-Loud behavior', () =>
     assert.equal(findAnchorComposerContainer(homeBtn)?.className, 'home-composer-outer')
     assert.equal(findAnchorComposerContainer(orphanBtn), null)
 
-    // 1. Empty draft in Chinese UI -> shows 2 dedicated badges with "推文专用"
+    // 1. Empty draft in Chinese UI -> shows 2 dedicated cloud SVG icons with bilingual accessible labels
+    assert.equal(DEDICATED_CLOUD_ICON_SVG.includes('<svg '), true)
+    assert.equal(DEDICATED_BADGE_LABEL.zh, 'OmniMux 云端推文接口')
+    assert.equal(DEDICATED_BADGE_LABEL.en, 'OmniMux Cloud Tweet Engine')
     const emptyCtx = extractTwitterContext(homeBtn, 'POST_NEW')
     assert.equal(emptyCtx.draftText, '')
     toggleCopilotMenu(homeBtn, 'POST_NEW')
@@ -244,12 +248,32 @@ describe('twitter-copilot Plan A routing, badges, and Fail-Loud behavior', () =>
       ['ai-hot-tweets', 'twitter-post-en'],
     )
     assert.deepEqual(
+      badges.map((el) => el.getAttribute('data-engine')),
+      ['tweet-writer', 'tweet-writer'],
+    )
+    assert.deepEqual(
+      badges.map((el) => el.getAttribute('role')),
+      ['img', 'img'],
+    )
+    assert.deepEqual(
+      badges.map((el) => Boolean(el.querySelector('svg'))),
+      [true, true],
+    )
+    assert.deepEqual(
       badges.map((el) => el.textContent?.trim()),
+      ['', ''],
+    )
+    assert.deepEqual(
+      badges.map((el) => el.getAttribute('aria-label')),
+      [DEDICATED_BADGE_LABEL.zh, DEDICATED_BADGE_LABEL.zh],
+    )
+    assert.deepEqual(
+      badges.map((el) => el.getAttribute('title')),
       [DEDICATED_BADGE_LABEL.zh, DEDICATED_BADGE_LABEL.zh],
     )
     assert.equal(document.querySelector('.omnimux-copilot-dropdown')?.textContent?.includes('·'), false)
 
-    // Close menu and fill draft + switch UI to English ('en' locale -> 'Tweet AI')
+    // Close menu and switch UI to English ('en' locale -> 'OmniMux Cloud Tweet Engine')
     await closeMenuAndSettle()
     document.documentElement.lang = 'en'
     const nativeBtn = document.querySelector('[data-testid="tweetButtonInline"]')
@@ -259,7 +283,23 @@ describe('twitter-copilot Plan A routing, badges, and Fail-Loud behavior', () =>
     toggleCopilotMenu(homeBtn, 'POST_NEW')
     badges = Array.from(document.querySelectorAll('.omnimux-copilot-menu-item__badge'))
     assert.deepEqual(
+      badges.map((el) => Boolean(el.querySelector('svg'))),
+      [true, true],
+    )
+    assert.deepEqual(
+      badges.map((el) => el.getAttribute('role')),
+      ['img', 'img'],
+    )
+    assert.deepEqual(
       badges.map((el) => el.textContent?.trim()),
+      ['', ''],
+    )
+    assert.deepEqual(
+      badges.map((el) => el.getAttribute('aria-label')),
+      [DEDICATED_BADGE_LABEL.en, DEDICATED_BADGE_LABEL.en],
+    )
+    assert.deepEqual(
+      badges.map((el) => el.getAttribute('title')),
       [DEDICATED_BADGE_LABEL.en, DEDICATED_BADGE_LABEL.en],
     )
     langSpy.mockRestore()
