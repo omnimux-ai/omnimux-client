@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
+import { clampMotionParams } from './domain/model-eligibility.js'
 import { zh, en } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -610,7 +611,6 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       assert.equal(host.textContent.includes('·'), false, 'entire stage must contain zero middle dots')
 
       // Direct clampMotionParams regression guard for -1 ("auto duration")
-      const { clampMotionParams } = await import('./domain/model-eligibility.js')
       const keptAuto = clampMotionParams({ durationSec: -1, aspectRatio: 'adaptive', resolution: '720p' }, { durations: [-1, 5, 10], aspectRatios: ['adaptive', '9:16'], resolutions: ['720p'] })
       assert.equal(keptAuto.params.durationSec, -1)
       assert.equal(keptAuto.adjustments.length, 0)
