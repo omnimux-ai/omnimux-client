@@ -243,9 +243,9 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
     : t('taskPillActive', { count: activeCount || tasks.length })
 
   const popoverStyle = {
-    '--omx-popover-top': `${popoverPos.top}px`,
-    '--omx-popover-left': `${popoverPos.left}px`,
-    '--omx-popover-width': `${popoverPos.width}px`,
+    '--omnimux-bots-popover-top': `${popoverPos.top}px`,
+    '--omnimux-bots-popover-left': `${popoverPos.left}px`,
+    '--omnimux-bots-popover-width': `${popoverPos.width}px`,
   }
 
   return <div className="omx-task-header-actions">
