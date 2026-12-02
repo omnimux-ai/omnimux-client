@@ -245,7 +245,7 @@ export function BotTree({ t, wide, expandSidebar, useBots, useSessions, useWorks
     {form?.kind === 'createBot' && <BotFormModal
       open
       mode="create"
-      hasAnyBot={bots.length > 0}
+      hasAnyBot={visibleBots.length > 0}
       workspaces={workspaceOptions}
       sections={sections}
       readCatalogs={readCatalogs}

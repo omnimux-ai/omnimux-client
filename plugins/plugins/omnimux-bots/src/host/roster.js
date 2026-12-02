@@ -369,9 +369,19 @@ export function createRosterService(ctx, {
       if (input.effort !== undefined && input.effort !== null && input.effort !== '' && !effortRef) {
         throw new BotError('invalid', 'Pick a model before choosing a thinking level.')
       }
-      const effortId = input.effort !== undefined
-        ? (input.effort === null || input.effort === '' ? null : await runtimeConfig.resolveEffort(effortRef, input.effort))
-        : undefined
+      let effortId
+      if (input.effort !== undefined) {
+        effortId = input.effort === null || input.effort === ''
+          ? null
+          : await runtimeConfig.resolveEffort(effortRef, input.effort)
+      } else if (modelRef && target.effort) {
+        try {
+          effortId = await runtimeConfig.resolveEffort(modelRef, target.effort)
+        } catch (err) {
+          if (err?.code === 'invalid') effortId = null
+          else throw err
+        }
+      }
 
       const effectiveWorkDir = input.workDir !== undefined ? input.workDir : target.workDir
       const effectiveExtraDirs = input.extraDirs !== undefined ? input.extraDirs : target.extraDirs
@@ -409,7 +419,7 @@ export function createRosterService(ctx, {
             modelTarget.model = modelRef
           }
         }
-        if (input.effort !== undefined) {
+        if (effortId !== undefined) {
           if (effortId === null) delete modelTarget.effort
           else modelTarget.effort = effortId
         }
@@ -453,7 +463,7 @@ export function createRosterService(ctx, {
           updatedBot.model = modelRef
         }
       }
-      if (input.effort !== undefined) {
+      if (effortId !== undefined) {
         if (effortId === null) delete updatedBot.effort
         else updatedBot.effort = effortId
       }
@@ -469,7 +479,10 @@ export function createRosterService(ctx, {
         if (presetId === null) delete updatedBot.agentPreset
         else updatedBot.agentPreset = presetId
       }
-      if (permission !== undefined) updatedBot.permission = permission
+      if (permission !== undefined) {
+        if (permission === null) delete updatedBot.permission
+        else updatedBot.permission = permission
+      }
       if (input.private !== undefined) {
         if (nextPrivate) updatedBot.private = true
         else delete updatedBot.private

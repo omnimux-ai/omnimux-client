@@ -230,3 +230,170 @@ test('deleteBot does not invoke onBotDeleted if commitState throws', async t => 
   await assert.rejects(() => failingRoster.deleteBot(worker.id), { message: 'disk write failed' })
   assert.deepEqual(deletedCallbacks, [])
 })
+
+test('updateBot clears unsupported effort when switching models without explicit effort', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-roster-effort-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const teamDir = join(root, 'team')
+  const dshHome = join(root, 'dsh')
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(dshHome, { recursive: true })
+
+  let state = structuredClone(INITIAL_STATE)
+  let seq = 0
+  const selectCalls = []
+  const models = [
+    {
+      ref: 'deepseek/deepseek-chat',
+      id: 'deepseek-chat',
+      provider: 'deepseek',
+      name: 'DeepSeek Chat',
+      selectable: true,
+      reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }] },
+    },
+    {
+      ref: 'openai/gpt-5',
+      id: 'gpt-5',
+      provider: 'openai',
+      name: 'GPT-5',
+      selectable: true,
+      reasoning: { efforts: [{ id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }] },
+    },
+    {
+      ref: 'anthropic/claude-opus',
+      id: 'claude-opus',
+      provider: 'anthropic',
+      name: 'Claude Opus',
+      selectable: true,
+      reasoning: { efforts: [{ id: 'high', name: 'High' }] },
+    },
+  ]
+
+  const ctx = {
+    logger: { warn() {} },
+    agents: { get: () => undefined, list: () => [] },
+    sessions: { get: id => ({ id }) },
+    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir } : undefined) },
+    sessionController: {
+      selectModel: async (sel) => {
+        selectCalls.push(sel)
+        return { selected: sel }
+      },
+    },
+    get(name) {
+      if (name === 'omnimuxBotLlmBridge') {
+        return {
+          listSelectableModels: async () => models,
+          resolveModelInfo: async (provider, model) => models.find(m => m.provider === provider && m.id === model),
+        }
+      }
+      return undefined
+    },
+  }
+
+  const runtimeConfig = createRuntimeConfig(ctx, { getState: () => state })
+  const roster = createRosterService(ctx, {
+    getState: () => state,
+    commitState: async (next) => { state = structuredClone(next) },
+    runtimeConfig,
+    getTeamDir: () => teamDir,
+    getDataRoots: () => [dshHome],
+    provisionSession: async () => {},
+    mintId: prefix => `${prefix}-${++seq}`,
+  })
+
+  const bot = await roster.createBot({
+    name: 'Reasoner',
+    workspaceId: 'ws-team',
+    model: 'deepseek/deepseek-chat',
+    effort: 'medium',
+  })
+  assert.equal(bot.effort, 'medium')
+
+  // Switching to openai/gpt-5 (supports medium) retains effort
+  const retained = await roster.updateBot({ botId: bot.id, model: 'openai/gpt-5' })
+  assert.equal(retained.effort, 'medium')
+  assert.equal(retained.appliedEffort, 'medium')
+
+  // Switching to anthropic/claude-opus (only supports high) clears stale medium effort
+  selectCalls.length = 0
+  const cleared = await roster.updateBot({ botId: bot.id, model: 'anthropic/claude-opus' })
+  assert.equal(cleared.model, 'anthropic/claude-opus')
+  assert.equal(cleared.effort, undefined)
+  assert.equal(cleared.appliedEffort, undefined)
+  assert.equal(state.bots[bot.id].effort, undefined)
+  assert.equal(state.bots[bot.id].appliedEffort, undefined)
+  assert.deepEqual(selectCalls, [{ sessionId: bot.sessionId, provider: 'anthropic', model: 'claude-opus' }])
+})
+
+test('updateBot accepts permission: null, deletes bot.permission, and reapplies default permission preset', async t => {
+  const { parseInput } = await import('./state.js')
+  const parsed = parseInput({ action: 'updateBot', requestId: 'req-perm-null', botId: 'bot-1', permission: null })
+  assert.equal(parsed.permission, null)
+
+  const root = mkdtempSync(join(tmpdir(), 'omx-roster-perm-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const teamDir = join(root, 'team')
+  const dshHome = join(root, 'dsh')
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(dshHome, { recursive: true })
+
+  let state = structuredClone(INITIAL_STATE)
+  let seq = 0
+  const permCalls = []
+  const sessionsById = new Map()
+  const agentsById = new Map()
+
+  const ctx = {
+    logger: { warn() {} },
+    agents: { get: id => agentsById.get(id), list: () => [...agentsById.values()] },
+    sessions: { get: id => sessionsById.get(id) },
+    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir } : undefined) },
+    get(name) {
+      if (name === 'permissionPresets') {
+        return {
+          names: ['read-only', 'ask', 'danger-full-access'],
+          defaultPreset: 'read-only',
+          resolve: (preset) => preset,
+          set(session, preset) {
+            permCalls.push([session.id, preset])
+          },
+        }
+      }
+      return undefined
+    },
+  }
+
+  const runtimeConfig = createRuntimeConfig(ctx, { getState: () => state })
+  const roster = createRosterService(ctx, {
+    getState: () => state,
+    commitState: async (next) => { state = structuredClone(next) },
+    runtimeConfig,
+    getTeamDir: () => teamDir,
+    getDataRoots: () => [dshHome],
+    provisionSession: async (_ctx, req) => {
+      const session = { id: req.sessionId }
+      sessionsById.set(req.sessionId, session)
+      agentsById.set(req.sessionId, { id: req.sessionId, session })
+    },
+    mintId: prefix => `${prefix}-${++seq}`,
+  })
+
+  const bot = await roster.createBot({
+    name: 'PermBot',
+    workspaceId: 'ws-team',
+    permission: 'ask',
+  })
+  assert.equal(bot.permission, 'ask')
+  assert.deepEqual(permCalls, [[bot.sessionId, 'ask']])
+
+  permCalls.length = 0
+  await assert.rejects(
+    () => roster.updateBot({ botId: bot.id, permission: null }, { actor: 'bot-1' }),
+    { code: 'forbidden' },
+  )
+  const cleared = await roster.updateBot({ botId: bot.id, permission: null })
+  assert.equal(cleared.permission, undefined)
+  assert.equal(state.bots[bot.id].permission, undefined)
+  assert.deepEqual(permCalls, [[bot.sessionId, 'read-only']])
+})

@@ -299,7 +299,7 @@ export function BotFormModal({
       model: model || null,
       effort: model ? (effort || null) : null,
       agentPreset: agentPreset || null,
-      ...(permission ? { permission } : {}),
+      permission: permission || null,
       ...(workDirChanged ? { workDir: workDirTrimmed || null } : {}),
       extraDirs,
       ...sectionPayload,

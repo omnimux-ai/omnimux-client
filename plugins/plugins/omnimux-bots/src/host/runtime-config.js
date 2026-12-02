@@ -261,6 +261,7 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
     if (actor !== undefined && actor !== 'user') {
       throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
     }
+    if (name === null) return null
     const wanted = String(name ?? '').trim()
     if (!wanted) throw new BotError('invalid', 'Permission preset cannot be empty.')
     if (wanted === SESSION_ONLY_PERMISSION) {
@@ -295,17 +296,26 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
   }
 
   async function applyPermission(bot, sessionId) {
-    if (!bot?.permission || !sessionId) return undefined
+    if (!sessionId) return undefined
     const service = permService()
     const approval = approvalService()
     const sandbox = sandboxPolicy()
+    let effective = bot?.permission
+    if (!effective) {
+      try {
+        effective = listPermissionPresets().defaultPreset
+      } catch {
+        effective = undefined
+      }
+    }
+    if (!effective || effective === SESSION_ONLY_PERMISSION) return undefined
     let agent = ctx.agents?.get?.(sessionId)
     if (!agent && typeof ctx.sessionController?.resolveAgent === 'function') {
       const res = await ctx.sessionController.resolveAgent(sessionId).catch(() => undefined)
       agent = res?.agent
     }
     if (!agent?.session) return undefined
-    if (bot.permission === 'review') {
+    if (effective === 'review') {
       if (!reviewAvailable()) throw new BotError('unavailable', 'Approval review is unavailable.')
       if (typeof sandbox?.setMode === 'function') {
         sandbox.setMode(agent.session, 'workspace-write')
@@ -320,9 +330,10 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
       return 'review'
     }
     if (typeof service?.set === 'function') {
-      service.set(agent.session, bot.permission)
+      service.set(agent.session, effective)
+      return effective
     }
-    return bot.permission
+    return undefined
   }
 
   function assertUserOnlyConfigPatch(patch, actor) {

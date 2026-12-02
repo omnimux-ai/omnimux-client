@@ -157,6 +157,12 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
         reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
       },
       {
+        ref: 'anthropic/claude-opus',
+        label: 'Claude Opus',
+        selectable: true,
+        reasoning: { efforts: [{ id: 'high', name: 'High' }] },
+      },
+      {
         ref: 'openai/gpt-5',
         label: 'GPT-5',
         selectable: false,
@@ -659,4 +665,264 @@ test('styles.css uses allowlisted dsw tokens, zero middle dots, zero bare hex/rg
   assert.equal(/\brgba?\s*\(/.test(css), false)
   assert.match(css, /overflow-x:\s*hidden/)
   assert.match(css, /overflow-wrap:\s*anywhere/)
+})
+
+test('BotInspector Settings clears unsupported effort when switching to a model that does not support it', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-reason',
+          name: '推理员',
+          sessionId: 's-reason',
+          workDir: '/projects/launch',
+          model: 'deepseek/deepseek-chat',
+          effort: 'low',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-reason'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-reason'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('推理员'))
+  await h.act(async () => { row.click() })
+  await h.flush()
+
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')][4]
+  await h.act(async () => { settingsTab.click() })
+  await h.flush()
+
+  const modelTrigger = h.container.querySelector('.omx-bot-inspector [aria-label="模型"]')
+  await h.act(async () => { modelTrigger.click() })
+  await h.flush()
+
+  const opusItem = [...h.dom.window.document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] button')]
+    .find(el => el.textContent.includes('Claude Opus'))
+  assert.ok(opusItem)
+  await h.act(async () => { opusItem.click() })
+  await h.flush()
+
+  const updateReq = h.requests.find(r => r.method === 'POST' && r.body?.action === 'updateBot')
+  assert.equal(updateReq?.body?.model, 'anthropic/claude-opus')
+  assert.equal(Object.hasOwn(updateReq?.body ?? {}, 'effort'), true)
+  assert.equal(updateReq?.body?.effort, null)
+  assert.equal(h.db.bots[0].effort, undefined)
+})
+
+test('BotFormModal Edit mode and BotInspector Settings clear permission via Follow default (permission: null)', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-perm',
+          name: '审校员',
+          sessionId: 's-perm',
+          workDir: '/projects/launch',
+          permission: 'ask',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-perm'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-perm'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  const row = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('审校员'))
+  await h.act(async () => { row.click() })
+  await h.flush()
+
+  // 1. Clear permission from BotFormModal Edit mode
+  const editBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="编辑 Bot"]')
+  await h.act(async () => { editBtn.click() })
+  await h.flush()
+
+  const dialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.ok(dialog)
+  const permTrigger = dialog.querySelector('[aria-label="权限预设"]')
+  await h.act(async () => { permTrigger.click() })
+  await h.flush()
+
+  const defaultPermItem = [...h.dom.window.document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] button')]
+    .find(el => el.textContent.includes('跟随默认权限'))
+  assert.ok(defaultPermItem)
+  await h.act(async () => { defaultPermItem.click() })
+  await h.flush()
+
+  const saveBtn = h.dom.window.document.querySelector('button[type="submit"]')
+  await h.act(async () => { saveBtn.click() })
+  await h.flush()
+
+  const modalUpdateReq = h.requests.find(r => r.method === 'POST' && r.body?.action === 'updateBot')
+  assert.equal(Object.hasOwn(modalUpdateReq?.body ?? {}, 'permission'), true)
+  assert.equal(modalUpdateReq?.body?.permission, null)
+  assert.equal(h.db.bots[0].permission, undefined)
+
+  // 2. Re-set permission and clear it via BotInspector Settings dropdown
+  const settingsTab = [...h.container.querySelectorAll('[role="tab"]')][4]
+  await h.act(async () => { settingsTab.click() })
+  await h.flush()
+
+  const settingsPermTrigger = h.container.querySelector('.omx-bot-inspector [aria-label="权限预设"]')
+  await h.act(async () => { settingsPermTrigger.click() })
+  await h.flush()
+  const askItem = [...h.dom.window.document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] button')]
+    .find(el => el.textContent.trim() === 'Ask')
+  assert.ok(askItem)
+  await h.act(async () => { askItem.click() })
+  await h.flush()
+  assert.equal(h.db.bots[0].permission, 'ask')
+
+  await h.act(async () => { settingsPermTrigger.click() })
+  await h.flush()
+  const clearItem = [...h.dom.window.document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] button')]
+    .find(el => el.textContent.includes('跟随默认权限'))
+  assert.ok(clearItem)
+  await h.act(async () => { clearItem.click() })
+  await h.flush()
+
+  const settingsClearReq = h.requests.filter(r => r.method === 'POST' && r.body?.action === 'updateBot').at(-1)
+  assert.equal(Object.hasOwn(settingsClearReq?.body ?? {}, 'permission'), true)
+  assert.equal(settingsClearReq?.body?.permission, null)
+  assert.equal(h.db.bots[0].permission, undefined)
+})
+
+test('BotTree treats only-hidden bots as no visible bots so custom creation defaults Main Bot switch ON', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-hidden',
+          name: '后台成员',
+          sessionId: 's-hidden',
+          hidden: true,
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: [],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-hidden'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  const customBtn = [...h.container.querySelectorAll('.omx-bot-onboard-actions button')][1]
+  assert.equal(customBtn?.textContent?.trim(), '自定义创建')
+  await h.act(async () => { customBtn.click() })
+  await h.flush()
+
+  const dialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.ok(dialog)
+  const mainSwitch = dialog.querySelector('[role="switch"]')
+  assert.equal(mainSwitch?.getAttribute('aria-checked'), 'true')
+})
+
+test('BotInspector resets modal state and remounts form cleanly when switching between Bots', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-alpha',
+          name: 'AlphaBot',
+          role: '主编',
+          instructions: 'Alpha instructions',
+          sessionId: 's-alpha',
+          workDir: '/projects/alpha',
+          segments: [],
+          tasks: [],
+        },
+        {
+          id: 'bot-beta',
+          name: 'BetaBot',
+          role: '视觉',
+          instructions: 'Beta instructions',
+          sessionId: 's-beta',
+          workDir: '/projects/beta',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-alpha'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-alpha', 's-beta'],
+      blockedSessionIds: [],
+    },
+  })
+  await h.mount()
+
+  const alphaRow = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('AlphaBot'))
+  await h.act(async () => { alphaRow.click() })
+  await h.flush()
+
+  // Open Edit modal on AlphaBot
+  const editBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="编辑 Bot"]')
+  await h.act(async () => { editBtn.click() })
+  await h.flush()
+  const alphaDialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.equal(alphaDialog?.querySelector('input[placeholder="输入 Bot 名称"]')?.value, 'AlphaBot')
+
+  // Switch to BetaBot while edit modal is open
+  const betaRow = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('BetaBot'))
+  await h.act(async () => { betaRow.click() })
+  await h.flush()
+
+  assert.equal(Boolean(h.dom.window.document.querySelector('[role="dialog"]')), false)
+
+  // Re-opening Edit modal on BetaBot shows BetaBot's fresh fields
+  const betaEditBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="编辑 Bot"]')
+  await h.act(async () => { betaEditBtn.click() })
+  await h.flush()
+  const betaDialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.equal(betaDialog?.querySelector('input[placeholder="输入 Bot 名称"]')?.value, 'BetaBot')
+  assert.equal(betaDialog?.querySelector('textarea[placeholder="说明职责分工、输出标准或协作边界"]')?.value, 'Beta instructions')
+
+  // Close edit modal, open delete modal on BetaBot, then switch back to AlphaBot -> delete modal closes
+  const closeBtn = betaDialog?.querySelector('[aria-label="关闭"]')
+  await h.act(async () => { closeBtn.click() })
+  await h.flush()
+  const betaDeleteBtn = h.container.querySelector('.omx-bot-inspector-header [aria-label="删除 Bot"]')
+  await h.act(async () => { betaDeleteBtn.click() })
+  await h.flush()
+  assert.equal(Boolean(h.dom.window.document.querySelector('[role="dialog"]')), true)
+
+  await h.act(async () => { alphaRow.click() })
+  await h.flush()
+  assert.equal(Boolean(h.dom.window.document.querySelector('[role="dialog"]')), false)
+
+  // Open newTask modal on AlphaBot, then switch to BetaBot -> newTask modal closes
+  const newTaskBtn = [...h.container.querySelectorAll('.omx-bot-inspector button')].find(b => b.textContent.trim() === '新建任务')
+  await h.act(async () => { newTaskBtn.click() })
+  await h.flush()
+  assert.equal(Boolean(h.dom.window.document.querySelector('[role="dialog"]')), true)
+
+  await h.act(async () => { betaRow.click() })
+  await h.flush()
+  assert.equal(Boolean(h.dom.window.document.querySelector('[role="dialog"]')), false)
 })

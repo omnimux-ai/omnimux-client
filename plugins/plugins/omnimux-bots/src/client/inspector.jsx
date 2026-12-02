@@ -27,6 +27,16 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
   const [catalogs, setCatalogs] = useState({ models: [], agentPresets: [], permissions: { options: [] } })
 
   const { busy, error, dismissError, submit } = useBotCommand(run)
+  const botId = match?.bot?.id
+  const scopeKey = `${sessionId ?? ''}:${botId ?? ''}`
+  const [lastScopeKey, setLastScopeKey] = useState(scopeKey)
+
+  if (lastScopeKey !== scopeKey) {
+    setLastScopeKey(scopeKey)
+    setNewTask(false)
+    setEditing(false)
+    setDeleting(false)
+  }
 
   useEffect(() => {
     if (activeTab !== 'settings' || typeof readCatalogs !== 'function') return
@@ -103,12 +113,18 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
     const raw = catalogs.permissions?.options?.length
       ? catalogs.permissions.options
       : PERMISSION_PRESETS.map(value => ({ value, name: value }))
-    const opts = raw.map(item => ({ value: item.value, label: item.name || item.value }))
-    if (match?.bot?.permission && !opts.some(o => o.value === match.bot.permission)) {
-      opts.unshift({ value: match.bot.permission, label: match.bot.permission })
+    const opts = [{ value: '', label: t('permissionDefault') }]
+    const seen = new Set([''])
+    for (const item of raw) {
+      if (!item?.value || seen.has(item.value)) continue
+      seen.add(item.value)
+      opts.push({ value: item.value, label: item.name || item.value })
+    }
+    if (match?.bot?.permission && !seen.has(match.bot.permission)) {
+      opts.push({ value: match.bot.permission, label: match.bot.permission })
     }
     return opts
-  }, [catalogs.permissions, match?.bot?.permission])
+  }, [catalogs.permissions, match?.bot?.permission, t])
 
   const sectionOptions = useMemo(() => [
     { value: '', label: t('sectionNone') },
@@ -316,11 +332,19 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
             options={modelOptions}
             disabled={busy}
             onChange={next => {
+              const nextMeta = next ? (catalogs.models ?? []).find(item => item.ref === next) : undefined
+              const allowedEfforts = nextMeta?.reasoning?.efforts
+              const effortUnsupported = Boolean(
+                bot.effort
+                && Array.isArray(allowedEfforts)
+                && allowedEfforts.length > 0
+                && !allowedEfforts.some(e => e.id === bot.effort),
+              )
               void submit({
                 action: 'updateBot',
                 botId: bot.id,
                 model: next || null,
-                ...(next ? {} : { effort: null }),
+                ...(!next || effortUnsupported ? { effort: null } : {}),
               })
             }}
           />
@@ -355,11 +379,9 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
             aria-label={t('permission')}
             value={bot.permission ?? ''}
             options={permissionOptions}
-            placeholder={t('permissionDefault')}
             disabled={busy}
             onChange={next => {
-              if (!next) return
-              void submit({ action: 'updateBot', botId: bot.id, permission: next })
+              void submit({ action: 'updateBot', botId: bot.id, permission: next || null })
             }}
           />
         </div>
@@ -450,6 +472,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
     </div>}
 
     {newTask && <CreateDialog
+      key={`task:${bot.id}:${sessionId ?? ''}`}
       target={{ botId: bot.id }}
       t={t}
       run={run}
@@ -461,6 +484,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
     />}
 
     {editing && <BotFormModal
+      key={`edit:${bot.id}`}
       open
       mode="edit"
       bot={bot}
@@ -475,6 +499,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
     />}
 
     <DeleteBotConfirmModal
+      key={`delete:${bot.id}`}
       open={deleting}
       bot={bot}
       run={run}

@@ -73,7 +73,7 @@ const input = z.discriminatedUnion('action', [
     model: z.union([z.string().max(200), z.null()]).optional(),
     effort: z.union([z.string().max(40), z.null()]).optional(),
     agentPreset: z.union([z.string().max(160), z.null()]).optional(),
-    permission: z.string().max(64).optional(),
+    permission: z.union([z.string().max(64), z.null()]).optional(),
     workDir: nullableDirPath.optional(),
     extraDirs: z.array(dirPath).max(8).optional(),
     sectionId: z.union([id, z.literal(''), z.null()]).optional(),

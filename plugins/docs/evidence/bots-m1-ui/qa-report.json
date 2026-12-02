@@ -112,5 +112,13 @@
       "tinyTextCount": 0,
       "ok": true
     }
-  ]
+  ],
+  "remediationChecks": {
+    "settingsClearEffortOnModelSwitch": true,
+    "settingsClearPermissionToNull": true,
+    "inspectorResetsModalOnBotSwitch": true,
+    "darkMenuInViewport": true,
+    "mobile390LightOverflowOk": true,
+    "mobile390DarkOverflowOk": true
+  }
 }
