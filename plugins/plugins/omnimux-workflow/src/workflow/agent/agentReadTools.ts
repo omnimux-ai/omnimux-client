@@ -6,6 +6,7 @@
 import { buildInitialOutputs } from '../execution/executionInputs.ts';
 import { prepareExecutionAdmission } from '../execution/prepareExecutionAdmission.ts';
 import type { CapabilityCatalog } from '../../shared/api.ts';
+import { isValidMaxParallel } from '../../shared/canvasTypes.ts';
 import { readCanvasParams } from '../../shared/graph/canvasInputSources.ts';
 import { resolveNodeKind } from '../../shared/graph/materialNode.ts';
 import { effectiveVideoOperations, groupMatchesEffectiveVideoVersion, resolveEffectiveVideoGroup } from '../../shared/validation/lineConstraints.ts';
@@ -165,6 +166,10 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
         type: 'number',
         description: 'wait=true polling budget in milliseconds (default 120000)',
       },
+      max_parallel: {
+        type: 'integer',
+        description: 'Optional max parallel node executions for this run (integer 1-16; defaults to workspace setting, default 4). Cannot be combined with execution_id.',
+      },
     }),
     output: jsonOut,
     async execute(args) {
@@ -175,7 +180,9 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
         return errorBody('invalid-args', 'execution_id must be a valid execution identifier');
       }
       if (existingId) {
-        if (args.mode !== undefined || args.node_ids !== undefined) return errorBody('invalid-args', 'execution_id cannot be combined with mode or node_ids');
+        if (args.mode !== undefined || args.node_ids !== undefined || args.max_parallel !== undefined) {
+          return errorBody('invalid-args', 'execution_id cannot be combined with mode, node_ids, or max_parallel');
+        }
         const snapshot = executionManager.getSnapshot(existingId);
         if (!snapshot || (workspaceId && snapshot.workspaceId !== workspaceId)) {
           return errorBody('execution-not-found', `execution ${existingId} not found in this workspace`);
@@ -184,6 +191,13 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
           workspaceName && workspace.name !== workspaceName
             ? errorBody('execution-not-found', `execution ${existingId} not found in this workspace`)
             : report(existingId, workspace, args));
+      }
+      let requestedMaxParallel: number | undefined;
+      if (args.max_parallel !== undefined) {
+        if (!isValidMaxParallel(args.max_parallel)) {
+          return errorBody('invalid-args', 'max_parallel must be an integer between 1 and 16');
+        }
+        requestedMaxParallel = args.max_parallel;
       }
       const resolved = resolveWorkspace(store, workspaceId, workspaceName, { getActiveView });
       if ('error' in resolved) return resolved;
@@ -251,11 +265,12 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
         return errorBody((error as { code?: string }).code ?? 'invalid-input', error instanceof Error ? error.message : String(error));
       }
 
+      const effectiveMaxParallel = requestedMaxParallel ?? workspace.settings.maxParallel;
       const entry = executionManager.createExecution({
         workspaceId: workspace.id,
         nodes: subgraph.nodes as unknown as Array<{ id: string; type: string; data?: Record<string, unknown> }>,
         edges: subgraph.edges as unknown as Array<{ source: string; target: string }>,
-        maxParallel: workspace.settings.maxParallel,
+        maxParallel: effectiveMaxParallel,
         initialOutputs,
         ...recovery,
       });
@@ -268,7 +283,7 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
           workspaceName: workspace.name,
           mode,
           totalNodes: subgraph.nodes.length,
-          maxParallel: workspace.settings.maxParallel,
+          maxParallel: effectiveMaxParallel,
           status: entry.context.status,
           hint:
             'Execution started in the background. Call workflow_run with this execution_id to check the same run.',
@@ -276,7 +291,9 @@ export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
       }
 
       const result = await report(executionId, workspace, args);
-      return 'status' in result ? { ...result, mode } : result;
+      return 'status' in result
+        ? { ...result, mode, ...(requestedMaxParallel !== undefined ? { maxParallel: effectiveMaxParallel } : {}) }
+        : result;
     },
   };
 }

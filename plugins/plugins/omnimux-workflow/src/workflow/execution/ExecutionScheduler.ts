@@ -14,13 +14,14 @@
  *   plugin scope: it degrades to 'abort'. 'abort'/'skip' behave as in Gxgen.
  */
 
+import { DEFAULT_MAX_PARALLEL } from '../../shared/canvasTypes';
 import { ExecutionContext, type ExecutionStatusValue } from './ExecutionContext';
 import { createWorkflowLogger } from './logger';
 
 const LOG_TAG = 'ExecutionScheduler';
 
 /** Default max parallel node executions (workspace settings may override). */
-export const DEFAULT_MAX_PARALLEL = 3;
+export { DEFAULT_MAX_PARALLEL };
 
 /** DAG state persistence debounce window (ms). */
 export const DAG_STATE_DEBOUNCE_MS = 500;

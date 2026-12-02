@@ -107,8 +107,19 @@ export interface VersionConflictError extends ApiError {
   current: number;
 }
 
+export const DEFAULT_MAX_PARALLEL = 4;
+export const MIN_MAX_PARALLEL = 1;
+export const MAX_MAX_PARALLEL = 16;
+
+export function isValidMaxParallel(value: unknown): value is number {
+  return typeof value === 'number'
+    && Number.isSafeInteger(value)
+    && value >= MIN_MAX_PARALLEL
+    && value <= MAX_MAX_PARALLEL;
+}
+
 export const DEFAULT_CANVAS_SETTINGS: CanvasSettings = {
-  maxParallel: 3,
+  maxParallel: DEFAULT_MAX_PARALLEL,
   failStrategy: 'fail-fast',
 };
 

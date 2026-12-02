@@ -92,6 +92,8 @@ function createFakeSeamHub(opts = {}) {
     polls: 0,
     concurrent: 0,
     maxConcurrent: 0,
+    pollConcurrent: 0,
+    maxPollConcurrent: 0,
     submitRequests: [],
     pollRequests: [],
     textRequests: [],
@@ -107,15 +109,21 @@ function createFakeSeamHub(opts = {}) {
         if (req.taskId) {
           state.pollRequests.push({ capability, ...req });
           state.polls += 1;
-          await sleep(pollDelayMs, req.signal);
-          if (opts.failPollWith) throw opts.failPollWith;
-          mkdirSync(dirname(req.dest), { recursive: true });
-          writeFileSync(req.dest, `fake-${capability}-${req.taskId}`);
-          return {
-            mode: 'live',
-            taskId: req.taskId,
-            url: `https://cdn.test/${capability}/${req.taskId}`,
-          };
+          state.pollConcurrent += 1;
+          state.maxPollConcurrent = Math.max(state.maxPollConcurrent, state.pollConcurrent);
+          try {
+            await sleep(pollDelayMs, req.signal);
+            if (opts.failPollWith) throw opts.failPollWith;
+            mkdirSync(dirname(req.dest), { recursive: true });
+            writeFileSync(req.dest, `fake-${capability}-${req.taskId}`);
+            return {
+              mode: 'live',
+              taskId: req.taskId,
+              url: `https://cdn.test/${capability}/${req.taskId}`,
+            };
+          } finally {
+            state.pollConcurrent -= 1;
+          }
         }
         state.submitRequests.push({ capability, ...req });
         state.submits += 1;
@@ -1101,11 +1109,11 @@ test('强制 omnimux 且 seam 缺失：目录缺失时拒绝创建执行（不�
   }
 });
 
-test('并发上限：宽 DAG（maxParallel=8）下 seam 并发被压到 ≤2（默认值）', async () => {
-  const hub = createFakeSeamHub({ pollDelayMs: 40 });
+test('并发上限：宽 DAG（maxParallel=8）下 image 默认按模态并发池放开至 ≤6', async () => {
+  const hub = createFakeSeamHub({ pollDelayMs: 60 });
   const h = makeHarness({ seamHub: hub });
   try {
-    const nodes = ['a', 'b', 'c', 'd'].map((id) => h.materialNode(id, 'image'));
+    const nodes = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => h.materialNode(id, 'image'));
     const { wsId } = await h.createGraph({ nodes, maxParallel: 8, bind: true });
     const exec = await h.call({
       method: 'POST',
@@ -1119,10 +1127,10 @@ test('并发上限：宽 DAG（maxParallel=8）下 seam 并发被压到 ≤2（�
       timeoutMs: 30000,
     });
     assert.ok(sse.satisfied);
-    assert.equal(hub.state.submits, 4);
+    assert.equal(hub.state.submits, 8);
     assert.ok(
-      hub.state.maxConcurrent <= 2,
-      `seam concurrency must stay <= 2, saw ${hub.state.maxConcurrent}`,
+      hub.state.maxPollConcurrent >= 3 && hub.state.maxPollConcurrent <= 6,
+      `default image modality poll concurrency must run in [3..6], saw ${hub.state.maxPollConcurrent}`,
     );
   } finally {
     h.dispose();

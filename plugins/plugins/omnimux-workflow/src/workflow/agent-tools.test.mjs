@@ -270,7 +270,7 @@ test('workflow_snapshot default returns a compact summary', async () => {
     assert.equal(summary.nodeTypeCounts.material, 2);
     assert.equal(summary.materialCounts.text, 1);
     assert.equal(summary.materialCounts.image, 1);
-    assert.equal(summary.settings.maxParallel, 3);
+    assert.equal(summary.settings.maxParallel, 4);
     assert.equal(typeof summary.metadata.updatedAt, 'string');
   } finally {
     h.dispose();
