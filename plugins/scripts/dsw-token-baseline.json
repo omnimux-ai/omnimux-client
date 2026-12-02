@@ -123,35 +123,13 @@
       }
     },
     "plugins/plugins/omnimux-accounts": {
-      "src/client/platforms.js": {
-        "count": 4,
-        "tokens": [
-          "--dsw-platform-instagram",
-          "--dsw-platform-tiktok",
-          "--dsw-platform-x",
-          "--dsw-platform-youtube"
-        ],
-        "bare": 0,
-        "fallback": 4
-      },
       "src/client/styles.js": {
-        "count": 49,
+        "count": 1,
         "tokens": [
-          "--dsw-alias-bg-elevated",
-          "--dsw-alias-bg-primary",
-          "--dsw-alias-bg-secondary",
-          "--dsw-alias-border",
-          "--dsw-alias-border-hover",
-          "--dsw-alias-state-warning-primary",
-          "--dsw-bg",
-          "--dsw-platform-facebook",
-          "--dsw-platform-tiktok",
-          "--dsw-platform-x",
-          "--dsw-platform-youtube",
-          "--dsw-text-primary"
+          "--dsw-bg"
         ],
         "bare": 0,
-        "fallback": 49
+        "fallback": 1
       }
     },
     "plugins/plugins/omnimux-analytics": {

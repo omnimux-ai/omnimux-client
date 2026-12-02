@@ -265,15 +265,16 @@ superseded_by: null
 
 ---
 
-### 3.9 `omnimux-accounts`（社交账号管理）
-- **功能域**：官方 TikTok 直连（`tiktok_direct`）社交账号网格/表格、授权绑定、解绑、Agent 调用权限开关，并透传账号 `capabilities`；其余渠道标示即将上线。
-- **状态**：UI 完备，底层通过中枢 `omnimux_accounts_*` 执行，建议将垂直账号工具标准化。
+### 3.9 `omnimux-accounts`（社交账号统一总控台）
+- **功能域**：多通道官方社媒账号聚合管理（`tiktok_direct` 直连与 `zernio` 多平台聚合）、授权绑定、解绑、席位汇总与手动续期（严格 `UI-Only`）、Agent 调用权限开关，并透传账号 `capabilities` 与通道标识 `provider`。
+- **状态**：已对齐多通道（`tiktok_direct` + `zernio`）读取、平台归一化（`twitter -> x`）及部分通道降级暴露 `provider_errors`；席位续费保持无自主扣费工具的 `UI-Only` 边界。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 查询账号列表与授权状态 | 账号一级页卡片与表格 | `accounts_list` | L1 | `Implemented` | 否 |
-| 修改账号分组或 Agent 权限开关 | 账号卡片 Switch 与分组设置 | `accounts_update_group` | L2 | `Implemented` | 否 |
-| 账号卡片排序与筛选偏好 | 筛选栏选择器 | — | UI-Only | `UI-Only` | 豁免 (前端本地排序) |
+| 跨通道聚合查询账号列表、通道标识、能力与席位状态 | 账号一级页卡片、表格与详情抽屉 | `accounts_list` | L1 | `Implemented` | 否 |
+| 修改受支持通道账号的业务分组（禁止修改 `agent_usable`） | 账号卡片 / 详情抽屉分组设置 | `accounts_update_group` | L2 | `Implemented` | 否 |
+| 账号席位总览、到期续期与账号解绑确认 | 席位概览条、详情抽屉与解绑弹窗 | — | UI-Only | `UI-Only` | 豁免 (人工二次确认与计费操作) |
+| 账号卡片排序、搜索与平台筛选偏好 | 筛选栏选择器 | — | UI-Only | `UI-Only` | 豁免 (前端本地筛选排序) |
 
 ---
 

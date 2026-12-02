@@ -17,6 +17,7 @@ export const zh = {
   'tab.new': '新增发布',
   // 顶层操作（按钮另有 leadingIcon Plus，文案禁止再带 +）
   'action.new': '新增发布',
+  'action.manageAccounts': '管理账号',
   'action.batch': '批量管理',
   'action.export': '导出',
   'action.batchRetry': '批量重试失败',
@@ -425,6 +426,7 @@ export const en = {
   'tab.new': 'New Post',
   // Button already has leadingIcon Plus — do not prefix another "+".
   'action.new': 'New Post',
+  'action.manageAccounts': 'Manage Accounts',
   'action.batch': 'Batch Manage',
   'action.export': 'Export',
   'action.batchRetry': 'Batch Retry',

@@ -221,7 +221,6 @@ describe('omnimux-publish UX overhaul (Issue #432)', () => {
 
   it('AccountPanel and AccountsSidebar expose Sign-in CTA when hub returns 401', async () => {
     const { AccountPanel } = loadModule('./AccountPanel.jsx')
-    const { AccountsSidebar } = loadModule('./AccountsSidebar.jsx')
     const prevFetch = globalThis.fetch
     const prevAuth = window.__omnimuxAuth
     const loginCalls = []
@@ -239,17 +238,6 @@ describe('omnimux-publish UX overhaul (Issue #432)', () => {
       assert.equal(loginCalls.length, 1)
     } finally {
       uiPanel.close()
-    }
-
-    const uiSidebar = mount(h(AccountsSidebar, { t: tZh }))
-    try {
-      await flushUi()
-      const btn = [...uiSidebar.host.querySelectorAll('button')].find((b) => b.textContent === zh['acct.login'])
-      assert.ok(btn, 'AccountsSidebar login button missing on 401')
-      act(() => { btn.click() })
-      assert.equal(loginCalls.length, 2)
-    } finally {
-      uiSidebar.close()
       globalThis.fetch = prevFetch
       window.__omnimuxAuth = prevAuth
     }

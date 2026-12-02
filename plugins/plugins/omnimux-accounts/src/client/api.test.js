@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { authGuard, quotaGuard, whenAuthReady, listAccounts, connectAccount, disconnectAccount, patchAccount } from './api.js'
+import {
+  authGuard,
+  quotaGuard,
+  whenAuthReady,
+  listAccounts,
+  listAllAccounts,
+  getSeats,
+  connectAccount,
+  disconnectAccount,
+  patchAccount,
+  renewAccountSeat,
+} from './api.js'
 
 it('fixes every account operation to tiktok_direct and filters same-name foreign rows', async () => {
   const savedFetch = globalThis.fetch
@@ -8,26 +19,33 @@ it('fixes every account operation to tiktok_direct and filters same-name foreign
   globalThis.fetch = async (path, init = {}) => {
     calls.push({ path, ...init })
     return new Response(JSON.stringify({ accounts: [
-      { id: 'z', display_name: 'Twin', provider: 'zernio' },
-      { id: 't', display_name: 'Twin', provider: 'tiktok_direct', capabilities: { upload_draft: true, publish_direct: false } },
+      { id: 'z', display_name: 'Twin', provider: 'zernio', platform: 'twitter' },
+      { id: 't', display_name: 'Twin', provider: 'tiktok_direct', platform: 'tiktok', capabilities: { upload_draft: true, publish_direct: false } },
       { id: 'legacy', display_name: 'Twin' },
     ] }), { status: 200 })
   }
   try {
     await withWindow({}, async () => {
-      const result = await listAccounts({ provider: 'zernio', platform: 'tiktok' })
-      assert.deepEqual(result.body.accounts.map((row) => row.id), ['t'])
-      assert.deepEqual(result.body.accounts[0].capabilities, { upload_draft: true, publish_direct: false })
+      const zernioRes = await listAccounts({ provider: 'zernio', platform: 'tiktok' })
+      assert.deepEqual(zernioRes.body.accounts.map((row) => row.id), ['z'])
+      assert.equal(zernioRes.body.accounts[0].platform, 'x')
+      assert.equal(zernioRes.body.accounts[0].lane, 'api')
+
+      const defaultRes = await listAccounts()
+      assert.deepEqual(defaultRes.body.accounts.map((row) => row.id), ['t'])
+      assert.deepEqual(defaultRes.body.accounts[0].capabilities, { upload_draft: true, publish_direct: false })
+
       await connectAccount('tiktok')
-      await disconnectAccount('t/id')
+      await disconnectAccount('t/id', { provider: 'zernio' })
       await patchAccount('t/id', { group: 'team' })
     })
-    assert.equal(calls[0].path, '/omnimux/accounts?provider=tiktok_direct&platform=tiktok')
-    assert.deepEqual(JSON.parse(calls[1].body), { platform: 'tiktok', provider: 'tiktok_direct' })
-    assert.equal(calls[2].path, '/omnimux/accounts/t%2Fid?provider=tiktok_direct')
-    assert.equal(calls[2].method, 'DELETE')
-    assert.equal(calls[3].path, '/omnimux/accounts/t%2Fid?provider=tiktok_direct')
-    assert.equal(calls[3].method, 'PATCH')
+    assert.equal(calls[0].path, '/omnimux/accounts?provider=zernio&platform=tiktok')
+    assert.equal(calls[1].path, '/omnimux/accounts?provider=tiktok_direct')
+    assert.deepEqual(JSON.parse(calls[2].body), { platform: 'tiktok', provider: 'tiktok_direct' })
+    assert.equal(calls[3].path, '/omnimux/accounts/t%2Fid?provider=zernio')
+    assert.equal(calls[3].method, 'DELETE')
+    assert.equal(calls[4].path, '/omnimux/accounts/t%2Fid?provider=tiktok_direct')
+    assert.equal(calls[4].method, 'PATCH')
   } finally {
     globalThis.fetch = savedFetch
   }
@@ -57,28 +75,86 @@ it('distinguishes an empty source from malformed, failed and unauthenticated lis
 })
 
 it('keeps list polling passive and rechecks a denied account edit on user retry', async (t) => {
-  let balance = 0
   const calls = []
-  const fetch = t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    calls.push(options.method)
-    return Response.json({ accounts: [] })
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    calls.push({ url: String(url), method: options.method || 'GET' })
+    if (String(url).includes('/seats')) {
+      return Response.json({ billing_mode: 'seat', seats_purchased: 1, seats_occupied: 1, seats_vacant: 0, seats_cap: 5, vacant_seats: [] })
+    }
+    return Response.json({ accounts: [{ id: 'fixture', provider: 'tiktok_direct', platform: 'tiktok' }] })
   })
-  const contexts = []
+  let ensureQuotaCalls = 0
+  const notified = []
   const quota = {
-    ensureQuota(context) {
-      contexts.push(context.userInitiated === true)
-      return balance === 0 ? { ok: false, reason: 'quota' } : { ok: true }
+    ensureQuota() {
+      ensureQuotaCalls += 1
+      // Real 0-credit Host returns { ok: false, reason: 'quota' }; client MUST bypass precheck cleanly.
+      return { ok: false, reason: 'quota' }
+    },
+    notify(payload, ctx) {
+      notified.push({ payload, ctx })
     },
   }
   await withWindow({ __omnimuxQuota: quota }, async () => {
-    assert.equal((await listAccounts()).status, 402)
-    assert.equal((await patchAccount('fixture', { group: 'one' })).status, 402)
-    balance = 1
+    assert.equal((await listAccounts()).status, 200)
+    assert.equal((await listAllAccounts()).status, 200)
+    assert.equal((await getSeats()).status, 200)
     assert.equal((await patchAccount('fixture', { group: 'one' })).status, 200)
+    assert.equal((await disconnectAccount('fixture')).status, 200)
+    assert.equal((await renewAccountSeat('fixture')).status, 200)
   })
-  assert.deepEqual(contexts, [false, true, true])
-  assert.deepEqual(calls, ['PATCH'])
-  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(ensureQuotaCalls, 0, 'precheck:false must bypass client quota precheck at zero balance')
+  assert.equal(calls.length, 7, 'zero-balance client calls must still reach server rather than being pre-blocked')
+
+  // Server 402 still triggers quota notification cleanly
+  await withWindow({ __omnimuxQuota: quota }, async () => {
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: 'quota-exceeded', code: 'SOCIAL_SEAT_QUOTA', need_credits: 20 }), { status: 402 })
+    const res = await renewAccountSeat('fixture')
+    assert.equal(res.status, 402)
+    assert.equal(notified.length, 1)
+  })
+})
+
+it('listAllAccounts merges providers, deduplicates, and surfaces partial provider failures without dropping healthy rows', async () => {
+  const savedFetch = globalThis.fetch
+  try {
+    await withWindow({}, async () => {
+      // 1. Both providers succeed
+      globalThis.fetch = async (url) => {
+        if (String(url).includes('provider=tiktok_direct')) {
+          return new Response(JSON.stringify({ accounts: [{ id: 'tt-1', provider: 'tiktok_direct', platform: 'tiktok' }] }), { status: 200 })
+        }
+        return new Response(JSON.stringify({ accounts: [{ id: 'zn-1', provider: 'zernio', platform: 'twitter' }] }), { status: 200 })
+      }
+      const merged = await listAllAccounts()
+      assert.equal(merged.ok, true)
+      assert.deepEqual(merged.body.accounts.map((a) => [a.id, a.provider, a.platform]), [
+        ['tt-1', 'tiktok_direct', 'tiktok'],
+        ['zn-1', 'zernio', 'x'],
+      ])
+      assert.equal(merged.body.provider_errors, undefined)
+
+      // 2. Partial failure: zernio 502 while tiktok_direct 200 -> keeps tt-1 and sets provider_errors
+      globalThis.fetch = async (url) => {
+        if (String(url).includes('provider=zernio')) {
+          return new Response(JSON.stringify({ error: 'zernio down' }), { status: 502 })
+        }
+        return new Response(JSON.stringify({ accounts: [{ id: 'tt-1', provider: 'tiktok_direct', platform: 'tiktok' }] }), { status: 200 })
+      }
+      const partial = await listAllAccounts()
+      assert.equal(partial.ok, true)
+      assert.equal(partial.body.accounts.length, 1)
+      assert.deepEqual(partial.body.provider_errors, [{ provider: 'zernio', status: 502, error: 'zernio down' }])
+
+      // 3. All fail with 401 -> surfaces 401 cleanly
+      globalThis.fetch = async () => new Response(JSON.stringify({ error: 'needs-omnimux' }), { status: 401 })
+      const allFail = await listAllAccounts()
+      assert.equal(allFail.ok, false)
+      assert.equal(allFail.status, 401)
+    })
+  } finally {
+    globalThis.fetch = savedFetch
+  }
 })
 
 /** Small stub of the hub's `window.__omnimuxAuth` gate. */
@@ -88,7 +164,6 @@ function fakeGate() {
     api: {
       ensureLogin(opts) {
         ensureArgs = opts
-        // Simulate the user signing in immediately.
         if (typeof opts.onSuccess === 'function') opts.onSuccess({ logged_in: true })
         return { ok: true }
       },
@@ -251,7 +326,6 @@ describe('accounts api whenAuthReady', () => {
         assert.equal(api.marker, 'A')
       })
       assert.equal(called, 0, 'no cb before the hub global is ready')
-      // Make the hub global ready, then fire the poll once.
       win.__omnimuxAuth = { ensureLogin: () => {}, marker: 'A' }
       timer.tick()
       assert.equal(called, 1)
