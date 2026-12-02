@@ -796,3 +796,178 @@ test('fg-handoff migrates createBot operations, allowSeeded supports cold forked
   assert.notEqual(replayedCalls[0][1].content[0].text, '(continue work)')
   assert.equal(restarted.runtime.snapshot().tasks.find(tk => tk.id === sigkillTask.id).status, 'running')
 })
+
+test('stopBot and deleteBot do not self-deadlock on serialize when cascade-stopping parked child works on another Bot', async t => {
+  const model = fixture()
+  const { state, ctx } = model
+  state.allowDirectProvision = true
+  const originalOn = ctx.on
+  ctx.on = (event, listener, opts) => {
+    const dispose = originalOn(event, listener)
+    if (opts?.prepend) {
+      const set = state.handlers.get(event)
+      if (set && set.size > 1) {
+        const ordered = [listener, ...[...set].filter(x => x !== listener)]
+        set.clear()
+        for (const fn of ordered) set.add(fn)
+      }
+    }
+    return dispose
+  }
+  const emitEvent = (session, type, data) => {
+    const event = Object.freeze({ seq: session.events.length, type, data })
+    for (const fn of state.handlers.get('session/event') ?? []) fn(session, event)
+    for (const fn of state.handlers.get('internal/dispatch') ?? []) fn('emit', 'session/event', [session, event])
+    session.events.push(event)
+  }
+  const withTimeout = (promise, ms, label) => Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms (possible deadlock)`)), ms)),
+  ])
+
+  const { runtime } = await makeRuntime(t, model)
+
+  // Create MainBot, CallerA (worker), and WorkerB
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'dl-main', name: 'MainBot', workspaceId: 'workspace-fixture' })
+  const callerA = await runtime.run({ action: 'createBot', requestId: 'dl-caller-a', name: 'CallerA', workspaceId: 'workspace-fixture' })
+  const workerB = await runtime.run({ action: 'createBot', requestId: 'dl-worker-b', name: 'WorkerB', workspaceId: 'workspace-fixture' })
+
+  const startTaskDef = state.rootTools.get('omnimux_bot_start_task').definition
+  const delegateDef = state.rootTools.get('omnimux_bot_delegate').definition
+  const askBackDef = state.rootTools.get('omnimux_bot_ask_back').definition
+  const stopBotDef = state.rootTools.get('omnimux_bot_stop').definition
+
+  const attachInboxHelpers = (agent) => {
+    if (!agent) return
+    agent.cancel ??= () => {}
+    agent.whenIdle ??= async () => {}
+    agent.inbox.remove ??= function remove(id) {
+      for (const bucket of [this.nextStep, this.nextTurn]) {
+        const idx = bucket.findIndex(m => m.id === id)
+        if (idx !== -1) {
+          bucket.splice(idx, 1)
+          return true
+        }
+      }
+      return false
+    }
+  }
+  for (const sid of [mainBot.sessionId, callerA.sessionId, workerB.sessionId]) {
+    attachInboxHelpers(state.controllers.get(sid))
+  }
+
+  const setupParentAndParkedChild = async (tag) => {
+    const callerAgent = state.controllers.get(callerA.sessionId)
+    await startTaskDef.execute(
+      { title: `ParentTask-${tag}`, brief: `Delegate child work ${tag}` },
+      { agent: callerAgent, callId: `call-start-${tag}` },
+    )
+    const parentTask = runtime.snapshot().tasks.find(tk => tk.botId === callerA.botId && tk.title === `ParentTask-${tag}`)
+    assert.ok(parentTask)
+    const parentAgent = state.controllers.get(parentTask.sessionId)
+    const parentSess = state.live.get(parentTask.sessionId)
+    attachInboxHelpers(parentAgent)
+    emitEvent(parentSess, 'turn/start', { turn: 1 })
+    emitEvent(parentSess, 'user/message', { source: { kind: 'omnimux-bots', role: 'task', coordWorkId: `task:${parentTask.id}` } })
+    runtime.scheduler.noteTurnInfo(parentTask.sessionId, { kind: 'omnimux-bots', role: 'task', coordWorkId: `task:${parentTask.id}` })
+
+    // Keep WorkerB's foreground busy so delegation spawns a bot-handoff task on WorkerB
+    const workerBFgAgent = state.controllers.get(workerB.sessionId)
+    workerBFgAgent.status = 'running'
+    await delegateDef.execute(
+      { to: 'WorkerB', goal: `Child work ${tag}`, request_id: `req-child-${tag}` },
+      { agent: parentAgent, callId: `call-del-${tag}` },
+    )
+    workerBFgAgent.status = 'idle'
+
+    const childTask = runtime.snapshot().tasks.find(tk => tk.botId === workerB.botId && tk.origin === 'bot-handoff' && tk.status === 'running')
+    assert.ok(childTask)
+    const childWork = runtime.snapshot().works.find(w => w.toBotId === workerB.botId && w.sessionId === childTask.sessionId)
+    assert.ok(childWork)
+
+    const childAgent = state.controllers.get(childTask.sessionId)
+    const childSess = state.live.get(childTask.sessionId)
+    attachInboxHelpers(childAgent)
+    emitEvent(childSess, 'turn/start', { turn: 1 })
+    emitEvent(childSess, 'user/message', { source: { kind: 'omnimux-bots', role: 'request', coordWorkId: childWork.workId } })
+    runtime.scheduler.noteTurnInfo(childTask.sessionId, { kind: 'omnimux-bots', role: 'request', coordWorkId: childWork.workId })
+    await askBackDef.execute(
+      { question: `Clarify ${tag}?` },
+      { agent: childAgent, callId: `call-ask-${tag}`, concludeTurn() {} },
+    )
+    emitEvent(childSess, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await new Promise(resolve => setTimeout(resolve, 25))
+
+    assert.equal(runtime.snapshot().tasks.find(tk => tk.id === childTask.id).status, 'waiting_work')
+    assert.equal(runtime.scheduler.coordDb.getWork(childWork.workId).status, 'waiting')
+    emitEvent(parentSess, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await new Promise(resolve => setTimeout(resolve, 25))
+
+    return { parentTask, childTask, childWork }
+  }
+
+  // 1. POST /bots/:id/stop with { taskId }
+  const s1 = await setupParentAndParkedChild('http-task')
+  const stopTaskRes = await withTimeout(
+    runtime.handleHttpRequest({
+      method: 'POST',
+      subpath: `bots/${callerA.botId}/stop`,
+      body: { taskId: s1.parentTask.id, reason: 'Stop single task' },
+    }),
+    2000,
+    'POST /bots/:id/stop { taskId }',
+  )
+  assert.equal(stopTaskRes.botId, callerA.botId)
+  assert.equal(runtime.snapshot().tasks.find(tk => tk.id === s1.parentTask.id).status, 'stopped')
+  assert.equal(runtime.snapshot().tasks.find(tk => tk.id === s1.childTask.id).status, 'stopped')
+  assert.equal(runtime.scheduler.coordDb.getWork(`task:${s1.parentTask.id}`).status, 'stopped')
+  assert.equal(runtime.scheduler.coordDb.getWork(s1.childWork.workId).status, 'stopped')
+
+  // 2. Whole-Bot POST /bots/:id/stop (without taskId)
+  const s2 = await setupParentAndParkedChild('http-bot')
+  const stopBotRes = await withTimeout(
+    runtime.handleHttpRequest({
+      method: 'POST',
+      subpath: `bots/${callerA.botId}/stop`,
+      body: { reason: 'Stop whole bot' },
+    }),
+    2000,
+    'POST /bots/:id/stop',
+  )
+  assert.equal(stopBotRes.botId, callerA.botId)
+  assert.equal(runtime.snapshot().tasks.find(tk => tk.id === s2.parentTask.id).status, 'stopped')
+  assert.equal(runtime.snapshot().tasks.find(tk => tk.id === s2.childTask.id).status, 'stopped')
+  assert.equal(runtime.scheduler.coordDb.getWork(`task:${s2.parentTask.id}`).status, 'stopped')
+  assert.equal(runtime.scheduler.coordDb.getWork(s2.childWork.workId).status, 'stopped')
+
+  // 3. omnimux_bot_stop tool (via serializedRoster.stopBot)
+  const s3 = await setupParentAndParkedChild('tool-stop')
+  const toolStopOut = await withTimeout(
+    stopBotDef.execute(
+      { bot_id: callerA.botId, reason: 'Main stopped caller' },
+      { agent: state.controllers.get(mainBot.sessionId), callId: 'call-tool-stop-a' },
+    ),
+    2000,
+    'omnimux_bot_stop',
+  )
+  assert.match(toolStopOut, /Stopped CallerA/)
+  assert.equal(runtime.snapshot().tasks.find(tk => tk.id === s3.parentTask.id).status, 'stopped')
+  assert.equal(runtime.snapshot().tasks.find(tk => tk.id === s3.childTask.id).status, 'stopped')
+  assert.equal(runtime.scheduler.coordDb.getWork(`task:${s3.parentTask.id}`).status, 'stopped')
+  assert.equal(runtime.scheduler.coordDb.getWork(s3.childWork.workId).status, 'stopped')
+
+  // 4. DELETE /bots/:id
+  const s4 = await setupParentAndParkedChild('http-delete')
+  const delRes = await withTimeout(
+    runtime.handleHttpRequest({
+      method: 'DELETE',
+      subpath: `bots/${callerA.botId}`,
+    }),
+    2000,
+    'DELETE /bots/:id',
+  )
+  assert.equal(delRes.deletedBotId, callerA.botId)
+  assert.equal(runtime.snapshot().bots.some(b => b.id === callerA.botId), false)
+  assert.equal(runtime.snapshot().tasks.find(tk => tk.id === s4.childTask.id).status, 'stopped')
+  assert.equal(runtime.scheduler.coordDb.getWork(s4.childWork.workId).status, 'stopped')
+})

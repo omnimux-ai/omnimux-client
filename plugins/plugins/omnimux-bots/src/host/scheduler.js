@@ -349,7 +349,28 @@ export function createScheduler(ctx, {
     const explicitSessionId = work.kind === 'foreground'
       ? unreadMessages.find(m => typeof m.payload?.sessionId === 'string' && m.payload.sessionId !== '')?.payload?.sessionId
       : undefined
-    const sessionId = explicitSessionId ?? resolveLogicalSession?.(work.logicalAddress) ?? work.sessionId
+    let sessionId = explicitSessionId ?? resolveLogicalSession?.(work.logicalAddress) ?? work.sessionId
+    if (sessionId && inputBlocked?.(sessionId)) {
+      if (work.kind !== 'foreground') {
+        const bot = botOf?.(work.botId)
+        const ownsDedicatedTask = work.originKind === 'task'
+          || Boolean(work.apiMeta?.taskId)
+          || Boolean(bot?.tasks?.some(t => t?.workId === work.workId || t?.id === work.workId))
+        const liveFgSid = !ownsDedicatedTask && !work.roomId
+          ? (resolveLogicalSession?.(foregroundAddress(work.botId)) ?? chatOf?.(work.botId))
+          : undefined
+        if (liveFgSid && !inputBlocked?.(liveFgSid)) {
+          sessionId = liveFgSid
+          if (sessionId !== work.sessionId) {
+            coordDb.rebindSession(work.workId, sessionId)
+          }
+        } else {
+          sessionId = undefined
+        }
+      } else {
+        sessionId = undefined
+      }
+    }
     if (!sessionId) {
       if (work.kind !== 'foreground') {
         const res = coordDb.settleWork({

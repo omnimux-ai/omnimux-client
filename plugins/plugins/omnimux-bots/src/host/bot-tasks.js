@@ -113,6 +113,8 @@ export function createBotTasksService(ctx, {
   const pendingStripAutoHandoffMsgs = new Map()
   const strippedEmptyTurnSessions = new Map()
   const turnEndDepth = new Map()
+  const activeTurnEndPromises = new Set()
+  const deferredSettledBySession = new Map()
   const pendingReconciles = new Set()
   const replacedIds = new Set()
   const skipInterceptIds = new Set()
@@ -1057,6 +1059,18 @@ export function createBotTasksService(ctx, {
             if (activePeerWork && !TERMINAL_TASK_STATUSES.has(activePeerWork.status)) {
               db.rebindSession(activePeerWork.workId, oldSid)
             }
+            const taskOwnedWorkIds = new Set(
+              (nextBot.tasks ?? []).flatMap(t => [t.workId, t.exchangeId, t.id].filter(Boolean)),
+            )
+            for (const w of db.listWorks({ botId: bot.id, activeOnly: true, limit: 200 })) {
+              if (w.workId === activePeerWork?.workId) continue
+              if (w.kind === 'foreground' || w.originKind === 'request_dedup') continue
+              if (w.meta?.deliverTo === 'user') continue
+              if (TERMINAL_TASK_STATUSES.has(w.status)) continue
+              if (w.sessionId === oldSid && !taskOwnedWorkIds.has(w.workId)) {
+                db.rebindSession(w.workId, actualNewSid)
+              }
+            }
           })
         } catch {}
       }
@@ -1251,20 +1265,35 @@ export function createBotTasksService(ctx, {
         || strippedMark.turn === eventTurn
       )
       const found = taskBySession(id)
-      if (!found || !ACTIVE_TASK_STATUSES.has(found.task.status)) return
+      if (!found || !ACTIVE_TASK_STATUSES.has(found.task.status)) {
+        deferredSettledBySession.delete(id)
+        return
+      }
       const reason = event.data?.reason
       if (reason?.kind === 'aborted' && reason.reason?.kind === 'disposed') return
 
       turnEndDepth.set(id, (turnEndDepth.get(id) ?? 0) + 1)
-      queueMicrotask(() => {
-        void handleTaskTurnEnd(found.bot, found.task, reason, { strippedEmptyTurn })
-          .catch(err => warn('omnimux-bots: handleTaskTurnEnd failed', err))
-          .finally(() => {
-            const left = (turnEndDepth.get(id) ?? 1) - 1
-            if (left <= 0) turnEndDepth.delete(id)
-            else turnEndDepth.set(id, left)
-          })
-      })
+      let turnEndPromise
+      turnEndPromise = Promise.resolve()
+        .then(() => handleTaskTurnEnd(found.bot, found.task, reason, { strippedEmptyTurn }))
+        .catch(err => warn('omnimux-bots: handleTaskTurnEnd failed', err))
+        .finally(() => {
+          const left = (turnEndDepth.get(id) ?? 1) - 1
+          if (left <= 0) {
+            turnEndDepth.delete(id)
+            const deferred = deferredSettledBySession.get(id)
+            if (deferred && deferred.length > 0) {
+              deferredSettledBySession.delete(id)
+              for (const ev of deferred) {
+                enqueueReconcile(ev)
+              }
+            }
+          } else {
+            turnEndDepth.set(id, left)
+          }
+          activeTurnEndPromises.delete(turnEndPromise)
+        })
+      activeTurnEndPromises.add(turnEndPromise)
     })
     : () => {}
 
@@ -1297,9 +1326,26 @@ export function createBotTasksService(ctx, {
     for (const { bot, task } of matches) {
       if (disposed || settling.has(task.id) || delivering.has(task.id)) continue
       const sid = task.sessionId
-      if (sid && (turnEndDepth.get(sid) ?? 0) > 0) continue
-      if (sid && scheduler?.isLiveTurn?.(sid)) continue
-      if (sid && scheduler?.activeClaims?.has(sid) && ctx.agents?.get?.(sid)?.status === 'running') continue
+      if (
+        sid && (
+          (turnEndDepth.get(sid) ?? 0) > 0
+          || scheduler?.isLiveTurn?.(sid)
+          || (scheduler?.activeClaims?.has(sid) && ctx.agents?.get?.(sid)?.status === 'running')
+        )
+      ) {
+        let list = deferredSettledBySession.get(sid)
+        if (!list) {
+          if (deferredSettledBySession.size >= 200) {
+            deferredSettledBySession.delete(deferredSettledBySession.keys().next().value)
+          }
+          list = []
+          deferredSettledBySession.set(sid, list)
+        }
+        if (!list.some(e => (e.workId ?? e.work?.workId) === settledWorkId)) {
+          list.push(event)
+        }
+        continue
+      }
 
       const work = event.work ?? (hasCoordDb() ? coordDb().getWork(settledWorkId) : undefined)
       const text = terminalStatus === 'done' ? (work?.resultSummary ?? '') : ''
@@ -1316,18 +1362,25 @@ export function createBotTasksService(ctx, {
     }
   }
 
-  const offWorkSettled = scheduler?.addWorkSettledListener?.((event = {}) => {
+  function enqueueReconcile(event = {}) {
     if (disposed) return
     const p = Promise.resolve()
       .then(() => reconcileSettledWork(event))
       .catch(err => warn('omnimux-bots: reconcileSettledWork failed', err))
       .finally(() => { pendingReconciles.delete(p) })
     pendingReconciles.add(p)
-  })
+  }
+
+  const offWorkSettled = scheduler?.addWorkSettledListener?.(enqueueReconcile)
 
   async function flushSettled() {
-    while (pendingReconciles.size > 0) {
-      await Promise.allSettled([...pendingReconciles])
+    while (pendingReconciles.size > 0 || activeTurnEndPromises.size > 0) {
+      if (activeTurnEndPromises.size > 0) {
+        await Promise.allSettled([...activeTurnEndPromises])
+      }
+      if (pendingReconciles.size > 0) {
+        await Promise.allSettled([...pendingReconciles])
+      }
     }
   }
 
@@ -1373,11 +1426,19 @@ export function createBotTasksService(ctx, {
     if (runningJobs(currentTask.sessionId).length > 0) return
 
     const setTaskStatus = async (status) => {
+      let settledTerminalWork
       await runWithStateLock(async () => {
         const state = getState()
         const latestBot = state.bots?.[currentBot.id]
         const latestTask = latestBot?.tasks?.find(t => t.id === currentTask.id)
-        if (!latestBot || !latestTask || !ACTIVE_TASK_STATUSES.has(latestTask.status) || latestTask.status === status) return
+        if (!latestBot || !latestTask || !ACTIVE_TASK_STATUSES.has(latestTask.status)) return
+        const checkWorkId = latestTask.workId ?? effectiveWorkId
+        const latestWork = checkWorkId && hasCoordDb() ? coordDb().getWork(checkWorkId) : undefined
+        if (latestWork && TERMINAL_TASK_STATUSES.has(latestWork.status)) {
+          settledTerminalWork = latestWork
+          return
+        }
+        if (latestTask.status === status) return
         await commitState({
           ...state,
           bots: {
@@ -1389,6 +1450,17 @@ export function createBotTasksService(ctx, {
           },
         }).catch(() => {})
       })
+      if (settledTerminalWork) {
+        await settleTask(currentBot, currentTask, settledTerminalWork.status, {
+          text: settledTerminalWork.resultSummary || said,
+          error: settledTerminalWork.error?.message ?? (settledTerminalWork.status === 'stopped' ? 'Stopped' : undefined),
+          notifyForeground: false,
+          settleWork: false,
+        })
+        if (settledTerminalWork.status === 'stopped') {
+          approvals?.cancelApprovalsForSession?.(currentTask.sessionId)
+        }
+      }
     }
 
     if (approvals?.waitsForApproval?.(currentTask.sessionId)) {
@@ -1431,13 +1503,16 @@ export function createBotTasksService(ctx, {
       }
     }
 
-    if (isPeerWork && latestDbWork && TERMINAL_TASK_STATUSES.has(latestDbWork.status)) {
+    if (latestDbWork && TERMINAL_TASK_STATUSES.has(latestDbWork.status)) {
       await settleTask(currentBot, currentTask, latestDbWork.status, {
         text: latestDbWork.resultSummary || said,
         error: latestDbWork.error?.message,
         notifyForeground: false,
         settleWork: false,
       })
+      if (latestDbWork.status === 'stopped') {
+        approvals?.cancelApprovalsForSession?.(currentTask.sessionId)
+      }
       return
     }
 
@@ -1717,6 +1792,8 @@ export function createBotTasksService(ctx, {
     pendingStripAutoHandoffMsgs.clear()
     strippedEmptyTurnSessions.clear()
     turnEndDepth.clear()
+    activeTurnEndPromises.clear()
+    deferredSettledBySession.clear()
     replacedIds.clear()
     skipInterceptIds.clear()
     startCallMemo.clear()

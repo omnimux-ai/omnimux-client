@@ -245,8 +245,9 @@ async function mountRuntime(ctx, domain) {
     async onBotStopped(botId, { taskId, reason, actorId, stoppedSessionIds, bot } = {}) {
       if (taskId) {
         approvals.cancelApprovalsForSession(stoppedSessionIds?.[0])
-        await scheduler.abortWorkExecution(taskAddress(taskId), { reason, by: actorId, cascadeChildren: true }).catch(() => {})
-        await botTasks?.flushSettled?.()
+        const stoppedTask = (bot?.tasks ?? []).find(t => t.id === taskId)
+        const workRef = stoppedTask?.workId ?? stoppedTask?.exchangeId ?? taskAddress(taskId)
+        await scheduler.abortWorkExecution(workRef, { reason, by: actorId, cascadeChildren: true }).catch(() => {})
         return
       }
       approvals.cancelApprovalsForBot(botId)
@@ -269,7 +270,6 @@ async function mountRuntime(ctx, domain) {
           }
         }
       }
-      await botTasks?.flushSettled?.()
       if (actorId && actorId !== 'user' && bot) {
         const actorName = state.bots?.[actorId]?.name ?? 'Main Bot'
         scheduler.dispatchNote(`fg:${bot.id}`, `[Stopped by ${actorName}]\n${reason}`, {
@@ -593,12 +593,17 @@ async function mountRuntime(ctx, domain) {
   async function run(input, signal, sourceAgent) {
     const parsed = parseInput(input)
     const queued = serialize(() => execute(parsed, signal, sourceAgent))
+    let result
     try {
-      return await queued
+      result = await queued
     } catch (cause) {
       if (cause instanceof BotError || (signal?.aborted && cause === signal.reason)) throw cause
       throw new BotError('unavailable', 'The Bot session operation failed.', { cause })
     }
+    if (parsed.action === 'stopBot' || parsed.action === 'deleteBot') {
+      await botTasks?.flushSettled?.()
+    }
+    return result
   }
 
   function decodePathParam(raw) {
@@ -742,9 +747,17 @@ async function mountRuntime(ctx, domain) {
     ...roster,
     createBot: (input, opts) => serialize(() => roster.createBot(input, opts)),
     updateBot: (input, opts) => serialize(() => roster.updateBot(input, opts)),
-    deleteBot: botId => serialize(() => roster.deleteBot(botId)),
+    deleteBot: async (botId) => {
+      const out = await serialize(() => roster.deleteBot(botId))
+      await botTasks?.flushSettled?.()
+      return out
+    },
     setMain: (botId, enabled, opts) => serialize(() => roster.setMain(botId, enabled, opts)),
-    stopBot: (botId, opts) => serialize(() => roster.stopBot(botId, opts)),
+    stopBot: async (botId, opts) => {
+      const out = await serialize(() => roster.stopBot(botId, opts))
+      await botTasks?.flushSettled?.()
+      return out
+    },
     saveSection: input => serialize(() => roster.saveSection(input)),
     deleteSection: id => serialize(() => roster.deleteSection(id)),
     reorderSections: ids => serialize(() => roster.reorderSections(ids)),

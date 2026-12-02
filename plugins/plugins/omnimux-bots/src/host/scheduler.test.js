@@ -532,3 +532,64 @@ test('scheduler preserves activeClaims on stripped empty step=1 turn/end while s
   assert.equal(db.getWork('w-empty-ok').status, 'done')
   assert.equal(db.getWork('w-empty-ok').resultSummary, '')
 })
+
+test('dispatchClaimedWork never delivers to an inputBlocked session: rebinds peer work to live fg or fails dedicated task', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-blocked-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const bots = {
+    botA: {
+      id: 'botA',
+      name: 'Alpha',
+      sessionId: 'sess-live-fg',
+      workDir: root,
+      tasks: [{ id: 'task-ded', workId: 'task:task-ded', sessionId: 'sess-blocked-task', status: 'done' }],
+    },
+  }
+  const h = createSchedulerHarness(root, { bots })
+  t.after(() => h.cleanup())
+  h.setBlocked('sess-old-fg', true)
+  h.setBlocked('sess-blocked-task', true)
+
+  for (const sid of ['sess-old-fg', 'sess-live-fg', 'sess-blocked-task']) {
+    const sess = { id: sid, header: { id: sid, cwd: root }, events: [] }
+    h.sessions.set(sid, sess)
+    h.agents.set(sid, { id: sid, session: sess, status: 'idle', inbox: { nextTurn: [], nextStep: [] } })
+  }
+
+  const db = h.scheduler.coordDb
+  // 1. Queued peer work still pointing at blocked sess-old-fg rebinds onto sess-live-fg
+  db.createWork({
+    workId: 'w-peer-stale',
+    botId: 'botA',
+    kind: 'task',
+    originKind: 'bot',
+    logicalAddress: 'task:w-peer-stale',
+    status: 'queued',
+    sessionId: 'sess-old-fg',
+  })
+  db.receiveMessage({ workId: 'w-peer-stale', kind: 'request', bodyPreview: 'Peer work', payload: { text: 'Peer work' }, dshIdempotencyKey: 'k-ps', wake: true })
+  await h.scheduler.kickScheduler({ workId: 'w-peer-stale' })
+
+  assert.equal(h.prompts.some(p => p.sessionId === 'sess-old-fg'), false)
+  assert.equal(h.prompts.some(p => p.sessionId === 'sess-live-fg' && p.content[0].text === 'Peer work'), true)
+  assert.equal(db.getWork('w-peer-stale').sessionId, 'sess-live-fg')
+  assert.equal(db.getWork('w-peer-stale').status, 'running')
+
+  // 2. Dedicated originKind='task' whose session is blocked NEVER falls back to foreground and fails cleanly
+  const promptsBefore = h.prompts.length
+  db.createWork({
+    workId: 'task:task-ded',
+    botId: 'botA',
+    kind: 'task',
+    originKind: 'task',
+    logicalAddress: 'task:task-ded',
+    status: 'queued',
+    sessionId: 'sess-blocked-task',
+  })
+  db.receiveMessage({ workId: 'task:task-ded', kind: 'request', bodyPreview: 'Ded work', payload: { text: 'Ded work' }, dshIdempotencyKey: 'k-ded', wake: true })
+  await h.scheduler.kickScheduler({ workId: 'task:task-ded' })
+
+  assert.equal(h.prompts.length, promptsBefore)
+  assert.equal(db.getWork('task:task-ded').status, 'failed')
+})
