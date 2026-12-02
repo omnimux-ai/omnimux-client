@@ -336,7 +336,7 @@ test('开发版：Alpha 内测项不挂 DOM，核心常驻项挂回侧栏', asyn
   installSidebarGlobal()
   const api = SIDEBAR_GLOBAL()
   let clicks = 0
-  const rows = ['accounts', 'workflow', 'publish', 'analytics', 'inspiration', 'automation'].map((name, rank) => {
+  const rows = ['social', 'workflow', 'tiktok-selection', 'analytics', 'inspiration', 'automation'].map((name, rank) => {
     const element = document.createElement('button')
     element.innerHTML = `<span class="omnimux-sidebar-nav-entry-label">${name}</span>`
     element.setAttribute('aria-label', name)
@@ -368,14 +368,14 @@ test('开发版：Alpha 内测项不挂 DOM，核心常驻项挂回侧栏', asyn
 test('发布渠道过滤：开发版保留全部入口，正式版只过滤 Alpha 测试版', () => {
   const dev = filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'development')
   assert.deepEqual(dev.map((item) => item.label), [
-    '图像生成', '视频剪辑', '发布', '账号', '移动设备', '数据分析',
+    '图像生成', '视频剪辑', '移动设备', '数据分析',
   ])
   const prod = filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'production')
   assert.deepEqual(prod.map((item) => item.label), ['图像生成', '视频剪辑'])
   assert.equal(resolveExploreMenuItems().length, EXPLORE_MENU_ITEMS.length, '开发版默认渠道返回全部入口')
 
   const localAlphaItems = [
-    { id: 'pibrowse', label: '指纹浏览器', tabId: 'omnimux-pibrowse:workbench' },
+    { id: 'social', label: '社媒运营', tabId: 'omnimux-social:workbench' },
     { id: 'tiktok-selection', label: '跟爆选品', tabId: 'omnimux-tiktok-selection:workbench' },
     { id: 'omnimux-clip', label: '视频剪辑', tabId: 'omnimux-clip:workbench' },
   ]
@@ -403,7 +403,7 @@ test('正式版渠道：Alpha 行注册不创建元素、不进收敛集合，�
       return document.createElement('button')
     },
   })
-  const alphaNames = ['accounts', 'publish', 'analytics', 'device', 'avatar']
+  const alphaNames = ['social', 'tiktok-selection', 'analytics', 'device', 'avatar']
   const alphaDisposers = alphaNames.map(makeRow)
   let clipCreated = 0
   const disposeClip = api.register({
@@ -432,9 +432,10 @@ test('侧栏全局 seam 暴露 Alpha 判定与统一说明，供插件自注册�
   installSidebarGlobal()
   const api = SIDEBAR_GLOBAL()
   assert.equal(typeof api.isAlphaEntry, 'function', '必须暴露 isAlphaEntry')
-  assert.equal(api.isAlphaEntry('omnimux-accounts-entry'), true, 'accounts 已在 lifecycle 列为 Alpha')
-  assert.equal(api.isAlphaEntry('omnimux-pibrowse'), true, '指纹浏览器（omnimux-pibrowse）已在 lifecycle 列为 Alpha')
-  assert.equal(api.isAlphaEntry('omnimux-pibrowse-entry'), true, '指纹浏览器入口 id 已列为 Alpha')
+  assert.equal(api.isAlphaEntry('omnimux-accounts'), false, 'legacy accounts 已从 lifecycle 下线移除')
+  assert.equal(api.isAlphaEntry('omnimux-accounts-entry'), false, 'legacy accounts 入口已从 lifecycle 下线移除')
+  assert.equal(api.isAlphaEntry('omnimux-publish'), false, 'legacy publish 已从 lifecycle 下线移除')
+  assert.equal(api.isAlphaEntry('omnimux-pibrowse'), false, 'legacy pibrowse 已从 lifecycle 下线移除')
   assert.equal(api.isAlphaEntry('omnimux-tiktok-selection'), true, '跟爆选品（omnimux-tiktok-selection）已在 lifecycle 列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-tiktok-selection-entry'), true, '跟爆选品入口 id 已列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-social'), true, '社媒运营（omnimux-social）已在 lifecycle 列为 Alpha')
@@ -995,28 +996,28 @@ test('0.2.2-rc.5：无 newSessionRow（canStartSession=false）时仍可挂进 n
   }
 })
 
-test('omnimux-pibrowse 收敛至官方更多菜单，不作为独立行挂入侧栏，可通过 registerExploreItem 注册入口', () => {
+test('omnimux-social 收敛至官方更多菜单，不作为独立行挂入侧栏，可通过 registerExploreItem 注册入口', () => {
   setup()
   installSidebarGlobal()
   const api = SIDEBAR_GLOBAL()
   const btn = document.createElement('button')
-  btn.dataset.omnimuxPibrowseEntry = ''
-  const disposeRow = api.register({ id: 'omnimux-pibrowse-entry', rank: 6.5, create: () => btn })
+  btn.dataset.omnimuxSocialEntry = ''
+  const disposeRow = api.register({ id: 'omnimux-social-entry', rank: 6.4, create: () => btn })
   const disposeMore = api.registerExploreItem({
-    id: 'pibrowse',
-    label: '指纹浏览器',
+    id: 'social',
+    label: '社媒运营',
     iconSvg: '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6"/></svg>',
-    tabId: 'omnimux-pibrowse:workbench',
+    tabId: 'omnimux-social:workbench',
   })
   try {
     api.place()
     const root = document.querySelector('[data-pane="sidebar"]')
-    assert.notEqual(btn.parentElement, root, 'omnimux-pibrowse 不得作为独立常驻行挂入侧栏')
-    assert.equal(getConvergedRowsForTests().has('omnimux-pibrowse-entry'), true)
+    assert.notEqual(btn.parentElement, root, 'omnimux-social 不得作为独立常驻行挂入侧栏')
+    assert.equal(getConvergedRowsForTests().has('omnimux-social-entry'), true)
     const menuItems = resolveExploreMenuItems()
-    const entry = menuItems.find((item) => item.id === 'pibrowse')
-    assert.ok(entry, '指纹浏览器必须出现在更多菜单解析结果中')
-    assert.equal(entry.tabId, 'omnimux-pibrowse:workbench')
+    const entry = menuItems.find((item) => item.id === 'social')
+    assert.ok(entry, '社媒运营必须出现在更多菜单解析结果中')
+    assert.equal(entry.tabId, 'omnimux-social:workbench')
   } finally {
     disposeMore()
     disposeRow()

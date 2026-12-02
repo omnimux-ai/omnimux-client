@@ -19,13 +19,13 @@ const hubRoot = resolve(here, '../..')
 
 test('E2E: retired plugins have zero active UI/runtime entry while session-prefill stays operational', async () => {
   assert.equal(WORKBENCH_OCCUPANTS.includes('omnimux-forms:tasks'), false)
-  assert.equal(WORKBENCH_OCCUPANTS.length, 9)
+  assert.equal(WORKBENCH_OCCUPANTS.length, 8)
   assert.equal(Object.hasOwn(WORKBENCH_TAB_TITLE_FALLBACKS, 'omnimux-forms:tasks'), false)
   assert.equal(Object.hasOwn(WORKBENCH_TAB_TITLE_FALLBACKS_EN, 'omnimux-forms:tasks'), false)
 
   assert.equal(EXPLORE_MENU_ITEMS.some((item) => item.pluginId === 'omnimux-forms' || item.pluginId === 'omnimux-social-harvest'), false)
   assert.deepEqual(filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'development').map((item) => item.label), [
-    '图像生成', '视频剪辑', '发布', '账号', '移动设备', '数据分析',
+    '图像生成', '视频剪辑', '移动设备', '数据分析',
   ])
   assert.deepEqual(filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'production').map((item) => item.label), ['图像生成', '视频剪辑'])
   assert.equal(resolveExploreMenuItems().some((item) => item.pluginId === 'omnimux-forms' || item.pluginId === 'omnimux-social-harvest'), false)

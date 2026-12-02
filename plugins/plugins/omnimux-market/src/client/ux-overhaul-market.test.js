@@ -256,7 +256,7 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
       ],
     })
     const failClosedIds = collectNodes(failClosedAlphaTree, (n) => n.props?.className?.includes('sh-plugin-card')).map((n) => n.props?.['data-plugin-id'])
-    assert.equal(failClosedIds.includes('omnimux-pibrowse'), false, 'omitted releaseChannel must fail-closed hide alpha')
+    assert.equal(failClosedIds.includes('omnimux-social'), false, 'omitted releaseChannel must fail-closed hide alpha')
     assert.equal(failClosedIds.filter((id) => id === OMNIMUX_PLUGINS_CATALOG[0].id).length, 1, 'duplicate plugin IDs must be deduplicated')
 
     const loadingTree = PluginsColumnTab({ searchQuery: '', tr, isEn: false, pluginsStatus: 'loading', installedPlugins: null })

@@ -62,23 +62,6 @@ export const STAGE_PAGES = [
     ],
   },
   {
-    plugin: 'omnimux-accounts',
-    label: '账号中心',
-    styles: 'plugins/omnimux-accounts/src/client/styles.js',
-    pages: [
-      'plugins/omnimux-accounts/src/client/AccountsStage.jsx',
-      'plugins/omnimux-accounts/src/client/AccountsSection.jsx',
-    ],
-  },
-  {
-    plugin: 'omnimux-publish',
-    label: '内容发布',
-    styles: 'plugins/omnimux-publish/src/client/styles.js',
-    pages: [
-      'plugins/omnimux-publish/src/client/PublishStage.jsx',
-    ],
-  },
-  {
     plugin: 'omnimux-analytics',
     label: '数据分析',
     styles: 'plugins/omnimux-analytics/src/client/styles.js',
@@ -92,14 +75,6 @@ export const STAGE_PAGES = [
     styles: 'plugins/omnimux-tiktok-selection/src/client/styles.js',
     pages: [
       'plugins/omnimux-tiktok-selection/src/client/TiktokSelectionStage.jsx',
-    ],
-  },
-  {
-    plugin: 'omnimux-pibrowse',
-    label: '指纹浏览器',
-    styles: 'plugins/omnimux-pibrowse/src/client/styles.js',
-    pages: [
-      'plugins/omnimux-pibrowse/src/client/PibrowseStage.jsx',
     ],
   },
   {

@@ -72,7 +72,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n')
     writeFileSync(join(dir, 'index.js'), `module.exports = ${JSON.stringify(name)}\n`)
     writeFileSync(join(dir, 'cordis.patch.yml'), '[]\n')
-    if (name === 'omnimux-pibrowse' || name === 'omnimux-social' || name === 'omnimux-tiktok-selection' || name === 'omnimux-influencer') {
+    if (name === 'omnimux-social' || name === 'omnimux-tiktok-selection' || name === 'omnimux-influencer') {
       mkdirSync(join(dir, 'scripts'), { recursive: true })
       writeFileSync(
         join(dir, 'scripts/build-client.mjs'),
@@ -189,21 +189,15 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
 
   it('uses the lifecycle registry as the exact Alpha plugin and tool-prefix source', () => {
     assert.deepEqual(alphaPluginIds, [
-      'omnimux-accounts',
       BOTS_PLUGIN_ID,
-      'omnimux-publish',
       'omnimux-analytics',
-      'omnimux-pibrowse',
       'omnimux-social',
       'omnimux-tiktok-selection',
       'omnimux-influencer',
     ])
     assert.deepEqual(alphaToolPrefixes, [
-      'omnimux_accounts_',
       'omnimux_bot_',
-      'omnimux_publish_',
       'omnimux_analytics_',
-      'pibrowse_',
       'social_',
       'tiktok_selection_',
       'influencer_',
@@ -242,7 +236,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     writeFileSync(join(cleanHome, '.omnimux-dev/profiles/omnimux/.materialize-snapshots/plugins/dsh-ui-kit/package.json'), '{"name":"dsh-ui-kit","version":"0.1.0"}\n')
     writeFileSync(join(managedKitDir, 'index.js'), 'export {}\n')
 
-    const devOnlySet = new Set(['omnimux-pibrowse', 'omnimux-social', 'omnimux-tiktok-selection', 'omnimux-influencer'])
+    const devOnlySet = new Set(['omnimux-social', 'omnimux-tiktok-selection', 'omnimux-influencer'])
     for (const name of devOnlySet) {
       const targetDir = join(cleanRunner, 'plugins', name)
       const sourceDir = join(root, 'plugins', name)
@@ -321,7 +315,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
   it('filters every Alpha remnant from Prod even when an Alpha plugin is explicitly selected', () => {
     const devManifestBefore = readFileSync(manifestPath(fixtureRoot, '.omnimux-dev'), 'utf8')
     const devMarkerBefore = readFileSync(markerPath(fixtureRoot, '.omnimux-dev'), 'utf8')
-    const result = run(fixtureRoot, ['--prod', 'omnimux-accounts', BOTS_PLUGIN_ID])
+    const result = run(fixtureRoot, ['--prod', 'omnimux-analytics', BOTS_PLUGIN_ID])
     assert.equal(result.status, 0, result.stderr || result.stdout)
 
     const profile = profileDir(fixtureRoot, '.omnimux')
@@ -346,13 +340,13 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
   it('keeps Alpha in non-production profiles during a mixed-target sync and excludes retired ~/.dsh', () => {
     const dshManifestBefore = readFileSync(manifestPath(fixtureRoot, '.dsh'), 'utf8')
     const dshMarkerBefore = readFileSync(markerPath(fixtureRoot, '.dsh'), 'utf8')
-    const result = run(fixtureRoot, ['--all', 'omnimux-accounts'])
+    const result = run(fixtureRoot, ['--all', 'omnimux-analytics'])
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`)
     const devManifest = readManifest(fixtureRoot, '.omnimux-dev')
-    assert.ok(devManifest.dependencies['omnimux-accounts'])
-    assert.ok(devManifest.dsh.profile.bundles.includes('omnimux-accounts'))
+    assert.ok(devManifest.dependencies['omnimux-analytics'])
+    assert.ok(devManifest.dsh.profile.bundles.includes('omnimux-analytics'))
     const prodManifest = readManifest(fixtureRoot, '.omnimux')
-    assert.equal(prodManifest.dependencies['omnimux-accounts'], undefined)
+    assert.equal(prodManifest.dependencies['omnimux-analytics'], undefined)
     assert.equal(readChannel(fixtureRoot, '.omnimux'), 'production')
     assert.equal(readChannel(fixtureRoot, '.omnimux-dev'), 'development')
     assert.doesNotMatch(result.stdout, /\.dsh\/profiles\/omnimux/)
@@ -377,7 +371,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
         const target = alias === 'trailing-slash' ? `${home}/.omnimux/`
           : alias === 'dot' ? `${home}/./.omnimux` : join(home, 'production-alias')
         if (alias === 'symlink') symlinkSync(join(home, '.omnimux'), target, 'dir')
-        const result = spawnSync('bash', [join(runner, 'scripts', entrypoint), `--target=${target}`, '--skip-build', 'omnimux-accounts'], {
+        const result = spawnSync('bash', [join(runner, 'scripts', entrypoint), `--target=${target}`, '--skip-build', 'omnimux-analytics'], {
           cwd: runner,
           encoding: 'utf8',
           env: { ...gitEnvironment(home), CI: 'true', npm_config_offline: 'true', OMNIMUX_SYNC_VIA: 'internal', OMNIMUX_PLUGINS_DIR: join(runner, 'plugins') },
@@ -406,7 +400,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     mkdirSync(isolatedRegistry, { recursive: true })
     mkdirSync(join(isolatedHome, '.omnimux-dev'), { recursive: true })
     mkdirSync(join(isolatedHome, '.omnimux'), { recursive: true })
-    writePackage(join(isolatedPlugins, 'omnimux-accounts'), 'omnimux-accounts')
+    writePackage(join(isolatedPlugins, 'omnimux-analytics'), 'omnimux-analytics')
     writePackage(join(isolatedPlugins, 'omnimux'), 'omnimux')
     for (const name of ['sync-to-app.sh', 'resolve-omnimux-profile.sh', 'sync-main.sh', 'plugin-lifecycle.mjs', 'profile-lock-archive.py']) {
       copyFileSync(join(root, 'scripts', name), join(isolatedScripts, name))
@@ -420,7 +414,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
       join(isolatedScripts, 'sync-to-app.sh'),
       '--target=dev,prod',
       '--skip-build',
-      'omnimux-accounts',
+      'omnimux-analytics',
     ], {
       cwd: isolatedRoot,
       encoding: 'utf8',
@@ -433,7 +427,7 @@ describe('Alpha release materialization policy', { concurrency: false }, () => {
     assert.equal(result.status, 0, result.stderr || result.stdout)
     assert.deepEqual(readFileSync(argsFile, 'utf8').trim().split('\n'), [
       '--target=dev,prod',
-      'omnimux-accounts',
+      'omnimux-analytics',
     ])
   })
 
