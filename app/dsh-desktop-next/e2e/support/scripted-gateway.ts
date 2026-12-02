@@ -44,6 +44,7 @@ export interface ChatScriptRule {
   finishReason?: 'stop' | 'tool_calls'
   chunkDelayMs?: number
   holdAfterFirstChunk?: boolean
+  holdKey?: string
   nonStreamText?: string
   status?: number
   errorBody?: unknown
@@ -162,6 +163,8 @@ export class ScriptedGateway {
   private readonly chatRules: ChatScriptRule[] = []
   private readonly routeFailures = new Map<string, RouteFailureOverride>()
   private readonly pendingHolds: Deferred[] = []
+  private readonly keyedHolds = new Map<string, Deferred>()
+  private readonly keyedHoldWaiters = new Map<string, Array<() => void>>()
   private readonly deviceCodeWaiters: Array<(record: DeviceSessionRecord) => void> = []
   private readonly tokenPollWaiters: Array<(record: DeviceSessionRecord) => void> = []
   private readonly chatWaiters: Array<(req: RecordedChatRequest) => void> = []
@@ -275,9 +278,43 @@ export class ScriptedGateway {
     return true
   }
 
+  releaseChatHold(key: string): boolean {
+    const gate = this.keyedHolds.get(key)
+    if (!gate) return false
+    this.keyedHolds.delete(key)
+    gate.resolve()
+    return true
+  }
+
+  async waitForChatHold(key: string, timeoutMs = 15_000): Promise<void> {
+    if (this.keyedHolds.has(key)) return
+    return await new Promise<void>((resolveWait, rejectWait) => {
+      const timer = setTimeout(() => {
+        const waiters = this.keyedHoldWaiters.get(key)
+        if (waiters) {
+          const idx = waiters.indexOf(onHeld)
+          if (idx >= 0) waiters.splice(idx, 1)
+          if (waiters.length === 0) this.keyedHoldWaiters.delete(key)
+        }
+        rejectWait(new Error(`Timed out after ${String(timeoutMs)}ms waiting for SSE holdKey "${key}"`))
+      }, timeoutMs)
+      const onHeld = () => {
+        clearTimeout(timer)
+        resolveWait()
+      }
+      const list = this.keyedHoldWaiters.get(key) ?? []
+      list.push(onHeld)
+      this.keyedHoldWaiters.set(key, list)
+    })
+  }
+
   releaseAllChatHolds(): void {
     while (this.pendingHolds.length > 0) {
       this.pendingHolds.shift()?.resolve()
+    }
+    for (const [key, gate] of this.keyedHolds.entries()) {
+      this.keyedHolds.delete(key)
+      gate.resolve()
     }
   }
 
@@ -779,6 +816,7 @@ export class ScriptedGateway {
       matchedRule.holdAfterFirstChunk ?? false,
       toolCalls,
       finishReason,
+      matchedRule.holdKey,
     )
   }
 
@@ -790,6 +828,7 @@ export class ScriptedGateway {
     holdAfterFirstChunk: boolean,
     toolCalls: readonly ScriptedToolCall[] = [],
     finishReason: 'stop' | 'tool_calls' = 'stop',
+    holdKey?: string,
   ): Promise<void> {
     const id = `chatcmpl-e2e-${String(Date.now())}`
     const created = Math.floor(Date.now() / 1000)
@@ -814,10 +853,32 @@ export class ScriptedGateway {
         choices: [{ index: 0, delta, finish_reason: null }],
       })}\n\n`)
 
-      if (i === 0 && holdAfterFirstChunk) {
+      if (i === 0 && (holdAfterFirstChunk || holdKey !== undefined)) {
         const gate = createDeferred()
-        this.pendingHolds.push(gate)
+        const onAbortClose = () => {
+          if (holdKey !== undefined) {
+            if (this.keyedHolds.get(holdKey) === gate) {
+              this.keyedHolds.delete(holdKey)
+            }
+          } else {
+            const idx = this.pendingHolds.indexOf(gate)
+            if (idx >= 0) this.pendingHolds.splice(idx, 1)
+          }
+          gate.resolve()
+        }
+        res.once('close', onAbortClose)
+        if (holdKey !== undefined) {
+          this.keyedHolds.set(holdKey, gate)
+          const waiters = this.keyedHoldWaiters.get(holdKey)
+          if (waiters) {
+            this.keyedHoldWaiters.delete(holdKey)
+            for (const notify of waiters) notify()
+          }
+        } else {
+          this.pendingHolds.push(gate)
+        }
         await gate.promise
+        res.off('close', onAbortClose)
       } else if ((i < chunks.length - 1 || toolCalls.length > 0) && chunkDelayMs > 0) {
         await new Promise(resolveDelay => setTimeout(resolveDelay, chunkDelayMs))
       }
