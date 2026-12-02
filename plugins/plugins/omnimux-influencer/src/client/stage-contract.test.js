@@ -497,20 +497,20 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       await act(async () => { firstMotionCard.click() })
       async function captureCopiedText(copyBtn) {
         let copied = ''
-        const prevClipboard = navigator.clipboard
-        const prevSecure = Object.getOwnPropertyDescriptor(window, 'isSecureContext')
-        Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true })
-        Object.defineProperty(navigator, 'clipboard', {
-          configurable: true,
-          value: { writeText: async (txt) => { copied = String(txt) } },
-        })
+        const prevExec = document.execCommand
+        document.execCommand = (cmd) => {
+          if (cmd === 'copy') {
+            copied = String(document.activeElement?.value || document.querySelector('textarea[readonly]')?.value || '')
+            return true
+          }
+          return false
+        }
         try {
           await act(async () => { copyBtn.click() })
           await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
         } finally {
-          Object.defineProperty(navigator, 'clipboard', { configurable: true, value: prevClipboard })
-          if (prevSecure) Object.defineProperty(window, 'isSecureContext', prevSecure)
-          else delete window.isSecureContext
+          if (prevExec === undefined) delete document.execCommand
+          else document.execCommand = prevExec
         }
         return copied
       }
