@@ -37,9 +37,11 @@ import { createMediaGrants, isOwnFloatingPanel } from './media-grants.ts'
 
 import {
   BRIDGE_INJECT_BROWSER_SNAPSHOT_METHOD,
+  DEFAULT_SNAPSHOT_MAX_CHARS,
   isRespondResult,
   type BridgeCaps,
   type RespondResult,
+  type ToolErrorCode,
 } from 'omnimux-browser/src/protocol.ts'
 import type { ServerFrame } from 'omnimux-browser/src/protocol.ts'
 import {
@@ -71,7 +73,10 @@ import {
   type ToolCall,
 } from './tools.ts'
 import { createDebuggerBroker } from './debugger-broker.ts'
-import { devToolsSupported, type CdpClient } from './debugger-session.ts'
+import { DevToolsError, devToolsSupported, type CdpClient } from './debugger-session.ts'
+import { approvalPromptForCall, isDevToolsTool } from './authorization.ts'
+import { createDevToolsController, type DevToolsTarget } from './devtools-controller.ts'
+import { listTabFrames } from './frames.ts'
 import {
   isApprovalDecision,
   type ApprovalAuthorization,
@@ -162,6 +167,8 @@ export interface Settings {
   approvalNotifications: boolean
   /** Restore the current tab and page path's conversation when the panel reopens. */
   autoResumeSession: boolean
+  /** Explicitly opt in to high-privilege Chrome DevTools tools (default OFF). */
+  devtoolsEnabled: boolean
   /**
    * Model the one-shot text generation (page Copilot bodies) is pinned to.
    *
@@ -186,6 +193,7 @@ const SETTINGS_DEFAULTS: Settings = {
   trustedActionOrigins: [],
   approvalNotifications: true,
   autoResumeSession: true,
+  devtoolsEnabled: false,
   // 空串 = 跟随对话模型 / 宿主默认；文本生成用途独立于对话模型配置。
   textModel: '',
   textProvider: '',
@@ -367,6 +375,7 @@ const pageSessionContexts = new PageSessionContextTracker({
 void chrome.storage.session.remove(LEGACY_RECENT_SESSION_STORAGE_KEY).catch(() => {})
 /** Ephemeral allowlist: cleared when the last side panel closes or this worker restarts. */
 const sessionTrustedActionOrigins = new Set<string>()
+let devToolsSessionTrusted = false
 /** Tool calls that are either withdrawable or completing an already-dispatched action. */
 interface ActiveToolCall {
   controller: AbortController
@@ -503,6 +512,7 @@ function normalizeSettings(candidate: Settings): Settings {
     trustedActionOrigins: trusted,
     approvalNotifications: candidate.approvalNotifications !== false,
     autoResumeSession: candidate.autoResumeSession !== false,
+    devtoolsEnabled: candidate.devtoolsEnabled === true,
     textModel: textString(candidate.textModel),
     textProvider: textString(candidate.textProvider),
     textEffort: textString(candidate.textEffort),
@@ -519,6 +529,12 @@ const settingsReady = loadSettings().then((loaded) => {
   settings = loaded
   unrestrictedAccessActive = loaded.unrestrictedBrowserAccess
   settingsLoaded = true
+  if (loaded.devtoolsEnabled) {
+    devtoolsController.resume()
+    if (bridge?.connected === true) bridge.sendCapsUpdate(buildClientBridgeCaps())
+  } else {
+    void devtoolsController.revoke().catch(() => {})
+  }
 })
 
 function armBridgeKeepalive(): void {
@@ -547,6 +563,13 @@ function panelStatus(
   }
 }
 
+function broadcastDevToolsState(): void {
+  const payload = { type: 'devtools.state', state: devtoolsController.state() }
+  for (const port of panelPorts) {
+    try { port.postMessage(payload) } catch { /* port already closed */ }
+  }
+}
+
 function broadcastStatus(
   boundSettings?: { bridgeUrl: string; token: string },
   pairingOutcome?: { state: 'cancelled' | 'expired' },
@@ -555,6 +578,7 @@ function broadcastStatus(
   for (const port of panelPorts) {
     try { port.postMessage(payload) } catch { /* port already closed */ }
   }
+  broadcastDevToolsState()
 }
 
 function broadcastTabAffinity(): void {
@@ -897,6 +921,28 @@ const inputRuntime: InputRuntime = {
     }
   },
 }
+
+function buildClientBridgeCaps(): BridgeCaps {
+  return {
+    textOnly: true,
+    snapshotMaxChars: DEFAULT_SNAPSHOT_MAX_CHARS,
+    maxInteractiveItems: 60,
+    ...(typeof chrome !== 'undefined' && typeof chrome.tabs?.captureVisibleTab === 'function' ? { screenshot: true } : {}),
+    devTools: settings.devtoolsEnabled && devToolsSupported(),
+  }
+}
+
+const devtoolsController = createDevToolsController({
+  broker: debuggerBroker,
+  resolveTarget: async (sessionId) => {
+    const resolved = await resolveToolTab(sessionId)
+    if ('ok' in resolved || resolved.id === undefined) return undefined
+    return { tabId: resolved.id, url: resolved.url, title: resolved.title }
+  },
+  onStateChange: () => {
+    broadcastDevToolsState()
+  },
+})
 
 function responseMessages(): { unavailable: string; timeout: string; duplicate: string; disconnected: string } {
   return getUiLocale() === 'zh'
@@ -1259,6 +1305,20 @@ async function authorizeToolCall(
   unrestrictedAccess: boolean = unrestrictedAccessEnabled(),
 ): Promise<ApprovalAuthorization> {
   if (signal.aborted) return 'cancelled'
+  // High-privilege DevTools tools require explicit opt-in and side-panel consent;
+  // unrestrictedBrowserAccess and persistent trustedActionOrigins never cover this group.
+  if (isDevToolsTool(prompt.action)) {
+    if (!settings.devtoolsEnabled) return 'denied'
+    if (devToolsSessionTrusted) return 'approved'
+    const result: ApprovalRequestResult = await approvals.request(prompt, signal, windowId, sessionId)
+    if (signal.aborted) return 'cancelled'
+    if (result.status !== 'decision') return result.status
+    if (result.decision === 'trust-session') {
+      devToolsSessionTrusted = true
+      return 'approved'
+    }
+    return result.decision === 'allow-once' ? 'approved' : 'denied'
+  }
   // Security invariant: browser_upload attaches local files and must never be bypassed by unrestrictedAccess or trustedOrigins.
   if (prompt.action !== 'browser_upload') {
     if (unrestrictedAccess) return 'approved'
@@ -1492,7 +1552,60 @@ function routeToolCall(call: ToolCall): void {
       },
     )
   }
-  void (isTabManagementTool(call.name)
+  const dispatchDevTools = async (): Promise<ToolAnswer> => {
+    await settingsReady
+    if (!settings.devtoolsEnabled) {
+      return {
+        ok: false,
+        error: {
+          code: 'devtools-disabled',
+          message: 'Chrome DevTools tools are disabled. Enable them in the extension Settings panel first.',
+        },
+      }
+    }
+    const targetTab = await resolveToolTab(call.sessionId)
+    if ('ok' in targetTab) return targetTab
+    if (targetTab.id === undefined) {
+      return { ok: false, error: { code: 'no-active-tab', message: 'No controlled tab is available for developer tools.' } }
+    }
+    const frames = await listTabFrames(targetTab.id, targetTab.url)
+    const prompt = approvalPromptForCall(call, 'ask', frames)
+    if (prompt === undefined) {
+      return { ok: false, error: { code: 'bad-args', message: `Unsupported developer tool "${call.name}".` } }
+    }
+    const auth = await authorizeToolCall(prompt, controller.signal, targetTab.windowId, call.sessionId, false)
+    if (auth !== 'approved') {
+      const message = auth === 'unavailable'
+        ? 'Approval prompt requires an open side panel window.'
+        : auth === 'timed-out'
+          ? 'Browser approval request timed out.'
+          : auth === 'cancelled'
+            ? 'Tool call was cancelled.'
+            : `The user denied the browser approval request for "${call.name}".`
+      return { ok: false, error: { code: 'action-failed', message } }
+    }
+    try {
+      const result = await devtoolsController.handle(call.name, call.args, call.sessionId, async (target: DevToolsTarget) => {
+        if (controller.signal.aborted) throw new DevToolsError('devtools-detached', 'Tool call was cancelled.')
+        if (!settings.devtoolsEnabled) throw new DevToolsError('devtools-unavailable', 'Chrome DevTools tools were disabled.')
+        if (target.tabId !== targetTab.id && !tabAffinity.allowsTarget(target.tabId, call.sessionId)) {
+          throw new DevToolsError('devtools-detached', 'Controlled tab changed during DevTools execution.')
+        }
+      })
+      return { ok: true, result }
+    } catch (error: unknown) {
+      const code: ToolErrorCode = error instanceof DevToolsError
+        ? (error.code === 'devtools-timeout' ? 'timeout' : error.code)
+        : 'devtools-command-failed'
+      return {
+        ok: false,
+        error: { code, message: error instanceof Error ? error.message : String(error) },
+      }
+    }
+  }
+  void (isDevToolsTool(call.name)
+    ? dispatchDevTools()
+    : isTabManagementTool(call.name)
     ? managementDispatch()
     : call.name === 'browser_open_tab'
     ? resolveOpenTabWindow(call.sessionId).then((target) => 'ok' in target
@@ -1660,6 +1773,8 @@ async function startBridge(): Promise<void> {
           interactionResponses.failAll(responseMessages().disconnected)
           transientEvents.clear()
           clearAllInputStates()
+          devToolsSessionTrusted = false
+          void devtoolsController.detachAll().catch(() => {})
           void debuggerBroker.detachAll().catch(() => {})
           caps = null
         }
@@ -1685,7 +1800,7 @@ async function startBridge(): Promise<void> {
       },
       // The connection serves queued task submissions and completion
       // notifications, not just open panels: keep reconnecting with no panel.
-    }, probeBridge, () => true)
+    }, probeBridge, () => true, () => ({ devTools: settings.devtoolsEnabled && devToolsSupported() }))
     bridge = client
     rpc = createRpc(client)
   }
@@ -2780,15 +2895,27 @@ chrome.runtime.onConnect.addListener((port) => {
         void settingsReady.then(async () => {
           try {
             const previousConnection = { bridgeUrl: settings.bridgeUrl, token: settings.token }
+            const previousDevTools = settings.devtoolsEnabled
             await persistSettings(settingsMsg.settings)
             const connectionChanged = settings.bridgeUrl !== previousConnection.bridgeUrl
               || settings.token !== previousConnection.token
+            const devToolsChanged = settings.devtoolsEnabled !== previousDevTools
+            if (devToolsChanged) {
+              if (settings.devtoolsEnabled) {
+                devtoolsController.resume()
+              } else {
+                devToolsSessionTrusted = false
+                await devtoolsController.revoke()
+              }
+            }
             // Connection settings are live for the background bridge, not just
             // open panels: restart now so queued submissions and notifications
             // move to the new endpoint without waiting for a panel reopen.
             if (connectionChanged) {
               resetEvictedBridge()
               await startBridge()
+            } else if (devToolsChanged && bridge?.connected === true) {
+              bridge.sendCapsUpdate(buildClientBridgeCaps())
             }
             broadcastStatus()
             if (requestId !== undefined) {
@@ -2943,6 +3070,7 @@ chrome.runtime.onConnect.addListener((port) => {
       case 'request-status':
         try {
           port.postMessage(panelStatus())
+          port.postMessage({ type: 'devtools.state', state: devtoolsController.state() })
           port.postMessage({ type: 'tab-affinity', state: tabAffinity.snapshot() })
           const statusWindowId = panelPresence.windowOf(port)
           if (statusWindowId !== undefined) {
@@ -2985,6 +3113,7 @@ chrome.runtime.onConnect.addListener((port) => {
     syncSelectionWatch()
     if (panelPorts.size === 0) {
       sessionTrustedActionOrigins.clear()
+      devToolsSessionTrusted = false
       approvals.notifyPending()
       // The bridge stays up for queued submissions and turn/end notifications;
       // the keepalive keeps the service worker's reconnect path reachable.
@@ -3051,6 +3180,7 @@ chrome.tabs.onUpdated.addListener((tabId, _changeInfo, tab) => {
 chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
   // The old document is gone even though Chrome transfers the tab identity.
   resetInputState(removedTabId)
+  devtoolsController.releaseTab(removedTabId)
   void debuggerBroker.detachTab(removedTabId).catch(() => {})
   broadcastSelections(selections.clearTab(removedTabId))
   void pageSessionContexts.ready.then(() => {
@@ -3079,6 +3209,7 @@ chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   resetInputState(tabId)
+  devtoolsController.releaseTab(tabId)
   void debuggerBroker.detachTab(tabId).catch(() => {})
   broadcastSelections(selections.clearTab(tabId))
   void pageSessionContexts.ready.then(() => {

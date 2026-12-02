@@ -411,7 +411,7 @@ superseded_by: null
 
 - **功能域**：为桌面端 Agent 与 Chrome/Firefox 扩展提供本地 WebSocket 桥接、页面结构化快照/定位与受控交互（点击、输入、按键、滚动、导航、标签页、剪贴板、文件上传、视口截图）以及侧边栏与悬浮工作台对话协作能力。
 - **存储**：`$DSH_HOME/ext-bridge-token` 与会话状态（`$DSH_HOME/browser-sessions/`）。
-- **动态注册规则（Issue #240）**：全部 `browser_*` 工具仅在扩展连接就绪后通过 `createBrowserToolRegistrar` 注册；`browser_screenshot` 仅当 `caps.screenshot === true` 时注册，断连或无该能力时立即注销；`browser_upload` 须通过宿主 `validateUploadPaths`（规范 `realpathSync` + 敏感路径阻断 + 50 MiB 上限）与侧栏强制人工审批。
+- **动态注册规则（Issue #240 / PR #149）**：全部 `browser_*` 工具仅在扩展连接就绪后通过 `createBrowserToolRegistrar` 注册；`browser_screenshot` 仅当 `caps.screenshot === true` 时注册；9 项 `browser_devtools_*` / `browser_console_*` 高权限调试工具默认关闭（`devtoolsEnabled: false`），仅当扩展设置开启并经 `hello` / `caps.update` 宣告 `caps.devTools === true` 时动态注册，关闭开关或连接断开时通过 `onCapsChange(undefined)` / `caps.update` 立即注销并分离调试器；`browser_upload` 与 DevTools 工具均不受「完全控制浏览器」及永久白名单域名豁免。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
@@ -433,6 +433,15 @@ superseded_by: null
 | 截取受控可见标签页视口图像并以附件引用返回（PNG 超限时自动回退 JPEG） | 扩展桥接动作 `browser_screenshot`（需 `caps.screenshot`） | `browser_screenshot` | L2 | `Implemented` | 否 |
 | 写入系统剪贴板或向页面投递带 HTML 净化的剪贴板粘贴 | 扩展桥接动作 `browser_clipboard`（含侧栏审批） | `browser_clipboard` | L1 | `Implemented` | 否（扩展侧栏审批） |
 | 经宿主 `realpath` 安全校验后通过 CDP 向 `input[type=file]` 附加本地文件（仅限 Chrome） | 扩展桥接动作 `browser_upload`（强制侧栏逐次审批） | `browser_upload` | L1 | `Implemented` | 否（宿主路径校验 + 扩展强制审批） |
+| 通过 Chrome DevTools 检查页面元素 DOM 路径、盒模型、计算样式、样式规则与属性 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_elements` | `browser_devtools_elements` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 通过 Chrome DevTools 实时编辑页面元素行内样式或首条匹配样式规则 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_set_element_style` | `browser_devtools_set_element_style` | L1 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 通过 Chrome DevTools 读取、设置或删除元素属性（拦截 `srcdoc`/`on*`/`src`/`href`） | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_set_element_attribute` | `browser_devtools_set_element_attribute` | L1 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 通过 Chrome DevTools 在页面上下文执行 JS 表达式并受信用边界隔离输出 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_console_eval` | `browser_console_eval` | L1 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 读取调试器附着期间采集的控制台日志与未捕获异常 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_console_logs` | `browser_console_logs` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 开启、停止或查看受控标签页的网络抓包会话状态（共享调试租约） | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_network` | `browser_devtools_network` | L1 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 按 URL 正则、资源类型、HTTP 方法或状态码筛选已捕获请求列表 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_list_requests` | `browser_devtools_list_requests` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 查看单条网络请求头、耗时与正文，默认对 `Authorization`/`Cookie` 及鉴权正文脱敏 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_get_request` | `browser_devtools_get_request` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 读取单条网络请求的请求体或响应体并格式化 JSON，鉴权正文默认脱敏 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_request_body` | `browser_devtools_request_body` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
 
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范
 

@@ -32,7 +32,8 @@ import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { BridgeServer, isLoopbackAddress } from './server.ts'
 import { BrowserContextInjector } from './browser-context.ts'
 import { DRAFT_FORMAT_INSTRUCTIONS } from './draft.ts'
-import { createBrowserToolRegistrar } from './tools.ts'
+import { createBrowserToolRegistrar, createBrowserToolCall } from './tools.ts'
+import { DEFAULT_DEVTOOLS_MAX_CHARS, registerBrowserDevTools } from './devtools-tools.ts'
 import { registerScreenshotTool } from './screenshot-tools.ts'
 import {
   BRIDGE_CONFIG_PATH,
@@ -725,7 +726,36 @@ function mountBridge(
   const stopScreenshotSync = server.onCapsChange(syncScreenshotTool)
   syncScreenshotTool(server.clientCaps())
 
+  let devToolsDisposers: Map<string, () => void> | null = null
+  const disposeDevTools = (): void => {
+    if (devToolsDisposers === null) return
+    for (const dispose of devToolsDisposers.values()) dispose()
+    devToolsDisposers.clear()
+    devToolsDisposers = null
+  }
+  const syncDevTools = (caps: BridgeCaps | undefined): void => {
+    const enabled = server.hasConnection() && caps?.devTools === true
+    if (!enabled) {
+      disposeDevTools()
+      return
+    }
+    if (devToolsDisposers === null) {
+      devToolsDisposers = registerBrowserDevTools(
+        ctx,
+        createBrowserToolCall(server, resolved.toolTimeoutMs),
+        {
+          toolTimeoutMs: resolved.toolTimeoutMs,
+          devToolsMaxChars: DEFAULT_DEVTOOLS_MAX_CHARS,
+        },
+      )
+    }
+  }
+  const stopDevToolsSync = server.onCapsChange(syncDevTools)
+  syncDevTools(server.clientCaps())
+
   ctx.effect(() => () => {
+    stopDevToolsSync()
+    disposeDevTools()
     stopScreenshotSync()
     if (screenshotDisposer !== null) {
       screenshotDisposer()

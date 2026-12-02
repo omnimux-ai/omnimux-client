@@ -612,6 +612,11 @@ export type ToolErrorCode =
   | 'no-active-tab'
   | 'content-unavailable'
   | 'input-unavailable'
+  | 'devtools-unavailable'
+  | 'devtools-disabled'
+  | 'devtools-conflict'
+  | 'devtools-detached'
+  | 'devtools-command-failed'
   | 'action-failed'
   | 'timeout'
   | 'bridge-closed'
@@ -661,6 +666,8 @@ export interface BridgeCaps {
 export type ClientFrame =
   /** First frame, within HELLO_TIMEOUT_MS of socket open. */
   | { t: 'hello'; token: string; caps: BridgeCaps }
+  /** In-band capability refresh over an authenticated channel (e.g. DevTools opt-in toggle). */
+  | { t: 'caps.update'; caps: BridgeCaps }
   /** Unary call projected by the active dsh Host adapter. */
   | { t: 'rpc'; id: string; method: string; payload: unknown }
   /** Answer or cancel a pending Host interaction waterfall. */
@@ -720,7 +727,12 @@ export function isServerFrame(frame: BridgeFrame): frame is ServerFrame {
  * @returns true for client-sendable frames.
  */
 export function isClientFrame(frame: BridgeFrame): frame is ClientFrame {
-  return frame.t === 'hello' || frame.t === 'rpc' || frame.t === 'respond' || frame.t === 'tool.result' || frame.t === 'pong'
+  return frame.t === 'hello'
+    || frame.t === 'caps.update'
+    || frame.t === 'rpc'
+    || frame.t === 'respond'
+    || frame.t === 'tool.result'
+    || frame.t === 'pong'
 }
 
 /**
@@ -743,6 +755,10 @@ export function parseBridgeFrame(text: string): BridgeFrame | undefined {
       return typeof frame.token === 'string'
         && isCaps(frame.caps)
         ? { t: 'hello', token: frame.token, caps: frame.caps }
+        : undefined
+    case 'caps.update':
+      return isCaps(frame.caps)
+        ? { t: 'caps.update', caps: frame.caps }
         : undefined
     case 'rpc':
       return typeof frame.id === 'string' && typeof frame.method === 'string'

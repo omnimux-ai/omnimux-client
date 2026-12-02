@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PR 3: Opt-In Chrome DevTools Settings & Retraction Demo</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f8f8f9;
+      --canvas-deep: #f0f1f3;
+      --surface: #ffffff;
+      --surface-soft: rgba(0, 0, 0, 0.035);
+      --ink: #111827;
+      --ink-strong: #030712;
+      --muted: #4b5563;
+      --faint: #6b7280;
+      --line: rgba(0, 0, 0, 0.09);
+      --line-strong: rgba(0, 0, 0, 0.18);
+      --accent: #111827;
+      --accent-ink: #ffffff;
+      --accent-soft: rgba(17, 24, 39, 0.06);
+      --success: #047857;
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.09);
+      --warn-bg: rgba(0, 0, 0, 0.03);
+      --warn-line: rgba(0, 0, 0, 0.16);
+      --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.1), 0 2px 6px rgba(0, 0, 0, 0.05);
+      --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --omnimux-motion-dur-fast: 140ms;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --canvas: #000000;
+      --canvas-deep: #09090b;
+      --surface: #141416;
+      --surface-soft: rgba(255, 255, 255, 0.06);
+      --ink: #f3f4f6;
+      --ink-strong: #ffffff;
+      --muted: rgba(255, 255, 255, 0.72);
+      --faint: rgba(255, 255, 255, 0.5);
+      --line: rgba(255, 255, 255, 0.1);
+      --line-strong: rgba(255, 255, 255, 0.2);
+      --accent: #ffffff;
+      --accent-ink: #09090b;
+      --accent-soft: rgba(255, 255, 255, 0.09);
+      --success: #34d399;
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.14);
+      --warn-bg: rgba(255, 255, 255, 0.04);
+      --warn-line: rgba(255, 255, 255, 0.22);
+      --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.85);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--canvas-deep);
+      color: var(--ink);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .toolbar h1 {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--ink-strong);
+    }
+
+    .toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .btn-pill {
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      background: transparent;
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+        border-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+
+    .btn-pill[aria-pressed="true"] {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+
+    .stage {
+      padding: 18px 12px 28px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .panel-frame {
+      width: 400px;
+      max-width: 100%;
+      background: var(--canvas);
+      border: 1px solid var(--line-strong);
+      border-radius: 14px;
+      box-shadow: var(--shadow-pop);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .panel-frame[data-width="320"] {
+      width: 320px;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .panel-head-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-strong);
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--success);
+    }
+
+    .dot.off {
+      background: var(--faint);
+    }
+
+    .panel-body {
+      padding: 14px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .section-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 13px;
+      display: grid;
+      gap: 10px;
+    }
+
+    .setting-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .setting-label {
+      display: grid;
+      gap: 3px;
+    }
+
+    .setting-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-strong);
+    }
+
+    .setting-meta {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .toggle-btn {
+      flex-shrink: 0;
+      width: 40px;
+      height: 22px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface-soft);
+      padding: 2px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      transition: background var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+
+    .toggle-btn[aria-checked="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .toggle-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: var(--ink-strong);
+      transform: translateX(0);
+      transition: transform var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+
+    .toggle-btn[aria-checked="true"] .toggle-thumb {
+      background: var(--accent-ink);
+      transform: translateX(18px);
+    }
+
+    .warning-box {
+      padding: 9px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--warn-line);
+      background: var(--warn-bg);
+      font-size: 11.5px;
+      color: var(--ink);
+    }
+
+    .metric-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .metric-badge {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      color: var(--ink);
+    }
+
+    .tool-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .tool-item {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      color: var(--muted);
+    }
+
+    .approval-card {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      padding: 12px 13px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .approval-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-strong);
+    }
+
+    .approval-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      color: var(--ink);
+      overflow-wrap: anywhere;
+    }
+
+    .approval-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .action-btn {
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line-strong);
+      background: transparent;
+      color: var(--ink);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .action-btn.primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+
+    .action-btn.danger {
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <h1>PR 3 演示：Chrome DevTools 可选开关与断连能力回收</h1>
+    <div class="toolbar-actions">
+      <button type="button" class="btn-pill" id="btn-before" aria-pressed="true">改前/默认关闭</button>
+      <button type="button" class="btn-pill" id="btn-after" aria-pressed="false">改后/手动开启</button>
+      <button type="button" class="btn-pill" id="btn-disconnect" aria-pressed="false">模拟断连 (PR #149)</button>
+      <button type="button" class="btn-pill" id="btn-theme" aria-pressed="false">切换暗色</button>
+      <button type="button" class="btn-pill" id="btn-width" aria-pressed="false">窄屏 320px</button>
+    </div>
+  </div>
+
+  <main class="stage">
+    <section class="panel-frame" id="panel-frame" data-width="400" aria-label="扩展设置预览">
+      <header class="panel-head">
+        <span class="panel-head-title">浏览器设置</span>
+        <span class="status-chip" id="bridge-chip">
+          <span class="dot" id="bridge-dot"></span>
+          <span id="bridge-label">已连接</span>
+        </span>
+      </header>
+
+      <div class="panel-body">
+        <div class="section-card">
+          <div class="setting-row">
+            <div class="setting-label">
+              <span class="setting-title">启用浏览器开发者工具</span>
+              <span class="setting-meta" id="devtools-state-meta">默认关闭。仅手动开启后才向 Agent 注册 9 项 CDP 调试工具。</span>
+            </div>
+            <button
+              type="button"
+              class="toggle-btn"
+              id="devtools-toggle"
+              role="switch"
+              aria-checked="false"
+              aria-label="启用浏览器开发者工具"
+            >
+              <span class="toggle-thumb"></span>
+            </button>
+          </div>
+
+          <div class="warning-box" id="devtools-warning">
+            高权限提示：开启后模型可请求检查 DOM、修改样式属性、在页面执行 JS 表达式并读取网络请求头与响应体，运行时将显示 Chrome 调试提示栏；完整控制与信任域名白名单不放行本组操作。
+          </div>
+
+          <div class="metric-row">
+            <span class="metric-badge" id="badge-tools">已注册工具：18 项</span>
+            <span class="metric-badge" id="badge-cap">cap.devTools: false</span>
+            <span class="metric-badge" id="badge-debugger">调试器未附加</span>
+          </div>
+
+          <ul class="tool-list" id="devtools-list" hidden>
+            <li class="tool-item">browser_devtools_elements</li>
+            <li class="tool-item">browser_devtools_set_element_style</li>
+            <li class="tool-item">browser_devtools_set_element_attribute</li>
+            <li class="tool-item">browser_console_eval</li>
+            <li class="tool-item">browser_console_logs</li>
+            <li class="tool-item">browser_devtools_network</li>
+            <li class="tool-item">browser_devtools_list_requests</li>
+            <li class="tool-item">browser_devtools_get_request</li>
+            <li class="tool-item">browser_devtools_request_body</li>
+          </ul>
+        </div>
+
+        <div class="approval-card" id="approval-card" hidden>
+          <span class="approval-title">高权限操作等待确认</span>
+          <div class="approval-code">browser_console_eval: document.title</div>
+          <div class="setting-meta">仅提供「允许一次」「本次会话信任」「拒绝」；无信任域名永久豁免。</div>
+          <div class="approval-actions">
+            <button type="button" class="action-btn primary">允许一次</button>
+            <button type="button" class="action-btn">本次会话信任</button>
+            <button type="button" class="action-btn danger">拒绝</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      enabled: false,
+      connected: true,
+      dark: false,
+      narrow: false,
+    }
+
+    const root = document.documentElement
+    const frame = document.getElementById('panel-frame')
+    const toggle = document.getElementById('devtools-toggle')
+    const btnBefore = document.getElementById('btn-before')
+    const btnAfter = document.getElementById('btn-after')
+    const btnDisconnect = document.getElementById('btn-disconnect')
+    const btnTheme = document.getElementById('btn-theme')
+    const btnWidth = document.getElementById('btn-width')
+    const bridgeDot = document.getElementById('bridge-dot')
+    const bridgeLabel = document.getElementById('bridge-label')
+    const badgeTools = document.getElementById('badge-tools')
+    const badgeCap = document.getElementById('badge-cap')
+    const badgeDebugger = document.getElementById('badge-debugger')
+    const devtoolsList = document.getElementById('devtools-list')
+    const approvalCard = document.getElementById('approval-card')
+    const approvalCode = approvalCard.querySelector('.approval-code')
+    const stateMeta = document.getElementById('devtools-state-meta')
+
+    // Normalize separator away from middle dot
+    approvalCode.textContent = 'browser_console_eval: document.title'
+
+    function render() {
+      root.dataset.theme = state.dark ? 'dark' : 'light'
+      frame.dataset.width = state.narrow ? '320' : '400'
+      toggle.setAttribute('aria-checked', String(state.enabled))
+      btnBefore.setAttribute('aria-pressed', String(state.connected && !state.enabled))
+      btnAfter.setAttribute('aria-pressed', String(state.connected && state.enabled))
+      btnDisconnect.setAttribute('aria-pressed', String(!state.connected))
+      btnTheme.setAttribute('aria-pressed', String(state.dark))
+      btnWidth.setAttribute('aria-pressed', String(state.narrow))
+
+      const registered = !state.connected ? 0 : (state.enabled ? 27 : 18)
+      bridgeDot.className = state.connected ? 'dot' : 'dot off'
+      bridgeLabel.textContent = state.connected ? '已连接' : '已断开'
+      badgeTools.textContent = `已注册工具：${registered} 项`
+      badgeCap.textContent = state.connected ? `cap.devTools: ${state.enabled}` : 'cap: undefined'
+      badgeDebugger.textContent = state.connected && state.enabled ? '共享调试会话已就绪' : '调试器已分离'
+      devtoolsList.hidden = !(state.connected && state.enabled)
+      approvalCard.hidden = !(state.connected && state.enabled)
+      stateMeta.textContent = state.enabled
+        ? '已开启。已连接后动态注册 9 项 CDP 调试工具；关闭开关或断连会立即注销并分离调试器。'
+        : '默认关闭。仅手动开启后才向 Agent 注册 9 项 CDP 调试工具。'
+    }
+
+    toggle.addEventListener('click', () => {
+      state.enabled = !state.enabled
+      state.connected = true
+      render()
+    })
+    btnBefore.addEventListener('click', () => {
+      state.enabled = false
+      state.connected = true
+      render()
+    })
+    btnAfter.addEventListener('click', () => {
+      state.enabled = true
+      state.connected = true
+      render()
+    })
+    btnDisconnect.addEventListener('click', () => {
+      state.connected = !state.connected
+      render()
+    })
+    btnTheme.addEventListener('click', () => {
+      state.dark = !state.dark
+      render()
+    })
+    btnWidth.addEventListener('click', () => {
+      state.narrow = !state.narrow
+      render()
+    })
+
+    render()
+  </script>
+</body>
+</html>
