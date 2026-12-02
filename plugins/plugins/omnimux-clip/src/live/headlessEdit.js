@@ -223,7 +223,7 @@ async function probeWithFfprobe(filePath, signal) {
   }
 }
 
-async function probeLocalMediaMetadata({ filePath, mimeType, mediaType }) {
+async function probeLocalMediaMetadata({ filePath, mimeType, mediaType, signal }) {
   const base = {
     duration: 0,
     width: 0,
@@ -234,15 +234,17 @@ async function probeLocalMediaMetadata({ filePath, mimeType, mediaType }) {
     channels: 0,
   }
   if (!filePath) return base
+  if (signal?.aborted) throw signal.reason
 
   const head = await readHeadBytes(filePath, mimeType === 'video/mp4' || mimeType === 'video/quicktime' ? 8 * 1024 * 1024 : 512 * 1024)
+  if (signal?.aborted) throw signal.reason
   if (mediaType === 'image') {
     const dims = parsePngDimensions(head)
       ?? parseJpegDimensions(head)
       ?? parseGifDimensions(head)
       ?? parseWebpDimensions(head)
     if (dims) return { ...base, ...dims }
-    const probed = await probeWithFfprobe(filePath)
+    const probed = await probeWithFfprobe(filePath, signal)
     return probed ? { ...base, width: probed.width, height: probed.height, codec: probed.codec } : base
   }
 
@@ -253,11 +255,11 @@ async function probeLocalMediaMetadata({ filePath, mimeType, mediaType }) {
   if (mimeType === 'video/mp4' || mimeType === 'video/quicktime' || mimeType === 'audio/mp4') {
     const iso = parseIsoBmffDuration(head)
     if (iso && iso.duration > 0) {
-      const probed = await probeWithFfprobe(filePath)
+      const probed = await probeWithFfprobe(filePath, signal)
       return probed && probed.duration > 0 ? { ...base, ...probed } : { ...base, ...iso }
     }
   }
-  const probed = await probeWithFfprobe(filePath)
+  const probed = await probeWithFfprobe(filePath, signal)
   return probed ? { ...base, ...probed } : base
 }
 
@@ -311,6 +313,73 @@ function clampTracksForRelinkedMedia(tracks, mediaId, maxDuration, adjusted) {
   return tracksChanged ? nextTracks : tracks
 }
 
+async function stageWorkspaceFileSecure(localPath, stagedTmp, signal) {
+  const readFlags = nodeFs.constants.O_RDONLY | (nodeFs.constants.O_NOFOLLOW ?? 0)
+  const writeFlags = nodeFs.constants.O_WRONLY | nodeFs.constants.O_CREAT | nodeFs.constants.O_EXCL | (nodeFs.constants.O_NOFOLLOW ?? 0)
+  let srcFh
+  let dstFh
+  try {
+    srcFh = await fsOpen(localPath, readFlags)
+    const srcStat = await srcFh.stat()
+    if (!srcStat.isFile()) {
+      throw ClipDomainError.pathDenied('Access to the requested workspace media was denied.')
+    }
+    dstFh = await fsOpen(stagedTmp, writeFlags, 0o600)
+    const buf = Buffer.allocUnsafe(256 * 1024)
+    let pos = 0
+    for (;;) {
+      if (signal?.aborted) throw signal.reason
+      const { bytesRead } = await srcFh.read(buf, 0, buf.length, pos)
+      if (!bytesRead) break
+      let written = 0
+      while (written < bytesRead) {
+        if (signal?.aborted) throw signal.reason
+        const res = await dstFh.write(buf, written, bytesRead - written, pos + written)
+        written += res.bytesWritten
+      }
+      pos += bytesRead
+    }
+  } catch (error) {
+    if (error instanceof ClipDomainError || (signal?.aborted && error === signal.reason)) throw error
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+      throw ClipDomainError.mediaMissing('The requested workspace media file was not found.')
+    }
+    if (error?.code === 'ELOOP' || error?.code === 'EACCES' || error?.code === 'EPERM' || error?.code === 'EISDIR') {
+      throw ClipDomainError.pathDenied('Access to the requested workspace media was denied.')
+    }
+    throw ClipDomainError.pathDenied('Failed to read the requested workspace media file.')
+  } finally {
+    await srcFh?.close().catch(() => {})
+    await dstFh?.close().catch(() => {})
+  }
+}
+
+async function writeChunkWithBackpressure(ws, chunk, waitError, signal) {
+  if (signal?.aborted) throw signal.reason
+  if (ws.write(chunk)) return
+  let onDrain
+  let onAbort
+  try {
+    await Promise.race([
+      waitError,
+      new Promise((resolve) => {
+        onDrain = resolve
+        ws.once('drain', onDrain)
+      }),
+      ...(signal
+        ? [new Promise((_resolve, reject) => {
+            onAbort = () => reject(signal.reason)
+            if (signal.aborted) onAbort()
+            else signal.addEventListener('abort', onAbort, { once: true })
+          })]
+        : []),
+    ])
+  } finally {
+    if (onDrain) ws.off('drain', onDrain)
+    if (onAbort && signal) signal.removeEventListener('abort', onAbort)
+  }
+}
+
 /**
  * Create the Host headless `clip_edit` runner that mutates canonical
  * `projectStore` envelopes directly using OpenReel's core ActionExecutor
@@ -324,6 +393,7 @@ export function createHeadlessEditRunner({
   getAssetLibrary,
   getMotionService,
   mediaTransfers,
+  maxProbeBytes = MAX_RESOLVER_MATERIALIZE_BYTES,
   now = Date.now,
 }) {
   const ledger = new Map()
@@ -331,13 +401,22 @@ export function createHeadlessEditRunner({
 
   function sweepLedger() {
     const current = now()
-    for (const [key, entry] of ledger) {
-      if (entry.expiresAt <= current) ledger.delete(key)
+    for (const entry of ledger.values()) {
+      if (!entry.pending && !entry.expired && entry.expiresAt <= current) {
+        entry.expired = true
+        delete entry.result
+      }
     }
     while (ledger.size > LEDGER_MAX_ENTRIES) {
-      const oldest = ledger.keys().next().value
-      if (oldest === undefined) break
-      ledger.delete(oldest)
+      let evicted = false
+      for (const [key, entry] of ledger) {
+        if (!entry.pending) {
+          ledger.delete(key)
+          evicted = true
+          break
+        }
+      }
+      if (!evicted) break
     }
   }
 
@@ -363,7 +442,7 @@ export function createHeadlessEditRunner({
       const stagedTmp = join(store.paths.tmpDir, `headless-stage-${randomUUID()}-${safeBase}`)
       let persisted
       try {
-        nodeFs.copyFileSync(localPath, stagedTmp)
+        await stageWorkspaceFileSecure(localPath, stagedTmp, signal)
         const inspected = await inspectStagedMedia({
           paths: store.paths,
           tempPath: stagedTmp,
@@ -383,7 +462,7 @@ export function createHeadlessEditRunner({
       }
       const vaultPath = vaultBlobPath(store.paths, persisted.sha256)
       const mediaType = inferMediaType(op.mediaType, persisted.mimeType)
-      const metadata = await probeLocalMediaMetadata({ filePath: vaultPath, mimeType: persisted.mimeType, mediaType })
+      const metadata = await probeLocalMediaMetadata({ filePath: vaultPath, mimeType: persisted.mimeType, mediaType, signal })
       const derivedDuration = metadata.duration > 0 ? metadata.duration : explicitOperationDuration(op)
       return {
         sourceId: `vault:${persisted.sha256}`,
@@ -414,24 +493,44 @@ export function createHeadlessEditRunner({
           { sessionId, projectBinding: envelope.binding },
           signal,
         )
-        if (opened && typeof opened.openRange === 'function' && (!Number.isFinite(opened.size) || opened.size <= MAX_RESOLVER_MATERIALIZE_BYTES)) {
+        const withinDeclaredSize = !Number.isFinite(opened?.size) || opened.size <= maxProbeBytes
+        if (opened && typeof opened.openRange === 'function' && withinDeclaredSize) {
           tempProbeFile = join(store.paths.tmpDir, `headless-probe-${randomUUID()}.bin`)
           const ws = nodeFs.createWriteStream(tempProbeFile, { flags: 'wx', mode: 0o600 })
+          const waitError = new Promise((_resolve, reject) => {
+            ws.once('error', reject)
+          })
+          // Keep waitError observed even when the write loop finishes cleanly.
+          waitError.catch(() => {})
           let bytes = 0
+          let truncated = false
           try {
             for await (const chunk of opened.openRange(0, undefined, signal)) {
+              if (signal?.aborted) throw signal.reason
               bytes += chunk.length
-              if (bytes > MAX_RESOLVER_MATERIALIZE_BYTES) break
-              ws.write(chunk)
+              if (bytes > maxProbeBytes) {
+                truncated = true
+                break
+              }
+              await writeChunkWithBackpressure(ws, chunk, waitError, signal)
             }
-            await new Promise((res, rej) => { ws.on('error', rej); ws.end(res) })
-            resolvedSize = bytes || resolvedSize
-            probePath = tempProbeFile
-          } catch {
+            if (truncated) {
+              ws.destroy()
+            } else {
+              await Promise.race([
+                waitError,
+                new Promise((resolve) => ws.end(resolve)),
+              ])
+              resolvedSize = bytes || resolvedSize
+              probePath = tempProbeFile
+            }
+          } catch (error) {
             ws.destroy()
+            if (signal?.aborted || error === signal?.reason) throw error
           }
         }
-      } catch {
+      } catch (error) {
+        if (signal?.aborted || error === signal?.reason) throw error
         // Metadata probing best-effort falls back to explicit timing parameters below.
       }
     }
@@ -439,7 +538,7 @@ export function createHeadlessEditRunner({
     let metadata
     try {
       const mediaType = inferMediaType(op.mediaType, resolved.mimeType)
-      metadata = await probeLocalMediaMetadata({ filePath: probePath, mimeType: resolved.mimeType, mediaType })
+      metadata = await probeLocalMediaMetadata({ filePath: probePath, mimeType: resolved.mimeType, mediaType, signal })
       const derivedDuration = metadata.duration > 0 ? metadata.duration : explicitOperationDuration(op)
       return {
         sourceId: resolved.sourceId,
@@ -477,19 +576,24 @@ export function createHeadlessEditRunner({
     ])
     const existingEntry = ledger.get(requestId)
     if (existingEntry) {
-      if (existingEntry.expiresAt <= now()) {
-        throw new ClipDomainError('REQUEST_EXPIRED', 'The original Clip result expired. The request was not reissued.', { requestId })
-      }
       if (existingEntry.sessionKey !== sessionKey) {
         throw new ClipDomainError('REQUEST_NOT_FOUND', 'No Clip request in this conversation has that ID.')
       }
       if (existingEntry.hash !== hash) {
         throw new ClipDomainError('REQUEST_ID_CONFLICT', 'This request ID already identifies different parameters or a different target.', { requestId })
       }
+      if (existingEntry.expired || (!existingEntry.pending && existingEntry.expiresAt <= now())) {
+        existingEntry.expired = true
+        delete existingEntry.result
+        throw new ClipDomainError('REQUEST_EXPIRED', 'The original Clip result expired. The request was not reissued.', { requestId })
+      }
+      if (existingEntry.pending) {
+        return structuredClone(await existingEntry.pending)
+      }
       return structuredClone(existingEntry.result)
     }
 
-    return withProjectQueue(projectId, async () => {
+    const pending = withProjectQueue(projectId, async () => {
       if (signal?.aborted) throw signal.reason
       const envelope = store.load(projectId)
       if (hasLiveLease?.(projectId, sessionId)) {
@@ -541,6 +645,10 @@ export function createHeadlessEditRunner({
               item.omnimuxSource?.id === staged.sourceId
               && item.omnimuxSource?.version === `sha256:${staged.digest}`
             ))
+            const requestedId = typeof op.mediaId === 'string' ? op.mediaId.trim() : undefined
+            if (requestedId && project.mediaLibrary.items.some((item) => item.id === requestedId && item !== existing)) {
+              throw ClipDomainError.invalidJson('mediaId is already used by a different source')
+            }
             if (op.mediaType && existing && op.mediaType !== existing.type) {
               throw ClipDomainError.invalidJson('mediaType does not match the source')
             }
@@ -664,6 +772,7 @@ export function createHeadlessEditRunner({
           },
         })
       } catch (error) {
+        if (signal?.aborted) throw signal.reason
         if (!(error instanceof ClipDomainError) && typeof error?.code === 'string') {
           throw new ClipDomainError(error.code, error.message, error.details)
         }
@@ -672,7 +781,7 @@ export function createHeadlessEditRunner({
 
       const results = executed.results.map(projectEditResult)
       if (executed.validateOnly) {
-        const dryResult = {
+        return {
           requestId,
           projectId: envelope.projectId,
           description: executed.description,
@@ -686,10 +795,9 @@ export function createHeadlessEditRunner({
           validateOnly: true,
           results,
         }
-        ledger.set(requestId, { sessionKey, hash, result: structuredClone(dryResult), expiresAt: now() + LEDGER_TTL_MS })
-        return dryResult
       }
 
+      if (signal?.aborted) throw signal.reason
       if (hasLiveLease?.(projectId, sessionId)) {
         throw ClipDomainError.revisionConflict(
           envelope.revision,
@@ -708,7 +816,7 @@ export function createHeadlessEditRunner({
           console.warn('[omnimux-clip] headless saveDraft notification warning:', error?.message ?? String(error))
         }
       }
-      const committed = {
+      return {
         requestId,
         projectId: envelope.projectId,
         description: executed.description,
@@ -722,9 +830,22 @@ export function createHeadlessEditRunner({
         validateOnly: false,
         results,
       }
-      ledger.set(requestId, { sessionKey, hash, result: structuredClone(committed), expiresAt: now() + LEDGER_TTL_MS })
-      return committed
     })
+
+    const reservation = { sessionKey, hash, pending, expiresAt: now() + LEDGER_TTL_MS }
+    ledger.set(requestId, reservation)
+    try {
+      const outcome = await pending
+      if (ledger.get(requestId) === reservation) {
+        ledger.set(requestId, { sessionKey, hash, result: structuredClone(outcome), expiresAt: now() + LEDGER_TTL_MS })
+      }
+      return outcome
+    } catch (error) {
+      if (ledger.get(requestId) === reservation) {
+        ledger.delete(requestId)
+      }
+      throw error
+    }
   }
 
   return { runHeadlessEdit }

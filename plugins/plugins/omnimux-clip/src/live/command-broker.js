@@ -133,6 +133,7 @@ export function createClipCommandBroker({
   getHubEvents, getWorkflowClip, now = Date.now, leaseTtlMs = 6500, pollMs = 100,
 } = {}) {
   const leases = new Map()
+  const knownWindows = new Set()
   const observations = new WeakMap()
   const ledger = new Map()
   const active = new Set()
@@ -162,6 +163,9 @@ export function createClipCommandBroker({
     for (const [windowId, lease] of leases) {
       if (lease.expiresAt <= now() || !lease.window.isAlive()) leases.delete(windowId)
     }
+    for (const window of knownWindows) {
+      if (!window?.isAlive?.()) knownWindows.delete(window)
+    }
     for (const record of completed) {
       if (record.finishedAt + RESULT_TTL_MS > now()) break
       completed.delete(record)
@@ -172,6 +176,7 @@ export function createClipCommandBroker({
 
   function lease(window, body) {
     assertWindow(window)
+    knownWindows.add(window)
     sweep()
     const viewport = window.getViewport()
     const binding = body?.mode === 'canvas' ? readCanvasBinding(body.projectId, body) : undefined
@@ -210,6 +215,7 @@ export function createClipCommandBroker({
 
   function renew(window, body) {
     assertWindow(window)
+    knownWindows.add(window)
     const current = leases.get(window.windowInstanceId)
     if (current?.window !== window || current.id !== body?.leaseId) {
       throw new ClipDomainError('LEASE_INVALID', 'The window has no matching Clip lease.')
@@ -227,6 +233,7 @@ export function createClipCommandBroker({
 
   function release(window, body) {
     assertWindow(window)
+    knownWindows.add(window)
     if (!isClipToken(body?.leaseId)) throw ClipDomainError.invalidJson('leaseId is required.')
     const current = leases.get(window.windowInstanceId)
     if (current?.window !== window || current.id !== body.leaseId) return { released: false }
@@ -641,13 +648,17 @@ export function createClipCommandBroker({
       if (!current.window?.isAlive?.() || current.expiresAt <= now() || current.invalidated) continue
       if (!liveError(current)) return true
     }
-    if (includeRetained && typeof sessionId === 'string' && sessionId && sessionId !== 'default') {
-      const windows = getHubEvents?.()?.getWindows?.(sessionId) ?? []
-      for (const window of windows) {
+    if (includeRetained) {
+      const hub = getHubEvents?.()
+      const candidates = new Set([
+        ...(hub?.getAllWindows?.() ?? []),
+        ...(typeof sessionId === 'string' && sessionId && sessionId !== 'default' ? hub?.getWindows?.(sessionId) ?? [] : []),
+        ...knownWindows,
+      ])
+      for (const window of candidates) {
         if (!window?.isAlive?.()) continue
         const viewport = window.getViewport?.()
-        if (viewport?.sessionId === sessionId && viewport?.ok === true
-          && viewport?.viewportDetails?.clip?.retainedCanvas?.projectId === projectId) {
+        if (viewport?.ok === true && viewport?.viewportDetails?.clip?.retainedCanvas?.projectId === projectId) {
           return true
         }
       }

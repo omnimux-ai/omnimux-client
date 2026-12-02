@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -14,6 +14,7 @@ import { createNativeProject } from '../store/nativeProject.js'
 import { createProjectStore } from '../store/projectStore.js'
 import { createClipTools, registerClipTools } from '../tools.js'
 import { createClipCommandBroker } from './command-broker.js'
+import { createHeadlessEditRunner } from './headlessEdit.js'
 
 const binding = { workspaceId: 'ws_canvas_hl', nodeId: 'comp_hl', projectId: 'clip_node_canvas_hl' }
 const execSessionA = { agent: { session: { id: 'chat-a' } }, session: { id: 'chat-a' } }
@@ -643,5 +644,254 @@ describe('omnimux-clip headless assembly & autoOpen (#559)', () => {
     const expResult = await exportPromise
     assert.equal(expResult.fileSaved, true)
     assert.equal(expResult.output.videoPath, '/verified/out.mp4')
+  })
+
+  it('deduplicates concurrent in-flight requestIds, honors REQUEST_EXPIRED, and blocks cross-session retainedCanvas', async (t) => {
+    const h = setupHarness(t)
+    let clockMs = 1_000_000
+    const pngBytes = makeSamplePng(16, 16)
+    const pngSha = createHash('sha256').update(pngBytes).digest('hex')
+    const { projectId: inflightProjId } = await h.execute('clip_create', { name: 'Inflight Idempotency' })
+
+    let releaseStat
+    const statEntered = new Promise((resolve) => {
+      releaseStat = resolve
+    })
+    let finishStat
+    const statWait = new Promise((resolve) => {
+      finishStat = resolve
+    })
+    let statCalls = 0
+    const runner = createHeadlessEditRunner({
+      store: h.store,
+      hasLiveLease: (id, sid) => h.broker.hasLiveLease(id, { sessionId: sid }),
+      getMediaResolver: () => ({
+        async stat(handle) {
+          statCalls += 1
+          releaseStat()
+          await statWait
+          return {
+            status: 'ok',
+            canonicalHandle: handle,
+            currentSha256: pngSha,
+            mimeType: 'image/png',
+            size: pngBytes.length,
+            displayName: 'concurrent.png',
+          }
+        },
+        async open() {
+          return {
+            size: pngBytes.length,
+            async *openRange() {
+              yield pngBytes
+            },
+          }
+        },
+      }),
+      mediaTransfers: createMediaTransferRegistry(),
+      now: () => clockMs,
+    })
+
+    const request = {
+      projectId: inflightProjId,
+      baseRevision: 1,
+      requestId: 'concurrent-req-1',
+      description: 'Import concurrent media once',
+      operations: [{ type: 'import_media', libraryAssetId: 'ast_conc', fileId: 'fil_conc', durationSec: 2 }],
+    }
+    const call1 = runner.runHeadlessEdit(request, { sessionId: 'chat-a', cwd: h.workspaceDir })
+    await statEntered
+    const call2 = runner.runHeadlessEdit(request, { sessionId: 'chat-a', cwd: h.workspaceDir })
+    finishStat()
+
+    const [res1, res2] = await Promise.all([call1, call2])
+    assert.equal(statCalls, 1)
+    assert.deepEqual(res2, res1)
+    assert.equal(res1.revision, 2)
+
+    // Advancing clock past ledger TTL produces REQUEST_EXPIRED cleanly
+    clockMs += 11 * 60_000
+    await assert.rejects(
+      () => runner.runHeadlessEdit(request, { sessionId: 'chat-a', cwd: h.workspaceDir }),
+      (err) => err instanceof ClipDomainError && err.code === 'REQUEST_EXPIRED',
+    )
+
+    // Cross-session retainedCanvas exclusivity: Session A holds retainedCanvas -> Session B blocked
+    const canvasProj = binding.projectId
+    h.store.create(canvasProj, createNativeProject(canvasProj, 'Cross Session Canvas'), { binding })
+    const winA = h.connectWindow('win-cross-a', 'chat-a')
+    const leaseA = h.broker.lease(winA.info, winA.editor('other-proj'))
+    winA.retainCanvas(binding)
+    assert.equal(h.broker.hasLiveLease(canvasProj, { sessionId: 'chat-b' }), true)
+    assert.equal(h.broker.hasLiveLease(canvasProj, { sessionId: undefined }), true)
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId: canvasProj,
+        baseRevision: 1,
+        description: 'Cross-session bypass attempt',
+        operations: [{ type: 'add_track', trackType: 'video' }],
+      }, { session: { id: 'chat-b' } }),
+      (err) => err instanceof ClipDomainError && err.code === 'EDITOR_OFFLINE',
+    )
+    h.broker.release(winA.info, { leaseId: leaseA.leaseId })
+  })
+
+  it('rejects invalid or colliding mediaIds, protects O_NOFOLLOW staging paths, and bounds oversized probe streams', async (t) => {
+    const h = setupHarness(t)
+    const pngA = makeSamplePng(16, 16)
+    const pngB = makeSamplePng(24, 24)
+    writeFileSync(join(h.workspaceDir, 'a.png'), pngA)
+    writeFileSync(join(h.workspaceDir, 'b.png'), pngB)
+    const { projectId } = await h.execute('clip_create', { name: 'Safety Guards' })
+
+    // Invalid mediaId rejected by referenceId
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId,
+        baseRevision: 1,
+        description: 'Invalid mediaId characters',
+        operations: [{ type: 'import_media', path: 'a.png', mediaId: 'bad/id', durationSec: 1 }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+    )
+
+    // First import claims media-fixed; importing distinct file B under same mediaId must fail cleanly
+    await h.execute('clip_edit', {
+      projectId,
+      baseRevision: 1,
+      description: 'Import A with fixed mediaId',
+      operations: [{ type: 'import_media', path: 'a.png', mediaId: 'media-fixed', durationSec: 1 }],
+    }, h.execWithCwd)
+    await assert.rejects(
+      () => h.execute('clip_edit', {
+        projectId,
+        baseRevision: 2,
+        description: 'Attempt overwrite via mediaId collision',
+        operations: [{ type: 'import_media', path: 'b.png', mediaId: 'media-fixed', durationSec: 1 }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json' && err.message.includes('already used'),
+    )
+    assert.equal(h.store.load(projectId).project.mediaLibrary.items.length, 1)
+
+    // Oversized stream (> maxProbeBytes=32) aborts probing cleanly and falls back to explicit durationSec
+    const runnerDirect = createHeadlessEditRunner({
+      store: h.store,
+      hasLiveLease: () => false,
+      mediaTransfers: createMediaTransferRegistry(),
+      maxProbeBytes: 32,
+      getMediaResolver: () => ({
+        async stat(handle) {
+          return {
+            status: 'ok',
+            canonicalHandle: handle,
+            currentSha256: createHash('sha256').update(Buffer.alloc(64, 7)).digest('hex'),
+            mimeType: 'video/mp4',
+            size: Number.NaN,
+            displayName: 'oversized.mp4',
+          }
+        },
+        async open() {
+          return {
+            size: Number.NaN,
+            async *openRange() {
+              yield Buffer.alloc(24, 7)
+              yield Buffer.alloc(24, 7)
+            },
+          }
+        },
+      }),
+    })
+    const oversized = await runnerDirect.runHeadlessEdit({
+      projectId,
+      baseRevision: 2,
+      description: 'Oversized stream skips probe and keeps explicit duration',
+      operations: [{ type: 'import_media', libraryAssetId: 'ast_big', fileId: 'fil_big', durationSec: 3.5 }],
+    }, { sessionId: 'chat-a', cwd: h.workspaceDir })
+    assert.equal(oversized.revision, 3)
+    assert.equal(oversized.results[0].durationSec, 3.5)
+    assert.equal(oversized.durationSec, 4.5)
+
+    // Post-auth O_NOFOLLOW symlink swap & file removal fail closed with zero host path leakage
+    const swappedPath = join(h.workspaceDir, 'swap.png')
+    const ephemeralPath = join(h.workspaceDir, 'ephemeral.png')
+    writeFileSync(swappedPath, pngA)
+    writeFileSync(ephemeralPath, pngA)
+    let actionTrigger = null
+    const triggerResolver = () => ({
+      async stat(handle) {
+        if (actionTrigger === 'symlink') {
+          unlinkSync(swappedPath)
+          symlinkSync(join(h.workspaceDir, 'a.png'), swappedPath)
+        } else if (actionTrigger === 'unlink') {
+          unlinkSync(ephemeralPath)
+        }
+        return {
+          status: 'ok',
+          canonicalHandle: handle,
+          currentSha256: createHash('sha256').update(pngB).digest('hex'),
+          mimeType: 'image/png',
+          size: pngB.length,
+          displayName: 'trigger.png',
+        }
+      },
+      async open() {
+        return {
+          size: pngB.length,
+          async *openRange() {
+            yield pngB
+          },
+        }
+      },
+    })
+    const raceTools = createClipTools({
+      store: h.store,
+      broker: h.broker,
+      getMediaResolver: triggerResolver,
+      mediaTransfers: createMediaTransferRegistry(),
+    })
+    const raceEdit = raceTools.find((tool) => tool.name === 'clip_edit')
+
+    actionTrigger = 'symlink'
+    await assert.rejects(
+      () => raceEdit.execute({
+        projectId,
+        baseRevision: 3,
+        description: 'Stage symlinked file fails cleanly',
+        operations: [
+          { type: 'import_media', path: 'swap.png', durationSec: 1 },
+          { type: 'import_media', libraryAssetId: 'ast_trig_1', fileId: 'fil_trig_1', durationSec: 1 },
+        ],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'path-denied' && !err.message.includes(h.workspaceDir),
+    )
+
+    actionTrigger = 'unlink'
+    await assert.rejects(
+      () => raceEdit.execute({
+        projectId,
+        baseRevision: 3,
+        description: 'Stage missing file fails cleanly without leaking paths',
+        operations: [
+          { type: 'import_media', path: 'ephemeral.png', durationSec: 1 },
+          { type: 'import_media', libraryAssetId: 'ast_trig_2', fileId: 'fil_trig_2', durationSec: 1 },
+        ],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'media_missing' && !err.message.includes(h.workspaceDir),
+    )
+
+    // Aborted signal cancels cleanly before committing
+    const ac = new AbortController()
+    const abortReason = new Error('caller-canceled')
+    ac.abort(abortReason)
+    await assert.rejects(
+      () => runnerDirect.runHeadlessEdit({
+        projectId,
+        baseRevision: 3,
+        description: 'Aborted run',
+        operations: [{ type: 'set_marker', timeSec: 0, label: 'Cancelled' }],
+      }, { sessionId: 'chat-a', signal: ac.signal }),
+      (err) => err === abortReason,
+    )
+    assert.equal(h.store.load(projectId).revision, 3)
   })
 })

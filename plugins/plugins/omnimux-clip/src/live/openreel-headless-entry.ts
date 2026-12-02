@@ -93,7 +93,11 @@ async function planHeadlessMedia(draft: NativeDraft, op: Fields, callbacks: Head
     if (!item) throw ClipDomainError.mediaMissing('The mediaId is not in this project')
     return addMediaClip(draft, op, item)
   }
-  const { item, reused } = await callbacks.stageHeadlessMedia(draft.project, op)
+  const requestedMediaId = op.mediaId === undefined ? undefined : referenceId(op.mediaId, 'mediaId')
+  const { item, reused } = await callbacks.stageHeadlessMedia(
+    draft.project,
+    requestedMediaId !== undefined ? { ...op, mediaId: requestedMediaId } : op,
+  )
   if (!reused) {
     const { mediaLibrary } = draft.project
     const restored = mediaLibrary.items.some((existing) => existing.id === item.id)

@@ -37,7 +37,7 @@ Clip 编辑器和 Host 使用同一 OpenReel `Project`。Host 保存含 `project
 - 通用字段为 `mode`、`projectId`、`title`、`revision`、`revisionEpoch`、`playheadSec`、`durationSec`。有选段时附至多三条 `selectedClips`，每条含 `id`、`name`、`trackId`、`startSec`、`endSec`。
 - 画布模式另带 `workspaceId`、`nodeId`。退出 Portal 或切走后交回普通工作台上下文。剪辑区块按白名单限长和清理字符串，排除本地文件路径、媒体字节、脚本、租约和原始工程 JSON。[上下文格式](../../plugins/omnimux/src/workbench/contract.js)
 
-剪辑工具不通过 `surface-follow` 切页。需要进入某个工程时，显式调用 `clip_open`，或由 `clip_snapshot` / `clip_export` 在显式传入 `autoOpen: true` 与 `projectId` 时先打开工程再执行。已处于目标入口时直接读取该租约，否则等对应入口报告可见且工程吻合后返回。打开画布工程时聚焦对应工作区和节点 Portal，独立工程打开剪辑 Tab。[工作面跟随](../../plugins/omnimux/src/workbench/surface-follow.js) · [窗口导航](../../plugins/omnimux-clip/src/client/live/live-channel.js)
+剪辑工具不通过 `surface-follow` 切页。需要进入某个工程时，显式调用 `clip_open`，或由 `clip_snapshot` / `clip_export` 在显式传入 `autoOpen: true` 与 `projectId` 时先打开工程再执行。已处于目标入口时直接读取该租约，否则等对应入口报告可见且工程吻合后返回。打开画布工程时聚焦对应工作区和节点 Portal，独立工程打开剪辑 Tab。[工作面跟随](../../plugins/omnimux/src/workbench/surface-follow.js)、[窗口导航](../../plugins/omnimux-clip/src/client/live/live-channel.js)
 
 ### 租约、命令与失败
 
