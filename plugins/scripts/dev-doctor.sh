@@ -10,7 +10,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PLUGINS_ROOT="${OMNIMUX_PLUGINS_DIR:-$REPO_ROOT/plugins}"
 PROD_HOME="${OMNIMUX_DOCTOR_HOME:-$HOME/.omnimux-dev}"
 PROD_PROFILE="$PROD_HOME/profiles/omnimux"
-PLUGINS=(omnimux omnimux-accounts omnimux-assets omnimux-products omnimux-market omnimux-workflow omnimux-inspiration omnimux-clip omnimux-video omnimux-analytics omnimux-publish)
+PLUGINS=(omnimux omnimux-assets omnimux-products omnimux-market omnimux-workflow omnimux-inspiration omnimux-clip omnimux-video omnimux-analytics omnimux-social)
 fails=0
 warns=0
 
@@ -157,7 +157,7 @@ check_stage_keepalive() {
   fi
 }
 for rel in \
-  omnimux-accounts/src/client/AccountsStage.jsx \
+  omnimux-social/src/client/SocialStage.jsx \
   omnimux-assets/src/client/AssetsStage.jsx \
   omnimux-market/src/client/plaza-shell.js \
   omnimux-workflow/src/client/WorkflowStage.jsx \
@@ -274,7 +274,7 @@ fi
 echo
 echo "== 12. 垂直禁 hub import（from 'omnimux'） =="
 hub_import_hits=""
-for p in omnimux-accounts omnimux-assets omnimux-products omnimux-market omnimux-workflow omnimux-analytics; do
+for p in omnimux-social omnimux-assets omnimux-products omnimux-market omnimux-workflow omnimux-analytics; do
   src="$PLUGINS_ROOT/$p/src"
   [ -d "$src" ] || continue
   hits=$(grep -RIn --include='*.js' --include='*.jsx' --include='*.ts' --include='*.tsx' \

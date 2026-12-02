@@ -47,7 +47,7 @@ Two keys, two URLs:
 
 Startup only describes the stored access token. Settings **个人资料** can start device login (`client_name: omnimux`). **应用** lists official catalog rows from `GET /omnimux/apps` without a login gate.
 
-Official Apps rows come from `apps/catalog.json` (floor) plus an optional Host GET of `{siteBaseUrl}/apps/catalog.json` when `Config.apps.remote` is true. The cache is `$DSH_HOME/omnimux/apps/`. The browser never fetches the site file. Install uses the catalog's pinned `install_spec` through `/omnimux/plugins`. The first official row is `accounts` (`omnimux-accounts@0.1.0`). Connected accounts are listed on Host `GET /omnimux/accounts`. Contract: repo `docs/contracts/apps-catalog.md`.
+Official Apps rows come from `apps/catalog.json` (floor, empty after retiring legacy `omnimux-accounts`) plus an optional Host GET of `{siteBaseUrl}/apps/catalog.json` when `Config.apps.remote` is true. The cache is `$DSH_HOME/omnimux/apps/`. The browser never fetches the site file. Install uses the catalog's pinned `install_spec` through `/omnimux/plugins`. Connected accounts are listed on Host `GET /omnimux/accounts`. Contract: repo `docs/contracts/apps-catalog.md`.
 
 ## Workbench and Clip
 

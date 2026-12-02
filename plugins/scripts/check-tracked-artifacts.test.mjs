@@ -24,18 +24,17 @@ describe('check-tracked-artifacts：全仓插件客户端生成物与 workflow �
     assert.equal(isForbiddenArtifact('plugins/omnimux-workflow/lib/client.js'), true)
     assert.equal(isForbiddenArtifact('plugins/omnimux-workflow/lib/canvas.js'), true)
     assert.equal(isForbiddenArtifact('plugins/omnimux/lib/client.js'), true)
-    assert.equal(isForbiddenArtifact('plugins/omnimux-accounts/lib/client.js'), true)
     assert.equal(isForbiddenArtifact('plugins/omnimux-assets/lib/client.js'), true)
     assert.equal(isForbiddenArtifact('plugins/omnimux-clip/lib/client.js'), true)
     assert.equal(isForbiddenArtifact('plugins/omnimux-inspiration/lib/client.js'), true)
     assert.equal(isForbiddenArtifact('plugins/omnimux-market/lib/client.js'), true)
     assert.equal(isForbiddenArtifact('plugins/omnimux-products/lib/client.js'), true)
-    assert.equal(isForbiddenArtifact('plugins/omnimux-publish/lib/client.js'), true)
+    assert.equal(isForbiddenArtifact('plugins/omnimux-social/lib/client.js'), true)
     assert.equal(isForbiddenArtifact('plugins/omnimux-video-preview/lib/client.js'), true)
     
     // 放过源码与普通文件
     assert.equal(isForbiddenArtifact('plugins/omnimux-workflow/src/index.ts'), false)
-    assert.equal(isForbiddenArtifact('plugins/omnimux-accounts/src/client/index.js'), false)
+    assert.equal(isForbiddenArtifact('plugins/omnimux-social/src/client/index.js'), false)
     assert.equal(isForbiddenArtifact('plugins/omnimux-market/src/client.js'), false)
     assert.equal(isForbiddenArtifact(''), false)
   })
@@ -45,23 +44,23 @@ describe('check-tracked-artifacts：全仓插件客户端生成物与 workflow �
       'plugins/omnimux-workflow/dist/index.js',
       'plugins/omnimux-workflow/src/index.ts',
       'plugins/omnimux-workflow/lib/canvas.js',
-      'plugins/omnimux-accounts/lib/client.js',
-      'plugins/omnimux-publish/src/index.js',
+      'plugins/omnimux-social/lib/client.js',
+      'plugins/omnimux-assets/src/index.js',
     ].join('\n'))
     assert.deepEqual(tracked, [
       'plugins/omnimux-workflow/dist/index.js',
       'plugins/omnimux-workflow/lib/canvas.js',
-      'plugins/omnimux-accounts/lib/client.js',
+      'plugins/omnimux-social/lib/client.js',
     ])
     assert.equal(forbiddenTrackedPaths('').length, 0)
   })
 
   it('失败文案要求 git rm --cached 并现场 build', () => {
-    const text = formatFailure(['plugins/omnimux-accounts/lib/client.js'])
+    const text = formatFailure(['plugins/omnimux-social/lib/client.js'])
     assert.match(text, /源码为唯一真相/)
     assert.match(text, /git rm --cached/)
     assert.match(text, /sync-to-app/)
-    assert.match(text, /plugins\/omnimux-accounts\/lib\/client\.js/)
+    assert.match(text, /plugins\/omnimux-social\/lib\/client\.js/)
   })
 
   it('当前工作区 git ls-files 不得跟踪任何插件的 client.js 或 workflow 生成物', () => {

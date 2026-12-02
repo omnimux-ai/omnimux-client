@@ -10,7 +10,7 @@ describe('shared model settings detail section subject', () => {
 
   it('covers sibling OmniMux bundles', () => {
     assert.equal(isSharedModelSettingsDetailSubject({ kind: 'bundle', pkg: { name: 'omnimux-workflow' } }), true)
-    assert.equal(isSharedModelSettingsDetailSubject({ kind: 'bundle', pkg: { name: 'omnimux-accounts' } }), true)
+    assert.equal(isSharedModelSettingsDetailSubject({ kind: 'bundle', pkg: { name: 'omnimux-analytics' } }), true)
   })
 
   it('never claims rows, official items, foreign bundles, or malformed subjects', () => {

@@ -99,16 +99,6 @@ test('clipboard fallback always removes textarea and restores focus for true fal
   input.remove()
 })
 
-const { AccountTable } = load(resolve('plugins/omnimux-accounts/src/client/AccountTable.jsx'))
-test('AccountTable sort callbacks and busy state consume TableHead correctly', () => {
-  const calls = []
-  const props = { t: (key) => key, accounts: [], selected: new Set(), sortKey: 'display_name', sortDir: 'asc', onSortHeader: (key) => calls.push(key) }
-  const ui = mount(h(AccountTable, props))
-  click(ui.host.querySelector('th button')); assert.deepEqual(calls, ['display_name'])
-  ui.render(h(AccountTable, { ...props, busy: 'working' }))
-  assert.equal(ui.host.querySelector('th button').disabled, true); click(ui.host.querySelector('th button')); assert.equal(calls.length, 1)
-  ui.close()
-})
 for (const name of ['PlatformTable', 'TopPostsTable']) {
   const Component = load(resolve(`plugins/omnimux-analytics/src/client/components/${name}.jsx`))[name]
   test(`${name} sorting updates aria-sort through the actual consumer`, () => {
@@ -148,23 +138,4 @@ test('Asset selection key events do not activate the parent MediaCard', () => {
   const button = ui.host.querySelector('[aria-label="select.toggle"]')
   for (const value of ['Enter', ' ']) { assert.equal(key(button, value).defaultPrevented, false); click(button) }
   assert.equal(selected, 2); assert.equal(opened, 0); ui.close()
-})
-
-const { RecordsTable } = load(resolve('plugins/omnimux-publish/src/client/views/RecordsTable.jsx'))
-test('Publish RecordsTable retains native sorting controls and callback fields', () => {
-  const calls = []
-  const ui = mount(h(RecordsTable, { t: (key) => key, records: [{ id: 'p', content: 'Post', accounts: [], tasks: [], status: 'draft' }], selectedIds: new Set(), sortField: 'date', sortOrder: 'asc', onSort: (field) => calls.push(field) }))
-  const buttons = [...ui.host.querySelectorAll('th button')]
-  click(buttons.find((button) => button.textContent.toLowerCase().includes('date')))
-  click(buttons.find((button) => button.textContent.toLowerCase().includes('status')))
-  assert.deepEqual(calls, ['date', 'status']); ui.close()
-})
-
-const { TypeCard } = load(resolve('plugins/omnimux-publish/src/client/Composer/index.jsx'), '\nexport { TypeCard };')
-test('Composer TypeCard is an action button and invokes the chosen media action', () => {
-  const values = []
-  const ui = mount(h(TypeCard, { t: (key) => key, value: 'video', onPick: (value) => values.push(value) }))
-  const button = ui.host.querySelector('button')
-  assert.ok(button); assert.equal(button.hasAttribute('role'), false); assert.equal(button.hasAttribute('aria-checked'), false)
-  click(button); assert.deepEqual(values, ['video']); ui.close()
 })

@@ -106,11 +106,6 @@ function renderPluginIconSvg(iconKey) {
         h("rect", { width: "16", height: "12", x: "4", y: "8", rx: "2" }),
         h("path", { d: "M12 4v4M9 14h.01M15 14h.01" }),
       );
-    case "pibrowse":
-      return h("svg", p,
-        h("rect", { width: "18", height: "14", x: "3", y: "5", rx: "2" }),
-        h("path", { d: "M3 10h18M7 15h4" }),
-      );
     case "social":
       return h("svg", p,
         h("circle", { cx: "9", cy: "8", r: "4" }),

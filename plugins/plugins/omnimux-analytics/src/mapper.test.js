@@ -4,7 +4,6 @@ import { resolvePlugin } from './mapper.js'
 import { DEFAULT_PLUGIN_MAP } from './config.js'
 
 test('maps every product plugin tool prefix', () => {
-  assert.equal(resolvePlugin('accounts_list', DEFAULT_PLUGIN_MAP), 'omnimux-accounts')
   assert.equal(resolvePlugin('analytics_query_metrics', DEFAULT_PLUGIN_MAP), 'omnimux-analytics')
   assert.equal(resolvePlugin('assets_list', DEFAULT_PLUGIN_MAP), 'omnimux-assets')
   assert.equal(resolvePlugin('assets_upload', DEFAULT_PLUGIN_MAP), 'omnimux-assets')
@@ -16,13 +15,14 @@ test('maps every product plugin tool prefix', () => {
   assert.equal(resolvePlugin('esc_search', DEFAULT_PLUGIN_MAP), 'other')
   assert.equal(resolvePlugin('inspiration_create', DEFAULT_PLUGIN_MAP), 'omnimux-inspiration')
   assert.equal(resolvePlugin('omnimux_text_complete', DEFAULT_PLUGIN_MAP), 'omnimux')
-  assert.equal(resolvePlugin('pibrowse_runtime_status', DEFAULT_PLUGIN_MAP), 'omnimux-pibrowse')
+  assert.equal(resolvePlugin('social_runtime_status', DEFAULT_PLUGIN_MAP), 'omnimux-social')
   assert.equal(resolvePlugin('plaza_search', DEFAULT_PLUGIN_MAP), 'omnimux-market')
   assert.equal(resolvePlugin('plaza_summon', DEFAULT_PLUGIN_MAP), 'omnimux-market')
   assert.equal(resolvePlugin('plaza_install', DEFAULT_PLUGIN_MAP), 'omnimux-market')
   assert.equal(resolvePlugin('plugin_uninstall', DEFAULT_PLUGIN_MAP), 'omnimux-market')
   assert.equal(resolvePlugin('products_create', DEFAULT_PLUGIN_MAP), 'omnimux-products')
-  assert.equal(resolvePlugin('publish_submit', DEFAULT_PLUGIN_MAP), 'omnimux-publish')
+  assert.equal(resolvePlugin('social_publish_manage', DEFAULT_PLUGIN_MAP), 'omnimux-social')
+  assert.equal(resolvePlugin('social_risk_manage', DEFAULT_PLUGIN_MAP), 'omnimux-social')
   assert.equal(resolvePlugin('tiktok_selection_query_rank', DEFAULT_PLUGIN_MAP), 'omnimux-tiktok-selection')
   assert.equal(resolvePlugin('video_process', DEFAULT_PLUGIN_MAP), 'omnimux-video')
   assert.equal(resolvePlugin('workbench_open_tab', DEFAULT_PLUGIN_MAP), 'omnimux')

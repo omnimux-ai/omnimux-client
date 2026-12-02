@@ -55,7 +55,7 @@ describe('OmniMux 自动化交付流水线与质量门禁套件', () => {
   it('auto-qa-gate.mjs 脚本存在且支持 JSON 输出模式与五维指标', () => {
     const qaScript = join(here, 'auto-qa-gate.mjs')
     assert.ok(existsSync(qaScript), 'auto-qa-gate.mjs 必须存在')
-    const out = execSync(`node "${qaScript}" "${repoRoot}/plugins/omnimux-accounts" --json`, {
+    const out = execSync(`node "${qaScript}" "${repoRoot}/plugins/omnimux-assets" --json`, {
       encoding: 'utf8',
     })
     const report = JSON.parse(out)
@@ -79,7 +79,7 @@ describe('OmniMux 自动化交付流水线与质量门禁套件', () => {
   it('auto-pipeline.mjs 支持 dry-run 完整链路校验', () => {
     const pipelineScript = join(here, 'auto-pipeline.mjs')
     assert.ok(existsSync(pipelineScript), 'auto-pipeline.mjs 必须存在')
-    const out = execSync(`node "${pipelineScript}" 999 --plugin omnimux-accounts --topic dry-test --dry-run`, {
+    const out = execSync(`node "${pipelineScript}" 999 --plugin omnimux-assets --topic dry-test --dry-run`, {
       cwd: repoRoot,
       encoding: 'utf8',
     })
@@ -148,7 +148,7 @@ allow-skips: false
     const crossPluginFiles = ['plugins/omnimux-clip/src/index.js', 'plugins/omnimux-assets/src/index.js']
     const classifiedCross = classifyRisk(issue, crossPluginFiles)
     assert.equal(classifiedCross.tier, 'R1')
-    const r2Files = ['plugins/omnimux-accounts/src/client/view.js']
+    const r2Files = ['plugins/omnimux-assets/src/client/view.js']
     const classifiedR2 = classifyRisk(issue, r2Files)
     assert.equal(classifiedR2.tier, 'R2')
     assert.equal(classifiedR2.automaticAllowed, true)

@@ -21,14 +21,13 @@ export const ACTIVE_STAGE_STORAGE_KEY = 'omnimux_active_product_stage'
  * Known product-stage ID to root CSS class mapping for host-level defense in depth.
  */
 export const STAGE_CSS_CLASS_MAP = {
-  'omnimux-accounts': 'omnimux-accounts-stage',
+  'omnimux-social': 'omnimux-social-stage',
   'omnimux-device': 'omnimux-device-stage',
   'omnimux-assets': 'omnimux-assets-stage',
   'omnimux-analytics': 'omnimux-analytics-stage',
   'omnimux-products': 'omnimux-products-stage',
   'omnimux-inspiration': 'omnimux-inspiration-stage',
   'omnimux-workflow': 'omnimux-workflow-stage',
-  'omnimux-publish': 'omnimux-publish-stage',
   'omnimux-clip': 'omnimux-clip-stage',
   'omnimux-apps': 'omnimux-apps-stage',
   'omnimux-vids': 'omnimux-vids-stage',

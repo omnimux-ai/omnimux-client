@@ -35,7 +35,7 @@ function openAccounts() {
   try {
     const workbench = window.__omnimuxWorkbench
     if (workbench && typeof workbench.open === 'function') {
-      workbench.open({ tabId: 'omnimux-accounts:library' })
+      workbench.open({ tabId: 'omnimux-social:workbench' })
       return
     }
   } catch {}

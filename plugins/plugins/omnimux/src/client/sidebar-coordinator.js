@@ -22,9 +22,9 @@
  * 架构收敛（Architecture Convergence）：
  * 1. 排除核心常驻项：`omnimux-workflow`（项目）、`omnimux-assets`（资产库）、`omnimux-inspiration`（灵感社区）以及 inline 的新建项目，继续挂载在侧栏；
  * 2. 排除技能专家（`omnimux-market`，在底部 footer）；
- * 3. 其余所有插件（包括 Alpha 插件 accounts, publish, analytics 以及垂直插件 video, products, device, clip, apps 等）全部收敛，不再作为独立行渲染在侧边栏；
+ * 3. 其余所有插件（包括 Alpha 插件 analytics、social 以及垂直插件 video, products, device, clip, apps 等）全部收敛，不再作为独立行渲染在侧边栏；
  * 4. 收敛项的渲染面是官方「更多」菜单（seat `sidebar.panellist.actions`，注册点在 `explore-more-menu.jsx`）：本模块只提供清单真源与激活委托，不再自绘侧栏行或浮动菜单；
- * 5. 清单严格按照产品 Spec 白名单（6项：图像生成、视频剪辑、发布、账号、移动设备、数据分析），带纯矢量 SVG 图标；应用（omnimux-apps 未在公开仓发布，AI 应用统一在「项目 → AI应用」）、自动化、任务表单与社交采收已退役，产品库已并入资产库，均不再单列；
+ * 5. 清单严格按照产品 Spec 白名单（4 项内置：图像生成、视频剪辑、移动设备、数据分析；社媒运营 `omnimux-social` 由插件动态注册为统一入口），带纯矢量 SVG 图标；旧 accounts / publish / pibrowse / forms / social-harvest / apps 已退役，产品库已并入资产库，均不再单列；
  * 6. 入口可见性按发布渠道区分：开发版（development）全部保留；正式版（production）只过滤 `isAlphaEntry()` 标为 Alpha 的测试版入口（含 `plugin-lifecycle.json` 与仓外内测入口补集）。
  */
 
@@ -197,9 +197,8 @@ const INLINE_STYLES = `
 `
 
 /**
- * 探索菜单项白名单（6项，逐字锁定）：
- * 图像生成、视频剪辑、发布、账号、移动设备、数据分析
- * （应用「omnimux-apps」、自动化、任务表单、社交采收已退役/下线；产品库已并入资产库，均不再单列）
+ * 探索菜单项白名单（4 项内置：图像生成、视频剪辑、移动设备、数据分析；社媒运营由 omnimux-social 动态注册）。
+ * （legacy accounts / publish / pibrowse、自动化、任务表单、社交采收已退役/下线；产品库已并入资产库，均不再单列）
  * 统一带纯矢量 SVG 图标，严禁 Emoji、零冗余徽章、零副标题、零同义重复。
  * 产品库已并入资产库（specs/products-into-assets.spec.md），不再单独占一项。
  */
@@ -218,22 +217,6 @@ export const EXPLORE_MENU_ITEMS = [
     tabId: 'omnimux-clip:studio',
     iconSvg: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.75"/><path d="M6.4 5.6v4.8L10.6 8 6.4 5.6Z" fill="currentColor" stroke="none"/></svg>',
     dividerAfter: true,
-  },
-  {
-    id: 'publish',
-    pluginId: 'omnimux-publish',
-    entryId: 'omnimux-publish-entry',
-    label: '发布',
-    tabId: 'omnimux-publish:library',
-    iconSvg: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 1.5 7 9M14.5 1.5 10 14.5l-3-4.5-4.5-3 12-5.5z"/></svg>',
-  },
-  {
-    id: 'accounts',
-    pluginId: 'omnimux-accounts',
-    entryId: 'omnimux-accounts-entry',
-    label: '账号',
-    tabId: 'omnimux-accounts:library',
-    iconSvg: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="5" r="3"/><path d="M2.5 14a5.5 5.5 0 0 1 11 0"/></svg>',
   },
   {
     id: 'device',

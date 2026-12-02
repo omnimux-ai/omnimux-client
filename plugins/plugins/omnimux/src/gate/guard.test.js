@@ -140,7 +140,7 @@ describe('GateGuard logic', () => {
         omnimux_accounts_list: true,
         omnimux_publish_create: true,
         omnimux_analytics_daily_metrics: true,
-        pibrowse_runtime_status: true,
+        social_runtime_status: true,
         tiktok_selection_query_rank: true,
       },
     })

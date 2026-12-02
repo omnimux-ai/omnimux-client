@@ -188,10 +188,12 @@ describe('live plugins (pack coverage)', () => {
     assert.ok(files.includes('src/http-routes.js'))
   })
 
-  it('omnimux-accounts Host entry is self-contained', () => {
-    const root = join(fixturesRoot, 'omnimux-accounts')
+  it('omnimux-social Host closure includes engine, publish, and risk modules', () => {
+    const root = join(fixturesRoot, 'omnimux-social')
     const { files, unresolved } = collectRelativeImportClosure(join(root, 'src/index.js'), root)
-    assert.deepEqual(files, ['src/index.js'])
+    assert.ok(files.includes('src/dispatcher.js'), files.join(','))
+    assert.ok(files.includes('src/risk/controller.js'), files.join(','))
+    assert.ok(files.includes('src/publish/orchestrator.js'), files.join(','))
     assert.deepEqual(unresolved, [])
   })
 })

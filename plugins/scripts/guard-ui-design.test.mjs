@@ -312,7 +312,7 @@ export function SafeComponent() {
       const testPaths = [
         'plugins/omnimux/src/client/App.test.tsx',
         'plugins/omnimux/src/client/Header.spec.jsx',
-        'plugins/omnimux-publish/src/client/AccountsSidebar.disconnect.test-mocks.jsx',
+        'plugins/omnimux-social/src/client/AccountsMatrixTab.test-mocks.jsx',
       ]
       for (const p of testPaths) {
         const payload = JSON.stringify({
