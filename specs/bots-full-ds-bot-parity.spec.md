@@ -86,7 +86,7 @@
 | M3 | `mentions.js` | `ds-bot/src/shared/mentions.js` | 纯 `@Name`/`@all` 跨端一致解析，原封复用 |
 | M3 | `room-message.js` | `ds-bot/src/host/room-message.js` | 三态零回声纯协议函数，原封复用 |
 | M3 | `group-replies.js` | `ds-bot/src/shared/group-replies.js` | 纯回复合并助手，原封复用 |
-| M3 | `goals-reducer.js` | `ds-bot/src/host/goals.js`（L1–458） | **§4(b) 抽取改造**：仅提取纯 Goal 状态机与归一化函数，剥离 `defineTool` 与宿主耦合逻辑 |
+| M3 | `goals-reducer.js` | `ds-bot/src/host/goals.js`（L1–458） | **§4(b) 抽取改造**：仅提取纯 Goal 状态机与归一化函数（L1–458），剥离 `defineTool`、`@deepseek-ai/*`、`./tools.js` 与 `install(rt)`（L460–952），内联并导出 `GOAL_IDLE_NUDGES = 2`、`GOAL_STAGE_REWORK_LIMIT = 4` 与代理对安全的 `headOf` 垫片，导出 `DUTY_*`/`NUDGE_LINE`/`RESUME_LINE` 等常量并将 `DS Bot`/`group_goal` 去品牌替换为 `OmniMux Bots`/`omnimux_bot_group_goal`，附 Apache-2.0 §4(b) 修改声明 |
 | M4 | `memory-entries.js` | `ds-bot/src/host/memory-entries.js` | 纯 Markdown 记忆解析与密钥过滤，原封复用 |
 | M4 | `memory-search.js` | `ds-bot/src/host/memory-search.js` | 纯 BM25 评分与索引构建，原封复用 |
 | M4 | `memory-pending.js` | `ds-bot/src/host/memory-pending.js` | 纯 `pending.json` WAL 校验，原封复用 |
