@@ -261,8 +261,8 @@ describe('omnimux-analytics UX overhaul (Issue #432)', () => {
       }
 
       assert.deepEqual(openedTabs, [
-        { tabId: 'omnimux-accounts:library' },
-        { tabId: 'omnimux-accounts:library' },
+        { tabId: 'omnimux-social:workbench' },
+        { tabId: 'omnimux-social:workbench' },
       ])
     } finally {
       globalThis.fetch = prevFetch

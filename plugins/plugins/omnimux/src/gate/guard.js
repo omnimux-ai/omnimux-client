@@ -14,10 +14,15 @@ if (release?.channel !== 'development' && release?.channel !== 'production') {
 }
 
 const ALPHA_TOOL_PREFIXES = Object.freeze(lifecycleEntries.flatMap(([, entry]) => entry.toolPrefixes))
+/** Hub-hosted social gateway tool prefixes that remain Alpha-gated in production even after plugin retirement. */
+const HUB_GATED_TOOL_PREFIXES = Object.freeze(['omnimux_accounts_', 'omnimux_publish_'])
 
 /** @param {string} toolName */
 export function isAlphaTool(toolName) {
-  return ALPHA_TOOL_PREFIXES.some(prefix => toolName.startsWith(prefix))
+  return (
+    ALPHA_TOOL_PREFIXES.some(prefix => toolName.startsWith(prefix))
+    || HUB_GATED_TOOL_PREFIXES.some(prefix => toolName.startsWith(prefix))
+  )
 }
 
 /**

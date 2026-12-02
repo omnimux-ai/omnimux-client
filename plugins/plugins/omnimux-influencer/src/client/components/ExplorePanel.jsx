@@ -1,6 +1,13 @@
 import { useMemo, useState } from 'react'
-import { Badge, Button, EmptyState, IconButton } from 'dsh-ui-kit'
-import { IconSparkle, IconTrash, IconVideoFilm } from '../icons.jsx'
+import { Button, EmptyState } from 'dsh-ui-kit'
+import { IconPlayFilled } from '../icons.jsx'
+
+function handleCardKeyDown(e, action) {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault()
+    action()
+  }
+}
 
 export function ExplorePanel({
   t,
@@ -9,149 +16,160 @@ export function ExplorePanel({
   localPresets = [],
   onSelectPreset,
   onSelectMotionExplore,
-  onApplyLocalPreset,
-  onDeleteLocalPreset,
-  onSwitchToMotion,
 }) {
-  const [subFilter, setSubFilter] = useState('all')
+  const [activeTab, setActiveTab] = useState('presets') // presets | motionPresets | community | local
   const presetItems = useMemo(() => presets?.items || [], [presets])
-  const motionItems = useMemo(
-    () => [
-      ...(motionExplore?.presets || []).map((item) => ({ ...item, sourceGroup: 'preset' })),
-      ...(motionExplore?.community || []).map((item) => ({ ...item, sourceGroup: 'community' })),
-    ],
-    [motionExplore],
-  )
+  const motionPresetItems = useMemo(() => motionExplore?.presets || [], [motionExplore])
+  const communityItems = useMemo(() => motionExplore?.community || [], [motionExplore])
+
+  const heroCards = useMemo(() => {
+    const heroIds = Array.isArray(motionExplore?.hero) ? motionExplore.hero : []
+    const byId = new Map(motionPresetItems.map((item) => [item.id, item]))
+    const picked = heroIds.map((id) => byId.get(id)).filter((item) => item?.thumbPath)
+    if (picked.length >= 5) {
+      return picked.slice(0, 5).map((item) => ({ id: item.id, src: item.thumbPath, title: t(item.title) }))
+    }
+    const fallback = presetItems
+      .filter((p) => p.preview?.path)
+      .slice(0, 5)
+      .map((p) => ({ id: p.id, src: p.preview.path, title: t(p.name) }))
+    return fallback
+  }, [motionExplore, motionPresetItems, presetItems, t])
+
+  const resolvedTab = activeTab === 'local' && localPresets.length === 0 ? 'presets' : activeTab
+
+  const tabOptions = [
+    { id: 'presets', label: t('AI Influencers') },
+    { id: 'motionPresets', label: t('Motion presets') },
+    { id: 'community', label: t('Community trends') },
+    ...(localPresets.length > 0 ? [{ id: 'local', label: t('Local presets') }] : []),
+  ]
+
+  const activeVideoItems = resolvedTab === 'community' ? communityItems : motionPresetItems
 
   return (
     <div className="inf-stack-md">
-      <section className="inf-hero">
-        <div>
-          <h2 className="inf-hero-title">{t('AI Influencers')}</h2>
-          <p className="inf-hero-desc">
-            {t('Build your AI influencer with the face, body, and style you want. Choose a motion preset and watch them perform it in a video ready to share.')}
-          </p>
+      <section className="inf-explore-hero">
+        {heroCards.length > 0 ? (
+          <div className="inf-hero-fan" aria-hidden="true">
+            {heroCards.map((card, idx) => (
+              <div key={card.id} className="inf-fan-card" data-fan-index={String(idx)}>
+                <img src={card.src} alt="" loading="lazy" />
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <h2 className="inf-hero-title">{t('Your influencer, your viral hit')}</h2>
+        <p className="inf-hero-desc">
+          {t('Build your AI influencer with the face, body, and style you want. Choose a motion preset and watch them perform it in a video ready to share.')}
+        </p>
+
+        <div className="inf-explore-tabs" role="tablist" aria-label={t('Explore')}>
+          {tabOptions.map((tab) => (
+            <Button
+              key={tab.id}
+              size="sm"
+              variant="ghost"
+              role="tab"
+              aria-selected={resolvedTab === tab.id}
+              className="inf-explore-pill"
+              data-active={resolvedTab === tab.id ? 'true' : 'false'}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </Button>
+          ))}
         </div>
-        <Button variant="primary" leadingIcon={<IconVideoFilm size={15} />} onClick={onSwitchToMotion}>
-          {t('Motion video')}
-        </Button>
       </section>
 
-      <div className="inf-chips-row">
-        {[
-          { id: 'all', label: t('All references') },
-          { id: 'presets', label: t('Character design') },
-          { id: 'motion', label: t('Motion video') },
-          ...(localPresets.length > 0 ? [{ id: 'local', label: t('Local presets') }] : []),
-        ].map((item) => (
-          <Button
-            key={item.id}
-            size="xs"
-            variant="outline"
-            className="inf-chip-btn"
-            data-active={subFilter === item.id ? 'true' : 'false'}
-            onClick={() => setSubFilter(item.id)}
-          >
-            {item.label}
-          </Button>
-        ))}
-      </div>
-
-      {/* Local User-Saved Presets */}
-      {(subFilter === 'all' || subFilter === 'local') && localPresets.length > 0 ? (
-        <section className="inf-stack-sm">
-          <div className="inf-row-between">
-            <span className="inf-section-label">{t('Local presets')}</span>
-            <Badge variant="neutral" size="sm">{localPresets.length}</Badge>
+      {resolvedTab === 'presets' ? (
+        presetItems.length > 0 ? (
+          <div className="inf-grid-cards" data-explore-grid="presets">
+            {presetItems.map((preset) => (
+              <div
+                key={preset.id}
+                role="button"
+                tabIndex={0}
+                className="inf-media-card"
+                data-kind="portrait"
+                aria-label={t(preset.name)}
+                onClick={() => onSelectPreset(preset)}
+                onKeyDown={(e) => handleCardKeyDown(e, () => onSelectPreset(preset))}
+              >
+                {preset.preview?.path ? (
+                  <img src={preset.preview.path} alt={t(preset.name)} loading="lazy" />
+                ) : null}
+              </div>
+            ))}
           </div>
-          <div className="inf-grid-cards">
-            {localPresets.map((lp) => (
-              <article key={lp.id} className="inf-card">
-                <div className="inf-card-media" onClick={() => onApplyLocalPreset(lp)}>
+        ) : (
+          <EmptyState title={t('No presets available')} description={t('Use sidebar traits to generate a new character')} />
+        )
+      ) : null}
+
+      {resolvedTab === 'motionPresets' || resolvedTab === 'community' ? (
+        activeVideoItems.length > 0 ? (
+          <div className="inf-grid-cards" data-explore-grid={resolvedTab}>
+            {activeVideoItems.map((item) => (
+              <div
+                key={item.id}
+                role="button"
+                tabIndex={0}
+                className="inf-media-card"
+                data-kind="video"
+                aria-label={t(item.title)}
+                onClick={() => onSelectMotionExplore(item)}
+                onKeyDown={(e) => handleCardKeyDown(e, () => onSelectMotionExplore(item))}
+              >
+                {item.thumbPath ? (
+                  <img src={item.thumbPath} alt={t(item.title)} loading="lazy" />
+                ) : null}
+                {item.durationSec ? (
+                  <span className="inf-video-dur-pill">{`${item.durationSec}s`}</span>
+                ) : null}
+                <span className="inf-play-circle" aria-hidden="true">
+                  <IconPlayFilled size={18} />
+                </span>
+                <div className="inf-card-scrim-foot">{t(item.title)}</div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <EmptyState title={t('No motion presets found')} description={t('Use sidebar traits to generate a new character')} />
+        )
+      ) : null}
+
+      {resolvedTab === 'local' ? (
+        localPresets.length > 0 ? (
+          <div className="inf-grid-cards" data-explore-grid="local">
+            {localPresets.map((lp) => {
+              const openLocalPreset = () => onSelectPreset({
+                ...lp,
+                isLocal: true,
+                preview: { path: lp.previewUrl },
+                sheet: { path: lp.previewUrl },
+              })
+              return (
+                <div
+                  key={lp.id}
+                  role="button"
+                  tabIndex={0}
+                  className="inf-media-card"
+                  data-kind="portrait"
+                  aria-label={lp.name}
+                  onClick={openLocalPreset}
+                  onKeyDown={(e) => handleCardKeyDown(e, openLocalPreset)}
+                >
+                  <span className="inf-local-pill">{t('Local')}</span>
                   {lp.previewUrl ? <img src={lp.previewUrl} alt={lp.name} loading="lazy" /> : null}
                 </div>
-                <div className="inf-card-foot">
-                  <div className="inf-card-title">{lp.name}</div>
-                  <div className="inf-card-actions">
-                    <Button size="xs" variant="secondary" onClick={() => onApplyLocalPreset(lp)}>
-                      {t('Apply')}
-                    </Button>
-                    <IconButton
-                      size="xs"
-                      variant="ghost"
-                      aria-label={t('Delete local preset')}
-                      onClick={() => onDeleteLocalPreset(lp.id)}
-                    >
-                      <IconTrash size={12} />
-                    </IconButton>
-                  </div>
-                </div>
-              </article>
-            ))}
+              )
+            })}
           </div>
-        </section>
-      ) : null}
-
-      {/* Character Presets */}
-      {(subFilter === 'all' || subFilter === 'presets') && presetItems.length > 0 ? (
-        <section className="inf-stack-sm">
-          <div className="inf-row-between">
-            <span className="inf-section-label">{t('Character design')}</span>
-            <Badge variant="neutral" size="sm">{presetItems.length}</Badge>
-          </div>
-          <div className="inf-grid-cards">
-            {presetItems.map((preset) => (
-              <article key={preset.id} className="inf-card">
-                <div className="inf-card-media" onClick={() => onSelectPreset(preset)}>
-                  {preset.preview?.path ? (
-                    <img src={preset.preview.path} alt={t(preset.name)} loading="lazy" />
-                  ) : null}
-                </div>
-                <div className="inf-card-foot">
-                  <div className="inf-card-title">{t(preset.name)}</div>
-                  <div className="inf-card-actions">
-                    <Button size="xs" variant="secondary" leadingIcon={<IconSparkle size={12} />} onClick={() => onSelectPreset(preset)}>
-                      {t('Preview')}
-                    </Button>
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {/* Motion Explore Presets */}
-      {(subFilter === 'all' || subFilter === 'motion') && motionItems.length > 0 ? (
-        <section className="inf-stack-sm">
-          <div className="inf-row-between">
-            <span className="inf-section-label">{t('Motion video')}</span>
-            <Badge variant="neutral" size="sm">{motionItems.length}</Badge>
-          </div>
-          <div className="inf-grid-cards">
-            {motionItems.map((item) => (
-              <article key={item.id} className="inf-card">
-                <div className="inf-card-media inf-card-media-video" onClick={() => onSelectMotionExplore(item)}>
-                  {item.thumbPath ? (
-                    <img src={item.thumbPath} alt={t(item.title)} loading="lazy" />
-                  ) : null}
-                </div>
-                <div className="inf-card-foot">
-                  <div className="inf-card-title">{t(item.title)}</div>
-                  <div className="inf-card-actions">
-                    <Button size="xs" variant="secondary" onClick={() => onSelectMotionExplore(item)}>
-                      {item.mode === 'replace' ? t('Object swap') : t('Motion transfer')}
-                    </Button>
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {presetItems.length === 0 && motionItems.length === 0 && localPresets.length === 0 ? (
-        <EmptyState title={t('No presets available')} description={t('Use sidebar traits to generate a new character')} />
+        ) : (
+          <EmptyState title={t('No local presets yet')} description={t('Use sidebar traits to generate a new character')} />
+        )
       ) : null}
     </div>
   )

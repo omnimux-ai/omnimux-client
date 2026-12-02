@@ -76,15 +76,6 @@ export const DESCRIBED_PLUGINS = [
     },
   },
   {
-    dir: 'omnimux-accounts',
-    category: 'core',
-    title: { en: 'Social Accounts', zh: '社交账号' },
-    description: {
-      en: 'Connect and manage social accounts across platforms and groups.',
-      zh: '连接和管理多平台社交账号，查看授权状态与分组。',
-    },
-  },
-  {
     dir: 'omnimux-analytics',
     category: 'feature',
     title: { en: 'Analytics', zh: '数据分析' },
@@ -127,15 +118,6 @@ export const DESCRIBED_PLUGINS = [
     description: {
       en: 'Manage physical and digital product specs, selling points, and media.',
       zh: '管理实物与数字商品的规格、卖点和素材，供创作调用。',
-    },
-  },
-  {
-    dir: 'omnimux-publish',
-    category: 'feature',
-    title: { en: 'Publishing', zh: '内容发布' },
-    description: {
-      en: 'Manage drafts, publish to multiple social accounts, and track status.',
-      zh: '管理发布草稿，向多个社交账号分发内容并追踪状态。',
     },
   },
   {

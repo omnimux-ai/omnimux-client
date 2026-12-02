@@ -11,11 +11,6 @@
       "license": "SEE LICENSE IN LICENSE",
       "upstream": []
     },
-    "omnimux-accounts": {
-      "class": "original",
-      "license": "SEE LICENSE IN LICENSE",
-      "upstream": []
-    },
     "omnimux-analytics": {
       "class": "original",
       "license": "SEE LICENSE IN LICENSE",
@@ -106,17 +101,7 @@
         }
       ]
     },
-    "omnimux-pibrowse": {
-      "class": "original",
-      "license": "SEE LICENSE IN LICENSE",
-      "upstream": []
-    },
     "omnimux-products": {
-      "class": "original",
-      "license": "SEE LICENSE IN LICENSE",
-      "upstream": []
-    },
-    "omnimux-publish": {
       "class": "original",
       "license": "SEE LICENSE IN LICENSE",
       "upstream": []

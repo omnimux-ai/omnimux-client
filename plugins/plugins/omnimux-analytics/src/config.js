@@ -11,7 +11,6 @@
  */
 
 export const DEFAULT_PLUGIN_MAP = Object.freeze({
-  accounts_: 'omnimux-accounts',
   analytics_: 'omnimux-analytics',
   assets_: 'omnimux-assets',
   browser_: 'omnimux-browser',
@@ -21,11 +20,9 @@ export const DEFAULT_PLUGIN_MAP = Object.freeze({
   display_file: 'omnimux-viewer',
   inspiration_: 'omnimux-inspiration',
   omnimux_: 'omnimux',
-  pibrowse_: 'omnimux-pibrowse',
   plaza_: 'omnimux-market',
   plugin_: 'omnimux-market',
   products_: 'omnimux-products',
-  publish_: 'omnimux-publish',
   skillhub: 'omnimux-market', // matches `skillhub` and `skillhub_*`
   social_: 'omnimux-social',
   tiktok_selection_: 'omnimux-tiktok-selection',

@@ -3,9 +3,26 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { loadBundledCatalog } from './parse.js'
 import { buildInstalledAppsView } from './view.js'
 import { createPluginDispatcher } from '../plugins/http-routes.js'
+
+function fixtureCatalog() {
+  return {
+    schema: 1,
+    generated_at: '2026-08-17T12:00:00Z',
+    min_hub: '0.1.0',
+    apps: [{
+      id: 'analytics',
+      title: '数据分析',
+      summary: '统计使用数据，查看社媒效果趋势。',
+      kind: /** @type {'official'} */ ('official'),
+      listed: true,
+      capabilities: ['official'],
+      client: true,
+      spec: { source: /** @type {'bundled'} */ ('bundled'), name: 'omnimux-analytics' },
+    }],
+  }
+}
 
 function writeProfile(home, bundles, versions = {}) {
   const profileDir = join(home, 'profiles', 'omnimux')
@@ -20,11 +37,11 @@ function writeProfile(home, bundles, versions = {}) {
   }
 }
 
-describe('official accounts row install state', () => {
+describe('official app row install state', () => {
   it('is available, installed, then available again after remove', () => {
     const home = mkdtempSync(join(tmpdir(), 'omnimux-apps-accept-'))
     try {
-      const catalog = loadBundledCatalog()
+      const catalog = fixtureCatalog()
       writeProfile(home, ['omnimux'])
       const before = buildInstalledAppsView({
         catalog,
@@ -32,14 +49,14 @@ describe('official accounts row install state', () => {
         profile: 'omnimux',
         env: { DSH_HOME: home },
       })
-      assert.equal(before.apps[0].id, 'accounts')
+      assert.equal(before.apps[0].id, 'analytics')
       assert.equal(before.apps[0].state, 'available')
-      assert.equal(before.apps[0].install_spec, 'omnimux-accounts')
+      assert.equal(before.apps[0].install_spec, 'omnimux-analytics')
 
       writeProfile(
         home,
-        ['omnimux', 'omnimux-accounts'],
-        { 'omnimux-accounts': '0.1.0' },
+        ['omnimux', 'omnimux-analytics'],
+        { 'omnimux-analytics': '0.2.2' },
       )
       const installed = buildInstalledAppsView({
         catalog,
@@ -74,8 +91,8 @@ describe('official accounts row install state', () => {
         if (args.includes('add')) {
           writeProfile(
             home,
-            ['omnimux', 'omnimux-accounts'],
-            { 'omnimux-accounts': '0.1.0' },
+            ['omnimux', 'omnimux-analytics'],
+            { 'omnimux-analytics': '0.2.2' },
           )
         } else {
           writeProfile(home, ['omnimux'])
@@ -88,20 +105,20 @@ describe('official accounts row install state', () => {
         method: 'POST',
         url: '/omnimux/plugins',
         origin: 'http://127.0.0.1:8787',
-        body: { spec: 'omnimux-accounts' },
+        body: { spec: 'omnimux-analytics' },
       })
       assert.equal(added.status, 200)
-      assert.equal(added.body.plugins.some((row) => row.name === 'omnimux-accounts'), true)
+      assert.equal(added.body.plugins.some((row) => row.name === 'omnimux-analytics'), true)
       const removed = dispatcher.dispatch({
         method: 'DELETE',
-        url: '/omnimux/plugins/omnimux-accounts',
+        url: '/omnimux/plugins/omnimux-analytics',
         origin: 'http://127.0.0.1:8787',
       })
       assert.equal(removed.status, 200)
-      assert.equal(removed.body.plugins.some((row) => row.name === 'omnimux-accounts'), false)
+      assert.equal(removed.body.plugins.some((row) => row.name === 'omnimux-analytics'), false)
       assert.deepEqual(seen, [
-        ['--profile', 'omnimux', 'add', 'omnimux-accounts'],
-        ['--profile', 'omnimux', 'remove', 'omnimux-accounts'],
+        ['--profile', 'omnimux', 'add', 'omnimux-analytics'],
+        ['--profile', 'omnimux', 'remove', 'omnimux-analytics'],
       ])
     } finally {
       rmSync(home, { recursive: true, force: true })

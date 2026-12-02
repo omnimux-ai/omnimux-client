@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Button, Tabs } from 'dsh-ui-kit'
+import { Badge, Button, IconButton, Tabs } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { injectInfluencerStyles } from './styles.js'
-import { INFLUENCER_TAB_ID } from './sidebar-entry.js'
 import { useBuilder } from './hooks/useBuilder.js'
 import { useMotion } from './hooks/useMotion.js'
 import { BuilderPanel } from './components/BuilderPanel.jsx'
@@ -21,8 +20,17 @@ import {
   ReferencePickerModal,
 } from './components/Dialogs.jsx'
 import { parseTaskMeta } from './domain/history-helpers.js'
+import { IconAlert, IconClose } from './icons.jsx'
 
 const EMPTY_TAXONOMY = { tier_group: { options: [] }, categories: [], prompt_map: {} }
+
+function formatT(t, key, vars = {}) {
+  let out = String(t(key) || key)
+  for (const [k, v] of Object.entries(vars)) {
+    out = out.replaceAll(`{{${k}}}`, String(v))
+  }
+  return out
+}
 
 function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -33,7 +41,7 @@ function readFileAsDataUrl(file) {
   })
 }
 
-export function InfluencerStage({ t, stage, store, visible = true }) {
+export function InfluencerStage({ t, store, visible = true }) {
   useEffect(() => {
     injectInfluencerStyles()
   }, [])
@@ -103,7 +111,10 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
   }, [visible, loadOverview])
 
   const taxonomy = overview?.taxonomy || EMPTY_TAXONOMY
-  const builder = useBuilder({ taxonomy })
+  const handleTierTrimmed = useCallback((count) => {
+    notify(formatT(t, '{{n}} picks not visible in this tier were removed', { n: count }), false)
+  }, [notify, t])
+  const builder = useBuilder({ taxonomy, onTierTrimmed: handleTierTrimmed })
   const motion = useMotion({
     motionRole: overview?.modelConfig?.roles?.motionVideo,
     visualStyles: overview?.visualStyles || [],
@@ -119,8 +130,8 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
         loadOverview()
       }),
       events.subscribe('influencer:recreate-progress', (payload) => {
-        const stage = payload?.stage ?? payload?.payload?.stage
-        if (stage) setRecreateStage(stage)
+        const nextStage = payload?.stage ?? payload?.payload?.stage
+        if (nextStage) setRecreateStage(nextStage)
       }),
       events.subscribe('omnimux:model-catalog-updated', () => {
         loadOverview()
@@ -259,6 +270,24 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
     }
   }
 
+  const handleRegenerateVideo = async (task) => {
+    const meta = parseTaskMeta(task)
+    const targetMode = ['motion', 'replace', 'recreate'].includes(task.kind) ? task.kind : 'motion'
+    const rawDuration = meta.duration_sec ?? meta.duration
+    const durationNum = rawDuration === undefined || rawDuration === null || rawDuration === '' ? NaN : Number(rawDuration)
+    motion.applyModeDraft(targetMode, {
+      prompt: task.prompt || meta.prompt || '',
+      aspectRatio: meta.aspect_ratio || motion.effectiveParams.aspectRatio,
+      resolution: meta.resolution || motion.effectiveParams.resolution,
+      ...(Number.isFinite(durationNum) ? { durationSec: durationNum } : {}),
+      ...(typeof meta.sound === 'boolean' ? { sound: meta.sound } : {}),
+      ...(Array.isArray(meta.subject_image_urls) ? { characterUrls: meta.subject_image_urls } : {}),
+      ...(targetMode !== 'recreate' && typeof meta.video_url === 'string' ? { videoUrl: meta.video_url } : {}),
+    })
+    setSurface('motion')
+    setMobilePane('sidebar')
+  }
+
   const handleModelUpdate = async (role, modelId, groupId) => {
     setBusyModelSave(true)
     try {
@@ -320,6 +349,7 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
   const handleSaveToAssetLibrary = async (task) => {
     try {
       await api.saveToAssetLibrary({ taskId: task.task_id })
+      notify(t('Saved to asset library'), false)
     } catch (err) {
       notify(err?.message || t('Request failed'), true)
     }
@@ -338,6 +368,7 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
       })
       if (res?.preset) {
         setOverview((prev) => (prev ? { ...prev, localPresets: [res.preset, ...(prev.localPresets || [])] } : prev))
+        notify(t('Saved as local preset'), false)
       }
     } catch (err) {
       notify(err?.message || t('Request failed'), true)
@@ -348,6 +379,7 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
     try {
       await api.deleteLocalPreset(id)
       setOverview((prev) => (prev ? { ...prev, localPresets: (prev.localPresets || []).filter((p) => p.id !== id) } : prev))
+      notify(t('Local preset removed'), false)
     } catch (err) {
       notify(err?.message || t('Request failed'), true)
     }
@@ -376,23 +408,17 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
     }
   }
 
-  const handleCloseStage = () => {
-    const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
-    if (wb && typeof wb.closeTab === 'function') wb.closeTab(INFLUENCER_TAB_ID)
-    else stage?.set?.(false)
-  }
-
   if (!everOpened && !visible) return null
 
   const delistedCount = Object.values(overview?.modelConfig?.roles || {}).filter((r) => r.status === 'delisted').length
+  const auth = overview?.auth
+  const authSignedIn = Boolean(auth?.logged_in ?? auth?.authenticated)
 
   const tabItems = [
     { id: 'explore', label: t('Explore') },
     { id: 'history', label: t('History'), badge: tasks.filter((x) => !x.parent_task_id).length || undefined },
     { id: 'models', label: t('Model settings'), badge: delistedCount > 0 ? '!' : undefined },
   ]
-
-  if (!everOpened) return null
 
   return (
     <div
@@ -407,9 +433,9 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
             <span className="inf-side-eyebrow">{t('Create your own character')}</span>
             <div className="inf-side-heading-row">
               <h2 className="inf-side-heading">{t('Character studio')}</h2>
-              <Badge variant={Boolean(overview?.auth?.logged_in ?? overview?.auth?.authenticated) ? 'success' : 'warning'} size="sm">
-                {Boolean(overview?.auth?.logged_in ?? overview?.auth?.authenticated) ? t('Hub signed in') : t('Hub not signed in')}
-              </Badge>
+              {auth && !authSignedIn ? (
+                <Badge variant="warning" size="sm">{t('Hub not signed in')}</Badge>
+              ) : null}
             </div>
             <div className="inf-seg" role="radiogroup" aria-label={t('Creation mode')}>
               <Button
@@ -467,14 +493,12 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
         <main className="inf-main">
           <div className="inf-tabs-bar omx-stage-sticky">
             <Tabs
-              variant="underline"
+              variant="pill"
+              size="sm"
               items={tabItems}
               activeId={rightTab}
               onChange={(id) => setRightTab(id)}
             />
-            <div className="inf-tabs-status">
-              <Button size="sm" variant="ghost" onClick={handleCloseStage}>{t('Close')}</Button>
-            </div>
           </div>
 
           <div className="inf-main-scroll">
@@ -486,12 +510,6 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
                 localPresets={overview?.localPresets || []}
                 onSelectPreset={(preset) => setPresetModal(preset)}
                 onSelectMotionExplore={(item) => setMotionPresetModal(item)}
-                onApplyLocalPreset={(lp) => {
-                  builder.applyPreset(lp)
-                  setSurface('design')
-                }}
-                onDeleteLocalPreset={handleDeleteLocalPreset}
-                onSwitchToMotion={() => setSurface('motion')}
               />
             ) : null}
 
@@ -507,8 +525,6 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
                   setSurface('motion')
                   setMobilePane('sidebar')
                 }}
-                onSaveToAssetLibrary={handleSaveToAssetLibrary}
-                onSaveLocalPreset={handleSaveLocalPreset}
                 onDeleteTask={(id) => setDeleteTargetId(id)}
                 onRetryTask={handleRetryTask}
               />
@@ -528,25 +544,16 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
           </div>
         </main>
 
-        {/* Responsive Mobile Bottom Nav (<768px) */}
+        {/* Responsive 4-Tab Mobile Bottom Nav (<768px) */}
         <nav className="inf-mobile-nav" aria-label={t('Navigation')}>
           <Button
             size="sm"
             variant="ghost"
             className="inf-mobile-btn"
-            data-active={mobilePane === 'sidebar' && surface === 'design' ? 'true' : 'false'}
-            onClick={() => { setSurface('design'); setMobilePane('sidebar') }}
+            data-active={mobilePane === 'sidebar' ? 'true' : 'false'}
+            onClick={() => setMobilePane('sidebar')}
           >
-            {t('Character design')}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="inf-mobile-btn"
-            data-active={mobilePane === 'sidebar' && surface === 'motion' ? 'true' : 'false'}
-            onClick={() => { setSurface('motion'); setMobilePane('sidebar') }}
-          >
-            {t('Motion video')}
+            {t('Create')}
           </Button>
           <Button
             size="sm"
@@ -600,7 +607,9 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
         onUseInMotion={(url) => {
           motion.addCharacterUrl(url)
           setSurface('motion')
+          setMobilePane('sidebar')
         }}
+        onRegenerate={handleRegenerateVideo}
         onSaveToAssetLibrary={handleSaveToAssetLibrary}
         onSaveLocalPreset={handleSaveLocalPreset}
         onDeleteTask={(id) => setDeleteTargetId(id)}
@@ -609,13 +618,16 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
 
       <PresetPreviewDialog
         t={t}
+        taxonomy={taxonomy}
         open={Boolean(presetModal)}
         preset={presetModal}
         onClose={() => setPresetModal(null)}
         onApply={(preset) => {
           builder.applyPreset(preset)
           setSurface('design')
+          setMobilePane('sidebar')
         }}
+        onRemoveLocal={handleDeleteLocalPreset}
       />
 
       <MotionPresetDialog
@@ -626,10 +638,12 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
         onApplyMotion={(item) => {
           motion.applyMotionPreset(item)
           setSurface('motion')
+          setMobilePane('sidebar')
         }}
         onApplyRecreate={(item) => {
           motion.applyRecreatePreset(item)
           setSurface('motion')
+          setMobilePane('sidebar')
         }}
       />
 
@@ -653,6 +667,7 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
         onUseInMotion={(url) => {
           motion.addCharacterUrl(url)
           setSurface('motion')
+          setMobilePane('sidebar')
         }}
         onSaveToAssetLibrary={handleSaveToAssetLibrary}
       />
@@ -674,7 +689,11 @@ export function InfluencerStage({ t, stage, store, visible = true }) {
 
       {toast ? (
         <div className="inf-toast" role="status" data-error={toast.isError ? 'true' : 'false'}>
-          {toast.message}
+          <IconAlert size={14} />
+          <span>{toast.message}</span>
+          <IconButton size="xs" variant="ghost" aria-label={t('Close')} onClick={() => setToast(null)}>
+            <IconClose size={11} />
+          </IconButton>
         </div>
       ) : null}
     </div>

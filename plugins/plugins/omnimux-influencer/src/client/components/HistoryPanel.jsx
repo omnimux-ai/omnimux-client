@@ -9,10 +9,17 @@ import {
   partitionTasks,
   taskKey,
 } from '../domain/history-helpers.js'
-import { IconBookmark, IconGrid, IconHistory, IconTrash, IconVideoFilm } from '../icons.jsx'
+import { IconGrid, IconHistory, IconPlayFilled, IconTrash, IconVideoFilm } from '../icons.jsx'
 
 function isVideoTask(task) {
   return ['motion', 'replace', 'recreate'].includes(task?.kind)
+}
+
+function handleCardKeyDown(e, action) {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault()
+    action()
+  }
 }
 
 export function HistoryPanel({
@@ -22,8 +29,6 @@ export function HistoryPanel({
   onOpenMultiView,
   onGenerateMultiView,
   onUseInMotion,
-  onSaveToAssetLibrary,
-  onSaveLocalPreset,
   onDeleteTask,
   onRetryTask,
 }) {
@@ -40,7 +45,7 @@ export function HistoryPanel({
   }
 
   return (
-    <div className="inf-grid-cards">
+    <div className="inf-grid-cards" data-history-grid="true">
       {roots.map((task) => {
         const key = taskKey(task)
         const childMv = childByParent.get(key)
@@ -53,105 +58,119 @@ export function HistoryPanel({
         const canMv = canDeriveMultiView(task)
 
         return (
-          <article key={key} className="inf-card">
-            <div
-              className={video ? 'inf-card-media inf-card-media-video' : 'inf-card-media'}
-              onClick={() => onOpenPreview(task, childMv)}
-            >
-              {task.outputUrl ? (
-                video ? (
-                  <video src={task.outputUrl} muted playsInline preload="metadata" />
-                ) : (
-                  <img src={task.outputUrl} alt={meta.brief || task.prompt || t('Character')} loading="lazy" />
-                )
-              ) : null}
+          <div
+            key={key}
+            role="button"
+            tabIndex={0}
+            className="inf-media-card"
+            data-kind="history"
+            data-task-id={key}
+            aria-label={meta.brief || task.prompt?.slice(0, 48) || key}
+            onClick={() => onOpenPreview(task, childMv)}
+            onKeyDown={(e) => handleCardKeyDown(e, () => onOpenPreview(task, childMv))}
+          >
+            {task.outputUrl ? (
+              video ? (
+                <video src={task.outputUrl} muted playsInline preload="metadata" />
+              ) : (
+                <img src={task.outputUrl} alt={meta.brief || task.prompt || t('Character')} loading="lazy" />
+              )
+            ) : null}
 
-              {!terminal ? (
-                <div className="inf-card-status-overlay">
-                  <Badge variant="info" size="sm">{t(task.status || 'RUNNING')}</Badge>
-                  <span>{task.progress || '10%'}</span>
-                </div>
-              ) : !done ? (
-                <div className="inf-card-status-overlay">
-                  <Badge variant="error" size="sm">{t('Failed')}</Badge>
+            {video && done ? (
+              <span className="inf-play-circle" aria-hidden="true">
+                <IconPlayFilled size={18} />
+              </span>
+            ) : null}
+
+            {!terminal ? (
+              <div className="inf-card-status-overlay">
+                <Badge variant="info" size="sm">{t(task.status || 'RUNNING')}</Badge>
+                <span>{task.progress || '10%'}</span>
+              </div>
+            ) : !done ? (
+              <div className="inf-card-status-overlay">
+                <Badge variant="error" size="sm">{t('Failed')}</Badge>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onRetryTask(key)
+                  }}
+                >
+                  {t('Retry')}
+                </Button>
+              </div>
+            ) : null}
+
+            {/* Embedded 1:1 Multi-View Corner Tile */}
+            {mvState !== 'absent' ? (
+              <Button
+                variant="ghost"
+                className="inf-mv-tile"
+                aria-label={t('View multi-view')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onOpenMultiView(task, childMv)
+                }}
+              >
+                {mvState === 'ready' && childMv?.outputUrl ? (
+                  <img src={childMv.outputUrl} alt="" loading="lazy" />
+                ) : mvState === 'failed' ? (
+                  <Badge variant="error" size="sm">!</Badge>
+                ) : (
+                  <span className="inf-mv-pct">{mvPct}%</span>
+                )}
+              </Button>
+            ) : null}
+
+            {/* Clean Hover/Focus Overlay Actions (keeps rest state sleek like cloud) */}
+            <div className="inf-card-hover-bar">
+              <span className="inf-row-wrap">
+                {done && !video && task.outputUrl ? (
                   <Button
                     size="xs"
                     variant="secondary"
+                    className="inf-hover-act-btn"
+                    leadingIcon={<IconVideoFilm size={12} />}
                     onClick={(e) => {
                       e.stopPropagation()
-                      onRetryTask(key)
+                      onUseInMotion(task.outputUrl)
                     }}
                   >
-                    {t('Retry')}
+                    {t('Turn to motion')}
                   </Button>
-                </div>
-              ) : null}
-
-              {/* Embedded 1:1 Multi-View Corner Tile */}
-              {mvState !== 'absent' ? (
-                <Button
-                  variant="ghost"
-                  className="inf-mv-tile"
-                  aria-label={t('View multi-view')}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onOpenMultiView(task, childMv)
-                  }}
-                >
-                  {mvState === 'ready' && childMv?.outputUrl ? (
-                    <img src={childMv.outputUrl} alt="" loading="lazy" />
-                  ) : mvState === 'failed' ? (
-                    <Badge variant="error" size="sm">!</Badge>
-                  ) : (
-                    <span className="inf-mv-pct">{mvPct}%</span>
-                  )}
-                </Button>
-              ) : null}
+                ) : null}
+                {done && !video && canMv && mvState === 'absent' ? (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    className="inf-hover-act-btn"
+                    leadingIcon={<IconGrid size={12} />}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onGenerateMultiView(key)
+                    }}
+                  >
+                    {t('Multi-view')}
+                  </Button>
+                ) : null}
+              </span>
+              <IconButton
+                size="xs"
+                variant="secondary"
+                className="inf-hover-act-btn"
+                aria-label={t('Delete')}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onDeleteTask(key)
+                }}
+              >
+                <IconTrash size={12} />
+              </IconButton>
             </div>
-
-            <div className="inf-card-foot">
-              <div className="inf-card-title">
-                {meta.brief || task.prompt?.slice(0, 48) || key}
-              </div>
-              <div className="inf-row-between">
-                <Badge variant="neutral" size="sm">{task.model || task.kind}</Badge>
-                <IconButton
-                  size="xs"
-                  variant="ghost"
-                  aria-label={t('Delete')}
-                  onClick={() => onDeleteTask(key)}
-                >
-                  <IconTrash size={12} />
-                </IconButton>
-              </div>
-              {done ? (
-                <div className="inf-card-actions">
-                  {!video ? (
-                    <>
-                      <Button size="xs" variant="secondary" leadingIcon={<IconVideoFilm size={12} />} onClick={() => onUseInMotion(task.outputUrl)}>
-                        {t('Motion video')}
-                      </Button>
-                      {canMv && mvState === 'absent' ? (
-                        <Button size="xs" variant="outline" leadingIcon={<IconGrid size={12} />} onClick={() => onGenerateMultiView(key)}>
-                          {t('Multi-view')}
-                        </Button>
-                      ) : null}
-                      <Button size="xs" variant="ghost" leadingIcon={<IconBookmark size={12} />} onClick={() => onSaveToAssetLibrary(task)}>
-                        {t('Save to asset library')}
-                      </Button>
-                      <Button size="xs" variant="ghost" onClick={() => onSaveLocalPreset(task)}>
-                        {t('Save as local preset')}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button size="xs" variant="secondary" onClick={() => onOpenPreview(task, childMv)}>
-                      {t('Preview')}
-                    </Button>
-                  )}
-                </div>
-              ) : null}
-            </div>
-          </article>
+          </div>
         )
       })}
     </div>

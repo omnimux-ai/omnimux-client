@@ -25,15 +25,20 @@ test('AC-1: 分类筛选胶囊选中态必须声明加粗字重 (font-weight: 70
 });
 
 test('AC-2: 下拉选择器触发器与选项文案必须遵守黄金契约，消灭「全部平台」拼接', () => {
-  const accountsFilterBarPath = path.join(root, 'plugins/omnimux-accounts/src/client/FilterBar.jsx');
-  const accountsFilterBar = fs.readFileSync(accountsFilterBarPath, 'utf-8');
+  const socialMatrixPath = path.join(root, 'plugins/omnimux-social/src/client/AccountsMatrixTab.jsx');
+  const socialMatrix = fs.readFileSync(socialMatrixPath, 'utf-8');
   assert.ok(
-    !accountsFilterBar.includes("${t('platform')} · ${t('all')}"),
-    '账号中心 FilterBar 不应拼接「平台 · 全部」'
+    !socialMatrix.includes("t('filterAll')} ·"),
+    '社媒运营 AccountsMatrixTab 不应拼接「全部 · ...」'
   );
   assert.ok(
-    accountsFilterBar.includes("label: t('all')"),
-    '账号中心 FilterBar 首项必须为「全部」'
+    socialMatrix.includes("label: t('filterAll')"),
+    '社媒运营 AccountsMatrixTab 筛选项首项必须为 filterAll'
+  );
+  const socialLocales = fs.readFileSync(path.join(root, 'plugins/omnimux-social/src/client/locales.js'), 'utf-8');
+  assert.ok(
+    socialLocales.includes("filterAll: '全部',"),
+    '社媒运营 locales 中 filterAll 必须为「全部」'
   );
 
   const inspirationLocalesPath = path.join(root, 'plugins/omnimux-inspiration/src/client/locales.js');
