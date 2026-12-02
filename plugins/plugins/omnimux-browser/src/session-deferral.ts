@@ -23,10 +23,20 @@ import { isRecord } from './host-api.ts'
 /** Provisional entries older than this are dropped on the next create. */
 const PROVISIONAL_TTL_MS = 30 * 60_000
 
+interface ModelSelection {
+  provider: string
+  model: string
+  reasoningEffort?: string
+}
+
 interface ProvisionalEntry {
   /** The original create payload, replayed at materialization (keeps cwd/workspaceId). */
   payload: Record<string, unknown>
   createdAt: number
+  /** Keep failed model selections retryable after the Host Session was created. */
+  materialized?: boolean
+  /** Composer switch chosen before the session exists on the Host. */
+  selection?: ModelSelection
 }
 
 /** On-demand materialization seam for sessions this wrapper minted provisionally. */
@@ -70,7 +80,7 @@ export function createSessionDeferral(
   const prune = (): void => {
     const cutoff = Date.now() - PROVISIONAL_TTL_MS
     for (const [id, entry] of provisional) {
-      if (entry.createdAt < cutoff) provisional.delete(id)
+      if (entry.createdAt < cutoff && !entry.materialized && !materializing.has(id)) provisional.delete(id)
     }
   }
 
@@ -78,8 +88,9 @@ export function createSessionDeferral(
     typeof payload.sessionId === 'string' ? payload.sessionId : `session-${crypto.randomUUID()}`
 
   /**
-   * Replay one provisional create. Concurrent callers share a single admission,
-   * so a pin and the prompt that follows it cannot create the session twice.
+   * Replay one provisional create and any pending model selection. Concurrent
+   * callers share a single admission, so a pin and the prompt that follows it
+   * cannot create the session twice.
    */
   const materializeEntry = (
     sessionId: string,
@@ -88,12 +99,31 @@ export function createSessionDeferral(
   ): Promise<HostRpcResult> => {
     const existing = materializing.get(sessionId)
     if (existing !== undefined) return existing
-    const pending = api.call({
-      rpcId: crypto.randomUUID(),
-      method: 'session.create',
-      payload: { ...entry.payload, sessionId },
-      signal,
-    })
+    const pending = (async (): Promise<HostRpcResult> => {
+      if (!entry.materialized) {
+        const created = await api.call({
+          rpcId: crypto.randomUUID(),
+          method: 'session.create',
+          payload: { ...entry.payload, sessionId },
+          signal,
+        })
+        if (!created.ok) return created
+        entry.materialized = true
+      }
+      while (entry.selection !== undefined) {
+        const selection = entry.selection
+        const selected = await api.call({
+          rpcId: crypto.randomUUID(),
+          method: 'session.selectModel',
+          payload: { sessionId, ...selection },
+          signal,
+        })
+        if (!selected.ok) return selected
+        if (entry.selection === selection) delete entry.selection
+      }
+      provisional.delete(sessionId)
+      return { ok: true, value: { sessionId } }
+    })()
     materializing.set(sessionId, pending)
     void pending.then(
       () => { materializing.delete(sessionId) },
@@ -109,7 +139,6 @@ export function createSessionDeferral(
     if (!created.ok) {
       throw new Error(`browser bridge: could not materialize session ${sessionId}: ${created.error.message}`)
     }
-    provisional.delete(sessionId)
   }
 
   const wrapped: BrowserHostApi = {
@@ -125,7 +154,8 @@ export function createSessionDeferral(
       }
       if (call.method === 'session.history') {
         const sessionId = sessionIdOf(call.payload)
-        if (sessionId === undefined || !provisional.has(sessionId)) return api.call(call)
+        const entry = sessionId === undefined ? undefined : provisional.get(sessionId)
+        if (sessionId === undefined || entry === undefined || entry.materialized) return api.call(call)
         return {
           ok: true,
           value: {
@@ -138,15 +168,38 @@ export function createSessionDeferral(
           },
         }
       }
+      if (call.method === 'session.selectModel') {
+        const sessionId = sessionIdOf(call.payload)
+        if (sessionId === undefined || !provisional.has(sessionId)) return api.call(call)
+        const entry = provisional.get(sessionId)!
+        const selected = selectionOf(call.payload)
+        if (selected === undefined) {
+          return {
+            ok: false,
+            error: {
+              code: 'bad-request',
+              message: 'session.selectModel requires provider and model',
+              details: {},
+            },
+          }
+        }
+        entry.selection = selected
+        return { ok: true, value: { selected: { ...selected } } }
+      }
       if (call.method !== 'session.prompt') return api.call(call)
       const sessionId = sessionIdOf(call.payload)
       if (sessionId === undefined) return api.call(call)
       const entry = provisional.get(sessionId)
       if (entry === undefined) return api.call(call)
+      if (!entry.materialized && isRecord(call.payload) && Array.isArray(call.payload.content) && call.payload.content.length === 0) {
+        return {
+          ok: false,
+          error: { code: 'provisional-session', message: 'this session has no generation to continue', details: {} },
+        }
+      }
       // The prompt path and the on-demand seam share one replay.
       const created = await materializeEntry(sessionId, entry, call.signal)
       if (!created.ok) return created
-      provisional.delete(sessionId)
       return api.call(call)
     },
     events: signal => api.events(signal),
@@ -182,4 +235,19 @@ export function withSessionDeferral(
 function sessionIdOf(payload: unknown): string | undefined {
   if (!isRecord(payload)) return undefined
   return typeof payload.sessionId === 'string' ? payload.sessionId : undefined
+}
+
+function selectionOf(payload: unknown): ModelSelection | undefined {
+  if (!isRecord(payload)) return undefined
+  const provider = typeof payload.provider === 'string' ? payload.provider.trim() : ''
+  const model = typeof payload.model === 'string' ? payload.model.trim() : ''
+  if (provider === '' || model === '') return undefined
+  const reasoningEffort = typeof payload.reasoningEffort === 'string' && payload.reasoningEffort.trim() !== ''
+    ? payload.reasoningEffort.trim()
+    : undefined
+  return {
+    provider,
+    model,
+    ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+  }
 }

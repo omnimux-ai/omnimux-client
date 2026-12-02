@@ -17,7 +17,7 @@
 ## 证伪方式
 
 1. 在修改 `reference-navigation.js` 前先行更新 `context-injector.test.js` 与 `reference-navigation.test.js` 断言，运行 `node --test` 在修复前 2 项新增/更新用例失败；应用修复后 18/18 全绿，且 `omnimux-inspiration/src/tools.test.js` 验证 `inspiration_create` 描述命中 `video_analyze` 并排除 `video_breakdown_analyze`。
-2. `omnimux-inspiration/src/resolve-local-video.test.js`、`omnimux-assets/src/resolve-local-video.test.js` 与 `omnimux-video/src/understand/understand.test.js` 验证：`@inspiration/...` 与 `@asset/...` 无域服务或遇 `..`/符号链接/越权路径时 fail-closed 拒绝，接入域服务后 `video_analyze` 与 `video_reverse_prompt` 将其真实解析为受管绝对路径并送入 `headlessSkill.run`。
+2. `omnimux-inspiration/src/resolve-local-video.test.js`、`omnimux-assets/src/resolve-local-video.test.js` 与 `omnimux-video/src/understand/virtual-reference.test.js` 验证：`@inspiration/...` 与 `@asset/...` 无域服务或遇 `..`/符号链接/越权路径时 fail-closed 拒绝，接入域服务后 `video_analyze` 与 `video_reverse_prompt` 将其真实解析为受管绝对路径并送入 `headlessSkill.run`。
 3. 发行前在 `app/` 执行 `plugin-tiers.mjs --check`、`test:release-guards`、`next-profile-upgrade.spec.ts` 及临时目录 `build-plugin-index.mjs` + `verify-plugin-index.mjs` 预演，确认 8 个已描述 `preview` 插件（含 `omnimux-video@0.1.2`）索引完整。
 
 ## 实施范围

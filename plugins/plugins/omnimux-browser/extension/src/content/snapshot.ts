@@ -10,7 +10,7 @@
  * @module
  */
 
-import { accessibleName, collectInteractive, isInViewport, mainText, pageText, truncate } from './extract.ts'
+import { accessibleName, collectInteractive, isInViewport, isVisible, mainText, pageText, truncate } from './extract.ts'
 import { ElementIds } from './ids.ts'
 import { isSensitiveField, maskValue } from './privacy.ts'
 
@@ -101,12 +101,39 @@ function hrefHeadline(href: string): string {
   }
 }
 
+/** Whether no ancestor hides the subtree by opacity. */
+function ancestorsRendered(el: Element): boolean {
+  for (let node = el.parentElement; node !== null; node = node.parentElement) {
+    if (getComputedStyle(node).opacity === '0') return false
+  }
+  return true
+}
+
+/** Memoized predicate testing whether a modal dialog element is open and visible. */
+function openDialogTest(): (dialog: Element) => boolean {
+  const seen = new Map<Element, boolean>()
+  return (dialog) => {
+    let open = seen.get(dialog)
+    if (open === undefined) {
+      open = isVisible(dialog) && ancestorsRendered(dialog)
+      seen.set(dialog, open)
+    }
+    return open
+  }
+}
+
+/** The open modal surface an element belongs to, if any. */
+function openDialogOf(el: Element, isOpen: (dialog: Element) => boolean): Element | null {
+  const dialog = el.closest('[role="dialog"], [aria-modal="true"]')
+  return dialog !== null && isOpen(dialog) ? dialog : null
+}
+
 /**
  * Build a snapshot of the current page.
  *
- * Reconciles the stable id registry, collects the inventory (viewport-first,
- * capped), extracts main content (budgeted), and — in delta mode — diffs
- * against the previous snapshot.
+ * Reconciles the stable id registry, collects the inventory (dialog-first,
+ * then viewport-first, capped), extracts main content (budgeted), and — in
+ * delta mode — diffs against the previous snapshot.
  *
  * @param ids - the stable id registry (one per content-script lifetime).
  * @param options - delta flag, region selector, and negotiated budgets.
@@ -120,10 +147,16 @@ export function buildSnapshot(ids: ElementIds, options: SnapshotOptions, last: S
   // first snapshot on a fresh document always adds everything.
   const reindexed = last !== null && added + removed > elements.length * 0.5
 
-  // Measure viewport membership once. Calling getBoundingClientRect from a
-  // sort comparator forces repeated layout reads on large pages.
-  const elementViews = elements.map((element) => ({ element, inViewport: isInViewport(element) }))
-  const ordered = [...elementViews].sort((a, b) => Number(b.inViewport) - Number(a.inViewport))
+  // Measure viewport and dialog membership once. Calling getBoundingClientRect
+  // from a sort comparator forces repeated layout reads on large pages.
+  const isOpenDialog = openDialogTest()
+  const elementViews = elements.map((element) => ({
+    element,
+    inViewport: isInViewport(element),
+    inDialog: openDialogOf(element, isOpenDialog) !== null,
+  }))
+  const ordered = [...elementViews].sort((a, b) =>
+    Number(b.inDialog) - Number(a.inDialog) || Number(b.inViewport) - Number(a.inViewport))
   const names = new Map<Element, string>()
   const nameOf = (element: Element): string => {
     let name = names.get(element)

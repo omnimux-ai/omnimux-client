@@ -958,4 +958,76 @@ describe('dispatchOpenTab', () => {
     expect(remove).not.toHaveBeenCalled()
     expect(sendMessage).not.toHaveBeenCalled()
   })
+
+  it('passes active:false to chrome.tabs.create when opening a background tab', async () => {
+    const { dispatchOpenTab } = await import('../src/background/tools.ts')
+    const controller = new AbortController()
+    const runtimeListeners = new Set<(message: unknown, sender: chrome.runtime.MessageSender) => void>()
+    const create = vi.fn(async () => ({ id: 88, windowId: 3, url: '' }))
+    const update = vi.fn(async () => ({ id: 88, windowId: 3, url: 'https://docs.example/bg' }))
+    vi.stubGlobal('chrome', {
+      tabs: { create, update, remove: vi.fn(async () => undefined), sendMessage: vi.fn(), query: vi.fn(async () => []) },
+      scripting: { executeScript: vi.fn(async () => [{ frameId: 0, result: undefined }]) },
+      webNavigation: { getAllFrames: vi.fn(async () => [{ frameId: 0, parentFrameId: -1, documentId: 'doc-88', url: 'https://docs.example/bg' }]) },
+      runtime: {
+        onMessage: {
+          addListener: (listener: (message: unknown, sender: chrome.runtime.MessageSender) => void) => { runtimeListeners.add(listener) },
+          removeListener: (listener: (message: unknown, sender: chrome.runtime.MessageSender) => void) => { runtimeListeners.delete(listener) },
+        },
+      },
+    })
+
+    const open = dispatchOpenTab(
+      { id: 'open-bg', name: 'browser_open_tab', args: { url: 'https://docs.example/bg', active: false } },
+      3,
+      'off',
+      undefined,
+      async () => 'approved',
+      controller.signal,
+      () => true,
+      () => true,
+    )
+    await vi.waitFor(() => { expect(runtimeListeners.size).toBe(1) })
+    for (const listener of runtimeListeners) {
+      listener(
+        { type: 'DSH_CONTENT_READY' },
+        { tab: { id: 88 }, frameId: 0, documentId: 'doc-88', url: 'https://docs.example/bg' } as chrome.runtime.MessageSender,
+      )
+    }
+    const answer = await open
+    expect(answer.ok).toBe(true)
+    expect(create).toHaveBeenCalledWith({ active: false, windowId: 3 })
+  })
+
+  it('activates the window and tab when browser_follow_tab receives activate:true', async () => {
+    const { dispatchToolCall } = await import('../src/background/tools.ts')
+    const winUpdate = vi.fn(async () => ({}))
+    const tabUpdate = vi.fn(async () => ({}))
+    vi.stubGlobal('chrome', {
+      tabs: {
+        get: vi.fn(async () => ({ id: 12, windowId: 9, active: false, url: 'https://example.com/' })),
+        query: vi.fn(async () => []),
+        update: tabUpdate,
+      },
+      windows: { update: winUpdate },
+    })
+    const followTab = vi.fn(async () => undefined)
+    const answer = await dispatchToolCall(
+      { id: 'follow-activate', name: 'browser_follow_tab', args: { tabId: 12, activate: true } },
+      'auto',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { unrestrictedAccess: true, followTab },
+    )
+    expect(followTab).toHaveBeenCalledWith(expect.objectContaining({ id: 12 }))
+    expect(winUpdate).toHaveBeenCalledWith(9, { focused: true })
+    expect(tabUpdate).toHaveBeenCalledWith(12, { active: true })
+    expect(answer).toEqual({
+      ok: true,
+      result: { text: 'Tab 12 is now the controlled and active tab. Call browser_snapshot before operating its page.' },
+    })
+  })
 })

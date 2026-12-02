@@ -20,7 +20,7 @@
       { "name": "publish_retry_task", "summary": "重试失败的发布子任务", "category": "execution", "isWriteOperation": true, "requiresAuth": true }
     ],
     "seamsProvided": [],
-    "seamsConsumed": ["identity"],
+    "seamsConsumed": ["identity", "omnimuxAccounts"],
     "slots": [
       { "target": "sidebar.extra", "componentPath": "src/client/sidebar-entry.js" },
       { "target": "betterSidebar.registerTab", "componentPath": "src/client/PublishStage.jsx" }

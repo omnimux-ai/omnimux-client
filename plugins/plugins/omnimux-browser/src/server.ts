@@ -87,6 +87,7 @@ const ORDERED_SESSION_METHODS = new Set([
   // session is routed, so the auto router already sees it on the first turn.
   BRIDGE_TEXT_GENERATION_METHOD,
   'session.prompt',
+  'session.state',
   'session.cancel',
   'session.updateQueue',
 ])

@@ -64,7 +64,8 @@ export function createHarnessApi(
 
   const rpc = async (method: string, payload?: unknown): Promise<unknown> => {
     if (method === 'session.attachment') {
-      const attachmentId = String((payload as { attachmentId?: unknown } | null)?.attachmentId ?? '')
+      const attachmentRef = (payload as { attachment?: { attachmentId?: unknown } } | null)?.attachment
+      const attachmentId = String(attachmentRef?.attachmentId ?? '')
       const attachment = byId.get(attachmentId)
       if (attachment === undefined) throw new Error(`harness: unknown attachment ${attachmentId}`)
       rpcLog.push(attachmentId)

@@ -16,6 +16,7 @@ import { COPILOT_KEYWORDS_STORAGE_KEY } from './settings.ts'
 import { buildJevDecisionArgs, classifyPerspectiveByRules, getPerspective, buildSeedPickArgs, SEED_PICK_NONE } from './perspectives.ts'
 import {
   DEDICATED_BADGE_LABEL,
+  DEDICATED_CLOUD_ICON_SVG,
   formatTweetWriterError,
   resolveTweetWriterRoute,
   shouldPickSeedForItem,
@@ -167,8 +168,9 @@ export function toggleCopilotMenu(anchorButton: HTMLElement, scene: TwitterCopil
         .map(
           (item) => {
             const dedicated = shouldShowDedicatedBadge(scene, item.id, hasDraft)
+            const badgeLabel = DEDICATED_BADGE_LABEL[locale]
             const badgeHtml = dedicated
-              ? `<span class="omnimux-copilot-menu-item__badge" data-engine="tweet-writer">${DEDICATED_BADGE_LABEL[locale]}</span>`
+              ? `<span class="omnimux-copilot-menu-item__badge" data-engine="tweet-writer" role="img" aria-label="${badgeLabel}" title="${badgeLabel}">${DEDICATED_CLOUD_ICON_SVG}</span>`
               : ''
             return `
         <button type="button" class="omnimux-copilot-menu-item" data-item-id="${item.id}">

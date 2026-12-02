@@ -1,11 +1,14 @@
 {
-  "spec": "specs/browser-tweet-writer-routing.spec.md",
+  "spec": "specs/browser-tweet-writer-cloud-icon.spec.md",
   "scenes": {
     "REPLY_DETAIL": {
       "viewport": "1280x800",
       "theme": "dark",
       "locale": "zh",
-      "badgeLabel": "推文专用",
+      "badgeKind": "cloud-svg-icon",
+      "badgeTooltip": "OmniMux 云端推文接口",
+      "restingColor": "rgba(255, 255, 255, 0.56)",
+      "hoverColor": "rgb(255, 255, 255)",
       "badgedItems": [
         "ai-tweet-reply-high",
         "ai-tweet-comment",
@@ -15,7 +18,7 @@
         "ai-tweet-reply-follow",
         "cmqolx85u000x1fbggacvllkj"
       ],
-      "injectedCharLength": 108,
+      "injectedCharLength": 64,
       "preservedLineBreak": true,
       "wittyReplyUsedSession": true,
       "hasMiddleDot": false,
@@ -26,7 +29,8 @@
       "theme": "light-host-page",
       "locale": "zh",
       "clickedItemId": "twitter-post-en",
-      "badgeLabel": "推文专用",
+      "badgeKind": "cloud-svg-icon",
+      "badgeTooltip": "OmniMux 云端推文接口",
       "emptyDraftBadges": [
         "ai-hot-tweets",
         "twitter-post-en"
@@ -42,7 +46,8 @@
       "viewport": "375x812",
       "theme": "dark",
       "locale": "zh",
-      "badgeLabel": "推文专用",
+      "badgeKind": "cloud-svg-icon",
+      "badgeTooltip": "OmniMux 云端推文接口",
       "docOverflow": false,
       "outsideViewport": false,
       "badgedItems": [

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import { parsePublishConfig } from './config.js'
+import { STATUS_BY_CODE } from './http-helpers.js'
 import { createPublishDispatcher, registerPublishRoutes, assertLocalWrite, sendJson } from './http-routes.js'
 import { createHubChannel } from './hubtools.js'
 import { createAccountSource } from './accounts.js'
@@ -476,7 +477,6 @@ describe('dispatcher 同源约束（工具面 = HTTP 面同一函数）', () => 
   it('assignAccounts validates availability and conflicts (与 submit 同一份校验)', async () => {
     freshDispatcher()
     const src = join(dir, 'pic.png')
-    const { writeFileSync } = await import('node:fs')
     writeFileSync(src, Buffer.from('pic'))
     const created = await dispatcher.createDraft({ type: 'image', payload: { title: 'T', media: [{ path: src }] } })
     // 官方 TikTok 账号允许挂载。
@@ -487,5 +487,55 @@ describe('dispatcher 同源约束（工具面 = HTTP 面同一函数）', () => 
       () => dispatcher.assignAccounts({ draft_id: created.record.id, account_ids: ['ghost'] }),
       (e) => e instanceof PublishError && e.code === 'account-provider-mismatch',
     )
+  })
+
+  it('assignAccounts and HTTP POST fail closed with account-policy-unavailable (503) when accounts.json is corrupt (#541)', async () => {
+    freshDispatcher()
+    const src = join(dir, 'pic.png')
+    writeFileSync(src, Buffer.from('pic'))
+    const created = await dispatcher.createDraft({ type: 'image', payload: { title: 'T', media: [{ path: src }] } })
+
+    const corruptOverlay = join(dir, 'corrupt-accounts.json')
+    writeFileSync(corruptOverlay, '{corrupt json', 'utf8')
+    const channel = createHubChannel({ tools, fetcher: async () => ({ ok: true, status: 200 }) })
+    const failClosedAccounts = createAccountSource({ channel, overlayPath: corruptOverlay })
+    const config = parsePublishConfig({ dataDir: dir, submitTimeoutSeconds: 5 })
+    const failService = createSubmitService({
+      store,
+      media,
+      channel,
+      accounts: failClosedAccounts,
+      config,
+      now: () => new Date(2026, 0, 1, 0, 0, ++tick).toISOString(),
+    })
+    const failDispatcher = createPublishDispatcher({
+      store,
+      media,
+      accounts: failClosedAccounts,
+      service: failService,
+      channel,
+      config,
+    })
+
+    await assert.rejects(
+      () => failDispatcher.assignAccounts({ draft_id: created.record.id, account_ids: ['acc-1'] }),
+      (e) => e instanceof PublishError && e.code === 'account-policy-unavailable',
+    )
+    assert.equal(new Map(Object.entries(STATUS_BY_CODE)).get('account-policy-unavailable'), 503)
+
+    const routes = []
+    const webServer = { register: (route) => { routes.push(route); return () => {} } }
+    registerPublishRoutes(webServer, failDispatcher, {
+      getConnection: () => ({ requestRejection: () => undefined }),
+    })
+    const { req, res, captured } = mockReqRes({
+      method: 'POST',
+      url: '/omnimux/publish/drafts',
+      headers: LOCAL,
+      body: { type: 'image', payload: { title: 'T' }, account_ids: ['acc-1'] },
+    })
+    await routes[0].handler(req, res)
+    assert.equal(captured.status, 503)
+    assert.equal(captured.body.error, 'account-policy-unavailable')
   })
 })

@@ -107,7 +107,8 @@ function fakeApi(
   const api = {
     rpc(method: string, payload?: unknown): Promise<unknown> {
       if (method === 'session.attachment') {
-        const attachmentId = String((payload as { attachmentId?: unknown } | undefined)?.attachmentId ?? '')
+        const attachment = (payload as { attachment?: { attachmentId?: unknown } } | undefined)?.attachment
+        const attachmentId = String(attachment?.attachmentId ?? '')
         calls.push(attachmentId)
         return handler(attachmentId)
       }

@@ -10,10 +10,12 @@ function registerCapture(gate) {
   const descriptions = {}
   /** @type {Record<string, object>} */
   const registeredTools = {}
+  const provided = new Map()
   return {
     names,
     descriptions,
     registeredTools,
+    provided,
     ctx: {
       tools: {
         register(tool) {
@@ -21,6 +23,9 @@ function registerCapture(gate) {
           descriptions[tool.name] = tool.description
           registeredTools[tool.name] = tool
         },
+      },
+      provide(name, api) {
+        provided.set(name, api)
       },
     },
     deps: {
@@ -285,4 +290,46 @@ it('does not register any seat renew Agent tool and tags SOCIAL_SEAT_* tool erro
       && err.code === 'SOCIAL_SEAT_EXPIRED'
       && /\[code=SOCIAL_SEAT_EXPIRED\]$/.test(err.message),
   )
+})
+
+it('exposes read-only seats() on omnimuxAccounts seam gated by omnimux_accounts_list without exposing renew tool', async () => {
+  const seenUrls = []
+  const capture = registerCapture()
+  capture.deps.fetcher = async (url) => {
+    seenUrls.push(String(url))
+    return new Response(JSON.stringify({
+      success: true,
+      data: {
+        billing_mode: 'seat',
+        seats_purchased: 2,
+        seats_occupied: 1,
+        seats_vacant: 1,
+        seats_cap: 20,
+        seat_price_usd: 2,
+        seat_price_credits: 20,
+        wallet_ok: true,
+        max_validity_days: 90,
+        max_swaps_per_window: 2,
+        grace_days: 7,
+        vacant_seats: [{ id: 14, expires_at: '2026-12-27T11:00:00Z', swaps_remaining: 2, same_account_only: false }],
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }
+  mountOfficial(capture.ctx, capture.deps)
+
+  const seatsApi = capture.provided.get('omnimuxAccounts')
+  assert.equal(typeof seatsApi?.list, 'function')
+  assert.equal(typeof seatsApi?.seats, 'function')
+  assert.equal(seatsApi?.renew, undefined)
+
+  const seatsRes = await seatsApi.seats()
+  assert.equal(seatsRes.billing_mode, 'seat')
+  assert.equal(seatsRes.seats_occupied, 1)
+  assert.equal(seatsRes.seats_vacant, 1)
+  assert.equal(seatsRes.vacant_seats.length, 1)
+  assert.equal(seenUrls.at(-1), 'https://omnimux.ai/api/social/v1/seats')
+
+  const disabled = registerCapture({ tools: { omnimux_accounts_list: false } })
+  mountOfficial(disabled.ctx, disabled.deps)
+  assert.equal(disabled.provided.get('omnimuxAccounts'), undefined)
 })

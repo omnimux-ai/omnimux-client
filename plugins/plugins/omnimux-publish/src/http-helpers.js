@@ -4,7 +4,7 @@ import { PublishError } from './publish-error.js'
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 /** @type {Record<string, number>} */
 export const STATUS_BY_CODE = {
-  'account-provider-mismatch': 409, 'post-provider-mismatch': 409, 'account-unavailable': 409,
+  'account-provider-mismatch': 409, 'post-provider-mismatch': 409, 'account-unavailable': 409, 'account-policy-unavailable': 503,
   'invalid-arguments': 400, 'validation-failed': 400, 'confirm-required': 400, 'invalid-json': 400,
   'record-not-found': 404, 'task-not-found': 404, 'media-not-found': 404, 'path-not-found': 400,
   'path-not-allowed': 403, 'unsupported-media-type': 415,

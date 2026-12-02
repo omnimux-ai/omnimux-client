@@ -71,10 +71,17 @@ function extractBatchResult(batch, callId, toolName) {
 }
 
 /**
- * @param {{ tools?: ToolRegistry, fetcher?: typeof fetch, now?: () => number, idFactory?: () => string }} [deps]
+ * @param {{
+ *   tools?: ToolRegistry,
+ *   getAccountsSeam?: () => unknown,
+ *   fetcher?: typeof fetch,
+ *   now?: () => number,
+ *   idFactory?: () => string,
+ * }} [deps]
  */
 export function createHubChannel(deps = {}) {
   const tools = deps.tools
+  const getAccountsSeam = typeof deps.getAccountsSeam === 'function' ? deps.getAccountsSeam : undefined
   const fetcher = deps.fetcher ?? fetch
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now()
   const newCallId = deps.idFactory ?? (() => `omnimux-publish-${now().toString(36)}`)
@@ -307,9 +314,33 @@ export function createHubChannel(deps = {}) {
   }
 
   /**
+   * Prefer the hub's `omnimuxAccounts` Cordis seam when available so account
+   * listing shares the same contract lane; fall back to `omnimux_accounts_list`
+   * when running in tool-only test harnesses.
    * @param {{ agent?: unknown, signal?: AbortSignal }} [opts]
    */
   async function listAccounts(opts = {}) {
+    const seam = typeof getAccountsSeam === 'function' ? /** @type {{ list?: Function } | undefined} */ (getAccountsSeam()) : undefined
+    if (seam && typeof seam.list === 'function') {
+      try {
+        const value = await seam.list({ provider: PUBLISH_PROVIDER })
+        return unwrap(value, 'omnimuxAccounts.list')
+      } catch (error) {
+        if (error instanceof PublishError) throw error
+        const code = error && typeof error === 'object' ? String(/** @type {any} */ (error).code || '') : ''
+        const msg = error instanceof Error ? error.message : String(error || 'account list failed')
+        if (code === 'needs-omnimux' || /needs-omnimux|sign in to OmniMux|OMNIMUX_ACCESS_TOKEN|unauthorized/i.test(msg)) {
+          throw new PublishError('needs-omnimux', 'OmniMux 未登录：请先在 OmniMux 登录或设置 OMNIMUX_ACCESS_TOKEN，再执行发布相关操作')
+        }
+        if (code === 'quota-exceeded' || /quota-exceeded|insufficient_user_quota/i.test(msg)) {
+          throw new PublishError('quota-exceeded', '当前操作需要更多额度，充值后即可继续使用 OmniMux。')
+        }
+        if (code === 'capability-disabled' || code === 'invalid-provider') {
+          throw new PublishError(code, msg)
+        }
+        throw new PublishError('hub-tool-error', msg)
+      }
+    }
     const value = await exec('omnimux_accounts_list', { provider: PUBLISH_PROVIDER }, opts)
     return unwrap(value, 'omnimux_accounts_list')
   }
