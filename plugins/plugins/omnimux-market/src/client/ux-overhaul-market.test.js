@@ -377,13 +377,15 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
       },
     })
 
-    const renderAndFlush = async () => {
+    const renderOnce = () => {
+      stateIdx = 0
+      effectIdx = 0
+      cbIdx = 0
+      return SkillPlaza({})
+    }
+    const flushEffects = async () => {
       let tree
       for (let pass = 0; pass < 6; pass += 1) {
-        stateIdx = 0
-        effectIdx = 0
-        cbIdx = 0
-        tree = SkillPlaza({})
         if (pendingEffects.length === 0) break
         const batch = pendingEffects.splice(0, pendingEffects.length)
         for (const item of batch) {
@@ -394,8 +396,14 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
         }
         await Promise.resolve()
         await Promise.resolve()
+        tree = renderOnce()
       }
-      return tree
+      return tree || renderOnce()
+    }
+    const renderAndFlush = async () => {
+      const initial = renderOnce()
+      if (pendingEffects.length === 0) return initial
+      return flushEffects()
     }
 
     const initialTree = await renderAndFlush()
@@ -413,11 +421,14 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     const firstSuccessTree = await renderAndFlush()
     assert.equal(collectNodes(firstSuccessTree, (n) => n.props?.className?.includes('sh-plugin-card')).length, 16)
 
-    // Switch back to Skill tab then re-enter Plugins tab -> reload fails -> alert + Retry must replace stale cards
+    // Switch back to Skill tab then re-enter Plugins tab -> first render before effects flush must show skeletons, then alert + Retry replaces stale cards
     discoverTabBtn.props.onClick()
     await renderAndFlush()
     pluginsTabBtn.props.onClick()
-    const errorTree = await renderAndFlush()
+    const preEffectReenterTree = renderOnce()
+    assert.equal(collectNodes(preEffectReenterTree, (n) => n.props?.className?.includes('is-skeleton')).length, 6, 're-entering Plugins must render skeletons before effect flush')
+    assert.equal(collectNodes(preEffectReenterTree, (n) => Boolean(n.props?.['data-plugin-id'])).length, 0, 're-entering Plugins must hide stale cards before effect flush')
+    const errorTree = await flushEffects()
     const errAlert = collectNodes(errorTree, (n) => n.props?.className === 'sh-plugins-error-container')[0]
     assert.ok(errAlert, 'failed installedPlugins reload must render error container')
     assert.equal(collectNodes(errorTree, (n) => n.props?.className?.includes('sh-plugin-card')).length, 0)
@@ -426,7 +437,10 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     assert.equal(retryBtn.type, MockButton, 'SkillPlaza must pass forwardRef Boot Button through tabContentOpts')
 
     retryBtn.props.onClick()
-    const recoveredTree = await renderAndFlush()
+    const preEffectRetryTree = renderOnce()
+    assert.equal(collectNodes(preEffectRetryTree, (n) => n.props?.className?.includes('is-skeleton')).length, 6, 'clicking Retry must immediately show skeletons before effect flush')
+    assert.equal(collectNodes(preEffectRetryTree, (n) => n.props?.className === 'sh-plugins-error-container').length, 0)
+    const recoveredTree = await flushEffects()
     const pluginCalls = apiCalls.filter((c) => c.method === 'installedPlugins')
     assert.equal(pluginCalls.length, 3)
     assert.equal(pluginCalls[0].payload, undefined)

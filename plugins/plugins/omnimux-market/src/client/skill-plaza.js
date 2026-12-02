@@ -112,7 +112,7 @@
     }
 
     function renderPlazaNavBar(opts) {
-      const { mainTab, setMainTab, setPage, searchQuery, setSearchQuery, setSubmitted, placeholderText, onSearchSubmit, tr, isEn } = opts;
+      const { mainTab, setMainTab, setPage, searchQuery, setSearchQuery, setSubmitted, placeholderText, onSearchSubmit, onPreparePluginsLoad, tr, isEn } = opts;
       const defaultExpertTab = isEn ? "Experts Market" : "专家市场";
       const defaultPluginsTab = isEn ? "Plugins" : "插件专栏";
       const resetTabSearch = () => {
@@ -122,7 +122,13 @@
       const onTabDiscover = () => { if (mainTab !== "discover") resetTabSearch(); setMainTab("discover"); setPage(1); };
       const onTabMine = () => { if (mainTab !== "mine") resetTabSearch(); setMainTab("mine"); };
       const onTabExperts = () => { if (mainTab !== "experts-market") resetTabSearch(); setMainTab("experts-market"); };
-      const onTabPlugins = () => { if (mainTab !== "plugins") resetTabSearch(); setMainTab("plugins"); };
+      const onTabPlugins = () => {
+        if (mainTab !== "plugins") {
+          resetTabSearch();
+          if (typeof onPreparePluginsLoad === "function") onPreparePluginsLoad();
+        }
+        setMainTab("plugins");
+      };
       const onInputKeyDown = (e) => { if (e.key === "Enter") onSearchSubmit(); };
 
       const TabsComp = typeof Tabs !== "undefined" ? Tabs : null;
@@ -349,6 +355,16 @@
       const effectiveHasMore = hasQuery
         ? state.hasMore
         : Boolean(state.category && !isScenario && state.category !== "featured" && state.category !== "套件" && state.hasMore);
+      const onPreparePluginsLoad = () => {
+        state.setInstalledPlugins(null);
+        if (typeof state.setPluginsReleaseChannel === "function") state.setPluginsReleaseChannel("");
+        state.setPluginsError("");
+        state.setPluginsStatus("loading");
+      };
+      const onRetryPlugins = () => {
+        onPreparePluginsLoad();
+        state.setPluginsReloadSeq((n) => n + 1);
+      };
       const tabContentOpts = {
         isExpertTab, isPluginsTab, searchQuery: state.searchQuery, displayedExperts,
         expertStage: state.expertStage, setExpertStage: state.setExpertStage,
@@ -359,7 +375,7 @@
         pluginsError: state.pluginsError,
         releaseChannel: state.pluginsReleaseChannel,
         Button: typeof Button !== "undefined" ? Button : undefined,
-        onRetryPlugins: () => state.setPluginsReloadSeq((n) => n + 1),
+        onRetryPlugins,
         mainTab: state.mainTab, filteredMine, setOpen: state.setOpen, handleSwitchToggle: onToggleSwitch, category: state.category, hasQuery, hasMore: effectiveHasMore,
         onMore: () => state.setPage(state.page + 1),
         featuredItems,
@@ -387,7 +403,7 @@
         isExpertTab,
         isDiscoverTab,
         introOpts: { introHeading, introSubtitle, isExpertTab, isPluginsTab, isEn, tr, onOpenInstall },
-        navBarOpts: { mainTab: state.mainTab, setMainTab: state.setMainTab, setPage: state.setPage, searchQuery: state.searchQuery, setSearchQuery: state.setSearchQuery, setSubmitted: state.setSubmitted, placeholderText, onSearchSubmit, tr, isEn },
+        navBarOpts: { mainTab: state.mainTab, setMainTab: state.setMainTab, setPage: state.setPage, searchQuery: state.searchQuery, setSearchQuery: state.setSearchQuery, setSubmitted: state.setSubmitted, placeholderText, onSearchSubmit, onPreparePluginsLoad, tr, isEn },
         categoryBarOpts: { category: state.category, setCategory: state.setCategory, setPlatformFilter: state.setPlatformFilter, setPage: state.setPage, workshopCategories, tr },
         tabContentOpts,
       };
