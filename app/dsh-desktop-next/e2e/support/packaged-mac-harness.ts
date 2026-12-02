@@ -106,6 +106,21 @@ function findDevToolsActivePort(root: string): string | undefined {
   return visit(root, 0)
 }
 
+class FatalWaitError extends Error {}
+
+function readPackagedLogsTail(desktopNextHome: string): string {
+  const logsDir = join(desktopNextHome, 'logs')
+  if (!existsSync(logsDir)) return '<no logs dir>'
+  try {
+    const files = readdirSync(logsDir).filter(f => f.endsWith('.jsonl')).sort()
+    if (files.length === 0) return '<no jsonl logs>'
+    const latest = join(logsDir, files.at(-1)!)
+    return readFileSync(latest, 'utf8').split('\n').slice(-20).join('\n')
+  } catch (err) {
+    return `<log read failed: ${String(err)}>`
+  }
+}
+
 async function waitFor<T>(
   label: string,
   timeoutMs: number,
@@ -118,6 +133,7 @@ async function waitFor<T>(
       const value = await probe()
       if (value !== undefined) return value
     } catch (error) {
+      if (error instanceof FatalWaitError) throw error
       lastError = error
     }
     await new Promise(resolveDelay => setTimeout(resolveDelay, 100))
@@ -240,8 +256,8 @@ export async function launchPackagedMacApp(
   try {
     const portFile = await waitFor('DevToolsActivePort', launchTimeoutMs, () => {
       if (child.exitCode !== null) {
-        throw new Error(
-          `Packaged OmniMux exited early (${String(child.exitCode)}): ${capturedStderr.join('').slice(-500)}`,
+        throw new FatalWaitError(
+          `Packaged OmniMux exited early (${String(child.exitCode)}): stdout=${capturedStdout.join('').slice(-500)} stderr=${capturedStderr.join('').slice(-500)} logs=${readPackagedLogsTail(sandbox.desktopNextHome)}`,
         )
       }
       return findDevToolsActivePort(sandbox.desktopNextHome)
@@ -251,6 +267,32 @@ export async function launchPackagedMacApp(
       throw new Error(`Invalid DevToolsActivePort value in ${portFile}`)
     }
 
+    let lastTargetsJson = '[]'
+    let lastFetchNote = ''
+    await waitFor('CDP dsh-app page target', readyTimeoutMs, async () => {
+      if (child.exitCode !== null) {
+        throw new FatalWaitError(
+          `Packaged OmniMux exited early (${String(child.exitCode)}): stdout=${capturedStdout.join('').slice(-500)} stderr=${capturedStderr.join('').slice(-500)} logs=${readPackagedLogsTail(sandbox.desktopNextHome)}`,
+        )
+      }
+      try {
+        const res = await fetch(`http://127.0.0.1:${String(port)}/json/list`)
+        lastFetchNote = `http=${String(res.status)}`
+        if (!res.ok) return undefined
+        const targets = (await res.json()) as Array<{ type?: string; url?: string; title?: string }>
+        lastTargetsJson = JSON.stringify(targets.map(t => ({ type: t.type, url: t.url, title: t.title })))
+        const readyTarget = targets.find(t => t.type === 'page' && typeof t.url === 'string' && t.url.startsWith('dsh-app://'))
+        if (readyTarget) return readyTarget
+      } catch (err) {
+        lastFetchNote = `fetchErr=${String(err)}`
+      }
+      return undefined
+    }).catch(error => {
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}; ${lastFetchNote}; targets=${lastTargetsJson}; stdout=${capturedStdout.join('').slice(-500)}; stderr=${capturedStderr.join('').slice(-800)}; logs=${readPackagedLogsTail(sandbox.desktopNextHome)}`,
+      )
+    })
+
     browser = await waitFor('CDP browser connect', launchTimeoutMs, async () => {
       try {
         return await chromium.connectOverCDP(`http://127.0.0.1:${String(port)}`)
@@ -259,7 +301,10 @@ export async function launchPackagedMacApp(
       }
     })
 
+    let lastContextPages = '[]'
     const page = await waitFor('dsh-app renderer page', readyTimeoutMs, async () => {
+      const snapshot = browser!.contexts().map(c => c.pages().map(p => p.url()))
+      lastContextPages = JSON.stringify(snapshot)
       for (const context of browser!.contexts()) {
         for (const candidate of context.pages()) {
           if (candidate.url().startsWith('dsh-app://')) return candidate
@@ -272,6 +317,10 @@ export async function launchPackagedMacApp(
         }
       }
       return undefined
+    }).catch(error => {
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}; targets=${lastTargetsJson}; contextPages=${lastContextPages}; stderr=${capturedStderr.join('').slice(-800)}`,
+      )
     })
 
     const oracle = attachRuntimeOracle(page, options.oracleOptions)

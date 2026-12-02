@@ -309,6 +309,7 @@ export function buildIsolatedSandboxEnv(
     XDG_CACHE_HOME: join(sandbox.homeDir, '.cache'),
     DSH_HOME: sandbox.dshHome,
     DSH_DESKTOP_NEXT_HOME: sandbox.desktopNextHome,
+    DSH_DESKTOP_NEXT_LOCATION_ROOT: join(sandbox.rootDir, 'location-root'),
     DSH_TELEMETRY_DISABLED: '1',
     OMNIMUX_ANALYTICS_DISABLED: '1',
     NO_PROXY: '127.0.0.1,localhost,::1',
