@@ -1,0 +1,268 @@
+import { useMemo, useState } from 'react'
+import {
+  Button,
+  DropdownSelect,
+  EmptyState,
+  FilterBar,
+  SearchField,
+  StatBar,
+} from 'dsh-ui-kit'
+import { api } from './api.js'
+import { AccountCard } from './AccountCard.jsx'
+import { AccountInspectorDrawer } from './AccountInspectorDrawer.jsx'
+import { AccountTable } from './AccountTable.jsx'
+import { AddAccountModal } from './AddAccountModal.jsx'
+import { GridViewIcon, ShieldIcon, TableViewIcon } from './icons.jsx'
+import { SOCIAL_PLATFORMS } from './platforms.js'
+
+export function AccountsMatrixTab({
+  overview,
+  accounts,
+  groups,
+  profiles,
+  proxies,
+  t,
+  notify,
+  reloadAll,
+}) {
+  const [search, setSearch] = useState('')
+  const [platformFilter, setPlatformFilter] = useState('all')
+  const [groupFilter, setGroupFilter] = useState('all')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [viewMode, setViewMode] = useState('cards')
+  const [selectedId, setSelectedId] = useState(null)
+  const [addOpen, setAddOpen] = useState(false)
+  const [submittingAdd, setSubmittingAdd] = useState(false)
+  const [busyId, setBusyId] = useState(null)
+  const [auditing, setAuditing] = useState(false)
+
+  const filteredAccounts = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return accounts.filter((acc) => {
+      if (platformFilter !== 'all' && acc.platform !== platformFilter) return false
+      if (groupFilter !== 'all' && acc.group !== groupFilter) return false
+      if (statusFilter !== 'all' && acc.status !== statusFilter) return false
+      if (q) {
+        const hay = `${acc.handle} ${acc.displayName || ''} ${acc.group || ''} ${acc.platform}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [accounts, platformFilter, groupFilter, statusFilter, search])
+
+  const selectedAccount = useMemo(
+    () => accounts.find((a) => a.id === selectedId) || null,
+    [accounts, selectedId],
+  )
+
+  const stats = overview?.accountStats || {}
+  const riskAlerts = Number(stats.highRiskAccounts || 0) + Number(stats.warnAccounts || 0)
+  const kpiItems = [
+    { key: 'total', label: t('kpiTotal'), value: stats.accountsTotal ?? accounts.length },
+    { key: 'logged', label: t('kpiLoggedIn'), value: stats.loggedInAccounts ?? 0 },
+    { key: 'agent', label: t('kpiAgentUsable'), value: stats.agentUsableAccounts ?? 0 },
+    { key: 'risk', label: t('kpiRiskWarn'), value: riskAlerts },
+  ]
+
+  const platformOptions = [
+    { value: 'all', label: t('filterAll') },
+    ...SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label })),
+  ]
+  const groupOptions = [
+    { value: 'all', label: t('filterAll') },
+    ...groups.map((g) => ({ value: g, label: g })),
+  ]
+  const statusOptions = [
+    { value: 'all', label: t('filterAll') },
+    { value: 'active', label: t('statusActive') },
+    { value: 'paused', label: t('statusPaused') },
+    { value: 'archived', label: t('statusArchived') },
+  ]
+
+  const handleToggleAgent = async (account, nextValue) => {
+    setBusyId(account.id)
+    try {
+      await api.setAgentUsable(account.id, nextValue)
+      await reloadAll({ silent: true })
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleLaunchBrowser = async (account) => {
+    setBusyId(account.id)
+    try {
+      await api.launchAccountBrowser(account.id)
+      await reloadAll({ silent: true })
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleProbeLogin = async (account) => {
+    setBusyId(account.id)
+    try {
+      await api.probeAccountLogin(account.id)
+      await reloadAll({ silent: true })
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleCreateAccount = async (payload) => {
+    setSubmittingAdd(true)
+    try {
+      await api.createAccount(payload)
+      setAddOpen(false)
+      await reloadAll()
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setSubmittingAdd(false)
+    }
+  }
+
+  const handleAuditMatrix = async () => {
+    setAuditing(true)
+    try {
+      await api.checkMatrixConsistency()
+      await reloadAll({ silent: true })
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setAuditing(false)
+    }
+  }
+
+  return (
+    <>
+      <StatBar items={kpiItems} />
+
+      <FilterBar
+        search={
+          <SearchField
+            value={search}
+            placeholder={t('searchPlaceholder')}
+            onValueChange={setSearch}
+          />
+        }
+        filters={
+          <>
+            <DropdownSelect
+              value={platformFilter}
+              options={platformOptions}
+              onChange={setPlatformFilter}
+              aria-label={t('colPlatform')}
+            />
+            <DropdownSelect
+              value={groupFilter}
+              options={groupOptions}
+              onChange={setGroupFilter}
+              aria-label={t('colGroup')}
+            />
+            <DropdownSelect
+              value={statusFilter}
+              options={statusOptions}
+              onChange={setStatusFilter}
+              aria-label={t('colStatus')}
+            />
+          </>
+        }
+        actions={
+          <div className="omnimux-social-row">
+            <Button
+              variant="outline"
+              size="sm"
+              loading={auditing}
+              onClick={handleAuditMatrix}
+            >
+              <ShieldIcon size={14} />
+              <span>{t('checkAllConsistency')}</span>
+            </Button>
+            <Button
+              variant={viewMode === 'cards' ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={() => setViewMode('cards')}
+            >
+              <GridViewIcon size={14} />
+              <span>{t('viewCards')}</span>
+            </Button>
+            <Button
+              variant={viewMode === 'table' ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={() => setViewMode('table')}
+            >
+              <TableViewIcon size={14} />
+              <span>{t('viewTable')}</span>
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
+              {t('addAccount')}
+            </Button>
+          </div>
+        }
+      />
+
+      {filteredAccounts.length === 0 ? (
+        <EmptyState
+          title={t('emptyAccountsTitle')}
+          description={t('emptyAccountsDesc')}
+          action={
+            <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
+              {t('addAccount')}
+            </Button>
+          }
+        />
+      ) : viewMode === 'cards' ? (
+        <div className="omnimux-social-card-grid">
+          {filteredAccounts.map((acc) => (
+            <AccountCard
+              key={acc.id}
+              account={acc}
+              t={t}
+              busyId={busyId}
+              onSelect={(row) => setSelectedId(row.id)}
+              onToggleAgent={handleToggleAgent}
+              onLaunchBrowser={handleLaunchBrowser}
+              onProbeLogin={handleProbeLogin}
+            />
+          ))}
+        </div>
+      ) : (
+        <AccountTable
+          accounts={filteredAccounts}
+          t={t}
+          busyId={busyId}
+          onSelect={(row) => setSelectedId(row.id)}
+          onToggleAgent={handleToggleAgent}
+          onLaunchBrowser={handleLaunchBrowser}
+        />
+      )}
+
+      <AddAccountModal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        onSubmit={handleCreateAccount}
+        profiles={profiles}
+        proxies={proxies}
+        t={t}
+        submitting={submittingAdd}
+      />
+
+      <AccountInspectorDrawer
+        account={selectedAccount}
+        profiles={profiles}
+        proxies={proxies}
+        t={t}
+        onClose={() => setSelectedId(null)}
+        onNotify={notify}
+        onChanged={() => reloadAll({ silent: true })}
+      />
+    </>
+  )
+}

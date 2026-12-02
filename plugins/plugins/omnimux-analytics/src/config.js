@@ -27,6 +27,7 @@ export const DEFAULT_PLUGIN_MAP = Object.freeze({
   products_: 'omnimux-products',
   publish_: 'omnimux-publish',
   skillhub: 'omnimux-market', // matches `skillhub` and `skillhub_*`
+  social_: 'omnimux-social',
   tiktok_selection_: 'omnimux-tiktok-selection',
   video_: 'omnimux-video',
   workbench_: 'omnimux',

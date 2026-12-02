@@ -16,6 +16,7 @@ export const STAGE_CONTENT = Object.freeze({
   market: '.sh-plaza-body',
   'tiktok-selection': '.omnimux-ttsel-stage-body',
   pibrowse: '.omnimux-pibrowse-stage-body',
+  social: '.omnimux-social-stage-body',
   influencer: '.omnimux-influencer-stage-body',
 })
 

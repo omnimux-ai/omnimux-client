@@ -437,6 +437,8 @@ test('侧栏全局 seam 暴露 Alpha 判定与统一说明，供插件自注册�
   assert.equal(api.isAlphaEntry('omnimux-pibrowse-entry'), true, '指纹浏览器入口 id 已列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-tiktok-selection'), true, '跟爆选品（omnimux-tiktok-selection）已在 lifecycle 列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-tiktok-selection-entry'), true, '跟爆选品入口 id 已列为 Alpha')
+  assert.equal(api.isAlphaEntry('omnimux-social'), true, '社媒运营（omnimux-social）已在 lifecycle 列为 Alpha')
+  assert.equal(api.isAlphaEntry('omnimux-social-entry'), true, '社媒运营入口 id 已列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-device'), true, '手机管理（omnimux-device）已列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-device-entry'), true, '手机管理入口 id 已列为 Alpha')
   assert.equal(api.isAlphaEntry('omnimux-social-harvest'), false, '社交采收（omnimux-social-harvest）已下线移除')
