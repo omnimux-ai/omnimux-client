@@ -1,6 +1,33 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createDemo, selectNode, selectVariant, viewModel, chooseOpening, sendDraft, nextPart, newSession } from './model.js'
+import {
+  createDemo,
+  selectNode,
+  selectVariant,
+  viewModel,
+  chooseOpening,
+  sendDraft,
+  nextPart,
+  newSession,
+  createDefaultMainBot,
+  createBot,
+  assembleContentTeam,
+  isMainBot,
+  answerWork,
+  sendNote,
+  stopRoomBots,
+  advanceGroupGoal,
+  toggleGroupTodo,
+  rememberItem,
+  forgetItem,
+  undoMemoryChange,
+  undoTidyBatch,
+  readOwnChat,
+  togglePrivacy,
+  setBotEngine,
+  deleteBot,
+  releasePrivateArchive,
+} from './model.js'
 import { resolveLogicalSession, threadCurrentOfPart, logicalAddressOf } from './vendor/threads.js'
 
 const time = '10:00'
@@ -88,4 +115,97 @@ test('new sessions belong to the selected project and reuse its unsubmitted draf
   newSession(state, 'launch')
   assert.notEqual(state.selectedId, blank)
   assert.equal(viewModel(state).draft, '')
+})
+
+test('empty onboarding auto-sets first Bot as Main Bot, refuses private first Bot, and assembles team', () => {
+  const state = createDemo('light', 'empty')
+  assert.equal(Object.keys(state.bots).length, 0)
+  assert.ok(createBot(state, { name: '隐私测试', role: '测试', private: true }, time))
+  assert.equal(createDefaultMainBot(state, time), '')
+  assert.equal(isMainBot(state, 'editor'), true)
+  assert.equal(state.bots.editor.private, false)
+  assert.equal(assembleContentTeam(state, time), '')
+  assert.equal(Object.keys(state.bots).length, 4)
+  assert.ok(state.rooms['room-launch'])
+})
+
+test('1v1 ask_back resolution and zero-wake note delivery on next real wake', () => {
+  const state = createDemo()
+  assert.equal(sendNote(state, 'strategist', '记得核对 2700K 色温', time), '')
+  const newNote = state.notes.find(n => n.to === 'strategist')
+  assert.equal(newNote.acked, false)
+  const beforeLen = state.messages['strat-01'].length
+  selectNode(state, 'bot:strategist')
+  state.drafts['bot:strategist'] = '开始细化第二条卖点'
+  assert.equal(sendDraft(state, time), '')
+  assert.equal(newNote.acked, true)
+  assert.equal(state.messages['strat-01'].length, beforeLen + 3)
+
+  assert.equal(answerWork(state, 'W2', '偏露营氛围叙事', time), '')
+  assert.equal(state.works.find(w => w.id === 'W2').status, 'done')
+})
+
+test('group chat routes user @mentions, enforces zero-echo on Bot speech, and updates goals/todos', () => {
+  const state = createDemo()
+  const room = state.rooms['room-launch']
+  assert.equal(room.ledger[1].zeroEcho, true)
+  assert.equal(room.ledger[1].route.kind, 'visible')
+
+  selectNode(state, 'room:room-launch')
+  state.drafts['room:room-launch'] = '@视觉编辑 请导出第 2 幕线稿'
+  assert.equal(sendDraft(state, time), '')
+  const userEntry = room.ledger.at(-2)
+  assert.equal(userEntry.route.kind, 'invite')
+  assert.deepEqual(userEntry.route.to, ['visual'])
+  const botEntry = room.ledger.at(-1)
+  assert.equal(botEntry.route.kind, 'visible')
+
+  stopRoomBots(state, 'room-launch', 'writer', time)
+  assert.equal(room.busyBots.length, 0)
+  advanceGroupGoal(state, 'room-launch', time)
+  assert.equal(room.goal.stageIndex, 2)
+  toggleGroupTodo(state, 'room-launch', 'td-2')
+  assert.equal(room.todos.find(t => t.id === 'td-2').done, true)
+})
+
+test('memory supports single undo, tidy batch undo, secret guard, and cross-segment readOwnChat', () => {
+  const state = createDemo()
+  const sampleSecret = 'sk-' + '0000000000000000'
+  assert.ok(rememberItem(state, 'team', 'team', '密钥', `token ${sampleSecret}`, time))
+  const beforeCount = state.memories.team.length
+  assert.equal(rememberItem(state, 'team', 'team', '色温', '统一采用 2700K 暖光', time), '')
+  assert.equal(state.memories.team.length, beforeCount + 1)
+  const journalId = state.memoryJournal[0].id
+  undoMemoryChange(state, journalId)
+  assert.equal(state.memories.team.length, beforeCount)
+
+  const groupBefore = state.memories.groups['room-launch'].length
+  undoTidyBatch(state, 'tidy-1')
+  assert.equal(state.memories.groups['room-launch'].length, groupBefore + 1)
+
+  const hits = readOwnChat(state, 'editor', '盲操')
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0].part, 1)
+  assert.equal(hits[0].current, false)
+})
+
+test('privacy invariants, privateArchives retention on delete, double-confirm release, and local CLI rollover', () => {
+  const state = createDemo()
+  assert.ok(togglePrivacy(state, 'editor'))
+  assert.ok(togglePrivacy(state, 'writer'))
+  assert.ok(createBot(state, { name: '重名隔离', role: '审校', private: true, workDir: 'projects/lantern-launch' }, time))
+
+  const privCountBefore = state.privateArchives.length
+  assert.equal(deleteBot(state, 'legal', time), '')
+  assert.equal(state.bots.legal, undefined)
+  assert.equal(state.privateArchives.length, privCountBefore + 1)
+  const archId = state.privateArchives[0].id
+  assert.ok(releasePrivateArchive(state, archId, false))
+  assert.equal(releasePrivateArchive(state, archId, true), '')
+  assert.equal(state.privateArchives.length, privCountBefore)
+
+  assert.equal(setBotEngine(state, 'visual', 'local-codex-cli'), '')
+  assert.equal(state.bots.visual.model, 'local-codex-cli')
+  assert.equal(nextPart(state, time, 'visual'), '')
+  assert.equal(state.threads.bots.visual.segments.length, 1)
 })

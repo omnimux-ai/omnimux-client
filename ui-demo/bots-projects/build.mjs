@@ -8,6 +8,8 @@ const dsBot = 'https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e
 const harness = 'https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/'
 const pins = [
   ['threads.js', 17732, 'eed00a8b47a9d6a44a57354b4710b0a6621bc9088a379edc8e77859575c4c741', dsBot + 'ds-bot/src/host/threads.js'],
+  ['mentions.js', 4059, 'a011d792da173dcf86f3a480ea8b9f8411528bf0b9a99db36a37e6b0e0aeecec', dsBot + 'ds-bot/src/shared/mentions.js'],
+  ['room-message.js', 7575, '9a51a6c1fd95ab1cb3b5e91b6fc15177d771d5469309ec9c5ea437e45b2d5cb4', dsBot + 'ds-bot/src/host/room-message.js'],
   ['LICENSE', 11357, 'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4', dsBot + 'LICENSE'],
   ['NOTICE', 18626, 'd7e82004e8de9384513ba65e294126afdc5fdf46bf016f2b50f077f5258da2aa', dsBot + 'NOTICE'],
   ['deepseek-harness/design-platform.css', 29861, '3234f318769ea5065013793d58d98b235948486789d69ea16e850bd3713babcc', harness + 'packages/client/ui-theme/src/styles/design-platform.css'],
@@ -59,8 +61,12 @@ function bundle(entries) {
 
 async function build(vendor) {
   const js = bundle([
-    ['./vendor/threads.js', vendor.get('threads.js')], ['./model.js', await text('model.js')],
-    ['./view.js', await text('view.js')], ['./app.js', await text('app.js')],
+    ['./vendor/threads.js', vendor.get('threads.js')],
+    ['./vendor/mentions.js', vendor.get('mentions.js')],
+    ['./vendor/room-message.js', vendor.get('room-message.js')],
+    ['./model.js', await text('model.js')],
+    ['./view.js', await text('view.js')],
+    ['./app.js', await text('app.js')],
   ])
   const css = `${vendor.get('deepseek-harness/design-platform.css')}\n${await text('style.css')}`
   const origins = pins.map(([name, size, hash, url]) => `${name} (${size} bytes, SHA-256 ${hash})\n${url}`).join('\n\n')

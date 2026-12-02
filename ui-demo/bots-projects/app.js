@@ -1,19 +1,54 @@
-import { createDemo, viewModel, selectNode, selectVariant, newSession, sendDraft, chooseOpening, nextPart } from './model.js'
+import {
+  createDemo,
+  viewModel,
+  selectNode,
+  selectVariant,
+  newSession,
+  sendDraft,
+  chooseOpening,
+  nextPart,
+  createDefaultMainBot,
+  createBot,
+  assembleContentTeam,
+  answerWork,
+  resumeStalledWork,
+  sendNote,
+  resolveApproval,
+  stopRoomBots,
+  advanceGroupGoal,
+  toggleGroupTodo,
+  addGroupTodo,
+  rememberItem,
+  forgetItem,
+  undoMemoryChange,
+  undoTidyBatch,
+  togglePrivacy,
+  setBotEngine,
+  deleteBot,
+  releasePrivateArchive,
+} from './model.js'
 import { renderWorkbench } from './view.js'
 
 const root = document.querySelector('#app')
-const storageKey = 'omnimux.demo.bots-projects.v1'
+const storageKey = 'omnimux.demo.bots-projects.v2'
 const systemTheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-const transient = { drawer: null, storageError: '', error: '' }
+const transient = {
+  drawer: null,
+  modal: null,
+  mentionOpen: false,
+  mentionQuery: '',
+  mentionIndex: 0,
+  storageError: '',
+  error: '',
+}
 const scrollPositions = new Map()
-let state = createDemo(systemTheme)
+let state = createDemo(systemTheme, 'after')
 
 function loadSnapshot(raw) {
   const saved = JSON.parse(raw)
-  if (saved?.version !== 1) throw new Error('Unsupported demo version')
-  // Reading the active view also checks the selected thread and session history.
+  if (saved?.version !== 2) throw new Error('Unsupported demo version')
   const vm = viewModel(saved)
-  if (!['after', 'before'].includes(vm.variant) || !Array.isArray(vm.messages) || !Array.isArray(vm.activities)) {
+  if (!['after', 'before', 'empty'].includes(vm.variant) || !Array.isArray(vm.messages) || !Array.isArray(vm.activities)) {
     throw new Error('Incomplete demo state')
   }
   return saved
@@ -35,6 +70,19 @@ function save() {
   }
 }
 
+function positionPopover() {
+  const pop = root.querySelector('.wb-popover')
+  const composer = root.querySelector('.wb-composer')
+  const wb = root.querySelector('.wb')
+  if (!pop || !composer || !wb) return
+  const cRect = composer.getBoundingClientRect()
+  const wRect = wb.getBoundingClientRect()
+  const left = Math.max(12, Math.min(cRect.left - wRect.left, wRect.width - pop.offsetWidth - 12))
+  const bottom = Math.max(12, wRect.bottom - cRect.top + 8)
+  pop.style.left = `${left}px`
+  pop.style.bottom = `${bottom}px`
+}
+
 function paint() {
   document.documentElement.dataset.theme = state.theme
   document.body.toggleAttribute('data-ds-dark-theme', state.theme === 'dark')
@@ -46,6 +94,13 @@ function paint() {
       if (element !== panel) element.inert = true
     }
   }
+  if (transient.modal) {
+    const desktop = root.querySelector('.wb-desktop')
+    const header = root.querySelector('header.wb-window')
+    if (desktop) desktop.inert = true
+    if (header) header.inert = true
+  }
+  positionPopover()
   const pane = root.querySelector('[data-chat-scroll]')
   if (pane) pane.scrollTop = scrollPositions.get(state.selectedId) ?? 0
 }
@@ -55,7 +110,7 @@ function currentTime() {
 }
 
 function visibleButtons(container = root) {
-  return [...container.querySelectorAll('button:not(:disabled), [href], summary, textarea, [tabindex="0"]')]
+  return [...container.querySelectorAll('button:not(:disabled), [href], summary, input, textarea, [tabindex="0"]')]
     .filter(element => element.getClientRects().length && !element.closest('[inert]'))
 }
 
@@ -68,6 +123,37 @@ function drawerFocus() {
   return panel ? visibleButtons(panel) : []
 }
 
+function detectMention(value, caret) {
+  if (!state.selectedId?.startsWith('room:')) {
+    transient.mentionOpen = false
+    transient.mentionQuery = ''
+    return
+  }
+  const before = value.slice(0, caret ?? value.length)
+  const m = before.match(/(?:^|\s)@([^\s@]{0,20})$/)
+  if (m) {
+    transient.mentionOpen = true
+    transient.mentionQuery = m[1]
+    transient.mentionIndex = 0
+  } else {
+    transient.mentionOpen = false
+    transient.mentionQuery = ''
+  }
+}
+
+function insertMention(name) {
+  const draft = state.drafts[state.selectedId] ?? ''
+  const editor = root.querySelector('#draft')
+  const caret = editor?.selectionStart ?? draft.length
+  const before = draft.slice(0, caret)
+  const after = draft.slice(caret)
+  const replaced = before.replace(/@[^\s@]{0,20}$/, `@${name} `)
+  const next = replaced.includes(`@${name} `) ? replaced + after : `${before}${before && !before.endsWith(' ') ? ' ' : ''}@${name} ${after}`
+  state.drafts[state.selectedId] = next
+  transient.mentionOpen = false
+  transient.mentionQuery = ''
+}
+
 function act(action, id = '') {
   const oldDrawer = transient.drawer
   const pane = root.querySelector('[data-chat-scroll]')
@@ -78,6 +164,7 @@ function act(action, id = '') {
     case 'select':
       selectNode(state, id)
       transient.drawer = null
+      transient.mentionOpen = false
       break
     case 'fold':
       state.folded = state.folded.includes(id) ? state.folded.filter(key => key !== id) : [...state.folded, id]
@@ -89,6 +176,8 @@ function act(action, id = '') {
     case 'variant':
       selectVariant(state, id)
       transient.drawer = null
+      transient.modal = null
+      transient.mentionOpen = false
       break
     case 'theme':
       state.theme = state.theme === 'light' ? 'dark' : 'light'
@@ -96,30 +185,150 @@ function act(action, id = '') {
     case 'drawer':
       transient.drawer = id === 'close' || oldDrawer === id ? null : id
       break
+    case 'tab':
+      state.inspectorTab = id
+      break
     case 'part':
-      transient.error = nextPart(state, time)
+      transient.error = nextPart(state, time, id)
       break
     case 'decision':
       transient.error = chooseOpening(state, id, time)
       break
     case 'send':
+      transient.mentionOpen = false
       transient.error = sendDraft(state, time)
       break
+    case 'trigger-mention':
+      transient.mentionOpen = !transient.mentionOpen
+      transient.mentionQuery = ''
+      transient.mentionIndex = 0
+      break
+    case 'pick-mention':
+      insertMention(id)
+      break
+    case 'create-default-main':
+      transient.error = createDefaultMainBot(state, time)
+      break
+    case 'assemble-team':
+      transient.error = assembleContentTeam(state, time)
+      break
+    case 'answer-work': {
+      const input = root.querySelector(`#ask-back-${id}`)
+      transient.error = answerWork(state, id, input?.value ?? '', time)
+      break
+    }
+    case 'resume-work':
+      transient.error = resumeStalledWork(state, id, time)
+      break
+    case 'send-note': {
+      const input = root.querySelector('#quick-note-text')
+      transient.error = sendNote(state, id, input?.value ?? '补一句同步便签', time)
+      if (!transient.error && input) input.value = ''
+      break
+    }
+    case 'approve': {
+      const [aid, decision] = id.split(':')
+      transient.error = resolveApproval(state, aid, decision, time)
+      break
+    }
+    case 'stop-room-bot': {
+      const [rid, bid] = id.split(':')
+      stopRoomBots(state, rid, bid, time)
+      break
+    }
+    case 'stop-room-all':
+      stopRoomBots(state, id, '', time)
+      break
+    case 'advance-goal':
+      advanceGroupGoal(state, id, time)
+      break
+    case 'toggle-todo': {
+      const [rid, tid] = id.split(':')
+      toggleGroupTodo(state, rid, tid)
+      break
+    }
+    case 'add-todo': {
+      const input = root.querySelector('#new-todo-text')
+      addGroupTodo(state, id, input?.value ?? '')
+      if (input) input.value = ''
+      break
+    }
+    case 'memory-scope':
+      state.memoryScope = id
+      break
+    case 'remember': {
+      const [scope, targetId] = id.split(':')
+      const input = root.querySelector('#memory-add-text')
+      transient.error = rememberItem(state, scope, targetId, '工作备忘', input?.value ?? '', time)
+      if (!transient.error && input) input.value = ''
+      break
+    }
+    case 'forget': {
+      const [scope, targetId, entryId] = id.split(':')
+      forgetItem(state, scope, targetId, entryId)
+      break
+    }
+    case 'undo-memory':
+      undoMemoryChange(state, id)
+      break
+    case 'undo-tidy':
+      undoTidyBatch(state, id)
+      break
+    case 'toggle-privacy':
+      transient.error = togglePrivacy(state, id)
+      break
+    case 'set-engine': {
+      const [bid, eid] = id.split(':')
+      transient.error = setBotEngine(state, bid, eid)
+      break
+    }
+    case 'open-modal':
+      if (id === 'create-bot') transient.modal = { type: 'create-bot' }
+      else if (id === 'team-settings') transient.modal = { type: 'team-settings' }
+      else if (id.startsWith('release:')) transient.modal = { type: 'confirm-release', archiveId: id.slice(8) }
+      else if (id.startsWith('delete-bot:')) transient.modal = { type: 'confirm-delete-bot', botId: id.slice(11) }
+      break
+    case 'close-modal':
+      transient.modal = null
+      break
+    case 'submit-create-bot': {
+      const name = root.querySelector('#form-bot-name')?.value ?? ''
+      const role = root.querySelector('#form-bot-role')?.value ?? ''
+      const workDir = root.querySelector('#form-bot-dir')?.value ?? ''
+      const instructions = root.querySelector('#form-bot-inst')?.value ?? ''
+      const priv = Boolean(root.querySelector('#form-bot-priv')?.checked)
+      transient.error = createBot(state, { name, role, workDir, instructions, private: priv }, time)
+      if (!transient.error) transient.modal = null
+      break
+    }
+    case 'confirm-delete-bot':
+      transient.error = deleteBot(state, id, time)
+      if (!transient.error) transient.modal = null
+      break
+    case 'confirm-release-archive':
+      transient.error = releasePrivateArchive(state, id, true)
+      if (!transient.error) transient.modal = null
+      break
     case 'reset':
-      if (!window.confirm('重置此演示的会话、草稿和开场选择？')) return
-      state = createDemo(state.theme)
+      state = createDemo(state.theme, 'after')
       transient.drawer = null
+      transient.modal = null
+      transient.mentionOpen = false
       scrollPositions.clear()
       break
     default:
       return
   }
-  if ((action === 'send' || action === 'decision') && !transient.error) scrollPositions.set(state.selectedId, Number.MAX_SAFE_INTEGER)
+  if ((action === 'send' || action === 'decision' || action === 'answer-work') && !transient.error) {
+    scrollPositions.set(state.selectedId, Number.MAX_SAFE_INTEGER)
+  }
   save()
   paint()
+
   let focus
   if (action === 'drawer') focus = transient.drawer ? drawerFocus()[0] : findButton('drawer', oldDrawer)
-  else if (action === 'send' || action === 'new-session' || (oldDrawer && action === 'select')) focus = root.querySelector('#draft')
+  else if (action === 'open-modal') focus = root.querySelector('.wb-modal input, .wb-modal button')
+  else if (action === 'send' || action === 'new-session' || action === 'pick-mention' || (oldDrawer && action === 'select')) focus = root.querySelector('#draft')
   else focus = findButton(action, id)
   if (!focus && oldDrawer) focus = drawerFocus()[0]
   focus?.focus({ preventScroll: true })
@@ -130,17 +339,44 @@ root.addEventListener('click', event => {
   if (button && !button.disabled) act(button.dataset.action, button.dataset.id)
 })
 
+root.addEventListener('change', event => {
+  const input = event.target.closest('input[type="checkbox"][data-action]')
+  if (input) act(input.dataset.action, input.dataset.id)
+})
+
 root.addEventListener('input', event => {
-  if (event.target.id !== 'draft') return
-  state.drafts[state.selectedId] = event.target.value
+  const target = event.target
+  if (target.id === 'memory-search') {
+    const pos = target.selectionStart
+    state.memoryQuery = target.value
+    paint()
+    const el = root.querySelector('#memory-search')
+    if (el) { el.focus(); el.setSelectionRange(pos, pos) }
+    return
+  }
+  if (target.id === 'segment-search') {
+    const pos = target.selectionStart
+    state.segmentQuery = target.value
+    paint()
+    const el = root.querySelector('#segment-search')
+    if (el) { el.focus(); el.setSelectionRange(pos, pos) }
+    return
+  }
+  if (target.id !== 'draft') return
+  state.drafts[state.selectedId] = target.value
+  const wasMentionOpen = transient.mentionOpen
+  const prevQuery = transient.mentionQuery
+  detectMention(target.value, target.selectionStart)
   const previousError = transient.storageError
   save()
-  if (transient.storageError !== previousError) {
-    const offset = event.target.selectionStart
+  if (transient.storageError !== previousError || transient.mentionOpen !== wasMentionOpen || transient.mentionQuery !== prevQuery) {
+    const offset = target.selectionStart
     paint()
     const editor = root.querySelector('#draft')
-    editor.focus()
-    editor.setSelectionRange(offset, offset)
+    if (editor) {
+      editor.focus()
+      editor.setSelectionRange(offset, offset)
+    }
   }
   const send = root.querySelector('button[data-action="send"]')
   if (send) send.disabled = !state.drafts[state.selectedId].trim()
@@ -148,9 +384,44 @@ root.addEventListener('input', event => {
 
 root.addEventListener('keydown', event => {
   if (event.isComposing || event.keyCode === 229) return
+  if (transient.mentionOpen && event.target.id === 'draft') {
+    const items = [...root.querySelectorAll('.wb-popover-item')]
+    if (event.key === 'ArrowDown' && items.length) {
+      event.preventDefault()
+      transient.mentionIndex = (transient.mentionIndex + 1) % items.length
+      paint()
+      root.querySelector('#draft')?.focus()
+      return
+    }
+    if (event.key === 'ArrowUp' && items.length) {
+      event.preventDefault()
+      transient.mentionIndex = (transient.mentionIndex - 1 + items.length) % items.length
+      paint()
+      root.querySelector('#draft')?.focus()
+      return
+    }
+    if (event.key === 'Enter' && items.length) {
+      event.preventDefault()
+      const picked = items[transient.mentionIndex] ?? items[0]
+      if (picked) act('pick-mention', picked.dataset.id)
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      transient.mentionOpen = false
+      paint()
+      root.querySelector('#draft')?.focus()
+      return
+    }
+  }
   if (event.key === 'Enter' && !event.shiftKey && event.target.id === 'draft') {
     event.preventDefault()
     if (state.drafts[state.selectedId]?.trim()) act('send')
+  }
+  if (event.key === 'Escape' && transient.modal) {
+    event.preventDefault()
+    act('close-modal')
+    return
   }
   if (event.key === 'Escape' && transient.drawer) {
     event.preventDefault()
@@ -171,6 +442,7 @@ root.addEventListener('keydown', event => {
 })
 
 window.addEventListener('resize', () => {
+  positionPopover()
   if (!transient.drawer) return
   const button = root.querySelector(`button[data-action="drawer"][data-id="${transient.drawer}"]`)
   if (button && !button.getClientRects().length) act('drawer', 'close')

@@ -1,0 +1,96 @@
+{
+  "target": "ui-demo/bots-projects-demo.html",
+  "viewports": [
+    "1440x900",
+    "390x844"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "consoleErrorCount": 0,
+  "pageErrorCount": 0,
+  "httpRequestCount": 0,
+  "allChecksPassed": true,
+  "checks": [
+    {
+      "label": "desktop-1440-light-home",
+      "ok": true,
+      "docScrollW": 1440,
+      "docClientW": 1440,
+      "bodyScrollW": 1440,
+      "bodyClientW": 1440,
+      "tinyTextCount": 0
+    },
+    {
+      "label": "task-header-bar-approve-and-resume",
+      "ok": true
+    },
+    {
+      "label": "1v1-ask-back-answer-work",
+      "ok": true
+    },
+    {
+      "label": "room-keeps-sidebar-expanded",
+      "ok": true
+    },
+    {
+      "label": "room-mention-popover-visible",
+      "ok": true
+    },
+    {
+      "label": "desktop-1440-light-room-mention",
+      "ok": true,
+      "docScrollW": 1440,
+      "docClientW": 1440,
+      "bodyScrollW": 1440,
+      "bodyClientW": 1440,
+      "tinyTextCount": 0
+    },
+    {
+      "label": "room-send-mention-message",
+      "ok": true,
+      "ledgerCount": 5
+    },
+    {
+      "label": "read-own-chat-cross-segment-hit",
+      "ok": true,
+      "segHits": 1
+    },
+    {
+      "label": "desktop-1440-dark-team-modal",
+      "ok": true,
+      "docScrollW": 1440,
+      "docClientW": 1440,
+      "bodyScrollW": 1440,
+      "bodyClientW": 1440,
+      "tinyTextCount": 0
+    },
+    {
+      "label": "private-archives-double-confirm-release",
+      "ok": true
+    },
+    {
+      "label": "empty-to-default-main-to-assemble",
+      "ok": true,
+      "botRowsAfterAssemble": 4
+    },
+    {
+      "label": "mobile-390-light-main",
+      "ok": true,
+      "docScrollW": 390,
+      "docClientW": 390
+    },
+    {
+      "label": "mobile-touch-target-ge-42",
+      "ok": true,
+      "touchBtnH": 42
+    },
+    {
+      "label": "mobile-390-dark-detail-drawer",
+      "ok": true,
+      "docScrollW": 390,
+      "docClientW": 390
+    }
+  ]
+}
