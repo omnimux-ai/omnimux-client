@@ -387,11 +387,17 @@ export class ScriptedGateway {
   ): Promise<RecordedChatRequest> {
     const existing = this.chatRequests.find(predicate)
     if (existing) return existing
+    const callerFrame = (new Error().stack ?? '').split('\n').slice(1, 5).map(line => line.trim()).join(' | ')
     return await new Promise<RecordedChatRequest>((resolveWait, rejectWait) => {
       const timer = setTimeout(() => {
         const index = this.chatWaiters.indexOf(onChat)
         if (index >= 0) this.chatWaiters.splice(index, 1)
-        rejectWait(new Error(`Timed out after ${String(timeoutMs)}ms waiting for matching /v1/chat/completions request`))
+        const recent = this.chatRequests.slice(-8).map(r => `[${r.model}] ${r.lastUserText.slice(0, 80)}`)
+        rejectWait(
+          new Error(
+            `Timed out after ${String(timeoutMs)}ms waiting for matching /v1/chat/completions request (${callerFrame}). Recent requests: ${JSON.stringify(recent)}`,
+          ),
+        )
       }, timeoutMs)
       const onChat = (req: RecordedChatRequest) => {
         if (!predicate(req)) return

@@ -1142,6 +1142,19 @@ export function createScheduler(ctx, {
     })
     : () => {}
 
+  // DSH emits session/event turn/end inside AgentLoop.turn() before kick() transitions
+  // agent.status to 'idle', so microtask kicks from turn/end can still observe
+  // liveAgent.status === 'running'. Re-kick once agent/status publishes 'idle'.
+  const offAgentStatus = typeof ctx.on === 'function'
+    ? ctx.on('agent/status', ({ agent, status } = {}) => {
+      if (status !== 'idle' || isStopped()) return
+      const sid = agent?.id ?? agent?.session?.id
+      if (sid) {
+        queueMicrotask(() => { void kickScheduler() })
+      }
+    })
+    : () => {}
+
   async function adoptActiveDelivery(work, sessionId, deliveryStatus) {
     if (!work || !sessionId || isStopped()) return { adopted: false, woken: false }
     const claimRecord = {
@@ -1428,6 +1441,7 @@ export function createScheduler(ctx, {
     disposed = true
     offPreStep()
     offSessionEvent()
+    offAgentStatus()
     activeClaims.clear()
     activeWorkClaims.clear()
     liveTurns.clear()

@@ -593,3 +593,53 @@ test('dispatchClaimedWork never delivers to an inputBlocked session: rebinds pee
   assert.equal(h.prompts.length, promptsBefore)
   assert.equal(db.getWork('task:task-ded').status, 'failed')
 })
+
+test('agent/status idle transition dispatches queued ready work deferred during turn/end while agent was still running', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-sched-agent-idle-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const bots = { botA: { id: 'botA', name: 'Alpha', sessionId: 'sess-a', workDir: root } }
+  const h = createSchedulerHarness(root, { bots })
+  t.after(() => h.cleanup())
+
+  const sessA = { id: 'sess-a', header: { id: 'sess-a', cwd: root }, events: [] }
+  const agentA = { id: 'sess-a', session: sessA, status: 'running', inbox: { nextTurn: [], nextStep: [] } }
+  h.sessions.set('sess-a', sessA)
+  h.agents.set('sess-a', agentA)
+
+  const db = h.scheduler.coordDb
+  db.ensureForegroundWork({
+    botId: 'botA',
+    workId: 'fg:botA',
+    logicalAddress: 'foreground:botA',
+    sessionId: 'sess-a',
+    workspaceDir: root,
+  })
+  db.receiveMessage({
+    workId: 'fg:botA',
+    kind: 'ask',
+    bodyPreview: 'Need decision',
+    payload: { role: 'ask_back', text: 'Need decision' },
+    dshIdempotencyKey: 'k-idle-race',
+    wake: true,
+  })
+
+  // Deferred while agentA is running; turn/end fires BEFORE agentA.status transitions to idle (DSH agent-loop order).
+  await h.scheduler.kickScheduler({ botId: 'botA', workId: 'fg:botA' })
+  assert.equal(h.prompts.length, 0)
+
+  h.emitSessionEvent(sessA, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(h.prompts.length, 0)
+
+  // Now agentA transitions to idle and emits agent/status; scheduler must immediately drain ready queue.
+  agentA.status = 'idle'
+  for (const fn of h.handlers.get('agent/status') ?? []) {
+    fn({ agent: agentA, status: 'idle' })
+  }
+  await new Promise(resolve => setTimeout(resolve, 20))
+
+  assert.equal(h.prompts.length, 1)
+  assert.equal(h.prompts[0].sessionId, 'sess-a')
+  assert.match(h.prompts[0].content[0].text, /Need decision/u)
+})
