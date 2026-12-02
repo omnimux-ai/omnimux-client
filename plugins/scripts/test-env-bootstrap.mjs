@@ -11,7 +11,7 @@ import { stopOwnedChild } from './lib/child-lifecycle.mjs';
 import { captureCandidate } from './evidence-contract.mjs';
 import { runPnpm, privatePnpmEnvironment, prepareFiles, payloadManifest, hashFile, readJson, stable } from './isolated-pnpm.mjs';
 import { createTaskPnpmTool, installTaskRuntime } from './task-runtime-install.mjs';
-import { resolveHostRuntimeLayout, defaultHostLayout, composeAgentPresetRows, hasShippedPresetRoot, stringifyStructuredFile, readAsarTree, archiveResolvable, resolveUnpackedPath } from './host-runtime-layout.mjs';
+import { resolveHostRuntimeLayout, defaultHostLayout, composeAgentPresetRows, hasShippedPresetRoot, stringifyStructuredFile, readAsarTree, archiveResolvable, resolveUnpackedPath, upstreamPresetIds } from './host-runtime-layout.mjs';
 
 /**
  * 宿主布局按实际安装探测（asar:false 的 `Resources/app` 优先，旧 `app.asar` 回退）。
@@ -697,7 +697,15 @@ export function agentPresetPatchText(layout, deps = {}) {
   // 读不到就是环境坏了，必须响亮失败，
   // 否则隔离 profile 拿不到任何声明，宿主照常启动、只在建会话时才报
   // agent-preset/not-found（评审指出的静默降级）。
+  const extraPresetDirectories = deps.bundlePresetDirectories ?? profileBundlePresetDirectories(deps.profileDir);
   if (!probePresetRoot(layout.appRoot, deps.presetRoot)) {
+    // dsh-desktop-next 宿主不再随包分发 preset/agent-presets；当未显式指定 presetRoot
+    // 且已安装 bundle（如 omnimux）自带 presets/*.patch.yml 声明时，隔离 profile 无需重复注入行。
+    if (deps.presetRoot === undefined
+      && extraPresetDirectories.length > 0
+      && upstreamPresetIds(layout.appRoot, { directory: null, extraDirectories: extraPresetDirectories }).size > 0) {
+      return '';
+    }
     throw failure('PRESET_ROOT_MISSING', `宿主缺少 preset/agent-presets 目录：${deps.presetRoot ?? layout.appRoot}`);
   }
   let composition;
@@ -723,7 +731,6 @@ export function agentPresetPatchText(layout, deps = {}) {
       }
       resolvable = archiveResolvable(tree, nodeResolvable);
     }
-    const extraPresetDirectories = deps.bundlePresetDirectories ?? profileBundlePresetDirectories(deps.profileDir);
     composition = compose({
       appRoot: layout.appRoot,
       resolvable,
