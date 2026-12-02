@@ -191,9 +191,9 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 列出全部工作区与执行历史 | 一级 Stage 工作区选择器 | `workflow_list` | L1 | `Implemented` | 否 |
-| 执行工作区或指定节点，使用与界面相同的[线路检查](canvas-generation.md#执行和恢复)。已受理任务按原标识恢复。用 `execution_id` 查询或等待已有执行 | 顶部「运行」及节点生成按钮 | `workflow_run` | L1 | `Implemented` | 否 |
+| 执行工作区或指定节点，使用与界面相同的[线路检查](canvas-generation.md#执行和恢复)。已受理任务按原标识恢复。用 `execution_id` 查询或等待已有执行；支持传入 `max_parallel`（1 到 16 整数，默认随工作区默认 4）覆盖单次运行并行度 | 顶部「运行」及节点生成按钮 / `POST /workspaces/:id/executions` | `workflow_run` | L1 | `Implemented` | 否 |
 | 获取画布快照。用 `node_id` 查询指定节点及其分组生成选项 | 画布加载与节点配置 | `workflow_snapshot` | L1 | `Implemented` | 否 |
-| 创建新工作区与画布 | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
+| 创建新工作区与画布；支持可选 `max_parallel`（1 到 16 整数，默认 4）初始化执行并发度 | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
 | 向画布添加物料/AI生成节点 | 左侧物料库拖拽入画布 | `workflow_node_add` | L1 | `Implemented` | 否 |
 | 更新指定节点的参数与配置。线路分组的选择、默认值及参数校验遵循[画布生成契约](canvas-generation.md#选择和素材)。图片节点的生成方式由参考图绑定派生，不在 patch 中单独选择。可用 `patch.swap_reference_images` 交换有序参考图卡槽的起始图 | 节点右侧属性面板及参考图卡槽的起始图设置 | `workflow_node_update` | L1 | `Implemented` | 否 |
 | 移除画布上的指定节点及其相连边 | 节点选中按 Delete 键 | `workflow_node_remove` | L1 | `Implemented` | 是 (`confirm: true`) |
@@ -445,7 +445,27 @@ superseded_by: null
 
 ---
 
-### 3.19 `omnimux-social`（社媒运营工作台）
+### 3.19 `omnimux-influencer`（角色工作台）
+
+- **功能域**：虚拟角色外观设计、16:9 多视图四宫格派生、动作迁移 / 物品替换 / 同款复刻动态视频创作、三阶段 AI 复刻规划与提示词反推/改写（经 Hub `headlessSkill` / `imageGenerate` / `videoGenerate`）、以及右侧独立「模型配置」Tab 与资产库角色/本地预设保存。
+- **存储**：`$DSH_HOME/omnimux/influencer/`（模型职责配置 `config.json`、本地预设 `local-presets.json`、任务记录 `tasks.json`、本地上传 `uploads/`、产物 `outputs/` 与远端媒体缓存 `cache/`）。
+
+| 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
+|---|---|---|---|---|---|
+| 读取角色特征词表、预设模板、模型能力目录、当前 5 角色槽位模型配置与任务概览 | 工作台初始化 / `GET /omnimux/influencer/overview` | `influencer_get_overview` | L1 | `Implemented` | 否 |
+| 按角色槽位更新或重置执行中枢图像、视频与多模态规划模型及渠道分组 | 模型配置 Tab / `PUT /omnimux/influencer/model-config` / `POST .../reset` | `influencer_set_model_config` | L1 | `Implemented` | 否 |
+| 根据特征选择、档位、可选参考图与补充描述生成角色定妆照 | 角色设计 → 生成角色 / `POST /omnimux/influencer/generate/character` | `influencer_generate_character` | L2 | `Implemented` | 否 |
+| 为已完成的角色定妆照任务生成 16:9 多视图四宫格 | 历史卡片 / 预览 → 多视图 / `POST /omnimux/influencer/generate/multiview` | `influencer_generate_multiview` | L2 | `Implemented` | 否 |
+| 反推动作视频提示词或改写动作迁移 / 物品替换提示词 | 动态视频 → AI 反推/改写 / `POST /omnimux/influencer/plan/motion` | `influencer_plan_motion_prompt` | L1 | `Implemented` | 否 |
+| 执行或取消三阶段同款复刻规划（解析视频 → 重绘首帧参考图 → 合成提示词） | 复刻同款 → AI 生成提示词 / `POST /omnimux/influencer/plan/recreate` | `influencer_plan_recreate` | L2 | `Implemented` | 否 |
+| 提交动作迁移、物品替换或同款复刻动态视频生成任务（按模型上限自动对齐参数） | 动态视频 → 生成视频 / `POST /omnimux/influencer/generate/motion` | `influencer_generate_motion` | L2 | `Implemented` | 否 |
+| 查询历史生成任务列表、单任务详情与参考图/视频清单 | 历史记录 / 选取浮层 / `GET /omnimux/influencer/tasks` | `influencer_list_tasks` | L1 | `Implemented` | 否 |
+| 将角色定妆照或四宫格保存至 `assetLibrary`（`character` 类型）或管理本地预设 | 历史卡片 → 保存到资产库 / 存为本地预设 / `POST /omnimux/influencer/assets/save` | `influencer_save_asset` | L1 | `Implemented` | 否 |
+| 删除指定角色工作台历史任务记录 | 历史记录 → 删除 / `DELETE /omnimux/influencer/tasks/:taskId` | `influencer_delete_task` | L2 | `Implemented` | 是 (`confirm: true`) |
+
+---
+
+### 3.20 `omnimux-social`（社媒运营工作台）
 
 - **功能域**：多平台社媒账号矩阵、静态防关联一致性预检（`ConsistencyGuard`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
 - **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。

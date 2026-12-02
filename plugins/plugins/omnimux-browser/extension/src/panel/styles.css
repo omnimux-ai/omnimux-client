@@ -2344,6 +2344,7 @@ textarea:focus-visible {
 }
 
 .composer-actions {
+  position: relative;
   display: flex;
   min-height: 37px;
   align-items: center;
@@ -2450,7 +2451,7 @@ textarea:focus-visible {
   background: currentColor;
 }
 
-.composer-actions button:disabled {
+.composer-actions button:not(.amp-panel button):not(.composer-chip button):disabled {
   border-color: #e3e7ee;
   background: #e8ebf1;
   color: #aeb6c4;
@@ -6724,50 +6725,42 @@ textarea:focus-visible {
 /* ------------------------------------------------------------------ */
 
 .composer-actions-start > .composer-chip {
-  position: relative;
+  position: static;
   display: inline-flex;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
   overflow: visible;
 }
 
 .composer-chip-trigger {
   display: inline-flex;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 4px;
-  max-width: min(132px, 100%);
-  min-height: 28px;
-  padding: 0 8px 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 9px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
   font: inherit;
-  font-size: calc(11px * var(--ui-scale));
-  font-weight: 600;
-  line-height: 1.2;
   transition: border-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
     background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
-    color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
-}
-
-.composer-chip-trigger > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+    color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+    transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out);
 }
 
 .composer-chip-trigger svg {
-  width: 12px;
-  height: 12px;
+  width: 17px;
+  height: 17px;
   flex: 0 0 auto;
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.7;
-  transition: transform var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  stroke-width: 1.85;
 }
 
 .composer-chip-trigger:hover:not(:disabled),
@@ -6777,13 +6770,32 @@ textarea:focus-visible {
   color: var(--ink-strong);
 }
 
-.composer-chip-trigger[aria-expanded="true"] svg {
-  transform: rotate(180deg);
+.composer-chip-trigger[data-preset="danger-full-access"] {
+  color: var(--danger);
+}
+
+.composer-chip-trigger[data-preset="danger-full-access"]:hover:not(:disabled),
+.composer-chip-trigger[data-preset="danger-full-access"][aria-expanded="true"] {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.composer-chip-trigger:active:not(:disabled) {
+  transform: scale(var(--omnimux-motion-press-scale, 0.96));
+}
+
+.composer-chip-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .composer-chip-trigger:disabled {
-  opacity: 0.55;
-  cursor: default;
+  border-color: transparent;
+  background: transparent;
+  color: var(--faint);
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .composer-chip-menu {
@@ -6795,8 +6807,8 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 196px;
-  max-width: min(260px, calc(100vw - 24px));
+  min-width: 208px;
+  max-width: min(268px, 100%);
   padding: 5px;
   border: 1px solid var(--line-strong);
   border-radius: 12px;
@@ -6809,8 +6821,8 @@ textarea:focus-visible {
   display: flex;
   width: 100%;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  justify-content: flex-start;
+  gap: 8px;
   padding: 7px 9px;
   border: 0;
   border-radius: 8px;
@@ -6825,11 +6837,30 @@ textarea:focus-visible {
     color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
 }
 
-.composer-chip-menu button > span:first-child {
+.composer-chip-option-icon {
+  display: inline-flex;
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.composer-chip-option-icon[data-preset="danger-full-access"] {
+  color: var(--danger);
+}
+
+.composer-chip-option-label {
   flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.composer-chip-option-check {
+  flex: 0 0 auto;
+  color: var(--ink-strong);
 }
 
 .composer-chip-menu button:hover:not(:disabled),

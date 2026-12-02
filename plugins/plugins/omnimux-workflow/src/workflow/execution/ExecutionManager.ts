@@ -64,6 +64,8 @@ export {
   EXECUTION_TIMEOUT_MS,
 };
 
+import { DEFAULT_MAX_PARALLEL } from '../../shared/canvasTypes.ts';
+
 const LOG_TAG = 'ExecutionManager';
 const logger = createWorkflowLogger(LOG_TAG);
 
@@ -73,7 +75,7 @@ function buildNewExecutionEntry(
   scheduler: ExecutionScheduler,
   abortController: AbortController,
 ): ExecutionEntry {
-  let maxParallel = 3;
+  let maxParallel = DEFAULT_MAX_PARALLEL;
   if (typeof opts.maxParallel === 'number') {
     maxParallel = opts.maxParallel;
   }

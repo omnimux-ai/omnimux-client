@@ -1136,6 +1136,50 @@ describe('bridge.textGeneration', () => {
     expect(order).toEqual(['pin', 'pin-settled', 'api:session.prompt'])
     ws.close()
   })
+
+  it('finishes session.setPermission before forwarding a prompt for the same session', async () => {
+    let releasePermission!: () => void
+    const permissionGate = new Promise<void>((resolve) => { releasePermission = resolve })
+    const order: string[] = []
+    const call = vi.fn(async (request: Parameters<BrowserHostApi['call']>[0]) => {
+      order.push(`start:${request.method}`)
+      if (request.method === 'session.setPermission') {
+        await permissionGate
+      }
+      order.push(`end:${request.method}`)
+      return { ok: true as const, value: { accepted: true } }
+    })
+    const h = await startBridge({ api: hostApi({ call }) })
+    harnesses.push(h)
+    const { ws, frames } = await connect(h.url)
+    send(ws, { t: 'hello', token: TOKEN, caps: CAPS })
+    await waitFor(() => frames.some((frame) => frame.t === 'hello.ok'))
+
+    send(ws, {
+      t: 'rpc',
+      id: 'perm-ordered',
+      method: 'session.setPermission',
+      payload: { sessionId: 'session-perm-ordered', preset: 'workspace-write' },
+    })
+    send(ws, {
+      t: 'rpc',
+      id: 'prompt-after-perm',
+      method: 'session.prompt',
+      payload: { sessionId: 'session-perm-ordered', mode: 'queue', content: [] },
+    })
+
+    await waitFor(() => call.mock.calls.length === 1)
+    expect(order).toEqual(['start:session.setPermission'])
+    releasePermission()
+    await waitFor(() => rpcResult(frames, 'prompt-after-perm') !== undefined)
+    expect(order).toEqual([
+      'start:session.setPermission',
+      'end:session.setPermission',
+      'start:session.prompt',
+      'end:session.prompt',
+    ])
+    ws.close()
+  })
 })
 
 describe('bridge.completeText model passthrough', () => {

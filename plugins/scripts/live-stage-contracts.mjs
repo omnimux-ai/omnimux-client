@@ -17,6 +17,7 @@ export const STAGE_CONTENT = Object.freeze({
   'tiktok-selection': '.omnimux-ttsel-stage-body',
   pibrowse: '.omnimux-pibrowse-stage-body',
   social: '.omnimux-social-stage-body',
+  influencer: '.omnimux-influencer-stage-body',
 })
 
 export const STAGE_STATUS = Object.freeze({

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-02T11:55:30.973Z",
+  "updatedAt": "2026-12-02T13:33:43.006Z",
   "topology": {
     "tiers": [
       {
@@ -23,8 +23,8 @@
       }
     ],
     "summary": {
-      "totalPlugins": 17,
-      "totalTools": 147,
+      "totalPlugins": 18,
+      "totalTools": 157,
       "totalSeams": 14
     }
   },
@@ -795,6 +795,163 @@
         }
       },
       "path": "plugins/omnimux-clip"
+    },
+    {
+      "manifestVersion": 1,
+      "id": "omnimux-influencer",
+      "name": "omnimux-influencer",
+      "version": "0.1.0",
+      "tier": "tier-1-app",
+      "entrypoint": "src/index.js",
+      "status": "active",
+      "displayName": "Character Studio",
+      "description": "Design virtual characters, derive multi-view turnarounds, plan prompts, and generate motion transfer, object swap, and recreate videos via OmniMux Execution Hub.",
+      "capabilities": {
+        "tools": [
+          {
+            "name": "influencer_get_overview",
+            "summary": "获取角色工作台特征词表、预设模板、模型适配目录、当前角色模型配置与任务概览",
+            "category": "media",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "influencer_set_model_config",
+            "summary": "按角色槽位更新或重置执行中枢图像、视频与多模态规划模型及渠道分组",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "influencer_generate_character",
+            "summary": "依据特征选择、类型档位、参考图与补充描述生成角色定妆照（经 Hub imageGenerate）",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "influencer_generate_multiview",
+            "summary": "为已完成的角色定妆照生成 16:9 多视图四宫格设定板（经 Hub imageGenerate）",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "influencer_plan_motion_prompt",
+            "summary": "调用 Hub headlessSkill 反推动作视频提示词或改写动作迁移/物品替换提示词",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "influencer_plan_recreate",
+            "summary": "执行或取消三阶段同款复刻 AI 规划链路（解析视频、重绘首帧图、合成 @图 提示词）",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "influencer_generate_motion",
+            "summary": "提交动作迁移、物品替换或同款复刻动态视频任务（经 Hub videoGenerate）",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "influencer_list_tasks",
+            "summary": "查询角色与动态视频任务历史、单任务详情与可用参考素材",
+            "category": "media",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "influencer_save_asset",
+            "summary": "将角色生成结果保存至资产库角色资产（type: character）或增删本地预设",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "influencer_delete_task",
+            "summary": "删除指定角色工作台历史任务记录（破坏性操作需 confirm: true）",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          }
+        ],
+        "seamsProvided": [],
+        "seamsConsumed": [
+          "modelCatalog",
+          "imageGenerate",
+          "videoGenerate",
+          "headlessSkill",
+          "hubEvents",
+          "identity",
+          "mediaInspect",
+          "nativeFilePicker",
+          "assetLibrary"
+        ],
+        "slots": [
+          {
+            "target": "sidebar.extra",
+            "componentPath": "src/client/sidebar-entry.js"
+          },
+          {
+            "target": "betterSidebar.registerTab",
+            "componentPath": "src/client/InfluencerStage.jsx"
+          }
+        ],
+        "storageDomains": [
+          "$DSH_HOME/omnimux/influencer/"
+        ]
+      },
+      "skills": [
+        "skills/influencer-motion-reverse/SKILL.md",
+        "skills/influencer-motion-rewrite/SKILL.md",
+        "skills/influencer-object-swap/SKILL.md",
+        "skills/influencer-recreate-analysis/SKILL.md",
+        "skills/influencer-recreate-image/SKILL.md",
+        "skills/influencer-recreate-compose/SKILL.md"
+      ],
+      "dependencies": {
+        "requiredPlugins": [
+          "omnimux"
+        ],
+        "systemBinaries": []
+      },
+      "skillMetadata": {
+        "influencer-motion-reverse": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        },
+        "influencer-motion-rewrite": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        },
+        "influencer-object-swap": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        },
+        "influencer-recreate-analysis": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        },
+        "influencer-recreate-image": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        },
+        "influencer-recreate-compose": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        }
+      },
+      "path": "plugins/omnimux-influencer"
     },
     {
       "id": "omnimux-inspiration",

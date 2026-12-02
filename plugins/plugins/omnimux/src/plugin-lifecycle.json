@@ -26,5 +26,9 @@
   "omnimux-tiktok-selection": {
     "stage": "alpha",
     "toolPrefixes": ["tiktok_selection_"]
+  },
+  "omnimux-influencer": {
+    "stage": "alpha",
+    "toolPrefixes": ["influencer_"]
   }
 }
