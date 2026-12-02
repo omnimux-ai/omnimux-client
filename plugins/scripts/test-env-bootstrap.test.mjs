@@ -389,3 +389,60 @@ test('live mode with readCredentialsBundle injects OMNIMUX_API_KEY and CPA_API_K
     await run.cleanup();
   }
 });
+
+test('live Dev overlay resolves monorepo plugins/plugins/* without dangling symlinks and materializes missing plugins like omnimux-viewer', async () => {
+  const { createTestEnvironmentStarter } = await load();
+  const f = fixture();
+  const devProfile = join(process.env.HOME || '', '.omnimux-dev/profiles/omnimux');
+  const worktreePlugins = ['omnimux', 'omnimux-clip', 'omnimux-video', 'omnimux-viewer'];
+  for (const pkg of worktreePlugins) {
+    f.files.set(join(root, 'plugins/plugins', pkg, 'package.json'), JSON.stringify({ name: pkg }));
+    f.files.set(join(root, 'plugins/plugins', pkg, 'lib/client.js'), 'export {};\n');
+  }
+  f.files.set(join(devProfile, 'package.json'), JSON.stringify({
+    dependencies: { omnimux: 'file:.materialize-snapshots/plugins/omnimux' },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'omnimux', 'omnimux-clip', 'omnimux-video'] } },
+  }));
+  f.files.set(join(devProfile, 'cordis.patch.yml'), '[]\n');
+  for (const pkg of ['omnimux', 'omnimux-clip', 'omnimux-video']) {
+    f.files.set(join(devProfile, 'node_modules', pkg, 'package.json'), JSON.stringify({ name: pkg }));
+    f.files.set(join(devProfile, '.materialize-snapshots/plugins', pkg, 'package.json'), JSON.stringify({ name: pkg }));
+  }
+
+  const symlinks = [];
+  const io = f.deps.fs;
+  const hasEntry = (p) => f.files.has(p) || [...f.files.keys()].some((k) => k.startsWith(p + '/'));
+  io.existsSync = hasEntry;
+  io.readdirSync = (p) => [...new Set(
+    [...f.files.keys()]
+      .filter((k) => k.startsWith(p + '/'))
+      .map((k) => k.slice(p.length + 1).split('/')[0]),
+  )];
+  io.cpSync = (src, dst) => {
+    if (f.files.has(src)) f.files.set(dst, f.files.get(src));
+    for (const [k, v] of [...f.files]) {
+      if (k.startsWith(src + '/')) f.files.set(dst + k.slice(src.length), v);
+    }
+  };
+  io.symlinkSync = (target, dst) => {
+    symlinks.push({ target, dst, exists: hasEntry(target) });
+    if (hasEntry(target)) io.cpSync(target, dst);
+  };
+
+  const run = await createTestEnvironmentStarter(f.deps)({ root, mode: 'live' });
+  try {
+    assert.equal(run.summary.taskPluginsCount, 4, 'must discover all 4 monorepo plugins under plugins/plugins/*');
+    assert.ok(run.summary.taskPluginsInstalled, 'must register omnimux-viewer missing from Dev manifest');
+    const profileDir = join(f.spawned[0].options.env.DSH_HOME, 'profiles/omnimux');
+    const localManifest = JSON.parse(f.files.get(join(profileDir, 'package.json')));
+    assert.ok(localManifest.dsh.profile.bundles.includes('omnimux-viewer'));
+    const pluginSymlinks = symlinks.filter((s) => s.dst.includes('/node_modules/') || s.dst.includes('/.materialize-snapshots/'));
+    assert.ok(pluginSymlinks.length > 0);
+    for (const link of pluginSymlinks) {
+      assert.equal(link.exists, true, `dangling symlink created: ${link.dst} -> ${link.target}`);
+      assert.ok(link.target.includes('/plugins/plugins/') || link.target.includes('/.omnimux-dev/'), `unexpected target: ${link.target}`);
+    }
+  } finally {
+    await run.cleanup();
+  }
+});

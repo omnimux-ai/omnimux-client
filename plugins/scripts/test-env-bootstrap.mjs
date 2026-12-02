@@ -1291,8 +1291,9 @@ export function createTestEnvironmentStarter(deps = {}) {
             }
           }
 
-          // 动态扫描工作树 plugins/* 下的全部 21 个插件（若测试桩返回空则回退核心集合）
-          const wtPluginsRoot = join(root, 'plugins');
+          // 动态扫描工作树 plugins/plugins/*（兼容旧平铺 plugins/*）下的全部插件
+          const nestedPluginsRoot = join(root, 'plugins', 'plugins');
+          const wtPluginsRoot = io.existsSync(nestedPluginsRoot) ? nestedPluginsRoot : join(root, 'plugins');
           const discoveredPlugins = [];
           try {
             if (io.existsSync(wtPluginsRoot)) {
@@ -1322,10 +1323,11 @@ export function createTestEnvironmentStarter(deps = {}) {
               const bundleList = Array.isArray(bundles) ? bundles : null;
               let registered = 0;
               for (const pkg of taskPlugins) {
-                if (!io.existsSync(join(root, 'plugins', pkg, 'package.json'))) continue;
+                const wtPkgManifest = join(wtPluginsRoot, pkg, 'package.json');
+                if (!io.existsSync(wtPkgManifest)) continue;
                 let touched = false;
                 if (!registry.dependencies[pkg]) {
-                  registry.dependencies[pkg] = `file:${join(root, 'plugins', pkg)}`;
+                  registry.dependencies[pkg] = `file:${join(wtPluginsRoot, pkg)}`;
                   touched = true;
                 }
                 if (bundleList && !bundleList.includes(pkg)) {
@@ -1356,7 +1358,7 @@ export function createTestEnvironmentStarter(deps = {}) {
               const statusOut = spawnSync('git', ['-C', root, 'status', '--porcelain'], { encoding: 'utf8', timeout: 4000 }).stdout || '';
               const diffOut = spawnSync('git', ['-C', root, 'diff', '--name-only', 'origin/main...HEAD'], { encoding: 'utf8', timeout: 4000 }).stdout || '';
               for (const line of `${statusOut}\n${diffOut}`.split('\n')) {
-                const m = /(?:^|\s)plugins\/([^/\s]+)\//.exec(line);
+                const m = /(?:^|\s)plugins\/(?:plugins\/)?([^/\s]+)\//.exec(line);
                 if (m && m[1]) modifiedPlugins.add(m[1]);
               }
             } catch {}
@@ -1369,8 +1371,10 @@ export function createTestEnvironmentStarter(deps = {}) {
             io.mkdirSync(targetSnapshotsPlugins, { recursive: true, mode: 0o700 });
             for (const pkg of io.readdirSync(devSnapshotsPlugins)) {
               if (taskPlugins.has(pkg)) {
+                const wtPkgDir = join(wtPluginsRoot, pkg);
+                const snapTarget = io.existsSync(wtPkgDir) ? wtPkgDir : join(devSnapshotsPlugins, pkg);
                 try {
-                  io.symlinkSync(join(root, 'plugins', pkg), join(targetSnapshotsPlugins, pkg));
+                  io.symlinkSync(snapTarget, join(targetSnapshotsPlugins, pkg));
                 } catch {
                   io.symlinkSync(join(devSnapshotsPlugins, pkg), join(targetSnapshotsPlugins, pkg));
                 }
@@ -1398,7 +1402,7 @@ export function createTestEnvironmentStarter(deps = {}) {
               }
               for (const pkg of io.readdirSync(devNodeModules)) {
                 if (taskPlugins.has(pkg)) {
-                  const wtPkgDir = join(root, 'plugins', pkg);
+                  const wtPkgDir = join(wtPluginsRoot, pkg);
                   const devPkgDir = join(devNodeModules, pkg);
                   const dstPkgDir = join(targetNodeModules, pkg);
                   if (io === fs && typeof io.cpSync === 'function' && io.existsSync(wtPkgDir)) {
@@ -1437,8 +1441,9 @@ export function createTestEnvironmentStarter(deps = {}) {
                       try { io.rmSync(dstPkgDir, { recursive: true, force: true }); io.symlinkSync(wtPkgDir, dstPkgDir); } catch {}
                     }
                   } else {
+                    const linkTarget = io.existsSync(wtPkgDir) ? wtPkgDir : devPkgDir;
                     try {
-                      io.symlinkSync(wtPkgDir, dstPkgDir);
+                      io.symlinkSync(linkTarget, dstPkgDir);
                     } catch {
                       io.symlinkSync(devPkgDir, dstPkgDir);
                     }
@@ -1457,7 +1462,7 @@ export function createTestEnvironmentStarter(deps = {}) {
             for (const pkg of taskPlugins) {
               const dstPkgDir = join(targetNodeModules, pkg)
               if (io.existsSync(dstPkgDir)) continue
-              const wtPkgDir = join(root, 'plugins', pkg)
+              const wtPkgDir = join(wtPluginsRoot, pkg)
               if (!io.existsSync(join(wtPkgDir, 'package.json'))) continue
               try {
                 io.mkdirSync(dstPkgDir, { recursive: true, mode: 0o700 })
