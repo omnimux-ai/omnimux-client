@@ -2401,8 +2401,130 @@ ${AGENT_PRESET_AVATAR_CSS}
   font-size: 14px;
   line-height: 22px;
 }
+.omx-agent-grid.is-loaded {
+  animation: omx-agent-grid-enter var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.omx-agent-grid.is-scanning {
+  opacity: 0.62;
+  transition: opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.omx-agent-skeleton-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 78px;
+  padding: 14px 16px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 10px;
+  background: transparent;
+  box-sizing: border-box;
+}
+.omx-agent-skeleton-icon,
+.omx-agent-skeleton-bar {
+  position: relative;
+  overflow: hidden;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.omx-agent-skeleton-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  flex: none;
+}
+.omx-agent-skeleton-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.omx-agent-skeleton-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.omx-agent-skeleton-bar {
+  display: block;
+  border-radius: 6px;
+}
+.omx-agent-skeleton-bar.is-title {
+  width: 46%;
+  height: 15px;
+}
+.omx-agent-skeleton-bar.is-badge {
+  width: 56px;
+  height: 20px;
+  border-radius: 999px;
+  flex: none;
+}
+.omx-agent-skeleton-bar.is-sub {
+  width: 72%;
+  height: 13px;
+}
+.omx-agent-skeleton-icon::after,
+.omx-agent-skeleton-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent 0%, var(--dsw-alias-bg-layer-3) 50%, transparent 100%);
+  animation: omx-agent-shimmer 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.omx-agent-skeleton-card:nth-child(2) .omx-agent-skeleton-icon::after,
+.omx-agent-skeleton-card:nth-child(2) .omx-agent-skeleton-bar::after {
+  animation-delay: 90ms;
+}
+.omx-agent-skeleton-card:nth-child(3) .omx-agent-skeleton-icon::after,
+.omx-agent-skeleton-card:nth-child(3) .omx-agent-skeleton-bar::after {
+  animation-delay: 180ms;
+}
+.omx-agent-skeleton-card:nth-child(4) .omx-agent-skeleton-icon::after,
+.omx-agent-skeleton-card:nth-child(4) .omx-agent-skeleton-bar::after {
+  animation-delay: 270ms;
+}
+.omx-agent-scan-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--dsw-alias-state-error-primary);
+  border-radius: 10px;
+  background: var(--dsw-alias-interactive-bg-hover-danger);
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.omx-agent-scan-error-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+@keyframes omx-agent-shimmer {
+  100% { transform: translateX(100%); }
+}
+@keyframes omx-agent-grid-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
 
 @media (prefers-reduced-motion: reduce) {
+  .omx-agent-skeleton-icon::after,
+  .omx-agent-skeleton-bar::after {
+    display: none;
+    animation: none;
+  }
+  .omx-agent-skeleton-icon,
+  .omx-agent-skeleton-bar {
+    animation: omnimux-opacity-pulse 1.8s ease-in-out infinite;
+  }
+  .omx-agent-grid.is-loaded {
+    animation: none;
+  }
+  .omx-agent-grid.is-scanning {
+    transition: none;
+  }
   .omnimux-login-gate-backdrop,
   .omnimux-login-gate-dialog,
   .omnimux-quota-gate-backdrop,

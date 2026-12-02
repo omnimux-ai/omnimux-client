@@ -5,6 +5,7 @@ import { ScenarioSelection } from './ScenarioSelection.jsx'
 import { ProviderConfigPanel } from './ProviderConfigPanel.jsx'
 import { AgentBrandIcon } from './agent-brand-icons.jsx'
 import {
+  AGENT_SKELETON_COUNT,
   agentCardSubtitle,
   agentConnectionBadge,
   agentModelSource,
@@ -13,6 +14,7 @@ import {
   canImportCliAuth,
   countInstalledAgents,
   isAgentSelectable,
+  resolveAgentPanelViewState,
   shouldAutoRefresh,
 } from './agent-live-view.js'
 
@@ -205,6 +207,9 @@ function AgentPanel({
   showEmptyState = false, showInstallSummary = true,
 }) {
   const [agents, setAgents] = useState([])
+  const [scanPhase, setScanPhase] = useState('loading')
+  const [scanning, setScanning] = useState(true)
+  const [scanError, setScanError] = useState('')
   const [selectedAgent, setSelectedAgent] = useState(value.runtimeAgentId || '')
   const initialAgentModel = typeof value.runtimeAgentModel === 'string'
     ? value.runtimeAgentModel
@@ -224,6 +229,13 @@ function AgentPanel({
   const oauthPollRef = useRef(null)
   const openedUrlsRef = useRef(new Set())
   const aliveRef = useRef(true)
+  const scanSeqRef = useRef(0)
+  const agentsCountRef = useRef(0)
+  const tRef = useRef(t)
+  const setErrorRef = useRef(setError)
+  tRef.current = t
+  setErrorRef.current = setError
+  agentsCountRef.current = agents.length
 
   const stopOAuthPoll = useCallback(() => {
     if (oauthPollRef.current !== null) {
@@ -249,19 +261,48 @@ function AgentPanel({
     openAuthUrl(url)
   }, [])
 
+  const applyAgents = useCallback((list) => {
+    agentsCountRef.current = list.length
+    setAgents(list)
+  }, [])
+
   const refreshAgents = useCallback(async (options = {}) => {
+    const silent = options.silent === true
+    const seq = ++scanSeqRef.current
+    if (!silent) {
+      setScanning(true)
+      setScanError('')
+      if (agentsCountRef.current === 0) {
+        setScanPhase('loading')
+      }
+    }
     try {
       const data = await api(agentScanUrl(options.refresh === true))
-      if (!aliveRef.current) return []
-      if (Array.isArray(data.agents)) {
-        setAgents(data.agents)
-        return data.agents
+      if (!aliveRef.current || seq !== scanSeqRef.current) return null
+      if (!Array.isArray(data?.agents)) {
+        throw new Error(tRef.current('runtime.scanFailed'))
       }
-    } catch {
-      // best-effort
+      applyAgents(data.agents)
+      setScanPhase('ready')
+      setScanError('')
+      return data.agents
+    } catch (err) {
+      if (!aliveRef.current || seq !== scanSeqRef.current) return null
+      const fallback = tRef.current('runtime.scanFailed')
+      const message = formatAgentError(tRef.current, err) || fallback
+      if (agentsCountRef.current === 0) {
+        setScanPhase('error')
+        setScanError(message)
+      } else if (!silent) {
+        setErrorRef.current?.(message)
+      }
+      return null
+    } finally {
+      if (aliveRef.current && seq === scanSeqRef.current && !silent) {
+        setScanning(false)
+      }
     }
-    return []
-  }, [])
+  }, [applyAgents])
 
   const refreshUpdates = useCallback(async (options = {}) => {
     try {
@@ -278,7 +319,10 @@ function AgentPanel({
     // The mount read counts as this panel's first refresh, so becoming the
     // visible tab right afterwards must not scan a second time.
     lastAutoRefreshRef.current = Date.now()
-    void refreshAgents().then(() => refreshUpdates())
+    void refreshAgents().then((rows) => {
+      if (Array.isArray(rows) && rows.length > 0) return refreshUpdates()
+      return undefined
+    })
   }, [refreshAgents, refreshUpdates])
 
   /**
@@ -290,7 +334,10 @@ function AgentPanel({
     const visibility = typeof document === 'undefined' ? 'visible' : document.visibilityState
     if (!shouldAutoRefresh(lastAutoRefreshRef.current, Date.now(), visibility)) return
     lastAutoRefreshRef.current = Date.now()
-    void refreshAgents().then(() => refreshUpdates())
+    void refreshAgents({ silent: agentsCountRef.current > 0 }).then((rows) => {
+      if (Array.isArray(rows) && rows.length > 0) return refreshUpdates()
+      return undefined
+    })
   }, [refreshAgents, refreshUpdates])
 
   useEffect(() => {
@@ -386,8 +433,13 @@ function AgentPanel({
   }, [oauthAttempt?.attemptId, oauthAttempt?.status, openAttemptUrlOnce, setError, setNotice, settleAuthorized, stopOAuthPoll, t])
 
   const scanNow = useCallback(() => {
-    void refreshAgents({ refresh: true }).then(() => refreshUpdates({ refresh: true }))
-  }, [refreshAgents, refreshUpdates])
+    if (busy || scanning) return
+    setErrorRef.current?.('')
+    void refreshAgents({ refresh: true }).then((rows) => {
+      if (Array.isArray(rows) && rows.length > 0) return refreshUpdates({ refresh: true })
+      return undefined
+    })
+  }, [busy, scanning, refreshAgents, refreshUpdates])
 
   const waitForSignedIn = async (id) => {
     const deadline = Date.now() + 120000
@@ -395,7 +447,8 @@ function AgentPanel({
       try {
         const data = await api('/omnimux/agents')
         const list = Array.isArray(data.agents) ? data.agents : []
-        setAgents(list)
+        applyAgents(list)
+        setScanPhase('ready')
         const row = list.find((item) => item && item.id === id)
         if (row && row.auth && row.auth.state === 'signed-in') return true
       } catch {
@@ -704,6 +757,13 @@ function AgentPanel({
     })
   })()
 
+  const viewState = resolveAgentPanelViewState({
+    scanPhase,
+    scanning,
+    agentCount: agents.length,
+    showEmptyState,
+  })
+
   return (
     <div className="omx-agent-shell">
       <div className="omx-agent-head">
@@ -712,61 +772,102 @@ function AgentPanel({
           <p className="omx-agent-subtitle">{t('runtime.cliHeader')}</p>
         </div>
         <div className="omx-agent-head-actions">
-          <Button variant="secondary" disabled={busy} onClick={scanNow}>
-            {t('runtime.scan')}
+          <Button variant="secondary" loading={scanning} disabled={busy || scanning} onClick={scanNow}>
+            {scanning ? t('runtime.scanning') : t('runtime.scan')}
           </Button>
-          {(busy || showInstallSummary) && (
-            <span className={`omx-agent-status ${busy ? 'busy' : ''}`} data-installed={String(installedCount)} data-known={String(agents.length)}>
+          {(busy || (showInstallSummary && (viewState === 'loading' || agents.length > 0))) && (
+            <span className={`omx-agent-status ${busy || scanning ? 'busy' : ''}`} data-installed={String(installedCount)} data-known={String(agents.length)}>
               {busy
                 ? t('runtime.testingConnection')
-                : agents.length > 0
-                  ? t('runtime.cliCountInstalled', { installed: String(installedCount), known: String(agents.length) })
-                  : null}
+                : viewState === 'loading'
+                  ? t('runtime.scanning')
+                  : agents.length > 0
+                    ? t('runtime.cliCountInstalled', { installed: String(installedCount), known: String(agents.length) })
+                    : null}
             </span>
           )}
         </div>
       </div>
 
-      {showEmptyState && agents.length === 0 ? (
-        <p className="omx-agent-empty" role="status">{t('runtime.noAgents')}</p>
-      ) : null}
-      <div className="omx-agent-grid">
-        {agents.map((row) => {
-          const selectable = isAgentSelectable(row)
-          const isSelected = selectedAgent === row.id
-          const badge = agentConnectionBadge(t, row)
-          return (
-            <Button
-              key={row.id}
-              variant="ghost"
-              className={`omx-agent-card ${isSelected ? 'selected' : ''} ${selectable ? '' : 'disabled'}`}
-              disabled={!selectable}
-              aria-pressed={isSelected ? 'true' : 'false'}
-              onClick={() => {
-                if (!selectable) return
-                if (row.id !== selectedAgent) {
-                  setAgentModel(row.id === value.runtimeAgentId ? (value.runtimeAgentModel || '') : '')
-                }
-                setSelectedAgent(row.id)
-                setTestedId('')
-                setError('')
-                setNotice('')
-              }}
-            >
-              <span className="omx-agent-icon" data-agent-icon={row.id} aria-hidden="true"><AgentBrandIcon id={row.id} name={row.name} /></span>
-              <span className="omx-agent-card-copy">
-                <span className="omx-agent-card-head">
-                  <span className="omx-agent-name">{row.name}</span>
-                  {badge ? <span className="omx-agent-badge" data-kind={badge.kind}>{badge.label}</span> : null}
+      {viewState === 'loading' ? (
+        <div
+          className="omx-agent-grid omx-agent-skeleton-grid"
+          role="status"
+          aria-busy="true"
+          aria-label={t('runtime.scanning')}
+          data-agent-scan-state="loading"
+        >
+          {Array.from({ length: AGENT_SKELETON_COUNT }, (_, index) => (
+            <div key={index} className="omx-agent-skeleton-card" aria-hidden="true">
+              <span className="omx-agent-skeleton-icon" />
+              <span className="omx-agent-skeleton-copy">
+                <span className="omx-agent-skeleton-head">
+                  <span className="omx-agent-skeleton-bar is-title" />
+                  <span className="omx-agent-skeleton-bar is-badge" />
                 </span>
-                <span className="omx-agent-version">
-                  {agentCardSubtitle(t, row)}
-                </span>
+                <span className="omx-agent-skeleton-bar is-sub" />
               </span>
-            </Button>
-          )
-        })}
-      </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {viewState === 'error' ? (
+        <div className="omx-agent-scan-error" role="alert" data-agent-scan-state="error">
+          <span className="omx-agent-scan-error-text">{scanError || t('runtime.scanFailed')}</span>
+          <Button variant="secondary" size="sm" disabled={busy || scanning} onClick={scanNow}>
+            {t('auth.gate.retry')}
+          </Button>
+        </div>
+      ) : null}
+
+      {viewState === 'empty' ? (
+        <p className="omx-agent-empty" role="status" data-agent-scan-state="empty">{t('runtime.noAgents')}</p>
+      ) : null}
+
+      {agents.length > 0 ? (
+        <div
+          className={`omx-agent-grid is-loaded${viewState === 'rescanning' ? ' is-scanning' : ''}`}
+          aria-busy={viewState === 'rescanning' ? 'true' : undefined}
+          data-agent-scan-state={viewState}
+        >
+          {agents.map((row) => {
+            const selectable = isAgentSelectable(row)
+            const isSelected = selectedAgent === row.id
+            const badge = agentConnectionBadge(t, row)
+            return (
+              <Button
+                key={row.id}
+                variant="ghost"
+                className={`omx-agent-card ${isSelected ? 'selected' : ''} ${selectable ? '' : 'disabled'}`}
+                disabled={!selectable}
+                aria-pressed={isSelected ? 'true' : 'false'}
+                onClick={() => {
+                  if (!selectable) return
+                  if (row.id !== selectedAgent) {
+                    setAgentModel(row.id === value.runtimeAgentId ? (value.runtimeAgentModel || '') : '')
+                  }
+                  setSelectedAgent(row.id)
+                  setTestedId('')
+                  setError('')
+                  setNotice('')
+                }}
+              >
+                <span className="omx-agent-icon" data-agent-icon={row.id} aria-hidden="true"><AgentBrandIcon id={row.id} name={row.name} /></span>
+                <span className="omx-agent-card-copy">
+                  <span className="omx-agent-card-head">
+                    <span className="omx-agent-name">{row.name}</span>
+                    {badge ? <span className="omx-agent-badge" data-kind={badge.kind}>{badge.label}</span> : null}
+                  </span>
+                  <span className="omx-agent-version">
+                    {agentCardSubtitle(t, row)}
+                  </span>
+                </span>
+              </Button>
+            )
+          })}
+        </div>
+      ) : null}
 
       {selected ? (
         <div className="omx-agent-model-section">
@@ -914,7 +1015,7 @@ function AgentPanel({
         <div className="omx-agent-footer">
           <Button
             variant="primary"
-            disabled={busy || !selected || (!selected.installed && !subConnected)}
+            disabled={busy || scanning || !selected || (!selected.installed && !subConnected)}
             onClick={() => { void continueWithAgent() }}
           >
             {t('runtime.continue')}
