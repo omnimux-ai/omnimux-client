@@ -83,8 +83,8 @@ function computePopoverPosition(triggerEl) {
   return { top, left, width }
 }
 
-export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus, hooks, openSession }) {
-  const botsClient = hooks?.bots
+export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus, hooks, botsClient: botsClientProp, openSession }) {
+  const botsClient = botsClientProp ?? hooks?.bots
   const snapshot = useResolvedSnapshot(useBots, botsClient)
   const nativeStatus = useResolvedStatus(useSessionStatus, sessionId, session)
   const bots = snapshot?.bots ?? []
@@ -100,6 +100,19 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
   const [actionError, setActionError] = useState()
   const [reportTask, setReportTask] = useState()
 
+  const triggerRef = useRef(null)
+  const popoverRef = useRef(null)
+  const mountedRef = useRef(true)
+  const scopeKeyRef = useRef(scopeKey)
+  const scopeVersionRef = useRef(0)
+  const inFlightRef = useRef(null)
+
+  if (scopeKeyRef.current !== scopeKey) {
+    scopeKeyRef.current = scopeKey
+    scopeVersionRef.current += 1
+    inFlightRef.current = null
+  }
+
   if (lastScopeKey !== scopeKey) {
     setLastScopeKey(scopeKey)
     setPopoverOpen(false)
@@ -108,10 +121,6 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
     setActionError(undefined)
     setReportTask(undefined)
   }
-
-  const triggerRef = useRef(null)
-  const popoverRef = useRef(null)
-  const mountedRef = useRef(true)
 
   useEffect(() => {
     mountedRef.current = true
@@ -160,26 +169,42 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
   const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
 
   async function runGuarded(key, fn) {
-    if (busyKey !== undefined) return
+    if (inFlightRef.current !== null || busyKey !== undefined) return
+    const callScopeKey = scopeKeyRef.current
+    const callVersion = scopeVersionRef.current
+    const callToken = {}
+    inFlightRef.current = callToken
     setBusyKey(key)
     setActionError(undefined)
     try {
       return await fn()
     } catch (cause) {
-      if (mountedRef.current) setActionError(cause?.code ?? 'internal')
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+        setActionError(cause?.code ?? 'internal')
+      }
       return undefined
     } finally {
-      if (mountedRef.current) setBusyKey(undefined)
+      if (inFlightRef.current === callToken) inFlightRef.current = null
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+        setBusyKey(undefined)
+      }
     }
   }
 
   async function handleFgHandoff() {
     if (!botsClient?.fgHandoff || readOnly) return
+    const callScopeKey = scopeKeyRef.current
+    const callVersion = scopeVersionRef.current
     const result = await runGuarded('fg-handoff', () => botsClient.fgHandoff({
       botId: match.bot.id,
       expectedSessionId: sessionId,
     }))
-    if (result?.sessionId) {
+    if (
+      result?.sessionId
+      && mountedRef.current
+      && scopeKeyRef.current === callScopeKey
+      && scopeVersionRef.current === callVersion
+    ) {
       setPopoverOpen(false)
       openSession?.(result.sessionId)
     }
@@ -190,19 +215,26 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
     const draft = String(draftByTask[task.id] ?? '')
     const text = draft.trim()
     if (!text) return
-    if (busyKey !== undefined) return
+    if (inFlightRef.current !== null || busyKey !== undefined) return
+    const callScopeKey = scopeKeyRef.current
+    const callVersion = scopeVersionRef.current
+    const callToken = {}
+    inFlightRef.current = callToken
     setBusyKey(`send:${task.id}`)
     setActionError(undefined)
     setDraftByTask(prev => ({ ...prev, [task.id]: '' }))
     try {
       await botsClient.sendTask(task.id, { text, steer: true })
     } catch (cause) {
-      if (mountedRef.current) {
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
         setDraftByTask(prev => ({ ...prev, [task.id]: draft }))
         setActionError(cause?.code ?? 'internal')
       }
     } finally {
-      if (mountedRef.current) setBusyKey(undefined)
+      if (inFlightRef.current === callToken) inFlightRef.current = null
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+        setBusyKey(undefined)
+      }
     }
   }
 
@@ -442,8 +474,8 @@ export function TaskHeaderBar({ t, sessionId, session, useBots, useSessionStatus
   </div>
 }
 
-export function TaskActionDock({ t, sessionId, useBots, hooks }) {
-  const botsClient = hooks?.bots
+export function TaskActionDock({ t, sessionId, useBots, hooks, botsClient: botsClientProp }) {
+  const botsClient = botsClientProp ?? hooks?.bots
   const snapshot = useResolvedSnapshot(useBots, botsClient)
   const bots = snapshot?.bots ?? []
   const match = ownSession(bots, sessionId)
@@ -454,13 +486,23 @@ export function TaskActionDock({ t, sessionId, useBots, hooks }) {
   const [busyKey, setBusyKey] = useState()
   const [actionError, setActionError] = useState()
 
+  const mountedRef = useRef(true)
+  const scopeKeyRef = useRef(scopeKey)
+  const scopeVersionRef = useRef(0)
+  const inFlightRef = useRef(null)
+
+  if (scopeKeyRef.current !== scopeKey) {
+    scopeKeyRef.current = scopeKey
+    scopeVersionRef.current += 1
+    inFlightRef.current = null
+  }
+
   if (lastScopeKey !== scopeKey) {
     setLastScopeKey(scopeKey)
     setBusyKey(undefined)
     setActionError(undefined)
   }
 
-  const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
@@ -477,16 +519,25 @@ export function TaskActionDock({ t, sessionId, useBots, hooks }) {
   const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
 
   async function runGuarded(key, fn) {
-    if (busyKey !== undefined) return
+    if (inFlightRef.current !== null || busyKey !== undefined) return
+    const callScopeKey = scopeKeyRef.current
+    const callVersion = scopeVersionRef.current
+    const callToken = {}
+    inFlightRef.current = callToken
     setBusyKey(key)
     setActionError(undefined)
     try {
       return await fn()
     } catch (cause) {
-      if (mountedRef.current) setActionError(cause?.code ?? 'internal')
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+        setActionError(cause?.code ?? 'internal')
+      }
       return undefined
     } finally {
-      if (mountedRef.current) setBusyKey(undefined)
+      if (inFlightRef.current === callToken) inFlightRef.current = null
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+        setBusyKey(undefined)
+      }
     }
   }
 

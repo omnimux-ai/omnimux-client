@@ -22,7 +22,7 @@ import { PART_ICON, SessionRow, taskStatus } from './tree.jsx'
 
 const TERMINAL_TASK_STATUSES = new Set(['done', 'failed', 'stopped'])
 
-export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, openSession, run, readCatalogs }) {
+export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, botsClient: botsClientProp, openSession, run, readCatalogs }) {
   const { tab } = useTabInfo()
   const sessionId = tab.navigation.params?.sessionId
   const snapshot = useBots(state => state)
@@ -30,7 +30,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const match = ownSession(bots, sessionId)
   const statuses = useSessionStatus(state => state)
   const status = statuses?.get?.(sessionId)
-  const botsClient = hooks?.bots
+  const botsClient = botsClientProp ?? hooks?.bots
 
   const [activeTab, setActiveTab] = useState('overview')
   const [newTask, setNewTask] = useState(false)
@@ -46,6 +46,15 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const scopeKey = `${sessionId ?? ''}:${botId ?? ''}`
   const [lastScopeKey, setLastScopeKey] = useState(scopeKey)
   const mountedRef = useRef(true)
+  const scopeKeyRef = useRef(scopeKey)
+  const scopeVersionRef = useRef(0)
+  const taskInFlightRef = useRef(null)
+
+  if (scopeKeyRef.current !== scopeKey) {
+    scopeKeyRef.current = scopeKey
+    scopeVersionRef.current += 1
+    taskInFlightRef.current = null
+  }
 
   useEffect(() => {
     mountedRef.current = true
@@ -182,16 +191,25 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
   const sectionObj = sections.find(sec => sec.id === bot.sectionId)
 
   async function runTaskAction(key, fn) {
-    if (taskBusyKey !== undefined) return
+    if (taskInFlightRef.current !== null || taskBusyKey !== undefined) return
+    const callScopeKey = scopeKeyRef.current
+    const callVersion = scopeVersionRef.current
+    const callToken = {}
+    taskInFlightRef.current = callToken
     setTaskBusyKey(key)
     setTaskActionError(undefined)
     try {
       return await fn()
     } catch (cause) {
-      if (mountedRef.current) setTaskActionError(cause?.code ?? 'internal')
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+        setTaskActionError(cause?.code ?? 'internal')
+      }
       return undefined
     } finally {
-      if (mountedRef.current) setTaskBusyKey(undefined)
+      if (taskInFlightRef.current === callToken) taskInFlightRef.current = null
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+        setTaskBusyKey(undefined)
+      }
     }
   }
 
@@ -201,9 +219,13 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     })
   }
 
+  const uniqueWorkIds = new Set([
+    ...botWorks.map(w => w.workId ?? w.id).filter(Boolean),
+    ...botPaused.map(w => w.id ?? w.workId).filter(Boolean),
+  ])
   const tabItems = [
     { id: 'overview', label: t('tabOverview') },
-    { id: 'tasks', label: t('tabTasks'), badge: (visibleTasks.length + botWorks.length + botApprovals.length) || undefined },
+    { id: 'tasks', label: t('tabTasks'), badge: (visibleTasks.length + uniqueWorkIds.size + botApprovals.length) || undefined },
     { id: 'memory', label: t('tabMemory') },
     { id: 'segments', label: t('tabSegments'), badge: partIds.length > 1 ? partIds.length : undefined },
     { id: 'settings', label: t('tabSettings') },
@@ -324,11 +346,20 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
           disabled={readOnly || taskBusyKey !== undefined}
           loading={taskBusyKey === 'fg-handoff'}
           onClick={async () => {
+            const callScopeKey = scopeKeyRef.current
+            const callVersion = scopeVersionRef.current
             const res = await runTaskAction('fg-handoff', () => botsClient.fgHandoff({
               botId: bot.id,
               expectedSessionId: sessionId,
             }))
-            if (res?.sessionId) openSession(res.sessionId, { details: true, from: sessionId })
+            if (
+              res?.sessionId
+              && mountedRef.current
+              && scopeKeyRef.current === callScopeKey
+              && scopeVersionRef.current === callVersion
+            ) {
+              openSession(res.sessionId, { details: true, from: sessionId })
+            }
           }}
         >
           {t('moveToBackground')}

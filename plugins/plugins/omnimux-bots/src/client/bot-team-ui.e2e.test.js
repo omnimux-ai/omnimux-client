@@ -23,6 +23,7 @@ async function compileClientUiBundle() {
     absWorkingDir: here,
     stdin: {
       contents: `
+        export { apply as applyPlugin } from './index.js'
         export { createBotClient, isMainBot, ownSession } from './store.js'
         export { BotTree } from './tree.jsx'
         export { BotInspector } from './inspector.jsx'
@@ -165,6 +166,7 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
 
   let nextActionError = null
   let nextSubrouteError = null
+  let fetchInterceptor = null
   const catalogsData = {
     models: [
       {
@@ -206,6 +208,13 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
     const parsedBody = options.body ? JSON.parse(options.body) : undefined
     const headers = Object.fromEntries(new Headers(options.headers).entries())
     requests.push({ path: pathStr, method: options.method ?? 'GET', headers, body: parsedBody })
+
+    if (fetchInterceptor) {
+      const intercepted = await fetchInterceptor({ path: pathStr, method: options.method ?? 'GET', headers, body: parsedBody })
+      if (intercepted) {
+        return Response.json(intercepted.body, { status: intercepted.status ?? 200 })
+      }
+    }
 
     if (pathStr.startsWith('/omnimux/bots/catalogs')) {
       return Response.json({ ok: true, result: catalogsData })
@@ -523,9 +532,13 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
     reportContents,
     workspacesStore,
     statusStore,
+    tabStore,
+    fetcher,
+    events,
     dispose,
     setNextActionError(code) { nextActionError = code },
     setNextSubrouteError(code) { nextSubrouteError = code },
+    setFetchInterceptor(fnInterceptor) { fetchInterceptor = fnInterceptor },
     async mount() {
       await act(async () => {
         root.render(React.createElement(App))
@@ -1266,4 +1279,633 @@ test('TaskHeaderBar and TaskActionDock render nothing for project sessions, port
   const css = readFileSync(join(here, 'styles.css'), 'utf8')
   assert.match(css, /\.omx-task-popover\s*\{[\s\S]*background:\s*var\(--dsw-alias-bg-layer-2\)/)
   assert.equal(h.dom.window.document.body.textContent.includes('·'), false)
+})
+
+test('DSH bindInjectSources strips hooks: TaskHeaderBar, TaskActionDock, and BotInspector execute all M2 HTTP actions via botsClient', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-lead',
+          name: '主编',
+          role: 'Lead',
+          sessionId: 's-lead',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [
+            { id: 'task-bg', title: '脚本拆解', sessionId: 's-task-bg', status: 'running', origin: 'bot-handoff', startedAt: 200, segments: [] },
+          ],
+        },
+        {
+          id: 'bot-writer',
+          name: '文案',
+          role: 'Writer',
+          sessionId: 's-writer',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-lead'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-lead', 's-task-bg', 's-writer'],
+      blockedSessionIds: [],
+      readOnly: false,
+      tasks: [
+        { id: 'task-bg', botId: 'bot-lead', sessionId: 's-task-bg', title: '脚本拆解', status: 'running', origin: 'bot-handoff', startedAt: 200, hasReport: true },
+      ],
+      works: [
+        { workId: 'w-active', ref: 'W1', kind: 'delegate', fromBotId: 'bot-lead', toBotId: 'bot-writer', status: 'running', rootWorkId: 'w-active', updatedAt: 200 },
+        { workId: 'w-active-2', ref: 'W3', kind: 'delegate', fromBotId: 'bot-lead', toBotId: 'bot-writer', status: 'running', rootWorkId: 'w-active-2', updatedAt: 210 },
+      ],
+      pausedWorks: [
+        { id: 'w-paused', ref: 'W2', from: 'bot-lead', fromName: '主编', to: 'bot-writer', toName: '文案', reason: 'idle_loop', goal: '确认首段视角', at: 205 },
+        { id: 'w-paused-2', ref: 'W4', from: 'bot-lead', fromName: '主编', to: 'bot-writer', toName: '文案', reason: 'ask_back_limit', goal: '核对风格', at: 215 },
+      ],
+      waiting: {},
+      approvals: [
+        { id: 'app-1', sessionId: 's-task-bg', botId: 'bot-lead', taskId: 'task-bg', taskTitle: '脚本拆解', toolName: 'write', reason: 'Confirm write', answerable: true },
+        { id: 'app-2', sessionId: 's-task-bg', botId: 'bot-lead', taskId: 'task-bg', taskTitle: '脚本拆解', toolName: 'bash', reason: 'Confirm bash', answerable: true },
+      ],
+    },
+  })
+  h.reportContents.set('task-bg', 'BindInjectSources report content')
+
+  const prevFetch = globalThis.fetch
+  globalThis.fetch = h.fetcher
+  const cleanups = []
+  t.after(() => {
+    globalThis.fetch = prevFetch
+    while (cleanups.length > 0) {
+      try { cleanups.pop()() } catch {}
+    }
+  })
+
+  const slotEntries = []
+  const fakeLocale = {
+    bind: () => (key, params = {}) => String(h.ui.zh[key] ?? h.ui.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? ''),
+    register: () => () => {},
+    subscribe: () => () => {},
+  }
+  const fakeSlots = {
+    register: (def, component) => ({ ...def, component }),
+    inject: (slotName, factory) => {
+      const entry = factory()
+      slotEntries.push({ slotName, entry })
+      return () => {}
+    },
+  }
+  const fakeSidebarMounted = {
+    getSnapshot: () => h.tabStore.getSnapshot().tab.navigation.params?.sessionId,
+    subscribe: h.tabStore.subscribe,
+  }
+  const fakeCtx = {
+    locale: fakeLocale,
+    effect: fn => {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') cleanups.push(cleanup)
+      return () => {}
+    },
+    omnimuxHubEventClient: h.events,
+    uiWorkspace: { openSession: h.openSession },
+    reflect: { provide: () => () => {} },
+    slots: fakeSlots,
+    inject: (deps, fn) => {
+      const scope = {
+        effect: fn2 => {
+          const cleanup = fn2()
+          if (typeof cleanup === 'function') cleanups.push(cleanup)
+          return () => {}
+        },
+        locale: fakeLocale,
+        conversation: {
+          blocks: {
+            storeFor: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }),
+            set: () => {},
+          },
+        },
+        uiConversation: {
+          views: { register: () => () => {} },
+          binding: () => ({ activate: () => {} }),
+        },
+        sessions: {
+          binding: () => undefined,
+          list: { subscribe: () => () => {} },
+        },
+        sidebarRight: {
+          mounted: fakeSidebarMounted,
+          openContent: () => {},
+        },
+        sidebarRightTabs: { register: () => () => {} },
+        slots: fakeSlots,
+      }
+      fn(scope)
+      return () => {}
+    },
+  }
+
+  h.ui.applyPlugin(fakeCtx)
+
+  const headerEntry = slotEntries.find(e => e.slotName === 'conversation.session.header.actions' && e.entry.id === 'omnimux-bot-tasks')?.entry
+  const dockEntry = slotEntries.find(e => e.slotName === 'conversation.input.dock' && e.entry.id === 'omnimux-bot-dock')?.entry
+  const inspectorEntry = slotEntries.find(e => e.slotName === 'sidebar.right.pane.tab' && e.entry.key === 'omnimux-bot-details')?.entry
+  assert.ok(headerEntry)
+  assert.ok(dockEntry)
+  assert.ok(inspectorEntry)
+
+  // Exact replica of DSH app/deepseek-harness/packages/client/ui-renderer/src/client/scoped-slots.tsx:188-207
+  function simulateBindInjectSources(face) {
+    const sources = face?.hooks
+    const keyedSources = face?.keyedHooks
+    if (sources === undefined && keyedSources === undefined) return face
+    const { hooks: _hooks, keyedHooks: _keyedHooks, ...rest } = face
+    const bound = { ...rest }
+    for (const [name, source] of Object.entries(sources ?? {})) {
+      const hookName = `use${name[0].toUpperCase()}${name.slice(1)}`
+      bound[hookName] = selector => {
+        const snap = h.React.useSyncExternalStore(source.subscribe, source.getSnapshot)
+        return typeof selector === 'function' ? selector(snap) : snap
+      }
+    }
+    return bound
+  }
+
+  const translate = (key, params = {}) => String(h.ui.zh[key] ?? h.ui.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '')
+
+  function SlotHarnessApp() {
+    const useSessionStatus = sel => sel(h.React.useSyncExternalStore(h.statusStore.subscribe, h.statusStore.getSnapshot))
+    const useTabInfo = () => h.React.useSyncExternalStore(h.tabStore.subscribe, h.tabStore.getSnapshot)
+    const activeSessionId = useTabInfo().tab.navigation.params?.sessionId
+    const headerProps = simulateBindInjectSources(headerEntry.inject(activeSessionId))
+    const dockProps = simulateBindInjectSources(dockEntry.inject(activeSessionId))
+    const inspectorProps = simulateBindInjectSources(inspectorEntry.inject())
+    assert.equal(Object.hasOwn(headerProps, 'hooks'), false)
+    assert.equal(Object.hasOwn(dockProps, 'hooks'), false)
+    assert.equal(Object.hasOwn(inspectorProps, 'hooks'), false)
+    return h.React.createElement(
+      'div',
+      null,
+      h.React.createElement(
+        'div',
+        { 'data-testid': 'slot-header-root' },
+        h.React.createElement(headerEntry.component, {
+          ...headerProps,
+          t: translate,
+          useSessionStatus,
+        }),
+      ),
+      h.React.createElement(
+        'div',
+        { 'data-testid': 'slot-dock-root' },
+        h.React.createElement(dockEntry.component, {
+          ...dockProps,
+          t: translate,
+          useSessionStatus,
+        }),
+      ),
+      h.React.createElement(
+        'div',
+        { 'data-testid': 'slot-inspector-root' },
+        h.React.createElement(inspectorEntry.component, {
+          ...inspectorProps,
+          t: translate,
+          useTabInfo,
+          useSessionStatus,
+        }),
+      ),
+    )
+  }
+
+  await h.act(async () => {
+    h.root.render(h.React.createElement(SlotHarnessApp))
+    await Promise.resolve()
+    await new Promise(r => setTimeout(r, 30))
+  })
+
+  await h.act(async () => {
+    h.openSession('s-lead')
+    h.statusStore.set(new Map([['s-lead', { running: true }]]))
+  })
+  await h.flush(30)
+
+  const headerRoot = h.container.querySelector('[data-testid="slot-header-root"]')
+  const dockRoot = h.container.querySelector('[data-testid="slot-dock-root"]')
+  const inspectorRoot = h.container.querySelector('[data-testid="slot-inspector-root"]')
+
+  // 1. TaskHeaderBar popover: sendTask, readTaskReport, stopTask, resolveApproval, resumeWork, cancelWork, fgHandoff
+  const pillBtn = headerRoot.querySelector('.omx-task-pill')
+  assert.ok(pillBtn)
+  await h.act(async () => { pillBtn.click() })
+  await h.flush()
+  const popover = h.dom.window.document.body.querySelector('.omx-task-popover')
+  assert.ok(popover)
+
+  const followUpInput = popover.querySelector('input[placeholder="输入追问或纠偏指令"]')
+  assert.ok(followUpInput, 'sendTask follow-up input must render when hooks is stripped by bindInjectSources')
+  const setter = Object.getOwnPropertyDescriptor(h.dom.window.HTMLInputElement.prototype, 'value').set
+  await h.act(async () => {
+    setter.call(followUpInput, 'DSH runtime follow-up')
+    followUpInput.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+  })
+  const sendBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '发送指令')
+  await h.act(async () => { sendBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/tasks/task-bg/send' && r.body?.text === 'DSH runtime follow-up'))
+
+  const viewReportBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '查看报告')
+  assert.ok(viewReportBtn)
+  await h.act(async () => { viewReportBtn.click() })
+  await h.flush()
+  assert.equal(h.dom.window.document.querySelector('.omx-report-pre')?.textContent, 'BindInjectSources report content')
+  const closeModalBtn = [...h.dom.window.document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === '关闭')
+  await h.act(async () => { closeModalBtn.click() })
+  await h.flush()
+
+  // Re-open popover -> stopTask, resolveApproval, resumeWork, cancelWork
+  await h.act(async () => { pillBtn.click() })
+  await h.flush()
+  const popover2 = h.dom.window.document.body.querySelector('.omx-task-popover')
+  const popAllowBtn = [...popover2.querySelectorAll('.omx-approval-card button')].find(b => b.textContent.trim() === '允许一次')
+  await h.act(async () => { popAllowBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/approvals/app-1/resolve'))
+
+  const popResumeBtn = [...popover2.querySelectorAll('.omx-pause-card button')].find(b => b.textContent.trim() === '继续执行')
+  await h.act(async () => { popResumeBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/works/w-paused/resume'))
+
+  const popCancelWorkBtn = [...popover2.querySelectorAll('.omx-work-card button')].find(b => b.textContent.trim() === '取消工单')
+  await h.act(async () => { popCancelWorkBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/works/w-active/cancel'))
+
+  const popStopBtn = [...popover2.querySelectorAll('.omx-task-card button')].find(b => b.textContent.trim() === '停止任务')
+  await h.act(async () => { popStopBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/tasks/task-bg/stop'))
+
+  // 2. TaskActionDock: resolveApproval + resumeWork
+  const dockAllowBtn = [...dockRoot.querySelectorAll('.omx-approval-card button')].find(b => b.textContent.trim() === '允许一次')
+  assert.equal(dockAllowBtn?.disabled, false)
+  await h.act(async () => { dockAllowBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/approvals/app-2/resolve'))
+
+  const dockResumeBtn = [...dockRoot.querySelectorAll('.omx-pause-card button')].find(b => b.textContent.trim() === '继续执行')
+  assert.equal(dockResumeBtn?.disabled, false)
+  await h.act(async () => { dockResumeBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/works/w-paused-2/resume'))
+
+  // 3. BotInspector Tasks tab: fgHandoff, cancelWork, readTaskReport
+  const tasksTab = [...inspectorRoot.querySelectorAll('[role="tab"]')][1]
+  await h.act(async () => { tasksTab.click() })
+  await h.flush()
+  const inspCancelBtn = [...inspectorRoot.querySelectorAll('.omx-work-card button')].find(b => b.textContent.trim() === '取消工单')
+  assert.equal(inspCancelBtn?.disabled, false)
+  await h.act(async () => { inspCancelBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/works/w-active-2/cancel'))
+
+  const inspFgBtn = [...inspectorRoot.querySelectorAll('button')].find(b => b.textContent.trim() === '转入后台')
+  assert.equal(inspFgBtn?.disabled, false)
+  await h.act(async () => { inspFgBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/fg-handoff'))
+
+  // 4. TaskHeaderBar fgHandoff on s-lead
+  await h.act(async () => { h.openSession('s-lead') })
+  await h.flush()
+  const headerFgBtn = [...headerRoot.querySelectorAll('button')].find(b => b.textContent.trim() === '转入后台')
+  assert.equal(headerFgBtn?.disabled, false)
+  const fgCountBefore = h.requests.filter(r => r.path === '/omnimux/bots/fg-handoff').length
+  await h.act(async () => { headerFgBtn.click() })
+  await h.flush()
+  assert.equal(h.requests.filter(r => r.path === '/omnimux/bots/fg-handoff').length, fgCountBefore + 1)
+})
+
+test('stale async rejections from a previous Bot/session never leak error, draft, or busy state onto the newly selected Bot/session', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-lead',
+          name: '主编',
+          sessionId: 's-lead',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [{ id: 'task-lead', title: '主编任务', sessionId: 's-task-lead', status: 'running', origin: 'task', startedAt: 200, segments: [] }],
+        },
+        {
+          id: 'bot-writer',
+          name: '文案',
+          sessionId: 's-writer',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [{ id: 'task-writer', title: '文案任务', sessionId: 's-task-writer', status: 'running', origin: 'task', startedAt: 200, segments: [] }],
+        },
+      ],
+      mainBotIds: ['bot-lead'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-lead', 's-task-lead', 's-writer', 's-task-writer'],
+      blockedSessionIds: [],
+      tasks: [
+        { id: 'task-lead', botId: 'bot-lead', sessionId: 's-task-lead', title: '主编任务', status: 'running', origin: 'task', startedAt: 200 },
+        { id: 'task-writer', botId: 'bot-writer', sessionId: 's-task-writer', title: '文案任务', status: 'running', origin: 'task', startedAt: 200 },
+      ],
+      works: [],
+      pausedWorks: [
+        { id: 'w-lead-pause', ref: 'W1', from: 'bot-lead', fromName: '主编', to: 'bot-writer', toName: '文案', reason: 'idle_loop', at: 200 },
+      ],
+      waiting: {},
+      approvals: [
+        { id: 'app-lead', sessionId: 's-lead', botId: 'bot-lead', toolName: 'write', reason: 'Lead write', answerable: true },
+        { id: 'app-writer', sessionId: 's-writer', botId: 'bot-writer', toolName: 'bash', reason: 'Writer bash', answerable: true },
+      ],
+    },
+  })
+  await h.mount()
+
+  const deferred = new Map()
+  h.setFetchInterceptor(({ path }) => {
+    if (
+      path === '/omnimux/bots/tasks/task-lead/send'
+      || path === '/omnimux/bots/approvals/app-lead/resolve'
+      || path === '/omnimux/bots/works/w-lead-pause/resume'
+    ) {
+      let resolvePromise
+      const promise = new Promise(res => { resolvePromise = res })
+      deferred.set(path, resolvePromise)
+      return promise
+    }
+    return null
+  })
+
+  await h.act(async () => { h.openSession('s-lead') })
+  await h.flush()
+
+  const headerRoot = h.container.querySelector('[data-testid="header-actions-root"]')
+  const dockRoot = h.container.querySelector('[data-testid="input-dock-root"]')
+  const inspectorRoot = h.container.querySelector('.omx-bot-inspector')
+
+  // 1. Trigger in-flight sendTask on s-lead
+  const pillBtn = headerRoot.querySelector('.omx-task-pill')
+  await h.act(async () => { pillBtn.click() })
+  await h.flush()
+  const popover = h.dom.window.document.body.querySelector('.omx-task-popover')
+  const followUpInput = popover.querySelector('input[placeholder="输入追问或纠偏指令"]')
+  assert.ok(followUpInput)
+  const setter = Object.getOwnPropertyDescriptor(h.dom.window.HTMLInputElement.prototype, 'value').set
+  await h.act(async () => {
+    setter.call(followUpInput, 'Leaked draft?')
+    followUpInput.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+  })
+  const sendBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '发送指令')
+  await h.act(async () => { sendBtn.click() })
+
+  // 2. Trigger in-flight resolveApproval on TaskActionDock (s-lead)
+  const dockAllowBtn = [...dockRoot.querySelectorAll('button')].find(b => b.textContent.trim() === '允许一次')
+  await h.act(async () => { dockAllowBtn.click() })
+
+  // 3. Trigger in-flight resumeWork on BotInspector Tasks tab (s-lead)
+  const tasksTab = [...inspectorRoot.querySelectorAll('[role="tab"]')][1]
+  await h.act(async () => { tasksTab.click() })
+  await h.flush()
+  const inspResumeBtn = [...inspectorRoot.querySelectorAll('.omx-pause-card button')].find(b => b.textContent.trim() === '继续执行')
+  await h.act(async () => { inspResumeBtn.click() })
+
+  // Switch to s-writer while all 3 requests are still pending
+  await h.act(async () => { h.openSession('s-writer') })
+  await h.flush()
+
+  // Reject all 3 old promises from s-lead
+  await h.act(async () => {
+    deferred.get('/omnimux/bots/tasks/task-lead/send')({ status: 409, body: { ok: false, code: 'conflict' } })
+    deferred.get('/omnimux/bots/approvals/app-lead/resolve')({ status: 409, body: { ok: false, code: 'conflict' } })
+    deferred.get('/omnimux/bots/works/w-lead-pause/resume')({ status: 409, body: { ok: false, code: 'conflict' } })
+    await new Promise(r => setTimeout(r, 20))
+  })
+  await h.flush()
+
+  // Verify zero error banners or stale drafts on s-writer across TaskHeaderBar, TaskActionDock, and BotInspector
+  const writerPill = headerRoot.querySelector('.omx-task-pill')
+  await h.act(async () => { writerPill.click() })
+  await h.flush()
+  const writerPopover = h.dom.window.document.body.querySelector('.omx-task-popover')
+  assert.equal(Boolean(writerPopover.querySelector('[role="alert"]')), false)
+  assert.equal(writerPopover.querySelector('input[placeholder="输入追问或纠偏指令"]')?.value, '')
+  assert.equal(Boolean(dockRoot.querySelector('[role="alert"]')), false)
+  assert.equal(Boolean(inspectorRoot.querySelector('[role="alert"]')), false)
+  const writerDockAllowBtn = [...dockRoot.querySelectorAll('button')].find(b => b.textContent.trim() === '允许一次')
+  assert.equal(writerDockAllowBtn?.disabled, false)
+})
+
+test('synchronous rapid double-clicks before React re-render dispatch at most 1 HTTP POST and scope switch isolates in-flight lock', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-lead',
+          name: '主编',
+          sessionId: 's-lead',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [{ id: 'task-lead', title: '主编任务', sessionId: 's-task-lead', status: 'running', origin: 'task', startedAt: 200, segments: [] }],
+        },
+        {
+          id: 'bot-writer',
+          name: '文案',
+          sessionId: 's-writer',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [],
+        },
+      ],
+      mainBotIds: ['bot-lead'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-lead', 's-task-lead', 's-writer'],
+      blockedSessionIds: [],
+      tasks: [
+        { id: 'task-lead', botId: 'bot-lead', sessionId: 's-task-lead', title: '主编任务', status: 'running', origin: 'task', startedAt: 200 },
+      ],
+      works: [],
+      pausedWorks: [
+        { id: 'w-lead-pause', ref: 'W1', from: 'bot-lead', fromName: '主编', to: 'bot-writer', toName: '文案', reason: 'idle_loop', at: 200 },
+      ],
+      waiting: {},
+      approvals: [
+        { id: 'app-lead', sessionId: 's-lead', botId: 'bot-lead', toolName: 'write', reason: 'Lead write', answerable: true },
+        { id: 'app-writer', sessionId: 's-writer', botId: 'bot-writer', toolName: 'bash', reason: 'Writer bash', answerable: true },
+      ],
+    },
+  })
+  await h.mount()
+
+  const pendingQueue = []
+  h.setFetchInterceptor(({ path, method }) => {
+    if (method === 'POST' && path.startsWith('/omnimux/bots/')) {
+      let resolvePromise
+      const promise = new Promise(res => { resolvePromise = res })
+      pendingQueue.push({ path, resolve: resolvePromise })
+      return promise
+    }
+    return null
+  })
+
+  await h.act(async () => {
+    h.openSession('s-lead')
+    h.statusStore.set(new Map([['s-lead', { running: true }]]))
+  })
+  await h.flush()
+
+  const headerRoot = h.container.querySelector('[data-testid="header-actions-root"]')
+  const dockRoot = h.container.querySelector('[data-testid="input-dock-root"]')
+  const inspectorRoot = h.container.querySelector('.omx-bot-inspector')
+
+  // 1. Rapid 3x synchronous click on TaskHeaderBar fg-handoff
+  const fgBtn = [...headerRoot.querySelectorAll('button')].find(b => b.textContent.trim() === '转入后台')
+  await h.act(async () => {
+    fgBtn.click()
+    fgBtn.click()
+    fgBtn.click()
+  })
+  assert.equal(h.requests.filter(r => r.path === '/omnimux/bots/fg-handoff').length, 1)
+  await h.act(async () => {
+    pendingQueue.shift().resolve({ status: 200, body: { ok: true, result: { taskId: 'task-fg-1', sessionId: 's-fg-1', moved: true } } })
+    await new Promise(r => setTimeout(r, 20))
+  })
+  await h.flush()
+
+  // Switch back to s-lead and test rapid 3x synchronous click on sendTask
+  await h.act(async () => { h.openSession('s-lead') })
+  await h.flush()
+  const pillBtn = headerRoot.querySelector('.omx-task-pill')
+  await h.act(async () => { pillBtn.click() })
+  await h.flush()
+  const popover = h.dom.window.document.body.querySelector('.omx-task-popover')
+  const followUpInput = popover.querySelector('input[placeholder="输入追问或纠偏指令"]')
+  assert.ok(followUpInput, 'sendTask follow-up input must render when hooks is stripped by bindInjectSources')
+  const setter = Object.getOwnPropertyDescriptor(h.dom.window.HTMLInputElement.prototype, 'value').set
+  await h.act(async () => {
+    setter.call(followUpInput, 'Once only')
+    followUpInput.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+  })
+  const sendBtn = [...popover.querySelectorAll('button')].find(b => b.textContent.trim() === '发送指令')
+  await h.act(async () => {
+    sendBtn.click()
+    sendBtn.click()
+    sendBtn.click()
+  })
+  assert.equal(h.requests.filter(r => r.path === '/omnimux/bots/tasks/task-lead/send').length, 1)
+  await h.act(async () => {
+    pendingQueue.shift().resolve({ status: 200, body: { ok: true, result: { taskId: 'task-lead' } } })
+    await new Promise(r => setTimeout(r, 20))
+  })
+  await h.flush()
+
+  // 2. Rapid 3x synchronous click on BotInspector resumeWork
+  const tasksTab = [...inspectorRoot.querySelectorAll('[role="tab"]')][1]
+  await h.act(async () => { tasksTab.click() })
+  await h.flush()
+  const inspResumeBtn = [...inspectorRoot.querySelectorAll('.omx-pause-card button')].find(b => b.textContent.trim() === '继续执行')
+  await h.act(async () => {
+    inspResumeBtn.click()
+    inspResumeBtn.click()
+    inspResumeBtn.click()
+  })
+  assert.equal(h.requests.filter(r => r.path === '/omnimux/bots/works/w-lead-pause/resume').length, 1)
+  await h.act(async () => {
+    pendingQueue.shift().resolve({ status: 200, body: { ok: true, result: { resumed: true } } })
+    await new Promise(r => setTimeout(r, 20))
+  })
+  await h.flush()
+
+  // 3. Rapid 3x synchronous click on TaskActionDock resolveApproval + cross-session lock isolation
+  const leadAllowBtn = [...dockRoot.querySelectorAll('button')].find(b => b.textContent.trim() === '允许一次')
+  await h.act(async () => {
+    leadAllowBtn.click()
+    leadAllowBtn.click()
+    leadAllowBtn.click()
+  })
+  assert.equal(h.requests.filter(r => r.path === '/omnimux/bots/approvals/app-lead/resolve').length, 1)
+  const leadResolveEntry = pendingQueue.shift()
+
+  // Switch to s-writer while s-lead's resolve is still in flight -> s-writer must NOT be blocked, and old s-lead settlement must NOT unlock s-writer's active lock
+  await h.act(async () => { h.openSession('s-writer') })
+  await h.flush()
+  const writerAllowBtn = [...dockRoot.querySelectorAll('button')].find(b => b.textContent.trim() === '允许一次')
+  await h.act(async () => { writerAllowBtn.click() })
+  assert.equal(h.requests.filter(r => r.path === '/omnimux/bots/approvals/app-writer/resolve').length, 1)
+
+  // Settle old s-lead request while s-writer's request is still in-flight
+  await h.act(async () => {
+    leadResolveEntry.resolve({ status: 200, body: { ok: true, result: { approvalId: 'app-lead', outcome: 'allowed-once' } } })
+    await new Promise(r => setTimeout(r, 20))
+  })
+  // Clicking writer again while s-writer is still pending must still be blocked
+  await h.act(async () => { writerAllowBtn.click() })
+  assert.equal(h.requests.filter(r => r.path === '/omnimux/bots/approvals/app-writer/resolve').length, 1)
+
+  await h.act(async () => {
+    pendingQueue.shift().resolve({ status: 200, body: { ok: true, result: { approvalId: 'app-writer', outcome: 'allowed-once' } } })
+    await new Promise(r => setTimeout(r, 20))
+  })
+  await h.flush()
+})
+
+test('BotInspector tabTasks badge deduplicates botWorks and botPaused IDs and counts paused works absent from works', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        {
+          id: 'bot-lead',
+          name: '主编',
+          sessionId: 's-lead',
+          workDir: '/projects/launch',
+          segments: [],
+          tasks: [
+            { id: 't-1', title: '任务一', sessionId: 's-t1', status: 'running', origin: 'task', startedAt: 100, segments: [] },
+          ],
+        },
+      ],
+      mainBotIds: ['bot-lead'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-lead', 's-t1'],
+      blockedSessionIds: [],
+      tasks: [],
+      works: [
+        { workId: 'w-shared', ref: 'W1', kind: 'delegate', fromBotId: 'bot-lead', toBotId: 'bot-lead', status: 'paused', updatedAt: 100 },
+      ],
+      pausedWorks: [
+        { id: 'w-shared', ref: 'W1', from: 'bot-lead', to: 'bot-lead', reason: 'idle_loop', at: 100 },
+        { id: 'w-paused-only', ref: 'W2', from: 'bot-lead', to: 'bot-lead', reason: 'ask_back_limit', at: 101 },
+      ],
+      waiting: {},
+      approvals: [],
+    },
+  })
+  await h.mount()
+  await h.act(async () => { h.openSession('s-lead') })
+  await h.flush()
+
+  // 1 visible task + 2 unique works (w-shared deduplicated + w-paused-only) + 0 approvals = 3
+  const tasksTab = [...h.container.querySelectorAll('.omx-bot-inspector [role="tab"]')][1]
+  assert.match(tasksTab.textContent, /3/)
 })

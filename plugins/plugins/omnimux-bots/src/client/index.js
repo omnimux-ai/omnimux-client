@@ -30,6 +30,7 @@ export function apply(ctx) {
   const openSession = sessionId => ctx.uiWorkspace.openSession(sessionId)
   const injectData = () => ({
     hooks: { bots: client },
+    botsClient: client,
     run: client.run,
     refresh: client.refresh,
     readCatalogs: client.readCatalogs,
@@ -45,6 +46,7 @@ export function apply(ctx) {
     locale: NS,
     inject: sessionId => ({
       hooks: { bots: client },
+      botsClient: client,
       sessionId,
       openSession,
     }),
@@ -56,6 +58,7 @@ export function apply(ctx) {
     locale: NS,
     inject: sessionId => ({
       hooks: { bots: client },
+      botsClient: client,
       sessionId,
       openSession,
     }),
@@ -97,7 +100,7 @@ export function apply(ctx) {
     scope.effect(() => scope.slots.inject('conversation.session.header.actions', () => scope.slots.register({
       name: 'conversation.session.header.actions', id: TAB, locale: NS,
       inject: sessionId => ({
-        hooks: { bots: client }, sessionId, openDetails: () => showDetails(sessionId), revealPendingDetails,
+        hooks: { bots: client }, botsClient: client, sessionId, openDetails: () => showDetails(sessionId), revealPendingDetails,
       }),
     }, BotDetailsAction)), 'omnimux-bots: conversation action')
   })
