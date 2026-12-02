@@ -101,7 +101,7 @@ export const OMNIMUX_PLUGINS_CATALOG = Object.freeze([
         id: 'omnimux-video',
         categoryId: 'video-visuals',
         iconKey: 'video',
-        tier: 'beta',
+        tier: 'preview',
         titleZh: '视频处理引擎',
         titleEn: 'Video Engine',
         descZh: '本地深度图提取 (Depth Anything)、格式转码与超分。',

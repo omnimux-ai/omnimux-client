@@ -217,7 +217,7 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     assert.deepEqual(prodTitles, ['内容创作', '视频媒体', '系统能力'])
     const prodCards = collectNodes(prodTree, (n) => n.props?.className?.includes('sh-plugin-card'))
     assert.equal(prodCards.length, PREVIEW_PLUGINS_CATALOG.length)
-    assert.equal(prodCards.length, 9)
+    assert.equal(prodCards.length, 10)
     for (const phantom of ['omnimux-studio', 'omnimux-video-preview', 'omnimux-intercept', 'omnimux-device', 'omnimux-apps']) {
       assert.equal(prodCards.some((n) => n.props?.['data-plugin-id'] === phantom), false, `phantom ${phantom} must stay absent`)
     }

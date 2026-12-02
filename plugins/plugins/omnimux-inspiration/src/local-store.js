@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, realpathSync, lstatSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, relative, isAbsolute } from 'node:path'
+import { basename, dirname, relative, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { resolveInspirationPaths } from './paths.js'
 import { getCanonicalItemKey, isSameSocialContent, normalizeUrl } from './url-normalizer.js'
@@ -695,6 +695,28 @@ export function createLocalStore(opts = {}) {
       if (!url) return null
       const items = readAll()
       return items.find((item) => item.source_url && isSameSocialContent(item.source_url, url)) || null
+    },
+
+    /**
+     * Find the first inspiration item whose `local_paths.video*` matches `filename`.
+     * @param {string} filename
+     * @returns {{ item: LocalInspirationRecord, path: string } | null}
+     */
+    findByVideoFilename(filename) {
+      if (typeof filename !== 'string' || !filename.trim()) return null
+      const target = filename.trim()
+      const items = readAll()
+      for (const item of items) {
+        const localPaths = item?.local_paths
+        if (!localPaths || typeof localPaths !== 'object') continue
+        for (const [key, val] of Object.entries(localPaths)) {
+          if (!/^video(?:_\d+)?$/.test(key)) continue
+          if (typeof val === 'string' && val && basename(val) === target) {
+            return { item, path: val }
+          }
+        }
+      }
+      return null
     },
 
     /**

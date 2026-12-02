@@ -6,7 +6,7 @@
  * consumes them. The observed cost was the whole opening of a session: the
  * agent searched the disk for a physical file, the glob failed, and a
  * `find "$HOME"` sweep ran to its 60s timeout before the reference was
- * finally passed to `video_breakdown_analyze` at step 11.
+ * finally passed to `video_analyze` at step 11.
  *
  * This module derives a short navigation block from that same text so the
  * recommended first action travels with the material. It is appended to the
@@ -27,7 +27,7 @@ const REFERENCE_PATTERN = new RegExp(
 )
 
 /** The tool that turns a reference into a breakdown; named in the navigation. */
-export const RECOMMENDED_BREAKDOWN_TOOL = 'video_breakdown_analyze'
+export const RECOMMENDED_BREAKDOWN_TOOL = 'video_analyze'
 
 /**
  * Collect the unified references named in a block of text, de-duplicated and
@@ -58,7 +58,7 @@ export function buildReferenceNavigationHint(text) {
     '<reference_navigation>',
     '本次会话附带以下统一虚拟引用：',
     ...references.map((reference) => `- ${reference}`),
-    `请直接把这些引用原样作为工具入参使用（推荐先调 ${RECOMMENDED_BREAKDOWN_TOOL} 的 url 参数完成视听拆解），中枢会自动解析并读取对应素材。`,
+    `请直接把这些引用原样作为工具入参使用（推荐先调 ${RECOMMENDED_BREAKDOWN_TOOL} 的 video 参数完成视听拆解），中枢会自动解析并读取对应素材。`,
     '不要用 glob / find / bash 在本地磁盘查找它们的对应文件：它们不是磁盘上的普通文件，全盘搜索只会超时失败。',
     '</reference_navigation>',
   ].join('\n')

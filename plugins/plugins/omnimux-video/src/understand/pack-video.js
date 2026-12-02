@@ -4,17 +4,48 @@ import { VideoError } from '../errors.js'
 
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.webm', '.mov'])
 
+const VIRTUAL_VIDEO_SEATS = [
+  { prefixes: ['@inspiration/'], seatKey: 'inspirationLibrary', label: '@inspiration/...' },
+  { prefixes: ['@asset/', '@assets/'], seatKey: 'assetLibrary', label: '@asset/...' },
+]
+
 /**
- * Validate a local video path before handing it to Hub `headlessSkill`.
+ * Resolve a supported `@inspiration/...` or `@asset/...` virtual reference via domain-owned Cordis seats,
+ * or validate a local video path / data URI before handing it to Hub `headlessSkill`.
  * Hub owns transport: it packs small videos inline and prepares oversized ones
  * through `video_inline_analysis_prepare`, so this plugin only checks shape
- * (absolute path / extension / readable file) and never opens OmniMux HTTP.
+ * (virtual reference resolution / absolute path / extension / readable file) and never opens OmniMux HTTP.
  * @param {string} source
+ * @param {{
+ *   inspirationLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
+ *   assetLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
+ * }} [opts]
  */
-export async function assertLocalVideo(source) {
+export async function assertLocalVideo(source, opts = {}) {
   const raw = String(source || '').trim()
   if (!raw) {
     throw new VideoError('video-invalid-input', 'video is required')
+  }
+  if (raw.startsWith('@')) {
+    const entry = VIRTUAL_VIDEO_SEATS.find((item) => item.prefixes.some((prefix) => raw.startsWith(prefix)))
+    if (!entry) {
+      throw new VideoError(
+        'video-invalid-input',
+        `unsupported virtual reference: ${raw}; video tools accept absolute local paths, data:video URIs, @inspiration/..., or @asset/...`,
+      )
+    }
+    const resolver = opts?.[entry.seatKey]?.resolveLocalVideo
+    if (typeof resolver !== 'function') {
+      throw new VideoError(
+        'video-invalid-input',
+        `virtual reference ${entry.label} requires the ${entry.seatKey} service; pass an absolute local path instead`,
+      )
+    }
+    const resolved = await resolver(raw)
+    if (!resolved?.ok || typeof resolved.path !== 'string' || !isAbsolute(resolved.path)) {
+      throw new VideoError('video-invalid-input', resolved?.message || `failed to resolve virtual reference: ${raw}`)
+    }
+    return assertLocalVideo(resolved.path)
   }
   if (raw.startsWith('data:')) {
     if (!raw.startsWith('data:video/')) {

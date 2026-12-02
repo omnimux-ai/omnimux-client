@@ -376,6 +376,22 @@ export function apply(ctx, config = {}) {
     return undefined
   }
 
+  const getInspirationLibrary = () => {
+    const api = readSeat(ctx, 'inspirationLibrary')
+    if (api && typeof api === 'object' && typeof /** @type {any} */ (api).resolveLocalVideo === 'function') {
+      return /** @type {{ resolveLocalVideo: (ref: string) => Promise<any> | any }} */ (api)
+    }
+    return undefined
+  }
+
+  const getAssetLibrary = () => {
+    const api = readSeat(ctx, 'assetLibrary')
+    if (api && typeof api === 'object' && typeof /** @type {any} */ (api).resolveLocalVideo === 'function') {
+      return /** @type {{ resolveLocalVideo: (ref: string) => Promise<any> | any }} */ (api)
+    }
+    return undefined
+  }
+
   ctx.tools.register({
     name: 'video_analyze',
     description: ANALYZE_DESCRIPTION,
@@ -412,6 +428,8 @@ export function apply(ctx, config = {}) {
         notes: args.notes,
         signal: exec?.signal,
         headlessSkill: getHeadlessSkill(),
+        inspirationLibrary: getInspirationLibrary(),
+        assetLibrary: getAssetLibrary(),
         understand: videoConfig.understand,
       }))
     },
@@ -479,6 +497,8 @@ export function apply(ctx, config = {}) {
         maxTokens: args.max_tokens,
         signal: exec?.signal,
         headlessSkill: getHeadlessSkill(),
+        inspirationLibrary: getInspirationLibrary(),
+        assetLibrary: getAssetLibrary(),
         understand: videoConfig.understand,
       }))
     },
