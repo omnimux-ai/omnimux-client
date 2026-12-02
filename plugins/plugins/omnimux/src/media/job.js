@@ -316,17 +316,17 @@ export function sniffMediaMimeFromBytes(bytes) {
     return 'image/jpeg'
   }
   if (buf.byteLength >= 6) {
-    const hdr6 = buf.subarray(0, 6).toString('ascii')
+    const hdr6 = buf.subarray(0, 6).toString('latin1')
     if (hdr6 === 'GIF87a' || hdr6 === 'GIF89a') return 'image/gif'
   }
-  if (buf.byteLength >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF') {
-    const form = buf.subarray(8, 12).toString('ascii')
+  if (buf.byteLength >= 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF') {
+    const form = buf.subarray(8, 12).toString('latin1')
     if (form === 'WEBP') return 'image/webp'
     if (form === 'WAVE') return 'audio/wav'
     if (form === 'AVI ') return 'video/x-msvideo'
   }
-  if (buf.byteLength >= 12 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
-    const brand = buf.subarray(8, 12).toString('ascii')
+  if (buf.byteLength >= 12 && buf.subarray(4, 8).toString('latin1') === 'ftyp') {
+    const brand = buf.subarray(8, 12).toString('latin1')
     if (brand === 'avif' || brand === 'avis') return 'image/avif'
     if (['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'].includes(brand)) return 'image/heif'
     if (['M4A ', 'M4B ', 'M4P '].includes(brand)) return 'audio/mp4'
@@ -339,16 +339,17 @@ export function sniffMediaMimeFromBytes(bytes) {
   }
 
   // Audio
-  if (buf.subarray(0, 3).toString('ascii') === 'ID3') return 'audio/mpeg'
+  if (buf.subarray(0, 3).toString('latin1') === 'ID3') return 'audio/mpeg'
   if (
     buf.byteLength >= 4
-    && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0
+    && buf[0] === 0xff
     && (buf[2] & 0xf0) !== 0xf0 && (buf[2] & 0x0c) !== 0x0c
   ) {
-    return (buf[1] & 0x06) === 0 ? 'audio/aac' : 'audio/mpeg'
+    if ((buf[1] & 0xf6) === 0xf0) return 'audio/aac'
+    if ((buf[1] & 0xe0) === 0xe0 && (buf[1] & 0x18) !== 0x08 && (buf[1] & 0x06) === 0x02) return 'audio/mpeg'
   }
   if (buf.byteLength >= 4) {
-    const hdr4 = buf.subarray(0, 4).toString('ascii')
+    const hdr4 = buf.subarray(0, 4).toString('latin1')
     if (hdr4 === 'OggS') return 'audio/ogg'
     if (hdr4 === 'fLaC') return 'audio/flac'
   }

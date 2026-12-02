@@ -195,6 +195,8 @@ describe('downloadMediaFile 暂态重试与自愈契约 (Issue #2880)', () => {
         ['html under octet-stream', 'image', 'application/octet-stream', Buffer.from('<html>error</html>'), /expected image output, got application\/octet-stream/],
         ['json under octet-stream', 'video', 'binary/octet-stream', Buffer.from('{"error":"bad"}'), /expected video output, got binary\/octet-stream/],
         ['0xff padding under audio octet-stream', 'audio', 'application/octet-stream', Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff]), /expected audio output, got application\/octet-stream/],
+        ['utf-16le bom under audio octet-stream', 'audio', 'application/octet-stream', Buffer.from([0xff, 0xfe, 0x7b, 0x00]), /expected audio output, got application\/octet-stream/],
+        ['high-bit aliased riff under image octet-stream', 'image', 'application/octet-stream', Buffer.from([0xd2, 0xc9, 0xc6, 0xc6, 0, 0, 0, 0, 0xd7, 0xc5, 0xc2, 0xd0]), /expected image output, got application\/octet-stream/],
         ['png bytes under video', 'video', 'application/octet-stream', pngMagic, /expected video output, got application\/octet-stream/],
         ['html content-type with png bytes', 'image', 'text/html', pngMagic, /expected image output, got text\/html/],
         ['missing content-type with png bytes', 'image', '', pngMagic, /image download omitted Content-Type/],
