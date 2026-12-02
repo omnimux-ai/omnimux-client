@@ -252,6 +252,12 @@ export function ConnectModal({
       )
       : undefined
 
+  const platformGridClass = SUPPORTED_PLATFORMS.length <= 1
+    ? 'omnimux-accounts-platform-grid omnimux-accounts-platform-grid--single'
+    : SUPPORTED_PLATFORMS.length === 2
+      ? 'omnimux-accounts-platform-grid omnimux-accounts-platform-grid--double'
+      : 'omnimux-accounts-platform-grid'
+
   return (
     <ModalDialog
       open
@@ -266,7 +272,7 @@ export function ConnectModal({
           <p className="omnimux-accounts-modal-subtitle">
             {localeText(t, 'connect.subtitle', t('connect.choosePlatform'))}
           </p>
-          <div className="omnimux-accounts-platform-grid">
+          <div className={platformGridClass}>
             {SUPPORTED_PLATFORMS.map((id, index) => (
               <button // exempt-ui01: 账号连接平台选择卡片
                 type="button"

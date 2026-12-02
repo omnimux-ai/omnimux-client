@@ -17,7 +17,7 @@
       "version": "0.1.3",
       "path": "plugins/plugins/omnimux-accounts",
       "spec": "link:../../plugins/plugins/omnimux-accounts",
-      "contentHash": "sha256:ae4884a35999817fbf6189b4342c6609d9eba8b6c18bb792364b0463ed599c01"
+      "contentHash": "sha256:d04204149ac2cf0c9622d18d95d94acc51961fc9ca84e2d57cbf0565766db797"
     },
     {
       "name": "omnimux-analytics",

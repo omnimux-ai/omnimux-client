@@ -1006,6 +1006,12 @@ export const STYLES = `
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
+.omnimux-accounts-platform-grid--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.omnimux-accounts-platform-grid--double {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .omnimux-accounts-platform-btn {
   position: relative;
   display: flex;
