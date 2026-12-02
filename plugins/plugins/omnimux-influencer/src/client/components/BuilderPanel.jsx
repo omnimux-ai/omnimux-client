@@ -1,4 +1,4 @@
-import { createElement, useState } from 'react'
+import { useState } from 'react'
 import { Badge, Button, IconButton } from 'dsh-ui-kit'
 import {
   CategoryIcon,
@@ -30,7 +30,13 @@ export function BuilderPanel({
   onGenerate,
   onOpenExpandedSummary,
 }) {
-  const [openCategories, setOpenCategories] = useState({ gender: true, ethnicity_origin_base: true, skin_tone: true, animal_breed: true })
+  const [openCategories, setOpenCategories] = useState({
+    __tier: true,
+    gender: true,
+    ethnicity_origin_base: true,
+    skin_tone: true,
+    animal_breed: true,
+  })
   const categories = visibleCategoriesForTier(taxonomy, builder.tier)
   const tierOptions = taxonomy?.tier_group?.options || []
 
@@ -76,7 +82,7 @@ export function BuilderPanel({
         ) : null}
 
         {/* Character Tier Section */}
-        <section className="inf-acc">
+        <section className="inf-acc" data-acc-id="__tier">
           <div className="inf-acc-head-row">
             <Button
               variant="ghost"
@@ -110,6 +116,8 @@ export function BuilderPanel({
                       key={opt.id}
                       variant="ghost"
                       className="inf-opt-card"
+                      data-tile-kind="tier"
+                      data-tier-id={opt.id}
                       data-selected={selected ? 'true' : 'false'}
                       aria-pressed={selected}
                       onClick={() => builder.setTier(opt.id)}
@@ -135,9 +143,10 @@ export function BuilderPanel({
           const isOpen = Boolean(openCategories[cat.id])
           const locked = builder.lockedCategories.includes(cat.id)
           const gridClass = cat.kind === 'text' ? 'inf-opt-grid inf-opt-grid-2' : 'inf-opt-grid'
+          const tileKind = cat.id === 'gender' ? 'gender' : (cat.kind || 'media')
 
           return (
-            <section key={cat.id} className="inf-acc">
+            <section key={cat.id} className="inf-acc" data-acc-id={cat.id}>
               <div className="inf-acc-head-row">
                 <Button
                   variant="ghost"
@@ -182,6 +191,8 @@ export function BuilderPanel({
                           key={opt.id}
                           variant="ghost"
                           className={cat.kind === 'text' ? 'inf-opt-card inf-opt-text-only' : 'inf-opt-card'}
+                          data-tile-kind={tileKind}
+                          data-option-id={opt.id}
                           data-selected={selected ? 'true' : 'false'}
                           aria-pressed={selected}
                           onClick={() => builder.toggleOption(cat, opt.id)}
@@ -221,7 +232,7 @@ export function BuilderPanel({
             <span>{t('Selected traits')}</span>
             <span className="inf-summary-actions">
               <Button size="xs" variant="ghost" onClick={() => (onOpenExpandedSummary ? onOpenExpandedSummary() : builder.setExpanded((v) => !v))}>
-                {builder.expanded ? t('Show less') : t('See all')}
+                {builder.expanded ? t('Show less') : t('Show more')}
               </Button>
               <Button size="xs" variant="ghost" onClick={builder.resetTraits}>
                 {t('Reset traits')}
@@ -236,6 +247,7 @@ export function BuilderPanel({
         <div className="inf-gen-actions">
           <IconButton
             variant="secondary"
+            className="inf-pill-cta"
             aria-label={t('Randomize traits')}
             title={t('Randomize traits')}
             onClick={builder.randomize}
