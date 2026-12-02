@@ -1,6 +1,7 @@
 import { createBotClient, bindComposerBlocks, ownSession } from './store.js'
 import { BotDetailsAction, BotTree } from './tree.jsx'
 import { BotInspector } from './inspector.jsx'
+import { TaskActionDock, TaskHeaderBar } from './TaskHeaderBar.jsx'
 import { NS, zh, en } from './locales.js'
 import { bindBotConversationPresentation } from './conversation-presentation.js'
 import styles from './styles.css'
@@ -8,6 +9,8 @@ import styles from './styles.css'
 export const name = 'omnimux-bots'
 export const inject = ['slots', 'locale', 'uiWorkspace', 'omnimuxHubEventClient']
 const TAB = 'omnimux-bot-details'
+const TASK_HEADER_SLOT_ID = 'omnimux-bot-tasks'
+const TASK_DOCK_SLOT_ID = 'omnimux-bot-dock'
 
 export function apply(ctx) {
   const t = ctx.locale.bind(NS)
@@ -27,6 +30,7 @@ export function apply(ctx) {
   const openSession = sessionId => ctx.uiWorkspace.openSession(sessionId)
   const injectData = () => ({
     hooks: { bots: client },
+    botsClient: client,
     run: client.run,
     refresh: client.refresh,
     readCatalogs: client.readCatalogs,
@@ -35,6 +39,30 @@ export function apply(ctx) {
   ctx.effect(() => ctx.slots.inject('omnimux.bots.tree', () => ctx.slots.register({
     name: 'omnimux.bots.tree', id: 'omnimux-bots', locale: NS, inject: injectData,
   }, BotTree)), 'omnimux-bots: sidebar tree')
+  ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+    name: 'conversation.session.header.actions',
+    id: TASK_HEADER_SLOT_ID,
+    order: 20,
+    locale: NS,
+    inject: sessionId => ({
+      hooks: { bots: client },
+      botsClient: client,
+      sessionId,
+      openSession,
+    }),
+  }, TaskHeaderBar)), 'omnimux-bots: task header bar')
+  ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock',
+    id: TASK_DOCK_SLOT_ID,
+    order: 20,
+    locale: NS,
+    inject: sessionId => ({
+      hooks: { bots: client },
+      botsClient: client,
+      sessionId,
+      openSession,
+    }),
+  }, TaskActionDock)), 'omnimux-bots: task action dock')
   ctx.inject(['conversation'], scope => {
     scope.effect(() => bindComposerBlocks(client, scope.conversation.blocks, scope.locale, () => t('blocked')), 'omnimux-bots: composer blocks')
   })
@@ -72,7 +100,7 @@ export function apply(ctx) {
     scope.effect(() => scope.slots.inject('conversation.session.header.actions', () => scope.slots.register({
       name: 'conversation.session.header.actions', id: TAB, locale: NS,
       inject: sessionId => ({
-        hooks: { bots: client }, sessionId, openDetails: () => showDetails(sessionId), revealPendingDetails,
+        hooks: { bots: client }, botsClient: client, sessionId, openDetails: () => showDetails(sessionId), revealPendingDetails,
       }),
     }, BotDetailsAction)), 'omnimux-bots: conversation action')
   })

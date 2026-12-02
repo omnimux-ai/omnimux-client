@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { ToolsService } from '@deepseek-ai/dsh-tools'
+import { BUDGET_LIMITS, findDuplicatePairs, toolDefinitionChars } from '../../../../scripts/agent-tools-suite/budget.mjs'
+import { createBotTasksService } from './bot-tasks.js'
 import { installExtraFolders } from './extra-folders.js'
+import { createHandoffsService } from './handoffs.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
+import { createScheduler } from './scheduler.js'
 import { INITIAL_STATE } from './state.js'
 import { mountBotTeamTools } from './tools.js'
 
@@ -258,4 +263,89 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
   assert.match(inheritedRes, /Created Helper/)
   const helperBot = Object.values(state.bots).find(b => b.name === 'Helper')
   assert.equal(helperBot.workDir, customMain.workDir)
+})
+
+test('all 15 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-all-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  mkdirSync(dshHome, { recursive: true })
+
+  const handlers = new Map()
+  const registered = []
+  const ctx = {
+    tools: {
+      register(def, opts) {
+        registered.push({ def, opts })
+        return () => {}
+      },
+    },
+    on(event, fn) {
+      const set = handlers.get(event) ?? new Set()
+      handlers.set(event, set)
+      set.add(fn)
+      return () => set.delete(fn)
+    },
+    agents: { get: () => undefined, list: () => [] },
+    sessions: { get: () => undefined },
+    sessionQuery: { observeSession: async () => { throw new Error('unused') } },
+    sessionController: {},
+    logger: { warn() {} },
+  }
+
+  const scheduler = createScheduler(ctx, { dshHome })
+  const team = mountBotTeamTools(ctx, {
+    getState: () => INITIAL_STATE,
+    ownerOf: () => undefined,
+    roster: {},
+    runtimeConfig: {},
+    extraFolders: {},
+  })
+  const handoffs = createHandoffsService(ctx, {
+    dshHome,
+    getState: () => INITIAL_STATE,
+    ownerOf: () => undefined,
+    botOf: () => undefined,
+    roster: {},
+    scheduler,
+  })
+  const tasks = createBotTasksService(ctx, {
+    dshHome,
+    getState: () => INITIAL_STATE,
+    commitState: async () => {},
+    ownerOf: () => undefined,
+    botOf: () => undefined,
+    scheduler,
+    handoffs,
+    approvals: {},
+    extraFolders: {},
+    mintId: k => `${k}-1`,
+  })
+  t.after(() => {
+    tasks.close()
+    handoffs.close()
+    team.close()
+    scheduler.close()
+  })
+
+  const defs = registered.map(r => r.def)
+  assert.equal(defs.length, 15)
+  const manifestPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dsh.manifest.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  const manifestNames = manifest.capabilities.tools.map(entry => entry.name).sort()
+  const regNames = defs.map(d => d.name).sort()
+  assert.deepEqual(regNames, manifestNames)
+
+  for (const def of defs) {
+    assert.equal(typeof def.output?.schema, 'object')
+    assert.equal(typeof def.output?.render, 'function')
+    const chars = toolDefinitionChars(def)
+    assert.ok(chars <= BUDGET_LIMITS.toolChars, `${def.name} exceeds budget: ${chars}`)
+    assert.equal(JSON.stringify(def).includes('·'), false, `${def.name} contains middle dot`)
+  }
+  for (const entry of manifest.capabilities.tools) {
+    assert.equal(JSON.stringify(entry).includes('·'), false, `manifest ${entry.name} contains middle dot`)
+  }
+  const annotated = defs.map(d => ({ ...d, _plugin: 'omnimux-bots' }))
+  assert.deepEqual(findDuplicatePairs(annotated), [])
 })

@@ -12,6 +12,7 @@ import {
   type BotsFlowSession,
   type StepEvidenceRecorder,
 } from './bots-m1-flow.ts'
+import { runBotsM2ParityFlow } from './bots-m2-flow.ts'
 import { createGoldenSandbox, type GoldenSandbox } from './electron-harness.ts'
 import { launchPackagedMacApp, resolvePackagedAppBundle, type PackagedMacSession } from './packaged-mac-harness.ts'
 import { ScriptedGateway } from './scripted-gateway.ts'
@@ -27,7 +28,8 @@ interface RecordedStep {
   }
 }
 
-const CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5'] as const
+const M1_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5'] as const
+const M2_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6'] as const
 
 function sha256File(filePath: string): string {
   const bytes = readFileSync(filePath)
@@ -100,16 +102,24 @@ async function main(): Promise<void> {
     options: {
       app: { type: 'string' },
       'out-dir': { type: 'string' },
-      issue: { type: 'string', default: '534' },
+      issue: { type: 'string' },
+      milestone: { type: 'string', default: 'm2' },
       payload: { type: 'string' },
     },
   })
 
+  const milestone = values.milestone === 'm1' ? 'm1' : (values.milestone === 'm2' ? 'm2' : (() => {
+    throw new Error(`Invalid milestone: ${String(values.milestone)} (expected m1 or m2)`)
+  })())
+  const caseOrder = milestone === 'm1' ? M1_CASE_ORDER : M2_CASE_ORDER
+  const defaultIssue = milestone === 'm1' ? '534' : '579'
+  const defaultOutRel = milestone === 'm1' ? '.workbuddy/evidence/bots-m1-desktop-ac' : '.workbuddy/evidence/bots-m2-desktop-ac'
+
   const defaultAppPath = resolve(repoRoot, 'app/dsh-desktop-next/dist/mac-smoke/mac-arm64/OmniMux.app')
   const appOrDmgPath = resolve(values.app ?? defaultAppPath)
-  const outDir = resolve(values['out-dir'] ?? join(repoRoot, '.workbuddy/evidence/bots-m1-desktop-ac'))
+  const outDir = resolve(values['out-dir'] ?? join(repoRoot, defaultOutRel))
   const payloadDir = resolve(values.payload ?? join(repoRoot, 'app/dsh-desktop-next/.desktop-build/targets/arm64/payload'))
-  const issue = Number.parseInt(values.issue, 10)
+  const issue = Number.parseInt(values.issue ?? defaultIssue, 10)
   if (!Number.isSafeInteger(issue) || issue <= 0) {
     throw new Error(`Invalid issue number: ${String(values.issue)}`)
   }
@@ -147,7 +157,7 @@ async function main(): Promise<void> {
   const inputs = JSON.parse(
     execFileSync(process.execPath, [verifyScript, '--print-inputs', buildCommit], { encoding: 'utf8' }),
   ) as { commit: string; inputsSha256: string }
-  const stepsByCase = new Map<string, RecordedStep[]>(CASE_ORDER.map(id => [id, []]))
+  const stepsByCase = new Map<string, RecordedStep[]>(caseOrder.map(id => [id, []]))
 
   const recorder: StepEvidenceRecorder = {
     async record(caseId: string, stepId: string, page: Page, action: string, result: string, subject?: string) {
@@ -175,7 +185,7 @@ async function main(): Promise<void> {
   }
 
   const gateway = await ScriptedGateway.start()
-  const sandbox = createGoldenSandbox('packaged-bots-m1')
+  const sandbox = createGoldenSandbox(`packaged-bots-${milestone}`)
   const activeSessions = new Set<PackagedMacSession>()
   let currentSession: BotsFlowSession | undefined
 
@@ -189,8 +199,13 @@ async function main(): Promise<void> {
       currentSession = s
     })
 
-    const outcome = await runBotsM1ParityFlow(wrappedInitial, gateway, recorder)
-    currentSession = outcome.finalSession
+    const m1Outcome = await runBotsM1ParityFlow(wrappedInitial, gateway, recorder)
+    currentSession = m1Outcome.finalSession
+
+    if (milestone === 'm2') {
+      const m2Outcome = await runBotsM2ParityFlow(currentSession, gateway, { recorder })
+      currentSession = m2Outcome.finalSession
+    }
 
     if (gateway.getUnexpectedRequests().length > 0) {
       throw new Error(`Unexpected ScriptedGateway requests: ${JSON.stringify(gateway.getUnexpectedRequests())}`)
@@ -201,7 +216,7 @@ async function main(): Promise<void> {
 
     const requirements = {
       issue,
-      cases: CASE_ORDER.map(caseId => ({
+      cases: caseOrder.map(caseId => ({
         id: caseId,
         steps: (stepsByCase.get(caseId) ?? []).map(step => step.id),
       })),
@@ -213,7 +228,7 @@ async function main(): Promise<void> {
         inputsSha256: inputs.inputsSha256,
         artifacts: buildArtifacts,
       },
-      cases: CASE_ORDER.map(caseId => ({
+      cases: caseOrder.map(caseId => ({
         id: caseId,
         verdict: 'pass' as const,
         steps: stepsByCase.get(caseId) ?? [],
@@ -227,17 +242,19 @@ async function main(): Promise<void> {
 
     console.log(JSON.stringify({
       ok: true,
+      milestone,
+      issue,
       outDir,
       requirementsPath: reqPath,
       reportPath,
       commit: buildCommit,
       inputsSha256: inputs.inputsSha256,
-      caseSteps: Object.fromEntries(CASE_ORDER.map(id => [id, (stepsByCase.get(id) ?? []).length])),
+      caseSteps: Object.fromEntries(caseOrder.map(id => [id, (stepsByCase.get(id) ?? []).length])),
     }, null, 2))
   } catch (error) {
     if (currentSession) {
       try {
-        const failDir = await currentSession.captureFailureArtifacts('packaged-bots-m1')
+        const failDir = await currentSession.captureFailureArtifacts(`packaged-bots-${milestone}`)
         console.error(`Packaged acceptance failure artifacts: ${failDir}`)
       } catch {
         // Ignore failure artifact capture error.

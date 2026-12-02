@@ -9,9 +9,11 @@ import {
 import { BotFormModal, CommandError, CreateDialog, SectionFormModal, useBotCommand } from './commands.jsx'
 
 export function taskStatus(task, native) {
-  if (task.status === 'done') return 'done'
-  if (native?.pendingInteraction) return 'waitingApproval'
-  if (native?.running) return 'running'
+  if (task?.status === 'done') return 'done'
+  if (task?.status === 'failed') return 'failed'
+  if (task?.status === 'stopped') return 'stopped'
+  if (native?.pendingInteraction || task?.status === 'waiting_approval') return 'waitingApproval'
+  if (native?.running || task?.status === 'running') return 'running'
   if (native?.completionFailed) return 'failed'
   return 'waiting'
 }
@@ -33,14 +35,20 @@ export function SessionRow({ sessionId, selected, openSession, label, icon: Icon
   </button>
 }
 
-function BotRow({ bot, isMain, selected, t, createTask, openSession, statuses }) {
+function BotRow({ bot, isMain, selected, t, createTask, openSession, statuses, approvals = [], pausedWorks = [] }) {
   const ownsSelection = bot.sessionId === selected || (bot.tasks ?? []).some(task => task.sessionId === selected
     || (task.segments ?? []).some(part => part.sessionId === selected))
   const [expanded, setExpanded] = useState()
   const open = expanded ?? ownsSelection
   const childrenId = useId()
   const Chevron = open ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
-  const liveStatus = botStatus(statuses?.get?.(bot.sessionId))
+  const botHasApproval = approvals.some(a => a.botId === bot.id)
+    || pausedWorks.some(p => p.from === bot.id || p.to === bot.id)
+  const botHasRunningTask = (bot.tasks ?? []).some(task => task.status === 'running')
+  const nativeBotStatus = botStatus(statuses?.get?.(bot.sessionId))
+  const liveStatus = botHasApproval && nativeBotStatus === 'idle'
+    ? 'waitingApproval'
+    : (botHasRunningTask && nativeBotStatus === 'idle' ? 'running' : nativeBotStatus)
   const avatar = <span className="omx-bot-avatar" data-color={bot.color || 'green'} aria-hidden="true">
     <IconAgentPresetOutlineRegular size={13} />
   </span>
@@ -68,15 +76,22 @@ function BotRow({ bot, isMain, selected, t, createTask, openSession, statuses })
     </div>
     <div id={childrenId} hidden={!open}>
       <div className="omx-bot-children">
-        {(bot.tasks ?? []).filter(task => task.sessionId).map(task => <SessionRow key={task.id} sessionId={task.sessionId} selected={selected}
-          openSession={openSession} icon={IconChecklistOutlineRegular} label={task.title} state={taskStatus(task, statuses?.get?.(task.sessionId))} t={t} />)}
+        {(bot.tasks ?? []).filter(task => task.sessionId).map(task => {
+          const hasApproval = approvals.some(a => a.taskId === task.id || a.sessionId === task.sessionId)
+          const rawState = taskStatus(task, statuses?.get?.(task.sessionId))
+          const state = hasApproval && rawState !== 'done' && rawState !== 'failed' && rawState !== 'stopped'
+            ? 'waitingApproval'
+            : rawState
+          return <SessionRow key={task.id} sessionId={task.sessionId} selected={selected}
+            openSession={openSession} icon={IconChecklistOutlineRegular} label={task.title} state={state} t={t} />
+        })}
       </div>
     </div>
   </div>
 }
 
 export function BotTree({ t, wide, expandSidebar, useBots, useSessions, useWorkspaces, useSessionStatus, run, refresh, openSession, readCatalogs }) {
-  const { phase, bots = [], mainBotIds = [], sections = [] } = useBots(state => state)
+  const { phase, bots = [], mainBotIds = [], sections = [], approvals = [], pausedWorks = [] } = useBots(state => state)
   const selected = useSessions(state => state.ids.find(id => state.byId[id]?.retainedBy.mainView > 0))
   const workspaces = useWorkspaces(state => state.items)
   const statuses = useSessionStatus(state => state)
@@ -217,6 +232,8 @@ export function BotTree({ t, wide, expandSidebar, useBots, useSessions, useWorks
               selected={selected}
               t={t}
               statuses={statuses}
+              approvals={approvals}
+              pausedWorks={pausedWorks}
               openSession={openSession}
               createTask={onCreated => setForm({ kind: 'createTask', botId: bot.id, onCreated })}
             />)}
@@ -235,6 +252,8 @@ export function BotTree({ t, wide, expandSidebar, useBots, useSessions, useWorks
         selected={selected}
         t={t}
         statuses={statuses}
+        approvals={approvals}
+        pausedWorks={pausedWorks}
         openSession={openSession}
         createTask={onCreated => setForm({ kind: 'createTask', botId: bot.id, onCreated })}
       />)}

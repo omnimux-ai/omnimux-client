@@ -1,0 +1,1487 @@
+import { randomUUID } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { hostname } from 'node:os'
+import { join } from 'node:path'
+import { openCoordinationDb } from '../vendor/coordination-db.js'
+import { foregroundAddress } from '../vendor/threads.js'
+import {
+  BOTS_SOURCE_KIND,
+  createBotUserMessage,
+  deliverPrompt,
+  headOf,
+  isContextOnlySource,
+  isWakingMessage,
+  queryDeliveryStatus,
+  textOf,
+} from './delivery.js'
+
+const TERMINAL_WORK_STATUSES = new Set(['done', 'failed', 'stopped'])
+const TEXT_KEPT = 2000
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error?.code === 'EPERM'
+  }
+}
+
+const heldLocks = new Set()
+process.once('exit', () => {
+  for (const release of heldLocks) {
+    try { release() } catch {}
+  }
+})
+
+export function acquireHostLock(lockPath, {
+  staleMs = 60_000,
+  beatMs = 5_000,
+  host = hostname(),
+  pid = process.pid,
+  isAlive = pidAlive,
+  now = Date.now,
+} = {}) {
+  const token = randomUUID()
+  let timer
+
+  const read = () => {
+    try {
+      return JSON.parse(readFileSync(lockPath, 'utf8'))
+    } catch (error) {
+      return error?.code === 'ENOENT' ? undefined : null
+    }
+  }
+  const age = () => {
+    try {
+      const mtime = statSync(lockPath).mtimeMs
+      const parsed = read()
+      const ts = typeof parsed?.updatedAt === 'number' ? Math.max(mtime, parsed.updatedAt) : mtime
+      return now() - ts
+    } catch {
+      return Infinity
+    }
+  }
+  const live = (holder) => {
+    if (holder === undefined) return false
+    if (holder === null) return age() < staleMs
+    if (holder.host === host) {
+      return holder.pid !== pid && isAlive(holder.pid) && age() < staleMs
+    }
+    return age() < staleMs
+  }
+  const owns = () => read()?.token === token
+
+  const beat = () => {
+    if (!owns()) {
+      stop()
+      return
+    }
+    const ts = now()
+    try {
+      const current = read()
+      if (current && current.token === token) {
+        writeFileSync(lockPath, JSON.stringify({ ...current, updatedAt: ts }), { mode: 0o600 })
+        try { chmodSync(lockPath, 0o600) } catch {}
+      }
+      const time = new Date(ts)
+      utimesSync(lockPath, time, time)
+    } catch {}
+  }
+
+  const stop = () => {
+    if (timer !== undefined) clearInterval(timer)
+    timer = undefined
+  }
+
+  function release() {
+    stop()
+    heldLocks.delete(release)
+    if (owns()) {
+      try { unlinkSync(lockPath) } catch {}
+    }
+  }
+
+  function claim() {
+    if (owns()) return undefined
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const ts = now()
+        writeFileSync(lockPath, JSON.stringify({ pid, host, token, updatedAt: ts }), { flag: 'wx', mode: 0o600 })
+        try { chmodSync(lockPath, 0o600) } catch {}
+        stop()
+        timer = setInterval(beat, beatMs)
+        timer.unref?.()
+        heldLocks.add(release)
+        return undefined
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error
+      }
+      const holder = read()
+      if (live(holder)) return holder ?? {}
+      const current = read()
+      const unchanged = holder === null
+        ? current === null
+        : holder?.token !== undefined
+          ? current?.token === holder.token
+          : JSON.stringify(current) === JSON.stringify(holder)
+      if (unchanged) {
+        try { unlinkSync(lockPath) } catch {}
+      }
+    }
+    return read() ?? {}
+  }
+
+  return { claim, owns, release, read }
+}
+
+export function enforceSecureDbPermissions(dbPath) {
+  if (typeof dbPath !== 'string' || dbPath === '' || dbPath === ':memory:') return
+  for (const suffix of ['', '-wal', '-shm']) {
+    const file = `${dbPath}${suffix}`
+    try {
+      if (existsSync(file)) chmodSync(file, 0o600)
+    } catch {}
+  }
+}
+
+export function canonicalDir(dirPath) {
+  if (typeof dirPath !== 'string' || dirPath.trim() === '') return undefined
+  try {
+    return realpathSync(dirPath)
+  } catch {
+    return dirPath
+  }
+}
+
+export function createScheduler(ctx, {
+  dshHome,
+  getState,
+  botOf,
+  chatOf,
+  teamDirOf,
+  resolveLogicalSession,
+  inputBlocked,
+  isQuarantined,
+  waitsForApproval,
+  onWorkSettled,
+  answerText,
+  keepResultFile,
+  buildTaskInfo,
+  approvalsView,
+  lockOptions,
+  busyTimeoutMs = 5000,
+  warn = () => {},
+} = {}) {
+  const botsDir = join(dshHome, 'omnimux', 'bots')
+  mkdirSync(botsDir, { recursive: true, mode: 0o700 })
+  try { chmodSync(botsDir, 0o700) } catch {}
+
+  const lockPath = join(botsDir, 'host.lock')
+  const dbPath = join(botsDir, 'coordination.sqlite')
+  const lock = acquireHostLock(lockPath, lockOptions)
+  const foreignHolder = lock.claim()
+  let readOnly = foreignHolder !== undefined || Boolean(isQuarantined?.())
+
+  let coordDb
+  try {
+    coordDb = openCoordinationDb({
+      path: dbPath,
+      home: botsDir,
+      readonly: readOnly,
+      busyTimeoutMs,
+      logger: warn,
+    })
+  } catch (error) {
+    if (!readOnly && (error?.code === 'SQLITE_READONLY' || error?.code === 'EACCES')) {
+      readOnly = true
+      lock.release()
+      coordDb = openCoordinationDb({
+        path: dbPath,
+        home: botsDir,
+        readonly: true,
+        busyTimeoutMs,
+        logger: warn,
+      })
+    } else {
+      lock.release()
+      throw error
+    }
+  }
+  if (!readOnly) enforceSecureDbPermissions(dbPath)
+
+  const workSettledListeners = new Set()
+  if (typeof onWorkSettled === 'function') workSettledListeners.add(onWorkSettled)
+  const activeClaims = new Map()
+  const activeWorkClaims = new Map()
+  const liveTurns = new Map()
+  const fallbackYieldedSessions = new Map()
+  const strippedEmptyTurns = new Map()
+  const pendingFallbackNoteAcks = new Map()
+  const pendingDeliveryMeta = new Map()
+  const dispatchErrorListeners = new Map()
+
+  let disposed = false
+  let pumping = null
+  let pendingPumpAll = false
+  const pendingBotIds = new Set()
+  const pendingWorkIds = new Set()
+
+  const isReadOnly = () => Boolean(readOnly || isQuarantined?.() || !lock.owns())
+  const isStopped = () => disposed || !coordDb || coordDb.isClosed?.() || isReadOnly()
+
+  const emitWorkSettled = (payload = {}) => {
+    if (disposed) return
+    const work = payload.work
+    const workId = payload.workId ?? work?.workId
+    const status = payload.status ?? work?.status ?? payload.outcome
+    const normalized = {
+      ...payload,
+      ...(workId !== undefined ? { workId } : {}),
+      ...(status !== undefined ? { status } : {}),
+    }
+    for (const listener of workSettledListeners) {
+      try { listener(normalized) } catch (err) { warn('omnimux-bots: work settled listener failed', err) }
+    }
+  }
+
+  function addWorkSettledListener(listener) {
+    workSettledListeners.add(listener)
+    return () => workSettledListeners.delete(listener)
+  }
+
+  function formatInboxBatch(work, unreadMessages) {
+    const parts = []
+    for (const msg of unreadMessages) {
+      const payloadText = typeof msg.payload?.text === 'string' && msg.payload.text !== '' ? msg.payload.text : undefined
+      const fallbackText = payloadText ?? msg.bodyPreview ?? msg.bodyRef ?? ''
+      if (typeof msg.payload?.renderedText === 'string' && msg.payload.renderedText !== '') {
+        parts.push(msg.payload.renderedText)
+      } else if (msg.kind === 'revise') {
+        parts.push(`[Revision #${msg.targetRevision ?? work.revision}]\n${fallbackText}`)
+      } else if (msg.kind === 'ask') {
+        parts.push(`[Question from ${msg.senderAddress ?? 'teammate'} | wait ${msg.waitId ?? ''}]\n${fallbackText}`)
+      } else if (msg.kind === 'answer') {
+        parts.push(`[Answer | wait ${msg.waitId ?? ''}]\n${fallbackText}`)
+      } else if (msg.kind === 'result') {
+        parts.push(`[Result for call ${msg.callId ?? ''}]\n${fallbackText}`)
+      } else {
+        parts.push(fallbackText)
+      }
+    }
+    return parts.filter(Boolean).join('\n\n')
+  }
+
+  function pruneStaleActiveClaim(sessionId) {
+    const claim = activeClaims.get(sessionId)
+    if (claim === undefined) return undefined
+    if (coordDb && !coordDb.isClosed?.()) {
+      const w = coordDb.getWork(claim.workId)
+      if (!w || TERMINAL_WORK_STATUSES.has(w.status)) {
+        activeClaims.delete(sessionId)
+        if (activeWorkClaims.get(claim.workId) === sessionId) activeWorkClaims.delete(claim.workId)
+        return undefined
+      }
+    }
+    return claim
+  }
+
+  function collectBusySessions() {
+    const busy = new Set()
+    for (const sid of [...activeClaims.keys()]) {
+      if (pruneStaleActiveClaim(sid) !== undefined) busy.add(sid)
+    }
+    for (const agent of ctx.agents?.list?.() ?? []) {
+      if (agent?.status === 'running' && agent.id) busy.add(agent.id)
+    }
+    for (const sid of liveTurns.keys()) busy.add(sid)
+    return busy
+  }
+
+  function hasCanonicalWorkspaceConflict(work) {
+    if (work.kind === 'foreground' || work.workspaceMode !== 'write' || !work.workspaceDir) return false
+    const targetDir = canonicalDir(work.workspaceDir)
+    if (!targetDir) return false
+    for (const active of activeClaims.values()) {
+      const runningWork = coordDb.getWork(active.workId)
+      if (!runningWork || runningWork.workId === work.workId) continue
+      if (runningWork.kind === 'foreground' || runningWork.workspaceMode !== 'write') continue
+      if (canonicalDir(runningWork.workspaceDir) === targetDir) return true
+    }
+    return false
+  }
+
+  async function dispatchClaimedWork(claim, { onError } = {}) {
+    if (isStopped()) return 'stopped'
+    const { work, claimToken, claimedRevision, claimedInboxSeq, unreadMessages } = claim
+    if (work.kind === 'room_work' && work.originKind === 'group') {
+      coordDb.yieldWork({
+        workId: work.workId,
+        claimToken,
+        nextStatus: 'waiting',
+        expectedRevision: claimedRevision,
+        expectedInboxSeq: claimedInboxSeq,
+        releaseOnConflict: false,
+      })
+      return 'deferred'
+    }
+    if (work.kind === 'foreground' && unreadMessages.length === 0) {
+      coordDb.yieldWork({
+        workId: work.workId,
+        claimToken,
+        nextStatus: 'idle',
+        expectedRevision: claimedRevision,
+        expectedInboxSeq: claimedInboxSeq,
+      })
+      return 'yielded'
+    }
+    const explicitSessionId = work.kind === 'foreground'
+      ? unreadMessages.find(m => typeof m.payload?.sessionId === 'string' && m.payload.sessionId !== '')?.payload?.sessionId
+      : undefined
+    let sessionId = explicitSessionId ?? resolveLogicalSession?.(work.logicalAddress) ?? work.sessionId
+    if (sessionId && inputBlocked?.(sessionId)) {
+      if (work.kind !== 'foreground') {
+        const bot = botOf?.(work.botId)
+        const ownsDedicatedTask = work.originKind === 'task'
+          || Boolean(work.apiMeta?.taskId)
+          || Boolean(bot?.tasks?.some(t => t?.workId === work.workId || t?.id === work.workId))
+        const liveFgSid = !ownsDedicatedTask && !work.roomId
+          ? (resolveLogicalSession?.(foregroundAddress(work.botId)) ?? chatOf?.(work.botId))
+          : undefined
+        if (liveFgSid && !inputBlocked?.(liveFgSid)) {
+          sessionId = liveFgSid
+          if (sessionId !== work.sessionId) {
+            coordDb.rebindSession(work.workId, sessionId)
+          }
+        } else {
+          sessionId = undefined
+        }
+      } else {
+        sessionId = undefined
+      }
+    }
+    if (!sessionId) {
+      if (work.kind !== 'foreground') {
+        const res = coordDb.settleWork({
+          workId: work.workId,
+          outcome: 'failed',
+          force: true,
+          error: { code: 'coordination/unresolvable_address', message: `No active session for ${work.logicalAddress}` },
+        })
+        if (res.settled) emitWorkSettled({ outcome: 'failed', ...res })
+      } else {
+        coordDb.yieldWork({
+          workId: work.workId,
+          claimToken,
+          nextStatus: 'idle',
+          expectedRevision: claimedRevision,
+          expectedInboxSeq: claimedInboxSeq,
+        })
+      }
+      return 'settled'
+    }
+
+    const liveAgent = ctx.agents?.get?.(sessionId)
+    if (pruneStaleActiveClaim(sessionId) !== undefined || liveAgent?.status === 'running' || liveTurns.has(sessionId)) {
+      coordDb.requeueInterruptedWork(work.workId, { reason: 'session_busy' })
+      return 'deferred'
+    }
+    if (hasCanonicalWorkspaceConflict(work)) {
+      coordDb.requeueInterruptedWork(work.workId, { reason: 'workspace_write_busy' })
+      return 'deferred'
+    }
+
+    if (!explicitSessionId && sessionId !== work.sessionId) {
+      coordDb.rebindSession(work.workId, sessionId)
+    }
+
+    const deliveredSeqs = unreadMessages.map(m => m?.seq).filter(Number.isInteger)
+    const throughSeq = deliveredSeqs.reduce((max, seq) => (seq > max ? seq : max), 0)
+    const { deliveryKey } = coordDb.beginDeliveryAttempt({
+      workId: work.workId,
+      claimToken,
+      throughSeq,
+      sessionId,
+    })
+
+    const claimRecord = {
+      workId: work.workId,
+      claimToken,
+      claimedRevision,
+      claimedInboxSeq,
+      deliveryKey,
+      throughSeq,
+      deliveredSeqs,
+      logicalAddress: work.logicalAddress,
+      delivering: true,
+    }
+    activeClaims.set(sessionId, claimRecord)
+    activeWorkClaims.set(work.workId, sessionId)
+
+    const body = formatInboxBatch(work, unreadMessages)
+    const lastMsg = unreadMessages.at(-1)
+    const msgPayload = lastMsg?.payload ?? {}
+    const extraSource = msgPayload.source && typeof msgPayload.source === 'object' ? msgPayload.source : {}
+    const resolvedRole = msgPayload.role
+      ?? msgPayload.callMeta?.role
+      ?? msgPayload.workMeta?.role
+      ?? (lastMsg?.kind === 'ask' ? 'ask_back' : lastMsg?.kind === 'answer' ? 'answer' : lastMsg?.kind === 'result' ? 'reply' : 'request')
+    const exchangeId = msgPayload.exchangeId ?? deliveryKey
+    const sourceMeta = {
+      ...extraSource,
+      kind: BOTS_SOURCE_KIND,
+      form: 'relay',
+      role: resolvedRole,
+      exchangeId,
+      idempotencyKey: deliveryKey,
+      coordWorkId: work.workId,
+      coordThroughSeq: throughSeq,
+      coordDeliveredSeqs: deliveredSeqs,
+      coordRevision: claimedRevision,
+      ...(work.kind !== 'foreground' ? { work: work.workId } : (typeof msgPayload.work === 'string' ? { work: msgPayload.work } : {})),
+      ...(work.workRef ? { workRef: work.workRef } : {}),
+      ...(msgPayload.replyTo ? { replyTo: msgPayload.replyTo } : {}),
+      ...(msgPayload.askWork ? { askWork: msgPayload.askWork } : {}),
+      ...(lastMsg?.senderBotId ? { senderSessionId: lastMsg.senderBotId } : {}),
+    }
+
+    pendingDeliveryMeta.set(deliveryKey, sourceMeta)
+
+    try {
+      await deliverPrompt(ctx, {
+        sessionId,
+        requestId: deliveryKey,
+        text: body || '(continue work)',
+        mode: msgPayload.steer === true ? 'steer' : 'queue',
+        source: sourceMeta,
+      })
+      claimRecord.delivering = false
+      if (!readOnly) enforceSecureDbPermissions(dbPath)
+      return 'dispatched'
+    } catch (error) {
+      claimRecord.delivering = false
+      if (error?.delivered === true) {
+        warn('omnimux-bots: post-enqueue flush failed for work', error)
+        onError?.(work.workId, error)
+        return 'dispatched'
+      }
+      pendingDeliveryMeta.delete(deliveryKey)
+      if (activeClaims.get(sessionId) === claimRecord) activeClaims.delete(sessionId)
+      if (activeWorkClaims.get(work.workId) === sessionId) activeWorkClaims.delete(work.workId)
+      if (isStopped() || error?.code === 'coordination/closed') return 'stopped'
+      warn('omnimux-bots: dispatching work failed', error)
+      onError?.(work.workId, error)
+
+      if (work.kind !== 'foreground' && (error?.code === 'not-found' || error?.code === 'session/not-found')) {
+        const res = coordDb.settleWork({
+          workId: work.workId,
+          outcome: 'failed',
+          force: true,
+          error: { code: error.code, message: error.message },
+        })
+        if (res.settled) emitWorkSettled({ outcome: 'failed', ...res })
+        return 'failed'
+      }
+
+      let status
+      try {
+        status = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: deliveryKey }, { dshHome })
+      } catch (statusError) {
+        if (isStopped()) return 'stopped'
+        coordDb.pauseWork(work.workId, {
+          status: 'needs_verification',
+          reason: 'delivery_status_unreadable',
+          detail: {
+            sessionId,
+            deliveryKey,
+            dispatchError: String(error?.message ?? error),
+            statusError: String(statusError?.message ?? statusError),
+          },
+        })
+        return 'paused'
+      }
+
+      if (isStopped()) return 'stopped'
+      if (status.status === 'running' || status.status === 'queued') {
+        activeClaims.set(sessionId, claimRecord)
+        activeWorkClaims.set(work.workId, sessionId)
+      } else {
+        coordDb.reconcileDeliveryStatus({ workId: work.workId, deliveryStatus: status })
+      }
+      return 'reconciled'
+    }
+  }
+
+  function kickScheduler({ botId, workId, throwOnError = false } = {}) {
+    if (isStopped()) return Promise.resolve()
+
+    if (typeof workId === 'string' && workId !== '') pendingWorkIds.add(workId)
+    else if (typeof botId === 'string' && botId !== '') pendingBotIds.add(botId)
+    else pendingPumpAll = true
+
+    let capturedError
+    let listenerEntry
+    if (throwOnError && typeof workId === 'string' && workId !== '') {
+      listenerEntry = (err) => { capturedError = err }
+      let set = dispatchErrorListeners.get(workId)
+      if (set === undefined) dispatchErrorListeners.set(workId, set = new Set())
+      set.add(listenerEntry)
+    }
+
+    if (pumping === null) {
+      pumping = (async () => {
+        try {
+          while (!isStopped() && (pendingPumpAll || pendingWorkIds.size > 0 || pendingBotIds.size > 0)) {
+            const runAll = pendingPumpAll
+            const runWorkIds = [...pendingWorkIds]
+            const runBotIds = [...pendingBotIds]
+            pendingPumpAll = false
+            pendingWorkIds.clear()
+            pendingBotIds.clear()
+
+            const deferredWorkIds = new Set()
+            const maxBatch = 64
+            let dispatched = 0
+
+            const notifyError = (failedWorkId, err) => {
+              const listeners = dispatchErrorListeners.get(failedWorkId)
+              if (listeners === undefined) return
+              for (const fn of listeners) fn(err)
+            }
+
+            const claimAndDispatch = async (filter) => {
+              if (isStopped()) return false
+              try {
+                const claim = coordDb.claimReady({
+                  ...filter,
+                  respectWorkspaceLock: true,
+                  excludeWorkIds: deferredWorkIds,
+                  excludeSessionIds: collectBusySessions(),
+                })
+                if (!claim) return false
+                const outcome = await dispatchClaimedWork(claim, { onError: notifyError })
+                if (outcome === 'stopped') return false
+                if (outcome === 'deferred' || outcome === 'reconciled') deferredWorkIds.add(claim.work.workId)
+                dispatched += 1
+                return true
+              } catch (error) {
+                if (disposed || error?.code === 'coordination/closed') return false
+                throw error
+              }
+            }
+
+            for (const targetWorkId of runWorkIds) {
+              if (dispatched >= maxBatch) break
+              await claimAndDispatch({ workId: targetWorkId })
+            }
+            if (!runAll) {
+              for (const targetBotId of runBotIds) {
+                while (dispatched < maxBatch) {
+                  const more = await claimAndDispatch({ botId: targetBotId })
+                  if (!more) break
+                }
+              }
+            } else {
+              while (dispatched < maxBatch) {
+                const more = await claimAndDispatch({})
+                if (!more) break
+              }
+            }
+          }
+        } finally {
+          pumping = null
+        }
+      })()
+    }
+
+    if (!listenerEntry) return pumping
+    return pumping.finally(() => {
+      const set = dispatchErrorListeners.get(workId)
+      set?.delete(listenerEntry)
+      if (set?.size === 0) dispatchErrorListeners.delete(workId)
+    }).then(() => {
+      if (capturedError !== undefined) throw capturedError
+    })
+  }
+
+  // D4: Deterministic turn yield for ask_back (DSH 0.2.3-alpha.2 lacks native yieldTurn).
+  function yieldToolTurn(exec, reason = 'waiting_ask_back') {
+    if (typeof exec?.yieldTurn === 'function') {
+      exec.yieldTurn(reason)
+      return
+    }
+    exec?.concludeTurn?.()
+    const sessionId = exec?.sessionId ?? exec?.agent?.id ?? exec?.agent?.session?.id ?? exec?.session?.id
+    if (typeof sessionId === 'string' && sessionId !== '') {
+      fallbackYieldedSessions.set(sessionId, { reason, at: Date.now() })
+    }
+  }
+
+  // D1: Zero-wake silent note (no scheduler wake!).
+  function dispatchNote(target, msgSpec, opts = {}) {
+    if (isStopped()) {
+      return { delivered: false, queuedInDb: false, readonly: true }
+    }
+    const idempotencyKey = opts.idempotencyKey
+      ?? opts.dedupKey
+      ?? msgSpec?.source?.idempotencyKey
+      ?? `note_${randomUUID()}`
+
+    let workId = opts.workId
+    let sessionId = opts.sessionId
+    if (!workId) {
+      if (typeof target === 'string' && target !== '') {
+        const byId = coordDb.getWork(target)
+        const byAddr = byId ?? coordDb.getWorkByLogicalAddress(target)
+        const bySess = byAddr ?? coordDb.getWorkBySessionId(target)
+        workId = bySess?.workId
+        sessionId ??= bySess?.sessionId
+        if (!workId) {
+          const fgBotId = target.startsWith('fg:') ? target.slice(3)
+            : (target.startsWith('foreground:') ? target.slice('foreground:'.length) : undefined)
+          const fgBot = fgBotId ? botOf?.(fgBotId) : undefined
+          if (fgBot !== undefined) {
+            const ensured = coordDb.ensureForegroundWork({
+              botId: fgBot.id,
+              sessionId: sessionId ?? chatOf?.(fgBot.id) ?? fgBot.sessionId ?? null,
+              workspaceDir: canonicalDir(fgBot.workDir ?? teamDirOf?.()),
+              privacyScoped: fgBot.private === true,
+            }).work
+            workId = ensured.workId
+            sessionId ??= ensured.sessionId
+          }
+        }
+      }
+    }
+    if (!workId) {
+      return { delivered: false, queuedInDb: false, idempotencyKey }
+    }
+    const renderedText = typeof msgSpec === 'string'
+      ? msgSpec
+      : (typeof msgSpec?.text === 'string' ? msgSpec.text : textOf(msgSpec?.content))
+    const recv = coordDb.receiveMessage({
+      workId,
+      kind: 'note',
+      dedupKey: opts.dedupKey ?? idempotencyKey,
+      senderAddress: opts.senderAddress,
+      senderBotId: opts.senderBotId,
+      bodyPreview: opts.bodyPreview ?? renderedText.slice(0, 400),
+      payload: { ...(opts.payload ?? {}), renderedText },
+      dshIdempotencyKey: idempotencyKey,
+      wake: false,
+    })
+    return {
+      delivered: false,
+      queuedInDb: true,
+      idempotencyKey,
+      workId,
+      seq: recv?.message?.seq,
+      deduplicated: Boolean(recv?.deduplicated),
+    }
+  }
+
+  function recordDirectDeliveryAttempt({ workId, idempotencyKey, sessionId, meta } = {}) {
+    if (isStopped() || !workId || !idempotencyKey) return
+    coordDb.recordDirectDeliveryAttempt({ workId, idempotencyKey, sessionId })
+    if (meta) pendingDeliveryMeta.set(idempotencyKey, meta)
+  }
+
+  function runningJobsCount(sessionId) {
+    try {
+      const list = ctx.get?.('jobs')?.list?.(sessionId)
+      if (!Array.isArray(list)) return 0
+      return list.filter(j => j && !['completed', 'failed', 'killed', 'exited', 'done', 'stopped'].includes(j.status)).length
+    } catch {
+      return 0
+    }
+  }
+
+  function buildResultMeta(work, outcome, bodyText, failure) {
+    const senderName = botOf?.(work.botId)?.name ?? 'The other Bot'
+    const tag = work.workRef ? ` #${work.workRef}` : ''
+    const parentWork = work.parentWorkId ? coordDb.getWork(work.parentWorkId) : undefined
+    const grandAsker = parentWork && parentWork.kind !== 'foreground'
+      ? botOf?.(coordDb.listCalls({ childWorkId: parentWork.workId, status: 'open', limit: 1 })[0]?.callerBotId)?.name
+      : undefined
+    const goesOn = grandAsker === undefined
+      ? ''
+      : ` | for the work ${grandAsker} asked you for; your answer goes to ${grandAsker} once everything you handed on is back`
+    let renderedText
+    if (outcome === 'done') {
+      const header = `[Work${tag} completed by ${senderName} | closed${goesOn}; reply [PASS] if nothing needs to be told to the user]`
+      renderedText = typeof bodyText === 'string' && bodyText !== '' ? `${header}\n${bodyText}` : header
+    } else if (outcome === 'failed') {
+      const errDetail = failure?.code
+        ? ` (${failure.code}${failure.message ? `: ${failure.message}` : ''})`
+        : ''
+      renderedText = `[Work${tag} failed | ${senderName}]\n${senderName} could not complete this work${errDetail}.`
+    } else {
+      renderedText = `[Work${tag} stopped | ${senderName}]\n${senderName} was stopped before this work finished.`
+    }
+    return {
+      role: 'reply',
+      replyTo: work.workId,
+      ...(work.workRef ? { workRef: work.workRef } : {}),
+      senderName,
+      renderedText,
+      source: {
+        replyTo: work.workId,
+        ...(work.workRef ? { workRef: work.workRef } : {}),
+        senderName,
+      },
+    }
+  }
+
+  function markStrippedEmptyTurn(sessionId, turn) {
+    if (typeof sessionId !== 'string' || sessionId === '') return
+    const entry = liveTurns.get(sessionId)
+    const effectiveTurn = Number.isInteger(turn) ? turn : entry?.turn
+    if (strippedEmptyTurns.size >= 200) {
+      strippedEmptyTurns.delete(strippedEmptyTurns.keys().next().value)
+    }
+    strippedEmptyTurns.set(sessionId, { turn: effectiveTurn, at: Date.now() })
+    if (entry && (effectiveTurn === undefined || entry.turn === undefined || entry.turn === effectiveTurn)) {
+      entry.strippedEmpty = true
+    }
+  }
+
+  function handleSessionEvent(session, event) {
+    if (!session || !event) return
+    const sessionId = session.id ?? session.header?.id
+    if (typeof sessionId !== 'string' || sessionId === '') return
+
+    if (event.type === 'turn/start') {
+      const turnNum = event.data?.turn
+      const existing = liveTurns.get(sessionId)
+      const strippedMark = strippedEmptyTurns.get(sessionId)
+      if (strippedMark && Number.isInteger(turnNum) && Number.isInteger(strippedMark.turn) && strippedMark.turn !== turnNum) {
+        strippedEmptyTurns.delete(sessionId)
+      }
+      liveTurns.set(sessionId, {
+        turn: turnNum,
+        since: existing?.since ?? Date.now(),
+        texts: [],
+        steps: 0,
+        toolCalls: 0,
+        info: existing?.info,
+        strippedEmpty: false,
+      })
+      if (!isStopped()) {
+        const active = activeClaims.get(sessionId)
+        if (active && Number.isInteger(turnNum)) {
+          try { coordDb.recordActiveTurn(active.workId, turnNum, { claimToken: active.claimToken }) } catch {}
+        }
+      }
+      return
+    }
+
+    if (event.type === 'step/start') {
+      strippedEmptyTurns.delete(sessionId)
+      const turnEntry = liveTurns.get(sessionId)
+      if (turnEntry) {
+        turnEntry.steps = (turnEntry.steps ?? 0) + 1
+        turnEntry.strippedEmpty = false
+      }
+      return
+    }
+
+    if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
+      const turnEntry = liveTurns.get(sessionId)
+      if (turnEntry) turnEntry.toolCalls = (turnEntry.toolCalls ?? 0) + 1
+      return
+    }
+
+    if (event.type === 'user/message') {
+      const rawSrc = event.data?.source
+      const fallbackMeta = rawSrc?.rpcId ? pendingDeliveryMeta.get(rawSrc.rpcId) : undefined
+      const src = fallbackMeta
+        ? { ...fallbackMeta, ...rawSrc, kind: fallbackMeta.kind ?? rawSrc?.kind }
+        : rawSrc
+      const turnEntry = liveTurns.get(sessionId)
+      if (turnEntry && src) {
+        if (!turnEntry.info || (isContextOnlySource(turnEntry.info) && !isContextOnlySource(src))) {
+          turnEntry.info = src
+        }
+      }
+      if (!isStopped()) {
+        const currentTurn = turnEntry?.turn
+        if (src?.coordWorkId && Number.isInteger(src.coordNoteSeq)) {
+          try { coordDb.ackInboxSeq(src.coordWorkId, src.coordNoteSeq, { turn: currentTurn }) } catch {}
+        }
+        if (src?.coordWorkId && Number.isInteger(src.coordExactSeq)) {
+          try { coordDb.ackInboxSeq(src.coordWorkId, src.coordExactSeq, { turn: currentTurn }) } catch {}
+        }
+        if (src?.coordWorkId && Array.isArray(src.coordDeliveredSeqs)) {
+          for (const seq of src.coordDeliveredSeqs) {
+            if (Number.isInteger(seq)) {
+              try { coordDb.ackInboxSeq(src.coordWorkId, seq, { turn: currentTurn }) } catch {}
+            }
+          }
+        } else if (src?.coordWorkId && Number.isInteger(src.coordThroughSeq) && src.coordThroughSeq > 0) {
+          try { coordDb.ackInbox(src.coordWorkId, src.coordThroughSeq, { turn: currentTurn }) } catch {}
+        }
+      }
+      const pendingAck = pendingFallbackNoteAcks.get(sessionId)
+      if (pendingAck && src?.coordNoteSeq !== undefined && Array.isArray(pendingAck.entries)) {
+        const remaining = pendingAck.entries.filter(e => !(e.workId === src.coordWorkId && e.seq === src.coordNoteSeq))
+        if (remaining.length === 0) pendingFallbackNoteAcks.delete(sessionId)
+        else pendingAck.entries = remaining
+      }
+      return
+    }
+
+    if (event.type === 'assistant/message') {
+      const turnEntry = liveTurns.get(sessionId)
+      if (turnEntry) {
+        const txt = textOf(event.data?.message?.content).trim()
+        if (txt !== '') turnEntry.texts.push(txt)
+      }
+      return
+    }
+
+    if (event.type === 'turn/end') {
+      const turnEntry = liveTurns.get(sessionId)
+      liveTurns.delete(sessionId)
+      const fallbackYield = fallbackYieldedSessions.get(sessionId)
+      if (fallbackYield !== undefined) fallbackYieldedSessions.delete(sessionId)
+      pendingFallbackNoteAcks.delete(sessionId)
+      const strippedMark = strippedEmptyTurns.get(sessionId)
+      if (strippedMark !== undefined) strippedEmptyTurns.delete(sessionId)
+
+      if (isStopped()) return
+
+      const reason = event.data?.reason
+      if (reason?.kind === 'aborted' && reason?.reason?.kind === 'disposed') return
+
+      let active = activeClaims.get(sessionId)
+      if (!active && turnEntry?.info?.coordWorkId) {
+        const dbWork = coordDb.getWork(turnEntry.info.coordWorkId)
+        if (dbWork && dbWork.kind !== 'foreground' && dbWork.kind !== 'room_work' && !TERMINAL_WORK_STATUSES.has(dbWork.status)) {
+          active = {
+            workId: dbWork.workId,
+            claimToken: dbWork.claimToken,
+            claimedRevision: dbWork.claimedRevision ?? dbWork.revision,
+            claimedInboxSeq: dbWork.claimedInboxSeq ?? dbWork.lastDeliveredSeq ?? 0,
+            deliveryKey: dbWork.activeDeliveryKey,
+            throughSeq: turnEntry.info.coordThroughSeq ?? dbWork.lastDeliveredSeq ?? 0,
+            logicalAddress: dbWork.logicalAddress,
+            forceSettle: true,
+          }
+        }
+      }
+      if (!active) {
+        queueMicrotask(() => { void kickScheduler() })
+        return
+      }
+
+      const eventTurn = event.data?.turn
+      const matchesStrippedTurn = strippedMark !== undefined && (
+        strippedMark.turn === undefined
+        || (turnEntry?.turn ?? eventTurn) === undefined
+        || strippedMark.turn === (turnEntry?.turn ?? eventTurn)
+      )
+      const isStrippedEmptyTurn = Boolean(
+        (matchesStrippedTurn || turnEntry?.strippedEmpty === true)
+        && (turnEntry?.steps ?? 0) === 0
+        && (turnEntry?.texts?.length ?? 0) === 0
+        && (turnEntry?.toolCalls ?? 0) === 0,
+      )
+      const ranForActive = Boolean(
+        turnEntry?.info?.coordWorkId === active.workId
+        || (active.deliveryKey && turnEntry?.info?.idempotencyKey === active.deliveryKey)
+        || (turnEntry?.info === undefined && ((turnEntry?.texts?.length ?? 0) > 0 || (turnEntry?.toolCalls ?? 0) > 0)),
+      )
+      const liveAgent = ctx.agents?.get?.(sessionId)
+      const activeMsgPendingInInbox = Boolean(
+        liveAgent?.inbox && (
+          (liveAgent.inbox.nextStep ?? []).some(m =>
+            (active.deliveryKey && (m?.source?.idempotencyKey === active.deliveryKey || m?.source?.rpcId === active.deliveryKey))
+            || m?.source?.coordWorkId === active.workId)
+          || (liveAgent.inbox.nextTurn ?? []).some(m =>
+            (active.deliveryKey && (m?.source?.idempotencyKey === active.deliveryKey || m?.source?.rpcId === active.deliveryKey))
+            || m?.source?.coordWorkId === active.workId)
+        ),
+      )
+
+      const work = coordDb.getWork(active.workId)
+      const isYielded = fallbackYield !== undefined || reason?.kind === 'yielded'
+      if (
+        !active.forceSettle
+        && !isYielded
+        && work
+        && work.kind !== 'foreground'
+        && !TERMINAL_WORK_STATUSES.has(work.status)
+        && reason?.kind !== 'error'
+        && reason?.kind !== 'blocked'
+        && reason?.kind !== 'aborted'
+        && !ranForActive
+        && (isStrippedEmptyTurn || active.delivering === true || activeMsgPendingInInbox)
+      ) {
+        // Turn ended without running this work's own prompt (e.g. a stripped empty step===1
+        // user-handoff turn while #W1 is still queued in agent.inbox or delivery is in-flight).
+        // Preserve activeClaims / pendingDeliveryMeta so Turn 2 executes and settles it.
+        return
+      }
+
+      activeClaims.delete(sessionId)
+      if (activeWorkClaims.get(active.workId) === sessionId) activeWorkClaims.delete(active.workId)
+      if (active.deliveryKey) pendingDeliveryMeta.delete(active.deliveryKey)
+
+      if (!work || TERMINAL_WORK_STATUSES.has(work.status)) return
+
+      const ackDeliveredForActive = () => {
+        if (!Array.isArray(active.deliveredSeqs)) return active.throughSeq
+        const hasUnreadInterleavedNote = coordDb.listInbox(active.workId, { unreadOnly: true, includeNotes: true })
+          .some(m => m.kind === 'note' && m.seq <= (active.throughSeq ?? 0))
+        if (!hasUnreadInterleavedNote) return active.throughSeq
+        for (const seq of active.deliveredSeqs) {
+          if (Number.isInteger(seq)) {
+            try { coordDb.ackInboxSeq(active.workId, seq) } catch {}
+          }
+        }
+        return undefined
+      }
+
+      if (isYielded || work.kind === 'foreground') {
+        if (active.claimToken) {
+          coordDb.yieldWork({
+            workId: active.workId,
+            claimToken: active.claimToken,
+            nextStatus: isYielded ? 'waiting' : 'idle',
+            expectedRevision: active.claimedRevision,
+            expectedInboxSeq: active.claimedInboxSeq,
+            ackThroughSeq: ackDeliveredForActive(),
+          })
+        } else {
+          ackDeliveredForActive()
+          if (isYielded && work.kind !== 'foreground') {
+            try { coordDb.parkWaiting(active.workId) } catch {}
+          }
+        }
+        queueMicrotask(() => { void kickScheduler() })
+        return
+      }
+
+      if (reason?.kind === 'error' || reason?.kind === 'blocked') {
+        const failure = reason?.error ?? { code: 'turn/failed', message: 'Turn failed' }
+        const res = coordDb.settleWork({
+          workId: active.workId,
+          outcome: 'failed',
+          force: true,
+          error: failure,
+          resultMeta: buildResultMeta(work, 'failed', '', failure),
+        })
+        if (res.settled) emitWorkSettled({ outcome: 'failed', ...res })
+        queueMicrotask(() => { void kickScheduler() })
+        return
+      }
+
+      if (reason?.kind === 'aborted') {
+        const res = coordDb.settleWork({
+          workId: active.workId,
+          outcome: 'stopped',
+          force: true,
+          error: { code: 'turn/aborted', message: String(reason?.reason?.reason ?? reason?.reason?.kind ?? 'Turn aborted') },
+          resultMeta: buildResultMeta(work, 'stopped', ''),
+        })
+        if (res.settled) emitWorkSettled({ outcome: 'stopped', ...res })
+        queueMicrotask(() => { void kickScheduler() })
+        return
+      }
+
+      const openReqWaits = coordDb.listWaits({ workId: active.workId, status: 'open' }).filter(w => w.required)
+      const hasJobs = runningJobsCount(sessionId) > 0
+      const hasApproval = waitsForApproval?.(sessionId) === true
+      if (openReqWaits.length > 0 || hasJobs || hasApproval) {
+        if (active.claimToken) {
+          coordDb.yieldWork({
+            workId: active.workId,
+            claimToken: active.claimToken,
+            nextStatus: 'waiting',
+            expectedRevision: active.claimedRevision,
+            expectedInboxSeq: active.claimedInboxSeq,
+            ackThroughSeq: ackDeliveredForActive(),
+          })
+        } else {
+          ackDeliveredForActive()
+          try { coordDb.parkWaiting(active.workId) } catch {}
+        }
+        queueMicrotask(() => { void kickScheduler() })
+        return
+      }
+
+      // If this work is owned by a standalone background task (originKind === 'task' / 'fg-handoff' / 'api'),
+      // bot-tasks.js handles full report persistence & task settlement on turn/end if not settled here.
+      if (work.kind === 'task' && work.originKind === 'task') {
+        return
+      }
+
+      const rawText = (turnEntry?.texts ?? []).join('\n\n').trim()
+      const senderName = botOf?.(work.botId)?.name ?? 'The other Bot'
+      const fullText = answerText?.(active.workId, rawText, senderName) ?? rawText
+      const parentWork = work.parentWorkId ? coordDb.getWork(work.parentWorkId) : undefined
+      const needsResultFile = parentWork !== undefined && parentWork.kind !== 'foreground'
+      const resultRef = needsResultFile ? keepResultFile?.(active.workId, fullText) : undefined
+      if (fullText.length > TEXT_KEPT) {
+        try { coordDb.updateApiMeta?.(active.workId, { resultLength: fullText.length }) } catch {}
+      }
+      const res = coordDb.settleWork({
+        workId: active.workId,
+        outcome: 'done',
+        ...(active.forceSettle ? { force: true } : {
+          claimToken: active.claimToken,
+          expectedRevision: active.claimedRevision,
+          expectedInboxSeq: active.claimedInboxSeq,
+        }),
+        ackThroughSeq: ackDeliveredForActive(),
+        summary: headOf(fullText, TEXT_KEPT),
+        ...(resultRef ? { resultRef } : {}),
+        resultMeta: buildResultMeta(work, 'done', fullText),
+      })
+      if (res.settled) emitWorkSettled({ outcome: 'done', ...res })
+      queueMicrotask(() => { void kickScheduler() })
+    }
+  }
+
+  // D1 + D4 pre-step hook (runs AFTER index.js inputBlocked check!).
+  const offPreStep = typeof ctx.on === 'function'
+    ? ctx.on('agent/pre-step', async ({ agent, step = 1, messages, signal }, next) => {
+      const id = agent?.id ?? agent?.session?.id
+      if (id !== undefined && inputBlocked?.(id)) {
+        return { kind: 'reject' }
+      }
+      if (id !== undefined && step > 1 && fallbackYieldedSessions.has(id)) {
+        return { kind: 'enter', messages: [] }
+      }
+      const decision = await next()
+      if (decision?.kind === 'reject' || signal?.aborted || !Array.isArray(decision?.messages)) {
+        return decision
+      }
+      if (step !== 1 || id === undefined) return decision
+      const hasWakingDecision = decision.messages.some(isWakingMessage)
+      const hasWakingRaw = !Array.isArray(messages) || messages.some(isWakingMessage)
+      if (!hasWakingDecision || !hasWakingRaw) return decision
+
+      if (!coordDb || coordDb.isClosed?.()) return decision
+
+      const noteWorks = []
+      const seenWorkIds = new Set()
+      const addNoteWork = (w) => {
+        if (w && !seenWorkIds.has(w.workId)) {
+          seenWorkIds.add(w.workId)
+          noteWorks.push(w)
+        }
+      }
+      const state = getState?.()
+      for (const b of Object.values(state?.bots ?? {})) {
+        if (b?.sessionId === id) {
+          addNoteWork(coordDb.getForegroundWork(b.id))
+          break
+        }
+      }
+      addNoteWork(coordDb.getWorkBySessionId(id))
+      if (noteWorks.length === 0) return decision
+
+      const unreadNotes = []
+      for (const w of noteWorks) {
+        for (const m of coordDb.listInbox(w.workId, { unreadOnly: true, includeNotes: true })) {
+          if (m.kind === 'note') unreadNotes.push({ workId: w.workId, note: m })
+        }
+      }
+      if (unreadNotes.length === 0) return decision
+
+      const alreadyKeys = new Set(
+        decision.messages.map(m => m?.source?.idempotencyKey ?? m?.source?.exchangeId).filter(Boolean),
+      )
+      const toPrepend = []
+      const attachedEntries = []
+      for (const { workId: noteWorkId, note } of unreadNotes) {
+        const key = note.dshIdempotencyKey ?? note.dedupKey ?? `coord-note:${noteWorkId}:${note.seq}`
+        if (alreadyKeys.has(key)) continue
+        alreadyKeys.add(key)
+        const text = note.payload?.renderedText ?? note.bodyPreview ?? ''
+        if (text === '') continue
+        toPrepend.push(createBotUserMessage({
+          text,
+          source: {
+            kind: BOTS_SOURCE_KIND,
+            form: 'relay',
+            role: 'note',
+            silent: true,
+            idempotencyKey: key,
+            coordWorkId: noteWorkId,
+            coordNoteSeq: note.seq,
+            ...(note.senderBotId ? { senderSessionId: note.senderBotId } : {}),
+          },
+        }))
+        attachedEntries.push({ workId: noteWorkId, seq: note.seq })
+      }
+      if (toPrepend.length === 0) return decision
+      pendingFallbackNoteAcks.set(id, { entries: attachedEntries })
+      return {
+        ...decision,
+        messages: [...toPrepend, ...decision.messages],
+      }
+    })
+    : () => {}
+
+  const offSessionEvent = typeof ctx.on === 'function'
+    ? ctx.on('session/event', (session, event) => {
+      handleSessionEvent(session, event)
+    })
+    : () => {}
+
+  // DSH emits session/event turn/end inside AgentLoop.turn() before kick() transitions
+  // agent.status to 'idle', so microtask kicks from turn/end can still observe
+  // liveAgent.status === 'running'. Re-kick once agent/status publishes 'idle'.
+  const offAgentStatus = typeof ctx.on === 'function'
+    ? ctx.on('agent/status', ({ agent, status } = {}) => {
+      if (status !== 'idle' || isStopped()) return
+      const sid = agent?.id ?? agent?.session?.id
+      if (sid) {
+        queueMicrotask(() => { void kickScheduler() })
+      }
+    })
+    : () => {}
+
+  async function adoptActiveDelivery(work, sessionId, deliveryStatus) {
+    if (!work || !sessionId || isStopped()) return { adopted: false, woken: false }
+    const claimRecord = {
+      workId: work.workId,
+      claimToken: work.claimToken,
+      claimedRevision: work.claimedRevision ?? work.revision,
+      claimedInboxSeq: work.claimedInboxSeq ?? work.lastDeliveredSeq ?? 0,
+      deliveryKey: work.activeDeliveryKey,
+      throughSeq: work.lastDeliveredSeq ?? work.claimedInboxSeq ?? 0,
+      logicalAddress: work.logicalAddress,
+    }
+    activeClaims.set(sessionId, claimRecord)
+    activeWorkClaims.set(work.workId, sessionId)
+
+    if (deliveryStatus?.status !== 'queued') {
+      return { adopted: true, woken: false }
+    }
+
+    try {
+      const resolved = ctx.agents?.get?.(sessionId)
+        ? { agent: ctx.agents.get(sessionId) }
+        : await ctx.sessionController?.resolveAgent?.(sessionId)
+      const agent = resolved?.agent
+      if (!agent || agent.status === 'running') {
+        return { adopted: true, woken: false }
+      }
+      const key = work.activeDeliveryKey
+      const nextStepHit = (agent.inbox?.nextStep ?? []).find(m => m?.source?.idempotencyKey === key || m?.source?.rpcId === key)
+      const nextTurnHit = nextStepHit
+        ? undefined
+        : (agent.inbox?.nextTurn ?? []).find(m => m?.source?.idempotencyKey === key || m?.source?.rpcId === key)
+      const parked = nextStepHit ?? nextTurnHit
+      const target = nextStepHit ? 'next-step' : 'next-turn'
+      if (parked !== undefined) {
+        const msg = createBotUserMessage({
+          content: parked.content,
+          source: parked.source,
+        })
+        agent.inbox?.remove?.(parked.id)
+        if (target === 'next-step' && typeof agent.steer === 'function') agent.steer(msg)
+        else agent.followup?.(msg)
+        await ctx.sessions?.flush?.(agent.session)
+        return { adopted: true, woken: true }
+      }
+      if (activeClaims.get(sessionId) === claimRecord) activeClaims.delete(sessionId)
+      if (activeWorkClaims.get(work.workId) === sessionId) activeWorkClaims.delete(work.workId)
+      const rechecked = await queryDeliveryStatus(ctx, sessionId, { idempotencyKey: key }, { dshHome })
+      const reconciled = coordDb.reconcileDeliveryStatus({
+        workId: work.workId,
+        deliveryStatus: rechecked,
+        autoSettle: true,
+      })
+      if (reconciled.action === 'adopt_live') {
+        activeClaims.set(sessionId, claimRecord)
+        activeWorkClaims.set(work.workId, sessionId)
+      } else if (reconciled.settled) {
+        emitWorkSettled({ outcome: reconciled.action === 'settled' ? 'done' : reconciled.action, ...reconciled })
+      }
+      return { adopted: reconciled.action === 'adopt_live', woken: false, reconciled }
+    } catch (error) {
+      if (activeClaims.get(sessionId) === claimRecord) activeClaims.delete(sessionId)
+      if (activeWorkClaims.get(work.workId) === sessionId) activeWorkClaims.delete(work.workId)
+      if (!isStopped()) {
+        coordDb.pauseWork(work.workId, {
+          status: 'needs_verification',
+          reason: 'queued_delivery_adopt_failed',
+          detail: { sessionId, deliveryKey: work.activeDeliveryKey, message: String(error?.message ?? error) },
+        })
+      }
+      return { adopted: false, woken: false }
+    }
+  }
+
+  // D2 Cold Crash Recovery on startup.
+  async function adoptLiveWork({ reconcileTasks } = {}) {
+    if (isStopped()) return { skipped: true }
+
+    // 1. Cancel orphan `approval` waits from before host restart.
+    try {
+      const liveApprovalIds = new Set(
+        (approvalsView?.() ?? [])
+          .filter(item => item?.answerable !== false && typeof item?.id === 'string')
+          .map(item => item.id),
+      )
+      const openApprovalWaits = coordDb.listWaits({ kind: 'approval', status: 'open', limit: 500 })
+      if (openApprovalWaits.length > 0) {
+        coordDb.transaction(() => {
+          for (const wait of openApprovalWaits) {
+            const apprId = typeof wait.meta?.approvalId === 'string'
+              ? wait.meta.approvalId
+              : (typeof wait.targetId === 'string' && wait.targetId.startsWith('approval:')
+                  ? wait.targetId.slice('approval:'.length)
+                  : undefined)
+            if (apprId !== undefined && liveApprovalIds.has(apprId)) continue
+            coordDb.resolveWait({
+              waitId: wait.waitId,
+              status: 'cancelled',
+              resolution: { reason: 'host_restarted' },
+              wake: false,
+            })
+            const openReq = coordDb.listWaits({ workId: wait.workId, status: 'open', limit: 20 })
+              .filter(item => item.required)
+            if (openReq.length === 0) {
+              const work = coordDb.getWork(wait.workId)
+              if (work && (work.status === 'waiting' || work.status === 'idle')) {
+                const unreadWaking = coordDb.listInbox(wait.workId, { unreadOnly: true, includeNotes: false, limit: 1 })
+                if (unreadWaking.length > 0) {
+                  coordDb.requeueInterruptedWork(wait.workId, { reason: 'orphan_approval_cleared' })
+                }
+              }
+            }
+          }
+        })
+      }
+    } catch (error) {
+      warn('omnimux-bots: cleaning orphan approval waits failed', error)
+    }
+
+    // 2. Ensure every Bot has its permanent foreground work bound to its latest session.
+    const state = getState?.()
+    for (const [id, bot] of Object.entries(state?.bots ?? {})) {
+      if (!bot || typeof bot !== 'object') continue
+      const botId = typeof bot.id === 'string' && bot.id !== '' ? bot.id : id
+      const fgSession = chatOf?.(botId) ?? bot.sessionId ?? botId
+      const { work } = coordDb.ensureForegroundWork({
+        botId,
+        workId: `fg:${botId}`,
+        logicalAddress: foregroundAddress(botId),
+        sessionId: fgSession,
+        workspaceDir: canonicalDir(bot.workDir ?? teamDirOf?.()),
+        privacyScoped: bot.private === true,
+      })
+      if (fgSession && work.sessionId !== fgSession) {
+        coordDb.rebindSession(work.workId, fgSession)
+      }
+    }
+
+    // 3. Reconcile all interrupted works against D2 cold logs.
+    const liveTaskSessions = new Set()
+    for (const agent of ctx.agents?.list?.() ?? []) {
+      if (agent?.status === 'running' && agent.id) liveTaskSessions.add(agent.id)
+    }
+
+    const interrupted = coordDb.listInterruptedWorks()
+    for (const work of interrupted) {
+      if (isStopped()) return { skipped: true }
+      if (work.kind === 'room_work' && work.originKind === 'group') continue
+      const sessionId = resolveLogicalSession?.(work.logicalAddress) ?? work.sessionId
+      if (!sessionId) {
+        if (work.kind !== 'foreground') {
+          const settled = coordDb.settleWork({
+            workId: work.workId,
+            outcome: 'failed',
+            force: true,
+            error: { code: 'coordination/session_missing', message: `Session for ${work.logicalAddress} is gone after restart` },
+          })
+          if (settled.settled) emitWorkSettled({ outcome: 'failed', ...settled })
+        }
+        continue
+      }
+
+      const query = work.activeDeliveryKey
+        ? { idempotencyKey: work.activeDeliveryKey }
+        : (Number.isInteger(work.activeTurn) ? { turn: work.activeTurn } : undefined)
+
+      if (!query) {
+        if (work.kind === 'task' && coordDb.listInbox(work.workId, { unreadOnly: true, includeNotes: false, limit: 1 }).length === 0) {
+          continue
+        }
+        coordDb.requeueInterruptedWork(work.workId, { reason: 'restart_no_delivery_key' })
+        continue
+      }
+
+      let deliveryStatus
+      try {
+        deliveryStatus = await queryDeliveryStatus(ctx, sessionId, query, { dshHome })
+      } catch (error) {
+        if (isStopped()) return { skipped: true }
+        coordDb.pauseWork(work.workId, {
+          status: 'needs_verification',
+          reason: 'delivery_status_unreadable',
+          detail: {
+            sessionId,
+            query,
+            code: error?.code ?? null,
+            message: String(error?.message ?? error),
+          },
+        })
+        continue
+      }
+
+      if (isStopped()) return { skipped: true }
+      const reconciled = coordDb.reconcileDeliveryStatus({
+        workId: work.workId,
+        deliveryStatus,
+        autoSettle: true,
+      })
+      if (reconciled.action === 'adopt_live') {
+        liveTaskSessions.add(sessionId)
+        await adoptActiveDelivery(reconciled.work ?? work, sessionId, deliveryStatus)
+      } else if (reconciled.action === 'settled' || reconciled.action === 'failed' || reconciled.action === 'stopped') {
+        if (reconciled.settled) {
+          emitWorkSettled({
+            outcome: reconciled.action === 'settled' ? 'done' : reconciled.action,
+            ...reconciled,
+          })
+        }
+      }
+    }
+
+    if (isStopped()) return { skipped: true }
+    await reconcileTasks?.(liveTaskSessions)
+    if (isStopped()) return { skipped: true }
+    await kickScheduler()
+    return { skipped: false }
+  }
+
+  async function abortWorkExecution(workOrId, { reason = 'Stopped', by, cascadeChildren = false } = {}) {
+    const workId = typeof workOrId === 'string' ? workOrId : (workOrId?.workId ?? workOrId?.id)
+    let sessionId = typeof workOrId === 'object' ? (workOrId?.sessionId ?? workOrId?.toSession) : undefined
+    let settledResult
+
+    if (workId && !isStopped()) {
+      const existing = coordDb.getWork(workId)
+      if (existing) {
+        sessionId ??= resolveLogicalSession?.(existing.logicalAddress) ?? existing.sessionId
+        settledResult = coordDb.stopWork(workId, { reason, by, cascadeChildren })
+        if (settledResult.settled) {
+          emitWorkSettled({ outcome: 'stopped', ...settledResult })
+          for (const childId of settledResult.stoppedChildren ?? []) {
+            const childWork = coordDb.getWork(childId)
+            emitWorkSettled({
+              outcome: 'stopped',
+              workId: childId,
+              status: childWork?.status ?? 'stopped',
+              work: childWork,
+            })
+          }
+        }
+      }
+    }
+
+    const mappedSession = workId ? activeWorkClaims.get(workId) : undefined
+    sessionId ??= mappedSession
+    if (mappedSession) {
+      activeWorkClaims.delete(workId)
+      if (activeClaims.get(mappedSession)?.workId === workId) activeClaims.delete(mappedSession)
+    }
+
+    if (typeof sessionId === 'string' && sessionId !== '') {
+      strippedEmptyTurns.delete(sessionId)
+      const jobsSvc = ctx.get?.('jobs')
+      if (typeof jobsSvc?.list === 'function' && typeof jobsSvc?.kill === 'function') {
+        for (const job of jobsSvc.list(sessionId) ?? []) {
+          try { jobsSvc.kill(job.id, sessionId, reason) } catch {}
+        }
+      }
+      const agent = ctx.agents?.get?.(sessionId)
+        ?? (typeof ctx.sessionController?.resolveAgent === 'function'
+          ? (await ctx.sessionController.resolveAgent(sessionId).catch(() => undefined))?.agent
+          : undefined)
+      if (agent) {
+        if (agent.status === 'running') {
+          try { agent.cancel?.({ kind: 'hook', reason: 'omnimux-bots/stopped' }, { keepInbox: false }) } catch {}
+        }
+        for (const msg of [...(agent.inbox?.nextStep ?? []), ...(agent.inbox?.nextTurn ?? [])]) {
+          if (workId && (msg?.source?.coordWorkId === workId || msg?.source?.exchangeId === workId)) {
+            agent.inbox?.remove?.(msg.id)
+          }
+        }
+      }
+    }
+
+    for (const childId of settledResult?.stoppedChildren ?? []) {
+      await abortWorkExecution(childId, { reason, by, cascadeChildren: false }).catch(() => {})
+    }
+
+    queueMicrotask(() => { void kickScheduler() })
+    return { stopped: Boolean(settledResult?.settled || sessionId), work: settledResult?.work }
+  }
+
+  function close() {
+    if (disposed) return
+    disposed = true
+    offPreStep()
+    offSessionEvent()
+    offAgentStatus()
+    activeClaims.clear()
+    activeWorkClaims.clear()
+    liveTurns.clear()
+    fallbackYieldedSessions.clear()
+    strippedEmptyTurns.clear()
+    pendingFallbackNoteAcks.clear()
+    pendingDeliveryMeta.clear()
+    pendingBotIds.clear()
+    pendingWorkIds.clear()
+    pendingPumpAll = false
+    dispatchErrorListeners.clear()
+    workSettledListeners.clear()
+    try { coordDb?.close?.() } catch {}
+    if (!readOnly) enforceSecureDbPermissions(dbPath)
+    lock.release()
+  }
+
+  return {
+    coordDb,
+    dbPath,
+    lockPath,
+    isReadOnly,
+    isLiveTurn: sessionId => liveTurns.has(sessionId),
+    liveTurnInfo: sessionId => liveTurns.get(sessionId)?.info,
+    liveTurnEntry: sessionId => liveTurns.get(sessionId),
+    noteTurnInfo(sessionId, info) {
+      const entry = liveTurns.get(sessionId)
+      if (entry) entry.info = info
+    },
+    activeClaims,
+    kickScheduler,
+    yieldToolTurn,
+    markStrippedEmptyTurn,
+    dispatchNote,
+    recordDirectDeliveryAttempt,
+    handleSessionEvent,
+    adoptLiveWork,
+    abortWorkExecution,
+    addWorkSettledListener,
+    notifyWorkSettled: emitWorkSettled,
+    close,
+  }
+}

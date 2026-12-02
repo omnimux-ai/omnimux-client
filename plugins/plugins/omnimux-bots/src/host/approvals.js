@@ -1,0 +1,324 @@
+import { randomUUID } from 'node:crypto'
+import { BotError } from './state.js'
+
+const OUTCOMES = Object.freeze({
+  allow: 'allowed-once',
+  'allowed-once': 'allowed-once',
+  reject: 'rejected',
+  rejected: 'rejected',
+})
+const TERMINAL_WORK_STATUSES = new Set(['done', 'failed', 'stopped'])
+
+function cleanDisplayReason(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out = {}
+  for (const [lang, text] of Object.entries(raw)) {
+    if (typeof lang === 'string' && lang.length <= 16 && typeof text === 'string' && text.trim() !== '') {
+      out[lang] = text.slice(0, 500)
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+const sessionOf = agent => agent?.session?.id ?? agent?.id
+
+export function createApprovalsService(ctx, {
+  ownerOf,
+  getCoordDb,
+  getReadOnly,
+  isHiddenSession,
+  onApprovalEvent,
+  onStateChanged,
+  warn = () => {},
+} = {}) {
+  const pending = new Map()
+
+  const writableCoordDb = () => {
+    const db = getCoordDb?.()
+    return db && !db.isClosed?.() && db.readonly !== true && getReadOnly?.() !== true ? db : null
+  }
+  const readableCoordDb = () => {
+    const db = getCoordDb?.()
+    return db && !db.isClosed?.() ? db : null
+  }
+
+  function resolveOwner(agent) {
+    const sessionId = sessionOf(agent)
+    if (!sessionId) return undefined
+    const owner = ownerOf?.(sessionId)
+    if (!owner || owner.blocked || !owner.bot) return undefined
+    const hidden = typeof isHiddenSession === 'function'
+      ? isHiddenSession(sessionId, owner)
+      : Boolean((owner.task && !owner.foreground) || owner.groupMember)
+    if (!hidden) return undefined
+    return {
+      sessionId,
+      botId: owner.bot.id,
+      ...(owner.task ? { taskId: owner.task.id, taskTitle: owner.task.title } : {}),
+      ...(owner.room ? { roomId: owner.room.id } : (owner.task?.roomId ? { roomId: owner.task.roomId } : {})),
+    }
+  }
+
+  function toView(entry) {
+    const { resolve: _r, cancel: _c, coordWait: _cw, isAborted: _a, ...rest } = entry
+    return {
+      ...rest,
+      answerable: typeof entry.resolve === 'function',
+    }
+  }
+
+  function coordWorkOf(owner) {
+    const db = writableCoordDb()
+    if (!db) return undefined
+    try {
+      if (owner.taskId !== undefined) {
+        const byTask = db.getWork(`task:${owner.taskId}`) ?? db.getWork(owner.taskId)
+        if (byTask && !TERMINAL_WORK_STATUSES.has(byTask.status)) return byTask
+      }
+      const bySid = db.getWorkBySessionId(owner.sessionId)
+      if (bySid && !TERMINAL_WORK_STATUSES.has(bySid.status)) return bySid
+      if (owner.roomId !== undefined && owner.botId !== undefined) {
+        const byAddr = db.getWorkByLogicalAddress(`room:${owner.roomId}:${owner.botId}`)
+        if (byAddr && !TERMINAL_WORK_STATUSES.has(byAddr.status)) return byAddr
+      }
+    } catch {}
+    return undefined
+  }
+
+  function openCoordWait(entry, owner) {
+    const db = writableCoordDb()
+    if (!db) return undefined
+    const work = coordWorkOf(owner)
+    if (!work) return undefined
+    const waitId = `wt_appr_${entry.id}`
+    try {
+      db.addWait({
+        waitId,
+        workId: work.workId,
+        kind: 'approval',
+        targetId: `approval:${entry.id}`,
+        required: true,
+        meta: {
+          approvalId: entry.id,
+          tool: entry.toolName,
+          reason: entry.reason,
+          sessionId: entry.sessionId,
+          botId: entry.botId,
+          ...(entry.taskId !== undefined ? { taskId: entry.taskId, ...(entry.taskTitle ? { taskTitle: entry.taskTitle } : {}) } : {}),
+          ...(entry.roomId !== undefined ? { roomId: entry.roomId } : {}),
+          at: entry.at,
+        },
+      })
+      return { waitId, workId: work.workId }
+    } catch (error) {
+      warn('omnimux-bots: failed to record approval wait', error)
+      return undefined
+    }
+  }
+
+  function settleCoordWait(coordWait, entry, outcome) {
+    const db = writableCoordDb()
+    if (!db || !coordWait) return
+    try {
+      db.transaction(() => {
+        const summary = `[Approval ${outcome}] ${entry.toolName || 'tool'}${entry.reason ? `: ${entry.reason}` : ''}`
+        const res = db.resolveWait({
+          waitId: coordWait.waitId,
+          status: outcome === 'cancelled' ? 'cancelled' : 'resolved',
+          resolution: { approvalId: entry.id, outcome },
+          inboxMessage: outcome === 'cancelled'
+            ? undefined
+            : {
+                kind: 'answer',
+                senderAddress: 'user',
+                dedupKey: `approval:${entry.id}`,
+                bodyPreview: summary,
+                payload: {
+                  approvalId: entry.id,
+                  tool: entry.toolName,
+                  outcome,
+                  role: 'approval',
+                  text: summary,
+                },
+              },
+          wake: false,
+        })
+        if (res?.message?.seq !== undefined) {
+          db.ackInboxSeq(coordWait.workId, res.message.seq)
+        }
+      })
+    } catch (error) {
+      warn('omnimux-bots: failed to settle approval wait', error)
+    }
+  }
+
+  // IMPORTANT: Mount this BEFORE extraFolders so extraFolders ({ prepend: true })
+  // prepends ahead of this hook and auto-approves covered extraDirs escalations first!
+  const offApprovalRequest = typeof ctx.on === 'function'
+    ? ctx.on('approval/request', (request, next) => {
+      const owner = resolveOwner(request?.agent)
+      if (!owner) return next()
+      if (request?.signal?.aborted) return 'cancelled'
+
+      const id = randomUUID()
+      const displayReason = cleanDisplayReason(request.displayReason)
+      const entry = {
+        id,
+        sessionId: owner.sessionId,
+        botId: owner.botId,
+        ...(owner.taskId !== undefined ? { taskId: owner.taskId, ...(owner.taskTitle ? { taskTitle: owner.taskTitle } : {}) } : {}),
+        ...(owner.roomId !== undefined ? { roomId: owner.roomId } : {}),
+        toolName: String(request.toolName ?? ''),
+        reason: String(request.reason ?? '').slice(0, 500),
+        summary: String(request.reason ?? request.toolName ?? '').slice(0, 200),
+        ...(displayReason ? { displayReason } : {}),
+        at: Date.now(),
+        createdAt: Date.now(),
+      }
+      entry.coordWait = openCoordWait(entry, owner)
+      entry.isAborted = () => request?.signal?.aborted === true
+
+      return new Promise((resolve) => {
+        const settle = (outcome) => {
+          if (!pending.has(id)) return false
+          pending.delete(id)
+          request?.signal?.removeEventListener?.('abort', onAbort)
+          settleCoordWait(entry.coordWait, entry, outcome)
+          const view = toView(entry)
+          onApprovalEvent?.({
+            action: outcome === 'cancelled' ? 'cancelled' : 'resolved',
+            outcome,
+            approval: view,
+          })
+          onStateChanged?.()
+          resolve(outcome)
+          return true
+        }
+        const onAbort = () => settle('cancelled')
+        entry.resolve = settle
+        entry.cancel = () => settle('cancelled')
+        pending.set(id, entry)
+        request?.signal?.addEventListener?.('abort', onAbort, { once: true })
+        onApprovalEvent?.({ action: 'opened', approval: toView(entry) })
+        onStateChanged?.()
+        if (request?.signal?.aborted) settle('cancelled')
+      })
+    }, { prepend: true })
+    : () => {}
+
+  function approvalsView() {
+    const live = [...pending.values()].map(toView)
+    if (getReadOnly?.() !== true) return live
+    const db = readableCoordDb()
+    if (!db) return live
+    const seen = new Set(live.map(item => item.id))
+    try {
+      for (const wait of db.listWaits({ kind: 'approval', status: 'open', limit: 200 })) {
+        const meta = wait.meta ?? {}
+        const id = meta.approvalId ?? (wait.targetId.startsWith('approval:') ? wait.targetId.slice(9) : wait.waitId)
+        if (seen.has(id)) continue
+        live.push({
+          id,
+          sessionId: meta.sessionId ?? '',
+          ...(meta.botId !== undefined ? { botId: meta.botId } : {}),
+          ...(meta.taskId !== undefined ? { taskId: meta.taskId, ...(meta.taskTitle ? { taskTitle: meta.taskTitle } : {}) } : {}),
+          ...(meta.roomId !== undefined ? { roomId: meta.roomId } : {}),
+          toolName: String(meta.tool ?? ''),
+          reason: String(meta.reason ?? ''),
+          summary: String(meta.reason ?? meta.tool ?? ''),
+          at: meta.at ?? wait.createdAt,
+          createdAt: meta.at ?? wait.createdAt,
+          answerable: false,
+        })
+      }
+    } catch {}
+    return live
+  }
+
+  function waitsForApproval(sessionId) {
+    if ([...pending.values()].some(entry => entry.sessionId === sessionId)) return true
+    if (getReadOnly?.() === true) {
+      return approvalsView().some(entry => entry.sessionId === sessionId)
+    }
+    return false
+  }
+
+  function resolveApproval(approvalId, rawDecision) {
+    const outcome = OUTCOMES[String(rawDecision ?? '').trim()]
+    if (!outcome) {
+      throw new BotError('invalid', 'Approval decision must be allowed-once (allow) or rejected (reject).')
+    }
+    const entry = pending.get(String(approvalId ?? ''))
+    if (entry?.resolve) {
+      const ok = entry.resolve(outcome)
+      if (!ok) throw new BotError('stale', 'This approval request is no longer open.')
+      return { approvalId: entry.id, outcome, sessionId: entry.sessionId, ...(entry.taskId ? { taskId: entry.taskId } : {}) }
+    }
+    const db = writableCoordDb()
+    if (db) {
+      const key = String(approvalId ?? '')
+      const wait = db.listWaits({ kind: 'approval', status: 'open', targetId: `approval:${key}`, limit: 1 })[0]
+      if (wait) {
+        const meta = wait.meta ?? {}
+        const summary = `[Approval ${outcome}] ${meta.tool || 'tool'}${meta.reason ? `: ${meta.reason}` : ''}`
+        db.transaction(() => {
+          const res = db.resolveWait({
+            waitId: wait.waitId,
+            status: 'resolved',
+            resolution: { approvalId: key, outcome },
+            inboxMessage: {
+              kind: 'answer',
+              senderAddress: 'user',
+              dedupKey: `approval:${key}`,
+              bodyPreview: summary,
+              payload: { approvalId: key, tool: meta.tool ?? '', outcome, role: 'approval', text: summary },
+            },
+            wake: false,
+          })
+          if (res?.message?.seq !== undefined) db.ackInboxSeq(wait.workId, res.message.seq)
+        })
+        onApprovalEvent?.({ action: 'resolved', outcome, approval: { id: key, ...meta } })
+        onStateChanged?.()
+        return { approvalId: key, outcome, sessionId: meta.sessionId }
+      }
+    }
+    throw new BotError('stale', 'This approval request is no longer open.')
+  }
+
+  function cancelApprovalsForSession(sessionId) {
+    let count = 0
+    for (const entry of [...pending.values()]) {
+      if (entry.sessionId === sessionId) {
+        if (entry.cancel?.()) count += 1
+      }
+    }
+    return count
+  }
+
+  function cancelApprovalsForBot(botId) {
+    let count = 0
+    for (const entry of [...pending.values()]) {
+      if (entry.botId === botId) {
+        if (entry.cancel?.()) count += 1
+      }
+    }
+    return count
+  }
+
+  function close() {
+    offApprovalRequest()
+    for (const entry of [...pending.values()]) {
+      try { entry.cancel?.() } catch {}
+    }
+    pending.clear()
+  }
+
+  return {
+    approvalsView,
+    waitsForApproval,
+    resolveApproval,
+    cancelApprovalsForSession,
+    cancelApprovalsForBot,
+    close,
+  }
+}

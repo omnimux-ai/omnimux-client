@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-02T16:03:01.449Z",
+  "updatedAt": "2026-12-02T20:24:39.169Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 145,
+      "totalTools": 154,
       "totalSeams": 15
     }
   },
@@ -294,7 +294,70 @@
         "tools": [
           {
             "name": "omnimux_bot_start_task",
-            "summary": "从当前 Bot 的主对话新建任务并发送任务说明",
+            "summary": "发起或分叉当前 Bot 的后台任务并返回 taskId，完成后自动回报结果",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_task_send",
+            "summary": "向运行中或已结束的后台任务继续派发补充指令",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_task_stop",
+            "summary": "停止指定后台任务、清理待决审批与子进程并唤醒父任务",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_task_list",
+            "summary": "列出当前 Bot 的后台任务及各自状态、目录与工作引用",
+            "category": "bot",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_task_read",
+            "summary": "分页读取指定后台任务的最新回复或持久化任务报告",
+            "category": "bot",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_delegate",
+            "summary": "向另一个团队 Bot 委派 1v1 协作任务并注册等待屏障",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_ask_back",
+            "summary": "在被委派任务中向发起方追问澄清并让出当前回合等待回复",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_answer_work",
+            "summary": "回答正在等待追问的协作任务并重新唤醒其调度执行",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_cancel_work",
+            "summary": "取消进行中的协作委派链并在有等待方时通知解除阻塞",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_note",
+            "summary": "向团队成员静默投递仅在下次唤醒首步附带的零唤醒便签",
             "category": "bot",
             "isWriteOperation": true,
             "requiresAuth": true

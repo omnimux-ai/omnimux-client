@@ -1,0 +1,100 @@
+{
+  "target": "plugins/plugins/omnimux-bots/src/client",
+  "viewports": [
+    "1440x900",
+    "390x844"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "consoleErrorCount": 0,
+  "pageErrorCount": 0,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "projectSessionEmpty": true,
+  "allChecksPassed": true,
+  "checks": [
+    {
+      "label": "desktop-1440-light-dock-inspector",
+      "docScrollW": 1440,
+      "docClientW": 1440,
+      "bodyScrollW": 1440,
+      "bodyClientW": 1440,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "hasMiddleDot": false,
+      "hasApprovalCard": true,
+      "hasPauseCard": true,
+      "hasFgBtn": true,
+      "ok": true
+    },
+    {
+      "label": "desktop-1440-light-popover-open",
+      "docScrollW": 1440,
+      "docClientW": 1440,
+      "bodyScrollW": 1440,
+      "bodyClientW": 1440,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "hasMiddleDot": false,
+      "portaledToBody": true,
+      "inViewport": true,
+      "opaque": true,
+      "menuBg": "rgb(255, 255, 255)",
+      "ok": true
+    },
+    {
+      "label": "desktop-1440-dark-report-modal",
+      "docScrollW": 1440,
+      "docClientW": 1440,
+      "bodyScrollW": 1440,
+      "bodyClientW": 1440,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "hasMiddleDot": false,
+      "hasPage2": true,
+      "inViewport": true,
+      "opaque": true,
+      "modalBg": "rgb(44, 44, 46)",
+      "ok": true
+    },
+    {
+      "label": "desktop-1440-dark-dock-inspector",
+      "docScrollW": 1440,
+      "docClientW": 1440,
+      "bodyScrollW": 1440,
+      "bodyClientW": 1440,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "hasMiddleDot": false,
+      "ok": true
+    },
+    {
+      "label": "mobile-390-light-popover-open",
+      "docScrollW": 390,
+      "docClientW": 390,
+      "bodyScrollW": 390,
+      "bodyClientW": 390,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "hasMiddleDot": false,
+      "inViewport": true,
+      "opaque": true,
+      "menuBg": "rgb(255, 255, 255)",
+      "width": 374,
+      "ok": true
+    },
+    {
+      "label": "mobile-390-dark-dock",
+      "docScrollW": 390,
+      "docClientW": 390,
+      "bodyScrollW": 390,
+      "bodyClientW": 390,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "hasMiddleDot": false,
+      "ok": true
+    }
+  ]
+}

@@ -1,13 +1,13 @@
 import { isFolder } from './folders.js'
 import { BotError } from './state.js'
 
-function assertSession(header, sessionId) {
-  if (header?.id !== sessionId || header.origin === 'subagent' || header.isSeeded) {
+export function assertSession(header, sessionId, { allowSeeded = false } = {}) {
+  if (header?.id !== sessionId || header.origin === 'subagent' || (!allowSeeded && header.isSeeded)) {
     throw new BotError('unavailable', 'The native Bot session identity could not be verified.')
   }
 }
 
-async function observe(ctx, sessionId, signal, projectionMode = 'none') {
+export async function observe(ctx, sessionId, signal, projectionMode = 'none') {
   try {
     return await ctx.sessionQuery.observeSession(sessionId, { projectionMode, signal })
   } catch (cause) {
@@ -17,10 +17,10 @@ async function observe(ctx, sessionId, signal, projectionMode = 'none') {
 }
 
 /** Read the pinned driver's inbox projection without attaching a cold Agent. */
-export async function hasPendingNativeInput(ctx, sessionId, signal) {
+export async function hasPendingNativeInput(ctx, sessionId, signal, { allowSeeded = false } = {}) {
   const observed = await observe(ctx, sessionId, signal, 'all')
   try {
-    assertSession(observed?.header, sessionId)
+    assertSession(observed?.header, sessionId, { allowSeeded })
     const inbox = observed.projections?.values.inbox
     if (!Array.isArray(inbox?.['next-turn']) || !Array.isArray(inbox?.['next-step'])) {
       throw new BotError('unavailable', 'The native Bot inbox could not be verified.')
@@ -46,7 +46,7 @@ export async function flushNativeSession(ctx, session) {
   }
 }
 
-export async function provisionSession(ctx, { sessionId, workspaceId, cwd: explicitCwd, title, agentPreset }, signal) {
+export async function provisionSession(ctx, { sessionId, workspaceId, cwd: explicitCwd, title, agentPreset, allowSeeded = false }, signal) {
   let targetPath = explicitCwd
   let workspace
   if (workspaceId !== undefined) {
@@ -65,7 +65,7 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
   const existing = await observe(ctx, sessionId, signal)
   if (existing) {
     try {
-      assertSession(existing.header, sessionId)
+      assertSession(existing.header, sessionId, { allowSeeded })
       if (existing.header.cwd !== targetPath) {
         throw new BotError('conflict', 'The reserved Bot session belongs to a different directory.')
       }
@@ -94,7 +94,7 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
     }
   }
   const session = ctx.sessions.get(sessionId)
-  assertSession(session?.header, sessionId)
+  assertSession(session?.header, sessionId, { allowSeeded })
   if (session.header.cwd !== targetPath) {
     throw new BotError('conflict', 'The Bot session directory could not be verified.')
   }
@@ -103,11 +103,11 @@ export async function provisionSession(ctx, { sessionId, workspaceId, cwd: expli
 }
 
 /** Recover first acceptance of one operation from its original native Session. */
-async function findAdmission(ctx, sessionId, requestId, text, signal) {
+async function findAdmission(ctx, sessionId, requestId, text, signal, { allowSeeded = false } = {}) {
   const observed = await observe(ctx, sessionId, signal)
   if (!observed) return false
   try {
-    assertSession(observed.header, sessionId)
+    assertSession(observed.header, sessionId, { allowSeeded })
     const live = observed.source === 'live'
     const session = live ? ctx.sessions.get(sessionId) : undefined
     // Do not flush a replacement instance for proof read from the old writer.
@@ -122,7 +122,7 @@ async function findAdmission(ctx, sessionId, requestId, text, signal) {
       for (const message of messages) {
         if (seen.has(message.id)) continue
         seen.add(message.id)
-        if (i < observed.inheritedEventCount || message.source.kind !== 'user' || message.source.rpcId !== requestId) continue
+        if (i < observed.inheritedEventCount || message?.source?.kind !== 'user' || message?.source?.rpcId !== requestId) continue
         const [part] = message.content
         if (message.content.length !== 1 || part.type !== 'text' || part.text !== text) return false
         if (session) await flushNativeSession(ctx, session)
@@ -136,7 +136,7 @@ async function findAdmission(ctx, sessionId, requestId, text, signal) {
 }
 
 /** Native acceptance and durable acknowledgement are separate operations. */
-export async function deliver(ctx, { sessionId, requestId, text, recover }, signal) {
+export async function deliver(ctx, { sessionId, requestId, text, recover, allowSeeded = false }, signal) {
   try {
     if (!recover) {
       try {
@@ -145,11 +145,11 @@ export async function deliver(ctx, { sessionId, requestId, text, recover }, sign
         }, signal)
       } catch (cause) {
         // Native admission can throw after accepting the prompt.
-        if (await findAdmission(ctx, sessionId, requestId, text, signal)) return
+        if (await findAdmission(ctx, sessionId, requestId, text, signal, { allowSeeded })) return
         throw cause
       }
     }
-    if (await findAdmission(ctx, sessionId, requestId, text, signal)) return
+    if (await findAdmission(ctx, sessionId, requestId, text, signal, { allowSeeded })) return
   } catch (cause) {
     throw new BotError('unknown-delivery', 'The original Bot session has no verified delivery acknowledgement.', { cause })
   }

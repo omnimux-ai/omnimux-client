@@ -1,41 +1,74 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Badge, Button, Divider, DropdownSelect, EmptyState,
   IconButton, IconEditOutline16, IconTrashOutline16, Tabs,
 } from 'dsh-ui-kit'
 import {
-  IconChecklistOutlineRegular, IconLayersOutlineRegular, Switch,
+  IconChecklistOutlineRegular, IconLayersOutlineRegular, IconStopFillRegular, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DEFAULT_BOT_COLORS, EFFORT_LEVELS, PERMISSION_PRESETS } from '../protocol.js'
-import { BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, useBotCommand } from './commands.jsx'
-import { isMainBot, ownSession } from './store.js'
+import {
+  BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, TaskReportModal, errorKey, useBotCommand,
+} from './commands.jsx'
+import {
+  approvalsForChat, isActiveTask, isMainBot, ownSession,
+  pausedWorksForBot, resolveApprovalReason, worksForBot,
+} from './store.js'
+import {
+  originLabelKey, pauseReasonLabelKey, taskStatusBadgeVariant,
+  taskStatusLabelKey, workStatusLabelKey,
+} from './TaskHeaderBar.jsx'
 import { PART_ICON, SessionRow, taskStatus } from './tree.jsx'
 
-export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSession, run, readCatalogs }) {
+const TERMINAL_TASK_STATUSES = new Set(['done', 'failed', 'stopped'])
+
+export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, botsClient: botsClientProp, openSession, run, readCatalogs }) {
   const { tab } = useTabInfo()
   const sessionId = tab.navigation.params?.sessionId
   const snapshot = useBots(state => state)
-  const { bots = [], mainBotIds = [], sections = [] } = snapshot
+  const { bots = [], mainBotIds = [], sections = [], waiting = {} } = snapshot
   const match = ownSession(bots, sessionId)
   const statuses = useSessionStatus(state => state)
   const status = statuses?.get?.(sessionId)
+  const botsClient = botsClientProp ?? hooks?.bots
 
   const [activeTab, setActiveTab] = useState('overview')
   const [newTask, setNewTask] = useState(false)
   const [editing, setEditing] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [reportTask, setReportTask] = useState()
+  const [taskBusyKey, setTaskBusyKey] = useState()
+  const [taskActionError, setTaskActionError] = useState()
   const [catalogs, setCatalogs] = useState({ models: [], agentPresets: [], permissions: { options: [] } })
 
   const { busy, error, dismissError, submit } = useBotCommand(run)
   const botId = match?.bot?.id
   const scopeKey = `${sessionId ?? ''}:${botId ?? ''}`
   const [lastScopeKey, setLastScopeKey] = useState(scopeKey)
+  const mountedRef = useRef(true)
+  const scopeKeyRef = useRef(scopeKey)
+  const scopeVersionRef = useRef(0)
+  const taskInFlightRef = useRef(null)
+
+  if (scopeKeyRef.current !== scopeKey) {
+    scopeKeyRef.current = scopeKey
+    scopeVersionRef.current += 1
+    taskInFlightRef.current = null
+  }
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   if (lastScopeKey !== scopeKey) {
     setLastScopeKey(scopeKey)
     setNewTask(false)
     setEditing(false)
     setDeleting(false)
+    setReportTask(undefined)
+    setTaskBusyKey(undefined)
+    setTaskActionError(undefined)
   }
 
   useEffect(() => {
@@ -142,10 +175,43 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
   const otherNonPrivate = bots.filter(entry => entry.id !== bot.id && entry.private !== true)
   const hasOtherMain = mainBotIds.some(id => id !== bot.id)
   const deleteBlocked = isMain && otherNonPrivate.length > 0
-  const canChangeTask = task && current && task.status !== 'done' && !status?.running && !status?.pendingInteraction
+  const canChangeTask = task && current && !TERMINAL_TASK_STATUSES.has(task.status) && !status?.running && !status?.pendingInteraction
   const visibleTasks = (bot.tasks ?? []).filter(item => item.sessionId)
+  const activeBotTasks = visibleTasks.filter(isActiveTask)
+  const completedBotTasks = visibleTasks.filter(item => !isActiveTask(item))
+  const botWorks = worksForBot(snapshot, bot.id)
+  const botPaused = pausedWorksForBot(snapshot, bot.id)
+  const botApprovals = approvalsForChat(snapshot, sessionId, bot.id, task)
+  const waitingEntry = waiting?.[bot.id]
+  const readOnly = snapshot.readOnly === true
+  const botNameById = new Map(bots.map(b => [b.id, b.name]))
+  const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
+  const isForegroundRunning = Boolean(current && !task && status?.running)
   const partIds = [...(thread.segments ?? []).map(part => part.sessionId), thread.sessionId]
   const sectionObj = sections.find(sec => sec.id === bot.sectionId)
+
+  async function runTaskAction(key, fn) {
+    if (taskInFlightRef.current !== null || taskBusyKey !== undefined) return
+    const callScopeKey = scopeKeyRef.current
+    const callVersion = scopeVersionRef.current
+    const callToken = {}
+    taskInFlightRef.current = callToken
+    setTaskBusyKey(key)
+    setTaskActionError(undefined)
+    try {
+      return await fn()
+    } catch (cause) {
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+        setTaskActionError(cause?.code ?? 'internal')
+      }
+      return undefined
+    } finally {
+      if (taskInFlightRef.current === callToken) taskInFlightRef.current = null
+      if (mountedRef.current && scopeKeyRef.current === callScopeKey && scopeVersionRef.current === callVersion) {
+        setTaskBusyKey(undefined)
+      }
+    }
+  }
 
   function changeTask(action) {
     void submit({ action, botId: bot.id, taskId: task.id, expectedSessionId: sessionId }, result => {
@@ -153,9 +219,13 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
     })
   }
 
+  const uniqueWorkIds = new Set([
+    ...botWorks.map(w => w.workId ?? w.id).filter(Boolean),
+    ...botPaused.map(w => w.id ?? w.workId).filter(Boolean),
+  ])
   const tabItems = [
     { id: 'overview', label: t('tabOverview') },
-    { id: 'tasks', label: t('tabTasks'), badge: visibleTasks.length || undefined },
+    { id: 'tasks', label: t('tabTasks'), badge: (visibleTasks.length + uniqueWorkIds.size + botApprovals.length) || undefined },
     { id: 'memory', label: t('tabMemory') },
     { id: 'segments', label: t('tabSegments'), badge: partIds.length > 1 ? partIds.length : undefined },
     { id: 'settings', label: t('tabSettings') },
@@ -213,7 +283,7 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
 
     {activeTab === 'overview' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabOverview')}>
       {task && <div className="omx-bot-card">
-        {current && task.status !== 'done' && <div className="omx-bot-inspector-actions">
+        {current && !TERMINAL_TASK_STATUSES.has(task.status) && <div className="omx-bot-inspector-actions">
           <Button size="sm" disabled={!canChangeTask || busy} onClick={() => changeTask('nextPart')}>{t('nextPart')}</Button>
           <Button size="sm" variant="outline" disabled={!canChangeTask || busy} onClick={() => changeTask('finishTask')}>{t('finish')}</Button>
         </div>}
@@ -270,27 +340,200 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
     {activeTab === 'tasks' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabTasks')}>
       <div className="omx-bot-inspector-actions">
         <Button size="sm" variant="primary" onClick={() => setNewTask(true)}>{t('createTask')}</Button>
+        {isForegroundRunning && botsClient?.fgHandoff && <Button
+          size="sm"
+          variant="outline"
+          disabled={readOnly || taskBusyKey !== undefined}
+          loading={taskBusyKey === 'fg-handoff'}
+          onClick={async () => {
+            const callScopeKey = scopeKeyRef.current
+            const callVersion = scopeVersionRef.current
+            const res = await runTaskAction('fg-handoff', () => botsClient.fgHandoff({
+              botId: bot.id,
+              expectedSessionId: sessionId,
+            }))
+            if (
+              res?.sessionId
+              && mountedRef.current
+              && scopeKeyRef.current === callScopeKey
+              && scopeVersionRef.current === callVersion
+            ) {
+              openSession(res.sessionId, { details: true, from: sessionId })
+            }
+          }}
+        >
+          {t('moveToBackground')}
+        </Button>}
       </div>
-      {visibleTasks.length > 0 ? (
-        <div className="omx-bot-card">
-          {visibleTasks.map(item => <SessionRow
-            key={item.id}
-            sessionId={item.sessionId}
-            openSession={id => openSession(id, { details: true, from: sessionId })}
-            selected={sessionId}
-            icon={IconChecklistOutlineRegular}
-            label={item.title}
-            state={taskStatus(item, statuses?.get?.(item.sessionId))}
-            t={t}
-          />)}
-        </div>
-      ) : (
+
+      {readOnly && <p className="omx-bot-caption">{t('readOnlyWindowHint')}</p>}
+      {taskActionError && <p className="omx-task-error" role="alert">{t(errorKey(taskActionError))}</p>}
+
+      {botApprovals.length > 0 && <div className="omx-bot-card">
+        <span className="omx-task-section-title">{t('pendingApprovals')}</span>
+        {botApprovals.map(entry => (
+          <div key={entry.id} className="omx-approval-card">
+            <div className="omx-task-meta">
+              {entry.toolName && <Badge size="sm" variant="warning">{entry.toolName}</Badge>}
+              {entry.taskTitle && <span className="omx-task-name">{entry.taskTitle}</span>}
+            </div>
+            <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
+            <div className="omx-task-actions">
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={readOnly || entry.answerable === false || taskBusyKey !== undefined || !botsClient?.resolveApproval}
+                loading={taskBusyKey === `approve:${entry.id}`}
+                onClick={() => void runTaskAction(`approve:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'allowed-once'))}
+              >
+                {t('allowOnce')}
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={readOnly || entry.answerable === false || taskBusyKey !== undefined || !botsClient?.resolveApproval}
+                loading={taskBusyKey === `reject:${entry.id}`}
+                onClick={() => void runTaskAction(`reject:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'rejected'))}
+              >
+                {t('reject')}
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>}
+
+      {botPaused.length > 0 && <div className="omx-bot-card">
+        <span className="omx-task-section-title">{t('pausedWorks')}</span>
+        {botPaused.map(work => (
+          <div key={work.id} className="omx-pause-card">
+            <div className="omx-task-meta">
+              <Badge size="sm" variant="warning">{`#${work.ref ?? work.id}`}</Badge>
+              <span className="omx-task-name">
+                {[work.fromName ?? botNameById.get(work.from) ?? work.from, work.toName ?? botNameById.get(work.to) ?? work.to].filter(Boolean).join(' -> ')}
+              </span>
+            </div>
+            <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
+            {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
+            <div className="omx-task-actions">
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={readOnly || taskBusyKey !== undefined || !botsClient?.resumeWork}
+                loading={taskBusyKey === `resume:${work.id}`}
+                onClick={() => void runTaskAction(`resume:${work.id}`, () => botsClient.resumeWork(work.id, { resumeChain: true }))}
+              >
+                {t('resumeWork')}
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={readOnly || taskBusyKey !== undefined || !botsClient?.cancelWork}
+                loading={taskBusyKey === `cancel:${work.id}`}
+                onClick={() => void runTaskAction(`cancel:${work.id}`, () => botsClient.cancelWork(work.id, {}))}
+              >
+                {t('cancelWork')}
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>}
+
+      {(botWorks.length > 0 || (waitingEntry?.waits?.length ?? 0) > 0) && <div className="omx-bot-card">
+        <span className="omx-task-section-title">{t('delegations')}</span>
+        {waitingEntry?.waits?.length > 0 && (
+          <p className="omx-bot-caption">
+            {`${t('waitingFor')}: ${waitingEntry.waits.map(w => w.name ?? w.to ?? w.room ?? w.id).join(', ')}`}
+          </p>
+        )}
+        {botWorks.map(work => (
+          <div key={work.workId} className="omx-work-card">
+            <div className="omx-task-meta">
+              <Badge size="sm" variant="neutral">{`#${work.ref ?? work.workId}`}</Badge>
+              <span className="omx-task-name">
+                {[botNameById.get(work.fromBotId) ?? work.fromBotId, botNameById.get(work.toBotId) ?? work.toBotId].filter(Boolean).join(' -> ')}
+              </span>
+              <Badge size="sm" variant="default">{t(workStatusLabelKey(work.status))}</Badge>
+            </div>
+            <div className="omx-task-actions">
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={readOnly || taskBusyKey !== undefined || !botsClient?.cancelWork}
+                loading={taskBusyKey === `cancel:${work.workId}`}
+                onClick={() => void runTaskAction(`cancel:${work.workId}`, () => botsClient.cancelWork(work.workId, {}))}
+              >
+                {t('cancelWork')}
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>}
+
+      {activeBotTasks.length > 0 && <div className="omx-bot-card">
+        <span className="omx-task-section-title">{t('activeTasks')}</span>
+        {activeBotTasks.map(item => (
+          <div key={item.id} className="omx-task-card">
+            <SessionRow
+              sessionId={item.sessionId}
+              openSession={id => openSession(id, { details: true, from: sessionId })}
+              selected={sessionId}
+              icon={IconChecklistOutlineRegular}
+              label={item.title}
+              state={taskStatus(item, statuses?.get?.(item.sessionId))}
+              t={t}
+            />
+            <div className="omx-task-meta">
+              <Badge size="sm" variant={taskStatusBadgeVariant(item.status)}>{t(taskStatusLabelKey(item.status))}</Badge>
+              <Badge size="sm" variant="neutral">{t(originLabelKey(item.origin))}</Badge>
+            </div>
+            <div className="omx-task-actions">
+              {botsClient?.readTaskReport && <Button size="xs" variant="outline" onClick={() => setReportTask(item)}>
+                {t('viewReport')}
+              </Button>}
+              {botsClient?.stopTask && <Button
+                size="xs"
+                variant="outline"
+                leadingIcon={<IconStopFillRegular size={11} />}
+                disabled={readOnly || taskBusyKey !== undefined}
+                loading={taskBusyKey === `stop:${item.id}`}
+                onClick={() => void runTaskAction(`stop:${item.id}`, () => botsClient.stopTask(item.id, {}))}
+              >
+                {t('stopTask')}
+              </Button>}
+            </div>
+          </div>
+        ))}
+      </div>}
+
+      {completedBotTasks.length > 0 && <div className="omx-bot-card">
+        <span className="omx-task-section-title">{t('completedTasks')}</span>
+        {completedBotTasks.map(item => (
+          <div key={item.id} className="omx-task-card">
+            <SessionRow
+              sessionId={item.sessionId}
+              openSession={id => openSession(id, { details: true, from: sessionId })}
+              selected={sessionId}
+              icon={IconChecklistOutlineRegular}
+              label={item.title}
+              state={taskStatus(item, statuses?.get?.(item.sessionId))}
+              t={t}
+            />
+            <div className="omx-task-meta">
+              <Badge size="sm" variant={taskStatusBadgeVariant(item.status)}>{t(taskStatusLabelKey(item.status))}</Badge>
+              <Badge size="sm" variant="neutral">{t(originLabelKey(item.origin))}</Badge>
+            </div>
+            <div className="omx-task-actions">
+              {botsClient?.readTaskReport && <Button size="xs" variant="outline" onClick={() => setReportTask(item)}>
+                {t('viewReport')}
+              </Button>}
+            </div>
+          </div>
+        ))}
+      </div>}
+
+      {visibleTasks.length === 0 && botWorks.length === 0 && botPaused.length === 0 && botApprovals.length === 0 && (
         <EmptyState compact icon={<IconChecklistOutlineRegular size={20} />} title={t('noTasks')} />
       )}
-      <div className="omx-bot-placeholder-note">
-        <span className="omx-bot-placeholder-title">{t('m2TasksTitle')}</span>
-        <p className="omx-bot-placeholder-desc">{t('m2TasksPlaceholder')}</p>
-      </div>
     </div>}
 
     {activeTab === 'memory' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabMemory')}>
@@ -507,5 +750,14 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, openSes
       onClose={() => setDeleting(false)}
       onDeleted={() => setDeleting(false)}
     />
+
+    {reportTask && <TaskReportModal
+      open
+      task={reportTask}
+      botId={bot.id}
+      readTaskReport={botsClient?.readTaskReport}
+      t={t}
+      onClose={() => setReportTask(undefined)}
+    />}
   </div>
 }

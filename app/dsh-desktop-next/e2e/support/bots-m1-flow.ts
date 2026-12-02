@@ -71,7 +71,7 @@ interface ProfileManifest {
   }
 }
 
-interface BotsSnapshot {
+export interface BotsSnapshot {
   bots: Array<{
     id: string
     name: string
@@ -80,12 +80,18 @@ interface BotsSnapshot {
     permission?: string
     sectionId?: string
     sessionId: string
+    workDir?: string
     extraDirs?: string[]
-    tasks?: Array<{ id: string; title: string; sessionId?: string }>
+    tasks?: Array<{ id: string; title: string; status?: string; origin?: string; sessionId?: string; workId?: string }>
   }>
   mainBotIds: string[]
   sections: Array<{ id: string; name: string; collapsed?: boolean }>
   ownedSessionIds: string[]
+  readOnly?: boolean
+  tasks?: Array<{ id: string; botId?: string; title: string; status: string; origin?: string; sessionId?: string; workId?: string }>
+  works?: Array<{ workId: string; ref?: number | null; kind?: string; fromBotId?: string | null; toBotId?: string; sessionId?: string | null; status: string }>
+  pausedWorks?: Array<{ id: string; ref?: number | null; from?: string | null; to?: string | null; reason?: string; kind?: string; goal?: string }>
+  approvals?: Array<{ id: string; sessionId?: string; botId?: string; taskId?: string; taskTitle?: string; toolName?: string; reason?: string }>
 }
 
 export function locateActiveProfileManifest(sandbox: GoldenSandbox): { path: string; bundles: string[] } {
@@ -150,7 +156,7 @@ export function enableSessionContentSearchInProfilePatch(sandbox: GoldenSandbox)
   writeFileSync(patchPath, next, 'utf8')
 }
 
-async function completeByokOpenAiOnboarding(page: Page, gateway: ScriptedGateway): Promise<void> {
+export async function completeByokOpenAiOnboarding(page: Page, gateway: ScriptedGateway): Promise<void> {
   const nativeSetup = page.locator('[data-omnimux-native-runtime]')
   await nativeSetup.waitFor({ state: 'visible', timeout: 30_000 })
 
@@ -183,7 +189,7 @@ async function completeByokOpenAiOnboarding(page: Page, gateway: ScriptedGateway
   await nativeSetup.waitFor({ state: 'hidden', timeout: 10_000 })
 }
 
-async function configureSecondaryByokModel(page: Page, gateway: ScriptedGateway, modelId: string): Promise<void> {
+export async function configureSecondaryByokModel(page: Page, gateway: ScriptedGateway, modelId: string): Promise<void> {
   const result = await page.evaluate(
     async ({ endpoint, apiKey, model }) => {
       const getRes = await fetch('/omnimux/byok/config', { credentials: 'same-origin' })
@@ -232,7 +238,7 @@ async function navigateToPluginsPage(page: Page): Promise<void> {
   }
 }
 
-async function navigateHome(page: Page): Promise<void> {
+export async function navigateHome(page: Page): Promise<void> {
   await page.locator('[data-omnimux-rail-item="home"]').click()
   await page.waitForFunction(
     () => document.documentElement.getAttribute('data-omnimux-nav-view') === 'home',
@@ -266,7 +272,7 @@ async function setComposerText(page: Page, text: string): Promise<void> {
   assert.equal((await editor.innerText()).trim(), text, 'Composer text mismatch after retries')
 }
 
-async function sendComposerPrompt(page: Page, text: string): Promise<void> {
+export async function sendComposerPrompt(page: Page, text: string): Promise<void> {
   await setComposerText(page, text)
   const sendButton = page
     .locator('[data-composer-card] button[aria-label*="发送"], [data-composer-card] button[aria-label*="Send"]')
@@ -278,7 +284,7 @@ async function sendComposerPrompt(page: Page, text: string): Promise<void> {
   }
 }
 
-async function waitForResponseText(page: Page, expectedText: string, timeoutMs = 25_000): Promise<void> {
+export async function waitForResponseText(page: Page, expectedText: string, timeoutMs = 25_000): Promise<void> {
   await page.waitForFunction(
     expected => {
       const bubbles = Array.from(document.querySelectorAll('[data-chat-group-part="response"]'))
@@ -289,7 +295,7 @@ async function waitForResponseText(page: Page, expectedText: string, timeoutMs =
   )
 }
 
-async function ensureLeftSidebarVisible(page: Page): Promise<void> {
+export async function ensureLeftSidebarVisible(page: Page): Promise<void> {
   const tree = page.locator('.omx-bots-tree')
   if (await tree.isVisible()) return
   const toggleBtn = page.locator('[data-omnimux-sidebar-toggle-topbar="1"]').first()
@@ -298,7 +304,7 @@ async function ensureLeftSidebarVisible(page: Page): Promise<void> {
   await tree.waitFor({ state: 'visible', timeout: 10_000 })
 }
 
-async function ensureBotInspectorOpen(page: Page, expectedTitle?: string | RegExp): Promise<Locator> {
+export async function ensureBotInspectorOpen(page: Page, expectedTitle?: string | RegExp): Promise<Locator> {
   const base = expectedTitle
     ? page.locator('.omx-bot-inspector >> visible=true').filter({ hasText: expectedTitle })
     : page.locator('.omx-bot-inspector >> visible=true')
@@ -313,7 +319,7 @@ async function ensureBotInspectorOpen(page: Page, expectedTitle?: string | RegEx
   return inspector
 }
 
-async function selectDropdownOption(
+export async function selectDropdownOption(
   page: Page,
   trigger: Locator,
   optionPattern: RegExp,
@@ -348,7 +354,7 @@ async function selectDropdownOption(
   )
 }
 
-async function fetchBotsSnapshot(page: Page): Promise<BotsSnapshot> {
+export async function fetchBotsSnapshot(page: Page): Promise<BotsSnapshot> {
   const payload = await page.evaluate(async () => {
     const res = await fetch('/omnimux/bots', { credentials: 'same-origin' })
     return { ok: res.ok, status: res.status, json: await res.json() }
@@ -357,7 +363,7 @@ async function fetchBotsSnapshot(page: Page): Promise<BotsSnapshot> {
   return (payload.json as { snapshot: BotsSnapshot }).snapshot
 }
 
-async function callBotsPost<T = unknown>(page: Page, body: Record<string, unknown>): Promise<T> {
+export async function callBotsPost<T = unknown>(page: Page, body: Record<string, unknown>): Promise<T> {
   const payload = await page.evaluate(async reqBody => {
     const res = await fetch('/omnimux/bots', {
       method: 'POST',
@@ -408,7 +414,7 @@ async function clickProjectSessionRow(page: Page, pattern: RegExp): Promise<void
   assert.equal(clicked, true, `Project session row matching ${String(pattern)} was not found in Projects tree`)
 }
 
-async function inspectOverlayAndLayout(page: Page, expectedDark: boolean, viewport: { width: number; height: number }): Promise<void> {
+export async function inspectOverlayAndLayout(page: Page, expectedDark: boolean, viewport: { width: number; height: number }): Promise<void> {
   await page.emulateMedia({ colorScheme: expectedDark ? 'dark' : 'light' })
   await page.setViewportSize(viewport)
   await page.waitForFunction(

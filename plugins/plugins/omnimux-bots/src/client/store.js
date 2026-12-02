@@ -1,8 +1,9 @@
-import { BOTS_CHANGED, BOTS_ROUTE } from '../protocol.js'
+import { BOTS_APPROVAL, BOTS_CHANGED, BOTS_ROUTE } from '../protocol.js'
 
 const empty = Object.freeze([])
 const emptyObject = Object.freeze({})
 const ACTION_ROUTE_THRESHOLD_BYTES = 24 * 1024
+const ACTIVE_TASK_STATUSES = new Set(['running', 'waiting_work', 'waiting_approval'])
 const loading = {
   phase: 'loading',
   bots: empty,
@@ -13,6 +14,12 @@ const loading = {
   prefs: emptyObject,
   ownedSessionIds: empty,
   blockedSessionIds: empty,
+  readOnly: false,
+  tasks: empty,
+  works: empty,
+  pausedWorks: empty,
+  waiting: emptyObject,
+  approvals: empty,
 }
 
 function failure(code) {
@@ -79,6 +86,12 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
         rooms: Array.isArray(next.rooms) ? next.rooms : empty,
         privateArchives: Array.isArray(next.privateArchives) ? next.privateArchives : empty,
         prefs: next.prefs && typeof next.prefs === 'object' ? next.prefs : emptyObject,
+        readOnly: next.readOnly === true,
+        tasks: Array.isArray(next.tasks) ? next.tasks : empty,
+        works: Array.isArray(next.works) ? next.works : empty,
+        pausedWorks: Array.isArray(next.pausedWorks) ? next.pausedWorks : empty,
+        waiting: next.waiting && typeof next.waiting === 'object' ? next.waiting : emptyObject,
+        approvals: Array.isArray(next.approvals) ? next.approvals : empty,
         phase: 'ready',
       })
     } catch (error) {
@@ -110,7 +123,17 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     return task
   }
 
+  async function postSubroute(subpath, body) {
+    try {
+      const { result } = await request(lifetime.signal, body ?? {}, `${route}/${subpath}`)
+      return result
+    } finally {
+      void refresh()
+    }
+  }
+
   const unsubscribeChanges = events.subscribe(BOTS_CHANGED, refresh)
+  const unsubscribeApprovals = events.subscribe(BOTS_APPROVAL, refresh)
   const unsubscribeReconnect = events.subscribe('omnimux:connected', refresh)
   void refresh()
 
@@ -122,6 +145,38 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     getSnapshot: () => snapshot,
     refresh,
     readCatalogs,
+    sendTask(taskId, { text, steer = true } = {}) {
+      return postSubroute(`tasks/${encodeURIComponent(taskId)}/send`, { text, steer })
+    },
+    stopTask(taskId, { reason } = {}) {
+      return postSubroute(`tasks/${encodeURIComponent(taskId)}/stop`, reason !== undefined ? { reason } : {})
+    },
+    async readTaskReport(taskId, { botId, offset = 0, limit = 8000 } = {}) {
+      const params = new URLSearchParams()
+      if (botId !== undefined && botId !== '') params.set('botId', String(botId))
+      if (offset !== undefined) params.set('offset', String(offset))
+      if (limit !== undefined) params.set('limit', String(limit))
+      const query = params.toString()
+      const target = `${route}/tasks/${encodeURIComponent(taskId)}/report${query ? `?${query}` : ''}`
+      const { result } = await request(lifetime.signal, undefined, target)
+      return result
+    },
+    fgHandoff({ botId, expectedSessionId, operationId } = {}) {
+      return postSubroute('fg-handoff', {
+        botId,
+        ...(expectedSessionId !== undefined ? { expectedSessionId } : {}),
+        operationId: operationId ?? crypto.randomUUID(),
+      })
+    },
+    resumeWork(workId, opts = {}) {
+      return postSubroute(`works/${encodeURIComponent(workId)}/resume`, opts ?? {})
+    },
+    cancelWork(workId, opts = {}) {
+      return postSubroute(`works/${encodeURIComponent(workId)}/cancel`, opts ?? {})
+    },
+    resolveApproval(approvalId, decision) {
+      return postSubroute(`approvals/${encodeURIComponent(approvalId)}/resolve`, { decision })
+    },
     async run(input) {
       // Store only the input fingerprint and request ID in this browser tab.
       const encoder = new TextEncoder()
@@ -155,6 +210,7 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       currentRead?.abort()
       inFlightCatalogs.clear()
       unsubscribeChanges()
+      unsubscribeApprovals()
       unsubscribeReconnect()
       listeners.clear()
     },
@@ -175,6 +231,69 @@ export function ownSession(bots, sessionId) {
       if ((task.segments ?? []).some(part => part.sessionId === sessionId)) return { bot, task, current: false }
     }
   }
+}
+
+export function isActiveTask(task) {
+  return Boolean(task && ACTIVE_TASK_STATUSES.has(task.status))
+}
+
+export function tasksForChat(snapshot, sessionId) {
+  const match = ownSession(snapshot?.bots ?? [], sessionId)
+  if (!match) return empty
+  const allTasks = Array.isArray(snapshot?.tasks) && snapshot.tasks.length > 0
+    ? snapshot.tasks
+    : (match.bot.tasks ?? []).map(t => ({ ...t, botId: match.bot.id, origin: t.origin ?? 'task' }))
+  const filtered = match.task
+    ? allTasks.filter(t => t.id === match.task.id)
+    : allTasks.filter(t => t.botId === match.bot.id && !t.roomId)
+  return [...filtered].sort((a, b) => {
+    const activeDiff = Number(isActiveTask(b)) - Number(isActiveTask(a))
+    if (activeDiff !== 0) return activeDiff
+    return (b.startedAt ?? b.endedAt ?? 0) - (a.startedAt ?? a.endedAt ?? 0)
+  })
+}
+
+export function worksForBot(snapshot, botId, task) {
+  const list = Array.isArray(snapshot?.works) ? snapshot.works : empty
+  if (task) {
+    return list.filter(w => (
+      (task.workId && (w.workId === task.workId || w.rootWorkId === task.workId))
+      || (task.sessionId && w.sessionId === task.sessionId)
+    ))
+  }
+  return list.filter(w => w.fromBotId === botId || w.toBotId === botId)
+}
+
+export function pausedWorksForBot(snapshot, botId, task) {
+  const list = Array.isArray(snapshot?.pausedWorks) ? snapshot.pausedWorks : empty
+  if (task) {
+    return list.filter(p => (
+      (task.workId && p.id === task.workId)
+      || (task.parentWorkId && p.id === task.parentWorkId)
+    ))
+  }
+  return list.filter(p => p.from === botId || p.to === botId)
+}
+
+export function approvalsForChat(snapshot, sessionId, botId, task) {
+  const list = Array.isArray(snapshot?.approvals) ? snapshot.approvals : empty
+  if (task) {
+    return list.filter(a => a.sessionId === sessionId || a.taskId === task.id)
+  }
+  return list.filter(a => a.sessionId === sessionId || a.botId === botId)
+}
+
+export function resolveApprovalReason(approval, locale) {
+  if (!approval) return ''
+  const display = approval.displayReason
+  if (display && typeof display === 'object') {
+    const rawLocale = String(locale ?? (typeof document !== 'undefined' ? document.documentElement?.lang : '') ?? '').toLowerCase()
+    const baseLocale = rawLocale.split(/[-_]/)[0]
+    const localized = display[rawLocale] ?? display[baseLocale] ?? display.zh ?? display.en
+    if (typeof localized === 'string' && localized.trim()) return localized.trim()
+  }
+  const raw = String(approval.reason || approval.summary || approval.toolName || '').trim()
+  return raw
 }
 
 export function bindComposerBlocks(client, blocks, locale, reason) {

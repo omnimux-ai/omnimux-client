@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { foregroundAddress, pushThreadPart, resolveLogicalSession, taskAddress } from '../vendor/threads.js'
 import { mountBotAgentScopes } from './agent-scopes.js'
+import { createApprovalsService } from './approvals.js'
+import { createBotTasksService } from './bot-tasks.js'
 import { installExtraFolders } from './extra-folders.js'
 import { dshHomeOf } from './folders.js'
+import { createHandoffsService } from './handoffs.js'
 import { mountBotPrompts } from './prompt.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
+import { createScheduler } from './scheduler.js'
 import { deliver, flushNativeSession, hasPendingNativeInput, provisionSession, resolveWorkspace } from './sessions.js'
 import { BotError, botDomain, findBot, hash, indexSessions, migrateStateV1ToV2, parseInput } from './state.js'
 import { mountBotTeamTools } from './tools.js'
@@ -66,16 +70,23 @@ async function mountRuntime(ctx, domain) {
   const listeners = new Set()
   const runnerSignal = new AbortController().signal
 
+  const getDshHome = () => ctx.get?.('dshHome') ?? dshHomeOf(process.env.DSH_HOME)
   const getTeamDir = () => {
     for (const bot of Object.values(state.bots ?? {})) {
       if (bot.workspaceId) {
         const ws = ctx.workspaceRegistry?.get?.(bot.workspaceId)
         if (ws?.path) return ws.path
       }
+      if (bot.workDir) return bot.workDir
     }
     return undefined
   }
-  const getDataRoots = () => [dshHomeOf(process.env.DSH_HOME)]
+  const getDataRoots = () => [getDshHome()]
+
+  let scheduler
+  let handoffs
+  let botTasks
+  let approvals
 
   function snapshot() {
     if (quarantined) throw new BotError('unavailable', 'Bot storage must be reopened.')
@@ -89,6 +100,12 @@ async function mountRuntime(ctx, domain) {
       prefs: structuredClone(state.prefs ?? {}),
       ownedSessionIds: [...owned.keys()],
       blockedSessionIds: [...owned].filter(([, owner]) => owner.blocked).map(([sessionId]) => sessionId),
+      readOnly: scheduler?.isReadOnly?.() ?? false,
+      tasks: botTasks?.tasksView?.() ?? [],
+      works: handoffs?.worksView?.() ?? [],
+      pausedWorks: handoffs?.pausedWorksView?.() ?? [],
+      waiting: handoffs?.waitingView?.() ?? {},
+      approvals: approvals?.approvalsView?.() ?? [],
     }
   }
 
@@ -98,6 +115,16 @@ async function mountRuntime(ctx, domain) {
         listener(snapshot())
       } catch {
         ctx.logger.warn('A Bot snapshot subscriber failed.')
+      }
+    }
+  }
+
+  function emitBotEvent(event) {
+    for (const listener of listeners) {
+      try {
+        listener(event)
+      } catch {
+        ctx.logger.warn('A Bot event subscriber failed.')
       }
     }
   }
@@ -143,22 +170,68 @@ async function mountRuntime(ctx, domain) {
   const completedReceipts = new Map()
   function serialize(work) {
     const queued = chain.then(() => work())
-    // A detached caller does not cancel a reservation, and a rejected mutation
-    // must not poison the admission chain for later callers.
     chain = queued.then(() => undefined, () => undefined)
     return queued
   }
 
-  const runtimeConfig = createRuntimeConfig(ctx, {
-    getState: () => state,
+  function inputBlocked(sessionId) {
+    const owner = owned.get(sessionId)
+    return closingParts.has(sessionId) || Boolean(owner && (owner.blocked || quarantined))
+  }
+
+  // Register input block guards BEFORE scheduler / tasks / approvals so blocked or
+  // quarantined sessions are always fenced first.
+  const offInput = ctx.on('internal/dispatch', (mode, name, args) => {
+    if (mode !== 'emit' || name !== 'session/event') return
+    const [session, event] = args
+    if (event.type === 'agent/inbox/spliced' && event.data.inserted.length > 0
+      && inputBlocked(session.id) && ctx.sessions.get(session.id) === session) {
+      throw new BotError('stale', 'This Bot conversation has closed or moved to a different session.')
+    }
+  }, { global: true })
+  const offStep = ctx.on('agent/pre-step', ({ agent }, next) => {
+    return inputBlocked(agent.id) ? Promise.resolve({ kind: 'reject' }) : next()
+  }, { prepend: true })
+
+  // Mount approvals BEFORE extraFolders so extraFolders ({ prepend: true }) prepends ahead
+  // of approvals and still auto-approves covered extraDirs escalations first.
+  approvals = createApprovalsService(ctx, {
+    ownerOf: sessionId => owned.get(sessionId),
+    getCoordDb: () => scheduler?.coordDb,
+    getReadOnly: () => scheduler?.isReadOnly?.() === true,
+    onApprovalEvent: (payload) => emitBotEvent({ type: 'approval', payload }),
+    onStateChanged: () => notifySubscribers(),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
+
   const extraFolders = installExtraFolders(ctx, {
     getState: () => state,
     ownerOf: sessionId => owned.get(sessionId),
     getTeamDir,
     getDataRoots,
   })
+
+  scheduler = createScheduler(ctx, {
+    dshHome: getDshHome(),
+    getState: () => state,
+    botOf: botId => state.bots?.[botId],
+    chatOf: botId => state.bots?.[botId]?.sessionId,
+    teamDirOf: getTeamDir,
+    resolveLogicalSession: addr => resolveLogicalSession({ state, existingCoordDb: () => scheduler?.coordDb }, addr),
+    inputBlocked,
+    isQuarantined: () => quarantined,
+    waitsForApproval: sid => approvals.waitsForApproval(sid),
+    approvalsView: () => approvals.approvalsView(),
+    answerText: (workId, reply, name) => handoffs?.answerText(workId, reply, name),
+    keepResultFile: (id, text) => handoffs?.keepResultFile(id, text),
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
+
+  const runtimeConfig = createRuntimeConfig(ctx, {
+    getState: () => state,
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
+
   const roster = createRosterService(ctx, {
     getState: () => state,
     commitState: commitDirect,
@@ -169,11 +242,86 @@ async function mountRuntime(ctx, domain) {
     provisionSession,
     deliverMessage: ({ sessionId, requestId, text }) => deliver(ctx, { sessionId, requestId, text, recover: false }, runnerSignal),
     mintId: mint,
-    onBotDeleted(deletedBotId) {
+    async onBotStopped(botId, { taskId, reason, actorId, stoppedSessionIds, bot } = {}) {
+      if (taskId) {
+        approvals.cancelApprovalsForSession(stoppedSessionIds?.[0])
+        const stoppedTask = (bot?.tasks ?? []).find(t => t.id === taskId)
+        const workRef = stoppedTask?.workId ?? stoppedTask?.exchangeId ?? taskAddress(taskId)
+        await scheduler.abortWorkExecution(workRef, { reason, by: actorId, cascadeChildren: true }).catch(() => {})
+        return
+      }
+      approvals.cancelApprovalsForBot(botId)
+      const jobsSvc = ctx.get?.('jobs')
+      for (const sid of stoppedSessionIds ?? []) {
+        if (typeof jobsSvc?.list === 'function' && typeof jobsSvc?.kill === 'function') {
+          for (const job of jobsSvc.list(sid) ?? []) {
+            try { jobsSvc.kill(job.id, sid, reason) } catch {}
+          }
+        }
+      }
+      if (scheduler?.coordDb && !scheduler.isReadOnly()) {
+        const activeWorks = scheduler.coordDb.listWorks({ botId, activeOnly: true, limit: 200 })
+          .filter(w => w.kind !== 'foreground' && w.originKind !== 'request_dedup')
+        for (const w of activeWorks) {
+          const snap = handoffs.cancelWork(w.workId, { by: actorId, reason, cascadeChildren: true })
+          await scheduler.abortWorkExecution(w.workId, { reason, by: actorId, cascadeChildren: true }).catch(() => {})
+          for (const childId of snap?.stoppedChildren ?? []) {
+            await scheduler.abortWorkExecution(childId, { reason, by: actorId, cascadeChildren: false }).catch(() => {})
+          }
+        }
+      }
+      if (actorId && actorId !== 'user' && bot) {
+        const actorName = state.bots?.[actorId]?.name ?? 'Main Bot'
+        scheduler.dispatchNote(`fg:${bot.id}`, `[Stopped by ${actorName}]\n${reason}`, {
+          senderBotId: actorId,
+          senderAddress: foregroundAddress(actorId),
+          payload: { role: 'stopped' },
+        })
+      }
+    },
+    onBotDeleted(deletedBotId, { bot } = {}) {
       for (const [k, entry] of completedReceipts) {
         if (entry?.botId === deletedBotId) completedReceipts.delete(k)
       }
+      approvals.cancelApprovalsForBot(deletedBotId)
+      botTasks.forgetBotTasks(bot)
+      handoffs.forgetBotWork(deletedBotId)
     },
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
+
+  handoffs = createHandoffsService(ctx, {
+    dshHome: getDshHome(),
+    getState: () => state,
+    ownerOf: sessionId => owned.get(sessionId),
+    botOf: botId => state.bots?.[botId],
+    roomOf: roomId => state.rooms?.[roomId],
+    roster,
+    scheduler,
+    getBotTasks: () => botTasks,
+    resolveLogicalSession: addr => resolveLogicalSession({ state, existingCoordDb: () => scheduler?.coordDb }, addr),
+    teamDirOf: getTeamDir,
+    onStateChanged: () => notifySubscribers(),
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
+
+  botTasks = createBotTasksService(ctx, {
+    dshHome: getDshHome(),
+    getState: () => state,
+    commitState: commitDirect,
+    withStateLock: serialize,
+    ownerOf: sessionId => owned.get(sessionId),
+    botOf: botId => state.bots?.[botId],
+    roomOf: roomId => state.rooms?.[roomId],
+    runtimeConfig,
+    extraFolders,
+    scheduler,
+    handoffs,
+    approvals,
+    getTeamDir,
+    getDataRoots,
+    mintId: mint,
+    onStateChanged: () => notifySubscribers(),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
 
@@ -186,11 +334,10 @@ async function mountRuntime(ctx, domain) {
   async function saveClosingPart(key, operation, bot, closedSessionId, signal) {
     let agent = ctx.agents.get(closedSessionId)
     requireIdle(agent)
-    // Keep admission closed until both the native log and Bot state are durable.
     closingParts.add(closedSessionId)
     try {
       if (!agent) {
-        const pending = await hasPendingNativeInput(ctx, closedSessionId, signal)
+        const pending = await hasPendingNativeInput(ctx, closedSessionId, signal, { allowSeeded: true })
         agent = ctx.agents.get(closedSessionId)
         requireIdle(agent, pending)
       }
@@ -218,7 +365,7 @@ async function mountRuntime(ctx, domain) {
       operation = { ...operation, stage: 'dispatching' }
       await save(key, operation)
     }
-    await deliver(ctx, { sessionId: operation.sessionId, requestId: `omnimux-bot:${key}`, text, recover }, runnerSignal)
+    await deliver(ctx, { sessionId: operation.sessionId, requestId: `omnimux-bot:${key}`, text, recover, allowSeeded: true }, runnerSignal)
     const complete = { ...operation, stage: 'complete' }
     await save(key, complete)
     return receipt(complete)
@@ -251,7 +398,7 @@ async function mountRuntime(ctx, domain) {
     if (task) {
       currentSession(state, bot, taskAddress(task.id), input.expectedSessionId)
       const live = ctx.agents.get(task.sessionId)
-      const pending = !live && await hasPendingNativeInput(ctx, task.sessionId, operation ? runnerSignal : signal)
+      const pending = !live && await hasPendingNativeInput(ctx, task.sessionId, operation ? runnerSignal : signal, { allowSeeded: true })
       requireIdle(live ?? ctx.agents.get(task.sessionId), pending)
     }
 
@@ -323,7 +470,21 @@ async function mountRuntime(ctx, domain) {
       logicalAddress: taskAddress(task.id), sessionId,
     }
     signal?.throwIfAborted()
-    return saveClosingPart(key, operation, { ...bot, tasks }, sessionId, signal).then(() => receipt(operation))
+    return saveClosingPart(key, operation, { ...bot, tasks }, sessionId, signal).then(() => {
+      const coordWorkId = task.workId ?? task.exchangeId ?? taskAddress(task.id)
+      if (coordWorkId && scheduler?.coordDb && !scheduler.coordDb.isClosed?.() && !scheduler.isReadOnly?.()) {
+        const dbWork = scheduler.coordDb.getWork(coordWorkId)
+        if (dbWork && dbWork.status !== 'done' && dbWork.status !== 'failed' && dbWork.status !== 'stopped') {
+          try {
+            const res = scheduler.coordDb.settleWork({ workId: coordWorkId, outcome: 'done', force: true, summary: task.summary ?? 'done' })
+            if (res.wokenParents?.length > 0 || res.wokenAskers?.length > 0) {
+              void scheduler.kickScheduler().catch(() => {})
+            }
+          } catch {}
+        }
+      }
+      return receipt(operation)
+    })
   }
 
   function send(input, key, fingerprint, operation, signal) {
@@ -432,12 +593,17 @@ async function mountRuntime(ctx, domain) {
   async function run(input, signal, sourceAgent) {
     const parsed = parseInput(input)
     const queued = serialize(() => execute(parsed, signal, sourceAgent))
+    let result
     try {
-      return await queued
+      result = await queued
     } catch (cause) {
       if (cause instanceof BotError || (signal?.aborted && cause === signal.reason)) throw cause
       throw new BotError('unavailable', 'The Bot session operation failed.', { cause })
     }
+    if (parsed.action === 'stopBot' || parsed.action === 'deleteBot') {
+      await botTasks?.flushSettled?.()
+    }
+    return result
   }
 
   function decodePathParam(raw) {
@@ -480,6 +646,20 @@ async function mountRuntime(ctx, domain) {
           agentPresets,
           permissions: runtimeConfig.listPermissionPresets(),
         }
+      }
+      if (cleanSubpath === 'tasks') {
+        return { tasks: botTasks.tasksView(query.botId) }
+      }
+      const reportMatch = /^tasks\/([^/]+)\/report$/.exec(cleanSubpath)
+      if (reportMatch) {
+        return botTasks.readTaskReportContent(decodePathParam(reportMatch[1]), {
+          botId: query.botId,
+          offset: query.offset,
+          limit: query.limit,
+        })
+      }
+      if (cleanSubpath === 'approvals') {
+        return { approvals: approvals.approvalsView() }
       }
       return undefined
     }
@@ -525,27 +705,38 @@ async function mountRuntime(ctx, domain) {
     if (secMatch && method === 'DELETE') {
       return run({ action: 'deleteSection', id: decodePathParam(secMatch[1]), requestId }, signal)
     }
+    const taskSendMatch = /^tasks\/([^/]+)\/send$/.exec(cleanSubpath)
+    if (taskSendMatch && method === 'POST') {
+      return botTasks.deliverToTask(decodePathParam(taskSendMatch[1]), { text: body?.text, steer: body?.steer !== false })
+    }
+    const taskStopMatch = /^tasks\/([^/]+)\/stop$/.exec(cleanSubpath)
+    if (taskStopMatch && method === 'POST') {
+      const taskId = decodePathParam(taskStopMatch[1])
+      const target = botTasks.tasksView().find(t => t.id === taskId)
+      if (!target) throw new BotError('not-found', `Task "${taskId}" not found.`)
+      return botTasks.stopTask(target.botId, taskId, body?.reason ?? 'Stopped by user')
+    }
+    if (method === 'POST' && cleanSubpath === 'fg-handoff') {
+      return botTasks.moveForegroundToBackground({
+        botId: body?.botId,
+        expectedSessionId: body?.expectedSessionId,
+        operationId: body?.operationId ?? requestId,
+      })
+    }
+    const workResumeMatch = /^works\/([^/]+)\/resume$/.exec(cleanSubpath)
+    if (workResumeMatch && method === 'POST') {
+      return handoffs.resumePausedWork(decodePathParam(workResumeMatch[1]), body)
+    }
+    const workCancelMatch = /^works\/([^/]+)\/cancel$/.exec(cleanSubpath)
+    if (workCancelMatch && method === 'POST') {
+      return handoffs.cancelWorkByUser(decodePathParam(workCancelMatch[1]), body)
+    }
+    const approvalMatch = /^approvals\/([^/]+)(?:\/resolve)?$/.exec(cleanSubpath)
+    if (approvalMatch && method === 'POST') {
+      return approvals.resolveApproval(decodePathParam(approvalMatch[1]), body?.decision ?? body?.outcome)
+    }
     return undefined
   }
-
-  function inputBlocked(sessionId) {
-    const owner = owned.get(sessionId)
-    return closingParts.has(sessionId) || Boolean(owner && (owner.blocked || quarantined))
-  }
-
-  // The pinned Session resolves dispatch callbacks synchronously before log.push.
-  // Rejecting there preserves the native prompt receipt and attachment rollback semantics.
-  const offInput = ctx.on('internal/dispatch', (mode, name, args) => {
-    if (mode !== 'emit' || name !== 'session/event') return
-    const [session, event] = args
-    if (event.type === 'agent/inbox/spliced' && event.data.inserted.length > 0
-      && inputBlocked(session.id) && ctx.sessions.get(session.id) === session) {
-      throw new BotError('stale', 'This Bot conversation has closed or moved to a different session.')
-    }
-  }, { global: true })
-  const offStep = ctx.on('agent/pre-step', ({ agent }, next) => {
-    return inputBlocked(agent.id) ? Promise.resolve({ kind: 'reject' }) : next()
-  }, { prepend: true })
 
   const prompts = mountBotPrompts(ctx, {
     ownerOf: sessionId => owned.get(sessionId),
@@ -556,9 +747,17 @@ async function mountRuntime(ctx, domain) {
     ...roster,
     createBot: (input, opts) => serialize(() => roster.createBot(input, opts)),
     updateBot: (input, opts) => serialize(() => roster.updateBot(input, opts)),
-    deleteBot: botId => serialize(() => roster.deleteBot(botId)),
+    deleteBot: async (botId) => {
+      const out = await serialize(() => roster.deleteBot(botId))
+      await botTasks?.flushSettled?.()
+      return out
+    },
     setMain: (botId, enabled, opts) => serialize(() => roster.setMain(botId, enabled, opts)),
-    stopBot: (botId, opts) => serialize(() => roster.stopBot(botId, opts)),
+    stopBot: async (botId, opts) => {
+      const out = await serialize(() => roster.stopBot(botId, opts))
+      await botTasks?.flushSettled?.()
+      return out
+    },
     saveSection: input => serialize(() => roster.saveSection(input)),
     deleteSection: id => serialize(() => roster.deleteSection(id)),
     reorderSections: ids => serialize(() => roster.reorderSections(ids)),
@@ -579,10 +778,19 @@ async function mountRuntime(ctx, domain) {
     extraFolders,
   })
 
+  // D2 Cold Crash Recovery on startup (writer window only).
+  await scheduler.adoptLiveWork({
+    reconcileTasks: keep => botTasks.reconcileTasksAfterRestart(keep),
+  })
+
   return {
     snapshot,
     run: (input, signal) => run(input, signal),
     handleHttpRequest,
+    scheduler,
+    handoffs,
+    botTasks,
+    approvals,
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
@@ -595,7 +803,11 @@ async function mountRuntime(ctx, domain) {
         scopes.close()
         teamTools.close()
         prompts.close()
+        botTasks.close()
+        handoffs.close()
+        scheduler.close()
         extraFolders.close()
+        approvals.close()
         offStep()
         offInput()
         await domain.close()

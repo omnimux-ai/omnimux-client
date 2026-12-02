@@ -33,6 +33,7 @@ test('createBotRuntime migrates v1 persisted state on open and serves v2 actions
     ['sess-v1', { id: 'sess-v1', session: liveSessions.get('sess-v1'), status: 'idle', inbox: { nextTurn: [], nextStep: [] }, cancel() {}, whenIdle: async () => {} }],
   ])
 
+  const dshHome = join(root, 'dsh-home')
   const ctx = {
     logger: { warn() {} },
     on: () => () => {},
@@ -70,6 +71,7 @@ test('createBotRuntime migrates v1 persisted state on open and serves v2 actions
     systemPrompt: { section: () => () => {} },
     tools: { register: () => () => {} },
     get(name) {
+      if (name === 'dshHome') return dshHome
       if (name === 'omnimuxBotLlmBridge') {
         return { listSelectableModels: async () => [{ ref: 'deepseek/deepseek-chat', id: 'deepseek-chat', provider: 'deepseek', providerName: 'DeepSeek', name: 'DeepSeek Chat', supportsImage: true, isLocalCli: false }] }
       }
@@ -151,6 +153,7 @@ test('createBotRuntime fixes deleteBot with operations, v2 idempotency, cold-res
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const teamDir = join(root, 'team')
   const extraDir = join(root, 'extra')
+  const dshHome = join(root, 'dsh-home')
   mkdirSync(teamDir, { recursive: true })
   mkdirSync(extraDir, { recursive: true })
 
@@ -242,6 +245,7 @@ test('createBotRuntime fixes deleteBot with operations, v2 idempotency, cold-res
       },
     },
     get(name) {
+      if (name === 'dshHome') return dshHome
       if (name === 'omnimuxBotLlmBridge') {
         return {
           listSelectableModels: async () => [

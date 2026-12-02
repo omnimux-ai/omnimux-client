@@ -17,6 +17,7 @@ const runtime = new NextDesktopRuntime({ root, home, primaryRuntime: join(dirnam
 })
 try {
   runtime.initialize()
+  runtime.writePreferences({ ...runtime.preferences, port: 0 })
   runtime.profiles.ensure('desktop')
   // The Community Market bundle loads from the archive; remote control stays off because the
   // bridge shares its state directory with the user's other editions; the native computer-use
