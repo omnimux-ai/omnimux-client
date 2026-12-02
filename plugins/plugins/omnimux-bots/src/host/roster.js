@@ -201,7 +201,6 @@ export function createRosterService(ctx, {
         agentPreset: presetId,
       })
 
-      const preModelState = getState()
       const hasV2Metadata = input.role !== undefined
         || input.instructions !== undefined
         || input.color !== undefined
@@ -243,7 +242,7 @@ export function createRosterService(ctx, {
         ...(hasV2Metadata ? { createdAt: Date.now() } : {}),
       }
 
-      const pendingSelections = { ...(preModelState.sessionModelSelections ?? {}) }
+      const pendingSelections = {}
       if (modelRef) {
         await runtimeConfig.applyBotModel(nextBot, {
           sessions: [sessionId],
@@ -668,8 +667,6 @@ export function createRosterService(ctx, {
       nextArchives.splice(0, nextArchives.length, ...filtered)
     }
 
-    onBotDeleted?.(botId)
-
     await commitState({
       ...currentState,
       bots: nextBots,
@@ -678,6 +675,8 @@ export function createRosterService(ctx, {
       sessionModelSelections: nextSelections,
       privateArchives: nextArchives,
     })
+
+    onBotDeleted?.(botId)
 
     for (const sid of sessionIds) {
       await ctx.workspaceRegistry?.archiveSession?.(sid, { stopActivity: true }).catch(() => {})

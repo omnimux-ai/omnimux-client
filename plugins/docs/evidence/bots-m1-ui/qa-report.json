@@ -1,0 +1,116 @@
+{
+  "target": "plugins/plugins/omnimux-bots/src/client",
+  "viewports": [
+    "1440x900",
+    "390x844"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "consoleErrorCount": 0,
+  "pageErrorCount": 0,
+  "consoleErrors": [],
+  "pageErrors": [],
+  "allChecksPassed": true,
+  "checks": [
+    {
+      "label": "desktop-1440-light-empty-state",
+      "docScrollW": 1440,
+      "docClientW": 1440,
+      "bodyScrollW": 1440,
+      "bodyClientW": 1440,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "btns": [
+        "创建默认主 Bot",
+        "自定义创建"
+      ],
+      "ok": true
+    },
+    {
+      "label": "desktop-1440-light-populated-inspector",
+      "docScrollW": 1440,
+      "docClientW": 1440,
+      "bodyScrollW": 1440,
+      "bodyClientW": 1440,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "tabs": [
+        "概览",
+        "任务1",
+        "记忆",
+        "分段2",
+        "设置"
+      ],
+      "badges": [
+        "主 Bot"
+      ],
+      "sections": [
+        "内容创作团队2"
+      ],
+      "ok": true,
+      "tabLabelsVisited": [
+        "任务1",
+        "记忆",
+        "分段2",
+        "设置",
+        "概览"
+      ]
+    },
+    {
+      "label": "desktop-1440-dark-modal-dropdown",
+      "docScrollW": 1440,
+      "docClientW": 1440,
+      "bodyScrollW": 1440,
+      "bodyClientW": 1440,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "hasDialog": true,
+      "hasMenu": true,
+      "headerVisible": true,
+      "footerVisible": true,
+      "menuBg": "rgb(36, 39, 48)",
+      "opaque": true,
+      "inViewport": true,
+      "ok": true
+    },
+    {
+      "label": "desktop-1440-dark-confirm-delete",
+      "docScrollW": 1440,
+      "docClientW": 1440,
+      "bodyScrollW": 1440,
+      "bodyClientW": 1440,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "hasConfirmModal": true,
+      "centered": true,
+      "buttons": [
+        "",
+        "取消",
+        "删除 Bot"
+      ],
+      "ok": true
+    },
+    {
+      "label": "mobile-390-light",
+      "docScrollW": 390,
+      "docClientW": 390,
+      "bodyScrollW": 390,
+      "bodyClientW": 390,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "ok": true
+    },
+    {
+      "label": "mobile-390-dark",
+      "docScrollW": 390,
+      "docClientW": 390,
+      "bodyScrollW": 390,
+      "bodyClientW": 390,
+      "overflowOk": true,
+      "tinyTextCount": 0,
+      "ok": true
+    }
+  ]
+}

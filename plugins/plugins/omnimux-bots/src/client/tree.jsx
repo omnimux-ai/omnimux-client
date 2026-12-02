@@ -1,11 +1,12 @@
-import { useEffect, useId, useState } from 'react'
-import { Button, IconButton } from 'dsh-ui-kit'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { Badge, Button, ConfirmModal, IconButton, IconEditOutline16, IconTrashOutline16 } from 'dsh-ui-kit'
 import {
   IconAgentPresetOutlineRegular, IconChecklistOutlineRegular,
   IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
   IconInfoOutlineRegular, IconNewChatOutlineRegular, IconPlusOutlineRegular,
+  IconProjectAddOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { CreateDialog } from './commands.jsx'
+import { BotFormModal, CommandError, CreateDialog, SectionFormModal, useBotCommand } from './commands.jsx'
 
 export function taskStatus(task, native) {
   if (task.status === 'done') return 'done'
@@ -15,79 +16,285 @@ export function taskStatus(task, native) {
   return 'waiting'
 }
 
-export function SessionRow({ sessionId, selected, openSession, label, icon: Icon, state, t }) {
+export function botStatus(native) {
+  if (native?.pendingInteraction) return 'waitingApproval'
+  if (native?.running) return 'running'
+  if (native?.completionFailed) return 'failed'
+  return 'idle'
+}
+
+export function SessionRow({ sessionId, selected, openSession, label, icon: Icon, leading, badge, state, t }) {
   return <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-session" title={label}
     aria-current={sessionId === selected ? 'page' : undefined} onClick={() => openSession(sessionId)}>
-    <Icon size={14} aria-hidden="true" />
-    <span>{label}</span>
+    {leading ?? (Icon ? <Icon size={14} aria-hidden="true" /> : null)}
+    <span className="omx-bot-row-name">{label}</span>
+    {badge}
     {state && state !== 'waiting' && <span className="omx-bot-status-dot" data-state={state} role="img" aria-label={t(state)} title={t(state)} />}
   </button>
 }
 
-function BotRow({ bot, selected, t, createTask, openSession, statuses }) {
-  const ownsSelection = bot.sessionId === selected || bot.tasks.some(task => task.sessionId === selected
-    || task.segments.some(part => part.sessionId === selected))
+function BotRow({ bot, isMain, selected, t, createTask, openSession, statuses }) {
+  const ownsSelection = bot.sessionId === selected || (bot.tasks ?? []).some(task => task.sessionId === selected
+    || (task.segments ?? []).some(part => part.sessionId === selected))
   const [expanded, setExpanded] = useState()
   const open = expanded ?? ownsSelection
   const childrenId = useId()
   const Chevron = open ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
+  const liveStatus = botStatus(statuses?.get?.(bot.sessionId))
+  const avatar = <span className="omx-bot-avatar" data-color={bot.color || 'green'} aria-hidden="true">
+    <IconAgentPresetOutlineRegular size={13} />
+  </span>
+  const mainBadge = isMain
+    ? <Badge variant="brand" size="sm" className="omx-bot-main-badge">{t('mainBotBadge')}</Badge>
+    : null
+
   return <div>
     <div className="omx-bot-line">
       <IconButton size="xs" variant="ghost" title={t(open ? 'collapse' : 'expand', { name: bot.name })}
         aria-label={t(open ? 'collapse' : 'expand', { name: bot.name })}
         aria-expanded={open} aria-controls={childrenId} onClick={() => setExpanded(!open)}><Chevron size={12} /></IconButton>
-      <SessionRow sessionId={bot.sessionId} selected={selected} openSession={openSession}
-        icon={IconAgentPresetOutlineRegular} label={bot.name} t={t} />
+      <SessionRow
+        sessionId={bot.sessionId}
+        selected={selected}
+        openSession={openSession}
+        leading={avatar}
+        label={bot.name}
+        badge={mainBadge}
+        state={liveStatus}
+        t={t}
+      />
       <IconButton size="xs" variant="ghost" title={t('createTask')} aria-label={t('createTask')}
         onClick={() => createTask(() => setExpanded(true))}><IconPlusOutlineRegular size={14} /></IconButton>
     </div>
     <div id={childrenId} hidden={!open}>
       <div className="omx-bot-children">
-        {bot.tasks.filter(task => task.sessionId).map(task => <SessionRow key={task.id} sessionId={task.sessionId} selected={selected}
-          openSession={openSession} icon={IconChecklistOutlineRegular} label={task.title} state={taskStatus(task, statuses.get(task.sessionId))} t={t} />)}
+        {(bot.tasks ?? []).filter(task => task.sessionId).map(task => <SessionRow key={task.id} sessionId={task.sessionId} selected={selected}
+          openSession={openSession} icon={IconChecklistOutlineRegular} label={task.title} state={taskStatus(task, statuses?.get?.(task.sessionId))} t={t} />)}
       </div>
     </div>
   </div>
 }
 
-export function BotTree({ t, wide, expandSidebar, useBots, useSessions, useWorkspaces, useSessionStatus, run, refresh, openSession }) {
-  const { phase, bots } = useBots(state => state)
+export function BotTree({ t, wide, expandSidebar, useBots, useSessions, useWorkspaces, useSessionStatus, run, refresh, openSession, readCatalogs }) {
+  const { phase, bots = [], mainBotIds = [], sections = [] } = useBots(state => state)
   const selected = useSessions(state => state.ids.find(id => state.byId[id]?.retainedBy.mainView > 0))
   const workspaces = useWorkspaces(state => state.items)
   const statuses = useSessionStatus(state => state)
   const [expanded, setExpanded] = useState(true)
   const [form, setForm] = useState()
+  const [deleteSectionTarget, setDeleteSectionTarget] = useState()
+  const [collapsedMap, setCollapsedMap] = useState({})
   const contentId = useId()
+  const { busy: cmdBusy, error: cmdError, dismissError, submit } = useBotCommand(run)
+
+  const visibleBots = useMemo(
+    () => bots.filter(bot => bot.sessionId && !bot.hidden),
+    [bots],
+  )
+  const sortedSections = useMemo(
+    () => [...sections].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
+    [sections],
+  )
+  const sectionIds = useMemo(
+    () => new Set(sortedSections.map(sec => sec.id)),
+    [sortedSections],
+  )
+  const ungroupedBots = useMemo(
+    () => visibleBots.filter(bot => !bot.sectionId || !sectionIds.has(bot.sectionId)),
+    [visibleBots, sectionIds],
+  )
+  const workspaceOptions = useMemo(
+    () => workspaces.map(workspace => ({ value: workspace.workspaceId, label: workspace.title })),
+    [workspaces],
+  )
+
   if (!wide) return <div className="omx-bot-rail">
     <IconButton size="sm" variant="ghost" aria-label={t('bots')} title={t('bots')} onClick={() => { setExpanded(true); expandSidebar() }}>
       <IconAgentPresetOutlineRegular size={16} />
     </IconButton>
   </div>
+
   const Chevron = expanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
   const ready = phase === 'ready'
+  const firstWorkspaceId = workspaces[0]?.workspaceId
+
+  function handleCreateDefaultMain() {
+    if (!firstWorkspaceId) return
+    void submit({
+      action: 'createBot',
+      name: t('defaultMainName'),
+      role: t('defaultMainRole'),
+      instructions: t('defaultMainInstructions'),
+      workspaceId: firstWorkspaceId,
+      main: true,
+    }, result => {
+      if (result?.sessionId) openSession(result.sessionId)
+    })
+  }
+
+  function toggleSection(sec, currentlyCollapsed) {
+    const nextCollapsed = !currentlyCollapsed
+    setCollapsedMap(prev => ({ ...prev, [sec.id]: nextCollapsed }))
+    void Promise.resolve(run({ action: 'saveSection', id: sec.id, collapsed: nextCollapsed })).catch(err => {
+      console.debug?.('omnimux-bots: section collapse fallback', err?.code ?? err?.message)
+    })
+  }
+
   return <section className="omx-bots-tree" aria-label={t('bots')}>
     <div className="omx-bot-line">
       <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(!expanded)}>
-        <Chevron size={12} aria-hidden="true" /><span>{t('bots')}</span>
+        <Chevron size={12} aria-hidden="true" />
+        <span className="omx-bot-row-name">{t('bots')}</span>
+        {visibleBots.length > 0 && <Badge size="sm" variant="neutral">{visibleBots.length}</Badge>}
       </button>
+      {ready && visibleBots.length > 0 && <IconButton variant="ghost" size="xs" title={t('createSection')} aria-label={t('createSection')}
+        onClick={() => { setExpanded(true); setForm({ kind: 'createSection' }) }}><IconProjectAddOutlineRegular size={14} /></IconButton>}
       <IconButton variant="ghost" size="xs" title={t('createBot')} aria-label={t('createBot')} disabled={!ready}
-        onClick={() => { setExpanded(true); setForm({}) }}><IconPlusOutlineRegular size={14} /></IconButton>
+        onClick={() => { setExpanded(true); setForm({ kind: 'createBot' }) }}><IconPlusOutlineRegular size={14} /></IconButton>
     </div>
+
     <div id={contentId} hidden={!expanded}>
       {phase === 'loading' && <p className="omx-bot-caption" role="status">{t('loading')}</p>}
       {phase === 'error' && <div className="omx-bot-line"><p className="omx-bot-caption" role="status">{t('unavailable')}</p>
         <Button size="xs" variant="ghost" onClick={refresh}>{t('retry')}</Button></div>}
-      {ready && !bots.length && <p className="omx-bot-caption">{t('empty')}</p>}
-      {bots.filter(bot => bot.sessionId).map(bot => <BotRow key={bot.id} bot={bot} selected={selected} t={t} statuses={statuses}
-        openSession={openSession} createTask={onCreated => setForm({ botId: bot.id, onCreated })} />)}
+
+      {ready && visibleBots.length === 0 && <div className="omx-bot-onboard-card">
+        <p className="omx-bot-onboard-desc">{t('emptyHint')}</p>
+        <div className="omx-bot-onboard-actions">
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!firstWorkspaceId || cmdBusy}
+            loading={cmdBusy}
+            onClick={handleCreateDefaultMain}
+          >
+            {t('createDefaultMain')}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={cmdBusy}
+            onClick={() => setForm({ kind: 'createBot' })}
+          >
+            {t('customCreate')}
+          </Button>
+        </div>
+        {!firstWorkspaceId && <p className="omx-bot-caption">{t('needWorkspace')}</p>}
+      </div>}
+
+      {sortedSections.map(sec => {
+        const secBots = visibleBots.filter(bot => bot.sectionId === sec.id)
+        const isCollapsed = collapsedMap[sec.id] ?? Boolean(sec.collapsed)
+        const SecChevron = isCollapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular
+        return <div key={sec.id} className="omx-bot-section-block">
+          <div className="omx-bot-section-head">
+            <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button"
+              className="omx-bot-section-toggle"
+              aria-expanded={!isCollapsed}
+              onClick={() => toggleSection(sec, isCollapsed)}
+            >
+              <SecChevron size={11} aria-hidden="true" />
+              {sec.color && <span className="omx-bot-section-dot" data-color={sec.color} aria-hidden="true" />}
+              <span className="omx-bot-row-name">{sec.name}</span>
+              <span className="omx-bot-section-count">{secBots.length}</span>
+            </button>
+            <div className="omx-bot-section-actions">
+              <IconButton size="xs" variant="ghost" aria-label={t('renameSection')} title={t('renameSection')}
+                onClick={() => setForm({ kind: 'renameSection', section: sec })}>
+                <IconEditOutline16 size={12} />
+              </IconButton>
+              <IconButton size="xs" variant="ghost" aria-label={t('deleteSection')} title={t('deleteSection')}
+                onClick={() => setDeleteSectionTarget(sec)}>
+                <IconTrashOutline16 size={12} />
+              </IconButton>
+            </div>
+          </div>
+          <div hidden={isCollapsed}>
+            {secBots.map(bot => <BotRow
+              key={bot.id}
+              bot={bot}
+              isMain={mainBotIds.includes(bot.id)}
+              selected={selected}
+              t={t}
+              statuses={statuses}
+              openSession={openSession}
+              createTask={onCreated => setForm({ kind: 'createTask', botId: bot.id, onCreated })}
+            />)}
+          </div>
+        </div>
+      })}
+
+      {sortedSections.length > 0 && ungroupedBots.length > 0 && (
+        <div className="omx-bot-ungrouped-label">{t('ungrouped')}</div>
+      )}
+
+      {ungroupedBots.map(bot => <BotRow
+        key={bot.id}
+        bot={bot}
+        isMain={mainBotIds.includes(bot.id)}
+        selected={selected}
+        t={t}
+        statuses={statuses}
+        openSession={openSession}
+        createTask={onCreated => setForm({ kind: 'createTask', botId: bot.id, onCreated })}
+      />)}
     </div>
-    {form && <CreateDialog target={form} t={t} run={run} onClose={() => setForm(undefined)}
-      workspaces={workspaces.map(workspace => ({ value: workspace.workspaceId, label: workspace.title }))}
+
+    <CommandError t={t} code={cmdError} dismiss={dismissError} />
+
+    {form?.kind === 'createBot' && <BotFormModal
+      open
+      mode="create"
+      hasAnyBot={bots.length > 0}
+      workspaces={workspaceOptions}
+      sections={sections}
+      readCatalogs={readCatalogs}
+      run={run}
+      t={t}
+      onClose={() => setForm(undefined)}
+      onSaved={result => {
+        setForm(undefined)
+        if (result?.sessionId) openSession(result.sessionId)
+      }}
+    />}
+
+    {form?.kind === 'createTask' && <CreateDialog
+      target={form}
+      t={t}
+      run={run}
+      onClose={() => setForm(undefined)}
       onCreated={({ sessionId }) => {
         form.onCreated?.()
         setForm(undefined)
         openSession(sessionId)
-      }} />}
+      }}
+    />}
+
+    {(form?.kind === 'createSection' || form?.kind === 'renameSection') && <SectionFormModal
+      open
+      mode={form.kind === 'renameSection' ? 'rename' : 'create'}
+      section={form.section}
+      run={run}
+      t={t}
+      onClose={() => setForm(undefined)}
+      onSaved={() => setForm(undefined)}
+    />}
+
+    {deleteSectionTarget && <ConfirmModal
+      open
+      onClose={() => setDeleteSectionTarget(undefined)}
+      title={t('deleteSectionTitle', { name: deleteSectionTarget.name })}
+      message={t('deleteSectionConfirm')}
+      confirmLabel={t('deleteSection')}
+      cancelLabel={t('cancel')}
+      confirmVariant="danger"
+      confirmLoading={cmdBusy}
+      onConfirm={() => {
+        void submit({ action: 'deleteSection', id: deleteSectionTarget.id }, () => {
+          setDeleteSectionTarget(undefined)
+        })
+      }}
+    />}
   </section>
 }
 

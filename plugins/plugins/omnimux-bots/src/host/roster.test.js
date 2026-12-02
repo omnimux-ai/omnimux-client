@@ -208,3 +208,25 @@ test('roster rejects private Bot overlapping existing workspaceId-only Bot', asy
     { code: 'conflict' },
   )
 })
+
+test('deleteBot does not invoke onBotDeleted if commitState throws', async t => {
+  const f = makeRosterFixture(t)
+  const mainBot = await f.roster.createBot({ name: 'Chief', workspaceId: 'ws-team' })
+  const worker = await f.roster.createBot({ name: 'Helper', workspaceId: 'ws-team' })
+  assert.ok(mainBot.id)
+
+  const deletedCallbacks = []
+  const failingRoster = createRosterService(f.ctx, {
+    getState: f.getState,
+    commitState: async () => { throw new Error('disk write failed') },
+    runtimeConfig: createRuntimeConfig(f.ctx, { getState: f.getState }),
+    getTeamDir: () => f.teamDir,
+    getDataRoots: () => [f.dshHome],
+    provisionSession: async () => {},
+    onBotDeleted: id => { deletedCallbacks.push(id) },
+    mintId: p => `${p}-fail`,
+  })
+
+  await assert.rejects(() => failingRoster.deleteBot(worker.id), { message: 'disk write failed' })
+  assert.deepEqual(deletedCallbacks, [])
+})
