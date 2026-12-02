@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { listInstalledProductPlugins } from '../builtin-plugins.js'
+import { resolveActiveProfileDirAsync, resolveRuntimeReleaseChannelAsync, listInstalledProductPlugins } from '../builtin-plugins.js'
 import { withDefaults } from '../config-store.js'
 import { apply } from '../host.js'
 import { handleApi, setActiveProfileContextProvider } from '../local-api.js'
@@ -260,42 +260,149 @@ test('handleApi installedPlugins returns 200 for active profile and explicit 500
   const errBody = JSON.parse(errRes.body) as { ok: boolean; error: string }
   assert.equal(errBody.ok, false)
   assert.ok(errBody.error.length > 0)
+
+  const emptyManifestDir = join(tempHome, 'empty-manifest-profile')
+  mkdirSync(emptyManifestDir, { recursive: true })
+  writeFileSync(join(emptyManifestDir, 'package.json'), JSON.stringify({ name: 'empty' }))
+  setActiveProfileContextProvider(() => ({ ctxProfileDir: emptyManifestDir, home: tempHome }))
+  const emptyErrRes = mockRes()
+  await handleApi(mockPostReq({ method: 'installedPlugins' }), emptyErrRes as unknown as ServerResponse, withDefaults({}))
+  assert.equal(emptyErrRes.statusCode, 500)
+
+  const badBundlesDir = join(tempHome, 'bad-bundles-profile')
+  mkdirSync(badBundlesDir, { recursive: true })
+  writeFileSync(join(badBundlesDir, 'package.json'), JSON.stringify({ name: 'bad-bundles', dsh: { profile: { bundles: 'invalid' } } }))
+  setActiveProfileContextProvider(() => ({ ctxProfileDir: badBundlesDir, home: tempHome }))
+  const badBundlesRes = mockRes()
+  await handleApi(mockPostReq({ method: 'installedPlugins' }), badBundlesRes as unknown as ServerResponse, withDefaults({}))
+  assert.equal(badBundlesRes.statusCode, 500)
 })
 
-test('host webServer guard rejects unauthorized installedPlugins requests with 401/503 and wires ctx.profileContext', async () => {
-  const routes = new Map<string, { handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void }>()
-  let capturedProfileDir: string | undefined
-  const ctx = {
-    webServer: {
-      register(route: { path: string; handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void }) {
-        routes.set(route.path, route)
-        return () => routes.delete(route.path)
-      },
+test('resolveActiveProfileDirAsync & resolveRuntimeReleaseChannelAsync isolate same-name profiles, ambient flags, corrupt markers, and prioritize cordis.root over env defaults', async (t) => {
+  const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-market-isolation-'))
+  t.after(() => rmSync(tempHome, { recursive: true, force: true }))
+
+  const homeOmnimuxMarker = join(tempHome, 'profiles', 'omnimux', 'node_modules', 'omnimux', 'src')
+  mkdirSync(homeOmnimuxMarker, { recursive: true })
+  writeFileSync(join(homeOmnimuxMarker, 'release-channel.json'), JSON.stringify({ channel: 'development' }))
+
+  const customSameNameProfile = join(tempHome, 'sandbox', 'omnimux')
+  mkdirSync(customSameNameProfile, { recursive: true })
+  writeFileSync(
+    join(customSameNameProfile, 'package.json'),
+    JSON.stringify({ name: 'custom-omnimux', dependencies: { omnimux: '0.1.8', 'omnimux-pibrowse': '0.1.0' } }),
+  )
+
+  const isolatedRes = await listInstalledProductPlugins(withDefaults({}), {
+    ctxProfileDir: customSameNameProfile,
+    home: tempHome,
+    pkgRoot: join(tempHome, 'elsewhere', 'omnimux-market'),
+    env: { OMNIMUX_RELEASE_CHANNEL: 'development' },
+  })
+  assert.equal(isolatedRes.releaseChannel, 'production')
+  assert.deepEqual(isolatedRes.items.map((it) => it.id), ['omnimux'])
+
+  const corruptProfile = join(tempHome, 'corrupt-marker-profile')
+  const validSnapshotMarker = join(corruptProfile, '.materialize-snapshots', 'plugins', 'omnimux', 'src')
+  const corruptNodeMarker = join(corruptProfile, 'node_modules', 'omnimux', 'src')
+  mkdirSync(validSnapshotMarker, { recursive: true })
+  mkdirSync(corruptNodeMarker, { recursive: true })
+  writeFileSync(join(validSnapshotMarker, 'release-channel.json'), JSON.stringify({ channel: 'development' }))
+  writeFileSync(join(corruptNodeMarker, 'release-channel.json'), '{not-valid-json')
+  assert.equal(await resolveRuntimeReleaseChannelAsync({ profileDir: corruptProfile, home: tempHome, env: {} }), 'production')
+
+  const rootProfileDir = join(tempHome, 'profiles', 'cordis-active')
+  mkdirSync(rootProfileDir, { recursive: true })
+  writeFileSync(join(rootProfileDir, 'package.json'), JSON.stringify({ name: 'cordis-active', dsh: { profile: { bundles: ['omnimux'] } } }))
+  const resolved = await resolveActiveProfileDirAsync({
+    rootBaseUrl: pathToFileURL(join(rootProfileDir, 'package.json')).href,
+    home: tempHome,
+    env: {
+      DSH_PROFILE_DIR: join(tempHome, 'profiles', 'env-override'),
+      OMNIMUX_PLUGIN_PROFILE: 'env-plugin',
+      DSH_DESKTOP_DEFAULT_PROFILE: 'desktop',
     },
-    get(name: string) {
-      if (name === 'connection') return { requestRejection: () => 401 }
-      if (name === 'profileContext') return { dir: '/tmp/profile-context-dir' }
-      return undefined
-    },
-    inject(deps: string[], fn: (c: unknown) => void) {
-      if (deps.length === 1 && deps[0] === 'webServer') fn(ctx)
-      if (deps.length === 1 && deps[0] === 'profileContext') {
-        capturedProfileDir = '/tmp/profile-context-dir'
-        fn({ profileContext: { dir: capturedProfileDir }, effect() {} })
-      }
-    },
-    effect() {},
-    tools: { register() {} },
-  }
-  try {
-    apply(ctx as never, withDefaults({}))
-    const route = routes.get('/omnimux-market')
-    assert.ok(route)
-    assert.equal(capturedProfileDir, '/tmp/profile-context-dir')
-    const res = mockRes()
-    await route.handler(mockPostReq({ method: 'installedPlugins' }), res as unknown as ServerResponse)
-    assert.equal(res.statusCode, 401)
-  } finally {
+  })
+  assert.equal(resolved, rootProfileDir)
+})
+
+test('host webServer guard rejects unauthorized requests and serves authorized installedPlugins from ctx.profileContext and cordis.root', async (t) => {
+  const tempHome = mkdtempSync(join(tmpdir(), 'omnimux-market-host-auth-'))
+  const prevEnvProfile = process.env.OMNIMUX_PLUGIN_PROFILE
+  const prevDefaultProfile = process.env.DSH_DESKTOP_DEFAULT_PROFILE
+  t.after(() => {
     setActiveProfileContextProvider(null)
+    if (prevEnvProfile === undefined) delete process.env.OMNIMUX_PLUGIN_PROFILE
+    else process.env.OMNIMUX_PLUGIN_PROFILE = prevEnvProfile
+    if (prevDefaultProfile === undefined) delete process.env.DSH_DESKTOP_DEFAULT_PROFILE
+    else process.env.DSH_DESKTOP_DEFAULT_PROFILE = prevDefaultProfile
+    rmSync(tempHome, { recursive: true, force: true })
+  })
+
+  const ctxProfile = join(tempHome, 'ctx-active-profile')
+  mkdirSync(ctxProfile, { recursive: true })
+  writeFileSync(
+    join(ctxProfile, 'package.json'),
+    JSON.stringify({ name: 'ctx-active', dsh: { profile: { bundles: ['omnimux', 'omnimux-clip'] } } }),
+  )
+  process.env.OMNIMUX_PLUGIN_PROFILE = 'wrong-env-profile'
+  process.env.DSH_DESKTOP_DEFAULT_PROFILE = 'wrong-default-profile'
+
+  const mount = (opts: { rejection: unknown; ctxDir?: string; rootBaseUrl?: string }) => {
+    const routes = new Map<string, { handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void }>()
+    const ctx: Record<PropertyKey, unknown> = {
+      webServer: {
+        register(route: { path: string; handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void }) {
+          routes.set(route.path, route)
+          return () => routes.delete(route.path)
+        },
+      },
+      get(name: string) {
+        if (name === 'connection') return { requestRejection: () => opts.rejection }
+        if (name === 'profileContext' && opts.ctxDir) return { dir: opts.ctxDir }
+        return undefined
+      },
+      inject(deps: string[], fn: (c: unknown) => void) {
+        if (deps.length === 1 && deps[0] === 'webServer') fn(ctx)
+        if (deps.length === 1 && deps[0] === 'profileContext' && opts.ctxDir) {
+          fn({ profileContext: { dir: opts.ctxDir }, effect() {} })
+        }
+      },
+      effect() {},
+      tools: { register() {} },
+    }
+    if (opts.rootBaseUrl) {
+      ctx[Symbol.for('cordis.root')] = { baseUrl: opts.rootBaseUrl }
+    }
+    apply(ctx as never, withDefaults({}))
+    return routes.get('/omnimux-market')!
   }
+
+  const deniedRoute = mount({ rejection: 401, ctxDir: ctxProfile })
+  const deniedRes = mockRes()
+  await deniedRoute.handler(mockPostReq({ method: 'installedPlugins' }), deniedRes as unknown as ServerResponse)
+  assert.equal(deniedRes.statusCode, 401)
+
+  const okCtxRoute = mount({ rejection: undefined, ctxDir: ctxProfile })
+  const okCtxRes = mockRes()
+  await okCtxRoute.handler(mockPostReq({ method: 'installedPlugins' }), okCtxRes as unknown as ServerResponse)
+  assert.equal(okCtxRes.statusCode, 200)
+  const ctxBody = JSON.parse(okCtxRes.body) as { ok: boolean; items: Array<{ id: string }> }
+  assert.deepEqual(ctxBody.items.map((it) => it.id).sort(), ['omnimux', 'omnimux-clip'])
+
+  const rootProfile = join(tempHome, 'cordis-root-profile')
+  mkdirSync(rootProfile, { recursive: true })
+  writeFileSync(
+    join(rootProfile, 'package.json'),
+    JSON.stringify({ name: 'root-profile', dsh: { profile: { bundles: ['omnimux-market', 'omnimux-viewer'] } } }),
+  )
+  const okRootRoute = mount({
+    rejection: undefined,
+    rootBaseUrl: pathToFileURL(join(rootProfile, 'package.json')).href,
+  })
+  const okRootRes = mockRes()
+  await okRootRoute.handler(mockPostReq({ method: 'installedPlugins' }), okRootRes as unknown as ServerResponse)
+  assert.equal(okRootRes.statusCode, 200)
+  const rootBody = JSON.parse(okRootRes.body) as { ok: boolean; items: Array<{ id: string }> }
+  assert.deepEqual(rootBody.items.map((it) => it.id).sort(), ['omnimux-market', 'omnimux-viewer'])
 })

@@ -263,33 +263,37 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     assert.equal(collectNodes(loadingTree, (n) => n.props?.className?.includes('is-skeleton')).length, 6)
 
     let retried = 0
+    const ForwardButton = React.forwardRef((props, ref) => h('button', { ...props, ref, 'data-forward-ref': 'true' }))
     const errTree = PluginsColumnTab({
       searchQuery: '',
       tr,
       isEn: false,
       pluginsStatus: 'error',
       pluginsError: 'manifest missing',
-      installedPlugins: null,
+      installedPlugins: [OMNIMUX_PLUGINS_CATALOG[0]],
+      Button: ForwardButton,
       onRetryPlugins: () => { retried += 1 },
     })
+    assert.equal(errTree.props?.role, 'alert', 'error state must still display alert even if prior installedPlugins exist')
     const retryBtn = collectNodes(errTree, (n) => n.props?.className?.includes('sh-plugins-error-retry'))[0]
     assert.ok(retryBtn, 'error view must expose Retry button')
+    assert.equal(retryBtn.type, ForwardButton, 'forwardRef Button component must not fall back to plain DOM button')
     retryBtn.props.onClick()
     assert.equal(retried, 1)
   })
 
   it('M-03b: SkillPlaza drives PluginsColumnTab from api(installedPlugins) and recovers via Retry button', async () => {
     const apiCalls = []
-    let failFirstPluginsCall = true
+    let pluginsCallSeq = 0
     const { OMNIMUX_PLUGINS_CATALOG } = loadClientModule('./plugins-column.js', {
       modules: { './boot.js': { h } },
     })
     const apiMock = async (method, payload, opts) => {
       apiCalls.push({ method, payload, opts })
       if (method === 'installedPlugins') {
-        if (failFirstPluginsCall) {
-          failFirstPluginsCall = false
-          throw new Error('profile manifest unreadable')
+        pluginsCallSeq += 1
+        if (pluginsCallSeq === 2) {
+          throw new Error('profile manifest unreadable on reload')
         }
         return { ok: true, releaseChannel: 'development', profileName: 'omnimux', items: OMNIMUX_PLUGINS_CATALOG }
       }
@@ -336,7 +340,7 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
       return callbackSlots.get(i).fn
     }
     const useRef = (init) => ({ current: init })
-    const MockButton = (props) => h('button', { ...props, 'data-boot-button': 'true' })
+    const MockButton = React.forwardRef((props, ref) => h('button', { ...props, ref, 'data-boot-button': 'true' }))
 
     const { SkillPlaza } = loadClientModule('./skill-plaza.js', {
       modules: {
@@ -384,27 +388,40 @@ describe('PR 2A Layer 3: omnimux-market UX overhaul regressions', () => {
     }
 
     const initialTree = await renderAndFlush()
+    const discoverTabBtn = collectNodes(
+      initialTree,
+      (n) => n.type === 'button' && n.props?.className?.split(' ').includes('nav-tab') && collectNodes(n, (c) => c.type === 'span' && c.children?.includes('Skill')).length > 0,
+    )[0]
     const pluginsTabBtn = collectNodes(
       initialTree,
       (n) => n.type === 'button' && n.props?.className?.split(' ').includes('nav-tab') && collectNodes(n, (c) => c.type === 'span' && c.children?.includes('插件专栏')).length > 0,
     )[0]
-    assert.ok(pluginsTabBtn, 'SkillPlaza nav bar must include 插件专栏 tab button')
+    assert.ok(discoverTabBtn && pluginsTabBtn, 'SkillPlaza nav bar must include Skill and 插件专栏 tab buttons')
 
+    pluginsTabBtn.props.onClick()
+    const firstSuccessTree = await renderAndFlush()
+    assert.equal(collectNodes(firstSuccessTree, (n) => n.props?.className?.includes('sh-plugin-card')).length, 16)
+
+    // Switch back to Skill tab then re-enter Plugins tab -> reload fails -> alert + Retry must replace stale cards
+    discoverTabBtn.props.onClick()
+    await renderAndFlush()
     pluginsTabBtn.props.onClick()
     const errorTree = await renderAndFlush()
     const errAlert = collectNodes(errorTree, (n) => n.props?.className === 'sh-plugins-error-container')[0]
-    assert.ok(errAlert, 'failed installedPlugins fetch must render error container')
+    assert.ok(errAlert, 'failed installedPlugins reload must render error container')
+    assert.equal(collectNodes(errorTree, (n) => n.props?.className?.includes('sh-plugin-card')).length, 0)
     const retryBtn = collectNodes(errorTree, (n) => n.props?.className === 'sh-plugins-error-retry')[0]
     assert.ok(retryBtn, 'failed installedPlugins fetch must render Retry button')
-    assert.equal(retryBtn.props?.['data-boot-button'], 'true', 'SkillPlaza must pass Boot Button component through tabContentOpts')
+    assert.equal(retryBtn.type, MockButton, 'SkillPlaza must pass forwardRef Boot Button through tabContentOpts')
 
     retryBtn.props.onClick()
     const recoveredTree = await renderAndFlush()
     const pluginCalls = apiCalls.filter((c) => c.method === 'installedPlugins')
-    assert.equal(pluginCalls.length, 2)
+    assert.equal(pluginCalls.length, 3)
     assert.equal(pluginCalls[0].payload, undefined)
-    assert.equal(pluginCalls[1].payload?.refresh, true)
-    assert.equal(pluginCalls[1].opts?.skipCache, true)
+    assert.equal(pluginCalls[1].payload, undefined)
+    assert.equal(pluginCalls[2].payload?.refresh, true)
+    assert.equal(pluginCalls[2].opts?.skipCache, true)
     const cards = collectNodes(recoveredTree, (n) => n.props?.className?.includes('sh-plugin-card'))
     assert.equal(cards.length, 16)
     const badges = collectNodes(recoveredTree, (n) => n.props?.className?.includes('sh-tag')).map((n) => n.children[0])

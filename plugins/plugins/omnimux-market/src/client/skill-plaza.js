@@ -437,6 +437,10 @@
               state.setPluginsStatus("ready");
               return;
             }
+            state.setInstalledPlugins(null);
+            if (typeof state.setPluginsReleaseChannel === "function") {
+              state.setPluginsReleaseChannel("");
+            }
             state.setPluginsError("无效的插件清单响应");
             state.setPluginsStatus("error");
           })
@@ -444,6 +448,10 @@
             if (cancelled) return;
             const message = err instanceof Error ? err.message : String(err || "无法加载已安装插件列表");
             console.warn(`[omnimux-market] installedPlugins failed: ${message}`);
+            state.setInstalledPlugins(null);
+            if (typeof state.setPluginsReleaseChannel === "function") {
+              state.setPluginsReleaseChannel("");
+            }
             state.setPluginsError(message);
             state.setPluginsStatus("error");
           });

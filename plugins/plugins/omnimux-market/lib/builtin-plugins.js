@@ -50,6 +50,10 @@ export async function resolveActiveProfileDirAsync(options = {}) {
     if (typeof options.ctxProfileDir === 'string' && options.ctxProfileDir.trim() !== '') {
         return options.ctxProfileDir.trim();
     }
+    const fromRoot = profileDirFromRootBaseUrl(options.rootBaseUrl);
+    if (fromRoot && (await hasProfileManifest(fromRoot))) {
+        return fromRoot;
+    }
     const env = options.env ?? process.env;
     if (typeof env.DSH_PROFILE_DIR === 'string' && env.DSH_PROFILE_DIR.trim() !== '') {
         return env.DSH_PROFILE_DIR.trim();
@@ -60,10 +64,6 @@ export async function resolveActiveProfileDirAsync(options = {}) {
     }
     if (typeof env.DSH_DESKTOP_DEFAULT_PROFILE === 'string' && env.DSH_DESKTOP_DEFAULT_PROFILE.trim() !== '') {
         return join(home, 'profiles', env.DSH_DESKTOP_DEFAULT_PROFILE.trim());
-    }
-    const fromRoot = profileDirFromRootBaseUrl(options.rootBaseUrl);
-    if (fromRoot && (await hasProfileManifest(fromRoot))) {
-        return fromRoot;
     }
     const pkgRoot = options.pkgRoot ?? defaultPackageRoot();
     if (pkgRoot && !isAsarPath(pkgRoot) && basename(dirname(pkgRoot)) === 'node_modules') {
@@ -121,7 +121,7 @@ export async function resolveRuntimeReleaseChannelAsync(options = {}) {
         candidates.push(join(options.profileDir, '.materialize-snapshots', 'plugins', 'omnimux', 'src', 'release-channel.json'));
         candidates.push(join(options.profileDir, 'node_modules', 'omnimux', 'src', 'release-channel.json'));
     }
-    if (!options.profileDir || basename(options.profileDir) === 'omnimux') {
+    if (!options.profileDir || resolve(options.profileDir) === resolve(home, 'profiles', 'omnimux')) {
         candidates.push(join(home, 'profiles', 'omnimux', '.materialize-snapshots', 'plugins', 'omnimux', 'src', 'release-channel.json'));
         candidates.push(join(home, 'profiles', 'omnimux', 'node_modules', 'omnimux', 'src', 'release-channel.json'));
     }
@@ -133,7 +133,7 @@ export async function resolveRuntimeReleaseChannelAsync(options = {}) {
         if (channel === 'development')
             sawDev = true;
     }
-    if (sawDev || options.releaseChannel === 'development' || env.OMNIMUX_RELEASE_CHANNEL === 'development') {
+    if (sawDev || (!options.profileDir && (options.releaseChannel === 'development' || env.OMNIMUX_RELEASE_CHANNEL === 'development'))) {
         return 'development';
     }
     return 'production';
@@ -159,22 +159,44 @@ async function readInstalledPackageVersionAsync(profileDir, id) {
     }
     return null;
 }
+function isPlainObject(value) {
+    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
 function collectInstalledIds(manifest) {
-    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    if (!isPlainObject(manifest)) {
         throw new Error('Invalid profile package manifest');
     }
-    const record = manifest;
+    const hasDsh = Object.hasOwn(manifest, 'dsh') && manifest.dsh !== undefined;
+    if (hasDsh && !isPlainObject(manifest.dsh)) {
+        throw new Error('Invalid profile manifest: dsh must be an object');
+    }
+    const dshObj = hasDsh ? manifest.dsh : undefined;
+    const hasProfile = Boolean(dshObj && Object.hasOwn(dshObj, 'profile') && dshObj.profile !== undefined);
+    if (hasProfile && !isPlainObject(dshObj.profile)) {
+        throw new Error('Invalid profile manifest: dsh.profile must be an object');
+    }
+    const profileObj = hasProfile ? dshObj.profile : undefined;
+    const hasBundles = Boolean(profileObj && Object.hasOwn(profileObj, 'bundles') && profileObj.bundles !== undefined);
+    if (hasBundles && !Array.isArray(profileObj.bundles)) {
+        throw new Error('Invalid profile manifest: dsh.profile.bundles must be an array');
+    }
+    const hasDeps = Object.hasOwn(manifest, 'dependencies') && manifest.dependencies !== undefined;
+    if (hasDeps && !isPlainObject(manifest.dependencies)) {
+        throw new Error('Invalid profile manifest: dependencies must be an object');
+    }
+    if (!hasBundles && !hasDeps) {
+        throw new Error('Invalid profile manifest: missing dsh.profile.bundles and dependencies');
+    }
     const installedIds = new Set();
-    const bundles = record.dsh?.profile?.bundles;
-    if (Array.isArray(bundles)) {
-        for (const bundleId of bundles) {
+    if (hasBundles) {
+        for (const bundleId of profileObj.bundles) {
             if (typeof bundleId === 'string' && bundleId.trim() !== '') {
                 installedIds.add(bundleId.trim());
             }
         }
     }
-    if (record.dependencies && typeof record.dependencies === 'object' && !Array.isArray(record.dependencies)) {
-        for (const [depName, spec] of Object.entries(record.dependencies)) {
+    if (hasDeps) {
+        for (const [depName, spec] of Object.entries(manifest.dependencies)) {
             if (typeof spec === 'string' && spec.trim() !== '') {
                 installedIds.add(depName);
             }

@@ -87,16 +87,16 @@ test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄�
     absWorkingDir: marketRoot,
     stdin: {
       contents: `
-        import { createElement } from 'react';
+        import { createElement, forwardRef } from 'react';
         import { createRoot } from 'react-dom/client';
         import { flushSync } from 'react-dom';
         import { PluginsColumnTab } from './plugins-column.js';
 
         window.__probeReactCreate = createElement;
-        window.__probeButton = ({ children, ...rest }) => {
+        window.__probeButton = forwardRef(({ children, ...rest }, ref) => {
           const { size: _s, variant: _v, ...domProps } = rest || {};
-          return createElement('button', { type: 'button', ...domProps }, children);
-        };
+          return createElement('button', { type: 'button', ref, 'data-forward-ref': 'true', ...domProps }, children);
+        });
         const container = document.getElementById('probe-stage');
         const root = createRoot(container);
         window.__probeRenderPluginsColumn = (props) => {
@@ -219,11 +219,12 @@ test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄�
         isEn: false,
         pluginsStatus: 'error',
         pluginsError: '读取失败',
-        installedPlugins: null,
+        installedPlugins: window.__PROBE_DEV_CATALOG,
         Button: window.__probeButton,
         onRetryPlugins: () => { retried += 1 },
       })
       const retryBtn = stage.querySelector('.sh-plugins-error-retry')
+      const retryUsedForwardRef = retryBtn?.getAttribute('data-forward-ref') === 'true'
       const errRole = stage.querySelector('.sh-plugins-error-container')?.getAttribute('role')
       retryBtn?.click()
 
@@ -243,6 +244,7 @@ test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄�
         skeletonCount: skeletonRects.length,
         skeletonMinHeight: Math.min(...skeletonRects),
         errRole,
+        retryUsedForwardRef,
         retried,
       }
     },
@@ -265,5 +267,6 @@ test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄�
   assert.equal(metrics.skeletonCount, 6)
   assert.ok(metrics.skeletonMinHeight >= 50)
   assert.equal(metrics.errRole, 'alert')
+  assert.equal(metrics.retryUsedForwardRef, true)
   assert.equal(metrics.retried, 1)
 })

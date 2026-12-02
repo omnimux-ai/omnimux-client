@@ -223,6 +223,10 @@ function renderSkeletonCards() {
   );
 }
 
+function isRenderableComponent(comp) {
+  return typeof comp === "function" || (Boolean(comp) && typeof comp === "object" && "$$typeof" in comp);
+}
+
 function PluginsColumnTab(opts = {}) {
   const {
     searchQuery = "",
@@ -238,10 +242,10 @@ function PluginsColumnTab(opts = {}) {
     return renderSkeletonCards();
   }
 
-  if (pluginsStatus === "error" && !Array.isArray(installedPlugins)) {
+  if (pluginsStatus === "error") {
     const errText = pluginsError || translateSafe(tr, "pluginsColumn.loadError", isEn ? "Failed to load installed plugins" : "无法加载已安装插件列表");
     const retryText = translateSafe(tr, "pluginsColumn.retry", isEn ? "Retry" : "重试");
-    const btn = typeof opts.Button === "function" ? opts.Button : "button";
+    const btn = isRenderableComponent(opts.Button) ? opts.Button : "button";
     const retryProps = btn === "button"
       ? { type: "button", className: "sh-plugins-error-retry", onClick: onRetryPlugins }
       : { size: "sm", variant: "outline", className: "sh-plugins-error-retry", onClick: onRetryPlugins };
