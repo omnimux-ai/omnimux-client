@@ -32,6 +32,7 @@ export function createRosterService(ctx, {
   provisionSession,
   deliverMessage,
   mintId,
+  onBotStopped,
   onBotDeleted,
   warn = (msg, err) => ctx.logger?.warn?.(msg, err),
 } = {}) {
@@ -588,7 +589,7 @@ export function createRosterService(ctx, {
       if (!task) throw new BotError('not-found', `Task "${taskId}" not found for ${bot.name}.`)
       targets = [task.sessionId]
     } else {
-      const activeTaskSessions = (bot.tasks ?? []).filter(t => t.status !== 'done').map(t => t.sessionId)
+      const activeTaskSessions = (bot.tasks ?? []).filter(t => t.status !== 'done' && t.status !== 'failed' && t.status !== 'stopped').map(t => t.sessionId)
       targets = [...new Set([bot.sessionId, ...activeTaskSessions].filter(Boolean))]
     }
 
@@ -610,14 +611,15 @@ export function createRosterService(ctx, {
     const latestState = getState()
     const latestBot = findBot(latestState, bot.id)
     const now = Date.now()
+    const cleanReason = String(reason ?? '').trim() || 'Stopped by request.'
     const updatedBot = taskId
       ? {
           ...latestBot,
-          tasks: (latestBot.tasks ?? []).map(t => (t.id === taskId ? { ...t, status: 'done', updatedAt: now } : t)),
+          tasks: (latestBot.tasks ?? []).map(t => (t.id === taskId ? { ...t, status: 'stopped', endedAt: now, updatedAt: now, error: cleanReason } : t)),
         }
       : {
           ...latestBot,
-          tasks: (latestBot.tasks ?? []).map(t => (t.status !== 'done' ? { ...t, status: 'done', updatedAt: now } : t)),
+          tasks: (latestBot.tasks ?? []).map(t => (t.status !== 'done' && t.status !== 'failed' && t.status !== 'stopped' ? { ...t, status: 'stopped', endedAt: now, updatedAt: now, error: cleanReason } : t)),
         }
 
     await commitState({
@@ -625,11 +627,19 @@ export function createRosterService(ctx, {
       bots: { ...latestState.bots, [latestBot.id]: updatedBot },
     })
 
+    await onBotStopped?.(latestBot.id, {
+      taskId,
+      reason: cleanReason,
+      actorId,
+      stoppedSessionIds: targets,
+      bot: latestBot,
+    })
+
     return {
       botId: latestBot.id,
       name: latestBot.name,
       stoppedSessionIds: targets,
-      reason: String(reason ?? '').trim() || 'Stopped by request.',
+      reason: cleanReason,
     }
   }
 
@@ -689,7 +699,7 @@ export function createRosterService(ctx, {
       privateArchives: nextArchives,
     })
 
-    onBotDeleted?.(botId)
+    onBotDeleted?.(botId, { bot: latestBot, sessionIds })
 
     for (const sid of sessionIds) {
       await ctx.workspaceRegistry?.archiveSession?.(sid, { stopActivity: true }).catch(() => {})

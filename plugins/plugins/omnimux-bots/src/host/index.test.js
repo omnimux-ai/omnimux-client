@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { createBotRuntime } from './index.js'
 import { apply } from '../index.js'
 
 function fixture() {
+  const dshHome = mkdtempSync(join(tmpdir(), 'omx-bots-idx-'))
   const state = {
+    dshHome,
     saved: undefined, controllers: new Map(), live: new Map(), persisted: new Map(),
-    calls: [], handlers: new Map(), leases: 0, opens: 0, closes: 0,
+    calls: [], handlers: new Map(), rootTools: new Map(), leases: 0, opens: 0, closes: 0,
   }
   const directory = '/fixture/project'
   const workspace = { path: directory, status: async () => 'ok' }
@@ -45,7 +50,18 @@ function fixture() {
     session.events.push(event)
   }
   const ctx = {
+    get(name) {
+      if (name === 'dshHome') return dshHome
+      return undefined
+    },
     logger: { warn(message) { assert.fail(message) } },
+    tools: {
+      register(definition, options) {
+        assert.ok(!state.rootTools.has(definition.name), `Duplicate root tool: ${definition.name}`)
+        state.rootTools.set(definition.name, { definition, options })
+        return () => state.rootTools.delete(definition.name)
+      },
+    },
     on(event, listener) {
       const listeners = state.handlers.get(event) ?? new Set()
       state.handlers.set(event, listeners)
@@ -107,7 +123,7 @@ function fixture() {
         const { sessionId, cwd } = input
         assert.equal(input.workspaceId, undefined)
         assert.equal(cwd, directory)
-        assert.ok(Object.values(state.saved.operations).some(op => op.sessionId === sessionId && op.stage === 'provisioning'))
+        assert.ok(state.allowDirectProvision || Object.values(state.saved.operations).some(op => op.sessionId === sessionId && op.stage === 'provisioning'))
         assert.ok(!state.persisted.has(sessionId))
         state.calls.push(['create', sessionId])
         if (state.replaceIdentity) return { sessionId: 'other-native-session' }
@@ -170,13 +186,15 @@ const message = (target, requestId) => ({
 })
 
 async function makeRuntime(t, model = fixture()) {
+  t.after(() => rmSync(model.state.dshHome, { recursive: true, force: true }))
   const runtime = await createBotRuntime(model.ctx)
   t.after(() => runtime.close())
   return { ...model, runtime }
 }
 
-test('the Host entry rejects a same-version DSH build with a different Session append implementation', async () => {
+test('the Host entry rejects a same-version DSH build with a different Session append implementation', async t => {
   const { ctx, state } = fixture()
+  t.after(() => rmSync(state.dshHome, { recursive: true, force: true }))
   ctx.clientModules = { graph: () => ({ release: { version: '0.2.3-alpha.2', commit: 'ffe65ce' } }) }
   await assert.rejects(apply(ctx), /requires DSH 0\.2\.3-alpha\.2 \(4b399c3\)/u)
   assert.equal(state.opens, 0)
@@ -527,28 +545,34 @@ test('a client disconnect after admission starts cannot cancel work or duplicate
 
 test('a Bot start-task tool is scoped, authority-bound, idempotent, and disposed on close', async t => {
   const { state, runtime } = await makeRuntime(t)
+  state.allowDirectProvision = true
   const foreground = await runtime.run(newBot)
   const agent = state.controllers.get(foreground.sessionId)
   const [prompt] = agent.prompts
   assert.match(prompt.text({ session: agent.session }), /内容运营/u)
   assert.equal(prompt.text({ session: { header: { id: agent.id } } }), '')
-  const { definition, options } = agent.tools.get('omnimux_bot_start_task')
+  const { definition, options } = state.rootTools.get('omnimux_bot_start_task')
   assert.equal(options.when({ agent }), true)
   assert.equal(options.when({ agent: { id: agent.id } }), false)
+  assert.equal(options.when({ agent: { id: 'unrelated-session' } }), false)
   const args = { title: '镜头交接', brief: '汇总两版开场' }
   const exec = { agent, callId: 'first-tool-call', signal: new AbortController().signal }
   await assert.rejects(definition.execute(args, { ...exec, agent: undefined }), { code: 'stale' })
   const first = await definition.execute(args, exec)
-  assert.deepEqual(await definition.execute(args, exec), first)
-  assert.equal(first.botId, foreground.botId)
-  const taskAgent = state.controllers.get(first.sessionId)
-  assert.deepEqual([...taskAgent.tools.keys()], [])
+  assert.equal(typeof first, 'string')
+  assert.match(first, /镜头交接/u)
+  assert.equal(await definition.execute(args, exec), first)
+  const tasks = runtime.snapshot().tasks.filter(task => task.botId === foreground.botId)
+  assert.equal(tasks.length, 1)
+  const task = tasks[0]
+  const taskAgent = state.controllers.get(task.sessionId)
+  assert.equal(options.when({ agent: taskAgent }), false)
   assert.match([...taskAgent.prompts][0].text({ session: taskAgent.session }), /镜头交接/u)
   assert.equal(state.calls.filter(([kind]) => kind === 'prompt').length, 1)
-  await assert.rejects(runtime.run(newTask(first.botId, { requestId: 'tool:reserved' })), { code: 'invalid' })
+  await assert.rejects(runtime.run(newTask(foreground.botId, { requestId: 'tool:reserved' })), { code: 'invalid' })
   await runtime.close()
   assert.equal(state.closes, 1)
-  assert.equal(agent.tools.size, 0)
+  assert.equal(state.rootTools.size, 0)
   assert.equal(taskAgent.prompts.size, 0)
   for (const handlers of state.handlers.values()) assert.equal(handlers.size, 0)
 })

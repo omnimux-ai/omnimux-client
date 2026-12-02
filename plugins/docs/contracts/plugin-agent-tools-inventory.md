@@ -401,7 +401,16 @@ superseded_by: null
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 为当前 Bot 创建独立任务会话，向该会话投递任务说明 | Bots → 新建任务 / `POST /omnimux/bots` 的 `createTask` | `omnimux_bot_start_task` | L1 | `Implemented` | 否 |
+| 仅主对话可用：发起或分叉当前 Bot 的后台任务（≤60% 上下文且同目录自动分叉，支持额外 `workdir` 审批），完成后自动回报 | Bots → 新建后台任务 / `POST /omnimux/bots` (`createTask`) | `omnimux_bot_start_task` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 仅主对话可用：向运行中或已结束的后台任务继续投递指令（保留活跃子进程） | 后台任务面板 → 继续发送 / `POST /omnimux/bots/tasks/:taskId/send` | `omnimux_bot_task_send` | L1 | `Implemented` | 否 |
+| 仅主对话可用：停止指定后台任务、清理待决审批与子进程并唤醒等待父任务 | 后台任务面板 → 停止任务 / `POST /omnimux/bots/tasks/:taskId/stop` | `omnimux_bot_task_stop` | L1 | `Implemented` | 否 |
+| 仅主对话可用：列出当前 Bot 的后台任务状态、目录与 workId | 后台任务列表 / `GET /omnimux/bots/tasks` | `omnimux_bot_task_list` | L2 | `Implemented` | 否 |
+| 仅主对话可用：分页读取后台任务最新回复或持久化任务报告 | 后台任务详情 → 读取报告 / `GET /omnimux/bots/tasks/:taskId/report` | `omnimux_bot_task_read` | L2 | `Implemented` | 否 |
+| 向目标非隐私 Bot 委派 1v1 协作任务并注册等待屏障（含 `request_id` 幂等与环路拒绝） | 调度视图 → 1v1 委派 / `coordination.sqlite` | `omnimux_bot_delegate` | L1 | `Implemented` | 否 |
+| 在被委派工作回合中向发起方追问澄清并让出当前回合等待答复 | 调度视图 → 等待追问 / `coordination.sqlite` | `omnimux_bot_ask_back` | L1 | `Implemented` | 否 |
+| 回答正在等待追问的协作任务并重新唤醒目标工作入队 | 调度视图 → 回复追问 / `coordination.sqlite` | `omnimux_bot_answer_work` | L1 | `Implemented` | 否 |
+| 取消正在执行或等待中的协作委派链并在必要时通知等待方 | 调度视图 → 取消协作 / `POST /omnimux/bots/works/:workId/cancel` | `omnimux_bot_cancel_work` | L1 | `Implemented` | 否 |
+| 向团队成员投递零唤醒静默便签（仅在目标下次真实唤醒首步附带） | 调度视图 → 静默便签 / `coordination.sqlite` | `omnimux_bot_note` | L1 | `Implemented` | 否 |
 | 列出团队全部 Bot（隐私 Bot 对他人脱敏占位）、实时状态、分组与可见群聊 | Bots 列表 / `GET /omnimux/bots/state` | `omnimux_bot_list` | L2 | `Implemented` | 否 |
 | 仅主 Bot 可用：创建新 Bot（名称、角色、指令、可选模型/思考强度、目录与开场简报） | 新建 Bot / `POST /omnimux/bots/bots` | `omnimux_bot_create` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、指令、模型、思考强度与目录 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |

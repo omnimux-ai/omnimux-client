@@ -1,0 +1,584 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync, readdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+export const BOTS_SOURCE_KIND = 'omnimux-bots'
+
+const INTERRUPTED_TOOL_ERROR_CODES = new Set(['TOOL_OUTCOME_UNKNOWN', 'TOOL_NOT_STARTED'])
+const CONTEXT_ONLY_KINDS = new Set([
+  'working-directory',
+  'runtime-context',
+  'time-context',
+  'ds-bot-time-context',
+  'bot-memory',
+  'skill-catalog',
+  'compact-checkpoint',
+])
+
+export function textOf(content) {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .filter(part => part && part.type === 'text' && typeof part.text === 'string')
+    .map(part => part.text)
+    .join('')
+}
+
+export function headOf(text, limit = 2000) {
+  const str = String(text ?? '')
+  return str.length <= limit ? str : str.slice(0, limit)
+}
+
+export function isContextOnlySource(source) {
+  if (!source || typeof source !== 'object') return false
+  if (source.silent === true) return true
+  if (source.form === 'snapshot') return true
+  if (CONTEXT_ONLY_KINDS.has(source.kind)) return true
+  if (source.kind === BOTS_SOURCE_KIND && ['note', 'cancelled', 'stopped', 'task-handoff'].includes(source.role)) {
+    return true
+  }
+  return false
+}
+
+export function isWakingMessage(msg) {
+  const src = msg?.source
+  if (src === undefined || src === null) return true
+  return !isContextOnlySource(src)
+}
+
+export function createBotUserMessage({ text, content, source } = {}) {
+  const parts = Array.isArray(content) && content.length > 0
+    ? content
+    : [{ type: 'text', text: String(text ?? '') }]
+  const rawKind = typeof source?.kind === 'string' && source.kind.trim() !== '' && source.kind !== 'plugin'
+    ? source.kind
+    : BOTS_SOURCE_KIND
+  const frozenSource = Object.freeze({
+    ...(source ?? {}),
+    kind: rawKind,
+  })
+  return Object.freeze({
+    id: randomUUID(),
+    role: 'user',
+    content: Object.freeze(parts.map(p => (p && typeof p === 'object' ? Object.freeze({ ...p }) : p))),
+    source: frozenSource,
+  })
+}
+
+const matchesIdempotency = (source, key) => {
+  if (!source || typeof key !== 'string' || key === '') return false
+  return source.idempotencyKey === key || source.rpcId === key || source.exchangeId === key
+}
+
+export const isNotFoundSessionError = (error) => (
+  error?.code === 'session/not-found'
+  || error?.code === 'SESSION_QUERY_SESSION_NOT_FOUND'
+  || error?.name === 'WorkspaceUnknownSessionError'
+  || error?.name === 'SessionPersistenceNotFoundError'
+)
+
+export const isCorruptSessionError = (error) => (
+  error?.code === 'SESSION_QUERY_CORRUPT_SESSION'
+  || error?.code === 'session/log_unreadable'
+  || error?.code === 'EACCES'
+  || error?.code === 'EPERM'
+  || error?.name === 'SessionPersistenceCorruptionError'
+)
+
+/**
+ * Pure D2 delivery status inspector over a session's event log (+ optional live inbox).
+ * Matches DSH 0.2.3-alpha.2 event schema:
+ * - `agent/inbox/spliced`: `{ target: 'next-step' | 'next-turn' | 'note', start, removedCount, inserted, outcome }`
+ * - `session/end-seed`: `{ inherited: true }` clears inherited `note` queue across fork boundary
+ * - `tool/result`: `data.message.source.callId` and `data.error?.code`
+ */
+export function inspectDeliveryStatusFromEvents(events, query, options = {}) {
+  const inheritedCount = Number.isInteger(options.inheritedEventCount) && options.inheritedEventCount > 0
+    ? options.inheritedEventCount
+    : 0
+  const liveStatus = options.liveStatus
+  const liveInbox = options.liveInbox
+  const wantedKey = typeof query?.idempotencyKey === 'string' && query.idempotencyKey !== '' ? query.idempotencyKey : undefined
+  const wantedTurn = Number.isInteger(query?.turn) ? query.turn : undefined
+  const allEvents = Array.isArray(events) ? events : []
+
+  const findInLiveInbox = () => {
+    if (!wantedKey || !liveInbox) return undefined
+    for (const bucket of [liveInbox.nextStep, liveInbox.nextTurn, liveInbox.notes, liveInbox.note]) {
+      for (const msg of Array.isArray(bucket) ? bucket : []) {
+        if (matchesIdempotency(msg?.source, wantedKey)) return msg
+      }
+    }
+    return undefined
+  }
+
+  const queues = {
+    'next-step': [],
+    'next-turn': [],
+    note: [],
+  }
+
+  let matchedMessageId
+  let state = 'not_found'
+  let consumed = false
+  let targetTurn = wantedTurn
+  let currentTurn
+  let currentTurnStartSeq
+  let currentAssistantTexts = []
+  let currentToolCalls = 0
+  let openTools = new Map()
+  let explicitInterruptedTools = []
+  let boundTurnSummary
+
+  const collectInterruptedTools = () => [...explicitInterruptedTools, ...openTools.values()]
+
+  const finalizeBoundTurn = (reason, endSeq) => {
+    const kind = reason?.kind
+    const interruptedTools = collectInterruptedTools()
+    const assistantText = currentAssistantTexts.join('\n\n').trim() || undefined
+    if (kind === 'completed' || kind === 'yielded' || kind === 'max-tokens') {
+      boundTurnSummary = {
+        status: 'completed',
+        consumed,
+        ...(matchedMessageId !== undefined ? { messageId: matchedMessageId } : {}),
+        ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
+        turn: currentTurn,
+        turnStartSeq: currentTurnStartSeq,
+        turnEndSeq: endSeq,
+        turnEndKind: kind,
+        yielded: kind === 'yielded',
+        ...(kind === 'yielded' && reason?.reason ? { yieldReason: reason.reason } : {}),
+        ...(assistantText !== undefined ? { assistantText } : {}),
+        toolCalls: currentToolCalls,
+        interruptedTools,
+      }
+    } else if (kind === 'error' || kind === 'blocked') {
+      boundTurnSummary = {
+        status: 'failed',
+        consumed,
+        ...(matchedMessageId !== undefined ? { messageId: matchedMessageId } : {}),
+        ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
+        turn: currentTurn,
+        turnStartSeq: currentTurnStartSeq,
+        turnEndSeq: endSeq,
+        turnEndKind: kind,
+        ...(reason?.error !== undefined ? { error: reason.error } : {}),
+        ...(assistantText !== undefined ? { assistantText } : {}),
+        toolCalls: currentToolCalls,
+        interruptedTools,
+      }
+    } else {
+      boundTurnSummary = {
+        status: 'aborted',
+        consumed,
+        ...(matchedMessageId !== undefined ? { messageId: matchedMessageId } : {}),
+        ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
+        turn: currentTurn,
+        turnStartSeq: currentTurnStartSeq,
+        turnEndSeq: endSeq,
+        turnEndKind: kind,
+        ...(reason?.reason?.kind ? { cancelCause: reason.reason.kind } : {}),
+        ...(assistantText !== undefined ? { assistantText } : {}),
+        toolCalls: currentToolCalls,
+        interruptedTools,
+      }
+    }
+  }
+
+  for (let index = 0; index < allEvents.length; index += 1) {
+    const event = allEvents[index]
+    if (!event || typeof event !== 'object') continue
+    const ownEvent = index >= inheritedCount
+
+    if (event.type === 'session/end-seed' && event.data?.inherited === true) {
+      queues.note.length = 0
+      continue
+    }
+
+    if (event.type === 'agent/inbox/spliced' || event.type === 'agent/inbox/note-spliced') {
+      const targetName = event.type === 'agent/inbox/note-spliced' ? 'note' : event.data?.target
+      const queue = queues[targetName]
+      const inserted = Array.isArray(event.data?.inserted) ? event.data.inserted : []
+      let removed = []
+      if (queue !== undefined) {
+        const start = Number.isInteger(event.data?.start) && event.data.start >= 0 ? event.data.start : 0
+        const removedCount = Number.isInteger(event.data?.removedCount) && event.data.removedCount >= 0 ? event.data.removedCount : 0
+        removed = queue.splice(start, removedCount, ...inserted)
+      }
+      if (ownEvent && wantedKey !== undefined) {
+        for (const msg of removed) {
+          if (matchesIdempotency(msg?.source, wantedKey) || (matchedMessageId !== undefined && msg?.id === matchedMessageId)) {
+            matchedMessageId ??= msg.id
+            if (!consumed) {
+              if (event.data?.outcome === 'canceled' || event.data?.outcome === 'cancelled') {
+                state = 'aborted'
+              } else if (currentTurn !== undefined) {
+                targetTurn = currentTurn
+                state = 'claimed'
+              }
+            }
+          }
+        }
+        for (const msg of inserted) {
+          if (matchesIdempotency(msg?.source, wantedKey)) {
+            matchedMessageId = msg.id
+            if (!consumed) state = 'queued'
+          }
+        }
+      }
+      continue
+    }
+
+    if (!ownEvent) continue
+
+    if (event.type === 'turn/start') {
+      currentTurn = event.data?.turn
+      currentTurnStartSeq = event.seq
+      currentAssistantTexts = []
+      currentToolCalls = 0
+      openTools = new Map()
+      explicitInterruptedTools = []
+      if (wantedTurn !== undefined && currentTurn === wantedTurn) {
+        state = 'running'
+        consumed = true
+      }
+      continue
+    }
+
+    if (event.type === 'user/message') {
+      const src = event.data?.source
+      if (wantedKey !== undefined && matchesIdempotency(src, wantedKey)) {
+        consumed = true
+        state = 'running'
+        if (currentTurn !== undefined) targetTurn = currentTurn
+      }
+      continue
+    }
+
+    if (currentTurn !== undefined && (targetTurn === currentTurn || wantedTurn === currentTurn)) {
+      if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch-start') {
+        currentToolCalls += 1
+        const callId = event.data?.callId ?? `call_${currentToolCalls}`
+        openTools.set(callId, String(event.data?.name ?? 'tool'))
+      } else if (event.type === 'tool/result') {
+        const callId = event.data?.message?.source?.callId ?? event.data?.callId
+        const toolName = (callId !== undefined ? openTools.get(callId) : undefined)
+          ?? event.data?.message?.source?.toolName
+          ?? event.data?.name
+          ?? 'tool'
+        if (callId !== undefined) openTools.delete(callId)
+        const errCode = event.data?.error?.code
+        if (typeof errCode === 'string' && INTERRUPTED_TOOL_ERROR_CODES.has(errCode)) {
+          explicitInterruptedTools.push(String(toolName))
+        }
+      } else if (event.type === 'assistant/message') {
+        const text = textOf(event.data?.message?.content).trim()
+        if (text !== '') currentAssistantTexts.push(text)
+      }
+    }
+
+    if (event.type === 'turn/end') {
+      if (targetTurn !== undefined && currentTurn === targetTurn) {
+        finalizeBoundTurn(event.data?.reason, event.seq)
+      }
+      currentTurn = undefined
+    }
+  }
+
+  if (boundTurnSummary !== undefined) return boundTurnSummary
+
+  if (currentTurn !== undefined && (targetTurn === currentTurn || wantedTurn === currentTurn)) {
+    const assistantText = currentAssistantTexts.join('\n\n').trim() || undefined
+    if (liveStatus !== 'running') {
+      return {
+        status: 'aborted',
+        consumed,
+        ...(matchedMessageId !== undefined ? { messageId: matchedMessageId } : {}),
+        ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
+        turn: currentTurn,
+        turnStartSeq: currentTurnStartSeq,
+        cancelCause: 'interrupted',
+        ...(assistantText !== undefined ? { assistantText } : {}),
+        toolCalls: currentToolCalls,
+        interruptedTools: collectInterruptedTools(),
+      }
+    }
+    return {
+      status: 'running',
+      consumed,
+      ...(matchedMessageId !== undefined ? { messageId: matchedMessageId } : {}),
+      ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
+      turn: currentTurn,
+      turnStartSeq: currentTurnStartSeq,
+      ...(assistantText !== undefined ? { assistantText } : {}),
+      toolCalls: currentToolCalls,
+      interruptedTools: [],
+    }
+  }
+
+  const liveMsg = findInLiveInbox()
+  if (liveMsg !== undefined) {
+    return {
+      status: 'queued',
+      consumed: false,
+      messageId: liveMsg.id,
+      ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
+      toolCalls: 0,
+      interruptedTools: [],
+    }
+  }
+
+  if (state === 'queued' || state === 'aborted') {
+    return {
+      status: state,
+      consumed: false,
+      ...(matchedMessageId !== undefined ? { messageId: matchedMessageId } : {}),
+      ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
+      toolCalls: 0,
+      interruptedTools: [],
+    }
+  }
+
+  return {
+    status: 'not_found',
+    consumed: false,
+    ...(wantedKey !== undefined ? { idempotencyKey: wantedKey } : {}),
+    toolCalls: 0,
+    interruptedTools: [],
+  }
+}
+
+/**
+ * Fail-closed check for persisted session logs on disk so corrupt/EACCES JSONL
+ * files never masquerade as `not_found`.
+ */
+export function hasPersistedSessionFileOnDisk(dshHome, sessionId, { sessionPersistenceRoot, home } = {}) {
+  if (typeof sessionId !== 'string' || sessionId === '') return false
+  const roots = new Set()
+  if (typeof sessionPersistenceRoot === 'string' && sessionPersistenceRoot !== '') roots.add(sessionPersistenceRoot)
+  if (typeof dshHome === 'string' && dshHome !== '') roots.add(join(dshHome, 'sessions'))
+  if (typeof home === 'string' && home !== '') {
+    roots.add(join(home, 'sessions'))
+    roots.add(join(dirname(home), 'sessions'))
+  }
+  const matchesSessionFile = (name) => (
+    name === `${sessionId}.jsonl`
+    || name.startsWith(`${sessionId}.jsonl.`)
+    || name.endsWith(`-${sessionId}.jsonl`)
+    || name.endsWith(`_${sessionId}.jsonl`)
+    || name.includes(`-${sessionId}.jsonl.`)
+    || name.includes(`_${sessionId}.jsonl.`)
+  )
+  const hasJsonlInDir = (dir) => {
+    try {
+      return readdirSync(dir, { withFileTypes: true }).some(
+        item => item.isFile() && (item.name.endsWith('.jsonl') || item.name.includes('.jsonl.')),
+      )
+    } catch (err) {
+      return err?.code === 'EACCES' || err?.code === 'EPERM'
+    }
+  }
+  const scanDir = (dir, depth) => {
+    if (depth > 3 || !existsSync(dir)) return false
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch (err) {
+      return err?.code === 'EACCES' || err?.code === 'EPERM'
+    }
+    for (const entry of entries) {
+      if (entry.isFile() && matchesSessionFile(entry.name)) return true
+      if (entry.isDirectory()) {
+        const full = join(dir, entry.name)
+        if (entry.name === sessionId && hasJsonlInDir(full)) return true
+        if (scanDir(full, depth + 1)) return true
+      }
+    }
+    return false
+  }
+  for (const root of roots) {
+    if (scanDir(root, 0)) return true
+  }
+  return false
+}
+
+export async function queryDeliveryStatus(ctx, sessionId, query, { dshHome, home, liveStatus, signal } = {}) {
+  if (typeof sessionId !== 'string' || sessionId === '') {
+    return { status: 'not_found', consumed: false, toolCalls: 0, interruptedTools: [] }
+  }
+  const persistenceRoot = ctx.get?.('sessionPersistence')?.root
+  const failUnreadable = (error) => {
+    throw Object.assign(
+      new Error(`Persisted session log for ${sessionId} exists on disk but could not be read/indexed`),
+      { code: 'session/log_unreadable', cause: error },
+    )
+  }
+  const handleNotFound = (error) => {
+    if (hasPersistedSessionFileOnDisk(dshHome, sessionId, { sessionPersistenceRoot: persistenceRoot, home })) {
+      failUnreadable(error)
+    }
+    return { status: 'not_found', consumed: false, toolCalls: 0, interruptedTools: [] }
+  }
+
+  const liveAgent = ctx.agents?.get?.(sessionId) ?? ctx.get?.('agents')?.get?.(sessionId)
+  const effectiveLiveStatus = liveStatus ?? (liveAgent ? liveAgent.status : 'idle')
+  if (liveAgent && typeof liveAgent.session?.snapshotEvents === 'function') {
+    return inspectDeliveryStatusFromEvents(liveAgent.session.snapshotEvents(), query, {
+      inheritedEventCount: liveAgent.session.inheritedEventCount ?? 0,
+      liveStatus: effectiveLiveStatus,
+      liveInbox: liveAgent.inbox,
+    })
+  }
+  if (liveAgent?.session && Array.isArray(liveAgent.session.events)) {
+    return inspectDeliveryStatusFromEvents(liveAgent.session.events, query, {
+      inheritedEventCount: liveAgent.session.inheritedEventCount ?? 0,
+      liveStatus: effectiveLiveStatus,
+      liveInbox: liveAgent.inbox,
+    })
+  }
+
+  const sessionQuery = ctx.sessionQuery ?? ctx.get?.('sessionQuery')
+  if (typeof sessionQuery?.observeSession === 'function') {
+    let obs
+    try {
+      obs = await sessionQuery.observeSession(sessionId, { projectionMode: 'none', signal })
+      const events = Array.isArray(obs?.events)
+        ? obs.events
+        : (Array.isArray(obs?.records) ? obs.records.map(r => r.event) : [])
+      return inspectDeliveryStatusFromEvents(events, query, {
+        inheritedEventCount: obs?.inheritedEventCount ?? 0,
+        liveStatus: effectiveLiveStatus,
+        liveInbox: liveAgent?.inbox,
+      })
+    } catch (error) {
+      if (isCorruptSessionError(error)) failUnreadable(error)
+      if (isNotFoundSessionError(error)) return handleNotFound(error)
+      throw error
+    } finally {
+      obs?.[Symbol.dispose]?.()
+    }
+  }
+
+  if (typeof ctx.sessionController?.page === 'function') {
+    const pages = []
+    let beforeSeq
+    try {
+      for (let i = 0; i < 20; i += 1) {
+        const page = await ctx.sessionController.page({
+          sessionId,
+          address: { kind: 'session', sessionId },
+          ...(beforeSeq !== undefined ? { beforeSeq } : {}),
+          limit: 200,
+          maxMessages: 200,
+        }, signal)
+        const events = (page.records ?? []).map(r => r.event ?? r).filter(Boolean)
+        if (events.length > 0) pages.push(events)
+        if (!page.hasMore || events.length === 0) break
+        beforeSeq = events[0].seq
+      }
+    } catch (error) {
+      if (isCorruptSessionError(error)) failUnreadable(error)
+      if (isNotFoundSessionError(error)) return handleNotFound(error)
+      throw error
+    }
+    return inspectDeliveryStatusFromEvents(pages.reverse().flat(), query, { liveStatus: effectiveLiveStatus })
+  }
+
+  return handleNotFound(new Error('No sessionQuery available'))
+}
+
+export async function readSessionEvidence(ctx, sessionId, signal) {
+  if (typeof sessionId !== 'string' || sessionId === '') return { status: 'not_found', events: [] }
+  const liveSession = ctx.agents?.get?.(sessionId)?.session ?? ctx.sessions?.get?.(sessionId)
+  const liveEvents = typeof liveSession?.snapshotEvents === 'function'
+    ? liveSession.snapshotEvents()
+    : (Array.isArray(liveSession?.events) ? liveSession.events : undefined)
+  if (Array.isArray(liveEvents)) {
+    return { status: 'ok', events: liveEvents, inheritedEventCount: liveSession?.inheritedEventCount ?? 0 }
+  }
+  const sessionQuery = ctx.sessionQuery ?? ctx.get?.('sessionQuery')
+  if (typeof sessionQuery?.observeSession === 'function') {
+    let obs
+    try {
+      obs = await sessionQuery.observeSession(sessionId, { projectionMode: 'none', signal })
+      const events = Array.isArray(obs?.events)
+        ? obs.events
+        : (Array.isArray(obs?.records) ? obs.records.map(r => r.event) : [])
+      return { status: 'ok', events, inheritedEventCount: obs?.inheritedEventCount ?? 0 }
+    } catch (error) {
+      if (isNotFoundSessionError(error)) return { status: 'not_found', events: [] }
+      return { status: 'error', error }
+    } finally {
+      obs?.[Symbol.dispose]?.()
+    }
+  }
+  return { status: 'not_found', events: [] }
+}
+
+/**
+ * Deliver a prompt/message to a DSH Session with clean pre-enqueue rollback vs
+ * post-enqueue durability preservation (`error.delivered = true`).
+ */
+export async function deliverPrompt(ctx, {
+  sessionId,
+  requestId,
+  text,
+  content,
+  mode = 'queue',
+  source,
+  signal,
+} = {}) {
+  signal?.throwIfAborted?.()
+  const parts = Array.isArray(content) && content.length > 0
+    ? content
+    : [{ type: 'text', text: String(text ?? '') }]
+  const liveAgent = ctx.agents?.get?.(sessionId)
+  const resolved = liveAgent
+    ? { agent: liveAgent }
+    : await ctx.sessionController?.resolveAgent?.(sessionId)
+  const agent = resolved?.agent
+
+  const canDirectInbox = agent && (mode === 'steer'
+    ? typeof agent.steer === 'function'
+    : typeof agent.followup === 'function')
+
+  if (canDirectInbox) {
+    const msg = createBotUserMessage({
+      content: parts,
+      source: {
+        ...(source ?? {}),
+        kind: source?.kind && source.kind !== 'plugin' ? source.kind : BOTS_SOURCE_KIND,
+        idempotencyKey: requestId,
+        rpcId: requestId,
+      },
+    })
+    let enqueued = false
+    try {
+      if (mode === 'steer') agent.steer(msg, { idempotencyKey: requestId })
+      else agent.followup(msg, { idempotencyKey: requestId })
+      enqueued = true
+      await ctx.sessions?.flush?.(agent.session)
+      return { accepted: true, messageId: msg.id, mode, via: 'agent' }
+    } catch (error) {
+      if (enqueued && error && typeof error === 'object') error.delivered = true
+      throw error
+    }
+  }
+
+  let enqueued = false
+  try {
+    await ctx.sessionController.prompt({
+      sessionId,
+      requestId,
+      mode,
+      content: parts,
+    }, signal)
+    enqueued = true
+    const session = ctx.sessions?.get?.(sessionId)
+    if (session) await ctx.sessions?.flush?.(session)
+    return { accepted: true, mode, via: 'controller' }
+  } catch (error) {
+    if (enqueued && error && typeof error === 'object') error.delivered = true
+    throw error
+  }
+}

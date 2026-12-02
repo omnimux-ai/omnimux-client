@@ -131,7 +131,7 @@ const input = z.discriminatedUnion('action', [
     hidden: z.boolean().optional(),
     sectionId: z.union([id, z.literal(''), z.null()]).optional(),
   }),
-  z.strictObject({ action: z.literal('createTask'), requestId, botId: id, title: label, brief: text.optional() }),
+  z.strictObject({ action: z.literal('createTask'), requestId, botId: id, title: label, brief: text.optional(), workDir: nullableDirPath.optional() }),
   z.strictObject({ action: z.literal('nextPart'), ...taskTarget }),
   z.strictObject({ action: z.literal('finishTask'), ...taskTarget }),
   z.strictObject({
@@ -139,10 +139,31 @@ const input = z.discriminatedUnion('action', [
   }),
 ])
 
+const workRefId = z.string().min(1).max(200).regex(/^[a-zA-Z0-9_.:-]+$/u)
 const segment = z.strictObject({ sessionId: id, endedAt: z.number().int().nonnegative() })
 const task = z.strictObject({
-  id, title: label, sessionId: id, status: z.enum(['waiting_work', 'done']), segments: z.array(segment),
+  id,
+  title: label,
+  brief: z.string().max(16_000).optional(),
+  sessionId: id,
+  status: z.enum(['running', 'waiting_work', 'waiting_approval', 'done', 'failed', 'stopped']),
+  segments: z.array(segment),
+  inheritedSegments: z.array(segment).optional(),
+  origin: z.enum(['task', 'user', 'bot-handoff', 'fg-handoff', 'api']).optional(),
+  workId: workRefId.optional(),
+  exchangeId: workRefId.optional(),
+  forked: z.boolean().optional(),
+  startedAt: z.number().int().nonnegative().optional(),
+  endedAt: z.number().int().nonnegative().optional(),
   updatedAt: z.number().int().nonnegative().optional(),
+  summary: z.string().max(32_000).optional(),
+  error: z.string().max(4_000).optional(),
+  reportFile: z.string().max(260).optional(),
+  roomId: id.optional(),
+  askedBy: id.optional(),
+  parentWorkId: workRefId.optional(),
+  fromPart: id.optional(),
+  from: id.optional(),
   workDir: z.string().min(1).nullable().optional(),
 })
 const bot = z.strictObject({
@@ -229,6 +250,8 @@ const state = z.strictObject({
   prefs: z.record(z.string(), z.unknown()).optional(),
   sessionModelSelections: z.record(z.string(), z.unknown()).optional(),
   approvalPolicies: z.record(z.string(), z.string()).optional(),
+  completedMoveOps: z.record(z.string(), z.unknown()).optional(),
+  pendingHandoffInputs: z.array(z.unknown()).optional(),
 })
 
 export const INITIAL_STATE = {
@@ -331,7 +354,8 @@ export function indexSessions(stateObj) {
         throw new BotError('unavailable', 'Conflicting Bot task session ownership.')
       }
       for (const sessionId of parts) {
-        add(sessionId, { bot: entry, task: t, blocked: t.status === 'done' || sessionId !== t.sessionId })
+        const terminal = t.status === 'done' || t.status === 'failed' || t.status === 'stopped'
+        add(sessionId, { bot: entry, task: t, blocked: terminal || sessionId !== t.sessionId })
       }
     }
     for (const retiredId of entry.retiredTaskSessions ?? []) {

@@ -5,6 +5,8 @@ const TEAM_RULES = [
   '- Every Bot keeps its own long-lived conversation with the user, role, instructions, model, and working folders.',
   '- Call omnimux_bot_list whenever you need up-to-date information on team members, their models, or what each Bot is doing right now.',
   '- Call omnimux_bot_update to adjust your own name, role, color, instructions, model, thinking effort, working folder, or extra folders. Only a Main Bot may update another non-private Bot.',
+  '- To collaborate 1v1: use omnimux_bot_delegate to assign tracked work (#W...) whose result returns automatically; use omnimux_bot_ask_back when blocked on the caller (and omnimux_bot_answer_work to unblock a waiting Bot); use omnimux_bot_cancel_work to silently stop delegated work; use omnimux_bot_note to leave a zero-wake FYI note without waking the target.',
+  '- For long or separate work in your own chat, use omnimux_bot_start_task, omnimux_bot_task_send, omnimux_bot_task_stop, omnimux_bot_task_list, and omnimux_bot_task_read. Background tasks cannot manage other background tasks.',
   '- Only the user may change Bot permissions, agent presets, or privacy settings.',
   '- Reply in the user\'s language and keep messages direct and concise.',
 ].join('\n')
