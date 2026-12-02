@@ -2402,7 +2402,7 @@ ${AGENT_PRESET_AVATAR_CSS}
   line-height: 22px;
 }
 .omx-agent-grid.is-loaded {
-  animation: omx-agent-grid-enter var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+  animation: omx-agent-grid-enter 180ms var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 .omx-agent-grid.is-scanning {
   opacity: 0.62;
@@ -2505,8 +2505,8 @@ ${AGENT_PRESET_AVATAR_CSS}
   100% { transform: translateX(100%); }
 }
 @keyframes omx-agent-grid-enter {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { transform: translateY(4px); }
+  to { transform: translateY(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {

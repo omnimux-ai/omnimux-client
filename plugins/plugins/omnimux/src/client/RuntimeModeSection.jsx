@@ -231,11 +231,13 @@ function AgentPanel({
   const aliveRef = useRef(true)
   const scanSeqRef = useRef(0)
   const agentsCountRef = useRef(0)
+  const scanningRef = useRef(true)
   const tRef = useRef(t)
   const setErrorRef = useRef(setError)
   tRef.current = t
   setErrorRef.current = setError
   agentsCountRef.current = agents.length
+  scanningRef.current = scanning
 
   const stopOAuthPoll = useCallback(() => {
     if (oauthPollRef.current !== null) {
@@ -270,8 +272,10 @@ function AgentPanel({
     const silent = options.silent === true
     const seq = ++scanSeqRef.current
     if (!silent) {
+      scanningRef.current = true
       setScanning(true)
       setScanError('')
+      lastAutoRefreshRef.current = Date.now()
       if (agentsCountRef.current === 0) {
         setScanPhase('loading')
       }
@@ -298,7 +302,8 @@ function AgentPanel({
       }
       return null
     } finally {
-      if (aliveRef.current && seq === scanSeqRef.current && !silent) {
+      if (aliveRef.current && seq === scanSeqRef.current) {
+        scanningRef.current = false
         setScanning(false)
       }
     }
@@ -331,6 +336,7 @@ function AgentPanel({
    * and a hidden document never triggers it.
    */
   const autoRefresh = useCallback(() => {
+    if (scanningRef.current) return
     const visibility = typeof document === 'undefined' ? 'visible' : document.visibilityState
     if (!shouldAutoRefresh(lastAutoRefreshRef.current, Date.now(), visibility)) return
     lastAutoRefreshRef.current = Date.now()
@@ -443,17 +449,23 @@ function AgentPanel({
 
   const waitForSignedIn = async (id) => {
     const deadline = Date.now() + 120000
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && aliveRef.current) {
+      const seq = ++scanSeqRef.current
       try {
         const data = await api('/omnimux/agents')
-        const list = Array.isArray(data.agents) ? data.agents : []
-        applyAgents(list)
-        setScanPhase('ready')
-        const row = list.find((item) => item && item.id === id)
-        if (row && row.auth && row.auth.state === 'signed-in') return true
+        if (!aliveRef.current) return false
+        if (Array.isArray(data?.agents)) {
+          if (seq === scanSeqRef.current) {
+            applyAgents(data.agents)
+            setScanPhase('ready')
+          }
+          const row = data.agents.find((item) => item && item.id === id)
+          if (row && row.auth && row.auth.state === 'signed-in') return true
+        }
       } catch {
         // Poll best-effort; a transient scan failure must not abort login.
       }
+      if (!aliveRef.current) return false
       await new Promise((resolve) => setTimeout(resolve, 3000))
     }
     return false

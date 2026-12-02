@@ -674,3 +674,62 @@ test('initial scan failure renders recoverable alert instead of empty state and 
     await act(async () => { root.unmount() })
   }
 })
+
+test('focus autoRefresh during active manual rescan does not wedge scanning state', async () => {
+  const manualScan = Promise.withResolvers()
+  const realDateNow = Date.now
+  let fakeNow = realDateNow()
+  Date.now = () => fakeNow
+  let scanCalls = 0
+  installFetch({
+    onAgentsRequest: async () => {
+      scanCalls += 1
+      if (scanCalls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            agents: [
+              { id: 'claude', name: 'Claude', installed: true, version: '1.0', auth: { state: 'signed-in' }, models: ['sonnet'] },
+            ],
+          }),
+        }
+      }
+      return await manualScan.promise
+    },
+  })
+  const { document, root } = await renderSetup({})
+  try {
+    await click(byText(document, '本地 Agent'))
+    assert.equal(scanCalls, 1)
+
+    await click(byText(document, '扫描'))
+    assert.equal(scanCalls, 2)
+    assert.equal(byText(document, '扫描中…')?.disabled, true)
+
+    // Focus beyond 30s while explicit scan is still pending must not launch an overlapping silent scan.
+    fakeNow += 31000
+    await act(async () => {
+      window.dispatchEvent(new window.Event('focus'))
+    })
+    await flush()
+    assert.equal(scanCalls, 2)
+
+    manualScan.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        agents: [
+          { id: 'claude', name: 'Claude', installed: true, version: '1.0', auth: { state: 'signed-in' }, models: ['sonnet'] },
+        ],
+      }),
+    })
+    await flush()
+
+    assert.ok(document.querySelector('[data-agent-scan-state="ready"]'))
+    assert.equal(byText(document, '扫描')?.disabled, false)
+  } finally {
+    Date.now = realDateNow
+    await act(async () => { root.unmount() })
+  }
+})

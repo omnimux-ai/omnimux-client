@@ -221,9 +221,50 @@ function measureProbe() {
       if (document.querySelectorAll('#stage-dark-desktop .omx-agent-card').length === 4) break
       await sleep(10)
     }
-    await sleep(30)
+    await sleep(220)
     const loadedDarkDesktop = readStage('#stage-dark-desktop')
     const loadedLightNarrow = readStage('#stage-light-narrow')
+
+    // Trigger manual rescan on loaded stage and inspect rescanning state in Chromium.
+    const rescanBtn = document.querySelector('#stage-dark-desktop .omx-agent-head-actions button')
+    rescanBtn?.click()
+    for (let i = 0; i < 40; i += 1) {
+      if (window.__agentScanControl.pendingCount() >= 1) break
+      await sleep(10)
+    }
+    await sleep(200)
+    const rescanningDarkDesktop = readStage('#stage-dark-desktop')
+    const rescanGrid = document.querySelector('#stage-dark-desktop .omx-agent-grid')
+    rescanningDarkDesktop.hasScanningClass = Boolean(rescanGrid?.classList.contains('is-scanning'))
+    rescanningDarkDesktop.transitionProp = rescanGrid ? getComputedStyle(rescanGrid).transitionProperty : ''
+
+    window.__agentScanControl.resolveAll()
+    for (let i = 0; i < 40; i += 1) {
+      if (document.querySelector('#stage-dark-desktop [data-agent-scan-state="ready"]')) break
+      await sleep(10)
+    }
+    await sleep(30)
+    const afterRescanDarkDesktop = readStage('#stage-dark-desktop')
+    const afterGrid = document.querySelector('#stage-dark-desktop .omx-agent-grid')
+    afterRescanDarkDesktop.hasScanningClass = Boolean(afterGrid?.classList.contains('is-scanning'))
+    afterRescanDarkDesktop.gridOpacity = afterGrid ? parseFloat(getComputedStyle(afterGrid).opacity) : 0
+
+    // Verify prefers-reduced-motion: reduce rules and .is-scanning opacity rule exist intact in parsed stylesheet.
+    const hubSheet = document.querySelector('[data-harness="hub-css"]')?.sheet
+    const reducedSelectors = []
+    let scanningRuleOpacity = ''
+    if (hubSheet) {
+      for (const rule of hubSheet.cssRules) {
+        if (rule.type === CSSRule.STYLE_RULE && rule.selectorText === '.omx-agent-grid.is-scanning') {
+          scanningRuleOpacity = rule.style.opacity
+        }
+        if (rule.type === CSSRule.MEDIA_RULE && String(rule.conditionText || rule.media?.mediaText || '').includes('prefers-reduced-motion')) {
+          for (const sub of rule.cssRules) {
+            reducedSelectors.push(sub.selectorText)
+          }
+        }
+      }
+    }
 
     window.__mountErrorStage()
     for (let i = 0; i < 40; i += 1) {
@@ -252,6 +293,10 @@ function measureProbe() {
       pendingLightNarrow,
       loadedDarkDesktop,
       loadedLightNarrow,
+      rescanningDarkDesktop,
+      afterRescanDarkDesktop,
+      reducedSelectors: reducedSelectors.join(' | '),
+      scanningRuleOpacity,
       errorStageBeforeRetry,
       errorStageAfterRetry,
       consoleErrors: window.__consoleErrors || [],
@@ -328,6 +373,23 @@ describe('AgentPanel loading skeleton and scan transition Chrome E2E', () => {
         desktopHeightDelta <= 12,
         `desktop loading (${result.pendingDarkDesktop.shellHeight}px) vs loaded (${result.loadedDarkDesktop.shellHeight}px) height jump ${desktopHeightDelta}px exceeds 12px`,
       )
+
+      assert.equal(result.rescanningDarkDesktop.loadingAttr, 'rescanning')
+      assert.equal(result.rescanningDarkDesktop.cardCount, 4)
+      assert.equal(result.rescanningDarkDesktop.skeletonCount, 0)
+      assert.equal(result.rescanningDarkDesktop.scanBtnDisabled, true)
+      assert.equal(result.rescanningDarkDesktop.scanBtnText, '扫描中…')
+      assert.equal(result.rescanningDarkDesktop.hasScanningClass, true)
+      assert.equal(result.rescanningDarkDesktop.transitionProp, 'opacity')
+      assert.equal(result.scanningRuleOpacity, '0.62')
+      assert.equal(result.afterRescanDarkDesktop.loadingAttr, 'ready')
+      assert.equal(result.afterRescanDarkDesktop.hasScanningClass, false)
+      assert.equal(result.afterRescanDarkDesktop.scanBtnDisabled, false)
+      assert.equal(result.afterRescanDarkDesktop.gridOpacity, 1, `rescan=${JSON.stringify(result.rescanningDarkDesktop)} after=${JSON.stringify(result.afterRescanDarkDesktop)}`)
+
+      for (const expected of ['.omx-agent-skeleton-icon', '.omx-agent-skeleton-bar', '.omx-agent-grid.is-loaded', '.omx-agent-grid.is-scanning']) {
+        assert.ok(result.reducedSelectors.includes(expected), `prefers-reduced-motion stylesheet missing rule for ${expected}: ${result.reducedSelectors}`)
+      }
 
       assert.equal(result.errorStageBeforeRetry.loadingAttr, 'error')
       assert.equal(result.errorStageBeforeRetry.skeletonCount, 0)
