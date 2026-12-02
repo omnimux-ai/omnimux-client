@@ -311,7 +311,7 @@ describe('官方「更多」菜单内容', () => {
         }
       })
       assert.deepEqual(alphaLabels, ['发布', '账号', '移动设备', '数据分析'], 'Alpha 项按菜单顺序命中')
-      assert.deepEqual(plainLabels, ['应用', '图像生成', '视频剪辑'], '仅应用、图像生成与视频剪辑保持非 Alpha 纯文本')
+      assert.deepEqual(plainLabels, ['图像生成', '视频剪辑'], '仅图像生成与视频剪辑保持非 Alpha 纯文本')
       assert.deepEqual(alphaLabels, TRUTH.filter((item) => isAlphaEntry(item.entryId)).map((item) => item.label), 'Alpha 项按菜单顺序命中')
       assert.deepEqual(plainLabels, TRUTH.filter((item) => !isAlphaEntry(item.entryId)).map((item) => item.label), '其余项不带标识')
       assert.equal(menu.container.querySelectorAll('.omnimux-explore-more-alpha').length, alphaLabels.length)
@@ -378,19 +378,60 @@ describe('官方「更多」菜单内容', () => {
     }
   })
 
-  it('点击内置 action 项（应用）：走 action 分支，不回落 tabId', async () => {
-    const menu = await renderMoreMenu({ onDismiss: () => {} })
+  it('移除回归：官方「更多」菜单不渲染「应用」空壳入口，首项「图像生成」点击直达画图工作台', async () => {
+    const order = []
+    const menu = await renderMoreMenu({ onDismiss: () => order.push('dismiss') })
     try {
       const appEvents = []
-      menu.dom.window.addEventListener('omnimux-app-open', (event) => appEvents.push(event.detail.id))
-      let openCalls = 0
-      menu.dom.window.__omnimuxWorkbench = { open: () => { openCalls += 1; return true } }
+      let opened = null
+      menu.dom.window.addEventListener('omnimux-app-open', (event) => appEvents.push(event.detail))
+      menu.dom.window.__omnimuxWorkbench = {
+        open: (options) => {
+          order.push('open')
+          opened = { tabId: options.tabId, title: options.title }
+          return true
+        },
+      }
+      assert.equal(menu.container.querySelector('[data-omnimux-more-item="apps"]'), null, '菜单DOM不得包含 apps 死入口')
+      assert.equal(menu.rows.some((row) => labelTextOf(row.children) === '应用'), false, '菜单行文案不得包含「应用」')
+      assert.equal(labelTextOf(menu.rows.at(0).children), '图像生成', '移除死入口后首项应为图像生成')
       menu.rows.at(0).onSelect()
-      assert.deepEqual(appEvents, ['apps'], '应用项沿用既有 omnimux-app-open 通道')
-      assert.equal(openCalls, 0, 'action 已处理时不得回落 tabId 兜底')
+      assert.deepEqual(order, ['dismiss', 'open'])
+      assert.deepEqual(opened, { tabId: 'omnimux:media-viewer', title: '图像生成' })
+      assert.deepEqual(appEvents, [], '不得再派发无响应的 omnimux-app-open 死事件')
     } finally {
       delete menu.dom.window.__omnimuxWorkbench
       menu.cleanup()
+    }
+  })
+
+  it('点击内置 action 项（应用）：走 action 分支，不回落 tabId', async () => {
+    const { dom, api } = loadMenuBundle()
+    try {
+      const registry = installRuntimeRegistry(dom, api)
+      const menu = createMenuRenderer(dom, api, { onDismiss: () => {} })
+      let actionCalls = 0
+      let openCalls = 0
+      const unregister = registry.registerExploreItem({
+        id: 'action-probe',
+        label: '动作探针',
+        iconSvg: '<svg viewBox="0 0 16 16"></svg>',
+        tabId: 'probe:fallback',
+        action: () => {
+          actionCalls += 1
+          return true
+        },
+      })
+      dom.window.__omnimuxWorkbench = { open: () => { openCalls += 1; return true } }
+      await menu.render()
+      menu.rows.at(-1).onSelect()
+      assert.equal(actionCalls, 1, '带 action 的菜单项优先走 action 分支')
+      assert.equal(openCalls, 0, 'action 已处理时不得回落 tabId 兜底')
+      unregister()
+      menu.unmount()
+    } finally {
+      delete dom.window.__omnimuxWorkbench
+      closeMenuBundle(dom, api)
     }
   })
 
@@ -480,14 +521,14 @@ describe('官方「更多」菜单运行时注册接缝', () => {
     try {
       const registry = installRuntimeRegistry(dom, api)
       const menu = createMenuRenderer(dom, api, { onDismiss: () => {} })
-      const conflict = registry.registerExploreItem({ id: 'apps', label: '伪装应用', iconSvg: '<svg></svg>' })
+      const conflict = registry.registerExploreItem({ id: 'image-generation', label: '伪装图像生成', iconSvg: '<svg></svg>' })
       assert.equal(typeof conflict, 'function', '冲突注册仍返回注销函数')
 
       await menu.render()
       assert.equal(menu.rows.length, TRUTH.length, '冲突注册不新增行')
       const labels = Array.from(menu.rows, (row) => row.children)
       assert.equal(labels.at(0), TRUTH.at(0)?.label, '内置首项文案仍为真源首项')
-      assert.equal(labels.includes('伪装应用'), false, '冒充项不出现')
+      assert.equal(labels.includes('伪装图像生成'), false, '冒充项不出现')
       menu.unmount()
     } finally {
       closeMenuBundle(dom, api)

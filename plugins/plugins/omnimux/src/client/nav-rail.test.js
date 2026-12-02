@@ -1352,4 +1352,23 @@ describe('nav-rail 固定左侧导航轨', () => {
       disposeActivation()
     }
   })
+
+  it('历史 localStorage 残留固定项 apps 被静默过滤，导航轨不渲染死入口', () => {
+    const { win, doc } = setupDom()
+    win.localStorage.setItem('omnimux:nav-rail:pinned-more:v1', '["apps","clip"]')
+    const disposeActivation = installSidebarActivation({ document: doc, notify: () => {} })
+    const disposeRail = installNavRail(doc)
+    try {
+      const pinnedBtns = [...doc.querySelectorAll('[data-omnimux-rail-pinned]')]
+      assert.deepEqual(
+        pinnedBtns.map((btn) => btn.getAttribute('data-omnimux-rail-pinned')),
+        ['clip'],
+        '历史残留的 apps 固定键必须被静默过滤，只保留有效入口',
+      )
+      assert.equal(doc.querySelector('[data-omnimux-rail-pinned="apps"]'), null)
+    } finally {
+      disposeRail()
+      disposeActivation()
+    }
+  })
 })

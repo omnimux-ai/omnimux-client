@@ -55,7 +55,7 @@ const REGISTERED_ITEM = {
     '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5h12v9H2z"/><path d="M4.5 6.5h7M4.5 9h4.5"/></svg>',
   tabId: 'fast-news-workbench',
 }
-const EXPECTED_OPENED = { tabId: 'fast-news-workbench', title: '快讯中枢' }
+const EXPECTED_OPENED = { tabId: 'fast-news-workbench', title: '快讯中枢', focus: 'gui' }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -648,7 +648,7 @@ async function main() {
     )
 
     // ---- step 1: boot -----------------------------------------------------------
-    await assert('boot：官方「更多」菜单渲染内置 7 项，文案与真源清单一致', async () => {
+    await assert('boot：官方「更多」菜单渲染内置 6 项，文案与真源清单一致', async () => {
       const rendered = await evalIn(`window.__QA.boot()`)
       const menu = await evalIn(`window.__QA.readMenu()`)
       const builtinCount = await evalIn(`window.__QA.builtinCount()`)
@@ -658,10 +658,10 @@ async function main() {
         rendered, count: menu.count, labels: menu.labels,
         builtinCount, builtinLabels, builtinIds, separatorCount: menu.separatorCount,
       }
-      if (builtinCount !== 7) throw fail(`内置白名单应为 7 项，实际 ${builtinCount}`, actual)
-      if (menu.count !== 7) throw fail(`菜单行数应为 7，实际 ${menu.count}`, actual)
+      if (builtinCount !== 6) throw fail(`内置白名单应为 6 项，实际 ${builtinCount}`, actual)
+      if (menu.count !== 6) throw fail(`菜单行数应为 6，实际 ${menu.count}`, actual)
       if (!deepEqual(menu.labels, builtinLabels)) throw fail('行文案与真源清单不一致', actual)
-      if (builtinIds.length !== 7) throw fail(`真源清单 id 应为 7 个，实际 ${builtinIds.length}`, actual)
+      if (builtinIds.length !== 6) throw fail(`真源清单 id 应为 6 个，实际 ${builtinIds.length}`, actual)
       if (menu.separatorCount !== 2) throw fail(`分组分隔线应为 2 条，实际 ${menu.separatorCount}`, actual)
       return actual
     })
@@ -707,7 +707,8 @@ async function main() {
       if (!geometry.text || !(geometry.text.width > 0)) {
         throw fail('标识不得把行文案挤到零宽', actual)
       }
-      if (geometry.title !== 'Alpha · 内测：开发阶段优先完善非 Alpha 功能；正式版不包含此功能。') {
+      const expectedAlphaTitle = await evalIn('window.__QA.module.coordinator.ALPHA_DESCRIPTION')
+      if (geometry.title !== expectedAlphaTitle) {
         throw fail('标识必须承载完整内测说明', actual)
       }
       return actual
@@ -722,12 +723,12 @@ async function main() {
       return actual
     })
 
-    // ---- step 3: 8 rows, new one last -------------------------------------------
-    await assert("重新挂载菜单：8 行，末项文案为「快讯中枢」", async () => {
+    // ---- step 3: 7 rows, new one last -------------------------------------------
+    await assert("重新挂载菜单：7 行，末项文案为「快讯中枢」", async () => {
       const rendered = await evalIn(`window.__QA.rerender()`)
       const menu = await evalIn(`window.__QA.readMenu()`)
       const actual = { rendered, count: menu.count, lastLabel: menu.lastLabel, labels: menu.labels }
-      if (menu.count !== 8) throw fail(`菜单行数应为 8，实际 ${menu.count}`, actual)
+      if (menu.count !== 7) throw fail(`菜单行数应为 7，实际 ${menu.count}`, actual)
       if (menu.lastLabel !== '快讯中枢') throw fail(`末项文案应为「快讯中枢」，实际「${menu.lastLabel}」`, actual)
       return actual
     })
@@ -775,13 +776,13 @@ async function main() {
     await capture('step-4-after-click')
 
     // ---- step 5: unregister -----------------------------------------------------
-    await assert('注销：重新挂载后回到 7 行且不含该项', async () => {
+    await assert('注销：重新挂载后回到 6 行且不含该项', async () => {
       const removed = await evalIn(`window.__QA.unregister()`)
       const rendered = await evalIn(`window.__QA.rerender()`)
       const menu = await evalIn(`window.__QA.readMenu()`)
       const actual = { removed, rendered, count: menu.count, labels: menu.labels }
       if (!removed) throw fail('注销函数调用失败', actual)
-      if (menu.count !== 7) throw fail(`注销后应为 7 行，实际 ${menu.count}`, actual)
+      if (menu.count !== 6) throw fail(`注销后应为 6 行，实际 ${menu.count}`, actual)
       if (menu.labels.includes('快讯中枢')) throw fail('注销后菜单仍含「快讯中枢」', actual)
       return actual
     })
@@ -811,26 +812,26 @@ async function main() {
       const actual = { results, count: menu.count, labels: menu.labels }
       const threw = results.filter((r) => r.threw)
       if (threw.length > 0) throw fail(`非法输入抛错：${normalize(threw)}`, actual)
-      if (menu.count !== 7) throw fail(`非法输入后菜单行数应为 7，实际 ${menu.count}`, actual)
+      if (menu.count !== 6) throw fail(`非法输入后菜单行数应为 6，实际 ${menu.count}`, actual)
       return actual
     })
 
     // ---- step 7: builtin id conflict --------------------------------------------
-    await assert('与内置 7 项 id 冲突时不注册（菜单仍 7 行，首项仍为「应用」）', async () => {
+    await assert('与内置 6 项 id 冲突时不注册（菜单仍 6 行，首项仍为「图像生成」）', async () => {
       const outcome = await evalIn(
-        `window.__QA.registerRaw(${JSON.stringify({ id: 'apps', label: '冲突项', iconSvg: '<svg viewBox="0 0 16 16"></svg>' })})`,
+        `window.__QA.registerRaw(${JSON.stringify({ id: 'image-generation', label: '冲突项', iconSvg: '<svg viewBox="0 0 16 16"></svg>' })})`,
       )
       await evalIn(`window.__QA.rerender()`)
       const menu = await evalIn(`window.__QA.readMenu()`)
       const actual = { outcome, count: menu.count, firstLabel: menu.firstLabel, labels: menu.labels }
       if (outcome.threw) throw fail('冲突注册抛错', actual)
-      if (menu.count !== 7) throw fail(`冲突注册后应仍为 7 行，实际 ${menu.count}`, actual)
-      if (actual.firstLabel !== '应用') throw fail(`内置首项文案应仍为「应用」，实际「${actual.firstLabel}」`, actual)
+      if (menu.count !== 6) throw fail(`冲突注册后应仍为 6 行，实际 ${menu.count}`, actual)
+      if (actual.firstLabel !== '图像生成') throw fail(`内置首项文案应仍为「图像生成」，实际「${actual.firstLabel}」`, actual)
       return actual
     })
 
     // ---- step 8: same-id re-registration overwrites -----------------------------
-    await assert('同 id 二次注册覆盖（8 行，末项为后一次注册的文案）', async () => {
+    await assert('同 id 二次注册覆盖（7 行，末项为后一次注册的文案）', async () => {
       await evalIn(
         `window.__QA.registerRaw(${JSON.stringify({ id: 'dup-probe', label: '首次', iconSvg: '<svg viewBox="0 0 16 16"></svg>', tabId: 'dup' })})`,
       )
@@ -840,7 +841,7 @@ async function main() {
       const rendered = await evalIn(`window.__QA.rerender()`)
       const menu = await evalIn(`window.__QA.readMenu()`)
       const actual = { rendered, count: menu.count, lastLabel: menu.lastLabel, labels: menu.labels }
-      if (menu.count !== 8) throw fail(`二次注册后应为 8 行，实际 ${menu.count}`, actual)
+      if (menu.count !== 7) throw fail(`二次注册后应为 7 行，实际 ${menu.count}`, actual)
       if (menu.lastLabel !== '二次') throw fail('二次注册未覆盖同 id 条目', actual)
       return actual
     })
