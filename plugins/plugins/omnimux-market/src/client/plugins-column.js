@@ -111,6 +111,13 @@ function renderPluginIconSvg(iconKey) {
         h("rect", { width: "18", height: "14", x: "3", y: "5", rx: "2" }),
         h("path", { d: "M3 10h18M7 15h4" }),
       );
+    case "social":
+      return h("svg", p,
+        h("circle", { cx: "9", cy: "8", r: "4" }),
+        h("path", { d: "M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1" }),
+        h("circle", { cx: "18", cy: "9", r: "2.5" }),
+        h("path", { d: "M18.5 14a4 4 0 0 1 3.5 4v1" }),
+      );
     case "core":
       return h("svg", p,
         h("rect", { x: "4", y: "4", width: "16", height: "16", rx: "2" }),

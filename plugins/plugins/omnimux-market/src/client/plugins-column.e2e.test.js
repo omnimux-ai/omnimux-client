@@ -173,7 +173,7 @@ test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄�
       const prodCategories = [...stage.querySelectorAll('.sh-plugins-category-title')].map((el) => el.textContent)
       const prodWideCols = getComputedStyle(stage.querySelector('.sh-plugins-grid')).gridTemplateColumns.split(' ').filter(Boolean).length
 
-      // 2. Dev view (17 plugins including Beta + Alpha), wide 1280px -> 2 cols
+      // 2. Dev view (all catalog plugins including Beta + Alpha), wide 1280px -> 2 cols
       render({
         searchQuery: '',
         tr: zhTr,

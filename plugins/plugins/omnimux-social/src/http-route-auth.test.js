@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { ROUTE_PREFIX } from './constants.js'
+import { registerSocialRoutes } from './http-routes.js'
+
+function mockRes() {
+  return {
+    status: 0,
+    body: '',
+    writeHead(status) { this.status = status },
+    end(text = '') { this.body = String(text) },
+  }
+}
+
+describe('omnimux-social HTTP route Host session auth', () => {
+  it('rejects unauthenticated requests (401/403), fail-closes missing connection (503), and allows verified peer', async () => {
+    let route401 = null
+    registerSocialRoutes(
+      { register(r) { route401 = r; return () => {} } },
+      { getOverview: async () => ({ ok: true }) },
+      undefined,
+      { getConnection: () => ({ requestRejection: () => 401 }) },
+    )
+    assert.equal(route401.auth, 'required')
+    const res401 = mockRes()
+    await route401.handler({ method: 'GET', url: `${ROUTE_PREFIX}/overview`, headers: {} }, res401)
+    assert.equal(res401.status, 401)
+
+    let route403 = null
+    registerSocialRoutes(
+      { register(r) { route403 = r; return () => {} } },
+      { getOverview: async () => ({ ok: true }) },
+      undefined,
+      { getConnection: () => ({ requestRejection: () => 403 }) },
+    )
+    const res403 = mockRes()
+    await route403.handler({ method: 'GET', url: `${ROUTE_PREFIX}/overview`, headers: {} }, res403)
+    assert.equal(res403.status, 403)
+
+    let routeMissing = null
+    registerSocialRoutes(
+      { register(r) { routeMissing = r; return () => {} } },
+      { getOverview: async () => ({ ok: true }) },
+    )
+    const res503 = mockRes()
+    await routeMissing.handler({ method: 'GET', url: `${ROUTE_PREFIX}/overview`, headers: {} }, res503)
+    assert.equal(res503.status, 503)
+
+    const resPeer = mockRes()
+    await routeMissing.handler({ method: 'GET', url: `${ROUTE_PREFIX}/overview`, headers: {} }, resPeer, { principal: { kind: 'owner' } })
+    assert.equal(resPeer.status, 200)
+  })
+})

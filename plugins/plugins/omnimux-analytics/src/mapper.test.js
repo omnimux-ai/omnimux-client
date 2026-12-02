@@ -49,6 +49,10 @@ test('skillhub prefix matches both bare and underscored tool names', () => {
   assert.equal(resolvePlugin('skillhub_uninstall', DEFAULT_PLUGIN_MAP), 'omnimux-market')
 })
 
+test('social_ prefix maps to omnimux-social', () => {
+  assert.equal(resolvePlugin('social_list_accounts', DEFAULT_PLUGIN_MAP), 'omnimux-social')
+})
+
 test('unknown tools land in the fallback, not lost', () => {
   assert.equal(resolvePlugin('some_future_tool', DEFAULT_PLUGIN_MAP), 'other')
   assert.equal(resolvePlugin('x', DEFAULT_PLUGIN_MAP), 'other')

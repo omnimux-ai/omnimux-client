@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-02T13:33:42.890Z",
+  "updatedAt": "2026-12-02T14:11:31.192Z",
   "topology": {
     "tiers": [
       {
@@ -23,8 +23,8 @@
       }
     ],
     "summary": {
-      "totalPlugins": 17,
-      "totalTools": 156,
+      "totalPlugins": 18,
+      "totalTools": 162,
       "totalSeams": 14
     }
   },
@@ -1601,6 +1601,111 @@
         }
       },
       "path": "plugins/omnimux-products"
+    },
+    {
+      "id": "omnimux-social",
+      "name": "omnimux-social",
+      "version": "0.1.0",
+      "tier": "tier-1-app",
+      "entrypoint": "src/index.js",
+      "status": "active",
+      "description": "统一管理多平台社媒账号矩阵、一致性预检、代理网络、指纹容器与加密团队协同。",
+      "tags": [
+        "social",
+        "accounts",
+        "fingerprint-browser",
+        "antidetect",
+        "proxy",
+        "consistency",
+        "team-sync"
+      ],
+      "upstream": {
+        "project": "PiBrowse",
+        "repo": "https://github.com/aronhy/pibrowse",
+        "upstreamBase": "https://github.com/furyteamtop/fury-antidetect-browser",
+        "pinnedRelease": "v0.5.5",
+        "sourceCommit": "c72bc3654e7c70d6d5b654c30ee105e99cd60cba",
+        "license": "AGPL-3.0-or-later",
+        "integrationMode": "out-of-process-sidecar-and-mcp"
+      },
+      "capabilities": {
+        "tools": [
+          {
+            "name": "social_accounts_list",
+            "summary": "列出社媒账号实体及其绑定的指纹环境、登录态、代理出口与一致性评级",
+            "category": "accounts",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "social_accounts_manage",
+            "summary": "创建或更新社媒账号实体、分组、容器绑定、只读登录态探活与归档退场",
+            "category": "accounts",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "social_consistency_check",
+            "summary": "静态校验社媒账号与代理出口的时区语言一致性和同出口共享密度",
+            "category": "risk",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "social_runtime_status",
+            "summary": "获取浏览器驱动兼容态、Sidecar、Chromium 内核、Widevine、MCP 与团队状态",
+            "category": "browser",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "social_runtime_manage",
+            "summary": "启停内核服务、操控隔离容器窗口、管理代理节点测活与域名规则或扩展镜像",
+            "category": "browser",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "social_team_sync",
+            "summary": "管理自托管 Team Server 状态、项目成员查询、分布式锁启停、本地上传与断开",
+            "category": "team",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          }
+        ],
+        "mcpServers": [
+          {
+            "name": "omnimux-social-browser",
+            "transport": "stdio",
+            "command": "fury-agent mcp",
+            "toolPrefix": "mcp__omnimux-social-browser__fury_",
+            "upstreamToolCount": 19
+          }
+        ],
+        "seamsProvided": [],
+        "seamsConsumed": [],
+        "slots": [
+          {
+            "target": "sidebar.extra",
+            "componentPath": "src/client/sidebar-entry.js"
+          },
+          {
+            "target": "betterSidebar.registerTab",
+            "componentPath": "src/client/SocialStage.jsx"
+          }
+        ],
+        "storageDomains": [
+          "$DSH_HOME/omnimux/social/"
+        ]
+      },
+      "skills": [],
+      "dependencies": {
+        "requiredPlugins": [
+          "omnimux"
+        ],
+        "systemBinaries": []
+      },
+      "path": "plugins/omnimux-social"
     },
     {
       "id": "omnimux-tiktok-selection",
