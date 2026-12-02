@@ -18,6 +18,7 @@ const PREVIEW_IDS = [
   'omnimux-inspiration',
   'omnimux-market',
   'omnimux-products',
+  'omnimux-video',
   'omnimux-viewer',
   'omnimux-workflow',
 ]
@@ -193,7 +194,6 @@ test('listInstalledProductPlugins reads Dev profiles/omnimux with development ma
             'omnimux-analytics',
             'omnimux-bots',
             'omnimux-publish',
-            'omnimux-video',
             'omnimux-pibrowse',
             'omnimux-tiktok-selection',
           ],

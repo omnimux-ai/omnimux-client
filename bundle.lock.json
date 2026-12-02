@@ -10,7 +10,7 @@
       "version": "0.1.8",
       "path": "plugins/plugins/omnimux",
       "spec": "link:../../plugins/plugins/omnimux",
-      "contentHash": "sha256:19b1563fc7b0c51b8cfc4c5bed850140f88fdc0bb2e9ddfa074d27d42db1a837"
+      "contentHash": "sha256:af0f0fd0423f10870aa4291e5462a32656036480a030f02363102c1933451962"
     },
     {
       "name": "omnimux-accounts",
@@ -59,14 +59,14 @@
       "version": "0.1.2",
       "path": "plugins/plugins/omnimux-inspiration",
       "spec": "link:../../plugins/plugins/omnimux-inspiration",
-      "contentHash": "sha256:ce71b3daf854c662533602154c10b288d17de68076b78f240f0839cc9d4a0b38"
+      "contentHash": "sha256:5e024bbeaa13b901c22536a1c7745cc2bff966dbda25f1e611c7b9713d301ea5"
     },
     {
       "name": "omnimux-market",
       "version": "0.2.13-omni.2",
       "path": "plugins/plugins/omnimux-market",
       "spec": "link:../../plugins/plugins/omnimux-market",
-      "contentHash": "sha256:e5996d1289a4bed1717d6ee48010d507eaecd8b4b1b429b8bb56337ff38a28bf"
+      "contentHash": "sha256:f94a951ca6623cff03234f996ef893ef6ec4739d73b031f99dd19fc729791662"
     },
     {
       "name": "omnimux-products",
@@ -87,7 +87,7 @@
       "version": "0.1.2",
       "path": "plugins/plugins/omnimux-video",
       "spec": "link:../../plugins/plugins/omnimux-video",
-      "contentHash": "sha256:bd59153fb95b17919e8b25ee2445588669410dceeb977b9876057d71e548becf"
+      "contentHash": "sha256:ef63087f2f95543d29b83780d14c6bcce4e55b0c8a7bb207435de32c95b57aee"
     },
     {
       "name": "omnimux-viewer",

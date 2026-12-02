@@ -588,7 +588,7 @@ export function apply(ctx) {
 
   ctx.tools.register({
     name: 'inspiration_create',
-    description: 'Save a social media video URL to the local inspiration library with automatic media download. For instant video breakdown, shots analysis, and live sidebar preview, use video_breakdown_analyze.',
+    description: 'Save a social media video URL to the local inspiration library with automatic media download. For instant video breakdown and shots analysis, use video_analyze.',
     parameters: objectParams({
       url: { type: 'string', required: true, description: 'Social URL (TikTok, Instagram, YouTube, X)' },
       tags: { type: 'array', items: { type: 'string' }, description: 'Custom tags' },

@@ -254,7 +254,7 @@ test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄�
   assert.ok(metrics.prodLightContrast.desc >= 4.5, `亮色描述对比度不足: ${metrics.prodLightContrast.desc}`)
   assert.ok(metrics.prodDarkContrast.title >= 7, `暗色标题对比度不足: ${metrics.prodDarkContrast.title}`)
   assert.ok(metrics.prodDarkContrast.desc >= 4.5, `暗色描述对比度不足: ${metrics.prodDarkContrast.desc}`)
-  assert.equal(metrics.prodIds.length, 9)
+  assert.equal(metrics.prodIds.length, 10)
   assert.deepEqual(metrics.prodCategories, ['内容创作', '视频媒体', '系统能力'])
   assert.equal(metrics.prodWideCols, 2)
   assert.equal(metrics.devIds.length, 16)
