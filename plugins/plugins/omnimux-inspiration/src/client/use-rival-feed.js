@@ -22,6 +22,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { hostMediaSrc } from './api.js'
+import { useRivalDoneState } from './use-rival-done-state.js'
 import {
   fetchRivalAccounts,
   fetchRivalFeed,
@@ -146,6 +147,8 @@ export function useRivalFeed(options = {}) {
   const [accounts, setAccounts] = useState([])
   const [selection, setSelection] = useState(ALL_ACCOUNTS)
   const [items, setItems] = useState([])
+  const [feedRevision, setFeedRevision] = useState(0)
+  const [feedLoadTicket, setFeedLoadTicket] = useState(0)
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(false)
   const [total, setTotal] = useState(0)
@@ -337,6 +340,8 @@ export function useRivalFeed(options = {}) {
       if (selectionRef.current.mode === 'subset'
         && selectionQuery(selectionRef.current, nextAllIds) === '') {
         setItems([])
+        setFeedRevision((n) => n + 1)
+        setFeedLoadTicket(ticket)
         setTotal(0)
         setPage(1)
         setHasMore(false)
@@ -359,6 +364,8 @@ export function useRivalFeed(options = {}) {
       }
       const feedData = feedRes.body?.data || {}
       setItems(Array.isArray(feedData.items) ? feedData.items : [])
+      setFeedRevision((n) => n + 1)
+      setFeedLoadTicket(ticket)
       setTotal(Number(feedData.total) || 0)
       setPage(Number(feedData.page) || 1)
       setHasMore(Boolean(feedData.has_more))
@@ -572,6 +579,15 @@ export function useRivalFeed(options = {}) {
   const manualCooldownLeft = cooldowns.length > 0 && cooldowns.every((value) => value !== null)
     ? Math.min(...cooldowns) : null
 
+  const getLatestReadTicket = useCallback(() => latest.current, [])
+  const reload = useCallback((opts = {}) => loadRef.current?.(opts), [])
+  const doneState = useRivalDoneState({
+    cards,
+    feedRevision,
+    feedLoadTicket,
+    getLatestReadTicket,
+  })
+
   return {
     phase,
     error,
@@ -583,6 +599,10 @@ export function useRivalFeed(options = {}) {
     selection,
     items,
     cards,
+    doneState,
+    feedRevision,
+    feedLoadTicket,
+    getLatestReadTicket,
     total,
     page,
     hasMore,
@@ -601,7 +621,7 @@ export function useRivalFeed(options = {}) {
     retryFetch,
     load,
     loadMore,
-    reload: load,
+    reload,
     toggleAccount,
     selectAccount,
     invertAccounts,

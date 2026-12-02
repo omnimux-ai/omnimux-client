@@ -160,7 +160,7 @@ describe('AssetListRow interactive behavior (JSDOM)', () => {
 
     const row0Buttons = Array.from(rows[0].querySelectorAll('.omnimux-assets-list-actions button'))
     assert.equal(row0Buttons.length, 2)
-    assert.equal(row0Buttons[0].textContent.trim(), '添加到会话')
+    assert.equal(row0Buttons[0].textContent.trim(), '加入对话')
     assert.equal(row0Buttons[1].getAttribute('aria-label'), '更多操作')
 
     await React.act(async () => { root.unmount() })
@@ -311,11 +311,11 @@ describe('AssetListRow interactive behavior (JSDOM)', () => {
     const rows = () => Array.from(container.querySelectorAll('tbody tr'))
     assert.equal(rows()[0].getAttribute('data-asset-id'), 'asset-char')
 
-    // Primary Add to Chat button switches to 已添加
+    // Primary Add to Chat button switches to 已加入
     const addBtn = rows()[0].querySelector('.omnimux-assets-list-add-btn')
     await React.act(async () => { addBtn.click() })
     assert.deepEqual(calls.added, ['asset-char'])
-    assert.equal(addBtn.textContent.trim(), '已添加')
+    assert.equal(addBtn.textContent.trim(), '已加入')
     assert.equal(addBtn.disabled, true)
 
     // Overflow menu shows all 4 items, displays 已复制 confirmation on Copy, and closes on Tab
@@ -392,17 +392,17 @@ describe('AssetListRow interactive behavior (JSDOM)', () => {
 
     await React.act(async () => { root.render(React.createElement(BarHarness)) })
     const batchAddBtn = () => container.querySelector('.omnimux-assets-selection-actions button')
-    assert.equal(batchAddBtn().textContent.trim(), '批量加入会话')
+    assert.equal(batchAddBtn().textContent.trim(), '批量加入对话')
 
     // Click batch add -> dispatches 2 events and enters cooldown
     await React.act(async () => { batchAddBtn().click() })
     assert.equal(dispatched.length, 2)
-    assert.equal(batchAddBtn().textContent.trim(), '已加入会话')
+    assert.equal(batchAddBtn().textContent.trim(), '已加入对话')
     assert.equal(batchAddBtn().disabled, true)
 
     // Adding a 3rd selected item immediately resets cooldown so user can add the new selection
     await React.act(async () => { setSel(new Set(['asset-char', 'asset-scene', 'asset-know'])) })
-    assert.equal(batchAddBtn().textContent.trim(), '批量加入会话')
+    assert.equal(batchAddBtn().textContent.trim(), '批量加入对话')
     assert.equal(batchAddBtn().disabled, false)
 
     await React.act(async () => { root.unmount() })

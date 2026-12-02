@@ -156,7 +156,7 @@ describe('clip_* tools', () => {
     const { specs: tools } = fixture(t)
     assert.deepEqual(
       tools.map((item) => item.name),
-      ['clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export'],
+      ['clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export'],
     )
   })
 
@@ -435,7 +435,7 @@ describe('apply() host entry', () => {
       inject: () => {},
     })
     assert.deepEqual(registered, [
-      'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_analyze', 'clip_create', 'clip_open',
+      'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open',
       'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
     ])
     assert.deepEqual(sections, ['clip:ops'])
@@ -464,7 +464,7 @@ test('registers the thirteen Clip tools and forwards the Cordis execution identi
   const registered = []
   registerClipTools({ tools: { register: tool => registered.push(tool) } }, h.specs)
   assert.deepEqual(registered.map(tool => tool.name), [
-    'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
+    'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
   ])
   const clientA = h.connect('one')
   const clientB = h.connect('two', 'chat-b')

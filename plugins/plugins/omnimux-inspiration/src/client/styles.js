@@ -1245,6 +1245,12 @@ export const INSPIRATION_CSS = `
   justify-content: center;
   color: var(--dsw-alias-state-success-primary);
 }
+.omnimux-inspiration-toast.is-error {
+  border-color: var(--dsw-alias-state-error-primary);
+}
+.omnimux-inspiration-toast.is-error .omnimux-inspiration-toast-icon {
+  color: var(--dsw-alias-state-error-primary);
+}
 @keyframes omnimux-inspiration-toast-in {
   from { opacity: 0; transform: translate(-50%, -8px); }
   to { opacity: 1; transform: translateX(-50%); }
@@ -1330,13 +1336,19 @@ export const INSPIRATION_CSS = `
 .omnimux-inspiration-import-notice {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: var(--dsw-alias-bg-secondary, rgba(255, 255, 255, 0.06));
-  color: var(--dsw-alias-label-secondary, #b4b4b4);
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
   font-size: 13px;
   line-height: 18px;
+}
+.omnimux-inspiration-import-notice-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
 }
 .omnimux-inspiration-import-notice p {
   margin: 0;
@@ -2774,6 +2786,47 @@ body:not([data-ds-dark-theme]) .omnimux-inspiration-stage {
   .omx-card-fav {
     transition: none;
   }
+}
+.omnimux-post-discard-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--dsw-alias-bg-mask-1);
+}
+.omnimux-post-discard-dialog {
+  width: 100%;
+  max-width: 400px;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2);
+  box-shadow: var(--dsw-shadow-lv3);
+  color: var(--dsw-alias-label-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.omnimux-post-discard-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.omnimux-post-discard-message {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-post-discard-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
 }
 `
 

@@ -200,7 +200,7 @@ export function DirectPostOptions({
           {!optionsLoading && !aggregatedCreator.blocked && aggregatedCreator.ready ? (
             <div className="omnimux-publish-creator-strip" data-testid="creator-info-strip">
               <span className="omnimux-publish-creator-chip" data-testid="creator-nickname">
-                <strong>{t('form.options.creator.label')}:</strong> {creatorNames.join(' · ')}
+                <strong>{t('form.options.creator.label')}:</strong> {creatorNames.join(', ')}
               </span>
               {maxDurLabel ? (
                 <span className="omnimux-publish-creator-chip" data-testid="creator-max-duration">

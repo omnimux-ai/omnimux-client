@@ -184,14 +184,27 @@ export const CLIP_STATUS_BY_CODE = {
   'template-not-found': 404,
   'template-invalid': 400,
   'recipe-invalid': 400,
+  'recipe-extract-empty': 400,
   'recipe-not-found': 404,
   'recipe-conflict': 409,
   'asset-library-unavailable': 503,
+  'batch-invalid': 400,
+  'batch-not-found': 404,
+  'batch-conflict': 409,
+  'products-library-unavailable': 503,
   'graphic-param-invalid': 400,
   'graphic-member-readonly': 409,
   'keyframe-out-of-range': 400,
   'subtitle-invalid': 400,
   'audio-analysis-failed': 422,
+  'motion-invalid-scene': 400,
+  'motion-not-found': 404,
+  'motion-version-conflict': 409,
+  'motion-canceled': 409,
+  'motion-chrome-missing': 503,
+  'motion-ffmpeg-missing': 503,
+  'motion-render-timeout': 504,
+  'motion-render-failed': 500,
 }
 
 /**
@@ -231,11 +244,17 @@ function safeDetails(value) {
   const safe = {}
   if (value.currentRevision === null || isClipRevision(value.currentRevision)) safe.currentRevision = value.currentRevision
   if (isClipRevision(value.currentRevisionEpoch)) safe.currentRevisionEpoch = value.currentRevisionEpoch
+  if (isClipRevision(value.currentVersion)) safe.currentVersion = value.currentVersion
+  if (isClipRevision(value.frameIndex)) safe.frameIndex = value.frameIndex
+  if (isClipRevision(value.blockedCount)) safe.blockedCount = value.blockedCount
   if (value.retryable === true) safe.retryable = true
   if (isClipRevision(value.operationIndex)) safe.operationIndex = value.operationIndex
   if (isClipRevision(value.exportJobId) || isClipToken(value.exportJobId)) safe.exportJobId = value.exportJobId
-  for (const key of ['requestId', 'reason', 'currentEtag']) {
+  for (const key of ['requestId', 'reason', 'currentEtag', 'batchId', 'motionClipId']) {
     if (isClipToken(value[key])) safe[key] = value[key]
+  }
+  if (typeof value.runtimeHint === 'string' && value.runtimeHint.trim()) {
+    safe.runtimeHint = safeClipLabel(value.runtimeHint, '')
   }
   // Recipe validation reports: bounded plain strings only.
   for (const key of ['errors', 'warnings']) {

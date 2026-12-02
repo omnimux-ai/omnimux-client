@@ -2,10 +2,10 @@
  * Desktop Next (`dsh-desktop-next`) layout detection, Dev build verification,
  * and clean managed-profile graph preparation for `yarn omnimux:profile upgrade-dev`.
  *
- * Unlike the frozen legacy shell (`dsh-plugin-desktop`), Next bundles all 13 OmniMux
- * product plugins and `dsh-better-sidebar` inside `Contents/Resources/app.asar` and
- * supports external Profile-local overrides (`<profile>/node_modules/<pkg>`) without
- * mutating `app.asar` or breaking `.app` code signatures.
+ * Next bundles OmniMux product plugins and `dsh-better-sidebar` inside
+ * `Contents/Resources/app.asar` and supports external Profile-local overrides
+ * (`<profile>/node_modules/<pkg>`) without mutating `app.asar` or breaking `.app`
+ * code signatures.
  */
 
 import { spawnSync } from 'node:child_process'
@@ -23,6 +23,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import PLUGIN_TIERS from '../../config/plugin-tiers.json' with { type: 'json' }
 import {
   MANAGED_GRAPH_ENTRIES,
   MANAGED_SOURCE_DIRECTORY,
@@ -235,9 +236,15 @@ export function computeNextProfileBundles(
   appManifest: { readonly dependencies?: Readonly<Record<string, string>> },
   existingBundles: readonly string[],
 ): string[] {
+  const { infrastructure, preview, beta } = PLUGIN_TIERS.tiers
+  const selectedProductBundles = new Set([
+    ...infrastructure,
+    ...preview,
+    ...beta.filter(name => existingBundles.includes(name)),
+  ])
   const bundledDeps = new Set(Object.keys(appManifest.dependencies ?? {}))
   const productBundles = [...bundledDeps]
-    .filter(name => name === 'dsh-better-sidebar' || name === 'omnimux' || name.startsWith('omnimux-'))
+    .filter(name => selectedProductBundles.has(name))
     .sort((left, right) => {
       if (left === 'omnimux') return -1
       if (right === 'omnimux') return 1

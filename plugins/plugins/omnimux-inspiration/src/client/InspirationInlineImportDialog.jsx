@@ -32,6 +32,13 @@ export function InspirationInlineImportDialog({ open, t, onClose, onImported, on
   const [notice, setNotice] = useState(null)
   const [classified, setClassified] = useState(null)
   const classifyReqRef = useRef(0)
+  const sessionGenRef = useRef(0)
+  const callbacksRef = useRef({ onClose, onImported, onAccountImported })
+  callbacksRef.current = { onClose, onImported, onAccountImported }
+
+  useEffect(() => () => {
+    sessionGenRef.current += 1
+  }, [])
 
   /**
    * Close the dialog from a control that is not submitting — the footer buttons
@@ -45,8 +52,8 @@ export function InspirationInlineImportDialog({ open, t, onClose, onImported, on
   const finishClose = () => {
     const pending = notice
     setNotice(null)
-    if (pending) onImported(pending.item)
-    onClose()
+    if (pending) callbacksRef.current.onImported?.(pending.item)
+    callbacksRef.current.onClose?.()
   }
 
   const tagList = () => tags.split(/[,，\s]+/).filter(Boolean)
@@ -88,11 +95,12 @@ export function InspirationInlineImportDialog({ open, t, onClose, onImported, on
       setClassified(null)
       return null
     }
+    const gen = sessionGenRef.current
     const currentReqId = ++classifyReqRef.current
     setClassifying(true)
     setError(null)
     const result = await classify(value)
-    if (classifyReqRef.current !== currentReqId) return null
+    if (sessionGenRef.current !== gen || classifyReqRef.current !== currentReqId) return null
     setClassifying(false)
     if (!result.ok) {
       setClassified(null)
@@ -111,10 +119,15 @@ export function InspirationInlineImportDialog({ open, t, onClose, onImported, on
 
   useEffect(() => {
     if (!open) {
+      sessionGenRef.current += 1
       classifyReqRef.current += 1
+      setUrl('')
+      setTags('')
+      setLoading(false)
       setClassifying(false)
       setClassified(null)
       setError(null)
+      setNotice(null)
       return
     }
     const trimmed = url.trim()
@@ -154,6 +167,7 @@ export function InspirationInlineImportDialog({ open, t, onClose, onImported, on
   const submitImport = async (force) => {
     const value = url.trim()
     if (!value) return
+    const gen = sessionGenRef.current
     setLoading(true)
     setError(null)
     try {
@@ -162,6 +176,7 @@ export function InspirationInlineImportDialog({ open, t, onClose, onImported, on
       const resolved = (classified && classified._url === value)
         ? { ok: true, kind: classified.kind, data: classified }
         : await classify(value)
+      if (sessionGenRef.current !== gen) return
       if (!resolved.ok) {
         setError(resolved.message)
         return
@@ -169,18 +184,25 @@ export function InspirationInlineImportDialog({ open, t, onClose, onImported, on
       if (resolved.kind === 'account') {
         const res = await importRivalAccount({ url: value, tags: tagList() })
         if (res?.ok && res.body?.data) {
-          await onAccountImported?.(res.body.data)
-          onClose()
+          await callbacksRef.current.onAccountImported?.(
+            res.body.data,
+            sessionGenRef.current === gen ? undefined : { background: true },
+          )
+          if (sessionGenRef.current === gen) callbacksRef.current.onClose?.()
           return
         }
-        setError(res?.body?.error || t('add.error'))
+        if (sessionGenRef.current === gen) {
+          setError(res?.body?.error || t('add.error'))
+        }
         return
       }
       if (resolved.kind !== 'content') {
         // facebook / threads / an unknown host: there is nothing to monitor and
         // nothing to download, so the only honest answer is no import at all.
-        setClassified(null)
-        setError(t('rivalAccounts.import.unrecognized'))
+        if (sessionGenRef.current === gen) {
+          setClassified(null)
+          setError(t('rivalAccounts.import.unrecognized'))
+        }
         return
       }
 
@@ -194,6 +216,14 @@ export function InspirationInlineImportDialog({ open, t, onClose, onImported, on
         background: true,
         ...(force ? { force: true } : {}),
       })
+      if (sessionGenRef.current !== gen) {
+        if (res.ok && res.body?.data) {
+          callbacksRef.current.onImported?.(res.body.data, { background: true })
+        } else if (res.status === 409 && res.body?.data && !(res.body.upgradable || !res.body.data.local_paths?.video)) {
+          callbacksRef.current.onImported?.(res.body.data, { background: true })
+        }
+        return
+      }
       if (res.ok && res.body?.data) {
         if (res.status === 202) {
           // The job runs on the server, so the dialog is finished the moment the
@@ -204,8 +234,8 @@ export function InspirationInlineImportDialog({ open, t, onClose, onImported, on
           // exactly the wait the background job exists to remove. The degraded
           // case a background import can still hit is discovered later, by the
           // poll, and is reported on the card (`add.degradedNotice`).
-          onImported(res.body.data)
-          onClose()
+          await callbacksRef.current.onImported?.(res.body.data)
+          if (sessionGenRef.current === gen) callbacksRef.current.onClose?.()
           return
         }
         if (res.body.media_degraded) {
@@ -214,24 +244,27 @@ export function InspirationInlineImportDialog({ open, t, onClose, onImported, on
           setNotice({ item: res.body.data, tone: 'degraded', messageKey: 'add.degradedNotice' })
           return
         }
-        onImported(res.body.data)
-        onClose()
+        await callbacksRef.current.onImported?.(res.body.data)
+        if (sessionGenRef.current === gen) callbacksRef.current.onClose?.()
       } else if (res.status === 409 && res.body?.data) {
         const existing = res.body.data
         if (res.body.upgradable || !existing.local_paths?.video) {
           // Already stored without a video: offer the only action that can fix it.
           setNotice({ item: existing, tone: 'duplicate', messageKey: 'add.duplicateVideoHint' })
         } else {
-          onImported(existing)
-          onClose()
+          await callbacksRef.current.onImported?.(existing)
+          if (sessionGenRef.current === gen) callbacksRef.current.onClose?.()
         }
       } else {
         setError(res.body?.error || t('add.error'))
       }
     } catch (err) {
+      if (sessionGenRef.current !== gen) return
       setError(String(err.message || err))
     } finally {
-      setLoading(false)
+      if (sessionGenRef.current === gen) {
+        setLoading(false)
+      }
     }
   }
 

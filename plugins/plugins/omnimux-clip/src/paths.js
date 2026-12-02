@@ -26,12 +26,13 @@ export function resolveClipPaths(opts = {}) {
     exportsDir: join(dir, 'exports'),
     snapshotsDir: join(dir, 'snapshots'),
     blobsDir: join(dir, 'blobs'),
+    motionDir: join(dir, 'motion'),
     tmpDir: join(dir, 'tmp'),
   }
 }
 
 /**
- * Ensure `{projects,exports,snapshots,blobs,tmp}/` exist. Safe to call on every
+ * Ensure `{projects,exports,snapshots,blobs,motion,tmp}/` exist. Safe to call on every
  * plugin apply — mkdir is recursive and idempotent.
  * @param {ReturnType<typeof resolveClipPaths>} paths
  * @param {{ mkdirSync?: typeof mkdirSync }} [fs]
@@ -42,6 +43,7 @@ export function ensureClipDirs(paths, fs = { mkdirSync }) {
   fs.mkdirSync(paths.exportsDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(paths.snapshotsDir, { recursive: true, mode: 0o700 })
   if (paths.blobsDir) fs.mkdirSync(paths.blobsDir, { recursive: true, mode: 0o700 })
+  if (paths.motionDir) fs.mkdirSync(paths.motionDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(paths.tmpDir, { recursive: true, mode: 0o700 })
   return paths
 }
@@ -112,4 +114,36 @@ export function snapshotPngPath(paths, id, timeMs) {
 export function exportJobPath(paths, id) {
   assertProjectId(id)
   return assertInsideClipRoot(paths.exportsDir, join(paths.exportsDir, `${id}.export.json`))
+}
+
+/**
+ * Validate a sandboxed motion clip id (`mc_<ascii>`).
+ * @param {string} id
+ */
+export function assertMotionClipId(id) {
+  if (typeof id !== 'string' || !/^mc_[A-Za-z0-9][A-Za-z0-9_-]{2,79}$/.test(id)) {
+    throw ClipDomainError.invalidId(`invalid motion clip id: ${String(id)}`)
+  }
+  return id
+}
+
+/**
+ * Resolve the per-motion-clip storage directory inside `paths.motionDir`.
+ * @param {ReturnType<typeof resolveClipPaths>} paths
+ * @param {string} id
+ */
+export function motionClipDir(paths, id) {
+  assertMotionClipId(id)
+  const base = paths.motionDir ?? join(paths.dir, 'motion')
+  return assertInsideClipRoot(base, join(base, id))
+}
+
+/**
+ * Resolve the persisted ledger JSON file for one motion clip.
+ * @param {ReturnType<typeof resolveClipPaths>} paths
+ * @param {string} id
+ */
+export function motionLedgerPath(paths, id) {
+  const dir = motionClipDir(paths, id)
+  return assertInsideClipRoot(dir, join(dir, 'meta.json'))
 }

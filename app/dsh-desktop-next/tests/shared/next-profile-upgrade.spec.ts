@@ -94,6 +94,7 @@ function makeNextDevApp(root: string, overrides: {
         '@deepseek-ai/dsh': '0.2.2-rc.5',
         'dsh-better-sidebar': '^0.32.1',
         'omnimux': 'link:../../plugins/plugins/omnimux',
+        'omnimux-bots': 'link:../../plugins/plugins/omnimux-bots',
         'omnimux-clip': 'link:../../plugins/plugins/omnimux-clip',
         'omnimux-workflow': 'link:../../plugins/plugins/omnimux-workflow',
         'dshmarket': '1.73.21',
@@ -101,6 +102,9 @@ function makeNextDevApp(root: string, overrides: {
     }),
     'node_modules/dsh-ui-kit/package.json': JSON.stringify({ name: 'dsh-ui-kit', version: '0.1.0', main: 'lib/index.js' }),
     'node_modules/dsh-ui-kit/lib/index.js': 'export const kit = true;\n',
+    'node_modules/omnimux-bots/package.json': JSON.stringify({
+      name: 'omnimux-bots', version: '0.1.0', dsh: { bundle: { patch: './cordis.patch.yml', listedByDefault: false } },
+    }),
   })
   return app
 }
@@ -129,31 +133,46 @@ describe('Desktop Next upgrade-dev layout & graph preparation', () => {
     expect(() => readNextDevBuild(prodPlistApp, { verifySignature: () => {} })).toThrow(/CFBundleIdentifier=ai\.omnimux\.desktop\.dev/u)
   })
 
-  it('computes ordered Next bundles keeping core prefix, all bundled product plugins, and valid optional opt-ins while pruning retired legacy bundles', () => {
+  it('keeps core and bundled defaults in order, carries over available opt-ins, and drops retired bundles', () => {
     const bundles = computeNextProfileBundles(
       {
         dependencies: {
           'omnimux-workflow': 'link:...',
           'omnimux': 'link:...',
+          'omnimux-accounts': 'link:...',
+          'omnimux-automation': 'link:...',
+          'omnimux-bots': 'link:...',
           'omnimux-clip': 'link:...',
           'dsh-better-sidebar': '^0.32.1',
           'dshmarket': '1.73.21',
+          'dsh-community-market': 'file:...',
         },
       },
-      ['omnimux-studio', 'omnimux-viewer', 'dshmarket', 'omnimux-apps'],
+      [
+        'omnimux-studio',
+        'omnimux-viewer',
+        'dshmarket',
+        'omnimux-apps',
+        'omnimux-automation',
+        'omnimux-bots',
+        'omnimux-video',
+        'omnimux-bots',
+        '@agents-anywhere/dsh-bridge-next',
+      ],
     )
     expect(bundles).toEqual([
       '@deepseek-ai/dsh-base',
       '@deepseek-ai/dsh-web-app',
       'omnimux',
       'dsh-better-sidebar',
+      'omnimux-bots',
       'omnimux-clip',
       'omnimux-workflow',
       'dshmarket',
     ])
   })
 
-  it('extracts dsh-ui-kit from physical app.asar, drops legacy 0.2.1-rc.3 snapshots, and persists desktop-next.json', async () => {
+  it.each([false, true])('stages the physical ASAR graph with previous Bots enablement set to %s', async (botsEnabled) => {
     const root = tempRoot()
     const app = makeNextDevApp(root)
     const homeDir = join(root, '.omnimux-dev')
@@ -164,15 +183,17 @@ describe('Desktop Next upgrade-dev layout & graph preparation', () => {
       dependencies: {
         'dsh-better-sidebar': 'file:.materialize-snapshots/plugins/dsh-better-sidebar',
         'omnimux-studio': 'file:.materialize-snapshots/plugins/omnimux-studio',
+        'omnimux-bots': 'file:.materialize-snapshots/plugins/omnimux-bots',
       },
       dsh: {
         desktopScheduleBundleRetired: true,
-        profile: { bundles: ['omnimux-studio', 'dshmarket'] },
+        profile: { bundles: ['omnimux-studio', 'dshmarket', ...(botsEnabled ? ['omnimux-bots'] : [])] },
       },
     }))
 
     const asar = openPhysicalAsar(join(app, 'Contents', 'Resources', 'app.asar'))
     expect(asar.readFile('node_modules/dsh-ui-kit/lib/index.js')?.toString('utf8')).toContain('kit = true')
+    expect(asar.readFile('node_modules/omnimux-bots/package.json')).not.toBeNull()
 
     const graph = await prepareNextManagedProfileGraph({
       profileDir,
@@ -194,6 +215,7 @@ describe('Desktop Next upgrade-dev layout & graph preparation', () => {
       expect(stagedManifest.dsh.desktopNextOnboarding).toEqual({ version: 1, outcome: 'skipped' })
       expect(stagedManifest.dsh.profile.bundles).toContain('omnimux-clip')
       expect(stagedManifest.dsh.profile.bundles).not.toContain('omnimux-studio')
+      expect(stagedManifest.dsh.profile.bundles.includes('omnimux-bots')).toBe(botsEnabled)
       expect(existsSync(join(graph.candidateDir, '.materialize-snapshots', 'plugins', 'dsh-ui-kit', 'lib', 'index.js'))).toBe(true)
       const workspacePolicy = readFileSync(join(graph.candidateDir, 'pnpm-workspace.yaml'), 'utf8')
       expect(workspacePolicy).toBe(NEXT_PROFILE_PNPM_WORKSPACE)

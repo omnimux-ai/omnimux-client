@@ -22,6 +22,35 @@ import {
 import { accountPublishMode, resolveSelectionPublishMode } from '../../shared/tiktok-capabilities.js'
 import { AccountPanel } from '../AccountPanel.jsx'
 import { ComplianceDeclaration, DirectPostOptions, formatDurationSec } from './DirectPostOptions.jsx'
+import { UnsavedChangesDialog } from './UnsavedChangesDialog.jsx'
+
+function computeComposerFingerprint(state) {
+  return JSON.stringify({
+    title: String(state.title || ''),
+    description: String(state.description || ''),
+    topicsRaw: String(state.topicsRaw || ''),
+    mediaIds: Array.isArray(state.mediaList) ? state.mediaList.map((m) => String(m.id)) : [],
+    coverMediaId: String(state.coverMediaId || ''),
+    photoCoverIndex: Number(state.photoCoverIndex || 0),
+    isAigc: state.isAigc === true,
+    accountIds: Array.isArray(state.accountIds) ? state.accountIds.map(String) : [],
+    tiktokOptions: state.tiktokOptions || {},
+    legacyOptionsOpen: state.legacyOptionsOpen === true,
+  })
+}
+
+const EMPTY_COMPOSER_FINGERPRINT = computeComposerFingerprint({
+  title: '',
+  description: '',
+  topicsRaw: '',
+  mediaList: [],
+  coverMediaId: '',
+  photoCoverIndex: 0,
+  isAigc: false,
+  accountIds: [],
+  tiktokOptions: normalizeTikTokOptions(DEFAULT_TIKTOK_OPTIONS),
+  legacyOptionsOpen: false,
+})
 
 /**
  * M2–M4 发布页：类型选择（视频/图文，选定不可中途切换）→ 表单 + 左侧账号面板。
@@ -36,7 +65,7 @@ import { ComplianceDeclaration, DirectPostOptions, formatDurationSec } from './D
  *   onSaved: () => void,
  * }} props
  */
-export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, onSaved }) {
+export function Composer({ t, draftId, onBack, onManageAccounts: rawOnManageAccounts, onSubmitted, onSaved }) {
   const [editingId, setEditingId] = useState(draftId || '')
   const [type, setType] = useState('')
   const [title, setTitle] = useState('')
@@ -55,6 +84,7 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const uploadingRef = useRef(false)
   const [tiktokOptions, setTiktokOptions] = useState(() => normalizeTikTokOptions(DEFAULT_TIKTOK_OPTIONS))
   /** @type {[Record<string, { loading: boolean, data: Record<string, unknown> | null, error: string | null }>, Function]} */
   const [creatorInfoMap, setCreatorInfoMap] = useState({})
@@ -65,6 +95,9 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
   const [privacyResetReason, setPrivacyResetReason] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(true)
   const [legacyOptionsOpen, setLegacyOptionsOpen] = useState(false)
+  const [leaveOpen, setLeaveOpen] = useState(false)
+  const pendingLeaveRef = useRef(null)
+  const savedFingerprintRef = useRef(EMPTY_COMPOSER_FINGERPRINT)
   const fileInputRef = useRef(null)
 
   // 能力矩阵（表单裁剪数据源，与工具校验同源）
@@ -87,27 +120,46 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
         setError(errorText(result.body, result.status))
         return
       }
-      setType(String(record.type || ''))
-      setTitle(String(record.title || ''))
-      setDescription(String(record.description || ''))
-      setTopicsRaw(Array.isArray(record.topics) ? record.topics.join(' ') : '')
       const mediaRows = Array.isArray(result.body.media) ? result.body.media : []
-      setMediaList(mediaRows.map((row) => ({
+      const nextMediaList = mediaRows.map((row) => ({
         id: String(row.id),
         kind: String(row.kind || 'image'),
         filename: String(row.filename || ''),
         content_type: String(row.content_type || ''),
         duration_sec: typeof row.duration_sec === 'number' && Number.isFinite(row.duration_sec) ? row.duration_sec : null,
-      })))
-      setCoverMediaId(record.cover_media_id ? String(record.cover_media_id) : '')
-      if (typeof record.settings?.photo_cover_index === 'number' && Number.isInteger(record.settings.photo_cover_index) && record.settings.photo_cover_index >= 0) {
-        setPhotoCoverIndex(record.settings.photo_cover_index)
-      }
-      setIsAigc(record.settings?.is_aigc === true)
-      if (record.settings?.tiktok_options) {
-        setTiktokOptions(normalizeTikTokOptions(record.settings.tiktok_options))
-      }
-      setAccountIds((Array.isArray(record.account_ids) ? record.account_ids : []).map(String))
+      }))
+      const nextCoverMediaId = record.cover_media_id ? String(record.cover_media_id) : ''
+      const nextPhotoCoverIndex = typeof record.settings?.photo_cover_index === 'number' && Number.isInteger(record.settings.photo_cover_index) && record.settings.photo_cover_index >= 0
+        ? record.settings.photo_cover_index
+        : 0
+      const nextIsAigc = record.settings?.is_aigc === true
+      const nextTiktokOptions = record.settings?.tiktok_options
+        ? normalizeTikTokOptions(record.settings.tiktok_options)
+        : normalizeTikTokOptions(DEFAULT_TIKTOK_OPTIONS)
+      const nextAccountIds = (Array.isArray(record.account_ids) ? record.account_ids : []).map(String)
+
+      setType(String(record.type || ''))
+      setTitle(String(record.title || ''))
+      setDescription(String(record.description || ''))
+      setTopicsRaw(Array.isArray(record.topics) ? record.topics.join(' ') : '')
+      setMediaList(nextMediaList)
+      setCoverMediaId(nextCoverMediaId)
+      setPhotoCoverIndex(nextPhotoCoverIndex)
+      setIsAigc(nextIsAigc)
+      if (record.settings?.tiktok_options) setTiktokOptions(nextTiktokOptions)
+      setAccountIds(nextAccountIds)
+      savedFingerprintRef.current = computeComposerFingerprint({
+        title: String(record.title || ''),
+        description: String(record.description || ''),
+        topicsRaw: Array.isArray(record.topics) ? record.topics.join(' ') : '',
+        mediaList: nextMediaList,
+        coverMediaId: nextCoverMediaId,
+        photoCoverIndex: nextPhotoCoverIndex,
+        isAigc: nextIsAigc,
+        accountIds: nextAccountIds,
+        tiktokOptions: nextTiktokOptions,
+        legacyOptionsOpen: false,
+      })
     }).catch((caught) => {
       setError(caught instanceof Error ? caught.message : String(caught))
     })
@@ -283,40 +335,45 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
   const handleFiles = useCallback(async (files) => {
     const list = Array.from(files || [])
     if (list.length === 0) return
+    uploadingRef.current = true
     setUploading(true)
     setError('')
-    const rejected = []
-    const accepted = []
-    for (const file of list) {
-      const mime = String(file.type || '')
-      const looksLikeImage = mime !== '' ? mime.startsWith('image/') : /\.(png|gif|bmp|tiff?|avif|heic)$/i.test(String(file.name || ''))
-      if (type === 'image' && looksLikeImage && !isSupportedImageFormat(mime, file.name)) {
-        rejected.push(String(file.name || 'image'))
-        continue
-      }
-      accepted.push(file)
-    }
-    if (rejected.length > 0) setError(t('form.imageFormatRejected', { names: rejected.join('、') }))
-    for (const file of accepted) {
-      try {
-        const result = await uploadMedia(file)
-        if (result.ok && result.body && result.body.media) {
-          const media = result.body.media
-          setMediaList((prev) => [...prev, {
-            id: String(media.id),
-            kind: String(media.kind),
-            filename: String(media.filename),
-            content_type: String(media.content_type || file.type || ''),
-            duration_sec: typeof media.duration_sec === 'number' && Number.isFinite(media.duration_sec) ? media.duration_sec : null,
-          }])
-        } else {
-          setError(t('form.uploadFailed', { reason: errorText(result.body, result.status) }))
+    try {
+      const rejected = []
+      const accepted = []
+      for (const file of list) {
+        const mime = String(file.type || '')
+        const looksLikeImage = mime !== '' ? mime.startsWith('image/') : /\.(png|gif|bmp|tiff?|avif|heic)$/i.test(String(file.name || ''))
+        if (type === 'image' && looksLikeImage && !isSupportedImageFormat(mime, file.name)) {
+          rejected.push(String(file.name || 'image'))
+          continue
         }
-      } catch (caught) {
-        setError(t('form.uploadFailed', { reason: caught instanceof Error ? caught.message : String(caught) }))
+        accepted.push(file)
       }
+      if (rejected.length > 0) setError(t('form.imageFormatRejected', { names: rejected.join('、') }))
+      for (const file of accepted) {
+        try {
+          const result = await uploadMedia(file)
+          if (result.ok && result.body && result.body.media) {
+            const media = result.body.media
+            setMediaList((prev) => [...prev, {
+              id: String(media.id),
+              kind: String(media.kind),
+              filename: String(media.filename),
+              content_type: String(media.content_type || file.type || ''),
+              duration_sec: typeof media.duration_sec === 'number' && Number.isFinite(media.duration_sec) ? media.duration_sec : null,
+            }])
+          } else {
+            setError(t('form.uploadFailed', { reason: errorText(result.body, result.status) }))
+          }
+        } catch (caught) {
+          setError(t('form.uploadFailed', { reason: caught instanceof Error ? caught.message : String(caught) }))
+        }
+      }
+    } finally {
+      uploadingRef.current = false
+      setUploading(false)
     }
-    setUploading(false)
   }, [t, type])
 
   /**
@@ -358,12 +415,49 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
     return payload
   }, [title, description, topicsRaw, mediaList, coverMediaId, type, tiktokOptions, publishMode, photoCoverIndex, isAigc, legacyOptionsOpen, caps.cover.enabled])
 
+  const currentFingerprint = useMemo(
+    () => computeComposerFingerprint({
+      title,
+      description,
+      topicsRaw,
+      mediaList,
+      coverMediaId,
+      photoCoverIndex,
+      isAigc,
+      accountIds,
+      tiktokOptions,
+      legacyOptionsOpen,
+    }),
+    [title, description, topicsRaw, mediaList, coverMediaId, photoCoverIndex, isAigc, accountIds, tiktokOptions, legacyOptionsOpen],
+  )
+  const isDirty = type !== '' && (uploading || currentFingerprint !== savedFingerprintRef.current)
+
+  const attemptLeave = useCallback((nextAction) => {
+    if (typeof nextAction !== 'function') return
+    if (uploadingRef.current || isDirty) {
+      pendingLeaveRef.current = nextAction
+      setLeaveOpen(true)
+      return
+    }
+    nextAction()
+  }, [isDirty])
+
+  const handleAttemptBack = useCallback(() => {
+    attemptLeave(onBack)
+  }, [attemptLeave, onBack])
+
+  const onManageAccounts = useMemo(
+    () => (typeof rawOnManageAccounts === 'function' ? () => { attemptLeave(rawOnManageAccounts) } : undefined),
+    [attemptLeave, rawOnManageAccounts],
+  )
+
   /**
    * 保存草稿（新建或更新，含账号挂载——Host 走与 assign 工具同一条校验）。
    * @param {{ withAccounts?: boolean, confirmCompliance?: boolean }} [opts]
    * @returns {Promise<string | null>} record id
    */
   const persistDraft = useCallback(async (opts = {}) => {
+    if (uploadingRef.current) return null
     setBusy(true)
     setError('')
     setNotice('')
@@ -384,7 +478,7 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
         const result = await updateDraft(id, payload)
         if (!result.ok) throw new PublishUiError(errorText(result.body, result.status), result.body)
       }
-      setNotice(t('form.saved'))
+      savedFingerprintRef.current = currentFingerprint
       onSaved()
       return id
     } catch (caught) {
@@ -393,7 +487,7 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
     } finally {
       setBusy(false)
     }
-  }, [editingId, buildPayload, type, accountIds, t, onSaved])
+  }, [editingId, buildPayload, currentFingerprint, type, accountIds, t, onSaved])
 
   /** 一键发布：保存（Scheme A 点发布写入 music_usage_confirmed: true）→ POST submit → 轮询跟进由舞台层接管。 */
   const handleSubmit = useCallback(async () => {
@@ -463,7 +557,7 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
     return (
       <div className="omnimux-publish-type-page">
         <div className="omnimux-publish-type-toolbar">
-          <Button variant="ghost" size="sm" leadingIcon={<IconChevronLeftOutline14 size={14} />} onClick={onBack}>
+          <Button variant="ghost" size="sm" leadingIcon={<IconChevronLeftOutline14 size={14} />} onClick={handleAttemptBack}>
             {t('form.back')}
           </Button>
         </div>
@@ -496,7 +590,7 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
     type !== 'image' && tiktokOptions.allow_duet && !aggregatedCreator.duet_disabled ? t('form.options.duet.short') : null,
     type !== 'image' && tiktokOptions.allow_stitch && !aggregatedCreator.stitch_disabled ? t('form.options.stitch.short') : null,
     commercialBadge || null,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
   const actionModeTitle = isDraftMode
     ? t('form.draftUploadMode')
     : isLegacyCompat && !legacyOptionsOpen
@@ -553,7 +647,7 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
         <div className="omnimux-publish-main">
           <div className="omnimux-publish-editor-pane">
             <div className="omnimux-publish-editor-head">
-              <Button variant="ghost" size="sm" leadingIcon={<IconChevronLeftOutline14 size={14} />} onClick={onBack}>
+              <Button variant="ghost" size="sm" leadingIcon={<IconChevronLeftOutline14 size={14} />} onClick={handleAttemptBack}>
                 {t('form.back')}
               </Button>
               <span className="omnimux-publish-editor-title">{t(`type.${type}`)}</span>
@@ -884,6 +978,31 @@ export function Composer({ t, draftId, onBack, onManageAccounts, onSubmitted, on
           </div>
         </div>
       </div>
+      <UnsavedChangesDialog
+        t={t}
+        open={leaveOpen}
+        saving={busy}
+        uploading={uploading}
+        onContinue={() => {
+          pendingLeaveRef.current = null
+          setLeaveOpen(false)
+        }}
+        onDiscard={() => {
+          const next = pendingLeaveRef.current || onBack
+          pendingLeaveRef.current = null
+          setLeaveOpen(false)
+          next()
+        }}
+        onSaveAndBack={() => {
+          if (uploadingRef.current) return
+          const next = pendingLeaveRef.current || onBack
+          void persistDraft().then((savedId) => {
+            pendingLeaveRef.current = null
+            setLeaveOpen(false)
+            if (savedId) next()
+          })
+        }}
+      />
     </div>
   )
 }

@@ -10,8 +10,8 @@ disable-model-invocation: true
 
 ## 适用边界
 
-- 适用：参考口播精剪、产品功能演示、教程标注、标题与数据卡片包装、社媒短片结构复刻。
-- 明确上限：当前阶段基于 OpenReel 原生轨道、关键帧、25 种文字动效、参数化图形模板（GraphicTemplate）与一键包装模板（EditingTemplate）复刻。如果参考片核心依赖复杂 3D 运镜、粒子或 Shader 特效，必须在动手前向用户明示边界并给出替代方案（如 AI 生成镜头或简化卡片），严禁冒充等比复刻。
+- 适用：参考口播精剪、产品功能演示、教程标注、标题与数据卡片包装、社媒短片结构复刻，以及通过 `clip_motion_clip`（遵循 `clip-motion-code` Skill）渲染的数据可视化图表、UI 交互演示与 Three.js 轻 3D 独立镜头。
+- 明确上限：常规前景叠加层（标题卡/标注/贴纸/下三分之一）优先基于 OpenReel 原生参数化图形模板（GraphicTemplate）、一键包装模板（EditingTemplate）、关键帧与 25 种文字动效构建；需要代码级数据动画、UI 演示或 WebGL 轻 3D 时，以独立满屏分镜调用 `clip_motion_clip` 在断网沙箱渲染为标准 MP4 后经 `motionClipId` 热插拔上轨。若参考片高度依赖超长复杂电影级特效，应在动手前明确告知差异并给出替代方案。
 
 ## 五步复刻闭环
 
@@ -50,7 +50,8 @@ disable-model-invocation: true
 第 2 步的分镜映射表可以存成「复刻配方」，下次直接套用，不必每次重新拆解。配方存在资产库，类型为知识包，标签 `复刻配方`，文件 `recipe.json`，格式为 `omnimux.replication-recipe/v0.1`。
 
 - **找与读**：用户提到 `@配方/名称` 或问有没有现成配方时，先 `clip_recipes`（`action: "list"`），再用 `action: "get"` 读 `recipe` 与 `etag`。
-- **存**：把第 2 步的结果写成配方 JSON，先 `clip_recipe_save` 加 `validateOnly: true` 检查，通过后再保存。更新已有配方必须带上 `get` 返回的 `expectedEtag`，名称保持不变。遇到 `recipe-conflict` 先重读再合并，不要重试覆盖。
+- **存**：把第 2 步的结果写成配方 JSON，先 `clip_recipe_save` 加 `validateOnly: true` 检查，通过后再保存。更新已有配方必须带上 `get` 返回的 `expectedEtag`，名称保持不变。遇到 `recipe-conflict` 先重读再合并，不要重试覆盖。在工程时间轴完成后，也可用 `clip_recipe_export`（或顶栏「存为配方」）直接从时间轴结构反向抽取并保存配方，加 `dryRun: true` 可先预览结构与警告。
+- **批量套拍**：需要将同一复刻配方连续套用到多件商品（最多 20 个）时，使用 `clip_recipe_batch`（`action: "create"`，或通过资产库卡片菜单「批量套拍」）创建顺序队列，逐个读取商品卖点与实拍素材生成独立剪辑工程，支持 `cancel` 取消剩余排队项与 `retry` 重试失败项；无实拍图片或视频的商品会带明确警告生成可继续微调的工程脚手架。
 - **套用**：按配方的 `segments` 顺序与 `durationSec` 搭时间轴，按 `slots` 逐个找素材。商品与配方品类不同、某个必填槽位找不到素材时，用该槽位的 `fallback`（没有就用商品图加标题卡），并在汇报里逐条列出替代项，不要假装满足了原意。
 - **自检**：对 `checks[].atSec` 逐点 `clip_snapshot`，对照 `expect` 核对，再 `clip_diagnostics`。`keep` 里的约束一条也不能丢。
 - **字幕对齐**：云端语音识别可能只返回片段级时间戳，没有词级 `words`。`captions.style` 是 `word-highlight` 而缺词级时间戳时，改用片段级字幕，并如实说明。

@@ -29,7 +29,7 @@ import { createServer as createHttpServer, request as httpRequest } from 'node:h
 import { connect as netConnect, isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isPrivateHost, normalizeHostname } from './public-host.js'
+import { isAllowedConnectPort, isAllowedPublicPort, isPrivateHost, normalizeHostname } from './public-host.js'
 import {
   CAPTURE_BEYOND_VIEWPORT,
   NAV_TIMEOUT_MS,
@@ -124,11 +124,26 @@ export async function createEphemeralPublicProxy(opts = {}) {
   const resolver = opts.resolver ?? dnsLookup
   const connectImpl = opts.connectImpl ?? netConnect
   const httpRequestImpl = opts.httpRequestImpl ?? httpRequest
+  let closed = false
   /** @type {Set<import('node:net').Socket>} */
   const activeSockets = new Set()
+  /** @type {Set<import('node:http').ClientRequest>} */
+  const activeUpstreamReqs = new Set()
+
+  const destroyWithWarn = (target, label) => {
+    try {
+      target?.destroy?.()
+    } catch (error) {
+      console.warn(`[omnimux-products] proxy ${label} destroy failed:`, messageOf(error))
+    }
+  }
 
   const trackSocket = (socket) => {
     if (!socket) return
+    if (closed) {
+      destroyWithWarn(socket, 'socket')
+      return
+    }
     activeSockets.add(socket)
     socket.once('close', () => activeSockets.delete(socket))
   }
@@ -149,7 +164,7 @@ export async function createEphemeralPublicProxy(opts = {}) {
       deny(403)
       return
     }
-    if (parsed.protocol !== 'http:' || parsed.username || parsed.password) {
+    if (parsed.protocol !== 'http:' || parsed.username || parsed.password || !isAllowedPublicPort(parsed.protocol, parsed.port)) {
       deny(403)
       return
     }
@@ -160,7 +175,9 @@ export async function createEphemeralPublicProxy(opts = {}) {
     }
 
     void (async () => {
+      if (closed || clientReq.destroyed || clientReq.socket?.destroyed || clientRes.destroyed) return
       const addresses = await resolvePublicAddresses(parsed.hostname, resolver)
+      if (closed || clientReq.destroyed || clientReq.socket?.destroyed || clientRes.destroyed) return
       if (!addresses || addresses.length === 0) {
         deny(403)
         return
@@ -183,6 +200,10 @@ export async function createEphemeralPublicProxy(opts = {}) {
         headers,
         agent: false,
       }, (upstreamRes) => {
+        if (closed || clientRes.destroyed) {
+          destroyWithWarn(upstreamRes, 'upstream response')
+          return
+        }
         trackSocket(upstreamRes.socket)
         const resHeaders = {}
         for (const [k, v] of Object.entries(upstreamRes.headers)) {
@@ -197,12 +218,21 @@ export async function createEphemeralPublicProxy(opts = {}) {
         })
       })
 
+      activeUpstreamReqs.add(upstreamReq)
+      upstreamReq.once('close', () => activeUpstreamReqs.delete(upstreamReq))
+      if (closed || clientReq.destroyed || clientReq.socket?.destroyed || clientRes.destroyed) {
+        destroyWithWarn(upstreamReq, 'upstream request')
+        return
+      }
       upstreamReq.on('socket', trackSocket)
       upstreamReq.on('error', () => {
         deny(502, 'Upstream connection failed')
       })
       clientReq.on('error', () => {
         try { upstreamReq.destroy() } catch { /* ignore */ }
+      })
+      clientRes.once('close', () => {
+        if (!clientRes.writableEnded) destroyWithWarn(upstreamReq, 'upstream request')
       })
       clientReq.pipe(upstreamReq)
     })()
@@ -222,18 +252,19 @@ export async function createEphemeralPublicProxy(opts = {}) {
     }
 
     const parsed = parseConnectAuthority(req.url)
-    if (!parsed) {
+    if (!parsed || !isAllowedConnectPort(parsed.port)) {
       deny('403 Forbidden')
       return
     }
 
     void (async () => {
+      if (closed || clientSocket.destroyed) return
       const addresses = await resolvePublicAddresses(parsed.host, resolver)
+      if (closed || clientSocket.destroyed) return
       if (!addresses || addresses.length === 0) {
         deny('403 Forbidden')
         return
       }
-      if (clientSocket.destroyed) return
       let upstream
       try {
         upstream = connectImpl({
@@ -245,12 +276,16 @@ export async function createEphemeralPublicProxy(opts = {}) {
         deny('502 Bad Gateway')
         return
       }
+      if (closed || clientSocket.destroyed) {
+        destroyWithWarn(upstream, 'connect socket')
+        return
+      }
       trackSocket(upstream)
 
       let established = false
       upstream.once('connect', () => {
         established = true
-        if (clientSocket.destroyed) {
+        if (closed || clientSocket.destroyed) {
           try { upstream.destroy() } catch { /* ignore */ }
           return
         }
@@ -286,17 +321,30 @@ export async function createEphemeralPublicProxy(opts = {}) {
   const addr = server.address()
   const port = typeof addr === 'object' && addr ? addr.port : 0
 
-  let closed = false
   return {
     port,
     url: `http://127.0.0.1:${String(port)}`,
     async close() {
       if (closed) return
       closed = true
+      for (const req of [...activeUpstreamReqs]) {
+        destroyWithWarn(req, 'upstream request')
+      }
+      activeUpstreamReqs.clear()
       for (const socket of [...activeSockets]) {
         try { socket.destroy() } catch { /* ignore */ }
       }
       activeSockets.clear()
+      try {
+        server.closeIdleConnections?.()
+      } catch (error) {
+        console.warn('[omnimux-products] proxy closeIdleConnections failed:', messageOf(error))
+      }
+      try {
+        server.closeAllConnections?.()
+      } catch (error) {
+        console.warn('[omnimux-products] proxy closeAllConnections failed:', messageOf(error))
+      }
       await new Promise((resolve) => {
         try {
           server.close(() => resolve())
@@ -331,6 +379,7 @@ export async function isSafeBrowserRequestUrl(rawUrl, resolver = dnsLookup) {
   if (INLINE_SAFE_PROTOCOLS.has(parsed.protocol)) return true
   if (!NETWORK_PROTOCOLS.has(parsed.protocol)) return false
   if (parsed.username || parsed.password) return false
+  if (!isAllowedPublicPort(parsed.protocol, parsed.port)) return false
   const addresses = await resolvePublicAddresses(parsed.hostname, resolver)
   return Boolean(addresses && addresses.length > 0)
 }
@@ -389,14 +438,101 @@ export function browserArgs(userDataDir, opts = {}) {
 }
 
 /**
+ * Throw a standard aborted screenshot error when the caller's signal is tripped.
+ *
+ * @param {AbortSignal} [signal]
+ */
+function throwIfLaunchAborted(signal) {
+  if (signal?.aborted) {
+    throw new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'browser launch aborted')
+  }
+}
+
+/**
+ * Race an async launch step against an AbortSignal so stalled calls unwrap promptly.
+ *
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<T>}
+ */
+async function raceWithLaunchAbort(promise, signal) {
+  const pending = Promise.resolve(promise)
+  if (!signal) return pending
+  if (signal.aborted) {
+    pending.catch((error) => {
+      console.warn('[omnimux-products] ignored late launch error after abort:', messageOf(error))
+    })
+    throw new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'browser launch aborted')
+  }
+  let abortedFlag = false
+  let onAbort = null
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => {
+      abortedFlag = true
+      reject(new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'browser launch aborted'))
+    }
+    signal.addEventListener?.('abort', onAbort, { once: true })
+  })
+  pending.catch((error) => {
+    if (abortedFlag) {
+      console.warn('[omnimux-products] ignored late launch error after abort:', messageOf(error))
+    }
+  })
+  try {
+    return await Promise.race([pending, aborted])
+  } finally {
+    if (onAbort) signal.removeEventListener?.('abort', onAbort)
+  }
+}
+
+/**
+ * Wait for the next discovery poll interval, waking up immediately on abort.
+ *
+ * @param {(ms: number) => Promise<void>} sleep
+ * @param {number} ms
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<void>}
+ */
+async function sleepWithAbort(sleep, ms, signal) {
+  throwIfLaunchAborted(signal)
+  const waiting = Promise.resolve(sleep(ms))
+  if (!signal) {
+    await waiting
+    return
+  }
+  let abortedFlag = false
+  let onAbort = null
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => {
+      abortedFlag = true
+      reject(new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'browser launch aborted'))
+    }
+    if (signal.aborted) onAbort()
+    else signal.addEventListener?.('abort', onAbort, { once: true })
+  })
+  waiting.catch((error) => {
+    if (abortedFlag) {
+      console.warn('[omnimux-products] ignored late launch sleep error after abort:', messageOf(error))
+    }
+  })
+  try {
+    await Promise.race([waiting, aborted])
+  } finally {
+    if (onAbort) signal.removeEventListener?.('abort', onAbort)
+  }
+  throwIfLaunchAborted(signal)
+}
+
+/**
  * Read `DevToolsActivePort` until the browser writes the port it chose.
  *
  * The file holds two lines: the port, then the WebSocket path.
  *
  * @param {string} portFile
- * @param {{ budgetMs?: number, sleep?: (ms: number) => Promise<void>, now?: () => number, read?: (file: string) => string }} [deps]
+ * @param {{ budgetMs?: number, sleep?: (ms: number) => Promise<void>, now?: () => number, read?: (file: string) => string, signal?: AbortSignal }} [deps]
  * @returns {Promise<{ port: number, wsPath: string }>}
- * @throws {CdpError} `launch-failed`
+ * @throws {CdpError} `launch-failed` | `capture-failed`
  */
 export async function discoverEndpoint(portFile, deps = {}) {
   const budgetMs = Number.isFinite(deps.budgetMs) ? Number(deps.budgetMs) : PORT_DISCOVERY_MS
@@ -406,6 +542,7 @@ export async function discoverEndpoint(portFile, deps = {}) {
   const deadline = now() + budgetMs
 
   for (;;) {
+    throwIfLaunchAborted(deps.signal)
     try {
       const lines = String(read(portFile)).split('\n').map((line) => line.trim()).filter(Boolean)
       const port = Number(lines[0])
@@ -415,10 +552,11 @@ export async function discoverEndpoint(portFile, deps = {}) {
     } catch {
       // Not written yet — keep waiting inside the budget.
     }
+    throwIfLaunchAborted(deps.signal)
     if (now() >= deadline) {
       throw new CdpError(SCREENSHOT_REASON.LAUNCH_FAILED, 'the browser never reported a debugging port')
     }
-    await sleep(50)
+    await sleepWithAbort(sleep, 50, deps.signal)
   }
 }
 
@@ -430,25 +568,64 @@ export async function discoverEndpoint(portFile, deps = {}) {
  * so the user's own Chrome profile, cookies and sign-ins are never touched.
  *
  * @param {string} binPath
- * @param {{ userDataDir?: string, budgetMs?: number, spawnImpl?: typeof spawn, sleep?: Function, now?: Function, read?: Function, fetchVersion?: Function, resolver?: typeof dnsLookup, createProxy?: typeof createEphemeralPublicProxy, proxyServer?: string | null }} [opts]
+ * @param {{ userDataDir?: string, budgetMs?: number, signal?: AbortSignal, spawnImpl?: typeof spawn, sleep?: Function, now?: Function, read?: Function, fetchVersion?: Function, resolver?: typeof dnsLookup, createProxy?: typeof createEphemeralPublicProxy, proxyServer?: string | null }} [opts]
  * @returns {Promise<{ child: import('node:child_process').ChildProcess, port: number, webSocketDebuggerUrl: string, userDataDir: string, proxyUrl: string | null, dispose: () => Promise<void> }>}
- * @throws {CdpError} `launch-failed`
+ * @throws {CdpError} `launch-failed` | `capture-failed`
  */
 export async function launchBrowser(binPath, opts = {}) {
+  throwIfLaunchAborted(opts.signal)
   const spawnImpl = opts.spawnImpl ?? spawn
   const userDataDir = opts.userDataDir ?? mkdtempSync(join(tmpdir(), 'omnimux-shots-'))
   let child = null
   let proxy = null
+  let pendingProxy = null
+  let onAbort = null
   try {
+    if (opts.signal) {
+      onAbort = () => {
+        if (child) {
+          try {
+            child.kill('SIGKILL')
+          } catch (err) {
+            console.warn('[omnimux-products] abort kill child failed:', messageOf(err))
+          }
+        }
+      }
+      opts.signal.addEventListener?.('abort', onAbort, { once: true })
+    }
     let proxyServer = null
     if (opts.proxyServer === null) {
       proxyServer = null
     } else if (typeof opts.proxyServer === 'string' && opts.proxyServer.trim()) {
       proxyServer = opts.proxyServer.trim()
     } else {
-      proxy = await (opts.createProxy ?? createEphemeralPublicProxy)({ resolver: opts.resolver })
-      proxyServer = proxy.url
+      pendingProxy = Promise.resolve(
+        (opts.createProxy ?? createEphemeralPublicProxy)({ resolver: opts.resolver }),
+      ).then(async (created) => {
+        if (opts.signal?.aborted) {
+          if (created && typeof created.close === 'function') {
+            try {
+              await created.close()
+            } catch (err) {
+              console.warn('[omnimux-products] aborted proxy close failed:', messageOf(err))
+            }
+          }
+          return null
+        }
+        proxy = created
+        return created
+      }, (err) => {
+        if (opts.signal?.aborted) {
+          console.warn('[omnimux-products] aborted proxy creation failed:', messageOf(err))
+          return null
+        }
+        throw err
+      })
+      const createdProxy = await raceWithLaunchAbort(pendingProxy, opts.signal)
+      pendingProxy = null
+      if (createdProxy) proxyServer = createdProxy.url
     }
+    throwIfLaunchAborted(opts.signal)
     child = spawnImpl(binPath, browserArgs(userDataDir, { proxyServer }), { stdio: 'ignore', windowsHide: true })
     if (child && typeof child.on === 'function') child.on('error', () => {})
     const { port } = await discoverEndpoint(join(userDataDir, 'DevToolsActivePort'), {
@@ -456,8 +633,15 @@ export async function launchBrowser(binPath, opts = {}) {
       sleep: opts.sleep,
       now: opts.now,
       read: opts.read,
+      signal: opts.signal,
     })
-    const version = await (opts.fetchVersion ?? fetchVersionAt)(port)
+    throwIfLaunchAborted(opts.signal)
+    const fetchVersion = opts.fetchVersion ?? fetchVersionAt
+    const version = await raceWithLaunchAbort(
+      opts.signal ? fetchVersion(port, opts.signal) : fetchVersion(port),
+      opts.signal,
+    )
+    throwIfLaunchAborted(opts.signal)
     return {
       child,
       port,
@@ -467,18 +651,32 @@ export async function launchBrowser(binPath, opts = {}) {
       dispose: () => dispose({ child, userDataDir, proxy }),
     }
   } catch (error) {
+    if (pendingProxy) {
+      try {
+        await pendingProxy
+      } catch (proxyErr) {
+        console.warn('[omnimux-products] pending proxy teardown failed:', messageOf(proxyErr))
+      }
+    }
     await dispose({ child, userDataDir, proxy })
     if (error instanceof CdpError) throw error
     throw new CdpError(SCREENSHOT_REASON.LAUNCH_FAILED, messageOf(error))
+  } finally {
+    if (onAbort && opts.signal) opts.signal.removeEventListener?.('abort', onAbort)
   }
 }
 
 /**
  * @param {number} port
+ * @param {AbortSignal} [signal]
  * @returns {Promise<{ webSocketDebuggerUrl: string }>}
  */
-async function fetchVersionAt(port) {
-  const response = await fetch(`http://127.0.0.1:${String(port)}/json/version`)
+async function fetchVersionAt(port, signal) {
+  throwIfLaunchAborted(signal)
+  const response = await fetch(
+    `http://127.0.0.1:${String(port)}/json/version`,
+    signal ? { signal } : undefined,
+  )
   if (!response.ok) {
     throw new CdpError(SCREENSHOT_REASON.LAUNCH_FAILED, `the browser answered HTTP ${String(response.status)}`)
   }
@@ -499,10 +697,33 @@ async function fetchVersionAt(port) {
 export async function dispose(handle = {}) {
   const child = handle.child
   if (child) {
+    const needsWait = typeof child.once === 'function'
+      && (child.exitCode === null || child.exitCode === undefined)
+      && (child.signalCode === null || child.signalCode === undefined)
+    let exited = null
+    if (needsWait) {
+      exited = new Promise((resolve) => {
+        let done = false
+        let timer = null
+        const finish = () => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          resolve()
+        }
+        timer = setTimeout(finish, 1500)
+        if (typeof timer.unref === 'function') timer.unref()
+        child.once('exit', finish)
+        child.once('close', finish)
+      })
+    }
     try {
       child.kill('SIGKILL')
     } catch {
       // Already gone.
+    }
+    if (exited) {
+      await exited
     }
   }
   if (handle.proxy && typeof handle.proxy.close === 'function') {
@@ -525,14 +746,46 @@ export async function dispose(handle = {}) {
  * Wrap one socket in a request/response + event connection.
  *
  * @param {WebSocket} ws
- * @returns {{ send: (method: string, params?: object, sessionId?: string) => Promise<any>, on: (method: string, handler: Function) => () => void, close: () => void }}
+ * @returns {{ send: (method: string, params?: object, sessionId?: string) => Promise<any>, on: (method: string, handler: Function) => () => void, onClose: (handler: (reason: string) => void) => () => void, close: () => void }}
  */
 export function createConnection(ws) {
   let nextId = 1
+  let closed = false
   /** @type {Map<number, { resolve: Function, reject: Function }>} */
   const pending = new Map()
   /** @type {Map<string, Set<Function>>} */
   const listeners = new Map()
+  /** @type {Set<(reason: string) => void>} */
+  const closeListeners = new Set()
+
+  const failAll = (reason) => {
+    if (closed) return
+    closed = true
+    try {
+      ws.removeEventListener('message', onMessage)
+      ws.removeEventListener('close', onSocketClose)
+      ws.removeEventListener('error', onSocketError)
+    } catch {
+      // Transport already torn down.
+    }
+    const err = new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, reason)
+    for (const waiter of pending.values()) {
+      waiter.reject(err)
+    }
+    pending.clear()
+    for (const cb of [...closeListeners]) {
+      try {
+        cb(reason)
+      } catch {
+        // A listener must never break teardown.
+      }
+    }
+    closeListeners.clear()
+    listeners.clear()
+  }
+
+  const onSocketClose = () => failAll('CDP connection closed')
+  const onSocketError = () => failAll('CDP connection error')
 
   const onMessage = (event) => {
     const raw = typeof event === 'string' ? event : event?.data
@@ -566,9 +819,14 @@ export function createConnection(ws) {
   }
 
   ws.addEventListener('message', onMessage)
+  ws.addEventListener('close', onSocketClose)
+  ws.addEventListener('error', onSocketError)
 
   return {
     send(method, params = {}, sessionId) {
+      if (closed || (typeof ws.readyState === 'number' && ws.readyState >= 2)) {
+        return Promise.reject(new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, 'CDP connection closed'))
+      }
       const id = nextId
       nextId += 1
       const message = { id, method, params }
@@ -584,16 +842,25 @@ export function createConnection(ws) {
       })
     },
     on(method, handler) {
+      if (closed) return () => {}
       if (!listeners.has(method)) listeners.set(method, new Set())
       listeners.get(method).add(handler)
       return () => listeners.get(method)?.delete(handler)
     },
-    close() {
-      try {
-        ws.removeEventListener('message', onMessage)
-      } catch {
-        // Transport already torn down.
+    onClose(handler) {
+      if (closed) {
+        try {
+          handler('CDP connection closed')
+        } catch {
+          // A listener must never break teardown.
+        }
+        return () => {}
       }
+      closeListeners.add(handler)
+      return () => closeListeners.delete(handler)
+    },
+    close() {
+      failAll('CDP connection closed')
       try {
         ws.close()
       } catch {
@@ -723,7 +990,9 @@ export async function attachPage(endpoint, viewport, opts = {}) {
       autoAttach: true,
       waitForDebuggerOnStart: true,
       flatten: true,
-    }).catch(() => {})
+    }).catch((error) => {
+      console.warn('[omnimux-products] Target.setAutoAttach failed:', messageOf(error))
+    })
 
     await send(ws, sessionId, 'Emulation.setDeviceMetricsOverride', {
       width: viewport.width,
@@ -741,6 +1010,10 @@ export async function attachPage(endpoint, viewport, opts = {}) {
       targetId,
       async navigate(url, navTimeoutMs = timeoutMs) {
         const loaded = waitForEvent(connection, 'Page.loadEventFired', sessionId, navTimeoutMs)
+        const loadedOutcome = loaded.promise.then(
+          () => ({ ok: true, error: null }),
+          (error) => ({ ok: false, error }),
+        )
         let outcome = null
         try {
           outcome = await send(ws, sessionId, 'Page.navigate', { url })
@@ -752,7 +1025,8 @@ export async function attachPage(endpoint, viewport, opts = {}) {
           loaded.cancel()
           throw new CdpError(SCREENSHOT_REASON.NAV_FAILED, String(outcome.errorText))
         }
-        await loaded.promise
+        const loadResult = await loadedOutcome
+        if (!loadResult.ok) throw loadResult.error
       },
       async capture() {
         const shot = await send(ws, sessionId, 'Page.captureScreenshot', {
@@ -833,32 +1107,48 @@ function waitForOpen(ws, timeoutMs) {
  * @returns {{ promise: Promise<void>, cancel: () => void }}
  */
 function waitForEvent(connection, method, sessionId, timeoutMs) {
-  let settle = null
+  let cancelFn = null
   const promise = new Promise((resolve, reject) => {
+    let done = false
     let off = () => {}
+    let offClose = () => {}
     let timer = null
+    const cleanup = () => {
+      clearTimeout(timer)
+      off()
+      offClose()
+    }
+    const finishResolve = () => {
+      if (done) return
+      done = true
+      cleanup()
+      resolve()
+    }
+    const finishReject = (err) => {
+      if (done) return
+      done = true
+      cleanup()
+      reject(err)
+    }
     off = connection.on(method, (payload) => {
       if (payload?.sessionId && sessionId && payload.sessionId !== sessionId) return
-      settle = null
-      clearTimeout(timer)
-      off()
-      resolve()
+      finishResolve()
     })
+    offClose = typeof connection.onClose === 'function'
+      ? connection.onClose((reason) => {
+          finishReject(new CdpError(SCREENSHOT_REASON.CAPTURE_FAILED, reason || 'CDP connection closed'))
+        })
+      : () => {}
     timer = setTimeout(() => {
-      settle = null
-      off()
-      reject(new CdpError(SCREENSHOT_REASON.NAV_TIMEOUT, `no ${method} within ${String(timeoutMs)}ms`))
+      finishReject(new CdpError(SCREENSHOT_REASON.NAV_TIMEOUT, `no ${method} within ${String(timeoutMs)}ms`))
     }, timeoutMs)
     if (typeof timer.unref === 'function') timer.unref()
-    settle = () => {
-      clearTimeout(timer)
-      off()
-    }
+    cancelFn = finishResolve
   })
   return {
     promise,
     cancel: () => {
-      if (typeof settle === 'function') settle()
+      if (typeof cancelFn === 'function') cancelFn()
     },
   }
 }

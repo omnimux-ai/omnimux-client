@@ -17,7 +17,7 @@
  * 外部依赖，测试与老宿主解析不到，顶层 import 会把整个模块变成不可加载。
  */
 import { useSyncExternalStore } from 'react'
-import { ALPHA_DESCRIPTION, activateExploreItem, isAlphaEntry, resolveExploreMenuItems } from './sidebar-coordinator.js'
+import { ALPHA_DESCRIPTION, activateExploreItem, isAlphaExploreItem, resolveExploreMenuItems } from './sidebar-coordinator.js'
 import {
   OFFICIAL_PANEL_ICON_SVG,
   PIN_FILL_ICON_SVG,
@@ -100,8 +100,7 @@ function panelRowIcon() {
  * @returns {string | import('react').ReactElement}
  */
 function exploreMoreMenuLabel(item) {
-  const isAlpha = isAlphaEntry(item.entryId) || isAlphaEntry(item.pluginId) || isAlphaEntry(item.id)
-  if (!isAlpha) return item.label
+  if (!isAlphaExploreItem(item)) return item.label
   return (
     <span className="omnimux-explore-more-label">
       <span className="omnimux-explore-more-label-text">{item.label}</span>

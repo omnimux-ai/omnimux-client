@@ -183,7 +183,10 @@ if [ "${#PROFILES[@]}" -gt 0 ]; then
 fi
 
 # 产品树垂直（含产品库 / 插件市场 / 剪辑）+ omnimux-video + omnimux-analytics（埋点）+ omnimux-publish（发布中心）
-ALL_PLUGINS=(omnimux omnimux-accounts omnimux-analytics omnimux-assets omnimux-clip omnimux-inspiration omnimux-market omnimux-products omnimux-publish omnimux-video omnimux-workflow)
+ALL_PLUGINS=(omnimux omnimux-accounts omnimux-analytics omnimux-assets omnimux-clip omnimux-inspiration omnimux-market omnimux-pibrowse omnimux-products omnimux-publish omnimux-tiktok-selection omnimux-video omnimux-workflow)
+# 按需显式选中的可选产品插件（默认全量 sync 不主动安装，但若已安装则必须受同等级快照预检与复检保护）
+OPT_IN_PLUGINS=(omnimux-bots)
+PRODUCT_PLUGINS=("${ALL_PLUGINS[@]}" "${OPT_IN_PLUGINS[@]}")
 
 if [ ${#PLUGINS[@]} -gt 0 ]; then
   TARGET_PLUGINS=("${PLUGINS[@]}")
@@ -252,7 +255,7 @@ for PROFILE in "${PROFILES[@]}"; do
 
   is_product_plugin() {
     local candidate="$1"
-    for known in "${ALL_PLUGINS[@]}"; do
+    for known in "${PRODUCT_PLUGINS[@]}"; do
       [ "$known" = "$candidate" ] && return 0
     done
     return 1
@@ -288,7 +291,7 @@ for PROFILE in "${PROFILES[@]}"; do
   # `file:node_modules/<name>` is an obsolete self-reference, not a source
   # we can preserve. A sync can establish the new layout only when its caller
   # explicitly selected every still-legacy package from the current source.
-  for name in "${ALL_PLUGINS[@]}"; do
+  for name in "${PRODUCT_PLUGINS[@]}"; do
     if [ "$RELEASE_CHANNEL" = "production" ] && is_alpha_plugin "$name"; then
       continue
     fi
@@ -317,6 +320,23 @@ for PROFILE in "${PROFILES[@]}"; do
         ;;
     esac
   done
+  while IFS= read -r retained_name; do
+    [ -n "$retained_name" ] || continue
+    if [ "$retained_name" = "dsh-ui-kit" ] || is_product_plugin "$retained_name"; then
+      continue
+    fi
+    if [ "$RELEASE_CHANNEL" = "production" ] && is_alpha_plugin "$retained_name"; then
+      continue
+    fi
+    if [ ! -f "$PLUGINS_ROOT/$retained_name/package.json" ]; then
+      continue
+    fi
+    if [ ! -f "$MANAGED_SOURCE_ROOT/$retained_name/package.json" ]; then
+      echo "✗ 受管物化源缺失: $MANAGED_SOURCE_ROOT/$retained_name" >&2
+      exit 1
+    fi
+    add_managed_plugin "$retained_name"
+  done < <(node -e "const fs=require('fs');try{const m=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));for(const [n,s] of Object.entries(m.dependencies||{}))if(s==='file:.materialize-snapshots/plugins/'+n)process.stdout.write(n+'\\n')}catch{}" "$PROFILE/package.json")
 
   ensure_managed_kit() {
     if [ ! -f "$MANAGED_KIT_SOURCE/package.json" ]; then
@@ -333,8 +353,116 @@ for PROFILE in "${PROFILES[@]}"; do
     echo "✓ 使用受管 dsh-ui-kit → $MANAGED_KIT_SOURCE"
   }
 
-  package_needs_managed_kit() {
-    node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.stdout.write(p.dependencies?.['dsh-ui-kit']==='file:../dsh-ui-kit'?'1':'0')" "$1"
+  source_declares_dsh_ui_kit() {
+    node - "$1" "${2:-}" <<'EOF'
+const fs = require('node:fs')
+const path = require('node:path')
+const { createRequire } = require('node:module')
+const [manifestPath, packageRoot] = process.argv.slice(2)
+const pkg = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) {
+  throw new Error(`Invalid package manifest: ${manifestPath}`)
+}
+const deps = pkg.dependencies
+if (deps === undefined) {
+  process.stdout.write('0')
+  process.exit(0)
+}
+if (!deps || typeof deps !== 'object' || Array.isArray(deps)) {
+  throw new Error(`Invalid dependencies field in ${manifestPath}`)
+}
+if (!Object.hasOwn(deps, 'dsh-ui-kit')) {
+  process.stdout.write('0')
+  process.exit(0)
+}
+const spec = deps['dsh-ui-kit']
+if (typeof spec !== 'string' || spec.length === 0 || spec !== spec.trim()) {
+  throw new Error(`Invalid dsh-ui-kit dependency spec in ${manifestPath}`)
+}
+function isValidFileSpec(raw) {
+  if (!raw.startsWith('file:')) return false
+  const target = raw.slice(5)
+  return target.length > 0 && !/[\s\0]/.test(target)
+}
+function loadSemver() {
+  if (!packageRoot) return null
+  for (const candidate of [path.join(packageRoot, 'package.json'), path.join(packageRoot, '..', 'package.json')]) {
+    if (!fs.existsSync(candidate)) continue
+    try {
+      return createRequire(candidate)('semver')
+    } catch {}
+  }
+  return null
+}
+function isWildcardToken(part) {
+  return part === '*' || part === 'x' || part === 'X'
+}
+function isNumericPart(part) {
+  return /^(?:0|[1-9]\d*)$/.test(part) && part.length <= 16 && Number.isSafeInteger(Number(part))
+}
+function isPartialVersion(raw) {
+  if (!raw) return false
+  const normalized = raw.startsWith('v') || raw.startsWith('V') ? raw.slice(1) : raw
+  if (!normalized || normalized.startsWith('=')) return false
+  const plusIdx = normalized.indexOf('+')
+  const withoutBuild = plusIdx >= 0 ? normalized.slice(0, plusIdx) : normalized
+  const build = plusIdx >= 0 ? normalized.slice(plusIdx + 1) : null
+  if (build !== null && !/^[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/.test(build)) return false
+  const dashIdx = withoutBuild.indexOf('-')
+  const core = dashIdx >= 0 ? withoutBuild.slice(0, dashIdx) : withoutBuild
+  const pre = dashIdx >= 0 ? withoutBuild.slice(dashIdx + 1) : null
+  const parts = core.split('.')
+  if (parts.length < 1 || parts.length > 3) return false
+  let wildcardSeen = false
+  for (const part of parts) {
+    if (wildcardSeen) {
+      if (!isWildcardToken(part)) return false
+    } else if (isWildcardToken(part)) {
+      wildcardSeen = true
+    } else if (!isNumericPart(part)) {
+      return false
+    }
+  }
+  if (pre !== null) {
+    if (wildcardSeen || parts.length !== 3) return false
+    for (const id of pre.split('.')) {
+      if (!id || !/^[0-9A-Za-z-]+$/.test(id)) return false
+      if (/^\d+$/.test(id) && id.length > 1 && id.startsWith('0')) return false
+    }
+  }
+  return true
+}
+function isComparator(token) {
+  const match = /^(<=|>=|<|>|=|\^|~>|~)?(.+)$/.exec(token)
+  return Boolean(match && isPartialVersion(match[2]))
+}
+function isValidSemverRange(raw) {
+  if (raw.length > 256) return false
+  if (raw === '*') return true
+  const branches = raw.split('||')
+  if (branches.length === 0) return false
+  for (const rawBranch of branches) {
+    const branch = rawBranch.trim().replace(/(<=|>=|<|>|=|\^|~>|~)\s+(?=[^\s<>=^~|-])/g, '$1')
+    if (!branch) return false
+    const hyphenParts = branch.split(/\s+-\s+/)
+    if (hyphenParts.length === 2) {
+      if (!isPartialVersion(hyphenParts[0].trim()) || !isPartialVersion(hyphenParts[1].trim())) return false
+      continue
+    }
+    if (hyphenParts.length > 2) return false
+    for (const token of branch.split(/\s+/)) {
+      if (!isComparator(token)) return false
+    }
+  }
+  return true
+}
+const semverLib = loadSemver()
+const isValidSemver = semverLib ? semverLib.validRange(spec) !== null : isValidSemverRange(spec)
+if (!isValidFileSpec(spec) && !isValidSemver) {
+  throw new Error(`Invalid dsh-ui-kit dependency spec in ${manifestPath}: ${JSON.stringify(spec)}`)
+}
+process.stdout.write('1')
+EOF
   }
 
   requires_managed_kit="$LEGACY_KIT_SELF_REFERENCE"
@@ -344,13 +472,26 @@ for PROFILE in "${PROFILES[@]}"; do
   fi
   for name in "${MANAGED_PLUGINS[@]-}"; do
     [ -n "$name" ] || continue
-    if [ "$(package_needs_managed_kit "$MANAGED_SOURCE_ROOT/$name/package.json")" = "1" ]; then
-      requires_managed_kit=1
+    if ! targets_plugin "$name"; then
+      retained_needs_kit=$(source_declares_dsh_ui_kit "$MANAGED_SOURCE_ROOT/$name/package.json" "$PACKAGE_ROOT")
+      if [ "$retained_needs_kit" = "1" ]; then
+        requires_managed_kit=1
+      fi
     fi
   done
   if [ "$requires_managed_kit" -eq 1 ]; then
     ensure_managed_kit
   fi
+  for name in "${MANAGED_PLUGINS[@]-}"; do
+    [ -n "$name" ] || continue
+    if ! targets_plugin "$name"; then
+      retained_kit_spec=$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));const deps=p.dependencies;if(deps&&Object.hasOwn(deps,'dsh-ui-kit'))process.stdout.write(String(deps['dsh-ui-kit']))" "$MANAGED_SOURCE_ROOT/$name/package.json")
+      if [ -n "$retained_kit_spec" ] && [ "$retained_kit_spec" != "file:../dsh-ui-kit" ]; then
+        echo "✗ 检测到未选中的受管快照 ${name} 仍使用非受管 dsh-ui-kit 依赖（${retained_kit_spec}）；请显式选中 ${name} 或运行完整 sync 重建受管快照。" >&2
+        exit 1
+      fi
+    fi
+  done
 
   # Validate every selected source and its stable-kit prerequisite before
   # materializing the first one, so a missing kit cannot leave a partial sync.
@@ -360,7 +501,7 @@ for PROFILE in "${PROFILES[@]}"; do
       echo "✗ 源码缺失: $src" >&2
       exit 1
     fi
-    needs_kit=$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.stdout.write(typeof p.dependencies?.['dsh-ui-kit']==='string'&&p.dependencies['dsh-ui-kit'].startsWith('file:')?'1':'0')" "$src/package.json")
+    needs_kit=$(source_declares_dsh_ui_kit "$src/package.json" "$PACKAGE_ROOT")
     if [ "$needs_kit" = "1" ]; then
       ensure_managed_kit
     fi
@@ -389,7 +530,7 @@ EOF
   materialize_plugin_source() {
     local name="$1" src="$2" dst="$MANAGED_SOURCE_ROOT/$1"
     local needs_kit
-    needs_kit=$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));process.stdout.write(typeof p.dependencies?.['dsh-ui-kit']==='string'&&p.dependencies['dsh-ui-kit'].startsWith('file:')?'1':'0')" "$src/package.json")
+    needs_kit=$(source_declares_dsh_ui_kit "$src/package.json" "$PACKAGE_ROOT")
     mkdir -p "$dst"
     rsync -aL --delete \
       --exclude node_modules \
@@ -861,10 +1002,19 @@ for (const name of plugins) {
   }
   const packed = packedFiles(sourceRoot)
   verifyPackedFiles(name, sourceRoot, installedRoot)
-  if (sourcePackage.dependencies?.['dsh-ui-kit'] === 'file:../dsh-ui-kit') {
+  if (sourcePackage.dependencies && Object.hasOwn(sourcePackage.dependencies, 'dsh-ui-kit')) {
+    if (sourcePackage.dependencies['dsh-ui-kit'] !== 'file:../dsh-ui-kit') {
+      throw new Error(`受管快照 dsh-ui-kit 依赖未规范化: ${name}`)
+    }
     const resolvedKitPackage = require.resolve('dsh-ui-kit/package.json', { paths: [installedRoot] })
-    if (!inside(fs.realpathSync(path.join(profile, 'node_modules')), resolvedKitPackage) || fingerprint(resolvedKitPackage) !== fingerprint(path.join(managedRoot, 'dsh-ui-kit', 'package.json'))) {
+    const managedKitDir = path.join(managedRoot, 'dsh-ui-kit')
+    const resolvedKitRoot = path.dirname(resolvedKitPackage)
+    if (!inside(profileModules, fs.realpathSync(resolvedKitPackage)) || fingerprint(resolvedKitPackage) !== fingerprint(path.join(managedKitDir, 'package.json'))) {
       throw new Error(`已安装包 dsh-ui-kit 解析错误: ${name}`)
+    }
+    const profileKitDir = path.join(profile, 'node_modules', 'dsh-ui-kit')
+    if (!isFile(path.join(profileKitDir, 'package.json')) || fs.realpathSync(resolvedKitRoot) !== fs.realpathSync(profileKitDir)) {
+      verifyPackedFiles('dsh-ui-kit', managedKitDir, resolvedKitRoot)
     }
   }
   console.log(`  ✓ 已核验 ${name}@${sourcePackage.version} ${entry} + ${packed.length} 个打包文件`)

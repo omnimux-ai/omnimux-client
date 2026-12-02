@@ -339,6 +339,22 @@ export function createRivalAccountsService(deps) {
     return { post_id: updated.id, done_at: updated.done_at }
   }
 
+  /**
+   * Unmark a post as done, reversing `markPostDone`.
+   *
+   * @param {string} accountId
+   * @param {string} postId
+   * @returns {Record<string, any>}
+   */
+  function unmarkPostDone(accountId, postId) {
+    const post = requirePost(accountId, postId)
+    if (!post.done_at) {
+      return { post_id: post.id, done_at: null }
+    }
+    const updated = store.updatePost(accountId, postId, { done_at: null })
+    return { post_id: updated.id, done_at: null }
+  }
+
   function requirePost(accountId, postId) {
     requireAccount(accountId)
     const post = store.findPost(accountId, postId)
@@ -715,6 +731,7 @@ export function createRivalAccountsService(deps) {
     requireAccount,
     requirePost,
     markPostDone,
+    unmarkPostDone,
     /** Locale key the UI shows when an account identity could not be verified. */
     identityHintKey: RIVAL_LOCALE_KEYS.IDENTITY_HANDLE_UNVERIFIED,
   }

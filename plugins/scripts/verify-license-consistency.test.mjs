@@ -152,6 +152,34 @@ test('通过：vendor 包完整声明', () => {
   rmSync(root, { recursive: true, force: true })
 })
 
+test('通过：上游把版权行放在独立 NOTICE 中', () => {
+  const root = fixture({
+    packages: {
+      'p-vendor': {
+        class: 'vendor', license: 'SEE LICENSE IN LICENSE',
+        upstream: [{
+          project: 'up', commit: 'abc123', license: 'Apache-2.0',
+          copyright: 'Copyright 2026 Upstream', noticeFile: 'NOTICE.upstream', textFile: 'LICENSE.upstream',
+          paths: ['src/vendored/'],
+        }],
+        pkgLicense: 'SEE LICENSE IN LICENSE', files: ['src', 'LICENSE'],
+        files_on_disk: {
+          LICENSE: 'Scope: src/vendored/\n',
+          'LICENSE.upstream': 'Apache License, Version 2.0\n',
+          'NOTICE.upstream': 'Copyright 2026 Upstream\n',
+        },
+      },
+    },
+  })
+  try {
+    assert.deepEqual(verifyLicenseConsistency(root).errors, [])
+    writeFileSync(join(root, 'plugins', 'p-vendor', 'NOTICE.upstream'), 'Missing attribution\n')
+    assert.ok(verifyLicenseConsistency(root).errors.some(error => /找不到登记的版权行/.test(error)))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('警告：上游基线 commit 未记录', () => {
   const root = fixture({
     packages: {
@@ -239,15 +267,14 @@ test('通过：fork 类（上游 MIT）不要求 NOTICE', () => {
   rmSync(root, { recursive: true, force: true })
 })
 
-test('真实仓库：15 个插件全部登记且通过', () => {
+test('真实仓库：每个插件均登记并通过许可检查', () => {
   const registry = readRegistry(repoRoot)
   const onDisk = listPluginDirs(repoRoot)
-  assert.equal(onDisk.length, 15)
   assert.deepEqual(Object.keys(registry.packages).sort(), onDisk)
   const result = verifyLicenseConsistency(repoRoot)
   assert.deepEqual(result.errors, [])
   assert.deepEqual(result.warnings, [])
-  assert.deepEqual(result.counts, { original: 10, fork: 3, vendor: 2 })
+  assert.equal(result.audited, onDisk.length)
 })
 
 test('真实仓库：fork 类保持 MIT，原创类不残留 MIT', () => {

@@ -44,16 +44,21 @@ export function AssetDetail({ open = true, t, asset, busy, onClose, onSave }) {
       closeLabel={t('detail.close')}
       size="md"
       footer={(
-        <Button
-          variant="primary"
-          disabled={!canSave}
-          loading={busy}
-          onClick={() => {
-            onSave({ name: name.trim(), type, description })
-          }}
-        >
-          {t('detail.save')}
-        </Button>
+        <>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            {t('detail.cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!canSave}
+            loading={busy}
+            onClick={() => {
+              onSave({ name: name.trim(), type, description })
+            }}
+          >
+            {t('detail.save')}
+          </Button>
+        </>
       )}
     >
       <div className="omnimux-assets-detail-dialog-body">

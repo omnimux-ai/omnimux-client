@@ -11,7 +11,7 @@ const row = {
   subsystem: pickerId,
   document: 'app/docs/architecture.md',
   decision: 'unchanged',
-  behavior: 'The same callback receives the selected path in both shells.',
+  behavior: 'The same callback receives the selected path in the desktop shell.',
   evidence: 'Ran the picker contract test.',
 }
 
@@ -28,7 +28,7 @@ test('classifies cross-package consumers and changes or deletions of registratio
     const head = repo.commit('changed callers')
     assert.deepEqual(classifyDocsImpact([oldRegister, pickerConsumer], { cwd: repo.root, base, head }), [pickerId, toolsId])
     assert.deepEqual(classifyDocsImpact(['app/dsh-desktop-next/src/preload-app.ts']), [pickerId])
-    assert.deepEqual(classifyDocsImpact(['app/dsh-plugin-desktop/src/electron-shell-generation.ts']), [pickerId])
+    assert.deepEqual(classifyDocsImpact(['app/dsh-desktop-next/src/main.ts']), [pickerId])
     assert.deepEqual(classifyDocsImpact(['plugins/plugins/example/src/tools/tool.ts']), [toolsId])
     assert.deepEqual(classifyDocsImpact(['plugins/plugins/example/src/tools/tool.test.ts']), [])
   })

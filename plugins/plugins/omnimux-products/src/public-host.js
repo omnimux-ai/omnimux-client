@@ -188,3 +188,41 @@ export function isSyntheticProxyIpv4(address) {
   const [a, b] = numeric.bytes
   return a === 198 && (b === 18 || b === 19)
 }
+
+const ALLOWED_PUBLIC_PORTS = Object.freeze({
+  'http:': 80,
+  'https:': 443,
+  'ws:': 80,
+  'wss:': 443,
+})
+
+/**
+ * Only standard web ports matching the URL scheme are permitted on outbound SSRF-guarded hops.
+ * Empty/null/undefined port represents the URL's default port.
+ *
+ * @param {unknown} protocol
+ * @param {unknown} port
+ * @returns {boolean}
+ */
+export function isAllowedPublicPort(protocol, port) {
+  const scheme = String(protocol ?? '').toLowerCase()
+  const expected = Object.hasOwn(ALLOWED_PUBLIC_PORTS, scheme) ? ALLOWED_PUBLIC_PORTS[scheme] : 0
+  if (!expected) return false
+  if (port === undefined || port === null || port === '') return true
+  const raw = String(port).trim()
+  if (!/^\d+$/.test(raw)) return false
+  return Number.parseInt(raw, 10) === expected
+}
+
+/**
+ * Only standard web ports (80 / 443) are allowed through the ephemeral CONNECT tunnel.
+ *
+ * @param {unknown} port
+ * @returns {boolean}
+ */
+export function isAllowedConnectPort(port) {
+  const raw = typeof port === 'number' ? String(port) : String(port ?? '').trim()
+  if (!/^\d+$/.test(raw)) return false
+  const numeric = Number.parseInt(raw, 10)
+  return numeric === 80 || numeric === 443
+}

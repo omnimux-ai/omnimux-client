@@ -273,6 +273,37 @@ export const STYLES = `
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
 }
+.omnimux-pibrowse-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.omnimux-pibrowse-input-flex {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.omnimux-pibrowse-details {
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  padding: 8px 12px;
+}
+.omnimux-pibrowse-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  user-select: none;
+}
+.omnimux-pibrowse-details[open] summary {
+  margin-bottom: 8px;
+  color: var(--dsw-alias-label-primary);
+}
+.omnimux-pibrowse-modal-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 .omnimux-pibrowse-toast {
   position: fixed;
   right: 20px;

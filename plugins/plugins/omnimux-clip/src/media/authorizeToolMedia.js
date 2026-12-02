@@ -149,18 +149,20 @@ async function authorizeSourceSelector(selector, {
   getMediaResolver,
   getWorkflowClip,
   getAssetLibrary,
+  getMotionService,
   mediaTransfers,
   signal,
   label,
 }) {
-  const { path, sourceUrl, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId: requestedWorkspaceId } = selector
+  const { path, sourceUrl, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId: requestedWorkspaceId, motionClipId } = selector
   const hasPath = path !== undefined || sourceUrl !== undefined
   const hasLibrary = libraryAssetId !== undefined
   const hasCanvasNode = canvasNodeId !== undefined
   const hasProjectAsset = projectAssetId !== undefined
-  const kindCount = Number(hasPath) + Number(hasLibrary) + Number(hasCanvasNode) + Number(hasProjectAsset)
+  const hasMotionClip = motionClipId !== undefined
+  const kindCount = Number(hasPath) + Number(hasLibrary) + Number(hasCanvasNode) + Number(hasProjectAsset) + Number(hasMotionClip)
   if (kindCount !== 1 || (path !== undefined && sourceUrl !== undefined)) {
-    throw ClipDomainError.invalidJson(`${label} requires exactly one of path/sourceUrl, libraryAssetId, canvasNodeId, or projectAssetId.`)
+    throw ClipDomainError.invalidJson(`${label} requires exactly one of path/sourceUrl, libraryAssetId, canvasNodeId, projectAssetId, or motionClipId.`)
   }
   if (fileId !== undefined && !hasLibrary) {
     throw ClipDomainError.invalidJson(`${label}.fileId requires libraryAssetId.`)
@@ -174,6 +176,24 @@ async function authorizeSourceSelector(selector, {
 
   if (hasPath) {
     return { sourceUrl: workflowMediaUrl(path ?? sourceUrl, cwd) }
+  }
+
+  if (hasMotionClip) {
+    const motion = getMotionService?.()
+    if (!motion || typeof motion.resolveVaultHandle !== 'function') {
+      throw new ClipDomainError('motion-render-failed', 'Host motion clip service is unavailable.')
+    }
+    const resolved = await motion.resolveVaultHandle(motionClipId)
+    const resolvedMedia = await authorizeHandleSource({
+      handle: resolved.handle,
+      fallbackName: resolved.name,
+      command,
+      sessionId,
+      getMediaResolver,
+      mediaTransfers,
+      signal,
+    })
+    return { resolvedMedia }
   }
 
   if (hasLibrary) {
@@ -278,11 +298,11 @@ export async function authorizeClipEditOperations(args, context) {
     }
     if (op.type === 'import_media') {
       const {
-        path, sourceUrl, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId,
+        path, sourceUrl, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId, motionClipId,
         ...rest
       } = op
       const authorized = await authorizeSourceSelector(
-        { path, sourceUrl, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId },
+        { path, sourceUrl, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId, motionClipId },
         { ...context, label: 'import_media' },
       )
       operations.push({ ...rest, ...authorized })

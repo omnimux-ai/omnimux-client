@@ -1,11 +1,10 @@
 import { Button } from 'dsh-ui-kit'
 import { PlatformChip } from './chips.jsx'
-import { COMING_PLATFORMS, SUPPORTED_PLATFORMS } from './platforms.js'
+import { SUPPORTED_PLATFORMS } from './platforms.js'
 
 /**
  * Zero-account empty state: illustration, title, one-line explanation, the
- * "connect first account" CTA, and the platform support list (supported vs
- * coming, both reusing PlatformChip).
+ * "connect first account" CTA, and the supported platform chips.
  * @param {{
  *   t: (key: string) => string,
  *   onConnect: () => void,
@@ -48,17 +47,6 @@ export function EmptyState({ t, onConnect, busy = '' }) {
           <p className="omnimux-accounts-empty-grouptitle">{t('empty.supportedTitle')}</p>
           <div className="omnimux-accounts-chips">
             {SUPPORTED_PLATFORMS.map((id) => <PlatformChip key={id} platform={id} t={t} />)}
-          </div>
-        </div>
-        <div className="omnimux-accounts-empty-group">
-          <p className="omnimux-accounts-empty-grouptitle">{t('empty.comingTitle')}</p>
-          <div className="omnimux-accounts-chips">
-            {COMING_PLATFORMS.map((id) => (
-              <span key={id} className="omnimux-accounts-empty-soonchip">
-                <PlatformChip platform={id} t={t} />
-                <span className="omnimux-accounts-platform-soon">{t('connect.comingSoon')}</span>
-              </span>
-            ))}
           </div>
         </div>
       </div>

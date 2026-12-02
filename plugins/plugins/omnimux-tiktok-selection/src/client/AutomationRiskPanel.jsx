@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Badge,
   Button,
+  ConfirmModal,
   DropdownSelect,
   EmptyState,
   InputField,
@@ -15,7 +16,6 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
   const [schedules, setSchedules] = useState([])
   const [runs, setRuns] = useState([])
   const [words, setWords] = useState([])
-  const [settings, setSettings] = useState(overview?.settings || {})
 
   const [schModalOpen, setSchModalOpen] = useState(false)
   const [schName, setSchName] = useState('')
@@ -26,24 +26,30 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
   const [schPages, setSchPages] = useState('3')
   const [schIngest, setSchIngest] = useState('30')
   const [schAutoAssets, setSchAutoAssets] = useState(false)
+  const [runningScheduleId, setRunningScheduleId] = useState(null)
+  const [deleteScheduleTarget, setDeleteScheduleTarget] = useState(null)
 
   const [wordModalOpen, setWordModalOpen] = useState(false)
   const [wordTerm, setWordTerm] = useState('')
   const [wordZh, setWordZh] = useState('')
-  const [wordSource, setWordSource] = useState('手动添加')
+  const [wordSource, setWordSource] = useState('')
+  const [deleteWordTarget, setDeleteWordTarget] = useState(null)
 
   const [concurrency, setConcurrency] = useState(String(overview?.settings?.concurrency ?? 3))
   const [dailyAssetCap, setDailyAssetCap] = useState(String(overview?.settings?.dailyAssetCap ?? 2000))
   const [excludedText, setExcludedText] = useState((overview?.settings?.excludedCategories || []).join('、'))
   const [defaultImagePrompt, setDefaultImagePrompt] = useState(overview?.settings?.defaultImagePrompt || '')
   const [defaultVideoPrompt, setDefaultVideoPrompt] = useState(overview?.settings?.defaultVideoPrompt || '')
+  const [resetDefaultsOpen, setResetDefaultsOpen] = useState(false)
   const [busy, setBusy] = useState(false)
+
+  const isEn = t('allOption') === 'All'
 
   useEffect(() => {
     setSubTab(section === 'automation' ? 'schedules' : 'brand')
   }, [section])
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     try {
       if (section === 'automation') {
         const [sRes, rRes] = await Promise.all([api.listSchedules(), api.listRuns()])
@@ -55,7 +61,6 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
           api.getSettings(),
         ])
         setWords(wRes.words || [])
-        setSettings(stRes.settings || {})
         setConcurrency(String(stRes.settings?.concurrency ?? 3))
         setDailyAssetCap(String(stRes.settings?.dailyAssetCap ?? 2000))
         setExcludedText((stRes.settings?.excludedCategories || []).join('、'))
@@ -63,13 +68,13 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
         setDefaultVideoPrompt(stRes.settings?.defaultVideoPrompt || '')
       }
     } catch (err) {
-      onNotify(err?.message || '读取配置数据失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     }
-  }
+  }, [section, subTab, onNotify, t])
 
   useEffect(() => {
-    refresh()
-  }, [section, subTab])
+    void refresh()
+  }, [refresh])
 
   async function handleCreateSchedule() {
     if (!schName.trim()) return
@@ -91,25 +96,23 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
       setSchName('')
       await refresh()
       onOverviewChanged?.()
-      onNotify('定时选品任务已创建')
     } catch (err) {
-      onNotify(err?.message || '创建定时任务失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     } finally {
       setBusy(false)
     }
   }
 
   async function handleRunScheduleNow(id) {
-    setBusy(true)
+    setRunningScheduleId(id)
     try {
-      const res = await api.manageSchedule({ action: 'run_now', id })
+      await api.manageSchedule({ action: 'run_now', id })
       await refresh()
       onOverviewChanged?.()
-      onNotify(`执行完成：新增 ${res.run?.addedCount ?? 0} 个，拦截 ${res.run?.blockedCount ?? 0} 个`)
     } catch (err) {
-      onNotify(err?.message || '立即执行失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     } finally {
-      setBusy(false)
+      setRunningScheduleId(null)
     }
   }
 
@@ -119,7 +122,23 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
       await refresh()
       onOverviewChanged?.()
     } catch (err) {
-      onNotify(err?.message || '切换任务状态失败', true)
+      onNotify(err?.message || t('opFailed'), true)
+    }
+  }
+
+  async function handleConfirmDeleteSchedule() {
+    const target = deleteScheduleTarget
+    if (!target) return
+    setBusy(true)
+    try {
+      await api.manageSchedule({ action: 'delete', id: target.id, confirm: true })
+      setDeleteScheduleTarget(null)
+      await refresh()
+      onOverviewChanged?.()
+    } catch (err) {
+      onNotify(err?.message || t('opFailed'), true)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -132,30 +151,35 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
         type: subTab === 'sensitive' ? 'sensitive' : 'brand',
         term: wordTerm.trim(),
         zhName: wordZh.trim(),
-        source: wordSource.trim() || '手动添加',
+        source: wordSource.trim() || t('manualSourceDefault'),
         enabled: true,
       })
       setWordModalOpen(false)
       setWordTerm('')
       setWordZh('')
+      setWordSource('')
       await refresh()
       onOverviewChanged?.()
-      onNotify('风险词已添加')
     } catch (err) {
-      onNotify(err?.message || '新增风险词失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     } finally {
       setBusy(false)
     }
   }
 
-  async function handleDeleteWord(id) {
+  async function handleConfirmDeleteWord() {
+    const target = deleteWordTarget
+    if (!target) return
+    setBusy(true)
     try {
-      await api.manageRiskWords({ action: 'delete', id, confirm: true })
+      await api.manageRiskWords({ action: 'delete', id: target.id, confirm: true })
+      setDeleteWordTarget(null)
       await refresh()
       onOverviewChanged?.()
-      onNotify('词条已删除')
     } catch (err) {
-      onNotify(err?.message || '删除失败', true)
+      onNotify(err?.message || t('opFailed'), true)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -172,13 +196,13 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
               excludedCategories: excludedText.split(/[、,，\n]+/).map((s) => s.trim()).filter(Boolean),
               defaultImagePrompt,
               defaultVideoPrompt,
-            }
+            },
       )
+      if (reset) setResetDefaultsOpen(false)
       await refresh()
       onOverviewChanged?.()
-      onNotify(reset ? '已恢复默认配置' : '系统配置已保存')
     } catch (err) {
-      onNotify(err?.message || '保存配置失败', true)
+      onNotify(err?.message || t('opFailed'), true)
     } finally {
       setBusy(false)
     }
@@ -186,12 +210,12 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
 
   if (section === 'automation') {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="omnimux-ttsel-stack-16">
         <div className="omnimux-ttsel-row">
           <Tabs
             items={[
-              { id: 'schedules', label: `定时任务 (${schedules.length})` },
-              { id: 'runs', label: `执行记录 (${runs.length})` },
+              { id: 'schedules', label: `${t('schedulesTab')} (${schedules.length})` },
+              { id: 'runs', label: `${t('runsTab')} (${runs.length})` },
             ]}
             activeId={subTab}
             onChange={setSubTab}
@@ -213,7 +237,7 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
           schedules.length === 0 ? (
             <div className="omnimux-ttsel-card">
               <EmptyState
-                title="暂无定时选品任务"
+                title={t('noSchedulesTitle')}
                 action={
                   <Button variant="primary" onClick={() => setSchModalOpen(true)}>
                     {t('newSchedule')}
@@ -226,31 +250,48 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
               <table className="omnimux-ttsel-table">
                 <thead>
                   <tr>
-                    <th>任务</th>
-                    <th>状态</th>
-                    <th>执行周期</th>
-                    <th>数据源</th>
-                    <th>规模</th>
-                    <th>累计入库</th>
-                    <th>操作</th>
+                    <th>{t('colTaskName')}</th>
+                    <th>{t('colStatus')}</th>
+                    <th>{t('colCadence')}</th>
+                    <th>{t('dataSourceLabel')}</th>
+                    <th>{t('colScale')}</th>
+                    <th>{t('colCumulIngest')}</th>
+                    <th>{t('colActions')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {schedules.map((s) => (
                     <tr key={s.id}>
                       <td><strong>{s.name}</strong></td>
-                      <td><Badge variant={s.enabled ? 'success' : 'neutral'}>{s.enabled ? '启用' : '停用'}</Badge></td>
+                      <td>
+                        <Badge variant={s.enabled ? 'success' : 'neutral'}>
+                          {s.enabled ? t('statusEnabled') : t('statusDisabled')}
+                        </Badge>
+                      </td>
                       <td className="omnimux-ttsel-num">{s.frequency} {s.timeOfDay} ({s.timezone})</td>
                       <td>{s.region} {s.source}</td>
-                      <td className="omnimux-ttsel-num">{s.maxPages} 页 / 上限 {s.maxIngest}</td>
-                      <td className="omnimux-ttsel-num">{s.totalIngested} ({s.totalRuns}次)</td>
+                      <td className="omnimux-ttsel-num">
+                        {s.maxPages} {t('unitPages')} / {s.maxIngest}
+                      </td>
+                      <td className="omnimux-ttsel-num">
+                        {s.totalIngested} ({s.totalRuns}{t('runsCountUnit')})
+                      </td>
                       <td>
                         <div className="omnimux-ttsel-row">
-                          <Button size="sm" variant="primary" loading={busy} onClick={() => handleRunScheduleNow(s.id)}>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            loading={runningScheduleId === s.id}
+                            disabled={runningScheduleId !== null}
+                            onClick={() => handleRunScheduleNow(s.id)}
+                          >
                             {t('runNow')}
                           </Button>
                           <Button size="sm" variant="secondary" onClick={() => handleToggleSchedule(s)}>
-                            {s.enabled ? '停用' : '启用'}
+                            {s.enabled ? t('disableAction') : t('enableAction')}
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setDeleteScheduleTarget(s)}>
+                            {t('deleteScheduleAction')}
                           </Button>
                         </div>
                       </td>
@@ -262,36 +303,38 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
           )
         ) : runs.length === 0 ? (
           <div className="omnimux-ttsel-card">
-            <EmptyState title="暂无执行记录" />
+            <EmptyState title={t('noRunsTitle')} />
           </div>
         ) : (
           <div className="omnimux-ttsel-table-wrap">
             <table className="omnimux-ttsel-table">
               <thead>
                 <tr>
-                  <th>任务</th>
-                  <th>状态</th>
-                  <th>触发</th>
-                  <th>数据源</th>
-                  <th>拉取</th>
-                  <th>新增</th>
-                  <th>重复</th>
-                  <th>拦截</th>
-                  <th>开始时间</th>
+                  <th>{t('colTaskName')}</th>
+                  <th>{t('colStatus')}</th>
+                  <th>{t('colTrigger')}</th>
+                  <th>{t('dataSourceLabel')}</th>
+                  <th>{t('colPulled')}</th>
+                  <th>{t('colAdded')}</th>
+                  <th>{t('colDuplicated')}</th>
+                  <th>{t('colBlocked')}</th>
+                  <th>{t('colStartTime')}</th>
                 </tr>
               </thead>
               <tbody>
                 {runs.map((r) => (
                   <tr key={r.id}>
                     <td>{r.scheduleName}</td>
-                    <td><Badge variant={r.status === 'completed' ? 'success' : 'danger'}>{r.status}</Badge></td>
-                    <td>{r.trigger === 'manual' ? '手动' : '定时'}</td>
+                    <td><Badge variant={r.status === 'completed' ? 'success' : 'error'}>{r.status}</Badge></td>
+                    <td>{r.trigger === 'manual' ? t('triggerManual') : t('triggerScheduled')}</td>
                     <td>{r.sourceSummary}</td>
                     <td className="omnimux-ttsel-num">{r.pulledCount}</td>
                     <td className="omnimux-ttsel-num">{r.addedCount}</td>
                     <td className="omnimux-ttsel-num">{r.duplicatedCount}</td>
                     <td className="omnimux-ttsel-num">{r.blockedCount}</td>
-                    <td className="omnimux-ttsel-num">{new Date(r.startedAt).toLocaleString('zh-CN')}</td>
+                    <td className="omnimux-ttsel-num">
+                      {new Date(r.startedAt).toLocaleString(isEn ? 'en-US' : 'zh-CN')}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -302,62 +345,79 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
         <ModalDialog
           open={schModalOpen}
           onClose={() => setSchModalOpen(false)}
-          title="新建自动选品定时任务"
+          title={t('newSchedule')}
           footer={
             <div className="omnimux-ttsel-row">
               <Button variant="secondary" onClick={() => setSchModalOpen(false)}>
                 {t('cancel')}
               </Button>
-              <Button variant="primary" loading={busy} onClick={handleCreateSchedule}>
-                创建任务
+              <Button variant="primary" disabled={!schName.trim()} loading={busy} onClick={handleCreateSchedule}>
+                {t('createScheduleSubmit')}
               </Button>
             </div>
           }
         >
           <div className="omnimux-ttsel-grid">
-            <InputField label="任务名称" value={schName} onChange={(e) => setSchName(e.target.value)} placeholder="美国日榜美妆跟爆" />
+            <InputField
+              label={t('scheduleNameLabel')}
+              value={schName}
+              onChange={(e) => setSchName(e.target.value)}
+              placeholder={t('scheduleNamePlaceholder')}
+            />
             <div className="omnimux-ttsel-field">
-              <span className="omnimux-ttsel-label">数据源</span>
+              <span className="omnimux-ttsel-label">{t('dataSourceLabel')}</span>
               <DropdownSelect
-                aria-label="定时任务数据源"
+                aria-label={t('dataSourceLabel')}
                 value={schSource}
                 options={[
-                  { value: 'rank', label: '热销榜' },
-                  { value: 'search', label: '关键词搜索' },
-                  { value: 'snapshot', label: '最新快照' },
+                  { value: 'rank', label: t('sourceRankOption') },
+                  { value: 'search', label: t('sourceSearchOption') },
+                  { value: 'snapshot', label: t('sourceSnapshotOption') },
                 ]}
                 onChange={setSchSource}
               />
             </div>
-            <InputField label="站点" value={schRegion} onChange={(e) => setSchRegion(e.target.value)} />
+            <InputField label={t('regionLabel')} value={schRegion} onChange={(e) => setSchRegion(e.target.value)} />
             <div className="omnimux-ttsel-field">
-              <span className="omnimux-ttsel-label">执行频率</span>
+              <span className="omnimux-ttsel-label">{t('freqLabel')}</span>
               <DropdownSelect
-                aria-label="执行频率"
+                aria-label={t('freqLabel')}
                 value={schFreq}
                 options={[
-                  { value: 'daily', label: '每天' },
-                  { value: 'weekly', label: '每周' },
-                  { value: 'hourly', label: '每小时' },
+                  { value: 'daily', label: t('freqDaily') },
+                  { value: 'weekly', label: t('freqWeekly') },
+                  { value: 'hourly', label: t('freqHourly') },
                 ]}
                 onChange={setSchFreq}
               />
             </div>
-            <InputField label="执行时间" value={schTime} onChange={(e) => setSchTime(e.target.value)} placeholder="09:00" />
-            <InputField label="拉取页数 (1-10)" value={schPages} onChange={(e) => setSchPages(e.target.value)} />
-            <InputField label="单次入库上限 (1-200)" value={schIngest} onChange={(e) => setSchIngest(e.target.value)} />
-            <label className="omnimux-ttsel-check-row" style={{ alignSelf: 'end', height: '32px' }}>
+            <InputField label={t('timeOfDayLabel')} value={schTime} onChange={(e) => setSchTime(e.target.value)} placeholder="09:00" />
+            <InputField label={t('schPagesLabel')} value={schPages} onChange={(e) => setSchPages(e.target.value)} />
+            <InputField label={t('schIngestLabel')} value={schIngest} onChange={(e) => setSchIngest(e.target.value)} />
+            <label className="omnimux-ttsel-check-row omnimux-ttsel-check-end">
               <input type="checkbox" checked={schAutoAssets} onChange={(e) => setSchAutoAssets(e.target.checked)} />
-              <span>入库后自动生成图片</span>
+              <span>{t('autoGenAssetsCheck')}</span>
             </label>
           </div>
         </ModalDialog>
+
+        <ConfirmModal
+          open={Boolean(deleteScheduleTarget)}
+          onClose={() => setDeleteScheduleTarget(null)}
+          onConfirm={handleConfirmDeleteSchedule}
+          title={t('deleteScheduleTitle')}
+          message={`${t('deleteScheduleMsgPrefix')}${deleteScheduleTarget?.name || ''}${t('deleteScheduleMsgSuffix')}`}
+          confirmLabel={t('confirmDeleteSchedule')}
+          cancelLabel={t('cancel')}
+          confirmVariant="danger"
+          confirmLoading={busy}
+        />
       </div>
     )
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div className="omnimux-ttsel-stack-16">
       <div className="omnimux-ttsel-row">
         <Tabs
           items={[
@@ -381,12 +441,12 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
       {subTab === 'settings' ? (
         <div className="omnimux-ttsel-card">
           <div className="omnimux-ttsel-grid">
-            <InputField label="并发数 (1-8)" value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />
-            <InputField label="每日素材生成上限" value={dailyAssetCap} onChange={(e) => setDailyAssetCap(e.target.value)} />
-            <InputField label="G3 排除品类（顿号分隔）" value={excludedText} onChange={(e) => setExcludedText(e.target.value)} />
+            <InputField label={t('schConcurrencyLabel')} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} />
+            <InputField label={t('dailyCapLabel')} value={dailyAssetCap} onChange={(e) => setDailyAssetCap(e.target.value)} />
+            <InputField label={t('excludedCatLabel')} value={excludedText} onChange={(e) => setExcludedText(e.target.value)} />
           </div>
           <div className="omnimux-ttsel-field">
-            <label className="omnimux-ttsel-label" htmlFor="ttsel-img-prompt">默认生图提示词</label>
+            <label className="omnimux-ttsel-label" htmlFor="ttsel-img-prompt">{t('defaultImgPromptLabel')}</label>
             <textarea
               id="ttsel-img-prompt"
               className="omnimux-ttsel-textarea"
@@ -395,7 +455,7 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
             />
           </div>
           <div className="omnimux-ttsel-field">
-            <label className="omnimux-ttsel-label" htmlFor="ttsel-vid-prompt">默认生视频提示词</label>
+            <label className="omnimux-ttsel-label" htmlFor="ttsel-vid-prompt">{t('defaultVidPromptLabel')}</label>
             <textarea
               id="ttsel-vid-prompt"
               className="omnimux-ttsel-textarea"
@@ -407,7 +467,7 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
             <Button variant="primary" loading={busy} onClick={() => handleSaveSettings(false)}>
               {t('saveSettings')}
             </Button>
-            <Button variant="secondary" loading={busy} onClick={() => handleSaveSettings(true)}>
+            <Button variant="secondary" loading={busy} onClick={() => setResetDefaultsOpen(true)}>
               {t('resetDefaults')}
             </Button>
           </div>
@@ -415,7 +475,7 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
       ) : words.length === 0 ? (
         <div className="omnimux-ttsel-card">
           <EmptyState
-            title={subTab === 'brand' ? '暂无品牌词' : '暂无敏感词'}
+            title={subTab === 'brand' ? t('noBrandWords') : t('noSensitiveWords')}
             action={
               <Button variant="primary" onClick={() => setWordModalOpen(true)}>
                 {t('addWord')}
@@ -428,12 +488,12 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
           <table className="omnimux-ttsel-table">
             <thead>
               <tr>
-                <th>词条</th>
-                <th>中文名</th>
-                <th>状态</th>
-                <th>来源</th>
-                <th>创建时间</th>
-                <th>操作</th>
+                <th>{t('colTerm')}</th>
+                <th>{t('colZhName')}</th>
+                <th>{t('colStatus')}</th>
+                <th>{t('colSource')}</th>
+                <th>{t('colCreatedAt')}</th>
+                <th>{t('colActions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -441,12 +501,18 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
                 <tr key={w.id}>
                   <td><strong>{w.term}</strong></td>
                   <td>{w.zhName || '—'}</td>
-                  <td><Badge variant={w.enabled ? 'success' : 'neutral'}>{w.enabled ? '启用' : '停用'}</Badge></td>
-                  <td>{w.source}</td>
-                  <td className="omnimux-ttsel-num">{new Date(w.createdAt).toLocaleString('zh-CN')}</td>
                   <td>
-                    <Button size="sm" variant="danger" onClick={() => handleDeleteWord(w.id)}>
-                      删除
+                    <Badge variant={w.enabled ? 'success' : 'neutral'}>
+                      {w.enabled ? t('statusEnabled') : t('statusDisabled')}
+                    </Badge>
+                  </td>
+                  <td>{w.source}</td>
+                  <td className="omnimux-ttsel-num">
+                    {new Date(w.createdAt).toLocaleString(isEn ? 'en-US' : 'zh-CN')}
+                  </td>
+                  <td>
+                    <Button size="sm" variant="danger" onClick={() => setDeleteWordTarget(w)}>
+                      {t('deleteScheduleAction')}
                     </Button>
                   </td>
                 </tr>
@@ -459,24 +525,48 @@ export function AutomationRiskPanel({ section = 'automation', overview, t, onNot
       <ModalDialog
         open={wordModalOpen}
         onClose={() => setWordModalOpen(false)}
-        title={subTab === 'brand' ? '新增品牌词' : '新增敏感词'}
+        title={subTab === 'brand' ? t('wordModalBrandTitle') : t('wordModalSensitiveTitle')}
         footer={
           <div className="omnimux-ttsel-row">
             <Button variant="secondary" onClick={() => setWordModalOpen(false)}>
               {t('cancel')}
             </Button>
-            <Button variant="primary" loading={busy} onClick={handleAddWord}>
-              保存
+            <Button variant="primary" disabled={!wordTerm.trim()} loading={busy} onClick={handleAddWord}>
+              {t('saveWord')}
             </Button>
           </div>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <InputField label="词条" value={wordTerm} onChange={(e) => setWordTerm(e.target.value)} placeholder="如 Nike 或 Cure" />
-          <InputField label="中文名" value={wordZh} onChange={(e) => setWordZh(e.target.value)} placeholder="可选" />
-          <InputField label="来源" value={wordSource} onChange={(e) => setWordSource(e.target.value)} />
+        <div className="omnimux-ttsel-stack-12">
+          <InputField label={t('termLabel')} value={wordTerm} onChange={(e) => setWordTerm(e.target.value)} placeholder={t('termPlaceholder')} />
+          <InputField label={t('colZhName')} value={wordZh} onChange={(e) => setWordZh(e.target.value)} placeholder={t('zhNamePlaceholder')} />
+          <InputField label={t('colSource')} value={wordSource} onChange={(e) => setWordSource(e.target.value)} placeholder={t('manualSourceDefault')} />
         </div>
       </ModalDialog>
+
+      <ConfirmModal
+        open={Boolean(deleteWordTarget)}
+        onClose={() => setDeleteWordTarget(null)}
+        onConfirm={handleConfirmDeleteWord}
+        title={t('deleteWordTitle')}
+        message={`${t('deleteWordMsgPrefix')}${deleteWordTarget?.term || ''}${t('deleteWordMsgSuffix')}`}
+        confirmLabel={t('confirmDeleteWord')}
+        cancelLabel={t('cancel')}
+        confirmVariant="danger"
+        confirmLoading={busy}
+      />
+
+      <ConfirmModal
+        open={resetDefaultsOpen}
+        onClose={() => setResetDefaultsOpen(false)}
+        onConfirm={() => handleSaveSettings(true)}
+        title={t('resetSettingsTitle')}
+        message={t('resetSettingsMsg')}
+        confirmLabel={t('confirmResetDefaults')}
+        cancelLabel={t('cancel')}
+        confirmVariant="danger"
+        confirmLoading={busy}
+      />
     </div>
   )
 }

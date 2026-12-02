@@ -209,6 +209,28 @@ html:not([data-fullscreen]) body[data-dsh-desktop-platform="darwin"][data-dsh-de
   pointer-events: auto;
 }
 
+/* macOS 桌面端统一左侧视觉表面：以宿主 data-next-material 为单一真源，清除 .sidebarCol 蓝紫 wash 渐变，
+   让 52px 导航轨与工作区侧边栏共享同一连续中性底色，消除红绿灯下方颜色断层；[data-sidebar-drawer] 维持实底浮层。 */
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) [class*="frame"]:not([data-sidebar-drawer]) [class*="sidebarCol"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) .dshDesktopFrame:not([data-sidebar-drawer]) [class*="sidebarCol"] {
+  background: color-mix(in srgb, var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1)) 82%, transparent);
+}
+
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"][data-next-material="off"] #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"][data-next-material="off"] [class*="frame"]:not([data-sidebar-drawer]) [class*="sidebarCol"],
+html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"][data-next-material="off"] .dshDesktopFrame:not([data-sidebar-drawer]) [class*="sidebarCol"] {
+  background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) #${NAV_RAIL_ID}[data-omnimux-nav-rail="1"],
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) [class*="frame"]:not([data-sidebar-drawer]) [class*="sidebarCol"],
+  html[${NAV_RAIL_ACTIVE_ATTR}="1"][data-platform="darwin"]:not([data-next-material="off"]) .dshDesktopFrame:not([data-sidebar-drawer]) [class*="sidebarCol"] {
+    background: var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-1));
+  }
+}
+
 .omnimux-nav-rail-group {
   flex: none;
   display: flex;
@@ -810,11 +832,12 @@ export function setSecondarySidebarCollapsed(doc, collapsed) {
     const marked = doc.querySelector(`[${SIDEBAR_ORIGINAL_TOGGLE_ATTR}="1"]`)
     const official = marked || findVisibleOfficialSidebarToggle(doc) || findOfficialSidebarToggle(doc)
     if (official) {
-      triggerClick(official)
+      // Write re-entrancy guard before synchronous host listeners can re-enter syncAll().
       pendingSecondaryCollapseClicks.set(doc, {
         target: targetCollapsed,
         until: Date.now() + SECONDARY_COLLAPSE_PENDING_MS,
       })
+      triggerClick(official)
       syncLeftCollapsedHtmlAttr(doc)
       ensureSidebarToggleTopbar(doc, { allowBodyFallback: targetCollapsed })
       return true
@@ -1349,7 +1372,10 @@ export function installNavRail(doc = resolveDoc()) {
     return false
   }
 
-  const syncAll = () => {
+  let syncing = false
+  let syncDirty = false
+
+  const runSyncPass = () => {
     if (syncOnboardingMode()) return
     if (!observedFooter || !observedFooter.isConnected) {
       bindFooterObserver?.()
@@ -1368,25 +1394,27 @@ export function installNavRail(doc = resolveDoc()) {
 
     // 边缘触发次级会话栏自动收起，并在 business 视图下兜底保持折叠态，绝不滞留 280px 空洞
     const wasHomeExit = isHomeExitTransitionActive(doc)
-    const returningFromBusiness = prevView === 'business' && state.view === 'home'
+    const oldView = prevView
+    prevView = state.view
+    const returningFromBusiness = oldView === 'business' && state.view === 'home'
     if (state.view !== 'business') {
       clearHomeExitTransition(doc)
     }
-    if (prevView !== state.view) {
-      const leavingHome = prevView === 'home' || prevView === null
+    if (oldView !== state.view) {
+      const leavingHome = oldView === 'home' || oldView === null
       if (state.view === 'business' && leavingHome) {
         setSecondarySidebarCollapsed(doc, true)
-      } else if (state.view === 'home' && prevView === 'business') {
+      } else if (state.view === 'home' && oldView === 'business') {
         ensureSidebarToggleTopbar(doc, { allowBodyFallback: isLeftSidebarCollapsed(doc) })
       }
-      prevView = state.view
     } else if (state.view === 'business' && !isLeftSidebarCollapsed(doc) && !wasHomeExit) {
       setSecondarySidebarCollapsed(doc, true)
     }
-    if (state.view === 'home' && !prevSplit && state.isSplit && !returningFromBusiness && !wasHomeExit) {
+    const wasSplit = prevSplit
+    prevSplit = state.isSplit
+    if (state.view === 'home' && !wasSplit && state.isSplit && !returningFromBusiness && !wasHomeExit) {
       setSecondarySidebarCollapsed(doc, true)
     }
-    prevSplit = state.isSplit
 
     for (const item of NAV_RAIL_TOP_ITEMS) {
       const btn = rail.querySelector(`[data-omnimux-rail-item="${item.id}"]`)
@@ -1443,6 +1471,24 @@ export function installNavRail(doc = resolveDoc()) {
       win?.__omnimuxSidebar?.place?.()
     } catch (error) {
       console.debug('[omnimux-nav-rail] coordinator place during sync failed', error)
+    }
+  }
+
+  const syncAll = () => {
+    if (syncing) {
+      syncDirty = true
+      return
+    }
+    syncing = true
+    let passes = 0
+    try {
+      do {
+        syncDirty = false
+        runSyncPass()
+        passes += 1
+      } while (syncDirty && passes < 4)
+    } finally {
+      syncing = false
     }
   }
 

@@ -327,11 +327,21 @@ function isValidExploreItem(item) {
  * @param {'development' | 'production'} [channel]
  * @returns {T[]}
  */
+export function isAlphaExploreItem(item) {
+  const tabPluginId = typeof item?.tabId === 'string' && item.tabId.includes(':')
+    ? item.tabId.split(':')[0]
+    : null
+  return Boolean(
+    isAlphaEntry(item?.entryId)
+    || isAlphaEntry(item?.pluginId)
+    || isAlphaEntry(tabPluginId)
+    || isAlphaEntry(item?.id)
+  )
+}
+
 export function filterExploreItemsForChannel(items, channel = activeChannel()) {
   if (channel !== 'production') return items
-  return items.filter((item) => !(
-    isAlphaEntry(item?.entryId) || isAlphaEntry(item?.pluginId) || isAlphaEntry(item?.id)
-  ))
+  return items.filter((item) => !isAlphaExploreItem(item))
 }
 
 /** 合并内置白名单与运行时注册项；id 冲突时内置项优先，注册项被忽略。 */

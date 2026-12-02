@@ -29,6 +29,7 @@ import { mountMedia } from '../media/mount.js'
 import { createMediaInspector } from '../media/inspect.js'
 import { createSessionModelPreference } from '../session/model-preference.js'
 import { registerSessionModelRoutes } from '../session/http.js'
+import { registerBotRoutes } from './bot-http.js'
 import { registerDirectMediaRoutes } from '../media/direct-http.js'
 import { mountSessionModelInjector } from '../session/context-injector.js'
 import { mountSpeechToText } from '../media/stt-mount.js'
@@ -325,6 +326,12 @@ export function apply(ctx, config = {}) {
           gate: hub.gate,
         }), 'omnimux: direct media generate HTTP')
       }
+    })
+    ctx.inject(['webServer', 'omnimuxBots'], (botCtx) => {
+      botCtx.effect(() => registerBotRoutes(botCtx.webServer, botCtx.omnimuxBots, () => {
+        console.warn('[omnimux] Bot request failed at the Host')
+      }, () => ctx.get?.('sessionQuery')), 'omnimux: Bot HTTP')
+      botCtx.effect(() => botCtx.omnimuxBots.subscribe(() => hubEvents.emit({ type: 'omnimux:bots-changed' })), 'omnimux: Bot invalidation')
     })
     ctx.inject(['webServer', 'connection'], (streamCtx) => {
       streamCtx.effect(() => registerHubEventStream(streamCtx.webServer, {

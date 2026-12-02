@@ -1,4 +1,6 @@
+import { useMemo, useState } from 'react'
 import { Button } from 'dsh-ui-kit'
+import { displayStatus } from '../status-display.js'
 import { RecordsTable } from './RecordsTable.jsx'
 import { GridView } from './GridView.jsx'
 
@@ -37,8 +39,23 @@ export function PublishBatchBar(props) {
   )
 }
 
+function sortTableRecords(records, tableSort) {
+  if (!tableSort) return records
+  const copy = [...records]
+  const dir = tableSort.order === 'asc' ? 1 : -1
+  copy.sort((a, b) => {
+    if (tableSort.field === 'status') {
+      return String(displayStatus(a) || '').localeCompare(String(displayStatus(b) || '')) * dir
+    }
+    const ta = String(a?.submitted_at || a?.updated_at || a?.created_at || '')
+    const tb = String(b?.submitted_at || b?.updated_at || b?.created_at || '')
+    return ta.localeCompare(tb) * dir
+  })
+  return copy
+}
+
 function renderTable(props) {
-  const { t, filteredRecords, selectedIds, batchActions, itemActions } = props
+  const { t, filteredRecords, selectedIds, batchActions, itemActions, sortField, sortOrder, onSort } = props
   return (
     <RecordsTable
       t={t}
@@ -50,9 +67,9 @@ function renderTable(props) {
       onEdit={itemActions.onEdit}
       onDelete={itemActions.onDelete}
       onRetry={itemActions.onRetry}
-      sortField="date"
-      sortOrder="desc"
-      onSort={() => {}}
+      sortField={sortField}
+      sortOrder={sortOrder}
+      onSort={onSort}
     />
   )
 }
@@ -96,16 +113,41 @@ export function countSelectedByKind(records, selectedIds) {
 }
 
 export function PublishViewport(props) {
-  const { toastMsg, isBatchMode, selectedIds, filteredRecords, batchActions } = props
-  const { draftCount, failedCount } = countSelectedByKind(filteredRecords, selectedIds)
+  const {
+    t,
+    toastMsg,
+    isBatchMode,
+    selectedIds,
+    filteredRecords,
+    listLoading = false,
+    listError = '',
+    onRetryLoad,
+    batchActions,
+  } = props
+  const [tableSort, setTableSort] = useState(null)
+  const displayRecords = useMemo(
+    () => sortTableRecords(filteredRecords, tableSort),
+    [filteredRecords, tableSort],
+  )
+  const { draftCount, failedCount } = countSelectedByKind(displayRecords, selectedIds)
+
+  const handleSort = (field) => {
+    setTableSort((prev) => {
+      if (prev && prev.field === field) {
+        return { field, order: prev.order === 'asc' ? 'desc' : 'asc' }
+      }
+      return { field, order: 'desc' }
+    })
+  }
+
   return (
     <main className="omnimux-publish-viewport">
       {toastMsg ? <div className="omnimux-publish-toast" role="status" aria-live="polite">{toastMsg}</div> : null}
       {shouldShowBatchBar(isBatchMode, selectedIds.size) ? (
         <PublishBatchBar
-          t={props.t}
+          t={t}
           selectedCount={selectedIds.size}
-          totalFiltered={filteredRecords.length}
+          totalFiltered={displayRecords.length}
           draftCount={draftCount}
           failedCount={failedCount}
           isBatchMode={isBatchMode}
@@ -115,7 +157,30 @@ export function PublishViewport(props) {
           onExitBatch={batchActions.onExitBatch}
         />
       ) : null}
-      <PublishViewContent {...props} />
+      {listError ? (
+        <div className="omnimux-publish-empty-card" role="alert">
+          <div className="omnimux-publish-empty-title">
+            {listError === 'need_login' ? t('records.needLoginLoad') : t('records.loadFailed')}
+          </div>
+          {typeof onRetryLoad === 'function' ? (
+            <Button variant="outline" size="sm" onClick={onRetryLoad}>
+              {t('records.retry')}
+            </Button>
+          ) : null}
+        </div>
+      ) : listLoading && displayRecords.length === 0 ? (
+        <div className="omnimux-publish-empty-card" role="status">
+          <div className="omnimux-publish-empty-hint">{t('loading')}</div>
+        </div>
+      ) : (
+        <PublishViewContent
+          {...props}
+          filteredRecords={displayRecords}
+          sortField={tableSort?.field ?? 'date'}
+          sortOrder={tableSort?.order ?? 'desc'}
+          onSort={handleSort}
+        />
+      )}
     </main>
   )
 }

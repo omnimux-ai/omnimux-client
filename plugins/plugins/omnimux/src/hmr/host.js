@@ -3,11 +3,41 @@ import { isLocalRequest } from '../workbench/http-routes.js'
 
 export const REBUILT_EVENT = 'omnimux:hmr:rebuilt'
 export const SNAPSHOT_PATH = '/omnimux/hmr/revisions'
-const LEGACY_EVENTS_PATH = '/plugins/events'
+
+const CORDIS_ORIGINAL = Symbol.for('cordis.original')
+const EPOCH_MAP_KEY = Symbol.for('omnimux.hmr.clientModulesEpochs')
+
+function unwrapCordisTarget(service) {
+  let target = service
+  const seen = new Set()
+  while (target && typeof target === 'object' && !seen.has(target)) {
+    seen.add(target)
+    const original = Reflect.get(target, CORDIS_ORIGINAL)
+    if (!original || typeof original !== 'object' || original === target) break
+    target = original
+  }
+  return target
+}
+
+function resolveClientModulesEpoch(clientModules) {
+  const key = unwrapCordisTarget(clientModules)
+  if (!key || typeof key !== 'object') return randomUUID()
+  let epochs = globalThis[EPOCH_MAP_KEY]
+  if (!(epochs instanceof WeakMap)) {
+    epochs = new WeakMap()
+    Object.defineProperty(globalThis, EPOCH_MAP_KEY, { value: epochs, configurable: true })
+  }
+  let epoch = epochs.get(key)
+  if (typeof epoch !== 'string') {
+    epoch = randomUUID()
+    epochs.set(key, epoch)
+  }
+  return epoch
+}
 
 /**
  * Keep the official watcher and publish its notifications on the hub socket.
- * The profile must disable the official client-hmr row so no EventSource opens.
+ * The profile must disable the official client-hmr row to avoid dual HMR activation.
  * @param {import('@deepseek-ai/cordis').Context} ctx
  * @param {ReturnType<import('../events/hub-event-bus.js').createHubEventBus>} hubEvents
  * @param {Function} applyWatcher Official dsh-client-hmr public apply export.
@@ -16,7 +46,7 @@ export function mountWebSocketHmr(ctx, hubEvents, applyWatcher) {
   if (ctx.clientModules.graph().entries.some(row => row.id === '@deepseek-ai/dsh-client-hmr')) {
     throw new Error('WebSocket HMR requires the official client-hmr row to be disabled')
   }
-  const epoch = randomUUID()
+  const epoch = resolveClientModulesEpoch(ctx.clientModules)
   const authorizeRequest = (req, peer) => {
     const admittedPeer = peer !== undefined && peer !== null && typeof peer === 'object'
     const connection = ctx.get?.('connection') ?? ctx.connection
@@ -49,31 +79,5 @@ export function mountWebSocketHmr(ctx, hubEvents, applyWatcher) {
     hubEvents.emit({ type: REBUILT_EVENT, payload: { id, rev } })
   }), 'omnimux: HMR notifications')
   // Defaults are explicit because direct apply does not run Cordis Config parsing.
-  // DSH 0.2.1-rc.3 / 0.2.2-rc.5 official watcher still registers /plugins/events SSE;
-  // DSH 0.2.3+ removes it in favor of pluginEvents/follow (making this intercept a no-op).
-  const webServer = ctx.webServer
-  const watcherContext = ctx.extend({
-    webServer: {
-      register(route) {
-        if (route.kind !== 'exact' || route.path !== LEGACY_EVENTS_PATH) return webServer.register(route)
-        return webServer.register({
-          ...route,
-          auth: 'required',
-          handler(req, res, peer) {
-            const rejection = authorizeRequest(req, peer)
-            if (rejection !== undefined) {
-              res.writeHead(rejection)
-            } else if (req.method !== 'GET' && req.method !== 'HEAD') {
-              res.writeHead(405)
-            } else {
-              // HTTP 204 permanently stops legacy EventSource reconnection.
-              res.writeHead(204, { 'Cache-Control': 'no-store' })
-            }
-            res.end()
-          },
-        })
-      },
-    },
-  })
-  applyWatcher(watcherContext, { pollIntervalMs: 500 })
+  applyWatcher(ctx, { pollIntervalMs: 500 })
 }

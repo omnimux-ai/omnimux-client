@@ -83,7 +83,9 @@ export const TOPBAR_TOGGLE_SIZE_PX = 32
 export const TOPBAR_TOGGLE_GAP_PX = 8
 export const TOPBAR_TOGGLE_RIGHT_MARGIN_PX = 8
 export const TOPBAR_TOGGLE_TOP_PX = 4
-export const TOPBAR_TOGGLE_Z_INDEX = 2147483647
+export const TOPBAR_DARWIN_WINDOWED_SIZE_PX = 28
+export const TOPBAR_DARWIN_WINDOWED_TOP_PX = 10
+export const TOPBAR_TOGGLE_Z_INDEX = 310
 export const NAV_RAIL_WIDTH_FALLBACK_PX = 52
 
 /**
@@ -182,9 +184,10 @@ function collectOfficialSidebarToggleCandidates(doc) {
   for (const label of TOGGLE_ARIA_LABELS) {
     for (const el of doc.querySelectorAll(`button[aria-label="${label}"]${notInjected}`)) push(el)
   }
+  for (const el of doc.querySelectorAll(`button[data-sidebar-toggle]${notInjected}, button[data-sidebar-opener]${notInjected}`)) push(el)
   for (const el of doc.querySelectorAll(`button.x-Wl6W_toggle${notInjected}, .x-Wl6W_toggle${notInjected}`)) push(el)
   for (const el of doc.querySelectorAll(
-    `[class*="sidebarCol"] [class*="logoRow"] [class*="toggle"]${notInjected}, [class*="sidebarCol"] [class*="logoRow"] button[class*="toggle"]${notInjected}, [data-shell-leading] [class*="toggle"]${notInjected}, [data-shell-leading] button[class*="toggle"]${notInjected}`,
+    `[class*="sidebarCol"] [class*="topStrip"] [class*="toggle"]${notInjected}, [class*="sidebarCol"] [class*="topStrip"] button[class*="toggle"]${notInjected}, [class*="sidebarCol"] [class*="logoRow"] [class*="toggle"]${notInjected}, [class*="sidebarCol"] [class*="logoRow"] button[class*="toggle"]${notInjected}, [data-shell-leading] [class*="toggle"]${notInjected}, [data-shell-leading] button[class*="toggle"]${notInjected}`,
   )) push(el)
   return out
 }
@@ -471,11 +474,18 @@ export function isTopbarElementVisible(el, doc) {
  * @param {Document | null | undefined} doc
  * @returns {boolean}
  */
-export function isInjectedControlVisible(el, doc) {
+export function isInjectedControlVisible(el, doc, fallbackAnchor = null) {
   if (!el) return false
+  const style = safeDom(() => doc?.defaultView?.getComputedStyle?.(el), null)
+  if (style && (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse')) return false
   const box = safeDom(() => el.getBoundingClientRect(), null)
   if (box && (Number(box.width) > 0 || Number(box.height) > 0)) return isTopbarElementVisible(el, doc)
-  return isTopbarElementVisible(el.parentElement, doc)
+  if (isTopbarElementVisible(el.parentElement, doc)) return true
+  if (el.parentElement === doc?.body) {
+    const candidate = fallbackAnchor || findTopbarAnchor(doc)
+    if (candidate && candidate !== doc.body) return isTopbarElementVisible(candidate, doc)
+  }
+  return false
 }
 
 /**
@@ -1096,39 +1106,43 @@ export function computeChromeLayout(doc) {
   }
   // Recognize both Next shell (`html[data-platform="darwin"]` set by preload-platform.ts)
   // and legacy shell (`body[data-dsh-desktop-mode][data-dsh-desktop-platform="darwin"]`).
+  const isNextDarwin = doc?.documentElement?.getAttribute?.('data-platform') === 'darwin'
   const isDarwinDesktop = Boolean(
-    doc?.documentElement?.getAttribute?.('data-platform') === 'darwin' ||
+    isNextDarwin ||
     doc?.body?.matches?.('[data-dsh-desktop-mode][data-dsh-desktop-platform="darwin"]'),
   )
   const isFullscreen = doc?.documentElement?.hasAttribute?.('data-fullscreen') === true
+  const isDarwinWindowed = isDarwinDesktop && !isFullscreen
+  const isNextDarwinWindowed = isNextDarwin && !isFullscreen
+  const toggleSize = isNextDarwinWindowed ? TOPBAR_DARWIN_WINDOWED_SIZE_PX : TOPBAR_TOGGLE_SIZE_PX
+  const toggleTop = isNextDarwinWindowed ? TOPBAR_DARWIN_WINDOWED_TOP_PX : TOPBAR_TOGGLE_TOP_PX
   const navRailW = readNavRailWidthPx(doc)
   // macOS native fullscreen hides traffic lights (html[data-fullscreen]) and
   // 0.2.2-rc.5 AppFrame lowers --dsh-frame-leading-clearance from 160px to 84px
   // (ConversationRoot title starts at 20 + 140 = 160px windowed, 20 + 64 = 84px
-  // fullscreen). Dropping the traffic-light inset in fullscreen keeps the
-  // collapsed two-button cluster right edge within both official clearances
-  // (84 + 32 + 8 + 32 = 156 <= 160px; 8 + 32 + 8 + 32 = 80 <= 84px).
+  // fullscreen). In windowed darwin mode we align the controls to the traffic-light
+  // vertical axis and native leadingSeat (28x28 @ top: 10px, centerY = 24px).
   const leftInset = navRailW > 0
-    ? (isDarwinDesktop && !isFullscreen
+    ? (isDarwinWindowed
       ? Math.max(TOPBAR_MACOS_INSET_PX, navRailW + TOPBAR_TOGGLE_LEFT_PX)
       : navRailW + TOPBAR_TOGGLE_LEFT_PX)
-    : (isDarwinDesktop && !isFullscreen
+    : (isDarwinWindowed
       ? TOPBAR_MACOS_INSET_PX
       : TOPBAR_TOGGLE_LEFT_PX)
   const toggleLeft = collapsed
     ? leftInset
     : (navRailW > 0
-      ? (isDarwinDesktop && !isFullscreen
+      ? (isDarwinWindowed
         ? leftInset
-        : Math.max(leftInset, Math.round(navRailW + leftRailW - TOPBAR_TOGGLE_SIZE_PX - TOPBAR_TOGGLE_RIGHT_MARGIN_PX)))
-      : Math.max(leftInset, Math.round(leftRailW - TOPBAR_TOGGLE_SIZE_PX - TOPBAR_TOGGLE_RIGHT_MARGIN_PX)))
+        : Math.max(leftInset, Math.round(navRailW + leftRailW - toggleSize - TOPBAR_TOGGLE_RIGHT_MARGIN_PX)))
+      : Math.max(leftInset, Math.round(leftRailW - toggleSize - TOPBAR_TOGGLE_RIGHT_MARGIN_PX)))
   // Cluster end clears toggle alone when expanded; when collapsed it also
   // clears the new-session control sitting to the toggle's right (same size + gap).
-  const clusterExtra = collapsed ? TOPBAR_TOGGLE_SIZE_PX + TOPBAR_TOGGLE_GAP_PX : 0
+  const clusterExtra = collapsed ? toggleSize + TOPBAR_TOGGLE_GAP_PX : 0
   const newSessionLeft = collapsed
-    ? toggleLeft + TOPBAR_TOGGLE_SIZE_PX + TOPBAR_TOGGLE_GAP_PX
+    ? toggleLeft + toggleSize + TOPBAR_TOGGLE_GAP_PX
     : null
-  const toggleEnd = toggleLeft + TOPBAR_TOGGLE_SIZE_PX + TOPBAR_TOGGLE_GAP_PX + clusterExtra
+  const toggleEnd = toggleLeft + toggleSize + TOPBAR_TOGGLE_GAP_PX + clusterExtra
   const panel = findVisibleWorkbenchPanel(doc)
   let panelLeft = null
   if (panel) {
@@ -1140,7 +1154,7 @@ export function computeChromeLayout(doc) {
   }
   const inBusinessView = navRailW > 0 && doc?.documentElement?.getAttribute?.('data-omnimux-nav-view') === 'business'
   const tabPadLeft = inBusinessView
-    ? (isDarwinDesktop && !isFullscreen ? Math.max(0, 86 - navRailW) : 0)
+    ? (isDarwinWindowed ? Math.max(0, 86 - navRailW) : 0)
     : (panelLeft == null ? 0 : Math.max(0, toggleEnd - panelLeft))
   const derivedConversationWidth = deriveConversationWidthPx(doc, collapsed, leftRailW, lastGoodLeftRailW)
   // A host-fullscreen right panel reserves the minimum conversation rail by
@@ -1151,7 +1165,7 @@ export function computeChromeLayout(doc) {
   const conversationWidth = !collapsed && isHostRightSidebarFullscreen(doc)
     ? Math.min(CONVERSATION_MIN_CHAT_PX, derivedConversationWidth)
     : derivedConversationWidth
-  return { collapsed, leftRailW, toggleLeft, toggleEnd, newSessionLeft, panelLeft, tabPadLeft, conversationWidth }
+  return { collapsed, leftRailW, toggleLeft, toggleSize, toggleTop, toggleEnd, newSessionLeft, panelLeft, tabPadLeft, conversationWidth }
 }
 
 /**
@@ -1223,9 +1237,9 @@ export function applyTopbarToggleCssVars(doc, geom = {}) {
   // 拖拽期「比例只记录」：与宽度派生同一帧、同一算式，走 250ms 防抖写（契约第八节 dragging 行）。
   recordDraggingConversationRatio(doc, layout)
   const left = typeof geom.left === 'number' ? geom.left : layout.toggleLeft
-  const size = typeof geom.size === 'number' ? geom.size : TOPBAR_TOGGLE_SIZE_PX
+  const size = typeof geom.size === 'number' ? geom.size : layout.toggleSize
   const gap = typeof geom.gap === 'number' ? geom.gap : TOPBAR_TOGGLE_GAP_PX
-  const top = typeof geom.top === 'number' ? geom.top : TOPBAR_TOGGLE_TOP_PX
+  const top = typeof geom.top === 'number' ? geom.top : layout.toggleTop
   // Prefer layout.toggleEnd so collapsed cluster (toggle + new-session) is included.
   // Custom geom without end still expands by one control when collapsed.
   let end
@@ -1375,8 +1389,73 @@ function resolveBodyFallbackAnchor(doc, allow) {
 }
 
 /**
+ * Resolve the actual DOM mount host for fixed topbar controls.
+ *
+ * macOS Electron composes `-webkit-app-region` strictly by DOM order and
+ * element boxes (ignoring `z-index`). In DSH Next (`SidebarRoot`), `.topStrip`
+ * precedes `.logoRow[data-window-drag]` which is lifted over the top 52px bar;
+ * any control mounted inside `.topStrip` (or before any `[data-window-drag]`)
+ * gets overwritten by that drag box and becomes unclickable. Mounting directly
+ * as a child of `document.body` after `#root` places the control's `no-drag`
+ * box last in document order without creating a full-viewport `body > :not(#root)`
+ * wrapper that would erase dragging elsewhere.
+ *
+ * @param {Document | null | undefined} doc
+ * @param {Element | null | undefined} anchor
+ * @returns {Element | null | undefined}
+ */
+export function resolveTopbarMountHost(doc, anchor) {
+  if (!anchor || anchor === doc?.body) return anchor
+  const isSidebarAnchor = Boolean(
+    safeDom(
+      () => anchor.closest?.(
+        '[class*="sidebarCol"], [data-pane="sidebar"], .dshDesktopSidebarSurface, [class*="topStrip"], [class*="logoRow"]',
+      ),
+      null,
+    ),
+  )
+  const overlapsWindowDragOrder = Boolean(safeDom(() => anchor.closest?.('[data-window-drag]'), null))
+    || Boolean(safeDom(() => {
+      if (typeof anchor.compareDocumentPosition !== 'function' || typeof doc?.querySelectorAll !== 'function') {
+        return false
+      }
+      for (const dragEl of doc.querySelectorAll('[data-window-drag]')) {
+        if (anchor.compareDocumentPosition(dragEl) & 4) return true
+      }
+      return false
+    }, false))
+  if ((isSidebarAnchor || overlapsWindowDragOrder) && doc?.body && typeof doc.body.appendChild === 'function') {
+    return doc.body
+  }
+  return anchor
+}
+
+/**
+ * Idempotently attach a fixed topbar control to `mountHost`, keeping body-mounted
+ * controls after `#root` in DOM order without disturbing existing click/hover state.
+ * @param {HTMLElement | null | undefined} btn
+ * @param {Element | null | undefined} mountHost
+ * @param {Document | null | undefined} doc
+ */
+function mountTopbarControl(btn, mountHost, doc) {
+  if (!btn || !mountHost || typeof mountHost.appendChild !== 'function') return
+  let shouldMove = btn.parentElement !== mountHost
+  if (!shouldMove && mountHost === doc?.body) {
+    const rootEl = safeDom(() => doc.getElementById?.('root'), null)
+    if (rootEl && typeof btn.compareDocumentPosition === 'function' && (btn.compareDocumentPosition(rootEl) & 4)) {
+      shouldMove = true
+    }
+  }
+  if (shouldMove) {
+    mountHost.appendChild(btn)
+  }
+}
+
+/**
  * Inject (idempotently) our own topbar toggle button into the better-sidebar
- * tab bar. Its click drives the official button's programmatic click.
+ * tab bar (or body after `#root` when the anchor sits inside sidebar chrome or
+ * precedes a `[data-window-drag]` strip). Its click drives the official button's
+ * programmatic click.
  * @param {Document | null | undefined} doc
  * @param {{ allowBodyFallback?: boolean }} [options]
  * @returns {HTMLElement | null}
@@ -1389,6 +1468,8 @@ export function injectTopbarToggleButton(doc, options = {}) {
   const anchor = findTopbarAnchor(doc, { skipCollapsedSidebarAnchors: options.allowBodyFallback === true })
     || resolveBodyFallbackAnchor(doc, options.allowBodyFallback === true)
   if (!anchor) return null
+  const mountHost = resolveTopbarMountHost(doc, anchor)
+  if (!mountHost || typeof mountHost.appendChild !== 'function') return null
   let btn = doc.querySelector(`[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`)
   if (!btn) {
     btn = doc.createElement('button')
@@ -1416,11 +1497,8 @@ export function injectTopbarToggleButton(doc, options = {}) {
         ensureSidebarToggleTopbar(doc)
       }
     })
-    anchor.appendChild(btn)
-  } else if (btn.parentElement !== anchor && typeof anchor.appendChild === 'function') {
-    // 可见锚点换位（隐藏 bottomPanel → 可见 panel）时把已有按钮搬过去。
-    anchor.appendChild(btn)
   }
+  mountTopbarControl(btn, mountHost, doc)
   applyButtonChrome(btn)
   return btn
 }
@@ -1448,6 +1526,8 @@ export function injectTopbarNewSessionButton(doc, collapsed, options = {}) {
   const anchor = findTopbarAnchor(doc, { skipCollapsedSidebarAnchors: options.allowBodyFallback === true })
     || resolveBodyFallbackAnchor(doc, options.allowBodyFallback === true)
   if (!anchor) return null
+  const mountHost = resolveTopbarMountHost(doc, anchor)
+  if (!mountHost || typeof mountHost.appendChild !== 'function') return null
   if (!btn) {
     btn = doc.createElement('button')
     btn.setAttribute('type', 'button')
@@ -1467,10 +1547,8 @@ export function injectTopbarNewSessionButton(doc, collapsed, options = {}) {
       const official = findOfficialNewSessionButton(doc)
       if (official) triggerClick(official)
     })
-    anchor.appendChild(btn)
-  } else if (btn.parentElement !== anchor && typeof anchor.appendChild === 'function') {
-    anchor.appendChild(btn)
   }
+  mountTopbarControl(btn, mountHost, doc)
   applyButtonChrome(btn)
   return btn
 }
@@ -1482,11 +1560,15 @@ export function injectTopbarNewSessionButton(doc, collapsed, options = {}) {
  */
 function applyButtonChrome(btn) {
   const inlineChrome = [
+    'position:fixed',
+    'top:var(--omnimux-topbar-toggle-top,4px)',
     `-webkit-app-region:no-drag`,
     `z-index:${TOPBAR_TOGGLE_Z_INDEX}`,
     'pointer-events:auto',
   ].join(';')
   safeDom(() => {
+    btn.style.setProperty('position', 'fixed', 'important')
+    btn.style.setProperty('top', 'var(--omnimux-topbar-toggle-top, 4px)', 'important')
     btn.style.setProperty('-webkit-app-region', 'no-drag', 'important')
     btn.style.setProperty('z-index', String(TOPBAR_TOGGLE_Z_INDEX), 'important')
     btn.style.setProperty('pointer-events', 'auto', 'important')
@@ -1785,16 +1867,26 @@ export function ensureSidebarToggleTopbar(doc, options = {}) {
   const inBusinessNavView = root.getAttribute('data-omnimux-nav-rail-active') === '1'
     && root.getAttribute('data-omnimux-nav-view') === 'business'
   const btn = injectTopbarToggleButton(doc, options)
-  // 只有注入成功且可见才隐藏原生 toggle / 设 html marker；否则恢复原生。
-  // 否则会出现「原生被 display:none、注入又返回 null」→ 0 个可见 toggle（#67 AC-4）。
-  // 非首页全屏业务页下 NAV_RAIL_CSS 主动隐藏顶栏折叠钮，不得反向摘除 marker 并放出原生钮。
-  if (!inBusinessNavView && (!btn || !isInjectedControlVisible(btn, doc))) {
-    root.removeAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR)
+  if (!inBusinessNavView && !btn) {
+    removeInjectedTopbarControls(doc)
     restoreOriginalToggle(doc)
-    injectTopbarNewSessionButton(doc, false, options)
     return null
   }
-  root.setAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR, '')
+  // 先挂上 html marker 让 PRODUCT_STAGE_CHROME 的 position:fixed / left / width 规则在
+  // getBoundingClientRect() 测量前生效，避免挂载到 body 的静态按钮落在 100vh #root 下方而被误判越界。
+  if (btn && !root.hasAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR)) {
+    root.setAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR, '')
+  }
+  // 只有注入成功且可见才隐藏原生 toggle / 保持 html marker；否则摘除并恢复原生（#67 AC-4）。
+  // 非首页全屏业务页下 NAV_RAIL_CSS 主动隐藏顶栏折叠钮，不得反向摘除 marker 并放出原生钮。
+  if (!inBusinessNavView && (!btn || !isInjectedControlVisible(btn, doc))) {
+    removeInjectedTopbarControls(doc)
+    restoreOriginalToggle(doc)
+    return null
+  }
+  if (!root.hasAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR)) {
+    root.setAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR, '')
+  }
   hideOriginalToggle(doc)
   injectTopbarNewSessionButton(doc, inBusinessNavView ? false : collapsed, options)
   syncNativeRightbarControls(doc)
@@ -2150,7 +2242,17 @@ export function installSidebarToggleTopbar(doc = typeof document !== 'undefined'
     }
     observedGuideBody = body
     observedGuideRoot = root
-    guideObserver = new ObserverClass(() => {
+    const isSelfTopbarControl = (node) => Boolean(
+      node?.nodeType === 1
+      && (node.hasAttribute?.(SIDEBAR_TOGGLE_TOPBAR_ATTR) || node.hasAttribute?.(TOPBAR_NEW_SESSION_ATTR)),
+    )
+    guideObserver = new ObserverClass((records) => {
+      const onlySelfMutations = records.length > 0 && records.every((record) => {
+        if (record.type !== 'childList' || record.target !== body) return false
+        const touched = [...record.addedNodes, ...record.removedNodes]
+        return touched.length > 0 && touched.every(isSelfTopbarControl)
+      })
+      if (onlySelfMutations) return
       scheduleSync()
     })
     if (body) {

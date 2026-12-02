@@ -25,13 +25,12 @@ describe('ConnectModal E2E & Visual Hierarchy Flow', () => {
     assert.deepEqual([...SUPPORTED_PLATFORMS], ['tiktok'])
   })
 
-  it('renders dedicated coming channels strip for secondary channels', () => {
-    assert.match(modalJsx, /omnimux-accounts-coming-section/)
-    assert.match(modalJsx, /omnimux-accounts-coming-strip/)
-    assert.match(modalJsx, /omnimux-accounts-coming-icons/)
-    assert.match(modalJsx, /omnimux-accounts-mini-icon/)
-    assert.match(STYLES, /\.omnimux-accounts-coming-strip\s*\{/)
-    assert.equal(COMING_PLATFORMS.length, 4, 'instagram, youtube, x and facebook are listed as coming soon')
+  it('hides unshipped coming channels from ConnectModal and EmptyState', () => {
+    const emptyJsx = readFileSync(join(here, '../../src/client/EmptyState.jsx'), 'utf8')
+    assert.doesNotMatch(modalJsx, /omnimux-accounts-coming-section/)
+    assert.doesNotMatch(modalJsx, /COMING_PLATFORMS/)
+    assert.doesNotMatch(emptyJsx, /COMING_PLATFORMS/)
+    assert.equal(COMING_PLATFORMS.length, 4, 'instagram, youtube, x and facebook remain registered in platforms catalog')
     assert.deepEqual([...COMING_PLATFORMS], ['instagram', 'youtube', 'x', 'facebook'])
   })
 

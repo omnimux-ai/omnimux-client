@@ -18,6 +18,9 @@ export const BRIDGE_PATH = '/ext/bridge'
 /** Zero-config discovery endpoint: returns `{ wsUrl }` for the extension. */
 export const BRIDGE_CONFIG_PATH = '/ext/bridge-config'
 
+/** Host-authenticated status endpoint: returns `{ wsUrl, connected }` for the settings UI. */
+export const BRIDGE_STATUS_PATH = '/ext/bridge-status'
+
 /**
  * Body of the zero-config discovery endpoint.
  *
@@ -33,6 +36,12 @@ export interface BridgeConfig {
   modelGroups?: unknown
   channel?: 'dev' | 'prod'
   name?: string
+}
+
+/** Body of the host-authenticated bridge status endpoint. */
+export interface BridgeStatus {
+  wsUrl: string
+  connected: boolean
 }
 
 /**

@@ -130,7 +130,7 @@ test('exportCsv warns when empty', () => {
   assert.equal(toast, '当前无记录可导出')
 })
 
-test('executeSingleRetry triggers task retry and shows toast', async () => {
+test('executeSingleRetry triggers task retry without redundant success toast', async () => {
   const origFetch = globalThis.fetch
   globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, status: 200 }), { status: 200 })
   try {
@@ -142,7 +142,7 @@ test('executeSingleRetry triggers task retry and shows toast', async () => {
     }
 
     await executeSingleRetry(rec, (msg) => { toast = msg }, () => { successCalled = true })
-    assert.equal(toast, '已下发重试')
+    assert.equal(toast, '')
     assert.equal(successCalled, true)
   } finally {
     globalThis.fetch = origFetch
@@ -203,7 +203,7 @@ test('executeBatchDeleteDrafts deletes only drafts in selection', async () => {
     ]
 
     await executeBatchDeleteDrafts(records, new Set(['draft_1', 'sub_2', 'draft_3']), (msg) => { toast = msg }, () => { successCalled = true })
-    assert.equal(toast, '已删除 2 条草稿')
+    assert.equal(toast, '')
     assert.equal(successCalled, true)
     assert.equal(calls.length, 2)
   } finally {
@@ -222,7 +222,7 @@ test('executeBatchDeleteDrafts ignores selections that are no longer in the list
     let toast = ''
     const records = [{ id: 'draft_1', status: 'draft' }]
     await executeBatchDeleteDrafts(records, new Set(['ghost', 'draft_1']), (msg) => { toast = msg }, () => {})
-    assert.equal(toast, '已删除 1 条草稿')
+    assert.equal(toast, '')
     assert.equal(calls.length, 1)
     assert.equal(calls[0].body.draft_id, 'draft_1')
   } finally {
@@ -282,12 +282,12 @@ test('retry excludes legacy sources and does not report a rejected request as su
 test('executeDeleteDraft handles success and failure', async () => {
   const origFetch = globalThis.fetch
   try {
-    // Success case
+    // Success case (row disappears in UI, no redundant success toast)
     globalThis.fetch = async () => new Response(JSON.stringify({ ok: true, status: 200 }), { status: 200 })
     let toast = ''
     let successCalled = false
     await executeDeleteDraft({ id: 'draft_1' }, (k) => k, (msg) => { toast = msg }, () => { successCalled = true })
-    assert.equal(toast, '已删除草稿')
+    assert.equal(toast, '')
     assert.equal(successCalled, true)
 
     // Failure case

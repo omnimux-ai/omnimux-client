@@ -33,6 +33,8 @@ export function registerMoreMenuEntry(t, locale) {
     if (!sidebar || typeof sidebar.registerExploreItem !== 'function') return false
     const off = sidebar.registerExploreItem({
       id: EXPLORE_ITEM_ID,
+      entryId: 'omnimux-tiktok-selection-entry',
+      pluginId: 'omnimux-tiktok-selection',
       label: resolveWorkbenchTitle(t),
       iconSvg: SELECTION_ICON_SVG,
       tabId: SELECTION_TAB_ID,

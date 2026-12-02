@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, EmptyState } from 'dsh-ui-kit'
 import { CheckIcon, CopyIcon, ChatIcon, PlayIcon, AudioIcon, PlusIcon, GridIcon } from './icons.jsx'
 import { listArtifacts, artifactPreviewUrl, createAsset } from './api.js'
-import { formatRelative, formatBytes } from './format.js'
+import { ASSETS_CHANGED_EVENT, subscribeAssetsChanged } from './assets-events.js'
+import { formatRelative, formatBytes, clampUtf16Safe } from './format.js'
 import { addMediaToConversation } from './add-to-chat.js'
 import {
   GENERATION_SOURCES,
@@ -92,6 +93,7 @@ export function GenerationCard({
   isCopied,
   onPromote,
   isPromoted,
+  isPromoting,
   onAddToCanvas,
   isCanvasAdded,
 }) {
@@ -151,6 +153,7 @@ export function GenerationCard({
       aria-label={artifact.title}
       onClick={handleCardClick}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
           handleCardClick()
@@ -174,7 +177,7 @@ export function GenerationCard({
         ) : isAudio ? (
           <div className="omnimux-generation-audio-placeholder">
             <AudioIcon size={22} />
-            <span>{artifact.title || '音频素材'}</span>
+            <span>{artifact.title || t('generations.audioFallback') || '音频素材'}</span>
           </div>
         ) : (
           <img
@@ -194,17 +197,22 @@ export function GenerationCard({
 
       <div className="omnimux-generation-card-meta">
         <h4 className="omnimux-generation-card-title" title={artifact.title}>
-          {artifact.title || '未命名生成物'}
+          {artifact.title || t('generations.untitled') || '未命名生成物'}
         </h4>
         <div className="omnimux-generation-card-footer">
           <span className="omnimux-generation-time">
             {formatRelative(artifact.created_at)}
           </span>
-          <div className="omnimux-generation-actions" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="omnimux-generation-actions"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
             <Button
               variant="ghost"
               size="sm"
               className="omnimux-generation-action-btn"
+              aria-label={isCopied ? t('generations.copied') : t('generations.copyCite')}
               title={isCopied ? t('generations.copied') : t('generations.copyCite')}
               onClick={handleCopy}
             >
@@ -214,6 +222,7 @@ export function GenerationCard({
               variant="ghost"
               size="sm"
               className="omnimux-generation-action-btn"
+              aria-label={t('generations.addToChat') || '加入对话'}
               title={t('generations.addToChat') || '加入对话'}
               onClick={handleAddToChat}
             >
@@ -223,6 +232,9 @@ export function GenerationCard({
               variant="ghost"
               size="sm"
               className="omnimux-generation-action-btn"
+              disabled={isPromoted || isPromoting}
+              loading={isPromoting}
+              aria-label={isPromoted ? (t('generations.promoted') || '已是资产') : (t('generations.promote') || '设为资产')}
               title={isPromoted ? (t('generations.promoted') || '已是资产') : (t('generations.promote') || '设为资产')}
               onClick={(e) => {
                 e.stopPropagation()
@@ -235,6 +247,7 @@ export function GenerationCard({
               variant="ghost"
               size="sm"
               className="omnimux-generation-action-btn"
+              aria-label={isCanvasAdded ? (t('generations.addedToCanvas') || '已发送至画布') : (t('generations.addToCanvas') || '放入画布')}
               title={isCanvasAdded ? (t('generations.addedToCanvas') || '已发送至画布') : (t('generations.addToCanvas') || '放入画布')}
               onClick={(e) => {
                 e.stopPropagation()
@@ -248,6 +261,53 @@ export function GenerationCard({
       </div>
     </div>
   )
+}
+
+const toSafeDisplayString = (value) => {
+  if (typeof value !== 'string') return value
+  return typeof value.toWellFormed === 'function' ? value.toWellFormed() : value
+}
+
+const isWellFormedString = (value) => typeof value === 'string' && value.isWellFormed()
+const isOptionalPlainString = (value) => value == null || typeof value === 'string'
+
+function isValidArtifactRow(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return false
+  if (!isWellFormedString(item.id) || item.id.trim() === '') return false
+  if (!isOptionalPlainString(item.title)) return false
+  if (!isOptionalPlainString(item.type)) return false
+  if (!isOptionalPlainString(item.mime)) return false
+  if (item.created_at != null && typeof item.created_at !== 'string' && !(typeof item.created_at === 'number' && Number.isFinite(item.created_at))) return false
+  if (item.size != null && !(typeof item.size === 'number' && Number.isFinite(item.size))) return false
+  if (item.promoted != null && typeof item.promoted !== 'boolean') return false
+  if (item.source != null) {
+    if (typeof item.source !== 'object' || Array.isArray(item.source)) return false
+    if (!isOptionalPlainString(item.source.agent)) return false
+    if (!isOptionalPlainString(item.source.model)) return false
+    if (!isOptionalPlainString(item.source.run_id)) return false
+    if (!isOptionalPlainString(item.source.channel)) return false
+  }
+  return true
+}
+
+function sanitizeArtifactRow(item) {
+  return {
+    ...item,
+    title: toSafeDisplayString(item.title),
+    type: toSafeDisplayString(item.type),
+    mime: toSafeDisplayString(item.mime),
+    ...(item.source != null
+      ? {
+          source: {
+            ...item.source,
+            agent: toSafeDisplayString(item.source.agent),
+            model: toSafeDisplayString(item.source.model),
+            run_id: toSafeDisplayString(item.source.run_id),
+            channel: toSafeDisplayString(item.source.channel),
+          },
+        }
+      : {}),
+  }
 }
 
 /**
@@ -270,31 +330,160 @@ export function GenerationsView(props) {
     filterSource = 'all',
     filterType = 'all',
     onPreview,
+    promotedIds: externalPromotedIds,
+    onPromotedIdsChange,
+    promotingIds: externalPromotingIds,
+    onPromotingIdsChange,
+    promoteVersionRef: externalPromoteVersionRef,
+    promotedAtVersionRef: externalPromotedAtVersionRef,
+    inFlightPromoteIdsRef: externalInFlightPromoteIdsRef,
   } = props
 
   const [artifacts, setArtifacts] = useState([])
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const [promoteError, setPromoteError] = useState('')
   const [copiedId, setCopiedId] = useState(null)
-  const [promotedIds, setPromotedIds] = useState(() => new Set())
+  const [localPromotedIds, setLocalPromotedIds] = useState(() => new Set())
+  const promotedIds = externalPromotedIds ?? localPromotedIds
+  const hasExternalPromotedState = typeof onPromotedIdsChange === 'function'
+  const setPromotedIds = useCallback((updater) => {
+    const apply = (prev) => {
+      const base = prev instanceof Set ? prev : new Set()
+      return typeof updater === 'function' ? updater(base) : (updater instanceof Set ? updater : new Set(updater))
+    }
+    if (typeof onPromotedIdsChange === 'function') {
+      onPromotedIdsChange(apply)
+    } else {
+      setLocalPromotedIds(apply)
+    }
+  }, [onPromotedIdsChange])
+  const [localPromotingIds, setLocalPromotingIds] = useState(() => new Set())
+  const promotingIds = externalPromotingIds ?? localPromotingIds
+  const hasExternalPromotingState = typeof onPromotingIdsChange === 'function'
+  const setPromotingIds = useCallback((updater) => {
+    const apply = (prev) => {
+      const base = prev instanceof Set ? prev : new Set()
+      return typeof updater === 'function' ? updater(base) : (updater instanceof Set ? updater : new Set(updater))
+    }
+    if (typeof onPromotingIdsChange === 'function') {
+      onPromotingIdsChange(apply)
+    } else {
+      setLocalPromotingIds(apply)
+    }
+  }, [onPromotingIdsChange])
   const [canvasAddedIds, setCanvasAddedIds] = useState(() => new Set())
+  const localPromoteVersionRef = useRef(0)
+  const localPromotedAtVersionRef = useRef(new Map())
+  const localInFlightPromoteIdsRef = useRef(new Set())
+  const promoteVersionRef = externalPromoteVersionRef ?? localPromoteVersionRef
+  const promotedAtVersionRef = externalPromotedAtVersionRef ?? localPromotedAtVersionRef
+  const inFlightPromoteIdsRef = externalInFlightPromoteIdsRef ?? localInFlightPromoteIdsRef
+  const promoteErrorTimerRef = useRef(null)
+  const copiedTimerRef = useRef(null)
+  const loadSeqRef = useRef(0)
+  const externalChangeVersionRef = useRef(0)
+  const loadingRef = useRef(false)
+  const openRef = useRef(Boolean(open))
+  openRef.current = Boolean(open)
+  const pendingExternalRefreshRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      loadSeqRef.current += 1
+      loadingRef.current = false
+      pendingExternalRefreshRef.current = false
+      if (promoteErrorTimerRef.current) {
+        clearTimeout(promoteErrorTimerRef.current)
+        promoteErrorTimerRef.current = null
+      }
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current)
+        copiedTimerRef.current = null
+      }
+    }
+  }, [])
+
+  const showPromoteError = useCallback((message) => {
+    if (!mountedRef.current) return
+    setPromoteError(message)
+    if (promoteErrorTimerRef.current) clearTimeout(promoteErrorTimerRef.current)
+    promoteErrorTimerRef.current = setTimeout(() => {
+      promoteErrorTimerRef.current = null
+      if (mountedRef.current) setPromoteError('')
+    }, 4000)
+  }, [])
 
   const handlePromote = useCallback(async (artifact) => {
-    if (!artifact?.id || promotedIds.has(artifact.id)) return
+    if (!mountedRef.current || !artifact?.id || promotedIds.has(artifact.id) || promotingIds.has(artifact.id) || inFlightPromoteIdsRef.current.has(artifact.id)) return
+    if (promoteErrorTimerRef.current) {
+      clearTimeout(promoteErrorTimerRef.current)
+      promoteErrorTimerRef.current = null
+    }
+    setPromoteError('')
+    inFlightPromoteIdsRef.current.add(artifact.id)
+    setPromotingIds((prev) => new Set([...prev, artifact.id]))
+    const startedExternalVer = externalChangeVersionRef.current
     try {
+      const rawTitle = String(artifact.title || '')
+      const safeName = clampUtf16Safe(rawTitle.replace(/[/\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim(), 40).trim()
+        || clampUtf16Safe(String(artifact.id).replace(/[/\u0000-\u001f]+/g, ' ').trim(), 40).trim()
       const res = await createAsset({
-        name: artifact.title || artifact.id,
-        type: artifact.type === 'video' ? 'material' : 'character',
-        description: artifact.title || '',
+        name: safeName,
+        type: 'custom',
+        description: clampUtf16Safe(rawTitle, 4000),
         tags: [artifact.source?.model || 'generations'],
         files: [],
+        artifact_id: artifact.id,
       })
       if (res?.ok) {
-        setPromotedIds((prev) => new Set([...prev, artifact.id]))
+        const changedExternally = externalChangeVersionRef.current !== startedExternalVer
+        if (changedExternally) {
+          if (mountedRef.current && openRef.current) {
+            if (loadingRef.current) {
+              pendingExternalRefreshRef.current = true
+            } else {
+              void loadData()
+            }
+          }
+        } else if (hasExternalPromotedState || mountedRef.current) {
+          promoteVersionRef.current += 1
+          promotedAtVersionRef.current.set(artifact.id, promoteVersionRef.current)
+          setPromotedIds((prev) => new Set([...prev, artifact.id]))
+        }
+      } else if (mountedRef.current) {
+        showPromoteError(String(res?.body?.message || res?.body?.error || t('generations.promoteFailed')))
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      if (mountedRef.current) {
+        showPromoteError(err instanceof Error && err.message ? err.message : t('generations.promoteFailed'))
+      }
+    } finally {
+      inFlightPromoteIdsRef.current.delete(artifact.id)
+      if (hasExternalPromotingState || mountedRef.current) {
+        setPromotingIds((prev) => {
+          const next = new Set(prev)
+          next.delete(artifact.id)
+          return next
+        })
+      }
     }
-  }, [promotedIds])
+  }, [
+    hasExternalPromotedState,
+    hasExternalPromotingState,
+    inFlightPromoteIdsRef,
+    promotedAtVersionRef,
+    promotedIds,
+    promoteVersionRef,
+    promotingIds,
+    setPromotedIds,
+    setPromotingIds,
+    showPromoteError,
+    t,
+  ])
 
   const handleAddToCanvas = useCallback((artifact) => {
     if (!artifact?.id) return
@@ -312,22 +501,75 @@ export function GenerationsView(props) {
   }, [])
 
   const loadData = useCallback(async () => {
+    if (!mountedRef.current) return
+    const reqSeq = ++loadSeqRef.current
+    setLoadError('')
+    const fetchVersion = promoteVersionRef.current
     try {
+      loadingRef.current = true
       setLoading(true)
       const res = await listArtifacts()
-      if (res?.ok && Array.isArray(res?.body?.artifacts)) {
-        setArtifacts(res.body.artifacts)
+      if (!mountedRef.current || loadSeqRef.current !== reqSeq) return
+      const rawList = res?.body?.artifacts
+      if (res?.ok && Array.isArray(rawList) && rawList.every(isValidArtifactRow)) {
+        const list = rawList.map(sanitizeArtifactRow)
+        setArtifacts(list)
+        if (list.some((art) => typeof art?.promoted === 'boolean')) {
+          setPromotedIds(() => {
+            const next = new Set(list.filter((art) => art?.promoted === true && art?.id).map((art) => art.id))
+            for (const [id, ver] of promotedAtVersionRef.current.entries()) {
+              if (ver > fetchVersion) next.add(id)
+            }
+            return next
+          })
+        }
+      } else {
+        setLoadError(String(res?.body?.message || res?.body?.error || t('generations.loadFailed')))
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      if (!mountedRef.current || loadSeqRef.current !== reqSeq) return
+      setLoadError(err instanceof Error && err.message ? err.message : t('generations.loadFailed'))
     } finally {
-      setLoading(false)
+      if (mountedRef.current && loadSeqRef.current === reqSeq) {
+        loadingRef.current = false
+        setLoading(false)
+        if (openRef.current && pendingExternalRefreshRef.current) {
+          pendingExternalRefreshRef.current = false
+          void loadData()
+        }
+      }
     }
-  }, [])
+  }, [promotedAtVersionRef, promoteVersionRef, setPromotedIds, t])
 
   useEffect(() => {
     if (open) {
       loadData()
+    }
+  }, [open, loadData])
+
+  useEffect(() => {
+    if (!open) {
+      pendingExternalRefreshRef.current = false
+      return undefined
+    }
+    const handleAssetsChanged = () => {
+      if (!mountedRef.current || !openRef.current) return
+      externalChangeVersionRef.current += 1
+      if (loadingRef.current) {
+        pendingExternalRefreshRef.current = true
+        return
+      }
+      void loadData()
+    }
+    const hubEvents = typeof window !== 'undefined' ? window.__omnimuxHubEvents : undefined
+    const unsubHub = hubEvents?.subscribe?.('*', (ev) => {
+      if (ev?.type === ASSETS_CHANGED_EVENT) handleAssetsChanged()
+    })
+    const unsubWindow = subscribeAssetsChanged({ handler: handleAssetsChanged })
+    return () => {
+      pendingExternalRefreshRef.current = false
+      unsubWindow()
+      if (typeof unsubHub === 'function') unsubHub()
     }
   }, [open, loadData])
 
@@ -358,8 +600,39 @@ export function GenerationsView(props) {
   }, [artifacts, filterSource, filterType, query])
 
   const handleCopied = (id) => {
+    if (!mountedRef.current) return
     setCopiedId(id)
-    setTimeout(() => setCopiedId(null), 2000)
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null
+      if (mountedRef.current) setCopiedId(null)
+    }, 2000)
+  }
+
+  if (loading && artifacts.length === 0) {
+    return (
+      <div className="omnimux-generations-container" aria-busy="true" aria-label={t('generations.loading')}>
+        <div className="omnimux-assets-grid omnimux-generations-grid">
+          {Array.from({ length: 6 }, (_, index) => (
+            <div key={index} className="omnimux-generation-card omnimux-generations-skeleton-card" aria-hidden="true">
+              <div className="omnimux-generations-skeleton-thumb" />
+              <div className="omnimux-generations-skeleton-line" />
+            </div>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  if (loadError && artifacts.length === 0) {
+    return (
+      <div className="omnimux-generations-error-box" role="alert">
+        <p>{loadError}</p>
+        <Button variant="outline" size="sm" onClick={() => { void loadData() }}>
+          {t('generations.retry')}
+        </Button>
+      </div>
+    )
   }
 
   if (artifacts.length === 0 && !loading) {
@@ -373,35 +646,43 @@ export function GenerationsView(props) {
     )
   }
 
-  if (visibleArtifacts.length === 0 && !loading) {
-    return (
-      <div className="omnimux-assets-empty-wrap">
-        <EmptyState
-          title={t('generations.empty.search') || '未找到匹配的生成素材'}
-          description={t('generations.empty.searchDesc') || '换个提示词或关键词试试。'}
-        />
-      </div>
-    )
-  }
-
   return (
     <div className="omnimux-generations-container">
-      <div className="omnimux-assets-grid omnimux-generations-grid">
-        {visibleArtifacts.map((artifact) => (
-          <GenerationCard
-            key={artifact.id}
-            artifact={artifact}
-            t={t}
-            onPreview={onPreview}
-            onCopied={handleCopied}
-            isCopied={copiedId === artifact.id}
-            onPromote={handlePromote}
-            isPromoted={promotedIds.has(artifact.id)}
-            onAddToCanvas={handleAddToCanvas}
-            isCanvasAdded={canvasAddedIds.has(artifact.id)}
+      {promoteError ? <div className="omnimux-generations-toast" role="alert">{promoteError}</div> : null}
+      {loadError ? (
+        <div className="omnimux-generations-refresh-error" role="alert">
+          <p>{loadError}</p>
+          <Button variant="outline" size="sm" onClick={() => { void loadData() }}>
+            {t('generations.retry')}
+          </Button>
+        </div>
+      ) : null}
+      {visibleArtifacts.length === 0 && !loading ? (
+        <div className="omnimux-assets-empty-wrap">
+          <EmptyState
+            title={t('generations.empty.search') || '未找到匹配的生成素材'}
+            description={t('generations.empty.searchDesc') || '换个提示词或关键词试试。'}
           />
-        ))}
-      </div>
+        </div>
+      ) : (
+        <div className="omnimux-assets-grid omnimux-generations-grid">
+          {visibleArtifacts.map((artifact) => (
+            <GenerationCard
+              key={artifact.id}
+              artifact={artifact}
+              t={t}
+              onPreview={onPreview}
+              onCopied={handleCopied}
+              isCopied={copiedId === artifact.id}
+              onPromote={handlePromote}
+              isPromoted={promotedIds.has(artifact.id)}
+              isPromoting={promotingIds.has(artifact.id)}
+              onAddToCanvas={handleAddToCanvas}
+              isCanvasAdded={canvasAddedIds.has(artifact.id)}
+            />
+          ))}
+        </div>
+      )}
     </div>
   )
 }

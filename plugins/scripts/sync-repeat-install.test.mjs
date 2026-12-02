@@ -418,3 +418,99 @@ exec ${JSON.stringify(realCorepack)} "$@"
     'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n',
   )
 })
+
+test('sync rewrites semver dsh-ui-kit dependencies to managed snapshot and resolves subpath exports offline', t => {
+  const realCorepack = findExecutableOnPath('corepack')
+  assert.ok(realCorepack, 'corepack must exist on PATH')
+
+  const home = mkdtempSync(join(tmpdir(), 'sync-semver-kit-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  copySyncScripts(home)
+
+  const syncScript = join(home, 'scripts/sync-stable.sh')
+  const profile = join(home, '.omnimux-dev/profiles/omnimux')
+  const plugins = join(home, 'plugins')
+  const snapshots = join(profile, '.materialize-snapshots/plugins')
+  const pluginName = 'omnimux-semver-kit-fixture'
+
+  mkdirSync(join(snapshots, 'dsh-ui-kit', 'lib'), { recursive: true })
+  mkdirSync(join(snapshots, 'dsh-ui-kit', 'src'), { recursive: true })
+  writeFileSync(join(snapshots, 'dsh-ui-kit', 'package.json'), JSON.stringify({
+    name: 'dsh-ui-kit',
+    version: '0.1.0',
+    main: './lib/index.js',
+    exports: {
+      '.': './lib/index.js',
+      './release-channel': './src/release-channel.js',
+      './package.json': './package.json',
+    },
+  }, null, 2) + '\n')
+  writeFileSync(join(snapshots, 'dsh-ui-kit', 'lib', 'index.js'), 'export const kit = true\n')
+  writeFileSync(join(snapshots, 'dsh-ui-kit', 'src', 'release-channel.js'), 'export const channel = "development"\n')
+
+  mkdirSync(join(plugins, pluginName), { recursive: true })
+  writeFileSync(join(plugins, pluginName, 'package.json'), JSON.stringify({
+    name: pluginName,
+    version: '0.1.0',
+    private: true,
+    type: 'module',
+    main: './index.js',
+    dependencies: { 'dsh-ui-kit': '^0.1.0' },
+  }, null, 2) + '\n')
+  writeFileSync(join(plugins, pluginName, 'index.js'), 'import { channel } from "dsh-ui-kit/release-channel"; export default channel;\n')
+
+  writeFileSync(join(profile, 'package.json'), JSON.stringify({
+    name: 'semver-kit-profile',
+    private: true,
+    packageManager: 'pnpm@11.7.0',
+    dependencies: { 'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit' },
+    dsh: { profile: { bundles: [] } },
+  }, null, 2) + '\n')
+  writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
+
+  const cleanProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/optimistic_repeat_install|frozen_lockfile|force$/i.test(key) && key !== 'OMNIMUX_SYNC_TARGETS'),
+  )
+  const env = {
+    ...cleanProcessEnv,
+    HOME: home,
+    OMNIMUX_SYNC_VIA: 'internal',
+    OMNIMUX_PLUGINS_DIR: plugins,
+    PATH: fakeGitPath(home, home),
+    COREPACK_ENABLE_AUTO_PIN: '0',
+    COREPACK_DEFAULT_TO_LATEST: '0',
+    COREPACK_HOME: process.env.COREPACK_HOME ?? `${process.env.HOME}/.cache/node/corepack`,
+    npm_config_offline: 'true',
+    npm_config_ignore_scripts: 'true',
+    npm_config_ignore_pnpmfile: 'true',
+    npm_config_verify_deps_before_run: 'false',
+    npm_config_manage_package_manager_versions: 'false',
+    npm_config_store_dir: join(home, 'store'),
+    npm_config_cache: join(home, 'cache'),
+    npm_config_userconfig: join(home, 'user.npmrc'),
+    npm_config_globalconfig: join(home, 'global.npmrc'),
+    npm_config_package_import_method: 'copy',
+    CI: 'true',
+  }
+  writeFileSync(env.npm_config_userconfig, '')
+  writeFileSync(env.npm_config_globalconfig, '')
+
+  const syncResult = spawnSync('bash', [syncScript, pluginName], {
+    cwd: profile,
+    env,
+    encoding: 'utf8',
+    timeout: 60_000,
+  })
+  assert.equal(syncResult.status, 0, `${syncResult.stdout}\n${syncResult.stderr}`)
+
+  const materializedPkg = JSON.parse(readFileSync(join(snapshots, pluginName, 'package.json'), 'utf8'))
+  assert.equal(materializedPkg.dependencies['dsh-ui-kit'], 'file:../dsh-ui-kit')
+
+  const installedPlugin = join(profile, 'node_modules', pluginName)
+  const importRes = spawnSync(
+    process.execPath,
+    ['-e', 'import(process.argv[1]).then((m) => { if (m.default !== "development") process.exit(2) })', join(installedPlugin, 'index.js')],
+    { cwd: profile, encoding: 'utf8' },
+  )
+  assert.equal(importRes.status, 0, `${importRes.stdout}\n${importRes.stderr}`)
+})

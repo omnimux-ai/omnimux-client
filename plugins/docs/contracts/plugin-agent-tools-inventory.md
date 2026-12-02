@@ -111,7 +111,7 @@ superseded_by: null
 | 跨类目模糊搜索资产与标签 | 顶部搜索栏 | `assets_search` | L1 | `Implemented` | 否 |
 | 获取单个资产详情与本地物理文件 | 资产详情抽屉 | `assets_get` | L1 | `Implemented` | 否 |
 | 上传/导入物理文件到资产库 | 资产导入弹窗 | `assets_upload` | L2 | `Implemented` | 否 |
-| 结构化创建新资产实体 | 新增资产模态框 | `assets_create` | L1 | `Implemented` | 否 |
+| 结构化创建新资产实体（含按 `artifact_id` 幂等设资产与冲突后缀） | 新增资产模态框 / 生成物「设为资产」 | `assets_create` | L1 | `Implemented` | 否 |
 | 更新资产元数据、标签与描述 | 资产编辑模态框 | `assets_update` | L1 | `Implemented` | 否 |
 | 删除指定资产及其关联物料 | 资产卡片删除确认弹窗 | `assets_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
 | 受管文本文档在线编辑与历史版本快照 | 文本编辑器大弹窗（`/library/text*`） | — | UI-Only | `UI-Only` | 豁免 (受管副本交互编辑；Agent 经 `assets_get` 获取受管路径读写) |
@@ -212,7 +212,7 @@ superseded_by: null
 ### 3.7 `omnimux-clip`（OpenReel 视频剪辑）
 
 - OpenReel v1 的多轨剪辑、播放与 WebCodecs 导出共用原生编辑器。入口为画布节点 Portal 和独立「视频剪辑」Tab。Host 在 `$DSH_HOME/omnimux/clip/projects/` 保存原生工程，兼容识别旧 `TimelineSchema` 与原生 UUID 工程。[阶段 2 实现](clip-live-control.md#阶段-2-实现) · [上游引入契约](openreel-vendor-contract.md)
-- 已注册 13 个工具。实时工具针对本会话的可见租约，查询可读取保存版本或模板目录。工具时间用秒。完整参数以[实际注册](../../plugins/omnimux-clip/src/tools.js)为准。
+- 已注册 16 个工具。实时工具针对本会话的可见租约，查询可读取保存版本或模板目录。工具时间用秒。完整参数以[实际注册](../../plugins/omnimux-clip/src/tools.js)为准。
 
 | 当前 Agent 行为 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
@@ -220,6 +220,9 @@ superseded_by: null
 | 查询内置与资产库可用图形模板、包装模板与文字动效预设 | `GET /omnimux-clip/api/templates` | `clip_templates` | L2 | `Implemented` | 否 |
 | 列出、读取或校验资产库中的复刻配方 | `GET /omnimux-clip/api/recipes` / `GET /omnimux-clip/api/recipes/:assetId` / `POST /omnimux-clip/api/recipes/validate` | `clip_recipes` | L2 | `Implemented` | 否 |
 | 新建复刻配方，或凭 etag 更新已有配方 | `POST /omnimux-clip/api/recipes` / `PUT /omnimux-clip/api/recipes/:assetId` | `clip_recipe_save` | L1 | `Implemented` | 否（乐观锁 etag，不覆盖冲突） |
+| 从剪辑工程时间轴反向抽取并保存复刻配方 | 顶栏「存为配方」 / `POST /omnimux-clip/api/projects/:id/export-recipe` | `clip_recipe_export` | L1 | `Implemented` | 否（乐观锁 etag，支持 `dryRun` 预览） |
+| 按同一复刻配方与多个商品顺序创建并管理批量套拍队列 | 资产库「批量套拍」 / `/omnimux-clip/api/recipe-batches*` | `clip_recipe_batch` | L1 | `Implemented` | 否（最多 20 个商品，支持取消与重试） |
+| 在断网无头沙箱渲染 L2 代码动效镜头并管理热替换版本 | `/omnimux-clip/api/motion-clips*` | `clip_motion_clip` | L1 | `Implemented` | 否（`expectedVersion` 乐观锁防覆盖；沙箱断网与配额受控） |
 | 分析工程台本（分句/停顿/口癖/关键词）及实时音频节拍与高光点 | `GET /omnimux-clip/api/projects/:id/transcript` / 编辑器本地分析 | `clip_analyze` | L2 | `Implemented` | 否 |
 | 创建保存的独立原生空工程 | 新建工程 / Host 工程 Store | `clip_create` | L1 | `Implemented` | 否 |
 | 优先读可见原生投影，亦可按工程 ID 查档 | 编辑器原生快照 / `GET /omnimux-clip/api/projects/:id` | `clip_get` | L1 | `Implemented` | 否 |
@@ -233,7 +236,7 @@ superseded_by: null
 
 查询和操作都保持当前画布工作面，显式导航用 `clip_open`。未物化节点报告 `project-not-materialized`。按 `AMBIGUOUS_TARGET` 的候选定位，可用 `windowInstanceId` 消歧。同窗保活画布的候选标记 `visible: false`。无认证窗口报告 `EDITOR_OFFLINE`，入口不可见或预览尚未就绪按实际状态返回 `EDITOR_NOT_VISIBLE` 或 `PREVIEW_NOT_READY`。实时 `clip_get` 提供 `revision` 和 `revisionEpoch`，供同目标的 `clip_edit` 或指定版本的 `clip_export` 作为 `baseRevision` 和 `baseRevisionEpoch`。世代变更后，旧规划返回 `REVISION_CONFLICT`，可用原 `requestId` 查已执行请求。画布手工导出和 `clip_export` 共用 Host 的导出世代和任务号，文件落盘与画布回写各有独立状态。[错误与工具参数](clip-live-control.md#租约命令与失败)
 
-十三个工具的 schema 使用 DSH Host 支持的子集。`clip_get` 的 `revision` 和 `revisionEpoch` 是必填整数，实时读取另返回可选字符串 `windowInstanceId`。实时工具在执行时校验领域范围和窗口身份。[工具入参与编辑行为](clip-live-control.md#工具入参与编辑行为)
+十六个工具的 schema 使用 DSH Host 支持的子集。`clip_get` 的 `revision` 和 `revisionEpoch` 是必填整数，实时读取另返回可选字符串 `windowInstanceId`。实时工具在执行时校验领域范围和窗口身份。[工具入参与编辑行为](clip-live-control.md#工具入参与编辑行为)
 
 ---
 
@@ -382,7 +385,7 @@ superseded_by: null
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 查询平台兼容、Sidecar、Core、Widevine、MCP 与 Team 全景状态 | 环境与运行态 / `GET /omnimux/pibrowse/overview` | `pibrowse_runtime_status` | L2 | `Implemented` | 否 |
-| 启停重启 Sidecar、安装/复用受管运行时、触发 Core 下载、探测/重连 MCP 或清理内核缓存（自定义二进制路径覆盖 `configure_paths` 仅限 UI 显式确认，不对 Agent 工具开放） | 环境与运行态操作按钮 / `POST /omnimux/pibrowse/runtime` | `pibrowse_manage_runtime` | L1 | `Implemented` | 条件 (`action=clear_cache` 需 `confirm: true`) |
+| 启停重启 Sidecar、安装/取消下载/复用受管运行时、触发 Core 下载、探测/重连 MCP 或清理内核缓存（自定义二进制路径覆盖 `configure_paths` 仅限 UI 显式确认，不对 Agent 工具开放） | 环境与运行态操作按钮 / `POST /omnimux/pibrowse/runtime` | `pibrowse_manage_runtime` | L1 | `Implemented` | 条件 (`action=clear_cache` 需 `confirm: true`) |
 | 克隆配置、重随机/重置指纹、回收站列表/恢复/彻底清除或启动指纹检测页 | 配置列表操作与回收站 / `POST /omnimux/pibrowse/profiles/manage` | `pibrowse_manage_profiles` | L1 | `Implemented` | 条件 (`action=purge` 需 `confirm: true`) |
 | 经代理检测出口 IP/国家/时区、执行分段连通性诊断或触发移动代理轮换 | 代理池检测/诊断/换 IP / `POST /omnimux/pibrowse/proxies/check` | `pibrowse_check_proxy` | L2 | `Implemented` | 否 |
 | 校验活跃配置引用后删除指定代理条目 | 代理池删除确认框 / `POST /omnimux/pibrowse/proxies/delete` | `pibrowse_delete_proxy` | L1 | `Implemented` | 是 (`confirm: true`) |
@@ -392,6 +395,14 @@ superseded_by: null
 | 四视图 Tab 切换、筛选下拉与弹窗展开状态 | 顶部 Tab 与筛选栏 | — | UI-Only | `UI-Only` | 豁免 (前端局部交互状态) |
 
 ---
+
+### 3.17 `omnimux-bots`（Bot 会话与任务）
+
+| 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
+|---|---|---|---|---|---|
+| 为当前 Bot 创建独立任务会话，向该会话投递任务说明 | Bots → 新建任务 / `POST /omnimux/bots` 的 `createTask` | `omnimux_bot_start_task` | L1 | `Implemented` | 否 |
+
+工具入参为 `title` 和 `brief`。工具返回 `botId`、`taskId` 和 `sessionId`。只有当前 Bot 主对话的 Agent 可以调用，宿主从执行上下文取得 Bot 归属。项目会话、任务会话及历史分段无法调用。人工可在 Bot 详情中续开分段或结束任务，守卫和持久化由同一服务处理。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范
 

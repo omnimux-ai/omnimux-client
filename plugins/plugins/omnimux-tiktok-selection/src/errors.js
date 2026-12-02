@@ -2,6 +2,7 @@ export const STATUS_BY_CODE = Object.freeze({
   'invalid-request': 400,
   'invalid-json': 400,
   'confirmation-required': 400,
+  'forbidden': 403,
   'not-local': 403,
   'not-found': 404,
   'conflict': 409,

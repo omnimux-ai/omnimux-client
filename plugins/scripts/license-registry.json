@@ -26,6 +26,23 @@
       "license": "SEE LICENSE IN LICENSE",
       "upstream": []
     },
+    "omnimux-bots": {
+      "class": "vendor",
+      "license": "SEE LICENSE IN LICENSE",
+      "upstream": [
+        {
+          "project": "DS Bot",
+          "repo": "https://github.com/Fei-Craft/DS-Bot",
+          "ref": "v0.4.3",
+          "commit": "5a9dc8d3dc9e2dc22679a97e7028476ace62640c",
+          "license": "Apache-2.0",
+          "copyright": "Copyright 2026 Fei2411 and the DS Bot contributors",
+          "noticeFile": "src/vendor/NOTICE",
+          "textFile": "src/vendor/LICENSE",
+          "paths": ["src/vendor/threads.js"]
+        }
+      ]
+    },
     "omnimux-browser": {
       "class": "fork",
       "license": "MIT",

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, ConfirmModal, Divider, DropdownSelect, EmptyState, FilterBar, IconButton, SearchField, Tabs } from 'dsh-ui-kit'
 import { MasonryGrid } from 'dsh-ui-kit/social-card'
-import { LayoutGrid, List } from 'lucide-react'
+import { CircleAlert, LayoutGrid, List, X } from 'lucide-react'
 import { CollectionHeader } from './CollectionHeader.jsx'
 import { InspirationCollectionCard, toCollectionCardRow } from './InspirationCollectionCard.jsx'
 import { InspirationCollectionDialog } from './InspirationCollectionDialog.jsx'
@@ -102,7 +102,20 @@ function LoginGate({ t }) {
   )
 }
 
-function InspirationEmptyState({ t, onOpenAdd }) {
+function InspirationEmptyState({ t, onOpenAdd, hasFilters, onResetFilters }) {
+  if (hasFilters && typeof onResetFilters === 'function') {
+    return (
+      <EmptyState
+        title={t('rivalFeed.empty.filtered')}
+        description={t('rivalFeed.empty.filteredHint')}
+        action={(
+          <Button variant="outline" onClick={onResetFilters}>
+            {t('empty.resetFilters')}
+          </Button>
+        )}
+      />
+    )
+  }
   return (
     <EmptyState
       title={t('empty.title')}
@@ -226,12 +239,15 @@ export function InspirationSection({ t, active }) {
   const [toastLeaving, setToastLeaving] = useState(false)
   const toastSeq = useRef(0)
 
+  const CTA_INFO_STATUSES = useMemo(() => new Set(['card.cta.copied']), [])
+
   const showToast = useCallback((text, options = {}) => {
     const message = String(text ?? '').trim()
     if (!message) return
+    const tone = options.tone === 'error' ? 'error' : 'info'
     toastSeq.current += 1
     setToastLeaving(false)
-    setToast({ id: toastSeq.current, text: message, ...options })
+    setToast({ id: toastSeq.current, text: message, ...options, tone })
   }, [])
 
   // 「立即复刻」的失败状态原本只写页面底部 #omnimux-inspiration-cta-status，
@@ -240,8 +256,8 @@ export function InspirationSection({ t, active }) {
   useEffect(() => {
     const status = feed.ctaStatus
     if (!status || status === 'card.cta.replicating') return
-    showToast(t(status))
-  }, [feed.ctaStatus, showToast, t])
+    showToast(t(status), { tone: CTA_INFO_STATUSES.has(status) ? 'info' : 'error' })
+  }, [CTA_INFO_STATUSES, feed.ctaStatus, showToast, t])
 
   useEffect(() => {
     if (!toast) return undefined
@@ -279,21 +295,21 @@ export function InspirationSection({ t, active }) {
    * 作品流，界面上看起来就是「点了导入没反应」。所以这里显式重读一次第 1 页，
    * 并把成功文案交给顶部气泡，让这次导入在界面上留下痕迹。
    */
-  const handleAccountImported = useCallback((account) => {
-    landOnAccountTab(account)
+  const handleAccountImported = useCallback((account, options = {}) => {
+    if (!options?.background) landOnAccountTab(account)
     void reloadRivalFeed()
-    showToast(accountImportNotice(t, account))
+    showToast(accountImportNotice(t, account), { tone: 'info' })
   }, [landOnAccountTab, reloadRivalFeed, showToast, t])
 
   /**
    * 内容导入成功：先走原有的入库收口（前插新行、切到能显示它的 tab、钉住卡片），
    * 再补一句气泡回执。入库本身的痕迹在网格里，气泡只回答「刚才那一下成了没有」。
    */
-  const handleContentImported = useCallback((item) => {
+  const handleContentImported = useCallback((item, options = {}) => {
     if (!item) return
-    setCollectionId(item.collection_id || '')
-    handleImportSuccess(item)
-    showToast(t('add.importedToast'))
+    if (!options?.background) setCollectionId(item.collection_id || '')
+    handleImportSuccess(item, options)
+    showToast(t('add.importedToast'), { tone: 'info' })
   }, [handleImportSuccess, showToast, t])
 
   const libraryCollections = useInspirationCollections({ feed, collectionId, setCollectionId, t, showToast })
@@ -364,14 +380,14 @@ export function InspirationSection({ t, active }) {
     }
     const url = result?.body?.data?.url
     if (!result || result.ok === false || typeof url !== 'string' || url === '') {
-      showToast(t('rivalAccounts.refresh.pluginFailed'))
+      showToast(t('rivalAccounts.refresh.pluginFailed'), { tone: 'error' })
       return false
     }
     if (!openExternalUrl(url)) {
-      showToast(t('rivalAccounts.refresh.pluginFailed'))
+      showToast(t('rivalAccounts.refresh.pluginFailed'), { tone: 'error' })
       return false
     }
-    showToast(t('rivalAccounts.refresh.pluginOpened'))
+    showToast(t('rivalAccounts.refresh.pluginOpened'), { tone: 'info' })
     // A second click retires the previous wait instead of stacking another poll.
     state.generation += 1
     void waitForBrowserUpdate(id, baselineMs, state.generation)
@@ -389,7 +405,7 @@ export function InspirationSection({ t, active }) {
   const addingCollectionRef = useRef('')
   const handleAddCollectionToSession = useCallback(async collection => {
     if (addingCollectionRef.current) {
-      showToast(t('collection.sessionBusy'))
+      showToast(t('collection.sessionBusy'), { tone: 'error' })
       return
     }
     const collectionId = String(collection?.id ?? '')
@@ -402,19 +418,19 @@ export function InspirationSection({ t, active }) {
       })
       // 成功时输入框里出现原生附件卡就是回执，不再叠加 toast；只有
       // 「该合集已在附件中」需要解释为什么没有第二张卡。
-      if (result?.duplicate) showToast(t('collection.attachmentExists'))
+      if (result?.duplicate) showToast(t('collection.attachmentExists'), { tone: 'info' })
       else if (!result?.ok) {
         // 官方 composer 的拒绝原因（提交中/相册上限等）已是宿主本地化文案，
         // 比通用失败文案更能解释「为什么这次没挂上」。
         const detail = typeof result?.detail === 'string' ? result.detail.trim() : ''
-        showToast(detail || t(result?.errorKey || 'collection.sessionFailed'))
+        showToast(detail || t(result?.errorKey || 'collection.sessionFailed'), { tone: 'error' })
       }
     } catch (failure) {
       // The module answers recoverable failures with error keys. Only an
       // unexpected fault lands here: keep its detail out of the UI, but do not
       // drop it silently either.
       console.error('[omnimux-inspiration] add collection to session failed', failure)
-      showToast(t('collection.sessionFailed'))
+      showToast(t('collection.sessionFailed'), { tone: 'error' })
     } finally {
       addingCollectionRef.current = ''
       setAddingCollectionId('')
@@ -431,7 +447,7 @@ export function InspirationSection({ t, active }) {
     const row = descriptor?.source_row
     if (!row) return
     if (addingCardRef.current) {
-      showToast(t('card.sessionBusy'))
+      showToast(t('card.sessionBusy'), { tone: 'error' })
       return
     }
     addingCardRef.current = String(row.id ?? 'pending')
@@ -440,15 +456,14 @@ export function InspirationSection({ t, active }) {
         t,
         onError: failure => console.error('[omnimux-inspiration] card to session failed', failure),
       })
-      if (result?.duplicate) showToast(t('card.sessionExists'))
-      else if (result?.ok) showToast(t('card.sessionAdded'))
-      else if (!result?.ok) {
+      if (result?.duplicate) showToast(t('card.sessionExists'), { tone: 'info' })
+      else if (result && !result.ok) {
         const detail = typeof result?.detail === 'string' ? result.detail.trim() : ''
-        showToast(detail || t(result?.errorKey || 'card.sessionFailed'))
+        showToast(detail || t(result?.errorKey || 'card.sessionFailed'), { tone: 'error' })
       }
     } catch (failure) {
       console.error('[omnimux-inspiration] add card to session failed', failure)
-      showToast(t('card.sessionFailed'))
+      showToast(t('card.sessionFailed'), { tone: 'error' })
     } finally {
       addingCardRef.current = ''
     }
@@ -512,11 +527,11 @@ export function InspirationSection({ t, active }) {
       if (response?.ok && response.body?.data) {
         handleItemUpdated(response.body.data)
       } else {
-        showToast(response?.body?.error || t('card.favorite.failed'))
+        showToast(response?.body?.error || t('card.favorite.failed'), { tone: 'error' })
       }
     } catch (failure) {
       console.error('[omnimux-inspiration] toggle favorite failed', failure)
-      showToast(t('card.favorite.failed'))
+      showToast(t('card.favorite.failed'), { tone: 'error' })
     } finally {
       favoritePendingRef.current.delete(key)
     }
@@ -524,7 +539,7 @@ export function InspirationSection({ t, active }) {
 
   const handleCopyCardLink = useCallback(async (row) => {
     const copied = await copyCardLink(row?.source_url || '')
-    showToast(t(copied ? 'card.menu.copied' : 'card.menu.copyFailed'))
+    showToast(t(copied ? 'card.menu.copied' : 'card.menu.copyFailed'), { tone: copied ? 'info' : 'error' })
   }, [showToast, t])
 
   const handleOpenOriginal = useCallback((row) => {
@@ -1017,9 +1032,9 @@ export function InspirationSection({ t, active }) {
               t={t}
               active={active !== false}
               feed={{ ...rivalFeed, query: rivalQuery, platform: rivalPlatform }}
-              onImported={(item) => {
+              onImported={(item, meta) => {
                 void reloadRivalFeed()
-                handleContentImported(item)
+                handleContentImported(item, meta)
               }}
               onAccountImported={handleAccountImported}
               onBrowseTrend={() => setTab('public')}
@@ -1044,12 +1059,33 @@ export function InspirationSection({ t, active }) {
               <p className="omnimux-inspiration-empty-text">
                 {error === 'disabled' ? t('error.disabled') : error || t('error.generic')}
               </p>
-              {tab === 'local' ? <Button variant="outline" onClick={() => feed.refreshData()}>{t('collection.retry')}</Button> : null}
+              <Button variant="outline" onClick={() => feed.refreshData()}>{t('collection.retry')}</Button>
             </div>
           ) : null}
 
           {!loading && gridCards.length === 0 && !error ? (
-            collectionId ? <EmptyState title={t('collection.empty')} /> : <InspirationEmptyState t={t} onOpenAdd={() => setImportOpen(true)} />
+            collectionId
+              ? <EmptyState title={t('collection.empty')} />
+              : <InspirationEmptyState
+                  t={t}
+                  onOpenAdd={() => setImportOpen(true)}
+                  hasFilters={Boolean(
+                    q.trim() || platform || type || favorite === '1'
+                    || (tab === 'public' && (country || category || duration || views || trafficType || dateRange)),
+                  )}
+                  onResetFilters={() => {
+                    setQ('')
+                    setPlatform('')
+                    setType('')
+                    setFavorite('0')
+                    setCountry('')
+                    setCategory('')
+                    setDuration('')
+                    setViews('')
+                    setTrafficType('')
+                    setDateRange('')
+                  }}
+                />
           ) : null}
 
           <div ref={workspaceRef} className={`omnimux-inspiration-workspace ${selectedItem && !expandedModal ? 'has-sidebar' : ''}`} data-view-mode={viewMode}>
@@ -1164,12 +1200,22 @@ export function InspirationSection({ t, active }) {
                 <div
                   className="omnimux-inspiration-import-notice"
                   role="status"
-                  onClick={() => clearImportFailed?.(null)}
                 >
-                  <p>
-                    {t(importFailed.key)}
-                    {importFailed.detail ? `：${importFailed.detail}` : ''}
-                  </p>
+                  <div className="omnimux-inspiration-import-notice-head">
+                    <p>
+                      {t(importFailed.key)}
+                      {importFailed.detail ? `：${importFailed.detail}` : ''}
+                    </p>
+                    <IconButton
+                      variant="ghost"
+                      size="xs"
+                      className="omnimux-inspiration-import-notice-close"
+                      aria-label={t('close')}
+                      onClick={() => clearImportFailed?.(null)}
+                    >
+                      <X size={14} strokeWidth={1.8} aria-hidden="true" className="omnimux-inspiration-icon" />
+                    </IconButton>
+                  </div>
                   {importFailed.retryable ? <p>{t('add.retryHint')}</p> : null}
                 </div>
               ) : null}
@@ -1247,12 +1293,12 @@ export function InspirationSection({ t, active }) {
       {/* 导入成功的气泡：浮在内容之上，不占内容区高度。 */}
       {toast ? (
         <div
-          className={`omnimux-inspiration-toast${toastLeaving ? ' is-leaving' : ''}${toast.action ? ' has-action' : ''}`}
-          role="status"
+          className={`omnimux-inspiration-toast${toast.tone === 'error' ? ' is-error' : ''}${toastLeaving ? ' is-leaving' : ''}${toast.action ? ' has-action' : ''}`}
+          role={toast.tone === 'error' ? 'alert' : 'status'}
           data-toast-id={toast.id}
         >
           <span className="omnimux-inspiration-toast-icon" aria-hidden="true">
-            <CheckIcon size={16} />
+            {toast.tone === 'error' ? <CircleAlert size={16} strokeWidth={1.8} aria-hidden="true" className="omnimux-inspiration-icon" /> : <CheckIcon size={16} />}
           </span>
           <span className="omnimux-inspiration-toast-text">{toast.text}</span>
           {toast.action ? <Button variant="ghost" size="sm" disabled={libraryCollections.busy} onClick={toast.action}>{toast.actionLabel}</Button> : null}

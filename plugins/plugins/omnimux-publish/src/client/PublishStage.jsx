@@ -7,7 +7,7 @@ import { AccountsSidebar } from './AccountsSidebar.jsx'
 import { PublishActionRow } from './views/PublishActionRow.jsx'
 import { PublishControlBar } from './views/PublishControlBar.jsx'
 import { PublishViewport } from './views/PublishViewport.jsx'
-import { PublishOverlays, PublishDeleteConfirmModal } from './views/PublishOverlays.jsx'
+import { PublishOverlays, PublishDeleteConfirmModal, PublishBatchDeleteConfirmModal } from './views/PublishOverlays.jsx'
 
 const TAB_ID = 'omnimux-publish:library'
 export const STAGE_VIEWS = ['publish', 'accounts']
@@ -111,6 +111,16 @@ export function PublishStageModals(props) {
         onClose={() => feed.setPendingDelete(null)}
         onConfirm={feed.confirmDelete}
       />
+      <PublishBatchDeleteConfirmModal
+        t={t}
+        open={Boolean(feed.pendingBatchDelete)}
+        count={Array.isArray(feed.records)
+          ? feed.records.filter((r) => feed.selectedIds?.has(String(r.id)) && r.status === 'draft').length
+          : 0}
+        busy={Boolean(feed.busyBatchDelete)}
+        onClose={() => feed.setPendingBatchDelete?.(false)}
+        onConfirm={() => { void feed.confirmBatchDeleteDrafts?.() }}
+      />
     </>
   )
 }
@@ -175,7 +185,6 @@ export function PublishStage(props) {
     >
       <PageHeader
         title={t('title')}
-        subtitle={t('subtitle')}
       />
       {/* 吸附栈：顶层视图切换与账本切换行，随整页滚动到顶后固定（骨架契约 §二·补，Issue 1977） */}
       <div className="omx-stage-sticky">
@@ -191,6 +200,9 @@ export function PublishStage(props) {
           t={t}
           viewMode={viewMode}
           filteredRecords={feed.filteredRecords}
+          listLoading={Boolean(feed.listLoading)}
+          listError={String(feed.listError || '')}
+          onRetryLoad={() => { void feed.loadList?.() }}
           selectedIds={feed.selectedIds}
           isBatchMode={feed.isBatchMode}
           toastMsg={feed.toastMsg}

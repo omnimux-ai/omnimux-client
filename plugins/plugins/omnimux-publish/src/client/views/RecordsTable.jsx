@@ -39,6 +39,9 @@ export function RecordsTable({
   onSort,
 }) {
   const allSelected = records.length > 0 && records.every((r) => selectedIds.has(String(r.id)))
+  const visibleMetrics = TABLE_COLUMNS.slice(5, 13).filter((col) => (
+    Array.isArray(records) && records.some((rec) => formatMetric(rec?.[col.key]) !== '-')
+  ))
 
   if (!records || records.length === 0) {
     return (
@@ -47,19 +50,16 @@ export function RecordsTable({
           <TableHeader>
             <TableRow>
               <TableHead className="omnimux-publish-col-check" />
-              <TableHead className="omnimux-publish-col-content">Content</TableHead>
-              <TableHead className="omnimux-publish-col-platforms">Platforms</TableHead>
-              {TABLE_COLUMNS.map((col) => (
-                <TableHead key={col.key} style={{ '--pub-min-w': col.minWidth ? `${col.minWidth}px` : undefined }}>
-                  {col.label}
-                </TableHead>
-              ))}
+              <TableHead className="omnimux-publish-col-content">{t('table.col.content')}</TableHead>
+              <TableHead className="omnimux-publish-col-platforms">{t('table.col.platforms')}</TableHead>
+              <TableHead className="omnimux-publish-col-date">{t('table.col.date')}</TableHead>
+              <TableHead className="omnimux-publish-col-status">{t('table.col.status')}</TableHead>
               <TableHead className="omnimux-publish-col-menu" />
             </TableRow>
           </TableHeader>
           <TableBody>
             <TableRow>
-              <TableCell colSpan={14} className="omnimux-publish-table-empty">
+              <TableCell colSpan={6} className="omnimux-publish-table-empty">
                 {t('records.empty.all')}
               </TableCell>
             </TableRow>
@@ -82,15 +82,15 @@ export function RecordsTable({
                 aria-label={t('action.selectAll')}
               />
             </TableHead>
-            <TableHead className="omnimux-publish-col-content">Content</TableHead>
-            <TableHead className="omnimux-publish-col-platforms">Platforms</TableHead>
+            <TableHead className="omnimux-publish-col-content">{t('table.col.content')}</TableHead>
+            <TableHead className="omnimux-publish-col-platforms">{t('table.col.platforms')}</TableHead>
             <TableHead
               sortable
               sortDirection={sortField === 'date' ? sortOrder : null}
               className="omnimux-publish-col-sort omnimux-publish-col-date"
               onClick={() => onSort('date')}
             >
-              Date
+              {t('table.col.date')}
             </TableHead>
             <TableHead
               sortable
@@ -98,20 +98,21 @@ export function RecordsTable({
               className="omnimux-publish-col-sort omnimux-publish-col-status"
               onClick={() => onSort('status')}
             >
-              Status
+              {t('table.col.status')}
             </TableHead>
-            {/* 8 维指标表头 (包含 14px SVG 图标 + 短名，锁定 56px 宽) */}
-            {TABLE_COLUMNS.slice(5, 13).map((col) => {
+            {/* Render metric columns only when at least one row has a live metric value */}
+            {visibleMetrics.map((col) => {
               const IconComp = col.icon
+              const metricLabel = t(`table.metric.${col.key}`)
               return (
                 <TableHead
                   key={col.key}
                   className="omnimux-publish-th-metric"
-                  title={col.label}
+                  title={metricLabel}
                 >
                   <div className="omnimux-publish-th-metric-inner">
                     {IconComp ? <IconComp /> : null}
-                    <span>{col.label}</span>
+                    <span>{metricLabel}</span>
                   </div>
                 </TableHead>
               )
@@ -147,7 +148,7 @@ export function RecordsTable({
                     type="checkbox"
                     checked={isSelected}
                     onChange={() => onToggleSelect(id)}
-                    aria-label={`Select ${title}`}
+                    aria-label={t('action.selectRow', { title })}
                   />
                 </TableCell>
                 <TableCell>
@@ -178,9 +179,9 @@ export function RecordsTable({
                           {p === 'tiktok' ? (
                             <IconTikTokMusic size={12} />
                           ) : p === 'xiaohongshu' || p === 'xhs' ? (
-                            '小'
+                            t('platform.short.xhs')
                           ) : p === 'wechat_channels' || p === 'sph' ? (
-                            '视'
+                            t('platform.short.sph')
                           ) : (
                             p.slice(0, 1).toUpperCase()
                           )}
@@ -197,15 +198,11 @@ export function RecordsTable({
                     {statusLabel}
                   </span>
                 </TableCell>
-                {/* 8 维指标单元格：全部使用 formatMetric 渲染为诚实空槽 '-' */}
-                <TableCell className="omnimux-publish-td-metric">{formatMetric(record.likes)}</TableCell>
-                <TableCell className="omnimux-publish-td-metric">{formatMetric(record.comments)}</TableCell>
-                <TableCell className="omnimux-publish-td-metric">{formatMetric(record.shares)}</TableCell>
-                <TableCell className="omnimux-publish-td-metric">{formatMetric(record.saves)}</TableCell>
-                <TableCell className="omnimux-publish-td-metric">{formatMetric(record.clicks)}</TableCell>
-                <TableCell className="omnimux-publish-td-metric">{formatMetric(record.views)}</TableCell>
-                <TableCell className="omnimux-publish-td-metric">{formatMetric(record.impressions)}</TableCell>
-                <TableCell className="omnimux-publish-td-metric">{formatMetric(record.reach)}</TableCell>
+                {visibleMetrics.map((col) => (
+                  <TableCell key={col.key} className="omnimux-publish-td-metric">
+                    {formatMetric(record?.[col.key])}
+                  </TableCell>
+                ))}
                 <TableCell className="omnimux-publish-td-center" onClick={(e) => e.stopPropagation()}>
                   <RowActionMenu
                     t={t}

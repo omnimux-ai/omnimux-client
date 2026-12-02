@@ -218,3 +218,283 @@ test('real createInstaller.installCore transitions synchronously to downloading,
     await rm(tmp, { recursive: true, force: true })
   }
 })
+
+test('cancelInstall aborts active downloading only, cleans temp file, and resets status to idle', async () => {
+  const tmp = await mkdtemp(join(tmpdir(), 'pb-cancel-'))
+  try {
+    const paths = resolvePibrowsePaths({ rootDir: tmp, platform: 'darwin' })
+    const configStore = createConfigStore({ configFile: paths.configFile })
+    const fakeAgent = join(tmp, 'fury-agent')
+    await writeFile(fakeAgent, '#!/bin/sh\necho ok\n', { mode: 0o755 })
+
+    let sawAbort = false
+    let releaseSecondChunk = null
+    let inExtract = false
+    let releaseExtract = null
+
+    const installer = createInstaller({
+      paths,
+      configStore,
+      platform: 'darwin',
+      arch: 'arm64',
+      fetchImpl: (_url, init) => {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-length': '100' }),
+          body: (async function* () {
+            yield Buffer.from('chunk-1')
+            await new Promise((resolve) => {
+              releaseSecondChunk = resolve
+              init?.signal?.addEventListener?.('abort', () => {
+                sawAbort = true
+                resolve()
+              })
+            })
+            yield Buffer.from('chunk-2')
+          })(),
+        })
+      },
+      execFileImpl: async (_file, args) => {
+        if (args[0] === 'install-core') {
+          inExtract = true
+          await new Promise((resolve) => { releaseExtract = resolve })
+        }
+        return { stdout: '', stderr: '' }
+      },
+    })
+
+    const installPromise = installer.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 30 && !releaseSecondChunk; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    assert.equal(installer.getStatus().core.status, 'downloading')
+
+    const cancelRes = installer.cancelInstall('core')
+    assert.equal(cancelRes.ok, true)
+    assert.deepEqual(cancelRes.cancelled, ['core'])
+    assert.equal(installer.getStatus().core.status, 'idle')
+    assert.equal(installer.getStatus().core.error, null)
+    assert.equal(sawAbort, true)
+
+    await assert.rejects(() => installPromise, (err) => err.code === 'download-cancelled')
+    assert.equal(installer.getStatus().core.status, 'idle')
+    const dlFiles = await readdir(paths.downloadsDir)
+    assert.equal(dlFiles.some((f) => f.includes('.part')), false, '.part file must be removed after cancel')
+
+    // Cancelling right as download resolves must abort before entering extracting
+    const lateArchive = join(paths.downloadsDir, 'late-core.tar.gz')
+    await writeFile(lateArchive, 'late-archive')
+    let execCalledOnCancel = 0
+    let releaseLateDownload
+    const lateInstaller = createInstaller({
+      paths,
+      configStore,
+      platform: 'darwin',
+      arch: 'arm64',
+      downloadFileImpl: async () => {
+        await new Promise((resolve) => { releaseLateDownload = resolve })
+        return { path: lateArchive, sha256: '0'.repeat(64), sizeBytes: 64 }
+      },
+      execFileImpl: async () => {
+        execCalledOnCancel += 1
+        return { stdout: '', stderr: '' }
+      },
+    })
+    const pLate = lateInstaller.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 40 && !releaseLateDownload; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    const lateCancelRes = lateInstaller.cancelInstall('core')
+    assert.deepEqual(lateCancelRes.cancelled, ['core'])
+    releaseLateDownload()
+    await assert.rejects(() => pLate, (err) => err.code === 'download-cancelled')
+    assert.equal(execCalledOnCancel, 0, 'execFileImpl must not run after download cancellation')
+    assert.equal(lateInstaller.getStatus().core.status, 'idle')
+    const afterLateDlFiles = await readdir(paths.downloadsDir)
+    assert.equal(afterLateDlFiles.includes('late-core.tar.gz'), false, 'resolved archive must be removed when cancelled')
+
+    // Never cancels once status has moved into extracting
+    const dummyArchive = join(paths.downloadsDir, 'core.tar.gz')
+    await writeFile(dummyArchive, 'ok')
+    const extractInstaller = createInstaller({
+      paths,
+      configStore,
+      platform: 'darwin',
+      arch: 'arm64',
+      downloadFileImpl: async () => ({ path: dummyArchive, sha256: '0'.repeat(64), sizeBytes: 128 }),
+      execFileImpl: async (_file, args) => {
+        if (args[0] === 'install-core') {
+          inExtract = true
+          await new Promise((resolve) => { releaseExtract = resolve })
+        }
+        return { stdout: '', stderr: '' }
+      },
+    })
+    const pExtract = extractInstaller.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 40 && !inExtract; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    assert.equal(extractInstaller.getStatus().core.status, 'extracting')
+    const midExtractCancel = extractInstaller.cancelInstall('core')
+    assert.deepEqual(midExtractCancel.cancelled, [])
+    assert.equal(extractInstaller.getStatus().core.status, 'extracting')
+    releaseExtract()
+    const installedRes = await pExtract
+    assert.equal(installedRes.ok, true)
+
+    // Cancelling while agent validation fails must still resolve to cancelled/idle, never error
+    const missingAgent = join(tmp, 'missing-agent-binary')
+    const missingInstaller = createInstaller({ paths, configStore, platform: 'darwin', arch: 'arm64' })
+    const pMissing = missingInstaller.installCore({ agentBinaryPath: missingAgent })
+    assert.equal(missingInstaller.getStatus().core.status, 'downloading')
+    const cancelledMissing = missingInstaller.cancelInstall('core')
+    assert.deepEqual(cancelledMissing.cancelled, ['core'])
+    await assert.rejects(() => pMissing, (err) => err.code === 'download-cancelled')
+    assert.equal(missingInstaller.getStatus().core.status, 'idle')
+    assert.equal(missingInstaller.getStatus().core.error, null)
+
+    // Immediate retry right after cancelInstall exercises real downloadAndVerifyFile isolation and reads retry archive during extract
+    let releaseFirstChunk2
+    let releaseRetryExtract
+    let retryExtracting = false
+    let extractedContent = ''
+    let dlCall = 0
+    const seenDestPaths = []
+    const firstBytes = Buffer.from('first-run-bytes')
+    const retryBytes = Buffer.from('retry-archive-bytes')
+    const firstSha = createHash('sha256').update(firstBytes).digest('hex')
+    const retrySha = createHash('sha256').update(retryBytes).digest('hex')
+    const retryInstaller = createInstaller({
+      paths,
+      configStore,
+      platform: 'darwin',
+      arch: 'arm64',
+      downloadFileImpl: async (dlOpts) => {
+        const call = ++dlCall
+        seenDestPaths.push(dlOpts.destPath)
+        if (call === 1) {
+          return downloadAndVerifyFile({
+            ...dlOpts,
+            expectedSha256: firstSha,
+            fetchImpl: async () => ({
+              ok: true,
+              status: 200,
+              headers: new Headers(),
+              body: (async function* () {
+                yield firstBytes.subarray(0, 5)
+                await new Promise((resolve) => { releaseFirstChunk2 = resolve })
+                yield firstBytes.subarray(5)
+              })(),
+            }),
+          })
+        }
+        return downloadAndVerifyFile({
+          ...dlOpts,
+          expectedSha256: retrySha,
+          fetchImpl: mockFetchBytes(retryBytes),
+        })
+      },
+      execFileImpl: async (_file, args) => {
+        if (args[0] === 'install-core') {
+          retryExtracting = true
+          await new Promise((resolve) => { releaseRetryExtract = resolve })
+          extractedContent = await readFile(args[1], 'utf8')
+        }
+        return { stdout: '', stderr: '' }
+      },
+    })
+    const pFirst = retryInstaller.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 40 && !releaseFirstChunk2; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    const cancelImmediate = retryInstaller.cancelInstall('core')
+    assert.deepEqual(cancelImmediate.cancelled, ['core'])
+    const pRetry = retryInstaller.installCore({ agentBinaryPath: fakeAgent })
+    assert.notEqual(pRetry, pFirst, 'immediate retry after cancelInstall must start a new install promise')
+
+    for (let i = 0; i < 40 && !retryExtracting; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    assert.equal(retryExtracting, true, 'retry install must enter extract phase while Run 1 unwinds')
+
+    // Unwind Run 1 while Run 2 is paused in execFileImpl
+    releaseFirstChunk2()
+    await assert.rejects(() => pFirst, (err) => err.code === 'download-cancelled')
+
+    // Complete Run 2 extraction and prove Run 1 did NOT delete Run 2's archive
+    releaseRetryExtract()
+    const retryOut = await pRetry
+    assert.equal(retryOut.ok, true)
+    assert.equal(extractedContent, 'retry-archive-bytes')
+    assert.equal(seenDestPaths.length, 2)
+    assert.notEqual(seenDestPaths[0], seenDestPaths[1], 'each attempt must use a distinct download archive path')
+    assert.equal(retryInstaller.getStatus().core.status, 'installed')
+    const leftoverFiles = await readdir(paths.downloadsDir)
+    assert.deepEqual(
+      leftoverFiles.filter((f) => f.startsWith('run-') || f.includes('.part.')),
+      [],
+      'no run-* archives or .part.* files may remain after cancel+retry',
+    )
+
+    // Post-rename final-archive unwind of Run A must NOT delete Run B's archive during Run B's extraction
+    let releaseRunA
+    let releaseRunBExtract
+    let inRunBExtract = false
+    let runBContent = ''
+    let dlCall2 = 0
+    const seenPaths2 = []
+    const postRenameInstaller = createInstaller({
+      paths,
+      configStore,
+      platform: 'darwin',
+      arch: 'arm64',
+      downloadFileImpl: async (dlOpts) => {
+        const call = ++dlCall2
+        seenPaths2.push(dlOpts.destPath)
+        if (call === 1) {
+          await writeFile(dlOpts.destPath, 'run-a-renamed-archive')
+          await new Promise((resolve) => { releaseRunA = resolve })
+          return { path: dlOpts.destPath, sha256: '0'.repeat(64), sizeBytes: 21 }
+        }
+        await writeFile(dlOpts.destPath, 'run-b-bytes')
+        return { path: dlOpts.destPath, sha256: '0'.repeat(64), sizeBytes: 11 }
+      },
+      execFileImpl: async (_file, args) => {
+        if (args[0] === 'install-core') {
+          inRunBExtract = true
+          await new Promise((resolve) => { releaseRunBExtract = resolve })
+          runBContent = await readFile(args[1], 'utf8')
+        }
+        return { stdout: '', stderr: '' }
+      },
+    })
+    const pRunA = postRenameInstaller.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 40 && !releaseRunA; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    assert.deepEqual(postRenameInstaller.cancelInstall('core').cancelled, ['core'])
+    const pRunB = postRenameInstaller.installCore({ agentBinaryPath: fakeAgent })
+    for (let i = 0; i < 40 && !inRunBExtract; i += 1) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    assert.equal(inRunBExtract, true)
+    releaseRunA()
+    await assert.rejects(() => pRunA, (err) => err.code === 'download-cancelled')
+    await assert.rejects(() => access(seenPaths2[0]))
+
+    releaseRunBExtract()
+    const runBOut = await pRunB
+    assert.equal(runBOut.ok, true)
+    assert.equal(runBContent, 'run-b-bytes')
+    assert.notEqual(seenPaths2[0], seenPaths2[1])
+    const postLeftover = await readdir(paths.downloadsDir)
+    assert.deepEqual(
+      postLeftover.filter((f) => f.startsWith('run-') || f.includes('.part.')),
+      [],
+      'no run-* archives or .part.* files may remain after post-rename cancel+retry',
+    )
+  } finally {
+    await rm(tmp, { recursive: true, force: true })
+  }
+})

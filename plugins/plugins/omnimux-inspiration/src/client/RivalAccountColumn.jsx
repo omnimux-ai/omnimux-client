@@ -235,7 +235,7 @@ export function RivalAccountColumn(props) {
             size="sm"
             className="omnimux-rival-menu-item"
             role="menuitem"
-            autoFocus={menuBrowserOnly}
+            autoFocus={menuBrowserOnly || refreshBusy || quotaLeft === 0}
             onClick={() => {
               onPluginRefresh?.(menu.id)
               setMenu(null)
@@ -248,7 +248,6 @@ export function RivalAccountColumn(props) {
             size="sm"
             className="omnimux-rival-menu-item is-danger"
             role="menuitem"
-            autoFocus={Boolean(refreshBusy || quotaLeft === 0)}
             onClick={() => askRemove(menu.id)}
           >
             {t('rivalAccounts.column.remove')}

@@ -26,7 +26,6 @@ test('official watcher is reused, rebuild is bridged, and snapshot retains authe
   const rows = [{ id: 'omnimux', rev: 'v2' }]
   const ctx = {
     effect(factory) { cleanups.push(factory()) },
-    extend(properties) { return Object.assign(Object.create(this), properties) },
     clientModules: { graph: () => ({ entries: rows }), onRebuilt(fn) { rebuilt = fn; return () => { rebuilt = null } } },
     webServer: { register(route) {
       assert.equal(this, ctx.webServer)
@@ -36,10 +35,9 @@ test('official watcher is reused, rebuild is bridged, and snapshot retains authe
     connection: { requestRejection: req => req.headers.cookie === 'fixture' ? undefined : 401 },
   }
   mountWebSocketHmr(ctx, bus, (inner, config) => {
-    assert.notEqual(inner.webServer, ctx.webServer)
+    assert.equal(inner.webServer, ctx.webServer)
     assert.equal(inner.clientModules, ctx.clientModules)
     watcherConfig = config
-    inner.effect(() => inner.webServer.register({ kind: 'exact', path: '/plugins/events', handler() { assert.fail('legacy SSE handler ran') } }))
     inner.effect(() => inner.webServer.register({ kind: 'exact', path: '/watcher-other', handler(req, res) { res.end('unchanged') } }))
     inner.effect(() => () => { watcherDisposed = true })
   })
@@ -61,22 +59,6 @@ test('official watcher is reused, rebuild is bridged, and snapshot retains authe
   const result = request({ cookie: 'fixture', origin: 'http://127.0.0.1' })
   assert.equal(result.status, 200)
   assert.deepEqual(JSON.parse(result.body).entries, rows)
-  const legacy = routes.find(row => row.path === '/plugins/events')
-  function legacyRequest(headers, method = 'GET') {
-    const result = { ended: false }
-    legacy.handler({ headers, method }, {
-      writeHead(status) { result.status = status },
-      end() { result.ended = true },
-      write() { assert.fail('retired SSE must not open a stream') },
-    })
-    return result
-  }
-  const local = { cookie: 'fixture', origin: 'http://127.0.0.1' }
-  assert.deepEqual(legacyRequest(local), { status: 204, ended: true })
-  assert.deepEqual(legacyRequest(local, 'HEAD'), { status: 204, ended: true })
-  assert.equal(legacyRequest(local, 'POST').status, 405)
-  assert.equal(legacyRequest({ origin: local.origin }).status, 401)
-  assert.equal(legacyRequest({ cookie: 'fixture', origin: 'https://foreign.example' }).status, 403)
   let otherBody
   routes.find(row => row.path === '/watcher-other').handler({}, { end(body) { otherBody = body } })
   assert.equal(otherBody, 'unchanged')
@@ -98,7 +80,6 @@ test('HMR routes declare auth required and admit webServer peer when requestReje
   const rows = [{ id: 'omnimux', rev: 'v3' }]
   const ctx = {
     effect(factory) { factory() },
-    extend(properties) { return Object.assign(Object.create(this), properties) },
     clientModules: { graph: () => ({ entries: rows }), onRebuilt: () => () => {} },
     webServer: { register(route) { routes.push(route); return () => {} } },
     connection: {},
@@ -117,4 +98,53 @@ test('HMR routes declare auth required and admit webServer peer when requestReje
   )
   assert.equal(allowed.status, 200)
   assert.deepEqual(JSON.parse(allowed.body).entries, rows)
+})
+
+test('HMR epoch remains stable across plugin remounts on the same underlying clientModules service', () => {
+  const cordisOriginal = Symbol.for('cordis.original')
+
+  function wrapCordisProxy(target) {
+    return Object.assign(
+      {
+        graph: () => target.graph(),
+        onRebuilt: listener => target.onRebuilt(listener),
+      },
+      Object.fromEntries([[cordisOriginal, target]]),
+    )
+  }
+
+  function mountAndReadEpoch(clientModules) {
+    const bus = createHubEventBus()
+    const cleanups = []
+    const routes = []
+    const ctx = {
+      effect(factory) { cleanups.push(factory()) },
+      clientModules,
+      webServer: { register(route) { routes.push(route); return () => {} } },
+      connection: {},
+    }
+    mountWebSocketHmr(ctx, bus, () => {})
+    const route = routes.find(row => row.path === SNAPSHOT_PATH)
+    const response = {}
+    route.handler(
+      { headers: { origin: 'http://127.0.0.1' }, method: 'GET' },
+      { writeHead(s) { response.status = s }, end(b) { response.body = b } },
+      { id: 'peer-1' },
+    )
+    assert.equal(response.status, 200)
+    const epoch = JSON.parse(response.body).epoch
+    assert.equal(typeof epoch, 'string')
+    assert.ok(epoch.length > 0)
+    for (const cleanup of cleanups.reverse()) cleanup()
+    return epoch
+  }
+
+  const sharedClientModules = { graph: () => ({ entries: [] }), onRebuilt: () => () => {} }
+  const firstMountEpoch = mountAndReadEpoch(wrapCordisProxy(sharedClientModules))
+  const secondMountEpoch = mountAndReadEpoch(wrapCordisProxy(sharedClientModules))
+  assert.equal(secondMountEpoch, firstMountEpoch)
+
+  const restartedClientModules = { graph: () => ({ entries: [] }), onRebuilt: () => () => {} }
+  const restartedEpoch = mountAndReadEpoch(wrapCordisProxy(restartedClientModules))
+  assert.notEqual(restartedEpoch, firstMountEpoch)
 })

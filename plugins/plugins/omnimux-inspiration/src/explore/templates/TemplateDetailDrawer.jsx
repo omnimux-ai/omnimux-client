@@ -87,7 +87,7 @@ export function TemplateDetailDrawer({
             </h3>
             <p className="omnimux-tpl-drawer-subtitle">
               <span>{sourceLabel} {template.sourcePlatform || (isEn ? 'Featured' : '精选')}</span>
-              {durationTag ? <span>· {durationLabel} {durationTag}</span> : null}
+              {durationTag ? <span>{durationLabel} {durationTag}</span> : null}
             </p>
           </div>
 

@@ -127,6 +127,7 @@ html[data-omnimux-sidebar-toggle-topbar]{
   --omnimux-topbar-toggle-size:32px;
   --omnimux-topbar-toggle-gap:8px;
   --omnimux-topbar-toggle-top:4px;
+  --omnimux-topbar-tabbar-height:41px;
   --omnimux-topbar-toggle-end:calc(var(--omnimux-topbar-toggle-left) + var(--omnimux-topbar-toggle-size) + var(--omnimux-topbar-toggle-gap));
   --omnimux-tabbar-pad-left:0px;
 }
@@ -136,7 +137,7 @@ html[data-omnimux-sidebar-toggle-topbar] [data-omnimux-topbar-new-session="1"]{
   top:var(--omnimux-topbar-toggle-top)!important;
   width:var(--omnimux-topbar-toggle-size)!important;
   height:var(--omnimux-topbar-toggle-size)!important;
-  z-index:9999!important;
+  z-index:310!important;
   -webkit-app-region:no-drag!important;
   pointer-events:auto!important;
   display:flex!important;
@@ -170,7 +171,7 @@ html[data-omnimux-sidebar-toggle-topbar] [data-dsh-better-sidebar] [class*="togg
   align-items:center;
 }
 html[data-omnimux-sidebar-toggle-topbar] body:is(:not([data-dsh-title-bar-compat]),[data-dsh-desktop-platform="darwin"]) [data-dsh-better-sidebar] [class*="toggleCluster"]{
-  top:var(--omnimux-topbar-toggle-top)!important;
+  top:calc((var(--omnimux-topbar-tabbar-height,41px) - var(--omnimux-topbar-toggle-size,32px)) / 2)!important;
 }
 html[data-omnimux-sidebar-toggle-topbar] [data-dsh-better-sidebar] [class*="toggleCluster"] > button,
 html[data-omnimux-sidebar-toggle-topbar] [data-dsh-better-sidebar] [data-dsh-panel-host] > [class*="_panel"]:not([class*="bottom"]):not([class*="Hidden"]) [class*="tabBarPlus"]{
@@ -286,7 +287,7 @@ html[data-omnimux-left-collapsed] [class*="frame"][data-rightbar-collapsed="true
 html[data-omnimux-sidebar-toggle-topbar] [data-dsh-better-sidebar] [data-dsh-panel-host] > [class*="_panel"]:not([class*="bottom"]):not([class*="Hidden"]) [class*="tabBar"]:not([class*="Plus"]){
   padding-left:var(--omnimux-tabbar-pad-left,0px)!important;
   padding-right:var(--omnimux-tabbar-pad-right,0px)!important;
-  height:calc(var(--omnimux-topbar-toggle-size) + 2 * var(--omnimux-topbar-toggle-top) + 1px)!important;
+  height:var(--omnimux-topbar-tabbar-height,41px)!important;
   box-sizing:border-box;
 }
 /* macOS traffic lights safe inset — product-stage overlays only.
@@ -311,10 +312,10 @@ html[data-omnimux-nav-rail-active="1"][data-dsh-product-stage][data-omnimux-left
 html[data-omnimux-sidebar-toggle-topbar][data-omnimux-left-collapsed] [data-omnimux-sidebar-toggle-topbar="1"]::after{
   content:"";
   position:absolute;
-  top:4px;
-  right:4px;
-  width:6px;
-  height:6px;
+  top:2px;
+  right:2px;
+  width:5px;
+  height:5px;
   border-radius:50%;
   background:var(--dsw-alias-state-business-primary,var(--dsw-alias-brand-primary));
   pointer-events:none;

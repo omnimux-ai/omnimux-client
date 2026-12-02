@@ -16,6 +16,9 @@ import {
   BRIDGE_PAIR_CANCEL_PATH,
   BRIDGE_PAIR_REQUEST_PATH,
   BRIDGE_PAIR_STATUS_PATH,
+  BRIDGE_PATH,
+  BRIDGE_STATUS_PATH,
+  type BridgeStatus,
 } from './protocol.ts'
 import { PairingRequests, pairingApprovalAllowed, pairingPageHtml, pairingRequestAllowed, shortCode } from './pairing.ts'
 
@@ -27,11 +30,23 @@ export interface PairingRouteDeps {
   token: () => string
   /** Loopback predicate (injected so tests can drive both sides). */
   isLoopback: (address: string | undefined) => boolean
+  /** Host UI language preference (`'zh'` | `'en'`). Optional for legacy callers. */
+  locale?: () => string
   /**
    * Host session admission check (`connection.requestRejection` or DSH 0.2.3+ admitted peer).
    * Fails closed with 503 when absent or throwing.
    */
   authorizeHost?: (req: IncomingMessage, peer?: unknown) => 401 | 403 | 503 | undefined
+}
+
+function resolvePairingLocale(deps: PairingRouteDeps, req: IncomingMessage): 'zh' | 'en' {
+  const fromDeps = typeof deps.locale === 'function' ? deps.locale() : undefined
+  if (typeof fromDeps === 'string' && fromDeps.trim() !== '') {
+    return fromDeps.toLowerCase().startsWith('en') ? 'en' : 'zh'
+  }
+  const acceptLang = req.headers['accept-language']
+  const header = (Array.isArray(acceptLang) ? acceptLang[0] : acceptLang) ?? ''
+  return header.toLowerCase().startsWith('en') ? 'en' : 'zh'
 }
 
 const NO_STORE = { 'cache-control': 'no-store' } as const
@@ -74,7 +89,11 @@ function sendText(res: ServerResponse, status: number, body: string): void {
   res.end(body)
 }
 
-function hostRejectionStatus(deps: PairingRouteDeps, req: IncomingMessage, peer?: unknown): number | undefined {
+type HostAuthDeps = {
+  authorizeHost?: ((req: IncomingMessage, peer?: unknown) => 401 | 403 | 503 | undefined) | undefined
+}
+
+function hostRejectionStatus(deps: HostAuthDeps, req: IncomingMessage, peer?: unknown): number | undefined {
   if (typeof deps.authorizeHost !== 'function') return 503
   try {
     const raw = deps.authorizeHost(req, peer)
@@ -150,9 +169,15 @@ export function createPairingRoutes(deps: PairingRouteDeps): PairingWebRoute[] {
       const id = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('request') ?? ''
       // Only a pending request receives the bound one-time CSRF token; stale,
       // cancelled, or already-approved requests render without a usable token.
-      const pending = requests.poll(id) === 'pending'
+      const state = requests.hostState(id)
+      const pending = state === 'pending'
       const csrfToken = pending ? (requests.csrfTokenFor(id) ?? '') : ''
-      res.end(pairingPageHtml(pending ? id : '', pending ? shortCode(id) : '——————', csrfToken))
+      res.end(pairingPageHtml(
+        pending ? id : '',
+        pending ? shortCode(id) : '——————',
+        csrfToken,
+        { locale: resolvePairingLocale(deps, req), expired: !pending, status: state },
+      ))
     },
   }
 
@@ -209,6 +234,14 @@ export function createPairingRoutes(deps: PairingRouteDeps): PairingWebRoute[] {
           sendJson(res, 403, { error: 'invalid-csrf' })
           return
         }
+        if (outcome === 'already-approved') {
+          sendJson(res, 404, { error: 'already-decided', status: 'approved' })
+          return
+        }
+        if (outcome === 'already-cancelled') {
+          sendJson(res, 404, { error: 'already-decided', status: 'cancelled' })
+          return
+        }
         if (outcome === 'unknown') {
           sendJson(res, 404, { error: 'unknown-request' })
           return
@@ -246,6 +279,14 @@ export function createPairingRoutes(deps: PairingRouteDeps): PairingWebRoute[] {
         const outcome = requests.cancelWithCsrf(id, csrfToken)
         if (outcome === 'invalid-csrf') {
           sendJson(res, 403, { error: 'invalid-csrf' })
+          return
+        }
+        if (outcome === 'already-approved') {
+          sendJson(res, 404, { error: 'already-decided', status: 'approved' })
+          return
+        }
+        if (outcome === 'already-cancelled') {
+          sendJson(res, 404, { error: 'already-decided', status: 'cancelled' })
           return
         }
         if (outcome === 'unknown') {
@@ -288,4 +329,72 @@ export function createPairingRoutes(deps: PairingRouteDeps): PairingWebRoute[] {
   }
 
   return [pageRoute, requestRoute, approveRoute, cancelRoute, statusRoute]
+}
+
+/** Dependencies for the host-authenticated bridge connection status route. */
+export interface BridgeStatusRouteDeps {
+  /** The host's own port, validated against same-origin Host and Origin headers. */
+  port: () => number
+  /** Loopback predicate (injected so tests can drive both sides). */
+  isLoopback: (address: string | undefined) => boolean
+  /** Returns whether an authenticated Chrome extension WebSocket is currently live. */
+  isConnected: () => boolean
+  /** Host session admission check; fails closed with 503 when absent or throwing. */
+  authorizeHost?: (req: IncomingMessage, peer?: unknown) => 401 | 403 | 503 | undefined
+}
+
+function strictLoopbackHostHeader(req: IncomingMessage, port: number): boolean {
+  const raw = req.headers.host
+  if (typeof raw !== 'string' || raw === '') return false
+  return raw === `127.0.0.1:${port}` || raw === `localhost:${port}` || raw === `[::1]:${port}`
+}
+
+function sameHostLoopbackOrigin(req: IncomingMessage, port: number): boolean {
+  const rawOrigin = req.headers.origin
+  if (rawOrigin === undefined) return true
+  if (Array.isArray(rawOrigin)) return false
+  const validLoopbackOrigin = rawOrigin === `http://127.0.0.1:${port}`
+    || rawOrigin === `http://localhost:${port}`
+    || rawOrigin === `http://[::1]:${port}`
+  if (!validLoopbackOrigin) return false
+  const rawHost = req.headers.host
+  if (typeof rawHost !== 'string' || rawHost === '') return false
+  return rawOrigin === `http://${rawHost}`
+}
+
+/**
+ * Host-authenticated loopback-only bridge status route (`/ext/bridge-status`).
+ * Serves `{ wsUrl, connected }` strictly to same-origin Host UI callers with zero CORS headers.
+ */
+export function createBridgeStatusRoute(deps: BridgeStatusRouteDeps): PairingWebRoute {
+  return {
+    kind: 'exact',
+    path: BRIDGE_STATUS_PATH,
+    auth: 'required',
+    handler: (req, res, peer) => {
+      const rejection = hostRejectionStatus(deps, req, peer)
+      if (rejection !== undefined) {
+        sendJson(res, rejection, { error: rejection === 503 ? 'auth-unavailable' : 'unauthorized' })
+        return
+      }
+      const port = deps.port()
+      if (
+        !deps.isLoopback(req.socket.remoteAddress)
+        || !secFetchSiteAllowed(req)
+        || !strictLoopbackHostHeader(req, port)
+        || !sameHostLoopbackOrigin(req, port)
+      ) {
+        sendText(res, 403, 'forbidden')
+        return
+      }
+      if (req.method !== 'GET') {
+        sendText(res, 405, 'method not allowed')
+        return
+      }
+      sendJson(res, 200, {
+        wsUrl: `ws://127.0.0.1:${port}${BRIDGE_PATH}`,
+        connected: Boolean(deps.isConnected()),
+      } satisfies BridgeStatus)
+    },
+  }
 }

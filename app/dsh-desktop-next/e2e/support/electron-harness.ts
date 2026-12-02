@@ -1,0 +1,600 @@
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { _electron, type ElectronApplication, type Page } from 'playwright'
+import { OMNIMUX_PRODUCT_BUNDLES } from '../../src/profiles.ts'
+import {
+  attachRuntimeOracle,
+  assertDiagnosticsClean,
+  type RuntimeOracle,
+  type RuntimeOracleOptions,
+} from './runtime-oracle.ts'
+
+export interface GoldenSandbox {
+  readonly name: string
+  readonly rootDir: string
+  readonly homeDir: string
+  readonly dshHome: string
+  readonly desktopNextHome: string
+  readonly tmpDir: string
+  cleanup(): Promise<void>
+}
+
+export interface LaunchGoldenOptions {
+  gatewayBaseUrl?: string
+  env?: Record<string, string | undefined>
+  oracleOptions?: RuntimeOracleOptions
+  launchTimeoutMs?: number
+  readyTimeoutMs?: number
+  enableTracing?: boolean
+}
+
+export interface GoldenElectronSession {
+  readonly sandbox: GoldenSandbox
+  readonly app: ElectronApplication
+  readonly page: Page
+  readonly oracle: RuntimeOracle
+  readonly mainPid: number | undefined
+  getOpenedExternalUrls(): Promise<string[]>
+  clearOpenedExternalUrls(): Promise<void>
+  waitForOpenedExternalUrl(predicate?: (url: string) => boolean, timeoutMs?: number): Promise<string>
+  dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
+  assertAllProductBundlesPresent(): Promise<string[]>
+  captureFailureArtifacts(label: string): Promise<string>
+  close(options?: {
+    skipOracleAssert?: boolean
+    skipDiagnosticsAssert?: boolean
+    allowedDiagnosticPatterns?: readonly RegExp[]
+    requireDiagnosticsNonEmpty?: boolean
+  }): Promise<void>
+}
+
+const DESKTOP_NEXT_DIR = resolve(import.meta.dirname, '../..')
+const REPO_ROOT = resolve(DESKTOP_NEXT_DIR, '../..')
+const LAST_HOME_RECORD = join(DESKTOP_NEXT_DIR, '.desktop-next', 'home', 'desktop-next-last-home.json')
+const LOCATION_OVERRIDE_RECORD = join(DESKTOP_NEXT_DIR, '.desktop-next', 'home', 'desktop-next-location.json')
+
+function resolveElectronExecutable(): string {
+  const require = createRequire(join(DESKTOP_NEXT_DIR, 'package.json'))
+  return require('electron') as string
+}
+
+function getMainEntryPath(): string {
+  const mainEntry = join(DESKTOP_NEXT_DIR, 'lib/main.js')
+  if (!existsSync(mainEntry)) {
+    throw new Error(
+      `Built Desktop entrypoint not found at ${mainEntry}. Run "corepack pnpm --dir plugins run build:all && cd app && corepack yarn build" first.`,
+    )
+  }
+  return mainEntry
+}
+
+function readExpectedTiers(): string[] {
+  const tiersPath = join(REPO_ROOT, 'app/config/plugin-tiers.json')
+  const raw = JSON.parse(readFileSync(tiersPath, 'utf8')) as {
+    tiers?: { infrastructure?: string[]; preview?: string[] }
+  }
+  const expected = new Set<string>([
+    ...(raw.tiers?.infrastructure ?? []),
+    ...(raw.tiers?.preview ?? []),
+  ])
+  return [...expected].sort()
+}
+
+function findProfilePackageJsons(rootDirs: readonly string[]): string[] {
+  const matches: string[] = []
+  const visit = (dir: string, depth: number) => {
+    if (depth > 4 || !existsSync(dir)) return
+    let entries: string[]
+    try {
+      entries = readdirSync(dir)
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry === 'node_modules' || entry === '.git') continue
+      const full = join(dir, entry)
+      if (entry === 'package.json') {
+        matches.push(full)
+        continue
+      }
+      visit(full, depth + 1)
+    }
+  }
+  for (const root of rootDirs) {
+    visit(root, 0)
+  }
+  return matches
+}
+
+function sanitizeFilename(label: string): string {
+  return label.replace(/[^A-Za-z0-9._-]+/gu, '-').replace(/^-+|-+$/gu, '') || 'failure'
+}
+
+function listPosixProcesses(): Array<{ pid: number; ppid: number; command: string }> {
+  if (process.platform === 'win32') return []
+  try {
+    const raw = execFileSync('ps', ['-ax', '-o', 'pid=,ppid=,command='], { encoding: 'utf8' })
+    const rows: Array<{ pid: number; ppid: number; command: string }> = []
+    for (const line of raw.split('\n')) {
+      const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line)
+      if (!match) continue
+      const pid = Number(match[1])
+      const ppid = Number(match[2])
+      const command = match[3] ?? ''
+      if (Number.isInteger(pid) && Number.isInteger(ppid)) {
+        rows.push({ pid, ppid, command })
+      }
+    }
+    return rows
+  } catch {
+    return []
+  }
+}
+
+function collectDescendantPids(rootPid: number): number[] {
+  const rows = listPosixProcesses()
+  const childrenByParent = new Map<number, number[]>()
+  for (const row of rows) {
+    const list = childrenByParent.get(row.ppid) ?? []
+    list.push(row.pid)
+    childrenByParent.set(row.ppid, list)
+  }
+  const seen = new Set<number>([rootPid])
+  const queue = [rootPid]
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    for (const child of childrenByParent.get(current) ?? []) {
+      if (!seen.has(child)) {
+        seen.add(child)
+        queue.push(child)
+      }
+    }
+  }
+  return [...seen]
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function waitForProcessesToExit(
+  trackedPids: readonly number[],
+  sandboxRoot: string,
+  timeoutMs = 5_000,
+): Promise<string[]> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const aliveTracked = trackedPids.filter(pid => isPidAlive(pid))
+    const matchingSandbox = listPosixProcesses().filter(
+      row => row.pid !== process.pid && row.command.includes(sandboxRoot),
+    )
+    if (aliveTracked.length === 0 && matchingSandbox.length === 0) {
+      return []
+    }
+    await new Promise(resolveDelay => setTimeout(resolveDelay, 100))
+  }
+
+  const remaining: string[] = []
+  for (const pid of trackedPids) {
+    if (isPidAlive(pid)) remaining.push(`pid:${String(pid)}`)
+  }
+  for (const row of listPosixProcesses()) {
+    if (row.pid !== process.pid && row.command.includes(sandboxRoot)) {
+      remaining.push(`sandbox-pid:${String(row.pid)} (${row.command.slice(0, 120)})`)
+    }
+  }
+  return remaining
+}
+
+async function removeWithRetry(targetDir: string): Promise<void> {
+  const delays = [0, 75, 200, 500]
+  let lastError: unknown
+  for (const delay of delays) {
+    if (delay > 0) {
+      await new Promise(resolveDelay => setTimeout(resolveDelay, delay))
+    }
+    try {
+      rmSync(targetDir, { recursive: true, force: true })
+      return
+    } catch (error) {
+      lastError = error
+    }
+  }
+  if (lastError) {
+    throw lastError
+  }
+}
+
+export function createGoldenSandbox(name: string, options: { initialPreferences?: Record<string, unknown> } = {}): GoldenSandbox {
+  const safeName = sanitizeFilename(name).slice(0, 24)
+  const rootDir = mkdtempSync(join(tmpdir(), `omnimux-e2e-${safeName}-`))
+  const homeDir = join(rootDir, 'home')
+  const dshHome = join(rootDir, 'dsh-home')
+  const desktopNextHome = join(rootDir, 'desktop-next-home')
+  const tmpDir = join(rootDir, 'tmp')
+
+  const configDir = join(homeDir, '.config')
+  const documentsDir = join(homeDir, 'Documents')
+
+  for (const dir of [homeDir, configDir, documentsDir, dshHome, desktopNextHome, tmpDir]) {
+    mkdirSync(dir, { recursive: true })
+  }
+
+  writeFileSync(join(configDir, 'user-dirs.dirs'), 'XDG_DOCUMENTS_DIR="$HOME/Documents"\n', 'utf8')
+
+  const prefs = { port: 0, ...(options.initialPreferences ?? {}) }
+  writeFileSync(join(desktopNextHome, 'desktop-preferences.json'), JSON.stringify(prefs, null, 2), 'utf8')
+
+  return {
+    name,
+    rootDir,
+    homeDir,
+    dshHome,
+    desktopNextHome,
+    tmpDir,
+    async cleanup() {
+      await removeWithRetry(rootDir)
+    },
+  }
+}
+
+export async function launchGoldenElectron(
+  sandbox: GoldenSandbox,
+  options: LaunchGoldenOptions = {},
+): Promise<GoldenElectronSession> {
+  const executablePath = resolveElectronExecutable()
+  const mainEntry = getMainEntryPath()
+  const launchTimeoutMs = options.launchTimeoutMs ?? 45_000
+  const readyTimeoutMs = options.readyTimeoutMs ?? 45_000
+
+  const env: Record<string, string> = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) env[key] = value
+  }
+  delete env.ELECTRON_RUN_AS_NODE
+  delete env.OMNIMUX_SITE_URL
+  delete env.OMNIMUX_ACCESS_TOKEN
+  delete env.OMNIMUX_API_KEY
+  delete env.OMNIMUX_TOKEN
+  delete env.OMNIMUX_BYOK_API_KEY
+  delete env.OMNIMUX_ANALYTICS_ENABLED
+  delete env.DSH_NEXT_RELEASE_CHANNEL
+  delete env.HTTP_PROXY
+  delete env.HTTPS_PROXY
+  delete env.ALL_PROXY
+  delete env.http_proxy
+  delete env.https_proxy
+  delete env.all_proxy
+
+  Object.assign(env, {
+    HOME: sandbox.homeDir,
+    TMPDIR: sandbox.tmpDir,
+    TEMP: sandbox.tmpDir,
+    TMP: sandbox.tmpDir,
+    XDG_CONFIG_HOME: join(sandbox.homeDir, '.config'),
+    XDG_DATA_HOME: join(sandbox.homeDir, '.local', 'share'),
+    XDG_CACHE_HOME: join(sandbox.homeDir, '.cache'),
+    DSH_HOME: sandbox.dshHome,
+    DSH_DESKTOP_NEXT_HOME: sandbox.desktopNextHome,
+    DSH_TELEMETRY_DISABLED: '1',
+    OMNIMUX_ANALYTICS_DISABLED: '1',
+    NO_PROXY: '127.0.0.1,localhost,::1',
+    no_proxy: '127.0.0.1,localhost,::1',
+    ...(options.gatewayBaseUrl ? { OMNIMUX_SITE_URL: options.gatewayBaseUrl } : {}),
+  })
+  for (const [key, value] of Object.entries(options.env ?? {})) {
+    if (value === undefined) delete env[key]
+    else env[key] = value
+  }
+
+  if (existsSync(LOCATION_OVERRIDE_RECORD)) {
+    throw new Error(
+      `Refusing to launch golden Electron while manual location override file exists at ${LOCATION_OVERRIDE_RECORD}`,
+    )
+  }
+
+  rmSync(LAST_HOME_RECORD, { force: true })
+
+  const launchArgs = [
+    mainEntry,
+    ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
+  ]
+
+  const app = await _electron.launch({
+    executablePath,
+    args: launchArgs,
+    env,
+    timeout: launchTimeoutMs,
+  })
+
+  const mainPid = app.process()?.pid
+  const capturedStderr: string[] = []
+  app.process()?.stderr?.on('data', chunk => {
+    capturedStderr.push(String(chunk))
+    if (capturedStderr.length > 100) capturedStderr.shift()
+  })
+
+  await app.evaluate(({ shell }) => {
+    const globalObj = globalThis as Record<string, unknown>
+    const captured: string[] = []
+    globalObj.__omnimuxOpenedExternalUrls = captured
+    const descriptor = Object.getOwnPropertyDescriptor(shell, 'openExternal')
+    const replacement = async (url: string) => {
+      captured.push(String(url))
+    }
+    if (!descriptor || descriptor.writable) {
+      ;(shell as { openExternal: typeof shell.openExternal }).openExternal = replacement
+      return
+    }
+    if (descriptor.configurable) {
+      Object.defineProperty(shell, 'openExternal', {
+        configurable: true,
+        writable: true,
+        value: replacement,
+      })
+      return
+    }
+    throw new Error('Cannot intercept shell.openExternal: property is non-writable and non-configurable')
+  })
+
+  const tracingEnabled = options.enableTracing ?? true
+  if (tracingEnabled) {
+    try {
+      await app.context().tracing.start({ screenshots: true, snapshots: true })
+    } catch {
+      // Tracing is best-effort on Electron BrowserContext.
+    }
+  }
+
+  const page = await app.firstWindow({ timeout: readyTimeoutMs })
+  const oracle = attachRuntimeOracle(page, options.oracleOptions)
+
+  await page.waitForFunction(
+    () => location.href.startsWith('dsh-app://') && document.readyState !== 'loading',
+    undefined,
+    { timeout: readyTimeoutMs },
+  )
+
+  let closed = false
+
+  const getOpenedExternalUrls = async (): Promise<string[]> => {
+    return await app.evaluate(() => {
+      const urls = (globalThis as Record<string, unknown>).__omnimuxOpenedExternalUrls
+      return Array.isArray(urls) ? [...(urls as string[])] : []
+    })
+  }
+
+  const clearOpenedExternalUrls = async (): Promise<void> => {
+    await app.evaluate(() => {
+      const globalObj = globalThis as Record<string, unknown>
+      if (Array.isArray(globalObj.__omnimuxOpenedExternalUrls)) {
+        ;(globalObj.__omnimuxOpenedExternalUrls as string[]).length = 0
+      }
+    })
+  }
+
+  const waitForOpenedExternalUrl = async (
+    predicate: (url: string) => boolean = () => true,
+    timeoutMs = 15_000,
+  ): Promise<string> => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const urls = await getOpenedExternalUrls()
+      const hit = urls.find(predicate)
+      if (hit) return hit
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 50))
+    }
+    const existing = await getOpenedExternalUrls()
+    throw new Error(
+      `Timed out after ${String(timeoutMs)}ms waiting for shell.openExternal match. Captured: ${JSON.stringify(existing)}`,
+    )
+  }
+
+  const dismissPreviewNoticeIfPresent = async (timeoutMs = 3_000): Promise<boolean> => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const clicked = await page.evaluate(() => {
+        const dialog = document.querySelector('[role="dialog"], dialog')
+        if (!dialog) return false
+        const text = dialog.textContent ?? ''
+        if (!/(?:内测声明|预览版说明|Preview Notice|Beta Notice)/u.test(text)) return false
+        const buttons = Array.from(dialog.querySelectorAll('button'))
+        const target = buttons.find(btn => /^(?:继续|Continue)$/u.test((btn.textContent ?? '').trim()))
+        if (!target) return false
+        target.click()
+        return true
+      })
+      if (clicked) {
+        await new Promise(resolveDelay => setTimeout(resolveDelay, 150))
+        return true
+      }
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 150))
+    }
+    return false
+  }
+
+  const assertAllProductBundlesPresent = async (): Promise<string[]> => {
+    const expectedFromTiers = readExpectedTiers()
+    const missingInCodeConstant = expectedFromTiers.filter(pkg => !OMNIMUX_PRODUCT_BUNDLES.includes(pkg))
+    if (missingInCodeConstant.length > 0) {
+      throw new Error(
+        `OMNIMUX_PRODUCT_BUNDLES is missing tier packages from app/config/plugin-tiers.json: ${missingInCodeConstant.join(', ')}`,
+      )
+    }
+
+    const pkgPaths = findProfilePackageJsons([sandbox.desktopNextHome, sandbox.dshHome])
+    let observedBundles: string[] | null = null
+    for (const pkgPath of pkgPaths) {
+      try {
+        const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
+          dsh?: { profile?: { bundles?: unknown } }
+        }
+        if (Array.isArray(parsed.dsh?.profile?.bundles)) {
+          observedBundles = parsed.dsh.profile.bundles.filter((item): item is string => typeof item === 'string')
+          break
+        }
+      } catch {
+        // Ignore unrelated package.json files.
+      }
+    }
+
+    if (!observedBundles) {
+      throw new Error(
+        `Unable to locate materialized profile package.json with dsh.profile.bundles inside ${sandbox.desktopNextHome} or ${sandbox.dshHome}`,
+      )
+    }
+
+    const missingInRuntime = OMNIMUX_PRODUCT_BUNDLES.filter(pkg => !observedBundles.includes(pkg))
+    if (missingInRuntime.length > 0) {
+      throw new Error(
+        `Materialized Desktop profile stripped OMNIMUX_PRODUCT_BUNDLES: ${missingInRuntime.join(', ')}`,
+      )
+    }
+    return observedBundles
+  }
+
+  const captureFailureArtifacts = async (label: string): Promise<string> => {
+    const baseOutDir = process.env.OMNIMUX_E2E_ARTIFACT_DIR
+      ? resolve(process.env.OMNIMUX_E2E_ARTIFACT_DIR)
+      : join(tmpdir(), 'omnimux-e2e-failures')
+    const outDir = join(baseOutDir, `${sanitizeFilename(label)}-${String(Date.now())}`)
+    mkdirSync(outDir, { recursive: true })
+
+    try {
+      if (!page.isClosed()) {
+        await page.screenshot({ path: join(outDir, 'screenshot.png'), fullPage: true })
+        writeFileSync(join(outDir, 'dom.html'), await page.content(), 'utf8')
+      }
+    } catch {
+      // Best-effort capture if renderer is already gone.
+    }
+
+    try {
+      if (tracingEnabled) {
+        await app.context().tracing.stop({ path: join(outDir, 'trace.zip') })
+      }
+    } catch {
+      // Ignore if tracing was already stopped.
+    }
+
+    const logsDir = join(sandbox.desktopNextHome, 'logs')
+    if (existsSync(logsDir)) {
+      const destLogs = join(outDir, 'logs')
+      mkdirSync(destLogs, { recursive: true })
+      for (const file of readdirSync(logsDir)) {
+        try {
+          copyFileSync(join(logsDir, file), join(destLogs, file))
+        } catch {
+          // Ignore locked/vanished log file.
+        }
+      }
+    }
+
+    if (capturedStderr.length > 0) {
+      writeFileSync(join(outDir, 'stderr.txt'), capturedStderr.join(''), 'utf8')
+    }
+    return outDir
+  }
+
+  const close: GoldenElectronSession['close'] = async (closeOptions = {}) => {
+    if (closed) return
+    closed = true
+
+    const trackedPids = mainPid ? collectDescendantPids(mainPid) : []
+    oracle.detach()
+
+    try {
+      if (tracingEnabled) {
+        await app.context().tracing.stop()
+      }
+    } catch {
+      // Ignore tracing stop failures on shutdown.
+    }
+
+    const childProc = app.process()
+    const exitPromise =
+      childProc && childProc.exitCode === null
+        ? new Promise<boolean>(resolveExit => {
+            childProc.once('exit', () => {
+              resolveExit(true)
+            })
+          })
+        : Promise.resolve(true)
+
+    try {
+      await Promise.race([
+        app.evaluate(({ app: electronApp }) => {
+          electronApp.quit()
+        }),
+        new Promise(resolveTimeout => setTimeout(resolveTimeout, 3_000)),
+      ])
+    } catch {
+      // App may already be closing or closed.
+    }
+
+    const exitedCleanly = await Promise.race([
+      exitPromise,
+      new Promise<boolean>(resolveTimeout => setTimeout(() => { resolveTimeout(false) }, 10_000)),
+    ])
+
+    if (!exitedCleanly) {
+      try {
+        await Promise.race([
+          app.close(),
+          new Promise(resolveTimeout => setTimeout(resolveTimeout, 5_000)),
+        ])
+      } catch {
+        // Fallback PID cleanup below verifies exit.
+      }
+    }
+
+    rmSync(LAST_HOME_RECORD, { force: true })
+
+    const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 5_000)
+    if (leftover.length > 0) {
+      for (const pid of trackedPids) {
+        if (isPidAlive(pid)) {
+          try {
+            process.kill(pid, 'SIGKILL')
+          } catch {
+            // Already dead.
+          }
+        }
+      }
+      throw new Error(`Orphan Electron/Host process(es) survived close(): ${leftover.join(', ')}`)
+    }
+
+    if (!closeOptions.skipOracleAssert) {
+      oracle.assertClean(`golden session ${sandbox.name}`)
+    }
+    if (!closeOptions.skipDiagnosticsAssert) {
+      assertDiagnosticsClean(sandbox.desktopNextHome, {
+        allowedPatterns: closeOptions.allowedDiagnosticPatterns,
+        requireNonEmpty: closeOptions.requireDiagnosticsNonEmpty ?? true,
+      })
+    }
+  }
+
+  return {
+    sandbox,
+    app,
+    page,
+    oracle,
+    mainPid,
+    getOpenedExternalUrls,
+    clearOpenedExternalUrls,
+    waitForOpenedExternalUrl,
+    dismissPreviewNoticeIfPresent,
+    assertAllProductBundlesPresent,
+    captureFailureArtifacts,
+    close,
+  }
+}

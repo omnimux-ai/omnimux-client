@@ -76,12 +76,12 @@ export function useInspirationCollections({ feed, collectionId, setCollectionId,
         const now = current.current
         if (undone.data?.collection === null && now.collectionId === result.data?.id) back()
         await current.current.feed.refreshData()
-        current.current.showToast(current.current.t('collection.undone'))
+        current.current.showToast(current.current.t('collection.undone'), { tone: 'info' })
       } catch (failure) {
-        current.current.showToast(String(failure?.message || current.current.t('collection.saveFailed')))
+        current.current.showToast(String(failure?.message || current.current.t('collection.saveFailed')), { tone: 'error' })
       } finally { busyRef.current = false; setBusy(false) }
     }
-    showToast(t(key), token ? { action: undo, actionLabel: t('collection.undo'), duration: 12000 } : {})
+    showToast(t(key), { tone: 'info', ...(token ? { action: undo, actionLabel: t('collection.undo'), duration: 12000 } : {}) })
   }, [back])
 
   const confirm = useCallback(async name => {
@@ -111,7 +111,7 @@ export function useInspirationCollections({ feed, collectionId, setCollectionId,
       current.current.feed.dropLanded([item.id]); current.current.feed.clearSelection()
       await current.current.feed.refreshData()
       notifyMutation(result, 'collection.removed')
-    } catch (failure) { current.current.showToast(String(failure?.message || current.current.t('collection.saveFailed'))) }
+    } catch (failure) { current.current.showToast(String(failure?.message || current.current.t('collection.saveFailed')), { tone: 'error' }) }
     finally { busyRef.current = false; setBusy(false) }
   }, [notifyMutation])
 
@@ -127,7 +127,7 @@ export function useInspirationCollections({ feed, collectionId, setCollectionId,
       notifyMutation(result, 'collection.added')
       return true
     } catch (failure) {
-      current.current.showToast(String(failure?.message || current.current.t('collection.saveFailed')))
+      current.current.showToast(String(failure?.message || current.current.t('collection.saveFailed')), { tone: 'error' })
       return false
     } finally {
       busyRef.current = false; setBusy(false)

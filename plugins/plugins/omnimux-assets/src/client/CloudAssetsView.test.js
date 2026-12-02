@@ -544,7 +544,7 @@ describe('Cloud card opens the preview', () => {
     assert.match(viewJsx, /onClick=\{openPreview\}/)
     assert.match(viewJsx, /aria-label=\{previewLabel\}/)
     assert.match(viewJsx, /onKeyDown=\{activateRowKeydown\(openPreview\)\}/)
-    assert.match(viewJsx, /const previewLabel = `\$\{asset\.name\} · \$\{t\('card\.view'\)\}`/)
+    assert.match(viewJsx, /const previewLabel = `\$\{asset\.name\} \$\{t\('card\.view'\)\}`/)
   })
 
   it('hands the preview handler down from the view to every card', () => {
@@ -757,7 +757,7 @@ describe('Cloud card play surface tooltip (Issue #3058 PM copy fix)', () => {
   it('mirrors the approved aria template onto title so hover shows 名称 · 试听/停止', () => {
     // PM 核定：title 与 aria-label 同一逐字模板 `${name} · 试听|停止`，
     // 播放中模板切「停止」，未出播放键的行不带 title。
-    assert.match(viewJsx, /aria-label=\{canPlay \? `\$\{asset\.name\} · \$\{playing \? t\('cloud\.action\.pause'\) : t\('cloud\.action\.play'\)\}` : undefined\}/)
-    assert.match(viewJsx, /title=\{canPlay \? `\$\{asset\.name\} · \$\{playing \? t\('cloud\.action\.pause'\) : t\('cloud\.action\.play'\)\}` : undefined\}/)
+    assert.match(viewJsx, /aria-label=\{canPlay \? `\$\{asset\.name\} \$\{playing \? t\('cloud\.action\.pause'\) : t\('cloud\.action\.play'\)\}` : undefined\}/)
+    assert.match(viewJsx, /title=\{canPlay \? `\$\{asset\.name\} \$\{playing \? t\('cloud\.action\.pause'\) : t\('cloud\.action\.play'\)\}` : undefined\}/)
   })
 })

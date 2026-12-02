@@ -10,7 +10,10 @@ import { assertProjectId } from './paths.js'
 import { createNativeProject } from './store/nativeProject.js'
 import { AUDIO_TYPES, CAPTION_ANIMATION_STYLES, EASING_TYPES, TEXT_ANIMATION_PRESETS } from '../lib/openreel-templates.js'
 import { listClipTemplates } from './templates/catalog.js'
-import { createDefaultRecipeStore, runRecipeRead, runRecipeSave } from './recipes/store.js'
+import { builtinTemplateIds, createDefaultRecipeStore, runRecipeRead, runRecipeSave } from './recipes/store.js'
+import { runRecipeExportFromProject } from './recipes/extract.js'
+import { BATCH_MAX_PRODUCTS, createRecipeBatchService, runRecipeBatch } from './recipes/batch.js'
+import { createMotionClipService, runMotionClipAction } from './motion/service.js'
 import { analyzeProjectTranscript } from './timeline/analyzeTranscript.js'
 import { MEDIA_HANDLE_SCOPES, TRACK_TYPES, isRecord, isReferenceId, safeText, sourceProjection } from './timeline/nativeProjectFields.js'
 import { diagnoseNativeProject, enrichDiagnosticsWithReconcile, nativeProjectView } from './timeline/nativeProjectView.js'
@@ -111,6 +114,7 @@ const mediaSourceFields = {
   outputIndex: integer,
   projectAssetId: string(256),
   workspaceId: string(131),
+  motionClipId: string(128),
 }
 const transformFields = { opacity: { ...seconds, maximum: 1 }, position: point, scale: oneOf(positive, point), rotation: { type: 'number' } }
 const paramEntry = objectParams({
@@ -276,6 +280,9 @@ function validateValue(value, schema, field) {
     if (matches.length === 1) return
   } else if (schema.type === 'object') {
     if (value && typeof value === 'object' && !Array.isArray(value)) {
+      if (schema.additionalProperties === true && !schema.properties) {
+        return
+      }
       for (const key of schema.required ?? []) {
         if (!Object.hasOwn(value, key) || value[key] === undefined) throw ClipDomainError.invalidJson(`${field}.${key} is required.`)
       }
@@ -517,10 +524,27 @@ export function createClipTools({
   getWorkflowClip,
   getMediaResolver,
   getAssetLibrary,
+  getProductsLibrary,
+  recipeBatch,
+  motionService,
   mediaTransfers,
   getAttachments,
 }) {
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
+  let fallbackRecipeBatch
+  const getRecipeBatch = () => recipeBatch ?? (fallbackRecipeBatch ??= createRecipeBatchService({
+    paths: store.paths,
+    store,
+    recipeStore,
+    getProductsLibrary,
+  }))
+  let fallbackMotionService
+  const getMotionService = () => motionService ?? (fallbackMotionService ??= createMotionClipService({
+    paths: store.paths,
+    getMediaResolver,
+    getAssetLibrary,
+    getWorkflowClip,
+  }))
   const snapshotsWithAttachments = new WeakMap()
   function withAttachments(value) {
     if (!snapshotsWithAttachments.has(value)) {
@@ -590,6 +614,52 @@ export function createClipTools({
         expectedEtag: string(128),
         validateOnly: boolean,
       }, (args) => runRecipeSave(recipeStore, args)),
+    tool('clip_recipe_export', 'Extract a replication recipe from a saved Clip project timeline and save or preview (dryRun) it in the asset library. Updates keep recipe.name and require expectedEtag.', 30_000,
+      {
+        projectId: required(projectIdArg),
+        name: string(40),
+        summary: string(2000),
+        categories: arrayOf(string(64), 16, 1),
+        platforms: arrayOf(string(64), 16, 1),
+        assetId: string(256),
+        expectedEtag: string(128),
+        dryRun: boolean,
+        validateOnly: boolean,
+      }, (args) => runRecipeExportFromProject({ store, recipeStore, getKnownTemplateIds: builtinTemplateIds() }, args)),
+    tool('clip_recipe_batch', 'Create, list, inspect, cancel or retry a sequential batch replication queue applying one replication recipe to up to 20 products.', 120_000,
+      {
+        action: choices('create', 'list', 'get', 'cancel', 'retry'),
+        recipeAssetId: string(256),
+        productIds: arrayOf(string(128), BATCH_MAX_PRODUCTS, 1),
+        projectNamePrefix: string(40),
+        batchId: string(128),
+        limit: { ...integer, minimum: 1, maximum: 100 },
+        wait: boolean,
+      }, (args) => runRecipeBatch(getRecipeBatch(), args)),
+    tool('clip_motion_clip', 'Render, list, inspect, or delete a versioned L2 sandboxed HTML/GSAP/Three.js code-motion clip saved in clip-vault for import_media or relink_media via motionClipId.', 150_000,
+      {
+        action: choices('render', 'list', 'get', 'delete'),
+        motionClipId: string(128),
+        expectedVersion: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+        name: string(120),
+        html: { type: 'string', minLength: 1, maxLength: 262_144 },
+        params: { type: 'object', additionalProperties: true },
+        width: { type: 'integer', minimum: 240, maximum: 1920 },
+        height: { type: 'integer', minimum: 240, maximum: 1920 },
+        fps: { type: 'integer', minimum: 24, maximum: 60 },
+        durationSec: { type: 'number', minimum: 0.5, maximum: 15 },
+        webgl: boolean,
+        assets: arrayOf(objectParams({
+          alias: required(string(48)),
+          libraryAssetId: string(256),
+          fileId: string(256),
+          projectAssetId: string(256),
+          workspaceId: string(131),
+        }), 8),
+        saveToAssets: boolean,
+        validateOnly: boolean,
+        limit: { ...integer, minimum: 1, maximum: 100 },
+      }, (args, exec) => runMotionClipAction(getMotionService(), args, { sessionId: sessionOf(exec)?.id, signal: exec?.signal })),
     tool('clip_analyze', 'Analyze project subtitles/transcript (sentences, pauses, filler words, search matches) or live editor audio (BPM beats or energetic highlights). Transcript mode works on live or saved projects; beats and highlights require an open editor with audio.', 60_000,
       {
         ...targetArgs,
@@ -721,6 +791,7 @@ export function createClipTools({
             getMediaResolver,
             getWorkflowClip,
             getAssetLibrary,
+            getMotionService,
             mediaTransfers,
             signal: exec?.signal,
           }),
@@ -800,6 +871,6 @@ export function registerClipTools(ctx, tools) {
 }
 
 export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. All tool times are seconds.
-Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes and clip_recipe_save to create or update one (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open only when asked to open a specific editor.
-Use clip_edit for the requested changes (including import_media, relink_media, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_export only on an explicit export request, with confirm=true.
+Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open only when asked to open a specific editor.
+Use clip_edit for the requested changes (including import_media, relink_media, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true.
 On REVISION_CONFLICT, read the current revision and reconsider the edit. For outcome-unknown, recheck the same request ID. Follow skills/clip-craft/SKILL.md for editing decisions and skills/clip-recreate/SKILL.md for reference recreation workflows.`

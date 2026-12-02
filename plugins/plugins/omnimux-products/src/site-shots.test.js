@@ -1,10 +1,41 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { crc32, deflateSync } from 'node:zlib'
 import { captureSiteScreenshots, isSuspectedBlankFrame } from './site-shots.js'
 import { SCREENSHOT_REASON, SCREENSHOT_STATUS } from './screenshot-contract.js'
 
 const PAGE_URL = 'https://platform.example.com/'
-const PNG = Buffer.from('89504e470d0a1a0a', 'hex')
+
+function makeChunk(type, data) {
+  const len = Buffer.alloc(4)
+  len.writeUInt32BE(data.length, 0)
+  const typeBuf = Buffer.from(type, 'ascii')
+  const crc = Buffer.alloc(4)
+  crc.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])) >>> 0, 0)
+  return Buffer.concat([len, typeBuf, data, crc])
+}
+
+function makeValidTestPng({ width = 2, height = 1, blank = false, padBytes = 0 } = {}) {
+  const sig = Buffer.from('89504e470d0a1a0a', 'hex')
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr.writeUInt8(8, 8)
+  ihdr.writeUInt8(6, 9)
+  const firstPx = blank ? Buffer.from([0, 0, 0, 0xff]) : Buffer.from([0x10, 0x20, 0x30, 0xff])
+  const otherPx = blank ? Buffer.from([0, 0, 0, 0xff]) : Buffer.from([0xf0, 0x40, 0x50, 0xff])
+  const row0 = Buffer.concat([Buffer.from([0]), firstPx, ...Array.from({ length: width - 1 }, () => otherPx)])
+  const restRow = Buffer.concat([Buffer.from([0]), ...Array.from({ length: width }, () => otherPx)])
+  const raw = Buffer.concat([row0, ...Array.from({ length: height - 1 }, () => restRow)])
+  const chunks = [sig, makeChunk('IHDR', ihdr), makeChunk('IDAT', deflateSync(raw, { level: 9 }))]
+  if (padBytes > 0) {
+    chunks.push(makeChunk('tEXt', Buffer.concat([Buffer.from('pad\0', 'ascii'), Buffer.alloc(padBytes, 0x41)])))
+  }
+  chunks.push(makeChunk('IEND', Buffer.alloc(0)))
+  return Buffer.concat(chunks)
+}
+
+const PNG = makeValidTestPng({ width: 2, height: 1, blank: false })
 
 const noSleep = () => Promise.resolve()
 
@@ -303,21 +334,9 @@ describe('site shots · capture', () => {
 
   it('retries capture when initial frame is a suspected blank frame', async () => {
     // 构造一个合法的 1440x900 PNG 头部，总体积小于 15KB，模拟全黑帧
-    const blankPng = Buffer.alloc(200)
-    blankPng[0] = 0x89
-    blankPng[1] = 0x50
-    blankPng[2] = 0x4e
-    blankPng[3] = 0x47
-    blankPng.writeUInt32BE(1440, 16)
-    blankPng.writeUInt32BE(900, 20)
+    const blankPng = makeValidTestPng({ width: 1440, height: 900, blank: true })
 
-    const renderedPng = Buffer.alloc(30000)
-    renderedPng[0] = 0x89
-    renderedPng[1] = 0x50
-    renderedPng[2] = 0x4e
-    renderedPng[3] = 0x47
-    renderedPng.writeUInt32BE(1440, 16)
-    renderedPng.writeUInt32BE(900, 20)
+    const renderedPng = makeValidTestPng({ width: 1440, height: 900, blank: false, padBytes: 25000 })
 
     let captureCount = 0
     let sleptMs = 0
@@ -382,6 +401,7 @@ describe('isSuspectedBlankFrame', () => {
 
     // 单测微小桩（< 24 字节）不误判
     assert.equal(isSuspectedBlankFrame(PNG), false)
+    assert.equal(isSuspectedBlankFrame(Buffer.from('89504e470d0a1a0a', 'hex')), false)
     assert.equal(isSuspectedBlankFrame(Buffer.alloc(0)), false)
     assert.equal(isSuspectedBlankFrame(null), false)
   })

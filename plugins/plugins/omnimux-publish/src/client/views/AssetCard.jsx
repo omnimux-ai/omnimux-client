@@ -88,7 +88,7 @@ export function AssetCard({
               type="checkbox"
               checked={isSelected}
               onChange={() => onToggleSelect(id)}
-              aria-label={`Select ${title}`}
+              aria-label={t('action.selectRow', { title })}
             />
           </div>
         ) : null}

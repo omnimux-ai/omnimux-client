@@ -91,7 +91,7 @@ function stateText(card, t) {
   if (state === 'interacted' || card?.interacted_at) {
     const at = Date.parse(String(card?.interacted_at || ''))
     const template = String(t('rivalFeed.card.interacted'))
-    if (!Number.isFinite(at)) return template.replace(/\s*·\s*\{time\}/, '')
+    if (!Number.isFinite(at)) return template.replace(/\s*(?:·\s*)?\{time\}/, '')
     const date = new Date(at)
     const hh = String(date.getHours()).padStart(2, '0')
     const mm = String(date.getMinutes()).padStart(2, '0')
@@ -271,7 +271,7 @@ export function RivalPostCard(props) {
         <div className="omnimux-rival-ov-author">
           <RivalPlatformMark platform={String(account.platform || card?.source_platform || '')} />
           <span className="omnimux-rival-ov-name">{String(account.nickname || account.handle || card?.author_name || '')}</span>
-          <span className="omnimux-rival-ov-time">· {posted}</span>
+          <span className="omnimux-rival-ov-time">{posted}</span>
           {matchKey ? <span className="omnimux-rival-ov-match">{t(matchKey)}</span> : null}
         </div>
         <span className="omnimux-rival-overlay-metrics">{metricsText(card, t)}</span>

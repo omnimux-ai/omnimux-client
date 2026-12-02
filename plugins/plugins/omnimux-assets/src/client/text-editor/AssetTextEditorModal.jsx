@@ -13,6 +13,7 @@ import {
 } from '../api.js'
 import {
   AlertIcon,
+  BatchIcon,
   ChatIcon,
   CheckIcon,
   CloseIcon,
@@ -48,7 +49,7 @@ function mapLoadError(body, t) {
  * CodeMirror native undo/redo, inline search, persistent version history & side-by-side
  * diff, ETag optimistic concurrency recovery, and 3-way unsaved close confirmation.
  */
-export function AssetTextEditorModal({ item, t, onClose, onSaved }) {
+export function AssetTextEditorModal({ item, t, onClose, onSaved, onBatchReplicate }) {
   useEffect(() => {
     injectAssetTextEditorStyles()
   }, [])
@@ -502,6 +503,17 @@ export function AssetTextEditorModal({ item, t, onClose, onSaved }) {
           </div>
 
           <div className="omnimux-ate-topbar-right">
+            {typeof onBatchReplicate === 'function' ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="xs"
+                leadingIcon={<BatchIcon size={13} />}
+                onClick={onBatchReplicate}
+              >
+                {t('recipeBatch.open')}
+              </Button>
+            ) : null}
             <IconButton
               variant="ghost"
               size="sm"

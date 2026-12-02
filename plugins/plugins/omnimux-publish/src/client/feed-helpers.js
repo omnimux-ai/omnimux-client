@@ -92,9 +92,18 @@ export function buildCsvContent(records) {
   return '\uFEFF' + [headers, ...rows].join('\n')
 }
 
-export function exportCsv(records, showToast) {
+function msg(t, key, vars, fallback) {
+  if (typeof t === 'function') {
+    const out = t(key, vars)
+    if (typeof out === 'string' && out !== '' && out !== key) return out
+  }
+  if (!vars) return fallback
+  return fallback.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`))
+}
+
+export function exportCsv(records, showToast, t) {
   if (!records || records.length === 0) {
-    showToast('当前无记录可导出')
+    showToast(msg(t, 'toast.exportEmpty', undefined, '当前无记录可导出'))
     return
   }
   const csv = buildCsvContent(records)
@@ -106,14 +115,13 @@ export function exportCsv(records, showToast) {
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)
-  showToast(`已导出 ${records.length} 条记录`)
+  showToast(msg(t, 'toast.exported', { count: records.length }, `已导出 ${records.length} 条记录`))
 }
 
-export async function executeSingleRetry(record, showToast, onSuccess) {
+export async function executeSingleRetry(record, showToast, onSuccess, t) {
   try {
     const count = await retryRecordSubtasks(record)
-    if (count === 0) { showToast(ACCOUNT_SOURCE_MESSAGE); return }
-    showToast('已下发重试')
+    if (count === 0) { showToast(msg(t, 'toast.accountSourceMissing', undefined, ACCOUNT_SOURCE_MESSAGE)); return }
     onSuccess?.()
   } catch (error) {
     showToast(error instanceof Error ? error.message : String(error))
@@ -132,25 +140,25 @@ async function retryRecordSubtasks(rec) {
   return count
 }
 
-export async function executeBatchRetry(records, selectedIds, showToast, onSuccess) {
+export async function executeBatchRetry(records, selectedIds, showToast, onSuccess, t) {
   let retryCount = 0
   try {
     for (const id of selectedIds) {
       const rec = records.find((r) => String(r.id) === id)
       retryCount += await retryRecordSubtasks(rec)
     }
-    if (retryCount === 0) { showToast(ACCOUNT_SOURCE_MESSAGE); return }
-    showToast(`已重试 ${retryCount} 个失败子任务`)
+    if (retryCount === 0) { showToast(msg(t, 'toast.accountSourceMissing', undefined, ACCOUNT_SOURCE_MESSAGE)); return }
+    showToast(msg(t, 'toast.batchRetried', { count: retryCount }, `已重试 ${retryCount} 个失败子任务`))
     onSuccess?.()
   } catch (error) {
     showToast(error instanceof Error ? error.message : String(error))
   }
 }
 
-export async function executeBatchDeleteDrafts(records, selectedIds, showToast, onSuccess) {
+export async function executeBatchDeleteDrafts(records, selectedIds, showToast, onSuccess, t) {
   const targets = records.filter((r) => selectedIds.has(String(r.id)) && r.status === 'draft')
   if (targets.length === 0) {
-    showToast('所选记录中没有可删除的草稿，请重新选择')
+    showToast(msg(t, 'toast.batchDeleteEmpty', undefined, '所选记录中没有可删除的草稿，请重新选择'))
     return
   }
   let deletedCount = 0
@@ -170,9 +178,13 @@ export async function executeBatchDeleteDrafts(records, selectedIds, showToast, 
     }
   }
   if (failedCount > 0) {
-    showToast(`已删除 ${deletedCount} 条草稿，${failedCount} 条失败${firstError ? `：${firstError}` : ''}`)
-  } else {
-    showToast(`已删除 ${deletedCount} 条草稿`)
+    const base = msg(
+      t,
+      'toast.batchDeletedPartial',
+      { deleted: deletedCount, failed: failedCount },
+      `已删除 ${deletedCount} 条草稿，${failedCount} 条失败`,
+    )
+    showToast(firstError ? `${base} (${firstError})` : base)
   }
   onSuccess?.()
 }
@@ -182,7 +194,6 @@ export async function executeDeleteDraft(pendingDelete, t, showToast, onSuccess)
   try {
     const result = await deleteDraft(String(pendingDelete.id))
     if (result.ok) {
-      showToast('已删除草稿')
       onSuccess?.()
       return
     }

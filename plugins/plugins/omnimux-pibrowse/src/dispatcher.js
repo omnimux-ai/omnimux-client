@@ -590,6 +590,11 @@ export function createPibrowseDispatcher(deps) {
     if (action === 'restart_mcp') {
       return toLosslessJson({ ok: true, mcp: await mcpBridge.restart() })
     }
+    if (action === 'cancel_install') {
+      const target = args.target === 'agent' || args.target === 'core' ? args.target : 'all'
+      const res = installer.cancelInstall(target)
+      return toLosslessJson(res)
+    }
     if (action === 'clear_cache') {
       const blocked = requireConfirm(args.confirm, 'clear_cache')
       if (blocked) return toLosslessJson(blocked)

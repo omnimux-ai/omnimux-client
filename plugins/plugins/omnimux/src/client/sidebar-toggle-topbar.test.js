@@ -12,10 +12,13 @@ import {
   SIDEBAR_ORIGINAL_TOGGLE_ATTR,
   TOPBAR_NEW_SESSION_ATTR,
   TOPBAR_MACOS_INSET_PX,
+  TOPBAR_DARWIN_WINDOWED_SIZE_PX,
+  TOPBAR_DARWIN_WINDOWED_TOP_PX,
   TOPBAR_TOGGLE_GAP_PX,
   TOPBAR_TOGGLE_LEFT_PX,
   TOPBAR_TOGGLE_RIGHT_MARGIN_PX,
   TOPBAR_TOGGLE_SIZE_PX,
+  TOPBAR_TOGGLE_TOP_PX,
   TOPBAR_TOGGLE_Z_INDEX,
   applyTopbarToggleCssVars,
   computeChromeLayout,
@@ -40,6 +43,7 @@ import {
   readShellSplitPx,
   resetConversationRatioAuthorityForTests,
   resolveConversationRatio,
+  resolveTopbarMountHost,
   setExplicitLeftCollapseIntent,
   syncLeftCollapsedHtmlAttr,
   syncNativeRightbarControls,
@@ -741,7 +745,7 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
     assert.equal(computed('workbench-tabbar').paddingLeft, 'var(--omnimux-tabbar-pad-left,0px)')
     assert.equal(
       computed('workbench-tabbar').height,
-      'calc(var(--omnimux-topbar-toggle-size) + 2 * var(--omnimux-topbar-toggle-top) + 1px)',
+      'var(--omnimux-topbar-tabbar-height,41px)',
     )
   })
 
@@ -750,7 +754,7 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
     assert.match(PRODUCT_STAGE_CHROME, /--omnimux-topbar-toggle-end/)
     assert.match(PRODUCT_STAGE_CHROME, /position:\s*fixed/)
     assert.match(PRODUCT_STAGE_CHROME, /-webkit-app-region:\s*no-drag/)
-    assert.match(PRODUCT_STAGE_CHROME, /z-index:\s*9999/)
+    assert.match(PRODUCT_STAGE_CHROME, /z-index:\s*310!important/)
     assert.match(PRODUCT_STAGE_CHROME, /data-sidebar-collapsed\][^{]*\[class\*="sidebarCol"\]/)
     assert.match(PRODUCT_STAGE_CHROME, /width:\s*0\s*!important/)
     // Collapsed rail zeroes the first frame grid track so centerCol has balanced margins
@@ -907,9 +911,13 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
 
     const windowed = computeChromeLayout(doc)
     assert.equal(windowed.toggleLeft, TOPBAR_MACOS_INSET_PX)
-    assert.equal(windowed.newSessionLeft, 124)
-    assert.equal(windowed.newSessionLeft + TOPBAR_TOGGLE_SIZE_PX, 156)
+    assert.equal(windowed.toggleSize, TOPBAR_DARWIN_WINDOWED_SIZE_PX)
+    assert.equal(windowed.toggleTop, TOPBAR_DARWIN_WINDOWED_TOP_PX)
+    assert.equal(windowed.newSessionLeft, 120)
+    assert.equal(windowed.newSessionLeft + windowed.toggleSize, 148)
     assert.equal(doc.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-left'), '84px')
+    assert.equal(doc.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-size'), '28px')
+    assert.equal(doc.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-top'), '10px')
 
     doc.documentElement.setAttribute('data-fullscreen', '')
     await new Promise(resolve => setTimeout(resolve, 20))
@@ -961,7 +969,7 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
         assert.equal(headerStyle.paddingTop, '10px', 'DP-003 must not override official 10px header padding-top')
         const chrome = computeChromeLayout(doc)
         const title = { x: (state === 'expanded' ? 280 : 0) + 20 + rowPad, y: 10, width: 260.5, height: 28 }
-        const toggle = { x: chrome.toggleLeft, y: 4, width: TOPBAR_TOGGLE_SIZE_PX, height: TOPBAR_TOGGLE_SIZE_PX }
+        const toggle = { x: chrome.toggleLeft, y: chrome.toggleTop, width: chrome.toggleSize, height: chrome.toggleSize }
         if (state === 'expanded') {
           assert.equal(chrome.newSessionLeft, null)
           assert.equal(title.x, 300)
@@ -970,17 +978,17 @@ describe('chrome CSS contracts (conversation-box PRODUCT_STAGE_CHROME)', () => {
           assert.equal(title.x, 84)
           assert.equal(toggle.x, TOPBAR_TOGGLE_LEFT_PX)
           assert.equal(chrome.newSessionLeft, 48)
-          assert.ok(chrome.newSessionLeft + TOPBAR_TOGGLE_SIZE_PX <= title.x, 'collapsed fullscreen cluster right edge (80px) must fit inside 84px official clearance')
+          assert.ok(chrome.newSessionLeft + chrome.toggleSize <= title.x, 'collapsed fullscreen cluster right edge (80px) must fit inside 84px official clearance')
         } else {
           assert.equal(rowPad, 140)
           assert.equal(title.x, 160)
           assert.equal(toggle.x, TOPBAR_MACOS_INSET_PX)
-          assert.equal(chrome.newSessionLeft, 124)
-          assert.ok(chrome.newSessionLeft + TOPBAR_TOGGLE_SIZE_PX <= title.x, 'collapsed windowed cluster right edge (156px) must fit inside 160px official clearance')
+          assert.equal(chrome.newSessionLeft, 120)
+          assert.ok(chrome.newSessionLeft + chrome.toggleSize <= title.x, 'collapsed windowed cluster right edge (148px) must fit inside 160px official clearance')
         }
         const newSession = chrome.newSessionLeft === null
           ? null
-          : { x: chrome.newSessionLeft, y: 4, width: TOPBAR_TOGGLE_SIZE_PX, height: TOPBAR_TOGGLE_SIZE_PX }
+          : { x: chrome.newSessionLeft, y: chrome.toggleTop, width: chrome.toggleSize, height: chrome.toggleSize }
         assert.equal(intersects(title, toggle), false, 'title must not intersect the open-sidebar control')
         assert.equal(intersects(title, newSession), false, 'title must not intersect the new-session control')
       }
@@ -2031,17 +2039,23 @@ describe('topbar anchor visibility (#67 AC-4)', () => {
     assert.notEqual(official.style.display, 'none')
   })
 
-  it('injects into a visible sidebarCol topStrip and then hides the native toggle', () => {
+  it('resolves body mount after #root for sidebar topStrip anchors and hides the native toggle', () => {
     const doc = setup(`<!doctype html><html><body>
-      <div class="sidebarCol_x">
-        <div class="x_topStrip"><button type="button" class="toggle_x" aria-label="收起侧边栏">T</button></div>
+      <div id="root">
+        <div class="sidebarCol_x">
+          <div class="x_topStrip"><button type="button" class="toggle_x" aria-label="收起侧边栏">T</button></div>
+        </div>
       </div>
     </body></html>`)
+    mockRect(doc.body, rect(0, 0, 1280, 840))
+    const root = doc.getElementById('root')
     const topStrip = doc.querySelector('.x_topStrip')
     assert.equal(findTopbarAnchor(doc), topStrip)
+    assert.equal(resolveTopbarMountHost(doc, topStrip), doc.body)
     const btn = ensureSidebarToggleTopbar(doc)
     assert.ok(btn)
-    assert.equal(btn.parentElement, topStrip, '按钮必须注入可见 topStrip')
+    assert.equal(btn.parentElement, doc.body, '侧栏 topStrip 锚点必须把按钮挂到 body 顶层以避免后续 logoRow drag 覆盖')
+    assert.ok((root.compareDocumentPosition(btn) & 4) !== 0, '注入按钮必须排在 #root 之后')
     assert.equal(doc.documentElement.hasAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR), true)
     const official = doc.querySelector('button[aria-label="收起侧边栏"]')
     assert.equal(official.hasAttribute('data-omnimux-original-sidebar-toggle'), true, '注入成功后才隐藏原生')
@@ -2111,9 +2125,10 @@ describe('topbar anchor visibility (#67 AC-4)', () => {
     }
   })
 
-  it('restores when a visible topStrip mounts after the retry window', async () => {
+  it('restores visibility and hides late native toggle when a visible topStrip mounts after the retry window', async () => {
     const doc = setup('<!doctype html><html><body><div id="root"></div></body></html>')
     mockRect(doc.body, rect(0, 0, 1280, 840))
+    const root = doc.getElementById('root')
     const guide = doc.createElement('div')
     guide.setAttribute('data-omnimux-native-runtime', '')
     doc.body.appendChild(guide)
@@ -2123,36 +2138,51 @@ describe('topbar anchor visibility (#67 AC-4)', () => {
       guide.remove()
       await new Promise((resolve) => setTimeout(resolve, 4000))
       assert.equal(injected(), true, '重试窗口耗尽后应走 body fallback')
-      assert.equal(doc.querySelector(`button[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`).parentElement, doc.body)
+      const btn = doc.querySelector(`button[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`)
+      assert.equal(btn.parentElement, doc.body)
 
       const shell = doc.createElement('div')
       const topStrip = doc.createElement('div')
       topStrip.className = 'late_topStrip'
       mockRect(topStrip, rect(0, 0, 280, 52))
+      const nativeToggle = doc.createElement('button')
+      nativeToggle.type = 'button'
+      nativeToggle.setAttribute('data-sidebar-toggle', '')
+      topStrip.appendChild(nativeToggle)
       shell.appendChild(topStrip)
-      doc.getElementById('root').appendChild(shell)
-      await waitFor(() => doc.querySelector(`button[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`)?.parentElement === topStrip)
+      root.appendChild(shell)
+      await waitFor(() => nativeToggle.hasAttribute(SIDEBAR_ORIGINAL_TOGGLE_ATTR))
+      assert.equal(btn.parentElement, doc.body, '按钮仍应留在 body 且位于 #root 之后')
+      assert.ok((root.compareDocumentPosition(btn) & 4) !== 0)
     } finally {
       stop()
     }
   })
 
-  it('re-injects when the visible topStrip is replaced', async () => {
+  it('re-hides native toggle when the visible topStrip is replaced', async () => {
     const doc = setup(`<!doctype html><html><body>
       <div class="sidebarCol_x">
         <div class="x_topStrip"><button type="button" aria-label="收起侧边栏">T</button></div>
       </div>
     </body></html>`)
+    mockRect(doc.body, rect(0, 0, 1280, 840))
     const stop = installSidebarToggleTopbar(doc)
-    const injectedIn = (scope) => Boolean(scope.querySelector(`button[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`))
     try {
       const oldStrip = doc.querySelector('.x_topStrip')
-      assert.equal(injectedIn(oldStrip), true)
+      const btn = doc.querySelector(`button[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`)
+      assert.ok(btn)
+      assert.equal(btn.parentElement, doc.body)
       const nextStrip = doc.createElement('div')
       nextStrip.className = 'x_topStrip_replacement'
       mockRect(nextStrip, rect(0, 0, 280, 52))
+      const nextNative = doc.createElement('button')
+      nextNative.type = 'button'
+      nextNative.setAttribute('data-sidebar-toggle', '')
+      nextStrip.appendChild(nextNative)
       oldStrip.replaceWith(nextStrip)
-      await waitFor(() => injectedIn(nextStrip))
+      await waitFor(() => nextNative.hasAttribute(SIDEBAR_ORIGINAL_TOGGLE_ATTR))
+      assert.equal(nextNative.style.display, 'none')
+      assert.equal(btn.parentElement, doc.body)
     } finally {
       stop()
     }
@@ -2252,15 +2282,133 @@ describe('topbar anchor visibility (#67 AC-4)', () => {
       assert.equal(findTopbarAnchor(doc, { skipCollapsedSidebarAnchors: true }), null, '折叠态不得选中会被 CSS 隐藏的 sidebarCol topStrip')
       assert.equal(btn.parentElement, doc.body, '折叠态必须挂到 body 避免 60fps 显隐震荡')
 
-      // 点击展开按钮：宿主已经未折叠，不得反点原生按钮把它折回去，应直接清除折叠态并迁回 topStrip
+      // 点击展开按钮：宿主已经未折叠，不得反点原生按钮把它折回去，应直接清除折叠态并保持挂载在 body
       btn.click()
       assert.equal(officialClicks, 0, '宿主已展开时不得反向触发原生按钮')
       assert.equal(getExplicitLeftCollapseIntent(), false)
       assert.equal(doc.documentElement.hasAttribute(LEFT_COLLAPSED_HTML_ATTR), false)
-      assert.equal(btn.parentElement, topStrip, '展开后按钮必须迁回可见 topStrip')
+      assert.equal(btn.parentElement, doc.body, '展开后按钮应留在 body 顶层以避免被侧栏拖拽区遮挡')
     } finally {
       setExplicitLeftCollapseIntent(null)
     }
+  })
+
+  it('mounts Next-shell toggle after #root and .logoRow[data-window-drag], matches data-sidebar-toggle across locales, and stays under modal z-index', () => {
+    const doc = setup(`<!doctype html><html data-platform="darwin"><body>
+      <div id="root">
+        <div class="vcssFG_frame">
+          <div class="vcssFG_sidebarCol">
+            <div class="x-Wl6W_root">
+              <div class="OgAdAW_topStrip" data-window-drag>
+                <button type="button" data-sidebar-toggle class="x-Wl6W_toggle" aria-label="サイドバーを折りたたむ">T</button>
+              </div>
+              <div class="OgAdAW_logoRow" data-window-drag>OmniMux</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </body></html>`)
+    const root = doc.getElementById('root')
+    const logoRow = doc.querySelector('.OgAdAW_logoRow')
+    const nativeBtn = doc.querySelector('button[data-sidebar-toggle]')
+    let nativeClicks = 0
+    nativeBtn.addEventListener('click', () => { nativeClicks += 1 })
+
+    const btn = ensureSidebarToggleTopbar(doc)
+    assert.ok(btn, 'Next 壳即便使用非中英 aria-label 也必须识别原生折叠钮并注入')
+    assert.equal(btn.parentElement, doc.body, '必须挂到 doc.body')
+    assert.ok((root.compareDocumentPosition(btn) & 4) !== 0, '按钮必须在 #root 之后')
+    assert.ok((logoRow.compareDocumentPosition(btn) & 4) !== 0, '按钮必须在 .logoRow[data-window-drag] 之后')
+    assert.equal(nativeBtn.getAttribute(SIDEBAR_ORIGINAL_TOGGLE_ATTR), '1')
+    assert.equal(nativeBtn.style.display, 'none')
+
+    // 若外部把 #root 移到了 btn 之后，再次同步须自动把 btn 调回 #root 之后
+    doc.body.appendChild(root)
+    assert.ok((btn.compareDocumentPosition(root) & 4) !== 0)
+    ensureSidebarToggleTopbar(doc)
+    assert.ok((root.compareDocumentPosition(btn) & 4) !== 0, '重排后必须保证 btn 位于 #root 之后')
+
+    // 点击注入按钮应准确触发非中英 locale 的原生 data-sidebar-toggle
+    btn.click()
+    assert.equal(nativeClicks, 1)
+
+    // z-index 必须高于固定左轨 (250) 与右上按钮簇 (300)，且低于模态框 (1000)
+    assert.ok(TOPBAR_TOGGLE_Z_INDEX > 300 && TOPBAR_TOGGLE_Z_INDEX < 1000)
+    assert.match(PRODUCT_STAGE_CHROME, /\[data-omnimux-sidebar-toggle-topbar="1"\][\s\S]*?z-index:310!important/)
+    assert.doesNotMatch(PRODUCT_STAGE_CHROME, /\[data-omnimux-sidebar-toggle-topbar="1"\][\s\S]*?z-index:9999/)
+  })
+
+  it('mounts collapsed toggle and new-session controls after #root and any [data-window-drag] in body', () => {
+    const doc = setup(`<!doctype html><html data-platform="darwin"><body>
+      <div id="root">
+        <div class="vcssFG_frame" data-sidebar-collapsed>
+          <div class="vcssFG_sidebarCol" style="display:none">
+            <div class="OgAdAW_topStrip" data-window-drag>
+              <button type="button" data-sidebar-toggle aria-label="サイドバーを開く">T</button>
+            </div>
+          </div>
+          <div class="vcssFG_centerCol" data-window-drag></div>
+        </div>
+      </div>
+    </body></html>`)
+    mockRect(doc.body, rect(0, 0, 1280, 840))
+    const root = doc.getElementById('root')
+    const centerHeader = doc.querySelector('.vcssFG_centerCol')
+    const btn = ensureSidebarToggleTopbar(doc, { allowBodyFallback: true })
+    const newBtn = doc.querySelector(`button[${TOPBAR_NEW_SESSION_ATTR}="1"]`)
+    assert.ok(btn)
+    assert.ok(newBtn)
+    assert.equal(btn.parentElement, doc.body)
+    assert.equal(newBtn.parentElement, doc.body)
+    assert.ok((root.compareDocumentPosition(btn) & 4) !== 0)
+    assert.ok((root.compareDocumentPosition(newBtn) & 4) !== 0)
+    assert.ok((centerHeader.compareDocumentPosition(newBtn) & 4) !== 0)
+  })
+
+  it('removes body-mounted controls and restores native toggle when sidebarCol hides or disappears', () => {
+    const doc = setup(`<!doctype html><html data-platform="darwin"><body>
+      <div id="root">
+        <div class="vcssFG_frame">
+          <div class="vcssFG_sidebarCol">
+            <div class="OgAdAW_topStrip" data-window-drag>
+              <button type="button" data-sidebar-toggle class="x-Wl6W_toggle" aria-label="Collapse sidebar">T</button>
+            </div>
+            <div class="OgAdAW_logoRow" data-window-drag></div>
+          </div>
+        </div>
+      </div>
+    </body></html>`)
+    mockRect(doc.body, rect(0, 0, 1280, 840))
+    const sidebarCol = doc.querySelector('.vcssFG_sidebarCol')
+    const topStrip = doc.querySelector('.OgAdAW_topStrip')
+    const logoRow = doc.querySelector('.OgAdAW_logoRow')
+    const nativeBtn = doc.querySelector('button[data-sidebar-toggle]')
+    mockRect(topStrip, rect(0, 0, 260, 52))
+    mockRect(logoRow, rect(0, 0, 260, 52))
+    mockRect(nativeBtn, rect(12, 10, 32, 32))
+
+    const mounted = ensureSidebarToggleTopbar(doc)
+    assert.ok(mounted)
+    assert.equal(mounted.parentElement, doc.body)
+    assert.equal(doc.documentElement.hasAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR), true)
+    assert.equal(nativeBtn.getAttribute(SIDEBAR_ORIGINAL_TOGGLE_ATTR), '1')
+
+    sidebarCol.style.display = 'none'
+    assert.equal(ensureSidebarToggleTopbar(doc), null)
+    assert.equal(doc.querySelector(`[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`), null)
+    assert.equal(doc.documentElement.hasAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR), false)
+    assert.equal(nativeBtn.getAttribute(SIDEBAR_ORIGINAL_TOGGLE_ATTR), null)
+
+    sidebarCol.style.display = ''
+    const remounted = ensureSidebarToggleTopbar(doc)
+    assert.ok(remounted)
+    assert.equal(remounted.parentElement, doc.body)
+
+    sidebarCol.remove()
+    assert.equal(ensureSidebarToggleTopbar(doc), null)
+    assert.equal(doc.querySelector(`[${SIDEBAR_TOGGLE_TOPBAR_ATTR}="1"]`), null)
+    assert.equal(doc.documentElement.hasAttribute(SIDEBAR_TOGGLE_TOPBAR_HTML_ATTR), false)
+    assert.equal(doc.querySelector(`[${SIDEBAR_ORIGINAL_TOGGLE_ATTR}="1"]`), null)
   })
 })
 
@@ -2318,15 +2466,65 @@ describe('Nav-rail Chrome offsets and direct new-session trigger', () => {
     const macHomeDoc = setup('<!doctype html><html data-platform="darwin" data-omnimux-nav-rail-active="1" data-omnimux-left-collapsed="1"><body><div class="vcssFG_frame" data-sidebar-collapsed=""></div></body></html>')
     const macHomeLayout = computeChromeLayout(macHomeDoc)
     assert.equal(macHomeLayout.toggleLeft, 84)
-    assert.equal(macHomeLayout.newSessionLeft, 124)
+    assert.equal(macHomeLayout.toggleSize, 28)
+    assert.equal(macHomeLayout.toggleTop, 10)
+    assert.equal(macHomeLayout.newSessionLeft, 120)
 
     const webHomeDoc = setup('<!doctype html><html data-platform="web" data-omnimux-nav-rail-active="1" data-omnimux-left-collapsed="1"><body><div class="vcssFG_frame" data-sidebar-collapsed=""></div></body></html>')
     const webHomeLayout = computeChromeLayout(webHomeDoc)
     assert.equal(webHomeLayout.toggleLeft, 60)
+    assert.equal(webHomeLayout.toggleSize, 32)
+    assert.equal(webHomeLayout.toggleTop, 4)
 
     const macBizDoc = setup('<!doctype html><html data-platform="darwin" data-omnimux-nav-rail-active="1" data-omnimux-nav-view="business"><body><div class="vcssFG_frame" data-sidebar-collapsed=""></div></body></html>')
     const macBizLayout = computeChromeLayout(macBizDoc)
     assert.equal(macBizLayout.tabPadLeft, 34)
+  })
+
+  it('aligns macOS windowed toggle and new-session to traffic-light axis (28x28 @ top: 10px) while keeping fullscreen and Web at 32x32 @ top: 4px', () => {
+    const macWin = setup('<!doctype html><html data-platform="darwin"><body><div class="vcssFG_frame"><div class="vcssFG_sidebarCol"><div class="OgAdAW_topStrip"><button type="button" data-sidebar-toggle>T</button></div></div></div></body></html>')
+    applyTopbarToggleCssVars(macWin)
+    const macLayout = computeChromeLayout(macWin)
+    assert.equal(macLayout.toggleSize, 28)
+    assert.equal(macLayout.toggleTop, 10)
+    assert.equal(macLayout.toggleTop + macLayout.toggleSize / 2, 24)
+    assert.equal(macWin.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-size'), '28px')
+    assert.equal(macWin.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-top'), '10px')
+
+    macWin.documentElement.setAttribute('data-fullscreen', '')
+    applyTopbarToggleCssVars(macWin)
+    const fsLayout = computeChromeLayout(macWin)
+    assert.equal(fsLayout.toggleSize, 32)
+    assert.equal(fsLayout.toggleTop, 4)
+    assert.equal(macWin.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-size'), '32px')
+    assert.equal(macWin.documentElement.style.getPropertyValue('--omnimux-topbar-toggle-top'), '4px')
+
+    const winDoc = setup('<!doctype html><html data-platform="win32"><body><div class="vcssFG_frame"></div></body></html>')
+    applyTopbarToggleCssVars(winDoc)
+    assert.equal(computeChromeLayout(winDoc).toggleSize, 32)
+    assert.equal(computeChromeLayout(winDoc).toggleTop, 4)
+  })
+
+  it('decouples workbench tabBar height (41px) from --omnimux-topbar-toggle-top on darwin windowed', () => {
+    const doc = setup(`<!doctype html><html data-platform="darwin" data-omnimux-sidebar-toggle-topbar style="--omnimux-topbar-toggle-size:28px;--omnimux-topbar-toggle-top:10px;"><body>
+      <div data-dsh-better-sidebar>
+        <div class="nArs4W_toggleCluster" id="cluster"></div>
+        <div data-dsh-panel-host="true">
+          <div class="nArs4W_panel"><div id="wb-tabbar" class="nArs4W_tabBar"></div></div>
+        </div>
+      </div>
+    </body></html>`)
+    const style = doc.createElement('style')
+    style.textContent = PRODUCT_STAGE_CHROME
+    doc.head.append(style)
+    assert.equal(
+      doc.defaultView.getComputedStyle(doc.getElementById('wb-tabbar')).height,
+      'var(--omnimux-topbar-tabbar-height,41px)',
+    )
+    assert.equal(
+      doc.defaultView.getComputedStyle(doc.getElementById('cluster')).top,
+      'calc((var(--omnimux-topbar-tabbar-height,41px) - var(--omnimux-topbar-toggle-size,32px)) / 2)',
+    )
   })
 
   it('RIGHTBAR_CHROME_STYLES includes 5.6 nav-rail width subtraction rules', () => {

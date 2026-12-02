@@ -19,8 +19,13 @@
     "beta": [
       "omnimux-accounts",
       "omnimux-analytics",
+      "omnimux-bots",
       "omnimux-publish",
       "omnimux-video"
+    ],
+    "alpha": [
+      "omnimux-pibrowse",
+      "omnimux-tiktok-selection"
     ],
     "retired": [
       "omnimux-automation",

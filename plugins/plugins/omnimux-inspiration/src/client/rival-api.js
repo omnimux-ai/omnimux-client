@@ -10,10 +10,12 @@
 import { authGuard, inspirationRequest, quotaGuard } from './api.js'
 
 const PREFIX = '/omnimux/inspiration/local/rival-accounts'
+const HOST_PREFIX = '/omnimux/inspiration/host/rival-accounts'
 
-/** @param {string} path @param {{ method?: string, body?: unknown }} [opts] */
-function request(path, opts) {
-  return inspirationRequest(`${PREFIX}${path}`, opts)
+/** @param {string} path @param {{ method?: string, body?: unknown, prefix?: string, credentials?: RequestCredentials }} [opts] */
+function request(path, opts = {}) {
+  const { prefix = PREFIX, ...rest } = opts
+  return inspirationRequest(`${prefix}${path}`, rest)
 }
 
 /**
@@ -244,8 +246,25 @@ export const RIVAL_API_PREFIX = PREFIX
 export function markRivalPostDone(accountId, postId) {
   return guarded(async () => {
     return request(`/${encodeURIComponent(accountId)}/posts/${encodeURIComponent(postId)}/done`, {
+      prefix: HOST_PREFIX,
       method: 'POST',
-      body: JSON.stringify({ done: true }),
+      credentials: 'same-origin',
+      body: { done: true },
+    })
+  }, true)()
+}
+
+/**
+ * Unmark a rival post as done.
+ * @param {string} accountId
+ * @param {string} postId
+ */
+export function unmarkRivalPostDone(accountId, postId) {
+  return guarded(async () => {
+    return request(`/${encodeURIComponent(accountId)}/posts/${encodeURIComponent(postId)}/done`, {
+      prefix: HOST_PREFIX,
+      method: 'DELETE',
+      credentials: 'same-origin',
     })
   }, true)()
 }

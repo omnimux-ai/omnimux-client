@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Badge, PageHeader, Tabs } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { AutomationRiskPanel } from './AutomationRiskPanel.jsx'
@@ -27,6 +27,7 @@ export function TiktokSelectionStage({ t, stage, store, visible = true }) {
   const [refreshing, setRefreshing] = useState(false)
   const [libraryToken, setLibraryToken] = useState(0)
   const [toast, setToast] = useState(null)
+  const toastTimerRef = useRef(null)
   // Keep-alive: once opened, stay mounted and hide in place instead of
   // unmounting, so panel state (filters, task progress) survives tab switches.
   const [everOpened, setEverOpened] = useState(visible)
@@ -34,9 +35,15 @@ export function TiktokSelectionStage({ t, stage, store, visible = true }) {
     if (visible) setEverOpened(true)
   }, [visible])
 
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+  }, [])
+
   const notify = useCallback((message, isError = false) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     setToast({ message, isError })
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null
       setToast((cur) => (cur?.message === message ? null : cur))
     }, 3200)
   }, [])
@@ -47,11 +54,11 @@ export function TiktokSelectionStage({ t, stage, store, visible = true }) {
       const data = await api.getOverview()
       setOverview(data)
     } catch (err) {
-      notify(err?.message || '初始化选品工作台失败', true)
+      notify(err?.message || t('initStageError'), true)
     } finally {
       setRefreshing(false)
     }
-  }, [notify])
+  }, [notify, t])
 
   useEffect(() => {
     if (visible) loadOverview()
@@ -91,14 +98,16 @@ export function TiktokSelectionStage({ t, stage, store, visible = true }) {
           title={t('title')}
           badge={
             overview?.capabilities?.hasSocialDataSeam ? (
-              <Badge variant="success">Hub 在线</Badge>
+              <Badge variant="success">{t('hubOnline')}</Badge>
             ) : (
-              <Badge variant="neutral">本地快照模式</Badge>
+              <Badge variant="neutral">{t('snapshotModeBadge')}</Badge>
             )
           }
           onRefresh={loadOverview}
           refreshing={refreshing}
+          refreshTitle={t('refresh')}
           onClose={handleClose}
+          closeTitle={t('close')}
         />
 
         <div className="omnimux-ttsel-tabs-wrap omx-stage-sticky">
