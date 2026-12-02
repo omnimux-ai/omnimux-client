@@ -18,10 +18,9 @@ interface ApprovalCoordinatorCallbacks {
   resolved: (id: string) => void
 }
 
-/** Time allowed for a user to reopen the panel and decide. */
 export const APPROVAL_TIMEOUT_MS = 60_000
 
-/** Own pending approvals independently of the side panel's lifetime. */
+/** Own pending approvals independently of side-panel view lifetime. */
 export class ApprovalCoordinator {
   private readonly pending = new Map<string, PendingApproval>()
 
@@ -71,14 +70,12 @@ export class ApprovalCoordinator {
     }
   }
 
-  /** Re-send every live request after a panel has installed its listeners. */
   replay(deliver: (request: ApprovalRequest) => boolean): void {
     for (const { request } of this.pending.values()) {
       if (deliver(request)) this.callbacks.clearNotification(request.id)
     }
   }
 
-  /** Notify for requests that lost their final visible panel. */
   notifyPending(): void {
     for (const { request, windowId } of this.pending.values()) {
       this.callbacks.notify(request, windowId)

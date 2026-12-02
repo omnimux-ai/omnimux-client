@@ -13,7 +13,8 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const watch = process.argv.includes('--watch')
 
 // --firefox switches the manifest and background bundle for the Firefox build.
-if (process.argv.includes('--firefox')) {
+const firefox = process.argv.includes('--firefox')
+if (firefox) {
   process.env.EXT_TARGET = 'firefox'
 }
 
@@ -22,6 +23,7 @@ const configs = [
   'vite.content.config.ts',
   // 抖音主世界采集桥：document_start 注入，manifest 的第二个 content_scripts 条目。
   'vite.capture-main.config.ts',
+  ...(firefox ? [] : ['vite.offscreen.config.ts']),
   'vite.panel.config.ts',
 ]
 

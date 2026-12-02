@@ -33,7 +33,7 @@ test('browserBridgePrompt renders guidance only while an extension is connected'
   assert.doesNotMatch(connected, /\p{Script=Han}/u)
 })
 
-test('browser tool registrar exposes all 15 tools only while connected and survives reconnect', () => {
+test('browser tool registrar exposes all 17 core tools only while connected and survives reconnect', () => {
   const { ctx, registered } = fakeContext()
   const bridge = {} as unknown as BridgeServer
   const registrar = createBrowserToolRegistrar(ctx, bridge, OPTIONS)
@@ -43,16 +43,16 @@ test('browser tool registrar exposes all 15 tools only while connected and survi
 
   registrar.sync(true)
   assert.deepEqual([...registered.keys()].sort(), [...BROWSER_TOOL_NAMES].sort())
-  assert.equal(registered.size, 15)
+  assert.equal(registered.size, 17)
 
   registrar.sync(true)
-  assert.equal(registered.size, 15, 'repeat connected sync is idempotent')
+  assert.equal(registered.size, 17, 'repeat connected sync is idempotent')
 
   registrar.sync(false)
   assert.equal(registered.size, 0, 'disconnect: every browser tool is released')
 
   registrar.sync(true)
-  assert.equal(registered.size, 15, 'reconnect: the full set is registered again')
+  assert.equal(registered.size, 17, 'reconnect: the full set is registered again')
 
   registrar.dispose()
   assert.equal(registered.size, 0, 'dispose releases the live registrations')

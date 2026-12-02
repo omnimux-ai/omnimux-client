@@ -263,6 +263,36 @@ export interface PanelCopy {
     taskDoneTitle: string
     taskFailedTitle: string
     taskDoneMessage: (preview: string) => string
+    permissionControl: string
+    permissionMenu: string
+    permissionReadOnly: string
+    permissionWorkspaceWrite: string
+    permissionFullAccess: string
+    permissionAuto: string
+    permissionCustom: string
+    permissionExperimental: string
+    permissionPendingHint: string
+    permissionDefaultHint: (name: string) => string
+    permissionConfirmTitle: (label: string) => string
+    permissionConfirmBody: (label: string, preset: string) => string
+    permissionConfirmAccept: string
+    permissionConfirmCancel: string
+    permissionSwitchFailed: (reason: string) => string
+    permissionUnavailable: string
+    slashMenu: string
+    slashCommands: string
+    slashSkills: string
+    slashLocal: string
+    slashUserOnly: string
+    slashLocalModel: string
+    slashEmpty: string
+    slashProvisional: string
+    unknownCommand: (name: string) => string
+    commandFailed: (reason: string) => string
+    commandSucceeded: string
+    commandProvisional: string
+    commandAttachmentsUnsupported: string
+    dismissNotice: string
   }
   /** Issue #2966 会话栏「自动/手动」模型选择器逐字稿（PM 字典 modelPicker.*） */
   modelPicker: {
@@ -325,6 +355,9 @@ const EN: PanelCopy = {
       browser_reload: 'Reload page',
       browser_get_text: 'Extract text',
       browser_wait: 'Wait for page',
+      browser_screenshot: 'Capture screenshot',
+      browser_clipboard: 'Use clipboard',
+      browser_upload: 'Upload files',
     },
     overflow: (shown, total) => `${shown.join(' → ')} → ${total - shown.length} more`,
   },
@@ -562,6 +595,38 @@ const EN: PanelCopy = {
     taskDoneTitle: 'Task completed',
     taskFailedTitle: 'Task failed',
     taskDoneMessage: (preview) => preview,
+    permissionControl: 'Permission',
+    permissionMenu: 'Permission presets',
+    permissionReadOnly: 'Read only',
+    permissionWorkspaceWrite: 'Workspace edits',
+    permissionFullAccess: 'Full access',
+    permissionAuto: 'Auto review',
+    permissionCustom: 'Custom',
+    permissionExperimental: 'EXP',
+    permissionPendingHint: 'Applies when the first message creates this chat',
+    permissionDefaultHint: (name) => `New chats start from ${name}`,
+    permissionConfirmTitle: (label) => `Switch to ${label}?`,
+    permissionConfirmBody: (label, preset) => preset === 'danger-full-access'
+      ? `Full access runs file and command operations without asking for approval. Only continue if you trust this conversation (${label}).`
+      : `Auto review is experimental: a separate reviewer judges each risky call. Only continue if you accept that risk (${label}).`,
+    permissionConfirmAccept: 'Switch',
+    permissionConfirmCancel: 'Cancel',
+    permissionSwitchFailed: (reason) => `Could not switch permission preset: ${reason}`,
+    permissionUnavailable: 'This dsh host does not expose permission presets',
+    slashMenu: 'Slash commands',
+    slashCommands: 'Commands',
+    slashSkills: 'Skills',
+    slashLocal: 'This panel',
+    slashUserOnly: 'User only',
+    slashLocalModel: 'Choose the model for the next turn',
+    slashEmpty: 'No matching command or skill',
+    slashProvisional: 'Available once the first message creates this chat',
+    unknownCommand: (name) => `/${name} is not a command or skill, so it was not sent. Start the line with a space to send it as text.`,
+    commandFailed: (reason) => `Command failed: ${reason}`,
+    commandSucceeded: 'Command finished',
+    commandProvisional: 'This command needs a live chat: send a message first',
+    commandAttachmentsUnsupported: 'Slash commands do not accept image or text attachments here.',
+    dismissNotice: 'Dismiss notice',
   },
   modelPicker: {
     triggerAuto: 'Auto',
@@ -637,6 +702,9 @@ const ZH: PanelCopy = {
       browser_reload: '刷新页面',
       browser_get_text: '提取文字',
       browser_wait: '等待页面',
+      browser_screenshot: '截取屏幕',
+      browser_clipboard: '读写剪贴板',
+      browser_upload: '上传本地文件',
     },
     overflow: (shown, total) => `${shown.join(' → ')} 等${total}个工具`,
   },
@@ -874,6 +942,38 @@ const ZH: PanelCopy = {
     taskDoneTitle: '任务完成',
     taskFailedTitle: '任务未完成',
     taskDoneMessage: (preview) => preview,
+    permissionControl: '权限模式',
+    permissionMenu: '权限预设',
+    permissionReadOnly: '仅可查看',
+    permissionWorkspaceWrite: '工作区可改',
+    permissionFullAccess: '完全权限',
+    permissionAuto: '自动审查',
+    permissionCustom: '自定义',
+    permissionExperimental: 'EXP',
+    permissionPendingHint: '发送首条消息创建会话时生效',
+    permissionDefaultHint: (name) => `新建会话默认：${name}`,
+    permissionConfirmTitle: (label) => `切换到「${label}」？`,
+    permissionConfirmBody: (label, preset) => preset === 'danger-full-access'
+      ? `完全权限（${label}）下文件与命令操作不再逐次请求批准，请仅在你信任当前对话时继续。`
+      : `自动审查（${label}）为实验能力，将由独立审查判断风险调用，请确认接受该风险。`,
+    permissionConfirmAccept: '确认切换',
+    permissionConfirmCancel: '取消',
+    permissionSwitchFailed: (reason) => `切换权限预设失败：${reason}`,
+    permissionUnavailable: '当前 dsh 宿主未启用权限预设',
+    slashMenu: '斜杠菜单',
+    slashCommands: '命令',
+    slashSkills: '技能',
+    slashLocal: '面板内置',
+    slashUserOnly: '仅用户',
+    slashLocalModel: '选择下一轮模型',
+    slashEmpty: '未找到匹配命令',
+    slashProvisional: '发送首条消息创建会话后可用',
+    unknownCommand: (name) => `/${name} 不是可用命令或技能，已阻止发送。如需按普通文本发送，请在行首加一个空格。`,
+    commandFailed: (reason) => `命令执行失败：${reason}`,
+    commandSucceeded: '命令已执行',
+    commandProvisional: '该命令需要先创建会话，请先发送一条消息',
+    commandAttachmentsUnsupported: '斜杠命令不支持附带图片或选中内容，请先移除附件或改为普通消息。',
+    dismissNotice: '关闭提示',
   },
   modelPicker: {
     triggerAuto: '自动',

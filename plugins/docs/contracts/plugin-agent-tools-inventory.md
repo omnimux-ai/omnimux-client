@@ -405,6 +405,35 @@ superseded_by: null
 
 工具入参为 `title` 和 `brief`。工具返回 `botId`、`taskId` 和 `sessionId`。只有当前 Bot 主对话的 Agent 可以调用，宿主从执行上下文取得 Bot 归属。项目会话、任务会话及历史分段无法调用。人工可在 Bot 详情中续开分段或结束任务，守卫和持久化由同一服务处理。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
+---
+
+### 3.18 `omnimux-browser`（浏览器协作扩展与桥接服务）
+
+- **功能域**：为桌面端 Agent 与 Chrome/Firefox 扩展提供本地 WebSocket 桥接、页面结构化快照/定位与受控交互（点击、输入、按键、滚动、导航、标签页、剪贴板、文件上传、视口截图）以及侧边栏与悬浮工作台对话协作能力。
+- **存储**：`$DSH_HOME/ext-bridge-token` 与会话状态（`$DSH_HOME/browser-sessions/`）。
+- **动态注册规则（Issue #240）**：全部 `browser_*` 工具仅在扩展连接就绪后通过 `createBrowserToolRegistrar` 注册；`browser_screenshot` 仅当 `caps.screenshot === true` 时注册，断连或无该能力时立即注销；`browser_upload` 须通过宿主 `validateUploadPaths`（规范 `realpathSync` + 敏感路径阻断 + 50 MiB 上限）与侧栏强制人工审批。
+
+| 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
+|---|---|---|---|---|---|
+| 读取受控页面及可访问 iframe 结构化文本，支持 `query` 定位与 `delta` 增量快照 | 扩展桥接动作 `browser_snapshot` | `browser_snapshot` | L2 | `Implemented` | 否 |
+| 提取受控页面或指定 CSS 选择器的纯文本内容 | 扩展桥接动作 `browser_get_text` | `browser_get_text` | L2 | `Implemented` | 否 |
+| 列出所有打开标签页的稳定标识、标题、URL 与受控状态 | 扩展桥接动作 `browser_list_tabs` | `browser_list_tabs` | L2 | `Implemented` | 否 |
+| 等待页面加载与 DOM 变化稳定 | 扩展桥接动作 `browser_wait` | `browser_wait` | L2 | `Implemented` | 否 |
+| 按编号或选择器点击/双击页面元素，支持右键、中键与修饰键及 CDP 真实输入 | 扩展桥接动作 `browser_click`（含侧栏审批） | `browser_click` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 向输入域、富文本或当前焦点元素输入文本，支持替换、插入与逐键模式 | 扩展桥接动作 `browser_type`（含侧栏审批） | `browser_type` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 向当前焦点或指定元素发送按键或组合键（含持续按压 `down`/`up` 与连击） | 扩展桥接动作 `browser_press`（含侧栏审批） | `browser_press` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 滚动页面或 iframe（上下、置顶、置底） | 扩展桥接动作 `browser_scroll` | `browser_scroll` | L1 | `Implemented` | 否 |
+| 在当前受控标签页导航至 HTTP(S) 页面 | 扩展桥接动作 `browser_navigate`（含侧栏审批） | `browser_navigate` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 在新标签页打开 HTTP(S) 页面并接管为受控目标 | 扩展桥接动作 `browser_open_tab`（含侧栏审批） | `browser_open_tab` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 接管已有标签页为受控目标（可选切换前台激活） | 扩展桥接动作 `browser_follow_tab`（含侧栏审批） | `browser_follow_tab` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 关闭指定 `tabId` 的标签页 | 扩展桥接动作 `browser_close_tab`（含侧栏审批） | `browser_close_tab` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 控制当前受控标签页后退一页 | 扩展桥接动作 `browser_back` | `browser_back` | L1 | `Implemented` | 否 |
+| 控制当前受控标签页前进一页 | 扩展桥接动作 `browser_forward` | `browser_forward` | L1 | `Implemented` | 否 |
+| 重新加载当前受控标签页 | 扩展桥接动作 `browser_reload` | `browser_reload` | L1 | `Implemented` | 否 |
+| 截取受控可见标签页视口图像并以附件引用返回（PNG 超限时自动回退 JPEG） | 扩展桥接动作 `browser_screenshot`（需 `caps.screenshot`） | `browser_screenshot` | L2 | `Implemented` | 否 |
+| 写入系统剪贴板或向页面投递带 HTML 净化的剪贴板粘贴 | 扩展桥接动作 `browser_clipboard`（含侧栏审批） | `browser_clipboard` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 经宿主 `realpath` 安全校验后通过 CDP 向 `input[type=file]` 附加本地文件（仅限 Chrome） | 扩展桥接动作 `browser_upload`（强制侧栏逐次审批） | `browser_upload` | L1 | `Implemented` | 否（宿主路径校验 + 扩展强制审批） |
+
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范
 
 当开发团队需要为任何插件开发新功能时，必须遵循以下 **SOP 5 步闭环**，实现「方案自制定、代码双面写、工具自动查」：

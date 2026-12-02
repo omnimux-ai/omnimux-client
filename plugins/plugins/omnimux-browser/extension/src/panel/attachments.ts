@@ -449,3 +449,23 @@ export function browserTimeZone(): string | undefined {
     return undefined
   }
 }
+
+/** Extract image files from a paste or drag-drop DataTransfer payload. */
+export function transferredImageFiles(dataTransfer: DataTransfer | null | undefined): File[] {
+  if (dataTransfer == null) return []
+  const files: File[] = []
+  if (dataTransfer.items && dataTransfer.items.length > 0) {
+    for (const item of dataTransfer.items) {
+      if (item.kind !== 'file' || !item.type.startsWith('image/')) continue
+      const file = item.getAsFile()
+      if (file !== null) files.push(file)
+    }
+    if (files.length > 0) return files
+  }
+  if (dataTransfer.files) {
+    for (const file of dataTransfer.files) {
+      if (file.type.startsWith('image/')) files.push(file)
+    }
+  }
+  return files
+}
