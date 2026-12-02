@@ -56,7 +56,45 @@ export const SOCIAL_TOOL_NAMES = Object.freeze([
   'social_runtime_status',
   'social_runtime_manage',
   'social_team_sync',
+  'social_publish_manage',
+  'social_risk_manage',
 ])
+
+export const RISK_STAGES = Object.freeze(['new', 'warming', 'active', 'cooling', 'restricted'])
+
+export const RISK_STAGE_QUOTAS = Object.freeze({
+  new: Object.freeze({ maxWritesPerHour: 1, maxWritesPerDay: 2, minIntervalMs: 300_000 }),
+  warming: Object.freeze({ maxWritesPerHour: 3, maxWritesPerDay: 6, minIntervalMs: 60_000 }),
+  active: Object.freeze({ maxWritesPerHour: 8, maxWritesPerDay: 24, minIntervalMs: 0 }),
+  cooling: Object.freeze({ maxWritesPerHour: 1, maxWritesPerDay: 2, minIntervalMs: 1_800_000 }),
+  restricted: Object.freeze({ maxWritesPerHour: 0, maxWritesPerDay: 0, minIntervalMs: Number.POSITIVE_INFINITY }),
+})
+
+export const EXIT_IP_CIRCUIT_BREAKER_MS = 900_000
+
+export const STEPPED_BACKOFF_MS = Object.freeze([60_000, 300_000, 900_000, 3_600_000])
+
+export const RECOVERY_PROBE_TARGET = 3
+
+export const PUBLISH_STATUSES = Object.freeze([
+  'draft',
+  'preflight',
+  'inject',
+  'awaiting_confirm',
+  'submitting',
+  'published',
+  'needs_human_auth',
+  'failed',
+  'uncertain',
+  'cancelled',
+])
+
+export const PLATFORM_STUDIO_URLS = Object.freeze({
+  tiktok: 'https://www.tiktok.com/tiktokstudio/upload?from=webapp',
+  x: 'https://x.com/compose/post',
+  youtube: 'https://studio.youtube.com/',
+  instagram: 'https://www.instagram.com/',
+})
 
 export const UPSTREAM_MCP_TOOL_NAMES = Object.freeze([
   'fury_status',

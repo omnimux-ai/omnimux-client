@@ -1,0 +1,645 @@
+import { randomUUID } from 'node:crypto'
+import {
+  EXIT_IP_CIRCUIT_BREAKER_MS,
+  RECOVERY_PROBE_TARGET,
+  RISK_STAGES,
+  RISK_STAGE_QUOTAS,
+  STEPPED_BACKOFF_MS,
+} from '../constants.js'
+import { SocialError } from '../errors.js'
+import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
+
+const STAGE_SET = new Set(RISK_STAGES)
+const HOUR_MS = 3_600_000
+const DAY_MS = 86_400_000
+const MAX_AUDIT_LOG = 200
+
+function defaultState() {
+  return {
+    version: 1,
+    accounts: {},
+    exitIpBreakers: {},
+    auditLog: [],
+  }
+}
+
+function defaultAccountRisk(stage = 'active', nowMs = Date.now()) {
+  const safeStage = STAGE_SET.has(stage) ? stage : 'active'
+  return {
+    stage: safeStage,
+    consecutiveFailures: 0,
+    failureCount: 0,
+    writesTimestamps: [],
+    lastWriteAt: null,
+    cooldownUntil: null,
+    recoveryProbesPassed: 0,
+    recoveryProbesRequired: RECOVERY_PROBE_TARGET,
+    lastFailureReason: null,
+    override: null,
+    updatedAt: new Date(nowMs).toISOString(),
+  }
+}
+
+/**
+ * Derive a stable exit key so accounts sharing an exit IP are serialized and protected together.
+ * Checks live/checked exit IP fields (`proxy.last_ip`, `proxy.last_exit_ip`, `proxy.lastCheck.ip`)
+ * and resolves proxy references from either `account.proxyId` or `profile.proxy_id`.
+ * @param {{ account?: object, proxy?: object | null, profile?: object | null, exitIp?: string | null }} input
+ * @returns {string}
+ */
+export function resolveExitKey({ account, proxy, profile, exitIp } = {}) {
+  const effectiveProxy = proxy || (profile?.proxy && typeof profile.proxy === 'object' ? profile.proxy : null)
+  const cleanIp =
+    (typeof exitIp === 'string' && exitIp.trim()) ||
+    (typeof effectiveProxy?.last_ip === 'string' && effectiveProxy.last_ip.trim()) ||
+    (typeof effectiveProxy?.last_exit_ip === 'string' && effectiveProxy.last_exit_ip.trim()) ||
+    (typeof effectiveProxy?.lastCheck?.ip === 'string' && effectiveProxy.lastCheck.ip.trim()) ||
+    null
+  if (cleanIp) return `ip:${cleanIp}`
+  if (effectiveProxy?.id) return `proxy:${effectiveProxy.id}`
+  const effectiveProxyId = account?.proxyId || profile?.proxy_id || profile?.proxy?.id || null
+  if (effectiveProxyId) return `proxy:${effectiveProxyId}`
+  if (effectiveProxy?.host) return `host:${effectiveProxy.host}:${effectiveProxy.port || ''}`
+  return 'direct:local'
+}
+
+/**
+ * Dynamic cross-account risk governor:
+ * - Stage write quotas (`new`, `warming`, `active`, `cooling`, `restricted`)
+ * - Per-exit-IP write concurrency lock
+ * - 900s exit-IP circuit breaker across accounts sharing an exit IP
+ * - Stepped backoff (`1m -> 5m -> 15m -> 60m`)
+ * - `0/3 -> 3/3` read-only recovery probes before lifting restriction/cooling
+ * - UI-Only audit-logged `manualOverride` (`confirm: true` + non-empty `reason`)
+ *
+ * @param {{ paths: { riskStateFile: string }, now?: () => number, logger?: object }} opts
+ */
+export function createRiskController(opts) {
+  const filePath = opts.paths.riskStateFile
+  const now = typeof opts.now === 'function' ? opts.now : () => Date.now()
+  const activeLocks = new Map()
+  let stateCache = null
+  let loadPromise = null
+  let persistChain = Promise.resolve()
+
+  async function loadState() {
+    if (stateCache) return stateCache
+    if (!loadPromise) {
+      loadPromise = readJsonFile(filePath, null)
+        .then((raw) => {
+          if (raw && typeof raw === 'object') {
+            stateCache = {
+              version: 1,
+              accounts: raw.accounts && typeof raw.accounts === 'object' ? { ...raw.accounts } : {},
+              exitIpBreakers: raw.exitIpBreakers && typeof raw.exitIpBreakers === 'object' ? { ...raw.exitIpBreakers } : {},
+              auditLog: Array.isArray(raw.auditLog) ? [...raw.auditLog] : [],
+            }
+          } else {
+            stateCache = defaultState()
+          }
+          return stateCache
+        })
+        .finally(() => {
+          loadPromise = null
+        })
+    }
+    return loadPromise
+  }
+
+  async function saveState(state) {
+    stateCache = state
+    const snapshot = structuredClone(state)
+    const writeNext = () => writeJsonFileAtomic(filePath, snapshot, 0o600)
+    persistChain = persistChain.then(writeNext, (prevErr) => {
+      opts.logger?.warn?.('omnimux-social: recovering risk save chain after previous error', {
+        error: prevErr instanceof Error ? prevErr.message : String(prevErr),
+      })
+      return writeNext()
+    })
+    await persistChain
+  }
+
+  function appendAudit(state, entry) {
+    state.auditLog.unshift({
+      id: `ra_${randomUUID().slice(0, 12)}`,
+      at: new Date(now()).toISOString(),
+      ...entry,
+    })
+    if (state.auditLog.length > MAX_AUDIT_LOG) {
+      state.auditLog.length = MAX_AUDIT_LOG
+    }
+  }
+
+  function ensureAccountEntry(state, accountId, defaultStage = 'active') {
+    if (!state.accounts[accountId]) {
+      state.accounts[accountId] = defaultAccountRisk(defaultStage, now())
+    }
+    return state.accounts[accountId]
+  }
+
+  function pruneExpiredState(state, nowMs) {
+    for (const [key, breaker] of Object.entries(state.exitIpBreakers)) {
+      if (!breaker) {
+        delete state.exitIpBreakers[key]
+        continue
+      }
+      const openUntil = Number(breaker.openUntil || 0)
+      const lastFailureAt = Number(breaker.lastFailureAt || 0)
+      if (openUntil > 0 && openUntil <= nowMs) {
+        delete state.exitIpBreakers[key]
+      } else if (openUntil === 0 && nowMs - lastFailureAt >= EXIT_IP_CIRCUIT_BREAKER_MS) {
+        delete state.exitIpBreakers[key]
+      }
+    }
+    for (const entry of Object.values(state.accounts)) {
+      if (!entry) continue
+      entry.writesTimestamps = Array.isArray(entry.writesTimestamps)
+        ? entry.writesTimestamps.filter((ts) => Number.isFinite(ts) && nowMs - ts < DAY_MS)
+        : []
+      if (entry.cooldownUntil != null && Number(entry.cooldownUntil) <= nowMs) {
+        entry.cooldownUntil = null
+      }
+    }
+  }
+
+  function evaluateAccountGate(state, { accountId, defaultStage = 'active', exitKey, checkLock = true }) {
+    const nowMs = now()
+    pruneExpiredState(state, nowMs)
+    const entry = ensureAccountEntry(state, accountId, defaultStage)
+    const quota = RISK_STAGE_QUOTAS[entry.stage] || RISK_STAGE_QUOTAS.active
+    const writesLastHour = entry.writesTimestamps.filter((ts) => nowMs - ts < HOUR_MS).length
+    const writesLastDay = entry.writesTimestamps.length
+
+    if (entry.stage === 'restricted') {
+      return {
+        allowed: false,
+        code: 'risk-blocked',
+        reason: `Account "${accountId}" is restricted (${entry.recoveryProbesPassed}/${entry.recoveryProbesRequired} recovery probes passed)`,
+        entry,
+      }
+    }
+
+    if (entry.cooldownUntil && entry.cooldownUntil > nowMs) {
+      const retryAfterMs = entry.cooldownUntil - nowMs
+      return {
+        allowed: false,
+        code: 'risk-blocked',
+        reason: `Account "${accountId}" is cooling down for ${Math.ceil(retryAfterMs / 1000)}s`,
+        retryAfterMs,
+        entry,
+      }
+    }
+
+    const breaker = exitKey ? state.exitIpBreakers[exitKey] : null
+    if (breaker && breaker.openUntil > nowMs) {
+      const retryAfterMs = breaker.openUntil - nowMs
+      return {
+        allowed: false,
+        code: 'circuit-open',
+        reason: `Exit IP circuit breaker (${exitKey}) is open for ${Math.ceil(retryAfterMs / 1000)}s`,
+        retryAfterMs,
+        breaker,
+        entry,
+      }
+    }
+
+    if (writesLastHour >= quota.maxWritesPerHour || writesLastDay >= quota.maxWritesPerDay) {
+      return {
+        allowed: false,
+        code: 'quota-exceeded',
+        reason: `Account "${accountId}" reached stage "${entry.stage}" quota (${writesLastHour}/${quota.maxWritesPerHour} per hour, ${writesLastDay}/${quota.maxWritesPerDay} per day)`,
+        entry,
+      }
+    }
+
+    if (entry.lastWriteAt && quota.minIntervalMs > 0 && nowMs - entry.lastWriteAt < quota.minIntervalMs) {
+      const retryAfterMs = quota.minIntervalMs - (nowMs - entry.lastWriteAt)
+      return {
+        allowed: false,
+        code: 'quota-exceeded',
+        reason: `Account "${accountId}" minimum write spacing requires waiting ${Math.ceil(retryAfterMs / 1000)}s`,
+        retryAfterMs,
+        entry,
+      }
+    }
+
+    if (checkLock && exitKey && activeLocks.has(exitKey)) {
+      const holder = activeLocks.get(exitKey)
+      return {
+        allowed: false,
+        code: 'exit-ip-busy',
+        reason: `Exit key "${exitKey}" is locked by active publish task "${holder.taskId}"`,
+        holder,
+        entry,
+      }
+    }
+
+    return {
+      allowed: true,
+      writesLastHour,
+      writesLastDay,
+      quota,
+      entry,
+    }
+  }
+
+  /**
+   * Non-mutating check used during preflight and overview reporting.
+   */
+  async function checkPreflight({ account, exitKey }) {
+    if (!account?.id) throw new SocialError('invalid-input', 'account.id is required')
+    const state = await loadState()
+    const key = exitKey || resolveExitKey({ account })
+    return evaluateAccountGate(state, {
+      accountId: account.id,
+      defaultStage: account.riskStage || 'active',
+      exitKey: key,
+      checkLock: true,
+    })
+  }
+
+  /**
+   * Acquire exclusive exit-IP write concurrency lock and enforce quotas/circuit breaker.
+   * Caller MUST invoke `release()` inside `try / finally`.
+   */
+  async function acquireWriteSlot({ account, taskId, exitKey }) {
+    if (!account?.id) throw new SocialError('invalid-input', 'account.id is required')
+    const state = await loadState()
+    const key = exitKey || resolveExitKey({ account })
+    const gate = evaluateAccountGate(state, {
+      accountId: account.id,
+      defaultStage: account.riskStage || 'active',
+      exitKey: key,
+      checkLock: true,
+    })
+
+    if (!gate.allowed) {
+      throw new SocialError(gate.code, gate.reason, {
+        accountId: account.id,
+        exitKey: key,
+        stage: gate.entry?.stage,
+        retryAfterMs: gate.retryAfterMs ?? null,
+      })
+    }
+
+    const acquiredAt = now()
+    activeLocks.set(key, {
+      accountId: account.id,
+      taskId: taskId || `write_${acquiredAt}`,
+      exitKey: key,
+      acquiredAt,
+    })
+
+    let released = false
+    return {
+      exitKey: key,
+      release() {
+        if (released) return
+        released = true
+        const current = activeLocks.get(key)
+        if (current && current.accountId === account.id && current.acquiredAt === acquiredAt) {
+          activeLocks.delete(key)
+        }
+      },
+    }
+  }
+
+  async function recordWriteSuccess({ accountId, exitKey, detail }) {
+    if (!accountId) throw new SocialError('invalid-input', 'accountId is required')
+    const state = await loadState()
+    const nowMs = now()
+    pruneExpiredState(state, nowMs)
+    const entry = ensureAccountEntry(state, accountId)
+    entry.writesTimestamps.push(nowMs)
+    entry.lastWriteAt = nowMs
+    entry.consecutiveFailures = 0
+    entry.lastFailureReason = null
+    entry.updatedAt = new Date(nowMs).toISOString()
+    if (exitKey && state.exitIpBreakers[exitKey]) {
+      delete state.exitIpBreakers[exitKey]
+    }
+    appendAudit(state, {
+      type: 'write_success',
+      caller: 'system',
+      accountId,
+      exitKey: exitKey || null,
+      stage: entry.stage,
+      reason: detail || 'publish_succeeded',
+    })
+    await saveState(state)
+    return structuredClone(entry)
+  }
+
+  async function recordWriteFailure({ accountId, exitKey, reason = 'write_failed', severe = false }) {
+    if (!accountId) throw new SocialError('invalid-input', 'accountId is required')
+    const state = await loadState()
+    const nowMs = now()
+    pruneExpiredState(state, nowMs)
+    const entry = ensureAccountEntry(state, accountId)
+
+    // Count failure attempt toward rate budget only when a submission attempt ran, then apply backoff.
+    entry.writesTimestamps.push(nowMs)
+    entry.lastWriteAt = nowMs
+    entry.consecutiveFailures += 1
+    entry.failureCount += 1
+    entry.recoveryProbesPassed = 0
+    entry.lastFailureReason = String(reason || 'write_failed')
+
+    const backoffIdx = Math.min(entry.consecutiveFailures - 1, STEPPED_BACKOFF_MS.length - 1)
+    const backoffMs = STEPPED_BACKOFF_MS[backoffIdx]
+    entry.cooldownUntil = nowMs + backoffMs
+
+    if (severe || entry.consecutiveFailures >= 3) {
+      entry.stage = 'restricted'
+    } else if (entry.stage === 'active' || entry.stage === 'warming' || entry.stage === 'new') {
+      entry.stage = 'cooling'
+    }
+    entry.updatedAt = new Date(nowMs).toISOString()
+
+    // Track per-exit-IP circuit breaker across all accounts sharing that exit IP.
+    let breakerOpened = false
+    if (exitKey) {
+      const prev = state.exitIpBreakers[exitKey] || {
+        exitKey,
+        consecutiveFailures: 0,
+        failedAccountIds: [],
+        openedAt: null,
+        openUntil: 0,
+        reason: null,
+      }
+      const nextCount = Number(prev.consecutiveFailures || 0) + 1
+      const accountSet = new Set([...(Array.isArray(prev.failedAccountIds) ? prev.failedAccountIds : []), accountId])
+      const shouldOpen = severe || nextCount >= 2
+      state.exitIpBreakers[exitKey] = {
+        exitKey,
+        consecutiveFailures: nextCount,
+        failedAccountIds: [...accountSet],
+        lastFailureAt: nowMs,
+        openedAt: shouldOpen ? new Date(nowMs).toISOString() : prev.openedAt,
+        openUntil: shouldOpen ? nowMs + EXIT_IP_CIRCUIT_BREAKER_MS : prev.openUntil || 0,
+        reason: entry.lastFailureReason,
+      }
+      breakerOpened = shouldOpen
+    }
+
+    appendAudit(state, {
+      type: breakerOpened ? 'circuit_breaker_opened' : 'write_failure_backoff',
+      caller: 'system',
+      accountId,
+      exitKey: exitKey || null,
+      stage: entry.stage,
+      reason: entry.lastFailureReason,
+      detail: { backoffMs, consecutiveFailures: entry.consecutiveFailures, breakerOpened },
+    })
+    await saveState(state)
+    return structuredClone(entry)
+  }
+
+  /**
+   * Execute one read-only recovery probe (no write actions permitted).
+   * After 3 consecutive passes (`0/3 -> 3/3`), promotes `restricted -> warming` or `cooling -> active`.
+   */
+  async function runRecoveryProbe({ accountId, probeFn, caller = 'ui' }) {
+    if (!accountId) throw new SocialError('invalid-input', 'accountId is required')
+    if (typeof probeFn !== 'function') {
+      throw new SocialError('invalid-input', 'Read-only probeFn is required')
+    }
+    const state = await loadState()
+    const nowMs = now()
+    pruneExpiredState(state, nowMs)
+    const entry = ensureAccountEntry(state, accountId)
+
+    const result = await probeFn()
+    const probeOk = Boolean(result && result.ok !== false && result.healthy !== false && result.loginState !== 'suspended' && result.loginState !== 'expired' && result.loginState !== 'needs_login')
+
+    if (!probeOk) {
+      entry.recoveryProbesPassed = 0
+      entry.updatedAt = new Date(nowMs).toISOString()
+      appendAudit(state, {
+        type: 'recovery_probe_failed',
+        caller,
+        accountId,
+        stage: entry.stage,
+        reason: result?.reason || result?.loginState || 'probe_unhealthy',
+      })
+      await saveState(state)
+      return { ok: false, restored: false, risk: structuredClone(entry), probe: result }
+    }
+
+    entry.recoveryProbesPassed = Math.min(entry.recoveryProbesRequired, entry.recoveryProbesPassed + 1)
+    let restored = false
+    if (entry.recoveryProbesPassed >= entry.recoveryProbesRequired && (entry.stage === 'restricted' || entry.stage === 'cooling')) {
+      const nextStage = entry.stage === 'restricted' ? 'warming' : 'active'
+      entry.stage = nextStage
+      entry.cooldownUntil = null
+      entry.consecutiveFailures = 0
+      entry.lastFailureReason = null
+      restored = true
+    }
+    entry.updatedAt = new Date(nowMs).toISOString()
+
+    appendAudit(state, {
+      type: restored ? 'recovery_restored' : 'recovery_probe_passed',
+      caller,
+      accountId,
+      stage: entry.stage,
+      reason: `${entry.recoveryProbesPassed}/${entry.recoveryProbesRequired}`,
+    })
+    await saveState(state)
+    return { ok: true, restored, risk: structuredClone(entry), probe: result }
+  }
+
+  async function setStage({ accountId, stage, caller = 'agent' }) {
+    if (!accountId) throw new SocialError('invalid-input', 'accountId is required')
+    if (!STAGE_SET.has(stage)) {
+      throw new SocialError('invalid-input', `Invalid risk stage "${stage}"`)
+    }
+    const state = await loadState()
+    const nowMs = now()
+    pruneExpiredState(state, nowMs)
+    const entry = ensureAccountEntry(state, accountId)
+    if (entry.stage === 'restricted' && stage !== 'restricted') {
+      throw new SocialError(
+        'risk-blocked',
+        'Restricted accounts must complete 3/3 read-only recovery probes or use UI-Only manualOverride with an audit reason',
+      )
+    }
+    if ((entry.stage === 'cooling' && stage !== 'cooling') || (entry.cooldownUntil && entry.cooldownUntil > nowMs)) {
+      throw new SocialError(
+        'risk-blocked',
+        'Cooling or backoff-locked accounts cannot bypass stepped backoff via setStage; wait for cooldown, pass 3/3 recovery probes, or use UI-Only manualOverride',
+      )
+    }
+    const prevStage = entry.stage
+    entry.stage = stage
+    entry.updatedAt = new Date(nowMs).toISOString()
+    appendAudit(state, {
+      type: 'stage_changed',
+      caller,
+      accountId,
+      stage,
+      reason: `changed from ${prevStage} to ${stage}`,
+    })
+    await saveState(state)
+    return structuredClone(entry)
+  }
+
+  /**
+   * UI-Only manual override requiring `caller === 'ui'`, `confirm: true`, and non-empty audit `reason`.
+   */
+  async function manualOverride(
+    { accountId, stage = 'active', reason, confirm, exitKey, clearExitBreaker = true },
+    { caller = 'agent' } = {},
+  ) {
+    if (caller !== 'ui') {
+      throw new SocialError(
+        'permission-denied',
+        'manualOverride is restricted to direct owner UI actions and cannot be called by AI or background agents',
+      )
+    }
+    if (confirm !== true) {
+      throw new SocialError('confirmation-required', 'manualOverride requires explicit confirm: true')
+    }
+    const cleanReason = typeof reason === 'string' ? reason.trim() : ''
+    if (!cleanReason) {
+      throw new SocialError('invalid-input', 'A non-empty audit reason is required for manualOverride')
+    }
+    if (!accountId) throw new SocialError('invalid-input', 'accountId is required')
+    if (!STAGE_SET.has(stage) || stage === 'restricted') {
+      throw new SocialError('invalid-input', `manualOverride target stage must be one of: new, warming, active, cooling`)
+    }
+
+    const state = await loadState()
+    const nowMs = now()
+    const entry = ensureAccountEntry(state, accountId)
+    const previousStage = entry.stage
+    entry.stage = stage
+    entry.cooldownUntil = null
+    entry.consecutiveFailures = 0
+    entry.recoveryProbesPassed = 0
+    entry.lastFailureReason = null
+    entry.override = {
+      active: true,
+      previousStage,
+      stage,
+      reason: cleanReason,
+      by: 'ui-owner',
+      at: new Date(nowMs).toISOString(),
+    }
+    entry.updatedAt = entry.override.at
+
+    if (clearExitBreaker && exitKey && state.exitIpBreakers[exitKey]) {
+      delete state.exitIpBreakers[exitKey]
+    }
+
+    appendAudit(state, {
+      type: 'manual_override',
+      caller: 'ui',
+      accountId,
+      exitKey: exitKey || null,
+      stage,
+      reason: cleanReason,
+      detail: { previousStage, clearExitBreaker: Boolean(clearExitBreaker) },
+    })
+    await saveState(state)
+    return structuredClone(entry)
+  }
+
+  async function clearExitLock({ exitKey, caller = 'ui' }) {
+    if (!exitKey) throw new SocialError('invalid-input', 'exitKey is required')
+    const existed = activeLocks.delete(exitKey)
+    const state = await loadState()
+    appendAudit(state, {
+      type: 'clear_exit_lock',
+      caller,
+      exitKey,
+      reason: existed ? 'manual_lock_release' : 'lock_not_present',
+    })
+    await saveState(state)
+    return { ok: true, exitKey, released: existed }
+  }
+
+  async function getOverview({ accounts = [], proxies = [], profiles = [] } = {}) {
+    const state = await loadState()
+    const nowMs = now()
+    pruneExpiredState(state, nowMs)
+    const proxyById = new Map(proxies.map((p) => [p.id, p]))
+    const profileById = new Map(profiles.map((pr) => [pr.id, pr]))
+
+    const accountRisks = accounts.map((acc) => {
+      const profile = acc.profileId ? profileById.get(acc.profileId) || null : null
+      const effectiveProxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
+      const proxy = effectiveProxyId ? proxyById.get(effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
+      const exitKey = resolveExitKey({ account: acc, proxy, profile })
+      const entry = state.accounts[acc.id] || defaultAccountRisk(acc.riskStage || 'active', nowMs)
+      const quota = RISK_STAGE_QUOTAS[entry.stage] || RISK_STAGE_QUOTAS.active
+      const writesLastHour = entry.writesTimestamps.filter((ts) => nowMs - ts < HOUR_MS).length
+      const writesLastDay = entry.writesTimestamps.length
+      const breaker = state.exitIpBreakers[exitKey] || null
+      return {
+        accountId: acc.id,
+        handle: acc.handle,
+        platform: acc.platform,
+        exitKey,
+        stage: entry.stage,
+        quota: {
+          maxWritesPerHour: quota.maxWritesPerHour,
+          maxWritesPerDay: quota.maxWritesPerDay,
+          minIntervalMs: Number.isFinite(quota.minIntervalMs) ? quota.minIntervalMs : null,
+          writesLastHour,
+          writesLastDay,
+        },
+        consecutiveFailures: entry.consecutiveFailures,
+        failureCount: entry.failureCount,
+        cooldownUntil: entry.cooldownUntil ? new Date(entry.cooldownUntil).toISOString() : null,
+        recoveryProbesPassed: entry.recoveryProbesPassed,
+        recoveryProbesRequired: entry.recoveryProbesRequired,
+        lastFailureReason: entry.lastFailureReason,
+        override: entry.override,
+        exitBreakerOpen: Boolean(breaker && breaker.openUntil > nowMs),
+        exitBreakerUntil: breaker && breaker.openUntil > nowMs ? new Date(breaker.openUntil).toISOString() : null,
+        updatedAt: entry.updatedAt,
+      }
+    })
+
+    const activeBreakers = Object.values(state.exitIpBreakers)
+      .filter((b) => b && b.openUntil > nowMs)
+      .map((b) => ({
+        exitKey: b.exitKey,
+        openedAt: b.openedAt,
+        openUntil: new Date(b.openUntil).toISOString(),
+        retryAfterMs: b.openUntil - nowMs,
+        consecutiveFailures: b.consecutiveFailures,
+        failedAccountIds: b.failedAccountIds,
+        reason: b.reason,
+      }))
+
+    const locks = [...activeLocks.values()].map((lock) => ({ ...lock }))
+    return {
+      accounts: accountRisks,
+      activeBreakers,
+      activeLocks: locks,
+      auditLog: state.auditLog.slice(0, 50),
+      summary: {
+        active: accountRisks.filter((a) => a.stage === 'active').length,
+        warming: accountRisks.filter((a) => a.stage === 'warming' || a.stage === 'new').length,
+        cooling: accountRisks.filter((a) => a.stage === 'cooling').length,
+        restricted: accountRisks.filter((a) => a.stage === 'restricted').length,
+        openBreakers: activeBreakers.length,
+        activeLocks: locks.length,
+      },
+    }
+  }
+
+  return {
+    checkPreflight,
+    acquireWriteSlot,
+    recordWriteSuccess,
+    recordWriteFailure,
+    runRecoveryProbe,
+    setStage,
+    manualOverride,
+    clearExitLock,
+    getOverview,
+  }
+}

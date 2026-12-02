@@ -1,0 +1,170 @@
+import { randomUUID } from 'node:crypto'
+import { PUBLISH_STATUSES, SUPPORTED_PLATFORMS } from '../constants.js'
+import { SocialError } from '../errors.js'
+import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
+
+const STATUS_SET = new Set(PUBLISH_STATUSES)
+const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
+
+function summarizeRecordStatus(tasks = []) {
+  if (!Array.isArray(tasks) || tasks.length === 0) return 'draft'
+  const statuses = new Set(tasks.map((t) => t.status))
+  if (statuses.has('uncertain')) return 'uncertain'
+  if (statuses.has('submitting')) return 'submitting'
+  if (statuses.has('needs_human_auth')) return 'needs_human_auth'
+  if (statuses.has('awaiting_confirm')) return 'awaiting_confirm'
+  if (statuses.has('preflight')) return 'preflight'
+  if (statuses.size === 1 && statuses.has('published')) return 'published'
+  if (statuses.has('published') && statuses.has('failed')) return 'failed'
+  if (statuses.has('failed')) return 'failed'
+  if (statuses.size === 1 && statuses.has('cancelled')) return 'cancelled'
+  return 'draft'
+}
+
+/**
+ * Atomic 0o600 publish record ledger stored at `$DSH_HOME/omnimux/social/publish-records.json`.
+ * @param {{ paths: { publishRecordsFile: string }, now?: () => string }} opts
+ */
+export function createPublishRecordsStore(opts) {
+  const filePath = opts.paths.publishRecordsFile
+  const now = typeof opts.now === 'function' ? opts.now : () => new Date().toISOString()
+
+  async function readAll() {
+    const parsed = await readJsonFile(filePath, [])
+    return Array.isArray(parsed) ? parsed : []
+  }
+
+  async function writeAll(records) {
+    await writeJsonFileAtomic(filePath, records, 0o600)
+  }
+
+  async function list({ status, platform, accountId } = {}) {
+    const all = await readAll()
+    return all.filter((rec) => {
+      if (status && status !== 'all' && rec.status !== status && !rec.tasks?.some((t) => t.status === status)) {
+        return false
+      }
+      if (platform && platform !== 'all' && rec.platform !== platform) return false
+      if (accountId && !rec.tasks?.some((t) => t.accountId === accountId)) return false
+      return true
+    })
+  }
+
+  async function getById(recordId) {
+    if (!recordId) return null
+    const all = await readAll()
+    return all.find((r) => r.id === recordId) || null
+  }
+
+  async function create(input = {}) {
+    const platform = String(input.platform || '').trim().toLowerCase()
+    if (!PLATFORM_SET.has(platform)) {
+      throw new SocialError('platform-unsupported', `Unsupported platform "${platform}"`)
+    }
+    const title = String(input.title || '').trim()
+    const caption = String(input.caption || '').trim()
+    if (!title && !caption) {
+      throw new SocialError('invalid-input', 'Publish draft requires a title or caption')
+    }
+    const accounts = Array.isArray(input.accounts) ? input.accounts : []
+    if (accounts.length === 0) {
+      throw new SocialError('invalid-input', 'Select at least one target social account')
+    }
+
+    const ts = now()
+    const tasks = accounts.map((acc) => ({
+      id: `pt_${randomUUID().slice(0, 12)}`,
+      accountId: acc.id,
+      handle: acc.handle,
+      platform: acc.platform,
+      profileId: acc.profileId || null,
+      proxyId: acc.proxyId || null,
+      exitKey: acc.exitKey || null,
+      status: 'draft',
+      ambiguousAfterSubmit: false,
+      humanResolution: null,
+      studioUrl: acc.studioUrl || null,
+      reasonCode: null,
+      message: null,
+      publishedUrl: null,
+      stageHistory: [{ stage: 'draft', at: ts, detail: 'created' }],
+      createdAt: ts,
+      updatedAt: ts,
+    }))
+
+    const record = {
+      id: `pub_${randomUUID().slice(0, 12)}`,
+      title: title || caption.slice(0, 48),
+      caption,
+      tags: Array.isArray(input.tags) ? input.tags.map((tag) => String(tag).trim()).filter(Boolean) : [],
+      platform,
+      mode: input.mode || (Array.isArray(input.media) && input.media.some((m) => m.kind === 'video') ? 'video' : Array.isArray(input.media) && input.media.length > 0 ? 'image' : 'text'),
+      media: Array.isArray(input.media) ? input.media : [],
+      status: 'draft',
+      tasks,
+      createdAt: ts,
+      updatedAt: ts,
+    }
+
+    const all = await readAll()
+    all.unshift(record)
+    await writeAll(all)
+    return record
+  }
+
+  async function updateTask(recordId, taskId, updater) {
+    const all = await readAll()
+    const idx = all.findIndex((r) => r.id === recordId)
+    if (idx === -1) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const rec = { ...all[idx], tasks: [...all[idx].tasks] }
+    const tIdx = rec.tasks.findIndex((t) => t.id === taskId)
+    if (tIdx === -1) throw new SocialError('not-found', `Publish task "${taskId}" not found`)
+
+    const prevTask = rec.tasks[tIdx]
+    const patch = typeof updater === 'function' ? updater(prevTask) : updater
+    const nextStatus = patch.status ?? prevTask.status
+    if (!STATUS_SET.has(nextStatus)) {
+      throw new SocialError('invalid-input', `Invalid publish task status "${nextStatus}"`)
+    }
+    const ts = now()
+    const history = Array.isArray(prevTask.stageHistory) ? [...prevTask.stageHistory] : []
+    if (nextStatus !== prevTask.status || patch.historyDetail) {
+      history.push({
+        stage: nextStatus,
+        at: ts,
+        detail: patch.historyDetail || patch.reasonCode || patch.message || nextStatus,
+      })
+    }
+    const nextTask = {
+      ...prevTask,
+      ...patch,
+      status: nextStatus,
+      stageHistory: history,
+      updatedAt: ts,
+    }
+    delete nextTask.historyDetail
+    rec.tasks[tIdx] = nextTask
+    rec.status = summarizeRecordStatus(rec.tasks)
+    rec.updatedAt = ts
+    all[idx] = rec
+    await writeAll(all)
+    return { record: rec, task: nextTask }
+  }
+
+  async function remove(recordId) {
+    const all = await readAll()
+    const idx = all.findIndex((r) => r.id === recordId)
+    if (idx === -1) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const [removed] = all.splice(idx, 1)
+    await writeAll(all)
+    return removed
+  }
+
+  return {
+    list,
+    getById,
+    create,
+    updateTask,
+    remove,
+  }
+}

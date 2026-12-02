@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
 import { AccountsMatrixTab } from './AccountsMatrixTab.jsx'
+import { PublishHubTab } from './PublishHubTab.jsx'
+import { RiskGuardTab } from './RiskGuardTab.jsx'
 import { RuntimeEnvTab } from './RuntimeEnvTab.jsx'
 import { SOCIAL_TAB_ID } from './sidebar-entry.js'
 import { injectSocialStyles } from './styles.js'
@@ -42,6 +44,8 @@ export function SocialStage({ t, stage, store, visible = true }) {
     overview,
     accounts,
     groups,
+    publishRecords,
+    riskOverview,
     profiles,
     proxies,
     blocklists,
@@ -59,8 +63,11 @@ export function SocialStage({ t, stage, store, visible = true }) {
     else stage?.set?.(false)
   }
 
+  const riskAlertCount = Number(riskOverview?.summary?.restricted || 0) + Number(riskOverview?.summary?.openBreakers || 0)
   const tabItems = [
     { id: 'accounts', label: t('tabAccounts'), badge: accounts.length || undefined },
+    { id: 'publish', label: t('tabPublish'), badge: publishRecords.length || undefined },
+    { id: 'risk', label: t('tabRisk'), badge: riskAlertCount || undefined },
     { id: 'runtime', label: t('tabEnv') },
   ]
 
@@ -130,6 +137,25 @@ export function SocialStage({ t, stage, store, visible = true }) {
               groups={groups}
               profiles={profiles}
               proxies={proxies}
+              t={t}
+              notify={notify}
+              reloadAll={reloadAll}
+            />
+          )}
+
+          {activeTab === 'publish' && (
+            <PublishHubTab
+              accounts={accounts}
+              publishRecords={publishRecords}
+              t={t}
+              notify={notify}
+              reloadAll={reloadAll}
+            />
+          )}
+
+          {activeTab === 'risk' && (
+            <RiskGuardTab
+              riskOverview={riskOverview}
               t={t}
               notify={notify}
               reloadAll={reloadAll}

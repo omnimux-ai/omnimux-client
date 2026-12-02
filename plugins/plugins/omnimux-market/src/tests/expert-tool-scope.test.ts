@@ -70,9 +70,14 @@ test('resolveManagedToolDomain and computeDeniedTools classify all managed OmniM
   assert.equal(resolveManagedToolDomain('workflow_run'), 'workflow')
   assert.equal(resolveManagedToolDomain('publish_submit'), 'publish_accounts')
   assert.equal(resolveManagedToolDomain('omnimux_accounts_list'), 'publish_accounts')
+  assert.equal(resolveManagedToolDomain('social_accounts_list'), 'social_ops')
+  assert.equal(resolveManagedToolDomain('social_publish_manage'), 'social_ops')
+  assert.equal(resolveManagedToolDomain('social_risk_manage'), 'social_ops')
   assert.equal(resolveManagedToolDomain('analytics_query_metrics'), 'analytics')
   assert.equal(resolveManagedToolDomain('browser_open_tab'), 'browser')
   assert.equal(resolveManagedToolDomain('mcp__pibrowse__navigate'), 'pibrowse')
+  assert.equal(resolveManagedToolDomain('mcp__omnimux-social-browser__fury_open_url'), 'pibrowse')
+  assert.equal(resolveManagedToolDomain('mcp__omnimux-social-browser__fury_click'), 'pibrowse')
   assert.equal(resolveManagedToolDomain('display_file'), 'viewer')
   assert.equal(resolveManagedToolDomain('skillhub_search'), 'market')
   assert.equal(resolveManagedToolDomain('omnimux_creative_templates_search'), 'inspiration')
@@ -260,6 +265,62 @@ test('real Cordis + dsh-tools: empty deny set is a clean no-op, late-registered 
   assert.doesNotThrow(() => unregisterClip())
   assert.ok(root.tools.get('products_list', agentKey))
   assert.ok(root.tools.get('mcp__user_jira__search', agentKey))
+
+  await agentScope.dispose()
+  await presetScope.dispose()
+})
+
+test('social_ops expert domain exposes controlled social_* tools while denying raw mcp__omnimux-social-browser__fury_* and browser_* actions', async (t) => {
+  const harness = await createRealToolsHarness()
+  const { root } = harness
+  t.after(async () => { await harness.dispose() })
+
+  for (const name of [
+    'social_accounts_list',
+    'social_accounts_manage',
+    'social_consistency_check',
+    'social_publish_manage',
+    'social_risk_manage',
+    'mcp__omnimux-social-browser__fury_open_url',
+    'mcp__omnimux-social-browser__fury_click',
+    'mcp__omnimux-social-browser__fury_type',
+    'browser_open_tab',
+    'browser_click',
+  ]) {
+    root.tools.register(makeTool(name))
+  }
+
+  const presetKey = { scope: 'preset:social-ops-test' }
+  const presetScope = createScope(root, presetKey)
+  await presetScope.ctx.plugin(expertToolScopePlugin, {
+    presetId: 'social-ops-test',
+    allowedDomains: ['social_ops', 'viewer'],
+  })
+
+  const agentKey = { scope: 'agent:social-ops-session' }
+  const agentScope = createScope(root, agentKey, { parent: presetKey })
+
+  const visibleNames = new Set(root.tools.definitions(agentKey).map((d) => d.name))
+  for (const allowed of [
+    'social_accounts_list',
+    'social_accounts_manage',
+    'social_consistency_check',
+    'social_publish_manage',
+    'social_risk_manage',
+  ]) {
+    assert.equal(visibleNames.has(allowed), true, `${allowed} must be visible for social_ops domain`)
+    assert.ok(root.tools.get(allowed, agentKey), `${allowed} get() must succeed`)
+  }
+  for (const blocked of [
+    'mcp__omnimux-social-browser__fury_open_url',
+    'mcp__omnimux-social-browser__fury_click',
+    'mcp__omnimux-social-browser__fury_type',
+    'browser_open_tab',
+    'browser_click',
+  ]) {
+    assert.equal(visibleNames.has(blocked), false, `${blocked} must be denied for social_ops domain`)
+    assert.equal(root.tools.get(blocked, agentKey), undefined, `${blocked} get() must return undefined`)
+  }
 
   await agentScope.dispose()
   await presetScope.dispose()

@@ -251,6 +251,44 @@ export const STYLES = `
   border: 1px solid var(--dsw-alias-border-l2);
   flex-wrap: wrap;
 }
+.omnimux-social-stage .omnimux-social-filterbar {
+  padding: 0;
+}
+.omnimux-social-task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  flex-wrap: wrap;
+}
+.omnimux-social-account-check {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md);
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  font-size: 13px;
+  cursor: pointer;
+}
+.omnimux-social-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md);
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-family: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
 @media (max-width: 760px) {
   .omnimux-social-two-col {
     grid-template-columns: minmax(0, 1fr);
@@ -260,6 +298,22 @@ export const STYLES = `
   }
   .omnimux-social-content {
     padding: 12px 12px 24px;
+  }
+  .omnimux-social-stage .omnimux-social-filterbar {
+    height: auto;
+    max-height: none;
+    flex-wrap: wrap;
+    overflow: visible;
+    padding: 4px 0;
+  }
+  .omnimux-social-stage .omnimux-social-filterbar > div {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    margin-left: 0;
+    overflow: visible;
+  }
+  .omnimux-social-stage .omnimux-social-filterbar > div > div {
+    flex-wrap: wrap;
   }
 }
 `

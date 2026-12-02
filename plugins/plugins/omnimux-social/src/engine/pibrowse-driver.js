@@ -801,6 +801,54 @@ export function createPiBrowseDriver(deps) {
       return asArray(res, 'pages')
     },
 
+    async openUrl({ profileId, url, background = false } = {}) {
+      if (!profileId || !url) throw new SocialError('invalid-input', 'profileId and url are required')
+      await ensureSidecarRunning()
+      let launch
+      try {
+        launch = await ipcClient.call('profile.launch', {
+          id: profileId,
+          url: String(url),
+          cdp: false,
+          background: Boolean(background),
+        })
+      } catch (err) {
+        const mapped = normalizeCoreLaunchError(err)
+        if (mapped instanceof SocialError) throw mapped
+        throw new SocialError('runtime-unavailable', mapped)
+      }
+      await ipcClient.call('page.navigate', { id: profileId, url: String(url) }).catch((err) => {
+        logger?.warn?.('omnimux-social: openUrl page.navigate warning', { error: err?.message })
+      })
+      const pages = await driver.listOpenPages({ profileId })
+      return { ok: true, profileId, url: String(url), launch: redactAny(launch), pages }
+    },
+
+    async readPage({ profileId, url } = {}) {
+      if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
+      if (!sidecar.getStatus().running) return { available: false, pages: [], text: '' }
+      const pages = await driver.listOpenPages({ profileId })
+      if (typeof deps.callMcpTool === 'function') {
+        const res = await deps.callMcpTool('fury_read_page', {
+          profile_id: profileId,
+          ...(url ? { url } : {}),
+        }).catch((err) => {
+          logger?.warn?.('omnimux-social: readPage mcp warning', { error: err?.message })
+          return null
+        })
+        if (res && typeof res === 'object') {
+          return { available: true, pages, ...res }
+        }
+      }
+      return {
+        available: pages.length > 0,
+        pages,
+        url: pages[0]?.url || url || '',
+        title: pages[0]?.title || '',
+        text: '',
+      }
+    },
+
     async dispose() {
       mcpBridge.dispose()
       await sidecar.dispose()

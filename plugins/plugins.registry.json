@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-02T14:25:49.539Z",
+  "updatedAt": "2026-12-02T15:14:07.449Z",
   "topology": {
     "tiers": [
       {
@@ -24,8 +24,8 @@
     ],
     "summary": {
       "totalPlugins": 18,
-      "totalTools": 162,
-      "totalSeams": 14
+      "totalTools": 164,
+      "totalSeams": 15
     }
   },
   "plugins": [
@@ -1671,6 +1671,20 @@
             "category": "team",
             "isWriteOperation": true,
             "requiresAuth": false
+          },
+          {
+            "name": "social_publish_manage",
+            "summary": "创建社媒发布草稿、按 SHA-256 暂存素材、执行预检/注入/单点确认发布及存疑态人工核验",
+            "category": "publish",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "social_risk_manage",
+            "summary": "查询跨账号风控配额与出口 IP 熔断状态、设置成熟度分级或触发 0/3->3/3 只读恢复探针（人工强制覆盖仅限 UI）",
+            "category": "risk",
+            "isWriteOperation": true,
+            "requiresAuth": false
           }
         ],
         "mcpServers": [
@@ -1682,7 +1696,12 @@
             "upstreamToolCount": 19
           }
         ],
-        "seamsProvided": [],
+        "seamsProvided": [
+          {
+            "name": "omnimuxSocial",
+            "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish()"
+          }
+        ],
         "seamsConsumed": [],
         "slots": [
           {
