@@ -1142,7 +1142,7 @@ test('并发上限可配：seamConcurrency=4 时并发可达 4', async () => {
   const hub = createFakeSeamHub({ pollDelayMs: 60 });
   const h = makeHarness({ seamHub: hub, seamConcurrency: 4 });
   try {
-    const nodes = ['a', 'b', 'c', 'd'].map((id) => h.materialNode(id, 'image'));
+    const nodes = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => h.materialNode(id, 'image'));
     const { wsId } = await h.createGraph({ nodes, maxParallel: 8, bind: true });
     const exec = await h.call({
       method: 'POST',
@@ -1159,6 +1159,10 @@ test('并发上限可配：seamConcurrency=4 时并发可达 4', async () => {
     assert.ok(
       hub.state.maxConcurrent >= 3,
       `raised cap should allow parallel seam calls, saw ${hub.state.maxConcurrent}`,
+    );
+    assert.ok(
+      hub.state.maxConcurrent <= 4,
+      `explicit seamConcurrency=4 must cap global concurrent seam calls <= 4, saw ${hub.state.maxConcurrent}`,
     );
   } finally {
     h.dispose();

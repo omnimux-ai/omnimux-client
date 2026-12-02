@@ -137,10 +137,13 @@ function httpStatusOf(error: unknown): number | undefined {
 
 function isRateLimitError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
-  const status = httpStatusOf(error);
-  if (status !== undefined) return status === 429;
   const obj = error as Record<string, unknown>;
   const cause = obj.cause && typeof obj.cause === 'object' ? obj.cause as Record<string, unknown> : undefined;
+  for (const code of [obj.code, cause?.code]) {
+    if (code === 'quota-exceeded') return false;
+  }
+  const status = httpStatusOf(error);
+  if (status !== undefined) return status === 429;
   for (const code of [obj.code, cause?.code]) {
     if (typeof code === 'string' && /^(?:rate[_-]?limit(?:ed)?|too[_-]?many[_-]?requests|http[_-]?429|429)$/i.test(code.trim())) {
       return true;
@@ -278,6 +281,7 @@ export function createOmnimuxSeamClient(opts: OmniumuxSeamClientOptions): Genera
       let caught: unknown;
       let failed = false;
       try {
+        if (signal?.aborted) throw abortError(signal.reason);
         return await fn();
       } catch (error) {
         failed = true;

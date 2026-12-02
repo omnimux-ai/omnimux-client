@@ -94,8 +94,8 @@ const MODEL_BY_CAP = {
 };
 
 function makeHarness(seamOpts = {}) {
-  const active = { submit: 0, image: 0, video: 0, audio: 0, text: 0 };
-  const peak = { submit: 0, image: 0, video: 0, audio: 0, text: 0 };
+  const active = { submit: 0, image: 0, video: 0, audio: 0, text: 0, total: 0 };
+  const peak = { submit: 0, image: 0, video: 0, audio: 0, text: 0, total: 0 };
   const calls = { submit: 0, image: 0, video: 0, audio: 0, text: 0 };
   let taskSeq = 0;
 
@@ -104,40 +104,46 @@ function makeHarness(seamOpts = {}) {
   function trackMedia(capability) {
     return {
       async execute(req) {
-        if (req.taskId) {
-          active[capability] += 1;
-          peak[capability] = Math.max(peak[capability], active[capability]);
-          calls[capability] += 1;
-          try {
-            if (customHandlers[capability]?.poll) {
-              return await customHandlers[capability].poll(req);
-            }
-            await new Promise((r) => setTimeout(r, seamOpts.pollMs?.[capability] ?? 15));
-            mkdirSync(dirname(req.dest), { recursive: true });
-            writeFileSync(req.dest, `data-${capability}-${req.taskId}`);
-            return {
-              mode: 'live',
-              taskId: req.taskId,
-              url: `https://cdn.test/${capability}/${req.taskId}`,
-              mimeType: `${capability}/${capability === 'image' ? 'png' : capability === 'video' ? 'mp4' : 'mpeg'}`,
-            };
-          } finally {
-            active[capability] -= 1;
-          }
-        }
-
-        active.submit += 1;
-        peak.submit = Math.max(peak.submit, active.submit);
-        calls.submit += 1;
+        active.total += 1;
+        peak.total = Math.max(peak.total, active.total);
         try {
-          if (customHandlers[capability]?.submit) {
-            return await customHandlers[capability].submit(req);
+          if (req.taskId) {
+            active[capability] += 1;
+            peak[capability] = Math.max(peak[capability], active[capability]);
+            calls[capability] += 1;
+            try {
+              if (customHandlers[capability]?.poll) {
+                return await customHandlers[capability].poll(req);
+              }
+              await new Promise((r) => setTimeout(r, seamOpts.pollMs?.[capability] ?? 15));
+              mkdirSync(dirname(req.dest), { recursive: true });
+              writeFileSync(req.dest, `data-${capability}-${req.taskId}`);
+              return {
+                mode: 'live',
+                taskId: req.taskId,
+                url: `https://cdn.test/${capability}/${req.taskId}`,
+                mimeType: `${capability}/${capability === 'image' ? 'png' : capability === 'video' ? 'mp4' : 'mpeg'}`,
+              };
+            } finally {
+              active[capability] -= 1;
+            }
           }
-          await new Promise((r) => setTimeout(r, seamOpts.submitMs ?? 2));
-          taskSeq += 1;
-          return { mode: 'submitted', taskId: `task_${capability}_${taskSeq}`, url: null };
+
+          active.submit += 1;
+          peak.submit = Math.max(peak.submit, active.submit);
+          calls.submit += 1;
+          try {
+            if (customHandlers[capability]?.submit) {
+              return await customHandlers[capability].submit(req);
+            }
+            await new Promise((r) => setTimeout(r, seamOpts.submitMs ?? 2));
+            taskSeq += 1;
+            return { mode: 'submitted', taskId: `task_${capability}_${taskSeq}`, url: null };
+          } finally {
+            active.submit -= 1;
+          }
         } finally {
-          active.submit -= 1;
+          active.total -= 1;
         }
       },
     };
@@ -145,6 +151,8 @@ function makeHarness(seamOpts = {}) {
 
   const textComplete = {
     async execute(req) {
+      active.total += 1;
+      peak.total = Math.max(peak.total, active.total);
       active.text += 1;
       peak.text = Math.max(peak.text, active.text);
       calls.text += 1;
@@ -154,6 +162,7 @@ function makeHarness(seamOpts = {}) {
         return { mode: 'live', model: req.model, text: `ok:${req.prompt}` };
       } finally {
         active.text -= 1;
+        active.total -= 1;
       }
     },
   };
@@ -286,8 +295,21 @@ test('explicit maxConcurrency and env overrides control global vs per-modality l
       globalH.client.submit({ capability: 'video', model: MODEL_BY_CAP.video, operation: OPERATION_BY_CAP.video, prompt: 'v2', dest: join(dir, 'gv2.mp4') }),
     ]);
     await Promise.all(subs.map((s, i) => globalH.client.awaitTask(s.taskId, join(dir, `g-${i}.bin`))));
-    assert.ok(globalH.peak.image + globalH.peak.video <= 4);
-    assert.ok(globalH.peak.image <= 2 && globalH.peak.video <= 2);
+    assert.equal(globalH.peak.total, 2, `global override cap=2 must limit total simultaneous seam calls to 2, saw ${globalH.peak.total}`);
+
+    // Explicit maxConcurrency option overrides env cleanly
+    const optH = makeHarness({
+      pollMs: { image: 40, video: 40 },
+      clientOptions: { maxConcurrency: 2, env: { OMNIMUX_WORKFLOW_MAX_SEAM_CONCURRENCY: '5' } },
+    });
+    const optSubs = await Promise.all([
+      optH.client.submit({ capability: 'image', model: MODEL_BY_CAP.image, operation: OPERATION_BY_CAP.image, prompt: 'oi1', dest: join(dir, 'oi1.png') }),
+      optH.client.submit({ capability: 'image', model: MODEL_BY_CAP.image, operation: OPERATION_BY_CAP.image, prompt: 'oi2', dest: join(dir, 'oi2.png') }),
+      optH.client.submit({ capability: 'video', model: MODEL_BY_CAP.video, operation: OPERATION_BY_CAP.video, prompt: 'ov1', dest: join(dir, 'ov1.mp4') }),
+      optH.client.submit({ capability: 'video', model: MODEL_BY_CAP.video, operation: OPERATION_BY_CAP.video, prompt: 'ov2', dest: join(dir, 'ov2.mp4') }),
+    ]);
+    await Promise.all(optSubs.map((s, i) => optH.client.awaitTask(s.taskId, join(dir, `opt-${i}.bin`))));
+    assert.equal(optH.peak.total, 2, `explicit maxConcurrency=2 must cap combined simultaneous calls at 2, saw ${optH.peak.total}`);
 
     // 2. Per-modality env override caps image cleanly without changing video=4
     const modH = makeHarness({
@@ -419,7 +441,88 @@ test('bounded 429 retry honors Retry-After, frees semaphore BEFORE sleep, caps a
     await assert.rejects(() => hB.client.awaitTask(s500.taskId, join(dir, '500.mp3')), (e) => e instanceof host.SeamGatewayError);
     assert.equal(fail500Calls, 1, 'non-429 error must fail immediately without retry');
 
-    // Part C: Aborting a queued waiter releases zero leaked slots and aborting during 429 sleep stops retries
+    // quota-exceeded with HTTP 429 must NOT retry (hard quota exhaustion)
+    let quotaCalls = 0;
+    const hQuota = makeHarness({
+      handlers: {
+        image: {
+          async poll() {
+            quotaCalls += 1;
+            throw Object.assign(new Error('Quota exhausted'), { code: 'quota-exceeded', status: 429, retryAfter: '1' });
+          },
+        },
+      },
+      clientOptions: { async sleep() {} },
+    });
+    const sq = await hQuota.client.submit({ capability: 'image', model: MODEL_BY_CAP.image, operation: OPERATION_BY_CAP.image, prompt: 'q', dest: join(dir, 'q.png') });
+    await assert.rejects(() => hQuota.client.awaitTask(sq.taskId, join(dir, 'q.png')), (e) => e instanceof host.SeamGatewayError && e.code === 'quota-exceeded');
+    assert.equal(quotaCalls, 1, 'quota-exceeded must fail fast without backoff retries');
+
+    // HTTP-date Retry-After header parsing + AbortSignal interrupting 429 backoff sleep
+    const httpDateDelays = [];
+    let dateAttempts = 0;
+    const futureDate = new Date(Date.now() + 2000).toUTCString();
+    const hDate = makeHarness({
+      handlers: {
+        image: {
+          async poll(req) {
+            dateAttempts += 1;
+            if (dateAttempts === 1) {
+              throw Object.assign(new Error('429'), { status: 429, headers: { 'Retry-After': futureDate } });
+            }
+            mkdirSync(dirname(req.dest), { recursive: true });
+            writeFileSync(req.dest, 'date-ok');
+            return { mode: 'live', taskId: req.taskId, url: req.dest, mimeType: 'image/png' };
+          },
+        },
+      },
+      clientOptions: {
+        maxRetryDelayMs: 5000,
+        async sleep(ms, sig) {
+          httpDateDelays.push(ms);
+          if (sig?.aborted) throw sig.reason;
+        },
+      },
+    });
+    const sd = await hDate.client.submit({ capability: 'image', model: MODEL_BY_CAP.image, operation: OPERATION_BY_CAP.image, prompt: 'date', dest: join(dir, 'date.png') });
+    await hDate.client.awaitTask(sd.taskId, join(dir, 'date.png'));
+    assert.equal(dateAttempts, 2);
+    assert.ok(httpDateDelays[0] > 0 && httpDateDelays[0] <= 5000, `expected bounded HTTP-date delay in (0..5000], got ${httpDateDelays[0]}`);
+
+    let sleepAbortAttempts = 0;
+    let enteredRetrySleep;
+    const onRetrySleep = new Promise((r) => {
+      enteredRetrySleep = r;
+    });
+    const hSleepAbort = makeHarness({
+      handlers: {
+        image: {
+          async poll() {
+            sleepAbortAttempts += 1;
+            throw Object.assign(new Error('429'), { status: 429, retryAfter: '10' });
+          },
+        },
+      },
+      clientOptions: {
+        maxRetryDelayMs: 15_000,
+        async sleep(ms, sig) {
+          enteredRetrySleep();
+          await new Promise((resolve, reject) => {
+            const t = setTimeout(resolve, ms);
+            sig?.addEventListener('abort', () => { clearTimeout(t); reject(sig.reason); }, { once: true });
+          });
+        },
+      },
+    });
+    const ssa = await hSleepAbort.client.submit({ capability: 'image', model: MODEL_BY_CAP.image, operation: OPERATION_BY_CAP.image, prompt: 'sa', dest: join(dir, 'sa.png') });
+    const acSleep = new AbortController();
+    const sleepAbortPromise = hSleepAbort.client.awaitTask(ssa.taskId, join(dir, 'sa.png'), acSleep.signal);
+    await onRetrySleep;
+    acSleep.abort(new Error('abort-during-sleep'));
+    await assert.rejects(() => sleepAbortPromise, (e) => e instanceof host.SeamGatewayError);
+    assert.equal(sleepAbortAttempts, 1, 'aborting during 429 sleep must stop further retries');
+
+    // Part C: Aborting a queued waiter releases zero leaked slots
     let releaseHold;
     const hold = new Promise((r) => {
       releaseHold = r;
@@ -511,7 +614,6 @@ test('workflow_create, workflow_run, and POST /executions enforce maxParallel=4 
       },
       get(name) {
         if (name === 'connection') return { requestRejection: () => undefined };
-        if (name === 'modelCatalog') return { list: () => makeCatalog() };
         return undefined;
       },
       tools: {
@@ -522,8 +624,6 @@ test('workflow_create, workflow_run, and POST /executions enforce maxParallel=4 
       },
       systemPrompt: { section: () => () => {} },
     };
-    const mockGateway = host.createMockGateway({ minLatencyMs: 5, maxLatencyMs: 10 });
-    mockGateway.capabilities = async () => makeCatalog();
     dispose = host.mountWorkflowHost(ctx, {
       paths: {
         root: dir,
@@ -532,7 +632,7 @@ test('workflow_create, workflow_run, and POST /executions enforce maxParallel=4 
         mediaDir: join(dir, 'media'),
       },
       libraryRoot,
-      gateway: mockGateway,
+      gateway: host.createMockGateway({ minLatencyMs: 5, maxLatencyMs: 10 }),
     });
 
     const call = async (method, url, body) => {
@@ -554,15 +654,15 @@ test('workflow_create, workflow_run, and POST /executions enforce maxParallel=4 
       assert.equal(badCreate.error, 'invalid-args', `workflow_create must reject max_parallel=${JSON.stringify(bad)}`);
     }
 
-    // Seed a single runnable text node in wsDefault
+    // Seed 4 parallel ready text nodes directly via PUT matching execution contract
     const put = await call('PUT', `${PREFIX}/api/workspaces/${wsDefault.workspace.id}`, {
       expectedVersion: 0,
-      nodes: [{
-        id: 'n1',
+      nodes: ['T1', 'T2', 'T3', 'T4'].map((id, idx) => ({
+        id,
         type: 'material',
-        position: { x: 100, y: 100 },
-        data: { materialType: 'text', nodeKind: 'generate', selectedTool: 'text-to-text', label: 'N1', prompt: 'hi' },
-      }],
+        position: { x: idx * 240, y: 100 },
+        data: { label: id, materialType: 'text', selectedTool: 'text-to-text', prompt: `prompt-${id}`, status: 'ready' },
+      })),
       edges: [],
     });
     assert.equal(put.status, 200);
@@ -588,6 +688,14 @@ test('workflow_create, workflow_run, and POST /executions enforce maxParallel=4 
       assert.equal(badRun.error, 'invalid-args', `workflow_run must reject max_parallel=${JSON.stringify(bad)}`);
     }
 
+    // Wait for wait=false background runs to settle cleanly before verifying synchronous completions
+    await tool('workflow_run').execute({ workspace_id: wsDefault.workspace.id, execution_id: runDefault.executionId, wait: true, timeout_ms: 5000 });
+    await tool('workflow_run').execute({ workspace_id: wsDefault.workspace.id, execution_id: runOverride.executionId, wait: true, timeout_ms: 5000 });
+
+    const waitSix = await tool('workflow_run').execute({ workspace_id: wsDefault.workspace.id, max_parallel: 6, wait: true, timeout_ms: 5000 });
+    assert.equal(waitSix.maxParallel, 6);
+    assert.equal(waitSix.status, 'completed');
+
     // 3. POST /workspaces/:id/executions defaults to workspace maxParallel (4), accepts maxParallel/max_parallel (1..16), rejects invalid & conflicting
     const httpDefault = await call('POST', `${PREFIX}/api/workspaces/${wsDefault.workspace.id}/executions`, { mode: 'full' });
     assert.equal(httpDefault.status, 200);
@@ -600,6 +708,10 @@ test('workflow_create, workflow_run, and POST /executions enforce maxParallel=4 
     const httpSnake = await call('POST', `${PREFIX}/api/workspaces/${wsDefault.workspace.id}/executions`, { mode: 'full', max_parallel: 5 });
     assert.equal(httpSnake.status, 200);
     assert.equal(httpSnake.body.execution.maxParallel, 5);
+
+    for (const id of [httpDefault.body.execution.id, httpCamel.body.execution.id, httpSnake.body.execution.id]) {
+      await tool('workflow_run').execute({ workspace_id: wsDefault.workspace.id, execution_id: id, wait: true, timeout_ms: 5000 });
+    }
 
     for (const bad of [0, 17, 1.5, '8']) {
       const badHttp = await call('POST', `${PREFIX}/api/workspaces/${wsDefault.workspace.id}/executions`, { mode: 'full', maxParallel: bad });
