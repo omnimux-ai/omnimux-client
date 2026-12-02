@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 
 import {
   AGENT_AUTO_REFRESH_MS,
+  AGENT_SKELETON_COUNT,
   agentCardSubtitle,
   agentConnectionBadge,
   agentModelSource,
@@ -12,6 +13,7 @@ import {
   canImportCliAuth,
   countInstalledAgents,
   isAgentSelectable,
+  resolveAgentPanelViewState,
   shouldAutoRefresh,
 } from './agent-live-view.js'
 
@@ -111,5 +113,22 @@ describe('subscription fusion view helpers', () => {
     assert.equal(canImportCliAuth(oauthOnly), false)
     assert.deepEqual(agentConnectionBadge(t, oauthOnly), { kind: 'oauth', label: '账号授权' })
     assert.equal(agentCardSubtitle(t, oauthOnly), '无需安装 CLI，支持账号授权')
+  })
+})
+
+describe('resolveAgentPanelViewState', () => {
+  it('reserves 4 skeleton slots matching the known local CLI set', () => {
+    assert.equal(AGENT_SKELETON_COUNT, 4)
+  })
+
+  it('derives mutually exclusive loading, error, empty, idle, rescanning, and ready states', () => {
+    assert.equal(resolveAgentPanelViewState({ scanPhase: 'loading', scanning: true, agentCount: 0, showEmptyState: true }), 'loading')
+    assert.equal(resolveAgentPanelViewState({ scanPhase: 'error', scanning: false, agentCount: 0, showEmptyState: true }), 'error')
+    assert.equal(resolveAgentPanelViewState({ scanPhase: 'ready', scanning: false, agentCount: 0, showEmptyState: true }), 'empty')
+    assert.equal(resolveAgentPanelViewState({ scanPhase: 'ready', scanning: false, agentCount: 0, showEmptyState: false }), 'idle')
+    assert.equal(resolveAgentPanelViewState({ scanPhase: 'ready', scanning: false, agentCount: 2, showEmptyState: true }), 'ready')
+    assert.equal(resolveAgentPanelViewState({ scanPhase: 'ready', scanning: true, agentCount: 2, showEmptyState: true }), 'rescanning')
+    assert.equal(resolveAgentPanelViewState({ scanPhase: 'loading', scanning: true, agentCount: Number.NaN, showEmptyState: true }), 'loading')
+    assert.equal(resolveAgentPanelViewState({ scanPhase: 'ready', scanning: false, agentCount: -1, showEmptyState: true }), 'empty')
   })
 })

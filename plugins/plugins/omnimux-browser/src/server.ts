@@ -201,6 +201,7 @@ interface ReadyConnection {
   abort: AbortController
   pump: Promise<void>
   ping: NodeJS.Timeout
+  clientCaps?: BridgeCaps | undefined
 }
 
 function sendFrame(ws: WebSocket, frame: BridgeFrame): void {
@@ -233,6 +234,7 @@ export class BridgeServer {
   private readonly pendingTools = new Map<string, PendingTool>()
   private readonly orderedSessionRpcs = new Map<string, Promise<void>>()
   private readonly connectionListeners = new Set<(connected: boolean) => void>()
+  private readonly capsListeners = new Set<(caps: BridgeCaps | undefined) => void>()
   private readonly produced: ProducedRegistry
   private closed = false
 
@@ -338,6 +340,7 @@ export class BridgeServer {
     for (const socket of this.wss.clients) socket.terminate()
     this.current = null
     this.connectionListeners.clear()
+    this.capsListeners.clear()
     await new Promise<void>((resolve, reject) => {
       this.wss.close((error) => {
         /* v8 ignore next -- acceptor close cannot fail: close() is idempotent
@@ -355,6 +358,11 @@ export class BridgeServer {
     return this.current !== null
   }
 
+  /** @returns capabilities declared by the currently connected extension, if any. */
+  clientCaps(): BridgeCaps | undefined {
+    return this.current?.clientCaps
+  }
+
   /**
    * Subscribe to bridge connection-state changes. The listener receives the
    * new state synchronously; connection replacement (one extension replacing
@@ -367,6 +375,15 @@ export class BridgeServer {
     return () => { this.connectionListeners.delete(listener) }
   }
 
+  /**
+   * Subscribe to active extension capability changes (fired on connect,
+   * replacement, and disconnect).
+   */
+  onCapsChange(listener: (caps: BridgeCaps | undefined) => void): () => void {
+    this.capsListeners.add(listener)
+    return () => { this.capsListeners.delete(listener) }
+  }
+
   private notifyConnectionChange(connected: boolean): void {
     for (const listener of [...this.connectionListeners]) {
       try {
@@ -374,6 +391,17 @@ export class BridgeServer {
       } catch (error) {
         // A subscriber must never break the bridge's handshake or teardown.
         console.warn('[bridge-browser] connection listener failed:', error)
+      }
+    }
+  }
+
+  private notifyCapsChange(caps: BridgeCaps | undefined): void {
+    for (const listener of [...this.capsListeners]) {
+      try {
+        listener(caps)
+      } catch (error) {
+        // A subscriber must never break the bridge's handshake or teardown.
+        console.warn('[bridge-browser] caps listener failed:', error)
       }
     }
   }
@@ -403,7 +431,7 @@ export class BridgeServer {
         }
         clearTimeout(helloTimer)
         helloTimer = undefined
-        this.promote(ws, remoteAddress)
+        this.promote(ws, remoteAddress, frame.caps)
         return
       }
       this.handleReadyFrame(frame)
@@ -418,7 +446,7 @@ export class BridgeServer {
   }
 
   /** Promote an authenticated socket to the single active slot. */
-  private promote(ws: WebSocket, remoteAddress: string | undefined): void {
+  private promote(ws: WebSocket, remoteAddress: string | undefined, clientCaps?: BridgeCaps): void {
     // Replacing one live extension with another is still connected: suppress
     // the transient disconnect so tool registration stays stable.
     this.replaceConnection(false)
@@ -443,9 +471,17 @@ export class BridgeServer {
         }
       }
     })()
-    this.current = { ws, remoteAddress, abort, pump, ping }
+    this.current = {
+      ws,
+      remoteAddress,
+      abort,
+      pump,
+      ping,
+      ...(clientCaps === undefined ? {} : { clientCaps }),
+    }
     sendFrame(ws, { t: 'hello.ok', caps: this.deps.caps })
     this.notifyConnectionChange(true)
+    this.notifyCapsChange(clientCaps)
     ws.once('close', () => {
       clearInterval(ping)
       abort.abort()
@@ -909,7 +945,10 @@ export class BridgeServer {
       this.pendingTools.delete(id)
       pending.reject(new BridgeToolError('bridge-closed', 'the extension connection was replaced'))
     }
-    if (notifyChange) this.notifyConnectionChange(false)
+    if (notifyChange) {
+      this.notifyConnectionChange(false)
+      this.notifyCapsChange(undefined)
+    }
   }
 }
 

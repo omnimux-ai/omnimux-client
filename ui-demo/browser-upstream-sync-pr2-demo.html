@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PR 2: Browser Input Layer, /Menu & Permissions Demo</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f8f8f9;
+      --canvas-deep: #f0f1f3;
+      --surface: #ffffff;
+      --surface-soft: rgba(0, 0, 0, 0.03);
+      --ink: #111827;
+      --ink-strong: #030712;
+      --muted: #4b5563;
+      --faint: #9ca3af;
+      --line: rgba(0, 0, 0, 0.08);
+      --line-strong: rgba(0, 0, 0, 0.16);
+      --accent: #111827;
+      --accent-soft: rgba(17, 24, 39, 0.06);
+      --success: #059669;
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.1);
+      --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.11), 0 2px 6px rgba(0, 0, 0, 0.05);
+      --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --omnimux-motion-dur-fast: 140ms;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --canvas: #000000;
+      --canvas-deep: #09090b;
+      --surface: #141416;
+      --surface-soft: rgba(255, 255, 255, 0.05);
+      --ink: #f3f4f6;
+      --ink-strong: #ffffff;
+      --muted: rgba(255, 255, 255, 0.72);
+      --faint: rgba(255, 255, 255, 0.44);
+      --line: rgba(255, 255, 255, 0.09);
+      --line-strong: rgba(255, 255, 255, 0.18);
+      --accent: #ffffff;
+      --accent-soft: rgba(255, 255, 255, 0.08);
+      --success: #34d399;
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.14);
+      --shadow-pop: 0 18px 42px rgba(0, 0, 0, 0.85);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--canvas-deep);
+      color: var(--ink);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 20px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .toolbar h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink-strong);
+    }
+
+    .toolbar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .pill-btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      background: var(--canvas);
+      color: var(--ink);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out), border-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out), color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+    }
+
+    .pill-btn[aria-pressed="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--surface);
+    }
+
+    .stage {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 24px;
+      padding: 20px;
+    }
+
+    .panel-frame {
+      width: var(--panel-w, 400px);
+      height: 680px;
+      border: 1px solid var(--line-strong);
+      border-radius: 16px;
+      background: var(--canvas);
+      box-shadow: var(--shadow-pop);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      flex: 0 0 auto;
+    }
+
+    .panel-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink-strong);
+    }
+
+    .panel-badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+    }
+
+    .messages {
+      flex: 1 1 auto;
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .bubble {
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 12.5px;
+    }
+
+    .bubble.user {
+      align-self: flex-end;
+      background: var(--accent);
+      color: var(--surface);
+      border-color: transparent;
+    }
+
+    .notice {
+      margin: 0 12px 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 11.5px;
+    }
+
+    .composer {
+      position: relative;
+      padding: 8px 12px 12px;
+      background: var(--canvas);
+    }
+
+    .slash-menu {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: calc(100% - 4px);
+      z-index: 45;
+      display: flex;
+      flex-direction: column;
+      max-height: 220px;
+      overflow-y: auto;
+      padding: 5px;
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: var(--shadow-pop);
+    }
+
+    .slash-menu-group + .slash-menu-group { margin-top: 4px; }
+    .slash-menu-group-title {
+      padding: 5px 9px 2px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    .slash-menu-row {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+      width: 100%;
+      padding: 6px 9px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink);
+      cursor: pointer;
+      font: inherit;
+      font-size: 12px;
+      text-align: left;
+    }
+
+    .slash-menu-row.isActive { background: var(--accent-soft); }
+    .slash-menu-name { flex: 0 0 auto; font-weight: 700; }
+    .slash-menu-detail {
+      flex: 1 1 auto;
+      overflow: hidden;
+      color: var(--muted);
+      font-size: 11px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .slash-menu-badge {
+      flex: 0 0 auto;
+      padding: 1px 6px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      color: var(--muted);
+      font-size: 9.5px;
+      font-weight: 700;
+    }
+
+    .composer-box {
+      border: 1px solid var(--line-strong);
+      border-radius: 14px;
+      background: var(--surface);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .composer-box.isDropTarget {
+      border-style: dashed;
+      background: var(--accent-soft);
+    }
+
+    .draft-images {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .draft-image {
+      position: relative;
+      width: 48px;
+      height: 48px;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+    }
+
+    .draft-image img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .draft-image button {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      border: 0;
+      background: rgba(0, 0, 0, 0.72);
+      color: #ffffff;
+      font-size: 11px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    textarea {
+      width: 100%;
+      border: 0;
+      outline: 0;
+      resize: none;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 13px;
+      min-height: 22px;
+    }
+
+    .composer-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .composer-actions-start {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .icon-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--canvas);
+      color: var(--ink);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+    }
+
+    .send-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      border: 0;
+      background: var(--accent);
+      color: var(--surface);
+      cursor: pointer;
+      font-weight: 700;
+    }
+
+    .composer-chip {
+      position: relative;
+      display: inline-flex;
+      min-width: 0;
+    }
+
+    .composer-chip-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      max-width: 150px;
+      height: 28px;
+      padding: 0 8px 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--canvas);
+      color: var(--muted);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .composer-chip-trigger > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .composer-chip-menu {
+      position: absolute;
+      right: 0;
+      left: auto;
+      bottom: calc(100% + 6px);
+      z-index: 46;
+      min-width: 196px;
+      max-width: calc(100vw - 32px);
+      padding: 5px;
+      border: 1px solid var(--line-strong);
+      border-radius: 12px;
+      background: var(--surface);
+      box-shadow: var(--shadow-pop);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .composer-chip-menu button {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 9px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .composer-chip-menu button.isSelected { background: var(--accent-soft); }
+    .preset-badge {
+      padding: 1px 5px;
+      border-radius: 5px;
+      border: 1px solid var(--line-strong);
+      color: var(--muted);
+      font-size: 9.5px;
+      font-weight: 700;
+    }
+
+    .approval-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.36);
+      display: none;
+      align-items: flex-end;
+      padding: 12px;
+      z-index: 55;
+    }
+
+    .approval-overlay.isOpen { display: flex; }
+
+    .approval-dialog {
+      width: 100%;
+      border-radius: 14px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      box-shadow: var(--shadow-pop);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .approval-dialog h2 {
+      margin: 0;
+      font-size: 14px;
+      color: var(--ink-strong);
+    }
+
+    .approval-detail {
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--canvas);
+      border: 1px solid var(--line);
+      font-size: 11.5px;
+      overflow-wrap: anywhere;
+    }
+
+    .approval-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+
+    .btn-secondary {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line-strong);
+      background: var(--canvas);
+      color: var(--ink);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-primary {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 0;
+      background: var(--accent);
+      color: var(--surface);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="toolbar">
+    <h1>PR 2 高保真演示：通用输入层、斜杠命令、权限档位与上传审批</h1>
+    <div class="toolbar-controls">
+      <button id="toggleTheme" class="pill-btn" aria-pressed="false">暗色主题</button>
+      <button id="width400" class="pill-btn" aria-pressed="true">标准 400px</button>
+      <button id="width320" class="pill-btn" aria-pressed="false">窄屏 320px</button>
+      <button id="showSlashBtn" class="pill-btn" aria-pressed="true">斜杠菜单</button>
+      <button id="showPermBtn" class="pill-btn" aria-pressed="false">权限浮层</button>
+      <button id="showUploadBtn" class="pill-btn" aria-pressed="false">上传审批</button>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="panel-frame" aria-label="Before">
+      <div class="panel-top">
+        <span>修改前（仅原生文件选择，无斜杠与权限控件）</span>
+        <span class="panel-badge">Before</span>
+      </div>
+      <div class="messages">
+        <div class="bubble user">帮我检查当前表单并上传本地预览图</div>
+        <div class="bubble">之前不支持跨源 iframe 键盘输入，也不支持粘贴截图和 / 命令菜单。</div>
+      </div>
+      <footer class="composer">
+        <div class="composer-box">
+          <textarea rows="1" placeholder="随便问点什么"></textarea>
+          <div class="composer-actions">
+            <span class="composer-actions-start">
+              <button type="button" class="icon-btn" title="添加图片">+</button>
+              <button type="button" class="composer-chip-trigger"><span>自动选型</span><span>▾</span></button>
+            </span>
+            <button type="button" class="send-btn" title="发送">↑</button>
+          </div>
+        </div>
+      </footer>
+    </section>
+
+    <section class="panel-frame" aria-label="After">
+      <div class="panel-top">
+        <span>修改后（斜杠命令 + 权限档位 + 粘贴图 + 上传审批）</span>
+        <span class="panel-badge">After</span>
+      </div>
+      <div class="messages">
+        <div class="bubble user">上传样例图片到跨源 iframe 表单</div>
+        <div class="bubble">已启用共享调试代理与 CDP 跨源输入，等待上传确认。</div>
+      </div>
+      <div id="demoNotice" class="notice">命令执行回执会展示在这里，不会写入模型对话。</div>
+      <footer class="composer">
+        <div id="slashMenu" class="slash-menu" role="listbox" aria-label="斜杠命令菜单">
+          <div class="slash-menu-group" role="group">
+            <div class="slash-menu-group-title">宿主命令</div>
+            <button type="button" role="option" aria-selected="true" class="slash-menu-row isActive">
+              <span class="slash-menu-name">/compact</span>
+              <span class="slash-menu-detail">压缩当前会话上下文</span>
+            </button>
+            <button type="button" role="option" aria-selected="false" class="slash-menu-row">
+              <span class="slash-menu-name">/permission</span>
+              <span class="slash-menu-detail">切换工具调用权限档位</span>
+              <span class="slash-menu-badge">仅人工</span>
+            </button>
+          </div>
+          <div class="slash-menu-group" role="group">
+            <div class="slash-menu-group-title">工作区技能</div>
+            <button type="button" role="option" aria-selected="false" class="slash-menu-row">
+              <span class="slash-menu-name">/clip-craft</span>
+              <span class="slash-menu-detail">加载剪辑判断规则并分析时间轴</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="composer-box isDropTarget">
+          <div class="draft-images" aria-label="已粘贴图片预览">
+            <span class="draft-image">
+              <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" alt="clipboard-paste.png" />
+              <button type="button" aria-label="移除图片">×</button>
+            </span>
+          </div>
+          <textarea id="afterInput" rows="1">/c</textarea>
+          <div class="composer-actions">
+            <span class="composer-actions-start">
+              <button type="button" class="icon-btn" title="添加或粘贴图片">+</button>
+              <button type="button" class="composer-chip-trigger" title="模型路由保留 OmniMux 自动选型">
+                <span>自动选型</span><span>▾</span>
+              </button>
+              <div class="composer-chip">
+                <button id="permTrigger" type="button" class="composer-chip-trigger" aria-expanded="false" aria-haspopup="listbox">
+                  <span id="permLabel">工作区可写</span><span>▾</span>
+                </button>
+                <div id="permMenu" class="composer-chip-menu hidden" role="listbox" aria-label="权限预设菜单">
+                  <button type="button" role="option" data-preset="read-only" data-label="只读模式"><span>只读模式</span></button>
+                  <button type="button" role="option" class="isSelected" data-preset="workspace-write" data-label="工作区可写"><span>工作区可写</span></button>
+                  <button type="button" role="option" data-preset="auto" data-label="智能放行"><span>智能放行</span><span class="preset-badge">实验</span></button>
+                  <button type="button" role="option" data-preset="danger-full-access" data-label="完全访问"><span>完全访问</span><span class="preset-badge">高危</span></button>
+                </div>
+              </div>
+            </span>
+            <button type="button" class="send-btn" title="发送">↑</button>
+          </div>
+        </div>
+      </footer>
+
+      <div id="uploadOverlay" class="approval-overlay">
+        <section class="approval-dialog" role="alertdialog" aria-modal="true" aria-labelledby="uploadTitle">
+          <h2 id="uploadTitle">确认上传本地文件</h2>
+          <div class="approval-detail">
+            <div><strong>操作：</strong>附加本地图片至网页上传控件</div>
+            <div><strong>目标来源：</strong>https://app.example.com</div>
+            <div><strong>文件：</strong>/tmp/sample-cover.png（服务端已校验非敏感路径与真实软链）</div>
+          </div>
+          <div class="approval-actions">
+            <button id="closeOverlay" type="button" class="btn-secondary">拒绝</button>
+            <button id="approveOverlay" type="button" class="btn-primary">允许本次上传</button>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const root = document.documentElement
+    const slashMenu = document.getElementById('slashMenu')
+    const permTrigger = document.getElementById('permTrigger')
+    const permMenu = document.getElementById('permMenu')
+    const permLabel = document.getElementById('permLabel')
+    const uploadOverlay = document.getElementById('uploadOverlay')
+    const showSlashBtn = document.getElementById('showSlashBtn')
+    const showPermBtn = document.getElementById('showPermBtn')
+    const showUploadBtn = document.getElementById('showUploadBtn')
+
+    document.getElementById('toggleTheme').addEventListener('click', (e) => {
+      const dark = root.getAttribute('data-theme') !== 'dark'
+      if (dark) root.setAttribute('data-theme', 'dark')
+      else root.removeAttribute('data-theme')
+      e.currentTarget.setAttribute('aria-pressed', String(dark))
+    })
+
+    document.getElementById('width400').addEventListener('click', (e) => {
+      root.style.setProperty('--panel-w', '400px')
+      e.currentTarget.setAttribute('aria-pressed', 'true')
+      document.getElementById('width320').setAttribute('aria-pressed', 'false')
+    })
+
+    document.getElementById('width320').addEventListener('click', (e) => {
+      root.style.setProperty('--panel-w', '320px')
+      e.currentTarget.setAttribute('aria-pressed', 'true')
+      document.getElementById('width400').setAttribute('aria-pressed', 'false')
+    })
+
+    function setOverlay(mode) {
+      slashMenu.classList.toggle('hidden', mode !== 'slash')
+      permMenu.classList.toggle('hidden', mode !== 'perm')
+      permTrigger.setAttribute('aria-expanded', String(mode === 'perm'))
+      uploadOverlay.classList.toggle('isOpen', mode === 'upload')
+      showSlashBtn.setAttribute('aria-pressed', String(mode === 'slash'))
+      showPermBtn.setAttribute('aria-pressed', String(mode === 'perm'))
+      showUploadBtn.setAttribute('aria-pressed', String(mode === 'upload'))
+    }
+
+    showSlashBtn.addEventListener('click', () => setOverlay('slash'))
+    showPermBtn.addEventListener('click', () => setOverlay('perm'))
+    showUploadBtn.addEventListener('click', () => setOverlay('upload'))
+    permTrigger.addEventListener('click', () => {
+      const open = permMenu.classList.contains('hidden')
+      setOverlay(open ? 'perm' : 'none')
+    })
+    permMenu.querySelectorAll('button[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        permLabel.textContent = btn.dataset.label || ''
+        permMenu.querySelectorAll('button').forEach((item) => item.classList.toggle('isSelected', item === btn))
+        setOverlay('none')
+      })
+    })
+    document.getElementById('closeOverlay').addEventListener('click', () => setOverlay('none'))
+    document.getElementById('approveOverlay').addEventListener('click', () => {
+      document.getElementById('demoNotice').textContent = '已授权本次上传，CDP DOM.setFileInputFiles 已附加文件。'
+      setOverlay('none')
+    })
+  </script>
+</body>
+</html>

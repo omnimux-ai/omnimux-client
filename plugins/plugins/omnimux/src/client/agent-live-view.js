@@ -7,6 +7,23 @@
 /** A focus may re-scan at most once per window; a scan costs local process calls. */
 export const AGENT_AUTO_REFRESH_MS = 30000
 
+/** Matches KNOWN_AGENTS in src/agents/local.js so loading reserves exact 4-card geometry. */
+export const AGENT_SKELETON_COUNT = 4
+
+/**
+ * Derive the mutually exclusive body view state for AgentPanel so initial
+ * scanning renders skeleton placeholders instead of a premature empty state.
+ * @param {{ scanPhase?: string, scanning?: boolean, agentCount?: number, showEmptyState?: boolean }} state
+ * @returns {'loading'|'rescanning'|'ready'|'error'|'empty'|'idle'}
+ */
+export function resolveAgentPanelViewState({ scanPhase, scanning, agentCount, showEmptyState }) {
+  const count = Number.isFinite(agentCount) && agentCount > 0 ? agentCount : 0
+  if (count > 0) return scanning === true ? 'rescanning' : 'ready'
+  if (scanPhase === 'loading') return 'loading'
+  if (scanPhase === 'error') return 'error'
+  return showEmptyState === true ? 'empty' : 'idle'
+}
+
 /**
  * @param {boolean} [refresh] bypass the Host's model-probe cache
  * @returns {string}

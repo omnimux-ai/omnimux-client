@@ -59,14 +59,19 @@ import { SessionTextCollector } from './session-completion.ts'
 import { providerForModelId } from '../shared/model-catalog.ts'
 import { DISCOVERY_PORTS } from '../shared/discovery-ports.ts'
 import {
+  clearAllInputStates,
   dispatchOpenTab,
   dispatchToolCall,
   isNavigationCandidateTool,
   isTabManagementTool,
+  resetInputState,
   resetTabSnapshot,
+  type InputRuntime,
   type ToolAnswer,
   type ToolCall,
 } from './tools.ts'
+import { createDebuggerBroker } from './debugger-broker.ts'
+import { devToolsSupported, type CdpClient } from './debugger-session.ts'
 import {
   isApprovalDecision,
   type ApprovalAuthorization,
@@ -875,6 +880,24 @@ const approvals = new ApprovalCoordinator({
   resolved: broadcastApprovalResolved,
 })
 
+const debuggerBroker = createDebuggerBroker({
+  onTabDetached: (tabId) => {
+    resetInputState(tabId)
+  },
+})
+
+const inputRuntime: InputRuntime = {
+  supported: devToolsSupported(),
+  run: async <T>(tabId: number, operation: (client: CdpClient) => Promise<T>): Promise<T> => {
+    const lease = await debuggerBroker.acquire(tabId, 'input')
+    try {
+      return await operation(lease.session)
+    } finally {
+      await lease.release()
+    }
+  },
+}
+
 function responseMessages(): { unavailable: string; timeout: string; duplicate: string; disconnected: string } {
   return getUiLocale() === 'zh'
     ? {
@@ -1236,13 +1259,16 @@ async function authorizeToolCall(
   unrestrictedAccess: boolean = unrestrictedAccessEnabled(),
 ): Promise<ApprovalAuthorization> {
   if (signal.aborted) return 'cancelled'
-  if (unrestrictedAccess) return 'approved'
-  if (actionCoveredByTrustedOrigins(
-    prompt,
-    sessionTrustedActionOrigins,
-    settings.trustedActionOrigins,
-  )) {
-    return 'approved'
+  // Security invariant: browser_upload attaches local files and must never be bypassed by unrestrictedAccess or trustedOrigins.
+  if (prompt.action !== 'browser_upload') {
+    if (unrestrictedAccess) return 'approved'
+    if (actionCoveredByTrustedOrigins(
+      prompt,
+      sessionTrustedActionOrigins,
+      settings.trustedActionOrigins,
+    )) {
+      return 'approved'
+    }
   }
   const result: ApprovalRequestResult = await approvals.request(prompt, signal, windowId, sessionId)
   if (signal.aborted) return 'cancelled'
@@ -1492,7 +1518,7 @@ function routeToolCall(call: ToolCall): void {
           controller.signal,
           target,
           () => target.id !== undefined && tabAffinity.allowsTarget(target.id, call.sessionId),
-          { unrestrictedAccess, commitAction, rollbackActionCommit },
+          { unrestrictedAccess, input: inputRuntime, commitAction, rollbackActionCommit },
         ))
   ).then(
     async (answer) => {
@@ -1633,9 +1659,8 @@ async function startBridge(): Promise<void> {
           failPendingImageAssetSaves()
           interactionResponses.failAll(responseMessages().disconnected)
           transientEvents.clear()
-          // The caps record belongs to the socket that negotiated it: a new
-          // connection (or a re-targeted one) proves nothing until its own
-          // hello.ok lands, so no write may ride stale capabilities.
+          clearAllInputStates()
+          void debuggerBroker.detachAll().catch(() => {})
           caps = null
         }
         broadcastStatus()
@@ -3025,6 +3050,8 @@ chrome.tabs.onUpdated.addListener((tabId, _changeInfo, tab) => {
 
 chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
   // The old document is gone even though Chrome transfers the tab identity.
+  resetInputState(removedTabId)
+  void debuggerBroker.detachTab(removedTabId).catch(() => {})
   broadcastSelections(selections.clearTab(removedTabId))
   void pageSessionContexts.ready.then(() => {
     pageSessionContexts.replaceTab(removedTabId, addedTabId)
@@ -3051,6 +3078,8 @@ chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
 })
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  resetInputState(tabId)
+  void debuggerBroker.detachTab(tabId).catch(() => {})
   broadcastSelections(selections.clearTab(tabId))
   void pageSessionContexts.ready.then(() => {
     pageSessionContexts.removeTab(tabId)
@@ -3072,6 +3101,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // Matching the exact frame keeps an iframe's navigation from invalidating a
 // quote taken from its parent page, and vice versa.
 chrome.webNavigation.onCommitted.addListener(({ tabId, frameId }) => {
+  if (frameId === 0) resetInputState(tabId)
   broadcastSelections(selections.clearTab(tabId, frameId))
 })
 

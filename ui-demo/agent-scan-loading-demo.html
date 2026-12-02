@@ -1,0 +1,826 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>本地 Agent 扫描加载过渡对比演示</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #f5f6f8;
+    --dsw-alias-bg-layer-1: #ffffff;
+    --dsw-alias-bg-layer-2: #edeff3;
+    --dsw-alias-bg-layer-3: #dcdfe6;
+    --dsw-alias-border-l1: #e0e3ea;
+    --dsw-alias-border-l2: #c6cbd6;
+    --dsw-alias-border-selected: #8b93a3;
+    --dsw-alias-label-primary: #17191d;
+    --dsw-alias-label-secondary: #4e5562;
+    --dsw-alias-label-tertiary: #5d6473;
+    --dsw-alias-state-success-primary: #187a3d;
+    --dsw-alias-state-success-tertiary: #e6f6ec;
+    --dsw-alias-state-error-primary: #b42318;
+    --dsw-alias-interactive-bg-hover-danger: #fef0ef;
+    --omx-demo-page-bg: #e9ecf1;
+    --omx-demo-primary-bg: #17191d;
+    --omx-demo-primary-ink: #ffffff;
+    --omx-demo-badge-before-bg: #fdebec;
+    --omx-demo-badge-before-ink: #b42318;
+    --omx-demo-badge-after-bg: #e6f6ec;
+    --omx-demo-badge-after-ink: #187a3d;
+    --omnimux-motion-dur-fast: 140ms;
+    --omnimux-motion-dur-base: 200ms;
+    --omnimux-motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) {
+      --dsw-alias-bg-base: #141518;
+      --dsw-alias-bg-layer-1: #1c1d21;
+      --dsw-alias-bg-layer-2: #25272c;
+      --dsw-alias-bg-layer-3: #32353c;
+      --dsw-alias-border-l1: #2b2e35;
+      --dsw-alias-border-l2: #3b3f48;
+      --dsw-alias-border-selected: #555b67;
+      --dsw-alias-label-primary: #f2f4f8;
+      --dsw-alias-label-secondary: #b4bac5;
+      --dsw-alias-label-tertiary: #8d94a0;
+      --dsw-alias-state-success-primary: #44c46f;
+      --dsw-alias-state-success-tertiary: #193223;
+      --dsw-alias-state-error-primary: #ff7b7b;
+      --dsw-alias-interactive-bg-hover-danger: #341d20;
+      --omx-demo-page-bg: #0f1013;
+      --omx-demo-primary-bg: #f2f4f8;
+      --omx-demo-primary-ink: #141518;
+      --omx-demo-badge-before-bg: #362023;
+      --omx-demo-badge-before-ink: #ff8f8f;
+      --omx-demo-badge-after-bg: #183222;
+      --omx-demo-badge-after-ink: #57cf80;
+    }
+  }
+  html[data-theme="dark"] {
+    --dsw-alias-bg-base: #141518;
+    --dsw-alias-bg-layer-1: #1c1d21;
+    --dsw-alias-bg-layer-2: #25272c;
+    --dsw-alias-bg-layer-3: #32353c;
+    --dsw-alias-border-l1: #2b2e35;
+    --dsw-alias-border-l2: #3b3f48;
+    --dsw-alias-border-selected: #555b67;
+    --dsw-alias-label-primary: #f2f4f8;
+    --dsw-alias-label-secondary: #b4bac5;
+    --dsw-alias-label-tertiary: #8d94a0;
+    --dsw-alias-state-success-primary: #44c46f;
+    --dsw-alias-state-success-tertiary: #193223;
+    --dsw-alias-state-error-primary: #ff7b7b;
+    --dsw-alias-interactive-bg-hover-danger: #341d20;
+    --omx-demo-page-bg: #0f1013;
+    --omx-demo-primary-bg: #f2f4f8;
+    --omx-demo-primary-ink: #141518;
+    --omx-demo-badge-before-bg: #362023;
+    --omx-demo-badge-before-ink: #ff8f8f;
+    --omx-demo-badge-after-bg: #183222;
+    --omx-demo-badge-after-ink: #57cf80;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+  }
+  body {
+    background: var(--omx-demo-page-bg);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button {
+    font: inherit;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 14px 20px;
+    background: var(--dsw-alias-bg-layer-1);
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+  }
+  .topbar-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+  .controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid var(--dsw-alias-border-l1);
+    border-radius: 10px;
+    background: var(--dsw-alias-bg-base);
+  }
+  .seg button {
+    min-height: 36px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+                color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  }
+  .seg button[aria-pressed="true"] {
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    font-weight: 600;
+  }
+  .seg button:focus-visible,
+  .action-btn:focus-visible,
+  .omx-btn:focus-visible,
+  .omx-agent-card:focus-visible {
+    outline: 2px solid var(--dsw-alias-label-primary);
+    outline-offset: 2px;
+  }
+  .action-btn {
+    min-height: 40px;
+    padding: 8px 14px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 10px;
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-primary);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  }
+  .action-btn:hover {
+    background: var(--dsw-alias-bg-layer-2);
+  }
+  .stage {
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 20px;
+  }
+  .compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+  .stage[data-preview-width="narrow"] .compare-grid {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+  .compare-col {
+    width: 100%;
+    min-width: 0;
+  }
+  .stage[data-preview-width="narrow"] .compare-col {
+    max-width: 390px;
+  }
+  .col-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .col-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 18px;
+  }
+  .compare-col[data-side="before"] .col-pill {
+    background: var(--omx-demo-badge-before-bg);
+    color: var(--omx-demo-badge-before-ink);
+  }
+  .compare-col[data-side="after"] .col-pill {
+    background: var(--omx-demo-badge-after-bg);
+    color: var(--omx-demo-badge-after-ink);
+  }
+  .col-meta {
+    font-size: 13px;
+    color: var(--dsw-alias-label-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .host-frame {
+    padding: 28px 24px;
+    border-radius: 16px;
+    background: var(--dsw-alias-bg-base);
+    border: 1px solid var(--dsw-alias-border-l1);
+  }
+  .onboarding-page {
+    max-width: 590px;
+    margin: 0 auto;
+  }
+  .onboarding-page h2 {
+    margin: 0 0 18px;
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .omx-agent-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 22px;
+    border: 1px solid var(--dsw-alias-border-l1);
+    border-radius: 16px;
+    background: var(--dsw-alias-bg-layer-1);
+  }
+  .omx-agent-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .omx-agent-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+  }
+  .omx-agent-subtitle {
+    margin: 4px 0 0;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .omx-agent-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: none;
+  }
+  .omx-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+                opacity var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  }
+  .omx-btn:hover:not(:disabled) {
+    background: var(--dsw-alias-bg-layer-3);
+  }
+  .omx-btn:disabled {
+    opacity: 0.65;
+    cursor: default;
+  }
+  .omx-btn.primary {
+    border-color: transparent;
+    background: var(--omx-demo-primary-bg);
+    color: var(--omx-demo-primary-ink);
+    font-weight: 600;
+  }
+  .omx-btn.primary:disabled {
+    opacity: 0.45;
+  }
+  .omx-btn.ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .omx-btn-spin {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    animation: omx-spin 0.9s linear infinite;
+  }
+  @keyframes omx-spin {
+    to { transform: rotate(360deg); }
+  }
+  .omx-agent-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .stage[data-preview-width="narrow"] .omx-agent-grid,
+  .stage[data-preview-width="narrow"] .omx-agent-head {
+    grid-template-columns: minmax(0, 1fr);
+    flex-direction: column;
+    align-items: stretch;
+  }
+  @media (max-width: 960px) {
+    .compare-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 640px) {
+    .omx-agent-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .omx-agent-head {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .seg button,
+    .omx-btn {
+      min-height: 44px;
+    }
+  }
+  .omx-agent-grid.is-loaded {
+    animation: omx-agent-grid-enter 180ms var(--omnimux-motion-ease-out);
+  }
+  .omx-agent-grid.is-scanning {
+    opacity: 0.62;
+    transition: opacity var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  }
+  @keyframes omx-agent-grid-enter {
+    from {
+      transform: translateY(4px);
+    }
+    to {
+      transform: translateY(0);
+    }
+  }
+  .omx-agent-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    min-height: 78px;
+    padding: 14px 16px;
+    border: 1px solid var(--dsw-alias-border-l1);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--dsw-alias-label-primary);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out),
+                background-color var(--omnimux-motion-dur-fast) var(--omnimux-motion-ease-out);
+  }
+  .omx-agent-card.selected {
+    background: var(--dsw-alias-bg-layer-2);
+    border-color: var(--dsw-alias-border-l2);
+  }
+  .omx-agent-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    flex: none;
+    background: var(--dsw-alias-bg-layer-3);
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .omx-agent-card-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .omx-agent-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .omx-agent-name {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .omx-agent-badge {
+    flex: none;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-secondary);
+    font-size: 12px;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .omx-agent-badge.ready {
+    border-color: var(--dsw-alias-border-selected);
+    background: var(--dsw-alias-bg-layer-3);
+    color: var(--dsw-alias-label-primary);
+  }
+  .omx-agent-version {
+    font-size: 13px;
+    color: var(--dsw-alias-label-secondary);
+    line-height: 1.3;
+  }
+  .omx-agent-skeleton-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    min-height: 78px;
+    padding: 14px 16px;
+    border: 1px solid var(--dsw-alias-border-l1);
+    border-radius: 10px;
+    background: transparent;
+  }
+  .omx-agent-skeleton-icon,
+  .omx-agent-skeleton-bar {
+    position: relative;
+    overflow: hidden;
+    background: var(--dsw-alias-bg-layer-2);
+  }
+  .omx-agent-skeleton-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    flex: none;
+  }
+  .omx-agent-skeleton-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .omx-agent-skeleton-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .omx-agent-skeleton-bar {
+    display: block;
+    border-radius: 6px;
+  }
+  .omx-agent-skeleton-bar.is-title {
+    width: 46%;
+    height: 15px;
+  }
+  .omx-agent-skeleton-bar.is-badge {
+    width: 56px;
+    height: 20px;
+    border-radius: 999px;
+    flex: none;
+  }
+  .omx-agent-skeleton-bar.is-sub {
+    width: 74%;
+    height: 13px;
+  }
+  .omx-agent-skeleton-icon::after,
+  .omx-agent-skeleton-bar::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent 0%, var(--dsw-alias-bg-layer-3) 50%, transparent 100%);
+    animation: omx-agent-shimmer 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  .omx-agent-skeleton-card:nth-child(2) .omx-agent-skeleton-icon::after,
+  .omx-agent-skeleton-card:nth-child(2) .omx-agent-skeleton-bar::after {
+    animation-delay: 90ms;
+  }
+  .omx-agent-skeleton-card:nth-child(3) .omx-agent-skeleton-icon::after,
+  .omx-agent-skeleton-card:nth-child(3) .omx-agent-skeleton-bar::after {
+    animation-delay: 180ms;
+  }
+  .omx-agent-skeleton-card:nth-child(4) .omx-agent-skeleton-icon::after,
+  .omx-agent-skeleton-card:nth-child(4) .omx-agent-skeleton-bar::after {
+    animation-delay: 270ms;
+  }
+  @keyframes omx-agent-shimmer {
+    100% {
+      transform: translateX(100%);
+    }
+  }
+  @keyframes omnimux-opacity-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+  body[data-reduced-motion="true"] .omx-agent-skeleton-icon::after,
+  body[data-reduced-motion="true"] .omx-agent-skeleton-bar::after {
+    display: none;
+    animation: none;
+  }
+  body[data-reduced-motion="true"] .omx-agent-skeleton-icon,
+  body[data-reduced-motion="true"] .omx-agent-skeleton-bar {
+    animation: omnimux-opacity-pulse 1.8s ease-in-out infinite;
+  }
+  body[data-reduced-motion="true"] .omx-agent-grid.is-loaded {
+    animation: none;
+  }
+  body[data-reduced-motion="true"] .omx-agent-grid.is-scanning {
+    transition: none;
+  }
+  body[data-reduced-motion="true"] .omx-btn-spin {
+    animation: omnimux-opacity-pulse 1.8s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .omx-agent-skeleton-icon::after,
+    .omx-agent-skeleton-bar::after {
+      display: none;
+      animation: none;
+    }
+    .omx-agent-skeleton-icon,
+    .omx-agent-skeleton-bar {
+      animation: omnimux-opacity-pulse 1.8s ease-in-out infinite;
+    }
+    .omx-agent-grid.is-loaded {
+      animation: none;
+    }
+    .omx-agent-grid.is-scanning {
+      transition: none;
+    }
+    .omx-btn-spin {
+      animation: omnimux-opacity-pulse 1.8s ease-in-out infinite;
+    }
+  }
+  .omx-agent-empty {
+    margin: 8px 0;
+    color: var(--dsw-alias-label-secondary);
+    font-size: 14px;
+    line-height: 22px;
+  }
+  .omx-agent-scan-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--dsw-alias-state-error-primary);
+    border-radius: 10px;
+    background: var(--dsw-alias-interactive-bg-hover-danger);
+    color: var(--dsw-alias-state-error-primary);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .omx-agent-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 4px;
+  }
+  .onboarding-footer {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 24px;
+  }
+</style>
+</head>
+<body data-theme="dark" data-reduced-motion="false">
+  <header class="topbar">
+    <h1 class="topbar-title">本地 Agent 扫描加载过渡演示</h1>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="阶段切换">
+        <button type="button" data-state-btn="loading" aria-pressed="true">初始扫描中</button>
+        <button type="button" data-state-btn="ready" aria-pressed="false">已载入</button>
+        <button type="button" data-state-btn="rescanning" aria-pressed="false">重新扫描</button>
+        <button type="button" data-state-btn="empty" aria-pressed="false">零助手空态</button>
+        <button type="button" data-state-btn="error" aria-pressed="false">扫描失败</button>
+      </div>
+      <button type="button" class="action-btn" id="btn-replay">播放加载过渡</button>
+      <div class="seg" role="group" aria-label="主题切换">
+        <button type="button" data-theme-btn="dark" aria-pressed="true">深色</button>
+        <button type="button" data-theme-btn="light" aria-pressed="false">浅色</button>
+      </div>
+      <div class="seg" role="group" aria-label="视口宽度">
+        <button type="button" data-width-btn="desktop" aria-pressed="true">桌面</button>
+        <button type="button" data-width-btn="narrow" aria-pressed="false">窄屏 390px</button>
+      </div>
+      <div class="seg" role="group" aria-label="动态模式">
+        <button type="button" data-motion-btn="normal" aria-pressed="true">完整动效</button>
+        <button type="button" data-motion-btn="reduce" aria-pressed="false">减弱动效</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage" id="stage" data-preview-width="desktop">
+    <div class="compare-grid">
+      <section class="compare-col" data-side="before" aria-label="修改前">
+        <div class="col-label">
+          <span class="col-pill">修改前</span>
+          <span class="col-meta" id="meta-before"></span>
+        </div>
+        <div class="host-frame">
+          <div class="onboarding-page">
+            <h2>本地 Agent</h2>
+            <div class="omx-agent-shell" id="shell-before"></div>
+            <div class="onboarding-footer">
+              <button type="button" class="omx-btn ghost">上一步</button>
+              <button type="button" class="omx-btn ghost">跳过</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="compare-col" data-side="after" aria-label="修改后">
+        <div class="col-label">
+          <span class="col-pill">修改后</span>
+          <span class="col-meta" id="meta-after"></span>
+        </div>
+        <div class="host-frame">
+          <div class="onboarding-page">
+            <h2>本地 Agent</h2>
+            <div class="omx-agent-shell" id="shell-after"></div>
+            <div class="onboarding-footer">
+              <button type="button" class="omx-btn ghost">上一步</button>
+              <button type="button" class="omx-btn ghost">跳过</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+<script>
+  const AGENTS = [
+    { id: 'claude', name: 'Claude Code', badge: '可复用本机登录', badgeClass: 'ready', subtitle: '2.1.223', selected: true },
+    { id: 'codex', name: 'Codex CLI', badge: '账号授权', badgeClass: '', subtitle: '无需安装 CLI，支持账号授权', selected: false },
+    { id: 'kimi', name: 'Kimi CLI', badge: '可复用本机登录', badgeClass: 'ready', subtitle: '0.35.1', selected: false },
+    { id: 'qwen', name: 'Qwen Code', badge: '未检测到', badgeClass: '', subtitle: '未检测到程序安装', selected: false },
+  ];
+
+  let currentState = 'loading';
+  let replayTimer = null;
+
+  const SPINNER_SVG = `<svg class="omx-btn-spin" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-opacity="0.25" stroke-width="1.75"/><path d="M14 8a6 6 0 0 0-6-6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>`;
+
+  function cardsHtml(scanning) {
+    const cls = scanning ? 'omx-agent-grid is-scanning' : 'omx-agent-grid is-loaded';
+    return `<div class="${cls}">
+      ${AGENTS.map((a) => `
+        <button type="button" class="omx-agent-card${a.selected ? ' selected' : ''}">
+          <span class="omx-agent-icon" aria-hidden="true">${a.name.slice(0, 1)}</span>
+          <span class="omx-agent-card-copy">
+            <span class="omx-agent-card-head">
+              <span class="omx-agent-name">${a.name}</span>
+              <span class="omx-agent-badge ${a.badgeClass}">${a.badge}</span>
+            </span>
+            <span class="omx-agent-version">${a.subtitle}</span>
+          </span>
+        </button>
+      `).join('')}
+    </div>`;
+  }
+
+  function skeletonsHtml() {
+    return `<div class="omx-agent-grid" role="status" aria-busy="true" aria-label="扫描中…">
+      ${[0, 1, 2, 3].map(() => `
+        <div class="omx-agent-skeleton-card" aria-hidden="true">
+          <span class="omx-agent-skeleton-icon"></span>
+          <span class="omx-agent-skeleton-copy">
+            <span class="omx-agent-skeleton-head">
+              <span class="omx-agent-skeleton-bar is-title"></span>
+              <span class="omx-agent-skeleton-bar is-badge"></span>
+            </span>
+            <span class="omx-agent-skeleton-bar is-sub"></span>
+          </span>
+        </div>
+      `).join('')}
+    </div>`;
+  }
+
+  function renderPanel(before) {
+    let bodyHtml = '';
+    let scanLabel = '重新扫描';
+    let scanDisabled = false;
+    let showSpinner = false;
+
+    if (currentState === 'loading') {
+      if (before) {
+        bodyHtml = `<p class="omx-agent-empty" role="status">未发现已安装的助手程序</p>`;
+      } else {
+        bodyHtml = skeletonsHtml();
+        scanLabel = '扫描中…';
+        scanDisabled = true;
+        showSpinner = true;
+      }
+    } else if (currentState === 'ready') {
+      bodyHtml = cardsHtml(false);
+    } else if (currentState === 'rescanning') {
+      bodyHtml = before ? cardsHtml(false) : cardsHtml(true);
+      if (!before) {
+        scanLabel = '扫描中…';
+        scanDisabled = true;
+        showSpinner = true;
+      }
+    } else if (currentState === 'empty') {
+      bodyHtml = `<p class="omx-agent-empty" role="status">未发现已安装的助手程序</p>`;
+    } else if (currentState === 'error') {
+      if (before) {
+        bodyHtml = `<p class="omx-agent-empty" role="status">未发现已安装的助手程序</p>`;
+      } else {
+        bodyHtml = `<div class="omx-agent-scan-error" role="alert">
+          <span>扫描失败，请重试</span>
+          <button type="button" class="omx-btn" data-retry-btn>重试</button>
+        </div>`;
+      }
+    }
+
+    const canContinue = currentState === 'ready' || (before && currentState === 'rescanning');
+
+    return `
+      <div class="omx-agent-head">
+        <div>
+          <h3 class="omx-agent-title">本机 CLI</h3>
+          <p class="omx-agent-subtitle">选择订阅账号或本机 CLI，连接后可直接用于对话。</p>
+        </div>
+        <div class="omx-agent-head-actions">
+          <button type="button" class="omx-btn"${scanDisabled ? ' disabled' : ''}>${showSpinner ? SPINNER_SVG : ''}${scanLabel}</button>
+        </div>
+      </div>
+      ${bodyHtml}
+      <div class="omx-agent-footer">
+        <button type="button" class="omx-btn primary"${canContinue ? '' : ' disabled'}>继续</button>
+      </div>
+    `;
+  }
+
+  function render() {
+    const beforeEl = document.getElementById('shell-before');
+    const afterEl = document.getElementById('shell-after');
+    beforeEl.innerHTML = renderPanel(true);
+    afterEl.innerHTML = renderPanel(false);
+
+    document.querySelectorAll('[data-state-btn]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.dataset.stateBtn === currentState ? 'true' : 'false');
+    });
+
+    const retryBtn = afterEl.querySelector('[data-retry-btn]');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => playTransition());
+    }
+
+    requestAnimationFrame(() => {
+      document.getElementById('meta-before').textContent = `面板高度 ${Math.round(beforeEl.getBoundingClientRect().height)}px`;
+      document.getElementById('meta-after').textContent = `面板高度 ${Math.round(afterEl.getBoundingClientRect().height)}px`;
+    });
+  }
+
+  function playTransition() {
+    if (replayTimer) clearTimeout(replayTimer);
+    currentState = 'loading';
+    render();
+    replayTimer = setTimeout(() => {
+      currentState = 'ready';
+      render();
+    }, 1100);
+  }
+
+  document.querySelectorAll('[data-state-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (replayTimer) clearTimeout(replayTimer);
+      currentState = btn.dataset.stateBtn;
+      render();
+    });
+  });
+
+  document.getElementById('btn-replay').addEventListener('click', playTransition);
+
+  document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.documentElement.dataset.theme = btn.dataset.themeBtn;
+      document.querySelectorAll('[data-theme-btn]').forEach((b) => {
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
+    });
+  });
+
+  document.querySelectorAll('[data-width-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById('stage').dataset.previewWidth = btn.dataset.widthBtn;
+      document.querySelectorAll('[data-width-btn]').forEach((b) => {
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
+      render();
+    });
+  });
+
+  document.querySelectorAll('[data-motion-btn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.body.dataset.reducedMotion = btn.dataset.motionBtn === 'reduce' ? 'true' : 'false';
+      document.querySelectorAll('[data-motion-btn]').forEach((b) => {
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
+    });
+  });
+
+  render();
+</script>
+</body>
+</html>
