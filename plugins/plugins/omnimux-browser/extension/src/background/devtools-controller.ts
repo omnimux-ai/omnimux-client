@@ -60,6 +60,8 @@ const BODY_CHAR_CAP = 65_536
 
 const UNTRUSTED_DEVTOOLS_TOOLS = new Set([
   'browser_devtools_elements',
+  'browser_devtools_set_element_style',
+  'browser_devtools_set_element_attribute',
   'browser_console_eval',
   'browser_console_logs',
   'browser_devtools_list_requests',
@@ -174,7 +176,7 @@ export function createDevToolsController(options: DevToolsControllerOptions): De
     const context = resolved === undefined ? undefined : contexts.get(resolved)
     const capture = context?.capture.state()
     return {
-      attached: context === undefined ? false : context.capture.state().attached && shared.attached,
+      attached: context === undefined ? false : context.capture.state().attached && context.session.isAttached,
       ...(resolved === undefined ? {} : { tabId: resolved }),
       entries: capture?.entries ?? 0,
       generation: capture?.generation ?? 0,
@@ -186,6 +188,9 @@ export function createDevToolsController(options: DevToolsControllerOptions): De
     if (existing !== undefined) {
       if (!existing.session.isAttached) {
         await attach(existing, !existing.capture.state().attached)
+      } else if (DEVTOOLS_DOMAINS.some((domain) => !existing.session.domains.includes(domain))) {
+        await existing.session.enableDomains(DEVTOOLS_DOMAINS)
+        existing.domains = [...existing.session.domains]
       }
       return existing
     }
@@ -199,6 +204,10 @@ export function createDevToolsController(options: DevToolsControllerOptions): De
       failureReason = error instanceof Error ? error.message : String(error)
       notify()
       throw error
+    }
+    if (revoked) {
+      await lease.release({ immediate: true })
+      throw new DevToolsError('devtools-unavailable', 'The developer-tools session was revoked.')
     }
     const context: TabContext = {
       tabId,
@@ -498,6 +507,9 @@ export function createDevToolsController(options: DevToolsControllerOptions): De
         objectGroup: 'dsh-devtools',
       })
     } catch (error: unknown) {
+      if (error instanceof DevToolsError && (error.code === 'devtools-detached' || error.code === 'devtools-timeout')) {
+        throw error
+      }
       const detail = error instanceof Error ? error.message : String(error)
       return `Evaluation failed:\n${detail}`
     }
@@ -611,8 +623,12 @@ export function createDevToolsController(options: DevToolsControllerOptions): De
     try {
       raw = (await context.session.send(command, { requestId: entry.requestId })) as typeof raw
     } catch (error: unknown) {
+      if (error instanceof DevToolsError && (error.code === 'devtools-detached' || error.code === 'devtools-timeout')) {
+        throw error
+      }
       const detail = error instanceof Error ? error.message : String(error)
-      throw new Error(
+      throw new DevToolsError(
+        'devtools-command-failed',
         kind === 'request'
           ? `This request has no captured payload (${detail}).`
           : `The response body is no longer available (${detail}). Chrome only keeps bodies for requests it buffered while the debugger was attached.`,

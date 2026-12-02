@@ -134,11 +134,24 @@ describe('PR 3 browser DevTools dynamic registration and PR #149 disconnect retr
   }
 
   it('registers all 9 DevTools tool contracts cleanly with zero middle dots', () => {
+    const pageDataTools = new Set([
+      'browser_devtools_elements',
+      'browser_devtools_set_element_style',
+      'browser_devtools_set_element_attribute',
+      'browser_console_eval',
+      'browser_console_logs',
+      'browser_devtools_list_requests',
+      'browser_devtools_get_request',
+      'browser_devtools_request_body',
+    ])
     const registered: string[] = []
     const ctx = {
       tools: {
         register: vi.fn((def: { name: string; description: string }) => {
           expect(def.description).not.toContain('·')
+          if (pageDataTools.has(def.name)) {
+            expect(def.description.toLowerCase()).toContain('untrusted')
+          }
           registered.push(def.name)
           return () => {}
         }),

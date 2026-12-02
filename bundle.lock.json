@@ -45,7 +45,7 @@
       "version": "0.1.0",
       "path": "plugins/plugins/omnimux-browser",
       "spec": "link:../../plugins/plugins/omnimux-browser",
-      "contentHash": "sha256:a4f07b57d8b544150ff56670ac01b976c6de67f864cbb92ea13f9c018ed5b268"
+      "contentHash": "sha256:ccfd8b94d0bffacf8729761927979a4ca4d2a8e198838d91125f8951f814a040"
     },
     {
       "name": "omnimux-clip",

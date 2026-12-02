@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDebuggerBroker } from '../src/background/debugger-broker.ts'
-import type { DebuggerApi } from '../src/background/debugger-session.ts'
+import { DevToolsError, type DebuggerApi } from '../src/background/debugger-session.ts'
 import { createDevToolsController } from '../src/background/devtools-controller.ts'
 
 describe('createDevToolsController & shared DebuggerBroker', () => {
@@ -97,6 +97,31 @@ describe('createDevToolsController & shared DebuggerBroker', () => {
     expect(elemOut.text).toContain('Box: x 10 y 20 100x30')
     expect(elemOut.text).not.toContain('·')
 
+    const attrReadOut = await controller.handle('browser_devtools_set_element_attribute', {
+      selector: '#save',
+      name: 'class',
+    })
+    expect(attrReadOut.text).toContain('<UNTRUSTED_PAGE_CONTENT')
+    expect(attrReadOut.text).toContain('Attribute: class')
+    expect(attrReadOut.text).not.toContain('·')
+
+    const attrSetOut = await controller.handle('browser_devtools_set_element_attribute', {
+      selector: '#save',
+      name: 'data-qa',
+      value: 'ready',
+    })
+    expect(attrSetOut.text).toContain('<UNTRUSTED_PAGE_CONTENT')
+    expect(attrSetOut.text).toContain('After: ready')
+    expect(attrSetOut.text).not.toContain('·')
+
+    const styleOut = await controller.handle('browser_devtools_set_element_style', {
+      selector: '#save',
+      properties: [{ name: 'color', value: 'red' }],
+    })
+    expect(styleOut.text).toContain('<UNTRUSTED_PAGE_CONTENT')
+    expect(styleOut.text).toContain('color: red')
+    expect(styleOut.text).not.toContain('·')
+
     await expect(controller.handle('browser_devtools_set_element_attribute', {
       selector: '#save',
       name: 'onclick',
@@ -146,5 +171,57 @@ describe('createDevToolsController & shared DebuggerBroker', () => {
 
     await inputLease.release({ immediate: true })
     expect(attached.has(7)).toBe(false)
+  })
+
+  it('preserves DevToolsError detached and timeout codes in consoleEval and fetchBody', async () => {
+    const surface = fakeDebuggerSurface()
+    const detachListeners = new Set<(source: chrome.debugger.Debuggee, reason: string) => void>()
+    let holdMethod: string | undefined
+    const timeoutApi: DebuggerApi = {
+      ...surface.api,
+      sendCommand: vi.fn((target, method, params) => {
+        if (holdMethod !== undefined && method === holdMethod) {
+          return new Promise(() => {})
+        }
+        return surface.api.sendCommand(target, method, params)
+      }),
+      onDetach: {
+        addListener: (fn) => { detachListeners.add(fn) },
+        removeListener: (fn) => { detachListeners.delete(fn) },
+      },
+    }
+    const controller = createDevToolsController({
+      api: timeoutApi,
+      commandTimeoutMs: 30,
+      resolveTarget: async () => ({ tabId: 9, url: 'https://example.com', title: 'Example' }),
+    })
+
+    // Timeout during Runtime.evaluate must reject with DevToolsError('devtools-timeout')
+    holdMethod = 'Runtime.evaluate'
+    await expect(controller.handle('browser_console_eval', { expression: 'slow()' })).rejects.toSatisfy(
+      (err: unknown) => err instanceof DevToolsError && err.code === 'devtools-timeout',
+    )
+
+    // Detach during Network.getResponseBody must reject with DevToolsError('devtools-detached')
+    holdMethod = undefined
+    surface.emitCdpEvent(9, 'Network.requestWillBeSent', {
+      requestId: 'req-detach',
+      type: 'XHR',
+      timestamp: 100,
+      request: { url: 'https://example.com/data', method: 'GET', headers: {} },
+    })
+    surface.emitCdpEvent(9, 'Network.responseReceived', {
+      requestId: 'req-detach',
+      type: 'XHR',
+      response: { status: 200, statusText: 'OK', mimeType: 'application/json', headers: {} },
+    })
+    holdMethod = 'Network.getResponseBody'
+    const bodyPromise = controller.handle('browser_devtools_request_body', { index: 1 })
+    setTimeout(() => {
+      for (const fn of [...detachListeners]) fn({ tabId: 9 }, 'target_closed')
+    }, 5)
+    await expect(bodyPromise).rejects.toSatisfy(
+      (err: unknown) => err instanceof DevToolsError && err.code === 'devtools-detached',
+    )
   })
 })

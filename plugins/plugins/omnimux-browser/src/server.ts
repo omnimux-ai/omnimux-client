@@ -446,6 +446,7 @@ export class BridgeServer {
         this.promote(ws, remoteAddress, frame.caps)
         return
       }
+      if (this.current?.ws !== ws) return
       this.handleReadyFrame(frame)
     }
     const onClose = (): void => {

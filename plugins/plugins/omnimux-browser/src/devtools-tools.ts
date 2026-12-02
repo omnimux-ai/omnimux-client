@@ -132,7 +132,7 @@ export function defineDevTools(call: DevToolsCall, options: BrowserDevToolsOptio
 
   const setElementStyle = (): ToolDefinition => defineTool({
     name: 'browser_devtools_set_element_style',
-    description: `Change CSS on a page element for live debugging: edit the inline style, or edit the first matching stylesheet rule. ${LOCATOR_NOTE} ${APPROVAL_NOTE}`,
+    description: `Change CSS on a page element for live debugging: edit the inline style, or edit the first matching stylesheet rule. ${LOCATOR_NOTE} ${APPROVAL_NOTE} ${UNTRUSTED_CONTENT_WARNING}`,
     parameters: {
       selector: SELECTOR_PARAMETER,
       index: INDEX_PARAMETER,
@@ -164,7 +164,7 @@ export function defineDevTools(call: DevToolsCall, options: BrowserDevToolsOptio
 
   const setElementAttribute = (): ToolDefinition => defineTool({
     name: 'browser_devtools_set_element_attribute',
-    description: `Read, set, or remove one attribute on a page element. ${LOCATOR_NOTE} ${APPROVAL_NOTE}`,
+    description: `Read, set, or remove one attribute on a page element. ${LOCATOR_NOTE} ${APPROVAL_NOTE} ${UNTRUSTED_CONTENT_WARNING}`,
     parameters: {
       selector: SELECTOR_PARAMETER,
       index: INDEX_PARAMETER,

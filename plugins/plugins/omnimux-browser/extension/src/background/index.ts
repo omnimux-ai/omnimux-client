@@ -450,6 +450,8 @@ async function loadSettings(): Promise<Settings> {
   return loaded
 }
 
+let panelSettingsQueue: Promise<void> = Promise.resolve()
+
 async function persistSettings(next: Partial<Settings>): Promise<void> {
   // Merge on top of the loaded settings, never on top of the defaults: a cold
   // boot where loadSettings() is still in flight must not let this write be
@@ -2892,7 +2894,7 @@ chrome.runtime.onConnect.addListener((port) => {
       case 'settings': {
         const settingsMsg = message as { id?: unknown; settings: Partial<Settings> }
         const requestId = typeof settingsMsg.id === 'string' ? settingsMsg.id : undefined
-        void settingsReady.then(async () => {
+        panelSettingsQueue = panelSettingsQueue.then(() => settingsReady).then(async () => {
           try {
             const previousConnection = { bridgeUrl: settings.bridgeUrl, token: settings.token }
             const previousDevTools = settings.devtoolsEnabled
@@ -2914,7 +2916,7 @@ chrome.runtime.onConnect.addListener((port) => {
             if (connectionChanged) {
               resetEvictedBridge()
               await startBridge()
-            } else if (devToolsChanged && bridge?.connected === true) {
+            } else if (devToolsChanged && bridge !== null && bridge.localTarget !== null) {
               bridge.sendCapsUpdate(buildClientBridgeCaps())
             }
             broadcastStatus()
@@ -2932,7 +2934,7 @@ chrome.runtime.onConnect.addListener((port) => {
               })
             } catch { /* port closed */ }
           }
-        })
+        }).catch(() => {})
         break
       }
       case 'panel.window': {

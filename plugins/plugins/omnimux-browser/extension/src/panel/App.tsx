@@ -4164,7 +4164,10 @@ export function App(): React.JSX.Element {
               onChange={(event) => {
                 const enabled = event.target.checked
                 setSettings((current) => ({ ...current, devtoolsEnabled: enabled }))
-                void api.updateSettings({ devtoolsEnabled: enabled }).catch(() => {})
+                void api.updateSettings({ devtoolsEnabled: enabled }).catch((cause: unknown) => {
+                  setSettings((current) => ({ ...current, devtoolsEnabled: !enabled }))
+                  setSettingsSave({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) })
+                })
               }}
             />
             <span className="setting-toggle-control" aria-hidden="true"><span /></span>
