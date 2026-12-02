@@ -13,15 +13,124 @@ export class BotError extends Error {
 
 const id = z.string().min(1).max(160).regex(/^[a-zA-Z0-9_.-]+$/u)
 const requestId = z.string().min(1).max(160).regex(/^[a-zA-Z0-9_.:-]+$/u)
-const logicalAddress = z.string().max(171).regex(/^(foreground|task):[a-zA-Z0-9_.-]+$/u)
+const logicalAddress = z.string().max(171).regex(/^(foreground|task|room):[a-zA-Z0-9_.:-]+$/u)
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/u)
 const label = z.string().trim().min(1).max(120)
   .regex(/^[^\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]+$/u)
 const text = z.string().max(16_000).refine(value => value.trim() !== '')
-const action = z.enum(['createBot', 'createTask', 'nextPart', 'finishTask', 'send'])
+const longText = z.string().max(32_000)
+const dirPath = z.string().trim().min(1).max(4096)
+const nullableDirPath = z.union([z.string().max(4096), z.null()])
+const optionalLabel = z.union([z.string().max(120), z.null()])
+
+const action = z.enum([
+  'createBot', 'updateBot', 'deleteBot', 'setMain', 'stopBot',
+  'saveSection', 'deleteSection', 'reorderSections', 'setFlags',
+  'createTask', 'nextPart', 'finishTask', 'send',
+])
 const taskTarget = { requestId, botId: id, taskId: id, expectedSessionId: id }
+
+const avatarSchema = z.strictObject({
+  shape: z.string().max(64).optional(),
+  image: z.string().max(240_000).optional(),
+})
+
 const input = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('createBot'), requestId, name: label, workspaceId: id }),
+  z.strictObject({
+    action: z.literal('createBot'),
+    requestId,
+    name: label,
+    workspaceId: id.optional(),
+    workDir: nullableDirPath.optional(),
+    role: z.string().max(40).optional(),
+    instructions: longText.optional(),
+    color: z.string().max(32).optional(),
+    avatar: z.union([avatarSchema, z.null()]).optional(),
+    model: z.union([z.string().max(200), z.null()]).optional(),
+    effort: z.union([z.string().max(40), z.null()]).optional(),
+    agentPreset: z.union([z.string().max(160), z.null()]).optional(),
+    permission: z.string().max(64).optional(),
+    extraDirs: z.array(dirPath).max(8).optional(),
+    sectionId: z.union([id, z.null()]).optional(),
+    section: optionalLabel.optional(),
+    main: z.boolean().optional(),
+    brief: z.string().max(16_000).optional(),
+    pickModel: z.boolean().optional(),
+    private: z.boolean().optional(),
+    createdBy: z.union([z.string().max(160), z.null()]).optional(),
+  }).refine(data => data.workspaceId !== undefined || data.workDir !== undefined, {
+    message: 'createBot requires workspaceId or workDir.',
+  }),
+  z.strictObject({
+    action: z.literal('updateBot'),
+    requestId,
+    botId: id,
+    name: label.optional(),
+    role: z.string().max(40).optional(),
+    instructions: longText.optional(),
+    color: z.union([z.string().max(32), z.null()]).optional(),
+    avatar: z.union([avatarSchema, z.null()]).optional(),
+    model: z.union([z.string().max(200), z.null()]).optional(),
+    effort: z.union([z.string().max(40), z.null()]).optional(),
+    agentPreset: z.union([z.string().max(160), z.null()]).optional(),
+    permission: z.union([z.string().max(64), z.null()]).optional(),
+    workDir: nullableDirPath.optional(),
+    extraDirs: z.array(dirPath).max(8).optional(),
+    sectionId: z.union([id, z.literal(''), z.null()]).optional(),
+    section: optionalLabel.optional(),
+    private: z.boolean().optional(),
+    pinned: z.boolean().optional(),
+    hidden: z.boolean().optional(),
+  }),
+  z.strictObject({
+    action: z.literal('deleteBot'),
+    requestId,
+    botId: id,
+  }),
+  z.strictObject({
+    action: z.literal('setMain'),
+    requestId,
+    botId: id,
+    main: z.boolean(),
+    primary: z.boolean().optional(),
+    replace: id.optional(),
+  }),
+  z.strictObject({
+    action: z.literal('stopBot'),
+    requestId,
+    botId: z.string().trim().min(1).max(160),
+    taskId: id.optional(),
+    reason: z.string().max(2000).optional(),
+  }),
+  z.strictObject({
+    action: z.literal('saveSection'),
+    requestId,
+    id: id.optional(),
+    name: label.optional(),
+    collapsed: z.boolean().optional(),
+    color: z.union([z.string().max(32), z.null()]).optional(),
+    items: z.array(id).optional(),
+    add: z.array(id).optional(),
+    remove: z.array(id).optional(),
+  }),
+  z.strictObject({
+    action: z.literal('deleteSection'),
+    requestId,
+    id,
+  }),
+  z.strictObject({
+    action: z.literal('reorderSections'),
+    requestId,
+    ids: z.array(id),
+  }),
+  z.strictObject({
+    action: z.literal('setFlags'),
+    requestId,
+    botId: id,
+    pinned: z.boolean().optional(),
+    hidden: z.boolean().optional(),
+    sectionId: z.union([id, z.literal(''), z.null()]).optional(),
+  }),
   z.strictObject({ action: z.literal('createTask'), requestId, botId: id, title: label, brief: text.optional() }),
   z.strictObject({ action: z.literal('nextPart'), ...taskTarget }),
   z.strictObject({ action: z.literal('finishTask'), ...taskTarget }),
@@ -34,9 +143,75 @@ const segment = z.strictObject({ sessionId: id, endedAt: z.number().int().nonneg
 const task = z.strictObject({
   id, title: label, sessionId: id, status: z.enum(['waiting_work', 'done']), segments: z.array(segment),
   updatedAt: z.number().int().nonnegative().optional(),
+  workDir: z.string().min(1).nullable().optional(),
 })
 const bot = z.strictObject({
-  id, name: label, workspaceId: id, sessionId: id, tasks: z.array(task), segments: z.array(segment),
+  id,
+  name: label,
+  workspaceId: id.optional(),
+  workDir: z.string().min(1).optional(),
+  sessionId: id,
+  tasks: z.array(task),
+  segments: z.array(segment),
+  role: z.string().max(40).optional(),
+  instructions: longText.optional(),
+  color: z.string().max(32).optional(),
+  avatar: avatarSchema.optional(),
+  model: z.string().max(200).optional(),
+  appliedModel: z.string().max(200).optional(),
+  effort: z.string().max(40).optional(),
+  appliedEffort: z.string().max(40).optional(),
+  agentPreset: z.string().max(160).optional(),
+  agentPresetDefault: z.boolean().optional(),
+  permission: z.string().max(64).optional(),
+  extraDirs: z.array(z.string().min(1)).max(8).optional(),
+  sectionId: z.union([id, z.null()]).optional(),
+  private: z.boolean().optional(),
+  createdBy: z.union([z.string().max(160), z.null()]).optional(),
+  createdAt: z.number().int().nonnegative().optional(),
+  kickoff: z.record(z.string(), z.unknown()).optional(),
+  retiredTaskSessions: z.array(id).optional(),
+  pinned: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+  capabilities: z.array(z.string()).optional(),
+  packs: z.array(z.string()).optional(),
+})
+const section = z.strictObject({
+  id,
+  name: label,
+  order: z.number().int().nonnegative().optional(),
+  collapsed: z.boolean().optional(),
+  color: z.string().max(32).optional(),
+})
+const room = z.strictObject({
+  id,
+  name: label,
+  sessionId: id.optional(),
+  parts: z.array(segment).optional(),
+  members: z.array(id).optional(),
+  admin: z.union([id, z.null()]).optional(),
+  mode: z.enum(['everyone', 'admin']).optional(),
+  notice: z.string().max(2000).optional(),
+  workDir: z.string().min(1).optional(),
+  extraDirs: z.array(z.string().min(1)).max(8).optional(),
+  permission: z.string().max(64).optional(),
+  sectionId: z.union([id, z.null()]).optional(),
+  sessions: z.record(id, id).optional(),
+  segments: z.record(id, z.array(segment)).optional(),
+  named: z.boolean().optional(),
+  createdAt: z.number().int().nonnegative().optional(),
+  createdBy: z.union([z.string().max(160), z.null()]).optional(),
+  pinned: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+})
+const privateArchive = z.strictObject({
+  id,
+  name: label,
+  workDir: z.string().min(1).optional(),
+  archivePath: z.string().min(1).optional(),
+  extraDirs: z.array(z.string().min(1)).optional(),
+  sessionIds: z.array(id).optional(),
+  archivedAt: z.number().int().nonnegative().optional(),
 })
 const operation = z.strictObject({
   action, fingerprint, botId: id, taskId: id.optional(), logicalAddress, sessionId: id,
@@ -46,15 +221,80 @@ const state = z.strictObject({
   revision: z.number().int().nonnegative(),
   bots: z.record(id, bot),
   operations: z.record(fingerprint, operation),
+  mainBotIds: z.array(id).optional(),
+  sections: z.array(section).optional(),
+  rooms: z.record(id, room).optional(),
+  privateArchives: z.array(privateArchive).optional(),
+  localAgents: z.record(z.string(), z.unknown()).optional(),
+  prefs: z.record(z.string(), z.unknown()).optional(),
+  sessionModelSelections: z.record(z.string(), z.unknown()).optional(),
+  approvalPolicies: z.record(z.string(), z.string()).optional(),
 })
+
+export const INITIAL_STATE = {
+  revision: 0,
+  bots: {},
+  operations: {},
+  mainBotIds: [],
+  sections: [],
+  rooms: {},
+  privateArchives: [],
+  localAgents: {},
+  prefs: {},
+  sessionModelSelections: {},
+}
 
 export const botDomain = defineDomain({
   name: 'omnimux_bots',
-  version: 1,
+  version: 2,
+  compatibleVersions: [1],
   layout: 'single',
-  global: { schema: state, initial: { revision: 0, bots: {}, operations: {} } },
+  global: { schema: state, initial: INITIAL_STATE },
   tables: {},
 })
+
+/**
+ * Normalize a persisted v1 (or partially upgraded) state record into v2 shape.
+ * Auto-promotes the 1st existing non-private Bot to `mainBotIds` if `mainBotIds === undefined`.
+ */
+export function migrateStateV1ToV2(rawState, { resolveWorkspacePath } = {}) {
+  const next = structuredClone(rawState ?? INITIAL_STATE)
+  const bots = next.bots && typeof next.bots === 'object' ? next.bots : {}
+  const wasV1 = !Array.isArray(next.mainBotIds)
+
+  if (wasV1) {
+    const nonPrivate = Object.values(bots)
+      .filter(entry => entry && entry.private !== true)
+      .sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0))
+    next.mainBotIds = nonPrivate.length > 0 ? [nonPrivate[0].id] : []
+  } else {
+    next.mainBotIds = next.mainBotIds.filter(botId => bots[botId] && bots[botId].private !== true)
+    if (next.mainBotIds.length === 0) {
+      const fallback = Object.values(bots).find(entry => entry && entry.private !== true)
+      if (fallback) next.mainBotIds = [fallback.id]
+    }
+  }
+
+  next.sections ??= []
+  next.rooms ??= {}
+  next.privateArchives ??= []
+  next.localAgents ??= {}
+  next.prefs ??= {}
+  next.sessionModelSelections ??= {}
+
+  if (wasV1 && typeof resolveWorkspacePath === 'function') {
+    for (const entry of Object.values(bots)) {
+      if (entry && entry.workDir === undefined && typeof entry.workspaceId === 'string') {
+        const path = resolveWorkspacePath(entry.workspaceId)
+        if (typeof path === 'string' && path.trim() !== '') {
+          entry.workDir = path
+        }
+      }
+    }
+  }
+
+  return next
+}
 
 export function parseInput(value) {
   const parsed = input.safeParse(value)
@@ -66,43 +306,63 @@ export function hash(value) {
   return createHash('sha256').update(value).digest('hex')
 }
 
-export function findBot(state, botId) {
-  if (Object.hasOwn(state.bots, botId)) return state.bots[botId]
+export function findBot(stateObj, botId) {
+  if (Object.hasOwn(stateObj.bots, botId)) return stateObj.bots[botId]
   throw new BotError('not-found', 'Bot not found.')
 }
 
 /** Project ownership once per persisted write. A provisioning Session is owned before its native row exists. */
-export function indexSessions(state) {
+export function indexSessions(stateObj) {
   const owned = new Map()
   const taskIds = new Set()
   const add = (sessionId, owner) => {
     if (owned.has(sessionId)) throw new BotError('unavailable', 'Conflicting Bot session ownership.')
     owned.set(sessionId, owner)
   }
-  for (const [botId, bot] of Object.entries(state.bots)) {
-    if (botId !== bot.id) throw new BotError('unavailable', 'Conflicting Bot identity.')
-    add(bot.sessionId, { bot, foreground: true })
-    for (const { sessionId } of bot.segments) add(sessionId, { bot, blocked: true })
-    for (const task of bot.tasks) {
-      if (taskIds.has(task.id)) throw new BotError('unavailable', 'Conflicting Bot task identity.')
-      taskIds.add(task.id)
-      const parts = taskSessionIds(task)
-      if (parts.length !== task.segments.length + 1) {
+  for (const [botId, entry] of Object.entries(stateObj.bots)) {
+    if (botId !== entry.id) throw new BotError('unavailable', 'Conflicting Bot identity.')
+    add(entry.sessionId, { bot: entry, foreground: true })
+    for (const { sessionId } of entry.segments) add(sessionId, { bot: entry, blocked: true })
+    for (const t of entry.tasks) {
+      if (taskIds.has(t.id)) throw new BotError('unavailable', 'Conflicting Bot task identity.')
+      taskIds.add(t.id)
+      const parts = taskSessionIds(t)
+      if (parts.length !== t.segments.length + 1) {
         throw new BotError('unavailable', 'Conflicting Bot task session ownership.')
       }
       for (const sessionId of parts) {
-        add(sessionId, { bot, task, blocked: task.status === 'done' || sessionId !== task.sessionId })
+        add(sessionId, { bot: entry, task: t, blocked: t.status === 'done' || sessionId !== t.sessionId })
+      }
+    }
+    for (const retiredId of entry.retiredTaskSessions ?? []) {
+      add(retiredId, { bot: entry, retiredTask: true, blocked: true })
+    }
+  }
+  for (const [roomId, r] of Object.entries(stateObj.rooms ?? {})) {
+    if (roomId !== r.id) throw new BotError('unavailable', 'Conflicting group room identity.')
+    if (r.sessionId) add(r.sessionId, { room: r, relay: true, blocked: false })
+    for (const { sessionId } of r.parts ?? []) {
+      add(sessionId, { room: r, relay: true, blocked: true })
+    }
+    for (const [memberBotId, sessionId] of Object.entries(r.sessions ?? {})) {
+      const memberBot = stateObj.bots[memberBotId]
+      add(sessionId, { ...(memberBot ? { bot: memberBot } : {}), room: r, groupMember: true, botId: memberBotId, blocked: false })
+    }
+    for (const [memberBotId, segs] of Object.entries(r.segments ?? {})) {
+      const memberBot = stateObj.bots[memberBotId]
+      for (const { sessionId } of segs ?? []) {
+        add(sessionId, { ...(memberBot ? { bot: memberBot } : {}), room: r, groupMember: true, botId: memberBotId, blocked: true })
       }
     }
   }
-  for (const entry of Object.values(state.operations)) {
+  for (const entry of Object.values(stateObj.operations)) {
     if (entry.stage === 'provisioning' || entry.stage === 'invalidated') {
       add(entry.sessionId, { blocked: true })
       continue
     }
     const owner = owned.get(entry.sessionId)
-    const address = owner?.task ? taskAddress(owner.task.id) : foregroundAddress(owner?.bot.id)
-    if (owner?.bot.id !== entry.botId || entry.logicalAddress !== address
+    const address = owner?.task ? taskAddress(owner.task.id) : foregroundAddress(owner?.bot?.id)
+    if (owner?.bot?.id !== entry.botId || entry.logicalAddress !== address
       || (entry.taskId !== undefined && owner.task?.id !== entry.taskId)) {
       throw new BotError('unavailable', 'Conflicting Bot operation ownership.')
     }

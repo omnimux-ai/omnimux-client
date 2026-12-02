@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-02T13:33:43.006Z",
+  "updatedAt": "2026-12-02T14:25:49.539Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 18,
-      "totalTools": 157,
+      "totalTools": 162,
       "totalSeams": 14
     }
   },
@@ -356,6 +356,41 @@
             "summary": "从当前 Bot 的主对话新建任务并发送任务说明",
             "category": "bot",
             "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_list",
+            "summary": "查看团队 Bot 列表、实时状态、侧栏分组与可见群聊",
+            "category": "bot",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_create",
+            "summary": "仅主 Bot 可用：新建专家 Bot 并配置角色、指令与目录",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_update",
+            "summary": "修改自己或（主 Bot）非隐私 Bot 的名称、角色、模型与目录",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_stop",
+            "summary": "仅主 Bot 可用：立即中止目标非隐私 Bot 的当前回合或后台任务",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_list_models",
+            "summary": "查询可用于 Bot 的模型清单、本地 CLI 引擎与思考强度",
+            "category": "bot",
+            "isWriteOperation": false,
             "requiresAuth": true
           }
         ],

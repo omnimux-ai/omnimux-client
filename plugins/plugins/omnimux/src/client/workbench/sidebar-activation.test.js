@@ -12,6 +12,7 @@ import { CONVERSATION_COLLAPSED_ATTR } from '../conversation-collapse.js'
 import { bindWorkbenchDeps, resetWorkbenchHostAdapter } from './host-adapter.js'
 import {
   FIXED_RAIL_PINNED_TABS,
+  HOME_SCOPED_MAIN_PANELS,
   IDLE_VERDICT,
   PRODUCT_STAGE_TO_RAIL_ID,
   RAIL_TAB_IDS,
@@ -440,6 +441,30 @@ test('resolveFixedRailState maps Home, Split, Product Stage, Official Panel, and
     pinnedRailId: 'panel:schedules',
     view: 'business',
     activeMoreItemId: 'schedules',
+    isSplit: false,
+  })
+
+  assert.equal(HOME_SCOPED_MAIN_PANELS.has('omnimux-bots:room'), true)
+  const botRoomState = resolveFixedRailState({
+    officialPanelId: 'omnimux-bots:room',
+    verdict: { winner: 'none', reason: 'idle' },
+    signals: { conversationVisible: false },
+  })
+  assert.deepEqual(botRoomState, {
+    railId: 'home',
+    view: 'home',
+    activeMoreItemId: null,
+    isSplit: false,
+  })
+
+  const botRoomActiveTabState = resolveFixedRailState({
+    verdict: { winner: 'none', reason: 'tab-has-no-rail-row' },
+    signals: { panelExpanded: true, conversationVisible: false, activeTabKey: 'omnimux-bots:room' },
+  })
+  assert.deepEqual(botRoomActiveTabState, {
+    railId: 'home',
+    view: 'home',
+    activeMoreItemId: null,
     isSplit: false,
   })
 })

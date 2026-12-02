@@ -20,6 +20,7 @@ export async function apply(ctx) {
     snapshot: runtime.snapshot,
     subscribe: runtime.subscribe,
     run: runtime.run,
+    handleHttpRequest: runtime.handleHttpRequest,
   })
   ctx.effect(() => withdraw, 'omnimux-bots: domain service')
 }

@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { join, resolve, sep } from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright'
 import { OMNIMUX_PRODUCT_BUNDLES } from '../../src/profiles.ts'
 import {
@@ -43,6 +43,7 @@ export interface GoldenElectronSession {
   dismissPreviewNoticeIfPresent(timeoutMs?: number): Promise<boolean>
   assertAllProductBundlesPresent(): Promise<string[]>
   captureFailureArtifacts(label: string): Promise<string>
+  killSigkill(options?: { skipOracleAssert?: boolean }): Promise<void>
   close(options?: {
     skipOracleAssert?: boolean
     skipDiagnosticsAssert?: boolean
@@ -83,7 +84,7 @@ function readExpectedTiers(): string[] {
   return [...expected].sort()
 }
 
-function findProfilePackageJsons(rootDirs: readonly string[]): string[] {
+export function findProfilePackageJsons(rootDirs: readonly string[]): string[] {
   const matches: string[] = []
   const visit = (dir: string, depth: number) => {
     if (depth > 4 || !existsSync(dir)) return
@@ -134,7 +135,7 @@ function listPosixProcesses(): Array<{ pid: number; ppid: number; command: strin
   }
 }
 
-function collectDescendantPids(rootPid: number): number[] {
+export function collectDescendantPids(rootPid: number): number[] {
   const rows = listPosixProcesses()
   const childrenByParent = new Map<number, number[]>()
   for (const row of rows) {
@@ -156,7 +157,7 @@ function collectDescendantPids(rootPid: number): number[] {
   return [...seen]
 }
 
-function isPidAlive(pid: number): boolean {
+export function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
@@ -165,7 +166,7 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-async function waitForProcessesToExit(
+export async function waitForProcessesToExit(
   trackedPids: readonly number[],
   sandboxRoot: string,
   timeoutMs = 5_000,
@@ -223,8 +224,11 @@ export function createGoldenSandbox(name: string, options: { initialPreferences?
 
   const configDir = join(homeDir, '.config')
   const documentsDir = join(homeDir, 'Documents')
+  const localShareDir = join(homeDir, '.local', 'share')
+  const cacheDir = join(homeDir, '.cache')
+  const macAppSupportDir = join(homeDir, 'Library', 'Application Support')
 
-  for (const dir of [homeDir, configDir, documentsDir, dshHome, desktopNextHome, tmpDir]) {
+  for (const dir of [homeDir, configDir, documentsDir, localShareDir, cacheDir, macAppSupportDir, dshHome, desktopNextHome, tmpDir]) {
     mkdirSync(dir, { recursive: true })
   }
 
@@ -233,7 +237,7 @@ export function createGoldenSandbox(name: string, options: { initialPreferences?
   const prefs = { port: 0, ...(options.initialPreferences ?? {}) }
   writeFileSync(join(desktopNextHome, 'desktop-preferences.json'), JSON.stringify(prefs, null, 2), 'utf8')
 
-  return {
+  const sandbox: GoldenSandbox = {
     name,
     rootDir,
     homeDir,
@@ -244,17 +248,38 @@ export function createGoldenSandbox(name: string, options: { initialPreferences?
       await removeWithRetry(rootDir)
     },
   }
+  assertSandboxIsolation(sandbox)
+  return sandbox
 }
 
-export async function launchGoldenElectron(
-  sandbox: GoldenSandbox,
-  options: LaunchGoldenOptions = {},
-): Promise<GoldenElectronSession> {
-  const executablePath = resolveElectronExecutable()
-  const mainEntry = getMainEntryPath()
-  const launchTimeoutMs = options.launchTimeoutMs ?? 45_000
-  const readyTimeoutMs = options.readyTimeoutMs ?? 45_000
+function isWithinDir(candidate: string, parent: string): boolean {
+  const c = resolve(candidate)
+  const p = resolve(parent)
+  return c === p || c.startsWith(p.endsWith(sep) ? p : `${p}${sep}`)
+}
 
+export function assertSandboxIsolation(sandbox: GoldenSandbox): void {
+  const realHome = homedir()
+  const prodDsh = join(realHome, '.omnimux')
+  const prodAppSupport = join(realHome, 'Library', 'Application Support', 'OmniMux')
+  for (const field of [sandbox.rootDir, sandbox.homeDir, sandbox.dshHome, sandbox.desktopNextHome, sandbox.tmpDir]) {
+    if (!isWithinDir(field, sandbox.rootDir)) {
+      throw new Error(`Sandbox path escaped rootDir: ${field}`)
+    }
+    if (isWithinDir(field, prodDsh) || isWithinDir(field, prodAppSupport)) {
+      throw new Error(`Refusing to run E2E sandbox inside host OmniMux data dir: ${field}`)
+    }
+  }
+  if (resolve(sandbox.homeDir) === resolve(realHome)) {
+    throw new Error('Refusing to run E2E sandbox with real user HOME')
+  }
+}
+
+export function buildIsolatedSandboxEnv(
+  sandbox: GoldenSandbox,
+  options: { gatewayBaseUrl?: string; env?: Record<string, string | undefined> } = {},
+): Record<string, string> {
+  assertSandboxIsolation(sandbox)
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined) env[key] = value
@@ -284,6 +309,7 @@ export async function launchGoldenElectron(
     XDG_CACHE_HOME: join(sandbox.homeDir, '.cache'),
     DSH_HOME: sandbox.dshHome,
     DSH_DESKTOP_NEXT_HOME: sandbox.desktopNextHome,
+    DSH_DESKTOP_NEXT_LOCATION_ROOT: join(sandbox.rootDir, 'location-root'),
     DSH_TELEMETRY_DISABLED: '1',
     OMNIMUX_ANALYTICS_DISABLED: '1',
     NO_PROXY: '127.0.0.1,localhost,::1',
@@ -294,6 +320,25 @@ export async function launchGoldenElectron(
     if (value === undefined) delete env[key]
     else env[key] = value
   }
+  if (process.platform === 'linux' && env.OMNIMUX_E2E_LOCALE === 'en') {
+    env.LANG = 'en_US.UTF-8'
+  }
+  return env
+}
+
+export async function launchGoldenElectron(
+  sandbox: GoldenSandbox,
+  options: LaunchGoldenOptions = {},
+): Promise<GoldenElectronSession> {
+  const executablePath = resolveElectronExecutable()
+  const mainEntry = getMainEntryPath()
+  const launchTimeoutMs = options.launchTimeoutMs ?? 45_000
+  const readyTimeoutMs = options.readyTimeoutMs ?? 45_000
+
+  const env = buildIsolatedSandboxEnv(sandbox, {
+    gatewayBaseUrl: options.gatewayBaseUrl,
+    env: options.env,
+  })
 
   if (existsSync(LOCATION_OVERRIDE_RECORD)) {
     throw new Error(
@@ -305,6 +350,9 @@ export async function launchGoldenElectron(
 
   const launchArgs = [
     mainEntry,
+    ...(process.platform === 'darwin' && env.OMNIMUX_E2E_LOCALE === 'en'
+      ? ['-AppleLanguages', '(en)']
+      : []),
     ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
   ]
 
@@ -583,6 +631,42 @@ export async function launchGoldenElectron(
     }
   }
 
+  const killSigkill: GoldenElectronSession['killSigkill'] = async (killOptions = {}) => {
+    if (closed) return
+    closed = true
+
+    const trackedPids = mainPid ? collectDescendantPids(mainPid) : []
+    oracle.detach()
+    if (!killOptions.skipOracleAssert) {
+      oracle.assertClean(`golden session ${sandbox.name} (before SIGKILL)`)
+    }
+
+    for (const pid of trackedPids) {
+      if (isPidAlive(pid)) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          // Already dead.
+        }
+      }
+    }
+
+    try {
+      await Promise.race([
+        app.close(),
+        new Promise(resolveTimeout => setTimeout(resolveTimeout, 2_000)),
+      ])
+    } catch {
+      // Expected after SIGKILL.
+    }
+
+    rmSync(LAST_HOME_RECORD, { force: true })
+    const leftover = await waitForProcessesToExit(trackedPids, sandbox.rootDir, 8_000)
+    if (leftover.length > 0) {
+      throw new Error(`Orphan Electron/Host process(es) survived SIGKILL: ${leftover.join(', ')}`)
+    }
+  }
+
   return {
     sandbox,
     app,
@@ -595,6 +679,7 @@ export async function launchGoldenElectron(
     dismissPreviewNoticeIfPresent,
     assertAllProductBundlesPresent,
     captureFailureArtifacts,
+    killSigkill,
     close,
   }
 }

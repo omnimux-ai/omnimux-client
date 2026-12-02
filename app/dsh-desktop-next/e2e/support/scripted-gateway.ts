@@ -13,18 +13,35 @@ export interface RecordedGatewayRequest {
   bodyJson: unknown
 }
 
+export interface RecordedChatMessage {
+  role?: string
+  content?: unknown
+  tool_call_id?: string
+  tool_calls?: unknown[]
+  name?: string
+}
+
 export interface RecordedChatRequest {
   time: number
   model: string
   stream: boolean
-  messages: Array<{ role?: string; content?: unknown }>
+  messages: RecordedChatMessage[]
   lastUserText: string
+  tools?: unknown[]
+}
+
+export interface ScriptedToolCall {
+  id: string
+  name: string
+  arguments: string | Record<string, unknown>
 }
 
 export interface ChatScriptRule {
   id?: string
   match: string | RegExp | ((request: RecordedChatRequest) => boolean)
   chunks: readonly string[]
+  toolCalls?: readonly ScriptedToolCall[]
+  finishReason?: 'stop' | 'tool_calls'
   chunkDelayMs?: number
   holdAfterFirstChunk?: boolean
   nonStreamText?: string
@@ -89,7 +106,11 @@ function extractMessageText(content: unknown): string {
 }
 
 function stripSystemReminders(text: string): string {
-  return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/giu, '').trim()
+  return text
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/giu, '')
+    .replace(/<ui_context\b[^>]*>[\s\S]*?<\/ui_context>/giu, '')
+    .replace(/\[model changed:[^\]]*\]/giu, '')
+    .trim()
 }
 
 function extractLastUserText(messages: Array<{ role?: string; content?: unknown }>): string {
@@ -535,6 +556,12 @@ export class ScriptedGateway {
             created: 1_700_000_000,
             owned_by: 'scripted-gateway',
           },
+          {
+            id: 'gpt-5.6-sol',
+            object: 'model',
+            created: 1_700_000_000,
+            owned_by: 'scripted-gateway',
+          },
         ],
       })
       return
@@ -655,8 +682,9 @@ export class ScriptedGateway {
     const model = typeof body.model === 'string' && body.model.length > 0 ? body.model : 'gpt-6.1-sol'
     const stream = body.stream !== false
     const messages = Array.isArray(body.messages)
-      ? (body.messages as Array<{ role?: string; content?: unknown }>)
+      ? (body.messages as RecordedChatMessage[])
       : []
+    const tools = Array.isArray(body.tools) ? body.tools : undefined
     const lastUserText = extractLastUserText(messages)
 
     const chatRequest: RecordedChatRequest = {
@@ -665,6 +693,7 @@ export class ScriptedGateway {
       stream,
       messages,
       lastUserText,
+      ...(tools !== undefined ? { tools } : {}),
     }
     this.chatRequests.push(chatRequest)
     for (const waiter of [...this.chatWaiters]) {
@@ -708,15 +737,35 @@ export class ScriptedGateway {
       return
     }
 
-    const chunks = matchedRule.chunks.length > 0 ? matchedRule.chunks : ['']
+    const toolCalls = matchedRule.toolCalls ?? []
+    const chunks = matchedRule.chunks.length > 0 ? matchedRule.chunks : (toolCalls.length > 0 ? [] : [''])
+    const finishReason = matchedRule.finishReason ?? (toolCalls.length > 0 ? 'tool_calls' : 'stop')
     if (!stream) {
       const text = matchedRule.nonStreamText ?? chunks.join('')
+      const serializedToolCalls = toolCalls.map(tc => ({
+        id: tc.id,
+        type: 'function',
+        function: {
+          name: tc.name,
+          arguments: typeof tc.arguments === 'string' ? tc.arguments : JSON.stringify(tc.arguments),
+        },
+      }))
       sendJson(res, 200, {
         id: `chatcmpl-${String(Date.now())}`,
         object: 'chat.completion',
         created: Math.floor(Date.now() / 1000),
         model,
-        choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }],
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: text || (serializedToolCalls.length > 0 ? null : ''),
+              ...(serializedToolCalls.length > 0 ? { tool_calls: serializedToolCalls } : {}),
+            },
+            finish_reason: finishReason,
+          },
+        ],
         usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
       })
       return
@@ -728,6 +777,8 @@ export class ScriptedGateway {
       chunks,
       matchedRule.chunkDelayMs ?? 15,
       matchedRule.holdAfterFirstChunk ?? false,
+      toolCalls,
+      finishReason,
     )
   }
 
@@ -737,6 +788,8 @@ export class ScriptedGateway {
     chunks: readonly string[],
     chunkDelayMs: number,
     holdAfterFirstChunk: boolean,
+    toolCalls: readonly ScriptedToolCall[] = [],
+    finishReason: 'stop' | 'tool_calls' = 'stop',
   ): Promise<void> {
     const id = `chatcmpl-e2e-${String(Date.now())}`
     const created = Math.floor(Date.now() / 1000)
@@ -747,10 +800,12 @@ export class ScriptedGateway {
     })
     res.flushHeaders?.()
 
+    let sentAssistantRole = false
     for (let i = 0; i < chunks.length; i += 1) {
       if (res.writableEnded || res.destroyed) return
       const piece = chunks[i] ?? ''
-      const delta = i === 0 ? { role: 'assistant', content: piece } : { content: piece }
+      const delta = !sentAssistantRole ? { role: 'assistant', content: piece } : { content: piece }
+      sentAssistantRole = true
       res.write(`data: ${JSON.stringify({
         id,
         object: 'chat.completion.chunk',
@@ -763,7 +818,58 @@ export class ScriptedGateway {
         const gate = createDeferred()
         this.pendingHolds.push(gate)
         await gate.promise
-      } else if (i < chunks.length - 1 && chunkDelayMs > 0) {
+      } else if ((i < chunks.length - 1 || toolCalls.length > 0) && chunkDelayMs > 0) {
+        await new Promise(resolveDelay => setTimeout(resolveDelay, chunkDelayMs))
+      }
+    }
+
+    for (let idx = 0; idx < toolCalls.length; idx += 1) {
+      if (res.writableEnded || res.destroyed) return
+      const tc = toolCalls[idx]!
+      const argsJson = typeof tc.arguments === 'string' ? tc.arguments : JSON.stringify(tc.arguments)
+      const startDelta: Record<string, unknown> = {
+        ...(!sentAssistantRole ? { role: 'assistant' } : {}),
+        tool_calls: [{
+          index: idx,
+          id: tc.id,
+          type: 'function',
+          function: { name: tc.name, arguments: '' },
+        }],
+      }
+      sentAssistantRole = true
+      res.write(`data: ${JSON.stringify({
+        id,
+        object: 'chat.completion.chunk',
+        created,
+        model,
+        choices: [{ index: 0, delta: startDelta, finish_reason: null }],
+      })}\n\n`)
+
+      if (argsJson.length > 0) {
+        const midpoint = Math.floor(argsJson.length / 2)
+        const parts = midpoint > 0 ? [argsJson.slice(0, midpoint), argsJson.slice(midpoint)] : [argsJson]
+        for (const part of parts) {
+          if (res.writableEnded || res.destroyed) return
+          res.write(`data: ${JSON.stringify({
+            id,
+            object: 'chat.completion.chunk',
+            created,
+            model,
+            choices: [{
+              index: 0,
+              delta: {
+                tool_calls: [{
+                  index: idx,
+                  function: { arguments: part },
+                }],
+              },
+              finish_reason: null,
+            }],
+          })}\n\n`)
+        }
+      }
+
+      if (idx < toolCalls.length - 1 && chunkDelayMs > 0) {
         await new Promise(resolveDelay => setTimeout(resolveDelay, chunkDelayMs))
       }
     }
@@ -774,7 +880,7 @@ export class ScriptedGateway {
       object: 'chat.completion.chunk',
       created,
       model,
-      choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+      choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
       usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
     })}\n\n`)
     res.write('data: [DONE]\n\n')

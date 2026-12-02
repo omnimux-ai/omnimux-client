@@ -1,0 +1,322 @@
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { cleanExtraDirs, cleanWorkDir } from './folders.js'
+import { BotError } from './state.js'
+
+function hasForbiddenBotMutation(args) {
+  return args?.permission !== undefined
+    || args?.agentPreset !== undefined
+    || args?.agent_preset !== undefined
+    || args?.private !== undefined
+}
+
+export function mountBotTeamTools(ctx, {
+  getState,
+  ownerOf,
+  roster,
+  runtimeConfig,
+  extraFolders,
+  getTeamDir,
+  getDataRoots,
+} = {}) {
+  if (typeof ctx.tools?.register !== 'function') {
+    return { definitions: [], close() {} }
+  }
+
+  const resolveOwner = (agent) => {
+    const id = agent?.id ?? agent?.session?.id
+    if (!id) return undefined
+    const owner = ownerOf?.(id)
+    if (!owner || owner.blocked || !owner.bot) return undefined
+    const liveAgent = ctx.agents?.get?.(id)
+    if (liveAgent && liveAgent !== agent) return undefined
+    return owner
+  }
+
+  const isMainCaller = (agent) => {
+    const owner = resolveOwner(agent)
+    return Boolean(owner && roster.isMain(owner.bot.id))
+  }
+
+  const formatBotLine = (bot, selfId, state) => {
+    if (bot.private === true && bot.id !== selfId) {
+      return `- ${bot.name} (id: ${bot.id}${bot.role ? `, role: ${bot.role}` : ''}, private Bot, closed to other Bots)`
+    }
+    const secName = (state.sections ?? []).find(s => s.id === bot.sectionId)?.name
+    const model = bot.appliedModel ?? bot.model
+    const live = ctx.agents?.get?.(bot.sessionId)
+    const status = live?.status === 'running' ? 'running' : 'idle'
+    const tags = [
+      `id: ${bot.id}`,
+      bot.role ? `role: ${bot.role}` : '',
+      secName ? `section: "${secName}"` : '',
+      model ? `model: ${model}` : '',
+      bot.effort ? `effort: ${bot.effort}` : '',
+      bot.workDir ? `workDir: ${bot.workDir}` : '',
+      bot.extraDirs?.length ? `extraDirs: ${bot.extraDirs.join(', ')}` : '',
+      roster.isMain(bot.id) ? 'Main Bot' : '',
+      bot.private === true ? 'private' : '',
+      bot.id === selfId ? 'you' : `status: ${status}`,
+    ].filter(Boolean).join(', ')
+    const desc = bot.instructions ? ` — ${bot.instructions.split('\n')[0].slice(0, 100)}` : ''
+    return `- ${bot.name} (${tags})${desc}`
+  }
+
+  const listTool = defineTool({
+    name: 'omnimux_bot_list',
+    description: 'Inspect the team roster, current activity status, sections, and visible group chats.',
+    parameters: {
+      bot: { type: 'string', description: 'Optional Bot id or exact name to inspect.' },
+      include_hidden: { type: 'boolean', description: 'Include hidden Bots when true.' },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    async execute(args, exec) {
+      const owner = resolveOwner(exec?.agent)
+      if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_list.')
+      const state = getState()
+      const allBots = Object.values(state.bots ?? {})
+      if (allBots.length === 0) return 'No Bots yet.'
+
+      let filtered = allBots
+      if (typeof args?.bot === 'string' && args.bot.trim() !== '') {
+        const target = roster.resolveBotRef(args.bot.trim())
+        filtered = [target]
+      } else if (args?.include_hidden !== true) {
+        filtered = allBots.filter(b => b.hidden !== true || b.id === owner.bot.id || roster.isMain(b.id))
+      }
+
+      const lines = [
+        'Bots:',
+        ...filtered.map(b => formatBotLine(b, owner.bot.id, state)),
+      ]
+      const sections = state.sections ?? []
+      if (sections.length > 0) {
+        lines.push('', `Sections: ${sections.map(s => `"${s.name}" (${s.id})`).join(', ')}`)
+      }
+      const rooms = Object.values(state.rooms ?? {}).filter(
+        r => roster.isMain(owner.bot.id) || (r.members ?? []).includes(owner.bot.id),
+      )
+      lines.push('', rooms.length > 0
+        ? `Group chats:\n${rooms.map(r => `- "${r.name}" (id: ${r.id})`).join('\n')}`
+        : 'Group chats: none.')
+      return lines.join('\n')
+    },
+  })
+
+  const createTool = defineTool({
+    name: 'omnimux_bot_create',
+    description: 'Main Bot only. Hire a brand-new specialist Bot onto the team with its identity, instructions, brief, and directory.',
+    parameters: {
+      name: { type: 'string', required: true, description: 'Short display name for the new Bot.' },
+      role: { type: 'string', required: true, description: 'Two-to-four character role label.' },
+      instructions: { type: 'string', required: true, description: 'What this Bot is responsible for.' },
+      brief: { type: 'string', description: 'Optional initial context sent to the new Bot.' },
+      model: { type: 'string', description: 'Optional provider/model ref or model id.' },
+      effort: { type: 'string', description: 'Optional reasoning effort level.' },
+      work_dir: { type: 'string', description: 'Optional full path for the Bot working folder.' },
+      extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Optional list of up to 8 extra folders.' },
+      section_id: { type: 'string', description: 'Optional sidebar section id or name.' },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    async execute(args, exec) {
+      const owner = resolveOwner(exec?.agent)
+      if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_create.')
+      if (!roster.isMain(owner.bot.id)) {
+        throw new BotError('forbidden', 'Only a Main Bot can create new Bots.')
+      }
+      if (hasForbiddenBotMutation(args)) {
+        throw new BotError('forbidden', 'Only the user can configure permissions, agent presets, or privacy mode.')
+      }
+      const teamDir = getTeamDir?.()
+      const dataRoots = getDataRoots?.()
+      const workDir = typeof args?.work_dir === 'string' && args.work_dir.trim() !== ''
+        ? await cleanWorkDir(args.work_dir, { teamDir, dataRoots, requireExists: false })
+        : undefined
+      if (workDir) {
+        await extraFolders.approveFolder(exec, {
+          path: workDir,
+          who: { en: `the new Bot ${String(args.name ?? '').trim()}`, zh: `新 Bot ${String(args.name ?? '').trim()} ` },
+        })
+      }
+      const extraDirs = args?.extra_dirs !== undefined
+        ? await cleanExtraDirs(args.extra_dirs, { teamDir, dataRoots, requireExists: false })
+        : undefined
+      if (extraDirs?.length) {
+        await extraFolders.approveExtraDirs(exec, {
+          paths: extraDirs,
+          who: { en: `the new Bot ${String(args.name ?? '').trim()}`, zh: `新 Bot ${String(args.name ?? '').trim()} ` },
+        })
+      }
+      const bot = await roster.createBot({
+        name: args.name,
+        role: args.role,
+        instructions: args.instructions,
+        ...(args.brief !== undefined ? { brief: args.brief } : {}),
+        ...(args.model !== undefined ? { model: args.model } : {}),
+        ...(args.effort !== undefined ? { effort: args.effort } : {}),
+        ...(workDir !== undefined
+          ? { workDir }
+          : (owner.bot.workspaceId
+            ? { workspaceId: owner.bot.workspaceId }
+            : (owner.bot.workDir ? { workDir: owner.bot.workDir } : {}))),
+        ...(extraDirs !== undefined ? { extraDirs } : {}),
+        ...(args.section_id !== undefined ? { section: args.section_id } : {}),
+        createdBy: owner.bot.id,
+      }, { actor: owner.bot.id })
+      return `Created ${bot.name} (${bot.id})${bot.workDir ? ` working in ${bot.workDir}` : ''}.`
+    },
+  })
+
+  const updateTool = defineTool({
+    name: 'omnimux_bot_update',
+    description: 'Modify an existing Bot profile, prompt instructions, avatar color, model, effort, folders, or section. Self-edit or Main Bot.',
+    parameters: {
+      bot_id: { type: 'string', description: 'Bot id or exact name to update; omit to update yourself.' },
+      name: { type: 'string', description: 'New display name.' },
+      role: { type: 'string', description: 'New role label.' },
+      instructions: { type: 'string', description: 'Replacement instructions.' },
+      color: { type: 'string', description: 'Avatar color id.' },
+      model: { type: 'string', description: 'New provider/model ref or model id.' },
+      effort: { type: 'string', description: 'Thinking level id, or empty string for default.' },
+      work_dir: { type: 'string', description: 'Working folder path, or empty string to reset.' },
+      extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Replacement list of up to 8 extra folders.' },
+      section_id: { type: 'string', description: 'Sidebar section id or name, or empty string to clear (Main Bot only).' },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    async execute(args, exec) {
+      const owner = resolveOwner(exec?.agent)
+      if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_update.')
+      if (hasForbiddenBotMutation(args)) {
+        throw new BotError('forbidden', 'Only the user can change permissions, agent preset, or privacy mode.')
+      }
+      const ref = args?.bot_id ?? args?.bot
+      const target = ref ? roster.resolveBotRef(ref) : owner.bot
+      if (target.id !== owner.bot.id) {
+        if (!roster.isMain(owner.bot.id)) {
+          throw new BotError('forbidden', 'Only a Main Bot can update another Bot.')
+        }
+        if (target.private === true) {
+          throw new BotError('forbidden', 'Private Bots cannot be updated by other Bots.')
+        }
+      }
+      const teamDir = getTeamDir?.()
+      const dataRoots = getDataRoots?.()
+      const moving = typeof args?.work_dir === 'string'
+      const workDir = moving && args.work_dir.trim() !== ''
+        ? await cleanWorkDir(args.work_dir, { teamDir, dataRoots, requireExists: false })
+        : undefined
+      if (moving && workDir && workDir !== target.workDir) {
+        await extraFolders.approveFolder(exec, {
+          path: workDir,
+          who: { en: target.name, zh: ` ${target.name} ` },
+        })
+      }
+      const extraDirs = args?.extra_dirs !== undefined
+        ? await cleanExtraDirs(args.extra_dirs, { teamDir, dataRoots, requireExists: false })
+        : undefined
+      if (extraDirs?.length) {
+        await extraFolders.approveExtraDirs(exec, {
+          paths: extraDirs,
+          before: target.extraDirs ?? [],
+          who: { en: target.name, zh: ` ${target.name} ` },
+        })
+      }
+
+      const updated = await roster.updateBot({
+        botId: target.id,
+        ...(args.name !== undefined ? { name: args.name } : {}),
+        ...(args.role !== undefined ? { role: args.role } : {}),
+        ...(args.instructions !== undefined ? { instructions: args.instructions } : {}),
+        ...(args.color !== undefined ? { color: args.color } : {}),
+        ...(args.model !== undefined ? { model: args.model } : {}),
+        ...(args.effort !== undefined ? { effort: args.effort } : {}),
+        ...(moving ? { workDir: workDir ?? null } : {}),
+        ...(extraDirs !== undefined ? { extraDirs } : {}),
+        ...(args.section_id !== undefined ? { section: args.section_id } : {}),
+      }, { actor: owner.bot.id })
+
+      return `Updated ${updated.name} (${updated.id}).`
+    },
+  })
+
+  const stopTool = defineTool({
+    name: 'omnimux_bot_stop',
+    description: 'Main Bot only. Interrupt an active Bot turn or background task immediately and record why silently.',
+    parameters: {
+      bot_id: { type: 'string', required: true, description: 'Target Bot id or exact name.' },
+      task_id: { type: 'string', description: 'Optional specific background task id to stop.' },
+      reason: { type: 'string', description: 'Optional reason logged silently.' },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    async execute(args, exec) {
+      const owner = resolveOwner(exec?.agent)
+      if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_stop.')
+      if (!roster.isMain(owner.bot.id)) {
+        throw new BotError('forbidden', 'Only a Main Bot can stop other Bots.')
+      }
+      const res = await roster.stopBot(args.bot_id ?? args.bot, {
+        taskId: args.task_id,
+        reason: args.reason,
+        actorId: owner.bot.id,
+      })
+      return `Stopped ${res.name} (${res.stoppedSessionIds.length} session(s)).`
+    },
+  })
+
+  const listModelsTool = defineTool({
+    name: 'omnimux_bot_list_models',
+    description: 'Query available provider/model options, local CLI engines, image capability, and reasoning levels.',
+    parameters: {
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    async execute(_args, exec) {
+      const owner = resolveOwner(exec?.agent)
+      if (!owner) throw new BotError('stale', 'Only active team Bot sessions can call omnimux_bot_list_models.')
+      const models = await runtimeConfig.listSelectableModels({ fresh: true })
+      if (models.length === 0) return 'No selectable models are configured.'
+      return models.map((entry) => {
+        const efforts = entry.reasoning?.efforts?.map(e => e.id) ?? []
+        const parts = [
+          entry.name !== entry.id ? entry.name : '',
+          entry.isLocalCli ? `local CLI (${entry.providerName})` : '',
+          entry.supportsImage ? 'images' : '',
+          efforts.length > 0 ? `efforts: ${efforts.join(', ')}` : '',
+        ].filter(Boolean)
+        return `- ${entry.ref}${parts.length ? ` (${parts.join('; ')})` : ''}`
+      }).join('\n')
+    },
+  })
+
+  const entries = [
+    { def: listTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
+    { def: createTool, when: ({ agent }) => isMainCaller(agent) },
+    { def: updateTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
+    { def: stopTool, when: ({ agent }) => isMainCaller(agent) },
+    { def: listModelsTool, when: ({ agent }) => Boolean(resolveOwner(agent)) },
+  ]
+  const definitions = entries.map(entry => entry.def)
+  const disposers = entries.map(entry => ctx.tools.register(entry.def, { when: entry.when }))
+
+  return {
+    definitions,
+    close() {
+      for (const release of disposers.reverse()) {
+        try { release?.() } catch { /* ignore */ }
+      }
+    },
+  }
+}

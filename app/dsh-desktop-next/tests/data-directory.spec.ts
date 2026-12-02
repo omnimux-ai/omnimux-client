@@ -21,9 +21,11 @@ it('prefers the in-app choice over DSH_DESKTOP_NEXT_HOME, which applies only wit
 })
 
 it('keeps the choice in one fixed place: a choice file inside the variable directory is no longer read', () => {
-  const locationRoot = home(), variable = home(), selected = home()
+  const locationRoot = home(), variable = home(), selected = home(), overrideRoot = join(home(), 'isolated-location')
   expect(dataDirectoryLocationRoot(true, () => join(locationRoot, 'appData'), variable)).toBe(join(locationRoot, 'appData', 'OmniMux', 'home'))
   expect(dataDirectoryLocationRoot(false, () => { throw new Error('Development keeps its anchor beside the package') }, variable)).toBe(join(variable, '.desktop-next', 'home'))
+  expect(dataDirectoryLocationRoot(true, () => { throw new Error('Override bypasses host appData') }, variable, undefined, overrideRoot)).toBe(overrideRoot)
+  expect(dataDirectoryLocationRoot(true, () => join(locationRoot, 'appData'), variable, undefined, 'relative-path')).toBe(join(locationRoot, 'appData', 'OmniMux', 'home'))
   writeFileSync(join(variable, 'desktop-next-location.json'), JSON.stringify({ home: selected }))
   expect(readDataDirectory(locationRoot, variable)).toEqual({ home: variable, source: 'environment', fallback: variable })
 })
