@@ -17,6 +17,7 @@ import { clearSessionTrial, loadSkillBody, writeSessionExpert, writeSessionTrial
 import { installSkill, installedSlugs, listInstalled, peekSkillMarkdown, uninstallSkill } from './install.js';
 import { listMarketplaceConnectors, resolveMarketplaceIconFile } from './marketplace-connectors.js';
 import { installMarketPlugin, isPluginInstallBusy, listPluginCategories, listPlugins, withPluginInstallLock } from './plugin-market.js';
+import { listInstalledProductPlugins } from './builtin-plugins.js';
 import { scheduleRestart, servingPort, trustedRestartRequest } from './restart.js';
 import { fetchEvalScore, fetchSkillTab } from './skill-detail.js';
 import { aggregateSkillSearch, catalogItemToCard, catalogSkillChannel, findCatalogSkill } from './skill-aggregate.js';
@@ -140,6 +141,10 @@ export function setExpertPresetRuntime(runtime) {
 let skillsRuntimeProvider = null;
 export function setSkillsRuntimeProvider(provider) {
     skillsRuntimeProvider = provider ?? null;
+}
+let activeProfileContextProvider = null;
+export function setActiveProfileContextProvider(fn) {
+    activeProfileContextProvider = typeof fn === 'function' ? fn : null;
 }
 async function listLiveRuntimeProviderSlugs() {
     if (!skillsRuntimeProvider || typeof skillsRuntimeProvider.list !== 'function')
@@ -337,6 +342,11 @@ function handleUpdate(ctx) {
 async function handlePluginCategoriesRoute(ctx) {
     const items = await listPluginCategories(ctx.cfg);
     return sendJson(ctx.res, 200, { ok: true, items });
+}
+async function handleInstalledPluginsRoute(ctx) {
+    const context = activeProfileContextProvider ? activeProfileContextProvider() : {};
+    const result = await listInstalledProductPlugins(ctx.cfg, context);
+    return sendJson(ctx.res, 200, { ok: true, ...result });
 }
 async function handlePluginsRoute(ctx) {
     const { body, url, cfg, res } = ctx;
@@ -809,6 +819,7 @@ const API_ROUTE_TABLE = {
     update: handleUpdate,
     pluginCategories: handlePluginCategoriesRoute,
     plugins: handlePluginsRoute,
+    installedPlugins: handleInstalledPluginsRoute,
     pluginInstall: handlePluginInstallRoute,
     pluginInstallStatus: handlePluginInstallStatusRoute,
     pluginRestart: handlePluginRestartRoute,

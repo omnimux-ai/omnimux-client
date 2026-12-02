@@ -234,8 +234,21 @@ test('E2E: omnimux-market plugins-column renders zero omnimux-forms or omnimux-s
     assert.equal(names.includes('社媒采集'), false)
     assert.equal(names.includes('灵感工作台'), true)
     assert.equal(names.includes('创意资产库'), true)
+    for (const phantomName of ['视觉创作台', '视频预览流', '爆速截流', '移动真机矩阵', '应用门户']) {
+      assert.equal(names.includes(phantomName), false, `phantom plugin ${phantomName} must not render`)
+    }
 
-    for (const q of ['omnimux-forms', 'omnimux-social-harvest', '动态表单', '社媒采集']) {
+    for (const q of [
+      'omnimux-forms',
+      'omnimux-social-harvest',
+      '动态表单',
+      '社媒采集',
+      'omnimux-studio',
+      'omnimux-video-preview',
+      'omnimux-intercept',
+      'omnimux-device',
+      'omnimux-apps',
+    ]) {
       await R.act(async () => {
         root.render(R.createElement(PluginsColumnTab, { searchQuery: q, tr: (k) => k, isEn: false }))
       })

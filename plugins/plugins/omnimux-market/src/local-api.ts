@@ -41,6 +41,7 @@ import { clearSessionTrial, loadSkillBody, writeSessionExpert, writeSessionTrial
 import { installSkill, installedSlugs, listInstalled, peekSkillMarkdown, uninstallSkill } from './install.js'
 import { listMarketplaceConnectors, resolveMarketplaceIconFile } from './marketplace-connectors.js'
 import { installMarketPlugin, isPluginInstallBusy, listPluginCategories, listPlugins, withPluginInstallLock } from './plugin-market.js'
+import { listInstalledProductPlugins, type ActiveProfileContext } from './builtin-plugins.js'
 import { scheduleRestart, servingPort, trustedRestartRequest } from './restart.js'
 import { fetchEvalScore, fetchSkillTab } from './skill-detail.js'
 import { aggregateSkillSearch, catalogItemToCard, catalogSkillChannel, findCatalogSkill } from './skill-aggregate.js'
@@ -278,6 +279,12 @@ export function setSkillsRuntimeProvider(provider: SkillsRuntimeProvider | null)
   skillsRuntimeProvider = provider ?? null
 }
 
+let activeProfileContextProvider: (() => ActiveProfileContext) | null = null
+
+export function setActiveProfileContextProvider(fn: (() => ActiveProfileContext) | null): void {
+  activeProfileContextProvider = typeof fn === 'function' ? fn : null
+}
+
 async function listLiveRuntimeProviderSlugs(): Promise<string[]> {
   if (!skillsRuntimeProvider || typeof skillsRuntimeProvider.list !== 'function') return []
   try {
@@ -480,6 +487,12 @@ function handleUpdate(ctx: ApiContext): void {
 async function handlePluginCategoriesRoute(ctx: ApiContext): Promise<void> {
   const items = await listPluginCategories(ctx.cfg)
   return sendJson(ctx.res, 200, { ok: true, items })
+}
+
+async function handleInstalledPluginsRoute(ctx: ApiContext): Promise<void> {
+  const context = activeProfileContextProvider ? activeProfileContextProvider() : {}
+  const result = await listInstalledProductPlugins(ctx.cfg, context)
+  return sendJson(ctx.res, 200, { ok: true, ...result })
 }
 
 async function handlePluginsRoute(ctx: ApiContext): Promise<void> {
@@ -940,6 +953,7 @@ const API_ROUTE_TABLE: Record<string, ApiMethodHandler> = {
   update: handleUpdate,
   pluginCategories: handlePluginCategoriesRoute,
   plugins: handlePluginsRoute,
+  installedPlugins: handleInstalledPluginsRoute,
   pluginInstall: handlePluginInstallRoute,
   pluginInstallStatus: handlePluginInstallStatusRoute,
   pluginRestart: handlePluginRestartRoute,
