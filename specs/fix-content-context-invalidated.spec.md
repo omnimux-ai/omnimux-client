@@ -7,7 +7,7 @@
 ## 假设
 
 1. 根因在于 `extension/src/content/index.ts` 中 `SelectionWatcher` 回调直接执行 `void chrome.runtime.sendMessage({ type: 'DSH_SELECTION', selection }).catch(() => {})`，当 `sendMessage` 同步抛错时绕过 Promise `.catch`，且未调用 `selectionWatcher.dispose()` 终止后续触发。
-2. 同批次存在同类同步/异步未防护兄弟调用点：`content/index.ts`（`DSH_CONTENT_READY`、`onMessage.addListener`、异步 `sendResponse`）、`content/fab-companion.ts`（`getURL` 未先检查且晚于宿主 DOM 挂载、`ISSUE_FLOAT_MEDIA_GRANT` 未防同步抛错、`PAGE_CONTEXT_UPDATE` 失效未停定时器与监听、`onMessage` 监听未在 `unsubscribe` 卸载）、`feature-flags.ts`、`i18n.ts`、`tiktok-scene/transport.ts`、`twitter-copilot/menu.ts`（`detectLanguage`、`sendCopilotLog`）以及 `twitter-poster`（`compose.ts`、`index.ts`、`opinion.ts`）。
+2. 同批次存在同类同步/异步未防护兄弟调用点：`content/index.ts`（`DSH_CONTENT_READY`、`onMessage.addListener`、异步 `sendResponse`）、`content/fab-companion.ts`（`getURL` 未先检查且晚于宿主 DOM 挂载、`ISSUE_FLOAT_MEDIA_GRANT` 未防同步抛错、`PAGE_CONTEXT_UPDATE` 失效未停定时器与监听、`onMessage` 监听未在 `unsubscribe` 卸载）、`content/media-hover/actions.ts`、`feature-flags.ts`、`i18n.ts`、`tiktok-scene/transport.ts`、`twitter-copilot/menu.ts`（`detectCopilotLocale`、`sendCopilotLog`）以及 `twitter-poster`（`compose.ts`、`index.ts`、`opinion.ts`）。
 3. 判断扩展上下文是否失效时，**不能**仅因 `'id'` 属性未出现在 `chrome.runtime` 对象上就拒发（部分现有 JSDOM 单元测试 mock `chrome.runtime` 时未提供 `id` 字段），应使用 `'id' in runtime && !runtime.id` 并始终配合 `try/catch` 捕获同步与异步异常。
 
 ## 新用户基线
@@ -21,6 +21,7 @@
 - 加固并清理以下调用点：
   - `plugins/plugins/omnimux-browser/extension/src/content/index.ts`
   - `plugins/plugins/omnimux-browser/extension/src/content/fab-companion.ts`
+  - `plugins/plugins/omnimux-browser/extension/src/content/media-hover/actions.ts`
   - `plugins/plugins/omnimux-browser/extension/src/feature-flags.ts`
   - `plugins/plugins/omnimux-browser/extension/src/i18n.ts`
   - `plugins/plugins/omnimux-browser/extension/src/content/tiktok-scene/transport.ts`

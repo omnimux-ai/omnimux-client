@@ -28,6 +28,10 @@ import {
   savePendingPoster,
   savePosterTheme,
 } from '../src/content/twitter-poster/compose.ts'
+import { browserTransport } from '../src/content/media-hover/actions.ts'
+import { hoverCopy } from '../src/content/media-hover/copy.ts'
+import { generateOpinionResult } from '../src/content/twitter-poster/opinion.ts'
+import { safeInvokeSendResponse } from '../src/shared/extension-context.ts'
 import type { HoveredMedia } from '../src/content/media-hover/types.ts'
 
 const originalGetSelection = window.getSelection
@@ -39,16 +43,15 @@ function invalidContextError(): Error {
 function sampleHoveredMedia(): HoveredMedia {
   return {
     id: 'media-1',
-    kind: 'image',
+    type: 'image',
     src: 'https://example.com/photo.jpg',
-    previewSrc: '',
-    alt: 'sample',
-    title: 'Sample',
+    previewSrc: 'https://example.com/photo.jpg',
+    width: 400,
+    height: 300,
     naturalWidth: 800,
     naturalHeight: 600,
-    renderedWidth: 400,
-    renderedHeight: 300,
-    aspectRatio: 4 / 3,
+    alt: 'sample',
+    capturedAt: 1_700_000_000_000,
     pageUrl: 'https://example.com/post',
     pageTitle: 'Example Post',
   }
@@ -317,11 +320,44 @@ describe('extension context invalidated guards', () => {
     await expect(readPendingPoster()).resolves.toBeNull()
     await expect(clearPendingPoster()).resolves.toBeUndefined()
     await expect(savePendingPoster({
+      dataUrls: ['data:image/png;base64,AAAA'],
       dataUrl: 'data:image/png;base64,AAAA',
       text: 'opinion',
       sourceUrl: 'https://x.com/a/status/1',
       theme: 'light',
       createdAt: Date.now(),
     })).rejects.toThrow()
+  })
+
+  it('guards safeInvokeSendResponse, media-hover postToBackground, and twitter-poster opinion on invalidated context', async () => {
+    expect(() =>
+      safeInvokeSendResponse(() => {
+        throw invalidContextError()
+      }, { ok: true }),
+    ).not.toThrow()
+
+    vi.stubGlobal('chrome', {
+      get runtime(): never {
+        throw invalidContextError()
+      },
+    })
+    const transport = browserTransport(() => hoverCopy('en'))
+    await expect(transport.postToBackground({ type: 'CHECK' })).resolves.toBeNull()
+
+    vi.stubGlobal('chrome', {
+      runtime: {
+        id: 'ext-1',
+        sendMessage: vi.fn(() => {
+          throw invalidContextError()
+        }),
+      },
+    })
+    const opinion = await generateOpinionResult({
+      text: 'Original post body',
+      author: 'alice',
+      locale: 'en',
+    })
+    expect(opinion.text).toBe('')
+    expect(opinion.error).toMatch(/Extension context invalidated/i)
   })
 })

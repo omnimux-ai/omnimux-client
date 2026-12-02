@@ -64,25 +64,29 @@ export function registerContentScript<TListener extends (...args: any[]) => unkn
   contentGlobal[CONTENT_SCRIPT_LISTENER] = onMessage
   contentGlobal[CONTENT_SELECTION_WATCHER] = selectionWatcher
 
+  let disposed = false
+  let listenerRegistered = true
+  let unsubscribeListener = () => {}
   const dispose = (): void => {
+    if (disposed) return
+    disposed = true
     unsubscribeListener()
     selectionWatcher.dispose()
   }
 
-  let listenerRegistered = true
-  const unsubscribeListener = safeAddChromeListener(
+  unsubscribeListener = safeAddChromeListener(
     () => (typeof chrome !== 'undefined' && chrome !== null ? chrome.runtime?.onMessage : undefined),
     onMessage,
     {
       onInvalidated: () => {
         listenerRegistered = false
-        selectionWatcher.dispose()
+        dispose()
       },
     },
   )
 
   if (!listenerRegistered || isExtensionContextInvalidated()) {
-    selectionWatcher.dispose()
+    dispose()
     return { dispose }
   }
 
@@ -93,7 +97,7 @@ export function registerContentScript<TListener extends (...args: any[]) => unkn
     { type: 'DSH_CONTENT_READY' },
     { onInvalidated: dispose },
   ).then((response) => {
-    if (typeof response !== 'object' || response === null) return
+    if (disposed || typeof response !== 'object' || response === null) return
     const ready = response as {
       selectionWatch?: unknown
       selectionWatchEpoch?: unknown

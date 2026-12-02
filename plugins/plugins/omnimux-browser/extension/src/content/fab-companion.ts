@@ -361,7 +361,7 @@ export function initFabCompanion(): void {
   }
 
   function openWorkstation() {
-    if (isExpanded) return
+    if (disposed || isExpanded) return
     ensureWorkstationFrame()
     isExpanded = true
     fab.classList.add('fab-hidden')
