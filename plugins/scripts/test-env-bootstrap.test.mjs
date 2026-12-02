@@ -389,3 +389,165 @@ test('live mode with readCredentialsBundle injects OMNIMUX_API_KEY and CPA_API_K
     await run.cleanup();
   }
 });
+
+test('live Dev overlay resolves monorepo plugins/plugins/* without dangling symlinks and materializes missing plugins like omnimux-viewer', async () => {
+  const { createTestEnvironmentStarter } = await load();
+  const f = fixture();
+  const devProfile = join(process.env.HOME || '', '.omnimux-dev/profiles/omnimux');
+  const worktreePlugins = ['omnimux', 'omnimux-clip', 'omnimux-video', 'omnimux-viewer'];
+  for (const pkg of worktreePlugins) {
+    f.files.set(join(root, 'plugins/plugins', pkg, 'package.json'), JSON.stringify({ name: pkg }));
+    f.files.set(join(root, 'plugins/plugins', pkg, 'lib/client.js'), 'export {};\n');
+  }
+  f.files.set(join(devProfile, 'package.json'), JSON.stringify({
+    dependencies: { omnimux: 'file:.materialize-snapshots/plugins/omnimux' },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'omnimux', 'omnimux-clip', 'omnimux-video'] } },
+  }));
+  f.files.set(join(devProfile, 'cordis.patch.yml'), '[]\n');
+  for (const pkg of ['omnimux', 'omnimux-clip', 'omnimux-video']) {
+    f.files.set(join(devProfile, 'node_modules', pkg, 'package.json'), JSON.stringify({ name: pkg }));
+    f.files.set(join(devProfile, '.materialize-snapshots/plugins', pkg, 'package.json'), JSON.stringify({ name: pkg }));
+  }
+
+  const symlinks = [];
+  const io = f.deps.fs;
+  const hasEntry = (p) => f.files.has(p) || [...f.files.keys()].some((k) => k.startsWith(p + '/'));
+  io.existsSync = hasEntry;
+  io.readdirSync = (p) => [...new Set(
+    [...f.files.keys()]
+      .filter((k) => k.startsWith(p + '/'))
+      .map((k) => k.slice(p.length + 1).split('/')[0]),
+  )];
+  io.cpSync = (src, dst) => {
+    if (f.files.has(src)) f.files.set(dst, f.files.get(src));
+    for (const [k, v] of [...f.files]) {
+      if (k.startsWith(src + '/')) f.files.set(dst + k.slice(src.length), v);
+    }
+  };
+  io.symlinkSync = (target, dst) => {
+    symlinks.push({ target, dst, exists: hasEntry(target) });
+    if (hasEntry(target)) io.cpSync(target, dst);
+  };
+
+  const run = await createTestEnvironmentStarter(f.deps)({ root, mode: 'live' });
+  try {
+    assert.equal(run.summary.taskPluginsCount, 4, 'must discover all 4 monorepo plugins under plugins/plugins/*');
+    assert.ok(run.summary.taskPluginsInstalled, 'must register omnimux-viewer missing from Dev manifest');
+    const profileDir = join(f.spawned[0].options.env.DSH_HOME, 'profiles/omnimux');
+    const localManifest = JSON.parse(f.files.get(join(profileDir, 'package.json')));
+    assert.ok(localManifest.dsh.profile.bundles.includes('omnimux-viewer'));
+    const pluginSymlinks = symlinks.filter((s) => s.dst.includes('/node_modules/') || s.dst.includes('/.materialize-snapshots/'));
+    assert.ok(pluginSymlinks.length > 0);
+    for (const link of pluginSymlinks) {
+      assert.equal(link.exists, true, `dangling symlink created: ${link.dst} -> ${link.target}`);
+      assert.ok(link.target.includes('/plugins/plugins/') || link.target.includes('/.omnimux-dev/'), `unexpected target: ${link.target}`);
+    }
+  } finally {
+    await run.cleanup();
+  }
+});
+
+function runtimeBundleOverlayFixture({ asarWrapper = false, includeFallbackPackage = false } = {}) {
+  const f = fixture();
+  const devProfile = join(process.env.HOME || '', '.omnimux-dev/profiles/omnimux');
+  f.files.set(join(root, 'plugins/plugins/omnimux/package.json'), JSON.stringify({ name: 'omnimux' }));
+  f.files.set(join(root, 'plugins/plugins/omnimux/lib/client.js'), 'export {};\n');
+  f.files.set(join(devProfile, 'package.json'), JSON.stringify({
+    dependencies: { omnimux: 'file:.materialize-snapshots/plugins/omnimux' },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'dsh-better-sidebar', 'omnimux'] } },
+  }));
+  f.files.set(join(devProfile, 'cordis.patch.yml'), '[]\n');
+  f.files.set(join(devProfile, 'node_modules/omnimux/package.json'), JSON.stringify({ name: 'omnimux' }));
+
+  const fallbackDir = join(root, 'app/dsh-desktop-next/node_modules/dsh-better-sidebar');
+  if (includeFallbackPackage) {
+    f.files.set(join(fallbackDir, 'package.json'), JSON.stringify({ name: 'dsh-better-sidebar', version: '0.32.1' }));
+    f.files.set(join(fallbackDir, 'lib/client.js'), 'export {};\n');
+  }
+
+  const io = f.deps.fs;
+  const hasEntry = (p) => f.files.has(p) || [...f.files.keys()].some((k) => k.startsWith(p + '/'));
+  io.existsSync = hasEntry;
+  io.readdirSync = (p) => [...new Set(
+    [...f.files.keys()]
+      .filter((k) => k.startsWith(p + '/'))
+      .map((k) => k.slice(p.length + 1).split('/')[0]),
+  )];
+  io.cpSync = (src, dst) => {
+    if (f.files.has(src)) f.files.set(dst, f.files.get(src));
+    for (const [k, v] of [...f.files]) {
+      if (k.startsWith(src + '/')) f.files.set(dst + k.slice(src.length), v);
+    }
+  };
+  io.symlinkSync = (target, dst) => {
+    if (hasEntry(target)) io.cpSync(target, dst);
+  };
+
+  if (asarWrapper) {
+    f.deps.hostLayout = () => ({
+      bundle: '/Applications/OmniMux Dev.app',
+      executable: '/Applications/OmniMux Dev.app/Contents/MacOS/OmniMux',
+      wrapper: '/Applications/OmniMux Dev.app/Contents/Resources/app.asar/lib/desktop-cli.js',
+      appRoot: '/Applications/OmniMux Dev.app/Contents/Resources/app.asar',
+      layout: 'app.asar',
+      candidates: [],
+    });
+  } else {
+    f.deps.hostLayout = () => ({
+      bundle: '/Applications/OmniMux Dev.app',
+      executable: '/Applications/OmniMux Dev.app/Contents/MacOS/OmniMux',
+      wrapper: '/Applications/OmniMux Dev.app/Contents/Resources/app/lib/desktop-cli.js',
+      appRoot: '/Applications/OmniMux Dev.app/Contents/Resources/app',
+      layout: 'app',
+      candidates: [],
+    });
+  }
+
+  return { ...f, devProfile };
+}
+
+test('live Dev overlay extracts missing runtime bundle dsh-better-sidebar from asar layout without touching Dev profile', async () => {
+  const { createTestEnvironmentStarter } = await load();
+  const f = runtimeBundleOverlayFixture({ asarWrapper: true });
+  const extractedCalls = [];
+  f.deps.extractArchivedPackage = ({ archiveRoot, packageName, destination }) => {
+    extractedCalls.push({ archiveRoot, packageName, destination });
+    f.files.set(join(destination, 'package.json'), JSON.stringify({ name: packageName, version: '0.34.0-alpha.1' }));
+    f.files.set(join(destination, 'lib/client.js'), 'export {};\n');
+    return true;
+  };
+
+  const run = await createTestEnvironmentStarter(f.deps)({ root, mode: 'live' });
+  try {
+    assert.equal(extractedCalls.length, 1);
+    assert.equal(extractedCalls[0].packageName, 'dsh-better-sidebar');
+    assert.ok(extractedCalls[0].archiveRoot.endsWith('/app.asar'));
+    const profileDir = join(f.spawned[0].options.env.DSH_HOME, 'profiles/omnimux');
+    const dstPkg = join(profileDir, 'node_modules/dsh-better-sidebar');
+    assert.equal(f.files.has(join(dstPkg, 'package.json')), true);
+    const localManifest = JSON.parse(f.files.get(join(profileDir, 'package.json')));
+    assert.equal(localManifest.dependencies['dsh-better-sidebar'], `file:${dstPkg}`);
+    const devManifest = JSON.parse(f.files.get(join(f.devProfile, 'package.json')));
+    assert.equal(devManifest.dependencies['dsh-better-sidebar'], undefined);
+  } finally {
+    await run.cleanup();
+  }
+});
+
+test('live Dev overlay falls back to workspace app/dsh-desktop-next/node_modules when runtime bundle is missing from Dev and app layout', async () => {
+  const { createTestEnvironmentStarter } = await load();
+  const f = runtimeBundleOverlayFixture({ asarWrapper: false, includeFallbackPackage: true });
+
+  const run = await createTestEnvironmentStarter(f.deps)({ root, mode: 'live' });
+  try {
+    const profileDir = join(f.spawned[0].options.env.DSH_HOME, 'profiles/omnimux');
+    const dstPkg = join(profileDir, 'node_modules/dsh-better-sidebar');
+    assert.equal(f.files.has(join(dstPkg, 'package.json')), true);
+    const localManifest = JSON.parse(f.files.get(join(profileDir, 'package.json')));
+    assert.equal(localManifest.dependencies['dsh-better-sidebar'], `file:${dstPkg}`);
+    const devManifest = JSON.parse(f.files.get(join(f.devProfile, 'package.json')));
+    assert.equal(devManifest.dependencies['dsh-better-sidebar'], undefined);
+  } finally {
+    await run.cleanup();
+  }
+});

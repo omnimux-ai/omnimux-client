@@ -1,7 +1,74 @@
-import { useRef, useState } from 'react'
-import { Badge, Button, ConfirmModal, CopyButton, ModalDialog } from 'dsh-ui-kit'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Badge, Button, ConfirmModal, CopyButton, IconButton, IconRefreshOutline14, ModalDialog } from 'dsh-ui-kit'
 import { isSuccessStatus, multiViewState, parseTaskMeta } from '../domain/history-helpers.js'
-import { IconBookmark, IconDownload, IconGrid, IconMaximize, IconUpload, IconVideoFilm } from '../icons.jsx'
+import {
+  IconBookmark,
+  IconClapperboard,
+  IconClose,
+  IconDownload,
+  IconGrid,
+  IconMaximize,
+  IconTrash,
+  IconUpload,
+  IconVideoFilm,
+} from '../icons.jsx'
+
+function handleCardKeyDown(e, action) {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault()
+    action()
+  }
+}
+
+function triggerDownload(url, filename) {
+  if (!url || typeof document === 'undefined') return
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.rel = 'noopener'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+}
+
+function formatCreatedAt(raw) {
+  if (!raw) return ''
+  if (typeof raw === 'number') {
+    const ms = raw < 1e12 ? raw * 1000 : raw
+    const d = new Date(ms)
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 19).replace('T', ' ')
+  }
+  const parsed = Date.parse(String(raw))
+  if (!Number.isNaN(parsed)) {
+    return new Date(parsed).toISOString().slice(0, 19).replace('T', ' ')
+  }
+  return String(raw)
+}
+
+function extractPresetChips(preset, taxonomy, t) {
+  const chips = []
+  if (preset?.tier) {
+    const tierOpt = taxonomy?.tier_group?.options?.find((o) => o.id === preset.tier)
+    if (tierOpt?.label_en) chips.push(t(tierOpt.label_en))
+  }
+  const sel = preset?.selection && typeof preset.selection === 'object' ? preset.selection : {}
+  const catMap = new Map((taxonomy?.categories || []).map((c) => [c.id, c]))
+  for (const [catId, ids] of Object.entries(sel)) {
+    const cat = catMap.get(catId)
+    if (!cat || !Array.isArray(ids)) continue
+    for (const optId of ids) {
+      if (optId === 'acc_none' || optId === 'fh_none') continue
+      const opt = (cat.options || []).find((o) => o.id === optId)
+      if (!opt?.label_en) continue
+      const labelKey = catId === 'skin_tone' && (opt.label_en === 'Fair' || opt.label_en === 'Light')
+        ? `${opt.label_en} skin`
+        : opt.label_en
+      chips.push(t(labelKey))
+    }
+  }
+  return chips
+}
 
 export function ReferencePickerModal({
   t,
@@ -27,6 +94,7 @@ export function ReferencePickerModal({
       open={open}
       onClose={onClose}
       size="lg"
+      className="inf-modal-scope"
       title={kind === 'video' ? t('Add a reference video') : t('Add reference image')}
       footer={<Button variant="secondary" onClick={onClose}>{t('Close')}</Button>}
     >
@@ -112,222 +180,510 @@ export function HistoryPreviewDialog({
   onClose,
   onGenerateMultiView,
   onUseInMotion,
+  onRegenerate,
   onSaveToAssetLibrary,
   onSaveLocalPreset,
   onDeleteTask,
   onFullscreen,
 }) {
-  if (!task) return null
+  const [stageTab, setStageTab] = useState('sheet')
+  const taskId = task?.task_id || ''
+  useEffect(() => {
+    setStageTab('sheet')
+  }, [taskId])
+
+  if (!task || !open) return null
   const isVideo = ['motion', 'replace', 'recreate'].includes(task.kind)
   const meta = parseTaskMeta(task)
   const done = isSuccessStatus(task)
   const mvState = multiViewState(multiViewChild)
+  const hasMvReady = Boolean(mvState === 'ready' && multiViewChild?.outputUrl)
+  const showingMv = hasMvReady && stageTab === 'multiview'
+  const activeUrl = showingMv ? multiViewChild.outputUrl : task.outputUrl
+  const createdDisplay = formatCreatedAt(task.created_at || task.createdAt)
+  const ratioDisplay = meta.aspect_ratio === 'adaptive' ? t('param.adaptive') : meta.aspect_ratio
+  const rawDuration = meta.duration_sec ?? meta.duration
+  const durationNum = Number(rawDuration)
+  const durationDisplay = durationNum === -1
+    ? t('param.autoDuration')
+    : (Number.isFinite(durationNum) && durationNum > 0
+      ? `${durationNum}s`
+      : (rawDuration ? String(rawDuration) : ''))
 
   return (
-    <ModalDialog
+    <Modal
       open={open}
       onClose={onClose}
-      size="lg"
-      title={t(isVideo ? 'Motion video' : 'Character')}
-      footer={(
-        <div className="inf-row-wrap">
-          {done && !isVideo ? (
-            <>
-              <Button variant="secondary" leadingIcon={<IconBookmark size={14} />} onClick={() => onSaveToAssetLibrary(task)}>
-                {t('Save to asset library')}
-              </Button>
-              <Button variant="outline" onClick={() => onSaveLocalPreset(task)}>
-                {t('Save as local preset')}
-              </Button>
-              {mvState === 'absent' ? (
-                <Button variant="outline" leadingIcon={<IconGrid size={14} />} onClick={() => onGenerateMultiView(task.task_id)}>
-                  {t('Multi-view')}
-                </Button>
-              ) : null}
-              <Button variant="primary" leadingIcon={<IconVideoFilm size={14} />} onClick={() => { onUseInMotion(task.outputUrl); onClose() }}>
-                {t('Motion video')}
-              </Button>
-            </>
-          ) : null}
-          <Button variant="danger" onClick={() => onDeleteTask(task.task_id)}>
-            {t('Delete')}
-          </Button>
-        </div>
-      )}
+      headless
+      backdropBlur={false}
+      title={t('Preview')}
+      className="inf-modal-scope inf-lightbox-dialog"
     >
-      <div className="inf-preview-layout">
-        <div className="inf-preview-media-box">
-          {task.outputUrl ? (
-            isVideo ? (
-              <video src={task.outputUrl} controls playsInline />
+      <div className="inf-lightbox-split">
+        <div className="inf-lightbox-stage">
+          <div className="inf-lightbox-stage-bar">
+            <span className="inf-row-wrap">
+              {hasMvReady ? (
+                <>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    className="inf-chip-btn"
+                    data-active={stageTab === 'sheet' ? 'true' : 'false'}
+                    onClick={() => setStageTab('sheet')}
+                  >
+                    {t('Character sheet')}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    className="inf-chip-btn"
+                    data-active={stageTab === 'multiview' ? 'true' : 'false'}
+                    onClick={() => setStageTab('multiview')}
+                  >
+                    {t('Multi-view')}
+                  </Button>
+                </>
+              ) : null}
+            </span>
+            {activeUrl ? (
+              <IconButton size="sm" variant="secondary" aria-label={t('Fullscreen')} onClick={() => onFullscreen(activeUrl, isVideo && !showingMv)}>
+                <IconMaximize size={14} />
+              </IconButton>
+            ) : null}
+          </div>
+
+          {activeUrl ? (
+            isVideo && !showingMv ? (
+              <video src={activeUrl} controls playsInline />
             ) : (
-              <img src={task.outputUrl} alt="" />
+              <img src={activeUrl} alt={meta.brief || task.prompt || t('Preview')} />
             )
           ) : (
             <span className="inf-muted-text">{t('Preview unavailable')}</span>
           )}
         </div>
-        <div className="inf-preview-meta">
-          {task.outputUrl ? (
-            <div className="inf-row-wrap">
-              <Button size="sm" variant="outline" leadingIcon={<IconMaximize size={13} />} onClick={() => onFullscreen(task.outputUrl, isVideo)}>
-                {t('Fullscreen')}
-              </Button>
+
+        <aside className="inf-lightbox-drawer">
+          <div className="inf-drawer-head">
+            <h3 className="inf-drawer-title">{t('Preview')}</h3>
+            <IconButton size="sm" variant="ghost" aria-label={t('Close')} onClick={onClose}>
+              <IconClose size={14} />
+            </IconButton>
+          </div>
+
+          <div className="inf-drawer-scroll">
+            <span className="inf-section-label">{t('Info')}</span>
+            <div className="inf-kv-list">
+              <div className="inf-kv-row">
+                <span className="inf-kv-key">{t('Type')}</span>
+                <span className="inf-kv-val">{t(isVideo ? 'Motion video' : 'Character')}</span>
+              </div>
+              <div className="inf-kv-row">
+                <span className="inf-kv-key">{t('Status')}</span>
+                <span className="inf-kv-val">{t(task.status || (done ? 'Success' : 'Running'))}</span>
+              </div>
+              {meta.resolution ? (
+                <div className="inf-kv-row">
+                  <span className="inf-kv-key">{t('Resolution')}</span>
+                  <span className="inf-kv-val">{meta.resolution}</span>
+                </div>
+              ) : null}
+              {ratioDisplay ? (
+                <div className="inf-kv-row">
+                  <span className="inf-kv-key">{t('Size')}</span>
+                  <span className="inf-kv-val">{ratioDisplay}</span>
+                </div>
+              ) : null}
+              {durationDisplay ? (
+                <div className="inf-kv-row">
+                  <span className="inf-kv-key">{t('Duration')}</span>
+                  <span className="inf-kv-val">{durationDisplay}</span>
+                </div>
+              ) : null}
+              {createdDisplay ? (
+                <div className="inf-kv-row">
+                  <span className="inf-kv-key">{t('Created At')}</span>
+                  <span className="inf-kv-val">{createdDisplay}</span>
+                </div>
+              ) : null}
+              <div className="inf-kv-row">
+                <span className="inf-kv-key">{t('Model')}</span>
+                <span className="inf-kv-val">{task.model || '-'}</span>
+              </div>
+              <div className="inf-kv-row">
+                <span className="inf-kv-key">{t('Channel group')}</span>
+                <span className="inf-kv-val">{task.group || t('Default group (auto)')}</span>
+              </div>
+            </div>
+
+            {meta.brief || task.prompt ? (
+              <div className="inf-prompt-box">
+                <div className="inf-row-between">
+                  <span className="inf-section-label">{t('Prompt')}</span>
+                  <CopyButton text={meta.brief || task.prompt} label={t('Copy')} copiedLabel={t('Copied')} size="xs" />
+                </div>
+                <p className="inf-prompt-copy">{meta.brief || task.prompt}</p>
+              </div>
+            ) : null}
+
+            {task.fail_reason ? (
+              <Badge variant="error" size="sm">{task.fail_reason}</Badge>
+            ) : null}
+          </div>
+
+          <div className="inf-drawer-foot">
+            {done && !isVideo ? (
               <Button
-                size="sm"
-                variant="secondary"
-                leadingIcon={<IconDownload size={13} />}
+                variant="primary"
+                className="inf-cta-primary"
+                leadingIcon={<IconVideoFilm size={14} />}
                 onClick={() => {
-                  if (!task.outputUrl || typeof document === 'undefined') return
-                  const link = document.createElement('a')
-                  link.href = task.outputUrl
-                  link.download = `${task.task_id}.${isVideo ? 'mp4' : 'png'}`
-                  link.rel = 'noopener'
-                  document.body.appendChild(link)
-                  link.click()
-                  link.remove()
+                  onUseInMotion(task.outputUrl)
+                  onClose()
                 }}
               >
-                {t('Download')}
+                {t('Turn to motion')}
+              </Button>
+            ) : isVideo && onRegenerate ? (
+              <Button
+                variant="primary"
+                className="inf-cta-primary"
+                leadingIcon={<IconRefreshOutline14 size={14} />}
+                onClick={() => {
+                  onRegenerate(task)
+                  onClose()
+                }}
+              >
+                {t('Regenerate')}
+              </Button>
+            ) : null}
+
+            <div className="inf-row-wrap">
+              {done && !isVideo && mvState === 'absent' ? (
+                <Button size="sm" variant="outline" leadingIcon={<IconGrid size={13} />} onClick={() => onGenerateMultiView(task.task_id)}>
+                  {t('Multi-view')}
+                </Button>
+              ) : null}
+              {done && !isVideo ? (
+                <>
+                  <Button size="sm" variant="outline" leadingIcon={<IconBookmark size={13} />} onClick={() => onSaveToAssetLibrary(task)}>
+                    {t('Save to asset library')}
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => onSaveLocalPreset(task)}>
+                    {t('Save as local preset')}
+                  </Button>
+                </>
+              ) : null}
+              {activeUrl ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leadingIcon={<IconDownload size={13} />}
+                  onClick={() => triggerDownload(activeUrl, `${task.task_id}.${isVideo && !showingMv ? 'mp4' : 'png'}`)}
+                >
+                  {t('Download')}
+                </Button>
+              ) : null}
+              <Button size="sm" variant="danger" leadingIcon={<IconTrash size={13} />} onClick={() => onDeleteTask(task.task_id)}>
+                {t('Delete')}
               </Button>
             </div>
-          ) : null}
-          <div className="inf-stack-sm">
-            <div className="inf-row-between">
-              <span className="inf-section-label">{t('Direction')}</span>
-              {task.prompt ? <CopyButton value={task.prompt} size="sm" /> : null}
-            </div>
-            <p className="inf-muted-text">{meta.brief || task.prompt || ''}</p>
           </div>
-          <div className="inf-info-grid">
-            <div className="inf-info-item">
-              <div className="inf-info-key">{t('Model')}</div>
-              <div>{task.model || '-'}</div>
-            </div>
-            <div className="inf-info-item">
-              <div className="inf-info-key">{t('Channel group')}</div>
-              <div>{task.group || t('Default group (auto)')}</div>
-            </div>
-            {meta.aspect_ratio ? (
-              <div className="inf-info-item">
-                <div className="inf-info-key">{t('Aspect ratio')}</div>
-                <div>{meta.aspect_ratio}</div>
-              </div>
-            ) : null}
-            {meta.resolution ? (
-              <div className="inf-info-item">
-                <div className="inf-info-key">{t('Resolution')}</div>
-                <div>{meta.resolution}</div>
-              </div>
-            ) : null}
-          </div>
-          {task.fail_reason ? (
-            <Badge variant="error" size="sm">{task.fail_reason}</Badge>
-          ) : null}
-        </div>
+        </aside>
       </div>
-    </ModalDialog>
+    </Modal>
   )
 }
 
-export function PresetPreviewDialog({ t, open, preset, onClose, onApply }) {
-  if (!preset) return null
+export function PresetPreviewDialog({ t, taxonomy, open, preset, onClose, onApply, onRemoveLocal }) {
+  const [showAllChips, setShowAllChips] = useState(false)
+  const presetId = preset?.id || ''
+  useEffect(() => {
+    setShowAllChips(false)
+  }, [presetId])
+
+  const allChips = useMemo(() => extractPresetChips(preset, taxonomy, t), [preset, taxonomy, t])
+  if (!preset || !open) return null
+
+  const visibleChips = showAllChips ? allChips : allChips.slice(0, 12)
+  const imgUrl = preset.sheet?.path || preset.preview?.path || preset.previewUrl || ''
+
   return (
-    <ModalDialog
+    <Modal
       open={open}
       onClose={onClose}
-      size="md"
+      headless
+      backdropBlur={false}
       title={t(preset.name)}
-      footer={(
-        <div className="inf-row-wrap">
-          <Button variant="secondary" onClick={onClose}>{t('Close')}</Button>
-          <Button variant="primary" onClick={() => { onApply(preset); onClose() }}>
-            {t('Apply character settings')}
-          </Button>
-        </div>
-      )}
+      className="inf-modal-scope inf-lightbox-dialog"
     >
-      <div className="inf-stack-md">
-        {preset.sheet?.path || preset.preview?.path ? (
-          <div className="inf-preview-media-box">
-            <img src={preset.sheet?.path || preset.preview?.path} alt={t(preset.name)} />
+      <div className="inf-lightbox-split">
+        <div className="inf-lightbox-stage">
+          {imgUrl ? (
+            <img src={imgUrl} alt={t(preset.name)} />
+          ) : (
+            <span className="inf-muted-text">{t('Preview unavailable')}</span>
+          )}
+        </div>
+
+        <aside className="inf-lightbox-drawer">
+          <div className="inf-drawer-head">
+            <h3 className="inf-drawer-title">{t(preset.name)}</h3>
+            <IconButton size="sm" variant="ghost" aria-label={t('Close')} onClick={onClose}>
+              <IconClose size={14} />
+            </IconButton>
           </div>
-        ) : null}
-        {preset.brief ? <p className="inf-muted-text">{preset.brief}</p> : null}
+
+          <div className="inf-drawer-scroll">
+            {allChips.length > 0 ? (
+              <div className="inf-stack-sm">
+                <div className="inf-row-between">
+                  <span className="inf-section-label">{t('Character parameters')}</span>
+                  {allChips.length > 12 ? (
+                    <Button size="xs" variant="ghost" onClick={() => setShowAllChips((v) => !v)}>
+                      {showAllChips ? t('Show less') : t('See all')}
+                    </Button>
+                  ) : null}
+                </div>
+                <div className="inf-chips-row">
+                  {visibleChips.map((label, idx) => (
+                    <span key={`${label}-${idx}`} className="inf-drawer-chip">{label}</span>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <span className="inf-muted-text">{t('No traits selected')}</span>
+            )}
+          </div>
+
+          <div className="inf-drawer-foot">
+            <Button
+              variant="primary"
+              className="inf-cta-primary"
+              onClick={() => {
+                onApply(preset)
+                onClose()
+              }}
+            >
+              {t('Use this character')}
+            </Button>
+            {preset.isLocal && onRemoveLocal ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onRemoveLocal(preset.id)
+                  onClose()
+                }}
+              >
+                {t('Remove')}
+              </Button>
+            ) : null}
+          </div>
+        </aside>
       </div>
-    </ModalDialog>
+    </Modal>
   )
 }
 
 export function MotionPresetDialog({ t, open, item, onClose, onApplyMotion, onApplyRecreate }) {
-  if (!item) return null
+  const [expandPrompt, setExpandPrompt] = useState(false)
+  const itemId = item?.id || ''
+  useEffect(() => {
+    setExpandPrompt(false)
+  }, [itemId])
+
+  if (!item || !open) return null
+  const promptText = item.prompt || t(item.description || '')
+  const modeLabel = item.mode === 'replace'
+    ? t('Object swap')
+    : item.mode === 'recreate'
+      ? t('Viral Recreate')
+      : t('Motion transfer')
+
   return (
-    <ModalDialog
+    <Modal
       open={open}
       onClose={onClose}
-      size="md"
+      headless
+      backdropBlur={false}
       title={t(item.title)}
-      footer={(
-        <div className="inf-row-wrap">
-          <Button variant="secondary" onClick={onClose}>{t('Close')}</Button>
-          <Button variant="outline" onClick={() => { onApplyRecreate(item); onClose() }}>
-            {t('Recreate')}
-          </Button>
-          <Button variant="primary" onClick={() => { onApplyMotion(item); onClose() }}>
-            {item.mode === 'replace' ? t('Object swap') : t('Motion transfer')}
-          </Button>
-        </div>
-      )}
+      className="inf-modal-scope inf-lightbox-dialog"
     >
-      <div className="inf-stack-md">
-        <div className="inf-preview-media-box">
+      <div className="inf-lightbox-split">
+        <div className="inf-lightbox-stage">
           {item.videoUrl ? (
-            <video src={item.videoUrl} poster={item.thumbPath} controls playsInline />
+            <video src={item.videoUrl} poster={item.thumbPath} controls playsInline autoPlay muted loop />
           ) : item.thumbPath ? (
             <img src={item.thumbPath} alt={t(item.title)} />
-          ) : null}
+          ) : (
+            <span className="inf-muted-text">{t('Preview unavailable')}</span>
+          )}
         </div>
-        <p className="inf-muted-text">{t(item.description || '')}</p>
+
+        <aside className="inf-lightbox-drawer">
+          <div className="inf-drawer-head">
+            <h3 className="inf-drawer-title">{t(item.title)}</h3>
+            <IconButton size="sm" variant="ghost" aria-label={t('Close')} onClick={onClose}>
+              <IconClose size={14} />
+            </IconButton>
+          </div>
+
+          <div className="inf-drawer-scroll">
+            {promptText ? (
+              <div className="inf-prompt-box">
+                <div className="inf-row-between">
+                  <span className="inf-section-label">{t('Prompt')}</span>
+                  <span className="inf-row-wrap">
+                    <CopyButton text={promptText} label={t('Copy')} copiedLabel={t('Copied')} size="xs" />
+                    {promptText.length > 90 ? (
+                      <Button size="xs" variant="ghost" onClick={() => setExpandPrompt((v) => !v)}>
+                        {expandPrompt ? t('Show less') : t('See all')}
+                      </Button>
+                    ) : null}
+                  </span>
+                </div>
+                <p className="inf-prompt-copy">
+                  {expandPrompt || promptText.length <= 90 ? promptText : `${promptText.slice(0, 90)}...`}
+                </p>
+              </div>
+            ) : null}
+
+            <span className="inf-section-label">{t('Details')}</span>
+            <div className="inf-kv-list">
+              <div className="inf-kv-row">
+                <span className="inf-kv-key">{t('Mode')}</span>
+                <span className="inf-kv-val">{modeLabel}</span>
+              </div>
+              {item.durationSec ? (
+                <div className="inf-kv-row">
+                  <span className="inf-kv-key">{t('Video duration')}</span>
+                  <span className="inf-kv-val">
+                    {Number(item.durationSec) === -1 ? t('param.autoDuration') : `${item.durationSec} ${t('seconds')}`}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="inf-drawer-foot">
+            <Button
+              variant="primary"
+              className="inf-cta-primary"
+              onClick={() => {
+                onApplyMotion(item)
+                onClose()
+              }}
+            >
+              {t('Use this motion')}
+            </Button>
+            <div className="inf-row-wrap">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  onApplyRecreate(item)
+                  onClose()
+                }}
+              >
+                {t('Viral Recreate')}
+              </Button>
+              {item.videoUrl || item.thumbPath ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  leadingIcon={<IconDownload size={13} />}
+                  onClick={() => triggerDownload(item.videoUrl || item.thumbPath, `${item.id || 'motion'}.${item.videoUrl ? 'mp4' : 'webp'}`)}
+                >
+                  {t('Download')}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </aside>
       </div>
-    </ModalDialog>
+    </Modal>
   )
 }
 
 export function MotionStyleDialog({ t, open, styles = [], selectedId = '', onClose, onSelect }) {
+  const [draftId, setDraftId] = useState(selectedId || '')
+  useEffect(() => {
+    if (open) setDraftId(selectedId || '')
+  }, [open, selectedId])
+
   return (
     <ModalDialog
       open={open}
       onClose={onClose}
       size="lg"
-      title={t('Style preset')}
+      className="inf-modal-scope inf-style-dialog"
+      contentClassName="inf-style-dialog-body"
+      title={t('Choose a style')}
       footer={(
         <div className="inf-row-wrap">
-          <Button variant="secondary" onClick={() => { onSelect(''); onClose() }}>{t('No style preset')}</Button>
-          <Button variant="primary" onClick={onClose}>{t('Close')}</Button>
+          <Button variant="secondary" onClick={onClose}>{t('Cancel')}</Button>
+          <Button
+            variant="primary"
+            className="inf-pill-cta"
+            onClick={() => {
+              onSelect(draftId)
+              onClose()
+            }}
+          >
+            {t('Apply style')}
+          </Button>
         </div>
       )}
     >
-      <div className="inf-picker-grid">
+      <div className="inf-style-modal-grid">
+        <div
+          role="button"
+          tabIndex={0}
+          className="inf-style-card"
+          data-style-id=""
+          data-selected={!draftId ? 'true' : 'false'}
+          aria-pressed={!draftId}
+          onClick={() => setDraftId('')}
+          onKeyDown={(e) => handleCardKeyDown(e, () => setDraftId(''))}
+        >
+          <div className="inf-style-preview-169">
+            <IconClapperboard size={24} />
+          </div>
+          <div className="inf-style-card-meta">
+            <span className="inf-style-card-title">{t('No style')}</span>
+          </div>
+        </div>
+
         {styles.map((style) => {
-          const active = style.id === selectedId
+          const active = draftId === style.id
           return (
-            <Button
+            <div
               key={style.id}
-              variant="ghost"
-              className="inf-opt-card"
+              role="button"
+              tabIndex={0}
+              className="inf-style-card"
+              data-style-id={style.id}
               data-selected={active ? 'true' : 'false'}
-              onClick={() => {
-                onSelect(style.id)
-                onClose()
-              }}
+              aria-pressed={active}
+              onClick={() => setDraftId(style.id)}
+              onKeyDown={(e) => handleCardKeyDown(e, () => setDraftId(style.id))}
             >
-              <span className="inf-opt-inner">
-                <span className="inf-opt-thumb">
-                  {style.previewImageUrl ? <img src={style.previewImageUrl} alt="" loading="lazy" /> : null}
-                </span>
-                <span className="inf-opt-label">{t(style.nameKey)}</span>
-              </span>
-            </Button>
+              <div className="inf-style-preview-169">
+                {style.previewImageUrl ? (
+                  <img src={style.previewImageUrl} alt={t(style.nameKey)} loading="lazy" />
+                ) : (
+                  <IconClapperboard size={22} />
+                )}
+              </div>
+              <div className="inf-style-card-meta">
+                <span className="inf-style-card-title">{t(style.nameKey)}</span>
+                {style.summaryKey ? (
+                  <span className="inf-style-card-sub">{t(style.summaryKey)}</span>
+                ) : null}
+              </div>
+            </div>
           )
         })}
       </div>
@@ -342,6 +698,7 @@ export function MultiViewDialog({ t, open, parentTask, childTask, busy, onClose,
       open={open}
       onClose={onClose}
       size="lg"
+      className="inf-modal-scope"
       title={t('Multi-view')}
       footer={(
         <div className="inf-row-wrap">
@@ -380,6 +737,7 @@ export function DeleteConfirmDialog({ t, taskId, busy, onClose, onConfirm }) {
     <ConfirmModal
       open={Boolean(taskId)}
       onClose={onClose}
+      className="inf-modal-scope"
       title={t('Delete')}
       message={t('Delete this generated task record? This action cannot be undone.')}
       confirmLabel={t('Delete')}
@@ -394,7 +752,7 @@ export function DeleteConfirmDialog({ t, taskId, busy, onClose, onConfirm }) {
 export function FullscreenPreviewDialog({ open, media, onClose, t }) {
   if (!open || !media?.url) return null
   return (
-    <ModalDialog open={open} onClose={onClose} size="lg" title={t('Fullscreen')}>
+    <ModalDialog open={open} onClose={onClose} size="lg" className="inf-modal-scope" title={t('Fullscreen')}>
       <div className="inf-preview-media-box">
         {media.video ? <video src={media.url} controls autoPlay playsInline /> : <img src={media.url} alt="" />}
       </div>

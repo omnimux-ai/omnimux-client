@@ -1,8 +1,29 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isAnimalTier, normalizeSelection, validateSelection } from '../domain/taxonomy.js'
 import { randomizeSelection } from '../domain/randomize.js'
 
-export function useBuilder({ taxonomy, initialTier = 'normal' }) {
+function createSeededRng(seed = 20261202) {
+  let state = seed >>> 0
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0
+    return state / 0x100000000
+  }
+}
+
+function countRemovedPicks(prevSelection, nextSelection) {
+  let removed = 0
+  for (const [catId, ids] of Object.entries(prevSelection || {})) {
+    if (!Array.isArray(ids)) continue
+    const nextIds = new Set(Array.isArray(nextSelection?.[catId]) ? nextSelection[catId] : [])
+    for (const id of ids) {
+      if (id === 'acc_none' || id === 'fh_none') continue
+      if (!nextIds.has(id)) removed += 1
+    }
+  }
+  return removed
+}
+
+export function useBuilder({ taxonomy, initialTier = 'total', onTierTrimmed }) {
   const [tier, setTierState] = useState(initialTier)
   const [selection, setSelection] = useState({})
   const [lockedCategories, setLockedCategories] = useState([])
@@ -10,11 +31,24 @@ export function useBuilder({ taxonomy, initialTier = 'normal' }) {
   const [referenceImage, setReferenceImage] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [lastSubmittedKey, setLastSubmittedKey] = useState('')
+  const seededOnceRef = useRef(false)
+  const userClearedRef = useRef(false)
 
   const normalizedSelection = useMemo(
     () => normalizeSelection(taxonomy, tier, selection),
     [taxonomy, tier, selection],
   )
+
+  useEffect(() => {
+    if (seededOnceRef.current || userClearedRef.current) return
+    if (!Array.isArray(taxonomy?.categories) || taxonomy.categories.length === 0) return
+    if (Object.keys(normalizedSelection).length > 0) {
+      seededOnceRef.current = true
+      return
+    }
+    seededOnceRef.current = true
+    setSelection(randomizeSelection(taxonomy, tier, [], {}, createSeededRng()))
+  }, [taxonomy, tier, normalizedSelection])
 
   const validation = useMemo(
     () => validateSelection(taxonomy, tier, normalizedSelection),
@@ -22,16 +56,23 @@ export function useBuilder({ taxonomy, initialTier = 'normal' }) {
   )
 
   const setTier = useCallback((nextTier) => {
+    if (nextTier === tier) return
+    const nextNorm = normalizeSelection(taxonomy, nextTier, normalizedSelection)
+    const removedCount = countRemovedPicks(normalizedSelection, nextNorm)
     setTierState(nextTier)
-    setSelection((prev) => normalizeSelection(taxonomy, nextTier, prev))
+    setSelection(nextNorm)
     setLockedCategories((prev) => prev.filter((id) => (
       isAnimalTier(nextTier)
         ? ['animal_breed', 'coat_color', 'coat_pattern'].includes(id)
         : !['animal_breed', 'coat_color', 'coat_pattern'].includes(id)
     )))
-  }, [taxonomy])
+    if (removedCount > 0) {
+      onTierTrimmed?.(removedCount, nextTier)
+    }
+  }, [taxonomy, tier, normalizedSelection, onTierTrimmed])
 
   const toggleOption = useCallback((category, optionId) => {
+    userClearedRef.current = false
     const catId = category.id
     const max = Number.isInteger(category.max) && category.max > 0 ? category.max : 1
     setSelection((prev) => {
@@ -58,16 +99,20 @@ export function useBuilder({ taxonomy, initialTier = 'normal' }) {
   }, [])
 
   const randomize = useCallback(() => {
+    userClearedRef.current = false
     setSelection((prev) => randomizeSelection(taxonomy, tier, lockedCategories, prev))
   }, [taxonomy, tier, lockedCategories])
 
   const resetTraits = useCallback(() => {
+    userClearedRef.current = true
     setSelection({})
     setLockedCategories([])
     setBrief('')
   }, [])
 
   const applyPreset = useCallback((preset) => {
+    userClearedRef.current = false
+    seededOnceRef.current = true
     const nextTier = preset?.tier || 'normal'
     setTierState(nextTier)
     setSelection(normalizeSelection(taxonomy, nextTier, preset?.selection || {}))

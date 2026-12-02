@@ -13,13 +13,17 @@ import { createTeamClient } from './engine/team-client.js'
 import { SocialError } from './errors.js'
 import { registerSocialRoutes } from './http-routes.js'
 import { resolveSocialPaths } from './paths.js'
+import { createMediaStore } from './publish/media-store.js'
+import { createPublishOrchestrator } from './publish/orchestrator.js'
+import { createPublishRecordsStore } from './publish/records-store.js'
 import { redactAny, redactLogLine, toLosslessJson } from './redact.js'
+import { createRiskController } from './risk/controller.js'
 
 export const name = PLUGIN_ID
 export const inject = ['tools']
 export { SOCIAL_TOOL_NAMES }
 
-const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts, static anti-association checks, and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Use social_* tools for accounts, consistency checks, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable (UI owner only) or expose secrets.`
+const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts, static anti-association checks, dynamic risk controls, browser-safe publishing, and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Use social_* tools for accounts, consistency checks, staged publishing workflows, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
 
 function objectParams(fields) {
   const properties = {}
@@ -128,13 +132,36 @@ export function apply(ctx, config = {}) {
   })
 
   const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile, logger: ctx.logger })
+  const riskController = config.riskController ?? createRiskController({ paths, logger: ctx.logger })
+  const mediaStore = config.mediaStore ?? createMediaStore({ paths })
+  const publishRecordsStore = config.publishRecordsStore ?? createPublishRecordsStore({ paths })
+  const publishOrchestrator = createPublishOrchestrator({
+    accountsStore,
+    driver,
+    mediaStore,
+    recordsStore: publishRecordsStore,
+    riskController,
+    logger: ctx.logger,
+  })
   const dispatcher = createSocialDispatcher({
     driver,
     accountsStore,
     teamClient,
     configStore,
+    riskController,
+    publishOrchestrator,
     logger: ctx.logger,
   })
+
+  if (typeof ctx.provide === 'function') {
+    ctx.provide('omnimuxSocial', Object.freeze({
+      listAccounts: (filter = {}) => dispatcher.listAccounts(filter),
+      checkConsistency: (args = {}) => dispatcher.checkConsistency(args),
+      getRiskOverview: () => dispatcher.getRiskOverview(),
+      listPublishRecords: (query = {}) => dispatcher.listPublishRecords(query),
+      managePublish: (args = {}) => dispatcher.managePublish(args, { caller: 'agent' }),
+    }))
+  }
 
   let disposed = false
 
@@ -411,6 +438,58 @@ export function apply(ctx, config = {}) {
     execute: (args) => safeTool((a) => dispatcher.manageTeamSync(a), args),
   })
 
+  ctx.tools.register({
+    name: 'social_publish_manage',
+    description: 'Create social publish drafts, stage media by SHA-256, run preflight & studio injection, execute single-click confirm_publish (confirm: true), retry eligible failures (never uncertain), or resolve uncertain records manually.',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['list', 'get', 'stage_media', 'create_draft', 'preflight', 'inject', 'confirm_publish', 'retry_task', 'resolve_uncertain', 'delete'],
+        description: 'Publish orchestrator action',
+      },
+      recordId: { type: 'string', description: 'Publish record ID' },
+      taskId: { type: 'string', description: 'Optional single task ID within a multi-account publish record' },
+      platform: { type: 'string', enum: ['tiktok', 'x', 'youtube', 'instagram'], description: 'Target platform filter or publish target' },
+      status: { type: 'string', description: 'Optional publish status filter for list action' },
+      title: { type: 'string', description: 'Draft title' },
+      caption: { type: 'string', description: 'Post caption or description' },
+      tags: { type: 'array', items: { type: 'string' }, description: 'Optional hashtag strings' },
+      mode: { type: 'string', enum: ['video', 'image', 'text'], description: 'Content mode' },
+      accountId: { type: 'string', description: 'Single account ID filter for list action' },
+      accountIds: { type: 'array', items: { type: 'string' }, description: 'Target agent_usable account IDs for create_draft' },
+      sourcePath: { type: 'string', description: 'Local file path for stage_media' },
+      mimeType: { type: 'string', description: 'Optional MIME type for stage_media' },
+      kind: { type: 'string', enum: ['video', 'image'], description: 'Media kind for stage_media' },
+      mediaPaths: { type: 'array', items: { type: 'string' }, description: 'Local media file paths to stage during create_draft' },
+      mediaHashes: { type: 'array', items: { type: 'string' }, description: 'Already staged SHA-256 media digests' },
+      resolution: { type: 'string', enum: ['confirmed_published', 'confirmed_not_published'], description: 'Human verification outcome for resolve_uncertain' },
+      reason: { type: 'string', description: 'Verification note when resolving uncertain tasks' },
+      confirm: { type: 'boolean', description: 'Required true for confirm_publish, resolve_uncertain, and delete' },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.managePublish(a, { caller: 'agent' }), args),
+  })
+
+  ctx.tools.register({
+    name: 'social_risk_manage',
+    description: 'Inspect cross-account risk overview, exit-IP breakers and audit logs, adjust non-restricted/non-cooling maturity stage, run read-only 0/3->3/3 recovery probes, or clear stale IP write locks (confirm: true). manualOverride is strictly UI-Only.',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['overview', 'set_stage', 'run_probe', 'clear_lock'],
+        description: 'Risk controller action (manualOverride is excluded and UI-Only)',
+      },
+      accountId: { type: 'string', description: 'Target account ID' },
+      stage: { type: 'string', enum: ['new', 'warming', 'active', 'cooling', 'restricted'], description: 'Target maturity stage for set_stage' },
+      exitKey: { type: 'string', description: 'Exit IP or proxy key for clear_lock' },
+      confirm: { type: 'boolean', description: 'Required true when action=clear_lock' },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.manageRisk(a, { caller: 'agent' }), args),
+  })
+
   return {
     paths,
     configStore,
@@ -421,6 +500,10 @@ export function apply(ctx, config = {}) {
     teamClient,
     driver,
     accountsStore,
+    riskController,
+    mediaStore,
+    publishRecordsStore,
+    publishOrchestrator,
     dispatcher,
     autoStartPromise,
   }

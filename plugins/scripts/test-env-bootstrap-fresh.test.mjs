@@ -115,3 +115,43 @@ test('presetRowsFromPatchText treats an empty fragment as no extra rows', () => 
   assert.equal(filled.rows.length, 1);
   assert.equal(filled.rows[0].insert.length, 1);
 });
+
+test('agentPresetPatchText succeeds with empty patch when appRoot lacks preset/agent-presets but profile bundle declares presets, and still fails if neither exists', () => {
+  const emptyAppRoot = mkdtempSync(join(tmpdir(), 'bootstrap-next-app-'));
+  const profileWithBundle = mkdtempSync(join(tmpdir(), 'bootstrap-next-profile-'));
+  try {
+    writeFileSync(join(profileWithBundle, 'package.json'), JSON.stringify({
+      dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'omnimux'] } },
+    }));
+    const bundlePresets = join(profileWithBundle, 'node_modules', 'omnimux', 'presets');
+    mkdirSync(bundlePresets, { recursive: true });
+    writeFileSync(join(bundlePresets, 'omni-agent.patch.yml'), [
+      '- insert:',
+      '    - id: omnimux-preset-omni-agent',
+      "      name: '@deepseek-ai/dsh-agent-preset'",
+      '      config:',
+      '        id: omni-agent',
+      '        plugins: []',
+      '',
+    ].join('\n'));
+    const patchText = agentPresetPatchText(
+      { appRoot: emptyAppRoot, layout: 'app.asar' },
+      { profileDir: profileWithBundle, createRequire: () => ({ resolve: (name) => name }) },
+    );
+    assert.equal(patchText, '');
+    assert.throws(
+      () => agentPresetPatchText({ appRoot: emptyAppRoot, layout: 'app.asar' }, { createRequire: () => ({ resolve: (name) => name }) }),
+      { code: 'TEST_ENV_PRESET_ROOT_MISSING' },
+    );
+    assert.throws(
+      () => agentPresetPatchText(
+        { appRoot: emptyAppRoot, layout: 'app.asar' },
+        { presetRoot: '/nonexistent/presets', profileDir: profileWithBundle, createRequire: () => ({ resolve: (name) => name }) },
+      ),
+      { code: 'TEST_ENV_PRESET_ROOT_MISSING' },
+    );
+  } finally {
+    rmSync(emptyAppRoot, { recursive: true, force: true });
+    rmSync(profileWithBundle, { recursive: true, force: true });
+  }
+});

@@ -34,7 +34,7 @@ const VALID_TIERS = {
   tiers: {
     infrastructure: ['dsh-better-sidebar'],
     preview: ['omnimux', 'omnimux-workflow'],
-    beta: ['omnimux-accounts'],
+    beta: ['omnimux-analytics'],
     alpha: [],
     retired: [],
   },
@@ -179,13 +179,13 @@ test('listPublishablePackages lists only non-private omnimux packages, sorted by
       writeFileSync(join(plugins, dir, 'package.json'), JSON.stringify(manifest))
     }
     writeManifest('omnimux-workflow', { name: 'omnimux-workflow', version: '1.0.0-rc.3' })
-    writeManifest('omnimux-accounts', { name: 'omnimux-accounts', version: '0.1.3' })
+    writeManifest('omnimux-analytics', { name: 'omnimux-analytics', version: '0.2.2' })
     writeManifest('private-tool', { name: 'omnimux-private', version: '1.0.0', private: true })
     writeManifest('other', { name: 'other-tool', version: '1.0.0' })
     mkdirSync(join(root, 'app', 'config'), { recursive: true })
     writeFileSync(join(root, 'app', 'config', 'plugin-tiers.json'), JSON.stringify(VALID_TIERS))
     mkdirSync(join(plugins, 'no-manifest'), { recursive: true })
-    assert.deepEqual(listPublishablePackages(root), ['plugins/plugins/omnimux-accounts', 'plugins/plugins/omnimux-workflow'])
+    assert.deepEqual(listPublishablePackages(root), ['plugins/plugins/omnimux-analytics', 'plugins/plugins/omnimux-workflow'])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -197,8 +197,8 @@ test('listPublishablePackages returns an empty list when the plugin tree is abse
 
 test('every publishable package in this repository carries publishable metadata and semver-only runtime deps', () => {
   const packageDirs = listPublishablePackages(REPO_ROOT)
-  assert.ok(packageDirs.length >= 12, `expected at least 12 publishable packages, got ${packageDirs.length}`)
-  assert.equal(packageDirs.includes('plugins/plugins/omnimux-pibrowse'), false, 'alpha plugin must be excluded from npm list')
+  assert.ok(packageDirs.length >= 11, `expected at least 11 publishable packages, got ${packageDirs.length}`)
+  assert.equal(packageDirs.includes('plugins/plugins/omnimux-social'), false, 'alpha plugin must be excluded from npm list')
   assert.equal(packageDirs.includes('plugins/plugins/omnimux-tiktok-selection'), false, 'alpha plugin must be excluded from npm list')
   for (const packageDir of packageDirs) {
     const manifest = JSON.parse(readFileSync(join(REPO_ROOT, packageDir, 'package.json'), 'utf8'))
@@ -273,43 +273,43 @@ test('a missing manifest file is reported as a failure', () => {
 test('runReleaseCheckAll fails when any package fails and keeps per-package results', () => {
   const deps = {
     ...makeDeps(),
-    npmView: ({ name }) => (name === 'omnimux-accounts' ? PUBLISHED : NOT_PUBLISHED),
+    npmView: ({ name }) => (name === 'omnimux-analytics' ? PUBLISHED : NOT_PUBLISHED),
     readFile: (path) => {
       if (path.endsWith('plugin-tiers.json')) return JSON.stringify(VALID_TIERS)
-      if (path.endsWith('omnimux-accounts/package.json')) {
-        return JSON.stringify({ ...MANIFEST, name: 'omnimux-accounts', version: '0.1.3', repository: { ...MANIFEST.repository, directory: 'plugins/plugins/omnimux-accounts' } })
+      if (path.endsWith('omnimux-analytics/package.json')) {
+        return JSON.stringify({ ...MANIFEST, name: 'omnimux-analytics', version: '0.2.2', repository: { ...MANIFEST.repository, directory: 'plugins/plugins/omnimux-analytics' } })
       }
       return JSON.stringify(MANIFEST)
     },
   }
   const result = runReleaseCheckAll({
-    packageDirs: ['plugins/plugins/omnimux', 'plugins/plugins/omnimux-accounts'],
+    packageDirs: ['plugins/plugins/omnimux', 'plugins/plugins/omnimux-analytics'],
     repoRoot: '/repo',
     deps,
   })
   assert.equal(result.ok, false)
-  assert.deepEqual(result.packages.map(item => item.packageDir), ['plugins/plugins/omnimux', 'plugins/plugins/omnimux-accounts'])
+  assert.deepEqual(result.packages.map(item => item.packageDir), ['plugins/plugins/omnimux', 'plugins/plugins/omnimux-analytics'])
   assert.equal(result.packages[0].ok, true)
   assert.equal(result.packages[1].ok, false)
   assert.deepEqual(failedIds(result.packages[1]), ['npm'])
 })
 
 test('runReleaseCheckAll passes when every package is publishable', () => {
-  const accountsManifest = {
+  const analyticsManifest = {
     ...MANIFEST,
-    name: 'omnimux-accounts',
-    version: '0.1.3',
-    repository: { ...MANIFEST.repository, directory: 'plugins/plugins/omnimux-accounts' },
+    name: 'omnimux-analytics',
+    version: '0.2.2',
+    repository: { ...MANIFEST.repository, directory: 'plugins/plugins/omnimux-analytics' },
   }
   const result = runReleaseCheckAll({
-    packageDirs: ['plugins/plugins/omnimux', 'plugins/plugins/omnimux-accounts'],
+    packageDirs: ['plugins/plugins/omnimux', 'plugins/plugins/omnimux-analytics'],
     repoRoot: '/repo',
     deps: {
       ...makeDeps(),
       readFile: path => JSON.stringify(
         path.endsWith('plugin-tiers.json')
           ? VALID_TIERS
-          : (path.endsWith('omnimux-accounts/package.json') ? accountsManifest : MANIFEST),
+          : (path.endsWith('omnimux-analytics/package.json') ? analyticsManifest : MANIFEST),
       ),
     },
   })
@@ -343,13 +343,13 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
     tiers: {
       infrastructure: ['dsh-better-sidebar'],
       preview: ['omnimux'],
-      beta: ['omnimux-accounts'],
-      alpha: ['omnimux-pibrowse'],
+      beta: ['omnimux-analytics'],
+      alpha: ['omnimux-social'],
       retired: ['omnimux-forms'],
     },
   })
   const result = runReleaseCheck({
-    packageDir: 'plugins/plugins/omnimux-pibrowse',
+    packageDir: 'plugins/plugins/omnimux-social',
     repoRoot: 'fixture-repo',
     deps: {
       ...makeDeps(),
@@ -357,13 +357,13 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
       readFile: (path) => {
         if (path.endsWith('plugin-tiers.json')) return tiersJson
         return JSON.stringify({
-          name: 'omnimux-pibrowse',
+          name: 'omnimux-social',
           version: '0.1.0',
           private: true,
           repository: {
             type: 'git',
             url: 'git+https://github.com/omnimux-ai/omnimux-client.git',
-            directory: 'plugins/plugins/omnimux-pibrowse',
+            directory: 'plugins/plugins/omnimux-social',
           },
         })
       },
@@ -376,7 +376,7 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
   assert.ok(messages.some(msg => msg.includes('plugin-tiers.alpha')))
 
   const malformedResult = runReleaseCheck({
-    packageDir: 'plugins/plugins/omnimux-pibrowse',
+    packageDir: 'plugins/plugins/omnimux-social',
     repoRoot: 'fixture-repo',
     deps: {
       ...makeDeps(),
@@ -384,12 +384,12 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
       readFile: (path) => {
         if (path.endsWith('plugin-tiers.json')) return '{ malformed json'
         return JSON.stringify({
-          name: 'omnimux-pibrowse',
+          name: 'omnimux-social',
           version: '0.1.0',
           repository: {
             type: 'git',
             url: 'git+https://github.com/omnimux-ai/omnimux-client.git',
-            directory: 'plugins/plugins/omnimux-pibrowse',
+            directory: 'plugins/plugins/omnimux-social',
           },
         })
       },
@@ -408,7 +408,7 @@ test('runReleaseCheck rejects private packages and alpha/retired tiers explicitl
 
     writeFileSync(
       join(brokenDiskRoot, 'app', 'config', 'plugin-tiers.json'),
-      JSON.stringify({ tiers: { infrastructure: [], preview: [], beta: [], alpha: ['omnimux-pibrowse '], retired: [] } }),
+      JSON.stringify({ tiers: { infrastructure: [], preview: [], beta: [], alpha: ['omnimux-social '], retired: [] } }),
     )
     assert.throws(() => listPublishablePackages(brokenDiskRoot), /包含非法插件名/)
 

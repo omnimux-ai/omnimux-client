@@ -30,8 +30,8 @@ test('worktree-web-qa: selectStages handles valid and invalid inputs', () => {
   const allStages = selectStages('all');
   assert.deepEqual(allStages, Object.keys(STAGE_CONFIG));
 
-  const single = selectStages('accounts');
-  assert.deepEqual(single, ['accounts']);
+  const single = selectStages('social');
+  assert.deepEqual(single, ['social']);
 
   assert.throws(() => selectStages('invalid-stage'), /未知 Stage/);
 });
@@ -47,8 +47,8 @@ test('worktree-web-qa: assertPng verifies valid and invalid PNG payloads', () =>
   assert.throws(() => assertPng(Buffer.alloc(40)), /截图 PNG 解码失败/);
 });
 
-test('worktree-web-qa: end-to-end execution on accounts stage in worktree', async () => {
-  const report = await runWorktreeWebQa('accounts');
+test('worktree-web-qa: end-to-end execution on social stage in worktree', async () => {
+  const report = await runWorktreeWebQa('social');
   assert.equal(report.pass, true, `Expected pass, got errors: ${report.errors.join('; ')}`);
   assert.ok(report.serverPort > 0, 'Server port must be valid dynamic port');
   assert.ok(report.cdpPort > 0, 'CDP port must be valid dynamic port');

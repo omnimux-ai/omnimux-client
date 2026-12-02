@@ -35,13 +35,12 @@ describe('Stage Mutual Exclusion & Host Chrome Rules', () => {
   function setup() {
     dom = new JSDOM(`<!doctype html><html><head></head><body>
       <div data-slot="shell.overlay">
-        <div class="omnimux-accounts-stage" data-visible="false">Accounts</div>
+        <div class="omnimux-social-stage" data-visible="false">Social</div>
         <div class="omnimux-analytics-stage" data-visible="false">Analytics</div>
         <div class="omnimux-inspiration-stage" data-visible="false">Inspiration</div>
         <div class="omnimux-assets-stage" data-visible="false">Assets</div>
         <div class="omnimux-products-stage" data-visible="false">Products</div>
         <div class="omnimux-workflow-stage" data-visible="false">Workflow</div>
-        <div class="omnimux-publish-stage" data-visible="false">Publish</div>
         <div class="omnimux-clip-stage" data-visible="false">Clip</div>
         <div class="omnimux-apps-stage" data-visible="false">Apps</div>
       </div>
@@ -55,17 +54,16 @@ describe('Stage Mutual Exclusion & Host Chrome Rules', () => {
   }
 
   it('declares all known first-level product stage classes in STAGE_CSS_CLASS_MAP', () => {
-    assert.equal(STAGE_CSS_CLASS_MAP['omnimux-accounts'], 'omnimux-accounts-stage')
+    assert.equal(STAGE_CSS_CLASS_MAP['omnimux-social'], 'omnimux-social-stage')
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-assets'], 'omnimux-assets-stage')
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-analytics'], 'omnimux-analytics-stage')
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-products'], 'omnimux-products-stage')
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-inspiration'], 'omnimux-inspiration-stage')
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-workflow'], 'omnimux-workflow-stage')
-    assert.equal(STAGE_CSS_CLASS_MAP['omnimux-publish'], 'omnimux-publish-stage')
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-device'], 'omnimux-device-stage')
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-clip'], 'omnimux-clip-stage')
     assert.equal(STAGE_CSS_CLASS_MAP['omnimux-apps'], 'omnimux-apps-stage')
-    assert.ok(Object.keys(STAGE_CSS_CLASS_MAP).length >= 9)
+    assert.ok(Object.keys(STAGE_CSS_CLASS_MAP).length >= 8)
   })
 
   it('injects host-level mutual exclusion CSS for each stage', () => {
@@ -85,12 +83,12 @@ describe('Stage Mutual Exclusion & Host Chrome Rules', () => {
     const chrome = document.getElementById('dsh-product-stage-chrome')?.textContent ?? ''
     assert.match(
       chrome,
-      /\[data-slot="shell\.overlay"\] > \[class\*="-stage"\]:not\(\.omnimux-accounts-stage\)/,
+      /\[data-slot="shell\.overlay"\] > \[class\*="-stage"\]:not\(\.omnimux-social-stage\)/,
       'the active-stage rule must select sibling roots through the overlay slot',
     )
     assert.doesNotMatch(
       chrome,
-      /html\[data-dsh-product-stage="omnimux-accounts"\]\s+\[class\*="-stage"\]\s*:not\(\.omnimux-accounts-stage\)/,
+      /html\[data-dsh-product-stage="omnimux-social"\]\s+\[class\*="-stage"\]\s*:not\(\.omnimux-social-stage\)/,
       'a descendant-wide selector hides stage headers and bodies inside the active page',
     )
   })

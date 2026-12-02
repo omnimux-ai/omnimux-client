@@ -123,12 +123,12 @@ test('listInstalledProductPlugins fail-closed strips Alpha plugins when producti
       private: true,
       dependencies: {
         omnimux: '0.1.8',
-        'omnimux-pibrowse': '0.1.0',
+        'omnimux-social': '0.1.0',
         'omnimux-tiktok-selection': '0.1.0',
       },
       dsh: {
         profile: {
-          bundles: ['omnimux', 'omnimux-pibrowse', 'omnimux-tiktok-selection'],
+          bundles: ['omnimux', 'omnimux-social', 'omnimux-tiktok-selection'],
         },
       },
     }),
@@ -157,11 +157,11 @@ test('listInstalledProductPlugins reads Dev profiles/omnimux with development ma
 
   const devProfile = join(tempHome, 'profiles', 'omnimux')
   const markerDir = join(devProfile, '.materialize-snapshots', 'plugins', 'omnimux', 'src')
-  const pibrowseMod = join(devProfile, 'node_modules', 'omnimux-pibrowse')
+  const socialMod = join(devProfile, 'node_modules', 'omnimux-social')
   mkdirSync(markerDir, { recursive: true })
-  mkdirSync(pibrowseMod, { recursive: true })
+  mkdirSync(socialMod, { recursive: true })
   writeFileSync(join(markerDir, 'release-channel.json'), JSON.stringify({ channel: 'development' }))
-  writeFileSync(join(pibrowseMod, 'package.json'), JSON.stringify({ name: 'omnimux-pibrowse', version: '0.1.0' }))
+  writeFileSync(join(socialMod, 'package.json'), JSON.stringify({ name: 'omnimux-social', version: '0.1.0' }))
   writeFileSync(
     join(devProfile, 'package.json'),
     JSON.stringify({
@@ -169,16 +169,14 @@ test('listInstalledProductPlugins reads Dev profiles/omnimux with development ma
       private: true,
       dependencies: {
         'dsh-ui-kit': 'file:.materialize-snapshots/plugins/dsh-ui-kit',
-        'omnimux-accounts': '0.1.3',
         'omnimux-analytics': '0.2.2',
         'omnimux-assets': '0.2.2',
         'omnimux-bots': '0.1.0',
         'omnimux-clip': '0.1.2',
         'omnimux-inspiration': '0.1.2',
         'omnimux-market': '0.2.13-omni.2',
-        'omnimux-pibrowse': 'file:.materialize-snapshots/plugins/omnimux-pibrowse',
         'omnimux-products': '0.1.0',
-        'omnimux-publish': '0.1.2',
+        'omnimux-social': 'file:.materialize-snapshots/plugins/omnimux-social',
         'omnimux-tiktok-selection': '0.1.0',
         'omnimux-video': '0.1.0',
         'omnimux-workflow': '1.0.0-rc.3',
@@ -190,11 +188,9 @@ test('listInstalledProductPlugins reads Dev profiles/omnimux with development ma
             '@deepseek-ai/dsh-base',
             'dsh-better-sidebar',
             ...PREVIEW_IDS,
-            'omnimux-accounts',
             'omnimux-analytics',
             'omnimux-bots',
-            'omnimux-publish',
-            'omnimux-pibrowse',
+            'omnimux-social',
             'omnimux-tiktok-selection',
           ],
         },
@@ -210,10 +206,10 @@ test('listInstalledProductPlugins reads Dev profiles/omnimux with development ma
 
   assert.equal(res.releaseChannel, 'development')
   assert.equal(res.profileName, 'omnimux')
-  assert.equal(res.items.length, 16)
+  assert.equal(res.items.length, 14)
   assert.equal(res.items.find((it) => it.id === 'omnimux-bots')?.tier, 'beta')
-  assert.equal(res.items.find((it) => it.id === 'omnimux-pibrowse')?.tier, 'alpha')
-  assert.equal(res.items.find((it) => it.id === 'omnimux-pibrowse')?.version, '0.1.0')
+  assert.equal(res.items.find((it) => it.id === 'omnimux-social')?.tier, 'alpha')
+  assert.equal(res.items.find((it) => it.id === 'omnimux-social')?.version, '0.1.0')
   assert.equal(res.items.find((it) => it.id === 'omnimux-tiktok-selection')?.tier, 'alpha')
   assert.equal(res.items.some((it) => it.id === 'dsh-better-sidebar'), false)
   assert.equal(res.items.some((it) => it.id === 'omnimux-studio'), false)
@@ -306,7 +302,7 @@ test('resolveActiveProfileDirAsync & resolveRuntimeReleaseChannelAsync isolate s
   mkdirSync(customSameNameProfile, { recursive: true })
   writeFileSync(
     join(customSameNameProfile, 'package.json'),
-    JSON.stringify({ name: 'custom-omnimux', dependencies: { omnimux: '0.1.8', 'omnimux-pibrowse': '0.1.0' } }),
+    JSON.stringify({ name: 'custom-omnimux', dependencies: { omnimux: '0.1.8', 'omnimux-social': '0.1.0' } }),
   )
 
   const isolatedRes = await listInstalledProductPlugins(withDefaults({}), {

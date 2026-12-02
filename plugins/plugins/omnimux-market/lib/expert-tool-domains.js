@@ -26,6 +26,7 @@ export const ALL_EXPERT_TOOL_DOMAINS = Object.freeze([
     'media_gen',
     'tiktok_selection',
     'social_data',
+    'social_ops',
     'publish_accounts',
     'analytics',
     'browser',
@@ -112,6 +113,9 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
         prefixes: Object.freeze(['omnimux_tiktok_', 'omnimux_instagram_', 'omnimux_x_', 'omnimux_youtube_']),
         exact: Object.freeze(['omnimux_social_data']),
     }),
+    social_ops: Object.freeze({
+        prefixes: Object.freeze(['social_']),
+    }),
     publish_accounts: Object.freeze({
         prefixes: Object.freeze(['omnimux_publish_', 'omnimux_accounts_']),
         exact: Object.freeze([
@@ -155,7 +159,7 @@ export const MANAGED_DOMAIN_RULES = Object.freeze({
         ]),
     }),
     pibrowse: Object.freeze({
-        prefixes: Object.freeze(['pibrowse_', 'mcp__pibrowse__']),
+        prefixes: Object.freeze(['pibrowse_', 'mcp__pibrowse__', 'mcp__omnimux-social-browser__']),
     }),
     viewer: Object.freeze({
         exact: Object.freeze(['display_file']),

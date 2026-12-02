@@ -71,8 +71,8 @@ export function safeOpenApp(id, title, openFn = openApp) {
       reason: title || id,
       kind: 'explicit',
       // Opening a surface is a generation-adjacent action, not an account one.
-      // Account-bound verticals gate their own API calls (omnimux-accounts /
-      // analytics / inspiration each call ensureLogin with their own action
+      // Vertical pages gate their own API calls (omnimux-social / analytics /
+      // inspiration each call ensureLogin with their own action in their api layer),
       // in their api layer), so the page chrome can open without the window
       // while every real account action still prompts.
       action: 'generate',

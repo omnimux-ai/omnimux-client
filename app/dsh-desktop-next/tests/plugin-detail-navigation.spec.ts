@@ -612,7 +612,7 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   expect(realLedger.hiddenBundles.has('omnimux')).toBe(true)
   expect(realLedger.hiddenBundles.has('dsh-better-sidebar')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux-workflow')).toBe(true)
-  expect(realLedger.listedBundles.has('omnimux-accounts')).toBe(true)
+  expect(realLedger.listedBundles.has('omnimux-analytics')).toBe(true)
   expect(realLedger.listedBundles.has('omnimux')).toBe(false)
 
   const shippedBundle = (name: string, overrides: Record<string, unknown> = {}) => ({
@@ -636,7 +636,7 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
     shippedBundle('dsh-better-sidebar', { readOnlyReason: 'management-required' }),
     shippedBundle('omnimux-workflow', { meta: { title: '创作画布', description: '在画布上编排和运行多步骤创作流程，管理本地项目。' } }),
     shippedBundle('omnimux-clip', { enabled: false, meta: { title: '视频剪辑', description: '提供多轨道时间轴剪辑、字幕编辑与视频导出。' } }),
-    shippedBundle('omnimux-accounts', { enabled: false, listedByDefault: false, meta: { title: '社交账号', description: '连接和管理多平台社交账号。' } }),
+    shippedBundle('omnimux-analytics', { enabled: false, listedByDefault: false, meta: { title: '数据分析', description: '统计使用数据，提供社媒发布效果与互动趋势看板。' } }),
     {
       name: 'community-demo-plugin',
       official: false,
@@ -685,7 +685,7 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   // omnimux core MUST remain hidden and omnimux-workflow detail MUST still omit uninstall.
   app.state.packages[0] = shippedBundle('omnimux', { installed: true, readOnlyReason: 'management-required' })
   app.state.packages[2] = shippedBundle('omnimux-workflow', { installed: true, meta: { title: '创作画布', description: '在画布上编排和运行多步骤创作流程，管理本地项目。' } })
-  app.state.packages[4] = shippedBundle('omnimux-accounts', { enabled: true, listedByDefault: false, meta: { title: '社交账号', description: '连接和管理多平台社交账号。' } })
+  app.state.packages[4] = shippedBundle('omnimux-analytics', { enabled: true, listedByDefault: false, meta: { title: '数据分析', description: '统计使用数据，提供社媒发布效果与互动趋势看板。' } })
 
   const devDetail = component(app.page(), 'PackageDetail')!
   expect(hasUninstallButton(devDetail)).toBe(false)
@@ -693,7 +693,7 @@ it('hides core OmniMux base bundles, lists shipped business bundles without unin
   // Return to list: omnimux core stays hidden despite installed=true; enabled beta plugin now shows.
   component(render(devDetail), 'DetailTop')!.props.onBack()
   const devList = app.page()
-  expect(packageNames(devList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-accounts', 'community-demo-plugin'])
+  expect(packageNames(devList)).toEqual(['omnimux-workflow', 'omnimux-clip', 'omnimux-analytics', 'community-demo-plugin'])
 
   // Third-party profile-installed plugin retains its uninstall button.
   const communityCard = nodes(devList).find(

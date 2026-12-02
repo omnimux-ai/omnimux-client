@@ -151,8 +151,9 @@ export const HIGHLIGHTS_LINEAGE_CSS = `
   height: 18px;
   padding: 0 6px;
   border-radius: 5px;
-  background: var(--dsw-alias-bg-mask-1);
-  color: var(--dsw-alias-label-primary-foreground);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
   font-size: 10px;
   font-weight: 500;
   display: inline-flex;
@@ -262,7 +263,9 @@ export const HIGHLIGHTS_LINEAGE_CSS = `
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 14px;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -323,7 +326,10 @@ export const HIGHLIGHTS_LINEAGE_CSS = `
   font-variant-numeric: tabular-nums;
 }
 
-.omx-mv-prompt-box {
+.omx-mv-lineage-prompt {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
   padding: 10px 12px;
   border-radius: var(--dsw-radius-sm, 6px);
   background: var(--dsw-alias-bg-layer-2);
@@ -333,9 +339,10 @@ export const HIGHLIGHTS_LINEAGE_CSS = `
   color: var(--dsw-alias-label-primary);
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
-.omx-mv-prompt-box.is-empty {
+.omx-mv-lineage-prompt.is-empty {
   color: var(--dsw-alias-label-tertiary);
 }
 

@@ -243,25 +243,6 @@ importers:
         specifier: 5.9.3
         version: 5.9.3
 
-  plugins/plugins/omnimux-accounts:
-    dependencies:
-      '@deepseek-ai/dsh-client-ui-primitives':
-        specifier: 0.2.3-alpha.2
-        version: 0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)
-      dsh-ui-kit:
-        specifier: ^0.1.0
-        version: link:../../packages/dsh-ui-kit
-      react:
-        specifier: ^18.2.0
-        version: 18.3.1
-      react-dom:
-        specifier: ^18.2.0
-        version: 18.3.1(react@18.3.1)
-    devDependencies:
-      esbuild:
-        specifier: ^0.25.0
-        version: 0.25.12
-
   plugins/plugins/omnimux-analytics:
     dependencies:
       '@deepseek-ai/dsh-client-ui-primitives':
@@ -775,28 +756,6 @@ importers:
         specifier: ^5.9.2
         version: 5.9.3
 
-  plugins/plugins/omnimux-pibrowse:
-    dependencies:
-      '@deepseek-ai/dsh-client-ui-primitives':
-        specifier: 0.2.3-alpha.2
-        version: 0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)
-      '@noble/hashes':
-        specifier: ^1.8.0
-        version: 1.8.0
-      dsh-ui-kit:
-        specifier: ^0.1.0
-        version: link:../../packages/dsh-ui-kit
-      react:
-        specifier: '>=18.2.0'
-        version: 18.3.1
-      react-dom:
-        specifier: '>=18.2.0'
-        version: 18.3.1(react@18.3.1)
-    devDependencies:
-      esbuild:
-        specifier: ^0.25.0
-        version: 0.25.12
-
   plugins/plugins/omnimux-products:
     dependencies:
       '@deepseek-ai/dsh-client-ui-primitives':
@@ -815,40 +774,6 @@ importers:
       esbuild:
         specifier: ^0.25.0
         version: 0.25.12
-
-  plugins/plugins/omnimux-publish:
-    dependencies:
-      dsh-ui-kit:
-        specifier: ^0.1.0
-        version: link:../../packages/dsh-ui-kit
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: 4.2.0-alpha.1
-        version: 4.2.0-alpha.1(@deepseek-ai/cordis-plugin-include@1.2.0-alpha.1)(@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.1)
-      '@deepseek-ai/dsh-client-ui-primitives':
-        specifier: 0.2.3-alpha.2
-        version: 0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)
-      '@deepseek-ai/dsh-tools':
-        specifier: 0.2.3-alpha.2
-        version: 0.2.3-alpha.2(8b3ba488459d96ba8bfcd4c3db86edfd)
-      '@types/node':
-        specifier: ^25.9.4
-        version: 25.9.9
-      esbuild:
-        specifier: ^0.25.0
-        version: 0.25.12
-      jsdom:
-        specifier: ^30.0.1
-        version: 30.0.1(@noble/hashes@1.8.0)
-      react:
-        specifier: ^18.3.1
-        version: 18.3.1
-      react-dom:
-        specifier: ^18.3.1
-        version: 18.3.1(react@18.3.1)
-      typescript:
-        specifier: ~5.9.3
-        version: 5.9.3
 
   plugins/plugins/omnimux-social:
     dependencies:

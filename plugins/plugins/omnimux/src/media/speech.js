@@ -49,12 +49,12 @@ export async function generateSpeech(input) {
       )
     }
     const mime = String(response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
-    assertDownloadedMediaType(mime, 'audio')
     const bytes = Buffer.from(await response.arrayBuffer())
+    const effectiveMime = assertDownloadedMediaType(mime, 'audio', bytes) || mime
     signal.throwIfAborted()
     if (!input.guardPlan?.byok) {
       assertGuardOutput(input.guardPlan, {
-        mode: 'live', outputs: [{ type: 'audio', mime, bytes }],
+        mode: 'live', outputs: [{ type: 'audio', mime: effectiveMime, bytes }],
       }, { capability: 'audio' })
     }
 

@@ -111,6 +111,16 @@ function probeArchive(io, archive) {
     // 带原因返回：上层能区分「没装」与「归档坏了」。
     return { available: false, reason: error?.code ?? 'asar-unreadable', message: error?.message ?? String(error) };
   }
+  // dsh-desktop-next 归档带 desktop-runtime.json，不再包含旧壳的 preset/agent-presets；
+  // 只要包装入口 lib/desktop-cli.js 完整且均为文件节点即判为可用。
+  const runtimeEntry = asarEntry(tree, 'desktop-runtime.json');
+  if (runtimeEntry && !runtimeEntry.files) {
+    const wrapperEntry = asarEntry(tree, 'lib/desktop-cli.js');
+    if (!wrapperEntry || wrapperEntry.files) {
+      return { available: false, reason: 'wrapper-missing-in-archive' };
+    }
+    return { available: true, reason: null };
+  }
   const presets = asarEntry(tree, 'preset/agent-presets');
   if (!presets || !presets.files || Object.keys(presets.files).length === 0) {
     return { available: false, reason: 'preset-root-missing' };

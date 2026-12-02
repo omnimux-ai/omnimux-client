@@ -525,3 +525,34 @@ test('隔离 profile 的随包 bundle 已声明 omni-agent 时，composeAgentPre
   assert.deepEqual(composeAgentPresetRows({ appRoot }).skippedPresetIds, [])
   assert.equal(composeAgentPresetRows({ appRoot }).rows.length, 1)
 })
+
+test('dsh-desktop-next 归档（带 desktop-runtime.json + lib/desktop-cli.js，无旧 preset/agent-presets）可解析；缺 wrapper 仍阻断', (t) => {
+  const nextOk = mkdtempSync(join(tmpdir(), 'omnimux-next-asar-ok-'))
+  t.after(() => rmSync(nextOk, { recursive: true, force: true }))
+  const okResources = join(nextOk, 'Contents', 'Resources')
+  mkdirSync(okResources, { recursive: true })
+  writeAsarArchive(t, okResources, {
+    files: {
+      lib: { files: { 'desktop-cli.js': { size: 1 } } },
+      'desktop-runtime.json': { size: 1 },
+    },
+  })
+  const resolved = resolveHostRuntimeLayout({ bundle: nextOk })
+  assert.equal(resolved.layout, 'app.asar')
+  assert.equal(resolved.wrapper, join(okResources, 'app.asar', 'lib', 'desktop-cli.js'))
+
+  const nextNoWrapper = mkdtempSync(join(tmpdir(), 'omnimux-next-asar-nowrapper-'))
+  t.after(() => rmSync(nextNoWrapper, { recursive: true, force: true }))
+  const badResources = join(nextNoWrapper, 'Contents', 'Resources')
+  mkdirSync(badResources, { recursive: true })
+  writeAsarArchive(t, badResources, {
+    files: {
+      'desktop-runtime.json': { size: 1 },
+    },
+  })
+  assert.throws(() => resolveHostRuntimeLayout({ bundle: nextNoWrapper }), (error) => {
+    assert.equal(error.code, 'TEST_ENV_RUNTIME_MISSING')
+    assert.equal(error.detail.archiveProbe.reason, 'wrapper-missing-in-archive')
+    return true
+  })
+})

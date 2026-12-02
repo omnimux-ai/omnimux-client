@@ -168,6 +168,10 @@ export async function transcribeSpeechToTextRequest(input) {
       form.append('language', input.language.trim())
     }
     form.append('response_format', responseFormat)
+    if (responseFormat === 'verbose_json') {
+      form.append('timestamp_granularities[]', 'word')
+      form.append('timestamp_granularities[]', 'segment')
+    }
     input.signal?.throwIfAborted()
     const response = await fetcher(url, {
       method: 'POST', headers, body: form,

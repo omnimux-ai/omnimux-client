@@ -48,8 +48,8 @@ superseded_by: null
 |---|---|---|
 | **体检插件总数** | 13 个 | 当时纳入体检的插件 |
 | **已注册 Agent 工具总数** | 101 个 | 历史源码快照。各插件的工具状态以对应条目和实际注册为准。 |
-| **双面齐备标杆插件 (A+)** | 4 个 | `omnimux-workflow` (12 tools), `omnimux-publish` (9 tools), `omnimux-market` (15 tools), `omnimux-avatar` (9 tools) |
-| **需补齐写操作工具插件 (B)** | 4 个 | `omnimux-assets`, `omnimux-products`, `omnimux-inspiration`, `omnimux-accounts` |
+| **双面齐备标杆插件 (A+)** | 4 个 | `omnimux-workflow` (12 tools), `omnimux-social` (8 tools), `omnimux-market` (15 tools), `omnimux-avatar` (9 tools) |
+| **需补齐写操作工具插件 (B)** | 3 个 | `omnimux-assets`, `omnimux-products`, `omnimux-inspiration` |
 | **纯后端/纯中枢/纯视图插件** | 5 个 | `omnimux` (中枢 29 tools), `omnimux-video` (4 tools), `omnimux-video-preview` (2 tools), `omnimux-analytics` (0 tools), `omnimux-clip` (9 个注册工具，见下文剪辑限制) |
 
 ---
@@ -160,23 +160,8 @@ superseded_by: null
 
 ---
 
-### 3.5 `omnimux-publish`（矩阵发布中心）
-- **功能域**：草稿管理、多账号矩阵分发、子任务追踪、失败重试、指标看板；按 `tiktok_direct` 账号 `capabilities` 自动区分草稿箱上传（`upload_draft: true, publish_direct: false`，单视频剥离 Direct Post 选项，图文仅允许 JPEG/WebP、优先遵循服务端能力上限并兜底 TikTok 协议上限 35 张、透传 `title`/`description`/`photo_cover_index`/`is_aigc` 及网关超限报错）、直发（`publish_direct: true`）与旧服务兼容态，缺失上传/发布权限（`upload_draft: false && publish_direct: false`）前后端同源 fail-closed 拦截。
-- **存储**：`$DSH_HOME/omnimux/publish/records.json`。
-- **状态**：双面就绪 (已实装 9 大工具，100% 对齐 UI)。
-
-| 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
-|---|---|---|---|---|---|
-| 查询发布记录与草稿列表 | 发布中心表格与三大 Tab | `publish_list_records` | L1 | `Implemented` | 否 |
-| 新建图文/视频发布草稿 | 新建草稿表单 | `publish_create_draft` | L1 | `Implemented` | 否 |
-| 修改草稿标题、文案、媒体与话题 | 编辑草稿弹窗 | `publish_update_draft` | L1 | `Implemented` | 否 |
-| 删除指定草稿 | 草稿行删除操作 | `publish_delete_draft` | L1 | `Implemented` | 是 (`confirm: true`) |
-| 查询可用于发布的授权账号（含 `capabilities` 与可选 `seat` 席位状态） | 账号选择器多选下拉 | `publish_list_accounts` | L1 | `Implemented` | 否 |
-| 为草稿分配分发账号（拦截无发布权限账号、过期/待激活席位 `SOCIAL_SEAT_EXPIRED` 与图文格式/混发冲突） | 矩阵账号分配勾选 | `publish_assign_accounts` | L2 | `Implemented` | 否 |
-| 正式提交草稿执行多账号分发（按账号能力路由草稿上传或直发；过期席位以 `SOCIAL_SEAT_EXPIRED` 拦截并指引人工续费） | 立即发布 / 上传到 TikTok 草稿箱按钮 | `publish_submit` | L1 | `Implemented` | 否 |
-| 获取单条发布记录与全账号子任务（含 `sent_to_inbox` 已送达草稿箱状态与手动同步） | 发布任务详情抽屉 | `publish_get_record` | L1 | `Implemented` | 否 |
-| 重试指定失败的账号分发子任务 | 单子任务重试按钮 | `publish_retry_task` | L2 | `Implemented` | 否 |
-| 表格列宽拖拽与排序偏好 | 发布记录表头 | — | UI-Only | `UI-Only` | 豁免 (前端交互) |
+### 3.5 `omnimux-publish`（已退役，并入 `omnimux-social`）
+> 已在 Stage 3 (`#566`) 正式退役；矩阵发布编排、SHA-256 媒体暂存与安全状态机已由 `omnimux-social`（见 `3.20`）承接。
 
 ---
 
@@ -265,16 +250,8 @@ superseded_by: null
 
 ---
 
-### 3.9 `omnimux-accounts`（社交账号统一总控台）
-- **功能域**：多通道官方社媒账号聚合管理（`tiktok_direct` 直连与 `zernio` 多平台聚合）、授权绑定、解绑、席位汇总与手动续期（严格 `UI-Only`）、Agent 调用权限开关，并透传账号 `capabilities` 与通道标识 `provider`。
-- **状态**：已对齐多通道（`tiktok_direct` + `zernio`）读取、平台归一化（`twitter -> x`）及部分通道降级暴露 `provider_errors`；席位续费保持无自主扣费工具的 `UI-Only` 边界。
-
-| 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
-|---|---|---|---|---|---|
-| 跨通道聚合查询账号列表、通道标识、能力与席位状态 | 账号一级页卡片、表格与详情抽屉 | `accounts_list` | L1 | `Implemented` | 否 |
-| 修改受支持通道账号的业务分组（禁止修改 `agent_usable`） | 账号卡片 / 详情抽屉分组设置 | `accounts_update_group` | L2 | `Implemented` | 否 |
-| 账号席位总览、到期续期与账号解绑确认 | 席位概览条、详情抽屉与解绑弹窗 | — | UI-Only | `UI-Only` | 豁免 (人工二次确认与计费操作) |
-| 账号卡片排序、搜索与平台筛选偏好 | 筛选栏选择器 | — | UI-Only | `UI-Only` | 豁免 (前端本地筛选排序) |
+### 3.9 `omnimux-accounts`（已退役，并入 `omnimux-social`）
+> 已在 Stage 3 (`#566`) 正式退役；社媒账号矩阵管理已由 `omnimux-social`（见 `3.20`）承接，`omnimux` Core Hub 保留 `/omnimux/accounts*` 与 `omnimuxAccounts` 以支持 `omnimux-analytics`。
 
 ---
 
@@ -376,24 +353,8 @@ superseded_by: null
 
 ---
 
-### 3.16 `omnimux-pibrowse`（指纹浏览器工作台）
-
-- **功能域**：基于开源 `aronhy/pibrowse`（`v0.5.5`）的去壳 Sidecar（本地 `FURY_SOCKET` IPC，不开放本地 TCP HTTP）、按需 DMG/Core 下载与 SHA-256 校验、宿主原生 `ctx.mcpManager` 托管上游 `fury-agent mcp`（19 个 `mcp__pibrowse__fury_*` 页面/配置/预热/养号工具）、侧边栏四视图工作台（配置 / 代理与规则 / 扩展与团队 / 环境与运行态）、离线 MaxMind `.mmdb` 绑定、域名黑白名单（含 `@allow-only`）、多窗口镜像同步与 Team Server 端到端加密同步（Argon2id + X25519 + XChaCha20-Poly1305 + 分布式锁 + 密钥交接与轮换）。
-- **存储**：`$DSH_HOME/omnimux/pibrowse/`。
-- **动态 MCP 工具面**：运行态通过 `ctx.mcpManager.register('pibrowse', { transport: 'stdio', command: fury-agent, args: ['mcp'] })` 动态挂载上游 `v0.5.5` 暴露的 19 个 `mcp__pibrowse__fury_*` 页面/配置/预热/养号工具（不走静态 `ctx.tools.register`）。
-- **状态**：已实装 8 个不重叠宿主管理面工具（与 `/omnimux/pibrowse/*` 共享同一 `PibrowseDispatcher`）+ 动态托管 19 个 `mcp__pibrowse__fury_*` MCP 工具。
-
-| 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
-|---|---|---|---|---|---|
-| 查询平台兼容、Sidecar、Core、Widevine、MCP 与 Team 全景状态 | 环境与运行态 / `GET /omnimux/pibrowse/overview` | `pibrowse_runtime_status` | L2 | `Implemented` | 否 |
-| 启停重启 Sidecar、安装/取消下载/复用受管运行时、触发 Core 下载、探测/重连 MCP 或清理内核缓存（自定义二进制路径覆盖 `configure_paths` 仅限 UI 显式确认，不对 Agent 工具开放） | 环境与运行态操作按钮 / `POST /omnimux/pibrowse/runtime` | `pibrowse_manage_runtime` | L1 | `Implemented` | 条件 (`action=clear_cache` 需 `confirm: true`) |
-| 克隆配置、重随机/重置指纹、回收站列表/恢复/彻底清除或启动指纹检测页 | 配置列表操作与回收站 / `POST /omnimux/pibrowse/profiles/manage` | `pibrowse_manage_profiles` | L1 | `Implemented` | 条件 (`action=purge` 需 `confirm: true`) |
-| 经代理检测出口 IP/国家/时区、执行分段连通性诊断或触发移动代理轮换 | 代理池检测/诊断/换 IP / `POST /omnimux/pibrowse/proxies/check` | `pibrowse_check_proxy` | L2 | `Implemented` | 否 |
-| 校验活跃配置引用后删除指定代理条目 | 代理池删除确认框 / `POST /omnimux/pibrowse/proxies/delete` | `pibrowse_delete_proxy` | L1 | `Implemented` | 是 (`confirm: true`) |
-| 列出、读取、保存域名黑白名单（含 `@allow-only`）、绑定配置或删除规则集 | 域名黑白名单编辑器 / `POST /omnimux/pibrowse/blocklists` | `pibrowse_manage_blocklists` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
-| 列出、安装（`.crx`/商店 ID）或移除扩展，以及启停多窗口镜像同步 | 扩展管理与多窗同步 / `POST /omnimux/pibrowse/extensions` | `pibrowse_manage_extensions_and_mirror` | L1 | `Implemented` | 条件 (`action=remove_extension` 需 `confirm: true`) |
-| 查询 Team 状态/项目/配置/成员/审计日志、加锁启停同步配置、上传本地配置或断开 | 扩展与团队面板 / `POST /omnimux/pibrowse/team/sync` | `pibrowse_team_sync` | L1 | `Implemented` | 条件 (`action=disconnect` 需 `confirm: true`) |
-| 四视图 Tab 切换、筛选下拉与弹窗展开状态 | 顶部 Tab 与筛选栏 | — | UI-Only | `UI-Only` | 豁免 (前端局部交互状态) |
+### 3.16 `omnimux-pibrowse`（已退役，并入 `omnimux-social`）
+> 已在 Stage 3 (`#566`) 正式退役；隔离指纹浏览器运行态、代理、规则与扩展协同能力已并入 `omnimux-social`（见 `3.20`）。
 
 ---
 
@@ -481,9 +442,9 @@ superseded_by: null
 
 ### 3.20 `omnimux-social`（社媒运营工作台）
 
-- **功能域**：多平台社媒账号矩阵、静态防关联一致性预检（`ConsistencyGuard`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
+- **功能域**：多平台社媒账号矩阵、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段浏览器安全发布（`PublishOrchestrator`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
 - **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。
-- **状态**：Stage 1 已实装 6 个管理与预检工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
+- **状态**：Stage 2 已实装 8 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
@@ -493,7 +454,9 @@ superseded_by: null
 | 查询浏览器驱动兼容态、Sidecar、Chromium Core、Widevine、MCP 与账号/团队总览 | 运行环境总览 / `GET /omnimux/social/overview` | `social_runtime_status` | L2 | `Implemented` | 否 |
 | 启停 Sidecar、安装组件、管理指纹容器、代理测活/换 IP、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
 | 查询 Team Server 项目成员与审计日志、分布式锁启停、本地上传与断开 | 团队同步面板 / `POST /omnimux/social/team/sync` | `social_team_sync` | L1 | `Implemented` | 条件 (`action=disconnect` 需 `confirm: true`) |
-| 切换账号 `agent_usable` Owner 授权开关与设置自定义二进制路径 | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` | — | UI-Only | `UI-Only` | 豁免 (Owner 锁定 / 仅直接 UI) |
+| 创建发布草稿、按 SHA-256 暂存媒体、执行预检/注入/单点确认发布与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*` | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
+| 查询跨号风控配额与 900s 出口熔断器、设置非受限非冷却阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 条件 (`action=clear_lock` 需 `confirm: true`) |
+| 切换账号 `agent_usable` Owner 授权开关、自定义二进制路径与审计级风控强制覆盖 `manualOverride` | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` / `POST /omnimux/social/risk/override` | — | UI-Only | `UI-Only` | 强制 (`manualOverride` 需 Owner UI + `confirm: true` + 审计原因) |
 
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范
 

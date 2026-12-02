@@ -359,8 +359,11 @@ export function clampMotionParams(requested = {}, constraints = {}) {
   const adjustments = []
   let aspectRatio = String(requested.aspectRatio || '9:16').trim() || '9:16'
   let resolution = String(requested.resolution || '720p').trim() || '720p'
-  let durationSec = Number(requested.durationSec || 5)
-  if (!Number.isFinite(durationSec) || durationSec <= 0) durationSec = 5
+  const rawDuration = requested.durationSec === undefined || requested.durationSec === null || requested.durationSec === ''
+    ? 5
+    : Number(requested.durationSec)
+  // Preserve -1 ("auto duration") until checked against the selected model's allowed durations
+  let durationSec = Number.isFinite(rawDuration) && (rawDuration > 0 || rawDuration === -1) ? rawDuration : 5
   let sound = typeof requested.sound === 'boolean' ? requested.sound : false
 
   const ars = Array.isArray(constraints.aspectRatios) ? constraints.aspectRatios.map(String) : []
@@ -380,11 +383,21 @@ export function clampMotionParams(requested = {}, constraints = {}) {
   const durs = Array.isArray(constraints.durations) ? constraints.durations.map(Number).filter(Number.isFinite) : []
   if (durs.length > 0) {
     if (!durs.includes(durationSec)) {
-      const sorted = [...durs].sort((a, b) => Math.abs(a - durationSec) - Math.abs(b - durationSec))
+      const positiveDurs = durs.filter((d) => d > 0)
+      const pool = positiveDurs.length > 0 ? positiveDurs : durs
+      const targetRef = durationSec === -1 ? 5 : durationSec
+      const sorted = [...pool].sort((a, b) => Math.abs(a - targetRef) - Math.abs(b - targetRef))
       adjustments.push({ field: 'durationSec', from: durationSec, to: sorted[0] })
       durationSec = sorted[0]
     }
   } else {
+    if (durationSec === -1) {
+      const next = typeof constraints.durationMin === 'number' && constraints.durationMin > 0
+        ? constraints.durationMin
+        : 5
+      adjustments.push({ field: 'durationSec', from: -1, to: next })
+      durationSec = next
+    }
     if (typeof constraints.durationMin === 'number' && durationSec < constraints.durationMin) {
       adjustments.push({ field: 'durationSec', from: durationSec, to: constraints.durationMin })
       durationSec = constraints.durationMin
