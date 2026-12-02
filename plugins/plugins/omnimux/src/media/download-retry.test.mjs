@@ -174,12 +174,20 @@ describe('downloadMediaFile 暂态重试与自愈契约 (Issue #2880)', () => {
     const jpegMagic = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01])
     const mp4Magic = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d])
     const wavMagic = Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1')
+    const aac48kMagic = Buffer.from([0xff, 0xf1, 0x4c, 0x80, 0x02, 0x1f, 0xfc])
+    const aac22kMagic = Buffer.from([0xff, 0xf1, 0x5c, 0x80, 0x02, 0x1f, 0xfc])
+    const mp3RawMagic = Buffer.from([0xff, 0xfb, 0x90, 0x00, 0x00, 0x00, 0x00])
+    const mp3Id3Magic = Buffer.from('ID3\x03\x00\x00\x00\x00\x00\x00', 'latin1')
     try {
       for (const [name, capability, bytes] of [
         ['out.png', 'image', pngMagic],
         ['out.jpg', 'image', jpegMagic],
         ['out.mp4', 'video', mp4Magic],
         ['out.wav', 'audio', wavMagic],
+        ['out-48k.aac', 'audio', aac48kMagic],
+        ['out-22k.aac', 'audio', aac22kMagic],
+        ['out-raw.mp3', 'audio', mp3RawMagic],
+        ['out-id3.mp3', 'audio', mp3Id3Magic],
       ]) {
         const dest = join(tempDir, name)
         await downloadMediaFile({
@@ -195,6 +203,7 @@ describe('downloadMediaFile 暂态重试与自愈契约 (Issue #2880)', () => {
         ['html under octet-stream', 'image', 'application/octet-stream', Buffer.from('<html>error</html>'), /expected image output, got application\/octet-stream/],
         ['json under octet-stream', 'video', 'binary/octet-stream', Buffer.from('{"error":"bad"}'), /expected video output, got binary\/octet-stream/],
         ['0xff padding under audio octet-stream', 'audio', 'application/octet-stream', Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff]), /expected audio output, got application\/octet-stream/],
+        ['invalid ADTS sampling index under audio octet-stream', 'audio', 'application/octet-stream', Buffer.from([0xff, 0xf1, 0x7c, 0x80, 0x00, 0x00]), /expected audio output, got application\/octet-stream/],
         ['utf-16le bom under audio octet-stream', 'audio', 'application/octet-stream', Buffer.from([0xff, 0xfe, 0x7b, 0x00]), /expected audio output, got application\/octet-stream/],
         ['high-bit aliased riff under image octet-stream', 'image', 'application/octet-stream', Buffer.from([0xd2, 0xc9, 0xc6, 0xc6, 0, 0, 0, 0, 0xd7, 0xc5, 0xc2, 0xd0]), /expected image output, got application\/octet-stream/],
         ['png bytes under video', 'video', 'application/octet-stream', pngMagic, /expected video output, got application\/octet-stream/],

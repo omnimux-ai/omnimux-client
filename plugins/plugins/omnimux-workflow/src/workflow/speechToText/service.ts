@@ -1,6 +1,12 @@
 import { existsSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
-import type { SpeechToTextRequest, SpeechToTextResult, SpeechToTextSeam } from '../../shared/speechToText.ts';
+import type {
+  SpeechToTextRequest,
+  SpeechToTextResult,
+  SpeechToTextSeam,
+  SpeechToTextSegmentTiming,
+  SpeechToTextWordTiming,
+} from '../../shared/speechToText.ts';
 import type { WorkspaceStore } from '../workspace/WorkspaceStore.ts';
 import { SpeechToTextError } from './errors.ts';
 
@@ -102,6 +108,70 @@ export function resolveAudioAbsolutePath(
   return isAbsolute(cleanPath) ? cleanPath : trimmed;
 }
 
+function sanitizeWordTimings(rawWords: unknown, limit = 20000): SpeechToTextWordTiming[] | undefined {
+  if (!Array.isArray(rawWords)) return undefined;
+  const words: SpeechToTextWordTiming[] = [];
+  for (const entry of rawWords) {
+    if (words.length >= limit) break;
+    if (!entry || typeof entry !== 'object') continue;
+    const record = entry as { word?: unknown; text?: unknown; start?: unknown; end?: unknown };
+    const token = typeof record.word === 'string'
+      ? record.word.trim()
+      : typeof record.text === 'string'
+        ? record.text.trim()
+        : '';
+    if (
+      !token
+      || typeof record.start !== 'number'
+      || typeof record.end !== 'number'
+      || !Number.isFinite(record.start)
+      || !Number.isFinite(record.end)
+      || record.start < 0
+      || record.end < record.start
+    ) {
+      continue;
+    }
+    words.push({ word: token.slice(0, 120), start: record.start, end: record.end });
+  }
+  return words;
+}
+
+function sanitizeSegments(rawSegments: unknown, limit = 5000): SpeechToTextSegmentTiming[] | undefined {
+  if (!Array.isArray(rawSegments)) return undefined;
+  const segments: SpeechToTextSegmentTiming[] = [];
+  for (const seg of rawSegments) {
+    if (segments.length >= limit) break;
+    if (!seg || typeof seg !== 'object') continue;
+    const record = seg as { id?: unknown; start?: unknown; end?: unknown; text?: unknown; words?: unknown };
+    const text = typeof record.text === 'string' ? record.text.trim() : '';
+    if (
+      !text
+      || typeof record.start !== 'number'
+      || typeof record.end !== 'number'
+      || !Number.isFinite(record.start)
+      || !Number.isFinite(record.end)
+      || record.start < 0
+      || record.end < record.start
+    ) {
+      continue;
+    }
+    const id = typeof record.id === 'number' && Number.isSafeInteger(record.id)
+      ? record.id
+      : typeof record.id === 'string' && record.id.trim()
+        ? record.id.trim().slice(0, 64)
+        : undefined;
+    const segWords = sanitizeWordTimings(record.words, 2000);
+    segments.push({
+      ...(id !== undefined ? { id } : {}),
+      start: record.start,
+      end: record.end,
+      text: text.slice(0, 4000),
+      ...(segWords && segWords.length > 0 ? { words: segWords } : {}),
+    });
+  }
+  return segments;
+}
+
 export function createSpeechToTextService(deps: SpeechToTextServiceDeps) {
   return async (workspaceId: string, input: Required<SpeechToTextRequest>): Promise<SpeechToTextResult> => {
     // Validate workspace existence; the caller may not have autosaved this node yet.
@@ -122,15 +192,18 @@ export function createSpeechToTextService(deps: SpeechToTextServiceDeps) {
       || typeof result.model !== 'string' || !result.model.trim()) {
       throw new SpeechToTextError('omnimux-invalid-response', '语音转写服务未返回有效文本', 502);
     }
+    const isVerbose = input.responseFormat === 'verbose_json';
+    const words = isVerbose ? sanitizeWordTimings(result.words) : undefined;
+    const segments = isVerbose ? sanitizeSegments(result.segments) : undefined;
     return {
       text: result.text,
       model: result.model,
-      ...(typeof result.language === 'string' && result.language.trim() ? { language: result.language.trim() } : {}),
-      ...(typeof result.duration === 'number' && Number.isFinite(result.duration) && result.duration >= 0
+      ...(isVerbose && typeof result.language === 'string' && result.language.trim() ? { language: result.language.trim() } : {}),
+      ...(isVerbose && typeof result.duration === 'number' && Number.isFinite(result.duration) && result.duration >= 0
         ? { duration: result.duration }
         : {}),
-      ...(Array.isArray(result.words) ? { words: result.words } : {}),
-      ...(Array.isArray(result.segments) ? { segments: result.segments } : {}),
+      ...(words !== undefined ? { words } : {}),
+      ...(segments !== undefined ? { segments } : {}),
     };
   };
 }

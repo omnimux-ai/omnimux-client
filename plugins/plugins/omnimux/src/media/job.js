@@ -340,13 +340,21 @@ export function sniffMediaMimeFromBytes(bytes) {
 
   // Audio
   if (buf.subarray(0, 3).toString('latin1') === 'ID3') return 'audio/mpeg'
-  if (
-    buf.byteLength >= 4
-    && buf[0] === 0xff
-    && (buf[2] & 0xf0) !== 0xf0 && (buf[2] & 0x0c) !== 0x0c
-  ) {
-    if ((buf[1] & 0xf6) === 0xf0) return 'audio/aac'
-    if ((buf[1] & 0xe0) === 0xe0 && (buf[1] & 0x18) !== 0x08 && (buf[1] & 0x06) === 0x02) return 'audio/mpeg'
+  if (buf.byteLength >= 4 && buf[0] === 0xff) {
+    // ADTS AAC encodes profile and 4-bit sampling_frequency_index (0..11) in buf[2], where
+    // common rates like 48 kHz (idx=3) legitimately set (buf[2] & 0x0c) === 0x0c.
+    if ((buf[1] & 0xf6) === 0xf0 && ((buf[2] >> 2) & 0x0f) <= 11) {
+      return 'audio/aac'
+    }
+    if (
+      (buf[1] & 0xe0) === 0xe0
+      && (buf[1] & 0x18) !== 0x08
+      && (buf[1] & 0x06) === 0x02
+      && (buf[2] & 0xf0) !== 0xf0
+      && (buf[2] & 0x0c) !== 0x0c
+    ) {
+      return 'audio/mpeg'
+    }
   }
   if (buf.byteLength >= 4) {
     const hdr4 = buf.subarray(0, 4).toString('latin1')
