@@ -40,6 +40,12 @@ function renderPluginIconSvg(iconKey) {
         h("path", { d: "M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" }),
         h("path", { d: "M3 6h18M16 10a4 4 0 0 1-8 0" }),
       );
+    case "influencer":
+      return h("svg", p,
+        h("circle", { cx: "11", cy: "8", r: "4" }),
+        h("path", { d: "M4 20a7 7 0 0 1 14 0" }),
+        h("path", { d: "M19 3v4M17 5h4" }),
+      );
     case "clip":
       return h("svg", p,
         h("path", { d: "M20.2 6 3 11l-.9-2.4 17.2-5Z" }),
