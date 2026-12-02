@@ -152,6 +152,15 @@ Built and tested against the newest **coherent** harness train, `next` = `0.1.1-
 - On a remote workspace with no `processPath`, non-image media have no channel and the card says so.
 - No transcoding: a codec the browser refuses (ProRes in a `.mov`) falls back to the `<video>` fallback text.
 
+## Session Highlights Gallery, Lineage Drawer, View in Chat & Read-Only Share Export
+
+The right-hand workbench (`MediaViewerTab`) supports switching between single-asset **Canvas** inspection and the session-wide **Highlights** grid without leaving the current conversation:
+
+- **Highlights Gallery (`画廊`)**: Filters session outputs across `All` (`全部`), `Images` (`图片`), and `Videos` (`视频`) in `16:10` `object-fit: contain` frames so tall portraits stay uncropped.
+- **Lineage Drawer (`生成详情`)**: Resolves real generation metadata from session `tool/call` / `tool/result` records and request snapshots (prompt, model, operation, aspect ratio, resolution, duration, and typed input references), exposing `Reuse prompt` (`复用提示词`), `Copy prompt` (`复制提示词`), and `View in chat` (`定位到对话`), while honestly showing empty states when lineage metadata was not recorded.
+- **View in Chat (`定位到对话`)**: Restores visibility of the conversation pane via `__omnimuxWorkbench.ensureConversationVisible()`, scrolls the originating turn or media tail card into view, and applies a focus outline pulse.
+- **Sanitized Read-Only Share Export (`导出分享页`)**: Redacts tokens and local OS paths, admits only non-private `https://` asset URLs, emits deduplicated Open Graph (`og:*` / `twitter:*`) metadata with a single canonical `og:image`, and downloads a CSP-hardened read-only HTML archive. Server-side hosted sharing (`omnimux-gateway`) is tracked as planned in [session-share-og-contract.md](../../docs/contracts/session-share-og-contract.md).
+
 ## License
 
 MIT © Crosery

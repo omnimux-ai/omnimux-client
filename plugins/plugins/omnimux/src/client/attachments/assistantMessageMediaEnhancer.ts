@@ -95,6 +95,8 @@ export interface DetectedMedia {
   isDataUrl?: boolean;
   score?: number;
   sessionId?: string;
+  turn?: number | string;
+  source?: string;
 }
 
 // Track URLs and canonical keys that have already triggered auto-opening the right sidebar
@@ -395,10 +397,22 @@ function createCanvasBtn(doc: Document, label = "画布"): HTMLButtonElement {
   return canvasBtn;
 }
 
-export function createMediaTailElement(items: readonly DetectedMedia[], doc: Document = document): HTMLElement {
+export function createMediaTailElement(
+  items: readonly DetectedMedia[],
+  doc: Document = document,
+  meta?: { turn?: number | string }
+): HTMLElement {
   const container = doc.createElement('div');
   container.className = 'omx-chat-media-tail';
   container.setAttribute('data-omx-media-tail', 'true');
+  const resolvedTurn = meta?.turn ?? items.find((item) => item.turn !== undefined && item.turn !== null)?.turn;
+  if (resolvedTurn !== undefined && resolvedTurn !== null && String(resolvedTurn) !== '') {
+    container.setAttribute('data-omx-media-turn', String(resolvedTurn));
+  }
+  const itemIds = items.map((item) => item.id).filter((id): id is string => Boolean(id));
+  if (itemIds.length > 0) {
+    container.setAttribute('data-omx-media-ids', itemIds.join(','));
+  }
 
   const triggerOpenWorkbench = async (tabId: string = MEDIA_VIEWER_TAB_ID, shouldCollapseConversation: boolean = false): Promise<boolean> => {
     try {
@@ -429,10 +443,15 @@ export function createMediaTailElement(items: readonly DetectedMedia[], doc: Doc
   const openInSidebar = (item: DetectedMedia) => {
     const store = getGlobalMediaViewerStore();
     const media = store.addMedia({
+      ...(item.id ? { id: item.id } : {}),
       url: item.url,
       type: item.type,
       title: item.title,
       sessionId: item.sessionId || currentSessionId(),
+      ...(item.turn !== undefined ? { turn: item.turn } : {}),
+      ...(item.source ? { source: item.source } : { source: 'chat' }),
+      ...(item.canonicalKey ? { canonicalKey: item.canonicalKey } : {}),
+      ...(item.filename ? { filename: item.filename } : {}),
     });
     store.setActiveId(media.id);
     // Enter full canvas mode (2-column layout with middle conversation collapsed)
@@ -444,6 +463,7 @@ export function createMediaTailElement(items: readonly DetectedMedia[], doc: Doc
   const buildCardElement = (item: DetectedMedia): HTMLElement => {
     const card = doc.createElement('div');
     card.className = 'omx-chat-media-tail__card';
+    if (item.id) card.setAttribute('data-omx-media-id', item.id);
     card.title = '点击进入画布';
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
@@ -599,6 +619,7 @@ export function createMediaTailElement(items: readonly DetectedMedia[], doc: Doc
     items.forEach((item, index) => {
       const thumb = doc.createElement('button'); // exempt-ui01: 缩略图点选按钮
       thumb.className = 'omx-chat-media-tail__thumb';
+      if (item.id) thumb.setAttribute('data-omx-media-id', item.id);
       thumb.setAttribute('type', 'button');
       thumb.setAttribute('aria-label', `查看素材 ${index + 1}: ${item.title || item.filename || ''}`);
       thumb.setAttribute('aria-selected', index === 0 ? 'true' : 'false');
@@ -745,17 +766,25 @@ export function enhanceTurnMedia(turnId: string, turnNodes: readonly HTMLElement
   let firstAddedId = '';
   let shouldAutoOpen = false;
   const activeSessionId = currentSessionId();
+  const normalizedTurn = typeof turnId === 'string' && /^\d+$/.test(turnId.trim()) ? Number(turnId.trim()) : turnId;
 
   for (const m of allMedia) {
     if (!m.sessionId && activeSessionId) {
       m.sessionId = activeSessionId;
     }
+    m.turn = normalizedTurn;
+    m.source = m.source || 'chat';
     const added = store.addMedia({
       url: m.url,
       type: m.type,
       title: m.title,
       sessionId: m.sessionId || activeSessionId,
+      turn: normalizedTurn,
+      source: m.source,
+      ...(m.canonicalKey ? { canonicalKey: m.canonicalKey } : {}),
+      ...(m.filename ? { filename: m.filename } : {}),
     });
+    m.id = added.id;
     if (!firstAddedId) firstAddedId = added.id;
     const trackingKey = m.canonicalKey || m.url;
     if (!hasAutoOpened(trackingKey)) {
@@ -770,7 +799,7 @@ export function enhanceTurnMedia(turnId: string, turnNodes: readonly HTMLElement
   }
 
   // 4. Mount the media tail to the bottom of the target bubble (outside the collapsed process)
-  const tail = createMediaTailElement(allMedia, doc);
+  const tail = createMediaTailElement(allMedia, doc, { turn: normalizedTurn });
   targetBubble.appendChild(tail);
   targetBubble.setAttribute(ENHANCED_ATTR, 'true');
 

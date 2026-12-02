@@ -51,7 +51,7 @@ before(async () => {
         setup(builder) {
           builder.onResolve({ filter: /^react$/ }, () => ({ path: require.resolve('react'), external: true }));
           builder.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: 'dsh-ui-kit', namespace: 'ui-stub' }));
-          builder.onLoad({ filter: /.*/, namespace: 'ui-stub' }, () => ({ contents: 'export const ConfirmModal = () => null; export const GenWaveCard = () => null; export const Button = () => null;', loader: 'js' }));
+          builder.onLoad({ filter: /.*/, namespace: 'ui-stub' }, () => ({ contents: 'export const ConfirmModal = () => null; export const GenWaveCard = () => null; export const Button = () => null; export const Tabs = () => null; export const EmptyState = () => null; export const IconButton = () => null; export const IconCloseOutline16 = () => null;', loader: 'js' }));
         },
       },
     ],
