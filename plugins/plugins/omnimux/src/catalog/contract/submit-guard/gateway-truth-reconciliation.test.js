@@ -72,7 +72,7 @@ describe('Gateway Truth Reconciliation (SPEC-GATEWAY-TRUTH-001) Tests', () => {
         bySlot: new Map(),
       })
       assert.equal(mapped.ok, true)
-      assert.equal(mapped.vendorPayload.image, 'https://img1.png')
+      assert.equal('image' in mapped.vendorPayload, false, 'images must not coexist with legacy single-image field')
       // Issue #3142：上游合同公布 reference_images{min:0,max:16}，多图必须真的发出去，
       // 否则会变成「画布可连 16 张、实际只发首图」的虚假声明。
       assert.deepEqual(mapped.vendorPayload.images, ['https://img1.png', 'https://img2.png'])
@@ -111,8 +111,52 @@ describe('Gateway Truth Reconciliation (SPEC-GATEWAY-TRUTH-001) Tests', () => {
         bySlot: new Map(),
       })
       assert.equal(mapped.ok, true)
-      assert.equal(mapped.vendorPayload.image, 'https://img1.png')
+      assert.equal('image' in mapped.vendorPayload, false)
       assert.deepEqual(mapped.vendorPayload.images, ['https://img1.png', 'https://img2.png'])
+    })
+
+    it('image image_to_image multi-ref for generic/muse/google families sends vendor.images only (no vendor.image or unhosted vendor.references)', () => {
+      const op = { id: 'image_to_image', output: { type: 'image' }, inputs: [] }
+      for (const target of [
+        { modelId: 'muse-image', family: 'muse' },
+        { modelId: 'nano-banana-2-lite', family: 'google' },
+      ]) {
+        const mapped = mapValidatedPlanToVendor({
+          operation: op,
+          profile: imageProfile,
+          modelId: target.modelId,
+          family: target.family,
+          prompt: 'turnaround sheet',
+          bindings: [
+            { role: 'reference', type: 'image', pathOrUrl: 'https://img1.png' },
+            { role: 'reference', type: 'image', pathOrUrl: 'https://img2.png' },
+          ],
+          bySlot: new Map(),
+        })
+        assert.equal(mapped.ok, true, `${target.modelId}: ${mapped.message}`)
+        assert.deepEqual(mapped.vendorPayload.images, ['https://img1.png', 'https://img2.png'], target.modelId)
+        assert.equal('image' in mapped.vendorPayload, false, `${target.modelId} must omit legacy image field`)
+        assert.equal('references' in mapped.vendorPayload, false, `${target.modelId} must omit unhosted references field`)
+        assert.equal(mapped.logicalPayload.image, 'https://img1.png', target.modelId)
+        assert.equal(mapped.logicalPayload.references.length, 2, target.modelId)
+      }
+    })
+
+    it('image image_to_image single-ref for generic/muse family keeps vendor.image only', () => {
+      const op = { id: 'image_to_image', output: { type: 'image' }, inputs: [] }
+      const mapped = mapValidatedPlanToVendor({
+        operation: op,
+        profile: imageProfile,
+        modelId: 'muse-image',
+        family: 'muse',
+        prompt: 'single ref edit',
+        bindings: [{ role: 'reference', type: 'image', pathOrUrl: 'https://img1.png' }],
+        bySlot: new Map(),
+      })
+      assert.equal(mapped.ok, true, mapped.message)
+      assert.equal(mapped.vendorPayload.image, 'https://img1.png')
+      assert.equal('images' in mapped.vendorPayload, false)
+      assert.equal('references' in mapped.vendorPayload, false)
     })
 
     it('image multi_reference routes image_urls to vendor.image_urls for Seedream', () => {
