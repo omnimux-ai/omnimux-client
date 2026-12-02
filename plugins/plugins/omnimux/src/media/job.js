@@ -289,24 +289,96 @@ export async function downloadMediaFile(options) {
   if (buffer.byteLength === 0) {
     throw new OmnimuxError('omnimux-invalid-response', `${options.capability ?? 'media'} download contained no bytes`)
   }
-  assertDownloadedMediaType(contentType, options.capability)
+  assertDownloadedMediaType(contentType, options.capability, buffer)
   mkdirSync(dirname(options.dest), { recursive: true })
   writeFileSync(options.dest, buffer)
 }
 
 /**
+ * Sniff an authoritative container/image/audio MIME from leading binary magic
+ * bytes for object-storage responses that serve raw `octet-stream` headers.
+ * @param {Uint8Array | Buffer | undefined} bytes
+ * @returns {string | undefined}
+ */
+export function sniffMediaMimeFromBytes(bytes) {
+  if (!bytes || bytes.byteLength < 3) return undefined
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+
+  // Images
+  if (
+    buf.byteLength >= 8
+    && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+    && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) {
+    return 'image/png'
+  }
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  if (buf.byteLength >= 6) {
+    const hdr6 = buf.subarray(0, 6).toString('ascii')
+    if (hdr6 === 'GIF87a' || hdr6 === 'GIF89a') return 'image/gif'
+  }
+  if (buf.byteLength >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF') {
+    const form = buf.subarray(8, 12).toString('ascii')
+    if (form === 'WEBP') return 'image/webp'
+    if (form === 'WAVE') return 'audio/wav'
+    if (form === 'AVI ') return 'video/x-msvideo'
+  }
+  if (buf.byteLength >= 12 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buf.subarray(8, 12).toString('ascii')
+    if (brand === 'avif' || brand === 'avis') return 'image/avif'
+    if (['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1'].includes(brand)) return 'image/heif'
+    if (['M4A ', 'M4B ', 'M4P '].includes(brand)) return 'audio/mp4'
+    if (/^[A-Za-z0-9 ]{4}$/.test(brand)) return 'video/mp4'
+  }
+
+  // Video (EBML / WebM / Matroska)
+  if (buf.byteLength >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return 'video/webm'
+  }
+
+  // Audio
+  if (buf.subarray(0, 3).toString('ascii') === 'ID3') return 'audio/mpeg'
+  if (
+    buf.byteLength >= 4
+    && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0
+    && (buf[2] & 0xf0) !== 0xf0 && (buf[2] & 0x0c) !== 0x0c
+  ) {
+    return (buf[1] & 0x06) === 0 ? 'audio/aac' : 'audio/mpeg'
+  }
+  if (buf.byteLength >= 4) {
+    const hdr4 = buf.subarray(0, 4).toString('ascii')
+    if (hdr4 === 'OggS') return 'audio/ogg'
+    if (hdr4 === 'fLaC') return 'audio/flac'
+  }
+
+  return undefined
+}
+
+/**
  * A URL-only provider result has no trustworthy MIME until the bytes are
  * downloaded. Require the response to identify the broad media type before
- * writing it to the requested destination.
+ * writing it to the requested destination, sniffing magic bytes only when an
+ * upstream object store labels a valid binary stream as `octet-stream`.
  * @param {string} contentType
  * @param {'video' | 'image' | 'audio' | undefined} capability
+ * @param {Uint8Array | Buffer} [bytes]
+ * @returns {string}
  */
-export function assertDownloadedMediaType(contentType, capability) {
-  if (!capability) return
+export function assertDownloadedMediaType(contentType, capability, bytes) {
+  if (!capability) return contentType
   if (!contentType) {
     throw new OmnimuxError('omnimux-invalid-response', `${capability} download omitted Content-Type`)
   }
-  if (!contentType.startsWith(`${capability}/`)) {
-    throw new OmnimuxError('omnimux-invalid-response', `expected ${capability} output, got ${contentType}`)
+  if (contentType.startsWith(`${capability}/`)) {
+    return contentType
   }
+  if (contentType === 'application/octet-stream' || contentType === 'binary/octet-stream') {
+    const sniffed = sniffMediaMimeFromBytes(bytes)
+    if (sniffed?.startsWith(`${capability}/`)) {
+      return sniffed
+    }
+  }
+  throw new OmnimuxError('omnimux-invalid-response', `expected ${capability} output, got ${contentType}`)
 }

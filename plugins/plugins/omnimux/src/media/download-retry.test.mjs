@@ -167,4 +167,57 @@ describe('downloadMediaFile 暂态重试与自愈契约 (Issue #2880)', () => {
       rmSync(tempDir, { recursive: true, force: true })
     }
   })
+
+  it('downloadMediaFile: application/octet-stream 通过真实魔数嗅探按能力放行，伪造字节与非二进制头仍 fail-closed 拦截', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'download-octet-test-'))
+    const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+    const jpegMagic = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01])
+    const mp4Magic = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d])
+    const wavMagic = Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'latin1')
+    try {
+      for (const [name, capability, bytes] of [
+        ['out.png', 'image', pngMagic],
+        ['out.jpg', 'image', jpegMagic],
+        ['out.mp4', 'video', mp4Magic],
+        ['out.wav', 'audio', wavMagic],
+      ]) {
+        const dest = join(tempDir, name)
+        await downloadMediaFile({
+          dest,
+          url: `https://cdn.example.test/${name}`,
+          capability,
+          fetcher: async () => new Response(bytes, { status: 200, headers: { 'content-type': 'application/octet-stream' } }),
+        })
+        assert.deepEqual(readFileSync(dest), bytes, `${capability} ${name} octet-stream should pass magic sniff`)
+      }
+
+      for (const [label, capability, contentType, bytes, expectedMsg] of [
+        ['html under octet-stream', 'image', 'application/octet-stream', Buffer.from('<html>error</html>'), /expected image output, got application\/octet-stream/],
+        ['json under octet-stream', 'video', 'binary/octet-stream', Buffer.from('{"error":"bad"}'), /expected video output, got binary\/octet-stream/],
+        ['0xff padding under audio octet-stream', 'audio', 'application/octet-stream', Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff]), /expected audio output, got application\/octet-stream/],
+        ['png bytes under video', 'video', 'application/octet-stream', pngMagic, /expected video output, got application\/octet-stream/],
+        ['html content-type with png bytes', 'image', 'text/html', pngMagic, /expected image output, got text\/html/],
+        ['missing content-type with png bytes', 'image', '', pngMagic, /image download omitted Content-Type/],
+      ]) {
+        const dest = join(tempDir, `reject-${capability}.bin`)
+        await assert.rejects(
+          () => downloadMediaFile({
+            dest,
+            url: 'https://cdn.example.test/reject',
+            capability,
+            maxRetries: 0,
+            fetcher: async () => new Response(bytes, {
+              status: 200,
+              ...(contentType ? { headers: { 'content-type': contentType } } : {}),
+            }),
+          }),
+          (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-response' && expectedMsg.test(err.message),
+          label,
+        )
+        assert.equal(existsSync(dest), false, `${label} must not write destination file`)
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  })
 })

@@ -176,3 +176,52 @@ test('mounted workflow Host registers the route and resolves ctx.get speechToTex
   assert.equal(localResp.status, 200);
   assert.deepEqual(calls, [{ model, audio: '/tmp/audio_voice.mp3', response_format: 'srt' }]);
 });
+
+test('workflow STT verbose_json forwards optional language, duration, words and segments from the seam', async (t) => {
+  const verboseResult = {
+    mode: 'live',
+    model,
+    text: 'Hello OmniMux',
+    language: 'en',
+    duration: 2.4,
+    words: [
+      { word: 'Hello', start: 0.1, end: 0.6 },
+      { word: 'OmniMux', start: 0.7, end: 1.4 },
+    ],
+    segments: [
+      {
+        id: 0,
+        start: 0.1,
+        end: 1.4,
+        text: 'Hello OmniMux',
+        words: [
+          { word: 'Hello', start: 0.1, end: 0.6 },
+          { word: 'OmniMux', start: 0.7, end: 1.4 },
+        ],
+      },
+    ],
+  };
+  const h = harness(t, async () => verboseResult);
+  const response = await h.call({ ...request, responseFormat: 'verbose_json' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(h.calls, [{ model, audio: request.audioPath, response_format: 'verbose_json' }]);
+  assert.deepEqual(response.body, {
+    ok: true,
+    code: 0,
+    message: '',
+    model,
+    text: 'Hello OmniMux',
+    language: 'en',
+    duration: 2.4,
+    words: verboseResult.words,
+    segments: verboseResult.segments,
+    data: {
+      model,
+      text: 'Hello OmniMux',
+      language: 'en',
+      duration: 2.4,
+      words: verboseResult.words,
+      segments: verboseResult.segments,
+    },
+  });
+});

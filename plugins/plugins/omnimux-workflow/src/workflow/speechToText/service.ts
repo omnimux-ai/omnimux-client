@@ -122,6 +122,15 @@ export function createSpeechToTextService(deps: SpeechToTextServiceDeps) {
       || typeof result.model !== 'string' || !result.model.trim()) {
       throw new SpeechToTextError('omnimux-invalid-response', '语音转写服务未返回有效文本', 502);
     }
-    return { text: result.text, model: result.model };
+    return {
+      text: result.text,
+      model: result.model,
+      ...(typeof result.language === 'string' && result.language.trim() ? { language: result.language.trim() } : {}),
+      ...(typeof result.duration === 'number' && Number.isFinite(result.duration) && result.duration >= 0
+        ? { duration: result.duration }
+        : {}),
+      ...(Array.isArray(result.words) ? { words: result.words } : {}),
+      ...(Array.isArray(result.segments) ? { segments: result.segments } : {}),
+    };
   };
 }
