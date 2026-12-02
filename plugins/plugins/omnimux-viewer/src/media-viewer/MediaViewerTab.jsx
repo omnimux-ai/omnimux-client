@@ -1,5 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ConfirmModal } from 'dsh-ui-kit';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ConfirmModal, Tabs } from 'dsh-ui-kit';
 import { getGlobalMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
 import { OrganicShimmerOverlay } from './OrganicShimmerOverlay.jsx';
 import { GeneratingStateCard } from './GeneratingStateCard.jsx';
@@ -15,6 +15,12 @@ import { runGenerationTask, resumePendingGenerations, canRetryGeneration } from 
 import { describeGenerationFailure } from './generation-failure.js';
 import { isElementShown } from './prefill-claim.js';
 import { injectFlowAlignmentStyles } from './flow-alignment-styles.js';
+import { injectHighlightsLineageStyles } from './highlights-styles.js';
+import { resolveMediaLineage, useSessionMediaLineage } from './session-lineage.js';
+import { locateMediaInChat } from './view-in-chat.js';
+import { buildSessionShareSnapshot, renderReadonlyShareHtml } from './share-snapshot.js';
+import { SessionHighlightsGallery } from './SessionHighlightsGallery.jsx';
+import { MediaLineageDrawer } from './MediaLineageDrawer.jsx';
 
 export const MEDIA_VIEWER_TAB_ID = 'omnimux:media-viewer';
 export { serializeReferenceAssets, isAllowedReferenceUrl };
@@ -203,6 +209,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
   useEffect(() => {
     injectMediaViewerStyles();
     injectFlowAlignmentStyles();
+    injectHighlightsLineageStyles();
   }, []);
 
   const store = getGlobalMediaViewerStore();
@@ -268,7 +275,85 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
   const viewerRootRef = useRef(null);
   const stageRef = useRef(null);
   const [draftText, setDraftText] = useState('');
+  const [viewMode, setViewMode] = useState('canvas');
+  const [lineageOpen, setLineageOpen] = useState(false);
+  const [externalPrefill, setExternalPrefill] = useState(null);
+  const [locateError, setLocateError] = useState('');
+  const locateErrorTimerRef = useRef(null);
   const hasThumbnails = thumbnailsList.length > 1;
+
+  const trText = useCallback((key, fallback) => {
+    const val = typeof t === 'function' ? t(key) : '';
+    return val && val !== key ? val : fallback;
+  }, [t]);
+
+  const sessionLineageIndex = useSessionMediaLineage(sessions, sessionId);
+  const lineageById = React.useMemo(() => {
+    const map = {};
+    for (const item of sessionMediaList) {
+      if (item?.id) {
+        map[item.id] = resolveMediaLineage(item, sessionLineageIndex);
+      }
+    }
+    return map;
+  }, [sessionMediaList, sessionLineageIndex]);
+
+  useEffect(() => {
+    return () => {
+      if (locateErrorTimerRef.current) clearTimeout(locateErrorTimerRef.current);
+    };
+  }, []);
+
+  const handleLocateInChat = useCallback((item, lineageOverride) => {
+    const resolvedLineage = lineageOverride || (item?.id ? lineageById[item.id] : null);
+    const result = locateMediaInChat({ item, lineage: resolvedLineage });
+    if (!result.ok) {
+      setLocateError(trText('mediaViewer.lineage.viewInChatNotFound', '未在当前对话视图中找到对应消息'));
+      if (locateErrorTimerRef.current) clearTimeout(locateErrorTimerRef.current);
+      locateErrorTimerRef.current = setTimeout(() => setLocateError(''), 3000);
+    } else if (locateError) {
+      setLocateError('');
+    }
+  }, [lineageById, locateError, trText]);
+
+  const handleReusePrompt = useCallback(({ prompt, kind }) => {
+    if (!prompt) return;
+    setExternalPrefill({
+      prompt,
+      kind: kind === 'video' ? 'video' : 'image',
+      token: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    });
+    setViewMode('canvas');
+  }, []);
+
+  const handleExternalPrefillConsumed = useCallback((token) => {
+    setExternalPrefill((cur) => (cur?.token === token ? null : cur));
+  }, []);
+
+  const handleExportShareHtml = useCallback(() => {
+    const snapshot = buildSessionShareSnapshot({
+      sessionId: sessionId || '',
+      items: thumbnailsList,
+      lineageById,
+    });
+    const html = renderReadonlyShareHtml(snapshot);
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `omnimux-highlights-${new Date().toISOString().slice(0, 10)}.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [sessionId, thumbnailsList, lineageById]);
+
+  const viewTabs = React.useMemo(() => ([
+    { id: 'canvas', label: trText('mediaViewer.view.canvas', '画布') },
+    {
+      id: 'highlights',
+      label: trText('mediaViewer.view.highlights', '画廊'),
+      badge: thumbnailsList.length > 0 ? thumbnailsList.length : undefined,
+    },
+  ]), [trText, thumbnailsList.length]);
 
   // 动态同步舞台净可用宽高与底部悬浮输入框避让区（不设 container-type，避免破坏 fixed 浮层包含块）
   useLayoutEffect(() => {
@@ -305,7 +390,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     observer.observe(stage);
     if (composerEl) observer.observe(composerEl);
     return () => observer.disconnect();
-  }, [hasThumbnails, compactLayout]);
+  }, [hasThumbnails, compactLayout, viewMode]);
 
   const [clearAnnotationsConfirm, setClearAnnotationsConfirm] = useState(null);
   const [brokenThumbKeys, setBrokenThumbKeys] = useState(() => new Set());
@@ -461,7 +546,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     };
     stage.addEventListener('wheel', handleWheel, { passive: false });
     return () => stage.removeEventListener('wheel', handleWheel);
-  }, []);
+  }, [viewMode]);
 
   // 全局鼠标拖拽释放兜底
   useEffect(() => {
@@ -477,7 +562,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     if (!root) return undefined;
     let alive = true;
     const sync = () => {
-      if (alive) syncImageCanvasStage(root, { hasActiveMedia: Boolean(activeItem?.id) });
+      if (alive) syncImageCanvasStage(root, { hasActiveMedia: viewMode === 'canvas' && Boolean(activeItem?.id) });
     };
     sync();
     // 标签页前后切换会改变舞台可见性：同步前台标识，避免后台标签仍声明画布在前台。
@@ -492,7 +577,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     return () => {
       alive = false;
     };
-  }, [activeItem?.id]);
+  }, [activeItem?.id, viewMode]);
 
   // Register workbench Agent UI context for canvas and active annotations
   useEffect(() => {
@@ -624,8 +709,19 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     >
       {/* 顶部工具栏 */}
       <div className="omx-mv-toolbar" ref={toolbarRef}>
+        <div className="omx-mv-toolbar__left">
+          <Tabs
+            items={viewTabs}
+            activeId={viewMode}
+            onChange={setViewMode}
+            variant="pill"
+            size="sm"
+            aria-label="视图切换"
+          />
+        </div>
         <div className="omx-mv-toolbar__center">
-          {savedAnnotations.length > 0 ? (
+          {viewMode === 'canvas' ? (
+            savedAnnotations.length > 0 ? (
               <div className="omx-mv-toolbar-comments-bar">
                 <span className="omx-mv-toolbar-comments-bar__count">已标记 {savedAnnotations.length} 处</span>
                 <button // exempt-ui01: 评论清空按钮
@@ -659,11 +755,14 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                 </svg>
                 <span>添加评论</span>
               </button>
-            )}
+            )
+          ) : null}
         </div>
 
         <div className="omx-mv-toolbar__right">
-          <button // exempt-ui01: 变焦缩放按钮
+          {viewMode === 'canvas' ? (
+            <>
+              <button // exempt-ui01: 变焦缩放按钮
                 type="button"
                 className="omx-mv-btn"
                 onClick={() => {
@@ -692,6 +791,24 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                   适应窗口
                 </button>
               ) : null}
+            </>
+          ) : null}
+              <button // exempt-ui01: 生成详情开关按钮
+                type="button"
+                className={`omx-mv-btn omx-mv-btn--icon ${lineageOpen ? 'omx-mv-btn--active' : ''}`}
+                title={trText('mediaViewer.lineage.toggle', '生成详情')}
+                aria-label={trText('mediaViewer.lineage.toggle', '生成详情')}
+                aria-pressed={lineageOpen}
+                disabled={!activeItem}
+                onClick={() => setLineageOpen((prev) => !prev)}
+                data-omx-lineage-toggle="true"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <line x1="12" y1="16" x2="12" y2="12" />
+                  <line x1="12" y1="8" x2="12.01" y2="8" />
+                </svg>
+              </button>
               <button // exempt-ui01: 外部打开按钮
                 type="button"
                 className="omx-mv-btn omx-mv-btn--icon"
@@ -725,9 +842,35 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
         </div>
       </div>
 
+      {locateError ? (
+        <div className="omx-mv-floating-error" role="alert" data-omx-locate-error="true">
+          {locateError}
+        </div>
+      ) : null}
+
       {/* 主舞台区 */}
       <div className="omx-mv-stage-wrapper">
-        {/* 视口展示区 */}
+        <div className="omx-mv-body-layout">
+          <div className="omx-mv-body-main">
+            {viewMode === 'highlights' ? (
+              <SessionHighlightsGallery
+                items={thumbnailsList}
+                activeId={activeItem?.id || null}
+                lineageById={lineageById}
+                onSelectOpenCanvas={(item) => {
+                  if (item?.id) store.setActiveId(item.id);
+                  setViewMode('canvas');
+                }}
+                onOpenLineage={(item) => {
+                  if (item?.id) store.setActiveId(item.id);
+                  setLineageOpen(true);
+                }}
+                onLocateInChat={handleLocateInChat}
+                onExportShare={handleExportShareHtml}
+                t={t}
+              />
+            ) : (
+        /* 视口展示区 */
         <div
           className="omx-mv-viewport"
           data-has-generation={state.generationTasks.some((task) => task.sessionId === sessionId && task.media?.length > 0) || undefined}
@@ -983,7 +1126,25 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                 })}
               </div>
             </div>
-          <MediaViewerComposer onDirectSubmit={handleDirectSubmit} disabled={false} t={t} />
+          <MediaViewerComposer
+            onDirectSubmit={handleDirectSubmit}
+            disabled={false}
+            externalPrefill={externalPrefill}
+            onExternalPrefillConsumed={handleExternalPrefillConsumed}
+            t={t}
+          />
+        </div>
+            )}
+          </div>
+          <MediaLineageDrawer
+            open={lineageOpen}
+            item={activeItem || null}
+            lineage={activeItem?.id ? lineageById[activeItem.id] : null}
+            onClose={() => setLineageOpen(false)}
+            onReusePrompt={handleReusePrompt}
+            onLocateInChat={handleLocateInChat}
+            t={t}
+          />
         </div>
       </div>
 

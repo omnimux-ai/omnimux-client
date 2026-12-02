@@ -3026,6 +3026,34 @@ button.omx-slot-add:hover,
   transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+@keyframes omx-chat-locate-ring {
+  0% {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--dsw-alias-brand-primary) 34%, transparent);
+  }
+  50% {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--dsw-alias-brand-primary) 0%, transparent);
+  }
+  100% {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--dsw-alias-brand-primary) 0%, transparent);
+  }
+}
+
+.omx-chat-locate-highlight {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 4px;
+  border-radius: var(--dsw-radius-md, 12px);
+  animation: omx-chat-locate-ring 1.05s ease-out 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .omx-chat-locate-highlight {
+    animation: none;
+  }
+}
+
 `;
 
 export function injectMediaViewerStyles(doc = typeof document !== 'undefined' ? document : undefined) {
