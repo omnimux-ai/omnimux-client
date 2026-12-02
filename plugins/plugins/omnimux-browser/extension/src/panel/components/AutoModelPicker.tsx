@@ -42,6 +42,7 @@ export interface AutoModelPickerProps {
   selectedProvider?: string
   onSelectModel?: (modelId: string, effort?: string, provider?: string) => void | Promise<void>
   disabled?: boolean
+  openRequestSeq?: number
 }
 
 /** Normalize persisted mode: anything that is not a literal 'auto'|'manual' becomes 'auto'. */
@@ -245,6 +246,7 @@ export const AutoModelPicker = memo(function AutoModelPicker({
   selectedProvider,
   onSelectModel,
   disabled = false,
+  openRequestSeq,
 }: AutoModelPickerProps) {
   const resolvedCopy: AutoModelPickerCopy = copy ?? PANEL_COPY[locale].modelPicker
   const [isOpen, setIsOpen] = useState(false)
@@ -415,6 +417,16 @@ export const AutoModelPicker = memo(function AutoModelPicker({
       if (call) void call('bridge.modelMode', { auto: mode === 'auto' }).catch(() => {})
     }
   }
+
+  useEffect(() => {
+    if (openRequestSeq === undefined || openRequestSeq <= 0 || disabled) return
+    setIsOpen(true)
+    loadModels()
+    const call = rpcRef.current
+    if (call) void call('bridge.modelMode', { auto: mode === 'auto' }).catch(() => {})
+  // Triggered explicitly by slash command `/model`.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequestSeq])
 
   const effectiveModel = picked?.id ?? selectedModel ?? storedModel
   const provider = picked ? picked.provider : selectedProvider

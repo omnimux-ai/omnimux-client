@@ -12,6 +12,8 @@
 
 import { DEFAULT_SNAPSHOT_MAX_CHARS } from 'omnimux-browser/src/protocol.ts'
 import { runAction, ActionError } from './actions.ts'
+import { handleInputSetup } from './input-support.ts'
+import type { InputSetupRequest } from '../shared/input-setup.ts'
 import { capturePost } from './capture/index.ts'
 import type { CapturedPost } from './capture/index.ts'
 import { captureAccount, mergeAccountSnapshots } from './capture/account.ts'
@@ -142,6 +144,25 @@ function onMessage(message: unknown, _sender: chrome.runtime.MessageSender, send
       (error) => sendResponse({ ok: false, error: String(error instanceof Error ? error.message : error) }),
     )
     return true
+  }
+  if (msg.type === 'DSH_INPUT_SETUP') {
+    const request = (message as { request?: InputSetupRequest }).request
+    if (request === undefined) {
+      ;(sendResponse as (response: unknown) => void)({ ok: false, error: { code: 'bad-args', message: 'input setup request is missing.' } })
+      return
+    }
+    try {
+      ;(sendResponse as (response: unknown) => void)({ ok: true, result: handleInputSetup(request, ids) })
+    } catch (error: unknown) {
+      ;(sendResponse as (response: unknown) => void)({
+        ok: false,
+        error: {
+          code: error instanceof ActionError ? error.code : 'action-failed',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      })
+    }
+    return
   }
   if (msg.type === 'DSH_BUDGET') {
     const incoming = (message as { budget?: Partial<SnapshotBudget> }).budget

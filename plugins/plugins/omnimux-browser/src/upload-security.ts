@@ -1,0 +1,187 @@
+/**
+ * Host-side path validation for `browser_upload`.
+ *
+ * Chrome attaches local paths via CDP (`DOM.setFileInputFiles`) using the
+ * browser host's filesystem access, while the extension itself never reads file
+ * bytes. Every path must be verified on BOTH its raw string and its
+ * canonicalized `realpath` target so symlinks cannot escape into credentials,
+ * keys, or host configuration directories.
+ *
+ * @module
+ */
+
+import { realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, posix, resolve } from 'node:path'
+
+/** Maximum single-file upload size enforced on the host (50 MiB). */
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+
+export interface UploadValidationOptions {
+  /** Override home directory prefix checking (used by unit tests). */
+  homeDir?: string | undefined
+  /** Override maximum per-file byte limit (defaults to 50 MiB). */
+  maxBytes?: number | undefined
+}
+
+const BLOCKED_HOME_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.dsh'])
+
+const BLOCKED_SYSTEM_PREFIXES = [
+  '/etc',
+  '/private/etc',
+  '/var/run',
+  '/private/var/run',
+] as const
+
+const BLOCKED_EXACT_BASENAMES = new Set([
+  '.env',
+  'ext-bridge-token',
+  '.netrc',
+  '.npmrc',
+  '.pypirc',
+])
+
+const BLOCKED_EXTENSIONS = ['.pem', '.key', '.p12', '.pfx'] as const
+
+const BLOCKED_PREFIX_BASENAMES = [
+  '.env.',
+  'id_rsa',
+  'id_ed25519',
+  'id_ecdsa',
+  'credentials',
+] as const
+
+/**
+ * Normalize a path for case-insensitive segment/prefix checks without following
+ * symlinks (`path.resolve` collapses `.`/`..` syntactically).
+ */
+function normalizeForCheck(targetPath: string): string {
+  const resolved = resolve(targetPath).replace(/\\/g, '/')
+  return resolved.length > 1 ? resolved.replace(/\/+$/, '') : resolved
+}
+
+/** Check whether a normalized path hits any sensitive directory or filename policy. */
+function isSensitiveTarget(candidatePath: string, normalizedHomeLowers: readonly string[]): boolean {
+  const lower = normalizeForCheck(candidatePath).toLowerCase()
+
+  // Home-anchored sensitive locations (check both syntactic and realpath-resolved $HOME).
+  for (const normalizedHomeLower of normalizedHomeLowers) {
+    if (normalizedHomeLower.length > 0 && lower.startsWith(`${normalizedHomeLower}/`)) {
+      const rel = lower.slice(normalizedHomeLower.length + 1)
+      const first = rel.split('/')[0] ?? ''
+      if (BLOCKED_HOME_SEGMENTS.has(first) || first.startsWith('.omnimux')) {
+        return true
+      }
+      if (rel === '.config/gh' || rel.startsWith('.config/gh/')) {
+        return true
+      }
+      if (rel === 'library/keychains' || rel.startsWith('library/keychains/')) {
+        return true
+      }
+    }
+  }
+
+  // System prefixes (/etc, /private/etc, /var/run, /private/var/run).
+  for (const prefix of BLOCKED_SYSTEM_PREFIXES) {
+    if (lower === prefix || lower.startsWith(`${prefix}/`)) {
+      return true
+    }
+  }
+
+  // Segment checks independent of $HOME (catches mounted, symlinked, or alternate user homes).
+  const segments = lower.split('/').filter(Boolean)
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i] ?? ''
+    if (seg === '.ssh' || seg === '.aws' || seg === '.gnupg' || seg === '.dsh' || seg.startsWith('.omnimux')) {
+      return true
+    }
+    if (seg === '.config' && segments[i + 1] === 'gh') {
+      return true
+    }
+    if (seg === 'library' && segments[i + 1] === 'keychains') {
+      return true
+    }
+  }
+
+  // Sensitive basenames and secret extensions.
+  const base = posix.basename(lower)
+  if (BLOCKED_EXACT_BASENAMES.has(base)) return true
+  for (const prefix of BLOCKED_PREFIX_BASENAMES) {
+    if (base.startsWith(prefix)) return true
+  }
+  for (const ext of BLOCKED_EXTENSIONS) {
+    if (base.endsWith(ext)) return true
+  }
+
+  return false
+}
+
+/**
+ * Validate host paths for `browser_upload`, returning canonical `realpath`
+ * entries ready for CDP attachment.
+ *
+ * Rejects relative paths, NUL bytes, symlinks or raw paths targeting sensitive
+ * locations/files, non-regular files, and files exceeding `MAX_UPLOAD_BYTES`.
+ */
+export function validateUploadPaths(
+  paths: readonly string[],
+  options?: UploadValidationOptions,
+): string[] {
+  if (!Array.isArray(paths) || paths.length === 0) {
+    throw new Error('browser_upload requires at least one file path.')
+  }
+
+  const maxBytes = options?.maxBytes ?? MAX_UPLOAD_BYTES
+  const rawHome = options?.homeDir ?? homedir()
+  const rawHomeLower = normalizeForCheck(rawHome).toLowerCase()
+  let realHomeLower = rawHomeLower
+  try {
+    realHomeLower = normalizeForCheck(realpathSync(rawHome)).toLowerCase()
+  } catch {
+    // Non-existent synthetic home directories in tests fall back to rawHomeLower.
+  }
+  const homeLowers = rawHomeLower === realHomeLower ? [rawHomeLower] : [rawHomeLower, realHomeLower]
+  const canonicalPaths: string[] = []
+
+  for (const rawPath of paths) {
+    if (typeof rawPath !== 'string' || rawPath.length === 0 || rawPath.includes('\0')) {
+      throw new Error('browser_upload received an invalid file path.')
+    }
+    if (!isAbsolute(rawPath)) {
+      throw new Error(`browser_upload needs absolute paths; "${rawPath}" is relative.`)
+    }
+    if (isSensitiveTarget(rawPath, homeLowers)) {
+      throw new Error(`browser_upload: "${rawPath}" is blocked by upload security policy.`)
+    }
+
+    let realPath: string
+    try {
+      realPath = realpathSync(rawPath)
+    } catch {
+      throw new Error(`browser_upload: "${rawPath}" does not exist or is not readable by this host.`)
+    }
+
+    if (isSensitiveTarget(realPath, homeLowers)) {
+      throw new Error(`browser_upload: "${rawPath}" targets a location blocked by upload security policy.`)
+    }
+
+    let stats
+    try {
+      stats = statSync(realPath)
+    } catch {
+      throw new Error(`browser_upload: "${rawPath}" does not exist or is not readable by this host.`)
+    }
+
+    if (!stats.isFile()) {
+      throw new Error(`browser_upload: "${rawPath}" is not a regular file.`)
+    }
+    if (stats.size > maxBytes) {
+      const limitMb = Math.round(maxBytes / (1024 * 1024))
+      throw new Error(`browser_upload: "${rawPath}" exceeds the ${limitMb} MB per-file upload limit.`)
+    }
+
+    canonicalPaths.push(realPath)
+  }
+
+  return canonicalPaths
+}

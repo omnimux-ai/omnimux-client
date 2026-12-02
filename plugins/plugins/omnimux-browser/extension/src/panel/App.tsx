@@ -84,9 +84,31 @@ import {
   parseImageAttachmentLimits,
   prepareImageFiles,
   promptContent,
+  transferredImageFiles,
   type DraftImage,
   type ImageAttachmentLimits,
 } from './attachments.ts'
+import {
+  localSlashEntries,
+  parseCommandDirectory,
+  parseSkillDirectory,
+  rankSlashEntries,
+  resolveComposerLine,
+  slashEntries,
+  slashQuery,
+  type ComposerCatalogs,
+  type ComposerCommandDirectory,
+  type ComposerSkillDirectory,
+  type SlashEntry,
+} from './commands.ts'
+import {
+  isExperimentalPreset,
+  isSelectablePreset,
+  parseSessionPermissions,
+  permissionLabel,
+  requiresRiskConfirmation,
+  type SessionPermissionDirectory,
+} from './permissions.ts'
 import { imageErrorMessage } from './image-errors.ts'
 import {
   saveButtonLabel,
@@ -218,6 +240,32 @@ function relayErrorText(cause: unknown): string {
     const details = detailKeys.length > 0 ? ` ${JSON.stringify(cause.details).slice(0, 220)}` : ''
     return `${cause.message}${details}`
   }
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
+interface PermissionConfirmation {
+  preset: string
+  label: string
+}
+
+function rpcCodeOf(cause: unknown): string | undefined {
+  if (typeof cause !== 'object' || cause === null) return undefined
+  const code = (cause as { code?: unknown }).code
+  return typeof code === 'string' ? code : undefined
+}
+
+function isUnavailableMethod(cause: unknown): boolean {
+  const code = rpcCodeOf(cause)
+  return code === 'not-found' || code === 'unavailable' || code === 'method-not-found'
+}
+
+function isProvisionalFailure(cause: unknown): boolean {
+  if (rpcCodeOf(cause) === 'bad-request') return true
+  const msg = cause instanceof Error ? cause.message : String(cause)
+  return /no live session|provisional|not active/i.test(msg)
+}
+
+function describeCatalogFailure(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
@@ -1026,6 +1074,8 @@ export function App(): React.JSX.Element {
   }
   const [api] = useState<PanelApi>(() => connectPanel())
   const [state, setState] = useState<BridgeState>('stopped')
+  const connectionStateRef = useRef<BridgeState>(state)
+  connectionStateRef.current = state
   const [caps, setCaps] = useState<BridgeCaps | null>(null)
   const [settings, setSettings] = useState<PanelSettings>(() => defaultPanelSettings(targetPort))
   const [settingsSave, setSettingsSave] = useState<SettingsSaveState>({ kind: 'idle' })
@@ -1200,6 +1250,26 @@ export function App(): React.JSX.Element {
    */
   const imageLimitsRef = useRef<ImageAttachmentLimits | null>(null)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [sessionPermissions, setSessionPermissions] = useState<SessionPermissionDirectory | null>(null)
+  const [showPermissionPicker, setShowPermissionPicker] = useState(false)
+  const [permissionBusy, setPermissionBusy] = useState(false)
+  const [permissionError, setPermissionError] = useState<string | null>(null)
+  const [permissionConfirm, setPermissionConfirm] = useState<PermissionConfirmation | null>(null)
+  const [commandDirectory, setCommandDirectory] = useState<ComposerCommandDirectory | null>(null)
+  const [skillDirectory, setSkillDirectory] = useState<ComposerSkillDirectory | null>(null)
+  const [showSlashMenu, setShowSlashMenu] = useState(false)
+  const [slashIndex, setSlashIndex] = useState(0)
+  const [modelPickerOpenSeq, setModelPickerOpenSeq] = useState(0)
+  const [composerDragActive, setComposerDragActive] = useState(false)
+  const permissionRequestRef = useRef(0)
+  const permissionPickerRef = useRef<HTMLDivElement | null>(null)
+  const slashMenuRef = useRef<HTMLDivElement | null>(null)
+  const caretRef = useRef(0)
+  const composerCatalogsRef = useRef<Pick<ComposerCatalogs, 'commands' | 'skills'>>({
+    commands: [],
+    skills: [],
+  })
   const isFloatMode = useMemo(() => typeof window !== 'undefined' && window.location.search.includes('mode=float'), [])
 
   /** Focus the composer so the user can type the moment media lands in the draft. */
@@ -1212,6 +1282,36 @@ export function App(): React.JSX.Element {
       node.focus()
     }
   }
+
+  useEffect(() => {
+    if (!showPermissionPicker && !showSlashMenu) return
+    const onPointerDown = (event: MouseEvent): void => {
+      const target = event.target as Node | null
+      if (showPermissionPicker && permissionPickerRef.current !== null && (target === null || !permissionPickerRef.current.contains(target))) {
+        setShowPermissionPicker(false)
+      }
+      if (showSlashMenu && slashMenuRef.current !== null && composerRef.current !== null
+        && (target === null || (!slashMenuRef.current.contains(target) && target !== composerRef.current))) {
+        setShowSlashMenu(false)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    return () => document.removeEventListener('mousedown', onPointerDown)
+  }, [showPermissionPicker, showSlashMenu])
+
+  useEffect(() => {
+    if (permissionConfirm === null) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setPermissionConfirm(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [permissionConfirm])
+
+  useLayoutEffect(() => {
+    if (!showSlashMenu) return
+    slashMenuRef.current?.querySelector('.slash-menu-row.isActive')?.scrollIntoView?.({ block: 'nearest' })
+  }, [showSlashMenu, slashIndex])
 
   /** Converts a hovered page element into the panel's media item shape. */
   function mediaItemFromHover(payload: HoveredMedia): SniffedMediaItem {
@@ -1964,6 +2064,7 @@ export function App(): React.JSX.Element {
   const lastStateRef = useRef<BridgeState | null>(null)
   useEffect(() => {
     const offStatus = api.onStatus((next, nextCaps, boundSettings, connection, pairingOutcome) => {
+      connectionStateRef.current = next
       setState(next)
       setCaps(nextCaps)
       // A completed pairing travels with the status that switches the view:
@@ -2017,13 +2118,24 @@ export function App(): React.JSX.Element {
         setStopping(false)
         setSessionChanging(false)
         setShowSessionPicker(false)
+        setNotice(null)
+        setSessionPermissions(null)
+        setShowPermissionPicker(false)
+        setPermissionConfirm(null)
+        setPermissionError(null)
+        setCommandDirectory(null)
+        setSkillDirectory(null)
+        setShowSlashMenu(false)
         stoppingRef.current = false
         clearQuestions()
         setSessionEpoch((epoch) => epoch + 1)
       }
-      if (previous !== null && next !== previous && next === 'connected' && sessionRef.current !== null) {
-        // Reconnect re-establishes subscription and history baseline for the live session.
-        void refreshHistory(sessionRef.current)
+      if (next !== previous && next === 'connected') {
+        if (sessionRef.current !== null) {
+          // Reconnect re-establishes subscription and history baseline for the live session.
+          void refreshHistory(sessionRef.current)
+        }
+        void refreshComposerDirectories(sessionRef.current)
       }
     })
     const offEvent = api.onEvent((frame) => { void onFrame(frame) })
@@ -2294,12 +2406,18 @@ export function App(): React.JSX.Element {
         seq?: unknown
       }
       if (typeof projection.sessionId === 'string' && typeof projection.seq === 'number') {
+        let permissionsChanged = false
         if (Array.isArray(projection.changes)) {
           observationsRef.current.change(projection.sessionId, projection.seq, projection.changes as ProjectionChange[])
           applyObservedSession(projection.sessionId)
+          permissionsChanged = (projection.changes as ProjectionChange[]).some((change) => change.key === 'permissions')
         } else if (typeof projection.key === 'string') {
           observationsRef.current.change(projection.sessionId, projection.seq, [{ key: projection.key, val: projection.value }])
           applyObservedSession(projection.sessionId)
+          permissionsChanged = projection.key === 'permissions'
+        }
+        if (permissionsChanged && projection.sessionId === sessionRef.current) {
+          void refreshSessionPermissions(projection.sessionId)
         }
       }
       return
@@ -2531,6 +2649,7 @@ export function App(): React.JSX.Element {
       assistantStreamsRef.current.set(id, stream)
     }
     setStreamRow(stream.row())
+    void refreshComposerDirectories(id)
   }
 
   async function refreshHistory(requestedId: string | null = sessionRef.current): Promise<void> {
@@ -2704,6 +2823,7 @@ export function App(): React.JSX.Element {
       sessionRef.current = null
       setSessionTitle(null)
       prepareSessionSwitch(false)
+      void refreshComposerDirectories(null)
       await createSession(transition)
     } catch (cause) {
       if (sessionTransitionRef.current === transition) {
@@ -2762,6 +2882,11 @@ export function App(): React.JSX.Element {
     setContinuable(false)
     stickConversationToBottom()
     setWorking(nextWorking)
+    setNotice(null)
+    setShowSlashMenu(false)
+    setShowPermissionPicker(false)
+    setPermissionConfirm(null)
+    setPermissionError(null)
     setStopping(false)
     stoppingRef.current = false
     replaceQuestions(nextQuestions)
@@ -2893,8 +3018,191 @@ export function App(): React.JSX.Element {
     }
   }
 
+  /** Pull the Session's permission directory (catalog plus its current preset). */
+  async function refreshSessionPermissions(sessionId: string | null = sessionRef.current): Promise<void> {
+    const request = ++permissionRequestRef.current
+    setPermissionError(null)
+    if (sessionId === null) {
+      setShowPermissionPicker(false)
+      if (connectionStateRef.current !== 'connected') {
+        setSessionPermissions(null)
+        return
+      }
+      try {
+        const result = await api.rpc<{
+          options?: unknown
+          defaultPreset?: unknown
+        }>('permission.catalog', {})
+        if (sessionRef.current !== null || request !== permissionRequestRef.current) return
+        const parsed = parseSessionPermissions({
+          current: typeof result?.defaultPreset === 'string' ? result.defaultPreset : '',
+          defaultPreset: typeof result?.defaultPreset === 'string' ? result.defaultPreset : '',
+          routable: false,
+          provisional: true,
+          options: result?.options ?? [],
+        })
+        setSessionPermissions(parsed)
+      } catch {
+        if (sessionRef.current === null && request === permissionRequestRef.current) {
+          setSessionPermissions(null)
+        }
+      }
+      return
+    }
+    try {
+      const result = await api.rpc<unknown>('session.permissions', { sessionId })
+      if (sessionRef.current !== sessionId || request !== permissionRequestRef.current) return
+      const parsed = parseSessionPermissions(result)
+      setSessionPermissions(parsed)
+      if (parsed === null) setPermissionError(copy.app.permissionUnavailable)
+    } catch (cause) {
+      if (sessionRef.current !== sessionId || request !== permissionRequestRef.current) return
+      setSessionPermissions(null)
+      setPermissionError(isUnavailableMethod(cause) ? copy.app.permissionUnavailable : describeCatalogFailure(cause))
+    }
+  }
+
+  /**
+   * Pull the Host command and skill directories for the composer's `/` menu.
+   * A provisional Session answers empty with `provisional: true`; the panel
+   * retains the last non-provisional directory for quick resolution.
+   */
+  async function refreshComposerCatalogs(sessionId: string | null = sessionRef.current, passive = true): Promise<void> {
+    if (sessionId === null) {
+      setCommandDirectory(null)
+      setSkillDirectory(null)
+      return
+    }
+    const [commands, skills] = await Promise.all([
+      api.rpc<unknown>('commands.list', { sessionId, passive }).catch((cause: unknown) => cause),
+      api.rpc<unknown>('skills.list', { sessionId }).catch((cause: unknown) => cause),
+    ])
+    if (sessionRef.current !== sessionId) return
+    const parsedCommands = commands instanceof Error ? null : parseCommandDirectory(commands)
+    const parsedSkills = skills instanceof Error ? null : parseSkillDirectory(skills)
+    if (parsedCommands !== null) setCommandDirectory(parsedCommands)
+    if (parsedSkills !== null) setSkillDirectory(parsedSkills)
+    if (parsedCommands !== null && !parsedCommands.provisional) {
+      composerCatalogsRef.current = { ...composerCatalogsRef.current, commands: parsedCommands.commands }
+    }
+    if (parsedSkills !== null && !parsedSkills.provisional) {
+      composerCatalogsRef.current = { ...composerCatalogsRef.current, skills: parsedSkills.skills }
+    }
+  }
+
+  async function refreshComposerDirectories(sessionId: string | null = sessionRef.current): Promise<void> {
+    await Promise.all([
+      refreshSessionPermissions(sessionId),
+      refreshComposerCatalogs(sessionId, true),
+    ])
+  }
+
+  /** Switch the Session's permission preset, confirming risky ones first. */
+  async function applyPermissionPreset(preset: string): Promise<void> {
+    const sessionId = sessionRef.current
+    if (sessionId === null || permissionBusy) return
+    setShowPermissionPicker(false)
+    setPermissionConfirm(null)
+    setPermissionBusy(true)
+    setPermissionError(null)
+    setNotice(null)
+    try {
+      const result = await api.rpc<{ result?: { kind?: string; text?: string } }>('session.setPermission', {
+        sessionId,
+        preset,
+      })
+      if (sessionRef.current !== sessionId) return
+      if (result?.result?.kind === 'error') {
+        setPermissionError(copy.app.permissionSwitchFailed(result.result.text ?? preset))
+        return
+      }
+      await refreshSessionPermissions(sessionId)
+    } catch (cause) {
+      if (sessionRef.current === sessionId) {
+        setPermissionError(copy.app.permissionSwitchFailed(describeCatalogFailure(cause)))
+      }
+    } finally {
+      setPermissionBusy(false)
+    }
+  }
+
+  /** Open confirmation modal for risky presets, or switch directly. */
+  function requestPermissionPreset(preset: string, label: string): void {
+    if (!isSelectablePreset(preset) || permissionBusy) return
+    if (sessionPermissions?.current === preset) {
+      setShowPermissionPicker(false)
+      return
+    }
+    if (requiresRiskConfirmation(preset)) {
+      setShowPermissionPicker(false)
+      setPermissionConfirm({ preset, label })
+      return
+    }
+    void applyPermissionPreset(preset)
+  }
+
+  /** Run one Host slash command; output never enters history as a model prompt. */
+  async function runCommandLine(line: string): Promise<boolean> {
+    const sessionId = sessionRef.current
+    if (sessionId === null) return false
+    setNotice(null)
+    setError(null)
+    try {
+      const result = await api.rpc<{ result?: { kind?: string; text?: string } }>('commands.execute', {
+        sessionId,
+        line,
+      })
+      if (sessionRef.current !== sessionId) return true
+      const failure = result?.result?.kind === 'error' ? result.result.text : undefined
+      if (failure !== undefined) setError(copy.app.commandFailed(failure))
+      else setNotice(result?.result?.text ?? copy.app.commandSucceeded)
+      void refreshSessionPermissions(sessionId)
+      return true
+    } catch (cause) {
+      if (sessionRef.current === sessionId) {
+        const reason = describeCatalogFailure(cause)
+        setError(isProvisionalFailure(cause) ? copy.app.commandProvisional : copy.app.commandFailed(reason))
+      }
+      return false
+    }
+  }
+
+  function composerLineCatalogs(): ComposerCatalogs {
+    const cached = composerCatalogsRef.current
+    return {
+      commands: commandDirectory !== null && commandDirectory.commands.length > 0
+        ? commandDirectory.commands
+        : cached.commands,
+      skills: skillDirectory !== null && skillDirectory.skills.length > 0
+        ? skillDirectory.skills
+        : cached.skills,
+      local: localSlashEntries(copy),
+    }
+  }
+
+  function pickSlashEntry(entry: SlashEntry): void {
+    setShowSlashMenu(false)
+    setSlashIndex(0)
+    setError(null)
+    setNotice(null)
+    if (entry.kind === 'local') {
+      updateDraft(() => emptyComposerDraft())
+      if (entry.action === 'model') setModelPickerOpenSeq((n) => n + 1)
+      return
+    }
+    caretRef.current = entry.insert.length
+    updateDraft((current) => ({ ...current, text: entry.insert }))
+    focusComposer()
+  }
+
+  function acceptSlashMenu(rows: readonly SlashEntry[], activeIndex: number): void {
+    const picked = activeIndex >= 0 ? rows[activeIndex] : undefined
+    if (picked !== undefined) pickSlashEntry(picked)
+  }
+
   async function send(textOverride?: string): Promise<void> {
-    const text = (textOverride ?? input).trim()
+    const submitted = textOverride ?? input
+    const text = submitted.trim()
     const submittedImages = textOverride === undefined ? draftImages : []
     // A quick-start prompt asks about the whole page, not about a quote.
     const submittedSelection = textOverride === undefined ? selection : null
@@ -2902,6 +3210,37 @@ export function App(): React.JSX.Element {
     // busy state 是异步的：连续回车可能都通过 state 检查——用 ref 同步锁。
     if ((text === '' && submittedImages.length === 0 && submittedSelection === null)
       || busy || addingImagesRef.current || sendingRef.current) return
+    const resolution = resolveComposerLine(submitted, composerLineCatalogs())
+    if (resolution.kind === 'unknown-command') {
+      setError(copy.app.unknownCommand(resolution.name))
+      return
+    }
+    if (resolution.kind === 'local') {
+      if (textOverride === undefined) updateDraft(() => emptyComposerDraft())
+      setShowSlashMenu(false)
+      setError(null)
+      if (resolution.name === 'model') setModelPickerOpenSeq((n) => n + 1)
+      return
+    }
+    if (resolution.kind === 'command') {
+      if (submittedImages.length > 0 || submittedSelection !== null) {
+        setError(copy.app.commandAttachmentsUnsupported)
+        return
+      }
+      if (id === null) {
+        setError(copy.app.commandProvisional)
+        return
+      }
+      sendingRef.current = true
+      if (textOverride === undefined) updateDraft(() => emptyComposerDraft())
+      setShowSlashMenu(false)
+      try {
+        await runCommandLine(resolution.line)
+      } finally {
+        sendingRef.current = false
+      }
+      return
+    }
     // 悬浮窗挂在网页 DOM 内：自动化一旦刷新/跳转会整页销毁会话 UI。
     // sidePanel.open 必须落在用户手势内，因此在任何 await 之前同步打开原生边栏。
     // 发送回合仍由当前悬浮面板完成：此处只收起、不立刻 unload，避免掐断本帧 prompt。
@@ -2952,6 +3291,7 @@ export function App(): React.JSX.Element {
         ),
         ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
       })
+      void refreshComposerDirectories(id)
       if (submittedSelection !== null) {
         // Keep the background authoritative while the prompt is in flight.
         // Conditional clearing cannot consume a newer highlight captured in
@@ -3409,9 +3749,73 @@ export function App(): React.JSX.Element {
       return title.includes(q) || (entry.cwd && entry.cwd.toLowerCase().includes(q))
     })
   }, [sessionList, sessionSearchQuery])
+  const permissionOption = sessionPermissions?.options.find((option) => (
+    option.value === sessionPermissions.current
+  ))
+  const permissionChipLabel = sessionPermissions === null
+    ? copy.app.permissionControl
+    : permissionLabel(sessionPermissions.current, permissionOption, copy)
+  const defaultPermissionLabel = sessionPermissions === null
+    ? null
+    : permissionLabel(
+      sessionPermissions.defaultPreset,
+      sessionPermissions.options.find((option) => option.value === sessionPermissions.defaultPreset),
+      copy,
+    )
+  const slashQueryText = showSlashMenu ? slashQuery(input, caretRef.current) : null
+  const slashRows = (() => {
+    const entries = slashEntries(
+      commandDirectory?.commands ?? composerCatalogsRef.current.commands,
+      skillDirectory?.skills ?? composerCatalogsRef.current.skills,
+      localSlashEntries(copy),
+    )
+    return rankSlashEntries(entries, slashQueryText ?? '')
+  })()
+  const slashDirectoryProvisional = commandDirectory === null || commandDirectory.provisional
+  const slashActiveIndex = slashRows.length === 0 ? -1 : Math.min(slashIndex, slashRows.length - 1)
   const approvalDialog = !approvalReadyForSession(queuedApproval, sessionRef.current, sessionChanging)
     ? null
     : <ApprovalDialog request={queuedApproval!} onDecision={decideApproval} copy={copy} />
+  const permissionDialog = permissionConfirm === null
+    ? null
+    : (
+      <div className="approval-backdrop">
+        <section
+          className="approval-dialog"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="permission-confirm-title"
+        >
+          <div className="approval-rail" aria-hidden="true" />
+          <div className="approval-heading">
+            <span className="approval-shield"><ShieldIcon /></span>
+            <div>
+              <span className="eyebrow">{copy.app.permissionControl}</span>
+              <h2 id="permission-confirm-title">{copy.app.permissionConfirmTitle(permissionConfirm.label)}</h2>
+            </div>
+          </div>
+          <div className="approval-detail">
+            <span>{copy.app.permissionControl}</span>
+            <strong>{permissionConfirm.label}</strong>
+          </div>
+          <small className="approval-footnote">
+            {copy.app.permissionConfirmBody(permissionConfirm.label, permissionConfirm.preset)}
+          </small>
+          <div className="approval-actions">
+            <button className="deny" autoFocus onClick={() => setPermissionConfirm(null)}>
+              {copy.app.permissionConfirmCancel}
+            </button>
+            <button
+              className="allow"
+              disabled={permissionBusy}
+              onClick={() => { void applyPermissionPreset(permissionConfirm.preset) }}
+            >
+              {copy.app.permissionConfirmAccept}
+            </button>
+          </div>
+        </section>
+      </div>
+    )
 
   if (showSettings) {
     const catalog = settingsModelCatalog?.connectionId === catalogConnectionId ? settingsModelCatalog : null
@@ -4203,6 +4607,12 @@ export function App(): React.JSX.Element {
         </div>
       )}
       {error !== null && <div className="error">{error}</div>}
+      {notice !== null && (
+        <div className="notice" role="status">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label={copy.app.dismissNotice}>×</button>
+        </div>
+      )}
       <footer className="composer">
         {detectedMedia.some((item) => !attachedMediaIds.has(item.id)) && (
           <MediaSnifferBar
@@ -4222,7 +4632,82 @@ export function App(): React.JSX.Element {
           copy={queueDockCopy}
           onError={setError}
         />
-        <div className="composer-box clean-chat-box">
+        {showSlashMenu ? (
+          <div className="slash-menu" role="listbox" aria-label={copy.app.slashMenu} ref={slashMenuRef}>
+            {slashRows.length === 0 ? (
+              <div className="slash-menu-empty">{copy.app.slashEmpty}</div>
+            ) : (
+              (['command', 'skill', 'local'] as const).map((kind) => {
+                const groupRows = slashRows
+                  .map((entry, index) => ({ entry, index }))
+                  .filter((row) => row.entry.kind === kind)
+                if (groupRows.length === 0) return null
+                return (
+                  <div className="slash-menu-group" role="group" key={kind}>
+                    <div className="slash-menu-group-title">
+                      {kind === 'command'
+                        ? copy.app.slashCommands
+                        : kind === 'skill' ? copy.app.slashSkills : copy.app.slashLocal}
+                    </div>
+                    {groupRows.map(({ entry, index }) => (
+                      <button
+                        key={`${entry.kind}:${entry.name}`}
+                        type="button"
+                        role="option"
+                        aria-selected={index === slashActiveIndex}
+                        className={index === slashActiveIndex ? 'slash-menu-row isActive' : 'slash-menu-row'}
+                        onMouseDown={(event) => {
+                          event.preventDefault()
+                          pickSlashEntry(entry)
+                        }}
+                      >
+                        <span className="slash-menu-name">/{entry.name}</span>
+                        <span className="slash-menu-detail">{entry.description}</span>
+                        {entry.userOnly ? (
+                          <span className="slash-menu-badge">{copy.app.slashUserOnly}</span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                )
+              })
+            )}
+            {slashDirectoryProvisional ? (
+              <div className="slash-menu-footnote">{copy.app.slashProvisional}</div>
+            ) : null}
+          </div>
+        ) : null}
+        <div
+          className={`composer-box clean-chat-box${composerDragActive ? ' drag-active' : ''}`}
+          onDragEnter={(event) => {
+            if (event.dataTransfer.types.includes('Files')) {
+              event.preventDefault()
+              setComposerDragActive(true)
+            }
+          }}
+          onDragOver={(event) => {
+            if (event.dataTransfer.types.includes('Files')) {
+              event.preventDefault()
+              if (!composerDragActive) setComposerDragActive(true)
+            }
+          }}
+          onDragLeave={(event) => {
+            if (event.currentTarget === event.target || !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setComposerDragActive(false)
+            }
+          }}
+          onDrop={(event) => {
+            setComposerDragActive(false)
+            const files = transferredImageFiles(event.dataTransfer)
+            if (files.length === 0) return
+            event.preventDefault()
+            if (imageLimits === null) {
+              setError(copy.app.imageUnavailable)
+              return
+            }
+            void addImageFiles(files)
+          }}
+        >
           {selection !== null && (
             <SelectionQuote
               selection={{ ...selection, quote: selection.text }}
@@ -4259,9 +4744,38 @@ export function App(): React.JSX.Element {
             value={input}
             onChange={(e) => {
               if (!sendingRef.current) updateDraft((current) => ({ ...current, text: e.target.value }))
+              const caret = e.target.selectionStart ?? e.target.value.length
+              caretRef.current = caret
+              const openingMenu = slashQuery(e.target.value, caret) !== null
+              if (openingMenu && !showSlashMenu) void refreshComposerCatalogs(sessionRef.current, false)
+              setShowSlashMenu(openingMenu)
+              setSlashIndex(0)
             }}
             onKeyDown={(e) => {
               // isComposing：输入法组词中的回车是确认选字，不是发送。
+              if (e.nativeEvent.isComposing) return
+              if (showSlashMenu && slashRows.length > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setSlashIndex((index) => (index + 1) % slashRows.length)
+                  return
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setSlashIndex((index) => (index - 1 + slashRows.length) % slashRows.length)
+                  return
+                }
+                if (e.key === 'Escape' || (e.key === 'Tab' && e.shiftKey)) {
+                  e.preventDefault()
+                  setShowSlashMenu(false)
+                  return
+                }
+                if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+                  e.preventDefault()
+                  acceptSlashMenu(slashRows, slashActiveIndex)
+                  return
+                }
+              }
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 // 输入框空着时，回车把队首排队消息插话发送；连按可依次清空队列。
@@ -4278,6 +4792,16 @@ export function App(): React.JSX.Element {
                 }
                 void send()
               }
+            }}
+            onPaste={(e) => {
+              const files = transferredImageFiles(e.clipboardData)
+              if (files.length === 0) return
+              e.preventDefault()
+              if (imageLimits === null) {
+                setError(copy.app.imageUnavailable)
+                return
+              }
+              void addImageFiles(files)
             }}
             placeholder={locale === 'en' ? 'Ask anything...' : '随便问点什么'}
             disabled={composerDisabled}
@@ -4317,7 +4841,61 @@ export function App(): React.JSX.Element {
                 selectedProvider={composerModel.provider}
                 onSelectModel={handleSelectModel}
                 disabled={composerDisabled || chatModelSaving}
+                openRequestSeq={modelPickerOpenSeq}
               />
+              {state === 'connected' && sessionPermissions !== null && sessionPermissions.options.length > 0 ? (
+                <div className="composer-chip" ref={permissionPickerRef}>
+                  <button
+                    type="button"
+                    className="composer-chip-trigger"
+                    aria-expanded={showPermissionPicker}
+                    aria-haspopup="listbox"
+                    aria-label={copy.app.permissionControl}
+                    title={sessionPermissions.provisional ? copy.app.permissionPendingHint : permissionChipLabel}
+                    disabled={composerDisabled || permissionBusy || !sessionPermissions.routable}
+                    onClick={() => {
+                      setShowPermissionPicker((open) => !open)
+                      setShowSlashMenu(false)
+                      setPermissionError(null)
+                    }}
+                  >
+                    <span>{permissionChipLabel}</span>
+                    <ChevronDownIcon size={12} />
+                  </button>
+                  {showPermissionPicker ? (
+                    <div className="composer-chip-menu" role="listbox" aria-label={copy.app.permissionMenu}>
+                      {!sessionPermissions.options.some((option) => option.value === sessionPermissions.current) ? (
+                        <button type="button" role="option" aria-selected disabled className="isSelected">
+                          <span>{permissionChipLabel}</span>
+                        </button>
+                      ) : null}
+                      {sessionPermissions.options.map((option) => {
+                        const selected = option.value === sessionPermissions.current
+                        const label = permissionLabel(option.value, option, copy)
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            className={selected ? 'isSelected' : undefined}
+                            title={option.description ?? label}
+                            onClick={() => requestPermissionPreset(option.value, label)}
+                          >
+                            <span>{label}</span>
+                            {isExperimentalPreset(option.value) ? (
+                              <span className="preset-badge">{copy.app.permissionExperimental}</span>
+                            ) : null}
+                          </button>
+                        )
+                      })}
+                      {defaultPermissionLabel !== null ? (
+                        <div className="chip-menu-footnote">{copy.app.permissionDefaultHint(defaultPermissionLabel)}</div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </span>
             {working && !queueSendReady ? (
               <button
@@ -4341,8 +4919,11 @@ export function App(): React.JSX.Element {
               </button>
             )}
           </div>
+          {permissionError !== null ? (
+            <div className="composer-chip-note" role="alert">{permissionError}</div>
+          ) : null}
         </div>
       </footer>
-    </div>{approvalDialog}</>
+    </div>{permissionDialog}{approvalDialog}</>
   )
 }

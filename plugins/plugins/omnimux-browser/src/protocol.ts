@@ -611,6 +611,7 @@ export const MIN_SNAPSHOT_MAX_CHARS = 500
 export type ToolErrorCode =
   | 'no-active-tab'
   | 'content-unavailable'
+  | 'input-unavailable'
   | 'action-failed'
   | 'timeout'
   | 'bridge-closed'
@@ -650,6 +651,10 @@ export interface BridgeCaps {
    * dedicated tweet routes fail loudly instead of falling back silently.
    */
   tweetWriter?: true
+  /** Extension supports viewport screenshots (`browser_screenshot`). */
+  screenshot?: boolean
+  /** Extension supports opt-in Chrome DevTools inspection (`PR 3`). */
+  devTools?: boolean
 }
 
 /** Frames sent by the extension to the bridge plugin. */
@@ -818,6 +823,8 @@ function isCaps(value: unknown): value is BridgeCaps {
     && caps.snapshotMaxChars >= MIN_SNAPSHOT_MAX_CHARS
     && typeof caps.maxInteractiveItems === 'number' && caps.maxInteractiveItems > 0
     && (caps.locale === undefined || caps.locale === 'zh' || caps.locale === 'en')
+    && (caps.screenshot === undefined || typeof caps.screenshot === 'boolean')
+    && (caps.devTools === undefined || typeof caps.devTools === 'boolean')
 }
 
 function isToolError(value: unknown): value is ToolError {

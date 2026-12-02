@@ -33,11 +33,13 @@ import { BridgeServer, isLoopbackAddress } from './server.ts'
 import { BrowserContextInjector } from './browser-context.ts'
 import { DRAFT_FORMAT_INSTRUCTIONS } from './draft.ts'
 import { createBrowserToolRegistrar } from './tools.ts'
+import { registerScreenshotTool } from './screenshot-tools.ts'
 import {
   BRIDGE_CONFIG_PATH,
   BRIDGE_PATH,
   DEFAULT_SNAPSHOT_MAX_CHARS,
   MIN_SNAPSHOT_MAX_CHARS,
+  type BridgeCaps,
   type BridgeConfig,
   type TextGenerationRequest,
   type TweetWriterOutcome,
@@ -703,7 +705,32 @@ function mountBridge(
   const syncBrowserTools = (connected: boolean): void => { browserTools.sync(connected) }
   const stopBrowserToolSync = server.onConnectionChange(syncBrowserTools)
   syncBrowserTools(server.hasConnection())
+
+  let screenshotDisposer: (() => void) | null = null
+  const syncScreenshotTool = (caps: BridgeCaps | undefined): void => {
+    const enabled = server.hasConnection() && caps?.screenshot === true
+    if (!enabled) {
+      if (screenshotDisposer !== null) {
+        screenshotDisposer()
+        screenshotDisposer = null
+      }
+      return
+    }
+    if (screenshotDisposer === null) {
+      screenshotDisposer = registerScreenshotTool(ctx, server, {
+        toolTimeoutMs: resolved.toolTimeoutMs,
+      })
+    }
+  }
+  const stopScreenshotSync = server.onCapsChange(syncScreenshotTool)
+  syncScreenshotTool(server.clientCaps())
+
   ctx.effect(() => () => {
+    stopScreenshotSync()
+    if (screenshotDisposer !== null) {
+      screenshotDisposer()
+      screenshotDisposer = null
+    }
     stopBrowserToolSync()
     browserTools.dispose()
   }, 'bridge-browser: browser tools')
