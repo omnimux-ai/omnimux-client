@@ -53,10 +53,14 @@ const ZH = {
   'runtime.badgeCliOnly': '仅本机 CLI',
   'runtime.noCliNeeded': '无需安装 CLI，支持账号授权',
   'runtime.cliImportCta': '使用本机 {name} 登录',
+  'runtime.cliImportContinueCta': '复用本机登录并继续',
   'runtime.oauthBrowserCta': '浏览器登录',
+  'runtime.oauthBrowserContinueCta': '浏览器登录并继续',
   'runtime.oauthBrowserAltCta': '使用浏览器独立登录',
   'runtime.oauthDeviceCta': '设备码登录',
+  'runtime.oauthDeviceContinueCta': '设备码登录并继续',
   'runtime.oauthManualCta': '浏览器授权登录',
+  'runtime.oauthManualContinueCta': '授权码登录并继续',
   'runtime.oauthManualPlaceholder': '粘贴回调链接或授权码',
   'runtime.oauthManualSubmit': '提交',
   'runtime.oauthCancel': '取消',
@@ -71,7 +75,7 @@ const t = (key, params) => {
 }
 
 const stub = {
-  Button: React.forwardRef(({ children, variant: _variant, loading: _loading, ...rest }, ref) => React.createElement('button', { ...rest, ref }, children)),
+  Button: React.forwardRef(({ children, variant = 'secondary', loading: _loading, ...rest }, ref) => React.createElement('button', { ...rest, 'data-variant': variant, ref }, children)),
   ModalDialog: ({ open, title, closeLabel, onClose, children, footer }) => open
     ? React.createElement('section', { role: 'dialog', 'aria-label': title },
       React.createElement('button', { type: 'button', 'aria-label': closeLabel, onClick: onClose }), children, footer)
@@ -93,6 +97,7 @@ async function loadSetup() {
   const output = await build({
     stdin: {
       contents: `export { NativeRuntimeSetup } from './NativeRuntimeSetup.jsx'
+        export { AgentPanel } from './RuntimeModeSection.jsx'
         export { LoginGate } from './LoginGate.jsx'
         export { installAuthGlobal, resetAuthGate } from './auth-gate.js'`,
       resolveDir: clientDir,
@@ -115,7 +120,7 @@ async function loadSetup() {
   return mod.exports
 }
 
-const { NativeRuntimeSetup: Setup, LoginGate, installAuthGlobal, resetAuthGate } = await loadSetup()
+const { NativeRuntimeSetup: Setup, AgentPanel, LoginGate, installAuthGlobal, resetAuthGate } = await loadSetup()
 
 function createScope(values = {}, user = {}) {
   const snapshot = { status: 'ready', value: { ...values }, user, writable: true }
@@ -162,7 +167,7 @@ function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeErro
   return calls
 }
 
-async function renderSetup(values = {}, { withLoginGate = false, ...props } = {}, user = {}) {
+async function mountElement(element, { withLoginGate = false } = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://127.0.0.1/' })
   globalThis.window = dom.window
   globalThis.document = dom.window.document
@@ -175,15 +180,23 @@ async function renderSetup(values = {}, { withLoginGate = false, ...props } = {}
   const container = document.createElement('main')
   document.body.appendChild(container)
   const root = createRoot(container)
-  const scope = createScope(values, user)
   await act(async () => {
-    root.render(React.createElement(React.Fragment, null,
-      React.createElement(Setup, { t, scope, renderSurface: (children) => children, accountStatus: 'signed-out', ...props }),
-      withLoginGate && React.createElement(LoginGate, { t }),
-    ))
+    root.render(element)
   })
   await flush()
-  return { document: dom.window.document, root, scope }
+  return { document: dom.window.document, root }
+}
+
+async function renderSetup(values = {}, { withLoginGate = false, ...props } = {}, user = {}) {
+  const scope = createScope(values, user)
+  const { document, root } = await mountElement(
+    React.createElement(React.Fragment, null,
+      React.createElement(Setup, { t, scope, renderSurface: (children) => children, accountStatus: 'signed-out', ...props }),
+      withLoginGate && React.createElement(LoginGate, { t }),
+    ),
+    { withLoginGate },
+  )
+  return { document, root, scope }
 }
 
 async function flush() {
@@ -434,7 +447,7 @@ test('Route 2: imports local signed-in Codex CLI credentials and completes onboa
         installed: true,
         version: 'codex-cli 0.167.0',
         auth: { state: 'signed-in', method: 'command' },
-        models: ['gpt-6.1-sol'],
+        models: ['gpt-6.1-sol', 'gpt-6.2-sol'],
         subscription: {
           supported: true,
           providerId: 'openai-codex',
@@ -452,10 +465,39 @@ test('Route 2: imports local signed-in Codex CLI credentials and completes onboa
   assert.ok(card)
   assert.ok(card.textContent.includes('可复用本机登录'))
   await click(card)
-  const importBtn = byText(document, '使用本机 Codex 登录')
+
+  const modelSelect = document.querySelector('#omx-agent-model-codex')
+  const footer = document.querySelector('.omx-agent-footer[data-footer-kind="import"]')
+  assert.ok(modelSelect, 'Codex model selector is rendered')
+  assert.ok(footer, 'card footer stays visible for importable subscription agent')
+  assert.equal(
+    Boolean(modelSelect.compareDocumentPosition(footer) & 4),
+    true,
+    'model selector must appear above the card footer in DOM order',
+  )
+  assert.equal(document.querySelector('.omx-agent-detail-actions'), null)
+
+  const secondaryBtns = [...footer.querySelectorAll('.omx-agent-footer-secondary button')]
+  assert.deepEqual(secondaryBtns.map((node) => node.textContent.trim()), ['使用浏览器独立登录', '设备码登录'])
+  for (const btn of secondaryBtns) {
+    assert.equal(btn.getAttribute('data-variant'), 'secondary')
+  }
+
+  const importBtn = footer.querySelector('[data-agent-footer-primary="import"]')
   assert.ok(importBtn)
+  assert.equal(importBtn.textContent.trim(), '复用本机登录并继续')
+  assert.equal(importBtn.getAttribute('data-variant'), 'primary')
+
+  await act(async () => {
+    modelSelect.value = 'gpt-6.2-sol'
+    modelSelect.dispatchEvent(new window.Event('change', { bubbles: true }))
+  })
   await click(importBtn)
-  assert.ok(calls.some((call) => call.path === '/omnimux/agents/import-auth' && call.body.id === 'codex'))
+
+  const importCall = calls.find((call) => call.path === '/omnimux/agents/import-auth')
+  assert.ok(importCall)
+  assert.equal(importCall.body.id, 'codex')
+  assert.equal(importCall.body.model, 'gpt-6.2-sol')
   assert.ok(calls.some((call) => call.path === '/omnimux/runtime/mode' && call.body.mode === 'agent'))
   assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
   await act(async () => { root.unmount() })
@@ -510,15 +552,79 @@ test('Route 1: allows selecting uninstalled Codex and drives browser OAuth + man
   assert.ok(card)
   assert.equal(card.disabled, false, 'uninstalled OAuth-capable agent card must be selectable')
   await click(card)
-  await click(byText(document, '浏览器登录'))
+
+  assert.equal(document.querySelector('.omx-agent-model-section'), null, 'no empty detail section wrapper when uninstalled OAuth agent has no extra content')
+  const footer = document.querySelector('.omx-agent-footer[data-footer-kind="oauth"]')
+  assert.ok(footer)
+  assert.equal(footer.querySelector('[data-agent-footer-primary="oauth"]')?.textContent.trim(), '浏览器登录并继续')
+  assert.deepEqual(
+    [...footer.querySelectorAll('.omx-agent-footer-secondary button')].map((node) => node.textContent.trim()),
+    ['设备码登录'],
+  )
+
+  await click(byText(document, '浏览器登录并继续'))
   assert.ok(calls.some((call) => call.path === '/omnimux/agents/oauth/start' && call.body.id === 'codex' && call.body.mode === 'browser'))
   assert.deepEqual(openedUrls, ['https://auth.openai.com/oauth/authorize?state=1'])
+  assert.equal(document.querySelector('.omx-agent-footer'), null, 'footer hides while inline OAuth box owns primary CTA')
 
+  await click(byText(document, '取消'))
+  assert.ok(document.querySelector('.omx-agent-footer[data-footer-kind="oauth"]'), 'footer returns after cancelling OAuth')
+
+  await click(byText(document, '浏览器登录并继续'))
   const manualInput = document.querySelector('#omx-oauth-manual-codex')
   assert.ok(manualInput)
   await act(async () => { setInput(manualInput, 'http://localhost:1455/auth/callback?code=abc') })
   await click(byText(document, '提交'))
   assert.ok(calls.some((call) => call.path === '/omnimux/agents/oauth/submit' && call.body.attemptId === 'att-1'))
+  await act(async () => { root.unmount() })
+})
+
+test('Settings mode keeps existing CLI import copy while anchoring primary CTA below model selector', async () => {
+  installFetch({
+    agents: [
+      {
+        id: 'codex',
+        name: 'Codex',
+        installed: true,
+        version: 'codex-cli 0.167.0',
+        auth: { state: 'signed-in', method: 'command' },
+        models: ['gpt-6.2-sol'],
+        subscription: {
+          supported: true,
+          providerId: 'openai-codex',
+          connected: false,
+          oauthMethods: ['browser'],
+          cliImport: { supported: true, importable: true, source: 'file', reason: 'file' },
+          liveModels: [],
+        },
+      },
+    ],
+  })
+  const noop = () => {}
+  const scope = createScope({})
+  const { document, root } = await mountElement(React.createElement(AgentPanel, {
+    t,
+    scope,
+    value: {},
+    busy: false,
+    setBusy: noop,
+    error: '',
+    setError: noop,
+    notice: '',
+    setNotice: noop,
+    active: true,
+  }))
+
+  const card = [...document.querySelectorAll('.omx-agent-card')].find((node) => node.textContent.includes('Codex'))
+  assert.ok(card)
+  await click(card)
+
+  const modelSelect = document.querySelector('#omx-agent-model-codex')
+  const footer = document.querySelector('.omx-agent-footer[data-footer-kind="import"]')
+  assert.ok(modelSelect && footer)
+  assert.equal(Boolean(modelSelect.compareDocumentPosition(footer) & 4), true)
+  const primary = footer.querySelector('[data-agent-footer-primary="import"]')
+  assert.equal(primary?.textContent.trim(), '使用本机 Codex 登录')
   await act(async () => { root.unmount() })
 })
 

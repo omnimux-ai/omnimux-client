@@ -13,6 +13,7 @@ import {
   canImportCliAuth,
   countInstalledAgents,
   isAgentSelectable,
+  resolveAgentFooterPlan,
   resolveAgentPanelViewState,
   shouldAutoRefresh,
 } from './agent-live-view.js'
@@ -130,5 +131,115 @@ describe('resolveAgentPanelViewState', () => {
     assert.equal(resolveAgentPanelViewState({ scanPhase: 'ready', scanning: true, agentCount: 2, showEmptyState: true }), 'rescanning')
     assert.equal(resolveAgentPanelViewState({ scanPhase: 'loading', scanning: true, agentCount: Number.NaN, showEmptyState: true }), 'loading')
     assert.equal(resolveAgentPanelViewState({ scanPhase: 'ready', scanning: false, agentCount: -1, showEmptyState: true }), 'empty')
+  })
+})
+
+describe('resolveAgentFooterPlan', () => {
+  it('covers unselected, connected, cli-only, cli-importable, oauth-only, empty-method, and active-oauth states', () => {
+    assert.deepEqual(
+      resolveAgentFooterPlan({ selected: null, selectedOAuth: null }),
+      { visible: true, primary: { kind: 'continue' }, secondary: [] },
+    )
+
+    assert.deepEqual(
+      resolveAgentFooterPlan({
+        selected: {
+          id: 'codex',
+          installed: true,
+          subscription: { supported: true, connected: true, oauthMethods: ['browser'] },
+        },
+        selectedOAuth: null,
+      }),
+      { visible: true, primary: { kind: 'continue' }, secondary: [] },
+    )
+
+    assert.deepEqual(
+      resolveAgentFooterPlan({
+        selected: { id: 'qwen', installed: true, subscription: { supported: false } },
+        selectedOAuth: null,
+      }),
+      { visible: true, primary: { kind: 'continue' }, secondary: [] },
+    )
+
+    assert.deepEqual(
+      resolveAgentFooterPlan({
+        selected: {
+          id: 'codex',
+          installed: true,
+          subscription: {
+            supported: true,
+            connected: false,
+            oauthMethods: ['browser', 'device_code', 'browser', '  '],
+            cliImport: { importable: true },
+          },
+        },
+        selectedOAuth: null,
+      }),
+      {
+        visible: true,
+        primary: { kind: 'import' },
+        secondary: [
+          { kind: 'oauth', method: 'browser' },
+          { kind: 'oauth', method: 'device_code' },
+        ],
+      },
+    )
+
+    assert.deepEqual(
+      resolveAgentFooterPlan({
+        selected: {
+          id: 'claude',
+          installed: false,
+          subscription: {
+            supported: true,
+            connected: false,
+            oauthMethods: ['browser', 'device_code'],
+            cliImport: { importable: false },
+          },
+        },
+        selectedOAuth: null,
+      }),
+      {
+        visible: true,
+        primary: { kind: 'oauth', method: 'browser' },
+        secondary: [{ kind: 'oauth', method: 'device_code' }],
+      },
+    )
+
+    assert.deepEqual(
+      resolveAgentFooterPlan({
+        selected: {
+          id: 'codex',
+          installed: true,
+          subscription: { supported: true, connected: false, oauthMethods: [] },
+        },
+        selectedOAuth: null,
+      }),
+      { visible: true, primary: { kind: 'continue' }, secondary: [] },
+    )
+
+    const activeAttempt = { attemptId: 'att-1', agentId: 'codex', status: 'awaiting_user' }
+    assert.deepEqual(
+      resolveAgentFooterPlan({
+        selected: {
+          id: 'codex',
+          installed: true,
+          subscription: { supported: true, connected: false, oauthMethods: ['browser'], cliImport: { importable: true } },
+        },
+        selectedOAuth: activeAttempt,
+      }),
+      { visible: false, primary: null, secondary: [] },
+    )
+    assert.deepEqual(
+      resolveAgentFooterPlan({
+        selected: {
+          id: 'codex',
+          installed: true,
+          subscription: { supported: true, connected: true, oauthMethods: ['browser'] },
+        },
+        selectedOAuth: activeAttempt,
+      }),
+      { visible: false, primary: null, secondary: [] },
+    )
   })
 })
