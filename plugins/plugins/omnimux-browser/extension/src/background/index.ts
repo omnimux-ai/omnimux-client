@@ -37,18 +37,23 @@ import { createMediaGrants, isOwnFloatingPanel } from './media-grants.ts'
 
 import {
   BRIDGE_INJECT_BROWSER_SNAPSHOT_METHOD,
+  DEFAULT_SNAPSHOT_MAX_CHARS,
   isRespondResult,
   type BridgeCaps,
   type RespondResult,
+  type ToolErrorCode,
 } from 'omnimux-browser/src/protocol.ts'
 import type { ServerFrame } from 'omnimux-browser/src/protocol.ts'
 import {
   BRIDGE_CONFIG_PATH,
   BRIDGE_PATH,
   BRIDGE_COMPLETE_TEXT_METHOD,
+  BRIDGE_TWEET_WRITER_METHOD,
   BRIDGE_EVALUATE_DECISION_METHOD,
   BRIDGE_APPEND_COPILOT_LOG_METHOD,
   BRIDGE_TEXT_GENERATION_METHOD,
+  parseTweetWriterOutcome,
+  parseTweetWriterRequest,
 } from 'omnimux-browser/src/protocol.ts'
 import { BridgeClient, type BridgeState } from './bridge.ts'
 import { createRpc } from './rpc.ts'
@@ -56,21 +61,30 @@ import { SessionTextCollector } from './session-completion.ts'
 import { providerForModelId } from '../shared/model-catalog.ts'
 import { DISCOVERY_PORTS } from '../shared/discovery-ports.ts'
 import {
+  clearAllInputStates,
   dispatchOpenTab,
   dispatchToolCall,
   isNavigationCandidateTool,
   isTabManagementTool,
+  resetInputState,
   resetTabSnapshot,
+  type InputRuntime,
   type ToolAnswer,
   type ToolCall,
 } from './tools.ts'
+import { createDebuggerBroker } from './debugger-broker.ts'
+import { DevToolsError, devToolsSupported, type CdpClient } from './debugger-session.ts'
+import { approvalPromptForCall, isDevToolsTool } from './authorization.ts'
+import { createDevToolsController, type DevToolsTarget } from './devtools-controller.ts'
+import { listTabFrames } from './frames.ts'
 import {
   isApprovalDecision,
   type ApprovalAuthorization,
   type ApprovalPrompt,
   type ApprovalRequest,
 } from '../security/approval.ts'
-import { getUiLocale } from '../i18n.ts'
+import { getUiLocale, loadUiLocalePreference, watchUiLocalePreference } from '../i18n.ts'
+import { bindOpenedTabAffinity } from './open-tab-binding.ts'
 import { InteractionResponseRouter } from './responses.ts'
 import {
   actionCoveredByTrustedOrigins,
@@ -153,6 +167,8 @@ export interface Settings {
   approvalNotifications: boolean
   /** Restore the current tab and page path's conversation when the panel reopens. */
   autoResumeSession: boolean
+  /** Explicitly opt in to high-privilege Chrome DevTools tools (default OFF). */
+  devtoolsEnabled: boolean
   /**
    * Model the one-shot text generation (page Copilot bodies) is pinned to.
    *
@@ -177,6 +193,7 @@ const SETTINGS_DEFAULTS: Settings = {
   trustedActionOrigins: [],
   approvalNotifications: true,
   autoResumeSession: true,
+  devtoolsEnabled: false,
   // 空串 = 跟随对话模型 / 宿主默认；文本生成用途独立于对话模型配置。
   textModel: '',
   textProvider: '',
@@ -244,30 +261,46 @@ async function discoverBridge(shouldContinue: () => boolean = () => true): Promi
   return undefined
 }
 
-/** Avoid opening a noisy loopback WebSocket until the local bridge responds. */
+/** Whether a bridge WebSocket URL points at a local loopback instance. */
+function isLocalBridgeAddress(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.hostname === '127.0.0.1'
+      || parsed.hostname === 'localhost'
+      || parsed.hostname === '::1'
+      || parsed.hostname === '[::1]'
+  } catch {
+    return false
+  }
+}
+
+/** Normalize loopback aliases (`localhost`, `[::1]`) to the extension CSP's `127.0.0.1`. */
+function canonicalLoopbackUrl(raw: string): string {
+  if (!isLocalBridgeAddress(raw)) return raw
+  try {
+    const parsed = new URL(raw)
+    parsed.hostname = '127.0.0.1'
+    return parsed.toString()
+  } catch {
+    return raw
+  }
+}
+
+/** Avoid opening a noisy loopback WebSocket until the local bridge responds cleanly on /ext/bridge-config. */
 async function probeBridge(url: string): Promise<boolean> {
   try {
-    const target = new URL(url)
-    if (target.hostname !== '127.0.0.1') return true
+    if (!isLocalBridgeAddress(url)) return true
+    const target = new URL(canonicalLoopbackUrl(url))
     target.protocol = target.protocol === 'wss:' ? 'https:' : 'http:'
     target.pathname = BRIDGE_CONFIG_PATH
     target.search = ''
     target.hash = ''
     const response = await loopbackFetch(target, { signal: AbortSignal.timeout(1_200) }).catch(() => null)
-    if (response !== null) {
-      if (response.ok) {
-        const body = await response.json().catch(() => ({})) as { wsUrl?: unknown }
-        if (typeof body.wsUrl === 'string' && body.wsUrl.startsWith('ws://')) return true
-      }
-      // 只要端口上有 HTTP 服务应答（哪怕 404/403/401），说明实例存活，放行 WebSocket 握手
-      return true
-    }
-    // 兜底探测端口根路径
-    target.pathname = '/'
-    const rootRes = await loopbackFetch(target, { signal: AbortSignal.timeout(800) }).catch(() => null)
-    return rootRes !== null
+    if (response === null || !response.ok) return false
+    const body = await response.json().catch(() => null) as { wsUrl?: unknown } | null
+    return typeof body?.wsUrl === 'string' && /^wss?:\/\//i.test(body.wsUrl)
   } catch {
-    return true
+    return false
   }
 }
 
@@ -342,6 +375,7 @@ const pageSessionContexts = new PageSessionContextTracker({
 void chrome.storage.session.remove(LEGACY_RECENT_SESSION_STORAGE_KEY).catch(() => {})
 /** Ephemeral allowlist: cleared when the last side panel closes or this worker restarts. */
 const sessionTrustedActionOrigins = new Set<string>()
+let devToolsSessionTrusted = false
 /** Tool calls that are either withdrawable or completing an already-dispatched action. */
 interface ActiveToolCall {
   controller: AbortController
@@ -416,6 +450,8 @@ async function loadSettings(): Promise<Settings> {
   return loaded
 }
 
+let panelSettingsQueue: Promise<void> = Promise.resolve()
+
 async function persistSettings(next: Partial<Settings>): Promise<void> {
   // Merge on top of the loaded settings, never on top of the defaults: a cold
   // boot where loadSettings() is still in flight must not let this write be
@@ -478,11 +514,16 @@ function normalizeSettings(candidate: Settings): Settings {
     trustedActionOrigins: trusted,
     approvalNotifications: candidate.approvalNotifications !== false,
     autoResumeSession: candidate.autoResumeSession !== false,
+    devtoolsEnabled: candidate.devtoolsEnabled === true,
     textModel: textString(candidate.textModel),
     textProvider: textString(candidate.textProvider),
     textEffort: textString(candidate.textEffort),
   }
 }
+
+/** The background worker formats approval prompts and tool errors, so sync persisted locale changes. */
+void loadUiLocalePreference()
+watchUiLocalePreference()
 
 /** Settings load is shared by every lazy connection trigger. */
 let settingsLoaded = false
@@ -490,6 +531,12 @@ const settingsReady = loadSettings().then((loaded) => {
   settings = loaded
   unrestrictedAccessActive = loaded.unrestrictedBrowserAccess
   settingsLoaded = true
+  if (loaded.devtoolsEnabled) {
+    devtoolsController.resume()
+    if (bridge?.connected === true) bridge.sendCapsUpdate(buildClientBridgeCaps())
+  } else {
+    void devtoolsController.revoke().catch(() => {})
+  }
 })
 
 function armBridgeKeepalive(): void {
@@ -502,28 +549,38 @@ function disarmBridgeKeepalive(): void {
 
 /**
  * Tell every open panel the connection state, and optionally the settings a
- * pairing just bound.
- *
- * A panel reads its form from storage once when it mounts, so one that was
- * already open when the approval landed would keep showing an empty address
- * and token. Pairing passes the bound pair here instead of waiting for a
- * reopen.
+ * pairing just bound or an immediate pairing cancellation/expiry notice.
  */
-function panelStatus(boundSettings?: { bridgeUrl: string; token: string }) {
+function panelStatus(
+  boundSettings?: { bridgeUrl: string; token: string },
+  pairingOutcome?: { state: 'cancelled' | 'expired' },
+) {
   return {
     type: 'status',
     state: bridge?.state ?? ('stopped' as BridgeState),
     caps,
     ...(bridge?.connection === undefined ? {} : { connection: bridge.connection }),
     ...(boundSettings === undefined ? {} : { settings: boundSettings }),
+    ...(pairingOutcome === undefined ? {} : { pairingOutcome }),
   }
 }
 
-function broadcastStatus(boundSettings?: { bridgeUrl: string; token: string }): void {
-  const payload = panelStatus(boundSettings)
+function broadcastDevToolsState(): void {
+  const payload = { type: 'devtools.state', state: devtoolsController.state() }
   for (const port of panelPorts) {
     try { port.postMessage(payload) } catch { /* port already closed */ }
   }
+}
+
+function broadcastStatus(
+  boundSettings?: { bridgeUrl: string; token: string },
+  pairingOutcome?: { state: 'cancelled' | 'expired' },
+): void {
+  const payload = panelStatus(boundSettings, pairingOutcome)
+  for (const port of panelPorts) {
+    try { port.postMessage(payload) } catch { /* port already closed */ }
+  }
+  broadcastDevToolsState()
 }
 
 function broadcastTabAffinity(): void {
@@ -847,6 +904,46 @@ const approvals = new ApprovalCoordinator({
   notify: notifyApproval,
   clearNotification: clearApprovalNotification,
   resolved: broadcastApprovalResolved,
+})
+
+const debuggerBroker = createDebuggerBroker({
+  onTabDetached: (tabId) => {
+    resetInputState(tabId)
+  },
+})
+
+const inputRuntime: InputRuntime = {
+  supported: devToolsSupported(),
+  run: async <T>(tabId: number, operation: (client: CdpClient) => Promise<T>): Promise<T> => {
+    const lease = await debuggerBroker.acquire(tabId, 'input')
+    try {
+      return await operation(lease.session)
+    } finally {
+      await lease.release()
+    }
+  },
+}
+
+function buildClientBridgeCaps(): BridgeCaps {
+  return {
+    textOnly: true,
+    snapshotMaxChars: DEFAULT_SNAPSHOT_MAX_CHARS,
+    maxInteractiveItems: 60,
+    ...(typeof chrome !== 'undefined' && typeof chrome.tabs?.captureVisibleTab === 'function' ? { screenshot: true } : {}),
+    devTools: settings.devtoolsEnabled && devToolsSupported(),
+  }
+}
+
+const devtoolsController = createDevToolsController({
+  broker: debuggerBroker,
+  resolveTarget: async (sessionId) => {
+    const resolved = await resolveToolTab(sessionId)
+    if ('ok' in resolved || resolved.id === undefined) return undefined
+    return { tabId: resolved.id, url: resolved.url, title: resolved.title }
+  },
+  onStateChange: () => {
+    broadcastDevToolsState()
+  },
 })
 
 function responseMessages(): { unavailable: string; timeout: string; duplicate: string; disconnected: string } {
@@ -1187,12 +1284,11 @@ async function resolveOpenTabWindow(sessionId?: string): Promise<{ windowId: num
   return affinityFailure('missing')
 }
 
-function bindOpenedTab(tab: chrome.tabs.Tab, sessionId?: string): boolean {
+function bindOpenedTab(tab: chrome.tabs.Tab, sessionId?: string, active = true): boolean {
   const summary = summarizeTab(tab)
   if (summary === null) return false
+  if (!bindOpenedTabAffinity(tabAffinity, summary, { active, sessionId })) return false
   const sid = sessionId?.trim()
-  if (sid !== undefined && sid !== '') tabAffinity.rebindActive(summary, sid)
-  else tabAffinity.rebindActive(summary)
   if (sid !== undefined && sid !== '') {
     void pageSessionContexts.ready.then(() => {
       pageSessionContexts.bind(sid, { id: summary.tabId, ...summary })
@@ -1211,13 +1307,30 @@ async function authorizeToolCall(
   unrestrictedAccess: boolean = unrestrictedAccessEnabled(),
 ): Promise<ApprovalAuthorization> {
   if (signal.aborted) return 'cancelled'
-  if (unrestrictedAccess) return 'approved'
-  if (actionCoveredByTrustedOrigins(
-    prompt,
-    sessionTrustedActionOrigins,
-    settings.trustedActionOrigins,
-  )) {
-    return 'approved'
+  // High-privilege DevTools tools require explicit opt-in and side-panel consent;
+  // unrestrictedBrowserAccess and persistent trustedActionOrigins never cover this group.
+  if (isDevToolsTool(prompt.action)) {
+    if (!settings.devtoolsEnabled) return 'denied'
+    if (devToolsSessionTrusted) return 'approved'
+    const result: ApprovalRequestResult = await approvals.request(prompt, signal, windowId, sessionId)
+    if (signal.aborted) return 'cancelled'
+    if (result.status !== 'decision') return result.status
+    if (result.decision === 'trust-session') {
+      devToolsSessionTrusted = true
+      return 'approved'
+    }
+    return result.decision === 'allow-once' ? 'approved' : 'denied'
+  }
+  // Security invariant: browser_upload attaches local files and must never be bypassed by unrestrictedAccess or trustedOrigins.
+  if (prompt.action !== 'browser_upload') {
+    if (unrestrictedAccess) return 'approved'
+    if (actionCoveredByTrustedOrigins(
+      prompt,
+      sessionTrustedActionOrigins,
+      settings.trustedActionOrigins,
+    )) {
+      return 'approved'
+    }
   }
   const result: ApprovalRequestResult = await approvals.request(prompt, signal, windowId, sessionId)
   if (signal.aborted) return 'cancelled'
@@ -1441,7 +1554,60 @@ function routeToolCall(call: ToolCall): void {
       },
     )
   }
-  void (isTabManagementTool(call.name)
+  const dispatchDevTools = async (): Promise<ToolAnswer> => {
+    await settingsReady
+    if (!settings.devtoolsEnabled) {
+      return {
+        ok: false,
+        error: {
+          code: 'devtools-disabled',
+          message: 'Chrome DevTools tools are disabled. Enable them in the extension Settings panel first.',
+        },
+      }
+    }
+    const targetTab = await resolveToolTab(call.sessionId)
+    if ('ok' in targetTab) return targetTab
+    if (targetTab.id === undefined) {
+      return { ok: false, error: { code: 'no-active-tab', message: 'No controlled tab is available for developer tools.' } }
+    }
+    const frames = await listTabFrames(targetTab.id, targetTab.url)
+    const prompt = approvalPromptForCall(call, 'ask', frames)
+    if (prompt === undefined) {
+      return { ok: false, error: { code: 'bad-args', message: `Unsupported developer tool "${call.name}".` } }
+    }
+    const auth = await authorizeToolCall(prompt, controller.signal, targetTab.windowId, call.sessionId, false)
+    if (auth !== 'approved') {
+      const message = auth === 'unavailable'
+        ? 'Approval prompt requires an open side panel window.'
+        : auth === 'timed-out'
+          ? 'Browser approval request timed out.'
+          : auth === 'cancelled'
+            ? 'Tool call was cancelled.'
+            : `The user denied the browser approval request for "${call.name}".`
+      return { ok: false, error: { code: 'action-failed', message } }
+    }
+    try {
+      const result = await devtoolsController.handle(call.name, call.args, call.sessionId, async (target: DevToolsTarget) => {
+        if (controller.signal.aborted) throw new DevToolsError('devtools-detached', 'Tool call was cancelled.')
+        if (!settings.devtoolsEnabled) throw new DevToolsError('devtools-unavailable', 'Chrome DevTools tools were disabled.')
+        if (target.tabId !== targetTab.id && !tabAffinity.allowsTarget(target.tabId, call.sessionId)) {
+          throw new DevToolsError('devtools-detached', 'Controlled tab changed during DevTools execution.')
+        }
+      })
+      return { ok: true, result }
+    } catch (error: unknown) {
+      const code: ToolErrorCode = error instanceof DevToolsError
+        ? (error.code === 'devtools-timeout' ? 'timeout' : error.code)
+        : 'devtools-command-failed'
+      return {
+        ok: false,
+        error: { code, message: error instanceof Error ? error.message : String(error) },
+      }
+    }
+  }
+  void (isDevToolsTool(call.name)
+    ? dispatchDevTools()
+    : isTabManagementTool(call.name)
     ? managementDispatch()
     : call.name === 'browser_open_tab'
     ? resolveOpenTabWindow(call.sessionId).then((target) => 'ok' in target
@@ -1453,7 +1619,7 @@ function routeToolCall(call: ToolCall): void {
           budget,
           (prompt) => authorizeToolCall(prompt, controller.signal, target.windowId, call.sessionId, unrestrictedAccess),
           controller.signal,
-          (tab) => bindOpenedTab(tab, call.sessionId),
+          (tab) => bindOpenedTab(tab, call.sessionId, call.args.active !== false),
           (tabId) => tabAffinity.allowsTarget(tabId, call.sessionId),
           commitAction,
         ))
@@ -1467,7 +1633,7 @@ function routeToolCall(call: ToolCall): void {
           controller.signal,
           target,
           () => target.id !== undefined && tabAffinity.allowsTarget(target.id, call.sessionId),
-          { unrestrictedAccess, commitAction, rollbackActionCommit },
+          { unrestrictedAccess, input: inputRuntime, commitAction, rollbackActionCommit },
         ))
   ).then(
     async (answer) => {
@@ -1572,9 +1738,14 @@ async function startBridge(): Promise<void> {
   // reconnects by saving settings or switching the dsh instance; an evicted
   // client must never auto-reclaim it.
   if (bridge?.evicted === true) return
-  let url = settings.bridgeUrl
+  let url = canonicalLoopbackUrl(settings.bridgeUrl)
   if (url === '') {
     url = await discoverBridge(() => revision === bridgeStartRevision) ?? ''
+    if (revision === bridgeStartRevision && url !== '') {
+      discoveredBridgeUrl = canonicalLoopbackUrl(url)
+      const base = httpBaseFromBridgeUrl(discoveredBridgeUrl)
+      if (base !== null) discoveredHostBase = base
+    }
   }
   // Discovery is asynchronous; a newer settings update may have started while
   // its fetches were in flight.
@@ -1603,9 +1774,10 @@ async function startBridge(): Promise<void> {
           failPendingImageAssetSaves()
           interactionResponses.failAll(responseMessages().disconnected)
           transientEvents.clear()
-          // The caps record belongs to the socket that negotiated it: a new
-          // connection (or a re-targeted one) proves nothing until its own
-          // hello.ok lands, so no write may ride stale capabilities.
+          clearAllInputStates()
+          devToolsSessionTrusted = false
+          void devtoolsController.detachAll().catch(() => {})
+          void debuggerBroker.detachAll().catch(() => {})
           caps = null
         }
         broadcastStatus()
@@ -1630,7 +1802,7 @@ async function startBridge(): Promise<void> {
       },
       // The connection serves queued task submissions and completion
       // notifications, not just open panels: keep reconnecting with no panel.
-    }, probeBridge, () => true)
+    }, probeBridge, () => true, () => ({ devTools: settings.devtoolsEnabled && devToolsSupported() }))
     bridge = client
     rpc = createRpc(client)
   }
@@ -1816,7 +1988,20 @@ async function ensureBridgeForGeneration(timeoutMs = 5000): Promise<void> {
     : 'Timed out connecting to dsh — make sure OmniMux is running and retry')
 }
 
-async function gatewayRpc(method: string, payload: unknown): Promise<unknown> {
+const TWEET_WRITER_RPC_TIMEOUT_MS = 95_000
+
+async function waitForBridgeCaps(timeoutMs = 2_000): Promise<BridgeCaps | null> {
+  if (caps !== null) return caps
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (caps !== null) return caps
+    if (bridge === null || !bridge.connected) return null
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  }
+  return caps
+}
+
+async function gatewayRpc(method: string, payload: unknown, options?: { timeoutMs?: number }): Promise<unknown> {
   if (rpc === null || bridge === null || !bridge.connected) {
     const zh = getUiLocale() === 'zh'
     // An unfilled pairing token is the dominant cause of a refused connection:
@@ -1831,7 +2016,7 @@ async function gatewayRpc(method: string, payload: unknown): Promise<unknown> {
       ? '未连接 dsh（请检查设置中的地址与 token）'
       : 'dsh is not connected (check the bridge address and token in Settings)')
   }
-  return rpc.request(method, payload)
+  return rpc.request(method, payload, options)
 }
 
 // ---- DSH instance / port switch listener ----
@@ -1922,6 +2107,7 @@ async function startPairing(): Promise<{ ok: true; approveUrl: string; code: str
         const attempt = pairingAttempt
         if (attempt === null) return
         if (Date.now() > deadline) {
+          broadcastStatus(undefined, { state: 'expired' })
           stopPairing()
           return
         }
@@ -1931,12 +2117,16 @@ async function startPairing(): Promise<{ ok: true; approveUrl: string; code: str
           )
           const body = await status.json() as { state?: unknown; token?: unknown }
           if (body.state === 'cancelled') {
+            broadcastStatus(undefined, { state: 'cancelled' })
             stopPairing()
             return
           }
           if (body.state !== 'approved') {
             // Nothing to wait for once the request is gone.
-            if (body.state === 'unknown' || body.state === 'expired') stopPairing()
+            if (body.state === 'unknown' || body.state === 'expired') {
+              broadcastStatus(undefined, { state: 'expired' })
+              stopPairing()
+            }
             return
           }
           const token = typeof body.token === 'string' ? body.token.trim() : ''
@@ -1975,20 +2165,6 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
   if (msg.type !== 'PAIR_START') return
   void startPairing().then(sendResponse, () => sendResponse({ ok: false, message: 'pairing failed' }))
   return true
-})
-
-chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
-  if (typeof message !== 'object' || message === null) return
-  const msg = message as { type?: unknown; payload?: { port?: number } }
-  if (msg.type === 'SWITCH_DSH_PORT' && msg.payload?.port) {
-    const port = msg.payload.port
-    void chrome.storage.local.set({ omnimux_target_port: String(port) }).catch(() => {})
-    settings.bridgeUrl = `ws://127.0.0.1:${port}/ext/bridge`
-    void persistSettings({ bridgeUrl: settings.bridgeUrl }).catch(() => {})
-    startBridge()
-    sendResponse({ ok: true })
-    return true
-  }
 })
 
 const floatingMediaGrants = createMediaGrants(chrome.runtime.id, chrome.runtime.getURL('panel/index.html'))
@@ -2718,16 +2894,31 @@ chrome.runtime.onConnect.addListener((port) => {
       case 'settings': {
         const settingsMsg = message as { id?: unknown; settings: Partial<Settings> }
         const requestId = typeof settingsMsg.id === 'string' ? settingsMsg.id : undefined
-        void settingsReady.then(async () => {
+        panelSettingsQueue = panelSettingsQueue.then(() => settingsReady).then(async () => {
           try {
             const previousConnection = { bridgeUrl: settings.bridgeUrl, token: settings.token }
+            const previousDevTools = settings.devtoolsEnabled
             await persistSettings(settingsMsg.settings)
             const connectionChanged = settings.bridgeUrl !== previousConnection.bridgeUrl
               || settings.token !== previousConnection.token
+            const devToolsChanged = settings.devtoolsEnabled !== previousDevTools
+            if (devToolsChanged) {
+              if (settings.devtoolsEnabled) {
+                devtoolsController.resume()
+              } else {
+                devToolsSessionTrusted = false
+                await devtoolsController.revoke()
+              }
+            }
             // Connection settings are live for the background bridge, not just
             // open panels: restart now so queued submissions and notifications
             // move to the new endpoint without waiting for a panel reopen.
-            if (connectionChanged) await startBridge()
+            if (connectionChanged) {
+              resetEvictedBridge()
+              await startBridge()
+            } else if (devToolsChanged && bridge !== null && bridge.localTarget !== null) {
+              bridge.sendCapsUpdate(buildClientBridgeCaps())
+            }
             broadcastStatus()
             if (requestId !== undefined) {
               try { port.postMessage({ type: 'settings.result', id: requestId, ok: true }) } catch { /* port closed */ }
@@ -2743,7 +2934,7 @@ chrome.runtime.onConnect.addListener((port) => {
               })
             } catch { /* port closed */ }
           }
-        })
+        }).catch(() => {})
         break
       }
       case 'panel.window': {
@@ -2881,6 +3072,7 @@ chrome.runtime.onConnect.addListener((port) => {
       case 'request-status':
         try {
           port.postMessage(panelStatus())
+          port.postMessage({ type: 'devtools.state', state: devtoolsController.state() })
           port.postMessage({ type: 'tab-affinity', state: tabAffinity.snapshot() })
           const statusWindowId = panelPresence.windowOf(port)
           if (statusWindowId !== undefined) {
@@ -2923,6 +3115,7 @@ chrome.runtime.onConnect.addListener((port) => {
     syncSelectionWatch()
     if (panelPorts.size === 0) {
       sessionTrustedActionOrigins.clear()
+      devToolsSessionTrusted = false
       approvals.notifyPending()
       // The bridge stays up for queued submissions and turn/end notifications;
       // the keepalive keeps the service worker's reconnect path reachable.
@@ -2988,6 +3181,9 @@ chrome.tabs.onUpdated.addListener((tabId, _changeInfo, tab) => {
 
 chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
   // The old document is gone even though Chrome transfers the tab identity.
+  resetInputState(removedTabId)
+  devtoolsController.releaseTab(removedTabId)
+  void debuggerBroker.detachTab(removedTabId).catch(() => {})
   broadcastSelections(selections.clearTab(removedTabId))
   void pageSessionContexts.ready.then(() => {
     pageSessionContexts.replaceTab(removedTabId, addedTabId)
@@ -3014,6 +3210,9 @@ chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
 })
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  resetInputState(tabId)
+  devtoolsController.releaseTab(tabId)
+  void debuggerBroker.detachTab(tabId).catch(() => {})
   broadcastSelections(selections.clearTab(tabId))
   void pageSessionContexts.ready.then(() => {
     pageSessionContexts.removeTab(tabId)
@@ -3035,6 +3234,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // Matching the exact frame keeps an iframe's navigation from invalidating a
 // quote taken from its parent page, and vice versa.
 chrome.webNavigation.onCommitted.addListener(({ tabId, frameId }) => {
+  if (frameId === 0) resetInputState(tabId)
   broadcastSelections(selections.clearTab(tabId, frameId))
 })
 
@@ -3158,31 +3358,61 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
     sendResponse({ ok: tabId !== undefined })
     return true
   }
+  if (m?.type === 'SWITCH_DSH_PORT' || m?.type === 'SETTINGS_UPDATED') {
+    const runtimeId = typeof chrome !== 'undefined' ? chrome.runtime?.id : undefined
+    const ownExtensionPrefix = typeof chrome !== 'undefined' && typeof chrome.runtime?.getURL === 'function'
+      ? chrome.runtime.getURL('')
+      : ''
+    const senderExtensionMismatch = runtimeId !== undefined && sender?.id !== runtimeId
+    const senderUrl = typeof sender?.url === 'string' ? sender.url : undefined
+    const senderOrigin = typeof (sender as { origin?: unknown } | undefined)?.origin === 'string'
+      ? (sender as { origin: string }).origin
+      : undefined
+    const senderTabNotOwn = sender?.tab !== undefined && (
+      (senderUrl !== undefined && (ownExtensionPrefix === '' || !senderUrl.startsWith(ownExtensionPrefix)))
+      || (senderOrigin !== undefined && (ownExtensionPrefix === '' || !`${senderOrigin}/`.startsWith(ownExtensionPrefix)))
+    )
+    if (senderExtensionMismatch || senderTabNotOwn) {
+      sendResponse({ ok: false, message: 'untrusted sender' })
+      return false
+    }
+  }
   if (m?.type === 'SWITCH_DSH_PORT') {
     const port = m.payload?.port
     const bridgeUrl = (typeof m.payload?.bridgeUrl === 'string' && m.payload.bridgeUrl)
       || (typeof port === 'number' ? `ws://127.0.0.1:${port}/ext/bridge` : undefined)
     const token = typeof m.payload?.token === 'string' ? m.payload.token : undefined
-    if (bridgeUrl) {
-      const patch: Partial<Settings> = { bridgeUrl }
-      if (token !== undefined) patch.token = token
-      void persistSettings(patch).then(async () => {
-        bridgeStartRevision += 1
-        armBridgeKeepalive()
-        await startBridge()
-        broadcastStatus()
-        sendResponse({ ok: true })
-      })
-      return true
+    if (typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535) {
+      void Promise.resolve(chrome.storage?.local?.set?.({ omnimux_target_port: String(port) })).catch(() => {})
     }
-  } else if (m?.type === 'SETTINGS_UPDATED') {
-    const nextSettings = (m.payload ?? {}) as Partial<Settings>
-    void persistSettings(nextSettings).then(async () => {
+    if (!bridgeUrl) {
+      sendResponse({ ok: false, message: 'invalid bridgeUrl' })
+      return false
+    }
+    const patch: Partial<Settings> = { bridgeUrl }
+    if (token !== undefined) patch.token = token
+    void persistSettings(patch).then(async () => {
       bridgeStartRevision += 1
+      resetEvictedBridge()
       armBridgeKeepalive()
       await startBridge()
       broadcastStatus()
       sendResponse({ ok: true })
+    }).catch((err: unknown) => {
+      sendResponse({ ok: false, message: err instanceof Error ? err.message : String(err) })
+    })
+    return true
+  } else if (m?.type === 'SETTINGS_UPDATED') {
+    const nextSettings = (m.payload ?? {}) as Partial<Settings>
+    void persistSettings(nextSettings).then(async () => {
+      bridgeStartRevision += 1
+      resetEvictedBridge()
+      armBridgeKeepalive()
+      await startBridge()
+      broadcastStatus()
+      sendResponse({ ok: true })
+    }).catch((err: unknown) => {
+      sendResponse({ ok: false, message: err instanceof Error ? err.message : String(err) })
     })
     return true
   } else if (m?.type === 'DSH_FETCH_IMAGE_DATA_URL') {
@@ -3250,6 +3480,65 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
         const first = sessionError instanceof Error ? sessionError.message : String(sessionError)
         const second = fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
         sendResponse({ ok: false, message: first === second ? first : `${first}；回退失败：${second}` })
+      }
+    })()
+    return true
+  } else if (m?.type === 'DSH_TWITTER_COPILOT_TWEET_WRITER') {
+    const rawPayload = (m as { payload?: unknown }).payload
+    void (async () => {
+      const zh = getUiLocale() === 'zh'
+      try {
+        await ensureBridgeForGeneration()
+      } catch (error) {
+        sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) })
+        return
+      }
+      const negotiated = await waitForBridgeCaps()
+      if (negotiated === null) {
+        sendResponse({
+          ok: true,
+          outcome: {
+            status: 'unavailable',
+            message: zh ? '桌面桥接握手尚未完成，请稍后重试。' : 'Desktop bridge handshake did not finish — please retry.',
+          },
+        })
+        return
+      }
+      if (negotiated.tweetWriter !== true) {
+        sendResponse({
+          ok: true,
+          outcome: {
+            status: 'unavailable',
+            message: zh
+              ? '当前桌面端版本不支持推文专用接口，请升级桌面应用后重试。'
+              : 'This OmniMux desktop version does not support Tweet AI yet — update the app and retry.',
+          },
+        })
+        return
+      }
+      const validRequest = parseTweetWriterRequest(rawPayload)
+      if (validRequest === undefined) {
+        sendResponse({
+          ok: false,
+          message: zh ? '推文专用接口请求参数无效' : 'Invalid Tweet AI request payload',
+        })
+        return
+      }
+      try {
+        const rawOutcome = await gatewayRpc(BRIDGE_TWEET_WRITER_METHOD, validRequest, {
+          timeoutMs: TWEET_WRITER_RPC_TIMEOUT_MS,
+        })
+        const outcome = parseTweetWriterOutcome(rawOutcome)
+        if (outcome === null) {
+          sendResponse({
+            ok: false,
+            message: zh ? '推文专用接口返回格式异常' : 'Invalid response from Tweet AI service',
+          })
+          return
+        }
+        sendResponse({ ok: true, outcome })
+      } catch (error) {
+        sendResponse({ ok: false, message: error instanceof Error ? error.message : String(error) })
       }
     })()
     return true

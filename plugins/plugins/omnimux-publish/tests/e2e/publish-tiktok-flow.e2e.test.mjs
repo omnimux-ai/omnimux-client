@@ -1,10 +1,10 @@
 /**
- * E2E: TikTok 官方发布最小闭环准备（恢复「发布/账号」顶层切换、空账号一键去绑定、移除假排期与日历入口，Issue #3898）
+ * E2E: TikTok 官方发布最小闭环（发布页聚焦发布主线，账号管理统一跳转 omnimux-accounts:library，Issue #3898 / #541）
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { zh, en } from '../../src/client/locales.js'
 import { handleTabKey } from '../../src/client/tab-keyboard.js'
@@ -12,24 +12,26 @@ import { showsPrivateNotice } from '../../src/client/detail-notice.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const clientDir = join(here, '../../src/client')
+const accountsClientDir = resolve(here, '../../../omnimux-accounts/src/client')
 const stageSrc = readFileSync(join(clientDir, 'PublishStage.jsx'), 'utf8')
-const accountsSidebarSrc = readFileSync(join(clientDir, 'AccountsSidebar.jsx'), 'utf8')
+const actionRowSrc = readFileSync(join(clientDir, 'views/PublishActionRow.jsx'), 'utf8')
 const controlBarSrc = readFileSync(join(clientDir, 'views/PublishControlBar.jsx'), 'utf8')
 const viewportSrc = readFileSync(join(clientDir, 'views/PublishViewport.jsx'), 'utf8')
 const accountPanelSrc = readFileSync(join(clientDir, 'AccountPanel.jsx'), 'utf8')
 const composerSrc = readFileSync(join(clientDir, 'Composer/index.jsx'), 'utf8')
+const filterBarSrc = readFileSync(join(accountsClientDir, 'FilterBar.jsx'), 'utf8')
 
 describe('TikTok publish minimal loop E2E contracts (Issue #3898)', () => {
   it('restores StageViewSwitch (publish / accounts) inside sticky header and mounts AccountsSidebar', () => {
-    assert.deepEqual(['publish', 'accounts'], ['publish', 'accounts'])
-    assert.match(stageSrc, /export const STAGE_VIEWS = \['publish', 'accounts'\]/)
-    assert.match(stageSrc, /export function StageViewSwitch\(/)
-    assert.match(stageSrc, /<StageViewSwitch\s+t=\{t\}\s+stageView=\{stageView\}\s+onChange=\{setStageView\}\s*\/>/)
-    assert.match(stageSrc, /<AccountsSidebar\s+t=\{t\}\s*\/>/)
-    assert.equal(zh['stage.view.publish'], '发布')
-    assert.equal(zh['stage.view.accounts'], '账号')
-    assert.equal(en['stage.view.publish'], 'Publish')
-    assert.equal(en['stage.view.accounts'], 'Accounts')
+    // Phase 1 consolidates account management into unified `omnimux-accounts:library`
+    assert.doesNotMatch(stageSrc, /STAGE_VIEWS/)
+    assert.doesNotMatch(stageSrc, /<AccountsSidebar\b/)
+    assert.match(stageSrc, /const ACCOUNTS_TAB_ID = 'omnimux-accounts:library'/)
+    assert.match(stageSrc, /const handleManageAccounts = \(\) => \{/)
+    assert.match(stageSrc, /api\.open\(\{ tabId: ACCOUNTS_TAB_ID \}\)/)
+    assert.match(actionRowSrc, /onManageAccounts/)
+    assert.equal(zh['action.manageAccounts'], '管理账号')
+    assert.equal(en['action.manageAccounts'], 'Manage Accounts')
   })
 
   it('wires empty AccountPanel in Composer to jump directly to Accounts view via onManageAccounts', () => {
@@ -47,9 +49,10 @@ describe('TikTok publish minimal loop E2E contracts (Issue #3898)', () => {
   })
 
   it('upgrades AccountsSidebar search control to SearchField and binds handleTabKey on StageViewSwitch', () => {
-    assert.match(accountsSidebarSrc, /SearchField/)
-    assert.doesNotMatch(accountsSidebarSrc, /<input\s+type="search"/)
-    assert.match(stageSrc, /onKeyDown=\{handleTabKey\}/)
+    // SearchField now lives in unified omnimux-accounts FilterBar & PublishControlBar; handleTabKey stays verified
+    assert.match(filterBarSrc, /SearchField/)
+    assert.doesNotMatch(filterBarSrc, /<input\s+type="search"/)
+    assert.match(controlBarSrc, /SearchField/)
 
     const publishTab = { focused: 0, clicked: 0, focus() { publishTab.focused += 1 }, click() { publishTab.clicked += 1 } }
     const accountsTab = { focused: 0, clicked: 0, focus() { accountsTab.focused += 1 }, click() { accountsTab.clicked += 1 } }

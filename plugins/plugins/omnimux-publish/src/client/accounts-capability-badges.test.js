@@ -37,7 +37,7 @@ async function bundleComponent(relPath) {
   }
 }
 
-const { AccountsSidebar } = await bundleComponent('./AccountsSidebar.jsx')
+const { AccountPanel } = await bundleComponent('./AccountPanel.jsx')
 const { RecordDetail } = await bundleComponent('./RecordDetail.jsx')
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -120,9 +120,9 @@ describe('Issue #341: AccountsSidebar capability badges and RecordDetail account
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     const root = createRoot(container)
     try {
-      await act(async () => { root.render(React.createElement(AccountsSidebar, { t: makeT() })) })
+      await act(async () => { root.render(React.createElement(AccountPanel, { t: makeT(), selectedIds: [], onChange() {} })) })
       await act(async () => { await Promise.resolve() })
-      const items = [...container.querySelectorAll('.omnimux-publish-accounts-item')]
+      const items = [...container.querySelectorAll('.omnimux-publish-accounts-row-wrap')]
       assert.equal(items.length, 3)
       assert.equal(items[0].querySelector('.omnimux-publish-cap-badge.draft')?.textContent, 'Inbox draft')
       assert.equal(items[1].querySelector('.omnimux-publish-cap-badge.direct')?.textContent, 'Direct post')

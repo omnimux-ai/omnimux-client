@@ -45,6 +45,8 @@ export function buildAnalyzeUserInput(opts = {}) {
  *   targetId?: string,
  *   signal?: AbortSignal,
  *   headlessSkill?: { run: (request: object) => Promise<any> } | (() => unknown),
+ *   inspirationLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
+ *   assetLibrary?: { resolveLocalVideo?: (ref: string) => Promise<any> | any },
  *   understand: { defaultModel: string, maxTokens: number },
  * }} input
  */
@@ -54,7 +56,10 @@ export async function executeVideoAnalyze(input) {
     throw new VideoError('needs-provider', 'video_analyze requires hub headlessSkill')
   }
 
-  const packed = await assertLocalVideo(input.video)
+  const packed = await assertLocalVideo(input.video, {
+    inspirationLibrary: input.inspirationLibrary,
+    assetLibrary: input.assetLibrary,
+  })
   const model = typeof input.model === 'string' && input.model.trim()
     ? input.model.trim()
     : input.understand.defaultModel

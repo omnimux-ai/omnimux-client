@@ -4,11 +4,32 @@
  */
 
 import { COPILOT_MENU_ITEMS } from './prompts.ts'
-import { applyPickedSeed, enrichWithFeedSources, extractTwitterContext } from './extractor.ts'
+import {
+  COMPOSER_TEXTAREA_SELECTOR,
+  applyPickedSeed,
+  enrichWithFeedSources,
+  extractTwitterContext,
+  findAnchorComposerContainer,
+} from './extractor.ts'
 import { injectTweetText, showCopilotToast } from './injector.ts'
 import { COPILOT_KEYWORDS_STORAGE_KEY } from './settings.ts'
 import { buildJevDecisionArgs, classifyPerspectiveByRules, getPerspective, buildSeedPickArgs, SEED_PICK_NONE } from './perspectives.ts'
-import { findHumanizeViolations, sanitizeTweetText } from './sanitizer.ts'
+import {
+  DEDICATED_BADGE_LABEL,
+  DEDICATED_CLOUD_ICON_SVG,
+  formatTweetWriterError,
+  resolveTweetWriterRoute,
+  shouldPickSeedForItem,
+  shouldShowDedicatedBadge,
+  type TweetWriterRouteSpec,
+} from './routing.ts'
+import { findHumanizeViolations, sanitizeDedicatedTweetText, sanitizeTweetText } from './sanitizer.ts'
+import type { TweetWriterOutcome } from 'omnimux-browser/src/protocol.ts'
+import {
+  isExtensionContextInvalidated,
+  isExtensionContextInvalidatedError,
+  safeGetUiLanguage,
+} from '../../shared/extension-context.ts'
 import type { CopilotMenuItem, PerspectiveDecision, SeedPickDecision, TwitterCopilotScene, TwitterContext } from './types.ts'
 
 declare const chrome: any
@@ -63,7 +84,7 @@ export function detectCopilotLocale(): 'zh' | 'en' {
     }
   } catch {}
 
-  const browserLang = (typeof chrome !== 'undefined' && chrome.i18n?.getUILanguage?.()) || navigator.language || ''
+  const browserLang = safeGetUiLanguage() || navigator.language || ''
   return browserLang.toLowerCase().startsWith('zh') ? 'zh' : 'en'
 }
 
@@ -99,6 +120,12 @@ export function disposeCopilotListeners() {
   closeCopilotMenu()
 }
 
+function readAnchorDraftText(anchorButton: HTMLElement): string {
+  const container = findAnchorComposerContainer(anchorButton)
+  const textarea = container?.querySelector(COMPOSER_TEXTAREA_SELECTOR) as HTMLElement | null
+  return (textarea?.textContent || '').trim()
+}
+
 export function toggleCopilotMenu(anchorButton: HTMLElement, scene: TwitterCopilotScene) {
   if (activeDropdown) {
     closeCopilotMenu()
@@ -112,6 +139,7 @@ export function toggleCopilotMenu(anchorButton: HTMLElement, scene: TwitterCopil
     return
   }
 
+  const hasDraft = readAnchorDraftText(anchorButton) !== ''
   const dropdown = document.createElement('div')
   dropdown.className = 'omnimux-copilot-dropdown'
 
@@ -143,12 +171,22 @@ export function toggleCopilotMenu(anchorButton: HTMLElement, scene: TwitterCopil
     <div class="omnimux-copilot-dropdown__list">
       ${items
         .map(
-          (item) => `
+          (item) => {
+            const dedicated = shouldShowDedicatedBadge(scene, item.id, hasDraft)
+            const badgeLabel = DEDICATED_BADGE_LABEL[locale]
+            const badgeHtml = dedicated
+              ? `<span class="omnimux-copilot-menu-item__badge" data-engine="tweet-writer" role="img" aria-label="${badgeLabel}" title="${badgeLabel}">${DEDICATED_CLOUD_ICON_SVG}</span>`
+              : ''
+            return `
         <button type="button" class="omnimux-copilot-menu-item" data-item-id="${item.id}">
-          <span class="omnimux-copilot-menu-item__name">${locale === 'en' ? item.nameEn : item.name}</span>
+          <div class="omnimux-copilot-menu-item__head">
+            <span class="omnimux-copilot-menu-item__name">${locale === 'en' ? item.nameEn : item.name}</span>
+            ${badgeHtml}
+          </div>
           <span class="omnimux-copilot-menu-item__desc">${locale === 'en' ? item.descEn : item.desc}</span>
         </button>
-      `,
+      `
+          },
         )
         .join('')}
     </div>
@@ -304,7 +342,19 @@ export function buildCopilotLogEntry(input: {
   locale: 'zh' | 'en'
   perspective?: PerspectiveDecision
   seedPick?: SeedPickDecision
-  generation?: { latencyMs: number; rawLength: number; finalLength: number; retried: boolean; humanizeViolations: string[] }
+  generation?: {
+    engine?: 'tweet-writer' | 'session'
+    mode?: 'remake' | 'reply'
+    taskId?: string
+    latencyMs: number
+    rawLength: number
+    finalLength: number
+    retried: boolean
+    humanizeViolations: string[]
+    candidateCount?: number
+    topScore?: number
+    similarityScore?: number
+  }
   outcome: { status: 'injected' | 'failed' | 'blocked'; reason?: string }
 }): Record<string, unknown> {
   const { ctx } = input
@@ -335,12 +385,18 @@ export function buildCopilotLogEntry(input: {
 }
 
 function sendCopilotLog(entry: Record<string, unknown>): void {
+  if (typeof chrome === 'undefined' || chrome === null || isExtensionContextInvalidated()) return
   try {
-    void chrome.runtime.sendMessage({ type: 'DSH_TWITTER_COPILOT_LOG', entry }).catch((e: unknown) => {
-      console.warn('[Copilot] log write failed:', e)
+    const pending = chrome.runtime?.sendMessage?.({ type: 'DSH_TWITTER_COPILOT_LOG', entry })
+    void Promise.resolve(pending).catch((e: unknown) => {
+      if (!isExtensionContextInvalidatedError(e)) {
+        console.warn('[Copilot] log write failed:', e)
+      }
     })
   } catch (e) {
-    console.warn('[Copilot] log write failed:', e)
+    if (!isExtensionContextInvalidatedError(e)) {
+      console.warn('[Copilot] log write failed:', e)
+    }
   }
 }
 
@@ -368,19 +424,90 @@ async function handleExecuteItem(
   }
 
   anchorButton.classList.add('omnimux-copilot-anchor-btn--loading')
-  const isFreshInspiration = scene === 'POST_NEW' && !Boolean((ctx.draftText || '').trim())
+  const hasDraft = Boolean((ctx.draftText || '').trim())
+  const isFreshInspiration = scene === 'POST_NEW' && !hasDraft
+  const willUseDedicated =
+    shouldShowDedicatedBadge(scene, item.id, hasDraft) &&
+    (scene !== 'POST_NEW' || (ctx.feedHotTweets?.length ?? 0) > 0)
   showCopilotToast(
-    isFreshInspiration
-      ? (locale === 'en' ? `AI is crafting from trending topics: ${item.nameEn}...` : `AI 正在分析首页热点并全新创作：${item.name}...`)
-      : (locale === 'en' ? `AI is crafting: ${item.nameEn}...` : `AI 正在深度思考生成：${item.name}...`),
+    willUseDedicated
+      ? (locale === 'en' ? `Generating via Tweet AI: ${item.nameEn}...` : `正在调用推文专用引擎生成：${item.name}...`)
+      : isFreshInspiration
+        ? (locale === 'en' ? `AI is crafting from trending topics: ${item.nameEn}...` : `AI 正在分析首页热点并全新创作：${item.name}...`)
+        : (locale === 'en' ? `AI is crafting: ${item.nameEn}...` : `AI 正在深度思考生成：${item.name}...`),
     'info',
   )
 
   let perspective: PerspectiveDecision | undefined
   let seedPick: SeedPickDecision | undefined
   try {
-    // 先让决策模型从最热的候选里挑一条最贴合赛道的爆款，再按它选写作视角
-    if (item.usesPerspective && isFreshInspiration) seedPick = await decideSeedPick(ctx)
+    // 先让决策模型从最热的候选里挑一条最贴合赛道的爆款，再按分流决策生成路线
+    if (shouldPickSeedForItem(scene, item, isFreshInspiration)) seedPick = await decideSeedPick(ctx)
+    const route = resolveTweetWriterRoute(scene, item, ctx, locale)
+
+    if (route.engine === 'tweet-writer') {
+      const started = Date.now()
+      const res = await requestTweetWriterGeneration(route, traceId)
+      const latencyMs = Date.now() - started
+      if (!res.ok) {
+        const msg = res.message?.trim()
+          || (locale === 'en' ? 'Tweet AI request failed, please retry.' : '推文专用接口调用失败，请稍后重试。')
+        showCopilotToast(msg, 'error')
+        sendCopilotLog(buildCopilotLogEntry({
+          traceId,
+          ctx,
+          itemId: item.id,
+          locale,
+          seedPick,
+          generation: { engine: 'tweet-writer', mode: route.mode, latencyMs, rawLength: 0, finalLength: 0, retried: false, humanizeViolations: [] },
+          outcome: { status: 'failed', reason: msg },
+        }))
+        return
+      }
+      const outcome = res.outcome
+      if (outcome.status !== 'ok') {
+        const msg = formatTweetWriterError(outcome, locale)
+        showCopilotToast(msg, 'error')
+        sendCopilotLog(buildCopilotLogEntry({
+          traceId,
+          ctx,
+          itemId: item.id,
+          locale,
+          seedPick,
+          generation: { engine: 'tweet-writer', mode: route.mode, latencyMs, rawLength: 0, finalLength: 0, retried: false, humanizeViolations: [] },
+          outcome: { status: 'failed', reason: `${outcome.status}${outcome.status === 'failed' && outcome.code ? `:${outcome.code}` : ''}` },
+        }))
+        return
+      }
+
+      const raw = outcome.winner
+      const text = sanitizeDedicatedTweetText(raw)
+      const generation = {
+        engine: 'tweet-writer' as const,
+        mode: outcome.mode,
+        taskId: outcome.taskId,
+        latencyMs,
+        rawLength: raw.length,
+        finalLength: text.length,
+        retried: false,
+        humanizeViolations: [] as string[],
+        candidateCount: outcome.candidateCount,
+        ...(outcome.topScore !== undefined ? { topScore: outcome.topScore } : {}),
+        ...(outcome.similarityScore !== undefined ? { similarityScore: outcome.similarityScore } : {}),
+      }
+      if (text) {
+        await injectTweetText(raw, anchorButton, locale, { preserveFormatting: true })
+        sendCopilotLog(buildCopilotLogEntry({ traceId, ctx, itemId: item.id, locale, seedPick, generation, outcome: { status: 'injected' } }))
+      } else {
+        showCopilotToast(
+          locale === 'en' ? 'Tweet AI returned empty content, please retry.' : '推文专用接口未返回正文，请稍后重试。',
+          'error',
+        )
+        sendCopilotLog(buildCopilotLogEntry({ traceId, ctx, itemId: item.id, locale, seedPick, generation, outcome: { status: 'failed', reason: 'empty generation' } }))
+      }
+      return
+    }
+
     if (item.usesPerspective) perspective = await decidePerspective(ctx)
     const { systemPrompt, userMessage } = item.generatePrompt(ctx, locale, getPerspective(perspective?.id))
 
@@ -401,7 +528,14 @@ async function handleExecuteItem(
         violations = findHumanizeViolations(text)
       }
     }
-    const generation = { latencyMs: Date.now() - started, rawLength: raw?.length ?? 0, finalLength: text.length, retried, humanizeViolations: violations }
+    const generation = {
+      engine: 'session' as const,
+      latencyMs: Date.now() - started,
+      rawLength: raw?.length ?? 0,
+      finalLength: text.length,
+      retried,
+      humanizeViolations: violations,
+    }
 
     if (text) {
       await injectTweetText(text, anchorButton, locale)
@@ -424,6 +558,36 @@ async function handleExecuteItem(
     }))
   } finally {
     anchorButton.classList.remove('omnimux-copilot-anchor-btn--loading')
+  }
+}
+
+async function requestTweetWriterGeneration(
+  route: TweetWriterRouteSpec,
+  idempotencyKey: string,
+): Promise<{ ok: true; outcome: TweetWriterOutcome } | { ok: false; message?: string }> {
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: 'DSH_TWITTER_COPILOT_TWEET_WRITER',
+      payload: {
+        mode: route.mode,
+        sourceText: route.sourceText,
+        lang: route.lang,
+        ...(route.spark !== undefined ? { spark: route.spark } : {}),
+        candidateCount: route.candidateCount,
+        enableRank: route.enableRank,
+        idempotencyKey,
+      },
+    })
+    if (response && response.ok && response.outcome) {
+      return { ok: true, outcome: response.outcome as TweetWriterOutcome }
+    }
+    return {
+      ok: false,
+      message: typeof response?.message === 'string' ? response.message : undefined,
+    }
+  } catch (e) {
+    console.warn('[Copilot] Background tweetWriter failed:', e)
+    return { ok: false, message: e instanceof Error ? e.message : String(e) }
   }
 }
 

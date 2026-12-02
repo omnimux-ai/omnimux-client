@@ -17,8 +17,7 @@ const stubs = {
     }`,
   './styles.js': 'export function injectPublishStyles() {}',
   './usePublishFeed.js': 'export function usePublishFeed() { return { tab: "all", counts: {}, searchQuery: "", sortOption: "recent", typeFilter: "", filteredRecords: [], selectedIds: new Set(), isBatchMode: false, toastMsg: "", detailTick: 0, pendingDelete: null, busyDelete: false, loadList() {}, startTracking() {}, setIsBatchMode() {}, setTab() {}, setSearchQuery() {}, setSortOption() {}, setTypeFilter() {}, setPendingDelete() {}, confirmDelete() {}, handleToggleAll() {}, handleBatchRetry() {}, handleBatchDeleteDrafts() {}, handleExport() {}, handleToggleSelect() {}, handleSingleRetry() {} } }',
-  './AccountsSidebar.jsx': 'export function AccountsSidebar() { return <div data-testid="accounts-sidebar">accounts-sidebar-view</div> }',
-  './views/PublishActionRow.jsx': 'export function PublishActionRow({onNew}) { return <button onClick={onNew}>new-post</button> }',
+  './views/PublishActionRow.jsx': 'export function PublishActionRow({onNew, onManageAccounts}) { return <><button onClick={onNew}>new-post</button>{onManageAccounts ? <button onClick={onManageAccounts}>action.manageAccounts</button> : null}</> }',
   './views/PublishControlBar.jsx': 'export function PublishControlBar(props) { return <div data-testid="control-bar" data-has-mode={String("modeFilter" in props)} /> }',
   './views/PublishViewport.jsx': 'export function PublishViewport() { return <div data-testid="publish-viewport">publish-viewport</div> }',
   '../Composer/index.jsx': `export function Composer({draftId, onBack, onManageAccounts, onSaved, onSubmitted}) {
@@ -118,6 +117,10 @@ test('PublishStage switches between publish and accounts views and jumps from co
   const savedNode = globalThis.Node
   const savedHTMLElement = globalThis.HTMLElement
   const savedAct = globalThis.IS_REACT_ACT_ENVIRONMENT
+  const workbenchOpens = []
+  dom.window.__omnimuxWorkbench = {
+    open(args) { workbenchOpens.push(args) },
+  }
   globalThis.window = dom.window
   globalThis.document = dom.window.document
   globalThis.Node = dom.window.Node
@@ -135,14 +138,15 @@ test('PublishStage switches between publish and accounts views and jumps from co
     assert.equal(dom.window.document.querySelector('[data-testid="control-bar"]').getAttribute('data-has-mode'), 'false')
     assert.equal(dom.window.document.querySelector('[data-testid="accounts-sidebar"]'), null)
 
-    await clickText('stage.view.accounts')
-    assert.equal(dom.window.document.querySelector('[data-testid="accounts-sidebar"]').textContent, 'accounts-sidebar-view')
-    assert.equal(dom.window.document.querySelector('[data-testid="publish-viewport"]'), null)
+    await clickText('action.manageAccounts')
+    assert.deepEqual(workbenchOpens, [{ tabId: 'omnimux-accounts:library' }])
 
-    await clickText('stage.view.publish')
     await clickText('new-post')
     await clickText('manage-accounts')
-    assert.equal(dom.window.document.querySelector('[data-testid="accounts-sidebar"]').textContent, 'accounts-sidebar-view')
+    assert.deepEqual(workbenchOpens, [
+      { tabId: 'omnimux-accounts:library' },
+      { tabId: 'omnimux-accounts:library' },
+    ])
   } finally {
     await act(async () => root.unmount())
     globalThis.window = savedWindow

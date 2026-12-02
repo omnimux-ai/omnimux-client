@@ -17,7 +17,13 @@ import { App } from '../src/panel/App.tsx'
 
 describe('panel session transitions', () => {
   let root: Root
-  let onStatus: ((state: BridgeState, caps: null) => void) | undefined
+  let onStatus: ((
+    state: BridgeState,
+    caps: null,
+    boundSettings?: { bridgeUrl: string; token: string },
+    connection?: { id: string; url: string },
+    pairingOutcome?: { state: 'cancelled' | 'expired' },
+  ) => void) | undefined
   let onResumeHint: ((sessionId: string | null) => void) | undefined
   let onEvent: ((frame: ServerFrame) => void) | undefined
   let rpc: Mock<(method: string, payload?: unknown) => Promise<unknown>>
@@ -392,5 +398,190 @@ describe('panel session transitions', () => {
       expect(panelApi.setActiveSession).toHaveBeenCalledTimes(2)
     })
     expect(panelApi.rebindTabAffinity).not.toHaveBeenCalled()
+  })
+
+  it('keeps following arriving rows and stops only when the reader scrolls up', async () => {
+    await renderConnected(null)
+    const messages = document.querySelector<HTMLDivElement>('.messages')!
+    let scrollHeight = 1000
+    let scrollTop = 400
+    Object.defineProperties(messages, {
+      scrollHeight: { get: () => scrollHeight, configurable: true },
+      clientHeight: { get: () => 600, configurable: true },
+      scrollTop: { get: () => scrollTop, configurable: true },
+    })
+    messages.scrollTo = vi.fn((options?: ScrollToOptions | number) => {
+      const top = typeof options === 'object' && options !== null ? (options.top ?? 0) : 0
+      const behavior = typeof options === 'object' && options !== null ? options.behavior : undefined
+      const destination = Math.min(top, scrollHeight - 600)
+      scrollTop = behavior === 'instant' ? destination : scrollTop + 1
+      messages.dispatchEvent(new Event('scroll'))
+    }) as typeof messages.scrollTo
+
+    const append = async (seq: number): Promise<void> => {
+      await act(async () => {
+        scrollHeight += 200
+        onEvent?.({
+          t: 'event',
+          frame: {
+            rpcId: `row-${seq}`,
+            method: 'session/event',
+            payload: {
+              sessionId: 'session-current',
+              event: {
+                type: 'assistant/message',
+                seq,
+                surfaceOp: 'append',
+                data: {
+                  turn: seq,
+                  step: 0,
+                  message: { content: [{ type: 'text', text: `Message ${seq}` }] },
+                },
+              },
+            },
+          },
+        })
+      })
+    }
+
+    await append(1)
+    await append(2)
+    expect(scrollTop).toBe(scrollHeight - 600)
+    expect(document.querySelector('.scroll-to-bottom')).toBeNull()
+
+    await act(async () => {
+      scrollTop -= 200
+      messages.dispatchEvent(new Event('scroll'))
+    })
+    const readingPosition = scrollTop
+    await append(3)
+    expect(scrollTop).toBe(readingPosition)
+
+    const jump = document.querySelector<HTMLButtonElement>('.scroll-to-bottom')!
+    expect(jump).not.toBeNull()
+    await act(async () => { jump.click() })
+    expect(messages.scrollTo).toHaveBeenLastCalledWith({ top: scrollHeight, behavior: 'smooth' })
+  })
+
+  it('renders QuestionCard legend for screen readers and prompt in normal flow', async () => {
+    await renderConnected(null)
+    await act(async () => {
+      onEvent?.({
+        t: 'event',
+        frame: {
+          rpcId: 'q-rpc-1',
+          method: 'question/requested',
+          payload: {
+            rpcId: 'q-rpc-1',
+            sessionId: 'session-current',
+            questions: [{
+              id: 'mode',
+              header: 'Tab',
+              question: 'Which tab should the assistant use?',
+              detail: 'Choose carefully',
+              options: [
+                { label: 'Current tab' },
+                { label: 'Background tab' },
+              ],
+            }],
+          },
+        },
+      } as unknown as ServerFrame)
+    })
+
+    const legend = document.querySelector<HTMLLegendElement>('.question-item legend.question-legend')
+    const prompt = document.querySelector<HTMLDivElement>('.question-item .question-prompt')
+    expect(legend?.textContent).toBe('Tab Which tab should the assistant use? Choose carefully')
+    expect(prompt?.getAttribute('aria-hidden')).toBe('true')
+    expect(prompt?.textContent).toContain('Which tab should the assistant use?')
+  })
+
+  it('shows Continue generating when session/state and conversationContinuation are idle and resumes with empty queue prompt', async () => {
+    await renderConnected(null)
+    await act(async () => {
+      onEvent?.({
+        t: 'event',
+        frame: {
+          rpcId: 'proj-1',
+          method: 'session/projection',
+          payload: {
+            sessionId: 'session-current',
+            seq: 8,
+            changes: [{ key: 'conversationContinuation', val: 8 }],
+          },
+        },
+      } as unknown as ServerFrame)
+      onEvent?.({
+        t: 'event',
+        frame: {
+          rpcId: 'state-1',
+          method: 'session/state',
+          payload: {
+            sessionId: 'session-current',
+            cursor: 8,
+            active: true,
+            running: false,
+            queue: [],
+            pendingInput: [],
+          },
+        },
+      } as unknown as ServerFrame)
+    })
+
+    const btn = document.querySelector<HTMLButtonElement>('.continue-generation')
+    expect(btn).not.toBeNull()
+    expect(btn?.disabled).toBe(false)
+
+    await act(async () => { btn!.click() })
+    expect(rpc).toHaveBeenCalledWith('session.prompt', {
+      sessionId: 'session-current',
+      mode: 'queue',
+      content: [],
+    })
+  })
+
+  it('settles pairing immediately when status reports cancelled or expired', async () => {
+    await act(async () => { root.render(createElement(App)) })
+    await act(async () => {
+      onStatus?.('stopped', null)
+    })
+    const pairBtn = document.querySelector<HTMLButtonElement>('.pair-button')!
+    expect(pairBtn).not.toBeNull()
+
+    await act(async () => { pairBtn.click() })
+    expect(pairBtn.disabled).toBe(true)
+
+    await act(async () => {
+      onStatus?.('stopped', null, undefined, undefined, { state: 'cancelled' })
+    })
+    expect(pairBtn.disabled).toBe(false)
+    expect(document.querySelector('.pair-message')?.textContent).toMatch(/cancelled|取消/i)
+
+    await act(async () => { pairBtn.click() })
+    await act(async () => {
+      onStatus?.('stopped', null, undefined, undefined, { state: 'expired' })
+    })
+    expect(pairBtn.disabled).toBe(false)
+    expect(document.querySelector('.pair-message')?.textContent).toMatch(/expired|过期/i)
+  })
+
+  it('prefers real workspaceId over cwd on session.create and falls back to cwd only for custom or default entries', async () => {
+    localStorage.setItem('omnimux_default_workspace_id', 'ws-real-1')
+    localStorage.setItem('omnimux_default_workspace_name', 'Project Workspace')
+    localStorage.setItem('omnimux_default_workspace_path', '/projects/sample-ws')
+    try {
+      await renderConnected(null)
+      expect(rpc).toHaveBeenCalledWith('session.create', { workspaceId: 'ws-real-1' })
+
+      await act(async () => { root.unmount() })
+      rpc.mockClear()
+      localStorage.setItem('omnimux_default_workspace_id', 'custom-folder-1')
+      localStorage.setItem('omnimux_default_workspace_path', '/projects/custom-dir')
+      root = createRoot(document.querySelector('#root')!)
+      await renderConnected(null)
+      expect(rpc).toHaveBeenCalledWith('session.create', { cwd: '/projects/custom-dir' })
+    } finally {
+      localStorage.clear()
+    }
   })
 })

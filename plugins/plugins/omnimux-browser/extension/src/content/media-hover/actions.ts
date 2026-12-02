@@ -26,6 +26,10 @@ import {
 import { xVariantsOfTweetResult, type XVideoVariant } from './video-source.ts'
 import type { ActionOutcome, HoveredMedia } from './types.ts'
 import type { HoverCopy } from './copy.ts'
+import {
+  isExtensionContextInvalidated,
+  isExtensionContextInvalidatedError,
+} from '../../shared/extension-context.ts'
 
 /**
  * The payload as the outside world should see it.
@@ -113,10 +117,14 @@ export function browserTransport(copy: () => HoverCopy): ActionTransport {
       return attached ? 'attached' : 'rejected'
     },
     async postToBackground(message) {
-      if (typeof chrome === 'undefined' || chrome.runtime?.sendMessage === undefined) return null
+      if (typeof chrome === 'undefined' || chrome === null || isExtensionContextInvalidated()) return null
       try {
+        if (typeof chrome.runtime?.sendMessage !== 'function') return null
         return await chrome.runtime.sendMessage(message)
-      } catch {
+      } catch (error) {
+        if (!isExtensionContextInvalidatedError(error)) {
+          console.debug('[omnimux-browser] media-hover postToBackground failed:', error)
+        }
         return null
       }
     },

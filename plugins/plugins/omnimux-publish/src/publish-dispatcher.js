@@ -137,7 +137,7 @@ export function createPublishDispatcher(deps) {
     if (!Array.isArray(input.account_ids) || input.account_ids.length === 0) throw new PublishError('invalid-arguments', 'account_ids 必须是非空数组')
     const record = store.get(String(input.draft_id || ''))
     if (!record) throw new PublishError('record-not-found', `record ${input.draft_id} not found`)
-    const { accounts: rows, degraded } = await accounts.list()
+    const { accounts: rows, degraded } = await accounts.list({ requireAuthOverlay: true })
     if (degraded === 'needs-omnimux') {
       throw new PublishError('needs-omnimux', 'OmniMux 未登录：挂账号前需要读取账号列表。请先在 OmniMux 登录或设置 OMNIMUX_ACCESS_TOKEN。')
     }

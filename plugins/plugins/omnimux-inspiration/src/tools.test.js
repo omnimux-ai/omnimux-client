@@ -20,6 +20,10 @@ describe('inspiration tools registration', () => {
     assert.ok(names.includes('inspiration_update'))
     assert.ok(names.includes('inspiration_delete'))
     assert.ok(names.includes('inspiration_favorite'))
+    const createTool = registered.find((t) => t.name === 'inspiration_create')
+    assert.ok(createTool)
+    assert.match(createTool.description, /\bvideo_analyze\b/)
+    assert.doesNotMatch(createTool.description, /\bvideo_breakdown_analyze\b/)
   })
 
   it('inspiration_search, inspiration_update, inspiration_favorite, inspiration_delete lifecycle', async () => {

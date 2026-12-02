@@ -7,7 +7,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { handle } from './guard-ui-design.mjs'
-import { isTargetUIFile, inspectUICode, stripCssVarFallbacks } from './guard-ui-rules.mjs'
+import { isTargetUIFile, inspectUICode, stripCssVarFallbacks, findUi12Violations } from './guard-ui-rules.mjs'
 import { formatDenyReason } from './guard-ui-formatter.mjs'
 
 describe('PreToolUse UI Design Guard (guard-ui-design.mjs)', () => {
@@ -407,6 +407,123 @@ export function SafeComponent() {
       })
       const result = handle(payload)
       assert.equal(result.hookSpecificOutput.permissionDecision, 'allow')
+    })
+  })
+
+  // ─────────────────────────────────────────────────────────────
+  // 6) UI12: 复合 <Button> 禁嵌 <div> 与 .hidden 显式 display 防覆写
+  // ─────────────────────────────────────────────────────────────
+  describe('6) UI12: 复合 Button 与 [hidden] 显隐门禁', () => {
+    it('UI12a: write 拦截 dsh-ui-kit <Button> 内嵌 <div> 并引导改用 phrasing 元素', () => {
+      const payload = JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'write',
+        tool_input: {
+          file_path: UI_TARGET_FILE,
+          content: [
+            "import { Button } from 'dsh-ui-kit'",
+            'export function Card() {',
+            '  return (',
+            '    <Button onClick={onSelect} title="a > b">',
+            '      <div className="metrics">12 items</div>',
+            '    </Button>',
+            '  )',
+            '}',
+          ].join('\n'),
+        },
+      })
+      const result = handle(payload)
+      const out = result.hookSpecificOutput
+
+      assert.equal(out.permissionDecision, 'deny')
+      assert.ok(out.permissionReason.includes('UI12'), '应包含 UI12 规则码')
+      assert.ok(out.permissionReason.includes('<span>'), '应引导改用 phrasing 元素 <span>')
+    })
+
+    it('UI12a: edit 局部替换（无顶部 import）仍拦截 <Button> 内 <div>，改用 <span> 或 exempt-ui12 放行', () => {
+      const denyPayload = JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'edit',
+        tool_input: {
+          file_path: UI_TARGET_FILE,
+          old_string: '<Button onClick={onClick}>Old</Button>',
+          new_string: '<Button onClick={() => onClick()}>\n  <div>Title</div>\n  <span>Sub</span>\n</Button>',
+        },
+      })
+      const denyResult = handle(denyPayload)
+      assert.equal(denyResult.hookSpecificOutput.permissionDecision, 'deny')
+      assert.ok(denyResult.hookSpecificOutput.permissionReason.includes('UI12'))
+
+      const passPayload = JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'edit',
+        tool_input: {
+          file_path: UI_TARGET_FILE,
+          old_string: '<Button onClick={onClick}>Old</Button>',
+          new_string: '<Button onClick={() => onClick()}>\n  <span>Title</span>\n  <span>Sub</span>\n</Button>',
+        },
+      })
+      assert.equal(handle(passPayload).hookSpecificOutput.permissionDecision, 'allow')
+
+      const exemptPayload = JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'edit',
+        tool_input: {
+          file_path: UI_TARGET_FILE,
+          old_string: '<Button onClick={onClick}>Old</Button>',
+          new_string: '<Button onClick={onClick}><div>Raw</div></Button> // exempt-ui12: test',
+        },
+      })
+      assert.equal(handle(exemptPayload).hookSpecificOutput.permissionDecision, 'allow')
+    })
+
+    it('UI12b: 拦截 .hidden 配显式 display 布局（含模板常量 ID）且缺少 [hidden] 守卫', () => {
+      const payload = JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        tool_name: 'write',
+        tool_input: {
+          file_path: 'plugins/omnimux/src/client/nav-rail.js',
+          content: [
+            "const RAIL_ID = 'nav-rail'",
+            'export function setupRail() {',
+            '  const rail = document.createElement("aside")',
+            '  rail.id = RAIL_ID',
+            '  rail.hidden = true',
+            '  const css = `#${RAIL_ID} { display: flex; flex-direction: column; }`',
+            '  return { rail, css }',
+            '}',
+          ].join('\n'),
+        },
+      })
+      const result = handle(payload)
+      const out = result.hookSpecificOutput
+
+      assert.equal(out.permissionDecision, 'deny')
+      assert.ok(out.permissionReason.includes('UI12'))
+      assert.ok(out.permissionReason.includes('[hidden] { display: none; }'))
+    })
+
+    it('UI12b: 具备 [hidden] { display: none; } 或 :not([hidden]) 守卫时放行，requireDshUiKitImport 仅命中导入 file', () => {
+      const safeWithHiddenRule = [
+        "const RAIL_ID = 'nav-rail'",
+        'const rail = document.createElement("aside")',
+        'rail.id = RAIL_ID',
+        'rail.hidden = true',
+        'const css = `#${RAIL_ID} { display: flex; } #${RAIL_ID}[hidden] { display: none; }`',
+      ].join('\n')
+      assert.deepEqual(findUi12Violations(safeWithHiddenRule), [])
+
+      const safeWithNotHidden = [
+        'const panel = document.createElement("div")',
+        "panel.className = 'summary-panel'",
+        "panel.setAttribute('hidden', '')",
+        'const css = `.summary-panel:not([hidden]) { display: grid; }`',
+      ].join('\n')
+      assert.deepEqual(findUi12Violations(safeWithNotHidden), [])
+
+      const missingKitImport = '<Button><div>orphan</div></Button>'
+      assert.equal(findUi12Violations(missingKitImport, { requireDshUiKitImport: true }).length, 0)
+      assert.equal(findUi12Violations(missingKitImport, { requireDshUiKitImport: false }).length, 1)
     })
   })
 })

@@ -19,6 +19,12 @@ import { BRIDGE_MESSAGE, CONTENT_MESSAGE_SOURCE, TIMING } from './media-hover/me
 import { BRAND_GHOST_PATH } from './media-hover/overlay-icons.ts'
 import type { HoveredMedia } from './media-hover/types.ts'
 import { FEATURE_FLAG, readFlag, readFlagSync, subscribeFlag } from '../feature-flags.ts'
+import {
+  safeAddChromeListener,
+  safeGetRuntimeUrl,
+  safeInvokeSendResponse,
+  safeSendRuntimeMessage,
+} from '../shared/extension-context.ts'
 
 /** A media-attach request awaiting the panel's receipt. */
 interface PendingAttach {
@@ -54,13 +60,30 @@ export function initFabCompanion(): void {
   if (typeof hostGlobal.__omnimux_fab_unsubscribe === 'function') {
     try {
       hostGlobal.__omnimux_fab_unsubscribe()
-    } catch {
-      // Ignore
+    } catch (error) {
+      console.debug('[omnimux-browser] previous fab unsubscribe skipped:', error)
     }
   }
   for (const stale of document.querySelectorAll('#omnimux-companion-root')) {
     stale.remove()
   }
+
+  const resolvedPanelUrl = safeGetRuntimeUrl('panel/index.html?mode=float')
+  if (resolvedPanelUrl === null) return
+  const panelUrl: string = resolvedPanelUrl
+
+  let panelOrigin = ''
+  try {
+    const parsedPanelUrl = new URL(panelUrl)
+    panelOrigin = `${parsedPanelUrl.protocol}//${parsedPanelUrl.host}`
+  } catch (error) {
+    console.debug('[omnimux-browser] invalid companion panelUrl:', error)
+    return
+  }
+
+  let disposed = false
+  let unsubscribeFlag: () => void = () => {}
+  let unsubscribe: () => void = () => {}
 
   const host = document.createElement('div')
   host.id = 'omnimux-companion-root'
@@ -74,9 +97,6 @@ export function initFabCompanion(): void {
   document.documentElement.appendChild(host)
 
   const shadow = host.attachShadow({ mode: 'open' })
-  const panelUrl = chrome.runtime.getURL('panel/index.html?mode=float')
-  const parsedPanelUrl = new URL(panelUrl)
-  const panelOrigin = `${parsedPanelUrl.protocol}//${parsedPanelUrl.host}`
 
   shadow.innerHTML = `
     <style>
@@ -252,7 +272,7 @@ export function initFabCompanion(): void {
 
   // The panel writes the switch; the change arrives through storage and through
   // the message it sends to this tab, whichever lands first.
-  const unsubscribeFlag = subscribeFlag(FEATURE_FLAG.fab, (enabled) => {
+  unsubscribeFlag = subscribeFlag(FEATURE_FLAG.fab, (enabled) => {
     fabEnabled = enabled
     applyFabVisibility()
   })
@@ -341,7 +361,7 @@ export function initFabCompanion(): void {
   }
 
   function openWorkstation() {
-    if (isExpanded) return
+    if (disposed || isExpanded) return
     ensureWorkstationFrame()
     isExpanded = true
     fab.classList.add('fab-hidden')
@@ -376,6 +396,7 @@ export function initFabCompanion(): void {
   }
 
   function broadcastContextUpdate() {
+    if (disposed) return
     try {
       const context = getFullContext()
       const media = sniffViewportMedia()
@@ -390,16 +411,15 @@ export function initFabCompanion(): void {
       })
 
       // 2. 主动广播给 Chrome 原生侧边栏 / 扩展后台
-      try {
-        chrome.runtime?.sendMessage({
+      void safeSendRuntimeMessage(
+        {
           action: 'PAGE_CONTEXT_UPDATE',
           payload,
-        }).catch(() => {})
-      } catch {
-        // Ignore extension invalidated
-      }
-    } catch {
-      // Ignore
+        },
+        { onInvalidated: () => { unsubscribe() } },
+      )
+    } catch (error) {
+      console.debug('[omnimux-browser] broadcastContextUpdate skipped:', error)
     }
   }
 
@@ -410,6 +430,7 @@ export function initFabCompanion(): void {
    * can fall back to the native side panel instead of claiming success.
    */
   function openWorkstationWithMedia(payload: HoveredMedia): Promise<boolean> {
+    if (disposed) return Promise.resolve(false)
     openWorkstation()
     if (!iframe?.contentWindow) return Promise.resolve(false)
 
@@ -421,23 +442,30 @@ export function initFabCompanion(): void {
     }
 
     return new Promise((resolve) => {
+      const failAttach = () => {
+        clearTimeout(timer)
+        pending.delete(payload.id)
+        resolve(false)
+      }
       const timer = setTimeout(() => {
         pending.delete(payload.id)
         resolve(false)
       }, TIMING.attachReceiptTimeout)
       pending.set(payload.id, { resolve, timer })
-      void chrome.runtime.sendMessage({ type: 'ISSUE_FLOAT_MEDIA_GRANT', payload }).then((result) => {
-        if (typeof result?.grant !== 'string') throw new Error('media grant refused')
+      void safeSendRuntimeMessage<{ grant?: unknown }>(
+        { type: 'ISSUE_FLOAT_MEDIA_GRANT', payload },
+        { onInvalidated: () => { unsubscribe() } },
+      ).then((result) => {
+        if (typeof result?.grant !== 'string') {
+          failAttach()
+          return
+        }
         postToWorkstation({
           source: CONTENT_MESSAGE_SOURCE,
           type: BRIDGE_MESSAGE.mediaAttachRequest,
           grant: result.grant,
           timestamp: Date.now(),
         })
-      }).catch(() => {
-        clearTimeout(timer)
-        pending.delete(payload.id)
-        resolve(false)
       })
     })
   }
@@ -629,6 +657,7 @@ export function initFabCompanion(): void {
   let domCheckTimer: ReturnType<typeof setTimeout> | null = null
 
   const checkContentUpdates = () => {
+    if (disposed) return
     try {
       const context = getFullContext()
       const hero = context.heroImage || ''
@@ -639,13 +668,13 @@ export function initFabCompanion(): void {
         lastKnownMediaSummary = mediaSummary
         broadcastContextUpdate()
       }
-    } catch {
-      // Ignore errors in observer
+    } catch (error) {
+      console.debug('[omnimux-browser] checkContentUpdates skipped:', error)
     }
   }
 
   const throttledContentCheck = () => {
-    if (domCheckTimer !== null) return
+    if (disposed || domCheckTimer !== null) return
     domCheckTimer = setTimeout(() => {
       domCheckTimer = null
       checkContentUpdates()
@@ -653,6 +682,7 @@ export function initFabCompanion(): void {
   }
 
   const checkAndNotifyPageChange = () => {
+    if (disposed) return
     const currentUrl = window.location.href
     const currentTitle = document.title
     if (currentUrl !== lastTrackedUrl || currentTitle !== lastTrackedTitle) {
@@ -670,32 +700,41 @@ export function initFabCompanion(): void {
 
   // 1. 劫持 History API (pushState & replaceState)
   const originalPushState = history.pushState
-  history.pushState = function (...args) {
+  const wrappedPushState: typeof history.pushState = function (this: History, ...args) {
     originalPushState.apply(this, args)
+    if (disposed) return
     setTimeout(checkAndNotifyPageChange, 80)
     setTimeout(checkAndNotifyPageChange, 300)
   }
+  history.pushState = wrappedPushState
 
   const originalReplaceState = history.replaceState
-  history.replaceState = function (...args) {
+  const wrappedReplaceState: typeof history.replaceState = function (this: History, ...args) {
     originalReplaceState.apply(this, args)
+    if (disposed) return
     setTimeout(checkAndNotifyPageChange, 80)
     setTimeout(checkAndNotifyPageChange, 300)
   }
+  history.replaceState = wrappedReplaceState
 
   // 2. 监听 popstate 与 hashchange
-  window.addEventListener('popstate', () => {
+  const handlePopstate = () => {
+    if (disposed) return
     setTimeout(checkAndNotifyPageChange, 80)
     setTimeout(checkAndNotifyPageChange, 300)
-  })
-  window.addEventListener('hashchange', () => {
+  }
+  const handleHashchange = () => {
+    if (disposed) return
     setTimeout(checkAndNotifyPageChange, 80)
-  })
+  }
+  window.addEventListener('popstate', handlePopstate)
+  window.addEventListener('hashchange', handleHashchange)
 
   // 3. 监听 document.title 变化 (SPA 页面通常跳转后异步更新 title)
+  let titleObs: MutationObserver | null = null
   const titleTag = document.querySelector('title')
   if (titleTag) {
-    const titleObs = new MutationObserver(() => checkAndNotifyPageChange())
+    titleObs = new MutationObserver(() => checkAndNotifyPageChange())
     titleObs.observe(titleTag, { subtree: true, characterData: true, childList: true })
   }
 
@@ -712,37 +751,60 @@ export function initFabCompanion(): void {
   setTimeout(checkContentUpdates, 1500)
   setTimeout(checkContentUpdates, 2800)
 
+  let unsubscribeRuntimeMessage = () => {}
+
   // Unsubscribe and remove global event listeners
-  const unsubscribe = () => {
+  unsubscribe = () => {
+    if (disposed) return
+    disposed = true
     window.removeEventListener('keydown', handleKeyDown)
     window.removeEventListener('message', handleMessage)
+    window.removeEventListener('popstate', handlePopstate)
+    window.removeEventListener('hashchange', handleHashchange)
     iframe.removeEventListener('load', handleIframeLoad)
     clearInterval(routePollTimer)
     contentObserver.disconnect()
-    if (domCheckTimer !== null) clearTimeout(domCheckTimer)
+    titleObs?.disconnect()
+    if (domCheckTimer !== null) {
+      clearTimeout(domCheckTimer)
+      domCheckTimer = null
+    }
+    if (history.pushState === wrappedPushState) history.pushState = originalPushState
+    if (history.replaceState === wrappedReplaceState) history.replaceState = originalReplaceState
     unsubscribeFlag()
+    unsubscribeRuntimeMessage()
   }
-  (window as unknown as { __omnimux_fab_unsubscribe?: () => void }).__omnimux_fab_unsubscribe = unsubscribe
+  ;(window as unknown as { __omnimux_fab_unsubscribe?: () => void }).__omnimux_fab_unsubscribe = unsubscribe
 
   // Also respond to runtime messages from native side panel
-  chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
-    if (request.action === 'FILL_STRUCTURED_DRAFT') {
-      const fields = request.payload?.fields || []
-      void fillFormFields(document, fields).then((res) => sendResponse(res))
+  const runtimeMessageListener = (
+    request: { action?: unknown; payload?: { fields?: unknown; text?: unknown }; text?: unknown } | null | undefined,
+    _sender: chrome.runtime.MessageSender,
+    sendResponse: (response: unknown) => void,
+  ): true => {
+    if (request?.action === 'FILL_STRUCTURED_DRAFT') {
+      const fields = (request.payload?.fields || []) as Parameters<typeof fillFormFields>[1]
+      void fillFormFields(document, fields).then((res) => safeInvokeSendResponse(sendResponse, res))
       return true
     }
-    if (request.action === 'FILL_HOST_DOM') {
-      const textToFill = (request.payload && request.payload.text) || request.text || ''
+    if (request?.action === 'FILL_HOST_DOM') {
+      const textToFill = String((request.payload && request.payload.text) || request.text || '')
       const platform = detectPlatform()
-      void fillHostInput(textToFill, platform).then((res) => sendResponse(res))
+      void fillHostInput(textToFill, platform).then((res) => safeInvokeSendResponse(sendResponse, res))
       return true
     }
-    if (request.action === 'EXTRACT_PAGE_CONTEXT' || request.action === 'GET_PAGE_CONTEXT') {
+    if (request?.action === 'EXTRACT_PAGE_CONTEXT' || request?.action === 'GET_PAGE_CONTEXT') {
       const ctx = getFullContext()
       const media = sniffViewportMedia()
-      sendResponse({ ...ctx, media })
+      safeInvokeSendResponse(sendResponse, { ...ctx, media })
       return true
     }
     return true
-  })
+  }
+
+  unsubscribeRuntimeMessage = safeAddChromeListener(
+    () => (typeof chrome !== 'undefined' && chrome !== null ? chrome.runtime?.onMessage : undefined),
+    runtimeMessageListener,
+    { onInvalidated: () => { unsubscribe() } },
+  )
 }

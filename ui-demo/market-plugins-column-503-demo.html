@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Issue #503 插件专栏改前与改后交互演示</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #ffffff;
+    --dsw-alias-bg-layer-1: #f5f6f8;
+    --dsw-alias-bg-layer-2: #ffffff;
+    --dsw-alias-bg-layer-3: #eef0f4;
+    --dsw-alias-border-l1: rgba(17, 19, 24, 0.08);
+    --dsw-alias-border-l2: rgba(17, 19, 24, 0.14);
+    --dsw-alias-border-hover: rgba(17, 19, 24, 0.24);
+    --dsw-alias-label-primary: #111318;
+    --dsw-alias-label-secondary: #5c6168;
+    --dsw-alias-label-tertiary: #7c828d;
+    --dsw-alias-markdown-tag: #eef0f4;
+    --dsw-alias-state-business-primary: #1d4ed8;
+    --dsw-alias-state-business-tertiary: #eff6ff;
+    --dsw-alias-state-success-primary: #047857;
+    --dsw-alias-state-success-tertiary: #ecfdf5;
+    --dsw-alias-state-warn-label: #c2410c;
+    --dsw-alias-state-warn-tertiary: #fff7ed;
+    --dsw-alias-state-error-primary: #b91c1c;
+    --dsw-alias-state-error-tertiary: #fef2f2;
+    --dsw-alias-accent-primary: #2563eb;
+  }
+  body[data-ds-dark-theme] {
+    --dsw-alias-bg-base: #151517;
+    --dsw-alias-bg-layer-1: rgba(255, 255, 255, 0.04);
+    --dsw-alias-bg-layer-2: rgba(255, 255, 255, 0.08);
+    --dsw-alias-bg-layer-3: rgba(255, 255, 255, 0.12);
+    --dsw-alias-border-l1: rgba(255, 255, 255, 0.08);
+    --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+    --dsw-alias-border-hover: rgba(255, 255, 255, 0.24);
+    --dsw-alias-label-primary: #ffffff;
+    --dsw-alias-label-secondary: rgba(255, 255, 255, 0.72);
+    --dsw-alias-label-tertiary: rgba(255, 255, 255, 0.52);
+    --dsw-alias-markdown-tag: rgba(255, 255, 255, 0.1);
+    --dsw-alias-state-business-primary: #93c5fd;
+    --dsw-alias-state-business-tertiary: rgba(59, 130, 246, 0.18);
+    --dsw-alias-state-success-primary: #6ee7b7;
+    --dsw-alias-state-success-tertiary: rgba(16, 185, 129, 0.16);
+    --dsw-alias-state-warn-label: #fdba74;
+    --dsw-alias-state-warn-tertiary: rgba(249, 115, 22, 0.16);
+    --dsw-alias-state-error-primary: #fca5a5;
+    --dsw-alias-state-error-tertiary: rgba(239, 68, 68, 0.16);
+    --dsw-alias-accent-primary: #4d6bfe;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--dsw-alias-bg-base);
+    color: var(--dsw-alias-label-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif;
+    min-height: 100vh;
+  }
+  .demo-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    background: var(--dsw-alias-bg-base);
+  }
+  .demo-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .demo-btn {
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-secondary);
+    border-radius: 8px;
+    padding: 6px 11px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+  .demo-btn:hover {
+    border-color: var(--dsw-alias-border-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+  .demo-btn.is-active {
+    background: var(--dsw-alias-accent-primary);
+    border-color: var(--dsw-alias-accent-primary);
+    color: #ffffff;
+  }
+  .demo-btn:focus-visible, .sh-retry-btn:focus-visible, .demo-search:focus-visible {
+    outline: 2px solid var(--dsw-alias-accent-primary);
+    outline-offset: 2px;
+  }
+  .sh-mkt-shell {
+    margin: 0 auto;
+    padding: 20px 26px 48px;
+    width: 100%;
+    max-width: 1200px;
+  }
+  .sh-mkt-shell.is-narrow {
+    max-width: 720px;
+  }
+  .workshop-intro {
+    margin-bottom: 16px;
+  }
+  .workshop-heading {
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--dsw-alias-label-primary);
+  }
+  .workshop-description {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .nav-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0 14px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1);
+    margin-bottom: 16px;
+  }
+  .tabs-row {
+    display: flex;
+    gap: 20px;
+    font-size: 14px;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .tab-item {
+    padding: 6px 0;
+    border-bottom: 2px solid transparent;
+  }
+  .tab-item.is-active {
+    color: var(--dsw-alias-label-primary);
+    font-weight: 600;
+    border-bottom-color: var(--dsw-alias-accent-primary);
+  }
+  .demo-search {
+    width: 240px;
+    max-width: 100%;
+    padding: 7px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-1);
+    color: var(--dsw-alias-label-primary);
+    font-size: 13px;
+  }
+  .demo-search::placeholder {
+    color: var(--dsw-alias-label-tertiary);
+  }
+  .sh-plugins-column-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    padding: 8px 4px 40px 4px;
+  }
+  .sh-plugins-category-group {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sh-plugins-category-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+    margin: 0 0 2px 2px;
+    line-height: 1.4;
+  }
+  .sh-plugins-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 20px;
+  }
+  .sh-mkt-shell.is-narrow .sh-plugins-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  @media (max-width: 860px) {
+    .sh-plugins-grid {
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+  }
+  .sh-plugin-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--dsw-alias-bg-layer-1);
+    border: 1px solid var(--dsw-alias-border-l1);
+    border-radius: 12px;
+    box-sizing: border-box;
+    transition: background 180ms ease, border-color 180ms ease;
+    user-select: none;
+  }
+  .sh-plugin-card:hover {
+    background: var(--dsw-alias-bg-layer-2);
+    border-color: var(--dsw-alias-border-hover);
+  }
+  .sh-plugin-card.is-phantom {
+    border-style: dashed;
+    border-color: var(--dsw-alias-state-error-primary);
+  }
+  .sh-plugin-icon-wrap {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background: var(--dsw-alias-bg-layer-2);
+    display: grid;
+    place-items: center;
+    color: var(--dsw-alias-label-primary);
+    flex-shrink: 0;
+  }
+  .sh-plugin-info {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .sh-plugin-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--dsw-alias-label-primary);
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sh-plugin-desc {
+    font-size: 12px;
+    color: var(--dsw-alias-label-secondary);
+    line-height: 1.45;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .sh-plugin-switch-cell {
+    flex-shrink: 0;
+    margin-left: 8px;
+    display: flex;
+    align-items: center;
+  }
+  .sh-tag {
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: var(--dsw-alias-markdown-tag);
+    color: var(--dsw-alias-label-secondary);
+    white-space: nowrap;
+  }
+  .sh-tag.blue {
+    background: var(--dsw-alias-state-business-tertiary);
+    color: var(--dsw-alias-state-business-primary);
+  }
+  .sh-tag.green {
+    background: var(--dsw-alias-state-success-tertiary);
+    color: var(--dsw-alias-state-success-primary);
+  }
+  .sh-tag.orange {
+    background: var(--dsw-alias-state-warn-tertiary);
+    color: var(--dsw-alias-state-warn-label);
+  }
+  .sh-tag.red {
+    background: var(--dsw-alias-state-error-tertiary);
+    color: var(--dsw-alias-state-error-primary);
+  }
+  .sh-plugin-card.is-skeleton {
+    cursor: default;
+  }
+  .sh-plugin-skeleton-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    background: var(--dsw-alias-bg-layer-3);
+    flex-shrink: 0;
+  }
+  .sh-plugin-skeleton-lines {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .sh-plugin-skeleton-line {
+    height: 12px;
+    border-radius: 6px;
+    background: var(--dsw-alias-bg-layer-3);
+    width: 72%;
+  }
+  .sh-plugin-skeleton-line.short {
+    width: 46%;
+    height: 10px;
+  }
+  .sh-plugin-skeleton-badge {
+    width: 48px;
+    height: 20px;
+    border-radius: 6px;
+    background: var(--dsw-alias-bg-layer-3);
+    flex-shrink: 0;
+  }
+  .sh-plugins-empty-container,
+  .sh-plugins-error-container {
+    padding: 40px 16px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .sh-plugins-error-msg {
+    margin: 0;
+    font-size: 13px;
+    color: var(--dsw-alias-label-secondary);
+  }
+  .sh-retry-btn {
+    padding: 6px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    background: var(--dsw-alias-bg-layer-2);
+    color: var(--dsw-alias-label-primary);
+    font-size: 13px;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body data-ds-dark-theme="">
+  <div class="demo-toolbar" role="region" aria-label="演示控制台">
+    <div class="demo-group" id="mode-group">
+      <button type="button" class="demo-btn" data-mode="before">改前现状（18 项含 5 幽灵）</button>
+      <button type="button" class="demo-btn is-active" data-mode="after-prod">改后正式版（9 项 Preview）</button>
+      <button type="button" class="demo-btn" data-mode="after-dev">改后本地 Dev（16 项含 Beta/Alpha）</button>
+      <button type="button" class="demo-btn" data-mode="loading">加载骨架态</button>
+      <button type="button" class="demo-btn" data-mode="error">失败可重试态</button>
+    </div>
+    <div class="demo-group">
+      <button type="button" class="demo-btn is-active" id="theme-toggle">暗色主题</button>
+      <button type="button" class="demo-btn" id="width-toggle">窄屏单列（720px）</button>
+    </div>
+  </div>
+
+  <main class="sh-mkt-shell" id="shell">
+    <section class="workshop-intro">
+      <div class="workshop-heading">插件专栏</div>
+      <p class="workshop-description" id="mode-summary">展示当前环境实际已安装的功能插件</p>
+    </section>
+
+    <div class="nav-bar">
+      <div class="tabs-row">
+        <span class="tab-item">Skill</span>
+        <span class="tab-item">我的 Skill</span>
+        <span class="tab-item">专家市场</span>
+        <span class="tab-item is-active">插件专栏</span>
+      </div>
+      <input type="search" class="demo-search" id="search-input" placeholder="搜索全部插件..." aria-label="搜索全部插件" />
+    </div>
+
+    <div id="stage"></div>
+  </main>
+
+<script>
+const CATEGORIES = [
+  { id: "content-creation", title: "内容创作" },
+  { id: "video-visuals", title: "视频媒体" },
+  { id: "social-marketing", title: "社媒运营" },
+  { id: "agents-automation", title: "系统能力" },
+];
+
+const BEFORE_ITEMS = [
+  { id: "omnimux-inspiration", categoryId: "content-creation", title: "灵感工作台", desc: "本地灵感工作台：订阅信息源、读文章、AI 伴读与爆款选题。", tier: "preview" },
+  { id: "omnimux-assets", categoryId: "content-creation", title: "创意资产库", desc: "角色、场景、道具、参考图与资产知识库管理。", tier: "preview" },
+  { id: "omnimux-products", categoryId: "content-creation", title: "带货选品库", desc: "电商选品库：商品规格、核心卖点提取与素材绑定。", tier: "preview" },
+  { id: "omnimux-clip", categoryId: "video-visuals", title: "视频工作台", desc: "剪辑台：时间线、多轨道、智能字幕对齐与视频导出。", tier: "preview" },
+  { id: "omnimux-studio", categoryId: "video-visuals", title: "视觉创作台", desc: "对话式多模态视觉生成，图像与视频提示词工程。", tier: "preview", phantom: true },
+  { id: "omnimux-video", categoryId: "video-visuals", title: "视频处理引擎", desc: "本地深度图提取、格式转码与超分。", tier: "preview" },
+  { id: "omnimux-video-preview", categoryId: "video-visuals", title: "视频预览流", desc: "侧边栏内联 HTTP 206 流式分片视频高速预览。", tier: "preview", phantom: true },
+  { id: "omnimux-viewer", categoryId: "video-visuals", title: "多媒体查看器", desc: "图像、视频、音频、PDF 与文档内联全格式流式渲染。", tier: "preview" },
+  { id: "omnimux-publish", categoryId: "social-marketing", title: "矩阵分发", desc: "多平台一键排期分发、账号发布账本与发布状态监控。", tier: "preview" },
+  { id: "omnimux-accounts", categoryId: "social-marketing", title: "账号矩阵", desc: "矩阵账号管理：多平台账号授权连接、分组与状态巡检。", tier: "preview" },
+  { id: "omnimux-analytics", categoryId: "social-marketing", title: "表现分析", desc: "社媒全域大盘、互动指标监控与投放效果分析看板。", tier: "preview" },
+  { id: "omnimux-intercept", categoryId: "social-marketing", title: "爆速截流", desc: "推文与评论实时检测、毫秒级截流文案生成与提醒。", tier: "preview", phantom: true },
+  { id: "omnimux-workflow", categoryId: "agents-automation", title: "工作流画布", desc: "无限画布节点编排，复杂多步骤任务 DAG 可视化。", tier: "preview" },
+  { id: "omnimux-browser", categoryId: "agents-automation", title: "浏览器伴侣", desc: "基于 DOM 编号与 WebSocket 桥接的网页自主操作感知。", tier: "preview" },
+  { id: "omnimux-device", categoryId: "agents-automation", title: "移动真机矩阵", desc: "移动端真机集群池化管理、OCR 视觉定位与屏幕驱动。", tier: "preview", phantom: true },
+  { id: "omnimux-apps", categoryId: "agents-automation", title: "应用门户", desc: "垂直场景 AI 消费级应用目录与一键运行工作台。", tier: "preview", phantom: true },
+  { id: "omnimux", categoryId: "agents-automation", title: "核心执行中枢", desc: "运行时网关、多模型渠道与调度底座。", tier: "preview", isProtected: true },
+  { id: "omnimux-market", categoryId: "agents-automation", title: "技能专家市场", desc: "技能套件、专家与插件市场管理中枢。", tier: "preview", isProtected: true },
+];
+
+const CANONICAL_ITEMS = [
+  { id: "omnimux-inspiration", categoryId: "content-creation", title: "灵感工作台", desc: "本地灵感工作台：订阅信息源、读文章、AI 伴读与爆款选题。", tier: "preview" },
+  { id: "omnimux-assets", categoryId: "content-creation", title: "创意资产库", desc: "角色、场景、道具、参考图与资产知识库管理。", tier: "preview" },
+  { id: "omnimux-products", categoryId: "content-creation", title: "带货选品库", desc: "电商选品库：商品规格、核心卖点提取与素材绑定。", tier: "preview" },
+  { id: "omnimux-clip", categoryId: "video-visuals", title: "视频工作台", desc: "剪辑台：时间线、多轨道、智能字幕对齐与视频导出。", tier: "preview" },
+  { id: "omnimux-viewer", categoryId: "video-visuals", title: "多媒体查看器", desc: "图像、视频、音频、PDF 与文档内联全格式流式渲染。", tier: "preview" },
+  { id: "omnimux-video", categoryId: "video-visuals", title: "视频处理引擎", desc: "本地深度图提取、格式转码与超分。", tier: "beta" },
+  { id: "omnimux-publish", categoryId: "social-marketing", title: "矩阵分发", desc: "多平台一键排期分发、账号发布账本与发布状态监控。", tier: "beta" },
+  { id: "omnimux-accounts", categoryId: "social-marketing", title: "账号矩阵", desc: "矩阵账号管理：多平台账号授权连接、分组与状态巡检。", tier: "beta" },
+  { id: "omnimux-analytics", categoryId: "social-marketing", title: "表现分析", desc: "社媒全域大盘、互动指标监控与投放效果分析看板。", tier: "beta" },
+  { id: "omnimux-tiktok-selection", categoryId: "social-marketing", title: "TikTok 选品", desc: "发现和筛选 TikTok 热门商品，审核合规风险并生成带货素材。", tier: "alpha" },
+  { id: "omnimux-workflow", categoryId: "agents-automation", title: "工作流画布", desc: "无限画布节点编排，复杂多步骤任务 DAG 可视化。", tier: "preview" },
+  { id: "omnimux-browser", categoryId: "agents-automation", title: "浏览器伴侣", desc: "基于 DOM 编号与 WebSocket 桥接的网页自主操作感知。", tier: "preview" },
+  { id: "omnimux-bots", categoryId: "agents-automation", title: "Bots", desc: "在项目工作区旁打开 Bot 主对话与任务会话。", tier: "beta" },
+  { id: "omnimux-pibrowse", categoryId: "agents-automation", title: "指纹浏览器", desc: "管理隔离指纹浏览器配置、代理池、扩展插件与自动化。", tier: "alpha" },
+  { id: "omnimux", categoryId: "agents-automation", title: "核心执行中枢", desc: "运行时网关、多模型渠道与调度底座。", tier: "preview", isProtected: true },
+  { id: "omnimux-market", categoryId: "agents-automation", title: "技能专家市场", desc: "技能套件、专家与插件市场管理中枢。", tier: "preview", isProtected: true },
+];
+
+let state = { mode: "after-prod", query: "", dark: true, narrow: false };
+
+function badgeFor(item) {
+  if (state.mode === "before" && item.phantom) {
+    return { cls: "sh-tag red", text: "虚假已内置（幽灵）" };
+  }
+  if (item.isProtected) return { cls: "sh-tag blue", text: "核心内置" };
+  if (item.tier === "beta") return { cls: "sh-tag orange", text: "内测版" };
+  if (item.tier === "alpha") return { cls: "sh-tag", text: "本地研发" };
+  return { cls: "sh-tag green", text: "已内置" };
+}
+
+function renderSvg() {
+  return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"></rect><circle cx="12" cy="12" r="3"></circle></svg>';
+}
+
+function render() {
+  const stage = document.getElementById("stage");
+  const summary = document.getElementById("mode-summary");
+  if (state.mode === "loading") {
+    summary.textContent = "加载状态：接口请求期间渲染稳定几何骨架，无布局跳动";
+    stage.innerHTML = '<div class="sh-plugins-column-wrap"><div class="sh-plugins-grid" aria-busy="true">' +
+      Array.from({ length: 6 }).map(() =>
+        '<div class="sh-plugin-card is-skeleton"><div class="sh-plugin-skeleton-icon"></div><div class="sh-plugin-skeleton-lines"><div class="sh-plugin-skeleton-line"></div><div class="sh-plugin-skeleton-line short"></div></div><div class="sh-plugin-skeleton-badge"></div></div>'
+      ).join("") +
+      "</div></div>";
+    return;
+  }
+  if (state.mode === "error") {
+    summary.textContent = "异常状态：Profile 读取失败时显式报错并提供重试入口";
+    stage.innerHTML = '<div class="sh-plugins-error-container" role="alert"><p class="sh-plugins-error-msg">无法加载已安装插件列表</p><button type="button" class="sh-retry-btn" id="retry-btn">重试</button></div>';
+    document.getElementById("retry-btn").addEventListener("click", () => {
+      state.mode = "after-prod";
+      syncToolbar();
+      render();
+    });
+    return;
+  }
+
+  let source;
+  if (state.mode === "before") {
+    source = BEFORE_ITEMS;
+    summary.textContent = "改前问题：静态 18 项包含 5 个虚假内置插件，未区分正式与内测档位";
+  } else if (state.mode === "after-prod") {
+    source = CANONICAL_ITEMS.filter((it) => it.tier === "preview");
+    summary.textContent = "改后正式版：仅展示 9 个真实内置 Preview 插件，不露出 Alpha 与未装内测项";
+  } else {
+    source = CANONICAL_ITEMS;
+    summary.textContent = "改后本地 Dev：基于活跃 Profile 实装清单渲染 16 项并如实标注 Beta / 本地研发";
+  }
+
+  const q = state.query.trim().toLowerCase();
+  const groups = CATEGORIES.map((cat) => {
+    const items = source.filter((it) => it.categoryId === cat.id && (!q || `${it.id} ${it.title} ${it.desc}`.toLowerCase().includes(q)));
+    return { ...cat, items };
+  }).filter((g) => g.items.length > 0);
+
+  if (groups.length === 0) {
+    stage.innerHTML = '<div class="sh-plugins-empty-container"><p class="sh-plugins-error-msg">未找到匹配的插件</p></div>';
+    return;
+  }
+
+  stage.innerHTML = '<div class="sh-plugins-column-wrap">' + groups.map((g) =>
+    '<div class="sh-plugins-category-group">' +
+      '<h3 class="sh-plugins-category-title">' + g.title + "</h3>" +
+      '<div class="sh-plugins-grid">' +
+        g.items.map((it) => {
+          const b = badgeFor(it);
+          return '<div class="sh-plugin-card' + (state.mode === "before" && it.phantom ? " is-phantom" : "") + '">' +
+            '<div class="sh-plugin-icon-wrap">' + renderSvg() + "</div>" +
+            '<div class="sh-plugin-info"><div class="sh-plugin-name">' + it.title + '</div><div class="sh-plugin-desc">' + it.desc + "</div></div>" +
+            '<div class="sh-plugin-switch-cell"><span class="' + b.cls + '">' + b.text + "</span></div>" +
+          "</div>";
+        }).join("") +
+      "</div>" +
+    "</div>"
+  ).join("") + "</div>";
+}
+
+function syncToolbar() {
+  document.querySelectorAll("[data-mode]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.getAttribute("data-mode") === state.mode);
+  });
+  const themeBtn = document.getElementById("theme-toggle");
+  themeBtn.textContent = state.dark ? "暗色主题" : "亮色主题";
+  themeBtn.classList.toggle("is-active", state.dark);
+  document.body.toggleAttribute("data-ds-dark-theme", state.dark);
+
+  const widthBtn = document.getElementById("width-toggle");
+  widthBtn.classList.toggle("is-active", state.narrow);
+  document.getElementById("shell").classList.toggle("is-narrow", state.narrow);
+}
+
+document.getElementById("mode-group").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-mode]");
+  if (!btn) return;
+  state.mode = btn.getAttribute("data-mode");
+  syncToolbar();
+  render();
+});
+document.getElementById("theme-toggle").addEventListener("click", () => {
+  state.dark = !state.dark;
+  syncToolbar();
+});
+document.getElementById("width-toggle").addEventListener("click", () => {
+  state.narrow = !state.narrow;
+  syncToolbar();
+});
+document.getElementById("search-input").addEventListener("input", (e) => {
+  state.query = e.target.value;
+  render();
+});
+
+syncToolbar();
+render();
+</script>
+</body>
+</html>

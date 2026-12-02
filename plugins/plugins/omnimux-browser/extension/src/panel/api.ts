@@ -10,6 +10,7 @@ import type { ServerFrame } from 'omnimux-browser/src/protocol.ts'
 import type { BridgeConnection, BridgeState } from '../background/bridge.ts'
 export type { BridgeConnection } from '../background/bridge.ts'
 import type { Settings } from '../background/index.ts'
+import type { DevToolsState } from '../background/devtools-controller.ts'
 import type { TabAffinityDecision, TabAffinityState } from '../background/tab-affinity.ts'
 import type { ApprovalDecision, ApprovalRequest } from '../security/approval.ts'
 import { parsePageSelection, type PageSelection } from '../selection.ts'
@@ -80,6 +81,12 @@ interface StatusMessage {
   connection?: BridgeConnection
   /** Connection settings a pairing just bound, for an already-open panel to fill in. */
   settings?: { bridgeUrl: string; token: string }
+  pairingOutcome?: { state: 'cancelled' | 'expired' }
+}
+
+interface DevToolsStateMessage {
+  type: 'devtools.state'
+  state: DevToolsState
 }
 
 interface EventMessage {
@@ -130,7 +137,7 @@ interface TaskLocateMessage {
   turn: number
 }
 
-type BackgroundMessage = RpcResultMessage | RespondResultMessage | SettingsResultMessage | StatusMessage | EventMessage | ApprovalRequestMessage | ApprovalResolvedMessage | TabAffinityMessage | TabAffinityRebindResultMessage | SelectionMessage | SessionResumeHintMessage | MediaAttachMessage | TaskLocateMessage
+type BackgroundMessage = RpcResultMessage | RespondResultMessage | SettingsResultMessage | StatusMessage | DevToolsStateMessage | EventMessage | ApprovalRequestMessage | ApprovalResolvedMessage | TabAffinityMessage | TabAffinityRebindResultMessage | SelectionMessage | SessionResumeHintMessage | MediaAttachMessage | TaskLocateMessage
 
 /**
  * One page media element a capsule sent into this conversation.
@@ -193,7 +200,9 @@ export interface PanelApi {
     caps: BridgeCaps | null,
     boundSettings?: { bridgeUrl: string; token: string },
     connection?: BridgeConnection,
+    pairingOutcome?: { state: 'cancelled' | 'expired' },
   ) => void): () => void
+  onDevTools?(callback: (state: DevToolsState) => void): () => void
   onEvent(callback: (frame: ServerFrame) => void): () => void
   onApprovalRequest(callback: (request: ApprovalRequest) => void): () => void
   onApprovalResolved(callback: (id: string) => void): () => void
@@ -244,7 +253,9 @@ export function connectPanel(): PanelApi {
     caps: BridgeCaps | null,
     boundSettings?: { bridgeUrl: string; token: string },
     connection?: BridgeConnection,
+    pairingOutcome?: { state: 'cancelled' | 'expired' },
   ) => void>()
+  const devToolsListeners = new Set<(state: DevToolsState) => void>()
   const eventListeners = new Set<(frame: ServerFrame) => void>()
   const approvalListeners = new Set<(request: ApprovalRequest) => void>()
   const approvalResolvedListeners = new Set<(id: string) => void>()
@@ -298,7 +309,13 @@ export function connectPanel(): PanelApi {
         break
       }
       case 'status':
-        for (const listener of statusListeners) listener(msg.state, msg.caps, msg.settings, msg.connection)
+        for (const listener of statusListeners) {
+          if (msg.pairingOutcome === undefined) listener(msg.state, msg.caps, msg.settings, msg.connection)
+          else listener(msg.state, msg.caps, msg.settings, msg.connection, msg.pairingOutcome)
+        }
+        break
+      case 'devtools.state':
+        for (const listener of devToolsListeners) listener(msg.state)
         break
       case 'event':
         for (const listener of eventListeners) listener(msg.frame)
@@ -492,6 +509,10 @@ export function connectPanel(): PanelApi {
     onStatus(callback) {
       statusListeners.add(callback)
       return () => { statusListeners.delete(callback) }
+    },
+    onDevTools(callback) {
+      devToolsListeners.add(callback)
+      return () => { devToolsListeners.delete(callback) }
     },
     onEvent(callback) {
       eventListeners.add(callback)

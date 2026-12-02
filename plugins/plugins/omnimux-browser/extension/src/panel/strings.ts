@@ -15,6 +15,7 @@ export interface PanelCopy {
     allowOnce: string
     alwaysAllowReads: string
     trustSession: string
+    trustDevToolsSession: string
     readFootnote: string
     actionFootnote: string
   }
@@ -74,6 +75,12 @@ export interface PanelCopy {
     sharingOff: string
     unrestrictedBrowserAccess: string
     unrestrictedBrowserAccessHelp: string
+    devtoolsEnabled: string
+    devtoolsEnabledHelp: string
+    devtoolsWarning: string
+    devtoolsUnsupported: string
+    devtoolsAttached: (tabId?: number) => string
+    devtoolsDetached: string
     language: string
     languageHelp: string
     languageFollowDsh: string
@@ -203,6 +210,7 @@ export interface PanelCopy {
     composerHelp: string
     sendMessage: string
     stopTurn: string
+    continueGeneration: string
     stoppingTurn: string
     addImages: string
     imageUnavailable: string
@@ -240,6 +248,7 @@ export interface PanelCopy {
     selectionAttached: string
     selectionTruncated: string
     removeSelection: string
+    scrollToBottom: string
     /** 任务刻度轨与排队坞文案。 */
     queueDockBadge: (count: number) => string
     queueSteer: string
@@ -261,6 +270,36 @@ export interface PanelCopy {
     taskDoneTitle: string
     taskFailedTitle: string
     taskDoneMessage: (preview: string) => string
+    permissionControl: string
+    permissionMenu: string
+    permissionReadOnly: string
+    permissionWorkspaceWrite: string
+    permissionFullAccess: string
+    permissionAuto: string
+    permissionCustom: string
+    permissionExperimental: string
+    permissionPendingHint: string
+    permissionDefaultHint: (name: string) => string
+    permissionConfirmTitle: (label: string) => string
+    permissionConfirmBody: (label: string, preset: string) => string
+    permissionConfirmAccept: string
+    permissionConfirmCancel: string
+    permissionSwitchFailed: (reason: string) => string
+    permissionUnavailable: string
+    slashMenu: string
+    slashCommands: string
+    slashSkills: string
+    slashLocal: string
+    slashUserOnly: string
+    slashLocalModel: string
+    slashEmpty: string
+    slashProvisional: string
+    unknownCommand: (name: string) => string
+    commandFailed: (reason: string) => string
+    commandSucceeded: string
+    commandProvisional: string
+    commandAttachmentsUnsupported: string
+    dismissNotice: string
   }
   /** Issue #2966 会话栏「自动/手动」模型选择器逐字稿（PM 字典 modelPicker.*） */
   modelPicker: {
@@ -296,8 +335,9 @@ const EN: PanelCopy = {
     allowOnce: 'Allow once',
     alwaysAllowReads: 'Always allow reads',
     trustSession: 'Trust this domain for this session',
-    readFootnote: 'Esc to deny · You can disable automatic reading in Settings at any time',
-    actionFootnote: 'Esc to deny · Temporary trust ends when the side panel closes · Typed content is never shown',
+    trustDevToolsSession: 'Trust developer tools this session',
+    readFootnote: 'Esc to deny; you can disable automatic reading in Settings at any time',
+    actionFootnote: 'Esc to deny; temporary trust ends when the side panel closes; typed content is never shown',
   },
   tool: {
     running: 'Working on page',
@@ -323,6 +363,18 @@ const EN: PanelCopy = {
       browser_reload: 'Reload page',
       browser_get_text: 'Extract text',
       browser_wait: 'Wait for page',
+      browser_screenshot: 'Capture screenshot',
+      browser_clipboard: 'Use clipboard',
+      browser_upload: 'Upload files',
+      browser_devtools_elements: 'Inspect element',
+      browser_devtools_set_element_style: 'Edit element style',
+      browser_devtools_set_element_attribute: 'Edit attribute',
+      browser_console_eval: 'Run page script',
+      browser_console_logs: 'Read console logs',
+      browser_devtools_network: 'Control network capture',
+      browser_devtools_list_requests: 'List network requests',
+      browser_devtools_get_request: 'Inspect request detail',
+      browser_devtools_request_body: 'Read request body',
     },
     overflow: (shown, total) => `${shown.join(' → ')} → ${total - shown.length} more`,
   },
@@ -373,6 +425,12 @@ const EN: PanelCopy = {
     sharingOff: 'Off',
     unrestrictedBrowserAccess: 'Allow unrestricted browser control',
     unrestrictedBrowserAccessHelp: 'Perform actions without confirmation dialogs',
+    devtoolsEnabled: 'Enable Chrome DevTools tools',
+    devtoolsEnabledHelp: 'Off by default. Exposes 9 CDP tools when enabled.',
+    devtoolsWarning: 'High privilege: lets the assistant inspect DOM/CSS, run page JavaScript, and capture network headers/bodies (Chrome shows a debugging bar). Always requires explicit confirmation and is never bypassed by unrestricted access or trusted domains.',
+    devtoolsUnsupported: 'Chrome debugger API is unavailable in this browser build.',
+    devtoolsAttached: (tabId) => tabId === undefined ? 'Debugger attached' : `Debugger attached (tab ${tabId})`,
+    devtoolsDetached: 'Debugger detached',
     language: 'Language',
     languageHelp: 'Panel display language',
     languageFollowDsh: 'Follow DSH Configuration (Auto)',
@@ -499,9 +557,10 @@ const EN: PanelCopy = {
     thinking: 'Thinking',
     connectedPlaceholder: 'Tell me what you want to do on this page…',
     disconnectedPlaceholder: 'Connect to dsh to get started',
-    composerHelp: 'Enter to send · Shift + Enter for a new line',
+    composerHelp: 'Enter to send, Shift + Enter for a new line',
     sendMessage: 'Send message',
     stopTurn: 'Stop generating',
+    continueGeneration: 'Continue generating',
     stoppingTurn: 'Stopping…',
     addImages: 'Add images',
     imageUnavailable: 'This dsh host does not advertise image input',
@@ -538,6 +597,7 @@ const EN: PanelCopy = {
     selectionAttached: 'Selected text',
     selectionTruncated: '(truncated)',
     removeSelection: 'Remove the selected text',
+    scrollToBottom: 'Scroll to latest',
     queueDockBadge: (count) => `${count} queued messages`,
     queueSteer: 'Steer queued message',
     queueSteerUnavailable: 'Steering is available only while the agent is running',
@@ -558,6 +618,38 @@ const EN: PanelCopy = {
     taskDoneTitle: 'Task completed',
     taskFailedTitle: 'Task failed',
     taskDoneMessage: (preview) => preview,
+    permissionControl: 'Permission',
+    permissionMenu: 'Permission presets',
+    permissionReadOnly: 'Read only',
+    permissionWorkspaceWrite: 'Workspace edits',
+    permissionFullAccess: 'Full access',
+    permissionAuto: 'Auto review',
+    permissionCustom: 'Custom',
+    permissionExperimental: 'EXP',
+    permissionPendingHint: 'Applies when the first message creates this chat',
+    permissionDefaultHint: (name) => `New chats start from ${name}`,
+    permissionConfirmTitle: (label) => `Switch to ${label}?`,
+    permissionConfirmBody: (label, preset) => preset === 'danger-full-access'
+      ? `Full access runs file and command operations without asking for approval. Only continue if you trust this conversation (${label}).`
+      : `Auto review is experimental: a separate reviewer judges each risky call. Only continue if you accept that risk (${label}).`,
+    permissionConfirmAccept: 'Switch',
+    permissionConfirmCancel: 'Cancel',
+    permissionSwitchFailed: (reason) => `Could not switch permission preset: ${reason}`,
+    permissionUnavailable: 'This dsh host does not expose permission presets',
+    slashMenu: 'Slash commands',
+    slashCommands: 'Commands',
+    slashSkills: 'Skills',
+    slashLocal: 'This panel',
+    slashUserOnly: 'User only',
+    slashLocalModel: 'Choose the model for the next turn',
+    slashEmpty: 'No matching command or skill',
+    slashProvisional: 'Available once the first message creates this chat',
+    unknownCommand: (name) => `/${name} is not a command or skill, so it was not sent. Start the line with a space to send it as text.`,
+    commandFailed: (reason) => `Command failed: ${reason}`,
+    commandSucceeded: 'Command finished',
+    commandProvisional: 'This command needs a live chat: send a message first',
+    commandAttachmentsUnsupported: 'Slash commands do not accept image or text attachments here.',
+    dismissNotice: 'Dismiss notice',
   },
   modelPicker: {
     triggerAuto: 'Auto',
@@ -606,8 +698,9 @@ const ZH: PanelCopy = {
     allowOnce: '仅允许这一次',
     alwaysAllowReads: '始终允许读取',
     trustSession: '本次会话信任此域',
-    readFootnote: 'Esc 拒绝 · 可随时在设置中关闭自动读取',
-    actionFootnote: 'Esc 拒绝 · 关闭侧栏后临时信任失效 · 输入内容不会显示',
+    trustDevToolsSession: '本次会话允许开发者工具',
+    readFootnote: 'Esc 拒绝，可随时在设置中关闭自动读取',
+    actionFootnote: 'Esc 拒绝，关闭侧栏后临时信任失效，输入内容不会显示',
   },
   tool: {
     running: '正在操作页面',
@@ -633,6 +726,18 @@ const ZH: PanelCopy = {
       browser_reload: '刷新页面',
       browser_get_text: '提取文字',
       browser_wait: '等待页面',
+      browser_screenshot: '截取屏幕',
+      browser_clipboard: '读写剪贴板',
+      browser_upload: '上传本地文件',
+      browser_devtools_elements: '检查页面元素',
+      browser_devtools_set_element_style: '修改元素样式',
+      browser_devtools_set_element_attribute: '读写元素属性',
+      browser_console_eval: '执行页面脚本',
+      browser_console_logs: '读取控制台日志',
+      browser_devtools_network: '控制网络抓包',
+      browser_devtools_list_requests: '查看网络请求',
+      browser_devtools_get_request: '检查请求详情',
+      browser_devtools_request_body: '读取请求正文',
     },
     overflow: (shown, total) => `${shown.join(' → ')} 等${total}个工具`,
   },
@@ -683,6 +788,12 @@ const ZH: PanelCopy = {
     sharingOff: '关闭',
     unrestrictedBrowserAccess: '允许模型完全控制浏览器',
     unrestrictedBrowserAccessHelp: '无需弹窗二次确认即可操作网页与标签页',
+    devtoolsEnabled: '启用浏览器开发者工具',
+    devtoolsEnabledHelp: '默认关闭；手动开启后才会向助手注册 9 项 CDP 调试工具',
+    devtoolsWarning: '高权限提示：开启后模型可检查 DOM 与样式、在页面执行 JS 表达式并捕获网络请求头与响应体（浏览器会显示调试提示栏）；完整控制开关与免确认域名白名单均不放行本组操作。',
+    devtoolsUnsupported: '当前浏览器构建不支持 Chrome debugger 接口。',
+    devtoolsAttached: (tabId) => tabId === undefined ? '调试器已附加' : `调试器已附加（标签页 ${tabId}）`,
+    devtoolsDetached: '调试器未附加',
     language: '界面语言',
     languageHelp: '侧边栏界面显示语言',
     languageFollowDsh: '跟随 DSH 运行时配置（自动）',
@@ -809,9 +920,10 @@ const ZH: PanelCopy = {
     thinking: '正在思考',
     connectedPlaceholder: '告诉我想在这个页面做什么…',
     disconnectedPlaceholder: '连接 dsh 后即可开始',
-    composerHelp: 'Enter 发送 · Shift + Enter 换行',
+    composerHelp: 'Enter 发送，Shift + Enter 换行',
     sendMessage: '发送消息',
     stopTurn: '停止生成',
+    continueGeneration: '继续生成',
     stoppingTurn: '正在停止…',
     addImages: '添加图片',
     imageUnavailable: '当前 dsh 宿主未声明图片输入能力',
@@ -848,6 +960,7 @@ const ZH: PanelCopy = {
     selectionAttached: '选中的网页内容',
     selectionTruncated: '（已截断）',
     removeSelection: '移除选中内容',
+    scrollToBottom: '回到最新消息',
     queueDockBadge: (count) => `${count} 条排队消息`,
     queueSteer: '插话发送',
     queueSteerUnavailable: '仅运行中可插话发送',
@@ -868,6 +981,38 @@ const ZH: PanelCopy = {
     taskDoneTitle: '任务完成',
     taskFailedTitle: '任务未完成',
     taskDoneMessage: (preview) => preview,
+    permissionControl: '权限模式',
+    permissionMenu: '权限预设',
+    permissionReadOnly: '仅可查看',
+    permissionWorkspaceWrite: '工作区可改',
+    permissionFullAccess: '完全权限',
+    permissionAuto: '自动审查',
+    permissionCustom: '自定义',
+    permissionExperimental: 'EXP',
+    permissionPendingHint: '发送首条消息创建会话时生效',
+    permissionDefaultHint: (name) => `新建会话默认：${name}`,
+    permissionConfirmTitle: (label) => `切换到「${label}」？`,
+    permissionConfirmBody: (label, preset) => preset === 'danger-full-access'
+      ? `完全权限（${label}）下文件与命令操作不再逐次请求批准，请仅在你信任当前对话时继续。`
+      : `自动审查（${label}）为实验能力，将由独立审查判断风险调用，请确认接受该风险。`,
+    permissionConfirmAccept: '确认切换',
+    permissionConfirmCancel: '取消',
+    permissionSwitchFailed: (reason) => `切换权限预设失败：${reason}`,
+    permissionUnavailable: '当前 dsh 宿主未启用权限预设',
+    slashMenu: '斜杠菜单',
+    slashCommands: '命令',
+    slashSkills: '技能',
+    slashLocal: '面板内置',
+    slashUserOnly: '仅用户',
+    slashLocalModel: '选择下一轮模型',
+    slashEmpty: '未找到匹配命令',
+    slashProvisional: '发送首条消息创建会话后可用',
+    unknownCommand: (name) => `/${name} 不是可用命令或技能，已阻止发送。如需按普通文本发送，请在行首加一个空格。`,
+    commandFailed: (reason) => `命令执行失败：${reason}`,
+    commandSucceeded: '命令已执行',
+    commandProvisional: '该命令需要先创建会话，请先发送一条消息',
+    commandAttachmentsUnsupported: '斜杠命令不支持附带图片或选中内容，请先移除附件或改为普通消息。',
+    dismissNotice: '关闭提示',
   },
   modelPicker: {
     triggerAuto: '自动',

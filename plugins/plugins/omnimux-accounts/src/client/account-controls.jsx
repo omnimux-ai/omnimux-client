@@ -42,11 +42,12 @@ export function AgentSwitch({ t, checked, disabled = false, onToggle }) {
  *   name: string,
  *   disabled?: boolean,
  *   needsReauth?: boolean,
+ *   onInspect?: () => void,
  *   onReauthorize?: () => void,
  *   onDisconnect: () => void,
  * }} props
  */
-export function AccountMenu({ t, name: _name, disabled = false, needsReauth = false, onReauthorize, onDisconnect }) {
+export function AccountMenu({ t, name: _name, disabled = false, needsReauth = false, onInspect, onReauthorize, onDisconnect }) {
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
@@ -86,6 +87,21 @@ export function AccountMenu({ t, name: _name, disabled = false, needsReauth = fa
       </IconButton>
       {open ? (
         <div data-omnimux-accounts-popover="" role="menu" className="omnimux-accounts-popover">
+          {typeof onInspect === 'function' ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              role="menuitem"
+              className="omnimux-accounts-menuitem"
+              disabled={disabled}
+              onClick={() => {
+                setOpen(false)
+                onInspect()
+              }}
+            >
+              {t('card.inspect')}
+            </Button>
+          ) : null}
           {needsReauth && typeof onReauthorize === 'function' ? (
             <Button
               variant="ghost"

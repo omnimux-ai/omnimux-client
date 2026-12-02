@@ -22,6 +22,20 @@ export function findHumanizeViolations(text: string): string[] {
   return Array.from(new Set(hits))
 }
 
+/**
+ * Lightweight sanitizer for dedicated `x-tweet-writer` responses.
+ * Preserves multi-paragraph line breaks and full length (18-260+ chars) already audited server-side.
+ */
+export function sanitizeDedicatedTweetText(rawText: string): string {
+  if (!rawText || typeof rawText !== 'string') return ''
+  let text = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+  if ((text.startsWith('"') && text.endsWith('"') && text.slice(1, -1).indexOf('"') === -1)
+    || (text.startsWith('“') && text.endsWith('”') && text.slice(1, -1).indexOf('”') === -1)) {
+    text = text.slice(1, -1).trim()
+  }
+  return text
+}
+
 export function sanitizeTweetText(rawText: string, locale: 'zh' | 'en' = 'zh'): string {
   if (!rawText || typeof rawText !== 'string') return ''
 

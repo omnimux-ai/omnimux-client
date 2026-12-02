@@ -707,4 +707,42 @@ describe('DSH 0.2.2-rc.5 batch contract & 0.2.1-rc.3 fallback (#185)', () => {
     assert.ok(Array.isArray(hybridSeen[0].calls))
     assert.equal(hybridSeen[0].calls[0].type, 'tool-call')
   })
+
+  it('prefers omnimuxAccounts seam when available and maps seam errors to PublishError (#541)', async () => {
+    const seamCalls = []
+    let toolCalled = false
+    const channelWithSeam = createHubChannel({
+      tools: {
+        get: () => ({ name: 'omnimux_accounts_list' }),
+        async execute() {
+          toolCalled = true
+          return {}
+        },
+      },
+      getAccountsSeam: () => ({
+        async list(args) {
+          seamCalls.push(args)
+          return { accounts: [{ id: 'seam-1', provider: 'tiktok_direct', platform: 'tiktok' }] }
+        },
+      }),
+    })
+    const res = await channelWithSeam.listAccounts()
+    assert.deepEqual(seamCalls, [{ provider: 'tiktok_direct' }])
+    assert.equal(toolCalled, false, 'omnimuxAccounts seam must bypass omnimux_accounts_list tool execution when present')
+    assert.equal(res.accounts[0].id, 'seam-1')
+
+    const failingChannel = createHubChannel({
+      getAccountsSeam: () => ({
+        async list() {
+          const err = new Error('sign in required')
+          err.code = 'needs-omnimux'
+          throw err
+        },
+      }),
+    })
+    await assert.rejects(
+      () => failingChannel.listAccounts(),
+      (e) => e instanceof PublishError && e.code === 'needs-omnimux',
+    )
+  })
 })

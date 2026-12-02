@@ -35,6 +35,7 @@
       if (method === "install" || method === "uninstall" || method === "pluginInstall" || method === "catalogInstall" || method === "catalogUninstall" || method === "catalogSummon" || method === "expertMarketInstall" || method === "expertMarketDisable") {
         invalidateApiCache("search:");
         invalidateApiCache("plugins:");
+        invalidateApiCache("installedPlugins:");
         invalidateApiCache("experts:");
         invalidateApiCache("connectors:");
         invalidateApiCache("pluginCategories:");

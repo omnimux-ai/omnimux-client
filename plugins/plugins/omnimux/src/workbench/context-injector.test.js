@@ -308,7 +308,7 @@ describe('Workbench Context Injector', () => {
     assert.ok(injected.startsWith(attachedContextText))
     assert.match(injected, /<reference_navigation>/)
     assert.match(injected, /@inspiration\/insp_ad704927\.mp4/)
-    assert.match(injected, /video_breakdown_analyze/)
+    assert.match(injected, /video_analyze/)
   })
 
   it('leaves attached context without a unified reference byte-identical', async () => {

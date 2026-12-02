@@ -32,6 +32,14 @@
       "types": "./src/workbench-stage-store.d.ts",
       "default": "./src/workbench-stage-store.js"
     },
+    "./social-platforms": {
+      "types": "./src/social-platforms.d.ts",
+      "default": "./src/social-platforms.js"
+    },
+    "./social-seat": {
+      "types": "./src/social-seat.d.ts",
+      "default": "./src/social-seat.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [

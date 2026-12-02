@@ -10,6 +10,7 @@
 
 import { sanitizeTweetText } from '../twitter-copilot/sanitizer.ts'
 import { wrapUntrustedContent } from '../../security/untrusted.ts'
+import { isExtensionContextInvalidated } from '../../shared/extension-context.ts'
 
 export type PosterLocale = 'zh' | 'en'
 
@@ -87,7 +88,15 @@ export interface OpinionResult {
 
 function requestCompletion(prompt: OpinionPrompt): Promise<OpinionResult> {
   return new Promise((resolve) => {
+    if (typeof chrome === 'undefined' || chrome === null || isExtensionContextInvalidated()) {
+      resolve({ text: '', error: '插件后台不可用' })
+      return
+    }
     try {
+      if (typeof chrome.runtime?.sendMessage !== 'function') {
+        resolve({ text: '', error: '插件后台不可用' })
+        return
+      }
       chrome.runtime.sendMessage(
         {
           type: 'DSH_TWITTER_COPILOT_GENERATE',
@@ -95,19 +104,23 @@ function requestCompletion(prompt: OpinionPrompt): Promise<OpinionResult> {
           userMessage: prompt.userMessage,
         },
         (response: GenerateResponse | undefined) => {
-          if (chrome.runtime.lastError) {
-            resolve({ text: '', error: chrome.runtime.lastError.message || '插件后台不可用' })
-            return
+          try {
+            if (chrome.runtime?.lastError) {
+              resolve({ text: '', error: chrome.runtime.lastError.message || '插件后台不可用' })
+              return
+            }
+            if (response?.ok === false) {
+              const message = typeof response.message === 'string' && response.message.trim() !== ''
+                ? response.message.trim()
+                : '文本补全服务返回失败'
+              resolve({ text: '', error: message })
+              return
+            }
+            const text = typeof response?.text === 'string' ? response.text : ''
+            resolve({ text, error: text === '' ? '模型没有返回正文' : '' })
+          } catch (error) {
+            resolve({ text: '', error: error instanceof Error ? error.message : String(error) })
           }
-          if (response?.ok === false) {
-            const message = typeof response.message === 'string' && response.message.trim() !== ''
-              ? response.message.trim()
-              : '文本补全服务返回失败'
-            resolve({ text: '', error: message })
-            return
-          }
-          const text = typeof response?.text === 'string' ? response.text : ''
-          resolve({ text, error: text === '' ? '模型没有返回正文' : '' })
         },
       )
     } catch (error) {

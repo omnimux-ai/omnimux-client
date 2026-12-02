@@ -326,4 +326,30 @@ describe('purgeSessionFiles', () => {
       await ctx.fiber.dispose()
     }
   }, 15_000)
+
+  it('waits for archive cleanup before deleting files and restores archive state if cleanup fails', async () => {
+    const root = await makeSessionsRoot()
+    const dir = await makeSession(root, 'workspace-1', SESSION_A)
+    const order: string[] = []
+    const restoreArchive = vi.fn(async () => { order.push('restore') })
+    await expect(purgeSessionFiles({
+      sessionsRoot: root,
+      runningSessionIds: new Set(),
+      acquireOwnership,
+      archiveSession: async () => {
+        order.push('archive')
+        return restoreArchive
+      },
+      waitForArchiveCleanup: async () => {
+        order.push('wait')
+        throw new Error('worktree still locked')
+      },
+    }, SESSION_A)).rejects.toMatchObject({
+      code: 'internal',
+      message: expect.stringContaining('session cleanup failed'),
+    })
+    expect(order).toEqual(['archive', 'wait', 'restore'])
+    expect(restoreArchive).toHaveBeenCalledOnce()
+    expect(await readdir(dir)).toContain('session.jsonl.zstd')
+  })
 })

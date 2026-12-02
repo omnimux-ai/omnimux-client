@@ -32,14 +32,19 @@ import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { BridgeServer, isLoopbackAddress } from './server.ts'
 import { BrowserContextInjector } from './browser-context.ts'
 import { DRAFT_FORMAT_INSTRUCTIONS } from './draft.ts'
-import { createBrowserToolRegistrar } from './tools.ts'
+import { createBrowserToolRegistrar, createBrowserToolCall } from './tools.ts'
+import { DEFAULT_DEVTOOLS_MAX_CHARS, registerBrowserDevTools } from './devtools-tools.ts'
+import { registerScreenshotTool } from './screenshot-tools.ts'
 import {
   BRIDGE_CONFIG_PATH,
   BRIDGE_PATH,
   DEFAULT_SNAPSHOT_MAX_CHARS,
   MIN_SNAPSHOT_MAX_CHARS,
+  type BridgeCaps,
   type BridgeConfig,
   type TextGenerationRequest,
+  type TweetWriterOutcome,
+  type TweetWriterRequest,
 } from './protocol.ts'
 import { createBridgeStatusRoute, createPairingRoutes } from './pairing-routes.ts'
 import {
@@ -54,6 +59,7 @@ import { bindTextSessionModel } from './text-session-model.ts'
 import { withSessionWorkspace } from './session-workspace.ts'
 import { purgeSessionFiles, type SessionPurgeDeps } from './session-purge.ts'
 import { resolveToken } from './token.ts'
+import { authorizeExtensionBridgeRequest, EXTENSION_ORIGIN_RE } from './extension-origin-auth.ts'
 import {
   createRemoteHostApi,
   type BrowserHostConnection,
@@ -78,9 +84,6 @@ const DEFAULT_MAX_INTERACTIVE_ITEMS = 60
 
 /** Default directory backing the browser extension's session group. */
 const DEFAULT_SESSION_WORKSPACE_PATH = dshHomePath('browser-sessions')
-
-/** Durable session storage root written by the JSONL persistence plugin. */
-const SESSIONS_ROOT = dshHomePath('sessions')
 
 /** Default: sessions materialize only on the first message (open-and-close leaves no trace). */
 const DEFAULT_DEFER_SESSION_CREATE = true
@@ -278,6 +281,74 @@ export function browserBridgePrompt(connected: boolean): string {
   return connected ? BROWSER_PROMPT_CONNECTED.text : ''
 }
 
+type TweetWriterHubResult = {
+  taskId?: unknown
+  mode?: unknown
+  lang?: unknown
+  winner?: unknown
+  extractedSpark?: unknown
+  candidateCount?: unknown
+  candidates?: unknown
+  topScore?: unknown
+  similarityScore?: unknown
+}
+
+/**
+ * Resolve and invoke the Hub `tweetWriter` seam per call, mapping typed
+ * OmnimuxError codes into wire-safe {@link TweetWriterOutcome} values.
+ */
+export async function invokeBridgeTweetWriter(
+  ctx: Pick<Context, 'get'>,
+  request: TweetWriterRequest,
+  signal: AbortSignal,
+): Promise<TweetWriterOutcome> {
+  const service = ctx.get('tweetWriter') as {
+    generate?: (input: TweetWriterRequest, options?: { signal?: AbortSignal }) => Promise<TweetWriterHubResult>
+  } | undefined
+  if (typeof service?.generate !== 'function') {
+    return { status: 'unavailable', message: '推文专用服务未挂载' }
+  }
+  try {
+    const out = await service.generate(request, { signal })
+    const winner = typeof out?.winner === 'string' ? out.winner.trim() : ''
+    const taskId = typeof out?.taskId === 'string' && out.taskId.trim() ? out.taskId.trim() : 'xtw_unknown'
+    if (!winner) {
+      return { status: 'failed', code: 'empty-result', message: '推文生成未返回正文' }
+    }
+    const candidateCount = typeof out?.candidateCount === 'number' && Number.isInteger(out.candidateCount) && out.candidateCount >= 0
+      ? out.candidateCount
+      : Array.isArray(out?.candidates) ? out.candidates.length : 1
+    return {
+      status: 'ok',
+      taskId,
+      mode: out?.mode === 'remake' || out?.mode === 'reply' ? out.mode : request.mode,
+      lang: out?.lang === 'zh' || out?.lang === 'en' ? out.lang : request.lang,
+      winner,
+      ...(typeof out?.extractedSpark === 'string' && out.extractedSpark.trim()
+        ? { extractedSpark: out.extractedSpark.trim() }
+        : {}),
+      candidateCount,
+      ...(typeof out?.topScore === 'number' && Number.isFinite(out.topScore) ? { topScore: out.topScore } : {}),
+      ...(typeof out?.similarityScore === 'number' && Number.isFinite(out.similarityScore) ? { similarityScore: out.similarityScore } : {}),
+    }
+  } catch (error: unknown) {
+    const code = isRecord(error) && typeof error.code === 'string' ? error.code : undefined
+    const message = error instanceof Error ? error.message : String(error)
+    if (code === 'needs-omnimux' || code === 'official-credential-required' || code === 'omnimux-unconfigured') {
+      return { status: 'needs-auth', code, message }
+    }
+    if (code === 'official-account-changed' || code === 'official-account-key-mismatch' || code === 'official-credential-unavailable') {
+      return { status: 'needs-auth', code: 'needs-omnimux', message }
+    }
+    if (code === 'quota-exceeded') return { status: 'quota-exceeded', message }
+    if (code === 'tweet-writer-similarity-rejected') return { status: 'similarity-rejected', message }
+    if (code === 'tweet-writer-timeout') return { status: 'timeout', message }
+    if (code === 'cancelled') return { status: 'cancelled' }
+    if (code === 'capability-disabled') return { status: 'unavailable', message }
+    return { status: 'failed', ...(code ? { code } : {}), message }
+  }
+}
+
 /**
  * Mount the bridge: resolve the token, register the upgrade route, the tool
  * set, and an optional system-prompt section, all effect-scoped for HMR.
@@ -394,7 +465,7 @@ function mountBridge(
       // protects both active and idle sessions, including in other processes.
     }
     const deps: SessionPurgeDeps = {
-      sessionsRoot: SESSIONS_ROOT,
+      sessionsRoot: dshHomePath('sessions'),
       runningSessionIds,
       acquireOwnership: async (id) => {
         const persistence = ctx.get('sessionPersistence')
@@ -404,6 +475,17 @@ function mountBridge(
         return persistence.open(id as Parameters<typeof persistence.open>[0], 'write')
       },
       archiveSession: async (id) => {
+        const workspace = await api.call({
+          rpcId: randomUUID(),
+          method: 'workspace.list',
+          payload: {},
+          signal: new AbortController().signal,
+        })
+        if (!workspace.ok) throw new Error(workspace.error.message)
+        if (!isRecord(workspace.value) || !Array.isArray(workspace.value.archivedSessionIds)) {
+          throw new TypeError('workspace.list returned an invalid archive set')
+        }
+        const wasArchived = workspace.value.archivedSessionIds.includes(id)
         const archived = await api.call({
           rpcId: randomUUID(),
           method: 'workspace.archiveSession',
@@ -411,6 +493,27 @@ function mountBridge(
           signal: new AbortController().signal,
         })
         if (!archived.ok) throw new Error(archived.error.message)
+        if (wasArchived) return
+        return async () => {
+          const restored = await api.call({
+            rpcId: randomUUID(),
+            method: 'workspace.unarchiveSession',
+            payload: { sessionId: id },
+            signal: new AbortController().signal,
+          })
+          if (!restored.ok) throw new Error(restored.error.message)
+        }
+      },
+      waitForArchiveCleanup: async (id) => {
+        const worktrees = ctx.get('worktrees' as never) as {
+          cleanupOf?: (sessionId: string, revision: number | null) => Promise<{ status?: string; revision?: number } | null | undefined>
+        } | undefined
+        if (typeof worktrees?.cleanupOf !== 'function') return
+        const pending = await worktrees.cleanupOf(id, null)
+        const cleanup = pending?.status === 'scheduled' && pending.revision !== undefined
+          ? await worktrees.cleanupOf(id, pending.revision)
+          : pending
+        if (cleanup?.status === 'failed') throw new Error('worktree cleanup failed')
       },
     }
     await purgeSessionFiles(deps, sessionId)
@@ -456,6 +559,7 @@ function mountBridge(
       maxInteractiveItems: resolved.maxInteractiveItems,
       locale: hostLocale,
       imageAssetSave: true,
+      tweetWriter: true,
     },
     injectBrowserSnapshot: (sessionId, snapshot) => { browserContext.inject(sessionId, snapshot) },
     purgeSession,
@@ -475,6 +579,7 @@ function mountBridge(
       if (typeof service?.execute !== 'function') throw new Error('Text completion service unavailable')
       return service.execute(request)
     },
+    tweetWriter: (request, { signal }) => invokeBridgeTweetWriter(ctx, request, signal),
     evaluateDecision: async (args, { signal }) => {
       const decisions = ctx.get('decisions') as { evaluate?: AutoModelEvaluate } | undefined
       if (typeof decisions?.evaluate !== 'function') throw new Error('Decision service unavailable')
@@ -483,6 +588,16 @@ function mountBridge(
     appendCopilotLog: (entry) => appendCopilotLog(entry),
     setModelMode,
   })
+
+  const bridgeStartedAt = Date.now()
+
+  ctx.effect(
+    () => ctx.on('webserver/authorize', (request, policy) => authorizeExtensionBridgeRequest(request, policy, {
+      port: () => ctx.webServer.port,
+      isLoopback: isLoopbackAddress,
+    }), { prepend: true }),
+    'bridge-browser: extension origin authorization',
+  )
 
   const route: WebUpgradeRoute & { auth: 'anonymous' } = {
     path: BRIDGE_PATH,
@@ -502,13 +617,21 @@ function mountBridge(
     path: BRIDGE_CONFIG_PATH,
     auth: 'anonymous',
     handler: (req, res) => {
+      const rawOrigin = req.headers.origin
+      const extOrigin = typeof rawOrigin === 'string' && EXTENSION_ORIGIN_RE.test(rawOrigin.trim())
+        ? rawOrigin.trim()
+        : undefined
       res.writeHead(200, {
         'content-type': 'application/json',
-        'access-control-allow-origin': '*',
-        'access-control-allow-methods': 'GET, OPTIONS',
-        'access-control-allow-headers': '*',
-        'access-control-allow-private-network': 'true',
+        'vary': 'Origin',
         'cache-control': 'no-store, no-cache, must-revalidate',
+        ...(extOrigin !== undefined
+          ? {
+              'access-control-allow-origin': extOrigin,
+              'access-control-allow-methods': 'GET, OPTIONS',
+              'access-control-allow-headers': 'content-type',
+            }
+          : {}),
       })
       if (req.method === 'OPTIONS') {
         res.end()
@@ -517,6 +640,8 @@ function mountBridge(
       res.end(JSON.stringify({
         ...bridgeInstanceIdentity(),
         wsUrl: `ws://127.0.0.1:${ctx.webServer.port}${BRIDGE_PATH}`,
+        pid: process.pid,
+        startedAt: bridgeStartedAt,
         locale: getDshHostLocale(),
         modelGroups: loadSubscriptionModelGroups(),
       } satisfies BridgeConfig))
@@ -581,7 +706,61 @@ function mountBridge(
   const syncBrowserTools = (connected: boolean): void => { browserTools.sync(connected) }
   const stopBrowserToolSync = server.onConnectionChange(syncBrowserTools)
   syncBrowserTools(server.hasConnection())
+
+  let screenshotDisposer: (() => void) | null = null
+  const syncScreenshotTool = (caps: BridgeCaps | undefined): void => {
+    const enabled = server.hasConnection() && caps?.screenshot === true
+    if (!enabled) {
+      if (screenshotDisposer !== null) {
+        screenshotDisposer()
+        screenshotDisposer = null
+      }
+      return
+    }
+    if (screenshotDisposer === null) {
+      screenshotDisposer = registerScreenshotTool(ctx, server, {
+        toolTimeoutMs: resolved.toolTimeoutMs,
+      })
+    }
+  }
+  const stopScreenshotSync = server.onCapsChange(syncScreenshotTool)
+  syncScreenshotTool(server.clientCaps())
+
+  let devToolsDisposers: Map<string, () => void> | null = null
+  const disposeDevTools = (): void => {
+    if (devToolsDisposers === null) return
+    for (const dispose of devToolsDisposers.values()) dispose()
+    devToolsDisposers.clear()
+    devToolsDisposers = null
+  }
+  const syncDevTools = (caps: BridgeCaps | undefined): void => {
+    const enabled = server.hasConnection() && caps?.devTools === true
+    if (!enabled) {
+      disposeDevTools()
+      return
+    }
+    if (devToolsDisposers === null) {
+      devToolsDisposers = registerBrowserDevTools(
+        ctx,
+        createBrowserToolCall(server, resolved.toolTimeoutMs),
+        {
+          toolTimeoutMs: resolved.toolTimeoutMs,
+          devToolsMaxChars: DEFAULT_DEVTOOLS_MAX_CHARS,
+        },
+      )
+    }
+  }
+  const stopDevToolsSync = server.onCapsChange(syncDevTools)
+  syncDevTools(server.clientCaps())
+
   ctx.effect(() => () => {
+    stopDevToolsSync()
+    disposeDevTools()
+    stopScreenshotSync()
+    if (screenshotDisposer !== null) {
+      screenshotDisposer()
+      screenshotDisposer = null
+    }
     stopBrowserToolSync()
     browserTools.dispose()
   }, 'bridge-browser: browser tools')

@@ -50,7 +50,7 @@ export const STYLES = `
   flex-direction: column;
   gap: 12px;
   padding: 0 20px 24px;
-  color: var(--dsw-alias-label-primary, var(--dsw-text-primary, inherit));
+  color: var(--dsw-alias-label-primary, inherit);
 }
 .omnimux-accounts-root *,
 .omnimux-accounts-root *::before,
@@ -84,7 +84,7 @@ export const STYLES = `
   padding: 12px 16px !important;
   border: 1px solid var(--dsw-alias-border-l2) !important;
   border-radius: 12px !important;
-  background: var(--dsw-alias-bg-secondary, var(--dsw-alias-bg-layer-1, rgba(128,128,128,0.04))) !important;
+  background: var(--dsw-alias-bg-layer-1, rgba(128,128,128,0.04)) !important;
   color: inherit !important;
   font: inherit !important;
   text-align: left !important;
@@ -99,7 +99,7 @@ export const STYLES = `
 }
 .omnimux-accounts-stat:hover {
   background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.12)) !important;
-  border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-hover, rgba(255,255,255,0.22))) !important;
+  border-color: var(--dsw-alias-border-l3, rgba(255,255,255,0.22)) !important;
 }
 .omnimux-accounts-stat:active {
   transform: scale(var(--omnimux-motion-press-scale-subtle, 0.985)) !important;
@@ -190,9 +190,9 @@ export const STYLES = `
   max-width: 240px;
   height: 32px;
   padding: 0 12px;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.12));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.12));
   border-radius: 8px;
-  background: var(--dsw-alias-bg-secondary, rgba(255,255,255,0.04));
+  background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.04));
   color: inherit;
   font: inherit;
   font-size: 13px;
@@ -201,14 +201,14 @@ export const STYLES = `
               box-shadow var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 .omnimux-accounts-search:hover {
-  border-color: var(--dsw-alias-border-hover, rgba(255,255,255,0.22));
+  border-color: var(--dsw-alias-border-l3, rgba(255,255,255,0.22));
   background: var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,0.07));
 }
 .omnimux-accounts-search:focus {
   outline: none;
   border-color: var(--dsw-alias-brand-primary, #3b82f6);
   box-shadow: 0 0 0 2px var(--dsw-alias-state-business-tertiary, rgba(59,130,246,0.22));
-  background: var(--dsw-alias-bg-secondary, rgba(255,255,255,0.06));
+  background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.06));
 }
 .omnimux-accounts-search::placeholder {
   color: var(--dsw-alias-label-tertiary, rgba(255,255,255,0.38));
@@ -226,9 +226,9 @@ export const STYLES = `
   gap: 8px;
   height: 32px;
   padding: 0 10px 0 12px;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.12));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.12));
   border-radius: 8px;
-  background-color: var(--dsw-alias-bg-secondary, rgba(255,255,255,0.04));
+  background-color: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.04));
   color: var(--dsw-alias-label-primary, inherit);
   font: inherit;
   font-size: 13px;
@@ -241,7 +241,7 @@ export const STYLES = `
 }
 .omnimux-accounts-dropdown-trigger:not(:disabled):hover {
   background-color: var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,0.08));
-  border-color: var(--dsw-alias-border-hover, rgba(255,255,255,0.22));
+  border-color: var(--dsw-alias-border-l3, rgba(255,255,255,0.22));
 }
 .omnimux-accounts-dropdown-trigger--open {
   background-color: var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,0.08));
@@ -283,7 +283,7 @@ export const STYLES = `
   flex-direction: column;
   gap: 2px;
   padding: 5px;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.14));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.14));
   border-radius: 10px;
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-base));
   box-shadow: 0 10px 28px var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, 0.5)), 0 2px 8px var(--dsw-alias-bg-mask-1, rgba(0, 0, 0, 0.3));
@@ -347,9 +347,9 @@ export const STYLES = `
   flex-shrink: 0;
   height: 32px;
   padding: 0 28px 0 12px;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.12));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.12));
   border-radius: 8px;
-  background-color: var(--dsw-alias-bg-secondary, rgba(255,255,255,0.04));
+  background-color: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.04));
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='rgba(255,255,255,0.45)' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 8px center;
@@ -363,7 +363,7 @@ export const STYLES = `
 }
 .omnimux-accounts-select:hover {
   background-color: var(--dsw-alias-interactive-bg-hover, rgba(255,255,255,0.08));
-  border-color: var(--dsw-alias-border-hover, rgba(255,255,255,0.22));
+  border-color: var(--dsw-alias-border-l3, rgba(255,255,255,0.22));
 }
 .omnimux-accounts-select:focus {
   outline: none;
@@ -371,7 +371,7 @@ export const STYLES = `
   box-shadow: 0 0 0 2px var(--dsw-alias-state-business-tertiary, rgba(59,130,246,0.22));
 }
 .omnimux-accounts-select option {
-  background-color: var(--dsw-alias-bg-elevated, #1a1a1c);
+  background-color: var(--dsw-alias-bg-layer-2, #1a1a1c);
   color: var(--dsw-alias-label-primary, #ededed);
 }
 .omnimux-accounts-select:disabled { cursor: default; opacity: 0.5; }
@@ -390,9 +390,9 @@ export const STYLES = `
   gap: 12px;
   min-height: 168px;
   padding: 16px;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.08));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.08));
   border-radius: 12px;
-  background: var(--dsw-alias-bg-secondary, rgba(255,255,255,0.04));
+  background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.04));
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
               border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
               transform var(--omnimux-motion-dur-press, 90ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
@@ -511,10 +511,10 @@ export const STYLES = `
   background: var(--dsw-alias-state-success-primary, #4caf7d);
 }
 .omnimux-accounts-dot--expiring {
-  background: var(--dsw-alias-state-warning-primary, #d9a13b);
+  background: var(--dsw-alias-state-warn-primary, #d9a13b);
 }
 .omnimux-accounts-dot--needsAttention {
-  background: var(--dsw-alias-state-warn-primary, var(--dsw-alias-state-warning-primary, #b45309));
+  background: var(--dsw-alias-state-warn-primary, #b45309);
 }
 .omnimux-accounts-dot--platforms {
   background: var(--dsw-alias-brand-primary, #4c8dff);
@@ -533,7 +533,7 @@ export const STYLES = `
   font-size: 12px;
   line-height: 18px;
 }
-.omnimux-accounts-status--expiring { color: var(--dsw-alias-state-warning-primary, #d9a13b); }
+.omnimux-accounts-status--expiring { color: var(--dsw-alias-state-warn-primary, #d9a13b); }
 .omnimux-accounts-status--expired,
 .omnimux-accounts-status--error { color: var(--dsw-alias-state-error-primary, #e06c75); }
 .omnimux-accounts-expiry {
@@ -570,7 +570,10 @@ export const STYLES = `
 }
 .omnimux-accounts-stage .omnimux-accounts-switch,
 .omnimux-accounts-stage .omnimux-accounts-switch:hover,
-.omnimux-accounts-stage .omnimux-accounts-switch:active {
+.omnimux-accounts-stage .omnimux-accounts-switch:active,
+.omnimux-accounts-drawer-body .omnimux-accounts-switch,
+.omnimux-accounts-drawer-body .omnimux-accounts-switch:hover,
+.omnimux-accounts-drawer-body .omnimux-accounts-switch:active {
   position: relative;
   width: 36px;
   min-width: 36px;
@@ -586,10 +589,13 @@ export const STYLES = `
   overflow: visible;
 }
 .omnimux-accounts-stage .omnimux-accounts-switch[aria-checked="true"],
-.omnimux-accounts-stage .omnimux-accounts-switch[aria-checked="true"]:hover {
+.omnimux-accounts-stage .omnimux-accounts-switch[aria-checked="true"]:hover,
+.omnimux-accounts-drawer-body .omnimux-accounts-switch[aria-checked="true"],
+.omnimux-accounts-drawer-body .omnimux-accounts-switch[aria-checked="true"]:hover {
   background: var(--dsw-alias-state-success-primary, #4caf7d);
 }
-.omnimux-accounts-stage .omnimux-accounts-switch:disabled { cursor: default; opacity: 0.5; }
+.omnimux-accounts-stage .omnimux-accounts-switch:disabled,
+.omnimux-accounts-drawer-body .omnimux-accounts-switch:disabled { cursor: default; opacity: 0.5; }
 .omnimux-accounts-switch-knob {
   position: absolute;
   top: 2px;
@@ -601,7 +607,8 @@ export const STYLES = `
   transition: transform var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-spatial, cubic-bezier(0.32, 0.72, 0, 1));
   pointer-events: none;
 }
-.omnimux-accounts-stage .omnimux-accounts-switch[aria-checked="true"] .omnimux-accounts-switch-knob {
+.omnimux-accounts-stage .omnimux-accounts-switch[aria-checked="true"] .omnimux-accounts-switch-knob,
+.omnimux-accounts-drawer-body .omnimux-accounts-switch[aria-checked="true"] .omnimux-accounts-switch-knob {
   transform: translateX(16px);
 }
 .omnimux-accounts-switch-label {
@@ -621,7 +628,7 @@ export const STYLES = `
   width: 26px;
   height: 26px;
   padding: 0;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.16));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.16));
   border-radius: 8px;
   background: transparent;
   color: inherit;
@@ -649,9 +656,9 @@ export const STYLES = `
   flex-direction: column;
   gap: 2px;
   padding: 6px;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.16));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.16));
   border-radius: 10px;
-  background: var(--dsw-alias-bg-primary, var(--dsw-bg, #16181d));
+  background: var(--dsw-alias-bg-base, #16181d);
   box-shadow: 0 8px 24px var(--dsw-alias-bg-mask-1, rgba(0,0,0,0.35));
   animation: omnimux-accounts-menu-pop var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
@@ -698,7 +705,7 @@ export const STYLES = `
 .omnimux-accounts-btn {
   flex: 0 0 auto;
   padding: 4px 10px;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.16));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.16));
   border-radius: 8px;
   background: transparent;
   color: inherit;
@@ -726,7 +733,7 @@ export const STYLES = `
 }
 .omnimux-accounts-skeleton-card {
   height: 168px;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.08));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.08));
   border-radius: 12px;
   background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.08));
   animation: omnimux-accounts-pulse 1.2s ease-in-out infinite;
@@ -737,7 +744,7 @@ export const STYLES = `
   align-items: center;
   gap: 12px;
   padding: 48px 16px;
-  border: 1px dashed var(--dsw-alias-border, rgba(255,255,255,0.16));
+  border: 1px dashed var(--dsw-alias-border-l2, rgba(255,255,255,0.16));
   border-radius: 12px;
 }
 .omnimux-accounts-empty-text {
@@ -779,7 +786,7 @@ export const STYLES = `
 /* ---------- table view + bulk bar (T05 wiring; styles land now) ---------- */
 .omnimux-accounts-tablewrap {
   overflow: auto;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.08));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.08));
   border-radius: 12px;
 }
 .omnimux-accounts-table {
@@ -792,16 +799,16 @@ export const STYLES = `
   top: 0;
   z-index: 1;
   padding: 8px 12px;
-  background: var(--dsw-alias-bg-primary, var(--dsw-bg, #16181d));
+  background: var(--dsw-alias-bg-base, #16181d);
   text-align: left;
   font-weight: 600;
   font-size: 12px;
   color: var(--dsw-alias-label-secondary, rgba(255,255,255,0.72));
-  border-bottom: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.12));
+  border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.12));
 }
 .omnimux-accounts-table td {
   padding: 8px 12px;
-  border-bottom: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.06));
+  border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.06));
   vertical-align: middle;
   white-space: nowrap;
   transition: background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
@@ -870,9 +877,9 @@ export const STYLES = `
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.16));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.16));
   border-radius: 10px;
-  background: var(--dsw-alias-bg-primary, var(--dsw-bg, #16181d));
+  background: var(--dsw-alias-bg-base, #16181d);
   box-shadow: 0 -4px 16px var(--dsw-alias-bg-mask-1, rgba(0,0,0,0.25));
   animation: omnimux-accounts-bulk-enter var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-spatial, cubic-bezier(0.32, 0.72, 0, 1)) forwards;
 }
@@ -931,9 +938,9 @@ export const STYLES = `
   overflow: auto;
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.16));
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.16));
   border-radius: 12px;
-  background: var(--dsw-alias-bg-primary, var(--dsw-bg, #16181d));
+  background: var(--dsw-alias-bg-base, #16181d);
   box-shadow: 0 16px 48px var(--dsw-alias-bg-mask-1, rgba(0,0,0,0.45));
   animation: omnimux-accounts-dialog-enter var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
@@ -942,7 +949,7 @@ export const STYLES = `
   align-items: center;
   gap: 12px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--dsw-alias-border, rgba(255,255,255,0.08));
+  border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.08));
 }
 .omnimux-accounts-modal-title {
   margin: 0;
@@ -999,6 +1006,12 @@ export const STYLES = `
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
+.omnimux-accounts-platform-grid--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.omnimux-accounts-platform-grid--double {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .omnimux-accounts-platform-btn {
   position: relative;
   display: flex;
@@ -1011,7 +1024,7 @@ export const STYLES = `
   padding: 12px 12px;
   border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.12));
   border-radius: 12px;
-  background: var(--dsw-alias-bg-secondary, rgba(255,255,255,0.04));
+  background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.04));
   color: inherit;
   cursor: pointer;
   text-align: left;
@@ -1024,7 +1037,7 @@ export const STYLES = `
 }
 .omnimux-accounts-platform-btn:not(:disabled):hover {
   background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.12));
-  border-color: var(--dsw-alias-border-hover, rgba(255,255,255,0.22));
+  border-color: var(--dsw-alias-border-l3, rgba(255,255,255,0.22));
   transform: translateY(-1px);
 }
 .omnimux-accounts-platform-btn:active {
@@ -1040,14 +1053,14 @@ export const STYLES = `
 }
 .omnimux-accounts-platform-btn--coming:hover {
   transform: none;
-  background: var(--dsw-alias-bg-secondary, rgba(255,255,255,0.04));
+  background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.04));
   border-color: var(--dsw-alias-border-l2, rgba(255,255,255,0.12));
 }
 .omnimux-accounts-coming-section {
   margin-top: 14px;
 }
 .omnimux-accounts-coming-strip {
-  background: var(--dsw-alias-bg-secondary, rgba(255,255,255,0.03));
+  background: var(--dsw-alias-bg-layer-1, rgba(255,255,255,0.03));
   border: 1px dashed var(--dsw-alias-border-l2, rgba(255,255,255,0.12));
   border-radius: 12px;
   padding: 10px 14px;
@@ -1098,7 +1111,7 @@ export const STYLES = `
   overflow: hidden;
 }
 .omnimux-accounts-brand-icon--tiktok {
-  background: var(--dsw-platform-tiktok, #000000);
+  background: var(--omnimux-brand-tiktok, #000000);
   border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.14));
   color: var(--dsw-alias-label-on-color, #ffffff);
 }
@@ -1107,17 +1120,17 @@ export const STYLES = `
   color: var(--dsw-alias-label-on-color, #ffffff);
 }
 .omnimux-accounts-brand-icon--youtube {
-  background: var(--dsw-platform-youtube, #ff0000);
-  color: var(--dsw-alias-label-on-color, #ffffff);
+  background: var(--dsw-static-red-600);
+  color: var(--dsw-alias-label-on-color);
 }
 .omnimux-accounts-brand-icon--x {
-  background: var(--dsw-platform-x, #111111);
-  border: 1px solid var(--dsw-alias-border-l2, rgba(255,255,255,0.14));
-  color: var(--dsw-alias-label-on-color, #ffffff);
+  background: var(--dsw-static-neutral-900);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-on-color);
 }
 .omnimux-accounts-brand-icon--facebook {
-  background: var(--dsw-platform-facebook, #1877f2);
-  color: var(--dsw-alias-label-on-color, #ffffff);
+  background: var(--dsw-static-blue-600);
+  color: var(--dsw-alias-label-on-color);
 }
 .omnimux-accounts-platform-info {
   flex: 1 1 auto;
@@ -1203,7 +1216,7 @@ export const STYLES = `
   gap: 12px;
   width: 100%;
   padding-top: 12px;
-  border-top: 1px dashed var(--dsw-alias-border, rgba(255,255,255,0.16));
+  border-top: 1px dashed var(--dsw-alias-border-l2, rgba(255,255,255,0.16));
 }
 .omnimux-accounts-empty-group {
   display: flex;
@@ -1221,6 +1234,119 @@ export const STYLES = `
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+
+/* ---------- unified hub seat bar, provider notice & inspector drawer ---------- */
+.omnimux-accounts-seatbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+.omnimux-accounts-seatbar-rate {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-accounts-provider-warn {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-warn-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+.omnimux-accounts-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.omnimux-accounts-drawer-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.omnimux-accounts-drawer-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.omnimux-accounts-drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.omnimux-accounts-drawer-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--dsw-alias-label-primary);
+}
+.omnimux-accounts-drawer-kv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.omnimux-accounts-drawer-label {
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-accounts-drawer-val {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+.omnimux-accounts-drawer-seatbox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+.omnimux-accounts-drawer-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-accounts-drawer-actions,
+.omnimux-accounts-drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.omnimux-accounts-drawer-groupform {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.omnimux-accounts-drawer-groupform > :first-child {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.omnimux-accounts-renew-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
 }
 
 /* ---------- focus visibility (keyboard only) ---------- */
@@ -1247,6 +1373,7 @@ export const STYLES = `
   .omnimux-accounts-select,
   .omnimux-accounts-card,
   .omnimux-accounts-stage .omnimux-accounts-switch,
+  .omnimux-accounts-drawer-body .omnimux-accounts-switch,
   .omnimux-accounts-switch-knob,
   .omnimux-accounts-more,
   .omnimux-accounts-menuitem,

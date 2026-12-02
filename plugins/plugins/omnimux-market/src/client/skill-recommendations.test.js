@@ -18,8 +18,8 @@ test('shipped configuration covers every recommended skill and validates clean',
   assert.ok(config.homeRecommendations.length > 0)
   const home = SkillShelf.plazaDiscoverySections()
   assert.deepEqual(ids(home.featured), config.homeRecommendations)
-  // 货架本地卡片 = 全部 36 款 Skill（套件仅归属「套件」分类），再扣掉首页精选。
-  assert.equal(config.featuredSkills.length, 36)
+  // 货架本地卡片 = 全部 37 款 Skill（套件仅归属「套件」分类），再扣掉首页精选。
+  assert.equal(config.featuredSkills.length, 37)
   assert.equal(home.regular.length, catalog.items.filter(item => item.kind === 'skill' && item.recommended === true).length - config.homeRecommendations.length)
   // 全部 home 推荐都是 featuredSkills 的子集
   for (const id of config.homeRecommendations) assert.ok(config.featuredSkills.includes(id), `${id} must be in featuredSkills`)
@@ -115,7 +115,7 @@ test('real workshop renders shelf sections and every recommended skill on Featur
   const ui = workshop({ 14: 'ready' })
   const sections = nodes(ui.render(), node => node.props.className === 'featured-section').length
   assert.ok(sections >= 1, 'home must render at least one featured section')
-  // 「全部」严格守恒展示全量 36 款垂直精品 Skill（5 热门 + 5 新品 + 26 探索更多）
+  // 「全部」严格守恒展示全量 37 款垂直精品 Skill（5 热门 + 5 新品 + 27 探索更多）
   assert.equal(
     nodes(ui.render(), node => String(node.props.className || '').includes('featured-card')).length,
     catalog.items.filter(item => item.kind === 'skill' && item.recommended === true).length)

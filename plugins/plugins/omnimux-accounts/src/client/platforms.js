@@ -1,39 +1,27 @@
 /**
- * Platform registry for the Accounts app. The list is a frontend constant for
- * now (design §7 待明确): when the site grows a platform-directory endpoint this
- * is the single point to swap. Official brand colors go through
- * `var(--dsw-platform-*, #hex)` so the theme can override them; the
- * neutral entries stay on dsw alias tokens.
- *
- * tone:
- *   solid  — dark brand color as the chip background, white label (TikTok / X)
- *   accent — brand color as the label on a 16% color-mix background
+ * Platform registry for the Accounts app. Metadata and alias normalization come
+ * directly from `dsh-ui-kit/social-platforms` (zero `--dsw-platform-*` debt).
  */
+import { getPlatformMeta, normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 
 export const SUPPORTED_PLATFORMS = Object.freeze(['tiktok'])
 
 export const COMING_PLATFORMS = Object.freeze(['instagram', 'youtube', 'x', 'facebook'])
 
-/** @typedef {{ id: string, color: string, tone: 'solid' | 'accent', coming: boolean }} PlatformInfo */
+export { normalizePlatformId }
 
-const NEUTRAL_COLOR = 'var(--dsw-alias-label-secondary, rgba(255,255,255,0.72))'
-
-/** @type {Record<string, PlatformInfo>} */
-const REGISTRY = {
-  tiktok: { id: 'tiktok', color: 'var(--dsw-platform-tiktok, #2C2C2A)', tone: 'solid', coming: false },
-  instagram: { id: 'instagram', color: 'var(--dsw-platform-instagram, #E1306C)', tone: 'accent', coming: true },
-  youtube: { id: 'youtube', color: 'var(--dsw-platform-youtube, #FF0000)', tone: 'accent', coming: true },
-  x: { id: 'x', color: 'var(--dsw-platform-x, #2C2C2A)', tone: 'solid', coming: true },
-  facebook: { id: 'facebook', color: NEUTRAL_COLOR, tone: 'accent', coming: true },
-}
+/** @typedef {{ id: string, label?: string, color: string, tone: 'solid' | 'accent', coming: boolean }} PlatformInfo */
 
 /**
- * Registry lookup with a neutral fallback for platforms the site may return
- * but the registry does not know yet.
+ * Registry lookup with alias normalization (`twitter -> x`) and neutral fallback.
  * @param {unknown} platform
  * @returns {PlatformInfo}
  */
 export function platformInfo(platform) {
-  const id = typeof platform === 'string' ? platform.trim().toLowerCase() : ''
-  return REGISTRY[id] ?? { id: id || 'unknown', color: NEUTRAL_COLOR, tone: 'accent', coming: false }
+  const id = normalizePlatformId(platform)
+  const meta = getPlatformMeta(id || platform)
+  return {
+    ...meta,
+    coming: COMING_PLATFORMS.includes(/** @type {any} */ (meta.id)),
+  }
 }

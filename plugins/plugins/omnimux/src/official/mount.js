@@ -1,6 +1,6 @@
 import { assertCapabilityEnabled, isToolEnabled } from '../gate/guard.js'
 import { OmnimuxError } from '../media/errors.js'
-import { connectAccount, disconnectAccount, listAccounts } from './accounts.js'
+import { connectAccount, disconnectAccount, getSeats, listAccounts } from './accounts.js'
 import {
   getDailyMetrics,
   getBestTimeToPost,
@@ -211,6 +211,10 @@ export function mountOfficial(ctx, deps) {
         list: (args) => {
           assertCapabilityEnabled(gate, 'omnimux_accounts_list', 'tool')
           return listAccounts(client, args ?? {})
+        },
+        seats: () => {
+          assertCapabilityEnabled(gate, 'omnimux_accounts_list', 'tool')
+          return getSeats(client)
         },
       })
     }

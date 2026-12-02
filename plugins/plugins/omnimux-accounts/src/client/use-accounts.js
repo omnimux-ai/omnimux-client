@@ -1,8 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { disconnectAccount, listAccounts, patchAccount } from './api.js'
+import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import { extractSocialSeatError, pickAccountSeat, pickSeatsSummary } from 'dsh-ui-kit/social-seat'
+import {
+  DEFAULT_PROVIDER,
+  disconnectAccount,
+  getSeats,
+  listAccounts,
+  listAllAccounts,
+  normalizeRow,
+  patchAccount,
+  renewAccountSeat,
+} from './api.js'
+import { accountKey } from './view.js'
 
 /** Connect-flow poll interval (ms). */
 const WATCH_POLL_MS = 5000
+
+/**
+ * Resolve default upstream provider for single-platform connect/reauth polling.
+ * @param {unknown} platform
+ * @param {unknown} [explicitProvider]
+ */
+function providerForConnect(platform, explicitProvider) {
+  const raw = typeof explicitProvider === 'string' ? explicitProvider.trim() : ''
+  if (raw) return raw
+  const normalized = normalizePlatformId(platform)
+  if (normalized === 'tiktok' || normalized === '') return DEFAULT_PROVIDER
+  return 'zernio'
+}
 
 /**
  * Snapshot account rows keyed by id so connect/reauth polling can detect new
@@ -34,7 +59,7 @@ export function snapshotConnectBaseline(rows) {
  * @returns {{ detected: boolean, row: Record<string, unknown> | null }}
  */
 export function findConnectedChange(platform, rows, baselineById, baselineCount, targetAccountId = '') {
-  const key = String(platform || '').toLowerCase()
+  const key = normalizePlatformId(platform) || String(platform || '').toLowerCase()
   const targetKey = String(targetAccountId || '')
   /** @type {Record<string, unknown> | null} */
   let fresh = null
@@ -42,7 +67,7 @@ export function findConnectedChange(platform, rows, baselineById, baselineCount,
   let reauthed = null
   let count = 0
   for (const row of Array.isArray(rows) ? rows : []) {
-    const rowPlatform = String(row.platform || '').toLowerCase()
+    const rowPlatform = normalizePlatformId(row.platform) || String(row.platform || '').toLowerCase()
     if (key === '' ? false : rowPlatform === key) count += 1
     const id = String(row.id)
     if (targetKey !== '' && id !== targetKey) continue
@@ -75,41 +100,36 @@ export function findConnectedChange(platform, rows, baselineById, baselineCount,
 }
 
 /**
- * Session-lived list cache. Closing the first-level page used to unmount the
- * overlay (`return null`) and throw this hook away, so every sidebar click
- * restarted at `loading` and re-fetched. The page now stays mounted after the
- * first open; this module cache is the second net if the overlay itself is
- * remounted (slot rebuild / HMR).
- * @type {{ phase: 'loading' | 'ready' | 'need-login', accounts: Array<Record<string, unknown>> }}
- */
-const sessionCache = { phase: 'loading', accounts: [] }
-
-/**
- * Data hook for the Accounts app. Owns loading, the 401 → need-login phase
- * transition, optimistic metadata patches with rollback, disconnects, and
- * the connect-flow poller.
- * @returns {{
+ * Session-lived cache preserving list/seats state across tab keeps-alive or HMR.
+ * @type {{
  *   phase: 'loading' | 'ready' | 'need-login',
  *   accounts: Array<Record<string, unknown>>,
- *   error: string,
- *   busy: string,
- *   refresh: () => Promise<boolean>,
- *   watchConnect: (platform: string, onChange: (row: Record<string, unknown> | null) => void) => () => void,
- *   verifyConnect: (platform: string, baselineById: ReturnType<typeof snapshotConnectBaseline>, baselineCount: number) => Promise<{ ok: boolean, detected: boolean, row: Record<string, unknown> | null, status?: number }>,
- *   patch: (id: string, body: { group?: string | null, agent_usable?: boolean }) => Promise<boolean>,
- *   disconnect: (id: string) => Promise<boolean>,
+ *   seats: import('dsh-ui-kit/social-seat').SeatsSummaryView | null,
+ *   providerErrors: Array<{ provider: string, status: number, error: string }>,
  * }}
+ */
+const sessionCache = { phase: 'loading', accounts: [], seats: null, providerErrors: [] }
+
+/**
+ * Data hook for the Unified Accounts Hub. Owns multi-provider account loading,
+ * non-fatal seats billing loading, 401 → need-login transitions, optimistic patches
+ * with rollback, sync-locked disconnects and UI-Only seat renewals.
  */
 export function useAccounts() {
   const [phase, setPhase] = useState(sessionCache.phase)
   const [accounts, setAccounts] = useState(sessionCache.accounts)
+  const [seats, setSeats] = useState(sessionCache.seats)
+  const [providerErrors, setProviderErrors] = useState(sessionCache.providerErrors)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
+  const [renewingId, setRenewingId] = useState('')
   const accountsRef = useRef(sessionCache.accounts)
   /** @type {import('react').MutableRefObject<{ stop: () => void } | null>} */
   const watchRef = useRef(null)
   const mountedRef = useRef(true)
   const verifyEpochRef = useRef(0)
+  const disconnectBusyRef = useRef(false)
+  const renewBusyRef = useRef(false)
 
   /**
    * Single funnel for account-list mutations so the ref mirror (used for
@@ -124,22 +144,33 @@ export function useAccounts() {
   }, [])
 
   /**
-   * @param {{ ok: boolean, status: number, body: unknown }} result
+   * @param {{ ok: boolean, status: number, body: unknown }} listResult
+   * @param {{ ok: boolean, status: number, body: unknown } | null} [seatsResult]
    */
-  const applyListResult = useCallback((result) => {
-    if (result.status === 401) {
+  const applyRefreshResults = useCallback((listResult, seatsResult = null) => {
+    const parsedSeats = seatsResult?.ok ? pickSeatsSummary(seatsResult.body) : null
+    sessionCache.seats = parsedSeats
+    setSeats(parsedSeats)
+
+    if (listResult.status === 401) {
       sessionCache.phase = 'need-login'
+      sessionCache.providerErrors = []
+      setProviderErrors([])
       setPhase('need-login')
       commitAccounts([])
       return true
     }
-    if (!result.ok) {
-      setError(String((result.body && typeof result.body === 'object' && result.body.error) || `HTTP ${String(result.status)}`))
+    const body = listResult.body && typeof listResult.body === 'object' ? /** @type {Record<string, unknown>} */ (listResult.body) : {}
+    const nextProviderErrors = Array.isArray(body.provider_errors) ? body.provider_errors : []
+    sessionCache.providerErrors = nextProviderErrors
+    setProviderErrors(nextProviderErrors)
+
+    if (!listResult.ok) {
+      setError(String(body.error || `HTTP ${String(listResult.status)}`))
       sessionCache.phase = 'ready'
       setPhase('ready')
       return true
     }
-    const body = result.body && typeof result.body === 'object' ? /** @type {Record<string, unknown>} */ (result.body) : {}
     setError('')
     commitAccounts(Array.isArray(body.accounts) ? body.accounts : [])
     sessionCache.phase = 'ready'
@@ -149,9 +180,12 @@ export function useAccounts() {
 
   const refresh = useCallback(() => {
     verifyEpochRef.current += 1
-    return listAccounts().then((res) => {
+    return Promise.all([
+      listAllAccounts(),
+      getSeats().catch(() => null),
+    ]).then(([listRes, seatsRes]) => {
       if (!mountedRef.current) return false
-      return applyListResult(res)
+      return applyRefreshResults(listRes, seatsRes)
     }).catch((caught) => {
       if (!mountedRef.current) return false
       setError(caught instanceof Error ? caught.message : String(caught))
@@ -159,15 +193,13 @@ export function useAccounts() {
       setPhase('ready')
       return true
     })
-  }, [applyListResult])
+  }, [applyRefreshResults])
 
   useEffect(() => {
     void refresh()
   }, [refresh])
 
-  /**
-   * Stops the current connect-flow poll, if any. Idempotent.
-   */
+  /** Stops the current connect-flow poll, if any. Idempotent. */
   const stopWatch = useCallback(() => {
     verifyEpochRef.current += 1
     const watch = watchRef.current
@@ -176,24 +208,23 @@ export function useAccounts() {
   }, [])
 
   /**
-   * Connect-flow poller: every WATCH_POLL_MS the account list is re-fetched
-   * and compared against the snapshot taken when the watch starts. A new id
-   * (any platform) or a higher row count for the target platform means the
-   * authorization landed: the poll stops and `onChange` receives the new row
-   * (null when only a platform count increase was observed). Re-entering
-   * stops the previous watch; the hook's unmount stops it too, so a stray
-   * timer can never outlive the modal.
+   * Single-provider connect-flow poller every WATCH_POLL_MS.
    * @param {string} platform
    * @param {(row: Record<string, unknown> | null) => void} onChange
    * @param {string} [targetAccountId]
+   * @param {string} [provider]
    * @returns {() => void} stop
    */
-  const watchConnect = useCallback((platform, onChange, targetAccountId = '') => {
+  const watchConnect = useCallback((platform, onChange, targetAccountId = '', provider = '') => {
     stopWatch()
-    const key = String(platform || '').toLowerCase()
-    const baselineById = snapshotConnectBaseline(accountsRef.current)
-    const baselineCount = accountsRef.current
-      .filter((row) => String(row.platform || '').toLowerCase() === key)
+    const key = normalizePlatformId(platform) || String(platform || '').toLowerCase()
+    const resolvedProvider = providerForConnect(platform, provider)
+    const providerRows = accountsRef.current.filter(
+      (row) => String(row.provider || DEFAULT_PROVIDER) === resolvedProvider,
+    )
+    const baselineById = snapshotConnectBaseline(providerRows)
+    const baselineCount = providerRows
+      .filter((row) => (normalizePlatformId(row.platform) || String(row.platform || '').toLowerCase()) === key)
       .length
     let stopped = false
     /** @type {number | ReturnType<typeof setTimeout>} */
@@ -213,8 +244,8 @@ export function useAccounts() {
     const poll = async () => {
       if (stopped) return
       try {
-        const result = await listAccounts()
-        if (stopped) return
+        const result = await listAccounts({ provider: resolvedProvider })
+        if (stopped || !mountedRef.current) return
         if (result.ok && result.status === 200) {
           const body = result.body && typeof result.body === 'object' ? /** @type {Record<string, unknown>} */ (result.body) : {}
           const rows = Array.isArray(body.accounts) ? body.accounts : []
@@ -228,17 +259,18 @@ export function useAccounts() {
       } catch {
         // transient fetch failure — keep polling until stopped
       }
-      if (!stopped) timer = setTimeout(() => { void poll() }, WATCH_POLL_MS)
+      if (!stopped && mountedRef.current) timer = setTimeout(() => { void poll() }, WATCH_POLL_MS)
     }
 
     timer = setTimeout(() => { void poll() }, WATCH_POLL_MS)
     return stop
   }, [stopWatch])
 
-  const verifyConnect = useCallback(async (platform, baselineById, baselineCount, targetAccountId = '') => {
+  const verifyConnect = useCallback(async (platform, baselineById, baselineCount, targetAccountId = '', provider = '') => {
     const watchAtStart = watchRef.current
     const startEpoch = ++verifyEpochRef.current
-    const result = await listAccounts()
+    const resolvedProvider = providerForConnect(platform, provider)
+    const result = await listAccounts({ provider: resolvedProvider })
     const stale = !mountedRef.current || startEpoch !== verifyEpochRef.current || watchRef.current !== watchAtStart
     if (stale) {
       return { ok: false, detected: false, stale: true, row: null, status: undefined }
@@ -254,17 +286,18 @@ export function useAccounts() {
       return { ok: false, detected: false, row: null, status: result.status }
     }
     const body = result.body && typeof result.body === 'object' ? /** @type {Record<string, unknown>} */ (result.body) : {}
-    const rows = Array.isArray(body.accounts) ? body.accounts : []
-    const match = findConnectedChange(platform, rows, baselineById, baselineCount, targetAccountId)
+    const providerRows = Array.isArray(body.accounts) ? body.accounts : []
+    const match = findConnectedChange(platform, providerRows, baselineById, baselineCount, targetAccountId)
     if (match.detected) {
       stopWatch()
-      commitAccounts(rows)
+      // Preserve rows from sibling providers when folding a single-provider verification snapshot.
+      const siblingRows = accountsRef.current.filter((row) => String(row.provider || DEFAULT_PROVIDER) !== resolvedProvider)
+      commitAccounts([...siblingRows, ...providerRows])
       setError('')
     }
     return { ok: true, detected: match.detected, row: match.row, status: 200 }
   }, [commitAccounts, stopWatch])
 
-  // Unmount: stop any running poll so no timer leaks past the component.
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -275,25 +308,32 @@ export function useAccounts() {
   }, [stopWatch])
 
   /**
-   * Optimistic metadata patch; rolls the row back and surfaces an error if
-   * the Host rejects it.
+   * Optimistic metadata patch scoped to `(id, provider)`; rolls back and
+   * normalizes returned server row while preserving rewritten local avatar URLs.
    * @param {string} id
    * @param {{ group?: string | null, agent_usable?: boolean }} body
+   * @param {{ provider?: string }} [opts]
    */
-  const patch = useCallback((id, body) => {
+  const patch = useCallback((id, body, opts = {}) => {
     verifyEpochRef.current += 1
     const key = String(id)
+    const explicitProvider = typeof opts?.provider === 'string' ? opts.provider.trim() : ''
     const previous = accountsRef.current
-    const target = previous.find((row) => String(row.id) === key)
+    const target = explicitProvider !== ''
+      ? previous.find((row) => String(row.id) === key && String(row.provider || DEFAULT_PROVIDER) === explicitProvider)
+      : previous.find((row) => String(row.id) === key)
     if (!target) return Promise.resolve(false)
+    const targetProvider = explicitProvider || (typeof target.provider === 'string' && target.provider ? target.provider : DEFAULT_PROVIDER)
+    const targetKey = accountKey({ id: key, provider: targetProvider })
     const optimistic = { ...target }
     if ('group' in body) {
       if (body.group === null || body.group === '') delete optimistic.group
       else optimistic.group = body.group
     }
     if (typeof body.agent_usable === 'boolean') optimistic.agent_usable = body.agent_usable
-    commitAccounts(previous.map((row) => (String(row.id) === key ? optimistic : row)))
-    return patchAccount(key, body).then((result) => {
+    commitAccounts(previous.map((row) => (accountKey(row) === targetKey ? optimistic : row)))
+    return patchAccount(key, body, { provider: targetProvider }).then((result) => {
+      if (!mountedRef.current) return false
       if (result.status === 401) {
         sessionCache.phase = 'need-login'
         setPhase('need-login')
@@ -307,10 +347,16 @@ export function useAccounts() {
       const raw = result.body && typeof result.body === 'object' ? /** @type {Record<string, unknown>} */ (result.body) : {}
       const bodyRow = raw.account && typeof raw.account === 'object' ? /** @type {Record<string, unknown>} */ (raw.account) : null
       if (bodyRow) {
-        commitAccounts(accountsRef.current.map((row) => (String(row.id) === key ? bodyRow : row)))
+        const normalized = normalizeRow(bodyRow, targetProvider)
+        const preserveAvatar = typeof target.avatar_url === 'string'
+          && target.avatar_url.startsWith('/omnimux/')
+          && (typeof normalized.avatar_url !== 'string' || !normalized.avatar_url.startsWith('/omnimux/'))
+        const merged = preserveAvatar ? { ...normalized, avatar_url: target.avatar_url } : normalized
+        commitAccounts(accountsRef.current.map((row) => (accountKey(row) === targetKey ? merged : row)))
       }
       return true
     }).catch((caught) => {
+      if (!mountedRef.current) return false
       commitAccounts(previous)
       setError(caught instanceof Error ? caught.message : String(caught))
       return false
@@ -318,14 +364,26 @@ export function useAccounts() {
   }, [commitAccounts])
 
   /**
+   * Sync-locked single account disconnect scoped to `(id, provider)`.
+   * Refreshes list after explicit DELETE success and retains failed row for retry.
    * @param {string} id
+   * @param {{ provider?: string }} [opts]
    */
-  const disconnect = useCallback((id) => {
+  const disconnect = useCallback((id, opts = {}) => {
+    if (disconnectBusyRef.current) return Promise.resolve(false)
+    disconnectBusyRef.current = true
     verifyEpochRef.current += 1
     const key = String(id)
-    setBusy(key)
+    const explicitProvider = typeof opts?.provider === 'string' ? opts.provider.trim() : ''
+    const target = explicitProvider !== ''
+      ? accountsRef.current.find((row) => String(row.id) === key && String(row.provider || DEFAULT_PROVIDER) === explicitProvider)
+      : accountsRef.current.find((row) => String(row.id) === key)
+    const targetProvider = explicitProvider || (target && typeof target.provider === 'string' && target.provider ? target.provider : DEFAULT_PROVIDER)
+    const targetKey = accountKey({ id: key, provider: targetProvider })
+    setBusy(targetKey)
     setError('')
-    return disconnectAccount(key).then((result) => {
+    return disconnectAccount(key, { provider: targetProvider }).then(async (result) => {
+      if (!mountedRef.current) return false
       if (result.status === 401) {
         sessionCache.phase = 'need-login'
         setPhase('need-login')
@@ -335,15 +393,87 @@ export function useAccounts() {
         setError(String((result.body && typeof result.body === 'object' && result.body.error) || `HTTP ${String(result.status)}`))
         return false
       }
-      commitAccounts(accountsRef.current.filter((row) => String(row.id) !== key))
+      commitAccounts(accountsRef.current.filter((row) => accountKey(row) !== targetKey))
+      // Keep canonical list and vacant seat counts synchronized after unlink.
+      await refresh()
       return true
     }).catch((caught) => {
+      if (!mountedRef.current) return false
       setError(caught instanceof Error ? caught.message : String(caught))
       return false
     }).finally(() => {
-      setBusy('')
+      disconnectBusyRef.current = false
+      if (mountedRef.current) setBusy('')
     })
+  }, [commitAccounts, refresh])
+
+  /**
+   * UI-Only manual seat renewal (+30d) protected by a synchronous lock.
+   * Returns structured seatError details so AccountInspectorDrawer can display
+   * inline retry / quota guidance without leaving stale busy state.
+   * @param {Record<string, unknown>} account
+   */
+  const renewSeat = useCallback(async (account) => {
+    if (!account || renewBusyRef.current) {
+      return { ok: false, locked: true }
+    }
+    renewBusyRef.current = true
+    verifyEpochRef.current += 1
+    const key = String(account.id || '')
+    const targetProvider = typeof account.provider === 'string' && account.provider ? account.provider : DEFAULT_PROVIDER
+    setRenewingId(accountKey({ id: key, provider: targetProvider }))
+    try {
+      const result = await renewAccountSeat(key, { provider: targetProvider })
+      if (!mountedRef.current) return { ok: false, stale: true }
+      if (result.status === 401) {
+        sessionCache.phase = 'need-login'
+        setPhase('need-login')
+        return { ok: false, status: 401 }
+      }
+      if (!result.ok) {
+        const seatError = extractSocialSeatError(result.body)
+        const errorMessage = seatError?.message
+          || String((result.body && typeof result.body === 'object' && (result.body.error || result.body.message)) || `HTTP ${String(result.status)}`)
+        return { ok: false, status: result.status, seatError, error: errorMessage }
+      }
+      const nextSeat = pickAccountSeat(result.body?.seat)
+      if (nextSeat) {
+        commitAccounts(accountsRef.current.map((row) => (
+          String(row.id) === key && String(row.provider || DEFAULT_PROVIDER) === targetProvider
+            ? { ...row, seat: nextSeat }
+            : row
+        )))
+      }
+      const seatsRes = await getSeats().catch(() => null)
+      if (mountedRef.current && seatsRes?.ok) {
+        const nextSummary = pickSeatsSummary(seatsRes.body)
+        sessionCache.seats = nextSummary
+        setSeats(nextSummary)
+      }
+      return { ok: true, status: 200, seat: nextSeat }
+    } catch (caught) {
+      if (!mountedRef.current) return { ok: false, stale: true }
+      const msg = caught instanceof Error ? caught.message : String(caught)
+      return { ok: false, status: 500, seatError: extractSocialSeatError(msg), error: msg }
+    } finally {
+      renewBusyRef.current = false
+      if (mountedRef.current) setRenewingId('')
+    }
   }, [commitAccounts])
 
-  return { phase, accounts, error, busy, refresh, watchConnect, verifyConnect, patch, disconnect }
+  return {
+    phase,
+    accounts,
+    seats,
+    providerErrors,
+    error,
+    busy,
+    renewingId,
+    refresh,
+    watchConnect,
+    verifyConnect,
+    patch,
+    disconnect,
+    renewSeat,
+  }
 }

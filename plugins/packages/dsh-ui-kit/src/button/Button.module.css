@@ -190,6 +190,15 @@
   min-width: 0;
 }
 
+/* Composite buttons passing 2+ element children expect outer flex/grid
+ * rules (`flex-direction`, `gap`, `justify-content`) to apply directly
+ * to those children. Keep (0,1,0) specificity so existing `> span` rules
+ * at (0,1,1)+ still win, and leave single-label buttons on the normal
+ * min-width: 0 box for truncation and loading opacity. */
+.labelContents {
+  display: contents;
+}
+
 .loadingLabel {
   opacity: 0.84;
 }

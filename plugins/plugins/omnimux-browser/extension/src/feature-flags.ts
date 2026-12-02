@@ -16,6 +16,11 @@
  */
 
 import { safeGetStorage, safeSetStorage } from './i18n.ts'
+import {
+  isExtensionContextInvalidated,
+  isExtensionContextInvalidatedError,
+  safeAddChromeListener,
+} from './shared/extension-context.ts'
 
 /** Storage keys for the page-surface switches, shared by every reader. */
 export const FEATURE_FLAG = {
@@ -75,15 +80,29 @@ export function parseFlagValue(raw: unknown, fallback: boolean = FEATURE_FLAG_DE
 
 /** The extension's local storage area, or `null` outside an extension context. */
 function chromeStorageLocal(): chrome.storage.StorageArea | null {
-  if (typeof chrome === 'undefined' || chrome === null) return null
-  const local = chrome.storage?.local
-  return local === undefined || local === null ? null : local
+  if (typeof chrome === 'undefined' || chrome === null || isExtensionContextInvalidated()) return null
+  try {
+    const local = chrome.storage?.local
+    return local === undefined || local === null ? null : local
+  } catch (error) {
+    if (!isExtensionContextInvalidatedError(error)) {
+      console.debug('[omnimux-browser] chromeStorageLocal unavailable:', error)
+    }
+    return null
+  }
 }
 
 /** The runtime message channel, or `null` outside an extension context. */
 function chromeRuntime(): typeof chrome.runtime | null {
-  if (typeof chrome === 'undefined' || chrome === null) return null
-  return chrome.runtime ?? null
+  if (typeof chrome === 'undefined' || chrome === null || isExtensionContextInvalidated()) return null
+  try {
+    return chrome.runtime ?? null
+  } catch (error) {
+    if (!isExtensionContextInvalidatedError(error)) {
+      console.debug('[omnimux-browser] chromeRuntime unavailable:', error)
+    }
+    return null
+  }
 }
 
 /**
@@ -144,10 +163,6 @@ export async function writeFlag(key: FeatureFlagKey, enabled: boolean): Promise<
  * @returns An unsubscribe function; a no-op outside an extension context.
  */
 export function watchFlag(key: FeatureFlagKey, listener: (enabled: boolean) => void): () => void {
-  if (typeof chrome === 'undefined' || chrome === null) return () => {}
-  const onChanged = chrome.storage?.onChanged
-  if (onChanged === undefined || onChanged === null) return () => {}
-
   const handler = (changes: Record<string, chrome.storage.StorageChange>, areaName: string): void => {
     if (areaName !== 'local') return
     const change = changes[key]
@@ -155,8 +170,10 @@ export function watchFlag(key: FeatureFlagKey, listener: (enabled: boolean) => v
     listener(parseFlagValue(change.newValue))
   }
 
-  onChanged.addListener(handler)
-  return () => { onChanged.removeListener(handler) }
+  return safeAddChromeListener(
+    () => (typeof chrome !== 'undefined' && chrome !== null ? chrome.storage?.onChanged : undefined),
+    handler,
+  )
 }
 
 /**
@@ -183,9 +200,6 @@ export function featureFlagUpdateFromMessage(message: unknown): FeatureFlagUpdat
  */
 export function subscribeFlag(key: FeatureFlagKey, listener: (enabled: boolean) => void): () => void {
   const unwatch = watchFlag(key, listener)
-  const runtime = chromeRuntime()
-  const onMessage = runtime?.onMessage
-  if (onMessage === undefined || onMessage === null) return unwatch
 
   const handler = (message: unknown): undefined => {
     const update = featureFlagUpdateFromMessage(message)
@@ -193,10 +207,13 @@ export function subscribeFlag(key: FeatureFlagKey, listener: (enabled: boolean) 
     return undefined
   }
 
-  onMessage.addListener(handler)
+  const unlisten = safeAddChromeListener(
+    () => chromeRuntime()?.onMessage,
+    handler,
+  )
   return () => {
     unwatch()
-    onMessage.removeListener(handler)
+    unlisten()
   }
 }
 

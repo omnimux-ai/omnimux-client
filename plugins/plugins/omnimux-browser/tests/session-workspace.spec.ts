@@ -69,7 +69,7 @@ describe('withSessionWorkspace', () => {
     const wrapped = withSessionWorkspace(api, workspacePath, warn)
 
     await Promise.all([
-      wrapped.call(request({ cwd: '/ignored', sessionId: 'session-chosen' }, 'first')),
+      wrapped.call(request({ cwd: '   ', sessionId: 'session-chosen' }, 'first')),
       wrapped.call(request({}, 'second')),
     ])
 
@@ -84,6 +84,19 @@ describe('withSessionWorkspace', () => {
       rpcId: 'second', payload: { workspaceId: WORKSPACE_ID },
     }))
     expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('preserves an explicit non-empty cwd without injecting the default workspaceId', async () => {
+    const workspacePath = await tempWorkspacePath()
+    const workspaceCreate = workspaceSuccess()
+    const { api, sessionCreate } = apiHarness(workspaceCreate)
+    const wrapped = withSessionWorkspace(api, workspacePath, vi.fn())
+    const original = request({ cwd: '/workspace/example/project', sessionId: 'session-explicit-cwd' })
+
+    await wrapped.call(original)
+
+    expect(sessionCreate).toHaveBeenCalledWith(original)
+    expect(workspaceCreate).not.toHaveBeenCalled()
   })
 
   it('passes an explicit workspace id through without preparing the configured workspace', async () => {
@@ -114,7 +127,7 @@ describe('withSessionWorkspace', () => {
     const { api, sessionCreate } = apiHarness(workspaceCreate)
     const warn = vi.fn()
     const wrapped = withSessionWorkspace(api, workspacePath, warn)
-    const original = request({ cwd: '/original' })
+    const original = request({ sessionId: 'session-fallback' })
 
     await wrapped.call(original)
     await wrapped.call(original)
@@ -131,7 +144,7 @@ describe('withSessionWorkspace', () => {
     const { api, sessionCreate } = apiHarness(workspaceCreate)
     const warn = vi.fn()
     const wrapped = withSessionWorkspace(api, workspacePath, warn)
-    const original = request({ cwd: '/original' })
+    const original = request({ sessionId: 'session-fallback' })
 
     await wrapped.call(original)
 

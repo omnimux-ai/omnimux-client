@@ -26,6 +26,7 @@ import type { BrowserHostApi } from './host-api.ts'
 import {
   BRIDGE_FETCH_MEDIA_METHOD,
   BRIDGE_COMPLETE_TEXT_METHOD,
+  BRIDGE_TWEET_WRITER_METHOD,
   BRIDGE_EVALUATE_DECISION_METHOD,
   BRIDGE_APPEND_COPILOT_LOG_METHOD,
   BRIDGE_INJECT_BROWSER_SNAPSHOT_METHOD,
@@ -40,6 +41,7 @@ import {
   TEXT_GENERATION_MAX_OPTION_CHARS,
   parseBridgeFrame,
   parseTextGenerationRequest,
+  parseTweetWriterRequest,
   type BridgeFrame,
   type BridgeCaps,
   type ClientFrame,
@@ -50,6 +52,8 @@ import {
   type ProducedMediaRequest,
   type TextGenerationRequest,
   type ToolErrorCode,
+  type TweetWriterOutcome,
+  type TweetWriterRequest,
 } from './protocol.ts'
 import { fetchMediaBytes } from './media-fetch.ts'
 import { parseImageAssetPayload } from './image-assets.ts'
@@ -83,6 +87,7 @@ const ORDERED_SESSION_METHODS = new Set([
   // session is routed, so the auto router already sees it on the first turn.
   BRIDGE_TEXT_GENERATION_METHOD,
   'session.prompt',
+  'session.state',
   'session.cancel',
   'session.updateQueue',
 ])
@@ -113,6 +118,8 @@ export interface BridgeServerDeps {
   toolTimeoutMs: number
   /** Capabilities to echo in `hello.ok` (negotiated snapshot budgets). */
   caps: BridgeCaps
+  /** Optional observer notified whenever client capabilities change or retract on disconnect. */
+  onCapsChange?: (clientCaps: BridgeCaps | undefined) => void
   /** Seed a followed-page snapshot into a live or deferred Agent session. */
   injectBrowserSnapshot: (sessionId: string, snapshot: string) => void | Promise<void>
   /**
@@ -155,6 +162,8 @@ export interface BridgeServerDeps {
   pinTextGeneration?: (request: TextGenerationRequest) => Promise<void>
   /** Unary Hub text completion; never a session submission receipt. */
   completeText?: (request: { prompt: string; system: string; model?: string; maxTokens: number; signal: AbortSignal }) => Promise<unknown>
+  /** Dedicated X tweet remake/reply service for {@link BRIDGE_TWEET_WRITER_METHOD}. */
+  tweetWriter?: (request: TweetWriterRequest, ctx: { signal: AbortSignal }) => Promise<TweetWriterOutcome>
   /** One Jev choice decision for {@link BRIDGE_EVALUATE_DECISION_METHOD}. */
   evaluateDecision?: (
     args: { state: string; choices: Record<string, string>; instructions: string },
@@ -194,6 +203,7 @@ interface ReadyConnection {
   abort: AbortController
   pump: Promise<void>
   ping: NodeJS.Timeout
+  clientCaps?: BridgeCaps | undefined
 }
 
 function sendFrame(ws: WebSocket, frame: BridgeFrame): void {
@@ -226,6 +236,7 @@ export class BridgeServer {
   private readonly pendingTools = new Map<string, PendingTool>()
   private readonly orderedSessionRpcs = new Map<string, Promise<void>>()
   private readonly connectionListeners = new Set<(connected: boolean) => void>()
+  private readonly capsListeners = new Set<(caps: BridgeCaps | undefined) => void>()
   private readonly produced: ProducedRegistry
   private closed = false
 
@@ -331,6 +342,7 @@ export class BridgeServer {
     for (const socket of this.wss.clients) socket.terminate()
     this.current = null
     this.connectionListeners.clear()
+    this.capsListeners.clear()
     await new Promise<void>((resolve, reject) => {
       this.wss.close((error) => {
         /* v8 ignore next -- acceptor close cannot fail: close() is idempotent
@@ -348,6 +360,16 @@ export class BridgeServer {
     return this.current !== null
   }
 
+  /** @returns capabilities declared by the currently connected extension, if any. */
+  clientCaps(): BridgeCaps | undefined {
+    return this.current?.clientCaps
+  }
+
+  /** @returns whether the connected extension currently advertises Chrome DevTools support. */
+  devToolsSupported(): boolean {
+    return this.current?.clientCaps?.devTools === true
+  }
+
   /**
    * Subscribe to bridge connection-state changes. The listener receives the
    * new state synchronously; connection replacement (one extension replacing
@@ -360,6 +382,15 @@ export class BridgeServer {
     return () => { this.connectionListeners.delete(listener) }
   }
 
+  /**
+   * Subscribe to active extension capability changes (fired on connect,
+   * replacement, and disconnect).
+   */
+  onCapsChange(listener: (caps: BridgeCaps | undefined) => void): () => void {
+    this.capsListeners.add(listener)
+    return () => { this.capsListeners.delete(listener) }
+  }
+
   private notifyConnectionChange(connected: boolean): void {
     for (const listener of [...this.connectionListeners]) {
       try {
@@ -367,6 +398,22 @@ export class BridgeServer {
       } catch (error) {
         // A subscriber must never break the bridge's handshake or teardown.
         console.warn('[bridge-browser] connection listener failed:', error)
+      }
+    }
+  }
+
+  private notifyCapsChange(caps: BridgeCaps | undefined): void {
+    try {
+      this.deps.onCapsChange?.(caps)
+    } catch (error) {
+      console.warn('[bridge-browser] onCapsChange callback failed:', error)
+    }
+    for (const listener of [...this.capsListeners]) {
+      try {
+        listener(caps)
+      } catch (error) {
+        // A subscriber must never break the bridge's handshake or teardown.
+        console.warn('[bridge-browser] caps listener failed:', error)
       }
     }
   }
@@ -396,9 +443,10 @@ export class BridgeServer {
         }
         clearTimeout(helloTimer)
         helloTimer = undefined
-        this.promote(ws, remoteAddress)
+        this.promote(ws, remoteAddress, frame.caps)
         return
       }
+      if (this.current?.ws !== ws) return
       this.handleReadyFrame(frame)
     }
     const onClose = (): void => {
@@ -411,7 +459,7 @@ export class BridgeServer {
   }
 
   /** Promote an authenticated socket to the single active slot. */
-  private promote(ws: WebSocket, remoteAddress: string | undefined): void {
+  private promote(ws: WebSocket, remoteAddress: string | undefined, clientCaps?: BridgeCaps): void {
     // Replacing one live extension with another is still connected: suppress
     // the transient disconnect so tool registration stays stable.
     this.replaceConnection(false)
@@ -436,9 +484,17 @@ export class BridgeServer {
         }
       }
     })()
-    this.current = { ws, remoteAddress, abort, pump, ping }
+    this.current = {
+      ws,
+      remoteAddress,
+      abort,
+      pump,
+      ping,
+      ...(clientCaps === undefined ? {} : { clientCaps }),
+    }
     sendFrame(ws, { t: 'hello.ok', caps: this.deps.caps })
     this.notifyConnectionChange(true)
+    this.notifyCapsChange(clientCaps)
     ws.once('close', () => {
       clearInterval(ping)
       abort.abort()
@@ -455,6 +511,12 @@ export class BridgeServer {
         break
       case 'tool.result':
         this.settleTool(frame.id, frame.ok, frame.ok ? frame.result : frame.error)
+        break
+      case 'caps.update':
+        if (this.current !== null) {
+          this.current.clientCaps = frame.caps
+          this.notifyCapsChange(frame.caps)
+        }
         break
       case 'pong':
       case 'hello':
@@ -594,6 +656,58 @@ export class BridgeServer {
         sendFrame(conn.ws, { t: 'rpc.result', id: frame.id, ok: true, result: { text: text.trim() } })
       } catch (error: unknown) {
         sendFrame(conn.ws, { t: 'rpc.result', id: frame.id, ok: false, error: { code: 'completion-failed', message: error instanceof Error ? error.message : String(error) } })
+      } finally {
+        clearTimeout(timer)
+        if (onAbort) signal.removeEventListener('abort', onAbort)
+      }
+      return
+    }
+    if (frame.method === BRIDGE_TWEET_WRITER_METHOD) {
+      const request = parseTweetWriterRequest(frame.payload)
+      if (request === undefined) {
+        sendFrame(conn.ws, {
+          t: 'rpc.result',
+          id: frame.id,
+          ok: false,
+          error: {
+            code: 'bad-request',
+            message: 'mode, lang and bounded sourceText are required; URL scraping and extra fields are forbidden',
+          },
+        })
+        return
+      }
+      if (!this.deps.tweetWriter) {
+        sendFrame(conn.ws, {
+          t: 'rpc.result',
+          id: frame.id,
+          ok: true,
+          result: { status: 'unavailable', message: 'Tweet writer service unavailable' } satisfies TweetWriterOutcome,
+        })
+        return
+      }
+      const deadline = new AbortController()
+      const signal = AbortSignal.any([conn.abort.signal, deadline.signal])
+      const timer = setTimeout(() => deadline.abort(new Error('Tweet writer timed out')), TWEET_WRITER_TIMEOUT_MS)
+      let onAbort: (() => void) | undefined
+      try {
+        signal.throwIfAborted()
+        const aborted = new Promise<never>((_resolve, reject) => {
+          onAbort = () => reject(signal.reason)
+          signal.addEventListener('abort', onAbort, { once: true })
+          if (signal.aborted) onAbort()
+        })
+        const outcome = await Promise.race([this.deps.tweetWriter(request, { signal }), aborted])
+        sendFrame(conn.ws, { t: 'rpc.result', id: frame.id, ok: true, result: outcome })
+      } catch (error: unknown) {
+        let outcome: TweetWriterOutcome
+        if (conn.abort.signal.aborted) {
+          outcome = { status: 'cancelled' }
+        } else if (deadline.signal.aborted) {
+          outcome = { status: 'timeout', message: '推文生成超时，请稍后重试' }
+        } else {
+          outcome = { status: 'failed', message: error instanceof Error ? error.message : String(error) }
+        }
+        sendFrame(conn.ws, { t: 'rpc.result', id: frame.id, ok: true, result: outcome })
       } finally {
         clearTimeout(timer)
         if (onAbort) signal.removeEventListener('abort', onAbort)
@@ -850,7 +964,10 @@ export class BridgeServer {
       this.pendingTools.delete(id)
       pending.reject(new BridgeToolError('bridge-closed', 'the extension connection was replaced'))
     }
-    if (notifyChange) this.notifyConnectionChange(false)
+    if (notifyChange) {
+      this.notifyConnectionChange(false)
+      this.notifyCapsChange(undefined)
+    }
   }
 }
 
@@ -882,6 +999,9 @@ function optionalCompletionModel(value: unknown): string | undefined | null {
 
 /** Decision budget for {@link BRIDGE_EVALUATE_DECISION_METHOD}; callers fall back to rules past it. */
 export const DECISION_TIMEOUT_MS = 3_000
+
+/** End-to-end host budget for {@link BRIDGE_TWEET_WRITER_METHOD}. */
+export const TWEET_WRITER_TIMEOUT_MS = 90_000
 
 /** Bounded `{state, choices, instructions}` for one Jev choice decision. */
 export function parseDecisionArgs(payload: unknown):

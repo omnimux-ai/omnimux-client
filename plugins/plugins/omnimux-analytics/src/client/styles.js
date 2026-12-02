@@ -380,6 +380,7 @@ export const ANALYTICS_CSS = `
 .omnimux-analytics-pill-dot {
   width: 8px;
   height: 8px;
+  flex-shrink: 0;
   border-radius: 50%;
   background: var(--pill-color, currentColor);
   box-shadow: 0 0 0 1px var(--dsw-alias-border-l2, rgba(128,128,128,.2));

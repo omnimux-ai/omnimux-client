@@ -14,7 +14,7 @@ import { packageRoot, profileDir } from './expert/paths.js';
 import { configureHttpJsonCache } from './http.js';
 import { installSkill, installedSlugs, listInstalled, uninstallSkill } from './install.js';
 import { aggregateSkillSearch } from './skill-aggregate.js';
-import { setAgentPresetsNotify, setAgentPresetsProvider, setExpertPresetRuntime, setSkillsRuntimeProvider, handleApi, handleIcon, handleWorkshopApi } from './local-api.js';
+import { setActiveProfileContextProvider, setAgentPresetsNotify, setAgentPresetsProvider, setExpertPresetRuntime, setSkillsRuntimeProvider, handleApi, handleIcon, handleWorkshopApi, } from './local-api.js';
 import { ExpertPresetRuntime } from './expert-runtime.js';
 import { InventoryService } from './workshop-inventory.js';
 import { QueryService, createWorkshopSources } from './workshop-sources.js';
@@ -353,6 +353,46 @@ export function apply(ctx, config) {
     }
     registerBundledMarketSkills(ctx);
     registerCatalogSkillProvider(ctx);
+    const hostRootBaseUrl = readRootBaseUrl(ctx);
+    let injectedProfileDir;
+    if (typeof ctx.get === 'function') {
+        try {
+            const pc = ctx.get('profileContext');
+            if (typeof pc?.dir === 'string' && pc.dir.trim() !== '') {
+                injectedProfileDir = pc.dir.trim();
+            }
+        }
+        catch (err) {
+            console.warn(`[omnimux-market] optional profileContext unavailable on apply: ${err instanceof Error ? err.message : String(err)}`);
+        }
+    }
+    const syncActiveProfileProvider = () => {
+        setActiveProfileContextProvider(() => ({
+            ctxProfileDir: injectedProfileDir,
+            rootBaseUrl: hostRootBaseUrl,
+        }));
+    };
+    syncActiveProfileProvider();
+    if (typeof ctx.effect === 'function') {
+        ;
+        ctx.effect(() => () => {
+            setActiveProfileContextProvider(null);
+        });
+    }
+    ctx.inject(['profileContext'], (c) => {
+        const rawCtx = c;
+        const dir = typeof rawCtx.profileContext?.dir === 'string' && rawCtx.profileContext.dir.trim() !== ''
+            ? rawCtx.profileContext.dir.trim()
+            : undefined;
+        injectedProfileDir = dir;
+        syncActiveProfileProvider();
+        if (typeof rawCtx.effect === 'function') {
+            rawCtx.effect(() => () => {
+                injectedProfileDir = undefined;
+                syncActiveProfileProvider();
+            });
+        }
+    });
     const runtimeSkills = (() => {
         try {
             const svc = ctx.skills;

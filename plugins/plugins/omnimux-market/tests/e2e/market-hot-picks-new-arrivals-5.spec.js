@@ -48,12 +48,12 @@ test('E2E-3 新品上市专区严格限制为 5 个技能且不与热门精选�
   const externalItems = allSkills.filter((i) => i.origin === 'third-party');
   const hotItems = items.filter((i) => i.isHot || i.tags?.includes('热门精选'));
   const newItems = items.filter((i) => i.isNew || i.tags?.includes('新品上市'));
-  assert.equal(items.length, 36, '全部官方精品 Skill 必须恰好 36 款');
+  assert.equal(items.length, 37, '全部官方精品 Skill 必须恰好 37 款');
   assert.equal(externalItems.some((i) => i.recommended === true || i.isHot || i.isNew), false, '外部技能不得标注推荐/热门/新品');
   assert.equal(hotItems.length, 5, '热门精选必须恰好为 5 款');
   assert.equal(newItems.length, 5, '新品上市必须恰好为 5 款');
   assert.equal(newItems.some((i) => i.isHot), false, '新品上市与热门精选不得重叠');
-  assert.equal(items.length - hotItems.length - newItems.length, 26, '探索更多剩余数必须为 26');
+  assert.equal(items.length - hotItems.length - newItems.length, 27, '探索更多剩余数必须为 27');
   assert.equal(gridSrc.includes("' · '"), false, 'PlazaCardGrid 不得包含中点 · 分隔符');
   assert.equal(gridSrc.includes('setOpen(newArrivals[0])'), false, '查看全部 > 不得误开单个详情弹窗');
   assert.match(gridSrc, /data-omx-section.*explore-more/, '查看全部 > 必须定位至探索更多分区');

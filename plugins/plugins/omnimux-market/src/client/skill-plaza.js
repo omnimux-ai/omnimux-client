@@ -112,7 +112,7 @@
     }
 
     function renderPlazaNavBar(opts) {
-      const { mainTab, setMainTab, setPage, searchQuery, setSearchQuery, setSubmitted, placeholderText, onSearchSubmit, tr, isEn } = opts;
+      const { mainTab, setMainTab, setPage, searchQuery, setSearchQuery, setSubmitted, placeholderText, onSearchSubmit, onPreparePluginsLoad, tr, isEn } = opts;
       const defaultExpertTab = isEn ? "Experts Market" : "专家市场";
       const defaultPluginsTab = isEn ? "Plugins" : "插件专栏";
       const resetTabSearch = () => {
@@ -122,7 +122,13 @@
       const onTabDiscover = () => { if (mainTab !== "discover") resetTabSearch(); setMainTab("discover"); setPage(1); };
       const onTabMine = () => { if (mainTab !== "mine") resetTabSearch(); setMainTab("mine"); };
       const onTabExperts = () => { if (mainTab !== "experts-market") resetTabSearch(); setMainTab("experts-market"); };
-      const onTabPlugins = () => { if (mainTab !== "plugins") resetTabSearch(); setMainTab("plugins"); };
+      const onTabPlugins = () => {
+        if (mainTab !== "plugins") {
+          resetTabSearch();
+          if (typeof onPreparePluginsLoad === "function") onPreparePluginsLoad();
+        }
+        setMainTab("plugins");
+      };
       const onInputKeyDown = (e) => { if (e.key === "Enter") onSearchSubmit(); };
 
       const TabsComp = typeof Tabs !== "undefined" ? Tabs : null;
@@ -328,7 +334,7 @@
       });
       // 013fcb898 后 renderFeaturedSection 恒返回 null，唯一卡片区是 renderRegularSection：
       // 浏览「全部」与各单场景（非「精选」与非「套件」）时都将 featuredItems 合并回展示集，
-      // 保证 36 款公式严格守恒（全部 36 === 热门 5 + 新品 5 + 探索更多 26），featuredKeys 契约不变。
+      // 保证 37 款公式严格守恒（全部 37 === 热门 5 + 新品 5 + 探索更多 27），featuredKeys 契约不变。
       const mergeFeaturedToRegular = state.category !== 'featured' && state.category !== '套件' && !hasQuery;
       const displayedRegular = mergeFeaturedToRegular
         ? [...new Map([...featuredItems, ...regularItems].map((it) => [(it.slug || it.skill || it.catalogId || it.id), it])).values()]
@@ -349,11 +355,27 @@
       const effectiveHasMore = hasQuery
         ? state.hasMore
         : Boolean(state.category && !isScenario && state.category !== "featured" && state.category !== "套件" && state.hasMore);
+      const onPreparePluginsLoad = () => {
+        state.setInstalledPlugins(null);
+        if (typeof state.setPluginsReleaseChannel === "function") state.setPluginsReleaseChannel("");
+        state.setPluginsError("");
+        state.setPluginsStatus("loading");
+      };
+      const onRetryPlugins = () => {
+        onPreparePluginsLoad();
+        state.setPluginsReloadSeq((n) => n + 1);
+      };
       const tabContentOpts = {
         isExpertTab, isPluginsTab, searchQuery: state.searchQuery, displayedExperts,
         expertStage: state.expertStage, setExpertStage: state.setExpertStage,
         expertMarketError: state.expertMarketError, onDismissExpertError,
         tr, isEn, expertMarketToggling: state.expertMarketToggling, onToggleExpert: onToggleExp,
+        installedPlugins: state.installedPlugins,
+        pluginsStatus: state.pluginsStatus,
+        pluginsError: state.pluginsError,
+        releaseChannel: state.pluginsReleaseChannel,
+        Button: typeof Button !== "undefined" ? Button : undefined,
+        onRetryPlugins,
         mainTab: state.mainTab, filteredMine, setOpen: state.setOpen, handleSwitchToggle: onToggleSwitch, category: state.category, hasQuery, hasMore: effectiveHasMore,
         onMore: () => state.setPage(state.page + 1),
         featuredItems,
@@ -381,7 +403,7 @@
         isExpertTab,
         isDiscoverTab,
         introOpts: { introHeading, introSubtitle, isExpertTab, isPluginsTab, isEn, tr, onOpenInstall },
-        navBarOpts: { mainTab: state.mainTab, setMainTab: state.setMainTab, setPage: state.setPage, searchQuery: state.searchQuery, setSearchQuery: state.setSearchQuery, setSubmitted: state.setSubmitted, placeholderText, onSearchSubmit, tr, isEn },
+        navBarOpts: { mainTab: state.mainTab, setMainTab: state.setMainTab, setPage: state.setPage, searchQuery: state.searchQuery, setSearchQuery: state.setSearchQuery, setSubmitted: state.setSubmitted, placeholderText, onSearchSubmit, onPreparePluginsLoad, tr, isEn },
         categoryBarOpts: { category: state.category, setCategory: state.setCategory, setPlatformFilter: state.setPlatformFilter, setPage: state.setPage, workshopCategories, tr },
         tabContentOpts,
       };
@@ -410,6 +432,51 @@
         };
         api("expertMarketList").then(onListSuccess).catch(onListError);
       }, [state.mainTab, state.setExpertMarketItems, state.setExpertMarketError]);
+    }
+
+    function usePlazaInstalledPluginsEffect(state) {
+      const refresh = state.pluginsReloadSeq > 0;
+      useEffect(() => {
+        if (state.mainTab !== "plugins") return;
+        let cancelled = false;
+        state.setInstalledPlugins(null);
+        if (typeof state.setPluginsReleaseChannel === "function") {
+          state.setPluginsReleaseChannel("");
+        }
+        state.setPluginsError("");
+        state.setPluginsStatus("loading");
+        const payload = refresh ? { refresh: true } : undefined;
+        api("installedPlugins", payload, refresh ? { skipCache: true } : undefined)
+          .then((d) => {
+            if (cancelled) return;
+            if (d && Array.isArray(d.items)) {
+              state.setInstalledPlugins(d.items);
+              if (typeof state.setPluginsReleaseChannel === "function") {
+                state.setPluginsReleaseChannel(typeof d.releaseChannel === "string" ? d.releaseChannel : "production");
+              }
+              state.setPluginsStatus("ready");
+              return;
+            }
+            state.setInstalledPlugins(null);
+            if (typeof state.setPluginsReleaseChannel === "function") {
+              state.setPluginsReleaseChannel("");
+            }
+            state.setPluginsError("无效的插件清单响应");
+            state.setPluginsStatus("error");
+          })
+          .catch((err) => {
+            if (cancelled) return;
+            const message = err instanceof Error ? err.message : String(err || "无法加载已安装插件列表");
+            console.warn(`[omnimux-market] installedPlugins failed: ${message}`);
+            state.setInstalledPlugins(null);
+            if (typeof state.setPluginsReleaseChannel === "function") {
+              state.setPluginsReleaseChannel("");
+            }
+            state.setPluginsError(message);
+            state.setPluginsStatus("error");
+          });
+        return () => { cancelled = true; };
+      }, [state.mainTab, state.pluginsReloadSeq, state.setInstalledPlugins, state.setPluginsStatus, state.setPluginsError, state.setPluginsReleaseChannel]);
     }
 
     function mapInstalledRow(it) {
@@ -532,6 +599,7 @@
       const state = usePlazaState((props && props.submittedQuery) ?? "", hooks);
 
       usePlazaExpertEffect(state);
+      usePlazaInstalledPluginsEffect(state);
       const loadInstalled = usePlazaInstalledLoader(state);
       usePlazaSearchEffect(state, resolvePlazaSearchDeps(hooks.useEffect));
 

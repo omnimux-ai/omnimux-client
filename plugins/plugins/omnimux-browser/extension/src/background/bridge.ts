@@ -63,6 +63,8 @@ export class BridgeClient {
     private readonly probe: BridgeProbe = async () => true,
     /** Whether a disconnected client still has an active user-owned lease. */
     private readonly shouldReconnect: () => boolean = () => true,
+    /** Additional runtime capability flags declared in `hello`. */
+    private readonly extraCaps: () => Partial<BridgeCaps> = () => ({}),
   ) {}
 
   /** Current coarse state (mirrors the last emitted sink value). */
@@ -150,6 +152,11 @@ export class BridgeClient {
     return true
   }
 
+  /** Push updated client capabilities (e.g. DevTools opt-in toggle) without reconnecting. */
+  sendCapsUpdate(caps: BridgeCaps): boolean {
+    return this.send({ t: 'caps.update', caps })
+  }
+
   private async loop(generation: number): Promise<void> {
     while (this.running && generation === this.generation) {
       if (!this.retryAllowed()) return
@@ -205,7 +212,13 @@ export class BridgeClient {
       socket.send(JSON.stringify({
         t: 'hello',
         token: this.token,
-        caps: { textOnly: true, snapshotMaxChars: DEFAULT_SNAPSHOT_MAX_CHARS, maxInteractiveItems: 60 },
+        caps: {
+          textOnly: true,
+          snapshotMaxChars: DEFAULT_SNAPSHOT_MAX_CHARS,
+          maxInteractiveItems: 60,
+          ...(typeof chrome !== 'undefined' && typeof chrome.tabs?.captureVisibleTab === 'function' ? { screenshot: true } : {}),
+          ...this.extraCaps(),
+        },
       } satisfies ClientFrame))
 
       let authed = false

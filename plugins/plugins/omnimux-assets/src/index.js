@@ -10,6 +10,7 @@ import { formatAssetUri, isAssetUri, parseAssetUri, resolveAssetUri, toAssetUri 
 import { mountGenerationIngest } from './generation-ingest.js'
 import { createImageIngest } from './image-ingest.js'
 import { createLibraryMediaProvider } from './media-provider.js'
+import { resolveAssetLocalVideo } from './resolve-local-video.js'
 
 export { formatAssetUri, isAssetUri, parseAssetUri, resolveAssetUri, toAssetUri, createFallbackDefineTool }
 
@@ -222,6 +223,7 @@ export function apply(ctx, config) {
     ctx.provide('assetLibrary', {
       getAsset: (id) => library.getView(id),
       listAssets: (filter) => library.list(filter),
+      resolveLocalVideo: (ref) => resolveAssetLocalVideo({ library, paths }, ref),
       readTextFile: (assetId, fileId, subPath) => library.readTextFile(assetId, fileId, subPath),
       // 受管文本写入：必须携带 expectedEtag 才做乐观锁；窄服务面刻意不透传 force，
       // 调用方无法绕过冲突检查（HTTP 编辑器仍可用自己的 force 路径）。

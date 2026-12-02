@@ -59,6 +59,7 @@ import { mountWebSocketHmr } from '../hmr/host.js'
 import { mountPresetsTools } from '../presets/tools.js'
 import { mountTemplatesTools } from '../templates/tools.js'
 import { mountDecisions } from '../decisions/mount.js'
+import { mountTweetWriter } from '../tweet-writer/mount.js'
 import { createNativeFilePicker } from './native-picker.js'
 import { createMediaResolver } from './media-resolver.js'
 import { mountRetiredPresetRedirect } from './retired-presets.js'
@@ -636,6 +637,11 @@ export function apply(ctx, config = {}) {
     // Federated cross-plugin media handle registry; domain plugins own bytes & ACLs.
     ctx.provide('mediaResolver', createMediaResolver())
   }
+  mountTweetWriter(ctx, {
+    hub,
+    siteBaseUrl,
+    resolveApiKey: () => modelKeys.resolve(),
+  })
 
   /**
    * Chat (`llm-pi-ai`) resolves `OMNIMUX_API_KEY` from `$DSH_HOME/.credentials.yaml`.

@@ -7,13 +7,17 @@
  * @module
  */
 
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { BRIDGE_FETCH_MEDIA_METHOD, DEFAULT_SNAPSHOT_MAX_CHARS } from 'omnimux-browser/src/protocol.ts'
 import type { BridgeCaps } from 'omnimux-browser/src/protocol.ts'
 import type { ServerFrame } from 'omnimux-browser/src/protocol.ts'
 import type { BridgeState } from '../background/bridge.ts'
+import type { DevToolsState } from '../background/devtools-controller.ts'
 import type { AffinityTab, TabAffinityDecision, TabAffinityState } from '../background/tab-affinity.ts'
 import { connectPanel, PanelRpcError, type PanelApi, type PanelSettings } from './api.ts'
+import { DISCOVERY_PORTS } from '../shared/discovery-ports.ts'
+import { isNearScrollBottom } from './scroll.ts'
+import { SessionObservations, type ProjectionChange, type SessionState } from './session-observations.ts'
 import { renderMarkdown } from './markdown.ts'
 import omnimuxUrl from '../../assets/icons/omnimux-256.png'
 import type { PageSceneInfo } from './components/SceneBadge.tsx'
@@ -29,7 +33,7 @@ import { catalogToModelGroups, ModelSelector, type ModelGroup } from './componen
 import { AutoModelPicker, MODEL_MODE_STORAGE_PREFIX } from './components/AutoModelPicker.tsx'
 import { CloseIcon, SearchIcon, MenuIcon, ArrowUpIcon, SquareIcon, MessageSquareIcon, PlusIcon as PlusSvgIcon, PaperclipIcon, SidebarPanelIcon, TwitterXIcon, PlatformMarkIcon, SaveIcon, BinocularsIcon, MoreHorizontalIcon } from './components/icons.tsx'
 import type { ApprovalDecision, ApprovalRequest } from '../security/approval.ts'
-import { getUiLocale, safeGetStorage, safeSetStorage, safeRemoveStorage } from '../i18n.ts'
+import { getUiLocale, safeGetStorage, safeSetStorage, safeRemoveStorage, saveUiLocalePreference } from '../i18n.ts'
 import type { UiLocale } from '../i18n.ts'
 import {
   FEATURE_FLAG,
@@ -81,9 +85,31 @@ import {
   parseImageAttachmentLimits,
   prepareImageFiles,
   promptContent,
+  transferredImageFiles,
   type DraftImage,
   type ImageAttachmentLimits,
 } from './attachments.ts'
+import {
+  localSlashEntries,
+  parseCommandDirectory,
+  parseSkillDirectory,
+  rankSlashEntries,
+  resolveComposerLine,
+  slashEntries,
+  slashQuery,
+  type ComposerCatalogs,
+  type ComposerCommandDirectory,
+  type ComposerSkillDirectory,
+  type SlashEntry,
+} from './commands.ts'
+import {
+  isExperimentalPreset,
+  isSelectablePreset,
+  parseSessionPermissions,
+  permissionLabel,
+  requiresRiskConfirmation,
+  type SessionPermissionDirectory,
+} from './permissions.ts'
 import { imageErrorMessage } from './image-errors.ts'
 import {
   saveButtonLabel,
@@ -215,6 +241,32 @@ function relayErrorText(cause: unknown): string {
     const details = detailKeys.length > 0 ? ` ${JSON.stringify(cause.details).slice(0, 220)}` : ''
     return `${cause.message}${details}`
   }
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
+interface PermissionConfirmation {
+  preset: string
+  label: string
+}
+
+function rpcCodeOf(cause: unknown): string | undefined {
+  if (typeof cause !== 'object' || cause === null) return undefined
+  const code = (cause as { code?: unknown }).code
+  return typeof code === 'string' ? code : undefined
+}
+
+function isUnavailableMethod(cause: unknown): boolean {
+  const code = rpcCodeOf(cause)
+  return code === 'not-found' || code === 'unavailable' || code === 'method-not-found'
+}
+
+function isProvisionalFailure(cause: unknown): boolean {
+  if (rpcCodeOf(cause) === 'bad-request') return true
+  const msg = cause instanceof Error ? cause.message : String(cause)
+  return /no live session|provisional|not active/i.test(msg)
+}
+
+function describeCatalogFailure(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
@@ -415,8 +467,10 @@ function ApprovalDialog({
           {request.kind === 'read' && (
             <button className="read-always" onClick={() => onDecision('always-allow-reads')}>{copy.approval.alwaysAllowReads}</button>
           )}
-          {request.kind === 'action' && request.canTrust && request.origins.length === 1 && (
-            <button className="session-trust" onClick={() => onDecision('trust-session')}>{copy.approval.trustSession}</button>
+          {request.kind === 'action' && ((request.canTrust && request.origins.length === 1) || request.canTrustSession === true) && (
+            <button className="session-trust" onClick={() => onDecision('trust-session')}>
+              {request.canTrustSession === true ? copy.approval.trustDevToolsSession : copy.approval.trustSession}
+            </button>
           )}
         </div>
         <small className="approval-footnote">
@@ -805,6 +859,7 @@ function defaultPanelSettings(targetPort: number): PanelSettings {
     trustedActionOrigins: [],
     approvalNotifications: true,
     autoResumeSession: true,
+    devtoolsEnabled: false,
     // 文本生成模型独立于对话模型：空串 = 跟随对话模型（宿主默认）。
     textModel: '',
     textProvider: '',
@@ -1023,7 +1078,10 @@ export function App(): React.JSX.Element {
   }
   const [api] = useState<PanelApi>(() => connectPanel())
   const [state, setState] = useState<BridgeState>('stopped')
+  const connectionStateRef = useRef<BridgeState>(state)
+  connectionStateRef.current = state
   const [caps, setCaps] = useState<BridgeCaps | null>(null)
+  const [devToolsState, setDevToolsState] = useState<DevToolsState | null>(null)
   const [settings, setSettings] = useState<PanelSettings>(() => defaultPanelSettings(targetPort))
   const [settingsSave, setSettingsSave] = useState<SettingsSaveState>({ kind: 'idle' })
   const [rows, setRows] = useState<Row[]>([])
@@ -1055,6 +1113,7 @@ export function App(): React.JSX.Element {
   const [addingImages, setAddingImages] = useState(false)
   const [busy, setBusy] = useState(false)
   const [working, setWorking] = useState(false)
+  const [continuable, setContinuable] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [uiScale, setUiScale] = useState(DEFAULT_UI_SCALE)
@@ -1118,11 +1177,8 @@ export function App(): React.JSX.Element {
   const addingImagesRef = useRef(false)
   const sendingRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const imageProjectionRef = useRef<{
-    sessionId: string | null
-    seq: number
-    limits: ImageAttachmentLimits | null
-  }>({ sessionId: null, seq: Number.NEGATIVE_INFINITY, limits: null })
+  const observationsRef = useRef(new SessionObservations())
+  const observedImageSessionRef = useRef<string | null>(null)
   const sessionChangingRef = useRef(false)
   const sessionTransitionRef = useRef(0)
   const sessionInitializationRef = useRef(false)
@@ -1142,6 +1198,28 @@ export function App(): React.JSX.Element {
   const seqRef = useRef(0)
   const sessionRef = useRef<string | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const atBottomRef = useRef(true)
+  const [atBottom, setAtBottom] = useState(true)
+
+  function syncScrollBottom(): void {
+    const element = scrollRef.current
+    if (element === null) return
+    const next = isNearScrollBottom(element)
+    atBottomRef.current = next
+    setAtBottom((current) => current === next ? current : next)
+  }
+
+  function stickConversationToBottom(): void {
+    atBottomRef.current = true
+    setAtBottom(true)
+  }
+
+  function scrollMessagesToBottom(behavior: ScrollBehavior = 'smooth'): void {
+    const element = scrollRef.current
+    if (element === null) return
+    stickConversationToBottom()
+    element.scrollTo?.({ top: element.scrollHeight, behavior })
+  }
 
   const [pageScene, setPageScene] = useState<PageSceneInfo | null>(null)
   const [detectedMedia, setDetectedMedia] = useState<SniffedMediaItem[]>([])
@@ -1177,6 +1255,26 @@ export function App(): React.JSX.Element {
    */
   const imageLimitsRef = useRef<ImageAttachmentLimits | null>(null)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [sessionPermissions, setSessionPermissions] = useState<SessionPermissionDirectory | null>(null)
+  const [showPermissionPicker, setShowPermissionPicker] = useState(false)
+  const [permissionBusy, setPermissionBusy] = useState(false)
+  const [permissionError, setPermissionError] = useState<string | null>(null)
+  const [permissionConfirm, setPermissionConfirm] = useState<PermissionConfirmation | null>(null)
+  const [commandDirectory, setCommandDirectory] = useState<ComposerCommandDirectory | null>(null)
+  const [skillDirectory, setSkillDirectory] = useState<ComposerSkillDirectory | null>(null)
+  const [showSlashMenu, setShowSlashMenu] = useState(false)
+  const [slashIndex, setSlashIndex] = useState(0)
+  const [modelPickerOpenSeq, setModelPickerOpenSeq] = useState(0)
+  const [composerDragActive, setComposerDragActive] = useState(false)
+  const permissionRequestRef = useRef(0)
+  const permissionPickerRef = useRef<HTMLDivElement | null>(null)
+  const slashMenuRef = useRef<HTMLDivElement | null>(null)
+  const caretRef = useRef(0)
+  const composerCatalogsRef = useRef<Pick<ComposerCatalogs, 'commands' | 'skills'>>({
+    commands: [],
+    skills: [],
+  })
   const isFloatMode = useMemo(() => typeof window !== 'undefined' && window.location.search.includes('mode=float'), [])
 
   /** Focus the composer so the user can type the moment media lands in the draft. */
@@ -1189,6 +1287,36 @@ export function App(): React.JSX.Element {
       node.focus()
     }
   }
+
+  useEffect(() => {
+    if (!showPermissionPicker && !showSlashMenu) return
+    const onPointerDown = (event: MouseEvent): void => {
+      const target = event.target as Node | null
+      if (showPermissionPicker && permissionPickerRef.current !== null && (target === null || !permissionPickerRef.current.contains(target))) {
+        setShowPermissionPicker(false)
+      }
+      if (showSlashMenu && slashMenuRef.current !== null && composerRef.current !== null
+        && (target === null || (!slashMenuRef.current.contains(target) && target !== composerRef.current))) {
+        setShowSlashMenu(false)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    return () => document.removeEventListener('mousedown', onPointerDown)
+  }, [showPermissionPicker, showSlashMenu])
+
+  useEffect(() => {
+    if (permissionConfirm === null) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setPermissionConfirm(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [permissionConfirm])
+
+  useLayoutEffect(() => {
+    if (!showSlashMenu) return
+    slashMenuRef.current?.querySelector('.slash-menu-row.isActive')?.scrollIntoView?.({ block: 'nearest' })
+  }, [showSlashMenu, slashIndex])
 
   /** Converts a hovered page element into the panel's media item shape. */
   function mediaItemFromHover(payload: HoveredMedia): SniffedMediaItem {
@@ -1582,7 +1710,7 @@ export function App(): React.JSX.Element {
 
     // 2. 备选：直连本地候选端口（全量 import-url 及 local 直存保底）
     if (!saved) {
-      const candidatePorts = [targetPort, 45120, 43120, 3080].filter((p, i, arr) => arr.indexOf(p) === i)
+      const candidatePorts = [targetPort, ...DISCOVERY_PORTS].filter((p, i, arr) => arr.indexOf(p) === i)
       for (const port of candidatePorts) {
         const targetBase = `http://127.0.0.1:${port}`
         try {
@@ -1716,7 +1844,7 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const probe = async () => {
       if (manualLocale !== 'auto') return
-      for (const port of [43120, 45120, 44120]) {
+      for (const port of DISCOVERY_PORTS) {
         try {
           const res = await loopbackFetch(`http://127.0.0.1:${port}/ext/bridge-config`, {
             signal: AbortSignal.timeout(1000),
@@ -1754,7 +1882,7 @@ export function App(): React.JSX.Element {
       const sessionId = sessionRef.current
       // The projection for this session has already arrived without image input:
       // waiting longer cannot change the answer.
-      if (sessionId !== null && imageProjectionRef.current.sessionId === sessionId) return null
+      if (sessionId !== null && observedImageSessionRef.current === sessionId) return null
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
     return imageLimitsRef.current
@@ -1921,6 +2049,7 @@ export function App(): React.JSX.Element {
           trustedActionOrigins: raw?.trustedActionOrigins ?? [],
           approvalNotifications: raw?.approvalNotifications ?? true,
           autoResumeSession: raw?.autoResumeSession ?? true,
+          devtoolsEnabled: raw?.devtoolsEnabled === true,
           textModel: raw?.textModel ?? '',
           textProvider: raw?.textProvider ?? '',
           textEffort: raw?.textEffort ?? '',
@@ -1940,7 +2069,8 @@ export function App(): React.JSX.Element {
   const [sessionEpoch, setSessionEpoch] = useState(0)
   const lastStateRef = useRef<BridgeState | null>(null)
   useEffect(() => {
-    const offStatus = api.onStatus((next, nextCaps, boundSettings, connection) => {
+    const offStatus = api.onStatus((next, nextCaps, boundSettings, connection, pairingOutcome) => {
+      connectionStateRef.current = next
       setState(next)
       setCaps(nextCaps)
       // A completed pairing travels with the status that switches the view:
@@ -1950,6 +2080,11 @@ export function App(): React.JSX.Element {
         setSettings((current) => ({ ...current, bridgeUrl: boundSettings.bridgeUrl, token: boundSettings.token }))
       }
       if (next === 'connected') settlePairing(null)
+      else if (pairingOutcome !== undefined) {
+        settlePairing(pairingOutcome.state === 'expired'
+          ? (locale === 'en' ? 'Pairing expired' : '配对已过期')
+          : (locale === 'en' ? 'Pairing cancelled' : '配对已取消'))
+      }
       const previous = lastStateRef.current
       lastStateRef.current = next
       if (next !== 'connected' || connection === undefined) {
@@ -1970,25 +2105,43 @@ export function App(): React.JSX.Element {
         sessionRef.current = null
         setResumeHint({ ready: false, sessionId: null })
         sessionRuntimeRef.current.clear()
+        observationsRef.current.clear()
+        observedImageSessionRef.current = null
         toolCallNamesRef.current.clear()
         assistantStreamsRef.current.clear()
         followSnapshotsRef.current.clear()
         pendingHistoriesRef.current.clear()
         streamRefreshRef.current.clear()
+        stickConversationToBottom()
         setStreamRow(null)
         setRows([])
         updateDraft((current) => ({ ...current, images: [] }))
         setImageLimits(null)
         imageLimitsRef.current = null
-        imageProjectionRef.current = { sessionId: null, seq: Number.NEGATIVE_INFINITY, limits: null }
+        setContinuable(false)
         setSessionTitle(null)
         setWorking(false)
         setStopping(false)
         setSessionChanging(false)
         setShowSessionPicker(false)
+        setNotice(null)
+        setSessionPermissions(null)
+        setShowPermissionPicker(false)
+        setPermissionConfirm(null)
+        setPermissionError(null)
+        setCommandDirectory(null)
+        setSkillDirectory(null)
+        setShowSlashMenu(false)
         stoppingRef.current = false
         clearQuestions()
         setSessionEpoch((epoch) => epoch + 1)
+      }
+      if (next !== previous && next === 'connected') {
+        if (sessionRef.current !== null) {
+          // Reconnect re-establishes subscription and history baseline for the live session.
+          void refreshHistory(sessionRef.current)
+        }
+        void refreshComposerDirectories(sessionRef.current)
       }
     })
     const offEvent = api.onEvent((frame) => { void onFrame(frame) })
@@ -2012,12 +2165,13 @@ export function App(): React.JSX.Element {
     const offResumeHint = api.onSessionResumeHint((sessionId) => {
       setResumeHint({ ready: true, sessionId })
     })
+    const offDevTools = api.onDevTools?.(setDevToolsState) ?? (() => {})
     void api.requestStatus().catch((cause: unknown) => {
       setError(cause instanceof Error ? cause.message : String(cause))
     })
     return () => {
       offStatus(); offEvent(); offApproval(); offApprovalResolved()
-      offTabAffinity(); offSelection(); offResumeHint()
+      offTabAffinity(); offSelection(); offResumeHint(); offDevTools()
       if (pairTimeoutRef.current !== null) {
         clearTimeout(pairTimeoutRef.current)
         pairTimeoutRef.current = null
@@ -2042,10 +2196,25 @@ export function App(): React.JSX.Element {
     if (sessionId !== undefined && queuedApproval !== undefined) void focusApprovalSession(queuedApproval)
   }, [queuedApproval?.id, queuedApproval?.sessionId, sessionChanging, state])
 
-  // Auto-scroll to the newest row.
+  // Stick to the newest row only while the user is already near the bottom.
+  useLayoutEffect(() => {
+    if (!atBottomRef.current) return
+    // Scroll before ResizeObserver measures new content, without intermediate
+    // smooth-scroll events disabling follow while content keeps growing.
+    scrollRef.current?.scrollTo?.({ top: scrollRef.current.scrollHeight, behavior: 'instant' })
+  }, [rows, streamRow, working, continuable])
+
+  // Sibling chrome (session picker, question card, errors, attachments) can
+  // resize the scrollport without a scroll event; keep bottom state honest.
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
-  }, [rows, streamRow, working])
+    if (showSettings) return
+    const element = scrollRef.current
+    if (element === null || typeof ResizeObserver === 'undefined') return
+    syncScrollBottom()
+    const observer = new ResizeObserver(() => { syncScrollBottom() })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [showSettings, question, error, showSessionPicker, draftImages.length, selection])
 
   // ===== 任务刻度轨 =====
 
@@ -2085,8 +2254,9 @@ export function App(): React.JSX.Element {
     taskN: copy.app.railTaskN,
   }), [copy])
 
-  /** 消息区滚动时推算视口内最近轮次，驱动刻度「当前轮」高亮。 */
+  /** 消息区滚动时同步贴底状态并推算视口内最近轮次，驱动刻度「当前轮」高亮。 */
   function handleMessagesScroll(): void {
+    syncScrollBottom()
     const scroller = scrollRef.current
     if (scroller === null) return
     const marks = scroller.querySelectorAll<HTMLElement>('[data-turn]')
@@ -2159,34 +2329,41 @@ export function App(): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingLocate, rows])
 
-  function applyImageProjection(sessionId: string, seq: number, value: unknown): void {
-    if (sessionRef.current !== sessionId || !Number.isSafeInteger(seq)) return
-    const previous = imageProjectionRef.current
-    if (previous.sessionId === sessionId && seq <= previous.seq) return
-    const limits = parseImageAttachmentLimits(value)
-    imageProjectionRef.current = { sessionId, seq, limits }
+  function applyObservedSession(sessionId: string): void {
+    if (sessionRef.current !== sessionId) return
+    const observations = observationsRef.current
+    const observed = observations.state(sessionId)
+    if (observed !== undefined) {
+      setWorking(observed.running)
+      if (!observed.running) {
+        stoppingRef.current = false
+        setStopping(false)
+      }
+    }
+    const limits = parseImageAttachmentLimits(observations.value(sessionId, 'imageLimits'))
+    observedImageSessionRef.current = sessionId
     imageLimitsRef.current = limits
     setImageLimits(limits)
-  }
-
-  function applyHistoryImageProjection(sessionId: string, projections: HistoryPage['projections']): void {
-    if (projections === undefined) {
-      applyImageProjection(sessionId, -1, undefined)
-      return
-    }
-    const values = projections.values
-    applyImageProjection(
-      sessionId,
-      projections.asOfSeq,
-      typeof values === 'object' && values !== null ? values.imageLimits : undefined,
-    )
+    setContinuable(observations.canContinue(sessionId))
   }
 
   /** Live frame handling: session events append rows; turn/end reconciles with history. */
   async function onFrame(frame: ServerFrame): Promise<void> {
     if (frame.t !== 'event') return
+    if (frame.frame.method === 'session/state') {
+      const { sessionId, ...observed } = frame.frame.payload as SessionState & { sessionId: string }
+      if (!observationsRef.current.setState(sessionId, observed)) return
+      sessionRuntimeRef.current.setRunning(sessionId, observed.running)
+      applyObservedSession(sessionId)
+      return
+    }
     if (frame.frame.method === 'session/assistant-stream') {
-      const payload = frame.frame.payload as { sessionId?: unknown; snapshotId?: unknown; frame?: unknown } | undefined
+      const payload = frame.frame.payload as {
+        sessionId?: unknown
+        snapshotId?: unknown
+        frame?: unknown
+        history?: HistoryPage
+      } | undefined
       if (typeof payload?.sessionId !== 'string' || typeof payload.frame !== 'object' || payload.frame === null) return
       const sessionId = payload.sessionId
       const stream = assistantStreamsRef.current.get(sessionId) ?? new AssistantStreamView()
@@ -2203,7 +2380,8 @@ export function App(): React.JSX.Element {
         // beat it through the RPC channel. Other pending cuts may belong to a
         // newer follower whose baseline is still queued behind this one.
         pendingHistoriesRef.current.delete(payload.snapshotId)
-        if (pending !== undefined) applyHistory(sessionId, pending.history)
+        const history = payload.history ?? pending?.history
+        if (history !== undefined) applyHistory(sessionId, history)
       }
       setStreamRow(stream.row())
       if (update === 'rebaseline') await rebaselineStream(sessionId)
@@ -2229,14 +2407,25 @@ export function App(): React.JSX.Element {
       && frame.frame.payload !== null) {
       const projection = frame.frame.payload as {
         sessionId?: unknown
+        changes?: unknown
         key?: unknown
         value?: unknown
         seq?: unknown
       }
-      if (typeof projection.sessionId === 'string'
-        && projection.key === 'imageLimits'
-        && typeof projection.seq === 'number') {
-        applyImageProjection(projection.sessionId, projection.seq, projection.value)
+      if (typeof projection.sessionId === 'string' && typeof projection.seq === 'number') {
+        let permissionsChanged = false
+        if (Array.isArray(projection.changes)) {
+          observationsRef.current.change(projection.sessionId, projection.seq, projection.changes as ProjectionChange[])
+          applyObservedSession(projection.sessionId)
+          permissionsChanged = (projection.changes as ProjectionChange[]).some((change) => change.key === 'permissions')
+        } else if (typeof projection.key === 'string') {
+          observationsRef.current.change(projection.sessionId, projection.seq, [{ key: projection.key, val: projection.value }])
+          applyObservedSession(projection.sessionId)
+          permissionsChanged = projection.key === 'permissions'
+        }
+        if (permissionsChanged && projection.sessionId === sessionRef.current) {
+          void refreshSessionPermissions(projection.sessionId)
+        }
       }
       return
     }
@@ -2259,7 +2448,9 @@ export function App(): React.JSX.Element {
       return
     }
     if (payload.event.type === 'turn/start') {
-      sessionRuntimeRef.current.startTurn(payload.sessionId)
+      if (observationsRef.current.state(payload.sessionId) === undefined) {
+        sessionRuntimeRef.current.setRunning(payload.sessionId, true)
+      }
       if (payload.sessionId !== sessionRef.current) return
       const declared = turnNumberOf(payload.event)
       liveTurnRef.current = declared ?? liveTurnRef.current + 1
@@ -2267,15 +2458,22 @@ export function App(): React.JSX.Element {
       setFailedTurn(null)
       stoppingRef.current = false
       setStopping(false)
-      setWorking(true)
+      if (observationsRef.current.state(payload.sessionId) === undefined) {
+        setWorking(true)
+      }
       return
     }
     if (payload.event.type === 'turn/end') {
-      sessionRuntimeRef.current.finishTurn(payload.sessionId)
+      sessionRuntimeRef.current.clearQuestions(payload.sessionId)
+      if (observationsRef.current.state(payload.sessionId) === undefined) {
+        sessionRuntimeRef.current.setRunning(payload.sessionId, false)
+      }
       if (payload.sessionId !== sessionRef.current) return
       stoppingRef.current = false
       setStopping(false)
-      setWorking(false)
+      if (observationsRef.current.state(payload.sessionId) === undefined) {
+        setWorking(false)
+      }
       clearQuestions()
       const turnError = errorFromTurnEnd(payload.event, locale)
       if (turnError) {
@@ -2301,7 +2499,9 @@ export function App(): React.JSX.Element {
       return
     }
     if (payload.event.type === 'tool/call') {
-      setWorking(true)
+      if (observationsRef.current.state(payload.sessionId) === undefined) {
+        setWorking(true)
+      }
       const callId = payload.event.data?.callId
       const toolName = payload.event.data?.name
       if (typeof callId === 'string' && typeof toolName === 'string') {
@@ -2392,6 +2592,8 @@ export function App(): React.JSX.Element {
   function applyHistory(id: string, history: HistoryPage): void {
     if (sessionRef.current !== id) return
     const followed = followSnapshotsRef.current.get(id)
+    // A baseline may arrive by pushed event first and then via RPC; apply once to keep live appends.
+    if (history.snapshotId !== undefined && followed?.id === history.snapshotId && followed.applied) return
     // A newer history request may have replaced this follower while the RPC
     // response was travelling. Its older cut cannot replace the current view.
     if (history.snapshotId !== undefined && followed !== undefined && followed.id !== history.snapshotId) {
@@ -2413,7 +2615,8 @@ export function App(): React.JSX.Element {
       followed.applied = true
       followed.suffix = []
     }
-    applyHistoryImageProjection(id, history.projections)
+    observationsRef.current.baseline(id, history.projections ?? { asOfSeq: -1, values: {} })
+    applyObservedSession(id)
     // 任务轨数据源：turnOutline 轮次摘要与 inbox 排队都来自同一份会话投影。
     const projectionValues = history.projections?.values
     setTurnOutline(turnOutlineEntries(projectionValues?.turnOutline))
@@ -2453,6 +2656,7 @@ export function App(): React.JSX.Element {
       assistantStreamsRef.current.set(id, stream)
     }
     setStreamRow(stream.row())
+    void refreshComposerDirectories(id)
   }
 
   async function refreshHistory(requestedId: string | null = sessionRef.current): Promise<void> {
@@ -2467,10 +2671,10 @@ export function App(): React.JSX.Element {
 
   async function createSession(transition: number): Promise<void> {
     const payload: Record<string, unknown> = {}
-    if (selectedWorkspace?.path) {
-      payload.cwd = selectedWorkspace.path
-    } else if (selectedWorkspace?.id && selectedWorkspace.id !== 'default') {
+    if (selectedWorkspace?.id && selectedWorkspace.id !== 'default' && !selectedWorkspace.id.startsWith('custom-')) {
       payload.workspaceId = selectedWorkspace.id
+    } else if (selectedWorkspace?.path) {
+      payload.cwd = selectedWorkspace.path
     }
     const created = await api.rpc<{ sessionId: string }>('session.create', payload)
     if (sessionTransitionRef.current !== transition) return
@@ -2626,6 +2830,7 @@ export function App(): React.JSX.Element {
       sessionRef.current = null
       setSessionTitle(null)
       prepareSessionSwitch(false)
+      void refreshComposerDirectories(null)
       await createSession(transition)
     } catch (cause) {
       if (sessionTransitionRef.current === transition) {
@@ -2679,8 +2884,16 @@ export function App(): React.JSX.Element {
       void api.clearSelection().catch(() => {})
     }
     setImageLimits(null)
-    imageProjectionRef.current = { sessionId: null, seq: Number.NEGATIVE_INFINITY, limits: null }
+    imageLimitsRef.current = null
+    observedImageSessionRef.current = null
+    setContinuable(false)
+    stickConversationToBottom()
     setWorking(nextWorking)
+    setNotice(null)
+    setShowSlashMenu(false)
+    setShowPermissionPicker(false)
+    setPermissionConfirm(null)
+    setPermissionError(null)
     setStopping(false)
     stoppingRef.current = false
     replaceQuestions(nextQuestions)
@@ -2812,8 +3025,191 @@ export function App(): React.JSX.Element {
     }
   }
 
+  /** Pull the Session's permission directory (catalog plus its current preset). */
+  async function refreshSessionPermissions(sessionId: string | null = sessionRef.current): Promise<void> {
+    const request = ++permissionRequestRef.current
+    setPermissionError(null)
+    if (sessionId === null) {
+      setShowPermissionPicker(false)
+      if (connectionStateRef.current !== 'connected') {
+        setSessionPermissions(null)
+        return
+      }
+      try {
+        const result = await api.rpc<{
+          options?: unknown
+          defaultPreset?: unknown
+        }>('permission.catalog', {})
+        if (sessionRef.current !== null || request !== permissionRequestRef.current) return
+        const parsed = parseSessionPermissions({
+          current: typeof result?.defaultPreset === 'string' ? result.defaultPreset : '',
+          defaultPreset: typeof result?.defaultPreset === 'string' ? result.defaultPreset : '',
+          routable: false,
+          provisional: true,
+          options: result?.options ?? [],
+        })
+        setSessionPermissions(parsed)
+      } catch {
+        if (sessionRef.current === null && request === permissionRequestRef.current) {
+          setSessionPermissions(null)
+        }
+      }
+      return
+    }
+    try {
+      const result = await api.rpc<unknown>('session.permissions', { sessionId })
+      if (sessionRef.current !== sessionId || request !== permissionRequestRef.current) return
+      const parsed = parseSessionPermissions(result)
+      setSessionPermissions(parsed)
+      if (parsed === null) setPermissionError(copy.app.permissionUnavailable)
+    } catch (cause) {
+      if (sessionRef.current !== sessionId || request !== permissionRequestRef.current) return
+      setSessionPermissions(null)
+      setPermissionError(isUnavailableMethod(cause) ? copy.app.permissionUnavailable : describeCatalogFailure(cause))
+    }
+  }
+
+  /**
+   * Pull the Host command and skill directories for the composer's `/` menu.
+   * A provisional Session answers empty with `provisional: true`; the panel
+   * retains the last non-provisional directory for quick resolution.
+   */
+  async function refreshComposerCatalogs(sessionId: string | null = sessionRef.current, passive = true): Promise<void> {
+    if (sessionId === null) {
+      setCommandDirectory(null)
+      setSkillDirectory(null)
+      return
+    }
+    const [commands, skills] = await Promise.all([
+      api.rpc<unknown>('commands.list', { sessionId, passive }).catch((cause: unknown) => cause),
+      api.rpc<unknown>('skills.list', { sessionId }).catch((cause: unknown) => cause),
+    ])
+    if (sessionRef.current !== sessionId) return
+    const parsedCommands = commands instanceof Error ? null : parseCommandDirectory(commands)
+    const parsedSkills = skills instanceof Error ? null : parseSkillDirectory(skills)
+    if (parsedCommands !== null) setCommandDirectory(parsedCommands)
+    if (parsedSkills !== null) setSkillDirectory(parsedSkills)
+    if (parsedCommands !== null && !parsedCommands.provisional) {
+      composerCatalogsRef.current = { ...composerCatalogsRef.current, commands: parsedCommands.commands }
+    }
+    if (parsedSkills !== null && !parsedSkills.provisional) {
+      composerCatalogsRef.current = { ...composerCatalogsRef.current, skills: parsedSkills.skills }
+    }
+  }
+
+  async function refreshComposerDirectories(sessionId: string | null = sessionRef.current): Promise<void> {
+    await Promise.all([
+      refreshSessionPermissions(sessionId),
+      refreshComposerCatalogs(sessionId, true),
+    ])
+  }
+
+  /** Switch the Session's permission preset, confirming risky ones first. */
+  async function applyPermissionPreset(preset: string): Promise<void> {
+    const sessionId = sessionRef.current
+    if (sessionId === null || permissionBusy) return
+    setShowPermissionPicker(false)
+    setPermissionConfirm(null)
+    setPermissionBusy(true)
+    setPermissionError(null)
+    setNotice(null)
+    try {
+      const result = await api.rpc<{ result?: { kind?: string; text?: string } }>('session.setPermission', {
+        sessionId,
+        preset,
+      })
+      if (sessionRef.current !== sessionId) return
+      if (result?.result?.kind === 'error') {
+        setPermissionError(copy.app.permissionSwitchFailed(result.result.text ?? preset))
+        return
+      }
+      await refreshSessionPermissions(sessionId)
+    } catch (cause) {
+      if (sessionRef.current === sessionId) {
+        setPermissionError(copy.app.permissionSwitchFailed(describeCatalogFailure(cause)))
+      }
+    } finally {
+      setPermissionBusy(false)
+    }
+  }
+
+  /** Open confirmation modal for risky presets, or switch directly. */
+  function requestPermissionPreset(preset: string, label: string): void {
+    if (!isSelectablePreset(preset) || permissionBusy) return
+    if (sessionPermissions?.current === preset) {
+      setShowPermissionPicker(false)
+      return
+    }
+    if (requiresRiskConfirmation(preset)) {
+      setShowPermissionPicker(false)
+      setPermissionConfirm({ preset, label })
+      return
+    }
+    void applyPermissionPreset(preset)
+  }
+
+  /** Run one Host slash command; output never enters history as a model prompt. */
+  async function runCommandLine(line: string): Promise<boolean> {
+    const sessionId = sessionRef.current
+    if (sessionId === null) return false
+    setNotice(null)
+    setError(null)
+    try {
+      const result = await api.rpc<{ result?: { kind?: string; text?: string } }>('commands.execute', {
+        sessionId,
+        line,
+      })
+      if (sessionRef.current !== sessionId) return true
+      const failure = result?.result?.kind === 'error' ? result.result.text : undefined
+      if (failure !== undefined) setError(copy.app.commandFailed(failure))
+      else setNotice(result?.result?.text ?? copy.app.commandSucceeded)
+      void refreshSessionPermissions(sessionId)
+      return true
+    } catch (cause) {
+      if (sessionRef.current === sessionId) {
+        const reason = describeCatalogFailure(cause)
+        setError(isProvisionalFailure(cause) ? copy.app.commandProvisional : copy.app.commandFailed(reason))
+      }
+      return false
+    }
+  }
+
+  function composerLineCatalogs(): ComposerCatalogs {
+    const cached = composerCatalogsRef.current
+    return {
+      commands: commandDirectory !== null && commandDirectory.commands.length > 0
+        ? commandDirectory.commands
+        : cached.commands,
+      skills: skillDirectory !== null && skillDirectory.skills.length > 0
+        ? skillDirectory.skills
+        : cached.skills,
+      local: localSlashEntries(copy),
+    }
+  }
+
+  function pickSlashEntry(entry: SlashEntry): void {
+    setShowSlashMenu(false)
+    setSlashIndex(0)
+    setError(null)
+    setNotice(null)
+    if (entry.kind === 'local') {
+      updateDraft(() => emptyComposerDraft())
+      if (entry.action === 'model') setModelPickerOpenSeq((n) => n + 1)
+      return
+    }
+    caretRef.current = entry.insert.length
+    updateDraft((current) => ({ ...current, text: entry.insert }))
+    focusComposer()
+  }
+
+  function acceptSlashMenu(rows: readonly SlashEntry[], activeIndex: number): void {
+    const picked = activeIndex >= 0 ? rows[activeIndex] : undefined
+    if (picked !== undefined) pickSlashEntry(picked)
+  }
+
   async function send(textOverride?: string): Promise<void> {
-    const text = (textOverride ?? input).trim()
+    const submitted = textOverride ?? input
+    const text = submitted.trim()
     const submittedImages = textOverride === undefined ? draftImages : []
     // A quick-start prompt asks about the whole page, not about a quote.
     const submittedSelection = textOverride === undefined ? selection : null
@@ -2821,6 +3217,37 @@ export function App(): React.JSX.Element {
     // busy state 是异步的：连续回车可能都通过 state 检查——用 ref 同步锁。
     if ((text === '' && submittedImages.length === 0 && submittedSelection === null)
       || busy || addingImagesRef.current || sendingRef.current) return
+    const resolution = resolveComposerLine(submitted, composerLineCatalogs())
+    if (resolution.kind === 'unknown-command') {
+      setError(copy.app.unknownCommand(resolution.name))
+      return
+    }
+    if (resolution.kind === 'local') {
+      if (textOverride === undefined) updateDraft(() => emptyComposerDraft())
+      setShowSlashMenu(false)
+      setError(null)
+      if (resolution.name === 'model') setModelPickerOpenSeq((n) => n + 1)
+      return
+    }
+    if (resolution.kind === 'command') {
+      if (submittedImages.length > 0 || submittedSelection !== null) {
+        setError(copy.app.commandAttachmentsUnsupported)
+        return
+      }
+      if (id === null) {
+        setError(copy.app.commandProvisional)
+        return
+      }
+      sendingRef.current = true
+      if (textOverride === undefined) updateDraft(() => emptyComposerDraft())
+      setShowSlashMenu(false)
+      try {
+        await runCommandLine(resolution.line)
+      } finally {
+        sendingRef.current = false
+      }
+      return
+    }
     // 悬浮窗挂在网页 DOM 内：自动化一旦刷新/跳转会整页销毁会话 UI。
     // sidePanel.open 必须落在用户手势内，因此在任何 await 之前同步打开原生边栏。
     // 发送回合仍由当前悬浮面板完成：此处只收起、不立刻 unload，避免掐断本帧 prompt。
@@ -2830,17 +3257,19 @@ export function App(): React.JSX.Element {
     if (textOverride === undefined) {
       updateDraft(() => emptyComposerDraft())
     }
+    stickConversationToBottom()
     setBusy(true)
     setWorking(true)
+    setContinuable(false)
     setError(null)
     // 不渲染乐观行：live user/message 事件即时回显，避免同一消息出现两行。
     try {
       if (id === null) {
         const createPayload: Record<string, unknown> = {}
-        if (selectedWorkspace?.path) {
-          createPayload.cwd = selectedWorkspace.path
-        } else if (selectedWorkspace?.id && selectedWorkspace.id !== 'default') {
+        if (selectedWorkspace?.id && selectedWorkspace.id !== 'default' && !selectedWorkspace.id.startsWith('custom-')) {
           createPayload.workspaceId = selectedWorkspace.id
+        } else if (selectedWorkspace?.path) {
+          createPayload.cwd = selectedWorkspace.path
         }
         const created = await api.rpc<{ sessionId: string }>('session.create', createPayload)
         sessionRef.current = created.sessionId
@@ -2869,6 +3298,7 @@ export function App(): React.JSX.Element {
         ),
         ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
       })
+      void refreshComposerDirectories(id)
       if (submittedSelection !== null) {
         // Keep the background authoritative while the prompt is in flight.
         // Conditional clearing cannot consume a newer highlight captured in
@@ -2890,9 +3320,35 @@ export function App(): React.JSX.Element {
       if (sessionRef.current === id) {
         setError(imageErrorMessage(cause, copy, imageLimits ?? undefined))
         setWorking(false)
+        if (id !== null) applyObservedSession(id)
         if (textOverride === undefined) {
           updateDraft((current) => restoreSubmittedDraft(current, submittedDraft))
         }
+      }
+    } finally {
+      setBusy(false)
+      sendingRef.current = false
+    }
+  }
+
+  /** Continue an interrupted assistant turn without requiring a new text prompt. */
+  async function continueGeneration(): Promise<void> {
+    const id = sessionRef.current
+    if (id === null || sendingRef.current || sessionChangingRef.current
+      || !observationsRef.current.canContinue(id)) return
+    stickConversationToBottom()
+    sendingRef.current = true
+    setBusy(true)
+    setWorking(true)
+    setContinuable(false)
+    setError(null)
+    try {
+      await api.rpc('session.prompt', { sessionId: id, mode: 'queue', content: [] })
+    } catch (cause) {
+      if (sessionRef.current === id) {
+        setError(cause instanceof Error ? cause.message : String(cause))
+        setWorking(false)
+        applyObservedSession(id)
       }
     } finally {
       setBusy(false)
@@ -2910,9 +3366,12 @@ export function App(): React.JSX.Element {
     try {
       await api.rpc('session.cancel', { sessionId: id })
       if (sessionRef.current === id) {
-        sessionRuntimeRef.current.finishTurn(id)
-        setWorking(false)
+        sessionRuntimeRef.current.clearQuestions(id)
         clearQuestions()
+        if (observationsRef.current.state(id) === undefined) {
+          sessionRuntimeRef.current.setRunning(id, false)
+          setWorking(false)
+        }
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
@@ -3297,9 +3756,73 @@ export function App(): React.JSX.Element {
       return title.includes(q) || (entry.cwd && entry.cwd.toLowerCase().includes(q))
     })
   }, [sessionList, sessionSearchQuery])
+  const permissionOption = sessionPermissions?.options.find((option) => (
+    option.value === sessionPermissions.current
+  ))
+  const permissionChipLabel = sessionPermissions === null
+    ? copy.app.permissionControl
+    : permissionLabel(sessionPermissions.current, permissionOption, copy)
+  const defaultPermissionLabel = sessionPermissions === null
+    ? null
+    : permissionLabel(
+      sessionPermissions.defaultPreset,
+      sessionPermissions.options.find((option) => option.value === sessionPermissions.defaultPreset),
+      copy,
+    )
+  const slashQueryText = showSlashMenu ? slashQuery(input, caretRef.current) : null
+  const slashRows = (() => {
+    const entries = slashEntries(
+      commandDirectory?.commands ?? composerCatalogsRef.current.commands,
+      skillDirectory?.skills ?? composerCatalogsRef.current.skills,
+      localSlashEntries(copy),
+    )
+    return rankSlashEntries(entries, slashQueryText ?? '')
+  })()
+  const slashDirectoryProvisional = commandDirectory === null || commandDirectory.provisional
+  const slashActiveIndex = slashRows.length === 0 ? -1 : Math.min(slashIndex, slashRows.length - 1)
   const approvalDialog = !approvalReadyForSession(queuedApproval, sessionRef.current, sessionChanging)
     ? null
     : <ApprovalDialog request={queuedApproval!} onDecision={decideApproval} copy={copy} />
+  const permissionDialog = permissionConfirm === null
+    ? null
+    : (
+      <div className="approval-backdrop">
+        <section
+          className="approval-dialog"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="permission-confirm-title"
+        >
+          <div className="approval-rail" aria-hidden="true" />
+          <div className="approval-heading">
+            <span className="approval-shield"><ShieldIcon /></span>
+            <div>
+              <span className="eyebrow">{copy.app.permissionControl}</span>
+              <h2 id="permission-confirm-title">{copy.app.permissionConfirmTitle(permissionConfirm.label)}</h2>
+            </div>
+          </div>
+          <div className="approval-detail">
+            <span>{copy.app.permissionControl}</span>
+            <strong>{permissionConfirm.label}</strong>
+          </div>
+          <small className="approval-footnote">
+            {copy.app.permissionConfirmBody(permissionConfirm.label, permissionConfirm.preset)}
+          </small>
+          <div className="approval-actions">
+            <button className="deny" autoFocus onClick={() => setPermissionConfirm(null)}>
+              {copy.app.permissionConfirmCancel}
+            </button>
+            <button
+              className="allow"
+              disabled={permissionBusy}
+              onClick={() => { void applyPermissionPreset(permissionConfirm.preset) }}
+            >
+              {copy.app.permissionConfirmAccept}
+            </button>
+          </div>
+        </section>
+      </div>
+    )
 
   if (showSettings) {
     const catalog = settingsModelCatalog?.connectionId === catalogConnectionId ? settingsModelCatalog : null
@@ -3433,9 +3956,11 @@ export function App(): React.JSX.Element {
                 setManualLocale(val)
                 if (val === 'zh' || val === 'en') {
                   safeSetStorage('omnimux_manual_locale', val)
+                  void saveUiLocalePreference(val).catch(() => {})
                   setLocale(val)
                 } else {
                   safeRemoveStorage('omnimux_manual_locale')
+                  void saveUiLocalePreference('auto').catch(() => {})
                   const dshPref = safeGetStorage('dsh_configured_locale') as UiLocale | null
                   setLocale(dshPref || getUiLocale())
                 }
@@ -3626,6 +4151,40 @@ export function App(): React.JSX.Element {
             />
             <span className="setting-toggle-control" aria-hidden="true"><span /></span>
           </label>
+          <label className="setting-toggle">
+            <span className="setting-toggle-copy">
+              <strong>{copy.settings.devtoolsEnabled}</strong>
+              <small>{devToolsState?.supported === false ? copy.settings.devtoolsUnsupported : copy.settings.devtoolsEnabledHelp}</small>
+            </span>
+            <input
+              className="setting-toggle-input"
+              type="checkbox"
+              disabled={devToolsState?.supported === false}
+              checked={settings.devtoolsEnabled}
+              onChange={(event) => {
+                const enabled = event.target.checked
+                setSettings((current) => ({ ...current, devtoolsEnabled: enabled }))
+                void api.updateSettings({ devtoolsEnabled: enabled }).catch((cause: unknown) => {
+                  setSettings((current) => ({ ...current, devtoolsEnabled: !enabled }))
+                  setSettingsSave({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) })
+                })
+              }}
+            />
+            <span className="setting-toggle-control" aria-hidden="true"><span /></span>
+          </label>
+          <div className="devtools-setting-details">
+            <p className="devtools-warning-note">{copy.settings.devtoolsWarning}</p>
+            <div className="devtools-status-row">
+              <span className="devtools-status-pill" data-attached={devToolsState?.attached === true ? 'true' : 'false'}>
+                {devToolsState?.attached === true
+                  ? copy.settings.devtoolsAttached(devToolsState.tabId)
+                  : copy.settings.devtoolsDetached}
+              </span>
+              {devToolsState?.error !== undefined && (
+                <span className="devtools-status-pill">{devToolsState.error}</span>
+              )}
+            </div>
+          </div>
         </div>
         <section className="relay-config" aria-labelledby="relay-title">
           <div className="relay-heading">
@@ -3930,6 +4489,7 @@ export function App(): React.JSX.Element {
           </div>
         </section>
       )}
+      <div className="messages-pane">
       <div className="messages" ref={scrollRef} onScroll={handleMessagesScroll}>
         {pageScene && (
           <div className="empty empty-hero-layout" style={{ width: '100%', margin: '8px auto 16px' }}>
@@ -4011,6 +4571,28 @@ export function App(): React.JSX.Element {
             <span>{rows[rows.length - 1]?.kind === 'tool' ? copy.app.organizingResults : copy.app.thinking}</span>
           </div>
         )}
+        {continuable && !working && question === null && (
+          <button
+            type="button"
+            className="continue-generation"
+            disabled={state !== 'connected' || sessionChanging || sessionRef.current === null || busy}
+            onClick={() => { void continueGeneration() }}
+          >
+            {copy.app.continueGeneration}
+          </button>
+        )}
+      </div>
+      {!atBottom && (
+        <button
+          type="button"
+          className="scroll-to-bottom"
+          aria-label={copy.app.scrollToBottom}
+          title={copy.app.scrollToBottom}
+          onClick={() => scrollMessagesToBottom()}
+        >
+          <ChevronDownIcon size={18} />
+        </button>
+      )}
       </div>
       <TurnRail
         items={railItems}
@@ -4066,6 +4648,12 @@ export function App(): React.JSX.Element {
         </div>
       )}
       {error !== null && <div className="error">{error}</div>}
+      {notice !== null && (
+        <div className="notice" role="status">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label={copy.app.dismissNotice}>×</button>
+        </div>
+      )}
       <footer className="composer">
         {detectedMedia.some((item) => !attachedMediaIds.has(item.id)) && (
           <MediaSnifferBar
@@ -4085,7 +4673,82 @@ export function App(): React.JSX.Element {
           copy={queueDockCopy}
           onError={setError}
         />
-        <div className="composer-box clean-chat-box">
+        {showSlashMenu ? (
+          <div className="slash-menu" role="listbox" aria-label={copy.app.slashMenu} ref={slashMenuRef}>
+            {slashRows.length === 0 ? (
+              <div className="slash-menu-empty">{copy.app.slashEmpty}</div>
+            ) : (
+              (['command', 'skill', 'local'] as const).map((kind) => {
+                const groupRows = slashRows
+                  .map((entry, index) => ({ entry, index }))
+                  .filter((row) => row.entry.kind === kind)
+                if (groupRows.length === 0) return null
+                return (
+                  <div className="slash-menu-group" role="group" key={kind}>
+                    <div className="slash-menu-group-title">
+                      {kind === 'command'
+                        ? copy.app.slashCommands
+                        : kind === 'skill' ? copy.app.slashSkills : copy.app.slashLocal}
+                    </div>
+                    {groupRows.map(({ entry, index }) => (
+                      <button
+                        key={`${entry.kind}:${entry.name}`}
+                        type="button"
+                        role="option"
+                        aria-selected={index === slashActiveIndex}
+                        className={index === slashActiveIndex ? 'slash-menu-row isActive' : 'slash-menu-row'}
+                        onMouseDown={(event) => {
+                          event.preventDefault()
+                          pickSlashEntry(entry)
+                        }}
+                      >
+                        <span className="slash-menu-name">/{entry.name}</span>
+                        <span className="slash-menu-detail">{entry.description}</span>
+                        {entry.userOnly ? (
+                          <span className="slash-menu-badge">{copy.app.slashUserOnly}</span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                )
+              })
+            )}
+            {slashDirectoryProvisional ? (
+              <div className="slash-menu-footnote">{copy.app.slashProvisional}</div>
+            ) : null}
+          </div>
+        ) : null}
+        <div
+          className={`composer-box clean-chat-box${composerDragActive ? ' drag-active' : ''}`}
+          onDragEnter={(event) => {
+            if (event.dataTransfer.types.includes('Files')) {
+              event.preventDefault()
+              setComposerDragActive(true)
+            }
+          }}
+          onDragOver={(event) => {
+            if (event.dataTransfer.types.includes('Files')) {
+              event.preventDefault()
+              if (!composerDragActive) setComposerDragActive(true)
+            }
+          }}
+          onDragLeave={(event) => {
+            if (event.currentTarget === event.target || !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setComposerDragActive(false)
+            }
+          }}
+          onDrop={(event) => {
+            setComposerDragActive(false)
+            const files = transferredImageFiles(event.dataTransfer)
+            if (files.length === 0) return
+            event.preventDefault()
+            if (imageLimits === null) {
+              setError(copy.app.imageUnavailable)
+              return
+            }
+            void addImageFiles(files)
+          }}
+        >
           {selection !== null && (
             <SelectionQuote
               selection={{ ...selection, quote: selection.text }}
@@ -4122,9 +4785,38 @@ export function App(): React.JSX.Element {
             value={input}
             onChange={(e) => {
               if (!sendingRef.current) updateDraft((current) => ({ ...current, text: e.target.value }))
+              const caret = e.target.selectionStart ?? e.target.value.length
+              caretRef.current = caret
+              const openingMenu = slashQuery(e.target.value, caret) !== null
+              if (openingMenu && !showSlashMenu) void refreshComposerCatalogs(sessionRef.current, false)
+              setShowSlashMenu(openingMenu)
+              setSlashIndex(0)
             }}
             onKeyDown={(e) => {
               // isComposing：输入法组词中的回车是确认选字，不是发送。
+              if (e.nativeEvent.isComposing) return
+              if (showSlashMenu && slashRows.length > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setSlashIndex((index) => (index + 1) % slashRows.length)
+                  return
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setSlashIndex((index) => (index - 1 + slashRows.length) % slashRows.length)
+                  return
+                }
+                if (e.key === 'Escape' || (e.key === 'Tab' && e.shiftKey)) {
+                  e.preventDefault()
+                  setShowSlashMenu(false)
+                  return
+                }
+                if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+                  e.preventDefault()
+                  acceptSlashMenu(slashRows, slashActiveIndex)
+                  return
+                }
+              }
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 // 输入框空着时，回车把队首排队消息插话发送；连按可依次清空队列。
@@ -4141,6 +4833,16 @@ export function App(): React.JSX.Element {
                 }
                 void send()
               }
+            }}
+            onPaste={(e) => {
+              const files = transferredImageFiles(e.clipboardData)
+              if (files.length === 0) return
+              e.preventDefault()
+              if (imageLimits === null) {
+                setError(copy.app.imageUnavailable)
+                return
+              }
+              void addImageFiles(files)
             }}
             placeholder={locale === 'en' ? 'Ask anything...' : '随便问点什么'}
             disabled={composerDisabled}
@@ -4180,7 +4882,61 @@ export function App(): React.JSX.Element {
                 selectedProvider={composerModel.provider}
                 onSelectModel={handleSelectModel}
                 disabled={composerDisabled || chatModelSaving}
+                openRequestSeq={modelPickerOpenSeq}
               />
+              {state === 'connected' && sessionPermissions !== null && sessionPermissions.options.length > 0 ? (
+                <div className="composer-chip" ref={permissionPickerRef}>
+                  <button
+                    type="button"
+                    className="composer-chip-trigger"
+                    aria-expanded={showPermissionPicker}
+                    aria-haspopup="listbox"
+                    aria-label={copy.app.permissionControl}
+                    title={sessionPermissions.provisional ? copy.app.permissionPendingHint : permissionChipLabel}
+                    disabled={composerDisabled || permissionBusy || !sessionPermissions.routable}
+                    onClick={() => {
+                      setShowPermissionPicker((open) => !open)
+                      setShowSlashMenu(false)
+                      setPermissionError(null)
+                    }}
+                  >
+                    <span>{permissionChipLabel}</span>
+                    <ChevronDownIcon size={12} />
+                  </button>
+                  {showPermissionPicker ? (
+                    <div className="composer-chip-menu" role="listbox" aria-label={copy.app.permissionMenu}>
+                      {!sessionPermissions.options.some((option) => option.value === sessionPermissions.current) ? (
+                        <button type="button" role="option" aria-selected disabled className="isSelected">
+                          <span>{permissionChipLabel}</span>
+                        </button>
+                      ) : null}
+                      {sessionPermissions.options.map((option) => {
+                        const selected = option.value === sessionPermissions.current
+                        const label = permissionLabel(option.value, option, copy)
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            className={selected ? 'isSelected' : undefined}
+                            title={option.description ?? label}
+                            onClick={() => requestPermissionPreset(option.value, label)}
+                          >
+                            <span>{label}</span>
+                            {isExperimentalPreset(option.value) ? (
+                              <span className="preset-badge">{copy.app.permissionExperimental}</span>
+                            ) : null}
+                          </button>
+                        )
+                      })}
+                      {defaultPermissionLabel !== null ? (
+                        <div className="chip-menu-footnote">{copy.app.permissionDefaultHint(defaultPermissionLabel)}</div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </span>
             {working && !queueSendReady ? (
               <button
@@ -4204,8 +4960,11 @@ export function App(): React.JSX.Element {
               </button>
             )}
           </div>
+          {permissionError !== null ? (
+            <div className="composer-chip-note" role="alert">{permissionError}</div>
+          ) : null}
         </div>
       </footer>
-    </div>{approvalDialog}</>
+    </div>{permissionDialog}{approvalDialog}</>
   )
 }

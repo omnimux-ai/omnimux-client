@@ -80,14 +80,14 @@ export function accountAvailability(row) {
     return {
       ok: false,
       code: SOCIAL_SEAT_CODES.EXPIRED,
-      reason: '社媒绑定席位已过期，请前往「发布 → 账号」手动续费后再发布',
+      reason: '社媒绑定席位已过期，请前往「账号」手动续费后再发布',
     }
   }
   if (seat?.status === 'unactivated') {
     return {
       ok: false,
       code: SOCIAL_SEAT_CODES.EXPIRED,
-      reason: '社媒绑定席位待激活，请前往「发布 → 账号」手动激活后再发布',
+      reason: '社媒绑定席位待激活，请前往「账号」手动激活后再发布',
     }
   }
   const status = computeStatus(row)
@@ -100,12 +100,12 @@ export function accountAvailability(row) {
   return { ok: true, reason: '' }
 }
 
-/** Resolve current account truth before any mutation or upload.
+/** Resolve current account truth before any mutation or upload (Fail-Closed on corrupt policy).
  * @param {Pick<ReturnType<typeof createAccountSource>, 'list'>} source
  * @param {string[]} ids
  */
 export async function requirePublishingAccounts(source, ids) {
-  const { accounts, degraded, message } = await source.list()
+  const { accounts, degraded, message } = await source.list({ requireAuthOverlay: true })
   if (degraded) throw new PublishError(degraded, message || '无法读取官方授权账号。')
   const selected = []
   for (const id of ids) {
@@ -125,7 +125,7 @@ export function createAccountSource(deps) {
   const fs = { ...DEFAULT_FS, ...(deps.fs ?? {}) }
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now()
 
-  /** Missing/corrupt metadata degrades to site rows. @returns {Record<string, unknown>} */
+  /** Missing/corrupt metadata degrades to site rows for non-authorization display views. @returns {Record<string, unknown>} */
   function readOverlay() {
     if (!overlayPath) return {}
     try {
@@ -137,12 +137,47 @@ export function createAccountSource(deps) {
     }
   }
 
-  /** @param {unknown} raw @returns {AccountRow[]} */
-  function viewFrom(raw) {
+  /**
+   * Fail-Closed authorization overlay loader: missing ENOENT -> `{}`; corrupt JSON,
+   * non-object roots, or non-boolean `agent_usable` throw `account-policy-unavailable`
+   * so publishing never bypasses an owner disable switch after file corruption.
+   * @returns {Record<string, unknown>}
+   */
+  function readOverlayForAuthorization() {
+    if (!overlayPath) return {}
+    let text
+    try {
+      text = fs.readFileSync(overlayPath, 'utf8')
+    } catch (error) {
+      if (error && typeof error === 'object' && /** @type {any} */ (error).code === 'ENOENT') {
+        return {}
+      }
+      throw new PublishError('account-policy-unavailable', '无法读取账号授权策略文件（accounts.json），已安全阻断发布')
+    }
+    /** @type {unknown} */
+    let raw
+    try {
+      raw = JSON.parse(text)
+    } catch {
+      throw new PublishError('account-policy-unavailable', '账号授权策略文件（accounts.json）损坏，已安全阻断发布，请检查后重试')
+    }
+    if (!isObject(raw)) {
+      throw new PublishError('account-policy-unavailable', '账号授权策略文件（accounts.json）格式异常，已安全阻断发布')
+    }
+    for (const entry of Object.values(raw)) {
+      if (!isObject(entry) || (entry.agent_usable !== undefined && typeof entry.agent_usable !== 'boolean')) {
+        throw new PublishError('account-policy-unavailable', '账号授权策略条目字段类型异常，已安全阻断发布')
+      }
+    }
+    return raw
+  }
+
+  /** @param {unknown} raw @param {{ requireAuthOverlay?: boolean }} [opts] @returns {AccountRow[]} */
+  function viewFrom(raw, opts = {}) {
     if (isObject(raw) && raw.success === false) throw new PublishError('hub-tool-error', String(raw.message || raw.error || 'account list failed'))
     const items = accountList(raw)
     if (!items) throw new PublishError('hub-tool-error', 'account list response is missing accounts')
-    const meta = readOverlay()
+    const meta = opts.requireAuthOverlay ? readOverlayForAuthorization() : readOverlay()
     /** @type {AccountRow[]} */
     const accounts = []
     for (const item of items) {
@@ -154,8 +189,11 @@ export function createAccountSource(deps) {
     return accounts
   }
 
-  /** @param {{ platform?: string }} [query] @returns {Promise<{ accounts: AccountRow[], degraded?: string, message?: string }>} */
+  /** @param {{ platform?: string, requireAuthOverlay?: boolean }} [query] @returns {Promise<{ accounts: AccountRow[], degraded?: string, message?: string }>} */
   async function list(query = {}) {
+    const requireAuthOverlay = Boolean(query.requireAuthOverlay)
+    // Verify authorization policy before/regardless of remote calls if corrupted on disk
+    if (requireAuthOverlay) readOverlayForAuthorization()
     let raw
     try {
       raw = await channel.listAccounts()
@@ -165,7 +203,7 @@ export function createAccountSource(deps) {
       }
       throw error
     }
-    let accounts = viewFrom(raw)
+    let accounts = viewFrom(raw, { requireAuthOverlay })
     const platform = typeof query.platform === 'string' ? query.platform.trim().toLowerCase() : ''
     if (platform) accounts = accounts.filter((row) => row.platform.toLowerCase() === platform)
     return { accounts }
@@ -176,5 +214,5 @@ export function createAccountSource(deps) {
     const { accounts } = await list()
     return accounts.find((row) => String(row.id) === String(id)) || null
   }
-  return { list, get, viewFrom, readOverlay }
+  return { list, get, viewFrom, readOverlay, readOverlayForAuthorization }
 }

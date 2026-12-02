@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, ModalDialog } from 'dsh-ui-kit'
-import { connectAccount, listAccounts } from './api.js'
+import { SOCIAL_SEAT_CODES, extractSocialSeatError } from 'dsh-ui-kit/social-seat'
+import { DEFAULT_PROVIDER, connectAccount, listAccounts } from './api.js'
 import { ArrowRightIcon, PlatformBrandIcon, ShieldCheckIcon } from './icons.jsx'
-import { SUPPORTED_PLATFORMS } from './platforms.js'
+import { SUPPORTED_PLATFORMS, normalizePlatformId } from './platforms.js'
 import { findConnectedChange, snapshotConnectBaseline } from './use-accounts.js'
 import { localeText } from './view.js'
+
+function resolveConnectProvider(platform, explicitProvider = '') {
+  const raw = typeof explicitProvider === 'string' ? explicitProvider.trim() : ''
+  if (raw) return raw
+  const normalized = normalizePlatformId(platform)
+  if (normalized === 'tiktok' || normalized === '') return DEFAULT_PROVIDER
+  return 'zernio'
+}
 
 /**
  * Translate raw HTTP/network connect errors into user-actionable copy without
@@ -13,7 +22,12 @@ import { localeText } from './view.js'
  * @param {number | undefined} status
  * @param {string} rawMessage
  */
-function mapConnectError(t, status, rawMessage = '') {
+function mapConnectError(t, status, rawMessage = '', body = null) {
+  const seatErr = extractSocialSeatError(body || rawMessage)
+  if (seatErr?.code === SOCIAL_SEAT_CODES.QUOTA) return t('seat.err.quota')
+  if (seatErr?.code === SOCIAL_SEAT_CODES.CAP) return t('seat.err.cap')
+  if (seatErr?.code === SOCIAL_SEAT_CODES.SWAP_LIMIT) return t('seat.err.swapLimit')
+  if (seatErr?.code === SOCIAL_SEAT_CODES.EXPIRED) return t('seat.err.expired')
   if (status === 401 || status === 403) return t('connect.errorNeedLogin')
   if (/(network|fetch|timeout|econn|offline)/i.test(rawMessage)) return t('connect.errorNetwork')
   return t('connect.errorGeneric')
@@ -45,6 +59,7 @@ export function ConnectModal({
   accounts = [],
   initialPlatform = '',
   targetAccountId = '',
+  targetProvider = '',
   watchConnect,
   verifyConnect,
   onClose,
@@ -61,6 +76,7 @@ export function ConnectModal({
   const flowTokenRef = useRef(0)
   const closedRef = useRef(false)
   const targetAccountIdRef = useRef('')
+  const targetProviderRef = useRef(resolveConnectProvider(initialPlatform, targetProvider))
   const baselineRef = useRef({ byId: snapshotConnectBaseline(accounts), count: 0 })
   /** @type {import('react').MutableRefObject<(() => void) | null>} */
   const stopRef = useRef(null)
@@ -69,7 +85,7 @@ export function ConnectModal({
     closedRef.current = false
     if (initialPlatform !== '' && !autoStartedRef.current) {
       autoStartedRef.current = true
-      void startConnect(initialPlatform, targetAccountId)
+      void startConnect(initialPlatform, targetAccountId, targetProvider)
     } else {
       firstPlatformRef.current?.focus()
     }
@@ -81,7 +97,7 @@ export function ConnectModal({
       stopRef.current = null
       if (stop) stop()
     }
-  }, [initialPlatform, targetAccountId])
+  }, [initialPlatform, targetAccountId, targetProvider])
 
   /** Every user-driven exit: stop the poll, hand refresh back to the owner. */
   function handleClose() {
@@ -96,8 +112,9 @@ export function ConnectModal({
   /**
    * @param {string} id
    * @param {string} [explicitTargetId]
+   * @param {string} [explicitProvider]
    */
-  async function startConnect(id, explicitTargetId = '') {
+  async function startConnect(id, explicitTargetId = '', explicitProvider = '') {
     if (closedRef.current) return
     const token = ++flowTokenRef.current
     const prevStop = stopRef.current
@@ -108,10 +125,20 @@ export function ConnectModal({
     const resolvedTargetId = typeof explicitTargetId === 'string' && explicitTargetId !== ''
       ? explicitTargetId
       : (initialPlatform !== '' && key === String(initialPlatform).toLowerCase() ? targetAccountId : '')
+    const resolvedProvider = resolveConnectProvider(
+      id,
+      explicitProvider || (key === String(initialPlatform).toLowerCase() ? targetProvider : ''),
+    )
     targetAccountIdRef.current = resolvedTargetId
+    targetProviderRef.current = resolvedProvider
+    const providerAccounts = accounts.filter(
+      (row) => String(row.provider || DEFAULT_PROVIDER) === resolvedProvider,
+    )
     baselineRef.current = {
-      byId: snapshotConnectBaseline(accounts),
-      count: accounts.filter((row) => String(row.platform || '').toLowerCase() === key).length,
+      byId: snapshotConnectBaseline(providerAccounts),
+      count: providerAccounts.filter(
+        (row) => (normalizePlatformId(row.platform) || String(row.platform || '').toLowerCase()) === (normalizePlatformId(id) || key),
+      ).length,
     }
     setPlatform(id)
     setPhase('opening')
@@ -120,7 +147,7 @@ export function ConnectModal({
     setCheckError('')
     setAuthUrl('')
     try {
-      const result = await connectAccount(id)
+      const result = await connectAccount(id, { provider: resolvedProvider })
       if (closedRef.current || token !== flowTokenRef.current) return
       if (result.status === 401) {
         handleClose()
@@ -128,7 +155,7 @@ export function ConnectModal({
       }
       if (!result.ok) {
         const rawErr = result.body && typeof result.body === 'object' ? String(result.body.error || '') : ''
-        setError(mapConnectError(t, result.status, rawErr))
+        setError(mapConnectError(t, result.status, rawErr, result.body))
         setPhase('error')
         return
       }
@@ -141,7 +168,7 @@ export function ConnectModal({
         if (closedRef.current || token !== flowTokenRef.current) return
         stopRef.current = null
         onConnected(row)
-      }, resolvedTargetId)
+      }, resolvedTargetId, resolvedProvider)
     } catch (caught) {
       if (closedRef.current || token !== flowTokenRef.current) return
       setError(mapConnectError(t, undefined, caught instanceof Error ? caught.message : String(caught)))
@@ -157,15 +184,16 @@ export function ConnectModal({
     try {
       const base = baselineRef.current
       const scopedTargetId = targetAccountIdRef.current
+      const scopedProvider = targetProviderRef.current
       let res
       if (typeof verifyConnect === 'function') {
-        res = await verifyConnect(platform, base.byId, base.count, scopedTargetId)
+        res = await verifyConnect(platform, base.byId, base.count, scopedTargetId, scopedProvider)
       } else {
-        const listRes = await listAccounts()
+        const listRes = await listAccounts({ provider: scopedProvider })
         if (listRes.status === 401) {
           res = { ok: false, detected: false, row: null, status: 401 }
         } else if (!listRes.ok || listRes.status !== 200) {
-          res = { ok: false, detected: false, row: null, status: listRes.status }
+          res = { ok: false, detected: false, row: null, status: listRes.status, body: listRes.body }
         } else {
           const body = listRes.body && typeof listRes.body === 'object' ? /** @type {Record<string, unknown>} */ (listRes.body) : {}
           const rows = Array.isArray(body.accounts) ? body.accounts : []
@@ -184,7 +212,7 @@ export function ConnectModal({
       }
       if (!res.ok) {
         setCheckState('idle')
-        setCheckError(mapConnectError(t, res.status, ''))
+        setCheckError(mapConnectError(t, res.status, '', res.body))
         return
       }
       if (res.detected) {
@@ -216,13 +244,19 @@ export function ConnectModal({
         <>
           <Button variant="outline" onClick={handleClose}>{t('action.cancel')}</Button>
           {platform !== '' ? (
-            <Button variant="primary" onClick={() => { void startConnect(platform) }}>
+            <Button variant="primary" onClick={() => { void startConnect(platform, targetAccountIdRef.current, targetProviderRef.current) }}>
               {t('connect.retry')}
             </Button>
           ) : null}
         </>
       )
       : undefined
+
+  const platformGridClass = SUPPORTED_PLATFORMS.length <= 1
+    ? 'omnimux-accounts-platform-grid omnimux-accounts-platform-grid--single'
+    : SUPPORTED_PLATFORMS.length === 2
+      ? 'omnimux-accounts-platform-grid omnimux-accounts-platform-grid--double'
+      : 'omnimux-accounts-platform-grid'
 
   return (
     <ModalDialog
@@ -238,7 +272,7 @@ export function ConnectModal({
           <p className="omnimux-accounts-modal-subtitle">
             {localeText(t, 'connect.subtitle', t('connect.choosePlatform'))}
           </p>
-          <div className="omnimux-accounts-platform-grid">
+          <div className={platformGridClass}>
             {SUPPORTED_PLATFORMS.map((id, index) => (
               <button // exempt-ui01: 账号连接平台选择卡片
                 type="button"

@@ -13,6 +13,7 @@
       "omnimux-inspiration",
       "omnimux-market",
       "omnimux-products",
+      "omnimux-video",
       "omnimux-viewer",
       "omnimux-workflow"
     ],
@@ -20,8 +21,7 @@
       "omnimux-accounts",
       "omnimux-analytics",
       "omnimux-bots",
-      "omnimux-publish",
-      "omnimux-video"
+      "omnimux-publish"
     ],
     "alpha": [
       "omnimux-pibrowse",

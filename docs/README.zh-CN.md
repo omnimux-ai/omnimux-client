@@ -408,9 +408,9 @@ cd app && corepack yarn install --immutable && corepack yarn dev
 | **执行中枢与模型路由** | `Preview` | 账号登录、官方通道与 BYOK 自定义端点、多模态统一执行与长任务恢复 |
 | **产品库与创作资产库** | `Preview` | 商品链接解析建档、`@产品` 引用、六类本地创作资产与 6,380+ 内置云端资产（数字人、场景、道具、钩子、风格与配音） |
 | **灵感库与浏览器伴侣** | `Preview` | 社媒导入、原文与译文保留、按对象拆解、本地合集与 Chrome 悬停采集 |
-| **无限画布与剪辑工坊** | `Preview` | DAG 节点编排、子图/断点执行、多轨时间轴剪辑、AI 剪辑联动与 MP4 本地导出 |
+| **无限画布、剪辑与视频处理** | `Preview` | DAG 节点编排、子图/断点执行、多轨时间轴剪辑、AI 剪辑联动、视频拆解与本地 FFmpeg 处理（`omnimux-video`）及 MP4 本地导出 |
 | **插件与技能市场** | `Preview` | 内置 120+ 技能、100+ 专家角色、插件与 12 个 MCP 连接器 |
-| **账号、发布与数据复盘** | `Beta` | `omnimux-accounts`、`omnimux-publish`、`omnimux-analytics` 与 `omnimux-video` 持续演进，面向海外平台排期与复盘 |
+| **账号、发布与数据复盘** | `Beta` | `omnimux-accounts`、`omnimux-publish` 与 `omnimux-analytics` 持续演进，面向海外平台排期与复盘 |
 | **本地研发内测插件** | `Alpha` | `omnimux-pibrowse` 与 `omnimux-tiktok-selection` 仅限本地 Dev 研发测试（不打入发布版、不上架市场、不发布 npm） |
 | **后续规划方向** | `规划中` | 团队资产与知识协同、更丰富的电商连接器以及版本关联的效果复盘闭环 |
 

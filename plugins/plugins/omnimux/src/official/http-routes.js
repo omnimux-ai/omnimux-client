@@ -348,14 +348,13 @@ export function createOfficialDispatcher(deps = {}) {
         const meta = metaStore.read()
         const view = pickAccountsView(raw, { meta, now: Date.now() })
         rewriteAvatars(view.accounts)
+        const accounts = filterRows(view.accounts, {
+          platform: url.searchParams.get('platform') || '',
+          group: url.searchParams.get('group') || '',
+        }).map((row) => ({ ...row, provider: row.provider || provider }))
         return {
           status: 200,
-          body: {
-            accounts: filterRows(view.accounts, {
-              platform: url.searchParams.get('platform') || '',
-              group: url.searchParams.get('group') || '',
-            }),
-          },
+          body: { accounts },
         }
       }
       if (method === 'POST' && path === '/omnimux/accounts') {

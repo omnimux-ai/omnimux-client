@@ -1,7 +1,11 @@
+import { normalizePlatformId, toAnalyticsPlatformId } from 'dsh-ui-kit/social-platforms'
+
 /**
  * Analytics view model constants and configuration frozen in
  * `docs/2026-08-25-frontend-data-contract.md`.
  */
+
+export { normalizePlatformId, toAnalyticsPlatformId }
 
 export const SCHEMA_VERSION = '1.0.0'
 export const SYNC_INTERVAL_MS = 3_600_000

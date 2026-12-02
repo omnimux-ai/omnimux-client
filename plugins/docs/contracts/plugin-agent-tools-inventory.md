@@ -265,15 +265,16 @@ superseded_by: null
 
 ---
 
-### 3.9 `omnimux-accounts`（社交账号管理）
-- **功能域**：官方 TikTok 直连（`tiktok_direct`）社交账号网格/表格、授权绑定、解绑、Agent 调用权限开关，并透传账号 `capabilities`；其余渠道标示即将上线。
-- **状态**：UI 完备，底层通过中枢 `omnimux_accounts_*` 执行，建议将垂直账号工具标准化。
+### 3.9 `omnimux-accounts`（社交账号统一总控台）
+- **功能域**：多通道官方社媒账号聚合管理（`tiktok_direct` 直连与 `zernio` 多平台聚合）、授权绑定、解绑、席位汇总与手动续期（严格 `UI-Only`）、Agent 调用权限开关，并透传账号 `capabilities` 与通道标识 `provider`。
+- **状态**：已对齐多通道（`tiktok_direct` + `zernio`）读取、平台归一化（`twitter -> x`）及部分通道降级暴露 `provider_errors`；席位续费保持无自主扣费工具的 `UI-Only` 边界。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 查询账号列表与授权状态 | 账号一级页卡片与表格 | `accounts_list` | L1 | `Implemented` | 否 |
-| 修改账号分组或 Agent 权限开关 | 账号卡片 Switch 与分组设置 | `accounts_update_group` | L2 | `Implemented` | 否 |
-| 账号卡片排序与筛选偏好 | 筛选栏选择器 | — | UI-Only | `UI-Only` | 豁免 (前端本地排序) |
+| 跨通道聚合查询账号列表、通道标识、能力与席位状态 | 账号一级页卡片、表格与详情抽屉 | `accounts_list` | L1 | `Implemented` | 否 |
+| 修改受支持通道账号的业务分组（禁止修改 `agent_usable`） | 账号卡片 / 详情抽屉分组设置 | `accounts_update_group` | L2 | `Implemented` | 否 |
+| 账号席位总览、到期续期与账号解绑确认 | 席位概览条、详情抽屉与解绑弹窗 | — | UI-Only | `UI-Only` | 豁免 (人工二次确认与计费操作) |
+| 账号卡片排序、搜索与平台筛选偏好 | 筛选栏选择器 | — | UI-Only | `UI-Only` | 豁免 (前端本地筛选排序) |
 
 ---
 
@@ -408,6 +409,44 @@ superseded_by: null
 | 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
 
 工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，新增 M1 团队配置与成员管理工具（均声明 `output: { schema, render }`）。主对话工具由宿主页签作用域与 `when` 门控联合限制，权限、Agent 预设与隐私开关仅允许用户经 HTTP 修改，所有 Bot 工具拒改权限与隐私。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+
+---
+
+### 3.18 `omnimux-browser`（浏览器协作扩展与桥接服务）
+
+- **功能域**：为桌面端 Agent 与 Chrome/Firefox 扩展提供本地 WebSocket 桥接、页面结构化快照/定位与受控交互（点击、输入、按键、滚动、导航、标签页、剪贴板、文件上传、视口截图）以及侧边栏与悬浮工作台对话协作能力。
+- **存储**：`$DSH_HOME/ext-bridge-token` 与会话状态（`$DSH_HOME/browser-sessions/`）。
+- **动态注册规则（Issue #240 / PR #149）**：全部 `browser_*` 工具仅在扩展连接就绪后通过 `createBrowserToolRegistrar` 注册；`browser_screenshot` 仅当 `caps.screenshot === true` 时注册；9 项 `browser_devtools_*` / `browser_console_*` 高权限调试工具默认关闭（`devtoolsEnabled: false`），仅当扩展设置开启并经 `hello` / `caps.update` 宣告 `caps.devTools === true` 时动态注册，关闭开关或连接断开时通过 `onCapsChange(undefined)` / `caps.update` 立即注销并分离调试器；`browser_upload` 与 DevTools 工具均不受「完全控制浏览器」及永久白名单域名豁免。
+
+| 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
+|---|---|---|---|---|---|
+| 读取受控页面及可访问 iframe 结构化文本，支持 `query` 定位与 `delta` 增量快照 | 扩展桥接动作 `browser_snapshot` | `browser_snapshot` | L2 | `Implemented` | 否 |
+| 提取受控页面或指定 CSS 选择器的纯文本内容 | 扩展桥接动作 `browser_get_text` | `browser_get_text` | L2 | `Implemented` | 否 |
+| 列出所有打开标签页的稳定标识、标题、URL 与受控状态 | 扩展桥接动作 `browser_list_tabs` | `browser_list_tabs` | L2 | `Implemented` | 否 |
+| 等待页面加载与 DOM 变化稳定 | 扩展桥接动作 `browser_wait` | `browser_wait` | L2 | `Implemented` | 否 |
+| 按编号或选择器点击/双击页面元素，支持右键、中键与修饰键及 CDP 真实输入 | 扩展桥接动作 `browser_click`（含侧栏审批） | `browser_click` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 向输入域、富文本或当前焦点元素输入文本，支持替换、插入与逐键模式 | 扩展桥接动作 `browser_type`（含侧栏审批） | `browser_type` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 向当前焦点或指定元素发送按键或组合键（含持续按压 `down`/`up` 与连击） | 扩展桥接动作 `browser_press`（含侧栏审批） | `browser_press` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 滚动页面或 iframe（上下、置顶、置底） | 扩展桥接动作 `browser_scroll` | `browser_scroll` | L1 | `Implemented` | 否 |
+| 在当前受控标签页导航至 HTTP(S) 页面 | 扩展桥接动作 `browser_navigate`（含侧栏审批） | `browser_navigate` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 在新标签页打开 HTTP(S) 页面并接管为受控目标 | 扩展桥接动作 `browser_open_tab`（含侧栏审批） | `browser_open_tab` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 接管已有标签页为受控目标（可选切换前台激活） | 扩展桥接动作 `browser_follow_tab`（含侧栏审批） | `browser_follow_tab` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 关闭指定 `tabId` 的标签页 | 扩展桥接动作 `browser_close_tab`（含侧栏审批） | `browser_close_tab` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 控制当前受控标签页后退一页 | 扩展桥接动作 `browser_back` | `browser_back` | L1 | `Implemented` | 否 |
+| 控制当前受控标签页前进一页 | 扩展桥接动作 `browser_forward` | `browser_forward` | L1 | `Implemented` | 否 |
+| 重新加载当前受控标签页 | 扩展桥接动作 `browser_reload` | `browser_reload` | L1 | `Implemented` | 否 |
+| 截取受控可见标签页视口图像并以附件引用返回（PNG 超限时自动回退 JPEG） | 扩展桥接动作 `browser_screenshot`（需 `caps.screenshot`） | `browser_screenshot` | L2 | `Implemented` | 否 |
+| 写入系统剪贴板或向页面投递带 HTML 净化的剪贴板粘贴 | 扩展桥接动作 `browser_clipboard`（含侧栏审批） | `browser_clipboard` | L1 | `Implemented` | 否（扩展侧栏审批） |
+| 经宿主 `realpath` 安全校验后通过 CDP 向 `input[type=file]` 附加本地文件（仅限 Chrome） | 扩展桥接动作 `browser_upload`（强制侧栏逐次审批） | `browser_upload` | L1 | `Implemented` | 否（宿主路径校验 + 扩展强制审批） |
+| 通过 Chrome DevTools 检查页面元素 DOM 路径、盒模型、计算样式、样式规则与属性 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_elements` | `browser_devtools_elements` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 通过 Chrome DevTools 实时编辑页面元素行内样式或首条匹配样式规则 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_set_element_style` | `browser_devtools_set_element_style` | L1 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 通过 Chrome DevTools 读取、设置或删除元素属性（拦截 `srcdoc`/`on*`/`src`/`href`） | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_set_element_attribute` | `browser_devtools_set_element_attribute` | L1 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 通过 Chrome DevTools 在页面上下文执行 JS 表达式并受信用边界隔离输出 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_console_eval` | `browser_console_eval` | L1 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 读取调试器附着期间采集的控制台日志与未捕获异常 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_console_logs` | `browser_console_logs` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 开启、停止或查看受控标签页的网络抓包会话状态（共享调试租约） | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_network` | `browser_devtools_network` | L1 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 按 URL 正则、资源类型、HTTP 方法或状态码筛选已捕获请求列表 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_list_requests` | `browser_devtools_list_requests` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 查看单条网络请求头、耗时与正文，默认对 `Authorization`/`Cookie` 及鉴权正文脱敏 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_get_request` | `browser_devtools_get_request` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
+| 读取单条网络请求的请求体或响应体并格式化 JSON，鉴权正文默认脱敏 | 设置启用「开发者工具」并经侧栏逐次或会话确认 `browser_devtools_request_body` | `browser_devtools_request_body` | L2 | `Implemented` | 否（默认关闭，扩展侧栏审批） |
 
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范
 

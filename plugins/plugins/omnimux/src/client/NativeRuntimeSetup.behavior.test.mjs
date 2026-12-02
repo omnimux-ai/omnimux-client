@@ -29,6 +29,8 @@ const ZH = {
   'runtime.skip': '暂时跳过',
   'runtime.noAgents': '暂无可用 Agent',
   'runtime.scan': '扫描',
+  'runtime.scanning': '扫描中…',
+  'runtime.scanFailed': '扫描失败，请重试',
   'runtime.cliPanelTitle': '本地 Agent',
   'runtime.cliHeader': '已安装的本地 Agent',
   'runtime.cliCountInstalled': '{installed}/{known} 已安装',
@@ -124,13 +126,20 @@ function createScope(values = {}, user = {}) {
   }
 }
 
-function installFetch({ agents = [], beforeAgentCheck, modeError = '', onMode, oauthHandlers = null, signedIn = false } = {}) {
+function installFetch({ agents = [], beforeAgentCheck, onAgentsRequest, modeError = '', onMode, oauthHandlers = null, signedIn = false } = {}) {
   const calls = []
+  let agentScanCount = 0
   globalThis.fetch = async (path, init = {}) => {
     const body = init.body ? JSON.parse(init.body) : {}
     calls.push({ path, method: init.method ?? 'GET', body })
     if (path.startsWith('/omnimux/auth/status')) return Response.json({ logged_in: signedIn })
-    if (path.startsWith('/omnimux/agents?refresh=1') || path === '/omnimux/agents') return { ok: true, status: 200, json: async () => ({ agents }) }
+    if (path.startsWith('/omnimux/agents?refresh=1') || path === '/omnimux/agents') {
+      agentScanCount += 1
+      if (typeof onAgentsRequest === 'function') {
+        return await onAgentsRequest(path, agentScanCount)
+      }
+      return { ok: true, status: 200, json: async () => ({ agents }) }
+    }
     if (path === '/omnimux/agents/select') {
       if (body.checkOnly) await beforeAgentCheck?.()
       return Response.json({ ok: true })
@@ -511,4 +520,216 @@ test('Route 1: allows selecting uninstalled Codex and drives browser OAuth + man
   await click(byText(document, '提交'))
   assert.ok(calls.some((call) => call.path === '/omnimux/agents/oauth/submit' && call.body.attemptId === 'att-1'))
   await act(async () => { root.unmount() })
+})
+
+test('initial pending agent scan renders 4 skeleton cards instead of empty state and converges once resolved', async () => {
+  const firstScan = Promise.withResolvers()
+  installFetch({
+    onAgentsRequest: async () => await firstScan.promise,
+  })
+  const { document, root } = await renderSetup({})
+  try {
+    await click(byText(document, '本地 Agent'))
+    const loadingGrid = document.querySelector('[data-agent-scan-state="loading"][role="status"][aria-busy="true"]')
+    assert.ok(loadingGrid, 'pending initial scan renders loading skeleton container')
+    assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, 4)
+    assert.equal(document.querySelectorAll('.omx-agent-card').length, 0)
+    assert.equal(document.body.textContent.includes('暂无可用 Agent'), false, 'must not flash empty state while scan is pending')
+    const scanningBtn = byText(document, '扫描中…')
+    assert.ok(scanningBtn, 'scan button indicates loading state')
+    assert.equal(scanningBtn.disabled, true, 'scan button is disabled while scanning')
+
+    firstScan.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        agents: [
+          { id: 'claude', name: 'Claude', installed: true, version: '1.0', auth: { state: 'signed-in' }, models: ['sonnet'] },
+          { id: 'codex', name: 'Codex', installed: false },
+        ],
+      }),
+    })
+    await flush()
+
+    assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, 0)
+    assert.equal(document.querySelectorAll('.omx-agent-card').length, 2)
+    assert.ok(document.querySelector('[data-agent-scan-state="ready"]'))
+    const readyBtn = byText(document, '扫描')
+    assert.ok(readyBtn && readyBtn.disabled === false)
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('manual rescan keeps loaded cards mounted and ignores out-of-order stale responses', async () => {
+  const staleFocusScan = Promise.withResolvers()
+  const freshManualScan = Promise.withResolvers()
+  const realDateNow = Date.now
+  let fakeNow = realDateNow()
+  Date.now = () => fakeNow
+  installFetch({
+    onAgentsRequest: async (_path, callIndex) => {
+      if (callIndex === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            agents: [
+              { id: 'claude', name: 'Claude', installed: true, version: '1.0', auth: { state: 'signed-in' }, models: ['sonnet'] },
+            ],
+          }),
+        }
+      }
+      if (callIndex === 2) return await staleFocusScan.promise
+      return await freshManualScan.promise
+    },
+  })
+  const { document, root } = await renderSetup({})
+  try {
+    await click(byText(document, '本地 Agent'))
+    assert.equal(document.querySelectorAll('.omx-agent-card').length, 1)
+
+    // Advance clock past auto-refresh window so a focus event launches an in-flight background scan.
+    fakeNow += 31000
+    await act(async () => {
+      window.dispatchEvent(new window.Event('focus'))
+    })
+    await flush()
+
+    // Immediately click manual rescan before the focus scan settles.
+    await click(byText(document, '扫描'))
+    const rescanningGrid = document.querySelector('[data-agent-scan-state="rescanning"][aria-busy="true"]')
+    assert.ok(rescanningGrid, 'rescanning keeps existing cards visible with busy marker')
+    assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, 0)
+    assert.equal(document.querySelectorAll('.omx-agent-card').length, 1)
+    assert.equal(byText(document, '扫描中…')?.disabled, true)
+
+    freshManualScan.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        agents: [
+          { id: 'codex', name: 'Codex', installed: true, version: '0.167.0', auth: { state: 'signed-in' }, models: ['gpt-6-sol'] },
+        ],
+      }),
+    })
+    await flush()
+    assert.ok(document.body.textContent.includes('Codex'))
+    assert.equal(byText(document, '扫描')?.disabled, false)
+
+    // Late arrival of the earlier background scan must be dropped cleanly.
+    staleFocusScan.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        agents: [
+          { id: 'stale', name: 'StaleAgent', installed: true, version: '0.0.1', models: ['old'] },
+        ],
+      }),
+    })
+    await flush()
+    assert.ok(document.body.textContent.includes('Codex'))
+    assert.equal(document.body.textContent.includes('StaleAgent'), false)
+  } finally {
+    Date.now = realDateNow
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('initial scan failure renders recoverable alert instead of empty state and recovers on retry', async () => {
+  const calls = installFetch({
+    onAgentsRequest: async (_path, callIndex) => {
+      if (callIndex === 1) {
+        return { ok: false, status: 500, json: async () => ({ error: 'scan boom' }) }
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          agents: [
+            { id: 'claude', name: 'Claude', installed: true, version: '2.0', auth: { state: 'signed-in' }, models: ['sonnet'] },
+          ],
+        }),
+      }
+    },
+  })
+  const { document, root } = await renderSetup({})
+  try {
+    await click(byText(document, '本地 Agent'))
+    const alert = document.querySelector('[role="alert"][data-agent-scan-state="error"]')
+    assert.ok(alert, 'failed initial scan surfaces recoverable error banner')
+    assert.ok(alert.textContent.includes('scan boom'))
+    assert.equal(document.querySelectorAll('.omx-agent-skeleton-card').length, 0)
+    assert.equal(document.body.textContent.includes('暂无可用 Agent'), false, 'must not show empty state on scan error')
+
+    const retryBtn = byText(alert, '重试')
+    assert.ok(retryBtn, 'error banner exposes retry button')
+    await click(retryBtn)
+
+    assert.ok(calls.some((call) => call.path === '/omnimux/agents?refresh=1'))
+    assert.equal(document.querySelector('[role="alert"][data-agent-scan-state="error"]'), null)
+    assert.equal(document.querySelectorAll('.omx-agent-card').length, 1)
+    assert.ok(document.body.textContent.includes('Claude'))
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})
+
+test('focus autoRefresh during active manual rescan does not wedge scanning state', async () => {
+  const manualScan = Promise.withResolvers()
+  const realDateNow = Date.now
+  let fakeNow = realDateNow()
+  Date.now = () => fakeNow
+  let scanCalls = 0
+  installFetch({
+    onAgentsRequest: async () => {
+      scanCalls += 1
+      if (scanCalls === 1) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            agents: [
+              { id: 'claude', name: 'Claude', installed: true, version: '1.0', auth: { state: 'signed-in' }, models: ['sonnet'] },
+            ],
+          }),
+        }
+      }
+      return await manualScan.promise
+    },
+  })
+  const { document, root } = await renderSetup({})
+  try {
+    await click(byText(document, '本地 Agent'))
+    assert.equal(scanCalls, 1)
+
+    await click(byText(document, '扫描'))
+    assert.equal(scanCalls, 2)
+    assert.equal(byText(document, '扫描中…')?.disabled, true)
+
+    // Focus beyond 30s while explicit scan is still pending must not launch an overlapping silent scan.
+    fakeNow += 31000
+    await act(async () => {
+      window.dispatchEvent(new window.Event('focus'))
+    })
+    await flush()
+    assert.equal(scanCalls, 2)
+
+    manualScan.resolve({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        agents: [
+          { id: 'claude', name: 'Claude', installed: true, version: '1.0', auth: { state: 'signed-in' }, models: ['sonnet'] },
+        ],
+      }),
+    })
+    await flush()
+
+    assert.ok(document.querySelector('[data-agent-scan-state="ready"]'))
+    assert.equal(byText(document, '扫描')?.disabled, false)
+  } finally {
+    Date.now = realDateNow
+    await act(async () => { root.unmount() })
+  }
 })
