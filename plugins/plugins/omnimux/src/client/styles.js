@@ -2084,10 +2084,18 @@ ${AGENT_PRESET_AVATAR_CSS}
 .omx-agent-status.busy {
   opacity: 0.7;
 }
+.omx-agent-grid-wrap {
+  container-type: inline-size;
+}
 .omx-agent-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+@container (max-width: 480px) {
+  .omx-agent-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .omx-agent-card {
   display: flex;
@@ -2208,12 +2216,6 @@ ${AGENT_PRESET_AVATAR_CSS}
   font-weight: 500;
   color: var(--dsw-alias-label-secondary);
 }
-.omx-agent-detail-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
 .omx-agent-warn {
   margin: 0;
   padding: 8px 12px;
@@ -2311,14 +2313,34 @@ ${AGENT_PRESET_AVATAR_CSS}
 }
 .omx-agent-selected-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
 }
 .omx-agent-footer {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8px 12px;
   padding-top: 4px;
+}
+.omx-agent-footer[data-has-selection="true"] {
+  padding-top: 14px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.omx-agent-footer-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.omx-agent-footer-primary {
+  margin-left: auto;
+  max-width: 100%;
 }
 /* OmniMux onboarding */
 .omnimux-onboarding-login-status {
