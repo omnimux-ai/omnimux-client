@@ -128,14 +128,24 @@ export function enableSessionContentSearchInProfilePatch(sandbox: GoldenSandbox)
   const { path } = locateActiveProfileManifest(sandbox)
   const patchPath = join(dirname(path), 'cordis.patch.yml')
   const existing = existsSync(patchPath) ? readFileSync(patchPath, 'utf8').trim() : '[]'
-  if (existing.includes('id: session-query-sqlite')) return
-  const entry = [
-    '- id: session-query-sqlite',
-    '  config:',
-    "    path: ':memory:'",
-    '    openAt: first-search',
-    '',
-  ].join('\n')
+  const additions: string[] = []
+  if (!existing.includes('id: session-query-sqlite')) {
+    additions.push(
+      '- id: session-query-sqlite',
+      '  config:',
+      "    path: ':memory:'",
+      '    openAt: first-search',
+    )
+  }
+  if (!existing.includes('id: workspace-controller')) {
+    additions.push(
+      '- id: workspace-controller',
+      '  config:',
+      `    documentsDirectory: ${JSON.stringify(join(sandbox.homeDir, 'Documents'))}`,
+    )
+  }
+  if (additions.length === 0) return
+  const entry = `${additions.join('\n')}\n`
   const next = existing === '' || existing === '[]' ? entry : `${existing}\n${entry}`
   writeFileSync(patchPath, next, 'utf8')
 }
@@ -488,6 +498,7 @@ export async function runBotsM1ParityFlow(
   const upgradedManifest = locateActiveProfileManifest(session.sandbox)
   assert.ok(upgradedManifest.bundles.includes('omnimux-bots'), 'omnimux-bots must persist in dsh.profile.bundles across restart/upgrade')
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
+  await session.page.locator('[data-composer-card] [contenteditable="true"]').first().waitFor({ state: 'visible', timeout: 25_000 })
 
   await navigateToPluginsPage(session.page)
   const botsPluginRow = session.page.locator('[data-plugin-package="omnimux-bots"]')
@@ -905,6 +916,7 @@ export async function runBotsM1ParityFlow(
   await session.dismissPreviewNoticeIfPresent()
   await session.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 30_000 })
   await session.page.locator('.omx-bots-tree').waitFor({ state: 'visible', timeout: 20_000 })
+  await session.page.locator('[data-row-key^="session:"]').first().waitFor({ state: 'visible', timeout: 20_000 })
 
   const recoveredSection = session.page.locator('.omx-bots-tree .omx-bot-section-block', { hasText: '内容团队' }).first()
   await recoveredSection.waitFor({ state: 'visible', timeout: 15_000 })
