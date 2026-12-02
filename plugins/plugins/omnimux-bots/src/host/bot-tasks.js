@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { truncateUtf8Bytes } from '../vendor/handoff-budget.js'
 import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, taskAddress } from '../vendor/threads.js'
-import { BOTS_SOURCE_KIND, deliverPrompt, headOf, readSessionEvidence, textOf } from './delivery.js'
+import { BOTS_SOURCE_KIND, deliverPrompt, headOf, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
 import { provisionSession } from './sessions.js'
@@ -109,11 +109,33 @@ export function createBotTasksService(ctx, {
   const delivering = new Set()
   const handoffing = new Map()
   const pendingAutoHandoffMsgs = new Map()
+  const claimedAutoHandoffMsgs = new Map()
+  const pendingStripAutoHandoffMsgs = new Map()
   const replacedIds = new Set()
   const skipInterceptIds = new Set()
   const startCallMemo = new Map()
   let localStateChain = Promise.resolve()
   let disposed = false
+
+  function addSessionMsgId(map, sessionId, msgId) {
+    let set = map.get(sessionId)
+    if (!set) {
+      if (map.size >= 200) map.delete(map.keys().next().value)
+      set = new Set()
+      map.set(sessionId, set)
+    }
+    if (set.size >= 500) set.delete(set.values().next().value)
+    set.add(msgId)
+    return set
+  }
+
+  function deleteSessionMsgId(map, sessionId, msgId) {
+    const set = map.get(sessionId)
+    if (!set) return false
+    const deleted = set.delete(msgId)
+    if (set.size === 0) map.delete(sessionId)
+    return deleted
+  }
 
   const runWithStateLock = typeof withStateLock === 'function'
     ? withStateLock
@@ -745,7 +767,17 @@ export function createBotTasksService(ctx, {
 
   function forgetBotTasks(bot) {
     if (!bot) return
+    if (bot.sessionId) {
+      pendingAutoHandoffMsgs.delete(bot.sessionId)
+      claimedAutoHandoffMsgs.delete(bot.sessionId)
+      pendingStripAutoHandoffMsgs.delete(bot.sessionId)
+    }
     for (const task of bot.tasks ?? []) {
+      if (task.sessionId) {
+        pendingAutoHandoffMsgs.delete(task.sessionId)
+        claimedAutoHandoffMsgs.delete(task.sessionId)
+        pendingStripAutoHandoffMsgs.delete(task.sessionId)
+      }
       approvals?.cancelApprovalsForSession?.(task.sessionId)
       dropReportFile(task.reportFile)
     }
@@ -977,12 +1009,7 @@ export function createBotTasksService(ctx, {
       if (!mustIsolateHiddenWork(owner.bot, id)) return
       if (typeof agent?.inbox?.remove !== 'function') return
 
-      let pendingSet = pendingAutoHandoffMsgs.get(id)
-      if (!pendingSet) {
-        pendingSet = new Set()
-        pendingAutoHandoffMsgs.set(id, pendingSet)
-      }
-      pendingSet.add(message.id)
+      addSessionMsgId(pendingAutoHandoffMsgs, id, message.id)
 
       const text = textOf(message.content)
       void moveForegroundToBackground({
@@ -990,9 +1017,16 @@ export function createBotTasksService(ctx, {
         expectedSessionId: id,
         operationId: `auto-fg:${message.id}`,
       }).then(async (res) => {
-        if (!res?.sessionId) return
+        if (!res?.sessionId) {
+          deleteSessionMsgId(pendingStripAutoHandoffMsgs, id, message.id)
+          return
+        }
         const removed = agent.inbox.remove(message.id)
-        if (!removed) return
+        const claimed = deleteSessionMsgId(claimedAutoHandoffMsgs, id, message.id)
+        if (!removed && !claimed) {
+          deleteSessionMsgId(pendingStripAutoHandoffMsgs, id, message.id)
+          return
+        }
         if (text || (Array.isArray(message.content) && message.content.length > 0)) {
           await deliverPrompt(ctx, {
             sessionId: res.sessionId,
@@ -1003,30 +1037,69 @@ export function createBotTasksService(ctx, {
             source: { ...(message.source ?? {}), kind: message.source?.kind ?? 'user' },
           })
         }
-      }).catch(err => warn('omnimux-bots: auto fg-handoff failed', err)).finally(() => {
-        pendingSet.delete(message.id)
-        if (pendingSet.size === 0) pendingAutoHandoffMsgs.delete(id)
+      }).catch((err) => {
+        deleteSessionMsgId(pendingStripAutoHandoffMsgs, id, message.id)
+        warn('omnimux-bots: auto fg-handoff failed', err)
+      }).finally(() => {
+        deleteSessionMsgId(pendingAutoHandoffMsgs, id, message.id)
+        deleteSessionMsgId(claimedAutoHandoffMsgs, id, message.id)
       })
     })
     : () => {}
 
-  const offAutoHandoffPreStep = typeof ctx.on === 'function'
-    ? ctx.on('agent/pre-step', async ({ agent, messages } = {}, next) => {
+  const offInboxClaimed = typeof ctx.on === 'function'
+    ? ctx.on('agent/inbox/claimed', ({ agent, message } = {}) => {
       const id = agent?.id ?? agent?.session?.id
-      if (id && pendingAutoHandoffMsgs.has(id)) {
-        const owner = ownerOf?.(id)
-        const pendingMove = owner?.bot ? handoffing.get(owner.bot.id) : undefined
-        if (pendingMove) {
-          await pendingMove.catch(() => {})
-        }
-        const postOwner = ownerOf?.(id)
+      if (id && message?.id && pendingAutoHandoffMsgs.get(id)?.has(message.id)) {
+        addSessionMsgId(claimedAutoHandoffMsgs, id, message.id)
+        addSessionMsgId(pendingStripAutoHandoffMsgs, id, message.id)
+      }
+    })
+    : () => {}
+
+  // Prepend so intercepted auto fg-handoff messages are tracked before scheduler's
+  // pre-step short-circuits (e.g. fallbackYieldedSessions), while still delegating via
+  // next() so index.js inputBlocked continues to reject genuinely blocked/quarantined sessions.
+  const offAutoHandoffPreStep = typeof ctx.on === 'function'
+    ? ctx.on('agent/pre-step', async ({ agent, messages, step = 1 } = {}, next) => {
+      const id = agent?.id ?? agent?.session?.id
+      if (id && (pendingAutoHandoffMsgs.has(id) || pendingStripAutoHandoffMsgs.has(id))) {
         const pendingIds = pendingAutoHandoffMsgs.get(id)
-        if (postOwner?.task && Array.isArray(messages) && pendingIds && messages.some(m => m?.id && pendingIds.has(m.id))) {
-          return { kind: 'reject' }
+        const stripIds = pendingStripAutoHandoffMsgs.get(id)
+        const interceptedIds = new Set()
+        if (Array.isArray(messages)) {
+          for (const m of messages) {
+            if (!m?.id) continue
+            if (pendingIds?.has(m.id)) {
+              interceptedIds.add(m.id)
+              addSessionMsgId(claimedAutoHandoffMsgs, id, m.id)
+            }
+            if (stripIds?.has(m.id)) {
+              interceptedIds.add(m.id)
+              deleteSessionMsgId(pendingStripAutoHandoffMsgs, id, m.id)
+            }
+          }
+        }
+        if (interceptedIds.size > 0) {
+          const owner = ownerOf?.(id)
+          const pendingMove = owner?.bot ? handoffing.get(owner.bot.id) : undefined
+          if (pendingMove) {
+            await pendingMove.catch(() => {})
+          }
+          const postOwner = ownerOf?.(id)
+          const decision = typeof next === 'function' ? await next() : { kind: 'enter', messages: [] }
+          if (!postOwner?.task || decision?.kind !== 'enter' || !Array.isArray(decision?.messages)) {
+            return decision
+          }
+          const stripped = decision.messages.filter(m => !m?.id || !interceptedIds.has(m.id))
+          if (step === 1 && !stripped.some(isWakingMessage)) {
+            return { kind: 'enter', messages: [] }
+          }
+          return { ...decision, messages: stripped }
         }
       }
       return typeof next === 'function' ? next() : { kind: 'enter', messages: [] }
-    })
+    }, { prepend: true })
     : () => {}
 
   const offTaskTurnEnd = typeof ctx.on === 'function'
@@ -1070,11 +1143,11 @@ export function createBotTasksService(ctx, {
         return
       }
       if (event?.type !== 'turn/end') return
+      pendingStripAutoHandoffMsgs.delete(id)
       const found = taskBySession(id)
       if (!found || !ACTIVE_TASK_STATUSES.has(found.task.status)) return
       const reason = event.data?.reason
       if (reason?.kind === 'aborted' && reason.reason?.kind === 'disposed') return
-      if (reason?.kind === 'blocked') return
 
       queueMicrotask(() => {
         void handleTaskTurnEnd(found.bot, found.task, reason)
@@ -1107,8 +1180,8 @@ export function createBotTasksService(ctx, {
     const evidence = await readSessionEvidence(ctx, currentTask.sessionId)
     const said = evidence.status === 'ok' ? extractLastReply(evidence.events) : ''
 
-    if (reason?.kind === 'error') {
-      const msg = reason.error?.message ?? reason.error?.code ?? 'model call failed'
+    if (reason?.kind === 'error' || reason?.kind === 'blocked') {
+      const msg = reason.error?.message ?? reason.error?.code ?? (reason.kind === 'blocked' ? 'Turn blocked' : 'model call failed')
       await settleTask(currentBot, currentTask, 'failed', {
         text: said,
         error: msg,
@@ -1437,12 +1510,15 @@ export function createBotTasksService(ctx, {
     if (disposed) return
     disposed = true
     offInboxInserted()
+    offInboxClaimed()
     offAutoHandoffPreStep()
     offTaskTurnEnd()
     for (const release of disposers.reverse()) {
       try { release?.() } catch {}
     }
     pendingAutoHandoffMsgs.clear()
+    claimedAutoHandoffMsgs.clear()
+    pendingStripAutoHandoffMsgs.clear()
     replacedIds.clear()
     skipInterceptIds.clear()
     startCallMemo.clear()

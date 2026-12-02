@@ -452,3 +452,317 @@ test('concurrent task completions on the same Bot serialize cleanly and failed a
   assert.equal(fgInbox.nextTurn[0].id, 'msg-keep-1')
   assert.equal(state.bots['bot-1'].sessionId, 'sess-fg')
 })
+
+test('auto fg-handoff handles DSH ReactLoopInbox.claim() during pending fork() across next-step, next-turn, claimed-before-prestep, and blocked settlement', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'omx-tasks-claim-race-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+
+  const dshHome = join(root, 'dsh')
+  const teamDir = join(root, 'team')
+  for (const d of [dshHome, teamDir]) mkdirSync(d, { recursive: true })
+
+  const handlers = new Map()
+  const sessions = new Map()
+  const agents = new Map()
+  const prompts = []
+  let seq = 0
+  let blockedSessions = new Set()
+  let pendingForkGate = null
+
+  const createDshInbox = () => ({
+    nextTurn: [],
+    nextStep: [],
+    claim(target, turn, agent, { emitClaimed = false } = {}) {
+      const claimed = this.nextStep.splice(0, this.nextStep.length)
+      if (target === 'next-turn' && this.nextTurn.length > 0) {
+        claimed.push(...this.nextTurn.splice(0, 1))
+      }
+      if (emitClaimed) {
+        for (const message of claimed) {
+          for (const fn of handlers.get('agent/inbox/claimed') ?? []) {
+            fn({ agent, message, turn })
+          }
+        }
+      }
+      return claimed
+    },
+    remove(id) {
+      for (const bucket of [this.nextStep, this.nextTurn]) {
+        const idx = bucket.findIndex(m => m.id === id)
+        if (idx !== -1) {
+          bucket.splice(idx, 1)
+          return true
+        }
+      }
+      return false
+    },
+  })
+
+  const runPreStepWaterfall = (payload, terminal) => {
+    const list = [...(handlers.get('agent/pre-step') ?? [])]
+    let i = 0
+    const next = () => {
+      if (i < list.length) {
+        const fn = list[i++]
+        return fn(payload, next)
+      }
+      return terminal()
+    }
+    return Promise.resolve(next())
+  }
+
+  const bot = {
+    id: 'bot-1',
+    name: 'Worker',
+    workspaceId: 'ws-team',
+    workDir: teamDir,
+    sessionId: 'sess-fg-1',
+    tasks: [],
+    segments: [],
+  }
+  let state = { revision: 1, bots: { [bot.id]: bot }, rooms: {}, operations: {}, completedMoveOps: {} }
+  let owned = indexSessions(state)
+
+  const makeSession = (id) => {
+    const s = { id, header: { id, cwd: teamDir, isSeeded: false }, events: [] }
+    sessions.set(id, s)
+    const a = { id, session: s, status: 'running', inbox: createDshInbox(), cancel() {} }
+    agents.set(id, a)
+    return { s, a }
+  }
+  makeSession('sess-fg-1')
+
+  const ctx = {
+    on(event, fn, opts) {
+      const list = handlers.get(event) ?? []
+      if (opts?.prepend) list.unshift(fn)
+      else list.push(fn)
+      handlers.set(event, list)
+      return () => { handlers.set(event, (handlers.get(event) ?? []).filter(x => x !== fn)) }
+    },
+    tools: { register: () => () => {} },
+    agents: { get: id => agents.get(id), list: () => [...agents.values()] },
+    sessions: { get: id => sessions.get(id), async flush() { return true } },
+    workspaceRegistry: { get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined) },
+    get: () => undefined,
+    sessionQuery: {
+      async observeSession(id) {
+        const s = sessions.get(id)
+        if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+        return { ...structuredClone(s), source: 'live', inheritedEventCount: 0, [Symbol.dispose]() {} }
+      },
+    },
+    sessionController: {
+      async fork({ sessionId }) {
+        if (pendingForkGate) await pendingForkGate()
+        const forkedId = `sess-fg-fork-${++seq}`
+        const s = { id: forkedId, header: { id: forkedId, cwd: teamDir, isSeeded: true }, events: [...(sessions.get(sessionId)?.events ?? [])] }
+        sessions.set(forkedId, s)
+        agents.set(forkedId, { id: forkedId, session: s, status: 'idle', inbox: createDshInbox(), cancel() {} })
+        return { sessionId: forkedId }
+      },
+      async resolveAgent(id) { return { agent: agents.get(id) } },
+      async rename() {},
+      async prompt(input) {
+        prompts.push(input)
+        const a = agents.get(input.sessionId)
+        const msg = { id: input.requestId, role: 'user', content: input.content, source: input.source }
+        if (input.mode === 'steer') a?.inbox.nextStep.push(msg)
+        else a?.inbox.nextTurn.push(msg)
+        return { accepted: true }
+      },
+    },
+    logger: { warn() {} },
+  }
+
+  const inputBlocked = sid => blockedSessions.has(sid) || Boolean(owned.get(sid)?.blocked)
+  // Mirror index.js { prepend: true } inputBlocked gate registered before scheduler & botTasks
+  const offIndexGate = ctx.on('agent/pre-step', ({ agent }, next) => (
+    inputBlocked(agent.id) ? Promise.resolve({ kind: 'reject' }) : next()
+  ), { prepend: true })
+  t.after(offIndexGate)
+
+  const scheduler = createScheduler(ctx, {
+    dshHome,
+    getState: () => state,
+    botOf: id => state.bots[id],
+    chatOf: id => state.bots[id]?.sessionId,
+    teamDirOf: () => teamDir,
+    inputBlocked,
+  })
+  t.after(() => scheduler.close())
+
+  const botTasks = createBotTasksService(ctx, {
+    dshHome,
+    getState: () => state,
+    async commitState(next) {
+      state = next
+      owned = indexSessions(state)
+    },
+    ownerOf: sid => owned.get(sid),
+    botOf: id => state.bots[id],
+    scheduler,
+    handoffs: { resolveWorkForSession: () => undefined, keepResultFile: () => undefined, resolveWork: () => undefined },
+    approvals: { cancelApprovalsForSession: () => 0 },
+    getTeamDir: () => teamDir,
+    mintId: kind => `${kind}-${++seq}`,
+  })
+  t.after(() => botTasks.close())
+
+  // --- Case A: next-step steer (step > 1) during active peer work #W1 while fork() is pending ---
+  const oldSidA = 'sess-fg-1'
+  const agentA = agents.get(oldSidA)
+  scheduler.coordDb.createWork({
+    workId: 'w-peer-a',
+    workRef: 'W1',
+    botId: 'bot-1',
+    kind: 'task',
+    logicalAddress: 'task:w-peer-a',
+    status: 'running',
+    originKind: 'bot',
+    sessionId: oldSidA,
+  })
+  scheduler.activeClaims.set(oldSidA, { workId: 'w-peer-a', claimToken: 'clm-a', claimedRevision: 0, claimedInboxSeq: 0, throughSeq: 0, deliveredSeqs: [], forceSettle: true })
+  for (const fn of handlers.get('session/event') ?? []) {
+    fn(sessions.get(oldSidA), { type: 'turn/start', data: { turn: 1 } })
+  }
+
+  let releaseForkA
+  pendingForkGate = () => new Promise((resolve) => { releaseForkA = resolve })
+
+  const steerMsg = { id: 'msg-steer-1', role: 'user', content: [{ type: 'text', text: 'User interrupt A' }], source: { kind: 'user', rpcId: 'rpc-steer-1' } }
+  agentA.inbox.nextStep.push(steerMsg)
+  for (const fn of handlers.get('agent/inbox/inserted') ?? []) fn({ agent: agentA, message: steerMsg })
+
+  // DSH ReactLoopInbox.claim() pops steerMsg BEFORE agent/pre-step runs (step = 2)
+  const claimedA = agentA.inbox.claim('next-step', 1, agentA)
+  assert.equal(claimedA.length, 1)
+  const preStepPromiseA = runPreStepWaterfall(
+    { agent: agentA, messages: claimedA, turn: 1, step: 2 },
+    () => ({ kind: 'enter', messages: [...claimedA] }),
+  )
+
+  await new Promise(resolve => setTimeout(resolve, 15))
+  releaseForkA()
+  const decisionA = await preStepPromiseA
+  await new Promise(resolve => setTimeout(resolve, 25))
+
+  assert.equal(decisionA.kind, 'enter')
+  assert.deepEqual(decisionA.messages, [])
+  const newFgSidA = state.bots['bot-1'].sessionId
+  assert.notEqual(newFgSidA, oldSidA)
+  assert.equal(prompts.filter(p => p.sessionId === newFgSidA).length, 1)
+  assert.equal(prompts.find(p => p.sessionId === newFgSidA).content[0].text, 'User interrupt A')
+  assert.equal(scheduler.coordDb.getWork('w-peer-a').status, 'running')
+
+  // Active peer work #W1 completes normally without failing
+  for (const fn of handlers.get('session/event') ?? []) {
+    fn(sessions.get(oldSidA), { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Peer A done' }] } } })
+    fn(sessions.get(oldSidA), { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  }
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(scheduler.coordDb.getWork('w-peer-a').status, 'done')
+  assert.equal(state.bots['bot-1'].tasks.find(t => t.sessionId === oldSidA).status, 'done')
+
+  // --- Case B: next-turn boundary (step === 1) while fork() is pending (+ runtime-context & unread note) ---
+  const oldSidB = newFgSidA
+  const agentB = agents.get(oldSidB)
+  // Consume the forwarded Case A message on the new foreground session before Case B begins
+  agentB.inbox.claim('next-turn', 1, agentB)
+  scheduler.coordDb.createWork({
+    workId: 'w-peer-b',
+    workRef: 'W2',
+    botId: 'bot-1',
+    kind: 'task',
+    logicalAddress: 'task:w-peer-b',
+    status: 'running',
+    originKind: 'bot',
+    sessionId: oldSidB,
+  })
+  scheduler.activeClaims.set(oldSidB, { workId: 'w-peer-b', claimToken: 'clm-b', claimedRevision: 0, claimedInboxSeq: 0, throughSeq: 0, deliveredSeqs: [], forceSettle: true })
+  scheduler.dispatchNote('w-peer-b', 'Silent unread context note')
+
+  let releaseForkB
+  pendingForkGate = () => new Promise((resolve) => { releaseForkB = resolve })
+
+  const queueMsg = { id: 'msg-turn-1', role: 'user', content: [{ type: 'text', text: 'User queued B' }], source: { kind: 'user', rpcId: 'rpc-turn-1' } }
+  agentB.inbox.nextTurn.push(queueMsg)
+  for (const fn of handlers.get('agent/inbox/inserted') ?? []) fn({ agent: agentB, message: queueMsg })
+
+  const claimedB = agentB.inbox.claim('next-turn', 2, agentB)
+  const runtimeContextMsg = { id: 'ctx-1', role: 'user', content: [{ type: 'text', text: '<runtime/>' }], source: { kind: 'runtime-context' } }
+  const preStepPromiseB = runPreStepWaterfall(
+    { agent: agentB, messages: claimedB, turn: 2, step: 1 },
+    () => ({ kind: 'enter', messages: [...claimedB, runtimeContextMsg] }),
+  )
+
+  await new Promise(resolve => setTimeout(resolve, 15))
+  releaseForkB()
+  const decisionB = await preStepPromiseB
+  await new Promise(resolve => setTimeout(resolve, 25))
+
+  assert.equal(decisionB.kind, 'enter')
+  assert.deepEqual(decisionB.messages, [])
+  const newFgSidB = state.bots['bot-1'].sessionId
+  assert.notEqual(newFgSidB, oldSidB)
+  assert.equal(prompts.filter(p => p.sessionId === newFgSidB).length, 1)
+  assert.equal(prompts.find(p => p.sessionId === newFgSidB).content[0].text, 'User queued B')
+  assert.equal(scheduler.coordDb.getWork('w-peer-b').status, 'running')
+
+  // Simulate turn/end { completed } (agent.ts:352) while work is parked/running, then legitimate blocked turn/end settles task
+  for (const fn of handlers.get('session/event') ?? []) {
+    fn(sessions.get(oldSidB), { type: 'turn/end', data: { reason: { kind: 'blocked' } } })
+  }
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(scheduler.coordDb.getWork('w-peer-b').status, 'failed')
+  assert.equal(state.bots['bot-1'].tasks.find(t => t.sessionId === oldSidB).status, 'failed')
+
+  // --- Case C: agent/inbox/claimed fires while fork() finishes BEFORE agent/pre-step (tools.resolve() gap) ---
+  const oldSidC = newFgSidB
+  const agentC = agents.get(oldSidC)
+  agentC.inbox.claim('next-turn', 1, agentC)
+  scheduler.coordDb.createWork({
+    workId: 'w-peer-c',
+    workRef: 'W3',
+    botId: 'bot-1',
+    kind: 'task',
+    logicalAddress: 'task:w-peer-c',
+    status: 'running',
+    originKind: 'bot',
+    sessionId: oldSidC,
+  })
+  scheduler.activeClaims.set(oldSidC, { workId: 'w-peer-c', claimToken: 'clm-c', claimedRevision: 0, claimedInboxSeq: 0, throughSeq: 0, deliveredSeqs: [], forceSettle: true })
+
+  let releaseForkC
+  pendingForkGate = () => new Promise((resolve) => { releaseForkC = resolve })
+
+  const gapMsg = { id: 'msg-gap-1', role: 'user', content: [{ type: 'text', text: 'User gap C' }], source: { kind: 'user', rpcId: 'rpc-gap-1' } }
+  agentC.inbox.nextTurn.push(gapMsg)
+  for (const fn of handlers.get('agent/inbox/inserted') ?? []) fn({ agent: agentC, message: gapMsg })
+
+  // DSH claims synchronously and emits agent/inbox/claimed, then awaits tools.resolve() while fork() finishes
+  const claimedC = agentC.inbox.claim('next-turn', 3, agentC, { emitClaimed: true })
+  releaseForkC()
+  await new Promise(resolve => setTimeout(resolve, 25))
+
+  const newFgSidC = state.bots['bot-1'].sessionId
+  assert.notEqual(newFgSidC, oldSidC)
+  assert.equal(prompts.filter(p => p.sessionId === newFgSidC).length, 1)
+  assert.equal(prompts.find(p => p.sessionId === newFgSidC).content[0].text, 'User gap C')
+
+  // Now agent/pre-step fires after moveForegroundToBackground already settled: gapMsg must STILL be stripped!
+  const decisionC = await runPreStepWaterfall(
+    { agent: agentC, messages: claimedC, turn: 3, step: 1 },
+    () => ({ kind: 'enter', messages: [...claimedC, runtimeContextMsg] }),
+  )
+  assert.equal(decisionC.kind, 'enter')
+  assert.deepEqual(decisionC.messages, [])
+
+  // --- Case D: genuinely blocked/quarantined session still gets { kind: 'reject' } from index.js inputBlocked ---
+  blockedSessions.add(newFgSidC)
+  const blockedDecision = await runPreStepWaterfall(
+    { agent: agents.get(newFgSidC), messages: [{ id: 'm-blk', role: 'user', content: [{ type: 'text', text: 'hi' }] }], turn: 1, step: 1 },
+    () => ({ kind: 'enter', messages: [] }),
+  )
+  assert.deepEqual(blockedDecision, { kind: 'reject' })
+})
