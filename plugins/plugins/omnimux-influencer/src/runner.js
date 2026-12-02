@@ -1,0 +1,468 @@
+import { copyFileSync, existsSync } from 'node:fs'
+import { basename, extname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { InfluencerError } from './errors.js'
+import { buildCharacterPrompt, buildMultiViewPrompt, buildReferencePrompt, combineStylePrompt } from './domain/prompt-builder.js'
+import { normalizeSelection, validateSelection } from './domain/taxonomy.js'
+import { clampMotionParams } from './domain/model-eligibility.js'
+import { normalizeMentions } from './domain/mention.js'
+
+export function normalizeAuthStatus(raw, fallbackSignedIn = false) {
+  if (!raw || typeof raw !== 'object') {
+    return { authenticated: fallbackSignedIn, logged_in: fallbackSignedIn, verified: null, base_url: '' }
+  }
+  const loggedIn = typeof raw.logged_in === 'boolean'
+    ? raw.logged_in
+    : typeof raw.authenticated === 'boolean'
+      ? raw.authenticated
+      : typeof raw.signedIn === 'boolean'
+        ? raw.signedIn
+        : typeof raw.loggedIn === 'boolean'
+          ? raw.loggedIn
+          : fallbackSignedIn
+  return {
+    authenticated: loggedIn,
+    logged_in: loggedIn,
+    verified: raw.verified ?? null,
+    base_url: typeof raw.base_url === 'string' ? raw.base_url : '',
+  }
+}
+
+export function createInfluencerRunner({ store, dirs, uploads, getService, taxonomy, configStore, logger }) {
+  const controllers = new Map()
+
+  function emitTaskEvent(type, payload) {
+    try {
+      getService?.('hubEvents')?.emit?.({ type, payload })
+    } catch (err) {
+      logger?.warn?.('omnimux-influencer: hubEvents.emit failed', { error: err?.message })
+    }
+  }
+
+  async function requireAuth() {
+    const identity = getService?.('identity')
+    if (!identity) return normalizeAuthStatus(null, true)
+    const rawStatus = typeof identity.status === 'function' ? await identity.status() : identity.getSnapshot?.()
+    const normalized = normalizeAuthStatus(rawStatus, false)
+    if (!normalized.logged_in) {
+      throw new InfluencerError('auth-required', 'Sign in to OmniMux Hub is required to run generation tasks', 401)
+    }
+    return normalized
+  }
+
+  function persistLocalOutput(resultObj, defaultPrefix, ext = '.png') {
+    const outPath = resultObj?.dest || resultObj?.path || resultObj?.filePath
+    if (outPath && existsSync(outPath)) {
+      const target = outPath.startsWith(dirs.outputsDir)
+        ? outPath
+        : join(dirs.outputsDir, `${defaultPrefix}-${randomUUID().slice(0, 8)}${extname(outPath) || ext}`)
+      if (target !== outPath) copyFileSync(outPath, target)
+      return { outputPath: target, outputUrl: uploads.toMediaUrl(target) }
+    }
+    if (typeof resultObj?.url === 'string' && resultObj.url) {
+      return { outputPath: '', outputUrl: resultObj.url }
+    }
+    return { outputPath: '', outputUrl: '' }
+  }
+
+  async function resolveInputRef(ref, kindHint) {
+    const siteOrigin = configStore.readConfig().siteOrigin
+    const resolved = uploads.resolveRefToLocalOrUrl(ref, siteOrigin)
+    if (!resolved) return ''
+    if (resolved.startsWith('http://') || resolved.startsWith('https://')) {
+      return uploads.cacheRemoteMedia(resolved, kindHint, siteOrigin)
+    }
+    return resolved
+  }
+
+  async function runCharacterSheet({
+    tier = 'normal',
+    selection = {},
+    brief = '',
+    referenceImage = '',
+    effectiveRole,
+  }) {
+    await requireAuth()
+    const normalized = normalizeSelection(taxonomy, tier, selection)
+    const validation = validateSelection(taxonomy, tier, normalized)
+    if (!validation.valid) {
+      throw new InfluencerError(
+        'conflict-rules',
+        validation.conflicts.map((c) => c.messageKey).join('; '),
+        400,
+        { conflicts: validation.conflicts },
+      )
+    }
+    if (!effectiveRole?.effectiveModel) {
+      throw new InfluencerError('hub-unavailable', 'Image generation model not found in Hub catalog (requires active Hub modelCatalog)', 503)
+    }
+    if (effectiveRole.status === 'delisted') {
+      throw new InfluencerError(
+        'model-delisted',
+        `Selected sheet model "${effectiveRole.configuredModel}" is delisted or not found in Hub catalog; please select another model in Models tab.`,
+        409,
+        { role: 'sheetImage', configuredModel: effectiveRole.configuredModel },
+      )
+    }
+
+    const imageGenerate = getService?.('imageGenerate')
+    if (!imageGenerate || typeof imageGenerate.execute !== 'function') {
+      throw new InfluencerError('hub-unavailable', 'Hub imageGenerate service is offline or unavailable (needs-hub)', 503)
+    }
+
+    const refPath = referenceImage ? await resolveInputRef(referenceImage, 'image') : ''
+    const prompt = refPath
+      ? buildReferencePrompt(taxonomy, { tier, selection: validation.selection, brief })
+      : buildCharacterPrompt(taxonomy, { tier, selection: validation.selection, brief })
+
+    const inputMeta = {
+      kind: 'sheet',
+      tier,
+      selection: validation.selection,
+      brief: String(brief || ''),
+      image_url: referenceImage || null,
+      image_mode: refPath ? 'edit' : 'sheet',
+      model: effectiveRole.effectiveModel,
+      ...(effectiveRole.effectiveGroup ? { group: effectiveRole.effectiveGroup } : {}),
+    }
+
+    const task = store.createTask({
+      kind: 'sheet',
+      status: 'RUNNING',
+      progress: '10%',
+      model: effectiveRole.effectiveModel,
+      group: effectiveRole.effectiveGroup,
+      prompt,
+      inputMeta,
+    })
+    emitTaskEvent('influencer:task-updated', task)
+
+    const dest = join(dirs.outputsDir, `${task.task_id}.png`)
+    const ctrl = new AbortController()
+    controllers.set(task.task_id, ctrl)
+
+    try {
+      const execRes = await imageGenerate.execute({
+        prompt,
+        dest,
+        model: effectiveRole.effectiveModel,
+        group: effectiveRole.effectiveGroup || undefined,
+        operation: refPath ? 'image_to_image' : 'text_to_image',
+        aspectRatio: '3:4',
+        resolution: effectiveRole.constraints?.resolutions?.includes('2K') ? '2K' : undefined,
+        references: refPath ? [{ type: 'image', role: 'reference', pathOrUrl: refPath }] : undefined,
+        requestKey: task.task_id,
+        wait: true,
+        signal: ctrl.signal,
+      })
+
+      const saved = persistLocalOutput({ dest, ...execRes }, task.task_id, '.png')
+      const updated = store.updateTask(task.task_id, {
+        status: 'SUCCESS',
+        progress: '100%',
+        hubTaskId: execRes?.taskId || '',
+        hubTaskRef: execRes?.taskRef || '',
+        outputPath: saved.outputPath,
+        outputUrl: saved.outputUrl,
+      })
+      emitTaskEvent('influencer:task-updated', updated)
+      return updated
+    } catch (err) {
+      const updated = store.updateTask(task.task_id, {
+        status: ctrl.signal.aborted ? 'CANCELLED' : 'FAILED',
+        fail_reason: err?.message || 'Image generation failed',
+      })
+      emitTaskEvent('influencer:task-updated', updated)
+      throw err
+    } finally {
+      controllers.delete(task.task_id)
+    }
+  }
+
+  async function runMultiView({ parentTaskId, effectiveRole }) {
+    await requireAuth()
+    const parent = store.getTask(parentTaskId)
+    if (!parent) {
+      throw new InfluencerError('not-found', `Parent character task "${parentTaskId}" not found`, 404)
+    }
+    const parentStatus = String(parent.status || '').toUpperCase()
+    if (parentStatus !== 'SUCCESS' && parentStatus !== 'SUCCEEDED') {
+      throw new InfluencerError('invalid-input', 'Multi-view requires a completed character sheet task', 400)
+    }
+    let meta = {}
+    try {
+      meta = JSON.parse(parent.properties?.input || '{}')
+    } catch (err) {
+      logger?.warn?.('omnimux-influencer: failed parsing parent input meta', { error: err?.message })
+    }
+    if (meta.image_mode === 'edit' || meta.image_mode === 'masked_edit') {
+      throw new InfluencerError('invalid-input', 'Multi-view cannot derive from reference edit jobs', 400)
+    }
+    const existingChildren = store.listTasks({ parentTaskId })
+    if (existingChildren.some((c) => !['SUCCESS', 'SUCCEEDED', 'FAILURE', 'FAILED', 'CANCELLED', 'CANCELED'].includes(String(c.status || '').toUpperCase()))) {
+      throw new InfluencerError('invalid-input', 'A multi-view generation is already queued for this character', 409)
+    }
+
+    if (!effectiveRole?.effectiveModel) {
+      throw new InfluencerError('hub-unavailable', 'Image generation model not found in Hub catalog (requires active Hub modelCatalog)', 503)
+    }
+    if (effectiveRole.status === 'delisted') {
+      throw new InfluencerError(
+        'model-delisted',
+        `Selected sheet model "${effectiveRole.configuredModel}" is delisted or not found in Hub catalog; please select another model in Models tab.`,
+        409,
+        { role: 'sheetImage', configuredModel: effectiveRole.configuredModel },
+      )
+    }
+    const imageGenerate = getService?.('imageGenerate')
+    if (!imageGenerate || typeof imageGenerate.execute !== 'function') {
+      throw new InfluencerError('hub-unavailable', 'Hub imageGenerate service is offline or unavailable (needs-hub)', 503)
+    }
+
+    const parentRef = parent.outputPath && existsSync(parent.outputPath)
+      ? parent.outputPath
+      : await resolveInputRef(parent.outputUrl, 'image')
+    if (!parentRef) {
+      throw new InfluencerError('not-found', 'The character image is no longer available.', 404)
+    }
+
+    const prompt = buildMultiViewPrompt(meta)
+    const child = store.createTask({
+      parent_task_id: parentTaskId,
+      kind: 'multiview',
+      status: 'RUNNING',
+      progress: '15%',
+      model: effectiveRole.effectiveModel,
+      group: effectiveRole.effectiveGroup,
+      prompt,
+      inputMeta: {
+        kind: 'multiview',
+        parent_task_id: parentTaskId,
+        tier: meta.tier || 'normal',
+        image_url: parent.outputUrl || null,
+        aspect_ratio: '16:9',
+      },
+    })
+    emitTaskEvent('influencer:task-updated', child)
+
+    const dest = join(dirs.outputsDir, `${child.task_id}.png`)
+    const ctrl = new AbortController()
+    controllers.set(child.task_id, ctrl)
+
+    try {
+      const execRes = await imageGenerate.execute({
+        prompt,
+        dest,
+        model: effectiveRole.effectiveModel,
+        group: effectiveRole.effectiveGroup || undefined,
+        operation: 'image_to_image',
+        aspectRatio: '16:9',
+        resolution: effectiveRole.constraints?.resolutions?.includes('2K') ? '2K' : undefined,
+        references: [{ type: 'image', role: 'reference', pathOrUrl: parentRef }],
+        requestKey: child.task_id,
+        wait: true,
+        signal: ctrl.signal,
+      })
+
+      const saved = persistLocalOutput({ dest, ...execRes }, child.task_id, '.png')
+      const updated = store.updateTask(child.task_id, {
+        status: 'SUCCESS',
+        progress: '100%',
+        hubTaskId: execRes?.taskId || '',
+        hubTaskRef: execRes?.taskRef || '',
+        outputPath: saved.outputPath,
+        outputUrl: saved.outputUrl,
+      })
+      emitTaskEvent('influencer:task-updated', updated)
+      return updated
+    } catch (err) {
+      const updated = store.updateTask(child.task_id, {
+        status: ctrl.signal.aborted ? 'CANCELLED' : 'FAILED',
+        fail_reason: err?.message || 'Multi-view generation failed',
+      })
+      emitTaskEvent('influencer:task-updated', updated)
+      throw err
+    } finally {
+      controllers.delete(child.task_id)
+    }
+  }
+
+  async function runMotionVideo({
+    mode = 'motion',
+    characterUrls = [],
+    videoUrl = '',
+    prompt = '',
+    stylePrompt = '',
+    aspectRatio = '9:16',
+    durationSec = 5,
+    resolution = '720p',
+    sound = false,
+    effectiveRole,
+  }) {
+    await requireAuth()
+    if (!effectiveRole?.effectiveModel) {
+      throw new InfluencerError('hub-unavailable', 'Video generation model not found in Hub catalog (requires active Hub modelCatalog)', 503)
+    }
+    if (effectiveRole.status === 'delisted') {
+      throw new InfluencerError(
+        'model-delisted',
+        `Selected video model "${effectiveRole.configuredModel}" is delisted or not found in Hub catalog; please update it in Models tab.`,
+        409,
+        { role: 'motionVideo', configuredModel: effectiveRole.configuredModel },
+      )
+    }
+    const videoGenerate = getService?.('videoGenerate')
+    if (!videoGenerate || typeof videoGenerate.execute !== 'function') {
+      throw new InfluencerError('hub-unavailable', 'Hub videoGenerate service is offline or unavailable (needs-hub)', 503)
+    }
+
+    const safeMode = ['motion', 'replace', 'recreate'].includes(mode) ? mode : 'motion'
+    const rawChars = (Array.isArray(characterUrls) ? characterUrls : []).filter(Boolean)
+    const maxImgs = effectiveRole.constraints?.maxReferenceImages
+    const cappedChars = typeof maxImgs === 'number' && maxImgs > 0
+      ? rawChars.slice(0, safeMode === 'recreate' ? Math.min(4, maxImgs) : maxImgs)
+      : rawChars.slice(0, safeMode === 'recreate' ? 4 : 10)
+
+    const mentionCheck = normalizeMentions(prompt, Math.max(1, cappedChars.length))
+    if (!mentionCheck.valid) {
+      throw new InfluencerError('invalid-input', `Invalid image reference index: ${mentionCheck.invalid.join(', ')}`, 400)
+    }
+
+    const resolvedChars = []
+    for (const c of cappedChars) {
+      const p = await resolveInputRef(c, 'image')
+      if (p) resolvedChars.push(p)
+    }
+
+    // Recreate mode NEVER sends source reference video to videoGenerate; motion/replace attach video if supported
+    const resolvedVideo = safeMode === 'recreate' || !videoUrl
+      ? ''
+      : await resolveInputRef(videoUrl, 'video')
+
+    const { params, adjustments } = clampMotionParams(
+      { aspectRatio, durationSec, resolution, sound },
+      effectiveRole.constraints || {},
+    )
+
+    const combinedPrompt = combineStylePrompt(stylePrompt, prompt, safeMode === 'motion' ? 'motion' : 'replace')
+    if (!combinedPrompt && resolvedChars.length === 0 && !resolvedVideo) {
+      throw new InfluencerError('invalid-input', 'Provide a prompt or reference media before generating video', 400)
+    }
+
+    const references = []
+    resolvedChars.forEach((p, idx) => {
+      references.push({
+        type: 'image',
+        role: idx === 0 && safeMode === 'motion' && resolvedChars.length === 1 && !resolvedVideo ? 'first_frame' : 'reference',
+        pathOrUrl: p,
+      })
+    })
+    if (resolvedVideo && effectiveRole.constraints?.supportsReferenceVideo !== false) {
+      references.push({
+        type: 'video',
+        role: 'reference',
+        targetSlot: 'reference_videos',
+        pathOrUrl: resolvedVideo,
+      })
+    }
+
+    const operation = resolvedVideo
+      ? 'video_reference'
+      : references.some((r) => r.type === 'image')
+        ? (resolvedChars.length > 1 ? 'multi_image_to_video' : 'image_to_video')
+        : 'text_to_video'
+
+    const inputMeta = {
+      kind: safeMode,
+      mode: safeMode,
+      prompt: combinedPrompt,
+      subject_image_urls: rawChars,
+      ...(safeMode !== 'recreate' && videoUrl ? { video_url: videoUrl } : {}),
+      aspect_ratio: params.aspectRatio,
+      size: params.aspectRatio,
+      resolution: params.resolution,
+      duration_sec: params.durationSec,
+      sound: params.sound,
+      adjustments,
+      model: effectiveRole.effectiveModel,
+      ...(effectiveRole.effectiveGroup ? { group: effectiveRole.effectiveGroup } : {}),
+    }
+
+    const task = store.createTask({
+      kind: safeMode,
+      status: 'RUNNING',
+      progress: '10%',
+      model: effectiveRole.effectiveModel,
+      group: effectiveRole.effectiveGroup,
+      prompt: combinedPrompt,
+      inputMeta,
+    })
+    emitTaskEvent('influencer:task-updated', task)
+
+    const dest = join(dirs.outputsDir, `${task.task_id}.mp4`)
+    const ctrl = new AbortController()
+    controllers.set(task.task_id, ctrl)
+
+    try {
+      const execRes = await videoGenerate.execute({
+        prompt: combinedPrompt,
+        dest,
+        model: effectiveRole.effectiveModel,
+        group: effectiveRole.effectiveGroup || undefined,
+        operation,
+        duration: params.durationSec,
+        aspectRatio: params.aspectRatio,
+        resolution: params.resolution,
+        sound: params.sound,
+        references,
+        requestKey: task.task_id,
+        wait: true,
+        signal: ctrl.signal,
+      })
+
+      const saved = persistLocalOutput({ dest, ...execRes }, task.task_id, '.mp4')
+      const finalStatus = execRes?.mode === 'submitted' && !saved.outputUrl && !saved.outputPath ? 'QUEUED' : 'SUCCESS'
+      const updated = store.updateTask(task.task_id, {
+        status: finalStatus,
+        progress: finalStatus === 'SUCCESS' ? '100%' : '20%',
+        hubTaskId: execRes?.taskId || '',
+        hubTaskRef: execRes?.taskRef || '',
+        outputPath: saved.outputPath,
+        outputUrl: saved.outputUrl,
+      })
+      emitTaskEvent('influencer:task-updated', updated)
+      return updated
+    } catch (err) {
+      const updated = store.updateTask(task.task_id, {
+        status: ctrl.signal.aborted ? 'CANCELLED' : 'FAILED',
+        fail_reason: err?.message || 'Video generation failed',
+      })
+      emitTaskEvent('influencer:task-updated', updated)
+      throw err
+    } finally {
+      controllers.delete(task.task_id)
+    }
+  }
+
+  function cancelTask(taskId) {
+    const ctrl = controllers.get(taskId)
+    if (ctrl) ctrl.abort()
+    return Boolean(ctrl)
+  }
+
+  function startRecoverySubscription() {
+    // Hub media/execute does not broadcast media:task-* lifecycle events on hubEvents;
+    // generation recovery happens through explicit task state persistence and UI event refreshes.
+    return () => {}
+  }
+
+  return {
+    requireAuth,
+    resolveInputRef,
+    runCharacterSheet,
+    runMultiView,
+    runMotionVideo,
+    cancelTask,
+    startRecoverySubscription,
+  }
+}

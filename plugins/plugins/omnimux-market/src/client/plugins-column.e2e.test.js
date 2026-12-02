@@ -173,7 +173,7 @@ test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄�
       const prodCategories = [...stage.querySelectorAll('.sh-plugins-category-title')].map((el) => el.textContent)
       const prodWideCols = getComputedStyle(stage.querySelector('.sh-plugins-grid')).gridTemplateColumns.split(' ').filter(Boolean).length
 
-      // 2. Dev view (16 plugins including Beta + Alpha), wide 1280px -> 2 cols
+      // 2. Dev view (17 plugins including Beta + Alpha), wide 1280px -> 2 cols
       render({
         searchQuery: '',
         tr: zhTr,
@@ -257,7 +257,7 @@ test('Chromium E2E：PluginsColumnTab 真实渲染在亮/暗双主题、宽/窄�
   assert.equal(metrics.prodIds.length, 10)
   assert.deepEqual(metrics.prodCategories, ['内容创作', '视频媒体', '系统能力'])
   assert.equal(metrics.prodWideCols, 2)
-  assert.equal(metrics.devIds.length, 16)
+  assert.equal(metrics.devIds.length, OMNIMUX_PLUGINS_CATALOG.length)
   assert.deepEqual(metrics.devCategories, ['内容创作', '视频媒体', '社媒运营', '系统能力'])
   assert.deepEqual(metrics.devBadges.sort(), ['内测版', '已内置', '核心内置', '本地研发'].sort())
   assert.equal(metrics.badgeRectsOk, true)

@@ -183,7 +183,7 @@ if [ "${#PROFILES[@]}" -gt 0 ]; then
 fi
 
 # 产品树垂直（含产品库 / 插件市场 / 剪辑）+ omnimux-video + omnimux-analytics（埋点）+ omnimux-publish（发布中心）
-ALL_PLUGINS=(omnimux omnimux-accounts omnimux-analytics omnimux-assets omnimux-clip omnimux-inspiration omnimux-market omnimux-pibrowse omnimux-products omnimux-publish omnimux-tiktok-selection omnimux-video omnimux-workflow)
+ALL_PLUGINS=(omnimux omnimux-accounts omnimux-analytics omnimux-assets omnimux-clip omnimux-influencer omnimux-inspiration omnimux-market omnimux-pibrowse omnimux-products omnimux-publish omnimux-tiktok-selection omnimux-video omnimux-workflow)
 # 按需显式选中的可选产品插件（默认全量 sync 不主动安装，但若已安装则必须受同等级快照预检与复检保护）
 OPT_IN_PLUGINS=(omnimux-bots)
 PRODUCT_PLUGINS=("${ALL_PLUGINS[@]}" "${OPT_IN_PLUGINS[@]}")

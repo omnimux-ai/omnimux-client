@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-01T16:16:31.080Z",
+  "updatedAt": "2026-12-02T11:14:22.954Z",
   "topology": {
     "tiers": [
       {
@@ -23,8 +23,8 @@
       }
     ],
     "summary": {
-      "totalPlugins": 16,
-      "totalTools": 129,
+      "totalPlugins": 17,
+      "totalTools": 142,
       "totalSeams": 14
     }
   },
@@ -97,7 +97,7 @@
           },
           {
             "name": "omnimuxAccounts",
-            "interfaceDoc": "ctx.get('omnimuxAccounts').list({ provider }) → { accounts }"
+            "interfaceDoc": "ctx.get('omnimuxAccounts').list({ provider }) → { accounts }; .seats() → { billing_mode, seats_purchased, seats_occupied, seats_vacant, seats_cap, vacant_seats }"
           },
           {
             "name": "omnimuxAnalytics",
@@ -145,7 +145,7 @@
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
-      "description": "连接和管理多平台社交账号，查看授权状态与分组。",
+      "description": "统一管理和查看多平台、多通道（tiktok_direct 与 zernio）社交账号的授权状态、席位计费与分组。",
       "tags": [
         "accounts",
         "social-media",
@@ -157,14 +157,14 @@
         "tools": [
           {
             "name": "accounts_list",
-            "summary": "列出已连接的社媒账号及其本地分组与 Agent 可用状态",
+            "summary": "跨 tiktok_direct 与 zernio 聚合列出已连接的社媒账号及其通道、席位、本地分组与 Agent 可用状态",
             "category": "accounts",
             "isWriteOperation": false,
             "requiresAuth": false
           },
           {
             "name": "accounts_update_group",
-            "summary": "更新指定社媒账号的业务分组名称",
+            "summary": "更新指定受支持官方通道（tiktok_direct 或 zernio）社媒账号的业务分组名称",
             "category": "accounts",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -436,21 +436,21 @@
           },
           {
             "name": "browser_click",
-            "summary": "按快照编号点击页面元素",
+            "summary": "按快照编号或 CSS 选择器点击页面元素",
             "category": "action",
             "isWriteOperation": true,
             "requiresAuth": false
           },
           {
             "name": "browser_type",
-            "summary": "向页面表单字段输入或替换文本",
+            "summary": "向页面表单字段或选择器输入、填充或替换文本",
             "category": "action",
             "isWriteOperation": true,
             "requiresAuth": false
           },
           {
             "name": "browser_press",
-            "summary": "发送一次键盘按键",
+            "summary": "发送一次键盘按键并支持修饰键状态",
             "category": "action",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -508,6 +508,27 @@
             "name": "browser_reload",
             "summary": "重新加载受控标签页",
             "category": "navigation",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "browser_screenshot",
+            "summary": "截取当前受控可见标签页视口图像（需扩展连接且宣告 screenshot 能力后动态注册）",
+            "category": "reader",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "browser_clipboard",
+            "summary": "写入系统剪贴板或向页面派发粘贴与净化 HTML 剪贴板事件",
+            "category": "action",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "browser_upload",
+            "summary": "经宿主路径与符号链接安全校验后向页面文件控件附加本地文件（仅限 Chrome，不可跳过审批）",
+            "category": "action",
             "isWriteOperation": true,
             "requiresAuth": false
           }
@@ -711,6 +732,163 @@
         }
       },
       "path": "plugins/omnimux-clip"
+    },
+    {
+      "manifestVersion": 1,
+      "id": "omnimux-influencer",
+      "name": "omnimux-influencer",
+      "version": "0.1.0",
+      "tier": "tier-1-app",
+      "entrypoint": "src/index.js",
+      "status": "active",
+      "displayName": "Character Studio",
+      "description": "Design virtual characters, derive multi-view turnarounds, plan prompts, and generate motion transfer, object swap, and recreate videos via OmniMux Execution Hub.",
+      "capabilities": {
+        "tools": [
+          {
+            "name": "influencer_get_overview",
+            "summary": "获取角色工作台特征词表、预设模板、模型适配目录、当前角色模型配置与任务概览",
+            "category": "media",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "influencer_set_model_config",
+            "summary": "按角色槽位更新或重置执行中枢图像、视频与多模态规划模型及渠道分组",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "influencer_generate_character",
+            "summary": "依据特征选择、类型档位、参考图与补充描述生成角色定妆照（经 Hub imageGenerate）",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "influencer_generate_multiview",
+            "summary": "为已完成的角色定妆照生成 16:9 多视图四宫格设定板（经 Hub imageGenerate）",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "influencer_plan_motion_prompt",
+            "summary": "调用 Hub headlessSkill 反推动作视频提示词或改写动作迁移/物品替换提示词",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "influencer_plan_recreate",
+            "summary": "执行或取消三阶段同款复刻 AI 规划链路（解析视频、重绘首帧图、合成 @图 提示词）",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "influencer_generate_motion",
+            "summary": "提交动作迁移、物品替换或同款复刻动态视频任务（经 Hub videoGenerate）",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "influencer_list_tasks",
+            "summary": "查询角色与动态视频任务历史、单任务详情与可用参考素材",
+            "category": "media",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "influencer_save_asset",
+            "summary": "将角色生成结果保存至资产库角色资产（type: character）或增删本地预设",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "influencer_delete_task",
+            "summary": "删除指定角色工作台历史任务记录（破坏性操作需 confirm: true）",
+            "category": "media",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          }
+        ],
+        "seamsProvided": [],
+        "seamsConsumed": [
+          "modelCatalog",
+          "imageGenerate",
+          "videoGenerate",
+          "headlessSkill",
+          "hubEvents",
+          "identity",
+          "mediaInspect",
+          "nativeFilePicker",
+          "assetLibrary"
+        ],
+        "slots": [
+          {
+            "target": "sidebar.extra",
+            "componentPath": "src/client/sidebar-entry.js"
+          },
+          {
+            "target": "betterSidebar.registerTab",
+            "componentPath": "src/client/InfluencerStage.jsx"
+          }
+        ],
+        "storageDomains": [
+          "$DSH_HOME/omnimux/influencer/"
+        ]
+      },
+      "skills": [
+        "skills/influencer-motion-reverse/SKILL.md",
+        "skills/influencer-motion-rewrite/SKILL.md",
+        "skills/influencer-object-swap/SKILL.md",
+        "skills/influencer-recreate-analysis/SKILL.md",
+        "skills/influencer-recreate-image/SKILL.md",
+        "skills/influencer-recreate-compose/SKILL.md"
+      ],
+      "dependencies": {
+        "requiredPlugins": [
+          "omnimux"
+        ],
+        "systemBinaries": []
+      },
+      "skillMetadata": {
+        "influencer-motion-reverse": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        },
+        "influencer-motion-rewrite": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        },
+        "influencer-object-swap": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        },
+        "influencer-recreate-analysis": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        },
+        "influencer-recreate-image": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        },
+        "influencer-recreate-compose": {
+          "origin": "first-party",
+          "license": "SEE LICENSE IN LICENSE",
+          "owner": "omnimux-influencer"
+        }
+      },
+      "path": "plugins/omnimux-influencer"
     },
     {
       "id": "omnimux-inspiration",
@@ -1866,7 +2044,8 @@
         ],
         "seamsProvided": [],
         "seamsConsumed": [
-          "identity"
+          "identity",
+          "omnimuxAccounts"
         ],
         "slots": [
           {
