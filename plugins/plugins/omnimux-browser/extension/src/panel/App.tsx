@@ -31,7 +31,7 @@ import { WorkspaceSelector } from './components/WorkspaceSelector.tsx'
 import { SessionWorkspaceSelector, type SessionWorkspaceItem } from './components/SessionWorkspaceSelector.tsx'
 import { catalogToModelGroups, ModelSelector, type ModelGroup } from './components/ModelSelector.tsx'
 import { AutoModelPicker, MODEL_MODE_STORAGE_PREFIX } from './components/AutoModelPicker.tsx'
-import { CloseIcon, SearchIcon, MenuIcon, ArrowUpIcon, SquareIcon, MessageSquareIcon, PlusIcon as PlusSvgIcon, PaperclipIcon, SidebarPanelIcon, TwitterXIcon, PlatformMarkIcon, SaveIcon, BinocularsIcon, MoreHorizontalIcon } from './components/icons.tsx'
+import { CheckIcon, CloseIcon, SearchIcon, MenuIcon, ArrowUpIcon, SquareIcon, MessageSquareIcon, PlusIcon as PlusSvgIcon, PaperclipIcon, PermissionPresetIcon, SidebarPanelIcon, TwitterXIcon, PlatformMarkIcon, SaveIcon, BinocularsIcon, MoreHorizontalIcon } from './components/icons.tsx'
 import type { ApprovalDecision, ApprovalRequest } from '../security/approval.ts'
 import { getUiLocale, safeGetStorage, safeSetStorage, safeRemoveStorage, saveUiLocalePreference } from '../i18n.ts'
 import type { UiLocale } from '../i18n.ts'
@@ -4788,7 +4788,10 @@ export function App(): React.JSX.Element {
               const caret = e.target.selectionStart ?? e.target.value.length
               caretRef.current = caret
               const openingMenu = slashQuery(e.target.value, caret) !== null
-              if (openingMenu && !showSlashMenu) void refreshComposerCatalogs(sessionRef.current, false)
+              if (openingMenu) {
+                setShowPermissionPicker(false)
+                if (!showSlashMenu) void refreshComposerCatalogs(sessionRef.current, false)
+              }
               setShowSlashMenu(openingMenu)
               setSlashIndex(0)
             }}
@@ -4889,10 +4892,11 @@ export function App(): React.JSX.Element {
                   <button
                     type="button"
                     className="composer-chip-trigger"
+                    data-preset={sessionPermissions.current}
                     aria-expanded={showPermissionPicker}
                     aria-haspopup="listbox"
-                    aria-label={copy.app.permissionControl}
-                    title={sessionPermissions.provisional ? copy.app.permissionPendingHint : permissionChipLabel}
+                    aria-label={`${copy.app.permissionControl}: ${permissionChipLabel}`}
+                    title={sessionPermissions.provisional ? `${permissionChipLabel} (${copy.app.permissionPendingHint})` : permissionChipLabel}
                     disabled={composerDisabled || permissionBusy || !sessionPermissions.routable}
                     onClick={() => {
                       setShowPermissionPicker((open) => !open)
@@ -4900,14 +4904,17 @@ export function App(): React.JSX.Element {
                       setPermissionError(null)
                     }}
                   >
-                    <span>{permissionChipLabel}</span>
-                    <ChevronDownIcon size={12} />
+                    <PermissionPresetIcon preset={sessionPermissions.current} size={17} />
                   </button>
                   {showPermissionPicker ? (
                     <div className="composer-chip-menu" role="listbox" aria-label={copy.app.permissionMenu}>
                       {!sessionPermissions.options.some((option) => option.value === sessionPermissions.current) ? (
                         <button type="button" role="option" aria-selected disabled className="isSelected">
-                          <span>{permissionChipLabel}</span>
+                          <span className="composer-chip-option-icon" data-preset={sessionPermissions.current} aria-hidden="true">
+                            <PermissionPresetIcon preset={sessionPermissions.current} size={15} />
+                          </span>
+                          <span className="composer-chip-option-label">{permissionChipLabel}</span>
+                          <CheckIcon size={13} className="composer-chip-option-check" />
                         </button>
                       ) : null}
                       {sessionPermissions.options.map((option) => {
@@ -4923,10 +4930,14 @@ export function App(): React.JSX.Element {
                             title={option.description ?? label}
                             onClick={() => requestPermissionPreset(option.value, label)}
                           >
-                            <span>{label}</span>
+                            <span className="composer-chip-option-icon" data-preset={option.value} aria-hidden="true">
+                              <PermissionPresetIcon preset={option.value} size={15} />
+                            </span>
+                            <span className="composer-chip-option-label">{label}</span>
                             {isExperimentalPreset(option.value) ? (
                               <span className="preset-badge">{copy.app.permissionExperimental}</span>
                             ) : null}
+                            {selected ? <CheckIcon size={13} className="composer-chip-option-check" /> : null}
                           </button>
                         )
                       })}
