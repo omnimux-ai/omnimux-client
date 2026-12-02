@@ -70,6 +70,16 @@ describe('PublishOrchestrator, MediaStore, and TikTokAdapter safety gates', () =
       () => mediaStore.stageMedia({ sourcePath: linkPath }),
       (err) => err instanceof SocialError && err.code === 'media-invalid',
     )
+
+    // B5 regression: reject traversal (..) and relative paths
+    await assert.rejects(
+      () => mediaStore.stageMedia({ sourcePath: `${dir}/../clip.mp4` }),
+      (err) => err instanceof SocialError && err.code === 'invalid-path',
+    )
+    await assert.rejects(
+      () => mediaStore.stageMedia({ sourcePath: 'relative/clip.mp4' }),
+      (err) => err instanceof SocialError && err.code === 'invalid-path',
+    )
   })
 
   it('completes 4-stage TikTok publish lifecycle while blocking AI when agent_usable=false', async () => {
@@ -182,5 +192,58 @@ describe('PublishOrchestrator, MediaStore, and TikTokAdapter safety gates', () =
     const authRec = await authFx.orchestrator.createDraft({ platform: 'tiktok', title: 'Auth Needed', accountIds: [accAuth.id] }, { caller: 'ui' })
     const authPre = await authFx.orchestrator.runPreflight({ recordId: authRec.id, caller: 'ui' })
     assert.equal(authPre.status, 'needs_human_auth')
+  })
+
+  it('preserves already published sibling tasks on record-level preflight (B3) and recovers from pre-click readPage throw without stranding submitting (B4)', async () => {
+    // B3 regression: multi-account publish record with one published task + one draft task
+    const fx = await makeFixture()
+    const aDone = await fx.accountsStore.create({ platform: 'tiktok', handle: '@done_acc', profileId: 'prof_tt', proxyId: 'px_us' })
+    const aPend = await fx.accountsStore.create({ platform: 'tiktok', handle: '@pend_acc', profileId: 'prof_tt', proxyId: 'px_us' })
+    const multi = await fx.orchestrator.createDraft({ platform: 'tiktok', title: 'Multi', accountIds: [aDone.id, aPend.id] }, { caller: 'ui' })
+    const tDone = multi.tasks[0]
+    const tPend = multi.tasks[1]
+
+    await fx.orchestrator.runPreflight({ recordId: multi.id, taskId: tDone.id, caller: 'ui' })
+    await fx.orchestrator.injectDraft({ recordId: multi.id, taskId: tDone.id, caller: 'ui' })
+    const afterDone = await fx.orchestrator.confirmPublish({ recordId: multi.id, taskId: tDone.id, confirm: true, caller: 'ui' })
+    assert.equal(afterDone.tasks.find((t) => t.id === tDone.id).status, 'published')
+
+    // Record-level runPreflight (no taskId) must NOT overwrite tDone from 'published' back to 'preflight'
+    const afterBulkPre = await fx.orchestrator.runPreflight({ recordId: multi.id, caller: 'ui' })
+    assert.equal(afterBulkPre.tasks.find((t) => t.id === tDone.id).status, 'published')
+    assert.equal(afterBulkPre.tasks.find((t) => t.id === tPend.id).status, 'preflight')
+
+    // B4 regression: readPage throwing inside submitDraft transitions cleanly to 'failed', never stranded in 'submitting'
+    let failSubmitRead = false
+    const errFx = await makeFixture({
+      driverOverrides: {
+        readPage: async () => {
+          if (failSubmitRead) throw new Error('IPC socket reset before click')
+          return { url: 'https://www.tiktok.com/tiktokstudio/upload?from=webapp', title: 'TikTok Studio', text: 'Select video' }
+        },
+      },
+    })
+    const accErr = await errFx.accountsStore.create({ platform: 'tiktok', handle: '@err_acc', profileId: 'prof_tt', proxyId: 'px_us' })
+    const recErr = await errFx.orchestrator.createDraft({ platform: 'tiktok', title: 'PreClickThrow', accountIds: [accErr.id] }, { caller: 'ui' })
+    await errFx.orchestrator.runPreflight({ recordId: recErr.id, caller: 'ui' })
+    await errFx.orchestrator.injectDraft({ recordId: recErr.id, caller: 'ui' })
+    failSubmitRead = true
+    const afterThrow = await errFx.orchestrator.confirmPublish({ recordId: recErr.id, confirm: true, caller: 'ui' })
+    assert.equal(afterThrow.tasks[0].status, 'failed')
+    assert.equal(isRetryableTask(afterThrow.tasks[0]), true)
+
+    // B4 regression: post-click needsHumanAuth resolves to 'uncertain' instead of unrecoverable deadlock
+    const postAuthFx = await makeFixture({
+      driverOverrides: {
+        submitTikTokPublish: async () => ({ clickDispatched: true, needsHumanAuth: true, message: 'CAPTCHA after click' }),
+      },
+    })
+    const accPost = await postAuthFx.accountsStore.create({ platform: 'tiktok', handle: '@post_auth', profileId: 'prof_tt', proxyId: 'px_us' })
+    const recPost = await postAuthFx.orchestrator.createDraft({ platform: 'tiktok', title: 'PostClickAuth', accountIds: [accPost.id] }, { caller: 'ui' })
+    await postAuthFx.orchestrator.runPreflight({ recordId: recPost.id, caller: 'ui' })
+    await postAuthFx.orchestrator.injectDraft({ recordId: recPost.id, caller: 'ui' })
+    const resPost = await postAuthFx.orchestrator.confirmPublish({ recordId: recPost.id, confirm: true, caller: 'ui' })
+    assert.equal(resPost.tasks[0].status, 'uncertain')
+    assert.equal(isRetryableTask(resPost.tasks[0]), false)
   })
 })

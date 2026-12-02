@@ -78,11 +78,18 @@ export function createPublishOrchestrator(deps) {
     return record.tasks
   }
 
+  function resolveProxyForAccount(account, ctxData) {
+    const profile = account?.profileId ? ctxData.profilesById.get(account.profileId) || null : null
+    const effectiveProxyId = account?.proxyId || profile?.proxy_id || profile?.proxy?.id || null
+    const proxy = effectiveProxyId ? ctxData.proxiesById.get(effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
+    return { profile, proxy, exitKey: resolveExitKey({ account, proxy, profile }) }
+  }
+
   async function stageMedia(input = {}) {
     return mediaStore.stageMedia(input)
   }
 
-  async function createDraft(input = {}, { caller = 'ui' } = {}) {
+  async function createDraft(input = {}, { caller = 'agent' } = {}) {
     const platform = String(input.platform || '').trim().toLowerCase()
     const adapter = adapters.get(platform)
     const ids = Array.isArray(input.accountIds) ? input.accountIds.map(String).filter(Boolean) : []
@@ -101,10 +108,10 @@ export function createPublishOrchestrator(deps) {
         throw new SocialError('conflict', `Archived account "${acc.handle}" cannot be used for publishing`)
       }
       assertAccountAgentUsable(acc, caller)
-      const proxy = acc.proxyId ? ctxData.proxiesById.get(acc.proxyId) || null : null
+      const { exitKey } = resolveProxyForAccount(acc, ctxData)
       return {
         ...acc,
-        exitKey: resolveExitKey({ account: acc, proxy }),
+        exitKey,
         studioUrl: adapter.studioUrl,
       }
     })
@@ -125,20 +132,30 @@ export function createPublishOrchestrator(deps) {
     })
   }
 
-  async function runPreflight({ recordId, taskId, caller = 'ui' } = {}) {
+  async function runPreflight({ recordId, taskId, caller = 'agent' } = {}) {
     const record = await recordsStore.getById(recordId)
     if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
     const adapter = adapters.get(record.platform)
     const ctxData = await loadRuntimeContext()
     const targets = selectTargetTasks(record, taskId)
+    const explicitSingleTask = Boolean(taskId)
 
     let latestRecord = record
     for (const task of targets) {
       if (task.status === 'uncertain' || task.ambiguousAfterSubmit) {
-        throw new SocialError(
-          'uncertain-locked',
-          `Task "${task.id}" is in uncertain state and cannot run preflight until manually verified`,
-        )
+        if (explicitSingleTask) {
+          throw new SocialError(
+            'uncertain-locked',
+            `Task "${task.id}" is in uncertain state and cannot run preflight until manually verified`,
+          )
+        }
+        continue
+      }
+      if (task.status === 'published' || task.status === 'cancelled' || task.status === 'submitting') {
+        if (explicitSingleTask) {
+          throw new SocialError('conflict', `Task "${task.id}" is in state "${task.status}" and cannot run preflight`)
+        }
+        continue
       }
       const account = ctxData.accountsById.get(task.accountId)
       if (!account) {
@@ -152,9 +169,8 @@ export function createPublishOrchestrator(deps) {
       }
       assertAccountAgentUsable(account, caller)
 
-      const profile = account.profileId ? ctxData.profilesById.get(account.profileId) || { id: account.profileId } : null
-      const proxy = account.proxyId ? ctxData.proxiesById.get(account.proxyId) || null : null
-      const exitKey = resolveExitKey({ account, proxy })
+      const { profile: resolvedProfile, proxy, exitKey } = resolveProxyForAccount(account, ctxData)
+      const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
 
       if (!profile) {
         const res = await recordsStore.updateTask(recordId, task.id, {
@@ -217,22 +233,33 @@ export function createPublishOrchestrator(deps) {
     return latestRecord
   }
 
-  async function injectDraft({ recordId, taskId, caller = 'ui' } = {}) {
+  async function injectDraft({ recordId, taskId, caller = 'agent' } = {}) {
     const record = await recordsStore.getById(recordId)
     if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
     const adapter = adapters.get(record.platform)
     const ctxData = await loadRuntimeContext()
     const targets = selectTargetTasks(record, taskId)
+    const explicitSingleTask = Boolean(taskId)
 
     let latestRecord = record
     for (const task of targets) {
       if (task.status === 'uncertain' || task.ambiguousAfterSubmit) {
-        throw new SocialError('uncertain-locked', `Task "${task.id}" is uncertain and locked against automatic re-injection`)
+        if (explicitSingleTask) {
+          throw new SocialError('uncertain-locked', `Task "${task.id}" is uncertain and locked against automatic re-injection`)
+        }
+        continue
+      }
+      if (task.status === 'published' || task.status === 'cancelled' || task.status === 'submitting') {
+        if (explicitSingleTask) {
+          throw new SocialError('conflict', `Task "${task.id}" is in state "${task.status}" and cannot be re-injected`)
+        }
+        continue
       }
       const account = ctxData.accountsById.get(task.accountId)
       if (!account) throw new SocialError('not-found', `Account "${task.accountId}" not found`)
       assertAccountAgentUsable(account, caller)
-      const profile = account.profileId ? ctxData.profilesById.get(account.profileId) || { id: account.profileId } : null
+      const { profile: resolvedProfile } = resolveProxyForAccount(account, ctxData)
+      const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
       if (!profile) throw new SocialError('invalid-input', `Account "${account.handle}" has no bound browser profile`)
 
       await recordsStore.updateTask(recordId, task.id, { status: 'inject', historyDetail: 'inject_started' })
@@ -255,7 +282,7 @@ export function createPublishOrchestrator(deps) {
     return latestRecord
   }
 
-  async function confirmPublish({ recordId, taskId, confirm, caller = 'ui' } = {}) {
+  async function confirmPublish({ recordId, taskId, confirm, caller = 'agent' } = {}) {
     if (confirm !== true) {
       throw new SocialError('confirmation-required', 'Final single-click publish requires explicit confirm: true')
     }
@@ -278,15 +305,39 @@ export function createPublishOrchestrator(deps) {
       const account = ctxData.accountsById.get(task.accountId)
       if (!account) throw new SocialError('not-found', `Account "${task.accountId}" not found`)
       assertAccountAgentUsable(account, caller)
-      const profile = account.profileId ? ctxData.profilesById.get(account.profileId) || null : null
-      const proxy = account.proxyId ? ctxData.proxiesById.get(account.proxyId) || null : null
-      const exitKey = task.exitKey || resolveExitKey({ account, proxy })
+      const { profile, exitKey: resolvedExitKey } = resolveProxyForAccount(account, ctxData)
+      const exitKey = resolvedExitKey !== 'direct:local' ? resolvedExitKey : (task.exitKey || resolvedExitKey)
 
       const slot = await riskController.acquireWriteSlot({ account, taskId: task.id, exitKey })
       let outcome
       try {
         await recordsStore.updateTask(recordId, task.id, { status: 'submitting', historyDetail: 'single_click_submit' })
-        outcome = await adapter.submitDraft({ driver, account, profile, record, task })
+        try {
+          outcome = await adapter.submitDraft({ driver, account, profile, record, task })
+        } catch (err) {
+          const clicked = Boolean(
+            err && typeof err === 'object' && ('clickDispatched' in err ? err.clickDispatched : 'ambiguousAfterSubmit' in err ? err.ambiguousAfterSubmit : false),
+          )
+          const msg = err instanceof Error ? err.message : String(err)
+          logger?.warn?.('omnimux-social: adapter submitDraft threw unexpectedly', { error: msg, clicked })
+          outcome = clicked
+            ? {
+                ok: false,
+                status: 'uncertain',
+                reasonCode: 'post_submit_error',
+                studioUrl: adapter.studioUrl,
+                ambiguousAfterSubmit: true,
+                message: `Publish state became uncertain after single-click submit: ${msg}`,
+              }
+            : {
+                ok: false,
+                status: 'failed',
+                reasonCode: err instanceof SocialError ? err.code : 'submit-failed',
+                studioUrl: adapter.studioUrl,
+                ambiguousAfterSubmit: false,
+                message: msg,
+              }
+        }
       } finally {
         slot.release()
       }
@@ -302,9 +353,11 @@ export function createPublishOrchestrator(deps) {
         })
       }
 
+      const ambiguous = Boolean(outcome.ambiguousAfterSubmit || outcome.status === 'uncertain')
+      const nextStatus = ambiguous ? 'uncertain' : (outcome.status || 'uncertain')
       const updated = await recordsStore.updateTask(recordId, task.id, {
-        status: outcome.status || 'uncertain',
-        ambiguousAfterSubmit: Boolean(outcome.ambiguousAfterSubmit || outcome.status === 'uncertain'),
+        status: nextStatus,
+        ambiguousAfterSubmit: ambiguous,
         reasonCode: outcome.reasonCode || null,
         publishedUrl: outcome.publishedUrl || null,
         studioUrl: outcome.studioUrl || task.studioUrl || adapter.studioUrl,

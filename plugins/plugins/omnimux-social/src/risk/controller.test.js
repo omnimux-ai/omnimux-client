@@ -151,4 +151,37 @@ describe('RiskController dynamic risk control', () => {
     assert.equal(overview.activeBreakers.length, 0)
     assert.ok(overview.auditLog.some((e) => e.type === 'manual_override' && e.caller === 'ui'))
   })
+
+  it('resolves proxy.last_ip and profile.proxy_id to the same exitKey and blocks setStage out of cooling', async () => {
+    const paths = await makeTempPaths()
+    const nowMs = 1_700_000_000_000
+    const ctrl = createRiskController({ paths, now: () => nowMs })
+
+    // B1 regression: two distinct proxy IDs sharing proxy.last_ip must serialize & share breaker
+    const accA = { id: 'accA', handle: '@a', platform: 'tiktok', proxyId: 'px_1' }
+    const accB = { id: 'accB', handle: '@b', platform: 'tiktok', profileId: 'prof_b' }
+    const proxy1 = { id: 'px_1', last_ip: '198.51.100.77' }
+    const proxy2 = { id: 'px_2', last_ip: '198.51.100.77' }
+    const profB = { id: 'prof_b', proxy_id: 'px_2' }
+
+    const keyA = resolveExitKey({ account: accA, proxy: proxy1 })
+    const keyB = resolveExitKey({ account: accB, proxy: proxy2, profile: profB })
+    assert.equal(keyA, 'ip:198.51.100.77')
+    assert.equal(keyB, keyA)
+    assert.equal(resolveExitKey({ account: accB, profile: profB }), 'proxy:px_2')
+
+    const hold = await ctrl.acquireWriteSlot({ account: accA, taskId: 'tkA', exitKey: keyA })
+    await assert.rejects(
+      () => ctrl.acquireWriteSlot({ account: accB, taskId: 'tkB', exitKey: keyB }),
+      (err) => err instanceof SocialError && err.code === 'exit-ip-busy',
+    )
+    hold.release()
+
+    // B2 regression: cooling + stepped backoff cannot be bypassed by setStage
+    await ctrl.recordWriteFailure({ accountId: accA.id, exitKey: keyA, reason: 'upstream_429' })
+    await assert.rejects(
+      () => ctrl.setStage({ accountId: accA.id, stage: 'active', caller: 'agent' }),
+      (err) => err instanceof SocialError && err.code === 'risk-blocked',
+    )
+  })
 })

@@ -323,7 +323,7 @@ export function createHttpHandler(dispatcher, logger) {
         return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'run_probe' }, { caller: 'ui' }) }
       }
       if (method === 'POST' && pathname === '/risk/clear-lock') {
-        return { status: 200, body: await dispatcher.manageRisk({ ...body, action: 'clear_lock' }, { caller: 'ui' }) }
+        return withConfirmStatus(await dispatcher.manageRisk({ ...body, action: 'clear_lock' }, { caller: 'ui' }))
       }
       if (method === 'POST' && pathname === '/risk/override') {
         return withConfirmStatus(

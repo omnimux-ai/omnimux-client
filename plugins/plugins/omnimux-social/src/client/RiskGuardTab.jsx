@@ -131,7 +131,7 @@ export function RiskGuardTab({
         ) : (
           <div className="omnimux-social-item-list">
             {activeBreakers.map((breaker) => (
-              <div key={breaker.exitKey} className="omnimux-social-list-row">
+              <div key={`breaker:${breaker.exitKey}`} className="omnimux-social-list-row">
                 <div className="omnimux-social-notice-col">
                   <div className="omnimux-social-row">
                     <Badge variant="error">{breaker.exitKey}</Badge>
@@ -142,7 +142,7 @@ export function RiskGuardTab({
               </div>
             ))}
             {activeLocks.map((lock) => (
-              <div key={lock.exitKey} className="omnimux-social-list-row">
+              <div key={`lock:${lock.exitKey}`} className="omnimux-social-list-row">
                 <div className="omnimux-social-row">
                   <Badge variant="warning">{lock.exitKey}</Badge>
                   <span className="omnimux-social-subline">{lock.taskId}</span>
@@ -151,7 +151,7 @@ export function RiskGuardTab({
                   variant="outline"
                   size="sm"
                   loading={busyKey === `lock:${lock.exitKey}`}
-                  onClick={() => runOp(`lock:${lock.exitKey}`, () => api.clearRiskLock({ exitKey: lock.exitKey }))}
+                  onClick={() => runOp(`lock:${lock.exitKey}`, () => api.clearRiskLock({ exitKey: lock.exitKey, confirm: true }))}
                 >
                   {t('riskReleaseLock')}
                 </Button>

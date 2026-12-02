@@ -217,14 +217,16 @@ export function PublishHubTab({
                   {taskStatusBadge(rec.status, t)}
                 </div>
                 <div className="omnimux-social-row">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    loading={busyKey === `pre:${rec.id}`}
-                    onClick={() => runOp(`pre:${rec.id}`, () => api.preflightPublish(rec.id, {}))}
-                  >
-                    {t('pubRunPreflight')}
-                  </Button>
+                  {(rec.tasks || []).some((tk) => tk.status === 'draft' || tk.status === 'failed') && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      loading={busyKey === `pre:${rec.id}`}
+                      onClick={() => runOp(`pre:${rec.id}`, () => api.preflightPublish(rec.id, {}))}
+                    >
+                      {t('pubRunPreflight')}
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"

@@ -146,7 +146,19 @@ export function createTikTokAdapter() {
      */
     async submitDraft({ driver, account, profile, record }) {
       const profileId = profile?.id || account?.profileId
-      const snapshotBefore = typeof driver?.readPage === 'function' ? await driver.readPage({ profileId, url: studioUrl }) : null
+      let snapshotBefore = null
+      try {
+        snapshotBefore = typeof driver?.readPage === 'function' ? await driver.readPage({ profileId, url: studioUrl }) : null
+      } catch (err) {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'read-page-failed',
+          studioUrl,
+          ambiguousAfterSubmit: false,
+          message: err instanceof Error ? err.message : String(err),
+        }
+      }
       const challengeBefore = detectHumanAuthChallenge(snapshotBefore || {})
       if (challengeBefore.detected) {
         return {
@@ -166,14 +178,25 @@ export function createTikTokAdapter() {
             studioUrl,
             recordId: record.id,
           })
+          // If click was already dispatched, any ambiguous or challenged follow-up MUST resolve to 'uncertain'
+          if (res?.clickDispatched === true && res?.confirmed !== true) {
+            return {
+              ok: false,
+              status: 'uncertain',
+              reasonCode: res.needsHumanAuth ? 'post_submit_auth_challenge' : (res.reasonCode || 'post_submit_ambiguous'),
+              studioUrl,
+              ambiguousAfterSubmit: true,
+              message: res.message || 'Publish click was already dispatched; inspect Creator Studio before resolving record status.',
+            }
+          }
           if (res?.needsHumanAuth) {
             return {
               ok: false,
               status: 'needs_human_auth',
               reasonCode: 'needs_human_auth',
               studioUrl,
-              ambiguousAfterSubmit: Boolean(res.clickDispatched),
-              message: res.message || 'Human verification triggered in TikTok Studio.',
+              ambiguousAfterSubmit: false,
+              message: res.message || 'Human verification triggered prior to publish submit.',
             }
           }
           if (res?.confirmed === true) {
@@ -186,14 +209,14 @@ export function createTikTokAdapter() {
               message: res.message || 'TikTok publish confirmed.',
             }
           }
-          if (res?.clickDispatched === true || res?.uncertain === true || res?.confirmed === false) {
+          if (res?.uncertain === true || res?.confirmed === false) {
             return {
               ok: false,
               status: 'uncertain',
               reasonCode: res.reasonCode || 'post_submit_ambiguous',
               studioUrl,
               ambiguousAfterSubmit: true,
-              message: res.message || 'Publish click was dispatched but confirmation was ambiguous; inspect Creator Studio before any manual resolution.',
+              message: res.message || 'Publish outcome was ambiguous; inspect Creator Studio before any manual resolution.',
             }
           }
           return {

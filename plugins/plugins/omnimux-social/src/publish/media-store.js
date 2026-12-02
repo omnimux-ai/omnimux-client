@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
-import { copyFile, lstat, mkdir, readFile, realpath } from 'node:fs/promises'
-import { extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { extname, isAbsolute, join, relative } from 'node:path'
 import { SocialError } from '../errors.js'
+import { validateUserPath } from '../paths.js'
 import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
 
 const VIDEO_EXTS = new Set(['.mp4', '.mov', '.webm', '.m4v'])
@@ -40,7 +41,7 @@ async function statIfExists(filePath) {
 
 /**
  * Content-addressed SHA-256 media staging store under `$DSH_HOME/omnimux/social/media/`.
- * Prevents symlink traversal and deduplicates repeated staged assets by hash.
+ * Rejects path traversal / symlinks and writes the hashed bytes atomically without TOCTOU re-reads.
  *
  * @param {{ paths: { mediaDir: string } }} opts
  */
@@ -57,13 +58,10 @@ export function createMediaStore(opts) {
   }
 
   async function stageMedia({ sourcePath, mimeType, kind } = {}) {
-    if (typeof sourcePath !== 'string' || !sourcePath.trim() || sourcePath.includes('\0')) {
-      throw new SocialError('media-invalid', 'A valid non-empty sourcePath is required')
-    }
-    const resolvedInput = resolve(sourcePath.trim())
-    const stat = await statIfExists(resolvedInput)
+    const validatedInput = validateUserPath(sourcePath, { label: 'sourcePath', requireAbsolute: true })
+    const stat = await statIfExists(validatedInput)
     if (!stat) {
-      throw new SocialError('media-invalid', `Media file does not exist: ${resolvedInput}`)
+      throw new SocialError('media-invalid', `Media file does not exist: ${validatedInput}`)
     }
     if (stat.isSymbolicLink() || !stat.isFile()) {
       throw new SocialError('media-invalid', 'Media source must be a regular non-symlink file')
@@ -72,13 +70,17 @@ export function createMediaStore(opts) {
       throw new SocialError('media-invalid', `Media file size (${stat.size} bytes) exceeds allowed bounds`)
     }
 
-    const ext = extname(resolvedInput).toLowerCase()
+    const ext = extname(validatedInput).toLowerCase()
     const inferred = inferKindAndMime(ext)
     if (!inferred) {
       throw new SocialError('media-invalid', `Unsupported media extension "${ext}"`)
     }
 
-    const bytes = await readFile(resolvedInput)
+    // Single atomic read -> hash -> temp write -> rename avoids hash-then-copy source-swap TOCTOU.
+    const bytes = await readFile(validatedInput)
+    if (bytes.length <= 0 || bytes.length > MAX_MEDIA_BYTES) {
+      throw new SocialError('media-invalid', `Media file size (${bytes.length} bytes) exceeds allowed bounds`)
+    }
     const sha256 = createHash('sha256').update(bytes).digest('hex')
     await mkdir(objectsDir, { recursive: true, mode: 0o700 })
     const rootReal = await realpath(mediaDir)
@@ -86,7 +88,20 @@ export function createMediaStore(opts) {
 
     const existing = await statIfExists(targetPath)
     if (!existing) {
-      await copyFile(resolvedInput, targetPath)
+      const tmpTarget = `${targetPath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}`
+      try {
+        await writeFile(tmpTarget, bytes, { mode: 0o600 })
+        await rename(tmpTarget, targetPath)
+      } catch (err) {
+        try {
+          await rm(tmpTarget, { force: true })
+        } catch (rmErr) {
+          if (!(rmErr && typeof rmErr === 'object' && 'code' in rmErr && rmErr.code === 'ENOENT')) {
+            throw rmErr
+          }
+        }
+        throw err
+      }
     } else if (existing.isSymbolicLink() || !existing.isFile()) {
       throw new SocialError('invalid-path', 'Existing media slot is not a regular file')
     }

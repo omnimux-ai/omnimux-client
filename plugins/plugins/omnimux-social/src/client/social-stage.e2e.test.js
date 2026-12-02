@@ -213,6 +213,32 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     const prevFetch = globalThis.fetch
     globalThis.fetch = async (rawUrl) => {
       const url = String(rawUrl)
+      if (url.includes('/risk/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            accounts: [
+              {
+                accountId: 'a1',
+                handle: '@alpha_tt',
+                platform: 'tiktok',
+                exitKey: 'ip:198.51.100.8',
+                stage: 'restricted',
+                quota: { maxWritesPerHour: 0, maxWritesPerDay: 0, writesLastHour: 0, writesLastDay: 0 },
+                recoveryProbesPassed: 1,
+                recoveryProbesRequired: 3,
+                lastFailureReason: 'risk_challenge',
+              },
+            ],
+            activeBreakers: [{ exitKey: 'ip:198.51.100.8', reason: 'consecutive failures', openUntil: '2026-12-03T00:00:00Z' }],
+            activeLocks: [],
+            auditLog: [{ id: 'ra_1', type: 'circuit_breaker_opened', caller: 'system', reason: 'consecutive failures', at: '2026-12-02T22:00:00Z' }],
+            summary: { active: 0, warming: 0, cooling: 0, restricted: 1, openBreakers: 1, activeLocks: 0 },
+          }),
+        }
+      }
       if (url.endsWith('/overview')) {
         return {
           ok: true,
@@ -241,6 +267,28 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
             accounts: [
               { id: 'a1', platform: 'tiktok', handle: '@alpha_tt', group: 'us-ops', status: 'active', loginState: 'logged_in', agent_usable: true, consistency: { level: 'pass', score: 100, checks: [] } },
               { id: 'a2', platform: 'x', handle: '@beta_x', group: 'x-brand', status: 'paused', loginState: 'needs_login', agent_usable: false, consistency: { level: 'warn', score: 75, checks: [] } },
+            ],
+          }),
+        }
+      }
+      if (url.includes('/publish/records')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            records: [
+              {
+                id: 'pub_unc',
+                platform: 'tiktok',
+                title: 'Uncertain Sample Campaign',
+                caption: 'Checking ambiguous submit lock',
+                status: 'uncertain',
+                media: [],
+                tasks: [
+                  { id: 'pt_1', accountId: 'a1', handle: '@alpha_tt', platform: 'tiktok', exitKey: 'ip:198.51.100.8', status: 'uncertain', message: 'Awaiting manual verification' },
+                ],
+              },
             ],
           }),
         }
@@ -299,16 +347,31 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       await act(async () => { publishTab.click() })
       await flushUi()
       assert.ok(host.textContent.includes(zh.pubAddDraft))
+      assert.ok(host.textContent.includes('Uncertain Sample Campaign'))
+      assert.ok(host.textContent.includes(zh.pubVerifyUncertain))
+      assert.equal(host.textContent.includes(zh.pubRetry), false, 'uncertain task must NOT render Retry button')
       const pubToolbarText = host.querySelector('[role="toolbar"]')?.textContent || ''
       assert.ok(pubToolbarText.includes('全部'))
 
-      // Switch to Risk Guard tab and verify 0/3 -> 3/3 probe & manualOverride controls
+      // Switch to Risk Guard tab and verify 1/3 probe card, active breaker, audit log, & manualOverride reason requirement
       const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('风控守卫'))
       assert.ok(riskTab)
       await act(async () => { riskTab.click() })
       await flushUi()
       assert.ok(host.textContent.includes(zh.riskBreakersTitle))
       assert.ok(host.textContent.includes(zh.riskAccountsTitle))
+      assert.ok(host.textContent.includes('1/3'))
+      assert.ok(host.textContent.includes('circuit_breaker_opened'))
+      const overrideBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.riskManualOverride))
+      assert.ok(overrideBtn)
+      await act(async () => { overrideBtn.click() })
+      await flushUi()
+      const confirmOverrideBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.includes(zh.riskOverrideConfirm))
+      assert.ok(confirmOverrideBtn)
+      assert.equal(confirmOverrideBtn.disabled, true, 'manualOverride submit must stay disabled until non-empty audit reason')
+      const cancelOverrideBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === zh.cancel)
+      await act(async () => { cancelOverrideBtn?.click() })
+      await flushUi()
 
       // Switch to Runtime tab and verify localized labels without untranslated literals or unassigned binary path
       const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('运行环境'))

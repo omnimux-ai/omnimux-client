@@ -480,7 +480,7 @@ superseded_by: null
 | 启停 Sidecar、安装组件、管理指纹容器、代理测活/换 IP、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
 | 查询 Team Server 项目成员与审计日志、分布式锁启停、本地上传与断开 | 团队同步面板 / `POST /omnimux/social/team/sync` | `social_team_sync` | L1 | `Implemented` | 条件 (`action=disconnect` 需 `confirm: true`) |
 | 创建发布草稿、按 SHA-256 暂存媒体、执行预检/注入/单点确认发布与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*` | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
-| 查询跨号风控配额与 900s 出口熔断器、设置非受限阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 否 |
+| 查询跨号风控配额与 900s 出口熔断器、设置非受限非冷却阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 条件 (`action=clear_lock` 需 `confirm: true`) |
 | 切换账号 `agent_usable` Owner 授权开关、自定义二进制路径与审计级风控强制覆盖 `manualOverride` | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` / `POST /omnimux/social/risk/override` | — | UI-Only | `UI-Only` | 强制 (`manualOverride` 需 Owner UI + `confirm: true` + 审计原因) |
 
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范

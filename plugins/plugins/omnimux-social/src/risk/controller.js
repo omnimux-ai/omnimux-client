@@ -42,19 +42,24 @@ function defaultAccountRisk(stage = 'active', nowMs = Date.now()) {
 
 /**
  * Derive a stable exit key so accounts sharing an exit IP are serialized and protected together.
- * @param {{ account?: object, proxy?: object | null, exitIp?: string | null }} input
+ * Checks live/checked exit IP fields (`proxy.last_ip`, `proxy.last_exit_ip`, `proxy.lastCheck.ip`)
+ * and resolves proxy references from either `account.proxyId` or `profile.proxy_id`.
+ * @param {{ account?: object, proxy?: object | null, profile?: object | null, exitIp?: string | null }} input
  * @returns {string}
  */
-export function resolveExitKey({ account, proxy, exitIp } = {}) {
+export function resolveExitKey({ account, proxy, profile, exitIp } = {}) {
+  const effectiveProxy = proxy || (profile?.proxy && typeof profile.proxy === 'object' ? profile.proxy : null)
   const cleanIp =
     (typeof exitIp === 'string' && exitIp.trim()) ||
-    (typeof proxy?.last_exit_ip === 'string' && proxy.last_exit_ip.trim()) ||
-    (typeof proxy?.lastCheck?.ip === 'string' && proxy.lastCheck.ip.trim()) ||
+    (typeof effectiveProxy?.last_ip === 'string' && effectiveProxy.last_ip.trim()) ||
+    (typeof effectiveProxy?.last_exit_ip === 'string' && effectiveProxy.last_exit_ip.trim()) ||
+    (typeof effectiveProxy?.lastCheck?.ip === 'string' && effectiveProxy.lastCheck.ip.trim()) ||
     null
   if (cleanIp) return `ip:${cleanIp}`
-  if (proxy?.id) return `proxy:${proxy.id}`
-  if (account?.proxyId) return `proxy:${account.proxyId}`
-  if (proxy?.host) return `host:${proxy.host}:${proxy.port || ''}`
+  if (effectiveProxy?.id) return `proxy:${effectiveProxy.id}`
+  const effectiveProxyId = account?.proxyId || profile?.proxy_id || profile?.proxy?.id || null
+  if (effectiveProxyId) return `proxy:${effectiveProxyId}`
+  if (effectiveProxy?.host) return `host:${effectiveProxy.host}:${effectiveProxy.port || ''}`
   return 'direct:local'
 }
 
@@ -74,28 +79,43 @@ export function createRiskController(opts) {
   const now = typeof opts.now === 'function' ? opts.now : () => Date.now()
   const activeLocks = new Map()
   let stateCache = null
+  let loadPromise = null
   let persistChain = Promise.resolve()
 
   async function loadState() {
     if (stateCache) return stateCache
-    const raw = await readJsonFile(filePath, null)
-    if (raw && typeof raw === 'object') {
-      stateCache = {
-        version: 1,
-        accounts: raw.accounts && typeof raw.accounts === 'object' ? { ...raw.accounts } : {},
-        exitIpBreakers: raw.exitIpBreakers && typeof raw.exitIpBreakers === 'object' ? { ...raw.exitIpBreakers } : {},
-        auditLog: Array.isArray(raw.auditLog) ? [...raw.auditLog] : [],
-      }
-    } else {
-      stateCache = defaultState()
+    if (!loadPromise) {
+      loadPromise = readJsonFile(filePath, null)
+        .then((raw) => {
+          if (raw && typeof raw === 'object') {
+            stateCache = {
+              version: 1,
+              accounts: raw.accounts && typeof raw.accounts === 'object' ? { ...raw.accounts } : {},
+              exitIpBreakers: raw.exitIpBreakers && typeof raw.exitIpBreakers === 'object' ? { ...raw.exitIpBreakers } : {},
+              auditLog: Array.isArray(raw.auditLog) ? [...raw.auditLog] : [],
+            }
+          } else {
+            stateCache = defaultState()
+          }
+          return stateCache
+        })
+        .finally(() => {
+          loadPromise = null
+        })
     }
-    return stateCache
+    return loadPromise
   }
 
   async function saveState(state) {
     stateCache = state
     const snapshot = structuredClone(state)
-    persistChain = persistChain.then(() => writeJsonFileAtomic(filePath, snapshot, 0o600))
+    const writeNext = () => writeJsonFileAtomic(filePath, snapshot, 0o600)
+    persistChain = persistChain.then(writeNext, (prevErr) => {
+      opts.logger?.warn?.('omnimux-social: recovering risk save chain after previous error', {
+        error: prevErr instanceof Error ? prevErr.message : String(prevErr),
+      })
+      return writeNext()
+    })
     await persistChain
   }
 
@@ -429,12 +449,14 @@ export function createRiskController(opts) {
     return { ok: true, restored, risk: structuredClone(entry), probe: result }
   }
 
-  async function setStage({ accountId, stage, caller = 'ui' }) {
+  async function setStage({ accountId, stage, caller = 'agent' }) {
     if (!accountId) throw new SocialError('invalid-input', 'accountId is required')
     if (!STAGE_SET.has(stage)) {
       throw new SocialError('invalid-input', `Invalid risk stage "${stage}"`)
     }
     const state = await loadState()
+    const nowMs = now()
+    pruneExpiredState(state, nowMs)
     const entry = ensureAccountEntry(state, accountId)
     if (entry.stage === 'restricted' && stage !== 'restricted') {
       throw new SocialError(
@@ -442,12 +464,15 @@ export function createRiskController(opts) {
         'Restricted accounts must complete 3/3 read-only recovery probes or use UI-Only manualOverride with an audit reason',
       )
     }
+    if ((entry.stage === 'cooling' && stage !== 'cooling') || (entry.cooldownUntil && entry.cooldownUntil > nowMs)) {
+      throw new SocialError(
+        'risk-blocked',
+        'Cooling or backoff-locked accounts cannot bypass stepped backoff via setStage; wait for cooldown, pass 3/3 recovery probes, or use UI-Only manualOverride',
+      )
+    }
     const prevStage = entry.stage
     entry.stage = stage
-    if (stage !== 'cooling' && stage !== 'restricted') {
-      entry.cooldownUntil = null
-    }
-    entry.updatedAt = new Date(now()).toISOString()
+    entry.updatedAt = new Date(nowMs).toISOString()
     appendAudit(state, {
       type: 'stage_changed',
       caller,
@@ -534,15 +559,18 @@ export function createRiskController(opts) {
     return { ok: true, exitKey, released: existed }
   }
 
-  async function getOverview({ accounts = [], proxies = [] } = {}) {
+  async function getOverview({ accounts = [], proxies = [], profiles = [] } = {}) {
     const state = await loadState()
     const nowMs = now()
     pruneExpiredState(state, nowMs)
     const proxyById = new Map(proxies.map((p) => [p.id, p]))
+    const profileById = new Map(profiles.map((pr) => [pr.id, pr]))
 
     const accountRisks = accounts.map((acc) => {
-      const proxy = acc.proxyId ? proxyById.get(acc.proxyId) || null : null
-      const exitKey = resolveExitKey({ account: acc, proxy })
+      const profile = acc.profileId ? profileById.get(acc.profileId) || null : null
+      const effectiveProxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
+      const proxy = effectiveProxyId ? proxyById.get(effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
+      const exitKey = resolveExitKey({ account: acc, proxy, profile })
       const entry = state.accounts[acc.id] || defaultAccountRisk(acc.riskStage || 'active', nowMs)
       const quota = RISK_STAGE_QUOTAS[entry.stage] || RISK_STAGE_QUOTAS.active
       const writesLastHour = entry.writesTimestamps.filter((ts) => nowMs - ts < HOUR_MS).length

@@ -473,7 +473,7 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_risk_manage',
-    description: 'Inspect cross-account risk overview, exit-IP breakers and audit logs, adjust non-restricted account maturity stage, run read-only 0/3->3/3 recovery probes, or clear stale IP write locks. manualOverride is strictly UI-Only.',
+    description: 'Inspect cross-account risk overview, exit-IP breakers and audit logs, adjust non-restricted/non-cooling maturity stage, run read-only 0/3->3/3 recovery probes, or clear stale IP write locks (confirm: true). manualOverride is strictly UI-Only.',
     parameters: objectParams({
       action: {
         type: 'string',
@@ -484,6 +484,7 @@ export function apply(ctx, config = {}) {
       accountId: { type: 'string', description: 'Target account ID' },
       stage: { type: 'string', enum: ['new', 'warming', 'active', 'cooling', 'restricted'], description: 'Target maturity stage for set_stage' },
       exitKey: { type: 'string', description: 'Exit IP or proxy key for clear_lock' },
+      confirm: { type: 'boolean', description: 'Required true when action=clear_lock' },
     }),
     output: jsonOut,
     execute: (args) => safeTool((a) => dispatcher.manageRisk(a, { caller: 'agent' }), args),

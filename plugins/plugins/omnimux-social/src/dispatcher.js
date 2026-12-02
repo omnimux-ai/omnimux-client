@@ -81,7 +81,7 @@ export function createSocialDispatcher(deps) {
       warnAccounts: rows.filter((a) => a.consistency?.level === 'warn').length,
     }
     const riskOverview = riskController
-      ? await riskController.getOverview({ accounts: rows, proxies: driverCtx.proxies })
+      ? await riskController.getOverview({ accounts: rows, proxies: driverCtx.proxies, profiles: driverCtx.profiles })
       : null
     const publishSummary = publishOrchestrator
       ? publishOrchestrator.getSummaryFromRecords(records)
@@ -113,7 +113,7 @@ export function createSocialDispatcher(deps) {
   }
 
   async function manageAccount(params = {}, opts = {}) {
-    const caller = opts.caller === 'agent' ? 'agent' : 'ui'
+    const caller = opts.caller === 'ui' ? 'ui' : 'agent'
     const action = String(params.action || '').trim()
 
     if (caller === 'agent' && (Object.hasOwn(params, 'agent_usable') || Object.hasOwn(params, 'agentUsable'))) {
@@ -228,7 +228,7 @@ export function createSocialDispatcher(deps) {
   }
 
   async function manageRuntime(params = {}, opts = {}) {
-    const caller = opts.caller === 'agent' ? 'agent' : 'ui'
+    const caller = opts.caller === 'ui' ? 'ui' : 'agent'
     const action = String(params.action || '').trim()
 
     switch (action) {
@@ -442,7 +442,7 @@ export function createSocialDispatcher(deps) {
     if (!publishOrchestrator) {
       throw new SocialError('runtime-unavailable', 'Publish orchestrator is not configured')
     }
-    const caller = opts.caller === 'agent' ? 'agent' : 'ui'
+    const caller = opts.caller === 'ui' ? 'ui' : 'agent'
     const action = String(params.action || '').trim()
 
     switch (action) {
@@ -539,6 +539,7 @@ export function createSocialDispatcher(deps) {
     const data = await riskController.getOverview({
       accounts,
       proxies: driverCtx.proxies,
+      profiles: driverCtx.profiles,
     })
     return { ok: true, ...data }
   }
@@ -547,7 +548,7 @@ export function createSocialDispatcher(deps) {
     if (!riskController) {
       throw new SocialError('runtime-unavailable', 'RiskController is not configured')
     }
-    const caller = opts.caller === 'agent' ? 'agent' : 'ui'
+    const caller = opts.caller === 'ui' ? 'ui' : 'agent'
     const action = String(params.action || '').trim()
 
     switch (action) {
@@ -584,13 +585,18 @@ export function createSocialDispatcher(deps) {
         })
         return res
       }
-      case 'clear_lock':
+      case 'clear_lock': {
+        const guard = requireConfirm(params.confirm, 'risk_clear_lock')
+        if (guard) return guard
         return riskController.clearExitLock({ exitKey: params.exitKey, caller })
+      }
       case 'manual_override': {
         const acc = await accountsStore.getById(params.accountId)
         const driverCtx = await safeLoadDriverContext()
-        const proxy = acc.proxyId ? driverCtx.proxies.find((p) => p.id === acc.proxyId) || null : null
-        const resolvedExitKey = params.exitKey || resolveExitKey({ account: acc, proxy })
+        const profile = acc.profileId ? driverCtx.profiles.find((p) => p.id === acc.profileId) || null : null
+        const effectiveProxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null
+        const proxy = effectiveProxyId ? driverCtx.proxies.find((p) => p.id === effectiveProxyId) || profile?.proxy || null : profile?.proxy || null
+        const resolvedExitKey = params.exitKey || resolveExitKey({ account: acc, proxy, profile })
         const risk = await riskController.manualOverride(
           {
             accountId: acc.id,

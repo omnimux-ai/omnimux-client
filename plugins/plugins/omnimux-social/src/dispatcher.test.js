@@ -177,5 +177,8 @@ describe('SocialDispatcher contract, HTTP parity, security & redaction guards', 
     )
     const okUi = await dispatcher.manageRisk({ action: 'manual_override', accountId: acc.id, reason: 'owner', confirm: true }, { caller: 'ui' })
     assert.equal(okUi.ok, true)
+
+    const clearNoConfirm = await dispatcher.manageRisk({ action: 'clear_lock', exitKey: 'ip:198.51.100.77' }, { caller: 'agent' })
+    assert.equal(clearNoConfirm.error, 'confirmation-required')
   })
 })
