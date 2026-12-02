@@ -5,6 +5,22 @@ import type { TabFrame } from './frames.ts'
 import type { ApprovalPrompt } from '../security/approval.ts'
 import { getUiLocale, type UiLocale } from '../i18n.ts'
 
+export const DEVTOOLS_TOOL_NAMES = new Set([
+  'browser_devtools_elements',
+  'browser_devtools_set_element_style',
+  'browser_devtools_set_element_attribute',
+  'browser_console_eval',
+  'browser_console_logs',
+  'browser_devtools_network',
+  'browser_devtools_list_requests',
+  'browser_devtools_get_request',
+  'browser_devtools_request_body',
+])
+
+export function isDevToolsTool(name: string): boolean {
+  return DEVTOOLS_TOOL_NAMES.has(name)
+}
+
 const PAGE_READS = new Set(['browser_snapshot', 'browser_get_text'])
 const STATE_CHANGING_ACTIONS = new Set([
   'browser_click',
@@ -26,6 +42,16 @@ export function approvalPromptForCall(
   frames: TabFrame[],
   locale: UiLocale = getUiLocale(),
 ): ApprovalPrompt | undefined {
+  if (isDevToolsTool(call.name)) {
+    return {
+      kind: 'action',
+      action: call.name,
+      summary: summarizeDevToolsAction(call, locale),
+      origins: uniqueOrigins(frames, frames),
+      canTrust: false,
+      canTrustSession: true,
+    }
+  }
   if (call.name === 'browser_screenshot') {
     return {
       kind: 'read',
@@ -202,6 +228,31 @@ function summarizeAction(call: ToolCall, locale: UiLocale): string {
     case 'browser_forward': return localized(locale, 'Go forward in browser history (destination domain unknown)', '前进到浏览历史下一页（目标域名未知）')
     case 'browser_reload': return localized(locale, 'Reload the current page', '重新加载当前页面')
     default: return call.name
+  }
+}
+
+function summarizeDevToolsAction(call: ToolCall, locale: UiLocale): string {
+  switch (call.name) {
+    case 'browser_devtools_elements':
+      return localized(locale, 'Inspect element styles and attributes via Chrome DevTools', '通过 Chrome 开发者工具检查页面元素样式与属性')
+    case 'browser_devtools_set_element_style':
+      return localized(locale, 'Edit element CSS styles via Chrome DevTools', '通过 Chrome 开发者工具修改元素样式')
+    case 'browser_devtools_set_element_attribute':
+      return localized(locale, 'Read or edit element attributes via Chrome DevTools', '通过 Chrome 开发者工具读写页面元素属性')
+    case 'browser_console_eval':
+      return localized(locale, 'Evaluate JavaScript in the page context via Chrome DevTools', '通过 Chrome 开发者工具在页面上下文中执行 JavaScript')
+    case 'browser_console_logs':
+      return localized(locale, 'Read page console logs via Chrome DevTools', '通过 Chrome 开发者工具读取控制台日志')
+    case 'browser_devtools_network':
+      return localized(locale, 'Control Chrome DevTools network capture on this tab', '控制当前标签页的开发者工具网络抓包')
+    case 'browser_devtools_list_requests':
+      return localized(locale, 'List captured network requests via Chrome DevTools', '通过 Chrome 开发者工具查看网络请求列表')
+    case 'browser_devtools_get_request':
+      return localized(locale, 'Inspect captured request headers and details via Chrome DevTools', '通过 Chrome 开发者工具检查请求详情与响应头')
+    case 'browser_devtools_request_body':
+      return localized(locale, 'Read captured request or response payload via Chrome DevTools', '通过 Chrome 开发者工具读取请求或响应正文')
+    default:
+      return call.name
   }
 }
 

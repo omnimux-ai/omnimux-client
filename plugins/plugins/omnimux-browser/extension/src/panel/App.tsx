@@ -12,6 +12,7 @@ import { BRIDGE_FETCH_MEDIA_METHOD, DEFAULT_SNAPSHOT_MAX_CHARS } from 'omnimux-b
 import type { BridgeCaps } from 'omnimux-browser/src/protocol.ts'
 import type { ServerFrame } from 'omnimux-browser/src/protocol.ts'
 import type { BridgeState } from '../background/bridge.ts'
+import type { DevToolsState } from '../background/devtools-controller.ts'
 import type { AffinityTab, TabAffinityDecision, TabAffinityState } from '../background/tab-affinity.ts'
 import { connectPanel, PanelRpcError, type PanelApi, type PanelSettings } from './api.ts'
 import { DISCOVERY_PORTS } from '../shared/discovery-ports.ts'
@@ -466,8 +467,10 @@ function ApprovalDialog({
           {request.kind === 'read' && (
             <button className="read-always" onClick={() => onDecision('always-allow-reads')}>{copy.approval.alwaysAllowReads}</button>
           )}
-          {request.kind === 'action' && request.canTrust && request.origins.length === 1 && (
-            <button className="session-trust" onClick={() => onDecision('trust-session')}>{copy.approval.trustSession}</button>
+          {request.kind === 'action' && ((request.canTrust && request.origins.length === 1) || request.canTrustSession === true) && (
+            <button className="session-trust" onClick={() => onDecision('trust-session')}>
+              {request.canTrustSession === true ? copy.approval.trustDevToolsSession : copy.approval.trustSession}
+            </button>
           )}
         </div>
         <small className="approval-footnote">
@@ -856,6 +859,7 @@ function defaultPanelSettings(targetPort: number): PanelSettings {
     trustedActionOrigins: [],
     approvalNotifications: true,
     autoResumeSession: true,
+    devtoolsEnabled: false,
     // 文本生成模型独立于对话模型：空串 = 跟随对话模型（宿主默认）。
     textModel: '',
     textProvider: '',
@@ -1077,6 +1081,7 @@ export function App(): React.JSX.Element {
   const connectionStateRef = useRef<BridgeState>(state)
   connectionStateRef.current = state
   const [caps, setCaps] = useState<BridgeCaps | null>(null)
+  const [devToolsState, setDevToolsState] = useState<DevToolsState | null>(null)
   const [settings, setSettings] = useState<PanelSettings>(() => defaultPanelSettings(targetPort))
   const [settingsSave, setSettingsSave] = useState<SettingsSaveState>({ kind: 'idle' })
   const [rows, setRows] = useState<Row[]>([])
@@ -2044,6 +2049,7 @@ export function App(): React.JSX.Element {
           trustedActionOrigins: raw?.trustedActionOrigins ?? [],
           approvalNotifications: raw?.approvalNotifications ?? true,
           autoResumeSession: raw?.autoResumeSession ?? true,
+          devtoolsEnabled: raw?.devtoolsEnabled === true,
           textModel: raw?.textModel ?? '',
           textProvider: raw?.textProvider ?? '',
           textEffort: raw?.textEffort ?? '',
@@ -2159,12 +2165,13 @@ export function App(): React.JSX.Element {
     const offResumeHint = api.onSessionResumeHint((sessionId) => {
       setResumeHint({ ready: true, sessionId })
     })
+    const offDevTools = api.onDevTools?.(setDevToolsState) ?? (() => {})
     void api.requestStatus().catch((cause: unknown) => {
       setError(cause instanceof Error ? cause.message : String(cause))
     })
     return () => {
       offStatus(); offEvent(); offApproval(); offApprovalResolved()
-      offTabAffinity(); offSelection(); offResumeHint()
+      offTabAffinity(); offSelection(); offResumeHint(); offDevTools()
       if (pairTimeoutRef.current !== null) {
         clearTimeout(pairTimeoutRef.current)
         pairTimeoutRef.current = null
@@ -4144,6 +4151,40 @@ export function App(): React.JSX.Element {
             />
             <span className="setting-toggle-control" aria-hidden="true"><span /></span>
           </label>
+          <label className="setting-toggle">
+            <span className="setting-toggle-copy">
+              <strong>{copy.settings.devtoolsEnabled}</strong>
+              <small>{devToolsState?.supported === false ? copy.settings.devtoolsUnsupported : copy.settings.devtoolsEnabledHelp}</small>
+            </span>
+            <input
+              className="setting-toggle-input"
+              type="checkbox"
+              disabled={devToolsState?.supported === false}
+              checked={settings.devtoolsEnabled}
+              onChange={(event) => {
+                const enabled = event.target.checked
+                setSettings((current) => ({ ...current, devtoolsEnabled: enabled }))
+                void api.updateSettings({ devtoolsEnabled: enabled }).catch((cause: unknown) => {
+                  setSettings((current) => ({ ...current, devtoolsEnabled: !enabled }))
+                  setSettingsSave({ kind: 'error', message: cause instanceof Error ? cause.message : String(cause) })
+                })
+              }}
+            />
+            <span className="setting-toggle-control" aria-hidden="true"><span /></span>
+          </label>
+          <div className="devtools-setting-details">
+            <p className="devtools-warning-note">{copy.settings.devtoolsWarning}</p>
+            <div className="devtools-status-row">
+              <span className="devtools-status-pill" data-attached={devToolsState?.attached === true ? 'true' : 'false'}>
+                {devToolsState?.attached === true
+                  ? copy.settings.devtoolsAttached(devToolsState.tabId)
+                  : copy.settings.devtoolsDetached}
+              </span>
+              {devToolsState?.error !== undefined && (
+                <span className="devtools-status-pill">{devToolsState.error}</span>
+              )}
+            </div>
+          </div>
         </div>
         <section className="relay-config" aria-labelledby="relay-title">
           <div className="relay-heading">
