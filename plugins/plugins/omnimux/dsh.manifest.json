@@ -20,7 +20,7 @@
       { "name": "modelCatalog", "interfaceDoc": "ctx.get('modelCatalog').list() → { source, fingerprint, defaults, text, image, video, audio }" },
       { "name": "decisions", "interfaceDoc": "ctx.get('decisions').evaluate(params)" },
       { "name": "pageFetch", "interfaceDoc": "ctx.get('pageFetch').fetch({ url }) → { mode, model, url, title, pageContent }" },
-      { "name": "omnimuxAccounts", "interfaceDoc": "ctx.get('omnimuxAccounts').list({ provider }) → { accounts }" },
+      { "name": "omnimuxAccounts", "interfaceDoc": "ctx.get('omnimuxAccounts').list({ provider }) → { accounts }; .seats() → { billing_mode, seats_purchased, seats_occupied, seats_vacant, seats_cap, vacant_seats }" },
       { "name": "omnimuxAnalytics", "interfaceDoc": "ctx.get('omnimuxAnalytics').dailyMetrics({ fromDate, toDate, platform, timezone, account_ids }) / .posts({ post_id, platform, sortBy, sortOrder, page, limit })" },
       { "name": "inspirationCatalog", "interfaceDoc": "ctx.get('inspirationCatalog').getItem(id, opts?) / .fetchMedia(keyOrPath, opts?)" }
     ],

@@ -1,12 +1,9 @@
-import { Button, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from 'dsh-ui-kit'
+import { Badge, Button, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from 'dsh-ui-kit'
+import { isSeatFrozen, pickAccountSeat } from 'dsh-ui-kit/social-seat'
 import { AccountMenu, AgentSwitch } from './account-controls.jsx'
 import { Avatar, GroupChip, PlatformChip, StatusDot } from './chips.jsx'
-import { fmt, localeText, relativeTime, selectAllState } from './view.js'
+import { accountKey, fmt, localeText, relativeTime, selectAllState } from './view.js'
 
-/**
- * Column model. `sortKey` maps onto view.js sortAccounts (null = not
- * sortable, e.g. the free-text group column).
- */
 const COLUMNS = [
   { id: 'name', labelKey: 'sort.display_name', sortKey: 'display_name' },
   { id: 'platform', labelKey: 'sort.platform', sortKey: 'platform' },
@@ -16,10 +13,8 @@ const COLUMNS = [
 ]
 
 /**
- * Dense table view. Semantics: thead sticky (styles.js), sortable headers
- * synced with the FilterBar sort controls, select-all checkbox column, and
- * per-row ⋯ menu with disconnect confirm — identical interactions to the
- * grid card.
+ * Dense table view. Preserves sticky thead, sortable headers, cellmenu
+ * overflow menu positioning, channel/seat badges, and inspector trigger.
  * @param {{
  *   t: (key: string) => string,
  *   accounts: Array<Record<string, unknown>>,
@@ -30,7 +25,8 @@ const COLUMNS = [
  *   onSortHeader: (key: string) => void,
  *   onToggleSelect: (id: string) => void,
  *   onToggleSelectAll: () => void,
- *   onReauthorize?: (platform: string) => void,
+ *   onInspect?: (account: Record<string, unknown>) => void,
+ *   onReauthorize?: (platform: string, accountId?: string, provider?: string) => void,
  *   onAgentToggle: (id: string, next: boolean) => void,
  *   onDisconnect: (id: string, name: string) => void,
  * }} props
@@ -46,6 +42,7 @@ export function AccountTable(props) {
     onSortHeader,
     onToggleSelect,
     onToggleSelectAll,
+    onInspect,
     onReauthorize,
     onAgentToggle,
     onDisconnect,
@@ -101,20 +98,24 @@ export function AccountTable(props) {
         <TableBody>
           {accounts.map((account) => {
             const id = String(account.id)
+            const rowKey = accountKey(account)
             const name = rowName(account)
             const username = typeof account.username === 'string' && account.username !== '' ? `@${account.username}` : ''
             const platform = typeof account.platform === 'string' ? account.platform : ''
+            const provider = typeof account.provider === 'string' ? account.provider : ''
             const status = typeof account.status === 'string' ? account.status : ''
             const statusLabel = localeText(t, `status.${status}`, status)
+            const seat = pickAccountSeat(account.seat)
+            const seatFrozen = isSeatFrozen(seat)
             const needsReauth = (status === 'expired' || status === 'expiring' || status === 'error') && platform !== ''
             const lastUsed = typeof account.last_used_at === 'string' ? relativeTime(account.last_used_at) : ''
-            const isSelected = selected.has(id)
+            const isSelected = selected.has(rowKey)
             return (
               <TableRow
-                key={id}
+                key={rowKey}
                 selected={isSelected}
                 className={isSelected ? 'omnimux-accounts-row-selected' : undefined}
-                data-busy={disabled}
+                data-busy={busy === rowKey || busy === id}
               >
                 <TableCell className="omnimux-accounts-table-check">
                   <input
@@ -122,7 +123,7 @@ export function AccountTable(props) {
                     checked={isSelected}
                     aria-label={fmt(t('bulk.selectRow'), { name })}
                     disabled={disabled}
-                    onChange={() => { onToggleSelect(id) }}
+                    onChange={() => { onToggleSelect(rowKey) }}
                   />
                 </TableCell>
                 <TableCell>
@@ -135,9 +136,14 @@ export function AccountTable(props) {
                   </div>
                 </TableCell>
                 <TableCell>
-                  {typeof account.platform === 'string' && account.platform !== '' ? (
-                    <PlatformChip platform={account.platform} t={t} />
-                  ) : null}
+                  <div className="omnimux-accounts-chips">
+                    {platform !== '' ? <PlatformChip platform={platform} t={t} /> : null}
+                    {provider !== '' ? (
+                      <Badge variant="neutral" shape="capsule" size="sm" className="omnimux-accounts-chip">
+                        {localeText(t, `provider.${provider}`, provider)}
+                      </Badge>
+                    ) : null}
+                  </div>
                 </TableCell>
                 <TableCell>
                   {typeof account.group === 'string' && account.group !== '' ? (
@@ -151,13 +157,18 @@ export function AccountTable(props) {
                         <StatusDot status={status} label={statusLabel} />
                         <span>{statusLabel}</span>
                       </div>
+                      {seatFrozen ? (
+                        <Badge variant={seat?.status === 'unactivated' ? 'warning' : 'error'} shape="capsule" size="sm" className="omnimux-accounts-chip">
+                          {localeText(t, `seat.status.${seat?.status}`, 'frozen')}
+                        </Badge>
+                      ) : null}
                       {needsReauth && typeof onReauthorize === 'function' ? (
                         <Button
                           variant="outline"
                           size="xs"
                           className="omnimux-accounts-reauth-btn"
                           disabled={disabled}
-                          onClick={() => { onReauthorize(platform, id) }}
+                          onClick={() => { onReauthorize(platform, id, provider || undefined) }}
                         >
                           {t('action.reauthorize')}
                         </Button>
@@ -175,12 +186,12 @@ export function AccountTable(props) {
                     t={t}
                     checked={account.agent_usable !== false}
                     disabled={disabled}
-                    onToggle={(next) => { onAgentToggle(id, next) }}
+                    onToggle={(next) => { onAgentToggle(id, next, provider || undefined) }}
                   />
                 </TableCell>
                 <TableCell>
                   <span className="omnimux-accounts-cellmenu">
-                    <AccountMenu t={t} name={name} disabled={disabled} needsReauth={needsReauth} onReauthorize={needsReauth && typeof onReauthorize === 'function' ? () => { onReauthorize(platform, id) } : undefined} onDisconnect={() => { onDisconnect(id, name) }} />
+                    <AccountMenu t={t} name={name} disabled={disabled} needsReauth={needsReauth} onInspect={typeof onInspect === 'function' ? () => { onInspect(account) } : undefined} onReauthorize={needsReauth && typeof onReauthorize === 'function' ? () => { onReauthorize(platform, id, provider || undefined) } : undefined} onDisconnect={() => { onDisconnect(id, name, provider || undefined) }} />
                   </span>
                 </TableCell>
               </TableRow>

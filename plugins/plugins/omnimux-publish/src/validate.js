@@ -255,7 +255,7 @@ export function validationError(errors) {
     ? 'account-provider-mismatch'
     : (errors.some((error) => error.code === 'SOCIAL_SEAT_EXPIRED') ? 'SOCIAL_SEAT_EXPIRED' : 'validation-failed')
   return new PublishError(code, {
-    message: code === 'SOCIAL_SEAT_EXPIRED' ? '所选社媒账号席位已过期或待激活，请前往「发布 → 账号」手动续费后再试' : '提交前校验未通过',
+    message: code === 'SOCIAL_SEAT_EXPIRED' ? '所选社媒账号席位已过期或待激活，请前往「账号」手动续费后再试' : '提交前校验未通过',
     errors,
   })
 }

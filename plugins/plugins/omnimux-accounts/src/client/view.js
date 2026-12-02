@@ -10,6 +10,9 @@
  * Every field is optional beyond id; rendering stays field-driven.
  */
 
+import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import { isSeatFrozen } from 'dsh-ui-kit/social-seat'
+
 const STATUS_ORDER = Object.freeze({ active: 0, expiring: 1, expired: 2, error: 3 })
 
 /**
@@ -19,7 +22,7 @@ const STATUS_ORDER = Object.freeze({ active: 0, expiring: 1, expired: 2, error: 
  */
 function matchesQuery(row, query) {
   if (query === '') return true
-  const hay = [row.display_name, row.username, row.name, row.platform, row.group, row.id]
+  const hay = [row.display_name, row.username, row.name, row.platform, row.provider, row.group, row.id]
     .filter((value) => typeof value === 'string')
     .join(' ')
     .toLocaleLowerCase()
@@ -36,22 +39,26 @@ function matchesQuery(row, query) {
  */
 export function filterAccounts(accounts, filters = {}) {
   const query = String(filters.query || '').trim().toLocaleLowerCase()
-  const platform = String(filters.platform || '').trim().toLocaleLowerCase()
+  const rawPlatform = String(filters.platform || '').trim().toLocaleLowerCase()
+  const platform = rawPlatform ? (normalizePlatformId(rawPlatform) || rawPlatform) : ''
   const group = String(filters.group || '').trim().toLocaleLowerCase()
   const status = String(filters.status || '').trim().toLocaleLowerCase()
   const statusGroup = String(filters.statusGroup || '').trim().toLocaleLowerCase()
   return (Array.isArray(accounts) ? accounts : []).filter((row) => {
     if (!matchesQuery(row, query)) return false
-    if (platform && String(row.platform || '').toLocaleLowerCase() !== platform) return false
+    const rowPlatformRaw = String(row.platform || '').trim().toLocaleLowerCase()
+    const rowPlatform = rowPlatformRaw ? (normalizePlatformId(rowPlatformRaw) || rowPlatformRaw) : ''
+    if (platform && rowPlatform !== platform) return false
     if (group && String(row.group || '').toLocaleLowerCase() !== group) return false
+    const frozen = isSeatFrozen(row.seat)
     if (status) {
       if (String(row.status || '').toLocaleLowerCase() !== status) return false
     } else if (statusGroup === 'connected') {
       const s = String(row.status || '').toLocaleLowerCase()
-      if (s !== 'active' && s !== 'expiring') return false
+      if ((s !== 'active' && s !== 'expiring') || frozen) return false
     } else if (statusGroup === 'needsattention') {
       const s = String(row.status || '').toLocaleLowerCase()
-      if (s !== 'expired' && s !== 'error') return false
+      if (s !== 'expired' && s !== 'error' && !frozen) return false
     }
     return true
   })
@@ -127,10 +134,16 @@ export function summarize(accounts) {
   const platforms = new Set()
   for (const row of rows) {
     const status = String(row.status || '').toLowerCase()
-    if (status === 'active' || status === 'expiring') connected += 1
-    if (status === 'expired' || status === 'error') needsAttention += 1
-    const platform = typeof row.platform === 'string' ? row.platform.trim() : ''
-    if (platform !== '') platforms.add(platform.toLocaleLowerCase())
+    const frozen = isSeatFrozen(row.seat)
+    if (frozen) {
+      needsAttention += 1
+    } else {
+      if (status === 'active' || status === 'expiring') connected += 1
+      if (status === 'expired' || status === 'error') needsAttention += 1
+    }
+    const rawPlatform = typeof row.platform === 'string' ? row.platform.trim() : ''
+    const canonical = rawPlatform ? (normalizePlatformId(rawPlatform) || rawPlatform.toLocaleLowerCase()) : ''
+    if (canonical !== '') platforms.add(canonical)
   }
   return {
     total: rows.length,
@@ -241,15 +254,28 @@ export function localeText(t, key, fallback) {
 }
 
 /**
- * Rows whose id is in the selection, preserving the input order. Accepts a
- * Set or an array of ids (string coercion matches the rest of the app).
+ * Composite row identity key across multiple official providers (`provider:id`).
+ * Falls back to bare `String(row.id)` when `provider` is absent (legacy fixtures).
+ * @param {Record<string, unknown> | null | undefined} row
+ * @returns {string}
+ */
+export function accountKey(row) {
+  if (!row || typeof row !== 'object') return ''
+  const id = String(row.id ?? '')
+  const provider = typeof row.provider === 'string' ? row.provider.trim() : ''
+  return provider !== '' ? `${provider}:${id}` : id
+}
+
+/**
+ * Rows whose composite key is in the selection, preserving input order. Accepts
+ * a Set or an array of keys (falling back to bare `id` when provider is omitted).
  * @param {Array<Record<string, unknown>>} accounts
  * @param {Set<string> | Array<string>} selectedIds
  * @returns {Array<Record<string, unknown>>}
  */
 export function selectRows(accounts, selectedIds) {
   const ids = selectedIds instanceof Set ? selectedIds : new Set(Array.isArray(selectedIds) ? selectedIds : [])
-  return (Array.isArray(accounts) ? accounts : []).filter((row) => ids.has(String(row.id)))
+  return (Array.isArray(accounts) ? accounts : []).filter((row) => ids.has(accountKey(row)))
 }
 
 /**
@@ -264,7 +290,7 @@ export function selectAllState(accounts, selectedIds) {
   const ids = selectedIds instanceof Set ? selectedIds : new Set()
   let hit = 0
   for (const row of rows) {
-    if (ids.has(String(row.id))) hit += 1
+    if (ids.has(accountKey(row))) hit += 1
   }
   return {
     all: rows.length > 0 && hit === rows.length,

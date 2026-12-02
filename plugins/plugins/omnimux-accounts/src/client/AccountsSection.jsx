@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ActionRow, Button, ConfirmModal, Divider, PageHeader } from 'dsh-ui-kit'
 import { AccountCard } from './AccountCard.jsx'
+import { AccountInspectorDrawer } from './AccountInspectorDrawer.jsx'
 import { AccountTable } from './AccountTable.jsx'
 import { ConnectModal } from './ConnectModal.jsx'
 import { EmptyState } from './EmptyState.jsx'
 import { FilterBar } from './FilterBar.jsx'
 import { OverviewBar } from './OverviewBar.jsx'
+import { SeatSummaryBar } from './SeatSummaryBar.jsx'
 import { PlusIcon } from './icons.jsx'
 import { useAccounts } from './use-accounts.js'
 import { injectAccountsStyles } from './styles.js'
 import { disconnectAccount, patchAccount } from './api.js'
-import { filterAccounts, fmt, presentStatuses, sortAccounts, summarize, uniqueValues } from './view.js'
+import { accountKey, filterAccounts, fmt, localeText, presentStatuses, sortAccounts, summarize, uniqueValues } from './view.js'
 
 const SKELETON_CARDS = 8
 const VIEW_STORAGE_KEY = 'omnimux-accounts-view'
@@ -28,13 +30,13 @@ function readStoredView() {
 }
 
 /**
- * Accounts page body: overview strip + filter toolbar + card grid or table,
- * connect dialog, bulk-selection bar, loading skeleton, need-login gate,
- * error bar and empty state.
+ * Unified Accounts page body: seat summary bar + overview strip + filter
+ * toolbar + card grid or table, inspector drawer, connect dialog, bulk bar,
+ * loading skeleton, need-login gate, partial-provider alert and empty state.
  *
  * `active` is first-level page visibility. The overlay stays mounted while
- * hidden so the list does not flash a skeleton on the next open; the connect
- * dialog, confirm popover and transient notice are dropped on hide.
+ * hidden so the list does not flash a skeleton on the next open; floating
+ * dialogs/drawers and transient notices are dropped on hide.
  * @param {{ t: (key: string) => string, active?: boolean, showHeader?: boolean, onClose?: () => void }} props
  */
 export function AccountsSection({ t, active = true, showHeader = false, onClose }) {
@@ -42,7 +44,21 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     injectAccountsStyles()
   }, [])
 
-  const { phase, accounts, error, busy, refresh, watchConnect, verifyConnect, patch, disconnect } = useAccounts()
+  const {
+    phase,
+    accounts,
+    seats,
+    providerErrors,
+    error,
+    busy,
+    renewingId,
+    refresh,
+    watchConnect,
+    verifyConnect,
+    patch,
+    disconnect,
+    renewSeat,
+  } = useAccounts()
 
   const [filters, setFilters] = useState({ query: '', platform: '', group: '', status: '', statusGroup: '', overview: '' })
   const [sortKey, setSortKey] = useState('display_name')
@@ -51,11 +67,20 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
   const [modalOpen, setModalOpen] = useState(false)
   const [connectPlatform, setConnectPlatform] = useState('')
   const [connectAccountId, setConnectAccountId] = useState('')
+  const [connectProvider, setConnectProvider] = useState('')
+  const [inspectedKey, setInspectedKey] = useState('')
   const [selected, setSelected] = useState(() => new Set())
   const [bulkProgress, setBulkProgress] = useState(null) // null | { done, total }
-  const [confirmTarget, setConfirmTarget] = useState(null) // null | { kind: 'single', id: string, name: string } | { kind: 'bulk' }
+  const [confirmTarget, setConfirmTarget] = useState(null) // null | { kind: 'single', id: string, name: string, provider?: string } | { kind: 'bulk' }
   const [sectionError, setSectionError] = useState('') // bulk failures; hook errors ride `error`
   const wasActive = useRef(active)
+  const disconnectConfirmLockRef = useRef(false)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   useEffect(() => {
     try {
@@ -65,9 +90,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     }
   }, [view])
 
-  // Hidden overlay: drop floating UI so it does not come back on the next
-  // open. Re-opening after a hide quietly refreshes without a skeleton
-  // (`useAccounts` already fetched on first mount).
+  // Hidden overlay: drop floating UI so it does not come back on the next open.
   useEffect(() => {
     const returning = active && !wasActive.current
     wasActive.current = active
@@ -75,6 +98,8 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
       setModalOpen(false)
       setConnectPlatform('')
       setConnectAccountId('')
+      setConnectProvider('')
+      setInspectedKey('')
       setConfirmTarget(null)
       return undefined
     }
@@ -82,15 +107,20 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     return undefined
   }, [active, refresh])
 
-  // Drop selection entries whose accounts disappeared (disconnect / refresh).
+  // Drop selection & inspector entries whose accounts disappeared (disconnect / refresh).
   useEffect(() => {
     setSelected((current) => {
-      const alive = new Set(accounts.map((row) => String(row.id)))
-      const next = new Set([...current].filter((id) => alive.has(id)))
+      const alive = new Set(accounts.map((row) => accountKey(row)))
+      const next = new Set([...current].filter((rowKey) => alive.has(rowKey)))
       return next.size === current.size ? current : next
     })
+    setInspectedKey((current) => (current && accounts.some((row) => accountKey(row) === current) ? current : ''))
   }, [accounts])
 
+  const inspectedAccount = useMemo(
+    () => (inspectedKey ? accounts.find((row) => accountKey(row) === inspectedKey) || null : null),
+    [accounts, inspectedKey],
+  )
   const summary = useMemo(() => summarize(accounts), [accounts])
   const platforms = useMemo(() => uniqueValues(accounts, 'platform'), [accounts])
   const groups = useMemo(() => uniqueValues(accounts, 'group'), [accounts])
@@ -135,9 +165,10 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     setSortDir('asc')
   }
 
-  const openConnect = (targetPlatform = '', targetAccountId = '') => {
+  const openConnect = (targetPlatform = '', targetAccountId = '', targetProvider = '') => {
     setConnectPlatform(typeof targetPlatform === 'string' ? targetPlatform : '')
     setConnectAccountId(typeof targetAccountId === 'string' ? targetAccountId : '')
+    setConnectProvider(typeof targetProvider === 'string' ? targetProvider : '')
     setModalOpen(true)
   }
 
@@ -145,6 +176,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     setModalOpen(false)
     setConnectPlatform('')
     setConnectAccountId('')
+    setConnectProvider('')
     void refresh()
   }
 
@@ -155,79 +187,82 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
     setModalOpen(false)
     setConnectPlatform('')
     setConnectAccountId('')
+    setConnectProvider('')
     setSectionError('')
     void refresh()
   }
 
-  const toggleSelect = (id) => {
+  const toggleSelect = (rowKey) => {
     setSelected((current) => {
       const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
+      if (next.has(rowKey)) next.delete(rowKey)
+      else next.add(rowKey)
       return next
     })
   }
 
   const toggleSelectAll = () => {
     setSelected((current) => {
-      const ids = visible.map((row) => String(row.id))
-      const all = ids.length > 0 && ids.every((id) => current.has(id))
+      const keys = visible.map((row) => accountKey(row))
+      const all = keys.length > 0 && keys.every((rowKey) => current.has(rowKey))
       const next = new Set(current)
-      if (all) ids.forEach((id) => next.delete(id))
-      else ids.forEach((id) => next.add(id))
+      if (all) keys.forEach((rowKey) => next.delete(rowKey))
+      else keys.forEach((rowKey) => next.add(rowKey))
       return next
     })
   }
 
   /**
-   * Serial bulk runner (D5: no concurrency — avoid OAuth-side rate limits).
-   * A 401 aborts the loop early; the trailing refresh flips the page to
-   * need-login. Individual failures accumulate into one error line; every
-   * other account still runs.
-   * @param {(id: string) => Promise<{ ok: boolean, status: number }>} work
+   * Serial bulk runner (no concurrency to avoid OAuth-side rate limits).
+   * @param {(row: { id: string, provider?: string }) => Promise<{ ok: boolean, status: number }>} work
    */
   const runBulk = async (work) => {
-    const ids = [...selected]
-    if (ids.length === 0 || bulkProgress !== null) return
+    const keys = [...selected]
+    if (keys.length === 0 || bulkProgress !== null) return
     /** @type {string[]} */
     const failures = []
     let signedOut = false
     let done = 0
     setSectionError('')
-    setBulkProgress({ done: 0, total: ids.length })
-    for (const id of ids) {
+    setBulkProgress({ done: 0, total: keys.length })
+    for (const rowKey of keys) {
       if (signedOut) break
+      const target = accounts.find((row) => accountKey(row) === rowKey)
+      const id = target ? String(target.id) : rowKey
+      const provider = target && typeof target.provider === 'string' && target.provider ? target.provider : undefined
       try {
-        const result = await work(id)
+        const result = await work({ id, provider })
         if (result.status === 401) {
           signedOut = true
         } else if (!result.ok) {
-          failures.push(id)
+          failures.push(rowKey)
         }
       } catch {
-        failures.push(id)
+        failures.push(rowKey)
       }
       done += 1
-      setBulkProgress({ done, total: ids.length })
+      if (mountedRef.current) setBulkProgress({ done, total: keys.length })
     }
+    if (!mountedRef.current) return
     setBulkProgress(null)
     setSelected(new Set())
     setConfirmTarget(null)
     await refresh()
+    if (!mountedRef.current) return
     if (!signedOut && failures.length > 0) {
       setSectionError(fmt(t('bulk.partialError'), { count: failures.length }))
     }
   }
 
   const bulkDisconnect = () => {
-    return runBulk((id) => disconnectAccount(id))
+    return runBulk(({ id, provider }) => disconnectAccount(id, { provider }))
   }
 
   /**
    * @param {boolean} value
    */
   const bulkAgent = (value) => {
-    return runBulk((id) => patchAccount(id, { agent_usable: value }))
+    return runBulk(({ id, provider }) => patchAccount(id, { agent_usable: value }, { provider }))
   }
 
   if (phase === 'loading') {
@@ -268,6 +303,11 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
   }
 
   const errorText = sectionError !== '' ? sectionError : error
+  const partialProviderText = providerErrors.length > 0
+    ? fmt(t('provider.partialError'), {
+      providers: providerErrors.map((entry) => localeText(t, `provider.${entry.provider}`, entry.provider)).join(', '),
+    })
+    : ''
 
   return (
     <div className="omnimux-accounts-root">
@@ -290,6 +330,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
           }
         />
       </div>
+      <SeatSummaryBar t={t} seats={seats} />
       <OverviewBar t={t} summary={summary} filters={filters} onFilterClick={onFilterClick} busy={combinedBusy} />
       <Divider />
 
@@ -370,6 +411,9 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
           </Button>
         </div>
       ) : null}
+      {partialProviderText !== '' ? (
+        <p className="omnimux-accounts-provider-warn" role="status">{partialProviderText}</p>
+      ) : null}
       {errorText !== '' ? <p className="omnimux-accounts-error" role="alert">{errorText}</p> : null}
       </div>
 
@@ -393,30 +437,53 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
           onSortHeader={onSortHeader}
           onToggleSelect={toggleSelect}
           onToggleSelectAll={toggleSelectAll}
-          onReauthorize={(targetPlatform, targetAccountId) => { openConnect(targetPlatform, targetAccountId) }}
-          onAgentToggle={(id, next) => { void patch(id, { agent_usable: next }) }}
-          onDisconnect={(id, name) => { setConfirmTarget({ kind: 'single', id, name }) }}
+          onInspect={(row) => { setInspectedKey(accountKey(row)) }}
+          onReauthorize={(targetPlatform, targetAccountId, targetProv) => { openConnect(targetPlatform, targetAccountId, targetProv) }}
+          onAgentToggle={(id, next, prov) => { void patch(id, { agent_usable: next }, { provider: prov }) }}
+          onDisconnect={(id, name, prov) => { setConfirmTarget({ kind: 'single', id, name, provider: prov }) }}
         />
       ) : (
         <div className="omnimux-accounts-grid">
-          {visible.map((account) => (
-            <AccountCard
-              key={String(account.id)}
-              t={t}
-              account={account}
-              selected={selected.has(String(account.id))}
-              busy={combinedBusy}
-              onToggleSelect={toggleSelect}
-              onReauthorize={(targetPlatform, targetAccountId) => { openConnect(targetPlatform, targetAccountId) }}
-              onAgentToggle={(id, next) => { void patch(id, { agent_usable: next }) }}
-              onDisconnect={(id, name) => { setConfirmTarget({ kind: 'single', id, name }) }}
-            />
-          ))}
+          {visible.map((account) => {
+            const rowKey = accountKey(account)
+            return (
+              <AccountCard
+                key={rowKey}
+                t={t}
+                account={account}
+                selected={selected.has(rowKey)}
+                busy={combinedBusy}
+                onToggleSelect={toggleSelect}
+                onInspect={(row) => { setInspectedKey(accountKey(row)) }}
+                onReauthorize={(targetPlatform, targetAccountId, targetProv) => { openConnect(targetPlatform, targetAccountId, targetProv) }}
+                onAgentToggle={(id, next, prov) => { void patch(id, { agent_usable: next }, { provider: prov }) }}
+                onDisconnect={(id, name, prov) => { setConfirmTarget({ kind: 'single', id, name, provider: prov }) }}
+              />
+            )
+          })}
         </div>
       )}
+      <AccountInspectorDrawer
+        t={t}
+        account={inspectedAccount}
+        seats={seats}
+        busy={combinedBusy}
+        renewingId={renewingId}
+        onClose={() => { setInspectedKey('') }}
+        onPatch={patch}
+        onRenewSeat={renewSeat}
+        onReauthorize={(targetPlatform, targetAccountId, targetProv) => {
+          setInspectedKey('')
+          openConnect(targetPlatform, targetAccountId, targetProv)
+        }}
+        onDisconnect={(id, name, prov) => {
+          setInspectedKey('')
+          setConfirmTarget({ kind: 'single', id, name, provider: prov })
+        }}
+      />
       <ConfirmModal
         open={confirmTarget !== null}
-        onClose={() => { if (combinedBusy === '') setConfirmTarget(null) }}
+        onClose={() => { if (combinedBusy === '' && !disconnectConfirmLockRef.current) setConfirmTarget(null) }}
         title={confirmTarget?.kind === 'single' ? t('disconnect.singleTitle') : t('disconnect.bulkTitle')}
         message={
           confirmTarget?.kind === 'single'
@@ -428,10 +495,18 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
         confirmVariant="danger"
         confirmLoading={combinedBusy !== ''}
         onConfirm={() => {
+          if (disconnectConfirmLockRef.current) return
+          disconnectConfirmLockRef.current = true
+          const release = () => {
+            disconnectConfirmLockRef.current = false
+            if (mountedRef.current) setConfirmTarget(null)
+          }
           if (confirmTarget?.kind === 'single') {
-            void disconnect(confirmTarget.id).finally(() => { setConfirmTarget(null) })
+            void disconnect(confirmTarget.id, { provider: confirmTarget.provider }).finally(release)
           } else if (confirmTarget?.kind === 'bulk') {
-            void bulkDisconnect().finally(() => { setConfirmTarget(null) })
+            void bulkDisconnect().finally(release)
+          } else {
+            disconnectConfirmLockRef.current = false
           }
         }}
       />
@@ -441,6 +516,7 @@ export function AccountsSection({ t, active = true, showHeader = false, onClose 
           accounts={accounts}
           initialPlatform={connectPlatform}
           targetAccountId={connectAccountId}
+          targetProvider={connectProvider}
           watchConnect={watchConnect}
           verifyConnect={verifyConnect}
           onClose={closeConnect}

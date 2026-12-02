@@ -1118,4 +1118,34 @@ describe('official social seat billing routes (#412)', () => {
     assert.equal(limit.body.code, 'SOCIAL_SEAT_RENEW_LIMIT')
     assert.equal(limit.body.max_validity_days, 90)
   })
+
+  it('preserves provider field on GET /omnimux/accounts?provider=zernio while isolating unverified rows', async () => {
+    const dispatcher = createOfficialDispatcher({
+      official: { mount: true },
+      client: clientWith(async (path) => {
+        if (path.startsWith('/api/social/v1/accounts')) {
+          return {
+            success: true,
+            data: {
+              accounts: [
+                { id: 'z-1', platform: 'twitter', username: 'missing_provider' },
+                { id: 't-1', provider: 'tiktok_direct', platform: 'tiktok', username: 'foreign_provider' },
+                { id: 'z-2', provider: 'zernio', platform: 'twitter', username: 'x_brand' },
+                { id: 'z-3', provider: 'zernio', platform: 'youtube', username: 'yt_brand' },
+              ],
+            },
+          }
+        }
+        return { success: true }
+      }),
+    })
+
+    const res = await dispatcher.dispatch({ method: 'GET', url: '/omnimux/accounts?provider=zernio' })
+    assert.equal(res.status, 200)
+    assert.equal(res.body.accounts.length, 2)
+    assert.equal(res.body.accounts[0].id, 'z-2')
+    assert.equal(res.body.accounts[0].provider, 'zernio')
+    assert.equal(res.body.accounts[1].id, 'z-3')
+    assert.equal(res.body.accounts[1].provider, 'zernio')
+  })
 })

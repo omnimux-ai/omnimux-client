@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { accountAvailability, computeStatus, createAccountSource, listFromPayload, mergeMeta, pickAccount } from './accounts.js'
+import { accountAvailability, computeStatus, createAccountSource, listFromPayload, mergeMeta, pickAccount, requirePublishingAccounts } from './accounts.js'
 import { PublishError } from './store.js'
 
 /**
@@ -238,5 +238,40 @@ describe('AccountSource.list 三分支', () => {
     const row = await source.get('3')
     assert.equal(row.username, 'ks-three')
     assert.equal(await source.get('nope'), null)
+  })
+
+  it('readOverlayForAuthorization and requirePublishingAccounts fail closed when accounts.json is corrupt or malformed (#541)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-publish-failclosed-'))
+    try {
+      const overlay = join(dir, 'accounts.json')
+      // 1. Corrupt JSON fails closed on authorization while display list() still tolerates it
+      writeFileSync(overlay, '{corrupt json')
+      const source = createAccountSource({ channel: channelReturning(SITE_ROWS), overlayPath: overlay })
+      const displayRes = await source.list()
+      assert.equal(displayRes.accounts.length, 3)
+
+      await assert.rejects(
+        () => source.list({ requireAuthOverlay: true }),
+        (err) => err instanceof PublishError && err.code === 'account-policy-unavailable',
+      )
+      await assert.rejects(
+        () => requirePublishingAccounts(source, ['1']),
+        (err) => err instanceof PublishError && err.code === 'account-policy-unavailable',
+      )
+
+      // 2. Non-boolean agent_usable fails closed
+      writeFileSync(overlay, JSON.stringify({ '1': { agent_usable: 'yes' } }))
+      await assert.rejects(
+        () => requirePublishingAccounts(source, ['1']),
+        (err) => err instanceof PublishError && err.code === 'account-policy-unavailable',
+      )
+
+      // 3. ENOENT (missing overlay file) succeeds cleanly without blocking
+      const missingSource = createAccountSource({ channel: channelReturning(SITE_ROWS), overlayPath: join(dir, 'missing.json') })
+      const okRows = await requirePublishingAccounts(missingSource, ['1'])
+      assert.equal(okRows.length, 1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

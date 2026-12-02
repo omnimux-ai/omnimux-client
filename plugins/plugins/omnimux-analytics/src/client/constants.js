@@ -1,3 +1,7 @@
+import { normalizePlatformId, toAnalyticsPlatformId } from 'dsh-ui-kit/social-platforms'
+
+export { normalizePlatformId, toAnalyticsPlatformId }
+
 export const PLATFORMS = /** @type {const} */ (['tiktok', 'twitter', 'youtube', 'instagram'])
 
 export const PLATFORM_LABEL = {

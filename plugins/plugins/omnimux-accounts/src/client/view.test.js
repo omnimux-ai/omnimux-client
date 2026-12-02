@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { filterAccounts, presentStatuses, relativeTime, resolveUiLocale, selectAllState, selectRows, sortAccounts, summarize, uniqueValues } from './view.js'
+import { accountKey, filterAccounts, presentStatuses, relativeTime, resolveUiLocale, selectAllState, selectRows, sortAccounts, summarize, uniqueValues } from './view.js'
 
 const NOW = Date.parse('2026-08-20T12:00:00Z')
 
@@ -191,5 +191,20 @@ describe('selection helpers', () => {
     assert.deepEqual(selectAllState([], new Set(['a'])), { all: false, some: false, count: 0 })
     // ids not currently visible do not count toward all
     assert.deepEqual(selectAllState(rows.slice(0, 2), new Set(['a', 'b', 'c'])), { all: true, some: true, count: 2 })
+  })
+
+  it('accountKey isolates colliding ids across providers without breaking legacy fixture rows', () => {
+    const collided = [
+      { id: '123', provider: 'tiktok_direct', platform: 'tiktok' },
+      { id: '123', provider: 'zernio', platform: 'x' },
+    ]
+    assert.equal(accountKey(collided[0]), 'tiktok_direct:123')
+    assert.equal(accountKey(collided[1]), 'zernio:123')
+    assert.equal(accountKey({ id: 'legacy-1' }), 'legacy-1')
+
+    const picked = selectRows(collided, new Set(['zernio:123']))
+    assert.deepEqual(picked.map((r) => r.provider), ['zernio'])
+    assert.deepEqual(selectAllState(collided, new Set(['zernio:123'])), { all: false, some: true, count: 1 })
+    assert.deepEqual(selectAllState(collided, new Set(['tiktok_direct:123', 'zernio:123'])), { all: true, some: true, count: 2 })
   })
 })

@@ -362,3 +362,8 @@ node --test src/kit-export.test.js
   - `IconSwap`：纯合成层 `scale(0.65 -> 1) + opacity` 原地双态切换（无 `blur` 滤镜，零宽度跳动）。
   - `AnimatedNumber`：全量等宽数字（`tabular-nums`），仅在实时增量场景显式 `animate={true}` 补间。
   - `usePrefersReducedMotion()` / `getPrefersReducedMotion()`：SSR/JSDOM 安全的系统减弱动态效果订阅。
+
+## 社媒平台与席位原语（`dsh-ui-kit/social-platforms` / `dsh-ui-kit/social-seat`）
+
+- **`dsh-ui-kit/social-platforms`**：零 DOM 依赖子路径，导出规范平台列表 `CANONICAL_PLATFORMS`（`['tiktok', 'instagram', 'youtube', 'x', 'facebook']`）、别名归一化函数 `normalizePlatformId(raw)`（如 `twitter` 转 `x`）、分析网关反向映射 `toAnalyticsPlatformId(canonical)`（`x` 转 `twitter`）以及平台元数据查询 `getPlatformMeta(id)`（统一展示名、官方品牌色常量与 `var(--dsw-alias-label-secondary)` 未知平台回退）。
+- **`dsh-ui-kit/social-seat`**：零 DOM 依赖子路径，统一导出席位错误码常量 `SOCIAL_SEAT_CODES`、状态判断（`isSocialSeatCode`、`isSocialSeatConflictCode`、`isSeatFrozen`、`seatUnusableReason`）、载荷读取（`pickAccountSeat`、`pickSeatsSummary`、`parseSocialSeatTag`、`extractSocialSeatError`）以及续期展示与计算（`formatSeatDate`、`computeSeatRenewPreview`、`seatGraceDaysRemaining`）。
