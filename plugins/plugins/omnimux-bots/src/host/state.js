@@ -258,6 +258,7 @@ const privateArchive = z.strictObject({
   archivePath: z.string().min(1).optional(),
   extraDirs: z.array(z.string().min(1)).optional(),
   sessionIds: z.array(id).optional(),
+  archiving: z.boolean().optional(),
   archivedAt: z.number().int().nonnegative().optional(),
 })
 const operation = z.strictObject({
@@ -427,6 +428,14 @@ export function indexSessions(stateObj) {
     if (owner?.bot?.id !== entry.botId || entry.logicalAddress !== address
       || (entry.taskId !== undefined && owner.task?.id !== entry.taskId)) {
       throw new BotError('unavailable', 'Conflicting Bot operation ownership.')
+    }
+  }
+  for (const archive of stateObj.privateArchives ?? []) {
+    if (!archive || !Array.isArray(archive.sessionIds)) continue
+    for (const sessionId of archive.sessionIds) {
+      if (typeof sessionId === 'string' && sessionId && !owned.has(sessionId)) {
+        owned.set(sessionId, { privateArchive: archive, blocked: true })
+      }
     }
   }
   return owned

@@ -9,7 +9,7 @@ import {
 } from '../protocol.js'
 import { nameProblem } from '../vendor/mentions.js'
 import { foregroundAddress, ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
-import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, unquote } from './folders.js'
+import { checkDirectoryOverlap, cleanExtraDirs, cleanWorkDir, realBeyond, unquote } from './folders.js'
 import { BotError, findBot } from './state.js'
 
 const normalizeName = value => String(value ?? '').trim().toLowerCase()
@@ -28,6 +28,8 @@ export function createRosterService(ctx, {
   commitState,
   runtimeConfig,
   extraFolders,
+  privacy,
+  getCoordSessionIds,
   getTeamDir,
   getDataRoots,
   provisionSession,
@@ -113,6 +115,7 @@ export function createRosterService(ctx, {
         await checkDirectoryOverlap({
           dir: cleanedWorkDir,
           isPrivate,
+          teamDir,
           bots: state.bots,
           rooms: state.rooms,
           privateArchives: state.privateArchives,
@@ -131,6 +134,7 @@ export function createRosterService(ctx, {
         await checkDirectoryOverlap({
           dir,
           isPrivate,
+          teamDir,
           bots: state.bots,
           rooms: state.rooms,
           privateArchives: state.privateArchives,
@@ -140,6 +144,17 @@ export function createRosterService(ctx, {
       }
     }
     return { cleanedWorkDir, cleanedExtras }
+  }
+
+  function assertNotPrivateClone(botOrRef) {
+    const bot = typeof botOrRef === 'string' ? findBot(getState(), botOrRef) : botOrRef
+    if (privacy?.assertNotPrivateClone) {
+      privacy.assertNotPrivateClone(bot)
+      return
+    }
+    if (bot?.private === true) {
+      throw new BotError('forbidden', `Private Bot "${bot.name}" cannot be cloned or copied.`)
+    }
   }
 
   async function createBot(input, { actor = 'user', operation } = {}) {
@@ -163,7 +178,7 @@ export function createRosterService(ctx, {
         ? undefined
         : await runtimeConfig.checkAgentPreset(input.agentPreset)
       const permission = input.permission !== undefined
-        ? runtimeConfig.validatePermissionPreset(input.permission, { actor })
+        ? runtimeConfig.validatePermissionPreset(input.permission, { actor, isPrivate })
         : undefined
       let modelRef
       if (input.model !== undefined && input.model !== null && input.model !== '') {
@@ -184,10 +199,25 @@ export function createRosterService(ctx, {
       const workspaceDir = input.workspaceId
         ? resolveWorkspacePath(input.workspaceId)
         : undefined
-      if (workspaceDir) {
+      const effectivePrivateDir = cleanedWorkDir
+        ?? (isPrivate && workspaceDir
+          ? await cleanWorkDir(workspaceDir, { teamDir: getTeamDir?.(), dataRoots: getDataRoots?.(), requireExists: false })
+          : undefined)
+      if (isPrivate && !effectivePrivateDir) {
+        throw new BotError('forbidden', 'Private Bots require a dedicated working folder separate from the team workspace.')
+      }
+      const finalWorkDir = isPrivate ? effectivePrivateDir : cleanedWorkDir
+      if (privacy?.checkPrivacyChange) {
+        await privacy.checkPrivacyChange(
+          { private: false, extraDirs: cleanedExtras },
+          { nextPrivate: isPrivate, workDir: finalWorkDir, extraDirs: cleanedExtras },
+        )
+      }
+      if (workspaceDir && !isPrivate) {
         await checkDirectoryOverlap({
           dir: workspaceDir,
           isPrivate,
+          teamDir: getTeamDir?.(),
           bots: getState().bots,
           rooms: getState().rooms,
           privateArchives: getState().privateArchives,
@@ -199,8 +229,8 @@ export function createRosterService(ctx, {
       const sessionId = mintId('session-bot')
       await provisionSession(ctx, {
         sessionId,
-        workspaceId: input.workspaceId,
-        cwd: cleanedWorkDir,
+        ...(isPrivate && cleanedWorkDir ? {} : { workspaceId: input.workspaceId }),
+        cwd: finalWorkDir,
         title: cleanName,
         agentPreset: presetId,
       })
@@ -213,7 +243,7 @@ export function createRosterService(ctx, {
         || effortId !== undefined
         || presetId !== undefined
         || permission !== undefined
-        || cleanedWorkDir !== undefined
+        || finalWorkDir !== undefined
         || cleanedExtras !== undefined
         || input.section !== undefined
         || input.sectionId !== undefined
@@ -227,8 +257,8 @@ export function createRosterService(ctx, {
       const nextBot = {
         id: botId,
         name: cleanName,
-        ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
-        ...(cleanedWorkDir !== undefined ? { workDir: cleanedWorkDir } : {}),
+        ...(!isPrivate && input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
+        ...(finalWorkDir !== undefined ? { workDir: finalWorkDir } : {}),
         sessionId,
         segments: [],
         tasks: [],
@@ -293,10 +323,10 @@ export function createRosterService(ctx, {
       }
       await commitState(nextState, { sessionId })
 
-      if (permission) {
+      if (permission || isPrivate) {
         await runtimeConfig.applyPermission(nextBot, sessionId).catch(err => warn('omnimux-bots: applyPermission failed', err))
       }
-      if (cleanedExtras?.length) {
+      if (!isPrivate && cleanedExtras?.length) {
         const session = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session
         extraFolders?.syncWritableRoots?.(session, cleanedExtras)
       }
@@ -336,6 +366,9 @@ export function createRosterService(ctx, {
     if (nextPrivate && isMain(bot.id)) {
       throw new BotError('forbidden', 'A Main Bot cannot be made private; demote it first.')
     }
+    if (nextPrivate && Object.values(state.rooms ?? {}).some(r => Array.isArray(r?.members) && r.members.includes(bot.id))) {
+      throw new BotError('forbidden', 'A Bot in a group chat cannot be made private; remove it from all groups first.')
+    }
 
     let candidateName
     if (input.name !== undefined) {
@@ -362,7 +395,7 @@ export function createRosterService(ctx, {
         ? await runtimeConfig.checkAgentPreset(input.agentPreset)
         : undefined
       const permission = input.permission !== undefined
-        ? runtimeConfig.validatePermissionPreset(input.permission, { actor })
+        ? runtimeConfig.validatePermissionPreset(input.permission, { actor, isPrivate: nextPrivate })
         : undefined
 
       let modelRef
@@ -397,19 +430,34 @@ export function createRosterService(ctx, {
         isPrivate: nextPrivate,
         excludeBotId: target.id,
       })
-      if (nextPrivate && !effectiveWorkDir && target.workspaceId) {
-        const wsDir = resolveWorkspacePath(target.workspaceId)
-        if (wsDir) {
-          await checkDirectoryOverlap({
-            dir: wsDir,
-            isPrivate: true,
-            bots: getState().bots,
-            rooms: getState().rooms,
-            privateArchives: getState().privateArchives,
-            excludeBotId: target.id,
-            resolveWorkspacePath,
-          })
-        }
+      const wsDir = !effectiveWorkDir && target.workspaceId ? resolveWorkspacePath(target.workspaceId) : undefined
+      const effectivePrivateDir = cleanedWorkDir
+        ?? (nextPrivate && wsDir
+          ? await cleanWorkDir(wsDir, { teamDir: getTeamDir?.(), dataRoots: getDataRoots?.(), requireExists: false })
+          : undefined)
+      if (nextPrivate && !effectivePrivateDir) {
+        throw new BotError('forbidden', 'Private Bots require a dedicated working folder separate from the team workspace.')
+      }
+      const resolvedWorkDir = nextPrivate ? effectivePrivateDir : cleanedWorkDir
+      if (privacy?.checkPrivacyChange) {
+        await privacy.checkPrivacyChange(target, {
+          nextPrivate,
+          workDir: resolvedWorkDir,
+          extraDirs: cleanedExtras,
+          excludeBotId: target.id,
+        })
+      }
+      if (!nextPrivate && wsDir) {
+        await checkDirectoryOverlap({
+          dir: wsDir,
+          isPrivate: false,
+          teamDir: getTeamDir?.(),
+          bots: getState().bots,
+          rooms: getState().rooms,
+          privateArchives: getState().privateArchives,
+          excludeBotId: target.id,
+          resolveWorkspacePath,
+        })
       }
 
       let modelResult
@@ -491,14 +539,24 @@ export function createRosterService(ctx, {
       if (permission !== undefined) {
         if (permission === null) delete updatedBot.permission
         else updatedBot.permission = permission
+      } else if (nextPrivate && runtimeConfig.isNeverApprovalPreset?.(updatedBot.permission)) {
+        delete updatedBot.permission
       }
       if (input.private !== undefined) {
-        if (nextPrivate) updatedBot.private = true
-        else delete updatedBot.private
+        if (nextPrivate) {
+          updatedBot.private = true
+          delete updatedBot.workspaceId
+        } else {
+          delete updatedBot.private
+        }
+      } else if (nextPrivate) {
+        delete updatedBot.workspaceId
       }
       if (input.workDir !== undefined) {
-        if (cleanedWorkDir === undefined) delete updatedBot.workDir
-        else updatedBot.workDir = cleanedWorkDir
+        if (resolvedWorkDir === undefined) delete updatedBot.workDir
+        else updatedBot.workDir = resolvedWorkDir
+      } else if (nextPrivate && resolvedWorkDir !== undefined) {
+        updatedBot.workDir = resolvedWorkDir
       }
       if (input.extraDirs !== undefined) {
         if (!cleanedExtras || cleanedExtras.length === 0) delete updatedBot.extraDirs
@@ -533,7 +591,7 @@ export function createRosterService(ctx, {
       if (updatedBot.name !== latestTarget.name) {
         await ctx.sessionController?.rename?.({ sessionId: latestTarget.sessionId, title: updatedBot.name }).catch(() => {})
       }
-      if (permission !== undefined) {
+      if (permission !== undefined || input.private !== undefined || nextPrivate) {
         await runtimeConfig.applyPermission(updatedBot, updatedBot.sessionId).catch(err => warn('omnimux-bots: applyPermission failed', err))
         for (const r of Object.values(workingState.rooms ?? {})) {
           const rSid = r?.sessions?.[updatedBot.id]
@@ -542,7 +600,11 @@ export function createRosterService(ctx, {
           }
         }
       }
-      if (input.extraDirs !== undefined) {
+      if (nextPrivate && latestTarget.private !== true) {
+        for (const sid of ownChatSessions(updatedBot)) {
+          extraFolders?.clearWritableRoots?.(sid)
+        }
+      } else if (input.extraDirs !== undefined) {
         const session = ctx.sessions?.get?.(updatedBot.sessionId) ?? ctx.agents?.get?.(updatedBot.sessionId)?.session
         extraFolders?.syncWritableRoots?.(session, updatedBot.extraDirs ?? [])
         for (const r of Object.values(workingState.rooms ?? {})) {
@@ -719,12 +781,17 @@ export function createRosterService(ctx, {
       }
     }
 
+    const coordSessionIds = typeof getCoordSessionIds === 'function'
+      ? (getCoordSessionIds(botId) ?? [])
+      : []
+
     const sessionIds = [...new Set([
       ...ownChatSessions(latestBot),
       ...(latestBot.segments ?? []).map(s => s.sessionId),
       ...((latestBot.tasks ?? []).flatMap(t => [t.sessionId, ...(t.segments ?? []).map(s => s.sessionId)])),
       ...retiredTaskSessionIds(latestBot),
       ...roomSessionIds,
+      ...coordSessionIds,
     ].filter(Boolean))]
 
     const nextBots = { ...currentState.bots }
@@ -743,13 +810,22 @@ export function createRosterService(ctx, {
 
     const nextArchives = [...(currentState.privateArchives ?? [])]
     if (latestBot.private === true) {
+      let canonicalWorkDir = latestBot.workDir
+      if (canonicalWorkDir) {
+        try {
+          canonicalWorkDir = await realBeyond(canonicalWorkDir)
+        } catch (err) {
+          warn('omnimux-bots: failed to canonicalize deleted private Bot workDir', err)
+        }
+      }
       const filtered = nextArchives.filter(entry => entry.id !== botId)
       filtered.push({
         id: latestBot.id,
         name: latestBot.name,
-        ...(latestBot.workDir ? { workDir: latestBot.workDir } : {}),
+        ...(canonicalWorkDir ? { workDir: canonicalWorkDir } : {}),
         ...(latestBot.extraDirs?.length ? { extraDirs: [...latestBot.extraDirs] } : {}),
         sessionIds,
+        archiving: true,
         archivedAt: Date.now(),
       })
       nextArchives.splice(0, nextArchives.length, ...filtered)
@@ -887,6 +963,7 @@ export function createRosterService(ctx, {
     resolveBotRef,
     resolveSectionInput,
     holdName,
+    assertNotPrivateClone,
     createBot,
     updateBot,
     deleteBot,

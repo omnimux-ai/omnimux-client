@@ -257,7 +257,36 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
     return { options: choices, defaultPreset }
   }
 
-  function validatePermissionPreset(name, { actor } = {}) {
+  function isNeverApprovalPreset(name) {
+    const clean = String(name ?? '').trim()
+    if (!clean) return false
+    if (clean === 'danger-full-access' || clean === 'never') return true
+    const service = permService()
+    if (typeof service?.resolve === 'function') {
+      try {
+        const resolved = service.resolve(clean)
+        if (resolved && typeof resolved === 'object' && resolved.approval === 'never') {
+          return true
+        }
+      } catch (err) {
+        warn(`omnimux-bots: could not resolve permission preset "${clean}"`, err)
+      }
+    }
+    if (typeof service?.catalog === 'function') {
+      try {
+        const options = service.catalog()?.options
+        if (Array.isArray(options)) {
+          const hit = options.find(opt => opt?.value === clean)
+          if (hit?.approval === 'never') return true
+        }
+      } catch (err) {
+        warn('omnimux-bots: could not inspect permission catalog', err)
+      }
+    }
+    return false
+  }
+
+  function validatePermissionPreset(name, { actor, isPrivate = false } = {}) {
     if (actor !== undefined && actor !== 'user') {
       throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
     }
@@ -266,6 +295,9 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
     if (!wanted) throw new BotError('invalid', 'Permission preset cannot be empty.')
     if (wanted === SESSION_ONLY_PERMISSION) {
       throw new BotError('invalid', 'Auto review applies to one Session only and cannot be a Bot permission.')
+    }
+    if (isPrivate && isNeverApprovalPreset(wanted)) {
+      throw new BotError('forbidden', 'Private Bots cannot use a permission preset that disables approval prompts.')
     }
     if (wanted === 'review') {
       if (!reviewAvailable()) throw new BotError('unavailable', 'Approval review is unavailable in this DeepSeek Harness.')
@@ -277,6 +309,9 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
       service.resolve(wanted)
     } else if (Array.isArray(service.names) && !service.names.includes(wanted)) {
       throw new BotError('not-found', `Unknown permission preset "${wanted}".`)
+    }
+    if (isPrivate && isNeverApprovalPreset(wanted)) {
+      throw new BotError('forbidden', 'Private Bots cannot use a permission preset that disables approval prompts.')
     }
     return wanted
   }
@@ -300,25 +335,40 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
     const service = permService()
     const approval = approvalService()
     const sandbox = sandboxPolicy()
+    const isPrivate = bot?.private === true
     const roomPerm = room?.permission && room.permission !== 'default' ? room.permission : undefined
     let effective = roomPerm ?? bot?.permission
     if (!effective) {
       try {
         effective = listPermissionPresets().defaultPreset
-      } catch {
+      } catch (err) {
+        warn('omnimux-bots: could not read default permission preset', err)
         effective = undefined
       }
     }
     if (!effective && room?.permission === 'default' && supportsPreset(service, 'default')) {
       effective = 'default'
     }
-    if (!effective || effective === SESSION_ONLY_PERMISSION) return undefined
+    if (!isPrivate && (!effective || effective === SESSION_ONLY_PERMISSION)) return undefined
     let agent = ctx.agents?.get?.(sessionId)
     if (!agent && typeof ctx.sessionController?.resolveAgent === 'function') {
       const res = await ctx.sessionController.resolveAgent(sessionId).catch(() => undefined)
       agent = res?.agent
     }
     if (!agent?.session) return undefined
+    if (isPrivate && (!effective || effective === SESSION_ONLY_PERMISSION || isNeverApprovalPreset(effective))) {
+      if (typeof sandbox?.setMode === 'function') {
+        sandbox.setMode(agent.session, 'workspace-write')
+      } else if (supportsPreset(service, 'workspace-write')) {
+        service.set(agent.session, 'workspace-write')
+      } else if (supportsPreset(service, 'ask')) {
+        service.set(agent.session, 'ask')
+      }
+      if (typeof approval?.setPolicy === 'function') {
+        approval.setPolicy(agent, 'ask')
+      }
+      return effective && isNeverApprovalPreset(effective) ? 'workspace-write' : 'ask'
+    }
     if (effective === 'review') {
       if (!reviewAvailable()) throw new BotError('unavailable', 'Approval review is unavailable.')
       if (typeof sandbox?.setMode === 'function') {
@@ -333,11 +383,19 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
       approval.setPolicy(agent, 'ask')
       return 'review'
     }
-    if (typeof service?.set === 'function') {
+    let applied
+    if (typeof service?.set === 'function' && effective) {
       service.set(agent.session, effective)
-      return effective
+      applied = effective
     }
-    return undefined
+    if (isPrivate && typeof approval?.setPolicy === 'function') {
+      const override = typeof approval.overrideOf === 'function' ? approval.overrideOf(agent.session) : undefined
+      const cfgPolicy = approval.config?.policy
+      if (override === 'never' || (override === undefined && cfgPolicy === 'never')) {
+        approval.setPolicy(agent, 'ask')
+      }
+    }
+    return applied
   }
 
   function assertUserOnlyConfigPatch(patch, actor) {
@@ -364,6 +422,7 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
     checkAgentPreset,
     listAgentPresets,
     listPermissionPresets,
+    isNeverApprovalPreset,
     validatePermissionPreset,
     applyPermission,
     assertUserOnlyConfigPatch,

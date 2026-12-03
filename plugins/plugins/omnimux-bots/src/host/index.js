@@ -17,6 +17,7 @@ import { createHandoffsService } from './handoffs.js'
 import { createLedgerService } from './ledger.js'
 import { install as installMemory } from './memory.js'
 import { install as installParts } from './parts.js'
+import { createPrivacyService } from './privacy.js'
 import { mountBotPrompts } from './prompt.js'
 import { createReadOwnChatService } from './read-own-chat.js'
 import { createRoomReportsService } from './room-reports.js'
@@ -86,6 +87,7 @@ async function mountRuntime(ctx, domain, options = {}) {
   const getDshHome = () => ctx.get?.('dshHome') ?? dshHomeOf(process.env.DSH_HOME)
   const getTeamDir = () => {
     for (const bot of Object.values(state.bots ?? {})) {
+      if (bot.private === true) continue
       if (bot.workspaceId) {
         const ws = ctx.workspaceRegistry?.get?.(bot.workspaceId)
         if (ws?.path) return ws.path
@@ -217,6 +219,20 @@ async function mountRuntime(ctx, domain, options = {}) {
     return inputBlocked(agent.id) ? Promise.resolve({ kind: 'reject' }) : next()
   }, { prepend: true })
 
+  // Mount privacy BEFORE approvals and extraFolders so its { prepend: true }
+  // tools/pre-execute and tools/execute listeners always run earliest.
+  const privacy = createPrivacyService(ctx, {
+    getState: () => state,
+    updateState: (mutator, opts) => m4Rt.updateState(mutator, opts),
+    ownerOf: sessionId => owned.get(sessionId),
+    isMain: botId => Array.isArray(state.mainBotIds) && state.mainBotIds.includes(botId),
+    getTeamDir,
+    getDataRoots,
+    resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+    getCoordDb: () => scheduler?.coordDb,
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
+
   // Mount approvals BEFORE extraFolders so extraFolders ({ prepend: true }) prepends ahead
   // of approvals and still auto-approves covered extraDirs escalations first.
   approvals = createApprovalsService(ctx, {
@@ -271,6 +287,13 @@ async function mountRuntime(ctx, domain, options = {}) {
     commitState: commitDirect,
     runtimeConfig,
     extraFolders,
+    privacy,
+    getCoordSessionIds: (botId) => {
+      if (!scheduler?.coordDb || scheduler.coordDb.isClosed?.() || scheduler.isReadOnly?.()) return []
+      return scheduler.coordDb.listWorks({ botId, limit: 1000 })
+        .map(w => w?.sessionId)
+        .filter(sid => typeof sid === 'string' && sid.length > 0)
+    },
     getTeamDir,
     getDataRoots,
     provisionSession,
@@ -320,8 +343,34 @@ async function mountRuntime(ctx, domain, options = {}) {
       approvals.cancelApprovalsForBot(deletedBotId)
       botTasks.forgetBotTasks(bot)
       handoffs.forgetBotWork(deletedBotId)
-      void groups?.onBotDeleted?.(deletedBotId, touchedRoomIds ?? [])?.catch?.(() => {})
-      void memory?.archiveBotMemory?.(deletedBotId, bot)?.catch?.(() => {})
+      void groups?.onBotDeleted?.(deletedBotId, touchedRoomIds ?? [])?.catch?.(err => ctx.logger?.warn?.('omnimux-bots: groups.onBotDeleted failed', err))
+      const archivePromise = Promise.resolve(memory?.archiveBotMemory?.(deletedBotId, bot))
+      if (bot?.private === true) {
+        void archivePromise.then(
+          async (archiveDest) => {
+            if (closing || quarantined) return
+            await m4Rt.updateState((draft) => {
+              const entry = (draft.privateArchives ?? []).find(item => item?.id === deletedBotId)
+              if (!entry) return { __skipSave: true }
+              if (typeof archiveDest === 'string' && archiveDest.trim() !== '') {
+                entry.archivePath = archiveDest
+              }
+              delete entry.archiving
+            })
+          },
+          (err) => {
+            ctx.logger?.warn?.('omnimux-bots: archiveBotMemory failed for deleted private Bot', err)
+            if (closing || quarantined) return
+            void m4Rt.updateState((draft) => {
+              const entry = (draft.privateArchives ?? []).find(item => item?.id === deletedBotId)
+              if (!entry) return { __skipSave: true }
+              delete entry.archiving
+            }).catch(innerErr => ctx.logger?.warn?.('omnimux-bots: clearing archiving flag failed', innerErr))
+          },
+        )
+      } else {
+        void archivePromise.catch(err => ctx.logger?.warn?.('omnimux-bots: archiveBotMemory failed', err))
+      }
       parts?.forgetBotParts?.(bot)
     },
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
@@ -501,6 +550,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     ownerOf: sessionId => owned.get(sessionId),
     isMain: botId => roster.isMain(botId),
     roster,
+    privacy,
     scheduler,
     approvals,
     extraFolders,
@@ -612,7 +662,8 @@ async function mountRuntime(ctx, domain, options = {}) {
       }
       const bot = state.bots?.[botId]
       if (!bot) return undefined
-      return bot.workspaceId ? (ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path ?? bot.workDir) : bot.workDir
+      if (bot.private === true) return bot.workDir
+      return bot.workDir ?? (bot.workspaceId ? ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path : undefined)
     },
     createSession: async (title, { dir, bot, room } = {}) => {
       const sessionId = room && !bot
@@ -647,7 +698,7 @@ async function mountRuntime(ctx, domain, options = {}) {
           }).catch(err => ctx.logger?.warn?.('omnimux-bots: persisting sessionModelSelections failed', err))
         }
       }
-      if (bot.permission || room?.permission) {
+      if (bot.permission || room?.permission || bot.private === true) {
         await runtimeConfig.applyPermission(bot, sessionId, room)
           .catch(err => ctx.logger?.warn?.('omnimux-bots: applyPermission on session switch failed', err))
       }
@@ -701,7 +752,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     pastOwners: {
       get: (sid) => {
         const o = owned.get(sid)
-        return o?.blocked ? { botId: o.bot?.id, ...(o.room ? { roomId: o.room.id } : {}) } : undefined
+        return o?.blocked && o.bot ? { botId: o.bot.id, ...(o.room ? { roomId: o.room.id } : {}) } : undefined
       },
     },
     groupLinesAfter: async (roomId, since) => ledger?.after?.(`group-${roomId}`, since) ?? [],
@@ -817,6 +868,9 @@ async function mountRuntime(ctx, domain, options = {}) {
   async function provision(input, key, operation, fingerprint, signal) {
     const bot = input.action === 'createBot' ? undefined : findBot(state, input.botId)
     const workspaceId = bot?.workspaceId ?? input.workspaceId
+    const explicitCwd = typeof input.workDir === 'string' && input.workDir.trim() !== ''
+      ? input.workDir.trim()
+      : bot?.workDir
     const task = input.action === 'nextPart' ? findTask(bot, input.taskId) : undefined
     if (task) {
       currentSession(state, bot, taskAddress(task.id), input.expectedSessionId)
@@ -836,7 +890,9 @@ async function mountRuntime(ctx, domain, options = {}) {
     }
 
     if (!operation) {
-      await resolveWorkspace(ctx, workspaceId)
+      if (workspaceId !== undefined || !explicitCwd) {
+        await resolveWorkspace(ctx, workspaceId)
+      }
       signal?.throwIfAborted()
       const botId = bot?.id ?? mint('bot')
       const taskId = input.action === 'createTask' ? mint('task') : task?.id
@@ -851,7 +907,12 @@ async function mountRuntime(ctx, domain, options = {}) {
     if (operation.stage === 'provisioning') {
       const title = input.name ?? input.title ?? task.title
       try {
-        await provisionSession(ctx, { sessionId, workspaceId, title }, runnerSignal)
+        await provisionSession(ctx, {
+          sessionId,
+          ...(workspaceId !== undefined ? { workspaceId } : {}),
+          ...(explicitCwd !== undefined ? { cwd: explicitCwd } : {}),
+          title,
+        }, runnerSignal)
       } catch (cause) {
         if (cause?.code === 'conflict') await save(key, { ...operation, stage: 'invalidated' })
         throw cause
@@ -1339,6 +1400,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     snapshot,
     run: (input, signal) => run(input, signal),
     handleHttpRequest,
+    privacy,
     scheduler,
     handoffs,
     botTasks,
@@ -1379,6 +1441,7 @@ async function mountRuntime(ctx, domain, options = {}) {
         scheduler.close()
         extraFolders.close()
         approvals.close()
+        privacy.close()
         await ledger.close()
         offStep()
         offInput()

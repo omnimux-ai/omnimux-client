@@ -34,7 +34,7 @@
 | **D3** | 单 Session 运行与同目录写锁边界 | `omnimux-bots/src/host/scheduler.js` | `kickScheduler` 单飞泵按 `priority_rank` 认领 `ready` 工单，强制单 Session 互斥与同目录写锁互斥（绝不阻塞用户前台对话）。 |
 | **D4** | DSH `0.2.3-alpha.2` 无 `exec.yieldTurn()` | `omnimux-bots/src/host/scheduler.js` | `omnimux_bot_ask_back` 调用 `exec.concludeTurn()` 并登记 `yieldedSessions`，在 `agent/pre-step`（`step > 1`）返回 `{ kind: 'enter', messages: [] }` 确定性让出回合同时保持工单 `waiting`。 |
 | **M4 Hub 桥与压缩复用** | 非 Hub 插件禁直访 `ctx.llm`，且 `omnimux-bots` `peerDependencies` 锁定核心 DSH 包范围 | `omnimux-bots/src/host/{memory,memory-review,memory-tidy,parts}.js` | `memory.js` / `memory-review.js` / `memory-tidy.js` / `parts.js` 全部通过 `omnimuxBotLlmBridge.completeAuxiliary` 发起辅助推理；`parts.js` 通过运行时 `ctx.get('agentPresets')?.serviceFor(agent, 'compaction')` / `ctx.get('compaction')` 与 `omnimuxBotLlmBridge.registerZeroLlmInterceptor` 实现检查点与 `[Handoff]` 零 LLM 确认（不修改深冻结 `'llm/stream'` options，且不向 `peerDependencies` 新增 `@deepseek-ai/dsh-compaction`）。 |
-| **Policy Guard** | `user-approval` 在策略为 `'never'` 时会短路 `'approval/request'` | `omnimux-bots/src/host/privacy.js` | 隐私 Bot 严禁 `effectivePolicy === 'never'`（强制收敛为 `'ask'` / `'always'`），确保外发与外写审批卡片必然弹出并在通过后执行 TOCTOU 二次校验。 |
+| **Policy Guard** | `user-approval` 在策略为 `'never'` 时会短路 `'approval/request'`，且 `setApprovalPolicy` 仅接受 `'ask' \| 'never'`（传 `'always'` 抛 `TypeError`） | `omnimux-bots/src/host/{privacy,runtime-config}.js` | 隐私 Bot 拒绝 `'never'` 类预设（如 `'danger-full-access'`）并强制收敛为 `'ask'`（绝不用 `'never'` 或非法 `'always'`），确保外发与外写审批卡片必然弹出并在通过后执行 TOCTOU 二次校验。 |
 
 ---
 
@@ -131,6 +131,19 @@
 - **宿主桥接与压缩服务**：`memory-review.js`、`memory-tidy.js`、`memory.js` 与 `parts.js` 均经 `omnimuxBotLlmBridge.completeAuxiliary` 与 `omnimuxBotLlmBridge.registerZeroLlmInterceptor` 运行，不直访 `ctx.llm`，不修改深冻结 `'llm/stream'` options，且不在 `omnimux-bots` `peerDependencies` 中添加 `@deepseek-ai/dsh-compaction`。
 - **界面双入口与 Hub HTTP**：`MemoryPanel.jsx` 同时接入右侧 `BotInspector`「记忆」标签页与 `GroupDrawer` 第 4 标签页「群记忆」（替换 M3 占位文案），通过 Hub `/omnimux/bots/*` 记忆子路由提供三作用域浏览、写入/删除、单条撤销、审查/整理状态及整批撤销。
 
+### 3.5 M5 隐私 Bot 单向隔离、策略守卫与归档保护契约
+
+- **原创宿主模块与零新增 Vendor**：`plugins/plugins/omnimux-bots/src/host/privacy.js` 为 100% 原创 AGPLv3 宿主代码（与上游参考 `ds-bot/src/host/privacy.js` 标准化行重叠率 `< 15%`），不向 `src/vendor/*` 新增文件，不使用静默空 `catch {}` 块，并仅通过 `ctx.get?.(...)` 读取可选宿主服务（遵守 `verify-plugin-load.mjs`）。
+- **最早 `tools/execute` 与 `tools/pre-execute` 屏障**：`src/host/index.js` 在 `offStep` 之后、`approvals` 与 `extraFolders` 之前挂载 `privacy = createPrivacyService(...)`，注册 `{ prepend: true }` 级 `tools/pre-execute`、`tools/execute` 与 `agent/created` 监听；`callerOf(exec)` / `callerBotIdOf(exec)` 沿 `agent.id` / `agent.session?.id` 与 `session.header.parentSession` 链回溯并带环检测（`seen = new Set()`），保证子智能体（subagent）继承所属 Bot 的隐私作用域。
+- **仅用户 HTTP 可设 `private`（27 工具契约不变）**：`private` 标记仅允许用户通过受鉴权 Hub HTTP 界面创建或切换，严禁暴露在 `omnimux_bot_create` / `omnimux_bot_update` 参数模式中且 AI 工具调用携带 `private` 时以 `forbidden` 拒绝；M5 不新增任何 Agent 工具，维持 `tools.js` 与 `dsh.manifest.json` 27 个工具 1:1 同步。
+- **角色、群聊、复制、`extraDirs` 与独占 `workDir` 不变量**：
+  - 隐私 Bot 不可设为主 Bot（创建 `main: true`、`setMain` 晋升或对主 Bot 开启 `private` 均拒收），不可加入任何群聊且已有群成员不可切换为 `private: true`（`roster.js` 与 `groups.js` 双向校验），不可克隆/复制（`assertNotPrivateClone`），且 `extraDirs` 必须为空（切入 `private: true` 时同步清理已登记的 writable roots）。
+  - 隐私 Bot 必须拥有独立非团队 `workDir`（`cleanWorkDir` 结果不得为 `undefined`，禁止回退团队默认工作区 `workspaceId`）。
+  - `checkDirectoryOverlap` 经 `realBeyond` 规范化防祖先软链逃逸，执行双向非重叠校验：当候选为隐私 Bot 时校验 `teamDir`、全部其他 Bot（`workDir` / `workspaceId` / `extraDirs`）、全部群聊（`workDir` / `extraDirs` / 活跃非空 `memberDirs`）与 `privateArchives`；当候选为非隐私 Bot 或群聊时校验其不重叠任何活跃隐私 Bot 与 `privateArchives`（含 `workDir`、`archivePath` 与 `extraDirs`）。
+- **DSH `0.2.3-alpha.2` 非 `'never'` 审批策略守卫**：针对 `user-approval/src/index.ts:302` 在 `effectivePolicy === 'never'` 时直接短路返回 `'rejected'`，且 `setApprovalPolicy` 仅接受 `'ask' | 'never'`（传入 `'always'` 会抛出 `TypeError`），`privacy.js` 与 `runtime-config.js` 在创建、编辑、会话配置（`configureSession`）、`agent/created`、`tools/pre-execute` 与 `tools/execute` 全路径拒绝 `'never'` 类预设（如 `'danger-full-access'`），并将隐私 Bot（含无显式预设而继承默认 `'never'` 或存在 `'never'` override 的会话及其子会话）的沙盒收敛为 `'workspace-write'`、审批策略强制设为 `'ask'`。
+- **TOCTOU 外发/外写二次复验契约（SM2）**：隐私 Bot（或隐私作用域工作流）发起外部写入或对外发送（委派、便签、反问、回复、取消、能力共享或跨工作目录写入）时，须通过 `privacy.setCrossBoundaryGuard` 注入的守卫触发显式审批，并在用户批准后立即复验目标、规范化路径与内容哈希，若在审批期间发生漂移则 fail-closed 拒绝执行。
+- **`privateArchives` 删除后保护（既定决策 R1.2）**：删除隐私 Bot 时保留 `workDir` 磁盘文件不动，通过 `realBeyond` 规范化 `workDir` 并收集全部历史 `sessionIds`（含 `coordDb` 关联会话），以 `archiving: true` 写入 `state.privateArchives` 并在 `memory.archiveBotMemory` 完成后回填 `archivePath`、清除 `archiving`；`indexSessions` 将 `privateArchives[].sessionIds` 纳入 `ownedSessionIds` / `blockedSessionIds` / `inputBlocked` 持续屏蔽，直至用户在团队设置中经显式二次确认调用 `releaseArchive(id, { confirmed: true })` 解除保护。
+
 ---
 
 ## 4. 跨里程碑验收标准（AC-1 至 AC-9）
@@ -158,11 +171,13 @@
 1. **宿主能力与门禁边界成立**：固定提交 `4b399c39` 的 DSH `0.2.3-alpha.2` 与现有 Hub `omnimux` 允许通过 `ctx.reflect.provide` 暴露 `omnimuxBotLlmBridge`（含 `completeAuxiliary` 与 `registerZeroLlmInterceptor`）并通过 `HOME_SCOPED_MAIN_PANELS` 保留群聊主视图左侧栏，且 M4 累计 27 个（全量 28 个）`omnimux_bot_*` 工具声明可满足 `verify-plugin-agent-tools.mjs` 的字符上限与相似度阈值，无需向 `omnimux-bots` `peerDependencies` 新增 `@deepseek-ai/dsh-compaction`。
 2. **DSH 运行时回退路径确定有效**：在缺少 `exec.yieldTurn()` 与原语级零唤醒便签的宿主版本上，M2 的 `concludeTurn() + agent/pre-step` 让回合策略与 `inbox(kind='note', wake=0) + session/event` 确认机制能够等价实现不提前结案的阻塞反问与零唤醒便签；M4 的 `chat-index.sqlite` FTS5 trigram 索引与 `ctx.compaction` + `registerZeroLlmInterceptor` 能够完整实现跨段检索与零 LLM 确认交接。
 3. **Apache-2.0 纯逻辑核与桌面包装可独立验收**：DS Bot `v0.4.3` 的纯逻辑核心（含 M4 记忆条目/BM25/WAL/上下文管家/打包/消息分类 6 模块）在剥离 `defineTool` 与宿主耦合后可在 Node 24 与 Chromium/Electron 44 下独立通过单测，离线 6 支柱演示、`MemoryPanel` 双入口界面与隔离 `dist:mac-smoke` + Mock LLM 能够提前暴露跨组件布局、Token、许可与数据契约缺陷。
+4. **M5 原创隐私屏障与 DSH 审批策略收敛成立**：原创 `src/host/privacy.js` 以 `{ prepend: true }` 最早挂载于 `tools/execute` 与 `tools/pre-execute`（先于 `approvals` 与 `extraFolders`），配合 `realBeyond` 双向非重叠校验、`privateArchives` 会话索引屏蔽及将隐私 Bot 审批策略严格收敛为 `'ask'`（避开 `user-approval` `'never'` 短路与 `'always'` `TypeError`），能够在不修改上游 DSH 与保持 27 工具不变的前提下实现单向隔离与 TOCTOU 防护。
 
 ## 证伪方式
 
 1. **若宿主门禁或 DSH 适配假设失效**：在工作树执行 `corepack pnpm --dir plugins run check:boundaries`、`verify:tools`、`test:agent-tools`、`verify:licenses`、`test:licenses`、`verify:plugin-load` 或隔离桌面 `verify-desktop-acceptance.mjs` 时，任一工具声明、边界约束、C16 默认模型还原、D1/D4 协作、M4 `completeAuxiliary`/`registerZeroLlmInterceptor` 或 `chat-index.sqlite` FTS5 跨段检索用例失败（如默认模型被改写、便签触发额外唤醒、`ask_back` 提前结案或记忆超 2% 窗口上限），即证伪对应假设，须立即停止推进后续里程碑并修正宿主桥或回退逻辑。
 2. **若演示/规格或隐私隔离假设失效**：运行 `node ui-demo/bots-projects/build.mjs --verify-vendor`、`model.test.mjs`、`copy-lint.mjs`、`ui-gate.mjs` 或 Playwright 交互走查时，出现 vendor 哈希漂移、非法 `--dsw-*` Token、中点 `·`、`MemoryPanel` 窄屏横向溢出、控制台错误、`realBeyond` 软链逃逸或隐私泄漏，即证伪当前设计已达标，必须回修实现与演示并重验至全绿。
+3. **若 M5 隐私边界与审批策略守卫失效**：执行 `omnimux-bots` 单测与静态检查时，若出现以下任一反例即证伪 M5 实现并阻断推进：隐私 `tools/execute` 晚于 `extraFolders` 触发、`omnimux_bot_create` / `omnimux_bot_update` 接受 `private`、已有群成员或无独立 `workDir` Bot 可切为 `private`、`realBeyond` 未拦截 `teamDir` / `room.memberDirs` / `privateArchives` 或软链逃逸、DSH `ApprovalService.effectivePolicy` 在隐私 Bot 或其子会话上仍为 `'never'`（或传 `'always'` 抛 `TypeError`）、删除隐私 Bot 后误删磁盘文件或历史 `sessionIds` 脱离 `ownedSessionIds` 屏蔽、未二次确认即可解除 `privateArchives`，或 `src/host/privacy.js` 与上游参考行重叠率 `>= 15%`。
 
 ---
 

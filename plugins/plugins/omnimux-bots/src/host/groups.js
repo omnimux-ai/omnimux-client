@@ -95,6 +95,7 @@ export function createGroupsService(ctx, {
   ownerOf,
   isMain,
   roster,
+  privacy,
   scheduler,
   approvals,
   extraFolders,
@@ -234,6 +235,7 @@ export function createGroupsService(ctx, {
     if (ids.length < MIN_GROUP_MEMBERS || ids.length > MAX_GROUP_MEMBERS) {
       throw new BotError('invalid', `Group must have between ${MIN_GROUP_MEMBERS} and ${MAX_GROUP_MEMBERS} members (got ${ids.length}).`)
     }
+    privacy?.checkNoPrivate?.(ids)
     return ids
   }
 
@@ -284,6 +286,7 @@ export function createGroupsService(ctx, {
       await checkDirectoryOverlap({
         dir: workDir,
         isPrivate: false,
+        teamDir: getTeamDir?.(),
         bots: stateObj?.bots ?? {},
         rooms: stateObj?.rooms ?? {},
         privateArchives: stateObj?.privateArchives ?? [],
@@ -294,6 +297,7 @@ export function createGroupsService(ctx, {
       await checkDirectoryOverlap({
         dir,
         isPrivate: false,
+        teamDir: getTeamDir?.(),
         bots: stateObj?.bots ?? {},
         rooms: stateObj?.rooms ?? {},
         privateArchives: stateObj?.privateArchives ?? [],
@@ -1086,6 +1090,7 @@ export function createGroupsService(ctx, {
     if (nextMembers.length < MIN_GROUP_MEMBERS || nextMembers.length > MAX_GROUP_MEMBERS) {
       throw new BotError('invalid', `Group must have between ${MIN_GROUP_MEMBERS} and ${MAX_GROUP_MEMBERS} members (got ${nextMembers.length}).`)
     }
+    privacy?.checkNoPrivate?.(nextMembers)
 
     let nextAdmin = existing.admin
     if (patch.admin !== undefined) {
