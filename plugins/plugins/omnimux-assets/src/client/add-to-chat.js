@@ -55,7 +55,7 @@ export function pickCoverFile(asset) {
  * @param {any} asset
  * @returns {{
  *   sourcePlugin: 'omnimux-assets',
- *   kind: 'asset',
+ *   kind: 'asset' | 'image' | 'video' | 'audio',
  *   entityId: string,
  *   title: string,
  *   extension: string,
@@ -212,7 +212,7 @@ export function buildAssetPayload(asset) {
  * @param {any} mediaItem
  * @returns {{
  *   sourcePlugin: 'omnimux-assets',
- *   kind: 'asset' | 'image' | 'video',
+ *   kind: 'asset' | 'image' | 'video' | 'audio',
  *   entityId: string,
  *   title: string,
  *   extension: string,

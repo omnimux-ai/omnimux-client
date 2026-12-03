@@ -213,64 +213,69 @@ describe('E2E: local & generated video/audio preview modal workflow', () => {
     const origFetch = globalThis.fetch
     const origActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT
     const pausedCalls = []
-
-    globalThis.IS_REACT_ACT_ENVIRONMENT = true
-    globalThis.window = dom.window
-    globalThis.document = dom.window.document
-    globalThis.HTMLElement = dom.window.HTMLElement
-    globalThis.fetch = (input, init) => {
-      const url = typeof input === 'string' && input.startsWith('/') ? `${baseUrl}${input}` : input
-      return origFetch(url, init)
-    }
-
     const proto = dom.window.HTMLMediaElement.prototype
     const origPauseDesc = Object.getOwnPropertyDescriptor(proto, 'pause')
     const origLoadDesc = Object.getOwnPropertyDescriptor(proto, 'load')
-    Object.defineProperty(proto, 'pause', {
-      configurable: true,
-      value() { pausedCalls.push(this.tagName) },
-    })
-    Object.defineProperty(proto, 'load', {
-      configurable: true,
-      value() {},
-    })
+    let reactRoot = null
 
-    const { AssetBrowse, AssetGrid, AssetPreviewModal, GenerationsView, buildMediaPayload } = await bundleEntry()
-    const t = (k) => zh[k] ?? k
-    const container = dom.window.document.getElementById('root')
-    const reactRoot = createRoot(container)
-    const flush = (ms = 40) => new Promise((r) => setTimeout(r, ms))
-    const delivered = []
-
-    function Harness({ mode = 'browse' }) {
-      const [previewItem, setPreviewItem] = React.useState(null)
-      return React.createElement(
-        React.Fragment,
-        null,
-        mode === 'grid'
-          ? React.createElement(AssetGrid, {
-              t,
-              assets: [soloAudio],
-              viewMode: 'grid',
-              emptyLabel: 'empty',
-              onOpen: () => {},
-              onPreview: setPreviewItem,
-            })
-          : mode === 'generations'
-            ? React.createElement(GenerationsView, { t, open: true, onPreview: setPreviewItem })
-            : React.createElement(AssetBrowse, { t, asset, onBack: () => {}, onPreview: setPreviewItem }),
-        React.createElement(AssetPreviewModal, {
-          item: previewItem,
-          t,
-          onClose: () => setPreviewItem(null),
-          onAddToConversation: (item) => {
-            delivered.push(buildMediaPayload(item))
-          },
-        }),
-      )
+    function restoreGlobal(key, orig) {
+      if (orig === undefined) delete globalThis[key]
+      else globalThis[key] = orig
     }
 
     try {
+      globalThis.IS_REACT_ACT_ENVIRONMENT = true
+      globalThis.window = dom.window
+      globalThis.document = dom.window.document
+      globalThis.HTMLElement = dom.window.HTMLElement
+      globalThis.fetch = (input, init) => {
+        const url = typeof input === 'string' && input.startsWith('/') ? `${baseUrl}${input}` : input
+        return origFetch(url, init)
+      }
+
+      Object.defineProperty(proto, 'pause', {
+        configurable: true,
+        value() { pausedCalls.push(this.tagName) },
+      })
+      Object.defineProperty(proto, 'load', {
+        configurable: true,
+        value() {},
+      })
+
+      const { AssetBrowse, AssetGrid, AssetPreviewModal, GenerationsView, buildMediaPayload } = await bundleEntry()
+      const t = (k) => zh[k] ?? k
+      const container = dom.window.document.getElementById('root')
+      reactRoot = createRoot(container)
+      const flush = (ms = 40) => new Promise((r) => setTimeout(r, ms))
+      const delivered = []
+
+      function Harness({ mode = 'browse' }) {
+        const [previewItem, setPreviewItem] = React.useState(null)
+        return React.createElement(
+          React.Fragment,
+          null,
+          mode === 'grid'
+            ? React.createElement(AssetGrid, {
+                t,
+                assets: [soloAudio],
+                viewMode: 'grid',
+                emptyLabel: 'empty',
+                onOpen: () => {},
+                onPreview: setPreviewItem,
+              })
+            : mode === 'generations'
+              ? React.createElement(GenerationsView, { t, open: true, onPreview: setPreviewItem })
+              : React.createElement(AssetBrowse, { t, asset, onBack: () => {}, onPreview: setPreviewItem }),
+          React.createElement(AssetPreviewModal, {
+            item: previewItem,
+            t,
+            onClose: () => setPreviewItem(null),
+            onAddToConversation: (item) => {
+              delivered.push(buildMediaPayload(item))
+            },
+          }),
+        )
+      }
       // 1. AssetGrid single audio card click opens modal with audio artwork & player
       await React.act(async () => {
         reactRoot.render(React.createElement(Harness, { mode: 'grid' }))
@@ -404,14 +409,17 @@ describe('E2E: local & generated video/audio preview modal workflow', () => {
       })
       assert.ok(container.querySelector('.omnimux-assets-modal-video'), 'generated mp4 card must open playable video modal')
     } finally {
-      await React.act(async () => { reactRoot.unmount() })
+      if (reactRoot) await React.act(async () => { reactRoot.unmount() })
       if (origPauseDesc) Object.defineProperty(proto, 'pause', origPauseDesc)
+      else delete proto.pause
       if (origLoadDesc) Object.defineProperty(proto, 'load', origLoadDesc)
-      globalThis.window = origWindow
-      globalThis.document = origDocument
-      globalThis.HTMLElement = origHTMLElement
-      globalThis.fetch = origFetch
-      globalThis.IS_REACT_ACT_ENVIRONMENT = origActEnv
+      else delete proto.load
+      restoreGlobal('window', origWindow)
+      restoreGlobal('document', origDocument)
+      restoreGlobal('HTMLElement', origHTMLElement)
+      restoreGlobal('fetch', origFetch)
+      restoreGlobal('IS_REACT_ACT_ENVIRONMENT', origActEnv)
+      dom.window.close()
     }
   })
 })

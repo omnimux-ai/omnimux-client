@@ -370,7 +370,14 @@ function originFromReferer(referer) {
  * @param {string} name
  */
 function header(req, name) {
-  const value = req?.headers?.[name] ?? req?.headers?.[name.toLowerCase()]
+  const headers = req?.headers
+  if (!headers) return undefined
+  let value = headers[name] ?? headers[name.toLowerCase()]
+  if (value === undefined) {
+    const lower = name.toLowerCase()
+    const matchKey = Object.keys(headers).find((key) => key.toLowerCase() === lower)
+    if (matchKey) value = headers[matchKey]
+  }
   return Array.isArray(value) ? value[0] : value
 }
 

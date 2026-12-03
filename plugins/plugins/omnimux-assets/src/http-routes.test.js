@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createAssetsDispatcher, registerAssetsRoutes, resolveCatalogPagePath, sendPreview } from './http-routes.js'
+import { createAssetsDispatcher, parseByteRange, registerAssetsRoutes, resolveCatalogPagePath, sendPreview } from './http-routes.js'
 import { copyIntoVault, copyIntoVaultSync, uniqueName } from './ingest.js'
 import { createArtifactStore } from './artifacts.js'
 import { createCloudCatalog } from './cloud-catalog.js'
@@ -2434,5 +2434,43 @@ describe('sendPreview Range / HEAD / 3-arg compatibility', () => {
     } finally {
       await new Promise((resolve) => server.close(resolve))
     }
+  })
+
+  it('validates malformed/empty byte ranges, case-insensitive Range header, and zero-byte files', async () => {
+    assert.deepEqual(parseByteRange('bytes=', 10), { invalid: true })
+    assert.deepEqual(parseByteRange('bytes=-', 10), { invalid: true })
+    assert.deepEqual(parseByteRange('bytes=-0', 10), { invalid: true })
+    assert.deepEqual(parseByteRange('bytes=5-3', 10), { invalid: true })
+    assert.deepEqual(parseByteRange('bytes=4-', 10), { start: 4, end: 9 })
+    assert.deepEqual(parseByteRange('bytes=0-0', 0), { invalid: true })
+    assert.equal(parseByteRange('items=0-5', 10), null)
+
+    const emptyPath = join(root, 'empty.wav')
+    writeFileSync(emptyPath, '')
+    let lastMockStatus = 0
+    let lastMockHeaders = {}
+    const chunks = []
+    const mockRes = {
+      headersSent: true,
+      writableEnded: false,
+      writeHead(code, headers) {
+        lastMockStatus = code
+        lastMockHeaders = headers
+      },
+      end(chunk) {
+        if (chunk) chunks.push(chunk)
+        this.writableEnded = true
+      },
+    }
+    sendPreview(mockRes, 200, { absolutePath: emptyPath, mime: 'audio/wav', size: 0 }, { headers: { Range: 'bytes=0-0' } })
+    assert.equal(lastMockStatus, 416)
+    assert.equal(lastMockHeaders['Content-Range'], 'bytes */0')
+
+    mockRes.writableEnded = false
+    sendPreview(mockRes, 200, { absolutePath: emptyPath, mime: 'audio/wav', size: 0 }, { headers: {} })
+    assert.equal(lastMockStatus, 200)
+    assert.equal(lastMockHeaders['Content-Length'], '0')
+    assert.equal(mockRes.writableEnded, true)
+    assert.equal(chunks.length, 0)
   })
 })
