@@ -24,7 +24,7 @@
  * 2. 排除技能专家（`omnimux-market`，在底部 footer）；
  * 3. 其余所有插件（包括 Alpha 插件 analytics、social 以及垂直插件 video, products, device, clip, apps 等）全部收敛，不再作为独立行渲染在侧边栏；
  * 4. 收敛项的渲染面是官方「更多」菜单（seat `sidebar.panellist.actions`，注册点在 `explore-more-menu.jsx`）：本模块只提供清单真源与激活委托，不再自绘侧栏行或浮动菜单；
- * 5. 清单严格按照产品 Spec 白名单（4 项内置：图像生成、视频剪辑、移动设备、数据分析；社媒运营 `omnimux-social` 由插件动态注册为统一入口），带纯矢量 SVG 图标；旧 accounts / publish / pibrowse / forms / social-harvest / apps 已退役，产品库已并入资产库，均不再单列；
+ * 5. 清单严格按照产品 Spec 白名单（3 项内置：图像生成、视频剪辑、移动设备；社媒运营 `omnimux-social` 由插件动态注册为统一入口，内含账号矩阵/内容发布/数据分析/风控守卫/运行环境），带纯矢量 SVG 图标；旧 accounts / publish / pibrowse / forms / social-harvest / apps 已退役，数据分析独立入口已合并入社媒运营，产品库已并入资产库，均不再单列；
  * 6. 入口可见性按发布渠道区分：开发版（development）全部保留；正式版（production）只过滤 `isAlphaEntry()` 标为 Alpha 的测试版入口（含 `plugin-lifecycle.json` 与仓外内测入口补集）。
  */
 
@@ -197,8 +197,8 @@ const INLINE_STYLES = `
 `
 
 /**
- * 探索菜单项白名单（4 项内置：图像生成、视频剪辑、移动设备、数据分析；社媒运营由 omnimux-social 动态注册）。
- * （legacy accounts / publish / pibrowse、自动化、任务表单、社交采收已退役/下线；产品库已并入资产库，均不再单列）
+ * 探索菜单项白名单（3 项内置：图像生成、视频剪辑、移动设备；社媒运营由 omnimux-social 动态注册，内含账号矩阵/内容发布/数据分析/风控守卫/运行环境）。
+ * （legacy accounts / publish / pibrowse、自动化、任务表单、社交采收已退役/下线；数据分析独立入口已合并入社媒运营；产品库已并入资产库，均不再单列）
  * 统一带纯矢量 SVG 图标，严禁 Emoji、零冗余徽章、零副标题、零同义重复。
  * 产品库已并入资产库（specs/products-into-assets.spec.md），不再单独占一项。
  */
@@ -226,14 +226,6 @@ export const EXPLORE_MENU_ITEMS = [
     tabId: 'omnimux-device:library',
     iconSvg: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="2"/><circle cx="8" cy="11.5" r="0.75" fill="currentColor" stroke="none"/></svg>',
     dividerAfter: true,
-  },
-  {
-    id: 'analytics',
-    pluginId: 'omnimux-analytics',
-    entryId: 'omnimux-analytics-entry',
-    label: '数据分析',
-    tabId: 'omnimux-analytics:library',
-    iconSvg: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 14h12"/><path d="M4 11l3-4 3 2 4-5"/></svg>',
   },
 ]
 

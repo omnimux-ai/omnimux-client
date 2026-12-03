@@ -134,6 +134,7 @@ export function createRawCdpClient(wsUrl, { WebSocketImpl = globalThis.WebSocket
   const ws = new WebSocketImpl(safeUrl)
   let nextId = 1
   const pending = new Map()
+  const eventListeners = new Map()
   let closed = false
 
   const rejectAll = (err) => {
@@ -162,11 +163,23 @@ export function createRawCdpClient(wsUrl, { WebSocketImpl = globalThis.WebSocket
       } else {
         entry.resolve(msg.result)
       }
+      return
+    }
+    if (msg?.method && eventListeners.has(msg.method)) {
+      const listeners = [...eventListeners.get(msg.method)]
+      for (const listener of listeners) {
+        try {
+          listener(msg.params || {}, msg)
+        } catch {
+          // Listener isolation: never break subsequent CDP message dispatch
+        }
+      }
     }
   })
 
   ws.addEventListener('close', () => {
     closed = true
+    eventListeners.clear()
     rejectAll(new SocialError('runtime-unavailable', 'CDP WebSocket closed'))
   })
 
@@ -240,8 +253,23 @@ export function createRawCdpClient(wsUrl, { WebSocketImpl = globalThis.WebSocket
       })
     },
 
+    onEvent(method, handler) {
+      if (!method || typeof handler !== 'function') return () => {}
+      let set = eventListeners.get(method)
+      if (!set) {
+        set = new Set()
+        eventListeners.set(method, set)
+      }
+      set.add(handler)
+      return () => {
+        set.delete(handler)
+        if (set.size === 0) eventListeners.delete(method)
+      }
+    },
+
     close() {
       closed = true
+      eventListeners.clear()
       rejectAll(new SocialError('runtime-unavailable', 'CDP WebSocket closed'))
       try {
         ws.close()
@@ -458,7 +486,149 @@ export async function createCdpPageSession({
     return shot.data
   }
 
+  const activeCaptures = new Set()
+
+  function createNetworkCapture({
+    urlPatterns = [],
+    maxEntries = 80,
+    maxBodyBytes = 2_000_000,
+  } = {}) {
+    const matchers = (Array.isArray(urlPatterns) ? urlPatterns : [urlPatterns])
+      .filter(Boolean)
+      .map((p) => (p instanceof RegExp ? p : new RegExp(String(p), 'i')))
+    const matchesUrl = (url) => {
+      if (!url) return false
+      if (matchers.length === 0) return true
+      return matchers.some((re) => re.test(url))
+    }
+
+    const requestMeta = new Map()
+    const captured = []
+    const inflightBodies = new Set()
+    const unsubs = []
+    let started = false
+    let stopped = false
+
+    async function fetchBody(reqInfo) {
+      if (stopped || captured.length >= maxEntries) return
+      try {
+        const res = await client.call('Network.getResponseBody', { requestId: reqInfo.requestId }, sessionId, 8_000)
+        if (!res || typeof res.body !== 'string') return
+        const text = res.base64Encoded
+          ? Buffer.from(res.body, 'base64').toString('utf8')
+          : res.body
+        if (!text || Buffer.byteLength(text, 'utf8') > maxBodyBytes) return
+        let json = null
+        const trimmed = text.trim()
+        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+          try {
+            json = JSON.parse(trimmed)
+          } catch {
+            json = null
+          }
+        }
+        if (captured.length < maxEntries) {
+          captured.push({
+            requestId: reqInfo.requestId,
+            url: reqInfo.url,
+            status: reqInfo.status,
+            mimeType: reqInfo.mimeType,
+            type: reqInfo.type,
+            body: text,
+            json,
+          })
+        }
+      } catch {
+        // Response bodies can be evicted or unavailable on aborted/redirected subresources
+      }
+    }
+
+    async function start() {
+      if (started || stopped) return
+      started = true
+      activeCaptures.add(api)
+      await client.call('Network.enable', { maxPostDataSize: 65536 }, sessionId).catch(() => {})
+      unsubs.push(
+        client.onEvent('Network.responseReceived', (params, rawMsg) => {
+          if (rawMsg?.sessionId && sessionId && rawMsg.sessionId !== sessionId) return
+          const reqId = params?.requestId
+          const resp = params?.response
+          const url = String(resp?.url || '')
+          if (!reqId || !matchesUrl(url)) return
+          requestMeta.set(reqId, {
+            requestId: reqId,
+            url,
+            status: Number(resp?.status || 0),
+            mimeType: String(resp?.mimeType || ''),
+            type: String(params?.type || ''),
+          })
+        }),
+      )
+      unsubs.push(
+        client.onEvent('Network.loadingFinished', (params, rawMsg) => {
+          if (rawMsg?.sessionId && sessionId && rawMsg.sessionId !== sessionId) return
+          const reqId = params?.requestId
+          if (!reqId || !requestMeta.has(reqId)) return
+          const info = requestMeta.get(reqId)
+          requestMeta.delete(reqId)
+          const p = fetchBody(info)
+          inflightBodies.add(p)
+          p.finally(() => inflightBodies.delete(p))
+        }),
+      )
+      unsubs.push(
+        client.onEvent('Network.loadingFailed', (params, rawMsg) => {
+          if (rawMsg?.sessionId && sessionId && rawMsg.sessionId !== sessionId) return
+          if (params?.requestId) requestMeta.delete(params.requestId)
+        }),
+      )
+    }
+
+    async function getCaptured({ settleMs = 250 } = {}) {
+      if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs))
+      if (inflightBodies.size > 0) {
+        await Promise.allSettled([...inflightBodies])
+      }
+      return [...captured]
+    }
+
+    async function stop() {
+      if (stopped) return [...captured]
+      await getCaptured({ settleMs: 150 })
+      stopped = true
+      activeCaptures.delete(api)
+      for (const unsub of unsubs.splice(0, unsubs.length)) {
+        unsub()
+      }
+      requestMeta.clear()
+      await client.call('Network.disable', {}, sessionId).catch(() => {})
+      return [...captured]
+    }
+
+    const api = { start, getCaptured, stop }
+    return api
+  }
+
+  async function scrollWindow({ steps = 3, deltaY = 680, delayMs = 650 } = {}) {
+    const count = Math.max(1, Math.min(15, Number(steps) || 1))
+    for (let i = 0; i < count; i += 1) {
+      await client.call(
+        'Input.dispatchMouseEvent',
+        { type: 'mouseWheel', x: 640, y: 400, deltaX: 0, deltaY },
+        sessionId,
+      ).catch(async () => {
+        await evalMain(`window.scrollBy(0, ${Number(deltaY) || 680})`).catch(() => {})
+      })
+      if (delayMs > 0 && i + 1 < count) {
+        await new Promise((r) => setTimeout(r, delayMs))
+      }
+    }
+  }
+
   async function dispose() {
+    for (const capture of [...activeCaptures]) {
+      await capture.stop().catch(() => {})
+    }
     if (background) {
       await client.call('Emulation.setFocusEmulationEnabled', { enabled: false }, sessionId).catch(() => {})
     }
@@ -482,6 +652,8 @@ export async function createCdpPageSession({
     clearAndInsertText,
     clearCookies,
     getCookies,
+    createNetworkCapture,
+    scrollWindow,
     captureScreenshot,
     call: (method, params = {}) => client.call(method, params, sessionId),
     dispose,

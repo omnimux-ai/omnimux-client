@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
 import { AccountsMatrixTab } from './AccountsMatrixTab.jsx'
+import { AnalyticsTab } from './analytics/AnalyticsTab.jsx'
 import { PublishHubTab } from './PublishHubTab.jsx'
 import { RiskGuardTab } from './RiskGuardTab.jsx'
 import { RuntimeEnvTab } from './RuntimeEnvTab.jsx'
@@ -67,6 +68,7 @@ export function SocialStage({ t, stage, store, visible = true }) {
   const tabItems = [
     { id: 'accounts', label: t('tabAccounts'), badge: accounts.length || undefined },
     { id: 'publish', label: t('tabPublish'), badge: publishRecords.length || undefined },
+    { id: 'analytics', label: t('tabAnalytics') },
     { id: 'risk', label: t('tabRisk'), badge: riskAlertCount || undefined },
     { id: 'runtime', label: t('tabEnv') },
   ]
@@ -150,6 +152,16 @@ export function SocialStage({ t, stage, store, visible = true }) {
               t={t}
               notify={notify}
               reloadAll={reloadAll}
+            />
+          )}
+
+          {activeTab === 'analytics' && (
+            <AnalyticsTab
+              accounts={accounts}
+              t={t}
+              notify={notify}
+              reloadAll={reloadAll}
+              onOpenAccounts={() => setActiveTab('accounts')}
             />
           )}
 

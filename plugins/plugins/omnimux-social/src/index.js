@@ -1,6 +1,9 @@
 import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
 import { createLoginFlowManager } from './accounts/login-flow.js'
 import { createAccountsStore } from './accounts/store.js'
+import { createAnalyticsCollectorRegistry } from './analytics/collectors/registry.js'
+import { createAnalyticsService } from './analytics/service.js'
+import { createAnalyticsStore } from './analytics/store.js'
 import { PLUGIN_ID, PUBLISH_VISIBILITIES, SOCIAL_TOOL_NAMES, SUPPORTED_PLATFORMS } from './constants.js'
 import { createSocialDispatcher } from './dispatcher.js'
 import { createConfigStore } from './engine/config-store.js'
@@ -24,7 +27,7 @@ export const name = PLUGIN_ID
 export const inject = ['tools']
 export { SOCIAL_TOOL_NAMES }
 
-const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts, static anti-association checks, dynamic risk controls, browser-safe publishing, and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Use social_* tools for accounts, consistency checks, staged publishing workflows, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
+const SOCIAL_SYSTEM_PROMPT = `Workspace includes OmniMux Social Ops (omnimux-social) for managing multi-platform social accounts, static anti-association checks, dynamic risk controls, browser-safe publishing, 10-platform local in-browser analytics collection (social_analytics), and isolated fingerprint browser runtimes (mcp__omnimux-social-browser__fury_*). Use social_* tools for accounts, consistency checks, staged publishing workflows, local browser analytics/sync, risk queries/recovery probes, browser runtime/proxy/extension control, and encrypted team sync; never request or modify agent_usable or manualOverride (UI owner only), never blindly retry uncertain publish tasks, and never expose secrets.`
 
 function objectParams(fields) {
   const properties = {}
@@ -139,6 +142,16 @@ export function apply(ctx, config = {}) {
     logger: ctx.logger,
   })
   const riskController = config.riskController ?? createRiskController({ paths, logger: ctx.logger })
+  const analyticsStore = config.analyticsStore ?? createAnalyticsStore({ paths, logger: ctx.logger })
+  const analyticsCollectors = config.analyticsCollectors ?? createAnalyticsCollectorRegistry()
+  const analyticsService = config.analyticsService ?? createAnalyticsService({
+    accountsStore,
+    driver,
+    riskController,
+    analyticsStore,
+    collectors: analyticsCollectors,
+    logger: ctx.logger,
+  })
   const mediaStore = config.mediaStore ?? createMediaStore({ paths })
   const publishRecordsStore = config.publishRecordsStore ?? createPublishRecordsStore({ paths })
   const publishOrchestrator = createPublishOrchestrator({
@@ -147,6 +160,7 @@ export function apply(ctx, config = {}) {
     mediaStore,
     recordsStore: publishRecordsStore,
     riskController,
+    onPublishedAccount: ({ accountId }) => analyticsService.schedulePostPublishRefresh({ accountId }),
     logger: ctx.logger,
   })
   const dispatcher = createSocialDispatcher({
@@ -157,6 +171,7 @@ export function apply(ctx, config = {}) {
     configStore,
     riskController,
     publishOrchestrator,
+    analyticsService,
     logger: ctx.logger,
   })
 
@@ -167,6 +182,8 @@ export function apply(ctx, config = {}) {
       getRiskOverview: () => dispatcher.getRiskOverview(),
       listPublishRecords: (query = {}) => dispatcher.listPublishRecords(query),
       managePublish: (args = {}) => dispatcher.managePublish(args, { caller: 'agent' }),
+      getAnalyticsDashboard: (query = {}) => dispatcher.getAnalyticsDashboard(query),
+      syncAnalytics: (args = {}) => dispatcher.syncAnalytics(args, { caller: 'agent' }),
     }))
   }
 
@@ -526,6 +543,63 @@ export function apply(ctx, config = {}) {
     execute: (args) => safeTool((a) => dispatcher.manageRisk(a, { caller: 'agent' }), args),
   })
 
+  ctx.tools.register({
+    name: 'social_analytics',
+    description: 'Query local 10-platform analytics dashboard/works/daily snapshots or trigger in-browser authenticated CDP collection (no external APIs; honors RiskController circuit breakers and agent_usable).',
+    parameters: objectParams({
+      action: {
+        type: 'string',
+        required: true,
+        enum: ['dashboard', 'sync', 'works', 'snapshots'],
+        description: 'Local browser analytics action',
+      },
+      timeRange: {
+        type: 'string',
+        enum: ['7d', '30d', '90d'],
+        description: 'Reporting window for dashboard',
+      },
+      platform: {
+        type: 'string',
+        description: 'Optional platform filter (10 supported platforms or all)',
+      },
+      accountId: {
+        type: 'string',
+        description: 'Single target account ID',
+      },
+      accountIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Multiple target account IDs for sync',
+      },
+      searchQuery: {
+        type: 'string',
+        description: 'Keyword filter for dashboard or works',
+      },
+      days: {
+        type: 'number',
+        description: 'Snapshot window in days (for action=snapshots)',
+      },
+      limit: {
+        type: 'number',
+        description: 'Maximum rows for action=works',
+      },
+      maxScrolls: {
+        type: 'number',
+        description: 'Scroll pagination budget for in-browser collection (0-8)',
+      },
+      headless: {
+        type: 'boolean',
+        description: 'Run isolated browser in silent background mode during sync (default true)',
+      },
+      autoClose: {
+        type: 'boolean',
+        description: 'Gracefully stop isolated browser container after sync completes (default true)',
+      },
+    }),
+    output: jsonOut,
+    execute: (args) => safeTool((a) => dispatcher.manageAnalytics(a, { caller: 'agent' }), args),
+  })
+
   return {
     paths,
     configStore,
@@ -538,6 +612,8 @@ export function apply(ctx, config = {}) {
     accountsStore,
     loginFlow,
     riskController,
+    analyticsStore,
+    analyticsService,
     mediaStore,
     publishRecordsStore,
     publishOrchestrator,

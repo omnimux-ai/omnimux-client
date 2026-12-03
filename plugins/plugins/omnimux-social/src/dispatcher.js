@@ -20,7 +20,7 @@ function requireConfirm(confirm, actionLabel) {
  * and `ctx.tools` (`social_*` tools).
  */
 export function createSocialDispatcher(deps) {
-  const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, logger } = deps
+  const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, analyticsService, logger } = deps
 
   async function safeLoadDriverContext() {
     const [{ profiles }, { proxies }] = await Promise.all([
@@ -220,7 +220,14 @@ export function createSocialDispatcher(deps) {
       case 'delete': {
         const guard = requireConfirm(params.confirm, 'delete_account')
         if (guard) return guard
-        const removed = await accountsStore.remove(params.accountId || params.id)
+        const targetId = params.accountId || params.id
+        const removed = await accountsStore.remove(targetId)
+        await analyticsService?.deleteAccountData?.(targetId)?.catch?.((err) => {
+          logger?.warn?.('omnimux-social: analytics deleteAccountData warning', {
+            accountId: targetId,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        })
         return { ok: true, deleted: removed }
       }
       default:
@@ -646,6 +653,54 @@ export function createSocialDispatcher(deps) {
     }
   }
 
+  async function getAnalyticsDashboard(query = {}) {
+    if (!analyticsService) {
+      throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
+    }
+    const dashboard = await analyticsService.getDashboard(query)
+    return { ok: true, dashboard }
+  }
+
+  async function syncAnalytics(params = {}, opts = {}) {
+    if (!analyticsService) {
+      throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
+    }
+    const caller = opts.caller === 'ui' ? 'ui' : 'agent'
+    return analyticsService.syncAccounts({ ...params, caller })
+  }
+
+  async function listAnalyticsWorks(query = {}) {
+    if (!analyticsService) {
+      throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
+    }
+    const works = await analyticsService.listWorks(query)
+    return { ok: true, works }
+  }
+
+  async function listAnalyticsSnapshots(query = {}) {
+    if (!analyticsService) {
+      throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
+    }
+    const snapshots = await analyticsService.listSnapshots(query)
+    return { ok: true, snapshots }
+  }
+
+  async function manageAnalytics(params = {}, opts = {}) {
+    const action = String(params.action || 'dashboard').trim()
+    switch (action) {
+      case 'dashboard':
+        return getAnalyticsDashboard(params)
+      case 'sync':
+        return syncAnalytics(params, opts)
+      case 'works':
+        return listAnalyticsWorks(params)
+      case 'snapshots':
+        return listAnalyticsSnapshots(params)
+      default:
+        throw new SocialError('invalid-input', `Unknown analytics action "${action}"`)
+    }
+  }
+
   return {
     getOverview,
     listAccounts,
@@ -659,6 +714,11 @@ export function createSocialDispatcher(deps) {
     managePublish,
     getRiskOverview,
     manageRisk,
+    getAnalyticsDashboard,
+    syncAnalytics,
+    listAnalyticsWorks,
+    listAnalyticsSnapshots,
+    manageAnalytics,
     configStore,
   }
 }

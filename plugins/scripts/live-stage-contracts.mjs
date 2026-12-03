@@ -4,13 +4,12 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
-// Only published sidebar surfaces belong to `all`; canvas, clip, and forms have no
+// Only published sidebar surfaces belong to `all`; canvas, clip, analytics (headless), and forms have no
 // independent visible sidebar row. Selectors identify content, not page chrome.
 export const STAGE_CONTENT = Object.freeze({
   workflow: '.omnimux-workflow-library-body',
   assets: '.omnimux-assets-body',
   inspiration: '.omnimux-inspiration-stage-body',
-  analytics: '.omnimux-analytics-stage-body',
   market: '.sh-plaza-body',
   'tiktok-selection': '.omnimux-ttsel-stage-body',
   social: '.omnimux-social-stage-body',

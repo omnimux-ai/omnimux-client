@@ -592,8 +592,8 @@ test('Chromium E2E：「更多」菜单固定按钮对齐/分隔线保留、左�
       const pinCenterDeltaY = Math.abs((firstMorePinRect.top + firstMorePinRect.height / 2) - (firstMoreBtnRect.top + firstMoreBtnRect.height / 2))
       const firstMorePadRight = getComputedStyle(firstMoreBtn).paddingRight
 
-      // 点击 6 项固定（验证菜单内固定后常显 + 左侧栏「更多」下方可滚动且不挤出底部系统按钮）
-      for (const pinId of ['panel:schedules', 'image-generation', 'clip', 'publish', 'accounts', 'analytics']) {
+      // 点击 4 项固定（验证菜单内固定后常显 + 左侧栏「更多」下方可滚动且不挤出底部系统按钮）
+      for (const pinId of ['panel:schedules', 'image-generation', 'clip', 'device']) {
         const btn = material.querySelector(`[data-omnimux-pin-toggle="${pinId}"]`)
         if (btn) btn.click()
       }

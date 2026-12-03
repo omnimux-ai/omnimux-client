@@ -132,8 +132,9 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     assert.equal(typeof providedServices.get('omnimuxSocial').listAccounts, 'function')
     assert.equal(typeof providedServices.get('omnimuxSocial').managePublish, 'function')
     assert.deepEqual([...registeredTools.keys()].sort(), [...SOCIAL_TOOL_NAMES].sort())
-    assert.equal(SOCIAL_TOOL_NAMES.length, 8)
+    assert.equal(SOCIAL_TOOL_NAMES.length, 9)
     assert.ok(SOCIAL_TOOL_NAMES.includes('social_publish_manage'))
+    assert.ok(SOCIAL_TOOL_NAMES.includes('social_analytics'))
     assert.ok(SOCIAL_TOOL_NAMES.includes('social_risk_manage'))
 
     // Schema parity check under additionalProperties: false
@@ -426,6 +427,7 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
     assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
     assert.equal(zh.tabAccounts.length, 4)
     assert.equal(zh.tabPublish.length, 4)
+    assert.equal(zh.tabAnalytics.length, 4)
     assert.equal(zh.tabRisk.length, 4)
     assert.equal(zh.tabEnv.length, 4)
     assert.ok(STYLES.includes('.omx-stage-sticky'))

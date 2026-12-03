@@ -292,6 +292,8 @@ export function resolveSocialPaths(opts = {}) {
     configFile: join(rootDir, 'config.json'),
     accountsFile: join(rootDir, 'accounts.json'),
     publishRecordsFile: join(rootDir, 'publish-records.json'),
+    analyticsWorksFile: join(rootDir, 'analytics-works.json'),
+    analyticsSnapshotsFile: join(rootDir, 'analytics-snapshots.json'),
     riskStateFile: join(rootDir, 'risk-state.json'),
     teamSessionFile: join(rootDir, 'team-session.json'),
     teamLocksFile: join(rootDir, 'team-locks.json'),

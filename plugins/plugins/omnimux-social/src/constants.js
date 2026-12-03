@@ -70,6 +70,7 @@ export const SOCIAL_TOOL_NAMES = Object.freeze([
   'social_team_sync',
   'social_publish_manage',
   'social_risk_manage',
+  'social_analytics',
 ])
 
 export const RISK_STAGES = Object.freeze(['new', 'warming', 'active', 'cooling', 'restricted'])
