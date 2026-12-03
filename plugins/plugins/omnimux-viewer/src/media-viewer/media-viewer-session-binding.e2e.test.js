@@ -37,7 +37,7 @@ const ignoreCssPlugin = {
       namespace: 'mock-ui-kit',
     }));
     build.onLoad({ filter: /.*/, namespace: 'mock-ui-kit' }, () => ({
-      contents: 'export const Button = (props) => props.children || null; export const GenWaveCard = (props) => null; export const ConfirmModal = () => null; export const Tabs = () => null; export const EmptyState = () => null; export const IconButton = (props) => props.children || null; export const IconCloseOutline16 = () => null;',
+      contents: 'export const Button = (props) => props.children || null; export const CopyButton = (props) => props.label || null; export const GenWaveCard = (props) => null; export const ConfirmModal = () => null; export const Tabs = () => null; export const EmptyState = () => null; export const IconButton = (props) => props.children || null; export const IconCloseOutline16 = () => null; export const IconDownloadOutline16 = () => null; export const IconRightUpOutline14 = () => null;',
       loader: 'js',
     }));
   },

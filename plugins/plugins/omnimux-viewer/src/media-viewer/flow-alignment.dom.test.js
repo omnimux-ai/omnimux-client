@@ -45,8 +45,11 @@ export { peekComposerPrefill, resetComposerPrefill } from '../../../omnimux/src/
           contents: `import React from 'react';
 export const GenWaveCard = () => React.createElement('div', { className: 'stub-genwave' });
 export const Button = (props) => React.createElement('button', props, props.children);
+export const CopyButton = (props) => React.createElement('button', { type: 'button', 'data-omx-action': props['data-omx-action'] }, props.label || '复制');
 export const IconButton = (props) => React.createElement('button', props, props.children);
 export const IconCloseOutline16 = () => React.createElement('span', null, 'x');
+export const IconDownloadOutline16 = () => React.createElement('span', null, 'dl');
+export const IconRightUpOutline14 = () => React.createElement('span', null, 'ext');
 export const Tabs = (props) => React.createElement('div', { role: 'tablist' }, (props.items || []).map((item) => React.createElement('button', { key: item.id, type: 'button', role: 'tab', 'aria-selected': String(item.id === props.activeId), onClick: () => props.onChange?.(item.id) }, item.label)));
 export const EmptyState = (props) => React.createElement('div', null, props.title);
 export const Card = (props) => React.createElement('div', props, props.children);

@@ -370,7 +370,20 @@ test('CSS & locales invariants: real DSW tokens only, zero backdrop-filter, zero
   assert.equal(HIGHLIGHTS_LINEAGE_CSS.includes('backdrop-filter'), false);
   assert.equal(HIGHLIGHTS_LINEAGE_CSS.includes('--dsw-alias-bg-elevated'), false);
   assert.equal(/#[0-9a-fA-F]{3,8}\b|rgba?\(/i.test(HIGHLIGHTS_LINEAGE_CSS), false, 'New CSS must not contain bare hex or rgba literals');
-  assert.equal(HIGHLIGHTS_LINEAGE_CSS.includes('object-fit: contain'), true);
+  assert.equal(HIGHLIGHTS_LINEAGE_CSS.includes('transition: all'), false, 'New CSS must never use transition: all');
+
+  const stageRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-gallery-card__stage\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(stageRule, /padding:\s*0\b/);
+  const stageMediaRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-gallery-card__stage\s*>\s*img,\s*\.omx-mv-gallery-card__stage\s*>\s*video\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(stageMediaRule, /object-fit:\s*cover/);
+
+  const previewMediaRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-lineage-preview\s*>\s*img,\s*\.omx-mv-lineage-preview\s*>\s*video\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(previewMediaRule, /object-fit:\s*contain/);
+  const refMediaRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-ref-card__thumb\s*>\s*img\s*\{[^}]*\}/)?.[0] || '';
+  assert.match(refMediaRule, /object-fit:\s*contain/);
+
+  assert.equal(HIGHLIGHTS_LINEAGE_CSS.includes('.omx-mv-gallery__header'), false, 'Legacy double gallery header CSS must be removed');
+  assert.equal(HIGHLIGHTS_LINEAGE_CSS.includes('.omx-mv-mini-btn'), false, 'Legacy per-card mini button CSS must be removed');
 
   const enKeys = Object.keys(en).sort();
   const zhKeys = Object.keys(zh).sort();
@@ -381,7 +394,7 @@ test('CSS & locales invariants: real DSW tokens only, zero backdrop-filter, zero
   }
 });
 
-test('gallery badge contrast in dark theme and lineage prompt box overflow guard', () => {
+test('gallery badge contrast in dark theme, broken-preview fallbacks, and lineage prompt box overflow guard', () => {
   const badgeRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-gallery-card__badge\s*\{[^}]*\}/)?.[0] || '';
   assert.match(badgeRule, /background:\s*var\(--dsw-alias-bg-layer-1\)/);
   assert.match(badgeRule, /color:\s*var\(--dsw-alias-label-primary\)/);
@@ -394,7 +407,14 @@ test('gallery badge contrast in dark theme and lineage prompt box overflow guard
   const bodyRule = HIGHLIGHTS_LINEAGE_CSS.match(/\.omx-mv-lineage-drawer__body\s*\{[^}]*\}/)?.[0] || '';
   assert.match(bodyRule, /overflow-x:\s*hidden/);
 
+  const gallerySrc = readFileSync(new URL('./SessionHighlightsGallery.jsx', import.meta.url), 'utf8');
+  assert.equal(gallerySrc.includes('data-omx-gallery-broken="true"'), true);
+  assert.match(gallerySrc, /onError=\{.*markBroken/);
+  assert.equal(gallerySrc.includes('omx-mv-mini-btn'), false);
+
   const drawerSrc = readFileSync(new URL('./MediaLineageDrawer.jsx', import.meta.url), 'utf8');
   assert.equal(drawerSrc.includes('omx-mv-lineage-prompt'), true);
   assert.equal(drawerSrc.includes('omx-mv-prompt-box'), false);
+  assert.equal(drawerSrc.includes('data-omx-lineage-preview-broken="true"'), true);
+  assert.match(drawerSrc, /setBrokenPreviewKey\(previewKey\)/);
 });
