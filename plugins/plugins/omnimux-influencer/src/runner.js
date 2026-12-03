@@ -85,6 +85,13 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     return 'image_to_image'
   }
 
+  function pickPreferredResolution(effectiveRole, preferred = '2K') {
+    const list = Array.isArray(effectiveRole?.constraints?.resolutions) ? effectiveRole.constraints.resolutions : []
+    const needle = String(preferred || '').trim().toUpperCase()
+    if (!needle) return undefined
+    return list.find((entry) => String(entry || '').trim().toUpperCase() === needle)
+  }
+
   async function runCharacterSheet({
     tier = 'normal',
     selection = {},
@@ -167,7 +174,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
         group: effectiveRole.effectiveGroup || undefined,
         operation: refPath ? refOp : 'text_to_image',
         aspectRatio: '3:4',
-        resolution: effectiveRole.constraints?.resolutions?.includes('2K') ? '2K' : undefined,
+        resolution: pickPreferredResolution(effectiveRole, '2K'),
         references: refPath ? [{ type: 'image', role: 'reference', pathOrUrl: refPath }] : undefined,
         requestKey: task.task_id,
         wait: true,
@@ -284,7 +291,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
         group: effectiveRole.effectiveGroup || undefined,
         operation: resolveImageRefOperation(effectiveRole),
         aspectRatio: '16:9',
-        resolution: effectiveRole.constraints?.resolutions?.includes('2K') ? '2K' : undefined,
+        resolution: pickPreferredResolution(effectiveRole, '2K'),
         references: [{ type: 'image', role: 'reference', pathOrUrl: parentRef }],
         requestKey: child.task_id,
         wait: true,

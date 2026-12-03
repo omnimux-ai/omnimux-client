@@ -6,6 +6,8 @@ import {
   verifyNoConcretePixels,
   verifyParameterDispatchClosure,
 } from '../index.js'
+import { readBundledSnapshot } from '../../cloud/bundled.js'
+import { getRuntimeContractIndex } from '../../runtime-index.js'
 import { guardSubmit, mapOpenAiImageSize } from './index.js'
 import { mapOmnimuxInput } from '../../../media/vendors/omnimux.js'
 
@@ -184,4 +186,91 @@ test('CI lint: verifyParameterDispatchClosure catches unregistered parameters in
   const issues = verifyParameterDispatchClosure(fakeIndex, profiles)
   assert.ok(issues.length >= 1)
   assert.ok(issues.some((i) => i.code === 'parameter_dispatch_closure_missing'))
+})
+
+test('gpt-image-2.6 gateway model maps aspect ratio verbatim to vendor.size and normalizes resolution without DALL-E pixels', () => {
+  const snapshot = structuredClone(readBundledSnapshot().snapshot)
+  snapshot.models.push({
+    id: 'gpt-image-2.6',
+    displayName: 'gpt-image-2.6',
+    enableGroups: ['default'],
+    defaultGroup: 'default',
+    groupOrder: ['default'],
+    supportedEndpointTypes: ['image-generation', 'openai'],
+    billing: { mode: 'tiered_expr', modelPrice: 0, modelRatio: 0, quotaType: 0 },
+    contract: {
+      model_id: 'gpt-image-2.6',
+      schemaVersion: '2.0',
+      contractVersion: '1df0b225b5db4dae',
+      execution_status: 'live',
+      family: 'image',
+      brand_id: 'openai',
+      brand_name: 'OpenAI',
+      status: 'documented',
+      basis: 'line_restricted',
+      operation_ids: ['text_to_image', 'image_to_image'],
+      operations: [
+        {
+          id: 'text_to_image',
+          executable: true,
+          inputs: [{ slot: 'prompt', type: 'text', required: true }],
+          parameters: [
+            { name: 'resolution', type: 'enum', enum: ['1K', '2K', '4K'], default: '1K' },
+            { name: 'aspect_ratio', type: 'enum', enum: ['auto', '1:1', '3:4', '16:9'], default: 'auto' },
+            { name: 'n', type: 'integer', minimum: 1, maximum: 1, default: 1, fixed: 1 },
+          ],
+          output: { type: 'image', formats: ['png', 'jpeg', 'webp'], sizes: ['1K', '2K', '4K'] },
+        },
+        {
+          id: 'image_to_image',
+          executable: true,
+          inputs: [
+            { slot: 'prompt', type: 'text', required: true },
+            { slot: 'reference_image', type: 'image', role: 'reference', required: false, min: 0, max: 16, allowedMimes: ['jpeg', 'png', 'webp'], maxSizeMb: 20 },
+          ],
+          parameters: [
+            { name: 'resolution', type: 'enum', enum: ['1K', '2K', '4K'], default: '1K' },
+            { name: 'aspect_ratio', type: 'enum', enum: ['auto', '1:1', '3:4', '16:9'], default: 'auto' },
+            { name: 'n', type: 'integer', minimum: 1, maximum: 1, default: 1, fixed: 1 },
+          ],
+          output: { type: 'image', formats: ['png', 'jpeg', 'webp'], sizes: ['1K', '2K', '4K'] },
+        },
+      ],
+    },
+    contractPresent: true,
+  })
+  const runtime = getRuntimeContractIndex({ snapshot })
+
+  const t2i = guardSubmit(
+    {
+      model: 'gpt-image-2.6',
+      group: 'default',
+      operation: 'text_to_image',
+      prompt: 'character sheet',
+      aspectRatio: '3:4',
+      resolution: '2k',
+    },
+    { index: runtime.index, snapshot, seam: 'imageGenerate', outputType: 'image', requireListed: false },
+  )
+  assert.equal(t2i.ok, true, t2i.message)
+  assert.equal(t2i.vendorPayload.size, '3:4')
+  assert.equal(t2i.vendorPayload.resolution, '2K')
+  assert.equal('aspect_ratio' in t2i.vendorPayload, false)
+  assert.equal('quality' in t2i.vendorPayload, false)
+
+  const i2i = guardSubmit(
+    {
+      model: 'gpt-image-2.6',
+      group: 'default',
+      operation: 'image_to_image',
+      prompt: 'multi-view turnaround',
+      aspectRatio: '16:9',
+      assets: [{ type: 'image', role: 'reference', pathOrUrl: 'https://example.test/sheet.png', mimeType: 'image/png', sizeBytes: 1024 }],
+    },
+    { index: runtime.index, snapshot, seam: 'imageGenerate', outputType: 'image', requireListed: false },
+  )
+  assert.equal(i2i.ok, true, i2i.message)
+  assert.equal(i2i.vendorPayload.size, '16:9')
+  assert.equal(i2i.vendorPayload.image, 'https://example.test/sheet.png')
+  assert.equal('quality' in i2i.vendorPayload, false)
 })
