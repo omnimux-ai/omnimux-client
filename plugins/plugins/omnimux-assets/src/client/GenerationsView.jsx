@@ -5,6 +5,7 @@ import { listArtifacts, artifactPreviewUrl, createAsset } from './api.js'
 import { ASSETS_CHANGED_EVENT, subscribeAssetsChanged } from './assets-events.js'
 import { formatRelative, formatBytes, clampUtf16Safe } from './format.js'
 import { addMediaToConversation } from './add-to-chat.js'
+import { detectMediaKind, inferAssetExtension } from './media-classify.js'
 import {
   GENERATION_SOURCES,
   GENERATION_TYPES,
@@ -132,9 +133,12 @@ export function GenerationCard({
         id: artifact.id,
         title: artifact.title,
         type: artifact.type,
+        kind: detectMediaKind(artifact),
+        extension: inferAssetExtension({ relative_path: artifact.content_ref, name: artifact.title }, artifact.title),
         mime: artifact.mime,
         previewUrl: preview,
         mediaUrl: preview,
+        pathInfo: artifact.content_ref || '',
         size: artifact.size,
         source: artifact.source,
         onPromote: () => onPromote?.(artifact),

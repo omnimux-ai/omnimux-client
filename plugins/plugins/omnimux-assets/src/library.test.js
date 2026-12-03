@@ -449,3 +449,31 @@ describe('LibraryStore managed text read/write and safety boundaries', () => {
     assert.equal(readFileSync(extDoc, 'utf8'), '# 只读外链')
   })
 })
+
+describe('LibraryStore resolvePreview for audio, video, and unsupported files', () => {
+  it('resolves local wav audio and mp4 video previews and rejects unsupported files', async () => {
+    const store = makeStore()
+    const wavPath = join(root, 'Doomer Girl.wav')
+    const mp4Path = join(root, 'clip.mp4')
+    const pdfPath = join(root, 'manual.pdf')
+    writeFileSync(wavPath, 'RIFF0000WAVEfmt ')
+    writeFileSync(mp4Path, '0000ftypmp42')
+    writeFileSync(pdfPath, '%PDF-1.7')
+
+    const audioAsset = await store.add({ name: 'Doomer Girl', files: [{ real_path: wavPath }] })
+    const audioPreview = store.resolvePreview(audioAsset.id, audioAsset.files[0].id, '')
+    assert.equal(audioPreview.mime, 'audio/wav')
+    assert.equal(audioPreview.size, 16)
+
+    const videoAsset = await store.add({ name: 'Clip', files: [{ real_path: mp4Path }] })
+    const videoPreview = store.resolvePreview(videoAsset.id, videoAsset.files[0].id, '')
+    assert.equal(videoPreview.mime, 'video/mp4')
+    assert.equal(videoPreview.size, 12)
+
+    const docAsset = await store.add({ name: 'Manual', files: [{ real_path: pdfPath }] })
+    assert.throws(
+      () => store.resolvePreview(docAsset.id, docAsset.files[0].id, ''),
+      /preview only supports image, video, and audio/,
+    )
+  })
+})

@@ -73,7 +73,7 @@ const PRESET_THEME_TOKENS = [
   '--dsw-alias-label-secondary',
   '--dsw-alias-brand-primary',
   '--dsw-alias-state-error-primary',
-  '--dsw-alias-text-on-brand',
+  '--dsw-alias-label-on-color',
   '--dsw-alias-bg-mask-1',
 ] as const;
 

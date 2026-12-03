@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import {
   isImageFile,
   isVideoFile,
+  isAudioFile,
   pickCoverFile,
   inferAssetExtension,
   buildAssetPayload,
@@ -508,5 +509,36 @@ describe('buildAssetPayload — 类型判定（视频优先 / 纯音频封面不
     assert.equal(payload.kind, 'asset')
     assert.notEqual(payload.extension, 'IMAGE')
     assert.doesNotMatch(payload.previewUrl, /\.(png|webp)(?:[?#]|$)/i)
+  })
+})
+
+describe('local audio classification and payload routing', () => {
+  it('recognizes audio files and classifies local single audio assets/media items as audio', () => {
+    assert.equal(isAudioFile({ original_name: 'Doomer Girl.wav' }), true)
+    assert.equal(isAudioFile({ name: 'voice.opus' }), true)
+    assert.equal(isAudioFile({ mime: 'audio/mpeg' }), true)
+    assert.equal(isAudioFile({ kind: 'video', original_name: 'clip.mp4' }), false)
+
+    const localAudioAsset = {
+      id: 'ast_audio_local',
+      name: 'Doomer Girl',
+      type: 'custom',
+      files: [{ id: 'f_wav', original_name: 'Doomer Girl.wav', relative_path: 'data/files/ast_audio_local/Doomer Girl.wav' }],
+    }
+    const assetPayload = buildAssetPayload(localAudioAsset)
+    assert.equal(assetPayload.kind, 'audio')
+    assert.equal(assetPayload.extension, 'WAV')
+
+    const mediaPayload = buildMediaPayload({
+      id: 'f_wav',
+      sourceAssetId: 'ast_audio_local',
+      title: 'Doomer Girl.wav',
+      kind: 'audio',
+      extension: 'WAV',
+      previewUrl: '/omnimux/assets/library/preview?id=ast_audio_local&file=f_wav',
+      pathInfo: 'Doomer Girl.wav',
+    })
+    assert.equal(mediaPayload.kind, 'audio')
+    assert.equal(mediaPayload.extension, 'WAV')
   })
 })

@@ -1,7 +1,25 @@
 import { previewUrl } from './api.js'
+import {
+  IMAGE_EXT,
+  VIDEO_EXT,
+  AUDIO_EXT,
+  isDirectoryRef,
+  isImageFile,
+  isVideoFile,
+  isAudioFile,
+  inferAssetExtension,
+} from './media-classify.js'
 
-export const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|heic|tiff)$/i
-export const VIDEO_EXT = /\.(mp4|mov|avi|mkv|webm|m4v|flv)$/i
+export {
+  IMAGE_EXT,
+  VIDEO_EXT,
+  AUDIO_EXT,
+  isDirectoryRef,
+  isImageFile,
+  isVideoFile,
+  isAudioFile,
+  inferAssetExtension,
+}
 
 /**
  * Check if a file descriptor or row reference is a directory.
@@ -9,32 +27,7 @@ export const VIDEO_EXT = /\.(mp4|mov|avi|mkv|webm|m4v|flv)$/i
  * @returns {boolean}
  */
 export function isDirectoryFile(file) {
-  if (!file) return false
-  return file.kind === 'directory' || file.is_dir === true || file.type === 'directory'
-}
-
-/**
- * @param {any} file
- * @returns {boolean}
- */
-export function isImageFile(file) {
-  if (!file) return false
-  if (file.kind === 'image' || file.type === 'image') return true
-  if (typeof file.mime === 'string' && file.mime.startsWith('image/')) return true
-  const name = String(file.original_name || file.name || file.real_path || file.relative_path || '')
-  return IMAGE_EXT.test(name)
-}
-
-/**
- * @param {any} file
- * @returns {boolean}
- */
-export function isVideoFile(file) {
-  if (!file) return false
-  if (file.kind === 'video' || file.type === 'video') return true
-  if (typeof file.mime === 'string' && file.mime.startsWith('video/')) return true
-  const name = String(file.original_name || file.name || file.real_path || file.relative_path || '')
-  return VIDEO_EXT.test(name)
+  return isDirectoryRef(file)
 }
 
 /**
@@ -57,27 +50,12 @@ export function pickCoverFile(asset) {
 }
 
 /**
- * Extract uppercase file extension or fallback to 'ASSET'.
- * @param {any} coverFile
- * @param {string} [fallbackTitle]
- * @returns {string}
- */
-export function inferAssetExtension(coverFile, fallbackTitle = '') {
-  const target = String(coverFile?.relative_path || coverFile?.real_path || coverFile?.original_name || coverFile?.name || fallbackTitle || '')
-  const match = target.match(/\.([a-zA-Z0-9_-]+)$/)
-  if (match && match[1]) {
-    return match[1].toUpperCase()
-  }
-  return 'ASSET'
-}
-
-/**
  * Build standard attachment payload for OmniMux conversation bus from an asset.
  *
  * @param {any} asset
  * @returns {{
  *   sourcePlugin: 'omnimux-assets',
- *   kind: 'asset',
+ *   kind: 'asset' | 'image' | 'video' | 'audio',
  *   entityId: string,
  *   title: string,
  *   extension: string,
@@ -118,6 +96,8 @@ export function buildAssetPayload(asset) {
       kind = 'image'
     } else if (isVideoFile(coverFile) || (ext && ext !== 'ASSET' && VIDEO_EXT.test(`.${ext}`))) {
       kind = 'video'
+    } else if (isAudioFile(coverFile) || (ext && ext !== 'ASSET' && AUDIO_EXT.test(`.${ext}`))) {
+      kind = 'audio'
     }
   }
 
@@ -232,7 +212,7 @@ export function buildAssetPayload(asset) {
  * @param {any} mediaItem
  * @returns {{
  *   sourcePlugin: 'omnimux-assets',
- *   kind: 'asset' | 'image' | 'video',
+ *   kind: 'asset' | 'image' | 'video' | 'audio',
  *   entityId: string,
  *   title: string,
  *   extension: string,
@@ -263,6 +243,8 @@ export function buildMediaPayload(mediaItem) {
     kind = 'image'
   } else if (mediaItem.kind === 'video' || isVideoFile(mediaItem) || (ext && ext !== 'MEDIA' && ext !== 'ASSET' && VIDEO_EXT.test(`.${ext}`))) {
     kind = 'video'
+  } else if (mediaItem.kind === 'audio' || isAudioFile(mediaItem) || (ext && ext !== 'MEDIA' && ext !== 'ASSET' && AUDIO_EXT.test(`.${ext}`))) {
+    kind = 'audio'
   }
 
   return {

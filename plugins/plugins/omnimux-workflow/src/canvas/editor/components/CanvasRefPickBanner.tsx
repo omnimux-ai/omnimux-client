@@ -28,7 +28,8 @@ export const CanvasRefPickBanner: React.FC<CanvasRefPickBannerProps> = ({
     dismissOnOutsidePointerDown: false,
     dismissOnEscape: true,
     shouldHandleEscape: () =>
-      typeof document === 'undefined' || !document.querySelector('[role="dialog"][aria-modal="true"]'),
+      typeof document === 'undefined'
+      || !document.querySelector('[role="dialog"][aria-modal="true"], .wf-modal-backdrop, .wf-modal-card'),
     onDismiss: onCancel,
   });
 

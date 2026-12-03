@@ -715,17 +715,21 @@ export function createTeamClient(opts) {
         wrappedCookieKeyB64: grant.wrapped_cookie_key || null,
       })
 
-      const launched = await opts.ipcClient.call('profile.launch', {
-        id: profileId,
-        server: { url: session.serverUrl, token: session.token },
-        lock_token: lockToken,
-        profile: profileSpec,
-        profile_key: keys.profileKeyHex,
-        cookie_key: keys.cookieKeyHex,
-        key_generation: generation,
-        cdp: Boolean(cdp),
-        background: Boolean(background),
-      })
+      const launched = await opts.ipcClient.call(
+        'profile.launch',
+        {
+          id: profileId,
+          server: { url: session.serverUrl, token: session.token },
+          lock_token: lockToken,
+          profile: profileSpec,
+          profile_key: keys.profileKeyHex,
+          cookie_key: keys.cookieKeyHex,
+          key_generation: generation,
+          cdp: Boolean(cdp),
+          background: Boolean(background),
+        },
+        { timeoutMs: opts.launchTimeoutMs ?? 45_000 },
+      )
 
       return {
         ok: true,

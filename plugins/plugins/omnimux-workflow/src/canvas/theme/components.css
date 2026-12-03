@@ -11058,7 +11058,7 @@ body:has(.wf-voice-picker-modal) > .wf-custom-select-dropdown .wf-custom-select-
 .wf-ref-pick-banner__btn--primary {
   border-color: var(--dsw-alias-brand-primary, var(--wb-accent));
   background: var(--dsw-alias-brand-primary, var(--wb-accent));
-  color: var(--dsw-alias-text-on-brand, white);
+  color: var(--dsw-alias-label-on-color, white);
   font-weight: 600;
 }
 
@@ -11355,7 +11355,7 @@ body[data-ds-dark-theme] .wf-preset-popover {
   border-radius: 6px;
   border: 1px solid var(--wf-preset-accent);
   background: var(--wf-preset-accent);
-  color: var(--dsw-alias-text-on-brand, white);
+  color: var(--dsw-alias-label-on-color, white);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
