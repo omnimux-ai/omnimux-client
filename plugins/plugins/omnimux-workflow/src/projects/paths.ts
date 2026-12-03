@@ -11,7 +11,7 @@
  */
 import { realpathSync, statSync, lstatSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { looksAbsolutePath } from '../shared/localMedia.ts';
 
 /** 结构化错误：路径非法 / 写入越界。路由层据此映射 400/403。 */
@@ -192,9 +192,21 @@ export function assertProjectWriteSafe(target: string, root: string): void {
   }
 }
 
+export interface SafeProjectPathOptions {
+  /** Reject any symbolic link at or beneath `root`, including symlinks that point back inside `root`. */
+  rejectSymlinks?: boolean;
+}
+
 /** Resolve an existing file or its nearest ancestor without following an escaping symlink. */
-export async function resolveSafeProjectPath(target: string, root: string, signal?: AbortSignal): Promise<string> {
-  if (!isInsideDir(target, root)) {
+export async function resolveSafeProjectPath(
+  target: string,
+  root: string,
+  signal?: AbortSignal,
+  options?: SafeProjectPathOptions,
+): Promise<string> {
+  const normRoot = resolve(root);
+  const normTarget = resolve(target);
+  if (!isInsideDir(normTarget, normRoot)) {
     throw new ProjectPathError('path-denied', 'project path escapes containment root');
   }
   async function resolveFuture(path: string): Promise<string> {
@@ -202,21 +214,66 @@ export async function resolveSafeProjectPath(target: string, root: string, signa
     try {
       await lstat(path);
     } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOTDIR') {
+        throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+      }
       const parent = dirname(path);
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === path) throw error;
+      if (code !== 'ENOENT' || parent === path) throw error;
       return join(await resolveFuture(parent), basename(path));
     }
     signal?.throwIfAborted();
     return realpath(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOTDIR') {
+        throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+      }
       if (error.code !== 'ENOENT') throw error;
       throw new ProjectPathError('path-denied', 'dangling path symlink');
     });
   }
-  const physicalRoot = await resolveFuture(root);
-  const physicalTarget = await resolveFuture(target);
+  const physicalRoot = await resolveFuture(normRoot);
+  const physicalTarget = await resolveFuture(normTarget);
   signal?.throwIfAborted();
   if (!isInsideDir(physicalTarget, physicalRoot)) {
     throw new ProjectPathError('path-denied', 'project path escapes containment root (symlink)');
+  }
+  if (options?.rejectSymlinks) {
+    try {
+      const rootStat = await lstat(normRoot);
+      if (rootStat.isSymbolicLink()) {
+        throw new ProjectPathError('path-denied', 'Symbolic links are not allowed in project paths');
+      }
+    } catch (error) {
+      if (error instanceof ProjectPathError) throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOTDIR') {
+        throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+      }
+      if (code !== 'ENOENT') throw error;
+    }
+    const rel = relative(normRoot, normTarget);
+    if (rel && rel !== '.') {
+      const segments = rel.split(sep).filter(Boolean);
+      let current = physicalRoot;
+      for (const segment of segments) {
+        signal?.throwIfAborted();
+        current = join(current, segment);
+        try {
+          const entryStat = await lstat(current);
+          if (entryStat.isSymbolicLink()) {
+            throw new ProjectPathError('path-denied', 'Symbolic links are not allowed in project paths');
+          }
+        } catch (error) {
+          if (error instanceof ProjectPathError) throw error;
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'ENOTDIR') {
+            throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+          }
+          if (code === 'ENOENT') break;
+          throw error;
+        }
+      }
+    }
   }
   return physicalTarget;
 }
