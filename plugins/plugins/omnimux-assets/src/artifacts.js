@@ -18,7 +18,7 @@ const MIME_BY_EXT = {
   '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.avi': 'video/x-msvideo',
   '.mkv': 'video/x-matroska', '.webm': 'video/webm', '.m4v': 'video/mp4', '.flv': 'video/x-flv',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.aac': 'audio/aac', '.flac': 'audio/flac',
-  '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.aiff': 'audio/aiff',
+  '.ogg': 'audio/ogg', '.opus': 'audio/opus', '.m4a': 'audio/mp4', '.aiff': 'audio/aiff', '.wma': 'audio/x-ms-wma',
   '.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/markdown', '.csv': 'text/csv',
   '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.html': 'text/html', '.htm': 'text/html',

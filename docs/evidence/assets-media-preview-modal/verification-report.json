@@ -1,0 +1,393 @@
+{
+  "verifiedAt": "2026-12-03T10:24:39.078Z",
+  "checks": {
+    "soloAudioGridAndListSpace": {
+      "soloGridInfo": {
+        "found": true,
+        "placeholderSvgCount": 1
+      },
+      "listSpaceAudioCheck": {
+        "title": "Solo Voice",
+        "badge": "WAV",
+        "duration": 1
+      }
+    },
+    "browseSummary": [
+      {
+        "title": "Doomer Girl-cover.png",
+        "kind": "image",
+        "badge": "",
+        "hasVideoPlayOverlay": false,
+        "videoHasInlineControls": null
+      },
+      {
+        "title": "Doomer Girl.wav",
+        "kind": "audio",
+        "badge": "音频",
+        "hasVideoPlayOverlay": false,
+        "videoHasInlineControls": null
+      },
+      {
+        "title": "demo-clip.mp4",
+        "kind": "video",
+        "badge": "",
+        "hasVideoPlayOverlay": true,
+        "videoHasInlineControls": false
+      },
+      {
+        "title": "broken-track.wav",
+        "kind": "audio",
+        "badge": "音频",
+        "hasVideoPlayOverlay": false,
+        "videoHasInlineControls": null
+      }
+    ],
+    "darkAudioModalCheck": {
+      "title": "Doomer Girl.wav",
+      "badge": "WAV",
+      "readyState": 4,
+      "duration": 1.5,
+      "currentTime": 0.254,
+      "paused": false,
+      "hasArtworkSvg": true,
+      "computedColorScheme": "dark",
+      "overflowRight": false,
+      "centeredDiffPx": 0
+    },
+    "darkVideoModalCheck": {
+      "title": "demo-clip.mp4",
+      "badge": "MP4",
+      "readyState": 4,
+      "duration": 1,
+      "videoWidth": 160,
+      "videoHeight": 120,
+      "currentTime": 0.283,
+      "overflowRight": false
+    },
+    "afterVideoAddCheck": {
+      "modalOpen": false,
+      "payloadKind": "video",
+      "payloadExtension": "MP4",
+      "payloadTitle": "demo-clip.mp4"
+    },
+    "brokenFallbackCheck": {
+      "text": "当前文件格式不支持内嵌预览",
+      "filename": "broken-track.wav"
+    },
+    "generationsViewCheck": {
+      "genAudioCheck": {
+        "title": "Synth Loop.wav",
+        "badge": "WAV",
+        "duration": 1.5
+      },
+      "genVideoCheck": {
+        "title": "Gen Clip.mp4",
+        "badge": "MP4",
+        "videoWidth": 160
+      }
+    },
+    "lightNarrowAudioCheck": {
+      "darkAttrPresent": false,
+      "viewportWidth": 720,
+      "docOverflow": false,
+      "modalFitsViewport": true,
+      "audioFitsModal": true,
+      "computedColorScheme": "light"
+    },
+    "lightNarrowVideoCheck": {
+      "viewportWidth": 720,
+      "modalFitsViewport": true,
+      "videoFitsModal": true
+    }
+  },
+  "serverPreviewResponses": [
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": null,
+      "status": 200,
+      "acceptRanges": "bytes",
+      "contentRange": null,
+      "contentType": "image/png"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": null,
+      "status": 200,
+      "acceptRanges": "bytes",
+      "contentRange": null,
+      "contentType": "image/png"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-44143/44144",
+      "contentType": "audio/wav"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-66193/66194",
+      "contentType": "audio/wav"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-35/36",
+      "contentType": "audio/wav"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/artifacts/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/artifacts/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-66193/66194",
+      "contentType": "audio/wav"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/artifacts/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-66193/66194",
+      "contentType": "audio/wav"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": null,
+      "status": 200,
+      "acceptRanges": "bytes",
+      "contentRange": null,
+      "contentType": "image/png"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-44143/44144",
+      "contentType": "audio/wav"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-66193/66194",
+      "contentType": "audio/wav"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-35/36",
+      "contentType": "audio/wav"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/artifacts/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/artifacts/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-66193/66194",
+      "contentType": "audio/wav"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/artifacts/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-66193/66194",
+      "contentType": "audio/wav"
+    },
+    {
+      "method": "GET",
+      "path": "/omnimux/assets/library/preview",
+      "requestRange": "bytes=0-",
+      "status": 206,
+      "acceptRanges": "bytes",
+      "contentRange": "bytes 0-2289/2290",
+      "contentType": "video/mp4"
+    }
+  ]
+}

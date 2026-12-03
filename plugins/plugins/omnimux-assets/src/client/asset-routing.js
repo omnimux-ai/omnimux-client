@@ -1,9 +1,16 @@
 import { previewUrl } from './api.js'
-import { inferAssetExtension, pickCoverFile } from './add-to-chat.js'
+import { pickCoverFile } from './add-to-chat.js'
+import {
+  IMAGE_EXT,
+  VIDEO_EXT,
+  AUDIO_EXT,
+  isDirectoryRef,
+  detectMediaKind,
+  inferAssetExtension,
+} from './media-classify.js'
 import { isEditableTextExt, isMarkdownExt, normalizeTextSubPath } from '../text-files.js'
 
-export const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|heic|tiff)$/i
-export const VIDEO_EXT = /\.(mp4|mov|avi|mkv|webm|m4v|flv)$/i
+export { IMAGE_EXT, VIDEO_EXT, AUDIO_EXT, isDirectoryRef, detectMediaKind }
 
 /**
  * Whether a normalized preview target should open in the text document editor modal.
@@ -22,16 +29,6 @@ export function isEditableTextPreview(item) {
     && typeof item.fileId === 'string'
     && item.fileId !== ''
   )
-}
-
-/**
- * Check if a file descriptor or row reference is a directory.
- * @param {any} file
- * @returns {boolean}
- */
-export function isDirectoryRef(file) {
-  if (!file) return false
-  return file.kind === 'directory' || file.is_dir === true || file.type === 'directory'
 }
 
 /**
@@ -57,22 +54,6 @@ export function isMediaAsset(asset) {
 }
 
 /**
- * Detect media category from a row or file descriptor.
- * @param {any} row
- * @returns {'folder' | 'image' | 'video' | 'file'}
- */
-export function detectMediaKind(row) {
-  if (!row) return 'file'
-  if (isDirectoryRef(row) || row.is_dir === true) return 'folder'
-  const kind = String(row.kind || row.type || '')
-  if (kind === 'image' || kind === 'video') return kind
-  const name = String(row.name || row.original_name || row.real_path || row.relative_path || '')
-  if (IMAGE_EXT.test(name)) return 'image'
-  if (VIDEO_EXT.test(name)) return 'video'
-  return 'file'
-}
-
-/**
  * Standardize an asset or child item into a normalized media preview model.
  *
  * @param {any} target - An asset object or a child directory entry
@@ -85,7 +66,7 @@ export function detectMediaKind(row) {
  *   id: string,
  *   title: string,
  *   extension: string,
- *   kind: 'folder' | 'image' | 'video' | 'file',
+ *   kind: 'folder' | 'image' | 'video' | 'audio' | 'file',
  *   previewUrl: string,
  *   pathInfo: string,
  *   sourceAssetId: string,

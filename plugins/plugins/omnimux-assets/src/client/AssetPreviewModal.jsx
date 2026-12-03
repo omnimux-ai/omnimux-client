@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'dsh-ui-kit'
-import { ChatIcon, FileIcon, StarIcon } from './icons.jsx'
+import { AudioIcon, ChatIcon, FileIcon, StarIcon } from './icons.jsx'
 import { addMediaToConversation } from './add-to-chat.js'
 import { isOfficialVoicePreviewAsset, voicePreviewCandidateUrls } from './cloud-feed-helpers.js'
 
@@ -134,6 +134,11 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
 
   useEffect(() => {
     setBroken(false)
+    setAdded(false)
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
   }, [item?.id, item?.previewUrl])
 
   useEffect(() => {
@@ -337,24 +342,30 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
           ) : isVideo ? (
             <div className="omnimux-assets-modal-media-wrap">
               <video
+                key={itemKey}
                 ref={handleMediaElement}
                 src={item.previewUrl}
                 controls
                 playsInline
                 autoPlay={false}
                 preload="metadata"
+                aria-label={item.title || t('browse.previewVideo')}
                 className="omnimux-assets-modal-video"
                 onError={() => setBroken(true)}
               />
             </div>
           ) : isAudio ? (
-            <div className="omnimux-assets-modal-media-wrap">
+            <div className="omnimux-assets-modal-media-wrap omnimux-assets-modal-audio-stage">
+              <div className="omnimux-assets-modal-audio-artwork" aria-hidden="true">
+                <AudioIcon size={28} />
+              </div>
               <audio
                 key={`${itemKey}:${armedIndex}`}
                 ref={handleMediaElement}
                 controls
                 autoPlay={false}
                 preload="metadata"
+                aria-label={item.title || t('browse.previewAudio')}
                 className="omnimux-assets-modal-audio"
                 onError={() => handleAudioSourceError(armedIndex)}
               >
