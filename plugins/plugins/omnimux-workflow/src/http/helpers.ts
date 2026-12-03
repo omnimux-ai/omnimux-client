@@ -66,34 +66,31 @@ export function assertLocalWrite(headers: {
   host?: string;
   secure?: boolean;
 }): void {
-  const site = String(headers.secFetchSite || '').toLowerCase();
-  if (site === 'cross-site' || site === 'same-site') throw new Error('cross-origin write refused');
-  const origin = headers.origin || originFromReferer(headers.referer);
-  if (!origin) return;
-  let parsed: URL;
-  try {
-    parsed = new URL(origin);
-  } catch {
-    throw new Error('cross-origin write refused');
-  }
-  if (!LOCAL_HOSTS.has(parsed.hostname)) throw new Error('cross-origin write refused');
+  const site = String(headers.secFetchSite || '').trim().toLowerCase();
+  if (site && site !== 'same-origin' && site !== 'none') throw new Error('cross-origin write refused');
+  let expected: string | null = null;
   if (headers.host) {
-    let expected: string;
+    if (/[\s/?#@]/.test(headers.host)) throw new Error('cross-origin write refused');
     try {
-      expected = new URL(`${headers.secure === true ? 'https' : 'http'}://${headers.host}`).origin;
+      const expectedUrl = new URL(`${headers.secure === true ? 'https' : 'http'}://${headers.host}`);
+      if (!LOCAL_HOSTS.has(expectedUrl.hostname)) throw new Error('cross-origin write refused');
+      expected = expectedUrl.origin;
     } catch {
       throw new Error('cross-origin write refused');
     }
-    if (parsed.origin !== expected) throw new Error('cross-origin write refused');
   }
-}
-
-function originFromReferer(referer: string | undefined): string {
-  if (!referer) return '';
-  try {
-    return new URL(referer).origin;
-  } catch {
-    return '';
+  for (const candidate of [headers.origin, headers.referer]) {
+    if (!candidate) continue;
+    let parsed: URL;
+    try {
+      parsed = new URL(candidate);
+    } catch {
+      throw new Error('cross-origin write refused');
+    }
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !LOCAL_HOSTS.has(parsed.hostname)) {
+      throw new Error('cross-origin write refused');
+    }
+    if (expected !== null && parsed.origin !== expected) throw new Error('cross-origin write refused');
   }
 }
 

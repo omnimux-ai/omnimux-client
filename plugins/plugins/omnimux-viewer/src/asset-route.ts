@@ -15,13 +15,21 @@
  * @module omnimux-viewer/asset-route
  */
 
-import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { constants as fsConstants } from 'node:fs'
+import { lstat, open, type FileHandle } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { pipeline } from 'node:stream/promises'
 import { basename } from 'node:path'
 import { classifyPath, type ViewerKind } from './contract.ts'
 import { verifyAssetRequest } from './asset-token.ts'
+
+export interface HostConnection {
+  requestRejection?: (req: IncomingMessage) => number | undefined
+}
+
+export interface AssetRouteOptions {
+  getConnection?: () => HostConnection | undefined
+}
 
 /** One parsed, satisfiable byte range. */
 interface ByteRange {
@@ -76,19 +84,49 @@ export function parseRange(header: string | undefined, size: number): ByteRange 
  * @returns extra headers for this kind, possibly empty.
  */
 export function guardHeaders(kind: ViewerKind): Record<string, string> {
-  if (kind === 'html') return { 'content-security-policy': 'sandbox allow-scripts allow-forms' }
-  if (kind === 'image') return { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:" }
+  if (kind === 'html') return { 'content-security-policy': "sandbox; default-src 'none'" }
+  if (kind === 'image') return { 'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" }
   return {}
+}
+
+function hostRequestRejection(
+  req: IncomingMessage,
+  getConnection?: () => HostConnection | undefined,
+  peer?: unknown,
+): number | undefined {
+  if (peer !== undefined && peer !== null && typeof peer === 'object') return undefined
+  try {
+    const connection = getConnection?.()
+    if (typeof connection?.requestRejection !== 'function') return 503
+    const rejection = connection.requestRejection(req)
+    return rejection === undefined
+      ? undefined
+      : (Number.isInteger(rejection) && rejection >= 400 && rejection <= 599 ? rejection : 403)
+  } catch (err) {
+    console.warn('[omnimux-viewer] connection check failed:', err instanceof Error ? err.message : String(err))
+    return 503
+  }
 }
 
 /**
  * Build the asset route's handler.
  * @param secret - a thunk returning the harness MAC key, or `undefined` while
  *   key material is still loading (the route answers 503 until it resolves).
+ * @param options - optional Host connection resolver enforcing fail-closed HTTP session auth.
  * @returns the `webServer` route handler.
  */
-export function assetHandler(secret: () => Buffer | undefined): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  return async (req, res) => {
+export function assetHandler(
+  secret: () => Buffer | undefined,
+  options: AssetRouteOptions = {},
+): (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void> {
+  return async (req, res, peer) => {
+    const rejection = hostRequestRejection(req, options.getConnection, peer)
+    if (rejection !== undefined) {
+      res.writeHead(rejection, { 'content-type': 'text/plain; charset=utf-8' }).end(
+        rejection === 503 ? 'host auth unavailable' : 'unauthorized',
+      )
+      return
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { allow: 'GET, HEAD' }).end()
       return
@@ -107,62 +145,81 @@ export function assetHandler(secret: () => Buffer | undefined): (req: IncomingMe
       return
     }
 
-    let size: number
+    let handle: FileHandle | undefined
     try {
-      const info = await stat(path)
-      if (!info.isFile()) {
+      let size: number
+      try {
+        const linkInfo = await lstat(path)
+        if (linkInfo.isSymbolicLink() || !linkInfo.isFile()) {
+          res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('not found')
+          return
+        }
+        handle = await open(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0))
+        const info = await handle.stat()
+        if (!info.isFile()) {
+          res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('not found')
+          return
+        }
+        size = info.size
+      } catch {
+        // The file was displayed once and is gone now, or is a symlink refused
+        // via O_NOFOLLOW: an ordinary outcome, not an error worth logging.
         res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('not found')
         return
       }
-      size = info.size
-    } catch {
-      // The file was displayed once and is gone now: an ordinary outcome for a
-      // reopened session, not an error worth logging.
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('not found')
-      return
-    }
 
-    const spec = classifyPath(path)
-    const range = parseRange(req.headers.range, size)
-    if (range === 'invalid') {
-      res.writeHead(416, { 'content-range': `bytes */${size}` }).end()
-      return
-    }
+      const spec = classifyPath(path)
+      const range = parseRange(req.headers.range, size)
+      if (range === 'invalid') {
+        res.writeHead(416, { 'content-range': `bytes */${size}` }).end()
+        return
+      }
 
-    const headers: Record<string, string> = {
-      'content-type': spec.mediaType,
-      'accept-ranges': 'bytes',
-      // The reference is signed over a path, not over content: the file behind
-      // it may be rewritten at any time, so a cached copy could be stale.
-      'cache-control': 'no-store',
-      // Without this a browser may sniff an octet-stream into something
-      // executable; with it, the declared type is the only type.
-      'x-content-type-options': 'nosniff',
-      'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(basename(path))}`,
-      ...guardHeaders(spec.kind),
-    }
+      const headers: Record<string, string> = {
+        'content-type': spec.mediaType,
+        'accept-ranges': 'bytes',
+        // The reference is signed over a path, not over content: the file behind
+        // it may be rewritten at any time, so a cached copy could be stale.
+        'cache-control': 'no-store',
+        // Without this a browser may sniff an octet-stream into something
+        // executable; with it, the declared type is the only type.
+        'x-content-type-options': 'nosniff',
+        'cross-origin-resource-policy': 'same-origin',
+        'content-disposition': `inline; filename*=UTF-8''${encodeURIComponent(basename(path))}`,
+        ...guardHeaders(spec.kind),
+      }
 
-    if (range === undefined) {
-      res.writeHead(200, { ...headers, 'content-length': String(size) })
-    } else {
-      res.writeHead(206, {
-        ...headers,
-        'content-length': String(range.end - range.start + 1),
-        'content-range': `bytes ${range.start}-${range.end}/${size}`,
-      })
-    }
-    if (req.method === 'HEAD' || size === 0) {
-      res.end()
-      return
-    }
+      if (range === undefined) {
+        res.writeHead(200, { ...headers, 'content-length': String(size) })
+      } else {
+        res.writeHead(206, {
+          ...headers,
+          'content-length': String(range.end - range.start + 1),
+          'content-range': `bytes ${range.start}-${range.end}/${size}`,
+        })
+      }
+      if (req.method === 'HEAD' || size === 0) {
+        res.end()
+        return
+      }
 
-    const stream = createReadStream(path, range === undefined ? {} : { start: range.start, end: range.end })
-    try {
-      await pipeline(stream, res)
-    } catch {
-      // A player that seeks mid-download destroys the response; the headers are
-      // long gone, so the only thing left to do is release the socket.
-      if (!res.writableEnded) res.destroy()
+      const stream = handle.createReadStream(
+        range === undefined ? { autoClose: false } : { start: range.start, end: range.end, autoClose: false },
+      )
+      try {
+        await pipeline(stream, res)
+      } catch {
+        // A player that seeks mid-download destroys the response; the headers are
+        // long gone, so the only thing left to do is release the socket and stream.
+        if (!stream.destroyed) stream.destroy()
+        if (!res.writableEnded) res.destroy()
+      }
+    } finally {
+      if (handle !== undefined) {
+        await handle.close().catch((err: unknown) => {
+          console.debug?.('[omnimux-viewer] asset handle close failed:', err instanceof Error ? err.message : String(err))
+        })
+      }
     }
   }
 }

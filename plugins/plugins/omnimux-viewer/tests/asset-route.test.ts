@@ -9,11 +9,14 @@
 
 import { deepEqual, equal, ok } from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, writeFile } from 'node:fs/promises'
-import { createServer, type Server } from 'node:http'
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { before, after, test } from 'node:test'
+import { ASSET_ROUTE } from '../src/contract.ts'
+import { apply as applyViewer } from '../src/index.ts'
 import { assetHandler, guardHeaders, parseRange } from '../src/asset-route.ts'
 import { assetUrlFor } from '../src/asset-token.ts'
 
@@ -34,7 +37,9 @@ async function ready(): Promise<string> {
   await writeFile(mediaPath, BODY)
   await writeFile(htmlPath, '<p>hi</p>')
 
-  const handler = assetHandler(() => KEY)
+  const handler = assetHandler(() => KEY, {
+    getConnection: () => ({ requestRejection: () => undefined }),
+  })
   server = createServer((req, res) => { void handler(req, res) })
   await new Promise<void>((resolve) => { server!.listen(0, '127.0.0.1', resolve) })
   const address = server.address()
@@ -144,7 +149,9 @@ test('a write method is rejected outright', async () => {
 })
 
 test('the route answers 503 rather than serving anything while the key is still loading', async () => {
-  const handler = assetHandler(() => undefined)
+  const handler = assetHandler(() => undefined, {
+    getConnection: () => ({ requestRejection: () => undefined }),
+  })
   const bare = createServer((req, res) => { void handler(req, res) })
   await new Promise<void>((resolve) => { bare.listen(0, '127.0.0.1', resolve) })
   const address = bare.address()
@@ -152,4 +159,121 @@ test('the route answers 503 rather than serving anything while the key is still 
   const response = await fetch(`http://127.0.0.1:${port}${assetUrlFor(KEY, mediaPath)}`)
   equal(response.status, 503)
   bare.close()
+})
+
+test('unauthenticated asset requests fail closed (401/403/503), while tunnel peer is admitted (issue #611)', async () => {
+  const makeMockRes = () => {
+    const out = new PassThrough() as PassThrough & {
+      statusCode: number
+      headersSent: boolean
+      headHeaders: Record<string, string>
+      writeHead: (code: number, headers?: Record<string, string>) => unknown
+    }
+    out.statusCode = 0
+    out.headersSent = false
+    out.headHeaders = {}
+    out.writeHead = (code: number, headers: Record<string, string> = {}) => {
+      out.statusCode = code
+      out.headersSent = true
+      out.headHeaders = headers
+      return out
+    }
+    return out
+  }
+
+  for (const [label, handler, expectedStatus] of [
+    ['missing getConnection -> 503', assetHandler(() => KEY), 503],
+    ['missing connection object -> 503', assetHandler(() => KEY, { getConnection: () => undefined }), 503],
+    ['unauthenticated -> 401', assetHandler(() => KEY, { getConnection: () => ({ requestRejection: () => 401 }) }), 401],
+    ['forbidden -> 403', assetHandler(() => KEY, { getConnection: () => ({ requestRejection: () => 403 }) }), 403],
+  ] as const) {
+    const req = { method: 'GET', url: assetUrlFor(KEY, mediaPath), headers: {} } as unknown as IncomingMessage
+    const res = makeMockRes()
+    await handler(req, res as unknown as ServerResponse)
+    equal(res.statusCode, expectedStatus, label)
+  }
+
+  const failClosedHandler = assetHandler(() => KEY)
+  const peerReq = { method: 'GET', url: assetUrlFor(KEY, mediaPath), headers: {} } as unknown as IncomingMessage
+  const peerRes = makeMockRes()
+  const chunks: Buffer[] = []
+  peerRes.on('data', (chunk: Buffer) => { chunks.push(chunk) })
+  await failClosedHandler(peerReq, peerRes as unknown as ServerResponse, { id: 'tunnel-peer' })
+  equal(peerRes.statusCode, 200)
+  equal(Buffer.concat(chunks).toString(), BODY.toString())
+})
+
+test('signed symlink paths are rejected with 404 (issue #611)', async (t) => {
+  const linkDir = await mkdtemp(join(tmpdir(), 'dsh-viewer-symlink-'))
+  t.after(() => rm(linkDir, { recursive: true, force: true }))
+  const linkPath = join(linkDir, 'sym-clip.mp4')
+  await symlink(mediaPath, linkPath)
+  const response = await get(linkPath)
+  equal(response.status, 404)
+})
+
+test('asset responses carry Cross-Origin-Resource-Policy: same-origin and HTML CSP forbids scripts/forms (issue #611)', async () => {
+  const videoRes = await get(mediaPath)
+  equal(videoRes.status, 200)
+  equal(videoRes.headers.get('cross-origin-resource-policy'), 'same-origin')
+  deepEqual(guardHeaders('video'), {})
+
+  const htmlRes = await get(htmlPath)
+  equal(htmlRes.status, 200)
+  equal(htmlRes.headers.get('cross-origin-resource-policy'), 'same-origin')
+  const csp = htmlRes.headers.get('content-security-policy') ?? ''
+  ok(csp.includes('sandbox'))
+  ok(csp.includes("default-src 'none'"))
+  equal(csp.includes('allow-scripts'), false)
+  equal(csp.includes('allow-forms'), false)
+
+  const imgCsp = guardHeaders('image')['content-security-policy'] ?? ''
+  ok(imgCsp.includes('sandbox'))
+  ok(imgCsp.includes("default-src 'none'"))
+})
+
+test('viewer apply() registers ASSET_ROUTE with auth: required and wires connection guard (issue #611)', async () => {
+  const registered: Array<{ kind: string; path: string; auth?: unknown; handler: Function }> = []
+  const disposers: Array<() => void> = []
+  const mockCtx = {
+    effect: (fn: () => (() => void) | void) => {
+      const dispose = fn()
+      if (typeof dispose === 'function') disposers.push(dispose)
+    },
+    get: () => undefined,
+    inject: (_deps: string[], fn: (scoped: unknown) => void) => {
+      fn({
+        get: () => undefined,
+        effect: (efn: () => (() => void) | void) => {
+          const dispose = efn()
+          if (typeof dispose === 'function') disposers.push(dispose)
+        },
+        webServer: {
+          register: (route: { kind: string; path: string; auth?: unknown; handler: Function }) => {
+            registered.push(route)
+            return () => {}
+          },
+        },
+      })
+    },
+    tools: { register: () => () => {}, restrict: () => () => {} },
+    systemPrompt: { section: () => () => {} },
+    on: () => () => {},
+  }
+  applyViewer(mockCtx as never, {
+    tool: false,
+    redirectRead: false,
+    feedModel: false,
+    supersedeReadImage: false,
+  })
+  equal(registered.length, 1)
+  equal(registered[0]!.path, ASSET_ROUTE)
+  equal(registered[0]!.auth, 'required')
+
+  const res = new PassThrough() as PassThrough & { statusCode: number; writeHead: (c: number) => unknown }
+  res.statusCode = 0
+  res.writeHead = (c: number) => { res.statusCode = c; return res }
+  await registered[0]!.handler({ method: 'GET', url: ASSET_ROUTE, headers: {} }, res)
+  equal(res.statusCode, 503)
+  for (const dispose of disposers) dispose()
 })

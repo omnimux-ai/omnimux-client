@@ -299,3 +299,34 @@ test('GET /api/local-file 不把文件 copy 进 mediaDir（只返回 file 路径
   assert.equal(String(ok.file).includes(`${dir}/media/`), false);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('local-file routes reject secFetchSite: same-site without Origin/Referer and cross-port Origin vs Host (issue #611)', async () => {
+  const routes = createLocalFileRoutes({ picker: async () => ({ path: null, paths: [] }) });
+  const cases = [
+    ['POST', '/omnimux-workflow/api/pick', { kind: 'file' }],
+    ['POST', '/omnimux-workflow/api/browse-directory', { path: tmpdir() }],
+    ['POST', '/omnimux-workflow/api/local-file/probe', { paths: [] }],
+    ['GET', '/omnimux-workflow/api/local-file', undefined],
+  ];
+  for (const [method, path, body] of cases) {
+    const resSameSite = await routes.tryHandle(method, path, {
+      method,
+      url: method === 'GET' ? `${path}?path=${encodeURIComponent('/tmp/missing.png')}` : path,
+      secFetchSite: 'same-site',
+      body,
+    });
+    assert.equal(resSameSite.status, 403);
+    assert.equal(resSameSite.body.error, 'not-local');
+
+    const resCrossPort = await routes.tryHandle(method, path, {
+      method,
+      url: method === 'GET' ? `${path}?path=${encodeURIComponent('/tmp/missing.png')}` : path,
+      origin: 'http://127.0.0.1:5173',
+      host: '127.0.0.1:43120',
+      secFetchSite: 'same-origin',
+      body,
+    });
+    assert.equal(resCrossPort.status, 403);
+    assert.equal(resCrossPort.body.error, 'not-local');
+  }
+});
