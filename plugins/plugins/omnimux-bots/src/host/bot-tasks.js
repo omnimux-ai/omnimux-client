@@ -404,7 +404,7 @@ export function createBotTasksService(ctx, {
     if (bot.model || bot.appliedModel) {
       await runtimeConfig?.applyBotModel?.(nextBot, { sessions: [sessionId] }).catch(err => warn('omnimux-bots: applyBotModel on task failed', err))
     }
-    if (bot.permission || forked) {
+    if (bot.permission || forked || bot.private === true) {
       await runtimeConfig?.applyPermission?.(nextBot, sessionId).catch(err => warn('omnimux-bots: applyPermission on task failed', err))
     }
     const extraDirs = extraFolders?.extraDirsOfSession?.(sessionId) ?? bot.extraDirs ?? []
@@ -1105,8 +1105,8 @@ export function createBotTasksService(ctx, {
       if (bot.model || bot.appliedModel) {
         await runtimeConfig?.applyBotModel?.(nextBot, { sessions: [actualNewSid] }).catch(() => {})
       }
-      if (bot.permission || forked) {
-        await runtimeConfig?.applyPermission?.(nextBot, actualNewSid).catch(() => {})
+      if (bot.permission || forked || bot.private === true) {
+        await runtimeConfig?.applyPermission?.(nextBot, actualNewSid).catch(err => warn('omnimux-bots: applyPermission on handoff failed', err))
       }
       const extraDirs = bot.extraDirs ?? []
       if (extraDirs.length > 0 && bot.private !== true) {

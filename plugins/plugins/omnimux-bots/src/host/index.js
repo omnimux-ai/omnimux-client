@@ -9,7 +9,7 @@ import { createChatIndexService } from './chat-index.js'
 import { createContextRuntime } from './context-runtime.js'
 import { BOTS_SOURCE_KIND, deliverPrompt } from './delivery.js'
 import { installExtraFolders } from './extra-folders.js'
-import { dshHomeOf } from './folders.js'
+import { checkDirectoryOverlap, cleanWorkDir, dshHomeOf, realBeyond, within } from './folders.js'
 import { createGroupGoalsService } from './group-goals.js'
 import { createGroupTasksService } from './group-tasks.js'
 import { createGroupsService } from './groups.js'
@@ -86,13 +86,31 @@ async function mountRuntime(ctx, domain, options = {}) {
 
   const getDshHome = () => ctx.get?.('dshHome') ?? dshHomeOf(process.env.DSH_HOME)
   const getTeamDir = () => {
-    for (const bot of Object.values(state.bots ?? {})) {
+    if (options?.teamDir) return options.teamDir
+    const bots = Object.values(state.bots ?? {})
+    const mainIds = Array.isArray(state.mainBotIds) ? state.mainBotIds : []
+    const orderedBots = [
+      ...mainIds.map(id => state.bots?.[id]).filter(Boolean),
+      ...bots,
+    ]
+    for (const bot of orderedBots) {
       if (bot.private === true) continue
       if (bot.workspaceId) {
         const ws = ctx.workspaceRegistry?.get?.(bot.workspaceId)
         if (ws?.path) return ws.path
       }
       if (bot.workDir) return bot.workDir
+    }
+    const namedDefault = ctx.workspaceRegistry?.get?.('ws-team')
+      ?? ctx.workspaceRegistry?.get?.('ws-1')
+      ?? ctx.workspaceRegistry?.get?.('default')
+    if (namedDefault?.path) return namedDefault.path
+    const listed = typeof ctx.workspaceRegistry?.list === 'function'
+      ? ctx.workspaceRegistry.list()
+      : undefined
+    if (Array.isArray(listed) && listed.length > 0) {
+      const preferred = listed.find(w => w?.isDefault === true || w?.id === 'ws-team' || w?.id === 'ws-1' || w?.id === 'default')
+      return (preferred ?? listed.at(-1))?.path
     }
     return undefined
   }
@@ -867,11 +885,12 @@ async function mountRuntime(ctx, domain, options = {}) {
 
   async function provision(input, key, operation, fingerprint, signal) {
     const bot = input.action === 'createBot' ? undefined : findBot(state, input.botId)
-    const workspaceId = bot?.workspaceId ?? input.workspaceId
-    const explicitCwd = typeof input.workDir === 'string' && input.workDir.trim() !== ''
-      ? input.workDir.trim()
-      : bot?.workDir
+    const workspaceId = bot?.private === true ? undefined : (bot?.workspaceId ?? input.workspaceId)
     const task = input.action === 'nextPart' ? findTask(bot, input.taskId) : undefined
+    let explicitCwd = typeof input.workDir === 'string' && input.workDir.trim() !== ''
+      ? input.workDir.trim()
+      : (task?.workDir ?? bot?.workDir)
+    let taskExplicitWorkDir
     if (task) {
       currentSession(state, bot, taskAddress(task.id), input.expectedSessionId)
       const live = ctx.agents.get(task.sessionId)
@@ -889,9 +908,72 @@ async function mountRuntime(ctx, domain, options = {}) {
       return out
     }
 
+    if (input.action === 'createTask' && (!operation || operation.stage === 'provisioning')) {
+      const teamDir = getTeamDir()
+      const dataRoots = getDataRoots()
+      if (bot?.private === true) {
+        if (!bot.workDir) {
+          throw new BotError('forbidden', 'Private Bots require a dedicated working folder.')
+        }
+        const canonicalBotDir = await realBeyond(bot.workDir)
+        if (typeof input.workDir === 'string' && input.workDir.trim() !== '') {
+          const cleaned = await cleanWorkDir(input.workDir, { teamDir, dataRoots, requireExists: false })
+          const candidate = cleaned ?? (teamDir ? await realBeyond(teamDir) : await realBeyond(input.workDir.trim()))
+          if (!within(candidate, canonicalBotDir)) {
+            throw new BotError('forbidden', `${bot.name} is a private Bot and its tasks must stay inside ${bot.workDir}.`)
+          }
+          await checkDirectoryOverlap({
+            dir: candidate,
+            isPrivate: true,
+            teamDir,
+            bots: state.bots,
+            rooms: state.rooms,
+            privateArchives: state.privateArchives,
+            excludeBotId: bot.id,
+            resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+          })
+          explicitCwd = candidate
+          taskExplicitWorkDir = candidate
+        } else {
+          explicitCwd = canonicalBotDir
+        }
+      } else if (typeof input.workDir === 'string' && input.workDir.trim() !== '') {
+        const cleaned = await cleanWorkDir(input.workDir, { teamDir, dataRoots, requireExists: false })
+        if (cleaned) {
+          await checkDirectoryOverlap({
+            dir: cleaned,
+            isPrivate: false,
+            teamDir,
+            bots: state.bots,
+            rooms: state.rooms,
+            privateArchives: state.privateArchives,
+            excludeBotId: bot.id,
+            resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+          })
+        }
+        explicitCwd = cleaned ?? teamDir
+        if (explicitCwd) taskExplicitWorkDir = explicitCwd
+      }
+    }
+
     if (!operation) {
+      let resolvedWs
       if (workspaceId !== undefined || !explicitCwd) {
-        await resolveWorkspace(ctx, workspaceId)
+        resolvedWs = await resolveWorkspace(ctx, workspaceId)
+      }
+      if (input.action === 'createBot') {
+        const candidateDir = explicitCwd ?? resolvedWs?.path
+        if (candidateDir) {
+          await checkDirectoryOverlap({
+            dir: candidateDir,
+            isPrivate: false,
+            teamDir: getTeamDir(),
+            bots: state.bots,
+            rooms: state.rooms,
+            privateArchives: state.privateArchives,
+            resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+          })
+        }
       }
       signal?.throwIfAborted()
       const botId = bot?.id ?? mint('bot')
@@ -905,6 +987,25 @@ async function mountRuntime(ctx, domain, options = {}) {
     }
     const { sessionId, botId, taskId, logicalAddress } = operation
     if (operation.stage === 'provisioning') {
+      if (input.action === 'createBot') {
+        const candidateDir = explicitCwd ?? (workspaceId !== undefined ? ctx.workspaceRegistry?.get?.(workspaceId)?.path : undefined)
+        if (candidateDir) {
+          try {
+            await checkDirectoryOverlap({
+              dir: candidateDir,
+              isPrivate: false,
+              teamDir: getTeamDir(),
+              bots: state.bots,
+              rooms: state.rooms,
+              privateArchives: state.privateArchives,
+              resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+            })
+          } catch (cause) {
+            if (cause?.code === 'conflict') await save(key, { ...operation, stage: 'invalidated' })
+            throw cause
+          }
+        }
+      }
       const title = input.name ?? input.title ?? task.title
       try {
         await provisionSession(ctx, {
@@ -921,7 +1022,14 @@ async function mountRuntime(ctx, domain, options = {}) {
         id: botId, name: input.name, workspaceId, sessionId, segments: [], tasks: [],
       }
       if (input.action === 'createTask') {
-        nextBot.tasks.push({ id: taskId, title: input.title, sessionId, segments: [], status: 'waiting_work' })
+        nextBot.tasks.push({
+          id: taskId,
+          title: input.title,
+          sessionId,
+          segments: [],
+          status: 'waiting_work',
+          ...(taskExplicitWorkDir !== undefined ? { workDir: taskExplicitWorkDir } : {}),
+        })
       }
       operation = { ...operation, stage: input.brief === undefined ? 'complete' : 'ready' }
       if (task) {
@@ -936,10 +1044,22 @@ async function mountRuntime(ctx, domain, options = {}) {
           : {}
         await save(key, operation, { ...state.bots, [botId]: nextBot }, extraState)
       }
+      if (nextBot.private === true || nextBot.permission) {
+        await runtimeConfig.applyPermission(nextBot, sessionId)
+          .catch(err => ctx.logger?.warn?.('omnimux-bots: applyPermission on provision failed', err))
+        if (nextBot.private === true) {
+          await privacy.enforceNonNeverPolicy(sessionId)
+            .catch(err => ctx.logger?.warn?.('omnimux-bots: enforceNonNeverPolicy on provision failed', err))
+        }
+      }
     }
     if (operation.stage === 'complete') return receipt(operation)
     if (operation.stage === 'ready') {
       currentSession(state, findBot(state, botId), logicalAddress, sessionId)
+      if (findBot(state, botId)?.private === true) {
+        await privacy.enforceNonNeverPolicy(sessionId)
+          .catch(err => ctx.logger?.warn?.('omnimux-bots: enforceNonNeverPolicy before brief failed', err))
+      }
     }
     return post(key, operation, input.brief)
   }

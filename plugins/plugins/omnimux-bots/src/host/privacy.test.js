@@ -161,6 +161,7 @@ function makeRuntimeHarness(t, opts = {}) {
   }
 
   const wsTeam = { id: 'ws-team', path: teamDir, status: async () => 'ok' }
+  const extraWorkspaces = opts.extraWorkspaces ?? new Map()
   const ctx = {
     get(name) {
       if (name === 'dshHome') return dshHome
@@ -207,7 +208,7 @@ function makeRuntimeHarness(t, opts = {}) {
       },
     },
     workspaceRegistry: {
-      get: id => (id === 'ws-team' ? wsTeam : undefined),
+      get: id => (id === 'ws-team' ? wsTeam : extraWorkspaces.get(id)),
       async archiveSession() {},
     },
     sessions: {
@@ -878,4 +879,380 @@ test('privateArchives retains workDir files and sessionIds on delete until expli
   })
   const reusedBot = runtime.snapshot().bots.find(b => b.id === reused.botId)
   assert.equal(reusedBot?.workDir, await realBeyond(privDir))
+})
+
+test('BUG1A & BUG1B: v1 createBot enforces directory overlap and empty-team ws-team cannot be seized by private Bot', async t => {
+  const privDir = makeTempDir('omx-priv-ws-')
+  t.after(() => rmSync(privDir, { recursive: true, force: true }))
+  const extraWorkspaces = new Map([
+    ['ws-priv', { id: 'ws-priv', path: privDir, status: async () => 'ok' }],
+  ])
+  const h = makeRuntimeHarness(t, { extraWorkspaces })
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  // BUG1B: When state.bots is empty, a private Bot CANNOT claim ws-team or teamDir
+  await assert.rejects(
+    () => runtime.run({
+      action: 'createBot',
+      requestId: 'req-bug1b-team-ws',
+      name: 'PrivFirstTeam',
+      workspaceId: 'ws-team',
+      private: true,
+    }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => runtime.run({
+      action: 'createBot',
+      requestId: 'req-bug1b-team-dir',
+      name: 'PrivFirstDir',
+      workDir: h.teamDir,
+      private: true,
+    }),
+    { code: 'forbidden' },
+  )
+
+  // Distinct workspace ws-priv succeeds for first private Bot
+  const privBot = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-bug1b-priv-ok',
+    name: 'PrivDistinct',
+    workspaceId: 'ws-priv',
+    private: true,
+  })
+  assert.equal(runtime.snapshot().bots.find(b => b.id === privBot.botId)?.workDir, await realBeyond(privDir))
+
+  // BUG1A: v1 createBot (no v2 fields) on ws-priv MUST reject with conflict against active private Bot
+  await assert.rejects(
+    () => runtime.run({
+      action: 'createBot',
+      requestId: 'req-bug1a-v1-active',
+      name: 'V1Intruder',
+      workspaceId: 'ws-priv',
+    }),
+    { code: 'conflict' },
+  )
+
+  // Subsequent Main Bot on ws-team succeeds with disjoint cwd
+  const mainBot = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-bug1b-main-ok',
+    name: 'MainTeam',
+    workspaceId: 'ws-team',
+  })
+  assert.notEqual(
+    await realBeyond(h.liveSessions.get(mainBot.sessionId)?.header?.cwd),
+    await realBeyond(h.liveSessions.get(privBot.sessionId)?.header?.cwd),
+  )
+
+  // Delete private Bot -> privateArchives still blocks v1 createBot on ws-priv until confirmed release
+  await runtime.run({ action: 'deleteBot', requestId: 'req-bug1a-del', botId: privBot.botId })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await assert.rejects(
+    () => runtime.run({
+      action: 'createBot',
+      requestId: 'req-bug1a-v1-archive',
+      name: 'V1ArchiveIntruder',
+      workspaceId: 'ws-priv',
+    }),
+    { code: 'conflict' },
+  )
+
+  await runtime.privacy.releaseArchive(privBot.botId, { confirmed: true })
+  const reclaimed = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-bug1a-v1-reclaimed',
+    name: 'V1Reclaimed',
+    workspaceId: 'ws-priv',
+  })
+  assert.ok(reclaimed.botId)
+})
+
+test('BUG2: runtime.run createTask & nextPart and bot-tasks startTask force ask on real DSH ApprovalService(never)', async t => {
+  const rootDir = makeTempDir('omx-bug2-real-')
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh-home')
+  const teamDir = join(rootDir, 'team-ws')
+  const privDir = join(rootDir, 'priv-ws')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(privDir, { recursive: true })
+
+  const dshRoot = new Context()
+  const projFiber = dshRoot.plugin(SessionProjectionRegistry)
+  const approvalFiber = dshRoot.plugin(ApprovalService, { policy: 'never' })
+  await projFiber
+  await approvalFiber
+  t.after(async () => {
+    await approvalFiber.dispose()
+    await projFiber.dispose()
+  })
+
+  let approvalCardSeen = false
+  let runtimeRef
+  const subscribeApproval = (evt) => {
+    if (evt?.type === 'approval' && evt?.payload?.action === 'opened' && evt?.payload?.approval?.id) {
+      approvalCardSeen = true
+      queueMicrotask(() => {
+        runtimeRef?.approvals?.resolveApproval?.(evt.payload.approval.id, 'allowed-once')
+      })
+    }
+  }
+
+  let savedState
+  const liveSessions = new Map()
+  const persistedSessions = new Map()
+  const agents = new Map()
+  const sandboxModes = new Map()
+  const presetDefs = {
+    'workspace-write': { sandbox: 'workspace-write', approval: 'ask' },
+    'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
+  }
+  const makeSessionAndAgent = (sessionId, cwd) => {
+    const events = []
+    const session = {
+      id: sessionId,
+      header: { id: sessionId, cwd, isSeeded: false },
+      inheritedEventCount: 0,
+      events,
+      get seq() { return events.length },
+      eventAt: idx => events[idx],
+      append(type, data) {
+        const event = { seq: events.length, type, data }
+        events.push(event)
+        dshRoot.emit('session/event', session, event)
+      },
+      snapshotEvents: (start = 0, end = events.length) => events.slice(start, end),
+      snapshot: () => ({ header: session.header, events: [...events] }),
+    }
+    liveSessions.set(sessionId, session)
+    const agent = {
+      id: sessionId,
+      session,
+      status: 'idle',
+      inbox: { nextTurn: [], nextStep: [] },
+      injected: [],
+      inject(msg) { this.injected.push(msg) },
+      ctx: {
+        systemPrompt: { section: () => () => {} },
+        tools: { register: () => () => {} },
+      },
+    }
+    agents.set(sessionId, agent)
+    sandboxModes.set(sessionId, 'danger-full-access')
+    dshRoot.emit('agent/created', { agent })
+    return { session, agent }
+  }
+
+  const hostCtx = {
+    get(name) {
+      if (name === 'dshHome') return dshHome
+      if (name === 'approval') return dshRoot.approval
+      if (name === 'permissionPresets') {
+        return {
+          names: Object.keys(presetDefs),
+          defaultPreset: 'danger-full-access',
+          catalog: () => ({
+            defaultPreset: 'danger-full-access',
+            options: Object.entries(presetDefs).map(([value, spec]) => ({ value, ...spec })),
+          }),
+          resolve: name => presetDefs[name],
+          current: s => (sandboxModes.get(s.id) === 'danger-full-access' ? 'danger-full-access' : 'workspace-write'),
+          set(s, name) {
+            const spec = presetDefs[name]
+            sandboxModes.set(s.id, spec.sandbox)
+            setApprovalPolicy(s, spec.approval)
+          },
+        }
+      }
+      if (name === 'sandboxPolicy') {
+        return {
+          modeOf: s => sandboxModes.get(s.id) ?? 'danger-full-access',
+          setMode: (s, m) => { sandboxModes.set(s.id, m) },
+        }
+      }
+      return undefined
+    },
+    logger: { warn() {} },
+    tools: { register: () => () => {} },
+    on: (ev, fn, opts) => dshRoot.on(ev, fn, opts),
+    agents: { get: id => agents.get(id), list: () => [...agents.values()] },
+    storageDomain: {
+      async open(spec) {
+        return {
+          global: {
+            get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
+            async set(next) { savedState = spec.global.schema.parse(structuredClone(next)) },
+          },
+          async close() {},
+        }
+      },
+    },
+    workspaceRegistry: {
+      get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined),
+      async archiveSession() {},
+    },
+    sessions: {
+      get: id => liveSessions.get(id),
+      async flush(session) {
+        if (session?.header?.id) {
+          persistedSessions.set(session.header.id, {
+            header: structuredClone(session.header),
+            events: structuredClone(session.events ?? []),
+          })
+        }
+        return true
+      },
+    },
+    sessionQuery: {
+      async observeSession(id) {
+        const s = liveSessions.get(id) ?? persistedSessions.get(id)
+        if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+        return {
+          ...structuredClone(s),
+          inheritedEventCount: 0,
+          projections: { values: { inbox: { 'next-turn': [], 'next-step': [] } } },
+          [Symbol.dispose]() {},
+        }
+      },
+    },
+    sessionController: {
+      async create({ sessionId, cwd }) {
+        makeSessionAndAgent(sessionId, cwd)
+        return { sessionId }
+      },
+      async resolveAgent(id) { return { agent: agents.get(id) } },
+      async rename() {},
+      async cancel() {},
+      async prompt() { return { accepted: true } },
+    },
+    systemPrompt: { section: () => () => {} },
+    clientModules: { graph: () => ({ release: { version: '0.2.3-alpha.2', commit: '4b399c39a6d1479cd84ca591b4d7c88e24d38a96' } }) },
+  }
+
+  const runtime = await createBotRuntime(hostCtx)
+  runtimeRef = runtime
+  const unsubApproval = runtime.subscribe(subscribeApproval)
+  t.after(() => unsubApproval())
+  t.after(() => runtime.close())
+
+  const privBot = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-bug2-priv',
+    name: 'VaultReal',
+    workDir: privDir,
+    private: true,
+  })
+  assert.equal(dshRoot.approval.effectivePolicy(liveSessions.get(privBot.sessionId)), 'ask')
+
+  // 1. runtime.run({ action: 'createTask' }) MUST yield effectivePolicy === 'ask' immediately on resolve
+  const createdTask = await runtime.run({
+    action: 'createTask',
+    requestId: 'req-bug2-task',
+    botId: privBot.botId,
+    title: 'RealApprovalTask',
+  })
+  const taskSess = liveSessions.get(createdTask.sessionId)
+  const taskAgent = agents.get(createdTask.sessionId)
+  assert.equal(dshRoot.approval.effectivePolicy(taskSess), 'ask')
+  taskSess.append('turn/start', {})
+  approvalCardSeen = false
+  assert.equal(
+    await dshRoot.approval.request({ agent: taskAgent, toolName: 'bash', reason: 'pre-tool check' }),
+    'allowed-once',
+  )
+  assert.equal(approvalCardSeen, true)
+
+  // 2. runtime.run({ action: 'nextPart' }) MUST also yield effectivePolicy === 'ask' immediately on resolve
+  const rotated = await runtime.run({
+    action: 'nextPart',
+    requestId: 'req-bug2-nextpart',
+    botId: privBot.botId,
+    taskId: createdTask.taskId,
+    expectedSessionId: createdTask.sessionId,
+  })
+  const nextSess = liveSessions.get(rotated.sessionId)
+  const nextAgent = agents.get(rotated.sessionId)
+  assert.equal(dshRoot.approval.effectivePolicy(nextSess), 'ask')
+  nextSess.append('turn/start', {})
+  approvalCardSeen = false
+  assert.equal(
+    await dshRoot.approval.request({ agent: nextAgent, toolName: 'bash', reason: 'pre-tool check' }),
+    'allowed-once',
+  )
+  assert.equal(approvalCardSeen, true)
+
+  // 3. bot-tasks startTask on a private Bot without explicit bot.permission ALSO yields effectivePolicy === 'ask'
+  const started = await runtime.botTasks.startTask(privBot.sessionId, {
+    title: 'BotTasksStart',
+    brief: 'Run inside private vault',
+  })
+  const startedSess = liveSessions.get(started.sessionId)
+  assert.equal(dshRoot.approval.effectivePolicy(startedSess), 'ask')
+})
+
+test('Bug 3: runtime.run createTask constrains private Bot workDir inside bot.workDir', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const privDir = join(h.root, 'priv-task-root')
+  const privSub = join(privDir, 'sub-task')
+  const outsideDir = join(h.root, 'outside-dir')
+  const escapeLink = join(privDir, 'escape-link')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(privSub, { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  symlinkSync(h.teamDir, escapeLink)
+
+  const privBot = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-bug3-priv',
+    name: 'VaultTask',
+    workDir: privDir,
+    private: true,
+  })
+
+  // Escaping to teamDir, outsideDir, or symlink pointing to teamDir MUST reject with forbidden
+  await assert.rejects(
+    () => runtime.run({
+      action: 'createTask',
+      requestId: 'req-bug3-escape-team',
+      botId: privBot.botId,
+      title: 'EscapeTeam',
+      workDir: h.teamDir,
+    }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => runtime.run({
+      action: 'createTask',
+      requestId: 'req-bug3-escape-out',
+      botId: privBot.botId,
+      title: 'EscapeOut',
+      workDir: outsideDir,
+    }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => runtime.run({
+      action: 'createTask',
+      requestId: 'req-bug3-escape-sym',
+      botId: privBot.botId,
+      title: 'EscapeSymlink',
+      workDir: escapeLink,
+    }),
+    { code: 'forbidden' },
+  )
+
+  // Valid subpath inside privBot.workDir succeeds with canonical cwd inside privBot.workDir
+  const validTask = await runtime.run({
+    action: 'createTask',
+    requestId: 'req-bug3-valid-sub',
+    botId: privBot.botId,
+    title: 'ValidSubTask',
+    workDir: privSub,
+  })
+  assert.equal(h.liveSessions.get(validTask.sessionId)?.header?.cwd, await realBeyond(privSub))
 })

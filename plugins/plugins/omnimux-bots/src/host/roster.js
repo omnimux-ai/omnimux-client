@@ -227,10 +227,11 @@ export function createRosterService(ctx, {
 
       const botId = mintId('bot')
       const sessionId = mintId('session-bot')
+      const sessionCwd = finalWorkDir ?? (!isPrivate && input.workspaceId === undefined ? getTeamDir?.() : undefined)
       await provisionSession(ctx, {
         sessionId,
         ...(isPrivate && cleanedWorkDir ? {} : { workspaceId: input.workspaceId }),
-        cwd: finalWorkDir,
+        cwd: sessionCwd,
         title: cleanName,
         agentPreset: presetId,
       })
