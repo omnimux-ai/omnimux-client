@@ -783,7 +783,7 @@ export function GroupFormModal({
   const [members, setMembers] = useState(defaultSelected)
   const [admin, setAdmin] = useState(isEdit ? (room.admin ?? '') : (defaultSelected[0] ?? ''))
   const [replyMode, setReplyMode] = useState(isEdit ? (room.mode ?? 'everyone') : 'everyone')
-  const [permission, setPermission] = useState(isEdit ? (room.permission ?? '') : '')
+  const [permission, setPermission] = useState(isEdit && room.permission && room.permission !== 'default' ? room.permission : '')
   const [workspaceChoice, setWorkspaceChoice] = useState(
     !isEdit ? (normalizeWorkspaces(workspaces)[0]?.value ?? '__custom__') : '__custom__',
   )

@@ -838,6 +838,11 @@ export async function runBotsM3ParityFlow(
 
   await drawer.locator('[role="tab"]', { hasText: /^(?:成员与设置|Settings)/u }).click()
   await drawer.locator('.omx-room-goal-card', { hasText: 'M3_GOAL_TITLE' }).waitFor({ state: 'visible', timeout: 10_000 })
+  const permSelect = drawer.locator('[aria-label="权限预设"], [aria-label="Permission preset"]').first()
+  await permSelect.waitFor({ state: 'visible', timeout: 10_000 })
+  const permLabel = (await permSelect.innerText()).trim()
+  assert.match(permLabel, /(?:跟随默认权限|Follow default)/u, `GroupDrawer permission preset must render localized default label, got: ${permLabel}`)
+  assert.equal(/\bdefault\b/i.test(permLabel), false, `GroupDrawer permission preset must not render raw "default": ${permLabel}`)
 
   // Tasks tab: verify board task & add UI note
   await drawer.locator('[role="tab"]', { hasText: /^(?:群任务板|Tasks)/u }).click()
@@ -892,6 +897,7 @@ export async function runBotsM3ParityFlow(
   await session.page.locator('.omx-groups-tree .omx-bot-session', { hasText: tempGroupName }).waitFor({ state: 'visible', timeout: 15_000 })
 
   await clickBotRow(session.page, /(?:主助理|Coordinator)/u)
+  await waitForResponseText(session.page, 'M3_MAIN_GOAL_OUTCOME_ACK', 25_000)
   await sendComposerPrompt(session.page, 'M3_DELETE_AND_READ_TEST')
 
   const delTurn2 = await gateway.waitForChatRequest(
@@ -1063,20 +1069,63 @@ export async function runBotsM3ParityFlow(
   await narrowMention.waitFor({ state: 'visible', timeout: 10_000 })
   const narrowMentionGeom = await narrowMention.evaluate(el => {
     const rect = el.getBoundingClientRect()
+    const box = (node: Element | null) => {
+      if (!(node instanceof HTMLElement)) return null
+      const r = node.getBoundingClientRect()
+      return { left: r.left, right: r.right, width: r.width, height: r.height }
+    }
+    const msgs = Array.from(document.querySelectorAll('.omx-room-msg'))
+    const sendBtn = Array.from(document.querySelectorAll('.omx-room-compose-actions button'))
+      .find(b => /^(?:发送|Send)$/u.test((b.textContent ?? '').trim())) ?? null
     return {
       left: rect.left,
       right: rect.right,
       scrollWidth: document.documentElement.scrollWidth,
       innerWidth: window.innerWidth,
+      stage: box(document.querySelector('.omx-room-stage')),
+      header: box(document.querySelector('.omx-room-header')),
+      headerTop: box(document.querySelector('.omx-room-header-top')),
+      goalPill: box(document.querySelector('.omx-room-goal-pill')),
+      noticeBar: box(document.querySelector('.omx-room-notice-bar')),
+      strip: box(document.querySelector('.omx-room-strip')),
+      firstMsg: box(msgs[0] ?? null),
+      lastMsg: box(msgs.at(-1) ?? null),
+      composer: box(document.querySelector('.omx-room-composer')),
+      textarea: box(document.querySelector('.omx-room-textarea')),
+      sendBtn: box(sendBtn),
     }
   })
   assert.ok(narrowMentionGeom.left >= 0 && narrowMentionGeom.right <= 390, `Narrow mention popover clipped: ${JSON.stringify(narrowMentionGeom)}`)
   assert.ok(narrowMentionGeom.scrollWidth <= 390, `Narrow 390px overflow: ${JSON.stringify(narrowMentionGeom)}`)
+  for (const key of ['stage', 'header', 'headerTop', 'strip', 'firstMsg', 'lastMsg', 'composer', 'textarea', 'sendBtn'] as const) {
+    const geom = narrowMentionGeom[key]
+    assert.ok(geom && geom.width > 0, `Expected visible 390px geometry for ${key}: ${JSON.stringify(narrowMentionGeom)}`)
+    assert.ok(
+      geom.left >= 0 && geom.right <= narrowMentionGeom.innerWidth,
+      `390px horizontal overflow/clipping on ${key}: ${JSON.stringify(geom)} (innerWidth=${narrowMentionGeom.innerWidth})`,
+    )
+  }
+  if (narrowMentionGeom.goalPill && narrowMentionGeom.goalPill.width > 0) {
+    assert.ok(
+      narrowMentionGeom.goalPill.left >= 0 && narrowMentionGeom.goalPill.right <= narrowMentionGeom.innerWidth,
+      `390px goalPill overflow/clipping: ${JSON.stringify(narrowMentionGeom.goalPill)}`,
+    )
+  }
+  if (narrowMentionGeom.noticeBar && narrowMentionGeom.noticeBar.width > 0 && narrowMentionGeom.stage) {
+    assert.ok(
+      narrowMentionGeom.noticeBar.left >= 0 && narrowMentionGeom.noticeBar.right <= narrowMentionGeom.innerWidth,
+      `390px noticeBar overflow/clipping: ${JSON.stringify(narrowMentionGeom.noticeBar)}`,
+    )
+    assert.ok(
+      narrowMentionGeom.noticeBar.left - narrowMentionGeom.stage.left <= 24,
+      `noticeBar must not be indented by frame leading clearance: ${JSON.stringify({ noticeBar: narrowMentionGeom.noticeBar, stage: narrowMentionGeom.stage })}`,
+    )
+  }
   await recordStep(
     'AC-7',
     'room-mention-narrow-390',
-    'Inspect portaled .omx-mention-popover at 390x844 narrow viewport (dark theme)',
-    `Popover clamped to ${narrowMentionGeom.left}..${narrowMentionGeom.right}px, scrollWidth=${narrowMentionGeom.scrollWidth}`,
+    'Inspect GroupChatView + portaled .omx-mention-popover at 390x844 narrow viewport (dark theme)',
+    `Stage/header/composer/messages/sendBtn all within 0..${narrowMentionGeom.innerWidth}px; popover ${narrowMentionGeom.left}..${narrowMentionGeom.right}px`,
   )
   await session.page.keyboard.press('Escape')
   await narrowMention.waitFor({ state: 'hidden', timeout: 5_000 })

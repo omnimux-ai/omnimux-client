@@ -495,7 +495,7 @@ export function GroupChatView({
               className="omx-room-goal-pill"
               onClick={handleOpenGoal}
             >
-              <span>{`${t('goalLabel')} ${goal.title || ''}`.trim()}</span>
+              <span className="omx-room-goal-pill-title">{`${t('goalLabel')} ${goal.title || ''}`.trim()}</span>
               {goal.stages?.length > 0 && (
                 <Badge size="sm" variant="brand">
                   {`${Math.min(Math.max((Number.isFinite(goal.current) ? goal.current : 0) + 1, 1), goal.stages.length)}/${goal.stages.length}`}

@@ -116,7 +116,7 @@ export function GroupDrawer({
     setMembers([...(room.members ?? [])])
     setAdmin(room.admin ?? '')
     setReplyMode(room.mode ?? 'everyone')
-    setPermission(room.permission ?? '')
+    setPermission(room.permission && room.permission !== 'default' ? room.permission : '')
     setWorkDir(room.workDir ?? '')
     setExtraDirs([...(room.extraDirs ?? [])])
     setSectionId(room.sectionId ?? '')

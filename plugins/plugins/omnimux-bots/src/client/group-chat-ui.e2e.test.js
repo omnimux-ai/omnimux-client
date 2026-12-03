@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -1027,4 +1028,138 @@ test('GroupChatView and GroupDrawer guard undefined goal.current without renderi
   assert.equal(stage.textContent.includes('NaN'), false, 'GroupChatView and GroupDrawer must not render NaN when goal.current is undefined')
   assert.match(stage.textContent, /1\/2/)
   assert.match(stage.textContent, /第 1\/2 阶段/)
+})
+
+test('GroupDrawer and GroupFormModal normalize room.permission "default" to permissionDefault label and GroupChatView CSS constrains 390px narrow layout', async t => {
+  const defaultPermSnapshot = {
+    revision: 1,
+    bots: [
+      { id: 'bot-main', name: '主编', role: 'Lead', color: 'green', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] },
+      { id: 'bot-visual', name: '视觉编辑', role: 'Visual', color: 'blue', sessionId: 's-visual', workDir: '/projects/launch', segments: [], tasks: [] },
+    ],
+    mainBotIds: ['bot-main'],
+    sections: [],
+    rooms: [
+      {
+        id: 'room-1',
+        name: '窄屏权限测试群',
+        members: ['bot-main', 'bot-visual'],
+        admin: 'bot-main',
+        mode: 'everyone',
+        notice: '测试长公告不会在 390px 窄屏下被左侧窗体安全区缩进或横向溢出',
+        permission: 'default',
+        seq: 1,
+        tasks: {},
+        todos: [],
+        goal: {
+          id: 'goal-narrow',
+          title: 'M3_VERY_LONG_GOAL_TITLE_FOR_390PX_ELLIPSIS',
+          status: 'active',
+          current: 0,
+          stages: [{ id: 's1', title: 'S1', status: 'active', tasks: [] }],
+        },
+      },
+    ],
+    roomRows: [
+      { id: 'room-1', name: '窄屏权限测试群', memberCount: 2, members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 1, activeSpeakers: [] },
+    ],
+    privateArchives: [],
+    prefs: {},
+    ownedSessionIds: ['s-main', 's-visual'],
+    blockedSessionIds: [],
+    readOnly: false,
+    tasks: [],
+    works: [],
+    pausedWorks: [],
+    waiting: {},
+    approvals: [],
+  }
+
+  const h = mountM3Harness(t, {
+    initialSnapshot: defaultPermSnapshot,
+    viewportWidth: 390,
+  })
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+  h.container.style.width = '338px'
+  h.container.style.setProperty('--dsh-frame-leading-clearance', '160px')
+
+  function NarrowApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(
+      'div',
+      { style: { width: '338px', '--dsh-frame-leading-clearance': '160px' } },
+      h.React.createElement(h.ui.GroupChatView, {
+        t: h.translate,
+        useBots: sel => sel(snap),
+        hooks: { bots: h.client, panelInfo: h.panelBridge },
+        botsClient: h.client,
+        readCatalogs: h.client.readCatalogs,
+        closeRoom: h.closeRoom,
+      }),
+    )
+  }
+
+  await h.act(async () => { h.root.render(h.React.createElement(NarrowApp)) })
+  await h.flush()
+
+  // Open GroupDrawer at 390px and verify permission preset displays localized "跟随默认权限", never raw "default"
+  const openDrawerBtn = h.container.querySelector('button[aria-label="展开群聊详情"]')
+  assert.ok(openDrawerBtn)
+  await h.act(async () => { openDrawerBtn.click() })
+  await h.flush()
+
+  const drawerSheet = h.dom.window.document.querySelector('.omx-room-drawer-sheet')
+  assert.ok(drawerSheet)
+  const permDropdown = drawerSheet.querySelector('[aria-label="权限预设"]')
+  assert.ok(permDropdown)
+  assert.match(permDropdown.textContent, /跟随默认权限/)
+  assert.equal(/\bdefault\b/i.test(permDropdown.textContent), false)
+
+  // Save settings without changing permission -> still sends permission: null
+  const saveBtn = [...drawerSheet.querySelectorAll('button')].find(b => b.textContent.trim() === '保存')
+  assert.ok(saveBtn)
+  await h.act(async () => { saveBtn.click() })
+  await h.flush()
+  const patchReq = h.requests.find(r => r.path === '/omnimux/bots/groups/room-1' && r.method === 'PATCH')
+  assert.ok(patchReq)
+  assert.equal(patchReq.body.permission, null)
+
+  // GroupFormModal edit mode also normalizes room.permission === 'default'
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.ui.GroupFormModal, {
+      open: true,
+      mode: 'edit',
+      room: defaultPermSnapshot.rooms[0],
+      bots: defaultPermSnapshot.bots,
+      sections: [],
+      readCatalogs: h.client.readCatalogs,
+      updateGroup: h.client.updateGroup,
+      t: h.translate,
+      onClose: () => {},
+      onSaved: () => {},
+    }))
+  })
+  await h.flush()
+  const modalDialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.ok(modalDialog)
+  const modalPerm = modalDialog.querySelector('[aria-label="权限预设"]')
+  assert.ok(modalPerm)
+  assert.match(modalPerm.textContent, /跟随默认权限/)
+  assert.equal(/\bdefault\b/i.test(modalPerm.textContent), false)
+
+  // Verify styles.css enforces minmax(0, 1fr), scopes --dsh-frame-leading-clearance to .omx-room-header-top, and allows .omx-room-goal-pill to shrink/truncate
+  const stylesCss = readFileSync(join(here, 'styles.css'), 'utf8')
+  const headerRule = /\.omx-room-header\s*\{([^}]+)\}/.exec(stylesCss)?.[1] ?? ''
+  const headerTopRule = /\.omx-room-header-top\s*\{([^}]+)\}/.exec(stylesCss)?.[1] ?? ''
+  const goalPillRule = /\.omx-room-header\s+\.omx-room-goal-pill\s*\{([^}]+)\}/.exec(stylesCss)?.[1] ?? ''
+  assert.match(headerRule, /grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+  assert.equal(headerRule.includes('--dsh-frame-leading-clearance'), false, '--dsh-frame-leading-clearance must NOT indent .omx-room-header directly')
+  assert.match(headerTopRule, /--dsh-frame-leading-clearance/)
+  assert.match(goalPillRule, /flex:\s*0\s+1\s+auto/)
+  assert.match(goalPillRule, /min-width:\s*0/)
+  assert.match(goalPillRule, /max-width:\s*100%/)
+  assert.match(goalPillRule, /overflow:\s*hidden/)
+  assert.match(stylesCss, /\.omx-room-composer\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s)
+  assert.match(stylesCss, /\.omx-room-msg\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s)
 })
