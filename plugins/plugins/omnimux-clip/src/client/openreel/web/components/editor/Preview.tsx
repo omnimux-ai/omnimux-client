@@ -153,6 +153,9 @@ import { captureNativeVideoFrame, decodeFrameWithWebCodecs } from "./preview/vid
 import { cacheProjectPreview } from "../../services/project-preview-cache";
 import { seekVideoFrame, waitForVideoMetadata } from "./preview/native-video-ready";
 import { ScrubFrameCache, blobIdentity, scrubCacheSize, scrubFrameKey } from "./preview/scrub-frame-cache";
+import { PersistentScrubCache, scrubMediaIdentity } from "./preview/persistent-scrub-cache";
+import { IndexedDbChunkStore, MemoryChunkStore } from "../../../core/render-cache/chunk-store";
+import { sharedPlaybackGate } from "../../../core/playback/playback-gate";
 import { getSeekAnchorService } from "./preview/seek-anchor-service";
 import { createScrubVideoReleaser } from "./preview/scrub-video-release";
 import { createBitmapCache, followBitmapBudget, type PreviewBitmapCache } from "./preview/bitmap-cache";
@@ -1192,6 +1195,14 @@ export const Preview: React.FC = () => {
   // Downscaled frames decoded while dragging the playhead; revisiting a frame
   // skips the ~100 ms long-GOP seek. 96 MB budget (~46 frames at 960x540).
   const scrubFrameCacheRef = useRef(new ScrubFrameCache(getMediaMemoryBudget().scrubFrameBytes));
+  const persistentScrubCacheRef = useRef<PersistentScrubCache | null>(null);
+  if (!persistentScrubCacheRef.current) {
+    persistentScrubCacheRef.current = new PersistentScrubCache({
+      memoryCache: scrubFrameCacheRef.current,
+      store: typeof indexedDB !== "undefined" ? new IndexedDbChunkStore("openreel-scrub-cache") : new MemoryChunkStore(),
+      gate: sharedPlaybackGate,
+    });
+  }
   useEffect(() => {
     const apply = (budget: MediaMemoryBudget): void => {
       scrubFrameCacheRef.current.setMaxBytes(budget.scrubFrameBytes);
@@ -1371,6 +1382,7 @@ export const Preview: React.FC = () => {
   useEffect(() => {
     pausedFrames.cancel();
     releaseScrubVideoElements();
+    persistentScrubCacheRef.current?.cancelWarming();
     scrubFrameCacheRef.current.clear();
     for (const entry of decoderCacheRef.current.values()) entry.input[Symbol.dispose]?.();
     decoderCacheRef.current.clear();
@@ -1780,6 +1792,8 @@ export const Preview: React.FC = () => {
       decoderCacheRef.current.clear();
 
       releaseScrubVideoElements();
+      persistentScrubCacheRef.current?.dispose();
+      persistentScrubCacheRef.current = null;
       scrubFrameCacheRef.current.clear();
 
       if (videoElementRef.current) {
@@ -2686,21 +2700,35 @@ export const Preview: React.FC = () => {
       decodeDebounceResolveRef.current = null;
 
       // While the playhead is being dragged, answer from the scrub cache when
-      // this exact source frame was already decoded.
+      // this exact source frame was already decoded (L1 memory or L2 IndexedDB).
       let scrubKey: string | null = null;
+      let scrubSourceTime = 0;
       if (useTimelineStore.getState().isScrubbing && !vidstab.hasStabilized(clip.id)) {
-        const sourceTime =
+        scrubSourceTime =
           (clip.inPoint || 0) +
           getSpeedEngine().getSourceTimeAtPlaybackTime(clip.id, time - clip.startTime);
         scrubKey = scrubFrameKey(
           blobIdentity(mediaBlob),
-          sourceTime,
+          scrubSourceTime,
           mediaItem.metadata?.frameRate || 30,
         );
         const hit = scrubFrameCacheRef.current.get(scrubKey);
         if (hit) {
           try {
             const copy = await createImageBitmap(hit);
+            if (isStaleRequest()) { copy.close(); return null; }
+            return copy;
+          } catch {
+            // Fall through to persistent L2 lookup or a real decode.
+          }
+        }
+        const persistentHit = await persistentScrubCacheRef.current?.getNearest(
+          scrubMediaIdentity(mediaItem),
+          scrubSourceTime,
+        );
+        if (persistentHit) {
+          try {
+            const copy = await createImageBitmap(persistentHit.frame);
             if (isStaleRequest()) { copy.close(); return null; }
             return copy;
           } catch {
@@ -2810,6 +2838,11 @@ export const Preview: React.FC = () => {
                   resizeQuality: "low",
                 });
                 scrubFrameCacheRef.current.set(scrubKey, small);
+                void persistentScrubCacheRef.current?.persistBucket(
+                  scrubMediaIdentity(mediaItem),
+                  scrubSourceTime,
+                  small,
+                ).catch(() => {});
               } catch {
                 // Caching is best-effort.
               }

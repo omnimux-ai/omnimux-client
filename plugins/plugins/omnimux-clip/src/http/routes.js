@@ -9,12 +9,13 @@ import { MAX_RECEIPT_BYTES } from '../live/snapshot.js'
 import { assertProjectId, ensureClipDirs, exportMp4Path } from '../paths.js'
 import { inspectStagedMedia, persistToClipVault } from '../media/clipVault.js'
 import { generateMediaContactSheet, validateContactSheetOptions } from '../media/contactSheet.js'
-import { createMediaIndexStore, indexMediaFile, searchProjectMedia, validateMediaIndexOptions } from '../media/mediaIndex.js'
+import { createMediaIndexStore, indexMediaFile, indexProjectMedia, searchProjectMedia, validateMediaIndexOptions } from '../media/mediaIndex.js'
 import { compactNoteProjection, createMediaNotesStore } from '../media/mediaNotes.js'
 import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from '../media/resolveToolMedia.js'
 import { mapResolverError, reconcileProjectMedia, resolveProjectMediaStream } from '../media/reconcile.js'
-import { isReferenceId } from '../timeline/nativeProjectFields.js'
+import { isReferenceId, mediaContentDigest } from '../timeline/nativeProjectFields.js'
 import { analyzeProjectTranscript } from '../timeline/analyzeTranscript.js'
+import { buildRoughCutPlan, buildTimelineImprovements, validateImproveOptions, validatePlanOptions } from '../timeline/autoPlanner.js'
 import { createProjectStore } from '../store/projectStore.js'
 import { listClipTemplates } from '../templates/catalog.js'
 import { builtinTemplateIds, createDefaultRecipeStore, runRecipeRead, runRecipeSave } from '../recipes/store.js'
@@ -38,6 +39,9 @@ const EXPORT_UPLOAD_PATH = /^\/exports\/([1-9]\d{0,15})\/upload$/
 const EXPORT_CANCEL_PATH = /^\/exports\/([1-9]\d{0,15})\/cancel$/
 const MEDIA_BYTES_PATH = /^\/projects\/([^/]+)\/media\/([^/]+)\/bytes$/
 const MEDIA_RECONCILE_PATH = /^\/projects\/([^/]+)\/media\/reconcile$/
+const PROJECT_MEDIA_INDEX_ALL_PATH = /^\/projects\/([^/]+)\/media\/index-all$/
+const PROJECT_PLAN_PATH = /^\/projects\/([^/]+)\/plan$/
+const PROJECT_IMPROVE_PATH = /^\/projects\/([^/]+)\/improve$/
 const MEDIA_NOTES_SHA_PATH = /^\/media\/notes\/([^/]+)$/
 const MEDIA_TRANSFER_PATH = /^\/media-transfer\/([A-Za-z0-9_-]{32,128})$/
 const LIVE_PATH = /^\/live\/(lease|renew|release|claim|receipt)$/
@@ -191,7 +195,7 @@ function objectBody(body) {
   return body
 }
 
-export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaIndex, mediaFfmpeg }) {
+export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaIndex, autoIndexer, mediaFfmpeg }) {
   ensureClipDirs(paths)
   store ??= createProjectStore({ paths, fs })
   const notesStore = mediaNotes ?? createMediaNotesStore({ paths })
@@ -245,7 +249,46 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
     const workflow = binding ? getWorkflow(binding, sessionId).workflow : undefined
     const envelope = store.save(id, project, { expectedRevision, revision, binding, backupCurrent })
     updateDraft(workflow, binding, envelope.revision)
+    if (autoIndexer && typeof autoIndexer.enqueue === 'function') {
+      const prevDigests = new Map()
+      for (const prevItem of previous?.project?.mediaLibrary?.items ?? []) {
+        if (prevItem && typeof prevItem.id === 'string' && prevItem.isPlaceholder !== true) {
+          prevDigests.set(prevItem.id, mediaContentDigest(prevItem))
+        }
+      }
+      for (const item of project?.mediaLibrary?.items ?? []) {
+        if (!item || typeof item.id !== 'string' || item.isPlaceholder === true || item.missing === true) continue
+        const digest = mediaContentDigest(item)
+        if (!digest) continue
+        if (!prevDigests.has(item.id) || prevDigests.get(item.id) !== digest) {
+          try {
+            autoIndexer.enqueue({
+              projectId: id,
+              mediaId: item.id,
+              sha256: digest,
+              displayName: item.name,
+              mimeType: item.sourceFile?.type,
+              sessionId,
+            })
+          } catch {
+            // Auto-indexing on save is best-effort and non-blocking.
+          }
+        }
+      }
+    }
     return envelope
+  }
+
+  function loadProjectForRoute(id, sessionId) {
+    const cleanId = assertProjectId(id)
+    const loaded = store.load(cleanId)
+    if (loaded.binding) {
+      if (!sessionId) {
+        throw new ClipDomainError('WINDOW_UNAUTHORIZED', 'An authenticated Clip window in the canvas conversation is required.')
+      }
+      resolveWorkflowBinding(getWorkflowClip?.(), loaded.binding, sessionId)
+    }
+    return loaded
   }
 
   function materializeProject(id, input, sessionId) {
@@ -718,13 +761,90 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
             throw ClipDomainError.invalidJson('limit must be an integer between 1 and 100.')
           }
         }
-        const loaded = store.load(id)
+        const sessionId = req.window?.getViewport()?.sessionId
+        const loaded = loadProjectForRoute(id, sessionId)
         return {
           status: 200,
           body: await searchProjectMedia({
             project: loaded.project,
             query: trimmed,
             ...(limit !== undefined ? { limit } : {}),
+            notesStore,
+            indexStore,
+          }),
+        }
+      }
+
+      const indexAllRoute = path.match(PROJECT_MEDIA_INDEX_ALL_PATH)
+      if (indexAllRoute && method === 'POST') {
+        const id = assertProjectId(decodeURIComponent(indexAllRoute[1]))
+        const sessionId = req.window?.getViewport()?.sessionId
+        const body = req.body === undefined ? {} : objectBody(req.body)
+        if (body.path !== undefined || body.sourceUrl !== undefined) {
+          throw ClipDomainError.pathDenied('HTTP project media indexing does not accept raw local paths or URLs.')
+        }
+        const loaded = loadProjectForRoute(id, sessionId)
+        return {
+          status: 200,
+          body: await indexProjectMedia({
+            project: loaded.project,
+            paths,
+            indexStore,
+            sceneThreshold: body.sceneThreshold,
+            maxSceneCuts: body.maxSceneCuts,
+            force: body.force === true,
+            ...(body.limit !== undefined ? { limit: body.limit } : {}),
+            signal: req.signal,
+            bin: mediaFfmpeg?.bin,
+            runChild: mediaFfmpeg?.runChild,
+            resolveMedia: (media) => resolveAuthorizedMediaFile(
+              { projectId: loaded.projectId, mediaId: media.id },
+              {
+                store,
+                paths,
+                sessionId,
+                getMediaResolver,
+                getWorkflowClip,
+                getAssetLibrary,
+                getMotionService: getMotion,
+                signal: req.signal,
+              },
+            ),
+          }),
+        }
+      }
+
+      const planRoute = path.match(PROJECT_PLAN_PATH)
+      if (planRoute && method === 'POST') {
+        const id = assertProjectId(decodeURIComponent(planRoute[1]))
+        const sessionId = req.window?.getViewport()?.sessionId
+        const body = req.body === undefined ? {} : objectBody(req.body)
+        const planOptions = validatePlanOptions(body)
+        const loaded = loadProjectForRoute(id, sessionId)
+        return {
+          status: 200,
+          body: await buildRoughCutPlan({
+            project: loaded.project,
+            ...planOptions,
+            notesStore,
+            indexStore,
+          }),
+        }
+      }
+
+      const improveRoute = path.match(PROJECT_IMPROVE_PATH)
+      if (improveRoute && method === 'POST') {
+        const id = assertProjectId(decodeURIComponent(improveRoute[1]))
+        const sessionId = req.window?.getViewport()?.sessionId
+        const body = req.body === undefined ? {} : objectBody(req.body)
+        const improveOptions = validateImproveOptions(body)
+        const loaded = loadProjectForRoute(id, sessionId)
+        return {
+          status: 200,
+          body: await buildTimelineImprovements({
+            project: loaded.project,
+            revision: loaded.revision,
+            ...improveOptions,
             notesStore,
             indexStore,
           }),
