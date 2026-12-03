@@ -4,6 +4,7 @@ import { useProjectStore } from '../openreel/web/stores/project-store'
 import { cloneProjectForEdit } from '../openreel/web/stores/project/clone-project-for-edit'
 import { useTimelineStore } from '../openreel/web/stores/timeline-store'
 import { useUIStore } from '../openreel/web/stores/ui-store'
+import { CLEARED_LOOP_RANGE, readLoopRange } from '../openreel/web/stores/project/range-history'
 import { readOnlyReason } from '../openreel/web/services/project-lock'
 import { loadEngineModules } from '../openreel/web/services/lazy-engines'
 import { calculateProjectDuration } from '../openreel/core/timeline/project-duration'
@@ -184,6 +185,36 @@ function assertDraftMatchesLiveState(
   }
 }
 
+function commitWithInOutSync(
+  state: ReturnType<typeof useProjectStore.getState>,
+  beforeProject: Project,
+  afterProject: Project,
+  description: string,
+) {
+  const inOutChanged = JSON.stringify(beforeProject.timeline.inOut) !== JSON.stringify(afterProject.timeline.inOut)
+  const beforeLoopRange = readLoopRange()
+  const afterLoopRange = inOutChanged
+    ? (afterProject.timeline.inOut
+      ? { loopStart: afterProject.timeline.inOut.inSec, loopEnd: afterProject.timeline.inOut.outSec, loopEnabled: true }
+      : CLEARED_LOOP_RANGE)
+    : undefined
+  const commit = state.commitEditSnapshot(
+    afterProject,
+    description,
+    afterLoopRange ? { loopRange: { before: beforeLoopRange, after: afterLoopRange } } : undefined,
+  )
+  if (!commit.success) throw new ClipDomainError(commit.error?.code === 'READ_ONLY' ? 'READ_ONLY' : 'invalid-json', commit.error?.message ?? 'OpenReel could not commit the edit')
+  if (inOutChanged) {
+    const timelineStore = useTimelineStore.getState()
+    if (afterProject.timeline.inOut) {
+      timelineStore.setLoopRange(afterProject.timeline.inOut.inSec, afterProject.timeline.inOut.outSec)
+    } else {
+      timelineStore.clearLoopRange()
+    }
+  }
+  return commit
+}
+
 /** Plan the entire batch off-store; the last synchronous step publishes one native history action. */
 export async function executeNativeEdit(args: unknown, options: NativeEditOptions) {
   const request = fields(args, 'clip_edit arguments')
@@ -226,16 +257,7 @@ export async function executeNativeEdit(args: unknown, options: NativeEditOption
     // the final ownership check so overlay synchronization stays synchronous.
     await loadEngineModules()
     const state = current()
-    const commit = state.commitEditSnapshot(draft.project, description)
-    if (!commit.success) throw new ClipDomainError(commit.error?.code === 'READ_ONLY' ? 'READ_ONLY' : 'invalid-json', commit.error?.message ?? 'OpenReel could not commit the edit')
-    if (JSON.stringify(previous.timeline.inOut) !== JSON.stringify(draft.project.timeline.inOut)) {
-      const timelineStore = useTimelineStore.getState()
-      if (draft.project.timeline.inOut) {
-        timelineStore.setLoopRange(draft.project.timeline.inOut.inSec, draft.project.timeline.inOut.outSec)
-      } else {
-        timelineStore.clearLoopRange()
-      }
-    }
+    const commit = commitWithInOutSync(state, previous, draft.project, description)
     return { ...result, undoStep: true, actionId: commit.actionId }
   }
 
@@ -297,6 +319,7 @@ export async function executeNativeEdit(args: unknown, options: NativeEditOption
     if (existing) {
       assertDraftMatchesLiveState(existing, owner, previous.id, currentRevision, currentRevisionEpoch)
     }
+    const expectedBatchCount = existing ? existing.stagedBatchCount : 0
     const baseProject = existing ? existing.baseProject : previous
     const workingBase = existing ? existing.workingProject : previous
     const effectiveDestructive = confirmDestructive || Boolean(existing?.confirmDestructive)
@@ -319,7 +342,7 @@ export async function executeNativeEdit(args: unknown, options: NativeEditOption
           action: 'stage',
           status: 'preview',
           baseRevision: existing ? existing.baseRevision : currentRevision,
-          stagedBatchCount: (existing ? existing.stagedBatchCount : 0) + 1,
+          stagedBatchCount: expectedBatchCount + 1,
           stagedOperationCount: (existing ? existing.stagedOperationCount : 0) + operations.length,
           netDiff,
         },
@@ -340,6 +363,7 @@ export async function executeNativeEdit(args: unknown, options: NativeEditOption
       operationCount: operations.length,
       description,
       confirmDestructive: effectiveDestructive,
+      expectedBatchCount,
     })
     return {
       projectId: previous.id,
@@ -366,6 +390,7 @@ export async function executeNativeEdit(args: unknown, options: NativeEditOption
   // draftOption.action === 'commit'
   const entry = liveShadowDrafts.get(draftOption.draftId!, { projectId: previous.id, sessionKey: 'live' })
   assertDraftMatchesLiveState(entry, owner, previous.id, currentRevision, currentRevisionEpoch)
+  const expectedBatchCountBeforeCommit = entry.stagedBatchCount
   const effectiveDestructive = confirmDestructive || entry.confirmDestructive
   let finalProject = cloneProjectForEdit(entry.workingProject)
   let results: Fields[] = []
@@ -406,6 +431,10 @@ export async function executeNativeEdit(args: unknown, options: NativeEditOption
   }
 
   if (netDiff.isNoop) {
+    const currentEntry = liveShadowDrafts.get(entry.draftId, { projectId: previous.id, sessionKey: 'live' })
+    if (currentEntry.stagedBatchCount !== expectedBatchCountBeforeCommit) {
+      throw ClipDomainError.revisionConflict(currentRevision, 'The shadow draft was modified concurrently before commit.', currentRevisionEpoch)
+    }
     liveShadowDrafts.discard(entry.draftId, { projectId: previous.id, sessionKey: 'live' })
     return {
       projectId: previous.id,
@@ -433,17 +462,12 @@ export async function executeNativeEdit(args: unknown, options: NativeEditOption
 
   await loadEngineModules()
   const state = current()
-  assertDraftMatchesLiveState(entry, state, state.getFullProject().id, currentRevision, currentRevisionEpoch)
-  const commit = state.commitEditSnapshot(finalProject, description)
-  if (!commit.success) throw new ClipDomainError(commit.error?.code === 'READ_ONLY' ? 'READ_ONLY' : 'invalid-json', commit.error?.message ?? 'OpenReel could not commit the edit')
-  if (JSON.stringify(entry.baseProject.timeline.inOut) !== JSON.stringify(finalProject.timeline.inOut)) {
-    const timelineStore = useTimelineStore.getState()
-    if (finalProject.timeline.inOut) {
-      timelineStore.setLoopRange(finalProject.timeline.inOut.inSec, finalProject.timeline.inOut.outSec)
-    } else {
-      timelineStore.clearLoopRange()
-    }
+  const latestEntry = liveShadowDrafts.get(entry.draftId, { projectId: previous.id, sessionKey: 'live' })
+  if (latestEntry.stagedBatchCount !== expectedBatchCountBeforeCommit) {
+    throw ClipDomainError.revisionConflict(currentRevision, 'The shadow draft was modified concurrently before commit.', currentRevisionEpoch)
   }
+  assertDraftMatchesLiveState(entry, state, state.getFullProject().id, currentRevision, currentRevisionEpoch)
+  const commit = commitWithInOutSync(state, entry.baseProject, finalProject, description)
   liveShadowDrafts.discard(entry.draftId, { projectId: previous.id, sessionKey: 'live' })
   return {
     projectId: previous.id,

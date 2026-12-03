@@ -711,7 +711,7 @@ export interface ProjectState {
 
   // Execute arbitrary action
   commitTimelineToolEdit: (plan: TimelineToolPlan, options?: TimelineToolCommitOptions) => ActionResult;
-  commitEditSnapshot: (next: Project, label: string) => ActionResult;
+  commitEditSnapshot: (next: Project, label: string, options?: { loopRange?: LoopRangeChange }) => ActionResult;
   executeAction: (action: Action) => Promise<ActionResult>;
 
   // Computed values
@@ -2827,7 +2827,7 @@ export const useProjectStore = create<ProjectState>()(
         }
       },
 
-      commitEditSnapshot: (next, label) => {
+      commitEditSnapshot: (next, label, options) => {
         const state = get();
         if (!state.hasOpenProject || next.id !== state.project.id) {
           return { success: false, error: { code: "INVALID_PARAMS", message: "The project changed before the edit completed." } };
@@ -2846,8 +2846,25 @@ export const useProjectStore = create<ProjectState>()(
         let project: Project;
         try {
           const snapshot = cloneEditSnapshot(editSnapshot(next));
-          action = { type: "project/applyEditSnapshot", id, timestamp, params: { snapshot, label } };
-          inverse = { type: action.type, id: `inverse-${id}`, timestamp, params: { snapshot: cloneEditSnapshot(editSnapshot(previous)) } };
+          action = {
+            type: "project/applyEditSnapshot",
+            id,
+            timestamp,
+            params: {
+              snapshot,
+              label,
+              ...(options?.loopRange ? { loopRange: structuredClone(options.loopRange) } : {}),
+            },
+          };
+          inverse = {
+            type: action.type,
+            id: `inverse-${id}`,
+            timestamp,
+            params: {
+              snapshot: cloneEditSnapshot(editSnapshot(previous)),
+              ...(options?.loopRange ? { loopRange: { before: options.loopRange.after, after: options.loopRange.before } } : {}),
+            },
+          };
           project = reconcileMulticamAudio(applyEditSnapshot({ ...previous }, snapshot));
           syncTimelineEdit(project, previous);
         } catch (error) {

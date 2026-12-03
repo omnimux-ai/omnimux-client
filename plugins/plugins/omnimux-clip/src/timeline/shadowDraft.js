@@ -19,6 +19,7 @@ const RUNTIME_TRANSIENT_KEYS = new Set([
 ])
 const TOP_LEVEL_TRANSIENT_KEYS = new Set(['modifiedAt', 'createdAt'])
 const SAFE_ENTITY_ID_RE = /^[A-Za-z0-9._:-]{1,256}$/
+const SAFE_DIFF_ID_RE = /^[A-Za-z0-9._:-]{1,256}(?:#[0-9]+)?$/
 
 /**
  * Validate a shadow draft identifier.
@@ -148,6 +149,7 @@ function normalizeProjectForCompare(project) {
     stickerClips: Array.isArray(raw.stickerClips) ? raw.stickerClips : [],
     graphicInstances: Array.isArray(raw.graphicInstances) ? raw.graphicInstances : [],
     mediaLibrary: {
+      ...mediaLibrary,
       items: Array.isArray(mediaLibrary.items) ? mediaLibrary.items : [],
     },
   }, '', 0)
@@ -440,10 +442,24 @@ export function createShadowDraftManager({
     return entry
   }
 
-  function update(draftId, { workingProject, operationCount = 0, description = '', confirmDestructive = false }) {
+  function update(draftId, {
+    workingProject,
+    operationCount = 0,
+    description = '',
+    confirmDestructive = false,
+    expectedBatchCount,
+  }) {
+    prune()
     const entry = entries.get(draftId)
     if (!entry) {
       throw new ClipDomainError('DRAFT_NOT_FOUND', 'The shadow draft was not found or has expired.', { draftId })
+    }
+    if (expectedBatchCount !== undefined && entry.stagedBatchCount !== expectedBatchCount) {
+      throw ClipDomainError.revisionConflict(
+        entry.baseRevision,
+        'Another staged update modified this shadow draft while the operation was preparing.',
+        entry.baseRevisionEpoch,
+      )
     }
     entry.workingProject = cloneProject(workingProject)
     entry.stagedBatchCount += 1
@@ -493,7 +509,7 @@ const SAFE_DRAFT_STATUS_SET = new Set(['open', 'preview', 'committed', 'committe
 
 function sanitizeIdArray(raw) {
   if (!Array.isArray(raw)) return []
-  return raw.filter((id) => typeof id === 'string' && SAFE_ENTITY_ID_RE.test(id)).slice(0, 250)
+  return raw.filter((id) => typeof id === 'string' && SAFE_DIFF_ID_RE.test(id)).slice(0, 250)
 }
 
 function sanitizeCategoryDiff(raw) {

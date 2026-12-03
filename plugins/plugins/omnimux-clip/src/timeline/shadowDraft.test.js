@@ -213,9 +213,24 @@ describe('P3-D shadow draft engine and single-undo compaction', () => {
     assert.deepEqual(roundTripDiff.clips.added, [])
     assert.deepEqual(roundTripDiff.clips.updated, [])
     assert.equal(roundTripDiff.durationDeltaSec, 0)
+
+    // mediaLibrary sibling field change is tracked and #N duplicate suffixes survive sanitization
+    const metaChanged = structuredClone(base)
+    metaChanged.mediaLibrary.ingestPreset = 'original'
+    assert.equal(computeProjectNetDiff(base, metaChanged).isNoop, false)
+    const sanitizedSummary = sanitizeDraftSummary({
+      draftId: 'draft_dup',
+      action: 'stage',
+      status: 'open',
+      baseRevision: 1,
+      stagedBatchCount: 1,
+      stagedOperationCount: 1,
+      netDiff: { isNoop: false, clips: { added: ['clip-dup', 'clip-dup#2'], removed: [], updated: [] } },
+    })
+    assert.deepEqual(sanitizedSummary.netDiff.clips.added, ['clip-dup', 'clip-dup#2'])
   })
 
-  it('enforces session/project isolation, TTL expiry, and bounded LRU eviction', () => {
+  it('enforces session/project isolation, TTL expiry, bounded LRU eviction, and expectedBatchCount guard', () => {
     let clock = 10_000
     const mgr = createShadowDraftManager({ ttlMs: 500, maxDrafts: 2, now: () => clock })
     const p1 = makeBaseProject('proj-1')
@@ -225,6 +240,10 @@ describe('P3-D shadow draft engine and single-undo compaction', () => {
     assert.equal(DEFAULT_SHADOW_DRAFT_TTL_MS, 15 * 60_000)
 
     const d1 = mgr.open({ projectId: 'proj-1', sessionKey: 'sess-a', baseRevision: 1, baseProject: p1 })
+    assert.throws(
+      () => mgr.update(d1.draftId, { workingProject: p1, expectedBatchCount: 99 }),
+      (e) => e.code === 'REVISION_CONFLICT',
+    )
     clock += 100
     const d2 = mgr.open({ projectId: 'proj-2', sessionKey: 'sess-a', baseRevision: 1, baseProject: p2 })
 
@@ -423,6 +442,114 @@ describe('P3-D shadow draft engine and single-undo compaction', () => {
     })
     assert.equal(discarded.draft.status, 'discarded')
     assert.equal(discarded.revision, 3)
+
+    // Multi-turn add-then-remove round-trip on an empty timeline must NOT trigger false CONFIRMATION_REQUIRED
+    const emptyProj = createNativeProject('proj-empty-roundtrip', 'Empty Roundtrip')
+    emptyProj.mediaLibrary = makeBaseProject('proj-empty-roundtrip').mediaLibrary
+    emptyProj.timeline.tracks = [
+      { id: 'track-empty-v1', name: 'Video 1', type: 'video', clips: [], transitions: [] },
+    ]
+    h.store.create('proj-empty-roundtrip', emptyProj)
+    const emptyAdd = await h.execute('clip_edit', {
+      projectId: 'proj-empty-roundtrip',
+      baseRevision: 1,
+      description: 'Add clip to empty timeline',
+      draft: { action: 'stage' },
+      operations: [{ type: 'add_clip', trackId: 'track-empty-v1', mediaId: 'media-1', clipId: 'temp-clip', startSec: 0, durationSec: 3 }],
+    })
+    await h.execute('clip_edit', {
+      projectId: 'proj-empty-roundtrip',
+      baseRevision: 1,
+      description: 'Remove added clip back to empty timeline',
+      draft: { action: 'stage', draftId: emptyAdd.draft.draftId },
+      operations: [{ type: 'remove_clip', clipId: 'temp-clip' }],
+    })
+    const emptyNoopCommit = await h.execute('clip_edit', {
+      projectId: 'proj-empty-roundtrip',
+      baseRevision: 1,
+      description: 'Commit empty roundtrip noop',
+      draft: { action: 'commit', draftId: emptyAdd.draft.draftId },
+    })
+    assert.equal(emptyNoopCommit.compactedNoop, true)
+    assert.equal(emptyNoopCommit.revision, 1)
+  })
+
+  it('enforces canvas binding auth and live-lease conflict on clip_get({ draftId })', async (t) => {
+    const h = setupBrokerHarness(t)
+    const canvasBinding = { workspaceId: 'ws_p3d', nodeId: 'node_p3d', projectId: 'proj-canvas-draft' }
+    const allowedSessions = new Set(['sess-a'])
+    const workflowClip = {
+      resolveBinding(value, sessionId) {
+        if (value?.projectId === canvasBinding.projectId && allowedSessions.has(sessionId)) {
+          return { ...canvasBinding, title: 'Canvas Shadow Draft' }
+        }
+        throw Object.assign(new Error('forbidden'), { code: 'outside-project-boundary' })
+      },
+      saveDraft() {},
+    }
+    const home = mkdtempSync(join(tmpdir(), 'clip-shadow-auth-'))
+    const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
+    const store = createProjectStore({ paths })
+    const broker = createClipCommandBroker({
+      getHubEvents: () => ({ getWindows: () => [] }),
+      getWorkflowClip: () => workflowClip,
+      pollMs: 5,
+    })
+    const tools = new Map(createClipTools({ store, broker, getWorkflowClip: () => workflowClip }).map((tool) => [tool.name, tool]))
+    t.after(() => {
+      broker.dispose()
+      rmSync(home, { recursive: true, force: true })
+    })
+
+    const proj = makeBaseProject(canvasBinding.projectId)
+    store.create(canvasBinding.projectId, proj, { binding: canvasBinding })
+    const staged = await tools.get('clip_edit').execute({
+      projectId: canvasBinding.projectId,
+      baseRevision: 1,
+      description: 'Stage canvas draft',
+      draft: { action: 'stage' },
+      operations: [{ type: 'set_speed', clipId: 'clip-1', speed: 2 }],
+    }, execSessionA)
+    const canvasDraftId = staged.draft.draftId
+
+    const okGet = await tools.get('clip_get').execute({
+      projectId: canvasBinding.projectId,
+      draftId: canvasDraftId,
+    }, execSessionA)
+    assert.equal(okGet.draft.draftId, canvasDraftId)
+
+    // Session without valid identity or revoked workflow binding must be rejected
+    await assert.rejects(
+      () => tools.get('clip_get').execute({ projectId: canvasBinding.projectId, draftId: canvasDraftId }, {}),
+      (e) => e.code === 'SESSION_REQUIRED',
+    )
+    allowedSessions.delete('sess-a')
+    await assert.rejects(
+      () => tools.get('clip_get').execute({ projectId: canvasBinding.projectId, draftId: canvasDraftId }, execSessionA),
+      (e) => e.code === 'outside-project-boundary',
+    )
+    allowedSessions.add('sess-a')
+
+    // Active live lease blocks headless draft readback via REVISION_CONFLICT
+    let activeLease = false
+    const { createHeadlessEditRunner } = await import('../live/headlessEdit.js')
+    const runner = createHeadlessEditRunner({
+      store,
+      hasLiveLease: (id) => activeLease && id === canvasBinding.projectId,
+      getWorkflowClip: () => workflowClip,
+    })
+    const leasedStage = await runner.runHeadlessEdit({
+      projectId: canvasBinding.projectId,
+      baseRevision: 1,
+      description: 'Stage before live lease opens',
+      draft: { action: 'stage' },
+      operations: [{ type: 'set_speed', clipId: 'clip-1', speed: 1.5 }],
+    }, { sessionId: 'sess-a' })
+    activeLease = true
+    assert.throws(
+      () => runner.getShadowDraft(canvasBinding.projectId, leasedStage.draft.draftId, { sessionId: 'sess-a' }),
+      (e) => e.code === 'REVISION_CONFLICT',
+    )
   })
 
   it('validates live broker receipts for stage, committed_noop, commit, and clip_get draftId', async (t) => {

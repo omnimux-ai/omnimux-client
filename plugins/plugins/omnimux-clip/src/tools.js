@@ -1204,6 +1204,7 @@ export function createClipTools({
           const draftView = headlessEdit.getShadowDraft(envelope.projectId, args.draftId, {
             sessionId,
             expectedRevision: envelope.revision,
+            envelope,
           })
           mediaSourceItems = draftView.project?.mediaLibrary?.items
           snapshot = {

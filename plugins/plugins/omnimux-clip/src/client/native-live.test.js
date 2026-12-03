@@ -1412,19 +1412,39 @@ test('P3-D live shadow draft stages multi-turn edits off-store, compacts into ON
   assert.equal(timeline().loopEnd, 2.5)
   assert.equal(liveShadowDrafts.stats().size, 0)
 
-  // ONE single undo() reverts every staged change back to pre-draft state
+  // ONE single undo() reverts every staged change (including useTimelineStore loopRange!) back to pre-draft state
   await store().undo()
   assert.equal(undoCount(), 1)
   assert.equal(clip('hero').speed ?? 1, 1)
   assert.equal(clip('hero').volume ?? 1, 1)
   assert.equal(state().timeline.markers?.length ?? 0, 0)
   assert.equal(state().textClips.length, 0)
+  assert.equal(state().timeline.inOut, undefined)
+  assert.equal(timeline().loopEnabled, false)
+  assert.equal(timeline().loopStart, 0)
+  assert.equal(timeline().loopEnd, 0)
 
-  // Single redo() brings all 3 staged turns back together
+  // Single redo() brings all 3 staged turns and loopRange back together
   await store().redo()
   assert.equal(undoCount(), 2)
   assert.equal(clip('hero').speed, 2)
   assert.equal(clip('hero').volume, 0.7)
+  assert.equal(timeline().loopEnabled, true)
+  assert.equal(timeline().loopStart, 0.25)
+  assert.equal(timeline().loopEnd, 2.5)
+
+  // Direct set_in_out clear + undo restores loopEnabled=true on useTimelineStore
+  const clearedLoop = await edit(
+    [{ type: 'set_in_out', clear: true }],
+    { description: 'Clear inOut range' },
+    { revision: () => rev },
+  )
+  assert.equal(clearedLoop.undoStep, true)
+  assert.equal(timeline().loopEnabled, false)
+  await store().undo()
+  assert.equal(timeline().loopEnabled, true)
+  assert.equal(timeline().loopStart, 0.25)
+  assert.equal(timeline().loopEnd, 2.5)
 
   // Live round-trip no-op commit skips commitEditSnapshot & Undo stack completely
   const noop1 = await edit(

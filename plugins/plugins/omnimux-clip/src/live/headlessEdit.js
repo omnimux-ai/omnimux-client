@@ -566,6 +566,22 @@ export function createHeadlessEditRunner({
     }
   }
 
+  function assertEnvelopeAccess(envelope, activeSessionId) {
+    if (hasLiveLease?.(envelope.projectId, activeSessionId)) {
+      throw ClipDomainError.revisionConflict(
+        envelope.revision,
+        'A live Clip editor is active for this project. Re-read with clip_get and retry.',
+        0,
+      )
+    }
+    if (envelope.binding) {
+      if (typeof activeSessionId !== 'string' || !activeSessionId || activeSessionId === 'default') {
+        throw new ClipDomainError('SESSION_REQUIRED', 'This Clip operation requires a trusted tool conversation.')
+      }
+      resolveWorkflowBinding(getWorkflowClip?.(), envelope.binding, activeSessionId)
+    }
+  }
+
   async function runHeadlessEdit(args, { sessionId, cwd, signal } = {}) {
     if (signal?.aborted) throw signal.reason
     sweepLedger()
@@ -613,19 +629,7 @@ export function createHeadlessEditRunner({
     const pending = withProjectQueue(projectId, async () => {
       if (signal?.aborted) throw signal.reason
       const envelope = store.load(projectId)
-      if (hasLiveLease?.(projectId, sessionId)) {
-        throw ClipDomainError.revisionConflict(
-          envelope.revision,
-          'A live Clip editor opened while the headless edit was in progress. Re-read with clip_get and retry.',
-          0,
-        )
-      }
-      if (envelope.binding) {
-        if (typeof sessionId !== 'string' || !sessionId || sessionId === 'default') {
-          throw new ClipDomainError('SESSION_REQUIRED', 'This Clip operation requires a trusted tool conversation.')
-        }
-        resolveWorkflowBinding(getWorkflowClip?.(), envelope.binding, sessionId)
-      }
+      assertEnvelopeAccess(envelope, sessionId)
       const expectedRevision = args.baseRevision ?? envelope.revision
       if (!isClipRevision(expectedRevision) || expectedRevision !== envelope.revision
         || (args.baseRevisionEpoch !== undefined && args.baseRevisionEpoch !== 0)) {
@@ -656,6 +660,7 @@ export function createHeadlessEditRunner({
         })
         try {
           return await executeHeadlessNativeEdit(targetProject, authorizedArgs, {
+            skipClearConfirmation: Boolean(draftOption),
             async stageHeadlessMedia(project, op) {
               const staged = await resolveAndStageSource(op, { envelope, sessionId, signal })
               const existing = project.mediaLibrary.items.find((item) => (
@@ -1140,13 +1145,16 @@ export function createHeadlessEditRunner({
     }
   }
 
-  function getShadowDraft(projectId, draftId, { sessionId, expectedRevision } = {}) {
+  function getShadowDraft(projectId, draftId, { sessionId, expectedRevision, envelope: providedEnvelope } = {}) {
     const cleanId = assertProjectId(projectId)
+    const envelope = providedEnvelope ?? store.load(cleanId)
+    assertEnvelopeAccess(envelope, sessionId)
     const sessionKey = sessionId ?? 'anonymous'
     const entry = shadowDrafts.get(draftId, { projectId: cleanId, sessionKey })
-    if (expectedRevision !== undefined && entry.baseRevision !== expectedRevision) {
+    const effectiveExpectedRevision = expectedRevision ?? envelope.revision
+    if (entry.baseRevision !== effectiveExpectedRevision) {
       throw ClipDomainError.revisionConflict(
-        expectedRevision,
+        effectiveExpectedRevision,
         'The Clip version changed after this shadow draft was opened. Read the target project with clip_get and stage a new draft.',
         0,
       )
