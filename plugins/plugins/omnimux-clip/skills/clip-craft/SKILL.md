@@ -11,7 +11,7 @@ description: "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间�
 
 ## 工作循环
 
-1. 用 `<ui_context>` 确认当前是画布 Portal 还是独立剪辑 Tab。看未上轨素材画面或核对候选镜头时，先用 `clip_look_media` 生成带时间戳网格拼图，并用 `clip_note_media` 记录 SHA-256 视觉笔记与可用时间段，后续跨工程无需重复看片（`clip_get` 会自动回显）。用户指向当前唯一可见工程时，可直接调用 `clip_get`。查某个已保存版本时传实际 `projectId`，需要找工程先用 `clip_list`。用户要求新建时用 `clip_create` 创建独立空工程。
+1. 用 `<ui_context>` 确认当前是画布 Portal 还是独立剪辑 Tab；当 `<ui_context>` 带有 `mentionedClipEntities` 或 `frozen: true`（发送瞬间冻结的 `playheadSec`、`inOut` 与 `selectedClips`）时，直接以其 ID 与精确秒数作为本次剪辑目标，不再猜测。看未上轨素材画面或核对候选镜头时，先用 `clip_look_media` 生成带时间戳网格拼图，并用 `clip_note_media` 记录 SHA-256 视觉笔记与可用时间段，后续跨工程无需重复看片（`clip_get` 会自动回显）。用户指向当前唯一可见工程时，可直接调用 `clip_get`。查某个已保存版本时传实际 `projectId`，需要找工程先用 `clip_list`。用户要求新建时用 `clip_create` 创建独立空工程。
 2. `clip_get` 默认给 `summary`，需要精确位置、选段或素材时用 `tracks`、`clips`、`full`。出现 `AMBIGUOUS_TARGET` 时按候选核对用户指向，需要时请用户选工程和窗口。`project-not-materialized` 表示画布节点尚未初始化工程。需要用户打开目标时说明原因，只有用户要求打开才调用 `clip_open`。
 3. 把一次剪辑意图收成一批 `clip_edit`，写清 `description`，将实时 `clip_get` 的 `revision` 和 `revisionEpoch` 分别传给同一目标的 `baseRevision` 和 `baseRevisionEpoch`。复杂变更先用 `validateOnly: true` 预演。真实写入使用稳定的 `requestId`。删除非空整轨或清空时间轴前确认用户明确要求，再传 `confirmDestructive: true`。一批成功的剪辑在编辑器里可一步撤销。
 4. `REVISION_CONFLICT` 时重读原生快照，按新时间轴重算。`outcome-unknown` 时用原 `requestId` 和相同参数复查。在 `EDITOR_OFFLINE`、`EDITOR_NOT_VISIBLE` 或 `PREVIEW_NOT_READY` 时说明当前阻断。界面恢复后先核对目标和版本。

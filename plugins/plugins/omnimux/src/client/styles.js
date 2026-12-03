@@ -199,17 +199,23 @@ body[data-ds-dark-theme] {
   outline: 1px solid var(--dsw-alias-brand-primary);
   outline-offset: 2px;
 }
-[data-composer-card] .omx-clip-context-chip {
+[data-composer-card] .omx-clip-context-chip,
+[data-composer-card] .omx-clip-context-chip * {
   box-sizing: border-box;
+}
+[data-composer-card] .omx-clip-context-chip {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   margin: 0 0 6px;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
+}
+[data-composer-card] .omx-clip-context-chip.is-pinned {
+  border-color: var(--dsw-alias-state-warn-label);
 }
 [data-composer-card] .omx-clip-context-icon {
   display: flex;
@@ -221,19 +227,96 @@ body[data-ds-dark-theme] {
 [data-composer-card] .omx-clip-context-copy {
   flex: 1 1 auto;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   overflow-wrap: anywhere;
 }
-[data-composer-card] .omx-clip-context-heading,
-[data-composer-card] .omx-clip-context-meta {
+[data-composer-card] .omx-clip-context-heading {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 8px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   font-size: 12px;
   line-height: 18px;
 }
-[data-composer-card] .omx-clip-context-heading > span,
+[data-composer-card] .omx-clip-context-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+[data-composer-card] .omx-clip-context-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-state-warn-label);
+  white-space: nowrap;
+}
+[data-composer-card] .omx-clip-context-pin {
+  appearance: none;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+[data-composer-card] .omx-clip-context-pin:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-color: var(--dsw-alias-border-l3);
+}
+[data-composer-card] .omx-clip-context-pin[aria-pressed="true"] {
+  background: var(--dsw-alias-state-warn-tertiary);
+  border-color: var(--dsw-alias-state-warn-label);
+  color: var(--dsw-alias-state-warn-label);
+}
 [data-composer-card] .omx-clip-context-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+[data-composer-card] .omx-clip-context-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+[data-composer-card] .omx-clip-context-pill:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-color: var(--dsw-alias-border-l3);
+}
+[data-composer-card] .omx-clip-context-pill-text {
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
 }

@@ -253,6 +253,7 @@ async function fixture(t, { liveBroker = false, debounce = 60_000 } = {}) {
   await channel.renew()
   return {
     session, channel, store, stored, trace, writes, receipts, receiptAttempts, receiptPosts, notifications, change,
+    workbench, native,
     execute(name, args) { return tools.find(tool => tool.name === name).execute(args, { session: { id: canvasSession } }) },
     fork() { store.save(binding.projectId, { ...initial.project, name: 'Host draft' }, { binding, expectedRevision: 1, revision: 2 }) },
     blockDraftLink(hold) { holdHostDraft = hold },
@@ -689,3 +690,49 @@ async function waitForTrace(trace, entry, count = 1) {
   }
   assert.ok(trace.filter(line => line === entry).length >= count, JSON.stringify(trace))
 }
+
+test('live channel exposes active mentionCatalog per owning session and detaches on conflict/dispose', async t => {
+  const catalogs = new Map()
+  const changedSessions = []
+  const h = await fixture(t, { liveBroker: true })
+  const wb = h.workbench
+  wb.registerClipMentionCatalog = (sid, fn) => {
+    catalogs.set(sid, fn)
+    return () => { if (catalogs.get(sid) === fn) catalogs.delete(sid) }
+  }
+  wb.notifyClipContextChanged = sid => changedSessions.push(sid)
+  h.native.mentionCatalog = rev => ({
+    projectId: binding.projectId,
+    revision: rev,
+    playheadSec: 2.5,
+    durationSec: 12,
+    inOut: { inSec: 1, outSec: 5 },
+    clips: [{ id: 'c1', name: 'Hero', startSec: 0, endSec: 4 }],
+    media: [],
+    tracks: [],
+    markers: [],
+  })
+
+  const owner = h.session.getOwner()
+  assert.ok(owner)
+  h.change('Catalog Pass')
+  h.channel.changed({ immediate: true })
+  await h.channel.renew()
+  assert.ok(changedSessions.length >= 1)
+  assert.equal(catalogs.has(owner.site.sessionId), true)
+  const snap = catalogs.get(owner.site.sessionId)()
+  assert.deepEqual(snap.inOut, { inSec: 1, outSec: 5 })
+  assert.equal(snap.clips[0].name, 'Hero')
+
+  // Conflict tears down catalog registration, clearing restores it, detaching canvas detaches immediately
+  owner.conflict = true
+  h.channel.changed({ immediate: true })
+  assert.equal(catalogs.has(owner.site.sessionId), false)
+  owner.conflict = false
+  h.channel.changed({ immediate: true })
+  await h.channel.renew()
+  assert.equal(catalogs.has(owner.site.sessionId), true)
+  h.detachCanvas()
+  h.channel.changed({ immediate: true })
+  assert.equal(catalogs.has(owner.site.sessionId), false)
+})

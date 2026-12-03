@@ -10,7 +10,8 @@ import { PromptSlotChips } from './PromptSlotChips.tsx';
 import { usePromptSlotEnhancer } from './usePromptSlotEnhancer.ts';
 import { ensureStylesInjected } from './trayStyles.ts';
 import { useLinkReference, type InsertLinkRequest } from './useLinkReference.ts';
-import type { LinkInputState, LinkKind } from './linkReference.ts';
+import { detectOffset, type LinkInputState, type LinkKind } from './linkReference.ts';
+import { formatAtMentionText } from './clipMentionSource.ts';
 import { focusEditorElement } from './focusEditorElement.ts';
 import { useDragDrop } from './useDragDrop.ts';
 import { useCommentAttachment, removeCommentAttachment } from './useCommentAttachment.ts';
@@ -427,12 +428,37 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
     ? translate(props.t, 'attachments.dropDesc', '最多 {count} 张，单张不超过 {size}', nativeDropLimits)
     : '';
 
+  const insertClipMention = useCallback(
+    (ref: string, label: string) => {
+      if (!inputState || !props.insertLinkReference || !['plain', 'claimed'].includes(inputState.phase)) {
+        return false;
+      }
+      const end = detectOffset(inputState, inputState.draft.length);
+      if (end === null) return false;
+      return props.insertLinkReference({
+        reference: {
+          source: 'clip',
+          ref,
+          label,
+          appearance: 'file',
+          clipboardText: formatAtMentionText(label),
+        } as any,
+        span: { start: end, end, draftRev: inputState.draftRev },
+      }) === true;
+    },
+    [inputState, props.insertLinkReference],
+  );
+
   return (
     <>
       {/* 聚焦仅返回此托盘所属的输入框，不跨会话查找。 */}
       <span ref={composerAnchorRef} hidden aria-hidden="true" data-omx-composer-anchor="true" />
-      {props.clipComposer && <ClipContextChip bridge={props.clipComposer} t={props.t}
-        sessionId={resolveComposerSessionId(props.session, props.sessionId, undefined)} />}
+      {props.clipComposer && <ClipContextChip
+        bridge={props.clipComposer}
+        t={props.t}
+        sessionId={resolveComposerSessionId(props.session, props.sessionId, undefined)}
+        onInsertMention={props.insertLinkReference ? insertClipMention : undefined}
+      />}
       <DropOverlay active={dragActive} title={dropTitle} description={dropDesc} disabled={!canAcceptDrop} />
       {commentError && <div role="alert">{commentError}<Button onClick={retryComments}>重试评论附件</Button></div>}
       {linkPopover && <VideoLinkPopover

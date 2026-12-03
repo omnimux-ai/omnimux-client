@@ -152,9 +152,48 @@ export function isCanvasClipActive(envelope) {
 const clipId = value => typeof value === 'string' && /^[\p{L}\p{N}_.:-]{1,256}$/u.test(value)
   && !/^(?:blob|data|file|javascript|https?):/i.test(value) ? value : null
 const clipTime = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+const VALID_CLIP_MENTION_KINDS = new Set(['clip', 'media', 'track', 'marker', 'range', 'playhead', 'selection'])
+
+function clipInOut(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const inSec = clipTime(raw.inSec)
+  const outSec = clipTime(raw.outSec)
+  if (inSec === null || outSec === null || outSec <= inSec) return null
+  return { inSec, outSec }
+}
+
+function clipMentionEntry(raw) {
+  if (!raw || typeof raw !== 'object' || !VALID_CLIP_MENTION_KINDS.has(raw.kind)) return null
+  const label = clipLabel(raw.label)
+  if (!label) return null
+  const id = clipId(raw.id)
+  const trackId = clipId(raw.trackId)
+  const mediaId = clipId(raw.mediaId)
+  const startSec = clipTime(raw.startSec)
+  const endSec = clipTime(raw.endSec)
+  const timeSec = clipTime(raw.timeSec)
+  const inSec = clipTime(raw.inSec)
+  const outSec = clipTime(raw.outSec)
+  const clipIds = Array.isArray(raw.clipIds) ? raw.clipIds.slice(0, 3).map(clipId).filter(Boolean) : []
+  const out = { kind: raw.kind, label }
+  if (id) out.id = id
+  if (trackId) out.trackId = trackId
+  if (mediaId) out.mediaId = mediaId
+  if (startSec !== null && endSec !== null && endSec >= startSec) {
+    out.startSec = startSec
+    out.endSec = endSec
+  }
+  if (timeSec !== null) out.timeSec = timeSec
+  if (inSec !== null && outSec !== null && outSec > inSec) {
+    out.inSec = inSec
+    out.outSec = outSec
+  }
+  if (clipIds.length) out.clipIds = clipIds
+  return out
+}
 
 function clipLabel(value) {
-  if (typeof value !== 'string' || /[\\/]|(?:^|\s)[a-z]:/i.test(value)) return ''
+  if (typeof value !== 'string' || /[\\/]|(?:^|\s)[a-z]:/i.test(value) || /^(?:blob|data|file|javascript|https?):/i.test(value.trim())) return ''
   return Array.from(value).filter(char => char.codePointAt(0) >= 32 && !/[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(char))
     .join('').replace(/[|<>]/g, ' ').trim().slice(0, 96)
 }
@@ -182,8 +221,19 @@ export function clipContextFromEnvelope(envelope) {
       selectedClips.push({ id, trackId, name: clipLabel(clipRow.name), startSec, endSec })
     }
   }
+  const inOut = clipInOut(clip.inOut)
+  const frozen = clip.frozen === true
+  const frozenAt = frozen && Number.isSafeInteger(clip.frozenAt) && clip.frozenAt > 0 ? clip.frozenAt : undefined
+  const mentions = []
+  for (const rawMention of Array.isArray(clip.mentions) ? clip.mentions.slice(0, 12) : []) {
+    const entry = clipMentionEntry(rawMention)
+    if (entry) mentions.push(entry)
+  }
   return {
     mode: clip.mode, projectId, title: clipLabel(clip.title), revision: clip.revision, revisionEpoch, playheadSec, durationSec, selectedClips,
+    ...(inOut ? { inOut } : {}),
+    ...(frozen ? { frozen: true, ...(frozenAt !== undefined ? { frozenAt } : {}) } : {}),
+    ...(mentions.length ? { mentions } : {}),
     ...(canvas ? { workspaceId: clip.workspaceId, nodeId: clip.nodeId } : {}),
   }
 }
@@ -246,9 +296,12 @@ export function formatCompactContextBlock(envelope, { includeClip = true } = {})
       `mode: ${clip.mode}`, `projectId: ${clip.projectId}`, `title: ${clip.title}`,
       `revision: ${clip.revision}`, `revisionEpoch: ${clip.revisionEpoch}`, `playheadSec: ${clip.playheadSec}`, `durationSec: ${clip.durationSec}`,
     ]
+    if (clip.inOut) fields.push(`inOut: ${clip.inOut.inSec}-${clip.inOut.outSec}`)
+    if (clip.frozen) fields.push('frozen: true')
     if (clip.mode === 'canvas') fields.push(`workspaceId: ${clip.workspaceId}`, `nodeId: ${clip.nodeId}`)
     lines.push(`clip | ${fields.join(' | ')}`)
     if (clip.selectedClips.length) lines.push(`selectedClips: ${JSON.stringify(clip.selectedClips)}`)
+    if (clip.mentions?.length) lines.push(`mentionedClipEntities: ${JSON.stringify(clip.mentions)}`)
   }
   if (s.panelOpen && s.tabId === 'omnimux:media-viewer' && view?.kind === 'canvas') {
     lines.push('图像生成页已打开：仅当本轮用户明确要求生成或编辑图片、视频时才调用生图/生视频工具（编辑须用用户指定的原图），普通提问与分析不启动生成；等待调度不等于工具已启动。')

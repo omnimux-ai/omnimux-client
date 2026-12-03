@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { JSDOM } from 'jsdom'
 import { createWorkbenchContextMessage, mountWorkbenchContextInjector } from './context-injector.js'
 import { createWindowRegistry } from '../events/windows.js'
 import { createEventsClient } from '../client/events-client.js'
+import { installWorkbenchGlobal, resetWorkbenchForTests } from '../client/workbench.js'
+import { bindWorkbenchDeps } from '../client/workbench/host-adapter.js'
+import { registerContextContributor, getUiContext } from '../client/workbench/context.js'
+import { createClipComposer } from '../client/attachments/clipComposer.js'
+import { createClipMentionSource } from '../client/attachments/clipMentionSource.ts'
+import { clipContextFromEnvelope, formatCompactContextBlock } from './contract.js'
 
 describe('Workbench Context Injector', () => {
   it('refreshes the authenticated Clip viewport before the first step, preserving canvas context on exit', async () => {
@@ -335,5 +342,178 @@ describe('Workbench Context Injector', () => {
 
     assert.equal(decision.messages.length, 1)
     assert.equal(decision.messages[0].content[0].text, attachedContextText)
+  })
+
+  it('sanitizes P3-B inOut, frozen flags and mentionedClipEntities while omitting absent fields', () => {
+    const cleanBase = clipContextFromEnvelope({
+      surface: { tabId: 'omnimux-clip:studio', panelOpen: true },
+      view: { extra: { clip: { mode: 'standalone', projectId: 'p1', title: 'Base', revision: 1, durationSec: 10, playheadSec: 2, selectedClips: [] } } },
+    })
+    assert.equal(Object.hasOwn(cleanBase, 'inOut'), false)
+    assert.equal(Object.hasOwn(cleanBase, 'frozen'), false)
+    assert.equal(Object.hasOwn(cleanBase, 'mentions'), false)
+
+    const sanitized = clipContextFromEnvelope({
+      surface: { tabId: 'omnimux-clip:studio', panelOpen: true },
+      view: {
+        extra: {
+          clip: {
+            mode: 'standalone',
+            projectId: 'p1',
+            title: 'Rich',
+            revision: 3,
+            durationSec: 20,
+            playheadSec: 4.5,
+            inOut: { inSec: 2, outSec: 8 },
+            frozen: true,
+            frozenAt: 1700000000,
+            selectedClips: [],
+            mentions: [
+              { kind: 'clip', id: 'c1', trackId: 't1', label: 'Hero', startSec: 0, endSec: 5 },
+              { kind: 'clip', id: 'c_bad_path', label: 'file:///var/tmp/secret.mp4', startSec: 0, endSec: 1 },
+              { kind: 'bogus', id: 'c2', label: 'Nope' },
+              { kind: 'range', label: '出入点', inSec: 2, outSec: 8 },
+            ],
+          },
+        },
+      },
+    })
+    assert.deepEqual(sanitized.inOut, { inSec: 2, outSec: 8 })
+    assert.equal(sanitized.frozen, true)
+    assert.equal(sanitized.mentions.length, 2)
+    assert.deepEqual(sanitized.mentions[0], { kind: 'clip', id: 'c1', trackId: 't1', label: 'Hero', startSec: 0, endSec: 5 })
+    assert.deepEqual(sanitized.mentions[1], { kind: 'range', label: '出入点', inSec: 2, outSec: 8 })
+
+    const compact = formatCompactContextBlock({
+      surface: { tabId: 'omnimux-clip:studio', title: '剪辑', panelOpen: true },
+      view: { extra: { clip: sanitized } },
+    })
+    assert.match(compact, /inOut: 2-8 \| frozen: true/)
+    assert.match(compact, /mentionedClipEntities:/)
+    assert.doesNotMatch(compact, /secret\.mp4|bogus/)
+  })
+
+  it('freezes editor pointers & @ mentions on submit despite immediate post-submit scrub, then unfreezes next turn', async t => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://127.0.0.1/' })
+    const prevWin = globalThis.window
+    const prevDoc = globalThis.document
+    globalThis.window = dom.window
+    globalThis.document = dom.window.document
+    resetWorkbenchForTests()
+    const workbench = installWorkbenchGlobal(dom.window)
+
+    let sessionId = 's-freeze'
+    let playheadSec = 1.25
+    let inOut = { inSec: 1.0, outSec: 4.5 }
+    let selectedClips = [{ id: 'clip_intro', trackId: 'v1', name: 'Intro', startSec: 0, endSec: 3.5 }]
+
+    bindWorkbenchDeps({
+      sessions: { list: { getSnapshot: () => ({ current: sessionId }) } },
+      sidebarRight: { active: () => ({ id: 'tab:clip', kind: 'omnimux-clip:studio', title: 'Clip' }), isExpanded: () => true },
+    })
+    const detachContrib = registerContextContributor('omnimux-clip:studio', () => ({
+      kind: 'clip',
+      view: {
+        kind: 'clip',
+        extra: {
+          clip: {
+            mode: 'standalone',
+            projectId: 'proj_freeze',
+            title: 'Freeze Test',
+            revision: 4,
+            revisionEpoch: 0,
+            durationSec: 15,
+            playheadSec,
+            inOut,
+            selectedClips,
+            editorInstanceId: 'ed-1',
+          },
+        },
+      },
+    }), { merge: true })
+
+    const detachCatalog = workbench.registerClipMentionCatalog(sessionId, () => ({
+      projectId: 'proj_freeze',
+      playheadSec,
+      durationSec: 15,
+      inOut,
+      selectedClips,
+      clips: [
+        { id: 'clip_intro', name: 'Intro', trackId: 'v1', trackName: 'V1', startSec: 0, endSec: 3.5 },
+        { id: 'clip_hero', name: 'Hero', trackId: 'v1', trackName: 'V1', startSec: 5, endSec: 9 },
+      ],
+      media: [],
+      tracks: [{ id: 'v1', name: 'V1', type: 'video', index: 0, clipCount: 2 }],
+      markers: [],
+    }))
+
+    const clipComposer = createClipComposer(dom.window, workbench)
+    const uninstallComposer = clipComposer.install()
+    const source = createClipMentionSource({ workbench, clipComposer })
+
+    const windows = createWindowRegistry()
+    let client
+    const credentials = windows.attachWindow({
+      isAuthenticated: () => true,
+      send(event) { void client.notifyMessageForTests(event); return true },
+    })
+    const registered = Promise.withResolvers()
+    client = createEventsClient({
+      getWorkbench: () => ({ getUiContext, consumeClipTurnFreeze: workbench.consumeClipTurnFreeze }),
+      async fetch(_url, options) {
+        const body = JSON.parse(options.body)
+        const accepted = await windows.updateWindowViewport({ headers: options.headers }, body, id => id === sessionId)
+        if (accepted) registered.resolve()
+        return { ok: accepted, status: accepted ? 200 : 403 }
+      },
+    })
+    void client.notifyMessageForTests({ type: 'omnimux:window-ready', payload: credentials })
+    await registered.promise
+
+    t.after(() => {
+      client.disconnect()
+      credentials.dispose()
+      uninstallComposer()
+      detachCatalog()
+      detachContrib()
+      resetWorkbenchForTests()
+      globalThis.window = prevWin
+      globalThis.document = prevDoc
+      dom.window.close()
+    })
+
+    // User submits with @Hero + @range while playhead=1.25s, inOut=1..4.5, selection=clip_intro
+    clipComposer.freezeForSubmit(sessionId, {
+      occurrences: [{ source: 'clip', ref: 'clip:clip:clip_hero' }],
+    })
+    // Simulate same-submit codec.serialize running right after capture freeze
+    const serializedRange = await source.codec.serialize('clip:range', undefined, sessionId)
+    assert.equal(serializedRange, '@出入点')
+
+    // User IMMEDIATELY scrubs timeline after clicking Send!
+    playheadSec = 9.0
+    inOut = { inSec: 2.0, outSec: 8.0 }
+    selectedClips = [{ id: 'clip_other', trackId: 'v1', name: 'Other', startSec: 10, endSec: 12 }]
+
+    let handler
+    mountWorkbenchContextInjector({ on(_ev, cb) { handler = cb } }, {
+      mailbox: { getActiveView: () => ({ uiContext: null }) },
+      hubEvents: windows,
+    })
+
+    // Turn 1 sees frozen pre-scrub snapshot + both mentioned entities
+    const turn1 = await handler({ agent: { session: { id: sessionId } }, step: 1 }, async () => ({ kind: 'enter', messages: [] }))
+    const turn1Text = turn1.messages.map((m) => m.content[0].text).join('\n')
+    assert.match(turn1Text, /playheadSec: 1\.25.*inOut: 1-4\.5 \| frozen: true/)
+    assert.match(turn1Text, /selectedClips:.*clip_intro/)
+    assert.doesNotMatch(turn1Text, /clip_other/)
+    assert.match(turn1Text, /mentionedClipEntities:.*"id":"clip_hero".*"kind":"range","label":"出入点","inSec":1,"outSec":4\.5/)
+
+    // Turn 2 after single-turn freeze consumption sees live scrubbed values
+    const turn2 = await handler({ agent: { session: { id: sessionId } }, step: 1 }, async () => ({ kind: 'enter', messages: [] }))
+    const turn2Text = turn2.messages.map((m) => m.content[0].text).join('\n')
+    assert.match(turn2Text, /playheadSec: 9.*inOut: 2-8/)
+    assert.doesNotMatch(turn2Text, /frozen: true/)
+    assert.doesNotMatch(turn2Text, /mentionedClipEntities/)
   })
 })
