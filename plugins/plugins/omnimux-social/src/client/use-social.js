@@ -14,8 +14,10 @@ export function useSocialData({ visible, t }) {
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState(null)
   const [toast, setToast] = useState(null)
+  const [bootstrapping, setBootstrapping] = useState(false)
   const timerRef = useRef(null)
   const inFlightRef = useRef(false)
+  const autoEnsureTriedRef = useRef(false)
 
   useEffect(() => () => {
     if (timerRef.current) clearTimeout(timerRef.current)
@@ -33,7 +35,7 @@ export function useSocialData({ visible, t }) {
   }, [])
 
   const reloadAll = useCallback(async ({ silent = false } = {}) => {
-    if (silent && inFlightRef.current) return
+    if (silent && inFlightRef.current) return null
     inFlightRef.current = true
     if (!silent) {
       setLoading(true)
@@ -70,11 +72,13 @@ export function useSocialData({ visible, t }) {
         setExtensions([])
       }
       setLoadError(null)
+      return ovRes
     } catch (err) {
       const msg = err instanceof Error ? err.message : t('errorLoadOverview')
       if (!silent) {
         setLoadError(msg)
       }
+      return null
     } finally {
       inFlightRef.current = false
       if (!silent) setLoading(false)
@@ -82,8 +86,76 @@ export function useSocialData({ visible, t }) {
   }, [notify, t])
 
   useEffect(() => {
-    if (visible) void reloadAll()
-  }, [visible, reloadAll])
+    if (!visible) return undefined
+    let active = true
+    void reloadAll().then((ovRes) => {
+      if (!active || !ovRes) return
+      if (
+        !autoEnsureTriedRef.current &&
+        ovRes.agent?.installed &&
+        !ovRes.sidecar?.running &&
+        ovRes.sidecar?.state === 'stopped' &&
+        !ovRes.sidecar?.userStopped
+      ) {
+        autoEnsureTriedRef.current = true
+        setOverview((prev) => (prev
+          ? { ...prev, sidecar: { ...(prev.sidecar || {}), state: 'starting' } }
+          : prev))
+        void api.runtime({ action: 'ensure_ready', autoInstall: false })
+          .then(() => {
+            if (active) void reloadAll({ silent: true })
+          })
+          .catch((err) => {
+            if (!active) return
+            notify(err instanceof Error ? err.message : t('errorOperation'), true)
+            void reloadAll({ silent: true })
+          })
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [visible, reloadAll, notify, t])
+
+  const isRuntimeActive = Boolean(
+    bootstrapping ||
+    overview?.sidecar?.state === 'starting' ||
+    ['downloading', 'extracting'].includes(overview?.installer?.agent?.status) ||
+    ['downloading', 'extracting'].includes(overview?.installer?.core?.status) ||
+    ['starting', 'installing_agent', 'installing_core'].includes(overview?.bootstrap?.status),
+  )
+
+  useEffect(() => {
+    if (!visible || !isRuntimeActive) return undefined
+    const timer = setInterval(() => {
+      void reloadAll({ silent: true })
+    }, 800)
+    return () => clearInterval(timer)
+  }, [visible, isRuntimeActive, reloadAll])
+
+  const triggerAutoSetup = useCallback(async () => {
+    setBootstrapping(true)
+    try {
+      await api.runtime({ action: 'ensure_ready', autoInstall: true, force: true })
+      await reloadAll({ silent: true })
+      return true
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      await reloadAll({ silent: true })
+      return false
+    } finally {
+      setBootstrapping(false)
+    }
+  }, [notify, reloadAll, t])
+
+  const cancelSetup = useCallback(async () => {
+    try {
+      await api.runtime({ action: 'cancel_install', target: 'all' })
+      await reloadAll({ silent: true })
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    }
+  }, [notify, reloadAll, t])
 
   return {
     overview,
@@ -97,8 +169,11 @@ export function useSocialData({ visible, t }) {
     extensions,
     loading,
     loadError,
+    bootstrapping,
     toast,
     notify,
     reloadAll,
+    triggerAutoSetup,
+    cancelSetup,
   }
 }

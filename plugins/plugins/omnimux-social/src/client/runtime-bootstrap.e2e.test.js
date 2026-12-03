@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, resolve } from 'node:path'
+import { after, describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { buildSync } from 'esbuild'
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
+import { zh } from './locales.js'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const require = createRequire(import.meta.url)
+
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://127.0.0.1/' })
+for (const key of [
+  'window', 'document', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement',
+  'Element', 'Node', 'navigator', 'Event', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle',
+]) {
+  Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
+}
+globalThis.requestAnimationFrame = (fn) => setTimeout(() => fn(Date.now()), 0)
+globalThis.cancelAnimationFrame = (id) => clearTimeout(id)
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+const { createRoot } = await import('react-dom/client')
+after(() => { dom.window.close() })
+
+const h = React.createElement
+const basePrimitives = {
+  __esModule: true,
+  Tooltip: ({ children }) => children,
+  Input: (props) => h('input', props),
+  Modal: ({ open, title, description, children, footer }) => (open
+    ? h('div', { role: 'dialog', 'aria-label': title || '' }, title, description, children, footer)
+    : null),
+  Menu: ({ open, items = [], onSelect, anchor, children }) => h(
+    'div',
+    null,
+    anchor,
+    children,
+    open ? h('div', { role: 'menu' }, items.map((item) => h('button', {
+      key: item.id,
+      type: 'button',
+      role: 'menuitem',
+      onClick: () => onSelect?.(item.id),
+    }, item.label))) : null,
+  ),
+}
+const primitives = new Proxy(basePrimitives, {
+  get: (target, key) => (key in target ? target[key] : () => null),
+  has: (target, key) => key in target,
+  ownKeys: (target) => Reflect.ownKeys(target),
+  getOwnPropertyDescriptor: (target, key) => Reflect.getOwnPropertyDescriptor(target, key),
+})
+
+function loadSocialStage() {
+  const entry = resolve(here, './SocialStage.jsx')
+  const source = readFileSync(entry, 'utf8')
+  const built = buildSync({
+    stdin: { contents: source, resolveDir: dirname(entry), loader: 'jsx' },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    jsx: 'automatic',
+    write: false,
+    loader: { '.css': 'empty' },
+    external: ['react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives'],
+  })
+  const mod = { exports: {} }
+  new Function('module', 'exports', 'require', built.outputFiles[0].text)(
+    mod,
+    mod.exports,
+    (id) => (id === '@deepseek-ai/dsh-client-ui-primitives' ? primitives : require(id)),
+  )
+  return mod.exports.SocialStage
+}
+
+const SocialStage = loadSocialStage()
+const tZh = (key) => (typeof zh[key] === 'string' ? zh[key] : key)
+
+async function flushUi() {
+  for (let i = 0; i < 6; i += 1) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
+  }
+}
+
+describe('SocialStage runtime auto-start, one-click bootstrap progress & RuntimeEnvTab toggles', () => {
+  it('auto-starts stopped sidecar once when opening SocialStage with discovered runtime and hides setup banner cleanly', async () => {
+    const prevFetch = globalThis.fetch
+    let runtimeCalls = []
+    let sidecarRunning = false
+
+    globalThis.fetch = async (rawUrl, init) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/runtime') && init?.method === 'POST') {
+        const body = JSON.parse(init.body || '{}')
+        runtimeCalls.push(body)
+        if (body.action === 'ensure_ready') sidecarRunning = true
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, ready: true }) }
+      }
+      if (url.endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            platform: { targetKey: 'darwin-arm64', prebuiltSupported: true },
+            config: { autoStartSidecar: false },
+            agent: { installed: true, source: 'standalone', path: '/mock/PiBrowse/fury-agent' },
+            core: { installed: true, source: 'legacy-pibrowse', path: '/mock/core/PiBrowse' },
+            widevine: { available: false },
+            sidecar: { running: sidecarRunning, state: sidecarRunning ? 'running' : 'stopped', userStopped: false },
+            mcp: { registered: sidecarRunning, liveToolsCount: sidecarRunning ? 19 : 0, expectedToolsCount: 19 },
+            installer: { agent: { status: 'idle' }, core: { status: 'idle' } },
+            bootstrap: { status: sidecarRunning ? 'ready' : 'idle' },
+            paths: { socketPath: '/mock/soc.sock', dataDir: '/mock/data' },
+            team: { signedIn: false },
+            accountStats: { accountsTotal: 0, loggedInAccounts: 0, agentUsableAccounts: 0, highRiskAccounts: 0, warnAccounts: 0 },
+          }),
+        }
+      }
+      if (url.includes('/accounts')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, accounts: [], groups: [] }) }
+      if (url.includes('/publish/records')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records: [] }) }
+      if (url.includes('/risk/overview')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }) }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, profiles: [], proxies: [], blocklists: [], extensions: [] }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      assert.equal(runtimeCalls.length, 1)
+      assert.deepEqual(runtimeCalls[0], { action: 'ensure_ready', autoInstall: false })
+      assert.ok(host.textContent.includes(zh.statusRunning))
+      assert.equal(host.textContent.includes(zh.setupReadyHint), false)
+      assert.equal(host.textContent.includes(zh.setupOneClick), false)
+      assert.equal(host.querySelectorAll('.omnimux-social-toast').length, 0)
+
+      // Open Runtime tab and verify source badges & autoStartSidecar switch
+      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
+      await act(async () => { runtimeTab.click() })
+      await flushUi()
+      assert.ok(host.textContent.includes(zh.sourceStandalone))
+      assert.ok(host.textContent.includes(zh.sourceLegacy))
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
+
+  it('respects userStopped without auto-restarting and renders one-click progress/cancel + autoStartSidecar toggle', async () => {
+    const prevFetch = globalThis.fetch
+    let runtimeCalls = []
+    let pathCalls = []
+    let autoStartCfg = false
+    let userStopped = true
+    let installedState = { agent: false, core: false, downloading: false }
+
+    globalThis.fetch = async (rawUrl, init) => {
+      const url = String(rawUrl)
+      if (url.endsWith('/runtime/paths') && init?.method === 'POST') {
+        const body = JSON.parse(init.body || '{}')
+        pathCalls.push(body)
+        if (typeof body.autoStartSidecar === 'boolean') autoStartCfg = body.autoStartSidecar
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, config: { autoStartSidecar: autoStartCfg } }) }
+      }
+      if (url.endsWith('/runtime') && init?.method === 'POST') {
+        const body = JSON.parse(init.body || '{}')
+        runtimeCalls.push(body)
+        if (body.action === 'ensure_ready' && body.autoInstall) {
+          installedState.downloading = true
+        }
+        if (body.action === 'cancel_install') {
+          installedState.downloading = false
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+      }
+      if (url.endsWith('/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            driver: 'pibrowse',
+            platform: { targetKey: 'darwin-arm64', prebuiltSupported: true },
+            config: { autoStartSidecar: autoStartCfg },
+            agent: installedState.agent ? { installed: true, source: 'managed', path: '/mock/fury-agent' } : { installed: false, source: 'none', path: null },
+            core: installedState.core ? { installed: true, source: 'managed', path: '/mock/core' } : { installed: false, source: 'missing', path: null },
+            widevine: { available: false },
+            sidecar: { running: false, state: 'stopped', userStopped },
+            mcp: { registered: false, liveToolsCount: 0, expectedToolsCount: 19 },
+            installer: {
+              agent: installedState.downloading ? { status: 'downloading', progress: { percent: 42 } } : { status: 'idle' },
+              core: { status: 'idle' },
+            },
+            bootstrap: { status: installedState.downloading ? 'installing_agent' : 'needs_install' },
+            paths: { socketPath: '/mock/soc.sock', dataDir: '/mock/data' },
+            team: { signedIn: false },
+            accountStats: { accountsTotal: 0, loggedInAccounts: 0, agentUsableAccounts: 0, highRiskAccounts: 0, warnAccounts: 0 },
+          }),
+        }
+      }
+      if (url.includes('/accounts')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, accounts: [], groups: [] }) }
+      if (url.includes('/publish/records')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, records: [] }) }
+      if (url.includes('/risk/overview')) return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, accounts: [], activeBreakers: [], activeLocks: [], auditLog: [], summary: {} }) }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      act(() => { root.render(h(SocialStage, { t: tZh, visible: true })) })
+      await flushUi()
+
+      assert.equal(runtimeCalls.length, 0, 'must NOT auto-start when userStopped is true or agent missing')
+      const oneClickBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.setupOneClick))
+      assert.ok(oneClickBtn, 'missing-agent view must render One-Click Prepare button')
+
+      await act(async () => { oneClickBtn.click() })
+      await flushUi()
+      assert.ok(runtimeCalls.some((c) => c.action === 'ensure_ready' && c.autoInstall === true && c.force === true))
+      assert.ok(host.textContent.includes(`${zh.downloadingAgent} 42%`))
+
+      const cancelBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.cancelDownload))
+      assert.ok(cancelBtn)
+      await act(async () => { cancelBtn.click() })
+      await flushUi()
+      assert.ok(runtimeCalls.some((c) => c.action === 'cancel_install'))
+
+      const runtimeTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabEnv))
+      await act(async () => { runtimeTab.click() })
+      await flushUi()
+      const autoSwitch = host.querySelector('[role="switch"]')
+      assert.ok(autoSwitch)
+      await act(async () => { autoSwitch.click() })
+      await flushUi()
+      assert.ok(pathCalls.some((p) => p.autoStartSidecar === true && p.confirm === true))
+    } finally {
+      globalThis.fetch = prevFetch
+      act(() => { root.unmount() })
+      host.remove()
+    }
+  })
+})
