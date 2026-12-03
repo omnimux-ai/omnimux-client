@@ -12,8 +12,8 @@
  * 项目库作用域 = 默认库，不再接收 cwd。写操作先过 assertLocalWrite。
  */
 import { randomUUID } from 'node:crypto';
-import { constants, existsSync, mkdirSync } from 'node:fs';
-import { lstat, mkdir, open, readdir, realpath, stat, type FileHandle } from 'node:fs/promises';
+import { constants, existsSync, mkdirSync, type BigIntStats } from 'node:fs';
+import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink, type FileHandle } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { mapConcurrent, openRegularFile } from './asyncFiles.ts';
 import {
@@ -72,34 +72,78 @@ async function copyHandleContents(srcHandle: FileHandle, destHandle: FileHandle,
   }
 }
 
-const ALLOWED_UPLOAD_EXTENSIONS = new Set([
-  'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'heic',
-  'mp4', 'mov', 'webm', 'mkv', 'avi', 'm4v',
-  'mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus',
-]);
+const ALLOWED_MIMES_BY_EXT: Record<string, ReadonlySet<string>> = {
+  png: new Set(['image/png']),
+  jpg: new Set(['image/jpeg']),
+  jpeg: new Set(['image/jpeg']),
+  gif: new Set(['image/gif']),
+  webp: new Set(['image/webp']),
+  bmp: new Set(['image/bmp']),
+  avif: new Set(['image/avif']),
+  heic: new Set(['image/heic', 'image/heif']),
+  mp4: new Set(['video/mp4']),
+  m4v: new Set(['video/mp4']),
+  mov: new Set(['video/quicktime', 'video/mp4']),
+  webm: new Set(['video/webm']),
+  mkv: new Set(['video/x-matroska']),
+  avi: new Set(['video/x-msvideo']),
+  mp3: new Set(['audio/mpeg']),
+  wav: new Set(['audio/wav']),
+  m4a: new Set(['audio/mp4', 'video/mp4']),
+  aac: new Set(['audio/aac']),
+  flac: new Set(['audio/flac']),
+  ogg: new Set(['audio/ogg']),
+  opus: new Set(['audio/opus', 'audio/ogg']),
+};
 
-const ALLOWED_UPLOAD_MIMES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-  'image/bmp',
-  'image/avif',
-  'image/heic',
-  'image/heif',
-  'video/mp4',
-  'video/quicktime',
-  'video/webm',
-  'video/x-matroska',
-  'video/x-msvideo',
-  'audio/mpeg',
-  'audio/wav',
-  'audio/mp4',
-  'audio/aac',
-  'audio/flac',
-  'audio/ogg',
-  'audio/opus',
-]);
+const VALID_BMP_DIB_SIZES = new Set([12, 40, 52, 56, 64, 108, 124]);
+
+function isValidBmpHeader(head: Uint8Array, fileSize: bigint): boolean {
+  if (head.length < 26 || fileSize < 26n) return false;
+  if (head[0] !== 0x42 || head[1] !== 0x4d) return false;
+  if (head[6] !== 0 || head[7] !== 0 || head[8] !== 0 || head[9] !== 0) return false;
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  const pixelOffset = view.getUint32(10, true);
+  const dibSize = view.getUint32(14, true);
+  if (!VALID_BMP_DIB_SIZES.has(dibSize)) return false;
+  return pixelOffset >= 14 + dibSize && BigInt(pixelOffset) <= fileSize;
+}
+
+function isValidMp3Header(head: Uint8Array): boolean {
+  if (head.length < 4) return false;
+  if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) {
+    return head.length >= 10
+      && head[3]! < 0xff
+      && head[4]! < 0xff
+      && (head[6]! & 0x80) === 0
+      && (head[7]! & 0x80) === 0
+      && (head[8]! & 0x80) === 0
+      && (head[9]! & 0x80) === 0;
+  }
+  // Reject UTF-16LE BOM (0xFF 0xFE) which otherwise matches loose 11-bit sync masks.
+  if (head[0] === 0xff && head[1] === 0xfe) return false;
+  if (head[0] !== 0xff || (head[1]! & 0xe0) !== 0xe0) return false;
+  const mpegVersion = (head[1]! >> 3) & 0x03;
+  const layer = (head[1]! >> 1) & 0x03;
+  const bitrateIdx = (head[2]! >> 4) & 0x0f;
+  const sampleRateIdx = (head[2]! >> 2) & 0x03;
+  return mpegVersion !== 0x01 && layer !== 0x00 && bitrateIdx !== 0x0f && sampleRateIdx !== 0x03;
+}
+
+function hasValidUploadMediaSignature(head: Uint8Array, ext: string, fileSize: bigint): boolean {
+  const allowedMimes = ALLOWED_MIMES_BY_EXT[ext];
+  if (!allowedMimes) return false;
+  const sniffed = sniffMimeType(head);
+  if (!sniffed || !allowedMimes.has(sniffed)) return false;
+  if (ext === 'bmp') return isValidBmpHeader(head, fileSize);
+  if (ext === 'mp3') return isValidMp3Header(head);
+  if (ext === 'png') {
+    return head.length >= 8
+      && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47
+      && head[4] === 0x0d && head[5] === 0x0a && head[6] === 0x1a && head[7] === 0x0a;
+  }
+  return true;
+}
 
 const SENSITIVE_PATH_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.dsh', '.omnimux']);
 const SENSITIVE_STATIC_ROOTS = ['/etc', '/private/etc', '/var/run', '/private/var/run', '/proc', '/sys', '/dev'];
@@ -177,10 +221,9 @@ async function resolveSensitiveBlockedRoots(): Promise<string[]> {
   return roots;
 }
 
-async function openSourceRegularNoFollow(srcPath: string, signal?: AbortSignal): Promise<FileHandle> {
+async function openSourceRegularNoFollow(srcPath: string, signal?: AbortSignal): Promise<{ handle: FileHandle; stat: BigIntStats }> {
   try {
-    const { handle } = await openRegularFile(srcPath, signal, true);
-    return handle;
+    return await openRegularFile(srcPath, signal, true);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code;
     if (code === 'ELOOP' || code === 'EMLINK') {
@@ -196,10 +239,42 @@ async function openSourceRegularNoFollow(srcPath: string, signal?: AbortSignal):
   }
 }
 
-async function openDestRegularNoFollow(destPath: string): Promise<FileHandle> {
+async function resolveNearestExistingRealpath(targetPath: string, signal?: AbortSignal): Promise<string> {
+  let cursor = resolve(targetPath);
+  const suffix: string[] = [];
+  while (true) {
+    signal?.throwIfAborted();
+    try {
+      await lstat(cursor);
+      const canonical = await realpath(cursor).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') {
+          throw new ProjectPathError('path-denied', 'dangling path symlink');
+        }
+        if (error.code === 'ENOTDIR') {
+          throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+        }
+        throw error;
+      });
+      return resolve(canonical, ...suffix);
+    } catch (error) {
+      if (error instanceof ProjectPathError) throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOTDIR') {
+        throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+      }
+      if (code !== 'ENOENT') throw error;
+      const parent = resolve(cursor, '..');
+      if (parent === cursor) return resolve(targetPath);
+      suffix.unshift(basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+async function openDestTempNoFollow(tempPath: string): Promise<FileHandle> {
   const noFollow = constants.O_NOFOLLOW ?? 0;
   try {
-    return await open(destPath, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | noFollow, 0o644);
+    return await open(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, 0o644);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code;
     if (code === 'ELOOP' || code === 'EMLINK') {
@@ -219,6 +294,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   'invalid-name': 400,
   'invalid-path': 400,
   'not-a-file': 400,
+  'not-a-directory': 400,
   'title-required': 400,
   'title-too-long': 400,
   'title-invalid': 400,
@@ -313,6 +389,12 @@ export function createProjectDispatcher(opts: {
       throw new ProjectPathError('invalid-path', 'subpath must be a string');
     }
     const subpath = typeof rawSubpath === 'string' ? rawSubpath.trim() : '';
+    if (subpath !== '' && subpath !== '.') {
+      const segments = subpath.replace(/\\/g, '/').split('/').filter(Boolean);
+      if (segments.some((segment) => segment.startsWith('.'))) {
+        throw new ProjectPathError('path-denied', 'Hidden directory segments are not allowed in subpath');
+      }
+    }
     const candidateDir = (subpath !== '' && subpath !== '.')
       ? resolveProjectRelPath(safeProjectRoot, subpath)
       : safeProjectRoot;
@@ -326,12 +408,17 @@ export function createProjectDispatcher(opts: {
     safeProjectRoot: string,
     blockedRoots: readonly string[],
     signal?: AbortSignal,
-  ): Promise<{ srcHandle: FileHandle; safeDest: string }> {
+  ): Promise<{ srcHandle: FileHandle; srcStat: BigIntStats; physicalSrc: string; safeDest: string }> {
     if (typeof rawSrc !== 'string' || rawSrc.trim() === '' || rawSrc.includes('\0') || !isAbsolute(rawSrc)) {
       throw new ProjectPathError('invalid-path', 'source path must be a non-empty absolute path');
     }
     const normalizedSrc = resolve(rawSrc);
-    if (isSensitiveSourcePath(rawSrc, blockedRoots) || isSensitiveSourcePath(normalizedSrc, blockedRoots)) {
+    const nearestSrc = await resolveNearestExistingRealpath(normalizedSrc, signal);
+    if (
+      isSensitiveSourcePath(rawSrc, blockedRoots)
+      || isSensitiveSourcePath(normalizedSrc, blockedRoots)
+      || isSensitiveSourcePath(nearestSrc, blockedRoots)
+    ) {
       throw new ProjectPathError('path-denied', 'Access to sensitive source path is denied');
     }
 
@@ -342,6 +429,9 @@ export function createProjectDispatcher(opts: {
       const code = (error as NodeJS.ErrnoException)?.code;
       if (code === 'ENOENT') {
         throw new ProjectStoreError('not-found', 'Source file not found');
+      }
+      if (code === 'ENOTDIR') {
+        throw new ProjectPathError('not-a-directory', 'Source path traverses a non-directory entry');
       }
       throw error;
     }
@@ -357,8 +447,8 @@ export function createProjectDispatcher(opts: {
       throw new ProjectPathError('path-denied', 'Access to sensitive source path is denied');
     }
 
-    const ext = extensionOf(normalizedSrc);
-    if (!ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
+    const ext = extensionOf(physicalSrc);
+    if (!ALLOWED_MIMES_BY_EXT[ext]) {
       throw new ProjectPathError('unsupported-media', `Unsupported media file extension: .${ext || 'none'}`);
     }
 
@@ -366,16 +456,16 @@ export function createProjectDispatcher(opts: {
     const candidateDest = join(safeTargetDir, destName);
     const safeDest = await resolveSafeProjectPath(candidateDest, safeProjectRoot, signal, { rejectSymlinks: true });
 
-    const srcHandle = await openSourceRegularNoFollow(normalizedSrc, signal);
+    const { handle: srcHandle, stat: srcStat } = await openSourceRegularNoFollow(physicalSrc, signal);
+
     try {
       const headBuf = new Uint8Array(SNIFF_HEAD_BYTES);
       const readRes = await srcHandle.read(headBuf, 0, headBuf.length, 0);
-      const sniffedMime = sniffMimeType(headBuf.subarray(0, readRes.bytesRead));
-      if (!sniffedMime || !ALLOWED_UPLOAD_MIMES.has(sniffedMime)) {
-        throw new ProjectPathError('unsupported-media', 'File content does not match an allowed media format');
+      if (!hasValidUploadMediaSignature(headBuf.subarray(0, readRes.bytesRead), ext, srcStat.size)) {
+        throw new ProjectPathError('unsupported-media', 'File content does not match the allowed extension signature');
       }
       signal?.throwIfAborted();
-      return { srcHandle, safeDest };
+      return { srcHandle, srcStat, physicalSrc, safeDest };
     } catch (error) {
       await srcHandle.close().catch((closeErr) => {
         console.debug?.('[omnimux-workflow] src handle close warning:', messageOf(closeErr));
@@ -802,22 +892,55 @@ export function createProjectDispatcher(opts: {
         const projectRoot = resolve(project.path);
         const { safeProjectRoot, safeTargetDir } = await resolveSafeSubpathTarget(projectRoot, body.subpath, req.signal);
         const blockedRoots = await resolveSensitiveBlockedRoots();
-        const prepared: Array<{ srcHandle: FileHandle; safeDest: string }> = [];
+        const prepared: Array<{ srcHandle: FileHandle; srcStat: BigIntStats; physicalSrc: string; safeDest: string }> = [];
         try {
           for (const src of paths) {
             prepared.push(await prepareValidatedSourceFile(src, safeTargetDir, safeProjectRoot, blockedRoots, req.signal));
           }
           req.signal?.throwIfAborted();
           await mkdir(safeTargetDir, { recursive: true });
-          for (const { srcHandle, safeDest } of prepared) {
+          for (const { srcHandle, srcStat, physicalSrc, safeDest } of prepared) {
+            const existingDestStat = await lstat(safeDest, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+              if (error.code === 'ENOENT') return null;
+              throw error;
+            });
+            if (existingDestStat?.isSymbolicLink()) {
+              throw new ProjectPathError('path-denied', 'Symbolic links are not allowed');
+            }
+            if (
+              existingDestStat
+              && ((existingDestStat.dev === srcStat.dev && existingDestStat.ino === srcStat.ino) || physicalSrc === safeDest)
+            ) {
+              continue;
+            }
+            const tmpDest = join(safeTargetDir, `.omnimux-upload-${randomUUID()}.tmp`);
             let destHandle: FileHandle | undefined;
+            let renamed = false;
             try {
-              destHandle = await openDestRegularNoFollow(safeDest);
+              destHandle = await openDestTempNoFollow(tmpDest);
               await copyHandleContents(srcHandle, destHandle, req.signal);
+              await destHandle.close();
+              destHandle = undefined;
+              const recheckDestStat = await lstat(safeDest, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+                if (error.code === 'ENOENT') return null;
+                throw error;
+              });
+              if (recheckDestStat?.isSymbolicLink()) {
+                throw new ProjectPathError('path-denied', 'Symbolic links are not allowed');
+              }
+              await rename(tmpDest, safeDest);
+              renamed = true;
             } finally {
               await destHandle?.close().catch((err) => {
                 console.debug?.('[omnimux-workflow] dest handle close warning:', messageOf(err));
               });
+              if (!renamed) {
+                await unlink(tmpDest).catch((err) => {
+                  if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+                    console.debug?.('[omnimux-workflow] temp upload cleanup warning:', messageOf(err));
+                  }
+                });
+              }
             }
           }
         } finally {

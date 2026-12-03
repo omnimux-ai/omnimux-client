@@ -269,4 +269,85 @@ describe('omnimux-workflow project file import & async symlink boundary (#609)',
     assert.deepEqual(copiedPng, PNG_HEADER);
     assert.deepEqual(copiedMp4, MP4_HEADER);
   });
+
+  test('enforces review security boundaries: same-file non-truncation, coupled signatures, hidden subpaths, ancestor oracle, ENOTDIR', async (t) => {
+    const { outsideDir, project, dispatcher } = await createFixture(t);
+    const destImportedDir = join(project.path, 'assets', 'imported');
+    await mkdir(destImportedDir, { recursive: true });
+    const existingShot = join(destImportedDir, 'existing.png');
+    await writeFile(existingShot, PNG_HEADER);
+
+    // 1. Uploading the exact destination file into its own folder must preserve bytes (never truncate to 0).
+    const sameFileRes = await post(dispatcher, `${PREFIX}/${project.id}/upload`, {
+      paths: [existingShot],
+      subpath: 'assets/imported',
+    });
+    assert.equal(sameFileRes.status, 200);
+    assert.deepEqual(await readFile(existingShot), PNG_HEADER);
+
+    // 2. Coupled extension vs magic-byte signature & hardened BMP/MP3 checks.
+    const wrongExtMp4 = join(outsideDir, 'actually-png.mp4');
+    const utf16SvgMp3 = join(outsideDir, 'utf16-svg.mp3');
+    const fakeScriptBmp = join(outsideDir, 'xss.bmp');
+    await writeFile(wrongExtMp4, PNG_HEADER);
+    await writeFile(utf16SvgMp3, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>', 'utf16le')]));
+    await writeFile(fakeScriptBmp, Buffer.from('BM<script>alert(1)</script>................'));
+
+    for (const forged of [wrongExtMp4, utf16SvgMp3, fakeScriptBmp]) {
+      const res = await post(dispatcher, `${PREFIX}/${project.id}/upload`, { paths: [forged], subpath: 'assets/imported' });
+      assert.equal(res.status, 415, `expected 415 for mismatched/forged signature ${forged}, got ${res.status}`);
+      assert.equal(res.body?.error, 'unsupported-media');
+    }
+
+    // Valid BMP header passes cleanly.
+    const validBmp = Buffer.alloc(30);
+    validBmp.write('BM', 0, 'ascii');
+    validBmp.writeUInt32LE(30, 2);
+    validBmp.writeUInt32LE(26, 10);
+    validBmp.writeUInt32LE(12, 14);
+    const validBmpFile = join(outsideDir, 'frame.bmp');
+    await writeFile(validBmpFile, validBmp);
+    const validBmpRes = await post(dispatcher, `${PREFIX}/${project.id}/upload`, { paths: [validBmpFile], subpath: 'assets/imported' });
+    assert.equal(validBmpRes.status, 200);
+
+    // 3. Hidden subpath segments (.omnimux, .omnimux/canvases, .git) blocked with 403.
+    for (const hiddenSubpath of ['.omnimux', '.omnimux/canvases', '.git']) {
+      const mkHidden = await post(dispatcher, `${PREFIX}/${project.id}/mkdir`, { name: 'injected', subpath: hiddenSubpath });
+      assert.equal(mkHidden.status, 403);
+      assert.equal(mkHidden.body?.error, 'path-denied');
+
+      const upHidden = await post(dispatcher, `${PREFIX}/${project.id}/upload`, { paths: [validBmpFile], subpath: hiddenSubpath });
+      assert.equal(upHidden.status, 403);
+      assert.equal(upHidden.body?.error, 'path-denied');
+    }
+
+    // 4. Ancestor symlink to sensitive dir must return 403 even when leaf filename does not exist (no 404 oracle).
+    const sshOutside = join(outsideDir, '.ssh');
+    await mkdir(sshOutside, { recursive: true });
+    const sshAlias = join(outsideDir, 'harmless-alias');
+    await symlink(sshOutside, sshAlias, 'dir');
+    const oracleRes = await post(dispatcher, `${PREFIX}/${project.id}/upload`, {
+      paths: [join(sshAlias, 'nonexistent-key.png')],
+      subpath: 'assets/imported',
+    });
+    assert.equal(oracleRes.status, 403);
+    assert.equal(oracleRes.body?.error, 'path-denied');
+
+    // 5. Traversing through an existing regular file via subpath returns 400 not-a-directory (never 500 leaking host path).
+    const blockerFile = join(project.path, 'blocker.png');
+    await writeFile(blockerFile, PNG_HEADER);
+    const enotdirMkdir = await post(dispatcher, `${PREFIX}/${project.id}/mkdir`, {
+      name: 'child',
+      subpath: 'blocker.png',
+    });
+    assert.equal(enotdirMkdir.status, 400);
+    assert.equal(enotdirMkdir.body?.error, 'not-a-directory');
+
+    const enotdirUpload = await post(dispatcher, `${PREFIX}/${project.id}/upload`, {
+      paths: [validBmpFile],
+      subpath: 'blocker.png/nested',
+    });
+    assert.equal(enotdirUpload.status, 400);
+    assert.equal(enotdirUpload.body?.error, 'not-a-directory');
+  });
 });

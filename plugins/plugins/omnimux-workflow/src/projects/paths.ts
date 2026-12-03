@@ -214,12 +214,19 @@ export async function resolveSafeProjectPath(
     try {
       await lstat(path);
     } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOTDIR') {
+        throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+      }
       const parent = dirname(path);
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === path) throw error;
+      if (code !== 'ENOENT' || parent === path) throw error;
       return join(await resolveFuture(parent), basename(path));
     }
     signal?.throwIfAborted();
     return realpath(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOTDIR') {
+        throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+      }
       if (error.code !== 'ENOENT') throw error;
       throw new ProjectPathError('path-denied', 'dangling path symlink');
     });
@@ -238,7 +245,11 @@ export async function resolveSafeProjectPath(
       }
     } catch (error) {
       if (error instanceof ProjectPathError) throw error;
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOTDIR') {
+        throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+      }
+      if (code !== 'ENOENT') throw error;
     }
     const rel = relative(normRoot, normTarget);
     if (rel && rel !== '.') {
@@ -254,7 +265,11 @@ export async function resolveSafeProjectPath(
           }
         } catch (error) {
           if (error instanceof ProjectPathError) throw error;
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') break;
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'ENOTDIR') {
+            throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+          }
+          if (code === 'ENOENT') break;
           throw error;
         }
       }
