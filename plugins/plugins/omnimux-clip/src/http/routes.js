@@ -270,8 +270,8 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
               mimeType: item.sourceFile?.type,
               sessionId,
             })
-          } catch {
-            // Auto-indexing on save is best-effort and non-blocking.
+          } catch (error) {
+            console.warn('[omnimux-clip] Auto-index enqueue on save skipped:', error?.message ?? String(error))
           }
         }
       }
@@ -783,6 +783,10 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         if (body.path !== undefined || body.sourceUrl !== undefined) {
           throw ClipDomainError.pathDenied('HTTP project media indexing does not accept raw local paths or URLs.')
         }
+        const allowedIndexKeys = new Set(['sceneThreshold', 'maxSceneCuts', 'force', 'limit'])
+        for (const key of Object.keys(body)) {
+          if (!allowedIndexKeys.has(key)) throw ClipDomainError.invalidJson(`Unknown field in media index-all request: ${key}`)
+        }
         const loaded = loadProjectForRoute(id, sessionId)
         return {
           status: 200,
@@ -792,7 +796,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
             indexStore,
             sceneThreshold: body.sceneThreshold,
             maxSceneCuts: body.maxSceneCuts,
-            force: body.force === true,
+            force: body.force,
             ...(body.limit !== undefined ? { limit: body.limit } : {}),
             signal: req.signal,
             bin: mediaFfmpeg?.bin,
@@ -819,6 +823,10 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         const id = assertProjectId(decodeURIComponent(planRoute[1]))
         const sessionId = req.window?.getViewport()?.sessionId
         const body = req.body === undefined ? {} : objectBody(req.body)
+        const allowedPlanKeys = new Set(['style', 'targetDurationSec', 'aspectRatio', 'beats', 'maxClips', 'targetLufs'])
+        for (const key of Object.keys(body)) {
+          if (!allowedPlanKeys.has(key)) throw ClipDomainError.invalidJson(`Unknown field in plan request: ${key}`)
+        }
         const planOptions = validatePlanOptions(body)
         const loaded = loadProjectForRoute(id, sessionId)
         return {
@@ -837,6 +845,10 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         const id = assertProjectId(decodeURIComponent(improveRoute[1]))
         const sessionId = req.window?.getViewport()?.sessionId
         const body = req.body === undefined ? {} : objectBody(req.body)
+        const allowedImproveKeys = new Set(['targetLufs', 'maxStaticShotSec', 'minPauseSec', 'keepPauseSec', 'focus'])
+        for (const key of Object.keys(body)) {
+          if (!allowedImproveKeys.has(key)) throw ClipDomainError.invalidJson(`Unknown field in improve request: ${key}`)
+        }
         const improveOptions = validateImproveOptions(body)
         const loaded = loadProjectForRoute(id, sessionId)
         return {

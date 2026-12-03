@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
-import { describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, it } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 
-const directory = fileURLToPath(new URL('./', import.meta.url))
-const vendor = fileURLToPath(new URL('./openreel/', import.meta.url))
-const require = createRequire(import.meta.url)
+const directory = new URL('./', import.meta.url).pathname
+const vendor = new URL('./openreel/', import.meta.url).pathname
+const bundleDir = mkdtempSync(join(tmpdir(), 'clip-scrub-unit-'))
+const outfile = join(bundleDir, 'scrub-cache.mjs')
 
-const built = await build({
+await build({
   stdin: {
     contents: `
       export {
@@ -23,9 +26,9 @@ const built = await build({
     loader: 'ts',
   },
   bundle: true,
-  write: false,
+  outfile,
   platform: 'node',
-  format: 'cjs',
+  format: 'esm',
   packages: 'external',
   alias: {
     '@openreel/core': `${vendor}core`,
@@ -37,15 +40,17 @@ const built = await build({
   define: { 'import.meta.env': '{}' },
 })
 
-const mod = { exports: {} }
-new Function('require', 'module', 'exports', built.outputFiles[0].text)(require, mod, mod.exports)
 const {
   PersistentScrubCache,
   scrubMediaIdentity,
   scrubBucketKey,
   MemoryChunkStore,
   PlaybackGate,
-} = mod.exports
+} = await import(pathToFileURL(outfile).href)
+
+after(() => {
+  rmSync(bundleDir, { recursive: true, force: true })
+})
 
 function makeFakeFrame(tag, width = 320, height = 180) {
   return {
@@ -105,7 +110,6 @@ describe('PersistentScrubCache (P4 Pillar 1)', () => {
     assert.equal(writer.stats().memoryEntries, 1)
     assert.equal(writer.stats().persistentEntries, 1)
 
-    // Simulated page reload: new PersistentScrubCache with empty L1 pointing at same L2 store.
     const reader = new PersistentScrubCache({
       store: sharedStore,
       intervalSec: 0.5,
@@ -122,7 +126,6 @@ describe('PersistentScrubCache (P4 Pillar 1)', () => {
     assert.equal(firstLookup.bucketTimeSec, 1.0)
     assert.equal(firstLookup.frame.tag, 'frame-at-1s')
 
-    // Second lookup on reader hits promoted L1 memory tier directly.
     const secondLookup = await reader.getNearest('media:clip1:10:20', 1.05)
     assert.ok(secondLookup)
     assert.equal(secondLookup.tier, 'memory')
@@ -141,7 +144,6 @@ describe('PersistentScrubCache (P4 Pillar 1)', () => {
       decodeFrame: decodeFakeFrame,
     })
 
-    // Pre-populate bucket 0 so warming skips already cached timestamps.
     await cache.persistBucket('sha256:seq', 0, makeFakeFrame('pre-0'))
 
     const decodedTimes = []
@@ -160,30 +162,99 @@ describe('PersistentScrubCache (P4 Pillar 1)', () => {
       return res
     })
 
-    // While PlaybackGate is held by playback, zero frames should decode.
     await new Promise((resolve) => setTimeout(resolve, 25))
     assert.equal(warmResolved, false)
     assert.deepEqual(decodedTimes, [])
 
-    // Release PlaybackGate -> sequential decoding finishes in strictly ascending order.
     gate.setReason('playback', false)
     const summary = await warmPromise
     assert.equal(summary.aborted, false)
     assert.equal(summary.skippedCount, 1)
     assert.ok(summary.decodedCount >= 3)
-    for (let i = 1; i < decodedTimes.length; i += 1) {
-      assert.ok(
-        decodedTimes[i] > decodedTimes[i - 1],
-        `Expected strictly ascending decode timestamps, got ${decodedTimes[i - 1]} then ${decodedTimes[i]}`,
-      )
+    let prevTs
+    for (const ts of decodedTimes) {
+      if (prevTs !== undefined) {
+        assert.ok(ts > prevTs, `Expected strictly ascending decode timestamps, got ${prevTs} then ${ts}`)
+      }
+      prevTs = ts
     }
+  })
+
+  it('guards against async dispose/abort races, L1 budget rejection closed frames, and closes underlying store', async () => {
+    const store = new MemoryChunkStore()
+    let storeClosed = false
+    store.close = () => {
+      storeClosed = true
+    }
+
+    const decodedFrames = []
+    const deferredDecode = Promise.withResolvers()
+    const cache = new PersistentScrubCache({
+      store,
+      intervalSec: 0.5,
+      encodeFrame: encodeFakeFrame,
+      decodeFrame: async () => {
+        const frame = makeFakeFrame('late-frame')
+        decodedFrames.push(frame)
+        return deferredDecode.promise.then(() => frame)
+      },
+    })
+
+    await cache.persistBucket('m:race', 0, makeFakeFrame('seed'))
+    cache.clearMemory()
+
+    const pendingLookup = cache.getNearest('m:race', 0)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    cache.dispose()
+    assert.equal(storeClosed, true)
+
+    deferredDecode.resolve()
+    const lateHit = await pendingLookup
+    assert.equal(lateHit, null)
+    assert.equal(cache.stats().memoryEntries, 0)
+    assert.equal(decodedFrames.at(0)?.closed, true)
+
+    // Tiny L1 memory budget (< 320*180*4) triggers ByteBudgetCache rejection + synchronous close:
+    // PersistentScrubCache must never return an already-closed frame, and L2 still retains bytes.
+    const tinyBudgetCache = new PersistentScrubCache({
+      store: new MemoryChunkStore(),
+      maxMemoryBytes: 64,
+      encodeFrame: encodeFakeFrame,
+      decodeFrame: async () => makeFakeFrame('oversized', 320, 180),
+    })
+    const putOk = await tinyBudgetCache.putBucket('m:tiny', 0, makeFakeFrame('initial', 320, 180))
+    assert.equal(putOk, true)
+    assert.equal(tinyBudgetCache.stats().memoryEntries, 0)
+    assert.equal(tinyBudgetCache.stats().persistentEntries, 1)
+    const oversizedLookup = await tinyBudgetCache.getNearest('m:tiny', 0)
+    assert.equal(oversizedLookup, null)
+
+    // Aborted signal cancels pending L2 lookup cleanly and closes any late decoded frame.
+    const abortController = new AbortController()
+    const abortGate = Promise.withResolvers()
+    const signalCache = new PersistentScrubCache({
+      store: new MemoryChunkStore(),
+      encodeFrame: encodeFakeFrame,
+      decodeFrame: async () => {
+        const frame = makeFakeFrame('aborted-frame')
+        decodedFrames.push(frame)
+        return abortGate.promise.then(() => frame)
+      },
+    })
+    await signalCache.persistBucket('m:sig', 0, makeFakeFrame('seed-sig'))
+    signalCache.clearMemory()
+    const sigPromise = signalCache.getNearest('m:sig', 0, 0.75, abortController.signal)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    abortController.abort()
+    abortGate.resolve()
+    assert.equal(await sigPromise, null)
+    assert.equal(decodedFrames.at(-1)?.closed, true)
   })
 
   it('aborts all concurrent warming tasks on cancelWarming and evicts L2 entries LRU when full', async () => {
     const store = new MemoryChunkStore()
     const gate = new PlaybackGate({ cooldownMs: 0 })
     let clock = 100
-    // Sample frame JSON payload is ~35 bytes, cap at 1200 bytes (min allowed maxPersistentBytes is 1024).
     const payload = new Uint8Array(400).fill(7).buffer
     const cache = new PersistentScrubCache({
       store,
@@ -208,7 +279,6 @@ describe('PersistentScrubCache (P4 Pillar 1)', () => {
     const oldest = await store.get(scrubBucketKey('m:evict', 0))
     assert.equal(oldest ?? null, null)
 
-    // Start two concurrent warm tasks behind a held gate, then cancelWarming().
     gate.setReason('scrub', true)
     const w1 = cache.warmMediaSequentially({
       mediaIdentity: 'm:c1',

@@ -550,7 +550,7 @@ export async function indexMediaFile({
 }
 
 const CJK_RUN_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu
-const ASCII_TOKEN_RE = /[a-z0-9_]+/g
+const ASCII_TOKEN_RE = /[a-z0-9_:-]+/g
 
 export function tokenizeSearchQuery(rawQuery) {
   const normalized = cleanText(rawQuery, 160).normalize('NFKC').toLowerCase()
@@ -559,7 +559,14 @@ export function tokenizeSearchQuery(rawQuery) {
   }
   const tokens = new Set()
   for (const m of normalized.matchAll(ASCII_TOKEN_RE)) {
-    if (m[0]) tokens.add(m[0])
+    const cleaned = m[0]?.replace(/^[:-]+|[:-]+$/g, '')
+    if (!cleaned) continue
+    tokens.add(cleaned)
+    if (cleaned.includes('-') || cleaned.includes(':')) {
+      for (const part of cleaned.split(/[:-]+/)) {
+        if (part) tokens.add(part)
+      }
+    }
   }
   for (const m of normalized.matchAll(CJK_RUN_RE)) {
     const run = m[0]
@@ -849,7 +856,7 @@ export async function indexProjectMedia({
   let skippedNoDigest = 0
 
   for (const media of rawItems) {
-    if (!media || media.isPlaceholder === true) {
+    if (!media || media.isPlaceholder === true || media.missing === true) {
       skippedNoDigest += 1
       continue
     }
@@ -866,14 +873,12 @@ export async function indexProjectMedia({
   let indexedCount = 0
   let cachedCount = 0
   let failedCount = 0
-  let skippedOverLimit = Math.max(0, uniqueBySha.size - limit)
+  const uncachedTargets = []
   const processedItems = []
 
-  const selected = [...uniqueBySha.values()].slice(0, limit)
-  for (const { media, sha256 } of selected) {
-    if (signal?.aborted) {
-      throw new ClipDomainError('canceled', 'Project media indexing was canceled.')
-    }
+  // Partition cached vs uncached entries first so already-cached items never consume `limit` for new assets.
+  for (const entry of uniqueBySha.values()) {
+    const { media, sha256 } = entry
     const displayName = cleanText(media.name, MAX_DISPLAY_NAME_CHARS)
     if (!opts.force) {
       const existing = await store.get(sha256)
@@ -892,6 +897,16 @@ export async function indexProjectMedia({
         continue
       }
     }
+    uncachedTargets.push(entry)
+  }
+
+  const skippedOverLimit = Math.max(0, uncachedTargets.length - limit)
+  const selected = uncachedTargets.slice(0, limit)
+  for (const { media, sha256 } of selected) {
+    if (signal?.aborted) {
+      throw new ClipDomainError('canceled', 'Project media indexing was canceled.')
+    }
+    const displayName = cleanText(media.name, MAX_DISPLAY_NAME_CHARS)
     if (typeof resolveMedia !== 'function') {
       failedCount += 1
       processedItems.push({
@@ -949,7 +964,7 @@ export async function indexProjectMedia({
     projectId: project.id,
     totalMedia: rawItems.length,
     uniqueMediaCount: uniqueBySha.size,
-    processedCount: selected.length,
+    processedCount: processedItems.length,
     indexedCount,
     cachedCount,
     skippedCount: skippedNoDigest + skippedOverLimit,

@@ -1198,7 +1198,7 @@ export const Preview: React.FC = () => {
   const persistentScrubCacheRef = useRef<PersistentScrubCache | null>(null);
   if (!persistentScrubCacheRef.current) {
     persistentScrubCacheRef.current = new PersistentScrubCache({
-      memoryCache: scrubFrameCacheRef.current,
+      maxMemoryBytes: 16 * 1024 * 1024,
       store: typeof indexedDB !== "undefined" ? new IndexedDbChunkStore("openreel-scrub-cache") : new MemoryChunkStore(),
       gate: sharedPlaybackGate,
     });
@@ -2725,6 +2725,8 @@ export const Preview: React.FC = () => {
         const persistentHit = await persistentScrubCacheRef.current?.getNearest(
           scrubMediaIdentity(mediaItem),
           scrubSourceTime,
+          undefined,
+          signal,
         );
         if (persistentHit) {
           try {
@@ -2837,14 +2839,52 @@ export const Preview: React.FC = () => {
                   resizeHeight: target.height,
                   resizeQuality: "low",
                 });
-                scrubFrameCacheRef.current.set(scrubKey, small);
-                void persistentScrubCacheRef.current?.persistBucket(
+                // Start persistBucket first so defaultEncodeFrame draws `small` before L1 takes ownership.
+                const persistTask = persistentScrubCacheRef.current?.persistBucket(
                   scrubMediaIdentity(mediaItem),
                   scrubSourceTime,
                   small,
-                ).catch(() => {});
+                );
+                scrubFrameCacheRef.current.set(scrubKey, small);
+                void persistTask?.catch(() => {});
               } catch {
                 // Caching is best-effort.
+              }
+            }
+            if (!useTimelineStore.getState().isScrubbing && Number.isFinite(video.duration) && video.duration > 0.5) {
+              const warmIdentity = scrubMediaIdentity(mediaItem);
+              const warmCache = persistentScrubCacheRef.current;
+              if (warmCache) {
+                let warmVideo: HTMLVideoElement | null = null;
+                let warmUrl: string | null = null;
+                void warmCache.warmMediaSequentially({
+                  mediaIdentity: warmIdentity,
+                  durationSec: video.duration,
+                  decodeAt: async (t, warmSignal) => {
+                    if (!warmVideo) {
+                      warmUrl = URL.createObjectURL(mediaBlob);
+                      warmVideo = document.createElement("video");
+                      warmVideo.src = warmUrl;
+                      warmVideo.muted = true;
+                      warmVideo.playsInline = true;
+                      warmVideo.preload = "auto";
+                      warmVideo.crossOrigin = "anonymous";
+                      await waitForVideoMetadata(warmVideo, warmSignal);
+                    }
+                    await seekVideoFrame(warmVideo, t, warmSignal);
+                    return captureNativeVideoFrame(warmVideo);
+                  },
+                }).catch(() => {}).finally(() => {
+                  if (warmVideo) {
+                    warmVideo.src = "";
+                    warmVideo.load();
+                    warmVideo = null;
+                  }
+                  if (warmUrl) {
+                    URL.revokeObjectURL(warmUrl);
+                    warmUrl = null;
+                  }
+                });
               }
             }
             scheduleScrubVideoRelease();

@@ -291,10 +291,17 @@ export class PersistentScrubCache<T extends CachedFrame = ImageBitmap> {
     frame: T,
     encodedBytes?: ArrayBuffer,
   ): Promise<boolean> {
-    if (this.disposed || !mediaIdentity || !Number.isFinite(timeSec) || timeSec < 0) return false;
+    if (this.disposed || !mediaIdentity || !Number.isFinite(timeSec) || timeSec < 0) {
+      if (this.disposed) frame.close();
+      return false;
+    }
     const bucketIndex = this.bucketForTime(timeSec);
     const key = scrubBucketKey(mediaIdentity, bucketIndex);
     const payload = encodedBytes ?? await this.encodeFrame(frame, this.maxWidth);
+    if (this.disposed) {
+      frame.close();
+      return false;
+    }
     this.memoryCache.set(key, frame);
     return this.persistBucket(mediaIdentity, timeSec, frame, payload);
   }
@@ -307,9 +314,11 @@ export class PersistentScrubCache<T extends CachedFrame = ImageBitmap> {
     mediaIdentity: string,
     timeSec: number,
     toleranceSec = this.toleranceSec,
+    signal?: AbortSignal,
   ): Promise<ScrubCacheLookup<T> | null> {
-    if (this.disposed || !mediaIdentity || !Number.isFinite(timeSec) || timeSec < 0) return null;
+    if (this.disposed || signal?.aborted || !mediaIdentity || !Number.isFinite(timeSec) || timeSec < 0) return null;
     await this.ensureHydrated();
+    if (this.disposed || signal?.aborted) return null;
     const buckets = this.mediaBuckets.get(mediaIdentity);
     if (!buckets || buckets.size === 0) return null;
 
@@ -332,16 +341,23 @@ export class PersistentScrubCache<T extends CachedFrame = ImageBitmap> {
     }
 
     const raw = await this.store.get(best.key);
+    if (this.disposed || signal?.aborted) return null;
     if (!raw) {
       this.unregisterEntry(best.key);
       return null;
     }
     const decoded = await this.decodeFrame(raw);
     if (!decoded) return null;
+    if (this.disposed || signal?.aborted) {
+      decoded.close();
+      return null;
+    }
 
     best.lastAccessed = this.now();
     this.registerEntry(best);
-    this.memoryCache.set(best.key, decoded);
+    // ByteBudgetCache closes `decoded` immediately if it returns false; never return a closed frame.
+    const stored = this.memoryCache.set(best.key, decoded);
+    if (!stored) return null;
     return { frame: decoded, bucketTimeSec: best.timeSec, tier: "persistent" };
   }
 
@@ -467,5 +483,13 @@ export class PersistentScrubCache<T extends CachedFrame = ImageBitmap> {
     this.disposed = true;
     this.cancelWarming();
     this.memoryCache.clear();
+    const closeable = this.store as { close?: () => void };
+    if (typeof closeable.close === "function") {
+      try {
+        closeable.close();
+      } catch (error) {
+        console.warn("[PersistentScrubCache] Failed to close scrub ChunkStore:", error);
+      }
+    }
   }
 }

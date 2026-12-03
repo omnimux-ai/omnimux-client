@@ -44,8 +44,8 @@ export class ScrubFrameCache<T extends CachedFrame = ImageBitmap> {
   }
 
   /** Takes ownership of `frame`; evicted/replaced/oversized frames are closed. */
-  set(key: string, frame: T): void {
-    this.cache.set(key, frame);
+  set(key: string, frame: T): boolean {
+    return this.cache.set(key, frame);
   }
 
   /** Resizes the budget (device memory probe); frames over the new budget are closed now. */

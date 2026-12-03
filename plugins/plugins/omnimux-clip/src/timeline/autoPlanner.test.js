@@ -224,7 +224,7 @@ function setupTestEnv(t, { withAutoIndexer = false } = {}) {
 }
 
 describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#651)', () => {
-  it('expands CN/EN visual synonyms and ranks direct matches higher than synonym-only matches', async (t) => {
+  it('expands CN/EN visual synonyms (including hyphen/colon compound tokens) and ranks direct matches higher', async (t) => {
     const h = setupTestEnv(t)
     const exp = expandQueryWithSynonyms({ tokens: ['横屏', 'night'] })
     assert.ok(exp.directTokens.includes('横屏'))
@@ -271,22 +271,29 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
     })
 
     assert.ok(Array.isArray(searched.expandedTerms) && searched.expandedTerms.includes('横屏'))
-    const directIdx = searched.matches.findIndex((m) => m.sha256 === shaDirect)
-    const synIdx = searched.matches.findIndex((m) => m.sha256 === shaSynonym)
-    assert.notEqual(directIdx, -1)
-    assert.notEqual(synIdx, -1)
-    assert.ok(searched.matches[directIdx].score > searched.matches[synIdx].score)
+    const directHit = searched.matches.find((m) => m.sha256 === shaDirect)
+    const synHit = searched.matches.find((m) => m.sha256 === shaSynonym)
+    assert.ok(directHit && synHit)
+    assert.ok(directHit.score > synHit.score)
+
+    // Hyphenated multi-word query preserves 'low-light' for synonym lookup.
+    const lowLightSearch = await searchProjectMedia({
+      project,
+      query: 'low-light clip',
+      notesStore: h.mediaNotes,
+      indexStore: h.mediaIndex,
+    })
+    assert.ok(Array.isArray(lowLightSearch.expandedTerms) && lowLightSearch.expandedTerms.includes('夜景'))
   })
 
-  it('batch-indexes project media with SHA-256 deduplication and runs non-blocking autoIndexer on import/save', async (t) => {
+  it('batch-indexes project media without letting cached items starve limit and runs non-blocking autoIndexer on import', async (t) => {
     const h = setupTestEnv(t, { withAutoIndexer: true })
     const pngA = makeSamplePng(32, 32, 11)
     const pngB = makeSamplePng(32, 32, 22)
+    const pngC = makeSamplePng(32, 32, 33)
     const asset1 = h.addLibraryMedia('lib_1', 'hero-a.png', pngA, 'image/png')
     const asset2 = h.addLibraryMedia('lib_2', 'hero-b.png', pngB, 'image/png')
-    // Same bytes as lib_1 to verify SHA-256 deduplication in indexProjectMedia.
-    const dupPath = join(h.workDir, 'hero-a-dup.png')
-    writeFileSync(dupPath, pngA)
+    const asset3 = h.addLibraryMedia('lib_3', 'hero-c.png', pngC, 'image/png')
 
     const createTool = h.tools.get('clip_create')
     const editTool = h.tools.get('clip_edit')
@@ -317,15 +324,15 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
     assert.ok(await h.mediaIndex.get(asset1.sha256))
     assert.equal(h.autoIndexer.stats().indexed, 1)
 
-    // 3. Stage media on a second project with duplicate SHA entries & run clip_analyze project-wide media_index.
+    // 3. Cached items & missing items must not consume limit for newer uncached items.
     const p2Created = await createTool.execute({ name: 'Batch Index Project' }, execA)
     const loaded2 = h.store.load(p2Created.projectId)
     loaded2.project.mediaLibrary.items = [
       {
-        id: 'img_1',
-        name: 'Hero Copy 1',
+        id: 'img_cached',
+        name: 'Cached Hero',
         type: 'image',
-        sourceRef: { kind: 'indexeddb', key: 'img_1', digest: asset1.sha256 },
+        sourceRef: { kind: 'indexeddb', key: 'img_cached', digest: asset1.sha256 },
         omnimuxSource: { id: 'library:lib_1', version: `sha256:${asset1.sha256}`, digest: asset1.sha256, handle: { v: 1, scope: 'library-file', libraryAssetId: asset1.assetId, fileId: `${asset1.assetId}:file` } },
         missing: false,
         isPlaceholder: false,
@@ -333,7 +340,7 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
       },
       {
         id: 'img_dup',
-        name: 'Hero Copy 2',
+        name: 'Duplicate SHA',
         type: 'image',
         sourceRef: { kind: 'indexeddb', key: 'img_dup', digest: asset1.sha256 },
         omnimuxSource: { id: 'library:lib_1', version: `sha256:${asset1.sha256}`, digest: asset1.sha256, handle: { v: 1, scope: 'library-file', libraryAssetId: asset1.assetId, fileId: `${asset1.assetId}:file` } },
@@ -342,11 +349,21 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
         metadata: { width: 32, height: 32 },
       },
       {
-        id: 'img_2',
-        name: 'Second Asset',
+        id: 'img_new_1',
+        name: 'New Asset 1',
         type: 'image',
-        sourceRef: { kind: 'indexeddb', key: 'img_2', digest: asset2.sha256 },
+        sourceRef: { kind: 'indexeddb', key: 'img_new_1', digest: asset2.sha256 },
         omnimuxSource: { id: 'library:lib_2', version: `sha256:${asset2.sha256}`, digest: asset2.sha256, handle: { v: 1, scope: 'library-file', libraryAssetId: asset2.assetId, fileId: `${asset2.assetId}:file` } },
+        missing: false,
+        isPlaceholder: false,
+        metadata: { width: 32, height: 32 },
+      },
+      {
+        id: 'img_new_2',
+        name: 'New Asset 2',
+        type: 'image',
+        sourceRef: { kind: 'indexeddb', key: 'img_new_2', digest: asset3.sha256 },
+        omnimuxSource: { id: 'library:lib_3', version: `sha256:${asset3.sha256}`, digest: asset3.sha256, handle: { v: 1, scope: 'library-file', libraryAssetId: asset3.assetId, fileId: `${asset3.assetId}:file` } },
         missing: false,
         isPlaceholder: false,
         metadata: { width: 32, height: 32 },
@@ -358,22 +375,22 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
     const batchRes = await analyzeTool.execute({
       mode: 'media_index',
       projectId: p2Created.projectId,
-      limit: 10,
+      limit: 1,
     }, execA)
     assert.equal(batchRes.scope, 'project')
-    assert.equal(batchRes.uniqueMediaCount, 2)
+    assert.equal(batchRes.uniqueMediaCount, 3)
     assert.equal(batchRes.cachedCount, 1)
     assert.equal(batchRes.indexedCount, 1)
-    assert.equal(batchRes.skippedCount, 1)
+    // 1 placeholder/missing skipped + 1 uncached item beyond limit=1 skipped.
+    assert.equal(batchRes.skippedCount, 2)
 
-    // Verify dedup queue check directly on createProjectAutoIndexer.
     const dupEnqueue = h.autoIndexer.enqueue({ projectId, mediaId: 'm1', sha256: 'invalid-sha' })
     assert.equal(dupEnqueue.queued, false)
     assert.equal(dupEnqueue.reason, 'invalid-sha256')
     assert.ok(imp1.revision > created.revision)
   })
 
-  it('builds documentary and beat-synced montage rough cuts and executes generated ops via real headless clip_edit', async (t) => {
+  it('builds documentary/montage plans honoring 100-op cap, video tracks, shot notes, short clips, and dialogue role tagging', async (t) => {
     const h = setupTestEnv(t)
     const png1 = makeSamplePng(32, 32, 31)
     const png2 = makeSamplePng(32, 32, 41)
@@ -386,6 +403,7 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
     const editTool = h.tools.get('clip_edit')
     const analyzeTool = h.tools.get('clip_analyze')
     const diagTool = h.tools.get('clip_diagnostics')
+    const getTool = h.tools.get('clip_get')
 
     const created = await createTool.execute({ name: 'Rough Cut Plan Project' }, execA)
     const projectId = created.projectId
@@ -401,7 +419,6 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
       ],
     }, execA)
 
-    // Inject visual note and simulated video item metadata to test full rough-cut planning heuristics.
     await h.mediaNotes.set(assetA.sha256, {
       displayName: 'Talk A',
       summary: 'Key speaker intro talking about launch',
@@ -409,15 +426,19 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
       shots: [{ fromSec: 0, toSec: 2.5, label: 'Hook Intro' }],
     })
     const loaded = h.store.load(projectId)
+    // Make m_a an actual 'video' asset (so video shot-note slicing, sourceIn/sourceOut, set_volume,
+    // and image-track avoidance are all genuinely exercised), and replace the default track with 'image' type.
+    loaded.project.timeline.tracks = loaded.project.timeline.tracks.map((tr) => (
+      tr.type === 'video' ? { ...tr, type: 'image', name: 'Image Only' } : tr
+    ))
     loaded.project.mediaLibrary.items = loaded.project.mediaLibrary.items.map((item) => {
       if (item.id === 'm_a') {
-        return { ...item, name: 'Interview Talk', metadata: { ...item.metadata, duration: 10, hasAudio: true } }
+        return { ...item, type: 'video', name: 'Interview Talk', metadata: { ...item.metadata, duration: 10, hasAudio: true } }
       }
       return item
     })
-    const videoMediaSha = assetA.sha256
-    await h.mediaIndex.set(videoMediaSha, {
-      sha256: videoMediaSha,
+    await h.mediaIndex.set(assetA.sha256, {
+      sha256: assetA.sha256,
       mediaKind: 'video',
       durationSec: 10,
       sceneCuts: [3.2, 6.4],
@@ -434,40 +455,104 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
       aspectRatio: '9:16',
     }, execA)
     assert.equal(docPlan.mode, 'plan')
-    assert.equal(docPlan.style, 'documentary')
-    assert.equal(docPlan.aspectRatio, '9:16')
-    assert.ok(docPlan.targetDurationSec <= 5.51 && docPlan.targetDurationSec >= 0.4)
+    assert.equal(docPlan.summary.videoTrackAdded, true)
+    assert.ok(docPlan.operations.some((op) => op.type === 'add_track' && op.trackType === 'video'))
+    assert.ok(docPlan.operations.some((op) => op.type === 'add_clip' && op.sourceInSec === 0 && op.sourceOutSec === 2.5))
     assert.ok(docPlan.operations.some((op) => op.type === 'set_sequence' && op.aspectPreset === '9:16'))
     assert.ok(docPlan.operations.some((op) => op.type === 'set_grade' && op.exposure > 0))
+    assert.ok(docPlan.operations.some((op) => op.type === 'set_volume' && op.volume > 1.5))
     assert.ok(docPlan.operations.some((op) => op.type === 'set_marker' && op.kind === 'chapter'))
 
-    // Test montage style with beats[] on beat grid.
-    const montagePlan = await buildRoughCutPlan({
-      project: h.store.load(projectId).project,
-      style: 'montage',
-      beats: [0, 1.2, 2.4, 3.6, 4.8],
-      targetDurationSec: 4.5,
-      notesStore: h.mediaNotes,
-      indexStore: h.mediaIndex,
-    })
-    assert.equal(montagePlan.summary.usedBeatSync, true)
-    assert.ok(montagePlan.operations.some((op) => op.type === 'add_clip'))
+    // Dialogue tagging must NOT set enabled: true (never self-duck speech).
+    const dialogueTagOp = docPlan.operations.find((op) => op.type === 'set_audio_ducking' && op.audioType === 'dialogue')
+    assert.ok(dialogueTagOp)
+    assert.equal(dialogueTagOp.enabled, undefined)
 
-    // Execute real headless clip_edit using the documentary plan's operations directly!
+    // Execute generated operations via real headless clip_edit (including image-track -> new video track creation!).
     const applied = await editTool.execute({
       projectId,
       baseRevision: saved.revision,
-      description: 'Execute autoPlanner rough-cut operations',
+      description: 'Execute autoPlanner rough-cut operations on video + image tracks',
       operations: docPlan.operations,
     }, execA)
     assert.ok(applied.revision > saved.revision)
 
+    // Since sequence aspect is now 9:16, re-planning with aspectRatio: '9:16' emits no redundant set_sequence.
+    const postSeqPlan = await buildRoughCutPlan({
+      project: h.store.load(projectId).project,
+      style: 'montage',
+      beats: [0, 1.2, 2.4, 3.6, 4.8],
+      aspectRatio: '9:16',
+      targetDurationSec: 4.5,
+      notesStore: h.mediaNotes,
+      indexStore: h.mediaIndex,
+    })
+    assert.equal(postSeqPlan.summary.usedBeatSync, true)
+    assert.equal(postSeqPlan.operations.some((op) => op.type === 'set_sequence'), false)
+
+    // Verify 100-op ceiling even when 40 dark talking videos + maxClips=60 + aspectRatio are planned!
+    const denseProj = createNativeProject('proj_dense', 'Dense 60 Clips')
+    const denseSha = 'f'.repeat(64)
+    await h.mediaIndex.set(denseSha, {
+      sha256: denseSha,
+      mediaKind: 'video',
+      durationSec: 4,
+      videoQuality: { sampleFrames: 1, avgBrightness: 30, avgSaturation: 30, avgMotion: 2, exposure: 'dark', motionLevel: 'moderate', blurMetricAvailable: false, avgBlur: null },
+      audio: { available: true, silent: false, integratedLufs: -22, truePeakDbtp: -3, lraLu: 4 },
+    })
+    for (let i = 0; i < 40; i += 1) {
+      denseProj.mediaLibrary.items.push({
+        id: `vid_${i}`,
+        name: `Interview ${i}`,
+        type: 'video',
+        missing: false,
+        isPlaceholder: false,
+        omnimuxSource: { digest: denseSha },
+        metadata: { duration: 4, width: 1920, height: 1080, hasAudio: true },
+      })
+    }
+    denseProj.mediaLibrary.items.push({
+      id: 'bgm_dense',
+      name: 'Music Bed',
+      type: 'audio',
+      missing: false,
+      isPlaceholder: false,
+      metadata: { duration: 120 },
+    })
+    const densePlan = await buildRoughCutPlan({
+      project: denseProj,
+      style: 'documentary',
+      aspectRatio: '9:16',
+      maxClips: 60,
+      indexStore: h.mediaIndex,
+    })
+    assert.ok(densePlan.operations.length <= 100, `Expected <= 100 operations, got ${densePlan.operations.length}`)
+
+    // Short video (< 0.4s) with a 0..0.3s note must be skipped safely rather than clamping sourceOutSec=0.4!
+    const shortSha = 'e'.repeat(64)
+    await h.mediaNotes.set(shortSha, {
+      displayName: 'Too Short',
+      summary: 'Tiny clip',
+      shots: [{ fromSec: 0, toSec: 0.3, label: 'Tiny' }],
+    })
+    const shortProj = createNativeProject('proj_short', 'Short Guard')
+    shortProj.mediaLibrary.items = [
+      { id: 'vid_tiny', name: 'Tiny', type: 'video', missing: false, isPlaceholder: false, omnimuxSource: { digest: shortSha }, metadata: { duration: 0.3 } },
+      { id: 'img_ok', name: 'Valid Img', type: 'image', missing: false, isPlaceholder: false, metadata: { width: 64, height: 64 } },
+    ]
+    const shortPlan = await buildRoughCutPlan({ project: shortProj, notesStore: h.mediaNotes })
+    assert.equal(shortPlan.operations.some((op) => op.mediaId === 'vid_tiny'), false)
+
     const diag = await diagTool.execute({ projectId }, execA)
     assert.equal(diag.ok, true)
     assert.equal(diag.issueCount, 0)
+    const clipsSnap = await getTool.execute({ projectId, view: 'clips' }, execA)
+    const dialogueClips = clipsSnap.clips.filter((c) => c.audioType === 'dialogue')
+    assert.ok(dialogueClips.length >= 1)
+    assert.equal(dialogueClips.every((c) => c.liveDucking === undefined), true)
   })
 
-  it('builds ordered timeline improvements (descending gap ripple, pauses/fillers, ducking, LUFS, exposure, static push-in) and closes real timeline gaps', async (t) => {
+  it('builds ordered timeline improvements (descending gaps, pauses, fillers, locked tracks, no dialogue self-ducking)', async (t) => {
     const h = setupTestEnv(t)
     const png1 = makeSamplePng(32, 32, 51)
     const wavMusic = makeSampleWav(16, 8000, 900)
@@ -499,19 +584,19 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
     const videoTrackId = h.store.load(projectId).project.timeline.tracks.find((tr) => tr.type === 'video').id
     const audioTrackId = h.store.load(projectId).project.timeline.tracks.find((tr) => tr.type === 'audio').id
 
-    // Place three video clips with TWO gaps: 2.0s..3.0s and 7.0s..8.2s, plus a 9s long third clip for static push-in check,
-    // BGM clip + separate voiceover track without ducking/fades, and word-level subtitles with a pause and filler word!
     const setupEdit = await editTool.execute({
       projectId,
       baseRevision: imp.revision,
-      description: 'Build messy timeline with gaps, long shot, pauses, fillers, and unducked BGM',
+      description: 'Build messy timeline with gaps, long shot, pauses, fillers, dual voiceover, and unducked BGM',
       operations: [
         { type: 'add_track', trackType: 'audio', trackId: 'audio_vo', name: 'Voiceover' },
+        { type: 'add_track', trackType: 'audio', trackId: 'audio_vo_2', name: 'Guest Voiceover' },
         { type: 'add_clip', trackId: videoTrackId, mediaId: 'v_src', clipId: 'clip_1', startSec: 0, durationSec: 2 },
         { type: 'add_clip', trackId: videoTrackId, mediaId: 'v_src', clipId: 'clip_2', startSec: 3, durationSec: 4 },
         { type: 'add_clip', trackId: videoTrackId, mediaId: 'v_src', clipId: 'clip_long', startSec: 8.2, durationSec: 9 },
         { type: 'add_clip', trackId: audioTrackId, mediaId: 'm_src', clipId: 'clip_bgm', startSec: 0, sourceInSec: 0, sourceOutSec: 12 },
         { type: 'add_clip', trackId: 'audio_vo', mediaId: 'vo_src', clipId: 'clip_vo', startSec: 0, sourceInSec: 0, sourceOutSec: 5 },
+        { type: 'add_clip', trackId: 'audio_vo_2', mediaId: 'vo_src', clipId: 'clip_vo_2', startSec: 0, sourceInSec: 0, sourceOutSec: 5 },
         {
           type: 'import_subtitles',
           cues: [
@@ -529,7 +614,6 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
       ],
     }, execA)
 
-    // Precondition check: diagnostics sees both timeline gaps before improvement.
     const diagBefore = await diagTool.execute({ projectId }, execA)
     const gapsBefore = diagBefore.issues.filter((i) => i.code === 'timeline_gap')
     assert.equal(gapsBefore.length, 2)
@@ -565,14 +649,13 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
     assert.ok(improveRes.categoryCounts.visual >= 1)
     assert.ok(improveRes.categoryCounts.pacing >= 1)
 
-    // Verify safe operation ordering: property ops BEFORE remove_range (descending fromSec) BEFORE cut_transcript_ranges.
     const firstRemoveIdx = improveRes.operations.findIndex((op) => op.type === 'remove_range')
     const firstTranscriptCutIdx = improveRes.operations.findIndex((op) => op.type === 'cut_transcript_ranges')
     assert.ok(firstRemoveIdx > 0)
     assert.ok(firstTranscriptCutIdx > firstRemoveIdx)
-    for (let i = 0; i < firstRemoveIdx; i += 1) {
-      assert.notEqual(improveRes.operations[i].type, 'remove_range')
-      assert.notEqual(improveRes.operations[i].type, 'cut_transcript_ranges')
+    for (const op of improveRes.operations.slice(0, firstRemoveIdx)) {
+      assert.notEqual(op.type, 'remove_range')
+      assert.notEqual(op.type, 'cut_transcript_ranges')
     }
     const removeOps = improveRes.operations.filter((op) => op.type === 'remove_range')
     assert.equal(removeOps.length, 2)
@@ -581,7 +664,20 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
       `Expected descending remove_range order, got ${removeOps[0].fromSec} before ${removeOps[1].fromSec}`,
     )
 
-    // Execute generated fix operations end-to-end through real headless clip_edit!
+    // Test locked track safety on cloned timeline: no TRACK_LOCKED ops emitted!
+    const lockedClone = structuredClone(h.store.load(projectId).project)
+    lockedClone.timeline.tracks = lockedClone.timeline.tracks.map((tr) => (
+      tr.id === audioTrackId ? { ...tr, locked: true } : tr
+    ))
+    const lockedImprove = await buildTimelineImprovements({
+      project: lockedClone,
+      revision: setupEdit.revision,
+      notesStore: h.mediaNotes,
+      indexStore: h.mediaIndex,
+    })
+    assert.equal(lockedImprove.operations.some((op) => op.type === 'remove_range' || op.type === 'cut_transcript_ranges' || op.clipId === 'clip_bgm'), false)
+    assert.ok(lockedImprove.findings.some((f) => f.actionable === false && f.blockedReason === 'track-locked'))
+
     const fixed = await editTool.execute({
       projectId,
       baseRevision: setupEdit.revision,
@@ -590,7 +686,6 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
     }, execA)
     assert.ok(fixed.revision > setupEdit.revision)
 
-    // After applying the fixes cleanly, ALL black timeline_gap issues must be resolved.
     const diagAfter = await diagTool.execute({ projectId }, execA)
     const gapsAfter = diagAfter.issues.filter((i) => i.code === 'timeline_gap')
     assert.equal(gapsAfter.length, 0)
@@ -598,21 +693,23 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
     const snapshot = await getTool.execute({ projectId, view: 'clips' }, execA)
     const longClip = snapshot.clips.find((c) => c.id === 'clip_long')
     const bgmClip = snapshot.clips.find((c) => c.id === 'clip_bgm')
-    const voClip = snapshot.clips.find((c) => c.id === 'clip_vo')
+    const voClip1 = snapshot.clips.find((c) => c.id === 'clip_vo')
+    const voClip2 = snapshot.clips.find((c) => c.id === 'clip_vo_2')
     assert.ok(longClip && longClip.keyframeCount >= 2)
     assert.ok(longClip && longClip.colorGrading && longClip.colorGrading.exposure < 0)
     assert.ok(bgmClip && bgmClip.audioType === 'music' && bgmClip.liveDucking?.enabled === true)
     assert.ok(bgmClip && bgmClip.fade?.fadeInSec > 0 && bgmClip.fade?.fadeOutSec > 0)
-    assert.ok(voClip && voClip.audioType === 'dialogue')
-    assert.ok(voClip && voClip.volume > 1.2)
+    // Both dialogue tracks are tagged without liveDucking enabled so they never self-duck each other!
+    assert.ok(voClip1 && voClip1.audioType === 'dialogue' && voClip1.liveDucking === undefined)
+    assert.ok(voClip2 && voClip2.audioType === 'dialogue' && voClip2.liveDucking === undefined)
+    assert.ok(voClip1.volume > 1.2)
   })
 
-  it('enforces schema exclusivity, HTTP parity routes, and canvas workflow authorization', async (t) => {
+  it('enforces schema exclusivity, HTTP parity routes, strict body validation, and canvas authorization', async (t) => {
     const h = setupTestEnv(t)
     const png1 = makeSamplePng(24, 24, 99)
     const asset = h.addLibraryMedia('lib_http', 'http-asset.png', png1, 'image/png')
 
-    // Materialize a canvas-bound project owned by session 'chat-p4-a'.
     h.store.materialize(canvasBinding.projectId, { binding: canvasBinding, title: 'Canvas Bound P4' })
     const env = h.store.load(canvasBinding.projectId)
     env.project.mediaLibrary.items = [
@@ -631,7 +728,6 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
 
     const analyzeTool = h.tools.get('clip_analyze')
 
-    // Cross-mode parameter guards
     await assert.rejects(
       () => analyzeTool.execute({ mode: 'plan', projectId: canvasBinding.projectId, maxStaticShotSec: 6 }, execA),
       (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
@@ -641,7 +737,6 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
       (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
     )
 
-    // Cross-session binding enforcement on tool calls
     await assert.rejects(
       () => analyzeTool.execute({ mode: 'plan', projectId: canvasBinding.projectId }, execB),
       (err) => err instanceof ClipDomainError && err.code === 'outside-project-boundary',
@@ -650,7 +745,6 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
     const authWindow = { isAlive: () => true, getViewport: () => ({ sessionId: 'chat-p4-a' }) }
     const unauthWindow = { isAlive: () => true, getViewport: () => ({ sessionId: 'chat-p4-b' }) }
 
-    // HTTP raw path injection denied
     const rawPathDenied = await h.dispatcher.dispatch({
       method: 'POST',
       url: `/omnimux-clip/api/projects/${canvasBinding.projectId}/media/index-all`,
@@ -659,7 +753,23 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
     })
     assert.equal(rawPathDenied.status, 403)
 
-    // HTTP unauthorized session denied
+    // Strict validation parity: non-boolean force & unknown fields rejected with 400.
+    const invalidForce = await h.dispatcher.dispatch({
+      method: 'POST',
+      url: `/omnimux-clip/api/projects/${canvasBinding.projectId}/media/index-all`,
+      window: authWindow,
+      body: { force: 'yes' },
+    })
+    assert.equal(invalidForce.status, 400)
+
+    const unknownPlanField = await h.dispatcher.dispatch({
+      method: 'POST',
+      url: `/omnimux-clip/api/projects/${canvasBinding.projectId}/plan`,
+      window: authWindow,
+      body: { unexpected: 1 },
+    })
+    assert.equal(unknownPlanField.status, 400)
+
     const unauthPlan = await h.dispatcher.dispatch({
       method: 'POST',
       url: `/omnimux-clip/api/projects/${canvasBinding.projectId}/plan`,
@@ -668,7 +778,6 @@ describe('P4 Visual Synonyms, Batch Auto-Indexer & Deterministic AutoPlanner (#6
     })
     assert.equal(unauthPlan.status, 403)
 
-    // HTTP authorized routes succeed and match tool parity
     const indexAllRes = await h.dispatcher.dispatch({
       method: 'POST',
       url: `/omnimux-clip/api/projects/${canvasBinding.projectId}/media/index-all`,

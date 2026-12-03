@@ -135,7 +135,7 @@ function collectCandidateSegments(item, { style, indexEntry, note }) {
     }]
   }
 
-  if (!(baseDur > 0.2)) return []
+  if (!(baseDur >= MIN_CLIP_SEC)) return []
   const candidates = []
   const qualityBonus = indexQualityBonus(indexEntry, style)
   const hasSpeech = item?.metadata?.hasAudio !== false
@@ -147,7 +147,7 @@ function collectCandidateSegments(item, { style, indexEntry, note }) {
     const end = finite(shot?.toSec ?? shot?.endSec)
     if (start === undefined || end === undefined || end <= start) continue
     const clampedStart = clamp(start, 0, Math.max(0, baseDur - MIN_CLIP_SEC))
-    const clampedEnd = clamp(end, clampedStart + MIN_CLIP_SEC, baseDur)
+    const clampedEnd = Math.min(baseDur, Math.max(clampedStart, end))
     const span = clampedEnd - clampedStart
     if (span < MIN_CLIP_SEC) continue
     const maxShotDur = style === 'montage' ? 2.4 : style === 'highlights' ? 3.5 : 7.5
@@ -444,7 +444,10 @@ export async function buildRoughCutPlan({
   }
 
   const tracks = items(project?.timeline?.tracks)
-  const existingVideoTrack = tracks.find((track) => !track.locked && (track.type === 'video' || track.type === 'image'))
+  const hasVideoCandidate = arranged.some((seg) => seg.mediaType !== 'image')
+  const existingVideoTrack = tracks.find((track) => (
+    !track.locked && (track.type === 'video' || (!hasVideoCandidate && track.type === 'image'))
+  ))
   const videoTrackId = existingVideoTrack?.id ?? nextId('auto_video')
   const videoTrackAdded = !existingVideoTrack
 
@@ -458,13 +461,24 @@ export async function buildRoughCutPlan({
     : 0
 
   const operations = []
-  const currentAspect = aspectRatioOf(project)
+  const currentAspect = aspectRatioOf(project?.settings ?? {})
   if (aspectRatio && aspectRatio !== currentAspect) {
     operations.push({ type: 'set_sequence', aspectPreset: aspectRatio })
   }
-  if (videoTrackAdded) {
-    operations.push({ type: 'add_track', trackType: 'video', trackId: videoTrackId, name: 'Main Video' })
-  }
+
+  // Reserve budget slots for trailing audio bed & dialogue type tags so total ops never exceed 100.
+  const sortedAudio = [...audioItems].sort((a, b) => {
+    const bgmA = isBgmLikeAudio(a, noteByMediaId.get(a.id))
+    const bgmB = isBgmLikeAudio(b, noteByMediaId.get(b.id))
+    if (bgmA !== bgmB) return bgmA ? -1 : 1
+    return mediaDurationSec(b, indexByMediaId.get(b.id)) - mediaDurationSec(a, indexByMediaId.get(a.id))
+  })
+  const primaryAudio = sortedAudio[0]
+  const primaryAudioDur = primaryAudio ? mediaDurationSec(primaryAudio, indexByMediaId.get(primaryAudio.id)) : 0
+  const existingAudioTrack = tracks.find((track) => !track.locked && !track.muted && track.type === 'audio')
+  const audioTrackWillBeAdded = !existingAudioTrack
+  const audioBedAvailable = Boolean(primaryAudio && primaryAudioDur >= MIN_CLIP_SEC)
+  const baseAudioReserve = audioBedAvailable ? (audioTrackWillBeAdded ? 4 : 3) : 0
 
   const beatIntervals = []
   if (style === 'montage' && beats && beats.length >= 2) {
@@ -479,6 +493,7 @@ export async function buildRoughCutPlan({
   let remainingBudget = targetDurationSec
   const placedVisualClips = []
   const chapters = []
+  let reservedSpeechTagOps = 0
 
   for (let i = 0; i < arranged.length && placedVisualClips.length < maxClips; i++) {
     if (remainingBudget !== undefined && remainingBudget < MIN_CLIP_SEC) break
@@ -491,7 +506,17 @@ export async function buildRoughCutPlan({
     if (remainingBudget !== undefined && desiredDur > remainingBudget) {
       desiredDur = roundSec(remainingBudget)
     }
-    if (desiredDur < MIN_CLIP_SEC) break
+    if (desiredDur < MIN_CLIP_SEC) continue
+
+    const trackAddSlot = videoTrackAdded && placedVisualClips.length === 0 ? 1 : 0
+    const nextSpeechTagSlot = audioBedAvailable && seg.hasSpeech ? 1 : 0
+    if (operations.length + trackAddSlot + 1 + baseAudioReserve + reservedSpeechTagOps + nextSpeechTagSlot > 100) {
+      break
+    }
+
+    if (trackAddSlot > 0) {
+      operations.push({ type: 'add_track', trackType: 'video', trackId: videoTrackId, name: 'Main Video' })
+    }
 
     const clipId = nextId('auto_clip')
     if (seg.mediaType === 'image') {
@@ -529,10 +554,12 @@ export async function buildRoughCutPlan({
       hasSpeech: seg.hasSpeech,
       indexEntry: seg.indexEntry,
     })
+    if (nextSpeechTagSlot > 0) reservedSpeechTagOps += 1
 
-    // Add gentle post-placement polish when safe (respects 100-op batch ceiling).
+    const tailReserve = baseAudioReserve + reservedSpeechTagOps
+    // Add gentle post-placement polish only while keeping room for remaining tail ops.
     const avgBrightness = indexBrightness(seg.indexEntry)
-    if (avgBrightness !== undefined && operations.length < 90) {
+    if (avgBrightness !== undefined && operations.length + tailReserve + 1 <= 100) {
       if (avgBrightness < 45) {
         operations.push({ type: 'set_grade', clipId, exposure: roundSec(clamp((55 - avgBrightness) / 140, 0.08, 0.35)) })
       } else if (avgBrightness > 210) {
@@ -541,7 +568,8 @@ export async function buildRoughCutPlan({
     }
 
     const measuredLufs = indexLoudnessLufs(seg.indexEntry)
-    if (seg.hasSpeech && measuredLufs !== undefined && Math.abs(targetLufs - measuredLufs) >= 2 && operations.length < 90) {
+    if (seg.hasSpeech && measuredLufs !== undefined && Math.abs(targetLufs - measuredLufs) >= 2
+      && operations.length + tailReserve + 1 <= 100) {
       const gainRatio = clamp(Math.pow(10, (targetLufs - measuredLufs) / 20), 0.3, 2)
       operations.push({ type: 'set_volume', clipId, volume: roundSec(gainRatio) })
     }
@@ -549,7 +577,7 @@ export async function buildRoughCutPlan({
     if (style === 'documentary' || style === 'narrative' || placedVisualClips.length === 1 || placedVisualClips.length % 3 === 1) {
       const chapterLabel = safeText(seg.label || seg.name, 48) || `Part ${chapters.length + 1}`
       chapters.push({ timeSec: cursorSec, label: chapterLabel })
-      if (operations.length < 92) {
+      if (operations.length + tailReserve + 1 <= 100) {
         operations.push({ type: 'set_marker', timeSec: cursorSec, label: chapterLabel, kind: 'chapter' })
       }
     }
@@ -560,71 +588,64 @@ export async function buildRoughCutPlan({
     }
   }
 
+  if (placedVisualClips.length === 0) {
+    throw ClipDomainError.invalidJson('Available visual media segments did not yield any valid clip placements.')
+  }
+
   const totalPlannedDurationSec = roundSec(cursorSec - sequenceStartSec)
   let audioTrackAdded = false
   let placedAudioClipId
 
-  if (audioItems.length > 0 && totalPlannedDurationSec >= MIN_CLIP_SEC && operations.length < 94) {
-    // Prefer BGM-like audio tracks when visuals have speech, else highest duration audio item.
-    const sortedAudio = [...audioItems].sort((a, b) => {
-      const bgmA = isBgmLikeAudio(a, noteByMediaId.get(a.id))
-      const bgmB = isBgmLikeAudio(b, noteByMediaId.get(b.id))
-      if (bgmA !== bgmB) return bgmA ? -1 : 1
-      return mediaDurationSec(b, indexByMediaId.get(b.id)) - mediaDurationSec(a, indexByMediaId.get(a.id))
-    })
-    const primaryAudio = sortedAudio[0]
-    const audioDur = mediaDurationSec(primaryAudio, indexByMediaId.get(primaryAudio.id))
-    if (audioDur >= MIN_CLIP_SEC) {
-      const existingAudioTrack = tracks.find((track) => !track.locked && track.type === 'audio')
-      const audioTrackId = existingAudioTrack?.id ?? nextId('auto_audio')
-      audioTrackAdded = !existingAudioTrack
-      const existingAudioEnd = existingAudioTrack
-        ? items(byTrack.get(existingAudioTrack.id)).reduce((maxEnd, entry) => {
-            const start = finite(entry?.clip?.startTime, 0)
-            const dur = finite(entry?.clip?.duration, 0)
-            return Math.max(maxEnd, start + dur)
-          }, 0)
-        : 0
-      const audioStart = roundSec(Math.max(sequenceStartSec, existingAudioEnd))
-      const desiredAudioDur = roundSec(Math.min(audioDur, totalPlannedDurationSec))
-      if (desiredAudioDur >= MIN_CLIP_SEC) {
-        if (audioTrackAdded) {
-          operations.push({ type: 'add_track', trackType: 'audio', trackId: audioTrackId, name: 'Audio Bed' })
-        }
-        placedAudioClipId = nextId('auto_bgm')
+  if (audioBedAvailable && totalPlannedDurationSec >= MIN_CLIP_SEC && operations.length + baseAudioReserve <= 100) {
+    const audioTrackId = existingAudioTrack?.id ?? nextId('auto_audio')
+    audioTrackAdded = !existingAudioTrack
+    const existingAudioEnd = existingAudioTrack
+      ? items(byTrack.get(existingAudioTrack.id)).reduce((maxEnd, entry) => {
+          const start = finite(entry?.clip?.startTime, 0)
+          const dur = finite(entry?.clip?.duration, 0)
+          return Math.max(maxEnd, start + dur)
+        }, 0)
+      : 0
+    const audioStart = roundSec(Math.max(sequenceStartSec, existingAudioEnd))
+    const desiredAudioDur = roundSec(Math.min(primaryAudioDur, totalPlannedDurationSec))
+    if (desiredAudioDur >= MIN_CLIP_SEC) {
+      if (audioTrackAdded) {
+        operations.push({ type: 'add_track', trackType: 'audio', trackId: audioTrackId, name: 'Audio Bed' })
+      }
+      placedAudioClipId = nextId('auto_bgm')
+      operations.push({
+        type: 'add_clip',
+        trackId: audioTrackId,
+        mediaId: primaryAudio.id,
+        clipId: placedAudioClipId,
+        startSec: audioStart,
+        sourceInSec: 0,
+        sourceOutSec: desiredAudioDur,
+      })
+      const hasSpeechVisual = placedVisualClips.some((c) => c.hasSpeech)
+      const baseVol = hasSpeechVisual ? 0.35 : 0.85
+      operations.push({
+        type: 'set_volume',
+        clipId: placedAudioClipId,
+        volume: baseVol,
+        fadeInSec: Math.min(0.4, roundSec(desiredAudioDur * 0.15)),
+        fadeOutSec: Math.min(0.6, roundSec(desiredAudioDur * 0.2)),
+      })
+      if (hasSpeechVisual && operations.length < 100) {
         operations.push({
-          type: 'add_clip',
-          trackId: audioTrackId,
-          mediaId: primaryAudio.id,
+          type: 'set_audio_ducking',
           clipId: placedAudioClipId,
-          startSec: audioStart,
-          sourceInSec: 0,
-          sourceOutSec: desiredAudioDur,
+          audioType: 'music',
+          enabled: true,
+          amountDb: 12,
         })
-        const hasSpeechVisual = placedVisualClips.some((c) => c.hasSpeech)
-        const baseVol = hasSpeechVisual ? 0.35 : 0.85
-        operations.push({
-          type: 'set_volume',
-          clipId: placedAudioClipId,
-          volume: baseVol,
-          fadeInSec: Math.min(0.4, roundSec(desiredAudioDur * 0.15)),
-          fadeOutSec: Math.min(0.6, roundSec(desiredAudioDur * 0.2)),
-        })
-        if (hasSpeechVisual && operations.length < 96) {
-          operations.push({
-            type: 'set_audio_ducking',
-            clipId: placedAudioClipId,
-            audioType: 'music',
-            enabled: true,
-            amountDb: 12,
-          })
-          const firstSpeech = placedVisualClips.find((c) => c.hasSpeech)
-          if (firstSpeech && operations.length < 98) {
+        // Tag every dialogue clip with audioType only (never enabled: true, avoiding dialogue self-ducking).
+        for (const speechClip of placedVisualClips) {
+          if (speechClip.hasSpeech && operations.length < 100) {
             operations.push({
               type: 'set_audio_ducking',
-              clipId: firstSpeech.clipId,
+              clipId: speechClip.clipId,
               audioType: 'dialogue',
-              enabled: true,
             })
           }
         }
@@ -712,7 +733,6 @@ export async function buildTimelineImprovements({
   }
 
   const findings = []
-  const propertyOps = []
   const rippleGapOps = []
   const transcriptOps = []
 
@@ -726,6 +746,19 @@ export async function buildTimelineImprovements({
     }
   }
 
+  const hasLockedOverlapAfter = (startSec) => tracks.some((track) => (
+    track.locked === true && items(byTrack.get(track.id)).some((entry) => {
+      const s = finite(entry?.clip?.startTime, 0)
+      const d = finite(entry?.clip?.duration, 0)
+      return s + d > startSec + 1e-6
+    })
+  ))
+
+  const pushPropertyOp = (category, priority, findingIdx, op) => {
+    propertyEntries.push({ category, priority, findingIdx, op })
+  }
+  const propertyEntries = []
+
   // 1. Gaps (from diagnostics timeline_gap)
   if (focusSet.has('gaps')) {
     const rawGaps = items(diagnostics.issues)
@@ -735,51 +768,71 @@ export async function buildTimelineImprovements({
 
     for (const gap of rawGaps) {
       if (gap.toSec <= gap.fromSec) continue
+      const blockedByLock = hasLockedOverlapAfter(gap.fromSec)
       findings.push({
         category: 'gaps',
         severity: 'high',
         fromSec: gap.fromSec,
         toSec: gap.toSec,
-        message: `Black gap of ${roundSec(gap.toSec - gap.fromSec)}s (${gap.fromSec}s - ${gap.toSec}s).`,
-        actionable: true,
+        message: blockedByLock
+          ? `Black gap (${gap.fromSec}s - ${gap.toSec}s) overlaps a locked track; unlock the track before rippling.`
+          : `Black gap of ${roundSec(gap.toSec - gap.fromSec)}s (${gap.fromSec}s - ${gap.toSec}s).`,
+        actionable: !blockedByLock,
+        ...(blockedByLock ? { blockedReason: 'track-locked' } : {}),
       })
-      rippleGapOps.push({
-        type: 'remove_range',
-        fromSec: gap.fromSec,
-        toSec: gap.toSec,
-        ripple: true,
-      })
+      if (!blockedByLock) {
+        rippleGapOps.push({
+          type: 'remove_range',
+          fromSec: gap.fromSec,
+          toSec: gap.toSec,
+          ripple: true,
+        })
+      }
     }
   }
 
   // 2. Pauses & fillers (from transcript)
   if (focusSet.has('pauses') && items(transcript.pauses).length > 0) {
+    const earliestPauseCut = Math.min(...transcript.pauses.map((p) => finite(p.cutFromSec, Number.POSITIVE_INFINITY)))
+    const blockedByLock = Number.isFinite(earliestPauseCut) && hasLockedOverlapAfter(earliestPauseCut)
     findings.push({
       category: 'pauses',
       severity: 'medium',
       count: transcript.pauses.length,
-      message: `${transcript.pauses.length} pause(s) longer than ${minPauseSec}s can be ripple-tightened to ${keepPauseSec}s.`,
-      actionable: true,
+      message: blockedByLock
+        ? `${transcript.pauses.length} pause(s) detected, but a locked track overlaps the cut range.`
+        : `${transcript.pauses.length} pause(s) longer than ${minPauseSec}s can be ripple-tightened to ${keepPauseSec}s.`,
+      actionable: !blockedByLock,
+      ...(blockedByLock ? { blockedReason: 'track-locked' } : {}),
     })
-    transcriptOps.push({
-      type: 'cut_transcript_ranges',
-      mode: 'pauses',
-      minPauseSec,
-      keepPauseSec,
-    })
+    if (!blockedByLock) {
+      transcriptOps.push({
+        type: 'cut_transcript_ranges',
+        mode: 'pauses',
+        minPauseSec,
+        keepPauseSec,
+      })
+    }
   }
   if (focusSet.has('fillers') && items(transcript.fillers).length > 0) {
+    const earliestFiller = Math.min(...transcript.fillers.map((f) => finite(f.startSec, Number.POSITIVE_INFINITY)))
+    const blockedByLock = Number.isFinite(earliestFiller) && hasLockedOverlapAfter(earliestFiller)
     findings.push({
       category: 'fillers',
       severity: 'medium',
       count: transcript.fillers.length,
-      message: `${transcript.fillers.length} spoken filler phrase(s) detected in transcript.`,
-      actionable: true,
+      message: blockedByLock
+        ? `${transcript.fillers.length} spoken filler phrase(s) detected, but a locked track overlaps the cut range.`
+        : `${transcript.fillers.length} spoken filler phrase(s) detected in transcript.`,
+      actionable: !blockedByLock,
+      ...(blockedByLock ? { blockedReason: 'track-locked' } : {}),
     })
-    transcriptOps.push({
-      type: 'cut_transcript_ranges',
-      mode: 'fillers',
-    })
+    if (!blockedByLock) {
+      transcriptOps.push({
+        type: 'cut_transcript_ranges',
+        mode: 'fillers',
+      })
+    }
   }
 
   // 3. Audio balance, fades & ducking
@@ -800,31 +853,37 @@ export async function buildTimelineImprovements({
     ))
 
     if (dialogueCandidates.length > 0 && musicCandidates.length > 0) {
-      for (const { clip } of musicCandidates) {
+      for (const { track, clip } of musicCandidates) {
         if (!clip.metadata?.liveDucking?.enabled) {
-          findings.push({
+          const locked = track.locked === true
+          const idx = findings.push({
             category: 'audio',
             severity: 'medium',
             clipId: clip.id,
-            message: `Music clip "${safeText(clip.name, 80) || clip.id}" has no dialogue auto-ducking.`,
-            actionable: true,
-          })
-          propertyOps.push({
-            type: 'set_audio_ducking',
-            clipId: clip.id,
-            audioType: 'music',
-            enabled: true,
-            amountDb: 12,
-          })
+            message: locked
+              ? `Music clip "${safeText(clip.name, 80) || clip.id}" lacks ducking, but its track is locked.`
+              : `Music clip "${safeText(clip.name, 80) || clip.id}" has no dialogue auto-ducking.`,
+            actionable: !locked,
+            ...(locked ? { blockedReason: 'track-locked' } : {}),
+          }) - 1
+          if (!locked) {
+            pushPropertyOp('audio', 2, idx, {
+              type: 'set_audio_ducking',
+              clipId: clip.id,
+              audioType: 'music',
+              enabled: true,
+              amountDb: 12,
+            })
+          }
         }
       }
-      for (const { clip } of dialogueCandidates) {
-        if (clip.audioType !== 'dialogue') {
-          propertyOps.push({
+      for (const { track, clip } of dialogueCandidates) {
+        if (!track.locked && clip.audioType !== 'dialogue') {
+          // Only tag dialogue role; omit `enabled` so dialogue clips never self-duck against each other.
+          pushPropertyOp('audio', 2, -1, {
             type: 'set_audio_ducking',
             clipId: clip.id,
             audioType: 'dialogue',
-            enabled: true,
           })
         }
       }
@@ -838,9 +897,10 @@ export async function buildTimelineImprovements({
       const measuredLufs = indexLoudnessLufs(indexEntry)
       const curVolume = finite(clip.volume, 1)
       let desiredVolume
+      let findingIdx = -1
       if (measuredLufs !== undefined && Math.abs(targetLufs - measuredLufs) >= 2 && Math.abs(curVolume - 1) < 0.05) {
         desiredVolume = roundSec(clamp(Math.pow(10, (targetLufs - measuredLufs) / 20), 0.25, 2))
-        findings.push({
+        findingIdx = findings.push({
           category: 'audio',
           severity: 'low',
           clipId: clip.id,
@@ -848,20 +908,20 @@ export async function buildTimelineImprovements({
           targetLufs,
           message: `Clip "${safeText(clip.name, 80) || clip.id}" measures ${measuredLufs} LUFS (target ${targetLufs} LUFS).`,
           actionable: true,
-        })
+        }) - 1
       }
       const needsAudioFade = track.type === 'audio' && clip.duration >= 2 && (fadeIn === 0 || fadeOut === 0)
       if (needsAudioFade) {
-        findings.push({
+        findingIdx = findings.push({
           category: 'audio',
           severity: 'low',
           clipId: clip.id,
           message: `Audio clip "${safeText(clip.name, 80) || clip.id}" lacks entrance/exit fades.`,
           actionable: true,
-        })
+        }) - 1
       }
       if (desiredVolume !== undefined || needsAudioFade) {
-        propertyOps.push({
+        pushPropertyOp('audio', 2, findingIdx, {
           type: 'set_volume',
           clipId: clip.id,
           ...(desiredVolume !== undefined ? { volume: desiredVolume } : {}),
@@ -884,47 +944,48 @@ export async function buildTimelineImprovements({
       if (avgBrightness === undefined) continue
       if (avgBrightness < 45) {
         const exp = roundSec(clamp((55 - avgBrightness) / 140, 0.08, 0.35))
-        findings.push({
+        const idx = findings.push({
           category: 'visual',
           severity: 'medium',
           clipId: clip.id,
           avgBrightness,
           message: `Clip "${safeText(clip.name || mediaItem?.name, 80) || clip.id}" is underexposed (avgBrightness ${avgBrightness}).`,
           actionable: true,
-        })
-        propertyOps.push({ type: 'set_grade', clipId: clip.id, exposure: exp })
+        }) - 1
+        pushPropertyOp('visual', 1, idx, { type: 'set_grade', clipId: clip.id, exposure: exp })
       } else if (avgBrightness > 210) {
         const exp = roundSec(-clamp((avgBrightness - 210) / 140, 0.08, 0.3))
-        findings.push({
+        const idx = findings.push({
           category: 'visual',
           severity: 'medium',
           clipId: clip.id,
           avgBrightness,
           message: `Clip "${safeText(clip.name || mediaItem?.name, 80) || clip.id}" is overexposed (avgBrightness ${avgBrightness}).`,
           actionable: true,
-        })
-        propertyOps.push({ type: 'set_grade', clipId: clip.id, exposure: exp })
+        }) - 1
+        pushPropertyOp('visual', 1, idx, { type: 'set_grade', clipId: clip.id, exposure: exp })
       }
     }
   }
 
   // 5. Static shot pacing push-in animation
   if (focusSet.has('pacing')) {
-    for (const { track, clip } of placedClips) {
+    for (const { track, clip, mediaItem } of placedClips) {
       if (track.locked || (track.type !== 'video' && track.type !== 'image')) continue
+      if (mediaItem?.type === 'audio' || mediaItem?.metadata?.hasVideo === false) continue
       if (clip.duration < maxStaticShotSec) continue
       const hasTransformKeyframes = items(clip.keyframes).some((kf) => String(kf?.property || '').startsWith('scale') || String(kf?.property || '').startsWith('position'))
       if (hasTransformKeyframes) continue
       const zoomEndSec = roundSec(Math.min(clip.duration, maxStaticShotSec))
-      findings.push({
+      const idx = findings.push({
         category: 'pacing',
         severity: 'low',
         clipId: clip.id,
         durationSec: roundSec(clip.duration),
         message: `Static shot "${safeText(clip.name, 80) || clip.id}" runs ${roundSec(clip.duration)}s (>= ${maxStaticShotSec}s) without motion.`,
         actionable: true,
-      })
-      propertyOps.push({
+      }) - 1
+      pushPropertyOp('pacing', 0, idx, {
         type: 'set_transform',
         clipId: clip.id,
         keyframeMode: 'merge',
@@ -936,11 +997,28 @@ export async function buildTimelineImprovements({
     }
   }
 
-  // CRITICAL ORDER:
-  // 1) Non-positional property adjustments first (ducking, volume, exposure, motion keyframes).
-  // 2) Ripple gap removals sorted in strictly descending fromSec order so later cuts never shift earlier gaps.
-  // 3) Transcript pause/filler cuts last (evaluated dynamically against updated subtitle times).
-  const operations = [...propertyOps, ...rippleGapOps, ...transcriptOps].slice(0, 100)
+  // CRITICAL ORDER & 100-OP CEILING:
+  // Reserve structural ripple/transcript cuts first so high-priority continuity fixes
+  // are never silently truncated when many property ops exist, dropping lowest-priority
+  // property tweaks first (and marking deferred findings clearly).
+  const structuralOps = [...rippleGapOps, ...transcriptOps].slice(0, 100)
+  const propBudget = Math.max(0, 100 - structuralOps.length)
+  let retainedProps = propertyEntries
+  if (propertyEntries.length > propBudget) {
+    const ranked = propertyEntries
+      .map((entry, order) => ({ ...entry, order }))
+      .sort((a, b) => (b.priority - a.priority) || (a.order - b.order))
+    const kept = ranked.slice(0, propBudget).sort((a, b) => a.order - b.order)
+    const dropped = ranked.slice(propBudget)
+    for (const entry of dropped) {
+      if (entry.findingIdx >= 0 && findings[entry.findingIdx]) {
+        findings[entry.findingIdx] = { ...findings[entry.findingIdx], actionable: false, deferred: true }
+      }
+    }
+    retainedProps = kept
+  }
+  const propertyOps = retainedProps.map((entry) => entry.op)
+  const operations = [...propertyOps, ...structuralOps]
 
   const categoryCounts = {}
   for (const finding of findings) {
