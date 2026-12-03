@@ -652,6 +652,11 @@ describe('fetchWebOgMetadata', () => {
       ))
     })
     assert.deepEqual(pinnedAll, [{ address: '93.184.216.34', family: 4 }])
+
+    const familyMismatchErr = await new Promise((resolve) => {
+      seen[0].reqOpts.lookup('notes.example.com', { family: 6 }, (err) => resolve(err))
+    })
+    assert.equal(familyMismatchErr?.code, 'ENOTFOUND')
   })
 
   it('strips sensitive headers on cross-origin redirect in fetchWebOgMetadata (issue #610)', async () => {

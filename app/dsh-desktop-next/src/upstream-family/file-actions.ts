@@ -29,7 +29,13 @@ const BLOCKED_HOSTNAMES = new Set([
   'metadata.google.internal',
   'metadata.goog',
 ])
-const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'] as const
+const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa', '.localdomain'] as const
+
+function isAlternativeNumericIpv4Host(hostname: string): boolean {
+  if (/^\d+$/u.test(hostname) || /^0x[0-9a-f]+$/iu.test(hostname)) return true
+  const parts = hostname.split('.')
+  return parts.length >= 2 && parts.length <= 4 && parts.every(part => /^(?:0x[0-9a-f]+|0[0-7]*|[1-9]\d*)$/iu.test(part))
+}
 
 function isPrivateIpv4(address: string): boolean {
   const parts = address.split('.')
@@ -124,10 +130,11 @@ function isPrivateIpv6(address: string): boolean {
 
 export function isPrivateIpAddress(address: string): boolean {
   const normalized = address.trim().toLowerCase().replace(/^\[|\]$/gu, '')
+  if (!normalized || normalized.includes('%')) return true
   const version = isIP(normalized)
   if (version === 4) return isPrivateIpv4(normalized)
   if (version === 6) return isPrivateIpv6(normalized)
-  return false
+  return true
 }
 
 export function isBlockedImageHost(hostname: string): boolean {
@@ -137,6 +144,7 @@ export function isBlockedImageHost(hostname: string): boolean {
   if (BLOCKED_HOST_SUFFIXES.some(suffix => bare.endsWith(suffix))) return true
   if (bare.includes('%')) return true
   if (isIP(bare) !== 0) return isPrivateIpAddress(bare)
+  if (isAlternativeNumericIpv4Host(bare)) return true
   return false
 }
 
@@ -361,7 +369,19 @@ function requestPinnedImageHop(
     let body: Readable | undefined
     let incomingStream: http.IncomingMessage | undefined
     let settled = false
-    const request = requestFn({
+    let request: http.ClientRequest | undefined
+    let destroyOnAssign = false
+    const abort = (): void => {
+      const reason = signal.reason instanceof Error ? signal.reason : new Error('Aborted')
+      if (body) body.destroy(reason)
+      else incomingStream?.destroy(reason)
+      request?.destroy(reason)
+      if (!settled) {
+        settled = true
+        reject(reason)
+      }
+    }
+    request = requestFn({
       hostname: bareHost,
       port: url.port ? Number(url.port) : isHttps ? 443 : 80,
       path: `${url.pathname}${url.search}`,
@@ -372,74 +392,80 @@ function requestPinnedImageHop(
       ...(isHttps && isIP(bareHost) === 0 ? { servername: bareHost } : {}),
     }, (incoming) => {
       if (settled) {
+        incoming.on('error', () => {})
         incoming.resume()
         return
       }
       settled = true
       incomingStream = incoming
-      const status = incoming.statusCode ?? 200
-      const headers = new Headers()
-      for (const [name, value] of Object.entries(incoming.headers)) {
-        for (const item of Array.isArray(value) ? value : [value]) {
-          if (typeof item === 'string') headers.append(name, item)
-        }
-      }
-      if ([301, 302, 303, 307, 308].includes(status)) {
-        signal.removeEventListener('abort', abort)
-        incoming.destroy()
-        request.destroy()
-        resolve(new Response(null, { status, headers }))
-        return
-      }
-      if (NULL_BODY_STATUSES.has(status)) {
-        signal.removeEventListener('abort', abort)
-        incoming.resume()
-        request.destroy()
-        resolve(new Response(null, { status, headers }))
-        return
-      }
-      const { stream, decoded } = decodeImageBodyStream(incoming)
-      body = stream
-      if (decoded) {
-        headers.delete('content-encoding')
-        headers.delete('content-length')
-      }
-      const originalDestroy = body.destroy.bind(body)
-      body.destroy = ((error?: Error) => {
-        signal.removeEventListener('abort', abort)
-        if (body !== incoming) incoming.destroy(error)
-        request.destroy(error)
-        return originalDestroy(error)
-      }) as typeof body.destroy
-      body.once('close', () => {
-        signal.removeEventListener('abort', abort)
-        request.destroy()
-      })
-      body.once('end', () => {
-        signal.removeEventListener('abort', abort)
-      })
       try {
+        const status = incoming.statusCode ?? 500
+        if (!Number.isInteger(status) || status < 200 || status > 599) {
+          throw new Error('Original image unavailable')
+        }
+        const headers = new Headers()
+        for (const [name, value] of Object.entries(incoming.headers)) {
+          for (const item of Array.isArray(value) ? value : [value]) {
+            if (typeof item === 'string') headers.append(name, item)
+          }
+        }
+        if ([301, 302, 303, 307, 308].includes(status)) {
+          signal.removeEventListener('abort', abort)
+          incoming.on('error', () => {})
+          incoming.destroy()
+          if (request) request.destroy()
+          else destroyOnAssign = true
+          resolve(new Response(null, { status, headers }))
+          return
+        }
+        if (NULL_BODY_STATUSES.has(status)) {
+          signal.removeEventListener('abort', abort)
+          incoming.on('error', () => {})
+          incoming.resume()
+          if (request) request.destroy()
+          else destroyOnAssign = true
+          resolve(new Response(null, { status, headers }))
+          return
+        }
+        const { stream, decoded } = decodeImageBodyStream(incoming)
+        body = stream
+        if (decoded) {
+          headers.delete('content-encoding')
+          headers.delete('content-length')
+        }
+        const originalDestroy = body.destroy.bind(body)
+        body.destroy = ((error?: Error) => {
+          signal.removeEventListener('abort', abort)
+          if (body !== incoming) incoming.destroy(error)
+          request?.destroy(error)
+          return originalDestroy(error)
+        }) as typeof body.destroy
+        body.once('close', () => {
+          signal.removeEventListener('abort', abort)
+          request?.destroy()
+        })
+        body.once('end', () => {
+          signal.removeEventListener('abort', abort)
+        })
         resolve(new Response(
           Readable.toWeb(body) as unknown as ReadableStream<Uint8Array>,
           { status, headers },
         ))
       } catch (error) {
         signal.removeEventListener('abort', abort)
-        body.destroy(error as Error)
+        incoming.on('error', () => {})
+        if (body) body.destroy(error as Error)
+        else incoming.destroy(error as Error)
+        if (request) request.destroy(error as Error)
+        else destroyOnAssign = true
         reject(error as Error)
       }
     })
-    const abort = (): void => {
-      const reason = signal.reason instanceof Error ? signal.reason : new Error('Aborted')
-      if (body) body.destroy(reason)
-      else incomingStream?.destroy(reason)
-      request.destroy(reason)
-      if (!settled) {
-        settled = true
-        reject(reason)
-      }
+    if (destroyOnAssign) {
+      request.destroy()
+    } else {
+      signal.addEventListener('abort', abort, { once: true })
     }
-    signal.addEventListener('abort', abort, { once: true })
     request.on('error', (error) => {
       signal.removeEventListener('abort', abort)
       if (!settled) {
@@ -624,13 +650,12 @@ export function installFileActions(
         if (typeof entry.address !== 'string') throw new Error('Invalid image URL')
         const normalized = entry.address.trim().toLowerCase().replace(/^\[|\]$/gu, '')
         const detected = isIP(normalized)
-        const family = entry.family === 4 || entry.family === 6
-          ? entry.family
-          : (detected === 4 || detected === 6 ? detected : 0)
-        if ((family !== 4 && family !== 6) || isPrivateIpAddress(entry.address)) {
+        if (detected !== 4 && detected !== 6) throw new Error('Invalid image URL')
+        if (entry.family !== undefined && entry.family !== detected) throw new Error('Invalid image URL')
+        if (isPrivateIpAddress(normalized)) {
           throw new Error('Invalid image URL')
         }
-        pinned.push({ address: normalized, family })
+        pinned.push({ address: normalized, family: detected })
       }
       return pinned
     }

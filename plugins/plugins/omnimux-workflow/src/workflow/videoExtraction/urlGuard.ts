@@ -207,14 +207,13 @@ export function normalizeHostname(rawHost: string): string {
 
 export function isBlockedHostname(rawHost: string): boolean {
   const host = normalizeHostname(rawHost);
-  if (!host) return true;
+  if (!host || host.includes('%')) return true;
   if (BLOCKED_HOSTNAMES.has(host)) return true;
   for (const suffix of BLOCKED_HOSTNAME_SUFFIXES) {
     if (host.endsWith(suffix)) return true;
   }
-  const withoutZone = host.split('%')[0] ?? host;
-  if (isIP(withoutZone) !== 0) {
-    return isBlockedIpAddress(withoutZone);
+  if (isIP(host) !== 0) {
+    return isBlockedIpAddress(host);
   }
   if (isAlternativeNumericIpv4Host(host)) return true;
   return false;
@@ -289,17 +288,21 @@ export async function resolveSafeRemoteVideoUrl(
       throw new VideoExtractionError('unsafe-url', '目标域名未返回有效 IP，已拒绝请求', 400);
     }
     for (const entry of resolved) {
-      if (!entry || typeof entry.address !== 'string' || isBlockedIpAddress(entry.address)) {
-        throw new VideoExtractionError('unsafe-url', '目标域名解析到私网或环回地址，已拒绝请求', 400);
-      }
-      const detected = isIP(entry.address);
-      const family = entry.family === 4 || entry.family === 6
-        ? entry.family
-        : (detected === 4 || detected === 6 ? detected : 0);
-      if (family !== 4 && family !== 6) {
+      if (!entry || typeof entry.address !== 'string') {
         throw new VideoExtractionError('unsafe-url', '目标域名返回无效 IP 地址族，已拒绝请求', 400);
       }
-      addresses.push({ address: entry.address, family });
+      const normalized = entry.address.trim().replace(/^\[|\]$/g, '');
+      if (isBlockedIpAddress(normalized)) {
+        throw new VideoExtractionError('unsafe-url', '目标域名解析到私网或环回地址，已拒绝请求', 400);
+      }
+      const detected = isIP(normalized);
+      if (detected !== 4 && detected !== 6) {
+        throw new VideoExtractionError('unsafe-url', '目标域名返回无效 IP 地址族，已拒绝请求', 400);
+      }
+      if (entry.family !== undefined && entry.family !== detected) {
+        throw new VideoExtractionError('unsafe-url', '目标域名返回不匹配的 IP 地址族，已拒绝请求', 400);
+      }
+      addresses.push({ address: normalized, family: detected });
     }
   }
 
@@ -413,6 +416,25 @@ export async function pinnedVideoFetch(
       return;
     }
     let settled = false;
+    let activeRes: http.IncomingMessage | undefined;
+    let activeStream: Readable | undefined;
+    let req: http.ClientRequest | undefined;
+    let destroyOnAssign = false;
+    const onAbort = () => {
+      const err = signal?.reason instanceof Error ? signal.reason : new Error('Aborted');
+      if (activeStream) activeStream.destroy(err);
+      else activeRes?.destroy(err);
+      req?.destroy(err);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    };
+    const cleanup = () => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
     const reqOpts: https.RequestOptions = {
       hostname: bareHost,
       port: parsed.port ? Number(parsed.port) : isHttps ? 443 : 80,
@@ -423,81 +445,93 @@ export async function pinnedVideoFetch(
       lookup: buildPinnedLookup(pinnedAddresses),
       ...(isHttps && isIP(bareHost) === 0 ? { servername: bareHost } : {}),
     };
-    const req = requestFn(reqOpts, (res) => {
+    req = requestFn(reqOpts, (res) => {
       if (settled) {
+        res.on('error', () => {});
         res.resume();
         return;
       }
       settled = true;
-      const cleanup = () => {
-        if (signal && onAbort) {
-          signal.removeEventListener('abort', onAbort);
+      activeRes = res;
+      let stream: Readable | undefined;
+      try {
+        const status = res.statusCode ?? 500;
+        if (!Number.isInteger(status) || status < 200 || status > 599) {
+          throw new VideoExtractionError('download-failed', `无效的 HTTP 响应状态码: ${String(res.statusCode)}`, 502);
         }
-      };
-      const status = res.statusCode ?? 200;
-      const webHeaders = new Headers();
-      for (const [key, value] of Object.entries(res.headers)) {
-        if (Array.isArray(value)) {
-          for (const item of value) webHeaders.append(key, item);
-        } else if (typeof value === 'string') {
-          webHeaders.set(key, value);
+        const webHeaders = new Headers();
+        for (const [key, value] of Object.entries(res.headers)) {
+          if (Array.isArray(value)) {
+            for (const item of value) webHeaders.append(key, item);
+          } else if (typeof value === 'string') {
+            webHeaders.set(key, value);
+          }
         }
-      }
-      if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
+        if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
+          cleanup();
+          res.on('error', () => {});
+          res.destroy();
+          if (req) req.destroy();
+          else destroyOnAssign = true;
+          resolve(new Response(null, { status, statusText: res.statusMessage ?? '', headers: webHeaders }));
+          return;
+        }
+        if (status === 204 || status === 205 || status === 304) {
+          cleanup();
+          res.on('error', () => {});
+          res.resume();
+          if (req) req.destroy();
+          else destroyOnAssign = true;
+          resolve(new Response(null, { status, statusText: res.statusMessage ?? '', headers: webHeaders }));
+          return;
+        }
+        const decodedResult = decodeBodyStream(res);
+        stream = decodedResult.stream;
+        activeStream = stream;
+        if (decodedResult.decoded) {
+          webHeaders.delete('content-encoding');
+          webHeaders.delete('content-length');
+        }
+        stream.once('end', cleanup);
+        stream.once('close', cleanup);
+        stream.once('error', cleanup);
+        const originalDestroy = stream.destroy.bind(stream);
+        stream.destroy = ((error?: Error) => {
+          if (stream && stream !== res) {
+            res.destroy(error);
+          }
+          req?.destroy(error);
+          return originalDestroy(error);
+        }) as typeof stream.destroy;
+        const webBody = Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>;
+        resolve(
+          new Response(webBody, {
+            status,
+            statusText: res.statusMessage ?? '',
+            headers: webHeaders,
+          }),
+        );
+      } catch (err) {
         cleanup();
+        res.on('error', () => {});
+        if (stream && stream !== res) stream.destroy();
         res.destroy();
-        req.destroy();
-        resolve(new Response(null, { status, statusText: res.statusMessage ?? '', headers: webHeaders }));
-        return;
+        if (req) req.destroy();
+        else destroyOnAssign = true;
+        reject(err instanceof VideoExtractionError ? err : new VideoExtractionError(
+          'download-failed',
+          `视频响应处理失败: ${err instanceof Error ? err.message : String(err)}`,
+          502,
+        ));
       }
-      if (status === 204 || status === 205 || status === 304) {
-        cleanup();
-        res.resume();
-        req.destroy();
-        resolve(new Response(null, { status, statusText: res.statusMessage ?? '', headers: webHeaders }));
-        return;
-      }
-      const { stream, decoded } = decodeBodyStream(res);
-      if (decoded) {
-        webHeaders.delete('content-encoding');
-        webHeaders.delete('content-length');
-      }
-      stream.once('end', cleanup);
-      stream.once('close', cleanup);
-      stream.once('error', cleanup);
-      const originalDestroy = stream.destroy.bind(stream);
-      stream.destroy = ((error?: Error) => {
-        if (stream !== res) {
-          res.destroy(error);
-        }
-        req.destroy(error);
-        return originalDestroy(error);
-      }) as typeof stream.destroy;
-      const webBody = Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>;
-      resolve(
-        new Response(webBody, {
-          status,
-          statusText: res.statusMessage ?? '',
-          headers: webHeaders,
-        }),
-      );
     });
-
-    const onAbort = () => {
-      const err = signal?.reason instanceof Error ? signal.reason : new Error('Aborted');
-      req.destroy(err);
-      if (!settled) {
-        settled = true;
-        reject(err);
-      }
-    };
-    if (signal) {
+    if (destroyOnAssign) {
+      req.destroy();
+    } else if (signal) {
       signal.addEventListener('abort', onAbort, { once: true });
     }
     req.on('error', (err) => {
-      if (signal) {
-        signal.removeEventListener('abort', onAbort);
-      }
+      cleanup();
       if (!settled) {
         settled = true;
         reject(err);

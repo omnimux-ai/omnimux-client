@@ -318,4 +318,31 @@ test('videoExtraction security: pins validated DNS IP into socket lookup and str
   assert.equal(seenRequests[1].headers.Cookie, undefined);
   assert.equal(seenRequests[1].headers['X-Api-Key'], undefined);
   assert.equal(seenRequests[1].headers['User-Agent'], 'OmniMuxTest/1.0');
+
+  // Verify family mismatch in pinned lookup returns ENOTFOUND instead of wrong family
+  const familyMismatchErr = await new Promise((resolve) => {
+    seenRequests[0].lookup('origin.example.com', { family: 6 }, (err) => resolve(err));
+  });
+  assert.equal(familyMismatchErr?.code, 'ENOTFOUND');
+
+  // Verify out-of-range HTTP status code rejects cleanly instead of crashing on new Response()
+  await assert.rejects(
+    () => fetchWithSafeRedirects('https://origin.example.com/bad-status.mp4', {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      requestImpl: (_opts, onResponse) => {
+        const req = new EventEmitter();
+        req.destroy = () => req;
+        req.end = () => {
+          const res = new PassThrough();
+          res.statusCode = 999;
+          res.statusMessage = 'Invalid';
+          res.headers = {};
+          onResponse(res);
+          res.end();
+        };
+        return req;
+      },
+    }),
+    (err) => err?.code === 'download-failed' && err?.status === 502,
+  );
 });

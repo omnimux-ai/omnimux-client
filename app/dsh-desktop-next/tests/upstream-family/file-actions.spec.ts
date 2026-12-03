@@ -10,6 +10,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { installAppDownloads } from '../../src/app-downloads.ts'
 import {
   installFileActions,
+  isBlockedImageHost,
+  isPrivateIpAddress,
   sniffAllowedImageMime,
   type FileActionsElectron,
   type PinnedImageRequestFn,
@@ -680,4 +682,31 @@ it('validates image body magic bytes and rejects disguised HTML/SVG/non-image pa
       'Unsupported image media type',
     )
   }
+})
+
+it('rejects fail-open non-IP/zone-ID/mismatched-family resolver entries and invalid HTTP statuses (issue #610)', async () => {
+  expect(isPrivateIpAddress('not-an-ip')).toBe(true)
+  expect(isPrivateIpAddress('127.0.0.1%lo0')).toBe(true)
+  expect(isBlockedImageHost('host.localdomain')).toBe(true)
+  expect(isBlockedImageHost('2130706433')).toBe(true)
+
+  for (const badResolved of [
+    [{ address: '127.0.0.1%lo0', family: 4 }],
+    [{ address: 'localhost', family: 4 }],
+    [{ address: '93.184.216.34', family: 6 }],
+  ]) {
+    const fBad = harness(await directory(), undefined, async () => badResolved)
+    await expect(fBad.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://bad-dns.example/a.png')).rejects.toThrow(
+      'Invalid image URL',
+    )
+    expect(fBad.requests).toEqual([])
+  }
+
+  const fBadStatus = harness(await directory())
+  fBadStatus.reply.current = request => {
+    request.respond(Readable.from([]), 999)
+  }
+  await expect(fBadStatus.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://images.example/bad-status.png')).rejects.toThrow(
+    'Original image unavailable',
+  )
 })

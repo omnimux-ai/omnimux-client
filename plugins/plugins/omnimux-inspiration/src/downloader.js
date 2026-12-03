@@ -294,59 +294,134 @@ export function stripCrossOriginHeaders(headers) {
  * @returns {Promise<Response>}
  */
 export function pinnedMediaFetch(targetUrl, init, pinnedAddresses, requestImpl) {
+  if (!Array.isArray(pinnedAddresses) || pinnedAddresses.length === 0) {
+    return Promise.reject(new Error('缺少已验证的目标 IP 地址'))
+  }
+  const signal = init?.signal
+  if (signal?.aborted) {
+    return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'))
+  }
   const parsed = new URL(targetUrl)
   const request = requestImpl ?? (parsed.protocol === 'https:' ? httpsRequest : httpRequest)
   const cleanHost = parsed.hostname.replace(/^\[|\]$/g, '')
   return new Promise((resolve, reject) => {
+    let settled = false
+    let activeRes
+    let activeBody
     const pinnedLookup = (_hostname, opts, cb) => {
       const callback = typeof opts === 'function' ? opts : cb
+      if (typeof callback !== 'function') return
       const all = typeof opts === 'object' && opts !== null && opts.all === true
-      if (all) callback(null, pinnedAddresses.map((entry) => ({ address: entry.address, family: entry.family })))
-      else callback(null, pinnedAddresses[0].address, pinnedAddresses[0].family)
+      if (all) {
+        callback(null, pinnedAddresses.map((entry) => ({ address: entry.address, family: entry.family })))
+        return
+      }
+      const requestedFamily = typeof opts === 'object' && opts !== null ? opts.family : undefined
+      const picked = requestedFamily === 4 || requestedFamily === 6
+        ? pinnedAddresses.find((entry) => entry.family === requestedFamily)
+        : pinnedAddresses[0]
+      if (!picked) {
+        callback(Object.assign(new Error('Pinned address family mismatch'), { code: 'ENOTFOUND' }))
+        return
+      }
+      callback(null, picked.address, picked.family)
     }
-    const headers = {
-      ...(init.headers || {}),
-      'accept-encoding': 'identity',
+    const headers = {}
+    if (init?.headers && typeof init.headers === 'object') {
+      for (const [key, value] of Object.entries(init.headers)) {
+        if (key.toLowerCase() === 'accept-encoding') continue
+        headers[key] = value
+      }
     }
-    const req = request(parsed, {
+    headers['accept-encoding'] = 'identity'
+    let req
+    let destroyOnAssign = false
+    const onAbort = () => {
+      const err = signal?.reason instanceof Error ? signal.reason : new Error('Aborted')
+      if (activeBody) activeBody.destroy?.(err)
+      else activeRes?.destroy?.(err)
+      req?.destroy?.(err)
+      if (!settled) {
+        settled = true
+        reject(err)
+      }
+    }
+    const cleanup = () => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort)
+      }
+    }
+    req = request(parsed, {
       method: 'GET',
       headers,
-      signal: init.signal,
+      signal,
       agent: false,
       lookup: pinnedLookup,
       ...(parsed.protocol === 'https:' && isIP(cleanHost) === 0 ? { servername: cleanHost } : {}),
     }, (incoming) => {
+      if (settled) {
+        incoming.on('error', () => {})
+        incoming.resume()
+        return
+      }
+      settled = true
+      activeRes = incoming
       let body = incoming
       try {
         const status = incoming.statusCode ?? 500
+        if (!Number.isInteger(status) || status < 200 || status > 599) {
+          throw new Error(`Invalid HTTP response status: ${String(incoming.statusCode)}`)
+        }
         const resHeaders = new Headers()
         for (const [key, value] of Object.entries(incoming.headers)) {
           if (value !== undefined) resHeaders.set(key, Array.isArray(value) ? value.join(', ') : String(value))
         }
         if ([204, 205, 304].includes(status) || isRedirectStatus(status)) {
-          incoming.on('error', reject)
-          incoming.resume()
+          cleanup()
+          incoming.on?.('error', () => {})
+          if (typeof incoming.destroy === 'function') incoming.destroy()
+          else incoming.resume?.()
+          if (req) req.destroy?.()
+          else destroyOnAssign = true
           resolve(new Response(null, { status, headers: resHeaders }))
           return
         }
         const encoding = resHeaders.get('content-encoding')?.toLowerCase()
         if (encoding === 'gzip' || encoding === 'deflate' || encoding === 'br') {
           body = encoding === 'br' ? createBrotliDecompress() : createUnzip()
-          incoming.on('error', (error) => body.destroy(error))
-          body.on('close', () => incoming.destroy())
+          incoming.on?.('error', (error) => body.destroy(error))
+          body.on('close', () => incoming.destroy?.())
           incoming.pipe(body)
           resHeaders.delete('content-length')
           resHeaders.delete('content-encoding')
         }
+        activeBody = body
+        body.once?.('end', cleanup)
+        body.once?.('close', cleanup)
+        body.once?.('error', cleanup)
         resolve(new Response(Readable.toWeb(body), { status, headers: resHeaders }))
       } catch (error) {
-        body.destroy()
-        if (body !== incoming) incoming.destroy()
-        req.destroy()
+        cleanup()
+        incoming.on?.('error', () => {})
+        if (body !== incoming) body.destroy?.()
+        incoming.destroy?.()
+        if (req) req.destroy?.()
+        else destroyOnAssign = true
         reject(error)
       }
     })
-    req.on('error', reject)
+    if (destroyOnAssign) {
+      req.destroy?.()
+    } else if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    req.on('error', (err) => {
+      cleanup()
+      if (!settled) {
+        settled = true
+        reject(err)
+      }
+    })
     req.end()
   })
 }
