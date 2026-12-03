@@ -3,6 +3,7 @@
  * memory injection (snapshot + delta + BM25 topic recall + `WINDOW_SHARE = 0.02` cap)
  * for OmniMux Bots.
  */
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { REPLY_KIND } from '../vendor/context-pack.js'
@@ -54,7 +55,7 @@ const GROUP_ROUND_EMPTY_RE = /(?:^|\n\n)Nothing new in this round since your las
 const GROUP_ROUND_END_RE = /\n\n(?:Conversations the user referenced in this round:|Still at work on |Members answer this message |Called together with you:|Also in this round:|Reply with your message for the group|Reply for the group)/
 
 function buildUserContextMessage(text, source) {
-  return { role: 'user', content: [{ type: 'text', text }], source }
+  return { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source }
 }
 
 function isCommittedInEpoch(msg, epoch) {

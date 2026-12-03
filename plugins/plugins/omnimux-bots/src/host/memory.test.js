@@ -937,9 +937,15 @@ test('M4 memoryAsk and memoryView summarize enforce PANEL_BUDGET_CAP (40,000) an
   }
   writeFileSync(b2TopicPath, `${minLines.join('\n')}\n`, 'utf8')
 
+  const readPromptText = msg => (
+    Array.isArray(msg?.content)
+      ? msg.content.map(p => p?.text ?? '').join('')
+      : String(msg?.content ?? '')
+  )
+
   // Cold cache (no agent/pre-step executed!)
   await runtime.memory.memoryAsk({ botId: b1.botId, text: 'Inspect big topic' })
-  const askPrompt1 = String(h.llmRequests[0].messages[0].content)
+  const askPrompt1 = readPromptText(h.llmRequests[0].messages[0])
   const askEntries1 = askPrompt1.match(/^\[\d+\] \(own \| big-topic\) (.+)$/gm) ?? []
   const askEntryChars1 = askEntries1.reduce((sum, ln) => sum + ln.replace(/^\[\d+\] \(own \| big-topic\) /, '').length, 0)
   assert.ok(askEntries1.length > 0 && askEntries1.length < 200, `Expected < 200 entries, got ${askEntries1.length}`)
@@ -951,15 +957,76 @@ test('M4 memoryAsk and memoryView summarize enforce PANEL_BUDGET_CAP (40,000) an
     await new Promise(r => setTimeout(r, 10))
   }
   await runtime.memory.flush()
-  const sumPrompt1 = String(h.llmRequests[1].messages[0].content)
+  const sumPrompt1 = readPromptText(h.llmRequests[1].messages[0])
   assert.ok(sumPrompt1.length <= 42_000, `Expected summary prompt <= 42,000 chars, got ${sumPrompt1.length}`)
 
   // Cold cache with undefined resolveModelInfo -> PANEL_MIN_BUDGET (4,000), never NaN
   await runtime.memory.memoryAsk({ botId: b2.botId, text: 'Inspect unknown window' })
-  const askPrompt2 = String(h.llmRequests[2].messages[0].content)
+  const askPrompt2 = readPromptText(h.llmRequests[2].messages[0])
   const askEntries2 = askPrompt2.match(/^\[\d+\] \(own \| min-topic\) (.+)$/gm) ?? []
   const askEntryChars2 = askEntries2.reduce((sum, ln) => sum + ln.replace(/^\[\d+\] \(own \| min-topic\) /, '').length, 0)
   assert.ok(askEntries2.length > 0 && askEntries2.length < 30, `Expected < 30 entries, got ${askEntries2.length}`)
   assert.ok(askEntryChars2 <= 4_000, `Expected <= 4,000 entry chars, got ${askEntryChars2}`)
   assert.match(askPrompt2, /older topic entries are not shown/)
+})
+
+test('M4 currentLanguage does not access un-injected ctx.prefs on a Cordis context proxy', async t => {
+  const h = createRealBridgeHarness(t, {
+    streamResponder() {
+      return '{"reply":"Cordis proxy OK.","changes":[]}'
+    },
+  })
+  const strictCtx = new Proxy(h.ctx, {
+    get(target, prop, receiver) {
+      if (prop === 'prefs') {
+        throw new Error('cannot get property "prefs" without inject')
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+  const runtime = await createBotRuntime(strictCtx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+  t.after(() => runtime.close())
+
+  const created = await runtime.run({
+    requestId: 'cordis-proxy-prefs-1',
+    action: 'createBot',
+    name: 'StrictProxyBot',
+    main: true,
+    workspaceId: 'ws-1',
+    model: 'mock/bot-model',
+    role: 'Lead',
+    instructions: 'Lead',
+  })
+  const view = await runtime.memory.memoryView({ botId: created.botId, summarize: false })
+  assert.equal(view.botId, created.botId)
+  const ask = await runtime.memory.memoryAsk({ botId: created.botId, text: 'Hello memory' })
+  assert.equal(ask.reply, 'Cordis proxy OK.')
+})
+
+test('M4 agent/pre-step injected memory context messages carry non-empty string ids for DSH session validation', async t => {
+  const h = createRealBridgeHarness(t)
+  const runtime = await createBotRuntime(h.ctx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+  t.after(() => runtime.close())
+
+  const created = await runtime.run({
+    requestId: 'id-validation-bot-1',
+    action: 'createBot',
+    name: 'IdCheckBot',
+    main: true,
+    workspaceId: 'ws-1',
+    model: 'mock/bot-model',
+    role: 'Lead',
+    instructions: 'Lead',
+  })
+  const agent = h.agentsMap.get(created.sessionId)
+  await runtime.memory.memoryAdd({ botId: created.botId, scope: 'own', text: 'Remember unique token alpha-id-check for recall.' })
+
+  const queryMsg = [{ id: 'u-1', role: 'user', content: [{ type: 'text', text: 'Check alpha-id-check status' }], source: { kind: 'user' } }]
+  const decision = await h.emitPreStep(agent, queryMsg)
+  const injected = decision.messages.filter(m => m?.source?.kind === OWN_MEMORY_SOURCE || m?.source?.kind === MEMORY_RECALL_SOURCE)
+  assert.ok(injected.length >= 1, 'Expected at least OWN_MEMORY_SOURCE context message from pre-step')
+  for (const msg of injected) {
+    assert.equal(typeof msg.id, 'string', `Injected message (${msg.source?.kind}) must have string id for DSH Session validation`)
+    assert.ok(msg.id.length > 0, `Injected message (${msg.source?.kind}) id must be non-empty`)
+  }
 })

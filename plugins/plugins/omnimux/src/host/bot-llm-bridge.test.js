@@ -407,3 +407,41 @@ test('apply forwards memory-changed to omnimux:bots-memory-changed hubEvent', as
     { type: 'omnimux:bots-memory-changed', payload: { botId: 'b1', scope: 'own' } },
   ])
 })
+
+test('completeAuxiliary normalizes prompt and string message content to ContentBlock arrays required by dsh-llm-pi-ai', async () => {
+  const seenMessages = []
+  const llm = {
+    stream(options) {
+      for (const msg of options.messages ?? []) {
+        // Mirrors dsh-llm-pi-ai/src/context.ts assertSupportedHistory(messages)
+        if (!Array.isArray(msg.content)) {
+          throw new TypeError('content.some is not a function')
+        }
+        msg.content.some((block) => block.type === 'tool-addition')
+        seenMessages.push(msg)
+      }
+      return (async function* () {
+        yield { type: 'text-delta', index: 0, text: 'OK' }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: 'OK' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+  const bridge = createBotLlmBridge({ get: (name) => (name === 'llm' ? llm : undefined) })
+  const res1 = await bridge.completeAuxiliary({
+    provider: 'byok-openai',
+    model: 'gpt-6.1-sol',
+    system: 'Summarize.',
+    prompt: 'Hello prompt',
+  })
+  assert.equal(res1.text, 'OK')
+  assert.deepEqual(seenMessages[0], { role: 'user', content: [{ type: 'text', text: 'Hello prompt' }] })
+
+  const res2 = await bridge.completeAuxiliary({
+    provider: 'byok-openai',
+    model: 'gpt-6.1-sol',
+    messages: [{ role: 'user', content: 'Hello string message' }],
+  })
+  assert.equal(res2.text, 'OK')
+  assert.deepEqual(seenMessages[1], { role: 'user', content: [{ type: 'text', text: 'Hello string message' }] })
+})

@@ -362,7 +362,8 @@ export function install(rt) {
   const { today, noteWindow, windowUsable, windowTokenCap, renewMemory, freshMemoryView, pruneSnapshots } = recall
 
   function currentLanguage() {
-    const raw = String(rt.state?.prefs?.language ?? ctx?.prefs?.language ?? 'en').toLowerCase()
+    const injectedPrefs = typeof ctx?.get === 'function' ? ctx.get('prefs') : ctx?.prefs
+    const raw = String(rt.state?.prefs?.language ?? injectedPrefs?.language ?? 'en').toLowerCase()
     return raw.startsWith('zh') ? 'Chinese (简体中文)' : 'English'
   }
 

@@ -381,8 +381,12 @@ export function createBotLlmBridge(ctx, deps = {}) {
     const effectiveEffort = reasoningEffort ?? reasoning
     const effectiveSessionId = sessionId ?? cacheKey
     const requestMessages = Array.isArray(messages)
-      ? messages
-      : [{ role: 'user', content: String(prompt ?? '') }]
+      ? messages.map((msg) => (
+          msg && typeof msg === 'object' && typeof msg.content === 'string'
+            ? { ...msg, content: [{ type: 'text', text: msg.content }] }
+            : msg
+        ))
+      : [{ role: 'user', content: [{ type: 'text', text: String(prompt ?? '') }] }]
     const request = {
       provider,
       model,
