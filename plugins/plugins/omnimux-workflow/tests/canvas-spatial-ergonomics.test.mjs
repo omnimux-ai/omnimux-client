@@ -214,12 +214,15 @@ test('AC-5, AC-6, AC-7: Shortcut guards (Tab/⌘F/⌘L/⌘Enter), Option+Drag si
   const btnTarget = { tagName: 'BUTTON', isContentEditable: false, closest: (sel) => (sel.includes('button') ? {} : null) };
   const canvasTarget = { tagName: 'DIV', isContentEditable: false, closest: (sel) => sel.includes('.wf-canvas-root') };
 
-  assert.equal(resolveKeyboardShortcutAction({ key: 'Tab', code: 'Tab', target: inputTarget }), null);
-  assert.equal(resolveKeyboardShortcutAction({ key: 'Tab', code: 'Tab', target: btnTarget }), null);
-  assert.equal(resolveKeyboardShortcutAction({ key: 'Tab', code: 'Tab', target: canvasTarget }), 'quickAddAtCursor');
-  assert.equal(resolveKeyboardShortcutAction({ key: 'f', metaKey: true, target: canvasTarget }), 'focusNodeSearch');
-  assert.equal(resolveKeyboardShortcutAction({ key: 'l', metaKey: true, target: canvasTarget }), 'quickConnect');
-  assert.equal(resolveKeyboardShortcutAction({ key: 'Enter', metaKey: true, target: canvasTarget }), 'runSelectedNode');
+  assert.equal(resolveKeyboardShortcutAction({ key: 'Tab', code: 'Tab', target: inputTarget }, {}, true), null);
+  assert.equal(resolveKeyboardShortcutAction({ key: 'Tab', code: 'Tab', target: btnTarget }, {}, true), null);
+  assert.equal(resolveKeyboardShortcutAction({ key: 'Tab', code: 'Tab', target: canvasTarget }, {}, true), 'quickAddAtCursor');
+  assert.equal(resolveKeyboardShortcutAction({ key: 'f', metaKey: true, target: canvasTarget }, {}, true), 'focusNodeSearch');
+  assert.equal(resolveKeyboardShortcutAction({ key: 'l', metaKey: true, target: canvasTarget }, {}, true), 'quickConnect');
+  assert.equal(resolveKeyboardShortcutAction({ key: 'Enter', metaKey: true, target: canvasTarget }, {}, true), 'runSelectedNode');
+  assert.equal(resolveKeyboardShortcutAction({ key: 'f', ctrlKey: true, target: canvasTarget }, {}, false), 'focusNodeSearch');
+  assert.equal(resolveKeyboardShortcutAction({ key: 'l', ctrlKey: true, target: canvasTarget }, {}, false), 'quickConnect');
+  assert.equal(resolveKeyboardShortcutAction({ key: 'Enter', ctrlKey: true, target: canvasTarget }, {}, false), 'runSelectedNode');
 
   const a = { id: 'a', type: 'material', position: { x: 0, y: 0 }, data: { materialType: 'image' } };
   const b = { id: 'b', type: 'material', position: { x: 40, y: 380 }, data: { materialType: 'text' } };
