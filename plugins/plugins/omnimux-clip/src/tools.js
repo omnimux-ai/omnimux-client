@@ -496,6 +496,7 @@ export function createClipTools({
   motionService,
   mediaTransfers,
   mediaNotes,
+  mediaFfmpeg,
   getAttachments,
 }) {
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
@@ -693,7 +694,7 @@ export function createClipTools({
         toSec: seconds,
         count: { type: 'integer', minimum: 1, maximum: 12 },
         columns: { type: 'integer', minimum: 1, maximum: 4 },
-        tileWidth: { type: 'integer', minimum: 160, maximum: 960 },
+        tileWidth: { type: 'integer', minimum: 160, maximum: 640 },
         timestamps: boolean,
       }, async (args, exec) => {
         if (args.fromSec !== undefined && args.toSec !== undefined && args.toSec <= args.fromSec) {
@@ -727,6 +728,8 @@ export function createClipTools({
             tileWidth: args.tileWidth,
             timestamps: args.timestamps !== false,
             signal: exec?.signal,
+            bin: mediaFfmpeg?.bin,
+            runChild: mediaFfmpeg?.runChild,
           })
           const note = await notesStore.get(resolved.sha256)
           const visualNote = compactNoteProjection(note)

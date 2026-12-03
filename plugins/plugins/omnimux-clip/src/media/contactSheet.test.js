@@ -5,34 +5,16 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { ClipDomainError } from '../errors.js'
 import { ensureClipDirs, resolveClipPaths } from '../paths.js'
-import { resolveFfmpegBinAsync, runControlled } from '../motion/ffmpegPipe.js'
+import { createFakeMediaFfmpeg } from '../../test/media-ffmpeg-fixture.js'
 import { generateMediaContactSheet } from './contactSheet.js'
 import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from './resolveToolMedia.js'
 
 const DIGEST_X = 'e'.repeat(64)
 
-function parseJpegDims(buf) {
-  let offset = 2
-  while (offset + 4 < buf.length) {
-    if (buf[offset] !== 0xff) { offset += 1; continue }
-    const marker = buf[offset + 1]
-    if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) { offset += 2; continue }
-    const len = buf.readUInt16BE(offset + 2)
-    if ((marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7)
-      || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)) {
-      return { height: buf.readUInt16BE(offset + 5), width: buf.readUInt16BE(offset + 7) }
-    }
-    offset += 2 + len
-  }
-  return null
-}
-
-describe('generateMediaContactSheet & authorized media resolver (real FFmpeg)', () => {
+describe('generateMediaContactSheet & authorized media resolver (deterministic injected FFmpeg)', () => {
   it('generates a multi-column timestamped JPEG contact sheet from a video, scales images, and rejects audio-only files', async (t) => {
-    const bin = await resolveFfmpegBinAsync()
-    assert.equal(bin.missing, false, 'Real FFmpeg must be installed on this host to run contact sheet verification')
-
-    const work = mkdtempSync(join(tmpdir(), 'clip-contact-sheet-'))
+    const fake = createFakeMediaFfmpeg({ supportsDrawtext: true })
+    const work = mkdtempSync(join(tmpdir(), 'clip-contact-sheet-unit-'))
     const home = join(work, 'home')
     const cwd = join(work, 'workspace')
     const outside = join(work, 'outside.mp4')
@@ -43,29 +25,10 @@ describe('generateMediaContactSheet & authorized media resolver (real FFmpeg)', 
     const videoFile = join(cwd, 'sample.mp4')
     const imageFile = join(cwd, 'poster.png')
     const audioFile = join(cwd, 'voice.wav')
-
-    await runControlled({
-      cmd: bin.ffmpeg,
-      args: [
-        '-hide_banner', '-loglevel', 'error', '-y',
-        '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=3',
-        '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3',
-        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest',
-        videoFile,
-      ],
-      timeoutMs: 25_000,
-    })
-    await runControlled({
-      cmd: bin.ffmpeg,
-      args: ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x2266cc:s=800x450:d=0.1', '-frames:v', '1', imageFile],
-      timeoutMs: 15_000,
-    })
-    await runControlled({
-      cmd: bin.ffmpeg,
-      args: ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=1', audioFile],
-      timeoutMs: 15_000,
-    })
-    writeFileSync(outside, readFileSync(videoFile))
+    writeFileSync(videoFile, Buffer.from('fake-mp4-video-content'))
+    writeFileSync(imageFile, Buffer.from('fake-png-image-content'))
+    writeFileSync(audioFile, Buffer.from('fake-wav-audio-content'))
+    writeFileSync(outside, Buffer.from('outside-mp4'))
 
     // Reject path escaping workspace cwd.
     await assert.rejects(
@@ -90,7 +53,8 @@ describe('generateMediaContactSheet & authorized media resolver (real FFmpeg)', 
         columns: 3,
         tileWidth: 240,
         timestamps: true,
-        bin,
+        bin: fake.bin,
+        runChild: fake.runChild,
       })
       assert.equal(sheet.mediaKind, 'video')
       assert.equal(sheet.hasAudio, true)
@@ -99,14 +63,11 @@ describe('generateMediaContactSheet & authorized media resolver (real FFmpeg)', 
       assert.equal(sheet.contactSheet.columns, 3)
       assert.equal(sheet.contactSheet.rows, 2)
       assert.equal(sheet.contactSheet.frameCount, 6)
+      assert.equal(sheet.contactSheet.timestampsRendered, true)
+      assert.ok(sheet.contactSheet.width > 700 && sheet.contactSheet.height > 250)
       assert.equal(sheet.frames.length, 6)
-      assert.equal(typeof sheet.contactSheet.timestampsRendered, 'boolean')
-
-      const jpg = readFileSync(sheet.contactSheet.path)
-      assert.equal(jpg[0], 0xff)
-      assert.equal(jpg[1], 0xd8)
-      const dims = parseJpegDims(jpg)
-      assert.ok(dims && dims.width > 700 && dims.height > 250, `Expected tiled grid dimensions, got ${JSON.stringify(dims)}`)
+      assert.ok(fake.calls.some((c) => c.args.some((a) => String(a).includes('drawtext=text='))))
+      assert.ok(fake.calls.some((c) => c.args.some((a) => String(a).includes('tile=3x2:padding=6:margin=6:color=0x111318'))))
     } finally {
       await resolved.cleanup()
     }
@@ -121,7 +82,8 @@ describe('generateMediaContactSheet & authorized media resolver (real FFmpeg)', 
         mimeType: resolvedImg.mimeType,
         displayName: resolvedImg.displayName,
         tileWidth: 320,
-        bin,
+        bin: fake.bin,
+        runChild: fake.runChild,
       })
       assert.equal(imgSheet.mediaKind, 'image')
       assert.equal(imgSheet.contactSheet.columns, 1)
@@ -141,13 +103,39 @@ describe('generateMediaContactSheet & authorized media resolver (real FFmpeg)', 
           sha256: resolvedAudio.sha256,
           mimeType: resolvedAudio.mimeType,
           displayName: resolvedAudio.displayName,
-          bin,
+          bin: fake.bin,
+          runChild: fake.runChild,
         }),
         (error) => error instanceof ClipDomainError && error.code === 'unsupported-media',
       )
     } finally {
       await resolvedAudio.cleanup()
     }
+  })
+
+  it('falls back cleanly when drawtext filter fails at runtime and cleans up temp frames', async (t) => {
+    const fake = createFakeMediaFfmpeg({ supportsDrawtext: true, drawtextFailsAtRuntime: true })
+    const work = mkdtempSync(join(tmpdir(), 'clip-drawtext-fallback-'))
+    const paths = ensureClipDirs(resolveClipPaths({ homeDir: work, env: {} }))
+    t.after(() => rmSync(work, { recursive: true, force: true }))
+    const dummy = join(work, 'sample.mp4')
+    writeFileSync(dummy, Buffer.from('video-bytes'))
+
+    const sheet = await generateMediaContactSheet({
+      paths,
+      filePath: dummy,
+      sha256: DIGEST_X,
+      mimeType: 'video/mp4',
+      displayName: 'sample.mp4',
+      count: 2,
+      columns: 2,
+      tileWidth: 200,
+      timestamps: true,
+      bin: fake.bin,
+      runChild: fake.runChild,
+    })
+    assert.equal(sheet.contactSheet.timestampsRendered, false)
+    assert.equal(sheet.contactSheet.frameCount, 2)
   })
 
   it('fails closed with ffmpeg-missing when no ffmpeg binary can be resolved', async (t) => {
@@ -164,6 +152,17 @@ describe('generateMediaContactSheet & authorized media resolver (real FFmpeg)', 
         mimeType: 'video/mp4',
         displayName: 'dummy.mp4',
         bin: { ffmpeg: 'missing-ffmpeg', ffprobe: 'missing-ffprobe', missing: true },
+      }),
+      (error) => error instanceof ClipDomainError && error.code === 'ffmpeg-missing',
+    )
+    await assert.rejects(
+      () => generateMediaContactSheet({
+        paths,
+        filePath: dummy,
+        sha256: DIGEST_X,
+        mimeType: 'video/mp4',
+        displayName: 'dummy.mp4',
+        runChild: () => ({ child: { kill() {} }, done: Promise.resolve({ code: 1, stdout: '', stderr: 'not found' }) }),
       }),
       (error) => error instanceof ClipDomainError && error.code === 'ffmpeg-missing',
     )

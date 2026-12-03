@@ -15,13 +15,13 @@ import { createClipDispatcher, registerClipRoutes } from './http/routes.js'
 import { apply, inject as moduleInject } from './index.js'
 import { createClipCommandBroker } from './live/command-broker.js'
 import { createMediaNotesStore } from './media/mediaNotes.js'
-import { resolveFfmpegBinAsync, runControlled } from './motion/ffmpegPipe.js'
 import { ensureClipDirs, resolveClipPaths } from './paths.js'
 import { createNativeProject } from './store/nativeProject.js'
 import { createProjectStore } from './store/projectStore.js'
 import { nativeProjectView } from './timeline/nativeProjectView.js'
 import { createEmptySchema } from './client/store/timelineTypes.js'
 import { createClipTools, registerClipTools } from './tools.js'
+import { createFakeMediaFfmpeg } from '../test/media-ffmpeg-fixture.js'
 import { createFakeAssetLibrary, sampleRecipe } from '../test/recipe-fixture.js'
 
 const prefix = '/omnimux-clip/api'
@@ -30,7 +30,7 @@ const canvasTab = 'omnimux-workflow:canvas'
 const binding = { workspaceId: 'ws_canvas', nodeId: 'composition', projectId: 'clip_node_canvas' }
 const exec = { agent: { session: { id: 'chat-a' } }, session: { id: 'chat-b' } }
 
-function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getMediaResolver, getAttachments } = {}) {
+function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getMediaResolver, getAttachments, mediaFfmpeg } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'omnimux-clip-host-')))
   const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
   const store = createProjectStore({ paths })
@@ -58,8 +58,8 @@ function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getMediaR
     },
   })
   const broker = createClipCommandBroker({ getHubEvents, getWorkflowClip, now: () => clock, pollMs: 5 })
-  const dispatcher = createClipDispatcher({ paths, store, broker, getWorkflowClip, getAssetLibrary, getMediaResolver, exportJobs, mediaNotes })
-  const specs = createClipTools({ store, broker, getWorkflowClip, getAssetLibrary, getMediaResolver, exportJobs, mediaNotes, getAttachments })
+  const dispatcher = createClipDispatcher({ paths, store, broker, getWorkflowClip, getAssetLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg })
+  const specs = createClipTools({ store, broker, getWorkflowClip, getAssetLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg, getAttachments })
   const tools = new Map(specs.map((tool) => [tool.name, tool]))
   let handler
   registerClipRoutes({ register(route) { handler = route.handler; return () => {} } }, dispatcher, {
@@ -1785,9 +1785,7 @@ test('clip_recipes, clip_recipe_save and /recipes share one store, errors and au
 })
 
 test('clip_look_media, clip_note_media, clip_get visualNote enrichment, and HTTP media sight parity (#596)', async (t) => {
-  const bin = await resolveFfmpegBinAsync()
-  assert.equal(bin.missing, false, 'Real FFmpeg must be available for P0 tool integration verification')
-
+  const mediaFfmpeg = createFakeMediaFfmpeg({ supportsDrawtext: true })
   const workspaceDir = realpathSync(mkdtempSync(join(tmpdir(), 'clip-p0-ws-')))
   const outsideFile = join(tmpdir(), `clip-p0-outside-${Date.now()}.mp4`)
   t.after(() => {
@@ -1796,20 +1794,12 @@ test('clip_look_media, clip_note_media, clip_get visualNote enrichment, and HTTP
   })
 
   const videoPath = join(workspaceDir, 'product-hero.mp4')
-  await runControlled({
-    cmd: bin.ffmpeg,
-    args: [
-      '-hide_banner', '-loglevel', 'error', '-y',
-      '-f', 'lavfi', '-i', 'testsrc2=size=480x270:rate=24:duration=2.4',
-      '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
-      videoPath,
-    ],
-    timeoutMs: 20_000,
-  })
+  writeFileSync(videoPath, Buffer.from('hero-video-v1-bytes'))
   writeFileSync(outsideFile, readFileSync(videoPath))
 
   const savedImages = []
   const h = fixture(t, {
+    mediaFfmpeg,
     getAttachments: () => ({
       async saveImage({ data, mediaType, name }) {
         savedImages.push({ bytes: data.length, mediaType, name })
@@ -1880,11 +1870,7 @@ test('clip_look_media, clip_note_media, clip_get visualNote enrichment, and HTTP
   assert.equal(fullView.media[0].visualNote?.summary, 'Studio hero angle with crisp mid-section zoom')
 
   // Modifying underlying file bytes changes sha256 and automatically invalidates stale notes
-  await runControlled({
-    cmd: bin.ffmpeg,
-    args: ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0xdd3333:s=480x270:d=1.5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', videoPath],
-    timeoutMs: 15_000,
-  })
+  writeFileSync(videoPath, Buffer.from('hero-video-v2-modified-bytes'))
   const afterModify = await h.execute('clip_note_media', { action: 'get', path: 'product-hero.mp4' }, wsExec)
   assert.equal(afterModify.found, false)
   assert.notEqual(afterModify.sha256, sheet.sha256)
@@ -1901,29 +1887,16 @@ test('clip_look_media, clip_note_media, clip_get visualNote enrichment, and HTTP
 })
 
 test('clip_look_media and clip_note_media resolve managed library/project handles via mediaResolver and clean up staged temp files (#596)', async (t) => {
-  const bin = await resolveFfmpegBinAsync()
-  assert.equal(bin.missing, false)
-
+  const mediaFfmpeg = createFakeMediaFfmpeg({ supportsDrawtext: true })
   const workDir = mkdtempSync(join(tmpdir(), 'clip-p0-resolver-'))
   t.after(() => rmSync(workDir, { recursive: true, force: true }))
-  const sampleMp4 = join(workDir, 'lib-sample.mp4')
-  await runControlled({
-    cmd: bin.ffmpeg,
-    args: [
-      '-hide_banner', '-loglevel', 'error', '-y',
-      '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=1.6',
-      '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
-      sampleMp4,
-    ],
-    timeoutMs: 15_000,
-  })
-  const bytes = readFileSync(sampleMp4)
+  const bytes = Buffer.from('managed-lib-sample-mp4-bytes')
   const sha256 = createHash('sha256').update(bytes).digest('hex')
 
   const resolverCalls = []
-  const libHandle = { v: 1, scope: 'library-file', libraryAssetId: 'ast_lib1', fileId: 'fil_1', sha256 }
   const projHandle = { v: 1, scope: 'project-asset', workspaceId: 'ws_alpha', rel: 'assets/intro.mp4', sha256 }
   const h = fixture(t, {
+    mediaFfmpeg,
     getAssetLibrary: () => ({
       getAsset: (id) => (id === 'ast_lib1' ? { id: 'ast_lib1', name: 'Library Intro', files: [{ id: 'fil_1', kind: 'video', name: 'intro.mp4' }] } : null),
     }),
@@ -1998,26 +1971,16 @@ test('clip_look_media and clip_note_media resolve managed library/project handle
 })
 
 test('HTTP POST /media/notes/resolve and POST /media/contact-sheet enforce auth, lossless JSON, and validation (#596)', async (t) => {
-  const bin = await resolveFfmpegBinAsync()
-  assert.equal(bin.missing, false)
-
+  const mediaFfmpeg = createFakeMediaFfmpeg({ supportsDrawtext: true })
   const workDir = mkdtempSync(join(tmpdir(), 'clip-p0-http-'))
   t.after(() => rmSync(workDir, { recursive: true, force: true }))
   const sampleMp4 = join(workDir, 'http-sample.mp4')
-  await runControlled({
-    cmd: bin.ffmpeg,
-    args: [
-      '-hide_banner', '-loglevel', 'error', '-y',
-      '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=1.6',
-      '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
-      sampleMp4,
-    ],
-    timeoutMs: 15_000,
-  })
-  const bytes = readFileSync(sampleMp4)
+  const bytes = Buffer.from('http-sample-mp4-bytes')
+  writeFileSync(sampleMp4, bytes)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
 
   const h = fixture(t, {
+    mediaFfmpeg,
     getAssetLibrary: () => ({
       getAsset: (id) => (id === 'ast_no_mime' ? { id: 'ast_no_mime', name: 'No Mime Clip', files: [{ id: 'fil_nm', kind: 'video', name: 'clip.mp4' }] } : null),
     }),

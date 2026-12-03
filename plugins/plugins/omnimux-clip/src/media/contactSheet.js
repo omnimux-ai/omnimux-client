@@ -63,8 +63,8 @@ function escapeDrawtext(text) {
   return String(text).replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'")
 }
 
-async function supportsDrawtext(bin, signal) {
-  if (drawtextSupportCache.has(bin.ffmpeg)) {
+async function supportsDrawtext(bin, signal, runChild) {
+  if (!runChild && drawtextSupportCache.has(bin.ffmpeg)) {
     return drawtextSupportCache.get(bin.ffmpeg)
   }
   try {
@@ -73,19 +73,20 @@ async function supportsDrawtext(bin, signal) {
       args: ['-hide_banner', '-filters'],
       timeoutMs: 8_000,
       signal,
+      runChild,
       errorCodes: MEDIA_FFMPEG_ERRORS,
     })
     const ok = /\bdrawtext\b/.test(stdout)
-    drawtextSupportCache.set(bin.ffmpeg, ok)
+    if (!runChild) drawtextSupportCache.set(bin.ffmpeg, ok)
     return ok
   } catch (error) {
     if (error?.code === 'canceled') throw error
-    drawtextSupportCache.set(bin.ffmpeg, false)
+    if (!runChild) drawtextSupportCache.set(bin.ffmpeg, false)
     return false
   }
 }
 
-export async function probeMediaStreams({ bin, filePath, signal }) {
+export async function probeMediaStreams({ bin, filePath, signal, runChild }) {
   const { stdout } = await runControlled({
     cmd: bin.ffprobe,
     args: [
@@ -99,6 +100,7 @@ export async function probeMediaStreams({ bin, filePath, signal }) {
     ],
     timeoutMs: 15_000,
     signal,
+    runChild,
     errorCodes: MEDIA_FFMPEG_ERRORS,
   })
   let parsed
@@ -131,8 +133,8 @@ export async function probeMediaStreams({ bin, filePath, signal }) {
   }
 }
 
-async function resolveUsableFfmpeg(binOverride, signal) {
-  const bin = binOverride ?? await resolveFfmpegBinAsync({ signal })
+async function resolveUsableFfmpeg(binOverride, signal, runChild) {
+  const bin = binOverride ?? await resolveFfmpegBinAsync({ signal, runChild })
   if (!bin || bin.missing) {
     throw new ClipDomainError('ffmpeg-missing', 'FFmpeg and FFprobe are required to inspect media frames.')
   }
@@ -177,10 +179,11 @@ export async function generateMediaContactSheet({
   timestamps = true,
   signal,
   bin: binOverride,
+  runChild,
 }) {
   validateContactSheetOptions({ fromSec, toSec, count, columns, tileWidth, timestamps })
-  const bin = await resolveUsableFfmpeg(binOverride, signal)
-  const probe = await probeMediaStreams({ bin, filePath, signal })
+  const bin = await resolveUsableFfmpeg(binOverride, signal, runChild)
+  const probe = await probeMediaStreams({ bin, filePath, signal, runChild })
   if (probe.kind === 'audio' || probe.kind === 'unknown') {
     throw new ClipDomainError('unsupported-media', 'Contact sheet requires a video or image asset.')
   }
@@ -207,6 +210,7 @@ export async function generateMediaContactSheet({
       ],
       timeoutMs: 20_000,
       signal,
+      runChild,
       errorCodes: MEDIA_FFMPEG_ERRORS,
     })
     const buf = await readFile(outPath)
@@ -257,7 +261,7 @@ export async function generateMediaContactSheet({
     return Number(Math.min(safeMax, Math.max(0, raw)).toFixed(3))
   })
 
-  const canDrawtext = timestamps ? await supportsDrawtext(bin, signal) : false
+  const canDrawtext = timestamps ? await supportsDrawtext(bin, signal, runChild) : false
   let drawtextWorking = canDrawtext
   const workDir = await mkdtemp(join(paths.tmpDir, 'contact-sheet-'))
   try {
@@ -284,13 +288,14 @@ export async function generateMediaContactSheet({
           ],
           timeoutMs: 20_000,
           signal,
+          runChild,
           errorCodes: MEDIA_FFMPEG_ERRORS,
         })
       } catch (error) {
         if (error?.code === 'canceled') throw error
         if (drawtextWorking && /drawtext|freetype|font/i.test(error?.message || '')) {
           drawtextWorking = false
-          drawtextSupportCache.set(bin.ffmpeg, false)
+          if (!runChild) drawtextSupportCache.set(bin.ffmpeg, false)
           await runControlled({
             cmd: bin.ffmpeg,
             args: [
@@ -306,6 +311,7 @@ export async function generateMediaContactSheet({
             ],
             timeoutMs: 20_000,
             signal,
+            runChild,
             errorCodes: MEDIA_FFMPEG_ERRORS,
           })
         } else {
@@ -330,6 +336,7 @@ export async function generateMediaContactSheet({
       ],
       timeoutMs: 20_000,
       signal,
+      runChild,
       errorCodes: MEDIA_FFMPEG_ERRORS,
     })
 

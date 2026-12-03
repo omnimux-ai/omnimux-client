@@ -45,7 +45,7 @@
       "version": "0.1.2",
       "path": "plugins/plugins/omnimux-clip",
       "spec": "link:../../plugins/plugins/omnimux-clip",
-      "contentHash": "sha256:99c457c672c6dfe62adabfdf4eff59cbae9c043dab1ef909894355cdcc92a6b0"
+      "contentHash": "sha256:0d2adf71162656561ff5e832b2d151372b1ab17194f3715f07534b5bdcce469f"
     },
     {
       "name": "omnimux-inspiration",

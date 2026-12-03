@@ -190,7 +190,7 @@ function objectBody(body) {
   return body
 }
 
-export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes }) {
+export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaFfmpeg }) {
   ensureClipDirs(paths)
   store ??= createProjectStore({ paths, fs })
   const notesStore = mediaNotes ?? createMediaNotesStore({ paths })
@@ -561,6 +561,8 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
             tileWidth: body.tileWidth,
             timestamps: body.timestamps,
             signal: req.signal,
+            bin: mediaFfmpeg?.bin,
+            runChild: mediaFfmpeg?.runChild,
           })
           const note = await notesStore.get(resolved.sha256)
           const visualNote = compactNoteProjection(note)
