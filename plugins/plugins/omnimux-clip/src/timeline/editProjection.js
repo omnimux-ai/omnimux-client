@@ -1,6 +1,6 @@
 import { MEDIA_HANDLE_SCOPES, isRecord, isReferenceId, safeText, sourceProjection } from './nativeProjectFields.js'
 
-const EDIT_RESULT_FIELDS = 'type trackId clipId mediaId rightClipId transitionId instanceId templateId applicationId markerId startSec durationSec sourceInSec sourceOutSec atSec fromSec toSec timeSec label color kind created updated reused relinked versionUpdated ungrouped keyframeCount preset clampedClipCount speed volume muted mode count closed minSilenceSec subtitleCount animationStyle cutDurationSec syncMode bpm beatCount audioType captionTrackId'
+const EDIT_RESULT_FIELDS = 'type trackId clipId mediaId rightClipId transitionId instanceId templateId applicationId markerId startSec durationSec sourceInSec sourceOutSec atSec fromSec toSec timeSec label color kind created updated reused relinked versionUpdated ungrouped keyframeCount rampCleared pitchCorrection fitMode hasCrop animated reset preset clampedClipCount speed volume muted mode count closed minSilenceSec subtitleCount animationStyle cutDurationSec syncMode bpm beatCount audioType captionTrackId'
 
 export function readFields(row, keys) {
   const selected = {}

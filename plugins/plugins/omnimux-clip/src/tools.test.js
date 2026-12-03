@@ -34,7 +34,7 @@ function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getMediaR
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'omnimux-clip-host-')))
   const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
   const store = createProjectStore({ paths })
-  const exportJobs = jobs ?? createExportJobs({ paths })
+  const exportJobs = jobs ?? createExportJobs({ paths, mediaFfmpeg })
   const mediaNotes = createMediaNotesStore({ paths })
   let clock = Date.now()
   const windows = []
@@ -109,7 +109,7 @@ function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getMediaR
     return data
   }
   const post = (client, action, body) => http('POST', `/live/${action}`, body, client)
-  return { home, paths, store, tools, specs, connect, http, post, workflowCalls, drafts,
+  return { home, paths, store, exportJobs, tools, specs, connect, http, post, workflowCalls, drafts,
     tick: (ms) => { clock += ms }, authRead: () => authRead,
     execute: (name, args, identity = exec) => tools.get(name).execute(args, identity),
   }
@@ -2050,4 +2050,181 @@ test('HTTP POST /media/notes/resolve and POST /media/contact-sheet enforce auth,
   assert.equal(httpSheet.body.contactSheet.timestampsRendered, false)
   assert.equal(httpSheet.body.visualNote?.summary, 'Resolved note summary')
   assert.deepEqual(readdirSync(h.paths.tmpDir), [])
+})
+
+test('clip_export validates loudness bounds and surfaces normalized loudness output (#600)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({
+    loudnessStats: {
+      input_i: '-23.10',
+      input_tp: '-3.80',
+      input_lra: '5.00',
+      input_thresh: '-33.40',
+      target_offset: '0.20',
+    },
+  })
+  const h = fixture(t, { mediaFfmpeg })
+  h.store.create('loud_proj', createNativeProject('loud_proj', 'Loud Proj'))
+  const client = h.connect('loud-win')
+  const leaseId = await acquire(h, client, 'loud_proj')
+
+  await rejectsCode(h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    truePeakLimitDbtp: -1.5,
+  }), 'invalid-json')
+  await rejectsCode(h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    loudnessTargetLufs: -42,
+  }), 'invalid-json')
+
+  const validMp4 = Buffer.from(`
+AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMobW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAA
+AQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAgAAAlN0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAA
+AAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHL
+bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRl
+b0hhbmRsZXIAAAABdm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAA
+AQAAATZzdGJsAAAAtnN0c2QAAAAAAAAAAQAAAKZhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAA
+AAABFExhdmM2My4xLjEwMiBsaWJ4MjY0AAAAAAAAAAAAAAAAGP//AAAALGF2Y0MBQsAK/+EAFWdCwAraewEQAAADABAAAAMA
+SPEiagEABGjOD8gAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAABAAAAAAAAAAAYc3R0cwAAAAAAAAABAAAAAgAAIAAA
+AAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAABcA
+AAAJAAAAFHN0Y28AAAAAAAAAAQAAA1gAAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAA
+AAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYzLjEuMTAyAAAACGZyZWUAAAAobWRhdAAAABNliIQ6
+EYoAAjFxwABDyjgACAXgAAAABUGaIBKl
+`, 'base64')
+
+  const requestId = 'req-loud-export-1'
+  const pending = h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    loudnessTargetLufs: -14,
+    truePeakLimitDbtp: -1,
+    requestId,
+  })
+  const claim = await h.post(client, 'claim', { leaseId, requestId })
+  assert.equal(claim.status, 200)
+  const { command } = claim.body
+  assert.equal(Object.hasOwn(command.args, 'loudnessTargetLufs'), false)
+  assert.equal(Object.hasOwn(command.args, 'truePeakLimitDbtp'), false)
+
+  const stagedPath = join(h.paths.tmpDir, `live-${command.exportJobId}.mp4`)
+  writeFileSync(stagedPath, validMp4)
+  await h.exportJobs.upload({
+    exportJobId: command.exportJobId,
+    uploadToken: command.uploadToken,
+    projectId: 'loud_proj',
+    tempPath: stagedPath,
+  })
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId,
+    receiptToken: command.receiptToken,
+    result: { exportJobId: command.exportJobId },
+  })
+
+  const exported = await pending
+  assert.equal(exported.status, 'file-saved')
+  assert.deepEqual(exported.output.loudness, {
+    targetLufs: -14,
+    truePeakLimitDbtp: -1,
+    measuredInputLufs: -23.1,
+    measuredInputTruePeakDbtp: -3.8,
+    applied: true,
+  })
+
+  // autoOpen=true must also strip loudness params from live editor command args
+  const autoOpenReq = 'req-loud-autoopen-1'
+  const autoOpenPending = h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    autoOpen: true,
+    loudnessTargetLufs: -16,
+    truePeakLimitDbtp: -2,
+    requestId: autoOpenReq,
+  })
+  const autoOpenClaim = await h.post(client, 'claim', { leaseId, requestId: autoOpenReq })
+  assert.equal(autoOpenClaim.status, 200)
+  assert.equal(Object.hasOwn(autoOpenClaim.body.command.args, 'loudnessTargetLufs'), false)
+  assert.equal(Object.hasOwn(autoOpenClaim.body.command.args, 'truePeakLimitDbtp'), false)
+  const autoOpenStage = join(h.paths.tmpDir, `live-${autoOpenClaim.body.command.exportJobId}.mp4`)
+  writeFileSync(autoOpenStage, validMp4)
+  await h.exportJobs.upload({
+    exportJobId: autoOpenClaim.body.command.exportJobId,
+    uploadToken: autoOpenClaim.body.command.uploadToken,
+    projectId: 'loud_proj',
+    tempPath: autoOpenStage,
+  })
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId: autoOpenReq,
+    receiptToken: autoOpenClaim.body.command.receiptToken,
+    result: { exportJobId: autoOpenClaim.body.command.exportJobId },
+  })
+  const autoOpenDone = await autoOpenPending
+  assert.equal(autoOpenDone.output.loudness.targetLufs, -16)
+
+  // Live clip_get (validateRead) preserves transform, speedKeyframeCount, and pitchCorrection
+  const readReq = 'req-live-get-p1'
+  const readPending = h.execute('clip_get', { projectId: 'loud_proj', view: 'full', requestId: readReq })
+  const readClaim = await h.post(client, 'claim', { leaseId, requestId: readReq })
+  assert.equal(readClaim.status, 200)
+  const baseLive = nativeProjectView({ ...h.store.load('loud_proj'), revision: 2 }, { view: 'full' })
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId: readReq,
+    receiptToken: readClaim.body.command.receiptToken,
+    result: {
+      ...baseLive,
+      tracks: [{
+        id: 'trk-v1',
+        index: 0,
+        name: 'Video',
+        type: 'video',
+        locked: false,
+        syncLock: true,
+        hidden: false,
+        muted: false,
+        solo: false,
+        soloSafe: false,
+        clipCount: 1,
+        clips: [{
+          id: 'clip-v1',
+          name: 'Hero',
+          trackId: 'trk-v1',
+          trackIndex: 0,
+          trackType: 'video',
+          kind: 'media',
+          startSec: 0,
+          endSec: 2,
+          durationSec: 2,
+          mediaId: 'med-v1',
+          mediaType: 'video',
+          sourceInSec: 0,
+          sourceOutSec: 3,
+          speed: 1,
+          speedKeyframeCount: 3,
+          pitchCorrection: false,
+          volume: 1,
+          keyframeCount: 0,
+          hasEffects: false,
+          hasColorGrading: false,
+          transform: {
+            position: { x: 10, y: -5 },
+            scale: { x: 1.2, y: 1.2 },
+            rotation: 0,
+            opacity: 0.9,
+            fitMode: 'cover',
+            crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+          },
+        }],
+      }],
+    },
+  })
+  const liveRead = await readPending
+  const [liveClip] = liveRead.tracks.at(0).clips
+  assert.equal(liveClip.speedKeyframeCount, 3)
+  assert.equal(liveClip.pitchCorrection, false)
+  assert.deepEqual(liveClip.transform.crop, { x: 0.1, y: 0.1, width: 0.8, height: 0.8 })
+  assert.equal(liveClip.transform.fitMode, 'cover')
 })

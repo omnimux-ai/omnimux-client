@@ -12,11 +12,12 @@ import { getCompoundClipId, getTimelineItemCapabilities, getTimelineItems, getTr
 import { resolveTimelinePlacement } from '../openreel/core/timeline/timeline-placement'
 import { calculateProjectDuration } from '../openreel/core/timeline/project-duration'
 import type { MediaItem, Project } from '../openreel/core/types/project'
-import type { Clip, Track, Transition } from '../openreel/core/types/timeline'
+import { EASING_TYPES, type Clip, type EasingType, type SpeedKeyframe, type Track, type Transition } from '../openreel/core/types/timeline'
 import { TRANSITION_TYPES, type TransitionType } from '../openreel/core/types/effects'
 import { getDefaultTransitionParams } from '../openreel/core/video/transition-engine'
 import { TRANSITION_ADJACENCY_TOLERANCE } from '../openreel/web/components/editor/timeline/transition-handles'
-import { boolean, fields, invalid, number, referenceId, seconds, text, type Fields } from './native-input'
+import { boolean, fields, invalid, number, onlyKeys, referenceId, seconds, text, type Fields } from './native-input'
+import { computeClipEffectiveDuration } from './speed-sync'
 
 const endOf = (item: { startTime: number; duration: number }) => item.startTime + item.duration
 const newId = () => crypto.randomUUID()
@@ -327,13 +328,106 @@ export function cutSilences(draft: NativeDraft, operation: Fields) {
   return { mode: 'gap-close', closed, minSilenceSec }
 }
 
+const VALID_SPEED_EASINGS = new Set<string>(
+  EASING_TYPES.filter((easing) => easing !== 'bezier' && !easing.includes('Back') && !easing.includes('Elastic')),
+)
+
 export function setSpeed(draft: NativeDraft, operation: Fields) {
   const { item: clip, id, trackId } = requireMediaClip(draft.project, operation.clipId)
   const speed = number(operation.speed, 'speed', CLIP_SPEED_MIN, CLIP_SPEED_MAX)
-  const duration = (clip.outPoint - clip.inPoint) / speed
+  const duration = computeClipEffectiveDuration(clip, { speed })
   requirePlacement(draft.project, trackId, clip.startTime, duration, [id])
   draft.plan(planClipSpeedEdit(draft.project, [id], { speed }, { ripple: false }, newId()))
   return { clipId: id, speed, durationSec: duration }
+}
+
+export function setSpeedRamp(draft: NativeDraft, operation: Fields) {
+  const initial = draft.project
+  const { item: clip, id, trackId } = requireMediaClip(initial, operation.clipId)
+  const track = requireTrack(initial, trackId)
+  const sourceSpan = clip.outPoint - clip.inPoint
+  if (!(sourceSpan > 0) || !Number.isFinite(sourceSpan)) {
+    invalid('The clip must have a positive source range for speed ramping')
+  }
+  const clear = boolean(operation.clear, 'clear') === true
+  const pitchCorrection = operation.pitchCorrection === undefined
+    ? clip.pitchCorrection
+    : boolean(operation.pitchCorrection, 'pitchCorrection')
+  const rawKeyframes = operation.keyframes
+  const rampCleared = clear || (Array.isArray(rawKeyframes) && rawKeyframes.length === 0)
+
+  if (clear && Array.isArray(rawKeyframes) && rawKeyframes.length > 0) {
+    invalid('Do not pass non-empty keyframes with clear=true')
+  }
+  if (!rampCleared && rawKeyframes === undefined) {
+    invalid('keyframes or clear=true is required for set_speed_ramp')
+  }
+
+  let nextKeyframes: SpeedKeyframe[] | undefined
+  if (!rampCleared) {
+    if (!Array.isArray(rawKeyframes) || rawKeyframes.length < 2 || rawKeyframes.length > 20) {
+      invalid('keyframes must contain between 2 and 20 points when applying a speed ramp')
+    }
+    let lastTime = -1
+    nextKeyframes = rawKeyframes.map((entry, index) => {
+      const kf = fields(entry, `keyframes[${index}]`)
+      onlyKeys(kf, ['timeSec', 'speed', 'easing'], `keyframes[${index}]`)
+      const timeSec = number(kf.timeSec, `keyframes[${index}].timeSec`, 0, sourceSpan)
+      if (index > 0 && timeSec <= lastTime + 1e-4) {
+        invalid(`keyframes[${index}].timeSec must be strictly increasing within [0, ${sourceSpan}]`)
+      }
+      lastTime = timeSec
+      const speed = number(kf.speed, `keyframes[${index}].speed`, CLIP_SPEED_MIN, CLIP_SPEED_MAX)
+      const easingRaw = kf.easing ?? 'linear'
+      if (typeof easingRaw !== 'string' || !VALID_SPEED_EASINGS.has(easingRaw)) {
+        invalid(`Unsupported speed ramp easing "${String(easingRaw)}"`)
+      }
+      return {
+        id: newId(),
+        time: timeSec,
+        speed,
+        easing: easingRaw as EasingType,
+      }
+    })
+  }
+
+  const duration = computeClipEffectiveDuration(clip, {
+    speedKeyframes: nextKeyframes ?? [],
+    pitchCorrection,
+  })
+  requirePlacement(initial, trackId, clip.startTime, duration, [id])
+  const { speedKeyframes: _priorRamp, ...baseClip } = clip
+  const ratio = clip.duration > 0 ? duration / clip.duration : 1
+  const rescaledKeyframes = clip.keyframes.length > 0 && Number.isFinite(ratio) && ratio > 0
+    ? clip.keyframes.map((kf) => ({ ...kf, time: Math.min(duration, Math.max(0, kf.time * ratio)) }))
+    : clip.keyframes
+  const updatedClip: Clip = {
+    ...baseClip,
+    duration,
+    keyframes: rescaledKeyframes,
+    ...(nextKeyframes ? { speedKeyframes: nextKeyframes } : {}),
+    ...(pitchCorrection !== undefined ? { pitchCorrection } : {}),
+  }
+  draft.plan({
+    label: rampCleared ? 'Clear speed ramp' : 'Set speed ramp',
+    delta: 0,
+    edits: [{
+      kind: 'media',
+      id,
+      trackId,
+      index: track.clips.indexOf(clip),
+      before: clip,
+      after: updatedClip,
+    }],
+  })
+  draft.replace(preserveTransitions(draft.project, initial))
+  return {
+    clipId: id,
+    durationSec: duration,
+    keyframeCount: nextKeyframes?.length ?? 0,
+    pitchCorrection: pitchCorrection ?? true,
+    rampCleared,
+  }
 }
 
 export async function setVolume(draft: NativeDraft, operation: Fields) {

@@ -16,6 +16,7 @@ import type { ProjectState } from "../project-store";
 import type { ClipHistoryEntryType } from "./index";
 import { useEngineStore } from "../engine-store";
 import { whenEngineModulesLoaded } from "../../services/lazy-engines";
+import { syncSpeedEngineForProject } from "../../../../live/speed-sync";
 
 type Get = StoreApi<ProjectState>["getState"];
 type Set = StoreApi<ProjectState>["setState"];
@@ -247,13 +248,7 @@ export function createProjectStoreHelpers(
       graphicsEngine.loadStickerClips(project.stickerClips ?? []);
     }
     const speedEngine = engines.getSpeedEngine();
-    for (const track of project.timeline.tracks) {
-      for (const c of track.clips) {
-        const sourceSpan = c.outPoint - c.inPoint;
-        speedEngine.setClipSpeed(c.id, Math.abs(c.speed ?? 1), sourceSpan);
-        speedEngine.setReverse(c.id, c.reversed === true || (c.speed ?? 1) < 0, sourceSpan);
-      }
-    }
+    syncSpeedEngineForProject(project, speedEngine);
     const chromaClips = project.timeline.tracks
       .flatMap((t) => t.clips)
       .filter((c) => c.chromaKey);

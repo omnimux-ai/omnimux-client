@@ -12,6 +12,8 @@ import { useProjectStore } from '../openreel/web/stores/project-store'
 import { useTimelineStore } from '../openreel/web/stores/timeline-store'
 import { useUIStore } from '../openreel/web/stores/ui-store'
 import { assertMotionPlaybackSafe } from './native-motion'
+import { getSpeedEngine } from '../openreel/core/video/speed-engine'
+import { syncSpeedEngineForProject } from './speed-sync'
 
 interface NativeExportArgs {
   project: Project
@@ -91,6 +93,7 @@ async function renderMp4(
     check()
     await ensureProjectFonts(project)
     check()
+    syncSpeedEngineForProject(project, getSpeedEngine())
     generator = engine.exportVideo(project, settings, sink.writable)
     let step = await startWebCodecsVideoExport(generator)
     for (;;) {
