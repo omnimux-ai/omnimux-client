@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createAssetsDispatcher, registerAssetsRoutes, resolveCatalogPagePath } from './http-routes.js'
+import { createAssetsDispatcher, registerAssetsRoutes, resolveCatalogPagePath, sendPreview } from './http-routes.js'
 import { copyIntoVault, copyIntoVaultSync, uniqueName } from './ingest.js'
 import { createArtifactStore } from './artifacts.js'
 import { createCloudCatalog } from './cloud-catalog.js'
@@ -2336,3 +2336,103 @@ function assertRefused(response, original) {
   assert.deepEqual(response.body, { error: 'refused to emit a secret' })
   assert.equal(response.text.includes(original), false)
 }
+
+describe('sendPreview Range / HEAD / 3-arg compatibility', () => {
+  it('supports 200 Accept-Ranges, 206 single & suffix Range, 416 unsatisfiable, multi-range 200 fallback, and HEAD on library/artifact routes', async () => {
+    const storeDir = join(root, 'range-store')
+    const mappings = createMappingStore({
+      paths: { mappingsFile: join(storeDir, 'mappings.json'), scansDir: join(storeDir, 'scans') },
+    })
+    const artifacts = createArtifactStore({
+      paths: { artifactsFile: join(storeDir, 'artifacts.json'), artifactsDir: join(storeDir, 'artifacts') },
+    })
+    const library = createLibraryStore({
+      paths: { dir: storeDir, libraryFile: join(storeDir, 'library.json'), filesDir: join(storeDir, 'data', 'files') },
+    })
+
+    const wavSrc = join(root, 'tone.wav')
+    writeFileSync(wavSrc, '0123456789')
+    const asset = await library.add({ name: 'Tone', files: [{ real_path: wavSrc }] })
+    const fileId = asset.files[0].id
+
+    const artifactSrc = join(root, 'sample.wav')
+    writeFileSync(artifactSrc, 'ABCDEFGHIJ')
+    const artifact = artifacts.report(artifactSrc, { agent: 'audio-gen' }, 'Gen Audio')
+
+    const dispatcher = createAssetsDispatcher({
+      mappings,
+      library,
+      artifacts,
+      paths: { dir: storeDir },
+    })
+    const { port, close } = await openRegisteredRoutes(dispatcher)
+    try {
+      const base = `http://127.0.0.1:${port}`
+      const libUrl = `${base}/omnimux/assets/library/preview?id=${asset.id}&file=${fileId}`
+      const artUrl = `${base}/omnimux/assets/artifacts/preview?id=${artifact.id}`
+
+      const fullRes = await fetch(libUrl)
+      assert.equal(fullRes.status, 200)
+      assert.equal(fullRes.headers.get('accept-ranges'), 'bytes')
+      assert.equal(fullRes.headers.get('content-length'), '10')
+      assert.equal(fullRes.headers.get('content-type'), 'audio/wav')
+      assert.equal(await fullRes.text(), '0123456789')
+
+      const rangeRes = await fetch(libUrl, { headers: { Range: 'bytes=0-3' } })
+      assert.equal(rangeRes.status, 206)
+      assert.equal(rangeRes.headers.get('content-range'), 'bytes 0-3/10')
+      assert.equal(rangeRes.headers.get('content-length'), '4')
+      assert.equal(await rangeRes.text(), '0123')
+
+      const suffixRes = await fetch(libUrl, { headers: { Range: 'bytes=-4' } })
+      assert.equal(suffixRes.status, 206)
+      assert.equal(suffixRes.headers.get('content-range'), 'bytes 6-9/10')
+      assert.equal(await suffixRes.text(), '6789')
+
+      const badRangeRes = await fetch(libUrl, { headers: { Range: 'bytes=999-1000' } })
+      assert.equal(badRangeRes.status, 416)
+      assert.equal(badRangeRes.headers.get('content-range'), 'bytes */10')
+      await badRangeRes.arrayBuffer()
+
+      const multiRangeRes = await fetch(libUrl, { headers: { Range: 'bytes=0-1, 4-5' } })
+      assert.equal(multiRangeRes.status, 200)
+      assert.equal(await multiRangeRes.text(), '0123456789')
+
+      const headLibRes = await fetch(libUrl, { method: 'HEAD' })
+      assert.equal(headLibRes.status, 200)
+      assert.equal(headLibRes.headers.get('accept-ranges'), 'bytes')
+      assert.equal(headLibRes.headers.get('content-length'), '10')
+      assert.equal((await headLibRes.arrayBuffer()).byteLength, 0)
+
+      const headArtRes = await fetch(artUrl, { method: 'HEAD', headers: { Range: 'bytes=2-5' } })
+      assert.equal(headArtRes.status, 206)
+      assert.equal(headArtRes.headers.get('content-range'), 'bytes 2-5/10')
+      assert.equal((await headArtRes.arrayBuffer()).byteLength, 0)
+
+      const artRangeRes = await fetch(artUrl, { headers: { Range: 'bytes=2-5' } })
+      assert.equal(artRangeRes.status, 206)
+      assert.equal(await artRangeRes.text(), 'CDEF')
+    } finally {
+      await close()
+    }
+  })
+
+  it('keeps legacy 3-argument sendPreview(res, status, stream) working with SVG CSP headers', async () => {
+    const svgPath = join(root, 'vector.svg')
+    writeFileSync(svgPath, '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>')
+    const server = createServer((_req, res) => {
+      sendPreview(res, 200, { absolutePath: svgPath, mime: 'image/svg+xml', size: 75 })
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const { port } = server.address()
+      const res = await fetch(`http://127.0.0.1:${port}/`)
+      assert.equal(res.status, 200)
+      assert.equal(res.headers.get('accept-ranges'), 'bytes')
+      assert.match(res.headers.get('content-security-policy') || '', /sandbox; default-src 'none'/)
+      assert.match(await res.text(), /<svg/)
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
+  })
+})

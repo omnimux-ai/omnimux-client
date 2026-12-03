@@ -93,3 +93,17 @@ describe('Asset reveal surface', () => {
     )
   })
 })
+
+describe('AssetBrowse audio/video preview card unification', () => {
+  it('renders audio card icon/badge and allows clicking video thumbnail to open modal', () => {
+    assert.match(browseJsx, /import\s*\{[^}]*AudioIcon[^}]*PlayIcon[^}]*VideoIcon[^}]*\}\s*from '\.\/icons\.jsx'/)
+    assert.match(browseJsx, /kind === 'audio'\s*\?\s*t\('media\.audio'\)/)
+    assert.match(browseJsx, /data-media-kind=\{kind\}/)
+    assert.match(browseJsx, /className="omnimux-assets-card-video-play"/)
+    const videoTagMatch = browseJsx.match(/<video[\s\S]*?\/>/)
+    assert.ok(videoTagMatch, 'expected video element in AssetBrowse.jsx')
+    assert.doesNotMatch(videoTagMatch[0], /\bcontrols\b/)
+    assert.doesNotMatch(videoTagMatch[0], /stopPropagation/)
+    assert.match(browseJsx, /useEffect\(\(\)\s*=>\s*\{\s*setBroken\(false\)\s*\},\s*\[src,\s*kind\]\)/)
+  })
+})

@@ -11,7 +11,7 @@ import { join } from 'node:path'
 const TYPE_BY_EXT = {
   image: new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp', '.ico', '.avif', '.heic', '.tiff']),
   video: new Set(['.mp4', '.mov', '.avi', '.mkv', '.webm', '.m4v', '.flv']),
-  audio: new Set(['.mp3', '.wav', '.aac', '.flac', '.ogg', '.m4a', '.aiff']),
+  audio: new Set(['.mp3', '.wav', '.aac', '.flac', '.ogg', '.opus', '.m4a', '.aiff', '.wma']),
   document: new Set(['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.md', '.csv', '.rtf']),
   html: new Set(['.html', '.htm']),
   json: new Set(['.json', '.jsonl', '.ndjson']),
@@ -39,6 +39,15 @@ const MIME_BY_EXT = {
   '.webm': 'video/webm',
   '.m4v': 'video/x-m4v',
   '.flv': 'video/x-flv',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/opus',
+  '.m4a': 'audio/mp4',
+  '.aiff': 'audio/aiff',
+  '.wma': 'audio/x-ms-wma',
 }
 
 /**
