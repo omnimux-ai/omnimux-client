@@ -11,11 +11,11 @@ import { reconcileMulticamAudio } from '../openreel/core/multicam/fixed-audio'
 import { sourceProjection } from '../../timeline/nativeProjectFields.js'
 import { assertSafeFields, boolean, fields, invalid, referenceId, text, type Fields } from './native-input'
 import { relinkNativeMedia, stageNativeMedia, type ResolvedNativeMedia } from './native-media'
-import { editText, setClipEffect, setKeyframes, setTextAnimation, setTransform } from './native-overlays'
+import { addSolid, editText, setClipEffect, setGrade, setKeyframes, setTextAnimation, setTransform } from './native-overlays'
 import { cutTranscriptRanges, importSubtitles, removeMarker, setAudioDucking, setCaptionStyle, setMarker, syncClipsToBeats } from './native-rhythm'
 import { addGraphicInstance, applyEditingTemplateToDraft, removeGraphicInstance, updateGraphicParams } from './native-templates'
-import { NativeDraft, addMediaClip, addTrack, addTransition, cutSilences, moveClip, removeClip, removeRange, removeTrack,
-  removeTransition, requireClearConfirmation, setSpeed, setSpeedRamp, setTrackState, setVolume, splitClip, trimClip } from './native-timeline'
+import { NativeDraft, addMediaClip, addTrack, addTransition, cutSilences, detachAudio, duplicateClip, freezeFrame, moveClip, removeClip, removeRange, removeTrack,
+  removeTransition, requireClearConfirmation, reverseClip, setInOut, setSequence, setSpeed, setSpeedRamp, setTrackState, setVolume, splitClip, trimClip } from './native-timeline'
 import type { MediaItem } from '../openreel/core/types/project'
 
 export type { ResolvedNativeMedia } from './native-media'
@@ -47,6 +47,14 @@ const edits = {
   set_volume: setVolume,
   set_speed: setSpeed,
   set_speed_ramp: setSpeedRamp,
+  set_grade: setGrade,
+  freeze_frame: freezeFrame,
+  reverse_clip: reverseClip,
+  detach_audio: detachAudio,
+  duplicate_clip: duplicateClip,
+  add_solid: addSolid,
+  set_sequence: setSequence,
+  set_in_out: setInOut,
   add_text: editText,
   set_text: editText,
   set_subtitle_style: editText,
@@ -169,5 +177,13 @@ export async function executeNativeEdit(args: unknown, options: NativeEditOption
   const state = current()
   const commit = state.commitEditSnapshot(draft.project, description)
   if (!commit.success) throw new ClipDomainError(commit.error?.code === 'READ_ONLY' ? 'READ_ONLY' : 'invalid-json', commit.error?.message ?? 'OpenReel could not commit the edit')
+  if (JSON.stringify(previous.timeline.inOut) !== JSON.stringify(draft.project.timeline.inOut)) {
+    const timelineStore = useTimelineStore.getState()
+    if (draft.project.timeline.inOut) {
+      timelineStore.setLoopRange(draft.project.timeline.inOut.inSec, draft.project.timeline.inOut.outSec)
+    } else {
+      timelineStore.clearLoopRange()
+    }
+  }
   return { ...result, undoStep: true, actionId: commit.actionId }
 }

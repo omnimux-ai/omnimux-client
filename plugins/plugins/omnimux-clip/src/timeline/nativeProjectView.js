@@ -94,14 +94,52 @@ function transformView(transform) {
   }
 }
 
+function colorGradingSummaryView(raw) {
+  if (!isRecord(raw)) return undefined
+  const out = {}
+  if (isRecord(raw.tone)) {
+    for (const key of ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks']) {
+      const value = finite(raw.tone[key])
+      if (value !== undefined && Math.abs(value) > 1e-6) out[key] = value
+    }
+  }
+  for (const key of ['temperature', 'tint']) {
+    const value = finite(raw[key])
+    if (value !== undefined && Math.abs(value) > 1e-6) out[key] = value
+  }
+  if (isRecord(raw.hsl) && Array.isArray(raw.hsl.saturation)) {
+    const first = finite(raw.hsl.saturation[0])
+    if (first !== undefined && Math.abs(first) > 1e-6) out.saturation = first
+  }
+  if (isRecord(raw.vignette)) {
+    const amount = finite(raw.vignette.amount)
+    if (amount !== undefined && Math.abs(amount) > 1e-6) out.vignette = amount
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 function clipView({ clip, kind }, track, trackIndex, media) {
   const source = media.get(clip.mediaId)
   const liveDucking = kind === 'media' ? liveDuckingView(clip.metadata?.liveDucking) : undefined
   const speedKeyframeCount = kind === 'media' ? items(clip.speedKeyframes).length : 0
+  const freezeFrameCount = kind === 'media' ? items(clip.freezeFrames).length : 0
+  const lookPresetId = kind === 'media'
+    ? items(clip.effects).find((effect) => isReferenceId(effect?.metadata?.filterPreset?.presetId))?.metadata?.filterPreset?.presetId
+    : undefined
+  const fadeInSec = kind === 'media' ? finite(clip.fade?.fadeIn, 0) : 0
+  const fadeOutSec = kind === 'media' ? finite(clip.fade?.fadeOut, 0) : 0
+  const voiceIsolation = kind === 'media' && (
+    clip.metadata?.essentialSound?.options?.repair === true
+    || items(clip.audioEffects).some((effect) => effect?.type === 'noiseReduction' && effect?.enabled !== false)
+  )
+  const colorGrading = kind === 'media' ? colorGradingSummaryView(clip.colorGrading) : undefined
+  const solidColor = kind === 'shape' && clip.shapeType === 'rectangle' && clip.style?.fill?.type === 'solid'
+    ? safeText(clip.style.fill.color, 64)
+    : undefined
   const transform = transformView(clip.transform)
   return {
     id: clip.id,
-    name: safeText(clip.name ?? source?.name ?? clip.text, 160) || clip.id,
+    name: safeText(clip.name ?? clip.metadata?.solidName ?? source?.name ?? clip.text, 160) || clip.id,
     trackId: track.id,
     trackIndex,
     trackType: track.type,
@@ -115,12 +153,19 @@ function clipView({ clip, kind }, track, trackIndex, media) {
       sourceInSec: finite(clip.inPoint),
       sourceOutSec: finite(clip.outPoint),
       speed: finite(clip.speed, 1),
+      ...(clip.reversed === true ? { reversed: true } : {}),
+      ...(freezeFrameCount > 0 ? { freezeFrameCount } : {}),
       ...(speedKeyframeCount > 0 ? { speedKeyframeCount, pitchCorrection: clip.pitchCorrection !== false } : {}),
       volume: finite(clip.volume, 1),
+      ...(fadeInSec > 0 || fadeOutSec > 0 ? { fade: { fadeInSec, fadeOutSec } } : {}),
+      ...(voiceIsolation ? { voiceIsolation: true } : {}),
+      ...(lookPresetId ? { lookPresetId } : {}),
+      ...(colorGrading ? { colorGrading } : {}),
       ...(VALID_AUDIO_TYPES.has(clip.audioType) ? { audioType: clip.audioType } : {}),
       ...(liveDucking ? { liveDucking } : {}),
     } : {}),
     ...(transform ? { transform } : {}),
+    ...(solidColor ? { solidColor } : {}),
     ...(kind === 'text' ? {
       text: safeText(clip.text, 4000),
       style: textStyleView(clip.style),
@@ -192,6 +237,10 @@ function graphicInstanceView(instance) {
 }
 
 function trackView(track, index, clipCount) {
+  const gainLinear = finite(track.audioRack?.volume)
+  const gainDb = gainLinear !== undefined && Math.abs(gainLinear - 1) > 1e-4
+    ? (gainLinear > 0 ? Number((20 * Math.log10(gainLinear)).toFixed(2)) : -60)
+    : undefined
   return {
     id: track.id,
     index,
@@ -203,6 +252,7 @@ function trackView(track, index, clipCount) {
     muted: track.muted === true,
     solo: track.solo === true,
     soloSafe: track.soloSafe === true,
+    ...(gainDb !== undefined ? { gainDb } : {}),
     clipCount,
   }
 }
@@ -263,6 +313,11 @@ export function nativeProjectView(envelope, opts = {}) {
     width: settings.width,
     height: settings.height,
     aspectRatio: aspectRatioOf(settings),
+    ...(timeline.backgroundFillMode ? { backgroundFillMode: safeText(timeline.backgroundFillMode, 16) } : {}),
+    ...(safeText(timeline.layoutBackgroundColor, 64) ? { backgroundColor: safeText(timeline.layoutBackgroundColor, 64) } : {}),
+    ...(isRecord(timeline.inOut) && finite(timeline.inOut.inSec) !== undefined && finite(timeline.inOut.outSec) !== undefined && timeline.inOut.outSec > timeline.inOut.inSec
+      ? { inOut: { inSec: timeline.inOut.inSec, outSec: timeline.inOut.outSec } }
+      : {}),
     playheadSec: finite(opts.playheadSec, finite(project.playheadSec, 0)),
     isPlaying: opts.isPlaying === true,
     selectedClips,

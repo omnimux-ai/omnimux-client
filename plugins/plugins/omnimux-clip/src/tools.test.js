@@ -2368,3 +2368,258 @@ test('clip_analyze media_index & search and HTTP /media/index + /projects/:id/se
   assert.equal(badSearchHttp.status, 400)
   assert.equal((await h.http('POST', '/media/index', { libraryAssetId: 'ast_p2' }, undefined, { 'deny-request': '1' })).status, 401)
 })
+
+test('P3-A clip_templates(kind=look) HTTP parity and clip_export multi-aspect/range forwarding and FFmpeg fail-fast (#630)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({
+    loudnessStats: { input_i: '-21.00', input_tp: '-4.00', input_lra: '3.00', input_thresh: '-31.00', target_offset: '0.20' },
+  })
+  const h = fixture(t, { mediaFfmpeg })
+
+  const lookTool = await h.execute('clip_templates', { kind: 'look', category: 'cinematic' })
+  const lookHttp = await h.http('GET', '/templates?kind=look&category=cinematic')
+  assert.equal(lookHttp.status, 200)
+  assert.deepEqual(lookHttp.body, lookTool)
+  assert.ok(lookTool.lookPresets.some((item) => item.id === 'cinematic-teal-orange'))
+  assert.equal(lookTool.lookPresets.every((item) => item.category === 'cinematic'), true)
+
+  h.store.create('p3a_proj', createNativeProject('p3a_proj', 'P3A Export'))
+  const client = h.connect('p3a-win')
+  const leaseId = await acquire(h, client, 'p3a_proj')
+
+  await rejectsCode(h.execute('clip_export', { projectId: 'p3a_proj', confirm: true, aspectShape: 'invalid' }), 'invalid-json')
+  await rejectsCode(h.execute('clip_export', { projectId: 'p3a_proj', confirm: true, reframe: { x: 0.5, y: 0.5 } }), 'invalid-json')
+  await rejectsCode(h.execute('clip_export', { projectId: 'p3a_proj', confirm: true, rangeOnly: false, fromSec: 1 }), 'invalid-json')
+
+  const validMp4 = Buffer.from(`
+AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMobW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAA
+AQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAgAAAlN0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAA
+AAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHL
+bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRl
+b0hhbmRsZXIAAAABdm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAA
+AQAAATZzdGJsAAAAtnN0c2QAAAAAAAAAAQAAAKZhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAA
+AAABFExhdmM2My4xLjEwMiBsaWJ4MjY0AAAAAAAAAAAAAAAAGP//AAAALGF2Y0MBQsAK/+EAFWdCwAraewEQAAADABAAAAMA
+SPEiagEABGjOD8gAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAABAAAAAAAAAAAYc3R0cwAAAAAAAAABAAAAAgAAIAAA
+AAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAABcA
+AAAJAAAAFHN0Y28AAAAAAAAAAQAAA1gAAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAA
+AAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYzLjEuMTAyAAAACGZyZWUAAAAobWRhdAAAABNliIQ6
+EYoAAjFxwABDyjgACAXgAAAABUGaIBKl
+`, 'base64')
+
+  const requestId = 'req-p3a-reframe-range'
+  const pending = h.execute('clip_export', {
+    projectId: 'p3a_proj',
+    confirm: true,
+    aspectShape: '9:16',
+    reframe: { x: 0.15, y: 0.5 },
+    rangeOnly: true,
+    fromSec: 0.5,
+    toSec: 2.0,
+    loudnessTargetLufs: -14,
+    requestId,
+  })
+  const claim = await h.post(client, 'claim', { leaseId, requestId })
+  assert.equal(claim.status, 200)
+  const { command } = claim.body
+  // Post-process fields stripped from browser command while rangeOnly/fromSec/toSec forward to ExportEngine
+  assert.equal(Object.hasOwn(command.args, 'aspectShape'), false)
+  assert.equal(Object.hasOwn(command.args, 'reframe'), false)
+  assert.equal(command.args.rangeOnly, true)
+  assert.equal(command.args.fromSec, 0.5)
+  assert.equal(command.args.toSec, 2.0)
+
+  const stagedPath = join(h.paths.tmpDir, `live-${command.exportJobId}.mp4`)
+  writeFileSync(stagedPath, validMp4)
+  await h.exportJobs.upload({
+    exportJobId: command.exportJobId,
+    uploadToken: command.uploadToken,
+    projectId: 'p3a_proj',
+    tempPath: stagedPath,
+  })
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId,
+    receiptToken: command.receiptToken,
+    result: { exportJobId: command.exportJobId },
+  })
+  const exported = await pending
+  assert.equal(exported.status, 'file-saved')
+  assert.equal(exported.output.reframe?.aspectShape, '9:16')
+  assert.equal(exported.output.reframe?.x, 0.15)
+  assert.deepEqual(exported.output.range, { mode: 'explicit', startTime: 0.5, endTime: 2.0 })
+  assert.equal(exported.output.loudness?.applied, true)
+
+  // Missing FFmpeg env fails fast upfront before dispatching browser export
+  const noBinHarness = fixture(t)
+  const prevFfmpeg = process.env.OMNIMUX_FFMPEG_PATH
+  process.env.OMNIMUX_FFMPEG_PATH = '/nonexistent/ffmpeg'
+  try {
+    await rejectsCode(
+      noBinHarness.execute('clip_export', { projectId: 'p3a_proj', confirm: true, aspectShape: '9:16' }),
+      'export-ffmpeg-missing',
+    )
+  } finally {
+    if (prevFfmpeg === undefined) delete process.env.OMNIMUX_FFMPEG_PATH
+    else process.env.OMNIMUX_FFMPEG_PATH = prevFfmpeg
+  }
+
+  // Explicit injected missing mediaFfmpeg.bin also fails fast upfront before dispatching browser export
+  const injectedMissingHarness = fixture(t, {
+    mediaFfmpeg: { bin: { ffmpeg: '', ffprobe: '', missing: true }, runChild: mediaFfmpeg.runChild },
+  })
+  await rejectsCode(
+    injectedMissingHarness.execute('clip_export', { projectId: 'p3a_proj', confirm: true, aspectShape: '1:1' }),
+    'export-ffmpeg-missing',
+  )
+
+  // Live clip_get (validateRead) preserves P3-A projection fields end-to-end
+  const liveGetReq = 'req-p3a-live-read-1'
+  const liveGetPending = h.execute('clip_get', { projectId: 'p3a_proj', view: 'full', requestId: liveGetReq })
+  const getClaim = await h.post(client, 'claim', { leaseId, requestId: liveGetReq })
+  assert.equal(getClaim.status, 200)
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId: liveGetReq,
+    receiptToken: getClaim.body.command.receiptToken,
+    result: {
+      projectId: 'p3a_proj',
+      title: 'P3A Export',
+      revision: 1,
+      revisionEpoch: 0,
+      view: 'full',
+      durationSec: 4,
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      aspectRatio: '16:9',
+      backgroundFillMode: 'color',
+      backgroundColor: '#102030',
+      inOut: { inSec: 0.5, outSec: 3.5 },
+      playheadSec: 0,
+      isPlaying: false,
+      selectedClips: [],
+      trackCount: 1,
+      clipCount: 2,
+      mediaCount: 1,
+      missingMediaCount: 0,
+      subtitleCount: 0,
+      markerCount: 0,
+      graphicInstanceCount: 0,
+      tracks: [{
+        id: 't1',
+        index: 0,
+        name: 'V1',
+        type: 'video',
+        locked: false,
+        syncLock: true,
+        hidden: false,
+        muted: false,
+        solo: true,
+        soloSafe: false,
+        gainDb: -4.5,
+        clipCount: 2,
+        clips: [
+          {
+            id: 'c1',
+            name: 'Hero',
+            trackId: 't1',
+            trackIndex: 0,
+            trackType: 'video',
+            kind: 'media',
+            startSec: 0,
+            endSec: 4,
+            durationSec: 4,
+            mediaId: 'm1',
+            mediaType: 'video',
+            sourceInSec: 0,
+            sourceOutSec: 4,
+            speed: 1,
+            reversed: true,
+            freezeFrameCount: 1,
+            volume: 0.8,
+            fade: { fadeInSec: 0.2, fadeOutSec: 0.4 },
+            voiceIsolation: true,
+            lookPresetId: 'cinematic-teal-orange',
+            colorGrading: { exposure: 0.2, temperature: 15, saturation: -0.1, vignette: 0.3 },
+            keyframeCount: 0,
+            hasEffects: true,
+            hasColorGrading: true,
+          },
+          {
+            id: 's1',
+            name: 'Matte',
+            trackId: 't1',
+            trackIndex: 0,
+            trackType: 'graphics',
+            kind: 'shape',
+            startSec: 0,
+            endSec: 2,
+            durationSec: 2,
+            solidColor: '#102030',
+            keyframeCount: 0,
+            hasEffects: false,
+            hasColorGrading: false,
+          },
+        ],
+        transitions: [],
+      }],
+      clips: [
+        {
+          id: 'c1',
+          name: 'Hero',
+          trackId: 't1',
+          trackIndex: 0,
+          trackType: 'video',
+          kind: 'media',
+          startSec: 0,
+          endSec: 4,
+          durationSec: 4,
+          mediaId: 'm1',
+          mediaType: 'video',
+          sourceInSec: 0,
+          sourceOutSec: 4,
+          speed: 1,
+          reversed: true,
+          freezeFrameCount: 1,
+          volume: 0.8,
+          fade: { fadeInSec: 0.2, fadeOutSec: 0.4 },
+          voiceIsolation: true,
+          lookPresetId: 'cinematic-teal-orange',
+          colorGrading: { exposure: 0.2, temperature: 15, saturation: -0.1, vignette: 0.3 },
+          keyframeCount: 0,
+          hasEffects: true,
+          hasColorGrading: true,
+        },
+        {
+          id: 's1',
+          name: 'Matte',
+          trackId: 't1',
+          trackIndex: 0,
+          trackType: 'graphics',
+          kind: 'shape',
+          startSec: 0,
+          endSec: 2,
+          durationSec: 2,
+          solidColor: '#102030',
+          keyframeCount: 0,
+          hasEffects: false,
+          hasColorGrading: false,
+        },
+      ],
+      media: [{ id: 'm1', mediaId: 'm1', name: 'hero.mp4', type: 'video', missing: false, durationSec: 4, width: 1920, height: 1080 }],
+      subtitles: [],
+    },
+  })
+  const liveSnapshot = await liveGetPending
+  assert.equal(liveSnapshot.backgroundFillMode, 'color')
+  assert.equal(liveSnapshot.backgroundColor, '#102030')
+  assert.deepEqual(liveSnapshot.inOut, { inSec: 0.5, outSec: 3.5 })
+  assert.equal(liveSnapshot.tracks[0].gainDb, -4.5)
+  assert.equal(liveSnapshot.clips[0].reversed, true)
+  assert.equal(liveSnapshot.clips[0].freezeFrameCount, 1)
+  assert.equal(liveSnapshot.clips[0].voiceIsolation, true)
+  assert.equal(liveSnapshot.clips[0].lookPresetId, 'cinematic-teal-orange')
+  assert.deepEqual(liveSnapshot.clips[0].fade, { fadeInSec: 0.2, fadeOutSec: 0.4 })
+  assert.deepEqual(liveSnapshot.clips[0].colorGrading, { exposure: 0.2, temperature: 15, saturation: -0.1, vignette: 0.3 })
+  assert.equal(liveSnapshot.clips[1].solidColor, '#102030')
+})

@@ -148,7 +148,20 @@ function normalizeTimeline(timeline) {
   const subtitles = items(timeline.subtitles)
   uniqueIds(subtitles, 'subtitle')
   requireFields(subtitles.every((cue) => typeof cue.text === 'string' && Number.isFinite(cue.startTime) && Number.isFinite(cue.endTime)), 'subtitle timing or text')
-  return { ...timeline, tracks, subtitles, markers: items(timeline.markers) }
+  let inOut
+  if (timeline.inOut !== undefined) {
+    requireFields(
+      isRecord(timeline.inOut)
+        && Number.isFinite(timeline.inOut.inSec)
+        && Number.isFinite(timeline.inOut.outSec)
+        && timeline.inOut.inSec >= 0
+        && timeline.inOut.outSec > timeline.inOut.inSec,
+      'timeline inOut',
+    )
+    inOut = { inSec: timeline.inOut.inSec, outSec: timeline.inOut.outSec }
+  }
+  const { inOut: _rawInOut, ...restTimeline } = timeline
+  return { ...restTimeline, tracks, subtitles, markers: items(timeline.markers), ...(inOut ? { inOut } : {}) }
 }
 
 export function normalizeNativeProject(project, id, { allowRekey = false, allowMediaStatus = false, workspaceId } = {}) {

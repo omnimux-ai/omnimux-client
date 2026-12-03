@@ -1167,3 +1167,228 @@ describe('P1 precision primitives: set_speed_ramp, SpeedEngine hydration, and se
     assert.equal(b5.results[0].keyframeCount, 72)
   })
 })
+
+describe('P3-A primitives: look presets, grading, freeze, reverse, detach, duplicate, solid, sequence, in/out, solo/gainDb, fades & voiceIsolation (#630)', () => {
+  it('executes all P3-A clip_edit operations headlessly with OpenReel parity and projects them via clip_get', async (t) => {
+    const h = setupHarness(t)
+    const tplTool = h.tools.get('clip_templates')
+    const editTool = h.tools.get('clip_edit')
+    const getTool = h.tools.get('clip_get')
+
+    // 1. clip_templates kind=look lists built-in OpenReel looks and supports templateId/category filtering
+    const looksCatalog = await tplTool.execute({ kind: 'look' })
+    assert.equal(looksCatalog.graphicTemplates.length, 0)
+    assert.equal(looksCatalog.editingTemplates.length, 0)
+    assert.equal(looksCatalog.textAnimationPresets.length, 0)
+    assert.ok(looksCatalog.lookPresets.some((p) => p.id === 'cinematic-teal-orange' && p.category === 'cinematic' && p.effectCount >= 1))
+    const singleLook = await tplTool.execute({ kind: 'look', templateId: 'cinematic-noir' })
+    assert.equal(singleLook.lookPresets.length, 1)
+    assert.equal(singleLook.lookPresets[0].name, 'Film Noir')
+
+    // Seed saved project containing a 6s 1280x720 video clip (with audio) for full primitive coverage
+    const projectId = 'proj-p3a-headless'
+    const baseProj = createNativeProject(projectId, 'P3A Headless')
+    baseProj.settings = { width: 1280, height: 720, frameRate: 30, sampleRate: 48000, channels: 2 }
+    baseProj.mediaLibrary.items.push({
+      id: 'med-vid-1',
+      name: 'scene.mp4',
+      type: 'video',
+      metadata: { duration: 6, width: 1280, height: 720, frameRate: 30, channels: 2, hasAudio: true, sampleRate: 48000 },
+      omnimuxSource: { id: 'src-scene', version: 'v1' },
+      missing: false,
+      isPlaceholder: false,
+    })
+    baseProj.timeline.tracks = [
+      {
+        id: 'trk-v1',
+        type: 'video',
+        name: 'Video 1',
+        clips: [
+          {
+            id: 'clip-main',
+            mediaId: 'med-vid-1',
+            trackId: 'trk-v1',
+            startTime: 0,
+            duration: 4,
+            inPoint: 1,
+            outPoint: 5,
+            volume: 0.9,
+            effects: [],
+            audioEffects: [],
+            keyframes: [{ id: 'kf-scale', time: 2, property: 'scale.x', value: 1.1, easing: 'linear' }],
+            transform: { position: { x: 0, y: 0 }, scale: { x: 1, y: 1 }, rotation: 0, anchor: { x: 0.5, y: 0.5 }, opacity: 1 },
+          },
+        ],
+        transitions: [],
+        locked: false,
+        hidden: false,
+        muted: false,
+        solo: false,
+      },
+    ]
+    baseProj.timeline.duration = 4
+    h.store.create(projectId, baseProj)
+
+    // 2. Apply grade, reverse, detach_audio, freeze_frame, duplicate_clip, add_solid, set_sequence, set_in_out, track solo/gainDb, volume fade+voiceIsolation
+    const batch1 = await editTool.execute({
+      projectId,
+      baseRevision: 1,
+      description: 'Apply P3-A editing primitives',
+      operations: [
+        {
+          type: 'set_grade',
+          clipId: 'clip-main',
+          lookId: 'cinematic-teal-orange',
+          intensity: 80,
+          exposure: 0.25,
+          contrast: 0.15,
+          temperature: 12,
+          tint: -4,
+          saturation: 0.2,
+          vignette: 0.35,
+        },
+        { type: 'reverse_clip', clipId: 'clip-main', reversed: true },
+        { type: 'detach_audio', clipId: 'clip-main', audioClipId: 'clip-vo-detached' },
+        { type: 'freeze_frame', clipId: 'clip-main', atSec: 1.5, durationSec: 1.2 },
+        { type: 'duplicate_clip', clipId: 'clip-main', newClipId: 'clip-dup' },
+        { type: 'add_solid', clipId: 'solid-bg', color: '#102030', startSec: 0, durationSec: 6.5, opacity: 0.75, name: 'Backdrop' },
+        { type: 'set_sequence', aspectPreset: '9:16', fps: 24, backgroundFillMode: 'blur' },
+        { type: 'set_in_out', inSec: 1, outSec: 4.5 },
+        { type: 'set_track_state', trackId: 'trk-v1', solo: true, gainDb: -6 },
+        { type: 'set_volume', clipId: 'clip-vo-detached', volume: 0.85, fadeInSec: 0.2, fadeOutSec: 0.3, voiceIsolation: true },
+      ],
+    }, h.execWithCwd)
+    assert.equal(batch1.results.length, 10)
+    assert.equal(batch1.results[0].lookId, 'cinematic-teal-orange')
+    assert.equal(batch1.results[0].hasColorGrading, true)
+    assert.equal(batch1.results[1].reversed, true)
+    assert.equal(batch1.results[2].audioClipId, 'clip-vo-detached')
+    assert.equal(batch1.results[3].freezeFrameCount, 1)
+    assert.ok(Math.abs(batch1.results[3].durationSec - 5.2) < 1e-4)
+    assert.equal(batch1.results[4].clipId, 'clip-dup')
+    assert.ok(Math.abs(batch1.results[4].startSec - 5.2) < 1e-4)
+    assert.equal(batch1.results[5].color, '#102030')
+    assert.deepEqual({ width: batch1.results[6].width, height: batch1.results[6].height, fps: batch1.results[6].fps }, {
+      width: 1080,
+      height: 1920,
+      fps: 24,
+    })
+    assert.deepEqual(batch1.results[7].inOut, { inSec: 1, outSec: 4.5 })
+    assert.equal(batch1.results[8].solo, true)
+    assert.equal(batch1.results[8].gainDb, -6)
+    assert.equal(batch1.results[9].voiceIsolation, true)
+    assert.equal(batch1.results[9].fadeInSec, 0.2)
+    assert.equal(batch1.results[9].fadeOutSec, 0.3)
+
+    // Verify full clip_get projections & saved OpenReel scale accuracy
+    const view = await getTool.execute({ projectId, view: 'full' }, h.execWithCwd)
+    assert.equal(view.width, 1080)
+    assert.equal(view.height, 1920)
+    assert.equal(view.fps, 24)
+    assert.equal(view.backgroundFillMode, 'blur')
+    assert.deepEqual(view.inOut, { inSec: 1, outSec: 4.5 })
+    const vTrack = view.tracks.find((tr) => tr.id === 'trk-v1')
+    assert.equal(vTrack.solo, true)
+    assert.ok(Math.abs(vTrack.gainDb - (-6)) < 0.05)
+
+    const mainView = view.clips.find((c) => c.id === 'clip-main')
+    assert.equal(mainView.reversed, true)
+    assert.equal(mainView.freezeFrameCount, 1)
+    assert.equal(mainView.lookPresetId, 'cinematic-teal-orange')
+    assert.equal(mainView.volume, 0)
+    assert.equal(mainView.colorGrading.exposure, 0.25)
+    assert.equal(mainView.colorGrading.temperature, 12)
+    assert.equal(mainView.colorGrading.saturation, 0.2)
+    assert.equal(mainView.colorGrading.vignette, 0.35)
+
+    const voView = view.clips.find((c) => c.id === 'clip-vo-detached')
+    assert.equal(voView.voiceIsolation, true)
+    assert.deepEqual(voView.fade, { fadeInSec: 0.2, fadeOutSec: 0.3 })
+
+    const solidView = view.clips.find((c) => c.id === 'solid-bg')
+    assert.equal(solidView.solidColor, '#102030')
+    assert.equal(solidView.transform.opacity, 0.75)
+
+    // Hydrate SpeedEngine on saved project to confirm reverse + freeze frame source mapping
+    const saved = h.store.load(projectId).project
+    const rawMain = saved.timeline.tracks.find((tr) => tr.id === 'trk-v1').clips.find((c) => c.id === 'clip-main')
+    const rawSolid = saved.shapeClips.find((s) => s.id === 'solid-bg')
+    const expectedShapeSize = 1080 * 0.15
+    // Notice shape was created BEFORE set_sequence changed 1280x720 -> 1080x1920!
+    assert.ok(Math.abs(rawSolid.transform.scale.x - (1280 / (720 * 0.15))) < 1e-4)
+    assert.ok(Math.abs(rawSolid.transform.scale.y - (720 / (720 * 0.15))) < 1e-4)
+    assert.ok(expectedShapeSize > 0)
+    const speedEngine = new SpeedEngine()
+    syncSpeedEngineForProject(saved, speedEngine)
+    // FreezeFrame.sourceTime stores offset within [0, outPoint - inPoint]; renderers add clip.inPoint.
+    // Reversed 4s span at t=1.5 -> relative source offset 2.5s (absolute media time 1 + 2.5 = 3.5s).
+    const ff = rawMain.freezeFrames[0]
+    assert.ok(Math.abs(ff.sourceTime - 2.5) < 1e-4)
+    assert.ok(Math.abs(speedEngine.getSourceTimeAtPlaybackTime('clip-main', 2.1) - ff.sourceTime) < 1e-4)
+    assert.ok(Math.abs((rawMain.inPoint + speedEngine.getSourceTimeAtPlaybackTime('clip-main', 2.1)) - 3.5) < 1e-4)
+
+    // 3. Test clearing/toggling primitives cleanly
+    const batch2 = await editTool.execute({
+      projectId,
+      baseRevision: batch1.revision,
+      description: 'Reset grade, clear freeze frames, toggle reverse, disable voiceIsolation, clear in/out',
+      operations: [
+        { type: 'set_grade', clipId: 'clip-main', reset: true },
+        { type: 'freeze_frame', clipId: 'clip-main', clear: true },
+        { type: 'reverse_clip', clipId: 'clip-main' },
+        { type: 'set_volume', clipId: 'clip-vo-detached', voiceIsolation: false },
+        { type: 'set_in_out', clear: true },
+        { type: 'add_solid', clipId: 'solid-portrait', color: '#000000', startSec: 0, durationSec: 2 },
+      ],
+    }, h.execWithCwd)
+    assert.equal(batch2.results[0].hasColorGrading, false)
+    assert.equal(batch2.results[1].freezeFrameCount, 0)
+    assert.equal(batch2.results[1].durationSec, 4)
+    assert.equal(batch2.results[2].reversed, false)
+    assert.equal(batch2.results[3].voiceIsolation, false)
+    assert.equal(batch2.results[4].inOut, null)
+
+    const view2 = await getTool.execute({ projectId, view: 'full' }, h.execWithCwd)
+    assert.equal(view2.inOut, undefined)
+    const main2 = view2.clips.find((c) => c.id === 'clip-main')
+    assert.equal(main2.hasColorGrading, false)
+    assert.equal(main2.lookPresetId, undefined)
+    assert.equal(main2.reversed, undefined)
+    assert.equal(view2.clips.find((c) => c.id === 'clip-vo-detached').voiceIsolation, undefined)
+    const rawPortraitSolid = h.store.load(projectId).project.shapeClips.find((s) => s.id === 'solid-portrait')
+    assert.ok(Math.abs(rawPortraitSolid.transform.scale.x - (1080 / (1080 * 0.15))) < 1e-4)
+    assert.ok(Math.abs(rawPortraitSolid.transform.scale.y - (1920 / (1080 * 0.15))) < 1e-4)
+
+    // 4. Rejections for invalid inputs & guards
+    // Nested freeze inside active hold [1.5, 2.7) must fail cleanly
+    await assert.rejects(
+      () => editTool.execute({
+        projectId,
+        baseRevision: batch1.revision,
+        description: 'Reject nested freeze inside existing freeze hold',
+        operations: [{ type: 'freeze_frame', clipId: 'clip-main', atSec: 2.0, durationSec: 0.5 }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError,
+    )
+    for (const badOp of [
+      { type: 'set_grade', clipId: 'clip-main', saturation: 1.5 },
+      { type: 'freeze_frame', clipId: 'clip-main', atSec: 99, durationSec: 1 },
+      { type: 'detach_audio', clipId: 'clip-main' },
+      { type: 'add_solid', trackId: 'trk-v1', color: '#000000', startSec: 10, durationSec: 1 },
+      { type: 'duplicate_clip', clipId: 'solid-bg', targetTrackId: 'trk-v1', startSec: 10 },
+      { type: 'set_sequence', width: 1081, height: 1920 },
+      { type: 'set_in_out', inSec: 5, outSec: 3 },
+      { type: 'set_volume', clipId: 'clip-vo-detached', fadeInSec: 3, fadeOutSec: 2 },
+    ]) {
+      await assert.rejects(
+        () => editTool.execute({
+          projectId,
+          baseRevision: batch2.revision,
+          description: `Reject invalid ${badOp.type}`,
+          operations: [badOp],
+        }, h.execWithCwd),
+        (err) => err instanceof ClipDomainError,
+      )
+    }
+  })
+})

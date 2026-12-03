@@ -5,7 +5,7 @@ import { reconcileMulticamAudio } from '../client/openreel/core/multicam/fixed-a
 import type { MediaItem, Project } from '../client/openreel/core/types/project'
 import { sourceProjection } from '../timeline/nativeProjectFields.js'
 import { assertSafeFields, boolean, fields, invalid, referenceId, text, type Fields } from '../client/live/native-input'
-import { editText, setClipEffect, setKeyframes, setTextAnimation, setTransform } from '../client/live/native-overlays'
+import { addSolid, editText, setClipEffect, setGrade, setKeyframes, setTextAnimation, setTransform } from '../client/live/native-overlays'
 import {
   cutTranscriptRanges,
   importSubtitles,
@@ -27,12 +27,18 @@ import {
   addTrack,
   addTransition,
   cutSilences,
+  detachAudio,
+  duplicateClip,
+  freezeFrame,
   moveClip,
   removeClip,
   removeRange,
   removeTrack,
   removeTransition,
   requireClearConfirmation,
+  reverseClip,
+  setInOut,
+  setSequence,
   setSpeed,
   setSpeedRamp,
   setTrackState,
@@ -59,6 +65,14 @@ const edits = {
   set_volume: setVolume,
   set_speed: setSpeed,
   set_speed_ramp: setSpeedRamp,
+  set_grade: setGrade,
+  freeze_frame: freezeFrame,
+  reverse_clip: reverseClip,
+  detach_audio: detachAudio,
+  duplicate_clip: duplicateClip,
+  add_solid: addSolid,
+  set_sequence: setSequence,
+  set_in_out: setInOut,
   add_text: editText,
   set_text: editText,
   set_subtitle_style: editText,

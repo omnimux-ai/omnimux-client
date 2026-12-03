@@ -1,4 +1,5 @@
 import {
+  FILTER_PRESETS,
   GRAPHIC_LIMITS,
   TEXT_ANIMATION_PRESETS,
   getBuiltInEditingTemplate,
@@ -11,7 +12,7 @@ import {
 import { ClipDomainError } from '../errors.js'
 import { isReferenceId, safeText } from '../timeline/nativeProjectFields.js'
 
-const TEMPLATE_KINDS = new Set(['all', 'graphic', 'editing', 'text_animation'])
+const TEMPLATE_KINDS = new Set(['all', 'graphic', 'editing', 'text_animation', 'look'])
 const MAX_ASSET_TEMPLATE_SCAN = 100
 
 function projectGraphicSummary(template, extra = {}) {
@@ -125,10 +126,20 @@ async function scanAssetLibraryTemplates(getAssetLibrary) {
   return results
 }
 
+function projectLookSummary(preset) {
+  return {
+    id: preset.id,
+    name: preset.name,
+    category: preset.category,
+    description: preset.description,
+    effectCount: Array.isArray(preset.effects) ? preset.effects.length : 0,
+  }
+}
+
 export async function listClipTemplates(args = {}, deps = {}) {
   const kind = args.kind ?? 'all'
   if (typeof kind !== 'string' || !TEMPLATE_KINDS.has(kind)) {
-    throw ClipDomainError.invalidJson('kind must be one of all, graphic, editing, or text_animation.')
+    throw ClipDomainError.invalidJson('kind must be one of all, graphic, editing, text_animation, or look.')
   }
   const category = args.category === undefined ? undefined : safeText(args.category, 64)
   if (args.category !== undefined && !category) {
@@ -146,6 +157,7 @@ export async function listClipTemplates(args = {}, deps = {}) {
   const wantGraphic = kind === 'all' || kind === 'graphic'
   const wantEditing = kind === 'all' || kind === 'editing'
   const wantTextAnim = kind === 'all' || kind === 'text_animation'
+  const wantLook = kind === 'all' || kind === 'look'
 
   let graphicTemplates = wantGraphic
     ? getBuiltInGraphicTemplates().map((tpl) => projectGraphicSummary(tpl))
@@ -158,15 +170,21 @@ export async function listClipTemplates(args = {}, deps = {}) {
     ? getBuiltInEditingTemplates().map((tpl) => projectEditingSummary(tpl))
     : []
 
+  let lookPresets = wantLook
+    ? FILTER_PRESETS.map((preset) => projectLookSummary(preset))
+    : []
+
   if (category) {
     graphicTemplates = graphicTemplates.filter((item) => item.category === category)
     editingTemplates = editingTemplates.filter((item) => item.category === category)
+    lookPresets = lookPresets.filter((item) => item.category === category)
   }
 
   if (templateId) {
     graphicTemplates = graphicTemplates.filter((item) => item.id === templateId)
     editingTemplates = editingTemplates.filter((item) => item.id === templateId)
-    if (graphicTemplates.length === 0 && editingTemplates.length === 0) {
+    lookPresets = lookPresets.filter((item) => item.id === templateId)
+    if (graphicTemplates.length === 0 && editingTemplates.length === 0 && lookPresets.length === 0) {
       throw new ClipDomainError('template-not-found', `Template not found: ${templateId}`)
     }
   }
@@ -179,6 +197,7 @@ export async function listClipTemplates(args = {}, deps = {}) {
     graphicTemplates,
     editingTemplates,
     textAnimationPresets,
+    lookPresets,
   }
 }
 

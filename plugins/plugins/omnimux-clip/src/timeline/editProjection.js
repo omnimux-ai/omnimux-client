@@ -1,6 +1,6 @@
 import { MEDIA_HANDLE_SCOPES, isRecord, isReferenceId, safeText, sourceProjection } from './nativeProjectFields.js'
 
-const EDIT_RESULT_FIELDS = 'type trackId clipId mediaId rightClipId transitionId instanceId templateId applicationId markerId startSec durationSec sourceInSec sourceOutSec atSec fromSec toSec timeSec label color kind created updated reused relinked versionUpdated ungrouped keyframeCount rampCleared pitchCorrection fitMode hasCrop animated reset preset clampedClipCount speed volume muted mode count closed minSilenceSec subtitleCount animationStyle cutDurationSec syncMode bpm beatCount audioType captionTrackId'
+const EDIT_RESULT_FIELDS = 'type trackId clipId mediaId rightClipId transitionId instanceId templateId applicationId markerId startSec durationSec sourceInSec sourceOutSec atSec fromSec toSec timeSec label color kind created updated reused relinked versionUpdated ungrouped keyframeCount rampCleared pitchCorrection fitMode hasCrop animated reset preset clampedClipCount speed volume muted mode count closed minSilenceSec subtitleCount animationStyle cutDurationSec syncMode bpm beatCount audioType captionTrackId lookId hasColorGrading freezeFrameId freezeFrameCount cleared reversed audioClipId audioTrackId sourceClipId opacity width height fps backgroundFillMode backgroundColor solo gainDb fadeInSec fadeOutSec voiceIsolation'
 
 export function readFields(row, keys) {
   const selected = {}
@@ -25,6 +25,8 @@ export function projectEditResult(row) {
   if (MEDIA_HANDLE_SCOPES.includes(row.scope)) result.scope = row.scope
   const source = sourceProjection(row.omnimuxSource)
   if (source) result.omnimuxSource = source
+  if (row.inOut === null) result.inOut = null
+  else if (isRecord(row.inOut)) result.inOut = readFields(row.inOut, 'inSec outSec')
   if (isRecord(row.transition)) result.transition = readFields(row.transition, 'type durationSec')
   if (isRecord(row.liveDucking) && typeof row.liveDucking.enabled === 'boolean') {
     result.liveDucking = readFields(row.liveDucking, 'enabled amountDb attackMs releaseMs holdMs')

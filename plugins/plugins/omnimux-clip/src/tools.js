@@ -7,11 +7,13 @@ import { createHeadlessEditRunner } from './live/headlessEdit.js'
 import { MAX_SNAPSHOT_FRAMES, persistSnapshot } from './live/snapshot.js'
 import { authorizeClipEditOperations } from './media/authorizeToolMedia.js'
 import { generateMediaContactSheet } from './media/contactSheet.js'
+import { ASPECT_SHAPES, validateExportRangeRequest, validateExportReframeOptions } from './media/exportPostProcess.js'
 import { validateLoudnessOptions } from './media/loudness.js'
 import { createMediaIndexStore, indexMediaFile, searchProjectMedia, validateMediaIndexOptions } from './media/mediaIndex.js'
 import { compactNoteProjection, createMediaNotesStore } from './media/mediaNotes.js'
 import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
 import { reconcileProjectMedia } from './media/reconcile.js'
+import { resolveFfmpegBinAsync } from './motion/ffmpegPipe.js'
 import { assertProjectId, assertSha256 } from './paths.js'
 import { createNativeProject } from './store/nativeProject.js'
 import { AUDIO_TYPES, CAPTION_ANIMATION_STYLES, EASING_TYPES, TEXT_ANIMATION_PRESETS } from '../lib/openreel-templates.js'
@@ -150,7 +152,7 @@ const TEXT_ANIM_PRESETS = TEXT_ANIMATION_PRESETS.map((preset) => preset.id)
 const EDIT_FIELDS = {
   add_track: { trackType: required(choices(...TRACK_TYPES)), name: string(256), trackId: string(256), position: integer },
   remove_track: { trackId },
-  set_track_state: { trackId, muted: boolean, locked: boolean, hidden: boolean, visible: boolean, name: string(256) },
+  set_track_state: { trackId, muted: boolean, solo: boolean, locked: boolean, hidden: boolean, visible: boolean, gainDb: { type: 'number', minimum: -60, maximum: 12 }, name: string(256) },
   import_media: { ...mediaSourceFields, mediaId: string(256), name: string(256),
     mediaType: choices('video', 'audio', 'image'), trackId: string(256), placeOnTimeline: boolean, append: boolean, ...timing },
   relink_media: { mediaId: required(string(256)), source: required(objectParams(mediaSourceFields)), allowVersionUpdate: boolean },
@@ -161,7 +163,7 @@ const EDIT_FIELDS = {
   remove_clip: { clipId, ripple: boolean },
   remove_range: { ...range, trackId: string(256), ripple: boolean },
   cut_silences: { trackId: string(256), minSilenceSec: seconds, silences: arrayOf(objectParams(range), 250) },
-  set_volume: { clipId, volume: { ...seconds, maximum: 2 }, muted: boolean },
+  set_volume: { clipId, volume: { ...seconds, maximum: 2 }, muted: boolean, fadeInSec: seconds, fadeOutSec: seconds, voiceIsolation: boolean },
   set_speed: { clipId, speed: required(positive) },
   set_speed_ramp: {
     clipId,
@@ -173,6 +175,38 @@ const EDIT_FIELDS = {
       easing: choices(...SPEED_RAMP_EASINGS),
     }), 20, 0),
   },
+  set_grade: {
+    clipId,
+    reset: boolean,
+    lookId: string(128),
+    presetId: string(128),
+    intensity: { ...seconds, maximum: 100 },
+    strength: { ...seconds, maximum: 1 },
+    exposure: { type: 'number', minimum: -1, maximum: 1 },
+    contrast: { type: 'number', minimum: -1, maximum: 1 },
+    highlights: { type: 'number', minimum: -1, maximum: 1 },
+    shadows: { type: 'number', minimum: -1, maximum: 1 },
+    whites: { type: 'number', minimum: -1, maximum: 1 },
+    blacks: { type: 'number', minimum: -1, maximum: 1 },
+    temperature: { type: 'number', minimum: -100, maximum: 100 },
+    tint: { type: 'number', minimum: -100, maximum: 100 },
+    saturation: { type: 'number', minimum: -1, maximum: 1 },
+    vignette: { type: 'number', minimum: -1, maximum: 1 },
+  },
+  freeze_frame: { clipId, atSec: seconds, timelineSec: seconds, durationSec: { type: 'number', minimum: 0.05, maximum: 60 }, clear: boolean },
+  reverse_clip: { clipId, reversed: boolean },
+  detach_audio: { clipId, targetTrackId: string(256), audioClipId: string(256) },
+  duplicate_clip: { clipId, targetTrackId: string(256), startSec: seconds, newClipId: string(256) },
+  add_solid: { color: string(80), startSec: seconds, durationSec: positive, endSec: positive, opacity: { ...seconds, maximum: 1 }, trackId: string(256), clipId: string(256), name: string(120) },
+  set_sequence: {
+    aspectPreset: choices('16:9', '9:16', '1:1', '4:5', '21:9'),
+    width: { type: 'integer', minimum: 16, maximum: 7680 },
+    height: { type: 'integer', minimum: 16, maximum: 7680 },
+    fps: { type: 'number', minimum: 1, maximum: 120 },
+    backgroundFillMode: choices('color', 'blur'),
+    backgroundColor: string(80),
+  },
+  set_in_out: { inSec: seconds, outSec: positive, clear: boolean },
   add_text: { clipId: string(256), trackId: string(256), kind: choices('subtitle', 'title'), ...textFields, content: required(textFields.content) },
   set_text: { clipId, ...textFields },
   set_subtitle_style: { clipId, ...textFields, ...captionExtendedStyleFields, style: objectParams(captionStyleFields) },
@@ -388,8 +422,8 @@ function sessionOf(exec) {
   return exec?.agent?.session?.id != null ? exec.agent.session : exec?.session
 }
 
-const TRACK_FIELDS = 'id index name type locked syncLock hidden muted solo soloSafe clipCount'
-const CLIP_FIELDS = 'id name trackId trackIndex trackType kind startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed speedKeyframeCount pitchCorrection volume audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
+const TRACK_FIELDS = 'id index name type locked syncLock hidden muted solo soloSafe gainDb clipCount'
+const CLIP_FIELDS = 'id name trackId trackIndex trackType kind startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed reversed freezeFrameCount speedKeyframeCount pitchCorrection volume voiceIsolation lookPresetId solidColor audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
 const STYLE_FIELDS = 'fontFamily fontSize fontWeight color backgroundColor strokeColor strokeWidth textAlign position highlightColor upcomingColor shadowColor shadowBlur boxPaddingX boxPaddingY boxRadius safeMargin'
 
 function readTransformProjection(raw) {
@@ -420,6 +454,10 @@ function readItems(rows, keys, withStyle = false) {
   }
   return rows.map((row) => ({
     ...readFields(row, keys),
+    ...(withStyle && isRecord(row.fade) ? { fade: readFields(row.fade, 'fadeInSec fadeOutSec') } : {}),
+    ...(withStyle && isRecord(row.colorGrading)
+      ? { colorGrading: readFields(row.colorGrading, 'exposure contrast highlights shadows whites blacks temperature tint saturation vignette') }
+      : {}),
     ...(withStyle && isRecord(row.transform) ? { transform: readTransformProjection(row.transform) } : {}),
     ...(withStyle && row.style ? { style: readFields(row.style, STYLE_FIELDS) } : {}),
     ...(withStyle && isRecord(row.liveDucking) && typeof row.liveDucking.enabled === 'boolean'
@@ -478,8 +516,11 @@ function validateRead(result, command) {
     || revisionEpoch !== (command.revisionEpoch ?? 0) || !Number.isFinite(result.durationSec) || !Number.isFinite(result.playheadSec)) {
     throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return the requested native Clip projection.')
   }
-  const snapshot = { ...readFields(result, 'title durationSec fps width height aspectRatio playheadSec isPlaying trackCount clipCount mediaCount missingMediaCount subtitleCount markerCount graphicInstanceCount'),
+  const snapshot = { ...readFields(result, 'title durationSec fps width height aspectRatio backgroundFillMode backgroundColor playheadSec isPlaying trackCount clipCount mediaCount missingMediaCount subtitleCount markerCount graphicInstanceCount'),
     view, revision, revisionEpoch, mode: command.mode, selectedClips: readItems(result.selectedClips, 'id name trackId startSec endSec').slice(0, 3) }
+  if (isRecord(result.inOut) && Number.isFinite(result.inOut.inSec) && Number.isFinite(result.inOut.outSec) && result.inOut.outSec > result.inOut.inSec) {
+    snapshot.inOut = { inSec: result.inOut.inSec, outSec: result.inOut.outSec }
+  }
   if (Number.isFinite(result.updatedAt)) snapshot.updatedAt = result.updatedAt
   if (command.binding) Object.assign(snapshot, { workspaceId: command.binding.workspaceId, nodeId: command.binding.nodeId })
   if (view === 'summary') return snapshot
@@ -716,9 +757,9 @@ export function createClipTools({
         const rows = projects.map(({ durationMs, ...item }) => ({ ...item, durationSec: durationMs / 1000 }))
         return { count: rows.length, projects: rows, unavailableProjects, unavailableCount }
       }),
-    tool('clip_templates', 'List built-in and validated asset-library graphic templates, editing templates, and text animation presets.', 10_000,
+    tool('clip_templates', 'List built-in and validated asset-library graphic templates, editing templates, text animation presets, and built-in color look presets.', 10_000,
       {
-        kind: choices('all', 'graphic', 'editing', 'text_animation'),
+        kind: choices('all', 'graphic', 'editing', 'text_animation', 'look'),
         category: string(64),
         templateId: string(128),
         includeAssetLibrary: boolean,
@@ -1179,24 +1220,54 @@ export function createClipTools({
         )
         return enrichDiagnosticsWithReconcile(base, reconciled)
       }),
-    tool('clip_export', 'Render and save an MP4 for the visible Clip project. Set confirm only when the user explicitly asks for an export. Optional loudnessTargetLufs (-36 to -5 LUFS, e.g. -14) and truePeakLimitDbtp (-9 to 0, default -1.5) apply two-pass FFmpeg EBU R128 loudness normalization on the Host after encode. Pass autoOpen=true with projectId to open the project before exporting (defaults to false). Returns the saved file and actual canvas commit status.', 300_000,
+    tool('clip_export', 'Render and save an MP4 for the visible Clip project. Set confirm only when the user explicitly asks for an export. Optional aspectShape (original, 9:16, 1:1, 4:5) and reframe focal point ({ x, y } in 0..1) apply non-destructive Host FFmpeg focal crop/scale without altering the project timeline. Optional rangeOnly (uses explicit fromSec/toSec or saved sequence In/Out range) exports a sub-range. Optional loudnessTargetLufs (-36 to -5 LUFS, e.g. -14) and truePeakLimitDbtp (-9 to 0, default -1.5) apply two-pass FFmpeg EBU R128 loudness normalization on the Host after encode. Pass autoOpen=true with projectId to open the project before exporting (defaults to false). Returns the saved file and actual canvas commit status.', 300_000,
       {
         ...targetArgs,
         ...revisionArgs,
         confirm: required(boolean),
         resolution: choices('720p', '1080p', '4k'),
         fps: positive,
+        aspectShape: { ...choices(...ASPECT_SHAPES), description: 'Optional non-destructive export crop/scale target aspect (original, 9:16, 1:1, or 4:5).' },
+        reframe: objectParams({
+          x: { type: 'number', minimum: 0, maximum: 1, description: 'Normalized horizontal focal point in [0, 1] (default 0.5).' },
+          y: { type: 'number', minimum: 0, maximum: 1, description: 'Normalized vertical focal point in [0, 1] (default 0.5).' },
+        }),
+        rangeOnly: { ...boolean, description: 'Export only the explicit fromSec/toSec interval or the saved sequence In/Out work range.' },
+        fromSec: { ...seconds, description: 'Optional export range start in timeline seconds.' },
+        toSec: { ...positive, description: 'Optional export range end in timeline seconds.' },
         loudnessTargetLufs: { type: 'number', minimum: -36, maximum: -5, description: 'Optional target integrated loudness in LUFS (-36 to -5, e.g. -14). Enables Host two-pass FFmpeg loudnorm after encode.' },
         truePeakLimitDbtp: { type: 'number', minimum: -9, maximum: 0, description: 'Optional true-peak ceiling in dBTP (-9 to 0; defaults to -1.5 when loudnessTargetLufs is set).' },
         autoOpen: { ...boolean, description: 'When true and projectId is provided, open the project in the visible editor before starting the export. Defaults to false.' },
-      }, (args, exec) => {
+      }, async (args, exec) => {
         if (args.confirm !== true) throw new ClipDomainError('CONFIRMATION_REQUIRED', 'Clip export requires an explicit request from the user.')
         if (!exportJobs) throw ClipDomainError.exportEncodeFailed('The Clip export service is unavailable.')
         const loudness = validateLoudnessOptions({
           loudnessTargetLufs: args.loudnessTargetLufs,
           truePeakLimitDbtp: args.truePeakLimitDbtp,
         })
-        const { autoOpen, loudnessTargetLufs: _lufs, truePeakLimitDbtp: _peak, ...rest } = args
+        const reframe = validateExportReframeOptions({
+          aspectShape: args.aspectShape,
+          reframe: args.reframe,
+        })
+        validateExportRangeRequest({
+          rangeOnly: args.rangeOnly,
+          fromSec: args.fromSec,
+          toSec: args.toSec,
+        })
+        if (reframe || loudness) {
+          const usable = mediaFfmpeg?.bin ?? await resolveFfmpegBinAsync({ signal: exec?.signal, runChild: mediaFfmpeg?.runChild })
+          if (!usable || usable.missing) {
+            throw new ClipDomainError('export-ffmpeg-missing', 'FFmpeg and FFprobe are required for export reframing and loudness normalization.')
+          }
+        }
+        const {
+          autoOpen,
+          loudnessTargetLufs: _lufs,
+          truePeakLimitDbtp: _peak,
+          aspectShape: _shape,
+          reframe: _reframe,
+          ...rest
+        } = args
         const runLiveExport = (target) => live('clip_export', 295_000, target, exec, { checkRevision: true,
           prepare: ({ requestId, projectId, baseRevision, binding, revisionEpoch, editorInstanceId, draftWriterId }) =>
             exportJobs.begin({
@@ -1208,6 +1279,10 @@ export function createClipTools({
               editorInstanceId,
               draftWriterId,
               ...(loudness ? { loudnessTargetLufs: loudness.targetLufs, truePeakLimitDbtp: loudness.truePeakLimitDbtp } : {}),
+              ...(reframe ? { aspectShape: reframe.aspectShape, reframe: { x: reframe.x, y: reframe.y } } : {}),
+              ...(args.rangeOnly !== undefined ? { rangeOnly: args.rangeOnly } : {}),
+              ...(args.fromSec !== undefined ? { fromSec: args.fromSec } : {}),
+              ...(args.toSec !== undefined ? { toSec: args.toSec } : {}),
             }),
           observe: ({ exportJobId }) => exportResult(exportJobs, exportJobId),
         })
@@ -1241,6 +1316,6 @@ export function registerClipTools(ctx, tools) {
 }
 
 export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live or saved clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. All tool times are seconds.
-Use clip_look_media to inspect unplaced or project video/image assets via timestamped JPEG contact sheets before editing, and clip_note_media to cache concise SHA-256 visual notes (auto-surfaced in clip_get and invalidated if bytes change). Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects), run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"), build cached SHA-256 scene/signal/loudness indexes for media assets (mode: "media_index"), or search across project transcripts, visual notes, and indexed media (mode: "search"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
-Use clip_edit for the requested changes (including import_media, relink_media, set_speed_ramp, set_transform, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project, it routes exclusively to the live editor. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true (optionally passing loudnessTargetLufs such as -14 and truePeakLimitDbtp such as -1.5 for two-pass FFmpeg loudness normalization).
+Use clip_look_media to inspect unplaced or project video/image assets via timestamped JPEG contact sheets before editing, and clip_note_media to cache concise SHA-256 visual notes (auto-surfaced in clip_get and invalidated if bytes change). Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, text animation presets, and color look presets (kind: "look") before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects), run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"), build cached SHA-256 scene/signal/loudness indexes for media assets (mode: "media_index"), or search across project transcripts, visual notes, and indexed media (mode: "search"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
+Use clip_edit for the requested changes (including import_media, relink_media, set_speed_ramp, set_transform, set_grade, freeze_frame, reverse_clip, detach_audio, duplicate_clip, add_solid, set_sequence, set_in_out, set_track_state with solo/gainDb, set_volume with fadeInSec/fadeOutSec/voiceIsolation, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project, it routes exclusively to the live editor. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true (optionally passing aspectShape such as 9:16/1:1/4:5 with reframe { x, y }, rangeOnly/fromSec/toSec, and loudnessTargetLufs such as -14 with truePeakLimitDbtp such as -1.5).
 On REVISION_CONFLICT, read the current revision and reconsider the edit. For outcome-unknown, recheck the same request ID. Follow skills/clip-craft/SKILL.md for editing decisions and skills/clip-recreate/SKILL.md for reference recreation workflows.`
