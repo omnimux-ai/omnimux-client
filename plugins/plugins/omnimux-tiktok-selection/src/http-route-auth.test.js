@@ -88,7 +88,13 @@ describe('omnimux-tiktok-selection HTTP route Host session auth (issue #355)', (
       { host: '127.0.0.1:43120', origin: 'http://127.0.0.1:5173', 'sec-fetch-site': 'same-origin' },
       { host: '127.0.0.1:43120', referer: 'http://127.0.0.1:5173/page', 'sec-fetch-site': 'same-origin' },
       { host: '127.0.0.1:43120', origin: 'file://127.0.0.1:43120' },
+      { host: '127.0.0.1:43120', origin: 'http://127.0.0.1:43120 ' },
+      { host: '127.0.0.1:43120', origin: 'http://127.0.0.1:43120/evil' },
+      { host: '127.0.0.1:43120', origin: 'http://user:pass@127.0.0.1:43120' },
+      { host: '127.0.0.1:43120', referer: 'http://user:pass@127.0.0.1:43120/page' },
       { host: '127.0.0.1:43120/evil', origin: 'http://127.0.0.1:43120' },
+      { host: '127.0.0.1:43120\\evil', origin: 'http://127.0.0.1:43120' },
+      { host: '127.0.0.1:', origin: 'http://127.0.0.1' },
     ]) {
       const denied = mockRes()
       await route.handler(mockPostReq(headers), denied)

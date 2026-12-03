@@ -17,13 +17,13 @@ export function assertLocalWrite(req) {
     throw new SelectionError('not-local', 'Cross-site write requests are rejected')
   }
   let expectedOrigin = null
-  if (req.host) {
-    if (typeof req.host !== 'string' || /[\s/?#@]/.test(req.host)) {
+  if (req.host !== undefined) {
+    if (typeof req.host !== 'string' || !req.host || /[\s/?#@\\]/.test(req.host)) {
       throw new SelectionError('not-local', 'Invalid Host header rejected')
     }
     try {
       const expectedUrl = new URL(`${req.secure === true ? 'https' : 'http'}://${req.host}`)
-      if (!LOCAL_HOSTS.has(expectedUrl.hostname)) {
+      if (expectedUrl.username || expectedUrl.password || expectedUrl.host !== req.host || !LOCAL_HOSTS.has(expectedUrl.hostname)) {
         throw new SelectionError('not-local', 'Non-local Host header rejected')
       }
       expectedOrigin = expectedUrl.origin
@@ -32,15 +32,27 @@ export function assertLocalWrite(req) {
       throw new SelectionError('not-local', 'Invalid Host header rejected')
     }
   }
-  for (const [label, candidate] of [['Origin', req.origin], ['Referer', req.referer]]) {
-    if (!candidate) continue
+  for (const [label, candidate, canonicalOriginOnly] of [
+    ['Origin', req.origin, true],
+    ['Referer', req.referer, false],
+  ]) {
+    if (candidate === undefined || candidate === '') continue
+    if (typeof candidate !== 'string') {
+      throw new SelectionError('not-local', `Non-local ${label} rejected`)
+    }
     let parsed
     try {
       parsed = new URL(candidate)
     } catch {
       throw new SelectionError('not-local', `Non-local ${label} rejected`)
     }
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !LOCAL_HOSTS.has(parsed.hostname)) {
+    if (
+      parsed.username
+      || parsed.password
+      || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+      || !LOCAL_HOSTS.has(parsed.hostname)
+      || (canonicalOriginOnly && parsed.origin !== candidate)
+    ) {
       throw new SelectionError('not-local', `Non-local ${label} rejected`)
     }
     if (expectedOrigin !== null && parsed.origin !== expectedOrigin) {

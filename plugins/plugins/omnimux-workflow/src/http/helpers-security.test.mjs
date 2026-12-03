@@ -33,7 +33,13 @@ test('workflow local writes reject same-site without Origin/Referer and malforme
     /cross-origin/,
   );
   assert.throws(() => assertLocalWrite({ origin: 'ftp://127.0.0.1:64245' }), /cross-origin/);
+  assert.throws(() => assertLocalWrite({ origin: 'http://127.0.0.1:64245 ', host: '127.0.0.1:64245' }), /cross-origin/);
+  assert.throws(() => assertLocalWrite({ origin: 'http://127.0.0.1:64245/evil', host: '127.0.0.1:64245' }), /cross-origin/);
+  assert.throws(() => assertLocalWrite({ origin: 'http://user:pass@127.0.0.1:64245', host: '127.0.0.1:64245' }), /cross-origin/);
+  assert.throws(() => assertLocalWrite({ referer: 'http://user:pass@127.0.0.1:64245/page', host: '127.0.0.1:64245' }), /cross-origin/);
   assert.throws(() => assertLocalWrite({ origin: 'http://127.0.0.1:64245', host: '127.0.0.1:64245/bad' }), /cross-origin/);
+  assert.throws(() => assertLocalWrite({ origin: 'http://127.0.0.1:64245', host: '127.0.0.1:64245\\bad' }), /cross-origin/);
+  assert.throws(() => assertLocalWrite({ origin: 'http://127.0.0.1', host: '127.0.0.1:' }), /cross-origin/);
   assert.doesNotThrow(() =>
     assertLocalWrite({
       origin: 'http://127.0.0.1:64245',
