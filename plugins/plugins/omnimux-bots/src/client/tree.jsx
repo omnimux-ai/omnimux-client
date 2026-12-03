@@ -363,7 +363,7 @@ export function BotTree({
     />}
   </section>
 
-  <section className="omx-bots-tree omx-groups-tree" aria-label={t('groups')}>
+  <section className="omx-groups-tree" aria-label={t('groups')}>
     <div className="omx-bot-line">
       <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" aria-expanded={groupsExpanded} aria-controls={groupsContentId} onClick={() => setGroupsExpanded(!groupsExpanded)}>
         <GroupsChevron size={12} aria-hidden="true" />

@@ -245,7 +245,9 @@ export function createGroupsService(ctx, {
   }
 
   function validatePermission(permission) {
-    if (permission === undefined || permission === null || permission === '') return 'default'
+    if (permission === undefined || permission === null || permission === '' || trimString(permission) === 'default') {
+      return 'default'
+    }
     const clean = trimString(permission)
     if (typeof runtimeConfig?.validatePermissionPreset === 'function' && ctx.get?.('permissionPresets')) {
       return runtimeConfig.validatePermissionPreset(clean, { actor: 'user' }) ?? 'default'
@@ -422,7 +424,8 @@ export function createGroupsService(ctx, {
     await runtimeConfig?.applyBotModel?.(bot, sessionId)
     await runtimeConfig?.applyBotAgentPreset?.(bot, sessionId)
     await runtimeConfig?.applyPermission?.(bot, sessionId, latestRoom)
-    await extraFolders?.syncWritableRoots?.(sessionId, effectiveRootsForMember(latestRoom, bot))
+    const sessionObj = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session ?? sessionId
+    await extraFolders?.syncWritableRoots?.(sessionObj, effectiveRootsForMember(latestRoom, bot))
     return sessionId
   }
 
@@ -796,7 +799,13 @@ export function createGroupsService(ctx, {
         requestId: deliveryKey,
         text: promptText,
         mode: 'wait',
-        source: { kind: BOTS_SOURCE_KIND, botId, roomId, callId, ...(workId ? { coordWorkId: workId } : {}) },
+        source: {
+          kind: BOTS_SOURCE_KIND,
+          botId,
+          roomId,
+          ...(callId ? { callId } : {}),
+          ...(workId ? { coordWorkId: workId } : {}),
+        },
         signal: abortController.signal,
       }))
       .then(async (res) => {
@@ -1165,7 +1174,8 @@ export function createGroupsService(ctx, {
       const bot = getState().bots?.[botId]
       if (sid && bot) {
         await runtimeConfig?.applyPermission?.(bot, sid, updatedRoom)
-        await extraFolders?.syncWritableRoots?.(sid, effectiveRootsForMember(updatedRoom, bot))
+        const sessionObj = ctx.sessions?.get?.(sid) ?? ctx.agents?.get?.(sid)?.session ?? sid
+        await extraFolders?.syncWritableRoots?.(sessionObj, effectiveRootsForMember(updatedRoom, bot))
       }
     }
 

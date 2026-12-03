@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -1335,4 +1335,168 @@ test('stopRoomMember and stopRoomWork settle parked waiting room-report calls im
   await runtime.groups.stopRoomWork(room.id, { reason: 'Manual stop all' })
   await waitFor(() => runtime.roomReports.listActiveReports(room.id).length === 0)
   assert.equal(runtime.scheduler.coordDb.getWork(report2.workId).status, 'stopped')
+})
+
+test('default group permission inherits bot permission or DSH defaultPreset without passing unknown "default" preset', async t => {
+  const h = makeHarness(t)
+  const realPresets = new Set(['workspace-write', 'danger-full-access'])
+  const origGet = h.ctx.get.bind(h.ctx)
+  h.ctx.get = (name) => {
+    if (name === 'permissionPresets') {
+      return {
+        names: [...realPresets],
+        catalog: () => ({
+          options: [...realPresets].map(v => ({ value: v, name: v })),
+          defaultPreset: 'workspace-write',
+        }),
+        resolve(v) {
+          if (!realPresets.has(v)) throw new Error(`permission: unknown preset "${v}"`)
+          return v
+        },
+        set(sessionOrId, preset) {
+          if (!realPresets.has(preset)) throw new Error(`permission: unknown preset "${preset}"`)
+          const sid = sessionOrId?.header?.id ?? sessionOrId?.id ?? sessionOrId
+          h.permissionCalls.push({ sessionId: sid, preset })
+        },
+      }
+    }
+    return origGet(name)
+  }
+
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  let seq = 0
+  const runAction = p => runtime.run({ requestId: `dp-${++seq}`, ...p })
+  await runAction({ action: 'createBot', name: 'Main', role: 'Lead', workspaceId: 'ws-1', main: true })
+  const planner = await runAction({
+    action: 'createBot',
+    name: 'Planner',
+    role: 'Planner',
+    workspaceId: 'ws-1',
+    permission: 'workspace-write',
+  })
+  const director = await runAction({ action: 'createBot', name: 'Director', role: 'Director', workspaceId: 'ws-1' })
+
+  const roomOmitted = await runtime.groups.createGroup({
+    name: 'DefaultOmittedRoom',
+    members: [planner.botId, director.botId],
+    admin: planner.botId,
+  })
+  assert.equal(roomOmitted.permission, 'default')
+
+  const roomExplicit = await runtime.groups.createGroup({
+    name: 'DefaultExplicitRoom',
+    members: [planner.botId, director.botId],
+    admin: planner.botId,
+    permission: 'default',
+  })
+  assert.equal(roomExplicit.permission, 'default')
+
+  const snap = runtime.snapshot()
+  const plannerBot = snap.bots.find(b => b.id === planner.botId)
+  const directorBot = snap.bots.find(b => b.id === director.botId)
+  const roomObj = snap.rooms.find(r => r.id === roomExplicit.id)
+
+  const plannerSid = await runtime.groups.ensureMemberSession(roomObj, plannerBot)
+  const directorSid = await runtime.groups.ensureMemberSession(roomObj, directorBot)
+  assert.ok(h.permissionCalls.some(c => c.sessionId === plannerSid && c.preset === 'workspace-write'))
+  assert.ok(h.permissionCalls.some(c => c.sessionId === directorSid && c.preset === 'workspace-write'))
+})
+
+test('ensureMemberSession and updateGroup pass Session object (never string sessionId) to sandboxPolicy.registerWritableRoot', async t => {
+  const h = makeHarness(t)
+  const weakRoots = new WeakMap()
+  const origGet = h.ctx.get.bind(h.ctx)
+  h.ctx.get = (name) => {
+    if (name === 'sandboxPolicy') {
+      return {
+        registerWritableRoot(session, dir) {
+          const list = weakRoots.get(session) ?? []
+          list.push(dir)
+          weakRoots.set(session, list)
+          return () => {
+            weakRoots.delete(session)
+          }
+        },
+      }
+    }
+    return origGet(name)
+  }
+
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  let seq = 0
+  const runAction = p => runtime.run({ requestId: `wr-${++seq}`, ...p })
+  await runAction({ action: 'createBot', name: 'Main', role: 'Lead', workspaceId: 'ws-1', main: true })
+  const alpha = await runAction({
+    action: 'createBot',
+    name: 'Alpha',
+    role: 'Dev',
+    workspaceId: 'ws-1',
+    extraDirs: [h.extraDir],
+  })
+  const beta = await runAction({ action: 'createBot', name: 'Beta', role: 'QA', workspaceId: 'ws-1' })
+
+  const room = await runtime.groups.createGroup({
+    name: 'WritableRootRoom',
+    members: [alpha.botId, beta.botId],
+    admin: alpha.botId,
+    extra_dirs: [h.extraDir],
+  })
+
+  const snap = runtime.snapshot()
+  const alphaBot = snap.bots.find(b => b.id === alpha.botId)
+  const roomObj = snap.rooms.find(r => r.id === room.id)
+  const sid = await runtime.groups.ensureMemberSession(roomObj, alphaBot)
+  const sessionObj = h.ctx.sessions.get(sid)
+  const expectedDir = realpathSync(h.extraDir)
+  assert.ok(sessionObj && typeof sessionObj === 'object')
+  assert.ok(weakRoots.get(sessionObj)?.includes(expectedDir))
+
+  await runtime.groups.updateGroup(room.id, { extra_dirs: [h.extraDir] })
+  assert.ok(weakRoots.get(sessionObj)?.includes(expectedDir))
+})
+
+test('runMemberTurn and createBotUserMessage emit losslessly JSON-serializable source without undefined keys', async t => {
+  const h = makeHarness(t)
+  const seenSources = []
+  const origPrompt = h.ctx.sessionController.prompt
+  h.ctx.sessionController.prompt = async (payload, signal) => origPrompt(payload, signal)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  let seq = 0
+  const runAction = p => runtime.run({ requestId: `js-${++seq}`, ...p })
+  await runAction({ action: 'createBot', name: 'Main', role: 'Lead', workspaceId: 'ws-1', main: true })
+  const alpha = await runAction({ action: 'createBot', name: 'Alpha', role: 'Dev', workspaceId: 'ws-1' })
+  const beta = await runAction({ action: 'createBot', name: 'Beta', role: 'QA', workspaceId: 'ws-1' })
+
+  const room = await runtime.groups.createGroup({
+    name: 'JsonSourceRoom',
+    members: [alpha.botId, beta.botId],
+    admin: alpha.botId,
+    reply_mode: 'admin',
+  })
+
+  // Ensure Alpha's member session is provisioned so agent.followup receives createBotUserMessage()
+  const snap = runtime.snapshot()
+  const alphaBot = snap.bots.find(b => b.id === alpha.botId)
+  const roomObj = snap.rooms.find(r => r.id === room.id)
+  const alphaSid = await runtime.groups.ensureMemberSession(roomObj, alphaBot)
+  const alphaAgent = h.agents.get(alphaSid)
+  const origFollowup = alphaAgent.followup
+  alphaAgent.followup = (msg, opts) => {
+    seenSources.push(msg.source)
+    return origFollowup(msg, opts)
+  }
+
+  await runtime.groups.postUserMessage({ roomId: room.id, text: 'Hello JsonSourceRoom', intent: 'chat' })
+  await new Promise(r => setTimeout(r, 80))
+
+  assert.ok(seenSources.length >= 1, 'Expected member followup message source to be captured')
+  for (const src of seenSources) {
+    assert.deepEqual(src, JSON.parse(JSON.stringify(src)), 'Message source must be losslessly JSON-serializable')
+  }
 })

@@ -564,6 +564,8 @@ test('BotTree renders Bots and Groups side-by-side, creates Group via modal, and
   const activeNavRows = [...h.container.querySelectorAll('[aria-current="page"]')]
   assert.equal(activeNavRows.length, 1)
   assert.match(activeNavRows[0].textContent, /宣发讨论群/)
+  assert.equal(h.container.querySelectorAll('.omx-bots-tree').length, 1)
+  assert.equal(h.container.querySelectorAll('.omx-groups-tree').length, 1)
   assert.equal(h.container.textContent.includes('\u00b7'), false)
 
   // Click + to create a new group via GroupFormModal

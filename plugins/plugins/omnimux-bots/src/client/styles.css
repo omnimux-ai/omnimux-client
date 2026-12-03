@@ -1,4 +1,4 @@
-.omx-bots-tree {
+.omx-bots-tree, .omx-groups-tree {
   box-sizing: border-box;
   padding: 8px 10px 10px;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
