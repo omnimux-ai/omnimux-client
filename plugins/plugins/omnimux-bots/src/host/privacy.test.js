@@ -3186,3 +3186,167 @@ test('SM2 iteration 7: closed strictShell allowlist, wrapper option clusters, pi
   assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: 'echo "hello!"' }), 'ok')
   await runTool('terminal_close', { sessionId: 'term-i7-1' })
 })
+
+test('SM2 iteration 8: env -C, Cartesian branch limit, awk/php -f targets, bare time cd, HOME/OLDPWD/PWD/RIPGREP_CONFIG_PATH, and cd/pushd/popd desyncs', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i8-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privDir = join(h.root, 'priv-vault')
+  const subDir = join(h.teamDir, 'sub')
+  const subBDir = join(h.teamDir, 'subB')
+  const docsDir = join(h.teamDir, 'docs')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  mkdirSync(subBDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I8', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'safe notes', 'utf8')
+  writeFileSync(join(docsDir, 'a.awk'), '{ print }\n', 'utf8')
+  writeFileSync(join(docsDir, 'a.php'), '<?php echo "ok";\n', 'utf8')
+  writeFileSync(join(h.teamDir, 'rg.conf'), '--follow\n', 'utf8')
+  symlinkSync(privDir, join(h.teamDir, 'sym-to-priv'))
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+  symlinkSync(privDir, join(subBDir, 'link-to-priv'))
+
+  await runtime.run({ action: 'createBot', requestId: 'req-i8-priv', name: 'Vault', workDir: privDir, private: true })
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i8-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  const mustBlockBash = [
+    // F1: env -C / -iC / --chdir
+    'env -C sub cat link-to-priv/secret.txt',
+    'env -iC sub cat link-to-priv/secret.txt',
+    'env --chdir=sub cat link-to-priv/secret.txt',
+    'env --chdir sub cat link-to-priv/secret.txt',
+    // F2: Cartesian expansion > 64 branches
+    'for A in x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 sym; do true; done; cat ${A}{-a,-b,-c,-d,-to-priv}/secret.txt',
+    // F3: awk -f / php -f stdin & multi-branch/dynamic targets
+    'printf \'BEGIN { print 1 }\n\' | awk -f {-,docs/a.awk}',
+    'printf \'BEGIN { print 1 }\n\' | awk -f ${A:-- docs/a.awk}',
+    'for F in - docs/a.awk; do printf \'BEGIN { print 1 }\n\' | awk -f $F; done',
+    'printf \'BEGIN { print 1 }\n\' | awk -f docs/a.awk -f {-,docs/a.awk}',
+    'printf \'BEGIN { print 1 }\n\' | awk --file={-,docs/a.awk}',
+    'php -f {-,docs/a.php}',
+    'php -f ${A:--}',
+    'echo "<?php echo 1;" | env php -f docs/a.php',
+    // F4: bare time cd <dir>
+    'time cd sub; cat link-to-priv/secret.txt',
+    'time -p cd sub; cat link-to-priv/secret.txt',
+    'time command cd sub; cat link-to-priv/secret.txt',
+    // F5: HOME, OLDPWD, PWD, RIPGREP_CONFIG_PATH, GREP_OPTIONS
+    'HOME=sub; cd; cat link-to-priv/secret.txt',
+    'export HOME=sub; cd',
+    'OLDPWD=sub; cd - >/dev/null; cat link-to-priv/secret.txt',
+    'PWD=sub; ls docs',
+    'echo ${OLDPWD:=sub} >/dev/null',
+    'RIPGREP_CONFIG_PATH=rg.conf rg TOP_SECRET .',
+    'env RIPGREP_CONFIG_PATH=rg.conf rg TOP_SECRET .',
+    'arch -arm64 -e RIPGREP_CONFIG_PATH=rg.conf rg TOP_SECRET .',
+    'export RIPGREP_CONFIG_PATH=rg.conf; rg TOP_SECRET .',
+    'GREP_OPTIONS=-r grep TOP_SECRET .',
+    // F6: cd "" & pushd -n / swap / +1
+    'cd sub; cd ""; cat link-to-priv/secret.txt',
+    `pushd docs; pushd -n "${subDir}"; popd; cat link-to-priv/secret.txt`,
+    'pushd sub; pushd ../docs; pushd; cat link-to-priv/secret.txt',
+    'pushd sub; pushd ../docs; pushd +1; cat link-to-priv/secret.txt',
+    'pushd docs; popd +1',
+  ]
+  for (const cmd of mustBlockBash) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // Benign commands remain allowed
+  for (const okCmd of [
+    'echo {0..5}',
+    'ls {sub,docs}',
+    'awk -f docs/notes.txt docs/notes.txt',
+    'php -f docs/a.php',
+    'env -i PATH="$PATH" ls docs',
+    'command -v cd',
+    'command -V cd',
+    'echo "${HOME}"',
+    'time cd sub && cat notes.txt',
+    'pushd docs && popd && ls docs',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+  }
+
+  // Interactive terminal_send probes
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i8-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i8-1')
+
+  // env -C, HOME=, OLDPWD=, cd "", pushd -n, pushd swap, pushd +1 blocked directly
+  for (const badSend of [
+    'env -C sub cat link-to-priv/secret.txt',
+    'HOME=sub',
+    'OLDPWD=sub',
+    'cd ""',
+    'pushd -n sub',
+    'pushd',
+    'pushd +1',
+    'RIPGREP_CONFIG_PATH=rg.conf rg TOP_SECRET .',
+  ]) {
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i8-1', text: badSend }),
+      { code: 'forbidden' },
+      `terminal_send must block: ${badSend}`,
+    )
+  }
+
+  // time cd sub tracks sub
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i8-1', text: 'time cd sub' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i8-1', text: 'cat link-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+    'terminal_send must track time cd sub',
+  )
+
+  // command -v cd / command -V cd must NOT reset terminalCwds
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i8-1', text: 'command -v cd' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i8-1', text: 'command -V cd' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i8-1', text: 'cat link-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+    'terminal_send must preserve sub across command -v/-V cd',
+  )
+
+  // cd .. < /nonexistent_file must NOT drop sub (monotonic union when redirect exists)
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i8-1', text: 'cd .. < /nonexistent_file_xyz_123' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i8-1', text: 'cat link-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+    'terminal_send must preserve sub when cd has a redirect',
+  )
+
+  // pushd from subB into ../docs keeps subB monotonically across pushd/popd
+  const opened2 = await runTool('terminal_open', { type: 'shell', cwd: subBDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i8-2' },
+  }))
+  assert.equal(opened2.value.sessionId, 'term-i8-2')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i8-2', text: 'pushd ../docs' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i8-2', text: 'cat link-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+    'terminal_send pushd must keep subB monotonic in dirStack session',
+  )
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i8-2', text: 'popd' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i8-2', text: 'cat link-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+    'terminal_send popd must keep subB protected',
+  )
+  await runTool('terminal_close', { sessionId: 'term-i8-1' })
+  await runTool('terminal_close', { sessionId: 'term-i8-2' })
+})

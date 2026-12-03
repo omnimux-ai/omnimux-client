@@ -1724,19 +1724,21 @@ export function createCrossBoundaryGuard(ctx, {
                   && !seg.followedByPipe
                   && !seg.precededByCondOp
                   && !seg.followedByBackground
+                  && !(Array.isArray(seg.redirects) && seg.redirects.length > 0)
                   && !meta.cdShadowed
                   && !meta.errexit
 
                 if (cdAction.kind === 'popd') {
+                  if (cdAction.isStackOp && meta.dirStack.length > 0) {
+                    const stackEntries = meta.dirStack.flat()
+                    prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
+                    curCwds = dedupeCwdList([...curCwds, ...stackEntries])
+                    continue
+                  }
                   if (cdAction.noCdFlag || cdAction.isStackOp || meta.dirStack.length === 0) continue
                   const popped = meta.dirStack.pop()
-                  if (isUnconditionalTopLevel && curCwds.length <= 2) {
-                    prevCwds = curCwds
-                    curCwds = dedupeCwdList(popped)
-                  } else {
-                    prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
-                    curCwds = dedupeCwdList([...curCwds, ...popped])
-                  }
+                  prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
+                  curCwds = dedupeCwdList([...curCwds, ...popped])
                   continue
                 }
 
@@ -1754,7 +1756,22 @@ export function createCrossBoundaryGuard(ctx, {
                   continue
                 }
 
-                if (cdAction.isStackOp || cdAction.isSwap) {
+                if (cdAction.isSwap) {
+                  if (!cdAction.noCdFlag && meta.dirStack.length > 0) {
+                    const top = meta.dirStack.pop()
+                    meta.dirStack.push([...curCwds])
+                    prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
+                    curCwds = dedupeCwdList([...curCwds, ...top])
+                  }
+                  continue
+                }
+
+                if (cdAction.isStackOp) {
+                  if (!cdAction.noCdFlag && meta.dirStack.length > 0) {
+                    const stackEntries = meta.dirStack.flat()
+                    prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
+                    curCwds = dedupeCwdList([...curCwds, ...stackEntries])
+                  }
                   continue
                 }
 
@@ -1797,12 +1814,19 @@ export function createCrossBoundaryGuard(ctx, {
                   }
                 }
                 const dedupedValid = dedupeCwdList(validEntries)
-                if (dedupedValid.length === 0 || cdAction.noCdFlag) continue
+                if (dedupedValid.length === 0) continue
+
+                if (cdAction.noCdFlag) {
+                  if (cdAction.kind === 'pushd') {
+                    meta.dirStack.push(dedupedValid)
+                  }
+                  continue
+                }
 
                 if (cdAction.kind === 'pushd') {
                   meta.dirStack.push([...curCwds])
                 }
-                if (isUnconditionalTopLevel && curCwds.length <= 2 && distinctCanons.size === 1) {
+                if (isUnconditionalTopLevel && curCwds.length <= 2 && distinctCanons.size === 1 && meta.dirStack.length === 0) {
                   prevCwds = curCwds
                   curCwds = dedupedValid
                 } else {

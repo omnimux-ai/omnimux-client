@@ -28,11 +28,14 @@ const STRICT_SHELL_WRAPPER_PREFIXES = new Set([
 ])
 const SHELL_WRAPPER_PREFIXES = new Set([...STRICT_SHELL_WRAPPER_PREFIXES, 'script'])
 const SUBPROCESS_WRAPPER_PREFIXES = new Set([
-  'env', 'nohup', 'exec', 'timeout', 'time', 'nice', 'stdbuf', 'arch', 'caffeinate', 'script',
+  'env', 'nohup', 'exec', 'timeout', 'nice', 'stdbuf', 'arch', 'caffeinate', 'script',
 ])
 const DANGEROUS_ENV_VARS = new Set([
   'IFS',
   'CDPATH',
+  'HOME',
+  'OLDPWD',
+  'PWD',
   'BASH_ENV',
   'ENV',
   'PROMPT_COMMAND',
@@ -45,6 +48,8 @@ const DANGEROUS_ENV_VARS = new Set([
   'MAILPATH',
   'EXECIGNORE',
   'FIGNORE',
+  'RIPGREP_CONFIG_PATH',
+  'GREP_OPTIONS',
   'NODE_OPTIONS',
   'NODE_PATH',
   'PYTHONSTARTUP',
@@ -860,6 +865,9 @@ function expandParamString(str, {
           } else {
             primaryRepl = useAlt ? curVal : primaryExpr
           }
+          if (strictShell && (op === ':=' || op === '=') && isDangerousEnvVar(varName) && !unresolvableReason) {
+            unresolvableReason = `Dangerous shell environment assignment "${varName}" is blocked near protected scope.`
+          }
           if ((op === ':=' || op === '=') && hasEmptyOrUnset && updateVars) {
             if (typeof addVar === 'function') {
               for (const cand of exprCandidates) addVar(varName, cand)
@@ -1194,11 +1202,11 @@ const WRAPPER_SPECS = {
   env: {
     name: 'env',
     boolShort: new Set(['i', '0', 'v']),
-    argShort: new Set(['u', 'C', 'P', 'a']),
-    forbiddenShort: new Set(['S']),
+    argShort: new Set(['u', 'P', 'a']),
+    forbiddenShort: new Set(['S', 'C']),
     boolLong: new Set(['--ignore-environment', '--null', '--debug', '--help', '--version']),
-    argLong: new Set(['--unset', '--chdir', '--block-signal', '--ignore-signal', '--default-signal', '--argv0']),
-    forbiddenLong: new Set(['--split-string']),
+    argLong: new Set(['--unset', '--block-signal', '--ignore-signal', '--default-signal', '--argv0']),
+    forbiddenLong: new Set(['--split-string', '--chdir']),
     acceptAssign: true,
     onOption: (opt, val, argTok, setViolation) => {
       if ((opt === '-u' || opt === '--unset') && argTok && (argTok.hasNonSystemDollar || (argTok.braceBranches?.length ?? 1) > 1)) {
@@ -1293,6 +1301,7 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
   let wrapperViolation = null
   let sawWrapper = false
   let usedSubprocessWrapper = false
+  let usedCommandWrapper = false
   let lastWrapperName = null
   let commandQueryFlag = false
   let sawRequiredOperandPrefix = false
@@ -1351,10 +1360,25 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
       }
       sawWrapper = true
       lastWrapperName = baseLow
-      if (SUBPROCESS_WRAPPER_PREFIXES.has(baseLow)) {
+      const isShellTimeKeyword = baseLow === 'time'
+        && !usedCommandWrapper
+        && !val.includes('/')
+        && !val.includes('\\')
+        && tok.rawPreserved === tok.dequoted
+      if (baseLow === 'command') {
+        usedCommandWrapper = true
+      }
+      if (SUBPROCESS_WRAPPER_PREFIXES.has(baseLow) || (baseLow === 'time' && !isShellTimeKeyword)) {
         usedSubprocessWrapper = true
       }
       i += 1
+
+      if (isShellTimeKeyword) {
+        if (i < tokens.length && tokens[i].dequoted === '-p') {
+          i += 1
+        }
+        continue
+      }
 
       if (baseLow === 'command') {
         let hasQuery = false
@@ -1513,18 +1537,32 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         continue
       }
       if (!endOfFlags && arg.startsWith('-')) {
-        if (tok.hasNonSystemDollar || (tok.braceBranches?.length ?? 1) > 1) {
+        if (tok.hasNonSystemDollar || tok.hasUnquotedDollar || (tok.braceBranches?.length ?? 1) > 1) {
           return `Dynamic option "${arg}" in "${baseName}" is blocked near protected scope.`
         }
         if (arg === '-f' || arg === '--file' || arg.startsWith('--file=') || (arg.startsWith('-f') && arg.length > 2)) {
-          const fTarget = (arg === '-f' || arg === '--file')
-            ? argTokens[aIdx + 1]?.dequoted
+          const isSeparateTarget = arg === '-f' || arg === '--file'
+          if (isSeparateTarget && aIdx + 1 >= argTokens.length) {
+            return `Missing script file for "${baseName} ${arg}" near protected scope.`
+          }
+          const targetTok = isSeparateTarget ? argTokens[aIdx + 1] : tok
+          if (targetTok && (targetTok.hasNonSystemDollar || targetTok.hasUnquotedDollar || (targetTok.braceBranches?.length ?? 1) > 1)) {
+            return `Dynamic or multi-branch script target in "${baseName} -f" is blocked near protected scope.`
+          }
+          const fTarget = isSeparateTarget
+            ? targetTok?.dequoted
             : (arg.startsWith('--file=') ? arg.slice(7) : arg.slice(2))
-          if (isStdinPseudoPath(fTarget)) {
-            return `Stdin script invocation of "${baseName}" is blocked near protected scope.`
+          const targetVals = isSeparateTarget && targetTok
+            ? [fTarget, ...(targetTok.braceBranches ?? [])]
+            : [fTarget]
+          for (const tv of targetVals) {
+            const parts = typeof tv === 'string' ? tv.trim().split(/\s+/).filter(Boolean) : []
+            if (isStdinPseudoPath(tv) || parts.some(p => isStdinPseudoPath(p))) {
+              return `Stdin script invocation of "${baseName}" is blocked near protected scope.`
+            }
           }
           hasAwkFileFlag = true
-          if (arg === '-f' || arg === '--file') aIdx += 1
+          if (isSeparateTarget) aIdx += 1
           continue
         }
         if (arg === '-F' || arg === '-v') {
@@ -1546,8 +1584,8 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
     return null
   }
 
-  const checkRuntimeArgs = (baseName, argTokens, { isNested = false } = {}) => {
-    if (!isNested && (seg.precededByPipe || seg.hasStdinRedirect)) {
+  const checkRuntimeArgs = (baseName, argTokens) => {
+    if (seg.precededByPipe || seg.hasStdinRedirect) {
       return `Piped or stdin invocation of "${baseName}" is blocked near protected scope.`
     }
     const normBase = baseName.replace(/\.exe$/, '')
@@ -1594,8 +1632,15 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
             return `Missing script file for "${baseName} -f" near protected scope.`
           }
           const fTok = argTokens[aIdx + 1]
-          if (isStdinPseudoPath(fTok.dequoted)) {
-            return `Stdin script invocation of "${baseName}" is blocked near protected scope.`
+          if (fTok.hasNonSystemDollar || fTok.hasUnquotedDollar || (fTok.braceBranches?.length ?? 1) > 1) {
+            return `Dynamic or multi-branch script target in "${baseName} -f" is blocked near protected scope.`
+          }
+          const fVals = [fTok.dequoted, ...(fTok.braceBranches ?? [])]
+          for (const fv of fVals) {
+            const parts = typeof fv === 'string' ? fv.trim().split(/\s+/).filter(Boolean) : []
+            if (isStdinPseudoPath(fv) || parts.some(p => isStdinPseudoPath(p))) {
+              return `Stdin script invocation of "${baseName}" is blocked near protected scope.`
+            }
           }
           scriptArgs.push(fTok.dequoted)
           aIdx += 1
@@ -1611,8 +1656,15 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         }
         return `Subcommand "${arg}" in "${baseName}" is blocked near protected scope.`
       }
-      if (isStdinPseudoPath(arg)) {
-        return `Stdin script invocation of "${baseName}" is blocked near protected scope.`
+      if (tok.hasNonSystemDollar || tok.hasUnquotedDollar || (tok.braceBranches?.length ?? 1) > 1) {
+        return `Dynamic or multi-branch script target in "${baseName}" is blocked near protected scope.`
+      }
+      const posVals = [arg, ...(tok.braceBranches ?? [])]
+      for (const pv of posVals) {
+        const parts = typeof pv === 'string' ? pv.trim().split(/\s+/).filter(Boolean) : []
+        if (isStdinPseudoPath(pv) || parts.some(p => isStdinPseudoPath(p))) {
+          return `Stdin script invocation of "${baseName}" is blocked near protected scope.`
+        }
       }
       scriptArgs.push(arg)
     }
@@ -1698,12 +1750,17 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         let endOfFlags = false
         for (const argTok of argTokens) {
           const val = argTok.dequoted
-          if (!val) continue
+          if (val === '') {
+            return `Empty operand in "${baseName}" is blocked near protected scope.`
+          }
           if (!endOfFlags && val === '--') {
             endOfFlags = true
             continue
           }
           if (!endOfFlags && val === '-') {
+            if (baseName === 'popd' || sawOperand) {
+              return `Extra operand "${val}" in "${baseName}" is blocked near protected scope.`
+            }
             sawOperand = true
             continue
           }
@@ -1711,24 +1768,24 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
             if (argTok.hasNonSystemDollar || (argTok.braceBranches?.length ?? 1) > 1) {
               return `Dynamic flag "${val}" in "${baseName}" is blocked near protected scope.`
             }
-            if (baseName === 'pushd' || baseName === 'popd') {
-              if (val !== '-n' && !/^-\d+$/.test(val)) {
-                return `Unsupported flag "${val}" in "${baseName}" is blocked near protected scope.`
-              }
-              continue
+            if (baseName === 'pushd' || baseName === 'popd' || baseName === 'push-location' || baseName === 'pop-location') {
+              return `Flag "${val}" in "${baseName}" is blocked near protected scope.`
             }
             if (!/^-[LPe@]+$/.test(val)) {
               return `Unsupported flag "${val}" in "${baseName}" is blocked near protected scope.`
             }
             continue
           }
-          if ((baseName === 'pushd' || baseName === 'popd') && !endOfFlags && /^\+\d+$/.test(val)) {
-            continue
+          if ((baseName === 'pushd' || baseName === 'popd' || baseName === 'push-location' || baseName === 'pop-location') && !endOfFlags && /^\+\d+$/.test(val)) {
+            return `Stack offset "${val}" in "${baseName}" is blocked near protected scope.`
           }
-          if (baseName === 'popd' || sawOperand) {
+          if (baseName === 'popd' || baseName === 'pop-location' || sawOperand) {
             return `Extra operand "${val}" in "${baseName}" is blocked near protected scope.`
           }
           sawOperand = true
+        }
+        if ((baseName === 'pushd' || baseName === 'push-location') && !sawOperand) {
+          return `Directory-stack swap "${baseName}" without operand is blocked near protected scope.`
         }
         continue
       }
@@ -2457,30 +2514,45 @@ export function parseShellSegments(text, {
       ? expandParamString(tok.rawPreserved, { vars, addVar, dialect, updateVars: false, strictShell }).primary
       : tok.rawPreserved
 
-    const branchSet = new Set([dequoted])
-    for (const pv of primaryRes.variants) {
-      branchSet.add(pv)
-    }
-    for (let idx = 0; idx < rawBranches.length; idx += 1) {
-      const branch = rawBranches[idx]
-      if (allowDollarExpand) {
-        const res = expandParamString(branch, {
-          vars,
-          addVar,
-          dialect,
-          updateVars,
-          strictShell,
-        })
-        if (res.unresolvableReason) flagUnresolvable(res.unresolvableReason)
-        branchSet.add(res.primary)
-        for (const v of res.variants) {
-          branchSet.add(v)
-          if (branchSet.size >= 64) break
-        }
-      } else {
-        branchSet.add(branch)
+    const branchSet = new Set()
+    let truncated = false
+    const addBranch = (val) => {
+      if (branchSet.has(val)) return true
+      if (branchSet.size >= 64) {
+        truncated = true
+        return false
       }
-      if (branchSet.size >= 64) break
+      branchSet.add(val)
+      return true
+    }
+    addBranch(dequoted)
+    for (const pv of primaryRes.variants) {
+      if (!addBranch(pv)) break
+    }
+    if (!truncated) {
+      for (let idx = 0; idx < rawBranches.length; idx += 1) {
+        const branch = rawBranches[idx]
+        if (allowDollarExpand) {
+          const res = expandParamString(branch, {
+            vars,
+            addVar,
+            dialect,
+            updateVars,
+            strictShell,
+          })
+          if (res.unresolvableReason) flagUnresolvable(res.unresolvableReason)
+          if (!addBranch(res.primary)) break
+          for (const v of res.variants) {
+            if (!addBranch(v)) break
+          }
+          if (truncated) break
+        } else if (!addBranch(branch)) {
+          break
+        }
+      }
+    }
+    if (truncated && strictShell) {
+      flagUnresolvable('Shell token expansion variant limit exceeded near protected scope.')
     }
     return {
       dequoted,
@@ -2738,8 +2810,8 @@ export function extractCdActionFromSegment(segOrTokens, dialect = 'posix') {
   const seg = Array.isArray(segOrTokens) ? { tokens: segOrTokens } : segOrTokens
   const tokens = seg?.tokens
   if (seg?.definesFunction || !Array.isArray(tokens) || tokens.length === 0) return undefined
-  const { cmdIndex: i, usedSubprocessWrapper } = skipCommandPrefixes(tokens, dialect, { strictShell: false })
-  if (i >= tokens.length) return undefined
+  const { cmdIndex: i, usedSubprocessWrapper, commandQueryFlag } = skipCommandPrefixes(tokens, dialect, { strictShell: false })
+  if (i >= tokens.length || commandQueryFlag) return undefined
   const cmdCandidates = [tokens[i].dequoted, ...(tokens[i].braceBranches ?? [])].filter(Boolean)
   const matchedCmd = cmdCandidates.find(cmd => isCdCommandName(cmd, dialect))
   if (!matchedCmd) return undefined
@@ -2759,7 +2831,16 @@ export function extractCdActionFromSegment(segOrTokens, dialect = 'posix') {
   for (let j = i + 1; j < tokens.length; j += 1) {
     const tok = tokens[j]
     const arg = tok.dequoted
-    if (!arg) continue
+    if (arg === undefined || arg === null) continue
+    if (arg === '') {
+      if (kind === 'popd' || targetTok || isStackOp) {
+        hasExtraArgs = true
+      } else {
+        targetTok = tok
+        hasInvalidFlag = true
+      }
+      continue
+    }
     if (!endOfFlags && arg === '--') {
       endOfFlags = true
       continue
@@ -3555,20 +3636,39 @@ export function createPrivacyService(ctx, {
           }
         }
 
-        const canUpdateDir = cdAction.isBuiltinOrBare && !cdAction.hasInvalidFlag && !cdAction.hasExtraArgs && !cdAction.noCdFlag
+        const canUpdateDir = cdAction.isBuiltinOrBare && !cdAction.hasInvalidFlag && !cdAction.hasExtraArgs
         if (canUpdateDir) {
           if (cdAction.kind === 'popd') {
-            if (!cdAction.isStackOp && dirStack.length > 0) {
+            if (cdAction.isStackOp && dirStack.length > 0) {
+              const stackEntries = dirStack.flat()
+              prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
+              curBases = dedupeBases([...curBases, ...stackEntries], { strictCap: true })
+              pwdTracked = true
+              syncDynPwd()
+            } else if (!cdAction.noCdFlag && !cdAction.isStackOp && dirStack.length > 0) {
               const popped = dirStack.pop()
               prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
               curBases = dedupeBases([...curBases, ...popped], { strictCap: true })
               pwdTracked = true
               syncDynPwd()
             }
-          } else if (cdAction.isDash) {
+          } else if (cdAction.isDash && !cdAction.noCdFlag) {
             const nextUnion = dedupeBases([...curBases, ...prevBases], { strictCap: true })
             prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
             curBases = nextUnion
+            pwdTracked = true
+            syncDynPwd()
+          } else if (cdAction.isSwap && dirStack.length > 0) {
+            const top = dirStack.pop()
+            dirStack.push([...curBases])
+            prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
+            curBases = dedupeBases([...curBases, ...top], { strictCap: true })
+            pwdTracked = true
+            syncDynPwd()
+          } else if (cdAction.isStackOp && dirStack.length > 0) {
+            const stackEntries = dirStack.flat()
+            prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
+            curBases = dedupeBases([...curBases, ...stackEntries], { strictCap: true })
             pwdTracked = true
             syncDynPwd()
           } else if (!cdAction.isStackOp && !cdAction.isSwap) {
@@ -3611,13 +3711,17 @@ export function createPrivacyService(ctx, {
               if (nextBases.length >= MAX_CANDIDATE_BASES) break
             }
             if (nextBases.length > 0) {
-              if (cdAction.kind === 'pushd') {
-                dirStack.push([...curBases])
+              if (cdAction.noCdFlag && cdAction.kind === 'pushd') {
+                dirStack.push(dedupeBases(nextBases, { strictCap: true }))
+              } else if (!cdAction.noCdFlag) {
+                if (cdAction.kind === 'pushd') {
+                  dirStack.push([...curBases])
+                }
+                prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
+                curBases = dedupeBases([...curBases, ...nextBases], { strictCap: true })
+                pwdTracked = true
+                syncDynPwd()
               }
-              prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
-              curBases = dedupeBases([...curBases, ...nextBases], { strictCap: true })
-              pwdTracked = true
-              syncDynPwd()
             }
           }
         }
