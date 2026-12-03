@@ -297,6 +297,8 @@ export function GroupChatView({
   const roomIdRef = useRef(room?.id)
   const inFlightRef = useRef(null)
   const sendingRef = useRef(false)
+  const sendTokenRef = useRef(0)
+  const loadEarlierTokenRef = useRef(0)
 
   useEffect(() => {
     mountedRef.current = true
@@ -306,6 +308,11 @@ export function GroupChatView({
   useEffect(() => {
     const targetRoomId = room?.id
     roomIdRef.current = targetRoomId
+    sendTokenRef.current += 1
+    loadEarlierTokenRef.current += 1
+    sendingRef.current = false
+    setSending(false)
+    setLoadingEarlier(false)
     setActionError(undefined)
     setBusyKey(undefined)
     setNoticeExpanded(false)
@@ -327,7 +334,7 @@ export function GroupChatView({
     botsClient.readRoomRows(targetRoomId, { limit: 40 }).then(page => {
       if (cancelled || roomIdRef.current !== targetRoomId) return
       if (Array.isArray(page?.rows)) {
-        setRows(mergeRows([], page.rows))
+        setRows(prev => mergeRows(page.rows, prev))
       }
       setHasMore(Boolean(page?.hasMore))
     }).catch(cause => {
@@ -416,21 +423,22 @@ export function GroupChatView({
     const firstSeq = rows[0]?.seq
     if (!Number.isInteger(firstSeq)) return
     const targetRoomId = room.id
+    const token = ++loadEarlierTokenRef.current
     setLoadingEarlier(true)
     setActionError(undefined)
     try {
       const page = await botsClient.readRoomRows(targetRoomId, { beforeSeq: firstSeq, limit: 40 })
-      if (!mountedRef.current || roomIdRef.current !== targetRoomId) return
+      if (!mountedRef.current || roomIdRef.current !== targetRoomId || loadEarlierTokenRef.current !== token) return
       if (Array.isArray(page?.rows)) {
         setRows(prev => mergeRows(page.rows, prev))
       }
       setHasMore(Boolean(page?.hasMore))
     } catch (cause) {
-      if (mountedRef.current && roomIdRef.current === targetRoomId) {
+      if (mountedRef.current && roomIdRef.current === targetRoomId && loadEarlierTokenRef.current === token) {
         setActionError(cause?.code ?? 'unavailable')
       }
     } finally {
-      if (mountedRef.current && roomIdRef.current === targetRoomId) {
+      if (mountedRef.current && roomIdRef.current === targetRoomId && loadEarlierTokenRef.current === token) {
         setLoadingEarlier(false)
       }
     }
@@ -441,24 +449,27 @@ export function GroupChatView({
     const text = draft.trim()
     if (!text) return
     const targetRoomId = room.id
+    const token = ++sendTokenRef.current
     sendingRef.current = true
     setSending(true)
     setActionError(undefined)
     setDraft('')
     try {
       const res = await botsClient.postGroupMessage(targetRoomId, { text, intent: 'chat' })
-      if (mountedRef.current && roomIdRef.current === targetRoomId && res?.row) {
+      if (mountedRef.current && roomIdRef.current === targetRoomId && sendTokenRef.current === token && res?.row) {
         setRows(prev => mergeRows(prev, [res.row]))
       }
     } catch (cause) {
-      if (mountedRef.current && roomIdRef.current === targetRoomId) {
+      if (mountedRef.current && roomIdRef.current === targetRoomId && sendTokenRef.current === token) {
         setDraft(text)
         setActionError(cause?.code ?? 'internal')
       }
     } finally {
-      sendingRef.current = false
-      if (mountedRef.current && roomIdRef.current === targetRoomId) {
-        setSending(false)
+      if (sendTokenRef.current === token) {
+        sendingRef.current = false
+        if (mountedRef.current && roomIdRef.current === targetRoomId) {
+          setSending(false)
+        }
       }
     }
   }
@@ -487,7 +498,7 @@ export function GroupChatView({
               <span>{`${t('goalLabel')} ${goal.title || ''}`.trim()}</span>
               {goal.stages?.length > 0 && (
                 <Badge size="sm" variant="brand">
-                  {`${Math.min(Math.max(goal.current + 1, 1), goal.stages.length)}/${goal.stages.length}`}
+                  {`${Math.min(Math.max((Number.isFinite(goal.current) ? goal.current : 0) + 1, 1), goal.stages.length)}/${goal.stages.length}`}
                 </Badge>
               )}
             </Button>}

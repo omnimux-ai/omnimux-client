@@ -289,6 +289,7 @@ export function GroupDrawer({
       action: 'note',
       id: task.id,
       botId: task.botId,
+      by: 'user',
       text: clean,
     }))
     if (res && mountedRef.current) {
@@ -317,7 +318,7 @@ export function GroupDrawer({
           </Badge>}
           {goal && goal.stages?.length > 0 && <Badge size="sm" variant="neutral">
             {t('goalStageProgress', {
-              current: Math.min(Math.max(goal.current + 1, 1), goal.stages.length),
+              current: Math.min(Math.max((Number.isFinite(goal.current) ? goal.current : 0) + 1, 1), goal.stages.length),
               total: goal.stages.length,
             })}
           </Badge>}

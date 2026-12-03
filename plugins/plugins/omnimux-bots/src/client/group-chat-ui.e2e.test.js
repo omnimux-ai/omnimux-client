@@ -709,6 +709,7 @@ test('GroupChatView, MentionInput, approvals/pauses, live streaming, and all 4 G
   await h.act(async () => { addNoteBtn.click() })
   await h.flush()
   assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/tasks' && r.body?.action === 'note' && r.body?.id === 'gt-1' && r.body?.botId === 'bot-visual'))
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/tasks' && r.body?.action === 'note' && r.body?.id === 'gt-1' && r.body?.by === 'user'))
   const cancelTaskBtn = [...stage.querySelectorAll('.omx-room-drawer button')].find(b => b.textContent.trim() === '取消任务')
   assert.ok(cancelTaskBtn)
   await h.act(async () => { cancelTaskBtn.click() })
@@ -756,4 +757,272 @@ test('GroupChatView, MentionInput, approvals/pauses, live streaming, and all 4 G
   const backBtn = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '返回对话')
   await h.act(async () => { backBtn.click() })
   assert.equal(h.closedCount, 2)
+})
+
+test('GroupChatView resets sending and loadingEarlier cleanly across room switches while requests are pending', async t => {
+  const twoRoomSnapshot = {
+    revision: 1,
+    bots: [
+      { id: 'bot-main', name: '主编', role: 'Lead', color: 'green', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] },
+      { id: 'bot-visual', name: '视觉编辑', role: 'Visual', color: 'blue', sessionId: 's-visual', workDir: '/projects/launch', segments: [], tasks: [] },
+    ],
+    mainBotIds: ['bot-main'],
+    sections: [],
+    rooms: [
+      { id: 'room-1', name: '群聊一', members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 1, tasks: {}, todos: [] },
+      { id: 'room-2', name: '群聊二', members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 1, tasks: {}, todos: [] },
+    ],
+    roomRows: [
+      { id: 'room-1', name: '群聊一', memberCount: 2, members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 1, activeSpeakers: [] },
+      { id: 'room-2', name: '群聊二', memberCount: 2, members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 1, activeSpeakers: [] },
+    ],
+    privateArchives: [],
+    prefs: {},
+    ownedSessionIds: ['s-main', 's-visual'],
+    blockedSessionIds: [],
+    readOnly: false,
+    tasks: [],
+    works: [],
+    pausedWorks: [],
+    waiting: {},
+    approvals: [],
+  }
+
+  let resolveRoom1Post
+  let resolveRoom2Post
+  let resolveRoom1Earlier
+  const h = mountM3Harness(t, {
+    initialSnapshot: twoRoomSnapshot,
+    routeHandler: async ({ path, method }) => {
+      if (path === '/omnimux/bots/groups/room-1/rows?limit=40' && method === 'GET') {
+        return { json: { ok: true, result: { roomId: 'room-1', seq: 2, rows: [{ seq: 2, ts: 1700000010000, from: 'bot-main', fromName: '主编', text: 'R1-INIT', route: { kind: 'visible' } }], hasMore: true } } }
+      }
+      if (path === '/omnimux/bots/groups/room-2/rows?limit=40' && method === 'GET') {
+        return { json: { ok: true, result: { roomId: 'room-2', seq: 2, rows: [{ seq: 2, ts: 1700000015000, from: 'bot-visual', fromName: '视觉编辑', text: 'R2-INIT', route: { kind: 'visible' } }], hasMore: true } } }
+      }
+      if (path === '/omnimux/bots/groups/room-1/rows?beforeSeq=2&limit=40' && method === 'GET') {
+        return new Promise(resolve => { resolveRoom1Earlier = resolve })
+      }
+      if (path === '/omnimux/bots/groups/room-2/rows?beforeSeq=2&limit=40' && method === 'GET') {
+        return { json: { ok: true, result: { roomId: 'room-2', seq: 1, rows: [{ seq: 1, ts: 1700000005000, from: 'bot-main', fromName: '主编', text: 'R2-OLDER', route: { kind: 'visible' } }], hasMore: false } } }
+      }
+      if (path === '/omnimux/bots/groups/room-1/post' && method === 'POST') {
+        return new Promise(resolve => { resolveRoom1Post = resolve })
+      }
+      if (path === '/omnimux/bots/groups/room-2/post' && method === 'POST') {
+        return new Promise(resolve => { resolveRoom2Post = resolve })
+      }
+      return undefined
+    },
+  })
+
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+
+  function StageApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(h.ui.GroupChatView, {
+      t: h.translate,
+      useBots: sel => sel(snap),
+      hooks: { bots: h.client, panelInfo: h.panelBridge },
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+    })
+  }
+
+  await h.act(async () => { h.root.render(h.React.createElement(StageApp)) })
+  await h.flush()
+
+  const stage = h.container.querySelector('.omx-room-stage')
+  assert.match(stage.textContent, /R1-INIT/)
+
+  // Start loadEarlier in room-1 (held pending) and start send in room-1 (held pending)
+  const earlierBtn1 = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '加载更早消息')
+  assert.ok(earlierBtn1)
+  await h.act(async () => { earlierBtn1.click() })
+  assert.equal(typeof resolveRoom1Earlier, 'function')
+
+  const textarea1 = stage.querySelector('textarea.omx-room-textarea')
+  await h.act(async () => { h.setValue(textarea1, '群一在途消息') })
+  const sendBtn1 = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '发送')
+  await h.act(async () => { sendBtn1.click() })
+  assert.equal(typeof resolveRoom1Post, 'function')
+  assert.equal(sendBtn1.disabled, true)
+
+  // Switch to room-2 while both room-1 requests are still pending
+  await h.act(async () => { h.client.setActiveRoomId('room-2') })
+  await h.flush()
+  assert.match(stage.textContent, /R2-INIT/)
+
+  // room-2 Send button MUST be enabled and immediately sendable
+  const textarea2 = stage.querySelector('textarea.omx-room-textarea')
+  await h.act(async () => { h.setValue(textarea2, '群二立即发送') })
+  const sendBtn2 = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '发送')
+  assert.equal(sendBtn2.disabled, false, 'Send button in room-2 must be enabled immediately after switching rooms mid-send')
+
+  // Start sending in room-2, then resolve room-1's stale post; room-2 MUST remain locked/sending until its own post resolves
+  await h.act(async () => { sendBtn2.click() })
+  assert.equal(typeof resolveRoom2Post, 'function')
+  assert.equal(sendBtn2.disabled, true)
+
+  await h.act(async () => {
+    resolveRoom1Post({ json: { ok: true, result: { row: { seq: 3, ts: 1700000020000, from: 'user', fromName: 'User', text: '群一在途消息', route: { kind: 'visible' } } } } })
+    resolveRoom1Earlier({ json: { ok: true, result: { roomId: 'room-1', seq: 1, rows: [{ seq: 1, ts: 1700000001000, from: 'bot-main', fromName: '主编', text: 'R1-OLDER', route: { kind: 'visible' } }], hasMore: false } } })
+  })
+  await h.flush()
+  assert.equal(stage.textContent.includes('群一在途消息'), false, 'stale room-1 row must not leak into room-2')
+  assert.equal(stage.textContent.includes('R1-OLDER'), false, 'stale room-1 earlier row must not leak into room-2')
+  assert.equal(sendBtn2.disabled, true, 'settling stale room-1 send must not unlock active room-2 send')
+
+  // Resolving room-2's own send unlocks room-2 and renders its row
+  await h.act(async () => {
+    resolveRoom2Post({ json: { ok: true, result: { row: { seq: 3, ts: 1700000025000, from: 'user', fromName: 'User', text: '群二立即发送', route: { kind: 'visible' } } } } })
+  })
+  await h.flush()
+  assert.match(stage.textContent, /群二立即发送/)
+
+  // room-2's load earlier button works cleanly too
+  const earlierBtn2 = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '加载更早消息')
+  assert.ok(earlierBtn2)
+  await h.act(async () => { earlierBtn2.click() })
+  await h.flush()
+  assert.match(stage.textContent, /R2-OLDER/)
+})
+
+test('GroupChatView preserves live room-row events emitted while initial readRoomRows is in flight', async t => {
+  let resolveInitialRows
+  const h = mountM3Harness(t, {
+    routeHandler: async ({ path, method }) => {
+      if (path === '/omnimux/bots/groups/room-1/rows?limit=40' && method === 'GET') {
+        return new Promise(resolve => { resolveInitialRows = resolve })
+      }
+      return undefined
+    },
+  })
+
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+
+  function StageApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(h.ui.GroupChatView, {
+      t: h.translate,
+      useBots: sel => sel(snap),
+      hooks: { bots: h.client, panelInfo: h.panelBridge },
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+    })
+  }
+
+  await h.act(async () => { h.root.render(h.React.createElement(StageApp)) })
+  await h.flush()
+  assert.equal(typeof resolveInitialRows, 'function')
+
+  // Emit live room-row while initial readRoomRows is still pending
+  await h.act(async () => {
+    h.events.emit(BOTS_ROOM_EVENT, {
+      payload: {
+        type: 'room-row',
+        roomId: 'room-1',
+        row: { seq: 5, ts: 1700000040000, from: 'bot-visual', fromName: '视觉编辑', text: '并发实时消息保留', route: { kind: 'visible' } },
+      },
+    })
+  })
+  const stage = h.container.querySelector('.omx-room-stage')
+  assert.match(stage.textContent, /并发实时消息保留/)
+
+  // Resolve initial readRoomRows with earlier page; live row MUST survive merge
+  await h.act(async () => {
+    resolveInitialRows({
+      json: {
+        ok: true,
+        result: {
+          roomId: 'room-1',
+          seq: 4,
+          rows: [
+            { seq: 4, ts: 1700000030000, from: 'bot-main', fromName: '主编', text: '初始分页消息', route: { kind: 'visible' } },
+          ],
+          hasMore: false,
+        },
+      },
+    })
+  })
+  await h.flush()
+
+  assert.match(stage.textContent, /初始分页消息/)
+  assert.match(stage.textContent, /并发实时消息保留/)
+})
+
+test('GroupChatView and GroupDrawer guard undefined goal.current without rendering NaN', async t => {
+  const h = mountM3Harness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-main', name: '主编', role: 'Lead', color: 'green', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] },
+        { id: 'bot-visual', name: '视觉编辑', role: 'Visual', color: 'blue', sessionId: 's-visual', workDir: '/projects/launch', segments: [], tasks: [] },
+      ],
+      mainBotIds: ['bot-main'],
+      sections: [],
+      rooms: [
+        {
+          id: 'room-1',
+          name: '无序号目标群',
+          members: ['bot-main', 'bot-visual'],
+          mode: 'everyone',
+          seq: 0,
+          tasks: {},
+          todos: [],
+          goal: {
+            id: 'goal-undef',
+            title: '阶段目标',
+            status: 'drafting',
+            current: undefined,
+            stages: [
+              { id: 's1', title: 'S1', status: 'pending', tasks: [] },
+              { id: 's2', title: 'S2', status: 'pending', tasks: [] },
+            ],
+          },
+        },
+      ],
+      roomRows: [
+        { id: 'room-1', name: '无序号目标群', memberCount: 2, members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 0, activeSpeakers: [] },
+      ],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-main', 's-visual'],
+      blockedSessionIds: [],
+      readOnly: false,
+      tasks: [],
+      works: [],
+      pausedWorks: [],
+      waiting: {},
+      approvals: [],
+    },
+    ledgerPages: { initial: { roomId: 'room-1', seq: 0, rows: [], hasMore: false } },
+  })
+
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+
+  function StageApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(h.ui.GroupChatView, {
+      t: h.translate,
+      useBots: sel => sel(snap),
+      hooks: { bots: h.client, panelInfo: h.panelBridge },
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+    })
+  }
+
+  await h.act(async () => { h.root.render(h.React.createElement(StageApp)) })
+  await h.flush()
+
+  const stage = h.container.querySelector('.omx-room-stage')
+  assert.equal(stage.textContent.includes('NaN'), false, 'GroupChatView and GroupDrawer must not render NaN when goal.current is undefined')
+  assert.match(stage.textContent, /1\/2/)
+  assert.match(stage.textContent, /第 1\/2 阶段/)
 })
