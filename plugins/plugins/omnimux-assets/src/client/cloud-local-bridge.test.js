@@ -49,14 +49,14 @@ describe('cloud -> local bridge', () => {
   })
 
   it('keeps one save controller on the stage, shared by the modal and the cards', () => {
-    assert.match(stageJsx, /const cloudSave = useCloudSave\(\{ t \}\)/)
+    assert.match(stageJsx, /const cloudSave = useCloudSave\(\{\s*t,\s*localAssets: feed\.assets/)
     // 卡片拿到的必须是窄接口（只读集合 + 一个回调），不是控制器整体。
     assert.match(stageJsx, /<CloudAssetsView[\s\S]*?savedIds=\{cloudSave\.savedIds\}/)
     assert.match(stageJsx, /<CloudAssetsView[\s\S]*?savingIds=\{cloudSave\.savingIds\}/)
     assert.match(stageJsx, /<CloudAssetsView[\s\S]*?onSave=\{cloudSave\.save\}/)
     assert.doesNotMatch(stageJsx, /<CloudAssetsView[^>]*\bcloudSave=\{cloudSave\}/)
-    assert.match(stageJsx, /saved=\{previewCloudId !== '' && cloudSave\.savedIds\.has\(previewCloudId\)\}/)
-    assert.match(stageJsx, /saving=\{previewCloudId !== '' && cloudSave\.savingIds\.has\(previewCloudId\)\}/)
+    assert.match(stageJsx, /saved=\{previewCloudId !== '' && Boolean\(cloudSave\.savedIds\?\.has\(previewCloudId\)\)\}/)
+    assert.match(stageJsx, /saving=\{previewCloudId !== '' && Boolean\(cloudSave\.savingIds\?\.has\(previewCloudId\)\)\}/)
     // Issue #3058：preview-only 用途不再拿到可用保存回调。
     assert.match(stageJsx, /onSaveToLocal=\{previewCloudId !== '' && !previewIsOfficialVoice \? savePreviewItem : undefined\}/)
     // 全插件只有一处控制器实例：卡片入口不得自建第二个。

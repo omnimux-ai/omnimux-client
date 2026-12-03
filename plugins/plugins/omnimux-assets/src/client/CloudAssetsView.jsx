@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, EmptyState, IconButton, IconDownloadOutline16 } from 'dsh-ui-kit'
+import { Button, EmptyState, IconButton } from 'dsh-ui-kit'
 import {
   AudioIcon,
   ChatIcon,
@@ -9,6 +9,7 @@ import {
   ImageIcon,
   PauseIcon,
   PlayIcon,
+  StarIcon,
   VideoIcon,
 } from './icons.jsx'
 import { activateRowKeydown } from './a11y.js'
@@ -557,12 +558,13 @@ export function CloudAssetCard(props) {
             size="sm"
             className="omnimux-assets-cloud-action omnimux-assets-cloud-save"
             aria-label={saveLabel}
+            aria-pressed={saved ? 'true' : 'false'}
             title={saveLabel}
             disabled={saved}
             loading={saving}
             onClick={handleSave}
           >
-            {saved ? <CheckIcon size={16} /> : <IconDownloadOutline16 size={16} />}
+            <StarIcon size={16} filled={saved} />
           </IconButton>
           <IconButton
             variant="ghost"

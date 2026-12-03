@@ -159,6 +159,7 @@ function AssetGridCard({
   asset,
   t,
   selected,
+  highlighted = false,
   onToggleSelect,
   onOpen,
   onPreview,
@@ -442,7 +443,9 @@ function AssetGridCard({
   return (
     <MediaCard
       className={`omnimux-assets-focusable omnimux-assets-card omnimux-assets-card--tray ${typeClass}`.trim()}
+      data-asset-id={asset.id}
       data-type={safeType ?? undefined}
+      data-highlighted={highlighted ? 'true' : undefined}
       selected={selected}
       onClick={handleTriggerAction}
       coverNode={coverNode}
@@ -522,6 +525,7 @@ function AssetListRow({
   isActiveRow,
   t,
   selected,
+  highlighted = false,
   canSelect,
   menuOpen,
   onRowCheck,
@@ -641,6 +645,7 @@ function AssetListRow({
       tabIndex={isActiveRow ? 0 : -1}
       draggable
       data-asset-id={asset.id}
+      data-highlighted={highlighted ? 'true' : undefined}
       data-menu-open={menuOpen ? 'true' : 'false'}
       className="omnimux-assets-list-row"
       onClick={handleTriggerAction}
@@ -1014,6 +1019,7 @@ export function AssetGrid({
   onReveal,
   onBatchReplicate,
   copiedId,
+  highlightedAssetId = '',
 }) {
   const [localSort, setLocalSort] = useState({ key: 'updated_at', direction: 'desc' })
   const [activeRowId, setActiveRowId] = useState('')
@@ -1288,6 +1294,7 @@ export function AssetGrid({
                   isActiveRow={asset.id === resolvedActiveId}
                   t={t}
                   selected={selected}
+                  highlighted={highlightedAssetId !== '' && highlightedAssetId === asset.id}
                   canSelect={canSelect}
                   menuOpen={menuState?.asset?.id === asset.id}
                   onRowCheck={handleRowCheck}
@@ -1337,6 +1344,7 @@ export function AssetGrid({
             asset={asset}
             t={t}
             selected={selected}
+            highlighted={highlightedAssetId !== '' && highlightedAssetId === asset.id}
             onToggleSelect={onToggleSelect}
             onOpen={onOpen}
             onPreview={onPreview}

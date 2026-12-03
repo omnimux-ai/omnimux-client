@@ -1103,7 +1103,7 @@ describe('Cloud save route', () => {
    * @param {typeof fetch} fetchImpl
    * @param {object[]} [extraRows] further rows appended to the default one
    */
-  function makeSaveDispatcher(fetchImpl, extraRows = []) {
+  function makeSaveDispatcher(fetchImpl, extraRows = [], dispatcherOpts = {}) {
     const catalogDir = join(root, 'catalog')
     mkdirSync(catalogDir, { recursive: true })
     const rows = [
@@ -1130,14 +1130,16 @@ describe('Cloud save route', () => {
     }))
     writeFileSync(join(catalogDir, 'index.json'), JSON.stringify(rows))
 
-    const { mappings, artifacts, library } = makeDispatcher()
+    const { mappings, artifacts, library } = makeDispatcher(dispatcherOpts)
+    const deps = {
+      mappings,
+      artifacts,
+      library,
+      cloud: createCloudCatalog({ catalogDir, library, fetchImpl }),
+    }
+    if (dispatcherOpts.onAssetChanged) deps.onAssetChanged = dispatcherOpts.onAssetChanged
     return {
-      dispatcher: createAssetsDispatcher({
-        mappings,
-        artifacts,
-        library,
-        cloud: createCloudCatalog({ catalogDir, library, fetchImpl }),
-      }),
+      dispatcher: createAssetsDispatcher(deps),
       library,
     }
   }
@@ -1229,6 +1231,24 @@ describe('Cloud save route', () => {
     assert.equal(responseB.body.asset.files.length, 2, 'B 声明的封面与主媒体都必须入库')
     assert.equal(library.list().length, 2)
     assert.equal(stagedCount(), 0, '两次保存都结束后暂存区不得留下残片')
+  })
+
+  it('emits onAssetChanged once on first save and skips duplicate idempotent save', async () => {
+    const events = []
+    const { dispatcher } = makeSaveDispatcher(
+      remoteOkResponse,
+      [],
+      { onAssetChanged: (op, asset) => events.push({ op, id: asset?.id, source: asset?.source }) },
+    )
+
+    const first = await dispatcher.dispatch(post('/omnimux/assets/cloud/save', { id: 'scene-remote-aaa' }))
+    assert.equal(first.status, 200)
+    assert.deepEqual(events, [{ op: 'create', id: first.body.asset.id, source: 'cloud:scene-remote-aaa' }])
+
+    const second = await dispatcher.dispatch(post('/omnimux/assets/cloud/save', { id: 'scene-remote-aaa' }))
+    assert.equal(second.status, 200)
+    assert.equal(second.body.asset.id, first.body.asset.id)
+    assert.equal(events.length, 1, 'idempotent save must not re-emit create event')
   })
 
   it('answers a preview-only voice row with 403 before any fetch, write, or staging sweep (#3058)', async () => {

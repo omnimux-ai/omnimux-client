@@ -19,6 +19,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AssetsError } from './mappings.js'
+import { NAME_MAX, clampUtf16Safe, sanitizePromotedAssetName } from './library.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DEFAULT_CATALOG_DIR = resolve(HERE, '..', 'cloud-catalog')
@@ -411,17 +412,20 @@ export function createCloudCatalog(deps = {}) {
       throw new AssetsError('voice-preview-only', 'official voice previews are listen-only and cannot be saved')
     }
 
-    const baseName = String(options.name ?? '').trim() || row.name
+    const explicitName = String(options.name ?? '').trim()
     // 若已存过该云端行且未指定重命名，直接复用返回现有资产
-    if (!options.name && typeof library.list === 'function') {
+    if (!explicitName && typeof library.list === 'function') {
       const existing = library.list().find((item) => item.source === `cloud:${row.id}`)
       if (existing) return existing
     }
 
+    const baseName = explicitName || sanitizePromotedAssetName(row.name, row.id)
     let targetName = baseName
     let nameSuffix = 2
     while (typeof library.get === 'function' && library.get(targetName)) {
-      targetName = `${baseName} (${nameSuffix})`
+      const suffix = ` (${nameSuffix})`
+      const stem = clampUtf16Safe(baseName, Math.max(1, NAME_MAX - suffix.length)).trim()
+      targetName = `${stem || baseName}${suffix}`
       nameSuffix += 1
     }
 

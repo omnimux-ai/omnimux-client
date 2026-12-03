@@ -590,6 +590,80 @@ describe('createCloudCatalog: save to local', () => {
     assert.equal(second.id, first.id)
     assert.equal(library.list().length, 1)
   })
+
+  it('sanitizes long and slash-containing catalog names within 40 code units across collisions', async () => {
+    const baseLong = 'Portrait / Studio / ' + 'A'.repeat(35)
+    writeCatalog({
+      rows: [
+        {
+          id: 'character-long-1',
+          category: 'character',
+          sub_category: 'female',
+          name: baseLong,
+          description: '',
+          media_type: 'image',
+          media_url: 'https://cdn.example.com/a.png',
+          cover_url: '',
+          tags: [],
+          meta: {},
+        },
+        {
+          id: 'character-long-2',
+          category: 'character',
+          sub_category: 'female',
+          name: baseLong,
+          description: '',
+          media_type: 'image',
+          media_url: 'https://cdn.example.com/b.png',
+          cover_url: '',
+          tags: [],
+          meta: {},
+        },
+      ],
+    })
+    const { library } = makeStores()
+    const cloud = makeCatalog({ library, fetchImpl: remoteOk })
+    const first = await cloud.saveToLocal('character-long-1')
+    assert.ok(first.name.length <= 40, `expected sanitized name <= 40, got ${first.name.length}`)
+    assert.equal(first.name.includes('/'), false)
+
+    const second = await cloud.saveToLocal('character-long-2')
+    assert.ok(second.name.length <= 40, `expected collision name <= 40, got ${second.name.length}`)
+    assert.ok(second.name.endsWith('(2)'), `expected (2) collision suffix, got ${second.name}`)
+    assert.equal(library.list().length, 2)
+  })
+
+  it('maps all 6 cloud categories to their target local library types', async () => {
+    const cases = [
+      ['character', 'character'],
+      ['scene', 'scene'],
+      ['prop', 'prop'],
+      ['style', 'style'],
+      ['material', 'custom'],
+      ['audio', 'custom'],
+    ]
+    writeCatalog({
+      rows: cases.map(([category], index) => ({
+        id: `${category}-map-${index}`,
+        category,
+        sub_category: '',
+        name: `Mapped ${category}`,
+        description: '',
+        media_type: 'image',
+        media_url: `https://cdn.example.com/${category}.png`,
+        cover_url: '',
+        tags: [],
+        meta: {},
+      })),
+    })
+    const { library } = makeStores()
+    const cloud = makeCatalog({ library, fetchImpl: remoteOk })
+    for (const [index, [cloudCat, expectedType]] of cases.entries()) {
+      const saved = await cloud.saveToLocal(`${cloudCat}-map-${index}`)
+      assert.equal(saved.type, expectedType, `${cloudCat} should map to ${expectedType}`)
+      assert.equal(saved.source, `cloud:${cloudCat}-map-${index}`)
+    }
+  })
 })
 
 describe('createCloudCatalog: a save whose remote media never landed fails visibly', () => {

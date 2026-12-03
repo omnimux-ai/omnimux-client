@@ -225,6 +225,13 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
 .omnimux-assets-list-table .omnimux-assets-list-row:focus-visible td:first-child {
   box-shadow: inset 2px 0 0 var(--dsw-alias-brand-primary);
 }
+.omnimux-assets-list-table .omnimux-assets-list-row[data-highlighted="true"] td {
+  background-color: var(--dsw-alias-interactive-bg-active);
+  border-bottom-color: transparent;
+}
+.omnimux-assets-list-table .omnimux-assets-list-row[data-highlighted="true"] td:first-child {
+  box-shadow: inset 3px 0 0 var(--dsw-alias-brand-primary);
+}
 .omnimux-assets-td-check {
   user-select: none;
   -webkit-user-select: none;
@@ -670,6 +677,24 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3);
 }
 .omnimux-assets-card:not(.omnimux-assets-cloud-card):not(.omnimux-assets-cloud-skeleton)[aria-selected="true"] .omnimux-assets-card-thumb {
+  box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary);
+}
+@keyframes omnimux-assets-locate-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--dsw-alias-brand-primary), var(--dsw-shadow-lv2);
+  }
+  40% {
+    box-shadow: 0 0 0 3px var(--dsw-alias-brand-primary), var(--dsw-shadow-lv2);
+  }
+  100% {
+    box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary), var(--dsw-shadow-lv2);
+  }
+}
+.omnimux-assets-card:not(.omnimux-assets-cloud-card):not(.omnimux-assets-cloud-skeleton)[data-highlighted="true"] [class*="coverWrapper"] {
+  box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary), var(--dsw-shadow-lv2);
+  animation: omnimux-assets-locate-pulse 0.8s var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+}
+.omnimux-assets-card:not(.omnimux-assets-cloud-card):not(.omnimux-assets-cloud-skeleton)[data-highlighted="true"] .omnimux-assets-card-thumb {
   box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary);
 }
 /* 全类型媒体统一等比完整居中呈现（不裁切角色/横图/方图/视频），带独立 8px 内圆角。 */
@@ -1855,7 +1880,9 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   transition: opacity 0.16s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .omnimux-assets-cloud-card:hover .omnimux-assets-cloud-action,
-.omnimux-assets-cloud-card:focus-within .omnimux-assets-cloud-action {
+.omnimux-assets-cloud-card:focus-within .omnimux-assets-cloud-action,
+.omnimux-assets-cloud-card .omnimux-assets-cloud-action[aria-pressed="true"],
+.omnimux-assets-cloud-card .omnimux-assets-cloud-action[aria-busy="true"] {
   opacity: 1;
 }
 .omnimux-assets-cloud-card .omnimux-assets-cloud-action:hover:not(:disabled):not([aria-disabled="true"]) {
@@ -1938,7 +1965,7 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
   font-size: 12px;
-  background: var(--dsw-alias-bg-elevated);
+  background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
   box-shadow: var(--dsw-shadow-lv2);
   /* 资产名可以很长：截断成一行，避免通知条换行把工具区向下顶。 */
@@ -1947,6 +1974,60 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   white-space: nowrap;
   pointer-events: none;
   animation: omnimux-assets-notice-enter var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
+}
+.omnimux-assets-save-toast {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100005;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100vw - 48px));
+  margin: 0;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 18px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-shadow-lv3);
+  pointer-events: auto;
+  animation: omnimux-assets-notice-enter var(--omnimux-motion-dur-base, 200ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
+}
+.omnimux-assets-save-toast--error {
+  border-color: var(--dsw-alias-state-error-primary);
+}
+.omnimux-assets-save-toast-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--dsw-alias-state-success-primary);
+}
+.omnimux-assets-save-toast--error .omnimux-assets-save-toast-icon {
+  color: var(--dsw-alias-state-error-primary);
+}
+.omnimux-assets-save-toast-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.omnimux-assets-save-toast-action {
+  flex: none;
+  color: var(--dsw-alias-brand-primary);
+  font-weight: 600;
+}
+.omnimux-assets-save-toast-close {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+.omnimux-assets-save-toast-close:hover:not(:disabled):not([aria-disabled="true"]) {
+  color: var(--dsw-alias-label-primary);
 }
 
 /* ---- cloud assets category rows layout (All category stream) ---- */
@@ -2162,7 +2243,9 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   transition: opacity 0.2s ease;
 }
 
-.omnimux-assets-cloud-row-cards .omnimux-assets-cloud-card:hover .omnimux-assets-cloud-actions {
+.omnimux-assets-cloud-row-cards .omnimux-assets-cloud-card:hover .omnimux-assets-cloud-actions,
+.omnimux-assets-cloud-row-cards .omnimux-assets-cloud-card:focus-within .omnimux-assets-cloud-actions,
+.omnimux-assets-cloud-row-cards .omnimux-assets-cloud-card:has(.omnimux-assets-cloud-action[aria-pressed="true"], .omnimux-assets-cloud-action[aria-busy="true"]) .omnimux-assets-cloud-actions {
   opacity: 1;
 }
 
@@ -2844,7 +2927,9 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   .omnimux-assets-modal-backdrop,
   .omnimux-assets-modal-container,
   .omnimux-assets-cloud-dimension-menu,
-  .omnimux-assets-cloud-notice {
+  .omnimux-assets-cloud-notice,
+  .omnimux-assets-save-toast,
+  .omnimux-assets-card:not(.omnimux-assets-cloud-card):not(.omnimux-assets-cloud-skeleton)[data-highlighted="true"] [class*="coverWrapper"] {
     animation: none;
   }
   .omnimux-assets-cloud-dimension-caret,

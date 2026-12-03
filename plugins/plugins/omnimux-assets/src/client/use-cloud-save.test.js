@@ -27,10 +27,10 @@ describe('useCloudSave wiring', () => {
   })
 
   it('reports every failure on the single sealed notice line and never marks the row saved', () => {
-    assert.match(saveJs, /if \(!result\.ok\) \{[\s\S]*?setNotice\(t\('error\.saveFailed'\)\)/)
-    assert.match(saveJs, /catch \(caught\) \{[\s\S]*?setNotice\(t\('error\.saveFailed'\)\)/)
+    assert.match(saveJs, /if \(!result\.ok\) \{[\s\S]*?setToast\(\{ id: nextToastId\(\), kind: 'error', text: t\('error\.saveFailed'\), asset: null \}\)/)
+    assert.match(saveJs, /catch \(caught\) \{[\s\S]*?setToast\(\{ id: nextToastId\(\), kind: 'error', text: t\('error\.saveFailed'\), asset: null \}\)/)
     // 宿主 message / 错误码 / 异常文本只进控制台，绝不进通知条。
-    assert.doesNotMatch(saveJs, /setNotice\(String\(result\.error\)\)/)
+    assert.doesNotMatch(saveJs, /text:\s*String\(result\.error\)/)
     assert.doesNotMatch(saveJs, /errText/)
     // 只有成功分支写 ok = true，settle 按它落库。
     assert.match(saveJs, /let ok = false/)
