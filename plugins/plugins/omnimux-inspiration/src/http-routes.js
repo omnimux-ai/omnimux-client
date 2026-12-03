@@ -33,11 +33,32 @@ export const LOCAL_PREFIX = '/omnimux/inspiration/local'
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 const EXTENSION_PROTOCOLS = new Set(['chrome-extension:', 'moz-extension:', 'safari-web-extension:'])
 const EXTENSION_HOST_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/i
+const MULTIPLE_HEADER = Symbol('multiple-header')
 const MEDIA_SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Content-Security-Policy': "sandbox; default-src 'none'",
   'Cross-Origin-Resource-Policy': 'same-origin',
 }
+
+/**
+ * Exact POST pathnames that the paired browser extension bridge is permitted to
+ * invoke over loopback. All reads, deletes, AI analysis, translation, sharing,
+ * and media streams remain restricted to authenticated Host sessions.
+ */
+export const EXTENSION_BRIDGE_POST_PATHS = new Set([
+  LOCAL_PREFIX,
+  `${LOCAL_PREFIX}/`,
+  `${LOCAL_PREFIX}/import-url`,
+  `${LOCAL_PREFIX}/fetch-media`,
+  `${LOCAL_PREFIX}/capture`,
+  `${LOCAL_PREFIX}/capture-media-session`,
+  `${LOCAL_PREFIX}/capture-media-chunk`,
+  `${LOCAL_PREFIX}/capture-commit`,
+  `${LOCAL_PREFIX}/rival-accounts`,
+  `${LOCAL_PREFIX}/rival-accounts/classify`,
+  `${LOCAL_PREFIX}/rival-accounts/plugin-refresh/claim`,
+  `${LOCAL_PREFIX}/rival-accounts/plugin-refresh/complete`,
+])
 
 const CODE_MESSAGES = {
   'needs-omnimux': '需要登录 OmniMux 账号，请在 设置 → 个人资料 中登录',
@@ -231,16 +252,86 @@ export function loadAllowedExtensionOrigins(options = {}) {
   return allowed
 }
 
+function readSingleHeader(headers, name) {
+  if (!headers) return undefined
+  if (typeof headers.get === 'function') {
+    const value = headers.get(name)
+    return value === null ? undefined : value
+  }
+  const target = name.toLowerCase()
+  for (const [key, raw] of Object.entries(headers)) {
+    if (key.toLowerCase() !== target) continue
+    if (Array.isArray(raw)) return MULTIPLE_HEADER
+    return typeof raw === 'string' ? raw : undefined
+  }
+  return undefined
+}
+
+/**
+ * Check whether a socket remoteAddress belongs strictly to local loopback
+ * (`127.0.0.1`, `::1`, or IPv4-mapped `::ffff:127.0.0.1`). Fails closed when absent.
+ * @param {unknown} address
+ * @returns {boolean}
+ */
+export function isLoopbackRemoteAddress(address) {
+  if (typeof address !== 'string') return false
+  const cleaned = address.trim().toLowerCase().split('%')[0]
+  return cleaned === '127.0.0.1' || cleaned === '::1' || cleaned === '::ffff:127.0.0.1'
+}
+
+/**
+ * Validate that a Host header is a canonical loopback authority (`host[:port]`)
+ * with no credentials or path components.
+ * @param {unknown} host
+ * @returns {boolean}
+ */
+export function isLoopbackHostHeader(host) {
+  if (typeof host !== 'string') return false
+  const trimmed = host.trim()
+  if (!trimmed) return false
+  try {
+    const httpUrl = new URL(`http://${trimmed}`)
+    const httpsUrl = new URL(`https://${trimmed}`)
+    if (httpUrl.username || httpUrl.password) return false
+    const lower = trimmed.toLowerCase()
+    if (httpUrl.host !== lower && httpsUrl.host !== lower) return false
+    return LOCAL_HOSTS.has(httpUrl.hostname)
+  } catch (err) {
+    console.debug?.('[omnimux-inspiration] invalid loopback Host header:', err?.message || err)
+    return false
+  }
+}
+
+/**
+ * Whether `pathname` is part of the extension bridge surface (used for CORS preflight).
+ * @param {string} pathname
+ * @returns {boolean}
+ */
+export function isExtensionBridgeAllowedPath(pathname) {
+  return EXTENSION_BRIDGE_POST_PATHS.has(pathname)
+}
+
+/**
+ * Whether `(method, pathname)` is an extension-bridge POST endpoint.
+ * @param {unknown} method
+ * @param {string} pathname
+ * @returns {boolean}
+ */
+export function isExtensionBridgeAllowedRoute(method, pathname) {
+  return String(method || '').toUpperCase() === 'POST' && EXTENSION_BRIDGE_POST_PATHS.has(pathname)
+}
+
 /**
  * Constant-time check for an authenticated paired-extension bridge token (`X-OmniMux-Bridge-Token` or `Authorization: Bearer`).
- * @param {{ headers?: Record<string, string | string[] | undefined> }} req
+ * @param {{ headers?: Record<string, string | string[] | undefined> | Headers }} req
  * @param {{ dshHome?: string, env?: NodeJS.ProcessEnv, bridgeToken?: string }} [options]
  * @returns {boolean}
  */
 export function hasValidBridgeToken(req, options = {}) {
   const headers = req?.headers ?? {}
-  const direct = headers['x-omnimux-bridge-token']
-  const authHeader = headers.authorization
+  const direct = readSingleHeader(headers, 'x-omnimux-bridge-token')
+  const authHeader = readSingleHeader(headers, 'authorization')
+  if (direct === MULTIPLE_HEADER || authHeader === MULTIPLE_HEADER) return false
   let presented = ''
   if (typeof direct === 'string' && direct.trim()) {
     presented = direct.trim()
@@ -261,7 +352,11 @@ export function hasValidBridgeToken(req, options = {}) {
         if (!stat.isSymbolicLink() && stat.isFile() && stat.size <= 4096) {
           expected = readFileSync(tokenFile, 'utf8').trim()
         }
-      } catch {}
+      } catch (err) {
+        if (err?.code !== 'ENOENT') {
+          console.debug?.('[omnimux-inspiration] bridge token read skipped:', err?.message || err)
+        }
+      }
     }
   }
   if (expected.length < 16) return false
@@ -271,9 +366,113 @@ export function hasValidBridgeToken(req, options = {}) {
 }
 
 /**
+ * Strict fail-closed check for browser extension bridge access:
+ * 1. Remote socket address MUST be loopback (`127.0.0.1`, `::1`, `::ffff:127.0.0.1`).
+ * 2. Host header MUST be a canonical loopback authority.
+ * 3. Request MUST present either a valid constant-time `X-OmniMux-Bridge-Token` (or Bearer)
+ *    or an explicitly allowlisted extension `Origin` / `Referer`; requests omitting both
+ *    `Origin` and `Referer` require a valid bridge token and must not carry `same-site` / `cross-site`.
+ * @param {any} req
+ * @param {{ allowedExtensionOrigins?: Iterable<string>, env?: NodeJS.ProcessEnv, dshHome?: string, bridgeToken?: string }} [options]
+ * @returns {boolean}
+ */
+export function isExtensionBridgeAuthorized(req, options = {}) {
+  if (!isLoopbackRemoteAddress(req?.socket?.remoteAddress)) return false
+  const headers = req?.headers ?? {}
+  const host = readSingleHeader(headers, 'host')
+  if (host === MULTIPLE_HEADER || !isLoopbackHostHeader(host)) return false
+  const origin = readSingleHeader(headers, 'origin')
+  const referer = readSingleHeader(headers, 'referer')
+  const site = readSingleHeader(headers, 'sec-fetch-site')
+  if (origin === MULTIPLE_HEADER || referer === MULTIPLE_HEADER || site === MULTIPLE_HEADER) return false
+
+  const validToken = hasValidBridgeToken(req, options)
+  const trimmedOrigin = typeof origin === 'string' ? origin.trim() : ''
+  if (trimmedOrigin !== '') {
+    const extOrigin = normalizeExtensionOrigin(trimmedOrigin)
+    if (!extOrigin) return false
+    return validToken || loadAllowedExtensionOrigins(options).has(extOrigin)
+  }
+
+  const trimmedReferer = typeof referer === 'string' ? referer.trim() : ''
+  if (trimmedReferer !== '') {
+    let extOrigin = ''
+    try {
+      const parsed = new URL(trimmedReferer)
+      if (EXTENSION_PROTOCOLS.has(parsed.protocol)) {
+        extOrigin = normalizeExtensionOrigin(`${parsed.protocol}//${parsed.hostname}`)
+      }
+    } catch (err) {
+      console.debug?.('[omnimux-inspiration] invalid extension referer:', err?.message || err)
+      return false
+    }
+    if (!extOrigin) return false
+    return validToken || loadAllowedExtensionOrigins(options).has(extOrigin)
+  }
+
+  const normalizedSite = typeof site === 'string' ? site.trim().toLowerCase() : ''
+  if (normalizedSite === 'cross-site' || normalizedSite === 'same-site') return false
+  return validToken
+}
+
+/**
+ * Authorize loopback browser extension bridge requests in DSH `webserver/authorize`
+ * before `dsh-client-connection`'s HTTP(S)-only origin check runs.
+ * Returns `undefined` for non-anonymous policies, unrelated paths, or non-extension callers.
+ * @param {any} request
+ * @param {string} policy
+ * @param {{ allowedExtensionOrigins?: Iterable<string>, env?: NodeJS.ProcessEnv, dshHome?: string, bridgeToken?: string }} [options]
+ */
+export function authorizeExtensionInspirationRequest(request, policy, options = {}) {
+  if (policy !== 'anonymous') return undefined
+  const pathname = request?.url?.pathname || ''
+  if (pathname !== LOCAL_PREFIX && !pathname.startsWith(`${LOCAL_PREFIX}/`)) return undefined
+  const method = String(request?.method || 'GET').toUpperCase()
+  const origin = readSingleHeader(request?.headers, 'origin')
+  if (origin === MULTIPLE_HEADER) return { kind: 'deny', status: 403 }
+
+  if (method === 'OPTIONS' && isExtensionBridgeAllowedPath(pathname)) {
+    if (typeof origin !== 'string' || !origin.trim()) return undefined
+    let isExtOrigin = false
+    try {
+      isExtOrigin = EXTENSION_PROTOCOLS.has(new URL(origin.trim()).protocol)
+    } catch (err) {
+      console.debug?.('[omnimux-inspiration] invalid extension origin:', err?.message || err)
+      return { kind: 'deny', status: 403 }
+    }
+    if (!isExtOrigin) return undefined
+    const host = readSingleHeader(request?.headers, 'host')
+    if (
+      host === MULTIPLE_HEADER
+      || !isLoopbackRemoteAddress(request?.socket?.remoteAddress)
+      || !isLoopbackHostHeader(host)
+      || !normalizeExtensionOrigin(origin)
+    ) {
+      return { kind: 'deny', status: 403 }
+    }
+    return { kind: 'allow' }
+  }
+
+  if (isExtensionBridgeAllowedRoute(method, pathname)) {
+    if (isExtensionBridgeAuthorized(request, options)) return { kind: 'allow' }
+    if (typeof origin === 'string' && origin.trim()) {
+      try {
+        if (EXTENSION_PROTOCOLS.has(new URL(origin.trim()).protocol)) {
+          return { kind: 'deny', status: 403 }
+        }
+      } catch (err) {
+        console.debug?.('[omnimux-inspiration] invalid extension origin:', err?.message || err)
+        return { kind: 'deny', status: 403 }
+      }
+    }
+  }
+  return undefined
+}
+
+/**
  * Determine the exact CORS origin allowed for a request, or `''` if denied.
- * Arbitrary `chrome-extension://*` / `moz-extension://*` origins are NOT reflected unless explicitly allowlisted or carrying a valid paired bridge token.
- * @param {{ headers?: Record<string, string | string[] | undefined>, socket?: { encrypted?: boolean } }} req
+ * Arbitrary `chrome-extension://*` / `moz-extension://*` origins are NOT reflected unless explicitly allowlisted or carrying a valid paired bridge token over loopback.
+ * @param {{ headers?: Record<string, string | string[] | undefined>, socket?: { encrypted?: boolean, remoteAddress?: string } }} req
  * @param {{ allowedExtensionOrigins?: Iterable<string>, env?: NodeJS.ProcessEnv, dshHome?: string, bridgeToken?: string }} [options]
  * @returns {string}
  */
@@ -282,6 +481,7 @@ export function corsOriginFor(req, options = {}) {
   if (!raw || raw === 'null') return ''
   const extOrigin = normalizeExtensionOrigin(raw)
   if (extOrigin) {
+    if (req?.socket !== undefined && !isLoopbackRemoteAddress(req.socket?.remoteAddress)) return ''
     const allowed = loadAllowedExtensionOrigins(options)
     if (allowed.has(extOrigin) || hasValidBridgeToken(req, options)) return extOrigin
     return ''
@@ -295,7 +495,8 @@ export function corsOriginFor(req, options = {}) {
     if (!host) return ''
     const expected = new URL(`${req?.socket?.encrypted ? 'https' : 'http'}://${host}`)
     return parsed.origin === expected.origin ? parsed.origin : ''
-  } catch {
+  } catch (err) {
+    console.debug?.('[omnimux-inspiration] corsOriginFor invalid origin:', err?.message || err)
     return ''
   }
 }
@@ -360,6 +561,9 @@ export function assertLocalWrite(req, options = {}) {
     throw new Error('cross-origin write refused')
   }
   if (EXTENSION_PROTOCOLS.has(actual.protocol)) {
+    if (req?.socket !== undefined && !isLoopbackRemoteAddress(req.socket?.remoteAddress)) {
+      throw new Error('cross-origin write refused')
+    }
     const extOrigin = hasOriginHeader
       ? normalizeExtensionOrigin(rawOrigin)
       : normalizeExtensionOrigin(`${actual.protocol}//${actual.hostname}`)
