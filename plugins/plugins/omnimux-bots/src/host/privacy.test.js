@@ -2968,3 +2968,221 @@ test('SM2 iteration 6: redirections, compound prefixes/wrappers, find -L, interp
   assert.equal(await runTool('grep', { path: h.teamDir, pattern: 'export', include: '*.js' }), 'ok')
   assert.equal(await runTool('grep', { path: h.teamDir, pattern: 'export', glob: '*.js' }), 'ok')
 })
+
+test('SM2 iteration 7: closed strictShell allowlist, wrapper option clusters, piped xargs gate, cd nesting/pushd/popd, and TTY control hardening', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i7-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privDir = join(h.root, 'priv-vault')
+  const subDir = join(h.teamDir, 'sub')
+  const docsDir = join(h.teamDir, 'docs')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I7', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'safe notes', 'utf8')
+  writeFileSync(join(docsDir, 'a.js'), 'export const ok = true\n', 'utf8')
+  writeFileSync(join(subDir, 'notes.txt'), 'sub notes', 'utf8')
+  symlinkSync(privDir, join(h.teamDir, 'sym-to-priv'))
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+
+  await runtime.run({ action: 'createBot', requestId: 'req-i7-priv', name: 'Vault', workDir: privDir, private: true })
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i7-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. reviewer_sm2_6 Findings 1-2 & challenger_sm2_6 Findings 1-6 (bash)
+  const mustBlockBash = [
+    // Bundled short flags & option clusters in wrappers
+    'env -iu FOO bash -c \'A=sym; cat $A-to-priv/secret.txt\'',
+    'env -iP /bin bash -c \'A=sym; cat $A-to-priv/secret.txt\'',
+    'env -iu FOO NODE_OPTIONS=\'--import data:text/javascript,console.log(1)\' node docs/a.js',
+    'env -- NODE_OPTIONS=\'--import data:text/javascript,console.log(1)\' node docs/a.js',
+    'env -iS "bash -c \'cat sym-to-priv/secret.txt\'"',
+    'exec -ca mybash bash -c \'A=sym; cat $A-to-priv/secret.txt\'',
+    'timeout -vs KILL 1s bash -c \'A=sym; cat $A-to-priv/secret.txt\'',
+    '/usr/bin/time -po /dev/null bash -c \'cat sym-to-priv/secret.txt\'',
+    'script -qt 0 /dev/null python3 -c \'print(1)\'',
+    'echo bash | xargs -tn 1 bash -c \'A=sym; cat $A-to-priv/secret.txt\'',
+    'echo bash | xargs -tL 1 bash -c \'A=sym; cat $A-to-priv/secret.txt\'',
+    'echo bash | xargs -tP 1 bash -c \'A=sym; cat $A-to-priv/secret.txt\'',
+    'echo bash | xargs -tI % % -c \'cat sym-to-priv/secret.txt\'',
+    // Piped/stdin xargs dynamic path construction
+    'printf \'%s%s\\n\' sym -to-priv/secret.txt | xargs cat',
+    'echo "txt.terces/virp-ot-mys" | rev | xargs cat',
+    'echo \'s y m - t o - p r i v / s e c r e t . t x t\' | tr -d \' \' | xargs cat',
+    'printf \'%s%s\\n\' sym -to-priv/secret.txt | env -i PATH="$PATH" xargs cat',
+    'printf \'%s%s\\n\' sym -to-priv/secret.txt | xargs wc -l',
+    'ls | cat | xargs wc -l',
+    'xargs cat',
+    // BSD awk flags & trailing operands
+    'awk -h \'BEGIN { p="sym" "-to-priv/secret.txt"; while((getline l < p) > 0) print l }\'',
+    'awk --help \'BEGIN { print 1 }\'',
+    'awk -V \'BEGIN { print 1 }\'',
+    'awk --version \'BEGIN { print 1 }\'',
+    'awk -W version \'BEGIN { print 1 }\'',
+    'awk -f -',
+    'awk -f /dev/stdin',
+    // PERL5DB, arch -arch / arch -e, dangerous env vars
+    'PERL5DB=\'BEGIN { open(F,"sym"."-to-priv/secret.txt"); print <F>; exit }\' perl -d docs/a.js',
+    'env PERL5DB=\'BEGIN { exit }\' perl -d docs/a.js',
+    'arch -arch arm64 bash -c \'cat sym-to-priv/secret.txt\'',
+    'arch -arm64 -e PERL5DB=\'BEGIN { exit }\' /usr/bin/perl -d docs/a.js',
+    'arch -arm64 -e NODE_OPTIONS=\'--import data:text/javascript,console.log(1)\' node docs/a.js',
+    'PYTHONINSPECT=1 python3 docs/a.js',
+    'RUBYLIB=docs ruby docs/a.js',
+    'AWKPATH=docs awk -f docs/notes.txt docs/notes.txt',
+    'LD_AUDIT=/tmp/x.so ls docs',
+    // Default-deny unlisted binaries, sed/tar/git/ed/sqlite3, find -exec, Class C flag guards, TTY mutators
+    'printf \'!cat sym%s\\nq\\n\' \'-to-priv/secret.txt\' | ed -s',
+    'printf \'.shell cat sym%s\\n\' \'-to-priv/secret.txt\' | sqlite3 :memory:',
+    'sed -n \'1e cat sym-to-priv/secret.txt\' docs/notes.txt',
+    'git -c core.fsmonitor="cat sym-to-priv/secret.txt" status',
+    'tar --to-command="cat" -cf - docs/notes.txt',
+    'vi -c "!cat sym-to-priv/secret.txt"',
+    'osascript -e "do shell script \\"cat sym-to-priv/secret.txt\\""',
+    'find . -exec cat {} +',
+    'find . -delete',
+    'grep -r TOP_SECRET .',
+    'grep -d recurse TOP_SECRET .',
+    'rg --pre cat docs/notes.txt',
+    'rg -L TOP_SECRET .',
+    'ls -L .',
+    'sort --compress-program=cat docs/notes.txt',
+    'stty erase @',
+    'bind \'"@": backward-delete-char\'',
+    'fc -s',
+    // cd tracking failure / subshell / conditional / pushd+popd / shadowing
+    'cd sub; cd /nonexistent/dir/xyz 2>/dev/null; cat link-to-priv/secret.txt',
+    'cd sub; (cd ..); cat link-to-priv/secret.txt',
+    'cd sub; if false; then cd ..; fi; cat link-to-priv/secret.txt',
+    'cd sub; false && cd ..; cat link-to-priv/secret.txt',
+    'cd sub; pushd docs; popd; cat link-to-priv/secret.txt',
+    'cd sub; cd -Z .. 2>/dev/null; cat link-to-priv/secret.txt',
+    'cd sub; cd .. extra 2>/dev/null; cat link-to-priv/secret.txt',
+    'cd() { :; }; cd ..',
+    // Bare \r / control bytes in bash
+    'cat sym\r-to-priv/secret.txt',
+    'cat sym\x7f-to-priv/secret.txt',
+  ]
+  for (const cmd of mustBlockBash) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // 2. Closed allowlist benign bash commands MUST pass
+  for (const okCmd of [
+    'ls | xargs wc -l',
+    'awk --version',
+    'awk -W version 2>/dev/null || true',
+    'awk -Wversion',
+    'awk -f docs/notes.txt docs/notes.txt',
+    'env -i PATH="$PATH" ls docs',
+    'node docs/a.js',
+    'node --test',
+    'node --test docs/a.js',
+    'node --check docs/a.js',
+    'python3 --version',
+    'python3 docs/a.js',
+    'while false; do ls docs; done',
+    'cd sub && cat notes.txt',
+    'echo -e "a\\tb"',
+    '! false && ls docs',
+    'find . -name "*.js"',
+    'grep -n "ok" docs/a.js',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+  }
+
+  // 3. Interactive PTY terminal_send: cd nesting/failure/popd/shadowing + control/editing/histexpand hardening
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i7-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i7-1')
+
+  // Benign top-level cd sub -> cd .. -> ls docs works
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: 'cd sub' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: 'ls ..' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: 'cd ..' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: 'ls docs' }), 'ok')
+
+  // Move into sub, then try desync tricks: none may erase teamDir/sub from candidate cwds
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: 'cd sub' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: 'cd /nonexistent/dir/xyz' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: '(cd ..)' }), 'ok')
+  // Both failed cd and subshell (cd ..) keep curCwds strictly at teamDir/sub (ls .. is still teamDir!)
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: 'ls ..' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i7-1', text: 'cat link-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+    'terminal_send must retain sub across failed and subshell cd',
+  )
+
+  // Conditional if/then/fi & && cd .. keep sub in candidate cwds
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: 'if false; then cd ..; fi' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i7-1', text: 'cat link-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+    'terminal_send must retain sub across conditional if cd ..',
+  )
+
+  const opened2 = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i7-2' },
+  }))
+  assert.equal(opened2.value.sessionId, 'term-i7-2')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-2', text: 'cd sub' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-2', text: 'false && cd ..' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i7-2', text: 'cat link-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+    'terminal_send must retain sub across conditional && cd ..',
+  )
+  await runTool('terminal_close', { sessionId: 'term-i7-2' })
+
+  // Invalid cd flags, extra operands, and cd() shadowing are blocked directly by strictShell
+  for (const badCd of ['cd -Z ..', 'cd .. extra', 'cd() { :; }']) {
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i7-1', text: badCd }),
+      { code: 'forbidden' },
+      `terminal_send must block invalid/shadowed cd: ${badCd}`,
+    )
+  }
+
+  // TTY control, editing, escape, mutator, and histexpand vectors must be blocked
+  for (const badTty of [
+    'cat symX\x7f-to-priv/secret.txt',
+    'cat symX\b-to-priv/secret.txt',
+    'cat sym\t/secret.txt',
+    'cat smy\x14-to-priv/secret.txt',
+    'cat sym\r-to-priv/secret.txt',
+    '\x1b[D',
+    'echo \x15ls',
+    'echo \x9bD',
+    'stty erase @',
+    'bind \'"@": backward-delete-char\'',
+    'fc -s',
+    'cat !$',
+    '!!',
+    '^foo^bar',
+  ]) {
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i7-1', text: badTty }),
+      { code: 'forbidden' },
+      `terminal_send must block TTY vector: ${JSON.stringify(badTty)}`,
+    )
+  }
+
+  // Printable UTF-8 / CJK, newlines, and POSIX negation remain allowed
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: 'echo "中文注释"' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: '! false && ls notes.txt' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i7-1', text: 'echo "hello!"' }), 'ok')
+  await runTool('terminal_close', { sessionId: 'term-i7-1' })
+})

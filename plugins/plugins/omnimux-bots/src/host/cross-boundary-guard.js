@@ -4,13 +4,16 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, parse as parsePath, resolve } from 'node:path'
 import { expandHome, realBeyond, within } from './folders.js'
 import {
+  assertSafeShellInputText,
   expandBraceAlternationsWithMeta,
-  extractCdTargetFromSegment,
+  extractCdActionFromSegment,
   extractCommandSubstitutionScripts,
   extractSubshellScriptsFromSegment,
+  findInteractiveHistexpandReason,
   normalizeCodeExpressions,
   parseSequenceBody,
   parseShellSegments,
+  safeAccessibleDir,
 } from './privacy.js'
 import { BotError } from './state.js'
 
@@ -97,12 +100,13 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
     const segments = parseShellSegments(command, { dialect, env, initialVars })
     let virtualRels = ['']
     let prevVirtualRels = ['']
+    const relFrameStack = []
     const isAnchored = p => p.startsWith('/') || p.startsWith('~') || /^[A-Za-z]:/.test(p)
     const applyVirtualBase = (tok, vRel) => {
       if (!vRel || isAnchored(tok)) return tok
       return isAnchored(vRel) ? resolve(vRel, expandHome(tok)) : join(vRel, tok)
     }
-    const dedupeRels = list => [...new Set(list)].slice(0, 16)
+    const dedupeRels = list => [...new Set(list)].slice(0, 32)
 
     if (dialect === 'posix' || dialect === 'pwsh') {
       for (const subScript of extractCommandSubstitutionScripts(command)) {
@@ -113,6 +117,10 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
     }
 
     for (const seg of segments) {
+      const enterCount = Number(seg.subshellEnterCount ?? 0) || 0
+      for (let eIdx = 0; eIdx < enterCount; eIdx += 1) {
+        relFrameStack.push({ virtualRels: [...virtualRels], prevVirtualRels: [...prevVirtualRels] })
+      }
       for (const subScript of extractSubshellScriptsFromSegment(seg, dialect)) {
         for (const subPath of extractCommandPaths(subScript, { dialect, depth: depth + 1, dshHome })) {
           rawTokens.add(subPath)
@@ -122,14 +130,11 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
         }
       }
 
-      const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
-      if (cdTarget) {
-        const cdBranches = Array.isArray(cdTarget.braceBranches) && cdTarget.braceBranches.length > 0
-          ? cdTarget.braceBranches
-          : [cdTarget.dequoted]
-        const rawForms = cdTarget.dequoted === '-'
+      const cdAction = extractCdActionFromSegment(seg, dialect)
+      if (cdAction) {
+        const rawForms = cdAction.isDash
           ? prevVirtualRels
-          : [...cdBranches, cdTarget.dequoted, cdTarget.rawPreserved]
+          : [...cdAction.branches, cdAction.targetTok?.dequoted, cdAction.targetTok?.rawPreserved]
         for (const form of [...new Set(rawForms)]) {
           if (!form || form === '-') continue
           const targetPath = form === '~' ? home : form
@@ -138,27 +143,29 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
             forcedCdTargets.add(applyVirtualBase(targetPath, vRel))
           }
         }
-        if (cdTarget.dequoted === '-') {
-          const swap = virtualRels
-          virtualRels = prevVirtualRels
-          prevVirtualRels = swap
-        } else {
-          const nextRels = []
-          for (const cdRaw of cdBranches) {
-            if (!cdRaw || cdRaw === '-') continue
-            if (cdRaw === '~') {
-              nextRels.push(home)
-            } else if (isAnchored(cdRaw)) {
-              nextRels.push(cdRaw)
-            } else {
-              for (const vRel of virtualRels) {
-                nextRels.push(vRel ? (isAnchored(vRel) ? resolve(vRel, cdRaw) : join(vRel, cdRaw)) : cdRaw)
+        if (cdAction.isBuiltinOrBare && !cdAction.hasInvalidFlag && !cdAction.hasExtraArgs && !cdAction.noCdFlag) {
+          if (cdAction.isDash) {
+            const nextUnion = dedupeRels([...virtualRels, ...prevVirtualRels])
+            prevVirtualRels = dedupeRels([...prevVirtualRels, ...virtualRels])
+            virtualRels = nextUnion
+          } else if (cdAction.kind !== 'popd' && !cdAction.isStackOp && !cdAction.isSwap) {
+            const nextRels = []
+            for (const cdRaw of cdAction.branches) {
+              if (!cdRaw || cdRaw === '-') continue
+              if (cdRaw === '~') {
+                nextRels.push(home)
+              } else if (isAnchored(cdRaw)) {
+                nextRels.push(cdRaw)
+              } else {
+                for (const vRel of virtualRels) {
+                  nextRels.push(vRel ? (isAnchored(vRel) ? resolve(vRel, cdRaw) : join(vRel, cdRaw)) : cdRaw)
+                }
               }
             }
-          }
-          if (nextRels.length > 0) {
-            prevVirtualRels = virtualRels
-            virtualRels = dedupeRels(nextRels)
+            if (nextRels.length > 0) {
+              prevVirtualRels = dedupeRels([...prevVirtualRels, ...virtualRels])
+              virtualRels = dedupeRels([...virtualRels, ...nextRels])
+            }
           }
         }
       }
@@ -193,6 +200,14 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
               }
             }
           }
+        }
+      }
+      const exitCount = Number(seg.subshellExitCount ?? 0) || 0
+      for (let xIdx = 0; xIdx < exitCount; xIdx += 1) {
+        const frame = relFrameStack.pop()
+        if (frame) {
+          virtualRels = frame.virtualRels
+          prevVirtualRels = frame.prevVirtualRels
         }
       }
     }
@@ -482,6 +497,35 @@ export function createCrossBoundaryGuard(ctx, {
   const terminalDialects = new Map()
   const terminalPendingLines = new Map()
   const terminalVars = new Map()
+  const terminalShellMeta = new Map()
+  const MAX_TERMINAL_CWDS = 32
+
+  function dedupeCwdList(items, limit = MAX_TERMINAL_CWDS + 1) {
+    const seen = new Set()
+    const out = []
+    for (const item of items) {
+      if (!item) continue
+      const key = foldPath(item)
+      if (!seen.has(key)) {
+        seen.add(key)
+        out.push(item)
+        if (out.length >= limit) break
+      }
+    }
+    return out
+  }
+
+  function defaultShellMeta() {
+    return {
+      subshellDepth: 0,
+      controlDepth: 0,
+      caseDepth: 0,
+      braceGroupDepth: 0,
+      cdShadowed: false,
+      errexit: false,
+      dirStack: [],
+    }
+  }
 
   async function readDirEntries(dir, memo) {
     if (!dir) return []
@@ -848,21 +892,25 @@ export function createCrossBoundaryGuard(ctx, {
   async function assertNoProtectedText(text, {
     self,
     base,
+    extraBases,
     memo,
     dialect = 'posix',
     strictShell = false,
     checkGlob,
     initialVars,
+    initialNesting,
   } = {}) {
     if (typeof text !== 'string' || text.trim() === '') return
     const hit = await privacy.ownerInText(text, {
       self,
       base,
+      extraBases,
       memo,
       dialect,
       strictShell,
       checkGlobPattern: checkGlob,
       initialVars,
+      initialNesting,
     })
     if (hit && hit.owner?.id !== self) {
       throw new BotError('forbidden', `Command or query references protected target (${hit.matched ?? hit.kind}) and is blocked.`)
@@ -1520,10 +1568,12 @@ export function createCrossBoundaryGuard(ctx, {
             terminalDialects.set(sid, openDialect)
             terminalPendingLines.delete(sid)
             terminalVars.set(sid, new Map())
+            terminalShellMeta.set(sid, defaultShellMeta())
             if (effectiveCwd) {
               const canon = await realBeyond(effectiveCwd)
-              terminalCwds.set(sid, canon)
-              terminalPrevCwds.set(sid, canon)
+              const initialList = dedupeCwdList([canon, effectiveCwd])
+              terminalCwds.set(sid, initialList)
+              terminalPrevCwds.set(sid, initialList)
             }
           }
           return res
@@ -1533,45 +1583,69 @@ export function createCrossBoundaryGuard(ctx, {
 
     if (name === 'terminal_send') {
       const sid = typeof args?.sessionId === 'string' ? args.sessionId : undefined
-      const resolveTerminalBase = sessionBase => (
-        typeof exec?.arguments?.sessionId === 'string' ? terminalCwds.get(exec.arguments.sessionId) : undefined
-      ) ?? sessionBase
-      const termCwd = resolveTerminalBase(base)
+      const resolveCandidateCwds = (sessionBase) => {
+        const list = typeof exec?.arguments?.sessionId === 'string' ? terminalCwds.get(exec.arguments.sessionId) : undefined
+        if (Array.isArray(list) && list.length > 0) return list
+        return sessionBase ? [sessionBase] : []
+      }
+      const resolveTerminalBase = sessionBase => resolveCandidateCwds(sessionBase)[0] ?? sessionBase
+      const candidateCwds = resolveCandidateCwds(base)
+      const termCwd = candidateCwds[0] ?? base
       const dialect = (sid ? terminalDialects.get(sid) : undefined) ?? 'posix'
       const dshHome = ctx.get?.('dshHome')
       const pendingLine = sid ? (terminalPendingLines.get(sid) ?? '') : ''
       const rawInputText = typeof args?.text === 'string' ? args.text : ''
       const combinedText = `${pendingLine}${rawInputText}`
       const sessionVars = sid ? terminalVars.get(sid) : undefined
-      if (termCwd) {
-        await assertNoProtectedPath(termCwd, { self, search: true, base, memo })
+      const sessionMeta = sid ? (terminalShellMeta.get(sid) ?? defaultShellMeta()) : defaultShellMeta()
+
+      if (privacy.hasOtherProtectedBots(self) || isScoped) {
+        assertSafeShellInputText(rawInputText, { interactivePty: true })
+        assertSafeShellInputText(combinedText, { interactivePty: true })
+        if (dialect === 'posix') {
+          const histErr = findInteractiveHistexpandReason(combinedText)
+          if (histErr) {
+            throw new BotError('forbidden', histErr)
+          }
+        }
+        if (candidateCwds.length > MAX_TERMINAL_CWDS) {
+          throw new BotError('forbidden', 'Too many candidate terminal directories near protected scope.')
+        }
+      }
+      for (const cwdCand of candidateCwds) {
+        await assertNoProtectedPath(cwdCand, { self, search: true, base, memo })
       }
       if (combinedText !== '') {
         await assertNoProtectedText(combinedText, {
           self,
           base: termCwd,
+          extraBases: candidateCwds,
           memo,
           dialect,
           strictShell: true,
           checkGlob: checkGlobPattern,
           initialVars: sessionVars,
+          initialNesting: sessionMeta,
         })
       }
       if (isScoped) {
         const allowedRoots = await resolveAllowedRoots(caller)
         const externalTargets = []
-        if (termCwd) {
-          const canonTerm = await realBeyond(termCwd)
+        for (const cwdCand of candidateCwds) {
+          const canonTerm = await realBeyond(cwdCand)
           if (!allowedRoots.some(root => within(canonTerm, root))) {
-            externalTargets.push(termCwd)
+            externalTargets.push(cwdCand)
           }
         }
+        const pathBases = candidateCwds.length > 0 ? candidateCwds : [termCwd]
         for (const cand of extractCommandPaths(combinedText, { dialect, dshHome, initialVars: sessionVars })) {
-          const resolved = termCwd ? resolve(termCwd, expandHome(cand)) : resolve(expandHome(cand))
-          if (isBenignReadOnlySystemPath(resolved)) continue
-          const canon = await realBeyond(resolved)
-          if (!allowedRoots.some(root => within(canon, root))) {
-            externalTargets.push(cand)
+          for (const pBase of pathBases) {
+            const resolved = pBase ? resolve(pBase, expandHome(cand)) : resolve(expandHome(cand))
+            if (isBenignReadOnlySystemPath(resolved)) continue
+            const canon = await realBeyond(resolved)
+            if (!allowedRoots.some(root => within(canon, root))) {
+              externalTargets.push({ raw: cand, base: pBase })
+            }
           }
         }
         if (externalTargets.length > 0) {
@@ -1607,46 +1681,149 @@ export function createCrossBoundaryGuard(ctx, {
               terminalPendingLines.delete(sid)
             }
             if (submittedText) {
-              let cur = terminalCwds.get(sid) ?? termCwd
-              let prev = terminalPrevCwds.get(sid) ?? cur
+              const meta = terminalShellMeta.get(sid) ?? defaultShellMeta()
+              let curCwds = dedupeCwdList(terminalCwds.get(sid) ?? (termCwd ? [termCwd] : []))
+              let prevCwds = dedupeCwdList(terminalPrevCwds.get(sid) ?? curCwds)
               const segments = parseShellSegments(submittedText, {
                 dialect,
                 env: {
                   HOME: homedir(),
                   ...(typeof dshHome === 'string' && dshHome !== '' ? { DSH_HOME: dshHome } : {}),
-                  ...(cur ? { PWD: cur } : {}),
-                  ...(prev ? { OLDPWD: prev } : {}),
+                  ...(curCwds[0] ? { PWD: curCwds[0] } : {}),
+                  ...(prevCwds[0] ? { OLDPWD: prevCwds[0] } : {}),
                 },
                 initialVars: terminalVars.get(sid),
+                initialNesting: meta,
               })
               if (segments.vars instanceof Map) {
                 terminalVars.set(sid, segments.vars)
               }
               for (const seg of segments) {
-                const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
-                if (!cdTarget) continue
-                const primaryDest = (Array.isArray(cdTarget.braceBranches) && cdTarget.braceBranches[0]) ?? cdTarget.dequoted
-                const rawDest = cdTarget.dequoted === '-'
-                  ? prev
-                  : (primaryDest === '~' ? homedir() : primaryDest)
-                if (!rawDest) continue
-                const nextCandidate = cur ? resolve(cur, expandHome(rawDest)) : resolve(expandHome(rawDest))
-                const isDir = await safeStatDir(nextCandidate, warn)
-                if (!isDir) continue
-                const nextCanon = await realBeyond(nextCandidate)
-                const protectedHit = await privacy.ownerOfPath(nextCanon, { self, search: true })
-                if (!protectedHit) {
-                  prev = cur
-                  cur = nextCanon
+                if (seg.definesFunction && ['cd', 'pushd', 'popd', 'chdir'].includes(seg.definesFunction.toLowerCase())) {
+                  meta.cdShadowed = true
+                }
+                const firstTok = seg.tokens[0]?.dequoted
+                if (dialect === 'posix' && firstTok === 'set') {
+                  for (let tIdx = 1; tIdx < seg.tokens.length; tIdx += 1) {
+                    const flag = seg.tokens[tIdx].dequoted
+                    if (flag === '--') break
+                    if (/^-[A-Za-z]*e/.test(flag) || (flag === '-o' && seg.tokens[tIdx + 1]?.dequoted === 'errexit')) {
+                      meta.errexit = true
+                    }
+                  }
+                }
+                const cdAction = extractCdActionFromSegment(seg, dialect)
+                if (!cdAction) continue
+                // Subshells `(cd ..)` run in a forked child and never alter parent shell cwd
+                if (seg.subshellDepth > 0) continue
+                if (cdAction.hasInvalidFlag || cdAction.hasExtraArgs || !cdAction.isBuiltinOrBare) continue
+
+                const isUnconditionalTopLevel = seg.subshellDepth === 0
+                  && seg.controlDepth === 0
+                  && !seg.precededByPipe
+                  && !seg.followedByPipe
+                  && !seg.precededByCondOp
+                  && !seg.followedByBackground
+                  && !meta.cdShadowed
+                  && !meta.errexit
+
+                if (cdAction.kind === 'popd') {
+                  if (cdAction.noCdFlag || cdAction.isStackOp || meta.dirStack.length === 0) continue
+                  const popped = meta.dirStack.pop()
+                  if (isUnconditionalTopLevel && curCwds.length <= 2) {
+                    prevCwds = curCwds
+                    curCwds = dedupeCwdList(popped)
+                  } else {
+                    prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
+                    curCwds = dedupeCwdList([...curCwds, ...popped])
+                  }
+                  continue
+                }
+
+                if (cdAction.isDash) {
+                  if (cdAction.noCdFlag) continue
+                  if (isUnconditionalTopLevel && curCwds.length <= 2 && prevCwds.length <= 2) {
+                    const swap = curCwds
+                    curCwds = prevCwds
+                    prevCwds = swap
+                  } else {
+                    const nextUnion = dedupeCwdList([...curCwds, ...prevCwds])
+                    prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
+                    curCwds = nextUnion
+                  }
+                  continue
+                }
+
+                if (cdAction.isStackOp || cdAction.isSwap) {
+                  continue
+                }
+
+                const validEntries = []
+                const distinctCanons = new Set()
+                const cdPathEntries = dialect === 'posix' && typeof process.env.CDPATH === 'string' && process.env.CDPATH !== ''
+                  ? process.env.CDPATH.split(':')
+                  : []
+                for (const branch of cdAction.branches) {
+                  if (!branch) continue
+                  const rawDest = branch === '~' ? homedir() : branch
+                  const expandedDest = expandHome(rawDest)
+                  const isBareRel = dialect === 'posix'
+                    && !isAbsolute(expandedDest)
+                    && !expandedDest.startsWith('./')
+                    && !expandedDest.startsWith('../')
+                    && expandedDest !== '.'
+                    && expandedDest !== '..'
+                    && !rawDest.startsWith('~')
+                  for (const curBase of (curCwds.length > 0 ? curCwds : [undefined])) {
+                    const cands = []
+                    if (isBareRel && cdPathEntries.length > 0) {
+                      for (const cp of cdPathEntries) {
+                        const cpBase = cp === '' ? curBase : (curBase ? resolve(curBase, expandHome(cp)) : resolve(expandHome(cp)))
+                        cands.push(cpBase ? resolve(cpBase, expandedDest) : resolve(expandedDest))
+                      }
+                    }
+                    cands.push(curBase ? resolve(curBase, expandedDest) : resolve(expandedDest))
+                    for (const nextCand of cands) {
+                      if (!(await safeAccessibleDir(nextCand, warn))) continue
+                      const nextCanon = await realBeyond(nextCand)
+                      const protectedHit = await privacy.ownerOfPath(nextCanon, { self, search: true })
+                      if (protectedHit) continue
+                      distinctCanons.add(foldPath(nextCanon))
+                      validEntries.push(nextCanon)
+                      if (foldPath(nextCand) !== foldPath(nextCanon)) {
+                        validEntries.push(nextCand)
+                      }
+                    }
+                  }
+                }
+                const dedupedValid = dedupeCwdList(validEntries)
+                if (dedupedValid.length === 0 || cdAction.noCdFlag) continue
+
+                if (cdAction.kind === 'pushd') {
+                  meta.dirStack.push([...curCwds])
+                }
+                if (isUnconditionalTopLevel && curCwds.length <= 2 && distinctCanons.size === 1) {
+                  prevCwds = curCwds
+                  curCwds = dedupedValid
+                } else {
+                  prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
+                  curCwds = dedupeCwdList([...curCwds, ...dedupedValid])
                 }
               }
-              if (cur) {
-                terminalCwds.set(sid, cur)
-                if (prev) terminalPrevCwds.set(sid, prev)
+              if (segments.nesting) {
+                meta.subshellDepth = segments.nesting.subshellDepth
+                meta.controlDepth = segments.nesting.controlDepth
+                meta.caseDepth = segments.nesting.caseDepth
+                meta.braceGroupDepth = segments.nesting.braceGroupDepth
+              }
+              terminalShellMeta.set(sid, meta)
+              if (curCwds.length > 0) {
+                terminalCwds.set(sid, curCwds)
+                if (prevCwds.length > 0) terminalPrevCwds.set(sid, prevCwds)
                 const updatedVars = terminalVars.get(sid)
                 if (updatedVars instanceof Map) {
-                  updatedVars.set('PWD', new Set([cur]))
-                  if (prev) updatedVars.set('OLDPWD', new Set([prev]))
+                  updatedVars.set('PWD', new Set(curCwds))
+                  if (prevCwds.length > 0) updatedVars.set('OLDPWD', new Set(prevCwds))
                 }
               }
             }
@@ -1665,6 +1842,7 @@ export function createCrossBoundaryGuard(ctx, {
             terminalDialects.delete(args.sessionId)
             terminalPendingLines.delete(args.sessionId)
             terminalVars.delete(args.sessionId)
+            terminalShellMeta.delete(args.sessionId)
           }
           return res
         },
