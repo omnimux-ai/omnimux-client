@@ -25,6 +25,8 @@ export interface Timeline {
    * every track then plays straight into the master, exactly as before.
    */
   readonly audioBuses?: AudioBus[];
+  /** Serialized sequence work-area range (In/Out markers) in timeline seconds. */
+  readonly inOut?: { readonly inSec: number; readonly outSec: number };
 }
 
 export type AudioBusRole = "general" | "dialogue" | "music" | "effects";

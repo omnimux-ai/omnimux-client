@@ -2368,3 +2368,98 @@ test('clip_analyze media_index & search and HTTP /media/index + /projects/:id/se
   assert.equal(badSearchHttp.status, 400)
   assert.equal((await h.http('POST', '/media/index', { libraryAssetId: 'ast_p2' }, undefined, { 'deny-request': '1' })).status, 401)
 })
+
+test('P3-A clip_templates(kind=look) HTTP parity and clip_export multi-aspect/range forwarding and FFmpeg fail-fast (#630)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({
+    loudnessStats: { input_i: '-21.00', input_tp: '-4.00', input_lra: '3.00', input_thresh: '-31.00', target_offset: '0.20' },
+  })
+  const h = fixture(t, { mediaFfmpeg })
+
+  const lookTool = await h.execute('clip_templates', { kind: 'look', category: 'cinematic' })
+  const lookHttp = await h.http('GET', '/templates?kind=look&category=cinematic')
+  assert.equal(lookHttp.status, 200)
+  assert.deepEqual(lookHttp.body, lookTool)
+  assert.ok(lookTool.lookPresets.some((item) => item.id === 'cinematic-teal-orange'))
+  assert.equal(lookTool.lookPresets.every((item) => item.category === 'cinematic'), true)
+
+  h.store.create('p3a_proj', createNativeProject('p3a_proj', 'P3A Export'))
+  const client = h.connect('p3a-win')
+  const leaseId = await acquire(h, client, 'p3a_proj')
+
+  await rejectsCode(h.execute('clip_export', { projectId: 'p3a_proj', confirm: true, aspectShape: 'invalid' }), 'invalid-json')
+  await rejectsCode(h.execute('clip_export', { projectId: 'p3a_proj', confirm: true, reframe: { x: 0.5, y: 0.5 } }), 'invalid-json')
+  await rejectsCode(h.execute('clip_export', { projectId: 'p3a_proj', confirm: true, rangeOnly: false, fromSec: 1 }), 'invalid-json')
+
+  const validMp4 = Buffer.from(`
+AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMobW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAA
+AQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAgAAAlN0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAA
+AAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHL
+bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRl
+b0hhbmRsZXIAAAABdm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAA
+AQAAATZzdGJsAAAAtnN0c2QAAAAAAAAAAQAAAKZhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAA
+AAABFExhdmM2My4xLjEwMiBsaWJ4MjY0AAAAAAAAAAAAAAAAGP//AAAALGF2Y0MBQsAK/+EAFWdCwAraewEQAAADABAAAAMA
+SPEiagEABGjOD8gAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAABAAAAAAAAAAAYc3R0cwAAAAAAAAABAAAAAgAAIAAA
+AAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAABcA
+AAAJAAAAFHN0Y28AAAAAAAAAAQAAA1gAAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAA
+AAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYzLjEuMTAyAAAACGZyZWUAAAAobWRhdAAAABNliIQ6
+EYoAAjFxwABDyjgACAXgAAAABUGaIBKl
+`, 'base64')
+
+  const requestId = 'req-p3a-reframe-range'
+  const pending = h.execute('clip_export', {
+    projectId: 'p3a_proj',
+    confirm: true,
+    aspectShape: '9:16',
+    reframe: { x: 0.15, y: 0.5 },
+    rangeOnly: true,
+    fromSec: 0.5,
+    toSec: 2.0,
+    loudnessTargetLufs: -14,
+    requestId,
+  })
+  const claim = await h.post(client, 'claim', { leaseId, requestId })
+  assert.equal(claim.status, 200)
+  const { command } = claim.body
+  // Post-process fields stripped from browser command while rangeOnly/fromSec/toSec forward to ExportEngine
+  assert.equal(Object.hasOwn(command.args, 'aspectShape'), false)
+  assert.equal(Object.hasOwn(command.args, 'reframe'), false)
+  assert.equal(command.args.rangeOnly, true)
+  assert.equal(command.args.fromSec, 0.5)
+  assert.equal(command.args.toSec, 2.0)
+
+  const stagedPath = join(h.paths.tmpDir, `live-${command.exportJobId}.mp4`)
+  writeFileSync(stagedPath, validMp4)
+  await h.exportJobs.upload({
+    exportJobId: command.exportJobId,
+    uploadToken: command.uploadToken,
+    projectId: 'p3a_proj',
+    tempPath: stagedPath,
+  })
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId,
+    receiptToken: command.receiptToken,
+    result: { exportJobId: command.exportJobId },
+  })
+  const exported = await pending
+  assert.equal(exported.status, 'file-saved')
+  assert.equal(exported.output.reframe?.aspectShape, '9:16')
+  assert.equal(exported.output.reframe?.x, 0.15)
+  assert.deepEqual(exported.output.range, { mode: 'explicit', startTime: 0.5, endTime: 2.0 })
+  assert.equal(exported.output.loudness?.applied, true)
+
+  // Missing FFmpeg env fails fast upfront before dispatching browser export
+  const noBinHarness = fixture(t)
+  const prevFfmpeg = process.env.OMNIMUX_FFMPEG_PATH
+  process.env.OMNIMUX_FFMPEG_PATH = '/nonexistent/ffmpeg'
+  try {
+    await rejectsCode(
+      noBinHarness.execute('clip_export', { projectId: 'p3a_proj', confirm: true, aspectShape: '9:16' }),
+      'export-ffmpeg-missing',
+    )
+  } finally {
+    if (prevFfmpeg === undefined) delete process.env.OMNIMUX_FFMPEG_PATH
+    else process.env.OMNIMUX_FFMPEG_PATH = prevFfmpeg
+  }
+})

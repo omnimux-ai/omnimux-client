@@ -1,23 +1,26 @@
 import { ClipDomainError } from '../../errors.js'
 import { ActionExecutor } from '../openreel/core/actions/action-executor'
+import { DEFAULT_ESSENTIAL_SOUND_OPTIONS } from '../openreel/core/audio/essential-sound'
 import { createClipFragment, prepareClipSplit } from '../openreel/core/editing/clip-fragments'
 import { planClipSpeedEdit } from '../openreel/core/editing/clip-speed-edit'
 import { createMediaClip, planExtract, planLift, pruneTransitions } from '../openreel/core/editing/premiere-edits'
 import { planRemoveGaps, planRippleDelete, removeClipsById } from '../openreel/core/editing/ripple-delete'
 import { CLIP_SPEED_MAX, CLIP_SPEED_MIN } from '../openreel/core/editing/speed-limits'
 import { applyTimelineToolEdits, EPS, validateTimelineToolEdits, type TimelineToolPlan } from '../openreel/core/editing/timeline-tool-edit'
+import { graphicInstanceOfClip } from '../openreel/core/graphic-templates/instances'
 import { mediaTrimBounds, subclipRange } from '../openreel/core/media/bins'
 import { interpretationSpeed } from '../openreel/core/media/interpretation'
 import { getCompoundClipId, getTimelineItemCapabilities, getTimelineItems, getTrackItems, resolveTimelineItem } from '../openreel/core/timeline/timeline-items'
 import { resolveTimelinePlacement } from '../openreel/core/timeline/timeline-placement'
 import { calculateProjectDuration } from '../openreel/core/timeline/project-duration'
 import type { MediaItem, Project } from '../openreel/core/types/project'
-import { EASING_TYPES, type Clip, type EasingType, type SpeedKeyframe, type Track, type Transition } from '../openreel/core/types/timeline'
+import { EASING_TYPES, type Clip, type EasingType, type Effect, type EssentialSoundState, type FreezeFrame, type SpeedKeyframe, type Track, type Transition } from '../openreel/core/types/timeline'
 import { TRANSITION_TYPES, type TransitionType } from '../openreel/core/types/effects'
+import { SpeedEngine } from '../openreel/core/video/speed-engine'
 import { getDefaultTransitionParams } from '../openreel/core/video/transition-engine'
 import { TRANSITION_ADJACENCY_TOLERANCE } from '../openreel/web/components/editor/timeline/transition-handles'
-import { boolean, fields, invalid, number, onlyKeys, referenceId, seconds, text, type Fields } from './native-input'
-import { computeClipEffectiveDuration } from './speed-sync'
+import { boolean, cssColor, fields, invalid, number, onlyKeys, referenceId, seconds, text, type Fields } from './native-input'
+import { computeClipEffectiveDuration, hydrateClipSpeed } from './speed-sync'
 
 const endOf = (item: { startTime: number; duration: number }) => item.startTime + item.duration
 const newId = () => crypto.randomUUID()
@@ -59,6 +62,18 @@ export function requireTrack(project: Project, value: unknown, writable = true):
   if (!track) throw ClipDomainError.notFound('The track does not exist in this timeline')
   if (writable && track.locked) throw locked()
   return track
+}
+
+export function findFreeTrackId(project: Project, type: Track['type'], startTime: number, duration: number): string | undefined {
+  return project.timeline.tracks.find((candidate) =>
+    candidate.type === type
+    && !candidate.locked
+    && !candidate.hidden
+    && (type !== 'audio' || !candidate.muted)
+    && getTrackItems(project, candidate.id).every((other) => (
+      other.startTime + other.duration <= startTime + EPS
+      || other.startTime >= startTime + duration - EPS
+    )))?.id
 }
 
 export function requireItem(project: Project, value: unknown) {
@@ -113,18 +128,37 @@ export async function setTrackState(draft: NativeDraft, operation: Fields) {
   const track = requireTrack(draft.project, operation.trackId, false)
   const state = operation.state === undefined ? operation : fields(operation.state, 'track state')
   const muted = boolean(state.muted ?? state.isMuted, 'muted')
+  const solo = boolean(state.solo ?? state.isSolo, 'solo')
   const isLocked = boolean(state.locked ?? state.isLocked, 'locked')
   const hiddenValue = boolean(state.hidden ?? state.isHidden, 'hidden')
   const visible = boolean(state.visible ?? state.isVisible, 'visible')
   const hidden = hiddenValue ?? (visible === undefined ? undefined : !visible)
+  const gainDb = state.gainDb === undefined ? undefined : number(state.gainDb, 'gainDb', -60, 12)
   const name = state.name === undefined ? undefined : text(state.name, 'name', 256).trim()
-  if (name === '' || [muted, isLocked, hidden, name].every(value => value === undefined)) invalid('Provide a track state change')
+  if (name === '' || [muted, solo, isLocked, hidden, gainDb, name].every(value => value === undefined)) invalid('Provide a track state change')
   const trackId = track.id
   if (name !== undefined) await draft.action('track/rename', { trackId, name })
   if (muted !== undefined) await draft.action('track/mute', { trackId, muted })
+  if (solo !== undefined) await draft.action('track/solo', { trackId, solo })
   if (hidden !== undefined) await draft.action('track/hide', { trackId, hidden })
   if (isLocked !== undefined) await draft.action('track/lock', { trackId, locked: isLocked })
-  return { trackId }
+  if (gainDb !== undefined) {
+    const latestTrack = requireTrack(draft.project, trackId, false)
+    const linearVolume = Math.min(4, Math.max(0, Number((10 ** (gainDb / 20)).toFixed(6))))
+    await draft.action('audioRack/set', {
+      target: trackId,
+      rack: {
+        effects: latestTrack.audioRack?.effects ?? [],
+        ...(latestTrack.audioRack?.pan !== undefined ? { pan: latestTrack.audioRack.pan } : {}),
+        volume: linearVolume,
+      },
+    })
+  }
+  return {
+    trackId,
+    ...(solo !== undefined ? { solo } : {}),
+    ...(gainDb !== undefined ? { gainDb } : {}),
+  }
 }
 
 export async function removeTrack(draft: NativeDraft, operation: Fields) {
@@ -434,18 +468,104 @@ export async function setVolume(draft: NativeDraft, operation: Fields) {
   const { item: clip, id, trackId } = requireMediaClip(draft.project, operation.clipId)
   const volume = operation.volume === undefined ? clip.volume : number(operation.volume, 'volume', 0, 2)
   const muted = boolean(operation.muted ?? operation.isMuted ?? operation.mute, 'muted')
-  if (operation.volume === undefined && muted === undefined) invalid('Provide volume or muted')
-  if (muted !== undefined) {
-    // Native zero-gain effect also silences an existing volume automation lane.
-    const muteEffect = clip.audioEffects.find(effect => effect.metadata?.clipToolMute === true)
-    const audioEffects = clip.audioEffects.filter(effect => effect !== muteEffect)
-    if (muted) audioEffects.push(muteEffect ?? { id: newId(), type: 'gain', enabled: true, params: { value: 0 }, metadata: { clipToolMute: true } })
-    const track = requireTrack(draft.project, trackId)
-    draft.plan({ label: 'Set clip sound', delta: 0, edits: [{ kind: 'media', id, trackId, index: track.clips.indexOf(clip), before: clip, after: { ...clip, volume, audioEffects } }] })
-  } else {
-    await draft.action('audio/setVolume', { clipId: id, volume })
+  const fadeInSec = seconds(operation, 'fadeInSec', 'fadeInMs')
+  const fadeOutSec = seconds(operation, 'fadeOutSec', 'fadeOutMs')
+  const voiceIsolation = boolean(operation.voiceIsolation, 'voiceIsolation')
+  if ([operation.volume, muted, fadeInSec, fadeOutSec, voiceIsolation].every(value => value === undefined)) {
+    invalid('Provide volume, muted, fadeInSec, fadeOutSec, or voiceIsolation')
   }
-  return { clipId: id, volume, muted: muted ?? clip.audioEffects.some(effect => effect.metadata?.clipToolMute === true) }
+  if (operation.volume !== undefined || muted !== undefined) {
+    if (muted !== undefined) {
+      // Native zero-gain effect also silences an existing volume automation lane.
+      const muteEffect = clip.audioEffects.find(effect => effect.metadata?.clipToolMute === true)
+      const audioEffects = clip.audioEffects.filter(effect => effect !== muteEffect)
+      if (muted) audioEffects.push(muteEffect ?? { id: newId(), type: 'gain', enabled: true, params: { value: 0 }, metadata: { clipToolMute: true } })
+      const track = requireTrack(draft.project, trackId)
+      draft.plan({ label: 'Set clip sound', delta: 0, edits: [{ kind: 'media', id, trackId, index: track.clips.indexOf(clip), before: clip, after: { ...clip, volume, audioEffects } }] })
+    } else {
+      await draft.action('audio/setVolume', { clipId: id, volume })
+    }
+  }
+  if (fadeInSec !== undefined || fadeOutSec !== undefined) {
+    const latest = requireMediaClip(draft.project, id).item
+    const nextFadeIn = fadeInSec ?? latest.fade?.fadeIn ?? 0
+    const nextFadeOut = fadeOutSec ?? latest.fade?.fadeOut ?? 0
+    if (nextFadeIn < 0 || nextFadeOut < 0 || nextFadeIn + nextFadeOut > latest.duration + 1e-6) {
+      invalid('fadeInSec + fadeOutSec must not exceed the clip duration')
+    }
+    await draft.action('audio/setFade', {
+      clipId: id,
+      ...(fadeInSec !== undefined ? { fadeIn: fadeInSec } : {}),
+      ...(fadeOutSec !== undefined ? { fadeOut: fadeOutSec } : {}),
+    })
+  }
+  if (voiceIsolation !== undefined) {
+    const latest = requireMediaClip(draft.project, id).item
+    for (const effect of latest.audioEffects) {
+      if (effect.metadata?.clipToolVoiceIsolation === true) {
+        await draft.action('audio/removeEffect', { clipId: id, effectId: effect.id })
+      }
+    }
+    const priorState = latest.metadata?.essentialSound as EssentialSoundState | undefined
+    if (voiceIsolation) {
+      const isolationState: EssentialSoundState = {
+        ...priorState,
+        options: {
+          ...DEFAULT_ESSENTIAL_SOUND_OPTIONS,
+          ...priorState?.options,
+          repair: true,
+          reduceNoise: true,
+          reduceRumble: true,
+        },
+      }
+      await draft.action('audio/setEssentialSound', {
+        clipId: id,
+        audioType: 'dialogue',
+        state: isolationState,
+      })
+      const highpass: Effect = {
+        id: newId(),
+        type: 'eq',
+        enabled: true,
+        params: { bands: [{ type: 'highpass', frequency: 100, gain: 0, q: 0.9 }] },
+        metadata: { clipToolVoiceIsolation: true },
+      }
+      const denoise: Effect = {
+        id: newId(),
+        type: 'noiseReduction',
+        enabled: true,
+        params: { threshold: -40, reduction: 0.5, attack: 10, release: 100, focus: 'speech' },
+        metadata: { clipToolVoiceIsolation: true },
+      }
+      await draft.action('audio/addEffect', { clipId: id, effect: highpass })
+      await draft.action('audio/addEffect', { clipId: id, effect: denoise })
+    } else if (priorState) {
+      await draft.action('audio/setEssentialSound', {
+        clipId: id,
+        audioType: latest.audioType ?? 'dialogue',
+        state: {
+          ...priorState,
+          options: {
+            ...DEFAULT_ESSENTIAL_SOUND_OPTIONS,
+            ...priorState.options,
+            repair: false,
+            reduceNoise: false,
+            reduceRumble: false,
+          },
+        },
+      })
+    }
+  }
+  const finalClip = requireMediaClip(draft.project, id).item
+  return {
+    clipId: id,
+    volume: finalClip.volume,
+    muted: finalClip.audioEffects.some(effect => effect.metadata?.clipToolMute === true),
+    fadeInSec: finalClip.fade?.fadeIn ?? 0,
+    fadeOutSec: finalClip.fade?.fadeOut ?? 0,
+    voiceIsolation: finalClip.metadata?.essentialSound?.options?.repair === true
+      || finalClip.audioEffects.some(effect => effect.type === 'noiseReduction' && effect.enabled !== false),
+  }
 }
 
 export async function addTransition(draft: NativeDraft, operation: Fields) {
@@ -484,4 +604,362 @@ export async function removeTransition(draft: NativeDraft, operation: Fields) {
   requireTrack(draft.project, track.id)
   await draft.action('transition/remove', { transitionId: transition.id })
   return { transitionId: transition.id, trackId: track.id }
+}
+
+const SEQUENCE_ASPECT_PRESETS = {
+  '16:9': [1920, 1080],
+  '9:16': [1080, 1920],
+  '1:1': [1080, 1080],
+  '4:5': [1080, 1350],
+  '21:9': [2560, 1080],
+} as const
+
+function evenDimension(value: unknown, label: string): number {
+  const num = number(value, label, 16, 7680)
+  if (!Number.isInteger(num) || num % 2 !== 0) {
+    invalid(`${label} must be an even integer between 16 and 7680`)
+  }
+  return num
+}
+
+export async function freezeFrame(draft: NativeDraft, operation: Fields) {
+  const beforeProject = draft.project
+  const item = requireItem(beforeProject, operation.clipId)
+  if (item.kind !== 'media' || !getTimelineItemCapabilities(item).visual) {
+    invalid('Choose a visual media clip')
+  }
+  const clip = item.item
+  const { id, trackId } = item
+  const track = requireTrack(beforeProject, trackId)
+  const clear = boolean(operation.clear, 'clear') === true
+
+  let updatedClip: Clip
+  let freezeFrameId: string | undefined
+  if (clear) {
+    const { freezeFrames: _priorFreeze, ...rest } = clip
+    const nextDuration = computeClipEffectiveDuration(rest)
+    const ratio = clip.duration > 0 ? nextDuration / clip.duration : 1
+    const keyframes = clip.keyframes.length > 0 && Number.isFinite(ratio) && ratio > 0
+      ? clip.keyframes.map(kf => ({ ...kf, time: Math.min(nextDuration, Math.max(0, kf.time * ratio)) }))
+      : clip.keyframes
+    updatedClip = { ...rest, duration: nextDuration, keyframes }
+  } else {
+    const atRaw = seconds(operation, 'atSec', 'atMs') ?? seconds(operation, 'offsetSec', 'offsetMs')
+    const timelineSec = seconds(operation, 'timelineSec', 'timelineMs')
+    if (atRaw !== undefined && timelineSec !== undefined) {
+      invalid('Specify either atSec or timelineSec, not both')
+    }
+    const localAt = atRaw !== undefined ? atRaw : timelineSec !== undefined ? timelineSec - clip.startTime : clip.duration / 2
+    if (!Number.isFinite(localAt) || localAt < -EPS || localAt > clip.duration + EPS) {
+      invalid('Freeze position must lie within the clip duration')
+    }
+    const clampedAt = Math.min(clip.duration, Math.max(0, localAt))
+    const holdDuration = seconds(operation, 'durationSec', 'durationMs') ?? 1
+    if (!Number.isFinite(holdDuration) || holdDuration < 0.05 || holdDuration > 60) {
+      invalid('durationSec must be between 0.05 and 60')
+    }
+    const engine = new SpeedEngine()
+    hydrateClipSpeed(engine, clip)
+    const sourceSpan = Math.max(0, clip.outPoint - clip.inPoint)
+    const localSource = engine.getSourceTimeAtPlaybackTime(id, clampedAt)
+    const sourceTime = Math.min(sourceSpan, Math.max(0, localSource))
+    const newFreeze: FreezeFrame = {
+      id: newId(),
+      clipId: id,
+      sourceTime,
+      startTime: clampedAt,
+      duration: holdDuration,
+    }
+    freezeFrameId = newFreeze.id
+    const shiftedExisting = (clip.freezeFrames ?? []).map((ff) => (
+      ff.startTime >= clampedAt - EPS ? { ...ff, startTime: ff.startTime + holdDuration } : ff
+    ))
+    const nextFreezeFrames = [...shiftedExisting, newFreeze].sort((a, b) => a.startTime - b.startTime)
+    const withFreeze: Clip = { ...clip, freezeFrames: nextFreezeFrames }
+    const nextDuration = computeClipEffectiveDuration(withFreeze)
+    const ratio = clip.duration > 0 ? nextDuration / clip.duration : 1
+    const keyframes = clip.keyframes.length > 0 && Number.isFinite(ratio) && ratio > 0
+      ? clip.keyframes.map(kf => ({ ...kf, time: Math.min(nextDuration, Math.max(0, kf.time * ratio)) }))
+      : clip.keyframes
+    updatedClip = { ...withFreeze, duration: nextDuration, keyframes }
+  }
+
+  const initial: Project = {
+    ...beforeProject,
+    timeline: {
+      ...beforeProject.timeline,
+      tracks: beforeProject.timeline.tracks.map((candidate) => (
+        candidate.id === trackId
+          ? { ...candidate, clips: candidate.clips.map(candidateClip => candidateClip.id === id ? updatedClip : candidateClip) }
+          : candidate
+      )),
+    },
+  }
+  requirePlacement(initial, trackId, clip.startTime, updatedClip.duration, [id])
+  draft.plan({
+    label: clear ? 'Clear freeze frames' : 'Insert freeze frame',
+    delta: 0,
+    edits: [{
+      kind: 'media',
+      id,
+      trackId,
+      index: track.clips.indexOf(clip),
+      before: clip,
+      after: updatedClip,
+    }],
+  })
+  draft.replace(preserveTransitions(draft.project, beforeProject))
+  return {
+    clipId: id,
+    ...(freezeFrameId ? { freezeFrameId } : {}),
+    freezeFrameCount: updatedClip.freezeFrames?.length ?? 0,
+    durationSec: updatedClip.duration,
+    cleared: clear,
+  }
+}
+
+export async function reverseClip(draft: NativeDraft, operation: Fields) {
+  const { item: clip, id } = requireMediaClip(draft.project, operation.clipId)
+  const explicit = boolean(operation.reversed, 'reversed')
+  const reversed = explicit === undefined ? !clip.reversed : explicit
+  await draft.action('clip/setReverse', { clipId: id, reversed })
+  return { clipId: id, reversed }
+}
+
+export async function detachAudio(draft: NativeDraft, operation: Fields) {
+  const { item: clip, id, trackId } = requireMediaClip(draft.project, operation.clipId)
+  const sourceTrack = requireTrack(draft.project, trackId)
+  const media = draft.project.mediaLibrary.items.find(item => item.id === clip.mediaId)
+  if (
+    sourceTrack.type === 'audio'
+    || !media
+    || media.type !== 'video'
+    || media.metadata.hasAudio === false
+    || (media.metadata.hasAudio === undefined && media.metadata.channels === 0)
+  ) {
+    invalid('Choose a video clip with an audio stream')
+  }
+  const splitSourceId = clip.metadata?.splitSourceClipId ?? id
+  if (draft.project.timeline.tracks.some((candidate) => candidate.clips.some(
+    (other) => (other.metadata?.separatedFromClipId === id || other.metadata?.separatedFromClipId === splitSourceId)
+      && Math.abs(other.startTime - clip.startTime) < 0.01
+      && Math.abs(other.inPoint - clip.inPoint) < 0.01,
+  ))) {
+    invalid('This clip already has detached audio')
+  }
+  const audioClipId = requireNewItemId(draft.project, operation.audioClipId)
+  let audioTrackId: string
+  if (operation.targetTrackId !== undefined) {
+    const targetTrack = requireTrack(draft.project, operation.targetTrackId)
+    if (targetTrack.type !== 'audio') invalid('targetTrackId must be an audio track')
+    requirePlacement(draft.project, targetTrack.id, clip.startTime, clip.duration)
+    audioTrackId = targetTrack.id
+  } else {
+    const reusableId = findFreeTrackId(draft.project, 'audio', clip.startTime, clip.duration)
+    audioTrackId = reusableId ?? (await addTrack(draft, { trackType: 'audio' })).trackId
+  }
+  const audioTrack = requireTrack(draft.project, audioTrackId)
+  const audioClip: Clip = {
+    id: audioClipId,
+    mediaId: clip.mediaId,
+    trackId: audioTrackId,
+    startTime: clip.startTime,
+    duration: clip.duration,
+    inPoint: clip.inPoint,
+    outPoint: clip.outPoint,
+    effects: [],
+    audioEffects: structuredClone(clip.audioEffects),
+    transform: { ...structuredClone(clip.transform), opacity: 0 },
+    volume: clip.volume > 0 ? clip.volume : 1,
+    keyframes: [],
+    ...(clip.fade ? { fade: structuredClone(clip.fade) } : {}),
+    ...(clip.speed !== undefined ? { speed: clip.speed } : {}),
+    ...(clip.reversed !== undefined ? { reversed: clip.reversed } : {}),
+    ...(clip.speedKeyframes ? { speedKeyframes: structuredClone(clip.speedKeyframes) } : {}),
+    ...(clip.freezeFrames ? { freezeFrames: clip.freezeFrames.map((ff) => ({ ...ff, id: newId(), clipId: audioClipId })) } : {}),
+    ...(clip.pitchCorrection !== undefined ? { pitchCorrection: clip.pitchCorrection } : {}),
+    ...(clip.audioType ? { audioType: clip.audioType } : {}),
+    ...(clip.audioTrackIndex !== undefined ? { audioTrackIndex: clip.audioTrackIndex } : {}),
+    metadata: {
+      ...clip.metadata,
+      separatedFromClipId: id,
+      sourceMonitorComponent: 'audio',
+    },
+  }
+  draft.plan({
+    label: 'Detach audio',
+    delta: 0,
+    edits: [{
+      kind: 'media',
+      id: audioClipId,
+      trackId: audioTrackId,
+      index: audioTrack.clips.length,
+      before: null,
+      after: audioClip,
+    }],
+  })
+  await draft.action('audio/setVolume', { clipId: id, volume: 0 })
+  draft.replace(draft.project)
+  return {
+    clipId: id,
+    audioClipId,
+    audioTrackId,
+    startSec: clip.startTime,
+    durationSec: clip.duration,
+  }
+}
+
+export async function duplicateClip(draft: NativeDraft, operation: Fields) {
+  const item = requireItem(draft.project, operation.clipId)
+  if (item.kind !== 'media' && graphicInstanceOfClip(draft.project, item.id)) {
+    throw new ClipDomainError('graphic-member-readonly', 'Duplicate graphic instances as graphics or ungroup first.')
+  }
+  if (item.kind === 'sticker') invalid('Choose a media, text, shape, or svg clip')
+  const targetTrackId = operation.targetTrackId === undefined
+    ? item.trackId
+    : referenceId(operation.targetTrackId, 'targetTrackId')
+  const targetTrack = requireTrack(draft.project, targetTrackId)
+  if (item.kind === 'media') {
+    const media = draft.project.mediaLibrary.items.find(candidate => candidate.id === item.item.mediaId)
+    if (media && !mediaTrackAccepts(targetTrack, media)) invalid('Choose a compatible target track')
+  }
+  const newClipId = requireNewItemId(draft.project, operation.newClipId ?? operation.targetClipId)
+  const duration = item.item.duration
+  const explicitStart = seconds(operation, 'startSec', 'startTimeMs')
+  let startTime: number
+  if (explicitStart !== undefined) {
+    requirePlacement(draft.project, targetTrack.id, explicitStart, duration)
+    startTime = explicitStart
+  } else {
+    const sorted = [...getTrackItems(draft.project, targetTrack.id)].sort((a, b) => a.startTime - b.startTime)
+    let candidate = item.item.startTime + duration
+    for (const other of sorted) {
+      if (other.id === item.id && targetTrack.id === item.trackId) continue
+      if (other.startTime + other.duration <= candidate + EPS) continue
+      if (other.startTime >= candidate + duration - EPS) break
+      candidate = other.startTime + other.duration
+    }
+    requirePlacement(draft.project, targetTrack.id, candidate, duration)
+    startTime = candidate
+  }
+
+  const cloned = structuredClone(item.item) as typeof item.item & { id: string; trackId: string; startTime: number; keyframes?: unknown[] }
+  cloned.id = newClipId
+  cloned.trackId = targetTrack.id
+  cloned.startTime = startTime
+  if (Array.isArray(cloned.keyframes)) {
+    cloned.keyframes = cloned.keyframes.map((kf, idx) => ({ ...(kf as object), id: `${newClipId}-kf-${idx}` }))
+  }
+  if ('freezeFrames' in cloned && Array.isArray(cloned.freezeFrames)) {
+    cloned.freezeFrames = cloned.freezeFrames.map((ff, idx) => ({ ...(ff as object), id: `${newClipId}-ff-${idx}`, clipId: newClipId }))
+  }
+
+  if (item.kind === 'media') {
+    draft.plan({
+      label: 'Duplicate clip',
+      delta: 0,
+      edits: [{
+        kind: 'media',
+        id: newClipId,
+        trackId: targetTrack.id,
+        index: targetTrack.clips.length,
+        before: null,
+        after: cloned as Clip,
+      }],
+    })
+  } else {
+    await draft.action(`${item.kind}/create`, { clip: cloned })
+    draft.replace(draft.project)
+  }
+
+  return {
+    sourceClipId: item.id,
+    clipId: newClipId,
+    trackId: targetTrack.id,
+    startSec: startTime,
+    durationSec: duration,
+  }
+}
+
+export async function setSequence(draft: NativeDraft, operation: Fields) {
+  const aspectPreset = operation.aspectPreset === undefined ? undefined : text(operation.aspectPreset, 'aspectPreset', 16)
+  if (aspectPreset !== undefined && !Object.hasOwn(SEQUENCE_ASPECT_PRESETS, aspectPreset)) {
+    invalid('aspectPreset must be 16:9, 9:16, 1:1, 4:5, or 21:9')
+  }
+  const hasExplicitWidth = operation.width !== undefined
+  const hasExplicitHeight = operation.height !== undefined
+  if (aspectPreset !== undefined && (hasExplicitWidth || hasExplicitHeight)) {
+    invalid('Provide either aspectPreset or explicit width/height, not both')
+  }
+  const fpsRaw = operation.fps ?? operation.frameRate
+  const frameRate = fpsRaw === undefined ? undefined : number(fpsRaw, 'fps', 1, 120)
+  const bgModeRaw = operation.backgroundFillMode === undefined ? undefined : text(operation.backgroundFillMode, 'backgroundFillMode', 16)
+  if (bgModeRaw !== undefined && bgModeRaw !== 'color' && bgModeRaw !== 'blur') {
+    invalid('backgroundFillMode must be color or blur')
+  }
+  const backgroundColor = operation.backgroundColor === undefined ? undefined : cssColor(operation.backgroundColor, 'backgroundColor')
+  if (
+    aspectPreset === undefined && !hasExplicitWidth && !hasExplicitHeight
+    && frameRate === undefined && bgModeRaw === undefined && backgroundColor === undefined
+  ) {
+    invalid('Provide at least one sequence setting or background update')
+  }
+
+  const presetDims = aspectPreset
+    ? SEQUENCE_ASPECT_PRESETS[aspectPreset as keyof typeof SEQUENCE_ASPECT_PRESETS]
+    : undefined
+  const width = presetDims ? presetDims[0] : (hasExplicitWidth ? evenDimension(operation.width, 'width') : undefined)
+  const height = presetDims ? presetDims[1] : (hasExplicitHeight ? evenDimension(operation.height, 'height') : undefined)
+
+  if (width !== undefined || height !== undefined || frameRate !== undefined) {
+    await draft.action('project/updateSettings', {
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
+      ...(frameRate !== undefined ? { frameRate } : {}),
+    })
+  }
+  if (bgModeRaw !== undefined || backgroundColor !== undefined) {
+    const resolvedMode = bgModeRaw ?? draft.project.timeline.backgroundFillMode ?? (backgroundColor ? 'color' : undefined)
+    await draft.action('project/setCanvasBackground', {
+      ...(resolvedMode !== undefined ? { backgroundFillMode: resolvedMode } : {}),
+      ...(backgroundColor !== undefined
+        ? { layoutBackgroundColor: backgroundColor }
+        : draft.project.timeline.layoutBackgroundColor !== undefined
+          ? { layoutBackgroundColor: draft.project.timeline.layoutBackgroundColor }
+          : {}),
+    })
+  }
+  return {
+    width: draft.project.settings.width,
+    height: draft.project.settings.height,
+    fps: draft.project.settings.frameRate,
+    ...(draft.project.timeline.backgroundFillMode ? { backgroundFillMode: draft.project.timeline.backgroundFillMode } : {}),
+    ...(draft.project.timeline.layoutBackgroundColor ? { backgroundColor: draft.project.timeline.layoutBackgroundColor } : {}),
+  }
+}
+
+export async function setInOut(draft: NativeDraft, operation: Fields) {
+  const clear = boolean(operation.clear, 'clear') === true
+  if (clear) {
+    const { inOut: _oldInOut, ...restTimeline } = draft.project.timeline
+    draft.replace({ ...draft.project, timeline: restTimeline })
+    return { inOut: null, cleared: true }
+  }
+  const hasIn = operation.inSec !== undefined || operation.inMs !== undefined
+  const hasOut = operation.outSec !== undefined || operation.outMs !== undefined
+  if (!hasIn && !hasOut) {
+    invalid('Provide inSec, outSec, or clear: true')
+  }
+  const inSec = seconds(operation, 'inSec', 'inMs') ?? draft.project.timeline.inOut?.inSec ?? 0
+  const outSec = seconds(operation, 'outSec', 'outMs') ?? draft.project.timeline.inOut?.outSec
+  if (!Number.isFinite(inSec) || inSec < 0) invalid('inSec must be a non-negative finite number')
+  if (outSec === undefined || !Number.isFinite(outSec) || !(outSec > inSec + EPS)) {
+    invalid('outSec must be finite and greater than inSec')
+  }
+  const inOut = { inSec, outSec }
+  draft.replace({
+    ...draft.project,
+    timeline: { ...draft.project.timeline, inOut },
+  })
+  return { inOut, cleared: false }
 }

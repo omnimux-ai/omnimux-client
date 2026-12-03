@@ -1,3 +1,5 @@
+import { ClipDomainError } from '../../errors.js'
+import { validateExportRangeOptions } from '../../media/exportOptions.js'
 import { normalizeMediaHandle, sha256Digest } from '../../timeline/nativeProjectFields.js'
 import { uploadClipExport } from './export-transport.js'
 import { fetchMediaTransferBlob } from './host-media'
@@ -88,8 +90,24 @@ async function resolveMedia(op: Record<string, unknown>, run: Execution, binding
   return { file: new File([blob], filename, { type: blob.type }), source: { id: sourceId, version: sourceVersion } }
 }
 
-function exportSettings(args: Command['args'], width: number, height: number) {
-  const settings = typeof args.fps === 'number' ? { frameRate: args.fps } : {}
+function exportSettings(args: Command['args'], width: number, height: number, project: { timeline: { duration: number; inOut?: { inSec: number; outSec: number } } }) {
+  const settings: Record<string, unknown> = typeof args.fps === 'number' ? { frameRate: args.fps } : {}
+  let range: { startTime: number; endTime: number } | undefined
+  try {
+    range = validateExportRangeOptions({
+      rangeOnly: args.rangeOnly as boolean | undefined,
+      fromSec: args.fromSec as number | undefined,
+      toSec: args.toSec as number | undefined,
+      timelineInOut: project.timeline.inOut,
+      durationSec: project.timeline.duration,
+    })
+  } catch (error) {
+    if (error instanceof ClipDomainError) {
+      throw new LiveClipError(error.code, error.message)
+    }
+    throw error
+  }
+  if (range) settings.range = range
   if (typeof args.resolution !== 'string' || !Object.hasOwn(EXPORT_PRESETS, args.resolution)) return settings
   const [long, short] = EXPORT_PRESETS[args.resolution as keyof typeof EXPORT_PRESETS]
   const bounds = width >= height ? [long, short] : [short, long]
@@ -139,7 +157,7 @@ export async function runNativeCommand(command: Command, run: Execution) {
     }
     const project = useProjectStore.getState().getFullProject()
     const { width, height } = project.settings
-    return exportNativeProject({ project, settings: exportSettings(args, width, height) }, {
+    return exportNativeProject({ project, settings: exportSettings(args, width, height, project) }, {
       assertCurrent: run.assertCurrent,
       upload: blob => uploadClipExport({ exportJobId, projectId, uploadToken }, blob),
     })

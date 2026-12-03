@@ -202,7 +202,7 @@ superseded_by: null
 | 当前 Agent 行为 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
 | 列出保存工程与无法读取的条目 | `GET /omnimux-clip/api/projects` | `clip_list` | L1 | `Implemented` | 否 |
-| 查询内置与资产库可用图形模板、包装模板与文字动效预设 | `GET /omnimux-clip/api/templates` | `clip_templates` | L2 | `Implemented` | 否 |
+| 查询内置与资产库可用图形模板、包装模板、文字动效预设与内置调色风格（`kind: "look"`） | `GET /omnimux-clip/api/templates` | `clip_templates` | L2 | `Implemented` | 否 |
 | 列出、读取或校验资产库中的复刻配方 | `GET /omnimux-clip/api/recipes` / `GET /omnimux-clip/api/recipes/:assetId` / `POST /omnimux-clip/api/recipes/validate` | `clip_recipes` | L2 | `Implemented` | 否 |
 | 新建复刻配方，或凭 etag 更新已有配方 | `POST /omnimux-clip/api/recipes` / `PUT /omnimux-clip/api/recipes/:assetId` | `clip_recipe_save` | L1 | `Implemented` | 否（乐观锁 etag，不覆盖冲突） |
 | 从剪辑工程时间轴反向抽取并保存复刻配方 | 顶栏「存为配方」 / `POST /omnimux-clip/api/projects/:id/export-recipe` | `clip_recipe_export` | L1 | `Implemented` | 否（乐观锁 etag，支持 `dryRun` 预览） |
@@ -214,11 +214,11 @@ superseded_by: null
 | 创建保存的独立原生空工程 | 新建工程 / Host 工程 Store | `clip_create` | L1 | `Implemented` | 否 |
 | 优先读可见原生投影，亦可按工程 ID 查档 | 编辑器原生快照 / `GET /omnimux-clip/api/projects/:id` | `clip_get` | L1 | `Implemented` | 否 |
 | 诊断保存版本的黑场、重叠、素材缺失（含 Host 恢复归因）和越界 | Host 工程 Store / `POST /omnimux-clip/api/projects/:id/media/reconcile` | `clip_diagnostics` | L2 | `Implemented` | 否 |
-| 原子执行一批原生剪辑（含 `import_media` / `relink_media`、变速曲线 `set_speed_ramp`、裁剪构图与推镜变换 `set_transform`、图形与包装模板、关键帧/文字动画、词级动态字幕、台本气口裁切、标记点、音频闪避与节拍卡点），无活跃租约且已存盘时支持经 OpenReel 核心 `ActionExecutor` 无头直装 | OpenReel 原生时间轴 / 实时命令 / 无头 `projectStore` / `GET /omnimux-clip/api/media-transfer/:token` | `clip_edit` | L1 | `Implemented` | 删除非空轨或清空时间轴需 `confirmDestructive: true`；版本漂移重连需 `allowVersionUpdate: true` |
+| 原子执行一批原生剪辑（含 `import_media` / `relink_media`、调色与风格 `set_grade`、定格 `freeze_frame`、倒放 `reverse_clip`、音画分离 `detach_audio`、复制 `duplicate_clip`、纯色图层 `add_solid`、序列规格/出入点 `set_sequence` / `set_in_out`、轨道独奏与电平推子 `set_track_state`、淡入淡出与语音增强 `set_volume`、变速曲线 `set_speed_ramp`、裁剪构图与推镜变换 `set_transform`、图形与包装模板、关键帧/文字动画、词级动态字幕、台本气口裁切、标记点、音频闪避与节拍卡点），无活跃租约且已存盘时支持经 OpenReel 核心 `ActionExecutor` 无头直装 | OpenReel 原生时间轴 / 实时命令 / 无头 `projectStore` / `GET /omnimux-clip/api/media-transfer/:token` | `clip_edit` | L1 | `Implemented` | 删除非空轨或清空时间轴需 `confirmDestructive: true`；版本漂移重连需 `allowVersionUpdate: true` |
 | 打开明确指定的工程并等待可见租约 | 画布 Portal 或独立 Tab | `clip_open` | L1 | `Implemented` | 用户要求打开时调用 |
 | 控制播放头、播放和选段 | 编辑器播放控制 / 实时命令 | `clip_view` | L1 | `Implemented` | 否 |
 | 从预览读取并保存最多六帧真实合成 PNG（可选 `autoOpen: true` 自动打开未开启工程，默认 `false`） | 编辑器预览 / 实时命令 | `clip_snapshot` | L2 | `Implemented` | 否 |
-| 导出版本化 MP4（可选 `autoOpen: true` 自动打开未开启工程，默认 `false`；可选 `loudnessTargetLufs` / `truePeakLimitDbtp` 做 Host 两遍 FFmpeg 响度标准化），分别回报成片落盘与画布提交 | WebCodecs / Host 流式上传 / Host 两遍 `loudnorm` / Workflow 版本提交 | `clip_export` | L1 | `Implemented` | 用户明确要求导出并传 `confirm: true` |
+| 导出版本化 MP4（可选 `autoOpen: true` 自动打开未开启工程，默认 `false`；可选无损多画幅智能裁切 `aspectShape` + `reframe`、`rangeOnly` / `fromSec` / `toSec` 区间导出，以及 `loudnessTargetLufs` / `truePeakLimitDbtp` 做 Host 两遍 FFmpeg 响度标准化），分别回报成片落盘与画布提交 | WebCodecs / Host 流式上传 / Host FFmpeg 裁切与两遍 `loudnorm` / Workflow 版本提交 | `clip_export` | L1 | `Implemented` | 用户明确要求导出并传 `confirm: true` |
 | 播放指针拖拽 (Scrubbing) | 播放控制器 | — | UI-Only | `UI-Only` | 豁免（手工拖动） |
 
 查询和操作都保持当前画布工作面，显式导航用 `clip_open`。未物化节点报告 `project-not-materialized`。按 `AMBIGUOUS_TARGET` 的候选定位，可用 `windowInstanceId` 消歧。同窗保活画布的候选标记 `visible: false`。无认证窗口报告 `EDITOR_OFFLINE`，入口不可见或预览尚未就绪按实际状态返回 `EDITOR_NOT_VISIBLE` 或 `PREVIEW_NOT_READY`。实时 `clip_get` 提供 `revision` 和 `revisionEpoch`，供同目标的 `clip_edit` 或指定版本的 `clip_export` 作为 `baseRevision` 和 `baseRevisionEpoch`。世代变更后，旧规划返回 `REVISION_CONFLICT`，可用原 `requestId` 查已执行请求。画布手工导出和 `clip_export` 共用 Host 的导出世代和任务号，文件落盘与画布回写各有独立状态。[错误与工具参数](clip-live-control.md#租约命令与失败)

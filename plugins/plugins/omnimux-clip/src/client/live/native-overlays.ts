@@ -1,4 +1,7 @@
 import { FILTER_PRESETS } from '../openreel/core/video/filter-presets'
+import { DEFAULT_HSL, DEFAULT_TONE, DEFAULT_VIGNETTE, isNeutralColorGrading } from '../openreel/core/video/color-grading-defaults'
+import type { ClipColorGrading } from '../openreel/core/video/color-grading-engine'
+import { DEFAULT_SHAPE_STYLE, type ShapeClip } from '../openreel/core/graphics/types'
 import { getTimelineItemCapabilities } from '../openreel/core/timeline/timeline-items'
 import { graphicInstanceOfClip } from '../openreel/core/graphic-templates/instances'
 import { createDefaultAnimation, TEXT_ANIMATION_PRESETS } from '../openreel/core/text/text-animation-presets'
@@ -9,8 +12,8 @@ import { SUBTITLE_STYLE_PRESETS } from '../openreel/core/text/subtitle-engine'
 import type { TextAnimation, TextAnimationPreset, TextStyle } from '../openreel/core/text/types'
 import { filterPresetEffectsForPreview } from '../openreel/web/services/filter-preset-application'
 import { ClipDomainError } from '../../errors.js'
-import { fields, invalid, number, onlyKeys, seconds, text, type Fields } from './native-input'
-import { addTrack, requireItem, requireNewItemId, requirePlacement, requireTrack, type NativeDraft } from './native-timeline'
+import { cssColor, fields, invalid, number, onlyKeys, seconds, text, type Fields } from './native-input'
+import { addTrack, findFreeTrackId, requireItem, requireNewItemId, requirePlacement, requireTrack, type NativeDraft } from './native-timeline'
 
 const styleKeys = [
   'fontSize', 'fontFamily', 'fontWeight', 'color', 'strokeColor', 'strokeWidth', 'backgroundColor', 'textAlign',
@@ -30,9 +33,7 @@ const captionOnlyKeys = [
 ] as const
 
 export function normalizeColor(value: unknown, key: string): string {
-  const cssColor = text(value, key, 80)
-  if (!/^(?:#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?)\([\d.%, +/\-]+\))$/i.test(cssColor)) invalid(`${key} must be a CSS color`)
-  return cssColor
+  return cssColor(value, key)
 }
 
 function parseFontFamily(value: unknown): string {
@@ -227,6 +228,39 @@ function pair(value: unknown, property: string, min: number, max: number): { x: 
   return { x: number(options.x, `${property}.x`, min, max), y: number(options.y, `${property}.y`, min, max) }
 }
 
+async function applyFilterPresetEffects(
+  draft: NativeDraft,
+  clip: { id: string; effects: Effect[] },
+  filterIdValue: unknown,
+  strength: unknown,
+  intensityValue: unknown,
+) {
+  const current = clip.effects.find(effect => effect.metadata?.filterPreset)?.metadata?.filterPreset
+  if (filterIdValue === 'none') {
+    const kept = clip.effects.filter(effect => !effect.metadata?.filterPreset)
+    await draft.action('effect/setStack', { clipId: clip.id, effects: kept })
+    return { presetId: 'none' }
+  }
+  const resolvedId = filterIdValue ?? current?.presetId
+  const preset = FILTER_PRESETS.find(candidate => candidate.id === resolvedId)
+  if (!preset) invalid('Choose a built-in OpenReel filter preset')
+  const intensity = strength !== undefined ? number(strength, 'filter strength', 0, 1) * 100
+    : intensityValue === undefined ? 100 : number(intensityValue, 'filter intensity', 0, 100)
+  const applicationId = current?.applicationId ?? crypto.randomUUID()
+  const group = filterPresetEffectsForPreview(preset, intensity).map((effect, index): Effect => ({
+    ...effect,
+    id: clip.effects.find(old => old.metadata?.filterPreset?.applicationId === applicationId && old.type === effect.type
+      && old.metadata.filterPreset.index === index)?.id ?? crypto.randomUUID(),
+    enabled: true,
+    metadata: { filterPreset: { presetId: preset.id, applicationId, index } },
+  }))
+  const first = clip.effects.findIndex(effect => effect.metadata?.filterPreset?.applicationId === applicationId)
+  const effects = clip.effects.filter(effect => effect.metadata?.filterPreset?.applicationId !== applicationId)
+  effects.splice(first < 0 ? effects.length : first, 0, ...group)
+  await draft.action('effect/setStack', { clipId: clip.id, effects })
+  return { presetId: preset.id, intensity }
+}
+
 export async function setClipEffect(draft: NativeDraft, operation: Fields) {
   const item = requireItem(draft.project, operation.clipId)
   if (item.kind !== 'media' || !getTimelineItemCapabilities(item).visual) invalid('Choose a visual media clip')
@@ -249,25 +283,7 @@ export async function setClipEffect(draft: NativeDraft, operation: Fields) {
   const hasTransform = ['opacity', 'rotation', 'scale', 'position'].some(key => options[key] !== undefined)
   if (!hasFilter && !hasTransform) invalid('Provide a static transform or filter parameter')
   if (hasTransform) await draft.action('transform/update', { clipId: item.id, transform })
-  if (hasFilter) {
-    const current = item.item.effects.find(effect => effect.metadata?.filterPreset)?.metadata?.filterPreset
-    const preset = FILTER_PRESETS.find(preset => preset.id === (filterId ?? current?.presetId))
-    if (!preset) invalid('Choose a built-in OpenReel filter preset')
-    const intensity = strength !== undefined ? number(strength, 'filter strength', 0, 1) * 100
-      : intensityValue === undefined ? 100 : number(intensityValue, 'filter intensity', 0, 100)
-    const applicationId = current?.applicationId ?? crypto.randomUUID()
-    const group = filterPresetEffectsForPreview(preset, intensity).map((effect, index): Effect => ({
-      ...effect,
-      id: item.item.effects.find(old => old.metadata?.filterPreset?.applicationId === applicationId && old.type === effect.type
-        && old.metadata.filterPreset.index === index)?.id ?? crypto.randomUUID(),
-      enabled: true,
-      metadata: { filterPreset: { presetId: preset.id, applicationId, index } },
-    }))
-    const first = item.item.effects.findIndex(effect => effect.metadata?.filterPreset?.applicationId === applicationId)
-    const effects = item.item.effects.filter(effect => effect.metadata?.filterPreset?.applicationId !== applicationId)
-    effects.splice(first < 0 ? effects.length : first, 0, ...group)
-    await draft.action('effect/setStack', { clipId: item.id, effects })
-  }
+  if (hasFilter) await applyFilterPresetEffects(draft, item.item, filterId, strength, intensityValue)
   return { clipId: item.id }
 }
 
@@ -636,4 +652,142 @@ export async function setTextAnimation(draft: NativeDraft, operation: Fields) {
 
   await draft.action('text/update', { clipId: item.id, updates: { animation } })
   return { clipId: item.id, preset }
+}
+
+const GRADE_TONE_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'] as const
+
+export async function setGrade(draft: NativeDraft, operation: Fields) {
+  const item = requireItem(draft.project, operation.clipId)
+  if (item.kind !== 'media' || !getTimelineItemCapabilities(item).visual) {
+    invalid('Choose a visual media clip')
+  }
+  const reset = operation.reset === true
+  if (operation.reset !== undefined && typeof operation.reset !== 'boolean') {
+    invalid('reset must be a boolean')
+  }
+  const rawLookId = operation.lookId ?? operation.presetId
+  const lookId = rawLookId === undefined ? undefined : text(rawLookId, 'lookId', 128)
+  const hasTone = GRADE_TONE_KEYS.some((key) => operation[key] !== undefined)
+  const hasBalance = operation.temperature !== undefined || operation.tint !== undefined
+  const hasSaturation = operation.saturation !== undefined
+  const hasVignette = operation.vignette !== undefined
+  const hasGradeParam = hasTone || hasBalance || hasSaturation || hasVignette
+  const hasLookIntensity = operation.intensity !== undefined || operation.filterIntensity !== undefined || operation.strength !== undefined
+  if (!reset && lookId === undefined && !hasGradeParam && !hasLookIntensity) {
+    invalid('Provide reset, lookId, or at least one color grading adjustment')
+  }
+
+  let appliedLookId: string | undefined
+  if (lookId !== undefined || hasLookIntensity) {
+    const res = await applyFilterPresetEffects(draft, item.item, lookId, operation.strength, operation.intensity ?? operation.filterIntensity)
+    appliedLookId = res.presetId === 'none' ? undefined : res.presetId
+  } else if (reset) {
+    const kept = item.item.effects.filter((effect) => !effect.metadata?.filterPreset)
+    if (kept.length !== item.item.effects.length) {
+      await draft.action('effect/setStack', { clipId: item.id, effects: kept })
+    }
+  }
+
+  let nextGrading: ClipColorGrading = reset ? {} : structuredClone(item.item.colorGrading ?? {})
+  if (hasTone) {
+    const nextTone = { ...DEFAULT_TONE, ...nextGrading.tone }
+    for (const key of GRADE_TONE_KEYS) {
+      if (operation[key] !== undefined) {
+        nextTone[key] = number(operation[key], key, -1, 1)
+      }
+    }
+    nextGrading = { ...nextGrading, tone: nextTone }
+  }
+  if (hasBalance) {
+    nextGrading = {
+      ...nextGrading,
+      ...(operation.temperature !== undefined ? { temperature: number(operation.temperature, 'temperature', -100, 100) } : {}),
+      ...(operation.tint !== undefined ? { tint: number(operation.tint, 'tint', -100, 100) } : {}),
+    }
+  }
+  if (hasSaturation) {
+    const sat = number(operation.saturation, 'saturation', -1, 1)
+    const baseHsl = nextGrading.hsl ?? DEFAULT_HSL
+    nextGrading = {
+      ...nextGrading,
+      hsl: { ...baseHsl, saturation: Array(8).fill(sat) },
+    }
+  }
+  if (hasVignette) {
+    const vignette = number(operation.vignette, 'vignette', -1, 1)
+    nextGrading = {
+      ...nextGrading,
+      vignette: { ...DEFAULT_VIGNETTE, ...nextGrading.vignette, amount: vignette },
+    }
+  }
+
+  const shouldUpdateGrading = reset || hasGradeParam
+  const finalGrading = isNeutralColorGrading(nextGrading) ? undefined : nextGrading
+  if (shouldUpdateGrading) {
+    await draft.action('clip/setColorGrading', { clipId: item.id, colorGrading: finalGrading })
+  }
+
+  return {
+    clipId: item.id,
+    reset,
+    ...(appliedLookId ? { lookId: appliedLookId } : {}),
+    hasColorGrading: finalGrading !== undefined,
+  }
+}
+
+export async function addSolid(draft: NativeDraft, operation: Fields) {
+  const { project } = draft
+  const color = normalizeColor(operation.color ?? '#000000', 'color')
+  const opacity = operation.opacity === undefined ? 1 : number(operation.opacity, 'opacity', 0, 1)
+  const startTime = seconds(operation, 'startSec', 'startTimeMs') ?? 0
+  const endTime = seconds(operation, 'endSec', 'endTimeMs')
+  const explicitDuration = seconds(operation, 'durationSec', 'durationMs')
+  const duration = endTime !== undefined ? endTime - startTime : (explicitDuration ?? 3)
+  if (!Number.isFinite(duration) || duration <= 0) invalid('Duration must be positive')
+  if (endTime !== undefined && explicitDuration !== undefined && Math.abs(duration - explicitDuration) > 1e-7) {
+    invalid('Duration must match the solid interval')
+  }
+  const clipId = requireNewItemId(project, operation.clipId)
+  const trackId = operation.trackId
+    ?? findFreeTrackId(project, 'graphics', startTime, duration)
+    ?? (await addTrack(draft, { trackType: 'graphics' })).trackId
+  const track = requireTrack(draft.project, trackId)
+  requirePlacement(draft.project, track.id, startTime, duration)
+
+  const width = draft.project.settings.width || 1920
+  const height = draft.project.settings.height || 1080
+  const shapeSize = Math.max(1, Math.min(width, height) * 0.15)
+  const name = operation.name === undefined ? undefined : text(operation.name, 'name', 120)
+  const clip: ShapeClip = {
+    id: clipId,
+    trackId: track.id,
+    type: 'shape',
+    shapeType: 'rectangle',
+    startTime,
+    duration,
+    style: {
+      ...DEFAULT_SHAPE_STYLE,
+      fill: { type: 'solid', color, opacity: 1 },
+      stroke: { color: '#000000', width: 0, opacity: 0 },
+    },
+    transform: {
+      position: { x: 0.5, y: 0.5 },
+      scale: { x: width / shapeSize, y: height / shapeSize },
+      rotation: 0,
+      anchor: { x: 0.5, y: 0.5 },
+      opacity,
+    },
+    keyframes: [],
+    ...(name ? { metadata: { solidName: name } } : {}),
+  }
+  await draft.action('shape/create', { clip })
+  draft.replace(draft.project)
+  return {
+    clipId,
+    trackId: track.id,
+    color,
+    startSec: startTime,
+    durationSec: duration,
+    opacity,
+  }
 }

@@ -43,6 +43,12 @@ export function referenceId(value: unknown, name: string): string {
   return value
 }
 
+export function cssColor(value: unknown, key: string): string {
+  const color = text(value, key, 80)
+  if (!/^(?:#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?)\([\d.%, +/\-]+\))$/i.test(color)) invalid(`${key} must be a CSS color`)
+  return color
+}
+
 export function onlyKeys(input: Fields, allowed: readonly string[], name: string): void {
   if (Object.keys(input).some(key => !allowed.includes(key))) invalid(`${name} contains an unsupported field`)
 }

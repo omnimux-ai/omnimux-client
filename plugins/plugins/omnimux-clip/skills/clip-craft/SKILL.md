@@ -44,14 +44,19 @@ description: "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间�
 - **台本分析与气口精剪**：先用 `clip_analyze(mode: "transcript")` 读出分句、`pauses` 停顿与 `fillers` 口癖区间（或用 `query` 搜索关键词），再用 `cut_transcript_ranges`（`pauses` / `fillers` / `ranges`）连同画面、音频、Marker 与词级字幕整体一步涟漪裁切；无台本时的单纯轨间空隙用 `cut_silences`。
 - **端侧素材索引与跨模态检索**：需要对长素材自动发现切点、曝光与运动强度，或用中英文关键词查找工程内特定镜头/字幕时，先对关键素材调用 `clip_analyze(mode: "media_index")` 生成按 SHA-256 缓存的本地索引，再调用 `clip_analyze(mode: "search", projectId, query)` 联合检索字幕台本、视觉笔记（`clip_note_media`）与素材索引并定位对应时间轴片段。
 - **节拍分析、高光与音乐卡点**：需卡点或抽高光时，先用 `clip_analyze(mode: "beats")` 读取真实 `bpm`、`beats[]` 与 `downbeats[]`，或 `clip_analyze(mode: "highlights")` 抽取高能量口播片段。拿到真实节拍点后，用 `set_marker` 标出关键卡点/章节，再通过 `sync_clips_to_beats`（推荐 `cut-to-beats` 截长对齐或 `preserve-duration` 重排起点）完成音画对齐。切勿猜测或编造 `bpm` 与节拍时间戳。
-- **人声闪避**：背景音乐与人声并存时，先用 `set_audio_ducking` 将人声片段标为 `audioType: "dialogue"`、将音乐片段标为 `audioType: "music"` 并开启实时闪避（`enabled: true`, `amountDb`, `attackMs`, `releaseMs`, `holdMs`）。
-- **变速曲线、构图重构图与响度交付**：节奏变速使用 `set_speed_ramp`（2–20 个递增关键帧，支持单调缓动曲线如 `linear`/`ease-in`/`ease-out`/`ease-in-out`/`easeInQuad` 等及 `pitchCorrection`，取消曲线传 `clear: true`）；重拍构图、归一化裁剪、`fitMode`（`contain`/`cover`/`stretch`/`none`）或推镜动效（Ken Burns / pan-zoom 关键帧）使用 `set_transform`（清除裁剪传 `clearCrop: true`，复原默认传 `reset: true`）；用户要求成片导出时按交付场景传 `clip_export` 的 `loudnessTargetLufs`（短视频/口播推荐 `-14`，播客推荐 `-16`）与可选 `truePeakLimitDbtp`（默认 `-1.5`）在 Host 落盘前做两遍 `loudnorm`。
-- **切片与导入边界**：从指定秒数切开用 `split_clip`（距两端 ≥0.08 秒）；保留所需片段用 `trim_clip` 或 `remove_range`。媒体导入用 `import_media`（`path` / `libraryAssetId` / `canvasNodeId` / `projectAssetId`）；转场克制（交叉溶解 ≤400ms，黑场 ≤600ms）。
+- **人声闪避、淡入淡出与轨道增益**：背景音乐与人声并存时，先用 `set_audio_ducking` 将人声标为 `dialogue`、音乐标为 `music` 并开启实时闪避；音频首尾与接点短淡用 `set_volume(fadeInSec, fadeOutSec)` 防爆音，口播降噪除杂开启 `voiceIsolation: true`，多轨对比排查和总线平衡使用 `set_track_state(solo, gainDb)`。
+- **克制精剪、调色与多画幅交付**：
+  - 默认用**硬切与 2–6 帧 J/L-cut** 建立节奏，不堆砌转场，只在章节/时空切换或用户明确要求时加短转场（≤0.4s）。
+  - 调色与 Look 预设通过 `clip_templates(kind: "look")` 查出后经 `set_grade` 适度微调，同一工程最多选一种核心 Look，确保同一场景曝光、色温与肤色连贯，避免重度滤镜叠加过曝。
+  - 仅在强调关键停顿、定格标题底版或画幅倒放转场时克制使用 `freeze_frame`、`reverse_clip` 与 `add_solid`，用完在可见编辑器抽帧检查遮挡。
+  - 修改画布比例/帧率/背景用 `set_sequence`；设定试看/局部导出区间用 `set_in_out`；需不改动原工程横屏结构而派生竖屏/方屏交付时，在 `clip_export` 传 `aspectShape`（`9:16` / `1:1` / `4:5`）与归一化焦点 `reframe`（`{ x, y }`），导出指定片段传 `rangeOnly: true`（或 `fromSec` / `toSec`），并按场景配 `loudnessTargetLufs`（口播推荐 `-14`，播客推荐 `-16`）与 `truePeakLimitDbtp`。
+- **变速、重构图、定格与拆分边界**：变速曲线用 `set_speed_ramp`；构图/裁剪/推镜用 `set_transform`；音画独立剪辑用 `detach_audio`；复制同款设置镜头或标题层用 `duplicate_clip`；切片用 `split_clip`（距两端 ≥0.08 秒），裁剪用 `trim_clip` / `remove_range`。
 
 ## 禁止
 
+- 在节奏清晰时强加花哨转场、无依据重度滤镜或过多同频文字遮挡主体。
 - 一次 `clip_edit` 里塞互斥操作（先删再 trim 同一 clip、先 move 到重叠位再指望 diagnostics 救）。
 - 用 `clip_view` 当查询；查询走 `clip_get`。
 - 在 diagnostics 仍有 `media_missing` 时宣称「可以导出」。
-- 把 FFmpeg / `omnimux-video` 当多轨合成引擎。成片由本插件 WebCodecs 导出。
+- 把 FFmpeg / `omnimux-video` 当多轨合成引擎。成片由本插件 WebCodecs 导出（仅 Host 后处理做无损裁切与响度标准）。
 - 发明工具名或秒/毫秒混用却不换算。

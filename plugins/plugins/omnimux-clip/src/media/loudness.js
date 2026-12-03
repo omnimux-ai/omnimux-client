@@ -73,9 +73,23 @@ function finiteStat(stats, key) {
   return Number.isFinite(num) ? num : Number.NaN
 }
 
-export async function normalizeMp4Loudness({
+export function buildLoudnormPass2Filter({ targetLufs, truePeakLimitDbtp, stats }) {
+  return [
+    `loudnorm=I=${targetLufs}`,
+    `TP=${truePeakLimitDbtp}`,
+    'LRA=11',
+    `measured_I=${stats.inputI}`,
+    `measured_TP=${stats.inputTp}`,
+    `measured_LRA=${stats.inputLra}`,
+    `measured_thresh=${stats.inputThresh}`,
+    `offset=${stats.targetOffset}`,
+    'linear=true',
+    'print_format=summary',
+  ].join(':')
+}
+
+export async function measureMp4Loudness({
   inputPath,
-  outputPath,
   targetLufs,
   truePeakLimitDbtp = DEFAULT_TRUE_PEAK_DBTP,
   signal,
@@ -117,16 +131,16 @@ export async function normalizeMp4Loudness({
     errorCodes: LOUDNESS_FFMPEG_ERRORS,
   })
 
-  const stats = parseLoudnormJson(pass1.stderr)
-  if (!stats) {
+  const parsed = parseLoudnormJson(pass1.stderr)
+  if (!parsed) {
     throw new ClipDomainError('export-loudness-failed', 'FFmpeg loudnorm pass 1 did not emit loudness measurement JSON.')
   }
 
-  const inputI = finiteStat(stats, 'input_i')
-  const inputTp = finiteStat(stats, 'input_tp')
-  const inputLra = finiteStat(stats, 'input_lra')
-  const inputThresh = finiteStat(stats, 'input_thresh')
-  const targetOffset = finiteStat(stats, 'target_offset')
+  const inputI = finiteStat(parsed, 'input_i')
+  const inputTp = finiteStat(parsed, 'input_tp')
+  const inputLra = finiteStat(parsed, 'input_lra')
+  const inputThresh = finiteStat(parsed, 'input_thresh')
+  const targetOffset = finiteStat(parsed, 'target_offset')
   if (
     inputI === Number.NEGATIVE_INFINITY
     || inputI <= -99
@@ -139,8 +153,35 @@ export async function normalizeMp4Loudness({
     throw new ClipDomainError('export-loudness-failed', 'FFmpeg loudnorm pass 1 returned non-finite loudness metrics.')
   }
 
+  return {
+    usable,
+    probe,
+    targetLufs,
+    truePeakLimitDbtp,
+    stats: { inputI, inputTp, inputLra, inputThresh, targetOffset },
+  }
+}
+
+export async function normalizeMp4Loudness({
+  inputPath,
+  outputPath,
+  targetLufs,
+  truePeakLimitDbtp = DEFAULT_TRUE_PEAK_DBTP,
+  signal,
+  bin,
+  runChild,
+}) {
+  const measured = await measureMp4Loudness({
+    inputPath,
+    targetLufs,
+    truePeakLimitDbtp,
+    signal,
+    bin,
+    runChild,
+  })
+
   await runControlled({
-    cmd: usable.ffmpeg,
+    cmd: measured.usable.ffmpeg,
     args: [
       '-hide_banner',
       '-loglevel', 'error',
@@ -150,18 +191,7 @@ export async function normalizeMp4Loudness({
       '-c:v', 'copy',
       '-c:a', 'aac',
       '-b:a', '192k',
-      '-af', [
-        `loudnorm=I=${targetLufs}`,
-        `TP=${truePeakLimitDbtp}`,
-        'LRA=11',
-        `measured_I=${inputI}`,
-        `measured_TP=${inputTp}`,
-        `measured_LRA=${inputLra}`,
-        `measured_thresh=${inputThresh}`,
-        `offset=${targetOffset}`,
-        'linear=true',
-        'print_format=summary',
-      ].join(':'),
+      '-af', buildLoudnormPass2Filter(measured),
       '-movflags', '+faststart',
       outputPath,
     ],
@@ -172,10 +202,10 @@ export async function normalizeMp4Loudness({
   })
 
   return {
-    targetLufs,
-    truePeakLimitDbtp,
-    measuredInputLufs: inputI,
-    measuredInputTruePeakDbtp: inputTp,
+    targetLufs: measured.targetLufs,
+    truePeakLimitDbtp: measured.truePeakLimitDbtp,
+    measuredInputLufs: measured.stats.inputI,
+    measuredInputTruePeakDbtp: measured.stats.inputTp,
     applied: true,
   }
 }

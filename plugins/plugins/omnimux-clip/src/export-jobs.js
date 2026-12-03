@@ -4,7 +4,8 @@ import { open } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { isCanvasClipBinding } from './client/clip-events.js'
 import { ClipDomainError, isClipRevision, isClipToken } from './errors.js'
-import { normalizeMp4Loudness, validateLoudnessOptions } from './media/loudness.js'
+import { postProcessExportMp4, validateExportRangeRequest, validateExportReframeOptions } from './media/exportPostProcess.js'
+import { validateLoudnessOptions } from './media/loudness.js'
 import { assertProjectId } from './paths.js'
 
 const UPLOAD_TTL_MS = 30 * 60 * 1_000
@@ -250,6 +251,11 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
     manualWindowId,
     loudnessTargetLufs,
     truePeakLimitDbtp,
+    aspectShape,
+    reframe,
+    rangeOnly,
+    fromSec,
+    toSec,
   }) {
     assertProjectId(projectId)
     if (!isClipToken(requestId) || !isClipRevision(projectRevision)
@@ -260,6 +266,8 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
       throw ClipDomainError.invalidJson('invalid export request identity or project revision')
     }
     const loudness = validateLoudnessOptions({ loudnessTargetLufs, truePeakLimitDbtp })
+    const reframeSpec = validateExportReframeOptions({ aspectShape, reframe })
+    const rangeRequest = validateExportRangeRequest({ rangeOnly, fromSec, toSec })
     binding = bindingFor(binding, projectId)
     // The Host owns allocation. Read and atomically replace the index in the
     // same synchronous section so duplicate dispatches also share the original ID.
@@ -270,7 +278,9 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
         || (existing.revisionEpoch ?? 0) !== (revisionEpoch ?? 0)
         || existing.binding?.workspaceId !== binding?.workspaceId || existing.binding?.nodeId !== binding?.nodeId
         || (existing.loudness?.targetLufs ?? null) !== (loudness?.targetLufs ?? null)
-        || (existing.loudness?.truePeakLimitDbtp ?? null) !== (loudness?.truePeakLimitDbtp ?? null)) {
+        || (existing.loudness?.truePeakLimitDbtp ?? null) !== (loudness?.truePeakLimitDbtp ?? null)
+        || JSON.stringify(existing.reframe ?? null) !== JSON.stringify(reframeSpec ?? null)
+        || JSON.stringify(existing.rangeRequest ?? null) !== JSON.stringify(rangeRequest ?? null)) {
         throw new ClipDomainError('export-request-mismatch', 'This request already identifies a different export.')
       }
       return receipt(existing)
@@ -285,6 +295,8 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
       ...(binding ? { binding } : {}),
       ...(manualWindowId ? { manualWindowId } : {}),
       ...(loudness ? { loudness } : {}),
+      ...(reframeSpec ? { reframe: reframeSpec } : {}),
+      ...(rangeRequest ? { rangeRequest } : {}),
       uploadDigest: uploadDigest(uploadToken), uploadExpiresAt: Date.now() + UPLOAD_TTL_MS,
     }
     writeJson(indexPath, [...jobs, job])
@@ -356,7 +368,7 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
     return receipt(job)
   }
 
-  function persistFile(job, source, stat, media, sha256, loudnessOutput) {
+  function persistFile(job, source, stat, media, sha256, postResult) {
     const { exportJobId, projectId } = job
     // This check and the durable rename form the cancellation boundary. No
     // asynchronous work may be added between them and the canvas commit call.
@@ -373,7 +385,9 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
         videoPath: join(finalDir, 'video.mp4'),
         revision: `${stat.mtimeMs}:${stat.size}`,
         ...(sha256 ? { sha256 } : {}),
-        ...(loudnessOutput ? { loudness: loudnessOutput } : {}),
+        ...(postResult?.loudness ? { loudness: postResult.loudness } : {}),
+        ...(postResult?.reframe ? { reframe: postResult.reframe } : {}),
+        ...(job.rangeRequest ? { range: job.rangeRequest } : {}),
         ...media,
       }
       writeJson(join(stage, 'file.json'), { bytes: stat.size, output, superseded })
@@ -442,38 +456,38 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
         await file.close()
       }
       let finalSource = source
-      let normalizedTemp
-      let loudnessOutput
+      let processedTemp
+      let postResult
       try {
-        if (job.loudness) {
+        if (job.reframe || job.loudness) {
           assertNotCancelled(job)
-          normalizedTemp = join(tmpDir, `loudnorm-${job.exportJobId}-${randomUUID()}.mp4`)
-          loudnessOutput = await normalizeMp4Loudness({
+          processedTemp = join(tmpDir, `post-${job.exportJobId}-${randomUUID()}.mp4`)
+          postResult = await postProcessExportMp4({
             inputPath: source,
-            outputPath: normalizedTemp,
-            targetLufs: job.loudness.targetLufs,
-            truePeakLimitDbtp: job.loudness.truePeakLimitDbtp,
+            outputPath: processedTemp,
+            reframe: job.reframe,
+            loudness: job.loudness,
             bin: mediaFfmpeg?.bin,
             runChild: mediaFfmpeg?.runChild,
           })
-          const normFile = await open(normalizedTemp, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+          const processedFile = await open(processedTemp, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
           try {
-            stat = await normFile.stat()
+            stat = await processedFile.stat()
             if (!stat.isFile()) throw invalidMp4()
-            media = await probeMp4(normFile, stat.size)
-            sha256 = await hashOpenFile(normFile, stat.size)
+            media = await probeMp4(processedFile, stat.size)
+            sha256 = await hashOpenFile(processedFile, stat.size)
           } finally {
-            await normFile.close()
+            await processedFile.close()
           }
-          finalSource = normalizedTemp
+          finalSource = processedTemp
         }
         return await serializeProjectWrite(join(root, projectId), async () => {
-          persistFile(job, finalSource, stat, media, sha256, loudnessOutput)
-          if (normalizedTemp) rmSync(source, { force: true })
+          persistFile(job, finalSource, stat, media, sha256, postResult)
+          if (processedTemp) rmSync(source, { force: true })
           return commitCanvas(job)
         })
       } finally {
-        if (normalizedTemp) rmSync(normalizedTemp, { force: true })
+        if (processedTemp) rmSync(processedTemp, { force: true })
       }
     } catch (error) {
       assertNotCancelled(job)
@@ -481,6 +495,8 @@ export function createExportJobs({ paths, getWorkflowClip, mediaFfmpeg }) {
         error.code === 'invalid-export-media'
         || error.code === 'export-ffmpeg-missing'
         || error.code.startsWith('export-loudness-')
+        || error.code.startsWith('export-reframe-')
+        || error.code.startsWith('export-range-')
       )) {
         writeJson(failedPath(job.exportJobId), { code: error.code, message: error.message })
       }

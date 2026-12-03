@@ -362,3 +362,83 @@ test('upload with loudnessTargetLufs runs two-pass loudnorm, updates sha256, and
   assert.equal(noAudioJobs.get(noAudioJob.exportJobId).status, 'upload-failed')
   assert.equal(noAudioJobs.get(noAudioJob.exportJobId).error.code, 'export-loudness-no-audio')
 })
+
+test('upload supports aspectShape focal reframe, combined reframe + loudnorm, range receipts, and error surfacing (#630)', async (t) => {
+  const h = setup(t)
+  const fake = createFakeMediaFfmpeg({
+    loudnessStats: {
+      input_i: '-22.00',
+      input_tp: '-4.00',
+      input_lra: '3.20',
+      input_thresh: '-32.00',
+      target_offset: '0.50',
+    },
+  })
+  const jobs = h.open({ mediaFfmpeg: { bin: fake.bin, runChild: fake.runChild } })
+  const job = jobs.begin({
+    requestId: 'reframe-job-1',
+    projectId: 'proj_reframe',
+    projectRevision: 1,
+    aspectShape: '9:16',
+    reframe: { x: 0.15, y: 0.5 },
+    rangeOnly: true,
+    fromSec: 1,
+    toSec: 4,
+    loudnessTargetLufs: -14,
+  })
+  assert.throws(
+    () => jobs.begin({
+      requestId: 'reframe-job-1',
+      projectId: 'proj_reframe',
+      projectRevision: 1,
+      aspectShape: '1:1',
+    }),
+    { code: 'export-request-mismatch' },
+  )
+
+  const staged = h.temp('reframe-input')
+  const receipt = await jobs.upload({
+    exportJobId: job.exportJobId,
+    uploadToken: job.uploadToken,
+    projectId: job.projectId,
+    tempPath: staged,
+  })
+  assert.equal(receipt.status, 'file-saved')
+  assert.deepEqual(receipt.output.range, { mode: 'explicit', startTime: 1, endTime: 4 })
+  assert.deepEqual(receipt.output.reframe, {
+    aspectShape: '9:16',
+    x: 0.15,
+    y: 0.5,
+    cropW: 202,
+    cropH: 360,
+    cropX: 0,
+    cropY: 0,
+    outputWidth: 360,
+    outputHeight: 640,
+  })
+  assert.equal(receipt.output.loudness?.applied, true)
+
+  const failJobs = h.open({
+    mediaFfmpeg: {
+      bin: { ffmpeg: '', ffprobe: '', missing: true },
+      runChild: fake.runChild,
+    },
+  })
+  const failJob = failJobs.begin({
+    requestId: 'reframe-job-missing-ffmpeg',
+    projectId: 'proj_reframe',
+    projectRevision: 2,
+    aspectShape: '1:1',
+  })
+  await assert.rejects(
+    () => failJobs.upload({
+      exportJobId: failJob.exportJobId,
+      uploadToken: failJob.uploadToken,
+      projectId: failJob.projectId,
+      tempPath: h.temp('reframe-fail'),
+    }),
+    { code: 'export-ffmpeg-missing' },
+  )
+  assert.equal(failJobs.get(failJob.exportJobId).status, 'upload-failed')
+  assert.equal(failJobs.get(failJob.exportJobId).error.code, 'export-ffmpeg-missing')
+})

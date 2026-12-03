@@ -82,10 +82,17 @@ export function computeClipEffectiveDuration(
 ): number {
   const scratch = new SpeedEngine()
   hydrateClipSpeed(scratch, clip, overrides)
+  const freezeFrames = overrides && 'freezeFrames' in overrides ? overrides.freezeFrames : clip.freezeFrames
+  const freezeHoldSec = Array.isArray(freezeFrames)
+    ? freezeFrames.reduce(
+        (sum, ff) => sum + (Number.isFinite(ff?.duration) && ff.duration > 0 ? ff.duration : 0),
+        0,
+      )
+    : 0
   const effective = scratch.getEffectiveDuration(clip.id)
   if (!(effective > 0) || !Number.isFinite(effective)) {
     const sourceSpan = clip.outPoint - clip.inPoint
-    return sourceSpan > 0 && Number.isFinite(sourceSpan) ? sourceSpan : 0
+    return (sourceSpan > 0 && Number.isFinite(sourceSpan) ? sourceSpan : 0) + freezeHoldSec
   }
-  return effective
+  return effective + freezeHoldSec
 }

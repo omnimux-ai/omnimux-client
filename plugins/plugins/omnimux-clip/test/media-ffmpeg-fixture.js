@@ -202,6 +202,11 @@ export function createFakeMediaFfmpeg({
         } else {
           writeFileSync(outPath, makeMinimalJpeg(lastCellDims.w, lastCellDims.h))
         }
+      } else if (outPath && outPath.endsWith('.mp4')) {
+        const inputPath = flagValue(args, '-i')
+        if (inputPath) {
+          writeFileSync(outPath, readFileSync(inputPath))
+        }
       }
       return { code: 0, stdout: '', stderr: '' }
     })()
