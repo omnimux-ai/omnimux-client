@@ -635,6 +635,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     getLiveTurnInfo: sid => scheduler?.liveTurnInfo?.(sid),
     resolveWork: ref => handoffs?.resolveWork?.(ref),
     needInputWorksFor: botId => handoffs?.needInputWorksFor?.(botId) ?? [],
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   }))
 
   const formatWarn = (fmt, ...args) => {
@@ -850,9 +851,10 @@ async function mountRuntime(ctx, domain, options = {}) {
   memory = installMemory(m4Rt)
 
   const offWorkSettled = scheduler.addWorkSettledListener((settled) => {
+    void privacy.onWorkSettled?.(settled)?.catch?.(err => ctx.logger?.warn?.('omnimux-bots: privacy.onWorkSettled failed', err))
     const roomId = settled?.roomId ?? settled?.work?.roomId
     if (roomId) {
-      void roomReports.settleRoomReports(roomId).catch(() => {})
+      void roomReports.settleRoomReports(roomId).catch(err => ctx.logger?.warn?.('omnimux-bots: settleRoomReports failed', err))
     }
   })
 

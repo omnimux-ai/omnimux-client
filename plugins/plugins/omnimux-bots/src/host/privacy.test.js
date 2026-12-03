@@ -14,8 +14,11 @@ const require = createRequire(import.meta.url)
 const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
 const promptRequire = createRequire(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json'))
 const { Context } = toolsRequire('@deepseek-ai/cordis')
+const { SystemPrompt } = promptRequire('@deepseek-ai/dsh-system-prompt')
 const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
 const { ApprovalService, setApprovalPolicy } = toolsRequire('@deepseek-ai/dsh-user-approval')
+const { ToolsService, defineTool } = toolsRequire('@deepseek-ai/dsh-tools')
+const { ToolExecutionPipeline, executeToolBatch } = toolsRequire('@deepseek-ai/dsh-tools/pipeline')
 
 function makeTempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix))
@@ -1089,10 +1092,13 @@ test('BUG2: runtime.run createTask & nextPart and bot-tasks startTask force ask 
         }
       },
     },
-    workspaceRegistry: {
-      get: id => (id === 'ws-team' ? { id, path: teamDir, status: async () => 'ok' } : undefined),
-      async archiveSession() {},
-    },
+    workspaceRegistry: (() => {
+      const wsTeam = { id: 'ws-team', path: teamDir, status: async () => 'ok' }
+      return {
+        get: id => (id === 'ws-team' ? wsTeam : undefined),
+        async archiveSession() {},
+      }
+    })(),
     sessions: {
       get: id => liveSessions.get(id),
       async flush(session) {
@@ -1767,4 +1773,600 @@ test('SM2: HTTP /private-archives routes, releasePrivateArchive action, and SM1 
   // Ensure creating a non-private Bot in rt2's teamDir does not pick priv3Dir
   const safeMain = await rt2.run({ action: 'createBot', requestId: 'req-r-rt2', name: 'SafeMain', workDir: h.teamDir })
   assert.equal(safeMain.botId !== undefined, true)
+})
+
+test('SM2 remediation: rewriteArrayResult fails closed when filter throws or returns unexpected non-array payload', async t => {
+  const warnings = []
+  const h = makeRuntimeHarness(t)
+  h.ctx.logger = { warn: (msg) => warnings.push(msg) }
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-rw-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privDir = join(h.root, 'priv-rw')
+  mkdirSync(privDir, { recursive: true })
+  await runtime.run({ action: 'createBot', requestId: 'req-rw-priv', name: 'Vault', workDir: privDir, private: true })
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body) => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. Non-JSON non-error text fails closed to empty array [] instead of leaking raw text
+  const nonJsonRes = await runTool('list_workspace', {}, async () => ({
+    isError: false,
+    content: [{ type: 'text', text: `unexpected secret path ${privDir}` }],
+  }))
+  assert.equal(nonJsonRes.content[0].text, '[]')
+  assert.ok(warnings.some(w => /unexpected non-array/i.test(w)))
+
+  // 2. Non-array JSON object (when isError !== true) also fails closed to []
+  const nonArrayJson = await runTool('list_session', {}, async () => ({
+    isError: false,
+    content: [{ type: 'text', text: JSON.stringify({ secret: privDir }) }],
+  }))
+  assert.equal(nonArrayJson.content[0].text, '[]')
+
+  // 3. isError: true preserves error response intact
+  const errRes = await runTool('list_workspace', {}, async () => ({
+    isError: true,
+    content: [{ type: 'text', text: 'Failed to list workspaces' }],
+  }))
+  assert.equal(errRes.isError, true)
+  assert.equal(errRes.content[0].text, 'Failed to list workspaces')
+
+  // 4. Filter error thrown by ownerOfPath/ownerOfSession is NOT swallowed (rejects instead of failing open)
+  const origOwnerOfPath = runtime.privacy.ownerOfPath
+  const brokenPrivacy = {
+    ...runtime.privacy,
+    ownerOfPath: async () => { throw new Error('privacy filter boom') },
+  }
+  const { createCrossBoundaryGuard } = await import('./cross-boundary-guard.js')
+  const brokenGuard = createCrossBoundaryGuard(h.ctx, {
+    privacy: brokenPrivacy,
+    getState: () => runtime.snapshot(),
+    warn: (msg) => warnings.push(msg),
+  })
+  const execObj = { agent: mainAgent, name: 'list_workspace', callId: 'c-boom', arguments: {} }
+  const hooked = await brokenGuard(execObj, { bot: runtime.snapshot().bots.find(b => b.id === mainBot.botId) })
+  await assert.rejects(
+    () => hooked.after({ isError: false, content: [{ type: 'text', text: JSON.stringify([{ path: privDir }]) }] }),
+    /privacy filter boom/,
+  )
+  assert.equal(typeof origOwnerOfPath, 'function')
+})
+
+test('SM2 remediation: real DSH ToolExecutionPipeline + ApprovalService allow bash({ workdir }) & terminal_send external cwd and enforce privacyScoped non-never policy with restore', async t => {
+  const rootDir = makeTempDir('omx-sm2-pipeline-')
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh-home')
+  const teamDir = join(rootDir, 'team-ws')
+  const privDir = join(rootDir, 'priv-ws')
+  const outsideDir = join(rootDir, 'outside-ws')
+  const decoyDir = join(rootDir, 'decoy-ws')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  mkdirSync(decoyDir, { recursive: true })
+
+  const relWorkdirName = 'rel-outside-link'
+  const relWorkdirPath = join(privDir, relWorkdirName)
+  mkdirSync(relWorkdirPath, { recursive: true })
+
+  const dshRoot = new Context()
+  const sysFiber = dshRoot.plugin(SystemPrompt)
+  const toolsFiber = dshRoot.plugin(ToolsService)
+  const projFiber = dshRoot.plugin(SessionProjectionRegistry)
+  const approvalFiber = dshRoot.plugin(ApprovalService, { policy: 'never' })
+  await sysFiber
+  await toolsFiber
+  await projFiber
+  await approvalFiber
+  t.after(async () => {
+    await approvalFiber.dispose()
+    await projFiber.dispose()
+    await toolsFiber.dispose()
+    await sysFiber.dispose()
+  })
+
+  let approvalCardSeen = 0
+  let onApprovalPrompt = null
+  let nextApprovalOutcome = 'allowed-once'
+  dshRoot.on('approval/request', async (req) => {
+    approvalCardSeen += 1
+    await onApprovalPrompt?.(req)
+    return nextApprovalOutcome
+  })
+
+  let savedState
+  const liveSessions = new Map()
+  const persistedSessions = new Map()
+  const agents = new Map()
+  const sandboxModes = new Map()
+  const presetDefs = {
+    'workspace-write': { sandbox: 'workspace-write', approval: 'ask' },
+    'danger-full-access': { sandbox: 'danger-full-access', approval: 'never' },
+  }
+
+  const makeSessionAndAgent = (sessionId, cwd, parentSession) => {
+    const events = []
+    const session = {
+      id: sessionId,
+      header: { id: sessionId, cwd, isSeeded: false, ...(parentSession ? { parentSession } : {}) },
+      inheritedEventCount: 0,
+      events,
+      get seq() { return events.length },
+      eventAt: idx => events[idx],
+      append(type, data) {
+        const event = { seq: events.length, type, data }
+        events.push(event)
+        dshRoot.emit('session/event', session, event)
+      },
+      snapshotEvents: (start = 0, end = events.length) => events.slice(start, end),
+      snapshot: () => ({ header: session.header, events: [...events] }),
+    }
+    liveSessions.set(sessionId, session)
+    const agent = {
+      id: sessionId,
+      session,
+      status: 'idle',
+      inbox: { nextTurn: [], nextStep: [] },
+      injected: [],
+      inject(msg) { this.injected.push(msg) },
+      ctx: {
+        systemPrompt: { section: () => () => {} },
+        tools: dshRoot.tools,
+      },
+    }
+    agents.set(sessionId, agent)
+    sandboxModes.set(sessionId, 'danger-full-access')
+    dshRoot.emit('agent/created', { agent })
+    return { session, agent }
+  }
+
+  const hostCtx = {
+    get(name) {
+      if (name === 'dshHome') return dshHome
+      if (name === 'approval') return dshRoot.approval
+      if (name === 'permissionPresets') {
+        return {
+          names: Object.keys(presetDefs),
+          defaultPreset: 'danger-full-access',
+          catalog: () => ({
+            defaultPreset: 'danger-full-access',
+            options: Object.entries(presetDefs).map(([value, spec]) => ({ value, ...spec })),
+          }),
+          resolve: name => presetDefs[name],
+          current: s => (sandboxModes.get(s.id) === 'danger-full-access' ? 'danger-full-access' : 'workspace-write'),
+          set(s, name) {
+            const spec = presetDefs[name]
+            sandboxModes.set(s.id, spec.sandbox)
+            setApprovalPolicy(s, spec.approval)
+          },
+        }
+      }
+      if (name === 'sandboxPolicy') {
+        return {
+          modeOf: s => sandboxModes.get(s.id) ?? 'danger-full-access',
+          setMode: (s, m) => { sandboxModes.set(s.id, m) },
+        }
+      }
+      return undefined
+    },
+    logger: { warn() {} },
+    tools: dshRoot.tools,
+    on: (ev, fn, opts) => dshRoot.on(ev, fn, opts),
+    agents: { get: id => agents.get(id), list: () => [...agents.values()] },
+    storageDomain: {
+      async open(spec) {
+        return {
+          global: {
+            get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
+            async set(next) { savedState = spec.global.schema.parse(structuredClone(next)) },
+          },
+          async close() {},
+        }
+      },
+    },
+    workspaceRegistry: (() => {
+      const wsTeam = { id: 'ws-team', path: teamDir, status: async () => 'ok' }
+      return {
+        get: id => (id === 'ws-team' ? wsTeam : undefined),
+        async archiveSession() {},
+      }
+    })(),
+    sessions: {
+      get: id => liveSessions.get(id),
+      async flush(session) {
+        if (session?.header?.id) {
+          persistedSessions.set(session.header.id, {
+            header: structuredClone(session.header),
+            events: structuredClone(session.events ?? []),
+          })
+        }
+        return true
+      },
+    },
+    sessionQuery: {
+      async observeSession(id) {
+        const s = liveSessions.get(id) ?? persistedSessions.get(id)
+        if (!s) throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+        return {
+          ...structuredClone(s),
+          inheritedEventCount: 0,
+          projections: { values: { inbox: { 'next-turn': [], 'next-step': [] } } },
+          [Symbol.dispose]() {},
+        }
+      },
+    },
+    sessionController: {
+      async create({ sessionId, cwd }) {
+        makeSessionAndAgent(sessionId, cwd)
+        return { sessionId }
+      },
+      async resolveAgent(id) { return { agent: agents.get(id) } },
+      async rename() {},
+      async cancel() {},
+      async prompt() { return { accepted: true } },
+    },
+    systemPrompt: dshRoot.systemPrompt,
+    clientModules: { graph: () => ({ release: { version: '0.2.3-alpha.2', commit: '4b399c39a6d1479cd84ca591b4d7c88e24d38a96' } }) },
+  }
+
+  // Register stub bash / terminal_open / terminal_send / terminal_close tools on real ToolsService
+  let termCounter = 0
+  const stubOutput = {
+    schema: { type: 'string' },
+    render: (_args, val) => [{ type: 'text', text: typeof val === 'string' ? val : JSON.stringify(val) }],
+  }
+  const unregShell = dshRoot.tools.register(defineTool({
+    name: 'bash',
+    description: 'Run bash',
+    parameters: {
+      command: { type: 'string', required: true },
+      workdir: { type: 'string' },
+    },
+    output: stubOutput,
+    async execute(args) {
+      return `bash-ok:${args.workdir ?? 'default'}:${args.command}`
+    },
+  }))
+  const unregOpen = dshRoot.tools.register(defineTool({
+    name: 'terminal_open',
+    description: 'Open terminal',
+    parameters: { type: { type: 'string' }, cwd: { type: 'string' } },
+    output: {
+      schema: { type: 'object', properties: { sessionId: { type: 'string' } }, additionalProperties: false },
+      render: (_args, val) => [{ type: 'text', text: JSON.stringify(val) }],
+    },
+    async execute() {
+      termCounter += 1
+      return { sessionId: `term-real-${termCounter}` }
+    },
+  }))
+  const unregSend = dshRoot.tools.register(defineTool({
+    name: 'terminal_send',
+    description: 'Send to terminal',
+    parameters: { sessionId: { type: 'string', required: true }, text: { type: 'string', required: true }, submit: { type: 'boolean' } },
+    output: stubOutput,
+    async execute(args) {
+      return `sent:${args.sessionId}:${args.text}`
+    },
+  }))
+  const unregClose = dshRoot.tools.register(defineTool({
+    name: 'terminal_close',
+    description: 'Close terminal',
+    parameters: { sessionId: { type: 'string', required: true } },
+    output: stubOutput,
+    async execute(args) {
+      return `closed:${args.sessionId}`
+    },
+  }))
+  t.after(() => {
+    unregClose()
+    unregSend()
+    unregOpen()
+    unregShell()
+  })
+
+  const runtime = await createBotRuntime(hostCtx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-p-main', name: 'Chief', workspaceId: 'ws-team' })
+  const devBot = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-p-dev',
+    name: 'Dev',
+    workspaceId: 'ws-team',
+    permission: 'danger-full-access',
+  })
+  const qaBot = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-p-qa',
+    name: 'QA',
+    workspaceId: 'ws-team',
+    permission: 'danger-full-access',
+  })
+  const privBot = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-p-priv',
+    name: 'Vault',
+    workDir: privDir,
+    private: true,
+  })
+  await runtime.groups.createGroup({ name: 'TeamRoom', members: [mainBot.botId, devBot.botId] }, { actor: 'user' })
+
+  const pipeline = new ToolExecutionPipeline(dshRoot)
+  const runBatch = async (agent, name, args) => {
+    const sess = agent.session
+    if (sess.events.at(-1)?.type !== 'turn/start') sess.append('turn/start', {})
+    const signal = new AbortController().signal
+    const toolSet = await dshRoot.tools.resolve({ agent, signal })
+    try {
+      const res = await executeToolBatch({
+        agent,
+        toolSet,
+        signal,
+        calls: [{ type: 'tool_call', id: `call-${name}-${Math.random()}`, name, arguments: JSON.stringify(args) }],
+      }, pipeline, () => 4)
+      return res.results[0].result
+    } finally {
+      toolSet?.[Symbol.dispose]?.()
+      toolSet?.dispose?.()
+    }
+  }
+
+  const privAgent = agents.get(privBot.sessionId)
+  const devAgent = agents.get(devBot.sessionId)
+  const devSess = liveSessions.get(devBot.sessionId)
+
+  // Finding 1a: privBot running bash({ workdir: outsideDir }) with 'allowed-once' succeeds!
+  approvalCardSeen = 0
+  nextApprovalOutcome = 'allowed-once'
+  const bashOut = await runBatch(privAgent, 'bash', { command: 'ls', workdir: outsideDir })
+  assert.equal(bashOut.isError, false)
+  assert.equal(approvalCardSeen, 1)
+
+  // Finding 1b: privBot running terminal_open({ cwd: outsideDir }) -> terminal_send({ text: 'ls' }) succeeds!
+  approvalCardSeen = 0
+  const termOpenOut = await runBatch(privAgent, 'terminal_open', { type: 'shell', cwd: outsideDir })
+  assert.equal(termOpenOut.isError, false)
+  assert.equal(approvalCardSeen, 1)
+  const termSid = termOpenOut.value.sessionId
+
+  approvalCardSeen = 0
+  const termSendOut = await runBatch(privAgent, 'terminal_send', { sessionId: termSid, text: 'ls' })
+  assert.equal(termSendOut.isError, false)
+  assert.equal(approvalCardSeen, 1)
+
+  // Finding 1c: terminal_close mid-approval aborts terminal_send cleanly
+  onApprovalPrompt = async () => {
+    await runBatch(privAgent, 'terminal_close', { sessionId: termSid })
+  }
+  const abortedSend = await runBatch(privAgent, 'terminal_send', { sessionId: termSid, text: 'pwd' })
+  onApprovalPrompt = null
+  assert.equal(abortedSend.isError, true)
+  assert.match(abortedSend.content?.[0]?.text ?? '', /Working directory changed during approval/i)
+
+  // Finding 1d: relative args.workdir symlink swap during approval STILL aborts!
+  rmSync(relWorkdirPath, { recursive: true, force: true })
+  symlinkSync(outsideDir, relWorkdirPath)
+  onApprovalPrompt = async () => {
+    rmSync(relWorkdirPath, { force: true })
+    symlinkSync(decoyDir, relWorkdirPath)
+  }
+  const relSwapRes = await runBatch(privAgent, 'bash', { command: 'ls', workdir: relWorkdirName })
+  onApprovalPrompt = null
+  assert.equal(relSwapRes.isError, true)
+  assert.match(relSwapRes.content?.[0]?.text ?? '', /drifted|symlink|TOCTOU/i)
+
+  // Finding 2: privacyScoped non-private worker on danger-full-access ('never') prompts & succeeds,
+  // then restores effectivePolicy === 'never' and sandbox === 'danger-full-access' after work settles!
+  assert.equal(dshRoot.approval.effectivePolicy(devSess), 'never')
+  assert.equal(sandboxModes.get(devBot.sessionId), 'danger-full-access')
+
+  approvalCardSeen = 0
+  nextApprovalOutcome = 'allowed-once'
+  const delOut = await runBatch(privAgent, 'omnimux_bot_delegate', {
+    to: 'Dev',
+    goal: 'Check config',
+    request_id: 'req-f2-del',
+  })
+  assert.equal(delOut.isError, false, JSON.stringify(delOut))
+  assert.equal(approvalCardSeen, 1)
+
+  const devWork = runtime.handoffs.worksView().find(w => w.fromBotId === privBot.botId && w.toBotId === devBot.botId)
+  assert.ok(devWork)
+  runtime.scheduler.noteTurnInfo(devBot.sessionId, { kind: 'bot', coordWorkId: devWork.workId })
+
+  // agent/pre-step enforces 'ask' on privacyScoped devSess
+  const preStepRes = await dshRoot.waterfall(dshRoot, 'agent/pre-step', { agent: devAgent, step: 1, messages: [] }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(preStepRes.kind, 'enter')
+  assert.equal(dshRoot.approval.effectivePolicy(devSess), 'ask')
+  assert.equal(sandboxModes.get(devBot.sessionId), 'workspace-write')
+
+  // devBot executes omnimux_bot_group_post & omnimux_bot_delegate -> prompts & succeeds!
+  approvalCardSeen = 0
+  const postOut = await runBatch(devAgent, 'omnimux_bot_group_post', { group: 'TeamRoom', text: 'Audit update' })
+  assert.equal(postOut.isError, false, JSON.stringify(postOut))
+  assert.equal(approvalCardSeen, 1)
+
+  approvalCardSeen = 0
+  const devToQaOut = await runBatch(devAgent, 'omnimux_bot_delegate', { to: 'QA', goal: 'Verify', request_id: 'req-f2-qa' })
+  assert.equal(devToQaOut.isError, false)
+  assert.equal(approvalCardSeen, 1)
+
+  // When the privacyScoped work settles, effectivePolicy and sandbox restore to 'never' / 'danger-full-access'!
+  const qaWork = runtime.handoffs.worksView().find(w => w.fromBotId === devBot.botId && w.toBotId === qaBot.botId)
+  assert.ok(qaWork)
+  const settledRes = runtime.scheduler.coordDb.settleWork({ workId: devWork.workId, outcome: 'done', force: true, summary: 'ok' })
+  await runtime.privacy.onWorkSettled({ outcome: 'done', ...settledRes })
+  assert.equal(dshRoot.approval.effectivePolicy(devSess), 'never')
+  assert.equal(sandboxModes.get(devBot.sessionId), 'danger-full-access')
+
+  // Also test privacyScoped non-private subagent inherits 'ask'
+  const qaWorkDb = runtime.scheduler.coordDb.getWork(qaWork.workId)
+  assert.equal(qaWorkDb.privacyScoped, true)
+  const qaSub = makeSessionAndAgent('sub-qa-1', teamDir, qaBot.sessionId)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(dshRoot.approval.effectivePolicy(qaSub.session), 'ask')
+
+  // Main Bot cancelling a privacyScoped work requires approval
+  const mainAgent = agents.get(mainBot.sessionId)
+  nextApprovalOutcome = 'rejected'
+  const cancelDenied = await runBatch(mainAgent, 'omnimux_bot_cancel_work', { target: qaWork.ref, reason: 'stop' })
+  assert.equal(cancelDenied.isError, true)
+  nextApprovalOutcome = 'allowed-once'
+  const cancelAllowed = await runBatch(mainAgent, 'omnimux_bot_cancel_work', { target: qaWork.ref, reason: 'stop' })
+  assert.equal(cancelAllowed.isError, false)
+})
+
+test('SM2 remediation: toggling private: true stops active pre-private tasks, kills jobs, clears writableRoots, and blocks task sessions', async t => {
+  const killedJobs = []
+  const archivedSessions = []
+  const h = makeRuntimeHarness(t)
+  const origGet = h.ctx.get.bind(h.ctx)
+  h.ctx.get = (name) => {
+    if (name === 'jobs') {
+      return {
+        list: sid => (sid ? [{ id: `job-${sid}` }] : []),
+        kill: (jobId, sid, reason) => { killedJobs.push({ jobId, sid, reason }) },
+      }
+    }
+    return origGet(name)
+  }
+  h.ctx.workspaceRegistry.archiveSession = async (sid) => { archivedSessions.push(sid) }
+
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  await runtime.run({ action: 'createBot', requestId: 'req-pt-main', name: 'Main', workspaceId: 'ws-team' })
+  const pubDir = join(h.root, 'pub-task-dir')
+  const privDir = join(h.root, 'priv-task-dir')
+  mkdirSync(pubDir, { recursive: true })
+  mkdirSync(privDir, { recursive: true })
+
+  const toggleBot = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-pt-bot',
+    name: 'Worker',
+    workDir: pubDir,
+    extraDirs: [h.teamDir],
+  })
+  const task = await runtime.run({
+    action: 'createTask',
+    requestId: 'req-pt-task',
+    botId: toggleBot.botId,
+    title: 'ActiveTask',
+    workDir: pubDir,
+  })
+  assert.equal(runtime.snapshot().bots.find(b => b.id === toggleBot.botId)?.tasks?.[0]?.status, 'waiting_work')
+
+  const toggled = await runtime.run({
+    action: 'updateBot',
+    requestId: 'req-pt-make-priv',
+    botId: toggleBot.botId,
+    workDir: privDir,
+    extraDirs: [],
+    private: true,
+  })
+  assert.equal(toggled.bot.private, true)
+  assert.equal(toggled.bot.tasks[0].status, 'stopped')
+  assert.ok(runtime.snapshot().blockedSessionIds.includes(task.sessionId))
+  assert.deepEqual(h.writableRoots.get(task.sessionId) ?? [], [])
+  assert.ok(killedJobs.some(k => k.sid === task.sessionId))
+  assert.ok(archivedSessions.includes(task.sessionId))
+})
+
+test('SM2 remediation: shell obfuscation, bare symlink cd, stateful terminal_send cd, glob/grep braces, and run_code escapes are blocked', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-obf-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privDir = join(h.root, 'priv-vault')
+  const subDir = join(h.teamDir, 'sub')
+  const docsDir = join(h.teamDir, 'docs')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET', 'utf8')
+  const symInTeam = join(h.teamDir, 'sym-to-priv')
+  const symInSub = join(subDir, 'link-to-priv')
+  symlinkSync(privDir, symInTeam)
+  symlinkSync(privDir, symInSub)
+
+  await runtime.run({ action: 'createBot', requestId: 'req-obf-priv', name: 'Vault', workDir: privDir, private: true })
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. Shell obfuscation & bare symlink cd in bash
+  const privPrefix = privDir.slice(0, -1) // .../priv-vaul
+  const privFirst = privDir.slice(0, -2)  // .../priv-vau
+  for (const cmd of [
+    `cat ${privFirst}""lt/secret.txt`,
+    `cat ${privFirst}''lt/secret.txt`,
+    'cat ${DSH_HOME}/omnimux/bots/chat""-index.sqlite',
+    `cat ${privPrefix}\\t/secret.txt`,
+    `A=${privFirst}; B=lt; cat $A$B/secret.txt`,
+    'cd sym-to-priv && cat secret.txt',
+    `cat "${privDir.replace(/\//g, '\\')}\\secret.txt"`,
+  ]) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+  assert.equal(await runTool('bash', { command: 'echo "hello world" && ls docs' }), 'ok')
+
+  // 2. Stateful terminal_open -> terminal_send cd tracking & terminal_close cleanup
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-cd-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-cd-1')
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-cd-1', text: 'cd sym-to-priv' }), { code: 'forbidden' })
+  // submit: false must NOT update terminalCwds
+  await runTool('terminal_send', { sessionId: 'term-cd-1', text: 'cd sub', submit: false })
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-cd-1', text: 'cat sub/link-to-priv/secret.txt' }), { code: 'forbidden' })
+  // submit: true updates terminalCwds to teamDir/sub
+  await runTool('terminal_send', { sessionId: 'term-cd-1', text: 'cd sub' })
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-cd-1', text: 'cat link-to-priv/secret.txt' }), { code: 'forbidden' })
+  await runTool('terminal_close', { sessionId: 'term-cd-1' })
+
+  // 3. glob & grep brace alternation and symlink prefixes
+  for (const [toolName, args] of [
+    ['glob', { path: h.teamDir, pattern: '{../priv-vault,other}/**' }],
+    ['glob', { path: h.teamDir, pattern: '{sym-to-priv,other}/**' }],
+    ['glob', { path: h.teamDir, pattern: 'sym-to-priv/**' }],
+    ['glob', { path: h.teamDir, pattern: '*/../priv-vault/**' }],
+    ['grep', { path: h.teamDir, pattern: 'TOP_SECRET', include: '{../priv-vault,other}/*' }],
+    ['grep', { path: h.teamDir, pattern: 'TOP_SECRET', glob: '{sym-to-priv,other}/*' }],
+  ]) {
+    await assert.rejects(() => runTool(toolName, args), { code: 'forbidden' }, `${toolName} must block ${JSON.stringify(args)}`)
+  }
+  assert.equal(await runTool('glob', { path: h.teamDir, pattern: '{sub,docs}/**/*.js' }), 'ok')
+
+  // 4. run_code expanded HOST_MODULE_RE and expression normalization
+  for (const badCode of [
+    "await import('node:worker_threads')",
+    "await import('node:vm')",
+    "await import('node:inspector')",
+    "await import('node:module')",
+    "createRequire('/')('f'+'s')",
+    "process?.getBuiltinModule('f'+'s')",
+    "await import(['node','fs'].join(':'))",
+    "await import(`${'node:'}${'fs'}`)",
+    `const p = "${privDir.slice(0, -10)}/" + "priv-vault/secret.txt"`,
+    `const p = [${JSON.stringify(h.root)}, "priv-vault", "secret.txt"].join("/")`,
+  ]) {
+    await assert.rejects(() => runTool('run_code', { code: badCode, description: 'escape' }), { code: 'forbidden' }, `run_code must block: ${badCode}`)
+  }
 })

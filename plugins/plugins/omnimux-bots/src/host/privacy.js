@@ -1,3 +1,4 @@
+import { readdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
@@ -6,9 +7,14 @@ import { sanitizeFolderId } from './memory-store.js'
 import { BotError } from './state.js'
 
 const foldPath = p => (process.platform === 'linux' ? String(p ?? '') : String(p ?? '').toLowerCase())
-const HOST_MODULE_RE = /(?:['"`])(?:node:)?(?:fs(?:\/promises)?|child_process|sqlite)(?:['"`])|(?:['"`])better-sqlite3(?:['"`])|\bprocess\s*(?:\.\s*(?:binding|dlopen|getBuiltinModule)|\[\s*['"`](?:binding|dlopen|getBuiltinModule)['"`]\s*\])/i
+const HOST_MODULE_RE = /(?:['"`])(?:node:)?(?:fs(?:\/promises)?|child_process|sqlite|worker_threads|vm|inspector(?:\/promises)?|module|cluster|v8)(?:['"`])|(?:['"`])better-sqlite3(?:['"`])|\b(?:createRequire|getBuiltinModule)\b|\bprocess\s*(?:\?\s*\.\s*|\.\s*)(?:binding|dlopen|getBuiltinModule|mainModule)\b|\bprocess\s*(?:\?\s*\.\s*)?\[\s*['"`](?:binding|dlopen|getBuiltinModule|mainModule)['"`]\s*\]/i
 const DRIVE_PATH_RE = /^([a-zA-Z]):[\\/](.*)$/
 const MSYS_DRIVE_RE = /^\/([a-zA-Z])\/(.*)$/
+const SHELL_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+const SHELL_ASSIGN_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/
+const PWSH_VAR_TOKEN_RE = /^\$([A-Za-z_][A-Za-z0-9_]*)$/
+const SHELL_ASSIGN_PREFIXES = new Set(['export', 'local', 'readonly', 'declare', 'typeset'])
+const SHELL_COMMAND_PREFIXES = new Set(['command', 'builtin', 'env', 'nohup', 'time'])
 const PROTECTED_BASENAMES = new Set([
   'coordination.sqlite', 'coordination.sqlite-wal', 'coordination.sqlite-shm',
   'chat-index.sqlite', 'chat-index.sqlite-wal', 'chat-index.sqlite-shm',
@@ -16,11 +22,343 @@ const PROTECTED_BASENAMES = new Set([
   'host.lock', 'journal.jsonl', 'pending.json', 'mcp.json', 'telemetry.json',
 ])
 
+function quotePreservingEscapes(text) {
+  if (!text.includes('"')) return `"${text}"`
+  if (!text.includes("'")) return `'${text}'`
+  return `"${text.replace(/"/g, '\\"')}"`
+}
+
+export function normalizeCodeExpressions(code) {
+  if (typeof code !== 'string' || code === '') return ''
+  let cur = code
+  for (let pass = 0; pass < 8; pass += 1) {
+    let next = cur
+    next = next.replace(/\$\{\s*(['"`])([^'"`\r\n\\]*(?:\\.[^'"`\r\n\\]*)*)\1\s*\}/g, '$2')
+    next = next.replace(
+      /\[\s*((?:['"`][^'"`\r\n]*['"`]\s*(?:,\s*['"`][^'"`\r\n]*['"`]\s*)*))\s*\]\s*\.\s*join\s*\(\s*(['"`])([^'"`\r\n]*)\2\s*\)/g,
+      (_, itemsText, _sepQuote, sep) => {
+        const parts = []
+        for (const m of itemsText.matchAll(/(['"`])([^'"`\r\n]*)\1/g)) {
+          parts.push(m[2])
+        }
+        return quotePreservingEscapes(parts.join(sep))
+      },
+    )
+    next = next.replace(
+      /(['"`])([^'"`\r\n]*)\1\s*\+\s*(['"`])([^'"`\r\n]*)\3/g,
+      (_, _q1, left, _q2, right) => quotePreservingEscapes(`${left}${right}`),
+    )
+    if (next === cur) break
+    cur = next
+  }
+  return cur
+}
+
 export function hasDirectHostModuleAccess(code) {
   if (typeof code !== 'string' || code === '') return false
   if (HOST_MODULE_RE.test(code)) return true
-  const collapsed = code.replace(/(['"`])\s*\+\s*\1/g, '')
-  return collapsed !== code && HOST_MODULE_RE.test(collapsed)
+  const normalized = normalizeCodeExpressions(code)
+  return normalized !== code && HOST_MODULE_RE.test(normalized)
+}
+
+function decodeAnsiCSequence(text, startIdx) {
+  let out = ''
+  let raw = "$'"
+  let i = startIdx
+  while (i < text.length) {
+    const ch = text[i]
+    raw += ch
+    if (ch === "'") return { dequoted: out, rawPreserved: raw, nextIndex: i }
+    if (ch === '\\' && i + 1 < text.length) {
+      const esc = text[i + 1]
+      raw += esc
+      i += 1
+      if (esc === 'n') out += '\n'
+      else if (esc === 'r') out += '\r'
+      else if (esc === 't') out += '\t'
+      else if (esc === 'a') out += '\x07'
+      else if (esc === 'b') out += '\b'
+      else if (esc === 'f') out += '\f'
+      else if (esc === 'v') out += '\v'
+      else if (esc === 'x') {
+        const hex = text.slice(i + 1, i + 3).match(/^[0-9a-fA-F]{1,2}/)?.[0]
+        if (hex) {
+          out += String.fromCharCode(Number.parseInt(hex, 16))
+          raw += hex
+          i += hex.length
+        } else {
+          out += 'x'
+        }
+      } else if (esc === 'u') {
+        const hex = text.slice(i + 1, i + 5).match(/^[0-9a-fA-F]{1,4}/)?.[0]
+        if (hex) {
+          out += String.fromCodePoint(Number.parseInt(hex, 16))
+          raw += hex
+          i += hex.length
+        } else {
+          out += 'u'
+        }
+      } else {
+        out += esc
+      }
+    } else {
+      out += ch
+    }
+    i += 1
+  }
+  return { dequoted: out, rawPreserved: raw, nextIndex: text.length - 1 }
+}
+
+export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
+  if (typeof text !== 'string' || text.trim() === '') return []
+  const homeVal = typeof env.HOME === 'string' && env.HOME !== '' ? env.HOME : homedir()
+  const dshVal = typeof env.DSH_HOME === 'string' && env.DSH_HOME !== '' ? env.DSH_HOME : dshHomeOf(process.env.DSH_HOME)
+  let preExpanded = text
+    .replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, homeVal)
+    .replace(/\$\{DSH_HOME\}|\$DSH_HOME(?![A-Za-z0-9_])/g, dshVal)
+  if (dialect === 'pwsh') {
+    preExpanded = preExpanded
+      .replace(/\$env:HOME\b/gi, homeVal)
+      .replace(/\$env:DSH_HOME\b/gi, dshVal)
+  }
+
+  const rawSegments = []
+  let tokens = []
+  let redirects = []
+  let bufDequoted = ''
+  let bufRaw = ''
+  let inWord = false
+  let quote = null
+  let pendingRedirect = false
+
+  const pushWord = () => {
+    if (!inWord) return
+    const entry = { dequoted: bufDequoted, rawPreserved: bufRaw }
+    tokens.push(entry)
+    if (pendingRedirect) {
+      redirects.push(entry)
+      pendingRedirect = false
+    }
+    bufDequoted = ''
+    bufRaw = ''
+    inWord = false
+  }
+
+  const pushSegment = () => {
+    pushWord()
+    if (tokens.length > 0 || redirects.length > 0) {
+      rawSegments.push({ tokens, redirects })
+    }
+    tokens = []
+    redirects = []
+    pendingRedirect = false
+  }
+
+  for (let i = 0; i < preExpanded.length; i += 1) {
+    const ch = preExpanded[i]
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = null
+      } else {
+        bufDequoted += ch
+        bufRaw += ch
+      }
+      continue
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null
+        continue
+      }
+      if (dialect === 'posix' && ch === '\\' && i + 1 < preExpanded.length) {
+        const next = preExpanded[i + 1]
+        if ('"\\$`\n'.includes(next)) {
+          bufDequoted += next === '\n' ? '' : next
+          bufRaw += ch + next
+          i += 1
+          continue
+        }
+      }
+      if (dialect === 'pwsh' && ch === '`' && i + 1 < preExpanded.length) {
+        const next = preExpanded[i + 1]
+        bufDequoted += next
+        bufRaw += ch + next
+        i += 1
+        continue
+      }
+      bufDequoted += ch
+      bufRaw += ch
+      continue
+    }
+
+    if (dialect === 'posix' && ch === '$' && preExpanded[i + 1] === "'") {
+      inWord = true
+      const decoded = decodeAnsiCSequence(preExpanded, i + 2)
+      bufDequoted += decoded.dequoted
+      bufRaw += decoded.rawPreserved
+      i = decoded.nextIndex
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      inWord = true
+      continue
+    }
+    if (dialect === 'posix' && ch === '\\' && i + 1 < preExpanded.length) {
+      const next = preExpanded[i + 1]
+      inWord = true
+      if (next !== '\n') {
+        bufDequoted += next
+        bufRaw += ch + next
+      }
+      i += 1
+      continue
+    }
+    if (dialect === 'pwsh' && ch === '`' && i + 1 < preExpanded.length) {
+      const next = preExpanded[i + 1]
+      inWord = true
+      bufDequoted += next
+      bufRaw += ch + next
+      i += 1
+      continue
+    }
+    if (ch === ';' || ch === '\n' || ch === '\r' || ch === '(' || ch === ')') {
+      pushSegment()
+      continue
+    }
+    if (dialect === 'posix' && ch === '`') {
+      pushSegment()
+      continue
+    }
+    if (ch === '$' && preExpanded[i + 1] === '(') {
+      pushSegment()
+      i += 1
+      continue
+    }
+    if (ch === '&' || ch === '|') {
+      const next = preExpanded[i + 1]
+      if (next === ch || (ch === '|' && next === '&')) i += 1
+      pushSegment()
+      continue
+    }
+    if (ch === '>' || ch === '<') {
+      pushWord()
+      if (preExpanded[i + 1] === ch) i += 1
+      pendingRedirect = true
+      continue
+    }
+    if (ch === ' ' || ch === '\t') {
+      pushWord()
+      continue
+    }
+    inWord = true
+    bufDequoted += ch
+    bufRaw += ch
+  }
+  pushSegment()
+
+  const vars = new Map()
+  vars.set('HOME', homeVal)
+  vars.set('DSH_HOME', dshVal)
+  for (const [k, v] of Object.entries(env)) {
+    if (SHELL_VAR_NAME_RE.test(k) && typeof v === 'string' && vars.size < 64) {
+      vars.set(k, v.slice(0, 4096))
+    }
+  }
+
+  const expandVars = (str) => {
+    let out = str
+    for (let pass = 0; pass < 2; pass += 1) {
+      const replaced = out.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (full, br, bare) => {
+        const key = br ?? bare
+        return vars.has(key) ? vars.get(key) : full
+      })
+      if (replaced === out) break
+      out = replaced
+    }
+    return out
+  }
+
+  const expandedSegments = []
+  for (const seg of rawSegments) {
+    const outTokens = []
+    let seenCommand = false
+    for (let idx = 0; idx < seg.tokens.length; idx += 1) {
+      const tok = seg.tokens[idx]
+      const dequoted = expandVars(tok.dequoted)
+      const rawPreserved = expandVars(tok.rawPreserved)
+      outTokens.push({ dequoted, rawPreserved })
+
+      const lower = dequoted.toLowerCase()
+      if (!seenCommand && SHELL_ASSIGN_PREFIXES.has(lower)) {
+        continue
+      }
+      if (
+        dialect === 'pwsh'
+        && !seenCommand
+        && seg.tokens[idx + 1]?.dequoted === '='
+        && seg.tokens[idx + 2]
+      ) {
+        const pwshVar = PWSH_VAR_TOKEN_RE.exec(tok.dequoted)?.[1]
+        if (pwshVar && (vars.size < 64 || vars.has(pwshVar))) {
+          vars.set(pwshVar, expandVars(seg.tokens[idx + 2].dequoted).slice(0, 4096))
+        }
+        continue
+      }
+      if (!seenCommand) {
+        const assignMatch = SHELL_ASSIGN_RE.exec(dequoted)
+        if (assignMatch) {
+          const [, varName, rhs] = assignMatch
+          if (vars.size < 64 || vars.has(varName)) {
+            vars.set(varName, rhs.slice(0, 4096))
+          }
+          continue
+        }
+        seenCommand = true
+      }
+    }
+    const outRedirects = seg.redirects.map(r => ({
+      dequoted: expandVars(r.dequoted),
+      rawPreserved: expandVars(r.rawPreserved),
+    }))
+    expandedSegments.push({ tokens: outTokens, redirects: outRedirects })
+  }
+  return expandedSegments
+}
+
+export function isCdCommandName(cmd, dialect = 'posix') {
+  if (!cmd) return false
+  if (cmd === 'cd' || cmd === 'pushd' || cmd === 'chdir') return true
+  if (dialect === 'pwsh') {
+    const low = cmd.toLowerCase()
+    return low === 'set-location' || low === 'sl'
+  }
+  return false
+}
+
+export function extractCdTargetFromSegment(tokens, dialect = 'posix') {
+  if (!Array.isArray(tokens) || tokens.length === 0) return undefined
+  let i = 0
+  while (i < tokens.length) {
+    const val = tokens[i].dequoted
+    if (SHELL_ASSIGN_RE.test(val) || SHELL_ASSIGN_PREFIXES.has(val.toLowerCase()) || SHELL_COMMAND_PREFIXES.has(val.toLowerCase())) {
+      i += 1
+      continue
+    }
+    break
+  }
+  if (i >= tokens.length || !isCdCommandName(tokens[i].dequoted, dialect)) return undefined
+  for (let j = i + 1; j < tokens.length; j += 1) {
+    const arg = tokens[j].dequoted
+    if (!arg) continue
+    if (arg === '--') {
+      return tokens[j + 1] ?? { dequoted: '~', rawPreserved: '~' }
+    }
+    if (arg === '-') return tokens[j]
+    if (arg.startsWith('-')) continue
+    return tokens[j]
+  }
+  return { dequoted: '~', rawPreserved: '~' }
 }
 
 function normalizeSlashAndDrive(token) {
@@ -69,6 +407,7 @@ export function createPrivacyService(ctx, {
   let crossBoundaryGuard = null
   let closed = false
   const approvedOutboundExecs = new WeakSet()
+  const scopedPolicySnapshots = new Map()
 
   const approvalSvc = () => ctx.get?.('approval')
   const presetsSvc = () => ctx.get?.('permissionPresets')
@@ -285,7 +624,32 @@ export function createPrivacyService(ctx, {
     return undefined
   }
 
-  async function ownerInText(text, { self, base, memo } = {}) {
+  async function symlinksInBase(dir, memo) {
+    if (!dir) return new Set()
+    const key = `symlinks:${foldPath(dir)}`
+    if (memo?.has(key)) return memo.get(key)
+    const promise = (async () => {
+      const names = new Set()
+      try {
+        const entries = await readdir(dir, { withFileTypes: true })
+        for (const entry of entries) {
+          if (entry.isSymbolicLink()) names.add(foldPath(entry.name))
+        }
+      } catch (err) {
+        if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') {
+          warn?.('omnimux-bots: readdir failed in symlink check', err)
+        }
+      }
+      return names
+    })()
+    if (memo) {
+      memo.set(key, promise)
+      promise.catch(() => memo.delete(key))
+    }
+    return promise
+  }
+
+  async function ownerInText(text, { self, base, memo, dialect = 'posix' } = {}) {
     if (typeof text !== 'string' || text.trim() === '') return undefined
     const list = protectedBots()
     if (list.length === 0) return undefined
@@ -302,55 +666,125 @@ export function createPrivacyService(ctx, {
     }
 
     const roots = rootsList()
-    const expandedText = text
-      .replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, homedir())
-      .replace(/\$\{DSH_HOME\}|\$DSH_HOME(?![A-Za-z0-9_])/g, roots[0] ?? dshHomeOf(process.env.DSH_HOME))
+    const homeVal = homedir()
+    const dshVal = roots[0] ?? dshHomeOf(process.env.DSH_HOME)
+    const segments = parseShellSegments(text, {
+      dialect,
+      env: { HOME: homeVal, DSH_HOME: dshVal },
+    })
 
-    const rawCandidates = new Set()
-    for (const match of expandedText.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|`([^`]*)`/g)) {
-      const inner = (match[1] ?? match[2] ?? match[3] ?? '').replace(/\\(.)/g, '$1').trim()
-      if (inner) rawCandidates.add(inner)
-    }
-    for (const match of expandedText.matchAll(/(?:~|\.{1,2}|[A-Za-z]:)?(?:[\\/][^\s'"`;|&><()]+)+/g)) {
-      if (match[0]) rawCandidates.add(match[0])
-    }
-    for (const token of expandedText.split(/[\s;|&><()]+/)) {
-      const cleaned = token.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
-      if (!cleaned) continue
-      rawCandidates.add(cleaned)
-      const eq = cleaned.indexOf('=')
-      if (eq > 0 && eq < cleaned.length - 1) {
-        rawCandidates.add(cleaned.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, ''))
-      }
-    }
-
-    const baseResolved = base ? await realBeyond(base).catch(() => resolve(base)) : undefined
     const protectedEntries = list.filter(entry => entry && (!self || entry.id !== self))
     const driveRegions = protectedEntries.flatMap(entry =>
       regionsOf(entry).flatMap(r => normalizeSlashAndDrive(r).map(v => ({ entry, region: r, norm: foldPath(v) }))),
     )
 
-    for (const raw of rawCandidates) {
-      const unescaped = raw.replace(/\\ /g, ' ').trim()
-      if (!unescaped) continue
-      for (const variant of normalizeSlashAndDrive(unescaped)) {
-        const lower = variant.toLowerCase()
-        const looksLikePath = variant.includes('/') || variant.includes('\\')
-          || variant.startsWith('~') || variant.startsWith('.')
-          || DRIVE_PATH_RE.test(variant)
-          || PROTECTED_BASENAMES.has(lower)
-        const baseHasProtectedChild = Boolean(baseResolved && protectedEntries.some(entry =>
-          regionsOf(entry).some(r => within(r, baseResolved)),
-        ))
-        if (!looksLikePath && !baseHasProtectedChild) continue
+    const matchProtectedCandidate = async (variant, checkBase, symSet, baseHasProtectedChild, forceCheck = false) => {
+      const lower = variant.toLowerCase()
+      const firstSeg = foldPath(variant.split(/[\\/]/)[0] ?? '')
+      const looksLikePath = forceCheck
+        || variant.includes('/') || variant.includes('\\')
+        || variant.startsWith('~') || variant.startsWith('.')
+        || DRIVE_PATH_RE.test(variant)
+        || PROTECTED_BASENAMES.has(lower)
+        || symSet.has(foldPath(variant))
+        || (firstSeg !== '' && symSet.has(firstSeg))
+      if (!looksLikePath && !baseHasProtectedChild) return undefined
 
-        for (const dr of driveRegions) {
-          const fn = foldPath(variant)
-          if (fn === dr.norm || fn.startsWith(`${dr.norm.replace(/\/+$/, '')}/`)) {
-            return { owner: dr.entry, kind: 'region', matched: dr.region }
+      for (const dr of driveRegions) {
+        const fn = foldPath(variant)
+        if (fn === dr.norm || fn.startsWith(`${dr.norm.replace(/\/+$/, '')}/`)) {
+          return { owner: dr.entry, kind: 'region', matched: dr.region }
+        }
+      }
+      return ownerOfPath(variant, { self, search: true, base: checkBase, memo })
+    }
+
+    const baseInfoCache = new Map()
+    const getBaseInfo = async (checkBase) => {
+      const key = checkBase ? foldPath(checkBase) : '__none__'
+      if (baseInfoCache.has(key)) return baseInfoCache.get(key)
+      const baseResolved = checkBase ? await realBeyond(checkBase).catch(() => resolve(checkBase)) : undefined
+      const symSet = checkBase ? await symlinksInBase(checkBase, memo) : new Set()
+      const baseHasProtectedChild = Boolean(baseResolved && protectedEntries.some(entry =>
+        regionsOf(entry).some(r => within(r, baseResolved)),
+      ))
+      const info = { symSet, baseHasProtectedChild }
+      baseInfoCache.set(key, info)
+      return info
+    }
+
+    let curBase = base
+    let prevBase = base
+
+    for (const seg of segments) {
+      const checkBases = curBase && base && foldPath(curBase) !== foldPath(base)
+        ? [curBase, base]
+        : [curBase ?? base]
+
+      const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
+      if (cdTarget) {
+        const rawTargets = cdTarget.dequoted === '-'
+          ? [prevBase ?? curBase].filter(Boolean)
+          : [cdTarget.dequoted, cdTarget.rawPreserved].filter(Boolean)
+        for (const rawT of [...new Set(rawTargets)]) {
+          const targetVal = rawT === '~' ? homeVal : rawT
+          for (const variant of normalizeSlashAndDrive(targetVal)) {
+            for (const checkBase of checkBases) {
+              const { symSet, baseHasProtectedChild } = await getBaseInfo(checkBase)
+              const hit = await matchProtectedCandidate(variant, checkBase, symSet, baseHasProtectedChild, true)
+              if (hit) return hit
+            }
           }
         }
-        const hit = await ownerOfPath(variant, { self, search: true, base, memo })
+        const primary = cdTarget.dequoted === '-'
+          ? (prevBase ?? curBase)
+          : (cdTarget.dequoted === '~' ? homeVal : cdTarget.dequoted)
+        if (primary) {
+          const nextDir = curBase ? resolve(curBase, expandHome(primary)) : resolve(expandHome(primary))
+          const nextCanon = await realBeyond(nextDir).catch(() => nextDir)
+          prevBase = curBase
+          curBase = nextCanon
+        }
+      }
+
+      const candSet = new Set()
+      for (const tok of [...seg.tokens, ...seg.redirects]) {
+        for (const form of [tok.dequoted, tok.rawPreserved]) {
+          if (!form) continue
+          candSet.add(form)
+          const stripped = form.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
+          if (stripped) candSet.add(stripped)
+          const eq = stripped.indexOf('=')
+          if (eq > 0 && eq < stripped.length - 1) {
+            candSet.add(stripped.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, ''))
+          }
+          for (const sub of form.matchAll(/(?:~|\.{1,2}|[A-Za-z]:)?(?:[\\/][^\s'"`;|&><(),{}\[\]]+)+/g)) {
+            if (sub[0]) candSet.add(sub[0])
+          }
+        }
+      }
+
+      for (const cand of candSet) {
+        const unescaped = cand.trim()
+        if (!unescaped) continue
+        for (const variant of normalizeSlashAndDrive(unescaped)) {
+          for (const checkBase of checkBases) {
+            const { symSet, baseHasProtectedChild } = await getBaseInfo(checkBase)
+            const hit = await matchProtectedCandidate(variant, checkBase, symSet, baseHasProtectedChild, false)
+            if (hit) return hit
+          }
+        }
+      }
+    }
+
+    const expandedText = text
+      .replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, homeVal)
+      .replace(/\$\{DSH_HOME\}|\$DSH_HOME(?![A-Za-z0-9_])/g, dshVal)
+    const { symSet: baseSymlinks, baseHasProtectedChild } = await getBaseInfo(base)
+    for (const match of expandedText.matchAll(/(?:~|\.{1,2}|[A-Za-z]:)?(?:[\\/][^\s'"`;|&><(),{}\[\]]+)+/g)) {
+      if (!match[0]) continue
+      for (const variant of normalizeSlashAndDrive(match[0])) {
+        const hit = await matchProtectedCandidate(variant, base, baseSymlinks, baseHasProtectedChild, false)
         if (hit) return hit
       }
     }
@@ -459,8 +893,9 @@ export function createPrivacyService(ctx, {
     const agent = await resolveTargetAgent(agentOrSessionId)
     if (!agent?.session) return false
     const caller = resolvedCaller ?? await callerOf({ agent })
-    if (!caller?.bot || caller.bot.private !== true) return false
+    if (!caller?.bot || (caller.bot.private !== true && caller.privacyScoped !== true)) return false
 
+    const sid = agent.session.id
     const approval = approvalSvc()
     const presets = presetsSvc()
     const sandbox = sandboxSvc()
@@ -482,6 +917,19 @@ export function createPrivacyService(ctx, {
       ? sandbox.modeOf(agent.session)
       : sandbox?.resolve?.({ session: agent.session })?.mode
     const isDangerSandbox = currentPreset === 'danger-full-access' || currentSandbox === 'danger-full-access'
+
+    if (caller.bot.private === true) {
+      if (sid) scopedPolicySnapshots.delete(sid)
+    } else if (sid && !scopedPolicySnapshots.has(sid) && (isNever || isDangerSandbox)) {
+      scopedPolicySnapshots.set(sid, {
+        botId: caller.bot.id,
+        preset: currentPreset,
+        sandboxMode: currentSandbox,
+        approvalPolicy: effective ?? override ?? cfgPolicy ?? 'never',
+        usedPresetFallback: isDangerSandbox && typeof sandbox?.setMode !== 'function',
+      })
+    }
+
     if (!isNever && !isDangerSandbox) return false
 
     let changed = false
@@ -499,6 +947,54 @@ export function createPrivacyService(ctx, {
       changed = true
     }
     return changed
+  }
+
+  async function restoreNonPrivatePolicy(agentOrSessionId, resolvedCaller) {
+    const sid = typeof agentOrSessionId === 'string' ? agentOrSessionId : sessionRefOf(agentOrSessionId)
+    if (!sid) return false
+    const snap = scopedPolicySnapshots.get(sid)
+    if (!snap) return false
+
+    const agent = await resolveTargetAgent(agentOrSessionId)
+    if (!agent?.session) return false
+    const caller = resolvedCaller ?? await callerOf({ agent })
+    if (caller?.bot?.private === true || caller?.privacyScoped === true) return false
+
+    scopedPolicySnapshots.delete(sid)
+    if (!caller?.bot || caller.bot.id !== snap.botId) return false
+
+    const approval = approvalSvc()
+    const presets = presetsSvc()
+    const sandbox = sandboxSvc()
+    let restored = false
+
+    if (snap.usedPresetFallback && snap.preset && snap.preset !== 'custom' && typeof presets?.set === 'function') {
+      presets.set(agent.session, snap.preset)
+      restored = true
+    } else {
+      if (snap.sandboxMode && typeof sandbox?.setMode === 'function') {
+        sandbox.setMode(agent.session, snap.sandboxMode)
+        restored = true
+      }
+      if (snap.approvalPolicy && typeof approval?.setPolicy === 'function') {
+        approval.setPolicy(agent, snap.approvalPolicy)
+        restored = true
+      }
+    }
+    return restored
+  }
+
+  function clearScopedPolicySnapshot(sessionId) {
+    if (typeof sessionId === 'string' && sessionId) {
+      scopedPolicySnapshots.delete(sessionId)
+    }
+  }
+
+  async function onWorkSettled(settled) {
+    if (closed) return false
+    const sid = settled?.work?.sessionId ?? (settled?.workId ? getCoordDb?.()?.getWork?.(settled.workId)?.sessionId : undefined)
+    if (!sid || !scopedPolicySnapshots.has(sid)) return false
+    return restoreNonPrivatePolicy(sid)
   }
 
   async function checkPrivacyChange(botOrCandidate, { nextPrivate, workDir, extraDirs, excludeBotId } = {}) {
@@ -629,12 +1125,28 @@ export function createPrivacyService(ctx, {
     })
     : () => {}
 
+  const offPreStep = typeof ctx.on === 'function'
+    ? ctx.on('agent/pre-step', async ({ agent }, next) => {
+      if (!closed && agent?.session) {
+        const caller = await callerOf({ agent })
+        if (caller?.bot?.private === true || caller?.privacyScoped === true) {
+          await enforceNonNeverPolicy(agent, caller)
+        } else if (scopedPolicySnapshots.has(agent.session.id)) {
+          await restoreNonPrivatePolicy(agent, caller)
+        }
+      }
+      return next()
+    })
+    : () => {}
+
   const offPreExecute = typeof ctx.on === 'function'
     ? ctx.on('tools/pre-execute', async (exec, next) => {
       if (!closed) {
         const caller = await callerOf(exec)
-        if (caller?.bot?.private === true) {
+        if (caller?.bot?.private === true || caller?.privacyScoped === true) {
           await enforceNonNeverPolicy(exec?.agent, caller)
+        } else if (exec?.agent?.session && scopedPolicySnapshots.has(exec.agent.session.id)) {
+          await restoreNonPrivatePolicy(exec.agent, caller)
         }
       }
       return next()
@@ -646,8 +1158,10 @@ export function createPrivacyService(ctx, {
       let guardResult
       if (!closed) {
         const caller = await callerOf(exec)
-        if (caller?.bot?.private === true) {
+        if (caller?.bot?.private === true || caller?.privacyScoped === true) {
           await enforceNonNeverPolicy(exec?.agent, caller)
+        } else if (exec?.agent?.session && scopedPolicySnapshots.has(exec.agent.session.id)) {
+          await restoreNonPrivatePolicy(exec.agent, caller)
         }
         if (crossBoundaryGuard) {
           guardResult = await crossBoundaryGuard(exec, caller)
@@ -675,6 +1189,9 @@ export function createPrivacyService(ctx, {
     hasDirectHostModuleAccess,
     privateClash,
     enforceNonNeverPolicy,
+    restoreNonPrivatePolicy,
+    clearScopedPolicySnapshot,
+    onWorkSettled,
     checkPrivacyChange,
     checkNoPrivate,
     assertNotPrivateClone,
@@ -686,8 +1203,10 @@ export function createPrivacyService(ctx, {
     close() {
       closed = true
       crossBoundaryGuard = null
+      scopedPolicySnapshots.clear()
       offToolsExecute()
       offPreExecute()
+      offPreStep()
       offAgentCreated()
     },
   })

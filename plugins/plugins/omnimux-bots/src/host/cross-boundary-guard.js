@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
-import { lstat, readlink } from 'node:fs/promises'
+import { lstat, readlink, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, parse as parsePath, resolve } from 'node:path'
+import { dirname, join, parse as parsePath, resolve } from 'node:path'
 import { expandHome, realBeyond, within } from './folders.js'
+import { extractCdTargetFromSegment, normalizeCodeExpressions, parseShellSegments } from './privacy.js'
 import { BotError } from './state.js'
 
 const READ_FILE_ARGS = Object.freeze({
@@ -61,34 +62,82 @@ function isBenignReadOnlySystemPath(absPath) {
   return BENIGN_BIN_PREFIXES.some(prefix => absPath.startsWith(prefix))
 }
 
-function extractCommandPaths(command, { isCode = false } = {}) {
+function extractCommandPaths(command, { isCode = false, dialect = 'posix' } = {}) {
   if (typeof command !== 'string' || command.trim() === '') return []
   const home = homedir()
   const expanded = command.replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, home)
   const rawTokens = new Set()
+  const forcedCdTargets = new Set()
 
-  for (const lit of extractStringLiterals(expanded)) {
-    rawTokens.add(lit)
-  }
-  if (!isCode) {
-    for (const m of expanded.matchAll(/(?:^|[\s;|&><(=,])((?:~|\.{1,2}|[A-Za-z]:)?(?:[\\/][^\s'"`;|&><()]+)+)/g)) {
-      if (m[1]) rawTokens.add(m[1])
+  if (isCode) {
+    for (const lit of extractStringLiterals(expanded)) {
+      rawTokens.add(lit)
     }
-    for (const m of expanded.matchAll(/(?:>{1,2}|<)\s*([^\s'"`;|&><()]+)/g)) {
-      if (m[1]) rawTokens.add(m[1])
+    const normalized = normalizeCodeExpressions(expanded)
+    if (normalized !== expanded) {
+      for (const lit of extractStringLiterals(normalized)) {
+        rawTokens.add(lit)
+      }
     }
-    for (const part of expanded.split(/[\s;|&><()]+/)) {
-      const cleaned = part.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
-      if (!cleaned) continue
-      const eq = cleaned.indexOf('=')
-      const rhs = eq > 0 && eq < cleaned.length - 1 ? cleaned.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, '') : cleaned
-      rawTokens.add(rhs)
+  } else {
+    const segments = parseShellSegments(command, { dialect, env: { HOME: home } })
+    let virtualRel = ''
+    let prevVirtualRel = ''
+    const isAnchored = p => p.startsWith('/') || p.startsWith('~') || /^[A-Za-z]:/.test(p)
+    const applyVirtualBase = (tok) => {
+      if (!virtualRel || isAnchored(tok)) return tok
+      return isAnchored(virtualRel) ? resolve(virtualRel, expandHome(tok)) : join(virtualRel, tok)
+    }
+
+    for (const seg of segments) {
+      const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
+      if (cdTarget) {
+        const cdRaw = cdTarget.dequoted === '-' ? prevVirtualRel : cdTarget.dequoted
+        for (const form of [cdRaw, cdTarget.rawPreserved]) {
+          if (!form || form === '-') continue
+          const targetPath = form === '~' ? home : form
+          forcedCdTargets.add(targetPath)
+          forcedCdTargets.add(applyVirtualBase(targetPath))
+        }
+        if (cdRaw && cdRaw !== '-') {
+          const nextVirtual = cdRaw === '~'
+            ? home
+            : (isAnchored(cdRaw) ? cdRaw : (virtualRel ? (isAnchored(virtualRel) ? resolve(virtualRel, cdRaw) : join(virtualRel, cdRaw)) : cdRaw))
+          prevVirtualRel = virtualRel
+          virtualRel = nextVirtual
+        } else if (cdTarget.dequoted === '-') {
+          const swap = virtualRel
+          virtualRel = prevVirtualRel
+          prevVirtualRel = swap
+        }
+      }
+
+      for (const tok of [...seg.tokens, ...seg.redirects]) {
+        for (const form of [tok.dequoted, tok.rawPreserved]) {
+          if (!form) continue
+          const cleaned = form.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
+          if (!cleaned) continue
+          rawTokens.add(cleaned)
+          rawTokens.add(applyVirtualBase(cleaned))
+          const eq = cleaned.indexOf('=')
+          if (eq > 0 && eq < cleaned.length - 1) {
+            const rhs = cleaned.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, '')
+            if (rhs) {
+              rawTokens.add(rhs)
+              rawTokens.add(applyVirtualBase(rhs))
+            }
+          }
+        }
+      }
+    }
+    for (const lit of extractStringLiterals(expanded)) {
+      rawTokens.add(lit)
     }
   }
 
   const paths = []
   for (const raw of rawTokens) {
-    const tok = raw.replace(/^file:\/\//i, '').replace(/\\ /g, ' ').trim()
+    const tok = raw.replace(/^file:\/\//i, '').trim()
     if (!tok || isUrl(tok)) continue
     const looksLikePath = tok.startsWith('/')
       || tok.startsWith('~')
@@ -100,7 +149,57 @@ function extractCommandPaths(command, { isCode = false } = {}) {
       || /^[A-Za-z]:[\\/]/.test(tok)
     if (looksLikePath) paths.push(tok)
   }
+  for (const cdPath of forcedCdTargets) {
+    const tok = cdPath.replace(/^file:\/\//i, '').trim()
+    if (tok && !isUrl(tok)) paths.push(tok)
+  }
   return [...new Set(paths)]
+}
+
+function expandBraceGlob(pattern, { maxBranches = 64, maxDepth = 4 } = {}) {
+  if (typeof pattern !== 'string' || pattern.trim() === '') return []
+  if (!pattern.includes('{')) return [pattern]
+  let current = [pattern]
+  let overflowed = false
+
+  for (let depth = 0; depth < maxDepth; depth += 1) {
+    let expandedAny = false
+    const next = []
+    for (const item of current) {
+      const match = /\{([^{}]*)\}/.exec(item)
+      if (!match) {
+        next.push(item)
+        continue
+      }
+      expandedAny = true
+      const prefix = item.slice(0, match.index)
+      const suffix = item.slice(match.index + match[0].length)
+      const options = match[1].split(',')
+      for (const opt of options) {
+        if (next.length >= maxBranches) {
+          overflowed = true
+          break
+        }
+        next.push(`${prefix}${opt}${suffix}`)
+      }
+      if (overflowed) break
+    }
+    current = next
+    if (overflowed || !expandedAny) break
+  }
+
+  const hasRemainingBraces = current.some(item => item.includes('{') || item.includes('}'))
+  if (overflowed || hasRemainingBraces) {
+    const fallback = new Set(current)
+    for (const part of pattern.split(/[{}]/)) {
+      for (const piece of part.split(',')) {
+        const trimmed = piece.trim()
+        if (trimmed && fallback.size < maxBranches) fallback.add(trimmed)
+      }
+    }
+    return [...fallback].slice(0, maxBranches)
+  }
+  return [...new Set(current)]
 }
 
 function staticPatternPrefix(pattern) {
@@ -189,8 +288,11 @@ export function createCrossBoundaryGuard(ctx, {
   getLiveTurnInfo,
   resolveWork,
   needInputWorksFor,
+  warn = (msg, err) => ctx.logger?.warn?.(msg, err),
 } = {}) {
   const terminalCwds = new Map()
+  const terminalPrevCwds = new Map()
+  const terminalDialects = new Map()
 
   function resolveBase(exec, caller) {
     return exec?.cwd
@@ -235,20 +337,24 @@ export function createCrossBoundaryGuard(ctx, {
     }
   }
 
-  async function assertNoProtectedText(text, { self, base, memo }) {
+  async function assertNoProtectedText(text, { self, base, memo, dialect = 'posix' }) {
     if (typeof text !== 'string' || text.trim() === '') return
-    const hit = await privacy.ownerInText(text, { self, base, memo })
+    const hit = await privacy.ownerInText(text, { self, base, memo, dialect })
     if (hit && hit.owner?.id !== self) {
       throw new BotError('forbidden', `Command or query references protected target (${hit.matched ?? hit.kind}) and is blocked.`)
     }
   }
 
-  async function requestApprovalOrForbid(exec, caller, { reason, displayReason }) {
-    if (caller.bot?.private === true) {
-      await privacy.enforceNonNeverPolicy(exec?.agent, caller)
+  async function requestApprovalOrForbid(exec, caller, { reason, displayReason, privacyScoped = false }) {
+    const needsNonNever = caller.bot?.private === true || caller.privacyScoped === true || privacyScoped === true
+    if (needsNonNever) {
+      await privacy.enforceNonNeverPolicy(exec?.agent, privacyScoped ? { ...caller, privacyScoped: true } : caller)
     }
     const approval = ctx.get?.('approval')
     if (!approval || typeof approval.request !== 'function' || !exec?.agent?.session) {
+      if (privacyScoped && caller.bot?.private !== true && caller.privacyScoped !== true) {
+        await privacy.restoreNonPrivatePolicy?.(exec?.agent, caller)
+      }
       throw new BotError('forbidden', 'User approval is required for this cross-boundary action, but no approval service is available.')
     }
     let outcome
@@ -263,6 +369,10 @@ export function createCrossBoundaryGuard(ctx, {
       })
     } catch (cause) {
       throw new BotError('forbidden', 'Cross-boundary approval failed.', { cause })
+    } finally {
+      if (privacyScoped && caller.bot?.private !== true && caller.privacyScoped !== true) {
+        await privacy.restoreNonPrivatePolicy?.(exec?.agent, caller)
+      }
     }
     if (!isApprovedOutcome(outcome)) {
       throw new BotError('forbidden', `Cross-boundary ${exec.name} was not approved (${outcome ?? 'denied'}).`)
@@ -272,6 +382,7 @@ export function createCrossBoundaryGuard(ctx, {
   async function verifyExternalWriteWithToctou(exec, caller, {
     rawTargets = [],
     base,
+    resolveEffectiveBase,
     payload,
     allowedRoots,
     search = false,
@@ -280,18 +391,23 @@ export function createCrossBoundaryGuard(ctx, {
     const preBot = caller.bot
     const preWorkDir = preBot.workDir
     const preExtras = [...(preBot.extraDirs ?? [])]
-    const preBase = base
+    const preSessionBase = resolveBase(exec, caller)
+    const preBase = typeof resolveEffectiveBase === 'function'
+      ? resolveEffectiveBase(preSessionBase)
+      : (base ?? preSessionBase)
 
     const resolvedList = []
-    for (const raw of rawTargets) {
+    for (const entry of rawTargets) {
+      const raw = typeof entry === 'string' ? entry : entry?.raw
+      const itemBase = typeof entry === 'string' ? preBase : (entry?.base ?? preBase)
       if (typeof raw !== 'string' || raw.trim() === '') continue
-      await assertNoProtectedPath(raw, { self, search, base: preBase, memo: new Map() })
+      await assertNoProtectedPath(raw, { self, search, base: itemBase, memo: new Map() })
       const expanded = expandHome(raw.trim())
-      const resolved = preBase ? resolve(preBase, expanded) : resolve(expanded)
+      const resolved = itemBase ? resolve(itemBase, expanded) : resolve(expanded)
       const canonical = await realBeyond(resolved)
       if (!allowedRoots.some(root => within(canonical, root))) {
         const lstatChain = await captureLstatChain(resolved)
-        resolvedList.push({ raw, resolved, canonical, lstatChain })
+        resolvedList.push({ raw, base: itemBase, resolved, canonical, lstatChain })
       }
     }
 
@@ -317,20 +433,27 @@ export function createCrossBoundaryGuard(ctx, {
     if (liveExtras.length !== preExtras.length || liveExtras.some((d, i) => d !== preExtras[i])) {
       throw new BotError('forbidden', 'Bot extra folders changed during approval; external operation aborted.')
     }
-    if (resolveBase(exec, caller) !== preBase) {
+    const postSessionBase = resolveBase(exec, caller)
+    if (postSessionBase !== preSessionBase) {
+      throw new BotError('forbidden', 'Working directory changed during approval; external operation aborted.')
+    }
+    const postBase = typeof resolveEffectiveBase === 'function'
+      ? resolveEffectiveBase(postSessionBase)
+      : postSessionBase
+    if (postBase !== preBase) {
       throw new BotError('forbidden', 'Working directory changed during approval; external operation aborted.')
     }
 
     const postMemo = new Map()
     const postCanonicals = []
     for (const item of resolvedList) {
-      await assertNoProtectedPath(item.raw, { self, search, base: preBase, memo: postMemo })
-      const clash = await privacy.privateClash(item.raw, { excludeBotId: self, base: preBase, memo: postMemo })
+      await assertNoProtectedPath(item.raw, { self, search, base: item.base, memo: postMemo })
+      const clash = await privacy.privateClash(item.raw, { excludeBotId: self, base: item.base, memo: postMemo })
       if (clash && clash.owner?.id !== self) {
         throw new BotError('forbidden', 'Target path became protected during approval; external operation aborted.')
       }
       const expanded = expandHome(item.raw.trim())
-      const postResolved = preBase ? resolve(preBase, expanded) : resolve(expanded)
+      const postResolved = item.base ? resolve(item.base, expanded) : resolve(expanded)
       const postCanonical = await realBeyond(postResolved)
       if (postResolved !== item.resolved || postCanonical !== item.canonical) {
         throw new BotError('forbidden', 'Target path drifted or symlink changed during approval; aborted (TOCTOU).')
@@ -457,6 +580,7 @@ export function createCrossBoundaryGuard(ctx, {
           targetWorkId: byRef.id,
           targetBotId: toBot?.id ?? fromBot?.id,
           targetPrivate: crossPrivate,
+          privacyScoped: Boolean(byRef.dbWork?.privacyScoped),
           targetLabel: toBot?.name ?? byRef.id,
         }
       }
@@ -513,7 +637,7 @@ export function createCrossBoundaryGuard(ctx, {
       throw new BotError('forbidden', 'Cannot target a private Bot or protected archive.')
     }
 
-    const needsApproval = caller.bot.private === true || caller.privacyScoped === true
+    const needsApproval = caller.bot.private === true || caller.privacyScoped === true || preTarget.privacyScoped === true
     if (!needsApproval) return
 
     if (!preTarget.resolvable) return
@@ -535,6 +659,7 @@ export function createCrossBoundaryGuard(ctx, {
         en: `Allow ${caller.bot.name} to send ${exec.name} to ${preTarget.targetLabel}?`,
         zh: `允许 ${caller.bot.name} 向 ${preTarget.targetLabel} 发送 ${exec.name} 吗？`,
       },
+      privacyScoped: preTarget.privacyScoped === true,
     })
 
     // Immediate post-approval TOCTOU recheck against live state and coordDb
@@ -618,13 +743,23 @@ export function createCrossBoundaryGuard(ctx, {
       }
       const rawText = res.content?.[0]?.text
       if (typeof rawText === 'string') {
+        let parsed
+        let isJson = false
         try {
-          const parsed = JSON.parse(rawText)
-          if (Array.isArray(parsed)) {
-            const filtered = await filterFn(parsed)
-            return { ...res, content: [{ type: 'text', text: JSON.stringify(filtered) }] }
-          }
-        } catch {}
+          parsed = JSON.parse(rawText)
+          isJson = true
+        } catch (err) {
+          if (!(err instanceof SyntaxError)) throw err
+          // Non-JSON text (e.g. tool error message); fail closed below unless res.isError === true.
+        }
+        if (isJson && Array.isArray(parsed)) {
+          const filtered = await filterFn(parsed)
+          return { ...res, content: [{ type: 'text', text: JSON.stringify(filtered) }] }
+        }
+        if (res.isError !== true) {
+          warn?.('omnimux-bots: unexpected non-array listing result; returning empty list for privacy safety')
+          return { ...res, content: [{ type: 'text', text: '[]' }] }
+        }
       }
     }
     return res
@@ -729,11 +864,16 @@ export function createCrossBoundaryGuard(ctx, {
         : [args?.include, args?.glob]
       for (const pat of patternFields) {
         if (typeof pat !== 'string' || pat.trim() === '') continue
-        const prefix = staticPatternPrefix(pat)
-        if (prefix && (prefix.includes('..') || prefix.startsWith('/') || prefix.startsWith('\\') || prefix.startsWith('~') || /^[A-Za-z]:/.test(prefix))) {
-          await assertNoProtectedPath(prefix, { self, search: true, base: resolvedSearchBase, memo })
+        for (const branch of expandBraceGlob(pat)) {
+          const prefix = staticPatternPrefix(branch)
+          if (prefix) {
+            await assertNoProtectedPath(prefix, { self, search: true, base: resolvedSearchBase, memo })
+          }
+          if (/[*?[{].*\.\./.test(branch)) {
+            await assertNoProtectedPath(resolve(resolvedSearchBase, '..'), { self, search: true, base: resolvedSearchBase, memo })
+          }
+          await assertNoProtectedText(branch, { self, base: resolvedSearchBase, memo })
         }
-        await assertNoProtectedText(pat, { self, base: resolvedSearchBase, memo })
       }
       if (name === 'grep' && typeof args?.pattern === 'string') {
         await assertNoProtectedText(args.pattern, { self, base: resolvedSearchBase, memo })
@@ -743,25 +883,32 @@ export function createCrossBoundaryGuard(ctx, {
 
     // 5. Shell, Terminal, and PTC (bash, pwsh, terminal_open, terminal_send, terminal_close, run_code)
     if (name === 'bash' || name === 'pwsh') {
-      if (typeof args?.workdir === 'string' && args.workdir.trim() !== '') {
-        await assertNoProtectedPath(args.workdir, { self, search: true, base, memo })
+      const dialect = name === 'pwsh' ? 'pwsh' : 'posix'
+      const rawArgsWorkdir = typeof args?.workdir === 'string' && args.workdir.trim() !== '' ? args.workdir.trim() : undefined
+      if (rawArgsWorkdir) {
+        await assertNoProtectedPath(rawArgsWorkdir, { self, search: true, base, memo })
       }
-      const effectiveBase = typeof args?.workdir === 'string' && args.workdir.trim() !== ''
-        ? (base ? resolve(base, expandHome(args.workdir.trim())) : resolve(expandHome(args.workdir.trim())))
-        : base
+      const resolveShellBase = (sessionBase) => {
+        const rawWd = typeof exec?.arguments?.workdir === 'string' && exec.arguments.workdir.trim() !== ''
+          ? exec.arguments.workdir.trim()
+          : undefined
+        if (!rawWd) return sessionBase
+        return sessionBase ? resolve(sessionBase, expandHome(rawWd)) : resolve(expandHome(rawWd))
+      }
+      const effectiveBase = resolveShellBase(base)
       if (typeof args?.command === 'string') {
-        await assertNoProtectedText(args.command, { self, base: effectiveBase, memo })
+        await assertNoProtectedText(args.command, { self, base: effectiveBase, memo, dialect })
       }
       if (isScoped) {
         const allowedRoots = await resolveAllowedRoots(caller)
         const externalTargets = []
-        if (typeof args?.workdir === 'string' && args.workdir.trim() !== '') {
+        if (rawArgsWorkdir) {
           const canonDir = await realBeyond(effectiveBase)
           if (!allowedRoots.some(root => within(canonDir, root))) {
-            externalTargets.push(args.workdir)
+            externalTargets.push({ raw: rawArgsWorkdir, base })
           }
         }
-        for (const cand of extractCommandPaths(args?.command)) {
+        for (const cand of extractCommandPaths(args?.command, { dialect })) {
           const resolved = effectiveBase ? resolve(effectiveBase, expandHome(cand)) : resolve(expandHome(cand))
           if (isBenignReadOnlySystemPath(resolved)) continue
           const canon = await realBeyond(resolved)
@@ -773,6 +920,7 @@ export function createCrossBoundaryGuard(ctx, {
           await verifyExternalWriteWithToctou(exec, caller, {
             rawTargets: externalTargets,
             base: effectiveBase,
+            resolveEffectiveBase: resolveShellBase,
             payload: extractWritePayload(name, args),
             allowedRoots,
             search: true,
@@ -785,6 +933,7 @@ export function createCrossBoundaryGuard(ctx, {
     if (name === 'terminal_open') {
       const rawCwd = typeof args?.cwd === 'string' && args.cwd.trim() !== '' ? args.cwd.trim() : undefined
       const effectiveCwd = rawCwd ? (base ? resolve(base, expandHome(rawCwd)) : resolve(expandHome(rawCwd))) : base
+      const openDialect = args?.type === 'pwsh' ? 'pwsh' : 'posix'
       if (effectiveCwd) {
         await assertNoProtectedPath(effectiveCwd, { self, search: true, base, memo })
       }
@@ -804,8 +953,13 @@ export function createCrossBoundaryGuard(ctx, {
       return {
         after: async (res) => {
           const sid = res?.value?.sessionId ?? res?.sessionId
-          if (typeof sid === 'string' && sid && effectiveCwd) {
-            terminalCwds.set(sid, await realBeyond(effectiveCwd))
+          if (typeof sid === 'string' && sid) {
+            terminalDialects.set(sid, openDialect)
+            if (effectiveCwd) {
+              const canon = await realBeyond(effectiveCwd)
+              terminalCwds.set(sid, canon)
+              terminalPrevCwds.set(sid, canon)
+            }
           }
           return res
         },
@@ -813,12 +967,16 @@ export function createCrossBoundaryGuard(ctx, {
     }
 
     if (name === 'terminal_send') {
-      const termCwd = (typeof args?.sessionId === 'string' ? terminalCwds.get(args.sessionId) : undefined) ?? base
+      const resolveTerminalBase = sessionBase => (
+        typeof exec?.arguments?.sessionId === 'string' ? terminalCwds.get(exec.arguments.sessionId) : undefined
+      ) ?? sessionBase
+      const termCwd = resolveTerminalBase(base)
+      const dialect = (typeof args?.sessionId === 'string' ? terminalDialects.get(args.sessionId) : undefined) ?? 'posix'
       if (termCwd) {
         await assertNoProtectedPath(termCwd, { self, search: true, base, memo })
       }
       if (typeof args?.text === 'string') {
-        await assertNoProtectedText(args.text, { self, base: termCwd, memo })
+        await assertNoProtectedText(args.text, { self, base: termCwd, memo, dialect })
       }
       if (isScoped) {
         const allowedRoots = await resolveAllowedRoots(caller)
@@ -829,7 +987,7 @@ export function createCrossBoundaryGuard(ctx, {
             externalTargets.push(termCwd)
           }
         }
-        for (const cand of extractCommandPaths(args?.text)) {
+        for (const cand of extractCommandPaths(args?.text, { dialect })) {
           const resolved = termCwd ? resolve(termCwd, expandHome(cand)) : resolve(expandHome(cand))
           if (isBenignReadOnlySystemPath(resolved)) continue
           const canon = await realBeyond(resolved)
@@ -841,19 +999,62 @@ export function createCrossBoundaryGuard(ctx, {
           await verifyExternalWriteWithToctou(exec, caller, {
             rawTargets: externalTargets,
             base: termCwd,
+            resolveEffectiveBase: resolveTerminalBase,
             payload: extractWritePayload(name, args),
             allowedRoots,
             search: true,
           })
         }
       }
-      return undefined
+      return {
+        after: async (res) => {
+          if (res?.isError !== true && args?.submit !== false && typeof args?.sessionId === 'string' && typeof args?.text === 'string') {
+            const segments = parseShellSegments(args.text, { dialect, env: { HOME: homedir() } })
+            let cur = terminalCwds.get(args.sessionId) ?? termCwd
+            let prev = terminalPrevCwds.get(args.sessionId) ?? cur
+            for (const seg of segments) {
+              const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
+              if (!cdTarget) continue
+              const rawDest = cdTarget.dequoted === '-'
+                ? prev
+                : (cdTarget.dequoted === '~' ? homedir() : cdTarget.dequoted)
+              if (!rawDest) continue
+              const nextCandidate = cur ? resolve(cur, expandHome(rawDest)) : resolve(expandHome(rawDest))
+              let isDir = false
+              try {
+                const st = await stat(nextCandidate)
+                isDir = st.isDirectory()
+              } catch (err) {
+                if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') {
+                  warn?.('omnimux-bots: stat failed during terminal cd tracking', err)
+                }
+              }
+              if (!isDir) continue
+              const nextCanon = await realBeyond(nextCandidate)
+              const protectedHit = await privacy.ownerOfPath(nextCanon, { self, search: true })
+              if (!protectedHit) {
+                prev = cur
+                cur = nextCanon
+              }
+            }
+            if (cur) {
+              terminalCwds.set(args.sessionId, cur)
+              if (prev) terminalPrevCwds.set(args.sessionId, prev)
+            }
+          }
+          return res
+        },
+      }
     }
 
     if (name === 'terminal_close') {
       return {
         after: (res) => {
-          if (typeof args?.sessionId === 'string') terminalCwds.delete(args.sessionId)
+          if (typeof args?.sessionId === 'string') {
+            terminalCwds.delete(args.sessionId)
+            terminalPrevCwds.delete(args.sessionId)
+            terminalDialects.delete(args.sessionId)
+          }
           return res
         },
       }
@@ -867,6 +1068,10 @@ export function createCrossBoundaryGuard(ctx, {
           }
         }
         await assertNoProtectedText(args.code, { self, base, memo })
+        const normalizedCode = normalizeCodeExpressions(args.code)
+        if (normalizedCode !== args.code) {
+          await assertNoProtectedText(normalizedCode, { self, base, memo })
+        }
         if (isScoped) {
           const allowedRoots = await resolveAllowedRoots(caller)
           const externalTargets = []
