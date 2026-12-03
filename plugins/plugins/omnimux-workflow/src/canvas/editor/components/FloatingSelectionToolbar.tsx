@@ -100,6 +100,10 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           </button>
         )}
 
+        {(onAddToConversation || onSendToClip) && (
+          <span className="wf-floating-selection-bar__divider" aria-hidden="true" />
+        )}
+
         {onAddToConversation && (
           <button
             type="button"
@@ -118,7 +122,7 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           <button
             type="button"
             data-testid="wf-float-send-clip-btn"
-            className="wf-floating-selection-bar__btn"
+            className={`wf-floating-selection-bar__btn${canSendToClip ? ' wf-floating-selection-bar__btn--cta' : ''}`}
             onClick={onSendToClip}
             disabled={!canSendToClip}
             title={t('group.float.sendToClipTitle')}
@@ -128,6 +132,8 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
           </button>
         )}
       </div>
+
+      <span className="wf-floating-selection-bar__divider" aria-hidden="true" />
 
       <div style={{ position: 'relative' }} ref={layoutDropdownRef}>
         <button

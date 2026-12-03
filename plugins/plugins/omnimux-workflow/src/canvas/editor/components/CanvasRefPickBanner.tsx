@@ -1,5 +1,5 @@
 import React from 'react';
-import { Crosshair } from 'lucide-react';
+import { Crosshair, X } from 'lucide-react';
 import { useT } from '../../i18n';
 import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
 
@@ -66,11 +66,13 @@ export const CanvasRefPickBanner: React.FC<CanvasRefPickBannerProps> = ({
       </button>
       <button
         type="button"
-        className="wf-ref-pick-banner__btn wf-ref-pick-banner__btn--primary nodrag"
+        className="wf-ref-pick-banner__close nodrag"
         data-testid="wf-ref-pick-cancel-btn"
+        title={t('refPick.doneEsc')}
+        aria-label={t('refPick.doneEsc')}
         onClick={onCancel}
       >
-        {t('refPick.doneEsc')}
+        <X size={13} aria-hidden="true" />
       </button>
     </div>
   );

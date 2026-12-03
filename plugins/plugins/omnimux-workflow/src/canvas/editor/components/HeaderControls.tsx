@@ -77,6 +77,7 @@ const STATUS_LABEL_KEYS: Record<ExecutionUiStatus, DictKey> = {
 };
 
 const zoomSelector = (s: ReactFlowState) => Math.round(s.transform[2] * 100);
+const clampZoomPercent = (rawPercent: number): number => Math.min(200, Math.max(25, Math.round(rawPercent)));
 
 const HeaderControls: React.FC<HeaderControlsProps> = ({
   isMinimapOpen,
@@ -142,13 +143,22 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
 
   const applyZoomPercent = useCallback(
     (rawPercent: number) => {
-      const clamped = Math.min(200, Math.max(25, Math.round(rawPercent)));
+      const clamped = clampZoomPercent(rawPercent);
       zoomTo(clamped / 100, { duration: prefersReducedMotion ? 0 : 150 });
       setZoomInput(String(clamped));
       setIsZoomPopoverOpen(false);
     },
     [prefersReducedMotion, zoomTo],
   );
+
+  const commitZoomInput = useCallback(() => {
+    const trimmed = zoomInput.trim();
+    if (!trimmed) return;
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed)) {
+      applyZoomPercent(parsed);
+    }
+  }, [applyZoomPercent, zoomInput]);
 
   const layoutMenuItems: DropdownMenuItem[] = [
     {
@@ -309,7 +319,7 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
               role="dialog"
               aria-label={t('header.zoomPresets')}
             >
-              <div className="wf-zoom-popover__input-row">
+              <div className="wf-zoom-popover__input-wrap">
                 <input
                   type="number"
                   min={25}
@@ -320,36 +330,63 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
                   aria-label={t('header.zoomInputLabel')}
                   value={zoomInput}
                   onChange={(e) => setZoomInput(e.target.value)}
+                  onBlur={() => {
+                    const trimmed = zoomInput.trim();
+                    if (!trimmed) {
+                      setZoomInput(String(zoomPercent));
+                      return;
+                    }
+                    const parsed = Number(trimmed);
+                    if (Number.isFinite(parsed)) {
+                      const clamped = clampZoomPercent(parsed);
+                      if (clamped !== zoomPercent) {
+                        zoomTo(clamped / 100, { duration: prefersReducedMotion ? 0 : 150 });
+                      }
+                      setZoomInput(String(clamped));
+                    } else {
+                      setZoomInput(String(zoomPercent));
+                    }
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      const trimmed = zoomInput.trim();
-                      if (!trimmed) return;
-                      const parsed = Number(trimmed);
-                      if (Number.isFinite(parsed)) {
-                        applyZoomPercent(parsed);
-                      }
+                      commitZoomInput();
                     } else if (e.key === 'Escape') {
                       e.stopPropagation();
                       setIsZoomPopoverOpen(false);
                     }
                   }}
                 />
-                <span className="wf-zoom-popover__unit">%</span>
+                <span className="wf-zoom-popover__unit" aria-hidden="true">%</span>
+              </div>
+
+              <div className="wf-zoom-popover__actions">
                 <button
                   type="button"
-                  data-testid="wf-zoom-apply"
-                  className="wf-zoom-popover__apply"
+                  className="wf-zoom-popover__item"
+                  onClick={handleZoomIn}
+                >
+                  <span>{t('header.zoomIn')}</span>
+                  <span className="wf-zoom-popover__kbd">⌘ +</span>
+                </button>
+                <button
+                  type="button"
+                  className="wf-zoom-popover__item"
+                  onClick={handleZoomOut}
+                >
+                  <span>{t('header.zoomOut')}</span>
+                  <span className="wf-zoom-popover__kbd">⌘ -</span>
+                </button>
+                <button
+                  type="button"
+                  className="wf-zoom-popover__item"
                   onClick={() => {
-                    const trimmed = zoomInput.trim();
-                    if (!trimmed) return;
-                    const parsed = Number(trimmed);
-                    if (Number.isFinite(parsed)) {
-                      applyZoomPercent(parsed);
-                    }
+                    handleFitView();
+                    setIsZoomPopoverOpen(false);
                   }}
                 >
-                  {t('header.zoomApply')}
+                  <span>{t('header.fitView')}</span>
+                  <span className="wf-zoom-popover__kbd">⌘ 1</span>
                 </button>
               </div>
 
@@ -367,7 +404,7 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
                       onClick={() => applyZoomPercent(pct)}
                     >
                       <span>{pct}%</span>
-                      {isCurrent && <Check size={13} />}
+                      {isCurrent && <Check size={13} className="wf-zoom-popover__check" />}
                     </button>
                   );
                 })}
@@ -376,18 +413,6 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
               <div className="wf-zoom-popover__divider" />
 
               <div className="wf-zoom-popover__actions">
-                <button
-                  type="button"
-                  className="wf-zoom-popover__item"
-                  onClick={() => {
-                    handleFitView();
-                    setIsZoomPopoverOpen(false);
-                  }}
-                >
-                  <Maximize size={13} />
-                  <span>{t('header.fitView')}</span>
-                </button>
-
                 <button
                   type="button"
                   data-testid="wf-zoom-toggle-minimap"
