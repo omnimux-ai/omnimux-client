@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ConfirmModal, Tabs } from 'dsh-ui-kit';
+import { Button, ConfirmModal, Tabs } from 'dsh-ui-kit';
 import { getGlobalMediaViewerStore } from '../../../omnimux/src/client/media-viewer/media-viewer-store.js';
 import { OrganicShimmerOverlay } from './OrganicShimmerOverlay.jsx';
 import { GeneratingStateCard } from './GeneratingStateCard.jsx';
@@ -346,6 +346,8 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [sessionId, thumbnailsList, lineageById]);
 
+  const [galleryFilter, setGalleryFilter] = useState('all');
+
   const viewTabs = React.useMemo(() => ([
     { id: 'canvas', label: trText('mediaViewer.view.canvas', '画布') },
     {
@@ -354,6 +356,17 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
       badge: thumbnailsList.length > 0 ? thumbnailsList.length : undefined,
     },
   ]), [trText, thumbnailsList.length]);
+
+  const galleryFilterTabs = React.useMemo(() => ([
+    { id: 'all', label: trText('mediaViewer.filter.all', '全部') },
+    { id: 'image', label: trText('mediaViewer.filter.image', '图片') },
+    { id: 'video', label: trText('mediaViewer.filter.video', '视频') },
+  ]), [trText]);
+
+  const completedGalleryCount = React.useMemo(
+    () => thumbnailsList.filter((item) => item && item.status !== 'generating' && item.status !== 'failed' && Boolean(item.url)).length,
+    [thumbnailsList],
+  );
 
   // 动态同步舞台净可用宽高与底部悬浮输入框避让区（不设 container-type，避免破坏 fixed 浮层包含块）
   useLayoutEffect(() => {
@@ -700,6 +713,26 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
     setDraftText('');
   };
 
+  const lineageToggleLabel = trText('mediaViewer.lineage.toggle', '素材详情');
+  const lineageToggleButton = (
+    <button // exempt-ui01: 素材详情开关按钮
+      type="button"
+      className={`omx-mv-btn omx-mv-btn--icon ${lineageOpen ? 'omx-mv-btn--active' : ''}`}
+      title={lineageToggleLabel}
+      aria-label={lineageToggleLabel}
+      aria-pressed={lineageOpen}
+      disabled={!activeItem}
+      onClick={() => setLineageOpen((prev) => !prev)}
+      data-omx-lineage-toggle="true"
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <line x1="12" y1="16" x2="12" y2="12" />
+        <line x1="12" y1="8" x2="12.01" y2="8" />
+      </svg>
+    </button>
+  );
+
   return (
     <div
       className="omx-media-viewer"
@@ -708,7 +741,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
       data-layout-compact={compactLayout ? 'true' : 'false'}
     >
       {/* 顶部工具栏 */}
-      <div className="omx-mv-toolbar" ref={toolbarRef}>
+      <div className="omx-mv-toolbar" ref={toolbarRef} data-view-mode={viewMode}>
         <div className="omx-mv-toolbar__left">
           <Tabs
             items={viewTabs}
@@ -756,7 +789,18 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                 <span>添加评论</span>
               </button>
             )
-          ) : null}
+          ) : (
+            <div className="omx-mv-toolbar__filter" data-omx-gallery-filter="true">
+              <Tabs
+                items={galleryFilterTabs}
+                activeId={galleryFilter}
+                onChange={setGalleryFilter}
+                variant="underline"
+                size="sm"
+                aria-label="媒体类型筛选"
+              />
+            </div>
+          )}
         </div>
 
         <div className="omx-mv-toolbar__right">
@@ -791,24 +835,7 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                   适应窗口
                 </button>
               ) : null}
-            </>
-          ) : null}
-              <button // exempt-ui01: 生成详情开关按钮
-                type="button"
-                className={`omx-mv-btn omx-mv-btn--icon ${lineageOpen ? 'omx-mv-btn--active' : ''}`}
-                title={trText('mediaViewer.lineage.toggle', '生成详情')}
-                aria-label={trText('mediaViewer.lineage.toggle', '生成详情')}
-                aria-pressed={lineageOpen}
-                disabled={!activeItem}
-                onClick={() => setLineageOpen((prev) => !prev)}
-                data-omx-lineage-toggle="true"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9" />
-                  <line x1="12" y1="16" x2="12" y2="12" />
-                  <line x1="12" y1="8" x2="12.01" y2="8" />
-                </svg>
-              </button>
+              {lineageToggleButton}
               <button // exempt-ui01: 外部打开按钮
                 type="button"
                 className="omx-mv-btn omx-mv-btn--icon"
@@ -839,6 +866,21 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                   <line x1="12" y1="15" x2="12" y2="3" />
                 </svg>
               </button>
+            </>
+          ) : (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={completedGalleryCount === 0}
+                onClick={handleExportShareHtml}
+                data-omx-export-share="true"
+              >
+                {trText('mediaViewer.share.export', '导出分享页')}
+              </Button>
+              {lineageToggleButton}
+            </>
+          )}
         </div>
       </div>
 
@@ -856,7 +898,11 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
               <SessionHighlightsGallery
                 items={thumbnailsList}
                 activeId={activeItem?.id || null}
+                filter={galleryFilter}
                 lineageById={lineageById}
+                onSelectItem={(item) => {
+                  if (item?.id) store.setActiveId(item.id);
+                }}
                 onSelectOpenCanvas={(item) => {
                   if (item?.id) store.setActiveId(item.id);
                   setViewMode('canvas');
@@ -866,7 +912,6 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
                   setLineageOpen(true);
                 }}
                 onLocateInChat={handleLocateInChat}
-                onExportShare={handleExportShareHtml}
                 t={t}
               />
             ) : (
@@ -1143,6 +1188,11 @@ export function MediaViewerTab({ scope, sessions, imageUrl, readFile, t }) {
             onClose={() => setLineageOpen(false)}
             onReusePrompt={handleReusePrompt}
             onLocateInChat={handleLocateInChat}
+            onOpenCanvas={viewMode === 'highlights' ? ((item) => {
+              if (item?.id) store.setActiveId(item.id);
+              setViewMode('canvas');
+            }) : undefined}
+            onDownload={downloadMediaItem}
             t={t}
           />
         </div>

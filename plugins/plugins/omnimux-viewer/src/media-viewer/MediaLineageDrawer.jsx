@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Button, IconButton, IconCloseOutline16 } from 'dsh-ui-kit';
+import {
+  Button,
+  CopyButton,
+  IconButton,
+  IconCloseOutline16,
+  IconDownloadOutline16,
+  IconRightUpOutline14,
+} from 'dsh-ui-kit';
+import { extractMediaBasename } from './session-lineage.js';
 
 function tr(t, key, fallback) {
   const val = typeof t === 'function' ? t(key) : '';
@@ -13,15 +21,22 @@ export function MediaLineageDrawer({
   onClose,
   onReusePrompt,
   onLocateInChat,
+  onOpenCanvas,
+  onDownload,
   t,
 }) {
-  const [copiedId, setCopiedId] = useState(null);
   const [brokenRefKeys, setBrokenRefKeys] = useState(() => new Set());
+  const [brokenPreviewKey, setBrokenPreviewKey] = useState('');
+  const [mediaDimensions, setMediaDimensions] = useState(null);
+
+  const previewKey = item ? `${item.id}\0${item.url || ''}` : '';
+  const activeDimensions = mediaDimensions?.key === previewKey ? mediaDimensions : null;
 
   useEffect(() => {
-    setCopiedId(null);
     setBrokenRefKeys(new Set());
-  }, [item?.id]);
+    setBrokenPreviewKey('');
+    setMediaDimensions(null);
+  }, [previewKey]);
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return undefined;
@@ -41,6 +56,8 @@ export function MediaLineageDrawer({
   const refs = Array.isArray(info.references) ? info.references : [];
   const hasTurn = info.turn !== undefined && info.turn !== null && String(info.turn) !== '';
   const hasLocateTarget = hasTurn || Boolean(info.messageId) || info.source === 'chat';
+  const canOpenAsset = Boolean(item.url) && item.status !== 'generating' && item.status !== 'failed';
+  const isPreviewBroken = brokenPreviewKey === previewKey;
 
   const paramChips = [
     info.model,
@@ -49,26 +66,23 @@ export function MediaLineageDrawer({
     info.resolution,
     info.duration !== undefined && info.duration !== null && info.duration !== '' ? `${info.duration}` : '',
     typeof info.sound === 'boolean' ? (info.sound ? '有声' : '无声') : '',
-    hasTurn ? `轮次 ${info.turn}` : '',
   ].filter(Boolean);
 
-  const handleCopyPrompt = async () => {
-    if (!promptText) return;
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(promptText);
-      }
-      setCopiedId(item.id);
-      setTimeout(() => {
-        setCopiedId((cur) => (cur === item.id ? null : cur));
-      }, 1800);
-    } catch {
-      // ignore clipboard denial in non-HTTPS test runners
-    }
-  };
+  const hasGenerationInfo = paramChips.length > 0 || Boolean(promptText) || refs.length > 0;
+  const hasActions = Boolean(promptText) || hasLocateTarget || Boolean(onOpenCanvas && canOpenAsset);
 
-  const titleText = tr(t, 'mediaViewer.lineage.title', '生成详情');
+  const titleText = tr(t, 'mediaViewer.lineage.title', '素材详情');
   const closeText = tr(t, 'action.close', '关闭');
+  const previewUnavailableText = tr(t, 'mediaViewer.previewUnavailable', '预览不可用');
+  const imageLabel = tr(t, 'mediaViewer.kind.image', '图片');
+  const videoLabel = tr(t, 'mediaViewer.kind.video', '视频');
+  const displayName = item.title || item.filename || extractMediaBasename(item.url) || (item.type === 'video' ? videoLabel : imageLabel);
+  const sourceLabel = (hasLocateTarget || info.source === 'chat' || item.source === 'chat')
+    ? tr(t, 'mediaViewer.meta.sourceChat', '对话产物')
+    : tr(t, 'mediaViewer.meta.sourceLocal', '本地素材');
+  const typeLabel = item.type === 'video'
+    ? (item.duration ? `${videoLabel} ${item.duration}` : videoLabel)
+    : imageLabel;
 
   return (
     <aside
@@ -79,123 +93,230 @@ export function MediaLineageDrawer({
     >
       <div className="omx-mv-lineage-drawer__header">
         <span>{titleText}</span>
-        <IconButton
-          variant="ghost"
-          size="sm"
-          aria-label={closeText}
-          title={closeText}
-          onClick={() => onClose?.()}
-        >
-          <IconCloseOutline16 />
-        </IconButton>
+        <div className="omx-mv-lineage-drawer__header-actions">
+          <IconButton
+            variant="ghost"
+            size="sm"
+            aria-label="在默认看图软件中打开"
+            title="在默认看图软件中打开"
+            disabled={!canOpenAsset}
+            onClick={() => {
+              if (item.url && typeof window !== 'undefined') {
+                window.open(item.url, '_blank', 'noopener,noreferrer');
+              }
+            }}
+          >
+            <IconRightUpOutline14 size={14} />
+          </IconButton>
+          <IconButton
+            variant="ghost"
+            size="sm"
+            aria-label="下载原图"
+            title="下载原图"
+            disabled={!canOpenAsset}
+            onClick={() => onDownload?.(item)}
+          >
+            <IconDownloadOutline16 />
+          </IconButton>
+          <IconButton
+            variant="ghost"
+            size="sm"
+            aria-label={closeText}
+            title={closeText}
+            onClick={() => onClose?.()}
+          >
+            <IconCloseOutline16 />
+          </IconButton>
+        </div>
       </div>
 
       <div className="omx-mv-lineage-drawer__body">
         <div className="omx-mv-lineage-preview">
-          {item.url ? (
-            item.type === 'video' ? (
-              <video src={`${item.url}#t=0.001`} poster={item.thumbnail || item.poster || undefined} muted preload="metadata" playsInline />
-            ) : (
-              <img src={item.url} alt={item.title || '预览'} />
-            )
-          ) : (
+          {item.status === 'generating' ? (
             <span className="omx-mv-gallery-card__status">
-              {item.status === 'failed'
-                ? tr(t, 'mediaViewer.history.failed', '生成失败')
-                : tr(t, 'mediaViewer.history.generating', '生成中')}
+              {tr(t, 'mediaViewer.history.generating', '生成中')}
             </span>
-          )}
-        </div>
-
-        <div className="omx-mv-lineage-actions">
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={!promptText}
-            onClick={() => onReusePrompt?.({ prompt: promptText, kind: item.type === 'video' ? 'video' : 'image' })}
-            data-omx-action="reuse-prompt"
-          >
-            {tr(t, 'mediaViewer.lineage.reusePrompt', '复用提示词')}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={!promptText}
-            onClick={handleCopyPrompt}
-            data-omx-action="copy-prompt"
-          >
-            {copiedId === item.id
-              ? tr(t, 'mediaViewer.lineage.copied', '已复制')
-              : tr(t, 'mediaViewer.lineage.copyPrompt', '复制提示词')}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={!hasLocateTarget}
-            onClick={() => onLocateInChat?.(item, info)}
-            data-omx-action="view-in-chat"
-          >
-            {hasLocateTarget
-              ? tr(t, 'mediaViewer.lineage.viewInChat', '定位到对话')
-              : tr(t, 'mediaViewer.lineage.viewInChatUnavailable', '无关联对话轮次')}
-          </Button>
-        </div>
-
-        <div>
-          <div className="omx-mv-lineage-section__title">{tr(t, 'mediaViewer.lineage.params', '生成参数')}</div>
-          {paramChips.length > 0 ? (
-            <div className="omx-mv-param-chips">
-              {paramChips.map((chip, idx) => (
-                <span key={`${chip}-${idx}`} className="omx-mv-chip">{chip}</span>
-              ))}
+          ) : item.status === 'failed' ? (
+            <span className="omx-mv-gallery-card__status">
+              {tr(t, 'mediaViewer.history.failed', '生成失败')}
+            </span>
+          ) : isPreviewBroken || !item.url ? (
+            <div className="omx-mv-lineage-preview__broken" data-omx-lineage-preview-broken="true">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <path d="m21 15-5-5L5 21" />
+              </svg>
+              <span>{previewUnavailableText}</span>
             </div>
+          ) : item.type === 'video' ? (
+            <video
+              key={previewKey}
+              src={`${item.url}#t=0.001`}
+              poster={item.thumbnail || item.poster || undefined}
+              muted
+              preload="metadata"
+              playsInline
+              onLoadedMetadata={(e) => {
+                const { videoWidth, videoHeight } = e.currentTarget;
+                if (videoWidth > 0 && videoHeight > 0) {
+                  setMediaDimensions({ key: previewKey, width: videoWidth, height: videoHeight });
+                }
+              }}
+              onError={() => setBrokenPreviewKey(previewKey)}
+            />
           ) : (
-            <div className="omx-mv-lineage-prompt is-empty">未记录模型参数</div>
+            <img
+              key={previewKey}
+              src={item.url}
+              alt={item.title || '预览'}
+              onLoad={(e) => {
+                const { naturalWidth, naturalHeight } = e.currentTarget;
+                if (naturalWidth > 0 && naturalHeight > 0) {
+                  setMediaDimensions({ key: previewKey, width: naturalWidth, height: naturalHeight });
+                }
+              }}
+              onError={() => setBrokenPreviewKey(previewKey)}
+            />
           )}
         </div>
 
-        <div>
-          <div className="omx-mv-lineage-section__title">{tr(t, 'mediaViewer.lineage.prompt', '提示词')}</div>
-          <div className={`omx-mv-lineage-prompt ${promptText ? '' : 'is-empty'}`} data-omx-lineage-prompt="true">
-            {promptText || tr(t, 'mediaViewer.lineage.noPrompt', '未记录生成提示词')}
+        {hasActions ? (
+          <div className="omx-mv-lineage-actions">
+            {promptText ? (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => onReusePrompt?.({ prompt: promptText, kind: item.type === 'video' ? 'video' : 'image' })}
+                data-omx-action="reuse-prompt"
+              >
+                {tr(t, 'mediaViewer.lineage.reusePrompt', '复用提示词')}
+              </Button>
+            ) : null}
+            {hasLocateTarget ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onLocateInChat?.(item, info)}
+                data-omx-action="view-in-chat"
+              >
+                {tr(t, 'mediaViewer.lineage.viewInChat', '定位到对话')}
+              </Button>
+            ) : null}
+            {onOpenCanvas && canOpenAsset ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onOpenCanvas(item)}
+                data-omx-action="open-canvas"
+              >
+                {tr(t, 'mediaViewer.action.openCanvas', '在画布查看')}
+              </Button>
+            ) : null}
           </div>
-        </div>
+        ) : null}
 
-        <div>
-          <div className="omx-mv-lineage-section__title">{tr(t, 'mediaViewer.lineage.references', '输入参考')}</div>
-          {refs.length > 0 ? (
-            <div className="omx-mv-ref-grid">
-              {refs.map((ref, idx) => {
-                const refKey = `${ref.role}:${ref.url || ref.filename || idx}`;
-                const isBroken = brokenRefKeys.has(refKey);
-                return (
-                  <div key={refKey} className="omx-mv-ref-card">
-                    <div className="omx-mv-ref-card__thumb">
-                      {ref.url && ref.type !== 'audio' && !isBroken ? (
-                        <img
-                          src={ref.url}
-                          alt={ref.label}
-                          onError={() => setBrokenRefKeys((prev) => new Set(prev).add(refKey))}
-                        />
-                      ) : (
-                        <span className="omx-mv-ref-card__placeholder">
-                          {ref.type === 'audio' ? '音频参考' : (isBroken ? '参考预览不可用' : '本地引用')}
-                        </span>
-                      )}
-                    </div>
-                    <div className="omx-mv-ref-card__label" title={ref.label}>
-                      {ref.label}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="omx-mv-lineage-prompt is-empty" data-omx-lineage-refs-empty="true">
-              {tr(t, 'mediaViewer.lineage.noReferences', '无输入参考')}
-            </div>
-          )}
-        </div>
+        <dl className="omx-mv-meta-list" data-omx-lineage-meta="true">
+          <dt>{tr(t, 'mediaViewer.meta.name', '名称')}</dt>
+          <dd title={displayName}>{displayName}</dd>
+          <dt>{tr(t, 'mediaViewer.meta.source', '来源')}</dt>
+          <dd>{sourceLabel}</dd>
+          <dt>{tr(t, 'mediaViewer.meta.type', '类型')}</dt>
+          <dd>{typeLabel}</dd>
+          {activeDimensions ? (
+            <>
+              <dt>{tr(t, 'mediaViewer.meta.dimensions', '尺寸')}</dt>
+              <dd>{`${activeDimensions.width} × ${activeDimensions.height}`}</dd>
+            </>
+          ) : null}
+          {hasTurn ? (
+            <>
+              <dt>{tr(t, 'mediaViewer.meta.turn', '轮次')}</dt>
+              <dd>{String(info.turn)}</dd>
+            </>
+          ) : null}
+        </dl>
+
+        {hasGenerationInfo ? (
+          <div className="omx-mv-lineage-divider">
+            {paramChips.length > 0 ? (
+              <div>
+                <div className="omx-mv-lineage-section__title">{tr(t, 'mediaViewer.lineage.params', '生成参数')}</div>
+                <div className="omx-mv-param-chips">
+                  {paramChips.map((chip, idx) => (
+                    <span key={`${chip}-${idx}`} className="omx-mv-chip">{chip}</span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {promptText ? (
+              <div>
+                <div className="omx-mv-lineage-section__head">
+                  <span className="omx-mv-lineage-section__title">{tr(t, 'mediaViewer.lineage.prompt', '提示词')}</span>
+                  <CopyButton
+                    key={item.id}
+                    text={promptText}
+                    size="xs"
+                    variant="ghost"
+                    label={tr(t, 'mediaViewer.lineage.copyPrompt', '复制提示词')}
+                    copiedLabel={tr(t, 'mediaViewer.lineage.copied', '已复制')}
+                    data-omx-action="copy-prompt"
+                  />
+                </div>
+                <div className="omx-mv-lineage-prompt" data-omx-lineage-prompt="true">
+                  {promptText}
+                </div>
+              </div>
+            ) : null}
+
+            {refs.length > 0 ? (
+              <div>
+                <div className="omx-mv-lineage-section__title">{tr(t, 'mediaViewer.lineage.references', '输入参考')}</div>
+                <div className="omx-mv-ref-grid">
+                  {refs.map((ref, idx) => {
+                    const refKey = `${ref.role}:${ref.url || ref.filename || idx}`;
+                    const isBroken = brokenRefKeys.has(refKey);
+                    return (
+                      <div key={refKey} className="omx-mv-ref-card">
+                        <div className="omx-mv-ref-card__thumb">
+                          {ref.url && ref.type !== 'audio' && !isBroken ? (
+                            <img
+                              src={ref.url}
+                              alt={ref.label}
+                              onError={() => setBrokenRefKeys((prev) => new Set(prev).add(refKey))}
+                            />
+                          ) : (
+                            <span className="omx-mv-ref-card__placeholder">
+                              {ref.type === 'audio' ? '音频参考' : (isBroken ? previewUnavailableText : '本地引用')}
+                            </span>
+                          )}
+                        </div>
+                        <div className="omx-mv-ref-card__label" title={ref.label}>
+                          {ref.label}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div className="omx-mv-lineage-empty-note" data-omx-lineage-empty="true">
+            {tr(t, 'mediaViewer.lineage.noGenerationInfo', '未记录生成提示词与参数')}
+          </div>
+        )}
       </div>
     </aside>
   );

@@ -25,9 +25,14 @@ export type ViewerKey =
   | 'mediaViewer.lineage.toggle' | 'mediaViewer.lineage.title'
   | 'mediaViewer.lineage.prompt' | 'mediaViewer.lineage.noPrompt'
   | 'mediaViewer.lineage.params' | 'mediaViewer.lineage.references' | 'mediaViewer.lineage.noReferences'
+  | 'mediaViewer.lineage.noGenerationInfo'
   | 'mediaViewer.lineage.copyPrompt' | 'mediaViewer.lineage.copied'
   | 'mediaViewer.lineage.reusePrompt' | 'mediaViewer.lineage.viewInChat'
   | 'mediaViewer.lineage.viewInChatUnavailable' | 'mediaViewer.lineage.viewInChatNotFound'
+  | 'mediaViewer.previewUnavailable' | 'mediaViewer.action.openCanvas'
+  | 'mediaViewer.meta.name' | 'mediaViewer.meta.source'
+  | 'mediaViewer.meta.sourceChat' | 'mediaViewer.meta.sourceLocal'
+  | 'mediaViewer.meta.type' | 'mediaViewer.meta.dimensions' | 'mediaViewer.meta.turn'
   | 'mediaViewer.share.export' | 'mediaViewer.share.empty'
 
 /** Simplified Chinese copy. */
@@ -76,19 +81,29 @@ export const zh: Record<ViewerKey, string> = {
   'mediaViewer.filter.all': '全部',
   'mediaViewer.filter.image': '图片',
   'mediaViewer.filter.video': '视频',
-  'mediaViewer.lineage.toggle': '生成详情',
-  'mediaViewer.lineage.title': '生成详情',
+  'mediaViewer.lineage.toggle': '素材详情',
+  'mediaViewer.lineage.title': '素材详情',
   'mediaViewer.lineage.prompt': '提示词',
   'mediaViewer.lineage.noPrompt': '未记录生成提示词',
   'mediaViewer.lineage.params': '生成参数',
   'mediaViewer.lineage.references': '输入参考',
   'mediaViewer.lineage.noReferences': '无输入参考',
+  'mediaViewer.lineage.noGenerationInfo': '未记录生成提示词与参数',
   'mediaViewer.lineage.copyPrompt': '复制提示词',
   'mediaViewer.lineage.copied': '已复制',
   'mediaViewer.lineage.reusePrompt': '复用提示词',
   'mediaViewer.lineage.viewInChat': '定位到对话',
   'mediaViewer.lineage.viewInChatUnavailable': '无关联对话轮次',
   'mediaViewer.lineage.viewInChatNotFound': '未在当前对话视图中找到对应消息',
+  'mediaViewer.previewUnavailable': '预览不可用',
+  'mediaViewer.action.openCanvas': '在画布查看',
+  'mediaViewer.meta.name': '名称',
+  'mediaViewer.meta.source': '来源',
+  'mediaViewer.meta.sourceChat': '对话产物',
+  'mediaViewer.meta.sourceLocal': '本地素材',
+  'mediaViewer.meta.type': '类型',
+  'mediaViewer.meta.dimensions': '尺寸',
+  'mediaViewer.meta.turn': '轮次',
   'mediaViewer.share.export': '导出分享页',
   'mediaViewer.share.empty': '当前会话暂无可展示的媒体资产',
 }
@@ -140,18 +155,28 @@ export const en: Record<ViewerKey, string> = {
   'mediaViewer.filter.image': 'Images',
   'mediaViewer.filter.video': 'Videos',
   'mediaViewer.lineage.toggle': 'Details',
-  'mediaViewer.lineage.title': 'Generation Details',
+  'mediaViewer.lineage.title': 'Asset Details',
   'mediaViewer.lineage.prompt': 'Prompt',
   'mediaViewer.lineage.noPrompt': 'No prompt recorded',
   'mediaViewer.lineage.params': 'Parameters',
   'mediaViewer.lineage.references': 'Input References',
   'mediaViewer.lineage.noReferences': 'No input references',
+  'mediaViewer.lineage.noGenerationInfo': 'No generation prompt or parameters recorded',
   'mediaViewer.lineage.copyPrompt': 'Copy prompt',
   'mediaViewer.lineage.copied': 'Copied',
   'mediaViewer.lineage.reusePrompt': 'Reuse prompt',
   'mediaViewer.lineage.viewInChat': 'View in chat',
   'mediaViewer.lineage.viewInChatUnavailable': 'No linked chat turn',
   'mediaViewer.lineage.viewInChatNotFound': 'Linked message not found in current chat view',
+  'mediaViewer.previewUnavailable': 'Preview unavailable',
+  'mediaViewer.action.openCanvas': 'Open in canvas',
+  'mediaViewer.meta.name': 'Name',
+  'mediaViewer.meta.source': 'Source',
+  'mediaViewer.meta.sourceChat': 'Chat output',
+  'mediaViewer.meta.sourceLocal': 'Local asset',
+  'mediaViewer.meta.type': 'Type',
+  'mediaViewer.meta.dimensions': 'Dimensions',
+  'mediaViewer.meta.turn': 'Turn',
   'mediaViewer.share.export': 'Export share page',
   'mediaViewer.share.empty': 'No media assets in this session yet',
 }

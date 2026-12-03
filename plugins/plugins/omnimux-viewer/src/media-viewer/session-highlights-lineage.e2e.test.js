@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -84,9 +84,23 @@ async function buildRealHarnessHtml(tmpDir) {
   const entrySource = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { ICON_SYMBOLS } from '@deepseek-ai/dsh-client-ui-primitives';
 import { MediaViewerTab } from './plugins/omnimux-viewer/src/media-viewer/MediaViewerTab.jsx';
 import { getGlobalMediaViewerStore } from './plugins/omnimux/src/client/media-viewer/media-viewer-store.js';
 import { scanAndEnhanceTurns } from './plugins/omnimux/src/client/attachments/assistantMessageMediaEnhancer.ts';
+
+if (!document.getElementById('e2e-dsw-icon-sprite')) {
+  const sprite = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  sprite.id = 'e2e-dsw-icon-sprite';
+  sprite.setAttribute('aria-hidden', 'true');
+  sprite.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;';
+  sprite.innerHTML = Object.entries(ICON_SYMBOLS).map(([id, markup]) => {
+    const attrs = (markup.match(/^<svg\\s+([^>]*)>/)?.[1] || '').replace(/\\s*xmlns="[^"]*"/g, '');
+    const inner = markup.replace(/^<svg[^>]*>/, '').replace(/<\\/svg>\\s*$/, '');
+    return '<symbol id="' + id + '" ' + attrs + '>' + inner + '</symbol>';
+  }).join('');
+  document.body.prepend(sprite);
+}
 
 const CATALOG = {
   image: [{
@@ -218,6 +232,15 @@ store.addMedia({
   status: 'completed',
   url: makeSvgUrl('Local Import', 320, 320, '#475569'),
   title: '本地导入素材',
+});
+store.addMedia({
+  id: 'e2e_broken_img',
+  sessionId: 's1',
+  timestamp: Date.now() - 500,
+  type: 'image',
+  status: 'completed',
+  url: 'data:image/png;base64,broken_payload',
+  title: '破图降级素材',
 });
 store.setActiveId('e2e_portrait');
 
@@ -447,6 +470,10 @@ test('E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reu
   });
 
   chrome = await launchChrome(join(workDir, 'profile'));
+  await chrome.send('Browser.grantPermissions', {
+    permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+    origin: `http://127.0.0.1:${port}`,
+  });
   await chrome.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
   await chrome.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
 
@@ -485,127 +512,234 @@ test('E2E (Real Chromium): Highlights gallery, lineage drawer, View in chat, reu
   assert.equal(canvasInit.tabButtons[0]?.includes('画布'), true);
   assert.equal(canvasInit.tabButtons[1]?.includes('画廊'), true);
 
-  // 2. Switch to Highlights Gallery -> canvas identity drops, portrait 9:16 renders uncropped object-fit:contain inside 16:10
+  const maybeCaptureShot = async (filename) => {
+    const shotsDir = process.env.OMX_E2E_SHOTS_DIR;
+    if (!shotsDir) return;
+    mkdirSync(shotsDir, { recursive: true });
+    const { data } = await chrome.send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(shotsDir, filename), Buffer.from(data, 'base64'));
+  };
+
+  // 2. Switch to Highlights Gallery -> single toolbar, cover framing without button wall or image badge, broken-image fallback
   const galleryMetrics = await chrome.evalPage(`(async () => {
     const tabs = document.querySelectorAll('.omx-mv-toolbar__left [role="tab"]');
     tabs[1].click();
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise((r) => setTimeout(r, 150));
     const root = document.querySelector('.omx-media-viewer');
     const allCards = document.querySelectorAll('[data-omx-gallery-card]').length;
-    // Filter to Videos
-    const filterTabs = document.querySelectorAll('.omx-mv-gallery__header [role="tab"]');
+    const legacyHeader = document.querySelector('.omx-mv-gallery__header');
+    const legacyMiniButtons = document.querySelectorAll('.omx-mv-mini-btn').length;
+    const exportInToolbar = Boolean(document.querySelector('.omx-mv-toolbar__right [data-omx-export-share="true"]'));
+    // Filter to Videos via unified toolbar
+    const filterTabs = document.querySelectorAll('.omx-mv-toolbar [data-omx-gallery-filter="true"] [role="tab"]');
     filterTabs[2].click();
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 80));
     const videoCards = document.querySelectorAll('[data-omx-gallery-card]').length;
     filterTabs[0].click();
-    await new Promise((r) => setTimeout(r, 60));
-    // Re-query the freshly mounted card after switching back from 视频 -> 全部
+    await new Promise((r) => setTimeout(r, 150));
     const cardImg = document.querySelector('[data-omx-gallery-card="e2e_portrait"] img');
     const stage = document.querySelector('[data-omx-gallery-card="e2e_portrait"] .omx-mv-gallery-card__stage');
     const stageRect = stage.getBoundingClientRect();
-    const imgRect = cardImg.getBoundingClientRect();
+    const stageStyle = getComputedStyle(stage);
+    const portraitBadge = document.querySelector('[data-omx-gallery-card="e2e_portrait"] .omx-mv-gallery-card__badge');
+    const videoBadge = document.querySelector('[data-omx-gallery-card="e2e_video"] .omx-mv-gallery-card__badge');
+    const brokenFallback = document.querySelector('[data-omx-gallery-card="e2e_broken_img"] [data-omx-gallery-broken="true"]');
+    const brokenRawImg = document.querySelector('[data-omx-gallery-card="e2e_broken_img"] img');
     return {
       canvasAttrInGallery: root?.getAttribute('data-omnimux-image-canvas'),
+      hasLegacyHeader: Boolean(legacyHeader),
+      legacyMiniButtons,
+      exportInToolbar,
+      filterTabCount: filterTabs.length,
       objectFit: getComputedStyle(cardImg).objectFit,
+      stagePadding: stageStyle.paddingTop,
       stageRatio: Number((stageRect.width / stageRect.height).toFixed(2)),
-      portraitInsideStage: imgRect.top >= stageRect.top - 1 && imgRect.bottom <= stageRect.bottom + 1,
+      hasPortraitBadge: Boolean(portraitBadge),
+      videoBadgeText: videoBadge?.textContent?.trim() || '',
+      hasBrokenFallback: Boolean(brokenFallback),
+      hasBrokenRawImg: Boolean(brokenRawImg),
       allCards,
       videoCards,
     };
   })()`);
   assert.equal(galleryMetrics.canvasAttrInGallery, null);
-  assert.equal(galleryMetrics.objectFit, 'contain');
+  assert.equal(galleryMetrics.hasLegacyHeader, false);
+  assert.equal(galleryMetrics.legacyMiniButtons, 0);
+  assert.equal(galleryMetrics.exportInToolbar, true);
+  assert.equal(galleryMetrics.filterTabCount, 3);
+  assert.equal(galleryMetrics.objectFit, 'cover');
+  assert.equal(galleryMetrics.stagePadding, '0px');
   assert.ok(Math.abs(galleryMetrics.stageRatio - 1.6) < 0.08);
-  assert.equal(galleryMetrics.portraitInsideStage, true);
-  assert.equal(galleryMetrics.allCards, 4);
+  assert.equal(galleryMetrics.hasPortraitBadge, false);
+  assert.equal(galleryMetrics.videoBadgeText, '00:08');
+  assert.equal(galleryMetrics.hasBrokenFallback, true);
+  assert.equal(galleryMetrics.hasBrokenRawImg, false);
+  assert.equal(galleryMetrics.allCards, 5);
   assert.equal(galleryMetrics.videoCards, 1);
 
-  // 3. Open Lineage Drawer in Dark & Light + Narrow 420px (verify opaque surface & real lineage & zero backdrop-filter)
-  const drawerDark = await chrome.evalPage(`(async () => {
+  // 3. Open Asset Detail Drawer in Dark Wide (verify opaque surface, contain preview, metadata, inline copy & real lineage)
+  const drawerOpenMetrics = await chrome.evalPage(`(async () => {
     document.querySelector('[data-omx-lineage-toggle="true"]').click();
+    await new Promise((r) => setTimeout(r, 120));
+    const copyBtn = document.querySelector('[data-omx-action="copy-prompt"]');
+    copyBtn.scrollIntoView({ block: 'center' });
+    const rect = copyBtn.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })()`);
+  await chrome.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved',
+    x: drawerOpenMetrics.x,
+    y: drawerOpenMetrics.y,
+  });
+  await chrome.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: drawerOpenMetrics.x,
+    y: drawerOpenMetrics.y,
+    button: 'left',
+    clickCount: 1,
+  });
+  await chrome.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: drawerOpenMetrics.x,
+    y: drawerOpenMetrics.y,
+    button: 'left',
+    clickCount: 1,
+  });
+  const drawerDark = await chrome.evalPage(`(async () => {
     await new Promise((r) => setTimeout(r, 80));
     const drawer = document.querySelector('[data-omx-lineage-drawer="true"]');
     const cs = getComputedStyle(drawer);
+    const previewImg = drawer.querySelector('.omx-mv-lineage-preview > img');
+    const copyBtn = drawer.querySelector('[data-omx-action="copy-prompt"]');
     return {
       bg: cs.backgroundColor,
       backdrop: cs.backdropFilter,
-      prompt: document.querySelector('[data-omx-lineage-prompt="true"]')?.textContent || '',
-      chips: [...document.querySelectorAll('.omx-mv-chip')].map((c) => c.textContent),
-      refCount: document.querySelectorAll('.omx-mv-ref-card').length,
+      previewObjectFit: previewImg ? getComputedStyle(previewImg).objectFit : '',
+      metaValues: [...drawer.querySelectorAll('[data-omx-lineage-meta="true"] dd')].map((d) => d.textContent),
+      prompt: drawer.querySelector('[data-omx-lineage-prompt="true"]')?.textContent || '',
+      copyLabelAfterClick: copyBtn.textContent?.trim() || '',
+      hasReuseBtn: Boolean(drawer.querySelector('[data-omx-action="reuse-prompt"]')),
+      hasViewInChatBtn: Boolean(drawer.querySelector('[data-omx-action="view-in-chat"]')),
+      hasOpenCanvasBtn: Boolean(drawer.querySelector('[data-omx-action="open-canvas"]')),
+      chips: [...drawer.querySelectorAll('.omx-mv-chip')].map((c) => c.textContent),
+      refCount: drawer.querySelectorAll('.omx-mv-ref-card').length,
       drawerText: drawer.textContent || '',
     };
   })()`);
   assert.match(drawerDark.bg, /^rgb\(\d+,\s*\d+,\s*\d+\)$/, `Dark drawer bg must be solid opaque rgb(): ${drawerDark.bg}`);
   assert.equal(drawerDark.backdrop, 'none');
+  assert.equal(drawerDark.previewObjectFit, 'contain');
+  assert.equal(drawerDark.metaValues.includes('270 × 480'), true);
+  assert.equal(drawerDark.metaValues.includes('4'), true);
   assert.match(drawerDark.prompt, /Vertical 9:16 cafe morning light/);
+  assert.equal(drawerDark.copyLabelAfterClick, '已复制');
+  assert.equal(drawerDark.hasReuseBtn, true);
+  assert.equal(drawerDark.hasViewInChatBtn, true);
+  assert.equal(drawerDark.hasOpenCanvasBtn, true);
   assert.equal(drawerDark.chips.includes('seedream-5-0-pro'), true);
+  assert.equal(drawerDark.chips.some((c) => c.startsWith('轮次')), false);
   assert.equal(drawerDark.refCount, 1);
   assert.equal(drawerDark.drawerText.includes('·'), false, 'Lineage drawer must never contain middle dots');
+  await maybeCaptureShot('e2e-dark-wide-lineage.png');
 
-  // Light theme + Narrow 420px right pane
+  // Verify broken image preview degrades cleanly inside open drawer
+  const brokenDrawerCheck = await chrome.evalPage(`(async () => {
+    document.querySelector('[data-omx-gallery-card="e2e_broken_img"]').click();
+    await new Promise((r) => setTimeout(r, 120));
+    const drawer = document.querySelector('[data-omx-lineage-drawer="true"]');
+    return {
+      hasDrawerBrokenPlaceholder: Boolean(drawer.querySelector('[data-omx-lineage-preview-broken="true"]')),
+      hasDrawerRawPreviewImg: Boolean(drawer.querySelector('.omx-mv-lineage-preview > img')),
+    };
+  })()`);
+  assert.equal(brokenDrawerCheck.hasDrawerBrokenPlaceholder, true);
+  assert.equal(brokenDrawerCheck.hasDrawerRawPreviewImg, false);
+  await maybeCaptureShot('e2e-dark-wide-broken.png');
+
+  // Light theme + Narrow 440px right pane
   await chrome.send('Emulation.setDeviceMetricsOverride', { width: 780, height: 820, deviceScaleFactor: 1, mobile: false });
   const drawerLightNarrow = await chrome.evalPage(`(async () => {
     document.body.removeAttribute('data-ds-dark-theme');
+    document.querySelector('[data-omx-gallery-card="e2e_local_bare"]').click();
     await new Promise((r) => setTimeout(r, 120));
     const drawer = document.querySelector('[data-omx-lineage-drawer="true"]');
     const cs = getComputedStyle(drawer);
-    const bg = cs.backgroundColor;
-    const backdrop = cs.backdropFilter;
-    const rootCompact = document.querySelector('.omx-media-viewer')?.getAttribute('data-layout-compact');
-    // Select local bare item and verify honest degradation + disabled locate button
-    document.querySelector('[data-omx-gallery-card="e2e_local_bare"] button')?.click();
-    await new Promise((r) => setTimeout(r, 60));
-    const emptyPrompt = document.querySelector('[data-omx-lineage-prompt="true"]')?.textContent || '';
-    const emptyRefs = document.querySelector('[data-omx-lineage-refs-empty="true"]')?.textContent || '';
-    const locateDisabled = document.querySelector('[data-omx-action="view-in-chat"]')?.hasAttribute('disabled');
-    // Escape closes drawer
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await new Promise((r) => setTimeout(r, 50));
-    const closedAfterEsc = !document.querySelector('[data-omx-lineage-drawer="true"]');
-    return { bg, backdrop, rootCompact, emptyPrompt, emptyRefs, locateDisabled, closedAfterEsc };
+    const drawerBody = drawer.querySelector('.omx-mv-lineage-drawer__body');
+    const grid = document.querySelector('.omx-mv-gallery__grid');
+    return {
+      bg: cs.backgroundColor,
+      backdrop: cs.backdropFilter,
+      rootCompact: document.querySelector('.omx-media-viewer')?.getAttribute('data-layout-compact'),
+      drawerOverflowX: drawerBody ? drawerBody.scrollWidth > drawerBody.clientWidth : true,
+      gridOverflowX: grid ? grid.scrollWidth > grid.clientWidth : true,
+      emptyNote: drawer.querySelector('[data-omx-lineage-empty="true"]')?.textContent || '',
+      hasMetaList: Boolean(drawer.querySelector('[data-omx-lineage-meta="true"]')),
+      hasReuseBtn: Boolean(drawer.querySelector('[data-omx-action="reuse-prompt"]')),
+      hasViewInChatBtn: Boolean(drawer.querySelector('[data-omx-action="view-in-chat"]')),
+      hasLegacyEmptyPromptBox: Boolean(drawer.querySelector('[data-omx-lineage-prompt="true"]')),
+      hasLegacyEmptyRefsBox: Boolean(drawer.querySelector('[data-omx-lineage-refs-empty="true"]')),
+    };
   })()`);
   assert.match(drawerLightNarrow.bg, /^rgb\(\d+,\s*\d+,\s*\d+\)$/);
   assert.equal(drawerLightNarrow.backdrop, 'none');
   assert.equal(drawerLightNarrow.rootCompact, 'true');
-  assert.equal(drawerLightNarrow.emptyPrompt, '未记录生成提示词');
-  assert.equal(drawerLightNarrow.emptyRefs, '无输入参考');
-  assert.equal(drawerLightNarrow.locateDisabled, true);
-  assert.equal(drawerLightNarrow.closedAfterEsc, true);
+  assert.equal(drawerLightNarrow.drawerOverflowX, false);
+  assert.equal(drawerLightNarrow.gridOverflowX, false);
+  assert.equal(drawerLightNarrow.hasMetaList, true);
+  assert.equal(drawerLightNarrow.emptyNote, '未记录生成提示词与参数');
+  assert.equal(drawerLightNarrow.hasReuseBtn, false);
+  assert.equal(drawerLightNarrow.hasViewInChatBtn, false);
+  assert.equal(drawerLightNarrow.hasLegacyEmptyPromptBox, false);
+  assert.equal(drawerLightNarrow.hasLegacyEmptyRefsBox, false);
+  await maybeCaptureShot('e2e-light-narrow-empty.png');
+
+  const escClosed = await chrome.evalPage(`(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    return !document.querySelector('[data-omx-lineage-drawer="true"]');
+  })()`);
+  assert.equal(escClosed, true);
 
   await chrome.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 820, deviceScaleFactor: 1, mobile: false });
 
-  // 4. View in Chat success (no toast) vs missing turn failure notice
+  // 4. Overlay View in Chat success (no toast) vs missing turn failure notice, plus double-click to Canvas
   const locateCheck = await chrome.evalPage(`(async () => {
     document.body.setAttribute('data-ds-dark-theme', 'true');
-    // Locate portrait (Turn 4) directly from card button
-    const cardBtn = [...document.querySelectorAll('[data-omx-gallery-card="e2e_portrait"] button')].find((b) => b.textContent.includes('定位到对话'));
-    cardBtn.click();
+    const portraitLocateBtn = document.querySelector('[data-omx-gallery-card="e2e_portrait"] [data-omx-card-action="view-in-chat"]');
+    portraitLocateBtn.click();
     await new Promise((r) => setTimeout(r, 120));
     const highlighted = document.querySelector('.omx-chat-locate-highlight');
     const errorAfterSuccess = document.querySelector('[data-omx-locate-error="true"]');
-    // Now try video whose Turn 6 does not exist in chat DOM
-    const vidLocateBtn = [...document.querySelectorAll('[data-omx-gallery-card="e2e_video"] button')].find((b) => b.textContent.includes('定位到对话'));
+    const vidLocateBtn = document.querySelector('[data-omx-gallery-card="e2e_video"] [data-omx-card-action="view-in-chat"]');
     vidLocateBtn.click();
     await new Promise((r) => setTimeout(r, 80));
     const errorNotice = document.querySelector('[data-omx-locate-error="true"]')?.textContent || '';
+    const card = document.querySelector('[data-omx-gallery-card="e2e_local_bare"]');
+    card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const openedCanvasOnDblClick = document.querySelector('.omx-media-viewer')?.getAttribute('data-omnimux-image-canvas') === 'true';
+    document.querySelectorAll('.omx-mv-toolbar__left [role="tab"]')[1].click();
+    await new Promise((r) => setTimeout(r, 80));
     return {
       ensureCount: window.__e2eEnsureVisibleCount,
       highlightedTurn: highlighted?.getAttribute('data-omx-media-turn') || highlighted?.getAttribute('data-chat-turn') || '',
       hasErrorOnSuccess: Boolean(errorAfterSuccess),
       errorNotice,
+      openedCanvasOnDblClick,
     };
   })()`);
   assert.equal(locateCheck.ensureCount >= 1, true);
   assert.equal(locateCheck.highlightedTurn, '4');
   assert.equal(locateCheck.hasErrorOnSuccess, false);
   assert.equal(locateCheck.errorNotice, '未在当前对话视图中找到对应消息');
+  assert.equal(locateCheck.openedCanvasOnDblClick, true);
 
   // 5. Reuse Prompt switches back to Canvas & fills Composer + Export Share HTML redacts secrets & deduplicates OG
   const reuseAndShare = await chrome.evalPage(`(async () => {
     document.querySelector('[data-omx-export-share="true"]').click();
     await new Promise((r) => setTimeout(r, 120));
-    document.querySelector('[data-omx-gallery-card="e2e_portrait"] button').click();
-    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('[data-omx-gallery-card="e2e_portrait"] [data-omx-card-action="open-lineage"]').click();
+    await new Promise((r) => setTimeout(r, 80));
     document.querySelector('[data-omx-action="reuse-prompt"]').click();
     await new Promise((r) => setTimeout(r, 120));
     const textarea = document.querySelector('textarea.omx-mv-prompt-textarea');
