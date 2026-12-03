@@ -1,16 +1,20 @@
 import { createHash } from 'node:crypto'
 import { lstat, readdir, readlink, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, parse as parsePath, resolve } from 'node:path'
-import { expandHome, realBeyond, within } from './folders.js'
+import { dshHomeOf, expandHome, realBeyond, within } from './folders.js'
 import {
+  applySegmentAssignmentsToVars,
   assertSafeShellInputText,
   expandBraceAlternationsWithMeta,
+  expandParamString,
   expandShellTilde,
   extractCdActionFromSegment,
   extractCommandSubstitutionScripts,
   extractSubshellScriptsFromSegment,
   findInteractiveHistexpandReason,
+  isAssignPartUnquotedTilde,
+  isFormUnquotedTilde,
   normalizeCodeExpressions,
   parseSequenceBody,
   parseShellSegments,
@@ -138,10 +142,7 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
           : [...cdAction.branches, cdAction.targetTok?.dequoted, cdAction.targetTok?.rawPreserved]
         for (const form of [...new Set(rawForms)]) {
           if (!form || form === '-') continue
-          const allowCdTilde = !cdAction.isDash && cdAction.kind !== 'popd' && Boolean(
-            cdAction.targetTok?.hasUnquotedTildePrefix
-            || (cdAction.targetTok?.hasUnquotedBraceTilde && form.startsWith('~')),
-          )
+          const allowCdTilde = !cdAction.isDash && cdAction.kind !== 'popd' && isFormUnquotedTilde(cdAction.targetTok, form)
           const targetPaths = allowCdTilde
             ? expandShellTilde(form, { allowTilde: true, home, curDirs: virtualRels, prevDirs: prevVirtualRels })
             : [(!cdAction.isDash && cdAction.kind !== 'popd' && form.startsWith('~')) ? `./${form}` : form]
@@ -161,10 +162,7 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
             const nextRels = []
             for (const cdRaw of cdAction.branches) {
               if (!cdRaw || cdRaw === '-') continue
-              const allowCdTilde = Boolean(
-                cdAction.targetTok?.hasUnquotedTildePrefix
-                || (cdAction.targetTok?.hasUnquotedBraceTilde && cdRaw.startsWith('~')),
-              )
+              const allowCdTilde = isFormUnquotedTilde(cdAction.targetTok, cdRaw)
               const expandedCds = allowCdTilde
                 ? expandShellTilde(cdRaw, { allowTilde: true, home, curDirs: virtualRels, prevDirs: prevVirtualRels })
                 : [cdRaw.startsWith('~') ? `./${cdRaw}` : cdRaw]
@@ -202,10 +200,7 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
           }
           const cleaned = form.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
           if (!cleaned) continue
-          const allowFormTilde = Boolean(
-            tok.hasUnquotedTildePrefix
-            || (tok.hasUnquotedBraceTilde && cleaned.startsWith('~')),
-          )
+          const allowFormTilde = isFormUnquotedTilde(tok, form) || isFormUnquotedTilde(tok, cleaned)
           const expandedCleaned = allowFormTilde
             ? expandShellTilde(cleaned, { allowTilde: true, home, curDirs: virtualRels, prevDirs: prevVirtualRels })
             : [cleaned.startsWith('~') ? `./${cleaned}` : cleaned]
@@ -219,7 +214,19 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
           if (eq > 0 && eq < cleaned.length - 1) {
             const rhs = cleaned.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, '')
             if (rhs) {
-              const expandedRhs = tok.hasUnquotedAssignTilde
+              for (const part of rhs.split(':')) {
+                if (!part) continue
+                const expandedPart = isAssignPartUnquotedTilde(tok, part)
+                  ? expandShellTilde(part, { allowTilde: true, home, curDirs: virtualRels, prevDirs: prevVirtualRels })
+                  : [part.startsWith('~') ? `./${part}` : part]
+                for (const ep of expandedPart) {
+                  rawTokens.add(ep)
+                  for (const vRel of virtualRels) {
+                    rawTokens.add(applyVirtualBase(ep, vRel))
+                  }
+                }
+              }
+              const expandedRhs = isAssignPartUnquotedTilde(tok, rhs)
                 ? expandShellTilde(rhs, { allowTilde: true, home, curDirs: virtualRels, prevDirs: prevVirtualRels })
                 : [rhs.startsWith('~') ? `./${rhs}` : rhs]
               for (const er of expandedRhs) {
@@ -924,24 +931,28 @@ export function createCrossBoundaryGuard(ctx, {
     self,
     base,
     extraBases,
+    prevBases,
     memo,
     dialect = 'posix',
     strictShell = false,
     checkGlob,
     initialVars,
     initialNesting,
+    initialDirStack,
   } = {}) {
     if (typeof text !== 'string' || text.trim() === '') return
     const hit = await privacy.ownerInText(text, {
       self,
       base,
       extraBases,
+      prevBases,
       memo,
       dialect,
       strictShell,
       checkGlobPattern: checkGlob,
       initialVars,
       initialNesting,
+      initialDirStack,
     })
     if (hit && hit.owner?.id !== self) {
       throw new BotError('forbidden', `Command or query references protected target (${hit.matched ?? hit.kind}) and is blocked.`)
@@ -1646,17 +1657,20 @@ export function createCrossBoundaryGuard(ctx, {
       for (const cwdCand of candidateCwds) {
         await assertNoProtectedPath(cwdCand, { self, search: true, base, memo })
       }
+      const candidatePrevCwds = sid ? terminalPrevCwds.get(sid) : undefined
       if (combinedText !== '') {
         await assertNoProtectedText(combinedText, {
           self,
           base: termCwd,
           extraBases: candidateCwds,
+          prevBases: candidatePrevCwds,
           memo,
           dialect,
           strictShell: true,
           checkGlob: checkGlobPattern,
           initialVars: sessionVars,
           initialNesting: sessionMeta,
+          initialDirStack: sessionMeta.dirStack,
         })
       }
       if (isScoped) {
@@ -1715,21 +1729,59 @@ export function createCrossBoundaryGuard(ctx, {
               const meta = terminalShellMeta.get(sid) ?? defaultShellMeta()
               let curCwds = dedupeCwdList(terminalCwds.get(sid) ?? (termCwd ? [termCwd] : []))
               let prevCwds = dedupeCwdList(terminalPrevCwds.get(sid) ?? curCwds)
+              const homeVal = homedir()
+              const dshVal = typeof dshHome === 'string' && dshHome !== '' ? dshHome : dshHomeOf(process.env.DSH_HOME)
+              const prevVars = terminalVars.get(sid)
               const segments = parseShellSegments(submittedText, {
                 dialect,
                 env: {
-                  HOME: homedir(),
-                  ...(typeof dshHome === 'string' && dshHome !== '' ? { DSH_HOME: dshHome } : {}),
+                  HOME: homeVal,
+                  DSH_HOME: dshVal,
                   ...(curCwds[0] ? { PWD: curCwds[0] } : {}),
                   ...(prevCwds[0] ? { OLDPWD: prevCwds[0] } : {}),
                 },
-                initialVars: terminalVars.get(sid),
+                initialVars: prevVars,
                 initialNesting: meta,
               })
-              if (segments.vars instanceof Map) {
-                terminalVars.set(sid, segments.vars)
+              const persistentVars = new Map()
+              if (prevVars instanceof Map) {
+                for (const [k, v] of prevVars.entries()) {
+                  if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && v instanceof Set) {
+                    persistentVars.set(k, new Set(v))
+                  }
+                }
+              }
+              persistentVars.set('HOME', new Set([homeVal.slice(0, 4096)]))
+              persistentVars.set('DSH_HOME', new Set([dshVal.slice(0, 4096)]))
+              persistentVars.set('TMPDIR', new Set([tmpdir().slice(0, 4096)]))
+              const syncPersistentPwd = () => {
+                if (curCwds.length > 0) persistentVars.set('PWD', new Set(curCwds.slice(0, 16)))
+                if (prevCwds.length > 0) persistentVars.set('OLDPWD', new Set(prevCwds.slice(0, 16)))
+              }
+              syncPersistentPwd()
+              const addPersistentVar = (name, value) => {
+                if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return
+                const val = String(value ?? '').slice(0, 4096)
+                let set = persistentVars.get(name)
+                if (!set) {
+                  if (persistentVars.size >= 64) return
+                  set = new Set()
+                  persistentVars.set(name, set)
+                }
+                if (!set.has(val) && set.size < 16) {
+                  set.add(val)
+                }
               }
               for (const seg of segments) {
+                applySegmentAssignmentsToVars(seg, {
+                  vars: persistentVars,
+                  addVar: addPersistentVar,
+                  dialect,
+                  home: homeVal,
+                  curDirs: curCwds,
+                  prevDirs: prevCwds,
+                  dirStack: meta.dirStack,
+                })
                 if (seg.definesFunction && ['cd', 'pushd', 'popd', 'chdir'].includes(seg.definesFunction.toLowerCase())) {
                   meta.cdShadowed = true
                 }
@@ -1764,12 +1816,14 @@ export function createCrossBoundaryGuard(ctx, {
                     const stackEntries = meta.dirStack.flat()
                     prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
                     curCwds = dedupeCwdList([...curCwds, ...stackEntries])
+                    syncPersistentPwd()
                     continue
                   }
                   if (cdAction.noCdFlag || cdAction.isStackOp || meta.dirStack.length === 0) continue
                   const popped = meta.dirStack.pop()
                   prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
                   curCwds = dedupeCwdList([...curCwds, ...popped])
+                  syncPersistentPwd()
                   continue
                 }
 
@@ -1800,6 +1854,7 @@ export function createCrossBoundaryGuard(ctx, {
                     curCwds = nextUnion
                   }
                   meta.hasChangedDir = true
+                  syncPersistentPwd()
                   continue
                 }
 
@@ -1810,6 +1865,7 @@ export function createCrossBoundaryGuard(ctx, {
                     prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
                     curCwds = dedupeCwdList([...curCwds, ...top])
                     meta.hasChangedDir = true
+                    syncPersistentPwd()
                   }
                   continue
                 }
@@ -1820,28 +1876,43 @@ export function createCrossBoundaryGuard(ctx, {
                     prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
                     curCwds = dedupeCwdList([...curCwds, ...stackEntries])
                     meta.hasChangedDir = true
+                    syncPersistentPwd()
                   }
                   continue
                 }
 
+                const dynCdBranches = []
+                const dynCdUnquotedTilde = new Set()
+                if (cdAction.targetTok?.expandableDollars?.size > 0) {
+                  const tok = cdAction.targetTok
+                  const rawList = tok.braceBranches?.length > 0 ? tok.braceBranches : [tok.rawDequoted ?? tok.dequoted]
+                  for (const b of new Set(rawList)) {
+                    if (!b || !b.includes('$')) continue
+                    const bAllowTilde = isFormUnquotedTilde(tok, b) || (Boolean(tok.hasUnquotedDollar) && b.startsWith('${'))
+                    const expRes = expandParamString(b, { vars: persistentVars, addVar: addPersistentVar, dialect, updateVars: false })
+                    for (const v of expRes.variants) {
+                      if (v) {
+                        dynCdBranches.push(v)
+                        if (bAllowTilde && v.startsWith('~')) dynCdUnquotedTilde.add(v)
+                      }
+                    }
+                  }
+                }
                 const validEntries = []
                 const distinctCanons = new Set()
                 const cdPathEntries = dialect === 'posix' && typeof process.env.CDPATH === 'string' && process.env.CDPATH !== ''
                   ? process.env.CDPATH.split(':')
                   : []
                 let usedOldPwdTilde = false
-                for (const branch of cdAction.branches) {
+                for (const branch of [...new Set([...cdAction.branches, ...dynCdBranches])]) {
                   if (!branch) continue
-                  const allowBranchTilde = Boolean(
-                    cdAction.targetTok?.hasUnquotedTildePrefix
-                    || (cdAction.targetTok?.hasUnquotedBraceTilde && branch.startsWith('~')),
-                  )
+                  const allowBranchTilde = isFormUnquotedTilde(cdAction.targetTok, branch) || dynCdUnquotedTilde.has(branch)
                   if (allowBranchTilde && /^~-(?:$|[\\/])/.test(branch)) {
                     usedOldPwdTilde = true
                   }
                   const expandedDests = expandShellTilde(branch, {
                     allowTilde: allowBranchTilde,
-                    home: homedir(),
+                    home: homeVal,
                     curDirs: curCwds,
                     prevDirs: prevCwds,
                     dirStack: meta.dirStack,
@@ -1904,6 +1975,7 @@ export function createCrossBoundaryGuard(ctx, {
                   curCwds = dedupeCwdList([...curCwds, ...dedupedValid])
                 }
                 meta.hasChangedDir = true
+                syncPersistentPwd()
               }
               if (segments.nesting) {
                 meta.subshellDepth = segments.nesting.subshellDepth
@@ -1915,12 +1987,9 @@ export function createCrossBoundaryGuard(ctx, {
               if (curCwds.length > 0) {
                 terminalCwds.set(sid, curCwds)
                 if (prevCwds.length > 0) terminalPrevCwds.set(sid, prevCwds)
-                const updatedVars = terminalVars.get(sid)
-                if (updatedVars instanceof Map) {
-                  updatedVars.set('PWD', new Set(curCwds))
-                  if (prevCwds.length > 0) updatedVars.set('OLDPWD', new Set(prevCwds))
-                }
               }
+              syncPersistentPwd()
+              terminalVars.set(sid, persistentVars)
             }
           }
           return res
