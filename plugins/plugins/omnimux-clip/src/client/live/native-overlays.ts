@@ -752,6 +752,7 @@ export async function addSolid(draft: NativeDraft, operation: Fields) {
     ?? findFreeTrackId(project, 'graphics', startTime, duration)
     ?? (await addTrack(draft, { trackType: 'graphics' })).trackId
   const track = requireTrack(draft.project, trackId)
+  if (track.type !== 'graphics') invalid('add_solid requires a graphics track')
   requirePlacement(draft.project, track.id, startTime, duration)
 
   const width = draft.project.settings.width || 1920

@@ -654,6 +654,9 @@ export async function freezeFrame(draft: NativeDraft, operation: Fields) {
       invalid('Freeze position must lie within the clip duration')
     }
     const clampedAt = Math.min(clip.duration, Math.max(0, localAt))
+    if ((clip.freezeFrames ?? []).some(ff => clampedAt > ff.startTime + EPS && clampedAt < ff.startTime + ff.duration - EPS)) {
+      invalid('Cannot insert a freeze frame inside an existing freeze hold')
+    }
     const holdDuration = seconds(operation, 'durationSec', 'durationMs') ?? 1
     if (!Number.isFinite(holdDuration) || holdDuration < 0.05 || holdDuration > 60) {
       invalid('durationSec must be between 0.05 and 60')
@@ -814,7 +817,9 @@ export async function duplicateClip(draft: NativeDraft, operation: Fields) {
   if (item.kind !== 'media' && graphicInstanceOfClip(draft.project, item.id)) {
     throw new ClipDomainError('graphic-member-readonly', 'Duplicate graphic instances as graphics or ungroup first.')
   }
-  if (item.kind === 'sticker') invalid('Choose a media, text, shape, or svg clip')
+  if (item.kind !== 'media' && item.kind !== 'text' && item.kind !== 'shape' && item.kind !== 'svg') {
+    invalid('Choose a media, text, shape, or svg clip')
+  }
   const targetTrackId = operation.targetTrackId === undefined
     ? item.trackId
     : referenceId(operation.targetTrackId, 'targetTrackId')
@@ -822,6 +827,8 @@ export async function duplicateClip(draft: NativeDraft, operation: Fields) {
   if (item.kind === 'media') {
     const media = draft.project.mediaLibrary.items.find(candidate => candidate.id === item.item.mediaId)
     if (media && !mediaTrackAccepts(targetTrack, media)) invalid('Choose a compatible target track')
+  } else if (targetTrack.type !== 'graphics' && !(item.kind === 'text' && targetTrack.type === 'text')) {
+    invalid('Choose a compatible overlay track')
   }
   const newClipId = requireNewItemId(draft.project, operation.newClipId ?? operation.targetClipId)
   const duration = item.item.duration

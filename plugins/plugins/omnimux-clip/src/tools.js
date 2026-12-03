@@ -422,8 +422,8 @@ function sessionOf(exec) {
   return exec?.agent?.session?.id != null ? exec.agent.session : exec?.session
 }
 
-const TRACK_FIELDS = 'id index name type locked syncLock hidden muted solo soloSafe clipCount'
-const CLIP_FIELDS = 'id name trackId trackIndex trackType kind startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed speedKeyframeCount pitchCorrection volume audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
+const TRACK_FIELDS = 'id index name type locked syncLock hidden muted solo soloSafe gainDb clipCount'
+const CLIP_FIELDS = 'id name trackId trackIndex trackType kind startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed reversed freezeFrameCount speedKeyframeCount pitchCorrection volume voiceIsolation lookPresetId solidColor audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
 const STYLE_FIELDS = 'fontFamily fontSize fontWeight color backgroundColor strokeColor strokeWidth textAlign position highlightColor upcomingColor shadowColor shadowBlur boxPaddingX boxPaddingY boxRadius safeMargin'
 
 function readTransformProjection(raw) {
@@ -454,6 +454,10 @@ function readItems(rows, keys, withStyle = false) {
   }
   return rows.map((row) => ({
     ...readFields(row, keys),
+    ...(withStyle && isRecord(row.fade) ? { fade: readFields(row.fade, 'fadeInSec fadeOutSec') } : {}),
+    ...(withStyle && isRecord(row.colorGrading)
+      ? { colorGrading: readFields(row.colorGrading, 'exposure contrast highlights shadows whites blacks temperature tint saturation vignette') }
+      : {}),
     ...(withStyle && isRecord(row.transform) ? { transform: readTransformProjection(row.transform) } : {}),
     ...(withStyle && row.style ? { style: readFields(row.style, STYLE_FIELDS) } : {}),
     ...(withStyle && isRecord(row.liveDucking) && typeof row.liveDucking.enabled === 'boolean'
@@ -512,8 +516,11 @@ function validateRead(result, command) {
     || revisionEpoch !== (command.revisionEpoch ?? 0) || !Number.isFinite(result.durationSec) || !Number.isFinite(result.playheadSec)) {
     throw new ClipDomainError('INVALID_RECEIPT', 'The editor did not return the requested native Clip projection.')
   }
-  const snapshot = { ...readFields(result, 'title durationSec fps width height aspectRatio playheadSec isPlaying trackCount clipCount mediaCount missingMediaCount subtitleCount markerCount graphicInstanceCount'),
+  const snapshot = { ...readFields(result, 'title durationSec fps width height aspectRatio backgroundFillMode backgroundColor playheadSec isPlaying trackCount clipCount mediaCount missingMediaCount subtitleCount markerCount graphicInstanceCount'),
     view, revision, revisionEpoch, mode: command.mode, selectedClips: readItems(result.selectedClips, 'id name trackId startSec endSec').slice(0, 3) }
+  if (isRecord(result.inOut) && Number.isFinite(result.inOut.inSec) && Number.isFinite(result.inOut.outSec) && result.inOut.outSec > result.inOut.inSec) {
+    snapshot.inOut = { inSec: result.inOut.inSec, outSec: result.inOut.outSec }
+  }
   if (Number.isFinite(result.updatedAt)) snapshot.updatedAt = result.updatedAt
   if (command.binding) Object.assign(snapshot, { workspaceId: command.binding.workspaceId, nodeId: command.binding.nodeId })
   if (view === 'summary') return snapshot
@@ -1247,8 +1254,8 @@ export function createClipTools({
           fromSec: args.fromSec,
           toSec: args.toSec,
         })
-        if ((reframe || loudness) && !mediaFfmpeg?.bin) {
-          const usable = await resolveFfmpegBinAsync({ signal: exec?.signal, runChild: mediaFfmpeg?.runChild })
+        if (reframe || loudness) {
+          const usable = mediaFfmpeg?.bin ?? await resolveFfmpegBinAsync({ signal: exec?.signal, runChild: mediaFfmpeg?.runChild })
           if (!usable || usable.missing) {
             throw new ClipDomainError('export-ffmpeg-missing', 'FFmpeg and FFprobe are required for export reframing and loudness normalization.')
           }

@@ -1360,10 +1360,22 @@ describe('P3-A primitives: look presets, grading, freeze, reverse, detach, dupli
     assert.ok(Math.abs(rawPortraitSolid.transform.scale.y - (1920 / (1080 * 0.15))) < 1e-4)
 
     // 4. Rejections for invalid inputs & guards
+    // Nested freeze inside active hold [1.5, 2.7) must fail cleanly
+    await assert.rejects(
+      () => editTool.execute({
+        projectId,
+        baseRevision: batch1.revision,
+        description: 'Reject nested freeze inside existing freeze hold',
+        operations: [{ type: 'freeze_frame', clipId: 'clip-main', atSec: 2.0, durationSec: 0.5 }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError,
+    )
     for (const badOp of [
       { type: 'set_grade', clipId: 'clip-main', saturation: 1.5 },
       { type: 'freeze_frame', clipId: 'clip-main', atSec: 99, durationSec: 1 },
       { type: 'detach_audio', clipId: 'clip-main' },
+      { type: 'add_solid', trackId: 'trk-v1', color: '#000000', startSec: 10, durationSec: 1 },
+      { type: 'duplicate_clip', clipId: 'solid-bg', targetTrackId: 'trk-v1', startSec: 10 },
       { type: 'set_sequence', width: 1081, height: 1920 },
       { type: 'set_in_out', inSec: 5, outSec: 3 },
       { type: 'set_volume', clipId: 'clip-vo-detached', fadeInSec: 3, fadeOutSec: 2 },

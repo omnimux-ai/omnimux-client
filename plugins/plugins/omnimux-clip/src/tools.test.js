@@ -2462,4 +2462,164 @@ EYoAAjFxwABDyjgACAXgAAAABUGaIBKl
     if (prevFfmpeg === undefined) delete process.env.OMNIMUX_FFMPEG_PATH
     else process.env.OMNIMUX_FFMPEG_PATH = prevFfmpeg
   }
+
+  // Explicit injected missing mediaFfmpeg.bin also fails fast upfront before dispatching browser export
+  const injectedMissingHarness = fixture(t, {
+    mediaFfmpeg: { bin: { ffmpeg: '', ffprobe: '', missing: true }, runChild: mediaFfmpeg.runChild },
+  })
+  await rejectsCode(
+    injectedMissingHarness.execute('clip_export', { projectId: 'p3a_proj', confirm: true, aspectShape: '1:1' }),
+    'export-ffmpeg-missing',
+  )
+
+  // Live clip_get (validateRead) preserves P3-A projection fields end-to-end
+  const liveGetReq = 'req-p3a-live-read-1'
+  const liveGetPending = h.execute('clip_get', { projectId: 'p3a_proj', view: 'full', requestId: liveGetReq })
+  const getClaim = await h.post(client, 'claim', { leaseId, requestId: liveGetReq })
+  assert.equal(getClaim.status, 200)
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId: liveGetReq,
+    receiptToken: getClaim.body.command.receiptToken,
+    result: {
+      projectId: 'p3a_proj',
+      title: 'P3A Export',
+      revision: 1,
+      revisionEpoch: 0,
+      view: 'full',
+      durationSec: 4,
+      fps: 30,
+      width: 1920,
+      height: 1080,
+      aspectRatio: '16:9',
+      backgroundFillMode: 'color',
+      backgroundColor: '#102030',
+      inOut: { inSec: 0.5, outSec: 3.5 },
+      playheadSec: 0,
+      isPlaying: false,
+      selectedClips: [],
+      trackCount: 1,
+      clipCount: 2,
+      mediaCount: 1,
+      missingMediaCount: 0,
+      subtitleCount: 0,
+      markerCount: 0,
+      graphicInstanceCount: 0,
+      tracks: [{
+        id: 't1',
+        index: 0,
+        name: 'V1',
+        type: 'video',
+        locked: false,
+        syncLock: true,
+        hidden: false,
+        muted: false,
+        solo: true,
+        soloSafe: false,
+        gainDb: -4.5,
+        clipCount: 2,
+        clips: [
+          {
+            id: 'c1',
+            name: 'Hero',
+            trackId: 't1',
+            trackIndex: 0,
+            trackType: 'video',
+            kind: 'media',
+            startSec: 0,
+            endSec: 4,
+            durationSec: 4,
+            mediaId: 'm1',
+            mediaType: 'video',
+            sourceInSec: 0,
+            sourceOutSec: 4,
+            speed: 1,
+            reversed: true,
+            freezeFrameCount: 1,
+            volume: 0.8,
+            fade: { fadeInSec: 0.2, fadeOutSec: 0.4 },
+            voiceIsolation: true,
+            lookPresetId: 'cinematic-teal-orange',
+            colorGrading: { exposure: 0.2, temperature: 15, saturation: -0.1, vignette: 0.3 },
+            keyframeCount: 0,
+            hasEffects: true,
+            hasColorGrading: true,
+          },
+          {
+            id: 's1',
+            name: 'Matte',
+            trackId: 't1',
+            trackIndex: 0,
+            trackType: 'graphics',
+            kind: 'shape',
+            startSec: 0,
+            endSec: 2,
+            durationSec: 2,
+            solidColor: '#102030',
+            keyframeCount: 0,
+            hasEffects: false,
+            hasColorGrading: false,
+          },
+        ],
+        transitions: [],
+      }],
+      clips: [
+        {
+          id: 'c1',
+          name: 'Hero',
+          trackId: 't1',
+          trackIndex: 0,
+          trackType: 'video',
+          kind: 'media',
+          startSec: 0,
+          endSec: 4,
+          durationSec: 4,
+          mediaId: 'm1',
+          mediaType: 'video',
+          sourceInSec: 0,
+          sourceOutSec: 4,
+          speed: 1,
+          reversed: true,
+          freezeFrameCount: 1,
+          volume: 0.8,
+          fade: { fadeInSec: 0.2, fadeOutSec: 0.4 },
+          voiceIsolation: true,
+          lookPresetId: 'cinematic-teal-orange',
+          colorGrading: { exposure: 0.2, temperature: 15, saturation: -0.1, vignette: 0.3 },
+          keyframeCount: 0,
+          hasEffects: true,
+          hasColorGrading: true,
+        },
+        {
+          id: 's1',
+          name: 'Matte',
+          trackId: 't1',
+          trackIndex: 0,
+          trackType: 'graphics',
+          kind: 'shape',
+          startSec: 0,
+          endSec: 2,
+          durationSec: 2,
+          solidColor: '#102030',
+          keyframeCount: 0,
+          hasEffects: false,
+          hasColorGrading: false,
+        },
+      ],
+      media: [{ id: 'm1', mediaId: 'm1', name: 'hero.mp4', type: 'video', missing: false, durationSec: 4, width: 1920, height: 1080 }],
+      subtitles: [],
+    },
+  })
+  const liveSnapshot = await liveGetPending
+  assert.equal(liveSnapshot.backgroundFillMode, 'color')
+  assert.equal(liveSnapshot.backgroundColor, '#102030')
+  assert.deepEqual(liveSnapshot.inOut, { inSec: 0.5, outSec: 3.5 })
+  assert.equal(liveSnapshot.tracks[0].gainDb, -4.5)
+  assert.equal(liveSnapshot.clips[0].reversed, true)
+  assert.equal(liveSnapshot.clips[0].freezeFrameCount, 1)
+  assert.equal(liveSnapshot.clips[0].voiceIsolation, true)
+  assert.equal(liveSnapshot.clips[0].lookPresetId, 'cinematic-teal-orange')
+  assert.deepEqual(liveSnapshot.clips[0].fade, { fadeInSec: 0.2, fadeOutSec: 0.4 })
+  assert.deepEqual(liveSnapshot.clips[0].colorGrading, { exposure: 0.2, temperature: 15, saturation: -0.1, vignette: 0.3 })
+  assert.equal(liveSnapshot.clips[1].solidColor, '#102030')
 })
