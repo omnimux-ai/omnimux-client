@@ -536,7 +536,7 @@ describe('omnimux-influencer dynamic media contract solver', () => {
       {
         images: imgs,
         video: '/omnimux/influencer/media/ref.mp4',
-        metaByUrl: { [imgs[0]]: { mime: 'image/bmp', sizeBytes: 1024 } },
+        metaByUrl: Object.fromEntries([[imgs[0], { mime: 'image/bmp', sizeBytes: 1024 }]]),
       },
       minimax.mediaContracts.motion,
     )
@@ -553,5 +553,87 @@ describe('omnimux-influencer dynamic media contract solver', () => {
     })
     assert.match(roundedHint, /190\.7 MB/)
     assert.equal(roundedHint.includes('190.734'), false)
+  })
+
+  it('aggregates multi-variant object effectiveOperations, exposes motionPlanner video slot, and formats single-sided hints', () => {
+    const catalog = richHubCatalog()
+    const groupedRow = {
+      id: 'grouped-video',
+      label: 'Grouped Video',
+      selectable: true,
+      visible: true,
+      executionStatus: 'ready',
+      inputCapability: { modalities: ['text', 'image'] },
+      operations: [
+        { id: 'first_frame', inputs: [{ slot: 'first_frame', type: 'image', role: 'first_frame', max: 1 }] },
+        { id: 'video_multi_ref', inputs: [{ slot: 'reference_images', type: 'image', role: 'reference', min: 1, max: 2 }] },
+      ],
+      channelGroups: [
+        {
+          id: 'default',
+          wireGroup: 'default',
+          default: true,
+          enabled: true,
+          effectiveOperations: [
+            {
+              id: 'first_frame',
+              inputs: [{ slot: 'first_frame', type: 'image', role: 'first_frame', max: 1 }],
+              parameters: [{ name: 'resolution', enum: ['720p'] }],
+            },
+            {
+              id: 'video_multi_ref',
+              inputs: [{ slot: 'reference_images', type: 'image', role: 'reference', min: 1, max: 2, allowedMimes: ['image/png'] }],
+              parameters: [
+                { name: 'resolution', enum: ['720p'] },
+                { name: 'duration', minimum: 4, maximum: 6 },
+              ],
+            },
+            {
+              id: 'video_multi_ref',
+              inputs: [{ slot: 'reference_images', type: 'image', role: 'reference', min: 1, max: 4, allowedMimes: ['image/png', 'image/jpeg'] }],
+              parameters: [
+                { name: 'resolution', enum: ['480p'] },
+                { name: 'duration', minimum: 4, maximum: 6 },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+
+    const constraints = resolveModelConstraints(groupedRow, 'default', 'motionVideo')
+    assert.deepEqual(constraints.operations, ['first_frame', 'video_multi_ref'])
+    assert.equal(constraints.mediaSlots.image.max, 4)
+    assert.deepEqual(constraints.mediaSlots.image.allowedMimes, ['image/png', 'image/jpeg'])
+    assert.deepEqual(constraints.resolutions, ['720p', '480p'])
+    assert.equal(constraints.durationMin, 4)
+    assert.equal(constraints.durationMax, 6)
+
+    const plannerCfg = resolveEffectiveRoleConfig(
+      { motionPlanner: { model: 'gemini-3.8-flash', group: 'default' } },
+      catalog,
+    )
+    assert.equal(plannerCfg.mediaContracts.roles.motionPlanner.video.supported, true)
+    assert.equal(plannerCfg.mediaContracts.roles.motionPlanner.video.maxSizeMb, 50)
+
+    const zhMap = new Map([
+      ['media.listSeparator', '，'],
+      ['Min duration: {{min}}s', '最短时长 {{min}} 秒'],
+      ['Max duration: up to {{max}}s', '最长时长 {{max}} 秒'],
+      ['Total min duration: {{min}}s', '总时长至少 {{min}} 秒'],
+    ])
+    const zhStub = (k) => zhMap.get(k) || k
+    assert.equal(
+      formatSlotHintText(zhStub, { kind: 'video', supported: true, allowedMimes: ['video/mp4'], maxDurationSeconds: 15 }),
+      'MP4，最长时长 15 秒',
+    )
+    assert.equal(
+      formatSlotHintText(zhStub, { kind: 'video', supported: true, allowedMimes: ['video/mp4'], minDurationSeconds: 3 }),
+      'MP4，最短时长 3 秒',
+    )
+    assert.equal(
+      formatSlotHintText(zhStub, { kind: 'video', supported: true, allowedMimes: ['video/mp4'], totalMinDurationSeconds: 5 }),
+      'MP4，总时长至少 5 秒',
+    )
   })
 })

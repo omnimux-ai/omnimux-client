@@ -427,12 +427,15 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
       await fh.close()
     }
     const sniffed = sniffMediaFormat(head.subarray(0, bytesRead))
+    if (!sniffed) {
+      throw new InfluencerError('unsupported-media-type', 'Unsupported local file media signature', 415)
+    }
     return {
       path: abs,
       sizeBytes: st.size,
-      mime: sniffed?.mime || MIME_BY_EXT[extname(abs).toLowerCase()] || '',
-      ext: sniffed?.ext || extname(abs).toLowerCase(),
-      kind: sniffed?.kind || '',
+      mime: sniffed.mime,
+      ext: sniffed.ext,
+      kind: sniffed.kind,
       sniffed,
     }
   }
@@ -470,6 +473,22 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
     return metadata
   }
 
+  async function validateResolvedLocalFile(filePath, kindHint = 'image', slotContract = null) {
+    if (slotContract && !slotContract.supported) {
+      throw new InfluencerError('invalid-input', 'Selected model does not support this reference media slot', 400)
+    }
+    const localMeta = await probeLocalAsset(filePath)
+    const resolvedKind = localMeta.kind || (kindHint === 'video' ? 'video' : 'image')
+    if (slotContract) {
+      assertSlotValidation(localMeta, slotContract, resolvedKind, { viaBrowserUpload: false })
+    }
+    await inspectAndValidateVideo(filePath, resolvedKind, localMeta.sizeBytes, localMeta.mime, slotContract, {
+      viaBrowserUpload: false,
+      cleanupOnError: false,
+    })
+    return localMeta
+  }
+
   async function saveBase64Upload({ dataUrlOrBase64, mimeType = '', filename = 'upload', kind = 'image', slotContract = null }) {
     if (slotContract && !slotContract.supported) {
       throw new InfluencerError('invalid-input', 'Selected model does not support this reference media slot', 400)
@@ -492,7 +511,7 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
       throw new InfluencerError(
         'payload-too-large',
         slotContract?.maxSizeMb && slotContract.maxSizeMb > 100
-          ? `Uploaded file exceeds 100 MiB browser upload cap; choose local file picker for up to ${slotContract.maxSizeMb} MB`
+          ? `Uploaded file exceeds 100 MB browser upload cap; choose local file picker for up to ${slotContract.maxSizeMb} MB`
           : 'Uploaded file exceeds size limit',
         413,
       )
@@ -592,9 +611,8 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
     }
     const resolvedInput = resolveRefToLocalOrUrl(rawUrl, siteOrigin)
     if (!resolvedInput.startsWith('http://') && !resolvedInput.startsWith('https://')) {
-      if (slotContract && existsSync(resolvedInput)) {
-        const localMeta = await probeLocalAsset(resolvedInput)
-        assertSlotValidation(localMeta, slotContract, kindHint, { viaBrowserUpload: false })
+      if (existsSync(resolvedInput)) {
+        await validateResolvedLocalFile(resolvedInput, kindHint, slotContract)
       }
       return resolvedInput
     }
@@ -638,6 +656,10 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
     )
     const destPath = join(dirs.cacheDir, `remote-${randomUUID().slice(0, 12)}${sniffed.ext}`)
     writeFileSync(destPath, result.buffer, { mode: 0o600 })
+    await inspectAndValidateVideo(destPath, sniffed.kind || kindHint, result.buffer.length, sniffed.mime, slotContract, {
+      viaBrowserUpload: false,
+      cleanupOnError: true,
+    })
     pruneCacheDir(dirs.cacheDir)
     return destPath
   }
@@ -690,6 +712,7 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
     toMediaUrl,
     resolveRefToLocalOrUrl,
     probeLocalAsset,
+    validateResolvedLocalFile,
     assertSlotValidation,
     saveBase64Upload,
     importLocalFile,

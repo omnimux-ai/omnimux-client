@@ -9,9 +9,11 @@ import { createUploadManager } from './uploads.js'
 import { createInfluencerRunner, normalizeAuthStatus } from './runner.js'
 import { buildRoleCatalogView, resolveEffectiveRoleConfig } from './domain/model-eligibility.js'
 import {
+  intersectSlotContracts,
   mimeFromExtension,
   resolvePlannerMediaContract,
   resolveTargetSlotContract,
+  validateMediaAsset,
   validateMediaSelection,
 } from './domain/media-contract.js'
 import { randomizeSelection } from './domain/randomize.js'
@@ -293,6 +295,57 @@ export function createInfluencerService(options = {}) {
         first.params,
       )
     }
+    if (first?.code === 'image-count-too-few') {
+      throw new InfluencerError(
+        'invalid-input',
+        `Selected model contract requires at least ${first.params.min} reference images (got ${first.params.count})`,
+        400,
+        first.params,
+      )
+    }
+    if (first?.code === 'video-required') {
+      throw new InfluencerError('invalid-input', 'Reference video is required', 400, first.params)
+    }
+    if (first?.code === 'mime-unsupported') {
+      throw new InfluencerError(
+        'unsupported-media-type',
+        `Reference media format ${first.params?.mime || 'unknown'} is not supported (supported: ${first.params?.formats || 'none'})`,
+        415,
+        first.params,
+      )
+    }
+    if (first?.code === 'file-too-large') {
+      throw new InfluencerError(
+        'payload-too-large',
+        `Reference media (${first.params?.sizeMb ?? '?'} MB) exceeds model limit (${first.params?.maxSizeMb ?? '?'} MB)`,
+        413,
+        first.params,
+      )
+    }
+    if (first?.code === 'browser-upload-too-large') {
+      throw new InfluencerError(
+        'payload-too-large',
+        'Reference media exceeds 100 MB browser upload cap; choose local file picker',
+        413,
+        first.params,
+      )
+    }
+    if (first?.code === 'video-too-short') {
+      throw new InfluencerError(
+        'invalid-input',
+        `Video duration ${first.params?.durationSec}s is shorter than model minimum ${first.params?.minSec}s`,
+        400,
+        first.params,
+      )
+    }
+    if (first?.code === 'video-too-long') {
+      throw new InfluencerError(
+        'invalid-input',
+        `Video duration ${first.params?.durationSec}s exceeds model maximum ${first.params?.maxSec}s`,
+        400,
+        first.params,
+      )
+    }
     throw new InfluencerError('invalid-input', 'Reference media exceeds selected model contract', 400, first?.params)
   }
 
@@ -313,6 +366,19 @@ export function createInfluencerService(options = {}) {
     })
   }
 
+  async function passesPlannerSlot(ref, kindHint, plannerSlot) {
+    if (!ref || !plannerSlot?.supported) return false
+    if (existsSync(ref)) {
+      try {
+        await uploads.validateResolvedLocalFile(ref, kindHint, plannerSlot)
+        return true
+      } catch {
+        return false
+      }
+    }
+    return validateMediaAsset({ path: ref }, plannerSlot, { kind: kindHint }).valid
+  }
+
   async function planMotion(input = {}) {
     const cfg = getModelConfig()
     const role = cfg.roles.motionPlanner
@@ -323,29 +389,52 @@ export function createInfluencerService(options = {}) {
       { target: input.target, mode: input.mode || 'motion', onlyText: Boolean(input.onlyText) },
       cfg.mediaContracts,
     )
+    const plannerContract = resolvePlannerMediaContract({ role: 'motionPlanner' }, cfg.mediaContracts)
     const rawChars = (Array.isArray(input.characterUrls) ? input.characterUrls : []).filter(Boolean)
     assertSelectionWithinContract(rawChars, input.videoUrl || '', surfaceContract)
 
-    const videoRef = input.videoUrl ? await runner.resolveInputRef(input.videoUrl, 'video', surfaceContract.video) : ''
+    const action = input.action || 'rewrite'
+    const isReverse = action === 'reverse'
+    if (isReverse && input.videoUrl && !plannerContract.video?.supported) {
+      throw new InfluencerError('invalid-input', 'Selected planner model does not support reference videos', 400)
+    }
+    const videoValidationContract = isReverse && input.videoUrl
+      ? intersectSlotContracts(surfaceContract.video, plannerContract.video, 'video', { capMax: 1 })
+      : surfaceContract.video
+
+    const videoRef = input.videoUrl ? await runner.resolveInputRef(input.videoUrl, 'video', videoValidationContract) : ''
     const characterRefs = []
     for (const c of rawChars) {
       const r = await runner.resolveInputRef(c, 'image', surfaceContract.image)
       if (r) characterRefs.push(r)
     }
-    const plannerSlots = role?.constraints?.mediaSlots
-    const plannerVideoRef = plannerSlots?.video?.supported === false ? '' : videoRef
-    const plannerCharRefs = plannerSlots?.image?.supported === false ? [] : characterRefs
+
+    let plannerVideoRef = ''
+    if (videoRef) {
+      plannerVideoRef = (await passesPlannerSlot(videoRef, 'video', plannerContract.video)) ? videoRef : ''
+    }
+    const plannerCharRefs = []
+    if (plannerContract.image?.supported) {
+      const plannerImgMax = plannerContract.image.max
+      for (const ref of characterRefs) {
+        if (plannerImgMax != null && plannerCharRefs.length >= plannerImgMax) break
+        if (await passesPlannerSlot(ref, 'image', plannerContract.image)) {
+          plannerCharRefs.push(ref)
+        }
+      }
+    }
 
     return planMotionPrompt({
       getService,
       model: role?.effectiveModel,
       mode: input.mode || 'motion',
-      action: input.action || 'rewrite',
+      action,
       userPrompt: input.userPrompt || '',
       stylePrompt: input.stylePrompt || '',
       characterRefs: plannerCharRefs,
       videoRef: plannerVideoRef,
       animalTier: input.animalTier || '',
+      mediaContract: plannerContract,
     })
   }
 
@@ -482,6 +571,7 @@ export function createInfluencerService(options = {}) {
     }
     return generateMotionVideo({
       mode: existing.kind,
+      onlyText: existing.kind === 'recreate' ? Boolean(meta.only_text) : false,
       characterUrls: meta.subject_image_urls || [],
       videoUrl: meta.video_url || '',
       prompt: existing.prompt || meta.prompt || '',

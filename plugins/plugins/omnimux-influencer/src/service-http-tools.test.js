@@ -595,4 +595,240 @@ describe('omnimux-influencer host service, HTTP guards & Agent tools', () => {
       rmSync(home, { recursive: true, force: true })
     }
   })
+
+  it('rejects spoofed local files and out-of-range video duration, enforces motionPlanner contracts, supports multi_reference multiview, and preserves onlyText on generate/retry', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'inf-p1-regressions-'))
+    try {
+      const imageCalls = []
+      const skillCalls = []
+      const videoCalls = []
+      const registeredTools = new Map()
+      const catalog = {
+        defaults: { image: 'multiref-img', video: 'motion-wide', text: 'planner-strict', analysis: 'planner-strict' },
+        image: [
+          {
+            id: 'multiref-img',
+            label: 'MultiRef Only Image',
+            selectable: true,
+            visible: true,
+            executionStatus: 'ready',
+            inputCapability: { modalities: ['text', 'image'], referenceImages: { min: 0, max: 4 } },
+            operations: [
+              { id: 'text_to_image', inputs: [{ slot: 'prompt', type: 'text', role: 'prompt' }] },
+              {
+                id: 'multi_reference',
+                inputs: [
+                  { slot: 'prompt', type: 'text', role: 'prompt' },
+                  {
+                    slot: 'reference_image',
+                    type: 'image',
+                    role: 'reference',
+                    min: 0,
+                    max: 4,
+                    allowedMimes: ['image/png', 'image/jpeg'],
+                    maxSizeMb: 5,
+                  },
+                ],
+              },
+            ],
+            channelGroups: [{ id: 'default', wireGroup: 'default', default: true, enabled: true }],
+          },
+          {
+            id: 't2i-img',
+            label: 'Text Only Image',
+            selectable: true,
+            visible: true,
+            executionStatus: 'ready',
+            inputCapability: { modalities: ['text'] },
+            operations: [{ id: 'text_to_image', inputs: [{ slot: 'prompt', type: 'text', role: 'prompt' }] }],
+            channelGroups: [{ id: 'default', wireGroup: 'default', default: true, enabled: true }],
+          },
+        ],
+        video: [
+          {
+            id: 'motion-wide',
+            label: 'Wide Motion Video',
+            selectable: true,
+            visible: true,
+            executionStatus: 'ready',
+            inputCapability: { modalities: ['text', 'image', 'video'], referenceImages: { max: 15 }, referenceVideos: { max: 1 } },
+            operations: [
+              {
+                id: 'video_multi_ref',
+                inputs: [
+                  { slot: 'prompt', type: 'text', role: 'prompt' },
+                  { slot: 'images', type: 'image', role: 'reference', min: 0, max: 15, allowedMimes: ['image/png', 'image/bmp', 'image/heic'], maxSizeMb: 30 },
+                  { slot: 'video', type: 'video', role: 'reference', min: 0, max: 1, allowedMimes: ['video/mp4'], maxSizeMb: 200, minDurationSec: 2, maxDurationSec: 15 },
+                ],
+              },
+            ],
+            channelGroups: [{ id: 'default', wireGroup: 'default', default: true, enabled: true }],
+          },
+        ],
+        text: [
+          {
+            id: 'planner-strict',
+            label: 'Strict Planner',
+            selectable: true,
+            visible: true,
+            executionStatus: 'ready',
+            inputCapability: { modalities: ['text', 'image', 'video'] },
+            operations: [
+              {
+                id: 'vision_chat',
+                inputs: [
+                  { slot: 'prompt', type: 'text', role: 'prompt' },
+                  { slot: 'images', type: 'image', role: 'reference', max: 2, allowedMimes: ['image/png', 'image/heic'], maxSizeMb: 20 },
+                  { slot: 'video', type: 'video', role: 'reference', max: 1, allowedMimes: ['video/mp4'], maxSizeMb: 0.001, maxDurationSec: 15 },
+                ],
+              },
+            ],
+            channelGroups: [{ id: 'default', wireGroup: 'default', default: true, enabled: true }],
+          },
+        ],
+      }
+
+      let inspectedDuration = 25
+      const svc = createInfluencerService({
+        home: join(home, 'store'),
+        getService: (name) => {
+          if (name === 'modelCatalog') return { list: () => catalog }
+          if (name === 'identity') return { status: async () => ({ logged_in: true, verified: true, base_url: 'https://omnimux.ai' }) }
+          if (name === 'hubEvents') return { emit: () => {}, subscribe: () => () => {} }
+          if (name === 'mediaInspect') return { inspect: async () => ({ durationSec: inspectedDuration }) }
+          if (name === 'imageGenerate') {
+            return {
+              execute: async (req) => {
+                imageCalls.push(req)
+                writeFileSync(req.dest, VALID_PNG_BYTES)
+                return { mode: 'live', dest: req.dest }
+              },
+            }
+          }
+          if (name === 'videoGenerate') {
+            return {
+              execute: async (req) => {
+                videoCalls.push(req)
+                writeFileSync(req.dest, VALID_MP4_BYTES)
+                return { mode: 'live', dest: req.dest }
+              },
+            }
+          }
+          if (name === 'headlessSkill') {
+            return {
+              run: async (req) => {
+                skillCalls.push(req)
+                return { model: 'planner-strict', data: { prompt: '@image 1 moves cleanly' } }
+              },
+            }
+          }
+          return undefined
+        },
+      })
+      applyInfluencer({
+        service: { get: () => undefined, register: () => {} },
+        tools: { register: (def) => { registeredTools.set(def.name, def); return () => {} } },
+        routes: { register: () => () => {} },
+        config: { get: () => ({}) },
+        logger: {},
+      }, {})
+      const handler = createHttpHandler(svc)
+      const uploadsDir = svc.configStore.dirs.uploadsDir
+
+      // 1. Spoofed non-media .png rejected with 415 even on local path (P1.5)
+      writeFileSync(join(uploadsDir, 'spoof.png'), '<html>not an image</html>')
+      await assert.rejects(
+        () => svc.generateCharacterSheet({ tier: 'normal', selection: { gender: ['female'] }, referenceImage: '/omnimux/influencer/media/uploads/spoof.png' }),
+        { code: 'unsupported-media-type', status: 415 },
+      )
+
+      // 2. Local video failing maxDurationSec via mediaInspect rejected with 400 (P1.5)
+      writeFileSync(join(uploadsDir, 'too-long.mp4'), VALID_MP4_BYTES)
+      await assert.rejects(
+        () => svc.generateMotionVideo({ mode: 'motion', videoUrl: '/omnimux/influencer/media/uploads/too-long.mp4', prompt: 'dance' }),
+        { code: 'invalid-media', status: 400 },
+      )
+      inspectedDuration = 8
+
+      // 3. runMultiView uses multi_reference when sheetImage lacks image_to_image, and rejects when slot disabled (P1.3)
+      const sheet = await svc.generateCharacterSheet({ tier: 'normal', selection: { gender: ['female'] } })
+      const mv = await svc.generateMultiView({ parentTaskId: sheet.task_id })
+      assert.equal(mv.status, 'SUCCESS')
+      assert.equal(imageCalls.at(-1).operation, 'multi_reference')
+
+      svc.updateModelConfig({ roles: { sheetImage: { model: 't2i-img', group: 'default' } } })
+      await assert.rejects(
+        () => svc.generateMultiView({ parentTaskId: sheet.task_id }),
+        { code: 'invalid-input', status: 400 },
+      )
+      svc.resetModelConfig()
+
+      // 4. influencer_generate_motion accepts onlyText:true (HEIC valid in recreateOnlyText, rejected 415 otherwise) + retryTask preserves it (P1.2 & P2.2)
+      writeFileSync(join(uploadsDir, 'ref.heic'), VALID_HEIC_BYTES)
+      const heicUrl = '/omnimux/influencer/media/uploads/ref.heic'
+      const genMotionDef = registeredTools.get('influencer_generate_motion')
+      assert.equal(Boolean(genMotionDef?.parameters?.properties?.onlyText), true)
+
+      const failRecreatePlan = await handler.dispatch({
+        method: 'POST',
+        url: '/omnimux/influencer/plan/recreate',
+        origin: 'http://127.0.0.1:3000',
+        body: { onlyText: false, characterUrls: [heicUrl], userPrompt: 'dance' },
+      })
+      assert.equal(failRecreatePlan.status, 415)
+
+      const failStrictRecreate = await handler.dispatch({
+        method: 'POST',
+        url: '/omnimux/influencer/generate/motion',
+        origin: 'http://127.0.0.1:3000',
+        body: { mode: 'recreate', onlyText: false, characterUrls: [heicUrl], prompt: '@image 1 moves' },
+      })
+      assert.equal(failStrictRecreate.status, 415)
+
+      const okRecreateTool = await svc.generateMotionVideo({
+        mode: 'recreate',
+        onlyText: true,
+        characterUrls: [heicUrl],
+        prompt: '@image 1 moves',
+      })
+      assert.equal(okRecreateTool.status, 'SUCCESS')
+      const retried = await svc.retryTask(okRecreateTool.task_id)
+      assert.equal(retried.status, 'SUCCESS')
+      assert.equal(JSON.parse(retried.properties.input).only_text, true)
+
+      // 5. planMotion reverse rejects oversize video for planner with 413; rewrite filters excess/BMP/oversize video (P1.4)
+      writeFileSync(join(uploadsDir, 'over-planner.mp4'), Buffer.concat([VALID_MP4_BYTES, Buffer.alloc(2048, 1)]))
+      writeFileSync(join(uploadsDir, 'p1.png'), VALID_PNG_BYTES)
+      writeFileSync(join(uploadsDir, 'p2.png'), VALID_PNG_BYTES)
+      writeFileSync(join(uploadsDir, 'p3.png'), VALID_PNG_BYTES)
+      writeFileSync(join(uploadsDir, 'b1.bmp'), VALID_BMP_BYTES)
+      const overPlannerVid = '/omnimux/influencer/media/uploads/over-planner.mp4'
+      const p1 = '/omnimux/influencer/media/uploads/p1.png'
+      const p2 = '/omnimux/influencer/media/uploads/p2.png'
+      const p3 = '/omnimux/influencer/media/uploads/p3.png'
+      const b1 = '/omnimux/influencer/media/uploads/b1.bmp'
+
+      await assert.rejects(
+        () => svc.planMotion({ action: 'reverse', mode: 'motion', videoUrl: overPlannerVid }),
+        { code: 'payload-too-large', status: 413 },
+      )
+      assert.equal(skillCalls.length, 0)
+
+      await svc.planMotion({
+        action: 'rewrite',
+        mode: 'motion',
+        characterUrls: [p1, b1, p2, p3],
+        videoUrl: overPlannerVid,
+        userPrompt: 'dance',
+      })
+      assert.equal(skillCalls.length, 1)
+      const rewrittenPayload = JSON.parse(skillCalls[0].input)
+      assert.equal(rewrittenPayload.referenceSummary.imageCount, 2)
+      assert.equal(rewrittenPayload.referenceSummary.hasVideo, false)
+      assert.equal(skillCalls[0].references.length, 2)
+      assert.equal(videoCalls.length, 2)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
 })

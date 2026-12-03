@@ -282,6 +282,57 @@ function pickInputSlotFromOp(op, kind, preferredRoles) {
   return matches[0]
 }
 
+function mergeVariantSlots(kind, slots) {
+  if (!slots || slots.length === 0) return null
+  if (slots.length === 1) return slots[0]
+
+  const mins = slots.map((s) => Number(s.min)).filter(Number.isFinite).map((n) => Math.max(0, Math.floor(n)))
+  const rawMaxes = slots.map((s) => (s.max === undefined ? null : s.max))
+  const hasUnboundedMax = rawMaxes.some((m) => m === null)
+  const finiteMaxes = rawMaxes.filter((m) => m !== null && Number.isFinite(Number(m))).map((m) => Math.max(0, Math.floor(Number(m))))
+  const mergedMax = hasUnboundedMax ? null : (finiteMaxes.length > 0 ? Math.max(...finiteMaxes) : null)
+
+  const mimeLists = slots.map((s) => s.allowedMimes ?? s.allowedMimeTypes).filter((arr) => Array.isArray(arr) && arr.length > 0)
+  const mergedMimes = mimeLists.length === slots.length
+    ? Array.from(new Set(mimeLists.flat()))
+    : undefined
+
+  let mergedMaxSizeMb = null
+  let mergedMaxSizeExclusive = false
+  if (!slots.some((s) => s.maxSizeMb == null)) {
+    const withSizes = slots.filter((s) => Number.isFinite(Number(s.maxSizeMb)) && Number(s.maxSizeMb) > 0)
+    if (withSizes.length > 0) {
+      mergedMaxSizeMb = Math.max(...withSizes.map((s) => Number(s.maxSizeMb)))
+      const atMax = withSizes.filter((s) => Number(s.maxSizeMb) === mergedMaxSizeMb)
+      mergedMaxSizeExclusive = atMax.every((s) => Boolean(s.maxSizeExclusive))
+    }
+  }
+
+  const pickLooseMin = (values) => {
+    if (values.some((v) => v == null)) return null
+    const nums = values.map(Number).filter(Number.isFinite)
+    return nums.length > 0 ? Math.min(...nums) : null
+  }
+  const pickLooseMax = (values) => {
+    if (values.some((v) => v == null)) return null
+    const nums = values.map(Number).filter(Number.isFinite)
+    return nums.length > 0 ? Math.max(...nums) : null
+  }
+
+  return {
+    type: kind,
+    min: mins.length > 0 ? Math.min(...mins) : 0,
+    max: mergedMax,
+    ...(mergedMimes ? { allowedMimes: mergedMimes } : {}),
+    maxSizeMb: mergedMaxSizeMb,
+    maxSizeExclusive: mergedMaxSizeExclusive,
+    minDurationSeconds: pickLooseMin(slots.map((s) => s.minDurationSec ?? s.minDurationSeconds ?? s.duration?.min ?? null)),
+    maxDurationSeconds: pickLooseMax(slots.map((s) => s.maxDurationSec ?? s.maxDurationSeconds ?? s.duration?.max ?? null)),
+    totalMinDurationSeconds: pickLooseMin(slots.map((s) => s.totalMinDurationSec ?? s.totalMinDurationSeconds ?? null)),
+    totalMaxDurationSeconds: pickLooseMax(slots.map((s) => s.totalMaxDurationSec ?? s.totalMaxDurationSeconds ?? null)),
+  }
+}
+
 function selectRoleOperationForMedia(ops, role, kind) {
   const opPreferences = role === 'motionVideo'
     ? (kind === 'image'
@@ -296,18 +347,22 @@ function selectRoleOperationForMedia(ops, role, kind) {
     : ['reference', 'source']
 
   for (const opId of opPreferences) {
-    const op = ops.find((o) => o && o.id === opId)
-    if (!op) continue
-    const slot = pickInputSlotFromOp(op, kind, rolePreferences)
-    if (slot) return { op, slot }
+    const matchingOps = ops.filter((o) => o && o.id === opId)
+    if (matchingOps.length === 0) continue
+    const slots = matchingOps.map((op) => pickInputSlotFromOp(op, kind, rolePreferences)).filter(Boolean)
+    if (slots.length > 0) return { op: matchingOps[0], ops: matchingOps, slot: mergeVariantSlots(kind, slots) }
   }
 
+  const seenOpIds = new Set()
   for (const op of ops) {
     if (!op) continue
     // Exclude audio/digital-human specialized ops from image/video multi-reference probing when unrelated
     if (role === 'motionVideo' && op.id === 'digital_human') continue
-    const slot = pickInputSlotFromOp(op, kind, rolePreferences)
-    if (slot) return { op, slot }
+    if (op.id && seenOpIds.has(op.id)) continue
+    if (op.id) seenOpIds.add(op.id)
+    const matchingOps = op.id ? ops.filter((o) => o && o.id === op.id) : [op]
+    const slots = matchingOps.map((entry) => pickInputSlotFromOp(entry, kind, rolePreferences)).filter(Boolean)
+    if (slots.length > 0) return { op: matchingOps[0], ops: matchingOps, slot: mergeVariantSlots(kind, slots) }
   }
   return null
 }
@@ -379,9 +434,12 @@ export function extractRoleMediaSlots(rawRow, effectiveGroup = '', role = '') {
   const hasGroupOpOverride = Array.isArray(groupObj?.effectiveOperations)
   if (hasGroupOpOverride) {
     const effOps = groupObj.effectiveOperations
-    if (effOps.every((entry) => typeof entry === 'string')) {
-      const allowedIds = new Set(effOps)
-      ops = rawOps.filter((o) => o && allowedIds.has(o.id))
+    const effOpObjects = effOps.filter((entry) => entry && typeof entry === 'object' && entry.id)
+    const effOpStringIds = new Set(effOps.filter((entry) => typeof entry === 'string' && entry.trim()))
+    if (effOpObjects.length === 0 && effOpStringIds.size > 0) {
+      ops = rawOps.filter((o) => o && effOpStringIds.has(o.id))
+    } else if (effOpObjects.length > 0 && effOpStringIds.size > 0) {
+      ops = [...effOpObjects, ...rawOps.filter((o) => o && effOpStringIds.has(o.id))]
     } else {
       ops = effOps
     }
@@ -517,7 +575,7 @@ function synthesizeLegacyConstraintSlot(roleObj, roleName, kind) {
       mimes: PROBE_SUPPORTED_IMAGE_MIMES,
     })
   }
-  const hasVideo = roleName === 'motionVideo' || roleName === 'recreatePlanner'
+  const hasVideo = roleName === 'motionVideo' || roleName === 'motionPlanner' || roleName === 'recreatePlanner'
     ? Boolean(c.supportsReferenceVideo === true || modalities.includes('video'))
     : false
   if (!hasVideo) return buildUnsupportedSlot('video', 'model_no_video_input')
@@ -548,6 +606,7 @@ export function resolveSurfaceMediaContracts(roles = {}) {
   const motionImg = slotForRole(roles, 'motionVideo', 'image')
   const motionVid = slotForRole(roles, 'motionVideo', 'video')
   const motionPlannerImg = slotForRole(roles, 'motionPlanner', 'image')
+  const motionPlannerVid = slotForRole(roles, 'motionPlanner', 'video')
   const plannerImg = slotForRole(roles, 'recreatePlanner', 'image')
   const plannerVid = slotForRole(roles, 'recreatePlanner', 'video')
   const recreateImg = slotForRole(roles, 'recreateImage', 'image')
@@ -576,7 +635,7 @@ export function resolveSurfaceMediaContracts(roles = {}) {
     roles: {
       sheetImage: { image: sheetImg, video: buildUnsupportedSlot('video', 'role_image_only') },
       motionVideo: { image: motionImage, video: motionVideoSlot },
-      motionPlanner: { image: motionPlannerImg, video: buildUnsupportedSlot('video', 'motion_planner_no_video') },
+      motionPlanner: { image: motionPlannerImg, video: motionPlannerVid },
       recreatePlanner: { image: plannerImg, video: recreateVideoSlot },
       recreateImage: { image: recreateImg, video: buildUnsupportedSlot('video', 'role_image_only') },
     },
@@ -801,8 +860,12 @@ export function formatContractErrorMessage(t, err) {
 function formatMbDisplay(sizeMb) {
   const num = Number(sizeMb)
   if (!Number.isFinite(num) || num <= 0) return String(sizeMb || '')
-  const rounded = Math.round(num * 10) / 10
-  return Number.isInteger(rounded) ? String(rounded) : String(rounded)
+  return String(Math.round(num * 10) / 10)
+}
+
+export function resolveListSeparator(t) {
+  const raw = typeof t === 'function' ? t('media.listSeparator') : ''
+  return raw && raw !== 'media.listSeparator' ? raw : ', '
 }
 
 export function formatSlotHintText(t, slotContract, { includeBrowserNote = false } = {}) {
@@ -816,10 +879,22 @@ export function formatSlotHintText(t, slotContract, { includeBrowserNote = false
         min: slotContract.minDurationSeconds,
         max: slotContract.maxDurationSeconds,
       }))
+    } else if (slotContract.minDurationSeconds != null) {
+      parts.push(interpolateTemplate(t('Min duration: {{min}}s'), {
+        min: slotContract.minDurationSeconds,
+      }))
+    } else if (slotContract.maxDurationSeconds != null) {
+      parts.push(interpolateTemplate(t('Max duration: up to {{max}}s'), {
+        max: slotContract.maxDurationSeconds,
+      }))
     } else if (slotContract.totalMinDurationSeconds != null && slotContract.totalMaxDurationSeconds != null) {
       parts.push(interpolateTemplate(t('Total duration: {{min}} to {{max}}s'), {
         min: slotContract.totalMinDurationSeconds,
         max: slotContract.totalMaxDurationSeconds,
+      }))
+    } else if (slotContract.totalMinDurationSeconds != null) {
+      parts.push(interpolateTemplate(t('Total min duration: {{min}}s'), {
+        min: slotContract.totalMinDurationSeconds,
       }))
     } else if (slotContract.totalMaxDurationSeconds != null) {
       parts.push(interpolateTemplate(t('Total duration limit: up to {{max}}s'), {
@@ -837,5 +912,5 @@ export function formatSlotHintText(t, slotContract, { includeBrowserNote = false
       }))
     }
   }
-  return parts.join(', ')
+  return parts.join(resolveListSeparator(t))
 }

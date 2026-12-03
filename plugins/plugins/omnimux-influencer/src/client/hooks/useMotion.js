@@ -81,15 +81,26 @@ export function useMotion({ motionRole, roles, mediaContracts, assetMetaByUrl = 
   }, [clamped, updateCurrent])
 
   const addCharacterUrl = useCallback((url) => {
-    if (!url || !surfaceContract?.image?.supported) return
+    if (!url) return { added: false, code: 'invalid-input', params: {} }
+    if (!surfaceContract?.image?.supported) {
+      return { added: false, code: 'image-ref-unsupported', params: {} }
+    }
+    const currentList = drafts[mode]?.characterUrls || []
+    if (currentList.includes(url)) {
+      return { added: true, duplicate: true }
+    }
     const cap = surfaceContract.image.max
+    if (cap != null && currentList.length >= cap) {
+      return { added: false, code: 'image-count-exceeded', params: { count: currentList.length, max: cap } }
+    }
     setDrafts((prev) => {
       const list = prev[mode].characterUrls
       if (list.includes(url)) return prev
       if (cap != null && list.length >= cap) return prev
       return { ...prev, [mode]: { ...prev[mode], characterUrls: [...list, url] } }
     })
-  }, [mode, surfaceContract])
+    return { added: true, duplicate: false }
+  }, [drafts, mode, surfaceContract])
 
   const removeCharacterAt = useCallback((idx) => {
     setDrafts((prev) => {

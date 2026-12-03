@@ -61,16 +61,28 @@ function unionParameterSpec(ops, rowParams, keyAliases) {
   const out = []
   let rangeMin
   let rangeMax
+  const recordSpec = (spec) => {
+    if (!spec || typeof spec !== 'object') return
+    for (const val of pickValues(spec)) {
+      if (!out.includes(val)) out.push(val)
+    }
+    const lo = spec.min ?? spec.minimum
+    const hi = spec.max ?? spec.maximum
+    if (typeof lo === 'number') rangeMin = rangeMin === undefined ? lo : Math.min(rangeMin, lo)
+    if (typeof hi === 'number') rangeMax = rangeMax === undefined ? hi : Math.max(rangeMax, hi)
+  }
   const collectFromObj = (obj) => {
     if (!obj || typeof obj !== 'object') return
-    for (const key of keyAliases) {
-      const spec = obj[key]
-      if (!spec || typeof spec !== 'object') continue
-      for (const val of pickValues(spec)) {
-        if (!out.includes(val)) out.push(val)
+    if (Array.isArray(obj)) {
+      for (const spec of obj) {
+        if (!spec || typeof spec !== 'object') continue
+        const paramName = String(spec.name || spec.id || '').trim()
+        if (keyAliases.includes(paramName)) recordSpec(spec)
       }
-      if (typeof spec.min === 'number') rangeMin = rangeMin === undefined ? spec.min : Math.min(rangeMin, spec.min)
-      if (typeof spec.max === 'number') rangeMax = rangeMax === undefined ? spec.max : Math.max(rangeMax, spec.max)
+      return
+    }
+    for (const key of keyAliases) {
+      recordSpec(obj[key])
     }
   }
   collectFromObj(rowParams)
@@ -108,14 +120,21 @@ export function resolveModelConstraints(row, groupId = '', role = '') {
     enabledGroups[0] ||
     null
 
-  const groupOpIds = Array.isArray(resolvedGroup?.effectiveOperations)
-    ? resolvedGroup.effectiveOperations.map((e) => (typeof e === 'string' ? e : e?.id)).filter(Boolean)
-    : null
-  const ops = Array.isArray(row.operations)
-    ? (groupOpIds ? row.operations.filter((o) => groupOpIds.includes(o.id)) : row.operations)
+  const hasGroupEffOps = Array.isArray(resolvedGroup?.effectiveOperations)
+  const effEntries = hasGroupEffOps ? resolvedGroup.effectiveOperations : null
+  const effOpObjects = effEntries ? effEntries.filter((e) => e && typeof e === 'object' && e.id) : []
+  const effOpStringIds = effEntries ? effEntries.filter((e) => typeof e === 'string' && e.trim()) : []
+  const rowOpsByString = Array.isArray(row.operations) && effOpStringIds.length > 0
+    ? row.operations.filter((o) => o && effOpStringIds.includes(o.id))
     : []
+  const groupOpIds = effEntries
+    ? Array.from(new Set(effEntries.map((e) => (typeof e === 'string' ? e : e?.id)).filter(Boolean)))
+    : null
+  const ops = hasGroupEffOps
+    ? [...effOpObjects, ...rowOpsByString]
+    : (Array.isArray(row.operations) ? row.operations : [])
 
-  const operations = groupOpIds ? [...groupOpIds] : ops.map((o) => o.id).filter(Boolean)
+  const operations = groupOpIds ? [...groupOpIds] : Array.from(new Set(ops.map((o) => o.id).filter(Boolean)))
   const mediaSlots = extractRoleMediaSlots(row, groupId, role)
 
   const modalities = Array.isArray(row.inputCapability?.modalities)
@@ -139,7 +158,10 @@ export function resolveModelConstraints(row, groupId = '', role = '') {
     soundSpec.values.length > 0 ||
     row.parameters?.sound ||
     row.parameters?.audio ||
-    ops.some((o) => o?.parameters?.sound || o?.parameters?.audio),
+    ops.some((o) => {
+      if (o?.parameters?.sound || o?.parameters?.audio) return true
+      return Array.isArray(o?.parameters) && o.parameters.some((p) => p && ['sound', 'audio', 'withAudio', 'with_audio'].includes(p.name || p.id))
+    }),
   )
 
   return {

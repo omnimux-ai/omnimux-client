@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { Badge, Button, IconButton } from 'dsh-ui-kit'
 import { styleThumbnails } from '../domain/motion-style-helpers.js'
-import { formatContractErrorMessage, formatSlotHintText } from '../domain/media-contract.js'
+import { formatContractErrorMessage, formatSlotHintText, resolveListSeparator } from '../domain/media-contract.js'
 import {
   IconChevronRight,
   IconClose,
@@ -98,6 +98,7 @@ export function MotionPanel({
   const canAddMoreImages = imgSupported && (maxImages == null || draft.characterUrls.length < maxImages)
   const vidHint = vidSupported ? formatSlotHintText(t, vidContract, { includeBrowserNote: true }) : ''
   const imgHint = imgSupported ? formatSlotHintText(t, imgContract) : ''
+  const listSep = resolveListSeparator(t)
   const imgCapLabel = !imgSupported
     ? t('Reference image unsupported by model')
     : (maxImages != null
@@ -259,7 +260,7 @@ export function MotionPanel({
               </div>
               <div className="inf-row-between">
                 <span className="inf-card-caption">
-                  {imgHint ? `${imgCapLabel}, ${imgHint}` : imgCapLabel}
+                  {imgHint ? `${imgCapLabel}${listSep}${imgHint}` : imgCapLabel}
                 </span>
                 <Badge variant={mediaValidation.imageErrors.length > 0 ? 'error' : 'neutral'} size="sm">{imgBadgeLabel}</Badge>
               </div>
@@ -290,7 +291,7 @@ export function MotionPanel({
                   : (mode === 'recreate' ? t('Add reference images') : t('Add character, product or clothing images'))}
               </span>
               <span className="inf-upload-box-hint">
-                {imgHint ? `${imgCapLabel}, ${imgHint}` : imgCapLabel}
+                {imgHint ? `${imgCapLabel}${listSep}${imgHint}` : imgCapLabel}
               </span>
             </div>
           )}

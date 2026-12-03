@@ -381,8 +381,19 @@ export function InfluencerStage({ t, store, visible = true }) {
       }))
     }
     if (pickerState.target === 'builderRef') builder.setReferenceImage(url)
-    else if (pickerState.target === 'motionChar') motion.addCharacterUrl(url)
-    else if (pickerState.target === 'motionVideo') motion.updateCurrent({ videoUrl: url })
+    else if (pickerState.target === 'motionChar') {
+      const res = motion.addCharacterUrl(url)
+      if (res?.added === false && res.code) notify(formatContractErrorMessage(t, res), true)
+    } else if (pickerState.target === 'motionVideo') motion.updateCurrent({ videoUrl: url })
+  }
+
+  const handleUseInMotion = (url) => {
+    const res = motion.addCharacterUrl(url)
+    setSurface('motion')
+    setMobilePane('sidebar')
+    if (res?.added === false && res.code) {
+      notify(formatContractErrorMessage(t, res), true)
+    }
   }
 
   const handleNativeFilePick = async (kind) => {
@@ -611,11 +622,7 @@ export function InfluencerStage({ t, store, visible = true }) {
                 onOpenPreview={(task, child) => setPreviewTarget({ task, child })}
                 onOpenMultiView={(task, child) => setMvTarget({ parent: task, child })}
                 onGenerateMultiView={handleGenerateMultiView}
-                onUseInMotion={(url) => {
-                  motion.addCharacterUrl(url)
-                  setSurface('motion')
-                  setMobilePane('sidebar')
-                }}
+                onUseInMotion={handleUseInMotion}
                 onDeleteTask={(id) => setDeleteTargetId(id)}
                 onRetryTask={handleRetryTask}
               />
@@ -696,11 +703,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         multiViewChild={previewTarget?.child}
         onClose={() => setPreviewTarget(null)}
         onGenerateMultiView={handleGenerateMultiView}
-        onUseInMotion={(url) => {
-          motion.addCharacterUrl(url)
-          setSurface('motion')
-          setMobilePane('sidebar')
-        }}
+        onUseInMotion={handleUseInMotion}
         onRegenerate={handleRegenerateVideo}
         onSaveToAssetLibrary={handleSaveToAssetLibrary}
         onSaveLocalPreset={handleSaveLocalPreset}
@@ -756,11 +759,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         busy={busySheet}
         onClose={() => setMvTarget(null)}
         onGenerate={handleGenerateMultiView}
-        onUseInMotion={(url) => {
-          motion.addCharacterUrl(url)
-          setSurface('motion')
-          setMobilePane('sidebar')
-        }}
+        onUseInMotion={handleUseInMotion}
         onSaveToAssetLibrary={handleSaveToAssetLibrary}
       />
 

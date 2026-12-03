@@ -72,11 +72,17 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     if (resolved.startsWith('http://') || resolved.startsWith('https://')) {
       return uploads.cacheRemoteMedia(resolved, kindHint, siteOrigin, { slotContract })
     }
-    if (slotContract && existsSync(resolved)) {
-      const localMeta = await uploads.probeLocalAsset(resolved)
-      uploads.assertSlotValidation(localMeta, slotContract, kindHint, { viaBrowserUpload: false })
+    if (existsSync(resolved)) {
+      await uploads.validateResolvedLocalFile(resolved, kindHint, slotContract)
     }
     return resolved
+  }
+
+  function resolveImageRefOperation(effectiveRole) {
+    const ops = Array.isArray(effectiveRole?.constraints?.operations) ? effectiveRole.constraints.operations : []
+    if (ops.includes('image_to_image')) return 'image_to_image'
+    if (ops.includes('multi_reference')) return 'multi_reference'
+    return 'image_to_image'
   }
 
   async function runCharacterSheet({
@@ -125,10 +131,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
       ? buildReferencePrompt(taxonomy, { tier, selection: validation.selection, brief })
       : buildCharacterPrompt(taxonomy, { tier, selection: validation.selection, brief })
 
-    const ops = Array.isArray(effectiveRole.constraints?.operations) ? effectiveRole.constraints.operations : []
-    const refOp = ops.includes('image_to_image')
-      ? 'image_to_image'
-      : (ops.includes('multi_reference') ? 'multi_reference' : 'image_to_image')
+    const refOp = resolveImageRefOperation(effectiveRole)
 
     const inputMeta = {
       kind: 'sheet',
@@ -234,9 +237,18 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
       throw new InfluencerError('hub-unavailable', 'Hub imageGenerate service is offline or unavailable (needs-hub)', 503)
     }
 
-    const parentRef = parent.outputPath && existsSync(parent.outputPath)
-      ? parent.outputPath
-      : await resolveInputRef(parent.outputUrl, 'image')
+    const imgSlot = effectiveRole.constraints?.mediaSlots?.image || null
+    if (imgSlot && !imgSlot.supported) {
+      throw new InfluencerError('invalid-input', 'Selected character model does not support reference images for multi-view generation', 400)
+    }
+
+    let parentRef = ''
+    if (parent.outputPath && existsSync(parent.outputPath)) {
+      await uploads.validateResolvedLocalFile(parent.outputPath, 'image', imgSlot)
+      parentRef = parent.outputPath
+    } else {
+      parentRef = await resolveInputRef(parent.outputUrl, 'image', imgSlot)
+    }
     if (!parentRef) {
       throw new InfluencerError('not-found', 'The character image is no longer available.', 404)
     }
@@ -270,7 +282,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
         dest,
         model: effectiveRole.effectiveModel,
         group: effectiveRole.effectiveGroup || undefined,
-        operation: 'image_to_image',
+        operation: resolveImageRefOperation(effectiveRole),
         aspectRatio: '16:9',
         resolution: effectiveRole.constraints?.resolutions?.includes('2K') ? '2K' : undefined,
         references: [{ type: 'image', role: 'reference', pathOrUrl: parentRef }],
@@ -304,6 +316,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
 
   async function runMotionVideo({
     mode = 'motion',
+    onlyText = false,
     characterUrls = [],
     videoUrl = '',
     prompt = '',
@@ -405,6 +418,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     const inputMeta = {
       kind: safeMode,
       mode: safeMode,
+      ...(safeMode === 'recreate' && onlyText ? { only_text: true } : {}),
       prompt: combinedPrompt,
       subject_image_urls: rawChars,
       ...(safeMode !== 'recreate' && videoUrl ? { video_url: videoUrl } : {}),
