@@ -4,13 +4,23 @@ import * as nodeFs from 'node:fs'
 import { open as fsOpen } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
-import { executeHeadlessNativeEdit } from '../../lib/openreel-headless-edit.js'
+import {
+  NativeDraft,
+  calculateProjectDuration,
+  executeHeadlessNativeEdit,
+  requireClearConfirmation,
+} from '../../lib/openreel-headless-edit.js'
 import { ClipDomainError, isClipRevision } from '../errors.js'
 import { authorizeClipEditOperations } from '../media/authorizeToolMedia.js'
 import { inspectStagedMedia, persistToClipVault, vaultBlobPath } from '../media/clipVault.js'
 import { assertProjectId, ensureClipDirs } from '../paths.js'
 import { projectEditResult } from '../timeline/editProjection.js'
 import { mediaContentDigest, sourceProjection } from '../timeline/nativeProjectFields.js'
+import {
+  computeProjectNetDiff,
+  createShadowDraftManager,
+  validateDraftOption,
+} from '../timeline/shadowDraft.js'
 import { resolveWorkflowBinding } from './command-broker.js'
 
 const execFileAsync = promisify(execFile)
@@ -398,6 +408,7 @@ export function createHeadlessEditRunner({
 }) {
   const ledger = new Map()
   const projectQueues = new Map()
+  const shadowDrafts = createShadowDraftManager({ now })
 
   function sweepLedger() {
     const current = now()
@@ -565,14 +576,20 @@ export function createHeadlessEditRunner({
     }
     const projectId = assertProjectId(args.projectId)
     const sessionKey = sessionId ?? 'anonymous'
+    const draftOption = validateDraftOption(args.draft, {
+      operations: args.operations,
+      validateOnly: args.validateOnly === true,
+    })
+    const opsList = Array.isArray(args.operations) ? args.operations : []
     const hash = fingerprintRequest([
       projectId,
       args.description,
-      args.operations,
+      opsList,
       args.validateOnly === true,
       args.confirmDestructive === true,
       args.baseRevision,
       args.baseRevisionEpoch,
+      draftOption,
     ])
     const existingEntry = ledger.get(requestId)
     if (existingEntry) {
@@ -624,163 +641,337 @@ export function createHeadlessEditRunner({
         mode: envelope.binding ? 'canvas' : 'standalone',
         ...(envelope.binding ? { binding: envelope.binding } : {}),
       }
-      const authorizedArgs = await authorizeClipEditOperations(args, {
-        command,
-        sessionId,
-        cwd,
-        getMediaResolver,
-        getWorkflowClip,
-        getAssetLibrary,
-        getMotionService,
-        mediaTransfers,
-        signal,
-      })
 
-      let executed
-      try {
-        executed = await executeHeadlessNativeEdit(envelope.project, authorizedArgs, {
-          async stageHeadlessMedia(project, op) {
-            const staged = await resolveAndStageSource(op, { envelope, sessionId, signal })
-            const existing = project.mediaLibrary.items.find((item) => (
-              item.omnimuxSource?.id === staged.sourceId
-              && item.omnimuxSource?.version === `sha256:${staged.digest}`
-            ))
-            const requestedId = typeof op.mediaId === 'string' ? op.mediaId.trim() : undefined
-            if (requestedId && project.mediaLibrary.items.some((item) => item.id === requestedId && item !== existing)) {
-              throw ClipDomainError.invalidJson('mediaId is already used by a different source')
-            }
-            if (op.mediaType && existing && op.mediaType !== existing.type) {
-              throw ClipDomainError.invalidJson('mediaType does not match the source')
-            }
-            if (existing && !existing.isPlaceholder && existing.missing === false) {
-              return { item: existing, reused: true }
-            }
-            if ((op.type === 'add_clip' || op.placeOnTimeline !== false)
-              && staged.mediaType !== 'image'
-              && !(staged.metadata.duration > 0)) {
-              throw new ClipDomainError(
-                'media-metadata-unavailable',
-                'Could not determine audio/video duration headlessly; provide durationSec/sourceOutSec or open the Clip editor.',
-              )
-            }
-            const id = existing?.id ?? op.mediaId ?? randomUUID()
-            const currentTime = now()
-            const item = {
-              ...existing,
-              id,
-              name: existing?.name ?? staged.displayName,
-              type: staged.mediaType,
-              metadata: staged.metadata,
-              sourceFile: {
-                name: staged.displayName,
-                size: staged.size,
-                lastModified: currentTime,
-              },
-              omnimuxSource: {
-                id: staged.sourceId,
-                version: `sha256:${staged.digest}`,
-                digest: staged.digest,
-                handle: staged.handle,
-              },
-              sourceRef: {
-                kind: 'indexeddb',
-                key: id,
-                digest: staged.digest,
-              },
-              importedAt: existing?.importedAt ?? currentTime,
-              missing: false,
-              isPlaceholder: false,
-            }
-            return { item, reused: false }
-          },
-          async relinkHeadlessMedia(project, op) {
-            const existing = project.mediaLibrary.items.find((item) => item.id === op.mediaId)
-            if (!existing) throw ClipDomainError.mediaMissing(`The mediaId is not in this project: ${op.mediaId}`)
-            const staged = await resolveAndStageSource({ ...op, name: existing.name }, { envelope, sessionId, signal })
-            const oldDigest = mediaContentDigest(existing)
-            const versionUpdated = Boolean(oldDigest && oldDigest !== staged.digest)
-            if (versionUpdated && op.allowVersionUpdate !== true) {
-              throw new ClipDomainError(
-                'media-version-mismatch',
-                'Relink target content differs from the existing media digest. Pass allowVersionUpdate=true to adopt the newer version.',
-              )
-            }
-            if (staged.mediaType !== existing.type) {
-              throw ClipDomainError.invalidJson(`Relink target media type (${staged.mediaType}) does not match existing item type (${existing.type})`)
-            }
-            const updatedItem = {
-              ...existing,
-              isPlaceholder: false,
-              missing: false,
-              sourceFile: {
-                name: staged.displayName,
-                size: staged.size,
-                lastModified: now(),
-              },
-              sourceRef: {
-                kind: 'indexeddb',
-                key: existing.id,
-                digest: staged.digest,
-              },
-              omnimuxSource: {
-                id: staged.sourceId,
-                version: `sha256:${staged.digest}`,
-                digest: staged.digest,
-                handle: staged.handle,
-              },
-              metadata: staged.metadata,
-            }
-            const adjustedClips = []
-            const nextItems = project.mediaLibrary.items.map((item) => (item.id === existing.id ? updatedItem : item))
-            let nextTimeline = project.timeline
-            let nextSequences = project.sequences
-            if (staged.mediaType !== 'image' && Number.isFinite(staged.metadata.duration) && staged.metadata.duration > 0) {
-              const clampedTracks = clampTracksForRelinkedMedia(project.timeline.tracks, existing.id, staged.metadata.duration, adjustedClips)
-              if (clampedTracks !== project.timeline.tracks) {
-                nextTimeline = { ...project.timeline, tracks: clampedTracks }
-              }
-              if (Array.isArray(project.sequences) && project.sequences.length > 0) {
-                let seqChanged = false
-                const mapped = project.sequences.map((seq) => {
-                  const clamped = clampTracksForRelinkedMedia(seq.timeline.tracks, existing.id, staged.metadata.duration, adjustedClips)
-                  if (clamped === seq.timeline.tracks) return seq
-                  seqChanged = true
-                  return { ...seq, timeline: { ...seq.timeline, tracks: clamped } }
-                })
-                if (seqChanged) nextSequences = mapped
-              }
-            }
-            const nextProject = {
-              ...project,
-              mediaLibrary: { ...project.mediaLibrary, items: nextItems },
-              timeline: nextTimeline,
-              ...(nextSequences !== project.sequences ? { sequences: nextSequences } : {}),
-            }
-            const projected = sourceProjection(updatedItem.omnimuxSource)
-            return {
-              project: nextProject,
-              result: {
-                mediaId: existing.id,
-                relinked: true,
-                versionUpdated,
-                clampedClipCount: adjustedClips.length,
-                ...(adjustedClips.length ? { adjustedClips } : {}),
-                ...(projected ? { omnimuxSource: projected } : {}),
-                ...(updatedItem.omnimuxSource?.handle?.scope ? { scope: updatedItem.omnimuxSource.handle.scope } : {}),
-              },
-            }
-          },
+      const executeNativeBatch = async (targetProject, rawBatchArgs) => {
+        const authorizedArgs = await authorizeClipEditOperations(rawBatchArgs, {
+          command,
+          sessionId,
+          cwd,
+          getMediaResolver,
+          getWorkflowClip,
+          getAssetLibrary,
+          getMotionService,
+          mediaTransfers,
+          signal,
         })
-      } catch (error) {
-        if (signal?.aborted) throw signal.reason
-        if (!(error instanceof ClipDomainError) && typeof error?.code === 'string') {
-          throw new ClipDomainError(error.code, error.message, error.details)
+        try {
+          return await executeHeadlessNativeEdit(targetProject, authorizedArgs, {
+            async stageHeadlessMedia(project, op) {
+              const staged = await resolveAndStageSource(op, { envelope, sessionId, signal })
+              const existing = project.mediaLibrary.items.find((item) => (
+                item.omnimuxSource?.id === staged.sourceId
+                && item.omnimuxSource?.version === `sha256:${staged.digest}`
+              ))
+              const requestedId = typeof op.mediaId === 'string' ? op.mediaId.trim() : undefined
+              if (requestedId && project.mediaLibrary.items.some((item) => item.id === requestedId && item !== existing)) {
+                throw ClipDomainError.invalidJson('mediaId is already used by a different source')
+              }
+              if (op.mediaType && existing && op.mediaType !== existing.type) {
+                throw ClipDomainError.invalidJson('mediaType does not match the source')
+              }
+              if (existing && !existing.isPlaceholder && existing.missing === false) {
+                return { item: existing, reused: true }
+              }
+              if ((op.type === 'add_clip' || op.placeOnTimeline !== false)
+                && staged.mediaType !== 'image'
+                && !(staged.metadata.duration > 0)) {
+                throw new ClipDomainError(
+                  'media-metadata-unavailable',
+                  'Could not determine audio/video duration headlessly; provide durationSec/sourceOutSec or open the Clip editor.',
+                )
+              }
+              const id = existing?.id ?? op.mediaId ?? randomUUID()
+              const currentTime = now()
+              const item = {
+                ...existing,
+                id,
+                name: existing?.name ?? staged.displayName,
+                type: staged.mediaType,
+                metadata: staged.metadata,
+                sourceFile: {
+                  name: staged.displayName,
+                  size: staged.size,
+                  lastModified: currentTime,
+                },
+                omnimuxSource: {
+                  id: staged.sourceId,
+                  version: `sha256:${staged.digest}`,
+                  digest: staged.digest,
+                  handle: staged.handle,
+                },
+                sourceRef: {
+                  kind: 'indexeddb',
+                  key: id,
+                  digest: staged.digest,
+                },
+                importedAt: existing?.importedAt ?? currentTime,
+                missing: false,
+                isPlaceholder: false,
+              }
+              return { item, reused: false }
+            },
+            async relinkHeadlessMedia(project, op) {
+              const existing = project.mediaLibrary.items.find((item) => item.id === op.mediaId)
+              if (!existing) throw ClipDomainError.mediaMissing(`The mediaId is not in this project: ${op.mediaId}`)
+              const staged = await resolveAndStageSource({ ...op, name: existing.name }, { envelope, sessionId, signal })
+              const oldDigest = mediaContentDigest(existing)
+              const versionUpdated = Boolean(oldDigest && oldDigest !== staged.digest)
+              if (versionUpdated && op.allowVersionUpdate !== true) {
+                throw new ClipDomainError(
+                  'media-version-mismatch',
+                  'Relink target content differs from the existing media digest. Pass allowVersionUpdate=true to adopt the newer version.',
+                )
+              }
+              if (staged.mediaType !== existing.type) {
+                throw ClipDomainError.invalidJson(`Relink target media type (${staged.mediaType}) does not match existing item type (${existing.type})`)
+              }
+              const updatedItem = {
+                ...existing,
+                isPlaceholder: false,
+                missing: false,
+                sourceFile: {
+                  name: staged.displayName,
+                  size: staged.size,
+                  lastModified: now(),
+                },
+                sourceRef: {
+                  kind: 'indexeddb',
+                  key: existing.id,
+                  digest: staged.digest,
+                },
+                omnimuxSource: {
+                  id: staged.sourceId,
+                  version: `sha256:${staged.digest}`,
+                  digest: staged.digest,
+                  handle: staged.handle,
+                },
+                metadata: staged.metadata,
+              }
+              const adjustedClips = []
+              const nextItems = project.mediaLibrary.items.map((item) => (item.id === existing.id ? updatedItem : item))
+              let nextTimeline = project.timeline
+              let nextSequences = project.sequences
+              if (staged.mediaType !== 'image' && Number.isFinite(staged.metadata.duration) && staged.metadata.duration > 0) {
+                const clampedTracks = clampTracksForRelinkedMedia(project.timeline.tracks, existing.id, staged.metadata.duration, adjustedClips)
+                if (clampedTracks !== project.timeline.tracks) {
+                  nextTimeline = { ...project.timeline, tracks: clampedTracks }
+                }
+                if (Array.isArray(project.sequences) && project.sequences.length > 0) {
+                  let seqChanged = false
+                  const mapped = project.sequences.map((seq) => {
+                    const clamped = clampTracksForRelinkedMedia(seq.timeline.tracks, existing.id, staged.metadata.duration, adjustedClips)
+                    if (clamped === seq.timeline.tracks) return seq
+                    seqChanged = true
+                    return { ...seq, timeline: { ...seq.timeline, tracks: clamped } }
+                  })
+                  if (seqChanged) nextSequences = mapped
+                }
+              }
+              const nextProject = {
+                ...project,
+                mediaLibrary: { ...project.mediaLibrary, items: nextItems },
+                timeline: nextTimeline,
+                ...(nextSequences !== project.sequences ? { sequences: nextSequences } : {}),
+              }
+              const projected = sourceProjection(updatedItem.omnimuxSource)
+              return {
+                project: nextProject,
+                result: {
+                  mediaId: existing.id,
+                  relinked: true,
+                  versionUpdated,
+                  clampedClipCount: adjustedClips.length,
+                  ...(adjustedClips.length ? { adjustedClips } : {}),
+                  ...(projected ? { omnimuxSource: projected } : {}),
+                  ...(updatedItem.omnimuxSource?.handle?.scope ? { scope: updatedItem.omnimuxSource.handle.scope } : {}),
+                },
+              }
+            },
+          })
+        } catch (error) {
+          if (signal?.aborted) throw signal.reason
+          if (!(error instanceof ClipDomainError) && typeof error?.code === 'string') {
+            throw new ClipDomainError(error.code, error.message, error.details)
+          }
+          throw error
         }
-        throw error
       }
 
-      const results = executed.results.map(projectEditResult)
-      if (executed.validateOnly) {
+      if (!draftOption) {
+        const executed = await executeNativeBatch(envelope.project, args)
+        const results = executed.results.map(projectEditResult)
+        if (executed.validateOnly) {
+          return {
+            requestId,
+            projectId: envelope.projectId,
+            description: executed.description,
+            durationSec: executed.durationSec,
+            revision: envelope.revision,
+            revisionEpoch: 0,
+            undoStep: false,
+            persisted: false,
+            synchronized: false,
+            executionMode: 'headless',
+            validateOnly: true,
+            results,
+          }
+        }
+        if (signal?.aborted) throw signal.reason
+        if (hasLiveLease?.(projectId, sessionId)) {
+          throw ClipDomainError.revisionConflict(
+            envelope.revision,
+            'A live Clip editor opened while the headless edit was in progress. Re-read with clip_get and retry.',
+            0,
+          )
+        }
+        const saved = store.save(envelope.projectId, executed.project, {
+          expectedRevision: envelope.revision,
+          binding: envelope.binding,
+        })
+        if (envelope.binding) {
+          try {
+            getWorkflowClip?.()?.saveDraft?.({ ...envelope.binding, revision: saved.revision })
+          } catch (error) {
+            console.warn('[omnimux-clip] headless saveDraft notification warning:', error?.message ?? String(error))
+          }
+        }
+        return {
+          requestId,
+          projectId: envelope.projectId,
+          description: executed.description,
+          durationSec: executed.durationSec,
+          revision: saved.revision,
+          revisionEpoch: 0,
+          undoStep: false,
+          persisted: true,
+          synchronized: true,
+          executionMode: 'headless',
+          validateOnly: false,
+          results,
+        }
+      }
+
+      if (draftOption.action === 'discard') {
+        const discarded = shadowDrafts.discard(draftOption.draftId, { projectId: envelope.projectId, sessionKey })
+        const netDiff = computeProjectNetDiff(discarded.baseProject, discarded.workingProject)
+        return {
+          requestId,
+          projectId: envelope.projectId,
+          description: args.description,
+          durationSec: calculateProjectDuration(envelope.project),
+          revision: envelope.revision,
+          revisionEpoch: 0,
+          undoStep: false,
+          persisted: false,
+          synchronized: false,
+          executionMode: 'headless',
+          validateOnly: false,
+          results: [],
+          draft: {
+            draftId: discarded.draftId,
+            action: 'discard',
+            status: 'discarded',
+            baseRevision: discarded.baseRevision,
+            stagedBatchCount: discarded.stagedBatchCount,
+            stagedOperationCount: discarded.stagedOperationCount,
+            netDiff,
+          },
+        }
+      }
+
+      const assertHeadlessDraftRevision = (entry) => {
+        if (entry.baseRevision !== envelope.revision) {
+          throw ClipDomainError.revisionConflict(
+            envelope.revision,
+            'The Clip version changed after this shadow draft was opened. Read the target project with clip_get and stage a new draft.',
+            0,
+          )
+        }
+      }
+
+      if (draftOption.action === 'inspect') {
+        const entry = shadowDrafts.get(draftOption.draftId, { projectId: envelope.projectId, sessionKey })
+        assertHeadlessDraftRevision(entry)
+        const netDiff = computeProjectNetDiff(entry.baseProject, entry.workingProject)
+        return {
+          requestId,
+          projectId: envelope.projectId,
+          description: args.description,
+          durationSec: calculateProjectDuration(entry.workingProject),
+          revision: envelope.revision,
+          revisionEpoch: 0,
+          undoStep: false,
+          persisted: false,
+          synchronized: false,
+          executionMode: 'headless',
+          validateOnly: false,
+          results: [],
+          draft: {
+            draftId: entry.draftId,
+            action: 'inspect',
+            status: 'open',
+            baseRevision: entry.baseRevision,
+            stagedBatchCount: entry.stagedBatchCount,
+            stagedOperationCount: entry.stagedOperationCount,
+            netDiff,
+          },
+        }
+      }
+
+      if (draftOption.action === 'stage') {
+        const existing = draftOption.draftId
+          ? shadowDrafts.get(draftOption.draftId, { projectId: envelope.projectId, sessionKey })
+          : null
+        if (existing) assertHeadlessDraftRevision(existing)
+        const baseProject = existing ? existing.baseProject : envelope.project
+        const workingBase = existing ? existing.workingProject : envelope.project
+        const effectiveDestructive = args.confirmDestructive === true || Boolean(existing?.confirmDestructive)
+        const executed = await executeNativeBatch(workingBase, {
+          ...args,
+          confirmDestructive: effectiveDestructive,
+        })
+        requireClearConfirmation(baseProject, new NativeDraft(executed.project, effectiveDestructive, true))
+        const results = executed.results.map(projectEditResult)
+        const netDiff = computeProjectNetDiff(baseProject, executed.project)
+        if (executed.validateOnly) {
+          return {
+            requestId,
+            projectId: envelope.projectId,
+            description: executed.description,
+            durationSec: executed.durationSec,
+            revision: envelope.revision,
+            revisionEpoch: 0,
+            undoStep: false,
+            persisted: false,
+            synchronized: false,
+            executionMode: 'headless',
+            validateOnly: true,
+            results,
+            draft: {
+              draftId: existing ? existing.draftId : null,
+              action: 'stage',
+              status: 'preview',
+              baseRevision: existing ? existing.baseRevision : envelope.revision,
+              stagedBatchCount: (existing ? existing.stagedBatchCount : 0) + 1,
+              stagedOperationCount: (existing ? existing.stagedOperationCount : 0) + opsList.length,
+              netDiff,
+            },
+          }
+        }
+        const activeEntry = existing ?? shadowDrafts.open({
+          projectId: envelope.projectId,
+          sessionKey,
+          baseRevision: envelope.revision,
+          baseRevisionEpoch: 0,
+          baseProject: envelope.project,
+          workingProject: envelope.project,
+        })
+        const updated = shadowDrafts.update(activeEntry.draftId, {
+          workingProject: executed.project,
+          operationCount: opsList.length,
+          description: executed.description,
+          confirmDestructive: effectiveDestructive,
+        })
         return {
           requestId,
           projectId: envelope.projectId,
@@ -792,8 +983,97 @@ export function createHeadlessEditRunner({
           persisted: false,
           synchronized: false,
           executionMode: 'headless',
-          validateOnly: true,
+          validateOnly: false,
           results,
+          draft: {
+            draftId: updated.draftId,
+            action: 'stage',
+            status: 'open',
+            baseRevision: updated.baseRevision,
+            stagedBatchCount: updated.stagedBatchCount,
+            stagedOperationCount: updated.stagedOperationCount,
+            netDiff,
+          },
+        }
+      }
+
+      // draftOption.action === 'commit'
+      const entry = shadowDrafts.get(draftOption.draftId, { projectId: envelope.projectId, sessionKey })
+      assertHeadlessDraftRevision(entry)
+      const effectiveDestructive = args.confirmDestructive === true || entry.confirmDestructive
+      let finalProject = structuredClone(entry.workingProject)
+      let results = []
+      let description = args.description
+      let durationSec = calculateProjectDuration(finalProject)
+      if (opsList.length > 0) {
+        const executed = await executeNativeBatch(entry.workingProject, {
+          ...args,
+          confirmDestructive: effectiveDestructive,
+        })
+        finalProject = executed.project
+        results = executed.results.map(projectEditResult)
+        description = executed.description
+        durationSec = executed.durationSec
+      }
+      requireClearConfirmation(entry.baseProject, new NativeDraft(finalProject, effectiveDestructive, true))
+      const netDiff = computeProjectNetDiff(entry.baseProject, finalProject)
+      const stagedBatchCount = entry.stagedBatchCount + (opsList.length > 0 ? 1 : 0)
+      const stagedOperationCount = entry.stagedOperationCount + opsList.length
+
+      if (args.validateOnly === true) {
+        return {
+          requestId,
+          projectId: envelope.projectId,
+          description,
+          durationSec,
+          revision: envelope.revision,
+          revisionEpoch: 0,
+          undoStep: false,
+          persisted: false,
+          synchronized: false,
+          executionMode: 'headless',
+          validateOnly: true,
+          compactedNoop: netDiff.isNoop,
+          compactedIntoSingleUndo: !netDiff.isNoop,
+          results,
+          draft: {
+            draftId: entry.draftId,
+            action: 'commit',
+            status: 'preview',
+            baseRevision: entry.baseRevision,
+            stagedBatchCount,
+            stagedOperationCount,
+            netDiff,
+          },
+        }
+      }
+
+      if (netDiff.isNoop) {
+        shadowDrafts.discard(entry.draftId, { projectId: envelope.projectId, sessionKey })
+        return {
+          requestId,
+          projectId: envelope.projectId,
+          description,
+          durationSec,
+          revision: envelope.revision,
+          revisionEpoch: 0,
+          undoStep: false,
+          persisted: false,
+          synchronized: false,
+          executionMode: 'headless',
+          validateOnly: false,
+          compactedNoop: true,
+          compactedIntoSingleUndo: false,
+          results,
+          draft: {
+            draftId: entry.draftId,
+            action: 'commit',
+            status: 'committed_noop',
+            baseRevision: entry.baseRevision,
+            stagedBatchCount,
+            stagedOperationCount,
+            netDiff,
+          },
         }
       }
 
@@ -805,7 +1085,7 @@ export function createHeadlessEditRunner({
           0,
         )
       }
-      const saved = store.save(envelope.projectId, executed.project, {
+      const saved = store.save(envelope.projectId, finalProject, {
         expectedRevision: envelope.revision,
         binding: envelope.binding,
       })
@@ -816,11 +1096,12 @@ export function createHeadlessEditRunner({
           console.warn('[omnimux-clip] headless saveDraft notification warning:', error?.message ?? String(error))
         }
       }
+      shadowDrafts.discard(entry.draftId, { projectId: envelope.projectId, sessionKey })
       return {
         requestId,
         projectId: envelope.projectId,
-        description: executed.description,
-        durationSec: executed.durationSec,
+        description,
+        durationSec,
         revision: saved.revision,
         revisionEpoch: 0,
         undoStep: false,
@@ -828,7 +1109,18 @@ export function createHeadlessEditRunner({
         synchronized: true,
         executionMode: 'headless',
         validateOnly: false,
+        compactedNoop: false,
+        compactedIntoSingleUndo: true,
         results,
+        draft: {
+          draftId: entry.draftId,
+          action: 'commit',
+          status: 'committed',
+          baseRevision: entry.baseRevision,
+          stagedBatchCount,
+          stagedOperationCount,
+          netDiff,
+        },
       }
     })
 
@@ -848,5 +1140,33 @@ export function createHeadlessEditRunner({
     }
   }
 
-  return { runHeadlessEdit }
+  function getShadowDraft(projectId, draftId, { sessionId, expectedRevision } = {}) {
+    const cleanId = assertProjectId(projectId)
+    const sessionKey = sessionId ?? 'anonymous'
+    const entry = shadowDrafts.get(draftId, { projectId: cleanId, sessionKey })
+    if (expectedRevision !== undefined && entry.baseRevision !== expectedRevision) {
+      throw ClipDomainError.revisionConflict(
+        expectedRevision,
+        'The Clip version changed after this shadow draft was opened. Read the target project with clip_get and stage a new draft.',
+        0,
+      )
+    }
+    const netDiff = computeProjectNetDiff(entry.baseProject, entry.workingProject)
+    return {
+      project: structuredClone(entry.workingProject),
+      draft: {
+        draftId: entry.draftId,
+        baseRevision: entry.baseRevision,
+        stagedBatchCount: entry.stagedBatchCount,
+        stagedOperationCount: entry.stagedOperationCount,
+        isNoop: netDiff.isNoop,
+      },
+    }
+  }
+
+  function clearShadowDrafts(projectId) {
+    return projectId ? shadowDrafts.clearForProject(projectId) : shadowDrafts.clearAll()
+  }
+
+  return { runHeadlessEdit, getShadowDraft, clearShadowDrafts }
 }

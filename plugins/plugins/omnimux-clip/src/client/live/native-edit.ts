@@ -1,4 +1,5 @@
 import { ClipDomainError } from '../../errors.js'
+import { computeProjectNetDiff, validateDraftOption } from '../../timeline/shadowDraft.js'
 import { useProjectStore } from '../openreel/web/stores/project-store'
 import { cloneProjectForEdit } from '../openreel/web/stores/project/clone-project-for-edit'
 import { useTimelineStore } from '../openreel/web/stores/timeline-store'
@@ -13,10 +14,11 @@ import { assertSafeFields, boolean, fields, invalid, referenceId, text, type Fie
 import { relinkNativeMedia, stageNativeMedia, type ResolvedNativeMedia } from './native-media'
 import { addSolid, editText, setClipEffect, setGrade, setKeyframes, setTextAnimation, setTransform } from './native-overlays'
 import { cutTranscriptRanges, importSubtitles, removeMarker, setAudioDucking, setCaptionStyle, setMarker, syncClipsToBeats } from './native-rhythm'
+import { liveShadowDrafts } from './live-shadow-drafts'
 import { addGraphicInstance, applyEditingTemplateToDraft, removeGraphicInstance, updateGraphicParams } from './native-templates'
 import { NativeDraft, addMediaClip, addTrack, addTransition, cutSilences, detachAudio, duplicateClip, freezeFrame, moveClip, removeClip, removeRange, removeTrack,
   removeTransition, requireClearConfirmation, reverseClip, setInOut, setSequence, setSpeed, setSpeedRamp, setTrackState, setVolume, splitClip, trimClip } from './native-timeline'
-import type { MediaItem } from '../openreel/core/types/project'
+import type { MediaItem, Project } from '../openreel/core/types/project'
 
 export type { ResolvedNativeMedia } from './native-media'
 
@@ -29,6 +31,8 @@ function operationError(error: unknown, operationIndex: number) {
 
 export interface NativeEditOptions {
   assertCurrent: () => void
+  revision?: () => number
+  revisionEpoch?: number
   /** The caller resolves an approved Host media reference to bytes and its stable content identity. */
   resolveMedia?: (operation: Fields) => ResolvedNativeMedia | null | undefined | Promise<ResolvedNativeMedia | null | undefined>
   decodeAudioBuffer?: (params: { blob: Blob; mediaItem: MediaItem }) => Promise<AudioBuffer>
@@ -110,15 +114,10 @@ async function planRelinkMedia(draft: NativeDraft, op: Fields, options: NativeEd
   return result
 }
 
-/** Plan the entire batch off-store; the last synchronous step publishes one native history action. */
-export async function executeNativeEdit(args: unknown, options: NativeEditOptions) {
-  const request = fields(args, 'clip_edit arguments')
-  const description = text(request.description, 'description', 300).trim()
-  if (!description) invalid('description is required')
-  const validateOnly = boolean(request.validateOnly, 'validateOnly') === true
-  const confirmDestructive = boolean(request.confirmDestructive, 'confirmDestructive') === true
-  if (!Array.isArray(request.operations) || !request.operations.length) invalid('operations must be a non-empty array')
-  const operations = request.operations.map((operation, index) => {
+function validateOperationsList(rawOperations: unknown): Fields[] {
+  if (rawOperations === undefined) return []
+  if (!Array.isArray(rawOperations)) invalid('operations must be an array')
+  return rawOperations.map((operation, index) => {
     try {
       const op = fields(operation, `operations[${index}]`)
       if (op.projectId !== undefined) invalid('Target the project on the command, not an individual operation')
@@ -131,23 +130,16 @@ export async function executeNativeEdit(args: unknown, options: NativeEditOption
       throw operationError(error, index)
     }
   })
+}
 
-  options.assertCurrent()
-  const owner = useProjectStore.getState()
-  if (!owner.hasOpenProject) throw ClipDomainError.previewNotReady('Open the project in Clip')
-  const current = () => {
-    options.assertCurrent()
-    const state = useProjectStore.getState()
-    if (!state.hasOpenProject || state.project !== owner.project || state.actionExecutor !== owner.actionExecutor) {
-      throw new ClipDomainError('REVISION_CONFLICT', 'The active timeline changed while the edit was being prepared')
-    }
-    const readOnly = readOnlyReason()
-    if (readOnly) throw new ClipDomainError('READ_ONLY', readOnly)
-    if (useUIStore.getState().exportState.isExporting || useTimelineStore.getState().playbackLockedReason) invalid('Editing is unavailable while the timeline is locked')
-    return state
-  }
-  const previous = current().getFullProject()
-  const draft = new NativeDraft(cloneProjectForEdit(previous), confirmDestructive)
+async function applyOperationsToDraft(
+  baseProject: Project,
+  operations: Fields[],
+  confirmDestructive: boolean,
+  options: NativeEditOptions,
+  current: () => ReturnType<typeof useProjectStore.getState>,
+) {
+  const draft = new NativeDraft(cloneProjectForEdit(baseProject), confirmDestructive)
   const results: Fields[] = []
   for (const [operationIndex, op] of operations.entries()) {
     const type = op.type as string
@@ -167,23 +159,310 @@ export async function executeNativeEdit(args: unknown, options: NativeEditOption
   }
   draft.replace(reconcileMulticamAudio(draft.project))
   draft.replace(reconcileGraphicInstances(draft.project))
-  requireClearConfirmation(previous, draft)
-  const result = { projectId: previous.id, description, validateOnly, results, durationSec: calculateProjectDuration(draft.project) }
-  if (validateOnly) return { ...result, persisted: false, undoStep: false }
+  return { draft, results }
+}
 
-  // In the native editor these modules are already warm. Resolve them before
-  // the final ownership check so overlay synchronization stays synchronous.
+function assertDraftMatchesLiveState(
+  entry: ReturnType<typeof liveShadowDrafts.get>,
+  state: ReturnType<typeof useProjectStore.getState>,
+  projectId: string,
+  currentRevision: number,
+  currentRevisionEpoch: number,
+) {
+  if (
+    entry.projectId !== projectId
+    || entry.baseRevision !== currentRevision
+    || entry.baseRevisionEpoch !== currentRevisionEpoch
+    || entry.baseProjectRef !== state.project
+    || entry.baseActionExecutorRef !== state.actionExecutor
+  ) {
+    throw ClipDomainError.revisionConflict(
+      currentRevision,
+      'The live timeline changed after this shadow draft was opened. Re-read with clip_get and stage a new draft.',
+      currentRevisionEpoch,
+    )
+  }
+}
+
+/** Plan the entire batch off-store; the last synchronous step publishes one native history action. */
+export async function executeNativeEdit(args: unknown, options: NativeEditOptions) {
+  const request = fields(args, 'clip_edit arguments')
+  const description = text(request.description, 'description', 300).trim()
+  if (!description) invalid('description is required')
+  const validateOnly = boolean(request.validateOnly, 'validateOnly') === true
+  const confirmDestructive = boolean(request.confirmDestructive, 'confirmDestructive') === true
+  const draftOption = validateDraftOption(request.draft, {
+    operations: request.operations,
+    validateOnly,
+  })
+  const operations = validateOperationsList(request.operations)
+
+  options.assertCurrent()
+  const owner = useProjectStore.getState()
+  if (!owner.hasOpenProject) throw ClipDomainError.previewNotReady('Open the project in Clip')
+  const current = () => {
+    options.assertCurrent()
+    const state = useProjectStore.getState()
+    if (!state.hasOpenProject || state.project !== owner.project || state.actionExecutor !== owner.actionExecutor) {
+      throw new ClipDomainError('REVISION_CONFLICT', 'The active timeline changed while the edit was being prepared')
+    }
+    const readOnly = readOnlyReason()
+    if (readOnly) throw new ClipDomainError('READ_ONLY', readOnly)
+    if (useUIStore.getState().exportState.isExporting || useTimelineStore.getState().playbackLockedReason) invalid('Editing is unavailable while the timeline is locked')
+    return state
+  }
+  const previous = current().getFullProject()
+  const hasExplicitRevision = typeof options.revision === 'function'
+  const currentRevision = hasExplicitRevision ? options.revision!() : 0
+  const currentRevisionEpoch = options.revisionEpoch ?? 0
+
+  if (draftOption === null) {
+    const { draft, results } = await applyOperationsToDraft(previous, operations, confirmDestructive, options, current)
+    requireClearConfirmation(previous, draft)
+    const result = { projectId: previous.id, description, validateOnly, results, durationSec: calculateProjectDuration(draft.project) }
+    if (validateOnly) return { ...result, persisted: false, undoStep: false }
+
+    // In the native editor these modules are already warm. Resolve them before
+    // the final ownership check so overlay synchronization stays synchronous.
+    await loadEngineModules()
+    const state = current()
+    const commit = state.commitEditSnapshot(draft.project, description)
+    if (!commit.success) throw new ClipDomainError(commit.error?.code === 'READ_ONLY' ? 'READ_ONLY' : 'invalid-json', commit.error?.message ?? 'OpenReel could not commit the edit')
+    if (JSON.stringify(previous.timeline.inOut) !== JSON.stringify(draft.project.timeline.inOut)) {
+      const timelineStore = useTimelineStore.getState()
+      if (draft.project.timeline.inOut) {
+        timelineStore.setLoopRange(draft.project.timeline.inOut.inSec, draft.project.timeline.inOut.outSec)
+      } else {
+        timelineStore.clearLoopRange()
+      }
+    }
+    return { ...result, undoStep: true, actionId: commit.actionId }
+  }
+
+  if (draftOption.action === 'discard') {
+    const discarded = liveShadowDrafts.discard(draftOption.draftId!, { projectId: previous.id, sessionKey: 'live' })
+    const netDiff = computeProjectNetDiff(discarded.baseProject, discarded.workingProject)
+    return {
+      projectId: previous.id,
+      description,
+      validateOnly: false,
+      results: [],
+      durationSec: calculateProjectDuration(previous),
+      ...(hasExplicitRevision ? { revision: currentRevision } : {}),
+      persisted: false,
+      synchronized: false,
+      undoStep: false,
+      draft: {
+        draftId: discarded.draftId,
+        action: 'discard',
+        status: 'discarded',
+        baseRevision: discarded.baseRevision,
+        stagedBatchCount: discarded.stagedBatchCount,
+        stagedOperationCount: discarded.stagedOperationCount,
+        netDiff,
+      },
+    }
+  }
+
+  if (draftOption.action === 'inspect') {
+    const entry = liveShadowDrafts.get(draftOption.draftId!, { projectId: previous.id, sessionKey: 'live' })
+    assertDraftMatchesLiveState(entry, owner, previous.id, currentRevision, currentRevisionEpoch)
+    const netDiff = computeProjectNetDiff(entry.baseProject, entry.workingProject)
+    return {
+      projectId: previous.id,
+      description,
+      validateOnly: false,
+      results: [],
+      durationSec: calculateProjectDuration(entry.workingProject),
+      ...(hasExplicitRevision ? { revision: currentRevision } : {}),
+      persisted: false,
+      synchronized: false,
+      undoStep: false,
+      draft: {
+        draftId: entry.draftId,
+        action: 'inspect',
+        status: 'open',
+        baseRevision: entry.baseRevision,
+        stagedBatchCount: entry.stagedBatchCount,
+        stagedOperationCount: entry.stagedOperationCount,
+        netDiff,
+      },
+    }
+  }
+
+  if (draftOption.action === 'stage') {
+    const existing = draftOption.draftId
+      ? liveShadowDrafts.get(draftOption.draftId, { projectId: previous.id, sessionKey: 'live' })
+      : null
+    if (existing) {
+      assertDraftMatchesLiveState(existing, owner, previous.id, currentRevision, currentRevisionEpoch)
+    }
+    const baseProject = existing ? existing.baseProject : previous
+    const workingBase = existing ? existing.workingProject : previous
+    const effectiveDestructive = confirmDestructive || Boolean(existing?.confirmDestructive)
+    const { draft: nextDraft, results } = await applyOperationsToDraft(workingBase, operations, effectiveDestructive, options, current)
+    requireClearConfirmation(baseProject, nextDraft)
+    const netDiff = computeProjectNetDiff(baseProject, nextDraft.project)
+    if (validateOnly) {
+      return {
+        projectId: previous.id,
+        description,
+        validateOnly: true,
+        results,
+        durationSec: calculateProjectDuration(nextDraft.project),
+        ...(hasExplicitRevision ? { revision: currentRevision } : {}),
+        persisted: false,
+        synchronized: false,
+        undoStep: false,
+        draft: {
+          draftId: existing ? existing.draftId : null,
+          action: 'stage',
+          status: 'preview',
+          baseRevision: existing ? existing.baseRevision : currentRevision,
+          stagedBatchCount: (existing ? existing.stagedBatchCount : 0) + 1,
+          stagedOperationCount: (existing ? existing.stagedOperationCount : 0) + operations.length,
+          netDiff,
+        },
+      }
+    }
+    const activeEntry = existing ?? liveShadowDrafts.open({
+      projectId: previous.id,
+      sessionKey: 'live',
+      baseRevision: currentRevision,
+      baseRevisionEpoch: currentRevisionEpoch,
+      baseProject: previous,
+      workingProject: previous,
+      baseProjectRef: owner.project,
+      baseActionExecutorRef: owner.actionExecutor,
+    })
+    const updated = liveShadowDrafts.update(activeEntry.draftId, {
+      workingProject: nextDraft.project,
+      operationCount: operations.length,
+      description,
+      confirmDestructive: effectiveDestructive,
+    })
+    return {
+      projectId: previous.id,
+      description,
+      validateOnly: false,
+      results,
+      durationSec: calculateProjectDuration(updated.workingProject),
+      ...(hasExplicitRevision ? { revision: currentRevision } : {}),
+      persisted: false,
+      synchronized: false,
+      undoStep: false,
+      draft: {
+        draftId: updated.draftId,
+        action: 'stage',
+        status: 'open',
+        baseRevision: updated.baseRevision,
+        stagedBatchCount: updated.stagedBatchCount,
+        stagedOperationCount: updated.stagedOperationCount,
+        netDiff,
+      },
+    }
+  }
+
+  // draftOption.action === 'commit'
+  const entry = liveShadowDrafts.get(draftOption.draftId!, { projectId: previous.id, sessionKey: 'live' })
+  assertDraftMatchesLiveState(entry, owner, previous.id, currentRevision, currentRevisionEpoch)
+  const effectiveDestructive = confirmDestructive || entry.confirmDestructive
+  let finalProject = cloneProjectForEdit(entry.workingProject)
+  let results: Fields[] = []
+  if (operations.length > 0) {
+    const applied = await applyOperationsToDraft(entry.workingProject, operations, effectiveDestructive, options, current)
+    finalProject = applied.draft.project
+    results = applied.results
+  }
+  requireClearConfirmation(entry.baseProject, new NativeDraft(finalProject, effectiveDestructive))
+  const netDiff = computeProjectNetDiff(entry.baseProject, finalProject)
+  const stagedBatchCount = entry.stagedBatchCount + (operations.length > 0 ? 1 : 0)
+  const stagedOperationCount = entry.stagedOperationCount + operations.length
+  const durationSec = calculateProjectDuration(finalProject)
+
+  if (validateOnly) {
+    return {
+      projectId: previous.id,
+      description,
+      validateOnly: true,
+      results,
+      durationSec,
+      ...(hasExplicitRevision ? { revision: currentRevision } : {}),
+      persisted: false,
+      synchronized: false,
+      undoStep: false,
+      compactedNoop: netDiff.isNoop,
+      compactedIntoSingleUndo: !netDiff.isNoop,
+      draft: {
+        draftId: entry.draftId,
+        action: 'commit',
+        status: 'preview',
+        baseRevision: entry.baseRevision,
+        stagedBatchCount,
+        stagedOperationCount,
+        netDiff,
+      },
+    }
+  }
+
+  if (netDiff.isNoop) {
+    liveShadowDrafts.discard(entry.draftId, { projectId: previous.id, sessionKey: 'live' })
+    return {
+      projectId: previous.id,
+      description,
+      validateOnly: false,
+      results,
+      durationSec,
+      ...(hasExplicitRevision ? { revision: currentRevision } : {}),
+      persisted: false,
+      synchronized: false,
+      undoStep: false,
+      compactedNoop: true,
+      compactedIntoSingleUndo: false,
+      draft: {
+        draftId: entry.draftId,
+        action: 'commit',
+        status: 'committed_noop',
+        baseRevision: entry.baseRevision,
+        stagedBatchCount,
+        stagedOperationCount,
+        netDiff,
+      },
+    }
+  }
+
   await loadEngineModules()
   const state = current()
-  const commit = state.commitEditSnapshot(draft.project, description)
+  assertDraftMatchesLiveState(entry, state, state.getFullProject().id, currentRevision, currentRevisionEpoch)
+  const commit = state.commitEditSnapshot(finalProject, description)
   if (!commit.success) throw new ClipDomainError(commit.error?.code === 'READ_ONLY' ? 'READ_ONLY' : 'invalid-json', commit.error?.message ?? 'OpenReel could not commit the edit')
-  if (JSON.stringify(previous.timeline.inOut) !== JSON.stringify(draft.project.timeline.inOut)) {
+  if (JSON.stringify(entry.baseProject.timeline.inOut) !== JSON.stringify(finalProject.timeline.inOut)) {
     const timelineStore = useTimelineStore.getState()
-    if (draft.project.timeline.inOut) {
-      timelineStore.setLoopRange(draft.project.timeline.inOut.inSec, draft.project.timeline.inOut.outSec)
+    if (finalProject.timeline.inOut) {
+      timelineStore.setLoopRange(finalProject.timeline.inOut.inSec, finalProject.timeline.inOut.outSec)
     } else {
       timelineStore.clearLoopRange()
     }
   }
-  return { ...result, undoStep: true, actionId: commit.actionId }
+  liveShadowDrafts.discard(entry.draftId, { projectId: previous.id, sessionKey: 'live' })
+  return {
+    projectId: previous.id,
+    description,
+    validateOnly: false,
+    results,
+    durationSec,
+    undoStep: true,
+    actionId: commit.actionId,
+    compactedNoop: false,
+    compactedIntoSingleUndo: true,
+    draft: {
+      draftId: entry.draftId,
+      action: 'commit',
+      status: 'committed',
+      baseRevision: entry.baseRevision,
+      stagedBatchCount,
+      stagedOperationCount,
+      netDiff,
+    },
+  }
 }

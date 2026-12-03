@@ -214,6 +214,7 @@ export const CLIP_STATUS_BY_CODE = {
   'motion-ffmpeg-missing': 503,
   'motion-render-timeout': 504,
   'motion-render-failed': 500,
+  'DRAFT_NOT_FOUND': 404,
 }
 
 /**
@@ -259,7 +260,7 @@ function safeDetails(value) {
   if (value.retryable === true) safe.retryable = true
   if (isClipRevision(value.operationIndex)) safe.operationIndex = value.operationIndex
   if (isClipRevision(value.exportJobId) || isClipToken(value.exportJobId)) safe.exportJobId = value.exportJobId
-  for (const key of ['requestId', 'reason', 'currentEtag', 'batchId', 'motionClipId']) {
+  for (const key of ['requestId', 'reason', 'currentEtag', 'batchId', 'motionClipId', 'draftId']) {
     if (isClipToken(value[key])) safe[key] = value[key]
   }
   if (typeof value.runtimeHint === 'string' && value.runtimeHint.trim()) {
