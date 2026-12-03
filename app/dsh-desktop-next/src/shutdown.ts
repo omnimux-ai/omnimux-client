@@ -2,6 +2,48 @@
 
 /** Maximum grace allowed for the Cordis tree to dispose before native exit. */
 export const DESKTOP_SHUTDOWN_TIMEOUT_MS = 5_000
+/** Maximum grace allowed for `app.quit()` to terminate Chromium processes before forcing `app.exit(0)`. */
+export const DESKTOP_QUIT_FORCE_EXIT_MS = 1_500
+
+export interface DestroyableDesktopWindow {
+  isDestroyed(): boolean
+  destroy(): void
+}
+
+export interface FinalizeDesktopQuitOptions {
+  windows: readonly (DestroyableDesktopWindow | null | undefined)[]
+  quit: () => void
+  exit: (code: number) => void
+  relaunch?: () => void
+  onWillQuit?: (cancel: () => void) => void
+  forceExitTimeoutMs?: number
+}
+
+/**
+ * Destroy remaining desktop windows and invoke `quit()`, scheduling an unref'd
+ * `exit(0)` fallback in case Chromium's window/GPU teardown stalls under headless Xvfb.
+ */
+export function finalizeDesktopQuit({
+  windows,
+  quit,
+  exit,
+  relaunch,
+  onWillQuit,
+  forceExitTimeoutMs = DESKTOP_QUIT_FORCE_EXIT_MS,
+}: FinalizeDesktopQuitOptions): () => void {
+  for (const window of windows) {
+    if (window && !window.isDestroyed()) window.destroy()
+  }
+  relaunch?.()
+  const timer = setTimeout(() => {
+    exit(0)
+  }, forceExitTimeoutMs)
+  timer.unref?.()
+  const cancel = () => clearTimeout(timer)
+  onWillQuit?.(cancel)
+  quit()
+  return cancel
+}
 
 /** Bounded, escalating shutdown controller for the Electron application. */
 export interface DesktopShutdown {

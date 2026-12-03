@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createDesktopExitCoordinator,
   createDesktopShutdown,
+  DESKTOP_QUIT_FORCE_EXIT_MS,
+  finalizeDesktopQuit,
   installShutdownRequests,
   type DesktopQuitEvent,
   type DesktopQuitSource,
@@ -151,5 +153,52 @@ describe('application shutdown requests', () => {
     remove()
     expect(signalListeners.size).toBe(0)
     expect(appListeners.size).toBe(0)
+  })
+
+  it('destroys remaining windows, preserves relaunch ordering before quit, and forces exit(0) if quit stalls', async () => {
+    vi.useFakeTimers()
+    const order: string[] = []
+    const liveWin = {
+      isDestroyed: vi.fn(() => false),
+      destroy: vi.fn(() => { order.push('destroy:live') }),
+    }
+    const deadWin = {
+      isDestroyed: vi.fn(() => true),
+      destroy: vi.fn(() => { order.push('destroy:dead') }),
+    }
+    const relaunch = vi.fn(() => { order.push('relaunch') })
+    const quit = vi.fn(() => { order.push('quit') })
+    const exit = vi.fn((code: number) => { order.push(`exit:${code}`) })
+
+    const cancel = finalizeDesktopQuit({
+      windows: [liveWin, deadWin, undefined],
+      relaunch,
+      quit,
+      exit,
+    })
+
+    expect(liveWin.destroy).toHaveBeenCalledOnce()
+    expect(deadWin.destroy).not.toHaveBeenCalled()
+    expect(order).toEqual(['destroy:live', 'relaunch', 'quit'])
+    expect(exit).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(DESKTOP_QUIT_FORCE_EXIT_MS - 1)
+    expect(exit).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(exit).toHaveBeenCalledOnce()
+    expect(exit).toHaveBeenCalledWith(0)
+    cancel()
+
+    const exitAfterWillQuit = vi.fn()
+    let willQuitCb: (() => void) | undefined
+    finalizeDesktopQuit({
+      windows: [],
+      onWillQuit: cb => { willQuitCb = cb },
+      quit: () => { willQuitCb?.() },
+      exit: exitAfterWillQuit,
+    })
+    await vi.advanceTimersByTimeAsync(DESKTOP_QUIT_FORCE_EXIT_MS + 100)
+    expect(exitAfterWillQuit).not.toHaveBeenCalled()
   })
 })

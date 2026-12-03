@@ -85,6 +85,7 @@ const SUMMARY_TEXT_CAP = 4_000
 const PANEL_BUDGET_CAP = 40_000
 const PANEL_MIN_BUDGET = 4_000
 const AUX_CALL_TIMEOUT_MS = 60_000
+const SHUTDOWN_FLUSH_TIMEOUT_MS = 1_000
 
 const EMPTY = 'memory/empty'
 const FAILED = 'memory/failed'
@@ -232,6 +233,7 @@ export function install(rt) {
   const summaryCache = new Map()
   const summaryFailures = new Map()
   const activeSummaries = new Map()
+  const activeControllers = new Set()
   const modelWindowCache = new Map()
   const disposers = []
   let closed = false
@@ -490,6 +492,9 @@ export function install(rt) {
   }
 
   async function completeWithModel(modelRef, systemPrompt, prompt, tag) {
+    if (closed) {
+      throw createCodedError('Memory service is closed.', 'unavailable')
+    }
     const bridge = rt.llmBridge?.()
     if (!bridge || typeof bridge.completeAuxiliary !== 'function') {
       throw createCodedError('Auxiliary LLM bridge is unavailable.', 'unavailable')
@@ -499,6 +504,7 @@ export function install(rt) {
       throw createCodedError(`Invalid Bot model reference "${String(modelRef ?? '')}".`, 'unavailable')
     }
     const controller = new AbortController()
+    activeControllers.add(controller)
     const timer = setTimeout(() => controller.abort(new Error('Auxiliary completion timed out.')), AUX_CALL_TIMEOUT_MS)
     timer.unref?.()
     try {
@@ -531,6 +537,7 @@ export function install(rt) {
       if (err?.code === 'unavailable') throw err
       throw createCodedError(err?.message ?? String(err), 'unavailable')
     } finally {
+      activeControllers.delete(controller)
       clearTimeout(timer)
     }
   }
@@ -861,10 +868,12 @@ export function install(rt) {
   }
 
   function launchPanelSummary(panel, loaded, language, hash, day) {
+    if (closed) return
     const { keeper } = panel
     const model = keeper.model
     const job = (async () => {
       const budget = await estimatePanelCharBudget(keeper)
+      if (closed) return
       const request = panel.group
         ? groupSummaryRequest({ name: panel.name, lines: clipSummaryLines(loaded.group, budget, day), language })
         : summaryRequest({
@@ -874,6 +883,7 @@ export function install(rt) {
             language,
           })
       const text = await botShot(keeper, SUMMARY_SYSTEM, request, panel.tag)
+      if (closed) return
       const record = { hash, text: text.slice(0, SUMMARY_TEXT_CAP), at: Date.now() }
       summaryCache.set(panel.id, record)
       summaryFailures.delete(panel.id)
@@ -883,6 +893,7 @@ export function install(rt) {
       rt.emitMemoryChanged?.({ op: 'summary', id: panel.id })
     })()
       .catch(err => {
+        if (closed) return
         summaryFailures.set(panel.id, { hash, model, message: err?.message ?? String(err) })
         rt.warn('omnimux-bots: memory summary for %s failed: %s', panel.name, err)
       })
@@ -1554,12 +1565,31 @@ export function install(rt) {
   function close() {
     if (closed) return
     closed = true
+    for (const controller of [...activeControllers]) {
+      try { controller.abort(new Error('Memory service closed.')) } catch {}
+    }
+    activeControllers.clear()
     recall?.close?.()
     reviewSvc?.close?.()
     tidySvc?.close?.()
     for (const off of disposers.splice(0)) {
       try { off() } catch {}
     }
+  }
+
+  async function flush({ timeoutMs } = {}) {
+    const summaryWait = Promise.allSettled([...activeSummaries.values()])
+    const capMs = typeof timeoutMs === 'number' && timeoutMs >= 0
+      ? timeoutMs
+      : (closed ? SHUTDOWN_FLUSH_TIMEOUT_MS : 0)
+    const boundedSummaries = capMs > 0
+      ? new Promise(resolve => {
+          const timer = setTimeout(resolve, capMs)
+          timer.unref?.()
+          summaryWait.then(() => { clearTimeout(timer); resolve() })
+        })
+      : summaryWait
+    await Promise.allSettled([store.flush(), boundedSummaries])
   }
 
   const api = {
@@ -1589,7 +1619,7 @@ export function install(rt) {
     tidyMemoryNow: tidySvc.tidyNow,
     tidyMemoryTick: tidySvc.tidyTick,
     recoverMemory: recover,
-    flush: () => Promise.allSettled([store.flush(), ...activeSummaries.values()]).then(() => {}),
+    flush,
     pruneMemorySnapshots: pruneSnapshots,
     close,
   }

@@ -748,10 +748,12 @@ export function installReview(rt, memory) {
           else await executeGroupReview(nextTarget)
         }
       } catch (err) {
-        rt.warn('omnimux-bots: memory review of %s failed: %s', nextTarget?.key ?? target.key, err?.message ?? err)
-        const failedAt = err && typeof err === 'object' ? errorThroughSeq.get(err) : undefined
-        const fallbackAt = nextTarget.roomId !== undefined ? rt.roomOf(nextTarget.roomId)?.seq : undefined
-        recordFailure(nextTarget.key, failedAt ?? fallbackAt, nextTarget)
+        if (!closed) {
+          rt.warn('omnimux-bots: memory review of %s failed: %s', nextTarget?.key ?? target.key, err?.message ?? err)
+          const failedAt = err && typeof err === 'object' ? errorThroughSeq.get(err) : undefined
+          const fallbackAt = nextTarget.roomId !== undefined ? rt.roomOf(nextTarget.roomId)?.seq : undefined
+          recordFailure(nextTarget.key, failedAt ?? fallbackAt, nextTarget)
+        }
       } finally {
         activeReviews -= 1
       }

@@ -224,6 +224,9 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
   const mountedRef = useRef(true)
   const targetKeyRef = useRef(targetKey)
   const versionRef = useRef(0)
+  const viewEpochRef = useRef(0)
+  const mutationEpochRef = useRef(0)
+  const historyEpochRef = useRef(0)
   const subViewRef = useRef(subView)
   const autoSummarizeAttemptRef = useRef('')
   const historyPageCountRef = useRef(1)
@@ -237,6 +240,9 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
   if (targetKeyRef.current !== targetKey) {
     targetKeyRef.current = targetKey
     versionRef.current += 1
+    viewEpochRef.current += 1
+    mutationEpochRef.current += 1
+    historyEpochRef.current += 1
     autoSummarizeAttemptRef.current = ''
     historyPageCountRef.current = 1
   }
@@ -308,23 +314,33 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     }
     const callKey = targetKeyRef.current
     const callVersion = versionRef.current
+    const callMutation = mutationEpochRef.current
+    const callEpoch = ++viewEpochRef.current
+    const isCurrent = () => (
+      mountedRef.current
+      && targetKeyRef.current === callKey
+      && versionRef.current === callVersion
+      && mutationEpochRef.current === callMutation
+      && viewEpochRef.current === callEpoch
+    )
     if (!quiet && mountedRef.current) {
       setLoadingView(true)
       setViewError(undefined)
     }
     try {
       const next = await botsClient.readMemoryView({ ...targetParams, summarize, regenerate })
-      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+      if (!isCurrent()) return
       if (summarize || regenerate) {
         autoSummarizeAttemptRef.current = summarizeSignature(callKey, callVersion, next?.entries)
       }
       setView(next ?? null)
       setViewError(undefined)
+      setLoadingView(false)
     } catch (err) {
-      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+      if (!isCurrent()) return
       if (!quiet) setViewError(err?.code ?? 'unavailable')
     } finally {
-      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+      if (isCurrent()) {
         setLoadingView(false)
       }
     }
@@ -335,6 +351,13 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     const callKey = targetKeyRef.current
     const callVersion = versionRef.current
     const isMore = before !== undefined && before !== null
+    const callHistoryEpoch = isMore ? historyEpochRef.current : ++historyEpochRef.current
+    const isCurrent = () => (
+      mountedRef.current
+      && targetKeyRef.current === callKey
+      && versionRef.current === callVersion
+      && historyEpochRef.current === callHistoryEpoch
+    )
     if (mountedRef.current) {
       if (isMore) setLoadingMoreHistory(true)
       else if (!quiet) setLoadingHistory(true)
@@ -342,7 +365,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     }
     try {
       const page = await botsClient.readMemoryHistory({ ...targetParams, ...(isMore ? { before } : {}) })
-      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+      if (!isCurrent()) return
       const rows = Array.isArray(page?.rows) ? page.rows : []
       if (isMore) {
         historyPageCountRef.current += 1
@@ -355,7 +378,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
         let cursor = page.more
         for (let p = 1; p < historyPageCountRef.current && cursor !== null; p += 1) {
           const nextPage = await botsClient.readMemoryHistory({ ...targetParams, before: cursor })
-          if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+          if (!isCurrent()) return
           const extraRows = Array.isArray(nextPage?.rows) ? nextPage.rows : []
           combined.push(...extraRows)
           cursor = nextPage?.more ?? null
@@ -369,13 +392,14 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
         })
       }
       setHistoryLoaded(true)
+      if (!isMore) setLoadingHistory(false)
     } catch (err) {
-      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+      if (!isCurrent()) return
       setHistoryError(err?.code ?? 'unavailable')
     } finally {
       if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
-        setLoadingHistory(false)
-        setLoadingMoreHistory(false)
+        if (isMore) setLoadingMoreHistory(false)
+        else if (historyEpochRef.current === callHistoryEpoch) setLoadingHistory(false)
       }
     }
   }, [botsClient, targetId, targetParams])
@@ -501,23 +525,28 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     if (actionBusy || readOnly) return undefined
     const callKey = targetKeyRef.current
     const callVersion = versionRef.current
+    const callMutation = ++mutationEpochRef.current
     setActionBusy(true)
     setActionError(undefined)
     try {
       const nextView = await fn()
-      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return undefined
-      if (nextView && typeof nextView === 'object') setView(nextView)
+      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion || mutationEpochRef.current !== callMutation) return undefined
+      if (nextView && typeof nextView === 'object') {
+        viewEpochRef.current += 1
+        setView(nextView)
+        setLoadingView(false)
+      }
       if (reloadHistory || subViewRef.current === 'history') {
         void loadHistory({ quiet: true, preservePages: true })
       }
       return nextView
     } catch (err) {
-      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion && mutationEpochRef.current === callMutation) {
         setActionError(err?.code ?? 'unavailable')
       }
       return undefined
     } finally {
-      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion && mutationEpochRef.current === callMutation) {
         setActionBusy(false)
       }
     }
@@ -674,24 +703,29 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     if (!text || askBusy || readOnly || !botsClient?.askMemory) return
     const callKey = targetKeyRef.current
     const callVersion = versionRef.current
+    const callMutation = ++mutationEpochRef.current
     setAskBusy(true)
     setAskError(undefined)
     try {
       const res = await botsClient.askMemory({ ...targetParams, text })
-      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion || mutationEpochRef.current !== callMutation) return
       setAskResult({
         reply: String(res?.reply ?? ''),
         changes: Array.isArray(res?.changes) ? res.changes : [],
       })
-      if (res?.view && typeof res.view === 'object') setView(res.view)
+      if (res?.view && typeof res.view === 'object') {
+        viewEpochRef.current += 1
+        setView(res.view)
+        setLoadingView(false)
+      }
       setAskDraft('')
       if (subViewRef.current === 'history') void loadHistory({ quiet: true, preservePages: true })
     } catch (err) {
-      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion && mutationEpochRef.current === callMutation) {
         setAskError(err?.code ?? 'unavailable')
       }
     } finally {
-      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion && mutationEpochRef.current === callMutation) {
         setAskBusy(false)
       }
     }

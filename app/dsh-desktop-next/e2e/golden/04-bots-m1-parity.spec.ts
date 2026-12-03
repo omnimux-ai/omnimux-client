@@ -114,8 +114,8 @@ describe('04 Bots M0+M1 full parity (Golden E2E)', () => {
       expect(outcome.deletedSpecialistName).toBe('质检员')
       expect(gateway.getUnexpectedRequests()).toEqual([])
 
-      failed = false
       await currentSession.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
+      failed = false
     } catch (error) {
       if (failed) {
         const artifactDir = await currentSession.captureFailureArtifacts('04-bots-m1-parity')

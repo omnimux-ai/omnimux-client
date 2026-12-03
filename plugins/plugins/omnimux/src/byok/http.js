@@ -381,17 +381,10 @@ export function registerByokRoutes(webServer, deps) {
         // Only compatibility fields for the already-selected media supplier are updated.
         if (str(snapshot.value.runtimeMediaProvider).toLowerCase() === provider) Object.assign(patch, parsed.patch)
       }
-      snapshot = await writeConfirmed(settings, patch, snapshot.revision)
-      stage = 'readback'
-      if (credentialVersion(provider) !== confirmedCredentialVersion) fail(409, '保存期间密钥已变化，请重新确认')
-      if (parsed.apiKey) {
-        const finalCredential = await credentials.resolve(ref)
-        if (finalCredential?.value !== parsed.apiKey) fail(409, '保存后密钥已变化，请重新确认')
-      }
-      const confirmed = await configView(settings, credentials)
-      if (confirmed.revision !== snapshot.revision || credentialVersion(provider) !== confirmedCredentialVersion) fail(409, '保存后配置或密钥已变化，请重新读取')
       // Mirror BYOK text models into a collision-free `byok-<provider>` llm-pi-ai
-      // route so the main chat composer exposes the provider immediately.
+      // route and save agentDefaultModel BEFORE persisting/emitting
+      // `patch.scenarioBindings`, so listeners reacting to `scenarioBindings`
+      // never send a chat turn before the route & default model are ready.
       let composerRoute = null
       if (deleting) {
         composerRoute = await removeByokTextRoute({ settings, configEditor: getConfigEditor(), provider })
@@ -409,6 +402,16 @@ export function registerByokRoutes(webServer, deps) {
       } else if (previous?.capabilities?.includes('text')) {
         composerRoute = await removeByokTextRoute({ settings, configEditor: getConfigEditor(), provider })
       }
+      if (credentialVersion(provider) !== confirmedCredentialVersion) fail(409, '保存期间密钥已变化，请重新确认')
+      snapshot = await writeConfirmed(settings, patch, snapshot.revision)
+      stage = 'readback'
+      if (credentialVersion(provider) !== confirmedCredentialVersion) fail(409, '保存期间密钥已变化，请重新确认')
+      if (parsed.apiKey) {
+        const finalCredential = await credentials.resolve(ref)
+        if (finalCredential?.value !== parsed.apiKey) fail(409, '保存后密钥已变化，请重新确认')
+      }
+      const confirmed = await configView(settings, credentials)
+      if (confirmed.revision !== snapshot.revision || credentialVersion(provider) !== confirmedCredentialVersion) fail(409, '保存后配置或密钥已变化，请重新读取')
       return {
         ...confirmed,
         saved: true,

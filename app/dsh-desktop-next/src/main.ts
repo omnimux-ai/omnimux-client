@@ -65,7 +65,7 @@ import { createArtifactRequest } from './update-transport.ts'
 import { NextUpdateInstaller } from './update-installer.ts'
 import { macUpdateArch } from './update-arch.ts'
 import { manualUpdate, manualUpdateHint, releaseNotesUrl, updateLabel, type OmniMuxUpdateEnvironment } from './update-state.ts'
-import { DESKTOP_SHUTDOWN_TIMEOUT_MS } from './shutdown.ts'
+import { DESKTOP_SHUTDOWN_TIMEOUT_MS, finalizeDesktopQuit } from './shutdown.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
 import { isDesktopRendererStatus, NextRendererRecovery, type DesktopNavigationCause } from './renderer-recovery.ts'
 import { DesktopLaunchAnalytics } from './desktop-launch-analytics.ts'
@@ -2142,16 +2142,31 @@ function shutDown(): void {
         runtime.diagnostics.record({ source: 'electron', event: 'installer.failed', level: 'error', error })
         runtime.diagnostics.end(clean)
         dialog.showErrorBox(t('更新未能安装', 'Update could not be installed'), t('应用将重新打开，请在设置中重试更新。', 'The application will reopen. Retry the update in Settings.'))
-        relaunchApp(app, relaunchArguments(process.argv.slice(1), false, false))
-        if (clean) app.quit()
-        else app.exit(1)
+        if (clean) {
+          finalizeDesktopQuit({
+            windows: [mainWindow, shellWindow],
+            relaunch: () => relaunchApp(app, relaunchArguments(process.argv.slice(1), false, false)),
+            onWillQuit: cancel => app.once('will-quit', cancel),
+            quit: () => app.quit(),
+            exit: code => app.exit(code),
+          })
+        } else {
+          relaunchApp(app, relaunchArguments(process.argv.slice(1), false, false))
+          app.exit(1)
+        }
         return
       }
     }
     runtime.diagnostics.end(clean)
     if (!clean || displaylessFailed) { app.exit(1); return }
-    if (relaunch) relaunchApp(app, relaunch)
-    app.quit()
+    const relaunchArgs = relaunch
+    finalizeDesktopQuit({
+      windows: [mainWindow, shellWindow],
+      relaunch: relaunchArgs ? () => relaunchApp(app, relaunchArgs) : undefined,
+      onWillQuit: cancel => app.once('will-quit', cancel),
+      quit: () => app.quit(),
+      exit: code => app.exit(code),
+    })
   }
   // Capture the main window while it is still visible: hidden windows keep their last state.
   if (mainWindow && !mainWindow.isDestroyed()) persistMainWindowState(mainWindow)

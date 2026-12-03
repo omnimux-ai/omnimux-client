@@ -1030,3 +1030,52 @@ test('M4 agent/pre-step injected memory context messages carry non-empty string 
     assert.ok(msg.id.length > 0, `Injected message (${msg.source?.kind}) id must be non-empty`)
   }
 })
+
+test('M4 runtime.close() aborts in-flight memory auxiliary requests and bounds shutdown flush', async t => {
+  const h = createFakeMemoryRuntime(t)
+  const capturedSignals = []
+  let enteredAux
+  const auxEntered = new Promise(resolve => { enteredAux = resolve })
+  const baseGet = h.ctx.get
+  h.ctx.get = (name) => {
+    if (name === 'omnimuxBotLlmBridge') {
+      return {
+        async resolveModelInfo() {
+          return { context: { contextWindow: 100_000 }, defaultMaxTokens: 4096, reasoning: { efforts: [] } }
+        },
+        async completeAuxiliary(opts) {
+          capturedSignals.push(opts?.signal)
+          enteredAux?.()
+          // Intentionally ignore opts.signal and never resolve to verify bounded shutdown flush.
+          return await new Promise(() => {})
+        },
+        registerZeroLlmInterceptor() { return () => {} },
+      }
+    }
+    return baseGet(name)
+  }
+
+  const runtime = await createBotRuntime(h.ctx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+  const created = await runtime.run({
+    requestId: 'close-abort-bot-1',
+    action: 'createBot',
+    name: 'CloseAbortBot',
+    main: true,
+    workspaceId: 'ws-1',
+    model: 'mock/bot-model',
+    role: 'Lead',
+    instructions: 'Lead',
+  })
+  await runtime.memory.memoryAdd({ botId: created.botId, scope: 'own', text: 'Pending summary entry for shutdown abort check.' })
+  await runtime.memory.memoryView({ botId: created.botId, summarize: true })
+  await auxEntered
+
+  assert.equal(capturedSignals.length, 1)
+  assert.equal(capturedSignals[0]?.aborted, false)
+
+  const startedAt = Date.now()
+  await runtime.close()
+  const elapsedMs = Date.now() - startedAt
+  assert.equal(capturedSignals[0]?.aborted, true, 'runtime.close() must abort in-flight completeWithModel AbortController')
+  assert.ok(elapsedMs < 2_500, `runtime.close() must bound shutdown flush (took ${elapsedMs}ms)`)
+})

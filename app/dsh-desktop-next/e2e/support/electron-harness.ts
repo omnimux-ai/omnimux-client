@@ -567,6 +567,17 @@ export async function launchGoldenElectron(
       // Ignore tracing stop failures on shutdown.
     }
 
+    try {
+      if (!page.isClosed()) {
+        await Promise.race([
+          page.close(),
+          new Promise<void>(resolveTimeout => setTimeout(resolveTimeout, 2_000)),
+        ])
+      }
+    } catch {
+      // Page may already be closing or closed.
+    }
+
     const childProc = app.process()
     const exitPromise =
       childProc && childProc.exitCode === null
