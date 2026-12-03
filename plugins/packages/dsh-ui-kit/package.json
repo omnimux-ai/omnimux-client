@@ -18,6 +18,20 @@
       "import": "./lib/social-card.js",
       "default": "./lib/social-card.js"
     },
+    "./picker-dialog": {
+      "types": "./lib/picker-dialog.d.ts",
+      "import": "./lib/picker-dialog.js",
+      "default": "./lib/picker-dialog.js"
+    },
+    "./picker-primitives": {
+      "types": "./lib/picker-primitives.d.ts",
+      "import": "./lib/picker-primitives.js",
+      "default": "./lib/picker-primitives.js"
+    },
+    "./picker-dialog-contract": {
+      "types": "./src/picker-dialog/contract.d.ts",
+      "default": "./src/picker-dialog/contract.js"
+    },
     "./quota-request": "./src/quota-request.js",
     "./release-channel": "./src/release-channel.js",
     "./native-file-picker": {
@@ -50,13 +64,14 @@
   ],
   "sideEffects": [
     "./lib/index.js",
-    "./lib/social-card.js"
+    "./lib/social-card.js",
+    "./lib/picker-dialog.js"
   ],
   "engines": {
     "node": ">=22.19.0"
   },
   "scripts": {
-    "build": "tsdown",
+    "build": "node -e \"import('node:fs').then(f=>f.rmSync('lib',{recursive:true,force:true}))\" && tsdown",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"src/*.test.js\" \"src/**/*.test.js\"",
     "check": "pnpm typecheck && pnpm build && pnpm test",
