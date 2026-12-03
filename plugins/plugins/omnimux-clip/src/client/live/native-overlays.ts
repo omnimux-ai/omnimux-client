@@ -283,38 +283,28 @@ const VALID_EASINGS = new Set<string>(EASING_TYPES.filter((easing) => easing !==
 const VALID_TEXT_PRESETS = new Set<string>(TEXT_ANIMATION_PRESETS.map((preset) => preset.id))
 const TEXT_ANIMATION_UNITS = new Set(['character', 'word', 'line'])
 
-export async function setKeyframes(draft: NativeDraft, operation: Fields) {
-  const item = requireItem(draft.project, operation.clipId)
-  const supported = (item.kind === 'media' && getTimelineItemCapabilities(item).visual)
-    || item.kind === 'text' || item.kind === 'shape' || item.kind === 'svg'
-  if (!supported) invalid('Choose a visual media, text, shape, or svg clip')
-  if (item.kind !== 'media' && graphicInstanceOfClip(draft.project, item.id)) {
-    throw new ClipDomainError('graphic-member-readonly', 'Update this graphic through update_graphic_params or ungroup it first.')
-  }
-
-  const mode = operation.mode ?? 'merge'
+async function applyKeyframesToItem(
+  draft: NativeDraft,
+  item: ReturnType<typeof requireItem>,
+  mode: unknown,
+  entries: Array<{ property: string; timeSec: unknown; value: unknown; easing?: unknown }>,
+) {
   if (mode !== 'merge' && mode !== 'replace') invalid('mode must be merge or replace')
-  if (!Array.isArray(operation.keyframes) || operation.keyframes.length === 0 || operation.keyframes.length > 64) {
-    invalid('keyframes must be an array of 1 to 64 keyframes')
-  }
-
   const duration = item.item.duration
-  const incoming: Keyframe[] = operation.keyframes.map((entry, index) => {
-    const kf = fields(entry, `keyframes[${index}]`)
-    onlyKeys(kf, ['property', 'timeSec', 'value', 'easing'], `keyframes[${index}]`)
-    const property = text(kf.property, `keyframes[${index}].property`, 64)
+  const incoming: Keyframe[] = entries.map((entry) => {
+    const property = text(entry.property, 'property', 64)
     const bounds = KEYFRAME_PROPERTY_BOUNDS[property]
     if (!bounds) {
       throw new ClipDomainError('keyframe-out-of-range', `Unsupported keyframe property "${property}"`)
     }
-    if (typeof kf.timeSec !== 'number' || !Number.isFinite(kf.timeSec) || kf.timeSec < 0 || kf.timeSec > duration + 1e-6) {
-      throw new ClipDomainError('keyframe-out-of-range', `Keyframe timeSec ${String(kf.timeSec)} is outside [0, ${duration}]`)
+    if (typeof entry.timeSec !== 'number' || !Number.isFinite(entry.timeSec) || entry.timeSec < 0 || entry.timeSec > duration + 1e-6) {
+      throw new ClipDomainError('keyframe-out-of-range', `Keyframe timeSec ${String(entry.timeSec)} is outside [0, ${duration}]`)
     }
-    const time = Math.min(duration, Math.max(0, kf.timeSec))
-    if (typeof kf.value !== 'number' || !Number.isFinite(kf.value) || kf.value < bounds[0] || kf.value > bounds[1]) {
-      throw new ClipDomainError('keyframe-out-of-range', `Keyframe value ${String(kf.value)} for ${property} must be between ${bounds[0]} and ${bounds[1]}`)
+    const time = Math.min(duration, Math.max(0, entry.timeSec))
+    if (typeof entry.value !== 'number' || !Number.isFinite(entry.value) || entry.value < bounds[0] || entry.value > bounds[1]) {
+      throw new ClipDomainError('keyframe-out-of-range', `Keyframe value ${String(entry.value)} for ${property} must be between ${bounds[0]} and ${bounds[1]}`)
     }
-    const easingRaw = kf.easing ?? 'ease-in-out'
+    const easingRaw = entry.easing ?? 'ease-in-out'
     if (typeof easingRaw !== 'string' || !VALID_EASINGS.has(easingRaw)) {
       invalid(`Unsupported easing "${String(easingRaw)}"`)
     }
@@ -322,7 +312,7 @@ export async function setKeyframes(draft: NativeDraft, operation: Fields) {
       id: crypto.randomUUID(),
       time,
       property,
-      value: kf.value,
+      value: entry.value,
       easing: easingRaw as EasingType,
     }
   })
@@ -345,6 +335,34 @@ export async function setKeyframes(draft: NativeDraft, operation: Fields) {
     await draft.action('svg/update', { clipId: item.id, updates: { keyframes: nextKeyframes } })
   }
   return { clipId: item.id, keyframeCount: nextKeyframes.length }
+}
+
+export async function setKeyframes(draft: NativeDraft, operation: Fields) {
+  const item = requireItem(draft.project, operation.clipId)
+  const supported = (item.kind === 'media' && getTimelineItemCapabilities(item).visual)
+    || item.kind === 'text' || item.kind === 'shape' || item.kind === 'svg'
+  if (!supported) invalid('Choose a visual media, text, shape, or svg clip')
+  if (item.kind !== 'media' && graphicInstanceOfClip(draft.project, item.id)) {
+    throw new ClipDomainError('graphic-member-readonly', 'Update this graphic through update_graphic_params or ungroup it first.')
+  }
+
+  const mode = operation.mode ?? 'merge'
+  if (mode !== 'merge' && mode !== 'replace') invalid('mode must be merge or replace')
+  if (!Array.isArray(operation.keyframes) || operation.keyframes.length === 0 || operation.keyframes.length > 64) {
+    invalid('keyframes must be an array of 1 to 64 keyframes')
+  }
+
+  const entries = operation.keyframes.map((entry, index) => {
+    const kf = fields(entry, `keyframes[${index}]`)
+    onlyKeys(kf, ['property', 'timeSec', 'value', 'easing'], `keyframes[${index}]`)
+    return {
+      property: kf.property as string,
+      timeSec: kf.timeSec,
+      value: kf.value,
+      easing: kf.easing,
+    }
+  })
+  return applyKeyframesToItem(draft, item, mode, entries)
 }
 
 const MEDIA_DEFAULT_TRANSFORM: Transform = {
@@ -469,6 +487,8 @@ export async function setTransform(draft: NativeDraft, operation: Fields) {
     hasStaticChange = true
   }
 
+  const keyframeMode = operation.keyframeMode ?? 'merge'
+  if (keyframeMode !== 'merge' && keyframeMode !== 'replace') invalid('keyframeMode must be merge or replace')
   const expandedKeyframes: Array<{ property: string; timeSec: number; value: number; easing?: EasingType }> = []
   if (operation.keyframes !== undefined) {
     if (!Array.isArray(operation.keyframes) || operation.keyframes.length === 0 || operation.keyframes.length > 32) {
@@ -480,26 +500,34 @@ export async function setTransform(draft: NativeDraft, operation: Fields) {
       if (kf.scale !== undefined && (kf.scaleX !== undefined || kf.scaleY !== undefined)) {
         invalid(`keyframes[${index}] must not combine scale with scaleX or scaleY`)
       }
-      const timeSec = number(kf.timeSec, `keyframes[${index}].timeSec`, 0, item.item.duration + 1e-6)
+      if (typeof kf.timeSec !== 'number' || !Number.isFinite(kf.timeSec) || kf.timeSec < 0 || kf.timeSec > item.item.duration + 1e-6) {
+        throw new ClipDomainError('keyframe-out-of-range', `Keyframe timeSec ${String(kf.timeSec)} is outside [0, ${item.item.duration}]`)
+      }
+      const timeSec = Math.min(item.item.duration, Math.max(0, kf.timeSec))
       const easingRaw = kf.easing ?? 'ease-in-out'
       if (typeof easingRaw !== 'string' || !VALID_EASINGS.has(easingRaw)) {
         invalid(`Unsupported easing "${String(easingRaw)}"`)
       }
       const easing = easingRaw as EasingType
-      const beforeCount = expandedKeyframes.length
-      if (kf.x !== undefined) expandedKeyframes.push({ property: 'position.x', timeSec, value: kf.x as number, easing })
-      if (kf.y !== undefined) expandedKeyframes.push({ property: 'position.y', timeSec, value: kf.y as number, easing })
+      const candidates: Array<[string, unknown]> = []
+      if (kf.x !== undefined) candidates.push(['position.x', kf.x])
+      if (kf.y !== undefined) candidates.push(['position.y', kf.y])
       if (kf.scale !== undefined) {
-        const s = number(kf.scale, `keyframes[${index}].scale`, 0.01, 100)
-        expandedKeyframes.push({ property: 'scale.x', timeSec, value: s, easing })
-        expandedKeyframes.push({ property: 'scale.y', timeSec, value: s, easing })
+        candidates.push(['scale.x', kf.scale], ['scale.y', kf.scale])
       }
-      if (kf.scaleX !== undefined) expandedKeyframes.push({ property: 'scale.x', timeSec, value: kf.scaleX as number, easing })
-      if (kf.scaleY !== undefined) expandedKeyframes.push({ property: 'scale.y', timeSec, value: kf.scaleY as number, easing })
-      if (kf.rotation !== undefined) expandedKeyframes.push({ property: 'rotation', timeSec, value: kf.rotation as number, easing })
-      if (kf.opacity !== undefined) expandedKeyframes.push({ property: 'opacity', timeSec, value: kf.opacity as number, easing })
-      if (expandedKeyframes.length === beforeCount) {
+      if (kf.scaleX !== undefined) candidates.push(['scale.x', kf.scaleX])
+      if (kf.scaleY !== undefined) candidates.push(['scale.y', kf.scaleY])
+      if (kf.rotation !== undefined) candidates.push(['rotation', kf.rotation])
+      if (kf.opacity !== undefined) candidates.push(['opacity', kf.opacity])
+      if (candidates.length === 0) {
         invalid(`keyframes[${index}] must specify at least one transform channel`)
+      }
+      for (const [property, value] of candidates) {
+        const bounds = KEYFRAME_PROPERTY_BOUNDS[property]
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < bounds[0] || value > bounds[1]) {
+          throw new ClipDomainError('keyframe-out-of-range', `Keyframe value ${String(value)} for ${property} must be between ${bounds[0]} and ${bounds[1]}`)
+        }
+        expandedKeyframes.push({ property, timeSec, value, easing })
       }
     }
   }
@@ -518,7 +546,7 @@ export async function setTransform(draft: NativeDraft, operation: Fields) {
     ...(nextFitMode !== undefined ? { fitMode: nextFitMode } : {}),
     ...(nextCrop !== undefined ? { crop: nextCrop } : {}),
   }
-  if (clearCrop || reset) {
+  if (clearCrop || (reset && operation.crop === undefined)) {
     delete (nextTransform as { crop?: unknown }).crop
   }
 
@@ -541,11 +569,7 @@ export async function setTransform(draft: NativeDraft, operation: Fields) {
 
   let keyframeCount = 0
   if (expandedKeyframes.length > 0) {
-    const kfRes = await setKeyframes(draft, {
-      clipId: item.id,
-      mode: operation.keyframeMode ?? 'merge',
-      keyframes: expandedKeyframes,
-    })
+    const kfRes = await applyKeyframesToItem(draft, item, keyframeMode, expandedKeyframes)
     keyframeCount = kfRes.keyframeCount
   }
 

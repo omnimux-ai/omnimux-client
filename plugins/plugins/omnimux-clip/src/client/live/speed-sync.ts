@@ -30,12 +30,12 @@ export function hydrateClipSpeed(
   speedEngine.setPitchCorrection(clip.id, pitchCorrection !== false)
 
   if (Array.isArray(speedKeyframes) && speedKeyframes.length > 0) {
-    const sorted = [...speedKeyframes].sort((a, b) => a.time - b.time)
-    for (const kf of sorted) {
-      if (Number.isFinite(kf?.time) && Number.isFinite(kf?.speed)) {
-        const clampedTime = Math.max(0, Math.min(sourceSpan, kf.time))
-        speedEngine.addSpeedKeyframe(clip.id, clampedTime, kf.speed, kf.easing ?? 'linear')
-      }
+    const valid = speedKeyframes
+      .filter((kf) => Number.isFinite(kf?.time) && Number.isFinite(kf?.speed))
+      .sort((a, b) => a.time - b.time)
+    for (const kf of valid) {
+      const clampedTime = Math.max(0, Math.min(sourceSpan, kf.time))
+      speedEngine.addSpeedKeyframe(clip.id, clampedTime, kf.speed, kf.easing ?? 'linear')
     }
   }
 

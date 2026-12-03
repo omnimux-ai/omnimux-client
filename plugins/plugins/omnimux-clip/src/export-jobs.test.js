@@ -337,12 +337,10 @@ test('upload with loudnessTargetLufs runs two-pass loudnorm, updates sha256, and
 
   const tempNoAudio = h.temp('loud-no-audio')
   const noAudioFake = createFakeMediaFfmpeg({
-    probes: {
-      [tempNoAudio]: {
-        streams: [{ codec_type: 'video', codec_name: 'h264', width: 16, height: 16 }],
-        format: { duration: '1.000' },
-      },
-    },
+    probes: Object.fromEntries([[tempNoAudio, {
+      streams: [{ codec_type: 'video', codec_name: 'h264', width: 16, height: 16 }],
+      format: { duration: '1.000' },
+    }]]),
   })
   const noAudioJobs = h.open({ mediaFfmpeg: { bin: noAudioFake.bin, runChild: noAudioFake.runChild } })
   const noAudioJob = noAudioJobs.begin({

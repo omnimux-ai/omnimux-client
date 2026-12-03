@@ -2132,4 +2132,99 @@ EYoAAjFxwABDyjgACAXgAAAABUGaIBKl
     measuredInputTruePeakDbtp: -3.8,
     applied: true,
   })
+
+  // autoOpen=true must also strip loudness params from live editor command args
+  const autoOpenReq = 'req-loud-autoopen-1'
+  const autoOpenPending = h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    autoOpen: true,
+    loudnessTargetLufs: -16,
+    truePeakLimitDbtp: -2,
+    requestId: autoOpenReq,
+  })
+  const autoOpenClaim = await h.post(client, 'claim', { leaseId, requestId: autoOpenReq })
+  assert.equal(autoOpenClaim.status, 200)
+  assert.equal(Object.hasOwn(autoOpenClaim.body.command.args, 'loudnessTargetLufs'), false)
+  assert.equal(Object.hasOwn(autoOpenClaim.body.command.args, 'truePeakLimitDbtp'), false)
+  const autoOpenStage = join(h.paths.tmpDir, `live-${autoOpenClaim.body.command.exportJobId}.mp4`)
+  writeFileSync(autoOpenStage, validMp4)
+  await h.exportJobs.upload({
+    exportJobId: autoOpenClaim.body.command.exportJobId,
+    uploadToken: autoOpenClaim.body.command.uploadToken,
+    projectId: 'loud_proj',
+    tempPath: autoOpenStage,
+  })
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId: autoOpenReq,
+    receiptToken: autoOpenClaim.body.command.receiptToken,
+    result: { exportJobId: autoOpenClaim.body.command.exportJobId },
+  })
+  const autoOpenDone = await autoOpenPending
+  assert.equal(autoOpenDone.output.loudness.targetLufs, -16)
+
+  // Live clip_get (validateRead) preserves transform, speedKeyframeCount, and pitchCorrection
+  const readReq = 'req-live-get-p1'
+  const readPending = h.execute('clip_get', { projectId: 'loud_proj', view: 'full', requestId: readReq })
+  const readClaim = await h.post(client, 'claim', { leaseId, requestId: readReq })
+  assert.equal(readClaim.status, 200)
+  const baseLive = nativeProjectView({ ...h.store.load('loud_proj'), revision: 2 }, { view: 'full' })
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId: readReq,
+    receiptToken: readClaim.body.command.receiptToken,
+    result: {
+      ...baseLive,
+      tracks: [{
+        id: 'trk-v1',
+        index: 0,
+        name: 'Video',
+        type: 'video',
+        locked: false,
+        syncLock: true,
+        hidden: false,
+        muted: false,
+        solo: false,
+        soloSafe: false,
+        clipCount: 1,
+        clips: [{
+          id: 'clip-v1',
+          name: 'Hero',
+          trackId: 'trk-v1',
+          trackIndex: 0,
+          trackType: 'video',
+          kind: 'media',
+          startSec: 0,
+          endSec: 2,
+          durationSec: 2,
+          mediaId: 'med-v1',
+          mediaType: 'video',
+          sourceInSec: 0,
+          sourceOutSec: 3,
+          speed: 1,
+          speedKeyframeCount: 3,
+          pitchCorrection: false,
+          volume: 1,
+          keyframeCount: 0,
+          hasEffects: false,
+          hasColorGrading: false,
+          transform: {
+            position: { x: 10, y: -5 },
+            scale: { x: 1.2, y: 1.2 },
+            rotation: 0,
+            opacity: 0.9,
+            fitMode: 'cover',
+            crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+          },
+        }],
+      }],
+    },
+  })
+  const liveRead = await readPending
+  const [liveClip] = liveRead.tracks.at(0).clips
+  assert.equal(liveClip.speedKeyframeCount, 3)
+  assert.equal(liveClip.pitchCorrection, false)
+  assert.deepEqual(liveClip.transform.crop, { x: 0.1, y: 0.1, width: 0.8, height: 0.8 })
+  assert.equal(liveClip.transform.fitMode, 'cover')
 })

@@ -123,13 +123,18 @@ export async function normalizeMp4Loudness({
   }
 
   const inputI = finiteStat(stats, 'input_i')
-  if (inputI === Number.NEGATIVE_INFINITY || inputI <= -99) {
-    throw new ClipDomainError('export-loudness-silent', 'Exported audio track is silent (-inf LUFS) and cannot be normalized.')
-  }
   const inputTp = finiteStat(stats, 'input_tp')
   const inputLra = finiteStat(stats, 'input_lra')
   const inputThresh = finiteStat(stats, 'input_thresh')
   const targetOffset = finiteStat(stats, 'target_offset')
+  if (
+    inputI === Number.NEGATIVE_INFINITY
+    || inputI <= -99
+    || inputTp === Number.NEGATIVE_INFINITY
+    || inputThresh === Number.NEGATIVE_INFINITY
+  ) {
+    throw new ClipDomainError('export-loudness-silent', 'Exported audio track is silent (-inf LUFS) and cannot be normalized.')
+  }
   if (![inputI, inputTp, inputLra, inputThresh, targetOffset].every(Number.isFinite)) {
     throw new ClipDomainError('export-loudness-failed', 'FFmpeg loudnorm pass 1 returned non-finite loudness metrics.')
   }

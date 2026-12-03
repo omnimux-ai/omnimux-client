@@ -963,6 +963,24 @@ describe('P1 precision primitives: set_speed_ramp, SpeedEngine hydration, and se
       (err) => err instanceof ClipDomainError && err.code === 'clip_overlap',
     )
 
+    // Overshooting Back/Elastic easings are rejected for set_speed_ramp
+    await assert.rejects(
+      () => editTool.execute({
+        projectId,
+        baseRevision: rampRes.revision,
+        description: 'Reject overshooting speed ramp curve',
+        operations: [{
+          type: 'set_speed_ramp',
+          clipId: clipAId,
+          keyframes: [
+            { timeSec: 0, speed: 0.2, easing: 'easeOutBack' },
+            { timeSec: 4, speed: 4, easing: 'linear' },
+          ],
+        }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+    )
+
     // Hydrate reloaded project + freeze frame into a fresh SpeedEngine (regression test for store-helpers drop)
     const saved = structuredClone(h.store.load(projectId).project)
     saved.timeline.tracks[0].clips[0] = {
@@ -1107,5 +1125,45 @@ describe('P1 precision primitives: set_speed_ramp, SpeedEngine hydration, and se
       }, h.execWithCwd),
       (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
     )
+
+    // Invalid keyframe timeSec fails upfront before mutating static transform, and >64 expanded scalar entries succeed atomically
+    await assert.rejects(
+      () => editTool.execute({
+        projectId,
+        baseRevision: b4.revision,
+        description: 'Invalid keyframe should not apply partial static change',
+        operations: [{
+          type: 'set_transform',
+          clipId: heroId,
+          rotation: 45,
+          keyframes: [{ timeSec: 99, scale: 1.2 }],
+        }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'keyframe-out-of-range',
+    )
+    const denseKeyframes = Array.from({ length: 12 }, (_, idx) => ({
+      timeSec: Number((idx * 0.4).toFixed(2)),
+      x: idx * 5,
+      y: idx * -2,
+      scale: 1 + idx * 0.05,
+      rotation: idx,
+      opacity: 0.5 + idx * 0.04,
+      easing: 'ease-in-out',
+    }))
+    const b5 = await editTool.execute({
+      projectId,
+      baseRevision: b4.revision,
+      description: 'Reset with explicit crop and 12 multi-channel transform keyframes (>64 scalar entries)',
+      operations: [{
+        type: 'set_transform',
+        clipId: heroId,
+        reset: true,
+        crop: { x: 0.05, y: 0.05, width: 0.9, height: 0.9 },
+        keyframeMode: 'replace',
+        keyframes: denseKeyframes,
+      }],
+    }, h.execWithCwd)
+    assert.equal(b5.results[0].hasCrop, true)
+    assert.equal(b5.results[0].keyframeCount, 72)
   })
 })

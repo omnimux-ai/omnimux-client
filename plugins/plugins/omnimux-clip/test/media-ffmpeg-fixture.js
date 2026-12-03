@@ -30,11 +30,16 @@ export function makeMinimalJpeg(width, height) {
   return exact
 }
 
+function flagValue(args, flag) {
+  const idx = args.indexOf(flag)
+  return idx >= 0 ? args.at(idx + 1) : undefined
+}
+
 function probeForPath(filePath, overrides = {}) {
   const ext = extname(String(filePath || '')).toLowerCase()
   const baseName = String(filePath || '')
-  if (overrides.probes && overrides.probes[baseName]) {
-    return overrides.probes[baseName]
+  if (overrides.probes && Object.hasOwn(overrides.probes, baseName)) {
+    return Object.getOwnPropertyDescriptor(overrides.probes, baseName)?.value
   }
   if (ext === '.wav' || ext === '.mp3' || ext === '.aac' || ext === '.m4a' || baseName.includes('voice') || baseName.includes('audio')) {
     return {
@@ -72,11 +77,10 @@ export function createFakeMediaFfmpeg({
     calls.push({ cmd, args: [...args] })
     const result = (async () => {
       if (cmd.endsWith('ffprobe')) {
-        const wlIdx = args.indexOf('-protocol_whitelist')
-        if (wlIdx < 0 || args[wlIdx + 1] !== 'file,pipe') {
+        if (flagValue(args, '-protocol_whitelist') !== 'file,pipe') {
           return { code: 1, stdout: '', stderr: 'Missing -protocol_whitelist file,pipe on ffprobe' }
         }
-        const filePath = args[args.length - 1]
+        const filePath = args.at(-1)
         return {
           code: 0,
           stdout: JSON.stringify(probeForPath(filePath, { probes })),
@@ -96,15 +100,14 @@ export function createFakeMediaFfmpeg({
       const iIdx = args.indexOf('-i')
       if (iIdx >= 0) {
         const wlIdx = args.indexOf('-protocol_whitelist')
-        if (wlIdx < 0 || wlIdx > iIdx || args[wlIdx + 1] !== 'file,pipe') {
+        if (wlIdx < 0 || wlIdx > iIdx || flagValue(args, '-protocol_whitelist') !== 'file,pipe') {
           return { code: 1, stdout: '', stderr: 'Missing -protocol_whitelist file,pipe before -i' }
         }
       }
 
-      const afIdx = args.indexOf('-af')
-      const af = afIdx >= 0 ? String(args[afIdx + 1] || '') : ''
+      const af = String(flagValue(args, '-af') || '')
       if (af.includes('loudnorm=')) {
-        const isPass1 = args.includes('-f') && args[args.indexOf('-f') + 1] === 'null'
+        const isPass1 = flagValue(args, '-f') === 'null'
         if (isPass1) {
           if (loudnessFailPass1) {
             return { code: 1, stdout: '', stderr: 'Simulated loudnorm pass 1 error' }
@@ -126,8 +129,8 @@ export function createFakeMediaFfmpeg({
         if (loudnessFailPass2) {
           return { code: 1, stdout: '', stderr: 'Simulated loudnorm pass 2 error' }
         }
-        const inputPath = iIdx >= 0 ? args[iIdx + 1] : undefined
-        const outPath = args[args.length - 1]
+        const inputPath = flagValue(args, '-i')
+        const outPath = args.at(-1)
         if (inputPath && outPath) {
           const inputBytes = readFileSync(inputPath)
           writeFileSync(outPath, Buffer.concat([inputBytes, FREE_LOUDNORM_BOX]))
@@ -135,8 +138,7 @@ export function createFakeMediaFfmpeg({
         return { code: 0, stdout: '', stderr: 'Output #0, mp4' }
       }
 
-      const vfIdx = args.indexOf('-vf')
-      const vf = vfIdx >= 0 ? String(args[vfIdx + 1] || '') : ''
+      const vf = String(flagValue(args, '-vf') || '')
       if (drawtextFailsAtRuntime && vf.includes('drawtext=')) {
         return { code: 1, stdout: '', stderr: 'No such filter: drawtext' }
       }
@@ -148,7 +150,7 @@ export function createFakeMediaFfmpeg({
         lastCellDims = { w, h }
       }
 
-      const outPath = args[args.length - 1]
+      const outPath = args.at(-1)
       if (outPath && outPath.endsWith('.png')) {
         writeFileSync(outPath, PNG_HEADER)
       } else if (outPath && outPath.endsWith('.jpg')) {

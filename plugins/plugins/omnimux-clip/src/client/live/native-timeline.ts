@@ -328,7 +328,9 @@ export function cutSilences(draft: NativeDraft, operation: Fields) {
   return { mode: 'gap-close', closed, minSilenceSec }
 }
 
-const VALID_SPEED_EASINGS = new Set<string>(EASING_TYPES.filter((easing) => easing !== 'bezier'))
+const VALID_SPEED_EASINGS = new Set<string>(
+  EASING_TYPES.filter((easing) => easing !== 'bezier' && !easing.includes('Back') && !easing.includes('Elastic')),
+)
 
 export function setSpeed(draft: NativeDraft, operation: Fields) {
   const { item: clip, id, trackId } = requireMediaClip(draft.project, operation.clipId)
@@ -340,8 +342,9 @@ export function setSpeed(draft: NativeDraft, operation: Fields) {
 }
 
 export function setSpeedRamp(draft: NativeDraft, operation: Fields) {
-  const { item: clip, id, trackId } = requireMediaClip(draft.project, operation.clipId)
-  const track = requireTrack(draft.project, trackId)
+  const initial = draft.project
+  const { item: clip, id, trackId } = requireMediaClip(initial, operation.clipId)
+  const track = requireTrack(initial, trackId)
   const sourceSpan = clip.outPoint - clip.inPoint
   if (!(sourceSpan > 0) || !Number.isFinite(sourceSpan)) {
     invalid('The clip must have a positive source range for speed ramping')
@@ -392,7 +395,19 @@ export function setSpeedRamp(draft: NativeDraft, operation: Fields) {
     speedKeyframes: nextKeyframes ?? [],
     pitchCorrection,
   })
-  requirePlacement(draft.project, trackId, clip.startTime, duration, [id])
+  requirePlacement(initial, trackId, clip.startTime, duration, [id])
+  const { speedKeyframes: _priorRamp, ...baseClip } = clip
+  const ratio = clip.duration > 0 ? duration / clip.duration : 1
+  const rescaledKeyframes = clip.keyframes.length > 0 && Number.isFinite(ratio) && ratio > 0
+    ? clip.keyframes.map((kf) => ({ ...kf, time: Math.min(duration, Math.max(0, kf.time * ratio)) }))
+    : clip.keyframes
+  const updatedClip: Clip = {
+    ...baseClip,
+    duration,
+    keyframes: rescaledKeyframes,
+    ...(nextKeyframes ? { speedKeyframes: nextKeyframes } : {}),
+    ...(pitchCorrection !== undefined ? { pitchCorrection } : {}),
+  }
   draft.plan({
     label: rampCleared ? 'Clear speed ramp' : 'Set speed ramp',
     delta: 0,
@@ -402,14 +417,10 @@ export function setSpeedRamp(draft: NativeDraft, operation: Fields) {
       trackId,
       index: track.clips.indexOf(clip),
       before: clip,
-      after: {
-        ...clip,
-        duration,
-        speedKeyframes: nextKeyframes,
-        ...(pitchCorrection !== undefined ? { pitchCorrection } : {}),
-      },
+      after: updatedClip,
     }],
   })
+  draft.replace(preserveTransitions(draft.project, initial))
   return {
     clipId: id,
     durationSec: duration,

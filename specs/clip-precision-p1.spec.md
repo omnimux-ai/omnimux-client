@@ -10,8 +10,8 @@ Extend `omnimux-clip` editing and mastering primitives so Agents can craft dynam
 
 1. **Speed Ramp & `SpeedEngine` Hydration Fix (`set_speed_ramp`)**
    - Provide `syncSpeedEngineForProject(project, speedEngine)` in `src/client/live/speed-sync.ts` and invoke it from both `store-helpers.ts` (`syncOverlayEnginesFromProject`) and `native-export.ts` before `engine.exportVideo(...)`, fixing OpenReel's pre-existing bug where reloaded/headless/export pipelines dropped `speedKeyframes`, `freezeFrames`, and `pitchCorrection`.
-   - Provide `set_speed_ramp` operation in `clip_edit`: accepts `clipId`, ordered `keyframes` (`timeSec` in `[0, sourceSpan]`, `speed` in `[0.1, 20]`, `interpolation` / `easing`), `pitchCorrection`, or `clear: true` to remove an existing ramp and restore constant-speed duration.
-   - Recompute effective timeline duration via `SpeedEngine`, enforce `requirePlacement` overlap checks, dispatch `speed/setRampData`, and return `{ clipId, durationSec, keyframeCount, pitchCorrection, rampCleared }`.
+   - Provide `set_speed_ramp` operation in `clip_edit`: accepts `clipId`, ordered `keyframes` (`timeSec` in `[0, sourceSpan]`, `speed` in `[0.1, 20]`, monotonic non-overshooting `easing` curves), `pitchCorrection`, or `clear: true` to remove an existing ramp and restore constant-speed duration.
+   - Recompute effective timeline duration via `SpeedEngine` (clamping interpolated speeds to `[0.1, 20]`), enforce `requirePlacement` overlap checks, update duration/keyframes atomically via `draft.plan(...)` with transition pruning (`preserveTransitions`), and return `{ clipId, durationSec, keyframeCount, pitchCorrection, rampCleared }`.
 
 2. **Transform, Crop & Animated Push-In (`set_transform`)**
    - Provide `set_transform` operation in `clip_edit` targeting both media clips and visual overlay items (`text`, `shape`, `svg`; rejecting graphic-template members with `graphic-member-readonly`).

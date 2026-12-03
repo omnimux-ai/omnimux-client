@@ -144,6 +144,7 @@ const controlEntry = objectParams({
 })
 const KEYFRAME_PROPS = ['position.x', 'position.y', 'scale.x', 'scale.y', 'rotation', 'opacity']
 const KEYFRAME_EASINGS = EASING_TYPES.filter((easing) => easing !== 'bezier')
+const SPEED_RAMP_EASINGS = KEYFRAME_EASINGS.filter((easing) => !easing.includes('Back') && !easing.includes('Elastic'))
 const TEXT_ANIM_PRESETS = TEXT_ANIMATION_PRESETS.map((preset) => preset.id)
 const EDIT_FIELDS = {
   add_track: { trackType: required(choices(...TRACK_TYPES)), name: string(256), trackId: string(256), position: integer },
@@ -168,7 +169,7 @@ const EDIT_FIELDS = {
     keyframes: arrayOf(objectParams({
       timeSec: required(seconds),
       speed: required({ type: 'number', minimum: 0.1, maximum: 20 }),
-      easing: choices(...KEYFRAME_EASINGS),
+      easing: choices(...SPEED_RAMP_EASINGS),
     }), 20, 0),
   },
   add_text: { clipId: string(256), trackId: string(256), kind: choices('subtitle', 'title'), ...textFields, content: required(textFields.content) },
@@ -387,8 +388,30 @@ function sessionOf(exec) {
 }
 
 const TRACK_FIELDS = 'id index name type locked syncLock hidden muted solo soloSafe clipCount'
-const CLIP_FIELDS = 'id name trackId trackIndex trackType kind startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed volume audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
+const CLIP_FIELDS = 'id name trackId trackIndex trackType kind startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed speedKeyframeCount pitchCorrection volume audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
 const STYLE_FIELDS = 'fontFamily fontSize fontWeight color backgroundColor strokeColor strokeWidth textAlign position highlightColor upcomingColor shadowColor shadowBlur boxPaddingX boxPaddingY boxRadius safeMargin'
+
+function readTransformProjection(raw) {
+  if (!isRecord(raw)) return undefined
+  const out = {}
+  if (isRecord(raw.position) && Number.isFinite(raw.position.x) && Number.isFinite(raw.position.y)) {
+    out.position = { x: raw.position.x, y: raw.position.y }
+  }
+  if (isRecord(raw.scale) && Number.isFinite(raw.scale.x) && Number.isFinite(raw.scale.y)) {
+    out.scale = { x: raw.scale.x, y: raw.scale.y }
+  }
+  if (Number.isFinite(raw.rotation)) out.rotation = raw.rotation
+  if (Number.isFinite(raw.opacity)) out.opacity = raw.opacity
+  if (['contain', 'cover', 'stretch', 'none'].includes(raw.fitMode)) out.fitMode = raw.fitMode
+  if (isRecord(raw.crop)
+    && Number.isFinite(raw.crop.x)
+    && Number.isFinite(raw.crop.y)
+    && Number.isFinite(raw.crop.width)
+    && Number.isFinite(raw.crop.height)) {
+    out.crop = { x: raw.crop.x, y: raw.crop.y, width: raw.crop.width, height: raw.crop.height }
+  }
+  return out
+}
 
 function readItems(rows, keys, withStyle = false) {
   if (!Array.isArray(rows) || !rows.every(isRecord)) {
@@ -396,6 +419,7 @@ function readItems(rows, keys, withStyle = false) {
   }
   return rows.map((row) => ({
     ...readFields(row, keys),
+    ...(withStyle && isRecord(row.transform) ? { transform: readTransformProjection(row.transform) } : {}),
     ...(withStyle && row.style ? { style: readFields(row.style, STYLE_FIELDS) } : {}),
     ...(withStyle && isRecord(row.liveDucking) && typeof row.liveDucking.enabled === 'boolean'
       ? { liveDucking: readFields(row.liveDucking, 'enabled amountDb attackMs releaseMs holdMs') }
@@ -1105,7 +1129,7 @@ export function createClipTools({
           observe: ({ exportJobId }) => exportResult(exportJobs, exportJobId),
         })
         if (autoOpen !== true) return runLiveExport(rest)
-        return maybeAutoOpen(args, exec).then(runLiveExport)
+        return maybeAutoOpen({ ...rest, autoOpen: true }, exec).then(runLiveExport)
       }),
   ]
 }
