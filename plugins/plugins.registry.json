@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-03T01:16:19.330Z",
+  "updatedAt": "2026-12-03T07:53:38.498Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 163,
+      "totalTools": 165,
       "totalSeams": 15
     }
   },
@@ -406,7 +406,7 @@
           },
           {
             "name": "omnimux_bot_group_update",
-            "summary": "修改群聊名称、成员、管理员、回复策略、置顶公告、工作目录或权限预设",
+            "summary": "修改群聊名称、成员、管理员、回复策略、置顶公告、工作目录或分组",
             "category": "bot",
             "isWriteOperation": true,
             "requiresAuth": true
@@ -788,6 +788,20 @@
           {
             "name": "clip_motion_clip",
             "summary": "在断网无头沙箱渲染 L2 HTML/GSAP/Three.js 代码动效镜头并管理热替换版本",
+            "category": "clip",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "clip_look_media",
+            "summary": "为未上轨或工程素材生成带时间戳的 JPEG 网格拼图（Contact Sheet）与视觉笔记摘要",
+            "category": "clip",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "clip_note_media",
+            "summary": "按 SHA-256 内容摘要持久化读写、检索与删除素材视觉笔记",
             "category": "clip",
             "isWriteOperation": true,
             "requiresAuth": false

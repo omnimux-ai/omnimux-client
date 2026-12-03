@@ -2,6 +2,7 @@ import { createExportJobs } from './export-jobs.js'
 import { createClipDispatcher, registerClipRoutes } from './http/routes.js'
 import { createClipCommandBroker } from './live/command-broker.js'
 import { createClipVaultMediaProvider } from './media/clipVault.js'
+import { createMediaNotesStore } from './media/mediaNotes.js'
 import { createMediaTransferRegistry } from './media/mediaTransfer.js'
 import { ensureClipDirs, resolveClipPaths } from './paths.js'
 import { createProjectStore } from './store/projectStore.js'
@@ -49,6 +50,7 @@ export function apply(ctx) {
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
   const recipeBatch = createRecipeBatchService({ paths, store, recipeStore, getProductsLibrary })
   const motionService = createMotionClipService({ paths, getMediaResolver, getAssetLibrary, getWorkflowClip })
+  const mediaNotes = createMediaNotesStore({ paths })
   const dispatcher = createClipDispatcher({
     paths,
     store,
@@ -61,6 +63,7 @@ export function apply(ctx) {
     recipeBatch,
     motionService,
     mediaTransfers,
+    mediaNotes,
   })
   const tools = createClipTools({
     store,
@@ -73,6 +76,7 @@ export function apply(ctx) {
     recipeBatch,
     motionService,
     mediaTransfers,
+    mediaNotes,
     getAttachments: () => ctx.get?.('attachments'),
   })
   ctx.effect?.(() => () => { broker.dispose(); mediaTransfers.clear(); recipeBatch.dispose(); motionService.dispose() }, 'omnimux-clip: live commands')

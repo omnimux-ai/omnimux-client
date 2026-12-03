@@ -8,6 +8,9 @@ import { readCanvasBinding, resolveWorkflowBinding, sameBinding } from '../live/
 import { MAX_RECEIPT_BYTES } from '../live/snapshot.js'
 import { assertProjectId, ensureClipDirs, exportMp4Path } from '../paths.js'
 import { inspectStagedMedia, persistToClipVault } from '../media/clipVault.js'
+import { generateMediaContactSheet, validateContactSheetOptions } from '../media/contactSheet.js'
+import { compactNoteProjection, createMediaNotesStore } from '../media/mediaNotes.js'
+import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from '../media/resolveToolMedia.js'
 import { mapResolverError, reconcileProjectMedia, resolveProjectMediaStream } from '../media/reconcile.js'
 import { isReferenceId } from '../timeline/nativeProjectFields.js'
 import { analyzeProjectTranscript } from '../timeline/analyzeTranscript.js'
@@ -34,6 +37,7 @@ const EXPORT_UPLOAD_PATH = /^\/exports\/([1-9]\d{0,15})\/upload$/
 const EXPORT_CANCEL_PATH = /^\/exports\/([1-9]\d{0,15})\/cancel$/
 const MEDIA_BYTES_PATH = /^\/projects\/([^/]+)\/media\/([^/]+)\/bytes$/
 const MEDIA_RECONCILE_PATH = /^\/projects\/([^/]+)\/media\/reconcile$/
+const MEDIA_NOTES_SHA_PATH = /^\/media\/notes\/([^/]+)$/
 const MEDIA_TRANSFER_PATH = /^\/media-transfer\/([A-Za-z0-9_-]{32,128})$/
 const LIVE_PATH = /^\/live\/(lease|renew|release|claim|receipt)$/
 const MAX_MOTION_RENDER_BYTES = 512 * 1024
@@ -186,9 +190,10 @@ function objectBody(body) {
   return body
 }
 
-export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers }) {
+export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaFfmpeg }) {
   ensureClipDirs(paths)
   store ??= createProjectStore({ paths, fs })
+  const notesStore = mediaNotes ?? createMediaNotesStore({ paths })
   let fallbackRecipeBatch
   const getRecipeBatch = () => recipeBatch ?? (fallbackRecipeBatch ??= createRecipeBatchService({
     paths,
@@ -516,6 +521,116 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           { projectId: id, ...objectBody(req.body), sessionId, signal: req.signal },
         )
         return { status: 200, body }
+      }
+
+      if (path === '/media/contact-sheet' && method === 'POST') {
+        const body = objectBody(req.body)
+        const sessionId = req.window?.getViewport()?.sessionId
+        if (body.path !== undefined || body.sourceUrl !== undefined) {
+          throw ClipDomainError.pathDenied('HTTP contact-sheet endpoint requires libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or projectId + mediaId.')
+        }
+        validateContactSheetOptions({
+          fromSec: body.fromSec,
+          toSec: body.toSec,
+          count: body.count,
+          columns: body.columns,
+          tileWidth: body.tileWidth,
+          timestamps: body.timestamps,
+        })
+        const resolved = await resolveAuthorizedMediaFile(body, {
+          store,
+          paths,
+          sessionId,
+          getMediaResolver,
+          getWorkflowClip,
+          getAssetLibrary,
+          getMotionService: getMotion,
+          signal: req.signal,
+        })
+        try {
+          const sheet = await generateMediaContactSheet({
+            paths,
+            filePath: resolved.filePath,
+            sha256: resolved.sha256,
+            mimeType: resolved.mimeType,
+            displayName: resolved.displayName,
+            fromSec: body.fromSec,
+            toSec: body.toSec,
+            count: body.count,
+            columns: body.columns,
+            tileWidth: body.tileWidth,
+            timestamps: body.timestamps,
+            signal: req.signal,
+            bin: mediaFfmpeg?.bin,
+            runChild: mediaFfmpeg?.runChild,
+          })
+          const note = await notesStore.get(resolved.sha256)
+          const visualNote = compactNoteProjection(note)
+          return {
+            status: 200,
+            body: {
+              ...sheet,
+              ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
+              ...(resolved.mediaId ? { mediaId: resolved.mediaId } : {}),
+              ...(visualNote ? { visualNote } : {}),
+            },
+          }
+        } finally {
+          await resolved.cleanup()
+        }
+      }
+
+      if (path === '/media/notes' && method === 'GET') {
+        const limitRaw = searchParams.get('limit')
+        const limit = limitRaw === null ? undefined : Number(limitRaw)
+        return {
+          status: 200,
+          body: await notesStore.list({
+            ...(searchParams.has('query') ? { query: searchParams.get('query') } : {}),
+            ...(searchParams.has('tag') ? { tag: searchParams.get('tag') } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+          }),
+        }
+      }
+
+      if (path === '/media/notes/resolve' && method === 'POST') {
+        const body = objectBody(req.body)
+        if (body.path !== undefined || body.sourceUrl !== undefined) {
+          throw ClipDomainError.pathDenied('HTTP note digest resolver requires a managed media handle or projectId + mediaId.')
+        }
+        const sessionId = req.window?.getViewport()?.sessionId
+        const resolved = await resolveAuthorizedMediaDigest(body, {
+          store,
+          sessionId,
+          getMediaResolver,
+          getWorkflowClip,
+          getAssetLibrary,
+          getMotionService: getMotion,
+          signal: req.signal,
+        })
+        const note = await notesStore.get(resolved.sha256)
+        return {
+          status: 200,
+          body: note ? { ...resolved, found: true, note } : { ...resolved, found: false },
+        }
+      }
+
+      const mediaNoteMatch = path.match(MEDIA_NOTES_SHA_PATH)
+      if (mediaNoteMatch) {
+        const digest = decodeURIComponent(mediaNoteMatch[1])
+        if (method === 'GET') {
+          const note = await notesStore.get(digest)
+          if (!note) throw new ClipDomainError('note-not-found', `Visual note not found for digest: ${digest}`)
+          return { status: 200, body: { found: true, note } }
+        }
+        if (method === 'PUT') {
+          const body = objectBody(req.body)
+          const note = await notesStore.set(digest, body)
+          return { status: 200, body: { saved: true, note } }
+        }
+        if (method === 'DELETE') {
+          return { status: 200, body: await notesStore.delete(digest) }
+        }
       }
 
       const transcriptRoute = path.match(/^\/projects\/([^/]+)\/transcript$/)

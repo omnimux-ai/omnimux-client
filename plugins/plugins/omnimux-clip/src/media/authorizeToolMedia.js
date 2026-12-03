@@ -142,16 +142,13 @@ async function authorizeHandleSource({
   }
 }
 
-async function authorizeSourceSelector(selector, {
+async function resolveSelectorHandle(selector, {
   command,
   sessionId,
   cwd,
-  getMediaResolver,
   getWorkflowClip,
   getAssetLibrary,
   getMotionService,
-  mediaTransfers,
-  signal,
   label,
 }) {
   const { path, sourceUrl, libraryAssetId, fileId, canvasNodeId, outputIndex, projectAssetId, workspaceId: requestedWorkspaceId, motionClipId } = selector
@@ -175,7 +172,7 @@ async function authorizeSourceSelector(selector, {
   }
 
   if (hasPath) {
-    return { sourceUrl: workflowMediaUrl(path ?? sourceUrl, cwd) }
+    return { kind: 'workspace-url', sourceUrl: workflowMediaUrl(path ?? sourceUrl, cwd) }
   }
 
   if (hasMotionClip) {
@@ -184,16 +181,7 @@ async function authorizeSourceSelector(selector, {
       throw new ClipDomainError('motion-render-failed', 'Host motion clip service is unavailable.')
     }
     const resolved = await motion.resolveVaultHandle(motionClipId)
-    const resolvedMedia = await authorizeHandleSource({
-      handle: resolved.handle,
-      fallbackName: resolved.name,
-      command,
-      sessionId,
-      getMediaResolver,
-      mediaTransfers,
-      signal,
-    })
-    return { resolvedMedia }
+    return { kind: 'handle', handle: resolved.handle, fallbackName: resolved.name }
   }
 
   if (hasLibrary) {
@@ -210,20 +198,15 @@ async function authorizeSourceSelector(selector, {
       if (!resolvedFileId) throw ClipDomainError.mediaMissing(`Library asset has no media files: ${libraryAssetId}`)
       fallbackName = asset.name
     }
-    const resolvedMedia = await authorizeHandleSource({
+    return {
+      kind: 'handle',
       handle: { v: 1, scope: 'library-file', libraryAssetId, fileId: resolvedFileId },
       fallbackName,
-      command,
-      sessionId,
-      getMediaResolver,
-      mediaTransfers,
-      signal,
-    })
-    return { resolvedMedia }
+    }
   }
 
   // Canvas-node or project-asset reference: enforce strict workspace & session boundary.
-  const binding = command.binding
+  const binding = command?.binding
   if (requestedWorkspaceId !== undefined) {
     if (!WORKSPACE_ID_RE.test(requestedWorkspaceId)) {
       throw ClipDomainError.invalidJson(`${label}.workspaceId is invalid.`)
@@ -242,7 +225,8 @@ async function authorizeSourceSelector(selector, {
   }
 
   if (hasCanvasNode) {
-    const resolvedMedia = await authorizeHandleSource({
+    return {
+      kind: 'handle',
       handle: {
         v: 1,
         scope: 'canvas-node',
@@ -250,16 +234,9 @@ async function authorizeSourceSelector(selector, {
         nodeId: canvasNodeId,
         outputIndex: outputIndex ?? 0,
       },
-      command,
-      sessionId,
-      getMediaResolver,
-      mediaTransfers,
-      signal,
-    })
-    return { resolvedMedia }
+    }
   }
 
-  // projectAssetId
   if (!workflow || typeof workflow.resolveProjectAsset !== 'function') {
     throw new ClipDomainError('needs-workflow-clip', 'The canvas workflow service is unavailable.')
   }
@@ -275,9 +252,97 @@ async function authorizeSourceSelector(selector, {
   if (!asset?.handle) {
     throw ClipDomainError.mediaMissing(`Project asset not found: ${projectAssetId}`)
   }
+  return { kind: 'handle', handle: asset.handle, fallbackName: asset.name }
+}
+
+export async function resolveAuthorizedSelector(selector, {
+  command = {},
+  sessionId,
+  cwd,
+  getMediaResolver,
+  getWorkflowClip,
+  getAssetLibrary,
+  getMotionService,
+  signal,
+  label = 'media',
+}) {
+  const target = await resolveSelectorHandle(selector, {
+    command,
+    sessionId,
+    cwd,
+    getWorkflowClip,
+    getAssetLibrary,
+    getMotionService,
+    label,
+  })
+  if (target.kind === 'workspace-url') {
+    const url = new URL(target.sourceUrl, 'http://localhost')
+    return { kind: 'local-file', filePath: url.searchParams.get('path'), sourceUrl: target.sourceUrl }
+  }
+  const resolver = getMediaResolver?.()
+  if (!resolver || typeof resolver.stat !== 'function') {
+    throw new ClipDomainError('media-resolver-unavailable', 'Host media resolver is unavailable.')
+  }
+  let stat
+  try {
+    stat = await resolver.stat(target.handle, { sessionId, projectBinding: command.binding }, signal)
+  } catch (error) {
+    if (error instanceof ClipDomainError) throw error
+    if (error?.code === 'access-denied' || error?.code === 'outside-project-boundary') {
+      throw ClipDomainError.pathDenied('Access to the requested media handle was denied.')
+    }
+    if (error?.code === 'needs-provider') {
+      throw new ClipDomainError('media-resolver-unavailable', 'The required Host media provider is unavailable.')
+    }
+    if (error?.code === 'invalid-media-handle') {
+      throw ClipDomainError.invalidJson('The media handle is invalid.')
+    }
+    throw error
+  }
+  if (stat?.status !== 'ok' || !stat.canonicalHandle || !stat.currentSha256) {
+    mapStatFailure(stat?.status)
+  }
+  const displayName = (typeof stat.displayName === 'string' && stat.displayName.trim())
+    || (typeof target.fallbackName === 'string' && target.fallbackName.trim())
+    || 'media'
+  return {
+    kind: 'resolved-handle',
+    handle: stat.canonicalHandle,
+    sha256: stat.currentSha256,
+    mimeType: stat.mimeType,
+    size: stat.size,
+    displayName,
+    sourceId: canonicalSourceIdOf(stat.canonicalHandle),
+  }
+}
+
+async function authorizeSourceSelector(selector, {
+  command,
+  sessionId,
+  cwd,
+  getMediaResolver,
+  getWorkflowClip,
+  getAssetLibrary,
+  getMotionService,
+  mediaTransfers,
+  signal,
+  label,
+}) {
+  const target = await resolveSelectorHandle(selector, {
+    command,
+    sessionId,
+    cwd,
+    getWorkflowClip,
+    getAssetLibrary,
+    getMotionService,
+    label,
+  })
+  if (target.kind === 'workspace-url') {
+    return { sourceUrl: target.sourceUrl }
+  }
   const resolvedMedia = await authorizeHandleSource({
-    handle: asset.handle,
-    fallbackName: asset.name,
+    handle: target.handle,
+    fallbackName: target.fallbackName,
     command,
     sessionId,
     getMediaResolver,
