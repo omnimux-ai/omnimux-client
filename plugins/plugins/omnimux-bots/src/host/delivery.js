@@ -46,15 +46,25 @@ export function isWakingMessage(msg) {
   return !isContextOnlySource(src)
 }
 
+function sanitizeJsonObject(obj) {
+  if (!obj || typeof obj !== 'object') return {}
+  const out = {}
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = v
+  }
+  return out
+}
+
 export function createBotUserMessage({ text, content, source } = {}) {
   const parts = Array.isArray(content) && content.length > 0
     ? content
     : [{ type: 'text', text: String(text ?? '') }]
-  const rawKind = typeof source?.kind === 'string' && source.kind.trim() !== '' && source.kind !== 'plugin'
-    ? source.kind
+  const cleanedSource = sanitizeJsonObject(source)
+  const rawKind = typeof cleanedSource.kind === 'string' && cleanedSource.kind.trim() !== '' && cleanedSource.kind !== 'plugin'
+    ? cleanedSource.kind
     : BOTS_SOURCE_KIND
   const frozenSource = Object.freeze({
-    ...(source ?? {}),
+    ...cleanedSource,
     kind: rawKind,
   })
   return Object.freeze({

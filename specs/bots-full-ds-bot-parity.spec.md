@@ -86,7 +86,7 @@
 | M3 | `mentions.js` | `ds-bot/src/shared/mentions.js` | 纯 `@Name`/`@all` 跨端一致解析，原封复用 |
 | M3 | `room-message.js` | `ds-bot/src/host/room-message.js` | 三态零回声纯协议函数，原封复用 |
 | M3 | `group-replies.js` | `ds-bot/src/shared/group-replies.js` | 纯回复合并助手，原封复用 |
-| M3 | `goals-reducer.js` | `ds-bot/src/host/goals.js`（L1–458） | **§4(b) 抽取改造**：仅提取纯 Goal 状态机与归一化函数，剥离 `defineTool` 与宿主耦合逻辑 |
+| M3 | `goals-reducer.js` | `ds-bot/src/host/goals.js`（L1–458） | **§4(b) 抽取改造**：仅提取纯 Goal 状态机与归一化函数（L1–458），剥离 `defineTool`、`@deepseek-ai/*`、`./tools.js` 与 `install(rt)`（L460–952），内联并导出 `GOAL_IDLE_NUDGES = 2`、`GOAL_STAGE_REWORK_LIMIT = 4` 与代理对安全的 `headOf` 垫片，导出 `DUTY_*`/`NUDGE_LINE`/`RESUME_LINE` 等常量并将 `DS Bot`/`group_goal` 去品牌替换为 `OmniMux Bots`/`omnimux_bot_group_goal`，附 Apache-2.0 §4(b) 修改声明 |
 | M4 | `memory-entries.js` | `ds-bot/src/host/memory-entries.js` | 纯 Markdown 记忆解析与密钥过滤，原封复用 |
 | M4 | `memory-search.js` | `ds-bot/src/host/memory-search.js` | 纯 BM25 评分与索引构建，原封复用 |
 | M4 | `memory-pending.js` | `ds-bot/src/host/memory-pending.js` | 纯 `pending.json` WAL 校验，原封复用 |
@@ -174,3 +174,7 @@
   - 原断言：`assert.match(h.container.textContent, /M2 阶段接入/)`（M1 阶段尚未交付 M2 任务控制面板时的诚实占位文案）。
   - 变更理由：M2 已正式交付 `BotInspector` Tasks 标签页真实任务控制面板并移除 `M2 阶段接入` 占位文案。
   - 新期望证据：断言 Tasks 标签页展示 `/分镜评审/`、`/活跃任务/`、`/查看报告/` 且 `h.container.textContent.includes('M2 阶段接入') === false`，M4/M5/M6 占位与主 Bot 删改保护断言完整保留。
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 15 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`
+  - 原断言：`assert.equal(defs.length, 15)`（M1+M2 阶段 15 个工具与 `dsh.manifest.json` 1:1 对齐）。
+  - 变更理由：M3 交付 9 个群聊与跨回合检索工具（总计 24 个 `omnimux_bot_*` 工具并全部登记至 `dsh.manifest.json`），原测试同处校验 `assert.deepEqual(regNames, manifestNames)` 必须随清单同步扩展至 24 个工具。
+  - 新期望证据：更名为 `all 24 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`，断言 `defs.length === 24`、`regNames` 与 `manifestNames` 精确相等，并保留全部 2000 字符上限、`< 0.8` Dice 相似度与零中点 `·` 校验。

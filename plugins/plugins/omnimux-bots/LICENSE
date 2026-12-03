@@ -17,6 +17,26 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: bbdcd3f794cad6deb59d571508074d3a0599e1c141d487c58b7d74912b64105b
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
+src/vendor/mentions.js is the unmodified DS Bot v0.4.3 implementation of group @mention and reference span parsing.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/shared/mentions.js
+SHA-256: a011d792da173dcf86f3a480ea8b9f8411528bf0b9a99db36a37e6b0e0aeecec
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/room-message.js is the unmodified DS Bot v0.4.3 implementation of the 3-way group message protocol and wait-cycle checks.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/room-message.js
+SHA-256: 9a51a6c1fd95ab1cb3b5e91b6fc15177d771d5469309ec9c5ea437e45b2d5cb4
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/group-replies.js is the unmodified DS Bot v0.4.3 implementation of group relay parsing and reply stacking helpers.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/shared/group-replies.js
+SHA-256: a26c967ba459b38bae99c57e735af83733f9cc086ef68e6ed2ebf9ccb0b3af2e
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/goals-reducer.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-03: extracted pure group-goal state machine and normalization helpers from lines 1-458, omitted host-coupled imports and install(rt) tool registration on lines 460-952, shimmed GOAL_IDLE_NUDGES, GOAL_STAGE_REWORK_LIMIT, and surrogate-safe headOf, exported bounds/error/duty constants, and replaced 'DS Bot' -> 'OmniMux Bots' and 'group_goal' -> 'omnimux_bot_group_goal' in noGoal, allPassed, DUTY_*, and NUDGE_LINE).
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/goals.js
+SHA-256: 2a56a508ae729a05997288cda62f48a172f02e2d54e631bfb4e4d8642ef787b9
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
 The rest of this package is licensed under the GNU Affero General Public License,
 version 3 only, with the additional terms in the accompanying NOTICE.
 

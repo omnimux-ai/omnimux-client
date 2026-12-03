@@ -31,6 +31,10 @@ export const COMPOSER_COMPACT_CSS = `
 html:not([data-omnimux-conversation-collapsed]) [class*="centerCol"]{
   min-width:${COMPOSER_COMPACT_CONVERSATION_MIN_PX}px!important;
 }
+/* Group chat main panel adapts below 360px on 390px viewports (390 - 52 nav rail = 338px). */
+html:not([data-omnimux-conversation-collapsed]) [class*="centerCol"]:has([data-panel-id="omnimux-bots:room"]){
+  min-width:0!important;
+}
 
 /* Reserve equal scrollbar gutters so the content stays centered in the column. */
 [data-conversation-scroll]{

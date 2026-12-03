@@ -5,8 +5,8 @@ const BOTS_ROUTE = '/omnimux/bots'
 const MAX_BODY_BYTES = 32 * 1024
 const SUBROUTE_MAX_BODY_BYTES = 256 * 1024
 const STATUS = new Map([
-  ['invalid', 400], ['bad-request', 400], ['forbidden', 403], ['not-found', 404], ['workspace-not-found', 404],
-  ['closed', 409], ['stale', 409], ['conflict', 409], ['busy', 409], ['limit', 409],
+  ['invalid', 400], ['bad-request', 400], ['forbidden', 403], ['not-found', 404], ['not_found', 404], ['workspace-not-found', 404],
+  ['closed', 409], ['stale', 409], ['conflict', 409], ['busy', 409], ['limit', 409], ['readonly', 409],
   ['body-too-large', 413],
   ['unavailable', 503], ['unknown-delivery', 503], ['creation-unknown', 503],
 ])

@@ -13,6 +13,7 @@ import {
   type StepEvidenceRecorder,
 } from './bots-m1-flow.ts'
 import { runBotsM2ParityFlow } from './bots-m2-flow.ts'
+import { runBotsM3ParityFlow } from './bots-m3-flow.ts'
 import { createGoldenSandbox, type GoldenSandbox } from './electron-harness.ts'
 import { launchPackagedMacApp, resolvePackagedAppBundle, type PackagedMacSession } from './packaged-mac-harness.ts'
 import { ScriptedGateway } from './scripted-gateway.ts'
@@ -30,6 +31,7 @@ interface RecordedStep {
 
 const M1_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5'] as const
 const M2_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6'] as const
+const M3_CASE_ORDER = ['AC-1', 'AC-2', 'AC-3', 'AC-4', 'AC-5', 'AC-6', 'AC-7'] as const
 
 function sha256File(filePath: string): string {
   const bytes = readFileSync(filePath)
@@ -108,12 +110,20 @@ async function main(): Promise<void> {
     },
   })
 
-  const milestone = values.milestone === 'm1' ? 'm1' : (values.milestone === 'm2' ? 'm2' : (() => {
-    throw new Error(`Invalid milestone: ${String(values.milestone)} (expected m1 or m2)`)
-  })())
-  const caseOrder = milestone === 'm1' ? M1_CASE_ORDER : M2_CASE_ORDER
-  const defaultIssue = milestone === 'm1' ? '534' : '579'
-  const defaultOutRel = milestone === 'm1' ? '.workbuddy/evidence/bots-m1-desktop-ac' : '.workbuddy/evidence/bots-m2-desktop-ac'
+  const milestone = values.milestone === 'm1'
+    ? 'm1'
+    : (values.milestone === 'm2'
+      ? 'm2'
+      : (values.milestone === 'm3'
+        ? 'm3'
+        : (() => {
+          throw new Error(`Invalid milestone: ${String(values.milestone)} (expected m1, m2, or m3)`)
+        })()))
+  const caseOrder = milestone === 'm1' ? M1_CASE_ORDER : (milestone === 'm2' ? M2_CASE_ORDER : M3_CASE_ORDER)
+  const defaultIssue = milestone === 'm1' ? '534' : (milestone === 'm2' ? '579' : '590')
+  const defaultOutRel = milestone === 'm1'
+    ? '.workbuddy/evidence/bots-m1-desktop-ac'
+    : (milestone === 'm2' ? '.workbuddy/evidence/bots-m2-desktop-ac' : '.workbuddy/evidence/bots-m3-desktop-ac')
 
   const defaultAppPath = resolve(repoRoot, 'app/dsh-desktop-next/dist/mac-smoke/mac-arm64/OmniMux.app')
   const appOrDmgPath = resolve(values.app ?? defaultAppPath)
@@ -202,9 +212,13 @@ async function main(): Promise<void> {
     const m1Outcome = await runBotsM1ParityFlow(wrappedInitial, gateway, recorder)
     currentSession = m1Outcome.finalSession
 
-    if (milestone === 'm2') {
+    if (milestone === 'm2' || milestone === 'm3') {
       const m2Outcome = await runBotsM2ParityFlow(currentSession, gateway, { recorder })
       currentSession = m2Outcome.finalSession
+    }
+    if (milestone === 'm3') {
+      const m3Outcome = await runBotsM3ParityFlow(currentSession, gateway, { recorder })
+      currentSession = m3Outcome.finalSession
     }
 
     if (gateway.getUnexpectedRequests().length > 0) {

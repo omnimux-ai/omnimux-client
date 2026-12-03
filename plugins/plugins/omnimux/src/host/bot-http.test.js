@@ -275,3 +275,70 @@ test('/omnimux/bots/* subroutes enforce owner auth, sameOrigin, 256KB body limit
   qa.dispose()
   assert.equal(qa.routes.size, 0)
 })
+
+test('M3 group chat subroutes (/room-rows, /groups/*) forward cleanly via handleHttpRequest', async () => {
+  const seen = []
+  const qa = setup({
+    handleHttpRequest({ method, subpath, query, body }) {
+      seen.push({ method, subpath, query, body })
+      return { ok: true, subpath, query, body }
+    },
+  })
+
+  const roomRowsRes = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'GET',
+    url: '/omnimux/bots/room-rows?roomId=room-1&beforeSeq=50',
+  })
+  assert.equal(roomRowsRes.status, 200)
+  assert.equal(roomRowsRes.body.result.subpath, 'room-rows')
+  assert.deepEqual(roomRowsRes.body.result.query, { roomId: 'room-1', beforeSeq: '50' })
+
+  const createGroupRes = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'POST',
+    url: '/omnimux/bots/groups',
+    headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    chunks: [JSON.stringify({ name: 'Squad', members: ['b1', 'b2'] })],
+  })
+  assert.equal(createGroupRes.status, 200)
+  assert.equal(createGroupRes.body.result.subpath, 'groups')
+
+  const postGroupRes = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'POST',
+    url: '/omnimux/bots/groups/room-1/post',
+    headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    chunks: [JSON.stringify({ text: 'Hello group' })],
+  })
+  assert.equal(postGroupRes.status, 200)
+  assert.equal(postGroupRes.body.result.subpath, 'groups/room-1/post')
+  assert.equal(seen.length, 3)
+  qa.dispose()
+})
+
+test('Bot HTTP maps not_found -> 404 and readonly -> 409 instead of 500 internal', async () => {
+  const errQa = setup({
+    handleHttpRequest({ subpath }) {
+      if (subpath === 'groups/missing') {
+        throw Object.assign(new Error('Group missing'), { code: 'not_found' })
+      }
+      if (subpath === 'groups/ro') {
+        throw Object.assign(new Error('Read-only'), { code: 'readonly' })
+      }
+      throw Object.assign(new Error('Not found'), { code: 'not-found' })
+    },
+  })
+  const r1 = await errQa.request({ targetRoute: errQa.prefixRoute, url: '/omnimux/bots/groups/missing' })
+  assert.equal(r1.status, 404)
+  assert.equal(r1.body.code, 'not_found')
+
+  const r2 = await errQa.request({ targetRoute: errQa.prefixRoute, url: '/omnimux/bots/groups/ro' })
+  assert.equal(r2.status, 409)
+  assert.equal(r2.body.code, 'readonly')
+
+  const r3 = await errQa.request({ targetRoute: errQa.prefixRoute, url: '/omnimux/bots/groups/other' })
+  assert.equal(r3.status, 404)
+  assert.equal(r3.body.code, 'not-found')
+  errQa.dispose()
+})

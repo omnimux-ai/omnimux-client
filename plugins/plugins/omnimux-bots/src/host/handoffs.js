@@ -25,6 +25,7 @@ export function createHandoffsService(ctx, {
   roster,
   scheduler,
   getBotTasks,
+  getGroups,
   resolveLogicalSession,
   teamDirOf,
   onStateChanged,
@@ -933,6 +934,19 @@ export function createHandoffsService(ctx, {
     toUser,
     when,
   }) {
+    const groups = roomId && !toUser ? getGroups?.() : undefined
+    if (groups?.callInGroup) {
+      const res = await groups.callInGroup({
+        roomId,
+        callerBot: sender,
+        targetBot: target,
+        text,
+        parentWorkId,
+        follows,
+      })
+      return typeof res === 'string' ? res : JSON.stringify(res)
+    }
+
     const long = await spillLongMessage(text, `Request from ${sender.name}.txt`)
     const priority = when === 'queue' ? 'background' : 'interactive'
     const targetTasks = getBotTasks?.()

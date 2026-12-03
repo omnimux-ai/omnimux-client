@@ -64,14 +64,17 @@ export function installExtraFolders(ctx, { getState, ownerOf, getTeamDir, getDat
     }
   }
 
-  function syncWritableRoots(session, dirs) {
-    const key = sessionKeyOf(session)
+  function syncWritableRoots(sessionOrId, dirs) {
+    const key = sessionKeyOf(sessionOrId)
     if (!key) return []
     clearWritableRoots(key)
     const owner = ownerOf?.(key)
     if (owner?.bot?.private === true) return []
+    const session = typeof sessionOrId === 'string'
+      ? (ctx.sessions?.get?.(sessionOrId) ?? ctx.agents?.get?.(sessionOrId)?.session)
+      : sessionOrId
     const policy = ctx.get?.('sandboxPolicy')
-    if (!session || typeof policy?.registerWritableRoot !== 'function') return []
+    if (!session || typeof session !== 'object' || typeof policy?.registerWritableRoot !== 'function') return []
     const disposers = []
     for (const dir of dirs ?? []) {
       if (typeof dir === 'string' && dir) {

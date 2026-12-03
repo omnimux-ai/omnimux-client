@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Badge, Button, ConfirmModal, DropdownSelect, IconButton, IconCloseOutline16, InputField, ModalDialog } from 'dsh-ui-kit'
-import { IconAgentPresetOutlineRegular, Switch, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconAgentPresetOutlineRegular, IconUsersOutlineRegular, Switch, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   BOT_NAME_MAX,
   BOT_ROLE_MAX,
@@ -740,4 +740,340 @@ export function TaskReportModal({ open, task, botId, readTaskReport, t, onClose 
       {!loading && !errorCode && <pre className="omx-report-pre">{content}</pre>}
     </div>
   </ModalDialog>
+}
+
+export function GroupFormModal({
+  open = true,
+  mode = 'create',
+  room,
+  bots = [],
+  workspaces = [],
+  sections = [],
+  readCatalogs,
+  createGroup,
+  updateGroup,
+  t,
+  onClose,
+  onSaved,
+}) {
+  const isEdit = mode === 'edit' && Boolean(room)
+  const formId = useId()
+  const adminField = useId()
+  const replyModeField = useId()
+  const permissionField = useId()
+  const workspaceField = useId()
+  const sectionField = useId()
+  const noticeField = useId()
+
+  const eligibleBots = useMemo(
+    () => bots.filter(bot => bot.private !== true),
+    [bots],
+  )
+  const workspaceOptions = useMemo(() => {
+    const base = normalizeWorkspaces(workspaces)
+    return [...base, { value: '__custom__', label: t('workspaceCustom') }]
+  }, [workspaces, t])
+
+  const defaultSelected = useMemo(() => {
+    if (isEdit && Array.isArray(room?.members)) return [...room.members]
+    return eligibleBots.slice(0, Math.min(3, eligibleBots.length)).map(b => b.id)
+  }, [isEdit, room, eligibleBots])
+
+  const [name, setName] = useState(isEdit ? (room.name ?? '') : '')
+  const [members, setMembers] = useState(defaultSelected)
+  const [admin, setAdmin] = useState(isEdit ? (room.admin ?? '') : (defaultSelected[0] ?? ''))
+  const [replyMode, setReplyMode] = useState(isEdit ? (room.mode ?? 'everyone') : 'everyone')
+  const [permission, setPermission] = useState(isEdit && room.permission && room.permission !== 'default' ? room.permission : '')
+  const [workspaceChoice, setWorkspaceChoice] = useState(
+    !isEdit ? (normalizeWorkspaces(workspaces)[0]?.value ?? '__custom__') : '__custom__',
+  )
+  const [workDir, setWorkDir] = useState(isEdit ? (room.workDir ?? '') : '')
+  const [extraDirs, setExtraDirs] = useState(isEdit ? [...(room.extraDirs ?? [])] : [])
+  const [extraDirInput, setExtraDirInput] = useState('')
+  const [sectionId, setSectionId] = useState(isEdit ? (room.sectionId ?? '') : '')
+  const [notice, setNotice] = useState(isEdit ? (room.notice ?? '') : '')
+  const [catalogs, setCatalogs] = useState({ permissions: { options: [] } })
+
+  useEffect(() => {
+    if (!open || typeof readCatalogs !== 'function') return
+    let cancelled = false
+    readCatalogs({ fresh: false, fit: false }).then(data => {
+      if (!cancelled && data) setCatalogs(data)
+    }).catch(err => {
+      if (!cancelled) console.debug?.('omnimux-bots: group catalog load skipped', err?.code ?? err?.message)
+    })
+    return () => { cancelled = true }
+  }, [open, readCatalogs])
+
+  const { busy, error, dismissError, submit } = useBotCommand(async payload => {
+    if (isEdit) return updateGroup(room.id, payload)
+    return createGroup(payload)
+  })
+
+  const memberOptions = useMemo(() => {
+    const selectedSet = new Set(members)
+    return [
+      { value: '', label: t('groupAdminNone') },
+      ...eligibleBots.filter(b => selectedSet.has(b.id)).map(b => ({ value: b.id, label: b.name })),
+    ]
+  }, [eligibleBots, members, t])
+
+  const replyModeOptions = useMemo(() => [
+    { value: 'everyone', label: t('replyModeEveryone') },
+    { value: 'admin', label: t('replyModeAdmin') },
+  ], [t])
+
+  const permissionOptions = useMemo(() => {
+    const raw = catalogs.permissions?.options?.length
+      ? catalogs.permissions.options
+      : PERMISSION_PRESETS.map(value => ({ value, name: value }))
+    const opts = [{ value: '', label: t('permissionDefault') }]
+    const seen = new Set([''])
+    for (const item of raw) {
+      if (!item?.value || seen.has(item.value)) continue
+      seen.add(item.value)
+      opts.push({ value: item.value, label: item.name || item.value })
+    }
+    if (permission && !seen.has(permission)) {
+      opts.push({ value: permission, label: permission })
+    }
+    return opts
+  }, [catalogs.permissions, permission, t])
+
+  const sectionOptions = useMemo(() => [
+    { value: '', label: t('sectionNone') },
+    ...[...(sections ?? [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map(sec => ({
+      value: sec.id,
+      label: sec.name,
+    })),
+  ], [sections, t])
+
+  function toggleMember(botId) {
+    setMembers(prev => {
+      const exists = prev.includes(botId)
+      const next = exists ? prev.filter(id => id !== botId) : [...prev, botId]
+      if (exists && admin === botId) setAdmin(next[0] ?? '')
+      return next
+    })
+  }
+
+  function addExtraDir() {
+    const clean = extraDirInput.trim()
+    if (!clean || extraDirs.includes(clean) || extraDirs.length >= MAX_EXTRA_DIRS) return
+    setExtraDirs([...extraDirs, clean])
+    setExtraDirInput('')
+  }
+
+  const validMembers = members.length >= 2 && members.length <= 12
+  const validName = !isEdit || name.trim() !== ''
+  const canSave = validMembers && validName && !busy
+  const close = () => { if (!busy) onClose() }
+
+  function handleSubmit(event) {
+    event.preventDefault()
+    if (!canSave) return
+    const selectedWorkspace = !isEdit && workspaceChoice !== '__custom__'
+      ? workspaces.find(w => (w.value ?? w.workspaceId) === workspaceChoice)
+      : undefined
+    const resolvedWorkDir = workDir.trim() || selectedWorkspace?.path || undefined
+    const payload = {
+      ...(name.trim() ? { name: name.trim() } : {}),
+      members,
+      admin: admin || null,
+      reply_mode: replyMode,
+      ...(permission ? { permission } : (isEdit ? { permission: null } : {})),
+      ...(resolvedWorkDir ? { work_dir: resolvedWorkDir } : (isEdit ? { work_dir: null } : {})),
+      extra_dirs: extraDirs,
+      sectionId: sectionId || null,
+      notice: notice.trim(),
+    }
+    void submit(payload, result => onSaved?.(result))
+  }
+
+  return <ModalDialog
+    open={open}
+    size="md"
+    title={t(isEdit ? 'editGroup' : 'createGroup')}
+    titleIcon={<IconUsersOutlineRegular size={16} />}
+    onClose={close}
+    closeLabel={t('close')}
+    footer={<div className="omx-bot-form-actions">
+      <Button disabled={busy} onClick={close}>{t('cancel')}</Button>
+      <Button type="submit" form={formId} variant="primary" disabled={!canSave} loading={busy}>
+        {t(isEdit ? 'save' : 'createGroup')}
+      </Button>
+    </div>}
+  >
+    <form id={formId} className="omx-bot-form" onSubmit={handleSubmit}>
+      <InputField
+        label={t('groupName')}
+        placeholder={t('groupNamePlaceholder')}
+        required={isEdit}
+        maxLength={60}
+        value={name}
+        disabled={busy}
+        onChange={event => setName(event.target.value)}
+      />
+
+      <div className="omx-bot-field">
+        <span className="omx-bot-field-label">{t('groupMembers')}</span>
+        <div className="omx-group-member-grid" role="group" aria-label={t('groupMembers')}>
+          {eligibleBots.map(bot => {
+            const checked = members.includes(bot.id)
+            return <label key={bot.id} className="omx-group-member-option" data-checked={checked || undefined}>
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={busy}
+                onChange={() => toggleMember(bot.id)}
+              />
+              <span className="omx-bot-row-name">{bot.name}</span>
+              {bot.role && <Badge size="sm" variant="neutral">{bot.role}</Badge>}
+            </label>
+          })}
+        </div>
+        <span className="omx-bot-caption">{t('groupMembersHint', { count: members.length })}</span>
+      </div>
+
+      <div className="omx-bot-form-grid">
+        <div className="omx-bot-field">
+          <label className="omx-bot-field-label" htmlFor={replyModeField}>{t('replyMode')}</label>
+          <DropdownSelect
+            id={replyModeField}
+            aria-label={t('replyMode')}
+            value={replyMode}
+            options={replyModeOptions}
+            onChange={setReplyMode}
+            disabled={busy}
+          />
+        </div>
+        <div className="omx-bot-field">
+          <label className="omx-bot-field-label" htmlFor={adminField}>{t('groupAdmin')}</label>
+          <DropdownSelect
+            id={adminField}
+            aria-label={t('groupAdmin')}
+            value={admin}
+            options={memberOptions}
+            onChange={setAdmin}
+            disabled={busy}
+          />
+        </div>
+        <div className="omx-bot-field">
+          <label className="omx-bot-field-label" htmlFor={permissionField}>{t('permission')}</label>
+          <DropdownSelect
+            id={permissionField}
+            aria-label={t('permission')}
+            value={permission}
+            options={permissionOptions}
+            onChange={setPermission}
+            disabled={busy}
+          />
+        </div>
+        <div className="omx-bot-field">
+          <label className="omx-bot-field-label" htmlFor={sectionField}>{t('section')}</label>
+          <DropdownSelect
+            id={sectionField}
+            aria-label={t('section')}
+            value={sectionId}
+            options={sectionOptions}
+            onChange={setSectionId}
+            disabled={busy}
+          />
+        </div>
+      </div>
+
+      {!isEdit && workspaces.length > 0 && <div className="omx-bot-field">
+        <label className="omx-bot-field-label" htmlFor={workspaceField}>{t('groupDir')}</label>
+        <DropdownSelect
+          id={workspaceField}
+          aria-label={t('groupDir')}
+          value={workspaceChoice}
+          options={workspaceOptions}
+          onChange={setWorkspaceChoice}
+          disabled={busy}
+        />
+      </div>}
+
+      {(isEdit || workspaceChoice === '__custom__') && <InputField
+        label={t('workDir')}
+        placeholder={t('workDirPlaceholder')}
+        value={workDir}
+        disabled={busy}
+        onChange={event => setWorkDir(event.target.value)}
+      />}
+
+      <div className="omx-bot-field">
+        <span className="omx-bot-field-label">{t('extraDirs')}</span>
+        {extraDirs.length > 0 && <div className="omx-bot-dir-list">
+          {extraDirs.map(dir => <div key={dir} className="omx-bot-dir-chip">
+            <span className="omx-bot-dir-path" title={dir}>{dir}</span>
+            <IconButton
+              size="xs"
+              variant="ghost"
+              aria-label={t('removeDir', { path: dir })}
+              disabled={busy}
+              onClick={() => setExtraDirs(extraDirs.filter(item => item !== dir))}
+            >
+              <IconCloseOutline16 size={12} />
+            </IconButton>
+          </div>)}
+        </div>}
+        <div className="omx-bot-dir-add">
+          <div className="omx-bot-dir-input">
+            <InputField
+              aria-label={t('extraDirs')}
+              placeholder={t('extraDirsPlaceholder')}
+              hint={t('extraDirsHint', { max: MAX_EXTRA_DIRS })}
+              value={extraDirInput}
+              disabled={busy || extraDirs.length >= MAX_EXTRA_DIRS}
+              onChange={event => setExtraDirInput(event.target.value)}
+            />
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || !extraDirInput.trim() || extraDirs.length >= MAX_EXTRA_DIRS}
+            onClick={addExtraDir}
+          >
+            {t('addDir')}
+          </Button>
+        </div>
+      </div>
+
+      <div className="omx-bot-field">
+        <label className="omx-bot-field-label" htmlFor={noticeField}>{t('groupNotice')}</label>
+        <textarea
+          id={noticeField}
+          value={notice}
+          maxLength={2000}
+          placeholder={t('groupNoticePlaceholder')}
+          disabled={busy}
+          onChange={event => setNotice(event.target.value)}
+        />
+      </div>
+
+      <CommandError t={t} code={error} dismiss={dismissError} />
+    </form>
+  </ModalDialog>
+}
+
+export function DeleteGroupConfirmModal({ open, room, deleteGroup, t, onClose, onDeleted }) {
+  const { busy, error, dismissError, submit } = useBotCommand(() => deleteGroup(room.id))
+  if (!room) return null
+  return <>
+    <ConfirmModal
+      open={open}
+      onClose={onClose}
+      title={t('deleteGroupTitle', { name: room.name })}
+      message={t('deleteGroupConfirm')}
+      confirmLabel={t('deleteGroup')}
+      cancelLabel={t('cancel')}
+      confirmVariant="danger"
+      confirmLoading={busy}
+      onConfirm={() => {
+        void submit(undefined, result => onDeleted?.(result))
+      }}
+    />
+    <CommandError t={t} code={error} dismiss={dismissError} />
+  </>
 }

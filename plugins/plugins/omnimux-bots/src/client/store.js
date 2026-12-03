@@ -1,8 +1,9 @@
-import { BOTS_APPROVAL, BOTS_CHANGED, BOTS_ROUTE } from '../protocol.js'
+import { BOTS_APPROVAL, BOTS_CHANGED, BOTS_ROOM_EVENT, BOTS_ROUTE } from '../protocol.js'
 
 const empty = Object.freeze([])
 const emptyObject = Object.freeze({})
 const ACTION_ROUTE_THRESHOLD_BYTES = 24 * 1024
+const ACTIVE_ROOM_STORAGE_KEY = 'omnimux:bots:activeRoomId'
 const ACTIVE_TASK_STATUSES = new Set(['running', 'waiting_work', 'waiting_approval'])
 const loading = {
   phase: 'loading',
@@ -10,6 +11,9 @@ const loading = {
   mainBotIds: empty,
   sections: empty,
   rooms: empty,
+  roomRows: empty,
+  roomSpeakers: emptyObject,
+  activeRoomId: undefined,
   privateArchives: empty,
   prefs: emptyObject,
   ownedSessionIds: empty,
@@ -38,25 +42,67 @@ function withSessionStorage(readStorage, action) {
 
 export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStorage = () => globalThis.sessionStorage }) {
   const listeners = new Set()
+  const roomEventListeners = new Set()
   const pending = new Map()
   const inFlightCatalogs = new Map()
+  const liveSpeakersByRoom = new Map()
   const lifetime = new AbortController()
-  let snapshot = loading
+  let activeRoomId = withSessionStorage(readStorage, storage => storage.getItem(ACTIVE_ROOM_STORAGE_KEY)) || undefined
+  let snapshot = { ...loading, activeRoomId }
   let currentRead
+
+  function snapshotRoomSpeakers() {
+    if (liveSpeakersByRoom.size === 0) return emptyObject
+    const out = {}
+    for (const [roomId, map] of liveSpeakersByRoom) {
+      if (map.size > 0) out[roomId] = [...map.values()]
+    }
+    return Object.keys(out).length > 0 ? out : emptyObject
+  }
+
+  function mergeRoomRowsSpeakers(rows) {
+    if (!Array.isArray(rows) || rows.length === 0) return empty
+    if (liveSpeakersByRoom.size === 0) return rows
+    return rows.map(row => {
+      const liveMap = liveSpeakersByRoom.get(row.id)
+      if (!liveMap) return row
+      const merged = new Map()
+      for (const s of row.activeSpeakers ?? []) {
+        if (s?.botId) merged.set(s.botId, s)
+      }
+      for (const [botId, entry] of liveMap) {
+        if (entry === null) merged.delete(botId)
+        else merged.set(botId, entry)
+      }
+      return { ...row, activeSpeakers: [...merged.values()] }
+    })
+  }
+
+  function persistActiveRoomId(roomId) {
+    activeRoomId = typeof roomId === 'string' && roomId.trim() !== '' ? roomId.trim() : undefined
+    withSessionStorage(readStorage, storage => {
+      if (activeRoomId) storage.setItem(ACTIVE_ROOM_STORAGE_KEY, activeRoomId)
+      else storage.removeItem(ACTIVE_ROOM_STORAGE_KEY)
+    })
+  }
 
   function publish(next) {
     snapshot = next
     for (const listener of listeners) listener()
   }
 
-  async function request(signal, input, targetRoute = route, bodyText) {
+  async function request(signal, input, targetRoute = route, bodyText, method) {
+    const resolvedMethod = method ?? (input === undefined ? 'GET' : 'POST')
+    const hasBody = input !== undefined && resolvedMethod !== 'GET' && resolvedMethod !== 'HEAD'
+    const needsMethod = resolvedMethod !== 'GET' || method !== undefined
     let response
     try {
       response = await fetcher(targetRoute, {
         signal, credentials: 'same-origin', redirect: 'error',
-        ...(input === undefined ? {} : {
-          method: 'POST', headers: { 'content-type': 'application/json' }, body: bodyText ?? JSON.stringify(input),
-        }),
+        ...(needsMethod ? { method: resolvedMethod } : {}),
+        ...(hasBody ? {
+          headers: { 'content-type': 'application/json' }, body: bodyText ?? JSON.stringify(input),
+        } : {}),
       })
     } catch (error) {
       if (signal.aborted) throw error
@@ -79,11 +125,16 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       if (!Array.isArray(next?.bots) || !Array.isArray(next.ownedSessionIds) || !Array.isArray(next.blockedSessionIds)) {
         throw failure('unavailable')
       }
+      const nextRooms = Array.isArray(next.rooms) ? next.rooms : empty
+      const nextRoomRows = mergeRoomRowsSpeakers(Array.isArray(next.roomRows) ? next.roomRows : empty)
       publish({
         ...next,
         mainBotIds: Array.isArray(next.mainBotIds) ? next.mainBotIds : empty,
         sections: Array.isArray(next.sections) ? next.sections : empty,
-        rooms: Array.isArray(next.rooms) ? next.rooms : empty,
+        rooms: nextRooms,
+        roomRows: nextRoomRows,
+        roomSpeakers: snapshotRoomSpeakers(),
+        activeRoomId,
         privateArchives: Array.isArray(next.privateArchives) ? next.privateArchives : empty,
         prefs: next.prefs && typeof next.prefs === 'object' ? next.prefs : emptyObject,
         readOnly: next.readOnly === true,
@@ -123,17 +174,99 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     return task
   }
 
-  async function postSubroute(subpath, body) {
+  async function mutateSubroute(subpath, body, method = 'POST') {
     try {
-      const { result } = await request(lifetime.signal, body ?? {}, `${route}/${subpath}`)
+      const { result } = await request(lifetime.signal, body, `${route}/${subpath}`, undefined, method)
       return result
     } finally {
       void refresh()
     }
   }
 
+  async function postSubroute(subpath, body) {
+    return mutateSubroute(subpath, body ?? {}, 'POST')
+  }
+
+  function handleRoomEvent(raw) {
+    const ev = raw?.payload ?? raw
+    if (!ev || typeof ev !== 'object') {
+      void refresh()
+      return
+    }
+    const roomId = ev.roomId
+    if (ev.type === 'room-row' && roomId && ev.row) {
+      const nextRows = (snapshot.roomRows ?? empty).map(r => (
+        r.id === roomId
+          ? { ...r, seq: Math.max(r.seq ?? 0, ev.row.seq ?? 0), lastRow: ev.row }
+          : r
+      ))
+      publish({ ...snapshot, roomRows: nextRows })
+    } else if ((ev.type === 'room-speaker' || ev.type === 'room-progress') && roomId && ev.botId) {
+      let map = liveSpeakersByRoom.get(roomId)
+      if (!map) {
+        map = new Map()
+        liveSpeakersByRoom.set(roomId, map)
+      }
+      if (ev.status === 'working') {
+        map.set(ev.botId, {
+          botId: ev.botId,
+          workId: ev.workId,
+          callId: ev.callId,
+          elapsedMs: ev.elapsedMs,
+          startedAt: ev.startedAt ?? Date.now(),
+        })
+      } else {
+        map.set(ev.botId, null)
+      }
+      publish({
+        ...snapshot,
+        roomRows: mergeRoomRowsSpeakers(snapshot.roomRows ?? empty),
+        roomSpeakers: snapshotRoomSpeakers(),
+      })
+    } else if (ev.type === 'room-stopped' && roomId) {
+      if (ev.all) {
+        const map = new Map()
+        const room = (snapshot.rooms ?? empty).find(r => r.id === roomId)
+        for (const id of room?.members ?? []) map.set(id, null)
+        liveSpeakersByRoom.set(roomId, map)
+      } else if (ev.botId) {
+        let map = liveSpeakersByRoom.get(roomId)
+        if (!map) {
+          map = new Map()
+          liveSpeakersByRoom.set(roomId, map)
+        }
+        map.set(ev.botId, null)
+      }
+      publish({
+        ...snapshot,
+        roomRows: mergeRoomRowsSpeakers(snapshot.roomRows ?? empty),
+        roomSpeakers: snapshotRoomSpeakers(),
+      })
+      void refresh()
+    } else if (ev.type === 'room-deleted' && roomId) {
+      liveSpeakersByRoom.delete(roomId)
+      if (activeRoomId === roomId) {
+        const fallback = (snapshot.rooms ?? empty).find(r => r.id !== roomId)?.id
+        persistActiveRoomId(fallback)
+        publish({ ...snapshot, activeRoomId })
+      }
+      void refresh()
+    } else if (
+      ev.type === 'room-call-settled'
+      || ev.type === 'room-created'
+      || ev.type === 'room-updated'
+      || ev.kind === 'tasks'
+      || ev.kind === 'todos'
+      || ev.kind === 'goal'
+    ) {
+      void refresh()
+    }
+    for (const listener of roomEventListeners) listener(ev)
+  }
+
   const unsubscribeChanges = events.subscribe(BOTS_CHANGED, refresh)
   const unsubscribeApprovals = events.subscribe(BOTS_APPROVAL, refresh)
+  const unsubscribeRoomEvents = events.subscribe(BOTS_ROOM_EVENT, handleRoomEvent)
   const unsubscribeReconnect = events.subscribe('omnimux:connected', refresh)
   void refresh()
 
@@ -142,9 +275,80 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
+    subscribeRoomEvents(listener) {
+      roomEventListeners.add(listener)
+      return () => roomEventListeners.delete(listener)
+    },
     getSnapshot: () => snapshot,
+    getActiveRoomId: () => activeRoomId,
+    setActiveRoomId(roomId) {
+      const nextId = typeof roomId === 'string' && roomId.trim() !== '' ? roomId.trim() : undefined
+      if (nextId === activeRoomId && snapshot.activeRoomId === activeRoomId) return
+      persistActiveRoomId(nextId)
+      publish({ ...snapshot, activeRoomId })
+    },
     refresh,
     readCatalogs,
+    async readRoomRows(roomId, { seq, beforeSeq, afterSeq, limit = 40, query } = {}) {
+      const params = new URLSearchParams()
+      if (seq !== undefined) params.set('seq', String(seq))
+      if (beforeSeq !== undefined) params.set('beforeSeq', String(beforeSeq))
+      if (afterSeq !== undefined) params.set('afterSeq', String(afterSeq))
+      if (limit !== undefined) params.set('limit', String(limit))
+      if (query !== undefined && String(query).trim() !== '') params.set('query', String(query))
+      const qs = params.toString()
+      const target = `${route}/groups/${encodeURIComponent(roomId)}/rows${qs ? `?${qs}` : ''}`
+      const { result } = await request(lifetime.signal, undefined, target)
+      return result
+    },
+    async createGroup(input) {
+      const created = await mutateSubroute('groups', input ?? {}, 'POST')
+      if (created?.id) {
+        persistActiveRoomId(created.id)
+      }
+      return created
+    },
+    updateGroup(roomId, patch) {
+      return mutateSubroute(`groups/${encodeURIComponent(roomId)}`, patch ?? {}, 'PATCH')
+    },
+    async deleteGroup(roomId) {
+      const res = await mutateSubroute(`groups/${encodeURIComponent(roomId)}`, undefined, 'DELETE')
+      if (activeRoomId === roomId) {
+        const fallback = (snapshot.rooms ?? empty).find(r => r.id !== roomId)?.id
+        persistActiveRoomId(fallback)
+        publish({ ...snapshot, activeRoomId })
+      }
+      return res
+    },
+    postGroupMessage(roomId, { text, to, intent = 'chat' } = {}) {
+      return mutateSubroute(`groups/${encodeURIComponent(roomId)}/post`, {
+        text,
+        ...(to !== undefined ? { to } : {}),
+        intent,
+      }, 'POST')
+    },
+    stopGroup(roomId, { botId, reason } = {}) {
+      return mutateSubroute(`groups/${encodeURIComponent(roomId)}/stop`, {
+        ...(botId !== undefined ? { botId } : {}),
+        ...(reason !== undefined ? { reason } : {}),
+      }, 'POST')
+    },
+    applyGroupTask(roomId, payload) {
+      return mutateSubroute(`groups/${encodeURIComponent(roomId)}/tasks`, payload ?? {}, 'POST')
+    },
+    updateGroupTask(roomId, taskId, payload) {
+      return mutateSubroute(
+        `groups/${encodeURIComponent(roomId)}/tasks/${encodeURIComponent(taskId)}`,
+        payload ?? {},
+        'PATCH',
+      )
+    },
+    applyGroupTodo(roomId, payload) {
+      return mutateSubroute(`groups/${encodeURIComponent(roomId)}/todos`, payload ?? {}, 'POST')
+    },
+    applyGroupGoal(roomId, payload) {
+      return mutateSubroute(`groups/${encodeURIComponent(roomId)}/goal`, payload ?? {}, 'POST')
+    },
     sendTask(taskId, { text, steer = true } = {}) {
       return postSubroute(`tasks/${encodeURIComponent(taskId)}/send`, { text, steer })
     },
@@ -209,9 +413,12 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       lifetime.abort()
       currentRead?.abort()
       inFlightCatalogs.clear()
+      liveSpeakersByRoom.clear()
       unsubscribeChanges()
       unsubscribeApprovals()
+      unsubscribeRoomEvents()
       unsubscribeReconnect()
+      roomEventListeners.clear()
       listeners.clear()
     },
   }
@@ -281,6 +488,39 @@ export function approvalsForChat(snapshot, sessionId, botId, task) {
     return list.filter(a => a.sessionId === sessionId || a.taskId === task.id)
   }
   return list.filter(a => a.sessionId === sessionId || a.botId === botId)
+}
+
+export function approvalsForRoom(snapshot, roomId) {
+  if (!roomId) return empty
+  const list = Array.isArray(snapshot?.approvals) ? snapshot.approvals : empty
+  return list.filter(a => a.roomId === roomId)
+}
+
+export function pausedWorksForRoom(snapshot, roomId) {
+  if (!roomId) return empty
+  const list = Array.isArray(snapshot?.pausedWorks) ? snapshot.pausedWorks : empty
+  return list.filter(w => w.roomId === roomId)
+}
+
+export function activeSpeakersForRoom(snapshot, roomId, liveMap) {
+  if (!roomId) return empty
+  const row = Array.isArray(snapshot?.roomRows) ? snapshot.roomRows.find(r => r.id === roomId) : undefined
+  const fromRow = Array.isArray(row?.activeSpeakers) ? row.activeSpeakers : empty
+  const fromSnapshot = Array.isArray(snapshot?.roomSpeakers?.[roomId]) ? snapshot.roomSpeakers[roomId] : empty
+  const merged = new Map()
+  for (const s of fromRow) {
+    if (s?.botId) merged.set(s.botId, s)
+  }
+  for (const s of fromSnapshot) {
+    if (s?.botId) merged.set(s.botId, s)
+  }
+  if (liveMap instanceof Map) {
+    for (const [botId, entry] of liveMap) {
+      if (entry === null) merged.delete(botId)
+      else if (entry?.botId) merged.set(botId, entry)
+    }
+  }
+  return merged.size > 0 ? [...merged.values()] : empty
 }
 
 export function resolveApprovalReason(approval, locale) {

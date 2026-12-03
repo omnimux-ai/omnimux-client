@@ -37,7 +37,11 @@
           "paths": [
             "src/vendor/threads.js",
             "src/vendor/coordination-db.js",
-            "src/vendor/handoff-budget.js"
+            "src/vendor/handoff-budget.js",
+            "src/vendor/mentions.js",
+            "src/vendor/room-message.js",
+            "src/vendor/group-replies.js",
+            "src/vendor/goals-reducer.js"
           ]
         }
       ]

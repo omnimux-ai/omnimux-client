@@ -1,0 +1,728 @@
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Badge, Button, EmptyState, IconButton } from 'dsh-ui-kit'
+import {
+  IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
+  IconSlidersTwoOutlineRegular, IconStopFillRegular, IconUsersOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives'
+import { mentionSpans, speakerOf } from '../vendor/mentions.js'
+import { errorKey } from './commands.jsx'
+import { GroupDrawer } from './GroupDrawer.jsx'
+import { MentionInput } from './MentionInput.jsx'
+import {
+  activeSpeakersForRoom,
+  approvalsForRoom,
+  pausedWorksForRoom,
+  resolveApprovalReason,
+} from './store.js'
+import { pauseReasonLabelKey } from './TaskHeaderBar.jsx'
+
+const EMPTY_SUB = () => () => {}
+
+function useResolvedSnapshot(useBots, botsClient) {
+  const subscribed = useSyncExternalStore(
+    botsClient?.subscribe ?? EMPTY_SUB,
+    botsClient?.getSnapshot ?? (() => undefined),
+  )
+  return typeof useBots === 'function' ? useBots(s => s) : subscribed
+}
+
+function mergeRows(existing = [], incoming = []) {
+  const byKey = new Map()
+  let fallbackIndex = 0
+  for (const row of existing) {
+    if (!row) continue
+    const key = Number.isInteger(row.seq) ? `seq:${row.seq}` : `raw:${fallbackIndex++}`
+    byKey.set(key, row)
+  }
+  for (const row of incoming) {
+    if (!row) continue
+    const key = Number.isInteger(row.seq) ? `seq:${row.seq}` : `raw:${fallbackIndex++}`
+    byKey.set(key, row)
+  }
+  return [...byKey.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+}
+
+function formatTime(ts) {
+  if (!Number.isFinite(ts) || ts <= 0) return ''
+  try {
+    return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return ''
+  }
+}
+
+function isSafeLinkUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false
+  const trimmed = rawUrl.trim()
+  return /^https?:\/\/\S+$/i.test(trimmed)
+}
+
+function renderTextWithMentions(text, members, keyPrefix) {
+  const value = String(text ?? '')
+  if (!value) return null
+  const spans = mentionSpans(value, members)
+  if (spans.length === 0) return value
+  const nodes = []
+  let cursor = 0
+  for (let i = 0; i < spans.length; i += 1) {
+    const span = spans[i]
+    if (span.start > cursor) {
+      nodes.push(<Fragment key={`${keyPrefix}-t-${i}`}>{value.slice(cursor, span.start)}</Fragment>)
+    }
+    nodes.push(
+      <mark key={`${keyPrefix}-m-${i}`} className="omx-room-mention">
+        {value.slice(span.start, span.end)}
+      </mark>,
+    )
+    cursor = span.end
+  }
+  if (cursor < value.length) {
+    nodes.push(<Fragment key={`${keyPrefix}-tail`}>{value.slice(cursor)}</Fragment>)
+  }
+  return nodes
+}
+
+const INLINE_TOKEN_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\(([^)\s]+)\))/g
+
+function renderInlineMarkdown(text, members, keyPrefix) {
+  const source = String(text ?? '')
+  if (!source) return null
+  const out = []
+  let lastIndex = 0
+  let tokenIdx = 0
+  INLINE_TOKEN_RE.lastIndex = 0
+  let match
+  while ((match = INLINE_TOKEN_RE.exec(source)) !== null) {
+    if (match.index > lastIndex) {
+      out.push(
+        <Fragment key={`${keyPrefix}-p-${tokenIdx}`}>
+          {renderTextWithMentions(source.slice(lastIndex, match.index), members, `${keyPrefix}-pm-${tokenIdx}`)}
+        </Fragment>,
+      )
+    }
+    const token = match[0]
+    if (token.startsWith('`') && token.endsWith('`')) {
+      out.push(<code key={`${keyPrefix}-c-${tokenIdx}`} className="omx-room-inline-code">{token.slice(1, -1)}</code>)
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      out.push(
+        <strong key={`${keyPrefix}-b-${tokenIdx}`}>
+          {renderTextWithMentions(token.slice(2, -2), members, `${keyPrefix}-bm-${tokenIdx}`)}
+        </strong>,
+      )
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      out.push(
+        <em key={`${keyPrefix}-i-${tokenIdx}`}>
+          {renderTextWithMentions(token.slice(1, -1), members, `${keyPrefix}-im-${tokenIdx}`)}
+        </em>,
+      )
+    } else if (token.startsWith('[')) {
+      const split = token.indexOf('](')
+      const label = split > 1 ? token.slice(1, split) : token
+      const href = match[2] ?? ''
+      if (isSafeLinkUrl(href)) {
+        out.push(
+          <a key={`${keyPrefix}-a-${tokenIdx}`} href={href} target="_blank" rel="noopener noreferrer" className="omx-room-link">
+            {label}
+          </a>,
+        )
+      } else {
+        out.push(<Fragment key={`${keyPrefix}-u-${tokenIdx}`}>{token}</Fragment>)
+      }
+    }
+    lastIndex = match.index + token.length
+    tokenIdx += 1
+  }
+  if (lastIndex < source.length) {
+    out.push(
+      <Fragment key={`${keyPrefix}-rest`}>
+        {renderTextWithMentions(source.slice(lastIndex), members, `${keyPrefix}-rm`)}
+      </Fragment>,
+    )
+  }
+  return out
+}
+
+export function renderSafeMarkdown(text, members = []) {
+  const source = String(text ?? '')
+  if (!source) return null
+  const lines = source.split(/\r?\n/)
+  const blocks = []
+  let i = 0
+  let keyCounter = 0
+
+  while (i < lines.length) {
+    const line = lines[i]
+    if (line.trimStart().startsWith('```')) {
+      const codeLines = []
+      i += 1
+      while (i < lines.length && !lines[i].trimStart().startsWith('```')) {
+        codeLines.push(lines[i])
+        i += 1
+      }
+      if (i < lines.length) i += 1
+      blocks.push(
+        <pre key={`blk-${keyCounter++}`} className="omx-room-code">
+          <code>{codeLines.join('\n')}</code>
+        </pre>,
+      )
+      continue
+    }
+
+    if (line.trim() === '') {
+      i += 1
+      continue
+    }
+
+    const heading = /^(#{1,3})\s+(.+)$/.exec(line.trim())
+    if (heading) {
+      const level = heading[1].length
+      const content = renderInlineMarkdown(heading[2], members, `h-${keyCounter}`)
+      if (level === 1) blocks.push(<h3 key={`blk-${keyCounter++}`} className="omx-room-md-h">{content}</h3>)
+      else if (level === 2) blocks.push(<h4 key={`blk-${keyCounter++}`} className="omx-room-md-h">{content}</h4>)
+      else blocks.push(<h5 key={`blk-${keyCounter++}`} className="omx-room-md-h">{content}</h5>)
+      i += 1
+      continue
+    }
+
+    if (line.trimStart().startsWith('> ')) {
+      const quoteLines = []
+      while (i < lines.length && lines[i].trimStart().startsWith('> ')) {
+        quoteLines.push(lines[i].trimStart().slice(2))
+        i += 1
+      }
+      blocks.push(
+        <blockquote key={`blk-${keyCounter++}`} className="omx-room-quote">
+          {renderInlineMarkdown(quoteLines.join(' '), members, `q-${keyCounter}`)}
+        </blockquote>,
+      )
+      continue
+    }
+
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items = []
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-*]\s+/, ''))
+        i += 1
+      }
+      blocks.push(
+        <ul key={`blk-${keyCounter++}`} className="omx-room-md-list">
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item, members, `ul-${keyCounter}-${idx}`)}</li>
+          ))}
+        </ul>,
+      )
+      continue
+    }
+
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items = []
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''))
+        i += 1
+      }
+      blocks.push(
+        <ol key={`blk-${keyCounter++}`} className="omx-room-md-list">
+          {items.map((item, idx) => (
+            <li key={idx}>{renderInlineMarkdown(item, members, `ol-${keyCounter}-${idx}`)}</li>
+          ))}
+        </ol>,
+      )
+      continue
+    }
+
+    const paraLines = []
+    while (
+      i < lines.length
+      && lines[i].trim() !== ''
+      && !lines[i].trimStart().startsWith('```')
+      && !lines[i].trimStart().startsWith('> ')
+      && !/^(#{1,3})\s+/.test(lines[i].trim())
+      && !/^\s*(?:[-*]|\d+\.)\s+/.test(lines[i])
+    ) {
+      paraLines.push(lines[i])
+      i += 1
+    }
+    blocks.push(
+      <p key={`blk-${keyCounter++}`} className="omx-room-md-p">
+        {paraLines.map((pl, idx) => (
+          <Fragment key={idx}>
+            {idx > 0 && <br />}
+            {renderInlineMarkdown(pl, members, `p-${keyCounter}-${idx}`)}
+          </Fragment>
+        ))}
+      </p>,
+    )
+  }
+
+  return blocks
+}
+
+export function GroupChatView({
+  t,
+  useBots,
+  hooks,
+  botsClient: botsClientProp,
+  readCatalogs,
+  closeRoom,
+}) {
+  const botsClient = botsClientProp ?? hooks?.bots
+  const snapshot = useResolvedSnapshot(useBots, botsClient)
+  const bots = snapshot?.bots ?? []
+  const rooms = snapshot?.rooms ?? []
+  const sections = snapshot?.sections ?? []
+  const readOnly = snapshot?.readOnly === true
+  const activeRoomId = snapshot?.activeRoomId ?? botsClient?.getActiveRoomId?.()
+
+  const room = useMemo(() => {
+    if (activeRoomId) return rooms.find(r => r.id === activeRoomId)
+    return rooms[0]
+  }, [rooms, activeRoomId])
+
+  const [rows, setRows] = useState([])
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingRows, setLoadingRows] = useState(false)
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [busyKey, setBusyKey] = useState()
+  const [actionError, setActionError] = useState()
+  const [drawerOpen, setDrawerOpen] = useState(() => !(
+    typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 960
+  ))
+  const [drawerTab, setDrawerTab] = useState('settings')
+  const [noticeExpanded, setNoticeExpanded] = useState(false)
+
+  const scrollRef = useRef(null)
+  const mountedRef = useRef(true)
+  const roomIdRef = useRef(room?.id)
+  const inFlightRef = useRef(null)
+  const sendingRef = useRef(false)
+  const sendTokenRef = useRef(0)
+  const loadEarlierTokenRef = useRef(0)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+
+  useEffect(() => {
+    const targetRoomId = room?.id
+    roomIdRef.current = targetRoomId
+    sendTokenRef.current += 1
+    loadEarlierTokenRef.current += 1
+    sendingRef.current = false
+    setSending(false)
+    setLoadingEarlier(false)
+    setActionError(undefined)
+    setBusyKey(undefined)
+    setNoticeExpanded(false)
+    if (!targetRoomId) {
+      setRows([])
+      setHasMore(false)
+      setLoadingRows(false)
+      return undefined
+    }
+
+    const fallbackRows = Array.isArray(room?.log) ? room.log : []
+    setRows(fallbackRows)
+    setHasMore(false)
+
+    if (typeof botsClient?.readRoomRows !== 'function') return undefined
+
+    let cancelled = false
+    setLoadingRows(true)
+    botsClient.readRoomRows(targetRoomId, { limit: 40 }).then(page => {
+      if (cancelled || roomIdRef.current !== targetRoomId) return
+      if (Array.isArray(page?.rows)) {
+        setRows(prev => mergeRows(page.rows, prev))
+      }
+      setHasMore(Boolean(page?.hasMore))
+    }).catch(cause => {
+      if (!cancelled && roomIdRef.current === targetRoomId) {
+        setActionError(cause?.code ?? 'unavailable')
+      }
+    }).finally(() => {
+      if (!cancelled && roomIdRef.current === targetRoomId) {
+        setLoadingRows(false)
+      }
+    })
+
+    return () => { cancelled = true }
+  }, [room?.id, botsClient])
+
+  useEffect(() => {
+    if (!room?.id || typeof botsClient?.subscribeRoomEvents !== 'function') return undefined
+    const targetRoomId = room.id
+    return botsClient.subscribeRoomEvents(ev => {
+      if (!ev || ev.roomId !== targetRoomId) return
+      if (ev.type === 'room-row' && ev.row) {
+        setRows(prev => mergeRows(prev, [ev.row]))
+      }
+    })
+  }, [room?.id, botsClient])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+    if (nearBottom) el.scrollTop = el.scrollHeight
+  }, [rows.length])
+
+  const botById = useMemo(() => new Map(bots.map(b => [b.id, b])), [bots])
+  const memberBots = useMemo(
+    () => (room?.members ?? []).map(id => botById.get(id)).filter(Boolean),
+    [room?.members, botById],
+  )
+
+  if (!room) {
+    return <div className="omx-room-stage" data-panel-id="omnimux-bots:room">
+      <div className="omx-room-empty-guard">
+        <EmptyState
+          icon={<IconUsersOutlineRegular size={24} />}
+          title={t('groupMissingTitle')}
+          description={t('groupMissingDesc')}
+          action={typeof closeRoom === 'function' ? <Button size="sm" variant="primary" onClick={closeRoom}>
+            {t('backToChat')}
+          </Button> : undefined}
+        />
+      </div>
+    </div>
+  }
+
+  const activeSpeakers = activeSpeakersForRoom(snapshot, room.id)
+  const activeSpeakerIds = new Set(activeSpeakers.map(s => s.botId))
+  const roomApprovals = approvalsForRoom(snapshot, room.id)
+  const roomPaused = pausedWorksForRoom(snapshot, room.id)
+  const activeLang = typeof document !== 'undefined' ? document.documentElement?.lang : ''
+  const goal = room.goal
+
+  async function runGuarded(key, fn) {
+    if (inFlightRef.current !== null || busyKey !== undefined || readOnly) return
+    const targetRoomId = room.id
+    const token = {}
+    inFlightRef.current = token
+    setBusyKey(key)
+    setActionError(undefined)
+    try {
+      return await fn()
+    } catch (cause) {
+      if (mountedRef.current && roomIdRef.current === targetRoomId) {
+        setActionError(cause?.code ?? 'internal')
+      }
+      return undefined
+    } finally {
+      if (inFlightRef.current === token) inFlightRef.current = null
+      if (mountedRef.current && roomIdRef.current === targetRoomId) {
+        setBusyKey(undefined)
+      }
+    }
+  }
+
+  async function handleLoadEarlier() {
+    if (!botsClient?.readRoomRows || loadingEarlier || rows.length === 0) return
+    const firstSeq = rows[0]?.seq
+    if (!Number.isInteger(firstSeq)) return
+    const targetRoomId = room.id
+    const token = ++loadEarlierTokenRef.current
+    setLoadingEarlier(true)
+    setActionError(undefined)
+    try {
+      const page = await botsClient.readRoomRows(targetRoomId, { beforeSeq: firstSeq, limit: 40 })
+      if (!mountedRef.current || roomIdRef.current !== targetRoomId || loadEarlierTokenRef.current !== token) return
+      if (Array.isArray(page?.rows)) {
+        setRows(prev => mergeRows(page.rows, prev))
+      }
+      setHasMore(Boolean(page?.hasMore))
+    } catch (cause) {
+      if (mountedRef.current && roomIdRef.current === targetRoomId && loadEarlierTokenRef.current === token) {
+        setActionError(cause?.code ?? 'unavailable')
+      }
+    } finally {
+      if (mountedRef.current && roomIdRef.current === targetRoomId && loadEarlierTokenRef.current === token) {
+        setLoadingEarlier(false)
+      }
+    }
+  }
+
+  async function handleSend() {
+    if (readOnly || sending || sendingRef.current || !botsClient?.postGroupMessage) return
+    const text = draft.trim()
+    if (!text) return
+    const targetRoomId = room.id
+    const token = ++sendTokenRef.current
+    sendingRef.current = true
+    setSending(true)
+    setActionError(undefined)
+    setDraft('')
+    try {
+      const res = await botsClient.postGroupMessage(targetRoomId, { text, intent: 'chat' })
+      if (mountedRef.current && roomIdRef.current === targetRoomId && sendTokenRef.current === token && res?.row) {
+        setRows(prev => mergeRows(prev, [res.row]))
+      }
+    } catch (cause) {
+      if (mountedRef.current && roomIdRef.current === targetRoomId && sendTokenRef.current === token) {
+        setDraft(text)
+        setActionError(cause?.code ?? 'internal')
+      }
+    } finally {
+      if (sendTokenRef.current === token) {
+        sendingRef.current = false
+        if (mountedRef.current && roomIdRef.current === targetRoomId) {
+          setSending(false)
+        }
+      }
+    }
+  }
+
+  function handleOpenGoal() {
+    setDrawerOpen(true)
+    setDrawerTab('settings')
+  }
+
+  return <div className="omx-room-stage" data-panel-id="omnimux-bots:room">
+    <div className="omx-room-main">
+      <header className="omx-room-header">
+        <div className="omx-room-header-top">
+          <div className="omx-room-title-group">
+            <h1 className="omx-room-title">{room.name}</h1>
+            <Badge size="sm" variant="neutral">{t('memberCount', { count: memberBots.length || (room.members?.length ?? 0) })}</Badge>
+            <Badge size="sm" variant="default">
+              {room.mode === 'admin' ? t('replyModeAdmin') : t('replyModeEveryone')}
+            </Badge>
+            {goal && <Button
+              size="xs"
+              variant="outline"
+              className="omx-room-goal-pill"
+              onClick={handleOpenGoal}
+            >
+              <span className="omx-room-goal-pill-title">{`${t('goalLabel')} ${goal.title || ''}`.trim()}</span>
+              {goal.stages?.length > 0 && (
+                <Badge size="sm" variant="brand">
+                  {`${Math.min(Math.max((Number.isFinite(goal.current) ? goal.current : 0) + 1, 1), goal.stages.length)}/${goal.stages.length}`}
+                </Badge>
+              )}
+            </Button>}
+          </div>
+          <div className="omx-room-header-actions">
+            {activeSpeakers.length > 0 && <Button
+              size="xs"
+              variant="danger"
+              leadingIcon={<IconStopFillRegular size={11} />}
+              disabled={readOnly || busyKey !== undefined}
+              loading={busyKey === 'stop:all'}
+              onClick={() => void runGuarded('stop:all', () => botsClient.stopGroup(room.id, {}))}
+            >
+              {t('stopAll')}
+            </Button>}
+            <IconButton
+              size="sm"
+              variant="ghost"
+              aria-label={t(drawerOpen ? 'closeGroupDrawer' : 'openGroupDrawer')}
+              title={t(drawerOpen ? 'closeGroupDrawer' : 'openGroupDrawer')}
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen(prev => !prev)}
+            >
+              <IconSlidersTwoOutlineRegular size={16} />
+            </IconButton>
+          </div>
+        </div>
+
+        {room.notice && <div className="omx-room-notice-bar">
+          <Button
+            size="xs"
+            variant="ghost"
+            leadingIcon={noticeExpanded ? <IconChevronDownOutlineRegular size={12} /> : <IconChevronRightOutlineRegular size={12} />}
+            aria-expanded={noticeExpanded}
+            onClick={() => setNoticeExpanded(prev => !prev)}
+          >
+            {t('groupNotice')}
+          </Button>
+          <p className="omx-room-notice-text" data-expanded={noticeExpanded || undefined}>{room.notice}</p>
+        </div>}
+
+        <div className="omx-room-strip">
+          {memberBots.map(member => {
+            const isBusy = activeSpeakerIds.has(member.id)
+            const hasApproval = roomApprovals.some(a => a.botId === member.id)
+            const isAdmin = room.admin === member.id
+            return <div key={member.id} className="omx-room-member-chip" data-busy={isBusy || undefined}>
+              <span className="omx-room-member-dot" data-color={member.color || 'green'} aria-hidden="true" />
+              <span className="omx-room-member-name">{member.name}</span>
+              {isAdmin && <Badge size="sm" variant="brand">{t('groupAdminBadge')}</Badge>}
+              {hasApproval && <Badge size="sm" variant="warning">{t('waitingApproval')}</Badge>}
+              {isBusy && <>
+                <Badge size="sm" variant="info">{t('workingBadge')}</Badge>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-label={t('stopMemberAria', { name: member.name })}
+                  disabled={readOnly || busyKey !== undefined}
+                  loading={busyKey === `stop:${member.id}`}
+                  onClick={() => void runGuarded(`stop:${member.id}`, () => botsClient.stopGroup(room.id, { botId: member.id }))}
+                >
+                  {t('stopMember')}
+                </Button>
+              </>}
+            </div>
+          })}
+        </div>
+      </header>
+
+      {(roomApprovals.length > 0 || roomPaused.length > 0 || actionError) && <div className="omx-room-alerts">
+        {actionError && <p className="omx-task-error" role="alert">{t(errorKey(actionError))}</p>}
+
+        {roomApprovals.map(entry => (
+          <div key={entry.id} className="omx-approval-card">
+            <div className="omx-task-meta">
+              <Badge size="sm" variant="warning">{t('pendingApprovals')}</Badge>
+              {entry.botId && <span className="omx-task-name">{botById.get(entry.botId)?.name ?? entry.botId}</span>}
+              {entry.toolName && <Badge size="sm" variant="neutral">{entry.toolName}</Badge>}
+            </div>
+            <p className="omx-task-desc">{resolveApprovalReason(entry, activeLang)}</p>
+            <div className="omx-task-actions">
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={readOnly || entry.answerable === false || busyKey !== undefined}
+                loading={busyKey === `approve:${entry.id}`}
+                onClick={() => void runGuarded(`approve:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'allowed-once'))}
+              >
+                {t('allowOnce')}
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={readOnly || entry.answerable === false || busyKey !== undefined}
+                loading={busyKey === `reject:${entry.id}`}
+                onClick={() => void runGuarded(`reject:${entry.id}`, () => botsClient.resolveApproval(entry.id, 'rejected'))}
+              >
+                {t('reject')}
+              </Button>
+            </div>
+          </div>
+        ))}
+
+        {roomPaused.map(work => (
+          <div key={work.id} className="omx-pause-card">
+            <div className="omx-task-meta">
+              <Badge size="sm" variant="warning">{`#${work.ref ?? work.id}`}</Badge>
+              <span className="omx-task-name">
+                {[work.fromName ?? botById.get(work.from)?.name ?? work.from, work.toName ?? botById.get(work.to)?.name ?? work.to].filter(Boolean).join(' -> ')}
+              </span>
+            </div>
+            <p className="omx-task-desc">{t(pauseReasonLabelKey(work.reason))}</p>
+            {(work.question || work.goal) && <p className="omx-task-sub">{work.question || work.goal}</p>}
+            <div className="omx-task-actions">
+              <Button
+                size="xs"
+                variant="primary"
+                disabled={readOnly || busyKey !== undefined}
+                loading={busyKey === `resume:${work.id}`}
+                onClick={() => void runGuarded(`resume:${work.id}`, () => botsClient.resumeWork(work.id, { resumeChain: true }))}
+              >
+                {t('resumeWork')}
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={readOnly || busyKey !== undefined}
+                loading={busyKey === `cancel:${work.id}`}
+                onClick={() => void runGuarded(`cancel:${work.id}`, () => botsClient.cancelWork(work.id, {}))}
+              >
+                {t('cancelWork')}
+              </Button>
+            </div>
+          </div>
+        ))}
+      </div>}
+
+      <div ref={scrollRef} className="omx-room-scroll">
+        {hasMore && <div className="omx-room-load-more">
+          <Button size="xs" variant="ghost" loading={loadingEarlier} onClick={handleLoadEarlier}>
+            {t('loadEarlierMessages')}
+          </Button>
+        </div>}
+
+        {loadingRows && rows.length === 0 && (
+          <p className="omx-bot-caption" role="status">{t('groupLoadingMessages')}</p>
+        )}
+
+        {!loadingRows && rows.length === 0 && (
+          <EmptyState compact title={t('groupEmptyMessages')} />
+        )}
+
+        {rows.length > 0 && <ol className="omx-room-messages">
+          {rows.map((row, idx) => {
+            const isUser = row.from === 'user'
+            const isSystem = row.from === 'system' || row.kind === 'notice'
+            const memberObj = !isUser && !isSystem ? botById.get(row.from) : undefined
+            const senderLabel = isUser
+              ? t('userSender')
+              : (isSystem
+                  ? (row.fromName || t('systemSender'))
+                  : speakerOf({ who: row.fromName ?? memberObj?.name ?? row.from, botId: row.from }))
+            const mentions = mentionSpans(row.text ?? '', memberBots)
+            const isZeroEcho = !isUser && !isSystem && row.route?.kind === 'visible' && mentions.length > 0
+            const isPassed = Boolean(row.passed || row.kind === 'passed')
+            const isStopped = row.kind === 'stopped'
+            const isFailed = row.kind === 'failed' || Boolean(row.error)
+            const timeStr = formatTime(row.ts)
+
+            return <li
+              key={row.seq ?? `row-${idx}`}
+              className="omx-room-msg"
+              data-role={isUser ? 'user' : (isSystem ? 'system' : 'bot')}
+              data-seq={row.seq}
+            >
+              <div className="omx-room-msg-head">
+                {memberObj && <span className="omx-room-member-dot" data-color={memberObj.color || 'green'} aria-hidden="true" />}
+                <strong className="omx-room-msg-author">{senderLabel}</strong>
+                {timeStr && <time className="omx-room-msg-time">{timeStr}</time>}
+                {isZeroEcho && <Badge size="sm" variant="neutral" className="omx-room-zero-echo">{t('zeroEchoBadge')}</Badge>}
+                {row.lateReply && <Badge size="sm" variant="info">{t('lateReplyBadge')}</Badge>}
+                {isPassed && <Badge size="sm" variant="neutral">{t('passedBadge')}</Badge>}
+                {isStopped && <Badge size="sm" variant="warning">{t('stopped')}</Badge>}
+                {isFailed && <Badge size="sm" variant="error">{t('failed')}</Badge>}
+                {isSystem && row.reason === 'goal' && <Badge size="sm" variant="brand">{t('goalLabel')}</Badge>}
+              </div>
+              <div className="omx-room-msg-body">
+                {renderSafeMarkdown(row.text ?? '', memberBots)}
+              </div>
+            </li>
+          })}
+        </ol>}
+      </div>
+
+      <MentionInput
+        value={draft}
+        onChange={setDraft}
+        onSend={handleSend}
+        members={memberBots}
+        recipientName={room.name}
+        disabled={readOnly}
+        sending={sending}
+        readOnly={readOnly}
+        placeholder={t('groupInputPlaceholder')}
+        t={t}
+      />
+    </div>
+
+    <GroupDrawer
+      open={drawerOpen}
+      activeTab={drawerTab}
+      onTabChange={setDrawerTab}
+      onClose={() => setDrawerOpen(false)}
+      room={room}
+      bots={bots}
+      sections={sections}
+      readOnly={readOnly}
+      botsClient={botsClient}
+      readCatalogs={readCatalogs}
+      t={t}
+      onRoomDeleted={() => {
+        const remaining = rooms.filter(r => r.id !== room.id)
+        if (remaining.length === 0) closeRoom?.()
+      }}
+    />
+  </div>
+}

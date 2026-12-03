@@ -1,0 +1,1165 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import * as esbuild from 'esbuild'
+import { JSDOM } from 'jsdom'
+import { BOTS_ROOM_EVENT } from '../protocol.js'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const repoRoot = join(here, '../../../..')
+const require = createRequire(import.meta.url)
+
+async function compileM3ClientUiBundle() {
+  const katexCssStub = {
+    name: 'katex-css-stub',
+    setup(build) {
+      build.onResolve({ filter: /katex.*\.css$/ }, args => ({ path: args.path, namespace: 'katex-stub' }))
+      build.onLoad({ filter: /.*/, namespace: 'katex-stub' }, () => ({ contents: '', loader: 'js' }))
+    },
+  }
+  const result = await esbuild.build({
+    absWorkingDir: here,
+    stdin: {
+      contents: `
+        export { apply as applyPlugin } from './index.js'
+        export { createBotClient } from './store.js'
+        export { BotTree } from './tree.jsx'
+        export { GroupChatView } from './GroupChatView.jsx'
+        export { GroupDrawer } from './GroupDrawer.jsx'
+        export { MentionInput } from './MentionInput.jsx'
+        export { GroupFormModal, DeleteGroupConfirmModal } from './commands.jsx'
+        export { zh, en } from './locales.js'
+      `,
+      resolveDir: here,
+      loader: 'js',
+    },
+    bundle: true,
+    write: false,
+    format: 'cjs',
+    platform: 'browser',
+    jsx: 'automatic',
+    loader: { '.css': 'text', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
+    plugins: [katexCssStub],
+    external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
+    nodePaths: [join(repoRoot, 'node_modules'), join(here, '../../node_modules')],
+    logLevel: 'silent',
+  })
+  return result.outputFiles[0].text
+}
+
+const BUNDLE_CODE = await compileM3ClientUiBundle()
+
+function mountM3Harness(t, {
+  initialSnapshot,
+  ledgerPages = {},
+  viewportWidth = 1280,
+  routeHandler,
+} = {}) {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+    url: 'http://127.0.0.1/',
+    pretendToBeVisual: true,
+  })
+  const prevGlobals = new Map()
+  const setGlobal = (key, val) => {
+    prevGlobals.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
+    Object.defineProperty(globalThis, key, { value: val, configurable: true, writable: true })
+  }
+
+  dom.window.innerWidth = viewportWidth
+  dom.window.innerHeight = 900
+  dom.window.matchMedia = () => ({
+    matches: false,
+    media: '',
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+  })
+  dom.window.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  const rafTimers = new Set()
+  dom.window.requestAnimationFrame = cb => {
+    const id = setTimeout(() => {
+      rafTimers.delete(id)
+      cb(Date.now())
+    }, 0)
+    rafTimers.add(id)
+    return id
+  }
+  dom.window.cancelAnimationFrame = id => {
+    clearTimeout(id)
+    rafTimers.delete(id)
+  }
+
+  setGlobal('window', dom.window)
+  setGlobal('document', dom.window.document)
+  setGlobal('Node', dom.window.Node)
+  setGlobal('Element', dom.window.Element)
+  setGlobal('HTMLElement', dom.window.HTMLElement)
+  setGlobal('HTMLInputElement', dom.window.HTMLInputElement)
+  setGlobal('HTMLTextAreaElement', dom.window.HTMLTextAreaElement)
+  setGlobal('HTMLButtonElement', dom.window.HTMLButtonElement)
+  setGlobal('KeyboardEvent', dom.window.KeyboardEvent)
+  setGlobal('MouseEvent', dom.window.MouseEvent)
+  setGlobal('Event', dom.window.Event)
+  setGlobal('MutationObserver', dom.window.MutationObserver)
+  setGlobal('ResizeObserver', dom.window.ResizeObserver)
+  setGlobal('matchMedia', dom.window.matchMedia)
+  setGlobal('getComputedStyle', dom.window.getComputedStyle.bind(dom.window))
+  setGlobal('requestAnimationFrame', dom.window.requestAnimationFrame)
+  setGlobal('cancelAnimationFrame', dom.window.cancelAnimationFrame)
+  setGlobal('sessionStorage', dom.window.sessionStorage)
+  try {
+    setGlobal('navigator', dom.window.navigator)
+  } catch {
+    // Non-configurable in some environments
+  }
+
+  const React = require('react')
+  const ReactDOMClient = require('react-dom/client')
+  const ReactDOM = require('react-dom')
+  const jsxRuntime = require('react/jsx-runtime')
+  const prevActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+
+  const mod = { exports: {} }
+  const localRequire = id => {
+    if (id === 'react') return React
+    if (id === 'react/jsx-runtime') return jsxRuntime
+    if (id === 'react-dom') return ReactDOM
+    if (id === 'react-dom/client') return ReactDOMClient
+    return require(id)
+  }
+  const fn = new Function('module', 'exports', 'require', BUNDLE_CODE)
+  fn(mod, mod.exports, localRequire)
+  const ui = mod.exports
+
+  let snapshot = structuredClone(initialSnapshot ?? {
+    revision: 1,
+    bots: [
+      { id: 'bot-main', name: '主编', role: 'Lead', color: 'green', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] },
+      { id: 'bot-visual', name: '视觉编辑', role: 'Visual', color: 'blue', sessionId: 's-visual', workDir: '/projects/launch', segments: [], tasks: [] },
+      { id: 'bot-hidden', name: '隐私顾问', role: 'Private', private: true, sessionId: 's-priv', workDir: '/projects/launch', segments: [], tasks: [] },
+    ],
+    mainBotIds: ['bot-main'],
+    sections: [{ id: 'sec-1', name: '创作组', order: 0 }],
+    rooms: [
+      {
+        id: 'room-1',
+        name: '宣发讨论群',
+        members: ['bot-main', 'bot-visual'],
+        admin: 'bot-main',
+        mode: 'admin',
+        notice: '请优先对齐开场视觉与旁白节奏',
+        workDir: '/projects/launch',
+        extraDirs: [],
+        permission: 'ask',
+        sectionId: 'sec-1',
+        seq: 3,
+        tasks: {
+          'gt-1': {
+            id: 'gt-1',
+            botId: 'bot-visual',
+            goal: '输出暖色系封面',
+            status: 'blocked',
+            blocked: { cause: '等待用户授权导出目录' },
+            notes: [{ at: 1700000100000, by: '主编', text: '优先暖光' }],
+          },
+        },
+        todos: [
+          { id: 'td-1', text: '确认 16:9 尺寸', done: false },
+          { id: 'td-2', text: '校准品牌词', done: true },
+        ],
+        goal: {
+          id: 'goal-1',
+          title: '首支成片定稿',
+          objective: '完成文案与分镜评审',
+          status: 'active',
+          current: 0,
+          stages: [
+            { id: 'st-1', title: '分镜对齐', status: 'active', tasks: [] },
+          ],
+        },
+      },
+    ],
+    roomRows: [
+      {
+        id: 'room-1',
+        name: '宣发讨论群',
+        memberCount: 2,
+        members: ['bot-main', 'bot-visual'],
+        admin: 'bot-main',
+        mode: 'admin',
+        seq: 3,
+        activeSpeakers: [{ botId: 'bot-visual', startedAt: 1700000100000 }],
+        goalStatus: 'active',
+      },
+    ],
+    privateArchives: [],
+    prefs: {},
+    ownedSessionIds: ['s-main', 's-visual'],
+    blockedSessionIds: [],
+    readOnly: false,
+    tasks: [],
+    works: [],
+    pausedWorks: [
+      {
+        id: 'w-room-1',
+        ref: 'W7',
+        from: 'bot-main',
+        fromName: '主编',
+        to: 'bot-visual',
+        toName: '视觉编辑',
+        reason: 'idle_loop',
+        goal: '继续推进分镜迭代',
+        roomId: 'room-1',
+        at: 1700000120000,
+      },
+    ],
+    waiting: {},
+    approvals: [
+      {
+        id: 'app-room-1',
+        sessionId: 's-hidden-v',
+        botId: 'bot-visual',
+        roomId: 'room-1',
+        toolName: 'write_file',
+        displayReason: { zh: '写入分镜配置至 /projects/launch/scene.json', en: 'Write scene.json' },
+        answerable: true,
+      },
+    ],
+  })
+
+  const listeners = new Map()
+  const events = {
+    subscribe(topic, fn2) {
+      if (!listeners.has(topic)) listeners.set(topic, new Set())
+      listeners.get(topic).add(fn2)
+      return () => listeners.get(topic)?.delete(fn2)
+    },
+    emit(topic, payload) {
+      for (const fn2 of listeners.get(topic) ?? []) fn2(payload)
+    },
+  }
+
+  const requests = []
+  async function fetcher(path, options = {}) {
+    const method = options.method ?? 'GET'
+    const body = options.body ? JSON.parse(options.body) : undefined
+    requests.push({ path: String(path), method, body })
+
+    if (routeHandler) {
+      const handled = await routeHandler({ path: String(path), method, body, snapshot })
+      if (handled) {
+        if (handled.snapshot) snapshot = handled.snapshot
+        return Response.json(handled.json, { status: handled.status ?? 200 })
+      }
+    }
+
+    if (String(path) === '/omnimux/bots' && method === 'GET') {
+      return Response.json({ ok: true, snapshot: structuredClone(snapshot) })
+    }
+    if (String(path).startsWith('/omnimux/bots/catalogs')) {
+      return Response.json({
+        ok: true,
+        result: {
+          models: [{ ref: 'deepseek/deepseek-chat', label: 'DeepSeek Chat', selectable: true }],
+          agentPresets: [{ id: 'editorial', name: 'Editorial' }],
+          permissions: { options: [{ value: 'ask', name: 'Ask' }], defaultPreset: 'ask' },
+        },
+      })
+    }
+    if (String(path).startsWith('/omnimux/bots/groups/room-1/rows')) {
+      const page = String(path).includes('beforeSeq=2')
+        ? (ledgerPages.older ?? { roomId: 'room-1', seq: 1, rows: [{ seq: 1, ts: 1700000005000, from: 'system', fromName: 'OmniMux Bots', kind: 'notice', reason: 'goal', text: 'Earlier stage created', route: { kind: 'visible' } }], hasMore: false })
+        : (ledgerPages.initial ?? {
+            roomId: 'room-1',
+            seq: 3,
+            rows: [
+              { seq: 2, ts: 1700000010000, from: 'user', fromName: 'User', text: '@视觉编辑 请给初版分镜', route: { kind: 'invite', to: ['bot-visual'] } },
+              { seq: 3, ts: 1700000020000, from: 'bot-visual', fromName: '视觉编辑', text: '收到，**配色稿**已更新，请 @主编 查收 <script>window.__xss=1</script>', lateReply: true, route: { kind: 'visible' } },
+            ],
+            hasMore: true,
+          })
+      return Response.json({ ok: true, result: page })
+    }
+    if (String(path) === '/omnimux/bots/groups' && method === 'POST') {
+      const created = {
+        id: 'room-created',
+        name: body?.name || '新建群',
+        members: body?.members ?? ['bot-main', 'bot-visual'],
+        admin: body?.admin,
+        mode: body?.mode ?? 'everyone',
+        workDir: body?.workDir ?? '/projects/launch',
+        seq: 0,
+        tasks: {},
+        todos: [],
+      }
+      snapshot.rooms.push(created)
+      snapshot.roomRows.push({
+        id: created.id,
+        name: created.name,
+        memberCount: created.members.length,
+        members: created.members,
+        seq: 0,
+        activeSpeakers: [],
+      })
+      return Response.json({ ok: true, result: created })
+    }
+    if (String(path).startsWith('/omnimux/bots/groups/') && method === 'DELETE') {
+      const deletedId = decodeURIComponent(String(path).split('/').pop())
+      snapshot.rooms = snapshot.rooms.filter(r => r.id !== deletedId)
+      snapshot.roomRows = snapshot.roomRows.filter(r => r.id !== deletedId)
+      return Response.json({ ok: true, result: { deleted: deletedId } })
+    }
+    return Response.json({ ok: true, result: { ok: true } })
+  }
+
+  const client = ui.createBotClient({ events, fetcher, readStorage: () => undefined })
+  let panelState = { activePanelId: 'omnimux-bots:room' }
+  const panelListeners = new Set()
+  const panelBridge = {
+    getSnapshot: () => panelState,
+    subscribe(fn2) {
+      panelListeners.add(fn2)
+      return () => panelListeners.delete(fn2)
+    },
+  }
+  function setPanel(nextId) {
+    panelState = { activePanelId: nextId }
+    for (const fn2 of panelListeners) fn2()
+  }
+
+  let activeSessionId = 's-main'
+  const openedSessions = []
+  const openedRooms = []
+  let closedCount = 0
+
+  const workspacesStore = { getSnapshot: () => ({ items: [{ workspaceId: 'ws-1', title: 'Lantern', path: '/projects/launch' }] }), subscribe: () => () => {} }
+  const sessionsStore = { getSnapshot: () => ({ ids: ['s-main'], byId: { 's-main': { retainedBy: { mainView: 1 } } } }), subscribe: () => () => {} }
+  const statusStore = { getSnapshot: () => new Map(), subscribe: () => () => {} }
+  const translate = (key, params = {}) => String(ui.zh[key] ?? ui.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => params[k] ?? '')
+
+  const container = dom.window.document.getElementById('root')
+  const root = ReactDOMClient.createRoot(container)
+
+  function setValue(input, value) {
+    const proto = input instanceof dom.window.HTMLTextAreaElement
+      ? dom.window.HTMLTextAreaElement.prototype
+      : dom.window.HTMLInputElement.prototype
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set
+    setter.call(input, value)
+    input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    input.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+  }
+
+  async function flush() {
+    await React.act(async () => {
+      await new Promise(r => setTimeout(r, 20))
+    })
+  }
+
+  t.after(() => {
+    React.act(() => root.unmount())
+    client.dispose()
+    for (const timer of rafTimers) clearTimeout(timer)
+    dom.window.close()
+    globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv
+    for (const [key, desc] of prevGlobals.entries()) {
+      if (desc) Object.defineProperty(globalThis, key, desc)
+      else delete globalThis[key]
+    }
+  })
+
+  return {
+    ui,
+    React,
+    dom,
+    container,
+    root,
+    client,
+    events,
+    requests,
+    panelBridge,
+    setPanel,
+    openedSessions,
+    openedRooms,
+    get closedCount() { return closedCount },
+    get activeSessionId() { return activeSessionId },
+    translate,
+    workspacesStore,
+    sessionsStore,
+    statusStore,
+    setValue,
+    flush,
+    act: React.act,
+    openSession: sid => { activeSessionId = sid; openedSessions.push(sid); setPanel(null) },
+    openRoom: rid => { if (rid) client.setActiveRoomId(rid); openedRooms.push(rid); setPanel('omnimux-bots:room') },
+    closeRoom: () => { closedCount += 1; setPanel(null) },
+  }
+}
+
+test('applyPlugin registers main keyed slot unconditionally and bridges async layout panelInfo', async t => {
+  const h = mountM3Harness(t)
+  const slotRegistrations = []
+  let layoutPanelState = { activePanelId: null }
+  const layoutListeners = new Set()
+  const selectedPanels = []
+  let injectLayoutCb
+
+  const fakeSlots = {
+    inject: (_name, fn2) => {
+      const dispose = fn2()
+      return typeof dispose === 'function' ? dispose : () => {}
+    },
+    register: (entry, component) => {
+      slotRegistrations.push({ entry, component })
+      return () => {}
+    },
+  }
+
+  const fakeCtx = {
+    effect: fn2 => fn2() ?? (() => {}),
+    locale: { bind: () => key => key, register: () => () => {} },
+    omnimuxHubEventClient: h.events,
+    uiWorkspace: { openSession: () => {} },
+    reflect: { provide: () => () => {} },
+    slots: fakeSlots,
+    inject: (deps, fn2) => {
+      if (deps.length === 1 && deps[0] === 'layout') {
+        injectLayoutCb = fn2
+      }
+      return () => {}
+    },
+  }
+
+  h.ui.applyPlugin(fakeCtx)
+
+  const mainSlot = slotRegistrations.find(s => s.entry.name === 'main')
+  assert.ok(mainSlot, 'main slot must register unconditionally without blocking on layout')
+  assert.equal(mainSlot.entry.key, 'omnimux-bots:room')
+  assert.equal(mainSlot.entry.id, 'omnimux-bots:room')
+  assert.equal(mainSlot.component, h.ui.GroupChatView)
+
+  // Missing layout in unit/E2E test must not throw
+  assert.doesNotThrow(() => injectLayoutCb({}))
+
+  // Real async layout scope updates panelBridge and routes openRoom/closeRoom
+  injectLayoutCb({
+    effect: () => () => {},
+    layout: {
+      panelInfo: {
+        getSnapshot: () => layoutPanelState,
+        subscribe: fn2 => { layoutListeners.add(fn2); return () => layoutListeners.delete(fn2) },
+      },
+      selectPanel: id => {
+        selectedPanels.push(id)
+        layoutPanelState = { activePanelId: id }
+        for (const fn2 of layoutListeners) fn2()
+      },
+    },
+  })
+
+  const injected = mainSlot.entry.inject()
+  assert.equal(injected.hooks.panelInfo.getSnapshot().activePanelId, null)
+  injected.openRoom('room-1')
+  assert.deepEqual(selectedPanels, ['omnimux-bots:room'])
+  assert.equal(injected.hooks.panelInfo.getSnapshot().activePanelId, 'omnimux-bots:room')
+  assert.equal(injected.botsClient.getActiveRoomId(), 'room-1')
+  injected.closeRoom()
+  assert.deepEqual(selectedPanels, ['omnimux-bots:room', null])
+  assert.equal(injected.hooks.panelInfo.getSnapshot().activePanelId, null)
+})
+
+test('BotTree disables Create Group button when fewer than 2 non-private Bots exist', async t => {
+  const fewBotsSnapshot = {
+    revision: 1,
+    bots: [
+      { id: 'b1', name: 'Sole Lead', sessionId: 's-1', workDir: '/p', segments: [], tasks: [] },
+      { id: 'b-priv', name: 'Hidden', private: true, sessionId: 's-p', workDir: '/p', segments: [], tasks: [] },
+    ],
+    mainBotIds: ['b1'],
+    sections: [],
+    rooms: [],
+    roomRows: [],
+    privateArchives: [],
+    prefs: {},
+    ownedSessionIds: ['s-1'],
+    blockedSessionIds: [],
+    readOnly: false,
+    tasks: [],
+    works: [],
+    pausedWorks: [],
+    waiting: {},
+    approvals: [],
+  }
+
+  const hFew = mountM3Harness(t, { initialSnapshot: fewBotsSnapshot })
+  await hFew.client.refresh()
+  function TreeOnly() {
+    const snap = hFew.React.useSyncExternalStore(hFew.client.subscribe, hFew.client.getSnapshot)
+    const panel = hFew.React.useSyncExternalStore(hFew.panelBridge.subscribe, hFew.panelBridge.getSnapshot)
+    return hFew.React.createElement(hFew.ui.BotTree, {
+      t: hFew.translate,
+      wide: true,
+      expandSidebar: () => {},
+      useBots: sel => sel(snap),
+      usePanelInfo: sel => sel(panel),
+      panelBridge: hFew.panelBridge,
+      botsClient: hFew.client,
+      useSessions: sel => sel(hFew.sessionsStore.getSnapshot()),
+      useWorkspaces: sel => sel(hFew.workspacesStore.getSnapshot()),
+      useSessionStatus: sel => sel(hFew.statusStore.getSnapshot()),
+      run: hFew.client.run,
+      refresh: hFew.client.refresh,
+      openSession: hFew.openSession,
+      openRoom: hFew.openRoom,
+      createGroup: hFew.client.createGroup,
+      readCatalogs: hFew.client.readCatalogs,
+    })
+  }
+  await hFew.act(async () => { hFew.root.render(hFew.React.createElement(TreeOnly)) })
+  await hFew.flush()
+  const disabledCreateBtn = hFew.container.querySelector('button[aria-label="新建群聊"]')
+  assert.ok(disabledCreateBtn)
+  assert.equal(disabledCreateBtn.disabled, true)
+})
+
+test('BotTree renders Bots and Groups side-by-side, creates Group via modal, and switches aria-current', async t => {
+  const h = mountM3Harness(t)
+  await h.client.refresh()
+  function TreeFull() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    const panel = h.React.useSyncExternalStore(h.panelBridge.subscribe, h.panelBridge.getSnapshot)
+    return h.React.createElement(h.ui.BotTree, {
+      t: h.translate,
+      wide: true,
+      expandSidebar: () => {},
+      useBots: sel => sel(snap),
+      usePanelInfo: sel => sel(panel),
+      panelBridge: h.panelBridge,
+      botsClient: h.client,
+      useSessions: sel => sel(h.sessionsStore.getSnapshot()),
+      useWorkspaces: sel => sel(h.workspacesStore.getSnapshot()),
+      useSessionStatus: sel => sel(h.statusStore.getSnapshot()),
+      run: h.client.run,
+      refresh: h.client.refresh,
+      openSession: h.openSession,
+      openRoom: h.openRoom,
+      createGroup: h.client.createGroup,
+      readCatalogs: h.client.readCatalogs,
+    })
+  }
+  h.client.setActiveRoomId('room-1')
+  h.setPanel('omnimux-bots:room')
+  await h.act(async () => { h.root.render(h.React.createElement(TreeFull)) })
+  await h.flush()
+
+  // With room active, Group row holds aria-current="page" and NO Bot row holds aria-current="page"
+  const activeNavRows = [...h.container.querySelectorAll('[aria-current="page"]')]
+  assert.equal(activeNavRows.length, 1)
+  assert.match(activeNavRows[0].textContent, /宣发讨论群/)
+  assert.equal(h.container.querySelectorAll('.omx-bots-tree').length, 1)
+  assert.equal(h.container.querySelectorAll('.omx-groups-tree').length, 1)
+  assert.equal(h.container.textContent.includes('\u00b7'), false)
+
+  // Click + to create a new group via GroupFormModal
+  const createBtn = h.container.querySelector('button[aria-label="新建群聊"]')
+  assert.equal(createBtn.disabled, false)
+  await h.act(async () => { createBtn.click() })
+  await h.flush()
+
+  const dialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.ok(dialog)
+  const nameInput = dialog.querySelector('input[placeholder*="留空则按成员"]')
+  await h.act(async () => { h.setValue(nameInput, '产品评审群') })
+  const submitBtn = [...dialog.querySelectorAll('button')].find(b => b.textContent.trim() === '新建群聊')
+  await h.act(async () => { submitBtn.click() })
+  await h.flush()
+
+  const createReq = h.requests.find(r => r.path === '/omnimux/bots/groups' && r.method === 'POST')
+  assert.ok(createReq)
+  assert.equal(createReq.body.name, '产品评审群')
+  assert.deepEqual(createReq.body.members, ['bot-main', 'bot-visual'])
+  assert.equal(h.openedRooms.at(-1), 'room-created')
+})
+
+test('GroupChatView, MentionInput, approvals/pauses, live streaming, and all 4 GroupDrawer tabs execute full M3 lifecycle', async t => {
+  const h = mountM3Harness(t)
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+
+  function StageApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(h.ui.GroupChatView, {
+      t: h.translate,
+      useBots: sel => sel(snap),
+      hooks: { bots: h.client, panelInfo: h.panelBridge },
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+    })
+  }
+
+  await h.act(async () => { h.root.render(h.React.createElement(StageApp)) })
+  await h.flush()
+
+  const stage = h.container.querySelector('.omx-room-stage[data-panel-id="omnimux-bots:room"]')
+  assert.ok(stage)
+  assert.equal(stage.textContent.includes('\u00b7'), false)
+
+  // Verify ledger loaded & XSS stripped safely + zero-echo & lateReply badges rendered
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/rows?limit=40'))
+  assert.equal(stage.querySelectorAll('script').length, 0)
+  assert.match(stage.textContent, /仅展示不唤醒/)
+  assert.match(stage.textContent, /迟到回复/)
+
+  // Load earlier messages via pagination button (beforeSeq=2)
+  const earlierBtn = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '加载更早消息')
+  assert.ok(earlierBtn)
+  await h.act(async () => { earlierBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/rows?beforeSeq=2&limit=40'))
+  assert.match(stage.textContent, /Earlier stage created/)
+
+  // Live BOTS_ROOM_EVENT row append without duplicate + live speaker update
+  await h.act(async () => {
+    h.events.emit(BOTS_ROOM_EVENT, {
+      payload: {
+        type: 'room-row',
+        roomId: 'room-1',
+        row: { seq: 4, ts: 1700000030000, from: 'bot-main', fromName: '主编', text: '流式消息已送达', route: { kind: 'visible' } },
+      },
+    })
+  })
+  assert.match(stage.textContent, /流式消息已送达/)
+
+  // Per-member Stop & Stop All
+  const stopVisualBtn = stage.querySelector('button[aria-label="停止 视觉编辑"]')
+  assert.ok(stopVisualBtn)
+  await h.act(async () => { stopVisualBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/stop' && r.body?.botId === 'bot-visual'))
+
+  const stopAllBtn = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '全部停止')
+  await h.act(async () => { stopAllBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/stop' && r.body?.botId === undefined))
+
+  // Inline approval resolve + paused work resume & cancel
+  const allowBtn = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '允许一次')
+  await h.act(async () => { allowBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/approvals/app-room-1/resolve' && r.body?.decision === 'allowed-once'))
+
+  const resumeBtn = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '继续执行')
+  await h.act(async () => { resumeBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/works/w-room-1/resume' && r.body?.resumeChain === true))
+
+  // @ mention popover portaled to document.body + keyboard selection + send post
+  const mentionBtn = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '@ 成员')
+  await h.act(async () => { mentionBtn.click() })
+  await h.flush()
+  const popover = h.dom.window.document.querySelector('.omx-mention-popover')
+  assert.ok(popover)
+  assert.equal(popover.parentElement, h.dom.window.document.body)
+
+  const textarea = stage.querySelector('textarea.omx-room-textarea')
+  await h.act(async () => {
+    textarea.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    textarea.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  assert.match(textarea.value, /@/)
+  await h.act(async () => { h.setValue(textarea, '@视觉编辑 开始出图') })
+  const sendBtn = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '发送')
+  await h.act(async () => {
+    sendBtn.click()
+    sendBtn.click()
+  })
+  await h.flush()
+  const postCalls = h.requests.filter(r => r.path === '/omnimux/bots/groups/room-1/post')
+  assert.equal(postCalls.length, 1)
+  assert.equal(postCalls[0].body.text, '@视觉编辑 开始出图')
+
+  // GroupDrawer Tabs: 成员与设置 (Goal + PATCH + Delete) -> 群任务板 -> 共享待办 -> 群记忆
+  const pauseGoalBtn = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '暂停目标')
+  await h.act(async () => { pauseGoalBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/goal' && r.body?.action === 'pause'))
+
+  const saveSettingsBtn = [...stage.querySelectorAll('.omx-room-drawer button')].find(b => b.textContent.trim() === '保存')
+  assert.ok(saveSettingsBtn)
+  await h.act(async () => { saveSettingsBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1' && r.method === 'PATCH'))
+
+  // Switch to 群任务板 tab
+  const tasksTab = [...stage.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('群任务板'))
+  await h.act(async () => { tasksTab.click() })
+  await h.flush()
+  assert.match(stage.textContent, /输出暖色系封面/)
+  assert.match(stage.textContent, /等待用户授权导出目录/)
+  const noteInput = stage.querySelector('input[placeholder="输入任务补充说明"]')
+  await h.act(async () => { h.setValue(noteInput, '请先导出低分样图') })
+  const addNoteBtn = [...stage.querySelectorAll('.omx-room-drawer button')].find(b => b.textContent.trim() === '补充备注')
+  await h.act(async () => { addNoteBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/tasks' && r.body?.action === 'note' && r.body?.id === 'gt-1' && r.body?.botId === 'bot-visual'))
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/tasks' && r.body?.action === 'note' && r.body?.id === 'gt-1' && r.body?.by === 'user'))
+  const cancelTaskBtn = [...stage.querySelectorAll('.omx-room-drawer button')].find(b => b.textContent.trim() === '取消任务')
+  assert.ok(cancelTaskBtn)
+  await h.act(async () => { cancelTaskBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/tasks' && r.body?.action === 'cancel' && r.body?.id === 'gt-1' && r.body?.bot === 'bot-visual'))
+
+  // Switch to 共享待办 tab
+  const todosTab = [...stage.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('共享待办'))
+  await h.act(async () => { todosTab.click() })
+  await h.flush()
+  const todoInput = stage.querySelector('input[placeholder="新增共享待办…"]')
+  await h.act(async () => { h.setValue(todoInput, '核验终版画幅') })
+  const addTodoBtn = [...stage.querySelectorAll('.omx-room-drawer button')].find(b => b.textContent.trim() === '添加')
+  await h.act(async () => { addTodoBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/todos' && r.body?.action === 'add' && r.body?.text === '核验终版画幅'))
+
+  // Switch to 群记忆 tab (M4 placeholder)
+  const memTab = [...stage.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('群记忆'))
+  await h.act(async () => { memTab.click() })
+  await h.flush()
+  assert.match(stage.textContent, /M4/)
+
+  // Switch back to 成员与设置 and delete group via ConfirmModal
+  const settingsTab = [...stage.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('成员与设置'))
+  await h.act(async () => { settingsTab.click() })
+  await h.flush()
+  const deleteGroupBtn = [...stage.querySelectorAll('.omx-room-drawer button')].find(b => b.textContent.trim() === '删除群聊')
+  await h.act(async () => { deleteGroupBtn.click() })
+  await h.flush()
+  const confirmDialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.ok(confirmDialog)
+  const confirmDeleteBtn = [...confirmDialog.querySelectorAll('button')].find(b => b.textContent.trim() === '删除群聊')
+  await h.act(async () => { confirmDeleteBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1' && r.method === 'DELETE'))
+  assert.equal(h.closedCount, 1)
+
+  // Missing-room EmptyState guard renders when room is absent and closeRoom returns to chat
+  await h.act(async () => {
+    h.events.emit(BOTS_ROOM_EVENT, { payload: { type: 'room-deleted', roomId: 'room-1' } })
+  })
+  await h.flush()
+  assert.match(stage.textContent, /群聊不可用/)
+  const backBtn = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '返回对话')
+  await h.act(async () => { backBtn.click() })
+  assert.equal(h.closedCount, 2)
+})
+
+test('GroupChatView resets sending and loadingEarlier cleanly across room switches while requests are pending', async t => {
+  const twoRoomSnapshot = {
+    revision: 1,
+    bots: [
+      { id: 'bot-main', name: '主编', role: 'Lead', color: 'green', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] },
+      { id: 'bot-visual', name: '视觉编辑', role: 'Visual', color: 'blue', sessionId: 's-visual', workDir: '/projects/launch', segments: [], tasks: [] },
+    ],
+    mainBotIds: ['bot-main'],
+    sections: [],
+    rooms: [
+      { id: 'room-1', name: '群聊一', members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 1, tasks: {}, todos: [] },
+      { id: 'room-2', name: '群聊二', members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 1, tasks: {}, todos: [] },
+    ],
+    roomRows: [
+      { id: 'room-1', name: '群聊一', memberCount: 2, members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 1, activeSpeakers: [] },
+      { id: 'room-2', name: '群聊二', memberCount: 2, members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 1, activeSpeakers: [] },
+    ],
+    privateArchives: [],
+    prefs: {},
+    ownedSessionIds: ['s-main', 's-visual'],
+    blockedSessionIds: [],
+    readOnly: false,
+    tasks: [],
+    works: [],
+    pausedWorks: [],
+    waiting: {},
+    approvals: [],
+  }
+
+  let resolveRoom1Post
+  let resolveRoom2Post
+  let resolveRoom1Earlier
+  const h = mountM3Harness(t, {
+    initialSnapshot: twoRoomSnapshot,
+    routeHandler: async ({ path, method }) => {
+      if (path === '/omnimux/bots/groups/room-1/rows?limit=40' && method === 'GET') {
+        return { json: { ok: true, result: { roomId: 'room-1', seq: 2, rows: [{ seq: 2, ts: 1700000010000, from: 'bot-main', fromName: '主编', text: 'R1-INIT', route: { kind: 'visible' } }], hasMore: true } } }
+      }
+      if (path === '/omnimux/bots/groups/room-2/rows?limit=40' && method === 'GET') {
+        return { json: { ok: true, result: { roomId: 'room-2', seq: 2, rows: [{ seq: 2, ts: 1700000015000, from: 'bot-visual', fromName: '视觉编辑', text: 'R2-INIT', route: { kind: 'visible' } }], hasMore: true } } }
+      }
+      if (path === '/omnimux/bots/groups/room-1/rows?beforeSeq=2&limit=40' && method === 'GET') {
+        return new Promise(resolve => { resolveRoom1Earlier = resolve })
+      }
+      if (path === '/omnimux/bots/groups/room-2/rows?beforeSeq=2&limit=40' && method === 'GET') {
+        return { json: { ok: true, result: { roomId: 'room-2', seq: 1, rows: [{ seq: 1, ts: 1700000005000, from: 'bot-main', fromName: '主编', text: 'R2-OLDER', route: { kind: 'visible' } }], hasMore: false } } }
+      }
+      if (path === '/omnimux/bots/groups/room-1/post' && method === 'POST') {
+        return new Promise(resolve => { resolveRoom1Post = resolve })
+      }
+      if (path === '/omnimux/bots/groups/room-2/post' && method === 'POST') {
+        return new Promise(resolve => { resolveRoom2Post = resolve })
+      }
+      return undefined
+    },
+  })
+
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+
+  function StageApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(h.ui.GroupChatView, {
+      t: h.translate,
+      useBots: sel => sel(snap),
+      hooks: { bots: h.client, panelInfo: h.panelBridge },
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+    })
+  }
+
+  await h.act(async () => { h.root.render(h.React.createElement(StageApp)) })
+  await h.flush()
+
+  const stage = h.container.querySelector('.omx-room-stage')
+  assert.match(stage.textContent, /R1-INIT/)
+
+  // Start loadEarlier in room-1 (held pending) and start send in room-1 (held pending)
+  const earlierBtn1 = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '加载更早消息')
+  assert.ok(earlierBtn1)
+  await h.act(async () => { earlierBtn1.click() })
+  assert.equal(typeof resolveRoom1Earlier, 'function')
+
+  const textarea1 = stage.querySelector('textarea.omx-room-textarea')
+  await h.act(async () => { h.setValue(textarea1, '群一在途消息') })
+  const sendBtn1 = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '发送')
+  await h.act(async () => { sendBtn1.click() })
+  assert.equal(typeof resolveRoom1Post, 'function')
+  assert.equal(sendBtn1.disabled, true)
+
+  // Switch to room-2 while both room-1 requests are still pending
+  await h.act(async () => { h.client.setActiveRoomId('room-2') })
+  await h.flush()
+  assert.match(stage.textContent, /R2-INIT/)
+
+  // room-2 Send button MUST be enabled and immediately sendable
+  const textarea2 = stage.querySelector('textarea.omx-room-textarea')
+  await h.act(async () => { h.setValue(textarea2, '群二立即发送') })
+  const sendBtn2 = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '发送')
+  assert.equal(sendBtn2.disabled, false, 'Send button in room-2 must be enabled immediately after switching rooms mid-send')
+
+  // Start sending in room-2, then resolve room-1's stale post; room-2 MUST remain locked/sending until its own post resolves
+  await h.act(async () => { sendBtn2.click() })
+  assert.equal(typeof resolveRoom2Post, 'function')
+  assert.equal(sendBtn2.disabled, true)
+
+  await h.act(async () => {
+    resolveRoom1Post({ json: { ok: true, result: { row: { seq: 3, ts: 1700000020000, from: 'user', fromName: 'User', text: '群一在途消息', route: { kind: 'visible' } } } } })
+    resolveRoom1Earlier({ json: { ok: true, result: { roomId: 'room-1', seq: 1, rows: [{ seq: 1, ts: 1700000001000, from: 'bot-main', fromName: '主编', text: 'R1-OLDER', route: { kind: 'visible' } }], hasMore: false } } })
+  })
+  await h.flush()
+  assert.equal(stage.textContent.includes('群一在途消息'), false, 'stale room-1 row must not leak into room-2')
+  assert.equal(stage.textContent.includes('R1-OLDER'), false, 'stale room-1 earlier row must not leak into room-2')
+  assert.equal(sendBtn2.disabled, true, 'settling stale room-1 send must not unlock active room-2 send')
+
+  // Resolving room-2's own send unlocks room-2 and renders its row
+  await h.act(async () => {
+    resolveRoom2Post({ json: { ok: true, result: { row: { seq: 3, ts: 1700000025000, from: 'user', fromName: 'User', text: '群二立即发送', route: { kind: 'visible' } } } } })
+  })
+  await h.flush()
+  assert.match(stage.textContent, /群二立即发送/)
+
+  // room-2's load earlier button works cleanly too
+  const earlierBtn2 = [...stage.querySelectorAll('button')].find(b => b.textContent.trim() === '加载更早消息')
+  assert.ok(earlierBtn2)
+  await h.act(async () => { earlierBtn2.click() })
+  await h.flush()
+  assert.match(stage.textContent, /R2-OLDER/)
+})
+
+test('GroupChatView preserves live room-row events emitted while initial readRoomRows is in flight', async t => {
+  let resolveInitialRows
+  const h = mountM3Harness(t, {
+    routeHandler: async ({ path, method }) => {
+      if (path === '/omnimux/bots/groups/room-1/rows?limit=40' && method === 'GET') {
+        return new Promise(resolve => { resolveInitialRows = resolve })
+      }
+      return undefined
+    },
+  })
+
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+
+  function StageApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(h.ui.GroupChatView, {
+      t: h.translate,
+      useBots: sel => sel(snap),
+      hooks: { bots: h.client, panelInfo: h.panelBridge },
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+    })
+  }
+
+  await h.act(async () => { h.root.render(h.React.createElement(StageApp)) })
+  await h.flush()
+  assert.equal(typeof resolveInitialRows, 'function')
+
+  // Emit live room-row while initial readRoomRows is still pending
+  await h.act(async () => {
+    h.events.emit(BOTS_ROOM_EVENT, {
+      payload: {
+        type: 'room-row',
+        roomId: 'room-1',
+        row: { seq: 5, ts: 1700000040000, from: 'bot-visual', fromName: '视觉编辑', text: '并发实时消息保留', route: { kind: 'visible' } },
+      },
+    })
+  })
+  const stage = h.container.querySelector('.omx-room-stage')
+  assert.match(stage.textContent, /并发实时消息保留/)
+
+  // Resolve initial readRoomRows with earlier page; live row MUST survive merge
+  await h.act(async () => {
+    resolveInitialRows({
+      json: {
+        ok: true,
+        result: {
+          roomId: 'room-1',
+          seq: 4,
+          rows: [
+            { seq: 4, ts: 1700000030000, from: 'bot-main', fromName: '主编', text: '初始分页消息', route: { kind: 'visible' } },
+          ],
+          hasMore: false,
+        },
+      },
+    })
+  })
+  await h.flush()
+
+  assert.match(stage.textContent, /初始分页消息/)
+  assert.match(stage.textContent, /并发实时消息保留/)
+})
+
+test('GroupChatView and GroupDrawer guard undefined goal.current without rendering NaN', async t => {
+  const h = mountM3Harness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-main', name: '主编', role: 'Lead', color: 'green', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] },
+        { id: 'bot-visual', name: '视觉编辑', role: 'Visual', color: 'blue', sessionId: 's-visual', workDir: '/projects/launch', segments: [], tasks: [] },
+      ],
+      mainBotIds: ['bot-main'],
+      sections: [],
+      rooms: [
+        {
+          id: 'room-1',
+          name: '无序号目标群',
+          members: ['bot-main', 'bot-visual'],
+          mode: 'everyone',
+          seq: 0,
+          tasks: {},
+          todos: [],
+          goal: {
+            id: 'goal-undef',
+            title: '阶段目标',
+            status: 'drafting',
+            current: undefined,
+            stages: [
+              { id: 's1', title: 'S1', status: 'pending', tasks: [] },
+              { id: 's2', title: 'S2', status: 'pending', tasks: [] },
+            ],
+          },
+        },
+      ],
+      roomRows: [
+        { id: 'room-1', name: '无序号目标群', memberCount: 2, members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 0, activeSpeakers: [] },
+      ],
+      privateArchives: [],
+      prefs: {},
+      ownedSessionIds: ['s-main', 's-visual'],
+      blockedSessionIds: [],
+      readOnly: false,
+      tasks: [],
+      works: [],
+      pausedWorks: [],
+      waiting: {},
+      approvals: [],
+    },
+    ledgerPages: { initial: { roomId: 'room-1', seq: 0, rows: [], hasMore: false } },
+  })
+
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+
+  function StageApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(h.ui.GroupChatView, {
+      t: h.translate,
+      useBots: sel => sel(snap),
+      hooks: { bots: h.client, panelInfo: h.panelBridge },
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+    })
+  }
+
+  await h.act(async () => { h.root.render(h.React.createElement(StageApp)) })
+  await h.flush()
+
+  const stage = h.container.querySelector('.omx-room-stage')
+  assert.equal(stage.textContent.includes('NaN'), false, 'GroupChatView and GroupDrawer must not render NaN when goal.current is undefined')
+  assert.match(stage.textContent, /1\/2/)
+  assert.match(stage.textContent, /第 1\/2 阶段/)
+})
+
+test('GroupDrawer and GroupFormModal normalize room.permission "default" to permissionDefault label and GroupChatView CSS constrains 390px narrow layout', async t => {
+  const defaultPermSnapshot = {
+    revision: 1,
+    bots: [
+      { id: 'bot-main', name: '主编', role: 'Lead', color: 'green', sessionId: 's-main', workDir: '/projects/launch', segments: [], tasks: [] },
+      { id: 'bot-visual', name: '视觉编辑', role: 'Visual', color: 'blue', sessionId: 's-visual', workDir: '/projects/launch', segments: [], tasks: [] },
+    ],
+    mainBotIds: ['bot-main'],
+    sections: [],
+    rooms: [
+      {
+        id: 'room-1',
+        name: '窄屏权限测试群',
+        members: ['bot-main', 'bot-visual'],
+        admin: 'bot-main',
+        mode: 'everyone',
+        notice: '测试长公告不会在 390px 窄屏下被左侧窗体安全区缩进或横向溢出',
+        permission: 'default',
+        seq: 1,
+        tasks: {},
+        todos: [],
+        goal: {
+          id: 'goal-narrow',
+          title: 'M3_VERY_LONG_GOAL_TITLE_FOR_390PX_ELLIPSIS',
+          status: 'active',
+          current: 0,
+          stages: [{ id: 's1', title: 'S1', status: 'active', tasks: [] }],
+        },
+      },
+    ],
+    roomRows: [
+      { id: 'room-1', name: '窄屏权限测试群', memberCount: 2, members: ['bot-main', 'bot-visual'], mode: 'everyone', seq: 1, activeSpeakers: [] },
+    ],
+    privateArchives: [],
+    prefs: {},
+    ownedSessionIds: ['s-main', 's-visual'],
+    blockedSessionIds: [],
+    readOnly: false,
+    tasks: [],
+    works: [],
+    pausedWorks: [],
+    waiting: {},
+    approvals: [],
+  }
+
+  const h = mountM3Harness(t, {
+    initialSnapshot: defaultPermSnapshot,
+    viewportWidth: 390,
+  })
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+  h.container.style.width = '338px'
+  h.container.style.setProperty('--dsh-frame-leading-clearance', '160px')
+
+  function NarrowApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(
+      'div',
+      { style: { width: '338px', '--dsh-frame-leading-clearance': '160px' } },
+      h.React.createElement(h.ui.GroupChatView, {
+        t: h.translate,
+        useBots: sel => sel(snap),
+        hooks: { bots: h.client, panelInfo: h.panelBridge },
+        botsClient: h.client,
+        readCatalogs: h.client.readCatalogs,
+        closeRoom: h.closeRoom,
+      }),
+    )
+  }
+
+  await h.act(async () => { h.root.render(h.React.createElement(NarrowApp)) })
+  await h.flush()
+
+  // Open GroupDrawer at 390px and verify permission preset displays localized "跟随默认权限", never raw "default"
+  const openDrawerBtn = h.container.querySelector('button[aria-label="展开群聊详情"]')
+  assert.ok(openDrawerBtn)
+  await h.act(async () => { openDrawerBtn.click() })
+  await h.flush()
+
+  const drawerSheet = h.dom.window.document.querySelector('.omx-room-drawer-sheet')
+  assert.ok(drawerSheet)
+  const permDropdown = drawerSheet.querySelector('[aria-label="权限预设"]')
+  assert.ok(permDropdown)
+  assert.match(permDropdown.textContent, /跟随默认权限/)
+  assert.equal(/\bdefault\b/i.test(permDropdown.textContent), false)
+
+  // Save settings without changing permission -> still sends permission: null
+  const saveBtn = [...drawerSheet.querySelectorAll('button')].find(b => b.textContent.trim() === '保存')
+  assert.ok(saveBtn)
+  await h.act(async () => { saveBtn.click() })
+  await h.flush()
+  const patchReq = h.requests.find(r => r.path === '/omnimux/bots/groups/room-1' && r.method === 'PATCH')
+  assert.ok(patchReq)
+  assert.equal(patchReq.body.permission, null)
+
+  // GroupFormModal edit mode also normalizes room.permission === 'default'
+  await h.act(async () => {
+    h.root.render(h.React.createElement(h.ui.GroupFormModal, {
+      open: true,
+      mode: 'edit',
+      room: defaultPermSnapshot.rooms[0],
+      bots: defaultPermSnapshot.bots,
+      sections: [],
+      readCatalogs: h.client.readCatalogs,
+      updateGroup: h.client.updateGroup,
+      t: h.translate,
+      onClose: () => {},
+      onSaved: () => {},
+    }))
+  })
+  await h.flush()
+  const modalDialog = h.dom.window.document.querySelector('[role="dialog"]')
+  assert.ok(modalDialog)
+  const modalPerm = modalDialog.querySelector('[aria-label="权限预设"]')
+  assert.ok(modalPerm)
+  assert.match(modalPerm.textContent, /跟随默认权限/)
+  assert.equal(/\bdefault\b/i.test(modalPerm.textContent), false)
+
+  // Verify styles.css enforces minmax(0, 1fr), scopes --dsh-frame-leading-clearance to .omx-room-header-top, and allows .omx-room-goal-pill to shrink/truncate
+  const stylesCss = readFileSync(join(here, 'styles.css'), 'utf8')
+  const headerRule = /\.omx-room-header\s*\{([^}]+)\}/.exec(stylesCss)?.[1] ?? ''
+  const headerTopRule = /\.omx-room-header-top\s*\{([^}]+)\}/.exec(stylesCss)?.[1] ?? ''
+  const goalPillRule = /\.omx-room-header\s+\.omx-room-goal-pill\s*\{([^}]+)\}/.exec(stylesCss)?.[1] ?? ''
+  assert.match(headerRule, /grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+  assert.equal(headerRule.includes('--dsh-frame-leading-clearance'), false, '--dsh-frame-leading-clearance must NOT indent .omx-room-header directly')
+  assert.match(headerTopRule, /--dsh-frame-leading-clearance/)
+  assert.match(goalPillRule, /flex:\s*0\s+1\s+auto/)
+  assert.match(goalPillRule, /min-width:\s*0/)
+  assert.match(goalPillRule, /max-width:\s*100%/)
+  assert.match(goalPillRule, /overflow:\s*hidden/)
+  assert.match(stylesCss, /\.omx-room-composer\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s)
+  assert.match(stylesCss, /\.omx-room-msg\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s)
+})

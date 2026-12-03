@@ -72,3 +72,19 @@ test('does not return a snippet from a session that became Bot-owned during sear
     },
   }, () => owners), { code: 'stale' })
 })
+
+test('excludes group member sessions (room.sessions & room.segments) listed in ownedSessionIds from project search', async () => {
+  const response = await search({
+    async listSessions() {
+      return [record('bot-room-m1'), record('bot-room-seg-1'), record('project-visible')]
+    },
+    async searchSessions({ sessionFilters }) {
+      const allowed = new Set(sessionFilters[0].values)
+      assert.equal(allowed.has('bot-room-m1'), false)
+      assert.equal(allowed.has('bot-room-seg-1'), false)
+      assert.equal(allowed.has('project-visible'), true)
+      return { items: [hit('project-visible')] }
+    },
+  }, () => ['bot-room-m1', 'bot-room-seg-1'])
+  assert.deepEqual(response, { items: [result('project-visible')], hasMore: false })
+})

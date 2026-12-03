@@ -295,18 +295,22 @@ export function createRuntimeConfig(ctx, { getState, warn = (msg, err) => ctx.lo
     return false
   }
 
-  async function applyPermission(bot, sessionId) {
+  async function applyPermission(bot, sessionId, room) {
     if (!sessionId) return undefined
     const service = permService()
     const approval = approvalService()
     const sandbox = sandboxPolicy()
-    let effective = bot?.permission
+    const roomPerm = room?.permission && room.permission !== 'default' ? room.permission : undefined
+    let effective = roomPerm ?? bot?.permission
     if (!effective) {
       try {
         effective = listPermissionPresets().defaultPreset
       } catch {
         effective = undefined
       }
+    }
+    if (!effective && room?.permission === 'default' && supportsPreset(service, 'default')) {
+      effective = 'default'
     }
     if (!effective || effective === SESSION_ONLY_PERMISSION) return undefined
     let agent = ctx.agents?.get?.(sessionId)

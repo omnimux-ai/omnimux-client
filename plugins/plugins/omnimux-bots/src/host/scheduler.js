@@ -176,6 +176,7 @@ export function createScheduler(ctx, {
   isQuarantined,
   waitsForApproval,
   onWorkSettled,
+  onGroupWorkReady,
   answerText,
   keepResultFile,
   buildTaskInfo,
@@ -326,14 +327,8 @@ export function createScheduler(ctx, {
     if (isStopped()) return 'stopped'
     const { work, claimToken, claimedRevision, claimedInboxSeq, unreadMessages } = claim
     if (work.kind === 'room_work' && work.originKind === 'group') {
-      coordDb.yieldWork({
-        workId: work.workId,
-        claimToken,
-        nextStatus: 'waiting',
-        expectedRevision: claimedRevision,
-        expectedInboxSeq: claimedInboxSeq,
-        releaseOnConflict: false,
-      })
+      coordDb.requeueInterruptedWork(work.workId, { reason: 'group_owned' })
+      onGroupWorkReady?.(work)
       return 'deferred'
     }
     if (work.kind === 'foreground' && unreadMessages.length === 0) {
@@ -563,6 +558,30 @@ export function createScheduler(ctx, {
             const claimAndDispatch = async (filter) => {
               if (isStopped()) return false
               try {
+                if (filter.workId) {
+                  const targetWork = coordDb.getWork(filter.workId)
+                  if (targetWork?.kind === 'room_work' && targetWork?.originKind === 'group') {
+                    if (targetWork.status === 'queued') {
+                      onGroupWorkReady?.(targetWork)
+                    }
+                    return false
+                  }
+                } else {
+                  const readyItems = coordDb.peekReady({
+                    ...(filter.botId ? { botId: filter.botId } : {}),
+                    limit: 200,
+                  })
+                  for (const item of readyItems) {
+                    if (deferredWorkIds.has(item.workId)) continue
+                    const w = coordDb.getWork(item.workId)
+                    if (w?.kind === 'room_work' && w?.originKind === 'group') {
+                      deferredWorkIds.add(item.workId)
+                      if (w.status === 'queued') {
+                        onGroupWorkReady?.(w)
+                      }
+                    }
+                  }
+                }
                 const claim = coordDb.claimReady({
                   ...filter,
                   respectWorkspaceLock: true,
