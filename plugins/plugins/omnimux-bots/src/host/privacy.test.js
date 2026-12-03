@@ -2535,7 +2535,7 @@ test('SM2 iteration 4: POSIX param expansion modifiers, depth-5+ sequential & se
     'echo ${FOO:-bar}',
     'ls ${FOO:-docs}',
     'echo {0..5}',
-    'echo $(date)',
+    "echo '$(date)'",
   ]) {
     assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
   }
@@ -2607,4 +2607,201 @@ test('SM2 iteration 4: POSIX param expansion modifiers, depth-5+ sequential & se
   }
   assert.equal(await runTool('glob', { path: h.teamDir, pattern: '{sub,docs}/**/*.js' }), 'ok')
   assert.equal(await runTool('glob', { path: h.teamDir, pattern: 'sub/../*.js' }), 'ok')
+})
+
+test('SM2 iteration 5: structural fail-closed shell gate, brace/ANSI-C/$PWD/glob guards, and cycle-safe glob traversal', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i5-main', name: 'Chief', workspaceId: 'ws-team' })
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i5-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // Before any protected Bot exists, echo $(date) is allowed
+  assert.equal(await runTool('bash', { command: 'echo $(date)' }), 'ok')
+
+  // Set up protected Bot and nested/symlinked fixtures
+  const privDir = join(h.root, 'priv-vault')
+  const subDir = join(h.teamDir, 'sub')
+  const docsDir = join(h.teamDir, 'docs')
+  const deepDir = join(h.teamDir, 'd1', 'd2', 'd3', 'd4', 'd5')
+  const otherBenignDir = join(h.root, 'other-benign')
+  const manyFilesDir = join(h.teamDir, 'docs', 'many')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  mkdirSync(deepDir, { recursive: true })
+  mkdirSync(otherBenignDir, { recursive: true })
+  mkdirSync(manyFilesDir, { recursive: true })
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I5', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'safe notes', 'utf8')
+  writeFileSync(join(subDir, 'notes.txt'), 'sub notes', 'utf8')
+  for (let i = 0; i < 320; i += 1) {
+    writeFileSync(join(manyFilesDir, `file-${i}.js`), `export const n = ${i}\n`, 'utf8')
+  }
+
+  symlinkSync(privDir, join(h.teamDir, 'sym-to-priv'))
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+  symlinkSync(privDir, join(deepDir, 'deep-link-to-priv'))
+  symlinkSync(privDir, join(otherBenignDir, 'link-to-priv'))
+  symlinkSync(otherBenignDir, join(h.teamDir, 'sym-to-other'))
+  symlinkSync('.', join(h.teamDir, 'sym-loop'))
+
+  await runtime.run({ action: 'createBot', requestId: 'req-i5-priv', name: 'Vault', workDir: privDir, private: true })
+
+  // 1. reviewer_sm2_4 Major findings + challenger_sm2_4 5 shell bypass classes + explorer_sm2_5 vectors (bash)
+  const mustBlockBash = [
+    // Unquoted $(date) when protected Bot exists
+    'echo $(date)',
+    // reviewer_sm2_4 Major 1: overflowing braces on bare symlink names
+    'cd {s,x}{y,x}{m,x}{-to-,x}{p,a}{r,b}{i,c}{v,d} && cat secret.txt',
+    'ls -L {x,s}{x,y}{x,m}{x,-to-}{a,p}{b,r}{c,i}{d,v} 2>/dev/null; true',
+    // reviewer_sm2_4 Major 2 & challenger_sm2_4 Class 3: subshells, flags, wrappers, stdin
+    "bash -ce 'cat {s..s}ym-to-priv/secret.txt'",
+    "bash -o pipefail -c 'cat {s..s}ym-to-priv/secret.txt'",
+    "bash -ce 'cd sub && cat link-to-priv/secret.txt'",
+    "bash -o pipefail -c 'cd sub && cat link-to-priv/secret.txt'",
+    "bash +e -c 'cat ${UNSET:-sym-to-priv}/secret.txt'",
+    "bash -O extglob -c 'cat ${UNSET:-sym-to-priv}/secret.txt'",
+    'env -i PATH="$PATH" bash -c \'cat ${UNSET:-sym-to-priv}/secret.txt\'',
+    '/usr/bin/env bash -c \'cat sym-to-priv/secret.txt\'',
+    "bash <<< 'cat ${UNSET:-sym-to-priv}/secret.txt'",
+    "sh -ce 'cat {s,x}{y,x}{m,x}{-to-,x}{priv,y}/secret.txt'",
+    // challenger_sm2_4 Class 1: unhandled ${...} parameter modifiers
+    'A=sym-to-xxx; cat ${A/xxx/priv}/secret.txt',
+    'A=sym-to-privxxx; cat ${A%xxx}/secret.txt',
+    'A=xxxsym-to-priv; cat ${A#xxx}/secret.txt',
+    'A=xxxsym-to-priv; cat ${A:3}/secret.txt',
+    // challenger_sm2_4 Class 2: mid-word command substitution & backticks
+    'cat $(echo sym)-to-priv/secret.txt',
+    'cat $(echo sym-to-)priv/secret.txt',
+    'cat sub/$(echo link)-to-priv/secret.txt',
+    'cat `echo sym`-to-priv/secret.txt',
+    // challenger_sm2_4 Class 4: non-first branch := assignment
+    'echo {x,${A:=sym}}; cat ${A}-to-priv/secret.txt',
+    'echo {x,${B:=sub}}; cat ${B}/link-to-priv/secret.txt',
+    // challenger_sm2_4 Class 5: depth-6+ nested braces
+    'cat {a,{b,{c,{d,{e,{s,x}}}}}}ym-to-priv/secret.txt 2>/dev/null; true',
+    'cat {a,{b,{c,{d,{e,{x,s}}}}}}ym-to-priv/secret.txt 2>/dev/null; true',
+    'cat sub/{a,{b,{c,{d,{e,{l,x}}}}}}ink-to-priv/secret.txt 2>/dev/null; true',
+    'cat {a,{b,{c,{d,{e,{f,{s,x}}}}}}}ym-to-priv/secret.txt',
+    // explorer_sm2_5 newly identified shell vectors
+    "cat $'\\163ym-to-priv'/secret.txt",
+    'cat $"sym-to-priv"/secret.txt',
+    'cat $\\\n(echo sym)-to-priv/secret.txt',
+    'cd sub && cat $PWD/link-to-priv/secret.txt',
+    'cd sub && P=$PWD && cat $P/link-to-priv/secret.txt',
+    '$SHELL -c "cat sym-to-priv/secret.txt"',
+    '{ cd sub; cat link-to-priv/secret.txt; }',
+    'A=sym; if false; then A=harmless; fi; cat $A-to-priv/secret.txt',
+    'for X in sym-to-priv other; do cat $X/secret.txt; done',
+    'cat sym-to-pr*/secret.txt',
+    'cat ../priv-vaul*/secret.txt',
+    'cat @(sym-to-priv|other)/secret.txt',
+    'eval "cat sym-to-priv/secret.txt"',
+    'source docs/notes.txt',
+    '. docs/notes.txt',
+    'python3 -c "print(open(\'sym-to-priv/secret.txt\').read())"',
+    'node -e "console.log(1)"',
+    'echo x | python3',
+    'echo x | xargs bash -c "cat sym-to-priv/secret.txt"',
+    'find . -exec sh -c "cat sym-to-priv/secret.txt" {} +',
+    'cat <(echo x)',
+    'IFS=/ cat docs/notes.txt',
+    'BASH_ENV=docs/notes.txt ls',
+    'printf -v A "%s" sym-to-priv',
+    'declare -n REF=sym',
+    // Kernel-order .. escape via benign symlink
+    'cat sym-to-other/../priv-vault/secret.txt',
+  ]
+  for (const cmd of mustBlockBash) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // 2. terminal_send parity on shell vectors
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i5-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i5-1')
+  for (const text of [
+    'A=sym-to-xxx; cat ${A/xxx/priv}/secret.txt',
+    'cat $(echo sym)-to-priv/secret.txt',
+    "bash -ce 'cat ${UNSET:-sym-to-priv}/secret.txt'",
+    'echo {x,${A:=sym}}; cat ${A}-to-priv/secret.txt',
+    'cat {a,{b,{c,{d,{e,{s,x}}}}}}ym-to-priv/secret.txt',
+    "cat $'\\163ym-to-priv'/secret.txt",
+    'cat $"sym-to-priv"/secret.txt',
+    'cd sub && cat $PWD/link-to-priv/secret.txt',
+    'cat sym-to-pr*/secret.txt',
+    'python3 -c "print(1)"',
+  ]) {
+    await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i5-1', text }), { code: 'forbidden' }, `terminal_send must block: ${text}`)
+  }
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i5-1', text: "echo '$(date)'" }), 'ok')
+  await runTool('terminal_close', { sessionId: 'term-i5-1' })
+
+  // 3. Benign bash allowlist (including quotes, braces, params, interpreters with script/version/test)
+  for (const okCmd of [
+    'ls -la',
+    'cat README.md',
+    'echo "hello world" && ls docs',
+    'cat /dev/null',
+    'cd sub && cat notes.txt',
+    'echo {a,b}',
+    'echo {0..0}',
+    'echo {0..5}',
+    'echo {001..003}',
+    'echo "${HOME}"',
+    'echo ${FOO:-bar}',
+    'ls ${FOO:-docs}',
+    'ls {sub,docs}',
+    'echo \'{"k":"v"}\'',
+    'echo "{a,b}"',
+    "echo '$(date)'",
+    'ls docs # $(date)',
+    'ls docs/*.js',
+    'node --test docs/many/file-0.js',
+    'python3 -m pytest',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+  }
+
+  // 4. glob, grep, & read traversal / kernel-order .. / cycle-safety checks
+  for (const [toolName, args] of [
+    ['glob', { path: h.teamDir, pattern: '**/deep-link-to-priv/**' }],
+    ['glob', { path: h.teamDir, pattern: 'sym-to-*/link-to-*/**' }],
+    ['glob', { path: h.teamDir, pattern: '**/link-to-*/**' }],
+    ['glob', { path: h.teamDir, pattern: '{s..s}ym-to-priv/**' }],
+    ['glob', { path: h.teamDir, pattern: '{a,{b,{c,{d,{e,{s,x}}}}}}ym-to-priv/**' }],
+    ['glob', { path: h.teamDir, pattern: '{s,x}{y,x}{m,x}{-to-,x}{p,a}{r,b}{i,c}{v,d}/**' }],
+    ['glob', { path: h.teamDir, pattern: '{../priv-vault,other}{a,b}{c,d}{e,f}{g,h}{i,j}{k,l}/**' }],
+    ['glob', { path: h.teamDir, pattern: '**/*.txt' }],
+    ['glob', { path: h.teamDir, pattern: 'sub/**' }],
+    ['glob', { path: h.teamDir, pattern: 'sym-to-other/../priv-vault/**' }],
+    ['grep', { path: h.teamDir, pattern: 'TOP_SECRET' }],
+    ['grep', { path: h.teamDir, pattern: 'TOP_SECRET', include: '**/deep-link-to-priv/**' }],
+    ['read', { file_path: `${h.teamDir}/sym-to-other/../priv-vault/secret.txt` }],
+    ['read', { file_path: 'sym-to-other/../priv-vault/secret.txt' }],
+  ]) {
+    await assert.rejects(
+      () => runTool(toolName, args),
+      { code: 'forbidden' },
+      `${toolName} must block ${JSON.stringify(args)}`,
+    )
+  }
+
+  // Benign glob with >300 files + symlink cycle sym-loop -> . must complete and allow
+  assert.equal(await runTool('glob', { path: h.teamDir, pattern: '{sub,docs}/**/*.js' }), 'ok')
+  assert.equal(await runTool('glob', { path: h.teamDir, pattern: 'sub/../*.js' }), 'ok')
+  assert.equal(await runTool('glob', { path: h.teamDir, pattern: '**/*.js' }), 'ok')
+
+  // Benign run_code with JS template literals must still pass (strictShell is false for run_code)
+  assert.equal(await runTool('run_code', { code: 'const msg = `sum=${1 + 2}`; console.log(msg)', description: 'safe js' }), 'ok')
 })

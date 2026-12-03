@@ -1,6 +1,6 @@
-import { readdir } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { readdir, realpath, stat } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
 import { checkDirectoryOverlap, dshHomeOf, expandHome, realBeyond, within } from './folders.js'
 import { sanitizeFolderId } from './memory-store.js'
@@ -14,7 +14,24 @@ const SHELL_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 const SHELL_ASSIGN_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/
 const PWSH_VAR_TOKEN_RE = /^\$([A-Za-z_][A-Za-z0-9_]*)$/
 const SHELL_ASSIGN_PREFIXES = new Set(['export', 'local', 'readonly', 'declare', 'typeset'])
-const SHELL_COMMAND_PREFIXES = new Set(['command', 'builtin', 'env', 'nohup', 'time'])
+const SHELL_COMPOUND_PREFIXES = new Set(['{', '}', '!', 'if', 'then', 'elif', 'else', 'do', 'time', 'coproc'])
+const SHELL_WRAPPER_PREFIXES = new Set(['command', 'builtin', 'env', 'nohup', 'exec', 'timeout', 'nice', 'stdbuf'])
+const DANGEROUS_ENV_VARS = new Set([
+  'IFS',
+  'CDPATH',
+  'BASH_ENV',
+  'ENV',
+  'LD_PRELOAD',
+  'DYLD_INSERT_LIBRARIES',
+  'PROMPT_COMMAND',
+  'GLOBIGNORE',
+])
+const STRICT_SHELL_NAMES = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash', 'csh', 'tcsh', 'fish',
+  'rbash', 'osh', 'pwsh', 'powershell', 'cmd', 'cmd.exe', 'pwsh.exe', 'powershell.exe',
+])
+const DYNAMIC_BUILTINS = new Set(['eval', 'source', '.', 'alias', 'read', 'mapfile', 'readarray', 'shopt', 'enable'])
+const SCRIPT_INTERPRETER_RE = /^(?:python(?:\d+(?:\.\d+)*)?|node|deno|bun|perl|ruby|php|lua|osascript|expect|tclsh)(?:\.exe)?$/
 const PROTECTED_BASENAMES = new Set([
   'coordination.sqlite', 'coordination.sqlite-wal', 'coordination.sqlite-shm',
   'chat-index.sqlite', 'chat-index.sqlite-wal', 'chat-index.sqlite-shm',
@@ -61,7 +78,7 @@ export function hasDirectHostModuleAccess(code) {
   return normalized !== code && HOST_MODULE_RE.test(normalized)
 }
 
-function parseSequenceBody(body, maxBranches = 64) {
+export function parseSequenceBody(body, maxBranches = 64) {
   if (typeof body !== 'string' || body === '') return null
   const charMatch = /^([A-Za-z])\.\.([A-Za-z])(?:\.\.(-?\d+))?$/.exec(body)
   if (charMatch) {
@@ -112,16 +129,21 @@ function parseSequenceBody(body, maxBranches = 64) {
   return null
 }
 
-export function expandBraceAlternations(token, {
+export function expandBraceAlternationsWithMeta(token, {
   maxBranches = 64,
   maxSpans = 64,
-  maxDepth = 4,
+  maxDepth = 6,
   unquotedMask,
   requireComma = false,
   allowSequence = false,
+  allowFallback = true,
 } = {}) {
-  if (typeof token !== 'string' || token.trim() === '') return []
-  if (!token.includes('{')) return [token]
+  if (typeof token !== 'string' || token.trim() === '') {
+    return { branches: [], overflowed: false, hasRemaining: false }
+  }
+  if (!token.includes('{')) {
+    return { branches: [token], overflowed: false, hasRemaining: false }
+  }
 
   const isBraceBit = (mask, i) => {
     if (!mask) return true
@@ -136,7 +158,9 @@ export function expandBraceAlternations(token, {
         : (typeof unquotedMask[i] === 'number' ? unquotedMask[i] : (unquotedMask[i] ? 1 : 0))
     ))
     : null
-  if (initialMask && !initialMask.some(v => (v & 1) !== 0)) return [token]
+  if (initialMask && !initialMask.some(v => (v & 1) !== 0)) {
+    return { branches: [token], overflowed: false, hasRemaining: false }
+  }
 
   const findInnermostBraceSpans = (str, mask) => {
     const stack = []
@@ -243,7 +267,8 @@ export function expandBraceAlternations(token, {
   }
 
   const hasRemaining = current.some(item => findInnermostBraceSpans(item.str, item.mask).length > 0)
-  if (overflowed || hasRemaining) {
+  const didOverflow = overflowed || hasRemaining
+  if (didOverflow && allowFallback) {
     const pieceList = []
     const pieceSeen = new Set()
     for (const part of token.split(/[{}]/)) {
@@ -267,10 +292,22 @@ export function expandBraceAlternations(token, {
       if (fallback.size >= maxBranches) break
       fallback.add(str)
     }
-    return [...fallback].slice(0, maxBranches)
+    return {
+      branches: [...fallback].slice(0, maxBranches),
+      overflowed: true,
+      hasRemaining,
+    }
   }
 
-  return [...new Set(current.map(c => c.str))]
+  return {
+    branches: [...new Set(current.map(c => c.str))],
+    overflowed: didOverflow,
+    hasRemaining,
+  }
+}
+
+export function expandBraceAlternations(token, options = {}) {
+  return expandBraceAlternationsWithMeta(token, options).branches
 }
 
 function decodeAnsiCSequence(text, startIdx) {
@@ -280,7 +317,7 @@ function decodeAnsiCSequence(text, startIdx) {
   while (i < text.length) {
     const ch = text[i]
     raw += ch
-    if (ch === "'") return { dequoted: out, rawPreserved: raw, nextIndex: i }
+    if (ch === "'") return { dequoted: out, rawPreserved: raw, nextIndex: i, unterminated: false }
     if (ch === '\\' && i + 1 < text.length) {
       const esc = text[i + 1]
       raw += esc
@@ -292,7 +329,21 @@ function decodeAnsiCSequence(text, startIdx) {
       else if (esc === 'b') out += '\b'
       else if (esc === 'f') out += '\f'
       else if (esc === 'v') out += '\v'
-      else if (esc === 'x') {
+      else if (esc === 'e' || esc === 'E') out += '\x1b'
+      else if (esc === 'c' && i + 1 < text.length) {
+        const ctrl = text[i + 1]
+        raw += ctrl
+        i += 1
+        out += ctrl === '?' ? '\x7f' : String.fromCharCode(ctrl.toUpperCase().charCodeAt(0) ^ 64)
+      } else if (esc >= '0' && esc <= '7') {
+        const oct = text.slice(i, i + 3).match(/^[0-7]{1,3}/)?.[0] ?? esc
+        out += String.fromCharCode(Number.parseInt(oct, 8) & 0xff)
+        if (oct.length > 1) {
+          const extra = oct.slice(1)
+          raw += extra
+          i += extra.length
+        }
+      } else if (esc === 'x') {
         const hex = text.slice(i + 1, i + 3).match(/^[0-9a-fA-F]{1,2}/)?.[0]
         if (hex) {
           out += String.fromCharCode(Number.parseInt(hex, 16))
@@ -301,14 +352,18 @@ function decodeAnsiCSequence(text, startIdx) {
         } else {
           out += 'x'
         }
-      } else if (esc === 'u') {
-        const hex = text.slice(i + 1, i + 5).match(/^[0-9a-fA-F]{1,4}/)?.[0]
+      } else if (esc === 'u' || esc === 'U') {
+        const maxLen = esc === 'U' ? 8 : 4
+        const hex = text.slice(i + 1, i + 1 + maxLen).match(new RegExp(`^[0-9a-fA-F]{1,${maxLen}}`))?.[0]
         if (hex) {
-          out += String.fromCodePoint(Number.parseInt(hex, 16))
+          const cp = Number.parseInt(hex, 16)
+          if (cp >= 0 && cp <= 0x10ffff) {
+            out += String.fromCodePoint(cp)
+          }
           raw += hex
           i += hex.length
         } else {
-          out += 'u'
+          out += esc
         }
       } else {
         out += esc
@@ -318,7 +373,7 @@ function decodeAnsiCSequence(text, startIdx) {
     }
     i += 1
   }
-  return { dequoted: out, rawPreserved: raw, nextIndex: text.length - 1 }
+  return { dequoted: out, rawPreserved: raw, nextIndex: text.length - 1, unterminated: true }
 }
 
 const SHELL_INTERPRETER_NAMES = new Set(['sh', 'bash', 'zsh', 'dash'])
@@ -367,21 +422,201 @@ function stripOuterQuotes(value) {
   return value
 }
 
-function expandParamString(str, { vars, dialect = 'posix', updateVars = false, depth = 0, maxVariants = 32 } = {}) {
+function stripShellLineContinuations(text, dialect = 'posix') {
+  if (dialect !== 'posix' || typeof text !== 'string' || !text.includes('\\\n') && !text.includes('\\\r\n')) {
+    return text
+  }
+  let out = ''
+  let quote = null
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (quote === "'") {
+      if (ch === "'") quote = null
+      out += ch
+      continue
+    }
+    if (quote === "$'") {
+      if (ch === '\\' && i + 1 < text.length) {
+        out += ch + text[i + 1]
+        i += 1
+        continue
+      }
+      if (ch === "'") quote = null
+      out += ch
+      continue
+    }
+    if (ch === '\\' && i + 1 < text.length) {
+      if (text[i + 1] === '\n') {
+        i += 1
+        continue
+      }
+      if (text[i + 1] === '\r' && text[i + 2] === '\n') {
+        i += 2
+        continue
+      }
+      out += ch + text[i + 1]
+      i += 1
+      continue
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = null
+      out += ch
+      continue
+    }
+    if (ch === '$' && text[i + 1] === "'") {
+      quote = "$'"
+      out += "$'"
+      i += 1
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+    }
+    out += ch
+  }
+  return out
+}
+
+function checkBareDollarStrict(str, dollarIdx, quote) {
+  const next = str[dollarIdx + 1]
+  if (next === undefined || next === ' ' || next === '\t' || next === '\n' || next === '\r') {
+    return null
+  }
+  if (quote === '"' && next === '"') return null
+  if (/^[A-Za-z_]/.test(next)) {
+    const varMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(str.slice(dollarIdx + 1))
+    if (varMatch && varMatch[0] === '_') {
+      return 'Special shell parameter $_ is blocked near protected scope.'
+    }
+    return null
+  }
+  return 'Unresolvable shell special parameter or dynamic expansion near protected scope.'
+}
+
+function validateStrictPosixParamExpr(expr, depth = 0) {
+  if (depth > 16) return 'Overly nested shell parameter expansion near protected scope.'
+  let quote = null
+  for (let i = 0; i < expr.length; i += 1) {
+    const ch = expr[i]
+    if (quote === "'") {
+      if (ch === "'") quote = null
+      continue
+    }
+    if (quote === "$'") {
+      if (ch === '\\' && i + 1 < expr.length) {
+        i += 1
+        continue
+      }
+      if (ch === "'") quote = null
+      continue
+    }
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < expr.length) {
+        i += 1
+        continue
+      }
+      if (ch === '"') {
+        quote = null
+        continue
+      }
+      if (ch === '`') return 'Command substitution inside parameter expansion is blocked near protected scope.'
+      if (ch === '$') {
+        if (expr[i + 1] === '(') return 'Command substitution inside parameter expansion is blocked near protected scope.'
+        if (expr[i + 1] === '[') return 'Arithmetic expansion inside parameter expansion is blocked near protected scope.'
+        if (expr[i + 1] === '{') {
+          const closeIdx = findMatchingParamBrace(expr, i + 1)
+          if (closeIdx === -1) return 'Unclosed parameter expansion near protected scope.'
+          const inner = expr.slice(i + 2, closeIdx)
+          const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=+?])([\s\S]*))?$/.exec(inner)
+          if (!m || m[1] === '_') return 'Unsupported shell parameter modifier near protected scope.'
+          if (m[3]) {
+            const subErr = validateStrictPosixParamExpr(m[3], depth + 1)
+            if (subErr) return subErr
+          }
+          i = closeIdx
+          continue
+        }
+        const bareErr = checkBareDollarStrict(expr, i, quote)
+        if (bareErr) return bareErr
+      }
+      continue
+    }
+
+    if (ch === '\\' && i + 1 < expr.length) {
+      i += 1
+      continue
+    }
+    if (ch === '$' && expr[i + 1] === "'") {
+      quote = "$'"
+      i += 1
+      continue
+    }
+    if (ch === '$' && expr[i + 1] === '"') {
+      quote = '"'
+      i += 1
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === '`') return 'Command substitution inside parameter expansion is blocked near protected scope.'
+    if ((ch === '<' || ch === '>') && expr[i + 1] === '(') {
+      return 'Process substitution inside parameter expansion is blocked near protected scope.'
+    }
+    if (ch === '$') {
+      if (expr[i + 1] === '(') return 'Command substitution inside parameter expansion is blocked near protected scope.'
+      if (expr[i + 1] === '[') return 'Arithmetic expansion inside parameter expansion is blocked near protected scope.'
+      if (expr[i + 1] === '{') {
+        const closeIdx = findMatchingParamBrace(expr, i + 1)
+        if (closeIdx === -1) return 'Unclosed parameter expansion near protected scope.'
+        const inner = expr.slice(i + 2, closeIdx)
+        const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=+?])([\s\S]*))?$/.exec(inner)
+        if (!m || m[1] === '_') return 'Unsupported shell parameter modifier near protected scope.'
+        if (m[3]) {
+          const subErr = validateStrictPosixParamExpr(m[3], depth + 1)
+          if (subErr) return subErr
+        }
+        i = closeIdx
+        continue
+      }
+      const bareErr = checkBareDollarStrict(expr, i, quote)
+      if (bareErr) return bareErr
+    }
+  }
+  if (quote !== null) return 'Unclosed quote inside parameter expansion near protected scope.'
+  return null
+}
+
+function expandParamString(str, {
+  vars,
+  addVar,
+  dialect = 'posix',
+  updateVars = false,
+  strictShell = false,
+  depth = 0,
+  maxVariants = 32,
+} = {}) {
   if (typeof str !== 'string' || !str.includes('$') || depth >= 4) {
-    return { primary: str, variants: [str] }
+    return { primary: str, variants: [str], unresolvableReason: null }
   }
 
   let matchIdx = -1
   let tokenEnd = -1
   let primaryRepl = null
   let replVariants = null
+  let unresolvableReason = null
 
   for (let i = 0; i < str.length; i += 1) {
     if (str[i] !== '$') continue
     if (str[i + 1] === '{') {
       const closeIdx = findMatchingParamBrace(str, i + 1)
-      if (closeIdx === -1) continue
+      if (closeIdx === -1) {
+        if (strictShell && !unresolvableReason) {
+          unresolvableReason = 'Unclosed shell parameter expansion near protected scope.'
+        }
+        continue
+      }
       const inner = str.slice(i + 2, closeIdx)
       if (dialect === 'posix') {
         const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=+?])([\s\S]*))?$/.exec(inner)
@@ -390,18 +625,40 @@ function expandParamString(str, { vars, dialect = 'posix', updateVars = false, d
           continue
         }
         const [, varName, op, expr = ''] = m
-        const isSet = vars.has(varName)
-        const curVal = vars.get(varName) ?? ''
+        const rawSet = vars.get(varName)
+        const curVals = rawSet instanceof Set ? [...rawSet] : (typeof rawSet === 'string' ? [rawSet] : [])
+        const isSet = curVals.length > 0
+        const curVal = curVals.at(-1) ?? ''
         if (!op) {
           primaryRepl = isSet ? curVal : ''
-          replVariants = isSet ? [curVal] : ['', str.slice(i, closeIdx + 1)]
+          replVariants = isSet ? curVals : ['', str.slice(i, closeIdx + 1)]
         } else {
-          const exprRes = expandParamString(expr, { vars, dialect, updateVars: false, depth: depth + 1, maxVariants: 8 })
+          const exprRes = expandParamString(expr, {
+            vars,
+            addVar,
+            dialect,
+            updateVars: false,
+            strictShell,
+            depth: depth + 1,
+            maxVariants: 8,
+          })
+          if (exprRes.unresolvableReason && !unresolvableReason) {
+            unresolvableReason = exprRes.unresolvableReason
+          }
           const exprCandidates = new Set()
           for (const v of exprRes.variants) {
             const dequoted = stripOuterQuotes(v)
             if (v.includes('{')) {
-              for (const b of expandBraceAlternations(dequoted, { maxBranches: 16, requireComma: true, allowSequence: true })) {
+              const bRes = expandBraceAlternationsWithMeta(dequoted, {
+                maxBranches: 16,
+                requireComma: true,
+                allowSequence: true,
+                allowFallback: !strictShell,
+              })
+              if (strictShell && bRes.overflowed && !unresolvableReason) {
+                unresolvableReason = 'Brace expansion limit exceeded inside parameter expansion near protected scope.'
+              }
+              for (const b of bRes.branches) {
                 exprCandidates.add(b)
               }
             } else {
@@ -410,17 +667,27 @@ function expandParamString(str, { vars, dialect = 'posix', updateVars = false, d
             if (dequoted !== v) exprCandidates.add(v)
           }
           const primaryExpr = stripOuterQuotes(exprRes.primary)
-          const isNonEmpty = curVal !== ''
+          const isNonEmpty = curVals.some(v => v !== '')
+          const hasEmptyOrUnset = !isSet || (op.startsWith(':') && curVals.some(v => v === ''))
           const useAlt = op.startsWith(':') ? isNonEmpty : isSet
           if (op === ':+' || op === '+') {
             primaryRepl = useAlt ? primaryExpr : ''
           } else {
             primaryRepl = useAlt ? curVal : primaryExpr
           }
-          if ((op === ':=' || op === '=') && !useAlt && updateVars && (vars.size < 64 || vars.has(varName))) {
-            vars.set(varName, primaryExpr.slice(0, 4096))
+          if ((op === ':=' || op === '=') && hasEmptyOrUnset && updateVars) {
+            if (typeof addVar === 'function') {
+              for (const cand of exprCandidates) addVar(varName, cand)
+              addVar(varName, primaryExpr)
+            } else if (vars.size < 64 || vars.has(varName)) {
+              const set = vars.get(varName) instanceof Set ? vars.get(varName) : new Set()
+              for (const cand of exprCandidates) {
+                if (set.size < 16) set.add(String(cand).slice(0, 4096))
+              }
+              vars.set(varName, set)
+            }
           }
-          replVariants = [...new Set([primaryRepl, curVal, ...exprCandidates])]
+          replVariants = [...new Set([primaryRepl, ...curVals, ...exprCandidates, ...(op === ':+' || op === '+' ? [''] : [])])]
         }
         matchIdx = i
         tokenEnd = closeIdx + 1
@@ -436,8 +703,10 @@ function expandParamString(str, { vars, dialect = 'posix', updateVars = false, d
         i = closeIdx
         continue
       }
-      primaryRepl = vars.get(varName)
-      replVariants = [primaryRepl]
+      const rawSet = vars.get(varName)
+      const curVals = rawSet instanceof Set ? [...rawSet] : [rawSet]
+      primaryRepl = curVals.at(-1) ?? ''
+      replVariants = curVals
       matchIdx = i
       tokenEnd = closeIdx + 1
       break
@@ -448,8 +717,10 @@ function expandParamString(str, { vars, dialect = 'posix', updateVars = false, d
       const varName = bareMatch[0]
       const full = str.slice(i, i + 1 + varName.length)
       if (vars.has(varName)) {
-        primaryRepl = vars.get(varName)
-        replVariants = [primaryRepl]
+        const rawSet = vars.get(varName)
+        const curVals = rawSet instanceof Set ? [...rawSet] : [rawSet]
+        primaryRepl = curVals.at(-1) ?? ''
+        replVariants = curVals
       } else if (dialect === 'posix') {
         primaryRepl = full
         replVariants = [full, '']
@@ -464,12 +735,23 @@ function expandParamString(str, { vars, dialect = 'posix', updateVars = false, d
   }
 
   if (matchIdx === -1) {
-    return { primary: str, variants: [str] }
+    return { primary: str, variants: [str], unresolvableReason }
   }
 
   const prefix = str.slice(0, matchIdx)
   const rest = str.slice(tokenEnd)
-  const restRes = expandParamString(rest, { vars, dialect, updateVars, depth: depth + 1, maxVariants: 8 })
+  const restRes = expandParamString(rest, {
+    vars,
+    addVar,
+    dialect,
+    updateVars,
+    strictShell,
+    depth: depth + 1,
+    maxVariants: 8,
+  })
+  if (restRes.unresolvableReason && !unresolvableReason) {
+    unresolvableReason = restRes.unresolvableReason
+  }
   const primary = `${prefix}${primaryRepl}${restRes.primary}`
   const variants = new Set([primary])
   for (const r of replVariants) {
@@ -479,7 +761,7 @@ function expandParamString(str, { vars, dialect = 'posix', updateVars = false, d
     }
     if (variants.size >= maxVariants) break
   }
-  return { primary, variants: [...variants] }
+  return { primary, variants: [...variants], unresolvableReason }
 }
 
 export function extractCommandSubstitutionScripts(text) {
@@ -568,50 +850,372 @@ export function extractCommandSubstitutionScripts(text) {
   return scripts
 }
 
-export function extractSubshellScriptsFromSegment(seg, dialect = 'posix') {
-  const tokens = seg?.tokens
-  if (!Array.isArray(tokens) || tokens.length < 3 || dialect !== 'posix') return []
+function skipCommandPrefixes(tokens, dialect = 'posix') {
   let i = 0
+  let wrapperViolation = null
   while (i < tokens.length) {
     const val = tokens[i].dequoted
-    if (SHELL_ASSIGN_RE.test(val) || SHELL_ASSIGN_PREFIXES.has(val.toLowerCase()) || SHELL_COMMAND_PREFIXES.has(val.toLowerCase())) {
+    const low = val.toLowerCase()
+    const baseLow = val.split(/[\\/]/).pop()?.toLowerCase() ?? ''
+    if (dialect === 'posix' && SHELL_COMPOUND_PREFIXES.has(low)) {
+      if (low === 'time' && tokens[i + 1]?.dequoted === '-p') i += 1
       i += 1
+      continue
+    }
+    if (SHELL_ASSIGN_RE.test(val)) {
+      i += 1
+      continue
+    }
+    if (dialect === 'posix' && SHELL_WRAPPER_PREFIXES.has(baseLow)) {
+      i += 1
+      if (baseLow === 'env') {
+        while (i < tokens.length) {
+          const a = tokens[i].dequoted
+          if (a === '--') {
+            i += 1
+            break
+          }
+          if (a === '-S' || a.startsWith('--split-string') || /^-[A-Za-z]*S/.test(a)) {
+            wrapperViolation = 'env -S / --split-string is blocked near protected scope.'
+          }
+          if (
+            a === '-u' || a === '-C' || a === '-S'
+            || a === '--unset' || a === '--chdir' || a === '--block-signal'
+            || a === '--ignore-signal' || a === '--default-signal' || a === '--argv0'
+          ) {
+            i += 2
+            continue
+          }
+          if (a.startsWith('-')) {
+            i += 1
+            continue
+          }
+          if (SHELL_ASSIGN_RE.test(a)) {
+            if (DANGEROUS_ENV_VARS.has(SHELL_ASSIGN_RE.exec(a)[1])) {
+              wrapperViolation = 'Dangerous environment assignment is blocked near protected scope.'
+            }
+            i += 1
+            continue
+          }
+          break
+        }
+        continue
+      }
+      if (baseLow === 'timeout') {
+        while (i < tokens.length) {
+          const a = tokens[i].dequoted
+          if (a === '--') {
+            i += 1
+            break
+          }
+          if (a === '-s' || a === '-k' || a === '--signal' || a === '--kill-after') {
+            i += 2
+            continue
+          }
+          if (a.startsWith('-')) {
+            i += 1
+            continue
+          }
+          break
+        }
+        if (i < tokens.length && /^\d+(?:\.\d+)?[smhd]?$/i.test(tokens[i].dequoted)) {
+          i += 1
+        }
+        continue
+      }
+      if (baseLow === 'nice') {
+        while (i < tokens.length) {
+          const a = tokens[i].dequoted
+          if (a === '--') {
+            i += 1
+            break
+          }
+          if (a === '-n' || a === '--adjustment') {
+            i += 2
+            continue
+          }
+          if (a.startsWith('-')) {
+            i += 1
+            continue
+          }
+          break
+        }
+        continue
+      }
+      if (baseLow === 'stdbuf') {
+        while (i < tokens.length) {
+          const a = tokens[i].dequoted
+          if (a === '--') {
+            i += 1
+            break
+          }
+          if (a === '-i' || a === '-o' || a === '-e' || a === '--input' || a === '--output' || a === '--error') {
+            i += 2
+            continue
+          }
+          if (a.startsWith('-')) {
+            i += 1
+            continue
+          }
+          break
+        }
+        continue
+      }
+      if (baseLow === 'command') {
+        while (i < tokens.length) {
+          const a = tokens[i].dequoted
+          if (a === '--') {
+            i += 1
+            break
+          }
+          if (a === '-p' || a === '-v' || a === '-V') {
+            i += 1
+            continue
+          }
+          break
+        }
+        continue
+      }
+      if (baseLow === 'exec') {
+        while (i < tokens.length) {
+          const a = tokens[i].dequoted
+          if (a === '--') {
+            i += 1
+            break
+          }
+          if (a === '-a') {
+            i += 2
+            continue
+          }
+          if (a.startsWith('-')) {
+            i += 1
+            continue
+          }
+          break
+        }
+        continue
+      }
       continue
     }
     break
   }
-  if (i >= tokens.length) return []
-  const cmdCandidates = [tokens[i].dequoted, ...(tokens[i].braceBranches ?? [])].filter(Boolean)
+  return { cmdIndex: i, wrapperViolation }
+}
+
+export function extractSubshellScriptsFromSegment(seg, dialect = 'posix') {
+  const tokens = seg?.tokens
+  if (!Array.isArray(tokens) || tokens.length < 3) return []
+  const { cmdIndex } = skipCommandPrefixes(tokens, dialect)
+  if (cmdIndex >= tokens.length) return []
+  const cmdCandidates = [tokens[cmdIndex].dequoted, ...(tokens[cmdIndex].braceBranches ?? [])].filter(Boolean)
   const isShellCmd = cmdCandidates.some((cmd) => {
     const baseName = cmd.split(/[\\/]/).pop()?.toLowerCase() ?? ''
+    if (dialect === 'pwsh') {
+      return baseName === 'pwsh' || baseName === 'powershell' || baseName === 'pwsh.exe' || baseName === 'powershell.exe'
+    }
     return SHELL_INTERPRETER_NAMES.has(baseName)
   })
   if (!isShellCmd) return []
-  for (let j = i + 1; j < tokens.length; j += 1) {
+  for (let j = cmdIndex + 1; j < tokens.length; j += 1) {
     const arg = tokens[j].dequoted
     if (!arg) continue
-    if (/^-[A-Za-z]*c$/.test(arg)) {
+    if (dialect === 'pwsh') {
+      const low = arg.toLowerCase()
+      if (low === '-c' || low === '-command' || low === '-encodedcommand' || low === '-enc') {
+        const scriptTok = tokens[j + 1]
+        if (!scriptTok) return []
+        return [...new Set([scriptTok.dequoted, ...(scriptTok.braceBranches ?? [])].filter(Boolean))]
+      }
+      if (arg.startsWith('-')) continue
+      break
+    }
+    if (arg === '-o' || arg === '+o') {
+      j += 1
+      continue
+    }
+    if (/^-[A-Za-z]*c[A-Za-z]*$/.test(arg)) {
       const scriptTok = tokens[j + 1]
       if (!scriptTok) return []
       return [...new Set([scriptTok.dequoted, ...(scriptTok.braceBranches ?? [])].filter(Boolean))]
     }
-    if (arg.startsWith('-')) continue
+    if (arg.startsWith('-') || arg.startsWith('+')) continue
     break
   }
   return []
 }
 
-export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
-  if (typeof text !== 'string' || text.trim() === '') return []
+function checkStrictCommandGate(seg, dialect = 'posix') {
+  const tokens = seg?.tokens
+  if (!Array.isArray(tokens) || tokens.length === 0) return null
+  const { cmdIndex, wrapperViolation } = skipCommandPrefixes(tokens, dialect)
+  if (wrapperViolation) return wrapperViolation
+  if (cmdIndex >= tokens.length) return null
+
+  const checkCommandAt = (cmdTok, argTokens, { isNested = false } = {}) => {
+    if (!cmdTok) return null
+    if (cmdTok.hasNonSystemDollar) {
+      return 'Dynamic variable in command position is blocked near protected scope.'
+    }
+    const candidates = [...new Set([cmdTok.dequoted, ...(cmdTok.braceBranches ?? [])].filter(Boolean))]
+    for (const cand of candidates) {
+      const baseName = cand.split(/[\\/]/).pop()?.toLowerCase() ?? ''
+      if (STRICT_SHELL_NAMES.has(baseName)) {
+        return `Nested shell interpreter "${baseName}" is blocked near protected scope.`
+      }
+      if (DYNAMIC_BUILTINS.has(baseName)) {
+        return `Dynamic shell builtin "${baseName}" is blocked near protected scope.`
+      }
+      if (dialect === 'pwsh' && (baseName === 'iex' || baseName === 'invoke-expression' || baseName === '&' || baseName === '.')) {
+        return `PowerShell dynamic invocation "${baseName}" is blocked near protected scope.`
+      }
+      if (baseName === 'printf') {
+        for (const arg of argTokens) {
+          if (arg.dequoted === '--') break
+          const argCands = [arg.dequoted, ...(arg.braceBranches ?? [])].filter(Boolean)
+          if (argCands.some(a => /^-[A-Za-z]*v/.test(a))) {
+            return 'printf -v dynamic variable assignment is blocked near protected scope.'
+          }
+        }
+      }
+      if (SHELL_ASSIGN_PREFIXES.has(baseName)) {
+        for (const arg of argTokens) {
+          const val = arg.dequoted
+          if (!val || val === '--') continue
+          if ((val.startsWith('-') || val.startsWith('+')) && /[naAifF]/.test(val.slice(1))) {
+            return `Dynamic or typed variable declaration "${baseName} ${val}" is blocked near protected scope.`
+          }
+          const eqIdx = val.indexOf('=')
+          if (eqIdx !== -1) {
+            const lhs = val.slice(0, eqIdx)
+            if (!SHELL_VAR_NAME_RE.test(lhs) || arg.hasNonSystemDollar || arg.rawPreserved?.slice(0, eqIdx).includes('$')) {
+              return `Dynamic variable assignment in "${baseName}" is blocked near protected scope.`
+            }
+          }
+        }
+      }
+      if (SCRIPT_INTERPRETER_RE.test(baseName)) {
+        let hasSafeInvocation = false
+        let endOfFlags = false
+        for (let aIdx = 0; aIdx < argTokens.length; aIdx += 1) {
+          const arg = argTokens[aIdx].dequoted
+          if (!arg) continue
+          if (!endOfFlags && arg === '--') {
+            endOfFlags = true
+            continue
+          }
+          if (!endOfFlags && (
+            arg === '-c' || arg === '-e' || arg === '-E' || arg === '-p' || arg === '-r'
+            || arg === '--eval' || arg.startsWith('--eval=')
+            || arg === '--print' || arg.startsWith('--print=')
+            || /^-[A-Za-z]*[ce]/.test(arg)
+          )) {
+            return `Inline evaluation via "${baseName} ${arg}" is blocked near protected scope.`
+          }
+          if ((baseName === 'deno' || baseName === 'bun') && (arg === 'eval' || arg === 'repl')) {
+            return `Inline evaluation via "${baseName} ${arg}" is blocked near protected scope.`
+          }
+          if (!endOfFlags && (arg === '--version' || arg === '-v' || arg === '-V' || arg === '--help' || arg === '-h' || arg === '--test')) {
+            hasSafeInvocation = true
+            continue
+          }
+          if (!endOfFlags && baseName.startsWith('python') && arg === '-m' && argTokens[aIdx + 1]?.dequoted) {
+            hasSafeInvocation = true
+            aIdx += 1
+            continue
+          }
+          if (!endOfFlags && arg.startsWith('-')) {
+            continue
+          }
+          hasSafeInvocation = true
+        }
+        if (!isNested && (seg.precededByPipe || seg.hasStdinRedirect)) {
+          return `Piped or stdin invocation of "${baseName}" is blocked near protected scope.`
+        }
+        if (!hasSafeInvocation) {
+          return `Interactive or stdin invocation of "${baseName}" without script file is blocked near protected scope.`
+        }
+      }
+      if (dialect === 'posix' && SHELL_WRAPPER_PREFIXES.has(baseName)) {
+        const sub = skipCommandPrefixes([cmdTok, ...argTokens], dialect)
+        if (sub.wrapperViolation) return sub.wrapperViolation
+        if (sub.cmdIndex > 0 && sub.cmdIndex - 1 < argTokens.length) {
+          const subErr = checkCommandAt(argTokens[sub.cmdIndex - 1], argTokens.slice(sub.cmdIndex), { isNested: true })
+          if (subErr) return subErr
+        }
+      }
+      if (baseName === 'xargs') {
+        let k = 0
+        while (k < argTokens.length) {
+          const a = argTokens[k].dequoted
+          if (a === '--') {
+            k += 1
+            break
+          }
+          if (
+            a === '-a' || a === '-d' || a === '-E' || a === '-I' || a === '-L'
+            || a === '-n' || a === '-P' || a === '-s'
+            || a === '--arg-file' || a === '--delimiter' || a === '--eof'
+            || a === '--replace' || a === '--max-lines' || a === '--max-args'
+            || a === '--max-procs' || a === '--max-chars'
+          ) {
+            k += 2
+            continue
+          }
+          if (a.startsWith('-')) {
+            k += 1
+            continue
+          }
+          break
+        }
+        if (k < argTokens.length) {
+          const subErr = checkCommandAt(argTokens[k], argTokens.slice(k + 1), { isNested: true })
+          if (subErr) return subErr
+        }
+      }
+      if (baseName === 'find') {
+        for (let k = 0; k < argTokens.length; k += 1) {
+          const a = argTokens[k].dequoted
+          if (a === '-exec' || a === '-execdir' || a === '-ok' || a === '-okdir') {
+            if (k + 1 < argTokens.length) {
+              let endIdx = argTokens.length
+              for (let m = k + 2; m < argTokens.length; m += 1) {
+                if (argTokens[m].dequoted === ';' || argTokens[m].dequoted === '+') {
+                  endIdx = m
+                  break
+                }
+              }
+              const subErr = checkCommandAt(argTokens[k + 1], argTokens.slice(k + 2, endIdx), { isNested: true })
+              if (subErr) return subErr
+            }
+          }
+        }
+      }
+    }
+    return null
+  }
+
+  return checkCommandAt(tokens[cmdIndex], tokens.slice(cmdIndex + 1))
+}
+
+export function parseShellSegments(text, { dialect = 'posix', env = {}, strictShell = false } = {}) {
+  if (typeof text !== 'string' || text.trim() === '') {
+    const empty = []
+    empty.unresolvableReason = null
+    return empty
+  }
   const homeVal = typeof env.HOME === 'string' && env.HOME !== '' ? env.HOME : homedir()
   const dshVal = typeof env.DSH_HOME === 'string' && env.DSH_HOME !== '' ? env.DSH_HOME : dshHomeOf(process.env.DSH_HOME)
-  let preExpanded = text
-    .replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, homeVal)
-    .replace(/\$\{DSH_HOME\}|\$DSH_HOME(?![A-Za-z0-9_])/g, dshVal)
+  const pwdVal = typeof env.PWD === 'string' ? env.PWD : ''
+  const oldPwdVal = typeof env.OLDPWD === 'string' ? env.OLDPWD : pwdVal
+  const tmpVal = typeof env.TMPDIR === 'string' && env.TMPDIR !== '' ? env.TMPDIR : tmpdir()
+
+  let preExpanded = stripShellLineContinuations(text, dialect)
   if (dialect === 'pwsh') {
     preExpanded = preExpanded
       .replace(/\$env:HOME\b/gi, homeVal)
       .replace(/\$env:DSH_HOME\b/gi, dshVal)
+      .replace(/\$env:PWD\b/gi, pwdVal)
+      .replace(/\$env:TMPDIR\b/gi, tmpVal)
   }
 
   const rawSegments = []
@@ -621,10 +1225,23 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
   let bufRaw = ''
   let unquotedBraces = new Set()
   let expandableDollars = new Set()
+  let nonSystemDollar = false
+  let hasUnquotedGlob = false
+  let hasUnquotedExtglob = false
+  let segHasStdinRedirect = false
+  let nextPrecededByPipe = false
+  let segPrecededByPipe = false
   let braceKinds = []
   let inWord = false
   let quote = null
   let pendingRedirect = false
+  let unresolvableReason = null
+
+  const flagUnresolvable = (reason) => {
+    if (strictShell && !unresolvableReason) {
+      unresolvableReason = reason
+    }
+  }
 
   const pushWord = () => {
     if (!inWord) return
@@ -633,6 +1250,9 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
       rawPreserved: bufRaw,
       unquotedBraces,
       expandableDollars,
+      hasNonSystemDollar: nonSystemDollar,
+      hasUnquotedGlob,
+      hasUnquotedExtglob,
     }
     tokens.push(entry)
     if (pendingRedirect) {
@@ -643,18 +1263,80 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
     bufRaw = ''
     unquotedBraces = new Set()
     expandableDollars = new Set()
+    nonSystemDollar = false
+    hasUnquotedGlob = false
+    hasUnquotedExtglob = false
     braceKinds = []
     inWord = false
   }
 
-  const pushSegment = () => {
+  const pushSegment = (pipedNext = false) => {
     pushWord()
     if (tokens.length > 0 || redirects.length > 0) {
-      rawSegments.push({ tokens, redirects })
+      rawSegments.push({
+        tokens,
+        redirects,
+        precededByPipe: segPrecededByPipe,
+        hasStdinRedirect: segHasStdinRedirect,
+      })
     }
     tokens = []
     redirects = []
     pendingRedirect = false
+    segHasStdinRedirect = false
+    segPrecededByPipe = pipedNext || nextPrecededByPipe
+    nextPrecededByPipe = false
+  }
+
+  const recordDollarVarType = (str, dollarIdx, q) => {
+    if (str[dollarIdx + 1] === '{') {
+      const closeIdx = findMatchingParamBrace(str, dollarIdx + 1)
+      if (closeIdx === -1) {
+        nonSystemDollar = true
+        flagUnresolvable('Unclosed shell parameter expansion near protected scope.')
+        return
+      }
+      const inner = str.slice(dollarIdx + 2, closeIdx)
+      if (dialect === 'posix') {
+        const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=+?])([\s\S]*))?$/.exec(inner)
+        if (!m || m[1] === '_') {
+          nonSystemDollar = true
+          flagUnresolvable('Unsupported shell parameter modifier near protected scope.')
+          return
+        }
+        if (m[1] !== 'HOME' && m[1] !== 'DSH_HOME') nonSystemDollar = true
+        if (m[3]) {
+          const exprErr = strictShell ? validateStrictPosixParamExpr(m[3], 0) : null
+          if (exprErr) flagUnresolvable(exprErr)
+        }
+      } else {
+        const m = /^([A-Za-z_][A-Za-z0-9_]*)$/.exec(inner)
+        if (!m) {
+          nonSystemDollar = true
+          flagUnresolvable('Unsupported PowerShell parameter expansion near protected scope.')
+          return
+        }
+        if (m[1] !== 'HOME' && m[1] !== 'DSH_HOME') nonSystemDollar = true
+      }
+      return
+    }
+    const varMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(str.slice(dollarIdx + 1))
+    if (varMatch) {
+      if (varMatch[0] === '_') {
+        nonSystemDollar = true
+        flagUnresolvable('Special shell parameter $_ is blocked near protected scope.')
+      } else if (varMatch[0] !== 'HOME' && varMatch[0] !== 'DSH_HOME') {
+        nonSystemDollar = true
+      }
+      return
+    }
+    if (dialect === 'posix') {
+      const bareErr = checkBareDollarStrict(str, dollarIdx, q)
+      if (bareErr) {
+        nonSystemDollar = true
+        flagUnresolvable(bareErr)
+      }
+    }
   }
 
   for (let i = 0; i < preExpanded.length; i += 1) {
@@ -689,20 +1371,52 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
         i += 1
         continue
       }
+      if (dialect === 'posix' && ch === '`') {
+        flagUnresolvable('Command substitution in shell command is blocked near protected scope.')
+      }
       if (ch === '$') {
-        expandableDollars.add(bufDequoted.length)
+        if (preExpanded[i + 1] === '(') {
+          flagUnresolvable('Command substitution in shell command is blocked near protected scope.')
+        } else if (dialect === 'posix' && preExpanded[i + 1] === '[') {
+          flagUnresolvable('Arithmetic expansion in shell command is blocked near protected scope.')
+        } else {
+          expandableDollars.add(bufDequoted.length)
+          recordDollarVarType(preExpanded, i, '"')
+        }
       }
       bufDequoted += ch
       bufRaw += ch
       continue
     }
 
+    if (quote === null && !inWord && ch === '#') {
+      while (i + 1 < preExpanded.length && preExpanded[i + 1] !== '\n') {
+        i += 1
+      }
+      continue
+    }
+    if (dialect === 'pwsh' && quote === null && ch === '<' && preExpanded[i + 1] === '#') {
+      flagUnresolvable('PowerShell block comment <# ... #> is blocked near protected scope.')
+      const endIdx = preExpanded.indexOf('#>', i + 2)
+      if (endIdx === -1) break
+      i = endIdx + 1
+      continue
+    }
     if (dialect === 'posix' && ch === '$' && preExpanded[i + 1] === "'") {
       inWord = true
       const decoded = decodeAnsiCSequence(preExpanded, i + 2)
+      if (decoded.unterminated) {
+        flagUnresolvable('Unterminated ANSI-C quote in shell command near protected scope.')
+      }
       bufDequoted += decoded.dequoted
       bufRaw += decoded.rawPreserved
       i = decoded.nextIndex
+      continue
+    }
+    if (dialect === 'posix' && ch === '$' && preExpanded[i + 1] === '"') {
+      quote = '"'
+      inWord = true
+      i += 1
       continue
     }
     if (ch === '"' || ch === "'") {
@@ -729,15 +1443,31 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
       continue
     }
     if (ch === ';' || ch === '\n' || ch === '\r' || ch === '(' || ch === ')') {
-      pushSegment()
+      pushSegment(false)
       continue
     }
     if (dialect === 'posix' && ch === '`') {
-      pushSegment()
+      flagUnresolvable('Command substitution in shell command is blocked near protected scope.')
+      pushSegment(false)
       continue
     }
     if (ch === '$' && preExpanded[i + 1] === '(') {
-      pushSegment()
+      flagUnresolvable('Command substitution in shell command is blocked near protected scope.')
+      pushSegment(false)
+      i += 1
+      continue
+    }
+    if (dialect === 'pwsh' && ch === '@' && preExpanded[i + 1] === '(') {
+      flagUnresolvable('PowerShell subexpression @(...) is blocked near protected scope.')
+      pushSegment(false)
+      i += 1
+      continue
+    }
+    if (dialect === 'posix' && ch === '$' && preExpanded[i + 1] === '[') {
+      flagUnresolvable('Arithmetic expansion in shell command is blocked near protected scope.')
+      inWord = true
+      bufDequoted += '$['
+      bufRaw += '$['
       i += 1
       continue
     }
@@ -745,6 +1475,7 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
       inWord = true
       braceKinds.push('param')
       expandableDollars.add(bufDequoted.length)
+      recordDollarVarType(preExpanded, i, null)
       bufDequoted += '${'
       bufRaw += '${'
       i += 1
@@ -752,23 +1483,38 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
     }
     if (ch === '&' || ch === '|') {
       const next = preExpanded[i + 1]
+      const isPipe = ch === '|' && next !== '|'
       if (next === ch || (ch === '|' && next === '&')) i += 1
-      pushSegment()
+      pushSegment(isPipe)
       continue
     }
     if (ch === '>' || ch === '<') {
+      if (preExpanded[i + 1] === '(') {
+        flagUnresolvable('Process substitution in shell command is blocked near protected scope.')
+      } else if (ch === '<' && preExpanded[i + 1] === '<') {
+        flagUnresolvable('Here-document or here-string in shell command is blocked near protected scope.')
+      }
+      if (ch === '<') segHasStdinRedirect = true
       pushWord()
       if (preExpanded[i + 1] === ch) i += 1
       pendingRedirect = true
       continue
     }
-    if (ch === ' ' || ch === '\t') {
+    if ((ch === ' ' || ch === '\t') && !braceKinds.includes('param')) {
       pushWord()
       continue
     }
     inWord = true
     if (ch === '$') {
       expandableDollars.add(bufDequoted.length)
+      recordDollarVarType(preExpanded, i, null)
+    }
+    if (ch === '*' || ch === '?' || ch === '[') {
+      hasUnquotedGlob = true
+    }
+    if (dialect === 'posix' && '@+*?!'.includes(ch) && preExpanded[i + 1] === '(') {
+      hasUnquotedExtglob = true
+      flagUnresolvable('Extended shell globbing is blocked near protected scope.')
     }
     if (dialect === 'posix') {
       if (ch === '{') {
@@ -786,34 +1532,68 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
     bufDequoted += ch
     bufRaw += ch
   }
-  pushSegment()
+  if (quote !== null) {
+    flagUnresolvable('Unclosed quote in shell command near protected scope.')
+  }
+  pushSegment(false)
 
   const vars = new Map()
-  vars.set('HOME', homeVal)
-  vars.set('DSH_HOME', dshVal)
+  const addVar = (name, value) => {
+    if (!SHELL_VAR_NAME_RE.test(name)) return
+    const val = String(value ?? '').slice(0, 4096)
+    let set = vars.get(name)
+    if (!set) {
+      if (vars.size >= 64) {
+        flagUnresolvable('Shell variable count limit exceeded near protected scope.')
+        return
+      }
+      set = new Set()
+      vars.set(name, set)
+    }
+    if (!set.has(val)) {
+      if (set.size >= 16) {
+        flagUnresolvable('Shell variable value limit exceeded near protected scope.')
+        return
+      }
+      set.add(val)
+    }
+  }
+
+  addVar('HOME', homeVal)
+  addVar('DSH_HOME', dshVal)
+  if (pwdVal) addVar('PWD', pwdVal)
+  if (oldPwdVal) addVar('OLDPWD', oldPwdVal)
+  addVar('TMPDIR', tmpVal)
   for (const [k, v] of Object.entries(env)) {
-    if (SHELL_VAR_NAME_RE.test(k) && typeof v === 'string' && vars.size < 64) {
-      vars.set(k, v.slice(0, 4096))
+    if (SHELL_VAR_NAME_RE.test(k) && typeof v === 'string') {
+      addVar(k, v)
     }
   }
 
   const expandToken = (tok, { updateVars = false } = {}) => {
     const allowDollarExpand = tok.expandableDollars?.size > 0
-    const rawBranches = dialect === 'posix' && tok.unquotedBraces?.size > 0
-      ? expandBraceAlternations(tok.dequoted, {
+    let rawBranches = [tok.dequoted]
+    if (dialect === 'posix' && tok.unquotedBraces?.size > 0) {
+      const braceRes = expandBraceAlternationsWithMeta(tok.dequoted, {
         unquotedMask: tok.unquotedBraces,
         requireComma: true,
         allowSequence: true,
+        allowFallback: !strictShell,
       })
-      : [tok.dequoted]
+      if (strictShell && braceRes.overflowed) {
+        flagUnresolvable('Brace expansion limit exceeded near protected scope.')
+      }
+      rawBranches = braceRes.branches
+    }
 
     const primaryRes = allowDollarExpand
-      ? expandParamString(tok.dequoted, { vars, dialect, updateVars: false })
-      : { primary: tok.dequoted, variants: [tok.dequoted] }
+      ? expandParamString(tok.dequoted, { vars, addVar, dialect, updateVars: false, strictShell })
+      : { primary: tok.dequoted, variants: [tok.dequoted], unresolvableReason: null }
+    if (primaryRes.unresolvableReason) flagUnresolvable(primaryRes.unresolvableReason)
     const dequoted = primaryRes.primary
 
     const rawPreserved = allowDollarExpand
-      ? expandParamString(tok.rawPreserved, { vars, dialect, updateVars: false }).primary
+      ? expandParamString(tok.rawPreserved, { vars, addVar, dialect, updateVars: false, strictShell }).primary
       : tok.rawPreserved
 
     const branchSet = new Set([dequoted])
@@ -825,9 +1605,12 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
       if (allowDollarExpand) {
         const res = expandParamString(branch, {
           vars,
+          addVar,
           dialect,
-          updateVars: updateVars && idx === 0,
+          updateVars,
+          strictShell,
         })
+        if (res.unresolvableReason) flagUnresolvable(res.unresolvableReason)
         branchSet.add(res.primary)
         for (const v of res.variants) {
           branchSet.add(v)
@@ -842,6 +1625,11 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
       dequoted,
       rawPreserved,
       braceBranches: [...branchSet].slice(0, 64),
+      rawDequoted: tok.dequoted,
+      expandableDollars: tok.expandableDollars,
+      hasNonSystemDollar: tok.hasNonSystemDollar,
+      hasUnquotedGlob: tok.hasUnquotedGlob,
+      hasUnquotedExtglob: tok.hasUnquotedExtglob,
     }
   }
 
@@ -849,6 +1637,7 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
   for (const seg of rawSegments) {
     const outTokens = []
     let seenCommand = false
+    let seenAssignPrefix = false
     for (let idx = 0; idx < seg.tokens.length; idx += 1) {
       const tok = seg.tokens[idx]
       const expandedTok = expandToken(tok, { updateVars: true })
@@ -856,6 +1645,10 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
 
       const lower = expandedTok.dequoted.toLowerCase()
       if (!seenCommand && SHELL_ASSIGN_PREFIXES.has(lower)) {
+        seenAssignPrefix = true
+        continue
+      }
+      if (!seenCommand && dialect === 'posix' && SHELL_COMPOUND_PREFIXES.has(lower)) {
         continue
       }
       if (
@@ -865,27 +1658,73 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
         && seg.tokens[idx + 2]
       ) {
         const pwshVar = PWSH_VAR_TOKEN_RE.exec(tok.dequoted)?.[1]
-        if (pwshVar && (vars.size < 64 || vars.has(pwshVar))) {
-          const rhsVal = expandParamString(seg.tokens[idx + 2].dequoted, { vars, dialect, updateVars: false }).primary
-          vars.set(pwshVar, rhsVal.slice(0, 4096))
+        if (pwshVar) {
+          const rhsRes = expandParamString(seg.tokens[idx + 2].dequoted, { vars, addVar, dialect, updateVars: false, strictShell })
+          for (const rv of rhsRes.variants) addVar(pwshVar, rv)
         }
         continue
       }
       if (!seenCommand) {
         const assignMatch = SHELL_ASSIGN_RE.exec(expandedTok.dequoted)
         if (assignMatch) {
-          const [, varName, rhs] = assignMatch
-          if (vars.size < 64 || vars.has(varName)) {
-            vars.set(varName, rhs.slice(0, 4096))
+          const assignCands = [expandedTok.dequoted, ...(expandedTok.braceBranches ?? [])]
+          for (const cand of assignCands) {
+            const am = SHELL_ASSIGN_RE.exec(cand)
+            if (!am) continue
+            const [, varName, rhs] = am
+            if (DANGEROUS_ENV_VARS.has(varName)) {
+              flagUnresolvable(`Dangerous shell environment assignment "${varName}" is blocked near protected scope.`)
+            }
+            addVar(varName, rhs)
           }
           continue
         }
         seenCommand = true
+      } else if (seenAssignPrefix) {
+        const am = SHELL_ASSIGN_RE.exec(expandedTok.dequoted)
+        if (am) {
+          if (DANGEROUS_ENV_VARS.has(am[1])) {
+            flagUnresolvable(`Dangerous shell environment assignment "${am[1]}" is blocked near protected scope.`)
+          }
+          addVar(am[1], am[2])
+        }
       }
     }
+
+    // Handle `for VAR in word1 word2 ...` loop variable accumulation
+    let forOffset = 0
+    while (forOffset < outTokens.length && SHELL_COMPOUND_PREFIXES.has(outTokens[forOffset].dequoted.toLowerCase())) {
+      forOffset += 1
+    }
+    if (
+      dialect === 'posix'
+      && outTokens.length >= forOffset + 4
+      && outTokens[forOffset].dequoted === 'for'
+      && SHELL_VAR_NAME_RE.test(outTokens[forOffset + 1].dequoted)
+      && outTokens[forOffset + 2].dequoted === 'in'
+    ) {
+      const loopVar = outTokens[forOffset + 1].dequoted
+      for (const wordTok of outTokens.slice(forOffset + 3)) {
+        for (const val of new Set([wordTok.dequoted, ...(wordTok.braceBranches ?? [])])) {
+          addVar(loopVar, val)
+        }
+      }
+    }
+
     const outRedirects = seg.redirects.map(r => expandToken(r, { updateVars: false }))
-    expandedSegments.push({ tokens: outTokens, redirects: outRedirects })
+    const outSeg = {
+      tokens: outTokens,
+      redirects: outRedirects,
+      precededByPipe: seg.precededByPipe,
+      hasStdinRedirect: seg.hasStdinRedirect,
+    }
+    if (strictShell) {
+      const gateErr = checkStrictCommandGate(outSeg, dialect)
+      if (gateErr) flagUnresolvable(gateErr)
+    }
+    expandedSegments.push(outSeg)
   }
+  expandedSegments.unresolvableReason = unresolvableReason
   return expandedSegments
 }
 
@@ -901,15 +1740,7 @@ export function isCdCommandName(cmd, dialect = 'posix') {
 
 export function extractCdTargetFromSegment(tokens, dialect = 'posix') {
   if (!Array.isArray(tokens) || tokens.length === 0) return undefined
-  let i = 0
-  while (i < tokens.length) {
-    const val = tokens[i].dequoted
-    if (SHELL_ASSIGN_RE.test(val) || SHELL_ASSIGN_PREFIXES.has(val.toLowerCase()) || SHELL_COMMAND_PREFIXES.has(val.toLowerCase())) {
-      i += 1
-      continue
-    }
-    break
-  }
+  const { cmdIndex: i } = skipCommandPrefixes(tokens, dialect)
   if (i >= tokens.length) return undefined
   const cmdCandidates = [tokens[i].dequoted, ...(tokens[i].braceBranches ?? [])].filter(Boolean)
   if (!cmdCandidates.some(cmd => isCdCommandName(cmd, dialect))) return undefined
@@ -992,6 +1823,58 @@ function safeResolvePreset(presets, name, warn) {
     warn?.(`omnimux-bots: could not resolve permission preset "${name}"`, err)
     return undefined
   }
+}
+
+async function safeRealpath(targetPath, warn) {
+  try {
+    return await realpath(targetPath)
+  } catch (err) {
+    if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR' && err?.code !== 'ELOOP') {
+      warn?.('omnimux-bots: realpath failed in privacy guard', err)
+    }
+    return undefined
+  }
+}
+
+async function safeStatDir(targetPath, warn) {
+  try {
+    const st = await stat(targetPath)
+    return st.isDirectory()
+  } catch (err) {
+    if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR' && err?.code !== 'ELOOP') {
+      warn?.('omnimux-bots: stat failed in privacy guard', err)
+    }
+    return false
+  }
+}
+
+async function resolveKernelOrder(rawExpanded, base, warn) {
+  const drive = DRIVE_PATH_RE.exec(rawExpanded)
+  let cur
+  let segs
+  if (isAbsolute(rawExpanded) || drive) {
+    const norm = rawExpanded.replace(/\\/g, '/')
+    if (drive) {
+      cur = `${drive[1]}:/`
+      segs = drive[2].split('/').filter(Boolean)
+    } else {
+      cur = '/'
+      segs = norm.split('/').filter(Boolean)
+    }
+  } else {
+    cur = await realBeyond(base ?? '.')
+    segs = rawExpanded.split(/[\\/]+/).filter(Boolean)
+  }
+  for (const seg of segs) {
+    if (seg === '.' || seg === '') continue
+    if (seg === '..') {
+      const realCur = (await safeRealpath(cur, warn)) ?? (await realBeyond(cur))
+      cur = dirname(realCur)
+    } else {
+      cur = join(cur, seg)
+    }
+  }
+  return realBeyond(cur)
 }
 
 export function createPrivacyService(ctx, {
@@ -1135,19 +2018,28 @@ export function createPrivacyService(ctx, {
     const out = new Set()
     for (const form of forms) {
       const expanded = expandHome(form)
+      const hasDotDot = expanded === '..' || /(?:^|[\\/])\.\.(?:$|[\\/])/.test(expanded)
       const resolved = base ? resolve(base, expanded) : resolve(expanded)
-      const key = foldPath(resolved)
+      const key = hasDotDot
+        ? `kernel:${foldPath(base ?? '')}:${foldPath(expanded)}`
+        : foldPath(resolved)
       let variants
       if (memo?.has(key)) {
         variants = await memo.get(key)
       } else {
         const compute = (async () => {
           const canonical = await realBeyond(resolved)
-          return [...new Set([resolved, canonical])]
+          const list = [resolved, canonical]
+          if (hasDotDot) {
+            list.push(await resolveKernelOrder(expanded, base, warn))
+          }
+          return [...new Set(list)]
         })()
         if (memo) {
           memo.set(key, compute)
-          compute.catch(() => memo.delete(key))
+          compute.then(undefined, () => {
+            memo.delete(key)
+          })
         }
         variants = await compute
       }
@@ -1261,17 +2153,19 @@ export function createPrivacyService(ctx, {
     return [...map.values()]
   }
 
-  async function collectNestedSymlinks(rootDir, { maxDepth = 4, maxEntries = 256, memo } = {}) {
+  async function collectNestedSymlinks(rootDir, { maxDepth = 16, maxDirs = 4096, memo } = {}) {
     if (!rootDir) return []
-    const key = `nestedSymlinks:${foldPath(rootDir)}:${maxDepth}:${maxEntries}`
+    const key = `nestedSymlinks:${foldPath(rootDir)}:${maxDepth}:${maxDirs}`
     if (memo?.has(key)) return memo.get(key)
     const promise = (async () => {
       const symlinks = []
+      const rootReal = await realBeyond(rootDir)
       const queue = [{ dir: rootDir, depth: 0 }]
-      const visitedDirs = new Set([foldPath(rootDir)])
-      let entriesVisited = 0
-      while (queue.length > 0 && entriesVisited < maxEntries) {
+      const visitedRealDirs = new Set([foldPath(rootReal)])
+      let dirsVisited = 0
+      while (queue.length > 0 && dirsVisited < maxDirs) {
         const { dir, depth } = queue.shift()
+        dirsVisited += 1
         let entries
         try {
           entries = await readdir(dir, { withFileTypes: true })
@@ -1282,7 +2176,6 @@ export function createPrivacyService(ctx, {
           continue
         }
         for (const entry of entries) {
-          entriesVisited += 1
           const fullPath = join(dir, entry.name)
           if (entry.isSymbolicLink()) {
             symlinks.push({
@@ -1291,26 +2184,44 @@ export function createPrivacyService(ctx, {
               fullPath,
               relPath: relative(rootDir, fullPath).replace(/\\/g, '/'),
             })
+            if (depth + 1 < maxDepth && await safeStatDir(fullPath, warn)) {
+              const canonDir = await realBeyond(fullPath)
+              const foldedCanon = foldPath(canonDir)
+              if (!visitedRealDirs.has(foldedCanon)) {
+                visitedRealDirs.add(foldedCanon)
+                queue.push({ dir: fullPath, depth: depth + 1 })
+              }
+            }
           } else if (entry.isDirectory() && depth + 1 < maxDepth) {
-            const foldedDir = foldPath(fullPath)
-            if (!visitedDirs.has(foldedDir)) {
-              visitedDirs.add(foldedDir)
+            const canonDir = await realBeyond(fullPath)
+            const foldedCanon = foldPath(canonDir)
+            if (!visitedRealDirs.has(foldedCanon)) {
+              visitedRealDirs.add(foldedCanon)
               queue.push({ dir: fullPath, depth: depth + 1 })
             }
           }
-          if (entriesVisited >= maxEntries) break
         }
       }
       return symlinks
     })()
     if (memo) {
       memo.set(key, promise)
-      promise.catch(() => memo.delete(key))
+      promise.then(undefined, () => {
+        memo.delete(key)
+      })
     }
     return promise
   }
 
-  async function ownerInText(text, { self, base, memo, dialect = 'posix', depth = 0 } = {}) {
+  async function ownerInText(text, {
+    self,
+    base,
+    memo,
+    dialect = 'posix',
+    depth = 0,
+    strictShell = false,
+    checkGlobPattern,
+  } = {}) {
     if (typeof text !== 'string' || text.trim() === '' || depth > 4) return undefined
     const list = protectedBots()
     if (list.length === 0) return undefined
@@ -1326,13 +2237,24 @@ export function createPrivacyService(ctx, {
       }
     }
 
+    const strict = Boolean(strictShell) && hasOtherProtectedBots(self)
     const roots = rootsList()
     const homeVal = homedir()
     const dshVal = roots[0] ?? dshHomeOf(process.env.DSH_HOME)
     const segments = parseShellSegments(text, {
       dialect,
-      env: { HOME: homeVal, DSH_HOME: dshVal },
+      env: {
+        HOME: homeVal,
+        DSH_HOME: dshVal,
+        PWD: base ?? '',
+        OLDPWD: base ?? '',
+        TMPDIR: tmpdir(),
+      },
+      strictShell: strict,
     })
+    if (strict && segments.unresolvableReason) {
+      throw new BotError('forbidden', segments.unresolvableReason)
+    }
 
     const protectedEntries = list.filter(entry => entry && (!self || entry.id !== self))
     const driveRegions = protectedEntries.flatMap(entry =>
@@ -1364,7 +2286,7 @@ export function createPrivacyService(ctx, {
     const getBaseInfo = async (checkBase) => {
       const key = checkBase ? foldPath(checkBase) : '__none__'
       if (baseInfoCache.has(key)) return baseInfoCache.get(key)
-      const baseResolved = checkBase ? await realBeyond(checkBase).catch(() => resolve(checkBase)) : undefined
+      const baseResolved = checkBase ? await realBeyond(checkBase) : undefined
       const symMap = checkBase ? await symlinkMapInBase(checkBase, memo) : new Map()
       const symSet = new Set(symMap.keys())
       const symNames = [...symMap.values()]
@@ -1378,10 +2300,26 @@ export function createPrivacyService(ctx, {
 
     let curBases = base ? [base] : []
     let prevBases = base ? [base] : []
-    const dedupeBases = (list) => {
+    let pwdTracked = false
+    const dynVars = new Map()
+    const addDynVar = (name, val) => {
+      if (!SHELL_VAR_NAME_RE.test(name) || !val) return
+      let set = dynVars.get(name)
+      if (!set) {
+        if (dynVars.size >= 64) return
+        set = new Set()
+        dynVars.set(name, set)
+      }
+      if (set.size < 16) set.add(String(val).slice(0, 4096))
+    }
+    const syncDynPwd = () => {
+      if (curBases.length > 0) dynVars.set('PWD', new Set(curBases.slice(0, 16)))
+      if (prevBases.length > 0) dynVars.set('OLDPWD', new Set(prevBases.slice(0, 16)))
+    }
+    const dedupeBases = (listItems) => {
       const seen = new Set()
       const out = []
-      for (const item of list) {
+      for (const item of listItems) {
         if (!item) continue
         const key = foldPath(item)
         if (!seen.has(key)) {
@@ -1393,11 +2331,13 @@ export function createPrivacyService(ctx, {
       return out
     }
 
-    const hasCmdSubst = dialect === 'posix' && (text.includes('$(') || text.includes('`'))
-    if (hasCmdSubst) {
-      for (const subScript of extractCommandSubstitutionScripts(text)) {
-        const hit = await ownerInText(subScript, { self, base, memo, dialect: 'posix', depth: depth + 1 })
-        if (hit) return hit
+    if (!strict) {
+      const hasCmdSubst = (dialect === 'posix' || dialect === 'pwsh') && (text.includes('$(') || text.includes('`'))
+      if (hasCmdSubst) {
+        for (const subScript of extractCommandSubstitutionScripts(text)) {
+          const hit = await ownerInText(subScript, { self, base, memo, dialect, depth: depth + 1 })
+          if (hit) return hit
+        }
       }
     }
 
@@ -1405,18 +2345,44 @@ export function createPrivacyService(ctx, {
       const mergedBases = dedupeBases([...curBases, base])
       const checkBases = mergedBases.length > 0 ? mergedBases : [undefined]
 
-      for (const subScript of extractSubshellScriptsFromSegment(seg, dialect)) {
-        for (const checkBase of checkBases) {
-          const hit = await ownerInText(subScript, { self, base: checkBase, memo, dialect: 'posix', depth: depth + 1 })
-          if (hit) return hit
+      if (!strict) {
+        for (const subScript of extractSubshellScriptsFromSegment(seg, dialect)) {
+          for (const checkBase of checkBases) {
+            const hit = await ownerInText(subScript, { self, base: checkBase, memo, dialect, depth: depth + 1 })
+            if (hit) return hit
+          }
+        }
+      }
+
+      const expandDynamicToken = (tok) => {
+        if (!pwdTracked || !tok?.rawDequoted || !(tok.expandableDollars?.size > 0)) return []
+        const forms = new Set()
+        const branches = tok.braceBranches?.length > 0 ? tok.braceBranches : [tok.rawDequoted]
+        for (const b of [tok.rawDequoted, ...branches]) {
+          if (!b || !b.includes('$')) continue
+          const res = expandParamString(b, { vars: dynVars, addVar: addDynVar, dialect, updateVars: false })
+          for (const v of res.variants) forms.add(v)
+        }
+        return [...forms]
+      }
+
+      if (pwdTracked) {
+        for (const tok of seg.tokens) {
+          const am = SHELL_ASSIGN_RE.exec(tok.rawDequoted ?? tok.dequoted ?? '')
+          if (am && am[2].includes('$')) {
+            const rhsRes = expandParamString(am[2], { vars: dynVars, addVar: addDynVar, dialect, updateVars: false })
+            for (const rv of rhsRes.variants) addDynVar(am[1], rv)
+          }
         }
       }
 
       const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
       if (cdTarget) {
-        const cdBranches = Array.isArray(cdTarget.braceBranches) && cdTarget.braceBranches.length > 0
-          ? cdTarget.braceBranches
-          : [cdTarget.dequoted]
+        const dynCd = expandDynamicToken(cdTarget)
+        const cdBranches = [
+          ...(Array.isArray(cdTarget.braceBranches) && cdTarget.braceBranches.length > 0 ? cdTarget.braceBranches : [cdTarget.dequoted]),
+          ...dynCd,
+        ]
         const rawTargets = cdTarget.dequoted === '-'
           ? (prevBases.length > 0 ? prevBases : curBases)
           : [...cdBranches, cdTarget.dequoted, cdTarget.rawPreserved].filter(Boolean)
@@ -1424,9 +2390,25 @@ export function createPrivacyService(ctx, {
           const targetVal = rawT === '~' ? homeVal : rawT
           for (const variant of normalizeSlashAndDrive(targetVal)) {
             for (const checkBase of checkBases) {
-              const { symSet, baseHasProtectedChild } = await getBaseInfo(checkBase)
+              const { symSet, symNames, baseHasProtectedChild } = await getBaseInfo(checkBase)
               const hit = await matchProtectedCandidate(variant, checkBase, symSet, baseHasProtectedChild, true)
               if (hit) return hit
+              if (variant.includes('{') && variant.includes('}')) {
+                const rx = unexpandedBracesToRegex(variant)
+                if (rx) {
+                  for (const symName of symNames) {
+                    if (rx.test(symName)) {
+                      const symHit = await ownerOfPath(checkBase ? join(checkBase, symName) : symName, {
+                        self,
+                        search: true,
+                        base: checkBase,
+                        memo,
+                      })
+                      if (symHit) return symHit
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -1434,15 +2416,17 @@ export function createPrivacyService(ctx, {
           const swap = curBases
           curBases = prevBases
           prevBases = swap
+          pwdTracked = true
+          syncDynPwd()
         } else {
           const nextBases = []
           const activeCur = curBases.length > 0 ? curBases : [undefined]
-          for (const branch of cdBranches) {
+          for (const branch of [...new Set(cdBranches)]) {
             if (!branch) continue
             const targetVal = branch === '~' ? homeVal : branch
             for (const curB of activeCur) {
               const nextDir = curB ? resolve(curB, expandHome(targetVal)) : resolve(expandHome(targetVal))
-              const nextCanon = await realBeyond(nextDir).catch(() => nextDir)
+              const nextCanon = await realBeyond(nextDir)
               nextBases.push(nextCanon)
               if (nextBases.length >= 16) break
             }
@@ -1451,19 +2435,42 @@ export function createPrivacyService(ctx, {
           if (nextBases.length > 0) {
             prevBases = curBases
             curBases = dedupeBases(nextBases)
+            pwdTracked = true
+            syncDynPwd()
+          }
+        }
+      }
+
+      if (strict && typeof checkGlobPattern === 'function') {
+        for (const tok of [...seg.tokens, ...seg.redirects]) {
+          if (!tok.hasUnquotedGlob) continue
+          const globForms = [...new Set([
+            ...(tok.braceBranches ?? []),
+            tok.dequoted,
+            ...expandDynamicToken(tok),
+          ].filter(Boolean))]
+          for (const gf of globForms) {
+            for (const checkBase of checkBases) {
+              await checkGlobPattern(gf, checkBase, { self, memo })
+            }
           }
         }
       }
 
       const candSet = new Set()
       for (const tok of [...seg.tokens, ...seg.redirects]) {
-        const forms = [...new Set([...(tok.braceBranches ?? []), tok.dequoted, tok.rawPreserved])]
+        const forms = [...new Set([
+          ...(tok.braceBranches ?? []),
+          tok.dequoted,
+          tok.rawPreserved,
+          ...expandDynamicToken(tok),
+        ])]
         for (const form of forms) {
           if (!form) continue
-          if (dialect === 'posix' && (form.includes('$(') || form.includes('`'))) {
+          if (!strict && (dialect === 'posix' || dialect === 'pwsh') && (form.includes('$(') || form.includes('`'))) {
             for (const subScript of extractCommandSubstitutionScripts(form)) {
               for (const checkBase of checkBases) {
-                const hit = await ownerInText(subScript, { self, base: checkBase, memo, dialect: 'posix', depth: depth + 1 })
+                const hit = await ownerInText(subScript, { self, base: checkBase, memo, dialect, depth: depth + 1 })
                 if (hit) return hit
               }
             }
@@ -1485,15 +2492,12 @@ export function createPrivacyService(ctx, {
         const unescaped = cand.trim()
         if (!unescaped) continue
         const hasUnexpandedBraces = unescaped.includes('{') && unescaped.includes('}')
-        const unexpandedLooksPath = hasUnexpandedBraces && (
-          unescaped.includes('/') || unescaped.includes('\\') || unescaped.startsWith('.') || unescaped.startsWith('~')
-        )
         for (const variant of normalizeSlashAndDrive(unescaped)) {
           for (const checkBase of checkBases) {
             const { symSet, symNames, baseHasProtectedChild } = await getBaseInfo(checkBase)
             const hit = await matchProtectedCandidate(variant, checkBase, symSet, baseHasProtectedChild, false)
             if (hit) return hit
-            if (unexpandedLooksPath) {
+            if (!strict && hasUnexpandedBraces) {
               const firstBrace = variant.indexOf('{')
               const lastBrace = variant.lastIndexOf('}')
               const pre = firstBrace > 0 ? variant.slice(0, firstBrace) : ''
@@ -1508,7 +2512,7 @@ export function createPrivacyService(ctx, {
                 if (pieceHit) return pieceHit
               }
               const nestedSyms = checkBase
-                ? await collectNestedSymlinks(checkBase, { maxDepth: 4, maxEntries: 256, memo })
+                ? await collectNestedSymlinks(checkBase, { maxDepth: 16, maxDirs: 4096, memo })
                 : []
               const segParts = variant.split(/[\\/]+/).filter(Boolean)
               for (let sIdx = 0; sIdx < segParts.length; sIdx += 1) {
@@ -1537,28 +2541,6 @@ export function createPrivacyService(ctx, {
                   if (rx.test(nested.name)) {
                     const symHit = await ownerOfPath(nested.fullPath, { self, search: true, base: checkBase, memo })
                     if (symHit) return symHit
-                  }
-                }
-              }
-            }
-            if (hasCmdSubst && checkBase) {
-              const nestedSyms = await collectNestedSymlinks(checkBase, { maxDepth: 4, maxEntries: 256, memo })
-              const pathParts = variant.split(/[\\/]+/).filter(Boolean)
-              for (const sym of nestedSyms) {
-                if (pathParts.some(part => foldPath(part) === sym.foldedName)) {
-                  const symHit = await ownerOfPath(sym.fullPath, { self, search: true, base: checkBase, memo })
-                  if (symHit) return symHit
-                }
-              }
-              if (variant.startsWith('/')) {
-                const strippedLead = variant.replace(/^\/+/, '')
-                if (strippedLead) {
-                  const relHit = await ownerOfPath(strippedLead, { self, search: true, base: checkBase, memo })
-                  if (relHit) return relHit
-                  const parentBase = resolve(checkBase, '..')
-                  if (parentBase && parentBase !== checkBase) {
-                    const parentHit = await ownerOfPath(strippedLead, { self, search: true, base: parentBase, memo })
-                    if (parentHit) return parentHit
                   }
                 }
               }
