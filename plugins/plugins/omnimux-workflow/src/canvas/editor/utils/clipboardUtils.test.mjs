@@ -172,3 +172,25 @@ test('重映射后的绑定在克隆图上重算仍存活（不会被 #4032 的�
   assert.equal(refs.length, 1, '重映射后占位者在新子图里应存活');
   assert.equal(refs[0].edgeId, result.edges[0].id, '存活占位者指向新边');
 });
+
+test('paste 同步重映射 data.prompt 内的克隆子图 @ref，并剥离未一起复制的悬空 @ref', () => {
+  const src = sourceNode('src1');
+  const genWithRef = genNode('gen1');
+  genWithRef.data.prompt = '结合 @ref[src1:0:主图] 与 @ref[ext99:-1:外部文案] 生成镜头';
+
+  // 子图整组克隆：src1 重映射到新源节点 ID，ext99 未在复制集中应被移除
+  const subgraph = pasteFromClipboard(copyNodesToClipboard([src, genWithRef], [edge]));
+  assert.ok(subgraph);
+  const clonedSrc = subgraph.nodes.find((n) => n.data.label === 'src');
+  const clonedGen = subgraph.nodes.find((n) => n.data.label === 'gen');
+  assert.equal(clonedGen.data.prompt.includes(`@ref[${clonedSrc.id}:0:主图]`), true);
+  assert.equal(clonedGen.data.prompt.includes('src1'), false);
+  assert.equal(clonedGen.data.prompt.includes('ext99'), false);
+
+  // 单节点克隆：src1 也不在复制集中，@ref[src1:0:主图] 应与 slotBindings 一并清理
+  const standalone = pasteFromClipboard(copyNodesToClipboard([genWithRef], []));
+  assert.ok(standalone);
+  assert.equal(standalone.nodes[0].data.prompt.includes('@ref['), false);
+  // 原节点未被修改
+  assert.equal(genWithRef.data.prompt, '结合 @ref[src1:0:主图] 与 @ref[ext99:-1:外部文案] 生成镜头');
+});

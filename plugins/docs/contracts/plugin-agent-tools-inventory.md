@@ -210,7 +210,7 @@ superseded_by: null
 | 为未上轨或工程素材生成带时间戳的 JPEG 网格拼图与缓存视觉笔记 | `POST /omnimux-clip/api/media/contact-sheet` | `clip_look_media` | L2 | `Implemented` | 否（经 Host 媒体鉴权边界读取并输出 JPEG 拼图） |
 | 按 SHA-256 内容摘要持久化保存、读取、检索或删除素材视觉笔记 | `/omnimux-clip/api/media/notes*` | `clip_note_media` | L1 | `Implemented` | 否（严格按内容摘要隔离，文件改写自动失效） |
 | 在断网无头沙箱渲染 L2 代码动效镜头并管理热替换版本 | `/omnimux-clip/api/motion-clips*` | `clip_motion_clip` | L1 | `Implemented` | 否（`expectedVersion` 乐观锁防覆盖；沙箱断网与配额受控） |
-| 分析工程台本（分句/停顿/口癖/关键词）及实时音频节拍与高光点 | `GET /omnimux-clip/api/projects/:id/transcript` / 编辑器本地分析 | `clip_analyze` | L2 | `Implemented` | 否 |
+| 分析工程台本（分句/停顿/口癖/关键词）、实时音频节拍与高光、SHA-256 素材镜头/信号索引与跨模态工程检索 | `GET /omnimux-clip/api/projects/:id/transcript` / `POST /omnimux-clip/api/media/index` / `GET /omnimux-clip/api/projects/:id/search` / 编辑器本地分析 | `clip_analyze` | L2 | `Implemented` | 否 |
 | 创建保存的独立原生空工程 | 新建工程 / Host 工程 Store | `clip_create` | L1 | `Implemented` | 否 |
 | 优先读可见原生投影，亦可按工程 ID 查档 | 编辑器原生快照 / `GET /omnimux-clip/api/projects/:id` | `clip_get` | L1 | `Implemented` | 否 |
 | 诊断保存版本的黑场、重叠、素材缺失（含 Host 恢复归因）和越界 | Host 工程 Store / `POST /omnimux-clip/api/projects/:id/media/reconcile` | `clip_diagnostics` | L2 | `Implemented` | 否 |
@@ -463,7 +463,7 @@ superseded_by: null
 | 新建/更新 10 平台账号、绑定容器、交互登录自动导入/强制重登并自动关窗（`start_login`/`login_status`/`cancel_login`）、启停浏览窗或归档删除 | 账号弹窗、详情抽屉 / `{GET,POST,PATCH,DELETE} /omnimux/social/accounts*` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
 | 静态校验账号与代理出口的时区、语言一致性和同平台共享出口密度 | 矩阵预检与详情抽屉 / `POST /omnimux/social/accounts/consistency` | `social_consistency_check` | L2 | `Implemented` | 否 |
 | 查询浏览器驱动兼容态、Sidecar、Chromium Core、Widevine、MCP 与账号/团队总览 | 运行环境总览 / `GET /omnimux/social/overview` | `social_runtime_status` | L2 | `Implemented` | 否 |
-| 启停 Sidecar、安装组件、管理指纹容器、代理测活/换 IP、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
+| 启停/自动就绪（`ensure_ready`）Sidecar、按需安装组件、管理指纹容器、代理测活/换 IP、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
 | 查询 Team Server 项目成员与审计日志、分布式锁启停、本地上传与断开 | 团队同步面板 / `POST /omnimux/social/team/sync` | `social_team_sync` | L1 | `Implemented` | 条件 (`action=disconnect` 需 `confirm: true`) |
 | 创建 10 平台发布草稿（含 `visibility` / `headless` / `autoClose`）、按 SHA-256 暂存媒体、执行四阶段或后台一键 `publish_now`、重试与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*` | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`publish_now`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
 | 查询跨号风控配额与 900s 出口熔断器、设置非受限非冷却阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 条件 (`action=clear_lock` 需 `confirm: true`) |

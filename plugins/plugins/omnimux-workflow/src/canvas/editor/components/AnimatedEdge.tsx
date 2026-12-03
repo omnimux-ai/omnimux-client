@@ -66,13 +66,23 @@ const AnimatedEdge = ({
   const isEdgeSelected = selected === true;
   const isExplicitFlowing = animated === true || (data && typeof data === 'object' && (data as Record<string, unknown>).flowing === true);
 
+  // 4. 连线全局隐藏与悬停透出判定
+  const edgesHidden = useCanvasStore((state) => state.edgesHidden);
+  const isHoveredNodeConnected = useCanvasStore((state) =>
+    Boolean(state.hoveredNodeId && (state.hoveredNodeId === source || state.hoveredNodeId === target)),
+  );
+
   // 综合激活判定：仅在选中相关节点、选中本边、或执行时激活流光
   const isBeamActive = isConnectedNodeSelected || isEdgeSelected || isTargetRunning || isExplicitFlowing;
+  const isEdgeVisible = !edgesHidden || isBeamActive || isHoveredNodeConnected;
+  const edgeGroupClassName = isEdgeVisible
+    ? 'wf-edge-with-disconnect'
+    : 'wf-edge-with-disconnect wf-edge-with-disconnect--hidden';
 
   const reducedMotion = usePrefersReducedMotion();
 
   return (
-    <g className="wf-edge-with-disconnect">
+    <g className={edgeGroupClassName}>
       {/* 1. 底层原版连线：100% 保持深浅色原本的连线颜色与样式 */}
       <BaseEdge
         id={id}

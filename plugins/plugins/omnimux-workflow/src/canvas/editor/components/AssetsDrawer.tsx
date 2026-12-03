@@ -57,6 +57,7 @@ interface AssetsDrawerProps {
   nodes?: FlowNodeLike[] | null;
   onFocusNode?: (nodeId: string) => void;
   workspaceId?: string | null;
+  focusSearchSeq?: number;
 }
 
 function isInvalidLocalPath(filePath?: string): boolean {
@@ -73,7 +74,9 @@ function clearHoverTimer(ref: React.MutableRefObject<ReturnType<typeof setTimeou
 interface CanvasTabWrapProps {
   nodes: CanvasNodeItem[];
   viewMode: ViewMode;
+  focusSearchSeq?: number;
   onFocusNode: (nodeId: string) => void;
+  onAddToConversation?: (item: CanvasNodeItem) => void;
   onContextMenu: (e: React.MouseEvent, item: CanvasNodeItem) => void;
   onHoverItem: (item: AssetItem | CanvasNodeItem | null, e?: React.MouseEvent) => void;
   onViewModeChange: React.Dispatch<React.SetStateAction<ViewMode>>;
@@ -83,7 +86,9 @@ interface CanvasTabWrapProps {
 const CanvasTabWrap: React.FC<CanvasTabWrapProps> = ({
   nodes,
   viewMode,
+  focusSearchSeq = 0,
   onFocusNode,
+  onAddToConversation,
   onContextMenu,
   onHoverItem,
   onViewModeChange,
@@ -94,7 +99,9 @@ const CanvasTabWrap: React.FC<CanvasTabWrapProps> = ({
     <div className="wf-drawer-tab-canvas-wrap">
       <CanvasOutlineView
         nodes={nodes}
+        focusSearchSeq={focusSearchSeq}
         onFocusNode={onFocusNode}
+        onAddToConversation={onAddToConversation}
         onContextMenu={onContextMenu}
         onHoverItem={onHoverItem}
         viewMode={viewMode}
@@ -178,12 +185,20 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
   nodes: propNodes,
   onFocusNode: propOnFocusNode,
   workspaceId,
+  focusSearchSeq = 0,
 }) => {
   const t = useT();
   const guard = useAsyncInstanceGuard(JSON.stringify([workspaceId, isOpen]));
   const [activeTab, setActiveTab] = useState<ActiveTab>('canvas');
   const [viewState, setViewState] = useState<'normal' | 'subject-library'>('normal');
   const [canvasViewMode, setCanvasViewMode] = useState<ViewMode>('tree');
+
+  useEffect(() => {
+    if (focusSearchSeq > 0) {
+      setActiveTab('canvas');
+      setViewState('normal');
+    }
+  }, [focusSearchSeq]);
 
   const { drawerWidth, isResizing, startResize } = useDrawerResize();
   const { addToConversation } = useAddToConversation();
@@ -438,7 +453,9 @@ export const AssetsDrawer: React.FC<AssetsDrawerProps> = ({
           <CanvasTabWrap
             nodes={canvasNodes}
             viewMode={canvasViewMode}
+            focusSearchSeq={focusSearchSeq}
             onFocusNode={handleFocusNode}
+            onAddToConversation={(item) => addToConversation(createConversationItem(item, 'canvas'))}
             onContextMenu={handleCanvasContextMenu}
             onHoverItem={handleHoverItem}
             onViewModeChange={setCanvasViewMode}

@@ -9,6 +9,7 @@ import { MAX_RECEIPT_BYTES } from '../live/snapshot.js'
 import { assertProjectId, ensureClipDirs, exportMp4Path } from '../paths.js'
 import { inspectStagedMedia, persistToClipVault } from '../media/clipVault.js'
 import { generateMediaContactSheet, validateContactSheetOptions } from '../media/contactSheet.js'
+import { createMediaIndexStore, indexMediaFile, searchProjectMedia, validateMediaIndexOptions } from '../media/mediaIndex.js'
 import { compactNoteProjection, createMediaNotesStore } from '../media/mediaNotes.js'
 import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from '../media/resolveToolMedia.js'
 import { mapResolverError, reconcileProjectMedia, resolveProjectMediaStream } from '../media/reconcile.js'
@@ -190,10 +191,11 @@ function objectBody(body) {
   return body
 }
 
-export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaFfmpeg }) {
+export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, exportJobs, getWorkflowClip, getMediaResolver, getAssetLibrary, getProductsLibrary, recipeBatch, motionService, mediaTransfers, mediaNotes, mediaIndex, mediaFfmpeg }) {
   ensureClipDirs(paths)
   store ??= createProjectStore({ paths, fs })
   const notesStore = mediaNotes ?? createMediaNotesStore({ paths })
+  const indexStore = mediaIndex ?? createMediaIndexStore({ paths })
   let fallbackRecipeBatch
   const getRecipeBatch = () => recipeBatch ?? (fallbackRecipeBatch ??= createRecipeBatchService({
     paths,
@@ -533,6 +535,58 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         return { status: 200, body }
       }
 
+      if (path === '/media/index' && method === 'POST') {
+        const body = objectBody(req.body)
+        const sessionId = req.window?.getViewport()?.sessionId
+        if (body.path !== undefined || body.sourceUrl !== undefined) {
+          throw ClipDomainError.pathDenied('HTTP media index endpoint requires libraryAssetId, projectAssetId, canvasNodeId, motionClipId, or projectId + mediaId.')
+        }
+        validateMediaIndexOptions({
+          sceneThreshold: body.sceneThreshold,
+          maxSceneCuts: body.maxSceneCuts,
+          force: body.force,
+        })
+        const resolved = await resolveAuthorizedMediaFile(body, {
+          store,
+          paths,
+          sessionId,
+          getMediaResolver,
+          getWorkflowClip,
+          getAssetLibrary,
+          getMotionService: getMotion,
+          signal: req.signal,
+        })
+        try {
+          const indexed = await indexMediaFile({
+            paths,
+            indexStore,
+            filePath: resolved.filePath,
+            sha256: resolved.sha256,
+            mimeType: resolved.mimeType,
+            displayName: resolved.displayName,
+            sceneThreshold: body.sceneThreshold,
+            maxSceneCuts: body.maxSceneCuts,
+            force: body.force,
+            signal: req.signal,
+            bin: mediaFfmpeg?.bin,
+            runChild: mediaFfmpeg?.runChild,
+          })
+          const note = await notesStore.get(resolved.sha256)
+          const visualNote = compactNoteProjection(note)
+          return {
+            status: 200,
+            body: {
+              ...indexed,
+              ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
+              ...(resolved.mediaId ? { mediaId: resolved.mediaId } : {}),
+              ...(visualNote ? { visualNote } : {}),
+            },
+          }
+        } finally {
+          await resolved.cleanup()
+        }
+      }
+
       if (path === '/media/contact-sheet' && method === 'POST') {
         const body = objectBody(req.body)
         const sessionId = req.window?.getViewport()?.sessionId
@@ -640,6 +694,40 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         }
         if (method === 'DELETE') {
           return { status: 200, body: await notesStore.delete(digest) }
+        }
+      }
+
+      const searchRoute = path.match(/^\/projects\/([^/]+)\/search$/)
+      if (searchRoute && method === 'GET') {
+        const id = assertProjectId(decodeURIComponent(searchRoute[1]))
+        const qParam = searchParams.get('q')
+        const queryParam = searchParams.get('query')
+        const rawQuery = (qParam && qParam.trim() ? qParam : queryParam) ?? ''
+        const trimmed = rawQuery.trim()
+        if (!trimmed) {
+          throw ClipDomainError.invalidJson('q query parameter is required.')
+        }
+        if (trimmed.length > 160) {
+          throw ClipDomainError.invalidJson('q must be at most 160 characters.')
+        }
+        const limitRaw = searchParams.get('limit')
+        let limit
+        if (limitRaw !== null) {
+          limit = Number(limitRaw)
+          if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+            throw ClipDomainError.invalidJson('limit must be an integer between 1 and 100.')
+          }
+        }
+        const loaded = store.load(id)
+        return {
+          status: 200,
+          body: await searchProjectMedia({
+            project: loaded.project,
+            query: trimmed,
+            ...(limit !== undefined ? { limit } : {}),
+            notesStore,
+            indexStore,
+          }),
         }
       }
 

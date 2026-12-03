@@ -65,7 +65,7 @@ describe('UX overhaul regression: omnimux-workflow', () => {
     assert.match(editor, /\[selectedRegularNodes,\s*reactFlowInstance,\s*viewportTransform\]/);
     assert.match(editor, /pendingDeleteGroup/);
     assert.doesNotMatch(editor, /window\.confirm/);
-    assert.match(editor, /if\s*\(node\.parentId\)\s*return\s*node;/);
+    assert.match(editor, /planDagTidyLayout\(/);
     assert.match(editor, /applyCanvasInputMutation\(\{\s*removeNodeIds:\s*nodeIds,\s*removeEdgeIds:\s*edgeIds\s*\},\s*\{\s*undoStep:\s*true\s*\}\)/);
     assert.match(editor, /screenToFlowPosition/);
     assert.match(editor, /deleteKeyCode=\{null\}/);

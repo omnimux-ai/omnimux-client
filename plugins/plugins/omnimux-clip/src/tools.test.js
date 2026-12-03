@@ -2228,3 +2228,143 @@ EYoAAjFxwABDyjgACAXgAAAABUGaIBKl
   assert.deepEqual(liveClip.transform.crop, { x: 0.1, y: 0.1, width: 0.8, height: 0.8 })
   assert.equal(liveClip.transform.fitMode, 'cover')
 })
+
+test('clip_analyze media_index & search and HTTP /media/index + /projects/:id/search enforce boundaries and return unified hits (#601)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({
+    sceneCutTimes: [0.9, 2.2],
+    signalStats: { yavg: 132.5, satavg: 74.0, ydif: 6.2 },
+    blurScore: 3.9,
+    loudnessStats: { input_i: '-16.4', input_tp: '-1.8', input_lra: '5.1' },
+  })
+  const workDir = mkdtempSync(join(tmpdir(), 'clip-p2-index-'))
+  t.after(() => rmSync(workDir, { recursive: true, force: true }))
+  const bytes = Buffer.from('p2-indexed-library-clip-bytes')
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  const projHandle = { v: 1, scope: 'library-file', libraryAssetId: 'ast_p2', fileId: 'fil_p2', sha256 }
+
+  const h = fixture(t, {
+    mediaFfmpeg,
+    getAssetLibrary: () => ({
+      getAsset: (id) => (id === 'ast_p2' ? { id: 'ast_p2', name: 'Unboxing B-Roll', files: [{ id: 'fil_p2', kind: 'video', name: 'broll.mp4' }] } : null),
+    }),
+    getMediaResolver: () => ({
+      async stat(handle) {
+        return {
+          status: 'ok',
+          exists: true,
+          canonicalHandle: handle,
+          currentSha256: sha256,
+          size: bytes.length,
+          mimeType: 'video/mp4',
+          displayName: 'broll.mp4',
+        }
+      },
+      async open(handle) {
+        return {
+          canonicalHandle: handle,
+          sha256,
+          size: bytes.length,
+          mimeType: 'video/mp4',
+          displayName: 'broll.mp4',
+          async *openRange(start, end) {
+            yield bytes.subarray(start, end + 1)
+          },
+        }
+      },
+    }),
+  })
+
+  // Raw path/sourceUrl denied over Host HTTP
+  const deniedRaw = await h.http('POST', '/media/index', { path: '/etc/passwd' })
+  assert.equal(deniedRaw.status, 403)
+  assert.equal(deniedRaw.body.error, 'path-denied')
+
+  // HTTP managed handle indexing -> cached -> forced refresh
+  const indexedHttp = await h.http('POST', '/media/index', { libraryAssetId: 'ast_p2' })
+  assert.equal(indexedHttp.status, 200)
+  assert.equal(indexedHttp.body.cached, false)
+  assert.deepEqual(indexedHttp.body.sceneCuts, [0.9, 2.2])
+  assert.equal(indexedHttp.body.videoQuality.blurMetricAvailable, true)
+  assert.equal(indexedHttp.body.audio.integratedLufs, -16.4)
+
+  // Tool media_index reads cache for same digest
+  const indexedTool = await h.execute('clip_analyze', { mode: 'media_index', libraryAssetId: 'ast_p2' })
+  assert.equal(indexedTool.mode, 'media_index')
+  assert.equal(indexedTool.cached, true)
+  assert.equal(indexedTool.sha256, sha256)
+
+  // Cross-mode parameter guards stay strict
+  await assert.rejects(
+    () => h.execute('clip_analyze', { mode: 'transcript', projectId: 'p1', sceneThreshold: 0.4 }),
+    (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+  )
+  await assert.rejects(
+    () => h.execute('clip_analyze', { mode: 'transcript', projectId: 'p1', workspaceId: 'ws_1' }),
+    (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+  )
+  await assert.rejects(
+    () => h.execute('clip_analyze', { mode: 'beats', projectId: 'p1', workspaceId: 'ws_1' }),
+    (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+  )
+  await assert.rejects(
+    () => h.execute('clip_analyze', { mode: 'media_index', libraryAssetId: 'ast_p2', query: 'coffee' }),
+    (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+  )
+
+  // Visual note + saved project with subtitle + media item
+  await h.execute('clip_note_media', {
+    action: 'set',
+    libraryAssetId: 'ast_p2',
+    summary: 'Overhead unboxing desk angle with clean ceramic pour',
+    tags: ['desk', 'ceramic'],
+    shots: [{ fromSec: 0.9, toSec: 2.2, label: 'Macro ceramic lid reveal', quality: 'good' }],
+  })
+  const proj = createNativeProject('proj-p2-search', 'P2 Search Project')
+  proj.mediaLibrary.items.push({
+    id: 'm-broll',
+    type: 'video',
+    name: 'broll.mp4',
+    omnimuxSource: {
+      id: 'lib:broll',
+      version: `sha256:${sha256}`,
+      digest: sha256,
+      handle: projHandle,
+    },
+    metadata: { duration: 3.0, width: 640, height: 360 },
+  })
+  proj.timeline.tracks = [
+    {
+      id: 'trk-v',
+      name: 'Video',
+      type: 'video',
+      clips: [{ id: 'clip-broll', mediaId: 'm-broll', trackId: 'trk-v', startTime: 1.5, duration: 2.4 }],
+      transitions: [],
+    },
+  ]
+  proj.timeline.subtitles = [
+    { id: 's1', trackId: 'trk-t', text: 'Ceramic lid pops right open.', startTime: 0.4, endTime: 1.8 },
+  ]
+  h.store.create('proj-p2-search', proj)
+
+  const searchTool = await h.execute('clip_analyze', { mode: 'search', projectId: 'proj-p2-search', query: 'ceramic lid', limit: 5 })
+  assert.equal(searchTool.mode, 'search')
+  assert.ok(searchTool.count >= 2)
+  assert.equal(searchTool.matches.at(0)?.source, 'note_shot')
+  assert.equal(searchTool.matches.at(0)?.timelineClips.at(0)?.clipId, 'clip-broll')
+
+  const searchHttp = await h.http('GET', '/projects/proj-p2-search/search?q=ceramic%20lid&limit=2')
+  assert.equal(searchHttp.status, 200)
+  assert.equal(searchHttp.body.count, 2)
+  assert.equal(searchHttp.body.projectId, 'proj-p2-search')
+
+  const fallbackSearchHttp = await h.http('GET', '/projects/proj-p2-search/search?q=&query=ceramic')
+  assert.equal(fallbackSearchHttp.status, 200)
+  assert.ok(fallbackSearchHttp.body.count >= 2)
+
+  const longQueryHttp = await h.http('GET', `/projects/proj-p2-search/search?q=${'a'.repeat(161)}`)
+  assert.equal(longQueryHttp.status, 400)
+
+  const badSearchHttp = await h.http('GET', '/projects/proj-p2-search/search')
+  assert.equal(badSearchHttp.status, 400)
+  assert.equal((await h.http('POST', '/media/index', { libraryAssetId: 'ast_p2' }, undefined, { 'deny-request': '1' })).status, 401)
+})

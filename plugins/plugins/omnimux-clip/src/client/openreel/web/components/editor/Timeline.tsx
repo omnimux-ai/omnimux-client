@@ -97,6 +97,7 @@ import { placeSequenceOnTimeline } from "../../services/sequence-commands";
 import { addMarkerAtPlayhead, addRangeMarker, editMarker } from "../../services/marker-commands";
 import { clipNow } from "../../../../i18n/index.js";
 import { useClipT } from "../../../../i18n/index.js";
+import { AgentTimelineOverlay } from "../../../../presence/AgentTimelineOverlay";
 
 const TRACK_LAYER_FILTERS: readonly {
   id: TrackLayerFilter;
@@ -1800,6 +1801,13 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
                 viewportWidth={viewportWidth}
                 totalHeight={totalTracksHeight}
                 originX={timelineInset}
+              />
+
+              <AgentTimelineOverlay
+                pixelsPerSecond={pixelsPerSecond}
+                totalHeight={totalTracksHeight}
+                originX={timelineInset}
+                projectId={project.id}
               />
 
               {project.timeline.markers.map((marker) => (

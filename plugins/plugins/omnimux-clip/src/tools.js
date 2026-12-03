@@ -8,6 +8,7 @@ import { MAX_SNAPSHOT_FRAMES, persistSnapshot } from './live/snapshot.js'
 import { authorizeClipEditOperations } from './media/authorizeToolMedia.js'
 import { generateMediaContactSheet } from './media/contactSheet.js'
 import { validateLoudnessOptions } from './media/loudness.js'
+import { createMediaIndexStore, indexMediaFile, searchProjectMedia, validateMediaIndexOptions } from './media/mediaIndex.js'
 import { compactNoteProjection, createMediaNotesStore } from './media/mediaNotes.js'
 import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
 import { reconcileProjectMedia } from './media/reconcile.js'
@@ -566,11 +567,13 @@ export function createClipTools({
   motionService,
   mediaTransfers,
   mediaNotes,
+  mediaIndex,
   mediaFfmpeg,
   getAttachments,
 }) {
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
   const notesStore = mediaNotes ?? createMediaNotesStore({ paths: store.paths })
+  const indexStore = mediaIndex ?? createMediaIndexStore({ paths: store.paths })
   let fallbackRecipeBatch
   const getRecipeBatch = () => recipeBatch ?? (fallbackRecipeBatch ??= createRecipeBatchService({
     paths: store.paths,
@@ -911,10 +914,11 @@ export function createClipTools({
         validateOnly: boolean,
         limit: { ...integer, minimum: 1, maximum: 100 },
       }, (args, exec) => runMotionClipAction(getMotionService(), args, { sessionId: sessionOf(exec)?.id, signal: exec?.signal })),
-    tool('clip_analyze', 'Analyze project subtitles/transcript (sentences, pauses, filler words, search matches) or live editor audio (BPM beats or energetic highlights). Transcript mode works on live or saved projects; beats and highlights require an open editor with audio.', 60_000,
+    tool('clip_analyze', 'Analyze project subtitles/transcript (sentences, pauses, filler words, search matches), live editor audio (BPM beats or energetic highlights), local SHA-256 media index (scene cuts, exposure, motion, pass-1 audio loudness; mode: "media_index"), or cross-modal project search across transcripts, visual notes, and indexed media (mode: "search").', 90_000,
       {
+        ...mediaSourceFields,
         ...targetArgs,
-        mode: required(choices('transcript', 'beats', 'highlights')),
+        mode: required(choices('transcript', 'beats', 'highlights', 'media_index', 'search')),
         captionTrackId: string(256),
         minPauseSec: { type: 'number', minimum: 0.05, maximum: 60 },
         keepPauseSec: { type: 'number', minimum: 0, maximum: 60 },
@@ -931,7 +935,86 @@ export function createClipTools({
         targetClipCount: { type: 'integer', minimum: 1, maximum: 20 },
         minClipDurationSec: { type: 'number', minimum: 1, maximum: 120 },
         maxClipDurationSec: { type: 'number', minimum: 1, maximum: 300 },
+        sceneThreshold: { type: 'number', minimum: 0.05, maximum: 0.95 },
+        maxSceneCuts: { type: 'integer', minimum: 1, maximum: 500 },
+        force: boolean,
       }, async (args, exec) => {
+        const mediaIndexOnlyKeys = ['path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId', 'sceneThreshold', 'maxSceneCuts', 'force']
+        if (args.mode === 'media_index') {
+          for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query', 'clipId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId']) {
+            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in media_index analysis mode.`)
+          }
+          validateMediaIndexOptions({
+            sceneThreshold: args.sceneThreshold,
+            maxSceneCuts: args.maxSceneCuts,
+            force: args.force,
+          })
+          const session = sessionOf(exec)
+          const resolved = await resolveAuthorizedMediaFile(args, {
+            store,
+            paths: store.paths,
+            sessionId: session?.id,
+            cwd: session?.header?.cwd,
+            getMediaResolver,
+            getWorkflowClip,
+            getAssetLibrary,
+            getMotionService,
+            signal: exec?.signal,
+          })
+          try {
+            const indexed = await indexMediaFile({
+              paths: store.paths,
+              indexStore,
+              filePath: resolved.filePath,
+              sha256: resolved.sha256,
+              mimeType: resolved.mimeType,
+              displayName: resolved.displayName,
+              sceneThreshold: args.sceneThreshold,
+              maxSceneCuts: args.maxSceneCuts,
+              force: args.force,
+              signal: exec?.signal,
+              bin: mediaFfmpeg?.bin,
+              runChild: mediaFfmpeg?.runChild,
+            })
+            const note = await notesStore.get(resolved.sha256)
+            const visualNote = compactNoteProjection(note)
+            return {
+              mode: 'media_index',
+              ...indexed,
+              ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
+              ...(resolved.mediaId ? { mediaId: resolved.mediaId } : {}),
+              ...(visualNote ? { visualNote } : {}),
+            }
+          } finally {
+            await resolved.cleanup()
+          }
+        }
+        for (const key of mediaIndexOnlyKeys) {
+          if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in media_index analysis mode.`)
+        }
+        if (args.mode === 'search') {
+          for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId']) {
+            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in search analysis mode.`)
+          }
+          if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in search analysis mode.')
+          if (args.query === undefined || !String(args.query).trim()) {
+            throw ClipDomainError.invalidJson('query is required in search analysis mode.')
+          }
+          if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 100)) {
+            throw ClipDomainError.invalidJson('limit must be an integer between 1 and 100 in search mode.')
+          }
+          const loaded = store.load(assertProjectId(args.projectId))
+          return {
+            mode: 'search',
+            ...await searchProjectMedia({
+              project: loaded.project,
+              query: args.query,
+              limit: args.limit,
+              notesStore,
+              indexStore,
+            }),
+          }
+        }
         if (args.mode === 'transcript') {
           for (const key of ['clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec']) {
             if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in transcript analysis mode.`)
@@ -1158,6 +1241,6 @@ export function registerClipTools(ctx, tools) {
 }
 
 export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live or saved clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. All tool times are seconds.
-Use clip_look_media to inspect unplaced or project video/image assets via timestamped JPEG contact sheets before editing, and clip_note_media to cache concise SHA-256 visual notes (auto-surfaced in clip_get and invalidated if bytes change). Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
+Use clip_look_media to inspect unplaced or project video/image assets via timestamped JPEG contact sheets before editing, and clip_note_media to cache concise SHA-256 visual notes (auto-surfaced in clip_get and invalidated if bytes change). Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects), run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"), build cached SHA-256 scene/signal/loudness indexes for media assets (mode: "media_index"), or search across project transcripts, visual notes, and indexed media (mode: "search"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
 Use clip_edit for the requested changes (including import_media, relink_media, set_speed_ramp, set_transform, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project, it routes exclusively to the live editor. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true (optionally passing loudnessTargetLufs such as -14 and truePeakLimitDbtp such as -1.5 for two-pass FFmpeg loudness normalization).
 On REVISION_CONFLICT, read the current revision and reconsider the edit. For outcome-unknown, recheck the same request ID. Follow skills/clip-craft/SKILL.md for editing decisions and skills/clip-recreate/SKILL.md for reference recreation workflows.`
