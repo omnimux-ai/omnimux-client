@@ -19,6 +19,7 @@
     "src",
     "!src/client/bot-team-ui.e2e.test.js",
     "!src/client/conversation-presentation.test.js",
+    "!src/client/group-chat-ui.e2e.test.js",
     "!src/client/store.test.js",
     "!src/host/approvals.test.js",
     "!src/host/bot-tasks.test.js",

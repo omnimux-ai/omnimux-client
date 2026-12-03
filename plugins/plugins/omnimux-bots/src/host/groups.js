@@ -752,7 +752,7 @@ export function createGroupsService(ctx, {
         roomReports()?.recordRoundOnReports?.(refreshed, {
           worked,
           slots: [{ id: bot.id, worked }],
-          passed: parsed.passed ? [bot.name] : [],
+          passed: status === 'done' && parsed.passed ? [bot.name] : [],
           failed: status === 'failed' ? [bot.name] : [],
         })
       }
@@ -1482,6 +1482,7 @@ export function createGroupsService(ctx, {
       await groupTasks()?.blockTasks?.(room.id, bot.id, { cause: 'stopped' })?.catch?.(() => {})
       onStateChanged()
       emitRoomEvent({ type: 'room-stopped', roomId: room.id, botId: bot.id, reason })
+      void roomReports()?.settleRoomReports?.(room.id)?.catch?.(err => warn('omnimux-bots: settling room reports failed', err))
     }
     return { stopped: true, roomId: room.id, botId: bot.id }
   }
@@ -1525,6 +1526,7 @@ export function createGroupsService(ctx, {
     if (!quiet) {
       onStateChanged()
       emitRoomEvent({ type: 'room-stopped', roomId: room.id, all: true, reason })
+      void roomReports()?.settleRoomReports?.(room.id)?.catch?.(err => warn('omnimux-bots: settling room reports failed', err))
     }
     return { stopped: true, roomId: room.id }
   }

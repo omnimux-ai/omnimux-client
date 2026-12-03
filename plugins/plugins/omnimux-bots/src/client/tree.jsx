@@ -1,12 +1,26 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react'
 import { Badge, Button, ConfirmModal, IconButton, IconEditOutline16, IconTrashOutline16 } from 'dsh-ui-kit'
 import {
   IconAgentPresetOutlineRegular, IconChecklistOutlineRegular,
   IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
   IconInfoOutlineRegular, IconNewChatOutlineRegular, IconPlusOutlineRegular,
-  IconProjectAddOutlineRegular,
+  IconProjectAddOutlineRegular, IconUsersOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
-import { BotFormModal, CommandError, CreateDialog, SectionFormModal, useBotCommand } from './commands.jsx'
+import { BotFormModal, CommandError, CreateDialog, GroupFormModal, SectionFormModal, useBotCommand } from './commands.jsx'
+import { activeSpeakersForRoom, approvalsForRoom, pausedWorksForRoom } from './store.js'
+
+const EMPTY_SUB = () => () => {}
+const EMPTY_PANEL = { activePanelId: null }
+
+function useResolvedPanelId(usePanelInfo, panelBridge) {
+  const bridged = useSyncExternalStore(
+    panelBridge?.subscribe ?? EMPTY_SUB,
+    panelBridge?.getSnapshot ?? (() => EMPTY_PANEL),
+  )
+  const hookFn = typeof usePanelInfo === 'function' ? usePanelInfo : undefined
+  const fromHook = hookFn ? hookFn(state => state?.activePanelId) : undefined
+  return hookFn ? (fromHook ?? null) : (bridged?.activePanelId ?? null)
+}
 
 export function taskStatus(task, native) {
   if (task?.status === 'done') return 'done'
@@ -90,20 +104,50 @@ function BotRow({ bot, isMain, selected, t, createTask, openSession, statuses, a
   </div>
 }
 
-export function BotTree({ t, wide, expandSidebar, useBots, useSessions, useWorkspaces, useSessionStatus, run, refresh, openSession, readCatalogs }) {
-  const { phase, bots = [], mainBotIds = [], sections = [], approvals = [], pausedWorks = [] } = useBots(state => state)
-  const selected = useSessions(state => state.ids.find(id => state.byId[id]?.retainedBy.mainView > 0))
+export function BotTree({
+  t,
+  wide,
+  expandSidebar,
+  useBots,
+  usePanelInfo,
+  panelBridge,
+  hooks,
+  botsClient: botsClientProp,
+  useSessions,
+  useWorkspaces,
+  useSessionStatus,
+  run,
+  refresh,
+  openSession,
+  openRoom,
+  createGroup,
+  readCatalogs,
+}) {
+  const botsClient = botsClientProp ?? hooks?.bots
+  const resolvedCreateGroup = createGroup ?? botsClient?.createGroup
+  const snapshot = useBots(state => state)
+  const { phase, bots = [], mainBotIds = [], sections = [], rooms = [], activeRoomId, approvals = [], pausedWorks = [] } = snapshot
+  const activePanelId = useResolvedPanelId(usePanelInfo, panelBridge ?? hooks?.panelInfo)
+  const isRoomActive = activePanelId === 'omnimux-bots:room'
+  const rawSelected = useSessions(state => state.ids.find(id => state.byId[id]?.retainedBy.mainView > 0))
+  const selected = isRoomActive ? undefined : rawSelected
   const workspaces = useWorkspaces(state => state.items)
   const statuses = useSessionStatus(state => state)
   const [expanded, setExpanded] = useState(true)
+  const [groupsExpanded, setGroupsExpanded] = useState(true)
   const [form, setForm] = useState()
   const [deleteSectionTarget, setDeleteSectionTarget] = useState()
   const [collapsedMap, setCollapsedMap] = useState({})
   const contentId = useId()
+  const groupsContentId = useId()
   const { busy: cmdBusy, error: cmdError, dismissError, submit } = useBotCommand(run)
 
   const visibleBots = useMemo(
     () => bots.filter(bot => bot.sessionId && !bot.hidden),
+    [bots],
+  )
+  const eligibleGroupBots = useMemo(
+    () => bots.filter(bot => bot.private !== true),
     [bots],
   )
   const sortedSections = useMemo(
@@ -130,8 +174,10 @@ export function BotTree({ t, wide, expandSidebar, useBots, useSessions, useWorks
   </div>
 
   const Chevron = expanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
+  const GroupsChevron = groupsExpanded ? IconChevronDownOutlineRegular : IconChevronRightOutlineRegular
   const ready = phase === 'ready'
   const firstWorkspaceId = workspaces[0]?.workspaceId
+  const canCreateGroup = ready && eligibleGroupBots.length >= 2 && typeof resolvedCreateGroup === 'function'
 
   function handleCreateDefaultMain() {
     if (!firstWorkspaceId) return
@@ -155,7 +201,8 @@ export function BotTree({ t, wide, expandSidebar, useBots, useSessions, useWorks
     })
   }
 
-  return <section className="omx-bots-tree" aria-label={t('bots')}>
+  return <div className="omx-bots-tree-stack">
+    <section className="omx-bots-tree" aria-label={t('bots')}>
     <div className="omx-bot-line">
       <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(!expanded)}>
         <Chevron size={12} aria-hidden="true" />
@@ -315,6 +362,74 @@ export function BotTree({ t, wide, expandSidebar, useBots, useSessions, useWorks
       }}
     />}
   </section>
+
+  <section className="omx-bots-tree omx-groups-tree" aria-label={t('groups')}>
+    <div className="omx-bot-line">
+      <button /* exempt-ui01: sidebar section header matches native workspace row geometry with dsw tokens */ type="button" className="omx-bot-group" aria-expanded={groupsExpanded} aria-controls={groupsContentId} onClick={() => setGroupsExpanded(!groupsExpanded)}>
+        <GroupsChevron size={12} aria-hidden="true" />
+        <span className="omx-bot-row-name">{t('groups')}</span>
+        {rooms.length > 0 && <Badge size="sm" variant="neutral">{rooms.length}</Badge>}
+      </button>
+      <IconButton
+        variant="ghost"
+        size="xs"
+        title={eligibleGroupBots.length < 2 ? t('needTwoBotsForGroup') : t('createGroup')}
+        aria-label={t('createGroup')}
+        disabled={!canCreateGroup}
+        onClick={() => { setGroupsExpanded(true); setForm({ kind: 'createGroup' }) }}
+      >
+        <IconPlusOutlineRegular size={14} />
+      </IconButton>
+    </div>
+
+    <div id={groupsContentId} hidden={!groupsExpanded}>
+      {ready && rooms.length === 0 && (
+        <p className="omx-bot-caption">{eligibleGroupBots.length < 2 ? t('needTwoBotsForGroup') : t('noGroups')}</p>
+      )}
+      {rooms.map(room => {
+        const speakers = activeSpeakersForRoom(snapshot, room.id)
+        const roomApprovals = approvalsForRoom(snapshot, room.id)
+        const roomPaused = pausedWorksForRoom(snapshot, room.id)
+        const roomState = (roomApprovals.length > 0 || roomPaused.length > 0)
+          ? 'waitingApproval'
+          : (speakers.length > 0 ? 'running' : 'idle')
+        const isCurrentRoom = isRoomActive && (activeRoomId ? activeRoomId === room.id : rooms[0]?.id === room.id)
+        return <div key={room.id} className="omx-bot-line">
+          <button /* exempt-ui01: sidebar tree row matches native workspace row geometry with dsw tokens */
+            type="button"
+            className="omx-bot-session"
+            title={room.name}
+            aria-current={isCurrentRoom ? 'page' : undefined}
+            onClick={() => openRoom?.(room.id)}
+          >
+            <IconUsersOutlineRegular size={14} aria-hidden="true" />
+            <span className="omx-bot-row-name">{room.name}</span>
+            <Badge size="sm" variant="neutral">{room.members?.length ?? 0}</Badge>
+            {roomState !== 'idle' && (
+              <span className="omx-bot-status-dot" data-state={roomState} role="img" aria-label={t(roomState)} title={t(roomState)} />
+            )}
+          </button>
+        </div>
+      })}
+    </div>
+
+    {form?.kind === 'createGroup' && <GroupFormModal
+      open
+      mode="create"
+      bots={bots}
+      workspaces={workspaces}
+      sections={sections}
+      readCatalogs={readCatalogs}
+      createGroup={resolvedCreateGroup}
+      t={t}
+      onClose={() => setForm(undefined)}
+      onSaved={created => {
+        setForm(undefined)
+        if (created?.id) openRoom?.(created.id)
+      }}
+    />}
+  </section>
+  </div>
 }
 
 export function BotDetailsAction({ t, sessionId, useBots, openDetails, revealPendingDetails }) {

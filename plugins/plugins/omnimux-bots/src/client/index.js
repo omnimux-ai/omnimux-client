@@ -1,6 +1,7 @@
 import { createBotClient, bindComposerBlocks, ownSession } from './store.js'
 import { BotDetailsAction, BotTree } from './tree.jsx'
 import { BotInspector } from './inspector.jsx'
+import { GroupChatView } from './GroupChatView.jsx'
 import { TaskActionDock, TaskHeaderBar } from './TaskHeaderBar.jsx'
 import { NS, zh, en } from './locales.js'
 import { bindBotConversationPresentation } from './conversation-presentation.js'
@@ -11,6 +12,7 @@ export const inject = ['slots', 'locale', 'uiWorkspace', 'omnimuxHubEventClient'
 const TAB = 'omnimux-bot-details'
 const TASK_HEADER_SLOT_ID = 'omnimux-bot-tasks'
 const TASK_DOCK_SLOT_ID = 'omnimux-bot-dock'
+const ROOM_PANEL_ID = 'omnimux-bots:room'
 
 export function apply(ctx) {
   const t = ctx.locale.bind(NS)
@@ -27,18 +29,61 @@ export function apply(ctx) {
     client.dispose()
     void dispose()
   }, 'omnimux-bots: client store')
+
+  let panelState = { activePanelId: null }
+  const panelListeners = new Set()
+  const panelBridge = {
+    getSnapshot: () => panelState,
+    subscribe(listener) {
+      panelListeners.add(listener)
+      return () => panelListeners.delete(listener)
+    },
+  }
+  let layoutRef
+  function updatePanelState(next) {
+    const nextId = next?.activePanelId ?? null
+    if (panelState.activePanelId === nextId) return
+    panelState = { activePanelId: nextId }
+    for (const listener of panelListeners) listener()
+  }
+  ctx.inject(['layout'], scope => {
+    if (!scope?.layout) return
+    layoutRef = scope.layout
+    const sync = () => updatePanelState(scope.layout.panelInfo?.getSnapshot?.())
+    sync()
+    const unsubscribe = scope.layout.panelInfo?.subscribe?.(sync)
+    scope.effect(() => () => {
+      if (typeof unsubscribe === 'function') unsubscribe()
+      if (layoutRef === scope.layout) layoutRef = undefined
+    }, 'omnimux-bots: layout panelInfo')
+  })
+
   const openSession = sessionId => ctx.uiWorkspace.openSession(sessionId)
+  const openRoom = roomId => {
+    if (roomId) client.setActiveRoomId(roomId)
+    layoutRef?.selectPanel?.(ROOM_PANEL_ID)
+  }
+  const closeRoom = () => {
+    layoutRef?.selectPanel?.(null)
+  }
   const injectData = () => ({
-    hooks: { bots: client },
+    hooks: { bots: client, panelInfo: panelBridge },
     botsClient: client,
+    panelBridge,
     run: client.run,
     refresh: client.refresh,
     readCatalogs: client.readCatalogs,
+    createGroup: client.createGroup,
     openSession,
+    openRoom,
+    closeRoom,
   })
   ctx.effect(() => ctx.slots.inject('omnimux.bots.tree', () => ctx.slots.register({
     name: 'omnimux.bots.tree', id: 'omnimux-bots', locale: NS, inject: injectData,
   }, BotTree)), 'omnimux-bots: sidebar tree')
+  ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
+    name: 'main', key: ROOM_PANEL_ID, id: ROOM_PANEL_ID, locale: NS, inject: injectData,
+  }, GroupChatView)), 'omnimux-bots: group chat main view')
   ctx.effect(() => ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
     name: 'conversation.session.header.actions',
     id: TASK_HEADER_SLOT_ID,

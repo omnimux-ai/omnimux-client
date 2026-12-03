@@ -1287,3 +1287,52 @@ test('M3 callInGroup <15s avoids scheduler re-wake and >15s multi-call barrier w
     assert.match(reportWork.resultSummary, /Synthesized Beta and Gamma findings/)
   }
 })
+
+test('stopRoomMember and stopRoomWork settle parked waiting room-report calls immediately', async t => {
+  const waitFor = async (pred, timeoutMs = 1500) => {
+    const start = Date.now()
+    while (!pred()) {
+      if (Date.now() - start > timeoutMs) break
+      await new Promise(r => setTimeout(r, 10))
+    }
+  }
+  const h = makeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  let seq = 0
+  const runAction = p => runtime.run({ requestId: `ds-${++seq}`, ...p })
+  const main = await runAction({ action: 'createBot', name: 'Main', role: 'Lead', workspaceId: 'ws-1', main: true })
+  const alpha = await runAction({ action: 'createBot', name: 'Alpha', role: 'Writer', workspaceId: 'ws-1' })
+  const beta = await runAction({ action: 'createBot', name: 'Beta', role: 'Editor', workspaceId: 'ws-1' })
+  const room = await runtime.groups.createGroup({
+    name: 'DirectStopSettleRoom',
+    members: [alpha.botId, beta.botId],
+    admin: alpha.botId,
+    reply_mode: 'admin',
+  })
+
+  // Case 1: parked waiting room-report settled via direct stopRoomMember
+  const report1 = runtime.roomReports.openRoomReportCall(room, {
+    id: 'rep-member-stop',
+    botId: main.botId,
+    status: 'tracking',
+    fromSeq: (room.seq ?? 0) + 1,
+  })
+  assert.equal(runtime.scheduler.coordDb.getWork(report1.workId).status, 'waiting')
+  await runtime.groups.stopRoomMember(room.id, alpha.botId, { reason: 'Manual member stop' })
+  await waitFor(() => runtime.roomReports.listActiveReports(room.id).length === 0)
+  assert.equal(runtime.scheduler.coordDb.getWork(report1.workId).status, 'done')
+
+  // Case 2: parked waiting room-report settled via direct stopRoomWork ("Stop All")
+  const report2 = runtime.roomReports.openRoomReportCall(room, {
+    id: 'rep-all-stop',
+    botId: main.botId,
+    status: 'tracking',
+    fromSeq: (room.seq ?? 0) + 1,
+  })
+  assert.equal(runtime.scheduler.coordDb.getWork(report2.workId).status, 'waiting')
+  await runtime.groups.stopRoomWork(room.id, { reason: 'Manual stop all' })
+  await waitFor(() => runtime.roomReports.listActiveReports(room.id).length === 0)
+  assert.equal(runtime.scheduler.coordDb.getWork(report2.workId).status, 'stopped')
+})

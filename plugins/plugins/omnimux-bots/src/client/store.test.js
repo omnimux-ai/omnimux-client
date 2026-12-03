@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  activeSpeakersForRoom,
   approvalsForChat,
+  approvalsForRoom,
   createBotClient,
   isActiveTask,
   isMainBot,
   pausedWorksForBot,
+  pausedWorksForRoom,
   resolveApprovalReason,
   tasksForChat,
   worksForBot,
 } from './store.js'
+import { BOTS_ROOM_EVENT } from '../protocol.js'
 
 const events = { subscribe: () => () => {} }
 const snapshot = {
@@ -285,4 +289,162 @@ test('M2 selectors filter tasks, works, pausedWorks, approvals, and resolveAppro
   assert.equal(resolveApprovalReason(snap.approvals[0], 'zh-CN'), '写文件确认')
   assert.equal(resolveApprovalReason(snap.approvals[0], 'en'), 'Confirm write')
   assert.equal(resolveApprovalReason(snap.approvals[1], 'zh'), 'Other')
+})
+
+test('M3 store handles BOTS_ROOM_EVENT streaming, activeSpeakers updates, and activeRoomId persistence', async t => {
+  const listeners = new Map()
+  const mockEvents = {
+    subscribe(topic, fn) {
+      if (!listeners.has(topic)) listeners.set(topic, new Set())
+      listeners.get(topic).add(fn)
+      return () => listeners.get(topic)?.delete(fn)
+    },
+    emit(topic, payload) {
+      for (const fn of listeners.get(topic) ?? []) fn(payload)
+    },
+  }
+  const saved = new Map([['omnimux:bots:activeRoomId', 'room-1']])
+  const storage = {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => { saved.set(key, value) },
+    removeItem: key => { saved.delete(key) },
+  }
+  const m3Snapshot = {
+    ...snapshot,
+    bots: [
+      { id: 'b1', name: 'Writer', sessionId: 's1', segments: [], tasks: [] },
+      { id: 'b2', name: 'Visual', sessionId: 's2', segments: [], tasks: [] },
+    ],
+    rooms: [{ id: 'room-1', name: 'Team Room', members: ['b1', 'b2'], seq: 1, tasks: {}, todos: [] }],
+    roomRows: [{ id: 'room-1', name: 'Team Room', memberCount: 2, members: ['b1', 'b2'], seq: 1, activeSpeakers: [] }],
+  }
+  let todoDone = false
+  const client = createBotClient({
+    events: mockEvents,
+    readStorage: () => storage,
+    async fetcher() {
+      const snap = structuredClone(m3Snapshot)
+      if (todoDone) snap.rooms[0].todos = [{ id: 'td-1', text: 'Verify cover', done: false }]
+      return Response.json({ ok: true, snapshot: snap })
+    },
+  })
+  t.after(() => client.dispose())
+
+  await client.refresh()
+  assert.equal(client.getActiveRoomId(), 'room-1')
+  assert.equal(client.getSnapshot().activeRoomId, 'room-1')
+
+  const received = []
+  const unsub = client.subscribeRoomEvents(ev => received.push(ev))
+
+  mockEvents.emit(BOTS_ROOM_EVENT, {
+    payload: { type: 'room-speaker', roomId: 'room-1', botId: 'b1', status: 'working', workId: 'w-1', startedAt: 1000 },
+  })
+  assert.deepEqual(
+    activeSpeakersForRoom(client.getSnapshot(), 'room-1'),
+    [{ botId: 'b1', workId: 'w-1', callId: undefined, elapsedMs: undefined, startedAt: 1000 }],
+  )
+
+  mockEvents.emit(BOTS_ROOM_EVENT, {
+    payload: { type: 'room-row', roomId: 'room-1', row: { seq: 2, from: 'b1', text: 'Hello room' } },
+  })
+  assert.equal(client.getSnapshot().roomRows[0].seq, 2)
+
+  mockEvents.emit(BOTS_ROOM_EVENT, {
+    payload: { type: 'room-stopped', roomId: 'room-1', all: true },
+  })
+  assert.deepEqual(activeSpeakersForRoom(client.getSnapshot(), 'room-1'), [])
+
+  todoDone = true
+  mockEvents.emit(BOTS_ROOM_EVENT, {
+    payload: { kind: 'todos', roomId: 'room-1' },
+  })
+  await new Promise(r => setTimeout(r, 15))
+  assert.equal(client.getSnapshot().rooms[0].todos.length, 1)
+
+  mockEvents.emit(BOTS_ROOM_EVENT, {
+    payload: { type: 'room-deleted', roomId: 'room-1' },
+  })
+  assert.equal(client.getActiveRoomId(), undefined)
+  assert.equal(saved.has('omnimux:bots:activeRoomId'), false)
+  assert.equal(received.length, 5)
+  unsub()
+})
+
+test('M3 group HTTP helpers hit expected methods, paths, and include botId on task updates', async t => {
+  const calls = []
+  const client = createBotClient({
+    events,
+    readStorage: () => undefined,
+    async fetcher(path, options) {
+      calls.push({
+        path,
+        method: options?.method ?? 'GET',
+        body: options?.body ? JSON.parse(options.body) : undefined,
+      })
+      if (path === '/omnimux/bots' && (options?.method ?? 'GET') === 'GET') {
+        return Response.json({ ok: true, snapshot })
+      }
+      if (path.includes('/rows')) {
+        return Response.json({ ok: true, result: { roomId: 'r1', rows: [{ seq: 2, text: 'hi' }], hasMore: false } })
+      }
+      return Response.json({ ok: true, result: { room: { id: 'r1', name: 'Launch' } } })
+    },
+  })
+  t.after(() => client.dispose())
+
+  await client.readRoomRows('r1', { limit: 40, beforeSeq: 12 })
+  await client.createGroup({ name: 'Launch', members: ['b1', 'b2'], mode: 'admin', admin: 'b1' })
+  await client.updateGroup('r1', { name: 'Launch v2' })
+  await client.postGroupMessage('r1', { text: '@b1 hello' })
+  await client.stopGroup('r1', { botId: 'b1' })
+  await client.applyGroupTask('r1', { action: 'note', taskId: 'gt-1', text: 'check light' })
+  await client.updateGroupTask('r1', 'gt-1', { action: 'complete', botId: 'b1', summary: 'done' })
+  await client.applyGroupTodo('r1', { action: 'add', text: 'Export banner' })
+  await client.applyGroupGoal('r1', { action: 'start', title: 'Ship', prompt: 'Finish launch' })
+  await client.deleteGroup('r1')
+
+  const apiCalls = calls.filter(c => c.path !== '/omnimux/bots')
+  assert.deepEqual(
+    apiCalls.map(c => `${c.method} ${c.path}`),
+    [
+      'GET /omnimux/bots/groups/r1/rows?beforeSeq=12&limit=40',
+      'POST /omnimux/bots/groups',
+      'PATCH /omnimux/bots/groups/r1',
+      'POST /omnimux/bots/groups/r1/post',
+      'POST /omnimux/bots/groups/r1/stop',
+      'POST /omnimux/bots/groups/r1/tasks',
+      'PATCH /omnimux/bots/groups/r1/tasks/gt-1',
+      'POST /omnimux/bots/groups/r1/todos',
+      'POST /omnimux/bots/groups/r1/goal',
+      'DELETE /omnimux/bots/groups/r1',
+    ],
+  )
+  const taskPatch = apiCalls.find(c => c.method === 'PATCH' && c.path.includes('/tasks/'))
+  assert.equal(taskPatch.body.botId, 'b1')
+  assert.equal(taskPatch.body.action, 'complete')
+})
+
+test('M3 selectors filter room approvals, pausedWorks, and activeSpeakers accurately', () => {
+  const snap = {
+    rooms: [
+      { id: 'r1', members: ['b1', 'b2'], activeSpeakers: [{ botId: 'b1', startedAt: 500 }] },
+    ],
+    roomRows: [
+      { id: 'r1', activeSpeakers: [{ botId: 'b2', startedAt: 600 }] },
+    ],
+    approvals: [
+      { id: 'a-room', sessionId: 's-hidden', botId: 'b1', roomId: 'r1', reason: 'Approve write' },
+      { id: 'a-other', sessionId: 's-other', botId: 'b3', roomId: 'r2', reason: 'Other' },
+    ],
+    pausedWorks: [
+      { id: 'w-room', from: 'b1', to: 'b2', roomId: 'r1', reason: 'idle_loop' },
+      { id: 'w-dm', from: 'b1', to: 'b2', reason: 'paused' },
+    ],
+  }
+
+  assert.deepEqual(approvalsForRoom(snap, 'r1').map(a => a.id), ['a-room'])
+  assert.deepEqual(pausedWorksForRoom(snap, 'r1').map(w => w.id), ['w-room'])
+  assert.deepEqual(activeSpeakersForRoom(snap, 'r1'), [{ botId: 'b2', startedAt: 600 }])
+  assert.deepEqual(activeSpeakersForRoom(snap, 'missing'), [])
 })

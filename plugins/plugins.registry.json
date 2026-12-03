@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-02T20:24:39.169Z",
+  "updatedAt": "2026-12-03T01:16:19.330Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 154,
+      "totalTools": 163,
       "totalSeams": 15
     }
   },
@@ -396,6 +396,69 @@
             "category": "bot",
             "isWriteOperation": false,
             "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_group_create",
+            "summary": "仅主 Bot 可用：新建 2 至 12 名非隐私成员的群聊并设置管理员、回复策略与目录",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_group_update",
+            "summary": "修改群聊名称、成员、管理员、回复策略、置顶公告、工作目录或权限预设",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_group_delete",
+            "summary": "仅主 Bot 可用：永久删除群聊并清理其账本记录与活跃回合（需二次确认）",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_group_post",
+            "summary": "向群聊发送请求、邀请或只读通知，支持在请求模式下订阅群聊结算回执",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_group_read",
+            "summary": "按消息序号、向前翻页或关键词检索群聊账本与历史发言记录",
+            "category": "bot",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_read_own_chat",
+            "summary": "检索当前 Bot 私有 1v1 对话或所属群聊的跨回合消息与委派记录",
+            "category": "bot",
+            "isWriteOperation": false,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_group_task",
+            "summary": "仅群成员会话可用：管理群聊显式任务看板（开启、更新、完成、取消与查看）",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_group_todo",
+            "summary": "管理或查看群聊共享待办清单（最多 100 项，支持新增、勾选、移除与清空已完成）",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_group_goal",
+            "summary": "查看或推进群聊分阶段目标生命周期（起草、启动、修订、指派、验收、返工与完成等）",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
           }
         ],
         "seamsProvided": [
@@ -409,6 +472,10 @@
           {
             "target": "omnimux.bots.tree",
             "componentPath": "src/client/tree.jsx"
+          },
+          {
+            "target": "main",
+            "componentPath": "src/client/GroupChatView.jsx"
           },
           {
             "target": "sidebar.right.pane.tab",

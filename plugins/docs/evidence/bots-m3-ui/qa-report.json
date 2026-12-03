@@ -1,0 +1,149 @@
+{
+  "target": "omnimux-bots-m3-group-chat-ui",
+  "browser": "ego-browser (Chromium headless/CDP)",
+  "viewports": [
+    "1440x900",
+    "390x844"
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "screenshots": [
+    "01-light-1440-room-stage.png",
+    "02-light-1440-mention-popover.png",
+    "03-dark-1440-create-group-modal.png",
+    "04-dark-1440-room-todos.png",
+    "05-mobile-390-light-drawer.png",
+    "06-mobile-390-dark-mention.png"
+  ],
+  "consoleErrorCount": 0,
+  "pageErrorCount": 0,
+  "overflowOk": true,
+  "hasMiddleDot": false,
+  "allChecksPassed": true,
+  "checks": [
+    {
+      "label": "01-light-1440-room-stage",
+      "theme": "light",
+      "viewportWidth": 1440,
+      "actualInnerWidth": 1440,
+      "scrollWidth": 1440,
+      "overflowOk": true,
+      "hasMiddleDot": false,
+      "activeGroupRows": [
+        "发布宣发群2"
+      ],
+      "mentionOpen": false,
+      "mentionInParentBody": false,
+      "mentionBgOpaque": true,
+      "mentionInViewport": true,
+      "drawerBgOpaque": true,
+      "modalBgOpaque": true,
+      "consoleErrorCount": 0,
+      "pageErrorCount": 0
+    },
+    {
+      "label": "02-light-1440-mention-popover",
+      "theme": "light",
+      "viewportWidth": 1440,
+      "actualInnerWidth": 1440,
+      "scrollWidth": 1440,
+      "overflowOk": true,
+      "hasMiddleDot": false,
+      "activeGroupRows": [
+        "发布宣发群2"
+      ],
+      "mentionOpen": true,
+      "mentionInParentBody": true,
+      "mentionBgOpaque": true,
+      "mentionInViewport": true,
+      "drawerBgOpaque": true,
+      "modalBgOpaque": true,
+      "consoleErrorCount": 0,
+      "pageErrorCount": 0
+    },
+    {
+      "label": "03-dark-1440-create-group-modal",
+      "theme": "dark",
+      "viewportWidth": 1440,
+      "actualInnerWidth": 1440,
+      "scrollWidth": 1440,
+      "overflowOk": true,
+      "hasMiddleDot": false,
+      "activeGroupRows": [
+        "发布宣发群2"
+      ],
+      "mentionOpen": false,
+      "mentionInParentBody": false,
+      "mentionBgOpaque": true,
+      "mentionInViewport": true,
+      "drawerBgOpaque": true,
+      "modalBgOpaque": true,
+      "consoleErrorCount": 0,
+      "pageErrorCount": 0
+    },
+    {
+      "label": "04-dark-1440-room-todos",
+      "theme": "dark",
+      "viewportWidth": 1440,
+      "actualInnerWidth": 1440,
+      "scrollWidth": 1440,
+      "overflowOk": true,
+      "hasMiddleDot": false,
+      "activeGroupRows": [
+        "发布宣发群2"
+      ],
+      "mentionOpen": false,
+      "mentionInParentBody": false,
+      "mentionBgOpaque": true,
+      "mentionInViewport": true,
+      "drawerBgOpaque": true,
+      "modalBgOpaque": true,
+      "consoleErrorCount": 0,
+      "pageErrorCount": 0,
+      "tasksRendered": true,
+      "memoryPlaceholderRendered": true
+    },
+    {
+      "label": "05-mobile-390-light-drawer",
+      "theme": "light",
+      "viewportWidth": 390,
+      "actualInnerWidth": 390,
+      "scrollWidth": 390,
+      "overflowOk": true,
+      "hasMiddleDot": false,
+      "activeGroupRows": [
+        "发布宣发群2"
+      ],
+      "mentionOpen": false,
+      "mentionInParentBody": false,
+      "mentionBgOpaque": true,
+      "mentionInViewport": true,
+      "drawerBgOpaque": true,
+      "modalBgOpaque": true,
+      "consoleErrorCount": 0,
+      "pageErrorCount": 0
+    },
+    {
+      "label": "06-mobile-390-dark-mention",
+      "theme": "dark",
+      "viewportWidth": 390,
+      "actualInnerWidth": 390,
+      "scrollWidth": 390,
+      "overflowOk": true,
+      "hasMiddleDot": false,
+      "activeGroupRows": [
+        "发布宣发群2"
+      ],
+      "mentionOpen": true,
+      "mentionInParentBody": true,
+      "mentionBgOpaque": true,
+      "mentionInViewport": true,
+      "drawerBgOpaque": true,
+      "modalBgOpaque": true,
+      "consoleErrorCount": 0,
+      "pageErrorCount": 0
+    }
+  ]
+}

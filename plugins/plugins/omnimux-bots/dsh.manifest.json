@@ -182,6 +182,7 @@
     "seamsConsumed": ["omnimuxHubEventClient"],
     "slots": [
       { "target": "omnimux.bots.tree", "componentPath": "src/client/tree.jsx" },
+      { "target": "main", "componentPath": "src/client/GroupChatView.jsx" },
       { "target": "sidebar.right.pane.tab", "componentPath": "src/client/inspector.jsx" }
     ],
     "storageDomains": ["omnimux_bots"]
