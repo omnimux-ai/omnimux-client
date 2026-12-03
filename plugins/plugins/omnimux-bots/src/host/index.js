@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { foregroundAddress, pushThreadPart, resolveLogicalSession, taskAddress } from '../vendor/threads.js'
 import { mountBotAgentScopes } from './agent-scopes.js'
 import { createApprovalsService } from './approvals.js'
 import { createBotTasksService } from './bot-tasks.js'
+import { createChatIndexService } from './chat-index.js'
+import { createContextRuntime } from './context-runtime.js'
 import { BOTS_SOURCE_KIND, deliverPrompt } from './delivery.js'
 import { installExtraFolders } from './extra-folders.js'
 import { dshHomeOf } from './folders.js'
@@ -11,6 +14,8 @@ import { createGroupTasksService } from './group-tasks.js'
 import { createGroupsService } from './groups.js'
 import { createHandoffsService } from './handoffs.js'
 import { createLedgerService } from './ledger.js'
+import { install as installMemory } from './memory.js'
+import { install as installParts } from './parts.js'
 import { mountBotPrompts } from './prompt.js'
 import { createReadOwnChatService } from './read-own-chat.js'
 import { createRoomReportsService } from './room-reports.js'
@@ -100,6 +105,10 @@ async function mountRuntime(ctx, domain, options = {}) {
   let groupGoals
   let groups
   let readOwnChat
+  let chatIndex
+  let contextRuntime
+  let parts
+  let memory
 
   function snapshot() {
     if (quarantined) throw new BotError('unavailable', 'Bot storage must be reopened.')
@@ -311,6 +320,8 @@ async function mountRuntime(ctx, domain, options = {}) {
       botTasks.forgetBotTasks(bot)
       handoffs.forgetBotWork(deletedBotId)
       void groups?.onBotDeleted?.(deletedBotId, touchedRoomIds ?? [])?.catch?.(() => {})
+      void memory?.archiveBotMemory?.(deletedBotId, bot)?.catch?.(() => {})
+      parts?.forgetBotParts?.(bot)
     },
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
@@ -501,6 +512,10 @@ async function mountRuntime(ctx, domain, options = {}) {
     getRoomReports: () => roomReports,
     emitRoomEvent: payload => emitBotEvent({ type: 'room-event', payload }),
     onStateChanged: () => notifySubscribers(),
+    onGroupDeleted: async (room) => {
+      await memory?.archiveGroupMemory?.(room)
+      parts?.forgetGroupParts?.(room)
+    },
     ...(Number.isFinite(options?.groupGraceMs) ? { graceMs: options.groupGraceMs } : {}),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
@@ -510,8 +525,151 @@ async function mountRuntime(ctx, domain, options = {}) {
     botOf: botId => state.bots?.[botId],
     isMain: botId => roster.isMain(botId),
     getGroups: () => groups,
+    getChatIndex: () => chatIndex,
+    getParts: () => parts,
     ledger,
   })
+
+  const formatWarn = (fmt, ...args) => {
+    if (args.length === 0) return ctx.logger?.warn?.(String(fmt))
+    let idx = 0
+    const formatted = String(fmt).replace(/%[sdj]/g, () => (idx < args.length ? String(args[idx++]) : ''))
+    return ctx.logger?.warn?.(formatted, ...args.slice(idx))
+  }
+
+  const m4Rt = {
+    ctx,
+    config: options,
+    home: join(getDshHome(), 'omnimux', 'bots'),
+    get state() { return state },
+    teamTools: [],
+    load: async () => {},
+    hasLoaded: () => true,
+    save: async () => serialize(() => commitDirect(structuredClone(state))),
+    updateMemoryPrefs: async (patch = {}) => serialize(async () => {
+      const draft = structuredClone(state)
+      draft.prefs = {
+        ...(draft.prefs ?? {}),
+        ...(patch.autoRecall !== undefined ? { memoryAutoRecall: patch.autoRecall !== false } : {}),
+        ...(patch.limits !== undefined ? { memoryLimits: { ...(draft.prefs?.memoryLimits ?? {}), ...patch.limits } } : {}),
+      }
+      await commitDirect(draft)
+    }),
+    readOnly: () => (scheduler?.isReadOnly?.() === true ? 'Another window owns the Bot workspace lock.' : undefined),
+    warn: formatWarn,
+    botOf: botId => state.bots?.[botId],
+    roomOf: roomId => state.rooms?.[roomId],
+    isMain: botId => roster.isMain(botId),
+    isPrivate: botId => state.bots?.[botId]?.private === true,
+    findBot: ref => resolveBotByRef(ref),
+    selfOf: sessionId => owned.get(sessionId)?.bot?.id,
+    isBlockedSession: sessionId => owned.get(sessionId)?.blocked === true,
+    isBotSession: sessionId => {
+      const owner = owned.get(sessionId)
+      return Boolean(owner && !owner.blocked)
+    },
+    chatOf: botId => state.bots?.[botId]?.sessionId,
+    sessionOfRoom: room => room?.sessionId,
+    groupSessionsOf: botId => Object.values(state.rooms ?? {}).map(r => r?.sessions?.[botId]).filter(Boolean),
+    workDirOf: ({ botId, roomId } = {}) => {
+      if (roomId) {
+        const room = state.rooms?.[roomId]
+        if (room?.workDir) return room.workDir
+      }
+      const bot = state.bots?.[botId]
+      if (!bot) return undefined
+      return bot.workspaceId ? (ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path ?? bot.workDir) : bot.workDir
+    },
+    createSession: async (title, { dir, bot } = {}) => {
+      const res = await provisionSession(ctx, {
+        name: title,
+        workDir: dir,
+        model: bot?.model,
+        effort: bot?.effort,
+        permission: bot?.permission,
+      })
+      return typeof res === 'string' ? res : res?.sessionId
+    },
+    resolveAgent: async (sid) => {
+      const resolved = await ctx.sessionController?.resolveAgent?.(sid)
+      return resolved?.agent ?? resolved
+    },
+    desiredModel: async bot => bot?.model ?? bot?.appliedModel,
+    defaultModel: async () => (await runtimeConfig?.listSelectableModels?.({ fresh: false }))?.[0]?.ref,
+    llmBridge: () => ctx.get?.('omnimuxBotLlmBridge'),
+    existingCoordDb: () => scheduler?.coordDb,
+    emitMemoryChanged: payload => emitBotEvent({ type: 'memory-changed', payload }),
+    chatOwners: {
+      get: (sid) => {
+        const o = owned.get(sid)
+        return o && !o.blocked && !o.task && !o.groupMember && !o.relay ? o.bot?.id : undefined
+      },
+      keys: () => [...owned].filter(([, o]) => o && !o.blocked && !o.task && !o.groupMember && !o.relay).map(([sid]) => sid),
+    },
+    groupOwners: {
+      get: (sid) => {
+        const o = owned.get(sid)
+        return o?.groupMember && o.room ? { botId: o.bot?.id, roomId: o.room.id } : undefined
+      },
+      keys: () => [...owned].filter(([, o]) => o?.groupMember && o.room).map(([sid]) => sid),
+    },
+    roomOwners: {
+      has: sid => Boolean(owned.get(sid)?.relay),
+      keys: () => [...owned].filter(([, o]) => o?.relay).map(([sid]) => sid),
+    },
+    taskOwners: {
+      get: (sid) => {
+        const o = owned.get(sid)
+        return o?.task ? { botId: o.bot?.id, taskId: o.task.id, ...(o.task.roomId ? { roomId: o.task.roomId } : {}) } : undefined
+      },
+      keys: () => [...owned].filter(([, o]) => o?.task).map(([sid]) => sid),
+      [Symbol.iterator]: () => [...owned]
+        .filter(([, o]) => o?.task)
+        .map(([sid, o]) => [sid, { botId: o.bot?.id, taskId: o.task.id, ...(o.task.roomId ? { roomId: o.task.roomId } : {}) }])
+        .values(),
+    },
+    pastOwners: {
+      get: (sid) => {
+        const o = owned.get(sid)
+        return o?.blocked ? { botId: o.bot?.id, ...(o.room ? { roomId: o.room.id } : {}) } : undefined
+      },
+    },
+    groupLinesAfter: async (roomId, since) => ledger?.after?.(`group-${roomId}`, since) ?? [],
+    backfillGroupLog: async () => {},
+    roomActive: roomId => groups?.hasActiveRoomTurns?.(roomId) === true || groups?.hasActiveRoomCalls?.(roomId) === true,
+  }
+
+  contextRuntime = createContextRuntime(ctx, {
+    getState: () => state,
+    commitState: commitDirect,
+    withStateLock: serialize,
+    ownerOf: sid => owned.get(sid),
+    botOf: botId => state.bots?.[botId],
+    desiredModel: async bot => bot?.model ?? bot?.appliedModel,
+    sessionTokens: session => parts?.sessionTokens?.(session),
+    isReadOnly: () => scheduler?.isReadOnly?.() === true,
+    checkRatio: options?.checkRatio,
+    checkTokens: options?.checkTokens,
+    warn: formatWarn,
+  })
+  m4Rt.contextRuntime = contextRuntime
+  parts = installParts(m4Rt)
+  chatIndex = createChatIndexService(ctx, {
+    dshHome: getDshHome(),
+    getState: () => state,
+    botOf: botId => state.bots?.[botId],
+    roomOf: roomId => state.rooms?.[roomId],
+    isBotSession: sid => m4Rt.isBotSession(sid),
+    isRetiring: sid => parts?.isSwitchingPart?.(sid) === true,
+    partsOf: (botId, roomId) => parts.partsOf(botId, roomId),
+    partsOfThread: (botId, sid) => parts.partsOfThread(botId, sid),
+    partLines: (sid, signal, opts) => parts.partLines(sid, signal, opts),
+    clock: parts.clock,
+    warn: (msg, err) => ctx.logger?.warn?.(msg, err),
+  })
+  m4Rt.eventsBackwards = (sid, signal, pages, scan) => chatIndex.eventsBackwards(sid, signal, pages, scan)
+  m4Rt.forgetChatIndexSession = sid => chatIndex.forgetChatIndexSession(sid)
+  memory = installMemory(m4Rt)
 
   const offWorkSettled = scheduler.addWorkSettledListener((settled) => {
     const roomId = settled?.roomId ?? settled?.work?.roomId
@@ -898,6 +1056,21 @@ async function mountRuntime(ctx, domain, options = {}) {
           }),
         }
       }
+      if (cleanSubpath === 'memory') {
+        return memory.memoryView({
+          botId: query.botId,
+          roomId: query.roomId,
+          summarize: query.summarize === '1' || query.summarize === 'true',
+          regenerate: query.regenerate === '1' || query.regenerate === 'true',
+        })
+      }
+      if (cleanSubpath === 'memory/history') {
+        return memory.memoryHistory({
+          botId: query.botId,
+          roomId: query.roomId,
+          before: query.before,
+        })
+      }
       return undefined
     }
 
@@ -1029,6 +1202,17 @@ async function mountRuntime(ctx, domain, options = {}) {
     if (groupGoalMatch && method === 'POST') {
       return groupGoals.applyGoalAction(decodePathParam(groupGoalMatch[1]), body, { actor: body?.actor ?? 'user' })
     }
+    if (method === 'POST' && cleanSubpath === 'memory/ask') return memory.memoryAsk(body ?? {})
+    if (method === 'POST' && cleanSubpath === 'memory/add') return memory.memoryAdd(body ?? {})
+    if (method === 'POST' && cleanSubpath === 'memory/edit') return memory.memoryEdit(body ?? {})
+    if (method === 'POST' && cleanSubpath === 'memory/forget') return memory.memoryForget(body ?? {})
+    if (method === 'POST' && cleanSubpath === 'memory/pin') return memory.memoryPin(body ?? {})
+    if (method === 'POST' && cleanSubpath === 'memory/layer') return memory.memoryLayer(body ?? {})
+    if (method === 'POST' && cleanSubpath === 'memory/move') return memory.memoryMove(body ?? {})
+    if (method === 'POST' && cleanSubpath === 'memory/restore') return memory.memoryRestore(body ?? {})
+    if (method === 'POST' && cleanSubpath === 'memory/tidy-undo') return memory.memoryTidyUndo(body ?? {})
+    if (method === 'POST' && cleanSubpath === 'memory/tidy') return memory.memoryTidyRun(body ?? {})
+    if (method === 'POST' && cleanSubpath === 'memory/config') return memory.setMemoryConfig(body ?? {})
     return undefined
   }
 
@@ -1078,6 +1262,8 @@ async function mountRuntime(ctx, domain, options = {}) {
   })
   await groups.adoptRoomWorks()
   await roomReports.settleRoomReports(undefined, { startup: true })
+  await memory.recoverMemory?.().then(() => memory.pruneMemorySnapshots?.()).catch(() => {})
+  await parts.heldBack?.().catch(() => {})
 
   return {
     snapshot,
@@ -1092,6 +1278,10 @@ async function mountRuntime(ctx, domain, options = {}) {
     groupGoals,
     roomReports,
     ledger,
+    chatIndex,
+    contextRuntime,
+    parts,
+    memory,
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
@@ -1104,6 +1294,10 @@ async function mountRuntime(ctx, domain, options = {}) {
         offWorkSettled()
         scopes.close()
         teamTools.close()
+        await memory.flush?.()
+        memory.close()
+        parts.close()
+        await chatIndex.close()
         readOwnChat.close()
         groups.close()
         groupGoals.close()

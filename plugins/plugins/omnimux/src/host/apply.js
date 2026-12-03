@@ -338,6 +338,11 @@ export function apply(ctx, config = {}) {
           hubEvents.emit({ type: 'omnimux:bots-room-event', payload: event.payload })
         } else if (event?.type === 'approval') {
           hubEvents.emit({ type: 'omnimux:bots-approval', payload: event.payload })
+        } else if (event?.type === 'memory-changed') {
+          hubEvents.emit({
+            type: 'omnimux:bots-memory-changed',
+            ...(event?.payload !== undefined ? { payload: event.payload } : {}),
+          })
         } else {
           hubEvents.emit({
             type: 'omnimux:bots-changed',

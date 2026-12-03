@@ -186,3 +186,15 @@
   - 原断言：`assert.equal(defs.length, 15)`（M1+M2 阶段 15 个工具与 `dsh.manifest.json` 1:1 对齐）。
   - 变更理由：M3 交付 9 个群聊与跨回合检索工具（总计 24 个 `omnimux_bot_*` 工具并全部登记至 `dsh.manifest.json`），原测试同处校验 `assert.deepEqual(regNames, manifestNames)` 必须随清单同步扩展至 24 个工具。
   - 新期望证据：更名为 `all 24 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`，断言 `defs.length === 24`、`regNames` 与 `manifestNames` 精确相等，并保留全部 2000 字符上限、`< 0.8` Dice 相似度与零中点 `·` 校验。
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 24 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`
+  - 原断言：`assert.equal(defs.length, 24)`（M3 阶段 24 个工具与 `dsh.manifest.json` 1:1 对齐）。
+  - 变更理由：M4 SM2 交付 3 个长期记忆工具（`omnimux_bot_remember`、`omnimux_bot_forget`、`omnimux_bot_recall`，总计 27 个 `omnimux_bot_*` 工具并全部登记至 `dsh.manifest.json` 与 `plugin-agent-tools-inventory.md` §3.17），`assert.deepEqual(regNames, manifestNames)` 随清单扩展至 27 个工具。
+  - 新期望证据：更名为 `all 27 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`，断言 `defs.length === 27`、`regNames` 与 `manifestNames` 精确相等，并保留全部 2000 字符上限、`< 0.8` Dice 相似度与零中点 `·` 校验。
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 24 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, and Main Bot`
+  - 原断言：用例标题声明 `24`，仅校验已有 24 工具在 Project / Member / Group Member / Group Admin / Main Bot 间的 `when` 门控隔离。
+  - 变更理由：M4 SM2 新增 3 个长期记忆工具（总计 27 个 `omnimux_bot_*` 工具），门控用例标题同步更名为 `27` 并增加断言验证 `omnimux_bot_remember`、`omnimux_bot_forget`、`omnimux_bot_recall` 仅对活跃 Bot 会话暴露、项目会话仍返回 `[]`。
+  - 新期望证据：更名为 `all 27 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, and Main Bot`，保留全部既有项目会话 `[]` 与群角色隔离断言，并新增 3 个记忆工具门控断言。
+- `plugins/plugins/omnimux-bots/src/host/bot-tasks.test.js` :: `start_task falls back cleanly when context > 60% or different workdir, and fg-handoff is idempotent`
+  - 原断言：`assert.match(initPrompt, /Recent conversation context:/)`（M2 阶段本地拼接纯文本回退标题）。
+  - 变更理由：M4 SM1 Advisory 2 将 `bot-tasks.js` 的 `summarizeRecentSessionContext` 对齐至 Apache-2.0 `vendor/context-pack.js` 的 `buildFallbackContext`（DSH 块数组格式提取），统一输出 canonical 标题 `[Recent context from your own chat]`，替代旧本地硬编码标题。
+  - 新期望证据：保留 `overThreshold` 强制非分叉新建后台任务、上下文携带（含用户提示与助手回复内容）及 `fg-handoff` 幂等重放等全部行为断言，将标题正则同步更新为 `/\[Recent context from your own chat\]/`。

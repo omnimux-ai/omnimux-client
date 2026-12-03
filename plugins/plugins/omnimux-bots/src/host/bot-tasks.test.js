@@ -281,7 +281,7 @@ test('start_task falls back cleanly when context > 60% or different workdir, and
   assert.equal(task1.forked, false)
   // Fresh session prompt includes bounded recent conversation summary
   const initPrompt = h.prompts.find(p => p.sessionId === task1.sessionId)?.content?.[0]?.text ?? ''
-  assert.match(initPrompt, /Recent conversation context:/)
+  assert.match(initPrompt, /\[Recent context from your own chat\]/)
 
   // Separate workdir also uses fresh non-forked session & forbids overlapping private bot dir
   await assert.rejects(

@@ -14,6 +14,7 @@ import { createGroupTasksService } from './group-tasks.js'
 import { createGroupsService } from './groups.js'
 import { createHandoffsService } from './handoffs.js'
 import { createBotRuntime } from './index.js'
+import { install as installMemory } from './memory.js'
 import { createReadOwnChatService } from './read-own-chat.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
@@ -270,7 +271,7 @@ test('5 M1 tools enforce when gating, execute double-checks, approval requests, 
   assert.equal(helperBot.workDir, customMain.workDir)
 })
 
-test('all 24 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
+test('all 27 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-all-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
   const dshHome = join(rootDir, 'dsh')
@@ -349,7 +350,35 @@ test('all 24 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
     ownerOf: () => undefined,
     botOf: () => undefined,
   })
+  const memory = installMemory({
+    ctx,
+    config: { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false },
+    home: dshHome,
+    state: INITIAL_STATE,
+    readOnly: () => undefined,
+    load: async () => {},
+    warn() {},
+    botOf: () => undefined,
+    roomOf: () => undefined,
+    isMain: () => false,
+    isPrivate: () => false,
+    findBot: () => undefined,
+    selfOf: () => undefined,
+    chatOf: () => undefined,
+    groupSessionsOf: () => [],
+    chatOwners: new Map(),
+    groupOwners: new Map(),
+    roomOwners: new Map(),
+    taskOwners: new Map(),
+    pastOwners: new Map(),
+    eventsBackwards: async function* () {},
+    historyEntry: () => undefined,
+    partsOfThread: () => [],
+    clock: () => '',
+    groupLinesAfter: async () => [],
+  })
   t.after(() => {
+    memory.close()
     readOwnChat.close()
     groupGoals.close()
     groupTasks.close()
@@ -361,7 +390,7 @@ test('all 24 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   })
 
   const defs = registered.map(r => r.def)
-  assert.equal(defs.length, 24)
+  assert.equal(defs.length, 27)
   const manifestPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dsh.manifest.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   const manifestNames = manifest.capabilities.tools.map(entry => entry.name).sort()
@@ -382,7 +411,7 @@ test('all 24 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   assert.deepEqual(findDuplicatePairs(annotated), [])
 })
 
-test('all 24 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, and Main Bot', async t => {
+test('all 27 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, and Main Bot', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-when-'))
   t.after(() => rmSync(rootDir, { recursive: true, force: true }))
   const dshHome = join(rootDir, 'dsh')
@@ -492,10 +521,13 @@ test('all 24 omnimux_bot_* tools enforce exact when-gating across Project, Membe
   // 1. Project session sees ZERO omnimux_bot_* tools
   assert.deepEqual(await toolNamesFor(projectAgent), [])
 
-  // 2. Non-Main Bot foreground (0 groups) sees NO group_* tools
+  // 2. Non-Main Bot foreground (0 groups) sees NO group_* tools, sees memory tools
   const alphaToolsBefore = await toolNamesFor(alphaFg)
   assert.equal(alphaToolsBefore.some(n => n.startsWith('omnimux_bot_group_')), false)
   assert.ok(alphaToolsBefore.includes('omnimux_bot_read_own_chat'))
+  assert.ok(alphaToolsBefore.includes('omnimux_bot_remember'))
+  assert.ok(alphaToolsBefore.includes('omnimux_bot_forget'))
+  assert.ok(alphaToolsBefore.includes('omnimux_bot_recall'))
 
   // 3. Main Bot foreground (0 groups) sees ONLY omnimux_bot_group_create among group_* tools
   const mainToolsBefore = await toolNamesFor(mainAgent)
