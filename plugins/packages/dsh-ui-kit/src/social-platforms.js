@@ -11,10 +11,28 @@ export const CANONICAL_PLATFORMS = Object.freeze([
   'facebook',
 ])
 
+export const EXTENDED_SOCIAL_PLATFORMS = Object.freeze([
+  'tiktok',
+  'x',
+  'youtube',
+  'instagram',
+  'facebook',
+  'douyin',
+  'xhs',
+  'kuaishou',
+  'wechat-channels',
+  'bilibili',
+])
+
 const PLATFORM_ALIASES = Object.freeze({
   twitter: 'x',
   wechat_channels: 'wechat-channels',
   wechat_video: 'wechat-channels',
+  shipinhao: 'wechat-channels',
+  channels: 'wechat-channels',
+  xiaohongshu: 'xhs',
+  rednote: 'xhs',
+  bili: 'bilibili',
 })
 
 const NEUTRAL_COLOR = 'var(--dsw-alias-label-secondary)'
@@ -33,6 +51,11 @@ export const PLATFORM_BRAND_META = Object.freeze({
   youtube: Object.freeze({ id: 'youtube', label: 'YouTube', color: '#FF0000', tone: 'accent' }), // exempt-ui03 官方品牌色
   x: Object.freeze({ id: 'x', label: 'X', color: '#2C2C2A', tone: 'solid' }), // exempt-ui03 官方品牌色
   facebook: Object.freeze({ id: 'facebook', label: 'Facebook', color: '#1877F2', tone: 'accent' }), // exempt-ui03 官方品牌色
+  douyin: Object.freeze({ id: 'douyin', label: '抖音', color: '#161823', tone: 'solid' }), // exempt-ui03 官方品牌色
+  xhs: Object.freeze({ id: 'xhs', label: '小红书', color: '#FF2442', tone: 'accent' }), // exempt-ui03 官方品牌色
+  kuaishou: Object.freeze({ id: 'kuaishou', label: '快手', color: '#FF4906', tone: 'accent' }), // exempt-ui03 官方品牌色
+  'wechat-channels': Object.freeze({ id: 'wechat-channels', label: '视频号', color: '#FA9D3B', tone: 'accent' }), // exempt-ui03 官方品牌色
+  bilibili: Object.freeze({ id: 'bilibili', label: '哔哩哔哩', color: '#00A1D6', tone: 'accent' }), // exempt-ui03 官方品牌色
 })
 
 /**

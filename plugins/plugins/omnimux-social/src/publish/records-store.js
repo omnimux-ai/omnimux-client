@@ -1,10 +1,12 @@
+import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { randomUUID } from 'node:crypto'
-import { PUBLISH_STATUSES, SUPPORTED_PLATFORMS } from '../constants.js'
+import { PUBLISH_STATUSES, PUBLISH_VISIBILITIES, SUPPORTED_PLATFORMS } from '../constants.js'
 import { SocialError } from '../errors.js'
 import { readJsonFile, writeJsonFileAtomic } from '../storage/json-file.js'
 
 const STATUS_SET = new Set(PUBLISH_STATUSES)
 const PLATFORM_SET = new Set(SUPPORTED_PLATFORMS)
+const VISIBILITY_SET = new Set(PUBLISH_VISIBILITIES)
 
 function summarizeRecordStatus(tasks = []) {
   if (!Array.isArray(tasks) || tasks.length === 0) return 'draft'
@@ -40,11 +42,12 @@ export function createPublishRecordsStore(opts) {
 
   async function list({ status, platform, accountId } = {}) {
     const all = await readAll()
+    const normalizedPlatform = platform && platform !== 'all' ? normalizePlatformId(platform) : platform
     return all.filter((rec) => {
       if (status && status !== 'all' && rec.status !== status && !rec.tasks?.some((t) => t.status === status)) {
         return false
       }
-      if (platform && platform !== 'all' && rec.platform !== platform) return false
+      if (normalizedPlatform && normalizedPlatform !== 'all' && rec.platform !== normalizedPlatform) return false
       if (accountId && !rec.tasks?.some((t) => t.accountId === accountId)) return false
       return true
     })
@@ -57,9 +60,13 @@ export function createPublishRecordsStore(opts) {
   }
 
   async function create(input = {}) {
-    const platform = String(input.platform || '').trim().toLowerCase()
+    const platform = normalizePlatformId(input.platform || '')
     if (!PLATFORM_SET.has(platform)) {
-      throw new SocialError('platform-unsupported', `Unsupported platform "${platform}"`)
+      throw new SocialError('platform-unsupported', `Unsupported platform "${input.platform}"`)
+    }
+    const visibility = input.visibility === undefined ? 'public' : String(input.visibility).trim().toLowerCase()
+    if (!VISIBILITY_SET.has(visibility)) {
+      throw new SocialError('invalid-input', `Unsupported visibility "${input.visibility}". Allowed: ${PUBLISH_VISIBILITIES.join(', ')}`)
     }
     const title = String(input.title || '').trim()
     const caption = String(input.caption || '').trim()
@@ -98,6 +105,9 @@ export function createPublishRecordsStore(opts) {
       caption,
       tags: Array.isArray(input.tags) ? input.tags.map((tag) => String(tag).trim()).filter(Boolean) : [],
       platform,
+      visibility,
+      headless: input.headless !== false,
+      autoClose: input.autoClose !== false,
       mode: input.mode || (Array.isArray(input.media) && input.media.some((m) => m.kind === 'video') ? 'video' : Array.isArray(input.media) && input.media.length > 0 ? 'image' : 'text'),
       media: Array.isArray(input.media) ? input.media : [],
       status: 'draft',

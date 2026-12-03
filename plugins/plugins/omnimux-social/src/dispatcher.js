@@ -20,7 +20,7 @@ function requireConfirm(confirm, actionLabel) {
  * and `ctx.tools` (`social_*` tools).
  */
 export function createSocialDispatcher(deps) {
-  const { driver, accountsStore, teamClient, configStore, riskController, publishOrchestrator, logger } = deps
+  const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, logger } = deps
 
   async function safeLoadDriverContext() {
     const [{ profiles }, { proxies }] = await Promise.all([
@@ -162,7 +162,7 @@ export function createSocialDispatcher(deps) {
         if (!acc.profileId) {
           throw new SocialError('invalid-input', '该账号尚未绑定独立指纹容器，请先绑定后再打开窗口')
         }
-        const launchRes = await driver.launchProfile({ id: acc.profileId, cdp: Boolean(params.cdp) })
+        const launchRes = await driver.launchProfile({ id: acc.profileId, cdp: params.cdp !== false })
         await accountsStore.update(acc.id, { lastUsedAt: new Date().toISOString() }, { caller: 'ui' }).catch((err) => {
           logger?.warn?.('omnimux-social: lastUsedAt update warning', { error: err?.message })
         })
@@ -186,6 +186,26 @@ export function createSocialDispatcher(deps) {
         )
         const [enriched] = await enrichAccounts([updated])
         return { ok: true, probe, account: enriched }
+      }
+      case 'start_login': {
+        if (!loginFlow) throw new SocialError('runtime-unavailable', 'Interactive login flow manager is not configured')
+        return loginFlow.startLogin(params, { caller })
+      }
+      case 'login_status': {
+        if (!loginFlow) throw new SocialError('runtime-unavailable', 'Interactive login flow manager is not configured')
+        if (params.sessionId) {
+          const session = loginFlow.getSession(params.sessionId)
+          if (session.account) {
+            const [enriched] = await enrichAccounts([session.account])
+            return { ok: true, session: { ...session, account: enriched } }
+          }
+          return { ok: true, session }
+        }
+        return { ok: true, sessions: loginFlow.listSessions() }
+      }
+      case 'cancel_login': {
+        if (!loginFlow) throw new SocialError('runtime-unavailable', 'Interactive login flow manager is not configured')
+        return loginFlow.cancelSession(params.sessionId)
       }
       case 'archive': {
         const updated = await accountsStore.update(params.accountId || params.id, { status: 'archived' }, { caller })
@@ -290,7 +310,7 @@ export function createSocialDispatcher(deps) {
       case 'batch_profiles':
         return driver.batchCreateProfiles(params)
       case 'launch_profile':
-        return driver.launchProfile({ id: params.profileId || params.id, cdp: Boolean(params.cdp) })
+        return driver.launchProfile({ id: params.profileId || params.id, cdp: params.cdp !== false })
       case 'stop_profile':
         return driver.stopProfile({ id: params.profileId || params.id })
       case 'clone':
@@ -490,6 +510,17 @@ export function createSocialDispatcher(deps) {
           recordId: params.recordId,
           taskId: params.taskId,
           confirm: params.confirm,
+          autoClose: params.autoClose,
+          headless: params.headless,
+          caller,
+        })
+        return { ok: true, record }
+      }
+      case 'publish_now': {
+        const guard = requireConfirm(params.confirm, 'publish_now')
+        if (guard) return guard
+        const record = await publishOrchestrator.publishNow({
+          ...params,
           caller,
         })
         return { ok: true, record }

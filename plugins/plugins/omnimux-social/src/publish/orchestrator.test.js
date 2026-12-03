@@ -246,4 +246,65 @@ describe('PublishOrchestrator, MediaStore, and TikTokAdapter safety gates', () =
     assert.equal(resPost.tasks[0].status, 'uncertain')
     assert.equal(isRetryableTask(resPost.tasks[0]), false)
   })
+
+  it('executes single-call publishNow in headless background mode, enforces confirm & uncertain lock, and auto-closes container only when not awaiting human auth', async () => {
+    const launchedBackground = []
+    const stoppedProfiles = []
+    const fx = await makeFixture({
+      driverOverrides: {
+        openUrl: async ({ profileId, url, background }) => {
+          launchedBackground.push({ profileId, url, background })
+          return { ok: true, profileId, url }
+        },
+        stopProfile: async ({ id }) => {
+          stoppedProfiles.push(id)
+          return { ok: true }
+        },
+      },
+    })
+    const acc = await fx.accountsStore.create({ platform: 'tiktok', handle: '@tiktok_demo', profileId: 'prof_tt', proxyId: 'px_us' })
+
+    // 1. confirm !== true rejected cleanly
+    await assert.rejects(
+      () => fx.orchestrator.publishNow({ platform: 'tiktok', title: 'Headless', accountIds: [acc.id], confirm: false, caller: 'ui' }),
+      (err) => err instanceof SocialError && err.code === 'confirmation-required',
+    )
+
+    // 2. Full one-shot headless background flow succeeds & auto-closes browser
+    const done = await fx.orchestrator.publishNow({
+      platform: 'tiktok',
+      title: 'Headless Test',
+      caption: 'Live test #omnimux',
+      visibility: 'private',
+      headless: true,
+      autoClose: true,
+      accountIds: [acc.id],
+      confirm: true,
+      caller: 'ui',
+    })
+    assert.equal(done.status, 'published')
+    assert.equal(done.visibility, 'private')
+    assert.equal(done.headless, true)
+    assert.ok(launchedBackground.every((call) => call.background === true))
+    assert.deepEqual(stoppedProfiles, ['prof_tt'])
+
+    // 3. When CAPTCHA/login gate triggers during preflight, stopProfile MUST NOT auto-close (keeps window for human auth)
+    const stoppedAuth = []
+    const authFx = await makeFixture({
+      driverOverrides: {
+        readPage: async () => ({ url: 'https://www.tiktok.com/verify', title: 'Captcha', text: 'Verify you are human' }),
+        stopProfile: async ({ id }) => { stoppedAuth.push(id); return { ok: true } },
+      },
+    })
+    const authAcc = await authFx.accountsStore.create({ platform: 'tiktok', handle: '@auth_tt', profileId: 'prof_tt', proxyId: 'px_us' })
+    const authRes = await authFx.orchestrator.publishNow({
+      platform: 'tiktok',
+      title: 'Auth Halt',
+      accountIds: [authAcc.id],
+      confirm: true,
+      caller: 'ui',
+    })
+    assert.equal(authRes.status, 'needs_human_auth')
+    assert.equal(stoppedAuth.length, 0)
+  })
 })

@@ -181,4 +181,92 @@ describe('SocialDispatcher contract, HTTP parity, security & redaction guards', 
     const clearNoConfirm = await dispatcher.manageRisk({ action: 'clear_lock', exitKey: 'ip:198.51.100.77' }, { caller: 'agent' })
     assert.equal(clearNoConfirm.error, 'confirmation-required')
   })
+
+  it('supports loginFlow actions, publish_now confirmation guard, HTTP route parity, and 10-platform aliases', async () => {
+    const dir = await makeDir()
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    const configStore = createConfigStore({ configFile: join(dir, 'config.json') })
+    const loginCalls = []
+    const publishCalls = []
+
+    const loginFlow = {
+      startLogin: async (params) => {
+        loginCalls.push(params)
+        return { ok: true, session: { id: 'login_1', platform: params.platform, status: 'waiting', profileId: 'p1' } }
+      },
+      getSession: (id) => ({ id, platform: 'xhs', status: 'completed', account: { id: 'acc1', platform: 'xhs', handle: '@red' } }),
+      listSessions: () => [{ id: 'login_1', platform: 'xhs', status: 'waiting' }],
+      cancelSession: async (id) => ({ ok: true, session: { id, status: 'cancelled' } }),
+    }
+    const publishOrchestrator = {
+      listRecords: async () => [],
+      getSummaryFromRecords: () => ({ recordsTotal: 0, awaitingConfirm: 0, uncertain: 0, needsHumanAuth: 0, published: 0 }),
+      publishNow: async (params) => {
+        publishCalls.push(params)
+        return { id: 'pub_now_1', platform: params.platform, status: 'published', visibility: params.visibility || 'public', headless: params.headless !== false, tasks: [] }
+      },
+    }
+    const driver = {
+      getRuntimeStatus: async () => ({}),
+      listProfiles: async () => ({ profiles: [{ id: 'p1', name: 'P1', proxy_id: 'px1' }], trash: [], groups: [] }),
+      listProxies: async () => ({ proxies: [{ id: 'px1', host: '1.1.1.1', port: 8080, last_ip: '198.51.100.1' }] }),
+    }
+
+    const dispatcher = createSocialDispatcher({
+      driver,
+      accountsStore,
+      loginFlow,
+      teamClient: { getStatus: async () => ({ signedIn: false }) },
+      configStore,
+      publishOrchestrator,
+    })
+
+    // Platform alias normalization works transparently across store
+    const xhsAcc = await accountsStore.create({ platform: 'xiaohongshu', handle: '@red', profileId: 'p1', proxyId: 'px1' })
+    const wcAcc = await accountsStore.create({ platform: 'shipinhao', handle: '@wx_vid', profileId: 'p1', proxyId: 'px1' })
+    assert.equal(xhsAcc.platform, 'xhs')
+    assert.equal(wcAcc.platform, 'wechat-channels')
+
+    // Dispatcher loginFlow & publish_now + HTTP routes parity
+    const http = createHttpHandler(dispatcher)
+    const loginHttp = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/accounts/login/start',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      body: { platform: 'tiktok', forceReauth: true },
+    })
+    assert.equal(loginHttp.status, 200)
+    assert.equal(loginHttp.body.session.id, 'login_1')
+    assert.equal(loginCalls[0].forceReauth, true)
+
+    const loginStatusHttp = await http.dispatch({
+      method: 'GET',
+      url: '/omnimux/social/accounts/login/login_1',
+    })
+    assert.equal(loginStatusHttp.status, 200)
+    assert.equal(loginStatusHttp.body.session.status, 'completed')
+
+    const pubNoConfirm = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/publish/now',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      body: { platform: 'tiktok', title: 'Missing confirm' },
+    })
+    assert.equal(pubNoConfirm.status, 400)
+    assert.equal(pubNoConfirm.body.error, 'confirmation-required')
+
+    const pubConfirmed = await http.dispatch({
+      method: 'POST',
+      url: '/omnimux/social/publish/now',
+      host: '127.0.0.1:45120',
+      origin: 'http://127.0.0.1:45120',
+      body: { platform: 'tiktok', title: 'Go Headless', visibility: 'private', headless: true, confirm: true },
+    })
+    assert.equal(pubConfirmed.status, 200)
+    assert.equal(pubConfirmed.body.record.status, 'published')
+    assert.equal(publishCalls[0].visibility, 'private')
+    assert.equal(publishCalls[0].headless, true)
+  })
 })

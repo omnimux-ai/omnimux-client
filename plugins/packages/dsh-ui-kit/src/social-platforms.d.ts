@@ -1,4 +1,16 @@
 export declare const CANONICAL_PLATFORMS: readonly ['tiktok', 'instagram', 'youtube', 'x', 'facebook'];
+export declare const EXTENDED_SOCIAL_PLATFORMS: readonly [
+  'tiktok',
+  'x',
+  'youtube',
+  'instagram',
+  'facebook',
+  'douyin',
+  'xhs',
+  'kuaishou',
+  'wechat-channels',
+  'bilibili',
+];
 
 export type PlatformTone = 'solid' | 'accent';
 

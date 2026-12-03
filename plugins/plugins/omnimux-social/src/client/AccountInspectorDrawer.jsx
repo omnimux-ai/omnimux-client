@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Badge, Button, ConfirmModal, Drawer, DropdownSelect } from 'dsh-ui-kit'
 import { api } from './api.js'
 import { PlatformGlyph, resolvePlatformInfo } from './platforms.js'
+import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
 
 function consistencyVariant(level) {
   if (level === 'pass') return 'success'
@@ -26,6 +27,18 @@ export function AccountInspectorDrawer({
 }) {
   const [busy, setBusy] = useState(false)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+  const loginWatcher = useLoginSession({
+    onCompleted: () => {
+      void onChanged?.()
+    },
+    onError: (msg) => {
+      onNotify?.(msg, true)
+    },
+  })
+
+  useEffect(() => {
+    loginWatcher.reset()
+  }, [account?.id])
 
   if (!account) return null
 
@@ -170,7 +183,42 @@ export function AccountInspectorDrawer({
             >
               {t('probeLogin')}
             </Button>
+            {loginWatcher.active ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void loginWatcher.cancel()}
+              >
+                {t('cancelLogin')}
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                loading={loginWatcher.starting}
+                disabled={busy}
+                onClick={() =>
+                  void loginWatcher.start({
+                    accountId: account.id,
+                    forceReauth: true,
+                    autoClose: true,
+                  })
+                }
+              >
+                {t('reloginClearCookies')}
+              </Button>
+            )}
           </div>
+          {loginWatcher.session && (
+            <div className="omnimux-social-list-row">
+              <span className="omnimux-social-subline">
+                {loginWatcher.session.account?.handle || account.handle}
+              </span>
+              <Badge variant={loginBadgeVariant(loginWatcher.session.status)}>
+                {t(LOGIN_STATUS_KEYS[loginWatcher.session.status] || 'loginStateWaiting')}
+              </Badge>
+            </div>
+          )}
         </div>
 
         <div className="omnimux-social-drawer-section">

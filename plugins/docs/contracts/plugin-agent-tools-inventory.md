@@ -451,19 +451,19 @@ superseded_by: null
 
 ### 3.20 `omnimux-social`（社媒运营工作台）
 
-- **功能域**：多平台社媒账号矩阵、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段浏览器安全发布（`PublishOrchestrator`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
+- **功能域**：10 平台社媒账号矩阵（TikTok / X / YouTube / Instagram / Facebook / 抖音 / 小红书 / 快手 / 微信视频号 / B 站）、交互式浏览器登录自动导入与自动关窗、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段/后台一键 CDP 安全发布（`PublishOrchestrator`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
 - **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。
-- **状态**：Stage 2 已实装 8 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
+- **状态**：已实装 8 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 查询社媒账号实体、绑定容器、代理出口与一致性评级 | 账号矩阵列表 / `GET /omnimux/social/accounts` | `social_accounts_list` | L2 | `Implemented` | 否 |
-| 新建或更新账号、绑定容器、启停浏览窗、只读登录探测或归档/删除 | 账号弹窗与详情抽屉 / `POST\|PATCH\|DELETE /omnimux/social/accounts` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
+| 查询 10 平台社媒账号实体、绑定容器、代理出口与一致性评级 | 账号矩阵列表 / `GET /omnimux/social/accounts` | `social_accounts_list` | L2 | `Implemented` | 否 |
+| 新建/更新 10 平台账号、绑定容器、交互登录自动导入/强制重登并自动关窗（`start_login`/`login_status`/`cancel_login`）、启停浏览窗或归档删除 | 账号弹窗、详情抽屉 / `{GET,POST,PATCH,DELETE} /omnimux/social/accounts*` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
 | 静态校验账号与代理出口的时区、语言一致性和同平台共享出口密度 | 矩阵预检与详情抽屉 / `POST /omnimux/social/accounts/consistency` | `social_consistency_check` | L2 | `Implemented` | 否 |
 | 查询浏览器驱动兼容态、Sidecar、Chromium Core、Widevine、MCP 与账号/团队总览 | 运行环境总览 / `GET /omnimux/social/overview` | `social_runtime_status` | L2 | `Implemented` | 否 |
 | 启停 Sidecar、安装组件、管理指纹容器、代理测活/换 IP、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
 | 查询 Team Server 项目成员与审计日志、分布式锁启停、本地上传与断开 | 团队同步面板 / `POST /omnimux/social/team/sync` | `social_team_sync` | L1 | `Implemented` | 条件 (`action=disconnect` 需 `confirm: true`) |
-| 创建发布草稿、按 SHA-256 暂存媒体、执行预检/注入/单点确认发布与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*` | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
+| 创建 10 平台发布草稿（含 `visibility` / `headless` / `autoClose`）、按 SHA-256 暂存媒体、执行四阶段或后台一键 `publish_now`、重试与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*` | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`publish_now`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
 | 查询跨号风控配额与 900s 出口熔断器、设置非受限非冷却阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 条件 (`action=clear_lock` 需 `confirm: true`) |
 | 切换账号 `agent_usable` Owner 授权开关、自定义二进制路径与审计级风控强制覆盖 `manualOverride` | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` / `POST /omnimux/social/risk/override` | — | UI-Only | `UI-Only` | 强制 (`manualOverride` 需 Owner UI + `confirm: true` + 审计原因) |
 

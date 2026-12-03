@@ -12,6 +12,7 @@ import React, { act } from 'react'
 import { apply, SOCIAL_TOOL_NAMES } from '../index.js'
 import { createHttpHandler } from '../http-routes.js'
 import { EXPLORE_ITEM_ID, SOCIAL_TAB_ID } from './nav-constants.js'
+import { SOCIAL_PLATFORMS } from './platforms.js'
 import { STYLES } from './styles.js'
 import { en, zh } from './locales.js'
 
@@ -353,6 +354,31 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
       const pubToolbarText = host.querySelector('[role="toolbar"]')?.textContent || ''
       assert.ok(pubToolbarText.includes('全部'))
 
+      // Open Create Draft modal and verify visibility selector, headless toggle, and one-shot background publish CTA
+      const newDraftBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.pubAddDraft))
+      await act(async () => { newDraftBtn?.click() })
+      await flushUi()
+      assert.ok(document.body.textContent.includes(zh.pubFieldVisibility))
+      assert.ok(document.body.textContent.includes(zh.pubHeadlessOn))
+      assert.ok(document.body.textContent.includes(zh.pubNowBtn))
+      const cancelDraftBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === zh.cancel)
+      await act(async () => { cancelDraftBtn?.click() })
+      await flushUi()
+
+      // Open Add Account modal and verify Sign-In Import default mode + Cancel
+      const accountsTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes(zh.tabAccounts))
+      await act(async () => { accountsTab?.click() })
+      await flushUi()
+      const addAccBtn = [...host.querySelectorAll('button')].find((b) => b.textContent.includes(zh.addAccount))
+      await act(async () => { addAccBtn?.click() })
+      await flushUi()
+      assert.ok(document.body.textContent.includes(zh.tabLoginImport))
+      assert.ok(document.body.textContent.includes(zh.tabManualCreate))
+      assert.ok(document.body.textContent.includes(zh.startLogin))
+      const cancelAddBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === zh.cancel)
+      await act(async () => { cancelAddBtn?.click() })
+      await flushUi()
+
       // Switch to Risk Guard tab and verify 1/3 probe card, active breaker, audit log, & manualOverride reason requirement
       const riskTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent.includes('风控守卫'))
       assert.ok(riskTab)
@@ -392,6 +418,11 @@ describe('Stage 1 end-to-end HTTP + tool parity & real React+DOM UI behaviors', 
   it('satisfies Stage client contract constants, 4-char tab titles, zero middle-dot text, and built bundle output', async () => {
     assert.equal(SOCIAL_TAB_ID, 'omnimux-social:workbench')
     assert.equal(EXPLORE_ITEM_ID, 'social')
+    assert.equal(SOCIAL_PLATFORMS.length, 10)
+    assert.deepEqual(
+      SOCIAL_PLATFORMS.map((p) => p.id),
+      ['tiktok', 'x', 'youtube', 'instagram', 'facebook', 'douyin', 'xhs', 'kuaishou', 'wechat-channels', 'bilibili'],
+    )
     assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
     assert.equal(zh.tabAccounts.length, 4)
     assert.equal(zh.tabPublish.length, 4)

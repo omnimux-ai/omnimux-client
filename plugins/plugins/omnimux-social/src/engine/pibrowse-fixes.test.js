@@ -9,6 +9,7 @@ import { afterEach, describe, it } from 'node:test'
 import { apply } from '../index.js'
 import { httpStatusForError, normalizeCoreLaunchError } from '../errors.js'
 import { createConfigStore } from './config-store.js'
+import { createPiBrowseDriver } from './pibrowse-driver.js'
 import { createTeamClient } from './team-client.js'
 import {
   enrol,
@@ -434,5 +435,63 @@ describe('Stage 1 regression tests for PiBrowse fixes #1, #2, and #3 (v0.5.5 con
     assert.equal(mapped.code, 'core-not-installed')
     assert.equal(httpStatusForError(mapped), 503)
     assert.match(mapped.message, /Chromium|Core|内核/)
+  })
+
+  it('uses page.read IPC instead of pages.list, defaults cdp=true, reuses running profiles, and resolves DevToolsActivePort', async () => {
+    const dir = await makeDir()
+    const profileDir = join(dir, 'data', 'profiles', 'prof_live')
+    await mkdir(profileDir, { recursive: true, mode: 0o700 })
+    await writeFile(join(profileDir, 'DevToolsActivePort'), '9559\n/devtools/browser/port-file-uuid\n')
+
+    const ipcCalls = []
+    let launchCount = 0
+    const driver = createPiBrowseDriver({
+      paths: {
+        dataDir: join(dir, 'data'),
+        cacheDir: join(dir, 'cache'),
+        downloadsDir: join(dir, 'downloads'),
+      },
+      configStore: { load: async () => ({ agentPath: null, corePath: null }) },
+      ipcClient: {
+        async call(method, params) {
+          ipcCalls.push({ method, params })
+          if (method === 'profile.launch') {
+            launchCount += 1
+            if (launchCount > 1) throw new Error('profile is already running')
+            return { pid: 1001, ws_endpoint: null }
+          }
+          if (method === 'page.read') {
+            return {
+              url: 'https://www.tiktok.com/tiktokstudio/upload?from=webapp',
+              title: 'TikTok Studio',
+              text: 'Select video',
+              elements: [],
+            }
+          }
+          if (method === 'page.navigate' || method === 'profile.stop') return { ok: true }
+          throw new Error(`unexpected IPC method: ${method}`)
+        },
+      },
+      installer: { getStatus: () => ({ state: 'idle' }) },
+      sidecar: { getStatus: () => ({ running: true }), start: async () => ({ running: true }) },
+      mcpBridge: { getStatus: () => ({ registered: true }), probe: async () => ({}), reconnect: async () => ({}), dispose: () => {} },
+      cdpConnectRetries: 2,
+      cdpConnectDelayMs: 5,
+    })
+
+    const opened = await driver.openUrl({ profileId: 'prof_live', url: 'https://www.tiktok.com/', background: true })
+    assert.equal(opened.ok, true)
+    assert.equal(opened.reused, false)
+    assert.equal(opened.pages.length, 1)
+    assert.equal(ipcCalls.some((c) => c.method === 'pages.list'), false, 'must NEVER call nonexistent pages.list')
+    assert.ok(ipcCalls.some((c) => c.method === 'profile.launch' && c.params.cdp === true && c.params.background === true))
+    assert.ok(ipcCalls.some((c) => c.method === 'page.read' && c.params.id === 'prof_live'))
+
+    // Reusing an already-running container succeeds cleanly without throwing
+    const reused = await driver.openUrl({ profileId: 'prof_live', url: 'https://x.com/compose/post', background: false })
+    assert.equal(reused.ok, true)
+    assert.equal(reused.reused, true)
+    assert.equal(reused.launch.wsEndpoint, 'ws://127.0.0.1:9559/devtools/browser/port-file-uuid')
+    assert.ok(ipcCalls.some((c) => c.method === 'page.navigate' && c.params.url === 'https://x.com/compose/post'))
   })
 })

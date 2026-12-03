@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, it } from 'node:test'
+import {
+  assertLoopbackWsUrl,
+  createCdpPageSession,
+  createRawCdpClient,
+  findFileInputsInDomTree,
+  findShadowButtonInDomTree,
+} from './cdp-session.js'
+import { SocialError } from '../errors.js'
+
+const tempDirs = []
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    await rm(tempDirs.pop(), { recursive: true, force: true })
+  }
+})
+
+function makeFakeWebSocket({ openSync = false, responder }) {
+  return class FakeWebSocket {
+    constructor(url) {
+      this.url = url
+      this.listeners = new Map()
+      this.sent = []
+      this.readyState = openSync ? 1 : 0
+      if (!openSync) {
+        setTimeout(() => {
+          this.readyState = 1
+          this.emit('open', {})
+        }, 0)
+      }
+    }
+    addEventListener(type, fn, opts) {
+      if (!this.listeners.has(type)) this.listeners.set(type, [])
+      this.listeners.get(type).push({ fn, once: Boolean(opts?.once) })
+    }
+    emit(type, ev) {
+      const list = [...(this.listeners.get(type) || [])]
+      for (const item of list) {
+        item.fn(ev)
+        if (item.once) {
+          this.listeners.set(
+            type,
+            (this.listeners.get(type) || []).filter((x) => x !== item),
+          )
+        }
+      }
+    }
+    send(raw) {
+      const req = JSON.parse(raw)
+      this.sent.push(req)
+      const result = responder(req)
+      setTimeout(() => {
+        this.emit('message', { data: JSON.stringify({ id: req.id, result }) })
+      }, 0)
+    }
+    close() {
+      this.readyState = 3
+      this.emit('close', {})
+    }
+  }
+}
+
+describe('Loopback CDP isolated-world session engine', () => {
+  it('enforces loopback-only ws:// endpoints with explicit ports', () => {
+    assert.equal(assertLoopbackWsUrl('ws://127.0.0.1:9222/devtools/browser/abc'), 'ws://127.0.0.1:9222/devtools/browser/abc')
+    assert.equal(assertLoopbackWsUrl('ws://localhost:9333/devtools/page/1'), 'ws://localhost:9333/devtools/page/1')
+    assert.equal(assertLoopbackWsUrl('ws://[::1]:9444/devtools/browser/2'), 'ws://[::1]:9444/devtools/browser/2')
+
+    for (const bad of [
+      'wss://127.0.0.1:9222/devtools/browser/1',
+      'http://127.0.0.1:9222/json',
+      'ws://192.168.1.10:9222/devtools/browser/1',
+      'ws://evil.example:9222/devtools/browser/1',
+      'ws://127.0.0.1/devtools/browser/1',
+      'not-a-url',
+    ]) {
+      assert.throws(() => assertLoopbackWsUrl(bad), (err) => err instanceof SocialError)
+    }
+  })
+
+  it('registers message listeners before checking readyState === 1 and strictly forbids Runtime.enable', async () => {
+    const SyncWs = makeFakeWebSocket({
+      openSync: true,
+      responder: (req) => ({ echo: req.method }),
+    })
+    const client = createRawCdpClient('ws://127.0.0.1:9555/devtools/browser/sync', { WebSocketImpl: SyncWs })
+    await client.open()
+    const pong = await client.call('Browser.getVersion', {})
+    assert.deepEqual(pong, { echo: 'Browser.getVersion' })
+
+    await assert.rejects(
+      () => client.call('Runtime.enable', {}),
+      (err) => err instanceof SocialError && err.code === 'permission-denied',
+    )
+    client.close()
+  })
+
+  it('pierces shadowRoots and contentDocument iframes for file inputs and closed shadow buttons', () => {
+    const tree = {
+      nodeType: 1,
+      nodeName: 'DIV',
+      children: [
+        {
+          nodeType: 1,
+          nodeName: 'IFRAME',
+          contentDocument: {
+            nodeType: 9,
+            nodeName: '#document',
+            children: [
+              { nodeType: 1, nodeName: 'INPUT', nodeId: 11, backendNodeId: 111, attributes: ['type', 'file', 'accept', 'video/mp4'] },
+              { nodeType: 1, nodeName: 'INPUT', nodeId: 12, backendNodeId: 112, attributes: ['type', 'file', 'disabled', ''] },
+            ],
+          },
+        },
+        {
+          nodeType: 1,
+          nodeName: 'XHS-PUBLISH-BTN',
+          shadowRoots: [
+            {
+              nodeType: 11,
+              nodeName: '#document-fragment',
+              children: [
+                {
+                  nodeType: 1,
+                  nodeName: 'BUTTON',
+                  nodeId: 21,
+                  backendNodeId: 221,
+                  attributes: ['type', 'button'],
+                  children: [{ nodeType: 3, nodeValue: '发布' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+
+    const inputs = findFileInputsInDomTree(tree, [])
+    assert.equal(inputs.length, 1)
+    assert.equal(inputs[0].nodeId, 11)
+    assert.equal(inputs[0].accept, 'video/mp4')
+
+    const btn = findShadowButtonInDomTree(tree, 'XHS-PUBLISH-BTN', /发布/)
+    assert.ok(btn)
+    assert.equal(btn.backendNodeId, 221)
+  })
+
+  it('executes Page.createIsolatedWorld without Runtime.enable, manages focus emulation, text insert, shadow clicks & screenshots', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'omx-soc-cdp-'))
+    tempDirs.push(dir)
+    const calls = []
+    const AsyncWs = makeFakeWebSocket({
+      openSync: false,
+      responder: (req) => {
+        calls.push(req)
+        switch (req.method) {
+          case 'Target.getTargets':
+            return { targetInfos: [{ targetId: 't1', type: 'page', url: 'https://www.tiktok.com/tiktokstudio/upload' }] }
+          case 'Target.attachToTarget':
+            return { sessionId: 's1' }
+          case 'Page.getFrameTree':
+            return { frameTree: { frame: { id: 'f_main', url: 'https://www.tiktok.com/tiktokstudio/upload' }, childFrames: [] } }
+          case 'Page.createIsolatedWorld':
+            return { executionContextId: 77 }
+          case 'Runtime.evaluate':
+            return { result: { value: 'eval-ok' } }
+          case 'DOM.getDocument':
+            return {
+              root: {
+                nodeType: 1,
+                nodeName: 'XHS-PUBLISH-BTN',
+                shadowRoots: [{
+                  nodeType: 11,
+                  children: [{
+                    nodeType: 1,
+                    nodeName: 'BUTTON',
+                    backendNodeId: 501,
+                    attributes: [],
+                    children: [{ nodeType: 3, nodeValue: '发布' }],
+                  }],
+                }],
+              },
+            }
+          case 'DOM.getBoxModel':
+            return { model: { border: [10, 20, 50, 20, 50, 40, 10, 40] } }
+          case 'Network.getCookies':
+            return { cookies: [{ name: 'sessionid', value: 'cookie-val' }] }
+          case 'Page.captureScreenshot':
+            return { data: Buffer.from('jpeg-bytes').toString('base64') }
+          default:
+            return {}
+        }
+      },
+    })
+
+    const session = await createCdpPageSession({
+      wsEndpoint: 'ws://127.0.0.1:9556/devtools/browser/main',
+      background: true,
+      urlHint: 'tiktok',
+      WebSocketImpl: AsyncWs,
+    })
+
+    assert.equal(calls.some((c) => c.method === 'Runtime.enable'), false)
+    assert.ok(calls.some((c) => c.method === 'Emulation.setFocusEmulationEnabled' && c.params.enabled === true))
+
+    const evalRes = await session.evalMain('window.location.href')
+    assert.equal(evalRes, 'eval-ok')
+
+    const clickedShadow = await session.clickShadowButton('XHS-PUBLISH-BTN', /发布/)
+    assert.equal(clickedShadow, true)
+    assert.ok(calls.some((c) => c.method === 'Input.dispatchMouseEvent' && c.params.x === 30 && c.params.y === 30))
+
+    await session.clearAndInsertText(null, 100, 120, 'Clean caption')
+    assert.ok(calls.some((c) => c.method === 'Input.insertText' && c.params.text === 'Clean caption'))
+
+    const cookies = await session.getCookies()
+    assert.equal(cookies[0].name, 'sessionid')
+
+    const shotFile = join(dir, 'shot.jpg')
+    await session.captureScreenshot(shotFile)
+    assert.equal((await readFile(shotFile)).toString('utf8'), 'jpeg-bytes')
+
+    await session.dispose()
+    assert.ok(calls.some((c) => c.method === 'Emulation.setFocusEmulationEnabled' && c.params.enabled === false))
+    assert.ok(calls.some((c) => c.method === 'Target.detachFromTarget'))
+  })
+})

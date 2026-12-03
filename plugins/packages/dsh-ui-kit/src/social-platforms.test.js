@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   CANONICAL_PLATFORMS,
+  EXTENDED_SOCIAL_PLATFORMS,
   PLATFORM_BRAND_META,
   getPlatformMeta,
   normalizePlatformId,
@@ -9,13 +10,30 @@ import {
 } from './social-platforms.js'
 
 describe('dsh-ui-kit social-platforms', () => {
-  it('normalizes aliases deterministically between twitter/x and wechat_channels/wechat-channels', () => {
+  it('normalizes aliases deterministically across global and domestic platforms', () => {
     assert.deepEqual([...CANONICAL_PLATFORMS], ['tiktok', 'instagram', 'youtube', 'x', 'facebook'])
+    assert.deepEqual([...EXTENDED_SOCIAL_PLATFORMS], [
+      'tiktok',
+      'x',
+      'youtube',
+      'instagram',
+      'facebook',
+      'douyin',
+      'xhs',
+      'kuaishou',
+      'wechat-channels',
+      'bilibili',
+    ])
     assert.equal(normalizePlatformId('twitter'), 'x')
     assert.equal(normalizePlatformId('  TWITTER '), 'x')
     assert.equal(normalizePlatformId('X'), 'x')
     assert.equal(normalizePlatformId('wechat_channels'), 'wechat-channels')
     assert.equal(normalizePlatformId('wechat_video'), 'wechat-channels')
+    assert.equal(normalizePlatformId('shipinhao'), 'wechat-channels')
+    assert.equal(normalizePlatformId('channels'), 'wechat-channels')
+    assert.equal(normalizePlatformId('xiaohongshu'), 'xhs')
+    assert.equal(normalizePlatformId('rednote'), 'xhs')
+    assert.equal(normalizePlatformId('bili'), 'bilibili')
     assert.equal(normalizePlatformId('TikTok'), 'tiktok')
     assert.equal(normalizePlatformId(null), '')
 
@@ -26,7 +44,7 @@ describe('dsh-ui-kit social-platforms', () => {
   })
 
   it('returns documented brand colors without undefined --dsw-platform-* tokens', () => {
-    for (const id of CANONICAL_PLATFORMS) {
+    for (const id of EXTENDED_SOCIAL_PLATFORMS) {
       const meta = getPlatformMeta(id)
       assert.equal(meta.id, id)
       assert.equal(meta.color.includes('--dsw-platform-'), false)
