@@ -26,7 +26,7 @@ export interface NodeSizeConfig {
 
 export const CANVAS_ZOOM_CONFIG = {
   minZoom: 0.23,
-  maxZoom: 1.29,
+  maxZoom: 2,
   defaultZoom: 1,
 } as const;
 

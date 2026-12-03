@@ -217,5 +217,30 @@ describe('asset-routing pure functions and preview resolution contract', () => {
       const cloudDoc = { ...mdModel, cloud: true }
       assert.equal(isEditableTextPreview(cloudDoc), false)
     })
+
+    it('detects audio files via extension, mime, or kind and resolves preview model', () => {
+      assert.equal(detectMediaKind({ name: 'Doomer Girl.wav' }), 'audio')
+      assert.equal(detectMediaKind({ name: 'voice.opus' }), 'audio')
+      assert.equal(detectMediaKind({ name: 'blob', mime: 'audio/wav' }), 'audio')
+      assert.equal(detectMediaKind({ name: 'blob', mime: 'video/mp4' }), 'video')
+      assert.equal(detectMediaKind({ name: 'track', kind: 'audio' }), 'audio')
+
+      const audioModel = resolveAssetMediaPreview({
+        id: 'ast_audio_1',
+        name: 'Doomer Girl',
+        files: [{ id: 'f_wav', name: 'Doomer Girl.wav', original_name: 'Doomer Girl.wav' }],
+      })
+      assert.equal(audioModel.kind, 'audio')
+      assert.equal(audioModel.extension, 'WAV')
+      assert.equal(audioModel.previewUrl, '/omnimux/assets/library/preview?id=ast_audio_1&file=f_wav')
+      assert.equal(audioModel.editableText, false)
+
+      const nestedAudio = resolveAssetMediaPreview(
+        { id: 'f_wav', original_name: 'Doomer Girl.wav', relative_path: 'audio/Doomer Girl.wav' },
+        { asset: { id: 'ast_pack_2', name: 'Doomer Girl Pack' } },
+      )
+      assert.equal(nestedAudio.kind, 'audio')
+      assert.equal(nestedAudio.previewUrl, '/omnimux/assets/library/preview?id=ast_pack_2&file=f_wav')
+    })
   })
 })

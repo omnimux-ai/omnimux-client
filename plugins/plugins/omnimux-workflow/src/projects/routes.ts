@@ -12,10 +12,10 @@
  * 项目库作用域 = 默认库，不再接收 cwd。写操作先过 assertLocalWrite。
  */
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
-import { lstat, mkdir, readdir, stat } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
-import { mapConcurrent } from './asyncFiles.ts';
+import { constants, existsSync, mkdirSync, type BigIntStats } from 'node:fs';
+import { lstat, mkdir, open, readdir, realpath, rename, stat, unlink, type FileHandle } from 'node:fs/promises';
+import { basename, isAbsolute, join, resolve } from 'node:path';
+import { mapConcurrent, openRegularFile } from './asyncFiles.ts';
 import {
   MAX_JSON_BODY_BYTES,
   sendJson,
@@ -25,6 +25,7 @@ import {
   messageOf,
   jsonBodyProblem,
 } from '../http/helpers';
+import { extensionOf, sniffMimeType } from '../shared/localMedia.ts';
 import { defaultProjectLibrary, displayHomePath, ensureLibraryRoot, resolveVideosDir } from './library';
 import { ProjectPathError, resolveProjectRelPath, resolveSafeProjectPath, toProjectRelativePath } from './paths';
 import { createProjectStore, ProjectStoreError, validateTitle, type ProjectStore } from './ProjectStore';
@@ -47,18 +48,260 @@ function inferMediaType(name: string): string {
   return 'other';
 }
 
+const MAX_UPLOAD_PATHS = 64;
+const SNIFF_HEAD_BYTES = 512;
+const COPY_CHUNK_BYTES = 64 * 1024;
+
+async function copyHandleContents(srcHandle: FileHandle, destHandle: FileHandle, signal?: AbortSignal): Promise<void> {
+  const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
+  let offset = 0;
+  while (true) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await srcHandle.read(buffer, 0, buffer.length, offset);
+    if (bytesRead === 0) break;
+    let written = 0;
+    while (written < bytesRead) {
+      signal?.throwIfAborted();
+      const res = await destHandle.write(buffer, written, bytesRead - written, offset + written);
+      if (res.bytesWritten <= 0) {
+        throw new Error('Failed to write full chunk during upload copy');
+      }
+      written += res.bytesWritten;
+    }
+    offset += bytesRead;
+  }
+}
+
+const ALLOWED_MIMES_BY_EXT: Record<string, ReadonlySet<string>> = {
+  png: new Set(['image/png']),
+  jpg: new Set(['image/jpeg']),
+  jpeg: new Set(['image/jpeg']),
+  gif: new Set(['image/gif']),
+  webp: new Set(['image/webp']),
+  bmp: new Set(['image/bmp']),
+  avif: new Set(['image/avif']),
+  heic: new Set(['image/heic', 'image/heif']),
+  mp4: new Set(['video/mp4']),
+  m4v: new Set(['video/mp4']),
+  mov: new Set(['video/quicktime', 'video/mp4']),
+  webm: new Set(['video/webm']),
+  mkv: new Set(['video/x-matroska']),
+  avi: new Set(['video/x-msvideo']),
+  mp3: new Set(['audio/mpeg']),
+  wav: new Set(['audio/wav']),
+  m4a: new Set(['audio/mp4', 'video/mp4']),
+  aac: new Set(['audio/aac']),
+  flac: new Set(['audio/flac']),
+  ogg: new Set(['audio/ogg']),
+  opus: new Set(['audio/opus', 'audio/ogg']),
+};
+
+const VALID_BMP_DIB_SIZES = new Set([12, 40, 52, 56, 64, 108, 124]);
+
+function isValidBmpHeader(head: Uint8Array, fileSize: bigint): boolean {
+  if (head.length < 26 || fileSize < 26n) return false;
+  if (head[0] !== 0x42 || head[1] !== 0x4d) return false;
+  if (head[6] !== 0 || head[7] !== 0 || head[8] !== 0 || head[9] !== 0) return false;
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  const pixelOffset = view.getUint32(10, true);
+  const dibSize = view.getUint32(14, true);
+  if (!VALID_BMP_DIB_SIZES.has(dibSize)) return false;
+  return pixelOffset >= 14 + dibSize && BigInt(pixelOffset) <= fileSize;
+}
+
+function isValidMp3Header(head: Uint8Array): boolean {
+  if (head.length < 4) return false;
+  if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) {
+    return head.length >= 10
+      && head[3]! < 0xff
+      && head[4]! < 0xff
+      && (head[6]! & 0x80) === 0
+      && (head[7]! & 0x80) === 0
+      && (head[8]! & 0x80) === 0
+      && (head[9]! & 0x80) === 0;
+  }
+  // Reject UTF-16LE BOM (0xFF 0xFE) which otherwise matches loose 11-bit sync masks.
+  if (head[0] === 0xff && head[1] === 0xfe) return false;
+  if (head[0] !== 0xff || (head[1]! & 0xe0) !== 0xe0) return false;
+  const mpegVersion = (head[1]! >> 3) & 0x03;
+  const layer = (head[1]! >> 1) & 0x03;
+  const bitrateIdx = (head[2]! >> 4) & 0x0f;
+  const sampleRateIdx = (head[2]! >> 2) & 0x03;
+  return mpegVersion !== 0x01 && layer !== 0x00 && bitrateIdx !== 0x0f && sampleRateIdx !== 0x03;
+}
+
+function hasValidUploadMediaSignature(head: Uint8Array, ext: string, fileSize: bigint): boolean {
+  const allowedMimes = ALLOWED_MIMES_BY_EXT[ext];
+  if (!allowedMimes) return false;
+  const sniffed = sniffMimeType(head);
+  if (!sniffed || !allowedMimes.has(sniffed)) return false;
+  if (ext === 'bmp') return isValidBmpHeader(head, fileSize);
+  if (ext === 'mp3') return isValidMp3Header(head);
+  if (ext === 'png') {
+    return head.length >= 8
+      && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47
+      && head[4] === 0x0d && head[5] === 0x0a && head[6] === 0x1a && head[7] === 0x0a;
+  }
+  return true;
+}
+
+const SENSITIVE_PATH_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.dsh', '.omnimux']);
+const SENSITIVE_STATIC_ROOTS = ['/etc', '/private/etc', '/var/run', '/private/var/run', '/proc', '/sys', '/dev'];
+const SENSITIVE_BASENAMES = new Set(['.env', 'ext-bridge-token', '.netrc', '.npmrc', '.pypirc', 'passwd', 'shadow']);
+const SENSITIVE_NAME_PREFIXES = ['.env.', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa', 'credentials'];
+const SENSITIVE_EXTENSIONS = new Set(['pem', 'key', 'p12', 'pfx']);
+
+function normalizePosixLower(value: string): string {
+  const normalized = value.replace(/\\/g, '/').replace(/\/+/g, '/');
+  const trimmed = normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
+  return trimmed.toLowerCase();
+}
+
+function isSensitiveSourcePath(candidatePath: string, blockedRoots: readonly string[]): boolean {
+  const norm = normalizePosixLower(candidatePath);
+  if (!norm) return true;
+  for (const root of blockedRoots) {
+    if (!root) continue;
+    const normRoot = normalizePosixLower(root);
+    if (norm === normRoot || norm.startsWith(`${normRoot}/`)) return true;
+  }
+  const segments = norm.split('/').filter(Boolean);
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    if (SENSITIVE_PATH_SEGMENTS.has(seg) || seg.startsWith('.omnimux')) return true;
+    const next = segments[i + 1];
+    if (seg === '.config' && next === 'gh') return true;
+    if (seg === 'library' && next === 'keychains') return true;
+  }
+  const base = segments[segments.length - 1] ?? '';
+  if (!base) return true;
+  if (SENSITIVE_BASENAMES.has(base)) return true;
+  if (SENSITIVE_NAME_PREFIXES.some((prefix) => base.startsWith(prefix))) return true;
+  const ext = extensionOf(base);
+  if (SENSITIVE_EXTENSIONS.has(ext)) return true;
+  return false;
+}
+
+function validateSafeSingleSegment(rawName: unknown, code: 'name-required' | 'invalid-name' = 'invalid-name'): string {
+  if (typeof rawName !== 'string') {
+    throw new ProjectPathError(code, 'Name must be a non-empty string');
+  }
+  const trimmed = rawName.trim();
+  if (!trimmed) {
+    throw new ProjectPathError(code, 'Name is required');
+  }
+  if (
+    trimmed === '.'
+    || trimmed === '..'
+    || trimmed.startsWith('.')
+    || trimmed.includes('/')
+    || trimmed.includes('\\')
+    || /[\u0000-\u001f]/.test(trimmed)
+    || /^[A-Za-z]:/.test(trimmed)
+  ) {
+    throw new ProjectPathError('invalid-name', 'Invalid file or folder name');
+  }
+  return trimmed;
+}
+
+async function resolveSensitiveBlockedRoots(): Promise<string[]> {
+  const roots = [...SENSITIVE_STATIC_ROOTS];
+  const dshHome = process.env.DSH_HOME?.trim();
+  if (dshHome) {
+    const resolvedHome = resolve(dshHome);
+    roots.push(resolvedHome);
+    const canonicalHome = await realpath(resolvedHome).catch((err) => {
+      console.debug?.('[omnimux-workflow] DSH_HOME realpath skipped:', messageOf(err));
+      return resolvedHome;
+    });
+    if (canonicalHome && canonicalHome !== resolvedHome) {
+      roots.push(canonicalHome);
+    }
+  }
+  return roots;
+}
+
+async function openSourceRegularNoFollow(srcPath: string, signal?: AbortSignal): Promise<{ handle: FileHandle; stat: BigIntStats }> {
+  try {
+    return await openRegularFile(srcPath, signal, true);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === 'ELOOP' || code === 'EMLINK') {
+      throw new ProjectPathError('path-denied', 'Symbolic links are not allowed');
+    }
+    if (code === 'not-a-file') {
+      throw new ProjectPathError('not-a-file', 'Source path is not a regular file');
+    }
+    if (code === 'ENOENT') {
+      throw new ProjectStoreError('not-found', 'Source file not found');
+    }
+    throw error;
+  }
+}
+
+async function resolveNearestExistingRealpath(targetPath: string, signal?: AbortSignal): Promise<string> {
+  let cursor = resolve(targetPath);
+  const suffix: string[] = [];
+  while (true) {
+    signal?.throwIfAborted();
+    try {
+      await lstat(cursor);
+      const canonical = await realpath(cursor).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') {
+          throw new ProjectPathError('path-denied', 'dangling path symlink');
+        }
+        if (error.code === 'ENOTDIR') {
+          throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+        }
+        throw error;
+      });
+      return resolve(canonical, ...suffix);
+    } catch (error) {
+      if (error instanceof ProjectPathError) throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOTDIR') {
+        throw new ProjectPathError('not-a-directory', 'Path traverses a non-directory entry');
+      }
+      if (code !== 'ENOENT') throw error;
+      const parent = resolve(cursor, '..');
+      if (parent === cursor) return resolve(targetPath);
+      suffix.unshift(basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
+async function openDestTempNoFollow(tempPath: string): Promise<FileHandle> {
+  const noFollow = constants.O_NOFOLLOW ?? 0;
+  try {
+    return await open(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, 0o644);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === 'ELOOP' || code === 'EMLINK') {
+      throw new ProjectPathError('path-denied', 'Symbolic links are not allowed');
+    }
+    throw error;
+  }
+}
+
 const STATUS_BY_CODE: Record<string, number> = {
   'invalid-json': 400,
   'invalid-cwd': 400,
   'invalid-library-root': 400,
   'invalid-project-root': 400,
   'invalid-id': 400,
+  'name-required': 400,
+  'invalid-name': 400,
+  'invalid-path': 400,
+  'not-a-file': 400,
+  'not-a-directory': 400,
   'title-required': 400,
   'title-too-long': 400,
   'title-invalid': 400,
   'directory-create-failed': 500,
   'session-required': 400,
   'body-too-large': 413,
+  'unsupported-media': 415,
   'project-not-found': 404,
   'page-not-found': 404,
   'project-exists': 409,
@@ -121,6 +364,115 @@ export function createProjectDispatcher(opts: {
   const pointRevision = opts.mediaRevision;
   const listRevision = opts.listMediaRevision ?? (pointRevision ? async (source: string) => pointRevision(source) : undefined);
   const listCoverService = workspacesDir ? createProjectListCoverService(workspacesDir, listRevision) : undefined;
+
+  async function resolveProjectForAsyncRoute(projectId: string, signal?: AbortSignal) {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) {
+      throw new ProjectStoreError('invalid-id', `invalid project id ${projectId}`);
+    }
+    signal?.throwIfAborted();
+    await mkdir(libraryRoot, { recursive: true });
+    const { entries: projectEntries } = await store.listForRead(signal);
+    const project = projectEntries.find((row) => row.project.id === projectId)?.project;
+    if (!project) {
+      throw new ProjectStoreError('project-not-found', `project ${projectId} not found`);
+    }
+    return project;
+  }
+
+  async function resolveSafeSubpathTarget(
+    projectRoot: string,
+    rawSubpath: unknown,
+    signal?: AbortSignal,
+  ): Promise<{ safeProjectRoot: string; safeTargetDir: string }> {
+    const safeProjectRoot = await resolveSafeProjectPath(projectRoot, projectRoot, signal, { rejectSymlinks: true });
+    if (rawSubpath !== undefined && rawSubpath !== null && typeof rawSubpath !== 'string') {
+      throw new ProjectPathError('invalid-path', 'subpath must be a string');
+    }
+    const subpath = typeof rawSubpath === 'string' ? rawSubpath.trim() : '';
+    if (subpath !== '' && subpath !== '.') {
+      const segments = subpath.replace(/\\/g, '/').split('/').filter(Boolean);
+      if (segments.some((segment) => segment.startsWith('.'))) {
+        throw new ProjectPathError('path-denied', 'Hidden directory segments are not allowed in subpath');
+      }
+    }
+    const candidateDir = (subpath !== '' && subpath !== '.')
+      ? resolveProjectRelPath(safeProjectRoot, subpath)
+      : safeProjectRoot;
+    const safeTargetDir = await resolveSafeProjectPath(candidateDir, safeProjectRoot, signal, { rejectSymlinks: true });
+    return { safeProjectRoot, safeTargetDir };
+  }
+
+  async function prepareValidatedSourceFile(
+    rawSrc: string,
+    safeTargetDir: string,
+    safeProjectRoot: string,
+    blockedRoots: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<{ srcHandle: FileHandle; srcStat: BigIntStats; physicalSrc: string; safeDest: string }> {
+    if (typeof rawSrc !== 'string' || rawSrc.trim() === '' || rawSrc.includes('\0') || !isAbsolute(rawSrc)) {
+      throw new ProjectPathError('invalid-path', 'source path must be a non-empty absolute path');
+    }
+    const normalizedSrc = resolve(rawSrc);
+    const nearestSrc = await resolveNearestExistingRealpath(normalizedSrc, signal);
+    if (
+      isSensitiveSourcePath(rawSrc, blockedRoots)
+      || isSensitiveSourcePath(normalizedSrc, blockedRoots)
+      || isSensitiveSourcePath(nearestSrc, blockedRoots)
+    ) {
+      throw new ProjectPathError('path-denied', 'Access to sensitive source path is denied');
+    }
+
+    let sourceStat;
+    try {
+      sourceStat = await lstat(normalizedSrc);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT') {
+        throw new ProjectStoreError('not-found', 'Source file not found');
+      }
+      if (code === 'ENOTDIR') {
+        throw new ProjectPathError('not-a-directory', 'Source path traverses a non-directory entry');
+      }
+      throw error;
+    }
+    if (sourceStat.isSymbolicLink()) {
+      throw new ProjectPathError('path-denied', 'Symbolic links cannot be uploaded');
+    }
+    if (!sourceStat.isFile()) {
+      throw new ProjectPathError('not-a-file', 'Source path is not a regular file');
+    }
+
+    const physicalSrc = await realpath(normalizedSrc);
+    if (isSensitiveSourcePath(physicalSrc, blockedRoots)) {
+      throw new ProjectPathError('path-denied', 'Access to sensitive source path is denied');
+    }
+
+    const ext = extensionOf(physicalSrc);
+    if (!ALLOWED_MIMES_BY_EXT[ext]) {
+      throw new ProjectPathError('unsupported-media', `Unsupported media file extension: .${ext || 'none'}`);
+    }
+
+    const destName = validateSafeSingleSegment(basename(normalizedSrc), 'invalid-name');
+    const candidateDest = join(safeTargetDir, destName);
+    const safeDest = await resolveSafeProjectPath(candidateDest, safeProjectRoot, signal, { rejectSymlinks: true });
+
+    const { handle: srcHandle, stat: srcStat } = await openSourceRegularNoFollow(physicalSrc, signal);
+
+    try {
+      const headBuf = new Uint8Array(SNIFF_HEAD_BYTES);
+      const readRes = await srcHandle.read(headBuf, 0, headBuf.length, 0);
+      if (!hasValidUploadMediaSignature(headBuf.subarray(0, readRes.bytesRead), ext, srcStat.size)) {
+        throw new ProjectPathError('unsupported-media', 'File content does not match the allowed extension signature');
+      }
+      signal?.throwIfAborted();
+      return { srcHandle, srcStat, physicalSrc, safeDest };
+    } catch (error) {
+      await srcHandle.close().catch((closeErr) => {
+        console.debug?.('[omnimux-workflow] src handle close warning:', messageOf(closeErr));
+      });
+      throw error;
+    }
+  }
 
   function scopedStore() {
     if (!opts.projectStore) mkdirSync(libraryRoot, { recursive: true });
@@ -425,16 +777,7 @@ export function createProjectDispatcher(opts: {
       if (filesMatch) {
         if (method !== 'GET') return { status: 404, body: { error: 'not-found', message: 'unknown route' } };
         const projectId = filesMatch[1] ?? '';
-        if (!/^[A-Za-z0-9_-]{1,64}$/.test(projectId)) {
-          throw new ProjectStoreError('invalid-id', `invalid project id ${projectId}`);
-        }
-        req.signal?.throwIfAborted();
-        await mkdir(libraryRoot, { recursive: true });
-        const { entries: projectEntries } = await store.listForRead(req.signal);
-        const project = projectEntries.find((row) => row.project.id === projectId)?.project;
-        if (!project) {
-          throw new ProjectStoreError('project-not-found', `project ${projectId} not found`);
-        }
+        const project = await resolveProjectForAsyncRoute(projectId, req.signal);
         const projectRoot = resolve(project.path);
         const rawSubpath = url.searchParams.get('subpath') || '';
         let candidateDir = projectRoot;
@@ -508,49 +851,103 @@ export function createProjectDispatcher(opts: {
         return { status: 200, body: { items, currentSubpath } };
       }
 
-      // 物理工作区新建文件夹 POST /api/projects/:id/mkdir
+      // 物理工作区新建文件夹 POST /api/projects/:id/mkdir（全异步 I/O + 非符号链接校验）
       const mkdirMatch = mkdirRe.exec(path);
       if (mkdirMatch) {
         if (method !== 'POST') return { status: 404, body: { error: 'not-found', message: 'unknown route' } };
         const projectId = mkdirMatch[1] ?? '';
-        const { store } = scopedStore();
-        const project = store.get(projectId);
+        const project = await resolveProjectForAsyncRoute(projectId, req.signal);
         const problem = jsonBodyProblem(req.body);
         if (problem) return problem;
         const body = req.body as { name?: unknown; subpath?: unknown };
-        const name = typeof body.name === 'string' ? body.name.trim() : '';
-        if (!name) return { status: 400, body: { error: 'name-required' } };
-        const subpath = typeof body.subpath === 'string' ? body.subpath.trim() : '';
-        const targetDir = resolve(project.path, subpath, name);
-        const rel = relative(project.path, targetDir);
-        if (rel.startsWith('..') || isAbsolute(rel)) {
-          return { status: 403, body: { error: 'path-denied' } };
-        }
-        mkdirSync(targetDir, { recursive: true });
-        return { status: 200, body: { ok: true, name, path: targetDir } };
+        const name = validateSafeSingleSegment(body.name, 'name-required');
+        const projectRoot = resolve(project.path);
+        const { safeProjectRoot, safeTargetDir: safeParentDir } = await resolveSafeSubpathTarget(projectRoot, body.subpath, req.signal);
+        const safeTargetDir = await resolveSafeProjectPath(join(safeParentDir, name), safeProjectRoot, req.signal, { rejectSymlinks: true });
+        await mkdir(safeTargetDir, { recursive: true });
+        return { status: 200, body: { ok: true, name, path: safeTargetDir } };
       }
 
-      // 物理工作区上传文件 POST /api/projects/:id/upload
+      // 物理工作区上传文件 POST /api/projects/:id/upload（全异步 I/O + 敏感路径/魔数/符号链接隔离）
       const uploadMatch = uploadRe.exec(path);
       if (uploadMatch) {
         if (method !== 'POST') return { status: 404, body: { error: 'not-found', message: 'unknown route' } };
         const projectId = uploadMatch[1] ?? '';
-        const { store } = scopedStore();
-        const project = store.get(projectId);
+        const project = await resolveProjectForAsyncRoute(projectId, req.signal);
         const problem = jsonBodyProblem(req.body);
         if (problem) return problem;
         const body = req.body as { paths?: unknown; subpath?: unknown };
-        const paths = Array.isArray(body.paths) ? body.paths.filter((p): p is string => typeof p === 'string') : [];
-        const subpath = typeof body.subpath === 'string' ? body.subpath.trim() : '';
-        const targetDir = resolve(project.path, subpath);
-        const rel = relative(project.path, targetDir);
-        if (rel.startsWith('..') || isAbsolute(rel)) {
-          return { status: 403, body: { error: 'path-denied' } };
+        if (!Array.isArray(body.paths)) {
+          throw new ProjectPathError('invalid-path', 'paths must be an array of absolute file paths');
         }
-        mkdirSync(targetDir, { recursive: true });
-        for (const src of paths) {
-          if (existsSync(src)) {
-            copyFileSync(src, join(targetDir, basename(src) || 'upload'));
+        if (body.paths.length > MAX_UPLOAD_PATHS) {
+          throw new ProjectPathError('invalid-path', `At most ${MAX_UPLOAD_PATHS} paths per upload`);
+        }
+        for (const item of body.paths) {
+          if (typeof item !== 'string') {
+            throw new ProjectPathError('invalid-path', 'Every upload path must be a string');
+          }
+        }
+        const paths = body.paths as string[];
+        const projectRoot = resolve(project.path);
+        const { safeProjectRoot, safeTargetDir } = await resolveSafeSubpathTarget(projectRoot, body.subpath, req.signal);
+        const blockedRoots = await resolveSensitiveBlockedRoots();
+        const prepared: Array<{ srcHandle: FileHandle; srcStat: BigIntStats; physicalSrc: string; safeDest: string }> = [];
+        try {
+          for (const src of paths) {
+            prepared.push(await prepareValidatedSourceFile(src, safeTargetDir, safeProjectRoot, blockedRoots, req.signal));
+          }
+          req.signal?.throwIfAborted();
+          await mkdir(safeTargetDir, { recursive: true });
+          for (const { srcHandle, srcStat, physicalSrc, safeDest } of prepared) {
+            const existingDestStat = await lstat(safeDest, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+              if (error.code === 'ENOENT') return null;
+              throw error;
+            });
+            if (existingDestStat?.isSymbolicLink()) {
+              throw new ProjectPathError('path-denied', 'Symbolic links are not allowed');
+            }
+            if (
+              existingDestStat
+              && ((existingDestStat.dev === srcStat.dev && existingDestStat.ino === srcStat.ino) || physicalSrc === safeDest)
+            ) {
+              continue;
+            }
+            const tmpDest = join(safeTargetDir, `.omnimux-upload-${randomUUID()}.tmp`);
+            let destHandle: FileHandle | undefined;
+            let renamed = false;
+            try {
+              destHandle = await openDestTempNoFollow(tmpDest);
+              await copyHandleContents(srcHandle, destHandle, req.signal);
+              await destHandle.close();
+              destHandle = undefined;
+              const recheckDestStat = await lstat(safeDest, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+                if (error.code === 'ENOENT') return null;
+                throw error;
+              });
+              if (recheckDestStat?.isSymbolicLink()) {
+                throw new ProjectPathError('path-denied', 'Symbolic links are not allowed');
+              }
+              await rename(tmpDest, safeDest);
+              renamed = true;
+            } finally {
+              await destHandle?.close().catch((err) => {
+                console.debug?.('[omnimux-workflow] dest handle close warning:', messageOf(err));
+              });
+              if (!renamed) {
+                await unlink(tmpDest).catch((err) => {
+                  if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+                    console.debug?.('[omnimux-workflow] temp upload cleanup warning:', messageOf(err));
+                  }
+                });
+              }
+            }
+          }
+        } finally {
+          for (const { srcHandle } of prepared) {
+            await srcHandle.close().catch((err) => {
+              console.debug?.('[omnimux-workflow] src handle close warning:', messageOf(err));
+            });
           }
         }
         return { status: 200, body: { ok: true } };

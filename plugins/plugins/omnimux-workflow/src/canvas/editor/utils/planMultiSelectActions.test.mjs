@@ -1,0 +1,103 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  planBatchConversationPayloads,
+  planMultiSelectFanInMutation,
+  planQuickConnectEdges,
+  planQuickSendToClip,
+  resolveMultiSelectFanInOptions,
+} from './planMultiSelectActions.ts';
+
+function materialNode(id, materialType, x, y, extraData = {}) {
+  return {
+    id,
+    type: 'material',
+    position: { x, y },
+    data: {
+      materialType,
+      nodeKind: 'generate',
+      label: id,
+      ...extraData,
+    },
+  };
+}
+
+test('resolveMultiSelectFanInOptions: disables audio clone when selection includes images', () => {
+  const textNode = materialNode('t1', 'text', 0, 0, { content: 'brief' });
+  const imgNode = materialNode('i1', 'image', 0, 300, { mediaUrl: 'https://example.com/a.png' });
+
+  const options = resolveMultiSelectFanInOptions([textNode, imgNode]);
+  const byKind = new Map(options.map((o) => [o.kind, o]));
+
+  assert.equal(byKind.get('text').disabled, false);
+  assert.equal(byKind.get('image').disabled, false);
+  assert.equal(byKind.get('video').disabled, false);
+  assert.equal(byKind.get('video_composition').disabled, false);
+  assert.equal(byKind.get('audio').disabled, true, 'image cannot feed into audio generation');
+});
+
+test('planMultiSelectFanInMutation: creates downstream node and wires all selected nodes out->in', () => {
+  const n1 = materialNode('t1', 'text', 100, 100, { content: 'script' });
+  const n2 = materialNode('i1', 'image', 100, 460, { mediaUrl: 'https://example.com/a.png' });
+
+  const plan = planMultiSelectFanInMutation({ selectedNodes: [n2, n1], targetKind: 'video' });
+  assert.ok(plan);
+  assert.equal(plan.addNodes.length, 1);
+  assert.equal(plan.addNodes[0].type, 'material');
+  assert.equal(plan.addNodes[0].data.materialType, 'video');
+  assert.deepEqual(
+    plan.addEdges.map((e) => `${e.source}->${e.target}`),
+    [`t1->${plan.newNodeId}`, `i1->${plan.newNodeId}`],
+  );
+});
+
+test('planQuickSendToClip: rejects text-only selection and wires compatible media selection', () => {
+  const t1 = materialNode('t1', 'text', 0, 0, { content: 'a' });
+  const t2 = materialNode('t2', 'text', 0, 200, { content: 'b' });
+  const denied = planQuickSendToClip([t1, t2]);
+  assert.equal(denied.ok, false);
+  assert.equal(denied.reason, 'need-media');
+
+  const v1 = materialNode('v1', 'video', 0, 400, { mediaUrl: 'https://example.com/v.mp4' });
+  const okPlan = planQuickSendToClip([t1, v1]);
+  assert.equal(okPlan.ok, true);
+  assert.equal(okPlan.addNodes[0].type, 'video_composition');
+  assert.equal(okPlan.wiredCount, 2);
+});
+
+test('planBatchConversationPayloads: filters out empty unready nodes and emits valid payloads', () => {
+  const readyText = materialNode('t1', 'text', 0, 0, { content: 'ready copy' });
+  const emptyImg = materialNode('i-empty', 'image', 0, 200);
+  const readyImg = materialNode('i-ok', 'image', 0, 400, {
+    nodeKind: 'import',
+    previewUrl: 'https://example.com/img.png',
+    relativePath: 'assets/images/img.png',
+  });
+
+  const { payloads, skippedCount } = planBatchConversationPayloads([readyText, emptyImg, readyImg]);
+  assert.equal(skippedCount, 1);
+  assert.equal(payloads.length, 2);
+  assert.equal(payloads[0].entityId, 't1');
+  assert.equal(payloads[1].entityId, 'i-ok');
+});
+
+test('planQuickConnectEdges: supports smart fan-in and left-to-right chain without duplicates', () => {
+  const s1 = materialNode('t1', 'text', 100, 100, { content: 'a' });
+  const s2 = materialNode('i1', 'image', 100, 400, { mediaUrl: 'x.png' });
+  const sink = materialNode('v1', 'video', 600, 250);
+
+  const fanIn = planQuickConnectEdges([sink, s2, s1], [s1, s2, sink], []);
+  assert.deepEqual(
+    fanIn.addEdges.map((e) => `${e.source}->${e.target}`),
+    ['t1->v1', 'i1->v1'],
+  );
+
+  // Already connected edge should be rejected cleanly
+  const dup = planQuickConnectEdges(
+    [s1, sink],
+    [s1, sink],
+    [{ id: 'e1', source: 't1', target: 'v1' }],
+  );
+  assert.equal(dup.addEdges.length, 0);
+  assert.equal(dup.rejectedCount, 1);
+});

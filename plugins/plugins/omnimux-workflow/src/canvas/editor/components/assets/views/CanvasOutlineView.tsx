@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   LayoutGrid,
   List,
   RefreshCw,
   Crosshair,
+  MessageSquarePlus,
   Image as ImageIcon,
   Film,
   Music,
@@ -24,7 +25,9 @@ interface CanvasOutlineViewProps {
   nodes: CanvasNodeItem[];
   searchQuery?: string;
   onSearchChange?: (q: string) => void;
+  focusSearchSeq?: number;
   onFocusNode: (nodeId: string) => void;
+  onAddToConversation?: (item: CanvasNodeItem) => void;
   onContextMenu: (e: React.MouseEvent, item: CanvasNodeItem) => void;
   onHoverItem: (item: CanvasNodeItem | null, e?: React.MouseEvent) => void;
   onRefresh?: () => void;
@@ -84,7 +87,9 @@ export const CanvasOutlineView: React.FC<CanvasOutlineViewProps> = ({
   nodes,
   searchQuery: propQuery,
   onSearchChange: propOnChange,
+  focusSearchSeq = 0,
   onFocusNode,
+  onAddToConversation,
   onContextMenu,
   onHoverItem,
   onRefresh,
@@ -92,12 +97,22 @@ export const CanvasOutlineView: React.FC<CanvasOutlineViewProps> = ({
   onViewModeChange,
 }) => {
   const t = useT();
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [internalQuery, setInternalQuery] = useState('');
   const searchQuery = propQuery !== undefined ? propQuery : internalQuery;
   const handleSearchChange = (q: string) => {
     setInternalQuery(q);
     propOnChange?.(q);
   };
+
+  useEffect(() => {
+    if (focusSearchSeq <= 0) return;
+    const raf = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [focusSearchSeq]);
 
   const [internalViewMode, setInternalViewMode] = useState<ViewMode>('tree');
   const viewMode = propViewMode ?? internalViewMode;
@@ -174,11 +189,21 @@ export const CanvasOutlineView: React.FC<CanvasOutlineViewProps> = ({
           <div className="wf-search-input-wrapper-compact">
             <Search size={13} className="wf-search-icon" />
             <input
+              ref={searchInputRef}
               type="text"
+              data-testid="wf-outline-search-input"
               className="wf-search-input-compact"
               placeholder={t('assets.searchFiles') || '搜索文件'}
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && filteredNodes.length > 0) {
+                  e.preventDefault();
+                  const topMatch = filteredNodes[0]!;
+                  setSelectedId(topMatch.id);
+                  onFocusNode(topMatch.id);
+                }
+              }}
             />
           </div>
 
@@ -322,15 +347,35 @@ export const CanvasOutlineView: React.FC<CanvasOutlineViewProps> = ({
                     </span>
                   ) : null}
 
-                  <div
-                    className="wf-item-locate-icon-compact"
-                    title={t('assets.locateOnCanvas') || '在创作画布定位'}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onFocusNode(node.id);
-                    }}
-                  >
-                    <Crosshair size={12} />
+                  <div className="wf-tree-item-actions">
+                    {onAddToConversation && (
+                      <button
+                        type="button"
+                        data-testid="wf-outline-add-chat"
+                        className="wf-item-locate-icon-compact"
+                        title={t('assets.addToConversation')}
+                        aria-label={t('assets.addToConversation')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAddToConversation(node);
+                        }}
+                      >
+                        <MessageSquarePlus size={12} />
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      className="wf-item-locate-icon-compact"
+                      title={t('assets.locateOnCanvas') || '在创作画布定位'}
+                      aria-label={t('assets.locateOnCanvas') || '在创作画布定位'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onFocusNode(node.id);
+                      }}
+                    >
+                      <Crosshair size={12} />
+                    </button>
                   </div>
                 </div>
               );

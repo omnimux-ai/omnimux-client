@@ -124,27 +124,114 @@ export function resolveCatalogPagePath(catalogDir, segments) {
 }
 
 /**
- * Read-only media stream. Never writes user files.
- * @param {import('node:http').ServerResponse} res
- * @param {number} status
- * @param {{ absolutePath: string, mime: string, size?: number }} stream
+ * Parse a single HTTP `Range: bytes=...` header against `totalSize`.
+ * Multi-range headers and unknown units return `null` (graceful 200 fallback).
+ * Malformed or unsatisfiable byte ranges return `{ invalid: true }` (416).
+ * @param {string | undefined} rangeHeader
+ * @param {number} totalSize
+ * @returns {{ start: number, end: number } | { invalid: true } | null}
  */
-export function sendPreview(res, status, stream) {
-  res.writeHead(status, {
-    'Content-Type': stream.mime,
-    'X-Content-Type-Options': 'nosniff',
-    ...(stream.mime.split(';')[0].trim().toLowerCase() === 'image/svg+xml'
-      ? { 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" } : {}),
-    ...(Number.isFinite(stream.size) ? { 'Content-Length': String(stream.size) } : {}),
-    'Cache-Control': stream.cacheControl || 'private, max-age=30',
-  })
-  createReadStream(stream.absolutePath).on('error', () => {
+export function parseByteRange(rangeHeader, totalSize) {
+  if (typeof rangeHeader !== 'string') return null
+  const trimmed = rangeHeader.trim()
+  if (!/^bytes=/i.test(trimmed)) return null
+  const spec = trimmed.slice(6).trim()
+  if (spec === '' || spec.includes(',')) return spec === '' ? { invalid: true } : null
+  const match = /^(\d*)-(\d*)$/.exec(spec)
+  if (!match || (match[1] === '' && match[2] === '')) return { invalid: true }
+  if (!Number.isFinite(totalSize) || totalSize <= 0) return { invalid: true }
+  if (match[1] === '') {
+    const suffix = Number(match[2])
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { invalid: true }
+    const start = Math.max(0, totalSize - suffix)
+    return { start, end: totalSize - 1 }
+  }
+  const start = Number(match[1])
+  const rawEnd = match[2] === '' ? totalSize - 1 : Number(match[2])
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(rawEnd) || start < 0 || start >= totalSize || rawEnd < start) {
+    return { invalid: true }
+  }
+  return { start, end: Math.min(rawEnd, totalSize - 1) }
+}
+
+/**
+ * @param {import('node:http').ServerResponse} res
+ * @param {string} absolutePath
+ * @param {{ start: number, end: number }} [range]
+ */
+function pipePreviewFile(res, absolutePath, range = undefined) {
+  const fileStream = range
+    ? createReadStream(absolutePath, { start: range.start, end: range.end })
+    : createReadStream(absolutePath)
+  fileStream.on('error', () => {
     if (!res.headersSent) {
       sendJson(res, 500, { error: 'internal', message: 'preview stream failed' })
       return
     }
     res.destroy()
-  }).pipe(res)
+  })
+  res.on?.('close', () => {
+    if (!res.writableEnded) fileStream.destroy()
+  })
+  fileStream.pipe(res)
+}
+
+/**
+ * Read-only media stream with optional single-range (206) and HEAD support. Never writes user files.
+ * @param {import('node:http').ServerResponse} res
+ * @param {number} status
+ * @param {{ absolutePath: string, mime: string, size?: number, cacheControl?: string }} stream
+ * @param {{ method?: string, headers?: Record<string, string | string[] | undefined> }} [req]
+ */
+export function sendPreview(res, status, stream, req = undefined) {
+  const baseMime = String(stream.mime || '').split(';')[0].trim().toLowerCase()
+  const baseHeaders = {
+    'Content-Type': stream.mime,
+    'X-Content-Type-Options': 'nosniff',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+    ...(baseMime === 'image/svg+xml'
+      ? { 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:" } : {}),
+    'Cache-Control': stream.cacheControl || 'private, max-age=30',
+  }
+  const size = Number.isFinite(stream.size) && stream.size >= 0 ? Number(stream.size) : null
+  const isHead = String(req?.method || '').toUpperCase() === 'HEAD'
+
+  if (status === 200 && size !== null) {
+    const range = parseByteRange(header(req, 'range'), size)
+    if (range && 'invalid' in range) {
+      res.writeHead(416, {
+        ...baseHeaders,
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes */${size}`,
+      })
+      res.end()
+      return
+    }
+    if (range) {
+      res.writeHead(206, {
+        ...baseHeaders,
+        'Accept-Ranges': 'bytes',
+        'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+        'Content-Length': String(range.end - range.start + 1),
+      })
+      if (isHead) {
+        res.end()
+        return
+      }
+      pipePreviewFile(res, stream.absolutePath, range)
+      return
+    }
+  }
+
+  res.writeHead(status, {
+    ...baseHeaders,
+    ...(size !== null ? { 'Accept-Ranges': 'bytes', 'Content-Length': String(size) } : {}),
+  })
+  if (isHead || size === 0) {
+    res.end()
+    return
+  }
+  pipePreviewFile(res, stream.absolutePath)
 }
 
 /**
@@ -283,7 +370,14 @@ function originFromReferer(referer) {
  * @param {string} name
  */
 function header(req, name) {
-  const value = req?.headers?.[name] ?? req?.headers?.[name.toLowerCase()]
+  const headers = req?.headers
+  if (!headers) return undefined
+  let value = headers[name] ?? headers[name.toLowerCase()]
+  if (value === undefined) {
+    const lower = name.toLowerCase()
+    const matchKey = Object.keys(headers).find((key) => key.toLowerCase() === lower)
+    if (matchKey) value = headers[matchKey]
+  }
   return Array.isArray(value) ? value[0] : value
 }
 
@@ -705,7 +799,7 @@ export function createAssetsDispatcher(deps) {
         return { status: 200, body: listed }
       }
 
-      if (library && method === 'GET' && path === '/omnimux/assets/library/preview') {
+      if (library && (method === 'GET' || method === 'HEAD') && path === '/omnimux/assets/library/preview') {
         const id = url.searchParams.get('id') || ''
         const fileId = url.searchParams.get('file') || ''
         const subPath = url.searchParams.get('path') || ''
@@ -1042,7 +1136,7 @@ export function createAssetsDispatcher(deps) {
         return { status: 200, body: { artifact } }
       }
 
-      if (method === 'GET' && path === '/omnimux/assets/artifacts/preview') {
+      if ((method === 'GET' || method === 'HEAD') && path === '/omnimux/assets/artifacts/preview') {
         const id = url.searchParams.get('id') || ''
         const artifact = artifacts.get(id)
         if (!artifact) throw new AssetsError('artifact-not-found', 'artifact not found')
@@ -1134,7 +1228,7 @@ export function registerAssetsRoutes(webServer, dispatcher, deps = {}) {
           return
         }
         if (result.stream) {
-          sendPreview(res, result.status, result.stream)
+          sendPreview(res, result.status, result.stream, req)
           return
         }
         if (typeof result.text === 'string') {

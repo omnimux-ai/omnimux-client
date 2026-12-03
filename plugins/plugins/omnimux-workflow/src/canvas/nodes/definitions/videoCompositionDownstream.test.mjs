@@ -207,11 +207,11 @@ test('下游放置：已有素材标题按实际状态点留宽', () => {
   assert.deepEqual(planWith([material], [])?.addNodes[0]?.position, { x: 470, y: 80 });
   for (const executionStatus of ['pending', 'running', 'completed', 'error', 'skipped']) {
     const obstacle = { ...material, data: { ...material.data, executionStatus } };
-    assert.deepEqual(planWith([obstacle], [])?.addNodes[0]?.position, { x: 470, y: 419 }, executionStatus);
+    assert.deepEqual(planWith([obstacle], [])?.addNodes[0]?.position, { x: 470, y: 420 }, executionStatus);
   }
   for (const status of ['generating', 'completed', 'failed', 'offline']) {
     const obstacle = { ...material, data: { ...material.data, status } };
-    assert.deepEqual(planWith([obstacle], [])?.addNodes[0]?.position, { x: 470, y: 419 }, status);
+    assert.deepEqual(planWith([obstacle], [])?.addNodes[0]?.position, { x: 470, y: 420 }, status);
   }
 });
 
@@ -220,12 +220,12 @@ test('下游放置：执行完成的模拟结果按文字徽标留宽', () => {
     data: { materialType: 'audio', label: '左右相邻', status: 'ready', executionStatus: 'completed', nodeHeight: 300 } };
   assert.deepEqual(planWith([material], [])?.addNodes[0]?.position, { x: 470, y: 80 });
   const simulated = { ...material, data: { ...material.data, simulated: true } };
-  assert.deepEqual(planWith([simulated], [])?.addNodes[0]?.position, { x: 470, y: 419 });
+  assert.deepEqual(planWith([simulated], [])?.addNodes[0]?.position, { x: 470, y: 420 });
 });
 
 test('下游放置：已有合成标题只为渲染中、完成和失败的状态点留宽', () => {
   const composition = { id: 'left-composition', type: 'video_composition', position: { x: 60, y: 300 } };
-  for (const [status, y] of [[undefined, 80], ['idle', 80], ['editing', 80], ['rendering', 419], ['completed', 419], ['error', 419]]) {
+  for (const [status, y] of [[undefined, 80], ['idle', 80], ['editing', 80], ['rendering', 420], ['completed', 420], ['error', 420]]) {
     const obstacle = { ...composition, data: { title: '左右相邻', status } };
     assert.deepEqual(planWith([obstacle], [])?.addNodes[0]?.position, { x: 470, y }, status);
   }
@@ -234,7 +234,7 @@ test('下游放置：已有合成标题只为渲染中、完成和失败的状�
 test('下游放置：已有卡片的横向长标题也占位', () => {
   const left = { id: 'left', type: 'material', position: { x: -160, y: 300 }, width: 350, height: 300,
     data: { materialType: 'text', label: '已有素材卡片的长标题向右伸出' } };
-  assert.deepEqual(planWith([left], [])?.addNodes[0]?.position, { x: 470, y: 419 });
+  assert.deepEqual(planWith([left], [])?.addNodes[0]?.position, { x: 470, y: 420 });
 });
 
 test('下游放置：未测量的导演台按实际默认卡身与外置标题避让', () => {
@@ -282,7 +282,7 @@ test('Host 首次回写：按来源完成态的标题避让', async t => {
   });
   const store = createWorkspaceStore({ workspacesDir: root });
   const service = createWorkflowClipService({ store });
-  const cases = [['一二三四五', 199], ['一二三四', 80], ['短', 80]];
+  const cases = [['一二三四五', 200], ['一二三四', 80], ['短', 80]];
   for (const [title, y] of cases) {
     await t.test(title, () => {
       const workspaceId = store.create(title).id;

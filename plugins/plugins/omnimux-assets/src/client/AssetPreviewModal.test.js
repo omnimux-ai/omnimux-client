@@ -190,3 +190,16 @@ describe('AssetPreviewModal - official voice audio failure copy (Issue #3058 PM 
     assert.match(modalJsx, /title=\{item\.title\}/)
   })
 })
+
+describe('AssetPreviewModal audio stage, video key reset, and added feedback reset', () => {
+  it('mounts keyed video, centered audio artwork plinth, and dark-mode color-scheme', () => {
+    assert.match(modalJsx, /<video\s+key=\{itemKey\}/)
+    assert.match(modalJsx, /className="omnimux-assets-modal-media-wrap omnimux-assets-modal-audio-stage"/)
+    assert.match(modalJsx, /className="omnimux-assets-modal-audio-artwork"/)
+    assert.match(modalJsx, /<AudioIcon size=\{28\} \/>/)
+    assert.match(modalJsx, /setAdded\(false\)/)
+    assert.match(stylesJs, /\.omnimux-assets-modal-audio-stage/)
+    assert.match(stylesJs, /\.omnimux-assets-modal-audio-artwork/)
+    assert.match(stylesJs, /body\[data-ds-dark-theme\] \.omnimux-assets-modal-audio\s*\{\s*color-scheme:\s*dark;/)
+  })
+})

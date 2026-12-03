@@ -17,6 +17,7 @@ import {
 } from 'dsh-ui-kit'
 import {
   AssetTypeIcon,
+  AudioIcon,
   BatchIcon,
   CheckIcon,
   DocIcon,
@@ -31,7 +32,7 @@ import {
   TrashIcon,
 } from './icons.jsx'
 import { previewUrl, revealAssetEntry } from './api.js'
-import { pickCoverFile, isVideoFile, addAssetToConversation, buildAssetPayload } from './add-to-chat.js'
+import { pickCoverFile, isVideoFile, isAudioFile, addAssetToConversation, buildAssetPayload } from './add-to-chat.js'
 import { isFolderAsset, resolveAssetMediaPreview } from './asset-routing.js'
 import { isRecipeAsset } from './recipe-batch-helpers.js'
 import { formatDateTime, formatTimeAgo } from './format.js'
@@ -130,6 +131,18 @@ function pickVideoFile(asset) {
 }
 
 /**
+ * Pick the first audio file on an asset when no image or video cover exists.
+ * @param {any} asset
+ * @returns {any | null}
+ */
+function pickAudioFile(asset) {
+  if (!asset) return null
+  if (isAudioFile(asset.cover)) return asset.cover
+  const files = Array.isArray(asset.files) ? asset.files : []
+  return files.find(isAudioFile) ?? null
+}
+
+/**
  * Resolve optional upload progress percentage [0, 100) for uploading assets.
  * @param {any} asset
  * @returns {number | null}
@@ -176,12 +189,13 @@ function AssetGridCard({
 
   const coverFile = pickCoverFile(asset)
   const videoFile = coverFile ? null : pickVideoFile(asset)
-  const revealTarget = coverFile || videoFile || (Array.isArray(asset?.files) ? asset.files[0] : null)
+  const audioFile = coverFile || videoFile ? null : pickAudioFile(asset)
+  const revealTarget = coverFile || videoFile || audioFile || (Array.isArray(asset?.files) ? asset.files[0] : null)
   const uploadProgress = resolveUploadProgress(asset)
 
   useEffect(() => {
     setBroken(false)
-  }, [asset?.id, coverFile?.id, videoFile?.id])
+  }, [asset?.id, coverFile?.id, videoFile?.id, audioFile?.id])
 
   useEffect(() => {
     return () => {
@@ -347,9 +361,11 @@ function AssetGridCard({
   } else {
     const FallbackIcon = isFolderAsset(asset)
       ? FolderIcon
-      : asset?.type === 'knowledge'
-        ? DocIcon
-        : FileIcon
+      : audioFile
+        ? AudioIcon
+        : asset?.type === 'knowledge'
+          ? DocIcon
+          : FileIcon
     visualNode = (
       <div className="omnimux-assets-card-placeholder" aria-hidden="true">
         <FallbackIcon size={22} />
@@ -585,7 +601,9 @@ function AssetListRow({
     onThumbLeave(asset.id)
     if (typeof onPreview === 'function') {
       const target = resolveAssetMediaPreview(asset)
-      const isPlayableMedia = Boolean(target.previewUrl && (target.kind === 'image' || target.kind === 'video'))
+      const isPlayableMedia = Boolean(
+        target.previewUrl && (target.kind === 'image' || target.kind === 'video' || target.kind === 'audio'),
+      )
       if (isPlayableMedia || !isFolderAsset(asset)) {
         onPreview(target)
         return

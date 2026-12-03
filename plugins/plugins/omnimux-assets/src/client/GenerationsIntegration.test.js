@@ -78,4 +78,10 @@ describe('Generations tab integration into Assets Stage', () => {
     assert.match(ASSETS_CSS, /\.omnimux-generation-image-thumb,\s*\n\.omnimux-generation-video-preview\s*\{[^}]*object-fit:\s*contain/)
     assert.match(ASSETS_CSS, /\.omnimux-generation-image-thumb,\s*\n\.omnimux-generation-video-preview\s*\{[^}]*border-radius:\s*8px/)
   })
+
+  it('forwards kind, extension, and pathInfo to onPreview on card click', () => {
+    assert.match(generationsViewJsx, /kind:\s*detectMediaKind\(artifact\)/)
+    assert.match(generationsViewJsx, /extension:\s*inferAssetExtension/)
+    assert.match(generationsViewJsx, /pathInfo:\s*artifact\.content_ref\s*\|\|\s*''/)
+  })
 })

@@ -54,6 +54,27 @@ import {
 
 export type SelectedElementType = 'none' | 'node';
 
+const SNAP_TO_GRID_STORAGE_KEY = 'omnimux:workflow:snapToGrid';
+
+function readInitialSnapToGrid(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage?.getItem(SNAP_TO_GRID_STORAGE_KEY) === 'true';
+  } catch (err) {
+    console.warn('[canvasStore] failed to read snapToGrid preference:', err);
+    return false;
+  }
+}
+
+function writeSnapToGridPreference(enabled: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage?.setItem(SNAP_TO_GRID_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch (err) {
+    console.warn('[canvasStore] failed to persist snapToGrid preference:', err);
+  }
+}
+
 // ============================================================================
 // History (ported from Gxgen useCanvasHistory, narrowed to nodes/edges)
 // ============================================================================
@@ -150,6 +171,15 @@ export interface CanvasState {
   setSelectedElement: (type: SelectedElementType, id: string | null) => void;
   /** Synchronously clear ReactFlow node/edge selection and UI selectedElement. */
   clearSelection: () => void;
+  /** Ephemeral canvas-view controls (never persisted to workspace snapshots). */
+  edgesHidden: boolean;
+  setEdgesHidden: (hidden: boolean) => void;
+  toggleEdgesHidden: () => void;
+  hoveredNodeId: string | null;
+  setHoveredNodeId: (id: string | null) => void;
+  snapToGrid: boolean;
+  setSnapToGrid: (enabled: boolean) => void;
+  toggleSnapToGrid: () => void;
 
   // ===== Store Reset =====
   resetStore: () => void;
@@ -376,6 +406,8 @@ export const useCanvasStore = create<CanvasState>()(
         nodes: nextNodes,
         edges: nextEdges,
         selectedElement: { type: 'none', id: null },
+        hoveredNodeId: null,
+        edgesHidden: false,
         past: [],
         future: [],
       });
@@ -481,6 +513,35 @@ export const useCanvasStore = create<CanvasState>()(
       set({ selectedElement: { type, id } });
     },
 
+    edgesHidden: false,
+
+    setEdgesHidden: (hidden: boolean) => {
+      set({ edgesHidden: hidden });
+    },
+
+    toggleEdgesHidden: () => {
+      set((state) => ({ edgesHidden: !state.edgesHidden }));
+    },
+
+    hoveredNodeId: null as string | null,
+
+    setHoveredNodeId: (id: string | null) => {
+      set((state) => (state.hoveredNodeId === id ? state : { hoveredNodeId: id }));
+    },
+
+    snapToGrid: readInitialSnapToGrid(),
+
+    setSnapToGrid: (enabled: boolean) => {
+      writeSnapToGridPreference(enabled);
+      set({ snapToGrid: enabled });
+    },
+
+    toggleSnapToGrid: () => {
+      const next = !get().snapToGrid;
+      writeSnapToGridPreference(next);
+      set({ snapToGrid: next });
+    },
+
     clearSelection: () => {
       const { nodes, edges, onNodesChange, onEdgesChange, selectedElement } = get();
       const nodeDeselects = nodes
@@ -509,6 +570,8 @@ export const useCanvasStore = create<CanvasState>()(
         nodes: [],
         edges: [],
         selectedElement: { type: 'none', id: null },
+        hoveredNodeId: null,
+        edgesHidden: false,
         past: [],
         future: [],
         catalogRuntime: null,

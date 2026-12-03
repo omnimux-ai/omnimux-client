@@ -32,6 +32,7 @@ export interface CanvasNodeActionMenuOption {
   label: string;
   icon?: string;
   description?: string;
+  disabled?: boolean;
 }
 
 interface CanvasNodeActionMenuProps {
@@ -132,8 +133,17 @@ const CanvasNodeActionMenu: React.FC<CanvasNodeActionMenuProps> = ({
           key={option.key}
           type="button"
           data-testid={`menu-item-${option.key}`}
-          className="wf-action-menu__item"
-          onClick={() => onSelect(option.key)}
+          disabled={Boolean(option.disabled)}
+          className={
+            option.disabled
+              ? 'wf-action-menu__item wf-action-menu__item--disabled'
+              : 'wf-action-menu__item'
+          }
+          onClick={() => {
+            if (!option.disabled) {
+              onSelect(option.key);
+            }
+          }}
         >
           <div className="wf-action-menu__item-inner">
             {option.icon ? (

@@ -40,6 +40,11 @@ export interface UseKeyboardShortcutsProps {
   onCategoryKey?: (catIndex: number) => void;
   onGroupSelected?: () => void;
   onUngroupSelected?: () => void;
+  onQuickAddAtCursor?: () => void;
+  onFocusNodeSearch?: () => void;
+  onQuickConnect?: () => void;
+  onRunSelectedNode?: () => void;
+  onTidyLayout?: () => void;
   isAssetsOpen?: boolean;
   enabled?: boolean;
 }
@@ -63,6 +68,11 @@ export type KeyboardShortcutAction =
   | 'selectAll'
   | 'undo'
   | 'redo'
+  | 'quickAddAtCursor'
+  | 'focusNodeSearch'
+  | 'quickConnect'
+  | 'runSelectedNode'
+  | 'tidyLayout'
   | { type: 'category'; index: number };
 
 export function isPlatformMac(): boolean {
@@ -93,6 +103,104 @@ export interface ShortcutContext {
   hasOpenModal?: boolean;
 }
 
+const INTERACTIVE_TAB_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A', 'SUMMARY', 'OPTION']);
+const INTERACTIVE_TAB_ROLES = new Set([
+  'button',
+  'menuitem',
+  'menuitemradio',
+  'menuitemcheckbox',
+  'tab',
+  'option',
+  'checkbox',
+  'switch',
+  'slider',
+  'combobox',
+  'dialog',
+  'menu',
+  'link',
+  'textbox',
+]);
+
+function isTargetInteractiveForTab(target: unknown): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as {
+    tagName?: string;
+    role?: string | null;
+    isContentEditable?: boolean;
+    contentEditable?: string;
+    getAttribute?: (name: string) => string | null;
+    closest?: (sel: string) => unknown;
+  };
+  if (el.isContentEditable) return true;
+  const ceAttr = typeof el.getAttribute === 'function' ? el.getAttribute('contenteditable') : el.contentEditable;
+  if (typeof ceAttr === 'string' && ceAttr !== '' && ceAttr.toLowerCase() !== 'false') {
+    return true;
+  }
+  if (typeof el.tagName === 'string' && INTERACTIVE_TAB_TAGS.has(el.tagName.toUpperCase())) {
+    return true;
+  }
+  const roleAttr = typeof el.getAttribute === 'function' ? el.getAttribute('role') : el.role;
+  if (typeof roleAttr === 'string' && INTERACTIVE_TAB_ROLES.has(roleAttr.toLowerCase())) {
+    return true;
+  }
+  if (typeof el.closest === 'function') {
+    const selector = [
+      'button',
+      'a',
+      'input',
+      'textarea',
+      'select',
+      '[contenteditable]:not([contenteditable="false"])',
+      '[role="button"]',
+      '[role="menuitem"]',
+      '[role="menuitemradio"]',
+      '[role="menuitemcheckbox"]',
+      '[role="checkbox"]',
+      '[role="switch"]',
+      '[role="slider"]',
+      '[role="combobox"]',
+      '[role="option"]',
+      '[role="tab"]',
+      '[role="dialog"]',
+      '[role="menu"]',
+      '.wf-canvas-toolbar',
+      '.wf-header-controls',
+      '.wf-floating-selection-bar',
+      '.wf-config-panel',
+      '.wf-assets-drawer-root',
+      '.wf-action-menu',
+      '.wf-context-menu',
+      '.wf-exec-queue',
+      '.wf-canvas-page-header',
+      '.wf-shortcuts-modal',
+      '.wf-zoom-popover',
+      '.wf-cursor-spawn-popover',
+    ].join(', ');
+    if (el.closest(selector)) return true;
+  }
+  return false;
+}
+
+function isOutsideCanvasFocus(target: unknown): boolean {
+  const docBody = typeof document !== 'undefined' ? document.body : null;
+  const docHtml = typeof document !== 'undefined' ? document.documentElement : null;
+  const checkEl = (el: unknown): boolean => {
+    if (!el || typeof el !== 'object') return false;
+    if (el === docBody || el === docHtml) return false;
+    const maybeEl = el as { tagName?: string; closest?: (sel: string) => unknown };
+    if (typeof maybeEl.closest !== 'function') return false;
+    const tag = typeof maybeEl.tagName === 'string' ? maybeEl.tagName.toUpperCase() : '';
+    if (tag === 'BODY' || tag === 'HTML') return false;
+    return !maybeEl.closest('.wf-canvas-root, .wf-canvas-editor');
+  };
+  if (checkEl(target)) return true;
+  if (typeof document !== 'undefined' && document.activeElement) {
+    if (isTargetInteractiveForTab(document.activeElement)) return true;
+    if (checkEl(document.activeElement)) return true;
+  }
+  return false;
+}
+
 /**
  * 将原生键盘事件解析为画布动作（纯函数，易于 100% 单元测试覆盖）。
  */
@@ -103,6 +211,7 @@ export function resolveKeyboardShortcutAction(
     altKey: boolean;
     shiftKey: boolean;
     key: string;
+    code?: string;
     target?: unknown;
   },
   context: ShortcutContext = {},
@@ -111,14 +220,18 @@ export function resolveKeyboardShortcutAction(
   const target = e.target as { tagName?: string; isContentEditable?: boolean } | null;
   if (
     target &&
-    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
   ) {
     return null;
   }
 
   const domModalOpen =
     typeof document !== 'undefined' &&
-    Boolean(document.querySelector('.wf-modal-overlay, [aria-modal="true"]'));
+    Boolean(
+      document.querySelector(
+        '.wf-modal-overlay, [aria-modal="true"], .wf-stage-overlay[data-visible="true"], .wf-text-stage-overlay[data-visible="true"]',
+      ),
+    );
   if (context.hasOpenModal || domModalOpen) {
     return null;
   }
@@ -127,6 +240,32 @@ export function resolveKeyboardShortcutAction(
   const isNoMod = !e.metaKey && !e.ctrlKey && !e.altKey;
   const keyLower = e.key.toLowerCase();
   const { hasSelection = false, hasNodeSelection = hasSelection, isAssetsOpen = false } = context;
+
+  // Option/Alt + Shift + F: DAG 拓扑整理（macOS Option+Shift+F 产出特殊字符，需兼容 e.code）
+  if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && (e.code === 'KeyF' || keyLower === 'f')) {
+    return 'tidyLayout';
+  }
+
+  // Tab: 仅在画布本身聚焦（非按钮/菜单/浮层/表单控件/宿主外部栏位）时打开光标处快速新建菜单
+  if (isNoMod && !e.shiftKey && e.key === 'Tab') {
+    if (isTargetInteractiveForTab(e.target) || isOutsideCanvasFocus(e.target)) return null;
+    return 'quickAddAtCursor';
+  }
+
+  // Cmd/Ctrl + F: 打开节点列表并聚焦搜索框
+  if (isMod && !e.shiftKey && keyLower === 'f') {
+    return 'focusNodeSearch';
+  }
+
+  // Cmd/Ctrl + L: 智能快速连线
+  if (isMod && !e.shiftKey && keyLower === 'l') {
+    return 'quickConnect';
+  }
+
+  // Cmd/Ctrl + Enter: 触发当前单选就绪节点生成
+  if (isMod && !e.shiftKey && e.key === 'Enter') {
+    return 'runSelectedNode';
+  }
 
   // 1~6 数字快捷键切换抽屉分类
   if (isNoMod && !e.shiftKey && isAssetsOpen && /^[1-6]$/.test(e.key)) {
@@ -247,6 +386,11 @@ export const useKeyboardShortcuts = ({
   onCategoryKey,
   onGroupSelected,
   onUngroupSelected,
+  onQuickAddAtCursor,
+  onFocusNodeSearch,
+  onQuickConnect,
+  onRunSelectedNode,
+  onTidyLayout,
   isAssetsOpen = false,
   enabled = true,
 }: UseKeyboardShortcutsProps) => {
@@ -269,6 +413,21 @@ export const useKeyboardShortcuts = ({
       }
 
       switch (action) {
+        case 'quickAddAtCursor':
+          onQuickAddAtCursor?.();
+          break;
+        case 'focusNodeSearch':
+          onFocusNodeSearch?.();
+          break;
+        case 'quickConnect':
+          onQuickConnect?.();
+          break;
+        case 'runSelectedNode':
+          onRunSelectedNode?.();
+          break;
+        case 'tidyLayout':
+          onTidyLayout?.();
+          break;
         case 'toggleAssets':
           onToggleAssets?.();
           break;
@@ -354,6 +513,11 @@ export const useKeyboardShortcuts = ({
     onCategoryKey,
     onGroupSelected,
     onUngroupSelected,
+    onQuickAddAtCursor,
+    onFocusNodeSearch,
+    onQuickConnect,
+    onRunSelectedNode,
+    onTidyLayout,
     isAssetsOpen,
   ]);
 };
