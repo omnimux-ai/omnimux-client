@@ -1810,6 +1810,31 @@ test('SM2 remediation: rewriteArrayResult fails closed when filter throws or ret
   }))
   assert.equal(nonArrayJson.content[0].text, '[]')
 
+  // 2b. Non-array res.value object alongside content with isError !== true fails closed on BOTH value and content
+  const nonArrayValueWithContent = await runTool('list_session', {}, async () => ({
+    isError: false,
+    value: { leaked: privDir },
+    content: [{ type: 'text', text: JSON.stringify({ secret: privDir }) }],
+  }))
+  assert.deepEqual(nonArrayValueWithContent.value, [])
+  assert.equal(nonArrayValueWithContent.content[0].text, '[]')
+
+  // 2c. Non-array res.value object without content and isError !== true fails closed to value: []
+  const nonArrayValueOnly = await runTool('list_workspace', {}, async () => ({
+    isError: false,
+    value: { leaked: privDir },
+  }))
+  assert.deepEqual(nonArrayValueOnly.value, [])
+
+  // 2d. Non-array res.value alongside valid JSON array content does not leak res.value
+  const nonArrayValueArrayText = await runTool('list_workspace', {}, async () => ({
+    isError: false,
+    value: { leaked: privDir },
+    content: [{ type: 'text', text: JSON.stringify([{ path: h.teamDir }, { path: privDir }]) }],
+  }))
+  assert.equal(nonArrayValueArrayText.content[0].text, JSON.stringify([{ path: h.teamDir }]))
+  assert.deepEqual(nonArrayValueArrayText.value, [{ path: h.teamDir }])
+
   // 3. isError: true preserves error response intact
   const errRes = await runTool('list_workspace', {}, async () => ({
     isError: true,
@@ -2369,4 +2394,86 @@ test('SM2 remediation: shell obfuscation, bare symlink cd, stateful terminal_sen
   ]) {
     await assert.rejects(() => runTool('run_code', { code: badCode, description: 'escape' }), { code: 'forbidden' }, `run_code must block: ${badCode}`)
   }
+})
+
+test('SM2 iteration 3: POSIX brace alternations in bash/terminal_send, glob/grep symlink wildcards, and multi-hop post-wildcard parent traversal are blocked', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i3-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privDir = join(h.root, 'priv-vault')
+  const subDir = join(h.teamDir, 'sub')
+  const docsDir = join(h.teamDir, 'docs')
+  const nestedDir = join(h.teamDir, 'a', 'b')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  mkdirSync(nestedDir, { recursive: true })
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I3', 'utf8')
+  symlinkSync(privDir, join(h.teamDir, 'sym-to-priv'))
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+
+  await runtime.run({ action: 'createBot', requestId: 'req-i3-priv', name: 'Vault', workDir: privDir, private: true })
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i3-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. bash blocks unquoted POSIX brace alternations reaching privDir or symlinks
+  for (const cmd of [
+    'cat ../{priv-vault,other}/secret.txt',
+    'cat ../priv-{vault,vault}/secret.txt',
+    'cat {sym-to-priv,sym-to-priv}/secret.txt',
+    'cd {sym-to-priv,other} && cat secret.txt',
+    'cd {docs,sub} && cat link-to-priv/secret.txt',
+    "cat ../{'priv-vault',other}/secret.txt",
+    'A=priv; cat ../{$A-vault,other}/secret.txt',
+  ]) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // Benign brace commands inside teamDir pass without false positives
+  for (const okCmd of [
+    'echo {a,b}',
+    'ls {sub,docs}',
+    'echo "{a,b}"',
+    'echo \'{"k":"v"}\'',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+  }
+
+  // 2. terminal_send blocks the same POSIX brace alternations and allows benign braces
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i3-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i3-1')
+  for (const text of [
+    'cat ../{priv-vault,other}/secret.txt',
+    'cat ../priv-{vault,vault}/secret.txt',
+    'cat {sym-to-priv,sym-to-priv}/secret.txt',
+    'cd {sym-to-priv,other} && cat secret.txt',
+  ]) {
+    await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i3-1', text }), { code: 'forbidden' }, `terminal_send must block: ${text}`)
+  }
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i3-1', text: 'echo {a,b}' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i3-1', text: 'ls {sub,docs}' }), 'ok')
+  await runTool('terminal_close', { sessionId: 'term-i3-1' })
+
+  // 3. glob & grep symlink wildcard prefix & multi-hop post-wildcard parent traversal
+  for (const [toolName, args] of [
+    ['glob', { path: h.teamDir, pattern: 'sym-to-pri*/**' }],
+    ['glob', { path: h.teamDir, pattern: 'sub/link-to-*/**' }],
+    ['grep', { path: h.teamDir, pattern: 'TOP_SECRET', include: 'sym-to-pri*/**' }],
+    ['glob', { path: nestedDir, pattern: '*/../../../**' }],
+    ['grep', { path: nestedDir, pattern: 'TOP_SECRET', glob: '*/../../../**' }],
+  ]) {
+    await assert.rejects(() => runTool(toolName, args), { code: 'forbidden' }, `${toolName} must block ${JSON.stringify(args)}`)
+  }
+  assert.equal(await runTool('glob', { path: h.teamDir, pattern: 'sub/../*.js' }), 'ok')
 })

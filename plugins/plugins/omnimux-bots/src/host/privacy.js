@@ -61,6 +61,94 @@ export function hasDirectHostModuleAccess(code) {
   return normalized !== code && HOST_MODULE_RE.test(normalized)
 }
 
+export function expandBraceAlternations(token, {
+  maxBranches = 64,
+  maxDepth = 4,
+  unquotedMask,
+  requireComma = false,
+} = {}) {
+  if (typeof token !== 'string' || token.trim() === '') return []
+  if (!token.includes('{')) return [token]
+
+  const initialMask = unquotedMask
+    ? Array.from(token, (_, i) => (unquotedMask instanceof Set ? unquotedMask.has(i) : Boolean(unquotedMask[i])))
+    : null
+  if (initialMask && !initialMask.some(Boolean)) return [token]
+
+  const findInnermostBraceSpan = (str, mask) => {
+    const stack = []
+    for (let i = 0; i < str.length; i += 1) {
+      if (mask && !mask[i]) continue
+      const ch = str[i]
+      if (ch === '{') {
+        stack.push({ start: i, commas: [] })
+      } else if (ch === ',') {
+        if (stack.length > 0) stack[stack.length - 1].commas.push(i)
+      } else if (ch === '}') {
+        if (stack.length > 0) {
+          const top = stack.pop()
+          if (!requireComma || top.commas.length > 0) {
+            return { start: top.start, end: i, commas: top.commas }
+          }
+        }
+      }
+    }
+    return null
+  }
+
+  let current = [{ str: token, mask: initialMask }]
+  let overflowed = false
+
+  for (let depth = 0; depth < maxDepth; depth += 1) {
+    let expandedAny = false
+    const next = []
+    for (const item of current) {
+      const span = findInnermostBraceSpan(item.str, item.mask)
+      if (!span) {
+        next.push(item)
+        continue
+      }
+      expandedAny = true
+      const prefixStr = item.str.slice(0, span.start)
+      const prefixMask = item.mask ? item.mask.slice(0, span.start) : null
+      const suffixStr = item.str.slice(span.end + 1)
+      const suffixMask = item.mask ? item.mask.slice(span.end + 1) : null
+      const boundaries = [span.start, ...span.commas, span.end]
+      for (let idx = 0; idx < boundaries.length - 1; idx += 1) {
+        if (next.length >= maxBranches) {
+          overflowed = true
+          break
+        }
+        const optStart = boundaries[idx] + 1
+        const optEnd = boundaries[idx + 1]
+        const optStr = item.str.slice(optStart, optEnd)
+        const optMask = item.mask ? item.mask.slice(optStart, optEnd) : null
+        next.push({
+          str: `${prefixStr}${optStr}${suffixStr}`,
+          mask: item.mask ? [...prefixMask, ...optMask, ...suffixMask] : null,
+        })
+      }
+      if (overflowed) break
+    }
+    current = next
+    if (overflowed || !expandedAny) break
+  }
+
+  const hasRemaining = current.some(item => findInnermostBraceSpan(item.str, item.mask) !== null)
+  if (overflowed || hasRemaining) {
+    const fallback = new Set(current.map(c => c.str))
+    for (const part of token.split(/[{}]/)) {
+      for (const piece of part.split(',')) {
+        const trimmed = piece.trim()
+        if (trimmed && fallback.size < maxBranches) fallback.add(trimmed)
+      }
+    }
+    return [...fallback].slice(0, maxBranches)
+  }
+
+  return [...new Set(current.map(c => c.str))]
+}
+
 function decodeAnsiCSequence(text, startIdx) {
   let out = ''
   let raw = "$'"
@@ -127,13 +215,19 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
   let redirects = []
   let bufDequoted = ''
   let bufRaw = ''
+  let unquotedBraces = new Set()
+  let braceKinds = []
   let inWord = false
   let quote = null
   let pendingRedirect = false
 
   const pushWord = () => {
     if (!inWord) return
-    const entry = { dequoted: bufDequoted, rawPreserved: bufRaw }
+    const entry = {
+      dequoted: bufDequoted,
+      rawPreserved: bufRaw,
+      unquotedBraces,
+    }
     tokens.push(entry)
     if (pendingRedirect) {
       redirects.push(entry)
@@ -141,6 +235,8 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
     }
     bufDequoted = ''
     bufRaw = ''
+    unquotedBraces = new Set()
+    braceKinds = []
     inWord = false
   }
 
@@ -235,6 +331,14 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
       i += 1
       continue
     }
+    if (dialect === 'posix' && ch === '$' && preExpanded[i + 1] === '{') {
+      inWord = true
+      braceKinds.push('param')
+      bufDequoted += '${'
+      bufRaw += '${'
+      i += 1
+      continue
+    }
     if (ch === '&' || ch === '|') {
       const next = preExpanded[i + 1]
       if (next === ch || (ch === '|' && next === '&')) i += 1
@@ -252,6 +356,19 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
       continue
     }
     inWord = true
+    if (dialect === 'posix') {
+      if (ch === '{') {
+        braceKinds.push('brace')
+        unquotedBraces.add(bufDequoted.length)
+      } else if (ch === ',' && braceKinds.at(-1) === 'brace') {
+        unquotedBraces.add(bufDequoted.length)
+      } else if (ch === '}' && braceKinds.length > 0) {
+        const kind = braceKinds.pop()
+        if (kind === 'brace') {
+          unquotedBraces.add(bufDequoted.length)
+        }
+      }
+    }
     bufDequoted += ch
     bufRaw += ch
   }
@@ -279,6 +396,17 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
     return out
   }
 
+  const expandTokenBraces = (tok) => {
+    const rawBranches = dialect === 'posix' && tok.unquotedBraces?.size > 0
+      ? expandBraceAlternations(tok.dequoted, { unquotedMask: tok.unquotedBraces, requireComma: true })
+      : [tok.dequoted]
+    const expanded = []
+    for (const branch of rawBranches) {
+      expanded.push(expandVars(branch))
+    }
+    return [...new Set(expanded)]
+  }
+
   const expandedSegments = []
   for (const seg of rawSegments) {
     const outTokens = []
@@ -287,7 +415,8 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
       const tok = seg.tokens[idx]
       const dequoted = expandVars(tok.dequoted)
       const rawPreserved = expandVars(tok.rawPreserved)
-      outTokens.push({ dequoted, rawPreserved })
+      const braceBranches = expandTokenBraces(tok)
+      outTokens.push({ dequoted, rawPreserved, braceBranches })
 
       const lower = dequoted.toLowerCase()
       if (!seenCommand && SHELL_ASSIGN_PREFIXES.has(lower)) {
@@ -320,6 +449,7 @@ export function parseShellSegments(text, { dialect = 'posix', env = {} } = {}) {
     const outRedirects = seg.redirects.map(r => ({
       dequoted: expandVars(r.dequoted),
       rawPreserved: expandVars(r.rawPreserved),
+      braceBranches: expandTokenBraces(r),
     }))
     expandedSegments.push({ tokens: outTokens, redirects: outRedirects })
   }
@@ -624,16 +754,16 @@ export function createPrivacyService(ctx, {
     return undefined
   }
 
-  async function symlinksInBase(dir, memo) {
-    if (!dir) return new Set()
+  async function symlinkMapInBase(dir, memo) {
+    if (!dir) return new Map()
     const key = `symlinks:${foldPath(dir)}`
     if (memo?.has(key)) return memo.get(key)
     const promise = (async () => {
-      const names = new Set()
+      const names = new Map()
       try {
         const entries = await readdir(dir, { withFileTypes: true })
         for (const entry of entries) {
-          if (entry.isSymbolicLink()) names.add(foldPath(entry.name))
+          if (entry.isSymbolicLink()) names.set(foldPath(entry.name), entry.name)
         }
       } catch (err) {
         if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') {
@@ -647,6 +777,16 @@ export function createPrivacyService(ctx, {
       promise.catch(() => memo.delete(key))
     }
     return promise
+  }
+
+  async function symlinksInBase(dir, memo) {
+    const map = await symlinkMapInBase(dir, memo)
+    return new Set(map.keys())
+  }
+
+  async function symlinkNamesInBase(dir, memo) {
+    const map = await symlinkMapInBase(dir, memo)
+    return [...map.values()]
   }
 
   async function ownerInText(text, { self, base, memo, dialect = 'posix' } = {}) {
@@ -713,19 +853,35 @@ export function createPrivacyService(ctx, {
       return info
     }
 
-    let curBase = base
-    let prevBase = base
+    let curBases = base ? [base] : []
+    let prevBases = base ? [base] : []
+    const dedupeBases = (list) => {
+      const seen = new Set()
+      const out = []
+      for (const item of list) {
+        if (!item) continue
+        const key = foldPath(item)
+        if (!seen.has(key)) {
+          seen.add(key)
+          out.push(item)
+          if (out.length >= 16) break
+        }
+      }
+      return out
+    }
 
     for (const seg of segments) {
-      const checkBases = curBase && base && foldPath(curBase) !== foldPath(base)
-        ? [curBase, base]
-        : [curBase ?? base]
+      const mergedBases = dedupeBases([...curBases, base])
+      const checkBases = mergedBases.length > 0 ? mergedBases : [undefined]
 
       const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
       if (cdTarget) {
+        const cdBranches = Array.isArray(cdTarget.braceBranches) && cdTarget.braceBranches.length > 0
+          ? cdTarget.braceBranches
+          : [cdTarget.dequoted]
         const rawTargets = cdTarget.dequoted === '-'
-          ? [prevBase ?? curBase].filter(Boolean)
-          : [cdTarget.dequoted, cdTarget.rawPreserved].filter(Boolean)
+          ? (prevBases.length > 0 ? prevBases : curBases)
+          : [...cdBranches, cdTarget.dequoted, cdTarget.rawPreserved].filter(Boolean)
         for (const rawT of [...new Set(rawTargets)]) {
           const targetVal = rawT === '~' ? homeVal : rawT
           for (const variant of normalizeSlashAndDrive(targetVal)) {
@@ -736,20 +892,35 @@ export function createPrivacyService(ctx, {
             }
           }
         }
-        const primary = cdTarget.dequoted === '-'
-          ? (prevBase ?? curBase)
-          : (cdTarget.dequoted === '~' ? homeVal : cdTarget.dequoted)
-        if (primary) {
-          const nextDir = curBase ? resolve(curBase, expandHome(primary)) : resolve(expandHome(primary))
-          const nextCanon = await realBeyond(nextDir).catch(() => nextDir)
-          prevBase = curBase
-          curBase = nextCanon
+        if (cdTarget.dequoted === '-') {
+          const swap = curBases
+          curBases = prevBases
+          prevBases = swap
+        } else {
+          const nextBases = []
+          const activeCur = curBases.length > 0 ? curBases : [undefined]
+          for (const branch of cdBranches) {
+            if (!branch) continue
+            const targetVal = branch === '~' ? homeVal : branch
+            for (const curB of activeCur) {
+              const nextDir = curB ? resolve(curB, expandHome(targetVal)) : resolve(expandHome(targetVal))
+              const nextCanon = await realBeyond(nextDir).catch(() => nextDir)
+              nextBases.push(nextCanon)
+              if (nextBases.length >= 16) break
+            }
+            if (nextBases.length >= 16) break
+          }
+          if (nextBases.length > 0) {
+            prevBases = curBases
+            curBases = dedupeBases(nextBases)
+          }
         }
       }
 
       const candSet = new Set()
       for (const tok of [...seg.tokens, ...seg.redirects]) {
-        for (const form of [tok.dequoted, tok.rawPreserved]) {
+        const forms = [...new Set([...(tok.braceBranches ?? []), tok.dequoted, tok.rawPreserved])]
+        for (const form of forms) {
           if (!form) continue
           candSet.add(form)
           const stripped = form.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
@@ -1186,6 +1357,8 @@ export function createPrivacyService(ctx, {
     ownerOfPath,
     ownerOfSession,
     ownerInText,
+    symlinksInBase,
+    symlinkNamesInBase,
     hasDirectHostModuleAccess,
     privateClash,
     enforceNonNeverPolicy,

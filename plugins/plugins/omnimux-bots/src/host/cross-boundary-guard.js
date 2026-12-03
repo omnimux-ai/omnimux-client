@@ -3,7 +3,7 @@ import { lstat, readlink, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, parse as parsePath, resolve } from 'node:path'
 import { expandHome, realBeyond, within } from './folders.js'
-import { extractCdTargetFromSegment, normalizeCodeExpressions, parseShellSegments } from './privacy.js'
+import { expandBraceAlternations, extractCdTargetFromSegment, normalizeCodeExpressions, parseShellSegments } from './privacy.js'
 import { BotError } from './state.js'
 
 const READ_FILE_ARGS = Object.freeze({
@@ -81,50 +81,75 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix' } = {}
     }
   } else {
     const segments = parseShellSegments(command, { dialect, env: { HOME: home } })
-    let virtualRel = ''
-    let prevVirtualRel = ''
+    let virtualRels = ['']
+    let prevVirtualRels = ['']
     const isAnchored = p => p.startsWith('/') || p.startsWith('~') || /^[A-Za-z]:/.test(p)
-    const applyVirtualBase = (tok) => {
-      if (!virtualRel || isAnchored(tok)) return tok
-      return isAnchored(virtualRel) ? resolve(virtualRel, expandHome(tok)) : join(virtualRel, tok)
+    const applyVirtualBase = (tok, vRel) => {
+      if (!vRel || isAnchored(tok)) return tok
+      return isAnchored(vRel) ? resolve(vRel, expandHome(tok)) : join(vRel, tok)
     }
+    const dedupeRels = list => [...new Set(list)].slice(0, 16)
 
     for (const seg of segments) {
       const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
       if (cdTarget) {
-        const cdRaw = cdTarget.dequoted === '-' ? prevVirtualRel : cdTarget.dequoted
-        for (const form of [cdRaw, cdTarget.rawPreserved]) {
+        const cdBranches = Array.isArray(cdTarget.braceBranches) && cdTarget.braceBranches.length > 0
+          ? cdTarget.braceBranches
+          : [cdTarget.dequoted]
+        const rawForms = cdTarget.dequoted === '-'
+          ? prevVirtualRels
+          : [...cdBranches, cdTarget.dequoted, cdTarget.rawPreserved]
+        for (const form of [...new Set(rawForms)]) {
           if (!form || form === '-') continue
           const targetPath = form === '~' ? home : form
           forcedCdTargets.add(targetPath)
-          forcedCdTargets.add(applyVirtualBase(targetPath))
+          for (const vRel of virtualRels) {
+            forcedCdTargets.add(applyVirtualBase(targetPath, vRel))
+          }
         }
-        if (cdRaw && cdRaw !== '-') {
-          const nextVirtual = cdRaw === '~'
-            ? home
-            : (isAnchored(cdRaw) ? cdRaw : (virtualRel ? (isAnchored(virtualRel) ? resolve(virtualRel, cdRaw) : join(virtualRel, cdRaw)) : cdRaw))
-          prevVirtualRel = virtualRel
-          virtualRel = nextVirtual
-        } else if (cdTarget.dequoted === '-') {
-          const swap = virtualRel
-          virtualRel = prevVirtualRel
-          prevVirtualRel = swap
+        if (cdTarget.dequoted === '-') {
+          const swap = virtualRels
+          virtualRels = prevVirtualRels
+          prevVirtualRels = swap
+        } else {
+          const nextRels = []
+          for (const cdRaw of cdBranches) {
+            if (!cdRaw || cdRaw === '-') continue
+            if (cdRaw === '~') {
+              nextRels.push(home)
+            } else if (isAnchored(cdRaw)) {
+              nextRels.push(cdRaw)
+            } else {
+              for (const vRel of virtualRels) {
+                nextRels.push(vRel ? (isAnchored(vRel) ? resolve(vRel, cdRaw) : join(vRel, cdRaw)) : cdRaw)
+              }
+            }
+          }
+          if (nextRels.length > 0) {
+            prevVirtualRels = virtualRels
+            virtualRels = dedupeRels(nextRels)
+          }
         }
       }
 
       for (const tok of [...seg.tokens, ...seg.redirects]) {
-        for (const form of [tok.dequoted, tok.rawPreserved]) {
+        const forms = [...new Set([...(tok.braceBranches ?? []), tok.dequoted, tok.rawPreserved])]
+        for (const form of forms) {
           if (!form) continue
           const cleaned = form.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
           if (!cleaned) continue
           rawTokens.add(cleaned)
-          rawTokens.add(applyVirtualBase(cleaned))
+          for (const vRel of virtualRels) {
+            rawTokens.add(applyVirtualBase(cleaned, vRel))
+          }
           const eq = cleaned.indexOf('=')
           if (eq > 0 && eq < cleaned.length - 1) {
             const rhs = cleaned.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, '')
             if (rhs) {
               rawTokens.add(rhs)
-              rawTokens.add(applyVirtualBase(rhs))
+              for (const vRel of virtualRels) {
+                rawTokens.add(applyVirtualBase(rhs, vRel))
+              }
             }
           }
         }
@@ -156,50 +181,32 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix' } = {}
   return [...new Set(paths)]
 }
 
-function expandBraceGlob(pattern, { maxBranches = 64, maxDepth = 4 } = {}) {
-  if (typeof pattern !== 'string' || pattern.trim() === '') return []
-  if (!pattern.includes('{')) return [pattern]
-  let current = [pattern]
-  let overflowed = false
-
-  for (let depth = 0; depth < maxDepth; depth += 1) {
-    let expandedAny = false
-    const next = []
-    for (const item of current) {
-      const match = /\{([^{}]*)\}/.exec(item)
-      if (!match) {
-        next.push(item)
-        continue
+function globSegmentToRegex(segment) {
+  let out = '^'
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i]
+    if (ch === '*') {
+      out += '.*'
+    } else if (ch === '?') {
+      out += '.'
+    } else if (ch === '[') {
+      const closeIdx = segment.indexOf(']', i + 1)
+      if (closeIdx > i + 1) {
+        let inner = segment.slice(i + 1, closeIdx)
+        if (inner.startsWith('!')) inner = `^${inner.slice(1)}`
+        out += `[${inner.replace(/\\/g, '\\\\')}]`
+        i = closeIdx
+      } else {
+        out += '\\['
       }
-      expandedAny = true
-      const prefix = item.slice(0, match.index)
-      const suffix = item.slice(match.index + match[0].length)
-      const options = match[1].split(',')
-      for (const opt of options) {
-        if (next.length >= maxBranches) {
-          overflowed = true
-          break
-        }
-        next.push(`${prefix}${opt}${suffix}`)
-      }
-      if (overflowed) break
+    } else if ('\\^$.|+(){}'.includes(ch)) {
+      out += `\\${ch}`
+    } else {
+      out += ch
     }
-    current = next
-    if (overflowed || !expandedAny) break
   }
-
-  const hasRemainingBraces = current.some(item => item.includes('{') || item.includes('}'))
-  if (overflowed || hasRemainingBraces) {
-    const fallback = new Set(current)
-    for (const part of pattern.split(/[{}]/)) {
-      for (const piece of part.split(',')) {
-        const trimmed = piece.trim()
-        if (trimmed && fallback.size < maxBranches) fallback.add(trimmed)
-      }
-    }
-    return [...fallback].slice(0, maxBranches)
-  }
-  return [...new Set(current)]
+  out += '$'
+  return new RegExp(out, process.platform === 'linux' ? '' : 'i')
 }
 
 function staticPatternPrefix(pattern) {
@@ -754,11 +761,27 @@ export function createCrossBoundaryGuard(ctx, {
         }
         if (isJson && Array.isArray(parsed)) {
           const filtered = await filterFn(parsed)
-          return { ...res, content: [{ type: 'text', text: JSON.stringify(filtered) }] }
+          return {
+            ...res,
+            ...(res.value !== undefined && res.isError !== true ? { value: filtered } : {}),
+            content: [{ type: 'text', text: JSON.stringify(filtered) }],
+          }
         }
         if (res.isError !== true) {
           warn?.('omnimux-bots: unexpected non-array listing result; returning empty list for privacy safety')
-          return { ...res, content: [{ type: 'text', text: '[]' }] }
+          return {
+            ...res,
+            ...(res.value !== undefined ? { value: [] } : {}),
+            content: [{ type: 'text', text: '[]' }],
+          }
+        }
+      }
+      if (res.value !== undefined && res.isError !== true) {
+        warn?.('omnimux-bots: unexpected non-array listing result; returning empty list for privacy safety')
+        return {
+          ...res,
+          value: [],
+          ...(Array.isArray(res.content) ? { content: [{ type: 'text', text: '[]' }] } : {}),
         }
       }
     }
@@ -864,13 +887,55 @@ export function createCrossBoundaryGuard(ctx, {
         : [args?.include, args?.glob]
       for (const pat of patternFields) {
         if (typeof pat !== 'string' || pat.trim() === '') continue
-        for (const branch of expandBraceGlob(pat)) {
+        for (const branch of expandBraceAlternations(pat)) {
           const prefix = staticPatternPrefix(branch)
           if (prefix) {
             await assertNoProtectedPath(prefix, { self, search: true, base: resolvedSearchBase, memo })
           }
-          if (/[*?[{].*\.\./.test(branch)) {
-            await assertNoProtectedPath(resolve(resolvedSearchBase, '..'), { self, search: true, base: resolvedSearchBase, memo })
+          const firstWildIdx = branch.search(/[*?[{]/)
+          if (firstWildIdx !== -1) {
+            const beforeWild = branch.slice(0, firstWildIdx)
+            const lastSep = Math.max(beforeWild.lastIndexOf('/'), beforeWild.lastIndexOf('\\'))
+            const segStart = lastSep + 1
+            const restAfterStart = branch.slice(segStart)
+            const nextSepRel = restAfterStart.search(/[\\/]/)
+            const segEnd = nextSepRel === -1 ? branch.length : segStart + nextSepRel
+            const wildcardSeg = branch.slice(segStart, segEnd)
+            if (wildcardSeg && wildcardSeg !== '**') {
+              const parentPrefix = branch.slice(0, segStart)
+              const parentDir = parentPrefix
+                ? resolve(resolvedSearchBase, expandHome(parentPrefix))
+                : resolvedSearchBase
+              const symNames = (await privacy.symlinkNamesInBase?.(parentDir, memo))
+                ?? [...(await privacy.symlinksInBase?.(parentDir, memo) ?? [])]
+              if (symNames.length > 0) {
+                const segRegex = globSegmentToRegex(wildcardSeg)
+                for (const symName of symNames) {
+                  if (segRegex.test(symName)) {
+                    await assertNoProtectedPath(join(parentDir, symName), {
+                      self,
+                      search: true,
+                      base: resolvedSearchBase,
+                      memo,
+                    })
+                  }
+                }
+              }
+            }
+            const afterWildcard = branch.slice(segEnd + 1)
+            const postWildDotDots = afterWildcard
+              ? afterWildcard.split(/[\\/]+/).filter(s => s === '..').length
+              : 0
+            if (postWildDotDots > 0) {
+              let curParent = resolvedSearchBase
+              const maxHops = Math.min(postWildDotDots, 64)
+              for (let hop = 0; hop < maxHops; hop += 1) {
+                const nextParent = resolve(curParent, '..')
+                if (nextParent === curParent) break
+                curParent = nextParent
+                await assertNoProtectedPath(curParent, { self, search: true, base: resolvedSearchBase, memo })
+              }
+            }
           }
           await assertNoProtectedText(branch, { self, base: resolvedSearchBase, memo })
         }
@@ -1015,9 +1080,10 @@ export function createCrossBoundaryGuard(ctx, {
             for (const seg of segments) {
               const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
               if (!cdTarget) continue
+              const primaryDest = (Array.isArray(cdTarget.braceBranches) && cdTarget.braceBranches[0]) ?? cdTarget.dequoted
               const rawDest = cdTarget.dequoted === '-'
                 ? prev
-                : (cdTarget.dequoted === '~' ? homedir() : cdTarget.dequoted)
+                : (primaryDest === '~' ? homedir() : primaryDest)
               if (!rawDest) continue
               const nextCandidate = cur ? resolve(cur, expandHome(rawDest)) : resolve(expandHome(rawDest))
               let isDir = false
