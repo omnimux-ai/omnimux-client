@@ -36,6 +36,28 @@ function pickDefaultPersonaId(personas, platform = process.platform) {
   return (match || list[0]).id
 }
 
+function resolveDefaultHostTimezone() {
+  if (typeof Intl?.DateTimeFormat === 'function') {
+    const tz = Intl.DateTimeFormat().resolvedOptions()?.timeZone
+    if (typeof tz === 'string' && tz.trim()) return tz.trim()
+  }
+  return 'UTC'
+}
+
+function resolveDefaultHostLanguages() {
+  if (typeof Intl?.DateTimeFormat === 'function') {
+    const locale = Intl.DateTimeFormat().resolvedOptions()?.locale
+    if (typeof locale === 'string' && locale.trim()) {
+      const normalized = locale.trim().replace('_', '-')
+      const lang = normalized.split('-')[0]
+      return lang && lang.toLowerCase() !== normalized.toLowerCase()
+        ? [normalized, lang]
+        : [normalized]
+    }
+  }
+  return ['en-US', 'en']
+}
+
 export function normalizeProfilePayload(body = {}, existing = null, opts = {}) {
   const id = existing?.id ?? (typeof body.id === 'string' ? body.id.trim() : '')
   const name = typeof body.name === 'string' ? body.name.trim() : String(existing?.name || '').trim()
@@ -44,7 +66,7 @@ export function normalizeProfilePayload(body = {}, existing = null, opts = {}) {
   }
 
   let projectId = existing?.project_id ?? null
-  for (const key of ['project_id', 'projectId', 'group_id', 'groupId', 'group']) {
+  for (const key of ['project_id', 'projectId', 'group_id', 'groupId']) {
     if (body[key] !== undefined) {
       projectId = cleanOptionalId(body[key])
       break
@@ -58,6 +80,9 @@ export function normalizeProfilePayload(body = {}, existing = null, opts = {}) {
       break
     }
   }
+
+  const defaultTimezone = !existing && !proxyId ? resolveDefaultHostTimezone() : null
+  const defaultLanguages = !existing && !proxyId ? resolveDefaultHostLanguages() : null
 
   const explicitPersona = cleanOptionalId(body.persona_id) ?? cleanOptionalId(body.persona)
   const personaId =
@@ -116,13 +141,16 @@ export function normalizeProfilePayload(body = {}, existing = null, opts = {}) {
     allow_no_proxy: allowNoProxy,
     proxy: null,
     proxy_id: proxyId,
-    timezone: body.timezone !== undefined ? (body.timezone ? String(body.timezone) : null) : (existing?.timezone ?? null),
+    timezone:
+      body.timezone !== undefined
+        ? (body.timezone ? String(body.timezone) : null)
+        : (existing ? (existing.timezone ?? null) : defaultTimezone),
     languages:
       body.languages !== undefined
         ? Array.isArray(body.languages)
           ? body.languages.map(String)
           : null
-        : (existing?.languages ?? null),
+        : (existing ? (existing.languages ?? null) : defaultLanguages),
     overrides:
       body.overrides && typeof body.overrides === 'object' && !Array.isArray(body.overrides)
         ? body.overrides
@@ -734,12 +762,16 @@ export function createPiBrowseDriver(deps) {
       const useBackground = Boolean(background)
       const attemptLaunch = async () => {
         await ensureSidecarRunning()
-        const res = await ipcClient.call('profile.launch', {
-          id,
-          ...(url ? { url } : {}),
-          cdp: useCdp,
-          background: useBackground,
-        })
+        const res = await ipcClient.call(
+          'profile.launch',
+          {
+            id,
+            ...(url ? { url } : {}),
+            cdp: useCdp,
+            background: useBackground,
+          },
+          { timeoutMs: deps.launchTimeoutMs ?? 45_000 },
+        )
         recordLaunchEndpoint(id, res, useBackground)
         return { ok: true, id, profileId: id, reused: false, launch: redactAny(res) }
       }
@@ -747,7 +779,7 @@ export function createPiBrowseDriver(deps) {
         return await attemptLaunch()
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err || '')
-        if (reuseIfRunning !== false && /already running/i.test(msg)) {
+        if (reuseIfRunning !== false && /already\s+(?:running|open)/i.test(msg)) {
           if (url) {
             await ipcClient.call('page.navigate', { id, url: String(url) }, { timeoutMs: 30_000 }).catch((navErr) => {
               logger?.warn?.('omnimux-social: reuse launch navigate warning', { error: navErr?.message })
@@ -1140,15 +1172,65 @@ export function createPiBrowseDriver(deps) {
       return []
     },
 
-    async openUrl({ profileId, url, background = false, cdp = true, reuseIfRunning = true } = {}) {
+    async openUrl({ profileId, url, background = false, cdp = true, reuseIfRunning = true, waitUntilLoad = true } = {}) {
       if (!profileId || !url) throw new SocialError('invalid-input', 'profileId and url are required')
+      const shouldWaitForLoad = waitUntilLoad !== false
       const launched = await driver.launchProfile({
         id: profileId,
-        url: String(url),
+        ...(shouldWaitForLoad ? { url: String(url) } : {}),
         cdp,
         background,
         reuseIfRunning,
       })
+
+      if (!shouldWaitForLoad) {
+        let navigatedViaCdp = false
+        if (cdp !== false) {
+          let navCdp = null
+          try {
+            navCdp = await driver.openCdpPage({ profileId, background })
+            const oldTargetId = navCdp.targetId || null
+            const sendTarget = (m, p) => (typeof navCdp.callBrowser === 'function' ? navCdp.callBrowser(m, p) : navCdp.call(m, p))
+            const created = await sendTarget('Target.createTarget', { url: String(url) })
+            if (created?.targetId) {
+              const prev = liveEndpoints.get(profileId) || {}
+              liveEndpoints.set(profileId, { ...prev, activeTargetId: created.targetId })
+              if (!background) {
+                await sendTarget('Target.activateTarget', { targetId: created.targetId }).catch(() => {})
+              }
+              if (oldTargetId && oldTargetId !== created.targetId) {
+                await sendTarget('Target.closeTarget', { targetId: oldTargetId }).catch(() => {})
+              }
+              navigatedViaCdp = true
+            } else {
+              await navCdp.call('Page.navigate', { url: String(url) })
+              navigatedViaCdp = true
+            }
+          } catch (err) {
+            logger?.warn?.('omnimux-social: openUrl non-blocking CDP navigation fallback to IPC', {
+              error: err instanceof Error ? err.message : String(err),
+            })
+          } finally {
+            await navCdp?.dispose?.().catch(() => {})
+          }
+        }
+        if (!navigatedViaCdp) {
+          const prev = liveEndpoints.get(profileId)
+          if (prev?.activeTargetId) {
+            liveEndpoints.set(profileId, { ...prev, activeTargetId: null })
+          }
+          await ipcClient.call('page.navigate', { id: profileId, url: String(url) }, { timeoutMs: 30_000 }).catch((navErr) => {
+            logger?.warn?.('omnimux-social: openUrl fallback page.navigate warning', { error: navErr?.message })
+          })
+        }
+        return { ok: true, profileId, url: String(url), reused: Boolean(launched.reused), launch: launched.launch, pages: [] }
+      }
+
+      const prevEndpoint = liveEndpoints.get(profileId)
+      if (prevEndpoint?.activeTargetId) {
+        liveEndpoints.set(profileId, { ...prevEndpoint, activeTargetId: null })
+      }
+
       if (!launched.reused) {
         try {
           await ipcClient.call('page.navigate', { id: profileId, url: String(url) }, { timeoutMs: 30_000 })
@@ -1236,11 +1318,12 @@ export function createPiBrowseDriver(deps) {
       })
     },
 
-    async openCdpPage({ profileId, background = true, urlHint = '' } = {}) {
+    async openCdpPage({ profileId, background = true, urlHint = '', targetId = '' } = {}) {
       if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
       await ensureSidecarRunning()
+      const preferredTargetId = targetId || liveEndpoints.get(profileId)?.activeTargetId || ''
       if (typeof deps.cdpSessionFactory === 'function') {
-        return deps.cdpSessionFactory({ profileId, background, urlHint })
+        return deps.cdpSessionFactory({ profileId, background, urlHint, targetId: preferredTargetId })
       }
       const maxAttempts = Number.isInteger(deps.cdpConnectRetries) && deps.cdpConnectRetries > 0 ? deps.cdpConnectRetries : 6
       const retryDelayMs = Number.isFinite(Number(deps.cdpConnectDelayMs)) ? Number(deps.cdpConnectDelayMs) : 350
@@ -1253,6 +1336,7 @@ export function createPiBrowseDriver(deps) {
               wsEndpoint,
               background: Boolean(background),
               urlHint,
+              targetId: preferredTargetId,
               WebSocketImpl: deps.WebSocketImpl,
               logger,
             })
