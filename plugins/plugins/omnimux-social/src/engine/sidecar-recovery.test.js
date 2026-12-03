@@ -13,7 +13,7 @@ import { createIpcClient } from './ipc-client.js'
 import { createPiBrowseDriver } from './pibrowse-driver.js'
 import { createSidecarSupervisor } from './sidecar.js'
 import { createTeamClient } from './team-client.js'
-import { generateOrgKey, wrapCookieKey, wrapForMember } from './team-crypto.js'
+import { generateOrgKey, wrapCookieKey } from './team-crypto.js'
 
 const tempDirs = []
 const openServers = []
@@ -370,6 +370,8 @@ describe('Sidecar crash/adopted recovery and login-flow disconnect termination',
         (err) => err instanceof SocialError && err.code === 'sidecar-offline',
       )
       assert.equal(spawnCount, 4)
+      assert.equal(sidecar.getStatus().running, false)
+      assert.equal(sidecar.getStatus().state, 'stopped')
     } finally {
       await driver.dispose()
     }
@@ -529,13 +531,6 @@ describe('Sidecar crash/adopted recovery and login-flow disconnect termination',
       return { ok: true, status: 200, text: async () => '{}' }
     }
 
-    const wrappedOrk = wrapForMember(
-      Buffer.from('a'.repeat(64), 'hex'), // unused here since unlock isn't called; overwrite below
-      Buffer.alloc(32, 1),
-      orgKey,
-    )
-    void wrappedOrk
-
     await configStore.update({ rememberOrgKey: true })
     await writeFile(
       paths.teamSessionFile,
@@ -558,7 +553,8 @@ describe('Sidecar crash/adopted recovery and login-flow disconnect termination',
       configStore,
       ipcClient,
       ensureSidecarRunning: () => sidecar.ensureRunning(),
-      onSidecarOffline: (msg) => sidecar.markOffline(msg),
+      getSidecarGeneration: () => sidecar.getStatus().generation,
+      onSidecarOffline: (msg, offlineOpts) => sidecar.markOffline(msg, offlineOpts),
       fetchImpl,
     })
 
@@ -685,5 +681,177 @@ describe('Sidecar crash/adopted recovery and login-flow disconnect termination',
     assert.ok(sB.finishedAt)
     assert.ok(sB.reason.includes('关闭'))
     await flowB.dispose()
+
+    // Scenario C: non-STALE_CDP_RE error ('WebSocket is not open') + profile removed on live sidecar must still cancel cleanly
+    let cdpCallsC = 0
+    const driverC = {
+      upsertProfile: async () => ({ ok: true, profile: { id: 'p_login_deleted' } }),
+      openUrl: async () => ({ ok: true }),
+      stopProfile: async () => ({ ok: true }),
+      getRuntimeStatus: async () => ({ sidecar: { running: true } }),
+      listProfiles: async () => ({ profiles: [] }),
+      openCdpPage: async () => {
+        if (cdpCallsC > 0) throw new Error('Target not found')
+        return {
+          evalMain: async () => {
+            cdpCallsC += 1
+            if (cdpCallsC === 1) return { url: 'https://www.tiktok.com/login', bodyText: 'Log in' }
+            throw new Error('WebSocket is not open: readyState 3')
+          },
+          getCookies: async () => [],
+          dispose: async () => {},
+        }
+      },
+      readPage: async () => ({ available: false, pages: [], url: '', text: '' }),
+    }
+    const flowC = createLoginFlowManager({
+      driver: driverC,
+      accountsStore,
+      pollIntervalMs: 10,
+      settleDelayMs: 5,
+      defaultTimeoutMs: 10_000,
+    })
+    const resC = await flowC.startLogin({ platform: 'tiktok', autoClose: true }, { caller: 'ui' })
+    let sC = null
+    for (let i = 0; i < 60; i += 1) {
+      sC = flowC.getSession(resC.session.id)
+      if (sC.status === 'cancelled') break
+      await new Promise((r) => setTimeout(r, 15))
+    }
+    assert.equal(sC.status, 'cancelled')
+    assert.ok(sC.finishedAt)
+    await flowC.dispose()
+  })
+
+  it('guards generation against stale concurrent markOffline and prevents openCdpPage from resurrecting stopped sidecar mid-login', async () => {
+    const dir = await makeShortTempDir()
+    const paths = makePaths(dir)
+    const coreExe = await createFakeAgentAndCore(paths)
+    const configStore = createConfigStore({ configFile: paths.configFile })
+    const rawIpcClient = createIpcClient({ socketPath: paths.socketPath, defaultTimeoutMs: 1500, platform: 'darwin' })
+
+    let spawnCount = 0
+    let srv1 = null
+    let srv2 = null
+    let delaySecondUpsert = true
+
+    const raceIpcClient = {
+      socketPath: rawIpcClient.socketPath,
+      ping: (...a) => rawIpcClient.ping(...a),
+      async call(method, params, callOpts) {
+        if (method === 'profiles.upsert' && params?.name === 'concurrent-B' && delaySecondUpsert) {
+          delaySecondUpsert = false
+          // Hold B in flight until G1 is already dead and G2 is spawned, then fail with G1 offline error
+          await new Promise((r) => setTimeout(r, 50))
+          throw new SocialError('sidecar-offline', 'fury-agent sidecar is not running')
+        }
+        return rawIpcClient.call(method, params, callOpts)
+      },
+    }
+
+    const sidecar = createSidecarSupervisor({
+      paths,
+      configStore,
+      ipcClient: raceIpcClient,
+      platform: 'darwin',
+      home: dir,
+      standaloneCandidates: [],
+      legacyAgentCandidates: [],
+      standaloneCoreRoots: [],
+      spawnImpl: makeSpawnFactory({
+        onSpawn: async ({ env, proc }) => {
+          spawnCount += 1
+          const current = spawnCount
+          const srv = await startMockIpcServer(env.FURY_SOCKET, {
+            status: () => ({ running: true, core: coreExe }),
+            'personas.list': () => [{ id: 'macos-m1-1440x900', os: 'macOS' }],
+            'profiles.list': () => [{ id: 'p_real_login', running: true, status: 'running' }],
+            'profiles.upsert': (params) => ({ ...params, id: params.id || `prof_c_${current}` }),
+            'profile.launch': () => ({ pid: 55300 + current, ws_endpoint: 'ws://127.0.0.1:49888/devtools/browser/race' }),
+            'profile.stop': () => ({ ok: true }),
+            'agent.shutdown': () => {
+              proc.kill('SIGTERM')
+              return { ok: true }
+            },
+          })
+          if (current === 1) srv1 = srv
+          else srv2 = srv
+        },
+      }),
+    })
+
+    let probeCount = 0
+    const driver = createPiBrowseDriver({
+      paths,
+      configStore,
+      ipcClient: raceIpcClient,
+      installer: { getStatus: () => ({ agent: { status: 'idle' }, core: { status: 'idle' } }) },
+      sidecar,
+      mcpBridge: { sync: async () => ({ registered: true }), reconnect: async () => ({}), probe: async () => ({}), getStatus: () => ({}), dispose: () => {} },
+      platform: 'darwin',
+      arch: 'arm64',
+      home: dir,
+      standaloneCandidates: [],
+      legacyAgentCandidates: [],
+      standaloneCoreRoots: [],
+      cdpSessionFactory: async () => ({
+        targetId: 't_race_1',
+        call: async (m) => (m === 'Target.createTarget' ? { targetId: 't_race_2' } : {}),
+        evalMain: async () => {
+          probeCount += 1
+          if (probeCount === 1) return { url: 'https://www.tiktok.com/login', bodyText: 'Log in' }
+          throw new Error('CDP WebSocket closed')
+        },
+        getCookies: async () => [],
+        dispose: async () => {},
+      }),
+      cdpConnectDelayMs: 5,
+    })
+
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'acc_race.json') })
+    const loginFlow = createLoginFlowManager({
+      driver,
+      accountsStore,
+      pollIntervalMs: 15,
+      settleDelayMs: 5,
+      defaultTimeoutMs: 10_000,
+    })
+
+    try {
+      await sidecar.start()
+      assert.equal(spawnCount, 1)
+
+      // Kill G1 right as concurrent call A and stale delayed call B run under G1
+      await srv1.closeWithoutUnlink()
+      const [resA, resB] = await Promise.all([
+        driver.upsertProfile({ name: 'concurrent-A', persona_id: 'macos-m1-1440x900' }),
+        driver.upsertProfile({ name: 'concurrent-B', persona_id: 'macos-m1-1440x900' }),
+      ])
+      assert.equal(resA.ok, true)
+      assert.equal(resB.ok, true)
+      assert.equal(spawnCount, 2, 'delayed G1 failure from B must NOT kill healthy G2 or force a 3rd spawn')
+      assert.equal(sidecar.getStatus().running, true)
+
+      // Now run loginFlow backed by REAL PiBrowseDriver + SidecarSupervisor, then stopSidecar() mid-login
+      const loginStart = await loginFlow.startLogin({ platform: 'tiktok', autoClose: true }, { caller: 'ui' })
+      await new Promise((r) => setTimeout(r, 35))
+      await driver.stopSidecar()
+      if (srv2) await srv2.closeWithoutUnlink()
+
+      let stoppedSession = null
+      for (let i = 0; i < 60; i += 1) {
+        stoppedSession = loginFlow.getSession(loginStart.session.id)
+        if (stoppedSession.status === 'cancelled') break
+        await new Promise((r) => setTimeout(r, 15))
+      }
+      assert.equal(stoppedSession.status, 'cancelled')
+      assert.ok(stoppedSession.reason.includes('离线'))
+      assert.equal(sidecar.getStatus().running, false, 'openCdpPage must NOT resurrect stopped sidecar')
+      assert.equal(sidecar.getStatus().userStopped, true, 'userStopped intent must remain intact')
+      assert.equal(spawnCount, 2)
+    } finally {
+      await loginFlow.dispose()
+      await driver.dispose()
+    }
   })
 })

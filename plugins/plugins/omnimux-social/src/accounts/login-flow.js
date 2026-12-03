@@ -328,9 +328,11 @@ export function createLoginFlowManager({
     let dom = null
     let fallbackUrl = ''
     let staleCdp = false
+    let cdpProbeOk = false
     if (cdpSession) {
       try {
         dom = await cdpSession.evalMain(COMMON_DOM_COLLECTOR)
+        cdpProbeOk = true
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err || '')
         if (STALE_CDP_RE.test(msg)) staleCdp = true
@@ -361,6 +363,7 @@ export function createLoginFlowManager({
         dom,
       }),
       staleCdp,
+      cdpProbeOk,
     }
   }
 
@@ -433,6 +436,7 @@ export function createLoginFlowManager({
     const deadline = Date.now() + timeoutMs
     let hadLiveBrowser = Boolean(cdpSession)
     let consecutiveDisconnects = 0
+    let consecutiveCdpErrors = 0
     try {
       while (!abortSignal.aborted) {
         if (Date.now() > deadline) {
@@ -443,8 +447,18 @@ export function createLoginFlowManager({
           break
         }
 
-        // Reconnect CDP lazily if browser had not finished initializing DevTools on initial launch
+        // Reconnect CDP lazily only while the runtime/sidecar has not gone offline
         if (!cdpSession && typeof driver.openCdpPage === 'function') {
+          if (hadLiveBrowser && typeof driver.getRuntimeStatus === 'function') {
+            const preRuntime = await driver.getRuntimeStatus().catch(() => null)
+            if (preRuntime && preRuntime.sidecar?.running === false) {
+              session.status = 'cancelled'
+              session.reason = '浏览内核已离线，登录会话已结束'
+              session.updatedAt = now()
+              session.finishedAt = now()
+              break
+            }
+          }
           cdpSession = await driver.openCdpPage({
             profileId: session.profileId,
             background: false,
@@ -458,15 +472,19 @@ export function createLoginFlowManager({
           profileId: session.profileId,
           cdpSession,
         })
-        if (probe.staleCdp && cdpSession) {
+        if (cdpSession && !probe.cdpProbeOk) {
+          consecutiveCdpErrors += 1
+        } else {
+          consecutiveCdpErrors = 0
+        }
+        if ((probe.staleCdp || consecutiveCdpErrors >= 2) && cdpSession) {
           await cdpSession.dispose?.().catch(() => {})
           cdpSession = null
         }
         const identity = probe.identity
-        if (identity.url || identity.loggedIn || identity.blocked) {
+        const probeHealthy = Boolean(probe.cdpProbeOk || identity.loggedIn || identity.blocked || identity.url)
+        if (probeHealthy) {
           hadLiveBrowser = true
-        }
-        if (cdpSession || identity.loggedIn || identity.blocked || identity.url) {
           consecutiveDisconnects = 0
         } else if (hadLiveBrowser) {
           consecutiveDisconnects += 1
@@ -484,15 +502,15 @@ export function createLoginFlowManager({
             const listRes = typeof driver.listProfiles === 'function'
               ? await driver.listProfiles().catch(() => null)
               : null
-            const prof = Array.isArray(listRes?.profiles)
-              ? listRes.profiles.find((p) => p && p.id === session.profileId)
-              : null
-            if (prof && prof.running !== true && prof.status !== 'running') {
-              session.status = 'cancelled'
-              session.reason = '登录浏览窗已关闭，登录会话已结束'
-              session.updatedAt = now()
-              session.finishedAt = now()
-              break
+            if (Array.isArray(listRes?.profiles) && (!runtime || runtime.sidecar?.running !== false)) {
+              const prof = listRes.profiles.find((p) => p && p.id === session.profileId)
+              if (!prof || (prof.running !== true && prof.status !== 'running')) {
+                session.status = 'cancelled'
+                session.reason = '登录浏览窗已关闭，登录会话已结束'
+                session.updatedAt = now()
+                session.finishedAt = now()
+                break
+              }
             }
           }
         }

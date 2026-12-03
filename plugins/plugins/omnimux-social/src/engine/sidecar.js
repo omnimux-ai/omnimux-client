@@ -29,6 +29,7 @@ export function createSidecarSupervisor(opts) {
 
   let child = null
   let adopted = false
+  let generation = 0
   let state = 'stopped'
   let userStopped = false
   let pid = null
@@ -69,6 +70,7 @@ export function createSidecarSupervisor(opts) {
       state,
       running: state === 'running',
       adopted,
+      generation,
       userStopped,
       pid,
       binaryPath,
@@ -87,12 +89,14 @@ export function createSidecarSupervisor(opts) {
     opts.onStateChange?.(getStatus())
   }
 
-  function markOffline(reason = 'fury-agent sidecar is not running') {
+  function markOffline(reason = 'fury-agent sidecar is not running', { expectedGeneration } = {}) {
     if (state !== 'running') return false
+    if (expectedGeneration !== undefined && expectedGeneration !== generation) return false
     const staleProc = child && child.exitCode == null && !child.killed && !adopted ? child : null
     child = null
     pid = null
     adopted = false
+    generation += 1
     state = 'stopped'
     lastError = reason
     if (staleProc) {
@@ -193,6 +197,7 @@ export function createSidecarSupervisor(opts) {
         child = null
         pid = null
         adopted = false
+        generation += 1
         try {
           staleProc.kill('SIGTERM')
         } catch (killErr) {
@@ -221,7 +226,9 @@ export function createSidecarSupervisor(opts) {
             legacyAgentCandidates: opts.legacyAgentCandidates,
             uid: opts.uid,
           })
+          const alreadyAdopted = state === 'running' && adopted
           adopted = true
+          if (!alreadyAdopted) generation += 1
           binaryPath = resolved.path
           state = 'running'
           userStopped = false
@@ -245,6 +252,7 @@ export function createSidecarSupervisor(opts) {
       if (!resolved.installed || !resolved.path) {
         child = null
         pid = null
+        generation += 1
         state = 'stopped'
         lastError = '未找到可执行的 fury-agent，请先在「运行环境」安装或指定路径'
         notifyChange()
@@ -254,6 +262,7 @@ export function createSidecarSupervisor(opts) {
       await ensureSocialDirs(opts.paths, { platform, uid: opts.uid, lstatImpl: opts.lstatImpl })
       await removeStaleSocket()
 
+      generation += 1
       state = 'starting'
       lastError = null
       lastExitCode = null
@@ -300,6 +309,7 @@ export function createSidecarSupervisor(opts) {
           child = null
           pid = null
           adopted = false
+          generation += 1
           if (state !== 'stopping') {
             state = code === 0 ? 'stopped' : 'error'
             if (code !== 0) {
@@ -438,6 +448,7 @@ export function createSidecarSupervisor(opts) {
       child = null
       pid = null
       adopted = false
+      generation += 1
       state = 'stopped'
       notifyChange()
       return getStatus()

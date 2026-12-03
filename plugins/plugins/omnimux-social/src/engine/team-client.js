@@ -65,18 +65,27 @@ export function createTeamClient(opts) {
   let hydrated = false
 
   async function callIpc(method, params = {}, callOpts = {}) {
-    if (typeof opts.ensureSidecarRunning === 'function') {
-      await opts.ensureSidecarRunning()
-    }
+    const beforeStatus = typeof opts.ensureSidecarRunning === 'function'
+      ? await opts.ensureSidecarRunning()
+      : null
+    const callGen = beforeStatus?.generation
     try {
       return await opts.ipcClient.call(method, params, callOpts)
     } catch (err) {
       if (!isSidecarOfflineError(err) || typeof opts.ensureSidecarRunning !== 'function') {
         throw err
       }
-      opts.onSidecarOffline?.(err.message)
-      await opts.ensureSidecarRunning()
-      return opts.ipcClient.call(method, params, callOpts)
+      opts.onSidecarOffline?.(err.message, { expectedGeneration: callGen })
+      const recovered = await opts.ensureSidecarRunning()
+      const retryGen = recovered?.generation
+      try {
+        return await opts.ipcClient.call(method, params, callOpts)
+      } catch (retryErr) {
+        if (isSidecarOfflineError(retryErr)) {
+          opts.onSidecarOffline?.(retryErr.message, { expectedGeneration: retryGen })
+        }
+        throw retryErr
+      }
     }
   }
 
@@ -777,9 +786,13 @@ export function createTeamClient(opts) {
     await hydrateFromDisk()
     requireSignedIn()
     if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
+    const stopGen = opts.getSidecarGeneration?.()
     const stopRes = await opts.ipcClient.call('profile.stop', { id: profileId }).catch((err) => {
       if (isSidecarOfflineError(err)) {
-        opts.onSidecarOffline?.(err.message)
+        opts.onSidecarOffline?.(
+          err.message,
+          stopGen !== undefined ? { expectedGeneration: stopGen } : undefined,
+        )
         return null
       }
       throw err

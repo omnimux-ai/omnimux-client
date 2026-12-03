@@ -297,26 +297,40 @@ export function createPiBrowseDriver(deps) {
     return status
   }
 
-  function markOfflineIfError(err) {
+  function markOfflineIfError(err, expectedGeneration) {
     if (!isSidecarOfflineError(err)) return false
-    sidecar.markOffline?.(err instanceof Error ? err.message : String(err))
+    sidecar.markOffline?.(err instanceof Error ? err.message : String(err), { expectedGeneration })
     return true
   }
 
+  async function probeSidecarStatus(timeoutMs = 2500) {
+    const statusGen = sidecar.getStatus().generation
+    try {
+      return await ipcClient.call('status', {}, { timeoutMs })
+    } catch (err) {
+      markOfflineIfError(err, statusGen)
+      return null
+    }
+  }
+
   async function callIpc(method, params = {}, callOpts = {}) {
-    await ensureSidecarRunning()
+    const beforeStatus = await ensureSidecarRunning()
+    const callGen = beforeStatus?.generation
     try {
       return await ipcClient.call(method, params, callOpts)
     } catch (err) {
       if (!isSidecarOfflineError(err)) throw err
-      sidecar.markOffline?.(err.message)
-      const recovered = await sidecar.start()
-      if (recovered?.running) {
-        void mcpBridge?.sync?.({ force: false }).catch((syncErr) => {
-          logger?.warn?.('omnimux-social: mcp sync after IPC recovery warning', { error: syncErr?.message })
-        })
+      sidecar.markOffline?.(err.message, { expectedGeneration: callGen })
+      const recovered = await ensureSidecarRunning()
+      const retryGen = recovered?.generation
+      try {
+        return await ipcClient.call(method, params, callOpts)
+      } catch (retryErr) {
+        if (isSidecarOfflineError(retryErr)) {
+          sidecar.markOffline?.(retryErr.message, { expectedGeneration: retryGen })
+        }
+        throw retryErr
       }
-      return ipcClient.call(method, params, callOpts)
     }
   }
 
@@ -367,6 +381,7 @@ export function createPiBrowseDriver(deps) {
       }
 
       if (sidecarStatus.running) {
+        const observedGen = sidecarStatus.generation
         let statusRes = null
         let statusOfflineErr = null
         try {
@@ -374,9 +389,9 @@ export function createPiBrowseDriver(deps) {
         } catch (err) {
           if (isSidecarOfflineError(err)) {
             statusOfflineErr = err
-            sidecar.markOffline?.(err.message)
+            sidecar.markOffline?.(err.message, { expectedGeneration: observedGen })
             const refreshed = sidecar.getStatus()
-            sidecarStatus = refreshed.running
+            sidecarStatus = refreshed.running && refreshed.generation === observedGen
               ? { ...refreshed, running: false, state: 'stopped', adopted: false, lastError: err.message }
               : refreshed
           } else {
@@ -396,7 +411,7 @@ export function createPiBrowseDriver(deps) {
           const [profilesRes, trashRes, proxiesRes, blRes, extRes, mirrorRes] = await Promise.all(
             queries.map(([method, fallback]) =>
               ipcClient.call(method, {}, { timeoutMs: 2500 }).catch((err) => {
-                markOfflineIfError(err)
+                markOfflineIfError(err, observedGen)
                 logger?.warn?.(`omnimux-social: ipc ${method} failed`, { error: err?.message })
                 return fallback
               }),
@@ -571,7 +586,11 @@ export function createPiBrowseDriver(deps) {
         })
 
         core = await probeCore(config)
-        let statusRes = await ipcClient.call('status', {}, { timeoutMs: 2500 }).catch(() => null)
+        let statusRes = await probeSidecarStatus(2500)
+        if (!statusRes && !sidecar.getStatus().running) {
+          await ensureSidecarRunning({ syncMcp: false })
+          statusRes = await probeSidecarStatus(2500)
+        }
         if (!core.installed && !config.corePath && typeof statusRes?.core === 'string' && statusRes.core.trim()) {
           const runtimeCoreExe = await resolveCoreExecutable(statusRes.core.trim(), deps.platform)
           if (runtimeCoreExe) {
@@ -608,13 +627,13 @@ export function createPiBrowseDriver(deps) {
           bootstrapState = { status: 'installing_core', step: 'core', error: null, updatedAt: Date.now() }
           await installer.installCore({ agentBinaryPath: agent.path })
           core = await probeCore(config)
-          statusRes = await ipcClient.call('status', {}, { timeoutMs: 2500 }).catch(() => null)
+          statusRes = await probeSidecarStatus(2500)
           if (!statusRes?.core && sidecar.getStatus().running) {
             await sidecar.restart()
             await mcpBridge.reconnect().catch((err) => {
               logger?.warn?.('omnimux-social: mcp reconnect after installCore warning', { error: err?.message })
             })
-            statusRes = await ipcClient.call('status', {}, { timeoutMs: 2500 }).catch(() => null)
+            statusRes = await probeSidecarStatus(2500)
           }
         }
 
@@ -702,14 +721,16 @@ export function createPiBrowseDriver(deps) {
       }
       const res = await installer.installCore({ agentBinaryPath: agent.path })
       if (sidecar.getStatus().running) {
-        const postStatus = await ipcClient.call('status', {}, { timeoutMs: 2500 }).catch(() => null)
-        if (!postStatus?.core) {
+        const postStatus = await probeSidecarStatus(2500)
+        if (!postStatus?.core && sidecar.getStatus().running) {
           await sidecar.restart()
           await mcpBridge.reconnect().catch((err) => {
             logger?.warn?.('omnimux-social: mcp reconnect after downloadCore warning', { error: err?.message })
           })
         }
-        bootstrapState = { status: 'ready', step: null, error: null, updatedAt: Date.now() }
+        bootstrapState = sidecar.getStatus().running
+          ? { status: 'ready', step: null, error: null, updatedAt: Date.now() }
+          : { status: 'idle', step: null, error: null, updatedAt: Date.now() }
       } else if (bootstrapState.status === 'error' || bootstrapState.status === 'needs_authorization') {
         bootstrapState = { status: 'idle', step: null, error: null, updatedAt: Date.now() }
       }
@@ -762,17 +783,18 @@ export function createPiBrowseDriver(deps) {
     },
 
     async listProfiles(query = {}) {
-      if (!sidecar.getStatus().running) return { profiles: [], trash: [], groups: [] }
+      const current = sidecar.getStatus()
+      if (!current.running) return { profiles: [], trash: [], groups: [] }
       try {
         const [profilesRes, trashRes, groupsRes] = await Promise.all([
           ipcClient.call('profiles.list', query),
           ipcClient.call('profiles.trash', {}).catch((err) => {
-            markOfflineIfError(err)
+            markOfflineIfError(err, current.generation)
             logger?.warn?.('omnimux-social: trash list error', { error: err?.message })
             return []
           }),
           ipcClient.call('projects.list', {}).catch((err) => {
-            markOfflineIfError(err)
+            markOfflineIfError(err, current.generation)
             logger?.warn?.('omnimux-social: projects list error', { error: err?.message })
             return []
           }),
@@ -783,24 +805,24 @@ export function createPiBrowseDriver(deps) {
           groups: redactAny(asArray(groupsRes, 'projects')),
         }
       } catch (err) {
-        if (markOfflineIfError(err)) return { profiles: [], trash: [], groups: [] }
+        if (markOfflineIfError(err, current.generation)) return { profiles: [], trash: [], groups: [] }
         throw err
       }
     },
 
     async listPersonas() {
-      if (!sidecar.getStatus().running) return { personas: [] }
+      const current = sidecar.getStatus()
+      if (!current.running) return { personas: [] }
       try {
         const res = await ipcClient.call('personas.list', {})
         return { personas: redactAny(asArray(res, 'personas')) }
       } catch (err) {
-        if (markOfflineIfError(err)) return { personas: [] }
+        if (markOfflineIfError(err, current.generation)) return { personas: [] }
         throw err
       }
     },
 
     async upsertProfile(body = {}) {
-      await ensureSidecarRunning()
       if (!body || typeof body !== 'object') {
         throw new SocialError('invalid-input', 'Profile payload object is required')
       }
@@ -893,14 +915,15 @@ export function createPiBrowseDriver(deps) {
     async stopProfile({ id } = {}) {
       if (!id) throw new SocialError('invalid-input', 'profile id is required')
       liveEndpoints.delete(id)
-      if (!sidecar.getStatus().running) {
+      const current = sidecar.getStatus()
+      if (!current.running) {
         return { ok: true, id, profileId: id, stopped: null }
       }
       try {
         const res = await ipcClient.call('profile.stop', { id })
         return { ok: true, id, profileId: id, stopped: redactAny(res) }
       } catch (err) {
-        if (markOfflineIfError(err)) {
+        if (markOfflineIfError(err, current.generation)) {
           return { ok: true, id, profileId: id, stopped: null }
         }
         throw err
@@ -937,12 +960,13 @@ export function createPiBrowseDriver(deps) {
     },
 
     async listTrash() {
-      if (!sidecar.getStatus().running) return { trash: [] }
+      const current = sidecar.getStatus()
+      if (!current.running) return { trash: [] }
       try {
         const res = await ipcClient.call('profiles.trash', {})
         return { trash: asArray(res, 'profiles').map(redactProfile) }
       } catch (err) {
-        if (markOfflineIfError(err)) return { trash: [] }
+        if (markOfflineIfError(err, current.generation)) return { trash: [] }
         throw err
       }
     },
@@ -984,18 +1008,18 @@ export function createPiBrowseDriver(deps) {
     },
 
     async listProxies() {
-      if (!sidecar.getStatus().running) return { proxies: [] }
+      const current = sidecar.getStatus()
+      if (!current.running) return { proxies: [] }
       try {
         const res = await ipcClient.call('proxies.list', {})
         return { proxies: asArray(res, 'proxies').map(redactProxy) }
       } catch (err) {
-        if (markOfflineIfError(err)) return { proxies: [] }
+        if (markOfflineIfError(err, current.generation)) return { proxies: [] }
         throw err
       }
     },
 
     async upsertProxy(body = {}) {
-      await ensureSidecarRunning()
       let existing = null
       if (typeof body.id === 'string' && body.id.trim()) {
         const list = await callIpc('proxies.list', {})
@@ -1081,12 +1105,13 @@ export function createPiBrowseDriver(deps) {
     },
 
     async listBlocklists() {
-      if (!sidecar.getStatus().running) return { blocklists: [] }
+      const current = sidecar.getStatus()
+      if (!current.running) return { blocklists: [] }
       try {
         const res = await ipcClient.call('blocklists.list', {})
         return { blocklists: redactAny(asArray(res, 'blocklists')) }
       } catch (err) {
-        if (markOfflineIfError(err)) return { blocklists: [] }
+        if (markOfflineIfError(err, current.generation)) return { blocklists: [] }
         throw err
       }
     },
@@ -1131,26 +1156,26 @@ export function createPiBrowseDriver(deps) {
     },
 
     async listExtensions({ profileId } = {}) {
-      if (!sidecar.getStatus().running) return { extensions: [], mirror: { active: false } }
+      const current = sidecar.getStatus()
+      if (!current.running) return { extensions: [], mirror: { active: false } }
       try {
         const [extRes, mirrorRes] = await Promise.all([
           ipcClient.call(profileId ? 'extensions.list' : 'extensions.list_all', profileId ? { profile_id: profileId } : {}),
           ipcClient.call('mirror.status', {}).catch((err) => {
-            markOfflineIfError(err)
+            markOfflineIfError(err, current.generation)
             logger?.warn?.('omnimux-social: mirror.status failed', { error: err?.message })
             return { active: false }
           }),
         ])
         return { extensions: redactAny(asArray(extRes, 'extensions')), mirror: redactAny(mirrorRes) }
       } catch (err) {
-        if (markOfflineIfError(err)) return { extensions: [], mirror: { active: false } }
+        if (markOfflineIfError(err, current.generation)) return { extensions: [], mirror: { active: false } }
         throw err
       }
     },
 
     async installExtension({ source, kind, profileId, profileIds }) {
       if (!source) throw new SocialError('invalid-input', 'Extension source (.crx path or 32-char Store ID) is required')
-      await ensureSidecarRunning()
       let targetIds =
         Array.isArray(profileIds) && profileIds.length > 0
           ? profileIds.map(String)
@@ -1192,7 +1217,6 @@ export function createPiBrowseDriver(deps) {
 
     async removeExtension({ extensionId, profileId }) {
       if (!extensionId) throw new SocialError('invalid-input', 'extensionId is required')
-      await ensureSidecarRunning()
       let targetIds = profileId ? [String(profileId)] : []
       if (targetIds.length === 0) {
         const allExts = await callIpc('extensions.list_all', {})
@@ -1213,11 +1237,12 @@ export function createPiBrowseDriver(deps) {
     },
 
     async getMirrorStatus() {
-      if (!sidecar.getStatus().running) return { active: false }
+      const current = sidecar.getStatus()
+      if (!current.running) return { active: false }
       try {
         return redactAny(await ipcClient.call('mirror.status', {}))
       } catch (err) {
-        if (markOfflineIfError(err)) return { active: false }
+        if (markOfflineIfError(err, current.generation)) return { active: false }
         throw err
       }
     },
@@ -1254,9 +1279,10 @@ export function createPiBrowseDriver(deps) {
     debugDir,
 
     async listOpenPages({ profileId, maxChars = 1500 } = {}) {
-      if (!sidecar.getStatus().running || !profileId) return []
+      const current = sidecar.getStatus()
+      if (!current.running || !profileId) return []
       const res = await ipcClient.call('page.read', { id: profileId, max_chars: maxChars }).catch((err) => {
-        markOfflineIfError(err)
+        markOfflineIfError(err, current.generation)
         logger?.warn?.('omnimux-social: page.read warning', { error: err?.message })
         return null
       })
@@ -1349,9 +1375,10 @@ export function createPiBrowseDriver(deps) {
 
     async readPage({ profileId, url, maxChars = 6000 } = {}) {
       if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
-      if (!sidecar.getStatus().running) return { available: false, pages: [], text: '' }
+      const current = sidecar.getStatus()
+      if (!current.running) return { available: false, pages: [], text: '' }
       const ipcRes = await ipcClient.call('page.read', { id: profileId, max_chars: maxChars }).catch((err) => {
-        markOfflineIfError(err)
+        markOfflineIfError(err, current.generation)
         logger?.warn?.('omnimux-social: readPage page.read warning', { error: err?.message })
         return null
       })
@@ -1419,7 +1446,9 @@ export function createPiBrowseDriver(deps) {
 
     async openCdpPage({ profileId, background = true, urlHint = '', targetId = '' } = {}) {
       if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
-      await ensureSidecarRunning()
+      if (!sidecar.getStatus().running) {
+        throw new SocialError('sidecar-offline', 'fury-agent sidecar is not running', { profileId })
+      }
       const preferredTargetId = targetId || liveEndpoints.get(profileId)?.activeTargetId || ''
       if (typeof deps.cdpSessionFactory === 'function') {
         return deps.cdpSessionFactory({ profileId, background, urlHint, targetId: preferredTargetId })
