@@ -174,3 +174,14 @@ export function mediaNotePath(paths, digest) {
   const base = paths.notesDir ?? join(paths.dir, 'notes')
   return assertInsideClipRoot(base, join(base, clean.slice(0, 2), `${clean}.json`))
 }
+
+/**
+ * Resolve the SHA-256 keyed local media index file path inside `paths.indexDir`.
+ * @param {ReturnType<typeof resolveClipPaths>} paths
+ * @param {string} digest
+ */
+export function mediaIndexPath(paths, digest) {
+  const clean = assertSha256(digest)
+  const base = paths.indexDir ?? join(paths.dir, 'index')
+  return assertInsideClipRoot(base, join(base, clean.slice(0, 2), `${clean}.json`))
+}

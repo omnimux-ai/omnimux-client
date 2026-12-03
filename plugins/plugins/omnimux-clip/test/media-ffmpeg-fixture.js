@@ -65,6 +65,10 @@ function probeForPath(filePath, overrides = {}) {
 export function createFakeMediaFfmpeg({
   supportsDrawtext = true,
   drawtextFailsAtRuntime = false,
+  blurdetectUnsupported = false,
+  sceneCutTimes = [1.25, 2.4],
+  signalStats = { yavg: 118.4, satavg: 64.2, ydif: 8.5 },
+  blurScore = 4.66,
   probes = {},
   loudnessStats = {},
   loudnessFailPass1 = false,
@@ -141,6 +145,38 @@ export function createFakeMediaFfmpeg({
       const vf = String(flagValue(args, '-vf') || '')
       if (drawtextFailsAtRuntime && vf.includes('drawtext=')) {
         return { code: 1, stdout: '', stderr: 'No such filter: drawtext' }
+      }
+      if (vf.includes('showinfo') && vf.includes('select=')) {
+        const lines = sceneCutTimes.map((sec, idx) =>
+          `[Parsed_showinfo_1 @ 0x1] n:${String(idx).padStart(4, ' ')} pts:${Math.round(sec * 1000)} pts_time:${sec} duration:100 duration_time:0.1 fmt:yuv420p`,
+        )
+        return { code: 0, stdout: '', stderr: lines.join('\n') }
+      }
+      if (vf.includes('signalstats')) {
+        const lines = [
+          '[Parsed_metadata_3 @ 0x1] frame:0 pts:0 pts_time:0',
+          `[Parsed_metadata_3 @ 0x1] lavfi.signalstats.YAVG=${signalStats.yavg}`,
+          `[Parsed_metadata_3 @ 0x1] lavfi.signalstats.SATAVG=${signalStats.satavg}`,
+          '[Parsed_metadata_3 @ 0x1] lavfi.signalstats.YDIF=0',
+          '[Parsed_metadata_3 @ 0x1] frame:1 pts:1 pts_time:1',
+          `[Parsed_metadata_3 @ 0x1] lavfi.signalstats.YAVG=${signalStats.yavg}`,
+          `[Parsed_metadata_3 @ 0x1] lavfi.signalstats.SATAVG=${signalStats.satavg}`,
+          `[Parsed_metadata_3 @ 0x1] lavfi.signalstats.YDIF=${signalStats.ydif}`,
+        ]
+        return { code: 0, stdout: '', stderr: lines.join('\n') }
+      }
+      if (vf.includes('blurdetect')) {
+        if (blurdetectUnsupported) {
+          return { code: 1, stdout: '', stderr: 'No such filter: blurdetect' }
+        }
+        return {
+          code: 0,
+          stdout: '',
+          stderr: [
+            `[Parsed_metadata_3 @ 0x1] lavfi.blur=${blurScore}`,
+            `[Parsed_blurdetect_2 @ 0x2] blur mean: ${blurScore}`,
+          ].join('\n'),
+        }
       }
 
       const scaleMatch = /scale=(\d+):(-?\d+)/.exec(vf)

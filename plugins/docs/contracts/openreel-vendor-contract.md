@@ -63,6 +63,13 @@ Clip 路由保存在编辑器内部。构建脚本将导入的样式限定在 `.
 
 触发按钮与导出弹窗实现全部位于 `openreel/` 外部目录 `src/client/recipes/`（`ClipExportRecipeButton.tsx`、`ClipExportRecipeDialog.tsx`、`clip-export-recipe.css`，消费 `dsh-ui-kit` 与 allowlist 语义 `--dsw-*` Token）。`openreel/web/components/editor/Toolbar.tsx` 仅保留 `<ClipExportRecipeButton />` 与按需懒加载 `<ClipExportRecipeDialog />` 的声明式挂载接缝。
 
+### 3.5 时间轴 Agent 存在感最小接缝 (`presence/`)
+
+状态管理、覆盖层与主题样式全部位于 `openreel/` 外部目录 `src/client/presence/`（`agentPresenceStore.js`、`AgentTimelineOverlay.tsx`、`agent-presence.css`，仅消费 allowlist 语义 `--dsw-alias-brand-primary` Token 并以 `inset` 轮廓兼容 `overflow-hidden`），并通过 `OpenReelStudioTab.jsx` 与 `ClipStage.jsx` 在 `simple-mode.css` 之后加载。`live-channel.js` 在执行 `clip_edit` / `clip_view` / `clip_analyze` / `clip_export`（显式排除只读 `clip_get`）期间按 `requestId` 激活并在失败、释放租约或卸载时立即清理；`openreel/web/components/editor/` 仅维护 5 处最小声明式接缝：
+
+1. **轨道扫描覆盖层 (`Timeline.tsx`)**：在 `<BeatMarkerOverlay />` 之后挂载非阻塞 `<AgentTimelineOverlay pixelsPerSecond={pixelsPerSecond} totalHeight={totalTracksHeight} originX={timelineInset} projectId={project.id} />`。
+2. **四类片段节点属性 (`timeline/ClipComponent.tsx`、`timeline/TextClipComponent.tsx`、`timeline/GraphicClipComponent.tsx`、`timeline/ShapeClipComponent.tsx`)**：订阅 `useAgentClipPresence(...)` 并在根节点挂载 `data-agent-presence={agentPresence ?? undefined}`。
+
 ## 4. 验收
 
 合入前以工作树候选构建验证宿主样式、亮暗菜单和弹窗、窄屏、中英文切换、旧工程加载、空时间轴首个视频入轨和画布导出。时间轴调整、拖动和修剪期间检查宿主 `body` 的内联样式。画布分别核对源流重封装和逐帧编码输出，检查浏览器播放、`moov`、回执及关联节点。真实浏览器结果、构建和单测分别记录。[插件开发与交付](../../README.md#本地开发与交付)

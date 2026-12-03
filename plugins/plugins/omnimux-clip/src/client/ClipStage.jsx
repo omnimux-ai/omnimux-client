@@ -14,6 +14,7 @@ import './theme/dsw-map.css'
 import './theme/media-gallery-card.css'
 import './theme/track-header.css'
 import './simple-mode/simple-mode.css'
+import './presence/agent-presence.css'
 
 export class ClipErrorBoundary extends Component {
   constructor(props) {

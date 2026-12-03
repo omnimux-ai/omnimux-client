@@ -51,6 +51,7 @@ import {
 import { v4 as uuidv4 } from "uuid";
 import { clipNow } from "../../../../../i18n/index.js";
 import { useClipT } from "../../../../../i18n/index.js";
+import { useAgentClipPresence } from "../../../../../presence/AgentTimelineOverlay";
 
 /** Whether a mouse button or touch is currently down, tracked once for every clip. */
 let pointerIsDown = false;
@@ -955,6 +956,7 @@ const ClipComponentImpl: React.FC<ClipComponentProps> = ({
   const gainLineTrackHeight = trackHeights.get(track.id) ?? 62;
   const trackBadge = info.trackBadge;
   const hasConfiguredVideoEffects = clip.effects.length > 0 || !!(clip.colorGrading && Object.keys(clip.colorGrading).length);
+  const agentPresence = useAgentClipPresence(clip.id);
 
   return (
     <ContextMenu onOpenChange={setContextMenuOpen}>
@@ -969,6 +971,7 @@ const ClipComponentImpl: React.FC<ClipComponentProps> = ({
           onDoubleClick={isCompoundClip ? (event) => { event.stopPropagation(); void openNestClip(clip.id); } : undefined}
           data-timeline-clip
           data-timeline-item-id={clip.id}
+          data-agent-presence={agentPresence ?? undefined}
           data-clip-label={clipLabel?.id ?? "none"}
           data-clip-kind={isAudio ? "audio" : isImage ? "image" : "video"}
           data-timeline-interacting={Boolean(isInteracting)}
