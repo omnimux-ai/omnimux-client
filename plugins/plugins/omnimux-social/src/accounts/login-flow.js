@@ -134,6 +134,7 @@ export const PLATFORM_LOGIN_SPECS = Object.freeze({
 })
 
 const BLOCKED_BODY_RE = /(?:verify you are human|complete the captcha|security verification required|账户已被锁定|安全验证|滑块验证)/i
+const STALE_CDP_RE = /Session with given id not found|Target closed|WebSocket closed|not attached|-32001/i
 
 function normalizeHandleCandidate(raw) {
   const val = String(raw || '').trim().replace(/[?#].*$/, '').replace(/^\/+/, '').replace(/\/.*$/, '')
@@ -326,14 +327,23 @@ export function createLoginFlowManager({
     let cookies = []
     let dom = null
     let fallbackUrl = ''
+    let staleCdp = false
     if (cdpSession) {
       try {
         dom = await cdpSession.evalMain(COMMON_DOM_COLLECTOR)
       } catch (err) {
-        logger?.warn?.('omnimux-social: login-flow CDP DOM probe warning', { error: err?.message })
+        const msg = err instanceof Error ? err.message : String(err || '')
+        if (STALE_CDP_RE.test(msg)) staleCdp = true
+        logger?.warn?.('omnimux-social: login-flow CDP DOM probe warning', { error: msg, staleCdp })
       }
-      if (typeof cdpSession.getCookies === 'function') {
-        cookies = await cdpSession.getCookies().catch(() => [])
+      if (!staleCdp && typeof cdpSession.getCookies === 'function') {
+        try {
+          cookies = await cdpSession.getCookies()
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err || '')
+          if (STALE_CDP_RE.test(msg)) staleCdp = true
+          cookies = []
+        }
       }
     }
     if (!dom?.url && typeof driver.readPage === 'function') {
@@ -343,12 +353,15 @@ export function createLoginFlowManager({
         dom = { url: fallbackUrl, title: String(snap?.title || ''), bodyText: String(snap?.text || '') }
       }
     }
-    return extractIdentityFromSnapshot({
-      platform,
-      url: dom?.url || fallbackUrl,
-      cookies,
-      dom,
-    })
+    return {
+      identity: extractIdentityFromSnapshot({
+        platform,
+        url: dom?.url || fallbackUrl,
+        cookies,
+        dom,
+      }),
+      staleCdp,
+    }
   }
 
   async function upsertLoggedInAccount({ accountId, platform, profileId, proxyId, group, notes, handleHint, detected, caller }) {
@@ -437,11 +450,16 @@ export function createLoginFlowManager({
           }).catch(() => null)
         }
 
-        const identity = await inspectOnce({
+        const probe = await inspectOnce({
           platform: session.platform,
           profileId: session.profileId,
           cdpSession,
         })
+        if (probe.staleCdp && cdpSession) {
+          await cdpSession.dispose?.().catch(() => {})
+          cdpSession = null
+        }
+        const identity = probe.identity
         if (identity.blocked) {
           session.status = 'blocked'
           session.reason = identity.blockedReason
@@ -453,11 +471,23 @@ export function createLoginFlowManager({
           await new Promise((r) => setTimeout(r, settleDelayMs))
           if (abortSignal.aborted) break
 
-          const finalIdentity = await inspectOnce({
+          if (!cdpSession && typeof driver.openCdpPage === 'function') {
+            cdpSession = await driver.openCdpPage({
+              profileId: session.profileId,
+              background: false,
+              urlHint: PLATFORM_LOGIN_SPECS[session.platform]?.hosts?.[0] || '',
+            }).catch(() => null)
+          }
+          const finalProbe = await inspectOnce({
             platform: session.platform,
             profileId: session.profileId,
             cdpSession,
-          }).catch(() => identity)
+          }).catch(() => ({ identity, staleCdp: false }))
+          if (finalProbe.staleCdp && cdpSession) {
+            await cdpSession.dispose?.().catch(() => {})
+            cdpSession = null
+          }
+          const finalIdentity = finalProbe.identity || identity
           const mergedIdentity = {
             ...identity,
             ...finalIdentity,
@@ -548,7 +578,7 @@ export function createLoginFlowManager({
       const created = await driver.upsertProfile({
         name: params.profileName || `${platform}-login-${Date.now().toString(36)}`,
         ...(proxyId ? { proxyId } : {}),
-        ...(group ? { group } : {}),
+        ...(group && group !== 'default' ? { tags: [group] } : {}),
       })
       profileId = created?.profile?.id || created?.id
       if (!profileId) {
@@ -562,7 +592,14 @@ export function createLoginFlowManager({
     const launchTargetUrl = forceReauth ? 'about:blank' : loginUrl
     let cdpSession = null
     try {
-      await driver.openUrl({ profileId, url: launchTargetUrl, background: false, cdp: true, reuseIfRunning: true })
+      await driver.openUrl({
+        profileId,
+        url: launchTargetUrl,
+        background: false,
+        cdp: true,
+        reuseIfRunning: true,
+        waitUntilLoad: false,
+      })
 
       if (typeof driver.openCdpPage === 'function') {
         cdpSession = await driver.openCdpPage({
@@ -581,7 +618,16 @@ export function createLoginFlowManager({
           throw new SocialError('runtime-unavailable', 'forceReauth requires an active CDP session with cookie-clearing support')
         }
         await cdpSession.clearCookies()
-        await driver.openUrl({ profileId, url: loginUrl, background: false, cdp: true, reuseIfRunning: true })
+        await driver.openUrl({
+          profileId,
+          url: loginUrl,
+          background: false,
+          cdp: true,
+          reuseIfRunning: true,
+          waitUntilLoad: false,
+        })
+        await cdpSession.dispose?.().catch(() => {})
+        cdpSession = null
       }
     } catch (err) {
       await cdpSession?.dispose?.().catch((dispErr) => {
