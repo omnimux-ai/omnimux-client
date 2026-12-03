@@ -77,6 +77,7 @@ const STATUS_LABEL_KEYS: Record<ExecutionUiStatus, DictKey> = {
 };
 
 const zoomSelector = (s: ReactFlowState) => Math.round(s.transform[2] * 100);
+const clampZoomPercent = (rawPercent: number): number => Math.min(200, Math.max(25, Math.round(rawPercent)));
 
 const HeaderControls: React.FC<HeaderControlsProps> = ({
   isMinimapOpen,
@@ -142,7 +143,7 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
 
   const applyZoomPercent = useCallback(
     (rawPercent: number) => {
-      const clamped = Math.min(200, Math.max(25, Math.round(rawPercent)));
+      const clamped = clampZoomPercent(rawPercent);
       zoomTo(clamped / 100, { duration: prefersReducedMotion ? 0 : 150 });
       setZoomInput(String(clamped));
       setIsZoomPopoverOpen(false);
@@ -337,9 +338,13 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
                     }
                     const parsed = Number(trimmed);
                     if (Number.isFinite(parsed)) {
-                      const clamped = Math.min(200, Math.max(25, Math.round(parsed)));
-                      zoomTo(clamped / 100, { duration: prefersReducedMotion ? 0 : 150 });
+                      const clamped = clampZoomPercent(parsed);
+                      if (clamped !== zoomPercent) {
+                        zoomTo(clamped / 100, { duration: prefersReducedMotion ? 0 : 150 });
+                      }
                       setZoomInput(String(clamped));
+                    } else {
+                      setZoomInput(String(zoomPercent));
                     }
                   }}
                   onKeyDown={(e) => {

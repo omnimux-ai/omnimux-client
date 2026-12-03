@@ -7261,16 +7261,6 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   overflow-y: auto;
 }
 
-.wf-floating-selection-bar__btn--accent {
-  background: color-mix(in srgb, var(--wb-node-ring) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--wb-node-ring) 30%, transparent);
-  color: var(--wb-node-ring);
-}
-
-.wf-floating-selection-bar__btn--accent:hover {
-  background: color-mix(in srgb, var(--wb-node-ring) 22%, transparent);
-}
-
 .wf-floating-selection-bar__menu,
 .wf-group-topbar__menu {
   position: absolute;
