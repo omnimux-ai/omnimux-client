@@ -40,6 +40,11 @@ export interface UseKeyboardShortcutsProps {
   onCategoryKey?: (catIndex: number) => void;
   onGroupSelected?: () => void;
   onUngroupSelected?: () => void;
+  onQuickAddAtCursor?: () => void;
+  onFocusNodeSearch?: () => void;
+  onQuickConnect?: () => void;
+  onRunSelectedNode?: () => void;
+  onTidyLayout?: () => void;
   isAssetsOpen?: boolean;
   enabled?: boolean;
 }
@@ -63,6 +68,11 @@ export type KeyboardShortcutAction =
   | 'selectAll'
   | 'undo'
   | 'redo'
+  | 'quickAddAtCursor'
+  | 'focusNodeSearch'
+  | 'quickConnect'
+  | 'runSelectedNode'
+  | 'tidyLayout'
   | { type: 'category'; index: number };
 
 export function isPlatformMac(): boolean {
@@ -93,6 +103,62 @@ export interface ShortcutContext {
   hasOpenModal?: boolean;
 }
 
+const INTERACTIVE_TAB_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A', 'SUMMARY', 'OPTION']);
+const INTERACTIVE_TAB_ROLES = new Set([
+  'button',
+  'menuitem',
+  'menuitemradio',
+  'menuitemcheckbox',
+  'tab',
+  'option',
+  'checkbox',
+  'switch',
+  'slider',
+  'combobox',
+  'link',
+  'textbox',
+]);
+
+function isTargetInteractiveForTab(target: unknown): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as {
+    tagName?: string;
+    role?: string | null;
+    isContentEditable?: boolean;
+    getAttribute?: (name: string) => string | null;
+    closest?: (sel: string) => unknown;
+  };
+  if (el.isContentEditable) return true;
+  if (typeof el.tagName === 'string' && INTERACTIVE_TAB_TAGS.has(el.tagName.toUpperCase())) {
+    return true;
+  }
+  const roleAttr = typeof el.getAttribute === 'function' ? el.getAttribute('role') : el.role;
+  if (typeof roleAttr === 'string' && INTERACTIVE_TAB_ROLES.has(roleAttr.toLowerCase())) {
+    return true;
+  }
+  if (typeof el.closest === 'function') {
+    const selector = [
+      'button',
+      'a',
+      'input',
+      'textarea',
+      'select',
+      '[contenteditable="true"]',
+      '[role="button"]',
+      '[role="menuitem"]',
+      '[role="menuitemradio"]',
+      '[role="tab"]',
+      '.wf-canvas-toolbar',
+      '.wf-header-controls',
+      '.wf-floating-selection-bar',
+      '.wf-config-panel',
+      '.wf-assets-drawer-root',
+    ].join(', ');
+    if (el.closest(selector)) return true;
+  }
+  return false;
+}
+
 /**
  * 将原生键盘事件解析为画布动作（纯函数，易于 100% 单元测试覆盖）。
  */
@@ -103,6 +169,7 @@ export function resolveKeyboardShortcutAction(
     altKey: boolean;
     shiftKey: boolean;
     key: string;
+    code?: string;
     target?: unknown;
   },
   context: ShortcutContext = {},
@@ -111,7 +178,7 @@ export function resolveKeyboardShortcutAction(
   const target = e.target as { tagName?: string; isContentEditable?: boolean } | null;
   if (
     target &&
-    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
   ) {
     return null;
   }
@@ -127,6 +194,32 @@ export function resolveKeyboardShortcutAction(
   const isNoMod = !e.metaKey && !e.ctrlKey && !e.altKey;
   const keyLower = e.key.toLowerCase();
   const { hasSelection = false, hasNodeSelection = hasSelection, isAssetsOpen = false } = context;
+
+  // Option/Alt + Shift + F: DAG 拓扑整理（macOS Option+Shift+F 产出特殊字符，需兼容 e.code）
+  if (e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && (e.code === 'KeyF' || keyLower === 'f')) {
+    return 'tidyLayout';
+  }
+
+  // Tab: 仅在画布本身聚焦（非按钮/菜单/浮层/表单控件）时打开光标处快速新建菜单
+  if (isNoMod && !e.shiftKey && e.key === 'Tab') {
+    if (isTargetInteractiveForTab(e.target)) return null;
+    return 'quickAddAtCursor';
+  }
+
+  // Cmd/Ctrl + F: 打开节点列表并聚焦搜索框
+  if (isMod && !e.shiftKey && keyLower === 'f') {
+    return 'focusNodeSearch';
+  }
+
+  // Cmd/Ctrl + L: 智能快速连线
+  if (isMod && !e.shiftKey && keyLower === 'l') {
+    return 'quickConnect';
+  }
+
+  // Cmd/Ctrl + Enter: 触发当前单选就绪节点生成
+  if (isMod && !e.shiftKey && e.key === 'Enter') {
+    return 'runSelectedNode';
+  }
 
   // 1~6 数字快捷键切换抽屉分类
   if (isNoMod && !e.shiftKey && isAssetsOpen && /^[1-6]$/.test(e.key)) {
@@ -247,6 +340,11 @@ export const useKeyboardShortcuts = ({
   onCategoryKey,
   onGroupSelected,
   onUngroupSelected,
+  onQuickAddAtCursor,
+  onFocusNodeSearch,
+  onQuickConnect,
+  onRunSelectedNode,
+  onTidyLayout,
   isAssetsOpen = false,
   enabled = true,
 }: UseKeyboardShortcutsProps) => {
@@ -269,6 +367,21 @@ export const useKeyboardShortcuts = ({
       }
 
       switch (action) {
+        case 'quickAddAtCursor':
+          onQuickAddAtCursor?.();
+          break;
+        case 'focusNodeSearch':
+          onFocusNodeSearch?.();
+          break;
+        case 'quickConnect':
+          onQuickConnect?.();
+          break;
+        case 'runSelectedNode':
+          onRunSelectedNode?.();
+          break;
+        case 'tidyLayout':
+          onTidyLayout?.();
+          break;
         case 'toggleAssets':
           onToggleAssets?.();
           break;
@@ -354,6 +467,11 @@ export const useKeyboardShortcuts = ({
     onCategoryKey,
     onGroupSelected,
     onUngroupSelected,
+    onQuickAddAtCursor,
+    onFocusNodeSearch,
+    onQuickConnect,
+    onRunSelectedNode,
+    onTidyLayout,
     isAssetsOpen,
   ]);
 };

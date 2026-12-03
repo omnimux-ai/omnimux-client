@@ -11,7 +11,21 @@
  * （见 videoCompositionStatus.test.mjs）。
  */
 
-import type { VideoCompositionStatus } from '../../bridge/clipEvents';
+import {
+  newCanvasClipProjectId,
+  type VideoCompositionNodeData,
+  type VideoCompositionStatus,
+} from '../../bridge/clipEvents.ts';
+
+export function createDefaultVideoCompositionData(): VideoCompositionNodeData {
+  return {
+    title: '视频合成',
+    label: '视频合成',
+    status: 'idle',
+    schemaVersion: '1.0',
+    projectId: newCanvasClipProjectId(),
+  };
+}
 
 /** StatusBadge 可消费的状态（MaterialStatus 子集）。 */
 export type VideoCompositionBadgeStatus = 'completed' | 'generating' | 'failed';

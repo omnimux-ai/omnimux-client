@@ -31,6 +31,7 @@ import { VIDEO_COMPOSITION_NODE_WIDTH, planClipExportDownstream } from './videoC
 import { openCanvasClipNode } from '../../bridge/canvasClipActions';
 import { CanvasClipLauncher, updateClipNodeData } from '../../bridge/clipLauncher';
 import {
+  createDefaultVideoCompositionData,
   mapVideoCompositionToBadge,
   mapVideoCompositionToView,
   projectFileName,
@@ -38,23 +39,14 @@ import {
 import { useCanvasStore } from '../../store/canvasStore';
 import { useT } from '../../i18n';
 import type { NodeDefinition } from '../registry';
-import { newCanvasClipProjectId, type VideoCompositionNodeData, type VideoCompositionStatus } from '../../bridge/clipEvents';
+import { type VideoCompositionNodeData, type VideoCompositionStatus } from '../../bridge/clipEvents';
 
+export { createDefaultVideoCompositionData };
 export { VIDEO_COMPOSITION_NODE_WIDTH } from './videoCompositionDownstream';
 export const VIDEO_COMPOSITION_NODE_HEIGHT = 440;
 
 function asString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined;
-}
-
-export function createDefaultVideoCompositionData(): VideoCompositionNodeData {
-  return {
-    title: '视频合成',
-    label: '视频合成',
-    status: 'idle',
-    schemaVersion: '1.0',
-    projectId: newCanvasClipProjectId(),
-  };
 }
 
 const VideoCompositionNode: React.FC<NodeProps> = ({ id, data, selected }) => {

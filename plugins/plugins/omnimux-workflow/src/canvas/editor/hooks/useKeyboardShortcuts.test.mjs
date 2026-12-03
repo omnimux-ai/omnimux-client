@@ -141,3 +141,76 @@ test('resolveKeyboardShortcutAction: 在输入框内打字不触发任何画布�
   };
   assert.equal(resolveKeyboardShortcutAction(textareaEvent, { hasSelection: true }, isMac), null);
 });
+
+test('resolveKeyboardShortcutAction: Tab 仅在非交互画布区域触发，按钮/角色控件内绝不劫持', () => {
+  const isMac = true;
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, key: 'Tab', target: { tagName: 'DIV' } },
+      {},
+      isMac,
+    ),
+    'quickAddAtCursor',
+  );
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, key: 'Tab', target: { tagName: 'BUTTON' } },
+      {},
+      isMac,
+    ),
+    null,
+  );
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, key: 'Tab', target: { tagName: 'DIV', role: 'menuitem' } },
+      {},
+      isMac,
+    ),
+    null,
+  );
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      { metaKey: false, ctrlKey: false, altKey: false, shiftKey: true, key: 'Tab', target: { tagName: 'DIV' } },
+      {},
+      isMac,
+    ),
+    null,
+  );
+});
+
+test('resolveKeyboardShortcutAction: 识别 Cmd+F / Cmd+L / Cmd+Enter 与 Option+Shift+F', () => {
+  const isMac = true;
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, key: 'f', target: { tagName: 'DIV' } },
+      {},
+      isMac,
+    ),
+    'focusNodeSearch',
+  );
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, key: 'l', target: { tagName: 'DIV' } },
+      {},
+      isMac,
+    ),
+    'quickConnect',
+  );
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      { metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, key: 'Enter', target: { tagName: 'DIV' } },
+      {},
+      isMac,
+    ),
+    'runSelectedNode',
+  );
+  // macOS Option+Shift+F produces special key char while code remains KeyF
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      { metaKey: false, ctrlKey: false, altKey: true, shiftKey: true, key: 'Ï', code: 'KeyF', target: { tagName: 'DIV' } },
+      {},
+      isMac,
+    ),
+    'tidyLayout',
+  );
+});

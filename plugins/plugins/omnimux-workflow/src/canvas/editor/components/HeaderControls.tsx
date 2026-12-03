@@ -9,7 +9,7 @@
  * .nodrag .nopan and stop native pointer/mouse events.
  */
 
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   useReactFlow,
   useStore,
@@ -29,10 +29,15 @@ import {
   Undo2,
   Redo2,
   ListOrdered,
+  Eye,
+  EyeOff,
+  Check,
+  Grid,
 } from 'lucide-react';
 import { useExecutionStore, type ExecutionUiStatus } from '../../store/executionStore';
 import { useT, type DictKey } from '../../i18n';
 import { CustomDropdown, type DropdownMenuItem } from '../../ui';
+import { useCanvasDismissLayer } from '../utils/canvasDismissLayer.ts';
 import { stopToolbarNativeEvent } from './toolbarPointerGuard';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 
@@ -42,6 +47,10 @@ export interface HeaderControlsProps {
   isMinimapOpen: boolean;
   onToggleMinimap: () => void;
   onAlignGrid?: () => void;
+  edgesHidden?: boolean;
+  onToggleEdgesHidden?: () => void;
+  snapToGrid?: boolean;
+  onToggleSnapToGrid?: () => void;
   layoutMode?: SplitLayoutMode;
   onLayoutModeChange?: (mode: SplitLayoutMode) => void;
   onPauseExecution?: () => void;
@@ -73,6 +82,10 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
   isMinimapOpen,
   onToggleMinimap,
   onAlignGrid,
+  edgesHidden = false,
+  onToggleEdgesHidden,
+  snapToGrid = false,
+  onToggleSnapToGrid,
   layoutMode = 'split-left',
   onLayoutModeChange,
   onPauseExecution,
@@ -88,8 +101,23 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
 }) => {
   const t = useT();
   const prefersReducedMotion = usePrefersReducedMotion();
-  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const { zoomIn, zoomOut, fitView, zoomTo } = useReactFlow();
   const zoomPercent = useStore(zoomSelector);
+  const [isZoomPopoverOpen, setIsZoomPopoverOpen] = useState(false);
+  const [zoomInput, setZoomInput] = useState(() => String(zoomPercent));
+  const zoomPopoverWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (isZoomPopoverOpen) {
+      setZoomInput(String(zoomPercent));
+    }
+  }, [isZoomPopoverOpen, zoomPercent]);
+
+  useCanvasDismissLayer({
+    open: isZoomPopoverOpen,
+    containsTarget: (target) => Boolean(zoomPopoverWrapRef.current?.contains(target)),
+    onDismiss: () => setIsZoomPopoverOpen(false),
+  });
 
   const status = useExecutionStore((state) => state.status);
   const progress = useExecutionStore((state) => state.progress);
@@ -111,6 +139,16 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
   const handleZoomOut = useCallback(() => {
     zoomOut({ duration: prefersReducedMotion ? 0 : 150 });
   }, [zoomOut, prefersReducedMotion]);
+
+  const applyZoomPercent = useCallback(
+    (rawPercent: number) => {
+      const clamped = Math.min(200, Math.max(25, Math.round(rawPercent)));
+      zoomTo(clamped / 100, { duration: prefersReducedMotion ? 0 : 150 });
+      setZoomInput(String(clamped));
+      setIsZoomPopoverOpen(false);
+    },
+    [prefersReducedMotion, zoomTo],
+  );
 
   const layoutMenuItems: DropdownMenuItem[] = [
     {
@@ -253,9 +291,130 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
           <Minus size={15} />
         </button>
 
-        <span className="wf-header-capsule__zoom-text" onClick={handleFitView} title={t('header.fitView')}>
-          {zoomPercent}%
-        </span>
+        <div className="wf-header-capsule__zoom-wrap" ref={zoomPopoverWrapRef}>
+          <button
+            type="button"
+            data-testid="wf-zoom-trigger"
+            className={`wf-header-capsule__zoom-text ${isZoomPopoverOpen ? 'wf-header-capsule__zoom-text--open' : ''}`}
+            onClick={() => setIsZoomPopoverOpen((prev) => !prev)}
+            title={t('header.zoomPresets')}
+            aria-expanded={isZoomPopoverOpen}
+          >
+            {zoomPercent}%
+          </button>
+
+          {isZoomPopoverOpen && (
+            <div
+              className="wf-zoom-popover"
+              role="dialog"
+              aria-label={t('header.zoomPresets')}
+            >
+              <div className="wf-zoom-popover__input-row">
+                <input
+                  type="number"
+                  min={25}
+                  max={200}
+                  step={5}
+                  data-testid="wf-zoom-input"
+                  className="wf-zoom-popover__input"
+                  aria-label={t('header.zoomInputLabel')}
+                  value={zoomInput}
+                  onChange={(e) => setZoomInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const parsed = Number(zoomInput);
+                      if (Number.isFinite(parsed)) {
+                        applyZoomPercent(parsed);
+                      }
+                    } else if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setIsZoomPopoverOpen(false);
+                    }
+                  }}
+                />
+                <span className="wf-zoom-popover__unit">%</span>
+                <button
+                  type="button"
+                  data-testid="wf-zoom-apply"
+                  className="wf-zoom-popover__apply"
+                  onClick={() => {
+                    const parsed = Number(zoomInput);
+                    if (Number.isFinite(parsed)) {
+                      applyZoomPercent(parsed);
+                    }
+                  }}
+                >
+                  {t('header.zoomApply')}
+                </button>
+              </div>
+
+              <div className="wf-zoom-popover__divider" />
+
+              <div className="wf-zoom-popover__presets">
+                {([50, 100, 200] as const).map((pct) => {
+                  const isCurrent = Math.abs(zoomPercent - pct) <= 2;
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
+                      data-testid={`wf-zoom-preset-${pct}`}
+                      className={`wf-zoom-popover__item ${isCurrent ? 'is-active' : ''}`}
+                      onClick={() => applyZoomPercent(pct)}
+                    >
+                      <span>{pct}%</span>
+                      {isCurrent && <Check size={13} />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="wf-zoom-popover__divider" />
+
+              <div className="wf-zoom-popover__actions">
+                <button
+                  type="button"
+                  className="wf-zoom-popover__item"
+                  onClick={() => {
+                    handleFitView();
+                    setIsZoomPopoverOpen(false);
+                  }}
+                >
+                  <Maximize size={13} />
+                  <span>{t('header.fitView')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="wf-zoom-toggle-minimap"
+                  className={`wf-zoom-popover__item ${isMinimapOpen ? 'is-active' : ''}`}
+                  aria-pressed={isMinimapOpen}
+                  onClick={() => {
+                    onToggleMinimap();
+                  }}
+                >
+                  <Map size={13} />
+                  <span>{t('header.showMinimap')}</span>
+                  {isMinimapOpen && <Check size={13} className="wf-zoom-popover__check" />}
+                </button>
+
+                {onToggleSnapToGrid && (
+                  <button
+                    type="button"
+                    data-testid="wf-snap-grid-toggle"
+                    className={`wf-zoom-popover__item ${snapToGrid ? 'is-active' : ''}`}
+                    aria-pressed={snapToGrid}
+                    onClick={onToggleSnapToGrid}
+                  >
+                    <Grid size={13} />
+                    <span>{t('header.snapToGrid')}</span>
+                    {snapToGrid && <Check size={13} className="wf-zoom-popover__check" />}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         <button
           type="button"
@@ -269,12 +428,27 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
 
       {/* 3. 辅助工具与小地图胶囊 */}
       <div className="wf-header-capsule">
+        {onToggleEdgesHidden && (
+          <button
+            type="button"
+            data-testid="wf-toggle-edges-btn"
+            className={`wf-header-capsule__btn ${edgesHidden ? 'wf-header-capsule__btn--active' : ''}`}
+            onClick={onToggleEdgesHidden}
+            aria-pressed={edgesHidden}
+            aria-label={edgesHidden ? t('header.showEdges') : t('header.hideEdges')}
+            title={edgesHidden ? t('header.showEdges') : t('header.hideEdges')}
+          >
+            {edgesHidden ? <EyeOff size={15} /> : <Eye size={15} />}
+          </button>
+        )}
+
         {onAlignGrid && (
           <button
             type="button"
+            data-testid="wf-tidy-layout-btn"
             className="wf-header-capsule__btn"
             onClick={onAlignGrid}
-            title={t('header.alignGrid')}
+            title={t('header.tidyLayout')}
           >
             <LayoutGrid size={15} />
           </button>

@@ -891,6 +891,35 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     });
   }, [fallbackState, blockReason, lineSelectionReason, openLinePicker, showLineRecovery, t]);
 
+  const isGeneratingNode =
+    nodeData.executionStatus === 'running'
+    || nodeData.executionStatus === 'pending'
+    || resolveNodeLifecycle({ type: nodeData.materialType, data: nodeData as any }) === 'loading';
+
+  const triggerGenerate = useCallback(() => {
+    onGenerate(
+      assignment.fingerprint && isCatalogGeneration({ id: nodeId, type: 'material', data: nodeData })
+        ? { fingerprint: assignment.fingerprint, contractFingerprint: assignment.contractFingerprint }
+        : undefined,
+    );
+  }, [assignment.contractFingerprint, assignment.fingerprint, nodeData, nodeId, onGenerate]);
+
+  useEffect(() => {
+    const onShortcutTrigger = (event: Event) => {
+      const detail = (event as CustomEvent<{ nodeId?: string }>).detail;
+      if (!detail || detail.nodeId !== nodeId) return;
+      if (blockGenerate) {
+        handleDisabledGenerateClick();
+        return;
+      }
+      if (!isGeneratingNode && !isSubmitting) {
+        triggerGenerate();
+      }
+    };
+    window.addEventListener('omnimux:workflow:trigger-generate', onShortcutTrigger);
+    return () => window.removeEventListener('omnimux:workflow:trigger-generate', onShortcutTrigger);
+  }, [blockGenerate, handleDisabledGenerateClick, isGeneratingNode, isSubmitting, nodeId, triggerGenerate]);
+
   return (
     <div className="wf-config-panel" data-effective-ops={opsState.count}>
       {showLineRecovery ? (
@@ -1225,18 +1254,12 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
         {/* 右侧生成按钮 */}
         <div className="wf-config-panel__action-group">
           <GenerateButton
-            onClick={() => onGenerate(assignment.fingerprint && isCatalogGeneration({ id: nodeId, type: 'material', data: nodeData })
-              ? { fingerprint: assignment.fingerprint, contractFingerprint: assignment.contractFingerprint }
-              : undefined)}
+            onClick={triggerGenerate}
             disabled={blockGenerate}
             disabledReason={blockReason}
             onDisabledClick={handleDisabledGenerateClick}
             isSubmitting={isSubmitting}
-            isGenerating={
-              nodeData.executionStatus === 'running'
-              || nodeData.executionStatus === 'pending'
-              || resolveNodeLifecycle({ type: nodeData.materialType, data: nodeData as any }) === 'loading'
-            }
+            isGenerating={isGeneratingNode}
           />
         </div>
       </div>

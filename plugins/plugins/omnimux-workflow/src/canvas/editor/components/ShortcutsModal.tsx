@@ -20,7 +20,9 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutItem[] }> = [
       { keys: ['V'], description: '切换为指针选择模式', category: 'tools' },
       { keys: ['H'], description: '切换为抓手平移模式', category: 'tools' },
       { keys: ['Space + 拖拽'], description: '临时平移画布', category: 'tools' },
+      { keys: ['Tab'], description: '光标处快速添加节点', category: 'tools' },
       { keys: ['N'], description: '打开新建节点菜单', category: 'tools' },
+      { keys: ['⌘', 'F'], description: '打开并聚焦画布大纲搜索', category: 'tools' },
       { keys: ['A', 'Shift + A'], description: '打开 / 切换项目资产库抽屉', category: 'tools' },
       { keys: ['1 ~ 6'], description: '在资产库中快速切换分类', category: 'tools' },
       { keys: ['M'], description: '展开 / 收起小地图浮窗', category: 'tools' },
@@ -30,6 +32,9 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutItem[] }> = [
   {
     title: '节点操作',
     items: [
+      { keys: ['⌘', 'Enter'], description: '运行当前选中的生成节点', category: 'node' },
+      { keys: ['⌘', 'L'], description: '多选节点快速连线（扇入 / 串联）', category: 'node' },
+      { keys: ['Option + 拖拽'], description: '原地拖拽复制节点', category: 'node' },
       { keys: ['⌘', 'C'], description: '复制选中节点', category: 'node' },
       { keys: ['⌘', 'V'], description: '粘贴节点', category: 'node' },
       { keys: ['⌘', 'D'], description: '快速制作副本 (Duplicate)', category: 'node' },
@@ -41,6 +46,7 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutItem[] }> = [
   {
     title: '视图与布局',
     items: [
+      { keys: ['⌥', '⇧', 'F'], description: '按连接关系自动整理画布', category: 'view' },
       { keys: ['⌘', '1'], description: '自适应全图 (Fit View)', category: 'view' },
       { keys: ['⌘', '0'], description: '重置为 100% 缩放', category: 'view' },
       { keys: ['⌘', '\\'], description: '切换分屏模式 (对话+画布 / 仅画布)', category: 'view' },

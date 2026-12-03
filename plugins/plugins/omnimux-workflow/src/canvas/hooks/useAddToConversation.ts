@@ -187,7 +187,9 @@ function writeClipboardFallback(payload: AddToConversationPayload): void {
 export function deliverToConversation(
   payload: AddToConversationPayload,
   targetWindow: CanvasHostWindow | undefined = readHostWindow(),
+  options?: { silentToast?: boolean },
 ): DeliverResult {
+  const silentToast = Boolean(options?.silentToast);
   const sourcePlugin = payload.sourcePlugin || 'omnimux-workflow';
   const sessionId = payload.sessionId || readActiveSessionId(targetWindow);
   const detail: AddToConversationPayload = sessionId
@@ -219,8 +221,8 @@ export function deliverToConversation(
           metadata: detail.metadata,
         },
       }, { sessionId, revealMode: 'keep', showToast: false });
-    } catch {
-      // ignore
+    } catch (err) {
+      console.warn('[omnimux-workflow] __omnimuxReference.deliver failed:', err);
     }
   }
 
@@ -229,17 +231,21 @@ export function deliverToConversation(
   let attached: boolean;
   if (receipt) {
     attached = receipt.ok === true || receipt.reason === 'duplicate';
-    if (attached) {
-      toast.success(`已添加到会话：${payload.title}`);
-    } else if (receipt.reason === 'quota-exceeded') {
-      toast.warning('附件最多 8 个，请先移除一个再添加');
-    } else {
-      toast.warning('添加失败，请重试');
+    if (!silentToast) {
+      if (attached) {
+        toast.success(`已添加到会话：${payload.title}`);
+      } else if (receipt.reason === 'quota-exceeded') {
+        toast.warning('附件最多 8 个，请先移除一个再添加');
+      } else {
+        toast.warning('添加失败，请重试');
+      }
     }
   } else {
     // 回退到既有行为：派发事件 + 成功提示，保持向后兼容
     dispatchAddEvent(targetWindow, detail);
-    toast.success(`已添加到会话：${payload.title}`);
+    if (!silentToast) {
+      toast.success(`已添加到会话：${payload.title}`);
+    }
     attached = true;
   }
 
@@ -250,8 +256,8 @@ export function deliverToConversation(
   if (attached) {
     try {
       targetWindow?.__omnimuxComposerActions?.revealAttachments?.();
-    } catch {
-      /* 中枢未挂载视线引导能力时忽略 */
+    } catch (err) {
+      console.warn('[omnimux-workflow] revealAttachments failed:', err);
     }
   }
 
