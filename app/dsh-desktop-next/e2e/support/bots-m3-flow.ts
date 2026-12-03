@@ -842,7 +842,7 @@ export async function runBotsM3ParityFlow(
   await permSelect.waitFor({ state: 'visible', timeout: 10_000 })
   const permLabel = (await permSelect.innerText()).trim()
   assert.match(permLabel, /(?:跟随默认权限|Follow default)/u, `GroupDrawer permission preset must render localized default label, got: ${permLabel}`)
-  assert.equal(/\bdefault\b/i.test(permLabel), false, `GroupDrawer permission preset must not render raw "default": ${permLabel}`)
+  assert.notEqual(permLabel.toLowerCase(), 'default', `GroupDrawer permission preset must not render raw "default": ${permLabel}`)
 
   // Tasks tab: verify board task & add UI note
   await drawer.locator('[role="tab"]', { hasText: /^(?:群任务板|Tasks)/u }).click()

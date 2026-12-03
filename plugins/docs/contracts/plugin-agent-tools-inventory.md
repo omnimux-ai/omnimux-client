@@ -377,7 +377,7 @@ superseded_by: null
 | 修改自身或（主 Bot）非隐私 Bot 的名称、角色、颜色、指令、模型、思考强度与目录 | Bot 设置与编辑 / `PATCH /omnimux/bots/bots/:id` | `omnimux_bot_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：立即中止目标非隐私 Bot 的运行回合或后台任务并静默记录原因 | 停止 Bot / `POST /omnimux/bots/bots/:id/stop` | `omnimux_bot_stop` | L1 | `Implemented` | 否 |
 | 查询可用于 Bot 的模型清单（含本地 CLI 引擎与思考强度档位） | 模型选择器 / `GET /omnimux/bots/models` | `omnimux_bot_list_models` | L2 | `Implemented` | 否 |
-| 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告、工作目录与权限预设 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
+| 仅主 Bot 可用：新建 2 至 12 名非隐私成员群聊，配置管理员、回复模式、公告与工作目录 | 新建群聊 / `POST /omnimux/bots/groups` | `omnimux_bot_group_create` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 主 Bot 或群管理员可用：修改群聊名称、成员、管理员、回复策略与公告（目录与分组仅主 Bot 可改） | 群聊设置 / `PATCH /omnimux/bots/groups/:id` | `omnimux_bot_group_update` | L1 | `Implemented` | 否 (外部目录走审批) |
 | 仅主 Bot 可用：永久删除群聊并清理账本记录与进行中的成员回合 | 删除群聊确认框 / `DELETE /omnimux/bots/groups/:id` | `omnimux_bot_group_delete` | L1 | `Implemented` | 是 (`confirm: true`) |
 | 向群聊投递请求、邀请或只读通知，支持在请求模式附带 `report_back` 等待群聊全量结算回执 | 群聊发言输入框 / `POST /omnimux/bots/groups/:id/post` | `omnimux_bot_group_post` | L1 | `Implemented` | 否 |

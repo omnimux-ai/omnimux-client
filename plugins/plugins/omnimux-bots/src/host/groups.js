@@ -244,13 +244,16 @@ export function createGroupsService(ctx, {
     return normalized
   }
 
-  function validatePermission(permission) {
+  function validatePermission(permission, { actor } = {}) {
+    if (permission !== undefined && actor !== undefined && actor !== 'user') {
+      throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
+    }
     if (permission === undefined || permission === null || permission === '' || trimString(permission) === 'default') {
       return 'default'
     }
     const clean = trimString(permission)
     if (typeof runtimeConfig?.validatePermissionPreset === 'function' && ctx.get?.('permissionPresets')) {
-      return runtimeConfig.validatePermissionPreset(clean, { actor: 'user' }) ?? 'default'
+      return runtimeConfig.validatePermissionPreset(clean, { actor }) ?? 'default'
     }
     if (!PERMISSION_SET.has(clean)) {
       throw new BotError('invalid', `permission must be one of ${[...PERMISSION_SET].join(', ')}.`)
@@ -980,8 +983,11 @@ export function createGroupsService(ctx, {
     section,
     sectionId,
     avatar,
-  } = {}, { exec } = {}) {
+  } = {}, { exec, actor } = {}) {
     assertWritable(scheduler?.isReadOnly)
+    if (permission !== undefined && actor !== undefined && actor !== 'user') {
+      throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
+    }
     const stateObj = getState()
     const memberIds = validateMembers(members, stateObj)
     const hasExplicitName = trimString(name) !== ''
@@ -998,7 +1004,7 @@ export function createGroupsService(ctx, {
     }
     const resolvedMode = validateReplyMode(reply_mode ?? mode)
     const cleanNotice = validateNotice(notice)
-    const resolvedPermission = validatePermission(permission)
+    const resolvedPermission = validatePermission(permission, { actor })
     const { workDir: cleanDir, extraDirs: cleanExtras } = await resolveRoomWorkDirs(work_dir ?? workDir, extra_dirs ?? extraDirs, stateObj)
     const workingSections = structuredClone(stateObj.sections ?? [])
     const workingState = { ...stateObj, sections: workingSections }
@@ -1049,8 +1055,11 @@ export function createGroupsService(ctx, {
     return structuredClone(room)
   }
 
-  async function updateGroup(roomRef, patch = {}, { exec } = {}) {
+  async function updateGroup(roomRef, patch = {}, { exec, actor } = {}) {
     assertWritable(scheduler?.isReadOnly)
+    if (patch?.permission !== undefined && actor !== undefined && actor !== 'user') {
+      throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
+    }
     const stateObj = getState()
     const existing = pickRoom(roomRef, stateObj)
     if (!existing) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
@@ -1097,7 +1106,9 @@ export function createGroupsService(ctx, {
       ? validateReplyMode(patch.reply_mode ?? patch.mode)
       : (existing.mode ?? 'admin')
     const nextNotice = patch.notice !== undefined ? validateNotice(patch.notice) : (existing.notice ?? '')
-    const nextPermission = patch.permission !== undefined ? validatePermission(patch.permission) : (existing.permission ?? 'default')
+    const nextPermission = patch.permission !== undefined
+      ? validatePermission(patch.permission, { actor })
+      : (existing.permission ?? 'default')
 
     const nextDirInput = patch.work_dir !== undefined ? patch.work_dir : (patch.workDir !== undefined ? patch.workDir : existing.workDir)
     const nextExtraInput = patch.extra_dirs !== undefined ? patch.extra_dirs : (patch.extraDirs !== undefined ? patch.extraDirs : existing.extraDirs)
@@ -1752,7 +1763,6 @@ export function createGroupsService(ctx, {
       notice: { type: 'string', description: 'Optional pinned group notice (max 2000 chars).' },
       work_dir: { type: 'string', description: 'Optional shared working directory.' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Up to 8 extra readable/writable directories.' },
-      permission: { type: 'string', enum: ['default', 'full', 'plan', 'review'], description: 'Unified permission preset for members.' },
       section: { type: 'string', description: 'Optional sidebar section name or ID.' },
     },
     output: {
@@ -1762,7 +1772,10 @@ export function createGroupsService(ctx, {
     async execute(args, context) {
       const { owner } = requireCallerScope(context)
       assertMainBot(owner, 'create groups')
-      const room = await createGroup(args, { exec: { ...context, name: 'omnimux_bot_group_create' } })
+      if (args?.permission !== undefined) {
+        throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
+      }
+      const room = await createGroup(args, { exec: { ...context, name: 'omnimux_bot_group_create' }, actor: 'bot' })
       return JSON.stringify({
         ok: true,
         id: room.id,
@@ -1776,7 +1789,7 @@ export function createGroupsService(ctx, {
 
   const groupUpdateTool = defineTool({
     name: 'omnimux_bot_group_update',
-    description: 'Modify an existing group room name, members, admin, reply mode, notice, or permission settings.',
+    description: 'Modify an existing group room name, members, admin, reply mode, notice, or workspace settings.',
     parameters: {
       group: { type: 'string', required: true, description: 'Group ID or name.' },
       name: { type: 'string', description: 'New unique group name.' },
@@ -1788,7 +1801,6 @@ export function createGroupsService(ctx, {
       notice: { type: 'string', description: 'Pinned notice (max 2000 chars).' },
       work_dir: { type: 'string', description: 'Working dir (Main Bot only).' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Extra dirs (Main Bot only).' },
-      permission: { type: 'string', enum: ['default', 'full', 'plan', 'review'], description: 'Permission preset.' },
       section: { type: 'string', description: 'Sidebar section (Main Bot only).' },
     },
     output: {
@@ -1800,11 +1812,14 @@ export function createGroupsService(ctx, {
       const room = pickRoom(args?.group, getState())
       if (!room) throw new BotError('not-found', `Group "${String(args?.group ?? '')}" does not exist.`)
       assertGroupManager(owner, room, 'update this group')
+      if (args?.permission !== undefined) {
+        throw new BotError('forbidden', 'Only the user can change Bot permission settings.')
+      }
       const touchesHostConfig = args?.work_dir !== undefined || args?.extra_dirs !== undefined || args?.section !== undefined
       if (touchesHostConfig && !isMain?.(owner?.bot?.id)) {
         throw new BotError('forbidden', 'Only a Main Bot can change group work_dir, extra_dirs, or section.')
       }
-      const updated = await updateGroup(room.id, args, { exec: { ...context, name: 'omnimux_bot_group_update' } })
+      const updated = await updateGroup(room.id, args, { exec: { ...context, name: 'omnimux_bot_group_update' }, actor: 'bot' })
       return JSON.stringify({
         ok: true,
         id: updated.id,

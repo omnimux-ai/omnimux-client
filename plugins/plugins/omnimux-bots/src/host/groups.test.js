@@ -248,23 +248,53 @@ test('M3 Group CRUD, constraints, delete confirm:true, and deleteBot cleanup', a
     { code: 'invalid' },
   )
 
-  // Valid create
+  // Bot tools must NOT expose permission in parameter schemas and must reject permission mutations
+  assert.equal(createTool.parameters.properties?.permission, undefined)
+  assert.equal(updateTool.parameters.properties?.permission, undefined)
+  await assert.rejects(
+    () => createTool.execute({ name: 'PermDeny', members: ['Alpha', 'Beta'], permission: 'plan' }, mainCtx),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => createTool.execute({ name: 'PermDefaultDeny', members: ['Alpha', 'Beta'], permission: 'default' }, mainCtx),
+    { code: 'forbidden' },
+  )
+
+  // Valid create (without permission), then configure permission via HTTP (user actor)
   const createdJson = JSON.parse(await createTool.execute({
     name: 'CoreTeam',
     members: ['Alpha', 'Beta'],
     admin: 'Beta',
     reply_mode: 'admin',
     notice: 'Stay concise.',
-    permission: 'plan',
     extra_dirs: [h.extraDir],
   }, mainCtx))
   assert.equal(createdJson.ok, true)
   assert.equal(createdJson.admin, b2.botId)
   assert.equal(createdJson.mode, 'admin')
+  const patchedPlan = await runtime.handleHttpRequest({
+    method: 'PATCH',
+    subpath: `groups/${createdJson.id}`,
+    body: { permission: 'plan' },
+  })
+  assert.equal(patchedPlan.permission, 'plan')
 
-  // Group admin can update notice/mode, but not work_dir
+  // Group admin can update notice/mode, but not work_dir or permission (and Main Bot cannot change permission either)
+  const b2Ctx = { agent: h.agents.get(b2.sessionId), callId: 'c3' }
   await assert.rejects(
-    () => updateTool.execute({ group: 'CoreTeam', work_dir: h.extraDir }, { agent: h.agents.get(b2.sessionId), callId: 'c3' }),
+    () => updateTool.execute({ group: 'CoreTeam', work_dir: h.extraDir }, b2Ctx),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => updateTool.execute({ group: 'CoreTeam', permission: 'full' }, b2Ctx),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => updateTool.execute({ group: 'CoreTeam', permission: '' }, b2Ctx),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => updateTool.execute({ group: 'CoreTeam', permission: 'full' }, mainCtx),
     { code: 'forbidden' },
   )
 
@@ -276,7 +306,12 @@ test('M3 Group CRUD, constraints, delete confirm:true, and deleteBot cleanup', a
 
   // Ensure lazy member sessions appear in ownedSessionIds, and deleteBot cleans up memberships
   const b3 = await runAction({ action: 'createBot', name: 'Gamma', workspaceId: 'ws-1', role: 'Ops', instructions: 'Ops' })
-  await updateTool.execute({ group: 'CoreTeam', members: ['Alpha', 'Beta', 'Gamma'], permission: 'full' }, mainCtx)
+  await updateTool.execute({ group: 'CoreTeam', members: ['Alpha', 'Beta', 'Gamma'] }, mainCtx)
+  await runtime.handleHttpRequest({
+    method: 'PATCH',
+    subpath: `groups/${createdJson.id}`,
+    body: { permission: 'full' },
+  })
   const roomObj = runtime.snapshot().rooms.find(r => r.name === 'CoreTeam')
   await runtime.groups.ensureMemberSession(roomObj, runtime.snapshot().bots.find(b => b.id === b3.botId))
   const snapWithMember = runtime.snapshot()
@@ -896,24 +931,28 @@ test('M3 group_delete schema/busy guard, resolveRoomWorkDirs privacy/dshHome gua
   const updateTool = h.tools.get('omnimux_bot_group_update').def
   const deleteTool = h.tools.get('omnimux_bot_group_delete').def
 
-  // 1. Optional name auto-generates unique name with named: false + permission: 'review'
+  // 1. Optional name auto-generates unique name with named: false; HTTP sets permission: 'review'
   const autoCreated = JSON.parse(await createTool.execute({
     members: ['Alpha', 'Beta'],
-    permission: 'review',
   }, mainCtx))
   assert.equal(autoCreated.ok, true)
   assert.equal(autoCreated.name, 'Alpha, Beta')
+  const httpPatchedReview = await runtime.handleHttpRequest({
+    method: 'PATCH',
+    subpath: `groups/${autoCreated.id}`,
+    body: { permission: 'review' },
+  })
+  assert.equal(httpPatchedReview.permission, 'review')
   const autoRoom = runtime.snapshot().rooms.find(r => r.id === autoCreated.id)
   assert.equal(autoRoom.named, false)
   assert.equal(autoRoom.permission, 'review')
 
-  // 2. add_members / remove_members + admin: 'none'
+  // 2. add_members / remove_members + admin: 'none' (Bot tool omits permission; HTTP clears/sets permission)
   const updated = JSON.parse(await updateTool.execute({
     group: autoCreated.id,
     add_members: ['Gamma'],
     remove_members: ['Beta'],
     admin: 'none',
-    permission: 'review',
   }, mainCtx))
   assert.deepEqual(updated.members, [alpha.botId, gamma.botId])
   assert.equal(updated.admin, null)
@@ -1499,4 +1538,73 @@ test('runMemberTurn and createBotUserMessage emit losslessly JSON-serializable s
   for (const src of seenSources) {
     assert.deepEqual(src, JSON.parse(JSON.stringify(src)), 'Message source must be losslessly JSON-serializable')
   }
+})
+
+test('group permission mutations strictly require user actor even when permissionPresets is absent or preset is default/empty', async t => {
+  const h = makeHarness(t)
+  const origGet = h.ctx.get.bind(h.ctx)
+  // Omit permissionPresets to verify actor guard still fires in offline/unit contexts
+  h.ctx.get = name => (name === 'permissionPresets' ? undefined : origGet(name))
+
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  let seq = 0
+  const runAction = p => runtime.run({ requestId: `gpa-${++seq}`, ...p })
+  const main = await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+  const alpha = await runAction({ action: 'createBot', name: 'Alpha', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+  const beta = await runAction({ action: 'createBot', name: 'Beta', workspaceId: 'ws-1', role: 'QA', instructions: 'QA' })
+
+  const createTool = h.tools.get('omnimux_bot_group_create').def
+  const updateTool = h.tools.get('omnimux_bot_group_update').def
+  assert.equal(createTool.parameters.properties?.permission, undefined)
+  assert.equal(updateTool.parameters.properties?.permission, undefined)
+
+  const mainCtx = { agent: h.agents.get(main.sessionId), callId: 'c-main' }
+  const createdByHttp = await runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: 'groups',
+    body: { name: 'HttpPermRoom', members: [alpha.botId, beta.botId], admin: alpha.botId, permission: 'plan' },
+  })
+  assert.equal(createdByHttp.permission, 'plan')
+
+  const alphaRoomSid = await runtime.groups.ensureMemberSession(createdByHttp, runtime.snapshot().bots.find(b => b.id === alpha.botId))
+  const alphaAdminCtx = { agent: h.agents.get(alphaRoomSid), callId: 'c-admin' }
+
+  for (const permValue of ['full', 'default', '', null]) {
+    await assert.rejects(
+      () => runtime.groups.createGroup({ name: `BotCreate-${String(permValue)}`, members: [alpha.botId, beta.botId], permission: permValue }, { actor: 'bot' }),
+      { code: 'forbidden' },
+    )
+    await assert.rejects(
+      () => runtime.groups.updateGroup(createdByHttp.id, { permission: permValue }, { actor: 'bot' }),
+      { code: 'forbidden' },
+    )
+    await assert.rejects(
+      () => createTool.execute({ name: `ToolCreate-${String(permValue)}`, members: ['Alpha', 'Beta'], permission: permValue }, mainCtx),
+      { code: 'forbidden' },
+    )
+    await assert.rejects(
+      () => updateTool.execute({ group: createdByHttp.id, permission: permValue }, mainCtx),
+      { code: 'forbidden' },
+    )
+    await assert.rejects(
+      () => updateTool.execute({ group: createdByHttp.id, permission: permValue }, alphaAdminCtx),
+      { code: 'forbidden' },
+    )
+  }
+
+  // User HTTP actor can clear permission back to 'default' via null or set 'full'
+  const clearedByHttp = await runtime.handleHttpRequest({
+    method: 'PATCH',
+    subpath: `groups/${createdByHttp.id}`,
+    body: { permission: null },
+  })
+  assert.equal(clearedByHttp.permission, 'default')
+  const updatedByHttp = await runtime.handleHttpRequest({
+    method: 'PATCH',
+    subpath: `groups/${createdByHttp.id}`,
+    body: { permission: 'full' },
+  })
+  assert.equal(updatedByHttp.permission, 'full')
 })

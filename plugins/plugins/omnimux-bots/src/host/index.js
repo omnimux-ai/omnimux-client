@@ -973,11 +973,11 @@ async function mountRuntime(ctx, domain, options = {}) {
       return approvals.resolveApproval(decodePathParam(approvalMatch[1]), body?.decision ?? body?.outcome)
     }
     if (method === 'POST' && cleanSubpath === 'groups') {
-      return groups.createGroup(body)
+      return groups.createGroup(body, { actor: 'user' })
     }
     const groupMatch = /^groups\/([^/]+)$/.exec(cleanSubpath)
     if (groupMatch && method === 'PATCH') {
-      return groups.updateGroup(decodePathParam(groupMatch[1]), body)
+      return groups.updateGroup(decodePathParam(groupMatch[1]), body, { actor: 'user' })
     }
     if (groupMatch && method === 'DELETE') {
       return groups.deleteGroup(decodePathParam(groupMatch[1]))

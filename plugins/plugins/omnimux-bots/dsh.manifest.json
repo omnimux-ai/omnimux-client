@@ -123,7 +123,7 @@
       },
       {
         "name": "omnimux_bot_group_update",
-        "summary": "修改群聊名称、成员、管理员、回复策略、置顶公告、工作目录或权限预设",
+        "summary": "修改群聊名称、成员、管理员、回复策略、置顶公告、工作目录或分组",
         "category": "bot",
         "isWriteOperation": true,
         "requiresAuth": true
