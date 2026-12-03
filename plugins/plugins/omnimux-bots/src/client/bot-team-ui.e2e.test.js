@@ -137,8 +137,62 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
       }
 
   const reportContents = new Map()
+  const memEntriesByTarget = new Map()
+  const memHistoryByTarget = new Map()
+  const memTidyByTarget = new Map()
   const requests = []
   let seq = 1
+
+  function getMemState(targetKey) {
+    if (!memEntriesByTarget.has(targetKey)) {
+      memEntriesByTarget.set(targetKey, [
+        { scope: 'own', file: 'MEMORY.md', topic: null, text: '优先输出 16:9 暖色分镜方案', id: 'm-1', added: '2026-12-02', until: null, pinned: 'user', source: 'memory panel', by: 'user', expired: false },
+        { scope: 'team', file: 'shared.md', topic: 'shared', text: '发布前必须核验字幕时间轴', id: 'm-2', added: '2026-12-01', until: null, pinned: null, source: 'review', by: '主助理', expired: false },
+      ])
+    }
+    if (!memHistoryByTarget.has(targetKey)) {
+      memHistoryByTarget.set(targetKey, [
+        { id: 'mh-1', time: '2026-12-02T10:00:00Z', op: 'add', scope: 'own', text: '优先输出 16:9 暖色分镜方案', by: 'user', restored: false },
+      ])
+    }
+    return {
+      entries: memEntriesByTarget.get(targetKey),
+      history: memHistoryByTarget.get(targetKey),
+      tidy: memTidyByTarget.get(targetKey) ?? null,
+    }
+  }
+
+  function buildMemView(botId) {
+    const key = `bot:${botId}`
+    const st = getMemState(key)
+    const ownUsed = st.entries.filter(e => e.scope === 'own').reduce((s, e) => s + e.text.length, 0)
+    const teamUsed = st.entries.filter(e => e.scope === 'team').reduce((s, e) => s + e.text.length, 0)
+    return {
+      botId,
+      entries: structuredClone(st.entries),
+      sizes: { own: ownUsed, team: teamUsed },
+      limits: {
+        entry: 300,
+        group: db.prefs?.memoryLimits?.group ?? 12000,
+        bot: db.prefs?.memoryLimits?.bot ?? 8000,
+        team: db.prefs?.memoryLimits?.team ?? 4000,
+        topic: 16000,
+        topics: 40,
+        own: db.prefs?.memoryLimits?.bot ?? 8000,
+      },
+      summary: st.entries.length > 0 ? { text: '## 核心规范\n- 优先输出 16:9 暖色分镜方案', at: Date.now() - 60000 } : null,
+      fresh: true,
+      summarizing: false,
+      tidy: st.tidy ? structuredClone(st.tidy) : null,
+      keys: { own: key, team: 'team' },
+      places: [
+        ...db.bots.map(b => ({ key: `bot:${b.id}`, kind: 'bot', name: b.name })),
+        ...(db.rooms ?? []).map(r => ({ key: `group:${r.id}`, kind: 'group', name: r.name })),
+      ],
+      memoryAutoRecall: db.prefs?.memoryAutoRecall !== false,
+      error: null,
+    }
+  }
   const events = {
     listeners: new Map(),
     subscribe(ev, listener) {
@@ -218,6 +272,104 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
 
     if (pathStr.startsWith('/omnimux/bots/catalogs')) {
       return Response.json({ ok: true, result: catalogsData })
+    }
+    if (pathStr.startsWith('/omnimux/bots/memory/history') && (options.method ?? 'GET') === 'GET') {
+      const qs = new URLSearchParams(pathStr.split('?')[1] ?? '')
+      const botId = qs.get('botId') ?? db.bots[0]?.id ?? 'bot-main'
+      const st = getMemState(`bot:${botId}`)
+      return Response.json({ ok: true, result: { rows: structuredClone(st.history), more: null } })
+    }
+    if (pathStr.startsWith('/omnimux/bots/memory') && (options.method ?? 'GET') === 'GET') {
+      const qs = new URLSearchParams(pathStr.split('?')[1] ?? '')
+      const botId = qs.get('botId') ?? db.bots[0]?.id ?? 'bot-main'
+      return Response.json({ ok: true, result: buildMemView(botId) })
+    }
+    if (pathStr.startsWith('/omnimux/bots/memory/') && options.method === 'POST') {
+      assert.equal(headers['content-type'], 'application/json')
+      if (nextSubrouteError) {
+        const code = nextSubrouteError
+        nextSubrouteError = null
+        return Response.json({ ok: false, code }, { status: 400 })
+      }
+      const botId = parsedBody?.botId ?? db.bots[0]?.id ?? 'bot-main'
+      const key = `bot:${botId}`
+      const st = getMemState(key)
+      if (pathStr === '/omnimux/bots/memory/add') {
+        st.entries.push({
+          scope: parsedBody.scope || 'own',
+          file: parsedBody.topic ? `${parsedBody.topic}.md` : 'MEMORY.md',
+          topic: parsedBody.topic || null,
+          text: parsedBody.text,
+          id: `m-${++seq}`,
+          added: '2026-12-03',
+          until: null,
+          pinned: null,
+          source: 'memory panel',
+          by: 'user',
+          expired: false,
+        })
+        st.history.unshift({ id: `mh-${++seq}`, time: '2026-12-03T10:00:00Z', op: 'add', scope: parsedBody.scope || 'own', text: parsedBody.text, by: 'user', restored: false })
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/edit') {
+        const item = st.entries.find(e => e.scope === (parsedBody.scope || 'own') && e.text === parsedBody.text)
+        if (item) item.text = parsedBody.next
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/pin') {
+        const item = st.entries.find(e => e.scope === (parsedBody.scope || 'own') && e.text === parsedBody.text)
+        if (item) item.pinned = parsedBody.pin ? 'user' : null
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/layer') {
+        const item = st.entries.find(e => e.scope === 'team' && e.text === parsedBody.text)
+        if (item) item.topic = parsedBody.always ? null : 'shared'
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/move') {
+        const item = st.entries.find(e => e.scope === (parsedBody.scope || 'own') && e.text === parsedBody.text)
+        if (item) {
+          if (parsedBody.to === 'team') item.scope = 'team'
+          else st.entries.splice(st.entries.indexOf(item), 1)
+        }
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/forget') {
+        st.entries = st.entries.filter(e => !(e.scope === (parsedBody.scope || 'own') && e.text === parsedBody.text))
+        memEntriesByTarget.set(key, st.entries)
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/restore') {
+        const row = st.history.find(r => r.id === parsedBody.id)
+        if (row) row.restored = true
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/tidy-undo') {
+        memTidyByTarget.set(key, null)
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/tidy') {
+        memTidyByTarget.set(key, { scope: parsedBody.scope || 'own', batch: 'b-1', at: Date.now(), merged: 1, moved: 0, retired: 0, items: ['合并重复条'] })
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/ask') {
+        return Response.json({
+          ok: true,
+          result: {
+            reply: '已记录你的偏好要求。',
+            changes: [{ op: 'add', scope: 'own', text: '保持字幕对齐', ok: true }],
+            view: buildMemView(botId),
+          },
+        })
+      }
+      if (pathStr === '/omnimux/bots/memory/config') {
+        db.prefs = {
+          ...(db.prefs ?? {}),
+          ...(typeof parsedBody.autoRecall === 'boolean' ? { memoryAutoRecall: parsedBody.autoRecall } : {}),
+          ...(parsedBody.limits ? { memoryLimits: { ...(db.prefs?.memoryLimits ?? {}), ...parsedBody.limits } } : {}),
+        }
+        return Response.json({ ok: true, result: { ok: true, memoryAutoRecall: db.prefs.memoryAutoRecall, memoryLimits: db.prefs.memoryLimits } })
+      }
     }
     const reportMatch = /^\/omnimux\/bots\/tasks\/([^/]+)\/report(?:\?(.*))?$/.exec(pathStr)
     if (reportMatch && (options.method ?? 'GET') === 'GET') {
@@ -759,10 +911,14 @@ test('5-tab BotInspector switches tabs, honors M4/M5/M6 placeholders, protects M
   assert.match(h.container.textContent, /查看报告/)
   assert.equal(h.container.textContent.includes('M2 阶段接入'), false)
 
-  // Check Memory tab -> honest M4 placeholder
+  // Check Memory tab -> live M4 MemoryPanel replaces M4 placeholder
   await h.act(async () => { tabs[2].click() })
   await h.flush()
-  assert.match(h.container.textContent, /M4 阶段接入/)
+  assert.equal(h.container.textContent.includes('M4 阶段接入'), false)
+  assert.ok(h.container.querySelector('.omx-mem-panel'))
+  assert.ok(h.requests.some(r => r.path.startsWith('/omnimux/bots/memory?') && r.path.includes('botId=bot-main')))
+  assert.match(h.container.textContent, /核心规范/)
+  assert.equal(h.container.textContent.includes('\u00b7'), false)
 
   // Check Segments tab -> Part 1 & Part 2
   await h.act(async () => { tabs[3].click() })
@@ -780,6 +936,12 @@ test('5-tab BotInspector switches tabs, honors M4/M5/M6 placeholders, protects M
   assert.equal(h.ui.errorKey('forbidden'), 'forbidden')
   assert.equal(h.ui.errorKey('conflict'), 'conflict')
   assert.equal(h.ui.errorKey('limit'), 'limit')
+  assert.equal(h.ui.errorKey('unavailable'), 'unavailable')
+  assert.equal(h.ui.errorKey('memory/refused'), 'memoryRefused')
+  assert.equal(h.ui.errorKey('memory/denied'), 'memoryDenied')
+  assert.equal(h.ui.errorKey('memory/no-match'), 'memoryNoMatch')
+  assert.equal(h.ui.errorKey('memory/recent-removal'), 'memoryRecentRemoval')
+  assert.equal(h.ui.errorKey('memory/failed'), 'memoryFailed')
 
   // Switch to bot-worker and delete via ConfirmModal
   const workerRowAgain = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('视觉编辑'))
@@ -1917,4 +2079,178 @@ test('BotInspector tabTasks badge deduplicates botWorks and botPaused IDs and co
   // 1 visible task + 2 unique works (w-shared deduplicated + w-paused-only) + 0 approvals = 3
   const tasksTab = [...h.container.querySelectorAll('.omx-bot-inspector [role="tab"]')][1]
   assert.match(tasksTab.textContent, /3/)
+})
+
+test('M4 MemoryPanel in BotInspector supports summary/entries/history/config, pin/layer/edit/move/forget, tidy-undo, ask, race guard, and readOnly', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-a', name: '主助理', role: '主编', sessionId: 's-a', workDir: '/p', segments: [], tasks: [] },
+        { id: 'bot-b', name: '视觉编辑', role: '视觉', sessionId: 's-b', workDir: '/p', segments: [], tasks: [] },
+      ],
+      mainBotIds: ['bot-a'],
+      sections: [],
+      rooms: [{ id: 'r-1', name: '宣发群', members: ['bot-a', 'bot-b'] }],
+      privateArchives: [],
+      prefs: { memoryAutoRecall: true, memoryLimits: { bot: 8000, group: 12000, team: 4000 } },
+      ownedSessionIds: ['s-a', 's-b'],
+      blockedSessionIds: [],
+      readOnly: false,
+      tasks: [],
+      works: [],
+      pausedWorks: [],
+      waiting: {},
+      approvals: [],
+    },
+  })
+  await h.mount()
+  await h.act(async () => { h.openSession('s-a') })
+  await h.flush()
+
+  const setVal = (el, val) => {
+    const prev = el.value
+    el.value = val
+    if (el._valueTracker) el._valueTracker.setValue(prev === val ? `${val}__reset` : prev)
+    el.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+    el.dispatchEvent(new h.dom.window.Event('change', { bubbles: true }))
+  }
+
+  // Open Memory tab (Summary view + Ask bar)
+  const memTab = [...h.container.querySelectorAll('.omx-bot-inspector [role="tab"]')][2]
+  await h.act(async () => { memTab.click() })
+  await h.flush()
+  assert.match(h.container.textContent, /优先输出 16:9 暖色分镜方案/)
+
+  const askInput = h.container.querySelector('.omx-mem-ask-input input')
+  await h.act(async () => { setVal(askInput, '请记录字幕对齐要求') })
+  const askSend = h.container.querySelector('.omx-mem-ask-form button[type="submit"]')
+  await h.act(async () => { askSend.click() })
+  await h.flush()
+  assert.match(h.container.textContent, /已记录你的偏好要求/)
+  assert.match(h.container.textContent, /保持字幕对齐/)
+
+  // Switch to Entries sub-view -> add entry, pin, layer toggle, edit, portaled move, 2-click forget, tidy & undoTidy
+  const entriesTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('条目'))
+  await h.act(async () => { entriesTab.click() })
+  await h.flush()
+
+  const addInput = h.container.querySelector('.omx-mem-add-form input[placeholder="输入一条待保存的记忆…"]')
+  await h.act(async () => { setVal(addInput, '新增测试规范条目') })
+  const addBtn = h.container.querySelector('.omx-mem-add-form button[type="submit"]')
+  await h.act(async () => { addBtn.click() })
+  await h.flush()
+  assert.match(h.container.textContent, /新增测试规范条目/)
+
+  // Pin toggle
+  const unpinBtn = h.container.querySelector('button[aria-label="取消置顶"]')
+  assert.equal(unpinBtn.getAttribute('aria-pressed'), 'true')
+  await h.act(async () => { unpinBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/pin' && r.body?.pin === false))
+
+  // Team layer toggle
+  const layerBtn = [...h.container.querySelectorAll('.omx-mem-entry-actions button')].find(b => b.textContent.includes('按需加载'))
+  assert.ok(layerBtn)
+  await h.act(async () => { layerBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/layer' && r.body?.always === true))
+
+  // Inline edit
+  const editBtn = h.container.querySelector('button[aria-label="编辑条目"]')
+  await h.act(async () => { editBtn.click() })
+  await h.flush()
+  const editInput = h.container.querySelector('.omx-mem-edit-form input')
+  await h.act(async () => { setVal(editInput, '已更新 16:9 暖色分镜方案') })
+  const saveEditBtn = h.container.querySelector('.omx-mem-edit-form button[type="submit"]')
+  await h.act(async () => { saveEditBtn.click() })
+  await h.flush()
+  assert.match(h.container.textContent, /已更新 16:9 暖色分镜方案/)
+
+  // Portaled MoveMenu -> document.body
+  const moveBtn = h.container.querySelector('button[aria-label="移动至"]')
+  await h.act(async () => { moveBtn.click() })
+  await h.flush()
+  const moveMenu = h.dom.window.document.querySelector('.omx-mem-move-menu')
+  assert.ok(moveMenu)
+  assert.equal(moveMenu.parentElement, h.dom.window.document.body)
+  const moveTeamBtn = [...moveMenu.querySelectorAll('button')].find(b => b.textContent.includes('团队共享'))
+  await h.act(async () => { moveTeamBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/move' && r.body?.to === 'team'))
+  assert.equal(h.dom.window.document.querySelector('.omx-mem-move-menu'), null)
+
+  // 2-click inline forget
+  const removeBtn = h.container.querySelector('button[aria-label="移除条目"]')
+  await h.act(async () => { removeBtn.click() })
+  const confirmRemoveBtn = [...h.container.querySelectorAll('.omx-mem-entry-actions button')].find(b => b.textContent.trim() === '确认移除')
+  assert.ok(confirmRemoveBtn)
+  await h.act(async () => { confirmRemoveBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/forget'))
+
+  // Tidy + Undo Tidy (must pass required scope)
+  const tidyBtn = [...h.container.querySelectorAll('.omx-mem-toolbar-row button')].find(b => b.textContent.includes('立即整理'))
+  await h.act(async () => { tidyBtn.click() })
+  await h.flush()
+  assert.match(h.container.textContent, /最近整理/)
+  const undoTidyBtn = [...h.container.querySelectorAll('.omx-mem-tidy-head button')].find(b => b.textContent.includes('整批撤销'))
+  await h.act(async () => { undoTidyBtn.click() })
+  await h.flush()
+  const tidyUndoReq = h.requests.find(r => r.path === '/omnimux/bots/memory/tidy-undo')
+  assert.equal(tidyUndoReq.body.scope, 'own')
+  assert.equal(tidyUndoReq.body.batch, 'b-1')
+
+  // History sub-view -> 2-click restore
+  const historyTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('变更'))
+  await h.act(async () => { historyTab.click() })
+  await h.flush()
+  const mh1Row = [...h.container.querySelectorAll('.omx-mem-history-row')].find(el => el.textContent.includes('优先输出 16:9 暖色分镜方案'))
+  assert.ok(mh1Row)
+  const undoBtn = [...mh1Row.querySelectorAll('button')].find(b => b.textContent.trim() === '撤销')
+  await h.act(async () => { undoBtn.click() })
+  const confirmUndoBtn = [...mh1Row.querySelectorAll('button')].find(b => b.textContent.trim() === '确认撤销')
+  await h.act(async () => { confirmUndoBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/restore' && r.body?.id === 'mh-1'))
+  assert.match(mh1Row.textContent, /已撤销/)
+
+  // Config sub-view -> autoRecall & limits save
+  const configTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('配置'))
+  await h.act(async () => { configTab.click() })
+  await h.flush()
+  const botLimitInput = h.container.querySelector('.omx-mem-config-form input[type="number"]')
+  await h.act(async () => { setVal(botLimitInput, '6000') })
+  const saveConfigBtn = h.container.querySelector('.omx-mem-config-form button[type="submit"]')
+  await h.act(async () => { saveConfigBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/config' && r.body?.limits?.bot === 6000))
+
+  // Error key localization on memory/refused
+  h.setNextSubrouteError('memory/refused')
+  await h.act(async () => { setVal(askInput, 'secret=abc') })
+  await h.act(async () => { askSend.click() })
+  await h.flush()
+  assert.match(h.container.textContent, /敏感凭据/)
+
+  // Race guard: slow bot-a response must be ignored after switching to bot-b
+  let resolveSlowA
+  h.setFetchInterceptor(async ({ path }) => {
+    if (path.startsWith('/omnimux/bots/memory?') && path.includes('botId=bot-a')) {
+      return await new Promise(resolve => { resolveSlowA = resolve })
+    }
+    return null
+  })
+  await h.act(async () => {
+    h.events.emit('omnimux:bots-memory-changed')
+  })
+  await h.act(async () => { h.openSession('s-b') })
+  await h.flush()
+  h.setFetchInterceptor(null)
+  await h.act(async () => {
+    resolveSlowA?.({ status: 200, body: { ok: true, result: { botId: 'bot-a', entries: [{ scope: 'own', topic: null, text: 'STALE_LEAK_FROM_A', id: 'stale' }], sizes: { own: 10, team: 0 }, limits: { own: 8000, team: 4000 }, summary: null, fresh: true, summarizing: false, tidy: null, keys: { own: 'bot:bot-a', team: 'team' }, places: [] } } })
+    await new Promise(r => setTimeout(r, 20))
+  })
+  assert.equal(h.container.textContent.includes('STALE_LEAK_FROM_A'), false)
+  assert.equal(h.container.textContent.includes('\u00b7'), false)
 })

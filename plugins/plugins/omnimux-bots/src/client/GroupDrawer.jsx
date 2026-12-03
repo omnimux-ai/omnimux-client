@@ -4,10 +4,11 @@ import {
   IconButton, IconCloseOutline16, IconTrashOutline16, InputField, Tabs,
 } from 'dsh-ui-kit'
 import {
-  IconChecklistOutlineRegular, IconLayersOutlineRegular,
+  IconChecklistOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { MAX_EXTRA_DIRS, PERMISSION_PRESETS } from '../protocol.js'
 import { DeleteGroupConfirmModal, errorKey } from './commands.jsx'
+import { MemoryPanel } from './MemoryPanel.jsx'
 
 const OPEN_TASK_STATUSES = new Set(['active', 'review', 'blocked'])
 
@@ -66,6 +67,7 @@ export function GroupDrawer({
   bots = [],
   sections = [],
   readOnly = false,
+  prefs,
   botsClient,
   readCatalogs,
   t,
@@ -731,11 +733,12 @@ export function GroupDrawer({
     </div>}
 
     {activeTab === 'memory' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('groupTabMemory')}>
-      <EmptyState
-        compact
-        icon={<IconLayersOutlineRegular size={22} />}
-        title={t('m4GroupMemoryTitle')}
-        description={t('m4GroupMemoryPlaceholder')}
+      <MemoryPanel
+        owner={{ roomId: room.id, name: room.name, group: true }}
+        botsClient={botsClient}
+        readOnly={readOnly}
+        prefs={prefs}
+        t={t}
       />
     </div>}
 

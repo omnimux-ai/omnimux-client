@@ -13,7 +13,7 @@ import {
   tasksForChat,
   worksForBot,
 } from './store.js'
-import { BOTS_ROOM_EVENT } from '../protocol.js'
+import { BOTS_MEMORY_CHANGED, BOTS_ROOM_EVENT } from '../protocol.js'
 
 const events = { subscribe: () => () => {} }
 const snapshot = {
@@ -447,4 +447,102 @@ test('M3 selectors filter room approvals, pausedWorks, and activeSpeakers accura
   assert.deepEqual(pausedWorksForRoom(snap, 'r1').map(w => w.id), ['w-room'])
   assert.deepEqual(activeSpeakersForRoom(snap, 'r1'), [{ botId: 'b2', startedAt: 600 }])
   assert.deepEqual(activeSpeakersForRoom(snap, 'missing'), [])
+})
+
+test('M4 memory store exposes all 13 memory HTTP methods, refreshes prefs on config, and routes BOTS_MEMORY_CHANGED', async t => {
+  const listeners = new Map()
+  const mockEvents = {
+    subscribe(topic, fn) {
+      if (!listeners.has(topic)) listeners.set(topic, new Set())
+      listeners.get(topic).add(fn)
+      return () => listeners.get(topic)?.delete(fn)
+    },
+    emit(topic, payload) {
+      for (const fn of listeners.get(topic) ?? []) fn(payload)
+    },
+  }
+  const calls = []
+  let snapshotReadCount = 0
+  let currentPrefs = { memoryAutoRecall: true, memoryLimits: { bot: 8000, group: 12000, team: 4000 } }
+
+  const client = createBotClient({
+    events: mockEvents,
+    readStorage: () => undefined,
+    async fetcher(path, options) {
+      const method = options?.method ?? 'GET'
+      const body = options?.body ? JSON.parse(options.body) : undefined
+      calls.push({ path: String(path), method, body })
+      if (String(path) === '/omnimux/bots' && method === 'GET') {
+        snapshotReadCount += 1
+        return Response.json({ ok: true, snapshot: { ...snapshot, prefs: currentPrefs } })
+      }
+      if (String(path).startsWith('/omnimux/bots/memory/history')) {
+        return Response.json({ ok: true, result: { rows: [{ id: 'row-1', op: 'add', scope: 'own', text: 'Note' }], more: null } })
+      }
+      if (String(path) === '/omnimux/bots/memory/ask') {
+        return Response.json({ ok: true, result: { reply: 'Updated', changes: [], view: { entries: [] } } })
+      }
+      if (String(path) === '/omnimux/bots/memory/config') {
+        currentPrefs = { memoryAutoRecall: false, memoryLimits: { bot: 6000, group: 12000, team: 4000 } }
+        return Response.json({ ok: true, result: { ok: true, ...currentPrefs } })
+      }
+      return Response.json({ ok: true, result: { entries: [], sizes: { own: 0, team: 0 }, limits: { own: 8000, team: 4000 } } })
+    },
+  })
+  t.after(() => client.dispose())
+
+  await client.refresh()
+  const receivedEvents = []
+  const unsub = client.subscribeMemoryEvents(ev => receivedEvents.push(ev))
+
+  await client.readMemoryView({ botId: 'bot-parent', summarize: true, regenerate: true })
+  await client.readMemoryHistory({ roomId: 'room-1', before: 'row-9' })
+  await client.askMemory({ botId: 'bot-parent', text: 'What is our palette?' })
+  await client.addMemory({ botId: 'bot-parent', scope: 'team', topic: 'style', text: 'Use warm light' })
+  await client.editMemory({ botId: 'bot-parent', scope: 'own', text: 'Old', next: 'New' })
+  await client.forgetMemory({ botId: 'bot-parent', scope: 'own', text: 'New' })
+  await client.pinMemory({ botId: 'bot-parent', scope: 'own', text: 'Keep', pin: true })
+  await client.layerMemory({ botId: 'bot-parent', text: 'Core rule', always: true })
+  await client.moveMemory({ botId: 'bot-parent', scope: 'own', text: 'Share me', to: 'team' })
+  await client.restoreMemory({ roomId: 'room-1', id: 'row-1' })
+  await client.undoTidyMemory({ botId: 'bot-parent', scope: 'team', batch: 'b-1' })
+  await client.undoTidyMemory({ roomId: 'room-1', batch: 'b-2' })
+  await client.tidyMemory({ botId: 'bot-parent', scope: 'own' })
+
+  const beforeConfigReads = snapshotReadCount
+  await client.setMemoryConfig({ autoRecall: false, limits: { bot: 6000 } })
+  await new Promise(r => setTimeout(r, 15))
+  assert.ok(snapshotReadCount > beforeConfigReads)
+  assert.equal(client.getSnapshot().prefs.memoryAutoRecall, false)
+
+  const beforeEventReads = snapshotReadCount
+  mockEvents.emit(BOTS_MEMORY_CHANGED, { payload: { op: 'config' } })
+  await new Promise(r => setTimeout(r, 15))
+  assert.ok(snapshotReadCount > beforeEventReads)
+  assert.deepEqual(receivedEvents, [{ op: 'config' }])
+  unsub()
+
+  const memCalls = calls.filter(c => c.path.startsWith('/omnimux/bots/memory'))
+  assert.deepEqual(
+    memCalls.map(c => `${c.method} ${c.path}`),
+    [
+      'GET /omnimux/bots/memory?botId=bot-parent&summarize=1&regenerate=1',
+      'GET /omnimux/bots/memory/history?roomId=room-1&before=row-9',
+      'POST /omnimux/bots/memory/ask',
+      'POST /omnimux/bots/memory/add',
+      'POST /omnimux/bots/memory/edit',
+      'POST /omnimux/bots/memory/forget',
+      'POST /omnimux/bots/memory/pin',
+      'POST /omnimux/bots/memory/layer',
+      'POST /omnimux/bots/memory/move',
+      'POST /omnimux/bots/memory/restore',
+      'POST /omnimux/bots/memory/tidy-undo',
+      'POST /omnimux/bots/memory/tidy-undo',
+      'POST /omnimux/bots/memory/tidy',
+      'POST /omnimux/bots/memory/config',
+    ],
+  )
+  const tidyUndoCalls = memCalls.filter(c => c.path === '/omnimux/bots/memory/tidy-undo')
+  assert.deepEqual(tidyUndoCalls[0].body, { botId: 'bot-parent', scope: 'team', batch: 'b-1' })
+  assert.deepEqual(tidyUndoCalls[1].body, { roomId: 'room-1', scope: 'group', batch: 'b-2' })
 })

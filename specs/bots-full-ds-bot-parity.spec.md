@@ -198,3 +198,7 @@
   - 原断言：`assert.match(initPrompt, /Recent conversation context:/)`（M2 阶段本地拼接纯文本回退标题）。
   - 变更理由：M4 SM1 Advisory 2 将 `bot-tasks.js` 的 `summarizeRecentSessionContext` 对齐至 Apache-2.0 `vendor/context-pack.js` 的 `buildFallbackContext`（DSH 块数组格式提取），统一输出 canonical 标题 `[Recent context from your own chat]`，替代旧本地硬编码标题。
   - 新期望证据：保留 `overThreshold` 强制非分叉新建后台任务、上下文携带（含用户提示与助手回复内容）及 `fg-handoff` 幂等重放等全部行为断言，将标题正则同步更新为 `/\[Recent context from your own chat\]/`。
+- `plugins/plugins/omnimux-bots/src/client/group-chat-ui.e2e.test.js` :: `GroupChatView, MentionInput, approvals/pauses, live streaming, and all 4 GroupDrawer tabs execute full M3 lifecycle`
+  - 原断言：`assert.match(stage.textContent, /M4/)`（M3 阶段 `GroupDrawer` 第 4 标签页「群记忆」尚未接入 M4 记忆面板时的占位断言）。
+  - 变更理由：M4 SM3 已正式在 `GroupDrawer`「群记忆」标签页接入 `MemoryPanel.jsx`（传入 `roomId`），移除 M4 占位文案（`BotInspector` 同类 M4 占位变更声明见 `specs/bots-m4-memory-ui.spec.md`）。
+  - 新期望证据：保留全部 M3 群聊与 Drawer 其余标签页断言，并将「群记忆」标签页断言更新为验证真实 `GroupDrawer` 群记忆面板加载 `roomId` 记忆视图、添加/撤销条目与零中点约束。

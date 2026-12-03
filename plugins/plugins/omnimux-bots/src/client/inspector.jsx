@@ -4,12 +4,13 @@ import {
   IconButton, IconEditOutline16, IconTrashOutline16, Tabs,
 } from 'dsh-ui-kit'
 import {
-  IconChecklistOutlineRegular, IconLayersOutlineRegular, IconStopFillRegular, Switch,
+  IconChecklistOutlineRegular, IconStopFillRegular, Switch,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DEFAULT_BOT_COLORS, EFFORT_LEVELS, PERMISSION_PRESETS } from '../protocol.js'
 import {
   BotFormModal, CommandError, CreateDialog, DeleteBotConfirmModal, TaskReportModal, errorKey, useBotCommand,
 } from './commands.jsx'
+import { MemoryPanel } from './MemoryPanel.jsx'
 import {
   approvalsForChat, isActiveTask, isMainBot, ownSession,
   pausedWorksForBot, resolveApprovalReason, worksForBot,
@@ -537,11 +538,12 @@ export function BotInspector({ t, useTabInfo, useBots, useSessionStatus, hooks, 
     </div>}
 
     {activeTab === 'memory' && <div className="omx-bot-tab-panel" role="tabpanel" aria-label={t('tabMemory')}>
-      <EmptyState
-        compact
-        icon={<IconLayersOutlineRegular size={22} />}
-        title={t('m4MemoryTitle')}
-        description={t('m4MemoryPlaceholder')}
+      <MemoryPanel
+        owner={{ botId: bot.id, name: bot.name }}
+        botsClient={botsClient}
+        readOnly={readOnly}
+        prefs={snapshot.prefs}
+        t={t}
       />
     </div>}
 

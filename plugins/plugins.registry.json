@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-03T01:16:19.330Z",
+  "updatedAt": "2026-12-03T09:04:08.088Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 163,
+      "totalTools": 166,
       "totalSeams": 15
     }
   },
@@ -406,7 +406,7 @@
           },
           {
             "name": "omnimux_bot_group_update",
-            "summary": "修改群聊名称、成员、管理员、回复策略、置顶公告、工作目录或权限预设",
+            "summary": "修改群聊名称、成员、管理员、回复策略、置顶公告、工作目录或分组",
             "category": "bot",
             "isWriteOperation": true,
             "requiresAuth": true
@@ -458,6 +458,27 @@
             "summary": "查看或推进群聊分阶段目标生命周期（起草、启动、修订、指派、验收、返工与完成等）",
             "category": "bot",
             "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_remember",
+            "summary": "在自有、群聊或团队长期记忆中新增或替换一条简洁事实条目，支持主题归档、有效期与置顶",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_forget",
+            "summary": "从自有、群聊或团队长期记忆中移除已过期或错误的条目（变更日志自动留底）",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_recall",
+            "summary": "按关键词检索长期记忆、读取指定主题文件或列出当前可见记忆范围与主题索引",
+            "category": "bot",
+            "isWriteOperation": false,
             "requiresAuth": true
           }
         ],
