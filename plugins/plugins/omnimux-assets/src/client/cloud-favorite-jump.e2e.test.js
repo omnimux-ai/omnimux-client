@@ -702,6 +702,21 @@ test('E2E: cloud favorite -> top toast pause/dismiss -> jump to local category &
   })
   assert.equal(toastTimers.size, 0, 'moving focus between children inside toast must stay paused')
 
+  // Hover enter + leave while focus stays inside toast must keep the timer paused
+  await act(async () => {
+    toastEl.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }))
+  })
+  await act(async () => {
+    toastEl.dispatchEvent(new window.MouseEvent('mouseout', { bubbles: true }))
+  })
+  assert.equal(toastTimers.size, 0, 'mouse leave while focused must not cancel focus pause')
+
+  // Blur out completely resumes timer, then focus again before clicking view
+  await act(async () => {
+    closeBtn.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
+  })
+  assert.equal(toastTimers.size, 1, 'blurring outside toast must resume timer when not hovered')
+
   // 5. Click「查看」-> dismisses toast, switches to local + 角色 category, clears search, scrolls & highlights Grid card
   scrollCalls.length = 0
   await act(async () => {

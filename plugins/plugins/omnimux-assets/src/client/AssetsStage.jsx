@@ -553,7 +553,17 @@ function AssetsDialogs(props) {
 
 function CloudSaveToast(props) {
   const { toast, t, onView, onDismiss, onPause, onResume } = props
+  const hoverRef = useRef(false)
+  const focusRef = useRef(false)
+  useEffect(() => {
+    hoverRef.current = false
+    focusRef.current = false
+  }, [toast?.id])
   if (!toast) return null
+  const syncPause = () => {
+    if (hoverRef.current || focusRef.current) onPause?.()
+    else onResume?.()
+  }
   const isError = toast.kind === 'error'
   const canView = !isError && Boolean(toast.asset?.id)
   const content = (
@@ -561,11 +571,23 @@ function CloudSaveToast(props) {
       className={`omnimux-assets-save-toast${isError ? ' omnimux-assets-save-toast--error' : ''}`}
       role={isError ? 'alert' : 'status'}
       aria-live={isError ? 'assertive' : 'polite'}
-      onMouseEnter={onPause}
-      onMouseLeave={onResume}
-      onFocus={onPause}
+      onMouseEnter={() => {
+        hoverRef.current = true
+        syncPause()
+      }}
+      onMouseLeave={() => {
+        hoverRef.current = false
+        syncPause()
+      }}
+      onFocus={() => {
+        focusRef.current = true
+        syncPause()
+      }}
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) onResume?.()
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          focusRef.current = false
+          syncPause()
+        }
       }}
     >
       <span className="omnimux-assets-save-toast-icon" aria-hidden="true">
@@ -766,7 +788,8 @@ export function AssetsStage(props) {
         && window.matchMedia('(prefers-reduced-motion: reduce)').matches
       try {
         node.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' })
-      } catch {
+      } catch (error) {
+        console.warn('[omnimux-assets] smooth scrollIntoView fallback:', error?.message || error)
         node.scrollIntoView?.()
       }
       pendingLocateRef.current = ''
