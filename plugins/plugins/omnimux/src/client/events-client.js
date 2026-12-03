@@ -170,7 +170,8 @@ export function createEventsClient(options = {}) {
     if (refreshId && refreshRequest?.id === refreshId) return refreshRequest.promise
     const currentGeneration = generation
     const identity = windowIdentity
-    let envelope = getWorkbench()?.getUiContext?.()
+    const sourceEnvelope = getWorkbench()?.getUiContext?.()
+    let envelope = sourceEnvelope
     if (!envelope?.sessionId || envelope.sessionId === 'default') return null
     if (globalThis.document?.visibilityState === 'hidden') {
       envelope = { ...envelope, surface: { ...envelope.surface, panelOpen: false }, view: null, selection: [] }
@@ -191,6 +192,7 @@ export function createEventsClient(options = {}) {
     request.promise = postJson(viewportUrl, body, identity?.proof, request.controller)
       .then(() => {
         if (identity !== windowIdentity || generation !== currentGeneration || request.controller.signal.aborted) return false
+        if (refreshId) getWorkbench()?.consumeClipTurnFreeze?.(sourceEnvelope)
         if (identity && body.capturedAt > (identity.registeredAt ?? -Infinity)) {
           identity.registeredAt = body.capturedAt
           if (identity.registeredSessionId !== envelope.sessionId) {

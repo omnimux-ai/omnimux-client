@@ -80,3 +80,39 @@ test('发送前不改写草稿，只把最新 viewport 信封推给宿主', asyn
     globalThis.window = previous.window; globalThis.document = previous.document; globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
   }
 })
+
+test('无附件但含 Clip 上下文时，发送瞬间仍调用 freezeForSubmit 并补推 viewport', async () => {
+  const dom = new JSDOM('<div data-phase="hero"><div id="bridge"></div><div data-composer-input="true" contenteditable="true"></div><button data-send-button>Send</button></div>')
+  const previous = { window: globalThis.window, document: globalThis.document, act: globalThis.IS_REACT_ACT_ENVIRONMENT }
+  globalThis.window = dom.window; globalThis.document = dom.window.document; globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const root = createRoot(document.querySelector('#bridge'))
+  let pushed = 0
+  const freezeCalls = []
+  window.__omnimuxHubEvents = { pushViewport: () => { pushed += 1 } }
+  const props = {
+    sessionId: 'A',
+    useInput: selector => selector({ draft: 'trim @Hero', phase: 'plain', occurrences: [{ source: 'clip', ref: 'clip:clip:c1' }] }),
+    inputActions: { setDraft() {} },
+    attachmentStore: { getSnapshot: () => [] },
+    attachmentAdmission: { arm() {} },
+    clipComposer: {
+      freezeForSubmit(sessionId, payload) {
+        freezeCalls.push({ sessionId, payload })
+        return { token: 1, clip: { frozen: true } }
+      },
+    },
+    getCurrentSessionId: () => 'A',
+    t: key => key,
+  }
+  try {
+    await act(async () => root.render(React.createElement(AttachmentSubmitBridge, props)))
+    await act(async () => document.querySelector('button').click())
+    assert.equal(freezeCalls.length, 1)
+    assert.equal(freezeCalls[0].sessionId, 'A')
+    assert.deepEqual(freezeCalls[0].payload.occurrences, [{ source: 'clip', ref: 'clip:clip:c1' }])
+    assert.equal(pushed, 1)
+  } finally {
+    await act(async () => root.unmount()); dom.window.close()
+    globalThis.window = previous.window; globalThis.document = previous.document; globalThis.IS_REACT_ACT_ENVIRONMENT = previous.act
+  }
+})

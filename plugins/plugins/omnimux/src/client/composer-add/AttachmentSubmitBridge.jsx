@@ -30,7 +30,7 @@ function pushViewportNow() {
 }
 
 /** Session-scoped owner actions keep attachment text in the official input snapshot. */
-export function AttachmentSubmitBridge({ sessionId, useInput, inputActions, insertText, attachmentStore, attachmentAdmission, getCurrentSessionId, t = key => key }) {
+export function AttachmentSubmitBridge({ sessionId, useInput, inputActions, insertText, attachmentStore, attachmentAdmission, clipComposer, getCurrentSessionId, t = key => key }) {
   const input = useInput(value => value)
   const live = useRef(null)
   const anchor = useRef(null)
@@ -323,12 +323,18 @@ export function AttachmentSubmitBridge({ sessionId, useInput, inputActions, inse
     const arm = () => {
       armedCountRef.current += 1
       try {
+        const currentInput = live.current?.input
+        const frozenClipTurn = clipComposer?.freezeForSubmit?.(sessionId, {
+          draft: currentInput?.draft || '',
+          occurrences: currentInput?.occurrences || [],
+        })
+        if (frozenClipTurn) pushViewportNow()
         const attList = attachmentStore.getSnapshot(sessionId)
         if (attList && attList.length > 0) {
-          submittedAttachmentStore.record(sessionId, live.current?.input?.draft || '', attList)
+          submittedAttachmentStore.record(sessionId, currentInput?.draft || '', attList)
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('omnimux:user-message-submitted', {
-              detail: { sessionId, draft: live.current?.input?.draft || '' },
+              detail: { sessionId, draft: currentInput?.draft || '' },
             }))
           }
         }
@@ -367,6 +373,6 @@ export function AttachmentSubmitBridge({ sessionId, useInput, inputActions, inse
       doc.removeEventListener('click', click, true)
       doc.removeEventListener('keydown', key, true)
     }
-  }, [sessionId, attachmentStore, attachmentAdmission, getCurrentSessionId])
+  }, [sessionId, attachmentStore, attachmentAdmission, clipComposer, getCurrentSessionId])
   return <div ref={anchor} style={notice ? undefined : { display: 'none' }}>{notice && <p role="status">{t(`attachments.submit.prepare.${notice}`)}</p>}</div>
 }

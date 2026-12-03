@@ -13,6 +13,8 @@ import { createAttachmentStore } from './attachments/store.ts'
 import { createLinkReference, normalizeUserLinkInput, validLinkUrl } from './attachments/linkReference.ts'
 import { createComposerAddController } from './composer-add/controller.js'
 import { en, zh } from './locales.js'
+
+const zhLookup = new Map(Object.entries(zh))
 import { createWelcomeHeaderElement, resolveGreetingUserName, syncWelcomeGreeting } from './welcome-greeting.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -277,6 +279,55 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
       assert.ok(!text.includes('·'))
       assert.ok(!text.includes('r42'))
       assert.ok(!text.includes('proj_secret_99'))
+
+      // Interactive P3-B pointer controls: In/Out pills, togglePin and @ mention insertion
+      const pins = []
+      const inserted = []
+      let isPinned = false
+      const pinBridge = {
+        register: (node) => {
+          cachedSnapshot = {
+            anchor: node,
+            pinned: isPinned,
+            clip: { ...clipPayload, inOut: { inSec: 1.5, outSec: 5.5 } },
+          }
+          for (const cb of listeners) cb()
+          return () => {}
+        },
+        subscribe: (cb) => {
+          listeners.add(cb)
+          return () => listeners.delete(cb)
+        },
+        getSnapshot: () => cachedSnapshot,
+        togglePin: (node) => {
+          pins.push(node)
+          isPinned = !isPinned
+          cachedSnapshot = { ...cachedSnapshot, pinned: isPinned, clip: { ...cachedSnapshot.clip, frozen: isPinned } }
+          for (const cb of listeners) cb()
+          return isPinned
+        },
+        dismiss: () => {},
+      }
+      await act(async () => {
+        root.render(React.createElement(ClipContextChip, {
+          bridge: pinBridge,
+          sessionId: 's1',
+          t: (k) => zhLookup.get(k) || k,
+          onInsertMention: (ref, label) => inserted.push({ ref, label }),
+        }))
+      })
+      assert.match(container.textContent || '', /出入点 00:01\.5–00:05\.5/)
+      const pinBtn = container.querySelector('.omx-clip-context-pin')
+      assert.ok(pinBtn)
+      assert.equal(pinBtn.textContent, '锁定指针')
+      await act(async () => { pinBtn.click() })
+      assert.equal(pins.length, 1)
+      assert.equal(pinBtn.textContent, '恢复跟随')
+      assert.match(container.textContent || '', /已锁定/)
+      const pills = [...container.querySelectorAll('.omx-clip-context-pill')]
+      assert.equal(pills.length, 3)
+      await act(async () => { pills[1].click() })
+      assert.deepEqual(inserted, [{ ref: 'clip:range', label: '出入点' }])
     } finally {
       if (root) await act(async () => { root.unmount() })
       globalThis.window = prevWin

@@ -179,8 +179,72 @@ test('unready, stale, conflicting and disposed seats never attach Clip context',
   secondMain.unregister()
   channel.compose(editorId)
   assert.equal(bridge.getSnapshot().anchor, main.anchor)
-  uninstall()
-  assert.equal(workbench.attachClipContext, undefined)
-  assert.equal(bridge.getSnapshot(), null)
-  assert.equal(main.card.hasAttribute('data-omnimux-clip-focus'), false)
+    uninstall()
+    assert.equal(workbench.attachClipContext, undefined)
+    assert.equal(bridge.getSnapshot(), null)
+    assert.equal(main.card.hasAttribute('data-omnimux-clip-focus'), false)
+})
+
+test('manual pin locks pointers against live scrub and submit-freeze preserves @ mentions', t => {
+  const fixture = setup(t, { mode: 'standalone' })
+  const { bridge, projected, channel, workbench, editorId, mount } = fixture
+  const listeners = new Set()
+  const catalog = {
+    projectId: projected.projectId,
+    playheadSec: 1.25,
+    durationSec: 7,
+    inOut: { inSec: 1, outSec: 4 },
+    selectedClips: projected.selectedClips.slice(0, 1),
+    clips: [{ id: 'clip-0', name: 'Intro', trackId: 'video', startSec: 0, endSec: 1 }],
+    media: [],
+    tracks: [{ id: 'video', name: 'V1', type: 'video', index: 0, clipCount: 1 }],
+    markers: [],
+  }
+  workbench.subscribeClipContextChanged = (cb) => {
+    listeners.add(cb)
+    return () => listeners.delete(cb)
+  }
+  workbench.getClipMentionCatalog = (sid) => (sid === 'chat-a' ? { ...catalog, playheadSec: projected.playheadSec, inOut: projected.inOut } : null)
+  let activeOverride = null
+  workbench.setClipContextOverrideProvider = (fn) => {
+    activeOverride = fn
+    return () => { activeOverride = null }
+  }
+
+  // Reinstall bridge so optional workbench hooks are wired cleanly
+  fixture.uninstall()
+  const uninstallPinned = bridge.install()
+  t.after(() => uninstallPinned())
+
+  const current = mount('chat-a')
+  projected.inOut = { inSec: 1, outSec: 4 }
+  channel.compose(editorId)
+  assert.equal(bridge.getSnapshot().pinned, false)
+
+  // Live updates flow to chip before pinning
+  projected.playheadSec = 2.5
+  for (const cb of listeners) cb('chat-a')
+  assert.equal(bridge.getSnapshot().clip.playheadSec, 2.5)
+
+  // Pin locks pointer at 2.5 despite subsequent scrub to 6.0
+  assert.equal(bridge.togglePin(current.anchor), true)
+  assert.equal(bridge.getSnapshot().pinned, true)
+  assert.equal(bridge.getSnapshot().clip.frozen, true)
+  projected.playheadSec = 6.0
+  for (const cb of listeners) cb('chat-a')
+  assert.equal(bridge.getSnapshot().clip.playheadSec, 2.5)
+  assert.equal(activeOverride?.('chat-a')?.clip?.playheadSec, 2.5)
+
+  const frozenSubmit = bridge.freezeForSubmit('chat-a', {
+    occurrences: [{ source: 'clip', ref: 'clip:clip:clip-0' }],
+  })
+  assert.equal(frozenSubmit.clip.playheadSec, 2.5)
+  assert.deepEqual(frozenSubmit.clip.mentions, [
+    { kind: 'clip', id: 'clip-0', trackId: 'video', label: 'Intro', startSec: 0, endSec: 1 },
+  ])
+
+  // Unpin restores live follow
+  assert.equal(bridge.togglePin(current.anchor), false)
+  assert.equal(bridge.getSnapshot().pinned, false)
+  assert.equal(bridge.getSnapshot().clip.playheadSec, 6.0)
 })

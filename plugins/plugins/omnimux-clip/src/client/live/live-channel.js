@@ -21,6 +21,7 @@ export function createLiveChannel({ session, storage, native, execute, window, p
   const pending = new Map()
   const inFlight = new Set()
   const handlers = new Map()
+  let catalogRegistration = null
   let events
   let detachEvents = []
   let detachViewport
@@ -61,6 +62,8 @@ export function createLiveChannel({ session, storage, native, execute, window, p
 
   async function release(owner) {
     presence.clear()
+    catalogRegistration?.detach()
+    catalogRegistration = null
     const lease = owner?.lease
     if (!lease) return
     owner.lease = null
@@ -88,6 +91,23 @@ export function createLiveChannel({ session, storage, native, execute, window, p
         handlers.set(mode, { wb, detach })
       }
     }
+    const catalogSession = owner && session.owns(owner) && editorReady(owner) && !owner.conflict
+      ? owner.site.sessionId
+      : null
+    if (catalogRegistration && (catalogRegistration.wb !== wb || catalogRegistration.sessionId !== catalogSession)) {
+      catalogRegistration.detach()
+      catalogRegistration = null
+    }
+    if (catalogSession && !catalogRegistration && wb?.registerClipMentionCatalog && typeof native.mentionCatalog === 'function') {
+      const detach = wb.registerClipMentionCatalog(catalogSession, () => {
+        const current = session.getOwner()
+        if (!current || !session.owns(current) || current.site.sessionId !== catalogSession || !editorReady(current) || current.conflict) {
+          return null
+        }
+        return native.mentionCatalog(current.record.revision)
+      })
+      catalogRegistration = typeof detach === 'function' ? { wb, sessionId: catalogSession, detach } : null
+    }
   }
 
   function compose(editorInstanceId) {
@@ -105,18 +125,27 @@ export function createLiveChannel({ session, storage, native, execute, window, p
     wb?.attachClipContext?.({ sessionId: owner.site.sessionId, editorInstanceId, signal: owner.token.signal })
   }
 
+  function notifyWorkbenchContext() {
+    const owner = session.getOwner()
+    if (owner && session.owns(owner) && editorReady(owner) && !owner.conflict) {
+      window.__omnimuxWorkbench?.notifyClipContextChanged?.(owner.site.sessionId)
+    }
+  }
+
   function changed({ immediate = false } = {}) {
     if (!active) return
     if (immediate) {
       clearTimeout(pulseTimer)
       pulseTimer = undefined
       updateContributors()
+      notifyWorkbenchContext()
       if (events?.getWindowId?.()) void events.pushViewport?.()
       void renew()
     } else if (!pulseTimer) {
       pulseTimer = setTimeout(() => {
         pulseTimer = undefined
         updateContributors()
+        notifyWorkbenchContext()
         const owner = session.getOwner()
         if (owner?.record) {
           if (events?.getWindowId?.()) void events.pushViewport?.()
@@ -418,6 +447,8 @@ export function createLiveChannel({ session, storage, native, execute, window, p
       for (const stop of detachEvents) stop()
       for (const item of handlers.values()) item.detach()
       handlers.clear()
+      catalogRegistration?.detach()
+      catalogRegistration = null
     },
   }
 }

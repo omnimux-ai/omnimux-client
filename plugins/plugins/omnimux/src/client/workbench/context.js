@@ -27,6 +27,84 @@ import { buildAttachedContextBlock } from '../attachments/prompt-assembly.ts'
 /** @type {Map<string, () => ({ view?: object, selection?: Array<object> } | null | undefined)>} */
 const contextContributors = new Map()
 const mergedContextContributors = new Map()
+const clipMentionCatalogs = new Map()
+const clipCatalogListeners = new Set()
+const clipContextListeners = new Set()
+let clipContextOverrideProvider = null
+let clipTurnFreezeConsumer = null
+const clipTurnFreezeTokens = new WeakMap()
+
+function emitClipCatalogChange() {
+  for (const listener of [...clipCatalogListeners]) {
+    try { listener() } catch {}
+  }
+}
+
+export function registerClipMentionCatalog(sessionId, reader) {
+  if (typeof sessionId !== 'string' || !sessionId || typeof reader !== 'function') return () => {}
+  const entry = { reader }
+  clipMentionCatalogs.set(sessionId, entry)
+  emitClipCatalogChange()
+  return () => {
+    if (clipMentionCatalogs.get(sessionId) === entry) {
+      clipMentionCatalogs.delete(sessionId)
+      emitClipCatalogChange()
+    }
+  }
+}
+
+export function getClipMentionCatalog(sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId) return null
+  const entry = clipMentionCatalogs.get(sessionId)
+  if (!entry) return null
+  try {
+    return entry.reader() ?? null
+  } catch {
+    return null
+  }
+}
+
+export function subscribeClipMentionCatalog(listener) {
+  if (typeof listener !== 'function') return () => {}
+  clipCatalogListeners.add(listener)
+  return () => { clipCatalogListeners.delete(listener) }
+}
+
+export function notifyClipContextChanged(sessionId) {
+  for (const listener of [...clipContextListeners]) {
+    try { listener(sessionId) } catch {}
+  }
+  emitClipCatalogChange()
+}
+
+export function subscribeClipContextChanged(listener) {
+  if (typeof listener !== 'function') return () => {}
+  clipContextListeners.add(listener)
+  return () => { clipContextListeners.delete(listener) }
+}
+
+export function setClipContextOverrideProvider(provider, consumeTurnFreeze = null) {
+  clipContextOverrideProvider = typeof provider === 'function' ? provider : null
+  clipTurnFreezeConsumer = typeof consumeTurnFreeze === 'function' ? consumeTurnFreeze : null
+  return () => {
+    if (clipContextOverrideProvider === provider) clipContextOverrideProvider = null
+    if (clipTurnFreezeConsumer === consumeTurnFreeze) clipTurnFreezeConsumer = null
+  }
+}
+
+export function consumeClipTurnFreeze(envelopeOrToken) {
+  if (!envelopeOrToken) return false
+  const token = (typeof envelopeOrToken === 'object' && clipTurnFreezeTokens.has(envelopeOrToken))
+    ? clipTurnFreezeTokens.get(envelopeOrToken)
+    : envelopeOrToken
+  if (typeof envelopeOrToken === 'object') clipTurnFreezeTokens.delete(envelopeOrToken)
+  if (!token || typeof clipTurnFreezeConsumer !== 'function') return false
+  try {
+    return clipTurnFreezeConsumer(token) === true
+  } catch {
+    return false
+  }
+}
 
 export function registerContextContributor(tabId, contributor, { merge = false } = {}) {
   if (!tabId || typeof contributor !== 'function') return () => {}
@@ -50,6 +128,11 @@ export function unregisterContextContributor(tabId) {
 export function resetWorkbenchContextContributors() {
   contextContributors.clear()
   mergedContextContributors.clear()
+  clipMentionCatalogs.clear()
+  clipCatalogListeners.clear()
+  clipContextListeners.clear()
+  clipContextOverrideProvider = null
+  clipTurnFreezeConsumer = null
 }
 
 /**
@@ -148,6 +231,32 @@ export function getUiContext() {
     reason = 'no-workbench'
   }
 
+  let override = null
+  if (typeof clipContextOverrideProvider === 'function') {
+    try {
+      override = clipContextOverrideProvider(sessionId, { activeTab, panelOpen, view, selection })
+    } catch (err) {
+      console.error('[workbench] clip override error:', err)
+    }
+  }
+  if (override?.clip && panelOpen) {
+    const existingExtra = view?.extra && typeof view.extra === 'object' ? view.extra : {}
+    const existingClip = existingExtra.clip && typeof existingExtra.clip === 'object' ? existingExtra.clip : {}
+    const {
+      inOut: _liveInOut,
+      frozen: _liveFrozen,
+      frozenAt: _liveFrozenAt,
+      mentions: _liveMentions,
+      ...baseClip
+    } = existingClip
+    const nextClip = { ...baseClip, ...override.clip }
+    view = {
+      ...(view || {}),
+      ...(nextClip.mode !== 'canvas' && !view?.kind ? { kind: 'clip' } : {}),
+      extra: { ...existingExtra, clip: nextClip },
+    }
+  }
+
   const envelope = {
     schemaVersion: 1,
     ok: true,
@@ -169,6 +278,10 @@ export function getUiContext() {
     view,
     selection,
     attachedContextText,
+  }
+
+  if (override?.turnFreezeToken !== undefined) {
+    clipTurnFreezeTokens.set(envelope, override.turnFreezeToken)
   }
 
   return envelope
