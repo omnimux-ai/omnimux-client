@@ -1743,8 +1743,22 @@ export function createCrossBoundaryGuard(ctx, {
                 }
 
                 if (cdAction.isDash) {
-                  if (cdAction.noCdFlag) continue
-                  if (isUnconditionalTopLevel && curCwds.length <= 2 && prevCwds.length <= 2) {
+                  if (cdAction.noCdFlag) {
+                    if (cdAction.kind === 'pushd') {
+                      meta.dirStack.push([...prevCwds])
+                    }
+                    continue
+                  }
+                  if (cdAction.kind === 'pushd') {
+                    meta.dirStack.push([...curCwds])
+                  }
+                  if (
+                    isUnconditionalTopLevel
+                    && curCwds.length <= 2
+                    && prevCwds.length <= 2
+                    && meta.dirStack.length === 0
+                    && cdAction.kind !== 'pushd'
+                  ) {
                     const swap = curCwds
                     curCwds = prevCwds
                     prevCwds = swap

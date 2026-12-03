@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { realBeyond } from './folders.js'
 import { createBotRuntime } from './index.js'
-import { createPrivacyService } from './privacy.js'
+import { createPrivacyService, extractCdActionFromSegment, parseShellSegments } from './privacy.js'
 import { createRuntimeConfig } from './runtime-config.js'
 import { BotError, INITIAL_STATE, botDomain, indexSessions } from './state.js'
 
@@ -3349,4 +3349,154 @@ test('SM2 iteration 8: env -C, Cartesian branch limit, awk/php -f targets, bare 
   )
   await runTool('terminal_close', { sessionId: 'term-i8-1' })
   await runTool('terminal_close', { sessionId: 'term-i8-2' })
+})
+
+test('SM2 iteration 9: pushd - / push-location -, quoted/escaped time, cd -e/-@ flags, and BSD find bundled -L/-H clusters', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i9-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privDir = join(h.root, 'priv-vault')
+  const subDir = join(h.teamDir, 'sub')
+  const docsDir = join(h.teamDir, 'docs')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I9', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'safe notes', 'utf8')
+  writeFileSync(join(docsDir, 'a.js'), 'export const ok = true\n', 'utf8')
+  writeFileSync(join(subDir, 'notes.txt'), 'sub notes', 'utf8')
+  symlinkSync(privDir, join(h.teamDir, 'sym-to-priv'))
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+
+  await runtime.run({ action: 'createBot', requestId: 'req-i9-priv', name: 'Vault', workDir: privDir, private: true })
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i9-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. bash blocks all 4 consolidated Iter-8 findings
+  const mustBlockBash = [
+    // F1: pushd - / pushd -- - / popd -
+    'cd sub; pushd -; popd; cat link-to-priv/secret.txt',
+    'cd sub; pushd -- -; popd; cat link-to-priv/secret.txt',
+    'pushd docs; popd -',
+    'pushd docs; popd -- -',
+    // F2: quoted / escaped time (leaves shell in sub while attempting cd ..)
+    'cd sub; "time" cd ..; cat link-to-priv/secret.txt',
+    'cd sub; \'time\' cd ..; cat link-to-priv/secret.txt',
+    'cd sub; t""ime cd ..; cat link-to-priv/secret.txt',
+    'cd sub; \\time cd ..; cat link-to-priv/secret.txt',
+    'cd sub; "time" -p cd ..; cat link-to-priv/secret.txt',
+    'time "-p" cd sub',
+    // F3: cd -e / -@ / -Le / -P@ (plus builtin/command wrappers)
+    'cd -e ..',
+    'cd -@ ..',
+    'cd -Le ..',
+    'cd -P@ ..',
+    'builtin cd -e ..',
+    'command cd -e ..',
+    // F4: macOS BSD find bundled symlink-following flags
+    'find -PL .',
+    'find -sL .',
+    'find -dL .',
+    'find -xL .',
+    'find -EL .',
+    'find -XL .',
+    'find -Lf .',
+    'find -PH .',
+    'find -sH .',
+    'find -f docs -PL .',
+    'find -P{L,P} .',
+  ]
+  for (const cmd of mustBlockBash) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // pwsh push-location - / pop-location - also blocked
+  await assert.rejects(() => runTool('pwsh', { command: 'push-location -' }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('pwsh', { command: 'pop-location -' }), { code: 'forbidden' })
+
+  // Benign commands remain allowed
+  for (const okCmd of [
+    'time cd sub && cat notes.txt',
+    'time -p cd sub && cat notes.txt',
+    'cd -L sub && cat notes.txt',
+    'cd -P sub && cat notes.txt',
+    'cd sub && cd - && cat docs/notes.txt',
+    'find . -name "*.js"',
+    'find docs -type f',
+    'find -P docs -name "*.js"',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+  }
+
+  // 2. extractCdActionFromSegment structural unit checks for quoted time & cd -e/-@
+  for (const segCmd of ['"time" cd ..', '\'time\' cd ..', 't""ime cd ..', '\\time cd ..', '"time" -p cd ..']) {
+    const segs = parseShellSegments(segCmd, { dialect: 'posix', strictShell: false })
+    const act = extractCdActionFromSegment(segs[0], 'posix')
+    assert.equal(act?.isBuiltinOrBare, false, `quoted/escaped time must set isBuiltinOrBare=false for ${segCmd}`)
+  }
+  for (const badCdFlag of ['cd -e ..', 'cd -@ ..', 'cd -Le ..', 'cd -P@ ..', 'builtin cd -e ..', 'command cd -e ..']) {
+    const segs = parseShellSegments(badCdFlag, { dialect: 'posix', strictShell: false })
+    const act = extractCdActionFromSegment(segs[0], 'posix')
+    assert.equal(act?.hasInvalidFlag, true, `cd invalid flag must set hasInvalidFlag=true for ${badCdFlag}`)
+  }
+  const timeSegs = parseShellSegments('time cd sub', { dialect: 'posix', strictShell: false })
+  assert.equal(extractCdActionFromSegment(timeSegs[0], 'posix')?.isBuiltinOrBare, true)
+
+  // 3. Interactive terminal_send parity across all 4 findings
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i9-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i9-1')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i9-1', text: 'cd sub' }), 'ok')
+
+  for (const badSend of [
+    'pushd -',
+    'pushd -- -',
+    'popd -',
+    'cd -e ..',
+    'cd -@ ..',
+    'cd -Le ..',
+    'cd -P@ ..',
+    'builtin cd -e ..',
+    'command cd -e ..',
+    'find -PL .',
+    'find -sL .',
+    'find -Lf .',
+    'time "-p" cd ..',
+  ]) {
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i9-1', text: badSend }),
+      { code: 'forbidden' },
+      `terminal_send must block: ${badSend}`,
+    )
+  }
+
+  // Quoted/escaped time commands are subprocesses and MUST NOT overwrite terminalCwds from sub -> teamDir
+  for (const qTimeCmd of ['"time" cd ..', '\'time\' cd ..', 't""ime cd ..', '\\time cd ..', '"time" -p cd ..']) {
+    assert.equal(await runTool('terminal_send', { sessionId: 'term-i9-1', text: qTimeCmd }), 'ok')
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i9-1', text: 'cat link-to-priv/secret.txt' }),
+      { code: 'forbidden' },
+      `terminal_send must keep sub after subprocess ${qTimeCmd}`,
+    )
+  }
+
+  // Benign cd -L / cd - / find docs -type f remain allowed
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i9-1', text: 'cd -' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i9-1', text: 'cd -L sub' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i9-1', text: 'find ../docs -type f' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i9-1', text: 'cat link-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+  )
+  await runTool('terminal_close', { sessionId: 'term-i9-1' })
 })

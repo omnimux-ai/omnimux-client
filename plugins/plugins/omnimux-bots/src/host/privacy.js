@@ -1313,7 +1313,13 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
     const low = val.toLowerCase()
     const baseLow = val.split(/[\\/]/).pop()?.toLowerCase() ?? ''
 
-    if (dialect === 'posix' && SHELL_COMPOUND_PREFIXES.has(low)) {
+    if (
+      dialect === 'posix'
+      && !tok.hasQuotesOrEscapes
+      && !tok.hasNonSystemDollar
+      && (tok.braceBranches?.length ?? 1) <= 1
+      && SHELL_COMPOUND_PREFIXES.has(low)
+    ) {
       if (strictShell && (low === 'function' || low === 'coproc' || low === 'select')) {
         wrapperViolation = `Shell construct "${low}" is blocked near protected scope.`
         break
@@ -1364,6 +1370,7 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
         && !usedCommandWrapper
         && !val.includes('/')
         && !val.includes('\\')
+        && !tok.hasQuotesOrEscapes
         && tok.rawPreserved === tok.dequoted
       if (baseLow === 'command') {
         usedCommandWrapper = true
@@ -1374,7 +1381,7 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
       i += 1
 
       if (isShellTimeKeyword) {
-        if (i < tokens.length && tokens[i].dequoted === '-p') {
+        if (i < tokens.length && tokens[i].dequoted === '-p' && !tokens[i].hasQuotesOrEscapes) {
           i += 1
         }
         continue
@@ -1757,9 +1764,15 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
             endOfFlags = true
             continue
           }
-          if (!endOfFlags && val === '-') {
-            if (baseName === 'popd' || sawOperand) {
-              return `Extra operand "${val}" in "${baseName}" is blocked near protected scope.`
+          if (val === '-') {
+            if (
+              baseName === 'pushd'
+              || baseName === 'popd'
+              || baseName === 'push-location'
+              || baseName === 'pop-location'
+              || sawOperand
+            ) {
+              return `Directory-stack dash operand "${val}" in "${baseName}" is blocked near protected scope.`
             }
             sawOperand = true
             continue
@@ -1771,7 +1784,7 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
             if (baseName === 'pushd' || baseName === 'popd' || baseName === 'push-location' || baseName === 'pop-location') {
               return `Flag "${val}" in "${baseName}" is blocked near protected scope.`
             }
-            if (!/^-[LPe@]+$/.test(val)) {
+            if (!/^-[LP]+$/.test(val)) {
               return `Unsupported flag "${val}" in "${baseName}" is blocked near protected scope.`
             }
             continue
@@ -1848,12 +1861,18 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         continue
       }
 
-      // Class F: find (no -L/-H/-follow, no -exec/-execdir/-ok/-okdir/-fprint/-fprintf/-fls/-delete)
+      // Class F: find (no -L/-H/-follow or bundled BSD clusters containing L/H, no -exec/-execdir/-ok/-okdir/-fprint/-fprintf/-fls/-delete)
       if (baseName === 'find') {
+        let inPrePathOptions = true
+        let skipNextOptionArg = false
         for (let k = 0; k < argTokens.length; k += 1) {
           const a = argTokens[k].dequoted
           const cands = [a, ...(argTokens[k].braceBranches ?? [])].filter(Boolean)
-          if (cands.some(c => c === '-L' || c === '-H' || c === '-follow' || /^-[LH]+$/.test(c))) {
+          if (cands.some(c => (
+            c === '-L' || c === '-H' || c === '-follow'
+            || /^-[EHLPXdsxf]*[LH][EHLPXdsxf]*$/.test(c)
+            || (inPrePathOptions && /^-[A-Za-z0-9]*[LH]/.test(c))
+          ))) {
             return `Symlink-following flag "${a}" in "find" is blocked near protected scope.`
           }
           if (cands.some(c => (
@@ -1861,6 +1880,15 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
             || c === '-fprint' || c === '-fprintf' || c === '-fls' || c === '-delete'
           ))) {
             return `Action flag "${a}" in "find" is blocked near protected scope.`
+          }
+          if (skipNextOptionArg) {
+            skipNextOptionArg = false
+          } else if (inPrePathOptions) {
+            if (a === '-f' || a === '-D') {
+              skipNextOptionArg = true
+            } else if (a === '--' || !a.startsWith('-') || /^-[a-z]{2,}$/.test(a)) {
+              inPrePathOptions = false
+            }
           }
         }
         continue
@@ -2078,6 +2106,7 @@ export function parseShellSegments(text, {
       hasUnquotedDollar,
       hasUnquotedGlob,
       hasUnquotedExtglob,
+      hasQuotesOrEscapes: Boolean(wordHasQuotesOrEscapes),
     }
     if (pendingRedirect) {
       redirects.push(entry)
@@ -2564,6 +2593,7 @@ export function parseShellSegments(text, {
       hasUnquotedDollar: tok.hasUnquotedDollar,
       hasUnquotedGlob: tok.hasUnquotedGlob,
       hasUnquotedExtglob: tok.hasUnquotedExtglob,
+      hasQuotesOrEscapes: Boolean(tok.hasQuotesOrEscapes),
     }
   }
 
@@ -2597,7 +2627,14 @@ export function parseShellSegments(text, {
         seenAssignPrefix = true
         continue
       }
-      if (!seenCommand && dialect === 'posix' && SHELL_COMPOUND_PREFIXES.has(lower)) {
+      if (
+        !seenCommand
+        && dialect === 'posix'
+        && !tok.hasQuotesOrEscapes
+        && !tok.hasNonSystemDollar
+        && (expandedTok.braceBranches?.length ?? 1) <= 1
+        && SHELL_COMPOUND_PREFIXES.has(lower)
+      ) {
         if (lower === 'function') skipNextFuncName = true
         continue
       }
@@ -2675,7 +2712,9 @@ export function parseShellSegments(text, {
     if (dialect === 'posix') {
       let cIdx = 0
       while (cIdx < outTokens.length) {
-        const kw = outTokens[cIdx].dequoted
+        const kwTok = outTokens[cIdx]
+        if (kwTok.hasQuotesOrEscapes || kwTok.hasNonSystemDollar || (kwTok.braceBranches?.length ?? 1) > 1) break
+        const kw = kwTok.dequoted
         if (kw === 'if' || kw === 'while' || kw === 'until' || kw === 'for' || kw === 'select') {
           controlDepth += 1
           cIdx += 1
@@ -2845,7 +2884,7 @@ export function extractCdActionFromSegment(segOrTokens, dialect = 'posix') {
       endOfFlags = true
       continue
     }
-    if (!endOfFlags && arg === '-') {
+    if (arg === '-') {
       if (targetTok || kind === 'popd') {
         hasExtraArgs = true
       } else {
@@ -2862,7 +2901,7 @@ export function extractCdActionFromSegment(segOrTokens, dialect = 'posix') {
       if (kind === 'pushd' || kind === 'popd') {
         if (arg === '-n') noCdFlag = true
         else hasInvalidFlag = true
-      } else if (!/^-[LPe@]+$/.test(arg)) {
+      } else if (!/^-[LP]+$/.test(arg)) {
         hasInvalidFlag = true
       }
       continue
@@ -3652,12 +3691,21 @@ export function createPrivacyService(ctx, {
               pwdTracked = true
               syncDynPwd()
             }
-          } else if (cdAction.isDash && !cdAction.noCdFlag) {
-            const nextUnion = dedupeBases([...curBases, ...prevBases], { strictCap: true })
-            prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
-            curBases = nextUnion
-            pwdTracked = true
-            syncDynPwd()
+          } else if (cdAction.isDash) {
+            if (cdAction.noCdFlag) {
+              if (cdAction.kind === 'pushd') {
+                dirStack.push([...prevBases])
+              }
+            } else {
+              if (cdAction.kind === 'pushd') {
+                dirStack.push([...curBases])
+              }
+              const nextUnion = dedupeBases([...curBases, ...prevBases], { strictCap: true })
+              prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
+              curBases = nextUnion
+              pwdTracked = true
+              syncDynPwd()
+            }
           } else if (cdAction.isSwap && dirStack.length > 0) {
             const top = dirStack.pop()
             dirStack.push([...curBases])
