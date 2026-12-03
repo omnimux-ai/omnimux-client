@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { createBotLlmBridge } from '../../../omnimux/src/host/bot-llm-bridge.js'
 import { createBotRuntime } from './index.js'
-import { OWN_MEMORY_SOURCE } from '../vendor/context-messages.js'
+import { MEMORY_RECALL_SOURCE, OWN_MEMORY_SOURCE } from '../vendor/context-messages.js'
 import { installReview } from './memory-review.js'
 import { installTidy } from './memory-tidy.js'
 import { install as installMemory } from './memory.js'
@@ -507,4 +508,458 @@ test('M4 memory tidy executes merge/retire/undo, detects concurrent multi-change
     () => runtime.memory.memoryEndpoint('memory-does-not-exist', {}),
     { code: 'not-found' },
   )
+})
+
+function createRealBridgeHarness(t, { streamResponder, resolveInfo } = {}) {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-mem-bridge-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  const wsDir = join(rootDir, 'ws')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(wsDir, { recursive: true })
+
+  const listeners = new Map()
+  const agentsMap = new Map()
+  const sessionsMap = new Map()
+  const pagedEvents = new Map()
+  const llmRequests = []
+  let savedState
+
+  const makeAgent = (sid, cwd = wsDir) => {
+    if (!agentsMap.has(sid)) {
+      const session = {
+        id: sid,
+        seq: 1,
+        header: { id: sid, cwd },
+        events: [],
+        deriveMessages: () => session.derivedMessages ?? [],
+        derivedMessages: [],
+      }
+      sessionsMap.set(sid, session)
+      agentsMap.set(sid, {
+        id: sid,
+        sessionId: sid,
+        status: 'idle',
+        inbox: { nextTurn: [], nextStep: [] },
+        session,
+        cancel() {},
+        whenIdle: async () => {},
+      })
+    }
+    return agentsMap.get(sid)
+  }
+
+  const fakeLlm = {
+    listProviders: () => [{ id: 'mock', name: 'Mock' }],
+    listModels: async (providerId) => (providerId === 'mock'
+      ? [
+          { id: 'bot-model', name: 'Bot Model' },
+          { id: 'unknown-window', name: 'Unknown Window' },
+        ]
+      : []),
+    resolveModelInfo: async (provider, model) => {
+      if (typeof resolveInfo === 'function') return resolveInfo(provider, model)
+      if (provider === 'mock' && model === 'bot-model') {
+        return { context: { contextWindow: 100_000 }, defaultMaxTokens: 4096, reasoning: { efforts: [{ id: 'off' }] } }
+      }
+      return undefined
+    },
+    async *stream(req) {
+      llmRequests.push(req)
+      if (req.provider !== 'mock' || !req.model || req.model.includes('/')) {
+        yield { type: 'finish', reason: { kind: 'error', failure: { code: 'NO_ADAPTER', message: `invalid provider=${req.provider} model=${req.model}` } } }
+        return
+      }
+      const text = typeof streamResponder === 'function'
+        ? await streamResponder(req)
+        : '{"reply":"ok","changes":[]}'
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      if (text) yield { type: 'text-delta', index: 0, text }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+
+  let bridge
+  const ctx = {
+    get: (name) => (
+      name === 'dshHome' ? dshHome
+        : name === 'llm' ? fakeLlm
+          : name === 'omnimuxBotLlmBridge' ? bridge
+            : undefined
+    ),
+    logger: { warn() {}, info() {} },
+    systemPrompt: { section: () => () => {} },
+    tools: {
+      tools: new Map(),
+      register(def, opts) { this.tools.set(def.name, { def, opts }); return () => this.tools.delete(def.name) },
+    },
+    on(event, fn) {
+      const set = listeners.get(event) ?? new Set()
+      listeners.set(event, set)
+      set.add(fn)
+      return () => set.delete(fn)
+    },
+    agents: { get: id => agentsMap.get(id), list: () => [...agentsMap.values()] },
+    sessions: { get: id => sessionsMap.get(id), async flush() { return true } },
+    storageDomain: {
+      async open(spec) {
+        return {
+          global: {
+            get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
+            async set(next) { savedState = spec.global.schema.parse(structuredClone(next)) },
+          },
+          async close() {},
+        }
+      },
+    },
+    workspaceRegistry: (() => {
+      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
+      return { get: id => (id === 'ws-1' ? ws1 : undefined), async archiveSession() {} }
+    })(),
+    sessionQuery: {
+      observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) },
+    },
+    sessionController: {
+      create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
+      resolveAgent: async id => ({ agent: makeAgent(id) }),
+      page: async ({ sessionId, address }) => {
+        const sid = sessionId ?? address?.sessionId
+        const list = pagedEvents.get(sid) ?? []
+        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+      },
+      rename: async () => {},
+      selectModel: async () => ({}),
+      cancel: async () => {},
+      prompt: async () => ({ accepted: true, deferred: true }),
+    },
+  }
+  bridge = createBotLlmBridge(ctx)
+
+  return {
+    rootDir,
+    dshHome,
+    ctx,
+    agentsMap,
+    sessionsMap,
+    pagedEvents,
+    llmRequests,
+    getState: () => savedState,
+    setState: (next) => { savedState = next },
+    async emitStatus(agent, status) {
+      agent.status = status
+      for (const fn of [...(listeners.get('agent/status') ?? [])]) {
+        await fn({ agent, status })
+      }
+    },
+    async emitPreStep(agent, messages = [{ role: 'user', content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' } }]) {
+      const handlers = [...(listeners.get('agent/pre-step') ?? [])]
+      let idx = 0
+      const next = async () => {
+        if (idx < handlers.length) {
+          const fn = handlers[idx++]
+          return fn({ agent, step: 1, messages, signal: new AbortController().signal }, next)
+        }
+        return { kind: 'enter', messages }
+      }
+      return next()
+    },
+  }
+}
+
+test('M4 real createBotLlmBridge integration across memoryAsk, memoryView summarize, memoryReview, memoryTidy, and invalid model rejection', async t => {
+  const h = createRealBridgeHarness(t, {
+    streamResponder(req) {
+      if (req.system?.includes('You tidy')) {
+        return '{"changes":[{"op":"retire","entry":1,"why":"stale"}]}'
+      }
+      if (req.system?.includes('long-term memory')) {
+        return '{"changes":[{"op":"add","text":"Reviewed real bridge fact"}]}'
+      }
+      if (req.system?.includes('memory summary')) {
+        return 'Concise real bridge summary.'
+      }
+      return '{"reply":"Answered via real bridge","changes":[]}'
+    },
+  })
+  const runtime = await createBotRuntime(h.ctx, {
+    memoryReview: true,
+    memoryReviewDelayMs: 5,
+    memoryReviewCatchupDelayMs: 60_000,
+    memoryTidy: true,
+    memoryTidyStartupMs: 60_000,
+    memoryTidyEveryMs: 60_000,
+    memoryPruneSnapshots: false,
+  })
+  t.after(() => runtime.close())
+
+  const bot = await runtime.run({
+    requestId: 'real-b1',
+    action: 'createBot',
+    name: 'BridgeBot',
+    main: true,
+    workspaceId: 'ws-1',
+    model: 'mock/bot-model',
+    role: 'Lead',
+    instructions: 'Lead',
+  })
+  await runtime.memory.memoryAdd({ botId: bot.botId, text: 'Standing fact 1 for bridge test' })
+  for (let i = 2; i <= 15; i += 1) {
+    await runtime.memory.memoryAdd({ botId: bot.botId, text: `Standing fact ${i} for tidy minimum threshold` })
+  }
+
+  // 1. memoryAsk
+  const askRes = await runtime.memory.memoryAsk({ botId: bot.botId, text: 'What is standing fact 1?' })
+  assert.equal(askRes.reply, 'Answered via real bridge')
+
+  // 2. memoryView({ summarize: true })
+  await runtime.memory.memoryView({ botId: bot.botId, summarize: true })
+  for (let i = 0; i < 40 && h.llmRequests.length < 2; i += 1) {
+    await new Promise(r => setTimeout(r, 10))
+  }
+  await runtime.memory.flush()
+  const viewAfterSum = await runtime.memory.memoryView({ botId: bot.botId })
+  assert.equal(viewAfterSum.summary?.text, 'Concise real bridge summary.')
+
+  // 3. memoryReview
+  h.pagedEvents.set(bot.sessionId, [
+    { seq: 1, time: 1000, ts: '2026-01-01T00:00:01.000Z', type: 'user/message', data: { content: [{ type: 'text', text: 'Owner rule: always verify bridge payloads' }], source: { kind: 'user', rpcId: 'ui-1' } } },
+    { seq: 2, time: 2000, ts: '2026-01-01T00:00:02.000Z', type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Understood.' }] } } },
+  ])
+  const agent = h.agentsMap.get(bot.sessionId)
+  await h.emitStatus(agent, 'running')
+  await h.emitStatus(agent, 'idle')
+  for (let i = 0; i < 40 && h.llmRequests.length < 3; i += 1) {
+    await new Promise(r => setTimeout(r, 10))
+  }
+  await runtime.memory.flush()
+
+  // 4. memoryTidy
+  await runtime.memory.tidyMemoryTick()
+  assert.equal(h.llmRequests.length, 4)
+
+  for (const req of h.llmRequests) {
+    assert.equal(req.provider, 'mock')
+    assert.equal(req.model, 'bot-model')
+    assert.equal(req.model.includes('/'), false)
+    assert.equal(typeof req.system, 'string')
+    assert.ok(req.system.length > 0)
+    assert.equal(req.purpose, 'memory')
+    assert.ok(Array.isArray(req.messages) && req.messages.length > 0)
+  }
+
+  // 5. Invalid unprefixed model ref rejects cleanly with code 'unavailable'
+  const badBot = await runtime.run({
+    requestId: 'real-bad',
+    action: 'createBot',
+    name: 'BadRouteBot',
+    workspaceId: 'ws-1',
+    model: 'mock/bot-model',
+    role: 'Helper',
+    instructions: 'Helper',
+  })
+  const liveBad = h.getState()
+  liveBad.bots[badBot.botId].model = 'invalid-unprefixed-model'
+  await runtime.close()
+  const runtime2 = await createBotRuntime(h.ctx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+  t.after(() => runtime2.close())
+  await assert.rejects(
+    () => runtime2.memory.memoryAsk({ botId: badBot.botId, text: 'hello?' }),
+    { code: 'unavailable' },
+  )
+})
+
+test('M4 WINDOW_SHARE = 0.02 truncation and autoRecall BM25 epoch deduplication execute cleanly in agent/pre-step', async t => {
+  const h = createRealBridgeHarness(t)
+  const runtime = await createBotRuntime(h.ctx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+  t.after(() => runtime.close())
+
+  const bot = await runtime.run({
+    requestId: 'trunc-b1',
+    action: 'createBot',
+    name: 'TruncBot',
+    main: true,
+    workspaceId: 'ws-1',
+    model: 'mock/bot-model',
+    role: 'Lead',
+    instructions: 'Lead',
+  })
+  const agent = h.agentsMap.get(bot.sessionId)
+  const memFile = join(h.dshHome, 'omnimux', 'bots', 'memory', 'bots', bot.botId, 'MEMORY.md')
+  mkdirSync(join(h.dshHome, 'omnimux', 'bots', 'memory', 'bots', bot.botId), { recursive: true })
+
+  // Seed 35 entries (~240 chars each = ~8.4 KB > 2% of 100k usable context = ~1,918 tokens),
+  // placing the unique zephyr keyword in the oldest entry so it gets omitted from the snapshot.
+  const lines = ['# Memory', '']
+  lines.push(`- Legacy zephyr deployment checklist for canary releases ${'x'.repeat(180)} [id: zeph1; added: 2026-01-01]`)
+  for (let i = 1; i <= 34; i += 1) {
+    lines.push(`- Standing engineering constraint number ${i} covering pipeline verification ${'y'.repeat(170)} [id: ent${String(i).padStart(2, '0')}; added: 2026-06-${String((i % 28) + 1).padStart(2, '0')}]`)
+  }
+  writeFileSync(memFile, `${lines.join('\n')}\n`, 'utf8')
+
+  const queryMsg = [{ role: 'user', content: [{ type: 'text', text: 'Please check the zephyr deployment checklist' }], source: { kind: 'user' } }]
+  const step1 = await h.emitPreStep(agent, queryMsg)
+  const ownMsg1 = step1.messages.find(m => m?.source?.kind === OWN_MEMORY_SOURCE)
+  const recallMsg1 = step1.messages.find(m => m?.source?.kind === MEMORY_RECALL_SOURCE)
+  assert.ok(ownMsg1)
+  assert.match(ownMsg1.content[0].text, /more entries are saved here; omnimux_bot_recall finds them\./)
+  assert.ok(recallMsg1)
+  assert.match(recallMsg1.content[0].text, /zephyr deployment checklist/)
+  assert.equal(recallMsg1.source.epoch, 0)
+
+  // Step 2 (same epoch): autoRecall must deduplicate already-shown ids in history
+  agent.session.derivedMessages = [...step1.messages]
+  const step2 = await h.emitPreStep(agent, queryMsg)
+  const recallMsg2 = step2.messages.find(m => m?.source?.kind === MEMORY_RECALL_SOURCE)
+  assert.equal(recallMsg2, undefined)
+
+  // Step 3 (after bumpEpoch): autoRecall injects omitted entry again in the new epoch
+  const bumped = runtime.contextRuntime.bumpEpoch(agent.id, 'test-compaction')
+  assert.equal(bumped, 1)
+  const step3 = await h.emitPreStep(agent, queryMsg)
+  const recallMsg3 = step3.messages.find(m => m?.source?.kind === MEMORY_RECALL_SOURCE)
+  assert.ok(recallMsg3)
+  assert.match(recallMsg3.content[0].text, /zephyr deployment checklist/)
+  assert.equal(recallMsg3.source.epoch, 1)
+})
+
+test('M4 memory.pruneMemorySnapshots preserves active bot, room, task, and switching snapshots while removing stale orphans', async t => {
+  const h = createRealBridgeHarness(t)
+  const runtime = await createBotRuntime(h.ctx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+  t.after(() => runtime.close())
+
+  const botA = await runtime.run({ requestId: 'p-a', action: 'createBot', name: 'PruneA', main: true, workspaceId: 'ws-1', role: 'A', instructions: 'A' })
+  const botB = await runtime.run({ requestId: 'p-b', action: 'createBot', name: 'PruneB', workspaceId: 'ws-1', role: 'B', instructions: 'B' })
+  const room = await runtime.groups.createGroup({ name: 'PruneRoom', members: [botA.botId, botB.botId], admin: botA.botId, reply_mode: 'admin' })
+  const roomSidA = await runtime.groups.ensureMemberSession(room, { id: botA.botId, name: 'PruneA', sessionId: botA.sessionId })
+  const startTaskDef = h.ctx.tools.tools.get('omnimux_bot_start_task').def
+  await startTaskDef.execute({ title: 'ActiveTask', brief: 'Keep alive' }, { agent: h.agentsMap.get(botA.sessionId), callId: 'tc-prune' })
+  const taskSid = h.getState().bots[botA.botId].tasks[0].sessionId
+
+  // Stage contextParts for both active botA and a stale orphan, then flush microtask
+  runtime.contextRuntime.setPartBase(botA.sessionId, 100)
+  runtime.contextRuntime.setPartBase('stale-orphan-sid', 200)
+  await new Promise(r => setTimeout(r, 10))
+
+  const snapDir = join(h.dshHome, 'omnimux', 'bots', 'memory', 'snapshots')
+  mkdirSync(snapDir, { recursive: true })
+  const keepIds = [botA.sessionId, roomSidA, taskSid]
+  for (const sid of [...keepIds, 'stale-orphan-sid']) {
+    writeFileSync(join(snapDir, `${sid}.md`), `# snap ${sid}\n`, 'utf8')
+    writeFileSync(join(snapDir, `${sid}.seen`), '2026-01-01T00:00:00.000Z', 'utf8')
+  }
+
+  const removed = runtime.memory.pruneMemorySnapshots()
+  assert.equal(removed, 2)
+  assert.equal(existsSync(join(snapDir, 'stale-orphan-sid.md')), false)
+  assert.equal(existsSync(join(snapDir, 'stale-orphan-sid.seen')), false)
+  for (const sid of keepIds) {
+    assert.equal(existsSync(join(snapDir, `${sid}.md`)), true)
+    assert.equal(existsSync(join(snapDir, `${sid}.seen`)), true)
+  }
+  await new Promise(r => setTimeout(r, 10))
+  assert.equal(runtime.contextRuntime.partBaseOf('stale-orphan-sid'), undefined)
+  assert.equal(runtime.contextRuntime.partBaseOf(botA.sessionId), 100)
+
+  // Also verify state.switching entries & pruneLocalAgentSessions via installMemory directly
+  const prunedLocalArgs = []
+  const swRoot = mkdtempSync(join(tmpdir(), 'omx-mem-sw-'))
+  t.after(() => rmSync(swRoot, { recursive: true, force: true }))
+  const swMemRoot = join(swRoot, 'omnimux', 'bots', 'memory')
+  mkdirSync(join(swMemRoot, 'snapshots'), { recursive: true })
+  writeFileSync(join(swMemRoot, 'snapshots', 'sw-old.md'), 'old', 'utf8')
+  writeFileSync(join(swMemRoot, 'snapshots', 'sw-next.md'), 'next', 'utf8')
+  writeFileSync(join(swMemRoot, 'snapshots', 'sw-dead.md'), 'dead', 'utf8')
+  const swRt = {
+    ctx: h.ctx,
+    config: { memoryPruneSnapshots: false },
+    home: join(swRoot, 'omnimux', 'bots'),
+    state: {
+      bots: { b1: { id: 'b1', name: 'Sw', sessionId: 'b1-fg', tasks: [] } },
+      rooms: {},
+      switching: { 'sw-old': { next: 'sw-next' } },
+      retiredParts: [],
+    },
+    warn() {},
+    load: async () => {},
+    hasLoaded: () => true,
+    readOnly: () => undefined,
+    isMain: () => true,
+    isPrivate: () => false,
+    botOf: id => swRt.state.bots[id],
+    roomOf: () => undefined,
+    selfOf: () => undefined,
+    chatOf: id => swRt.state.bots[id]?.sessionId,
+    groupSessionsOf: () => [],
+    contextRuntime: { epochOf: () => 0, prune: () => 0, resolveWindow: async () => undefined },
+    pruneLocalAgentSessions: set => prunedLocalArgs.push(set),
+  }
+  const swMem = installMemory(swRt)
+  t.after(() => swMem.close())
+  assert.equal(swMem.pruneMemorySnapshots(), 1)
+  assert.equal(existsSync(join(swMemRoot, 'snapshots', 'sw-old.md')), true)
+  assert.equal(existsSync(join(swMemRoot, 'snapshots', 'sw-next.md')), true)
+  assert.equal(existsSync(join(swMemRoot, 'snapshots', 'sw-dead.md')), false)
+  assert.equal(prunedLocalArgs.length, 1)
+  assert.equal(prunedLocalArgs[0].has('sw-old'), true)
+  assert.equal(prunedLocalArgs[0].has('sw-next'), true)
+  assert.equal(prunedLocalArgs[0].has('sw-dead'), false)
+})
+
+test('M4 memoryAsk and memoryView summarize enforce PANEL_BUDGET_CAP (40,000) and PANEL_MIN_BUDGET (4,000) on cold cache', async t => {
+  const h = createRealBridgeHarness(t, {
+    streamResponder(req) {
+      if (req.system?.includes('memory summary')) {
+        return 'Capped summary.'
+      }
+      return '{"reply":"Capped ask.","changes":[]}'
+    },
+  })
+  const runtime = await createBotRuntime(h.ctx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+  t.after(() => runtime.close())
+
+  const b1 = await runtime.run({ requestId: 'cap-1', action: 'createBot', name: 'CapBot', main: true, workspaceId: 'ws-1', model: 'mock/bot-model', role: 'Lead', instructions: 'Lead' })
+  const b2 = await runtime.run({ requestId: 'cap-2', action: 'createBot', name: 'MinBot', workspaceId: 'ws-1', model: 'mock/unknown-window', role: 'Helper', instructions: 'Helper' })
+
+  const b1TopicPath = join(h.dshHome, 'omnimux', 'bots', 'memory', 'bots', b1.botId, 'big-topic.md')
+  mkdirSync(join(h.dshHome, 'omnimux', 'bots', 'memory', 'bots', b1.botId), { recursive: true })
+  const bigLines = ['# Topic: big-topic', '']
+  for (let i = 1; i <= 200; i += 1) {
+    bigLines.push(`- Topic entry ${String(i).padStart(3, '0')} ${'a'.repeat(220)} [id: b${String(i).padStart(3, '0')}; added: 2026-06-01]`)
+  }
+  writeFileSync(b1TopicPath, `${bigLines.join('\n')}\n`, 'utf8')
+
+  const b2TopicPath = join(h.dshHome, 'omnimux', 'bots', 'memory', 'bots', b2.botId, 'min-topic.md')
+  mkdirSync(join(h.dshHome, 'omnimux', 'bots', 'memory', 'bots', b2.botId), { recursive: true })
+  const minLines = ['# Topic: min-topic', '']
+  for (let i = 1; i <= 30; i += 1) {
+    minLines.push(`- Unknown window entry ${String(i).padStart(2, '0')} ${'b'.repeat(220)} [id: m${String(i).padStart(2, '0')}; added: 2026-06-01]`)
+  }
+  writeFileSync(b2TopicPath, `${minLines.join('\n')}\n`, 'utf8')
+
+  // Cold cache (no agent/pre-step executed!)
+  await runtime.memory.memoryAsk({ botId: b1.botId, text: 'Inspect big topic' })
+  const askPrompt1 = String(h.llmRequests[0].messages[0].content)
+  const askEntries1 = askPrompt1.match(/^\[\d+\] \(own \| big-topic\) (.+)$/gm) ?? []
+  const askEntryChars1 = askEntries1.reduce((sum, ln) => sum + ln.replace(/^\[\d+\] \(own \| big-topic\) /, '').length, 0)
+  assert.ok(askEntries1.length > 0 && askEntries1.length < 200, `Expected < 200 entries, got ${askEntries1.length}`)
+  assert.ok(askEntryChars1 <= 40_000, `Expected <= 40,000 entry chars, got ${askEntryChars1}`)
+  assert.match(askPrompt1, /older topic entries are not shown/)
+
+  await runtime.memory.memoryView({ botId: b1.botId, summarize: true })
+  for (let i = 0; i < 40 && h.llmRequests.length < 2; i += 1) {
+    await new Promise(r => setTimeout(r, 10))
+  }
+  await runtime.memory.flush()
+  const sumPrompt1 = String(h.llmRequests[1].messages[0].content)
+  assert.ok(sumPrompt1.length <= 42_000, `Expected summary prompt <= 42,000 chars, got ${sumPrompt1.length}`)
+
+  // Cold cache with undefined resolveModelInfo -> PANEL_MIN_BUDGET (4,000), never NaN
+  await runtime.memory.memoryAsk({ botId: b2.botId, text: 'Inspect unknown window' })
+  const askPrompt2 = String(h.llmRequests[2].messages[0].content)
+  const askEntries2 = askPrompt2.match(/^\[\d+\] \(own \| min-topic\) (.+)$/gm) ?? []
+  const askEntryChars2 = askEntries2.reduce((sum, ln) => sum + ln.replace(/^\[\d+\] \(own \| min-topic\) /, '').length, 0)
+  assert.ok(askEntries2.length > 0 && askEntries2.length < 30, `Expected < 30 entries, got ${askEntries2.length}`)
+  assert.ok(askEntryChars2 <= 4_000, `Expected <= 4,000 entry chars, got ${askEntryChars2}`)
+  assert.match(askPrompt2, /older topic entries are not shown/)
 })

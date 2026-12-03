@@ -737,7 +737,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     clock: parts.clock,
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
-  m4Rt.eventsBackwards = (sid, signal, pages, scan) => chatIndex.eventsBackwards(sid, signal, pages, scan)
+  m4Rt.eventsBackwards = (...args) => chatIndex.eventsBackwards(...args)
   m4Rt.forgetChatIndexSession = sid => chatIndex.forgetChatIndexSession(sid)
   memory = installMemory(m4Rt)
 

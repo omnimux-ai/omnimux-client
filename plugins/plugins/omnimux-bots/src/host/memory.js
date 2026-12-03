@@ -25,7 +25,6 @@ import {
   insertEntry,
   isEmptyTopic,
   isExpired,
-  isPinned,
   joinLines,
   looksSecret,
   matchEntries,
@@ -46,7 +45,7 @@ import {
   writtenIn,
 } from '../vendor/memory-copy.js'
 import { rankEntries } from '../vendor/memory-search.js'
-import { estimateTokens } from '../vendor/steward.js'
+import { splitRef } from './context-runtime.js'
 import {
   SYSTEM_USER_ACTOR,
   TEAM_SCOPE,
@@ -489,21 +488,26 @@ export function install(rt) {
     return undefined
   }
 
-  async function completeWithModel(model, systemPrompt, prompt, tag) {
+  async function completeWithModel(modelRef, systemPrompt, prompt, tag) {
     const bridge = rt.llmBridge?.()
     if (!bridge || typeof bridge.completeAuxiliary !== 'function') {
       throw createCodedError('Auxiliary LLM bridge is unavailable.', 'unavailable')
+    }
+    const parsedRoute = splitRef(modelRef)
+    if (!parsedRoute) {
+      throw createCodedError(`Invalid Bot model reference "${String(modelRef ?? '')}".`, 'unavailable')
     }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(new Error('Auxiliary completion timed out.')), AUX_CALL_TIMEOUT_MS)
     timer.unref?.()
     try {
       const res = await bridge.completeAuxiliary({
-        model,
-        systemPrompt,
+        provider: parsedRoute.provider,
+        model: parsedRoute.model,
+        ...(systemPrompt ? { system: systemPrompt } : {}),
         prompt,
         sessionId: tag?.sessionId,
-        kind: tag?.kind ?? 'memory',
+        purpose: tag?.kind ?? 'memory',
         cacheKey: tag?.cacheKey,
         signal: controller.signal,
       })
@@ -513,10 +517,13 @@ export function install(rt) {
       if (text.trim() === '') {
         throw createCodedError('Auxiliary completion returned empty output.', 'unavailable')
       }
-      const contextWindow = Number(res?.contextWindow ?? res?.model?.contextWindow ?? 0)
-      if (Number.isFinite(contextWindow) && contextWindow > 0 && tag?.botId) {
-        modelWindowCache.set(String(model), contextWindow)
-        noteWindow(tag.botId, contextWindow)
+      const ctxWin = Number(res?.contextWindow ?? res?.model?.contextWindow ?? 0)
+      if (Number.isFinite(ctxWin) && ctxWin > 0) {
+        modelWindowCache.set(String(modelRef), ctxWin)
+      }
+      const targetBot = tag?.botId ? rt.botOf(tag.botId) : undefined
+      if (targetBot && windowTokenCap(targetBot) === undefined) {
+        void noteWindow(targetBot, tag?.sessionId).catch(() => {})
       }
       return text
     } catch (err) {
@@ -538,12 +545,16 @@ export function install(rt) {
 
   async function estimatePanelCharBudget(keeper) {
     if (!keeper) return PANEL_MIN_BUDGET
-    const model = await resolveModelForBot(keeper).catch(() => undefined)
-    const cached = model ? modelWindowCache.get(String(model)) : undefined
-    const tokens = cached && cached > 0
-      ? Math.floor(cached * 0.2)
-      : windowTokenCap(keeper.id) * 10
-    return Math.max(PANEL_MIN_BUDGET, Math.min(PANEL_BUDGET_CAP, tokens * 3))
+    const modelRef = await resolveModelForBot(keeper).catch(() => undefined)
+    const cachedWin = modelRef ? modelWindowCache.get(String(modelRef)) : undefined
+    if (!(cachedWin > 0) && windowTokenCap(keeper) === undefined) {
+      await noteWindow(keeper).catch(() => {})
+    }
+    const capTokens = windowTokenCap(keeper)
+    const budgetTokens = cachedWin && cachedWin > 0
+      ? Math.floor(cachedWin * 0.2)
+      : (Number.isFinite(capTokens) && capTokens > 0 ? capTokens * 10 : 0)
+    return Math.max(PANEL_MIN_BUDGET, Math.min(PANEL_BUDGET_CAP, budgetTokens * 3))
   }
 
   const rememberTool = defineTool({

@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { entryId, isExpired, isPinned } from '../vendor/memory-entries.js'
+import { isExpired, isPinned } from '../vendor/memory-entries.js'
 import { tidyRequest, tidySystem } from '../vendor/memory-copy.js'
 import {
   TIDY_CHARS_DEFAULT,

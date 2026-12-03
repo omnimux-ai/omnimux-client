@@ -36,6 +36,7 @@ import { read as readPending } from '../vendor/memory-pending.js'
 import { pickRecalled, rankEntries } from '../vendor/memory-search.js'
 import { estimateTokens, linesFor } from '../vendor/steward.js'
 import { isActiveTask } from '../vendor/threads.js'
+import { splitRef } from './context-runtime.js'
 import { textOf } from './delivery.js'
 import { TEAM_SCOPE, sanitizeFolderId } from './memory-store.js'
 
@@ -133,13 +134,14 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
 
   const usableByBot = new Map()
   async function noteWindow(bot, sessionId) {
-    const route = await resolveModelForBot(bot).catch(() => undefined)
-    if (!route) {
+    const modelRef = await resolveModelForBot(bot).catch(() => undefined)
+    const parsedRoute = splitRef(modelRef)
+    if (!parsedRoute) {
       usableByBot.delete(bot.id)
       return
     }
     const sid = sessionId ?? rt.chatOf?.(bot.id) ?? bot.id
-    const res = await contextRuntime.resolveWindow(sid, { route, cacheMs: WINDOW_CACHE_MS }).catch(() => undefined)
+    const res = await contextRuntime.resolveWindow(sid, { route: parsedRoute, cacheMs: WINDOW_CACHE_MS }).catch(() => undefined)
     if (!res || res.source === 'default' || !(res.window > 0)) {
       usableByBot.delete(bot.id)
       return
@@ -181,7 +183,9 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
     let { shown, left } = fitWindow(active, entryBudget, estimateTokens)
     if (left > 0) {
       const reserveNote = estimateTokens(omittedEntriesLine(active.length)) + 1
-      ({ shown, left } = fitWindow(active, Math.max(0, entryBudget - reserveNote), estimateTokens))
+      const refit = fitWindow(active, Math.max(0, entryBudget - reserveNote), estimateTokens)
+      shown = refit.shown
+      left = refit.left
     }
     const outputLines = shown.map(promptEntry)
     if (left > 0) outputLines.push(omittedEntriesLine(left))
@@ -370,22 +374,22 @@ export function createMemoryRecall(rt, store, contextRuntime, { reviewOn, resolv
     }
     for (const entry of rt.state?.retiredParts ?? []) track(entry?.sessionId)
     for (const bot of Object.values(rt.state?.bots ?? {})) {
-      addSid(bot.id)
-      addSid(rt.chatOf(bot.id))
+      track(bot.id)
+      track(rt.chatOf(bot.id))
       for (const task of bot.tasks ?? []) {
-        if (isActiveTask(task)) addSid(task.sessionId)
+        if (isActiveTask(task)) track(task.sessionId)
       }
     }
     for (const room of Object.values(rt.state?.rooms ?? {})) {
-      addSid(rt.sessionOfRoom?.(room))
-      for (const sid of Object.values(room.sessions ?? {})) addSid(sid)
+      track(rt.sessionOfRoom?.(room))
+      for (const sid of Object.values(room.sessions ?? {})) track(sid)
     }
     for (const [oldSid, sw] of Object.entries(rt.state?.switching ?? {})) {
-      addSid(oldSid)
-      addSid(sw?.next)
+      track(oldSid)
+      track(sw?.next)
     }
-    contextRuntime.prune(liveRaw)
-    rt.pruneLocalAgentSessions?.(liveRaw)
+    contextRuntime.prune(liveIds)
+    rt.pruneLocalAgentSessions?.(liveIds)
 
     const snapDir = join(root, 'snapshots')
     let entries = []

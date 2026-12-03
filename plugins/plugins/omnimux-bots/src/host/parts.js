@@ -13,7 +13,6 @@ import {
   buildCheckpointPack,
   buildHandoffPack,
   extractToolTrail,
-  isReplacementToolResult,
   toolArgSummary,
 } from '../vendor/context-pack.js'
 import { redactSecretsForLog } from '../vendor/secret-mask.js'

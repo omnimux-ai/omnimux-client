@@ -1,6 +1,6 @@
 /**
  * Cross-part chat history indexer and FTS5 trigram search service for OmniMux Bots.
- * Stores `<dshHome>/omnimux/bots/chat-index.sqlite` (`INDEX_VERSION = 5`) with
+ * Stores `<dshHome>/omnimux/bots/chat-index.sqlite` (`INDEX_VERSION = 6`) with
  * incremental event catch-up, secret-redacted `tool_outputs`, and strict `hiddenSessions`
  * + `throughSeq` + open-turn isolation across SQL and log-scan fallbacks.
  */
@@ -11,7 +11,7 @@ import { redactSecretsForLog } from '../vendor/secret-mask.js'
 import { isNotFoundSessionError, readSessionEvidence, textOf } from './delivery.js'
 import { createClock, historyEntry } from './parts.js'
 
-export const INDEX_VERSION = 5
+export const INDEX_VERSION = 6
 export const TOOL_OUTPUT_RECALL_MAX = 16_000
 export const AROUND_LINES = 6
 export const SEARCH_TERMS_MAX = 6
@@ -49,16 +49,6 @@ const DDL_TABLES = [
   'CREATE TABLE marks (session TEXT PRIMARY KEY, through INTEGER NOT NULL, keep INTEGER NOT NULL, sealed INTEGER NOT NULL, turn INTEGER NOT NULL)',
 ]
 
-const DDL_MIGRATE_V5 = [
-  'CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN INSERT INTO lines (rowid, text) VALUES (new.id, new.text); END',
-  "CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN INSERT INTO lines (lines, rowid, text) VALUES ('delete', old.id, old.text); END",
-  "CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN INSERT INTO lines (lines, rowid, text) VALUES ('delete', old.id, old.text); INSERT INTO lines (rowid, text) VALUES (new.id, new.text); END",
-  'CREATE INDEX IF NOT EXISTS messages_session_time ON messages (session, time DESC)',
-  'CREATE TABLE IF NOT EXISTS tool_outputs (session TEXT NOT NULL, seq INTEGER NOT NULL, call_id TEXT NOT NULL, time INTEGER NOT NULL, name TEXT NOT NULL, ok INTEGER NOT NULL, text TEXT NOT NULL, PRIMARY KEY (session, seq))',
-  'CREATE INDEX IF NOT EXISTS tool_outputs_call_lookup ON tool_outputs (call_id, session, seq DESC)',
-  'CREATE TABLE IF NOT EXISTS tool_marks (session TEXT PRIMARY KEY, through INTEGER NOT NULL, sealed INTEGER NOT NULL)',
-]
-
 export { createClock }
 
 function likePattern(term) {
@@ -67,8 +57,11 @@ function likePattern(term) {
 
 export function maxAllowedSeqForPart(part, hidden) {
   let ceiling = Number.isInteger(part?.throughSeq) ? part.throughSeq : Number.POSITIVE_INFINITY
-  if (hidden && hidden.session === part?.sessionId && Number.isInteger(hidden.from)) {
-    ceiling = Math.min(ceiling, hidden.from - 1)
+  const list = Array.isArray(hidden) ? hidden : (hidden ? [hidden] : [])
+  for (const h of list) {
+    if (h && h.session === part?.sessionId && Number.isInteger(h.from)) {
+      ceiling = Math.min(ceiling, h.from - 1)
+    }
   }
   return Number.isFinite(ceiling) ? ceiling : undefined
 }
@@ -119,9 +112,11 @@ export function splitSearchTerms(raw) {
 function buildSqlVisibilityFilter(alias, hidden, bounds) {
   const clauses = []
   const params = []
-  if (hidden !== undefined) {
+  const hiddenList = Array.isArray(hidden) ? hidden : (hidden !== undefined ? [hidden] : [])
+  for (const h of hiddenList) {
+    if (typeof h?.session !== 'string' || !Number.isInteger(h?.from)) continue
     clauses.push(`NOT (${alias}.session = ? AND ${alias}.seq >= ?)`)
-    params.push(hidden.session, hidden.from)
+    params.push(h.session, h.from)
   }
   if (Array.isArray(bounds)) {
     for (const b of bounds) {
@@ -238,8 +233,22 @@ export function createChatIndexService(ctx, deps = {}) {
   const partsOf = providedPartsOf ?? ((botId, roomId) => {
     if (roomId !== undefined) {
       const r = roomOf?.(roomId)
-      const sid = r?.sessions?.[botId]
-      return sid ? [{ number: 1, sessionId: sid, startedAt: r.createdAt }] : []
+      if (!r) return []
+      const earlier = Array.isArray(r.segments?.[botId]) ? r.segments[botId] : []
+      const sid = r.sessions?.[botId]
+      const list = earlier.map((seg, idx) => ({
+        ...seg,
+        number: idx + 1,
+        startedAt: earlier[idx - 1]?.endedAt ?? r.createdAt,
+      }))
+      if (sid) {
+        list.push({
+          sessionId: sid,
+          number: list.length + 1,
+          startedAt: earlier.at(-1)?.endedAt ?? r.createdAt,
+        })
+      }
+      return list
     }
     const bot = botOf?.(botId)
     if (!bot) return []
@@ -250,9 +259,11 @@ export function createChatIndexService(ctx, deps = {}) {
 
   const findTaskForSession = (botId, sid) => {
     const bot = botOf?.(botId)
-    const onBot = (bot?.tasks ?? []).find(t => t.sessionId === sid)
+    const onBot = (bot?.tasks ?? []).find(t => t.sessionId === sid || (t.segments ?? []).some(s => s.sessionId === sid))
     if (onBot) return onBot
-    return Object.values(getState?.()?.tasks ?? {}).find(t => t.botId === botId && t.sessionId === sid)
+    return Object.values(getState?.()?.tasks ?? {}).find(
+      t => t.botId === botId && (t.sessionId === sid || (t.segments ?? []).some(s => s.sessionId === sid)),
+    )
   }
 
   const partsOfThread = providedPartsOfThread ?? ((botId, sid) => {
@@ -278,72 +289,42 @@ export function createChatIndexService(ctx, deps = {}) {
 
   function resolveChatParts(botId, { askingId, roomId, currentTask = false } = {}) {
     if (roomId !== undefined) {
-      const room = roomOf(roomId)
-      const sid = room?.sessions?.[botId]
-      const list = sid ? partsOfThread(botId, sid) : []
-      return { parts: list, room }
+      return { parts: partsOf(botId, roomId), room: roomOf?.(roomId) }
     }
-    const base = partsOf(botId)
-    const askingTask = askingId ? findTaskForSession(botId, askingId) : undefined
-    if (!askingId || currentTask || (!askingTask && isBotSession?.(askingId))) {
-      return { parts: base, room: undefined }
+    if (!askingId || currentTask) {
+      return { parts: partsOf(botId), room: undefined }
     }
-    const thread = partsOfThread(botId, askingId)
-    const merged = []
-    const idxBySession = new Map()
-    for (const seg of base) {
-      if (idxBySession.has(seg.sessionId)) continue
-      idxBySession.set(seg.sessionId, merged.length)
-      merged.push(seg)
+    return { parts: partsOfThread(botId, askingId), room: undefined }
+  }
+
+  function resolveHiddenBounds(botId, askingId, parts, index, excludeOpenTail) {
+    if (excludeOpenTail) return []
+    const list = []
+    const hidden = askingId ? getState?.()?.hiddenSessions?.[askingId] : undefined
+    if (hidden && typeof hidden.session === 'string' && Number.isInteger(hidden.from)) {
+      list.push(hidden)
     }
-    for (const seg of thread) {
-      const prevIdx = idxBySession.get(seg.sessionId)
-      if (prevIdx === undefined) {
-        idxBySession.set(seg.sessionId, merged.length)
-        merged.push(seg)
-        continue
-      }
-      if (Number.isInteger(seg.throughSeq)) {
-        const cur = merged[prevIdx]
-        merged[prevIdx] = {
-          ...cur,
-          throughSeq: Number.isInteger(cur.throughSeq)
-            ? Math.min(cur.throughSeq, seg.throughSeq)
-            : seg.throughSeq,
+    const bot = botOf?.(botId)
+    const open = bot?.review?.open
+    if (open && isRetiring?.(open.session)) {
+      list.push({ session: open.session, from: open.from })
+    }
+    if (index && Array.isArray(parts) && parts.length > 0) {
+      const tail = parts.at(-1)
+      if (tail && tail.endedAt === undefined && !Number.isInteger(tail.throughSeq)) {
+        const turnSeq = index.mark.get(tail.sessionId)?.turn
+        if (Number.isInteger(turnSeq) && turnSeq >= 0) {
+          list.push({ session: tail.sessionId, from: turnSeq })
         }
       }
     }
-    return { parts: merged, room: undefined }
+    return list
   }
 
-  function resolveHiddenWindow(botId, askingId, excludeOpenTail) {
-    if (excludeOpenTail) return undefined
-    const hidden = askingId ? getState?.()?.hiddenSessions?.[askingId] : undefined
-    if (hidden && typeof hidden.session === 'string' && Number.isInteger(hidden.from)) {
-      return hidden
-    }
-    const bot = botOf(botId)
-    const open = bot?.review?.open
-    if (open && isRetiring?.(open.session)) {
-      return { session: open.session, from: open.from }
-    }
-    return undefined
-  }
-
-  function resolveContextScope(botId, { askingId, roomId, excludeOpenTail = false, currentTask = false } = {}) {
-    const { parts: rawParts } = resolveChatParts(botId, { askingId, roomId, currentTask })
-    const hidden = resolveHiddenWindow(botId, askingId, excludeOpenTail)
-    return {
-      ...buildPartScope(rawParts, excludeOpenTail),
-      hidden,
-      group: roomId !== undefined,
-    }
-  }
-
-  async function readSessionEvents(sessionId, { signal, throughSeq, beforeSeq } = {}) {
-    if (throughSeq !== undefined && throughSeq < 0) return []
+  async function readSessionPage(sessionId, { signal, throughSeq, beforeSeq } = {}) {
+    if (throughSeq !== undefined && throughSeq < 0) return { events: [], hasMore: false }
     const controller = ctx?.sessionController
-    if (!controller || typeof controller.page !== 'function') return []
+    if (!controller || typeof controller.page !== 'function') return { events: [], hasMore: false }
     const page = await controller.page({
       kind: 'session-history',
       sessionId,
@@ -354,12 +335,41 @@ export function createChatIndexService(ctx, deps = {}) {
       limit: HISTORY_PAGE,
       maxMessages: HISTORY_PAGE,
     }, signal)
-    const list = Array.isArray(page?.events)
+    const events = Array.isArray(page?.events)
       ? page.events
       : Array.isArray(page?.records)
         ? page.records.map(rec => rec?.event ?? rec).filter(Boolean)
         : []
-    return list
+    return { events, hasMore: typeof page?.hasMore === 'boolean' ? page.hasMore : undefined }
+  }
+
+  async function readEventsAfter(sessionId, afterSeq, signal) {
+    const bySeq = new Map()
+    let cursor
+    for (let pageNo = 0; pageNo < HISTORY_PAGES_MAX; pageNo += 1) {
+      if (closed || signal?.aborted) break
+      let page
+      try {
+        page = await readSessionPage(sessionId, { signal, beforeSeq: cursor })
+      } catch (err) {
+        if (isNotFoundSessionError(err)) break
+        throw err
+      }
+      const events = page.events
+      if (events.length === 0) break
+      const firstSeq = events[0]?.seq
+      if (cursor !== undefined && Number.isInteger(firstSeq) && firstSeq >= cursor) break
+      for (const ev of events) {
+        if (Number.isInteger(ev?.seq) && ev.seq > afterSeq) {
+          bySeq.set(ev.seq, ev)
+        }
+      }
+      if (page.hasMore === false) break
+      if (page.hasMore === undefined && events.length < HISTORY_PAGE) break
+      if (!Number.isInteger(firstSeq) || firstSeq <= afterSeq + 1) break
+      cursor = firstSeq
+    }
+    return [...bySeq.values()].sort((a, b) => a.seq - b.seq)
   }
 
   async function* eventsBackwards(sessionId, signal, pages = HISTORY_PAGES_MAX, meta = {}, { throughSeq } = {}) {
@@ -371,9 +381,9 @@ export function createChatIndexService(ctx, deps = {}) {
     let openTurnStart
     for (let pageNo = 0; pageNo < pages; pageNo += 1) {
       if (signal?.aborted) return
-      let events
+      let page
       try {
-        events = await readSessionEvents(sessionId, { signal, throughSeq, beforeSeq: cursor })
+        page = await readSessionPage(sessionId, { signal, throughSeq, beforeSeq: cursor })
       } catch (err) {
         if (isNotFoundSessionError(err)) {
           if (meta && typeof meta === 'object') meta.complete = true
@@ -381,7 +391,12 @@ export function createChatIndexService(ctx, deps = {}) {
         }
         throw err
       }
+      const events = page.events
       if (events.length === 0) {
+        if (meta && typeof meta === 'object') meta.complete = true
+        return
+      }
+      if (cursor !== undefined && Number.isInteger(events[0]?.seq) && events[0].seq >= cursor) {
         if (meta && typeof meta === 'object') meta.complete = true
         return
       }
@@ -400,7 +415,7 @@ export function createChatIndexService(ctx, deps = {}) {
         if (openTurnStart !== undefined && ev.seq >= openTurnStart) continue
         yield ev
       }
-      if (events.length < HISTORY_PAGE) {
+      if (page.hasMore === false || (page.hasMore === undefined && events.length < HISTORY_PAGE)) {
         if (meta && typeof meta === 'object') meta.complete = true
         return
       }
@@ -410,16 +425,20 @@ export function createChatIndexService(ctx, deps = {}) {
   }
 
   async function scanOwnChat(botId, { askingId, roomId, collect = () => undefined, excludeLatestOpenTurn = false } = {}) {
-    const { parts, hidden, group } = resolveContextScope(botId, { askingId, roomId })
+    const { parts: rawParts } = resolveChatParts(botId, { askingId, roomId })
+    const { parts } = buildPartScope(rawParts, false)
+    const hidden = resolveHiddenBounds(botId, askingId, parts, undefined, false)
+    const group = roomId !== undefined
     const sig = AbortSignal.timeout(HISTORY_TIMEOUT_MS)
     const collected = []
     for (const part of [...parts].reverse()) {
       const cap = maxAllowedSeqForPart(part, hidden)
       if (cap !== undefined && cap < 0) continue
+      const isLiveTail = part === parts.at(-1) && part.endedAt === undefined && !Number.isInteger(part.throughSeq)
       let openTurn = false
       let done = false
       try {
-        for await (const ev of eventsBackwards(part.sessionId, sig, HISTORY_SCAN_PAGES, {}, { throughSeq: cap })) {
+        for await (const ev of eventsBackwards(part.sessionId, sig, HISTORY_SCAN_PAGES, {}, { throughSeq: isLiveTail ? undefined : cap })) {
           if (cap !== undefined && Number.isInteger(ev?.seq) && ev.seq > cap) continue
           if (excludeLatestOpenTurn && part === parts.at(-1)) {
             if (ev.type === 'turn/end') openTurn = false
@@ -450,10 +469,8 @@ export function createChatIndexService(ctx, deps = {}) {
     db.exec('PRAGMA busy_timeout = 5000')
     db.exec('PRAGMA journal_mode = WAL')
     const ver = db.prepare('PRAGMA user_version').get().user_version
-    if (ver < 4) {
+    if (ver < INDEX_VERSION) {
       db.exec([...DDL_TABLES, `PRAGMA user_version = ${INDEX_VERSION}`].join(';\n'))
-    } else if (ver < INDEX_VERSION) {
-      db.exec([...DDL_MIGRATE_V5, `PRAGMA user_version = ${INDEX_VERSION}`].join(';\n'))
     }
     return prepareStatements(db)
   }
@@ -497,7 +514,7 @@ export function createChatIndexService(ctx, deps = {}) {
     return openingTask
   }
 
-  function persistToolResultRow(index, sessionId, ev) {
+  function persistToolResultRow(index, sessionId, ev, callNames) {
     if (isReplacementToolResult(ev)) return
     const callId = extractCallId(ev)
     if (typeof callId !== 'string' || callId === '') return
@@ -509,7 +526,7 @@ export function createChatIndexService(ctx, deps = {}) {
       ev.seq,
       callId,
       timestamp,
-      String(ev.data?.name ?? ev.data?.message?.name ?? ''),
+      String(ev.data?.name ?? ev.data?.message?.name ?? callNames?.get(callId) ?? ''),
       ev.data?.isError !== true && ev.data?.message?.ok !== false ? 1 : 0,
       sanitized,
     )
@@ -535,22 +552,15 @@ export function createChatIndexService(ctx, deps = {}) {
       const savedMark = index.mark.get(part.sessionId)
       if (savedMark?.sealed) return
       const priorSeq = savedMark?.through ?? -1
-      let nextMinSeq = priorSeq + 1
       let highSeq = priorSeq
       let keepReplyAnswers = Boolean(savedMark?.keep)
-      let openTurn = Boolean(savedMark?.turn)
-      let wroteAnyBatch = false
+      let openTurnSeq = (savedMark && Number.isInteger(savedMark.turn) && savedMark.turn >= 0) ? savedMark.turn : -1
       const timeoutSig = AbortSignal.timeout(INDEX_TIMEOUT_MS)
+      const delta = await readEventsAfter(part.sessionId, priorSeq, timeoutSig)
+      if (closed) return
 
-      while (true) {
-        if (closed) return
-        const fetched = await readSessionEvents(part.sessionId, { signal: timeoutSig }).catch((err) => {
-          if (isNotFoundSessionError(err)) return []
-          throw err
-        })
-        const delta = fetched.filter(ev => Number.isInteger(ev.seq) && ev.seq >= nextMinSeq)
-        if (delta.length === 0) break
-
+      const callNames = new Map()
+      if (delta.length > 0) {
         const toolState = index.toolMark.get(part.sessionId)
         let toolSeq = toolState?.through ?? -1
         const readyToSealTools = !toolState?.sealed
@@ -560,12 +570,18 @@ export function createChatIndexService(ctx, deps = {}) {
 
         runSqliteTx(index.db, () => {
           for (const ev of delta) {
-            if (ev.type === 'tool/result') {
-              persistToolResultRow(index, part.sessionId, ev)
+            if (ev.type === 'tool/call') {
+              const cid = extractCallId(ev)
+              const toolName = ev.data?.name ?? ev.data?.message?.name
+              if (typeof cid === 'string' && cid !== '' && typeof toolName === 'string' && toolName !== '') {
+                callNames.set(cid, toolName)
+              }
+            } else if (ev.type === 'tool/result') {
+              persistToolResultRow(index, part.sessionId, ev, callNames)
               if (ev.seq > toolSeq) toolSeq = ev.seq
             }
-            if (ev.type === 'turn/start') openTurn = true
-            else if (ev.type === 'turn/end') openTurn = false
+            if (ev.type === 'turn/start') openTurnSeq = ev.seq
+            else if (ev.type === 'turn/end') openTurnSeq = -1
 
             const evStamp = ev.ts ?? ev.time ?? ''
             const mapped = historyEntry(ev, group)
@@ -583,8 +599,14 @@ export function createChatIndexService(ctx, deps = {}) {
             }
             highSeq = ev.seq
           }
-          const sealedFlag = Number(!openTurn && part.endedAt !== undefined && Date.now() - part.endedAt > SEAL_AFTER_MS)
-          index.setMark.run(part.sessionId, highSeq, Number(keepReplyAnswers), sealedFlag, Number(openTurn))
+          const isOpenTurn = openTurnSeq >= 0
+          const sealedFlag = Number(
+            !isOpenTurn
+            && part.endedAt !== undefined
+            && !Number.isInteger(part.throughSeq)
+            && Date.now() - part.endedAt > SEAL_AFTER_MS,
+          )
+          index.setMark.run(part.sessionId, highSeq, Number(keepReplyAnswers), sealedFlag, openTurnSeq)
           if (toolSeq > (toolState?.through ?? -1) || readyToSealTools) {
             index.setToolMark.run(
               part.sessionId,
@@ -593,13 +615,11 @@ export function createChatIndexService(ctx, deps = {}) {
             )
           }
         })
-        wroteAnyBatch = true
-        nextMinSeq = highSeq + 1
-        if (delta.length < HISTORY_PAGE) break
-      }
-
-      if (!wroteAnyBatch && part.endedAt !== undefined && Date.now() - part.endedAt > SEAL_AFTER_MS) {
-        index.setMark.run(part.sessionId, highSeq, Number(keepReplyAnswers), 1, Number(openTurn))
+      } else {
+        const isOpenTurn = openTurnSeq >= 0
+        if (!isOpenTurn && part.endedAt !== undefined && !Number.isInteger(part.throughSeq) && Date.now() - part.endedAt > SEAL_AFTER_MS) {
+          index.setMark.run(part.sessionId, highSeq, Number(keepReplyAnswers), 1, openTurnSeq)
+        }
       }
     })().finally(() => { activeIndexes.delete(part.sessionId) })
     activeIndexes.set(part.sessionId, runner)
@@ -614,44 +634,49 @@ export function createChatIndexService(ctx, deps = {}) {
       const toolState = index.toolMark.get(part.sessionId)
       if (toolState?.sealed) return
       let toolSeq = toolState?.through ?? -1
-      let minSeq = toolSeq + 1
       const timeoutSig = AbortSignal.timeout(INDEX_TIMEOUT_MS)
+      const delta = await readEventsAfter(part.sessionId, toolSeq, timeoutSig)
+      if (closed || delta.length === 0) return
 
-      while (true) {
-        if (closed) return
-        const fetched = await readSessionEvents(part.sessionId, { signal: timeoutSig }).catch((err) => {
-          if (isNotFoundSessionError(err)) return []
-          throw err
-        })
-        const delta = fetched.filter(ev => Number.isInteger(ev.seq) && ev.seq >= minSeq)
-        if (delta.length === 0) break
-
-        const sealNow = part.endedAt !== undefined
-          && !Number.isInteger(part.throughSeq)
-          && Date.now() - part.endedAt > SEAL_AFTER_MS
-        runSqliteTx(index.db, () => {
-          for (const ev of delta) {
-            if (ev.type === 'tool/result') persistToolResultRow(index, part.sessionId, ev)
-            if (ev.seq > toolSeq) toolSeq = ev.seq
+      const callNames = new Map()
+      const sealNow = part.endedAt !== undefined
+        && !Number.isInteger(part.throughSeq)
+        && Date.now() - part.endedAt > SEAL_AFTER_MS
+      runSqliteTx(index.db, () => {
+        for (const ev of delta) {
+          if (ev.type === 'tool/call') {
+            const cid = extractCallId(ev)
+            const toolName = ev.data?.name ?? ev.data?.message?.name
+            if (typeof cid === 'string' && cid !== '' && typeof toolName === 'string' && toolName !== '') {
+              callNames.set(cid, toolName)
+            }
+          } else if (ev.type === 'tool/result') {
+            persistToolResultRow(index, part.sessionId, ev, callNames)
           }
-          index.setToolMark.run(part.sessionId, toolSeq, Number(sealNow))
-        })
-        minSeq = toolSeq + 1
-        if (delta.length < HISTORY_PAGE) break
-      }
+          if (ev.seq > toolSeq) toolSeq = ev.seq
+        }
+        index.setToolMark.run(part.sessionId, toolSeq, Number(sealNow))
+      })
     })().finally(() => { activeToolBackfills.delete(part.sessionId) })
     activeToolBackfills.set(part.sessionId, runner)
     return runner
   }
 
-  async function indexScope(botId, opts) {
-    const scope = resolveContextScope(botId, opts)
-    const index = await ensureIndexDb()
-    if (!index) return { ...scope, index: undefined }
-    for (const part of scope.parts) {
-      await catchUpPart(index, part, scope.group)
+  async function indexScope(botId, opts = {}) {
+    const { askingId, roomId, excludeOpenTail = false, currentTask = false } = opts
+    const { parts: rawParts } = resolveChatParts(botId, { askingId, roomId, currentTask })
+    const scope = {
+      ...buildPartScope(rawParts, excludeOpenTail),
+      group: roomId !== undefined,
     }
-    return { ...scope, index }
+    const index = await ensureIndexDb()
+    if (index) {
+      for (const part of scope.parts) {
+        await catchUpPart(index, part, scope.group)
+      }
+    }
+    const hidden = resolveHiddenBounds(botId, askingId, scope.parts, index, excludeOpenTail)
+    return { ...scope, hidden, index }
   }
 
   function formatIndexedRow(parts, byId, row, maxChars = OWN_CHAT_LINE_MAX) {
@@ -805,8 +830,9 @@ export function createChatIndexService(ctx, deps = {}) {
 
     if (!index) {
       const sig = AbortSignal.timeout(HISTORY_TIMEOUT_MS)
+      const isLiveTail = part === parts.at(-1) && part.endedAt === undefined && !Number.isInteger(part.throughSeq)
       const all = []
-      for await (const ev of eventsBackwards(part.sessionId, sig, HISTORY_SCAN_PAGES, {}, { throughSeq: maxSeq })) {
+      for await (const ev of eventsBackwards(part.sessionId, sig, HISTORY_SCAN_PAGES, {}, { throughSeq: isLiveTail ? undefined : maxSeq })) {
         if (maxSeq !== undefined && Number.isInteger(ev?.seq) && ev.seq > maxSeq) continue
         const entry = historyEntry(ev, roomId !== undefined)
         if (!entry?.text) continue
@@ -867,10 +893,19 @@ export function createChatIndexService(ctx, deps = {}) {
     const id = String(callId ?? '').trim()
     if (!id) return { found: false }
 
-    const scope = resolveContextScope(botId, { askingId, roomId })
-    const { parts, byId, hidden, bounds } = scope
+    const { parts: rawParts } = resolveChatParts(botId, { askingId, roomId })
+    const { parts, byId, bounds } = buildPartScope(rawParts, false)
     if (parts.length === 0) return { found: false }
 
+    const index = await ensureIndexDb()
+    if (index) {
+      for (const part of parts) {
+        await catchUpPart(index, part, roomId !== undefined)
+        await catchUpToolOutputs(index, part)
+      }
+    }
+
+    const hidden = resolveHiddenBounds(botId, askingId, parts, index, false)
     const parsedAnchor = normalizeChatAnchor(around)
     const pinnedPart = parsedAnchor
       ? (parsedAnchor.partNumber === undefined ? parts.at(-1) : parts.find(p => p.number === parsedAnchor.partNumber))
@@ -882,17 +917,16 @@ export function createChatIndexService(ctx, deps = {}) {
       return { found: false }
     }
 
-    const index = await ensureIndexDb()
     if (index) {
-      for (const part of parts) await catchUpToolOutputs(index, part)
+      const vis = buildSqlVisibilityFilter('t', hidden, bounds)
       if (pinnedPart && pinnedSeq !== undefined) {
+        const where = ['t.call_id = ?', 't.session = ?', 't.seq = ?', ...vis.clauses].join(' AND ')
         const row = index.db.prepare(
-          'SELECT session, seq, call_id, time, name, ok, text FROM tool_outputs WHERE call_id = ? AND session = ? AND seq = ?',
-        ).get(id, pinnedPart.sessionId, pinnedSeq)
+          `SELECT t.session, t.seq, t.call_id, t.time, t.name, t.ok, t.text FROM tool_outputs t WHERE ${where}`,
+        ).get(id, pinnedPart.sessionId, pinnedSeq, ...vis.params)
         if (row) return sliceToolOutput(parts, byId, row, offset, maxChars)
       } else {
         const sessions = parts.map(p => p.sessionId)
-        const vis = buildSqlVisibilityFilter('t', hidden, bounds)
         const sessPred = sessions.length === 1 ? 't.session = ?' : 't.session IN (SELECT value FROM json_each(?))'
         const where = ['t.call_id = ?', sessPred, ...vis.clauses].join(' AND ')
         const row = index.db.prepare(
@@ -909,8 +943,9 @@ export function createChatIndexService(ctx, deps = {}) {
     for (const part of scanParts) {
       const cap = maxAllowedSeqForPart(part, hidden)
       if (cap !== undefined && cap < 0) continue
+      const isLiveTail = part === parts.at(-1) && part.endedAt === undefined && !Number.isInteger(part.throughSeq)
       try {
-        for await (const ev of eventsBackwards(part.sessionId, sig, HISTORY_SCAN_PAGES, {}, { throughSeq: cap })) {
+        for await (const ev of eventsBackwards(part.sessionId, sig, HISTORY_SCAN_PAGES, {}, { throughSeq: isLiveTail ? undefined : cap })) {
           if (cap !== undefined && Number.isInteger(ev?.seq) && ev.seq > cap) continue
           if (ev.type !== 'tool/result' || isReplacementToolResult(ev)) continue
           if (extractCallId(ev) !== id) continue

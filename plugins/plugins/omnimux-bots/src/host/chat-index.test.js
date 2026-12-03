@@ -346,3 +346,310 @@ test('M4 chat-index enforces hiddenSessions, open turn/start exclusion, SQLite-u
   assert.ok(visibleAround.lines.some(l => l.includes('Allowed boundary line')))
   assert.equal(visibleAround.lines.some(l => l.includes('HIDDEN_SEQ_2')), false)
 })
+
+test('M4 chat-index SQLite mode excludes open turn/start until turn/end across recallToolOutput (first call), searchOwnChat, latestOwnChat, and aroundOwnChat', async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-ci-sqlite-open-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  mkdirSync(dshHome, { recursive: true })
+
+  const state = {
+    bots: {
+      b1: { id: 'b1', name: 'Alpha', createdAt: 1000, sessionId: 's-cur', segments: [], tasks: [] },
+    },
+    rooms: {},
+    hiddenSessions: {},
+  }
+  const sCurEvents = [
+    { seq: 0, time: 1000, type: 'turn/start' },
+    { seq: 1, time: 1100, type: 'user/message', data: { content: [{ type: 'text', text: 'Closed visible alpha' }], source: { kind: 'user' } } },
+    { seq: 2, time: 1200, type: 'tool/call', data: { callId: 'call-closed', name: 'read_file', arguments: { path: 'a.js' } } },
+    { seq: 3, time: 1300, type: 'tool/result', data: { message: { toolCallId: 'call-closed', ok: true, content: [{ type: 'text', text: 'CLOSED_TOOL_BODY' }] } } },
+    { seq: 4, time: 1400, type: 'turn/end' },
+    { seq: 5, time: 2000, type: 'turn/start' },
+    { seq: 6, time: 2100, type: 'user/message', data: { content: [{ type: 'text', text: 'OPEN_TURN_USER_SECRET' }], source: { kind: 'user' } } },
+    { seq: 7, time: 2200, type: 'tool/result', data: { callId: 'call-open', name: 'bash', ok: true, content: [{ type: 'text', text: 'OPEN_TURN_TOOL_SECRET' }] } },
+  ]
+
+  const chatIndex = createChatIndexService({
+    sessionController: {
+      async page({ sessionId }) {
+        const list = sessionId === 's-cur' ? sCurEvents : []
+        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+      },
+    },
+  }, {
+    dshHome,
+    getState: () => state,
+    botOf: id => state.bots[id],
+    roomOf: id => state.rooms[id],
+    isBotSession: sid => sid === 's-cur',
+  })
+  t.after(() => chatIndex.close())
+
+  // First call on fresh instance MUST be recallToolOutput -> must exclude open turn!
+  const openRecallAsked = await chatIndex.recallToolOutput('b1', 'call-open', { askingId: 's-cur' })
+  assert.equal(openRecallAsked.found, false)
+  const openRecallUnasked = await chatIndex.recallToolOutput('b1', 'call-open')
+  assert.equal(openRecallUnasked.found, false)
+  const openRecallPinned = await chatIndex.recallToolOutput('b1', 'call-open', { askingId: 's-cur', around: '#7' })
+  assert.equal(openRecallPinned.found, false)
+
+  const closedRecall = await chatIndex.recallToolOutput('b1', 'call-closed', { askingId: 's-cur' })
+  assert.equal(closedRecall.found, true)
+  assert.equal(closedRecall.name, 'read_file')
+  assert.match(closedRecall.text, /CLOSED_TOOL_BODY/)
+
+  const searchOpenAsked = await chatIndex.searchOwnChat('b1', 'OPEN_TURN_USER_SECRET', { askingId: 's-cur' })
+  assert.equal(searchOpenAsked.lines.length, 0)
+  const searchOpenUnasked = await chatIndex.searchOwnChat('b1', 'OPEN_TURN_USER_SECRET')
+  assert.equal(searchOpenUnasked.lines.length, 0)
+  const searchClosed = await chatIndex.searchOwnChat('b1', 'Closed visible')
+  assert.equal(searchClosed.lines.length, 1)
+
+  const latestAsked = await chatIndex.latestOwnChat('b1', { askingId: 's-cur' })
+  const latestUnasked = await chatIndex.latestOwnChat('b1')
+  for (const lines of [latestAsked, latestUnasked]) {
+    assert.ok(lines.some(l => l.includes('Closed visible alpha')))
+    assert.equal(lines.some(l => l.includes('OPEN_TURN_USER_SECRET')), false)
+  }
+
+  assert.deepEqual(await chatIndex.aroundOwnChat('b1', '#6', 's-cur'), { lines: [], exact: false })
+  assert.deepEqual(await chatIndex.aroundOwnChat('b1', '#5', 's-cur'), { lines: [], exact: false })
+  const aroundClosed = await chatIndex.aroundOwnChat('b1', '#1', 's-cur')
+  assert.equal(aroundClosed.exact, true)
+  assert.equal(aroundClosed.lines.some(l => l.includes('OPEN_TURN_USER_SECRET')), false)
+
+  // Close the turn and re-verify visibility across all 4 query paths
+  sCurEvents.push({ seq: 8, time: 2300, type: 'turn/end' })
+  const afterCloseRecall = await chatIndex.recallToolOutput('b1', 'call-open', { askingId: 's-cur' })
+  assert.equal(afterCloseRecall.found, true)
+  assert.match(afterCloseRecall.text, /OPEN_TURN_TOOL_SECRET/)
+  const afterCloseSearch = await chatIndex.searchOwnChat('b1', 'OPEN_TURN_USER_SECRET', { askingId: 's-cur' })
+  assert.equal(afterCloseSearch.lines.length, 1)
+  const afterCloseLatest = await chatIndex.latestOwnChat('b1', { askingId: 's-cur' })
+  assert.ok(afterCloseLatest.some(l => l.includes('OPEN_TURN_USER_SECRET')))
+  const afterCloseAround = await chatIndex.aroundOwnChat('b1', '#6', 's-cur')
+  assert.equal(afterCloseAround.exact, true)
+  assert.ok(afterCloseAround.lines.some(l => l.includes('OPEN_TURN_USER_SECRET')))
+})
+
+test('M4 omnimux_bot_read_own_chat hides first-turn-only open turn with SQLite enabled (no readPrivateChat leak)', async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-ci-first-open-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  const wsDir = join(rootDir, 'ws')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(wsDir, { recursive: true })
+
+  const agentsMap = new Map()
+  const sessionsMap = new Map()
+  let savedState
+  const makeAgent = (sid) => {
+    if (!agentsMap.has(sid)) {
+      const session = { id: sid, header: { id: sid, cwd: wsDir }, events: [], deriveMessages: () => [] }
+      sessionsMap.set(sid, session)
+      agentsMap.set(sid, { id: sid, sessionId: sid, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, session })
+    }
+    return agentsMap.get(sid)
+  }
+
+  const fakeCtx = {
+    get: name => (name === 'dshHome' ? dshHome : undefined),
+    logger: { warn() {} },
+    tools: {
+      tools: new Map(),
+      register(def, opts) { this.tools.set(def.name, { def, opts }); return () => this.tools.delete(def.name) },
+    },
+    on: () => () => {},
+    agents: { get: id => agentsMap.get(id), list: () => [...agentsMap.values()] },
+    sessions: { get: id => sessionsMap.get(id), async flush() { return true } },
+    storageDomain: {
+      async open(spec) {
+        return {
+          global: {
+            get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
+            async set(next) { savedState = spec.global.schema.parse(structuredClone(next)) },
+          },
+          async close() {},
+        }
+      },
+    },
+    workspaceRegistry: (() => {
+      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
+      return { get: id => (id === 'ws-1' ? ws1 : undefined) }
+    })(),
+    sessionQuery: { observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) } },
+    sessionController: {
+      create: async ({ sessionId }) => { makeAgent(sessionId); return { sessionId } },
+      resolveAgent: async id => ({ agent: makeAgent(id) }),
+      rename: async () => {},
+      cancel: async () => {},
+      prompt: async () => ({ accepted: true }),
+      async page({ sessionId }) {
+        const evs = sessionsMap.get(sessionId)?.events ?? []
+        return { events: evs, records: evs.map(event => ({ event })), hasMore: false }
+      },
+    },
+  }
+
+  const runtime = await createBotRuntime(fakeCtx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+  t.after(() => runtime.close())
+  const b1 = await runtime.run({ requestId: 'fo-1', action: 'createBot', name: 'FirstOpen', main: true, workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+
+  sessionsMap.get(b1.sessionId).events = [
+    { seq: 0, ts: '2026-01-01T00:00:00.000Z', type: 'turn/start' },
+    { seq: 1, ts: '2026-01-01T00:00:01.000Z', type: 'user/message', data: { content: [{ type: 'text', text: 'FIRST_OPEN_SECRET' }], source: { kind: 'user' } } },
+  ]
+
+  const readOwnDef = fakeCtx.tools.tools.get('omnimux_bot_read_own_chat').def
+  const agent = agentsMap.get(b1.sessionId)
+
+  const qOut = await readOwnDef.execute({ query: 'FIRST_OPEN_SECRET' }, { agent })
+  assert.match(qOut, /Nothing in .* mentions/)
+  assert.equal(qOut.includes('FIRST_OPEN_SECRET') && !qOut.includes('"FIRST_OPEN_SECRET"'), false)
+
+  const latestOut = await readOwnDef.execute({}, { agent })
+  assert.match(latestOut, /is empty/)
+  assert.equal(latestOut.includes('FIRST_OPEN_SECRET'), false)
+
+  const aroundOut = await readOwnDef.execute({ around: '#1' }, { agent })
+  assert.match(aroundOut, /Nothing was said/)
+  assert.equal(aroundOut.includes('FIRST_OPEN_SECRET'), false)
+
+  const callOut = await readOwnDef.execute({ call_id: 'call-first' }, { agent })
+  assert.match(callOut, /No saved tool output/)
+})
+
+test('M4 chat-index SQLite combined hiddenSessions + openTurn, task s-cur isolation, group roomId scope, and >200-event pagination', async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-ci-scope-pag-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  mkdirSync(dshHome, { recursive: true })
+
+  const state = {
+    bots: {
+      b1: {
+        id: 'b1',
+        name: 'Alpha',
+        createdAt: 1000,
+        sessionId: 's-cur',
+        segments: [{ sessionId: 's-old', endedAt: 4000 }],
+        tasks: [
+          {
+            id: 't1',
+            title: 'Task1',
+            status: 'running',
+            sessionId: 's-task',
+            segments: [],
+            inheritedSegments: [{ sessionId: 's-old', throughSeq: 1, endedAt: 4000 }],
+          },
+        ],
+      },
+    },
+    rooms: {
+      r1: {
+        id: 'r1',
+        name: 'Room1',
+        createdAt: 5000,
+        members: ['b1'],
+        segments: { b1: [{ sessionId: 's-grp-old', endedAt: 6000 }] },
+        sessions: { b1: 's-grp-cur' },
+      },
+    },
+    hiddenSessions: {
+      's-ask': { session: 's-cur', from: 10 },
+    },
+  }
+
+  // Build 250-event session for pagination test + scoped sessions
+  const sPagEvents = Array.from({ length: 250 }, (_, seq) => ({
+    seq,
+    time: 10_000 + seq,
+    type: 'user/message',
+    data: { content: [{ type: 'text', text: `PaginatedLine_${seq}_marker` }], source: { kind: 'user' } },
+  }))
+  sPagEvents.unshift({ seq: -1, time: 9999, type: 'turn/start' })
+  sPagEvents.shift() // keep 0..249 clean user/message so seq 0..249 are all closed
+
+  const sessions = new Map([
+    ['s-old', [
+      { seq: 0, time: 1000, type: 'user/message', data: { content: [{ type: 'text', text: 'Old inherited visible' }], source: { kind: 'user' } } },
+      { seq: 1, time: 1100, type: 'user/message', data: { content: [{ type: 'text', text: 'Old boundary line' }], source: { kind: 'user' } } },
+      { seq: 2, time: 1200, type: 'user/message', data: { content: [{ type: 'text', text: 'OLD_POST_BRANCH_SECRET' }], source: { kind: 'user' } } },
+    ]],
+    ['s-cur', [
+      { seq: 0, time: 2000, type: 'turn/start' },
+      { seq: 1, time: 2100, type: 'user/message', data: { content: [{ type: 'text', text: 'FG_CLOSED_BEFORE_OPEN' }], source: { kind: 'user' } } },
+      { seq: 2, time: 2200, type: 'turn/end' },
+      { seq: 5, time: 2500, type: 'turn/start' },
+      { seq: 6, time: 2600, type: 'user/message', data: { content: [{ type: 'text', text: 'COMBINED_OPEN_HIDDEN_SECRET' }], source: { kind: 'user' } } },
+    ]],
+    ['s-task', [
+      { seq: 0, time: 3000, type: 'user/message', data: { content: [{ type: 'text', text: 'Task own line' }], source: { kind: 'user' } } },
+    ]],
+    ['s-grp-old', [
+      { seq: 0, time: 5100, type: 'user/message', data: { content: [{ type: 'text', text: 'GROUP_OLD_PART_FACT' }], source: { kind: 'user' } } },
+      { seq: 1, time: 5200, type: 'tool/result', data: { callId: 'call-grp', name: 'grep', ok: true, content: [{ type: 'text', text: 'GROUP_TOOL_OUTPUT' }] } },
+    ]],
+    ['s-grp-cur', [
+      { seq: 0, time: 6100, type: 'user/message', data: { content: [{ type: 'text', text: 'GROUP_CUR_PART_FACT' }], source: { kind: 'user' } } },
+    ]],
+    ['s-pag', sPagEvents],
+  ])
+
+  state.bots.b2 = { id: 'b2', name: 'PagBot', createdAt: 9000, sessionId: 's-pag', segments: [], tasks: [] }
+
+  const chatIndex = createChatIndexService({
+    sessionController: {
+      // Simulate real DSH backwards pagination: filter seq < beforeSeq, return last `limit` ascending
+      async page({ sessionId, beforeSeq, limit = 200 }) {
+        const all = sessions.get(sessionId) ?? []
+        const filtered = beforeSeq !== undefined ? all.filter(ev => ev.seq < beforeSeq) : all
+        const slice = filtered.slice(-limit)
+        return {
+          events: slice,
+          records: slice.map(ev => ({ event: ev })),
+          hasMore: filtered.length > slice.length,
+        }
+      },
+    },
+  }, {
+    dshHome,
+    getState: () => state,
+    botOf: id => state.bots[id],
+    roomOf: id => state.rooms[id],
+    isBotSession: sid => sessions.has(sid),
+  })
+  t.after(() => chatIndex.close())
+
+  // 1. Combined hiddenSessions (from: 10) + openTurn (turn/start at 5) still hides seq 6
+  const combSearch = await chatIndex.searchOwnChat('b1', 'COMBINED_OPEN_HIDDEN_SECRET', { askingId: 's-ask' })
+  assert.equal(combSearch.lines.length, 0)
+
+  // 2. Task s-task cannot see closed FG_CLOSED_BEFORE_OPEN in bot.sessionId (s-cur)
+  const taskFgLeak = await chatIndex.searchOwnChat('b1', 'FG_CLOSED_BEFORE_OPEN', { askingId: 's-task' })
+  assert.equal(taskFgLeak.lines.length, 0)
+
+  // 3. Group roomId 'r1' searches/reads/recalls r1.segments.b1 + r1.sessions.b1, never 1v1 b1.sessionId
+  const grpSearchOld = await chatIndex.searchOwnChat('b1', 'GROUP_OLD_PART_FACT', { roomId: 'r1' })
+  assert.equal(grpSearchOld.lines.length, 1)
+  const grpSearch1v1Leak = await chatIndex.searchOwnChat('b1', 'FG_CLOSED_BEFORE_OPEN', { roomId: 'r1' })
+  assert.equal(grpSearch1v1Leak.lines.length, 0)
+  const grpLatest = await chatIndex.latestOwnChat('b1', { roomId: 'r1' })
+  assert.ok(grpLatest.some(l => l.includes('GROUP_CUR_PART_FACT')))
+  assert.equal(grpLatest.some(l => l.includes('FG_CLOSED_BEFORE_OPEN')), false)
+  const grpAround = await chatIndex.aroundOwnChat('b1', 'part 1 #0', undefined, { roomId: 'r1' })
+  assert.equal(grpAround.exact, true)
+  const grpRecall = await chatIndex.recallToolOutput('b1', 'call-grp', { roomId: 'r1' })
+  assert.equal(grpRecall.found, true)
+  assert.match(grpRecall.text, /GROUP_TOOL_OUTPUT/)
+
+  // 4. 250-event backwards pagination indexes 0..249 completely in SQLite
+  const pagFirst = await chatIndex.searchOwnChat('b2', 'PaginatedLine_0_marker')
+  assert.equal(pagFirst.lines.length, 1)
+  const pagLast = await chatIndex.searchOwnChat('b2', 'PaginatedLine_249_marker')
+  assert.equal(pagLast.lines.length, 1)
+  const pagAround0 = await chatIndex.aroundOwnChat('b2', '#0')
+  assert.equal(pagAround0.exact, true)
+})
