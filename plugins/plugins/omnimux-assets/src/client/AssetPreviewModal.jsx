@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from 'dsh-ui-kit'
-import { ChatIcon, CheckIcon, FileIcon, PlusIcon } from './icons.jsx'
+import { ChatIcon, FileIcon, StarIcon } from './icons.jsx'
 import { addMediaToConversation } from './add-to-chat.js'
 import { isOfficialVoicePreviewAsset, voicePreviewCandidateUrls } from './cloud-feed-helpers.js'
 
@@ -418,7 +418,7 @@ export function AssetPreviewModal({ item, t, onClose, onAddToConversation, saved
                 variant="outline"
                 size="sm"
                 className="omnimux-assets-modal-save"
-                leadingIcon={saved ? <CheckIcon size={14} /> : <PlusIcon size={14} />}
+                leadingIcon={<StarIcon size={14} filled={saved} />}
                 aria-pressed={saved ? 'true' : 'false'}
                 disabled={saved || saving}
                 onClick={handleSave}

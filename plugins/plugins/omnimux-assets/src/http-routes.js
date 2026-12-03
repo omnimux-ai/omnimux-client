@@ -436,9 +436,14 @@ export function createAssetsDispatcher(deps) {
     if (problem) return problem
     const body = /** @type {{ id?: string, name?: string, type?: string }} */ (req.body)
     let refusedForPurpose = false
+    const prevRev = typeof library.revision === 'function' ? library.revision() : null
     try {
       const asset = await cloud.saveToLocal(String(body.id ?? ''), { name: body.name, type: body.type })
-      return { status: 200, body: { asset, lrev: library.revision() } }
+      const nextRev = typeof library.revision === 'function' ? library.revision() : null
+      if (asset && onAssetChanged && (prevRev === null || nextRev !== prevRev)) {
+        onAssetChanged('create', asset)
+      }
+      return { status: 200, body: { asset, lrev: nextRev } }
     } catch (error) {
       // 用途拒绝发生在任何暂存动作之前：此时再跑一遍清扫毫无意义，而且会把
       // 别的在途保存当成「崩溃残留」扫掉。

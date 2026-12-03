@@ -562,6 +562,18 @@ export function TagIcon(props) {
   )
 }
 
+/** 收藏星标图标（空心未收藏 / 实心已收藏） @param {{ size?: number, filled?: boolean }} props */
+export function StarIcon({ size = 14, filled = false }) {
+  return (
+    <Icon size={size}>
+      <path
+        d="M12 2.75 14.9 8.6l6.45.95-4.67 4.55 1.1 6.42L12 17.5l-5.78 3.02 1.1-6.42-4.67-4.55 6.45-.95Z"
+        fill={filled ? 'currentColor' : 'none'}
+      />
+    </Icon>
+  )
+}
+
 const ASSET_TYPE_ICONS = {
   character: CharacterIcon,
   scene: SceneIcon,

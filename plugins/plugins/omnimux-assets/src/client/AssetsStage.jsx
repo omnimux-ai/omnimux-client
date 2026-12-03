@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { Button, ConfirmModal, Divider, EmptyState, FilterBar, IconButton, PageHeader, SearchField, Tabs } from 'dsh-ui-kit'
 import { ChatIcon, GridIcon, ListIcon, PlusIcon } from './icons.jsx'
 import { AddAssetDialog, ASSET_TYPE_KEYS } from './AddAssetDialog.jsx'
@@ -283,7 +284,7 @@ export function AssetsSelectionBar(props) {
 }
 
 function AssetsMainView(props) {
-  const { t, feed, emptyProps, onOpenAdd, onPreview, onEditDetail, onBatchReplicate } = props
+  const { t, feed, emptyProps, onOpenAdd, onPreview, onEditDetail, onBatchReplicate, highlightedAssetId = '' } = props
   const {
     detail,
     setDetail,
@@ -351,6 +352,7 @@ function AssetsMainView(props) {
       sortDirection={sortDirection}
       onSortChange={handleSortChange}
       onBrowse={setDetail}
+      highlightedAssetId={highlightedAssetId}
     />
   )
 }
@@ -372,6 +374,7 @@ function AssetsBody(props) {
     onOpenProductConversation,
     onEditDetail,
     onBatchReplicate,
+    highlightedAssetId = '',
     generationsSource,
     generationsType,
     promotedArtifactIds,
@@ -463,6 +466,7 @@ function AssetsBody(props) {
           onPreview={onPreview}
           onEditDetail={onEditDetail}
           onBatchReplicate={onBatchReplicate}
+          highlightedAssetId={highlightedAssetId}
         />
       </div>
     </div>
@@ -547,6 +551,89 @@ function AssetsDialogs(props) {
   )
 }
 
+function CloudSaveToast(props) {
+  const { toast, t, onView, onDismiss, onPause, onResume } = props
+  const hoverRef = useRef(false)
+  const focusRef = useRef(false)
+  useEffect(() => {
+    hoverRef.current = false
+    focusRef.current = false
+  }, [toast?.id])
+  if (!toast) return null
+  const syncPause = () => {
+    if (hoverRef.current || focusRef.current) onPause?.()
+    else onResume?.()
+  }
+  const isError = toast.kind === 'error'
+  const canView = !isError && Boolean(toast.asset?.id)
+  const content = (
+    <div
+      className={`omnimux-assets-save-toast${isError ? ' omnimux-assets-save-toast--error' : ''}`}
+      role={isError ? 'alert' : 'status'}
+      aria-live={isError ? 'assertive' : 'polite'}
+      onMouseEnter={() => {
+        hoverRef.current = true
+        syncPause()
+      }}
+      onMouseLeave={() => {
+        hoverRef.current = false
+        syncPause()
+      }}
+      onFocus={() => {
+        focusRef.current = true
+        syncPause()
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          focusRef.current = false
+          syncPause()
+        }
+      }}
+    >
+      <span className="omnimux-assets-save-toast-icon" aria-hidden="true">
+        {isError ? (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 4 2.8 20h18.4Z" />
+            <path d="M12 10v4" />
+            <path d="M12 17.5h.01" />
+          </svg>
+        ) : (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m5 12 5 5 9-10" />
+          </svg>
+        )}
+      </span>
+      <span className="omnimux-assets-save-toast-text" title={toast.text}>{toast.text}</span>
+      {canView ? (
+        <Button
+          variant="ghost"
+          size="xs"
+          className="omnimux-assets-save-toast-action"
+          onClick={() => onView?.(toast.asset)}
+        >
+          {t('cloud.save.view')}
+        </Button>
+      ) : null}
+      <IconButton
+        variant="ghost"
+        size="xs"
+        className="omnimux-assets-save-toast-close"
+        aria-label={t('cloud.save.closeNotice')}
+        onClick={onDismiss}
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6 6l12 12" />
+          <path d="M18 6 6 18" />
+        </svg>
+      </IconButton>
+    </div>
+  )
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(content, document.body)
+  }
+  return content
+}
+
 /**
  * Creative asset library workbench tab component mounted in dsh-better-sidebar.
  * @param {{
@@ -561,9 +648,20 @@ export function AssetsStage(props) {
   const [previewTarget, setPreviewTarget] = useState(null)
   const [detailModalOpen, setDetailModalOpen] = useState(false)
   const [batchRecipeAsset, setBatchRecipeAsset] = useState(null)
+  const [locateTarget, setLocateTarget] = useState(null)
+  const [highlightedAssetId, setHighlightedAssetId] = useState('')
+  const pendingLocateRef = useRef('')
+  const highlightTimerRef = useRef(null)
+  const feed = useAssetsFeed({ t, open: visible })
   // One save controller for the whole stage: the cloud cards and the preview
-  // modal share it, so a row saved from either one is marked in both.
-  const cloudSave = useCloudSave({ t })
+  // modal share it, so a row saved from either one is marked in both and stays
+  // synced with the local library records.
+  const cloudSave = useCloudSave({
+    t,
+    localAssets: feed.assets,
+    localAssetsReady: typeof feed.revisions?.lrev === 'number',
+    onAssetSaved: feed.upsertAsset,
+  })
   useEffect(() => { injectAssetsStyles() }, [])
   // 打开资产页（默认停在本地 Tab）时提前建连 CDN 并在空闲时预热 5.6 KB 云端清单，
   // 用户切到「公共」Tab 时无需等待冷 TLS 握手与清单往返。
@@ -587,7 +685,6 @@ export function AssetsStage(props) {
     return () => { api.detachStore?.(store) }
   }, [store])
 
-  const feed = useAssetsFeed({ t, open: visible })
   const emptyProps = computeEmptyState(feed.filterType, feed.query, t)
   /**
    * 初始一级 Tab。外部深链（`products_*` 自动跟随、产品选择器「前往产品库管理」）
@@ -641,11 +738,97 @@ export function AssetsStage(props) {
     return () => observer.disconnect()
   }, [])
 
-  // 一级/二级分类切换后，整页滚动位置归零（骨架契约 §二·补，Issue 1977）
+  // 一级/二级分类切换后，整页滚动位置归零（骨架契约 §二·补，Issue 1977）；
+  // 通过顶部收藏提示「查看」定位到本地卡片时不抢滚回顶部。
   useEffect(() => {
+    if (sourceTab === 'local' && pendingLocateRef.current) return
     const stage = stageRootRef.current
     if (stage) stage.scrollTop = 0
   }, [sourceTab, feed.filterType, productKindTab, generationsSource, generationsType])
+
+  useEffect(() => {
+    if (sourceTab !== 'local') {
+      pendingLocateRef.current = ''
+      setLocateTarget(null)
+      setHighlightedAssetId('')
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current)
+        highlightTimerRef.current = null
+      }
+    }
+  }, [sourceTab])
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current)
+        highlightTimerRef.current = null
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (sourceTab !== 'local' || !locateTarget?.assetId) return undefined
+    const targetId = locateTarget.assetId
+    const isVisible = Array.isArray(feed.visible) && feed.visible.some((row) => row?.id === targetId)
+    if (!isVisible) return undefined
+
+    let cancelled = false
+    let rafId = null
+    const runLocate = () => {
+      if (cancelled) return
+      const root = stageRootRef.current
+      if (!root) return
+      const node = Array.from(root.querySelectorAll('[data-asset-id]')).find(
+        (el) => el.getAttribute('data-asset-id') === String(targetId),
+      )
+      if (!node) return
+      const reduceMotion = typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      try {
+        node.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' })
+      } catch (error) {
+        console.warn('[omnimux-assets] smooth scrollIntoView fallback:', error?.message || error)
+        node.scrollIntoView?.()
+      }
+      pendingLocateRef.current = ''
+      setLocateTarget(null)
+      setHighlightedAssetId(targetId)
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current)
+      highlightTimerRef.current = setTimeout(() => {
+        setHighlightedAssetId('')
+        highlightTimerRef.current = null
+      }, 2400)
+    }
+
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(runLocate)
+    } else {
+      runLocate()
+    }
+    return () => {
+      cancelled = true
+      if (rafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId)
+      }
+    }
+  }, [sourceTab, locateTarget, feed.visible])
+
+  const handleViewSavedAsset = useCallback((savedAsset) => {
+    cloudSave.dismissToast?.()
+    setPreviewTarget(null)
+    setDetailModalOpen(false)
+    feed.setDetail?.(null)
+    if (!savedAsset?.id) return
+    feed.upsertAsset?.(savedAsset)
+    feed.setQuery?.('')
+    const targetType = typeof savedAsset.type === 'string' && savedAsset.type !== '' ? savedAsset.type : 'custom'
+    pendingLocateRef.current = savedAsset.id
+    feed.setFilterType?.(targetType)
+    setSourceTab('local')
+    setLocateTarget({ assetId: savedAsset.id, nonce: Date.now() })
+  }, [cloudSave, feed])
 
   // A cloud row has no library record behind it, so opening its preview means
   // translating the catalog row first — and the translation remembers the row
@@ -800,7 +983,6 @@ export function AssetsStage(props) {
       ) : null}
       {sourceTab === 'local' ? <AssetsSelectionBar t={t} feed={feed} /> : null}
       {feed.error !== '' ? <p className="omnimux-assets-error">{feed.error}</p> : null}
-      {cloudSave.notice !== '' ? <p className="omnimux-assets-cloud-notice">{cloudSave.notice}</p> : null}
       </div>
       <AssetsBody
         t={t}
@@ -818,6 +1000,7 @@ export function AssetsStage(props) {
         onOpenProductConversation={handleOpenProductConversation}
         onEditDetail={() => setDetailModalOpen(true)}
         onBatchReplicate={setBatchRecipeAsset}
+        highlightedAssetId={highlightedAssetId}
         generationsSource={generationsSource}
         generationsType={generationsType}
         promotedArtifactIds={promotedArtifactIds}
@@ -852,12 +1035,20 @@ export function AssetsStage(props) {
             item={previewTarget}
             t={t}
             onClose={() => setPreviewTarget(null)}
-            saved={previewCloudId !== '' && cloudSave.savedIds.has(previewCloudId)}
-            saving={previewCloudId !== '' && cloudSave.savingIds.has(previewCloudId)}
+            saved={previewCloudId !== '' && Boolean(cloudSave.savedIds?.has(previewCloudId))}
+            saving={previewCloudId !== '' && Boolean(cloudSave.savingIds?.has(previewCloudId))}
             onSaveToLocal={previewCloudId !== '' && !previewIsOfficialVoice ? savePreviewItem : undefined}
           />
         )
       )}
+      <CloudSaveToast
+        toast={cloudSave.toast}
+        t={t}
+        onView={handleViewSavedAsset}
+        onDismiss={cloudSave.dismissToast}
+        onPause={cloudSave.pauseToast}
+        onResume={cloudSave.resumeToast}
+      />
       {batchRecipeAsset ? (
         <RecipeBatchModal
           asset={batchRecipeAsset}

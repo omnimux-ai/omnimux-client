@@ -38,11 +38,13 @@ function extractRevisionsFromBody(body) {
 }
 
 async function executeStateFetch(options) {
-  const { revisionsRef, force, t, setRevisions, applyFreshState, setError } = options
+  const { revisionsRef, fetchSeqRef, force, t, setRevisions, applyFreshState, setError } = options
   const revs = resolveRevsArgs(revisionsRef.current, force)
+  const seq = fetchSeqRef ? (fetchSeqRef.current += 1) : 0
 
   try {
     const result = await getState(revs.lrev, revs.arev)
+    if (fetchSeqRef && seq !== fetchSeqRef.current) return
     if (!result.ok) {
       setError(messageOf(result, t))
       return
@@ -53,6 +55,7 @@ async function executeStateFetch(options) {
     setRevisions(next)
     applyFreshState(result.body)
   } catch (caught) {
+    if (fetchSeqRef && seq !== fetchSeqRef.current) return
     setError(errText(caught))
   }
 }
@@ -233,18 +236,33 @@ function useFeedData(options) {
   const [busy, setBusy] = useState(false)
   const [revisions, setRevisions] = useState({ lrev: null, arev: null })
   const revisionsRef = useRef(revisions)
+  const fetchSeqRef = useRef(0)
 
   const applyFreshState = useFreshStateApplier({ setAssets, setDetail, setSelectedIds })
 
   const refreshState = useCallback((force = false) => {
-    return executeStateFetch({ revisionsRef, force, t, setRevisions, applyFreshState, setError })
+    return executeStateFetch({ revisionsRef, fetchSeqRef, force, t, setRevisions, applyFreshState, setError })
   }, [applyFreshState, t])
+
+  const upsertAsset = useCallback((asset) => {
+    if (!asset || typeof asset.id !== 'string' || asset.id === '') return
+    // 推进序号使更早发出的并发轮询结果作废，避免旧状态覆盖刚收藏到本地的条目。
+    fetchSeqRef.current += 1
+    setAssets((prev) => {
+      const index = prev.findIndex((row) => row?.id === asset.id)
+      if (index === -1) return [asset, ...prev]
+      const next = [...prev]
+      next[index] = asset
+      return next
+    })
+  }, [])
 
   useFeedPolling(open, refreshState)
 
   return {
     assets,
     setAssets,
+    upsertAsset,
     error,
     setError,
     formError,
