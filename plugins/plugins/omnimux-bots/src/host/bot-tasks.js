@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { truncateUtf8Bytes } from '../vendor/handoff-budget.js'
+import { buildFallbackContext } from '../vendor/context-pack.js'
 import { ACTIVE_TASK_STATUSES, foregroundAddress, pushThreadPart, taskAddress } from '../vendor/threads.js'
-import { BOTS_SOURCE_KIND, deliverPrompt, headOf, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
+import { BOTS_SOURCE_KIND, HANDOFF_ACK, deliverPrompt, headOf, isWakingMessage, readSessionEvidence, textOf } from './delivery.js'
 import { checkDirectoryOverlap, cleanWorkDir, within } from './folders.js'
 import { canonicalDir } from './scheduler.js'
 import { provisionSession } from './sessions.js'
@@ -24,24 +24,48 @@ function oneLine(text, limit = TITLE_MAX) {
   return headOf(String(text ?? '').trim().replace(/\s+/g, ' '), limit)
 }
 
-export function summarizeRecentSessionContext(events, { maxTurns = 10, maxChars = FALLBACK_SUMMARY_MAX_CHARS } = {}) {
+function toBlockArrayContent(raw) {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw === 'string' && raw !== '') return [{ type: 'text', text: raw }]
+  return []
+}
+
+export function summarizeRecentSessionContext(events, { maxTurns = 10, maxChars = FALLBACK_SUMMARY_MAX_CHARS, label = 'your own chat' } = {}) {
   if (!Array.isArray(events) || events.length === 0) return ''
-  const entries = []
-  for (const event of events) {
-    if (!event || typeof event !== 'object') continue
-    if (event.type === 'user/message') {
-      const txt = textOf(event.data?.content).trim()
-      if (txt) entries.push(`User: ${headOf(txt, 500)}`)
-    } else if (event.type === 'assistant/message') {
-      const txt = textOf(event.data?.message?.content ?? event.data?.content).trim()
-      if (txt) entries.push(`Assistant: ${headOf(txt, 800)}`)
-    }
-  }
-  if (entries.length === 0) return ''
-  const recent = entries.slice(-maxTurns)
-  const joined = recent.join('\n')
-  const clipped = truncateUtf8Bytes(joined, maxChars)
-  return `\n\nRecent conversation context:\n${clipped}`
+  const normalized = events
+    .filter(event => event && typeof event === 'object')
+    .map((event) => {
+      if (event.type === 'user/message') {
+        const blocks = toBlockArrayContent(event.data?.message?.content ?? event.data?.content)
+        return {
+          ...event,
+          data: {
+            ...(event.data ?? {}),
+            content: blocks,
+            ...(event.data?.message ? { message: { ...event.data.message, content: blocks } } : {}),
+          },
+        }
+      }
+      if (event.type === 'assistant/message') {
+        const blocks = toBlockArrayContent(event.data?.message?.content ?? event.data?.content)
+        return {
+          ...event,
+          data: {
+            ...(event.data ?? {}),
+            message: { ...(event.data?.message ?? {}), content: blocks },
+          },
+        }
+      }
+      return event
+    })
+  return buildFallbackContext({
+    events: normalized,
+    label,
+    maxChars,
+    maxItems: maxTurns,
+    sourceKind: BOTS_SOURCE_KIND,
+    handoffAck: HANDOFF_ACK,
+  })
 }
 
 export function extractLastReply(events) {
@@ -1818,6 +1842,7 @@ export function createBotTasksService(ctx, {
     tasksView,
     readTaskReportContent,
     taskBySession,
+    runningJobs,
     isTaskSession: sid => buildTaskOwnersMap().has(sid),
     close,
   }

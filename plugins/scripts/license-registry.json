@@ -41,7 +41,17 @@
             "src/vendor/mentions.js",
             "src/vendor/room-message.js",
             "src/vendor/group-replies.js",
-            "src/vendor/goals-reducer.js"
+            "src/vendor/goals-reducer.js",
+            "src/vendor/memory-entries.js",
+            "src/vendor/memory-search.js",
+            "src/vendor/memory-pending.js",
+            "src/vendor/steward.js",
+            "src/vendor/context-pack.js",
+            "src/vendor/context-messages.js",
+            "src/vendor/secret-mask.js",
+            "src/vendor/quoted-text-fence.js",
+            "src/vendor/memory-copy.js",
+            "src/vendor/memory-tidy-planner.js"
           ]
         }
       ]

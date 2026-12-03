@@ -93,7 +93,18 @@ describe('02 First BYOK streaming chat and persistence across restart (Golden E2
         undefined,
         { timeout: 10_000 },
       )
+      const byokPutPromise = session1.page.waitForResponse(
+        res => res.url().includes('/omnimux/byok/config') && res.request().method() === 'PUT',
+        { timeout: 25_000 },
+      )
+      const runtimeModePromise = session1.page.waitForResponse(
+        res => res.url().includes('/omnimux/runtime/mode') && res.request().method() === 'PUT',
+        { timeout: 25_000 },
+      )
       await continueBtn.click()
+      const [byokPutRes, runtimeModeRes] = await Promise.all([byokPutPromise, runtimeModePromise])
+      expect(byokPutRes.status()).toBe(200)
+      expect(runtimeModeRes.status()).toBe(200)
 
       await session1.page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 25_000 })
       await nativeSetup.waitFor({ state: 'hidden', timeout: 10_000 })

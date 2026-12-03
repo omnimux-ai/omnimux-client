@@ -871,9 +871,9 @@ export async function runBotsM3ParityFlow(
     'Goal pill updated live; Tasks, Todos, Settings, and Memory tabs reflect live tool and UI mutations',
   )
 
-  // Memory tab placeholder check
+  // Memory tab check (M4 replaced M3 placeholder with real MemoryPanel)
   await drawer.locator('[role="tab"]', { hasText: /^(?:群记忆|Memory)/u }).click()
-  await drawer.locator('.omx-bot-tab-panel', { hasText: /(?:群聊记忆|Group memory)/u }).waitFor({ state: 'visible', timeout: 10_000 })
+  await drawer.locator('.omx-bot-tab-panel .omx-mem-panel').first().waitFor({ state: 'visible', timeout: 10_000 })
 
   // Complete task and goal so room settles cleanly
   await sendGroupMessage(session.page, '@策划编辑 M3_COORD_FINISH')
@@ -906,7 +906,10 @@ export async function runBotsM3ParityFlow(
   )
   const delGuardOut = getToolResultsAfterLastUser(delTurn2)
   assert.ok(delGuardOut.includes('"confirmation-required"'), `Expected confirmation-required for confirm:false, got: ${delGuardOut}`)
-  assert.ok(delGuardOut.includes('"scope":"private"') && delGuardOut.includes('M3_POST_SENT_ACK'), 'read_own_chat private fallback must return Main Bot history')
+  assert.ok(
+    (delGuardOut.includes('"scope":"private"') || delGuardOut.includes('Your own chat')) && delGuardOut.includes('M3_POST_SENT_ACK'),
+    `read_own_chat private fallback must return Main Bot history, got: ${delGuardOut}`,
+  )
   assert.ok(delGuardOut.includes('"scope":"group"') && delGuardOut.includes('M3_ZERO_ECHO_BODY'), 'read_own_chat group scope must return group transcript')
 
   await waitForResponseText(session.page, 'M3_DELETE_AND_READ_OK', 25_000)

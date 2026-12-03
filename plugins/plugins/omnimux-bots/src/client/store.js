@@ -1,4 +1,4 @@
-import { BOTS_APPROVAL, BOTS_CHANGED, BOTS_ROOM_EVENT, BOTS_ROUTE } from '../protocol.js'
+import { BOTS_APPROVAL, BOTS_CHANGED, BOTS_MEMORY_CHANGED, BOTS_ROOM_EVENT, BOTS_ROUTE } from '../protocol.js'
 
 const empty = Object.freeze([])
 const emptyObject = Object.freeze({})
@@ -43,6 +43,7 @@ function withSessionStorage(readStorage, action) {
 export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStorage = () => globalThis.sessionStorage }) {
   const listeners = new Set()
   const roomEventListeners = new Set()
+  const memoryEventListeners = new Set()
   const pending = new Map()
   const inFlightCatalogs = new Map()
   const liveSpeakersByRoom = new Map()
@@ -264,9 +265,42 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     for (const listener of roomEventListeners) listener(ev)
   }
 
+  function handleMemoryEvent(raw) {
+    const ev = raw?.payload ?? raw
+    if (ev?.refresh === true || ev?.prefsChanged === true || ev?.op === 'config') {
+      void refresh()
+    }
+    for (const listener of memoryEventListeners) listener(ev)
+  }
+
+  function memoryQuery({ botId, roomId, ...extra } = {}) {
+    const params = new URLSearchParams()
+    if (typeof roomId === 'string' && roomId !== '') params.set('roomId', roomId)
+    else if (typeof botId === 'string' && botId !== '') params.set('botId', botId)
+    for (const [key, value] of Object.entries(extra)) {
+      if (value === undefined || value === null || value === '' || value === false) continue
+      params.set(key, value === true ? '1' : String(value))
+    }
+    const qs = params.toString()
+    return qs ? `?${qs}` : ''
+  }
+
+  function memoryTargetBody({ botId, roomId, ...rest } = {}) {
+    return {
+      ...(typeof roomId === 'string' && roomId !== '' ? { roomId } : { botId }),
+      ...rest,
+    }
+  }
+
+  async function postMemory(subpath, body) {
+    const { result } = await request(lifetime.signal, body ?? {}, `${route}/${subpath}`, undefined, 'POST')
+    return result
+  }
+
   const unsubscribeChanges = events.subscribe(BOTS_CHANGED, refresh)
   const unsubscribeApprovals = events.subscribe(BOTS_APPROVAL, refresh)
   const unsubscribeRoomEvents = events.subscribe(BOTS_ROOM_EVENT, handleRoomEvent)
+  const unsubscribeMemoryEvents = events.subscribe(BOTS_MEMORY_CHANGED, handleMemoryEvent)
   const unsubscribeReconnect = events.subscribe('omnimux:connected', refresh)
   void refresh()
 
@@ -278,6 +312,10 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     subscribeRoomEvents(listener) {
       roomEventListeners.add(listener)
       return () => roomEventListeners.delete(listener)
+    },
+    subscribeMemoryEvents(listener) {
+      memoryEventListeners.add(listener)
+      return () => memoryEventListeners.delete(listener)
     },
     getSnapshot: () => snapshot,
     getActiveRoomId: () => activeRoomId,
@@ -381,6 +419,93 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     resolveApproval(approvalId, decision) {
       return postSubroute(`approvals/${encodeURIComponent(approvalId)}/resolve`, { decision })
     },
+    async readMemoryView({ botId, roomId, summarize = false, regenerate = false } = {}) {
+      const qs = memoryQuery({ botId, roomId, summarize, regenerate })
+      const { result } = await request(lifetime.signal, undefined, `${route}/memory${qs}`)
+      return result
+    },
+    async readMemoryHistory({ botId, roomId, before } = {}) {
+      const qs = memoryQuery({ botId, roomId, before })
+      const { result } = await request(lifetime.signal, undefined, `${route}/memory/history${qs}`)
+      return result
+    },
+    askMemory({ botId, roomId, text } = {}) {
+      return postMemory('memory/ask', memoryTargetBody({ botId, roomId, text }))
+    },
+    addMemory({ botId, roomId, scope, topic, text } = {}) {
+      return postMemory('memory/add', memoryTargetBody({
+        botId,
+        roomId,
+        ...(scope !== undefined && scope !== '' ? { scope } : {}),
+        ...(topic !== undefined && topic !== '' ? { topic } : {}),
+        text,
+      }))
+    },
+    editMemory({ botId, roomId, scope, topic, text, next } = {}) {
+      return postMemory('memory/edit', memoryTargetBody({
+        botId,
+        roomId,
+        ...(scope !== undefined && scope !== '' ? { scope } : {}),
+        ...(topic !== undefined && topic !== null && topic !== '' ? { topic } : {}),
+        text,
+        next,
+      }))
+    },
+    forgetMemory({ botId, roomId, scope, topic, text } = {}) {
+      return postMemory('memory/forget', memoryTargetBody({
+        botId,
+        roomId,
+        ...(scope !== undefined && scope !== '' ? { scope } : {}),
+        ...(topic !== undefined && topic !== null && topic !== '' ? { topic } : {}),
+        text,
+      }))
+    },
+    pinMemory({ botId, roomId, scope, topic, text, pin } = {}) {
+      return postMemory('memory/pin', memoryTargetBody({
+        botId,
+        roomId,
+        ...(scope !== undefined && scope !== '' ? { scope } : {}),
+        ...(topic !== undefined && topic !== null && topic !== '' ? { topic } : {}),
+        text,
+        pin: Boolean(pin),
+      }))
+    },
+    layerMemory({ botId, roomId, topic, text, always } = {}) {
+      return postMemory('memory/layer', memoryTargetBody({
+        botId,
+        roomId,
+        ...(topic !== undefined && topic !== null && topic !== '' ? { topic } : {}),
+        text,
+        always: Boolean(always),
+      }))
+    },
+    moveMemory({ botId, roomId, scope, topic, text, to } = {}) {
+      return postMemory('memory/move', memoryTargetBody({
+        botId,
+        roomId,
+        ...(scope !== undefined && scope !== '' ? { scope } : {}),
+        ...(topic !== undefined && topic !== null && topic !== '' ? { topic } : {}),
+        text,
+        to,
+      }))
+    },
+    restoreMemory({ botId, roomId, id } = {}) {
+      return postMemory('memory/restore', memoryTargetBody({ botId, roomId, id }))
+    },
+    undoTidyMemory({ botId, roomId, scope, batch } = {}) {
+      const resolvedScope = (typeof scope === 'string' && scope !== '') ? scope : (roomId ? 'group' : 'own')
+      return postMemory('memory/tidy-undo', memoryTargetBody({ botId, roomId, scope: resolvedScope, batch }))
+    },
+    tidyMemory({ botId, roomId, scope } = {}) {
+      return postMemory('memory/tidy', memoryTargetBody({
+        botId,
+        roomId,
+        ...(scope !== undefined && scope !== '' ? { scope } : {}),
+      }))
+    },
+    setMemoryConfig(patch = {}) {
+      return mutateSubroute('memory/config', patch ?? {}, 'POST')
+    },
     async run(input) {
       // Store only the input fingerprint and request ID in this browser tab.
       const encoder = new TextEncoder()
@@ -417,8 +542,10 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       unsubscribeChanges()
       unsubscribeApprovals()
       unsubscribeRoomEvents()
+      unsubscribeMemoryEvents()
       unsubscribeReconnect()
       roomEventListeners.clear()
+      memoryEventListeners.clear()
       listeners.clear()
     },
   }

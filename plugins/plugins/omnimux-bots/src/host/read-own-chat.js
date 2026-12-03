@@ -13,7 +13,7 @@ function normalizeEvents(events = []) {
     const type = event.type ?? event.kind
     if (type !== 'user/message' && type !== 'assistant/message' && type !== 'message') continue
     const role = type === 'user/message' ? 'user' : (type === 'assistant/message' ? 'assistant' : (event.role ?? 'assistant'))
-    const rawContent = event.data?.message?.content ?? event.data?.message ?? event.content ?? event.text
+    const rawContent = event.data?.message?.content ?? event.data?.message ?? event.data?.content ?? event.content ?? event.text
     const text = textOf(rawContent).trim()
     if (!text) continue
     idx += 1
@@ -53,6 +53,8 @@ export function createReadOwnChatService(ctx, {
   botOf,
   isMain,
   getGroups,
+  getChatIndex,
+  getParts,
   ledger,
 } = {}) {
   const resolveCaller = (agent) => {
@@ -118,8 +120,13 @@ export function createReadOwnChatService(ctx, {
       }
     }
 
-    if (Number.isInteger(args.around)) {
-      const center = rows.findIndex(r => r.seq === args.around)
+    const aroundSeq = Number.isInteger(args.around)
+      ? args.around
+      : (typeof args.around === 'string' && /^#?(\d+)$/.test(args.around.trim())
+          ? Number(args.around.trim().replace(/^#/, ''))
+          : undefined)
+    if (aroundSeq !== undefined) {
+      const center = rows.findIndex(r => r.seq === aroundSeq)
       if (center === -1) {
         return { ok: true, botId: bot.id, source, total: rows.length, rows: [] }
       }
@@ -150,38 +157,167 @@ export function createReadOwnChatService(ctx, {
 
   const readOwnChatTool = defineTool({
     name: 'omnimux_bot_read_own_chat',
-    description: 'Search or inspect your own private 1v1 conversation history or a joined group transcript across turns.',
+    description: 'Search your own 1v1 chat or joined group parts across segments, open a [part N #seq] anchor, read a part closing handoff note, or recall a tool call_id output.',
     parameters: {
-      query: { type: 'string', description: 'Optional keyword search across messages.' },
-      around: { type: 'integer', description: 'Optional sequence number to center results around.' },
-      part: { type: 'string', description: 'Optional section or conversation part tag.' },
-      call_id: { type: 'string', description: 'Filter messages associated with a specific call ID.' },
-      offset: { type: 'integer', description: 'Number of recent entries to skip backwards.' },
-      group: { type: 'string', description: 'Optional joined group ID or name to inspect instead of 1v1 chat.' },
+      query: { type: 'string', description: 'Optional keywords separated by spaces to search across all parts.' },
+      around: { type: 'string', description: 'Optional anchor such as "part 2 #1234" or "#1234" to inspect surrounding messages in full.' },
+      part: { type: 'integer', description: 'Optional 1-based part number to read its closing handoff note.' },
+      call_id: { type: 'string', description: 'Recall the full saved output of an earlier tool call by call_id.' },
+      offset: { type: 'integer', description: 'Optional character offset when paginating a long tool output via call_id.' },
+      group: { type: 'string', description: 'Optional group id or name to inspect instead of 1v1 chat.' },
     },
     output: {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
     },
-    async execute(args, context) {
-      const caller = resolveCaller(context?.agent)
+    async execute(args = {}, exec) {
+      const caller = resolveCaller(exec?.agent)
       if (!caller) {
         throw new BotError('forbidden', 'omnimux_bot_read_own_chat can only run from a Bot session.')
       }
       const bot = caller.bot
+      const groups = getGroups?.()
+      const chatIndex = getChatIndex?.()
+      const partsSvc = getParts?.()
 
-      if (typeof args?.group === 'string' && args.group.trim()) {
-        const groups = getGroups?.()
-        const room = groups?.pickRoom?.(args.group)
+      const query = String(args.query ?? '').trim().slice(0, 80)
+      const aroundRaw = args.around !== undefined && args.around !== null ? String(args.around).trim().slice(0, 40) : ''
+      const around = /^\d+$/.test(aroundRaw) ? `#${aroundRaw}` : aroundRaw
+      const callId = String(args.call_id ?? '').trim().slice(0, 120)
+      const partNumber = Number.isInteger(args.part)
+        ? args.part
+        : (typeof args.part === 'string' && /^\d+$/.test(args.part.trim()) ? Number(args.part.trim()) : undefined)
+      const groupRef = args.group !== undefined && args.group !== null ? String(args.group).trim() : ''
+
+      let targetRoom
+      if (groupRef !== '') {
+        const room = groups?.pickRoom?.(groupRef)
         if (!room) {
-          throw new BotError('not-found', `Group "${args.group}" does not exist.`)
+          throw new BotError('not-found', `Group "${groupRef}" does not exist.`)
         }
         if (!isMain?.(bot.id) && !room.members?.includes(bot.id)) {
           throw new BotError('forbidden', `Bot "${bot.name}" is not a member of group "${room.name}".`)
         }
-        const history = groups.readRoomHistory(room.id, {
-          seq: Number.isInteger(args.around) ? args.around : undefined,
-          query: args.query,
+        targetRoom = room
+      }
+
+      const targetRoomId = targetRoom?.id
+      const callerRoom = caller.owner?.groupMember ? caller.owner.room : undefined
+
+      if (callerRoom !== undefined && targetRoomId !== callerRoom.id) {
+        const lookupText = callId !== '' ? `call ${callId}`
+          : query !== '' ? query
+            : around !== '' ? `around ${around}`
+              : partNumber !== undefined ? `part ${partNumber}` : ''
+        try {
+          groups?.appendRoomRow?.(callerRoom, {
+            from: bot.id,
+            fromName: bot.name,
+            who: bot.name,
+            botId: bot.id,
+            kind: 'lookup',
+            text: lookupText,
+            route: { kind: 'visible' },
+          })
+        } catch { /* non-fatal room lookup log */ }
+      }
+
+      if (targetRoom !== undefined && !targetRoom.members?.includes(bot.id)) {
+        // Main Bot reading a group it is not a member of falls back to room history.
+        const history = groups.readRoomHistory(targetRoom.id, {
+          seq: /^\d+$/.test(aroundRaw) ? Number(aroundRaw) : undefined,
+          query: query || undefined,
+          limit: MAX_ITEMS,
+        })
+        return JSON.stringify({ ok: true, scope: 'group', ...history })
+      }
+
+      const scopeLabel = targetRoom !== undefined ? `Your parts in group "${targetRoom.name}"` : 'Your own chat'
+      const isTaskCaller = Boolean(caller.owner?.task)
+      const askingSession = targetRoomId !== undefined
+        ? (callerRoom?.id === targetRoomId ? caller.sessionId : undefined)
+        : caller.sessionId
+      const parts = targetRoomId !== undefined
+        ? (partsSvc?.partsOf?.(bot.id, targetRoomId) ?? [])
+        : (partsSvc?.partsOfThread?.(bot.id, askingSession) ?? [])
+      const partsNote = parts.length > 1 && chatIndex
+        ? `\n\n${scopeLabel} has ${parts.length} parts: ${chatIndex.partIndex(parts)}. Call omnimux_bot_read_own_chat with part N for the note that closed an earlier part, or with words to search all parts.`
+        : ''
+
+      if (chatIndex) {
+        if (callId !== '') {
+          const offset = Number.isInteger(args.offset) && args.offset > 0 ? args.offset : 0
+          const recalled = await chatIndex.recallToolOutput(bot.id, callId, {
+            askingId: askingSession,
+            roomId: targetRoomId,
+            around,
+            offset,
+          })
+          if (!recalled?.found) {
+            return `No saved tool output with call_id "${callId}" was found in ${scopeLabel.toLowerCase()}.${partsNote}`
+          }
+          const status = recalled.ok ? 'ok' : 'error'
+          return `Tool output [${parts.length > 1 ? `part ${recalled.partNumber} ` : ''}#${recalled.seq} | ${chatIndex.clock(recalled.time)}] ${recalled.name} (${recalled.callId}, ${status}):\n${recalled.text}${partsNote}`
+        }
+
+        if (query === '' && around !== '') {
+          const found = await chatIndex.aroundOwnChat(bot.id, around, askingSession, { roomId: targetRoomId })
+          if (found.error) return `${found.error}${partsNote}`
+          if (found.lines.length === 0) return `Nothing was said around ${around}.${partsNote}`
+          const heading = found.exact ? `around ${around}` : `with no message at ${around}; the nearest ones`
+          return `${scopeLabel} ${heading} (oldest first):\n${found.lines.join('\n')}${partsNote}`
+        }
+
+        if (query === '' && partNumber !== undefined) {
+          const part = parts[partNumber - 1]
+          if (!part) return `${scopeLabel} has no part ${partNumber}.${partsNote}`
+          if (part.endedAt === undefined) {
+            return part.sessionId === caller.sessionId
+              ? `Part ${partNumber} is the current one; it is in your context.${partsNote}`
+              : `Part ${partNumber} is still open and has no closing handoff note yet. Search it with query, or omit query for its latest messages.${partsNote}`
+          }
+          const note = partsSvc?.noteText?.(part) ?? part.note
+          if (note === undefined && Number.isInteger(part.throughSeq)) {
+            return `Part ${partNumber} of ${scopeLabel.toLowerCase()} (${chatIndex.clock(part.startedAt)} - ${chatIndex.clock(part.endedAt)}) has no closing handoff note. Search it with query, or omit query for its latest messages.${partsNote}`
+          }
+          return `Part ${partNumber} of ${scopeLabel.toLowerCase()} (${chatIndex.clock(part.startedAt)} - ${chatIndex.clock(part.endedAt)}). The handoff note that closed it:\n${note ?? '(none: the part ended on a context overflow)'}${partsNote}`
+        }
+
+        if (targetRoom === undefined) {
+          if (query === '') {
+            const lines = await chatIndex.latestOwnChat(bot.id, { askingId: askingSession })
+            if (lines.length > 0 || isTaskCaller || chatIndex.hasIndexedSession(askingSession ?? bot.sessionId)) {
+              return lines.length === 0 ? `${scopeLabel} is empty.${partsNote}` : `${scopeLabel} (oldest first):\n${lines.join('\n')}${partsNote}`
+            }
+          } else {
+            const { lines, every } = await chatIndex.searchOwnChat(bot.id, query, { askingId: askingSession })
+            if (lines.length > 0 || isTaskCaller || chatIndex.hasIndexedSession(askingSession ?? bot.sessionId)) {
+              if (lines.length === 0) return `Nothing in ${scopeLabel.toLowerCase()} mentions "${query}".${partsNote}`
+              const heading = every ? `messages mentioning "${query}"` : `no message has all of "${query}"; messages with the most of these words`
+              return `${scopeLabel}, ${heading} (oldest first):\n${lines.join('\n')}${partsNote}`
+            }
+          }
+        } else {
+          if (query === '') {
+            const lines = await chatIndex.latestOwnChat(bot.id, { askingId: askingSession, roomId: targetRoomId })
+            if (lines.length > 0 || isTaskCaller || chatIndex.hasIndexedSession(askingSession ?? targetRoom.sessions?.[bot.id])) {
+              return lines.length === 0 ? `${scopeLabel} is empty.${partsNote}` : `${scopeLabel} (oldest first):\n${lines.join('\n')}${partsNote}`
+            }
+          } else {
+            const { lines, every } = await chatIndex.searchOwnChat(bot.id, query, { askingId: askingSession, roomId: targetRoomId })
+            if (lines.length > 0 || isTaskCaller || chatIndex.hasIndexedSession(askingSession ?? targetRoom.sessions?.[bot.id])) {
+              if (lines.length === 0) return `Nothing in ${scopeLabel.toLowerCase()} mentions "${query}".${partsNote}`
+              const heading = every ? `messages mentioning "${query}"` : `no message has all of "${query}"; messages with the most of these words`
+              return `${scopeLabel}, ${heading} (oldest first):\n${lines.join('\n')}${partsNote}`
+            }
+          }
+        }
+      }
+
+      if (targetRoom !== undefined) {
+        const history = groups.readRoomHistory(targetRoom.id, {
+          seq: /^\d+$/.test(aroundRaw) ? Number(aroundRaw) : undefined,
+          query: query || undefined,
           limit: MAX_ITEMS,
         })
         return JSON.stringify({ ok: true, scope: 'group', ...history })

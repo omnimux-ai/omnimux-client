@@ -42,6 +42,7 @@ export function NativeRuntimeSetup({
   const [notice, setNotice] = useState('')
   const [dismissed, setDismissed] = useState(false)
   const [completed, setCompleted] = useState(false)
+  const [completing, setCompleting] = useState(false)
   const finishing = useRef(false)
   const signInButton = useRef(null)
   const restoreSignInFocus = useRef(false)
@@ -62,6 +63,7 @@ export function NativeRuntimeSetup({
   const finish = useCallback(async (nextMode) => {
     if (finishing.current) return
     finishing.current = true
+    setCompleting(true)
     setBusy(true)
     setError('')
     try {
@@ -77,6 +79,7 @@ export function NativeRuntimeSetup({
       setCompleted(true)
     } catch (caught) {
       finishing.current = false
+      setCompleting(false)
       setBusy(false)
       setError(caught instanceof Error ? caught.message : t('runtime.error'))
     }
@@ -111,8 +114,9 @@ export function NativeRuntimeSetup({
     }).catch(loginFailed)
   }
 
-  if (dismissed || completed || (ready && hasAnyChannelChoice(value, snapshot.user))) return null
+  if (dismissed || completed || (!busy && !completing && ready && hasAnyChannelChoice(value, snapshot.user))) return null
 
+  const activeBusy = busy || completing
   const official = !ready || mode === 'official'
   const loggedIn = auth.phase === 'ready'
   const select = (next) => {
@@ -120,7 +124,7 @@ export function NativeRuntimeSetup({
     setError('')
     setNotice('')
   }
-  const skip = () => { if (!busy) setDismissed(true) }
+  const skip = () => { if (!activeBusy) setDismissed(true) }
   const back = official ? undefined : () => select('official')
 
   return renderSurface(
@@ -137,15 +141,15 @@ export function NativeRuntimeSetup({
               ref={signInButton}
               variant="primary"
               className="omnimux-native-runtime-signin"
-              disabled={busy || auth.phase === 'checking'}
+              disabled={activeBusy || auth.phase === 'checking'}
               onClick={loggedIn ? completeOfficial : loginOfficial}
             >
               {loggedIn ? t('runtime.officialContinueLogged') : t('runtime.officialCta')}
             </Button>
           </div>
           {ready && <div className="omnimux-native-runtime-alternatives" role="group" aria-label={t('runtime.title')}>
-            <Button variant="outline" disabled={busy} onClick={() => select('agent')}>{t('runtime.agent')}</Button>
-            <Button variant="outline" disabled={busy} onClick={() => select('key')}>{t('runtime.key')}</Button>
+            <Button variant="outline" disabled={activeBusy} onClick={() => select('agent')}>{t('runtime.agent')}</Button>
+            <Button variant="outline" disabled={activeBusy} onClick={() => select('key')}>{t('runtime.key')}</Button>
           </div>}
         </div>}
 
@@ -155,7 +159,7 @@ export function NativeRuntimeSetup({
               t={t}
               scope={scope}
               value={value}
-              busy={busy}
+              busy={activeBusy}
               setBusy={setBusy}
               error={error}
               setError={setError}
@@ -173,7 +177,7 @@ export function NativeRuntimeSetup({
           <section>
             <TextKeyPanel
               t={t}
-              busy={busy}
+              busy={activeBusy}
               setBusy={setBusy}
               setError={setError}
               notice={notice}
@@ -187,14 +191,14 @@ export function NativeRuntimeSetup({
         {error ? <p className="omnimux-native-runtime-error" role="alert">{error}</p> : null}
 
         {typeof renderNavigation === 'function'
-          ? renderNavigation({ busy, onBack: back, onSkip: skip })
+          ? renderNavigation({ busy: activeBusy, onBack: back, onSkip: skip })
           : (
             <footer className="omnimux-native-runtime-footer">
-              {back && <Button variant="ghost" disabled={busy} onClick={back}>{t('runtime.back')}</Button>}
+              {back && <Button variant="ghost" disabled={activeBusy} onClick={back}>{t('runtime.back')}</Button>}
               <Button
                 variant="ghost"
                 className="omnimux-native-runtime-skip"
-                disabled={busy}
+                disabled={activeBusy}
                 onClick={skip}
               >
                 {t('runtime.skip')}

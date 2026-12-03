@@ -118,8 +118,8 @@ describe('05 Bots M2 parity (Golden E2E)', () => {
       expect(outcome.storyboardId).toMatch(/^bot-/u)
       expect(gateway.getUnexpectedRequests()).toEqual([])
 
-      failed = false
       await currentSession.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
+      failed = false
     } catch (error) {
       if (failed) {
         const artifactDir = await currentSession.captureFailureArtifacts('05-bots-m2-parity')

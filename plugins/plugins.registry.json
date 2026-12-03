@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-03T07:53:38.498Z",
+  "updatedAt": "2026-12-03T10:51:32.745Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 165,
+      "totalTools": 169,
       "totalSeams": 15
     }
   },
@@ -145,13 +145,11 @@
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
-      "description": "统计使用数据，提供社媒发布效果与互动趋势看板。",
+      "description": "无界面使用统计与遥测插件；社媒效果分析已合并入社媒运营（omnimux-social）。",
       "tags": [
         "analytics",
         "telemetry",
         "umami",
-        "dashboard",
-        "social",
         "tracking",
         "metrics"
       ],
@@ -176,16 +174,7 @@
         "seamsConsumed": [
           "omnimuxAnalytics"
         ],
-        "slots": [
-          {
-            "target": "sidebar.extra",
-            "componentPath": "src/client/sidebar-entry.js"
-          },
-          {
-            "target": "betterSidebar.registerTab",
-            "componentPath": "src/client/AnalyticsStage.jsx"
-          }
-        ],
+        "slots": [],
         "storageDomains": []
       },
       "dependencies": {
@@ -458,6 +447,27 @@
             "summary": "查看或推进群聊分阶段目标生命周期（起草、启动、修订、指派、验收、返工与完成等）",
             "category": "bot",
             "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_remember",
+            "summary": "在自有、群聊或团队长期记忆中新增或替换一条简洁事实条目，支持主题归档、有效期与置顶",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_forget",
+            "summary": "从自有、群聊或团队长期记忆中移除已过期或错误的条目（变更日志自动留底）",
+            "category": "bot",
+            "isWriteOperation": true,
+            "requiresAuth": true
+          },
+          {
+            "name": "omnimux_bot_recall",
+            "summary": "按关键词检索长期记忆、读取指定主题文件或列出当前可见记忆范围与主题索引",
+            "category": "bot",
+            "isWriteOperation": false,
             "requiresAuth": true
           }
         ],
@@ -1574,7 +1584,7 @@
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
-      "description": "统一管理多平台社媒账号矩阵、一致性预检、代理网络、指纹容器与加密团队协同。",
+      "description": "统一管理多平台社媒账号矩阵、内容发布、本地浏览器采集数据分析、一致性预检、代理网络、指纹容器与加密团队协同。",
       "tags": [
         "social",
         "accounts",
@@ -1650,6 +1660,13 @@
             "category": "risk",
             "isWriteOperation": true,
             "requiresAuth": false
+          },
+          {
+            "name": "social_analytics",
+            "summary": "按本地采集数据查询 10 平台数据分析看板/作品/日快照，或在隔离浏览器账号内采集最新作品与粉丝指标（零外部 API）",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": false
           }
         ],
         "mcpServers": [
@@ -1664,7 +1681,7 @@
         "seamsProvided": [
           {
             "name": "omnimuxSocial",
-            "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish()"
+            "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics()"
           }
         ],
         "seamsConsumed": [],

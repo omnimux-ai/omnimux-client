@@ -140,7 +140,18 @@ const input = z.discriminatedUnion('action', [
 ])
 
 const workRefId = z.string().min(1).max(200).regex(/^[a-zA-Z0-9_.:-]+$/u)
-const segment = z.strictObject({ sessionId: id, endedAt: z.number().int().nonnegative() })
+const segment = z.strictObject({
+  sessionId: id,
+  endedAt: z.number().int().nonnegative(),
+  note: z.string().max(32_000).optional(),
+  noteFrom: z.number().int().positive().optional(),
+  throughSeq: z.number().int().nonnegative().optional(),
+  fallback: z.string().max(64).optional(),
+  reason: z.string().max(400).optional(),
+  summaryMissing: z.boolean().optional(),
+  hasNote: z.boolean().optional(),
+  tokens: z.number().int().nonnegative().optional(),
+})
 const task = z.strictObject({
   id,
   title: label,
@@ -165,6 +176,9 @@ const task = z.strictObject({
   fromPart: id.optional(),
   from: id.optional(),
   workDir: z.string().min(1).nullable().optional(),
+  startSeq: z.number().int().nonnegative().optional(),
+  forkedPrefixSessionId: id.optional(),
+  cacheAffinityId: z.string().max(200).optional(),
 })
 const bot = z.strictObject({
   id,
@@ -264,6 +278,13 @@ const state = z.strictObject({
   approvalPolicies: z.record(z.string(), z.string()).optional(),
   completedMoveOps: z.record(z.string(), z.unknown()).optional(),
   pendingHandoffInputs: z.array(z.unknown()).optional(),
+  contextParts: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  switching: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  hiddenSessions: z.record(z.string(), z.strictObject({ session: id, from: z.number().int().nonnegative() })).optional(),
+  questions: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  views: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  retiredParts: z.array(z.record(z.string(), z.unknown())).optional(),
+  exchangeTurns: z.record(z.string(), z.array(z.unknown())).optional(),
 })
 
 export const INITIAL_STATE = {

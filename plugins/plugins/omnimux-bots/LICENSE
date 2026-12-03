@@ -37,6 +37,56 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: 2a56a508ae729a05997288cda62f48a172f02e2d54e631bfb4e4d8642ef787b9
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
+src/vendor/memory-entries.js is the unmodified DS Bot v0.4.3 implementation of Agent Memory Repo Markdown parsing, entry formatting, secret/key filtering, 14-day re-add similarity guard, CJK/English tokenization, and memory review helpers.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/memory-entries.js
+SHA-256: ecf4f017c669a556eca7665907e3faddf704eb99f4aff829444c6ea274da7831
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/memory-search.js is the unmodified DS Bot v0.4.3 implementation of in-memory BM25 ranking and thresholded auto-recall selection over memory entries.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/memory-search.js
+SHA-256: f4e7dca1c96e9ad175f290034dd8a091da127d090a2697ee6010c00d5bfd2cd0
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/memory-pending.js is the unmodified DS Bot v0.4.3 implementation of pending.json WAL path containment, serialization, and schema validation.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/memory-pending.js
+SHA-256: 9f4a179f1bf281d95a7d59c750e146eb3e2be534b6ed463ea745f134983a3d9c
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/steward.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-03: replaced ./text.js estimateTokens import with an inline pure shim from ds-bot/src/host/text.js lines 45-49, and replaced 'DS Bot' -> 'omnimux-bots' and 'read_own_chat' -> 'omnimux_bot_read_own_chat' in CHECKPOINT_PROMPT and checkpointText).
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/steward.js
+SHA-256: 361a97754884ad60112acca389a309966cb9cceae53831c8f27bc20fac5bcca7
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/context-pack.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-03: retained ./handoff-budget.js utf8Bytes import, replaced ./constants.js REPLY_KIND and ./text.js textOf/estimateTokens/clip imports with inline pure shims, set DEFAULT_TOOL_SKIP to new Set(['ask_user_question']) without group relay tool, and replaced 'DS Bot' -> 'omnimux-bots' and 'read_own_chat' -> 'omnimux_bot_read_own_chat').
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/context-pack.js
+SHA-256: 901fc1ebc2928ce8bb2470342a88e2a0e94ab9a7a1e2fad93a80404b0005be0d
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/context-messages.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-03: inlined and exported SOURCE_KIND = 'omnimux-bots' and de-branded omnimux-bots-* memory/clock/forwarded source constants replacing ./constants.js and ./memory-copy.js imports, updated CLOCK_SOURCE_KINDS to use 'omnimux-bots-time-context', and aligned isSilentBotSource roles with delivery.js).
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/context-messages.js
+SHA-256: b60a18f67b162e20d74f6a6804a6b6174f871175c8797bd4c3d0f70997d60f75
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/secret-mask.js is the unmodified DS Bot v0.4.3 implementation of credential detection and log/UI secret masking.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/shared/secret-mask.js
+SHA-256: 9859f7f6d97b37690fe5bedd3574fd9f46334f17c99bb43dd82be8af6d299bb6
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/quoted-text-fence.js is the unmodified DS Bot v0.4.3 implementation of dynamic angle-bracket quoting and inline untrusted text normalization.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/shared/quoted-text-fence.js
+SHA-256: a5ce5640a8da288bf3f2bb576619cb5b6af18fe7b7db685cfcf3772a15e741d0
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/memory-copy.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-03: re-exported canonical memory source constants from ./context-messages.js, de-branded 'DS Bot' -> 'OmniMux Bots' and tool names to omnimux_bot_* including omnimux_bot_delegate/omnimux_bot_read_own_chat/omnimux_bot_group_read, and replaced middle-dot separators with ' | ').
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/memory-copy.js
+SHA-256: 7c59373d685a47a90ee3d02e58148684e410825a45635bbe52b50ca603664969
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/memory-tidy-planner.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-03: extracted pure tidy entry/pinned selection, roomInDraftTopic, parseTidy, and planTidyMutations from lines 14-330 of ds-bot/src/host/memory-tidy.js; omitted filesystem, crypto, timer, and host runtime installTidy wiring).
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/memory-tidy.js
+SHA-256: 033d0d41f9e1e5a522120ebdc2453e4c5a2f93293f3795613df0da63746f66c9
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
 The rest of this package is licensed under the GNU Affero General Public License,
 version 3 only, with the additional terms in the accompanying NOTICE.
 

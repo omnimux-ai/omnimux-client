@@ -432,4 +432,70 @@ describe('byok routes', () => {
     assert.equal(res.status, 200)
     assert.equal(res.body().saved, true)
   })
+
+  it('PUT syncs byok-* text route and saves agentDefaultModel BEFORE persisting scenarioBindings', async () => {
+    let omnimuxValue = parseSettingsSection({})
+    let omnimuxRev = 1
+    let piAiRev = 1
+    const piAiMap = new Map()
+    const snapshotPiAi = () => Object.fromEntries(Array.from(piAiMap.entries(), ([k, v]) => [k, structuredClone(v)]))
+    const events = []
+    const settings = {
+      get: async () => structuredClone(omnimuxValue),
+      describe: () => [
+        { ns: 'omnimux', revision: omnimuxRev, value: structuredClone(omnimuxValue) },
+        { ns: 'llm-pi-ai', revision: piAiRev, base: { providers: {} }, user: { providers: snapshotPiAi() }, value: { providers: snapshotPiAi() } },
+      ],
+      update: async (ns, patch, expectedRev) => {
+        assert.equal(ns, 'omnimux')
+        assert.equal(expectedRev, omnimuxRev)
+        if (patch.scenarioBindings) {
+          events.push('omnimux:scenarioBindings')
+          assert.equal(piAiMap.has('byok-openai'), true, 'llm-pi-ai byok-openai route must exist before scenarioBindings is persisted')
+          assert.ok(events.includes('agentDefaultModel:saveSelection'), 'agentDefaultModel.saveSelection must complete before scenarioBindings is persisted')
+        }
+        omnimuxValue = parseSettingsSection(Object.assign({}, omnimuxValue, patch))
+        omnimuxRev += 1
+      },
+      mutate: async (ns, ops, expectedRev) => {
+        assert.equal(ns, 'llm-pi-ai')
+        assert.equal(expectedRev, piAiRev)
+        for (const op of ops) {
+          const [, key] = op.path
+          if (op.op === 'set') {
+            piAiMap.set(key, structuredClone(op.value))
+            events.push(`llm-pi-ai:set:${key}`)
+          }
+        }
+        piAiRev += 1
+      },
+    }
+    const handlers = register({
+      settings,
+      credentials: fakeCredentials(''),
+      agentDefaultModel: {
+        saveSelection: async (sel) => {
+          events.push('agentDefaultModel:saveSelection')
+          assert.deepEqual(sel, { provider: 'byok-openai', model: 'gpt-4o' })
+        },
+      },
+    })
+
+    const putRes = fakeRes()
+    await handlers.get('/omnimux/byok/config')(fakeReq('PUT', {
+      provider: 'openai',
+      endpoint: 'https://api.openai.com/v1',
+      models: { text: 'gpt-4o' },
+      apiKey: 'sk-openai-order-test',
+      capabilities: ['text'],
+      scenarioBindings: { text: { channel: 'byok', provider: 'openai' } },
+      expectedRevision: 1,
+    }), putRes)
+    assert.equal(putRes.status, 200)
+    assert.deepEqual(events, [
+      'llm-pi-ai:set:byok-openai',
+      'agentDefaultModel:saveSelection',
+      'omnimux:scenarioBindings',
+    ])
+  })
 })

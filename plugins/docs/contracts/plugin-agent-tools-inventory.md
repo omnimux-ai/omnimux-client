@@ -388,8 +388,11 @@ superseded_by: null
 | 仅群成员会话内可用：维护群聊任务看板（`open`、`update`、`complete`、`cancel`、`show`） | 群任务看板 / `POST /omnimux/bots/groups/:id/tasks` | `omnimux_bot_group_task` | L1 | `Implemented` | 否 |
 | 查看或维护群聊共享待办清单（`list`、`add`、`check`、`remove`、`clear`，上限 100 项） | 群待办清单 / `POST /omnimux/bots/groups/:id/todos` | `omnimux_bot_group_todo` | L1 | `Implemented` | 否 |
 | 查看（全可见 Bot）或推进（主 Bot 与群管理员）群聊分阶段目标生命周期（11 个动作） | 群目标面板 / `POST /omnimux/bots/groups/:id/goal` | `omnimux_bot_group_goal` | L1 | `Implemented` | 否 |
+| 在自有、群聊或团队长期记忆中新增或替换一条事实（支持主题、`until` 与置顶） | 记忆面板 / `POST /omnimux/bots/memory/add`、`POST /omnimux/bots/memory/edit` | `omnimux_bot_remember` | L1 | `Implemented` | 否 |
+| 从自有、群聊或团队长期记忆移除一条错误或过期条目并记录变更日志 | 记忆面板 / `POST /omnimux/bots/memory/forget` | `omnimux_bot_forget` | L1 | `Implemented` | 否 |
+| 检索自有、群聊与团队长期记忆或读取指定主题与索引 | 记忆面板 / `GET /omnimux/bots/memory` | `omnimux_bot_recall` | L2 | `Implemented` | 否 |
 
-工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置与 M3 多 Bot 群聊全量工具（均声明 `output: { schema, render }`）。主对话与群聊工具由宿主页签作用域与 `when` 门控联合限制，成员隐私开关仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
+工具入参除 `omnimux_bot_start_task`（`title`、`brief`）外，涵盖 M1 团队配置、M3 多 Bot 群聊与 M4 长期记忆三作用域全量工具（共 27 项，均声明 `output: { schema, render }`）。主对话与群聊工具由宿主页签作用域与 `when` 门控联合限制，成员隐私开关仅允许用户经 HTTP 修改，群聊删除必须提供 `confirm: true`。[Bot 插件说明](../../plugins/omnimux-bots/README.md)
 
 ---
 

@@ -1,19 +1,42 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import {
+  CLOCK_SOURCE_KINDS,
+  CONTEXT_ONLY_SOURCE_KINDS,
+  FORWARDED_UNKNOWN_SOURCE_KIND,
+  GROUP_MEMORY_SOURCE,
+  MEMORY_RECALL_SOURCE,
+  MEMORY_UPDATE_SOURCE,
+  OWN_MEMORY_SOURCE,
+  SOURCE_KIND,
+  isClockSource,
+  isContextOnlyMessage,
+  isContextOnlySource,
+  isSilentBotSource,
+  isSnapshotContextSource,
+} from '../vendor/context-messages.js'
 
-export const BOTS_SOURCE_KIND = 'omnimux-bots'
+export const BOTS_SOURCE_KIND = SOURCE_KIND
+export const HANDOFF_ACK = 'Handed off cleanly; ready for the next step.'
+
+export {
+  CLOCK_SOURCE_KINDS,
+  CONTEXT_ONLY_SOURCE_KINDS,
+  FORWARDED_UNKNOWN_SOURCE_KIND,
+  GROUP_MEMORY_SOURCE,
+  MEMORY_RECALL_SOURCE,
+  MEMORY_UPDATE_SOURCE,
+  OWN_MEMORY_SOURCE,
+  SOURCE_KIND,
+  isClockSource,
+  isContextOnlyMessage,
+  isContextOnlySource,
+  isSilentBotSource,
+  isSnapshotContextSource,
+}
 
 const INTERRUPTED_TOOL_ERROR_CODES = new Set(['TOOL_OUTCOME_UNKNOWN', 'TOOL_NOT_STARTED'])
-const CONTEXT_ONLY_KINDS = new Set([
-  'working-directory',
-  'runtime-context',
-  'time-context',
-  'ds-bot-time-context',
-  'bot-memory',
-  'skill-catalog',
-  'compact-checkpoint',
-])
 
 export function textOf(content) {
   if (typeof content === 'string') return content
@@ -27,17 +50,6 @@ export function textOf(content) {
 export function headOf(text, limit = 2000) {
   const str = String(text ?? '')
   return str.length <= limit ? str : str.slice(0, limit)
-}
-
-export function isContextOnlySource(source) {
-  if (!source || typeof source !== 'object') return false
-  if (source.silent === true) return true
-  if (source.form === 'snapshot') return true
-  if (CONTEXT_ONLY_KINDS.has(source.kind)) return true
-  if (source.kind === BOTS_SOURCE_KIND && ['note', 'cancelled', 'stopped', 'task-handoff'].includes(source.role)) {
-    return true
-  }
-  return false
 }
 
 export function isWakingMessage(msg) {

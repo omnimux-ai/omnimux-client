@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
 import { JSDOM } from 'jsdom'
+import { createBotRuntime } from '../host/index.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../../../..')
@@ -137,8 +139,62 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
       }
 
   const reportContents = new Map()
+  const memEntriesByTarget = new Map()
+  const memHistoryByTarget = new Map()
+  const memTidyByTarget = new Map()
   const requests = []
   let seq = 1
+
+  function getMemState(targetKey) {
+    if (!memEntriesByTarget.has(targetKey)) {
+      memEntriesByTarget.set(targetKey, [
+        { scope: 'own', file: 'MEMORY.md', topic: null, text: '优先输出 16:9 暖色分镜方案', id: 'm-1', added: '2026-12-02', until: null, pinned: 'user', source: 'memory panel', by: 'user', expired: false },
+        { scope: 'team', file: 'shared.md', topic: 'shared', text: '发布前必须核验字幕时间轴', id: 'm-2', added: '2026-12-01', until: null, pinned: null, source: 'review', by: '主助理', expired: false },
+      ])
+    }
+    if (!memHistoryByTarget.has(targetKey)) {
+      memHistoryByTarget.set(targetKey, [
+        { id: 'mh-1', time: '2026-12-02T10:00:00Z', op: 'add', scope: 'own', text: '优先输出 16:9 暖色分镜方案', by: 'user', restored: false },
+      ])
+    }
+    return {
+      entries: memEntriesByTarget.get(targetKey),
+      history: memHistoryByTarget.get(targetKey),
+      tidy: memTidyByTarget.get(targetKey) ?? null,
+    }
+  }
+
+  function buildMemView(botId) {
+    const key = `bot:${botId}`
+    const st = getMemState(key)
+    const ownUsed = st.entries.filter(e => e.scope === 'own').reduce((s, e) => s + e.text.length, 0)
+    const teamUsed = st.entries.filter(e => e.scope === 'team').reduce((s, e) => s + e.text.length, 0)
+    return {
+      botId,
+      entries: structuredClone(st.entries),
+      sizes: { own: ownUsed, team: teamUsed },
+      limits: {
+        entry: 300,
+        group: db.prefs?.memoryLimits?.group ?? 12000,
+        bot: db.prefs?.memoryLimits?.bot ?? 8000,
+        team: db.prefs?.memoryLimits?.team ?? 4000,
+        topic: 16000,
+        topics: 40,
+        own: db.prefs?.memoryLimits?.bot ?? 8000,
+      },
+      summary: st.entries.length > 0 ? { text: '## 核心规范\n- 优先输出 16:9 暖色分镜方案', at: Date.now() - 60000 } : null,
+      fresh: true,
+      summarizing: false,
+      tidy: st.tidy ? structuredClone(st.tidy) : null,
+      keys: { own: key, team: 'team' },
+      places: [
+        ...db.bots.map(b => ({ key: `bot:${b.id}`, kind: 'bot', name: b.name })),
+        ...(db.rooms ?? []).map(r => ({ key: `group:${r.id}`, kind: 'group', name: r.name })),
+      ],
+      memoryAutoRecall: db.prefs?.memoryAutoRecall !== false,
+      error: null,
+    }
+  }
   const events = {
     listeners: new Map(),
     subscribe(ev, listener) {
@@ -218,6 +274,104 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
 
     if (pathStr.startsWith('/omnimux/bots/catalogs')) {
       return Response.json({ ok: true, result: catalogsData })
+    }
+    if (pathStr.startsWith('/omnimux/bots/memory/history') && (options.method ?? 'GET') === 'GET') {
+      const qs = new URLSearchParams(pathStr.split('?')[1] ?? '')
+      const botId = qs.get('botId') ?? db.bots[0]?.id ?? 'bot-main'
+      const st = getMemState(`bot:${botId}`)
+      return Response.json({ ok: true, result: { rows: structuredClone(st.history), more: null } })
+    }
+    if (pathStr.startsWith('/omnimux/bots/memory') && (options.method ?? 'GET') === 'GET') {
+      const qs = new URLSearchParams(pathStr.split('?')[1] ?? '')
+      const botId = qs.get('botId') ?? db.bots[0]?.id ?? 'bot-main'
+      return Response.json({ ok: true, result: buildMemView(botId) })
+    }
+    if (pathStr.startsWith('/omnimux/bots/memory/') && options.method === 'POST') {
+      assert.equal(headers['content-type'], 'application/json')
+      if (nextSubrouteError) {
+        const code = nextSubrouteError
+        nextSubrouteError = null
+        return Response.json({ ok: false, code }, { status: 400 })
+      }
+      const botId = parsedBody?.botId ?? db.bots[0]?.id ?? 'bot-main'
+      const key = `bot:${botId}`
+      const st = getMemState(key)
+      if (pathStr === '/omnimux/bots/memory/add') {
+        st.entries.push({
+          scope: parsedBody.scope || 'own',
+          file: parsedBody.topic ? `${parsedBody.topic}.md` : 'MEMORY.md',
+          topic: parsedBody.topic || null,
+          text: parsedBody.text,
+          id: `m-${++seq}`,
+          added: '2026-12-03',
+          until: null,
+          pinned: null,
+          source: 'memory panel',
+          by: 'user',
+          expired: false,
+        })
+        st.history.unshift({ id: `mh-${++seq}`, time: '2026-12-03T10:00:00Z', op: 'add', scope: parsedBody.scope || 'own', text: parsedBody.text, by: 'user', restored: false })
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/edit') {
+        const item = st.entries.find(e => e.scope === (parsedBody.scope || 'own') && e.text === parsedBody.text)
+        if (item) item.text = parsedBody.next
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/pin') {
+        const item = st.entries.find(e => e.scope === (parsedBody.scope || 'own') && e.text === parsedBody.text)
+        if (item) item.pinned = parsedBody.pin ? 'user' : null
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/layer') {
+        const item = st.entries.find(e => e.scope === 'team' && e.text === parsedBody.text)
+        if (item) item.topic = parsedBody.always ? null : 'shared'
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/move') {
+        const item = st.entries.find(e => e.scope === (parsedBody.scope || 'own') && e.text === parsedBody.text)
+        if (item) {
+          if (parsedBody.to === 'team') item.scope = 'team'
+          else st.entries.splice(st.entries.indexOf(item), 1)
+        }
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/forget') {
+        st.entries = st.entries.filter(e => !(e.scope === (parsedBody.scope || 'own') && e.text === parsedBody.text))
+        memEntriesByTarget.set(key, st.entries)
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/restore') {
+        const row = st.history.find(r => r.id === parsedBody.id)
+        if (row) row.restored = true
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/tidy-undo') {
+        memTidyByTarget.set(key, null)
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/tidy') {
+        memTidyByTarget.set(key, { scope: parsedBody.scope || 'own', batch: 'b-1', at: Date.now(), merged: 1, moved: 0, retired: 0, items: ['合并重复条'] })
+        return Response.json({ ok: true, result: buildMemView(botId) })
+      }
+      if (pathStr === '/omnimux/bots/memory/ask') {
+        return Response.json({
+          ok: true,
+          result: {
+            reply: '已记录你的偏好要求。',
+            changes: [{ op: 'add', scope: 'own', text: '保持字幕对齐', ok: true }],
+            view: buildMemView(botId),
+          },
+        })
+      }
+      if (pathStr === '/omnimux/bots/memory/config') {
+        db.prefs = {
+          ...(db.prefs ?? {}),
+          ...(typeof parsedBody.autoRecall === 'boolean' ? { memoryAutoRecall: parsedBody.autoRecall } : {}),
+          ...(parsedBody.limits ? { memoryLimits: { ...(db.prefs?.memoryLimits ?? {}), ...parsedBody.limits } } : {}),
+        }
+        return Response.json({ ok: true, result: { ok: true, memoryAutoRecall: db.prefs.memoryAutoRecall, memoryLimits: db.prefs.memoryLimits } })
+      }
     }
     const reportMatch = /^\/omnimux\/bots\/tasks\/([^/]+)\/report(?:\?(.*))?$/.exec(pathStr)
     if (reportMatch && (options.method ?? 'GET') === 'GET') {
@@ -551,6 +705,22 @@ function mountHarness(t, { initialWorkspaces = [{ workspaceId: 'ws-1', title: 'L
         await new Promise(r => setTimeout(r, ms))
       })
     },
+    async waitFor(predicate, { timeoutMs = 2000, intervalMs = 15, message } = {}) {
+      const deadline = Date.now() + timeoutMs
+      while (true) {
+        let value
+        await act(async () => {
+          value = predicate()
+        })
+        if (value) return value
+        if (Date.now() >= deadline) {
+          throw new Error(message ?? `waitFor timed out after ${timeoutMs}ms`)
+        }
+        await act(async () => {
+          await new Promise(r => setTimeout(r, intervalMs))
+        })
+      }
+    },
   }
 }
 
@@ -759,10 +929,14 @@ test('5-tab BotInspector switches tabs, honors M4/M5/M6 placeholders, protects M
   assert.match(h.container.textContent, /查看报告/)
   assert.equal(h.container.textContent.includes('M2 阶段接入'), false)
 
-  // Check Memory tab -> honest M4 placeholder
+  // Check Memory tab -> live M4 MemoryPanel replaces M4 placeholder
   await h.act(async () => { tabs[2].click() })
   await h.flush()
-  assert.match(h.container.textContent, /M4 阶段接入/)
+  assert.equal(h.container.textContent.includes('M4 阶段接入'), false)
+  assert.ok(h.container.querySelector('.omx-mem-panel'))
+  assert.ok(h.requests.some(r => r.path.startsWith('/omnimux/bots/memory?') && r.path.includes('botId=bot-main')))
+  assert.match(h.container.textContent, /核心规范/)
+  assert.equal(h.container.textContent.includes('\u00b7'), false)
 
   // Check Segments tab -> Part 1 & Part 2
   await h.act(async () => { tabs[3].click() })
@@ -780,6 +954,12 @@ test('5-tab BotInspector switches tabs, honors M4/M5/M6 placeholders, protects M
   assert.equal(h.ui.errorKey('forbidden'), 'forbidden')
   assert.equal(h.ui.errorKey('conflict'), 'conflict')
   assert.equal(h.ui.errorKey('limit'), 'limit')
+  assert.equal(h.ui.errorKey('unavailable'), 'unavailable')
+  assert.equal(h.ui.errorKey('memory/refused'), 'memoryRefused')
+  assert.equal(h.ui.errorKey('memory/denied'), 'memoryDenied')
+  assert.equal(h.ui.errorKey('memory/no-match'), 'memoryNoMatch')
+  assert.equal(h.ui.errorKey('memory/recent-removal'), 'memoryRecentRemoval')
+  assert.equal(h.ui.errorKey('memory/failed'), 'memoryFailed')
 
   // Switch to bot-worker and delete via ConfirmModal
   const workerRowAgain = [...h.container.querySelectorAll('.omx-bot-session')].find(el => el.textContent.includes('视觉编辑'))
@@ -1917,4 +2097,714 @@ test('BotInspector tabTasks badge deduplicates botWorks and botPaused IDs and co
   // 1 visible task + 2 unique works (w-shared deduplicated + w-paused-only) + 0 approvals = 3
   const tasksTab = [...h.container.querySelectorAll('.omx-bot-inspector [role="tab"]')][1]
   assert.match(tasksTab.textContent, /3/)
+})
+
+test('M4 MemoryPanel in BotInspector supports summary/entries/history/config, pin/layer/edit/move/forget, tidy-undo, ask, race guard, and readOnly', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-a', name: '主助理', role: '主编', sessionId: 's-a', workDir: '/p', segments: [], tasks: [] },
+        { id: 'bot-b', name: '视觉编辑', role: '视觉', sessionId: 's-b', workDir: '/p', segments: [], tasks: [] },
+      ],
+      mainBotIds: ['bot-a'],
+      sections: [],
+      rooms: [{ id: 'r-1', name: '宣发群', members: ['bot-a', 'bot-b'] }],
+      privateArchives: [],
+      prefs: { memoryAutoRecall: true, memoryLimits: { bot: 8000, group: 12000, team: 4000 } },
+      ownedSessionIds: ['s-a', 's-b'],
+      blockedSessionIds: [],
+      readOnly: false,
+      tasks: [],
+      works: [],
+      pausedWorks: [],
+      waiting: {},
+      approvals: [],
+    },
+  })
+  await h.mount()
+  await h.act(async () => { h.openSession('s-a') })
+  await h.waitFor(() => h.container.querySelectorAll('.omx-bot-inspector [role="tab"]').length >= 3)
+
+  const setVal = (el, val) => {
+    const prev = el.value
+    el.value = val
+    if (el._valueTracker) el._valueTracker.setValue(prev === val ? `${val}__reset` : prev)
+    el.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+    el.dispatchEvent(new h.dom.window.Event('change', { bubbles: true }))
+  }
+
+  // Open Memory tab (Summary view + Ask bar)
+  const memTab = [...h.container.querySelectorAll('.omx-bot-inspector [role="tab"]')][2]
+  await h.act(async () => { memTab.click() })
+  await h.waitFor(() => /优先输出 16:9 暖色分镜方案/.test(h.container.textContent))
+  assert.match(h.container.textContent, /优先输出 16:9 暖色分镜方案/)
+
+  const askInput = h.container.querySelector('.omx-mem-ask-input input')
+  await h.act(async () => { setVal(askInput, '请记录字幕对齐要求') })
+  const askSend = h.container.querySelector('.omx-mem-ask-form button[type="submit"]')
+  await h.act(async () => { askSend.click() })
+  await h.waitFor(() => /已记录你的偏好要求/.test(h.container.textContent) && /保持字幕对齐/.test(h.container.textContent))
+  assert.match(h.container.textContent, /已记录你的偏好要求/)
+  assert.match(h.container.textContent, /保持字幕对齐/)
+
+  // Switch to Entries sub-view -> add entry, pin, layer toggle, edit, portaled move, 2-click forget, tidy & undoTidy
+  const entriesTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('条目'))
+  await h.act(async () => { entriesTab.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-add-form input[placeholder="输入一条待保存的记忆…"]')))
+
+  const addInput = h.container.querySelector('.omx-mem-add-form input[placeholder="输入一条待保存的记忆…"]')
+  await h.act(async () => { setVal(addInput, '新增测试规范条目') })
+  const addBtn = h.container.querySelector('.omx-mem-add-form button[type="submit"]')
+  await h.act(async () => { addBtn.click() })
+  await h.waitFor(() => /新增测试规范条目/.test(h.container.textContent))
+  assert.match(h.container.textContent, /新增测试规范条目/)
+
+  // Pin toggle
+  const unpinBtn = h.container.querySelector('button[aria-label="取消置顶"]')
+  assert.equal(unpinBtn.getAttribute('aria-pressed'), 'true')
+  await h.act(async () => { unpinBtn.click() })
+  await h.waitFor(() => h.requests.some(r => r.path === '/omnimux/bots/memory/pin' && r.body?.pin === false) && h.container.querySelector('button[aria-label="置顶条目"]')?.getAttribute('aria-pressed') === 'false')
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/pin' && r.body?.pin === false))
+
+  // Team layer toggle
+  const layerBtn = [...h.container.querySelectorAll('.omx-mem-entry-actions button')].find(b => b.textContent.includes('按需加载'))
+  assert.ok(layerBtn)
+  await h.act(async () => { layerBtn.click() })
+  await h.waitFor(() => h.requests.some(r => r.path === '/omnimux/bots/memory/layer' && r.body?.always === true) && [...h.container.querySelectorAll('.omx-mem-entry-actions button')].some(b => b.textContent.includes('常驻加载')))
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/layer' && r.body?.always === true))
+
+  // Inline edit
+  const editBtn = h.container.querySelector('button[aria-label="编辑条目"]')
+  await h.act(async () => { editBtn.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-edit-form input')))
+  const editInput = h.container.querySelector('.omx-mem-edit-form input')
+  await h.act(async () => { setVal(editInput, '已更新 16:9 暖色分镜方案') })
+  const saveEditBtn = h.container.querySelector('.omx-mem-edit-form button[type="submit"]')
+  await h.act(async () => { saveEditBtn.click() })
+  await h.waitFor(() => /已更新 16:9 暖色分镜方案/.test(h.container.textContent))
+  assert.match(h.container.textContent, /已更新 16:9 暖色分镜方案/)
+
+  // Portaled MoveMenu -> document.body
+  const moveBtn = h.container.querySelector('button[aria-label="移动至"]')
+  await h.act(async () => { moveBtn.click() })
+  await h.waitFor(() => Boolean(h.dom.window.document.querySelector('.omx-mem-move-menu')))
+  const moveMenu = h.dom.window.document.querySelector('.omx-mem-move-menu')
+  assert.ok(moveMenu)
+  assert.equal(moveMenu.parentElement, h.dom.window.document.body)
+  const moveTeamBtn = [...moveMenu.querySelectorAll('button')].find(b => b.textContent.includes('团队共享'))
+  await h.act(async () => { moveTeamBtn.click() })
+  await h.waitFor(() => h.requests.some(r => r.path === '/omnimux/bots/memory/move' && r.body?.to === 'team') && !h.dom.window.document.querySelector('.omx-mem-move-menu'))
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/move' && r.body?.to === 'team'))
+  assert.equal(h.dom.window.document.querySelector('.omx-mem-move-menu'), null)
+
+  // 2-click inline forget
+  const removeBtn = h.container.querySelector('button[aria-label="移除条目"]')
+  await h.act(async () => { removeBtn.click() })
+  const confirmRemoveBtn = [...h.container.querySelectorAll('.omx-mem-entry-actions button')].find(b => b.textContent.trim() === '确认移除')
+  assert.ok(confirmRemoveBtn)
+  await h.act(async () => { confirmRemoveBtn.click() })
+  await h.waitFor(() => h.requests.some(r => r.path === '/omnimux/bots/memory/forget') && !h.container.textContent.includes('新增测试规范条目'))
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/forget'))
+
+  // Tidy + Undo Tidy (must pass required scope)
+  const tidyBtn = [...h.container.querySelectorAll('.omx-mem-toolbar-row button')].find(b => b.textContent.includes('立即整理'))
+  await h.act(async () => { tidyBtn.click() })
+  await h.waitFor(() => /最近整理/.test(h.container.textContent))
+  assert.match(h.container.textContent, /最近整理/)
+  const undoTidyBtn = [...h.container.querySelectorAll('.omx-mem-tidy-head button')].find(b => b.textContent.includes('整批撤销'))
+  await h.act(async () => { undoTidyBtn.click() })
+  await h.waitFor(() => h.requests.some(r => r.path === '/omnimux/bots/memory/tidy-undo') && !/最近整理/.test(h.container.textContent))
+  const tidyUndoReq = h.requests.find(r => r.path === '/omnimux/bots/memory/tidy-undo')
+  assert.equal(tidyUndoReq.body.scope, 'own')
+  assert.equal(tidyUndoReq.body.batch, 'b-1')
+
+  // History sub-view -> 2-click restore
+  const historyTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('变更'))
+  await h.act(async () => { historyTab.click() })
+  await h.waitFor(() => [...h.container.querySelectorAll('.omx-mem-history-row')].some(el => el.textContent.includes('优先输出 16:9 暖色分镜方案')))
+  const mh1Row = [...h.container.querySelectorAll('.omx-mem-history-row')].find(el => el.textContent.includes('优先输出 16:9 暖色分镜方案'))
+  assert.ok(mh1Row)
+  const undoBtn = [...mh1Row.querySelectorAll('button')].find(b => b.textContent.trim() === '撤销')
+  await h.act(async () => { undoBtn.click() })
+  const confirmUndoBtn = [...mh1Row.querySelectorAll('button')].find(b => b.textContent.trim() === '确认撤销')
+  await h.act(async () => { confirmUndoBtn.click() })
+  await h.waitFor(() => /已撤销/.test(mh1Row.textContent))
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/restore' && r.body?.id === 'mh-1'))
+  assert.match(mh1Row.textContent, /已撤销/)
+
+  // Config sub-view -> autoRecall & limits save
+  const configTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('配置'))
+  await h.act(async () => { configTab.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-config-form input[type="number"]')))
+  const botLimitInput = h.container.querySelector('.omx-mem-config-form input[type="number"]')
+  await h.act(async () => { setVal(botLimitInput, '6000') })
+  const saveConfigBtn = h.container.querySelector('.omx-mem-config-form button[type="submit"]')
+  await h.act(async () => { saveConfigBtn.click() })
+  await h.waitFor(() => h.requests.some(r => r.path === '/omnimux/bots/memory/config' && r.body?.limits?.bot === 6000) && !saveConfigBtn.disabled)
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/config' && r.body?.limits?.bot === 6000))
+
+  // Error key localization on memory/refused
+  h.setNextSubrouteError('memory/refused')
+  await h.act(async () => { setVal(askInput, 'secret=abc') })
+  await h.act(async () => { askSend.click() })
+  await h.waitFor(() => /敏感凭据/.test(h.container.textContent))
+  assert.match(h.container.textContent, /敏感凭据/)
+
+  // Race guard: slow bot-a response must be ignored after switching to bot-b
+  let resolveSlowA
+  h.setFetchInterceptor(async ({ path }) => {
+    if (path.startsWith('/omnimux/bots/memory?') && path.includes('botId=bot-a')) {
+      return await new Promise(resolve => { resolveSlowA = resolve })
+    }
+    return null
+  })
+  await h.act(async () => {
+    h.events.emit('omnimux:bots-memory-changed')
+  })
+  await h.act(async () => { h.openSession('s-b') })
+  await h.waitFor(() => h.container.textContent.includes('视觉编辑'))
+  h.setFetchInterceptor(null)
+  await h.act(async () => {
+    resolveSlowA?.({ status: 200, body: { ok: true, result: { botId: 'bot-a', entries: [{ scope: 'own', topic: null, text: 'STALE_LEAK_FROM_A', id: 'stale' }], sizes: { own: 10, team: 0 }, limits: { own: 8000, team: 4000 }, summary: null, fresh: true, summarizing: false, tidy: null, keys: { own: 'bot:bot-a', team: 'team' }, places: [] } } })
+    await new Promise(r => setTimeout(r, 20))
+  })
+  assert.equal(h.container.textContent.includes('STALE_LEAK_FROM_A'), false)
+  assert.equal(h.container.textContent.includes('\u00b7'), false)
+})
+
+test('M4 MemoryPanel integrates with real SM2 host memory/tidy runtime: empty->add auto-summarizes, TidyNote formats {op, text, topic} objects without [object Object], and page-2 restore keeps pagination', async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-m4-ui-e2e-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  const wsDir = join(rootDir, 'ws')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(wsDir, { recursive: true })
+
+  const agentsMap = new Map()
+  const sessionsMap = new Map()
+  let savedState
+  let releaseSummary
+  let summaryPromise = null
+
+  const makeAgent = (sid, cwd = wsDir) => {
+    if (!agentsMap.has(sid)) {
+      const session = { id: sid, seq: 1, header: { id: sid, cwd }, events: [], deriveMessages: () => [] }
+      sessionsMap.set(sid, session)
+      agentsMap.set(sid, {
+        id: sid, sessionId: sid, status: 'idle', inbox: { nextTurn: [], nextStep: [] },
+        session, cancel() {}, whenIdle: async () => {},
+      })
+    }
+    return agentsMap.get(sid)
+  }
+
+  const fakeBridge = {
+    async listSelectableModels() {
+      return [{ ref: 'deepseek/deepseek-chat', label: 'DeepSeek Chat', selectable: true }]
+    },
+    async resolveModelInfo() {
+      return { context: { contextWindow: 100_000 }, defaultMaxTokens: 4096, reasoning: { efforts: [] } }
+    },
+    async completeAuxiliary(opts) {
+      if (String(opts?.cacheKey ?? '').startsWith('mem-tidy:')) {
+        const payload = JSON.stringify({
+          changes: [
+            { op: 'move', entry: 1, topic: 'prefs' },
+            { op: 'retire', entry: 2, why: 'superseded' },
+          ],
+        })
+        return { text: payload, blocks: [{ type: 'text', text: payload }], finish: { kind: 'stop' } }
+      }
+      if (summaryPromise) {
+        return await summaryPromise
+      }
+      const text = '## 真实宿主摘要\n- 已自动总结新增条目'
+      return { text, blocks: [{ type: 'text', text }], finish: { kind: 'stop' } }
+    },
+    registerZeroLlmInterceptor() { return () => {} },
+  }
+
+  const hostCtx = {
+    get: name => (name === 'dshHome' ? dshHome : name === 'omnimuxBotLlmBridge' ? fakeBridge : undefined),
+    logger: { warn() {}, info() {} },
+    systemPrompt: { section: () => () => {} },
+    tools: { register: () => () => {} },
+    on: () => () => {},
+    agents: { get: id => agentsMap.get(id), list: () => [...agentsMap.values()] },
+    sessions: { get: id => sessionsMap.get(id), async flush() { return true } },
+    storageDomain: {
+      async open(spec) {
+        return {
+          global: {
+            get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
+            async set(next) { savedState = spec.global.schema.parse(structuredClone(next)) },
+          },
+          async close() {},
+        }
+      },
+    },
+    workspaceRegistry: (() => {
+      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
+      return {
+        get: id => (id === 'ws-1' ? ws1 : undefined),
+        async archiveSession() {},
+      }
+    })(),
+    sessionQuery: {
+      observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) },
+    },
+    sessionController: {
+      create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
+      resolveAgent: async id => ({ agent: makeAgent(id) }),
+      page: async () => ({ events: [], records: [], hasMore: false }),
+      rename: async () => {},
+      selectModel: async () => ({}),
+      cancel: async () => {},
+      prompt: async () => ({ accepted: true, deferred: true }),
+    },
+  }
+
+  const runtime = await createBotRuntime(hostCtx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+  t.after(() => runtime.close())
+  const created = await runtime.run({
+    requestId: 'real-bot-1',
+    action: 'createBot',
+    name: '真实宿主Bot',
+    main: true,
+    workspaceId: 'ws-1',
+    model: 'deepseek/deepseek-chat',
+    role: 'Lead',
+    instructions: 'Lead',
+  })
+
+  const h = mountHarness(t, { initialSnapshot: runtime.snapshot() })
+  let resolveSummaryEvent
+  const summaryEventDone = new Promise(resolve => { resolveSummaryEvent = resolve })
+  const unsubHost = runtime.subscribe(ev => {
+    if (ev?.type === 'memory-changed') {
+      h.events.emit('omnimux:bots-memory-changed')
+      if (ev?.payload?.op === 'summary') resolveSummaryEvent?.()
+    } else {
+      h.events.emit('omnimux:bots-changed')
+    }
+  })
+  t.after(unsubHost)
+
+  h.setFetchInterceptor(async ({ path, method, body }) => {
+    if (path === '/omnimux/bots' && method === 'GET') {
+      return { status: 200, body: { ok: true, snapshot: runtime.snapshot() } }
+    }
+    if (path.startsWith('/omnimux/bots/memory')) {
+      const [pathname, qsStr = ''] = path.split('?')
+      const subpath = pathname.replace(/^\/omnimux\/bots\//, '')
+      const query = Object.fromEntries(new URLSearchParams(qsStr).entries())
+      try {
+        const result = await runtime.handleHttpRequest({ method, subpath, query, body })
+        return { status: 200, body: { ok: true, result } }
+      } catch (err) {
+        return { status: 400, body: { ok: false, code: err?.code ?? 'unavailable' } }
+      }
+    }
+    return null
+  })
+
+  await h.mount()
+  await h.act(async () => { h.openSession(created.sessionId) })
+  await h.waitFor(() => h.container.querySelectorAll('.omx-bot-inspector [role="tab"]').length >= 3)
+
+  const setVal = (el, val) => {
+    const prev = el.value
+    el.value = val
+    if (el._valueTracker) el._valueTracker.setValue(prev === val ? `${val}__reset` : prev)
+    el.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+    el.dispatchEvent(new h.dom.window.Event('change', { bubbles: true }))
+  }
+
+  // 1. Open Memory tab on empty Bot -> shows empty state
+  const memTab = [...h.container.querySelectorAll('.omx-bot-inspector [role="tab"]')][2]
+  await h.act(async () => { memTab.click() })
+  await h.waitFor(() => /暂无记忆条目/.test(h.container.textContent))
+  assert.match(h.container.textContent, /暂无记忆条目/)
+
+  // Hold summary generation pending so we verify auto-summarize kicks in without blank state
+  summaryPromise = new Promise(resolve => { releaseSummary = resolve })
+
+  // 2. Switch to Entries -> add entry via real SM2 memory/add (returns summary: null, summarizing: false)
+  const entriesTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('条目'))
+  await h.act(async () => { entriesTab.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-add-form input[placeholder="输入一条待保存的记忆…"]')))
+  const addInput = h.container.querySelector('.omx-mem-add-form input[placeholder="输入一条待保存的记忆…"]')
+  await h.act(async () => { setVal(addInput, '实测首条偏好规范') })
+  const addBtn = h.container.querySelector('.omx-mem-add-form button[type="submit"]')
+  assert.equal(addBtn.disabled, false, 'Add button must be enabled after typing entry')
+  await h.act(async () => { addBtn.click() })
+  await h.waitFor(() => /实测首条偏好规范/.test(h.container.textContent) && !h.container.querySelector('.omx-mem-add-form input[placeholder="输入一条待保存的记忆…"]')?.value)
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/add'), 'POST /memory/add must be dispatched')
+  assert.match(h.container.textContent, /实测首条偏好规范/)
+
+  // 3. Switch back to Summary -> MUST auto-trigger summarize: true and NEVER render blank .omx-mem-section
+  const summaryReqsBefore = h.requests.filter(r => r.path.startsWith('/omnimux/bots/memory?') && r.path.includes('summarize=1')).length
+  const summaryTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('摘要'))
+  await h.act(async () => { summaryTab.click() })
+  await h.waitFor(() => /正在生成记忆摘要/.test(h.container.textContent) && h.requests.filter(r => r.path.startsWith('/omnimux/bots/memory?') && r.path.includes('summarize=1')).length > summaryReqsBefore)
+  const summaryReqsAfter = h.requests.filter(r => r.path.startsWith('/omnimux/bots/memory?') && r.path.includes('summarize=1')).length
+  assert.ok(summaryReqsAfter > summaryReqsBefore, 'Switching to Summary after addMemory on empty Bot must auto-trigger summarize=1')
+  const memSectionHtml = h.container.querySelector('.omx-mem-section')?.innerHTML?.trim() ?? ''
+  assert.ok(memSectionHtml.length > 0, 'Summary tab must NEVER render blank after adding entries')
+  assert.match(h.container.textContent, /正在生成记忆摘要/)
+
+  await h.act(async () => {
+    const text = '## 真实宿主摘要\n- 已自动总结新增条目'
+    releaseSummary({ text, blocks: [{ type: 'text', text }], finish: { kind: 'stop' } })
+    await summaryEventDone
+  })
+  await h.waitFor(() => /真实宿主摘要/.test(h.container.textContent))
+  assert.match(h.container.textContent, /真实宿主摘要/)
+
+  // 4. Seed >= 8 entries (plus 55+ total journal events to verify page-2 history restore pagination) and run real SM2 tidyMemory
+  summaryPromise = null
+  await h.act(async () => {
+    for (let i = 2; i <= 54; i += 1) {
+      await runtime.handleHttpRequest({
+        method: 'POST',
+        subpath: 'memory/add',
+        body: { botId: created.botId, scope: 'own', text: `真实宿主整理候选条目 ${i}` },
+      })
+    }
+  })
+  await h.act(async () => { entriesTab.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-toolbar-row button')) && h.container.textContent.includes('真实宿主整理候选条目 54'))
+  const tidyBtn = [...h.container.querySelectorAll('.omx-mem-toolbar-row button')].find(b => b.textContent.includes('立即整理'))
+  await h.act(async () => { tidyBtn.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-tidy-details')))
+
+  const tidyDetails = h.container.querySelector('.omx-mem-tidy-details')
+  assert.ok(tidyDetails, 'Real SM2 planTidyMutations must populate TidyNote details')
+  const tidyListText = h.container.querySelector('.omx-mem-tidy-list')?.textContent ?? ''
+  assert.equal(tidyListText.includes('[object Object]'), false, 'TidyNote must NEVER render [object Object]')
+  assert.equal(h.container.textContent.includes('[object Object]'), false)
+  assert.equal(h.container.textContent.includes('\u00b7'), false)
+  assert.match(tidyListText, /已移动/)
+  assert.match(tidyListText, /\[\[prefs\]\]/)
+  assert.match(tidyListText, /已归档/)
+
+  // 5. History page 2 restore preserves page 2 rows
+  const historyTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('变更'))
+  await h.act(async () => { historyTab.click() })
+  await h.waitFor(() => [...h.container.querySelectorAll('.omx-mem-load-more button')].some(b => b.textContent.includes('加载更多')))
+  const loadMoreBtn = [...h.container.querySelectorAll('.omx-mem-load-more button')].find(b => b.textContent.includes('加载更多'))
+  assert.ok(loadMoreBtn, 'History with >50 rows must show Load more button')
+  await h.act(async () => { loadMoreBtn.click() })
+  await h.waitFor(() => h.container.querySelectorAll('.omx-mem-history-row').length > 50)
+  const rowsBeforeRestore = h.container.querySelectorAll('.omx-mem-history-row').length
+  assert.ok(rowsBeforeRestore > 50, `Expected >50 history rows across 2 pages, got ${rowsBeforeRestore}`)
+
+  const page2Row = h.container.querySelectorAll('.omx-mem-history-row')[51]
+  const undoPage2Btn = [...page2Row.querySelectorAll('button')].find(b => b.textContent.trim() === '撤销')
+  await h.act(async () => { undoPage2Btn.click() })
+  const confirmPage2Btn = [...page2Row.querySelectorAll('button')].find(b => b.textContent.trim() === '确认撤销')
+  await h.act(async () => { confirmPage2Btn.click() })
+  await h.waitFor(() => h.container.querySelectorAll('.omx-mem-history-row').length > rowsBeforeRestore && [...h.container.querySelectorAll('.omx-mem-history-row')].some(el => el.textContent.includes('已撤销')))
+
+  const rowsAfterRestore = h.container.querySelectorAll('.omx-mem-history-row').length
+  assert.ok(rowsAfterRestore > 50, `Restoring page 2 row must preserve page 2 (got ${rowsAfterRestore} rows)`)
+})
+
+test('M4 MemoryPanel renders non-blank Summary fallback without infinite loop and blocks setMemoryConfig race across target switch', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-empty-summary', name: '无摘要Bot', sessionId: 's-empty', workDir: '/p', segments: [], tasks: [] },
+        { id: 'bot-target-2', name: '目标二号', sessionId: 's-two', workDir: '/p', segments: [], tasks: [] },
+      ],
+      mainBotIds: ['bot-empty-summary'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: { memoryAutoRecall: true, memoryLimits: { bot: 8000, group: 12000, team: 4000 } },
+      ownedSessionIds: ['s-empty', 's-two'],
+      blockedSessionIds: [],
+      readOnly: false,
+      tasks: [],
+      works: [],
+      pausedWorks: [],
+      waiting: {},
+      approvals: [],
+    },
+  })
+
+  let bot1SummaryCalls = 0
+  let resolveConfigRace
+  h.setFetchInterceptor(async ({ path, method }) => {
+    if (path.startsWith('/omnimux/bots/memory?') && path.includes('botId=bot-empty-summary') && method === 'GET') {
+      if (path.includes('summarize=1')) bot1SummaryCalls += 1
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          result: {
+            botId: 'bot-empty-summary',
+            entries: [{ scope: 'own', topic: null, text: '仅过期或待手动触发的条目', id: 'e-exp', expired: true }],
+            sizes: { own: 20, team: 0 },
+            limits: { own: 8000, team: 4000, bot: 8000, group: 12000 },
+            summary: null,
+            fresh: false,
+            summarizing: false,
+            tidy: null,
+            keys: { own: 'bot:bot-empty-summary', team: 'team' },
+            places: [],
+            memoryAutoRecall: true,
+            error: null,
+          },
+        },
+      }
+    }
+    if (path === '/omnimux/bots/memory/config' && method === 'POST') {
+      return await new Promise(resolve => { resolveConfigRace = resolve })
+    }
+    return null
+  })
+
+  await h.mount()
+  await h.act(async () => { h.openSession('s-empty') })
+  await h.waitFor(() => h.container.querySelectorAll('.omx-bot-inspector [role="tab"]').length >= 3)
+
+  const memTab = [...h.container.querySelectorAll('.omx-bot-inspector [role="tab"]')][2]
+  await h.act(async () => { memTab.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-summary-fallback')))
+
+  // Summary fallback card renders cleanly with Generate button and zero infinite summarize loop
+  assert.equal(bot1SummaryCalls, 1)
+  assert.ok(h.container.querySelector('.omx-mem-summary-fallback'))
+  assert.match(h.container.textContent, /尚未生成摘要/)
+  const genBtn = [...h.container.querySelectorAll('.omx-mem-summary-fallback button')].find(b => b.textContent.includes('生成摘要'))
+  assert.ok(genBtn)
+  await h.act(async () => { genBtn.click() })
+  await h.waitFor(() => h.requests.some(r => r.path.startsWith('/omnimux/bots/memory?') && r.path.includes('regenerate=1')))
+  assert.ok(h.requests.some(r => r.path.startsWith('/omnimux/bots/memory?') && r.path.includes('regenerate=1')))
+
+  // Verify syncedConfig updates Switch immediately upon setMemoryConfig resolution without 1-tick lag before refresh() settles
+  const configTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('配置'))
+  await h.act(async () => { configTab.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-bot-switch-row [role="switch"]')))
+  let resolveSlowRefresh
+  let interceptSwitchSave = true
+  h.setFetchInterceptor(async ({ path, method }) => {
+    if (path === '/omnimux/bots' && method === 'GET' && !interceptSwitchSave) {
+      return await new Promise(resolve => { resolveSlowRefresh = resolve })
+    }
+    if (path === '/omnimux/bots/memory/config' && method === 'POST') {
+      if (interceptSwitchSave) {
+        interceptSwitchSave = false
+        return { status: 200, body: { ok: true, result: { ok: true, memoryAutoRecall: false, memoryLimits: { bot: 8000, group: 12000, team: 4000 } } } }
+      }
+      return await new Promise(resolve => { resolveConfigRace = resolve })
+    }
+    return null
+  })
+  const recallSwitch = h.container.querySelector('.omx-bot-switch-row [role="switch"]')
+  assert.equal(recallSwitch?.getAttribute('aria-checked'), 'true')
+  await h.act(async () => { recallSwitch.click() })
+  await h.waitFor(() => h.container.querySelector('.omx-bot-switch-row [role="switch"]')?.getAttribute('aria-checked') === 'false')
+  assert.equal(recallSwitch?.getAttribute('aria-checked'), 'false', 'Switch must reflect saved autoRecall=false immediately without 1-tick snap-back')
+  await h.act(async () => {
+    resolveSlowRefresh?.({ status: 200, body: { ok: true, snapshot: { ...h.db, prefs: { memoryAutoRecall: false, memoryLimits: { bot: 8000, group: 12000, team: 4000 } } } } })
+    await new Promise(r => setTimeout(r, 15))
+  })
+
+  // Trigger in-flight setMemoryConfig on bot-empty-summary, switch to bot-target-2, then reject bot-empty-summary's config save
+  const saveCfgBtn = h.container.querySelector('.omx-mem-config-form button[type="submit"]')
+  await h.act(async () => { saveCfgBtn.click() })
+  assert.equal(typeof resolveConfigRace, 'function')
+
+  await h.act(async () => { h.openSession('s-two') })
+  await h.waitFor(() => h.container.textContent.includes('目标二号'))
+  await h.act(async () => {
+    resolveConfigRace({ status: 503, body: { ok: false, code: 'memory/failed' } })
+    await new Promise(r => setTimeout(r, 20))
+  })
+
+  const cfgTab2 = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('配置'))
+  await h.act(async () => { cfgTab2.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-config-form button[type="submit"]')))
+  assert.equal(Boolean(h.container.querySelector('.omx-mem-config-form [role="alert"]')), false, 'Stale setMemoryConfig rejection must NOT leak error banner to new target')
+  assert.equal(h.container.querySelector('.omx-mem-config-form button[type="submit"]')?.disabled, false)
+})
+
+test('M4 MemoryPanel waitFor handles delayed POST /memory/add without act warnings and blocks same-target stale loadView overwrite', async t => {
+  const h = mountHarness(t, {
+    initialSnapshot: {
+      revision: 1,
+      bots: [
+        { id: 'bot-same', name: '同目标Bot', sessionId: 's-same', workDir: '/p', segments: [], tasks: [] },
+      ],
+      mainBotIds: ['bot-same'],
+      sections: [],
+      rooms: [],
+      privateArchives: [],
+      prefs: { memoryAutoRecall: true, memoryLimits: { bot: 8000, group: 12000, team: 4000 } },
+      ownedSessionIds: ['s-same'],
+      blockedSessionIds: [],
+      readOnly: false,
+      tasks: [],
+      works: [],
+      pausedWorks: [],
+      waiting: {},
+      approvals: [],
+    },
+  })
+
+  let resolveSlowSameTargetLoad
+  let holdSlowGet = false
+  let delayAdd = true
+  h.setFetchInterceptor(async ({ path, method, body }) => {
+    if (path.startsWith('/omnimux/bots/memory?') && method === 'GET' && holdSlowGet) {
+      holdSlowGet = false
+      return await new Promise(resolve => { resolveSlowSameTargetLoad = resolve })
+    }
+    if (path.startsWith('/omnimux/bots/memory?') && method === 'GET') {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          result: {
+            botId: 'bot-same',
+            entries: [],
+            sizes: { own: 0, team: 0 },
+            limits: { own: 8000, team: 4000, bot: 8000, group: 12000 },
+            summary: null,
+            fresh: true,
+            summarizing: false,
+            tidy: null,
+            keys: { own: 'bot:bot-same', team: 'team' },
+            places: [],
+            memoryAutoRecall: true,
+            error: null,
+          },
+        },
+      }
+    }
+    if (path === '/omnimux/bots/memory/add' && method === 'POST' && delayAdd) {
+      delayAdd = false
+      await new Promise(resolve => setTimeout(resolve, 120))
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          result: {
+            botId: 'bot-same',
+            entries: [{ scope: 'own', file: 'MEMORY.md', topic: null, text: body.text, id: 'm-delayed', added: '2026-12-03', until: null, pinned: null, source: 'memory panel', by: 'user', expired: false }],
+            sizes: { own: 12, team: 0 },
+            limits: { own: 8000, team: 4000, bot: 8000, group: 12000 },
+            summary: null,
+            fresh: true,
+            summarizing: false,
+            tidy: null,
+            keys: { own: 'bot:bot-same', team: 'team' },
+            places: [],
+            memoryAutoRecall: true,
+            error: null,
+          },
+        },
+      }
+    }
+    return null
+  })
+
+  await h.mount()
+  await h.act(async () => { h.openSession('s-same') })
+  await h.waitFor(() => h.container.querySelectorAll('.omx-bot-inspector [role="tab"]').length >= 3)
+
+  const memTab = [...h.container.querySelectorAll('.omx-bot-inspector [role="tab"]')][2]
+  await h.act(async () => { memTab.click() })
+  await h.waitFor(() => /暂无记忆条目/.test(h.container.textContent))
+
+  const entriesTab = [...h.container.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('条目'))
+  await h.act(async () => { entriesTab.click() })
+  await h.waitFor(() => Boolean(h.container.querySelector('.omx-mem-add-form input[placeholder="输入一条待保存的记忆…"]')))
+
+  const setVal = (el, val) => {
+    const prev = el.value
+    el.value = val
+    if (el._valueTracker) el._valueTracker.setValue(prev === val ? `${val}__reset` : prev)
+    el.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }))
+    el.dispatchEvent(new h.dom.window.Event('change', { bubbles: true }))
+  }
+
+  // 1. Delayed POST /memory/add (>80ms) settles cleanly via h.waitFor
+  const addInput = h.container.querySelector('.omx-mem-add-form input[placeholder="输入一条待保存的记忆…"]')
+  await h.act(async () => { setVal(addInput, '延迟保存的首条记忆') })
+  const addBtn = h.container.querySelector('.omx-mem-add-form button[type="submit"]')
+  await h.act(async () => { addBtn.click() })
+  await h.waitFor(() => /延迟保存的首条记忆/.test(h.container.textContent) && !addInput.value)
+  assert.match(h.container.textContent, /延迟保存的首条记忆/)
+
+  // 2. Same-target stale loadView starting before POST /memory/add must NOT overwrite post-mutation view when resolving later
+  holdSlowGet = true
+  await h.act(async () => {
+    h.events.emit('omnimux:bots-memory-changed')
+  })
+  assert.equal(typeof resolveSlowSameTargetLoad, 'function')
+
+  h.setFetchInterceptor(async ({ path, method, body }) => {
+    if (path === '/omnimux/bots/memory/add' && method === 'POST') {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          result: {
+            botId: 'bot-same',
+            entries: [
+              { scope: 'own', file: 'MEMORY.md', topic: null, text: '延迟保存的首条记忆', id: 'm-delayed', added: '2026-12-03', until: null, pinned: null, source: 'memory panel', by: 'user', expired: false },
+              { scope: 'own', file: 'MEMORY.md', topic: null, text: body.text, id: 'm-newer', added: '2026-12-03', until: null, pinned: null, source: 'memory panel', by: 'user', expired: false },
+            ],
+            sizes: { own: 28, team: 0 },
+            limits: { own: 8000, team: 4000, bot: 8000, group: 12000 },
+            summary: null,
+            fresh: true,
+            summarizing: false,
+            tidy: null,
+            keys: { own: 'bot:bot-same', team: 'team' },
+            places: [],
+            memoryAutoRecall: true,
+            error: null,
+          },
+        },
+      }
+    }
+    return null
+  })
+
+  await h.act(async () => { setVal(addInput, '竞态写入的新条目') })
+  await h.act(async () => { addBtn.click() })
+  await h.waitFor(() => /竞态写入的新条目/.test(h.container.textContent))
+
+  await h.act(async () => {
+    resolveSlowSameTargetLoad({
+      status: 200,
+      body: {
+        ok: true,
+        result: {
+          botId: 'bot-same',
+          entries: [],
+          sizes: { own: 0, team: 0 },
+          limits: { own: 8000, team: 4000, bot: 8000, group: 12000 },
+          summary: null,
+          fresh: true,
+          summarizing: false,
+          tidy: null,
+          keys: { own: 'bot:bot-same', team: 'team' },
+          places: [],
+          memoryAutoRecall: true,
+          error: null,
+        },
+      },
+    })
+    await new Promise(r => setTimeout(r, 20))
+  })
+  assert.match(h.container.textContent, /竞态写入的新条目/)
+  assert.match(h.container.textContent, /延迟保存的首条记忆/)
+  assert.equal(h.container.textContent.includes('0 / 8000'), false)
 })

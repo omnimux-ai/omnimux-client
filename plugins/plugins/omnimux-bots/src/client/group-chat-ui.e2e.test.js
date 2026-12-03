@@ -249,6 +249,31 @@ function mountM3Harness(t, {
   }
 
   const requests = []
+  let groupMemEntries = [
+    { scope: 'group', file: 'MEMORY.md', topic: null, text: '群聊先对齐分镜再出图', id: 'gm-1', added: '2026-12-02', until: null, pinned: 'user', source: 'memory panel', by: 'user', expired: false },
+  ]
+  let groupMemHistory = [
+    { id: 'gh-1', time: '2026-12-02T09:00:00Z', op: 'add', scope: 'group', text: '群聊先对齐分镜再出图', by: 'user', restored: false },
+  ]
+  function buildGroupMemView(roomId = 'room-1') {
+    return {
+      roomId,
+      entries: structuredClone(groupMemEntries),
+      sizes: { group: groupMemEntries.reduce((s, e) => s + e.text.length, 0) },
+      limits: { entry: 300, group: 12000, bot: 8000, team: 4000, topic: 16000, topics: 40 },
+      summary: { text: '## 群聊规范\n- 群聊先对齐分镜再出图', at: Date.now() - 60000 },
+      fresh: true,
+      summarizing: false,
+      tidy: null,
+      keys: { group: `group:${roomId}` },
+      places: [
+        { key: 'bot:bot-main', kind: 'bot', name: '主编' },
+        { key: `group:${roomId}`, kind: 'group', name: '宣发讨论群' },
+      ],
+      memoryAutoRecall: true,
+      error: null,
+    }
+  }
   async function fetcher(path, options = {}) {
     const method = options.method ?? 'GET'
     const body = options.body ? JSON.parse(options.body) : undefined
@@ -272,6 +297,46 @@ function mountM3Harness(t, {
           models: [{ ref: 'deepseek/deepseek-chat', label: 'DeepSeek Chat', selectable: true }],
           agentPresets: [{ id: 'editorial', name: 'Editorial' }],
           permissions: { options: [{ value: 'ask', name: 'Ask' }], defaultPreset: 'ask' },
+        },
+      })
+    }
+    if (String(path).startsWith('/omnimux/bots/memory/history') && method === 'GET') {
+      return Response.json({ ok: true, result: { rows: structuredClone(groupMemHistory), more: null } })
+    }
+    if (String(path).startsWith('/omnimux/bots/memory') && method === 'GET') {
+      const qs = new URLSearchParams(String(path).split('?')[1] ?? '')
+      return Response.json({ ok: true, result: buildGroupMemView(qs.get('roomId') ?? 'room-1') })
+    }
+    if (String(path) === '/omnimux/bots/memory/add' && method === 'POST') {
+      groupMemEntries.push({
+        scope: 'group',
+        file: body?.topic ? `${body.topic}.md` : 'MEMORY.md',
+        topic: body?.topic || null,
+        text: body?.text,
+        id: `gm-${groupMemEntries.length + 1}`,
+        added: '2026-12-03',
+        until: null,
+        pinned: null,
+        source: 'memory panel',
+        by: 'user',
+        expired: false,
+      })
+      groupMemHistory.unshift({ id: `gh-${groupMemHistory.length + 1}`, time: '2026-12-03T10:00:00Z', op: 'add', scope: 'group', text: body?.text, by: 'user', restored: false })
+      return Response.json({ ok: true, result: buildGroupMemView(body?.roomId ?? 'room-1') })
+    }
+    if (String(path) === '/omnimux/bots/memory/restore' && method === 'POST') {
+      for (const r of groupMemHistory) {
+        if (r.id === body?.id) r.restored = true
+      }
+      return Response.json({ ok: true, result: buildGroupMemView(body?.roomId ?? 'room-1') })
+    }
+    if (String(path) === '/omnimux/bots/memory/ask' && method === 'POST') {
+      return Response.json({
+        ok: true,
+        result: {
+          reply: '已更新群聊协作记忆。',
+          changes: [{ op: 'add', scope: 'group', text: '成片保留独立音轨', ok: true }],
+          view: buildGroupMemView(body?.roomId ?? 'room-1'),
         },
       })
     }
@@ -730,11 +795,15 @@ test('GroupChatView, MentionInput, approvals/pauses, live streaming, and all 4 G
   await h.flush()
   assert.ok(h.requests.some(r => r.path === '/omnimux/bots/groups/room-1/todos' && r.body?.action === 'add' && r.body?.text === '核验终版画幅'))
 
-  // Switch to 群记忆 tab (M4 placeholder)
+  // Switch to 群记忆 tab (live GroupDrawer MemoryPanel)
   const memTab = [...stage.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('群记忆'))
   await h.act(async () => { memTab.click() })
   await h.flush()
-  assert.match(stage.textContent, /M4/)
+  assert.equal(stage.textContent.includes('M4'), false)
+  assert.ok(stage.querySelector('.omx-mem-panel'))
+  assert.ok(h.requests.some(r => r.path.startsWith('/omnimux/bots/memory?') && r.path.includes('roomId=room-1')))
+  assert.match(stage.textContent, /群聊先对齐分镜再出图/)
+  assert.equal(stage.textContent.includes('\u00b7'), false)
 
   // Switch back to 成员与设置 and delete group via ConfirmModal
   const settingsTab = [...stage.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('成员与设置'))
@@ -1162,4 +1231,75 @@ test('GroupDrawer and GroupFormModal normalize room.permission "default" to perm
   assert.match(goalPillRule, /overflow:\s*hidden/)
   assert.match(stylesCss, /\.omx-room-composer\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s)
   assert.match(stylesCss, /\.omx-room-msg\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s)
+})
+
+test('M4 GroupDrawer MemoryPanel handles group add/history-undo, 390px narrow drawer, readOnly, and memory errors', async t => {
+  const h = mountM3Harness(t, { viewportWidth: 390 })
+  await h.client.refresh()
+  h.client.setActiveRoomId('room-1')
+
+  function NarrowGroupApp() {
+    const snap = h.React.useSyncExternalStore(h.client.subscribe, h.client.getSnapshot)
+    return h.React.createElement(h.ui.GroupChatView, {
+      t: h.translate,
+      useBots: sel => sel(snap),
+      hooks: { bots: h.client, panelInfo: h.panelBridge },
+      botsClient: h.client,
+      readCatalogs: h.client.readCatalogs,
+      closeRoom: h.closeRoom,
+    })
+  }
+
+  await h.act(async () => { h.root.render(h.React.createElement(NarrowGroupApp)) })
+  await h.flush()
+
+  const openDrawerBtn = h.container.querySelector('button[aria-label="展开群聊详情"]')
+  await h.act(async () => { openDrawerBtn.click() })
+  await h.flush()
+
+  const drawerSheet = h.dom.window.document.querySelector('.omx-room-drawer-sheet')
+  assert.ok(drawerSheet)
+
+  const memTab = [...drawerSheet.querySelectorAll('[role="tab"]')].find(el => el.textContent.includes('群记忆'))
+  await h.act(async () => { memTab.click() })
+  await h.flush()
+  assert.ok(drawerSheet.querySelector('.omx-mem-panel'))
+  assert.match(drawerSheet.textContent, /群聊先对齐分镜再出图/)
+
+  // Ask bar
+  const askInput = drawerSheet.querySelector('.omx-mem-ask-input input')
+  await h.act(async () => { h.setValue(askInput, '补充成片音轨要求') })
+  const askSend = drawerSheet.querySelector('.omx-mem-ask-form button[type="submit"]')
+  await h.act(async () => { askSend.click() })
+  await h.flush()
+  assert.match(drawerSheet.textContent, /已更新群聊协作记忆/)
+
+  // Switch to Entries -> add entry in group scope
+  const entriesTab = [...drawerSheet.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('条目'))
+  await h.act(async () => { entriesTab.click() })
+  await h.flush()
+  const addInput = drawerSheet.querySelector('.omx-mem-add-form input[placeholder="输入一条待保存的记忆…"]')
+  await h.act(async () => { h.setValue(addInput, '群新增测试记忆') })
+  const addBtn = drawerSheet.querySelector('.omx-mem-add-form button[type="submit"]')
+  await h.act(async () => { addBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/add' && r.body?.roomId === 'room-1' && r.body?.scope === 'group'))
+  assert.match(drawerSheet.textContent, /群新增测试记忆/)
+
+  // Switch to History -> 2-click undo
+  const historyTab = [...drawerSheet.querySelectorAll('.omx-mem-nav [role="tab"]')].find(el => el.textContent.includes('变更'))
+  await h.act(async () => { historyTab.click() })
+  await h.flush()
+  const undoBtn = [...drawerSheet.querySelectorAll('.omx-mem-history-row button')].find(b => b.textContent.trim() === '撤销')
+  await h.act(async () => { undoBtn.click() })
+  const confirmUndoBtn = [...drawerSheet.querySelectorAll('.omx-mem-history-row button')].find(b => b.textContent.trim() === '确认撤销')
+  await h.act(async () => { confirmUndoBtn.click() })
+  await h.flush()
+  assert.ok(h.requests.some(r => r.path === '/omnimux/bots/memory/restore' && r.body?.roomId === 'room-1'))
+  assert.match(drawerSheet.textContent, /已撤销/)
+  assert.equal(drawerSheet.textContent.includes('\u00b7'), false)
+
+  // Verify styles.css enforces opaque background on .omx-mem-move-menu (guard:popover)
+  const stylesCss = readFileSync(join(here, 'styles.css'), 'utf8')
+  assert.match(stylesCss, /\.omx-mem-move-menu\s*\{[^}]*background:\s*var\(--dsw-alias-bg-layer-2\)/s)
 })

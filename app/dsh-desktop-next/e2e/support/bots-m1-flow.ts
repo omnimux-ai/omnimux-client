@@ -183,7 +183,18 @@ export async function completeByokOpenAiOnboarding(page: Page, gateway: Scripted
     undefined,
     { timeout: 10_000 },
   )
+  const byokPutPromise = page.waitForResponse(
+    res => res.url().includes('/omnimux/byok/config') && res.request().method() === 'PUT',
+    { timeout: 25_000 },
+  )
+  const runtimeModePromise = page.waitForResponse(
+    res => res.url().includes('/omnimux/runtime/mode') && res.request().method() === 'PUT',
+    { timeout: 25_000 },
+  )
   await continueBtn.click()
+  const [byokPutRes, runtimeModeRes] = await Promise.all([byokPutPromise, runtimeModePromise])
+  assert.equal(byokPutRes.status(), 200, `Expected PUT /omnimux/byok/config 200, got ${byokPutRes.status()}`)
+  assert.equal(runtimeModeRes.status(), 200, `Expected PUT /omnimux/runtime/mode 200, got ${runtimeModeRes.status()}`)
 
   await page.locator('#omnimux-nav-rail[data-omnimux-nav-rail="1"]').waitFor({ state: 'visible', timeout: 25_000 })
   await nativeSetup.waitFor({ state: 'hidden', timeout: 10_000 })

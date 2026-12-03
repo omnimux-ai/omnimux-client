@@ -716,6 +716,7 @@ export function GroupChatView({
       bots={bots}
       sections={sections}
       readOnly={readOnly}
+      prefs={snapshot?.prefs}
       botsClient={botsClient}
       readCatalogs={readCatalogs}
       t={t}

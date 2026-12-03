@@ -108,6 +108,7 @@ export function createGroupsService(ctx, {
   emitRoomEvent = () => {},
   onStateChanged = () => {},
   onRoomRowsChanged = () => {},
+  onGroupDeleted,
   graceMs = ROOM_WORK_GRACE_MS,
   warn = () => {},
 } = {}) {
@@ -1211,6 +1212,7 @@ export function createGroupsService(ctx, {
     await mutateState((draft) => {
       if (draft.rooms) delete draft.rooms[existing.id]
     })
+    await onGroupDeleted?.(existing)
     onStateChanged()
     emitRoomEvent({ type: 'room-deleted', roomId: existing.id })
     return { deleted: true, roomId: existing.id, name: existing.name }
@@ -1224,6 +1226,7 @@ export function createGroupsService(ctx, {
     fromBotId = null,
     intent = 'chat',
     to,
+    via,
     report_back = false,
     callerWorkId,
     fromSessionId,
@@ -1282,6 +1285,7 @@ export function createGroupsService(ctx, {
         fromName: authorName,
         text: cleanText,
         openingPost: true,
+        ...(via !== undefined ? { via } : {}),
         ...(Array.isArray(files) && files.length > 0 ? { files } : {}),
         route,
         intent,

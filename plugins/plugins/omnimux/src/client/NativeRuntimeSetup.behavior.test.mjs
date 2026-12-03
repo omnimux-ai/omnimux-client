@@ -839,3 +839,66 @@ test('focus autoRefresh during active manual rescan does not wedge scanning stat
     await act(async () => { root.unmount() })
   }
 })
+
+test('NativeRuntimeSetup stays mounted while PUT /byok/config or PUT /runtime/mode is in flight even if settings snapshot pushes byokProviders early', async () => {
+  const byokPut = Promise.withResolvers()
+  const runtimeMode = Promise.withResolvers()
+  const listeners = new Set()
+  let snapshot = { status: 'ready', value: {}, user: {}, writable: true }
+  const scope = {
+    getSnapshot: () => snapshot,
+    subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+  }
+  const emitSnapshot = (nextValue, nextUser = {}) => {
+    snapshot = { status: 'ready', value: nextValue, user: nextUser, writable: true }
+    for (const fn of listeners) fn()
+  }
+
+  const baseFetch = installFetch()
+  const prevFetch = globalThis.fetch
+  globalThis.fetch = async (path, init = {}) => {
+    if (path === '/omnimux/byok/config' && init.method === 'PUT') {
+      return await byokPut.promise
+    }
+    if (path === '/omnimux/runtime/mode' && init.method === 'PUT') {
+      return await runtimeMode.promise
+    }
+    return prevFetch(path, init)
+  }
+
+  const { document, root } = await renderSetup({}, { scope })
+  try {
+    await click(byText(document, '使用自己的 Key'))
+    await act(async () => {
+      setInput(document.querySelector('#omnimux-key-api-key'), 'sk-race-test')
+      setInput(document.querySelector('#omnimux-key-base-url'), 'https://example.test/v1')
+    })
+    await click(byText(document, '继续'))
+
+    // Simulate settings push arriving mid-PUT /omnimux/byok/config (e.g. from invalidate stage)
+    await act(async () => {
+      emitSnapshot(
+        { byokProviders: [{ provider: 'anthropic', saveState: 'pending' }], scenarioBindings: { text: { channel: 'byok', provider: 'anthropic' } } },
+        { scenarioBindings: { text: { channel: 'byok', provider: 'anthropic' } } },
+      )
+    })
+    assert.ok(document.querySelector('[data-omnimux-native-runtime]'), 'Setup must remain mounted while PUT /byok/config is pending')
+
+    // Resolve PUT /byok/config -> triggers onVerified -> PUT /runtime/mode is now in flight
+    await act(async () => {
+      byokPut.resolve({ ok: true, status: 200, json: async () => ({ saved: true, revision: 2 }) })
+    })
+    await flush()
+    assert.ok(document.querySelector('[data-omnimux-native-runtime]'), 'Setup must remain mounted while PUT /runtime/mode is pending')
+
+    // Resolve PUT /runtime/mode -> setup completes and unmounts cleanly
+    await act(async () => {
+      runtimeMode.resolve({ ok: true, status: 200, json: async () => ({ ok: true, mode: 'key' }) })
+    })
+    await flush()
+    assert.equal(document.querySelector('[data-omnimux-native-runtime]'), null)
+    assert.ok(baseFetch.length >= 0)
+  } finally {
+    await act(async () => { root.unmount() })
+  }
+})

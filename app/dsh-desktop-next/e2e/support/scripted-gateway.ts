@@ -46,6 +46,11 @@ export interface ChatScriptRule {
   holdAfterFirstChunk?: boolean
   holdKey?: string
   nonStreamText?: string
+  usage?: {
+    prompt_tokens: number
+    completion_tokens: number
+    total_tokens?: number
+  }
   status?: number
   errorBody?: unknown
 }
@@ -127,6 +132,12 @@ function extractLastUserText(messages: Array<{ role?: string; content?: unknown 
 function isLikelyHelperPrompt(messages: Array<{ role?: string; content?: unknown }>): boolean {
   const combined = messages.map(m => extractMessageText(m.content)).join('\n')
   return /(?:generate|suggest|write|create)\s+(?:a\s+)?(?:short\s+)?title|生成.*标题|对话标题|session title/iu.test(combined)
+}
+
+function isLikelyMemoryReviewPrompt(messages: Array<{ role?: string; content?: unknown }>): boolean {
+  return messages.some(
+    m => m?.role === 'system' && extractMessageText(m.content).includes('You keep the long-term memory of '),
+  )
 }
 
 function readPricingFixture(): string {
@@ -743,13 +754,34 @@ export class ScriptedGateway {
       waiter(chatRequest)
     }
 
-    const matchedRule = this.chatRules.find(rule => {
+    const isMemoryReview = isLikelyMemoryReviewPrompt(messages)
+    const candidateRules = isMemoryReview
+      ? this.chatRules.filter(rule => rule.id?.includes('memory-review'))
+      : this.chatRules
+
+    const matchedRule = candidateRules.find(rule => {
       if (typeof rule.match === 'string') return lastUserText.includes(rule.match)
       if (rule.match instanceof RegExp) return rule.match.test(lastUserText)
       return rule.match(chatRequest)
     })
 
     if (!matchedRule) {
+      if (isMemoryReview) {
+        const emptyReview = '{"changes":[]}'
+        if (!stream) {
+          sendJson(res, 200, {
+            id: `chatcmpl-review-${String(Date.now())}`,
+            object: 'chat.completion',
+            created: Math.floor(Date.now() / 1000),
+            model,
+            choices: [{ index: 0, message: { role: 'assistant', content: emptyReview }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+          })
+          return
+        }
+        await this.writeSseChunks(res, model, [emptyReview], 0, false)
+        return
+      }
       if (isLikelyHelperPrompt(messages)) {
         const helperText = 'Golden E2E Session'
         if (!stream) {
@@ -783,6 +815,13 @@ export class ScriptedGateway {
     const toolCalls = matchedRule.toolCalls ?? []
     const chunks = matchedRule.chunks.length > 0 ? matchedRule.chunks : (toolCalls.length > 0 ? [] : [''])
     const finishReason = matchedRule.finishReason ?? (toolCalls.length > 0 ? 'tool_calls' : 'stop')
+    const usage = matchedRule.usage
+      ? {
+          prompt_tokens: matchedRule.usage.prompt_tokens,
+          completion_tokens: matchedRule.usage.completion_tokens,
+          total_tokens: matchedRule.usage.total_tokens ?? (matchedRule.usage.prompt_tokens + matchedRule.usage.completion_tokens),
+        }
+      : { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 }
     if (!stream) {
       const text = matchedRule.nonStreamText ?? chunks.join('')
       const serializedToolCalls = toolCalls.map(tc => ({
@@ -809,7 +848,7 @@ export class ScriptedGateway {
             finish_reason: finishReason,
           },
         ],
-        usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
+        usage,
       })
       return
     }
@@ -823,6 +862,7 @@ export class ScriptedGateway {
       toolCalls,
       finishReason,
       matchedRule.holdKey,
+      usage,
     )
   }
 
@@ -835,6 +875,11 @@ export class ScriptedGateway {
     toolCalls: readonly ScriptedToolCall[] = [],
     finishReason: 'stop' | 'tool_calls' = 'stop',
     holdKey?: string,
+    usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } = {
+      prompt_tokens: 12,
+      completion_tokens: 8,
+      total_tokens: 20,
+    },
   ): Promise<void> {
     const id = `chatcmpl-e2e-${String(Date.now())}`
     const created = Math.floor(Date.now() / 1000)
@@ -948,7 +993,7 @@ export class ScriptedGateway {
       created,
       model,
       choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
-      usage: { prompt_tokens: 12, completion_tokens: 8, total_tokens: 20 },
+      usage,
     })}\n\n`)
     res.write('data: [DONE]\n\n')
     res.end()

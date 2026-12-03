@@ -118,8 +118,8 @@ describe('06 Bots M3 parity (Golden E2E)', () => {
       expect(outcome.roomName).toBe('内容制作群')
       expect(gateway.getUnexpectedRequests()).toEqual([])
 
-      failed = false
       await currentSession.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
+      failed = false
     } catch (error) {
       if (failed) {
         const artifactDir = await currentSession.captureFailureArtifacts('06-bots-m3-parity')

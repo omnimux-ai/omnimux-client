@@ -342,3 +342,50 @@ test('Bot HTTP maps not_found -> 404 and readonly -> 409 instead of 500 internal
   assert.equal(r3.body.code, 'not-found')
   errQa.dispose()
 })
+
+test('M4 memory subroutes (/memory, /memory/*) and memory/* status mappings route cleanly via Bot HTTP', async () => {
+  const seen = []
+  const qa = setup({
+    handleHttpRequest({ method, subpath, query, body }) {
+      seen.push({ method, subpath, query, body })
+      if (subpath === 'memory/refused') throw Object.assign(new Error('Refused'), { code: 'memory/refused' })
+      if (subpath === 'memory/denied') throw Object.assign(new Error('Denied'), { code: 'memory/denied' })
+      if (subpath === 'memory/gone') throw Object.assign(new Error('Gone'), { code: 'memory/bot-gone' })
+      if (subpath === 'memory/recent') throw Object.assign(new Error('Recent removal'), { code: 'memory/recent-removal' })
+      if (subpath === 'memory/failed') throw Object.assign(new Error('Failed'), { code: 'memory/failed' })
+      return { ok: true, subpath, query, body }
+    },
+  })
+
+  const viewRes = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'GET',
+    url: '/omnimux/bots/memory?botId=b1&summarize=1',
+  })
+  assert.equal(viewRes.status, 200)
+  assert.equal(viewRes.body.result.subpath, 'memory')
+  assert.deepEqual(viewRes.body.result.query, { botId: 'b1', summarize: '1' })
+
+  const addRes = await qa.request({
+    targetRoute: qa.prefixRoute,
+    method: 'POST',
+    url: '/omnimux/bots/memory/add',
+    headers: { origin: ORIGIN, 'content-type': 'application/json' },
+    chunks: [JSON.stringify({ botId: 'b1', text: 'Remember CI checks' })],
+  })
+  assert.equal(addRes.status, 200)
+  assert.equal(addRes.body.result.subpath, 'memory/add')
+
+  const r400 = await qa.request({ targetRoute: qa.prefixRoute, method: 'POST', url: '/omnimux/bots/memory/refused', headers: { origin: ORIGIN, 'content-type': 'application/json' }, chunks: ['{}'] })
+  assert.equal(r400.status, 400)
+  const r403 = await qa.request({ targetRoute: qa.prefixRoute, method: 'POST', url: '/omnimux/bots/memory/denied', headers: { origin: ORIGIN, 'content-type': 'application/json' }, chunks: ['{}'] })
+  assert.equal(r403.status, 403)
+  const r404 = await qa.request({ targetRoute: qa.prefixRoute, method: 'POST', url: '/omnimux/bots/memory/gone', headers: { origin: ORIGIN, 'content-type': 'application/json' }, chunks: ['{}'] })
+  assert.equal(r404.status, 404)
+  const r409 = await qa.request({ targetRoute: qa.prefixRoute, method: 'POST', url: '/omnimux/bots/memory/recent', headers: { origin: ORIGIN, 'content-type': 'application/json' }, chunks: ['{}'] })
+  assert.equal(r409.status, 409)
+  const r503 = await qa.request({ targetRoute: qa.prefixRoute, method: 'POST', url: '/omnimux/bots/memory/failed', headers: { origin: ORIGIN, 'content-type': 'application/json' }, chunks: ['{}'] })
+  assert.equal(r503.status, 503)
+  assert.equal(seen.length, 7)
+  qa.dispose()
+})
