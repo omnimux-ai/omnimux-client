@@ -152,3 +152,69 @@ test('an old verification cannot resume a write or overwrite the next account’
   }
   assert.equal(reads, 2)
 })
+
+test('502 self_failed fails open without opening LoginGate or corrupting subsequent verified balance', async (t) => {
+  let logins = 0
+  let notices = 0
+  let phase = '502'
+  setQuotaPrecheckImpl({
+    ensureLogin: ({ onCancel }) => { logins++; onCancel() },
+    notify: () => { notices++ },
+  })
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, '/omnimux/auth/status?verify=1')
+    if (phase === '502') {
+      return Response.json({ logged_in: false, verified: false, base_url: 'https://omnimux.ai' }, { status: 502 })
+    }
+    return Response.json({ logged_in: true, id: 'user-502', quota_usd: 12 })
+  })
+
+  assert.deepEqual(await ensureQuota({ userInitiated: true }), { ok: true })
+  assert.equal(logins, 0, '502 self_failed must not trigger LoginGate')
+  assert.equal(notices, 0)
+
+  phase = 'ok'
+  assert.deepEqual(await ensureQuota({ userInitiated: true }), { ok: true })
+  assert.equal(logins, 0)
+})
+
+test('unsigned-to-signed-in verify transition returns quota result instead of stale auth failure', async (t) => {
+  let logins = 0
+  let phase = 'unsigned'
+  setQuotaPrecheckImpl({
+    ensureLogin: ({ onCancel }) => { logins++; onCancel() },
+    notify: () => {},
+  })
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (phase === 'unsigned') return Response.json({ logged_in: false, verified: null, base_url: 'https://omnimux.ai' })
+    return Response.json({ logged_in: true, id: 'u1', username: 'ada', quota_usd: 5 })
+  })
+
+  // Initial unverified status check observes logged_in: false (sets lastIdentity.logged_in = false).
+  await getStatus(false)
+  // User signs in externally / via shared store, then clicks action triggering ensureQuota().
+  phase = 'signed-in'
+  assert.deepEqual(await ensureQuota({ userInitiated: true }), { ok: true })
+  assert.equal(logins, 0, 'valid signed-in verify response must not fail as auth')
+})
+
+test('ensureQuota waits for async ensureLogin completion instead of resolving when prompt opens', async () => {
+  let deferredCallbacks = null
+  setQuotaPrecheckImpl({
+    getStatus: async () => ({ ok: true, status: 200, body: { logged_in: false } }),
+    ensureLogin: async (opts) => {
+      deferredCallbacks = opts
+    },
+    notify: () => {},
+  })
+
+  let settled = false
+  const pending = ensureQuota({ userInitiated: true }).then((res) => {
+    settled = true
+    return res
+  })
+  await new Promise((r) => setTimeout(r, 15))
+  assert.equal(settled, false, 'async ensureLogin opening prompt must not resolve login() early')
+  deferredCallbacks.onCancel()
+  assert.deepEqual(await pending, { ok: false, reason: 'auth' })
+})

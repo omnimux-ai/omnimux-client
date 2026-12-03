@@ -5,6 +5,7 @@ import {
   subscribeIdentity,
   getStatus,
   getStatusCached,
+  getStatusGeneration,
   invalidateStatusCache,
   logout,
   peekStatusCache,
@@ -209,4 +210,27 @@ it('publishes login, account switch and successful logout without treating quota
   assert.equal(getIdentitySnapshot().id, 2)
   await logout()
   assert.deepEqual(events.map(({ loggedIn, id }) => [loggedIn, id]), [[true, 1], [true, 2], [false, null]])
+})
+
+it('502 self_failed drops statusCache without bumping statusGeneration or flipping signed-in identity', async (t) => {
+  resetStatusCache()
+  t.after(() => resetStatusCache())
+  rememberLoggedInStatus({ logged_in: true, id: 7, username: 'ada', base_url: 'https://omnimux.ai' })
+  const generationBefore = getStatusGeneration()
+  const identityBefore = getIdentitySnapshot()
+  const identityChanges = []
+  const stop = subscribeIdentity(() => identityChanges.push(getIdentitySnapshot()))
+  t.after(stop)
+
+  t.mock.method(globalThis, 'fetch', async () => jsonResponse(
+    { logged_in: false, verified: false, base_url: 'https://omnimux.ai' },
+    { ok: false, status: 502 },
+  ))
+
+  const res = await getStatus(true)
+  assert.equal(res.status, 502)
+  assert.equal(peekStatusCache(), null, '502 verify failure must clear statusCache')
+  assert.equal(getStatusGeneration(), generationBefore, '502 self_failed must not bump statusGeneration')
+  assert.equal(getIdentitySnapshot(), identityBefore, '502 self_failed must not flip signed-in identity to logged out')
+  assert.equal(identityChanges.length, 0)
 })

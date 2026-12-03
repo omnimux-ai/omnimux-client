@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Button, IconButton, Tabs } from 'dsh-ui-kit'
-import { api } from './api.js'
+import { api, normalizeApiErrorMessage } from './api.js'
 import { injectInfluencerStyles } from './styles.js'
 import { useBuilder } from './hooks/useBuilder.js'
 import { useMotion } from './hooks/useMotion.js'
@@ -45,6 +45,15 @@ function readFileAsDataUrl(file) {
     reader.onerror = () => reject(reader.error || new Error('File read failed'))
     reader.readAsDataURL(file)
   })
+}
+
+export function formatTaskError(t, err, fallbackKey = 'Request failed') {
+  if (!err || err?.code === 'cancelled' || err?.handledByGate === true) return ''
+  const normalized = normalizeApiErrorMessage(err?.code, err?.message)
+  if (normalized === 'Please sign in to OmniMux and try again.' || normalized === 'Insufficient user quota') {
+    return t(normalized)
+  }
+  return normalized || t(fallbackKey)
 }
 
 export function InfluencerStage({ t, store, visible = true }) {
@@ -107,16 +116,21 @@ export function InfluencerStage({ t, store, visible = true }) {
     }, 3500)
   }, [])
 
+  const notifyError = useCallback((err, fallbackKey = 'Request failed') => {
+    const message = formatTaskError(t, err, fallbackKey)
+    if (message) notify(message, true)
+  }, [notify, t])
+
   const loadOverview = useCallback(async () => {
     try {
       const data = await api.getOverview()
       setOverview(data)
     } catch (err) {
-      notify(err?.message || t('Request failed'), true)
+      notifyError(err, 'Request failed')
     } finally {
       setLoading(false)
     }
-  }, [notify, t])
+  }, [notifyError])
 
   useEffect(() => {
     if (visible) loadOverview()
@@ -208,7 +222,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       setRightTab('history')
       setMobilePane('main')
     } catch (err) {
-      notify(err?.message || t('Could not submit the task. Please try again.'), true)
+      notifyError(err, 'Could not submit the task. Please try again.')
     } finally {
       setBusySheet(false)
     }
@@ -221,7 +235,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       setMvTarget((prev) => (prev ? { ...prev, child: res.task } : prev))
       void loadOverview()
     } catch (err) {
-      notify(err?.message || t('Could not submit the multi-view task. Please try again.'), true)
+      notifyError(err, 'Could not submit the multi-view task. Please try again.')
     }
   }
 
@@ -241,7 +255,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         motion.updateCurrent({ prompt: res.prompt })
       }
     } catch (err) {
-      notify(err?.message || t('Request failed'), true)
+      notifyError(err, 'Request failed')
     } finally {
       setBusyPlan(false)
     }
@@ -270,9 +284,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       })
       setRecreateStage('ready')
     } catch (err) {
-      if (err?.code !== 'cancelled') {
-        notify(err?.message || t('Could not analyze the reference video. Please try again.'), true)
-      }
+      notifyError(err, 'Could not analyze the reference video. Please try again.')
       setRecreateStage('idle')
     } finally {
       setBusyPlan(false)
@@ -286,7 +298,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       try {
         await api.cancelRecreate(motion.activeRunId)
       } catch (err) {
-        notify(err?.message || t('Request failed'), true)
+        notifyError(err, 'Request failed')
       }
     }
     setBusyPlan(false)
@@ -314,7 +326,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       setRightTab('history')
       setMobilePane('main')
     } catch (err) {
-      notify(err?.message || t('Could not submit the video task. Please try again.'), true)
+      notifyError(err, 'Could not submit the video task. Please try again.')
     } finally {
       setBusyMotion(false)
     }
@@ -346,7 +358,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         ? { ...prev, modelConfig: updated, ...(updated.mediaContracts ? { mediaContracts: updated.mediaContracts } : {}) }
         : prev))
     } catch (err) {
-      notify(err?.message || t('Request failed'), true)
+      notifyError(err, 'Request failed')
     } finally {
       setBusyModelSave(false)
     }
@@ -360,7 +372,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         ? { ...prev, modelConfig: updated, ...(updated.mediaContracts ? { mediaContracts: updated.mediaContracts } : {}) }
         : prev))
     } catch (err) {
-      notify(err?.message || t('Request failed'), true)
+      notifyError(err, 'Request failed')
     } finally {
       setBusyModelSave(false)
     }
@@ -454,7 +466,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         fallbackOpenInput()
         return
       }
-      notify(err?.message || t('File upload failed. Please try again.'), true)
+      notifyError(err, 'File upload failed. Please try again.')
     }
   }
 
@@ -545,7 +557,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       void loadOverview()
       notify(t('Saved to asset library'), false)
     } catch (err) {
-      notify(err?.message || t('Request failed'), true)
+      notifyError(err, 'Request failed')
     }
   }
 
@@ -565,7 +577,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         notify(t('Saved as local preset'), false)
       }
     } catch (err) {
-      notify(err?.message || t('Request failed'), true)
+      notifyError(err, 'Request failed')
     }
   }
 
@@ -575,7 +587,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       setOverview((prev) => (prev ? { ...prev, localPresets: (prev.localPresets || []).filter((p) => p.id !== id) } : prev))
       notify(t('Local preset removed'), false)
     } catch (err) {
-      notify(err?.message || t('Request failed'), true)
+      notifyError(err, 'Request failed')
     }
   }
 
@@ -587,7 +599,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       if (previewTarget?.task?.task_id === taskId) setPreviewTarget(null)
       setOverview((prev) => (prev ? { ...prev, tasks: (prev.tasks || []).filter((x) => x.task_id !== taskId && x.parent_task_id !== taskId) } : prev))
     } catch (err) {
-      notify(err?.message || t('Request failed'), true)
+      notifyError(err, 'Request failed')
     } finally {
       setBusyDelete(false)
     }
@@ -597,8 +609,9 @@ export function InfluencerStage({ t, store, visible = true }) {
     try {
       const res = await api.retryTask(taskId)
       setOverview((prev) => (prev ? { ...prev, tasks: [res.task, ...(prev.tasks || [])] } : prev))
+      void loadOverview()
     } catch (err) {
-      notify(err?.message || t('Request failed'), true)
+      notifyError(err, 'Request failed')
     }
   }
 
