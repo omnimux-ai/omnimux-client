@@ -54,5 +54,5 @@ date: "2026-11-27"
 
 ## 已知存量差距与收敛方向
 
-- **待补齐的 SSRF 与 DNS IP 固定**：`plugins/plugins/omnimux-inspiration/src/scraper-fallback.js`（`#383`）、`plugins/plugins/omnimux-inspiration/src/downloader.js`、`plugins/plugins/omnimux-workflow/src/workflow/videoExtraction/urlGuard.ts`（`#385`）及 `app/dsh-desktop-next/src/upstream-family/file-actions.ts`（`#377`）当前做 DNS 预检后仍调用无固定 `fetch`；`plugins/plugins/omnimux/src/media/stt-audio.js` 当前尚无 DNS 校验与 IP 固定。同时多个插件存在重复手写的 SSRF/IPv6/固定连接工具，后续应抽为共享安全模块并消除重复实现。
+- **已完成单点补齐、待抽共享模块**：`plugins/plugins/omnimux-inspiration/src/downloader.js`、`plugins/plugins/omnimux-inspiration/src/scraper-fallback.js`、`plugins/plugins/omnimux-workflow/src/workflow/videoExtraction/urlGuard.ts`、`plugins/plugins/omnimux/src/media/stt-audio.js` 及 `app/dsh-desktop-next/src/upstream-family/file-actions.ts` 均已补齐 `2000::/3` IPv6 严格白名单、DNS 预检、Socket 级 IP 固定连接、重定向敏感请求头剥离或内容魔数校验；但多个插件与桌面壳仍存在重复手写的 SSRF/IPv6/固定连接工具，后续应抽为共享安全模块并消除重复实现。
 - **待自动化门禁**：路由 `auth` 声明与 `connection.requestRejection` 守卫目前靠人工评审保障，后续可补充静态扫描门禁。

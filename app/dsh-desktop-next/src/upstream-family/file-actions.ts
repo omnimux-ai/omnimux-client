@@ -5,35 +5,55 @@
 import { randomUUID } from 'node:crypto'
 import { lookup as dnsLookup } from 'node:dns/promises'
 import { closeSync, mkdirSync, openSync, realpathSync, rmSync } from 'node:fs'
+import * as http from 'node:http'
+import * as https from 'node:https'
 import { isIP } from 'node:net'
 import { dirname, extname, join } from 'node:path'
-import { Readable } from 'node:stream'
+import { Readable, type Transform } from 'node:stream'
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 import type { FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/types'
 import { resolveDragFileName } from '@deepseek-ai/dsh-util-file-drag'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { FILE_ACTIONS_IPC } from './file-actions-ipc.ts'
 
+const MAX_IMAGE_REDIRECTS = 5
+
 const BLOCKED_HOSTNAMES = new Set([
   'localhost',
   'localhost.localdomain',
+  'ip6-localhost',
+  'ip6-loopback',
+  '0.0.0.0',
   'instance-data',
   'metadata',
   'metadata.google.internal',
   'metadata.goog',
 ])
-const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'] as const
+const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa', '.localdomain'] as const
+
+function isAlternativeNumericIpv4Host(hostname: string): boolean {
+  if (/^\d+$/u.test(hostname) || /^0x[0-9a-f]+$/iu.test(hostname)) return true
+  const parts = hostname.split('.')
+  return parts.length >= 2 && parts.length <= 4 && parts.every(part => /^(?:0x[0-9a-f]+|0[0-7]*|[1-9]\d*)$/iu.test(part))
+}
 
 function isPrivateIpv4(address: string): boolean {
   const parts = address.split('.')
   if (parts.length !== 4 || !parts.every(part => /^\d{1,3}$/u.test(part))) return false
   const octets = parts.map(Number)
   if (octets.some(value => value > 255)) return false
-  const [a, b] = octets as [number, number, number, number]
+  const [a, b, c] = octets as [number, number, number, number]
   if (a === 0 || a === 10 || a === 127) return true
   if (a === 100 && b >= 64 && b <= 127) return true
   if (a === 169 && b === 254) return true
   if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 0 && c === 0) return true
+  if (a === 192 && b === 0 && c === 2) return true
+  if (a === 192 && b === 88 && c === 99) return true
   if (a === 192 && b === 168) return true
+  if (a === 198 && (b === 18 || b === 19)) return true
+  if (a === 198 && b === 51 && c === 100) return true
+  if (a === 203 && b === 0 && c === 113) return true
   return a >= 224
 }
 
@@ -86,45 +106,45 @@ function expandIpv6Words(bare: string): number[] | null {
 }
 
 function isPrivateIpv6(address: string): boolean {
-  const bare = address.includes('%') ? address.slice(0, address.indexOf('%')) : address
-  const words = expandIpv6Words(bare)
+  if (address.includes('%')) return true
+  const words = expandIpv6Words(address)
   if (words === null) return true
-  const [w0, w1, w2, w3, w4, w5, w6, w7] = words as [number, number, number, number, number, number, number, number]
-  // Unspecified (::) and loopback (::1)
-  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0 && w6 === 0 && (w7 === 0 || w7 === 1)) return true
-  // IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96)
-  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && (w5 === 0xffff || w5 === 0)) {
+  const [w0, w1, , , , w5, w6, w7] = words as [number, number, number, number, number, number, number, number]
+  const allZeroPrefix = words[0] === 0 && words[1] === 0 && words[2] === 0 && words[3] === 0 && words[4] === 0
+  // IPv4-mapped (::ffff:0:0/96): delegate embedded IPv4 check
+  if (allZeroPrefix && w5 === 0xffff) {
     return isPrivateIpv4(`${w6 >> 8}.${w6 & 0xff}.${w7 >> 8}.${w7 & 0xff}`)
   }
-  // 6to4 (2002::/16) embedding private IPv4
-  if (w0 === 0x2002) {
-    return isPrivateIpv4(`${w1 >> 8}.${w1 & 0xff}.${w2 >> 8}.${w2 & 0xff}`)
-  }
-  // NAT64 well-known prefix (64:ff9b::/96) and discard-only (100::/64)
-  if (w0 === 0x0064 || w0 === 0x0100) return true
-  // Unique local (fc00::/7)
-  if ((w0 & 0xfe00) === 0xfc00) return true
-  // Link-local (fe80::/10) and deprecated site-local (fec0::/10)
-  if ((w0 & 0xff80) === 0xfe80) return true
-  // Multicast (ff00::/8)
-  if ((w0 & 0xff00) === 0xff00) return true
+  // Fail-closed: only allow global unicast 2000::/3 outside reserved sub-ranges
+  if ((w0 & 0xe000) !== 0x2000) return true
+  // 2001::/23 (Teredo, ORCHID, benchmarking, etc.)
+  if (w0 === 0x2001 && w1 < 0x0200) return true
+  // 2001:db8::/32 (documentation)
+  if (w0 === 0x2001 && w1 === 0x0db8) return true
+  // 2002::/16 (6to4)
+  if (w0 === 0x2002) return true
+  // 3fff::/20 (documentation, RFC 9637)
+  if (w0 === 0x3fff && w1 < 0x1000) return true
   return false
 }
 
 export function isPrivateIpAddress(address: string): boolean {
   const normalized = address.trim().toLowerCase().replace(/^\[|\]$/gu, '')
+  if (!normalized || normalized.includes('%')) return true
   const version = isIP(normalized)
   if (version === 4) return isPrivateIpv4(normalized)
   if (version === 6) return isPrivateIpv6(normalized)
-  return false
+  return true
 }
 
 export function isBlockedImageHost(hostname: string): boolean {
-  const bare = hostname.trim().toLowerCase().replace(/\.$/u, '').replace(/^\[|\]$/gu, '')
+  const bare = hostname.trim().toLowerCase().replace(/\.+$/u, '').replace(/^\[|\]$/gu, '')
   if (!bare) return true
   if (BLOCKED_HOSTNAMES.has(bare)) return true
   if (BLOCKED_HOST_SUFFIXES.some(suffix => bare.endsWith(suffix))) return true
+  if (bare.includes('%')) return true
   if (isIP(bare) !== 0) return isPrivateIpAddress(bare)
+  if (isAlternativeNumericIpv4Host(bare)) return true
   return false
 }
 
@@ -135,11 +155,109 @@ export function isAllowedImageMediaType(contentType: string): boolean {
   return ALLOWED_IMAGE_MEDIA_TYPES.has(mime)
 }
 
+const VALID_BMP_DIB_SIZES = new Set([12, 16, 40, 52, 56, 64, 108, 124])
+
+export function sniffAllowedImageMime(bytes: Uint8Array): string | null {
+  if (bytes.length < 3) return null
+  // PNG / APNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes.length >= 8
+    && bytes[0] === 0x89
+    && bytes[1] === 0x50
+    && bytes[2] === 0x4e
+    && bytes[3] === 0x47
+    && bytes[4] === 0x0d
+    && bytes[5] === 0x0a
+    && bytes[6] === 0x1a
+    && bytes[7] === 0x0a
+  ) {
+    return 'image/png'
+  }
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  // GIF: GIF87a / GIF89a
+  if (
+    bytes.length >= 6
+    && bytes[0] === 0x47
+    && bytes[1] === 0x49
+    && bytes[2] === 0x46
+    && bytes[3] === 0x38
+    && (bytes[4] === 0x37 || bytes[4] === 0x39)
+    && bytes[5] === 0x61
+  ) {
+    return 'image/gif'
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes.length >= 12
+    && bytes[0] === 0x52
+    && bytes[1] === 0x49
+    && bytes[2] === 0x46
+    && bytes[3] === 0x46
+    && bytes[8] === 0x57
+    && bytes[9] === 0x45
+    && bytes[10] === 0x42
+    && bytes[11] === 0x50
+  ) {
+    return 'image/webp'
+  }
+  // BMP: 'BM', reserved zero bytes (6..9), data offset >= 26, standard DIB header size
+  if (
+    bytes.length >= 18
+    && bytes[0] === 0x42
+    && bytes[1] === 0x4d
+    && bytes[6] === 0
+    && bytes[7] === 0
+    && bytes[8] === 0
+    && bytes[9] === 0
+  ) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const dataOffset = view.getUint32(10, true)
+    const dibSize = view.getUint32(14, true)
+    if (dataOffset >= 26 && VALID_BMP_DIB_SIZES.has(dibSize)) {
+      return 'image/bmp'
+    }
+  }
+  // ICO: 00 00 01 00, image count >= 1, minimum 1 directory entry (22 bytes)
+  if (
+    bytes.length >= 22
+    && bytes[0] === 0x00
+    && bytes[1] === 0x00
+    && bytes[2] === 0x01
+    && bytes[3] === 0x00
+  ) {
+    const count = bytes[4]! | (bytes[5]! << 8)
+    if (count >= 1) return 'image/x-icon'
+  }
+  // TIFF: II*\0 or MM\0*
+  if (
+    bytes.length >= 8
+    && ((bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00)
+      || (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a))
+  ) {
+    return 'image/tiff'
+  }
+  // AVIF / HEIC / HEIF via ISO BMFF 'ftyp'
+  if (
+    bytes.length >= 12
+    && bytes[4] === 0x66
+    && bytes[5] === 0x74
+    && bytes[6] === 0x79
+    && bytes[7] === 0x70
+  ) {
+    const brand = String.fromCharCode(bytes[8]!, bytes[9]!, bytes[10]!, bytes[11]!)
+    if (brand === 'avif' || brand === 'avis') return 'image/avif'
+    if (brand === 'heic' || brand === 'heix' || brand === 'hevc' || brand === 'hevx') return 'image/heic'
+    if (brand === 'mif1' || brand === 'msf1' || brand === 'heif') return 'image/heif'
+  }
+  return null
+}
+
 /** The Electron main-process modules the file actions use. */
 export type FileActionsElectron = Pick<typeof import('electron'), 'app' | 'ipcMain' | 'net' | 'session'>
 
-/** In-memory partition for image reads: an empty cookie jar and none of the application window's request handlers. */
-const IMAGE_READ_PARTITION = 'dsh-desktop-image-read'
 /** HTTP statuses whose Response must be constructed without a body stream. */
 const NULL_BODY_STATUSES = new Set([204, 205, 304])
 
@@ -182,59 +300,179 @@ function saveRequest(value: unknown): { url: URL; name?: string; mediaType?: str
   }
 }
 
+export type PinnedImageAddress = { address: string; family: 4 | 6 }
+export type PinnedImageRequestFn = typeof https.request
+
+function buildPinnedImageLookup(addresses: readonly PinnedImageAddress[]): NonNullable<https.RequestOptions['lookup']> {
+  const normalized = addresses.map(entry => ({ address: entry.address, family: entry.family }))
+  return ((_hostname, opts, cb) => {
+    const callback = typeof opts === 'function' ? opts : cb
+    if (typeof callback !== 'function') return
+    if (opts && typeof opts === 'object' && 'all' in opts && opts.all) {
+      ;(callback as (err: NodeJS.ErrnoException | null, addresses: PinnedImageAddress[]) => void)(null, normalized)
+      return
+    }
+    const requestedFamily = opts && typeof opts === 'object' && 'family' in opts ? opts.family : undefined
+    const picked = requestedFamily === 4 || requestedFamily === 6
+      ? normalized.find(entry => entry.family === requestedFamily)
+      : normalized[0]
+    if (!picked) {
+      const err = Object.assign(new Error('Pinned address family mismatch'), { code: 'ENOTFOUND' })
+      ;(callback as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(err, '', 0)
+      return
+    }
+    ;(callback as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(
+      null,
+      picked.address,
+      picked.family,
+    )
+  }) as NonNullable<https.RequestOptions['lookup']>
+}
+
+function decodeImageBodyStream(incoming: http.IncomingMessage): { stream: Readable; decoded: boolean } {
+  const encoding = String(incoming.headers['content-encoding'] ?? '').trim().toLowerCase()
+  let decoder: Transform | null = null
+  if (encoding === 'gzip' || encoding === 'x-gzip') decoder = createGunzip()
+  else if (encoding === 'deflate') decoder = createInflate()
+  else if (encoding === 'br') decoder = createBrotliDecompress()
+  if (decoder === null) return { stream: incoming, decoded: false }
+  incoming.on('error', (error) => {
+    decoder!.destroy(error)
+  })
+  return { stream: incoming.pipe(decoder), decoded: true }
+}
+
 /**
- * Request one hop of an original image through Chromium, which reaches it the way the window showing it does: Node's
- * `fetch` in this process follows neither the system proxy (see src/system-proxy.ts) nor the system certificates.
- * `net.fetch` rejects a manual redirect, so a redirect answers here as a body-less response the caller validates.
- * @param electron - Electron main-process modules.
- * @param url - validated hop.
+ * Request one hop of an original image using Node `http(s).request` pinned to the pre-validated IP addresses,
+ * preventing DNS rebinding and omitting cookies, credentials, and referrer headers.
+ * @param url - validated hop target.
+ * @param pinnedAddresses - validated public IP addresses from DNS or literal URL.
  * @param signal - stops the request and its body.
+ * @param requestImpl - optional Node `http(s).request` override for deterministic tests.
  * @returns the hop's response.
  */
-function requestImageHop({ net, session }: FileActionsElectron, url: URL, signal: AbortSignal): Promise<Response> {
+function requestPinnedImageHop(
+  url: URL,
+  pinnedAddresses: readonly PinnedImageAddress[],
+  signal: AbortSignal,
+  requestImpl?: PinnedImageRequestFn,
+): Promise<Response> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
-    const request = net.request({ url: url.href, session: session.fromPartition(IMAGE_READ_PARTITION),
-      redirect: 'manual', credentials: 'omit', referrerPolicy: 'no-referrer' })
-    let body: Readable | undefined
-    const abort = (): void => {
-      reject(signal.reason as Error)
-      body?.destroy(signal.reason as Error)
-      request.abort()
+    if (pinnedAddresses.length === 0) {
+      reject(new Error('Invalid image URL'))
+      return
     }
-    signal.addEventListener('abort', abort, { once: true })
-    request.on('redirect', (status, _method, location) => {
-      signal.removeEventListener('abort', abort)
-      resolve(new Response(null, { status, headers: { location } }))
-      // A redirect left unfollowed without an abort reports itself as a failure.
-      request.abort()
-    })
-    request.on('response', (incoming) => {
-      // Electron's IncomingMessage is a Node Readable at runtime; its declared type only guarantees NodeJS.ReadableStream.
-      body = incoming as unknown as Readable
-      body.once('close', () => {
-        signal.removeEventListener('abort', abort)
-        request.abort()
-      })
+    const isHttps = url.protocol === 'https:'
+    const bareHost = url.hostname.trim().toLowerCase().replace(/\.+$/u, '').replace(/^\[|\]$/gu, '')
+    const requestFn = requestImpl ?? (isHttps ? https.request : http.request)
+    let body: Readable | undefined
+    let incomingStream: http.IncomingMessage | undefined
+    let settled = false
+    let request: http.ClientRequest | undefined
+    let destroyOnAssign = false
+    const abort = (): void => {
+      const reason = signal.reason instanceof Error ? signal.reason : new Error('Aborted')
+      if (body) body.destroy(reason)
+      else incomingStream?.destroy(reason)
+      request?.destroy(reason)
+      if (!settled) {
+        settled = true
+        reject(reason)
+      }
+    }
+    request = requestFn({
+      hostname: bareHost,
+      port: url.port ? Number(url.port) : isHttps ? 443 : 80,
+      path: `${url.pathname}${url.search}`,
+      method: 'GET',
+      headers: { 'accept-encoding': 'identity' },
+      agent: false,
+      lookup: buildPinnedImageLookup(pinnedAddresses),
+      ...(isHttps && isIP(bareHost) === 0 ? { servername: bareHost } : {}),
+    }, (incoming) => {
+      if (settled) {
+        incoming.on('error', () => {})
+        incoming.resume()
+        return
+      }
+      settled = true
+      incomingStream = incoming
       try {
+        const status = incoming.statusCode ?? 500
+        if (!Number.isInteger(status) || status < 200 || status > 599) {
+          throw new Error('Original image unavailable')
+        }
         const headers = new Headers()
         for (const [name, value] of Object.entries(incoming.headers)) {
-          for (const item of Array.isArray(value) ? value : [value]) headers.append(name, item)
+          for (const item of Array.isArray(value) ? value : [value]) {
+            if (typeof item === 'string') headers.append(name, item)
+          }
         }
+        if ([301, 302, 303, 307, 308].includes(status)) {
+          signal.removeEventListener('abort', abort)
+          incoming.on('error', () => {})
+          incoming.destroy()
+          if (request) request.destroy()
+          else destroyOnAssign = true
+          resolve(new Response(null, { status, headers }))
+          return
+        }
+        if (NULL_BODY_STATUSES.has(status)) {
+          signal.removeEventListener('abort', abort)
+          incoming.on('error', () => {})
+          incoming.resume()
+          if (request) request.destroy()
+          else destroyOnAssign = true
+          resolve(new Response(null, { status, headers }))
+          return
+        }
+        const { stream, decoded } = decodeImageBodyStream(incoming)
+        body = stream
+        if (decoded) {
+          headers.delete('content-encoding')
+          headers.delete('content-length')
+        }
+        const originalDestroy = body.destroy.bind(body)
+        body.destroy = ((error?: Error) => {
+          signal.removeEventListener('abort', abort)
+          if (body !== incoming) incoming.destroy(error)
+          request?.destroy(error)
+          return originalDestroy(error)
+        }) as typeof body.destroy
+        body.once('close', () => {
+          signal.removeEventListener('abort', abort)
+          request?.destroy()
+        })
+        body.once('end', () => {
+          signal.removeEventListener('abort', abort)
+        })
         resolve(new Response(
-          NULL_BODY_STATUSES.has(incoming.statusCode) ? null : Readable.toWeb(body) as unknown as ReadableStream<Uint8Array>,
-          { status: incoming.statusCode, headers },
+          Readable.toWeb(body) as unknown as ReadableStream<Uint8Array>,
+          { status, headers },
         ))
       } catch (error) {
+        signal.removeEventListener('abort', abort)
+        incoming.on('error', () => {})
+        if (body) body.destroy(error as Error)
+        else incoming.destroy(error as Error)
+        if (request) request.destroy(error as Error)
+        else destroyOnAssign = true
         reject(error as Error)
-        body.destroy()
       }
     })
+    if (destroyOnAssign) {
+      request.destroy()
+    } else {
+      signal.addEventListener('abort', abort, { once: true })
+    }
     request.on('error', (error) => {
       signal.removeEventListener('abort', abort)
-      reject(error)
+      if (!settled) {
+        settled = true
+        reject(error)
+      }
     })
-    // ClientRequest is a Writable: without end() the request is never sent.
     request.end()
   })
 }
@@ -244,8 +482,10 @@ function requestImageHop({ net, session }: FileActionsElectron, url: URL, signal
  * @param electron - Electron main-process modules.
  * @param assertOwner - rejects shell pages, subframes, and unowned windows.
  * @param hostUrl - current application Host excluded from image reads.
+ * @param resolveHost - optional DNS host resolver override for tests.
+ * @param requestImpl - optional Node `http(s).request` override for tests.
  */
-export type ImageHostResolver = (hostname: string) => Promise<readonly { address: string }[]>
+export type ImageHostResolver = (hostname: string) => Promise<readonly { address: string; family?: number }[]>
 
 const defaultImageHostResolver: ImageHostResolver = (hostname) => dnsLookup(hostname, { all: true, verbatim: true })
 
@@ -254,6 +494,7 @@ export function installFileActions(
   assertOwner: (event: IpcMainInvokeEvent) => BrowserWindow,
   hostUrl: () => string | undefined = () => undefined,
   resolveHost: ImageHostResolver = defaultImageHostResolver,
+  requestImpl?: PinnedImageRequestFn,
 ): void {
   const { app, ipcMain, session } = electron
   const timeoutMs = resolveDurationMs('DSH_DESKTOP_IMAGE_READ_TIMEOUT_MS', 30_000)
@@ -384,10 +625,13 @@ export function installFileActions(
       }
       return url
     }
-    const verifyResolvedAddress = async (url: URL, signal: AbortSignal): Promise<void> => {
-      const bareHost = url.hostname.trim().toLowerCase().replace(/\.$/u, '').replace(/^\[|\]$/gu, '')
-      if (isIP(bareHost) !== 0) return
-      const resolved = await new Promise<readonly { address: string }[]>((resolve, reject) => {
+    const verifyResolvedAddress = async (url: URL, signal: AbortSignal): Promise<PinnedImageAddress[]> => {
+      const bareHost = url.hostname.trim().toLowerCase().replace(/\.+$/u, '').replace(/^\[|\]$/gu, '')
+      const literalFamily = isIP(bareHost)
+      if (literalFamily === 4 || literalFamily === 6) {
+        return [{ address: bareHost, family: literalFamily }]
+      }
+      const resolved = await new Promise<readonly { address: string; family?: number }[]>((resolve, reject) => {
         if (signal.aborted) { reject(signal.reason); return }
         const onAbort = (): void => { reject(signal.reason) }
         signal.addEventListener('abort', onAbort, { once: true })
@@ -400,9 +644,20 @@ export function installFileActions(
         throw new Error('Original image unavailable', { cause: error })
       })
       signal.throwIfAborted()
-      if (resolved.length === 0 || resolved.some(entry => isPrivateIpAddress(entry.address))) {
-        throw new Error('Invalid image URL')
+      if (resolved.length === 0) throw new Error('Invalid image URL')
+      const pinned: PinnedImageAddress[] = []
+      for (const entry of resolved) {
+        if (typeof entry.address !== 'string') throw new Error('Invalid image URL')
+        const normalized = entry.address.trim().toLowerCase().replace(/^\[|\]$/gu, '')
+        const detected = isIP(normalized)
+        if (detected !== 4 && detected !== 6) throw new Error('Invalid image URL')
+        if (entry.family !== undefined && entry.family !== detected) throw new Error('Invalid image URL')
+        if (isPrivateIpAddress(normalized)) {
+          throw new Error('Invalid image URL')
+        }
+        pinned.push({ address: normalized, family: detected })
       }
+      return pinned
     }
     let url = parseAndCheckLiteralUrl(value)
     const contents = owner.webContents
@@ -417,12 +672,12 @@ export function installFileActions(
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(timeoutMs)])
       let response: Response
       for (let redirects = 0; ; redirects++) {
-        await verifyResolvedAddress(url, signal)
-        response = await requestImageHop(electron, url, signal)
+        const pinnedAddresses = await verifyResolvedAddress(url, signal)
+        response = await requestPinnedImageHop(url, pinnedAddresses, signal, requestImpl)
         if (![301, 302, 303, 307, 308].includes(response.status)) break
         await response.body?.cancel()
         const location = response.headers.get('location')
-        if (redirects >= 20 || location === null) throw new Error('Invalid image redirect')
+        if (redirects >= MAX_IMAGE_REDIRECTS || location === null) throw new Error('Invalid image redirect')
         url = parseAndCheckLiteralUrl(new URL(location, url).href)
       }
       if (!response.ok) {
@@ -449,7 +704,9 @@ export function installFileActions(
       } finally { await reader.cancel(); reader.releaseLock() }
       assertOwner(event)
       lifetime.signal.throwIfAborted()
-      return { bytes: new Uint8Array(Buffer.concat(chunks)), mediaType }
+      const bytes = new Uint8Array(Buffer.concat(chunks))
+      if (sniffAllowedImageMime(bytes) === null) throw new Error('Unsupported image media type')
+      return { bytes, mediaType }
     } finally {
       owner.removeListener('closed', abort)
       contents.removeListener('did-start-navigation', navigate)

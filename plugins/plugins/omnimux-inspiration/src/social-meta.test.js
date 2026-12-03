@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
 import { describe, it } from 'node:test'
 import { parseSocialMeta, socialPayloadLayers } from './http-handlers.js'
 import { fetchWebOgMetadata } from './scraper-fallback.js'
@@ -602,5 +604,104 @@ describe('fetchWebOgMetadata', () => {
     })
     assert.equal(redirectResult, null)
     assert.equal(redirectCalls, 1)
+  })
+
+  it('pins validated DNS IP into socket lookup via requestImpl to defeat DNS rebinding (issue #610)', async () => {
+    let resolverCalls = 0
+    const seen = []
+    const html = '<html><head><meta property="og:title" content="Pinned OG" /></head></html>'
+    const requestImpl = (parsedUrl, reqOpts, onResponse) => {
+      const req = new EventEmitter()
+      req.destroy = () => req
+      req.end = () => {
+        seen.push({ parsedUrl, reqOpts })
+        const res = new PassThrough()
+        res.statusCode = 200
+        res.headers = { 'content-type': 'text/html; charset=utf-8' }
+        onResponse(res)
+        res.end(html)
+      }
+      return req
+    }
+
+    const result = await fetchWebOgMetadata('https://notes.example.com/post/pinned', {
+      resolver: async () => {
+        resolverCalls += 1
+        return resolverCalls === 1 ? [{ address: '93.184.216.34', family: 4 }] : [{ address: '127.0.0.1', family: 4 }]
+      },
+      requestImpl,
+    })
+
+    assert.ok(result)
+    assert.equal(result.data.title, 'Pinned OG')
+    assert.equal(resolverCalls, 1)
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0].reqOpts.agent, false)
+    assert.equal(seen[0].reqOpts.servername, 'notes.example.com')
+
+    const pinnedSingle = await new Promise((resolve, reject) => {
+      seen[0].reqOpts.lookup('notes.example.com', {}, (err, address, family) => (
+        err ? reject(err) : resolve({ address, family })
+      ))
+    })
+    assert.deepEqual(pinnedSingle, { address: '93.184.216.34', family: 4 })
+
+    const pinnedAll = await new Promise((resolve, reject) => {
+      seen[0].reqOpts.lookup('notes.example.com', { all: true }, (err, list) => (
+        err ? reject(err) : resolve(list)
+      ))
+    })
+    assert.deepEqual(pinnedAll, [{ address: '93.184.216.34', family: 4 }])
+
+    const familyMismatchErr = await new Promise((resolve) => {
+      seen[0].reqOpts.lookup('notes.example.com', { family: 6 }, (err) => resolve(err))
+    })
+    assert.equal(familyMismatchErr?.code, 'ENOTFOUND')
+  })
+
+  it('strips sensitive headers on cross-origin redirect in fetchWebOgMetadata (issue #610)', async () => {
+    const seenHeaders = []
+    const requestImpl = (parsedUrl, reqOpts, onResponse) => {
+      const req = new EventEmitter()
+      req.destroy = () => req
+      req.end = () => {
+        seenHeaders.push({ host: parsedUrl.hostname, headers: reqOpts.headers })
+        const res = new PassThrough()
+        if (parsedUrl.hostname === 'origin.example.com') {
+          res.statusCode = 302
+          res.headers = { location: 'https://other.example.net/article' }
+          onResponse(res)
+          res.end()
+          return
+        }
+        res.statusCode = 200
+        res.headers = { 'content-type': 'text/html' }
+        onResponse(res)
+        res.end('<html><head><meta property="og:title" content="Cross Origin OK" /></head></html>')
+      }
+      return req
+    }
+
+    const result = await fetchWebOgMetadata('https://origin.example.com/start', {
+      resolver: async () => [{ address: '93.184.216.34', family: 4 }],
+      requestImpl,
+      headers: {
+        Authorization: 'Bearer og-secret',
+        Cookie: 'sid=xyz',
+        'X-Api-Key': 'api-123',
+        'X-Trace': 'keep-me',
+      },
+    })
+
+    assert.ok(result)
+    assert.equal(result.data.title, 'Cross Origin OK')
+    assert.equal(seenHeaders.length, 2)
+    assert.equal(seenHeaders[0].headers.Authorization, 'Bearer og-secret')
+    assert.equal(seenHeaders[0].headers.Cookie, 'sid=xyz')
+    assert.equal(seenHeaders[0].headers['X-Api-Key'], 'api-123')
+    assert.equal(seenHeaders[1].headers.Authorization, undefined)
+    assert.equal(seenHeaders[1].headers.Cookie, undefined)
+    assert.equal(seenHeaders[1].headers['X-Api-Key'], undefined)
+    assert.equal(seenHeaders[1].headers['X-Trace'], 'keep-me')
   })
 })

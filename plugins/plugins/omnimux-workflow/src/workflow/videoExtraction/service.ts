@@ -15,6 +15,7 @@ import {
   isAllowedVideoContentType,
   isSafeHttpUrlLexical,
   isTikTokHostname,
+  type PinnedVideoRequestFn,
   type VideoUrlLookup,
 } from './urlGuard.ts';
 
@@ -24,6 +25,8 @@ export interface VideoExtractionServiceDeps {
   getSeam?: (name: string) => unknown;
   getTool?: (name: string) => unknown;
   fetcher?: typeof fetch;
+  /** Optional Node http(s).request implementation for pinned socket testing. */
+  requestImpl?: PinnedVideoRequestFn;
   /** Optional DNS lookup override for deterministic SSRF testing. */
   lookup?: VideoUrlLookup;
   /** Maximum allowed downloaded video size in bytes. */
@@ -114,6 +117,7 @@ async function downloadVideoToDisk(
   destDir: string,
   options: {
     fetcher: typeof fetch;
+    requestImpl?: PinnedVideoRequestFn;
     lookup?: VideoUrlLookup;
     skipDns: boolean;
     maxVideoBytes: number;
@@ -123,6 +127,7 @@ async function downloadVideoToDisk(
 
   const { response, finalUrl } = await fetchWithSafeRedirects(url, {
     fetcher: options.fetcher,
+    requestImpl: options.requestImpl,
     lookup: options.lookup,
     skipDns: options.skipDns,
   });
@@ -206,10 +211,10 @@ async function downloadVideoToDisk(
  */
 export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
   const fetcher = deps.fetcher ?? globalThis.fetch;
-  // In production (`deps.fetcher` omitted), always enforce real DNS resolution.
-  // When a unit test injects a mock `fetcher` without `lookup`, lexical/IP/redirect/size
+  // In production (`deps.fetcher` omitted), always enforce real DNS resolution and pinned sockets.
+  // When a unit test injects a mock `fetcher` without `lookup`/`requestImpl`, lexical/IP/redirect/size
   // guards still run while avoiding live DNS failures for RFC 2606 test domains.
-  const skipDns = Boolean(deps.fetcher) && !deps.lookup;
+  const skipDns = Boolean(deps.fetcher) && !deps.lookup && !deps.requestImpl;
   const maxVideoBytes = deps.maxVideoBytes ?? DEFAULT_MAX_VIDEO_BYTES;
 
   return async (workspaceId: string, input: Required<ExtractVideoRequest>): Promise<ExtractVideoResult> => {
@@ -275,6 +280,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
           `https://www.tikwm.com/api/?url=${encodeURIComponent(targetUrl)}`,
           {
             fetcher,
+            requestImpl: deps.requestImpl,
             lookup: deps.lookup,
             skipDns,
             timeoutMs: 15_000,
@@ -320,6 +326,7 @@ export function createVideoExtractionService(deps: VideoExtractionServiceDeps) {
     const videosDir = join(deps.mediaDir, 'videos');
     const savedFilename = await downloadVideoToDisk(extractedVideoUrl, videosDir, {
       fetcher,
+      requestImpl: deps.requestImpl,
       lookup: deps.lookup,
       skipDns,
       maxVideoBytes,

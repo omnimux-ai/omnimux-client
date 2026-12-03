@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
@@ -5,7 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createVideoExtractionService } from './service.ts';
-import { assertSafeRemoteVideoUrl, isBlockedIpAddress } from './urlGuard.ts';
+import {
+  assertSafeRemoteVideoUrl,
+  fetchWithSafeRedirects,
+  isBlockedIpAddress,
+} from './urlGuard.ts';
 
 function makeStore() {
   return {
@@ -222,4 +228,121 @@ test('videoExtraction security: TikTok fallback is restricted to real TikTok hos
   } finally {
     rmSync(mediaDir, { recursive: true, force: true });
   }
+});
+
+test('videoExtraction security: enforces strict 2000::/3 IPv6 allowlist and blocks reserved ranges (issue #610)', () => {
+  const blockedIpv6 = [
+    '2001::1',
+    '2001:100::1',
+    '2001:db8::1',
+    '2002:0808:0808::1',
+    '3fff::1',
+    '4000::1',
+    '100::1',
+    '2606:4700:4700::1111%lo0',
+    '::ffff:169.254.169.254',
+  ];
+  for (const ip of blockedIpv6) {
+    assert.equal(isBlockedIpAddress(ip), true, `Expected IPv6 ${ip} to be blocked`);
+  }
+  assert.equal(isBlockedIpAddress('2606:4700:4700::1111'), false);
+  assert.equal(isBlockedIpAddress('2a00:1450:4001::200e'), false);
+  assert.equal(isBlockedIpAddress('::ffff:93.184.216.34'), false);
+});
+
+test('videoExtraction security: pins validated DNS IP into socket lookup and strips cross-origin credentials (issue #610)', async () => {
+  const seenRequests = [];
+  let lookupPhase = 0;
+  const mockRequestImpl = (reqOpts, onResponse) => {
+    const req = new EventEmitter();
+    req.destroy = () => req;
+    req.end = () => {
+      seenRequests.push(reqOpts);
+      const res = new PassThrough();
+      if (reqOpts.hostname === 'origin.example.com') {
+        res.statusCode = 302;
+        res.statusMessage = 'Found';
+        res.headers = { location: 'https://cdn.other.example/video.mp4' };
+        onResponse(res);
+        res.end();
+        return;
+      }
+      res.statusCode = 200;
+      res.statusMessage = 'OK';
+      res.headers = { 'content-type': 'video/mp4' };
+      onResponse(res);
+      res.end('ok');
+    };
+    return req;
+  };
+
+  const result = await fetchWithSafeRedirects('https://origin.example.com/start.mp4', {
+    requestImpl: mockRequestImpl,
+    headers: {
+      Authorization: 'Bearer top-secret',
+      Cookie: 'session=abc',
+      'X-Api-Key': 'secret-key',
+      'User-Agent': 'OmniMuxTest/1.0',
+    },
+    lookup: async (hostname) => {
+      lookupPhase += 1;
+      if (hostname === 'origin.example.com') return [{ address: '93.184.216.34', family: 4 }];
+      if (hostname === 'cdn.other.example') return [{ address: '93.184.216.35', family: 4 }];
+      return [{ address: '127.0.0.1', family: 4 }];
+    },
+  });
+
+  assert.equal(result.finalUrl, 'https://cdn.other.example/video.mp4');
+  assert.equal(await result.response.text(), 'ok');
+  assert.equal(seenRequests.length, 2);
+  assert.equal(lookupPhase, 2);
+
+  // Verify socket-level IP pinning options on both hops (agent: false + pinned lookup + SNI)
+  assert.equal(seenRequests[0].agent, false);
+  assert.equal(seenRequests[0].servername, 'origin.example.com');
+  assert.equal(seenRequests[0].headers.Authorization, 'Bearer top-secret');
+  assert.equal(seenRequests[0].headers.Cookie, 'session=abc');
+  assert.equal(seenRequests[0].headers['X-Api-Key'], 'secret-key');
+
+  const resolvedScalar = await new Promise((resolve, reject) => {
+    seenRequests[0].lookup('origin.example.com', {}, (err, addr, fam) => (err ? reject(err) : resolve({ addr, fam })));
+  });
+  assert.deepEqual(resolvedScalar, { addr: '93.184.216.34', fam: 4 });
+  const resolvedAll = await new Promise((resolve, reject) => {
+    seenRequests[1].lookup('cdn.other.example', { all: true }, (err, list) => (err ? reject(err) : resolve(list)));
+  });
+  assert.deepEqual(resolvedAll, [{ address: '93.184.216.35', family: 4 }]);
+
+  // Verify sensitive headers were stripped on cross-origin redirect while User-Agent remained
+  assert.equal(seenRequests[1].headers.Authorization, undefined);
+  assert.equal(seenRequests[1].headers.Cookie, undefined);
+  assert.equal(seenRequests[1].headers['X-Api-Key'], undefined);
+  assert.equal(seenRequests[1].headers['User-Agent'], 'OmniMuxTest/1.0');
+
+  // Verify family mismatch in pinned lookup returns ENOTFOUND instead of wrong family
+  const familyMismatchErr = await new Promise((resolve) => {
+    seenRequests[0].lookup('origin.example.com', { family: 6 }, (err) => resolve(err));
+  });
+  assert.equal(familyMismatchErr?.code, 'ENOTFOUND');
+
+  // Verify out-of-range HTTP status code rejects cleanly instead of crashing on new Response()
+  await assert.rejects(
+    () => fetchWithSafeRedirects('https://origin.example.com/bad-status.mp4', {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      requestImpl: (_opts, onResponse) => {
+        const req = new EventEmitter();
+        req.destroy = () => req;
+        req.end = () => {
+          const res = new PassThrough();
+          res.statusCode = 999;
+          res.statusMessage = 'Invalid';
+          res.headers = {};
+          onResponse(res);
+          res.end();
+        };
+        return req;
+      },
+    }),
+    (err) => err?.code === 'download-failed' && err?.status === 502,
+  );
 });
