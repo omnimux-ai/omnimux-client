@@ -1885,10 +1885,15 @@ export function createCrossBoundaryGuard(ctx, {
                 const dynCdUnquotedTilde = new Set()
                 if (cdAction.targetTok?.expandableDollars?.size > 0) {
                   const tok = cdAction.targetTok
-                  const rawList = tok.braceBranches?.length > 0 ? tok.braceBranches : [tok.rawDequoted ?? tok.dequoted]
+                  const rawList = [
+                    tok.rawDequoted,
+                    ...(tok.rawBraceBranches ?? []),
+                    ...(tok.braceBranches ?? []),
+                    tok.dequoted,
+                  ].filter(Boolean)
                   for (const b of new Set(rawList)) {
                     if (!b || !b.includes('$')) continue
-                    const bAllowTilde = isFormUnquotedTilde(tok, b) || (Boolean(tok.hasUnquotedDollar) && b.startsWith('${'))
+                    const bAllowTilde = isFormUnquotedTilde(tok, b)
                     const expRes = expandParamString(b, { vars: persistentVars, addVar: addPersistentVar, dialect, updateVars: false })
                     for (const v of expRes.variants) {
                       if (v) {

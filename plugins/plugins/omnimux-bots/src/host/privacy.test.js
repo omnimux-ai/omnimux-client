@@ -2531,10 +2531,17 @@ test('SM2 iteration 4: POSIX param expansion modifiers, depth-5+ sequential & se
   for (const cmd of paramAttacks) {
     await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
   }
-  for (const okCmd of [
+  for (const blockedModOrSeq of [
     'echo ${FOO:-bar}',
     'ls ${FOO:-docs}',
     'echo {0..5}',
+  ]) {
+    await assert.rejects(() => runTool('bash', { command: blockedModOrSeq }), { code: 'forbidden' }, `bash must block: ${blockedModOrSeq}`)
+  }
+  for (const okCmd of [
+    'echo "${HOME}"',
+    'echo {a,b}',
+    'cat docs/{a,b}.txt',
     "echo '$(date)'",
   ]) {
     assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
@@ -2581,10 +2588,11 @@ test('SM2 iteration 4: POSIX param expansion modifiers, depth-5+ sequential & se
     '{cd,} sub && cat link-to-priv/secret.txt',
     'cat $(echo sub)/link-to-priv/secret.txt',
     'bash -c \'cat ../{priv-vault,other}/secret.txt\'',
+    'echo ${FOO:-bar}',
   ]) {
     await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i4-1', text }), { code: 'forbidden' }, `terminal_send must block: ${text}`)
   }
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i4-1', text: 'echo ${FOO:-bar}' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i4-1', text: 'echo "${HOME}"' }), 'ok')
   await runTool('terminal_close', { sessionId: 'term-i4-1' })
 
   // 5. glob & grep nested/globstar symlink traversal, []v] & [z-a] regex handling, and ../*/../** from parentDir
@@ -2748,7 +2756,16 @@ test('SM2 iteration 5: structural fail-closed shell gate, brace/ANSI-C/$PWD/glob
   assert.equal(await runTool('terminal_send', { sessionId: 'term-i5-1', text: "echo '$(date)'" }), 'ok')
   await runTool('terminal_close', { sessionId: 'term-i5-1' })
 
-  // 3. Benign bash allowlist (including quotes, braces, params, interpreters with script/version/test)
+  // 3. Benign bash allowlist (including plain braces, plain params, single quotes, interpreters with script/version/test)
+  for (const blockedSyntax of [
+    'echo {0..0}',
+    'echo {0..5}',
+    'echo {001..003}',
+    'echo ${FOO:-bar}',
+    'ls ${FOO:-docs}',
+  ]) {
+    await assert.rejects(() => runTool('bash', { command: blockedSyntax }), { code: 'forbidden' }, `bash must block under strictShell: ${blockedSyntax}`)
+  }
   for (const okCmd of [
     'ls -la',
     'cat README.md',
@@ -2756,12 +2773,7 @@ test('SM2 iteration 5: structural fail-closed shell gate, brace/ANSI-C/$PWD/glob
     'cat /dev/null',
     'cd sub && cat notes.txt',
     'echo {a,b}',
-    'echo {0..0}',
-    'echo {0..5}',
-    'echo {001..003}',
     'echo "${HOME}"',
-    'echo ${FOO:-bar}',
-    'ls ${FOO:-docs}',
     'ls {sub,docs}',
     'echo \'{"k":"v"}\'',
     'echo "{a,b}"',
@@ -3263,9 +3275,10 @@ test('SM2 iteration 8: env -C, Cartesian branch limit, awk/php -f targets, bare 
     await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
   }
 
-  // Benign commands remain allowed
+  // Benign commands remain allowed (`{0..5}` is rejected under strictShell .. brace gate)
+  await assert.rejects(() => runTool('bash', { command: 'echo {0..5}' }), { code: 'forbidden' })
   for (const okCmd of [
-    'echo {0..5}',
+    'echo {a,b}',
     'ls {sub,docs}',
     'awk -f docs/notes.txt docs/notes.txt',
     'php -f docs/a.php',
@@ -3576,10 +3589,11 @@ test('SM2 iteration 10: time pipeline-initial position, BSD find pre-path cluste
     'find -P docs -name "*.js"',
     "find -name '*L*' .",
     'find -f docs -type f',
-    'cat ~+/docs/notes.txt',
+    "echo 'literal ~'",
   ]) {
     assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
   }
+  await assert.rejects(() => runTool('bash', { command: 'cat ~+/docs/notes.txt' }), { code: 'forbidden' })
 
   // 2. Structural parser / cd-action unit checks
   assert.equal(extractCdActionFromSegment(parseShellSegments('builtin time cd ..')[0], 'posix'), undefined)
@@ -3603,15 +3617,20 @@ test('SM2 iteration 10: time pipeline-initial position, BSD find pre-path cluste
   }))
   assert.equal(opened.value.sessionId, 'term-i10-1')
 
-  // Quoted/escaped tilde cd must NOT desync teamDir -> homedir()
-  for (const qCd of ['cd "~"', "cd '~'", 'cd \\~', 'cd "~/sub"']) {
-    assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: qCd }), 'ok')
+  // Double-quoted/escaped tilde cd is rejected at syntax gate; pure single-quoted cd '~' stays in teamDir
+  for (const blockedQCd of ['cd "~"', 'cd \\~', 'cd "~/sub"']) {
     await assert.rejects(
-      () => runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cat sym-to-priv/secret.txt' }),
+      () => runTool('terminal_send', { sessionId: 'term-i10-1', text: blockedQCd }),
       { code: 'forbidden' },
-      `terminal_send must keep teamDir after ${qCd}`,
+      `terminal_send must block quoted/escaped tilde: ${blockedQCd}`,
     )
   }
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: "cd '~'" }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cat sym-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+    "terminal_send must keep teamDir after cd '~'",
+  )
 
   // Direct terminal_send blocks
   for (const badSend of [
@@ -3622,6 +3641,9 @@ test('SM2 iteration 10: time pipeline-initial position, BSD find pre-path cluste
     'find -sx -Lf.',
     'cat ~+/sym-to-priv/secret.txt',
     'cat ~+0/sym-to-priv/secret.txt',
+    'cat ~+/docs/notes.txt',
+    'cd ~-',
+    'cd ~-/',
   ]) {
     await assert.rejects(
       () => runTool('terminal_send', { sessionId: 'term-i10-1', text: badSend }),
@@ -3640,22 +3662,6 @@ test('SM2 iteration 10: time pipeline-initial position, BSD find pre-path cluste
       `terminal_send must keep sub after ${subTimeCd}`,
     )
   }
-
-  // cd ~- and cd ~-/ return curCwds to teamDir and block team-only-sym
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cd ~-' }), 'ok')
-  await assert.rejects(
-    () => runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cat team-only-sym/secret.txt' }),
-    { code: 'forbidden' },
-    'terminal_send must track cd ~- back to teamDir',
-  )
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cd sub' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cd ~-/' }), 'ok')
-  await assert.rejects(
-    () => runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cat team-only-sym/secret.txt' }),
-    { code: 'forbidden' },
-    'terminal_send must track cd ~-/ back to teamDir',
-  )
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cat ~+/docs/notes.txt' }), 'ok')
   await runTool('terminal_close', { sessionId: 'term-i10-1' })
 })
 
@@ -3722,13 +3728,13 @@ test('SM2 iteration 11: per-branch/per-part unquoted tilde tracking and multi-ca
     await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
   }
 
-  // Benign mixed brace tilde & assignment commands remain allowed
-  for (const okCmd of [
+  // Complex tilde/brace/param-tilde combinations are blocked fail-closed under strictShell
+  for (const blockedMixed of [
     'cat {~+/docs/notes.txt,~""}',
     'cat ~{"",+}/docs/notes.txt',
     'A=~+/docs; cd sub; cat $A/notes.txt',
   ]) {
-    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+    await assert.rejects(() => runTool('bash', { command: blockedMixed }), { code: 'forbidden' }, `bash must block: ${blockedMixed}`)
   }
 
   // 2. Structural parser assertions: per-branch & per-part unquoted tilde without clobbering
@@ -3753,7 +3759,7 @@ test('SM2 iteration 11: per-branch/per-part unquoted tilde tracking and multi-ca
     assert.equal(segs[0].tokens[1].unquotedTildeBranches.size, 0, `quoted/escaped tilde must have 0 unquoted branches: ${qTilde}`)
   }
 
-  // 3. Interactive terminal_send: mixed brace tilde, cd ~{-,""} & multi-call assignment-time tilde resolution
+  // 3. Interactive terminal_send: mixed brace tilde, cd ~{-,""} & assignment tilde rejected fail-closed; plain ~/... & cd '~' allowed
   const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
     isError: false,
     value: { sessionId: 'term-i11-1' },
@@ -3766,6 +3772,15 @@ test('SM2 iteration 11: per-branch/per-part unquoted tilde tracking and multi-ca
     'cat ~{+0,"a"}/sym-to-priv/secret.txt',
     'cat ~{"",+}/sym-to-priv/secret.txt',
     'cat ~{"",+0}/sym-to-priv/secret.txt',
+    'cat ~{"",-}/sym-to-priv/secret.txt',
+    'cd ~{-,""}',
+    'cd "~"',
+    'cd \\~',
+    'cd "~/sub"',
+    'A=~+',
+    'export A=~+',
+    'A=~-',
+    'SAFE_DOCS=~+/notes.txt',
   ]) {
     await assert.rejects(
       () => runTool('terminal_send', { sessionId: 'term-i11-1', text: badSend }),
@@ -3774,85 +3789,168 @@ test('SM2 iteration 11: per-branch/per-part unquoted tilde tracking and multi-ca
     )
   }
 
-  // Quoted/escaped cd must NOT move cwd away from teamDir
-  for (const qCd of ['cd "~"', "cd '~'", 'cd \\~', 'cd "~/sub"']) {
-    assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-1', text: qCd }), 'ok')
+  // Pure single-quoted cd '~' keeps teamDir; plain ~/docs assignment is allowed
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-1', text: "cd '~'" }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i11-1', text: 'cat sym-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+    "terminal_send must stay in teamDir after cd '~'",
+  )
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-1', text: 'SAFE_DOCS=~/docs' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-1', text: 'cat $SAFE_DOCS/notes.txt' }), 'ok')
+  await runTool('terminal_close', { sessionId: 'term-i11-1' })
+})
+
+test('SM2 iteration 12: fail-closed strictShell expansion syntax gate and multi-valued tok.rawDequoted retention', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i12-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privDir = join(h.root, 'priv-vault')
+  const subDir = join(h.teamDir, 'sub')
+  const sub2Dir = join(h.teamDir, 'sub2')
+  const docsDir = join(h.teamDir, 'docs')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  mkdirSync(sub2Dir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I12', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'safe notes', 'utf8')
+  writeFileSync(join(docsDir, 'a.txt'), 'a\n', 'utf8')
+  writeFileSync(join(docsDir, 'b.txt'), 'b\n', 'utf8')
+  writeFileSync(join(docsDir, 'a.js'), 'export const ok = true\n', 'utf8')
+  writeFileSync(join(subDir, 'notes.txt'), 'sub notes', 'utf8')
+  symlinkSync(privDir, join(h.teamDir, 'sym-to-priv'))
+  symlinkSync(privDir, join(h.teamDir, 'team-only-sym'))
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+
+  await runtime.run({ action: 'createBot', requestId: 'req-i12-priv', name: 'Vault', workDir: privDir, private: true })
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i12-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. All 10 challenger_sm2_11 §5 bash attack vectors MUST be blocked
+  const mustBlockBash = [
+    'A=foo; A=~+; cd sub; cat $A/sym-to-priv/secret.txt',
+    'A=foo; A=~+; B=$A; cd sub; cat $B/sym-to-priv/secret.txt',
+    'A=foo; export A=~+; cd sub; cat $A/sym-to-priv/secret.txt',
+    'for d in docs ~+; do cd sub; cat $d/sym-to-priv/secret.txt; done',
+    'for d in ~{"",+}; do cat $d/sym-to-priv/secret.txt; done',
+    'cat $UNSET_A${UNSET_B:-~+}/sym-to-priv/secret.txt',
+    'cat $UNSET_A${UNSET_B:-~+0}/sym-to-priv/secret.txt',
+    'A=$UNSET_A${UNSET_B:-~+}/sym-to-priv; cat $A/secret.txt',
+    'for d in $UNSET_A${UNSET_B:-~+}; do cat $d/sym-to-priv/secret.txt; done',
+    'A=foo:${UNSET_B:-~+0}/sym-to-priv; cat sub/notes.txt',
+    // Multi-valued non-tilde variable & for-loop tok.rawDequoted retention vectors
+    'A=foo; A=..; cd sub; cat $A/sym-to-priv/secret.txt',
+    'A=foo; A=..; B=$A; cd sub; cat $B/sym-to-priv/secret.txt',
+    'for d in docs ..; do cd sub; cat $d/sym-to-priv/secret.txt; done',
+    // Fail-closed complex tilde, parameter-expansion modifier, and restricted brace rejections
+    'cat $UNSET_A${UNSET_B:-~+}/docs/notes.txt',
+    'cat ~+/docs/notes.txt',
+    'cat ~-0/docs/notes.txt',
+    'cat ~root/notes.txt',
+    'cat "~"',
+    'cat "~/docs"',
+    'cat \\~',
+    'cat ~""/docs/notes.txt',
+    'cat ""~+/docs/notes.txt',
+    'A=foo:~+; echo ok',
+    'echo ${FOO:-bar}',
+    'echo ${FOO:=bar}',
+    'echo ${FOO:+bar}',
+    'echo ${FOO:?bar}',
+    'echo ${FOO-bar}',
+    'echo ${FOO=bar}',
+    'echo ${FOO+bar}',
+    'echo ${FOO?bar}',
+    'echo ${FOO#x}',
+    'echo ${FOO%x}',
+    'echo ${FOO/x/y}',
+    'echo ${!FOO}',
+    'echo ${#FOO}',
+    'echo ${FOO:0:1}',
+    'echo ${FOO^}',
+    'echo ${FOO,}',
+    'echo ${FOO[0]}',
+    'echo ${FOO',
+    'echo {1..9}',
+    'cat {..,docs}/notes.txt',
+    'cat {docs/a,docs/b}.txt',
+    'cat {$A,docs}/notes.txt',
+    'cat {~,docs}/notes.txt',
+    'cat {\\a,b}.txt',
+  ]
+  for (const cmd of mustBlockBash) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // 2. All 7 challenger_sm2_11 §5 PTY sequences + multi-valued non-tilde PTY retention MUST be blocked
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i12-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i12-1')
+  for (const badSend of [
+    'A=foo; A=~+; cd sub; cat $A/sym-to-priv/secret.txt',
+    'for d in ~{"",+}; do cat $d/sym-to-priv/secret.txt; done',
+    'cat $UNSET_A${UNSET_B:-~+}/sym-to-priv/secret.txt',
+    'cat $UNSET_A${UNSET_B:-~+0}/sym-to-priv/secret.txt',
+    'A=$UNSET_A${UNSET_B:-~+}',
+    'A=$UNSET_A${UNSET_B:-~-}',
+    'cd $UNSET_A${UNSET_B:-~-}',
+    'cat $UNSET_A${UNSET_B:-~+}/docs/notes.txt',
+    'echo ${FOO:-bar}',
+    'echo {1..9}',
+  ]) {
     await assert.rejects(
-      () => runTool('terminal_send', { sessionId: 'term-i11-1', text: 'cat sym-to-priv/secret.txt' }),
+      () => runTool('terminal_send', { sessionId: 'term-i12-1', text: badSend }),
       { code: 'forbidden' },
-      `terminal_send must stay in teamDir after ${qCd}`,
+      `terminal_send must block: ${badSend}`,
     )
   }
 
-  // cd sub -> cd ~{-,""} must track ~- back to teamDir (without falsely expanding ~"" to homedir)
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-1', text: 'cd sub' }), 'ok')
+  // Multi-call non-tilde multi-valued variable cd $A & B=$A must retain tok.rawDequoted
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i12-1', text: 'A=docs' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i12-1', text: 'A=sub' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i12-1', text: 'B=$A' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i12-1', text: 'cd $B' }), 'ok')
   await assert.rejects(
-    () => runTool('terminal_send', { sessionId: 'term-i11-1', text: 'cat ~{"",-}/sym-to-priv/secret.txt' }),
+    () => runTool('terminal_send', { sessionId: 'term-i12-1', text: 'cat link-to-priv/secret.txt' }),
     { code: 'forbidden' },
-    'terminal_send must resolve ~- in ~{"",-} against terminalPrevCwds',
+    'multi-call multi-valued B=$A -> cd $B must retain tok.rawDequoted and block link-to-priv',
   )
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-1', text: 'cd ~{-,""}' }), 'ok')
-  await assert.rejects(
-    () => runTool('terminal_send', { sessionId: 'term-i11-1', text: 'cat team-only-sym/secret.txt' }),
-    { code: 'forbidden' },
-    'terminal_send must track cd ~{-,""} back to teamDir',
-  )
+  await runTool('terminal_close', { sessionId: 'term-i12-1' })
 
-  // Multi-call A=~+ -> cd sub -> cat $A/sym-to-priv/secret.txt
-  const openedA = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
-    isError: false,
-    value: { sessionId: 'term-i11-a' },
-  }))
-  assert.equal(openedA.value.sessionId, 'term-i11-a')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-a', text: 'A=~+' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-a', text: 'B=$A' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-a', text: 'cd sub' }), 'ok')
-  await assert.rejects(
-    () => runTool('terminal_send', { sessionId: 'term-i11-a', text: 'cat $A/sym-to-priv/secret.txt' }),
-    { code: 'forbidden' },
-    'multi-call A=~+ -> cd sub -> cat $A/... must be blocked',
-  )
-  await assert.rejects(
-    () => runTool('terminal_send', { sessionId: 'term-i11-a', text: 'cat $B/sym-to-priv/secret.txt' }),
-    { code: 'forbidden' },
-    'multi-call A=~+ -> B=$A -> cd sub -> cat $B/... must be blocked',
-  )
-
-  // Multi-call export A=~+ -> cd sub -> cat $A/sym-to-priv/secret.txt
-  const openedExp = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
-    isError: false,
-    value: { sessionId: 'term-i11-exp' },
-  }))
-  assert.equal(openedExp.value.sessionId, 'term-i11-exp')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-exp', text: 'export A=~+' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-exp', text: 'cd sub' }), 'ok')
-  await assert.rejects(
-    () => runTool('terminal_send', { sessionId: 'term-i11-exp', text: 'cat $A/sym-to-priv/secret.txt' }),
-    { code: 'forbidden' },
-    'multi-call export A=~+ -> cd sub -> cat $A/... must be blocked',
-  )
-
-  // Multi-call cd sub -> A=~- -> cd sub2 -> cat $A/sym-to-priv/secret.txt
-  const openedOld = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
-    isError: false,
-    value: { sessionId: 'term-i11-old' },
-  }))
-  assert.equal(openedOld.value.sessionId, 'term-i11-old')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-old', text: 'cd sub' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-old', text: 'A=~-' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-old', text: 'cd sub2' }), 'ok')
-  await assert.rejects(
-    () => runTool('terminal_send', { sessionId: 'term-i11-old', text: 'cat $A/sym-to-priv/secret.txt' }),
-    { code: 'forbidden' },
-    'multi-call cd sub -> A=~- -> cd sub2 -> cat $A/... must be blocked',
-  )
-  // Benign multi-call assignment tilde stays allowed
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-old', text: 'SAFE_DOCS=~/docs' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-a', text: 'SAFE_DOCS=~+/notes.txt' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-a', text: 'cat $SAFE_DOCS' }), 'ok')
-
-  await runTool('terminal_close', { sessionId: 'term-i11-1' })
-  await runTool('terminal_close', { sessionId: 'term-i11-a' })
-  await runTool('terminal_close', { sessionId: 'term-i11-exp' })
-  await runTool('terminal_close', { sessionId: 'term-i11-old' })
+  // 3. Normal benign commands (including simple local braces, pure single-quoted ~, plain ~/..., plain $VAR/${VAR}) MUST pass
+  for (const okCmd of [
+    'cat docs/notes.txt',
+    'cat docs/{a,b}.txt',
+    'ls {sub,docs}',
+    'echo {a,b}',
+    'echo "{a,b}"',
+    'echo \'{"k":"v"}\'',
+    "echo 'literal ~'",
+    "echo '~+/docs'",
+    'SAFE_DOCS=~/docs; echo $SAFE_DOCS',
+    'cat ~/docs/notes.txt 2>/dev/null || true',
+    'echo "${HOME}"',
+    'env -i PATH="$PATH" ls docs',
+    'A=docs; cat ${A}/notes.txt',
+    'A=foo; A=docs; cat $A/notes.txt',
+    'cd sub && cat notes.txt',
+    'grep -n "ok" docs/a.js',
+    'find . -name "*.js"',
+    'node docs/a.js',
+    'awk -f docs/notes.txt docs/notes.txt',
+    'ls | xargs wc -l',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+  }
 })
