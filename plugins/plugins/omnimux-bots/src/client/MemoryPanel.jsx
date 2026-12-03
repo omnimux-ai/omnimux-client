@@ -160,6 +160,21 @@ function parsePositiveInt(raw) {
   return num
 }
 
+function summarizeSignature(key, version, list) {
+  const items = Array.isArray(list) ? list : []
+  const body = items
+    .map(e => `${e?.scope ?? ''}:${e?.topic ?? ''}:${e?.id || e?.text || ''}:${e?.expired ? '1' : '0'}`)
+    .join('\n')
+  return `${key}#${version}#${items.length}#${body}`
+}
+
+function tidyOpLabel(op, t) {
+  if (op === 'merged') return t('memTidyOpMerged')
+  if (op === 'moved') return t('memTidyOpMoved')
+  if (op === 'retired') return t('memTidyOpRetired')
+  return typeof op === 'string' && op.trim() !== '' ? op.trim() : ''
+}
+
 export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
   const isGroup = Boolean(owner?.roomId)
   const targetId = isGroup ? owner?.roomId : owner?.botId
@@ -210,6 +225,8 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
   const targetKeyRef = useRef(targetKey)
   const versionRef = useRef(0)
   const subViewRef = useRef(subView)
+  const autoSummarizeAttemptRef = useRef('')
+  const historyPageCountRef = useRef(1)
   const moveMenuRef = useRef(null)
   const moveTriggerRef = useRef(null)
   const forgetTimerRef = useRef(null)
@@ -220,6 +237,8 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
   if (targetKeyRef.current !== targetKey) {
     targetKeyRef.current = targetKey
     versionRef.current += 1
+    autoSummarizeAttemptRef.current = ''
+    historyPageCountRef.current = 1
   }
 
   if (lastTargetKey !== targetKey) {
@@ -262,10 +281,16 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
   }, [])
 
   const effectivePrefs = prefs ?? botsClient?.getSnapshot?.()?.prefs
-  const autoRecallEnabled = (effectivePrefs?.memoryAutoRecall ?? view?.memoryAutoRecall) !== false
-  const resolvedBotLimit = effectivePrefs?.memoryLimits?.bot ?? view?.limits?.bot ?? 8000
-  const resolvedGroupLimit = effectivePrefs?.memoryLimits?.group ?? view?.limits?.group ?? 12000
-  const resolvedTeamLimit = effectivePrefs?.memoryLimits?.team ?? view?.limits?.team ?? 4000
+  const [syncedConfig, setSyncedConfig] = useState(null)
+
+  useEffect(() => {
+    setSyncedConfig(null)
+  }, [effectivePrefs])
+
+  const autoRecallEnabled = (syncedConfig?.memoryAutoRecall ?? effectivePrefs?.memoryAutoRecall ?? view?.memoryAutoRecall) !== false
+  const resolvedBotLimit = syncedConfig?.memoryLimits?.bot ?? effectivePrefs?.memoryLimits?.bot ?? view?.limits?.bot ?? 8000
+  const resolvedGroupLimit = syncedConfig?.memoryLimits?.group ?? effectivePrefs?.memoryLimits?.group ?? view?.limits?.group ?? 12000
+  const resolvedTeamLimit = syncedConfig?.memoryLimits?.team ?? effectivePrefs?.memoryLimits?.team ?? view?.limits?.team ?? 4000
 
   useEffect(() => {
     if (limitsDirty) return
@@ -290,6 +315,9 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     try {
       const next = await botsClient.readMemoryView({ ...targetParams, summarize, regenerate })
       if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+      if (summarize || regenerate) {
+        autoSummarizeAttemptRef.current = summarizeSignature(callKey, callVersion, next?.entries)
+      }
       setView(next ?? null)
       setViewError(undefined)
     } catch (err) {
@@ -302,7 +330,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     }
   }, [botsClient, targetId, targetParams])
 
-  const loadHistory = useCallback(async ({ before, quiet = false } = {}) => {
+  const loadHistory = useCallback(async ({ before, quiet = false, preservePages = false } = {}) => {
     if (!botsClient?.readMemoryHistory || !targetId) return
     const callKey = targetKeyRef.current
     const callVersion = versionRef.current
@@ -316,10 +344,30 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
       const page = await botsClient.readMemoryHistory({ ...targetParams, ...(isMore ? { before } : {}) })
       if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
       const rows = Array.isArray(page?.rows) ? page.rows : []
-      setHistory(prev => ({
-        rows: isMore ? [...prev.rows, ...rows] : rows,
-        more: page?.more ?? null,
-      }))
+      if (isMore) {
+        historyPageCountRef.current += 1
+        setHistory(prev => ({
+          rows: [...prev.rows, ...rows],
+          more: page?.more ?? null,
+        }))
+      } else if (preservePages && historyPageCountRef.current > 1 && page?.more !== undefined && page?.more !== null) {
+        const combined = [...rows]
+        let cursor = page.more
+        for (let p = 1; p < historyPageCountRef.current && cursor !== null; p += 1) {
+          const nextPage = await botsClient.readMemoryHistory({ ...targetParams, before: cursor })
+          if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+          const extraRows = Array.isArray(nextPage?.rows) ? nextPage.rows : []
+          combined.push(...extraRows)
+          cursor = nextPage?.more ?? null
+        }
+        setHistory({ rows: combined, more: cursor })
+      } else {
+        historyPageCountRef.current = 1
+        setHistory({
+          rows,
+          more: page?.more ?? null,
+        })
+      }
       setHistoryLoaded(true)
     } catch (err) {
       if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
@@ -337,6 +385,16 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
   }, [targetKey, loadView])
 
   useEffect(() => {
+    if (subView !== 'summary' || !view) return
+    const list = Array.isArray(view.entries) ? view.entries : []
+    if (list.length === 0 || view.summary || view.summarizing || view.error) return
+    const sig = summarizeSignature(targetKeyRef.current, versionRef.current, list)
+    if (autoSummarizeAttemptRef.current === sig) return
+    autoSummarizeAttemptRef.current = sig
+    void loadView({ summarize: true, quiet: true })
+  }, [subView, targetKey, view, loadView])
+
+  useEffect(() => {
     if (subView === 'history' && !historyLoaded) {
       void loadHistory()
     }
@@ -347,7 +405,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
     return botsClient.subscribeMemoryEvents(() => {
       void loadView({ summarize: false, quiet: true })
       if (subViewRef.current === 'history') {
-        void loadHistory({ quiet: true })
+        void loadHistory({ quiet: true, preservePages: true })
       }
     })
   }, [botsClient, loadView, loadHistory])
@@ -450,7 +508,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
       if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return undefined
       if (nextView && typeof nextView === 'object') setView(nextView)
       if (reloadHistory || subViewRef.current === 'history') {
-        void loadHistory({ quiet: true })
+        void loadHistory({ quiet: true, preservePages: true })
       }
       return nextView
     } catch (err) {
@@ -627,7 +685,7 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
       })
       if (res?.view && typeof res.view === 'object') setView(res.view)
       setAskDraft('')
-      if (subViewRef.current === 'history') void loadHistory({ quiet: true })
+      if (subViewRef.current === 'history') void loadHistory({ quiet: true, preservePages: true })
     } catch (err) {
       if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
         setAskError(err?.code ?? 'unavailable')
@@ -641,15 +699,26 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
 
   async function handleToggleAutoRecall(next) {
     if (readOnly || configBusy || !botsClient?.setMemoryConfig) return
+    const callKey = targetKeyRef.current
+    const callVersion = versionRef.current
     setConfigBusy(true)
     setConfigError(undefined)
     try {
-      await botsClient.setMemoryConfig({ autoRecall: Boolean(next) })
+      const res = await botsClient.setMemoryConfig({ autoRecall: Boolean(next) })
+      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+      setSyncedConfig(prev => ({
+        memoryAutoRecall: typeof res?.memoryAutoRecall === 'boolean' ? res.memoryAutoRecall : Boolean(next),
+        memoryLimits: res?.memoryLimits && typeof res.memoryLimits === 'object' ? res.memoryLimits : prev?.memoryLimits,
+      }))
       await loadView({ summarize: false, quiet: true })
     } catch (err) {
-      if (mountedRef.current) setConfigError(err?.code ?? 'invalid')
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+        setConfigError(err?.code ?? 'invalid')
+      }
     } finally {
-      if (mountedRef.current) setConfigBusy(false)
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+        setConfigBusy(false)
+      }
     }
   }
 
@@ -663,18 +732,28 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
       setConfigError('limit-validation')
       return
     }
+    const callKey = targetKeyRef.current
+    const callVersion = versionRef.current
     setConfigBusy(true)
     setConfigError(undefined)
     try {
-      await botsClient.setMemoryConfig({
-        limits: { bot: botLimit, group: groupLimit, team: teamLimit },
-      })
-      if (mountedRef.current) setLimitsDirty(false)
+      const limits = { bot: botLimit, group: groupLimit, team: teamLimit }
+      const res = await botsClient.setMemoryConfig({ limits })
+      if (!mountedRef.current || targetKeyRef.current !== callKey || versionRef.current !== callVersion) return
+      setLimitsDirty(false)
+      setSyncedConfig(prev => ({
+        memoryAutoRecall: typeof res?.memoryAutoRecall === 'boolean' ? res.memoryAutoRecall : prev?.memoryAutoRecall,
+        memoryLimits: res?.memoryLimits && typeof res.memoryLimits === 'object' ? res.memoryLimits : limits,
+      }))
       await loadView({ summarize: false, quiet: true })
     } catch (err) {
-      if (mountedRef.current) setConfigError(err?.code ?? 'invalid')
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+        setConfigError(err?.code ?? 'invalid')
+      }
     } finally {
-      if (mountedRef.current) setConfigBusy(false)
+      if (mountedRef.current && targetKeyRef.current === callKey && versionRef.current === callVersion) {
+        setConfigBusy(false)
+      }
     }
   }
 
@@ -744,6 +823,21 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
           <span>{t('memSummarizing')}</span>
         </div>}
 
+        {!view.summary && !view.summarizing && !view.error && <div className="omx-mem-summary-card omx-mem-summary-fallback">
+          <div className="omx-mem-summary-head">
+            <span className="omx-task-section-title">{t('memSummaryPendingTitle')}</span>
+            <Button
+              size="xs"
+              variant="outline"
+              leadingIcon={<IconRefreshOutline14 size={12} />}
+              disabled={readOnly || actionBusy}
+              onClick={() => void loadView({ regenerate: true })}
+            >
+              {t('memGenerateSummary')}
+            </Button>
+          </div>
+        </div>}
+
         {view.summary && <div className="omx-mem-summary-card" data-stale={!view.fresh || undefined}>
           <div className="omx-mem-summary-head">
             <div className="omx-mem-summary-meta">
@@ -797,7 +891,23 @@ export function MemoryPanel({ owner, botsClient, readOnly = false, prefs, t }) {
         {Array.isArray(view.tidy.items) && view.tidy.items.length > 0 && <details className="omx-mem-tidy-details">
           <summary>{t('memTidyDetails')}</summary>
           <ul className="omx-mem-tidy-list">
-            {view.tidy.items.map((item, idx) => <li key={idx}>{String(item)}</li>)}
+            {view.tidy.items.map((item, idx) => {
+              if (typeof item === 'string') return <li key={idx}>{item}</li>
+              if (item && typeof item === 'object') {
+                const label = tidyOpLabel(item.op, t)
+                const topic = typeof item.topic === 'string' && item.topic.trim() !== '' ? item.topic.trim() : ''
+                const text = item.text !== undefined && item.text !== null ? String(item.text) : ''
+                if (!label && !topic && !text) return null
+                return <li key={idx}>
+                  <span className="omx-mem-tidy-item">
+                    {label && <Badge size="sm" variant="neutral">{label}</Badge>}
+                    {topic && <span className="omx-mem-tidy-topic">{`[[${topic}]]`}</span>}
+                    {text && <span className="omx-mem-tidy-text">{text}</span>}
+                  </span>
+                </li>
+              }
+              return <li key={idx}>{String(item ?? '')}</li>
+            })}
           </ul>
         </details>}
       </div>}

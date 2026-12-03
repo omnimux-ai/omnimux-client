@@ -1251,6 +1251,25 @@
   overflow-wrap: anywhere;
 }
 
+.omx-mem-tidy-item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.omx-mem-tidy-topic {
+  font-weight: 600;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.omx-mem-tidy-text {
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+
 .omx-mem-toolbar {
   display: grid;
   gap: 8px;
