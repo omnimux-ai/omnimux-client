@@ -24,7 +24,7 @@ afterEach(async () => {
   }
 })
 
-function makeDriverFixtures(dir, { knownProjects = new Set(), onProfileLaunch, onPageNavigate, onCdpCall, cdpSessionFactory: customCdpFactory } = {}) {
+function makeDriverFixtures(dir, { knownProjects = new Set(), onProfileLaunch, onPageNavigate, onCdpCall, cdpSessionFactory: customCdpFactory, WebSocketImpl } = {}) {
   const profiles = []
   const ipcCalls = []
   const paths = {
@@ -100,25 +100,27 @@ function makeDriverFixtures(dir, { knownProjects = new Set(), onProfileLaunch, o
     },
   }
 
-  const cdpSessionFactory = customCdpFactory || (async ({ profileId, background, urlHint }) => {
-    let curUrl = 'http://fury.invalid/probe/'
-    return {
-      targetId: 'target_init_1',
-      call: async (method, params) => {
-        onCdpCall?.({ profileId, background, urlHint, method, params })
-        if (method === 'Target.createTarget') {
-          if (params?.url) curUrl = params.url
-          return { targetId: 'target_nav_2' }
+  const cdpSessionFactory = WebSocketImpl
+    ? undefined
+    : (customCdpFactory || (async ({ profileId, background, urlHint }) => {
+        let curUrl = 'http://fury.invalid/probe/'
+        return {
+          targetId: 'target_init_1',
+          call: async (method, params) => {
+            onCdpCall?.({ profileId, background, urlHint, method, params })
+            if (method === 'Target.createTarget') {
+              if (params?.url) curUrl = params.url
+              return { targetId: 'target_nav_2' }
+            }
+            if (method === 'Page.navigate' && params?.url) curUrl = params.url
+            return { frameId: 'frame_1' }
+          },
+          evalMain: async () => ({ url: curUrl, title: 'TikTok', bodyText: 'Log in' }),
+          getCookies: async () => [],
+          clearCookies: async () => {},
+          dispose: async () => {},
         }
-        if (method === 'Page.navigate' && params?.url) curUrl = params.url
-        return { frameId: 'frame_1' }
-      },
-      evalMain: async () => ({ url: curUrl, title: 'TikTok', bodyText: 'Log in' }),
-      getCookies: async () => [],
-      clearCookies: async () => {},
-      dispose: async () => {},
-    }
-  })
+      }))
 
   const driver = createPiBrowseDriver({
     paths,
@@ -136,7 +138,8 @@ function makeDriverFixtures(dir, { knownProjects = new Set(), onProfileLaunch, o
     platform: 'darwin',
     arch: 'arm64',
     home: dir,
-    cdpSessionFactory,
+    ...(cdpSessionFactory ? { cdpSessionFactory } : {}),
+    ...(WebSocketImpl ? { WebSocketImpl } : {}),
     cdpConnectDelayMs: 5,
   })
 
@@ -453,6 +456,159 @@ describe('Login chain regression fixes: FK 787 decoupling, explicit timezone/lan
       assert.equal(preferredSession.targetId, 't_blank_new')
       await preferredSession.dispose()
     } finally {
+      await loginFlow.dispose()
+      await driver.dispose()
+    }
+  })
+
+  it('reconnects when CDP WebSocket closes between polls ("CDP WebSocket is already closed") and sends browser-level Target.*', async () => {
+    const dir = await makeDir()
+    let attachCount = 0
+    let staleSessionNum = null
+    let staleDisposed = 0
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    const { driver } = makeDriverFixtures(dir, {
+      cdpSessionFactory: async () => {
+        const sessionIdNum = ++attachCount
+        return {
+          targetId: sessionIdNum === 1 ? 't_init' : 't_login',
+          call: async (method) => {
+            if (method === 'Target.createTarget') return { targetId: 't_login' }
+            return { frameId: `f_${sessionIdNum}` }
+          },
+          evalMain: async () => {
+            if (staleSessionNum === null || staleSessionNum === sessionIdNum) {
+              staleSessionNum = sessionIdNum
+              throw new SocialError('runtime-unavailable', 'CDP WebSocket is already closed')
+            }
+            return {
+              url: 'https://www.tiktok.com/tiktokstudio',
+              title: 'TikTok Studio',
+              bodyText: 'Dashboard',
+              extra: {
+                tiktokUser: {
+                  uniqueId: 'ws_reconnected',
+                  nickName: 'WS Reconnected',
+                  uid: '554433',
+                },
+              },
+            }
+          },
+          getCookies: async () => (staleSessionNum === sessionIdNum ? [] : [{ name: 'sessionid', value: 'tok_ws' }]),
+          clearCookies: async () => {},
+          dispose: async () => {
+            if (staleSessionNum === sessionIdNum) staleDisposed += 1
+          },
+        }
+      },
+    })
+    const loginFlow = createLoginFlowManager({
+      driver,
+      accountsStore,
+      pollIntervalMs: 100,
+      settleDelayMs: 5,
+    })
+
+    const sentFrames = []
+    const targets = [{ targetId: 't_dying_probe', type: 'page', url: 'http://fury.invalid/abc/' }]
+    class BrowserLevelFakeWs {
+      constructor(url) {
+        this.url = url
+        this.listeners = new Map()
+        this.readyState = 0
+        setTimeout(() => {
+          this.readyState = 1
+          this.listeners.get('open')?.forEach((x) => x.fn({}))
+        }, 0)
+      }
+      addEventListener(type, fn, opts) {
+        if (!this.listeners.has(type)) this.listeners.set(type, [])
+        this.listeners.get(type).push({ fn, once: Boolean(opts?.once) })
+      }
+      removeEventListener() {}
+      send(raw) {
+        const req = JSON.parse(raw)
+        sentFrames.push(req)
+        let result = {}
+        if (req.method === 'Target.getTargets') {
+          result = { targetInfos: [...targets] }
+        } else if (req.method === 'Target.attachToTarget') {
+          result = { sessionId: `sess_${sentFrames.length}` }
+        } else if (req.method === 'Target.createTarget') {
+          targets.push(
+            { targetId: 't_created_login', type: 'page', url: 'about:blank' },
+            { targetId: 't_hint_other', type: 'page', url: 'https://www.tiktok.com/other' },
+          )
+          result = { targetId: 't_created_login' }
+        }
+        setTimeout(() => {
+          this.listeners.get('message')?.forEach((x) => x.fn({ data: JSON.stringify({ id: req.id, result }) }))
+        }, 0)
+      }
+      close() {
+        this.readyState = 3
+        this.listeners.get('close')?.forEach((x) => x.fn({}))
+      }
+    }
+
+    const realCdpFixtures = makeDriverFixtures(await makeDir(), { WebSocketImpl: BrowserLevelFakeWs })
+
+    try {
+      const started = await loginFlow.startLogin(
+        { platform: 'tiktok', group: 'default', autoClose: true, pollIntervalMs: 100, timeoutMs: 3000 },
+        { caller: 'ui' },
+      )
+      let session = started.session
+      const terminal = new Set(['completed', 'timeout', 'error', 'cancelled'])
+      const deadline = Date.now() + 4000
+      while (!terminal.has(session.status) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 40))
+        session = loginFlow.getSession(session.id)
+      }
+      assert.equal(session.status, 'completed', `expected completed after closed-WS reconnect, got ${session.status}: ${session.reason}`)
+      assert.equal(session.account?.handle, '@ws_reconnected')
+      assert.equal(staleDisposed, 1)
+      assert.ok(attachCount >= 3)
+
+      const prof = await realCdpFixtures.driver.upsertProfile({ name: 'browser-level-target-prof' })
+      await realCdpFixtures.driver.openUrl({
+        profileId: prof.id,
+        url: 'https://www.tiktok.com/login',
+        waitUntilLoad: false,
+        cdp: true,
+        reuseIfRunning: true,
+      })
+      const targetFrames = sentFrames.filter((f) => ['Target.createTarget', 'Target.activateTarget', 'Target.closeTarget'].includes(f.method))
+      assert.equal(targetFrames.length, 3, 'expected createTarget, activateTarget, closeTarget')
+      assert.ok(
+        targetFrames.every((f) => f.sessionId === undefined),
+        `Target.* must execute as browser-level CDP without page sessionId, got: ${JSON.stringify(targetFrames)}`,
+      )
+
+      const pinned = await realCdpFixtures.driver.openCdpPage({
+        profileId: prof.id,
+        background: false,
+        urlHint: 'tiktok.com',
+      })
+      assert.equal(pinned.targetId, 't_created_login', 'activeTargetId must pin newly created login target over placeholder/other tabs')
+      await pinned.dispose()
+
+      await realCdpFixtures.driver.openUrl({
+        profileId: prof.id,
+        url: 'https://www.tiktok.com/upload',
+        waitUntilLoad: true,
+        cdp: true,
+        reuseIfRunning: true,
+      })
+      const afterBlocking = await realCdpFixtures.driver.openCdpPage({
+        profileId: prof.id,
+        background: false,
+        urlHint: 'tiktok.com',
+      })
+      assert.equal(afterBlocking.targetId, 't_hint_other', 'blocking openUrl reuse must clear activeTargetId so urlHint takes effect')
+      await afterBlocking.dispose()
+    } finally {
+      await realCdpFixtures.driver.dispose()
       await loginFlow.dispose()
       await driver.dispose()
     }

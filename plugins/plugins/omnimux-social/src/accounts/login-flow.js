@@ -134,7 +134,7 @@ export const PLATFORM_LOGIN_SPECS = Object.freeze({
 })
 
 const BLOCKED_BODY_RE = /(?:verify you are human|complete the captcha|security verification required|账户已被锁定|安全验证|滑块验证)/i
-const STALE_CDP_RE = /Session with given id not found|Target closed|WebSocket closed|not attached|-32001/i
+const STALE_CDP_RE = /Session with given id not found|Target closed|WebSocket(?:\s+is\s+already)?\s+closed|Detached from target|Inspected target navigated or closed|No target with given id|not attached|-32001/i
 
 function normalizeHandleCandidate(raw) {
   const val = String(raw || '').trim().replace(/[?#].*$/, '').replace(/^\/+/, '').replace(/\/.*$/, '')

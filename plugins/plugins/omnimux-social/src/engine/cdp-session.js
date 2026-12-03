@@ -660,6 +660,7 @@ export async function createCdpPageSession({
     scrollWindow,
     captureScreenshot,
     call: (method, params = {}) => client.call(method, params, sessionId),
+    callBrowser: (method, params = {}, timeoutMs = 5_000) => client.call(method, params, undefined, timeoutMs),
     dispose,
   }
 }

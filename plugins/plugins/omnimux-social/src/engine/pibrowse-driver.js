@@ -37,16 +37,16 @@ function pickDefaultPersonaId(personas, platform = process.platform) {
 }
 
 function resolveDefaultHostTimezone() {
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+  if (typeof Intl?.DateTimeFormat === 'function') {
+    const tz = Intl.DateTimeFormat().resolvedOptions()?.timeZone
     if (typeof tz === 'string' && tz.trim()) return tz.trim()
-  } catch {}
+  }
   return 'UTC'
 }
 
 function resolveDefaultHostLanguages() {
-  try {
-    const locale = Intl.DateTimeFormat().resolvedOptions().locale
+  if (typeof Intl?.DateTimeFormat === 'function') {
+    const locale = Intl.DateTimeFormat().resolvedOptions()?.locale
     if (typeof locale === 'string' && locale.trim()) {
       const normalized = locale.trim().replace('_', '-')
       const lang = normalized.split('-')[0]
@@ -54,7 +54,7 @@ function resolveDefaultHostLanguages() {
         ? [normalized, lang]
         : [normalized]
     }
-  } catch {}
+  }
   return ['en-US', 'en']
 }
 
@@ -1190,15 +1190,16 @@ export function createPiBrowseDriver(deps) {
           try {
             navCdp = await driver.openCdpPage({ profileId, background })
             const oldTargetId = navCdp.targetId || null
-            const created = await navCdp.call('Target.createTarget', { url: String(url) })
+            const sendTarget = (m, p) => (typeof navCdp.callBrowser === 'function' ? navCdp.callBrowser(m, p) : navCdp.call(m, p))
+            const created = await sendTarget('Target.createTarget', { url: String(url) })
             if (created?.targetId) {
               const prev = liveEndpoints.get(profileId) || {}
               liveEndpoints.set(profileId, { ...prev, activeTargetId: created.targetId })
               if (!background) {
-                await navCdp.call('Target.activateTarget', { targetId: created.targetId }).catch(() => {})
+                await sendTarget('Target.activateTarget', { targetId: created.targetId }).catch(() => {})
               }
               if (oldTargetId && oldTargetId !== created.targetId) {
-                await navCdp.call('Target.closeTarget', { targetId: oldTargetId }).catch(() => {})
+                await sendTarget('Target.closeTarget', { targetId: oldTargetId }).catch(() => {})
               }
               navigatedViaCdp = true
             } else {
@@ -1214,11 +1215,20 @@ export function createPiBrowseDriver(deps) {
           }
         }
         if (!navigatedViaCdp) {
+          const prev = liveEndpoints.get(profileId)
+          if (prev?.activeTargetId) {
+            liveEndpoints.set(profileId, { ...prev, activeTargetId: null })
+          }
           await ipcClient.call('page.navigate', { id: profileId, url: String(url) }, { timeoutMs: 30_000 }).catch((navErr) => {
             logger?.warn?.('omnimux-social: openUrl fallback page.navigate warning', { error: navErr?.message })
           })
         }
         return { ok: true, profileId, url: String(url), reused: Boolean(launched.reused), launch: launched.launch, pages: [] }
+      }
+
+      const prevEndpoint = liveEndpoints.get(profileId)
+      if (prevEndpoint?.activeTargetId) {
+        liveEndpoints.set(profileId, { ...prevEndpoint, activeTargetId: null })
       }
 
       if (!launched.reused) {
