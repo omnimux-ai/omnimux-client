@@ -1,3 +1,4 @@
+import { pinnedMediaFetch, stripCrossOriginHeaders } from './downloader.js'
 import { getCanonicalItemKey } from './url-normalizer.js'
 import {
   assertDownloadableUrl,
@@ -319,33 +320,49 @@ async function readBoundedText(response, maxBytes) {
  * @returns {Promise<Record<string, any> | null>}
  */
 export async function fetchWebOgMetadata(url, options = {}) {
-  const fetchFn = options.fetchImpl ?? fetch
-  const shouldCheckDns = options.fetchImpl === undefined || typeof options.resolver === 'function'
+  const hasCustomFetch = typeof options.fetchImpl === 'function' && options.fetchImpl !== fetch
+  const usePinnedFetch = !hasCustomFetch || typeof options.requestImpl === 'function'
+  const shouldCheckDns = usePinnedFetch || typeof options.resolver === 'function'
   let currentUrl = asText(url)
   if (!isDownloadableHttpUrl(currentUrl)) return null
 
   const deadline = options.deadline ?? (Date.now() + OG_TIMEOUT_MS)
+  let currentHeaders = {
+    'User-Agent': BROWSER_UA,
+    accept: 'text/html,application/xhtml+xml',
+    ...(options.headers ?? {}),
+  }
   try {
     for (let hop = 0; hop <= OG_MAX_REDIRECTS; hop += 1) {
       if (!isDownloadableHttpUrl(currentUrl)) return null
-      if (shouldCheckDns) {
-        await assertDownloadableUrl(currentUrl, { resolver: options.resolver })
-      }
+      const pinnedAddresses = shouldCheckDns
+        ? await assertDownloadableUrl(currentUrl, { resolver: options.resolver })
+        : undefined
       const remaining = Math.min(OG_TIMEOUT_MS, deadline - Date.now())
       if (remaining <= 0) return null
       const timeoutSig = AbortSignal.timeout(remaining)
       const signal = options.signal ? AbortSignal.any([options.signal, timeoutSig]) : timeoutSig
-      const resp = await fetchFn(currentUrl, {
-        headers: { 'User-Agent': BROWSER_UA, accept: 'text/html,application/xhtml+xml' },
-        redirect: 'manual',
-        signal,
-      })
+      const resp = usePinnedFetch
+        ? await pinnedMediaFetch(
+            currentUrl,
+            { headers: currentHeaders, signal },
+            pinnedAddresses,
+            options.requestImpl,
+          )
+        : await options.fetchImpl(currentUrl, {
+            headers: currentHeaders,
+            redirect: 'manual',
+            signal,
+          })
       if (isRedirectStatus(resp.status)) {
         const nextUrl = resolveRedirectUrl(resp.headers?.get?.('location'), currentUrl)
         await resp.body?.cancel?.().catch((err) => {
           console.debug?.('[omnimux-inspiration] redirect body cancel:', err?.message || err)
         })
         if (!nextUrl || hop === OG_MAX_REDIRECTS) return null
+        if (new URL(nextUrl).origin !== new URL(currentUrl).origin) {
+          currentHeaders = stripCrossOriginHeaders(currentHeaders)
+        }
         currentUrl = nextUrl
         continue
       }
@@ -436,10 +453,10 @@ export async function fetchWebOgMetadata(url, options = {}) {
  * Instagram, Facebook and Threads expose no public unauthenticated metadata
  * endpoint, so they deliberately return null here and let the caller report
  * an actionable message.
- * @param {{ platform: string, capability?: string, url: string, allowNetwork?: boolean, signal?: AbortSignal, fetchImpl?: typeof fetch, resolver?: Function }} params
+ * @param {{ platform: string, capability?: string, url: string, allowNetwork?: boolean, signal?: AbortSignal, fetchImpl?: typeof fetch, resolver?: Function, requestImpl?: Function }} params
  * @returns {Promise<Record<string, any> | null>}
  */
-export async function fallbackResolveSocial({ platform, capability = 'video', url, allowNetwork, signal, fetchImpl, resolver }) {
+export async function fallbackResolveSocial({ platform, capability = 'video', url, allowNetwork, signal, fetchImpl, resolver, requestImpl }) {
   if (!url || typeof url !== 'string') return null
   const networkAllowed = allowNetwork ?? isSocialFallbackEnabled()
   if (!networkAllowed) return null
@@ -454,5 +471,5 @@ export async function fallbackResolveSocial({ platform, capability = 'video', ur
   if (resolved === 'tiktok') return resolveTikTok(url, deadline, fetchImpl)
   if (resolved === 'youtube') return resolveYouTube(url, deadline, fetchImpl)
   if (resolved === 'x') return resolveTweet(url, deadline, fetchImpl)
-  return fetchWebOgMetadata(url, { signal, fetchImpl, resolver, deadline })
+  return fetchWebOgMetadata(url, { signal, fetchImpl, resolver, requestImpl, deadline })
 }

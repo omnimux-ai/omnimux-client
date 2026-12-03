@@ -46,6 +46,6 @@ export function t(key: DictKey | (string & {})): string {
 
 /** React hook：订阅模块 locale，语言切换时触发重渲染。 */
 export function useT(): (key: DictKey | (string & {})) => string {
-  useSyncExternalStore(subscribe, getLocale);
+  useSyncExternalStore(subscribe, getLocale, getLocale);
   return t;
 }

@@ -11,26 +11,53 @@ export const SECRET_PATTERNS = [
   /\bBearer\s+[A-Za-z0-9._-]{16,}/i,
 ]
 
-function isLocalOrigin(raw) {
-  if (!raw) return true
-  try {
-    const u = new URL(raw)
-    return LOCAL_HOSTS.has(u.hostname)
-  } catch (err) {
-    return false
-  }
-}
-
 export function assertLocalWrite(req) {
-  const secFetchSite = String(req.secFetchSite || '').toLowerCase()
-  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'same-site' && secFetchSite !== 'none') {
+  const secFetchSite = String(req.secFetchSite || '').trim().toLowerCase()
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
     throw new SelectionError('not-local', 'Cross-site write requests are rejected')
   }
-  if (req.origin && !isLocalOrigin(req.origin)) {
-    throw new SelectionError('not-local', 'Non-local Origin rejected')
+  let expectedOrigin = null
+  if (req.host !== undefined) {
+    if (typeof req.host !== 'string' || !req.host || /[\s/?#@\\]/.test(req.host)) {
+      throw new SelectionError('not-local', 'Invalid Host header rejected')
+    }
+    try {
+      const expectedUrl = new URL(`${req.secure === true ? 'https' : 'http'}://${req.host}`)
+      if (expectedUrl.username || expectedUrl.password || expectedUrl.host !== req.host || !LOCAL_HOSTS.has(expectedUrl.hostname)) {
+        throw new SelectionError('not-local', 'Non-local Host header rejected')
+      }
+      expectedOrigin = expectedUrl.origin
+    } catch (err) {
+      if (err instanceof SelectionError) throw err
+      throw new SelectionError('not-local', 'Invalid Host header rejected')
+    }
   }
-  if (req.referer && !isLocalOrigin(req.referer)) {
-    throw new SelectionError('not-local', 'Non-local Referer rejected')
+  for (const [label, candidate, canonicalOriginOnly] of [
+    ['Origin', req.origin, true],
+    ['Referer', req.referer, false],
+  ]) {
+    if (candidate === undefined || candidate === '') continue
+    if (typeof candidate !== 'string') {
+      throw new SelectionError('not-local', `Non-local ${label} rejected`)
+    }
+    let parsed
+    try {
+      parsed = new URL(candidate)
+    } catch {
+      throw new SelectionError('not-local', `Non-local ${label} rejected`)
+    }
+    if (
+      parsed.username
+      || parsed.password
+      || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+      || !LOCAL_HOSTS.has(parsed.hostname)
+      || (canonicalOriginOnly && parsed.origin !== candidate)
+    ) {
+      throw new SelectionError('not-local', `Non-local ${label} rejected`)
+    }
+    if (expectedOrigin !== null && parsed.origin !== expectedOrigin) {
+      throw new SelectionError('not-local', `Cross-origin ${label} rejected`)
+    }
   }
 }
 
@@ -285,6 +312,8 @@ export function registerSelectionRoutes(webServer, dispatcher, logger, deps = {}
           origin: headerOf(req, 'origin'),
           referer: headerOf(req, 'referer'),
           secFetchSite: headerOf(req, 'sec-fetch-site'),
+          host: headerOf(req, 'host'),
+          secure: Boolean(req.socket?.encrypted),
           body,
         })
         if (clientClosed || req?.aborted || res.destroyed || res.writableEnded || res.closed) {
