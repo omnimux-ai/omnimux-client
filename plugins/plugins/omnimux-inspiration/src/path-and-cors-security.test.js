@@ -11,11 +11,12 @@ import { createLocalStore } from './local-store.js'
 import { resolveInspirationPaths } from './paths.js'
 import { createInspirationShareApi } from '../../omnimux/src/official/inspiration-share.js'
 
-function makeReq({ method = 'GET', url, headers = {}, body } = {}) {
+function makeReq({ method = 'GET', url, headers = {}, body, remoteAddress = '127.0.0.1' } = {}) {
   const payload = body === undefined ? '' : JSON.stringify(body)
   const req = Readable.from(payload === '' ? [] : [Buffer.from(payload, 'utf8')])
   req.method = method
   req.url = url
+  req.socket = { remoteAddress }
   req.headers = { host: '127.0.0.1:64245', ...(payload === '' ? {} : { 'content-type': 'application/json' }), ...headers }
   return req
 }
@@ -70,6 +71,7 @@ describe('omnimux-inspiration local path boundaries and extension CORS hardening
     const ctx = {
       tools: { register() {}, get() { return undefined } },
       get(name) {
+        if (name === 'connection') return { requestRejection: () => undefined }
         if (name === 'inspirationShare') {
           return {
             async publishLocal(args) {
@@ -84,6 +86,10 @@ describe('omnimux-inspiration local path boundaries and extension CORS hardening
         if (!deps.includes('webServer')) return
         cb({
           webServer: { register(r) { routes.push(r); return () => {} } },
+          get(name) {
+            if (name === 'connection') return { requestRejection: () => undefined }
+            return undefined
+          },
           effect: () => () => {},
         })
       },

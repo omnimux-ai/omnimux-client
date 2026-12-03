@@ -105,6 +105,7 @@ function bootPlugin(options = {}) {
   const registeredTools = []
   const effects = []
   const injects = []
+  const connection = options.connection === undefined ? { requestRejection: () => undefined } : options.connection
   const ctx = {
     tools: {
       register(tool) {
@@ -113,6 +114,7 @@ function bootPlugin(options = {}) {
     },
     get(capability) {
       if (capability === 'socialData') return options.socialTool || makeCloudTool()
+      if (capability === 'connection') return connection
       return capability === 'inspirationShare' ? options.capability : undefined
     },
     inject(deps, callback) {
@@ -136,7 +138,11 @@ function bootPlugin(options = {}) {
   // The host hands the resolved `webServer` back with the same `effect` seat the
   // outer context has, which is what the plugin registers its HTTP teardown on.
   for (const injected of injects) {
-    injected.callback({ webServer, effect: (callback, label) => effects.push({ callback, label }) })
+    injected.callback({
+      webServer,
+      get: (capability) => (capability === 'connection' ? connection : undefined),
+      effect: (callback, label) => effects.push({ callback, label }),
+    })
   }
 
   const prefixRoutes = registrations.filter((route) => route.path === LOCAL_PREFIX)
@@ -150,13 +156,14 @@ function bootPlugin(options = {}) {
 }
 
 /**
- * @param {{ method?: string, url: string, headers?: Record<string, string>, body?: unknown }} request
+ * @param {{ method?: string, url: string, headers?: Record<string, string>, body?: unknown, remoteAddress?: string }} request
  */
-function makeReq({ method = 'GET', url, headers = {}, body }) {
+function makeReq({ method = 'GET', url, headers = {}, body, remoteAddress = '127.0.0.1' }) {
   const payload = body === undefined ? '' : JSON.stringify(body)
   const req = Readable.from(payload === '' ? [] : [Buffer.from(payload, 'utf8')])
   req.method = method
   req.url = url
+  req.socket = { remoteAddress }
   req.headers = { host: '127.0.0.1', ...(payload === '' ? {} : { 'content-type': 'application/json' }), ...headers }
   return req
 }

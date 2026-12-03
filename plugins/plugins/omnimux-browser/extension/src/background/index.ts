@@ -113,7 +113,7 @@ import {
   saveTargetFromClassification,
   type SaveTargetClassification,
 } from './save-target.ts'
-import { loopbackFetch } from '../shared/loopback-fetch.ts'
+import { loopbackFetch, readStoredBridgeToken, setLoopbackBridgeToken } from '../shared/loopback-fetch.ts'
 import {
   claimAccountRefresh,
   closeRefreshedTab,
@@ -463,6 +463,7 @@ async function persistSettings(next: Partial<Settings>): Promise<void> {
   const updated = normalizeSettings({ ...settings, ...next })
   const revokesUnrestrictedAccess = settings.unrestrictedBrowserAccess && !updated.unrestrictedBrowserAccess
   settings = updated
+  setLoopbackBridgeToken(updated.token)
   if (!updated.unrestrictedBrowserAccess) unrestrictedAccessActive = false
   syncSelectionWatch()
   let accessTransition: Promise<void> | undefined
@@ -529,6 +530,7 @@ watchUiLocalePreference()
 let settingsLoaded = false
 const settingsReady = loadSettings().then((loaded) => {
   settings = loaded
+  setLoopbackBridgeToken(loaded.token)
   unrestrictedAccessActive = loaded.unrestrictedBrowserAccess
   settingsLoaded = true
   if (loaded.devtoolsEnabled) {
@@ -2252,11 +2254,12 @@ async function runTiktokShortcut(
 ): Promise<ExportOutcome> {
   const base = await hostHttpBase()
   if (base === null) return { ok: false, code: 'unreachable' }
+  const bridgeToken = settings.token.trim() || (await readStoredBridgeToken())
   try {
     if (type === TIKTOK_RUNTIME_MESSAGE.saveToInspiration) {
-      return await requestInspirationSave({ base, url: request.url })
+      return await requestInspirationSave({ base, url: request.url, bridgeToken, fetchImpl: loopbackFetch })
     }
-    return await requestMediaExport({ base, url: request.url, kind: request.kind })
+    return await requestMediaExport({ base, url: request.url, kind: request.kind, bridgeToken, fetchImpl: loopbackFetch })
   } catch {
     return { ok: false, code: 'unreachable' }
   }
