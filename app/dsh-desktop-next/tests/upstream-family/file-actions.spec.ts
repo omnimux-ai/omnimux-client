@@ -1,5 +1,6 @@
 /** Native original-byte saves, window-scoped IPC ownership and credential-free image reads. */
 import { EventEmitter } from 'node:events'
+import type { IncomingMessage } from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,8 +8,16 @@ import { Readable } from 'node:stream'
 import type { IpcMainInvokeEvent, Session } from 'electron'
 import { afterEach, expect, it, vi } from 'vitest'
 import { installAppDownloads } from '../../src/app-downloads.ts'
-import { installFileActions, type FileActionsElectron } from '../../src/upstream-family/file-actions.ts'
+import {
+  installFileActions,
+  sniffAllowedImageMime,
+  type FileActionsElectron,
+  type PinnedImageRequestFn,
+} from '../../src/upstream-family/file-actions.ts'
 import { FILE_ACTIONS_IPC } from '../../src/upstream-family/file-actions-ipc.ts'
+
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+const GIF_BYTES = Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00])
 
 vi.mock('electron', () => ({ dialog: {} }))
 
@@ -21,13 +30,19 @@ afterEach(async () => {
 })
 async function directory() { const path = await realpath(await mkdtemp(join(tmpdir(), 'dsh-file-actions-'))); roots.push(path); return path }
 
-/** A `net.request` stand-in; `reply` plays the Chromium side of each request once it is sent. */
+/** A Node `http(s).request` stand-in; `reply` plays the remote server once it is sent. */
 class FakeRequest extends EventEmitter {
   readonly abort = vi.fn()
+  readonly destroy = vi.fn(() => { this.abort(); return this })
   readonly end = vi.fn(() => { this.reply?.(this) })
-  constructor(readonly options: Record<string, unknown>, private readonly reply?: (request: FakeRequest) => void) { super() }
+  constructor(
+    readonly options: Record<string, unknown>,
+    private readonly onResponse?: (incoming: IncomingMessage) => void,
+    private readonly reply?: (request: FakeRequest) => void,
+  ) { super() }
   respond(body: Readable, statusCode = 200, headers: Record<string, string | string[]> = {}): void {
-    this.emit('response', Object.assign(body, { statusCode, headers }))
+    const incoming = Object.assign(body, { statusCode, headers }) as unknown as IncomingMessage
+    this.onResponse?.(incoming)
   }
 }
 
@@ -36,7 +51,7 @@ const defaultTestResolver = async () => [{ address: '93.184.216.34' }]
 function harness(
   root: string,
   hostUrl?: () => string | undefined,
-  resolveHost: (hostname: string) => Promise<readonly { address: string }[]> = defaultTestResolver,
+  resolveHost: (hostname: string) => Promise<readonly { address: string; family?: number }[]> = defaultTestResolver,
 ) {
   const owner = Object.assign(new EventEmitter(), {
     webContents: Object.assign(new EventEmitter(), { downloadURL: vi.fn<(url: string) => void>() }), isDestroyed: () => false,
@@ -50,14 +65,15 @@ function harness(
   const electron = {
     app: { getPath: () => root },
     ipcMain: { handle: (channel: string, handler: (event: IpcMainInvokeEvent, value: unknown) => Promise<unknown>) => { handlers.set(channel, handler) } },
-    net: { request: (options: Record<string, unknown>) => {
-      const request = new FakeRequest(options, reply.current)
-      requests.push(request)
-      return request
-    } },
+    net: { request: vi.fn() },
     session: { defaultSession: { on }, fromPartition: (partition: string) => ({ partition }) },
   } as unknown as FileActionsElectron
-  installFileActions(electron, assertOwner, hostUrl, resolveHost)
+  const requestImpl = ((options: Record<string, unknown>, onResponse?: (incoming: IncomingMessage) => void) => {
+    const request = new FakeRequest(options, onResponse, reply.current)
+    requests.push(request)
+    return request
+  }) as unknown as PinnedImageRequestFn
+  installFileActions(electron, assertOwner, hostUrl, resolveHost, requestImpl)
   const event = {} as IpcMainInvokeEvent
   const invoke = async (channel: string, value: unknown): Promise<unknown> => handlers.get(channel)!(event, value)
   const item = (mime = 'image/gif', url = owner.webContents.downloadURL.mock.lastCall![0]) => {
@@ -356,41 +372,60 @@ it.each(['0', '-1', '1.5', 'much'])('refuses the image size limit %j', async (va
 
 it('reads an original image through a credential-free in-memory Chromium session', async () => {
   const f = harness(await directory())
-  f.reply.current = request => { request.respond(Readable.from([Buffer.from([0, 128]), Buffer.from([255])]), 200, { 'content-type': 'image/gif', 'x-many': ['a', 'b'] }) }
+  f.reply.current = request => {
+    request.respond(
+      Readable.from([Buffer.from([0x47, 0x49, 0x46]), Buffer.from([0x38, 0x39, 0x61, 0x01, 0x00])]),
+      200,
+      { 'content-type': 'image/gif', 'x-many': ['a', 'b'] },
+    )
+  }
   await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://images.example/original.gif')).resolves.toEqual({
-    bytes: new Uint8Array([0, 128, 255]), mediaType: 'image/gif',
+    bytes: new Uint8Array(GIF_BYTES), mediaType: 'image/gif',
   })
   expect(f.requests).toHaveLength(1)
-  expect(f.requests[0]!.options).toEqual({
-    url: 'https://images.example/original.gif', session: { partition: 'dsh-desktop-image-read' },
-    redirect: 'manual', credentials: 'omit', referrerPolicy: 'no-referrer',
+  expect(f.requests[0]!.options).toMatchObject({
+    hostname: 'images.example',
+    port: 443,
+    path: '/original.gif',
+    method: 'GET',
+    headers: { 'accept-encoding': 'identity' },
+    agent: false,
+    servername: 'images.example',
   })
+  expect(typeof f.requests[0]!.options.lookup).toBe('function')
   expect(f.owner.listenerCount('closed')).toBe(0)
   expect(f.owner.webContents.listenerCount('did-start-navigation')).toBe(0)
 })
 
 it('reports an empty media type when the response names none', async () => {
   const f = harness(await directory())
-  f.reply.current = request => { request.respond(Readable.from([Buffer.from('x')])) }
-  await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'http://images.example/a')).resolves.toEqual({ bytes: new Uint8Array(Buffer.from('x')), mediaType: '' })
+  f.reply.current = request => { request.respond(Readable.from([PNG_BYTES])) }
+  await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'http://images.example/a')).resolves.toEqual({
+    bytes: new Uint8Array(PNG_BYTES), mediaType: '',
+  })
 })
 
 it('validates and follows each redirect itself, aborting the request it leaves', async () => {
   const f = harness(await directory())
   f.reply.current = (request) => {
-    if (request.options.url === 'https://images.example/final') request.respond(Readable.from([Buffer.from('bytes')]))
-    else request.emit('redirect', 302, 'GET', '/final', {})
+    if (request.options.path === '/final') request.respond(Readable.from([PNG_BYTES]))
+    else request.respond(Readable.from([]), 302, { location: '/final' })
   }
-  await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://images.example/first')).resolves.toMatchObject({ bytes: new Uint8Array(Buffer.from('bytes')) })
-  expect(f.requests.map(request => request.options.url)).toEqual(['https://images.example/first', 'https://images.example/final'])
-  expect(f.requests[0]!.abort).toHaveBeenCalled()
+  await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://images.example/first')).resolves.toMatchObject({
+    bytes: new Uint8Array(PNG_BYTES),
+  })
+  expect(f.requests.map(request => `${request.options.hostname}${request.options.path}`)).toEqual([
+    'images.example/first',
+    'images.example/final',
+  ])
+  expect(f.requests[0]!.destroy).toHaveBeenCalled()
 })
 
 it('gives up on a redirect loop', async () => {
   const f = harness(await directory())
-  f.reply.current = (request) => { request.emit('redirect', 307, 'GET', 'https://images.example/again', {}) }
+  f.reply.current = (request) => { request.respond(Readable.from([]), 307, { location: 'https://images.example/again' }) }
   await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://images.example/first')).rejects.toThrow('Invalid image redirect')
-  expect(f.requests).toHaveLength(21)
+  expect(f.requests).toHaveLength(6)
 })
 
 it.each([
@@ -436,14 +471,14 @@ it('refuses hostnames whose DNS resolves to loopback or cloud metadata IPs befor
 
 it('refuses redirects to cloud metadata IP literals and private-DNS hosts (issue #363)', async () => {
   const f1 = harness(await directory())
-  f1.reply.current = (request) => { request.emit('redirect', 302, 'GET', 'http://169.254.169.254/latest/meta-data/', {}) }
+  f1.reply.current = (request) => { request.respond(Readable.from([]), 302, { location: 'http://169.254.169.254/latest/meta-data/' }) }
   await expect(f1.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://images.example/r1')).rejects.toThrow('Invalid image URL')
   expect(f1.requests).toHaveLength(1)
 
   const f2 = harness(await directory(), undefined, async (host) => (
     host === 'internal.example' ? [{ address: '10.0.0.5' }] : [{ address: '93.184.216.34' }]
   ))
-  f2.reply.current = (request) => { request.emit('redirect', 302, 'GET', 'https://internal.example/secret.png', {}) }
+  f2.reply.current = (request) => { request.respond(Readable.from([]), 302, { location: 'https://internal.example/secret.png' }) }
   await expect(f2.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://images.example/r2')).rejects.toThrow('Invalid image URL')
   expect(f2.requests).toHaveLength(1)
 })
@@ -470,15 +505,17 @@ it('refuses a non-string image URL', async () => {
 
 it('rejects redirects to the application Host', async () => {
   const f = harness(await directory(), () => 'http://127.0.0.1:19321')
-  f.reply.current = (request) => { request.emit('redirect', 302, 'GET', 'http://localhost:19321/api/private', {}) }
+  f.reply.current = (request) => { request.respond(Readable.from([]), 302, { location: 'http://localhost:19321/api/private' }) }
   await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://images.example/photo')).rejects.toThrow('Invalid image URL')
   expect(f.requests).toHaveLength(1)
 })
 
 it('reads a same-port address of another host', async () => {
   const f = harness(await directory(), () => 'http://127.0.0.1:19321')
-  f.reply.current = (request) => { request.respond(Readable.from([Buffer.from('x')])) }
-  await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'http://images.example:19321/a')).resolves.toMatchObject({ mediaType: '' })
+  f.reply.current = (request) => { request.respond(Readable.from([PNG_BYTES])) }
+  await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'http://images.example:19321/a')).resolves.toMatchObject({
+    bytes: new Uint8Array(PNG_BYTES), mediaType: '',
+  })
 })
 
 it('releases the request of a failed status', async () => {
@@ -552,6 +589,95 @@ it('keeps a read across iframe and same-document navigation', async () => {
   const reading = f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://images.example/original.gif')
   f.owner.webContents.emit('did-start-navigation', {}, 'https://example.org', false, false)
   f.owner.webContents.emit('did-start-navigation', {}, 'dsh-app://app/#tab', true, true)
-  body.push(Buffer.from('bytes')); body.push(null)
-  await expect(reading).resolves.toMatchObject({ bytes: new Uint8Array(Buffer.from('bytes')) })
+  body.push(PNG_BYTES); body.push(null)
+  await expect(reading).resolves.toMatchObject({ bytes: new Uint8Array(PNG_BYTES) })
+})
+
+it('pins validated DNS IP via socket lookup to defeat DNS rebinding (issue #610)', async () => {
+  let dnsCalls = 0
+  const f = harness(await directory(), undefined, async () => {
+    dnsCalls += 1
+    return dnsCalls === 1 ? [{ address: '93.184.216.34', family: 4 }] : [{ address: '127.0.0.1', family: 4 }]
+  })
+  f.reply.current = (request) => {
+    request.respond(Readable.from([PNG_BYTES]), 200, { 'content-type': 'image/png' })
+  }
+  await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://rebind.example/img.png')).resolves.toEqual({
+    bytes: new Uint8Array(PNG_BYTES),
+    mediaType: 'image/png',
+  })
+  expect(dnsCalls).toBe(1)
+  expect(f.requests).toHaveLength(1)
+  const opts = f.requests[0]!.options
+  expect(opts.agent).toBe(false)
+  expect(opts.servername).toBe('rebind.example')
+  const lookupFn = opts.lookup as (h: string, o: unknown, cb: Function) => void
+  const scalar = await new Promise((resolve, reject) => {
+    lookupFn('rebind.example', {}, (err: Error | null, address: string, family: number) => (
+      err ? reject(err) : resolve({ address, family })
+    ))
+  })
+  expect(scalar).toEqual({ address: '93.184.216.34', family: 4 })
+  const all = await new Promise((resolve, reject) => {
+    lookupFn('rebind.example', { all: true }, (err: Error | null, list: unknown[]) => (
+      err ? reject(err) : resolve(list)
+    ))
+  })
+  expect(all).toEqual([{ address: '93.184.216.34', family: 4 }])
+})
+
+it.each([
+  ['Teredo IPv6 2001::1', 'http://[2001::1]/img.png'],
+  ['documentation IPv6 2001:db8::1', 'http://[2001:db8::1]/img.png'],
+  ['any 6to4 IPv6 2002:0808:0808::1', 'http://[2002:0808:0808::1]/img.png'],
+  ['documentation IPv6 3fff::1', 'http://[3fff::1]/img.png'],
+  ['non-GUA IPv6 4000::1', 'http://[4000::1]/img.png'],
+  ['discard IPv6 100::1', 'http://[100::1]/img.png'],
+  ['BENCHMARK IPv4 198.18.0.1', 'http://198.18.0.1/img.png'],
+  ['TEST-NET-2 IPv4 198.51.100.1', 'http://198.51.100.1/img.png'],
+  ['ip6-localhost alias', 'http://ip6-localhost/img.png'],
+  ['multiple trailing dots localhost..', 'http://localhost../img.png'],
+])('blocks %s via fail-closed IPv6/IPv4/host guard (issue #610)', async (_label, url) => {
+  const f = harness(await directory())
+  await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, url)).rejects.toThrow('Invalid image URL')
+  expect(f.requests).toEqual([])
+})
+
+it('validates image body magic bytes and rejects disguised HTML/SVG/non-image payloads (issue #610)', async () => {
+  const bmpHeader = Buffer.alloc(54)
+  bmpHeader[0] = 0x42; bmpHeader[1] = 0x4d
+  bmpHeader.writeUInt32LE(54, 10)
+  bmpHeader.writeUInt32LE(40, 14)
+
+  const icoHeader = Buffer.alloc(22)
+  icoHeader[2] = 0x01; icoHeader[4] = 0x01
+
+  const webpHeader = Buffer.from('RIFF\x24\x00\x00\x00WEBP', 'binary')
+  const jpegHeader = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+  const avifHeader = Buffer.from('\x00\x00\x00\x1cftypavif', 'binary')
+
+  expect(sniffAllowedImageMime(PNG_BYTES)).toBe('image/png')
+  expect(sniffAllowedImageMime(GIF_BYTES)).toBe('image/gif')
+  expect(sniffAllowedImageMime(jpegHeader)).toBe('image/jpeg')
+  expect(sniffAllowedImageMime(webpHeader)).toBe('image/webp')
+  expect(sniffAllowedImageMime(bmpHeader)).toBe('image/bmp')
+  expect(sniffAllowedImageMime(icoHeader)).toBe('image/x-icon')
+  expect(sniffAllowedImageMime(avifHeader)).toBe('image/avif')
+  expect(sniffAllowedImageMime(Buffer.from('BMfake-text-not-bmp'))).toBeNull()
+  expect(sniffAllowedImageMime(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBeNull()
+
+  const f = harness(await directory())
+  for (const spoofed of [
+    Buffer.from('<html><script>alert(1)</script></html>'),
+    Buffer.from('<svg onload="alert(1)"/>'),
+    Buffer.from('BMnon-bmp-payload'),
+    Buffer.from('plain text'),
+  ]) {
+    f.reply.current = request => {
+      request.respond(Readable.from([spoofed]), 200, { 'content-type': 'image/png' })
+    }
+    await expect(f.invoke(FILE_ACTIONS_IPC.clipboardImageRead, 'https://images.example/spoof.png')).rejects.toThrow(
+      'Unsupported image media type',
+    )
+  }
 })

@@ -1,15 +1,50 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
+import * as http from 'node:http';
+import * as https from 'node:https';
 import { isIP } from 'node:net';
+import { Readable, type Transform } from 'node:stream';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { VideoExtractionError } from './errors.ts';
 
 export type VideoUrlLookup = (
   hostname: string,
 ) => Promise<Array<{ address: string; family?: number }>>;
 
+export type PinnedVideoRequestFn = typeof https.request;
+
+export interface PinnedAddress {
+  address: string;
+  family: 4 | 6;
+}
+
+export interface SafeResolvedVideoUrl {
+  url: URL;
+  addresses: PinnedAddress[];
+}
+
 export const MAX_VIDEO_REDIRECTS = 5;
 export const DEFAULT_MAX_VIDEO_BYTES = 250 * 1024 * 1024;
 export const DEFAULT_VIDEO_FETCH_TIMEOUT_MS = 60_000;
 const DNS_LOOKUP_TIMEOUT_MS = 5_000;
+const CROSS_ORIGIN_SENSITIVE_HEADERS = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'cookie2',
+  'x-api-key',
+]);
+
+export function stripCrossOriginHeaders(
+  headers?: Record<string, string>,
+): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const cleaned: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (CROSS_ORIGIN_SENSITIVE_HEADERS.has(key.toLowerCase())) continue;
+    cleaned[key] = value;
+  }
+  return cleaned;
+}
 
 const ALLOWED_VIDEO_MIME_PREFIXES = ['video/'];
 const ALLOWED_VIDEO_MIME_EXACT = new Set([
@@ -115,9 +150,10 @@ function expandIpv6Words(raw: string): number[] | null {
 }
 
 function isBlockedIpv6(ip: string): boolean {
+  if (ip.includes('%')) return true;
   const words = expandIpv6Words(ip);
   if (!words) return true;
-  const [w0, w1, w2, w3, w4, w5, w6, w7] = words as [
+  const [w0, w1, , , , w5, w6, w7] = words as [
     number,
     number,
     number,
@@ -127,47 +163,31 @@ function isBlockedIpv6(ip: string): boolean {
     number,
     number,
   ];
-  const allZeroPrefix = w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0;
-  // ::/128 (unspecified) and ::1/128 (loopback)
-  if (allZeroPrefix && w5 === 0 && w6 === 0 && (w7 === 0 || w7 === 1)) return true;
-  // ::ffff:0:0/96 (IPv4-mapped) or ::/96 (deprecated IPv4-compatible)
-  if (allZeroPrefix && (w5 === 0xffff || w5 === 0)) {
+  const allZeroPrefix = words[0] === 0 && words[1] === 0 && words[2] === 0 && words[3] === 0 && words[4] === 0;
+  // ::ffff:0:0/96 (IPv4-mapped IPv6): delegate embedded IPv4 to IPv4 private/reserved guard
+  if (allZeroPrefix && w5 === 0xffff) {
     const embedded = `${(w6 >> 8) & 0xff}.${w6 & 0xff}.${(w7 >> 8) & 0xff}.${w7 & 0xff}`;
     return isBlockedIpv4(embedded);
   }
-  // ::ffff:0:0:0/96 (RFC 2765 IPv4-translated)
-  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0xffff && w5 === 0) {
-    const embedded = `${(w6 >> 8) & 0xff}.${w6 & 0xff}.${(w7 >> 8) & 0xff}.${w7 & 0xff}`;
-    return isBlockedIpv4(embedded);
-  }
-  // 64:ff9b::/96 (NAT64 well-known prefix) and 64:ff9b:1::/48 (RFC 8215 local-use NAT64)
-  if (w0 === 0x0064 && w1 === 0xff9b && ((w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0) || w2 === 0x0001)) return true;
-  // 100::/64 (discard-only)
-  if (w0 === 0x0100 && w1 === 0 && w2 === 0 && w3 === 0) return true;
+  // Fail-closed: only allow global unicast 2000::/3 outside reserved sub-ranges
+  if ((w0 & 0xe000) !== 0x2000) return true;
+  // 2001::/23 (IETF protocol assignments: Teredo, ORCHID, benchmarking, etc.)
+  if (w0 === 0x2001 && w1 < 0x0200) return true;
   // 2001:db8::/32 (documentation)
   if (w0 === 0x2001 && w1 === 0x0db8) return true;
-  // 2002::/16 (6to4 embeds IPv4 in w1:w2)
-  if (w0 === 0x2002) {
-    const embedded = `${(w1 >> 8) & 0xff}.${w1 & 0xff}.${(w2 >> 8) & 0xff}.${w2 & 0xff}`;
-    return isBlockedIpv4(embedded);
-  }
-  // fc00::/7 (unique local)
-  if ((w0 & 0xfe00) === 0xfc00) return true;
-  // fe80::/10 (link-local)
-  if ((w0 & 0xffc0) === 0xfe80) return true;
-  // fec0::/10 (deprecated site-local)
-  if ((w0 & 0xffc0) === 0xfec0) return true;
-  // ff00::/8 (multicast)
-  if ((w0 & 0xff00) === 0xff00) return true;
+  // 2002::/16 (6to4)
+  if (w0 === 0x2002) return true;
+  // 3fff::/20 (documentation, RFC 9637)
+  if (w0 === 0x3fff && w1 < 0x1000) return true;
   return false;
 }
 
 export function isBlockedIpAddress(rawIp: string): boolean {
   const cleaned = rawIp.trim().replace(/^\[|\]$/g, '');
-  const withoutZone = cleaned.split('%')[0] ?? cleaned;
-  const version = isIP(withoutZone);
-  if (version === 4) return isBlockedIpv4(withoutZone);
-  if (version === 6) return isBlockedIpv6(withoutZone);
+  if (cleaned.includes('%')) return true;
+  const version = isIP(cleaned);
+  if (version === 4) return isBlockedIpv4(cleaned);
+  if (version === 6) return isBlockedIpv6(cleaned);
   return true;
 }
 
@@ -226,10 +246,10 @@ async function defaultLookupWithTimeout(
   }
 }
 
-export async function assertSafeRemoteVideoUrl(
+export async function resolveSafeRemoteVideoUrl(
   rawUrl: string,
   options: { lookup?: VideoUrlLookup; skipDns?: boolean } = {},
-): Promise<URL> {
+): Promise<SafeResolvedVideoUrl> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -244,30 +264,54 @@ export async function assertSafeRemoteVideoUrl(
   }
 
   const host = normalizeHostname(parsed.hostname);
-  if (isBlockedHostname(host)) {
+  if (isBlockedHostname(host) || host.includes('%')) {
     throw new VideoExtractionError('unsafe-url', '拒绝访问私网、环回或元数据地址', 400);
   }
 
-  const withoutZone = host.split('%')[0] ?? host;
-  if (isIP(withoutZone) === 0 && !options.skipDns) {
+  const literalFamily = isIP(host);
+  if (literalFamily === 4 || literalFamily === 6) {
+    return {
+      url: parsed,
+      addresses: [{ address: host, family: literalFamily }],
+    };
+  }
+
+  const addresses: PinnedAddress[] = [];
+  if (!options.skipDns) {
     const lookupFn = options.lookup ?? defaultLookupWithTimeout;
-    let addresses: Array<{ address: string; family?: number }>;
+    let resolved: Array<{ address: string; family?: number }>;
     try {
-      addresses = await lookupFn(host);
+      resolved = await lookupFn(host);
     } catch {
       throw new VideoExtractionError('unsafe-url', '目标域名解析失败，已拒绝请求', 400);
     }
-    if (!Array.isArray(addresses) || addresses.length === 0) {
+    if (!Array.isArray(resolved) || resolved.length === 0) {
       throw new VideoExtractionError('unsafe-url', '目标域名未返回有效 IP，已拒绝请求', 400);
     }
-    for (const entry of addresses) {
+    for (const entry of resolved) {
       if (!entry || typeof entry.address !== 'string' || isBlockedIpAddress(entry.address)) {
         throw new VideoExtractionError('unsafe-url', '目标域名解析到私网或环回地址，已拒绝请求', 400);
       }
+      const detected = isIP(entry.address);
+      const family = entry.family === 4 || entry.family === 6
+        ? entry.family
+        : (detected === 4 || detected === 6 ? detected : 0);
+      if (family !== 4 && family !== 6) {
+        throw new VideoExtractionError('unsafe-url', '目标域名返回无效 IP 地址族，已拒绝请求', 400);
+      }
+      addresses.push({ address: entry.address, family });
     }
   }
 
-  return parsed;
+  return { url: parsed, addresses };
+}
+
+export async function assertSafeRemoteVideoUrl(
+  rawUrl: string,
+  options: { lookup?: VideoUrlLookup; skipDns?: boolean } = {},
+): Promise<URL> {
+  const { url } = await resolveSafeRemoteVideoUrl(rawUrl, options);
+  return url;
 }
 
 export function isAllowedVideoContentType(contentTypeHeader: string | null | undefined): boolean {
@@ -290,11 +334,185 @@ export function isSafeHttpUrlLexical(rawUrl: unknown): rawUrl is string {
   }
 }
 
+function buildPinnedLookup(addresses: PinnedAddress[]): NonNullable<https.RequestOptions['lookup']> {
+  const normalized = addresses.map((entry) => ({ address: entry.address, family: entry.family }));
+  return ((_hostname, opts, cb) => {
+    const callback = typeof opts === 'function' ? opts : cb;
+    if (typeof callback !== 'function') return;
+    if (opts && typeof opts === 'object' && 'all' in opts && opts.all) {
+      (callback as (err: NodeJS.ErrnoException | null, addresses: PinnedAddress[]) => void)(null, normalized);
+      return;
+    }
+    const requestedFamily = opts && typeof opts === 'object' && 'family' in opts ? opts.family : undefined;
+    const picked = requestedFamily === 4 || requestedFamily === 6
+      ? normalized.find((entry) => entry.family === requestedFamily)
+      : normalized[0];
+    if (!picked) {
+      const err = Object.assign(new Error('Pinned address family mismatch'), { code: 'ENOTFOUND' });
+      (callback as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(err, '', 0);
+      return;
+    }
+    (callback as (err: NodeJS.ErrnoException | null, address: string, family: number) => void)(
+      null,
+      picked.address,
+      picked.family,
+    );
+  }) as NonNullable<https.RequestOptions['lookup']>;
+}
+
+function decodeBodyStream(res: http.IncomingMessage): { stream: Readable; decoded: boolean } {
+  const encoding = String(res.headers['content-encoding'] ?? '').trim().toLowerCase();
+  let decoder: Transform | null = null;
+  if (encoding === 'gzip' || encoding === 'x-gzip') {
+    decoder = createGunzip();
+  } else if (encoding === 'deflate') {
+    decoder = createInflate();
+  } else if (encoding === 'br') {
+    decoder = createBrotliDecompress();
+  }
+  if (!decoder) return { stream: res, decoded: false };
+  res.on('error', (err) => {
+    decoder!.destroy(err);
+  });
+  return { stream: res.pipe(decoder), decoded: true };
+}
+
+export async function pinnedVideoFetch(
+  targetUrl: URL | string,
+  pinnedAddresses: PinnedAddress[],
+  options: {
+    headers?: Record<string, string>;
+    signal?: AbortSignal;
+    requestImpl?: PinnedVideoRequestFn;
+  } = {},
+): Promise<Response> {
+  if (!Array.isArray(pinnedAddresses) || pinnedAddresses.length === 0) {
+    throw new VideoExtractionError('unsafe-url', '缺少已验证的目标 IP 地址，已拒绝请求', 400);
+  }
+  const parsed = typeof targetUrl === 'string' ? new URL(targetUrl) : targetUrl;
+  const isHttps = parsed.protocol === 'https:';
+  if (!isHttps && parsed.protocol !== 'http:') {
+    throw new VideoExtractionError('unsafe-url', '仅允许 HTTP(S) 协议的远程视频链接', 400);
+  }
+  const bareHost = normalizeHostname(parsed.hostname);
+  const sanitizedHeaders: Record<string, string> = {};
+  if (options.headers) {
+    for (const [key, value] of Object.entries(options.headers)) {
+      if (key.toLowerCase() === 'accept-encoding') continue;
+      sanitizedHeaders[key] = value;
+    }
+  }
+  sanitizedHeaders['accept-encoding'] = 'identity';
+
+  const requestFn = options.requestImpl ?? (isHttps ? https.request : http.request);
+  const signal = options.signal;
+
+  return new Promise<Response>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'));
+      return;
+    }
+    let settled = false;
+    const reqOpts: https.RequestOptions = {
+      hostname: bareHost,
+      port: parsed.port ? Number(parsed.port) : isHttps ? 443 : 80,
+      path: `${parsed.pathname}${parsed.search}`,
+      method: 'GET',
+      headers: sanitizedHeaders,
+      agent: false,
+      lookup: buildPinnedLookup(pinnedAddresses),
+      ...(isHttps && isIP(bareHost) === 0 ? { servername: bareHost } : {}),
+    };
+    const req = requestFn(reqOpts, (res) => {
+      if (settled) {
+        res.resume();
+        return;
+      }
+      settled = true;
+      const cleanup = () => {
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      };
+      const status = res.statusCode ?? 200;
+      const webHeaders = new Headers();
+      for (const [key, value] of Object.entries(res.headers)) {
+        if (Array.isArray(value)) {
+          for (const item of value) webHeaders.append(key, item);
+        } else if (typeof value === 'string') {
+          webHeaders.set(key, value);
+        }
+      }
+      if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
+        cleanup();
+        res.destroy();
+        req.destroy();
+        resolve(new Response(null, { status, statusText: res.statusMessage ?? '', headers: webHeaders }));
+        return;
+      }
+      if (status === 204 || status === 205 || status === 304) {
+        cleanup();
+        res.resume();
+        req.destroy();
+        resolve(new Response(null, { status, statusText: res.statusMessage ?? '', headers: webHeaders }));
+        return;
+      }
+      const { stream, decoded } = decodeBodyStream(res);
+      if (decoded) {
+        webHeaders.delete('content-encoding');
+        webHeaders.delete('content-length');
+      }
+      stream.once('end', cleanup);
+      stream.once('close', cleanup);
+      stream.once('error', cleanup);
+      const originalDestroy = stream.destroy.bind(stream);
+      stream.destroy = ((error?: Error) => {
+        if (stream !== res) {
+          res.destroy(error);
+        }
+        req.destroy(error);
+        return originalDestroy(error);
+      }) as typeof stream.destroy;
+      const webBody = Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>;
+      resolve(
+        new Response(webBody, {
+          status,
+          statusText: res.statusMessage ?? '',
+          headers: webHeaders,
+        }),
+      );
+    });
+
+    const onAbort = () => {
+      const err = signal?.reason instanceof Error ? signal.reason : new Error('Aborted');
+      req.destroy(err);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    req.on('error', (err) => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+    req.end();
+  });
+}
+
 export async function fetchWithSafeRedirects(
   rawUrl: string,
   options: {
-    fetcher: typeof fetch;
+    fetcher?: typeof fetch;
     lookup?: VideoUrlLookup;
+    requestImpl?: PinnedVideoRequestFn;
     skipDns?: boolean;
     headers?: Record<string, string>;
     maxRedirects?: number;
@@ -303,20 +521,28 @@ export async function fetchWithSafeRedirects(
 ): Promise<{ response: Response; finalUrl: string }> {
   const maxRedirects = options.maxRedirects ?? MAX_VIDEO_REDIRECTS;
   const timeoutMs = options.timeoutMs ?? DEFAULT_VIDEO_FETCH_TIMEOUT_MS;
-  let current = await assertSafeRemoteVideoUrl(rawUrl, {
+  const shouldPinSocket = !options.fetcher || options.fetcher === globalThis.fetch || Boolean(options.requestImpl);
+  let resolved = await resolveSafeRemoteVideoUrl(rawUrl, {
     lookup: options.lookup,
-    skipDns: options.skipDns,
+    skipDns: shouldPinSocket ? false : options.skipDns,
   });
+  let currentHeaders = options.headers ? { ...options.headers } : undefined;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     for (let hop = 0; hop <= maxRedirects; hop += 1) {
-      const response = await options.fetcher(current.href, {
-        headers: options.headers,
-        redirect: 'manual',
-        signal: controller.signal,
-      });
+      const response = shouldPinSocket
+        ? await pinnedVideoFetch(resolved.url, resolved.addresses, {
+            headers: currentHeaders,
+            signal: controller.signal,
+            requestImpl: options.requestImpl,
+          })
+        : await options.fetcher!(resolved.url.href, {
+            headers: currentHeaders,
+            redirect: 'manual',
+            signal: controller.signal,
+          });
 
       const status = response.status;
       if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
@@ -330,18 +556,22 @@ export async function fetchWithSafeRedirects(
         }
         let nextHref: string;
         try {
-          nextHref = new URL(location, current).href;
+          nextHref = new URL(location, resolved.url).href;
         } catch {
           throw new VideoExtractionError('unsafe-url', '重定向目标链接无效', 400);
         }
-        current = await assertSafeRemoteVideoUrl(nextHref, {
+        const prevOrigin = resolved.url.origin;
+        resolved = await resolveSafeRemoteVideoUrl(nextHref, {
           lookup: options.lookup,
-          skipDns: options.skipDns,
+          skipDns: shouldPinSocket ? false : options.skipDns,
         });
+        if (resolved.url.origin !== prevOrigin) {
+          currentHeaders = stripCrossOriginHeaders(currentHeaders);
+        }
         continue;
       }
 
-      return { response, finalUrl: current.href };
+      return { response, finalUrl: resolved.url.href };
     }
     throw new VideoExtractionError('download-failed', '远程链接重定向次数过多', 502);
   } catch (err) {

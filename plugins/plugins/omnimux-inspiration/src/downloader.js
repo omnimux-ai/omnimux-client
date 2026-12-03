@@ -258,7 +258,13 @@ function documentResponseError(url) {
  * @param {{ resolver?: Function, allowSyntheticProxyForHostname?: (host: string) => boolean, requestImpl?: Function, headers?: Record<string, string> }} deps
  * @returns {Promise<{ response: Response, url: string }>}
  */
-const SENSITIVE_REDIRECT_HEADERS = new Set(['cookie', 'authorization', 'proxy-authorization'])
+const SENSITIVE_REDIRECT_HEADERS = new Set([
+  'cookie',
+  'cookie2',
+  'authorization',
+  'proxy-authorization',
+  'x-api-key',
+])
 
 /**
  * Strip authentication/cookie headers when following a cross-origin redirect.
