@@ -25,6 +25,7 @@ import {
   X,
   AlertTriangle,
   AudioLines,
+  Crosshair,
 } from 'lucide-react';
 import { ModelCascadeMenu } from './ModelCascadeMenu';
 import {
@@ -106,6 +107,9 @@ import { currentReferenceCandidates } from '../../PromptTokenEditor/referenceCan
 import { resolveInputAssignment } from '../../../../../shared/validation/inputAssignment.ts';
 import { projectCanvasInputSources } from '../../../../../shared/graph/feedSlot/legacyH3Slots.ts';
 import { isCatalogGeneration, type RunSnapshotProof } from '../../../../../shared/graph/feedSlot/prepareExecutionSlotGraph.ts';
+import { createMaterialNode } from '../../../../../shared/graph/nodeFactory.ts';
+import { resolveAllowedRefTypes } from '../../../utils/canvasRefPickPolicy.ts';
+import PromptPresetPopover from './PromptPresetPopover';
 
 export interface ConfigPanelProps {
   nodeId: string;
@@ -795,6 +799,69 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
 
   const handlePickSlot = useCallback((request: SlotPickRequest) => onOpenResourcePicker?.(request), [onOpenResourcePicker]);
 
+  const refPickTargetNodeId = useCanvasStore((state) => state.refPickSession?.targetNodeId ?? null);
+  const isPickingThisNode = refPickTargetNodeId === nodeId;
+  const allowedRefTypes = useMemo(() => {
+    const storeNode = useCanvasStore.getState().nodes.find((n) => n.id === nodeId);
+    const targetNode = storeNode ?? {
+      id: nodeId,
+      type: 'material',
+      position: { x: 0, y: 0 },
+      data: nodeData as unknown as Record<string, unknown>,
+    };
+    return resolveAllowedRefTypes(targetNode);
+  }, [nodeId, nodeData]);
+
+  const handleToggleRefPick = useCallback(
+    (event: React.MouseEvent) => {
+      event.stopPropagation();
+      const store = useCanvasStore.getState();
+      if (store.refPickSession?.targetNodeId === nodeId) {
+        store.cancelRefPickSession();
+        return;
+      }
+      const targetLabel = typeof nodeData.label === 'string' && nodeData.label.trim()
+        ? nodeData.label.trim()
+        : t(`node.type.${materialType}`);
+      store.startRefPickSession({
+        targetNodeId: nodeId,
+        targetLabel,
+        allowedTypes: allowedRefTypes,
+      });
+    },
+    [allowedRefTypes, materialType, nodeData.label, nodeId, t],
+  );
+
+  const handleSpawnPresetTextNode = useCallback(
+    (title: string, content: string) => {
+      const store = useCanvasStore.getState();
+      const target = store.nodes.find((n) => n.id === nodeId);
+      const basePos = target?.position ?? { x: 120, y: 120 };
+      const candX = Math.round(basePos.x - 360);
+      let candY = Math.round(basePos.y);
+      while (
+        store.nodes.some(
+          (n) => Math.abs(n.position.x - candX) < 300 && Math.abs(n.position.y - candY) < 180,
+        )
+      ) {
+        candY += 200;
+      }
+      const textNode = createMaterialNode(
+        'text',
+        { x: candX, y: candY },
+        {
+          label: title,
+          content,
+          status: 'ready',
+          nodeKind: 'import',
+          selectedTool: 'text-editor',
+        },
+      );
+      store.applyCanvasInputMutation({ addNodes: [textNode] }, { undoStep: true });
+    },
+    [nodeId],
+  );
+
 
   // 必需槽位缺口：空卡槽自解释，提交按钮 disabledReason 同步提示。
   const slotLabelOf = useCallback(
@@ -1110,6 +1177,27 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
           )}
 
           <div className="wf-config-panel__prompt-header-actions">
+            {allowedRefTypes.length > 0 ? (
+              <button
+                type="button"
+                className="wf-config-panel__header-chip nodrag"
+                data-testid="wf-pick-from-canvas-btn"
+                disabled={execBusy}
+                aria-pressed={isPickingThisNode}
+                title={t('refPick.triggerTooltip')}
+                onClick={handleToggleRefPick}
+              >
+                <Crosshair size={12} aria-hidden="true" />
+                <span>{t('refPick.triggerLabel')}</span>
+              </button>
+            ) : null}
+            <PromptPresetPopover
+              currentPrompt={prompt ?? ''}
+              materialType={materialType}
+              disabled={execBusy}
+              onApplyPrompt={(nextPrompt) => onUpdateNodeData({ prompt: nextPrompt })}
+              onSpawnTextNode={handleSpawnPresetTextNode}
+            />
             <button
               type="button"
               className="wf-config-panel__expand-btn"

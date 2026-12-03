@@ -26,6 +26,7 @@ import {
   useStore,
   type Connection,
   type Node,
+  type NodeChange,
   type Edge,
 } from '@xyflow/react';
 // NOTE: '@xyflow/react/dist/style.css' is injected by src/canvas/index.tsx
@@ -48,8 +49,10 @@ import CanvasNodeActionMenu from './components/CanvasNodeActionMenu';
 import ContextMenu from './components/ContextMenu';
 import AddNodeMenu from './components/AddNodeMenu';
 import MultiSelectOutputHandle from './components/MultiSelectOutputHandle';
+import CanvasRefPickBanner from './components/CanvasRefPickBanner';
 import { stopToolbarNativeEvent } from './components/toolbarPointerGuard';
 import { useCanvasDismissLayer } from './utils/canvasDismissLayer.ts';
+import { classifyCanvasRefPickCandidates, planCanvasRefPickCommit } from './utils/canvasRefPickPolicy.ts';
 import { copyNodesToClipboard, pasteFromClipboard } from './utils/clipboardUtils';
 import type { CanvasNode } from './utils/canvasInputMutationGateway';
 import { planDagTidyLayout } from './utils/planDagTidyLayout.ts';
@@ -241,6 +244,9 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const setHoveredNodeId = useCanvasStore((state) => state.setHoveredNodeId);
   const snapToGrid = useCanvasStore((state) => state.snapToGrid);
   const toggleSnapToGrid = useCanvasStore((state) => state.toggleSnapToGrid);
+  const refPickSession = useCanvasStore((state) => state.refPickSession);
+  const recordRefPickNode = useCanvasStore((state) => state.recordRefPickNode);
+  const cancelRefPickSession = useCanvasStore((state) => state.cancelRefPickSession);
   const canUndo = useCanUndo();
   const canRedo = useCanRedo();
   // T05：结构硬拒绝（自连/成环等）→ 画板级 Toast（3s 自动淡出，相同文案防堆叠）。
@@ -730,14 +736,58 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   // M5 perf: memoized — without this every editor re-render rebuilt all
   // node/data objects, defeating React Flow's internal node memoization and
   // re-rendering every (memo'd) MaterialNode on each keystroke/selection.
+  useEffect(() => {
+    if (refPickSession && !nodes.some((n) => n.id === refPickSession.targetNodeId)) {
+      cancelRefPickSession();
+    }
+  }, [refPickSession, nodes, cancelRefPickSession]);
+
+  const refPickClassification = useMemo(() => {
+    if (!refPickSession) return null;
+    return classifyCanvasRefPickCandidates({
+      targetNodeId: refPickSession.targetNodeId,
+      nodes: nodes as unknown as CanvasNode[],
+      edges,
+      allowedTypes: refPickSession.allowedTypes,
+    });
+  }, [refPickSession, nodes, edges]);
+
+  const handleNodesChange = useCallback(
+    (changes: NodeChange<CanvasNode>[]) => {
+      if (!useCanvasStore.getState().refPickSession) {
+        onNodesChange(changes);
+        return;
+      }
+      const filtered = changes.filter((change) => change.type !== 'select');
+      if (filtered.length > 0) {
+        onNodesChange(filtered);
+      }
+    },
+    [onNodesChange],
+  );
+
   const flowNodes = useMemo(
     () =>
-      nodes.map((node) => ({
-        ...projectGroupDimensions(node),
-        hidden: hiddenNodeIds.has(node.id),
-        data: { ...node.data, __catalog: catalog, __workspaceId: workspaceId },
-      })),
-    [nodes, catalog, workspaceId, hiddenNodeIds],
+      nodes.map((node) => {
+        const projected = projectGroupDimensions(node);
+        const pickClass = !refPickSession
+          ? ''
+          : node.id === refPickSession.targetNodeId
+            ? 'wf-node--ref-pick-target'
+            : refPickClassification?.connectedIds.has(node.id)
+              ? 'wf-node--ref-pick-connected'
+              : refPickClassification?.eligibleIds.has(node.id)
+                ? 'wf-node--ref-pick-eligible'
+                : 'wf-node--ref-pick-dimmed';
+        const mergedClassName = [projected.className, pickClass].filter(Boolean).join(' ') || undefined;
+        return {
+          ...projected,
+          ...(mergedClassName ? { className: mergedClassName } : {}),
+          hidden: hiddenNodeIds.has(node.id),
+          data: { ...node.data, __catalog: catalog, __workspaceId: workspaceId },
+        };
+      }),
+    [nodes, catalog, workspaceId, hiddenNodeIds, refPickSession, refPickClassification],
   );
 
   // 「项目」页「AI应用」卡片「编辑」的定位落点：等目标工作流组进入 nodes
@@ -1244,13 +1294,45 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   });
 
   const handleNodeClick = useCallback(
-    (_event: React.MouseEvent, node: Node) => {
+    (event: React.MouseEvent, node: Node) => {
+      const activePick = useCanvasStore.getState().refPickSession;
+      if (activePick) {
+        event.stopPropagation();
+        if (!refPickClassification?.eligibleIds.has(node.id)) {
+          return;
+        }
+        const liveState = useCanvasStore.getState();
+        const commitPlan = planCanvasRefPickCommit({
+          targetNodeId: activePick.targetNodeId,
+          sourceNodeId: node.id,
+          nodes: liveState.nodes as unknown as CanvasNode[],
+          edges: liveState.edges,
+          catalog: liveState.catalogRuntime,
+          targetSlot: activePick.targetSlot,
+        });
+        if (commitPlan.status !== 'allowed' || !commitPlan.mutation) {
+          publishStructureReject(t(rejectReasonKey(commitPlan.reasonCode)));
+          return;
+        }
+        const applied = applyCanvasInputMutation(commitPlan.mutation, { undoStep: true });
+        if (applied.status !== 'allowed') {
+          publishStructureReject(t(rejectReasonKey(applied.reasonCode)));
+          return;
+        }
+        recordRefPickNode(node.id);
+        return;
+      }
       setSelectedElement('node', node.id);
     },
-    [setSelectedElement],
+    [applyCanvasInputMutation, publishStructureReject, recordRefPickNode, refPickClassification, setSelectedElement, t],
   );
 
   const handlePaneClick = useCallback(() => {
+    if (useCanvasStore.getState().refPickSession) {
+      setTabAddMenu(null);
+      closeMenu();
+      return;
+    }
     setSelectedElement('none', null);
     setTabAddMenu(null);
     closeMenu();
@@ -1259,6 +1341,10 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   const handleEditorBackdropClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       if (event.target !== event.currentTarget) return;
+      if (useCanvasStore.getState().refPickSession) {
+        handlePaneClick();
+        return;
+      }
       useCanvasStore.getState().clearSelection();
       handlePaneClick();
     },
@@ -1314,6 +1400,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       ref={canvasContainerRef}
       className="wf-canvas-editor"
       data-pointer-mode={pointerMode}
+      data-ref-pick-active={refPickSession ? 'true' : undefined}
       style={{ position: 'relative', height: '100%' }}
       onClick={handleEditorBackdropClick}
       onMouseMove={(e) => {
@@ -1323,7 +1410,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       <ReactFlow
         nodes={flowNodes}
         edges={flowEdges}
-        onNodesChange={onNodesChange}
+        onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={handleConnect}
         isValidConnection={isValidConnection}
@@ -1595,6 +1682,20 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
 
       {/* 画板级通知宿主（T05：Toast / Banner 自动淡出，替代节点内静态错误条） */}
       <CanvasNoticeHost />
+
+      {/* 画布点选参考顶部浮动提示条 */}
+      {refPickSession ? (
+        <CanvasRefPickBanner
+          targetLabel={refPickSession.targetLabel}
+          pickedCount={refPickSession.pickedNodeIds.length}
+          onReturnToTarget={() => {
+            const targetId = refPickSession.targetNodeId;
+            cancelRefPickSession();
+            handleFocusCanvasNode(targetId);
+          }}
+          onCancel={cancelRefPickSession}
+        />
+      ) : null}
 
       <CustomModal
         open={Boolean(pendingDeleteGroup)}
