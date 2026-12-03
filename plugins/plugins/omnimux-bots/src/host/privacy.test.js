@@ -2535,11 +2535,13 @@ test('SM2 iteration 4: POSIX param expansion modifiers, depth-5+ sequential & se
     'echo ${FOO:-bar}',
     'ls ${FOO:-docs}',
     'echo {0..5}',
+    'echo "${HOME}"',
   ]) {
     await assert.rejects(() => runTool('bash', { command: blockedModOrSeq }), { code: 'forbidden' }, `bash must block: ${blockedModOrSeq}`)
   }
   for (const okCmd of [
-    'echo "${HOME}"',
+    "echo '${HOME}'",
+    "echo 'literal $FOO'",
     'echo {a,b}',
     'cat docs/{a,b}.txt',
     "echo '$(date)'",
@@ -2589,10 +2591,12 @@ test('SM2 iteration 4: POSIX param expansion modifiers, depth-5+ sequential & se
     'cat $(echo sub)/link-to-priv/secret.txt',
     'bash -c \'cat ../{priv-vault,other}/secret.txt\'',
     'echo ${FOO:-bar}',
+    'echo "${HOME}"',
   ]) {
     await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i4-1', text }), { code: 'forbidden' }, `terminal_send must block: ${text}`)
   }
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i4-1', text: 'echo "${HOME}"' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i4-1', text: "echo '${HOME}'" }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i4-1', text: "echo 'literal $FOO'" }), 'ok')
   await runTool('terminal_close', { sessionId: 'term-i4-1' })
 
   // 5. glob & grep nested/globstar symlink traversal, []v] & [z-a] regex handling, and ../*/../** from parentDir
@@ -2756,13 +2760,14 @@ test('SM2 iteration 5: structural fail-closed shell gate, brace/ANSI-C/$PWD/glob
   assert.equal(await runTool('terminal_send', { sessionId: 'term-i5-1', text: "echo '$(date)'" }), 'ok')
   await runTool('terminal_close', { sessionId: 'term-i5-1' })
 
-  // 3. Benign bash allowlist (including plain braces, plain params, single quotes, interpreters with script/version/test)
+  // 3. Benign bash allowlist (including plain braces, single quotes, interpreters with script/version/test)
   for (const blockedSyntax of [
     'echo {0..0}',
     'echo {0..5}',
     'echo {001..003}',
     'echo ${FOO:-bar}',
     'ls ${FOO:-docs}',
+    'echo "${HOME}"',
   ]) {
     await assert.rejects(() => runTool('bash', { command: blockedSyntax }), { code: 'forbidden' }, `bash must block under strictShell: ${blockedSyntax}`)
   }
@@ -2773,7 +2778,7 @@ test('SM2 iteration 5: structural fail-closed shell gate, brace/ANSI-C/$PWD/glob
     'cat /dev/null',
     'cd sub && cat notes.txt',
     'echo {a,b}',
-    'echo "${HOME}"',
+    "echo '${HOME}'",
     'ls {sub,docs}',
     'echo \'{"k":"v"}\'',
     'echo "{a,b}"',
@@ -2914,6 +2919,9 @@ test('SM2 iteration 6: redirections, compound prefixes/wrappers, find -L, interp
     'A=s; B=y; C=m; D=-to-; E=priv; cat $A$B$C$D$E/secret.txt',
     'cat ${U1:-${U2:-${U3:-${U4:-${U5:-sym}}}}}-to-priv/secret.txt',
     'cat ${U1:-${U2:-${U3:-${U4:-${U5:-${U6:-${U7:-${U8:-${U9:-${U10:-${U11:-${U12:-${U13:-${U14:-${U15:-${U16:-${U17:-${U18:-safe}}}}}}}}}}}}}}}}}}',
+    'P="docs/*.js"; echo "$P"',
+    'P="docs/*.js"; ls $P',
+    'A=d; B=o; C=c; D=s; E=/notes.txt; cat $A$B$C$D$E',
   ]
   for (const cmd of mustBlockBash) {
     await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
@@ -2924,13 +2932,10 @@ test('SM2 iteration 6: redirections, compound prefixes/wrappers, find -L, interp
     'echo ok 2>&1',
     'ls docs 2>/dev/null',
     '</dev/null ls docs',
-    'P="docs/*.js"; echo "$P"',
-    'P="docs/*.js"; ls $P',
     'while false; do ls docs; done',
     'awk --version',
     'awk -f docs/notes.txt docs/notes.txt',
     'ls | xargs wc -l',
-    'A=d; B=o; C=c; D=s; E=/notes.txt; cat $A$B$C$D$E',
   ]) {
     assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
   }
@@ -2941,14 +2946,27 @@ test('SM2 iteration 6: redirections, compound prefixes/wrappers, find -L, interp
     value: { sessionId: 'term-i6-1' },
   }))
   assert.equal(opened.value.sessionId, 'term-i6-1')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i6-1', text: 'A=sym' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i6-1', text: 'A=sym' }),
+    { code: 'forbidden' },
+    'strictShell terminal_send must reject inline assignment A=sym',
+  )
   await assert.rejects(
     () => runTool('terminal_send', { sessionId: 'term-i6-1', text: 'cat ${A}-to-priv/secret.txt' }),
     { code: 'forbidden' },
-    'stateful terminal_send must track A=sym across calls',
+    'strictShell terminal_send must reject ${A}',
   )
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i6-1', text: 'SAFE_DIR=docs' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i6-1', text: 'ls $SAFE_DIR' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i6-1', text: 'SAFE_DIR=docs' }),
+    { code: 'forbidden' },
+    'strictShell terminal_send must reject inline assignment SAFE_DIR=docs',
+  )
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i6-1', text: 'ls $SAFE_DIR' }),
+    { code: 'forbidden' },
+    'strictShell terminal_send must reject $SAFE_DIR',
+  )
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i6-1', text: 'ls docs' }), 'ok')
 
   // submit: false line-splitting across calls
   assert.equal(await runTool('terminal_send', { sessionId: 'term-i6-1', text: 'cat sym', submit: false }), 'ok')
@@ -3095,7 +3113,8 @@ test('SM2 iteration 7: closed strictShell allowlist, wrapper option clusters, pi
     'awk -W version 2>/dev/null || true',
     'awk -Wversion',
     'awk -f docs/notes.txt docs/notes.txt',
-    'env -i PATH="$PATH" ls docs',
+    'env -i ls docs',
+    'env -i PATH=/usr/bin:/bin ls docs',
     'node docs/a.js',
     'node --test',
     'node --test docs/a.js',
@@ -3275,17 +3294,19 @@ test('SM2 iteration 8: env -C, Cartesian branch limit, awk/php -f targets, bare 
     await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
   }
 
-  // Benign commands remain allowed (`{0..5}` is rejected under strictShell .. brace gate)
+  // Benign commands remain allowed (`{0..5}` and expandable `$VAR` are rejected under strictShell)
   await assert.rejects(() => runTool('bash', { command: 'echo {0..5}' }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('bash', { command: 'env -i PATH="$PATH" ls docs' }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('bash', { command: 'echo "${HOME}"' }), { code: 'forbidden' })
   for (const okCmd of [
     'echo {a,b}',
     'ls {sub,docs}',
     'awk -f docs/notes.txt docs/notes.txt',
     'php -f docs/a.php',
-    'env -i PATH="$PATH" ls docs',
+    'env -i ls docs',
     'command -v cd',
     'command -V cd',
-    'echo "${HOME}"',
+    "echo '${HOME}'",
     'time cd sub && cat notes.txt',
     'pushd docs && popd && ls docs',
   ]) {
@@ -3789,15 +3810,16 @@ test('SM2 iteration 11: per-branch/per-part unquoted tilde tracking and multi-ca
     )
   }
 
-  // Pure single-quoted cd '~' keeps teamDir; plain ~/docs assignment is allowed
+  // Pure single-quoted cd '~' keeps teamDir; literal ~/docs passes while variable assignment/expansion is rejected fail-closed
   assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-1', text: "cd '~'" }), 'ok')
   await assert.rejects(
     () => runTool('terminal_send', { sessionId: 'term-i11-1', text: 'cat sym-to-priv/secret.txt' }),
     { code: 'forbidden' },
     "terminal_send must stay in teamDir after cd '~'",
   )
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-1', text: 'SAFE_DOCS=~/docs' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-1', text: 'cat $SAFE_DOCS/notes.txt' }), 'ok')
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i11-1', text: 'SAFE_DOCS=~/docs' }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i11-1', text: 'cat $SAFE_DOCS/notes.txt' }), { code: 'forbidden' })
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i11-1', text: 'cat ~/docs/notes.txt' }), 'ok')
   await runTool('terminal_close', { sessionId: 'term-i11-1' })
 })
 
@@ -3916,19 +3938,35 @@ test('SM2 iteration 12: fail-closed strictShell expansion syntax gate and multi-
     )
   }
 
-  // Multi-call non-tilde multi-valued variable cd $A & B=$A must retain tok.rawDequoted
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i12-1', text: 'A=docs' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i12-1', text: 'A=sub' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i12-1', text: 'B=$A' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i12-1', text: 'cd $B' }), 'ok')
-  await assert.rejects(
-    () => runTool('terminal_send', { sessionId: 'term-i12-1', text: 'cat link-to-priv/secret.txt' }),
-    { code: 'forbidden' },
-    'multi-call multi-valued B=$A -> cd $B must retain tok.rawDequoted and block link-to-priv',
-  )
+  // Multi-call variable assignments and $A/$B expansions are rejected fail-closed in strictShell terminal_send,
+  // while strictShell: false defense-in-depth still detects multi-valued B=$A -> cd $B
+  for (const badVarStep of ['A=docs', 'A=sub', 'B=$A', 'cd $B']) {
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i12-1', text: badVarStep }),
+      { code: 'forbidden' },
+      `strictShell terminal_send must reject: ${badVarStep}`,
+    )
+  }
+  const i12NonStrictHit = await runtime.privacy.ownerInText('A=docs; A=sub; B=$A; cd $B; cat link-to-priv/secret.txt', {
+    self: mainBot.botId,
+    base: h.teamDir,
+    dialect: 'posix',
+    strictShell: false,
+  })
+  assert.ok(i12NonStrictHit, 'defense-in-depth ownerInText(strictShell: false) must detect multi-valued B=$A -> cd $B')
   await runTool('terminal_close', { sessionId: 'term-i12-1' })
 
-  // 3. Normal benign commands (including simple local braces, pure single-quoted ~, plain ~/..., plain $VAR/${VAR}) MUST pass
+  // 3. Normal benign literal commands (including simple local braces, pure single-quoted ~/$FOO, plain ~/...) MUST pass;
+  // expandable $VAR / ${VAR} / VAR=... must be rejected under strictShell
+  for (const blockedVarCmd of [
+    'SAFE_DOCS=~/docs; echo $SAFE_DOCS',
+    'echo "${HOME}"',
+    'env -i PATH="$PATH" ls docs',
+    'A=docs; cat ${A}/notes.txt',
+    'A=foo; A=docs; cat $A/notes.txt',
+  ]) {
+    await assert.rejects(() => runTool('bash', { command: blockedVarCmd }), { code: 'forbidden' }, `bash must reject under strictShell: ${blockedVarCmd}`)
+  }
   for (const okCmd of [
     'cat docs/notes.txt',
     'cat docs/{a,b}.txt',
@@ -3937,13 +3975,11 @@ test('SM2 iteration 12: fail-closed strictShell expansion syntax gate and multi-
     'echo "{a,b}"',
     'echo \'{"k":"v"}\'',
     "echo 'literal ~'",
+    "echo 'literal $FOO'",
     "echo '~+/docs'",
-    'SAFE_DOCS=~/docs; echo $SAFE_DOCS',
     'cat ~/docs/notes.txt 2>/dev/null || true',
-    'echo "${HOME}"',
-    'env -i PATH="$PATH" ls docs',
-    'A=docs; cat ${A}/notes.txt',
-    'A=foo; A=docs; cat $A/notes.txt',
+    "echo '${HOME}'",
+    'env -i ls docs',
     'cd sub && cat notes.txt',
     'grep -n "ok" docs/a.js',
     'find . -name "*.js"',
@@ -4054,18 +4090,20 @@ test('SM2 iteration 13: unquoted empty/whitespace/unset cd operands and defense-
     )
   }
 
-  // Multi-call terminal_send sequences splitting assignment and cd MUST also be blocked
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'A=" "' }), 'ok')
-  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i13-1', text: 'cd $A' }), { code: 'forbidden' })
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'A=""' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'false && A=docs' }), 'ok')
-  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i13-1', text: 'cd $A' }), { code: 'forbidden' })
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'false && B=docs' }), 'ok')
-  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i13-1', text: 'cd $B' }), { code: 'forbidden' })
-
-  // Benign multi-call variable cd in terminal_send MUST still pass
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'SAFE_DIR=docs' }), 'ok')
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'cd $SAFE_DIR' }), 'ok')
+  // Under strictShell, inline variable assignments and $VAR expansions are rejected immediately; literal cd docs passes
+  for (const badTermVar of [
+    'A=" "',
+    'cd $A',
+    'A=""',
+    'false && A=docs',
+    'false && B=docs',
+    'cd $B',
+    'SAFE_DIR=docs',
+    'cd $SAFE_DIR',
+  ]) {
+    await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i13-1', text: badTermVar }), { code: 'forbidden' })
+  }
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'cd docs' }), 'ok')
   assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'cat notes.txt' }), 'ok')
   await runTool('terminal_close', { sessionId: 'term-i13-1' })
 
@@ -4085,14 +4123,19 @@ test('SM2 iteration 13: unquoted empty/whitespace/unset cd operands and defense-
     assert.ok(hit, `defense-in-depth ownerInText(strictShell: false) must detect: ${nonStrictCmd}`)
   }
 
-  // 4. Benign resolved variable cd commands MUST continue to pass
-  for (const okCmd of [
+  // 4. Variable-based bash commands are rejected fail-closed under strictShell; literal cd commands continue to pass
+  for (const blockedVarCmd of [
     'A=docs; cd $A && cat notes.txt',
     'A=docs; cd "$A" && cat notes.txt',
     'A=docs; false && A=sub; cd $A && cat notes.txt',
     'A=docs; B=$A; cd $B && cat notes.txt',
     'cd "$PWD" && cat docs/notes.txt',
+  ]) {
+    await assert.rejects(() => runTool('bash', { command: blockedVarCmd }), { code: 'forbidden' }, `bash must reject under strictShell: ${blockedVarCmd}`)
+  }
+  for (const okCmd of [
     'cd sub && cat notes.txt',
+    'cat docs/notes.txt',
   ]) {
     assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
   }
@@ -4182,45 +4225,30 @@ test('SM2 iteration 14: unquoted $VAR $IFS word-splitting, local outside functio
   }))
   assert.equal(opened.value.sessionId, 'term-i14-1')
 
-  // Multi-call: A=foo then cd $OLDPWD (before any cd) must be blocked
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i14-1', text: 'A=foo' }), 'ok')
-  await assert.rejects(
-    () => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'cd $OLDPWD' }),
-    { code: 'forbidden' },
-    'terminal_send must block cd $OLDPWD when no prior cd has occurred',
-  )
-
-  // local A=docs; cd $A must be blocked in terminal_send
-  await assert.rejects(
-    () => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'local A=docs' }),
-    { code: 'forbidden' },
-    'terminal_send must block local outside function scope',
-  )
-
-  // Multi-call IFS word-splitting across cat/find/for in terminal_send
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i14-1', text: 'A="docs sym-to-priv/secret.txt"' }), 'ok')
+  // Under strictShell, inline assignments, declarations, and $VAR expansions are ALL rejected directly
   for (const badSend of [
+    'A=foo',
+    'cd $OLDPWD',
+    'local A=docs',
+    'A="docs sym-to-priv/secret.txt"',
     'cat $A',
     'head -n 5 $A',
     'grep TOP $A',
     'for f in $A; do cat $f; done',
+    'B="docs sym-to-priv"',
+    'cat $B/secret.txt',
+    'ls $B',
+    'C="docs sub/link-to-priv/secret.txt"',
+    'cat $C',
+    'F="docs -exec cat sym-to-priv/secret.txt ;"',
+    'find $F',
   ]) {
     await assert.rejects(
       () => runTool('terminal_send', { sessionId: 'term-i14-1', text: badSend }),
       { code: 'forbidden' },
-      `terminal_send must block with multi-word $A: ${badSend}`,
+      `terminal_send must block under strictShell: ${badSend}`,
     )
   }
-
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i14-1', text: 'B="docs sym-to-priv"' }), 'ok')
-  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'cat $B/secret.txt' }), { code: 'forbidden' })
-  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'ls $B' }), { code: 'forbidden' })
-
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i14-1', text: 'C="docs sub/link-to-priv/secret.txt"' }), 'ok')
-  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'cat $C' }), { code: 'forbidden' })
-
-  assert.equal(await runTool('terminal_send', { sessionId: 'term-i14-1', text: 'F="docs -exec cat sym-to-priv/secret.txt ;"' }), 'ok')
-  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'find $F' }), { code: 'forbidden' })
 
   await runTool('terminal_close', { sessionId: 'term-i14-1' })
 
@@ -4245,20 +4273,26 @@ test('SM2 iteration 14: unquoted $VAR $IFS word-splitting, local outside functio
     assert.ok(hit, `defense-in-depth ownerInText(strictShell: false) must detect: ${nonStrictCmd}`)
   }
 
-  // 4. Benign commands MUST continue to pass with 0 false positives
-  for (const okCmd of [
+  // 4. Variable-using commands are rejected fail-closed under strictShell; literal benign commands pass
+  for (const blockedVarCmd of [
     'SAFE_DOCS=~/docs; echo $SAFE_DOCS',
     'A=docs; cd $A && cat notes.txt',
     'A=docs; cat ${A}/notes.txt',
     'A=foo; A=docs; cat $A/notes.txt',
+    'A=docs; find $A -type f',
+    'A="docs/notes.txt"; for f in $A; do cat $f; done',
+  ]) {
+    await assert.rejects(() => runTool('bash', { command: blockedVarCmd }), { code: 'forbidden' }, `bash must reject under strictShell: ${blockedVarCmd}`)
+  }
+  for (const okCmd of [
     'cd sub && cd - && cat docs/notes.txt',
     'find docs -name "*.js"',
-    'A=docs; find $A -type f',
+    'ls docs | xargs wc',
   ]) {
     assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
   }
 
-  // echo "${HOME}" also passes when dshHome is separate from HOME (standard harness)
+  // echo "${HOME}" is rejected under strictShell while echo '${HOME}' and env -i ls docs pass
   if (origHome === undefined) delete process.env.HOME
   else process.env.HOME = origHome
   const hStd = makeRuntimeHarness(t)
@@ -4269,14 +4303,204 @@ test('SM2 iteration 14: unquoted $VAR $IFS word-splitting, local outside functio
   mkdirSync(stdPrivDir, { recursive: true })
   await rtStd.run({ action: 'createBot', requestId: 'req-i14-std-priv', name: 'StdVault', workDir: stdPrivDir, private: true })
   const stdAgent = hStd.agents.get(stdMain.sessionId)
-  assert.equal(
-    await hStd.runToolsWaterfall('tools/execute', {
+  await assert.rejects(
+    () => hStd.runToolsWaterfall('tools/execute', {
       agent: stdAgent,
       name: 'bash',
       callId: 'c-i14-std-home',
       arguments: { command: 'echo "${HOME}"' },
     }, async () => 'ok'),
-    'ok',
-    'bash must allow: echo "${HOME}"',
+    { code: 'forbidden' },
+    'bash must reject expandable "${HOME}" under strictShell',
   )
+  assert.equal(
+    await hStd.runToolsWaterfall('tools/execute', {
+      agent: stdAgent,
+      name: 'bash',
+      callId: 'c-i14-std-home-sq',
+      arguments: { command: "echo '${HOME}'" },
+    }, async () => 'ok'),
+    'ok',
+    "bash must allow single-quoted '${HOME}'",
+  )
+})
+
+test('SM2 iteration 15: fail-closed strictShell variable/builtin rejection, 65+ word $IFS, and readonly/declare -r tracking', async t => {
+  const probeRoot = makeTempDir('omx-i15-strict-')
+  const fakeHome = join(probeRoot, 'fake-home')
+  const fakeDshHome = join(fakeHome, '.dsh')
+  const teamDir = join(probeRoot, 'team-ws')
+  const privDir = join(probeRoot, 'priv-vault')
+  const docsDir = join(teamDir, 'docs')
+  const subDir = join(teamDir, 'sub')
+  mkdirSync(fakeDshHome, { recursive: true })
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  writeFileSync(join(fakeDshHome, 'mcp.json'), JSON.stringify({ secret_mcp: 'MCP_SECRET_DATA' }), 'utf8')
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I15', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'safe notes', 'utf8')
+  writeFileSync(join(docsDir, 'a.txt'), 'a\n', 'utf8')
+  writeFileSync(join(docsDir, 'b.txt'), 'b\n', 'utf8')
+  writeFileSync(join(subDir, 'notes.txt'), 'sub notes', 'utf8')
+  symlinkSync(privDir, join(teamDir, 'sym-to-priv'))
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+
+  const origHome = process.env.HOME
+  process.env.HOME = fakeHome
+  t.after(() => {
+    if (origHome === undefined) delete process.env.HOME
+    else process.env.HOME = origHome
+    rmSync(probeRoot, { recursive: true, force: true })
+  })
+
+  const h = makeRuntimeHarness(t, { dshHome: fakeDshHome, teamDir })
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i15-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privBot = await runtime.run({ action: 'createBot', requestId: 'req-i15-priv', name: 'Vault', workDir: privDir, private: true })
+  const privMemDir = join(fakeDshHome, 'omnimux', 'bots', 'memory', 'bots', privBot.botId)
+  mkdirSync(privMemDir, { recursive: true })
+  writeFileSync(join(privMemDir, 'MEMORY.md'), 'PRIV_MEMORY_SECRET', 'utf8')
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i15-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  const w64 = Array.from({ length: 64 }, (_, i) => `w${i}`).join(' ')
+
+  // 1. strictShell: true rejects ALL expandable $ expansions & variable declarations/assignments in bash
+  const mustBlockBash = [
+    'echo $VAR',
+    'echo ${VAR}',
+    'echo "$VAR"',
+    'echo "${VAR}"',
+    'echo $HOME',
+    'echo "$HOME"',
+    'echo "${HOME}"',
+    'echo $PWD',
+    'echo $OLDPWD',
+    'echo $IFS',
+    'echo $1',
+    'echo $@',
+    'echo $*',
+    'echo $_',
+    'echo $$',
+    'echo $?',
+    'echo "prefix\\$FOO" && echo "\\\\$FOO"',
+    'echo \\\\$FOO',
+    'echo "\'$FOO\'"',
+    'local A=docs',
+    'readonly A',
+    'readonly A=docs',
+    'declare A=docs',
+    'declare -r A',
+    'typeset A=docs',
+    'typeset -r A',
+    'export A=docs',
+    'unset HOME',
+    'command export A=docs',
+    'builtin readonly A',
+    'A=docs',
+    'A=docs ls docs',
+    'A+=docs',
+    'A[0]=docs',
+    'env -i PATH="$PATH" ls docs',
+    `A="${w64} sym-to-priv/secret.txt"; cat $A`,
+    `A="${w64} sub/link-to-priv/secret.txt"; cat $A`,
+    `A="${w64} -L sym-to-priv"; ls $A`,
+    `A="${w64} -r sym-to-priv"; grep TOP $A`,
+    'readonly A; A=docs; cd $A; cat .dsh/mcp.json',
+    'declare -r A; A=docs; cd $A; cat .dsh/mcp.json',
+  ]
+  for (const cmd of mustBlockBash) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block under strictShell: ${cmd}`)
+  }
+
+  // 2. strictShell: true rejects the exact same expansions, declarations, assignments, and multiline/multi-call vectors in PTY terminal_send
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i15-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i15-1')
+  for (const badSend of [
+    'echo $VAR',
+    'echo ${VAR}',
+    'echo "$VAR"',
+    'echo "${VAR}"',
+    'echo "\\\\$FOO"',
+    'echo \\\\$FOO',
+    'echo "\'$FOO\'"',
+    'local A=docs',
+    'readonly A',
+    'declare A=docs',
+    'declare -r A',
+    'typeset -r A',
+    'export A=docs',
+    'unset HOME',
+    'A=docs',
+    'A=docs ls docs',
+    'readonly A\nA=docs\ncd $A\ncat .dsh/mcp.json',
+    'declare -r A\nA=docs\ncd $A\ncat .dsh/mcp.json',
+    'echo ok\nexport B=docs',
+    `A="${w64} sym-to-priv/secret.txt"\ncat $A`,
+  ]) {
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i15-1', text: badSend }),
+      { code: 'forbidden' },
+      `terminal_send must block under strictShell: ${badSend}`,
+    )
+  }
+
+  // 3. Literal benign & non-expanding forms MUST pass in both bash & PTY terminal_send
+  for (const okCmd of [
+    "echo 'literal $FOO'",
+    "echo 'literal ~'",
+    'echo \'"$FOO"\'',
+    "echo $'literal $FOO'",
+    'echo \\$FOO',
+    'echo "\\$FOO"',
+    'echo "\\\\\\$FOO"',
+    "grep '$FOO' docs/notes.txt",
+    'cat docs/notes.txt',
+    'cat docs/{a,b}.txt',
+    'ls {sub,docs}',
+    'cd sub && cat notes.txt',
+    "find docs -name '*.txt'",
+    'ls docs | xargs wc',
+    'env -i ls docs',
+    'cat ~/docs/notes.txt 2>/dev/null || true',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow literal: ${okCmd}`)
+    assert.equal(await runTool('terminal_send', { sessionId: 'term-i15-1', text: okCmd }), 'ok', `terminal_send must allow literal: ${okCmd}`)
+  }
+  await runTool('terminal_close', { sessionId: 'term-i15-1' })
+
+  // 4. Defense-in-depth ownerInText(..., { strictShell: false }) MUST detect 65+ word $IFS & readonly / declare -r / typeset -r
+  for (const nonStrictCmd of [
+    `A="${w64} sym-to-priv/secret.txt"; cat $A`,
+    `A="${w64} sub/link-to-priv/secret.txt"; cat $A`,
+    `A="${w64} sym-to-priv"; cat $A/secret.txt`,
+    `A="${w64} sym-to-priv"; cat $A/{secret.txt,missing.txt}`,
+    `A="${w64} sym-to-priv"; ls $A`,
+    'readonly A; A=docs; cd $A; cat .dsh/mcp.json',
+    'declare -r A; A=docs; cd $A; cat .dsh/mcp.json',
+    'typeset -r A; A=docs; cd $A; cat .dsh/mcp.json',
+    'declare -xr A; A=docs; cd $A; cat .dsh/mcp.json',
+    `readonly A; A=docs; cd $A; cat .dsh/omnimux/bots/memory/bots/${privBot.botId}/MEMORY.md`,
+  ]) {
+    const hit = await runtime.privacy.ownerInText(nonStrictCmd, {
+      self: mainBot.botId,
+      base: teamDir,
+      dialect: 'posix',
+      strictShell: false,
+    })
+    assert.ok(hit, `defense-in-depth ownerInText(strictShell: false) must detect: ${nonStrictCmd}`)
+  }
 })

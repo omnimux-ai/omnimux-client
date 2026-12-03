@@ -670,101 +670,6 @@ function checkBareDollarStrict(str, dollarIdx, quote) {
   return 'Unresolvable shell special parameter or dynamic expansion near protected scope.'
 }
 
-function validateStrictPosixParamExpr(expr, depth = 0) {
-  if (depth > 16) return 'Overly nested shell parameter expansion near protected scope.'
-  let quote = null
-  for (let i = 0; i < expr.length; i += 1) {
-    const ch = expr[i]
-    if (quote === "'") {
-      if (ch === "'") quote = null
-      continue
-    }
-    if (quote === "$'") {
-      if (ch === '\\' && i + 1 < expr.length) {
-        i += 1
-        continue
-      }
-      if (ch === "'") quote = null
-      continue
-    }
-    if (quote === '"') {
-      if (ch === '\\' && i + 1 < expr.length) {
-        i += 1
-        continue
-      }
-      if (ch === '"') {
-        quote = null
-        continue
-      }
-      if (ch === '`') return 'Command substitution inside parameter expansion is blocked near protected scope.'
-      if (ch === '$') {
-        if (expr[i + 1] === '(') return 'Command substitution inside parameter expansion is blocked near protected scope.'
-        if (expr[i + 1] === '[') return 'Arithmetic expansion inside parameter expansion is blocked near protected scope.'
-        if (expr[i + 1] === '{') {
-          const closeIdx = findMatchingParamBrace(expr, i + 1)
-          if (closeIdx === -1) return 'Unclosed parameter expansion near protected scope.'
-          const inner = expr.slice(i + 2, closeIdx)
-          const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=+?])([\s\S]*))?$/.exec(inner)
-          if (!m || m[1] === '_') return 'Unsupported shell parameter modifier near protected scope.'
-          if (m[3]) {
-            const subErr = validateStrictPosixParamExpr(m[3], depth + 1)
-            if (subErr) return subErr
-          }
-          i = closeIdx
-          continue
-        }
-        const bareErr = checkBareDollarStrict(expr, i, quote)
-        if (bareErr) return bareErr
-      }
-      continue
-    }
-
-    if (ch === '\\' && i + 1 < expr.length) {
-      i += 1
-      continue
-    }
-    if (ch === '$' && expr[i + 1] === "'") {
-      quote = "$'"
-      i += 1
-      continue
-    }
-    if (ch === '$' && expr[i + 1] === '"') {
-      quote = '"'
-      i += 1
-      continue
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch
-      continue
-    }
-    if (ch === '`') return 'Command substitution inside parameter expansion is blocked near protected scope.'
-    if ((ch === '<' || ch === '>') && expr[i + 1] === '(') {
-      return 'Process substitution inside parameter expansion is blocked near protected scope.'
-    }
-    if (ch === '$') {
-      if (expr[i + 1] === '(') return 'Command substitution inside parameter expansion is blocked near protected scope.'
-      if (expr[i + 1] === '[') return 'Arithmetic expansion inside parameter expansion is blocked near protected scope.'
-      if (expr[i + 1] === '{') {
-        const closeIdx = findMatchingParamBrace(expr, i + 1)
-        if (closeIdx === -1) return 'Unclosed parameter expansion near protected scope.'
-        const inner = expr.slice(i + 2, closeIdx)
-        const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=+?])([\s\S]*))?$/.exec(inner)
-        if (!m || m[1] === '_') return 'Unsupported shell parameter modifier near protected scope.'
-        if (m[3]) {
-          const subErr = validateStrictPosixParamExpr(m[3], depth + 1)
-          if (subErr) return subErr
-        }
-        i = closeIdx
-        continue
-      }
-      const bareErr = checkBareDollarStrict(expr, i, quote)
-      if (bareErr) return bareErr
-    }
-  }
-  if (quote !== null) return 'Unclosed quote inside parameter expansion near protected scope.'
-  return null
-}
-
 export function expandParamString(str, {
   vars,
   addVar,
@@ -1363,7 +1268,21 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
       continue
     }
 
-    if (SHELL_ASSIGN_RE.test(tok.rawDequoted ?? val) && SHELL_ASSIGN_RE.test(val)) {
+    if (
+      (SHELL_ASSIGN_RE.test(tok.rawDequoted ?? val) && SHELL_ASSIGN_RE.test(val))
+      || (strictShell && dialect === 'posix' && (
+        SHELL_ASSIGN_RE.test(tok.rawDequoted ?? val)
+        || SHELL_ASSIGN_RE.test(val)
+        || SHELL_APPEND_RE.test(tok.rawDequoted ?? val)
+        || SHELL_APPEND_RE.test(val)
+        || SHELL_INDEXED_ASSIGN_RE.test(tok.rawDequoted ?? val)
+        || SHELL_INDEXED_ASSIGN_RE.test(val)
+      ))
+    ) {
+      if (strictShell && dialect === 'posix') {
+        wrapperViolation = `Shell variable assignment "${val}" is blocked near protected scope.`
+        break
+      }
       canUseShellTimeKeyword = false
       const cands = [val, ...(tok.braceBranches ?? [])].filter(Boolean)
       for (const cand of cands) {
@@ -1868,8 +1787,11 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         return 'Malformed "for" loop construct is blocked near protected scope.'
       }
 
-      // Variable declaration builtins (`export`, `local`, `readonly`, `declare`, `typeset`)
-      if (SHELL_ASSIGN_PREFIXES.has(baseName)) {
+      // Variable declaration & scope builtins (`export`, `local`, `readonly`, `declare`, `typeset`, `unset`)
+      if (SHELL_ASSIGN_PREFIXES.has(baseName) || baseName === 'unset') {
+        if (dialect === 'posix') {
+          return `Shell variable builtin "${baseName}" is blocked near protected scope.`
+        }
         if (baseName === 'local') {
           return 'Shell "local" declaration outside function scope is blocked near protected scope.'
         }
@@ -2417,14 +2339,18 @@ export function splitPosixCellsWithIfs(cells, {
   dialect = 'posix',
   strictShell = false,
   maxStates = 64,
-  maxWords = 64,
+  maxWords = 8192,
 } = {}) {
   if (dialect !== 'posix' || !Array.isArray(cells) || cells.length === 0) {
-    return { wordLists: [[]], words: [], hasIfsMultiWord: false }
+    return { wordLists: [[]], words: [], hasIfsMultiWord: false, truncated: false }
   }
   let states = [{ words: [], cur: '', hasCur: false }]
+  let truncated = false
   const addState = (nextList, st) => {
-    if (nextList.length >= maxStates) return false
+    if (nextList.length >= maxStates) {
+      truncated = true
+      return false
+    }
     nextList.push(st)
     return true
   }
@@ -2529,7 +2455,7 @@ export function splitPosixCellsWithIfs(cells, {
               if (!addState(nextStates, applyUnquotedExpansion(st, v))) break
             }
           }
-          if (nextStates.length >= maxStates) break
+          if (truncated) break
         }
         states = nextStates
         i = endIdx - 1
@@ -2555,10 +2481,15 @@ export function splitPosixCellsWithIfs(cells, {
     if (finalWords.length !== 1) hasIfsMultiWord = true
     wordLists.push(finalWords)
     for (const w of finalWords) {
-      if (wordSet.size < maxWords) wordSet.add(w)
+      if (wordSet.has(w)) continue
+      if (wordSet.size < maxWords) {
+        wordSet.add(w)
+      } else {
+        truncated = true
+      }
     }
   }
-  return { wordLists, words: [...wordSet], hasIfsMultiWord }
+  return { wordLists, words: [...wordSet], hasIfsMultiWord, truncated }
 }
 
 export function applySegmentAssignmentsToVars(seg, {
@@ -2634,6 +2565,8 @@ export function applySegmentAssignmentsToVars(seg, {
 
   let seenCommand = false
   let seenAssignPrefix = false
+  let assignPrefixName = ''
+  let isReadonlyDecl = false
   let uncertainAssignPrefix = false
   let skipNextFuncName = false
   const isUncertainAssignSeg = Boolean(
@@ -2676,6 +2609,8 @@ export function applySegmentAssignmentsToVars(seg, {
     }
     if (!seenCommand && SHELL_ASSIGN_PREFIXES.has(lower)) {
       seenAssignPrefix = true
+      assignPrefixName = lower
+      if (lower === 'readonly') isReadonlyDecl = true
       if (lower === 'local') uncertainAssignPrefix = true
       continue
     }
@@ -2706,6 +2641,7 @@ export function applySegmentAssignmentsToVars(seg, {
     if (dialect === 'posix' && (!seenCommand || seenAssignPrefix)) {
       const rawDeq = tok?.dequoted ?? ''
       if (seenAssignPrefix && (rawDeq.startsWith('-') || rawDeq.startsWith('+')) && rawDeq !== '--' && !SHELL_ASSIGN_RE.test(rawDeq)) {
+        if (/^-[A-Za-z]*r[A-Za-z]*$/.test(rawDeq)) isReadonlyDecl = true
         if (!/^-[xrg]+$/.test(rawDeq)) uncertainAssignPrefix = true
         continue
       }
@@ -2731,6 +2667,12 @@ export function applySegmentAssignmentsToVars(seg, {
         }
       }
       if (matchedAssign) continue
+      if (seenAssignPrefix && (assignPrefixName === 'readonly' || isReadonlyDecl) && SHELL_VAR_NAME_RE.test(rawDeq)) {
+        if (!vars.has(rawDeq)) {
+          emitVar(rawDeq, '')
+        }
+        continue
+      }
     }
     if (!seenCommand) seenCommand = true
   }
@@ -2963,21 +2905,18 @@ export function parseShellSegments(text, {
       }
       const inner = str.slice(dollarIdx + 2, closeIdx)
       if (dialect === 'posix') {
-        const m = strictShell
-          ? /^([A-Za-z_][A-Za-z0-9_]*)$/.exec(inner)
-          : /^([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=+?])([\s\S]*))?$/.exec(inner)
+        if (strictShell) {
+          nonSystemDollar = true
+          flagUnresolvable('Shell parameter expansion (${...}) is blocked near protected scope.')
+          return
+        }
+        const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=+?])([\s\S]*))?$/.exec(inner)
         if (!m || m[1] === '_') {
           nonSystemDollar = true
-          flagUnresolvable(strictShell
-            ? 'Complex or unsupported shell parameter expansion near protected scope.'
-            : 'Unsupported shell parameter modifier near protected scope.')
+          flagUnresolvable('Unsupported shell parameter modifier near protected scope.')
           return
         }
         if (m[1] !== 'HOME' && m[1] !== 'DSH_HOME') nonSystemDollar = true
-        if (m[3]) {
-          const exprErr = strictShell ? validateStrictPosixParamExpr(m[3], 0) : null
-          if (exprErr) flagUnresolvable(exprErr)
-        }
       } else {
         const m = /^([A-Za-z_][A-Za-z0-9_]*)$/.exec(inner)
         if (!m) {
@@ -2991,6 +2930,11 @@ export function parseShellSegments(text, {
     }
     const varMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(str.slice(dollarIdx + 1))
     if (varMatch) {
+      if (strictShell && dialect === 'posix') {
+        nonSystemDollar = true
+        flagUnresolvable(`Shell variable expansion "$${varMatch[0]}" is blocked near protected scope.`)
+        return
+      }
       if (varMatch[0] === '_') {
         nonSystemDollar = true
         flagUnresolvable('Special shell parameter $_ is blocked near protected scope.')
@@ -3453,23 +3397,30 @@ export function parseShellSegments(text, {
     let ifsWords = []
     let ifsWordLists = []
     let hasIfsMultiWord = false
+    let ifsTruncated = false
     if (dialect === 'posix' && tok.hasUnquotedDollar) {
       const ifsSet = new Set()
       for (const cb of cellBranches) {
-        const ifsRes = splitPosixCellsWithIfs(cb, { vars, addVar, dialect, strictShell })
+        const ifsRes = splitPosixCellsWithIfs(cb, { vars, addVar, dialect, strictShell, maxWords: 8192 })
         if (ifsRes.hasIfsMultiWord) hasIfsMultiWord = true
+        if (ifsRes.truncated) ifsTruncated = true
         for (const wl of ifsRes.wordLists) {
           if (ifsWordLists.length < 64) ifsWordLists.push(wl)
+          else ifsTruncated = true
         }
         for (const w of ifsRes.words) {
-          if (ifsSet.size < 64) ifsSet.add(w)
+          if (ifsSet.has(w)) continue
+          if (ifsSet.size < 8192) ifsSet.add(w)
+          else ifsTruncated = true
         }
       }
       ifsWords = [...ifsSet]
     }
 
-    if (truncated && strictShell) {
-      flagUnresolvable('Shell token expansion variant limit exceeded near protected scope.')
+    if ((truncated || ifsTruncated) && strictShell) {
+      flagUnresolvable(ifsTruncated
+        ? 'Shell $IFS word-splitting limit exceeded near protected scope.'
+        : 'Shell token expansion variant limit exceeded near protected scope.')
     }
     const hasUnquotedTildePrefix = cellBranches.length <= 1
       ? (unquotedTildeBranches.size > 0 && unquotedTildeBranches.has(dequoted))
@@ -3510,6 +3461,8 @@ export function parseShellSegments(text, {
     const outTokens = []
     let seenCommand = false
     let seenAssignPrefix = false
+    let assignPrefixName = ''
+    let isReadonlyDecl = false
     let uncertainAssignPrefix = false
     let skipNextFuncName = false
     let definesFunc = seg.definesFunction
@@ -3544,6 +3497,8 @@ export function parseShellSegments(text, {
       }
       if (!seenCommand && SHELL_ASSIGN_PREFIXES.has(lower)) {
         seenAssignPrefix = true
+        assignPrefixName = lower
+        if (lower === 'readonly') isReadonlyDecl = true
         if (lower === 'local') uncertainAssignPrefix = true
         continue
       }
@@ -3620,12 +3575,19 @@ export function parseShellSegments(text, {
           continue
         }
         if (seenAssignPrefix && (expandedTok.dequoted.startsWith('-') || expandedTok.dequoted.startsWith('+')) && expandedTok.dequoted !== '--') {
+          if (/^-[A-Za-z]*r[A-Za-z]*$/.test(expandedTok.dequoted)) isReadonlyDecl = true
           if (!/^-[xrg]+$/.test(expandedTok.dequoted)) uncertainAssignPrefix = true
+        } else if (seenAssignPrefix && (assignPrefixName === 'readonly' || isReadonlyDecl) && SHELL_VAR_NAME_RE.test(expandedTok.dequoted)) {
+          if (!vars.has(expandedTok.dequoted)) {
+            addVar(expandedTok.dequoted, '')
+          }
+          continue
         }
         seenCommand = true
       } else if (seenAssignPrefix) {
         if (handleSpecialAssign(expandedTok)) continue
         if ((expandedTok.dequoted.startsWith('-') || expandedTok.dequoted.startsWith('+')) && expandedTok.dequoted !== '--' && !SHELL_ASSIGN_RE.test(expandedTok.dequoted)) {
+          if (/^-[A-Za-z]*r[A-Za-z]*$/.test(expandedTok.dequoted)) isReadonlyDecl = true
           if (!/^-[xrg]+$/.test(expandedTok.dequoted)) uncertainAssignPrefix = true
           continue
         }
@@ -3638,6 +3600,10 @@ export function parseShellSegments(text, {
             addVar(am[1], '')
           }
           addVar(am[1], am[2])
+        } else if ((assignPrefixName === 'readonly' || isReadonlyDecl) && SHELL_VAR_NAME_RE.test(expandedTok.dequoted)) {
+          if (!vars.has(expandedTok.dequoted)) {
+            addVar(expandedTok.dequoted, '')
+          }
         }
       }
     }
@@ -4624,15 +4590,23 @@ export function createPrivacyService(ctx, {
           const cellRes = (tok.unquotedBraces?.size > 0)
             ? expandCellBraces(tok.cells, { maxBranches: 64, maxSpans: 64, maxDepth: 6, requireComma: true, allowSequence: true })
             : { branches: [tok.cells] }
+          let dynIfsTruncated = false
           for (const cb of cellRes.branches) {
-            const ifsRes = splitPosixCellsWithIfs(cb, { vars: dynVars, addVar: addDynVar, dialect })
+            const ifsRes = splitPosixCellsWithIfs(cb, { vars: dynVars, addVar: addDynVar, dialect, maxWords: 8192 })
             if (ifsRes.hasIfsMultiWord) hasIfsMultiWord = true
+            if (ifsRes.truncated) dynIfsTruncated = true
             for (const wl of ifsRes.wordLists) {
               if (ifsWordLists.length < 64) ifsWordLists.push(wl)
+              else dynIfsTruncated = true
             }
             for (const w of ifsRes.words) {
-              if (ifsSet.size < 64) ifsSet.add(w)
+              if (ifsSet.has(w)) continue
+              if (ifsSet.size < 8192) ifsSet.add(w)
+              else dynIfsTruncated = true
             }
+          }
+          if (strict && dynIfsTruncated) {
+            throw new BotError('forbidden', 'Shell $IFS word-splitting limit exceeded near protected scope.')
           }
         }
         return {
@@ -4964,6 +4938,14 @@ export function createPrivacyService(ctx, {
           addExpandedForm(form, allowFormTilde)
           const stripped = form.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
           if (stripped) addExpandedForm(stripped, allowFormTilde)
+          if (/[ \t\n]/.test(form) && (tok.hasUnquotedDollar || dynTokenRes.forms.length > 0 || form !== tok.dequoted || stripped.includes('='))) {
+            for (const wsPart of form.split(/[ \t\n]+/)) {
+              if (!wsPart || wsPart === form) continue
+              addExpandedForm(wsPart, false)
+              const wsStripped = wsPart.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
+              if (wsStripped && wsStripped !== wsPart) addExpandedForm(wsStripped, false)
+            }
+          }
           const eq = stripped.indexOf('=')
           if (eq > 0 && eq < stripped.length - 1) {
             const rhs = stripped.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, '')
@@ -4974,6 +4956,11 @@ export function createPrivacyService(ctx, {
                 }
               }
               addExpandedForm(rhs, isAssignPartUnquotedTilde(tok, rhs) || dynTokenRes.unquotedAssignParts.has(rhs))
+              if (/[ \t\n]/.test(rhs)) {
+                for (const wsPart of rhs.split(/[ \t\n]+/)) {
+                  if (wsPart && wsPart !== rhs) addExpandedForm(wsPart, false)
+                }
+              }
             }
           }
           for (const sub of form.matchAll(/(?:~[+-]?\d*|\.{1,2}|[A-Za-z]:)?(?:[\\/][^\s'"`;|&><(),{}\[\]]+)+/g)) {

@@ -242,6 +242,16 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
               rawTokens.add(applyVirtualBase(ec, vRel))
             }
           }
+          if (/[ \t\n]/.test(form) && (tok.hasUnquotedDollar || form !== tok.dequoted || cleaned.includes('='))) {
+            for (const wsPart of form.split(/[ \t\n]+/)) {
+              const wsClean = wsPart.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
+              if (!wsClean || wsClean === cleaned) continue
+              rawTokens.add(wsClean)
+              for (const vRel of virtualRels) {
+                rawTokens.add(applyVirtualBase(wsClean, vRel))
+              }
+            }
+          }
           const eq = cleaned.indexOf('=')
           if (eq > 0 && eq < cleaned.length - 1) {
             const rhs = cleaned.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, '')
