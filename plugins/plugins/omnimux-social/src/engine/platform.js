@@ -270,7 +270,16 @@ export async function probeStandaloneAgent(opts = {}) {
   return { found: false, path: null }
 }
 
-export async function probeCoreInstallation({ dataDir, corePath, platform = process.platform }) {
+export async function probeCoreInstallation({
+  dataDir,
+  dshHome,
+  corePath,
+  platform = process.platform,
+  home = homedir(),
+  env = process.env,
+  legacyCoreRoots,
+  standaloneCoreRoots,
+}) {
   if (corePath) {
     const resolved = await resolveCoreExecutable(corePath, platform)
     return {
@@ -292,20 +301,96 @@ export async function probeCoreInstallation({ dataDir, corePath, platform = proc
     }
   }
 
+  const legacyRoots = Array.isArray(legacyCoreRoots)
+    ? legacyCoreRoots
+    : dshHome
+      ? [join(dshHome, 'omnimux', 'pibrowse', 'data', 'core.bundle'), join(dshHome, 'omnimux', 'pibrowse', 'data', 'core')]
+      : []
+  for (const rootDir of legacyRoots) {
+    const exe = await resolveCoreExecutable(rootDir, platform)
+    if (exe) {
+      return {
+        installed: true,
+        source: 'legacy-pibrowse',
+        path: exe,
+      }
+    }
+  }
+
+  const standaloneRoots = Array.isArray(standaloneCoreRoots)
+    ? standaloneCoreRoots
+    : getStandaloneCoreRoots(platform, home, env)
+  for (const rootDir of standaloneRoots) {
+    const exe = await resolveCoreExecutable(rootDir, platform)
+    if (exe) {
+      return {
+        installed: true,
+        source: 'standalone',
+        path: exe,
+      }
+    }
+  }
+
   return { installed: false, source: 'missing', path: join(dataDir, 'core.bundle') }
 }
 
+export function getStandaloneCoreRoots(platform = process.platform, home = homedir(), env = process.env) {
+  if (platform === 'darwin') {
+    return [
+      join(home, 'Library', 'Application Support', 'Fury', 'core.bundle'),
+      join(home, 'Library', 'Application Support', 'PiBrowse', 'core.bundle'),
+    ]
+  }
+  if (platform === 'win32') {
+    return [
+      ...(env.APPDATA ? [join(env.APPDATA, 'Fury', 'core.bundle'), join(env.APPDATA, 'PiBrowse', 'core.bundle')] : []),
+      ...(env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, 'Fury', 'core.bundle'), join(env.LOCALAPPDATA, 'PiBrowse', 'core.bundle')] : []),
+    ]
+  }
+  return [
+    join(home, '.local', 'share', 'Fury', 'core.bundle'),
+    join(home, '.local', 'share', 'PiBrowse', 'core.bundle'),
+  ]
+}
+
 /**
- * Resolve active `fury-agent` binary path:
+ * Probe read-only `fury-agent` binary from migrated legacy `$DSH_HOME/omnimux/pibrowse/bin`.
+ * Never accesses legacy database or profile state.
+ */
+export async function probeLegacyPiBrowseAgent({
+  dshHome,
+  platform = process.platform,
+  legacyAgentCandidates,
+  uid,
+} = {}) {
+  const candidates = Array.isArray(legacyAgentCandidates)
+    ? legacyAgentCandidates
+    : dshHome
+      ? [join(dshHome, 'omnimux', 'pibrowse', 'bin', platform === 'win32' ? 'fury-agent.exe' : 'fury-agent')]
+      : []
+
+  for (const candidate of candidates) {
+    const check = await validateAgentBinaryFile(candidate, platform, { uid })
+    if (check.ok) {
+      return { found: true, path: check.path }
+    }
+  }
+  return { found: false, path: null }
+}
+
+/**
+ * Resolve active `fury-agent` binary path (read-only binary reuse, isolated data dir):
  * 1) explicit UI-configured `config.agentPath`
  * 2) managed `$DSH_HOME/omnimux/social/bin/fury-agent`
- * 3) reports standalone candidate if present (only active when explicitly reused via UI).
+ * 3) migrated legacy `$DSH_HOME/omnimux/pibrowse/bin/fury-agent`
+ * 4) standalone PiBrowse.app `/Applications/PiBrowse.app/Contents/.../fury-agent`
  */
 export async function resolveAgentBinary({
   paths,
   config = {},
   platform = process.platform,
   standaloneCandidates,
+  legacyAgentCandidates,
   uid,
 }) {
   const configured =
@@ -338,14 +423,42 @@ export async function resolveAgentBinary({
     }
   }
 
+  const legacy = await probeLegacyPiBrowseAgent({
+    dshHome: paths?.dshHome,
+    platform,
+    legacyAgentCandidates,
+    uid,
+  })
+  if (legacy.found && legacy.path) {
+    return {
+      installed: true,
+      source: 'legacy-pibrowse',
+      path: legacy.path,
+      configuredPath: null,
+      standaloneCandidate: null,
+      standaloneDetectedPath: null,
+    }
+  }
+
   const standalone = await probeStandaloneAgent({ platform, standaloneCandidates, uid })
+  if (standalone.found && standalone.path) {
+    return {
+      installed: true,
+      source: 'standalone',
+      path: standalone.path,
+      configuredPath: null,
+      standaloneCandidate: standalone.path,
+      standaloneDetectedPath: standalone.path,
+    }
+  }
+
   return {
     installed: false,
     source: 'none',
     path: null,
     configuredPath: null,
-    standaloneCandidate: standalone.found ? standalone.path : null,
-    standaloneDetectedPath: standalone.found ? standalone.path : null,
+    standaloneCandidate: null,
+    standaloneDetectedPath: null,
   }
 }
 

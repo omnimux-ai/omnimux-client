@@ -1,0 +1,47 @@
+{
+  "feature": "assets-cloud-favorite-to-local",
+  "status": "PASS",
+  "surfaces": [
+    "dark-desktop-1280x800",
+    "light-narrow-720x800"
+  ],
+  "screenshots": [
+    "01-dark-desktop-toast.png",
+    "02-dark-desktop-local-highlight.png",
+    "03-light-narrow-toast.png",
+    "04-light-narrow-local-highlight.png"
+  ],
+  "checks": {
+    "clientBuild": true,
+    "unitAndContractAndJsdomE2E": {
+      "total": 816,
+      "pass": 815,
+      "fail": 0,
+      "skipped": 1,
+      "skipReason": "Host @deepseek-ai/dsh-tools or @deepseek-ai/cordis not found in environment"
+    },
+    "longAndSlashNameFalsificationVerified": true,
+    "categoryMappingsVerified": {
+      "character": "character",
+      "scene": "scene",
+      "prop": "prop",
+      "style": "style",
+      "material": "custom",
+      "audio": "custom"
+    },
+    "browserQa": {
+      "builtBundleExecuted": true,
+      "realDispatcherRoutesExecuted": true,
+      "initialHydrationMarkedCollected": true,
+      "officialVoiceListenOnlyNoStar": true,
+      "longSlashNameSanitizedWithin40CodeUnits": true,
+      "toastPortalAboveModal": true,
+      "toastHoverPauseVerified": true,
+      "viewJumpSwitchesTabCategoryAndHighlights": true,
+      "reloadPersistsCollectedState": true,
+      "localDeleteResetsCloudStar": true,
+      "lightNarrowToastFitsViewportWithoutOverflow": true,
+      "runtimeErrorsCount": 0
+    }
+  }
+}

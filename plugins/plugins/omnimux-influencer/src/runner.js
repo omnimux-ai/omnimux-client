@@ -28,7 +28,7 @@ export function normalizeAuthStatus(raw, fallbackSignedIn = false) {
   }
 }
 
-export function createInfluencerRunner({ store, dirs, uploads, getService, taxonomy, configStore, logger }) {
+export function createInfluencerRunner({ store, dirs, uploads, getService, taxonomy, configStore, logger, onCharacterReady = null }) {
   const controllers = new Map()
 
   function emitTaskEvent(type, payload) {
@@ -65,14 +65,31 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     return { outputPath: '', outputUrl: '' }
   }
 
-  async function resolveInputRef(ref, kindHint) {
+  async function resolveInputRef(ref, kindHint, slotContract = null) {
     const siteOrigin = configStore.readConfig().siteOrigin
     const resolved = uploads.resolveRefToLocalOrUrl(ref, siteOrigin)
     if (!resolved) return ''
     if (resolved.startsWith('http://') || resolved.startsWith('https://')) {
-      return uploads.cacheRemoteMedia(resolved, kindHint, siteOrigin)
+      return uploads.cacheRemoteMedia(resolved, kindHint, siteOrigin, { slotContract })
+    }
+    if (existsSync(resolved)) {
+      await uploads.validateResolvedLocalFile(resolved, kindHint, slotContract)
     }
     return resolved
+  }
+
+  function resolveImageRefOperation(effectiveRole) {
+    const ops = Array.isArray(effectiveRole?.constraints?.operations) ? effectiveRole.constraints.operations : []
+    if (ops.includes('image_to_image')) return 'image_to_image'
+    if (ops.includes('multi_reference')) return 'multi_reference'
+    return 'image_to_image'
+  }
+
+  function pickPreferredResolution(effectiveRole, preferred = '2K') {
+    const list = Array.isArray(effectiveRole?.constraints?.resolutions) ? effectiveRole.constraints.resolutions : []
+    const needle = String(preferred || '').trim().toUpperCase()
+    if (!needle) return undefined
+    return list.find((entry) => String(entry || '').trim().toUpperCase() === needle)
   }
 
   async function runCharacterSheet({
@@ -80,6 +97,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     selection = {},
     brief = '',
     referenceImage = '',
+    surfaceContract = null,
     effectiveRole,
   }) {
     await requireAuth()
@@ -110,10 +128,17 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
       throw new InfluencerError('hub-unavailable', 'Hub imageGenerate service is offline or unavailable (needs-hub)', 503)
     }
 
-    const refPath = referenceImage ? await resolveInputRef(referenceImage, 'image') : ''
+    const imgSlot = surfaceContract?.image || effectiveRole.constraints?.mediaSlots?.image || null
+    if (referenceImage && imgSlot && !imgSlot.supported) {
+      throw new InfluencerError('invalid-input', 'Selected character model does not support reference images', 400)
+    }
+
+    const refPath = referenceImage ? await resolveInputRef(referenceImage, 'image', imgSlot) : ''
     const prompt = refPath
       ? buildReferencePrompt(taxonomy, { tier, selection: validation.selection, brief })
       : buildCharacterPrompt(taxonomy, { tier, selection: validation.selection, brief })
+
+    const refOp = resolveImageRefOperation(effectiveRole)
 
     const inputMeta = {
       kind: 'sheet',
@@ -147,9 +172,9 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
         dest,
         model: effectiveRole.effectiveModel,
         group: effectiveRole.effectiveGroup || undefined,
-        operation: refPath ? 'image_to_image' : 'text_to_image',
+        operation: refPath ? refOp : 'text_to_image',
         aspectRatio: '3:4',
-        resolution: effectiveRole.constraints?.resolutions?.includes('2K') ? '2K' : undefined,
+        resolution: pickPreferredResolution(effectiveRole, '2K'),
         references: refPath ? [{ type: 'image', role: 'reference', pathOrUrl: refPath }] : undefined,
         requestKey: task.task_id,
         wait: true,
@@ -165,8 +190,16 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
         outputPath: saved.outputPath,
         outputUrl: saved.outputUrl,
       })
-      emitTaskEvent('influencer:task-updated', updated)
-      return updated
+      if (typeof onCharacterReady === 'function') {
+        try {
+          await onCharacterReady(updated)
+        } catch (syncErr) {
+          logger?.warn?.('omnimux-influencer: onCharacterReady callback failed', { taskId: task.task_id, error: syncErr?.message })
+        }
+      }
+      const finalTask = store.getTask(task.task_id) || updated
+      emitTaskEvent('influencer:task-updated', finalTask)
+      return finalTask
     } catch (err) {
       const updated = store.updateTask(task.task_id, {
         status: ctrl.signal.aborted ? 'CANCELLED' : 'FAILED',
@@ -219,9 +252,18 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
       throw new InfluencerError('hub-unavailable', 'Hub imageGenerate service is offline or unavailable (needs-hub)', 503)
     }
 
-    const parentRef = parent.outputPath && existsSync(parent.outputPath)
-      ? parent.outputPath
-      : await resolveInputRef(parent.outputUrl, 'image')
+    const imgSlot = effectiveRole.constraints?.mediaSlots?.image || null
+    if (imgSlot && !imgSlot.supported) {
+      throw new InfluencerError('invalid-input', 'Selected character model does not support reference images for multi-view generation', 400)
+    }
+
+    let parentRef = ''
+    if (parent.outputPath && existsSync(parent.outputPath)) {
+      await uploads.validateResolvedLocalFile(parent.outputPath, 'image', imgSlot)
+      parentRef = parent.outputPath
+    } else {
+      parentRef = await resolveInputRef(parent.outputUrl, 'image', imgSlot)
+    }
     if (!parentRef) {
       throw new InfluencerError('not-found', 'The character image is no longer available.', 404)
     }
@@ -255,9 +297,9 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
         dest,
         model: effectiveRole.effectiveModel,
         group: effectiveRole.effectiveGroup || undefined,
-        operation: 'image_to_image',
+        operation: resolveImageRefOperation(effectiveRole),
         aspectRatio: '16:9',
-        resolution: effectiveRole.constraints?.resolutions?.includes('2K') ? '2K' : undefined,
+        resolution: pickPreferredResolution(effectiveRole, '2K'),
         references: [{ type: 'image', role: 'reference', pathOrUrl: parentRef }],
         requestKey: child.task_id,
         wait: true,
@@ -273,8 +315,16 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
         outputPath: saved.outputPath,
         outputUrl: saved.outputUrl,
       })
-      emitTaskEvent('influencer:task-updated', updated)
-      return updated
+      if (typeof onCharacterReady === 'function') {
+        try {
+          await onCharacterReady(updated)
+        } catch (syncErr) {
+          logger?.warn?.('omnimux-influencer: onCharacterReady callback failed', { taskId: child.task_id, error: syncErr?.message })
+        }
+      }
+      const finalChild = store.getTask(child.task_id) || updated
+      emitTaskEvent('influencer:task-updated', finalChild)
+      return finalChild
     } catch (err) {
       const updated = store.updateTask(child.task_id, {
         status: ctrl.signal.aborted ? 'CANCELLED' : 'FAILED',
@@ -289,6 +339,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
 
   async function runMotionVideo({
     mode = 'motion',
+    onlyText = false,
     characterUrls = [],
     videoUrl = '',
     prompt = '',
@@ -297,6 +348,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     durationSec = 5,
     resolution = '720p',
     sound = false,
+    surfaceContract = null,
     effectiveRole,
   }) {
     await requireAuth()
@@ -318,26 +370,40 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
 
     const safeMode = ['motion', 'replace', 'recreate'].includes(mode) ? mode : 'motion'
     const rawChars = (Array.isArray(characterUrls) ? characterUrls : []).filter(Boolean)
-    const maxImgs = effectiveRole.constraints?.maxReferenceImages
-    const cappedChars = typeof maxImgs === 'number' && maxImgs > 0
-      ? rawChars.slice(0, safeMode === 'recreate' ? Math.min(4, maxImgs) : maxImgs)
-      : rawChars.slice(0, safeMode === 'recreate' ? 4 : 10)
+    const roleSlots = effectiveRole.constraints?.mediaSlots || {}
+    const imgSlot = surfaceContract?.image || roleSlots.image || null
+    const vidSlot = safeMode === 'recreate' ? null : (surfaceContract?.video || roleSlots.video || null)
 
-    const mentionCheck = normalizeMentions(prompt, Math.max(1, cappedChars.length))
+    if (rawChars.length > 0 && imgSlot && !imgSlot.supported) {
+      throw new InfluencerError('invalid-input', 'Selected model contract does not support reference images', 400)
+    }
+    if (imgSlot?.max != null && rawChars.length > imgSlot.max) {
+      throw new InfluencerError(
+        'invalid-input',
+        `Selected model accepts at most ${imgSlot.max} reference images (got ${rawChars.length})`,
+        400,
+        { count: rawChars.length, max: imgSlot.max },
+      )
+    }
+    if (safeMode !== 'recreate' && videoUrl && vidSlot && !vidSlot.supported) {
+      throw new InfluencerError('invalid-input', 'Selected video model does not support reference videos', 400)
+    }
+
+    const mentionCheck = normalizeMentions(prompt, Math.max(1, rawChars.length))
     if (!mentionCheck.valid) {
       throw new InfluencerError('invalid-input', `Invalid image reference index: ${mentionCheck.invalid.join(', ')}`, 400)
     }
 
     const resolvedChars = []
-    for (const c of cappedChars) {
-      const p = await resolveInputRef(c, 'image')
+    for (const c of rawChars) {
+      const p = await resolveInputRef(c, 'image', imgSlot)
       if (p) resolvedChars.push(p)
     }
 
     // Recreate mode NEVER sends source reference video to videoGenerate; motion/replace attach video if supported
     const resolvedVideo = safeMode === 'recreate' || !videoUrl
       ? ''
-      : await resolveInputRef(videoUrl, 'video')
+      : await resolveInputRef(videoUrl, 'video', vidSlot)
 
     const { params, adjustments } = clampMotionParams(
       { aspectRatio, durationSec, resolution, sound },
@@ -375,6 +441,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     const inputMeta = {
       kind: safeMode,
       mode: safeMode,
+      ...(safeMode === 'recreate' && onlyText ? { only_text: true } : {}),
       prompt: combinedPrompt,
       subject_image_urls: rawChars,
       ...(safeMode !== 'recreate' && videoUrl ? { video_url: videoUrl } : {}),

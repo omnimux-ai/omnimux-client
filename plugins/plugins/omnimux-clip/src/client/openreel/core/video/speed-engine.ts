@@ -249,7 +249,7 @@ export class SpeedEngine {
           linearProgress,
           kf1.easing,
         );
-        return kf1.speed + (kf2.speed - kf1.speed) * easedProgress;
+        return this.clampSpeed(kf1.speed + (kf2.speed - kf1.speed) * easedProgress);
       }
     }
 

@@ -1,265 +1,246 @@
-import { PLATFORM_STUDIO_URLS } from '../../constants.js'
+import { PLATFORM_MANAGE_URLS, PLATFORM_STUDIO_URLS } from '../../constants.js'
+import {
+  buildPublishText,
+  clickMatchingElement,
+  createPlatformPublishAdapter,
+  detectHumanAuthChallenge,
+  dismissOptionalModals,
+  fillEditableField,
+  findVisibleElementInFrames,
+  readCdpPageSnapshot,
+  sleep,
+  uploadStagedMedia,
+  waitUntil,
+} from './common.js'
 
-const AUTH_OR_CAPTCHA_URL_RE = /(\/login|\/signup|\/signin|\/auth|captcha|verify|two[-_]?factor|2fa|arkose)/i
-const AUTH_OR_CAPTCHA_TEXT_RE = /(captcha|verify you are human|security verification|two[- ]?factor|2fa|verification code|log in to tiktok|sign in to continue|arkose)/i
+export { detectHumanAuthChallenge }
 
-export function detectHumanAuthChallenge(pageSnapshot = {}) {
-  const url = String(pageSnapshot.url || '')
-  const title = String(pageSnapshot.title || '')
-  const text = String(pageSnapshot.text || pageSnapshot.content || '')
-  if (AUTH_OR_CAPTCHA_URL_RE.test(url)) {
-    return {
-      detected: true,
-      reasonCode: 'needs_human_auth',
-      message: 'Browser landed on platform authentication or verification URL; human completion in the isolated profile window is required.',
-    }
-  }
-  if (AUTH_OR_CAPTCHA_TEXT_RE.test(title) || AUTH_OR_CAPTCHA_TEXT_RE.test(text)) {
-    return {
-      detected: true,
-      reasonCode: 'needs_human_auth',
-      message: 'Detected login, 2FA, or CAPTCHA gate; automation halted cleanly without attempting any bypass.',
-    }
-  }
-  return { detected: false }
+const VISIBILITY_LABEL_RE = {
+  public: /^(everyone|public|所有人|公开)$/i,
+  friends: /^(friends|互关好友|好友)$/i,
+  private: /^(only you|only me|private|仅自己可见|仅自己|私密)$/i,
+  unlisted: /^(only you|only me|private|仅自己可见|仅自己|私密)$/i,
 }
 
-/**
- * P0 TikTok Creator Studio browser adapter.
- * All browser control goes exclusively through the injected BrowserEngineDriver.
- */
-export function createTikTokAdapter() {
-  const studioUrl = PLATFORM_STUDIO_URLS.tiktok
+async function readTikTokVisibilityCombobox(cdp, { scroll = false } = {}) {
+  const queryExpr = (doScroll) => `(() => {
+    const normalize = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+    const btns = Array.from(document.querySelectorAll('button[role="combobox"]')).filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 10 && r.height > 10;
+    });
+    for (const btn of btns) {
+      const txt = normalize(btn.innerText || btn.textContent || '');
+      const labelCtx = normalize(btn.closest('div[class*="view"], div[data-e2e]')?.parentElement?.innerText || '');
+      if (/(everyone|followers|friends|only you|only me|private|public|所有人|粉丝|好友|仅自己)/i.test(txt) || /who can see|谁可以看/i.test(labelCtx)) {
+        if (${doScroll ? 'true' : 'false'}) {
+          btn.scrollIntoView({ block: 'center', inline: 'center' });
+        }
+        const r = btn.getBoundingClientRect();
+        return { found: true, text: txt, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }
+    }
+    return null;
+  })()`
 
+  if (scroll) {
+    const scrolled = await cdp.evalAllFrames(queryExpr(true))
+    if (scrolled.some((r) => r?.value?.found)) {
+      await sleep(220)
+    }
+  }
+  const results = await cdp.evalAllFrames(queryExpr(false))
+  return results.find((r) => r?.value?.found)?.value || null
+}
+
+async function setTikTokVisibility(cdp, visibility = 'private') {
+  const targetRe = VISIBILITY_LABEL_RE[visibility] || VISIBILITY_LABEL_RE.private
+  const current = await readTikTokVisibilityCombobox(cdp, { scroll: true })
+  if (!current) return { ok: false, current: '' }
+  if (targetRe.test(current.text)) return { ok: true, current: current.text }
+
+  await cdp.clickPoint(current.x, current.y)
+  const optionHit = await waitUntil(
+    () => findVisibleElementInFrames(cdp, {
+      selectors: ['[role="option"]', '[role="listbox"] button', '[role="listbox"] div[tabindex]'],
+      patternSource: targetRe.source,
+      patternFlags: targetRe.flags || 'i',
+    }),
+    { timeoutMs: 4000, intervalMs: 250 },
+  )
+  if (optionHit) {
+    await cdp.clickPoint(optionHit.x, optionHit.y)
+  }
+  await sleep(300)
+  const after = await readTikTokVisibilityCombobox(cdp, { scroll: false })
   return {
+    ok: Boolean(optionHit && after && targetRe.test(after.text)),
+    current: after?.text || current.text,
+  }
+}
+
+export function createTikTokAdapter() {
+  return createPlatformPublishAdapter({
     platform: 'tiktok',
     displayName: 'TikTok Creator Studio',
-    studioUrl,
-    capabilities: Object.freeze({
-      automationTier: 'p0_browser_studio',
-      supportedModes: ['video', 'image'],
-      maxCaptionLength: 2200,
-    }),
+    studioUrl: PLATFORM_STUDIO_URLS.tiktok,
+    urlHint: 'tiktok.com',
+    supportedModes: ['video', 'image'],
+    legacyInjectHook: 'injectTikTokDraft',
+    legacySubmitHook: 'submitTikTokPublish',
 
-    async inspectSession({ driver, account, profile }) {
-      const profileId = profile?.id || account?.profileId
-      if (!profileId) {
+    async injectCdp({ cdp, record }) {
+      const upload = await uploadStagedMedia(cdp, record.media, { timeoutMs: 25_000 })
+      if (!upload.uploaded && Array.isArray(record.media) && record.media.length > 0) {
+        return { status: 'failed', reasonCode: 'upload_input_missing', message: upload.error || 'TikTok upload input missing' }
+      }
+
+      // Wait for caption editor and clear any TikTok onboarding popups while video uploads
+      const ready = await waitUntil(async () => {
+        await dismissOptionalModals(cdp)
+        const snap = await readCdpPageSnapshot(cdp)
+        if (detectHumanAuthChallenge(snap).detected) return { challenge: true, snap }
+        const editorHit = await cdp.evalAllFrames(`(() => {
+          const el = document.querySelector('[contenteditable="true"][role="combobox"], [data-e2e*="caption"] [contenteditable="true"]');
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return r.width > 20 && r.height > 10;
+        })()`)
+        if (editorHit.some((r) => r?.value === true)) return { ready: true }
+        return null
+      }, { timeoutMs: 45_000, intervalMs: 700 })
+
+      if (ready?.challenge) {
+        return { status: 'needs_human_auth', reasonCode: 'needs_human_auth', message: 'TikTok verification challenge detected during upload.' }
+      }
+      if (!ready?.ready) {
+        return { status: 'failed', reasonCode: 'studio_not_ready', message: 'TikTok Studio caption editor did not appear after upload.' }
+      }
+
+      await dismissOptionalModals(cdp)
+      const text = buildPublishText(record)
+      if (text) {
+        await fillEditableField(cdp, ['[contenteditable="true"][role="combobox"]', '[data-e2e*="caption"] [contenteditable="true"]'], text)
+      }
+
+      const visibility = record.visibility || 'private'
+      const visResult = await setTikTokVisibility(cdp, visibility)
+      if (visibility !== 'public' && !visResult.ok) {
         return {
-          ok: false,
           status: 'failed',
-          reasonCode: 'profile-required',
-          studioUrl,
-          message: 'Account has no bound isolated browser profile.',
-        }
-      }
-
-      if (typeof driver?.openUrl === 'function') {
-        await driver.openUrl({ profileId, url: studioUrl, background: false })
-      }
-      const snapshot = typeof driver?.readPage === 'function' ? await driver.readPage({ profileId, url: studioUrl }) : null
-      const challenge = detectHumanAuthChallenge(snapshot || {})
-      if (challenge.detected) {
-        return {
-          ok: false,
-          status: 'needs_human_auth',
-          reasonCode: challenge.reasonCode,
-          studioUrl,
-          message: challenge.message,
+          reasonCode: 'visibility_guard_failed',
+          message: `Could not confirm TikTok visibility "${visibility}" (observed "${visResult.current}")`,
         }
       }
 
       return {
-        ok: true,
-        status: 'preflight',
-        studioUrl,
-        snapshot,
+        visibilitySet: visResult.current,
+        message: 'TikTok Studio draft uploaded and verified; ready for single-click confirmation.',
       }
     },
 
-    async injectDraft({ driver, account, profile, record }) {
-      const profileId = profile?.id || account?.profileId
-      if (typeof driver?.openUrl === 'function') {
-        await driver.openUrl({ profileId, url: studioUrl, background: false })
-      }
-      const snapshot = typeof driver?.readPage === 'function' ? await driver.readPage({ profileId, url: studioUrl }) : null
-      const challenge = detectHumanAuthChallenge(snapshot || {})
-      if (challenge.detected) {
-        return {
-          ok: false,
-          status: 'needs_human_auth',
-          reasonCode: challenge.reasonCode,
-          studioUrl,
-          message: challenge.message,
-        }
-      }
+    async submitCdp({ cdp, record, tracker }) {
+      await dismissOptionalModals(cdp)
 
-      if (typeof driver?.injectTikTokDraft === 'function') {
-        const res = await driver.injectTikTokDraft({
-          profileId,
-          studioUrl,
-          title: record.title,
-          caption: record.caption,
-          tags: record.tags,
-          media: record.media,
-        })
-        if (res?.needsHumanAuth) {
-          return {
-            ok: false,
-            status: 'needs_human_auth',
-            reasonCode: 'needs_human_auth',
-            studioUrl,
-            message: res.message || 'Detected human auth or CAPTCHA prompt during injection.',
-          }
-        }
-        if (res?.ok === false) {
+      const visibility = record.visibility || 'private'
+      if (visibility !== 'public') {
+        const targetRe = VISIBILITY_LABEL_RE[visibility] || VISIBILITY_LABEL_RE.private
+        const vis = await readTikTokVisibilityCombobox(cdp, { scroll: true })
+        if (!vis || !targetRe.test(vis.text)) {
           return {
             ok: false,
             status: 'failed',
-            reasonCode: res.reasonCode || 'inject-failed',
-            studioUrl,
-            message: res.message || 'TikTok Studio draft injection failed before confirmation.',
+            reasonCode: 'visibility_guard_failed',
+            message: `Refusing submit: expected non-public TikTok visibility "${visibility}", observed "${vis?.text || 'unknown'}"`,
           }
         }
+      }
+
+      // Wait until Post button is clickable and upload has settled
+      const postBtn = await waitUntil(async () => {
+        await dismissOptionalModals(cdp)
+        const results = await cdp.evalAllFrames(`(() => {
+          const bodyTxt = document.body ? String(document.body.innerText || '') : '';
+          if (/\\bUploading\\.\\.\\.|0B\\/\\d+/i.test(bodyTxt)) return null;
+          const btn = document.querySelector('button[data-e2e="post_video_button"]') ||
+            Array.from(document.querySelectorAll('button')).find((b) => /^(post|发布)$/i.test(String(b.innerText || '').trim()));
+          if (!btn) return null;
+          const r = btn.getBoundingClientRect();
+          if (r.width <= 1 || r.height <= 1) return null;
+          const disabled = Boolean(btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.getAttribute('data-loading') === 'true');
+          if (disabled) return null;
+          btn.scrollIntoView({ block: 'center', inline: 'center' });
+          const rect = btn.getBoundingClientRect();
+          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, text: String(btn.innerText || '').trim() };
+        })()`)
+        const hit = results.find((r) => r?.value)?.value || null
+        if (!hit) return null
+        await sleep(180)
+        const settled = await cdp.evalAllFrames(`(() => {
+          const btn = document.querySelector('button[data-e2e="post_video_button"]') ||
+            Array.from(document.querySelectorAll('button')).find((b) => /^(post|发布)$/i.test(String(b.innerText || '').trim()));
+          if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return null;
+          const rect = btn.getBoundingClientRect();
+          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, text: String(btn.innerText || '').trim() };
+        })()`)
+        return settled.find((r) => r?.value)?.value || hit
+      }, { timeoutMs: 40_000, intervalMs: 500 })
+
+      if (!postBtn) {
+        return {
+          ok: false,
+          status: 'failed',
+          reasonCode: 'post_button_unavailable',
+          message: 'TikTok Post button remained disabled or unavailable; inspect upload/copyright state.',
+        }
+      }
+
+      tracker.clickDispatched = true
+      await cdp.clickPoint(postBtn.x, postBtn.y)
+
+      // Handle secondary confirmation prompt if TikTok pops one (without clicking Cancel)
+      await sleep(1000)
+      await clickMatchingElement(cdp, {
+        selectors: ['[role="dialog"] button', '.TUXModal button'],
+        patternSource: '^(post now|continue to post|立即发布|继续发布)$',
+        excludeSource: 'cancel|取消',
+        requireEnabled: true,
+      })
+
+      const confirmed = await waitUntil(async () => {
+        const snap = await readCdpPageSnapshot(cdp)
+        const url = String(snap.url || '').toLowerCase()
+        const txt = String(snap.text || '')
+        if (detectHumanAuthChallenge(snap).detected) return { challenge: true }
+        if (url.includes('/tiktokstudio/content')) return { published: true, publishedUrl: snap.url }
+        if (/(being uploaded to tiktok|your video is being uploaded|manage your posts|视频已发布|发布成功)/i.test(txt)) {
+          return { published: true, publishedUrl: PLATFORM_MANAGE_URLS.tiktok }
+        }
+        return null
+      }, { timeoutMs: 30_000, intervalMs: 600 })
+
+      if (confirmed?.challenge) {
+        return {
+          ok: false,
+          status: 'uncertain',
+          reasonCode: 'post_submit_auth_challenge',
+          message: 'Verification gate appeared immediately after Post click; check TikTok Studio manually.',
+        }
+      }
+      if (confirmed?.published) {
         return {
           ok: true,
-          status: 'awaiting_confirm',
-          injected: true,
-          handoffMode: 'dom_injected',
-          studioUrl,
-          message: res?.message || 'TikTok Studio draft injected; awaiting single-click operator confirmation.',
+          status: 'published',
+          publishedUrl: confirmed.publishedUrl,
+          message: 'TikTok Studio post submitted and confirmed.',
         }
       }
-
-      return {
-        ok: true,
-        status: 'awaiting_confirm',
-        injected: false,
-        handoffMode: 'browser_assisted',
-        studioUrl,
-        message: 'Opened TikTok Creator Studio in the isolated browser profile for visual upload review before single-click confirmation.',
-      }
-    },
-
-    /**
-     * Single-click publish boundary: NEVER issues duplicate submit retries.
-     * Any post-click ambiguity or timeout resolves cleanly to `uncertain`.
-     */
-    async submitDraft({ driver, account, profile, record }) {
-      const profileId = profile?.id || account?.profileId
-      let snapshotBefore = null
-      try {
-        snapshotBefore = typeof driver?.readPage === 'function' ? await driver.readPage({ profileId, url: studioUrl }) : null
-      } catch (err) {
-        return {
-          ok: false,
-          status: 'failed',
-          reasonCode: 'read-page-failed',
-          studioUrl,
-          ambiguousAfterSubmit: false,
-          message: err instanceof Error ? err.message : String(err),
-        }
-      }
-      const challengeBefore = detectHumanAuthChallenge(snapshotBefore || {})
-      if (challengeBefore.detected) {
-        return {
-          ok: false,
-          status: 'needs_human_auth',
-          reasonCode: 'needs_human_auth',
-          studioUrl,
-          ambiguousAfterSubmit: false,
-          message: challengeBefore.message,
-        }
-      }
-
-      if (typeof driver?.submitTikTokPublish === 'function') {
-        try {
-          const res = await driver.submitTikTokPublish({
-            profileId,
-            studioUrl,
-            recordId: record.id,
-          })
-          // If click was already dispatched, any ambiguous or challenged follow-up MUST resolve to 'uncertain'
-          if (res?.clickDispatched === true && res?.confirmed !== true) {
-            return {
-              ok: false,
-              status: 'uncertain',
-              reasonCode: res.needsHumanAuth ? 'post_submit_auth_challenge' : (res.reasonCode || 'post_submit_ambiguous'),
-              studioUrl,
-              ambiguousAfterSubmit: true,
-              message: res.message || 'Publish click was already dispatched; inspect Creator Studio before resolving record status.',
-            }
-          }
-          if (res?.needsHumanAuth) {
-            return {
-              ok: false,
-              status: 'needs_human_auth',
-              reasonCode: 'needs_human_auth',
-              studioUrl,
-              ambiguousAfterSubmit: false,
-              message: res.message || 'Human verification triggered prior to publish submit.',
-            }
-          }
-          if (res?.confirmed === true) {
-            return {
-              ok: true,
-              status: 'published',
-              studioUrl,
-              publishedUrl: res.publishedUrl || studioUrl,
-              ambiguousAfterSubmit: false,
-              message: res.message || 'TikTok publish confirmed.',
-            }
-          }
-          if (res?.uncertain === true || res?.confirmed === false) {
-            return {
-              ok: false,
-              status: 'uncertain',
-              reasonCode: res.reasonCode || 'post_submit_ambiguous',
-              studioUrl,
-              ambiguousAfterSubmit: true,
-              message: res.message || 'Publish outcome was ambiguous; inspect Creator Studio before any manual resolution.',
-            }
-          }
-          return {
-            ok: false,
-            status: 'failed',
-            reasonCode: res?.reasonCode || 'submit-failed',
-            studioUrl,
-            ambiguousAfterSubmit: false,
-            message: res?.message || 'TikTok submit failed prior to dispatching publish click.',
-          }
-        } catch (err) {
-          const errText = err instanceof Error ? err.message : String(err)
-          const clicked = Boolean(err && typeof err === 'object' && ('clickDispatched' in err ? err.clickDispatched : 'ambiguousAfterSubmit' in err ? err.ambiguousAfterSubmit : false))
-          if (clicked) {
-            return {
-              ok: false,
-              status: 'uncertain',
-              reasonCode: 'post_submit_error',
-              studioUrl,
-              ambiguousAfterSubmit: true,
-              message: `Publish state became uncertain after single-click submit: ${errText}`,
-            }
-          }
-          return {
-            ok: false,
-            status: 'failed',
-            reasonCode: 'submit-failed',
-            studioUrl,
-            ambiguousAfterSubmit: false,
-            message: errText,
-          }
-        }
-      }
-
-      // Interactive DOM click bridge not active in standalone IPC mode: hand off honestly.
       return {
         ok: false,
         status: 'uncertain',
-        reasonCode: 'manual_studio_confirmation_required',
-        studioUrl,
-        ambiguousAfterSubmit: true,
-        message: 'Automatic final Post click is not active in headless IPC mode; verify post status inside TikTok Creator Studio window and resolve manually.',
+        reasonCode: 'post_submit_timeout',
+        message: 'TikTok Post click dispatched without redirect or upload banner confirmation within 30s.',
       }
     },
-  }
+  })
 }

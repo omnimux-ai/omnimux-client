@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { buildSync } from 'esbuild'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
-import { clampMotionParams } from './domain/model-eligibility.js'
+import { clampMotionParams, resolveEffectiveRoleConfig } from './domain/model-eligibility.js'
 import { zh, en } from './locales.js'
 import { STYLES } from './styles.js'
 
@@ -717,6 +717,290 @@ describe('omnimux-influencer client bundle & stage contract', () => {
         )
         assert.ok(selectedRule, `Missing >= (0,7,0) selected ${pseudo} rule for ${scope} .inf-opt-card`)
       }
+    }
+  })
+
+  it('drives dynamic reference image/video limits, picker accept attrs, recreate intersections, and non-destructive over-limit blocking from Hub contracts', async () => {
+    const richCatalog = {
+      defaults: { image: 'muse-image', video: 'seedance-2-5', text: 'gemini-3.8-flash', analysis: 'gemini-3.8-flash' },
+      image: [
+        {
+          id: 'muse-image',
+          label: 'Muse Image',
+          selectable: true,
+          visible: true,
+          executionStatus: 'ready',
+          inputCapability: { modalities: ['text', 'image'], referenceImages: { min: 0, max: 10 } },
+          operations: [
+            { id: 'text_to_image', inputs: [{ slot: 'prompt', type: 'text', role: 'prompt' }] },
+            {
+              id: 'image_to_image',
+              inputs: [
+                { slot: 'prompt', type: 'text', role: 'prompt' },
+                { slot: 'reference_image', type: 'image', role: 'reference', min: 0, max: 10, allowedMimes: ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/avif'], maxSizeMb: 40 },
+              ],
+            },
+          ],
+          channelGroups: [{ id: 'default', wireGroup: 'default', default: true, enabled: true }],
+        },
+        {
+          id: 'nano-banana-2-1',
+          label: 'Nano Banana 2.1',
+          selectable: true,
+          visible: true,
+          executionStatus: 'ready',
+          inputCapability: { modalities: ['text'] },
+          operations: [{ id: 'text_to_image', inputs: [{ slot: 'prompt', type: 'text', role: 'prompt' }] }],
+          channelGroups: [{ id: 'default', wireGroup: 'default', default: true, enabled: true }],
+        },
+      ],
+      video: [
+        {
+          id: 'seedance-2-5',
+          label: 'Seedance 2.5',
+          selectable: true,
+          visible: true,
+          executionStatus: 'ready',
+          inputCapability: { modalities: ['text', 'image', 'video'], referenceImages: { min: 1, max: 30 }, referenceVideos: { min: 0, max: 10 } },
+          operations: [
+            {
+              id: 'video_multi_ref',
+              inputs: [
+                { slot: 'prompt', type: 'text', role: 'prompt' },
+                { slot: 'reference_images', type: 'image', role: 'reference', min: 1, max: 30, allowedMimes: ['image/jpeg', 'image/png', 'image/webp', 'image/heic'], maxSizeMb: 30 },
+                { slot: 'reference_videos', type: 'video', role: 'reference', min: 0, max: 10, allowedMimes: ['video/mp4', 'video/quicktime'], maxSizeMb: 200, minDurationSec: 2, maxDurationSec: 30 },
+              ],
+            },
+          ],
+          channelGroups: [{ id: 'standard', wireGroup: 'standard', default: true, enabled: true }],
+        },
+        {
+          id: 'minimax-h3-video',
+          label: 'MiniMax H3 Video',
+          selectable: true,
+          visible: true,
+          executionStatus: 'ready',
+          inputCapability: { modalities: ['text', 'image'], referenceImages: { min: 0, max: 9 } },
+          operations: [
+            {
+              id: 'video_multi_ref',
+              inputs: [
+                { slot: 'prompt', type: 'text', role: 'prompt' },
+                { slot: 'reference_images', type: 'image', role: 'reference', min: 0, max: 9 },
+              ],
+            },
+          ],
+          channelGroups: [{ id: 'standard', wireGroup: 'standard', default: true, enabled: true }],
+        },
+      ],
+      text: [
+        {
+          id: 'gemini-3.8-flash',
+          label: 'Gemini 3.8 Flash',
+          selectable: true,
+          visible: true,
+          executionStatus: 'ready',
+          inputCapability: { modalities: ['text', 'image', 'video'] },
+          operations: [
+            {
+              id: 'chat',
+              inputs: [
+                { slot: 'prompt', type: 'text', role: 'prompt' },
+                { slot: 'image', type: 'image', role: 'reference', min: 0, max: 10, allowedMimes: ['image/png', 'image/jpeg', 'image/webp', 'image/heic'], maxSizeMb: 20 },
+                { slot: 'video', type: 'video', role: 'reference', min: 0, max: 1, allowedMimes: ['video/mp4', 'video/mov'], maxSizeMb: 50 },
+              ],
+            },
+          ],
+          channelGroups: [{ id: 'default', wireGroup: 'default', default: true, enabled: true }],
+        },
+      ],
+    }
+
+    const storedRoles = {
+      sheetImage: { model: 'nano-banana-2-1', group: 'default' },
+      motionVideo: { model: 'seedance-2-5', group: 'standard' },
+      recreateImage: { model: 'muse-image', group: 'default' },
+      motionPlanner: { model: 'gemini-3.8-flash', group: 'default' },
+      recreatePlanner: { model: 'gemini-3.8-flash', group: 'default' },
+    }
+    const buildModelCfg = () => resolveEffectiveRoleConfig(storedRoles, richCatalog)
+    const sample12Images = Array.from({ length: 12 }, (_, i) => `/omnimux/influencer/media/uploads/cast-${i + 1}.png`)
+
+    const prevFetch = globalThis.fetch
+    globalThis.fetch = async (url, init = {}) => {
+      if (String(url).endsWith('/overview')) {
+        const mc = buildModelCfg()
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            auth: { logged_in: true, authenticated: true },
+            taxonomy,
+            presets: { hero: [], items: [] },
+            motionExplore: { hero: [], presets: [], community: [] },
+            visualStyles: [],
+            localPresets: [],
+            tasks: [
+              {
+                task_id: 'task_12_refs',
+                kind: 'motion',
+                status: 'SUCCESS',
+                created_at: '2026-12-03 10:00:00',
+                model: 'seedance-2-5',
+                prompt: 'Dance in neon plaza',
+                outputUrl: 'http://localhost/seed25.mp4',
+                properties: {
+                  input: JSON.stringify({
+                    mode: 'motion',
+                    prompt: 'Dance in neon plaza',
+                    subject_image_urls: sample12Images,
+                    video_url: '/omnimux/influencer/media/uploads/ref-clip.mp4',
+                  }),
+                },
+              },
+            ],
+            references: {
+              uploaded: [
+                {
+                  id: 'ref-portrait.heic',
+                  source: 'uploaded',
+                  kind: 'image',
+                  mime: 'image/heic',
+                  sizeBytes: 2048,
+                  title: 'ref-portrait.heic',
+                  url: '/omnimux/influencer/media/uploads/ref-portrait.heic',
+                },
+              ],
+              generated: [],
+              library: [],
+            },
+            modelConfig: mc,
+            mediaContracts: mc.mediaContracts,
+          }),
+        }
+      }
+      if (String(url).endsWith('/model-config') && init.method === 'PUT') {
+        const body = JSON.parse(init.body)
+        Object.assign(storedRoles, body.roles || {})
+        return { ok: true, status: 200, json: async () => buildModelCfg() }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(h(InfluencerStage, { t: tZh, visible: true }))
+      })
+      await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+
+      // 1. In design mode with text-only nano-banana-2-1, upload button is disabled with unsupported label
+      const designUploadBtn = host.querySelector('.inf-upload-dashed')
+      assert.equal(designUploadBtn?.disabled, true)
+      assert.equal(designUploadBtn?.getAttribute('data-disabled'), 'true')
+      assert.match(designUploadBtn?.textContent || '', /当前模型不支持参考图/)
+
+      // 2. Switch sheetImage to muse-image via 模型配置 -> design upload enables + picker accept excludes image/avif & includes heic
+      const modelsTabBtn = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('模型配置'))
+      await act(async () => { modelsTabBtn.click() })
+      const sheetSelect = host.querySelector('select[aria-label="角色生图模型"], [aria-label="角色生图模型"]')
+      if (sheetSelect?.tagName === 'SELECT') {
+        await act(async () => {
+          sheetSelect.value = 'muse-image'
+          sheetSelect.dispatchEvent(new Event('change', { bubbles: true }))
+        })
+      } else {
+        storedRoles.sheetImage = { model: 'muse-image', group: 'default' }
+      }
+
+      // Trigger refresh via hub event or click if DropdownSelect isn't native <select>
+      await act(async () => {
+        root.render(h(InfluencerStage, { t: tZh, visible: false }))
+      })
+      await act(async () => {
+        root.render(h(InfluencerStage, { t: tZh, visible: true }))
+      })
+      await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+
+      const enabledDesignUpload = host.querySelector('.inf-upload-dashed')
+      assert.equal(enabledDesignUpload?.disabled, false)
+      await act(async () => { enabledDesignUpload.click() })
+      const imgPickerDialog = document.querySelector('[role="dialog"]')
+      const imgFileInput = imgPickerDialog?.querySelector('input[type="file"]')
+      const imgAccept = imgFileInput?.getAttribute('accept') || ''
+      assert.ok(imgAccept.includes('image/heic') && imgAccept.includes('.heic'), 'design image accept must reflect HEIC from muse-image')
+      assert.equal(imgAccept.includes('image/avif'), false, 'AVIF must be stripped via Hub probe intersection')
+
+      // Pick HEIC portrait and then switch back to nano-banana-2-1 -> retains portrait with non-destructive error & disabled generate
+      const heicCard = [...imgPickerDialog.querySelectorAll('.inf-opt-card')].find((b) => b.textContent?.includes('ref-portrait.heic'))
+      assert.ok(heicCard)
+      await act(async () => { heicCard.click() })
+      assert.ok(host.querySelector('.inf-ref-thumb'), 'portrait reference must be attached')
+
+      storedRoles.sheetImage = { model: 'nano-banana-2-1', group: 'default' }
+      await act(async () => { root.render(h(InfluencerStage, { t: tZh, visible: false })) })
+      await act(async () => { root.render(h(InfluencerStage, { t: tZh, visible: true })) })
+      await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+
+      assert.ok(host.querySelector('.inf-ref-thumb'), 'switching to text-only model must not silently drop attached portrait')
+      assert.match(host.querySelector('.inf-contract-error')?.textContent || '', /不支持参考图像/)
+      const genCharBtn = host.querySelector('.inf-gen-bar .inf-cta-primary')
+      assert.equal(genCharBtn?.disabled, true)
+
+      // 3. Switch to 动态视频 (Seedance 2.5): check dynamic video hint (2..30s, 200 MB, MP4 / MOV) & picker accept
+      const motionSurfaceBtn = [...host.querySelectorAll('.inf-seg-btn')].find((b) => b.textContent?.includes('动态视频'))
+      await act(async () => { motionSurfaceBtn.click() })
+      const vidSlotBox = host.querySelector('[data-slot="video"]')
+      assert.match(vidSlotBox?.textContent || '', /MP4 \/ MOV/)
+      assert.match(vidSlotBox?.textContent || '', /2 至 30 秒/)
+      assert.match(vidSlotBox?.textContent || '', /200 MB/)
+      assert.equal((host.textContent || '').includes('4 至 30 秒'), false)
+
+      await act(async () => { vidSlotBox.click() })
+      const vidDialog = document.querySelector('[role="dialog"]')
+      const vidAccept = vidDialog?.querySelector('input[type="file"]')?.getAttribute('accept') || ''
+      assert.equal(vidAccept.includes('video/mp4') && vidAccept.includes('video/quicktime'), true)
+      assert.equal(vidAccept.includes('video/webm'), false, 'seedance-2-5 only allows mp4/quicktime')
+      await act(async () => {
+        const closeBtn = [...vidDialog.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === '关闭' || b.textContent?.trim() === '关闭')
+        closeBtn?.click()
+      })
+
+      // Switch to 爆款复刻 -> shows intersected limit (10 from gemini-3.8-flash ∩ seedance-2-5 ∩ muse-image), NOT 4
+      const recreateSubTab = [...host.querySelectorAll('.inf-motion-tab-btn')].find((b) => b.textContent?.includes('爆款复刻'))
+      await act(async () => { recreateSubTab.click() })
+      assert.match(host.querySelector('[data-slot="image"]')?.textContent || '', /最多 10 张参考图片/)
+
+      // 4. Hydrate 12 images + 1 video from History Regenerate into motion mode (seedance-2-5 allows 30), then switch to MiniMax H3 (9 imgs, no video)
+      const histTab = [...host.querySelectorAll('.inf-tabs-bar [role="tab"]')].find((b) => b.textContent?.includes('历史记录'))
+      await act(async () => { histTab.click() })
+      const histCard = host.querySelector('.inf-media-card')
+      await act(async () => { histCard.click() })
+      const histDlg = document.querySelector('[role="dialog"]')
+      const regenBtn = [...histDlg.querySelectorAll('button')].find((b) => b.textContent?.includes('重新生成'))
+      await act(async () => { regenBtn.click() })
+
+      assert.equal(host.querySelectorAll('.inf-cast-tile').length, 12, 'seedance-2-5 must keep all 12 images')
+      assert.ok(host.querySelector('.inf-video-attached-box'))
+      assert.equal(host.querySelectorAll('.inf-cast-tile[data-exceeded="true"]').length, 0)
+
+      storedRoles.motionVideo = { model: 'minimax-h3-video', group: 'standard' }
+      await act(async () => { root.render(h(InfluencerStage, { t: tZh, visible: false })) })
+      await act(async () => { root.render(h(InfluencerStage, { t: tZh, visible: true })) })
+      await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+
+      assert.equal(host.querySelectorAll('.inf-cast-tile').length, 12, 'switching to stricter model must retain all 12 attached images non-destructively')
+      assert.equal(host.querySelectorAll('.inf-cast-tile[data-exceeded="true"]').length, 3, 'indices 9..11 must be flagged exceeded for max=9')
+      assert.equal(host.querySelector('.inf-video-attached-box')?.getAttribute('data-error'), 'true')
+      assert.match(host.querySelector('.inf-contract-error')?.textContent || '', /已挂载 12 张参考图/)
+      assert.equal(host.querySelector('.inf-gen-bar .inf-cta-primary')?.disabled, true)
+      assert.equal((host.textContent || '').includes('·'), false, 'zero middle dots across error and badge states')
+    } finally {
+      act(() => { root.unmount() })
+      globalThis.fetch = prevFetch
+      host.remove()
     }
   })
 })

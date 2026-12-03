@@ -20,7 +20,7 @@ export const INFLUENCER_TOOL_NAMES = Object.freeze([
 ])
 
 const INFLUENCER_SYSTEM_PROMPT = `This workspace includes OmniMux Character Studio (omnimux-influencer).
-Use influencer_* tools to inspect character taxonomy & Hub model eligibility, configure per-role models/channel groups, generate character sheets and 16:9 multi-view turnarounds, plan motion/replace/recreate prompts via Hub headlessSkill, render motion videos, save characters to Asset Library or local presets, and manage task history.
+Use influencer_* tools to inspect character taxonomy & Hub model eligibility, configure per-role models/channel groups, generate character sheets (auto-saved to Asset Library type: character) and 16:9 multi-view turnarounds (auto-attached to the character asset), plan motion/replace/recreate prompts via Hub headlessSkill, render motion videos, idempotently sync or save local presets, and manage task history.
 Deleting history tasks with influencer_delete_task requires confirm: true.`
 
 function objectParams(fields) {
@@ -130,7 +130,7 @@ export function apply(ctx, config = {}) {
 
     track(tools.register({
       name: 'influencer_generate_character',
-      description: 'Generate a character sheet (studio portrait + full body) via Hub imageGenerate.',
+      description: 'Generate a character sheet (studio portrait + full body) via Hub imageGenerate and automatically ingest it into Asset Library (type: character).',
       parameters: objectParams({
         tier: { type: 'string', enum: ['normal', 'freak', 'total', 'cats', 'dogs'] },
         selection: { type: 'object', description: 'Category -> option ID array selection map' },
@@ -143,7 +143,7 @@ export function apply(ctx, config = {}) {
 
     track(tools.register({
       name: 'influencer_generate_multiview',
-      description: 'Generate a 16:9 2x2 turnaround multi-view sheet derived from a completed character sheet task.',
+      description: 'Generate a 16:9 2x2 turnaround multi-view sheet derived from a completed character sheet task and automatically attach it to the character asset.',
       parameters: objectParams({
         parentTaskId: { type: 'string', required: true, description: 'Completed root character sheet task_id' },
       }),
@@ -192,6 +192,7 @@ export function apply(ctx, config = {}) {
       description: 'Generate motion transfer, object swap, or recreate video via Hub videoGenerate.',
       parameters: objectParams({
         mode: { type: 'string', enum: ['motion', 'replace', 'recreate'], required: true },
+        onlyText: { type: 'boolean' },
         characterUrls: { type: 'array', items: { type: 'string' } },
         videoUrl: { type: 'string' },
         prompt: { type: 'string' },
@@ -226,7 +227,7 @@ export function apply(ctx, config = {}) {
 
     track(tools.register({
       name: 'influencer_save_asset',
-      description: 'Save a generated character sheet/multi-view into Asset Library (type: character) or save/delete a local preset.',
+      description: 'Idempotently sync/save a generated character sheet/multi-view into Asset Library (type: character) or save/delete a local preset.',
       parameters: objectParams({
         target: { type: 'string', enum: ['asset_library', 'local_preset', 'delete_local_preset'], required: true },
         taskId: { type: 'string' },

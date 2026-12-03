@@ -1,5 +1,5 @@
 import { ClipDomainError } from '../errors.js'
-import { aspectRatioOf, finite, isReferenceId, items, mediaIsMissing, nativeClipsByTrack, projectMode, safeText, sourceProjection } from './nativeProjectFields.js'
+import { aspectRatioOf, finite, isRecord, isReferenceId, items, mediaIsMissing, nativeClipsByTrack, projectMode, safeText, sourceProjection } from './nativeProjectFields.js'
 
 export { diagnoseNativeProject, enrichDiagnosticsWithReconcile } from './nativeProjectDiagnostics.js'
 
@@ -63,9 +63,42 @@ function mediaView(item) {
   }
 }
 
+function transformView(transform) {
+  if (!isRecord(transform)) return undefined
+  const px = finite(transform.position?.x)
+  const py = finite(transform.position?.y)
+  const sx = finite(transform.scale?.x)
+  const sy = finite(transform.scale?.y)
+  const rotation = finite(transform.rotation)
+  const opacity = finite(transform.opacity)
+  const fitMode = ['contain', 'cover', 'stretch', 'none'].includes(transform.fitMode) ? transform.fitMode : undefined
+  const crop = isRecord(transform.crop)
+    && finite(transform.crop.x) !== undefined
+    && finite(transform.crop.y) !== undefined
+    && finite(transform.crop.width) !== undefined
+    && finite(transform.crop.height) !== undefined
+    ? {
+        x: transform.crop.x,
+        y: transform.crop.y,
+        width: transform.crop.width,
+        height: transform.crop.height,
+      }
+    : undefined
+  return {
+    ...(px !== undefined && py !== undefined ? { position: { x: px, y: py } } : {}),
+    ...(sx !== undefined && sy !== undefined ? { scale: { x: sx, y: sy } } : {}),
+    ...(rotation !== undefined ? { rotation } : {}),
+    ...(opacity !== undefined ? { opacity } : {}),
+    ...(fitMode ? { fitMode } : {}),
+    ...(crop ? { crop } : {}),
+  }
+}
+
 function clipView({ clip, kind }, track, trackIndex, media) {
   const source = media.get(clip.mediaId)
   const liveDucking = kind === 'media' ? liveDuckingView(clip.metadata?.liveDucking) : undefined
+  const speedKeyframeCount = kind === 'media' ? items(clip.speedKeyframes).length : 0
+  const transform = transformView(clip.transform)
   return {
     id: clip.id,
     name: safeText(clip.name ?? source?.name ?? clip.text, 160) || clip.id,
@@ -82,10 +115,12 @@ function clipView({ clip, kind }, track, trackIndex, media) {
       sourceInSec: finite(clip.inPoint),
       sourceOutSec: finite(clip.outPoint),
       speed: finite(clip.speed, 1),
+      ...(speedKeyframeCount > 0 ? { speedKeyframeCount, pitchCorrection: clip.pitchCorrection !== false } : {}),
       volume: finite(clip.volume, 1),
       ...(VALID_AUDIO_TYPES.has(clip.audioType) ? { audioType: clip.audioType } : {}),
       ...(liveDucking ? { liveDucking } : {}),
     } : {}),
+    ...(transform ? { transform } : {}),
     ...(kind === 'text' ? {
       text: safeText(clip.text, 4000),
       style: textStyleView(clip.style),

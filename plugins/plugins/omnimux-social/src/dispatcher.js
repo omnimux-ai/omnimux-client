@@ -20,7 +20,7 @@ function requireConfirm(confirm, actionLabel) {
  * and `ctx.tools` (`social_*` tools).
  */
 export function createSocialDispatcher(deps) {
-  const { driver, accountsStore, teamClient, configStore, riskController, publishOrchestrator, logger } = deps
+  const { driver, accountsStore, loginFlow, teamClient, configStore, riskController, publishOrchestrator, analyticsService, logger } = deps
 
   async function safeLoadDriverContext() {
     const [{ profiles }, { proxies }] = await Promise.all([
@@ -162,7 +162,7 @@ export function createSocialDispatcher(deps) {
         if (!acc.profileId) {
           throw new SocialError('invalid-input', '该账号尚未绑定独立指纹容器，请先绑定后再打开窗口')
         }
-        const launchRes = await driver.launchProfile({ id: acc.profileId, cdp: Boolean(params.cdp) })
+        const launchRes = await driver.launchProfile({ id: acc.profileId, cdp: params.cdp !== false })
         await accountsStore.update(acc.id, { lastUsedAt: new Date().toISOString() }, { caller: 'ui' }).catch((err) => {
           logger?.warn?.('omnimux-social: lastUsedAt update warning', { error: err?.message })
         })
@@ -187,6 +187,26 @@ export function createSocialDispatcher(deps) {
         const [enriched] = await enrichAccounts([updated])
         return { ok: true, probe, account: enriched }
       }
+      case 'start_login': {
+        if (!loginFlow) throw new SocialError('runtime-unavailable', 'Interactive login flow manager is not configured')
+        return loginFlow.startLogin(params, { caller })
+      }
+      case 'login_status': {
+        if (!loginFlow) throw new SocialError('runtime-unavailable', 'Interactive login flow manager is not configured')
+        if (params.sessionId) {
+          const session = loginFlow.getSession(params.sessionId)
+          if (session.account) {
+            const [enriched] = await enrichAccounts([session.account])
+            return { ok: true, session: { ...session, account: enriched } }
+          }
+          return { ok: true, session }
+        }
+        return { ok: true, sessions: loginFlow.listSessions() }
+      }
+      case 'cancel_login': {
+        if (!loginFlow) throw new SocialError('runtime-unavailable', 'Interactive login flow manager is not configured')
+        return loginFlow.cancelSession(params.sessionId)
+      }
       case 'archive': {
         const updated = await accountsStore.update(params.accountId || params.id, { status: 'archived' }, { caller })
         const [enriched] = await enrichAccounts([updated])
@@ -200,7 +220,14 @@ export function createSocialDispatcher(deps) {
       case 'delete': {
         const guard = requireConfirm(params.confirm, 'delete_account')
         if (guard) return guard
-        const removed = await accountsStore.remove(params.accountId || params.id)
+        const targetId = params.accountId || params.id
+        const removed = await accountsStore.remove(targetId)
+        await analyticsService?.deleteAccountData?.(targetId)?.catch?.((err) => {
+          logger?.warn?.('omnimux-social: analytics deleteAccountData warning', {
+            accountId: targetId,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        })
         return { ok: true, deleted: removed }
       }
       default:
@@ -234,6 +261,14 @@ export function createSocialDispatcher(deps) {
     switch (action) {
       case 'status':
         return getOverview()
+      case 'ensure_ready':
+        return typeof driver.ensureReady === 'function'
+          ? driver.ensureReady({
+              autoInstall: Boolean(params.autoInstall),
+              requireCore: params.requireCore !== false,
+              force: Boolean(params.force),
+            })
+          : driver.startSidecar()
       case 'start':
         return driver.startSidecar()
       case 'stop':
@@ -290,7 +325,7 @@ export function createSocialDispatcher(deps) {
       case 'batch_profiles':
         return driver.batchCreateProfiles(params)
       case 'launch_profile':
-        return driver.launchProfile({ id: params.profileId || params.id, cdp: Boolean(params.cdp) })
+        return driver.launchProfile({ id: params.profileId || params.id, cdp: params.cdp !== false })
       case 'stop_profile':
         return driver.stopProfile({ id: params.profileId || params.id })
       case 'clone':
@@ -490,6 +525,17 @@ export function createSocialDispatcher(deps) {
           recordId: params.recordId,
           taskId: params.taskId,
           confirm: params.confirm,
+          autoClose: params.autoClose,
+          headless: params.headless,
+          caller,
+        })
+        return { ok: true, record }
+      }
+      case 'publish_now': {
+        const guard = requireConfirm(params.confirm, 'publish_now')
+        if (guard) return guard
+        const record = await publishOrchestrator.publishNow({
+          ...params,
           caller,
         })
         return { ok: true, record }
@@ -615,6 +661,54 @@ export function createSocialDispatcher(deps) {
     }
   }
 
+  async function getAnalyticsDashboard(query = {}) {
+    if (!analyticsService) {
+      throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
+    }
+    const dashboard = await analyticsService.getDashboard(query)
+    return { ok: true, dashboard }
+  }
+
+  async function syncAnalytics(params = {}, opts = {}) {
+    if (!analyticsService) {
+      throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
+    }
+    const caller = opts.caller === 'ui' ? 'ui' : 'agent'
+    return analyticsService.syncAccounts({ ...params, caller })
+  }
+
+  async function listAnalyticsWorks(query = {}) {
+    if (!analyticsService) {
+      throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
+    }
+    const works = await analyticsService.listWorks(query)
+    return { ok: true, works }
+  }
+
+  async function listAnalyticsSnapshots(query = {}) {
+    if (!analyticsService) {
+      throw new SocialError('runtime-unavailable', 'AnalyticsService is not configured')
+    }
+    const snapshots = await analyticsService.listSnapshots(query)
+    return { ok: true, snapshots }
+  }
+
+  async function manageAnalytics(params = {}, opts = {}) {
+    const action = String(params.action || 'dashboard').trim()
+    switch (action) {
+      case 'dashboard':
+        return getAnalyticsDashboard(params)
+      case 'sync':
+        return syncAnalytics(params, opts)
+      case 'works':
+        return listAnalyticsWorks(params)
+      case 'snapshots':
+        return listAnalyticsSnapshots(params)
+      default:
+        throw new SocialError('invalid-input', `Unknown analytics action "${action}"`)
+    }
+  }
+
   return {
     getOverview,
     listAccounts,
@@ -628,6 +722,11 @@ export function createSocialDispatcher(deps) {
     managePublish,
     getRiskOverview,
     manageRisk,
+    getAnalyticsDashboard,
+    syncAnalytics,
+    listAnalyticsWorks,
+    listAnalyticsSnapshots,
+    manageAnalytics,
     configStore,
   }
 }

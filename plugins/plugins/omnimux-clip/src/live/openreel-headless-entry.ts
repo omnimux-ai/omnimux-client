@@ -5,7 +5,7 @@ import { reconcileMulticamAudio } from '../client/openreel/core/multicam/fixed-a
 import type { MediaItem, Project } from '../client/openreel/core/types/project'
 import { sourceProjection } from '../timeline/nativeProjectFields.js'
 import { assertSafeFields, boolean, fields, invalid, referenceId, text, type Fields } from '../client/live/native-input'
-import { editText, setClipEffect, setKeyframes, setTextAnimation } from '../client/live/native-overlays'
+import { editText, setClipEffect, setKeyframes, setTextAnimation, setTransform } from '../client/live/native-overlays'
 import {
   cutTranscriptRanges,
   importSubtitles,
@@ -34,6 +34,7 @@ import {
   removeTransition,
   requireClearConfirmation,
   setSpeed,
+  setSpeedRamp,
   setTrackState,
   setVolume,
   splitClip,
@@ -57,12 +58,14 @@ const edits = {
   cut_silences: cutSilences,
   set_volume: setVolume,
   set_speed: setSpeed,
+  set_speed_ramp: setSpeedRamp,
   add_text: editText,
   set_text: editText,
   set_subtitle_style: editText,
   add_transition: addTransition,
   remove_transition: removeTransition,
   set_clip_effect: setClipEffect,
+  set_transform: setTransform,
   add_graphic_instance: addGraphicInstance,
   update_graphic_params: updateGraphicParams,
   remove_graphic_instance: removeGraphicInstance,
@@ -194,3 +197,6 @@ export async function executeHeadlessNativeEdit(
     durationSec: calculateProjectDuration(draft.project),
   }
 }
+
+export { SpeedEngine } from '../client/openreel/core/video/speed-engine'
+export { syncSpeedEngineForProject } from '../client/live/speed-sync'

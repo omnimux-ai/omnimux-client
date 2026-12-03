@@ -7,8 +7,10 @@ import { ClipDomainError } from './errors.js'
 import {
   assertInsideClipRoot,
   assertProjectId,
+  assertSha256,
   ensureClipDirs,
   exportMp4Path,
+  mediaNotePath,
   projectJsonPath,
   resolveClipPaths,
   resolveDshHome,
@@ -22,6 +24,8 @@ describe('resolveClipPaths', () => {
     assert.equal(paths.projectsDir, join(paths.dir, 'projects'))
     assert.equal(paths.exportsDir, join(paths.dir, 'exports'))
     assert.equal(paths.snapshotsDir, join(paths.dir, 'snapshots'))
+    assert.equal(paths.notesDir, join(paths.dir, 'notes'))
+    assert.equal(paths.indexDir, join(paths.dir, 'index'))
     assert.equal(paths.tmpDir, join(paths.dir, 'tmp'))
   })
 
@@ -43,6 +47,8 @@ describe('ensureClipDirs', () => {
       assert.equal(existsSync(paths.projectsDir), true)
       assert.equal(existsSync(paths.exportsDir), true)
       assert.equal(existsSync(paths.snapshotsDir), true)
+      assert.equal(existsSync(paths.notesDir), true)
+      assert.equal(existsSync(paths.indexDir), true)
       assert.equal(existsSync(paths.tmpDir), true)
     } finally {
       rmSync(root, { recursive: true, force: true })
@@ -61,6 +67,17 @@ describe('path safety', () => {
       () => assertProjectId(''),
       (error) => error instanceof ClipDomainError && error.code === 'invalid-id',
     )
+  })
+
+  it('validates sha256 note paths and rejects traversal', () => {
+    const digest = 'a'.repeat(64)
+    assert.equal(assertSha256(`  ${'A'.repeat(64)} `), digest)
+    assert.throws(
+      () => assertSha256('../etc/passwd'),
+      (error) => error instanceof ClipDomainError && error.code === 'invalid-id',
+    )
+    const paths = resolveClipPaths({ env: { DSH_HOME: '/tmp/dsh-home-x' } })
+    assert.equal(mediaNotePath(paths, digest), join(paths.notesDir, 'aa', `${digest}.json`))
   })
 
   it('refuses writes that escape the clip root', () => {

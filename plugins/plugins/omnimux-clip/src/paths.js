@@ -27,12 +27,14 @@ export function resolveClipPaths(opts = {}) {
     snapshotsDir: join(dir, 'snapshots'),
     blobsDir: join(dir, 'blobs'),
     motionDir: join(dir, 'motion'),
+    notesDir: join(dir, 'notes'),
+    indexDir: join(dir, 'index'),
     tmpDir: join(dir, 'tmp'),
   }
 }
 
 /**
- * Ensure `{projects,exports,snapshots,blobs,motion,tmp}/` exist. Safe to call on every
+ * Ensure `{projects,exports,snapshots,blobs,motion,notes,index,tmp}/` exist. Safe to call on every
  * plugin apply — mkdir is recursive and idempotent.
  * @param {ReturnType<typeof resolveClipPaths>} paths
  * @param {{ mkdirSync?: typeof mkdirSync }} [fs]
@@ -44,6 +46,8 @@ export function ensureClipDirs(paths, fs = { mkdirSync }) {
   fs.mkdirSync(paths.snapshotsDir, { recursive: true, mode: 0o700 })
   if (paths.blobsDir) fs.mkdirSync(paths.blobsDir, { recursive: true, mode: 0o700 })
   if (paths.motionDir) fs.mkdirSync(paths.motionDir, { recursive: true, mode: 0o700 })
+  if (paths.notesDir) fs.mkdirSync(paths.notesDir, { recursive: true, mode: 0o700 })
+  if (paths.indexDir) fs.mkdirSync(paths.indexDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(paths.tmpDir, { recursive: true, mode: 0o700 })
   return paths
 }
@@ -146,4 +150,38 @@ export function motionClipDir(paths, id) {
 export function motionLedgerPath(paths, id) {
   const dir = motionClipDir(paths, id)
   return assertInsideClipRoot(dir, join(dir, 'meta.json'))
+}
+
+/**
+ * Validate a lowercase 64-char SHA-256 content digest.
+ * @param {string} digest
+ */
+export function assertSha256(digest) {
+  const normalized = typeof digest === 'string' ? digest.trim().toLowerCase() : ''
+  if (!/^[0-9a-f]{64}$/.test(normalized)) {
+    throw ClipDomainError.invalidId('invalid sha256 digest')
+  }
+  return normalized
+}
+
+/**
+ * Resolve the SHA-256 keyed visual note file path inside `paths.notesDir`.
+ * @param {ReturnType<typeof resolveClipPaths>} paths
+ * @param {string} digest
+ */
+export function mediaNotePath(paths, digest) {
+  const clean = assertSha256(digest)
+  const base = paths.notesDir ?? join(paths.dir, 'notes')
+  return assertInsideClipRoot(base, join(base, clean.slice(0, 2), `${clean}.json`))
+}
+
+/**
+ * Resolve the SHA-256 keyed local media index file path inside `paths.indexDir`.
+ * @param {ReturnType<typeof resolveClipPaths>} paths
+ * @param {string} digest
+ */
+export function mediaIndexPath(paths, digest) {
+  const clean = assertSha256(digest)
+  const base = paths.indexDir ?? join(paths.dir, 'index')
+  return assertInsideClipRoot(base, join(base, clean.slice(0, 2), `${clean}.json`))
 }

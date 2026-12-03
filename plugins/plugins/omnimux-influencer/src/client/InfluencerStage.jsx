@@ -20,6 +20,12 @@ import {
   ReferencePickerModal,
 } from './components/Dialogs.jsx'
 import { parseTaskMeta } from './domain/history-helpers.js'
+import {
+  formatContractErrorMessage,
+  resolveSurfaceMediaContracts,
+  validateMediaAsset,
+  validateMediaSelection,
+} from './domain/media-contract.js'
 import { IconAlert, IconClose } from './icons.jsx'
 
 const EMPTY_TAXONOMY = { tier_group: { options: [] }, categories: [], prompt_map: {} }
@@ -74,6 +80,7 @@ export function InfluencerStage({ t, store, visible = true }) {
   const [styleModalOpen, setStyleModalOpen] = useState(false)
   const [deleteTargetId, setDeleteTargetId] = useState('')
   const [fullscreenMedia, setFullscreenMedia] = useState(null)
+  const [uploadedMetaMap, setUploadedMetaMap] = useState({})
   const [toast, setToast] = useState(null)
   const toastTimerRef = useRef(null)
 
@@ -114,9 +121,37 @@ export function InfluencerStage({ t, store, visible = true }) {
   const handleTierTrimmed = useCallback((count) => {
     notify(formatT(t, '{{n}} picks not visible in this tier were removed', { n: count }), false)
   }, [notify, t])
+  const mediaContracts = useMemo(
+    () => overview?.modelConfig?.mediaContracts || overview?.mediaContracts || resolveSurfaceMediaContracts(overview?.modelConfig?.roles),
+    [overview],
+  )
+  const assetMetaByUrl = useMemo(() => {
+    const map = { ...uploadedMetaMap }
+    for (const group of [overview?.references?.uploaded, overview?.references?.library]) {
+      for (const ref of group || []) {
+        if (ref?.url && (ref.mime || ref.sizeBytes != null)) {
+          map[ref.url] = { mime: ref.mime || '', sizeBytes: ref.sizeBytes ?? undefined }
+        }
+      }
+    }
+    return map
+  }, [overview?.references?.uploaded, overview?.references?.library, uploadedMetaMap])
+
   const builder = useBuilder({ taxonomy, onTierTrimmed: handleTierTrimmed })
+  const designImageContract = mediaContracts.design?.image
+  const designMediaValidation = useMemo(
+    () => validateMediaSelection(
+      { images: builder.referenceImage ? [builder.referenceImage] : [], metaByUrl: assetMetaByUrl },
+      mediaContracts.design,
+    ),
+    [builder.referenceImage, assetMetaByUrl, mediaContracts.design],
+  )
+
   const motion = useMotion({
     motionRole: overview?.modelConfig?.roles?.motionVideo,
+    roles: overview?.modelConfig?.roles,
+    mediaContracts,
+    assetMetaByUrl,
     visualStyles: overview?.visualStyles || [],
     motionPresets: overview?.motionExplore?.presets || [],
   })
@@ -127,6 +162,9 @@ export function InfluencerStage({ t, store, visible = true }) {
     if (!events || typeof events.subscribe !== 'function') return undefined
     const unsubs = [
       events.subscribe('influencer:task-updated', () => {
+        loadOverview()
+      }),
+      events.subscribe('omnimux:assets:changed', () => {
         loadOverview()
       }),
       events.subscribe('influencer:recreate-progress', (payload) => {
@@ -150,6 +188,7 @@ export function InfluencerStage({ t, store, visible = true }) {
   const tasks = useMemo(() => overview?.tasks || [], [overview])
 
   const handleGenerateCharacter = async () => {
+    if (!designMediaValidation.valid) return
     setBusySheet(true)
     try {
       const res = await api.generateCharacter({
@@ -160,6 +199,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       })
       builder.markSubmitted()
       setOverview((prev) => (prev ? { ...prev, tasks: [res.task, ...(prev.tasks || []).filter((x) => x.task_id !== res.task.task_id)] } : prev))
+      void loadOverview()
       setRightTab('history')
       setMobilePane('main')
     } catch (err) {
@@ -174,6 +214,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       const res = await api.generateMultiView({ parentTaskId })
       setOverview((prev) => (prev ? { ...prev, tasks: [res.task, ...(prev.tasks || []).filter((x) => x.task_id !== res.task.task_id)] } : prev))
       setMvTarget((prev) => (prev ? { ...prev, child: res.task } : prev))
+      void loadOverview()
     } catch (err) {
       notify(err?.message || t('Could not submit the multi-view task. Please try again.'), true)
     }
@@ -202,6 +243,7 @@ export function InfluencerStage({ t, store, visible = true }) {
   }
 
   const handlePlanRecreate = async () => {
+    if (!motion.mediaValidation.valid) return
     setBusyPlan(true)
     setRecreateStage('analyzing')
     const ctrl = new AbortController()
@@ -247,10 +289,12 @@ export function InfluencerStage({ t, store, visible = true }) {
   }
 
   const handleGenerateMotion = async () => {
+    if (!motion.mediaValidation.valid) return
     setBusyMotion(true)
     try {
       const res = await api.generateMotion({
         mode: motion.mode,
+        onlyText: motion.mode === 'recreate' ? Boolean(motion.draft.onlyText) : false,
         characterUrls: motion.draft.characterUrls,
         videoUrl: motion.mode === 'recreate' ? '' : motion.draft.videoUrl,
         prompt: motion.draft.prompt,
@@ -261,6 +305,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         sound: motion.effectiveParams.sound,
       })
       setOverview((prev) => (prev ? { ...prev, tasks: [res.task, ...(prev.tasks || []).filter((x) => x.task_id !== res.task.task_id)] } : prev))
+      void loadOverview()
       setRightTab('history')
       setMobilePane('main')
     } catch (err) {
@@ -292,7 +337,9 @@ export function InfluencerStage({ t, store, visible = true }) {
     setBusyModelSave(true)
     try {
       const updated = await api.updateModelConfig({ roles: { [role]: { model: modelId, group: groupId } } })
-      setOverview((prev) => (prev ? { ...prev, modelConfig: updated } : prev))
+      setOverview((prev) => (prev
+        ? { ...prev, modelConfig: updated, ...(updated.mediaContracts ? { mediaContracts: updated.mediaContracts } : {}) }
+        : prev))
     } catch (err) {
       notify(err?.message || t('Request failed'), true)
     } finally {
@@ -304,7 +351,9 @@ export function InfluencerStage({ t, store, visible = true }) {
     setBusyModelSave(true)
     try {
       const updated = await api.resetModelConfig(roles)
-      setOverview((prev) => (prev ? { ...prev, modelConfig: updated } : prev))
+      setOverview((prev) => (prev
+        ? { ...prev, modelConfig: updated, ...(updated.mediaContracts ? { mediaContracts: updated.mediaContracts } : {}) }
+        : prev))
     } catch (err) {
       notify(err?.message || t('Request failed'), true)
     } finally {
@@ -312,18 +361,57 @@ export function InfluencerStage({ t, store, visible = true }) {
     }
   }
 
-  const handlePickResult = (url) => {
+  const activePickerContext = useMemo(() => {
+    if (!pickerState) return null
+    if (pickerState.target === 'builderRef') {
+      return {
+        target: 'design',
+        onlyText: false,
+        slotContract: designImageContract,
+      }
+    }
+    return {
+      target: motion.mode,
+      onlyText: motion.mode === 'recreate' ? Boolean(motion.draft.onlyText) : false,
+      slotContract: pickerState.kind === 'video' ? motion.surfaceContract?.video : motion.surfaceContract?.image,
+    }
+  }, [pickerState, designImageContract, motion.mode, motion.draft.onlyText, motion.surfaceContract])
+
+  const handlePickResult = (url, itemMeta = null) => {
     if (!pickerState || !url) return
+    if (itemMeta && (itemMeta.mime || itemMeta.sizeBytes != null || itemMeta.size != null)) {
+      setUploadedMetaMap((prev) => ({
+        ...prev,
+        [url]: {
+          mime: itemMeta.mime || '',
+          sizeBytes: itemMeta.sizeBytes ?? itemMeta.size ?? undefined,
+        },
+      }))
+    }
     if (pickerState.target === 'builderRef') builder.setReferenceImage(url)
-    else if (pickerState.target === 'motionChar') motion.addCharacterUrl(url)
-    else if (pickerState.target === 'motionVideo') motion.updateCurrent({ videoUrl: url })
+    else if (pickerState.target === 'motionChar') {
+      const res = motion.addCharacterUrl(url)
+      if (res?.added === false && res.code) notify(formatContractErrorMessage(t, res), true)
+    } else if (pickerState.target === 'motionVideo') motion.updateCurrent({ videoUrl: url })
+  }
+
+  const handleUseInMotion = (url) => {
+    const res = motion.addCharacterUrl(url)
+    setSurface('motion')
+    setMobilePane('sidebar')
+    if (res?.added === false && res.code) {
+      notify(formatContractErrorMessage(t, res), true)
+    }
   }
 
   const handleNativeFilePick = async (kind) => {
     try {
-      const res = await api.pickFile(kind)
+      const res = await api.pickFile(kind, activePickerContext ? {
+        target: activePickerContext.target,
+        onlyText: activePickerContext.onlyText,
+      } : {})
       if (!res?.cancelled && res?.item?.url) {
-        handlePickResult(res.item.url)
+        handlePickResult(res.item.url, res.item)
         setPickerState(null)
         loadOverview()
       }
@@ -334,10 +422,30 @@ export function InfluencerStage({ t, store, visible = true }) {
 
   const handleDirectUpload = async (file, kind) => {
     try {
+      if (activePickerContext?.slotContract) {
+        const preCheck = validateMediaAsset(
+          { mime: file.type, name: file.name, sizeBytes: file.size },
+          activePickerContext.slotContract,
+          { kind, viaBrowserUpload: true },
+        )
+        if (!preCheck.valid) {
+          notify(formatContractErrorMessage(t, preCheck), true)
+          return
+        }
+      }
       const dataUrlOrBase64 = await readFileAsDataUrl(file)
-      const res = await api.uploadFile({ dataUrlOrBase64, mimeType: file.type, filename: file.name, kind })
+      const res = await api.uploadFile({
+        dataUrlOrBase64,
+        mimeType: file.type,
+        filename: file.name,
+        kind,
+        ...(activePickerContext ? {
+          target: activePickerContext.target,
+          onlyText: activePickerContext.onlyText,
+        } : {}),
+      })
       if (res?.item?.url) {
-        handlePickResult(res.item.url)
+        handlePickResult(res.item.url, res.item)
         setPickerState(null)
         loadOverview()
       }
@@ -349,6 +457,7 @@ export function InfluencerStage({ t, store, visible = true }) {
   const handleSaveToAssetLibrary = async (task) => {
     try {
       await api.saveToAssetLibrary({ taskId: task.task_id })
+      void loadOverview()
       notify(t('Saved to asset library'), false)
     } catch (err) {
       notify(err?.message || t('Request failed'), true)
@@ -469,6 +578,8 @@ export function InfluencerStage({ t, store, visible = true }) {
               builder={builder}
               taxonomy={taxonomy}
               busy={busySheet || loading}
+              designImageContract={designImageContract}
+              designMediaValidation={designMediaValidation}
               onPickReference={() => setPickerState({ kind: 'image', target: 'builderRef' })}
               onGenerate={handleGenerateCharacter}
             />
@@ -520,11 +631,7 @@ export function InfluencerStage({ t, store, visible = true }) {
                 onOpenPreview={(task, child) => setPreviewTarget({ task, child })}
                 onOpenMultiView={(task, child) => setMvTarget({ parent: task, child })}
                 onGenerateMultiView={handleGenerateMultiView}
-                onUseInMotion={(url) => {
-                  motion.addCharacterUrl(url)
-                  setSurface('motion')
-                  setMobilePane('sidebar')
-                }}
+                onUseInMotion={handleUseInMotion}
                 onDeleteTask={(id) => setDeleteTargetId(id)}
                 onRetryTask={handleRetryTask}
               />
@@ -590,6 +697,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         t={t}
         open={Boolean(pickerState)}
         kind={pickerState?.kind || 'image'}
+        slotContract={activePickerContext?.slotContract}
         references={overview?.references}
         onClose={() => setPickerState(null)}
         onPickUrl={handlePickResult}
@@ -604,11 +712,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         multiViewChild={previewTarget?.child}
         onClose={() => setPreviewTarget(null)}
         onGenerateMultiView={handleGenerateMultiView}
-        onUseInMotion={(url) => {
-          motion.addCharacterUrl(url)
-          setSurface('motion')
-          setMobilePane('sidebar')
-        }}
+        onUseInMotion={handleUseInMotion}
         onRegenerate={handleRegenerateVideo}
         onSaveToAssetLibrary={handleSaveToAssetLibrary}
         onSaveLocalPreset={handleSaveLocalPreset}
@@ -664,11 +768,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         busy={busySheet}
         onClose={() => setMvTarget(null)}
         onGenerate={handleGenerateMultiView}
-        onUseInMotion={(url) => {
-          motion.addCharacterUrl(url)
-          setSurface('motion')
-          setMobilePane('sidebar')
-        }}
+        onUseInMotion={handleUseInMotion}
         onSaveToAssetLibrary={handleSaveToAssetLibrary}
       />
 

@@ -72,13 +72,6 @@ export const STAGE_CONFIG = Object.freeze({
     tabId: 'omnimux-workflow:library',
     title: '工作流库',
   },
-  analytics: {
-    plugin: 'omnimux-analytics',
-    entrySelector: '[data-omnimux-analytics-entry]',
-    contentSelector: '.omnimux-analytics-stage-body, .omnimux-analytics-root',
-    tabId: 'omnimux-analytics:stage',
-    title: '数据分析',
-  },
 });
 
 export function selectStages(stageArg = 'all') {

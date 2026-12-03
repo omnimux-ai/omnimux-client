@@ -6,8 +6,13 @@ import { readCanvasBinding, resolveWorkflowBinding, sameBinding } from './live/c
 import { createHeadlessEditRunner } from './live/headlessEdit.js'
 import { MAX_SNAPSHOT_FRAMES, persistSnapshot } from './live/snapshot.js'
 import { authorizeClipEditOperations } from './media/authorizeToolMedia.js'
+import { generateMediaContactSheet } from './media/contactSheet.js'
+import { validateLoudnessOptions } from './media/loudness.js'
+import { createMediaIndexStore, indexMediaFile, searchProjectMedia, validateMediaIndexOptions } from './media/mediaIndex.js'
+import { compactNoteProjection, createMediaNotesStore } from './media/mediaNotes.js'
+import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
 import { reconcileProjectMedia } from './media/reconcile.js'
-import { assertProjectId } from './paths.js'
+import { assertProjectId, assertSha256 } from './paths.js'
 import { createNativeProject } from './store/nativeProject.js'
 import { AUDIO_TYPES, CAPTION_ANIMATION_STYLES, EASING_TYPES, TEXT_ANIMATION_PRESETS } from '../lib/openreel-templates.js'
 import { listClipTemplates } from './templates/catalog.js'
@@ -118,6 +123,17 @@ const mediaSourceFields = {
   workspaceId: string(131),
   motionClipId: string(128),
 }
+const mediaShotEntry = objectParams({
+  fromSec: required(seconds),
+  toSec: required(seconds),
+  label: required(string(240)),
+  quality: choices('good', 'ok', 'avoid'),
+})
+const clipMediaSelectorFields = {
+  projectId: string(128),
+  mediaId: string(256),
+  ...mediaSourceFields,
+}
 const transformFields = { opacity: { ...seconds, maximum: 1 }, position: point, scale: oneOf(positive, point), rotation: { type: 'number' } }
 const paramEntry = objectParams({
   id: required(string(80)),
@@ -129,6 +145,7 @@ const controlEntry = objectParams({
 })
 const KEYFRAME_PROPS = ['position.x', 'position.y', 'scale.x', 'scale.y', 'rotation', 'opacity']
 const KEYFRAME_EASINGS = EASING_TYPES.filter((easing) => easing !== 'bezier')
+const SPEED_RAMP_EASINGS = KEYFRAME_EASINGS.filter((easing) => !easing.includes('Back') && !easing.includes('Elastic'))
 const TEXT_ANIM_PRESETS = TEXT_ANIMATION_PRESETS.map((preset) => preset.id)
 const EDIT_FIELDS = {
   add_track: { trackType: required(choices(...TRACK_TYPES)), name: string(256), trackId: string(256), position: integer },
@@ -146,6 +163,16 @@ const EDIT_FIELDS = {
   cut_silences: { trackId: string(256), minSilenceSec: seconds, silences: arrayOf(objectParams(range), 250) },
   set_volume: { clipId, volume: { ...seconds, maximum: 2 }, muted: boolean },
   set_speed: { clipId, speed: required(positive) },
+  set_speed_ramp: {
+    clipId,
+    clear: boolean,
+    pitchCorrection: boolean,
+    keyframes: arrayOf(objectParams({
+      timeSec: required(seconds),
+      speed: required({ type: 'number', minimum: 0.1, maximum: 20 }),
+      easing: choices(...SPEED_RAMP_EASINGS),
+    }), 20, 0),
+  },
   add_text: { clipId: string(256), trackId: string(256), kind: choices('subtitle', 'title'), ...textFields, content: required(textFields.content) },
   set_text: { clipId, ...textFields },
   set_subtitle_style: { clipId, ...textFields, ...captionExtendedStyleFields, style: objectParams(captionStyleFields) },
@@ -153,6 +180,41 @@ const EDIT_FIELDS = {
   remove_transition: { transitionId: string(256), clipId: string(256), edge: choices('in', 'out') },
   set_clip_effect: { clipId, ...transformFields, transform: objectParams(transformFields), filterId: string(100), strength: { ...seconds, maximum: 1 },
     filterIntensity: { ...seconds, maximum: 100 } },
+  set_transform: {
+    clipId,
+    x: { type: 'number' },
+    y: { type: 'number' },
+    position: point,
+    scale: oneOf(positive, point),
+    scaleX: positive,
+    scaleY: positive,
+    anchor: point,
+    anchorX: { type: 'number', minimum: 0, maximum: 1 },
+    anchorY: { type: 'number', minimum: 0, maximum: 1 },
+    rotation: { type: 'number' },
+    opacity: { ...seconds, maximum: 1 },
+    fitMode: choices('contain', 'cover', 'stretch', 'none'),
+    crop: objectParams({
+      x: required({ type: 'number', minimum: 0, maximum: 1 }),
+      y: required({ type: 'number', minimum: 0, maximum: 1 }),
+      width: required({ type: 'number', exclusiveMinimum: 0, maximum: 1 }),
+      height: required({ type: 'number', exclusiveMinimum: 0, maximum: 1 }),
+    }),
+    clearCrop: boolean,
+    reset: boolean,
+    keyframeMode: choices('merge', 'replace'),
+    keyframes: arrayOf(objectParams({
+      timeSec: required(seconds),
+      x: { type: 'number' },
+      y: { type: 'number' },
+      scale: positive,
+      scaleX: positive,
+      scaleY: positive,
+      rotation: { type: 'number' },
+      opacity: { ...seconds, maximum: 1 },
+      easing: choices(...KEYFRAME_EASINGS),
+    }), 32, 1),
+  },
   add_graphic_instance: {
     templateId: string(128), libraryAssetId: string(256), fileId: string(256),
     instanceId: string(128), name: string(120), trackId: string(256),
@@ -327,8 +389,30 @@ function sessionOf(exec) {
 }
 
 const TRACK_FIELDS = 'id index name type locked syncLock hidden muted solo soloSafe clipCount'
-const CLIP_FIELDS = 'id name trackId trackIndex trackType kind startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed volume audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
+const CLIP_FIELDS = 'id name trackId trackIndex trackType kind startSec endSec durationSec mediaId mediaType sourceInSec sourceOutSec speed speedKeyframeCount pitchCorrection volume audioType text graphicInstanceId keyframeCount textAnimationPreset hasEffects hasColorGrading'
 const STYLE_FIELDS = 'fontFamily fontSize fontWeight color backgroundColor strokeColor strokeWidth textAlign position highlightColor upcomingColor shadowColor shadowBlur boxPaddingX boxPaddingY boxRadius safeMargin'
+
+function readTransformProjection(raw) {
+  if (!isRecord(raw)) return undefined
+  const out = {}
+  if (isRecord(raw.position) && Number.isFinite(raw.position.x) && Number.isFinite(raw.position.y)) {
+    out.position = { x: raw.position.x, y: raw.position.y }
+  }
+  if (isRecord(raw.scale) && Number.isFinite(raw.scale.x) && Number.isFinite(raw.scale.y)) {
+    out.scale = { x: raw.scale.x, y: raw.scale.y }
+  }
+  if (Number.isFinite(raw.rotation)) out.rotation = raw.rotation
+  if (Number.isFinite(raw.opacity)) out.opacity = raw.opacity
+  if (['contain', 'cover', 'stretch', 'none'].includes(raw.fitMode)) out.fitMode = raw.fitMode
+  if (isRecord(raw.crop)
+    && Number.isFinite(raw.crop.x)
+    && Number.isFinite(raw.crop.y)
+    && Number.isFinite(raw.crop.width)
+    && Number.isFinite(raw.crop.height)) {
+    out.crop = { x: raw.crop.x, y: raw.crop.y, width: raw.crop.width, height: raw.crop.height }
+  }
+  return out
+}
 
 function readItems(rows, keys, withStyle = false) {
   if (!Array.isArray(rows) || !rows.every(isRecord)) {
@@ -336,6 +420,7 @@ function readItems(rows, keys, withStyle = false) {
   }
   return rows.map((row) => ({
     ...readFields(row, keys),
+    ...(withStyle && isRecord(row.transform) ? { transform: readTransformProjection(row.transform) } : {}),
     ...(withStyle && row.style ? { style: readFields(row.style, STYLE_FIELDS) } : {}),
     ...(withStyle && isRecord(row.liveDucking) && typeof row.liveDucking.enabled === 'boolean'
       ? { liveDucking: readFields(row.liveDucking, 'enabled amountDb attackMs releaseMs holdMs') }
@@ -481,9 +566,14 @@ export function createClipTools({
   recipeBatch,
   motionService,
   mediaTransfers,
+  mediaNotes,
+  mediaIndex,
+  mediaFfmpeg,
   getAttachments,
 }) {
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
+  const notesStore = mediaNotes ?? createMediaNotesStore({ paths: store.paths })
+  const indexStore = mediaIndex ?? createMediaIndexStore({ paths: store.paths })
   let fallbackRecipeBatch
   const getRecipeBatch = () => recipeBatch ?? (fallbackRecipeBatch ??= createRecipeBatchService({
     paths: store.paths,
@@ -509,8 +599,8 @@ export function createClipTools({
           try {
             const attachment = await attachments.saveImage({ data: await readFile(frame.path), mediaType: 'image/png', name: basename(frame.path) })
             frames.push(attachment ? { ...frame, attachment } : frame)
-          } catch {
-            // Keep the verified file link when an attachment cannot be stored.
+          } catch (error) {
+            console.warn('[omnimux-clip] Snapshot attachment skipped:', error?.message ?? error)
             frames.push(frame)
           }
         }
@@ -519,6 +609,29 @@ export function createClipTools({
       snapshotsWithAttachments.set(value, attached)
     }
     return snapshotsWithAttachments.get(value)
+  }
+
+  const sheetAttachments = new WeakMap()
+  function withContactSheetAttachment(value) {
+    if (!sheetAttachments.has(value)) {
+      const attachments = getAttachments?.()
+      if (!attachments?.saveImage || !value?.contactSheet?.path) return value
+      const attached = (async () => {
+        try {
+          const attachment = await attachments.saveImage({
+            data: await readFile(value.contactSheet.path),
+            mediaType: 'image/jpeg',
+            name: basename(value.contactSheet.path),
+          })
+          return attachment ? { ...value, attachment } : value
+        } catch (error) {
+          console.warn('[omnimux-clip] Contact sheet attachment skipped:', error?.message ?? error)
+          return value
+        }
+      })()
+      sheetAttachments.set(value, attached)
+    }
+    return sheetAttachments.get(value)
   }
 
   function live(operation, timeoutMs, args, exec, options = {}) {
@@ -647,6 +760,136 @@ export function createClipTools({
         limit: { ...integer, minimum: 1, maximum: 100 },
         wait: boolean,
       }, (args) => runRecipeBatch(getRecipeBatch(), args)),
+    tool('clip_look_media', 'Generate a timestamped JPEG contact sheet (or resized image preview) to inspect unplaced or project footage before placing on the timeline, plus any cached visual note for that file.', 120_000,
+      {
+        ...clipMediaSelectorFields,
+        fromSec: seconds,
+        toSec: seconds,
+        count: { type: 'integer', minimum: 1, maximum: 12 },
+        columns: { type: 'integer', minimum: 1, maximum: 4 },
+        tileWidth: { type: 'integer', minimum: 160, maximum: 640 },
+        timestamps: boolean,
+      }, async (args, exec) => {
+        if (args.fromSec !== undefined && args.toSec !== undefined && args.toSec <= args.fromSec) {
+          throw ClipDomainError.invalidJson('toSec must be greater than fromSec.')
+        }
+        const session = sessionOf(exec)
+        const sessionId = session?.id
+        const cwd = session?.header?.cwd
+        const resolved = await resolveAuthorizedMediaFile(args, {
+          store,
+          paths: store.paths,
+          sessionId,
+          cwd,
+          getMediaResolver,
+          getWorkflowClip,
+          getAssetLibrary,
+          getMotionService,
+          signal: exec?.signal,
+        })
+        try {
+          const sheet = await generateMediaContactSheet({
+            paths: store.paths,
+            filePath: resolved.filePath,
+            sha256: resolved.sha256,
+            mimeType: resolved.mimeType,
+            displayName: resolved.displayName,
+            fromSec: args.fromSec,
+            toSec: args.toSec,
+            count: args.count,
+            columns: args.columns,
+            tileWidth: args.tileWidth,
+            timestamps: args.timestamps !== false,
+            signal: exec?.signal,
+            bin: mediaFfmpeg?.bin,
+            runChild: mediaFfmpeg?.runChild,
+          })
+          const note = await notesStore.get(resolved.sha256)
+          const visualNote = compactNoteProjection(note)
+          return withContactSheetAttachment({
+            ...sheet,
+            ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
+            ...(resolved.mediaId ? { mediaId: resolved.mediaId } : {}),
+            ...(visualNote ? { visualNote } : {}),
+          })
+        } finally {
+          await resolved.cleanup()
+        }
+      }, {
+        schema: jsonOut.schema,
+        render: (_args, value) => {
+          const sheet = value.contactSheet ?? {}
+          const head = `${value.displayName || 'media'} | ${value.mediaKind} | ${sheet.width ?? 0}x${sheet.height ?? 0} JPEG (${sheet.frameCount ?? 0} frames, ${sheet.columns ?? 1}x${sheet.rows ?? 1})`
+          const framesLine = Array.isArray(value.frames) && value.frames.length
+            ? value.frames.map((frame) => `#${frame.index} ${frame.timeSec}s`).join(', ')
+            : ''
+          const noteLine = value.visualNote?.summary ? `Visual note: ${value.visualNote.summary}` : ''
+          const linkLine = sheet.path ? `[Contact sheet JPEG](<${sheet.path}>)` : ''
+          const summary = [head, framesLine, noteLine, linkLine].filter(Boolean).join('\n')
+          return [{ type: 'text', text: summary }, ...(value.attachment ? [{ type: 'image', attachment: value.attachment }] : [])]
+        },
+      }),
+    tool('clip_note_media', 'Store, retrieve, list, or delete concise Agent visual notes for media keyed strictly by SHA-256 content digest.', 30_000,
+      {
+        action: choices('set', 'get', 'list', 'delete'),
+        sha256: string(64),
+        ...clipMediaSelectorFields,
+        summary: string(2000),
+        tags: arrayOf(string(40), 20, 0),
+        shots: arrayOf(mediaShotEntry, 50, 0),
+        displayName: string(160),
+        query: string(160),
+        tag: string(40),
+        limit: { type: 'integer', minimum: 1, maximum: 200 },
+      }, async (args, exec) => {
+        const hasSelector = ['projectId', 'mediaId', 'path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId']
+          .some((key) => args[key] !== undefined)
+        const action = args.action ?? (args.summary !== undefined ? 'set'
+          : (args.query !== undefined || args.tag !== undefined || (args.limit !== undefined && !args.sha256 && !hasSelector)) ? 'list' : 'get')
+        if (action === 'list') {
+          if (args.sha256 !== undefined || hasSelector || args.summary !== undefined || args.tags !== undefined || args.shots !== undefined) {
+            throw ClipDomainError.invalidJson('list action only supports query, tag, and limit.')
+          }
+          return notesStore.list({ query: args.query, tag: args.tag, limit: args.limit })
+        }
+        if (args.query !== undefined || args.tag !== undefined || args.limit !== undefined) {
+          throw ClipDomainError.invalidJson('query, tag, and limit are only supported in list action.')
+        }
+        if (args.sha256 !== undefined && hasSelector) {
+          throw ClipDomainError.invalidJson('Specify either sha256 or a media selector, not both.')
+        }
+        let sha256 = args.sha256 !== undefined ? assertSha256(args.sha256) : undefined
+        let displayName = args.displayName
+        if (!sha256) {
+          const session = sessionOf(exec)
+          const resolved = await resolveAuthorizedMediaDigest(args, {
+            store,
+            sessionId: session?.id,
+            cwd: session?.header?.cwd,
+            getMediaResolver,
+            getWorkflowClip,
+            getAssetLibrary,
+            getMotionService,
+            signal: exec?.signal,
+          })
+          sha256 = resolved.sha256
+          displayName = displayName ?? resolved.displayName
+        }
+        if (action === 'delete') return notesStore.delete(sha256)
+        if (action === 'get') {
+          const note = await notesStore.get(sha256)
+          return note ? { found: true, note } : { found: false, sha256 }
+        }
+        return {
+          saved: true,
+          note: await notesStore.set(sha256, {
+            summary: args.summary,
+            tags: args.tags,
+            shots: args.shots,
+            ...(displayName !== undefined ? { displayName } : {}),
+          }),
+        }
+      }),
     tool('clip_motion_clip', 'Render, list, inspect, or delete a versioned L2 sandboxed HTML/GSAP/Three.js code-motion clip saved in clip-vault for import_media or relink_media via motionClipId.', 150_000,
       {
         action: choices('render', 'list', 'get', 'delete'),
@@ -671,10 +914,11 @@ export function createClipTools({
         validateOnly: boolean,
         limit: { ...integer, minimum: 1, maximum: 100 },
       }, (args, exec) => runMotionClipAction(getMotionService(), args, { sessionId: sessionOf(exec)?.id, signal: exec?.signal })),
-    tool('clip_analyze', 'Analyze project subtitles/transcript (sentences, pauses, filler words, search matches) or live editor audio (BPM beats or energetic highlights). Transcript mode works on live or saved projects; beats and highlights require an open editor with audio.', 60_000,
+    tool('clip_analyze', 'Analyze project subtitles/transcript (sentences, pauses, filler words, search matches), live editor audio (BPM beats or energetic highlights), local SHA-256 media index (scene cuts, exposure, motion, pass-1 audio loudness; mode: "media_index"), or cross-modal project search across transcripts, visual notes, and indexed media (mode: "search").', 90_000,
       {
+        ...mediaSourceFields,
         ...targetArgs,
-        mode: required(choices('transcript', 'beats', 'highlights')),
+        mode: required(choices('transcript', 'beats', 'highlights', 'media_index', 'search')),
         captionTrackId: string(256),
         minPauseSec: { type: 'number', minimum: 0.05, maximum: 60 },
         keepPauseSec: { type: 'number', minimum: 0, maximum: 60 },
@@ -691,7 +935,86 @@ export function createClipTools({
         targetClipCount: { type: 'integer', minimum: 1, maximum: 20 },
         minClipDurationSec: { type: 'number', minimum: 1, maximum: 120 },
         maxClipDurationSec: { type: 'number', minimum: 1, maximum: 300 },
+        sceneThreshold: { type: 'number', minimum: 0.05, maximum: 0.95 },
+        maxSceneCuts: { type: 'integer', minimum: 1, maximum: 500 },
+        force: boolean,
       }, async (args, exec) => {
+        const mediaIndexOnlyKeys = ['path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId', 'sceneThreshold', 'maxSceneCuts', 'force']
+        if (args.mode === 'media_index') {
+          for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'query', 'clipId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId']) {
+            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in media_index analysis mode.`)
+          }
+          validateMediaIndexOptions({
+            sceneThreshold: args.sceneThreshold,
+            maxSceneCuts: args.maxSceneCuts,
+            force: args.force,
+          })
+          const session = sessionOf(exec)
+          const resolved = await resolveAuthorizedMediaFile(args, {
+            store,
+            paths: store.paths,
+            sessionId: session?.id,
+            cwd: session?.header?.cwd,
+            getMediaResolver,
+            getWorkflowClip,
+            getAssetLibrary,
+            getMotionService,
+            signal: exec?.signal,
+          })
+          try {
+            const indexed = await indexMediaFile({
+              paths: store.paths,
+              indexStore,
+              filePath: resolved.filePath,
+              sha256: resolved.sha256,
+              mimeType: resolved.mimeType,
+              displayName: resolved.displayName,
+              sceneThreshold: args.sceneThreshold,
+              maxSceneCuts: args.maxSceneCuts,
+              force: args.force,
+              signal: exec?.signal,
+              bin: mediaFfmpeg?.bin,
+              runChild: mediaFfmpeg?.runChild,
+            })
+            const note = await notesStore.get(resolved.sha256)
+            const visualNote = compactNoteProjection(note)
+            return {
+              mode: 'media_index',
+              ...indexed,
+              ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
+              ...(resolved.mediaId ? { mediaId: resolved.mediaId } : {}),
+              ...(visualNote ? { visualNote } : {}),
+            }
+          } finally {
+            await resolved.cleanup()
+          }
+        }
+        for (const key of mediaIndexOnlyKeys) {
+          if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is only supported in media_index analysis mode.`)
+        }
+        if (args.mode === 'search') {
+          for (const key of ['captionTrackId', 'minPauseSec', 'keepPauseSec', 'fillerPhrases', 'clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec', 'windowInstanceId', 'nodeId']) {
+            if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in search analysis mode.`)
+          }
+          if (!args.projectId) throw ClipDomainError.invalidJson('projectId is required in search analysis mode.')
+          if (args.query === undefined || !String(args.query).trim()) {
+            throw ClipDomainError.invalidJson('query is required in search analysis mode.')
+          }
+          if (args.limit !== undefined && (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 100)) {
+            throw ClipDomainError.invalidJson('limit must be an integer between 1 and 100 in search mode.')
+          }
+          const loaded = store.load(assertProjectId(args.projectId))
+          return {
+            mode: 'search',
+            ...await searchProjectMedia({
+              project: loaded.project,
+              query: args.query,
+              limit: args.limit,
+              notesStore,
+              indexStore,
+            }),
+          }
+        }
         if (args.mode === 'transcript') {
           for (const key of ['clipId', 'mediaId', 'minBpm', 'maxBpm', 'sensitivity', 'subdivision', 'snapToDownbeats', 'limit', 'targetClipCount', 'minClipDurationSec', 'maxClipDurationSec']) {
             if (args[key] !== undefined) throw ClipDomainError.invalidJson(`${key} is not supported in transcript analysis mode.`)
@@ -752,8 +1075,16 @@ export function createClipTools({
           throw ClipDomainError.invalidJson('toSec must be at least fromSec.')
         }
         targetFor(args)
-        const result = await live('clip_get', 10_000, { ...args, view: args.view ?? 'summary' }, exec, { savedFallback: true, validateResult: validateRead })
-        return result ?? JSON.parse(JSON.stringify(nativeProjectView(store.load(assertProjectId(args.projectId)), args)))
+        const liveResult = await live('clip_get', 10_000, { ...args, view: args.view ?? 'summary' }, exec, { savedFallback: true, validateResult: validateRead })
+        const envelope = liveResult ? null : store.load(assertProjectId(args.projectId))
+        const snapshot = liveResult ?? JSON.parse(JSON.stringify(nativeProjectView(envelope, args)))
+        if (snapshot?.view === 'full' && Array.isArray(snapshot.media) && snapshot.media.length > 0) {
+          return {
+            ...snapshot,
+            media: await notesStore.enrichMediaList(snapshot.media, envelope?.project?.mediaLibrary?.items),
+          }
+        }
+        return snapshot
       }, {
         ...jsonOut,
         schema: {
@@ -848,19 +1179,40 @@ export function createClipTools({
         )
         return enrichDiagnosticsWithReconcile(base, reconciled)
       }),
-    tool('clip_export', 'Render and save an MP4 for the visible Clip project. Set confirm only when the user explicitly asks for an export. Pass autoOpen=true with projectId to open the project before exporting (defaults to false). Returns the saved file and actual canvas commit status.', 300_000,
-      { ...targetArgs, ...revisionArgs, confirm: required(boolean), resolution: choices('720p', '1080p', '4k'), fps: positive,
-        autoOpen: { ...boolean, description: 'When true and projectId is provided, open the project in the visible editor before starting the export. Defaults to false.' } }, (args, exec) => {
+    tool('clip_export', 'Render and save an MP4 for the visible Clip project. Set confirm only when the user explicitly asks for an export. Optional loudnessTargetLufs (-36 to -5 LUFS, e.g. -14) and truePeakLimitDbtp (-9 to 0, default -1.5) apply two-pass FFmpeg EBU R128 loudness normalization on the Host after encode. Pass autoOpen=true with projectId to open the project before exporting (defaults to false). Returns the saved file and actual canvas commit status.', 300_000,
+      {
+        ...targetArgs,
+        ...revisionArgs,
+        confirm: required(boolean),
+        resolution: choices('720p', '1080p', '4k'),
+        fps: positive,
+        loudnessTargetLufs: { type: 'number', minimum: -36, maximum: -5, description: 'Optional target integrated loudness in LUFS (-36 to -5, e.g. -14). Enables Host two-pass FFmpeg loudnorm after encode.' },
+        truePeakLimitDbtp: { type: 'number', minimum: -9, maximum: 0, description: 'Optional true-peak ceiling in dBTP (-9 to 0; defaults to -1.5 when loudnessTargetLufs is set).' },
+        autoOpen: { ...boolean, description: 'When true and projectId is provided, open the project in the visible editor before starting the export. Defaults to false.' },
+      }, (args, exec) => {
         if (args.confirm !== true) throw new ClipDomainError('CONFIRMATION_REQUIRED', 'Clip export requires an explicit request from the user.')
         if (!exportJobs) throw ClipDomainError.exportEncodeFailed('The Clip export service is unavailable.')
-        const { autoOpen, ...rest } = args
+        const loudness = validateLoudnessOptions({
+          loudnessTargetLufs: args.loudnessTargetLufs,
+          truePeakLimitDbtp: args.truePeakLimitDbtp,
+        })
+        const { autoOpen, loudnessTargetLufs: _lufs, truePeakLimitDbtp: _peak, ...rest } = args
         const runLiveExport = (target) => live('clip_export', 295_000, target, exec, { checkRevision: true,
           prepare: ({ requestId, projectId, baseRevision, binding, revisionEpoch, editorInstanceId, draftWriterId }) =>
-            exportJobs.begin({ requestId, projectId, projectRevision: baseRevision, binding, revisionEpoch, editorInstanceId, draftWriterId }),
+            exportJobs.begin({
+              requestId,
+              projectId,
+              projectRevision: baseRevision,
+              binding,
+              revisionEpoch,
+              editorInstanceId,
+              draftWriterId,
+              ...(loudness ? { loudnessTargetLufs: loudness.targetLufs, truePeakLimitDbtp: loudness.truePeakLimitDbtp } : {}),
+            }),
           observe: ({ exportJobId }) => exportResult(exportJobs, exportJobId),
         })
         if (autoOpen !== true) return runLiveExport(rest)
-        return maybeAutoOpen(args, exec).then(runLiveExport)
+        return maybeAutoOpen({ ...rest, autoOpen: true }, exec).then(runLiveExport)
       }),
   ]
 }
@@ -889,6 +1241,6 @@ export function registerClipTools(ctx, tools) {
 }
 
 export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live or saved clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. All tool times are seconds.
-Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
-Use clip_edit for the requested changes (including import_media, relink_media, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project, it routes exclusively to the live editor. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true.
+Use clip_look_media to inspect unplaced or project video/image assets via timestamped JPEG contact sheets before editing, and clip_note_media to cache concise SHA-256 visual notes (auto-surfaced in clip_get and invalidated if bytes change). Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects), run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"), build cached SHA-256 scene/signal/loudness indexes for media assets (mode: "media_index"), or search across project transcripts, visual notes, and indexed media (mode: "search"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
+Use clip_edit for the requested changes (including import_media, relink_media, set_speed_ramp, set_transform, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project, it routes exclusively to the live editor. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true (optionally passing loudnessTargetLufs such as -14 and truePeakLimitDbtp such as -1.5 for two-pass FFmpeg loudness normalization).
 On REVISION_CONFLICT, read the current revision and reconsider the edit. For outcome-unknown, recheck the same request ID. Follow skills/clip-craft/SKILL.md for editing decisions and skills/clip-recreate/SKILL.md for reference recreation workflows.`

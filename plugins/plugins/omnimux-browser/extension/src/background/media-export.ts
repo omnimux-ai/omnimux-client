@@ -169,13 +169,17 @@ async function postJson(
   endpoint: string,
   payload: Record<string, unknown>,
   timeoutMs: number,
+  bridgeToken?: string,
 ): Promise<Response | 'timeout' | null> {
   try {
+    const headers: Record<string, string> = { 'content-type': 'application/json' }
+    const token = typeof bridgeToken === 'string' ? bridgeToken.trim() : ''
+    if (token !== '') headers['X-OmniMux-Bridge-Token'] = token
     return await fetchImpl(endpoint, {
       method: 'POST',
       // Same rule as discoverHostBase: never attach the 127.0.0.1 cookie jar.
       credentials: 'omit',
-      headers: { 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(timeoutMs),
     })
@@ -192,6 +196,7 @@ export async function requestMediaExport(args: {
   base: string
   url: string
   kind: ExportKind
+  bridgeToken?: string
   fetchImpl?: typeof fetch
   timeoutMs?: number
 }): Promise<ExportOutcome> {
@@ -199,7 +204,7 @@ export async function requestMediaExport(args: {
   const response = await postJson(fetchImpl, `${args.base}${FETCH_MEDIA_PATH}`, {
     url: args.url,
     kind: args.kind,
-  }, args.timeoutMs ?? SHORTCUT_TIMEOUT_MS)
+  }, args.timeoutMs ?? SHORTCUT_TIMEOUT_MS, args.bridgeToken)
   if (response === 'timeout') return { ok: false, code: 'timeout' }
   if (response === null) return { ok: false, code: 'unreachable' }
   const body = await readJson(response)
@@ -219,6 +224,7 @@ export async function requestMediaExport(args: {
 export async function requestInspirationSave(args: {
   base: string
   url: string
+  bridgeToken?: string
   fetchImpl?: typeof fetch
   timeoutMs?: number
 }): Promise<ExportOutcome> {
@@ -229,6 +235,7 @@ export async function requestInspirationSave(args: {
     // Saving is not analysing: the host runs its breakdown unless told not to.
     { url: args.url, auto_analyze: false },
     args.timeoutMs ?? SHORTCUT_TIMEOUT_MS,
+    args.bridgeToken,
   )
   if (response === 'timeout') return { ok: false, code: 'timeout' }
   if (response === null) return { ok: false, code: 'unreachable' }

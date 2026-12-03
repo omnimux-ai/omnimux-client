@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { createCloudSaveFlight } from './cloud-save-flight.js'
+import { CLOUD_SOURCE_PREFIX, createCloudSaveFlight, extractSavedCloudIds } from './cloud-save-flight.js'
 
 /**
  * 保存飞行的行为契约：按 asset id 单飞（C1）、不同 id 互不阻塞（C2）、
@@ -62,5 +62,35 @@ describe('createCloudSaveFlight', () => {
     assert.equal(flight.savedIds.size, 0)
     assert.equal(flight.savingIds.size, 0)
     assert.equal(flight.admit('a'), 'accept')
+  })
+})
+
+describe('extractSavedCloudIds & syncSaved', () => {
+  it('extracts cloud ids strictly from cloud-prefixed source records', () => {
+    const ids = extractSavedCloudIds([
+      { id: '1', source: `${CLOUD_SOURCE_PREFIX}scene-nature-aaa` },
+      { id: '2', source: 'cloud:' },
+      { id: '3', source: 'manual' },
+      { id: '4', source: '' },
+      null,
+    ])
+    assert.deepEqual([...ids], ['scene-nature-aaa'])
+  })
+
+  it('hydrates persisted saves, removes deleted local records, and skips in-flight ids', () => {
+    const flight = createCloudSaveFlight()
+    assert.equal(flight.syncSaved(new Set()), false)
+
+    assert.equal(flight.admit('pending-1'), 'accept')
+    assert.equal(flight.syncSaved(new Set(['saved-1', 'pending-1'])), true)
+    assert.deepEqual([...flight.savedIds], ['saved-1'])
+    assert.equal(flight.admit('saved-1'), 'saved')
+    assert.equal(flight.admit('pending-1'), 'in-flight')
+    assert.equal(flight.syncSaved(new Set(['saved-1'])), false)
+
+    // Deleting the local record unlocks collecting that cloud row again.
+    assert.equal(flight.syncSaved(new Set()), true)
+    assert.equal(flight.savedIds.has('saved-1'), false)
+    assert.equal(flight.admit('saved-1'), 'accept')
   })
 })

@@ -455,7 +455,8 @@ describe('Cloud card hover cluster holds the two product actions', () => {
     const cluster = viewJsx.slice(start, end)
     assert.equal((cluster.match(/<IconButton/g) ?? []).length, 2)
     assert.ok(cluster.indexOf('omnimux-assets-cloud-save') < cluster.indexOf('omnimux-assets-cloud-chat'))
-    assert.match(cluster, /<IconDownloadOutline16 size=\{16\} \/>/)
+    assert.match(cluster, /<StarIcon size=\{16\} filled=\{saved\} \/>/)
+    assert.match(cluster, /aria-pressed=\{saved \? 'true' : 'false'\}/)
     assert.match(cluster, /<ChatIcon size=\{16\} \/>/)
     // 上限声明：簇内恰好两个控件，且不写死任何可见中文（文案一律经 t() 解析）。
     assert.equal((cluster.match(/<IconButton/g) ?? []).length, 2)
@@ -466,7 +467,7 @@ describe('Cloud card hover cluster holds the two product actions', () => {
     // 正向：保存控件确实在卡片上，并且读的是注入进来的读面。
     assert.match(viewJsx, /omnimux-assets-cloud-action omnimux-assets-cloud-save/)
     assert.match(viewJsx, /const handleSave/)
-    assert.match(viewJsx, /<IconDownloadOutline16 size=\{16\} \/>/)
+    assert.match(viewJsx, /<StarIcon size=\{16\} filled=\{saved\} \/>/)
     assert.match(viewJsx, /savedIds/)
     assert.match(viewJsx, /savingIds/)
     assert.match(ASSETS_CSS, /\.omnimux-assets-cloud-card \.omnimux-assets-cloud-action/)
@@ -493,10 +494,10 @@ describe('Cloud card hover cluster holds the two product actions', () => {
     assert.equal(en['cloud.action.save'], undefined)
     assert.equal(en['cloud.action.saved'], undefined)
     assert.equal(en['cloud.save.saved'], undefined)
-    assert.equal(zh['card.saveToLocal'], '保存到本地')
-    assert.equal(en['card.saveToLocal'], 'Save to Library')
-    assert.equal(zh['card.savedToLocal'], '已保存')
-    assert.equal(en['card.savedToLocal'], 'Saved to Library')
+    assert.equal(zh['card.saveToLocal'], '收藏到本地')
+    assert.equal(en['card.saveToLocal'], 'Save to Local')
+    assert.equal(zh['card.savedToLocal'], '已收藏')
+    assert.equal(en['card.savedToLocal'], 'Saved')
     assert.equal(typeof zh['error.saveFailed'], 'string')
     assert.equal(typeof en['error.saveFailed'], 'string')
   })
@@ -504,14 +505,17 @@ describe('Cloud card hover cluster holds the two product actions', () => {
   it('points the shared save notice at a cloud-scoped key', () => {
     // The cards and the preview modal save through one controller, so the notice
     // must not be worded as a modal-only action.
-    assert.match(saveJs, /setNotice\(t\('cloud\.save\.notice'\)\.replace\('\{name\}'/)
+    assert.match(saveJs, /t\('cloud\.save\.notice'\)/)
+    assert.match(saveJs, /formatSavedNoticeText/)
     assert.match(saveJs, /import \{ saveCloudAssetToLocal \} from '\.\/cloud-save\.js'/)
-    assert.ok(zh['cloud.save.notice'].includes('{name}'))
-    assert.ok(en['cloud.save.notice'].includes('{name}'))
-    assert.equal(zh['modal.saveToLocal'], '保存到本地')
+    assert.ok(zh['cloud.save.notice'].includes('{name}') && zh['cloud.save.notice'].includes('{category}'))
+    assert.ok(en['cloud.save.notice'].includes('{name}') && en['cloud.save.notice'].includes('{category}'))
+    assert.equal(zh['cloud.save.view'], '查看')
+    assert.equal(en['cloud.save.view'], 'View')
+    assert.equal(zh['modal.saveToLocal'], '收藏到本地')
     // 失败文案只有一个出口：宿主 message 与错误码都不许进 DOM。
-    assert.match(saveJs, /setNotice\(t\('error\.saveFailed'\)\)/)
-    assert.doesNotMatch(saveJs, /setNotice\(String\(result\.error\)\)/)
+    assert.match(saveJs, /setToast\(\{ id: nextToastId\(\), kind: 'error', text: t\('error\.saveFailed'\), asset: null \}\)/)
+    assert.doesNotMatch(saveJs, /text:\s*String\(result\.error\)/)
     assert.doesNotMatch(saveJs, /errText\(caught\)/)
   })
 
@@ -581,8 +585,10 @@ describe('Cloud card opens the preview', () => {
 
   it('swaps the glyph and the label when the row is saved', () => {
     assert.match(viewJsx, /saved \? t\('card\.savedToLocal'\) : t\('card\.saveToLocal'\)/)
-    assert.match(viewJsx, /saved \? <CheckIcon size=\{16\} \/> : <IconDownloadOutline16 size=\{16\} \/>/)
-    assert.match(viewJsx, /import \{ Button, EmptyState, IconButton, IconDownloadOutline16 \} from 'dsh-ui-kit'/)
+    assert.match(viewJsx, /<StarIcon size=\{16\} filled=\{saved\} \/>/)
+    assert.match(viewJsx, /aria-pressed=\{saved \? 'true' : 'false'\}/)
+    assert.match(viewJsx, /import \{ Button, EmptyState, IconButton \} from 'dsh-ui-kit'/)
+    assert.match(viewJsx, /StarIcon,[\s\S]*from '\.\/icons\.jsx'/)
   })
 
   it('keeps the corner cluster bounded to the two product actions', () => {

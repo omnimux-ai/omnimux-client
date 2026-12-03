@@ -1,6 +1,12 @@
 import { isClipRevision, isClipToken } from '../../errors.js'
 import { CANVAS_TAB, STUDIO_TAB, assertProjectId } from './editor-session.js'
 import { LiveClipError, liveError, requestClip } from './persistence.js'
+import {
+  PRESENCE_OPERATIONS,
+  agentPresenceStore,
+  extractPresenceFromCommand,
+  extractPresenceFromResult,
+} from '../presence/agentPresenceStore.js'
 
 const HEARTBEAT_MS = 2000
 const RECEIPT_AGE_MS = 10 * 60_000
@@ -11,7 +17,7 @@ const TOKEN = /^[A-Za-z0-9_:-]{1,180}$/
 const bindingMatches = (left, right) => left?.workspaceId === right?.workspaceId
   && left?.nodeId === right?.nodeId && left?.projectId === right?.projectId
 
-export function createLiveChannel({ session, storage, native, execute, window }) {
+export function createLiveChannel({ session, storage, native, execute, window, presence = agentPresenceStore }) {
   const pending = new Map()
   const inFlight = new Set()
   const handlers = new Map()
@@ -54,6 +60,7 @@ export function createLiveChannel({ session, storage, native, execute, window })
   }
 
   async function release(owner) {
+    presence.clear()
     const lease = owner?.lease
     if (!lease) return
     owner.lease = null
@@ -192,6 +199,7 @@ export function createLiveChannel({ session, storage, native, execute, window })
     inFlight.add(requestId)
     recovering?.add(requestId)
     let command
+    let tracksPresence = false
     try {
       const previous = pending.get(requestId) ?? await storage.readReceipt(requestId)
       if (previous) {
@@ -227,6 +235,8 @@ export function createLiveChannel({ session, storage, native, execute, window })
           }
         }
       }
+      tracksPresence = PRESENCE_OPERATIONS.has(command.operation)
+        && !(command.operation === 'clip_edit' && command.args?.validateOnly === true)
       try {
         if (command.protocolVersion !== 1 || command.requestId !== requestId || command.projectId !== owner.record.project.id
           || command.mode !== owner.site.mode || command.tabInstanceId !== owner.site.tabInstanceId
@@ -234,6 +244,9 @@ export function createLiveChannel({ session, storage, native, execute, window })
           throw new LiveClipError('AMBIGUOUS_TARGET', 'The command belongs to a different Clip editor.')
         }
         assertCurrent()
+        if (tracksPresence) {
+          presence.begin(requestId, extractPresenceFromCommand(command, owner.record.project))
+        }
         const result = await execute(command, {
           assertCurrent, revision: () => owner.record.revision, signal: token.signal,
         })
@@ -244,7 +257,11 @@ export function createLiveChannel({ session, storage, native, execute, window })
           receipt.body.result.synchronized = false
           Object.assign(receipt.body.result, await session.save(owner, receipt))
         }
+        if (tracksPresence) {
+          presence.finish(requestId, extractPresenceFromResult(command, receipt.body.result, owner.record.project))
+        }
       } catch (error) {
+        if (tracksPresence) presence.clear(requestId)
         delete receipt.body.result
         receipt.body.error = liveError(error)
         if (isClipRevision(error?.details?.currentRevisionEpoch)) {
@@ -261,6 +278,7 @@ export function createLiveChannel({ session, storage, native, execute, window })
       pending.set(requestId, receipt)
       await sendReceipt(receipt)
     } catch (error) {
+      if (tracksPresence) presence.clear(requestId)
       if (!['EDITOR_OFFLINE', 'EDITOR_NOT_VISIBLE', 'LEASE_INVALID', 'REQUEST_EXPIRED', 'REVISION_CONFLICT'].includes(error.code)) {
         console.warn('[Clip] Could not receive the editor command.', error.code)
       }
@@ -306,6 +324,7 @@ export function createLiveChannel({ session, storage, native, execute, window })
         if (payload.sessionId === activeSessionId()) void renew()
       }),
       events.subscribe('omnimux:disconnected', () => {
+        presence.clear()
         registeredViewport = recoveryKey = undefined
         const owner = session.getOwner()
         if (owner?.lease) owner.lease = null
@@ -391,6 +410,7 @@ export function createLiveChannel({ session, storage, native, execute, window })
     changed, compose, release, renew,
     dispose() {
       active = false
+      presence.clear()
       clearTimeout(pulseTimer)
       window.clearInterval(interval)
       stopContext()

@@ -5,14 +5,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { apply } from './index.js'
-import { LOCAL_PREFIX } from './http-routes.js'
+import {
+  LOCAL_PREFIX,
+  authorizeExtensionInspirationRequest,
+} from './http-routes.js'
 import { RIVAL_PREFIX } from './rival/rival-routes.js'
 
-function makeReq({ method = 'GET', url, headers = {}, body } = {}) {
+function makeReq({ method = 'GET', url, headers = {}, body, remoteAddress = '127.0.0.1' } = {}) {
   const payload = body === undefined ? '' : JSON.stringify(body)
   const req = Readable.from(payload === '' ? [] : [Buffer.from(payload, 'utf8')])
   req.method = method
   req.url = url
+  req.socket = { remoteAddress }
   req.headers = { host: '127.0.0.1:64245', ...(payload === '' ? {} : { 'content-type': 'application/json' }), ...headers }
   return req
 }
@@ -26,11 +30,9 @@ function makeRes() {
     state.headers = headers || {}
     return this
   }
-  res.end = function end(chunk) {
-    if (chunk !== undefined) state.body += chunk.toString()
-    this.emit('finish')
-    return this
-  }
+  res.on('data', (chunk) => {
+    state.body += chunk.toString()
+  })
   res.json = () => {
     try { return state.body ? JSON.parse(state.body) : null } catch { return null }
   }
@@ -41,6 +43,13 @@ async function httpCall(route, options) {
   const req = makeReq(options)
   const res = makeRes()
   await route.handler(req, res, options?.peer)
+  if (!res.writableEnded) {
+    await new Promise((resolve) => {
+      res.once('finish', resolve)
+      res.once('close', resolve)
+      setTimeout(resolve, 100)
+    })
+  }
   return { status: res.state.status, headers: res.state.headers, body: res.json() }
 }
 
@@ -82,6 +91,7 @@ function bootPlugin(options = {}) {
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = root
   const routes = []
+  const authListeners = []
   const ctx = {
     get connection() {
       throw new Error('cannot access non-injected service: connection')
@@ -90,6 +100,10 @@ function bootPlugin(options = {}) {
     get(name) {
       if (name === 'connection') return options.connection
       return undefined
+    },
+    on(event, listener) {
+      if (event === 'webserver/authorize') authListeners.push(listener)
+      return () => {}
     },
     inject(deps, callback) {
       if (!deps.includes('webServer')) return
@@ -110,8 +124,10 @@ function bootPlugin(options = {}) {
   assert.ok(route, 'inspiration prefix route must be registered')
   assert.ok(hostRoute, 'inspiration host prefix route must be registered')
   return {
+    root,
     route,
     hostRoute,
+    authListeners,
     dispose() {
       if (previous === undefined) delete process.env.DSH_HOME
       else process.env.DSH_HOME = previous
@@ -207,7 +223,49 @@ describe('inspiration route-level security boundary', () => {
     const prevAllowed = process.env.OMNIMUX_ALLOWED_EXTENSION_ORIGINS
     process.env.OMNIMUX_ALLOWED_EXTENSION_ORIGINS = 'chrome-extension://abcdefghijklmnop'
     try {
-      assert.equal(dshWorld.route.auth, 'anonymous')
+      assert.equal(typeof dshWorld.route.auth, 'function')
+      assert.equal(
+        dshWorld.route.auth({
+          method: 'GET',
+          url: new URL(`http://127.0.0.1:64245${LOCAL_PREFIX}`),
+          headers: { host: '127.0.0.1:64245' },
+          socket: { remoteAddress: '127.0.0.1' },
+        }),
+        'required',
+      )
+      assert.equal(
+        dshWorld.route.auth({
+          method: 'POST',
+          url: new URL(`http://127.0.0.1:64245${LOCAL_PREFIX}/import-url`),
+          headers: { host: '127.0.0.1:64245' },
+          socket: { remoteAddress: '127.0.0.1' },
+        }),
+        'required',
+      )
+      assert.equal(
+        dshWorld.route.auth({
+          method: 'POST',
+          url: new URL(`http://127.0.0.1:64245${LOCAL_PREFIX}/import-url`),
+          headers: {
+            host: '127.0.0.1:64245',
+            origin: 'chrome-extension://abcdefghijklmnop',
+          },
+          socket: { remoteAddress: '127.0.0.1' },
+        }),
+        'anonymous',
+      )
+      assert.equal(
+        dshWorld.route.auth({
+          method: 'POST',
+          url: new URL(`http://127.0.0.1:64245${LOCAL_PREFIX}/import-url`),
+          headers: {
+            host: '127.0.0.1:64245',
+            origin: 'chrome-extension://abcdefghijklmnop',
+          },
+          socket: { remoteAddress: '192.168.1.50' },
+        }),
+        'required',
+      )
       assert.equal(dshWorld.hostRoute.auth, 'required')
 
       // Missing peer AND missing connection on hostRoute -> fail-closed 503.
@@ -315,6 +373,181 @@ describe('inspiration route-level security boundary', () => {
       if (prevAllowed === undefined) delete process.env.OMNIMUX_ALLOWED_EXTENSION_ORIGINS
       else process.env.OMNIMUX_ALLOWED_EXTENSION_ORIGINS = prevAllowed
       rejectWorld.dispose()
+    }
+  })
+
+  it('rejects unauthenticated requests omitting Origin/Referer and non-loopback extension bridge attempts (#608)', async () => {
+    const token = 'paired-bridge-token-0123456789abcdef'
+    const extOrigin = 'chrome-extension://pairedextensionid1234'
+
+    // 1. Missing connection & no peer -> fail-closed 503 on all reads, mutations, and media streams
+    const noAuthWorld = bootPlugin()
+    try {
+      const mediaDir = join(noAuthWorld.root, 'omnimux', 'inspirations', 'media', 'covers')
+      mkdirSync(mediaDir, { recursive: true })
+      writeFileSync(join(mediaDir, 'sample.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0]))
+      writeFileSync(join(noAuthWorld.root, 'ext-bridge-token'), `${token}\n`, { mode: 0o600 })
+      writeFileSync(join(noAuthWorld.root, 'ext-allowed-origins.json'), JSON.stringify([extOrigin]), { mode: 0o600 })
+
+      for (const req of [
+        { method: 'GET', url: LOCAL_PREFIX },
+        { method: 'GET', url: `${LOCAL_PREFIX}/insp_missing` },
+        { method: 'GET', url: `${LOCAL_PREFIX}/media/covers/sample.jpg` },
+        { method: 'POST', url: LOCAL_PREFIX, body: { title: 'anon' } },
+        { method: 'POST', url: `${LOCAL_PREFIX}/import-url`, body: { url: 'https://x.com/a/status/1' } },
+        { method: 'POST', url: `${LOCAL_PREFIX}/insp_1/analyze`, body: { scope: 'post' } },
+        { method: 'POST', url: `${LOCAL_PREFIX}/insp_1/translate`, body: { target_lang: 'zh' } },
+        { method: 'POST', url: `${LOCAL_PREFIX}/insp_1/share`, body: {} },
+        { method: 'POST', url: `${LOCAL_PREFIX}/batch-delete`, body: { ids: ['insp_1'] } },
+        { method: 'DELETE', url: `${LOCAL_PREFIX}/insp_1` },
+      ]) {
+        const res = await httpCall(noAuthWorld.route, req)
+        assert.equal(res.status, 503, `${req.method} ${req.url} without session/token must fail-closed 503`)
+      }
+
+      // Non-loopback LAN client with valid bridge token or allowlisted extension origin MUST be refused
+      const lanWithToken = await httpCall(noAuthWorld.route, {
+        method: 'POST',
+        url: `${LOCAL_PREFIX}/import-url`,
+        remoteAddress: '192.168.1.50',
+        headers: { 'x-omnimux-bridge-token': token },
+        body: { url: 'https://x.com/a/status/1' },
+      })
+      assert.equal(lanWithToken.status, 503)
+
+      const lanWithOriginAndToken = await httpCall(noAuthWorld.route, {
+        method: 'POST',
+        url: LOCAL_PREFIX,
+        remoteAddress: '192.168.1.50',
+        headers: { origin: extOrigin, 'x-omnimux-bridge-token': token },
+        body: { title: 'LAN spoof' },
+      })
+      assert.equal(lanWithOriginAndToken.status, 403)
+
+      // Loopback extension token/origin MUST NOT unlock Host-only reads, media streams, analyze, translate, share, or delete
+      for (const req of [
+        { method: 'GET', url: LOCAL_PREFIX, headers: { 'x-omnimux-bridge-token': token } },
+        { method: 'GET', url: `${LOCAL_PREFIX}/media/covers/sample.jpg`, headers: { 'x-omnimux-bridge-token': token } },
+        { method: 'POST', url: `${LOCAL_PREFIX}/insp_1/analyze`, headers: { origin: extOrigin, 'x-omnimux-bridge-token': token }, body: {} },
+        { method: 'POST', url: `${LOCAL_PREFIX}/insp_1/translate`, headers: { origin: extOrigin, 'x-omnimux-bridge-token': token }, body: {} },
+        { method: 'POST', url: `${LOCAL_PREFIX}/insp_1/share`, headers: { origin: extOrigin, 'x-omnimux-bridge-token': token }, body: {} },
+        { method: 'DELETE', url: `${LOCAL_PREFIX}/insp_1`, headers: { origin: extOrigin, 'x-omnimux-bridge-token': token } },
+      ]) {
+        const res = await httpCall(noAuthWorld.route, req)
+        assert.ok([401, 403, 503].includes(res.status), `extension must not access ${req.method} ${req.url} (got ${res.status})`)
+      }
+
+      // Loopback (127.0.0.1, ::1, ::ffff:127.0.0.1) + valid bridge token succeeds on bridge POST endpoints
+      for (const remoteAddress of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+        const created = await httpCall(noAuthWorld.route, {
+          method: 'POST',
+          url: LOCAL_PREFIX,
+          remoteAddress,
+          headers: { origin: extOrigin, 'x-omnimux-bridge-token': token },
+          body: { title: `Paired ${remoteAddress}` },
+        })
+        assert.equal(created.status, 201, `expected 201 for loopback ${remoteAddress}`)
+      }
+
+      // Loopback without Origin/Referer still succeeds when valid X-OmniMux-Bridge-Token is supplied
+      const tokenOnlyBridge = await httpCall(noAuthWorld.route, {
+        method: 'POST',
+        url: LOCAL_PREFIX,
+        remoteAddress: '127.0.0.1',
+        headers: { 'x-omnimux-bridge-token': token },
+        body: { title: 'Loopback token-only bridge write' },
+      })
+      assert.equal(tokenOnlyBridge.status, 201)
+    } finally {
+      noAuthWorld.dispose()
+    }
+
+    // 2. Rejecting connection returns 401 for unauthenticated callers and admits valid Host session + peer
+    const authWorld = bootPlugin({
+      connection: { requestRejection: (req) => (req.headers.cookie === 'dsh=valid' ? undefined : 401) },
+    })
+    try {
+      const mediaDir = join(authWorld.root, 'omnimux', 'inspirations', 'media', 'covers')
+      mkdirSync(mediaDir, { recursive: true })
+      writeFileSync(join(mediaDir, 'sample.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0]))
+      writeFileSync(join(authWorld.root, 'ext-bridge-token'), `${token}\n`, { mode: 0o600 })
+
+      const unauthRead = await httpCall(authWorld.route, { method: 'GET', url: LOCAL_PREFIX })
+      assert.equal(unauthRead.status, 401)
+      const unauthMedia = await httpCall(authWorld.route, { method: 'GET', url: `${LOCAL_PREFIX}/media/covers/sample.jpg` })
+      assert.equal(unauthMedia.status, 401)
+      const unauthPost = await httpCall(authWorld.route, { method: 'POST', url: LOCAL_PREFIX, body: { title: 'no-auth' } })
+      assert.equal(unauthPost.status, 401)
+
+      // Host cookie session succeeds on read, write, media, and delete
+      const hostCreate = await httpCall(authWorld.route, {
+        method: 'POST',
+        url: LOCAL_PREFIX,
+        headers: { origin: 'http://127.0.0.1:64245', cookie: 'dsh=valid' },
+        body: { title: 'Host session item' },
+      })
+      assert.equal(hostCreate.status, 201)
+      const itemId = hostCreate.body.data.id
+
+      const hostRead = await httpCall(authWorld.route, {
+        method: 'GET',
+        url: LOCAL_PREFIX,
+        headers: { cookie: 'dsh=valid' },
+      })
+      assert.equal(hostRead.status, 200)
+      assert.equal(hostRead.body.data.items.length, 1)
+
+      const hostMedia = await httpCall(authWorld.route, {
+        method: 'GET',
+        url: `${LOCAL_PREFIX}/media/covers/sample.jpg`,
+        headers: { cookie: 'dsh=valid' },
+      })
+      assert.equal(hostMedia.status, 200)
+
+      const hostDelete = await httpCall(authWorld.route, {
+        method: 'DELETE',
+        url: `${LOCAL_PREFIX}/${itemId}`,
+        headers: { origin: 'http://127.0.0.1:64245', cookie: 'dsh=valid' },
+      })
+      assert.equal(hostDelete.status, 200)
+
+      // DSH 0.2.3+ webserver/authorize hook admits paired loopback extension and denies non-loopback
+      assert.equal(
+        authorizeExtensionInspirationRequest(
+          {
+            method: 'POST',
+            url: new URL(`http://127.0.0.1:64245${LOCAL_PREFIX}/import-url`),
+            headers: new Headers({
+              host: '127.0.0.1:64245',
+              origin: extOrigin,
+              'x-omnimux-bridge-token': token,
+            }),
+            socket: { remoteAddress: '127.0.0.1' },
+          },
+          'anonymous',
+          { dshHome: authWorld.root },
+        )?.kind,
+        'allow',
+      )
+      assert.deepEqual(
+        authorizeExtensionInspirationRequest(
+          {
+            method: 'POST',
+            url: new URL(`http://127.0.0.1:64245${LOCAL_PREFIX}/import-url`),
+            headers: new Headers({
+              host: '127.0.0.1:64245',
+              origin: extOrigin,
+              'x-omnimux-bridge-token': token,
+            }),
+            socket: { remoteAddress: '192.168.1.50' },
+          },
+          'anonymous',
+          { dshHome: authWorld.root },
+        ),
+        { kind: 'deny', status: 403 },
+      )
+    } finally {
+      authWorld.dispose()
     }
   })
 })

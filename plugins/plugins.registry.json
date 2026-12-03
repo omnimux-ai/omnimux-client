@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "updatedAt": "2026-12-03T09:04:08.088Z",
+  "updatedAt": "2026-12-03T10:51:32.745Z",
   "topology": {
     "tiers": [
       {
@@ -24,7 +24,7 @@
     ],
     "summary": {
       "totalPlugins": 15,
-      "totalTools": 166,
+      "totalTools": 169,
       "totalSeams": 15
     }
   },
@@ -145,13 +145,11 @@
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
-      "description": "统计使用数据，提供社媒发布效果与互动趋势看板。",
+      "description": "无界面使用统计与遥测插件；社媒效果分析已合并入社媒运营（omnimux-social）。",
       "tags": [
         "analytics",
         "telemetry",
         "umami",
-        "dashboard",
-        "social",
         "tracking",
         "metrics"
       ],
@@ -176,16 +174,7 @@
         "seamsConsumed": [
           "omnimuxAnalytics"
         ],
-        "slots": [
-          {
-            "target": "sidebar.extra",
-            "componentPath": "src/client/sidebar-entry.js"
-          },
-          {
-            "target": "betterSidebar.registerTab",
-            "componentPath": "src/client/AnalyticsStage.jsx"
-          }
-        ],
+        "slots": [],
         "storageDomains": []
       },
       "dependencies": {
@@ -809,6 +798,20 @@
           {
             "name": "clip_motion_clip",
             "summary": "在断网无头沙箱渲染 L2 HTML/GSAP/Three.js 代码动效镜头并管理热替换版本",
+            "category": "clip",
+            "isWriteOperation": true,
+            "requiresAuth": false
+          },
+          {
+            "name": "clip_look_media",
+            "summary": "为未上轨或工程素材生成带时间戳的 JPEG 网格拼图（Contact Sheet）与视觉笔记摘要",
+            "category": "clip",
+            "isWriteOperation": false,
+            "requiresAuth": false
+          },
+          {
+            "name": "clip_note_media",
+            "summary": "按 SHA-256 内容摘要持久化读写、检索与删除素材视觉笔记",
             "category": "clip",
             "isWriteOperation": true,
             "requiresAuth": false
@@ -1581,7 +1584,7 @@
       "tier": "tier-1-app",
       "entrypoint": "src/index.js",
       "status": "active",
-      "description": "统一管理多平台社媒账号矩阵、一致性预检、代理网络、指纹容器与加密团队协同。",
+      "description": "统一管理多平台社媒账号矩阵、内容发布、本地浏览器采集数据分析、一致性预检、代理网络、指纹容器与加密团队协同。",
       "tags": [
         "social",
         "accounts",
@@ -1657,6 +1660,13 @@
             "category": "risk",
             "isWriteOperation": true,
             "requiresAuth": false
+          },
+          {
+            "name": "social_analytics",
+            "summary": "按本地采集数据查询 10 平台数据分析看板/作品/日快照，或在隔离浏览器账号内采集最新作品与粉丝指标（零外部 API）",
+            "category": "analytics",
+            "isWriteOperation": false,
+            "requiresAuth": false
           }
         ],
         "mcpServers": [
@@ -1671,7 +1681,7 @@
         "seamsProvided": [
           {
             "name": "omnimuxSocial",
-            "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish()"
+            "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics()"
           }
         ],
         "seamsConsumed": [],

@@ -36,9 +36,22 @@ function defaultRunChild(cmd, args) {
   return { child, done }
 }
 
-async function runControlled({ cmd, args, timeoutMs = 15_000, signal = null, procs, runChild = defaultRunChild }) {
+export async function runControlled({
+  cmd,
+  args,
+  timeoutMs = 15_000,
+  signal = null,
+  procs,
+  runChild = defaultRunChild,
+  errorCodes,
+}) {
+  const codes = {
+    canceled: errorCodes?.canceled ?? 'motion-canceled',
+    timeout: errorCodes?.timeout ?? 'motion-render-timeout',
+    failed: errorCodes?.failed ?? 'motion-render-failed',
+  }
   if (signal?.aborted) {
-    throw new ClipDomainError('motion-canceled', 'Motion rendering was canceled.')
+    throw new ClipDomainError(codes.canceled, 'FFmpeg operation was canceled.')
   }
   const { child, done } = runChild(cmd, args)
   if (child && procs) procs.add(child)
@@ -56,7 +69,7 @@ async function runControlled({ cmd, args, timeoutMs = 15_000, signal = null, pro
     try {
       child.kill('SIGTERM')
     } catch (err) {
-      console.warn('[omnimux-clip] Motion child SIGTERM warning:', err?.message ?? err)
+      console.warn('[omnimux-clip] FFmpeg child SIGTERM warning:', err?.message ?? err)
     }
     if (escalateTimer) clearTimeout(escalateTimer)
     escalateTimer = setTimeout(() => {
@@ -64,7 +77,7 @@ async function runControlled({ cmd, args, timeoutMs = 15_000, signal = null, pro
       try {
         child.kill('SIGKILL')
       } catch (err) {
-        console.warn('[omnimux-clip] Motion child SIGKILL warning:', err?.message ?? err)
+        console.warn('[omnimux-clip] FFmpeg child SIGKILL warning:', err?.message ?? err)
       }
     }, DEFAULT_STOP_GRACE_MS)
     escalateTimer.unref?.()
@@ -77,15 +90,15 @@ async function runControlled({ cmd, args, timeoutMs = 15_000, signal = null, pro
 
   try {
     const { code, stdout, stderr } = await done
-    if (aborted) throw new ClipDomainError('motion-canceled', 'Motion FFmpeg step was canceled.')
-    if (timedOut) throw new ClipDomainError('motion-render-timeout', `FFmpeg step timed out after ${timeoutMs}ms.`)
+    if (aborted) throw new ClipDomainError(codes.canceled, 'FFmpeg step was canceled.')
+    if (timedOut) throw new ClipDomainError(codes.timeout, `FFmpeg step timed out after ${timeoutMs}ms.`)
     if (code !== 0) {
-      throw new ClipDomainError('motion-render-failed', `Command exited (${code}): ${truncateTail(stderr)}`)
+      throw new ClipDomainError(codes.failed, `Command exited (${code}): ${truncateTail(stderr)}`)
     }
     return { code: 0, stdout: String(stdout), stderr: String(stderr) }
   } catch (error) {
     if (error instanceof ClipDomainError) throw error
-    throw new ClipDomainError('motion-render-failed', `Command failed: ${truncateTail(error?.message || error)}`)
+    throw new ClipDomainError(codes.failed, `Command failed: ${truncateTail(error?.message || error)}`)
   } finally {
     if (killTimer) clearTimeout(killTimer)
     if (escalateTimer) clearTimeout(escalateTimer)

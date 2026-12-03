@@ -3,12 +3,24 @@ import { Badge, Button, ConfirmModal, InputField, ModalDialog } from 'dsh-ui-kit
 import { requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
 
+function formatBinarySource(source, t) {
+  if (source === 'configured') return t('sourceConfigured')
+  if (source === 'managed') return t('sourceManaged')
+  if (source === 'legacy-pibrowse') return t('sourceLegacy')
+  if (source === 'standalone') return t('sourceStandalone')
+  if (source === 'sidecar') return t('sourceSidecar')
+  return null
+}
+
 export function RuntimeEnvTab({
   overview,
   profiles,
   proxies,
   blocklists,
   extensions,
+  bootstrapping = false,
+  onAutoSetup,
+  onCancelSetup,
   t,
   notify,
   reloadAll,
@@ -44,6 +56,22 @@ export function RuntimeEnvTab({
   const widevine = overview?.widevine || {}
   const mcp = overview?.mcp || {}
   const team = overview?.team || {}
+  const autoStartEnabled = Boolean(overview?.config?.autoStartSidecar)
+  const agentInst = overview?.installer?.agent
+  const coreInst = overview?.installer?.core
+  const agentSourceLabel = agent.installed ? formatBinarySource(agent.source, t) : null
+  const coreSourceLabel = core.installed ? formatBinarySource(core.source, t) : null
+  const canDownloadAgent = agentInst?.status === 'downloading'
+  const canDownloadCore = coreInst?.status === 'downloading'
+  const isDownloadingOrExtracting =
+    ['downloading', 'extracting'].includes(agentInst?.status) ||
+    ['downloading', 'extracting'].includes(coreInst?.status)
+  const activePct =
+    canDownloadAgent
+      ? agentInst?.progress?.percent
+      : canDownloadCore
+        ? coreInst?.progress?.percent
+        : null
 
   const runAction = async (key, fn) => {
     setBusyKey(key)
@@ -79,16 +107,33 @@ export function RuntimeEnvTab({
           </div>
           <div className="omnimux-social-kv-list">
             <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('autoStartBgLabel')}</span>
+              <Button
+                variant={autoStartEnabled ? 'primary' : 'outline'}
+                size="xs"
+                role="switch"
+                aria-checked={autoStartEnabled}
+                loading={busyKey === 'auto_start'}
+                onClick={() =>
+                  runAction('auto_start', () =>
+                    api.configurePaths({ autoStartSidecar: !autoStartEnabled, confirm: true }),
+                  )
+                }
+              >
+                {autoStartEnabled ? t('toggleOn') : t('toggleOff')}
+              </Button>
+            </div>
+            <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">{t('envPlatformLabel')}</span>
               <span className="omnimux-social-kv-v omnimux-social-mono">{platform.targetKey || 'unknown'}</span>
             </div>
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">{t('envSocketLabel')}</span>
-              <span className="omnimux-social-kv-v omnimux-social-mono">{overview?.paths?.socketPath || ''}</span>
+              <span className="omnimux-social-kv-path omnimux-social-mono" title={overview?.paths?.socketPath || undefined}>{overview?.paths?.socketPath || ''}</span>
             </div>
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">{t('envDataDirLabel')}</span>
-              <span className="omnimux-social-kv-v omnimux-social-mono">{overview?.paths?.dataDir || ''}</span>
+              <span className="omnimux-social-kv-path omnimux-social-mono" title={overview?.paths?.dataDir || undefined}>{overview?.paths?.dataDir || ''}</span>
             </div>
           </div>
           <div className="omnimux-social-row">
@@ -122,18 +167,48 @@ export function RuntimeEnvTab({
           <div className="omnimux-social-kv-list">
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">fury-agent</span>
-              <span className="omnimux-social-kv-v omnimux-social-mono">{agent.path || t('notInstalled')}</span>
+              <div className="omnimux-social-kv-right">
+                {agentSourceLabel && <Badge variant="info">{agentSourceLabel}</Badge>}
+                <span className="omnimux-social-kv-path omnimux-social-mono" title={agent.installed ? agent.path : undefined}>
+                  {agent.installed ? agent.path : t('notInstalled')}
+                </span>
+              </div>
             </div>
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">Chromium Core</span>
-              <span className="omnimux-social-kv-v omnimux-social-mono">{core.path || t('notInstalled')}</span>
+              <div className="omnimux-social-kv-right">
+                {coreSourceLabel && <Badge variant="info">{coreSourceLabel}</Badge>}
+                <span className="omnimux-social-kv-path omnimux-social-mono" title={core.installed ? core.path : undefined}>
+                  {core.installed ? core.path : t('notInstalled')}
+                </span>
+              </div>
             </div>
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">Widevine</span>
               <span className="omnimux-social-kv-v">{widevine.available ? t('widevineAvailable') : t('widevineNotBundled')}</span>
             </div>
           </div>
+          {isDownloadingOrExtracting && (
+            <div className="omnimux-social-notice-col">
+              <span className="omnimux-social-subline">
+                {`${canDownloadAgent ? t('downloadingAgent') : canDownloadCore ? t('downloadingCore') : t('statusPreparing')}${typeof activePct === 'number' ? ` ${activePct}%` : ''}`}
+              </span>
+              <div className="omnimux-social-progress-track">
+                <div className="omnimux-social-progress-fill" style={{ '--social-progress': (activePct ?? 15) / 100 }} />
+              </div>
+            </div>
+          )}
           <div className="omnimux-social-row">
+            {platform.prebuiltSupported && (!agent.installed || !core.installed) && (
+              <Button variant="primary" size="sm" loading={bootstrapping || busyKey === 'auto_setup'} onClick={() => void (onAutoSetup ? onAutoSetup() : runAction('auto_setup', () => api.runtime({ action: 'ensure_ready', autoInstall: true, force: true })))}>
+                {t('setupOneClick')}
+              </Button>
+            )}
+            {(canDownloadAgent || canDownloadCore) && (
+              <Button variant="outline" size="sm" onClick={() => void (onCancelSetup ? onCancelSetup() : runAction('cancel_install', () => api.runtime({ action: 'cancel_install', target: 'all' })))}>
+                {t('cancelDownload')}
+              </Button>
+            )}
             {platform.prebuiltSupported && (
               <Button variant="secondary" size="sm" loading={busyKey === 'install_agent'} onClick={() => runAction('install_agent', () => api.runtime({ action: 'install_agent' }))}>
                 {t('installAgent')}
@@ -143,7 +218,7 @@ export function RuntimeEnvTab({
               {t('reuseStandalone')}
             </Button>
             {sidecar.running && (
-              <Button variant="primary" size="sm" loading={busyKey === 'install_core'} onClick={() => runAction('install_core', () => api.runtime({ action: 'install_core' }))}>
+              <Button variant="secondary" size="sm" loading={busyKey === 'install_core'} onClick={() => runAction('install_core', () => api.runtime({ action: 'install_core' }))}>
                 {t('installCore')}
               </Button>
             )}

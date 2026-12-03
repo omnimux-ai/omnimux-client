@@ -48,7 +48,7 @@ test('E2E: retired legacy social plugins have zero active entries while omnimux-
   )
   assert.deepEqual(
     filterExploreItemsForChannel(EXPLORE_MENU_ITEMS, 'development').map((item) => item.label),
-    ['图像生成', '视频剪辑', '移动设备', '数据分析'],
+    ['图像生成', '视频剪辑', '移动设备'],
   )
   assert.equal(isAlphaEntry('omnimux-social'), true)
   assert.equal(isAlphaEntry('omnimux-accounts'), false)

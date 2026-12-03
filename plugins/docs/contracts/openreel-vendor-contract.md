@@ -24,7 +24,7 @@ Clip 路由保存在编辑器内部。构建脚本将导入的样式限定在 `.
 
 画布合成通过宿主预约版本化 MP4，用浏览器支持的编码选项保留 seek 和 truncate，再上传原始字节。宿主校验并保存成片后按固定画布绑定提交下游。手工和 Agent 共用导出世代与任务顺序。手工导出可显式取消上传和 Host 任务，退出 Portal 后已预约的任务可继续。旧 `/save-export` 继续服务兼容调用。独立剪辑工坊提供各编码器支持的文件导出选项。[阶段 2 的 MP4 契约](clip-live-control.md#mp4-与画布提交)
 
-供应商请求、密钥和模型路由由执行中心负责。OmniMux 宿主禁用上游浏览器剪辑对话、自备密钥直连、第三方生成提交与轮询，以及外部协作邀请和房间。旧设置迁移移除连接字段，旧生成占位素材按 Host `mediaResolver` 恢复，缺少源文件时在画布模式优先通过薄注入打开 OmniMux 画布同步与重连面板（`CanvasRelinkDialog.tsx`，复用 `dsh-ui-kit` 与语义 Token），替换缩短素材时由 `media-slice.ts` 收敛引用片段的入出点；`media-import-service.ts` 在 `mediabunny` 已读出音频轨数且本地/内存无快探测时跳过冷拉取远端 `ffmpeg-core.wasm` 的二次音轨计数；`separate-audio.ts` 通过 `extract-audio-stream.ts` 优先使用 `mediabunny` 对容器切片流式探测并无损重封装抽轨（含 `edts` 负起始时间戳归一化与 `MediaBunnyEngine`/`clipVault.js` `audio/mp4` 支持），避免冷拉取 `ffmpeg-core.wasm` 与同步阻塞全长波形生成；`ffmpeg-fallback.ts` 为核心文件下载实施 20s 单次超时保护，`audio-engine.ts`、`load-audio-buffer.ts` 与 `native-analyze.ts` 优先走 `decodeAudioBufferStreaming`；`clip-slice.ts` 与 `ClipContextMenu.tsx` 暴露响应式 `separatingClipIds`、接入 `backgroundTasks` 并在分离期间禁用菜单项与展示简体中文状态/报错。独立工坊继续保留本地目录重连回退。现有本地编辑、浏览器端媒体处理和宿主 Clip 工具继续通过原入口工作。
+供应商请求、密钥和模型路由由执行中心负责。OmniMux 宿主禁用上游浏览器剪辑对话、自备密钥直连、第三方生成提交与轮询，以及外部协作邀请和房间。旧设置迁移移除连接字段，旧生成占位素材按 Host `mediaResolver` 恢复，缺少源文件时在画布模式优先通过薄注入打开 OmniMux 画布同步与重连面板（`CanvasRelinkDialog.tsx`，复用 `dsh-ui-kit` 与语义 Token），替换缩短素材时由 `media-slice.ts` 收敛引用片段的入出点；`media-import-service.ts` 在 `mediabunny` 已读出音频轨数且本地/内存无快探测时跳过冷拉取远端 `ffmpeg-core.wasm` 的二次音轨计数；`separate-audio.ts` 通过 `extract-audio-stream.ts` 优先使用 `mediabunny` 对容器切片流式探测并无损重封装抽轨（含 `edts` 负起始时间戳归一化与 `MediaBunnyEngine`/`clipVault.js` `audio/mp4` 支持），避免冷拉取 `ffmpeg-core.wasm` 与同步阻塞全长波形生成；`ffmpeg-fallback.ts` 为核心文件下载实施 20s 单次超时保护，`audio-engine.ts`、`load-audio-buffer.ts` 与 `native-analyze.ts` 优先走 `decodeAudioBufferStreaming`；`clip-slice.ts` 与 `ClipContextMenu.tsx` 暴露响应式 `separatingClipIds`、接入 `backgroundTasks` 并在分离期间禁用菜单项与展示简体中文状态/报错；`store-helpers.ts`（`syncOverlayEnginesFromProject`）与 `native-export.ts` 通过 `src/client/live/speed-sync.ts`（`syncSpeedEngineForProject`）在工程载入、撤销/重做及渲染导出前统一回填 `speedKeyframes`、`freezeFrames` 与 `pitchCorrection`，修复变速曲线在重载与导出时的丢失问题。独立工坊继续保留本地目录重连回退。现有本地编辑、浏览器端媒体处理和宿主 Clip 工具继续通过原入口工作。
 
 ## 3. Vendor 根
 
@@ -62,6 +62,13 @@ Clip 路由保存在编辑器内部。构建脚本将导入的样式限定在 `.
 ### 3.4 时间轴存为配方最小接缝 (`Toolbar.tsx`)
 
 触发按钮与导出弹窗实现全部位于 `openreel/` 外部目录 `src/client/recipes/`（`ClipExportRecipeButton.tsx`、`ClipExportRecipeDialog.tsx`、`clip-export-recipe.css`，消费 `dsh-ui-kit` 与 allowlist 语义 `--dsw-*` Token）。`openreel/web/components/editor/Toolbar.tsx` 仅保留 `<ClipExportRecipeButton />` 与按需懒加载 `<ClipExportRecipeDialog />` 的声明式挂载接缝。
+
+### 3.5 时间轴 Agent 存在感最小接缝 (`presence/`)
+
+状态管理、覆盖层与主题样式全部位于 `openreel/` 外部目录 `src/client/presence/`（`agentPresenceStore.js`、`AgentTimelineOverlay.tsx`、`agent-presence.css`，仅消费 allowlist 语义 `--dsw-alias-brand-primary` Token 并以 `inset` 轮廓兼容 `overflow-hidden`），并通过 `OpenReelStudioTab.jsx` 与 `ClipStage.jsx` 在 `simple-mode.css` 之后加载。`live-channel.js` 在执行 `clip_edit` / `clip_view` / `clip_analyze` / `clip_export`（显式排除只读 `clip_get`）期间按 `requestId` 激活并在失败、释放租约或卸载时立即清理；`openreel/web/components/editor/` 仅维护 5 处最小声明式接缝：
+
+1. **轨道扫描覆盖层 (`Timeline.tsx`)**：在 `<BeatMarkerOverlay />` 之后挂载非阻塞 `<AgentTimelineOverlay pixelsPerSecond={pixelsPerSecond} totalHeight={totalTracksHeight} originX={timelineInset} projectId={project.id} />`。
+2. **四类片段节点属性 (`timeline/ClipComponent.tsx`、`timeline/TextClipComponent.tsx`、`timeline/GraphicClipComponent.tsx`、`timeline/ShapeClipComponent.tsx`)**：订阅 `useAgentClipPresence(...)` 并在根节点挂载 `data-agent-presence={agentPresence ?? undefined}`。
 
 ## 4. 验收
 

@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from 'vitest'
+import assert from 'node:assert/strict'
+import { describe, it, expect, afterEach } from 'vitest'
 import {
   discoverHostBase,
   httpBaseFromBridgeUrl,
   requestInspirationSave,
   requestMediaExport,
 } from '../src/background/media-export.ts'
+import {
+  BRIDGE_TOKEN_HEADER,
+  loopbackFetch,
+  setLoopbackBridgeToken,
+} from '../src/shared/loopback-fetch.ts'
 
 const POST = 'https://www.tiktok.com/@cleanlife/video/7412345678901234567'
 const BASE = 'http://127.0.0.1:43120'
@@ -221,5 +227,56 @@ describe('宿主地址探测', () => {
 
     expect(seen).toEqual(['http://127.0.0.1:43120/ext/bridge-config'])
     expect(base).toBe(BASE)
+  })
+})
+
+describe('扩展回环灵感接口携带配对令牌 (#608)', () => {
+  const originalFetch = globalThis.fetch
+
+  afterEach(() => {
+    setLoopbackBridgeToken('')
+    globalThis.fetch = originalFetch
+  })
+
+  it('requestInspirationSave 与 requestMediaExport 附带 X-OmniMux-Bridge-Token', async () => {
+    const seenHeaders: Array<Record<string, string>> = []
+    const token = 'paired-bridge-token-0123456789abcdef'
+    const stubFetch: typeof fetch = async (_input, init) => {
+      seenHeaders.push(Object.fromEntries(new Headers(init?.headers).entries()))
+      return jsonResponse(200, { data: { id: 'ins_1', filename: 'clip.mp4' } })
+    }
+    const saved = await requestInspirationSave({ base: BASE, url: POST, bridgeToken: token, fetchImpl: stubFetch })
+    const exported = await requestMediaExport({ base: BASE, url: POST, kind: 'video', bridgeToken: token, fetchImpl: stubFetch })
+    assert.equal(saved.ok, true)
+    assert.equal(exported.ok, true)
+    assert.equal(seenHeaders.length, 2)
+    assert.equal(seenHeaders[0]['x-omnimux-bridge-token'], token)
+    assert.equal(seenHeaders[1]['x-omnimux-bridge-token'], token)
+  })
+
+  it('loopbackFetch 仅对回环 /omnimux/inspiration/* 路径注入令牌且保留 credentials: omit', async () => {
+    const token = 'paired-bridge-token-0123456789abcdef'
+    setLoopbackBridgeToken(token)
+    const calls: Array<{ url: string; credentials: RequestCredentials | undefined; token: string | null }> = []
+    globalThis.fetch = (async (input, init) => {
+      calls.push({
+        url: String(input),
+        credentials: init?.credentials,
+        token: new Headers(init?.headers).get(BRIDGE_TOKEN_HEADER),
+      })
+      return jsonResponse(200, { ok: true })
+    }) as typeof fetch
+
+    await loopbackFetch('http://127.0.0.1:43120/omnimux/inspiration/local/import-url', { method: 'POST' })
+    await loopbackFetch('http://127.0.0.1:43120/ext/bridge-config')
+    await loopbackFetch('https://evil.example/omnimux/inspiration/local/import-url', { method: 'POST' })
+
+    assert.equal(calls.length, 3)
+    assert.equal(calls[0].credentials, 'omit')
+    assert.equal(calls[0].token, token)
+    assert.equal(calls[1].credentials, 'omit')
+    assert.equal(calls[1].token, null)
+    assert.equal(calls[2].credentials, 'omit')
+    assert.equal(calls[2].token, null)
   })
 })

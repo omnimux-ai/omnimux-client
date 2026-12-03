@@ -13,6 +13,7 @@ import './theme/dsw-map.css'
 import './theme/media-gallery-card.css'
 import './theme/track-header.css'
 import './simple-mode/simple-mode.css'
+import './presence/agent-presence.css'
 
 const PRESETS = [
   ['1920x1080', 'tab.landscape'],

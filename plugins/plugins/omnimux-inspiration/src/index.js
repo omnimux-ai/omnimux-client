@@ -1,6 +1,20 @@
 import { resolveDshHome, resolveInspirationPaths } from './paths.js'
 import { createLocalStore } from './local-store.js'
-import { LOCAL_PREFIX, assertLocalWrite, corsOriginFor, createLocalInspirationDispatcher, formatErrorMessage, readJsonBody, sendJson, sendNoContent } from './http-routes.js'
+import {
+  LOCAL_PREFIX,
+  assertLocalWrite,
+  authorizeExtensionInspirationRequest,
+  corsOriginFor,
+  createLocalInspirationDispatcher,
+  formatErrorMessage,
+  isExtensionBridgeAllowedPath,
+  isExtensionBridgeAllowedRoute,
+  isExtensionBridgeAuthorized,
+  isLoopbackRemoteAddress,
+  readJsonBody,
+  sendJson,
+  sendNoContent,
+} from './http-routes.js'
 import { capabilityOf, parseSocialMeta } from './http-handlers.js'
 import { fallbackResolveSocial } from './scraper-fallback.js'
 import { zh } from './client/locales.js'
@@ -318,8 +332,9 @@ export function apply(ctx) {
       const source = headers.origin ?? headers.referer
       if (source !== undefined) {
         if (typeof source !== 'string' || !source || source === 'null') return 403
+        if (typeof headers.host !== 'string' || !headers.host.trim()) return 403
         const actual = new URL(source)
-        const expected = new URL(`${req.socket?.encrypted ? 'https' : 'http'}://${headers.host}`)
+        const expected = new URL(`${req.socket?.encrypted ? 'https' : 'http'}://${headers.host.trim()}`)
         if (!['http:', 'https:'].includes(actual.protocol) || actual.username || actual.password || actual.origin !== expected.origin) {
           return 403
         }
@@ -328,7 +343,8 @@ export function apply(ctx) {
         const method = String(req?.method || 'GET').toUpperCase()
         if (!['GET', 'HEAD'].includes(method)) return 403
       }
-    } catch {
+    } catch (err) {
+      console.debug?.('[omnimux-inspiration] hostRequestRejection header check:', err?.message || err)
       return 403
     }
     if (peer !== undefined && peer !== null && typeof peer === 'object') return undefined
@@ -337,7 +353,8 @@ export function apply(ctx) {
       if (typeof connection?.requestRejection !== 'function') return 503
       const rejection = connection.requestRejection(req)
       return rejection === undefined ? undefined : (Number.isInteger(rejection) && rejection >= 400 && rejection <= 599 ? rejection : 403)
-    } catch {
+    } catch (err) {
+      console.debug?.('[omnimux-inspiration] hostRequestRejection connection check:', err?.message || err)
       return 503
     }
   }
@@ -414,31 +431,24 @@ export function apply(ctx) {
    * @param {any} req
    * @param {any} res
    */
-  const callLocalEndpoint = async (req, res) => {
+  const callLocalEndpoint = async (req, res, peer, getConnection) => {
     const cancellation = trackRequestCancellation(req, res)
     const responseCors = corsOriginFor(req, localAccessOptions)
     try {
       // OPTIONS remains a protocol preflight only. Only same-origin or explicitly
-      // authorized extension origins receive CORS headers; never emit wildcard `*`.
+      // authorized loopback extension origins receive CORS headers; never emit wildcard `*`.
       if ((req.method || '').toUpperCase() === 'OPTIONS') {
         sendNoContent(res, responseCors)
         return
       }
       const method = (req.method || 'GET').toUpperCase()
-      if (method !== 'OPTIONS') {
-        try {
-          assertLocalWrite(req, localAccessOptions)
-        } catch {
-          sendJson(res, 403, { error: 'not-local' }, responseCors)
-          return
-        }
-      }
       const rawUrl = req.url || '/omnimux/inspiration/local'
       const url = new URL(rawUrl, 'http://127.0.0.1')
       let rivalRoute = null
       try {
         rivalRoute = matchRivalRoute(url.pathname)
-      } catch {
+      } catch (err) {
+        console.debug?.('[omnimux-inspiration] invalid rival route path:', err?.message || err)
         sendJson(res, 400, { error: 'invalid url path' }, responseCors)
         return
       }
@@ -446,6 +456,22 @@ export function apply(ctx) {
         // Host-only mutations must enter through the `auth: 'required'` host prefix.
         sendJson(res, 403, { error: 'host-route-required' })
         return
+      }
+      const isExtAdmitted = isExtensionBridgeAllowedRoute(method, url.pathname)
+        && isExtensionBridgeAuthorized(req, localAccessOptions)
+      try {
+        assertLocalWrite(req, localAccessOptions)
+      } catch (err) {
+        console.debug?.('[omnimux-inspiration] local origin check refused:', err?.message || err)
+        sendJson(res, 403, { error: 'not-local' })
+        return
+      }
+      if (!isExtAdmitted) {
+        const rejection = hostRequestRejection(req, getConnection, peer)
+        if (rejection !== undefined) {
+          sendJson(res, rejection, { error: rejection === 503 ? 'auth-unavailable' : 'unauthorized' })
+          return
+        }
       }
       if (url.pathname.startsWith('/omnimux/inspiration/local/media/')) {
         // The rival media tree is a real subdirectory of `mediaDir`, so the
@@ -489,18 +515,38 @@ export function apply(ctx) {
     const webServer = httpCtx.webServer ?? httpCtx.get?.('webServer')
     if (!webServer || typeof webServer.register !== 'function') return
     const getConnection = () => httpCtx.get?.('connection') ?? ctx.get?.('connection')
+    const authBus = typeof ctx.on === 'function' ? ctx : (typeof httpCtx.on === 'function' ? httpCtx : undefined)
+    const offAuthorize = authBus
+      ? authBus.on('webserver/authorize', (request, policy) => authorizeExtensionInspirationRequest(request, policy, localAccessOptions), { prepend: true })
+      : undefined
     const dispose = webServer.register({
       kind: 'prefix',
       path: '/omnimux/inspiration/local',
-      // Browser extension calls this prefix via loopbackFetch (credentials: 'omit');
-      // assertLocalWrite and corsOriginFor enforce same-origin / extension-only admission,
-      // while Host-only mutations enter via the separate `auth: 'required'` host prefix.
-      auth: 'anonymous',
-      async handler(req, res) {
+      // Host UI reads/writes/media streams require an authenticated Host session (`auth: 'required'`).
+      // Only verified loopback browser-extension bridge POST routes (carrying valid
+      // X-OmniMux-Bridge-Token or allowlisted extension Origin over 127.0.0.1 / ::1)
+      // resolve to `anonymous` so credentials:'omit' extension captures work without exposing
+      // anonymous reads, deletions, or LAN access.
+      auth: (request) => {
+        const method = String(request?.method || 'GET').toUpperCase()
+        const pathname = request?.url?.pathname || ''
+        if (
+          method === 'OPTIONS'
+          && isExtensionBridgeAllowedPath(pathname)
+          && isLoopbackRemoteAddress(request?.socket?.remoteAddress)
+        ) {
+          return 'anonymous'
+        }
+        if (isExtensionBridgeAllowedRoute(method, pathname) && isExtensionBridgeAuthorized(request, localAccessOptions)) {
+          return 'anonymous'
+        }
+        return 'required'
+      },
+      async handler(req, res, peer) {
         // The promise must be returned: this handler is what the host awaits
         // before it treats the request as served, so a fire-and-forget call
         // would let the response finish before the body is written.
-        return callLocalEndpoint(req, res)
+        return callLocalEndpoint(req, res, peer, getConnection)
       },
     })
     const disposeHost = webServer.register({
@@ -513,6 +559,7 @@ export function apply(ctx) {
     })
     if (typeof httpCtx.effect === 'function') {
       httpCtx.effect(() => () => {
+        offAuthorize?.()
         dispose?.()
         disposeHost?.()
       }, 'omnimux-inspiration-http-routes')

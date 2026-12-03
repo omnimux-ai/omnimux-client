@@ -571,10 +571,10 @@ EOF
 
   # 依赖声明统一回 profile 外的受管 file: 源；声明了 dsh.bundle 的插件幂等写入加载名单。
   alpha_plugins_csv=$(IFS=,; printf '%s' "${ALPHA_PLUGINS[*]}")
-  node - "$PROFILE" "$MANAGED_SOURCE_ROOT" "$syncs_all_plugins" "$MANAGES_KIT" "$managed_plugins_csv" "$RELEASE_CHANNEL" "$alpha_plugins_csv" <<'EOF'
+  node - "$PROFILE" "$MANAGED_SOURCE_ROOT" "$syncs_all_plugins" "$MANAGES_KIT" "$managed_plugins_csv" "$RELEASE_CHANNEL" "$alpha_plugins_csv" "$ROOT" <<'EOF'
 const fs = require('fs')
 const path = require('path')
-const [profile, managedRoot, pruneLegacy, managesKit, pluginsCsv, releaseChannel, alphaPluginsCsv] = process.argv.slice(2)
+const [profile, managedRoot, pruneLegacy, managesKit, pluginsCsv, releaseChannel, alphaPluginsCsv, repoRoot] = process.argv.slice(2)
 const isProduction = releaseChannel === 'production'
 const alphaPlugins = alphaPluginsCsv ? alphaPluginsCsv.split(',') : []
 const plugins = pluginsCsv ? pluginsCsv.split(',') : []
@@ -601,29 +601,51 @@ function declaresBundle(name) {
   }
 }
 
-// 清理已知历史废弃/更名前的包名，避免 Cordis 重复注册 Service 冲突导致 Host 启动失败崩溃
-// `@crosery/dsh-viewer` 是被 fork 进套件（plugins/omnimux-viewer）的外部预览插件：它与官方
-// read_image 卡片在同一个 keyed slot 上同优先级注册并抛错，必须随全量同步清退，否则老实现
-// 仍会被加载并继续与官方行抢位，修复在界面上不生效。
+function readRetiredTierPlugins(rootDir) {
+  if (!rootDir) return []
+  const tiersFile = path.join(rootDir, 'app', 'config', 'plugin-tiers.json')
+  if (!fs.existsSync(tiersFile)) return []
+  try {
+    const parsed = JSON.parse(fs.readFileSync(tiersFile, 'utf8'))
+    return Array.isArray(parsed?.tiers?.retired)
+      ? parsed.tiers.retired.filter((item) => typeof item === 'string' && item.trim())
+      : []
+  } catch {
+    return []
+  }
+}
+
+// 清理已知历史废弃/更名前的包名，以及 plugin-tiers.json 中的 retired 插件，
+// 避免已退役插件（如 omnimux-pibrowse / omnimux-accounts / omnimux-publish）残留继续被加载。
+const BASE_LEGACY_PRUNE_NAMES = ['dsh-video', 'dsh-omnimux', 'dsh-drama', 'dsh-publish', '@crosery/dsh-viewer']
 const LEGACY_PRUNE_NAMES = pruneLegacy === '1'
-  ? ['dsh-video', 'dsh-omnimux', 'dsh-drama', 'dsh-publish', '@crosery/dsh-viewer']
+  ? [...new Set([...BASE_LEGACY_PRUNE_NAMES, ...readRetiredTierPlugins(repoRoot)])]
   : []
 for (const legacy of LEGACY_PRUNE_NAMES) {
   if (manifest.dependencies[legacy]) {
     delete manifest.dependencies[legacy]
     depChanged = true
   }
-  const idx = bundles.indexOf(legacy)
-  if (idx >= 0) {
+  let idx
+  while ((idx = bundles.indexOf(legacy)) >= 0) {
     bundles.splice(idx, 1)
     bundleChanged = true
   }
   const legacyDir = path.join(profile, 'node_modules', legacy)
   if (fs.existsSync(legacyDir)) {
     fs.rmSync(legacyDir, { recursive: true, force: true })
-    console.log(`  - 已清理历史残留包目录: ${legacy}`)
+    console.log(`  - 已清理历史残留/已退役包目录: ${legacy}`)
   }
   fs.rmSync(path.join(managedRoot, legacy), { recursive: true, force: true })
+  const virtualStore = path.join(profile, 'node_modules', '.pnpm')
+  if (fs.existsSync(virtualStore)) {
+    const pnpmPrefix = legacy.replace('/', '+')
+    for (const entry of fs.readdirSync(virtualStore)) {
+      if (entry === pnpmPrefix || entry.startsWith(`${pnpmPrefix}@`)) {
+        fs.rmSync(path.join(virtualStore, entry), { recursive: true, force: true })
+      }
+    }
+  }
 }
 
 if (isProduction) {

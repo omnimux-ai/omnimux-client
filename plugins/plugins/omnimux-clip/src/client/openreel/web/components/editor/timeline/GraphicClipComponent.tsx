@@ -19,6 +19,7 @@ import {
 } from "../../../services/linked-comp-commands";
 import { renderAndReplaceCommand } from "../../../services/linked-comp-render";
 import { useClipT } from "../../../../../i18n/index.js";
+import { useAgentClipPresence } from "../../../../../presence/AgentTimelineOverlay";
 
 interface GraphicClipComponentProps {
   instance: GraphicInstance;
@@ -152,6 +153,7 @@ const GraphicClipComponentImpl: React.FC<GraphicClipComponentProps> = ({
   const interacting = live !== null;
 
   const linkedId = instance.linkedCompositionId;
+  const agentPresence = useAgentClipPresence(anchorId, instance.id);
   const bar = (
     <div
       role="button"
@@ -162,6 +164,7 @@ const GraphicClipComponentImpl: React.FC<GraphicClipComponentProps> = ({
       aria-pressed={isSelected}
       data-timeline-clip
       data-timeline-item-id={anchorId}
+      data-agent-presence={agentPresence ?? undefined}
       data-clip-kind="graphic"
       data-graphic-id={instance.id}
       data-locked={locked}

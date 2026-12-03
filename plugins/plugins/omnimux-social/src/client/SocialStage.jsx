@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
 import { AccountsMatrixTab } from './AccountsMatrixTab.jsx'
+import { AnalyticsTab } from './analytics/AnalyticsTab.jsx'
 import { PublishHubTab } from './PublishHubTab.jsx'
 import { RiskGuardTab } from './RiskGuardTab.jsx'
 import { RuntimeEnvTab } from './RuntimeEnvTab.jsx'
@@ -8,12 +9,58 @@ import { SOCIAL_TAB_ID } from './sidebar-entry.js'
 import { injectSocialStyles } from './styles.js'
 import { useSocialData } from './use-social.js'
 
-function resolveHeaderBadge(overview, t) {
+function resolveInstallerStage(overview, t, bootstrapping) {
+  const agentInst = overview?.installer?.agent
+  const coreInst = overview?.installer?.core
+  const bootStatus = overview?.bootstrap?.status
+  if (agentInst?.status === 'downloading') {
+    return { active: true, canCancel: true, label: t('downloadingAgent'), percent: agentInst.progress?.percent ?? null }
+  }
+  if (agentInst?.status === 'extracting') {
+    return { active: true, canCancel: false, label: t('extractingAgent'), percent: 100 }
+  }
+  if (coreInst?.status === 'downloading') {
+    return { active: true, canCancel: true, label: t('downloadingCore'), percent: coreInst.progress?.percent ?? null }
+  }
+  if (coreInst?.status === 'extracting') {
+    return { active: true, canCancel: false, label: t('extractingCore'), percent: 100 }
+  }
+  if (bootStatus === 'installing_agent') {
+    return { active: true, canCancel: false, label: t('preparingAgent'), percent: null }
+  }
+  if (bootStatus === 'installing_core') {
+    return { active: true, canCancel: false, label: t('preparingCore'), percent: null }
+  }
+  if (bootStatus === 'starting') {
+    return { active: true, canCancel: false, label: t('preparingStarting'), percent: null }
+  }
+  if (bootstrapping) {
+    const label = !overview?.agent?.installed
+      ? t('preparingAgent')
+      : !overview?.core?.installed
+        ? t('preparingCore')
+        : t('preparingStarting')
+    return { active: true, canCancel: false, label, percent: null }
+  }
+  return { active: false, canCancel: false, label: null, percent: null }
+}
+
+function resolveHeaderBadge(overview, t, bootstrapping) {
   if (!overview) return <Badge variant="neutral">{t('statusWaitingInit')}</Badge>
+  const inst = resolveInstallerStage(overview, t, bootstrapping)
+  if (inst.active) {
+    return <Badge variant="info">{t('statusPreparing')}</Badge>
+  }
   if (overview.sidecar?.running) return <Badge variant="success">{t('statusRunning')}</Badge>
   if (overview.sidecar?.state === 'starting') return <Badge variant="info">{t('statusStarting')}</Badge>
-  if (overview.sidecar?.state === 'error') return <Badge variant="error">{t('statusError')}</Badge>
-  if (overview.platform && !overview.platform.prebuiltSupported && !overview.agent?.installed) {
+  if (
+    overview.sidecar?.state === 'error' ||
+    overview.bootstrap?.status === 'error' ||
+    overview.bootstrap?.status === 'needs_authorization'
+  ) {
+    return <Badge variant="error">{t('statusError')}</Badge>
+  }
+  if (!overview.agent?.installed || !overview.core?.installed) {
     return <Badge variant="warning">{t('statusNeedsSetup')}</Badge>
   }
   return <Badge variant="neutral">{t('statusStopped')}</Badge>
@@ -52,9 +99,12 @@ export function SocialStage({ t, stage, store, visible = true }) {
     extensions,
     loading,
     loadError,
+    bootstrapping,
     toast,
     notify,
     reloadAll,
+    triggerAutoSetup,
+    cancelSetup,
   } = useSocialData({ visible, t })
 
   const handleClose = () => {
@@ -67,21 +117,26 @@ export function SocialStage({ t, stage, store, visible = true }) {
   const tabItems = [
     { id: 'accounts', label: t('tabAccounts'), badge: accounts.length || undefined },
     { id: 'publish', label: t('tabPublish'), badge: publishRecords.length || undefined },
+    { id: 'analytics', label: t('tabAnalytics') },
     { id: 'risk', label: t('tabRisk'), badge: riskAlertCount || undefined },
     { id: 'runtime', label: t('tabEnv') },
   ]
 
   const missingAgent = Boolean(overview && !overview.agent?.installed)
   const missingCore = Boolean(overview && overview.agent?.installed && !overview.core?.installed)
-  const setupBannerText = !overview
+  const instStage = resolveInstallerStage(overview, t, bootstrapping)
+  const unsupportedMissing = Boolean(overview && !overview.platform?.prebuiltSupported && !overview.agent?.installed)
+  const setupBannerText = !overview || instStage.active
     ? null
-    : !overview.platform?.prebuiltSupported && !overview.agent?.installed
+    : unsupportedMissing
       ? overview.platform.unsupportedGuidance
-      : missingAgent
-        ? t('setupMissingAgent')
-        : missingCore && activeTab !== 'runtime'
-          ? t('setupMissingCore')
-          : null
+      : overview.bootstrap?.error
+        ? overview.bootstrap.error
+        : missingAgent
+          ? t('setupReadyHint')
+          : missingCore && activeTab !== 'runtime'
+            ? t('setupNeedCoreHint')
+            : null
 
   return (
     <div
@@ -95,7 +150,7 @@ export function SocialStage({ t, stage, store, visible = true }) {
       <div className="omnimux-social-stage-body omx-stage-scroll">
         <PageHeader
           title={t('title')}
-          badge={resolveHeaderBadge(overview, t)}
+          badge={resolveHeaderBadge(overview, t, bootstrapping)}
           onRefresh={() => reloadAll()}
           refreshing={loading}
           refreshTitle={t('refresh')}
@@ -117,16 +172,46 @@ export function SocialStage({ t, stage, store, visible = true }) {
             </div>
           )}
 
-          {!loadError && setupBannerText && (
-            <div className="omnimux-social-notice" role="status">
+          {!loadError && instStage.active && (
+            <div className="omnimux-social-notice" data-tone="info" role="status">
+              <div className="omnimux-social-notice-col">
+                <span>
+                  {typeof instStage.percent === 'number'
+                    ? `${instStage.label} ${instStage.percent}%`
+                    : instStage.label}
+                </span>
+                <div className="omnimux-social-progress-track">
+                  <div
+                    className="omnimux-social-progress-fill"
+                    style={{ '--social-progress': (instStage.percent ?? 15) / 100 }}
+                  />
+                </div>
+              </div>
+              {instStage.canCancel && (
+                <Button variant="outline" size="sm" onClick={() => void cancelSetup()}>
+                  {t('cancelDownload')}
+                </Button>
+              )}
+            </div>
+          )}
+
+          {!loadError && !instStage.active && setupBannerText && (
+            <div className="omnimux-social-notice" data-tone={overview?.bootstrap?.error ? 'error' : undefined} role="status">
               <div className="omnimux-social-notice-col">
                 <span>{setupBannerText}</span>
               </div>
-              {activeTab !== 'runtime' && (
-                <Button variant="secondary" size="sm" onClick={() => setActiveTab('runtime')}>
-                  {t('goEnv')}
-                </Button>
-              )}
+              <div className="omnimux-social-row">
+                {!unsupportedMissing && (missingAgent || missingCore) && overview?.platform?.prebuiltSupported && (
+                  <Button variant="primary" size="sm" loading={bootstrapping} onClick={() => void triggerAutoSetup()}>
+                    {t('setupOneClick')}
+                  </Button>
+                )}
+                {activeTab !== 'runtime' && (
+                  <Button variant="secondary" size="sm" onClick={() => setActiveTab('runtime')}>
+                    {t('goEnv')}
+                  </Button>
+                )}
+              </div>
             </div>
           )}
 
@@ -153,6 +238,16 @@ export function SocialStage({ t, stage, store, visible = true }) {
             />
           )}
 
+          {activeTab === 'analytics' && (
+            <AnalyticsTab
+              accounts={accounts}
+              t={t}
+              notify={notify}
+              reloadAll={reloadAll}
+              onOpenAccounts={() => setActiveTab('accounts')}
+            />
+          )}
+
           {activeTab === 'risk' && (
             <RiskGuardTab
               riskOverview={riskOverview}
@@ -169,6 +264,9 @@ export function SocialStage({ t, stage, store, visible = true }) {
               proxies={proxies}
               blocklists={blocklists}
               extensions={extensions}
+              bootstrapping={bootstrapping}
+              onAutoSetup={triggerAutoSetup}
+              onCancelSetup={cancelSetup}
               t={t}
               notify={notify}
               reloadAll={reloadAll}

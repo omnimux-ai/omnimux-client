@@ -8,9 +8,15 @@ import { randomUUID } from 'node:crypto'
 import { open as openFile } from 'node:fs/promises'
 import { InfluencerError } from './errors.js'
 import { resolveContainedPath } from './paths.js'
+import {
+  BROWSER_BASE64_UPLOAD_MAX_BYTES,
+  BYTES_PER_MB,
+  DEFAULT_UNBOUNDED_TRANSPORT_MAX_MB,
+  validateMediaAsset,
+} from './domain/media-contract.js'
 
-const MAX_REMOTE_BYTES = 100 * 1024 * 1024 // 100 MiB cap for reference videos/images
-const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+const MAX_REMOTE_BYTES = DEFAULT_UNBOUNDED_TRANSPORT_MAX_MB * BYTES_PER_MB
+const MAX_UPLOAD_BYTES = BROWSER_BASE64_UPLOAD_MAX_BYTES
 const CACHE_MAX_ENTRIES = 100
 const CACHE_MAX_TOTAL_BYTES = 256 * 1024 * 1024
 
@@ -20,6 +26,11 @@ const MIME_BY_EXT = Object.freeze({
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
   '.mp4': 'video/mp4',
   '.mov': 'video/quicktime',
   '.webm': 'video/webm',
@@ -123,6 +134,15 @@ export function sniffMediaFormat(buf) {
   if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
     return { ext: '.jpg', mime: 'image/jpeg', kind: 'image' }
   }
+  if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
+    return { ext: '.bmp', mime: 'image/bmp', kind: 'image' }
+  }
+  if (
+    (buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00)
+    || (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a)
+  ) {
+    return { ext: '.tif', mime: 'image/tiff', kind: 'image' }
+  }
   if (buf.length >= 6) {
     const hdr6 = buf.subarray(0, 6).toString('ascii')
     if (hdr6 === 'GIF87a' || hdr6 === 'GIF89a') {
@@ -136,8 +156,21 @@ export function sniffMediaFormat(buf) {
       return { ext: '.webp', mime: 'image/webp', kind: 'image' }
     }
     if (buf.subarray(4, 8).toString('ascii') === 'ftyp') {
-      const brand = buf.subarray(8, 12).toString('ascii')
-      if (brand === 'qt  ') {
+      const majorBrand = buf.subarray(8, 12).toString('ascii').toLowerCase()
+      const compatLimit = Math.min(buf.length, 64)
+      const compatBrands = []
+      for (let off = 16; off + 4 <= compatLimit; off += 4) {
+        compatBrands.push(buf.subarray(off, off + 4).toString('ascii').toLowerCase())
+      }
+      const allBrands = [majorBrand, ...compatBrands]
+      // Check HEIC/HEIF ISO-BMFF brands before QuickTime/MP4 so HEIC images are never misclassified as video/mp4
+      if (allBrands.some((b) => b === 'heic' || b === 'heix' || b === 'hevc' || b === 'hevx')) {
+        return { ext: '.heic', mime: 'image/heic', kind: 'image' }
+      }
+      if (allBrands.some((b) => b === 'heif' || b === 'mif1' || b === 'msf1')) {
+        return { ext: '.heif', mime: 'image/heif', kind: 'image' }
+      }
+      if (majorBrand === 'qt  ') {
         return { ext: '.mov', mime: 'video/quicktime', kind: 'video' }
       }
       return { ext: '.mp4', mime: 'video/mp4', kind: 'video' }
@@ -326,13 +359,167 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
     if (raw.startsWith('/omnimux/influencer/static/')) {
       return raw
     }
+    if (raw.startsWith('/omnimux/assets/library/preview')) {
+      let parsed
+      try {
+        parsed = new URL(raw, 'http://local.invalid')
+      } catch {
+        throw new InfluencerError('invalid-input', 'Invalid asset library preview URL', 400)
+      }
+      if (parsed.pathname === '/omnimux/assets/library/preview') {
+        if (String(parsed.searchParams.get('path') || '').trim()) {
+          throw new InfluencerError('invalid-input', 'Sub-path asset previews cannot be used as root media files', 400)
+        }
+        const assetId = String(parsed.searchParams.get('id') || '').trim()
+        const fileId = String(parsed.searchParams.get('file') || '').trim()
+        const assetLib = getService?.('assetLibrary')
+        const asset = assetId && typeof assetLib?.getAsset === 'function' ? assetLib.getAsset(assetId) : null
+        const files = Array.isArray(asset?.files) ? asset.files : []
+        const targetFile = (fileId ? files.find((f) => f.id === fileId) : null)
+          || asset?.cover
+          || files.find((f) => f.kind === 'image')
+          || files[0]
+        const localPath = String(targetFile?.real_path || targetFile?.path || '').trim()
+        if (localPath && existsSync(localPath)) {
+          return localPath
+        }
+        throw new InfluencerError('not-found', 'Asset library file not found', 404)
+      }
+    }
     if (raw.startsWith('/')) {
       return `${siteOrigin.replace(/\/$/, '')}${raw}`
     }
     return raw
   }
 
-  async function saveBase64Upload({ dataUrlOrBase64, mimeType = '', filename = 'upload', kind = 'image' }) {
+  function assertSlotValidation(assetDesc, slotContract, kindHint, { viaBrowserUpload = false } = {}) {
+    if (!slotContract) return
+    const check = validateMediaAsset(assetDesc, slotContract, {
+      kind: kindHint || assetDesc.kind || 'image',
+      viaBrowserUpload,
+    })
+    if (check.valid) return
+    if (check.code === 'mime-unsupported') {
+      throw new InfluencerError(
+        'unsupported-media-type',
+        `Media format ${check.params.mime} is not supported by selected model (allowed: ${check.params.formats})`,
+        415,
+        check.params,
+      )
+    }
+    if (check.code === 'browser-upload-too-large') {
+      throw new InfluencerError(
+        'payload-too-large',
+        `File size (${check.params.sizeMb} MB) exceeds browser upload cap (${check.params.browserMaxMb} MB); use local file picker instead`,
+        413,
+        check.params,
+      )
+    }
+    if (check.code === 'file-too-large') {
+      const op = check.params.maxSizeExclusive ? '<' : '<='
+      throw new InfluencerError(
+        'payload-too-large',
+        `File size (${check.params.sizeMb} MB) exceeds model limit (${op} ${check.params.maxSizeMb} MB)`,
+        413,
+        check.params,
+      )
+    }
+    if (check.code === 'video-too-short' || check.code === 'video-too-long') {
+      throw new InfluencerError(
+        'invalid-media',
+        `Video duration (${check.params.durationSec}s) is outside model bounds`,
+        400,
+        check.params,
+      )
+    }
+    throw new InfluencerError('invalid-input', 'Selected model does not accept this reference media slot', 400, check.params)
+  }
+
+  async function probeLocalAsset(filePath) {
+    const abs = String(filePath || '').trim()
+    if (!abs || !existsSync(abs)) {
+      throw new InfluencerError('not-found', 'Local media file does not exist', 404)
+    }
+    const st = statSync(abs)
+    if (!st.isFile()) {
+      throw new InfluencerError('invalid-input', 'Path is not a regular file', 400)
+    }
+    const head = Buffer.alloc(64)
+    let bytesRead = 0
+    const fh = await openFile(abs, 'r')
+    try {
+      const res = await fh.read(head, 0, head.length, 0)
+      bytesRead = res.bytesRead
+    } finally {
+      await fh.close()
+    }
+    const sniffed = sniffMediaFormat(head.subarray(0, bytesRead))
+    if (!sniffed) {
+      throw new InfluencerError('unsupported-media-type', 'Unsupported local file media signature', 415)
+    }
+    return {
+      path: abs,
+      sizeBytes: st.size,
+      mime: sniffed.mime,
+      ext: sniffed.ext,
+      kind: sniffed.kind,
+      sniffed,
+    }
+  }
+
+  async function inspectAndValidateVideo(filePath, resolvedKind, sizeBytes, mime, slotContract, { viaBrowserUpload = false, cleanupOnError = false } = {}) {
+    let metadata = null
+    const mediaInspect = getService?.('mediaInspect')
+    if (mediaInspect && typeof mediaInspect.inspect === 'function' && resolvedKind === 'video') {
+      try {
+        metadata = await mediaInspect.inspect({ path: filePath, type: 'video' })
+      } catch (err) {
+        logger?.warn?.('omnimux-influencer: mediaInspect warning', { error: err?.message })
+      }
+    }
+    const durationSec = Number(metadata?.durationSec ?? metadata?.duration)
+    if (slotContract && resolvedKind === 'video' && Number.isFinite(durationSec)) {
+      try {
+        assertSlotValidation(
+          { sizeBytes, mime, kind: resolvedKind, durationSec },
+          slotContract,
+          'video',
+          { viaBrowserUpload },
+        )
+      } catch (err) {
+        if (cleanupOnError) {
+          try {
+            unlinkSync(filePath)
+          } catch (unlinkErr) {
+            logger?.warn?.('omnimux-influencer: cleanup invalid video failed', { error: unlinkErr?.message })
+          }
+        }
+        throw err
+      }
+    }
+    return metadata
+  }
+
+  async function validateResolvedLocalFile(filePath, kindHint = 'image', slotContract = null) {
+    if (slotContract && !slotContract.supported) {
+      throw new InfluencerError('invalid-input', 'Selected model does not support this reference media slot', 400)
+    }
+    const localMeta = await probeLocalAsset(filePath)
+    const resolvedKind = localMeta.kind || (kindHint === 'video' ? 'video' : 'image')
+    if (slotContract) {
+      assertSlotValidation(localMeta, slotContract, resolvedKind, { viaBrowserUpload: false })
+    }
+    await inspectAndValidateVideo(filePath, resolvedKind, localMeta.sizeBytes, localMeta.mime, slotContract, {
+      viaBrowserUpload: false,
+      cleanupOnError: false,
+    })
+    return localMeta
+  }
+
+  async function saveBase64Upload({ dataUrlOrBase64, mimeType = '', filename = 'upload', kind = 'image', slotContract = null }) {
+    if (slotContract && !slotContract.supported) {
+      throw new InfluencerError('invalid-input', 'Selected model does not support this reference media slot', 400)
+    }
     let base64Body = String(dataUrlOrBase64 || '').trim()
     let detectedMime = String(mimeType || '').split(';')[0].trim().toLowerCase()
     const dataMatch = /^data:([^;,]+);base64,([\s\S]+)$/i.exec(base64Body)
@@ -348,34 +535,40 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
       throw new InfluencerError('invalid-media', 'Uploaded file is empty', 400)
     }
     if (buf.length > MAX_UPLOAD_BYTES) {
-      throw new InfluencerError('payload-too-large', 'Uploaded file exceeds size limit', 413)
+      throw new InfluencerError(
+        'payload-too-large',
+        slotContract?.maxSizeMb && slotContract.maxSizeMb > 100
+          ? `Uploaded file exceeds 100 MB browser upload cap; choose local file picker for up to ${slotContract.maxSizeMb} MB`
+          : 'Uploaded file exceeds size limit',
+        413,
+      )
     }
     const sniffed = sniffMediaFormat(buf)
     if (!sniffed) {
       throw new InfluencerError('unsupported-media-type', 'Unsupported uploaded media signature', 415)
     }
     const resolvedKind = sniffed.kind || (kind === 'video' || detectedMime.startsWith('video/') ? 'video' : 'image')
+    assertSlotValidation(
+      { sizeBytes: buf.length, mime: sniffed.mime, kind: resolvedKind },
+      slotContract,
+      resolvedKind,
+      { viaBrowserUpload: true },
+    )
     const safeName = `${resolvedKind}-${Date.now()}-${randomUUID().slice(0, 8)}${sniffed.ext}`
     const targetPath = join(dirs.uploadsDir, safeName)
     writeFileSync(targetPath, buf, { mode: 0o600 })
 
-    let metadata = null
-    if (resolvedKind === 'video') {
-      const mediaInspect = getService?.('mediaInspect')
-      if (mediaInspect && typeof mediaInspect.inspect === 'function') {
-        try {
-          metadata = await mediaInspect.inspect({ path: targetPath, type: 'video' })
-        } catch (err) {
-          logger?.warn?.('omnimux-influencer: mediaInspect upload warning', { error: err?.message })
-        }
-      }
-    }
+    const metadata = await inspectAndValidateVideo(targetPath, resolvedKind, buf.length, sniffed.mime, slotContract, {
+      viaBrowserUpload: true,
+      cleanupOnError: true,
+    })
 
     return {
       id: safeName,
       kind: resolvedKind,
       mime: sniffed.mime,
       size: buf.length,
+      sizeBytes: buf.length,
       path: targetPath,
       url: toMediaUrl(targetPath),
       metadata,
@@ -383,7 +576,10 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
     }
   }
 
-  async function importLocalFile(sourcePath, kindHint = '') {
+  async function importLocalFile(sourcePath, kindHint = '', { slotContract = null } = {}) {
+    if (slotContract && !slotContract.supported) {
+      throw new InfluencerError('invalid-input', 'Selected model does not support this reference media slot', 400)
+    }
     const abs = String(sourcePath || '').trim()
     if (!abs || !existsSync(abs)) {
       throw new InfluencerError('not-found', 'Selected local file does not exist', 404)
@@ -392,10 +588,10 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
     if (!st.isFile()) {
       throw new InfluencerError('invalid-input', 'Selected path is not a regular file', 400)
     }
-    if (st.size > MAX_UPLOAD_BYTES) {
-      throw new InfluencerError('payload-too-large', 'Local file exceeds 100 MiB cap', 413)
+    if (!slotContract?.maxSizeBytes && st.size > MAX_REMOTE_BYTES) {
+      throw new InfluencerError('payload-too-large', 'Local file exceeds safety size cap', 413)
     }
-    const head = Buffer.alloc(32)
+    const head = Buffer.alloc(64)
     let bytesRead = 0
     const fh = await openFile(abs, 'r')
     try {
@@ -409,24 +605,26 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
       throw new InfluencerError('unsupported-media-type', 'Unsupported local file media signature', 415)
     }
     const resolvedKind = sniffed.kind || (kindHint === 'video' ? 'video' : 'image')
+    assertSlotValidation(
+      { sizeBytes: st.size, mime: sniffed.mime, kind: resolvedKind },
+      slotContract,
+      resolvedKind,
+      { viaBrowserUpload: false },
+    )
     const destName = `${resolvedKind}-${Date.now()}-${randomUUID().slice(0, 8)}${sniffed.ext}`
     const destPath = join(dirs.uploadsDir, destName)
     copyFileSync(abs, destPath)
 
-    let metadata = null
-    const mediaInspect = getService?.('mediaInspect')
-    if (mediaInspect && typeof mediaInspect.inspect === 'function') {
-      try {
-        metadata = await mediaInspect.inspect({ path: destPath, type: resolvedKind })
-      } catch (err) {
-        logger?.warn?.('omnimux-influencer: mediaInspect local import failed', { error: err?.message })
-      }
-    }
+    const metadata = await inspectAndValidateVideo(destPath, resolvedKind, st.size, sniffed.mime, slotContract, {
+      viaBrowserUpload: false,
+      cleanupOnError: true,
+    })
     return {
       id: destName,
       kind: resolvedKind,
       mime: sniffed.mime,
       size: st.size,
+      sizeBytes: st.size,
       path: destPath,
       url: toMediaUrl(destPath),
       metadata,
@@ -434,17 +632,26 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
     }
   }
 
-  async function cacheRemoteMedia(rawUrl, kindHint = 'video', siteOrigin = 'https://omnimux.ai') {
+  async function cacheRemoteMedia(rawUrl, kindHint = 'video', siteOrigin = 'https://omnimux.ai', { slotContract = null } = {}) {
+    if (slotContract && !slotContract.supported) {
+      throw new InfluencerError('invalid-input', 'Selected model does not support this reference media slot', 400)
+    }
     const resolvedInput = resolveRefToLocalOrUrl(rawUrl, siteOrigin)
     if (!resolvedInput.startsWith('http://') && !resolvedInput.startsWith('https://')) {
+      if (existsSync(resolvedInput)) {
+        await validateResolvedLocalFile(resolvedInput, kindHint, slotContract)
+      }
       return resolvedInput
     }
+    const maxBytes = slotContract?.maxSizeBytes
+      ? (slotContract.maxSizeExclusive ? Math.max(0, slotContract.maxSizeBytes - 1) : slotContract.maxSizeBytes)
+      : MAX_REMOTE_BYTES
     let currentUrl = resolvedInput
     let result
     for (let hop = 0; hop < 3; hop += 1) {
       const target = await resolvePublicTarget(currentUrl, resolver)
       try {
-        result = await pinnedDownload(target.url, target, MAX_REMOTE_BYTES)
+        result = await pinnedDownload(target.url, target, maxBytes)
         break
       } catch (err) {
         if (err?.redirectLocation) {
@@ -468,8 +675,18 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
         415,
       )
     }
+    assertSlotValidation(
+      { sizeBytes: result.buffer.length, mime: sniffed.mime, kind: sniffed.kind || kindHint },
+      slotContract,
+      kindHint,
+      { viaBrowserUpload: false },
+    )
     const destPath = join(dirs.cacheDir, `remote-${randomUUID().slice(0, 12)}${sniffed.ext}`)
     writeFileSync(destPath, result.buffer, { mode: 0o600 })
+    await inspectAndValidateVideo(destPath, sniffed.kind || kindHint, result.buffer.length, sniffed.mime, slotContract, {
+      viaBrowserUpload: false,
+      cleanupOnError: true,
+    })
     pruneCacheDir(dirs.cacheDir)
     return destPath
   }
@@ -521,6 +738,9 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
     allowedMediaDirs,
     toMediaUrl,
     resolveRefToLocalOrUrl,
+    probeLocalAsset,
+    validateResolvedLocalFile,
+    assertSlotValidation,
     saveBase64Upload,
     importLocalFile,
     cacheRemoteMedia,

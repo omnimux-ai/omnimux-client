@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,12 +14,14 @@ import { createExportJobs } from './export-jobs.js'
 import { createClipDispatcher, registerClipRoutes } from './http/routes.js'
 import { apply, inject as moduleInject } from './index.js'
 import { createClipCommandBroker } from './live/command-broker.js'
+import { createMediaNotesStore } from './media/mediaNotes.js'
 import { ensureClipDirs, resolveClipPaths } from './paths.js'
 import { createNativeProject } from './store/nativeProject.js'
 import { createProjectStore } from './store/projectStore.js'
 import { nativeProjectView } from './timeline/nativeProjectView.js'
 import { createEmptySchema } from './client/store/timelineTypes.js'
 import { createClipTools, registerClipTools } from './tools.js'
+import { createFakeMediaFfmpeg } from '../test/media-ffmpeg-fixture.js'
 import { createFakeAssetLibrary, sampleRecipe } from '../test/recipe-fixture.js'
 
 const prefix = '/omnimux-clip/api'
@@ -27,11 +30,12 @@ const canvasTab = 'omnimux-workflow:canvas'
 const binding = { workspaceId: 'ws_canvas', nodeId: 'composition', projectId: 'clip_node_canvas' }
 const exec = { agent: { session: { id: 'chat-a' } }, session: { id: 'chat-b' } }
 
-function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary } = {}) {
+function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getMediaResolver, getAttachments, mediaFfmpeg } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'omnimux-clip-host-')))
   const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
   const store = createProjectStore({ paths })
-  const exportJobs = jobs ?? createExportJobs({ paths })
+  const exportJobs = jobs ?? createExportJobs({ paths, mediaFfmpeg })
+  const mediaNotes = createMediaNotesStore({ paths })
   let clock = Date.now()
   const windows = []
   const workflowCalls = []
@@ -54,8 +58,8 @@ function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary } = {}) {
     },
   })
   const broker = createClipCommandBroker({ getHubEvents, getWorkflowClip, now: () => clock, pollMs: 5 })
-  const dispatcher = createClipDispatcher({ paths, store, broker, getWorkflowClip, getAssetLibrary, exportJobs })
-  const specs = createClipTools({ store, broker, getWorkflowClip, getAssetLibrary, exportJobs })
+  const dispatcher = createClipDispatcher({ paths, store, broker, getWorkflowClip, getAssetLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg })
+  const specs = createClipTools({ store, broker, getWorkflowClip, getAssetLibrary, getMediaResolver, exportJobs, mediaNotes, mediaFfmpeg, getAttachments })
   const tools = new Map(specs.map((tool) => [tool.name, tool]))
   let handler
   registerClipRoutes({ register(route) { handler = route.handler; return () => {} } }, dispatcher, {
@@ -105,7 +109,7 @@ function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary } = {}) {
     return data
   }
   const post = (client, action, body) => http('POST', `/live/${action}`, body, client)
-  return { home, paths, store, tools, specs, connect, http, post, workflowCalls, drafts,
+  return { home, paths, store, exportJobs, tools, specs, connect, http, post, workflowCalls, drafts,
     tick: (ms) => { clock += ms }, authRead: () => authRead,
     execute: (name, args, identity = exec) => tools.get(name).execute(args, identity),
   }
@@ -156,7 +160,7 @@ describe('clip_* tools', () => {
     const { specs: tools } = fixture(t)
     assert.deepEqual(
       tools.map((item) => item.name),
-      ['clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export'],
+      ['clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_look_media', 'clip_note_media', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export'],
     )
   })
 
@@ -435,7 +439,7 @@ describe('apply() host entry', () => {
       inject: () => {},
     })
     assert.deepEqual(registered, [
-      'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open',
+      'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_look_media', 'clip_note_media', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open',
       'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
     ])
     assert.deepEqual(sections, ['clip:ops'])
@@ -464,7 +468,7 @@ test('registers the thirteen Clip tools and forwards the Cordis execution identi
   const registered = []
   registerClipTools({ tools: { register: tool => registered.push(tool) } }, h.specs)
   assert.deepEqual(registered.map(tool => tool.name), [
-    'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
+    'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_look_media', 'clip_note_media', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
   ])
   const clientA = h.connect('one')
   const clientB = h.connect('two', 'chat-b')
@@ -1778,4 +1782,589 @@ test('clip_recipes, clip_recipe_save and /recipes share one store, errors and au
   const closed = fixture(t)
   await rejectsCode(closed.execute('clip_recipes', { action: 'list' }), 'asset-library-unavailable')
   assert.equal((await closed.http('GET', '/recipes')).status, 503)
+})
+
+test('clip_look_media, clip_note_media, clip_get visualNote enrichment, and HTTP media sight parity (#596)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({ supportsDrawtext: true })
+  const workspaceDir = realpathSync(mkdtempSync(join(tmpdir(), 'clip-p0-ws-')))
+  const outsideFile = join(tmpdir(), `clip-p0-outside-${Date.now()}.mp4`)
+  t.after(() => {
+    rmSync(workspaceDir, { recursive: true, force: true })
+    rmSync(outsideFile, { force: true })
+  })
+
+  const videoPath = join(workspaceDir, 'product-hero.mp4')
+  writeFileSync(videoPath, Buffer.from('hero-video-v1-bytes'))
+  writeFileSync(outsideFile, readFileSync(videoPath))
+
+  const savedImages = []
+  const h = fixture(t, {
+    mediaFfmpeg,
+    getAttachments: () => ({
+      async saveImage({ data, mediaType, name }) {
+        savedImages.push({ bytes: data.length, mediaType, name })
+        return { kind: 'image', mediaType, name }
+      },
+    }),
+  })
+  const wsExec = { agent: { session: { id: 'chat-a', header: { cwd: workspaceDir } } } }
+
+  // Workspace path boundary enforced
+  await rejectsCode(h.execute('clip_look_media', { path: outsideFile }, wsExec), 'path-denied')
+  assert.equal((await h.http('POST', '/media/contact-sheet', { path: videoPath })).status, 403)
+
+  // Generate contact sheet for unplaced footage before adding to any timeline
+  const sheet = await h.execute('clip_look_media', {
+    path: 'product-hero.mp4',
+    count: 4,
+    columns: 2,
+    tileWidth: 200,
+  }, wsExec)
+  assert.equal(sheet.mediaKind, 'video')
+  assert.equal(sheet.contactSheet.columns, 2)
+  assert.equal(sheet.contactSheet.rows, 2)
+  assert.equal(sheet.contactSheet.frameCount, 4)
+  assert.equal(sheet.attachment?.mediaType, 'image/jpeg')
+  assert.equal(savedImages.length, 1)
+  assert.equal('visualNote' in sheet, false)
+
+  // Output render format omits U+00B7 middle dots and attaches image
+  const rendered = h.tools.get('clip_look_media').output.render({}, sheet)
+  assert.equal(rendered[0].type, 'text')
+  assert.equal(rendered[0].text.includes('\u00B7'), false)
+  assert.equal(rendered[1].type, 'image')
+
+  // Store SHA-256 visual note using the same workspace selector (auto-resolves sha256)
+  const noted = await h.execute('clip_note_media', {
+    action: 'set',
+    path: 'product-hero.mp4',
+    summary: 'Studio hero angle with crisp mid-section zoom',
+    tags: ['hero', 'studio'],
+    shots: [{ fromSec: 0.4, toSec: 1.8, label: 'Hero reveal', quality: 'good' }],
+  }, wsExec)
+  assert.equal(noted.saved, true)
+  assert.equal(noted.note.sha256, sheet.sha256)
+
+  // Second clip_look_media surfaces visualNote automatically
+  const sheetWithNote = await h.execute('clip_look_media', { path: 'product-hero.mp4', count: 4 }, wsExec)
+  assert.equal(sheetWithNote.visualNote?.summary, 'Studio hero angle with crisp mid-section zoom')
+  assert.deepEqual(sheetWithNote.visualNote?.tags, ['hero', 'studio'])
+  assert.equal(sheetWithNote.visualNote?.shotCount, 1)
+
+  // Create saved project with media item carrying that sha256 -> clip_get(full) enriches media[].visualNote
+  const proj = createNativeProject('proj-notes', 'Notes Project')
+  proj.mediaLibrary.items.push({
+    id: 'm-hero',
+    type: 'video',
+    name: 'product-hero-renamed.mp4',
+    omnimuxSource: {
+      id: 'lib:hero',
+      version: `sha256:${sheet.sha256}`,
+      digest: sheet.sha256,
+      handle: { v: 1, scope: 'library-file', libraryAssetId: 'ast_1', fileId: 'f_1', sha256: sheet.sha256 },
+    },
+    metadata: { duration: 2.4, width: 480, height: 270 },
+  })
+  h.store.create('proj-notes', proj)
+  const fullView = await h.execute('clip_get', { projectId: 'proj-notes', view: 'full' })
+  assert.equal(fullView.media[0].visualNote?.summary, 'Studio hero angle with crisp mid-section zoom')
+
+  // Modifying underlying file bytes changes sha256 and automatically invalidates stale notes
+  writeFileSync(videoPath, Buffer.from('hero-video-v2-modified-bytes'))
+  const afterModify = await h.execute('clip_note_media', { action: 'get', path: 'product-hero.mp4' }, wsExec)
+  assert.equal(afterModify.found, false)
+  assert.notEqual(afterModify.sha256, sheet.sha256)
+
+  // HTTP surface parity + auth gate
+  const httpList = await h.http('GET', '/media/notes?tag=hero')
+  assert.equal(httpList.status, 200)
+  assert.equal(httpList.body.count, 1)
+  assert.equal((await h.http('GET', `/media/notes/${sheet.sha256}`)).body.note.summary, 'Studio hero angle with crisp mid-section zoom')
+  assert.equal((await h.http('PUT', `/media/notes/${sheet.sha256}`, { summary: 'HTTP updated note', tags: ['v2'] })).body.note.summary, 'HTTP updated note')
+  assert.equal((await h.http('DELETE', `/media/notes/${sheet.sha256}`)).body.deleted, true)
+  assert.equal((await h.http('GET', `/media/notes/${sheet.sha256}`)).status, 404)
+  assert.equal((await h.http('GET', '/media/notes', undefined, undefined, { 'deny-request': '1' })).status, 401)
+})
+
+test('clip_look_media and clip_note_media resolve managed library/project handles via mediaResolver and clean up staged temp files (#596)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({ supportsDrawtext: true })
+  const workDir = mkdtempSync(join(tmpdir(), 'clip-p0-resolver-'))
+  t.after(() => rmSync(workDir, { recursive: true, force: true }))
+  const bytes = Buffer.from('managed-lib-sample-mp4-bytes')
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+
+  const resolverCalls = []
+  const projHandle = { v: 1, scope: 'project-asset', workspaceId: 'ws_alpha', rel: 'assets/intro.mp4', sha256 }
+  const h = fixture(t, {
+    mediaFfmpeg,
+    getAssetLibrary: () => ({
+      getAsset: (id) => (id === 'ast_lib1' ? { id: 'ast_lib1', name: 'Library Intro', files: [{ id: 'fil_1', kind: 'video', name: 'intro.mp4' }] } : null),
+    }),
+    workflowClip: {
+      resolveBinding: () => ({ workspaceId: 'ws_alpha', nodeId: 'n1', projectId: 'clip_p' }),
+      saveDraft: () => {},
+      resolveProjectAsset: (workspaceId, assetId) => {
+        if (workspaceId === 'ws_alpha' && assetId === 'pa_1') {
+          return { handle: projHandle, name: 'Workspace Intro' }
+        }
+        return null
+      },
+    },
+    getMediaResolver: () => ({
+      async stat(handle) {
+        resolverCalls.push({ op: 'stat', scope: handle.scope, workspaceId: handle.workspaceId })
+        return {
+          status: 'ok',
+          exists: true,
+          canonicalHandle: handle,
+          currentSha256: sha256,
+          size: bytes.length,
+          mimeType: 'video/mp4',
+          displayName: handle.scope === 'library-file' ? 'Library Intro.mp4' : 'Workspace Intro.mp4',
+        }
+      },
+      async open(handle) {
+        resolverCalls.push({ op: 'open', scope: handle.scope, workspaceId: handle.workspaceId })
+        return {
+          canonicalHandle: handle,
+          sha256,
+          size: bytes.length,
+          mimeType: 'video/mp4',
+          displayName: handle.scope === 'library-file' ? 'Library Intro.mp4' : 'Workspace Intro.mp4',
+          async *openRange(start, end) {
+            yield bytes.subarray(start, end + 1)
+          },
+        }
+      },
+    }),
+  })
+
+  // Note via libraryAssetId (no large download required, stat only)
+  const noted = await h.execute('clip_note_media', {
+    action: 'set',
+    libraryAssetId: 'ast_lib1',
+    summary: 'Managed asset library clip',
+    tags: ['managed'],
+  })
+  assert.equal(noted.note.sha256, sha256)
+  assert.equal(resolverCalls.some((c) => c.op === 'open'), false)
+
+  // Look via projectAssetId + workspaceId (would fail if resolveToolMedia built a partial workflow binding)
+  const sheet = await h.execute('clip_look_media', {
+    projectAssetId: 'pa_1',
+    workspaceId: 'ws_alpha',
+    count: 2,
+    columns: 2,
+    tileWidth: 160,
+  })
+  assert.equal(sheet.sha256, sha256)
+  assert.equal(sheet.displayName, 'Workspace Intro.mp4')
+  assert.equal(sheet.visualNote?.summary, 'Managed asset library clip')
+  assert.equal(resolverCalls.some((c) => c.op === 'open' && c.scope === 'project-asset'), true)
+  // Staged temp video must be cleaned up inside tmpDir
+  assert.deepEqual(readdirSync(h.paths.tmpDir), [])
+
+  // Uppercase sha256 normalizes to lowercase on get miss, and list rejects stray selector fields
+  const miss = await h.execute('clip_note_media', { action: 'get', sha256: 'F'.repeat(64) })
+  assert.deepEqual(miss, { found: false, sha256: 'f'.repeat(64) })
+  await rejectsCode(h.execute('clip_note_media', { action: 'list', workspaceId: 'ws_alpha' }), 'invalid-json')
+})
+
+test('HTTP POST /media/notes/resolve and POST /media/contact-sheet enforce auth, lossless JSON, and validation (#596)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({ supportsDrawtext: true })
+  const workDir = mkdtempSync(join(tmpdir(), 'clip-p0-http-'))
+  t.after(() => rmSync(workDir, { recursive: true, force: true }))
+  const sampleMp4 = join(workDir, 'http-sample.mp4')
+  const bytes = Buffer.from('http-sample-mp4-bytes')
+  writeFileSync(sampleMp4, bytes)
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+
+  const h = fixture(t, {
+    mediaFfmpeg,
+    getAssetLibrary: () => ({
+      getAsset: (id) => (id === 'ast_no_mime' ? { id: 'ast_no_mime', name: 'No Mime Clip', files: [{ id: 'fil_nm', kind: 'video', name: 'clip.mp4' }] } : null),
+    }),
+    getMediaResolver: () => ({
+      // Intentionally omit mimeType to verify resolve returns lossless JSON with no undefined mimeType key
+      async stat(handle) {
+        return {
+          status: 'ok',
+          exists: true,
+          canonicalHandle: handle,
+          currentSha256: sha256,
+          size: bytes.length,
+          displayName: 'No Mime Clip.mp4',
+        }
+      },
+      async open(handle) {
+        return {
+          canonicalHandle: handle,
+          sha256,
+          size: bytes.length,
+          mimeType: 'video/mp4',
+          displayName: 'No Mime Clip.mp4',
+          async *openRange(start, end) {
+            yield bytes.subarray(start, end + 1)
+          },
+        }
+      },
+    }),
+  })
+
+  // /media/notes/resolve: 401 auth gate + 403 path/sourceUrl deny + 200 lossless JSON (found: false -> found: true)
+  assert.equal((await h.http('POST', '/media/notes/resolve', { libraryAssetId: 'ast_no_mime' }, undefined, { 'deny-request': '1' })).status, 401)
+  assert.equal((await h.http('POST', '/media/notes/resolve', { path: sampleMp4 })).status, 403)
+  assert.equal((await h.http('POST', '/media/notes/resolve', { sourceUrl: '/api/omnimux-clip/files/x.mp4' })).status, 403)
+
+  const resolvedMiss = await h.http('POST', '/media/notes/resolve', { libraryAssetId: 'ast_no_mime' })
+  assert.equal(resolvedMiss.status, 200)
+  assert.equal(resolvedMiss.body.sha256, sha256)
+  assert.equal(resolvedMiss.body.found, false)
+  assert.equal(Object.hasOwn(resolvedMiss.body, 'mimeType'), false)
+  assert.deepEqual(JSON.parse(JSON.stringify(resolvedMiss.body)), resolvedMiss.body)
+
+  await h.http('PUT', `/media/notes/${sha256}`, { summary: 'Resolved note summary', tags: ['resolved'] })
+  const resolvedHit = await h.http('POST', '/media/notes/resolve', { libraryAssetId: 'ast_no_mime' })
+  assert.equal(resolvedHit.status, 200)
+  assert.equal(resolvedHit.body.found, true)
+  assert.equal(resolvedHit.body.note.summary, 'Resolved note summary')
+  assert.equal(Object.hasOwn(resolvedHit.body, 'mimeType'), false)
+
+  // /media/contact-sheet: 401 auth gate + 400 validation + 200 managed handle execution
+  assert.equal((await h.http('POST', '/media/contact-sheet', { libraryAssetId: 'ast_no_mime' }, undefined, { 'deny-request': '1' })).status, 401)
+  assert.equal((await h.http('POST', '/media/contact-sheet', { libraryAssetId: 'ast_no_mime', fromSec: 'abc' })).status, 400)
+  assert.equal((await h.http('POST', '/media/contact-sheet', { libraryAssetId: 'ast_no_mime', tileWidth: 'abc' })).status, 400)
+  assert.equal((await h.http('POST', '/media/contact-sheet', { libraryAssetId: 'ast_no_mime', tileWidth: -10 })).status, 400)
+  assert.equal((await h.http('POST', '/media/contact-sheet', { libraryAssetId: 'ast_no_mime', timestamps: 'yes' })).status, 400)
+
+  const httpSheet = await h.http('POST', '/media/contact-sheet', {
+    libraryAssetId: 'ast_no_mime',
+    count: 2,
+    columns: 2,
+    tileWidth: 180,
+    timestamps: false,
+  })
+  assert.equal(httpSheet.status, 200)
+  assert.equal(httpSheet.body.sha256, sha256)
+  assert.equal(httpSheet.body.contactSheet.frameCount, 2)
+  assert.equal(httpSheet.body.contactSheet.timestampsRendered, false)
+  assert.equal(httpSheet.body.visualNote?.summary, 'Resolved note summary')
+  assert.deepEqual(readdirSync(h.paths.tmpDir), [])
+})
+
+test('clip_export validates loudness bounds and surfaces normalized loudness output (#600)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({
+    loudnessStats: {
+      input_i: '-23.10',
+      input_tp: '-3.80',
+      input_lra: '5.00',
+      input_thresh: '-33.40',
+      target_offset: '0.20',
+    },
+  })
+  const h = fixture(t, { mediaFfmpeg })
+  h.store.create('loud_proj', createNativeProject('loud_proj', 'Loud Proj'))
+  const client = h.connect('loud-win')
+  const leaseId = await acquire(h, client, 'loud_proj')
+
+  await rejectsCode(h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    truePeakLimitDbtp: -1.5,
+  }), 'invalid-json')
+  await rejectsCode(h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    loudnessTargetLufs: -42,
+  }), 'invalid-json')
+
+  const validMp4 = Buffer.from(`
+AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMobW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAA
+AQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAgAAAlN0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAA
+AAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHL
+bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRl
+b0hhbmRsZXIAAAABdm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAA
+AQAAATZzdGJsAAAAtnN0c2QAAAAAAAAAAQAAAKZhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAA
+AAABFExhdmM2My4xLjEwMiBsaWJ4MjY0AAAAAAAAAAAAAAAAGP//AAAALGF2Y0MBQsAK/+EAFWdCwAraewEQAAADABAAAAMA
+SPEiagEABGjOD8gAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAABAAAAAAAAAAAYc3R0cwAAAAAAAAABAAAAAgAAIAAA
+AAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAABcA
+AAAJAAAAFHN0Y28AAAAAAAAAAQAAA1gAAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAA
+AAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYzLjEuMTAyAAAACGZyZWUAAAAobWRhdAAAABNliIQ6
+EYoAAjFxwABDyjgACAXgAAAABUGaIBKl
+`, 'base64')
+
+  const requestId = 'req-loud-export-1'
+  const pending = h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    loudnessTargetLufs: -14,
+    truePeakLimitDbtp: -1,
+    requestId,
+  })
+  const claim = await h.post(client, 'claim', { leaseId, requestId })
+  assert.equal(claim.status, 200)
+  const { command } = claim.body
+  assert.equal(Object.hasOwn(command.args, 'loudnessTargetLufs'), false)
+  assert.equal(Object.hasOwn(command.args, 'truePeakLimitDbtp'), false)
+
+  const stagedPath = join(h.paths.tmpDir, `live-${command.exportJobId}.mp4`)
+  writeFileSync(stagedPath, validMp4)
+  await h.exportJobs.upload({
+    exportJobId: command.exportJobId,
+    uploadToken: command.uploadToken,
+    projectId: 'loud_proj',
+    tempPath: stagedPath,
+  })
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId,
+    receiptToken: command.receiptToken,
+    result: { exportJobId: command.exportJobId },
+  })
+
+  const exported = await pending
+  assert.equal(exported.status, 'file-saved')
+  assert.deepEqual(exported.output.loudness, {
+    targetLufs: -14,
+    truePeakLimitDbtp: -1,
+    measuredInputLufs: -23.1,
+    measuredInputTruePeakDbtp: -3.8,
+    applied: true,
+  })
+
+  // autoOpen=true must also strip loudness params from live editor command args
+  const autoOpenReq = 'req-loud-autoopen-1'
+  const autoOpenPending = h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    autoOpen: true,
+    loudnessTargetLufs: -16,
+    truePeakLimitDbtp: -2,
+    requestId: autoOpenReq,
+  })
+  const autoOpenClaim = await h.post(client, 'claim', { leaseId, requestId: autoOpenReq })
+  assert.equal(autoOpenClaim.status, 200)
+  assert.equal(Object.hasOwn(autoOpenClaim.body.command.args, 'loudnessTargetLufs'), false)
+  assert.equal(Object.hasOwn(autoOpenClaim.body.command.args, 'truePeakLimitDbtp'), false)
+  const autoOpenStage = join(h.paths.tmpDir, `live-${autoOpenClaim.body.command.exportJobId}.mp4`)
+  writeFileSync(autoOpenStage, validMp4)
+  await h.exportJobs.upload({
+    exportJobId: autoOpenClaim.body.command.exportJobId,
+    uploadToken: autoOpenClaim.body.command.uploadToken,
+    projectId: 'loud_proj',
+    tempPath: autoOpenStage,
+  })
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId: autoOpenReq,
+    receiptToken: autoOpenClaim.body.command.receiptToken,
+    result: { exportJobId: autoOpenClaim.body.command.exportJobId },
+  })
+  const autoOpenDone = await autoOpenPending
+  assert.equal(autoOpenDone.output.loudness.targetLufs, -16)
+
+  // Live clip_get (validateRead) preserves transform, speedKeyframeCount, and pitchCorrection
+  const readReq = 'req-live-get-p1'
+  const readPending = h.execute('clip_get', { projectId: 'loud_proj', view: 'full', requestId: readReq })
+  const readClaim = await h.post(client, 'claim', { leaseId, requestId: readReq })
+  assert.equal(readClaim.status, 200)
+  const baseLive = nativeProjectView({ ...h.store.load('loud_proj'), revision: 2 }, { view: 'full' })
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId: readReq,
+    receiptToken: readClaim.body.command.receiptToken,
+    result: {
+      ...baseLive,
+      tracks: [{
+        id: 'trk-v1',
+        index: 0,
+        name: 'Video',
+        type: 'video',
+        locked: false,
+        syncLock: true,
+        hidden: false,
+        muted: false,
+        solo: false,
+        soloSafe: false,
+        clipCount: 1,
+        clips: [{
+          id: 'clip-v1',
+          name: 'Hero',
+          trackId: 'trk-v1',
+          trackIndex: 0,
+          trackType: 'video',
+          kind: 'media',
+          startSec: 0,
+          endSec: 2,
+          durationSec: 2,
+          mediaId: 'med-v1',
+          mediaType: 'video',
+          sourceInSec: 0,
+          sourceOutSec: 3,
+          speed: 1,
+          speedKeyframeCount: 3,
+          pitchCorrection: false,
+          volume: 1,
+          keyframeCount: 0,
+          hasEffects: false,
+          hasColorGrading: false,
+          transform: {
+            position: { x: 10, y: -5 },
+            scale: { x: 1.2, y: 1.2 },
+            rotation: 0,
+            opacity: 0.9,
+            fitMode: 'cover',
+            crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
+          },
+        }],
+      }],
+    },
+  })
+  const liveRead = await readPending
+  const [liveClip] = liveRead.tracks.at(0).clips
+  assert.equal(liveClip.speedKeyframeCount, 3)
+  assert.equal(liveClip.pitchCorrection, false)
+  assert.deepEqual(liveClip.transform.crop, { x: 0.1, y: 0.1, width: 0.8, height: 0.8 })
+  assert.equal(liveClip.transform.fitMode, 'cover')
+})
+
+test('clip_analyze media_index & search and HTTP /media/index + /projects/:id/search enforce boundaries and return unified hits (#601)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({
+    sceneCutTimes: [0.9, 2.2],
+    signalStats: { yavg: 132.5, satavg: 74.0, ydif: 6.2 },
+    blurScore: 3.9,
+    loudnessStats: { input_i: '-16.4', input_tp: '-1.8', input_lra: '5.1' },
+  })
+  const workDir = mkdtempSync(join(tmpdir(), 'clip-p2-index-'))
+  t.after(() => rmSync(workDir, { recursive: true, force: true }))
+  const bytes = Buffer.from('p2-indexed-library-clip-bytes')
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  const projHandle = { v: 1, scope: 'library-file', libraryAssetId: 'ast_p2', fileId: 'fil_p2', sha256 }
+
+  const h = fixture(t, {
+    mediaFfmpeg,
+    getAssetLibrary: () => ({
+      getAsset: (id) => (id === 'ast_p2' ? { id: 'ast_p2', name: 'Unboxing B-Roll', files: [{ id: 'fil_p2', kind: 'video', name: 'broll.mp4' }] } : null),
+    }),
+    getMediaResolver: () => ({
+      async stat(handle) {
+        return {
+          status: 'ok',
+          exists: true,
+          canonicalHandle: handle,
+          currentSha256: sha256,
+          size: bytes.length,
+          mimeType: 'video/mp4',
+          displayName: 'broll.mp4',
+        }
+      },
+      async open(handle) {
+        return {
+          canonicalHandle: handle,
+          sha256,
+          size: bytes.length,
+          mimeType: 'video/mp4',
+          displayName: 'broll.mp4',
+          async *openRange(start, end) {
+            yield bytes.subarray(start, end + 1)
+          },
+        }
+      },
+    }),
+  })
+
+  // Raw path/sourceUrl denied over Host HTTP
+  const deniedRaw = await h.http('POST', '/media/index', { path: '/etc/passwd' })
+  assert.equal(deniedRaw.status, 403)
+  assert.equal(deniedRaw.body.error, 'path-denied')
+
+  // HTTP managed handle indexing -> cached -> forced refresh
+  const indexedHttp = await h.http('POST', '/media/index', { libraryAssetId: 'ast_p2' })
+  assert.equal(indexedHttp.status, 200)
+  assert.equal(indexedHttp.body.cached, false)
+  assert.deepEqual(indexedHttp.body.sceneCuts, [0.9, 2.2])
+  assert.equal(indexedHttp.body.videoQuality.blurMetricAvailable, true)
+  assert.equal(indexedHttp.body.audio.integratedLufs, -16.4)
+
+  // Tool media_index reads cache for same digest
+  const indexedTool = await h.execute('clip_analyze', { mode: 'media_index', libraryAssetId: 'ast_p2' })
+  assert.equal(indexedTool.mode, 'media_index')
+  assert.equal(indexedTool.cached, true)
+  assert.equal(indexedTool.sha256, sha256)
+
+  // Cross-mode parameter guards stay strict
+  await assert.rejects(
+    () => h.execute('clip_analyze', { mode: 'transcript', projectId: 'p1', sceneThreshold: 0.4 }),
+    (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+  )
+  await assert.rejects(
+    () => h.execute('clip_analyze', { mode: 'transcript', projectId: 'p1', workspaceId: 'ws_1' }),
+    (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+  )
+  await assert.rejects(
+    () => h.execute('clip_analyze', { mode: 'beats', projectId: 'p1', workspaceId: 'ws_1' }),
+    (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+  )
+  await assert.rejects(
+    () => h.execute('clip_analyze', { mode: 'media_index', libraryAssetId: 'ast_p2', query: 'coffee' }),
+    (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+  )
+
+  // Visual note + saved project with subtitle + media item
+  await h.execute('clip_note_media', {
+    action: 'set',
+    libraryAssetId: 'ast_p2',
+    summary: 'Overhead unboxing desk angle with clean ceramic pour',
+    tags: ['desk', 'ceramic'],
+    shots: [{ fromSec: 0.9, toSec: 2.2, label: 'Macro ceramic lid reveal', quality: 'good' }],
+  })
+  const proj = createNativeProject('proj-p2-search', 'P2 Search Project')
+  proj.mediaLibrary.items.push({
+    id: 'm-broll',
+    type: 'video',
+    name: 'broll.mp4',
+    omnimuxSource: {
+      id: 'lib:broll',
+      version: `sha256:${sha256}`,
+      digest: sha256,
+      handle: projHandle,
+    },
+    metadata: { duration: 3.0, width: 640, height: 360 },
+  })
+  proj.timeline.tracks = [
+    {
+      id: 'trk-v',
+      name: 'Video',
+      type: 'video',
+      clips: [{ id: 'clip-broll', mediaId: 'm-broll', trackId: 'trk-v', startTime: 1.5, duration: 2.4 }],
+      transitions: [],
+    },
+  ]
+  proj.timeline.subtitles = [
+    { id: 's1', trackId: 'trk-t', text: 'Ceramic lid pops right open.', startTime: 0.4, endTime: 1.8 },
+  ]
+  h.store.create('proj-p2-search', proj)
+
+  const searchTool = await h.execute('clip_analyze', { mode: 'search', projectId: 'proj-p2-search', query: 'ceramic lid', limit: 5 })
+  assert.equal(searchTool.mode, 'search')
+  assert.ok(searchTool.count >= 2)
+  assert.equal(searchTool.matches.at(0)?.source, 'note_shot')
+  assert.equal(searchTool.matches.at(0)?.timelineClips.at(0)?.clipId, 'clip-broll')
+
+  const searchHttp = await h.http('GET', '/projects/proj-p2-search/search?q=ceramic%20lid&limit=2')
+  assert.equal(searchHttp.status, 200)
+  assert.equal(searchHttp.body.count, 2)
+  assert.equal(searchHttp.body.projectId, 'proj-p2-search')
+
+  const fallbackSearchHttp = await h.http('GET', '/projects/proj-p2-search/search?q=&query=ceramic')
+  assert.equal(fallbackSearchHttp.status, 200)
+  assert.ok(fallbackSearchHttp.body.count >= 2)
+
+  const longQueryHttp = await h.http('GET', `/projects/proj-p2-search/search?q=${'a'.repeat(161)}`)
+  assert.equal(longQueryHttp.status, 400)
+
+  const badSearchHttp = await h.http('GET', '/projects/proj-p2-search/search')
+  assert.equal(badSearchHttp.status, 400)
+  assert.equal((await h.http('POST', '/media/index', { libraryAssetId: 'ast_p2' }, undefined, { 'deny-request': '1' })).status, 401)
 })

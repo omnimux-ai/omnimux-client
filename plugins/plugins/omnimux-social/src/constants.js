@@ -44,10 +44,22 @@ export const PINNED_UPSTREAM = Object.freeze({
   }),
 })
 
-export const SUPPORTED_PLATFORMS = Object.freeze(['tiktok', 'x', 'youtube', 'instagram'])
+export const SUPPORTED_PLATFORMS = Object.freeze([
+  'tiktok',
+  'x',
+  'youtube',
+  'instagram',
+  'facebook',
+  'douyin',
+  'xhs',
+  'kuaishou',
+  'wechat-channels',
+  'bilibili',
+])
 export const ACCOUNT_STATUSES = Object.freeze(['active', 'paused', 'archived'])
 export const LOGIN_STATES = Object.freeze(['logged_in', 'expired', 'needs_login', 'unknown', 'suspended'])
 export const CONSISTENCY_LEVELS = Object.freeze(['pass', 'warn', 'high'])
+export const PUBLISH_VISIBILITIES = Object.freeze(['public', 'friends', 'private', 'unlisted'])
 
 export const SOCIAL_TOOL_NAMES = Object.freeze([
   'social_accounts_list',
@@ -58,6 +70,7 @@ export const SOCIAL_TOOL_NAMES = Object.freeze([
   'social_team_sync',
   'social_publish_manage',
   'social_risk_manage',
+  'social_analytics',
 ])
 
 export const RISK_STAGES = Object.freeze(['new', 'warming', 'active', 'cooling', 'restricted'])
@@ -89,11 +102,43 @@ export const PUBLISH_STATUSES = Object.freeze([
   'cancelled',
 ])
 
+export const PLATFORM_LOGIN_URLS = Object.freeze({
+  tiktok: 'https://www.tiktok.com/',
+  x: 'https://x.com/i/flow/login',
+  youtube: 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F',
+  instagram: 'https://www.instagram.com/',
+  facebook: 'https://www.facebook.com/login/',
+  douyin: 'https://creator.douyin.com/',
+  xhs: 'https://www.xiaohongshu.com/explore',
+  kuaishou: 'https://cp.kuaishou.com/',
+  'wechat-channels': 'https://channels.weixin.qq.com/',
+  bilibili: 'https://passport.bilibili.com/login',
+})
+
 export const PLATFORM_STUDIO_URLS = Object.freeze({
   tiktok: 'https://www.tiktok.com/tiktokstudio/upload?from=webapp',
   x: 'https://x.com/compose/post',
   youtube: 'https://studio.youtube.com/',
   instagram: 'https://www.instagram.com/',
+  facebook: 'https://www.facebook.com/',
+  douyin: 'https://creator.douyin.com/creator-micro/content/upload',
+  xhs: 'https://creator.xiaohongshu.com/publish/publish?source=official',
+  kuaishou: 'https://cp.kuaishou.com/article/publish/video',
+  'wechat-channels': 'https://channels.weixin.qq.com/platform/post/create',
+  bilibili: 'https://member.bilibili.com/platform/upload/video/frame?page_from=creative_home_top_upload',
+})
+
+export const PLATFORM_MANAGE_URLS = Object.freeze({
+  tiktok: 'https://www.tiktok.com/tiktokstudio/content',
+  x: 'https://x.com/home',
+  youtube: 'https://studio.youtube.com/',
+  instagram: 'https://www.instagram.com/',
+  facebook: 'https://www.facebook.com/',
+  douyin: 'https://creator.douyin.com/creator-micro/content/manage',
+  xhs: 'https://creator.xiaohongshu.com/new/note-manager',
+  kuaishou: 'https://cp.kuaishou.com/article/manage/video',
+  'wechat-channels': 'https://channels.weixin.qq.com/platform/post/list',
+  bilibili: 'https://member.bilibili.com/platform/upload-manager/article',
 })
 
 export const UPSTREAM_MCP_TOOL_NAMES = Object.freeze([

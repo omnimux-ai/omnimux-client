@@ -1,7 +1,10 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { PINNED_UPSTREAM, UPSTREAM_MCP_TOOL_NAMES } from '../constants.js'
 import { SocialError, normalizeCoreLaunchError } from '../errors.js'
 import { validateUserPath } from '../paths.js'
 import { redactAny, redactProfile, redactProxy } from '../redact.js'
+import { createCdpPageSession } from './cdp-session.js'
 import { assertBrowserEngineDriver } from './driver.js'
 import {
   getPlatformInfo,
@@ -173,6 +176,84 @@ export function normalizeProxyPayload(body = {}, existing = null) {
  */
 export function createPiBrowseDriver(deps) {
   const { paths, configStore, ipcClient, installer, sidecar, mcpBridge, logger } = deps
+  const liveEndpoints = new Map()
+  const debugDir = paths?.cacheDir ? join(paths.cacheDir, 'debug') : null
+  let bootstrapState = { status: 'idle', step: null, error: null, updatedAt: null }
+  let ensureReadyInFlight = null
+  let ensureReadyInFlightAutoInstall = false
+  let ensureReadyInFlightForce = false
+
+  function resolveAgent(config) {
+    return resolveAgentBinary({
+      paths,
+      config,
+      platform: deps.platform,
+      standaloneCandidates: deps.standaloneCandidates,
+      legacyAgentCandidates: deps.legacyAgentCandidates,
+      uid: deps.uid,
+    })
+  }
+
+  function probeCore(config) {
+    return probeCoreInstallation({
+      dataDir: paths.dataDir,
+      dshHome: paths.dshHome,
+      corePath: config.corePath,
+      platform: deps.platform,
+      home: deps.home ?? paths.home,
+      legacyCoreRoots: deps.legacyCoreRoots,
+      standaloneCoreRoots: deps.standaloneCoreRoots,
+    })
+  }
+
+  function recordLaunchEndpoint(profileId, launchRes, background) {
+    if (!launchRes || typeof launchRes !== 'object') return null
+    const wsEndpoint =
+      typeof launchRes.ws_endpoint === 'string' && launchRes.ws_endpoint.trim()
+        ? launchRes.ws_endpoint.trim()
+        : typeof launchRes.wsEndpoint === 'string' && launchRes.wsEndpoint.trim()
+          ? launchRes.wsEndpoint.trim()
+          : null
+    const info = {
+      wsEndpoint,
+      debugPort: launchRes.debug_port ?? launchRes.debugPort ?? null,
+      pid: launchRes.pid ?? null,
+      relayPort: launchRes.relay_port ?? launchRes.relayPort ?? null,
+      probeUrl: launchRes.probe_url ?? null,
+      background: Boolean(background),
+    }
+    liveEndpoints.set(profileId, info)
+    return info
+  }
+
+  async function readDevToolsActivePort(profileId) {
+    if (!paths?.dataDir || !profileId) return null
+    const portFile = join(paths.dataDir, 'profiles', profileId, 'DevToolsActivePort')
+    try {
+      const raw = await readFile(portFile, 'utf8')
+      const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+      const port = Number(lines[0])
+      const wsPath = lines[1]
+      if (!Number.isInteger(port) || port < 1 || port > 65535 || !wsPath?.startsWith('/')) {
+        return null
+      }
+      return `ws://127.0.0.1:${port}${wsPath}`
+    } catch {
+      return null
+    }
+  }
+
+  async function resolveWsEndpoint(profileId) {
+    const cached = liveEndpoints.get(profileId)?.wsEndpoint
+    if (cached) return cached
+    const fromPortFile = await readDevToolsActivePort(profileId)
+    if (fromPortFile) {
+      const prev = liveEndpoints.get(profileId) || {}
+      liveEndpoints.set(profileId, { ...prev, wsEndpoint: fromPortFile })
+      return fromPortFile
+    }
+    return null
+  }
 
   async function ensureSidecarRunning() {
     if (sidecar.getStatus().running) return sidecar.getStatus()
@@ -200,8 +281,8 @@ export function createPiBrowseDriver(deps) {
         probeWidevineCdm({ platform: deps.platform, ...(deps.widevineProbeOpts || {}) }),
       ])
       const [agent, core] = await Promise.all([
-        resolveAgentBinary({ paths, config, platform: deps.platform, standaloneCandidates: deps.standaloneCandidates }),
-        probeCoreInstallation({ dataDir: paths.dataDir, corePath: config.corePath, platform: deps.platform }),
+        resolveAgent(config),
+        probeCore(config),
       ])
       const platform = driver.getPlatformSupport()
       const sidecarStatus = sidecar.getStatus()
@@ -284,6 +365,7 @@ export function createPiBrowseDriver(deps) {
         sidecar: sidecarStatus,
         mcp: mcpStatus,
         installer: installStatus,
+        bootstrap: { ...bootstrapState },
         paths: {
           rootDir: paths.rootDir,
           dataDir: paths.dataDir,
@@ -295,6 +377,7 @@ export function createPiBrowseDriver(deps) {
 
     async startSidecar() {
       const status = await sidecar.start()
+      bootstrapState = { status: 'ready', step: null, error: null, updatedAt: Date.now() }
       await mcpBridge.sync({ force: false }).catch((err) => {
         logger?.warn?.('omnimux-social: mcp sync after start warning', { error: err?.message })
       })
@@ -308,17 +391,213 @@ export function createPiBrowseDriver(deps) {
 
     async restartSidecar() {
       const status = await sidecar.restart()
+      bootstrapState = { status: 'ready', step: null, error: null, updatedAt: Date.now() }
       await mcpBridge.reconnect().catch((err) => {
         logger?.warn?.('omnimux-social: mcp reconnect after restart warning', { error: err?.message })
       })
       return { ok: true, sidecar: status }
     },
 
-    async installRuntime(opts = {}) {
-      if (opts.reuseStandalone) {
-        return installer.reuseStandalone({ standaloneCandidates: deps.standaloneCandidates })
+    async ensureReady({ autoInstall = false, requireCore = true, force = false } = {}) {
+      while (ensureReadyInFlight) {
+        const shouldUpgrade =
+          (autoInstall && !ensureReadyInFlightAutoInstall) ||
+          (force && !ensureReadyInFlightForce)
+        if (shouldUpgrade) {
+          const firstRes = await ensureReadyInFlight.catch(() => null)
+          if (firstRes?.ready && (!requireCore || firstRes.coreReady)) return firstRes
+        } else {
+          return ensureReadyInFlight
+        }
       }
-      return installer.installAgent(opts)
+
+      const execute = async () => {
+        const currentSidecar = sidecar.getStatus()
+        if (currentSidecar.userStopped && !force && !autoInstall) {
+          return {
+            ok: true,
+            ready: false,
+            skipped: true,
+            reason: 'user-stopped',
+            sidecar: currentSidecar,
+            bootstrap: { ...bootstrapState },
+          }
+        }
+
+        const config = await configStore.load()
+        let [agent, core] = await Promise.all([resolveAgent(config), probeCore(config)])
+
+        if (!agent.installed || !agent.path) {
+          if (!autoInstall) {
+            const missing = ['agent', ...(requireCore && !core.installed ? ['core'] : [])]
+            bootstrapState = { status: 'needs_install', step: 'agent', error: null, updatedAt: Date.now() }
+            return {
+              ok: true,
+              ready: false,
+              needsInstall: true,
+              sidecarReady: false,
+              coreReady: Boolean(core.installed),
+              missing,
+              agent,
+              core,
+              sidecar: sidecar.getStatus(),
+              bootstrap: { ...bootstrapState },
+            }
+          }
+          if (config.agentPath) {
+            throw new SocialError('agent-not-installed', agent.problem || 'Configured fury-agent binary is invalid')
+          }
+          if (!driver.getPlatformSupport().prebuiltSupported) {
+            throw new SocialError('unsupported-platform', driver.getPlatformSupport().unsupportedGuidance)
+          }
+          if (typeof installer?.installAgent !== 'function') {
+            throw new SocialError('agent-not-installed', 'Installer unavailable for fury-agent')
+          }
+          bootstrapState = { status: 'installing_agent', step: 'agent', error: null, updatedAt: Date.now() }
+          const installAgentRes = await installer.installAgent()
+          if (installAgentRes?.probe && installAgentRes.probe.ok === false) {
+            const blocked = Boolean(installAgentRes.probe.gatekeeperBlocked)
+            bootstrapState = {
+              status: blocked ? 'needs_authorization' : 'error',
+              step: 'agent',
+              error: installAgentRes.probe.message,
+              updatedAt: Date.now(),
+            }
+            throw new SocialError(
+              blocked ? 'gatekeeper-blocked' : 'install-failed',
+              installAgentRes.probe.message || 'fury-agent validation failed after install',
+            )
+          }
+          agent = await resolveAgent(config)
+          if (!agent.installed || !agent.path) {
+            throw new SocialError('agent-not-installed', 'fury-agent still missing after install')
+          }
+        }
+
+        bootstrapState = { status: 'starting', step: 'sidecar', error: null, updatedAt: Date.now() }
+        const startedStatus = await ensureSidecarRunning()
+        await mcpBridge.sync({ force: false }).catch((err) => {
+          logger?.warn?.('omnimux-social: mcp sync during ensureReady warning', { error: err?.message })
+        })
+
+        core = await probeCore(config)
+        let statusRes = await ipcClient.call('status', {}, { timeoutMs: 2500 }).catch(() => null)
+        if (!core.installed && !config.corePath && typeof statusRes?.core === 'string' && statusRes.core.trim()) {
+          const runtimeCoreExe = await resolveCoreExecutable(statusRes.core.trim(), deps.platform)
+          if (runtimeCoreExe) {
+            core = { installed: true, source: 'sidecar', path: runtimeCoreExe }
+          }
+        }
+
+        if (requireCore && !core.installed) {
+          if (!autoInstall) {
+            bootstrapState = { status: 'needs_install', step: 'core', error: null, updatedAt: Date.now() }
+            return {
+              ok: true,
+              ready: false,
+              needsInstall: true,
+              needsCoreInstall: true,
+              sidecarReady: Boolean(startedStatus.running),
+              coreReady: false,
+              missing: ['core'],
+              agent,
+              core,
+              sidecar: startedStatus,
+              bootstrap: { ...bootstrapState },
+            }
+          }
+          if (config.corePath) {
+            throw new SocialError('core-not-installed', `Configured Chromium Core path is invalid: ${config.corePath}`)
+          }
+          if (!driver.getPlatformSupport().prebuiltSupported) {
+            throw new SocialError('unsupported-platform', driver.getPlatformSupport().unsupportedGuidance)
+          }
+          if (typeof installer?.installCore !== 'function') {
+            throw new SocialError('core-not-installed', 'Installer unavailable for Chromium Core')
+          }
+          bootstrapState = { status: 'installing_core', step: 'core', error: null, updatedAt: Date.now() }
+          await installer.installCore({ agentBinaryPath: agent.path })
+          core = await probeCore(config)
+          statusRes = await ipcClient.call('status', {}, { timeoutMs: 2500 }).catch(() => null)
+          if (!statusRes?.core && sidecar.getStatus().running) {
+            await sidecar.restart()
+            await mcpBridge.reconnect().catch((err) => {
+              logger?.warn?.('omnimux-social: mcp reconnect after installCore warning', { error: err?.message })
+            })
+            statusRes = await ipcClient.call('status', {}, { timeoutMs: 2500 }).catch(() => null)
+          }
+        }
+
+        const finalSidecar = sidecar.getStatus()
+        const finalCore = await probeCore(config)
+        const finalCoreReady = Boolean(finalCore.installed || (typeof statusRes?.core === 'string' && statusRes.core.trim()))
+        if (autoInstall && requireCore && !finalCoreReady) {
+          throw new SocialError('core-not-installed', 'Chromium Core still missing after installation')
+        }
+        const fullyReady = Boolean(finalSidecar.running && (!requireCore || finalCoreReady))
+        bootstrapState = {
+          status: fullyReady ? 'ready' : 'needs_install',
+          step: fullyReady ? null : 'core',
+          error: null,
+          updatedAt: Date.now(),
+        }
+        return {
+          ok: true,
+          ready: fullyReady,
+          sidecarReady: Boolean(finalSidecar.running),
+          coreReady: finalCoreReady,
+          agent,
+          core: finalCore,
+          sidecar: finalSidecar,
+          bootstrap: { ...bootstrapState },
+        }
+      }
+
+      ensureReadyInFlightAutoInstall = Boolean(autoInstall)
+      ensureReadyInFlightForce = Boolean(force)
+      const promise = execute()
+        .catch((err) => {
+          const isGatekeeper = err instanceof SocialError && err.code === 'gatekeeper-blocked'
+          const isCancelled = err instanceof SocialError && err.code === 'download-cancelled'
+          bootstrapState = {
+            status: isGatekeeper ? 'needs_authorization' : isCancelled ? 'idle' : 'error',
+            step: bootstrapState.step,
+            error: isCancelled ? null : err instanceof Error ? err.message : String(err),
+            updatedAt: Date.now(),
+          }
+          throw err
+        })
+        .finally(() => {
+          if (ensureReadyInFlight === promise) {
+            ensureReadyInFlight = null
+            ensureReadyInFlightAutoInstall = false
+            ensureReadyInFlightForce = false
+          }
+        })
+      ensureReadyInFlight = promise
+      return promise
+    },
+
+    async installRuntime(opts = {}) {
+      const res = opts.reuseStandalone
+        ? await installer.reuseStandalone({ standaloneCandidates: deps.standaloneCandidates })
+        : await installer.installAgent(opts)
+      if (opts.autoStart !== false && res?.ok !== false && (!res?.probe || res.probe.ok !== false)) {
+        try {
+          const started = await driver.startSidecar()
+          return { ...res, sidecar: started.sidecar }
+        } catch (startErr) {
+          logger?.warn?.('omnimux-social: auto-start after installRuntime warning', {
+            error: startErr instanceof Error ? startErr.message : String(startErr),
+          })
+          return {
+            ...res,
+            sidecar: sidecar.getStatus(),
+            startError: startErr instanceof Error ? startErr.message : String(startErr),
+          }
+        }
+      }
+      return res
     },
 
     cancelInstall(target = 'all') {
@@ -327,16 +606,24 @@ export function createPiBrowseDriver(deps) {
 
     async downloadCore() {
       const config = await configStore.load()
-      const agent = await resolveAgentBinary({
-        paths,
-        config,
-        platform: deps.platform,
-        standaloneCandidates: deps.standaloneCandidates,
-      })
+      const agent = await resolveAgent(config)
       if (!agent.installed || !agent.path) {
         throw new SocialError('agent-not-installed', 'Install or configure fury-agent before installing Chromium Core')
       }
-      return installer.installCore({ agentBinaryPath: agent.path })
+      const res = await installer.installCore({ agentBinaryPath: agent.path })
+      if (sidecar.getStatus().running) {
+        const postStatus = await ipcClient.call('status', {}, { timeoutMs: 2500 }).catch(() => null)
+        if (!postStatus?.core) {
+          await sidecar.restart()
+          await mcpBridge.reconnect().catch((err) => {
+            logger?.warn?.('omnimux-social: mcp reconnect after downloadCore warning', { error: err?.message })
+          })
+        }
+        bootstrapState = { status: 'ready', step: null, error: null, updatedAt: Date.now() }
+      } else if (bootstrapState.status === 'error' || bootstrapState.status === 'needs_authorization') {
+        bootstrapState = { status: 'idle', step: null, error: null, updatedAt: Date.now() }
+      }
+      return res
     },
 
     async clearCache() {
@@ -372,6 +659,12 @@ export function createPiBrowseDriver(deps) {
         patch.autoStartSidecar = autoStartSidecar
       }
       const next = await configStore.update(patch)
+      if (
+        (agentPath !== undefined || corePath !== undefined) &&
+        (bootstrapState.status === 'error' || bootstrapState.status === 'needs_authorization')
+      ) {
+        bootstrapState = { status: 'idle', step: null, error: null, updatedAt: Date.now() }
+      }
       await mcpBridge.sync({ force: false }).catch((err) => {
         logger?.warn?.('omnimux-social: mcp sync after path change warning', { error: err?.message })
       })
@@ -435,19 +728,53 @@ export function createPiBrowseDriver(deps) {
       return { ok: true, result: redactAny(res) }
     },
 
-    async launchProfile({ id, url, cdp = false, background = false } = {}) {
+    async launchProfile({ id, url, cdp = true, background = false, reuseIfRunning = true } = {}) {
       if (!id) throw new SocialError('invalid-input', 'profile id is required')
-      await ensureSidecarRunning()
-      try {
+      const useCdp = cdp !== false
+      const useBackground = Boolean(background)
+      const attemptLaunch = async () => {
+        await ensureSidecarRunning()
         const res = await ipcClient.call('profile.launch', {
           id,
           ...(url ? { url } : {}),
-          cdp: Boolean(cdp),
-          background: Boolean(background),
+          cdp: useCdp,
+          background: useBackground,
         })
-        return { ok: true, id, profileId: id, launch: redactAny(res) }
+        recordLaunchEndpoint(id, res, useBackground)
+        return { ok: true, id, profileId: id, reused: false, launch: redactAny(res) }
+      }
+      try {
+        return await attemptLaunch()
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err || '')
+        if (reuseIfRunning !== false && /already running/i.test(msg)) {
+          if (url) {
+            await ipcClient.call('page.navigate', { id, url: String(url) }, { timeoutMs: 30_000 }).catch((navErr) => {
+              logger?.warn?.('omnimux-social: reuse launch navigate warning', { error: navErr?.message })
+            })
+          }
+          const wsEndpoint = await resolveWsEndpoint(id)
+          const existing = liveEndpoints.get(id) || (wsEndpoint ? { wsEndpoint } : { reused: true })
+          return { ok: true, id, profileId: id, reused: true, launch: redactAny(existing) }
+        }
         const mapped = normalizeCoreLaunchError(err)
+        const isMissingAgent = Boolean(err && typeof err === 'object' && err.code === 'agent-not-installed')
+        const isMissingCore = Boolean(mapped && typeof mapped === 'object' && mapped.code === 'core-not-installed')
+        if ((isMissingAgent || isMissingCore) && deps.autoInstallOnDemand !== false) {
+          const cfg = await configStore.load()
+          const canRecoverAgent = isMissingAgent && !cfg.agentPath && driver.getPlatformSupport().prebuiltSupported
+          const canRecoverCore = isMissingCore && !cfg.corePath && driver.getPlatformSupport().prebuiltSupported
+          if ((canRecoverAgent || canRecoverCore) && typeof installer?.installAgent === 'function') {
+            await driver.ensureReady({ autoInstall: true, requireCore: true, force: true })
+            try {
+              return await attemptLaunch()
+            } catch (retryErr) {
+              const retryMapped = normalizeCoreLaunchError(retryErr)
+              if (retryMapped instanceof SocialError) throw retryMapped
+              throw new SocialError('runtime-unavailable', retryMapped)
+            }
+          }
+        }
         if (mapped instanceof SocialError) throw mapped
         throw new SocialError('runtime-unavailable', mapped)
       }
@@ -457,6 +784,7 @@ export function createPiBrowseDriver(deps) {
       if (!id) throw new SocialError('invalid-input', 'profile id is required')
       await ensureSidecarRunning()
       const res = await ipcClient.call('profile.stop', { id })
+      liveEndpoints.delete(id)
       return { ok: true, id, profileId: id, stopped: redactAny(res) }
     },
 
@@ -522,21 +850,20 @@ export function createPiBrowseDriver(deps) {
     async checkFingerprint({ profileId, detectUrl }) {
       if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
       await ensureSidecarRunning()
-      let res
-      try {
-        res = await ipcClient.call('profile.launch', { id: profileId, cdp: true, background: false })
-      } catch (err) {
-        const mapped = normalizeCoreLaunchError(err)
-        if (mapped instanceof SocialError) throw mapped
-        throw new SocialError('runtime-unavailable', mapped)
-      }
-      const targetUrl = detectUrl || res?.probe_url || 'https://browserleaks.com/'
+      const launched = await driver.launchProfile({
+        id: profileId,
+        cdp: true,
+        background: false,
+        reuseIfRunning: true,
+      })
+      const res = launched.launch
+      const targetUrl = detectUrl || res?.probe_url || res?.probeUrl || 'https://browserleaks.com/'
       if (targetUrl) {
         await ipcClient.call('page.navigate', { id: profileId, url: targetUrl }).catch((err) => {
           logger?.warn?.('omnimux-social: detect_suite page.navigate warning', { error: err?.message })
         })
       }
-      return { ok: true, profileId, detectUrl: targetUrl, launch: redactAny(res) }
+      return { ok: true, profileId, detectUrl: targetUrl, launch: res }
     },
 
     async listProxies() {
@@ -792,42 +1119,74 @@ export function createPiBrowseDriver(deps) {
       return mcpBridge.reconnect()
     },
 
-    async listOpenPages({ profileId } = {}) {
-      if (!sidecar.getStatus().running) return []
-      const res = await ipcClient.call('pages.list', profileId ? { profile_id: profileId } : {}).catch((err) => {
-        logger?.warn?.('omnimux-social: pages.list warning', { error: err?.message })
-        return []
-      })
-      return asArray(res, 'pages')
-    },
+    debugDir,
 
-    async openUrl({ profileId, url, background = false } = {}) {
-      if (!profileId || !url) throw new SocialError('invalid-input', 'profileId and url are required')
-      await ensureSidecarRunning()
-      let launch
-      try {
-        launch = await ipcClient.call('profile.launch', {
-          id: profileId,
-          url: String(url),
-          cdp: false,
-          background: Boolean(background),
-        })
-      } catch (err) {
-        const mapped = normalizeCoreLaunchError(err)
-        if (mapped instanceof SocialError) throw mapped
-        throw new SocialError('runtime-unavailable', mapped)
+    async listOpenPages({ profileId, maxChars = 1500 } = {}) {
+      if (!sidecar.getStatus().running || !profileId) return []
+      const res = await ipcClient.call('page.read', { id: profileId, max_chars: maxChars }).catch((err) => {
+        logger?.warn?.('omnimux-social: page.read warning', { error: err?.message })
+        return null
+      })
+      if (!res || typeof res !== 'object') return []
+      if (Array.isArray(res.pages)) return res.pages
+      if (res.url || res.title || res.text || Array.isArray(res.elements)) {
+        return [{
+          url: String(res.url || ''),
+          title: String(res.title || ''),
+          text: String(res.text || ''),
+          elements: Array.isArray(res.elements) ? res.elements : [],
+        }]
       }
-      await ipcClient.call('page.navigate', { id: profileId, url: String(url) }).catch((err) => {
-        logger?.warn?.('omnimux-social: openUrl page.navigate warning', { error: err?.message })
-      })
-      const pages = await driver.listOpenPages({ profileId })
-      return { ok: true, profileId, url: String(url), launch: redactAny(launch), pages }
+      return []
     },
 
-    async readPage({ profileId, url } = {}) {
+    async openUrl({ profileId, url, background = false, cdp = true, reuseIfRunning = true } = {}) {
+      if (!profileId || !url) throw new SocialError('invalid-input', 'profileId and url are required')
+      const launched = await driver.launchProfile({
+        id: profileId,
+        url: String(url),
+        cdp,
+        background,
+        reuseIfRunning,
+      })
+      if (!launched.reused) {
+        try {
+          await ipcClient.call('page.navigate', { id: profileId, url: String(url) }, { timeoutMs: 30_000 })
+        } catch (err) {
+          logger?.warn?.('omnimux-social: openUrl page.navigate retrying after cold launch', { error: err?.message })
+          await new Promise((r) => setTimeout(r, deps.cdpConnectDelayMs ?? 400))
+          await ipcClient.call('page.navigate', { id: profileId, url: String(url) }, { timeoutMs: 30_000 }).catch((retryErr) => {
+            logger?.warn?.('omnimux-social: openUrl page.navigate warning', { error: retryErr?.message })
+          })
+        }
+      }
+      const pages = await driver.listOpenPages({ profileId })
+      return { ok: true, profileId, url: String(url), reused: Boolean(launched.reused), launch: launched.launch, pages }
+    },
+
+    async readPage({ profileId, url, maxChars = 6000 } = {}) {
       if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
       if (!sidecar.getStatus().running) return { available: false, pages: [], text: '' }
-      const pages = await driver.listOpenPages({ profileId })
+      const ipcRes = await ipcClient.call('page.read', { id: profileId, max_chars: maxChars }).catch((err) => {
+        logger?.warn?.('omnimux-social: readPage page.read warning', { error: err?.message })
+        return null
+      })
+      if (ipcRes && typeof ipcRes === 'object') {
+        const page = {
+          url: String(ipcRes.url || url || ''),
+          title: String(ipcRes.title || ''),
+          text: String(ipcRes.text || ''),
+          elements: Array.isArray(ipcRes.elements) ? ipcRes.elements : [],
+        }
+        return {
+          available: true,
+          pages: Array.isArray(ipcRes.pages) ? ipcRes.pages : [page],
+          url: page.url,
+          title: page.title,
+          text: page.text,
+          elements: page.elements,
+        }
+      }
       if (typeof deps.callMcpTool === 'function') {
         const res = await deps.callMcpTool('fury_read_page', {
           profile_id: profileId,
@@ -837,19 +1196,88 @@ export function createPiBrowseDriver(deps) {
           return null
         })
         if (res && typeof res === 'object') {
-          return { available: true, pages, ...res }
+          return { available: true, pages: [], ...res }
         }
       }
       return {
-        available: pages.length > 0,
-        pages,
-        url: pages[0]?.url || url || '',
-        title: pages[0]?.title || '',
+        available: false,
+        pages: [],
+        url: url || '',
+        title: '',
         text: '',
+        elements: [],
       }
     },
 
+    async clickElement({ profileId, element } = {}) {
+      if (!profileId || !element) throw new SocialError('invalid-input', 'profileId and element are required')
+      await ensureSidecarRunning()
+      return ipcClient.call('page.click', { id: profileId, element: String(element) })
+    },
+
+    async typeElement({ profileId, element, text = '', submit = false } = {}) {
+      if (!profileId || !element) throw new SocialError('invalid-input', 'profileId and element are required')
+      await ensureSidecarRunning()
+      return ipcClient.call('page.type', {
+        id: profileId,
+        element: String(element),
+        text: String(text ?? ''),
+        submit: Boolean(submit),
+      })
+    },
+
+    async captureScreenshot({ profileId, outPath } = {}) {
+      if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
+      await ensureSidecarRunning()
+      const safeOut = outPath ? validateUserPath(outPath, { label: 'outPath', requireAbsolute: true }) : null
+      return ipcClient.call('page.screenshot', {
+        id: profileId,
+        ...(safeOut ? { out_path: safeOut } : {}),
+      })
+    },
+
+    async openCdpPage({ profileId, background = true, urlHint = '' } = {}) {
+      if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
+      await ensureSidecarRunning()
+      if (typeof deps.cdpSessionFactory === 'function') {
+        return deps.cdpSessionFactory({ profileId, background, urlHint })
+      }
+      const maxAttempts = Number.isInteger(deps.cdpConnectRetries) && deps.cdpConnectRetries > 0 ? deps.cdpConnectRetries : 6
+      const retryDelayMs = Number.isFinite(Number(deps.cdpConnectDelayMs)) ? Number(deps.cdpConnectDelayMs) : 350
+      let lastErr = null
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        const wsEndpoint = await resolveWsEndpoint(profileId)
+        if (wsEndpoint) {
+          try {
+            return await createCdpPageSession({
+              wsEndpoint,
+              background: Boolean(background),
+              urlHint,
+              WebSocketImpl: deps.WebSocketImpl,
+              logger,
+            })
+          } catch (err) {
+            lastErr = err
+            const cached = liveEndpoints.get(profileId)
+            if (cached) {
+              liveEndpoints.set(profileId, { ...cached, wsEndpoint: null })
+            }
+          }
+        } else {
+          lastErr = new SocialError(
+            'runtime-unavailable',
+            `No CDP WebSocket endpoint available for profile "${profileId}" (ensure launch with cdp: true)`,
+          )
+        }
+        if (attempt + 1 < maxAttempts) {
+          await new Promise((r) => setTimeout(r, retryDelayMs))
+        }
+      }
+      throw lastErr
+    },
+
     async dispose() {
+      liveEndpoints.clear()
       mcpBridge.dispose()
       await sidecar.dispose()
     },

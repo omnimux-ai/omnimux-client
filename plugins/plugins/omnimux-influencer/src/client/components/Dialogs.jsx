@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Badge, Button, ConfirmModal, CopyButton, IconButton, IconRefreshOutline14, ModalDialog } from 'dsh-ui-kit'
 import { isSuccessStatus, multiViewState, parseTaskMeta } from '../domain/history-helpers.js'
+import { formatSlotHintText } from '../domain/media-contract.js'
 import {
   IconBookmark,
   IconClapperboard,
@@ -74,6 +75,7 @@ export function ReferencePickerModal({
   t,
   open,
   kind = 'image',
+  slotContract = null,
   references,
   onClose,
   onPickUrl,
@@ -82,6 +84,12 @@ export function ReferencePickerModal({
 }) {
   const [filter, setFilter] = useState('all')
   const fileInputRef = useRef(null)
+  const hintText = formatSlotHintText(t, slotContract, { includeBrowserNote: true })
+  const acceptAttr = slotContract?.accept || (
+    kind === 'video'
+      ? 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm'
+      : 'image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif'
+  )
   const items = [
     ...(references?.library || []),
     ...(references?.uploaded || []),
@@ -135,13 +143,15 @@ export function ReferencePickerModal({
           tabIndex={-1}
           aria-hidden="true"
           type="file"
-          accept={kind === 'video' ? 'video/mp4,video/quicktime,video/webm' : 'image/png,image/jpeg,image/webp'}
+          accept={acceptAttr}
           onChange={(e) => {
             const file = e.target.files?.[0]
             if (file) onDirectUpload(file, kind)
             e.target.value = ''
           }}
         />
+
+        {hintText ? <div className="inf-card-caption">{hintText}</div> : null}
 
         <div className="inf-picker-grid">
           {items.map((item) => (

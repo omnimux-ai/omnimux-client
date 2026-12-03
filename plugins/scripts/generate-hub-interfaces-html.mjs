@@ -172,7 +172,18 @@ const socialConstants = await import(mod(ACCOUNTS_PLATFORMS_SOURCE));
 const socialLocales = await import(mod('plugins/omnimux-social/src/client/locales.js'));
 const { createAdapterRegistry } = await import(mod('plugins/omnimux-social/src/publish/adapters/registry.js'));
 
-const PLATFORM_LABELS = { tiktok: 'TikTok', x: 'X', youtube: 'YouTube', instagram: 'Instagram' };
+const PLATFORM_LABELS = {
+  tiktok: 'TikTok',
+  x: 'X',
+  youtube: 'YouTube',
+  instagram: 'Instagram',
+  facebook: 'Facebook',
+  douyin: '抖音',
+  xhs: '小红书',
+  kuaishou: '快手',
+  'wechat-channels': '视频号',
+  bilibili: '哔哩哔哩',
+};
 function platformLabel(id) {
   return PLATFORM_LABELS[id] || socialLocales.zh?.[id] || id;
 }
@@ -211,7 +222,7 @@ const HUB_MOUNT_SOURCE = 'plugins/omnimux/src/official/mount.js';
 const adapterCapabilities = createAdapterRegistry().listCapabilities();
 const publishPlatforms = adapterCapabilities.map((cap) => ({
   id: cap.platform,
-  label: `${platformLabel(cap.platform)} (${cap.automationTier === 'full_adapter' ? '完整适配' : '浏览器辅助'})`,
+  label: `${platformLabel(cap.platform)} (${cap.automationTier === 'full_adapter' || cap.automationTier === 'cdp_isolated_world' ? '完整适配' : '浏览器辅助'})`,
   mediaTypes: Array.isArray(cap.supportedModes) ? [...cap.supportedModes] : [],
   supportsCover: cap.platform === 'tiktok' || cap.platform === 'youtube',
   supportsSchedule: false,

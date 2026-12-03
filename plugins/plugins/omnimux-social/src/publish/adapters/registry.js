@@ -1,111 +1,34 @@
-import { PLATFORM_STUDIO_URLS } from '../../constants.js'
+import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { SocialError } from '../../errors.js'
-import { createTikTokAdapter, detectHumanAuthChallenge } from './tiktok.js'
-
-function createAssistedAdapter({ platform, displayName, studioUrl, supportedModes }) {
-  return {
-    platform,
-    displayName,
-    studioUrl,
-    capabilities: Object.freeze({
-      automationTier: 'browser_assisted',
-      supportedModes,
-    }),
-
-    async inspectSession({ driver, account, profile }) {
-      const profileId = profile?.id || account?.profileId
-      if (!profileId) {
-        return {
-          ok: false,
-          status: 'failed',
-          reasonCode: 'profile-required',
-          studioUrl,
-          message: 'Account has no bound isolated browser profile.',
-        }
-      }
-      if (typeof driver?.openUrl === 'function') {
-        await driver.openUrl({ profileId, url: studioUrl, background: false })
-      }
-      const snapshot = typeof driver?.readPage === 'function' ? await driver.readPage({ profileId, url: studioUrl }) : null
-      const challenge = detectHumanAuthChallenge(snapshot || {})
-      if (challenge.detected) {
-        return {
-          ok: false,
-          status: 'needs_human_auth',
-          reasonCode: 'needs_human_auth',
-          studioUrl,
-          message: challenge.message,
-        }
-      }
-      return { ok: true, status: 'preflight', studioUrl, snapshot }
-    },
-
-    async injectDraft({ driver, account, profile }) {
-      const profileId = profile?.id || account?.profileId
-      if (typeof driver?.openUrl === 'function') {
-        await driver.openUrl({ profileId, url: studioUrl, background: false })
-      }
-      return {
-        ok: true,
-        status: 'awaiting_confirm',
-        injected: false,
-        handoffMode: 'browser_assisted',
-        studioUrl,
-        message: `${displayName} opened in isolated profile; complete native composition in the window before confirming status.`,
-      }
-    },
-
-    async submitDraft() {
-      return {
-        ok: false,
-        status: 'uncertain',
-        reasonCode: 'manual_studio_confirmation_required',
-        studioUrl,
-        ambiguousAfterSubmit: true,
-        message: `${displayName} requires operator confirmation inside the opened studio window before resolving record status.`,
-      }
-    },
-  }
-}
+import { createBilibiliAdapter } from './bilibili.js'
+import { createDouyinAdapter } from './douyin.js'
+import { createFacebookAdapter } from './facebook.js'
+import { createInstagramAdapter } from './instagram.js'
+import { createKuaishouAdapter } from './kuaishou.js'
+import { createTikTokAdapter } from './tiktok.js'
+import { createWechatChannelsAdapter } from './wechat-channels.js'
+import { createXAdapter } from './x.js'
+import { createXhsAdapter } from './xhs.js'
+import { createYouTubeAdapter } from './youtube.js'
 
 export function createAdapterRegistry(overrides = {}) {
   const adapters = new Map([
     ['tiktok', overrides.tiktok || createTikTokAdapter()],
-    [
-      'x',
-      overrides.x ||
-        createAssistedAdapter({
-          platform: 'x',
-          displayName: 'X Composer',
-          studioUrl: PLATFORM_STUDIO_URLS.x,
-          supportedModes: ['text', 'image', 'video'],
-        }),
-    ],
-    [
-      'youtube',
-      overrides.youtube ||
-        createAssistedAdapter({
-          platform: 'youtube',
-          displayName: 'YouTube Studio',
-          studioUrl: PLATFORM_STUDIO_URLS.youtube,
-          supportedModes: ['video'],
-        }),
-    ],
-    [
-      'instagram',
-      overrides.instagram ||
-        createAssistedAdapter({
-          platform: 'instagram',
-          displayName: 'Instagram Web',
-          studioUrl: PLATFORM_STUDIO_URLS.instagram,
-          supportedModes: ['image', 'video'],
-        }),
-    ],
+    ['x', overrides.x || createXAdapter()],
+    ['youtube', overrides.youtube || createYouTubeAdapter()],
+    ['instagram', overrides.instagram || createInstagramAdapter()],
+    ['facebook', overrides.facebook || createFacebookAdapter()],
+    ['douyin', overrides.douyin || createDouyinAdapter()],
+    ['xhs', overrides.xhs || createXhsAdapter()],
+    ['kuaishou', overrides.kuaishou || createKuaishouAdapter()],
+    ['wechat-channels', overrides['wechat-channels'] || createWechatChannelsAdapter()],
+    ['bilibili', overrides.bilibili || createBilibiliAdapter()],
   ])
 
   return {
     get(platform) {
-      const adapter = adapters.get(String(platform || '').trim().toLowerCase())
+      const canonical = normalizePlatformId(platform)
+      const adapter = canonical ? adapters.get(canonical) : null
       if (!adapter) {
         throw new SocialError('platform-unsupported', `Unsupported publish platform "${platform}"`)
       }

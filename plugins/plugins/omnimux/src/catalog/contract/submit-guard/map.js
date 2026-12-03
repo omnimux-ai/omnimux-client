@@ -283,11 +283,29 @@ export function mapValidatedPlanToVendor(args) {
 
     const standardGptImage = args.modelId === 'gpt-image-2.5'
       && (args.group === 'default' || args.group === 'standard')
+    const isGatewayRatioGptImage = !standardGptImage
+      && String(args.modelId ?? '').startsWith('gpt-image')
+      && args.modelId !== 'gpt-image-2.5'
+      && (args.model?.gatewaySource === true || /^gpt-image-(?:2\.[6-9]|[3-9])/.test(String(args.modelId ?? '')))
     if (standardGptImage) {
       vendor.size = extras.aspectRatio || 'auto'
       if (vendor.size !== 'auto') vendor.resolution = '1K'
       logical.aspectRatio = vendor.size
       logical.resolution = '1K'
+    } else if (isGatewayRatioGptImage) {
+      // Newer gateway gpt-image contracts (e.g. gpt-image-2.6) accept ratio strings in `size`
+      // plus explicit semantic `resolution` tiers (`1K`/`2K`/`4K`), rejecting DALL-E pixel dimensions.
+      vendor.size = (typeof extras.aspectRatio === 'string' && extras.aspectRatio) ? extras.aspectRatio : 'auto'
+      logical.aspectRatio = vendor.size
+      if (typeof extras.resolution === 'string' && extras.resolution) {
+        const resVal = extras.resolution.trim().toUpperCase()
+        vendor.resolution = resVal
+        logical.resolution = resVal
+      }
+      if (args.userSpecifiedQuality && typeof extras.quality === 'string' && extras.quality) {
+        vendor.quality = extras.quality
+        logical.quality = extras.quality
+      }
     } else if (isOpneAi) {
       const openAiMapped = mapOpenAiImageSize(extras.aspectRatio, extras.resolution)
       vendor.size = openAiMapped.size

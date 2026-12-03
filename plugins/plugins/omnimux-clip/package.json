@@ -36,6 +36,7 @@
     "prepare": "npm run build",
     "test": "node --test src/*.test.js src/live/*.test.js src/http/*.test.js src/recipes/*.test.js src/motion/sceneValidator.test.js src/motion/sandboxServer.test.js src/motion/ffmpegPipe.test.js src/motion/service.test.js src/media/*.test.js src/timeline/*.test.js src/client/store/timelineStore.test.js src/client/*.test.js ../../tests/integration/clip-media-recovery.test.mjs ../../tests/integration/clip-media-unification.test.mjs ../../tests/integration/clip-mixed-export.test.mjs ../../tests/integration/clip-composer-context.test.mjs ../../tests/integration/clip-recipe-assets.test.mjs ../../tests/integration/clip-recipe-batch.test.mjs ../../tests/integration/clip-motion-relink.test.mjs",
     "test:motion:live": "node --test src/motion/headlessRenderer.live.test.js",
+    "test:media:live": "node --test src/media/live/*.live.test.js",
     "prepack": "node scripts/build-client.mjs",
     "prepublishOnly": "node ../../scripts/verify-publish-source.mjs ."
   },

@@ -25,7 +25,7 @@ import { MediaSnifferBar, type SniffedMediaItem } from './components/MediaSniffe
 import { PresetChips, wrapUntrustedPageData } from './components/PresetChips.tsx'
 import { FormDraftCard } from './components/FormDraftCard.tsx'
 import { parseDraftMessage } from '../shared/draft.ts'
-import { loopbackFetch } from '../shared/loopback-fetch.ts'
+import { BRIDGE_TOKEN_HEADER, loopbackFetch, setLoopbackBridgeToken } from '../shared/loopback-fetch.ts'
 import type { DraftField } from '../shared/draft.ts'
 import { WorkspaceSelector } from './components/WorkspaceSelector.tsx'
 import { SessionWorkspaceSelector, type SessionWorkspaceItem } from './components/SessionWorkspaceSelector.tsx'
@@ -1083,6 +1083,9 @@ export function App(): React.JSX.Element {
   const [caps, setCaps] = useState<BridgeCaps | null>(null)
   const [devToolsState, setDevToolsState] = useState<DevToolsState | null>(null)
   const [settings, setSettings] = useState<PanelSettings>(() => defaultPanelSettings(targetPort))
+  useEffect(() => {
+    setLoopbackBridgeToken(settings.token)
+  }, [settings.token])
   const [settingsSave, setSettingsSave] = useState<SettingsSaveState>({ kind: 'idle' })
   const [rows, setRows] = useState<Row[]>([])
   const [streamRow, setStreamRow] = useState<Row | null>(null)
@@ -1711,13 +1714,15 @@ export function App(): React.JSX.Element {
     // 2. 备选：直连本地候选端口（全量 import-url 及 local 直存保底）
     if (!saved) {
       const candidatePorts = [targetPort, ...DISCOVERY_PORTS].filter((p, i, arr) => arr.indexOf(p) === i)
+      const directHeaders: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (settings.token.trim() !== '') directHeaders[BRIDGE_TOKEN_HEADER] = settings.token.trim()
       for (const port of candidatePorts) {
         const targetBase = `http://127.0.0.1:${port}`
         try {
           // 优先尝试 import-url 全量社媒抓取
           let res = await loopbackFetch(`${targetBase}/omnimux/inspiration/local/import-url`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: directHeaders,
             // Saving is not analysing; the host would otherwise run its breakdown.
             body: JSON.stringify({ url: targetUrl, background: true, auto_analyze: false }),
             signal: AbortSignal.timeout(3500),
@@ -1727,7 +1732,7 @@ export function App(): React.JSX.Element {
           if (!res || (!res.ok && res.status !== 200 && res.status !== 201 && res.status !== 202)) {
             res = await loopbackFetch(`${targetBase}/omnimux/inspiration/local`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: directHeaders,
               body: JSON.stringify(directItem),
               signal: AbortSignal.timeout(3000),
             }).catch(() => null)

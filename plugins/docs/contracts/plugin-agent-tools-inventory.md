@@ -197,7 +197,7 @@ superseded_by: null
 ### 3.7 `omnimux-clip`（OpenReel 视频剪辑）
 
 - OpenReel v1 的多轨剪辑、播放与 WebCodecs 导出共用原生编辑器。入口为画布节点 Portal 和独立「视频剪辑」Tab。Host 在 `$DSH_HOME/omnimux/clip/projects/` 保存原生工程，兼容识别旧 `TimelineSchema` 与原生 UUID 工程。[阶段 2 实现](clip-live-control.md#阶段-2-实现) · [上游引入契约](openreel-vendor-contract.md)
-- 已注册 16 个工具。实时工具针对本会话的可见租约，查询可读取保存版本或模板目录。工具时间用秒。完整参数以[实际注册](../../plugins/omnimux-clip/src/tools.js)为准。
+- 已注册 18 个工具。实时工具针对本会话的可见租约，查询可读取保存版本、素材网格或视觉笔记与模板目录。工具时间用秒。完整参数以[实际注册](../../plugins/omnimux-clip/src/tools.js)为准。
 
 | 当前 Agent 行为 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
@@ -207,21 +207,23 @@ superseded_by: null
 | 新建复刻配方，或凭 etag 更新已有配方 | `POST /omnimux-clip/api/recipes` / `PUT /omnimux-clip/api/recipes/:assetId` | `clip_recipe_save` | L1 | `Implemented` | 否（乐观锁 etag，不覆盖冲突） |
 | 从剪辑工程时间轴反向抽取并保存复刻配方 | 顶栏「存为配方」 / `POST /omnimux-clip/api/projects/:id/export-recipe` | `clip_recipe_export` | L1 | `Implemented` | 否（乐观锁 etag，支持 `dryRun` 预览） |
 | 按同一复刻配方与多个商品顺序创建并管理批量套拍队列 | 资产库「批量套拍」 / `/omnimux-clip/api/recipe-batches*` | `clip_recipe_batch` | L1 | `Implemented` | 否（最多 20 个商品，支持取消与重试） |
+| 为未上轨或工程素材生成带时间戳的 JPEG 网格拼图与缓存视觉笔记 | `POST /omnimux-clip/api/media/contact-sheet` | `clip_look_media` | L2 | `Implemented` | 否（经 Host 媒体鉴权边界读取并输出 JPEG 拼图） |
+| 按 SHA-256 内容摘要持久化保存、读取、检索或删除素材视觉笔记 | `/omnimux-clip/api/media/notes*` | `clip_note_media` | L1 | `Implemented` | 否（严格按内容摘要隔离，文件改写自动失效） |
 | 在断网无头沙箱渲染 L2 代码动效镜头并管理热替换版本 | `/omnimux-clip/api/motion-clips*` | `clip_motion_clip` | L1 | `Implemented` | 否（`expectedVersion` 乐观锁防覆盖；沙箱断网与配额受控） |
-| 分析工程台本（分句/停顿/口癖/关键词）及实时音频节拍与高光点 | `GET /omnimux-clip/api/projects/:id/transcript` / 编辑器本地分析 | `clip_analyze` | L2 | `Implemented` | 否 |
+| 分析工程台本（分句/停顿/口癖/关键词）、实时音频节拍与高光、SHA-256 素材镜头/信号索引与跨模态工程检索 | `GET /omnimux-clip/api/projects/:id/transcript` / `POST /omnimux-clip/api/media/index` / `GET /omnimux-clip/api/projects/:id/search` / 编辑器本地分析 | `clip_analyze` | L2 | `Implemented` | 否 |
 | 创建保存的独立原生空工程 | 新建工程 / Host 工程 Store | `clip_create` | L1 | `Implemented` | 否 |
 | 优先读可见原生投影，亦可按工程 ID 查档 | 编辑器原生快照 / `GET /omnimux-clip/api/projects/:id` | `clip_get` | L1 | `Implemented` | 否 |
 | 诊断保存版本的黑场、重叠、素材缺失（含 Host 恢复归因）和越界 | Host 工程 Store / `POST /omnimux-clip/api/projects/:id/media/reconcile` | `clip_diagnostics` | L2 | `Implemented` | 否 |
-| 原子执行一批原生剪辑（含 `import_media` / `relink_media`、图形与包装模板、关键帧/文字动画、词级动态字幕、台本气口裁切、标记点、音频闪避与节拍卡点），无活跃租约且已存盘时支持经 OpenReel 核心 `ActionExecutor` 无头直装 | OpenReel 原生时间轴 / 实时命令 / 无头 `projectStore` / `GET /omnimux-clip/api/media-transfer/:token` | `clip_edit` | L1 | `Implemented` | 删除非空轨或清空时间轴需 `confirmDestructive: true`；版本漂移重连需 `allowVersionUpdate: true` |
+| 原子执行一批原生剪辑（含 `import_media` / `relink_media`、变速曲线 `set_speed_ramp`、裁剪构图与推镜变换 `set_transform`、图形与包装模板、关键帧/文字动画、词级动态字幕、台本气口裁切、标记点、音频闪避与节拍卡点），无活跃租约且已存盘时支持经 OpenReel 核心 `ActionExecutor` 无头直装 | OpenReel 原生时间轴 / 实时命令 / 无头 `projectStore` / `GET /omnimux-clip/api/media-transfer/:token` | `clip_edit` | L1 | `Implemented` | 删除非空轨或清空时间轴需 `confirmDestructive: true`；版本漂移重连需 `allowVersionUpdate: true` |
 | 打开明确指定的工程并等待可见租约 | 画布 Portal 或独立 Tab | `clip_open` | L1 | `Implemented` | 用户要求打开时调用 |
 | 控制播放头、播放和选段 | 编辑器播放控制 / 实时命令 | `clip_view` | L1 | `Implemented` | 否 |
 | 从预览读取并保存最多六帧真实合成 PNG（可选 `autoOpen: true` 自动打开未开启工程，默认 `false`） | 编辑器预览 / 实时命令 | `clip_snapshot` | L2 | `Implemented` | 否 |
-| 导出版本化 MP4（可选 `autoOpen: true` 自动打开未开启工程，默认 `false`），分别回报成片落盘与画布提交 | WebCodecs / Host 流式上传 / Workflow 版本提交 | `clip_export` | L1 | `Implemented` | 用户明确要求导出并传 `confirm: true` |
+| 导出版本化 MP4（可选 `autoOpen: true` 自动打开未开启工程，默认 `false`；可选 `loudnessTargetLufs` / `truePeakLimitDbtp` 做 Host 两遍 FFmpeg 响度标准化），分别回报成片落盘与画布提交 | WebCodecs / Host 流式上传 / Host 两遍 `loudnorm` / Workflow 版本提交 | `clip_export` | L1 | `Implemented` | 用户明确要求导出并传 `confirm: true` |
 | 播放指针拖拽 (Scrubbing) | 播放控制器 | — | UI-Only | `UI-Only` | 豁免（手工拖动） |
 
 查询和操作都保持当前画布工作面，显式导航用 `clip_open`。未物化节点报告 `project-not-materialized`。按 `AMBIGUOUS_TARGET` 的候选定位，可用 `windowInstanceId` 消歧。同窗保活画布的候选标记 `visible: false`。无认证窗口报告 `EDITOR_OFFLINE`，入口不可见或预览尚未就绪按实际状态返回 `EDITOR_NOT_VISIBLE` 或 `PREVIEW_NOT_READY`。实时 `clip_get` 提供 `revision` 和 `revisionEpoch`，供同目标的 `clip_edit` 或指定版本的 `clip_export` 作为 `baseRevision` 和 `baseRevisionEpoch`。世代变更后，旧规划返回 `REVISION_CONFLICT`，可用原 `requestId` 查已执行请求。画布手工导出和 `clip_export` 共用 Host 的导出世代和任务号，文件落盘与画布回写各有独立状态。[错误与工具参数](clip-live-control.md#租约命令与失败)
 
-十六个工具的 schema 使用 DSH Host 支持的子集。`clip_get` 的 `revision` 和 `revisionEpoch` 是必填整数，实时读取另返回可选字符串 `windowInstanceId`。实时工具在执行时校验领域范围和窗口身份。[工具入参与编辑行为](clip-live-control.md#工具入参与编辑行为)
+十八个工具的 schema 使用 DSH Host 支持的子集。`clip_get` 的 `revision` 和 `revisionEpoch` 是必填整数，实时读取另返回可选字符串 `windowInstanceId`。实时工具在执行时校验领域范围和窗口身份。[工具入参与编辑行为](clip-live-control.md#工具入参与编辑行为)
 
 ---
 
@@ -439,35 +441,36 @@ superseded_by: null
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 读取角色特征词表、预设模板、模型能力目录、当前 5 角色槽位模型配置与任务概览 | 工作台初始化 / `GET /omnimux/influencer/overview` | `influencer_get_overview` | L1 | `Implemented` | 否 |
+| 读取角色特征词表、预设模板、模型能力目录、当前 5 角色槽位模型配置、动态参考素材契约与任务概览 | 工作台初始化 / `GET /omnimux/influencer/overview` | `influencer_get_overview` | L1 | `Implemented` | 否 |
 | 按角色槽位更新或重置执行中枢图像、视频与多模态规划模型及渠道分组 | 模型配置 Tab / `PUT /omnimux/influencer/model-config` / `POST .../reset` | `influencer_set_model_config` | L1 | `Implemented` | 否 |
-| 根据特征选择、档位、可选参考图与补充描述生成角色定妆照 | 角色设计 → 生成角色 / `POST /omnimux/influencer/generate/character` | `influencer_generate_character` | L2 | `Implemented` | 否 |
-| 为已完成的角色定妆照任务生成 16:9 多视图四宫格 | 历史卡片 / 预览 → 多视图 / `POST /omnimux/influencer/generate/multiview` | `influencer_generate_multiview` | L2 | `Implemented` | 否 |
-| 反推动作视频提示词或改写动作迁移 / 物品替换提示词 | 动态视频 → AI 反推/改写 / `POST /omnimux/influencer/plan/motion` | `influencer_plan_motion_prompt` | L1 | `Implemented` | 否 |
-| 执行或取消三阶段同款复刻规划（解析视频 → 重绘首帧参考图 → 合成提示词） | 复刻同款 → AI 生成提示词 / `POST /omnimux/influencer/plan/recreate` | `influencer_plan_recreate` | L2 | `Implemented` | 否 |
-| 提交动作迁移、物品替换或同款复刻动态视频生成任务（按模型上限自动对齐参数） | 动态视频 → 生成视频 / `POST /omnimux/influencer/generate/motion` | `influencer_generate_motion` | L2 | `Implemented` | 否 |
+| 根据特征选择、档位、可选参考图（按当前角色设计模型契约校验）与补充描述生成角色定妆照，并在完成后自动入库至资产库角色分类 | 角色设计 → 生成角色 / `POST /omnimux/influencer/generate/character` | `influencer_generate_character` | L2 | `Implemented` | 否 |
+| 为已完成的角色定妆照任务生成 16:9 多视图四宫格，并自动追加至对应角色资产 | 历史卡片 / 预览 → 多视图 / `POST /omnimux/influencer/generate/multiview` | `influencer_generate_multiview` | L2 | `Implemented` | 否 |
+| 反推动作视频提示词或改写动作迁移 / 物品替换提示词（按激活模式契约校验参考素材） | 动态视频 → AI 反推/改写 / `POST /omnimux/influencer/plan/motion` | `influencer_plan_motion_prompt` | L1 | `Implemented` | 否 |
+| 执行或取消三阶段同款复刻规划（解析视频 → 重绘首帧参考图 → 合成提示词，按多角色交集契约校验数量/格式/大小） | 复刻同款 → AI 生成提示词 / `POST /omnimux/influencer/plan/recreate` | `influencer_plan_recreate` | L2 | `Implemented` | 否 |
+| 提交动作迁移、物品替换或同款复刻动态视频生成任务（按模型、模式与 `onlyText` 契约校验参考素材并自动对齐参数） | 动态视频 → 生成视频 / `POST /omnimux/influencer/generate/motion` | `influencer_generate_motion` | L2 | `Implemented` | 否 |
 | 查询历史生成任务列表、单任务详情与参考图/视频清单 | 历史记录 / 选取浮层 / `GET /omnimux/influencer/tasks` | `influencer_list_tasks` | L1 | `Implemented` | 否 |
-| 将角色定妆照或四宫格保存至 `assetLibrary`（`character` 类型）或管理本地预设 | 历史卡片 → 保存到资产库 / 存为本地预设 / `POST /omnimux/influencer/assets/save` | `influencer_save_asset` | L1 | `Implemented` | 否 |
+| 幂等同步或手动保存角色定妆照与四宫格至 `assetLibrary`（`character` 类型）或管理本地预设 | 历史卡片 → 保存到资产库 / 存为本地预设 / `POST /omnimux/influencer/assets/save` | `influencer_save_asset` | L1 | `Implemented` | 否 |
 | 删除指定角色工作台历史任务记录 | 历史记录 → 删除 / `DELETE /omnimux/influencer/tasks/:taskId` | `influencer_delete_task` | L2 | `Implemented` | 是 (`confirm: true`) |
 
 ---
 
 ### 3.20 `omnimux-social`（社媒运营工作台）
 
-- **功能域**：多平台社媒账号矩阵、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段浏览器安全发布（`PublishOrchestrator`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
+- **功能域**：10 平台社媒账号矩阵（TikTok / X / YouTube / Instagram / Facebook / 抖音 / 小红书 / 快手 / 微信视频号 / B 站）、交互式浏览器登录自动导入与自动关窗、静态防关联一致性预检（`ConsistencyGuard`）、动态跨号风控与出口 IP 熔断（`RiskController`）、内容寻址暂存与四阶段/后台一键 CDP 安全发布（`PublishOrchestrator`）、10 平台浏览器账号内无外部 API 本地数据采集与趋势分析（`AnalyticsService`）、去壳 Sidecar 与 stdio MCP 隔离指纹浏览器运行态、代理/规则/扩展与 Team Server E2EE 协同。
 - **存储**：`$DSH_HOME/omnimux/social/`（Stage 1/2 独立隔离于 legacy 插件存储）。
-- **状态**：Stage 2 已实装 8 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
+- **状态**：已实装 9 个受控运营工具（与 `/omnimux/social/*` 共享 `SocialDispatcher`）+ `omnimuxSocial` Cordis Seam + 动态托管 19 个 `mcp__omnimux-social-browser__fury_*` MCP 工具。
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 查询社媒账号实体、绑定容器、代理出口与一致性评级 | 账号矩阵列表 / `GET /omnimux/social/accounts` | `social_accounts_list` | L2 | `Implemented` | 否 |
-| 新建或更新账号、绑定容器、启停浏览窗、只读登录探测或归档/删除 | 账号弹窗与详情抽屉 / `POST\|PATCH\|DELETE /omnimux/social/accounts` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
+| 查询 10 平台社媒账号实体、绑定容器、代理出口与一致性评级 | 账号矩阵列表 / `GET /omnimux/social/accounts` | `social_accounts_list` | L2 | `Implemented` | 否 |
+| 新建/更新 10 平台账号、绑定容器、交互登录自动导入/强制重登并自动关窗（`start_login`/`login_status`/`cancel_login`）、启停浏览窗或归档删除 | 账号弹窗、详情抽屉 / `{GET,POST,PATCH,DELETE} /omnimux/social/accounts*` | `social_accounts_manage` | L1 | `Implemented` | 条件 (`action=delete` 需 `confirm: true`) |
 | 静态校验账号与代理出口的时区、语言一致性和同平台共享出口密度 | 矩阵预检与详情抽屉 / `POST /omnimux/social/accounts/consistency` | `social_consistency_check` | L2 | `Implemented` | 否 |
 | 查询浏览器驱动兼容态、Sidecar、Chromium Core、Widevine、MCP 与账号/团队总览 | 运行环境总览 / `GET /omnimux/social/overview` | `social_runtime_status` | L2 | `Implemented` | 否 |
-| 启停 Sidecar、安装组件、管理指纹容器、代理测活/换 IP、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
+| 启停/自动就绪（`ensure_ready`）Sidecar、按需安装组件、管理指纹容器、代理测活/换 IP、规则与扩展镜像 | 运行环境管理卡片 / `POST /omnimux/social/{runtime,profiles,proxies,blocklists,extensions}` | `social_runtime_manage` | L1 | `Implemented` | 条件 (`clear_cache`/`purge`/`delete_proxy`/`delete_blocklist`/`remove_extension` 需 `confirm: true`) |
 | 查询 Team Server 项目成员与审计日志、分布式锁启停、本地上传与断开 | 团队同步面板 / `POST /omnimux/social/team/sync` | `social_team_sync` | L1 | `Implemented` | 条件 (`action=disconnect` 需 `confirm: true`) |
-| 创建发布草稿、按 SHA-256 暂存媒体、执行预检/注入/单点确认发布与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*` | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
+| 创建 10 平台发布草稿（含 `visibility` / `headless` / `autoClose`）、按 SHA-256 暂存媒体、执行四阶段或后台一键 `publish_now`、重试与存疑态人工核验 | 内容发布工作区 / `{GET,POST,DELETE} /omnimux/social/publish/*` | `social_publish_manage` | L1 | `Implemented` | 条件 (`confirm_publish`/`publish_now`/`resolve_uncertain`/`delete` 需 `confirm: true`) |
 | 查询跨号风控配额与 900s 出口熔断器、设置非受限非冷却阶段、触发 0/3→3/3 只读恢复探针或释放写锁 | 风控守卫工作区 / `GET /omnimux/social/risk/overview`、`POST /omnimux/social/risk/{stage,probe,clear-lock}` | `social_risk_manage` | L1 | `Implemented` | 条件 (`action=clear_lock` 需 `confirm: true`) |
+| 查询 10 平台本地采集分析看板/作品明细/每日粉丝快照，或触发无头隔离浏览器账号内采集同步（无外部 API，遵循熔断器） | 数据分析工作区 / `{GET,POST} /omnimux/social/analytics/*` | `social_analytics` | L1 | `Implemented` | 否 |
 | 切换账号 `agent_usable` Owner 授权开关、自定义二进制路径与审计级风控强制覆盖 `manualOverride` | 界面 `agent_usable` 开关 / `POST /omnimux/social/runtime/paths` / `POST /omnimux/social/risk/override` | — | UI-Only | `UI-Only` | 强制 (`manualOverride` 需 Owner UI + `confirm: true` + 审计原因) |
 
 ## 4. 长效治理 SOP：新功能注册与全链路开发规范

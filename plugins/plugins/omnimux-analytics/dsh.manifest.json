@@ -5,8 +5,8 @@
   "tier": "tier-1-app",
   "entrypoint": "src/index.js",
   "status": "active",
-  "description": "统计使用数据，提供社媒发布效果与互动趋势看板。",
-  "tags": ["analytics", "telemetry", "umami", "dashboard", "social", "tracking", "metrics"],
+  "description": "无界面使用统计与遥测插件；社媒效果分析已合并入社媒运营（omnimux-social）。",
+  "tags": ["analytics", "telemetry", "umami", "tracking", "metrics"],
   "capabilities": {
     "tools": [
       {
@@ -26,10 +26,7 @@
     ],
     "seamsProvided": [],
     "seamsConsumed": ["omnimuxAnalytics"],
-    "slots": [
-      { "target": "sidebar.extra", "componentPath": "src/client/sidebar-entry.js" },
-      { "target": "betterSidebar.registerTab", "componentPath": "src/client/AnalyticsStage.jsx" }
-    ],
+    "slots": [],
     "storageDomains": []
   },
   "dependencies": {
