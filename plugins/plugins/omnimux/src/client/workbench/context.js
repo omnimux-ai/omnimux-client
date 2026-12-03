@@ -242,7 +242,14 @@ export function getUiContext() {
   if (override?.clip && panelOpen) {
     const existingExtra = view?.extra && typeof view.extra === 'object' ? view.extra : {}
     const existingClip = existingExtra.clip && typeof existingExtra.clip === 'object' ? existingExtra.clip : {}
-    const nextClip = { ...existingClip, ...override.clip }
+    const {
+      inOut: _liveInOut,
+      frozen: _liveFrozen,
+      frozenAt: _liveFrozenAt,
+      mentions: _liveMentions,
+      ...baseClip
+    } = existingClip
+    const nextClip = { ...baseClip, ...override.clip }
     view = {
       ...(view || {}),
       ...(nextClip.mode !== 'canvas' && !view?.kind ? { kind: 'clip' } : {}),

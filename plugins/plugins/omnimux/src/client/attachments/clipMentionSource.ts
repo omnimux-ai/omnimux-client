@@ -367,11 +367,11 @@ export function createClipMentionSource({
       const catalog = readCatalogForSession(workbench, session?.sessionId);
       if (!catalog) return [];
       const names = [
-        ...(catalog.clips || []).map((c) => c.name).filter(Boolean),
-        ...(catalog.media || []).map((m) => m.name).filter(Boolean),
-        ...(catalog.tracks || []).map((track) => track.name).filter(Boolean),
-        ...(catalog.markers || []).map((marker) => marker.label).filter(Boolean),
-      ] as string[];
+        ...(catalog.clips || []).map((c) => sanitizeLabelText(c.name, '')).filter(Boolean),
+        ...(catalog.media || []).map((m) => sanitizeLabelText(m.name, '')).filter(Boolean),
+        ...(catalog.tracks || []).map((track) => sanitizeLabelText(track.name, '')).filter(Boolean),
+        ...(catalog.markers || []).map((marker) => sanitizeLabelText(marker.label, '')).filter(Boolean),
+      ];
       return names;
     },
     subscribeLexicon(_session: unknown, listener: () => void) {

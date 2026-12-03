@@ -102,6 +102,9 @@ describe('clipMentionSource (P3-B)', () => {
       },
     });
     assert.equal(source.order, -15);
+    const lex = source.lexicon({ sessionId: 'ses-clip' });
+    assert.ok(lex.includes('开场镜头'));
+    assert.equal(lex.some((name) => name.includes('/var/tmp/')), false);
     const unsub = source.subscribeLexicon({}, () => listenerCalls.push(1));
     registeredListener?.();
     assert.equal(listenerCalls.length, 1);

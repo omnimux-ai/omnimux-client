@@ -13,6 +13,8 @@ import { createAttachmentStore } from './attachments/store.ts'
 import { createLinkReference, normalizeUserLinkInput, validLinkUrl } from './attachments/linkReference.ts'
 import { createComposerAddController } from './composer-add/controller.js'
 import { en, zh } from './locales.js'
+
+const zhLookup = new Map(Object.entries(zh))
 import { createWelcomeHeaderElement, resolveGreetingUserName, syncWelcomeGreeting } from './welcome-greeting.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -310,7 +312,7 @@ describe('PR 2A Layer 2: omnimux UX overhaul regressions', () => {
         root.render(React.createElement(ClipContextChip, {
           bridge: pinBridge,
           sessionId: 's1',
-          t: (k) => zh[k] || k,
+          t: (k) => zhLookup.get(k) || k,
           onInsertMention: (ref, label) => inserted.push({ ref, label }),
         }))
       })

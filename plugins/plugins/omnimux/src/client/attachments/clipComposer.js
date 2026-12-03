@@ -70,18 +70,18 @@ export function createClipComposer(win, workbench) {
   function recordSerializedMention(sessionId, entity) {
     if (!sessionId || sessionId === 'default' || !entity || typeof entity !== 'object') return
     const now = Date.now()
-    const valid = pruneMentions(sessionId, now)
     const key = mentionKey(entity)
-    const next = [...valid.filter(item => mentionKey(item.entity) !== key), { entity, recordedAt: now }].slice(-MAX_MENTIONS)
-    serializedMentions.set(sessionId, next)
-
     const activeTurn = turnFreezes.get(sessionId)
     if (activeTurn && activeTurn.expiresAt > now && (now - activeTurn.createdAt) <= 1000) {
       const existing = Array.isArray(activeTurn.clip.mentions) ? activeTurn.clip.mentions : []
       if (!existing.some(item => mentionKey(item) === key) && existing.length < MAX_MENTIONS) {
         activeTurn.clip = { ...activeTurn.clip, mentions: [...existing, entity] }
       }
+      return
     }
+    const valid = pruneMentions(sessionId, now)
+    const next = [...valid.filter(item => mentionKey(item.entity) !== key), { entity, recordedAt: now }].slice(-MAX_MENTIONS)
+    serializedMentions.set(sessionId, next)
   }
 
   function freezeForSubmit(sessionId, { occurrences = [] } = {}) {

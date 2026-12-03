@@ -509,11 +509,18 @@ describe('Workbench Context Injector', () => {
     assert.doesNotMatch(turn1Text, /clip_other/)
     assert.match(turn1Text, /mentionedClipEntities:.*"id":"clip_hero".*"kind":"range","label":"出入点","inSec":1,"outSec":4\.5/)
 
-    // Turn 2 after single-turn freeze consumption sees live scrubbed values
+    // Turn 2 after single-turn freeze consumption (new submit with NO @ mentions) must NOT leak Turn 1 mentions
+    clipComposer.freezeForSubmit(sessionId, { occurrences: [] })
     const turn2 = await handler({ agent: { session: { id: sessionId } }, step: 1 }, async () => ({ kind: 'enter', messages: [] }))
     const turn2Text = turn2.messages.map((m) => m.content[0].text).join('\n')
-    assert.match(turn2Text, /playheadSec: 9.*inOut: 2-8/)
-    assert.doesNotMatch(turn2Text, /frozen: true/)
+    assert.match(turn2Text, /playheadSec: 9.*inOut: 2-8 \| frozen: true/)
     assert.doesNotMatch(turn2Text, /mentionedClipEntities/)
+
+    // Turn 3 without submit sees live unfrozen values
+    const turn3 = await handler({ agent: { session: { id: sessionId } }, step: 1 }, async () => ({ kind: 'enter', messages: [] }))
+    const turn3Text = turn3.messages.map((m) => m.content[0].text).join('\n')
+    assert.match(turn3Text, /playheadSec: 9.*inOut: 2-8/)
+    assert.doesNotMatch(turn3Text, /frozen: true/)
+    assert.doesNotMatch(turn3Text, /mentionedClipEntities/)
   })
 })
