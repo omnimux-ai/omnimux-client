@@ -323,7 +323,9 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      const parsed = Number(zoomInput);
+                      const trimmed = zoomInput.trim();
+                      if (!trimmed) return;
+                      const parsed = Number(trimmed);
                       if (Number.isFinite(parsed)) {
                         applyZoomPercent(parsed);
                       }
@@ -339,7 +341,9 @@ const HeaderControls: React.FC<HeaderControlsProps> = ({
                   data-testid="wf-zoom-apply"
                   className="wf-zoom-popover__apply"
                   onClick={() => {
-                    const parsed = Number(zoomInput);
+                    const trimmed = zoomInput.trim();
+                    if (!trimmed) return;
+                    const parsed = Number(trimmed);
                     if (Number.isFinite(parsed)) {
                       applyZoomPercent(parsed);
                     }

@@ -66,66 +66,68 @@ export const FloatingSelectionToolbar: React.FC<FloatingSelectionToolbarProps> =
       onMouseDown={stopToolbarNativeEvent}
       style={{ left: `${position.x}px`, top: `${position.y}px` }}
     >
-      <button
-        type="button"
-        className="wf-floating-selection-bar__btn"
-        onClick={onCreateAsset}
-        title={t('group.float.createAssetTitle')}
-      >
-        <PackagePlus size={15} />
-        <span>{t('group.float.createAsset')}</span>
-      </button>
-
-      <button
-        type="button"
-        className="wf-floating-selection-bar__btn"
-        onClick={onGroup}
-        title={t('group.float.groupTitle')}
-      >
-        <FolderPlus size={15} />
-        <span>{t('group.float.group')}</span>
-      </button>
-
-      {onDuplicate && (
+      <div className="wf-floating-selection-bar__items">
         <button
           type="button"
-          data-testid="wf-float-duplicate-btn"
           className="wf-floating-selection-bar__btn"
-          onClick={onDuplicate}
-          title={t('group.float.duplicateTitle')}
+          onClick={onCreateAsset}
+          title={t('group.float.createAssetTitle')}
         >
-          <Copy size={15} />
-          <span>{t('group.float.duplicate')}</span>
+          <PackagePlus size={15} />
+          <span>{t('group.float.createAsset')}</span>
         </button>
-      )}
 
-      {onAddToConversation && (
         <button
           type="button"
-          data-testid="wf-float-add-chat-btn"
           className="wf-floating-selection-bar__btn"
-          onClick={onAddToConversation}
-          disabled={!canAddToConversation}
-          title={t('group.float.addToConversationTitle')}
+          onClick={onGroup}
+          title={t('group.float.groupTitle')}
         >
-          <MessageSquarePlus size={15} />
-          <span>{t('group.float.addToConversation')}</span>
+          <FolderPlus size={15} />
+          <span>{t('group.float.group')}</span>
         </button>
-      )}
 
-      {onSendToClip && (
-        <button
-          type="button"
-          data-testid="wf-float-send-clip-btn"
-          className="wf-floating-selection-bar__btn"
-          onClick={onSendToClip}
-          disabled={!canSendToClip}
-          title={t('group.float.sendToClipTitle')}
-        >
-          <Film size={15} />
-          <span>{t('group.float.sendToClip')}</span>
-        </button>
-      )}
+        {onDuplicate && (
+          <button
+            type="button"
+            data-testid="wf-float-duplicate-btn"
+            className="wf-floating-selection-bar__btn"
+            onClick={onDuplicate}
+            title={t('group.float.duplicateTitle')}
+          >
+            <Copy size={15} />
+            <span>{t('group.float.duplicate')}</span>
+          </button>
+        )}
+
+        {onAddToConversation && (
+          <button
+            type="button"
+            data-testid="wf-float-add-chat-btn"
+            className="wf-floating-selection-bar__btn"
+            onClick={onAddToConversation}
+            disabled={!canAddToConversation}
+            title={t('group.float.addToConversationTitle')}
+          >
+            <MessageSquarePlus size={15} />
+            <span>{t('group.float.addToConversation')}</span>
+          </button>
+        )}
+
+        {onSendToClip && (
+          <button
+            type="button"
+            data-testid="wf-float-send-clip-btn"
+            className="wf-floating-selection-bar__btn"
+            onClick={onSendToClip}
+            disabled={!canSendToClip}
+            title={t('group.float.sendToClipTitle')}
+          >
+            <Film size={15} />
+            <span>{t('group.float.sendToClip')}</span>
+          </button>
+        )}
+      </div>
 
       <div style={{ position: 'relative' }} ref={layoutDropdownRef}>
         <button

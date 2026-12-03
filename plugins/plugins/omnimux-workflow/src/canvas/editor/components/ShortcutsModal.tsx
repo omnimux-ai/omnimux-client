@@ -1,5 +1,5 @@
-import React from 'react';
-import { X, Command, Keyboard } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { X, Keyboard } from 'lucide-react';
 import { stopToolbarNativeEvent } from './toolbarPointerGuard';
 
 interface ShortcutsModalProps {
@@ -57,6 +57,19 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: ShortcutItem[] }> = [
 ];
 
 export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === '?')) {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
@@ -68,6 +81,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ isOpen, onClose 
     >
       <div
         className="wf-shortcuts-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="画布快捷键指南"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="wf-shortcuts-modal__header">

@@ -1,32 +1,32 @@
 /**
- * E2E verification for PR #607:
+ * CI-included integration & E2E verification for PR #607:
  * Canvas spatial ergonomics (DAG tidy layout, hidden resting edges,
  * zoom & grid snap popover, multi-select toolbar + fan-in handle + send-to-clip,
- * ⌘F outline search + Tab cursor spawn + Option+Drag + ⌘L quick connect + ⌘Enter).
+ * ⌘F outline search + Tab cursor spawn + Option+Drag single-step undo + ⌘L + ⌘Enter).
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { afterEach, test } from 'node:test';
+import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildSync } from 'esbuild';
 
-import { planDagTidyLayout } from '../../src/canvas/editor/utils/planDagTidyLayout.ts';
+import { planDagTidyLayout } from '../src/canvas/editor/utils/planDagTidyLayout.ts';
 import {
   planBatchConversationPayloads,
   planMultiSelectFanInMutation,
   planQuickConnectEdges,
   planQuickSendToClip,
   resolveMultiSelectFanInOptions,
-} from '../../src/canvas/editor/utils/planMultiSelectActions.ts';
-import { resolveKeyboardShortcutAction } from '../../src/canvas/editor/hooks/useKeyboardShortcuts.ts';
-import { CANVAS_ZOOM_CONFIG } from '../../src/shared/graph/nodeSizeConfig.ts';
-import zh from '../../src/canvas/i18n/dict.zh.ts';
-import en from '../../src/canvas/i18n/dict.en.ts';
+} from '../src/canvas/editor/utils/planMultiSelectActions.ts';
+import { resolveKeyboardShortcutAction } from '../src/canvas/editor/hooks/useKeyboardShortcuts.ts';
+import { CANVAS_ZOOM_CONFIG } from '../src/shared/graph/nodeSizeConfig.ts';
+import zh from '../src/canvas/i18n/dict.zh.ts';
+import en from '../src/canvas/i18n/dict.en.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const pluginRoot = join(here, '../..');
+const pluginRoot = join(here, '..');
 const pluginRequire = createRequire(join(pluginRoot, 'package.json'));
 
 function compileCode(relEntry) {
@@ -93,10 +93,6 @@ async function loadRuntimeWithStorage(initialStorage = new Map()) {
   }
 }
 
-afterEach(() => {
-  // Each test restores its own globalThis.window via t.after
-});
-
 test('AC-1 & AC-2 & AC-3: DAG tidy layout, hidden resting edges, zoom max 200%, and persisted 24px snapToGrid', async (t) => {
   const storage = new Map([['omnimux:workflow:snapToGrid', 'true']]);
   const runtime = await loadRuntimeWithStorage(storage);
@@ -109,7 +105,6 @@ test('AC-1 & AC-2 & AC-3: DAG tidy layout, hidden resting edges, zoom max 200%, 
   assert.equal(CANVAS_ZOOM_CONFIG.maxZoom, 2, 'zoom upper bound must permit 200%');
   assert.equal(store.getState().snapToGrid, true, 'snapToGrid hydrates from localStorage');
 
-  // Diamond DAG + isolated node
   const nodes = [
     { id: 'src', type: 'material', position: { x: 900, y: 500 }, data: { materialType: 'text', content: 'prompt' } },
     { id: 'img', type: 'material', position: { x: 40, y: 120 }, data: { materialType: 'image', status: 'ready', previewUrl: 'https://example.com/a.png' } },
@@ -122,29 +117,24 @@ test('AC-1 & AC-2 & AC-3: DAG tidy layout, hidden resting edges, zoom max 200%, 
   ];
   store.getState().hydrateGraph(nodes, edges);
 
-  // Toggle hidden edges and hover node
   store.getState().toggleEdgesHidden();
   assert.equal(store.getState().edgesHidden, true);
   store.getState().setHoveredNodeId('img');
   assert.equal(store.getState().hoveredNodeId, 'img');
 
-  // Toggle snapToGrid persists across subsequent hydrateGraph
   store.getState().toggleSnapToGrid();
   assert.equal(store.getState().snapToGrid, false);
   assert.equal(storage.get('omnimux:workflow:snapToGrid'), 'false');
 
-  // Tidy DAG topological order strictly left -> right
   const arranged = planDagTidyLayout(store.getState().nodes, store.getState().edges);
   const pos = new Map(arranged.map((n) => [n.id, n.position]));
   assert.ok(pos.get('src').x < pos.get('img').x, 'layer 0 strictly left of layer 1');
   assert.ok(pos.get('img').x < pos.get('vid').x, 'layer 1 strictly left of layer 2');
   assert.ok(pos.get('iso').y > Math.max(pos.get('src').y, pos.get('img').y, pos.get('vid').y), 'isolated node placed below connected component');
 
-  // Second pass produces identical coords (stable)
   const secondPass = planDagTidyLayout(arranged, store.getState().edges);
   assert.deepEqual(secondPass.map((n) => n.position), arranged.map((n) => n.position));
 
-  // Shortcut recognizes macOS Option+Shift+F even with non-ASCII e.key
   assert.equal(
     resolveKeyboardShortcutAction({ key: 'Ï', code: 'KeyF', altKey: true, shiftKey: true, metaKey: false, ctrlKey: false }),
     'tidyLayout',
@@ -183,12 +173,10 @@ test('AC-4: Multi-select fan-in (+), quick send-to-clip, and batch add-to-chat v
 
   store.getState().hydrateGraph([imgA, emptyText, readyText], []);
 
-  // Type-aware fan-in options for [image, text, text]
   const fanInOptions = resolveMultiSelectFanInOptions(store.getState().nodes);
   assert.equal(fanInOptions.find((o) => o.kind === 'video')?.disabled, false);
   assert.equal(fanInOptions.find((o) => o.kind === 'audio')?.disabled, true);
 
-  // Fan-in creation via mutation gateway selects new node and wires all 3 upstreams
   const fanPlan = planMultiSelectFanInMutation({
     selectedNodes: store.getState().nodes,
     targetKind: 'video',
@@ -206,12 +194,10 @@ test('AC-4: Multi-select fan-in (+), quick send-to-clip, and batch add-to-chat v
   assert.equal(store.getState().edges.length, 3);
   assert.ok(store.getState().nodes.some((n) => n.id === fanPlan.newNodeId && n.selected));
 
-  // Quick send-to-clip creates video_composition and wires compatible nodes
   const clipPlan = planQuickSendToClip([imgA, readyText]);
   assert.equal(clipPlan.ok, true);
   assert.equal(clipPlan.wiredCount, 2);
 
-  // Batch conversation payload filters out empty draft placeholder
   const batchChat = planBatchConversationPayloads([imgA, emptyText, readyText]);
   assert.equal(batchChat.payloads.length, 2);
   assert.equal(batchChat.skippedCount, 1);
@@ -223,10 +209,10 @@ test('AC-4: Multi-select fan-in (+), quick send-to-clip, and batch add-to-chat v
   assert.equal(runtime.attachedPayloads.length, 2);
 });
 
-test('AC-5, AC-6, AC-7: Shortcut guards (Tab/⌘F/⌘L/⌘Enter) and multi-select quick-connect planner', () => {
+test('AC-5, AC-6, AC-7: Shortcut guards (Tab/⌘F/⌘L/⌘Enter), Option+Drag single undo step, and quick connect', async (t) => {
   const inputTarget = { tagName: 'INPUT', isContentEditable: false, closest: () => null };
   const btnTarget = { tagName: 'BUTTON', isContentEditable: false, closest: (sel) => (sel.includes('button') ? {} : null) };
-  const canvasTarget = { tagName: 'DIV', isContentEditable: false, closest: () => null };
+  const canvasTarget = { tagName: 'DIV', isContentEditable: false, closest: (sel) => sel.includes('.wf-canvas-root') };
 
   assert.equal(resolveKeyboardShortcutAction({ key: 'Tab', code: 'Tab', target: inputTarget }), null);
   assert.equal(resolveKeyboardShortcutAction({ key: 'Tab', code: 'Tab', target: btnTarget }), null);
@@ -235,7 +221,6 @@ test('AC-5, AC-6, AC-7: Shortcut guards (Tab/⌘F/⌘L/⌘Enter) and multi-selec
   assert.equal(resolveKeyboardShortcutAction({ key: 'l', metaKey: true, target: canvasTarget }), 'quickConnect');
   assert.equal(resolveKeyboardShortcutAction({ key: 'Enter', metaKey: true, target: canvasTarget }), 'runSelectedNode');
 
-  // ⌘L quick connect: 3 nodes (A, B left of C) -> fan-in A->C and B->C
   const a = { id: 'a', type: 'material', position: { x: 0, y: 0 }, data: { materialType: 'image' } };
   const b = { id: 'b', type: 'material', position: { x: 40, y: 380 }, data: { materialType: 'text' } };
   const c = { id: 'c', type: 'material', position: { x: 480, y: 160 }, data: { materialType: 'video' } };
@@ -244,9 +229,35 @@ test('AC-5, AC-6, AC-7: Shortcut guards (Tab/⌘F/⌘L/⌘Enter) and multi-selec
     connectPlan.addEdges.map((e) => `${e.source}->${e.target}`),
     ['a->c', 'b->c'],
   );
+
+  // Verify Option+Drag flow collapses clone + final move into ONE undo entry
+  const runtime = await loadRuntimeWithStorage();
+  t.after(() => {
+    runtime.useCanvasStore.getState().resetStore();
+    runtime.restore();
+  });
+  const store = runtime.useCanvasStore;
+  const orig = { id: 'orig-1', type: 'material', position: { x: 100, y: 100 }, selected: true, data: { materialType: 'text', content: 'hi' } };
+  store.getState().hydrateGraph([orig], []);
+  assert.equal(store.getState().past.length, 0);
+
+  // Drag start adds stationary clone without pushing separate undo entry
+  const clone = { id: 'clone-1', type: 'material', position: { x: 100, y: 100 }, selected: false, data: { materialType: 'text', content: 'hi' } };
+  store.getState().applyCanvasInputMutation({ addNodes: [clone] }, { undoStep: false });
+  // Drag updates original node position while intermediate auto-pushes are suppressed
+  store.getState().onNodesChange([{ id: 'orig-1', type: 'position', position: { x: 460, y: 240 }, dragging: false }]);
+  // Drag stop pushes once forcefully
+  store.getState().pushHistory(true);
+
+  assert.equal(store.getState().past.length, 1, 'Option+Drag gesture produces exactly 1 undo step');
+  assert.equal(store.getState().nodes.length, 2);
+
+  store.getState().undo();
+  assert.equal(store.getState().nodes.length, 1, 'Single undo removes clone');
+  assert.deepEqual(store.getState().nodes[0].position, { x: 100, y: 100 }, 'Single undo restores original node position');
 });
 
-test('Design & copy gates: Component wiring, zero middle dot, and opaque popovers', () => {
+test('Design & copy gates: Component wiring, unclipped dropdown bar, modal guards, and zero middle dot', () => {
   const watchedFiles = [
     'src/canvas/editor/CanvasEditor.tsx',
     'src/canvas/editor/components/HeaderControls.tsx',
@@ -289,4 +300,17 @@ test('Design & copy gates: Component wiring, zero middle dot, and opaque popover
   assert.match(editorSrc, /snapToGrid=\{snapToGrid\}/);
   assert.match(editorSrc, /snapGrid=\{\[24,\s*24\]\}/);
   assert.match(editorSrc, /omnimux:workflow:trigger-generate/);
+
+  const floatBarSrc = readFileSync(join(pluginRoot, 'src/canvas/editor/components/FloatingSelectionToolbar.tsx'), 'utf8');
+  assert.match(floatBarSrc, /wf-floating-selection-bar__items/);
+
+  const shortcutsSrc = readFileSync(join(pluginRoot, 'src/canvas/editor/components/ShortcutsModal.tsx'), 'utf8');
+  assert.match(shortcutsSrc, /aria-modal="true"/);
+
+  const shortcutsHookSrc = readFileSync(join(pluginRoot, 'src/canvas/editor/hooks/useKeyboardShortcuts.ts'), 'utf8');
+  assert.match(shortcutsHookSrc, /\.wf-stage-overlay\[data-visible="true"\]/);
+  assert.match(shortcutsHookSrc, /\.wf-text-stage-overlay\[data-visible="true"\]/);
+
+  const headerSrc = readFileSync(join(pluginRoot, 'src/canvas/editor/components/HeaderControls.tsx'), 'utf8');
+  assert.match(headerSrc, /const trimmed = zoomInput\.trim\(\);\s*if \(!trimmed\) return;/);
 });

@@ -115,6 +115,8 @@ const INTERACTIVE_TAB_ROLES = new Set([
   'switch',
   'slider',
   'combobox',
+  'dialog',
+  'menu',
   'link',
   'textbox',
 ]);
@@ -125,10 +127,15 @@ function isTargetInteractiveForTab(target: unknown): boolean {
     tagName?: string;
     role?: string | null;
     isContentEditable?: boolean;
+    contentEditable?: string;
     getAttribute?: (name: string) => string | null;
     closest?: (sel: string) => unknown;
   };
   if (el.isContentEditable) return true;
+  const ceAttr = typeof el.getAttribute === 'function' ? el.getAttribute('contenteditable') : el.contentEditable;
+  if (typeof ceAttr === 'string' && ceAttr !== '' && ceAttr.toLowerCase() !== 'false') {
+    return true;
+  }
   if (typeof el.tagName === 'string' && INTERACTIVE_TAB_TAGS.has(el.tagName.toUpperCase())) {
     return true;
   }
@@ -143,18 +150,53 @@ function isTargetInteractiveForTab(target: unknown): boolean {
       'input',
       'textarea',
       'select',
-      '[contenteditable="true"]',
+      '[contenteditable]:not([contenteditable="false"])',
       '[role="button"]',
       '[role="menuitem"]',
       '[role="menuitemradio"]',
+      '[role="menuitemcheckbox"]',
+      '[role="checkbox"]',
+      '[role="switch"]',
+      '[role="slider"]',
+      '[role="combobox"]',
+      '[role="option"]',
       '[role="tab"]',
+      '[role="dialog"]',
+      '[role="menu"]',
       '.wf-canvas-toolbar',
       '.wf-header-controls',
       '.wf-floating-selection-bar',
       '.wf-config-panel',
       '.wf-assets-drawer-root',
+      '.wf-action-menu',
+      '.wf-context-menu',
+      '.wf-exec-queue',
+      '.wf-canvas-page-header',
+      '.wf-shortcuts-modal',
+      '.wf-zoom-popover',
+      '.wf-cursor-spawn-popover',
     ].join(', ');
     if (el.closest(selector)) return true;
+  }
+  return false;
+}
+
+function isOutsideCanvasFocus(target: unknown): boolean {
+  const docBody = typeof document !== 'undefined' ? document.body : null;
+  const docHtml = typeof document !== 'undefined' ? document.documentElement : null;
+  const checkEl = (el: unknown): boolean => {
+    if (!el || typeof el !== 'object') return false;
+    if (el === docBody || el === docHtml) return false;
+    const maybeEl = el as { tagName?: string; closest?: (sel: string) => unknown };
+    if (typeof maybeEl.closest !== 'function') return false;
+    const tag = typeof maybeEl.tagName === 'string' ? maybeEl.tagName.toUpperCase() : '';
+    if (tag === 'BODY' || tag === 'HTML') return false;
+    return !maybeEl.closest('.wf-canvas-root, .wf-canvas-editor');
+  };
+  if (checkEl(target)) return true;
+  if (typeof document !== 'undefined' && document.activeElement) {
+    if (isTargetInteractiveForTab(document.activeElement)) return true;
+    if (checkEl(document.activeElement)) return true;
   }
   return false;
 }
@@ -185,7 +227,11 @@ export function resolveKeyboardShortcutAction(
 
   const domModalOpen =
     typeof document !== 'undefined' &&
-    Boolean(document.querySelector('.wf-modal-overlay, [aria-modal="true"]'));
+    Boolean(
+      document.querySelector(
+        '.wf-modal-overlay, [aria-modal="true"], .wf-stage-overlay[data-visible="true"], .wf-text-stage-overlay[data-visible="true"]',
+      ),
+    );
   if (context.hasOpenModal || domModalOpen) {
     return null;
   }
@@ -200,9 +246,9 @@ export function resolveKeyboardShortcutAction(
     return 'tidyLayout';
   }
 
-  // Tab: 仅在画布本身聚焦（非按钮/菜单/浮层/表单控件）时打开光标处快速新建菜单
+  // Tab: 仅在画布本身聚焦（非按钮/菜单/浮层/表单控件/宿主外部栏位）时打开光标处快速新建菜单
   if (isNoMod && !e.shiftKey && e.key === 'Tab') {
-    if (isTargetInteractiveForTab(e.target)) return null;
+    if (isTargetInteractiveForTab(e.target) || isOutsideCanvasFocus(e.target)) return null;
     return 'quickAddAtCursor';
   }
 

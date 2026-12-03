@@ -87,7 +87,7 @@
       "version": "1.0.0-rc.3",
       "path": "plugins/plugins/omnimux-workflow",
       "spec": "link:../../plugins/plugins/omnimux-workflow",
-      "contentHash": "sha256:7270453c797275d967ec6e0e9330abb4ba32100e18ec8224188b6f710cde385a"
+      "contentHash": "sha256:22da5de2c169d2d7b90363b5d7b74b00bc4f6d1502d98400fc1c2145979cc16b"
     }
   ]
 }

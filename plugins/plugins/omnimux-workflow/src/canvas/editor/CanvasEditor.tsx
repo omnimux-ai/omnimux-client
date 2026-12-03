@@ -719,7 +719,9 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
   // History recording: every nodes/edges change offers a snapshot; the
   // store debounces + dedupes internally (Gxgen useCanvasHistory port).
   useEffect(() => {
-    pushHistory();
+    if (!altDragClonedRef.current) {
+      pushHistory();
+    }
   }, [nodes, edges, pushHistory]);
 
   // Nodes carry the capability catalog down to node components via data
@@ -1132,6 +1134,18 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     });
   }, [screenToFlowPosition]);
 
+  const closeAssetsDrawer = useCallback(() => {
+    setIsAssetsOpen(false);
+    setOutlineFocusSearchSeq(0);
+  }, []);
+
+  const toggleAssetsDrawer = useCallback(() => {
+    setIsAssetsOpen((prev) => {
+      if (prev) setOutlineFocusSearchSeq(0);
+      return !prev;
+    });
+  }, []);
+
   const handleNodeDragStart = useCallback(
     (event: React.MouseEvent | MouseEvent | TouchEvent, draggedNode: Node) => {
       if (!('altKey' in event) || !event.altKey || altDragClonedRef.current) return;
@@ -1141,7 +1155,6 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         : (draggedNode.type !== 'group' ? [draggedNode as CanvasNode] : []);
       if (sources.length === 0) return;
 
-      altDragClonedRef.current = true;
       const clip = copyNodesToClipboard(
         sources.map((n) => ({ ...n, selected: true })) as unknown as CanvasNode[],
         liveState.edges,
@@ -1154,6 +1167,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
       const pasted = pasteFromClipboard(clip, { x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
       if (!pasted) return;
 
+      altDragClonedRef.current = true;
       const stationaryClones = pasted.nodes.map((clone, idx) => ({
         ...clone,
         selected: false,
@@ -1164,15 +1178,17 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
           addNodes: stationaryClones,
           addEdges: pasted.edges,
         },
-        { undoStep: true },
+        { undoStep: false },
       );
     },
     [applyCanvasInputMutation, hiddenNodeIds],
   );
 
   const handleNodeDragStop = useCallback(() => {
+    if (!altDragClonedRef.current) return;
     altDragClonedRef.current = false;
-  }, []);
+    pushHistory(true);
+  }, [pushHistory]);
 
   // 按拓扑连接自动分层整理画布（⌥⇧F / 顶栏按钮，组容器整体平移，孤立节点网格收纳）
   const handleAlignGrid = useCallback(() => {
@@ -1206,7 +1222,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
     onRedo: redo,
     hasSelection,
     hasNodeSelection,
-    onToggleAssets: () => setIsAssetsOpen((prev) => !prev),
+    onToggleAssets: toggleAssetsDrawer,
     onToggleShortcuts: () => setIsShortcutsOpen((prev) => !prev),
     onToggleMinimap: () => setIsMinimapOpen((prev) => !prev),
     onToggleAddMenu: () => setIsAddMenuOpen((prev) => !prev),
@@ -1405,7 +1421,7 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
         onAddNode={handleAddNode}
         pointerMode={pointerMode}
         onPointerModeChange={setPointerMode}
-        onOpenAssets={() => setIsAssetsOpen((prev) => !prev)}
+        onOpenAssets={toggleAssetsDrawer}
         onOpenHelp={() => setIsShortcutsOpen((prev) => !prev)}
         isAssetsOpen={isAssetsOpen}
         isAddMenuOpen={isAddMenuOpen}
@@ -1417,10 +1433,10 @@ const CanvasEditorContent: React.FC<CanvasEditorProps> = ({
 
       {/* 项目资产抽屉 (带防护隔离，保证画布永远不黑屏) */}
       {isAssetsOpen && (
-        <DrawerErrorBoundary onClose={() => setIsAssetsOpen(false)}>
+        <DrawerErrorBoundary onClose={closeAssetsDrawer}>
           <AssetsDrawer
             isOpen={isAssetsOpen}
-            onClose={() => setIsAssetsOpen(false)}
+            onClose={closeAssetsDrawer}
             onInsertAsset={handleInsertAsset}
             workspaceId={workspaceId}
             nodes={flowNodes}

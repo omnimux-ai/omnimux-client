@@ -213,4 +213,67 @@ test('resolveKeyboardShortcutAction: 识别 Cmd+F / Cmd+L / Cmd+Enter 与 Option
     ),
     'tidyLayout',
   );
+  // Expanded interactive roles, portaled action menu, and outside-canvas focus block Tab
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      { metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, key: 'Tab', target: { tagName: 'DIV', role: 'checkbox' } },
+      {},
+      isMac,
+    ),
+    null,
+  );
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      {
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        key: 'Tab',
+        target: {
+          tagName: 'DIV',
+          closest: (sel) => sel.includes('.wf-action-menu'),
+        },
+      },
+      {},
+      isMac,
+    ),
+    null,
+  );
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      {
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        key: 'Tab',
+        target: {
+          tagName: 'DIV',
+          closest: (sel) => !sel.includes('.wf-canvas-root'),
+        },
+      },
+      {},
+      isMac,
+    ),
+    null,
+  );
+  assert.equal(
+    resolveKeyboardShortcutAction(
+      {
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        key: 'Tab',
+        target: {
+          tagName: 'DIV',
+          closest: (sel) => sel.includes('.wf-canvas-root'),
+        },
+      },
+      {},
+      isMac,
+    ),
+    'quickAddAtCursor',
+  );
 });

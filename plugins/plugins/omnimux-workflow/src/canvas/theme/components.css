@@ -7117,8 +7117,6 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   padding: 4px 8px;
   height: 40px;
   max-width: calc(100% - 24px);
-  overflow-x: auto;
-  scrollbar-width: none;
   transform: translate(-50%, -100%) translateY(-14px);
   background: var(--wb-dock-bg, var(--wb-surface));
   backdrop-filter: var(--wb-dock-blur);
@@ -7132,7 +7130,16 @@ body[data-ds-dark-theme] .wf-canvas-root .wf-edge-disconnect__button:focus-visib
   pointer-events: auto;
 }
 
-.wf-floating-selection-bar::-webkit-scrollbar {
+.wf-floating-selection-bar__items {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.wf-floating-selection-bar__items::-webkit-scrollbar {
   display: none;
 }
 
