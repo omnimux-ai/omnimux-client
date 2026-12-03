@@ -1,0 +1,103 @@
+/**
+ * OmniMux Clip Timeline Agent Presence stylesheet.
+ * Strictly scoped under .openreel-studio-root using only allowlisted DSW and OpenReel semantic tokens.
+ */
+
+@keyframes clipAgentPresencePulse {
+  0%, 100% {
+    box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary, var(--accent)),
+                inset 0 0 12px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--accent)) 28%, transparent);
+  }
+  50% {
+    box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary, var(--accent)),
+                inset 0 0 18px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--accent)) 46%, transparent);
+  }
+}
+
+@keyframes clipAgentScanSweep {
+  0%, 100% {
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+@keyframes clipAgentLingerFade {
+  0% {
+    box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary, var(--accent)),
+                inset 0 0 12px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--accent)) 30%, transparent);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--accent)) 36%, transparent);
+  }
+}
+
+.openreel-studio-root [data-timeline-clip][data-agent-presence="working"] {
+  z-index: 15;
+  animation: clipAgentPresencePulse 1.35s ease-in-out infinite;
+}
+
+.openreel-studio-root [data-timeline-clip][data-agent-presence="lingering"] {
+  z-index: 12;
+  animation: clipAgentLingerFade 1.8s ease-out forwards;
+}
+
+.openreel-studio-root .clip-agent-presence-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 25;
+}
+
+.openreel-studio-root .clip-agent-presence-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed color-mix(in srgb, var(--dsw-alias-brand-primary, var(--accent)) 72%, transparent);
+  border-right: 1px dashed color-mix(in srgb, var(--dsw-alias-brand-primary, var(--accent)) 72%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary, var(--accent)) 11%, transparent);
+  animation: clipAgentScanSweep 1.6s ease-in-out infinite;
+}
+
+.openreel-studio-root .clip-agent-presence-overlay[data-agent-presence-phase="lingering"] .clip-agent-presence-range {
+  animation: none;
+  opacity: 0.35;
+}
+
+.openreel-studio-root .clip-agent-presence-cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--dsw-alias-brand-primary, var(--accent));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--accent)) 60%, transparent);
+}
+
+.openreel-studio-root .clip-agent-presence-cursor::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--dsw-alias-brand-primary, var(--accent));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .openreel-studio-root [data-timeline-clip][data-agent-presence],
+  .openreel-studio-root .clip-agent-presence-range {
+    animation: none !important;
+  }
+
+  .openreel-studio-root [data-timeline-clip][data-agent-presence="working"] {
+    box-shadow: inset 0 0 0 2px var(--dsw-alias-brand-primary, var(--accent));
+  }
+
+  .openreel-studio-root [data-timeline-clip][data-agent-presence="lingering"] {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary, var(--accent)) 50%, transparent);
+  }
+}

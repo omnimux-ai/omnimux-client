@@ -13,6 +13,7 @@ import { useProjectStore } from "../../../stores/project-store";
 import { useTimelineStore } from "../../../stores/timeline-store";
 import { useUIStore } from "../../../stores/ui-store";
 import { useClipT } from "../../../../../i18n/index.js";
+import { useAgentClipPresence } from "../../../../../presence/AgentTimelineOverlay";
 
 type GraphicClipUnion = ShapeClip | SVGClip | StickerClip;
 
@@ -259,6 +260,7 @@ const ShapeClipComponentImpl: React.FC<ShapeClipComponentProps> = ({
   const isInteracting = isDragging || isTrimming;
   const clipType = isShape ? "shape" : isSticker ? (shapeClip.type === "emoji" ? "emoji" : "sticker") : "svg";
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const agentPresence = useAgentClipPresence(shapeClip.id);
 
   return (
     <ContextMenu onOpenChange={setContextMenuOpen}>
@@ -273,6 +275,7 @@ const ShapeClipComponentImpl: React.FC<ShapeClipComponentProps> = ({
           onClick={handleClick}
           data-timeline-clip
           data-timeline-item-id={shapeClip.id}
+          data-agent-presence={agentPresence ?? undefined}
           data-clip-kind="graphic"
           data-timeline-interacting={Boolean(isInteracting)}
           onPointerDown={touchGesture.bodyPointerDown}

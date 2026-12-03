@@ -12,6 +12,7 @@ import { useProjectStore } from "../../../stores/project-store";
 import { useTimelineStore } from "../../../stores/timeline-store";
 import { useUIStore } from "../../../stores/ui-store";
 import { useClipT } from "../../../../../i18n/index.js";
+import { useAgentClipPresence } from "../../../../../presence/AgentTimelineOverlay";
 
 interface TextClipComponentProps {
   textClip: TextClip;
@@ -243,6 +244,7 @@ const TextClipComponentImpl: React.FC<TextClipComponentProps> = ({
 
   const isInteracting = isDragging || isTrimming;
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const agentPresence = useAgentClipPresence(textClip.id);
 
   return (
     <ContextMenu onOpenChange={setContextMenuOpen}>
@@ -257,6 +259,7 @@ const TextClipComponentImpl: React.FC<TextClipComponentProps> = ({
           onClick={handleClick}
           data-timeline-clip
           data-timeline-item-id={textClip.id}
+          data-agent-presence={agentPresence ?? undefined}
           data-clip-kind="text"
           data-timeline-interacting={Boolean(isInteracting)}
           onPointerDown={touchGesture.bodyPointerDown}
