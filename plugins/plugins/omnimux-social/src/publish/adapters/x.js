@@ -19,11 +19,11 @@ export function createXAdapter() {
 
     async injectCdp({ cdp, record }) {
       const visibility = record.visibility || 'public'
-      if (visibility === 'private') {
+      if (visibility !== 'public') {
         return {
           status: 'failed',
           reasonCode: 'visibility_unsupported',
-          message: 'X Composer does not support private-only draft posts.',
+          message: `X Composer only supports public posts (requested "${visibility}").`,
         }
       }
 
@@ -54,12 +54,13 @@ export function createXAdapter() {
     },
 
     async submitCdp({ cdp, record, tracker }) {
-      if ((record.visibility || 'public') === 'private') {
+      const visibility = record.visibility || 'public'
+      if (visibility !== 'public') {
         return {
           ok: false,
           status: 'failed',
           reasonCode: 'visibility_unsupported',
-          message: 'Refusing submit: X does not support private-only posts.',
+          message: `Refusing submit: X only supports public posts (requested "${visibility}").`,
         }
       }
 

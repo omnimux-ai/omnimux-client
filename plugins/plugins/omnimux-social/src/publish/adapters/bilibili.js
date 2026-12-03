@@ -15,7 +15,14 @@ import {
 const BILI_DYNAMIC_URL = 'https://t.bilibili.com/'
 
 async function selectBilibiliVisibility(cdp, visibility) {
-  if (visibility !== 'private') return true
+  if (visibility === 'public') return { ok: true }
+  if (visibility !== 'private') {
+    return {
+      ok: false,
+      unsupported: true,
+      message: `Bilibili video studio does not support "${visibility}" visibility (only "public" or "private").`,
+    }
+  }
   const hit = await clickMatchingElement(cdp, {
     selectors: ['label', '.check-radio-v2-container', '[role="radio"]', 'span'],
     patternSource: '^(仅自己可见|仅自己|私密)$',
@@ -30,7 +37,7 @@ async function selectBilibiliVisibility(cdp, visibility) {
     }
     return false;
   })()`)
-  return Boolean(hit && verified.some((r) => r?.value === true))
+  return { ok: Boolean(hit && verified.some((r) => r?.value === true)), unsupported: false }
 }
 
 export function createBilibiliAdapter() {
@@ -43,7 +50,15 @@ export function createBilibiliAdapter() {
 
     async injectCdp({ cdp, driver, account, profile, record }) {
       const profileId = profile?.id || account?.profileId
+      const visibility = record.visibility || 'public'
       if (record.mode !== 'video') {
+        if (visibility !== 'public') {
+          return {
+            status: 'failed',
+            reasonCode: 'visibility_unsupported',
+            message: `Bilibili dynamic composer only supports public posts (requested "${visibility}").`,
+          }
+        }
         await driver.openUrl?.({
           profileId,
           url: BILI_DYNAMIC_URL,
@@ -60,6 +75,14 @@ export function createBilibiliAdapter() {
           await fillEditableField(cdp, ['.bili-rich-textarea__inner', '[contenteditable="true"]', 'textarea'], text)
         }
         return { message: 'Bilibili dynamic composer staged cleanly.' }
+      }
+
+      if (visibility === 'friends' || visibility === 'unlisted') {
+        return {
+          status: 'failed',
+          reasonCode: 'visibility_unsupported',
+          message: `Bilibili video studio only supports "public" or "private" visibility (requested "${visibility}").`,
+        }
       }
 
       await dismissOptionalModals(cdp)
@@ -84,11 +107,14 @@ export function createBilibiliAdapter() {
         await fillEditableField(cdp, ['.ql-editor', '[contenteditable="true"]', 'textarea'], desc)
       }
 
-      const visibility = record.visibility || 'public'
-      if (visibility === 'private') {
-        const ok = await selectBilibiliVisibility(cdp, visibility)
-        if (!ok) {
-          return { status: 'failed', reasonCode: 'visibility_guard_failed', message: 'Could not confirm Bilibili private visibility option.' }
+      if (visibility !== 'public') {
+        const visRes = await selectBilibiliVisibility(cdp, visibility)
+        if (!visRes.ok) {
+          return {
+            status: 'failed',
+            reasonCode: visRes.unsupported ? 'visibility_unsupported' : 'visibility_guard_failed',
+            message: visRes.message || `Could not confirm Bilibili visibility "${visibility}".`,
+          }
         }
       }
       return { message: 'Bilibili video uploaded and form filled cleanly.' }
@@ -96,10 +122,24 @@ export function createBilibiliAdapter() {
 
     async submitCdp({ cdp, record, tracker }) {
       const visibility = record.visibility || 'public'
-      if (visibility === 'private' && record.mode === 'video') {
-        const ok = await selectBilibiliVisibility(cdp, visibility)
-        if (!ok) {
-          return { ok: false, status: 'failed', reasonCode: 'visibility_guard_failed', message: 'Refusing Bilibili video submit without confirmed private visibility.' }
+      if (record.mode !== 'video') {
+        if (visibility !== 'public') {
+          return {
+            ok: false,
+            status: 'failed',
+            reasonCode: 'visibility_unsupported',
+            message: `Refusing submit: Bilibili dynamic composer only supports public posts (requested "${visibility}").`,
+          }
+        }
+      } else if (visibility !== 'public') {
+        const visRes = await selectBilibiliVisibility(cdp, visibility)
+        if (!visRes.ok) {
+          return {
+            ok: false,
+            status: 'failed',
+            reasonCode: visRes.unsupported ? 'visibility_unsupported' : 'visibility_guard_failed',
+            message: visRes.message || `Refusing Bilibili video submit without confirmed visibility "${visibility}".`,
+          }
         }
       }
 

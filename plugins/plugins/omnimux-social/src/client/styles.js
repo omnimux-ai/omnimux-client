@@ -289,29 +289,6 @@ export const STYLES = `
   font-size: 13px;
   resize: vertical;
 }
-.omnimux-social-segmented {
-  display: inline-flex;
-  gap: 4px;
-  padding: 3px;
-  border-radius: var(--dsw-radius-md);
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-1);
-  align-self: flex-start;
-}
-.omnimux-social-segmented-btn {
-  border: none;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  padding: 5px 12px;
-  border-radius: var(--dsw-radius-sm);
-  font-size: 12px;
-  cursor: pointer;
-}
-.omnimux-social-segmented-btn[data-active="true"] {
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-primary);
-  font-weight: 600;
-}
 @media (max-width: 760px) {
   .omnimux-social-two-col {
     grid-template-columns: minmax(0, 1fr);

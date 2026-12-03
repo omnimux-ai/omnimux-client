@@ -175,20 +175,44 @@ export function createRawCdpClient(wsUrl, { WebSocketImpl = globalThis.WebSocket
 
     async open(timeoutMs = 10_000) {
       if (ws.readyState === 1) return
+      if (closed || ws.readyState === 3) {
+        throw new SocialError('runtime-unavailable', 'CDP WebSocket is already closed')
+      }
       await new Promise((resolve, reject) => {
+        let settled = false
+        const cleanup = () => {
+          clearTimeout(timer)
+          ws.removeEventListener?.('open', onOpen)
+          ws.removeEventListener?.('error', onErr)
+          ws.removeEventListener?.('close', onCloseBeforeOpen)
+        }
         const timer = setTimeout(() => {
+          if (settled) return
+          settled = true
+          cleanup()
           reject(new SocialError('ipc-timeout', 'Timed out connecting to loopback CDP WebSocket'))
         }, timeoutMs)
         const onOpen = () => {
-          clearTimeout(timer)
+          if (settled) return
+          settled = true
+          cleanup()
           resolve()
         }
         const onErr = (ev) => {
-          clearTimeout(timer)
+          if (settled) return
+          settled = true
+          cleanup()
           reject(new SocialError('runtime-unavailable', ev?.message || 'CDP WebSocket connection failed'))
+        }
+        const onCloseBeforeOpen = () => {
+          if (settled) return
+          settled = true
+          cleanup()
+          reject(new SocialError('runtime-unavailable', 'CDP WebSocket closed before open'))
         }
         ws.addEventListener('open', onOpen, { once: true })
         ws.addEventListener('error', onErr, { once: true })
+        ws.addEventListener('close', onCloseBeforeOpen, { once: true })
       })
     },
 
@@ -206,7 +230,13 @@ export function createRawCdpClient(wsUrl, { WebSocketImpl = globalThis.WebSocket
           reject(new SocialError('ipc-timeout', `CDP method "${method}" timed out after ${timeoutMs}ms`))
         }, timeoutMs)
         pending.set(id, { resolve, reject, timer })
-        ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+        try {
+          ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }))
+        } catch (err) {
+          clearTimeout(timer)
+          pending.delete(id)
+          reject(new SocialError('runtime-unavailable', err instanceof Error ? err.message : String(err)))
+        }
       })
     },
 

@@ -187,13 +187,14 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
       handle = normalizeHandleCandidate(tu.uniqueId)
       displayName = String(tu.nickName || '').trim() || handle
       platformUid = String(tu.uid || '').trim() || null
-    } else if (dom?.tiktokProfileHref) {
-      handle = normalizeHandleCandidate(dom.tiktokProfileHref)
     }
     platformUid = platformUid || cmap.get('uid_tt') || null
     const studioAuthed = onHost && lowerUrl.includes('/tiktokstudio') && !onLoginGate
-    const loggedIn = Boolean(onHost && !onLoginGate && (handle || hasAuthCookie || studioAuthed))
-    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+    const authenticated = Boolean(onHost && !onLoginGate && (Boolean(tu?.uniqueId || tu?.uid) || hasAuthCookie || studioAuthed))
+    if (authenticated && !handle && dom?.tiktokProfileHref) {
+      handle = normalizeHandleCandidate(dom.tiktokProfileHref)
+    }
+    return { loggedIn: authenticated, blocked: false, handle, displayName, platformUid, url: activeUrl }
   }
 
   if (canonical === 'x') {
@@ -225,11 +226,11 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
 
   if (canonical === 'instagram') {
     platformUid = cmap.get('ds_user_id') || null
-    if (dom?.igProfileHref && !/^\/(?:accounts|explore|reels|direct)\b/i.test(dom.igProfileHref)) {
+    const authenticated = Boolean(onHost && !onLoginGate && (hasAuthCookie || Boolean(platformUid)))
+    if (authenticated && dom?.igProfileHref && !/^\/(?:accounts|explore|reels|direct)\b/i.test(dom.igProfileHref)) {
       handle = normalizeHandleCandidate(dom.igProfileHref)
     }
-    const loggedIn = Boolean(onHost && !onLoginGate && (hasAuthCookie || handle))
-    return { loggedIn, blocked: false, handle, displayName: handle, platformUid, url: activeUrl }
+    return { loggedIn: authenticated, blocked: false, handle, displayName: handle, platformUid, url: activeUrl }
   }
 
   if (canonical === 'facebook') {
@@ -241,12 +242,14 @@ export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], 
 
   if (canonical === 'douyin') {
     const du = dom?.extra?.douyinUser
-    handle = normalizeHandleCandidate(du?.uniqueId || '')
-    displayName = String(du?.nick || dom?.creatorName || '').trim() || null
     platformUid = du?.uid ? String(du.uid) : null
     const onCreatorAuthed = lowerUrl.includes('creator.douyin.com/creator-micro/')
-    const loggedIn = Boolean(onHost && !onLoginGate && (cmap.has('sessionid') || onCreatorAuthed || Boolean(handle || displayName)))
-    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+    const authenticated = Boolean(onHost && !onLoginGate && (cmap.has('sessionid') || onCreatorAuthed || Boolean(platformUid)))
+    if (authenticated) {
+      handle = normalizeHandleCandidate(du?.uniqueId || '')
+      displayName = String(du?.nick || dom?.creatorName || '').trim() || null
+    }
+    return { loggedIn: authenticated, blocked: false, handle, displayName, platformUid, url: activeUrl }
   }
 
   if (canonical === 'xhs') {
@@ -299,6 +302,7 @@ export function createLoginFlowManager({
 }) {
   const sessions = new Map()
   const abortControllers = new Map()
+  const activeLoops = new Set()
 
   function toPublicSession(session) {
     return {
@@ -556,24 +560,39 @@ export function createLoginFlowManager({
     }
 
     const launchTargetUrl = forceReauth ? 'about:blank' : loginUrl
-    await driver.openUrl({ profileId, url: launchTargetUrl, background: false, cdp: true, reuseIfRunning: true })
-
     let cdpSession = null
-    if (typeof driver.openCdpPage === 'function') {
-      cdpSession = await driver.openCdpPage({
-        profileId,
-        background: false,
-        urlHint: forceReauth ? '' : PLATFORM_LOGIN_SPECS[platform]?.hosts?.[0] || '',
-      }).catch(() => null)
-    }
+    try {
+      await driver.openUrl({ profileId, url: launchTargetUrl, background: false, cdp: true, reuseIfRunning: true })
 
-    if (forceReauth) {
-      if (cdpSession && typeof cdpSession.clearCookies === 'function') {
-        await cdpSession.clearCookies().catch((err) => {
-          logger?.warn?.('omnimux-social: forceReauth clearCookies warning', { error: err?.message })
+      if (typeof driver.openCdpPage === 'function') {
+        cdpSession = await driver.openCdpPage({
+          profileId,
+          background: false,
+          urlHint: forceReauth ? '' : PLATFORM_LOGIN_SPECS[platform]?.hosts?.[0] || '',
+        }).catch((err) => {
+          if (forceReauth) throw err
+          logger?.warn?.('omnimux-social: startLogin openCdpPage deferred to poll loop', { error: err?.message })
+          return null
         })
       }
-      await driver.openUrl({ profileId, url: loginUrl, background: false, cdp: true, reuseIfRunning: true })
+
+      if (forceReauth) {
+        if (!cdpSession || typeof cdpSession.clearCookies !== 'function') {
+          throw new SocialError('runtime-unavailable', 'forceReauth requires an active CDP session with cookie-clearing support')
+        }
+        await cdpSession.clearCookies()
+        await driver.openUrl({ profileId, url: loginUrl, background: false, cdp: true, reuseIfRunning: true })
+      }
+    } catch (err) {
+      await cdpSession?.dispose?.().catch((dispErr) => {
+        logger?.warn?.('omnimux-social: startLogin error cleanup cdp dispose warning', { error: dispErr?.message })
+      })
+      if (autoClose && typeof driver.stopProfile === 'function') {
+        await driver.stopProfile({ id: profileId }).catch((stopErr) => {
+          logger?.warn?.('omnimux-social: startLogin error cleanup stopProfile warning', { error: stopErr?.message })
+        })
+      }
+      throw err
     }
 
     const ts = now()
@@ -597,7 +616,7 @@ export function createLoginFlowManager({
     const ac = new AbortController()
     abortControllers.set(session.id, ac)
     // Detach background watcher cleanly (all rejections handled inside runPollLoop try/catch/finally)
-    void runPollLoop(session, {
+    const loopPromise = runPollLoop(session, {
       accountId: account?.id || null,
       proxyId,
       group,
@@ -608,7 +627,10 @@ export function createLoginFlowManager({
       intervalMs,
       cdpSession,
       abortSignal: ac.signal,
+    }).finally(() => {
+      activeLoops.delete(loopPromise)
     })
+    activeLoops.add(loopPromise)
 
     return { ok: true, session: toPublicSession(session) }
   }
@@ -644,6 +666,7 @@ export function createLoginFlowManager({
       if (!ac.signal.aborted) ac.abort()
     }
     abortControllers.clear()
+    await Promise.allSettled([...activeLoops])
   }
 
   return {

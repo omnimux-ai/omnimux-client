@@ -3,6 +3,7 @@ import {
   buildPublishText,
   clickMatchingElement,
   createPlatformPublishAdapter,
+  detectHumanAuthChallenge,
   fillEditableField,
   findVisibleElementInFrames,
   readCdpPageSnapshot,
@@ -112,15 +113,28 @@ export function createFacebookAdapter() {
 
       const closed = await waitUntil(async () => {
         const snap = await readCdpPageSnapshot(cdp)
+        if (detectHumanAuthChallenge(snap).detected) {
+          return { challenge: true }
+        }
+        if (/(couldn't post|something went wrong|error|failed|发布失败|出错|无法发布)/i.test(snap.text || '')) {
+          return { error: true }
+        }
         const dialogBtn = await findVisibleElementInFrames(cdp, {
-          selectors: ['[role="dialog"] [aria-label="Post"]'],
+          selectors: ['[role="dialog"] [aria-label="Post"]', '[role="dialog"] button'],
+          patternSource: '^(post|发布)$',
         })
-        if (!dialogBtn && !/error|failed/i.test(snap.text || '')) {
+        if (!dialogBtn) {
           return { published: true, publishedUrl: PLATFORM_MANAGE_URLS.facebook }
         }
         return null
       }, { timeoutMs: 25_000, intervalMs: 600 })
 
+      if (closed?.challenge) {
+        return { ok: false, status: 'uncertain', reasonCode: 'post_submit_auth_challenge', message: 'Facebook security check appeared after clicking Post; inspect manually.' }
+      }
+      if (closed?.error) {
+        return { ok: false, status: 'uncertain', reasonCode: 'post_submit_error', message: 'Facebook reported a post error after clicking Post; verify studio status manually.' }
+      }
       if (closed?.published) {
         return { ok: true, status: 'published', publishedUrl: closed.publishedUrl, message: 'Facebook post published.' }
       }

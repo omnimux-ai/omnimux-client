@@ -20,11 +20,11 @@ export function createWechatChannelsAdapter() {
 
     async injectCdp({ cdp, record }) {
       const visibility = record.visibility || 'public'
-      if (visibility === 'private') {
+      if (visibility !== 'public') {
         return {
           status: 'failed',
           reasonCode: 'visibility_unsupported',
-          message: 'WeChat Channels creator studio does not support private-only video publishing.',
+          message: `WeChat Channels creator studio only supports public video publishing (requested "${visibility}").`,
         }
       }
       await dismissOptionalModals(cdp)
@@ -54,8 +54,9 @@ export function createWechatChannelsAdapter() {
     },
 
     async submitCdp({ cdp, record, tracker }) {
-      if ((record.visibility || 'public') === 'private') {
-        return { ok: false, status: 'failed', reasonCode: 'visibility_unsupported', message: 'WeChat Channels does not support private-only visibility.' }
+      const visibility = record.visibility || 'public'
+      if (visibility !== 'public') {
+        return { ok: false, status: 'failed', reasonCode: 'visibility_unsupported', message: `WeChat Channels only supports public visibility (requested "${visibility}").` }
       }
       const btn = await waitUntil(
         () => findVisibleElementInFrames(cdp, {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, DropdownSelect, InputField, ModalDialog } from 'dsh-ui-kit'
+import { Badge, Button, DropdownSelect, InputField, ModalDialog, Tabs } from 'dsh-ui-kit'
 import { SOCIAL_PLATFORMS } from './platforms.js'
 import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
 
@@ -116,28 +116,14 @@ export function AddAccountModal({
       }
     >
       <div className="omnimux-social-kv-list">
-        <div className="omnimux-social-segmented" role="tablist" aria-label={t('modalAddAccountTitle')}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'login'}
-            data-active={mode === 'login' ? 'true' : 'false'}
-            className="omnimux-social-segmented-btn"
-            onClick={() => setMode('login')}
-          >
-            {t('tabLoginImport')}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'manual'}
-            data-active={mode === 'manual' ? 'true' : 'false'}
-            className="omnimux-social-segmented-btn"
-            onClick={() => setMode('manual')}
-          >
-            {t('tabManualCreate')}
-          </button>
-        </div>
+        <Tabs
+          items={[
+            { id: 'login', label: t('tabLoginImport') },
+            { id: 'manual', label: t('tabManualCreate') },
+          ]}
+          activeId={mode}
+          onChange={setMode}
+        />
 
         <div className="omnimux-social-field-group">
           <label className="omnimux-social-field-label">{t('fieldPlatform')}</label>

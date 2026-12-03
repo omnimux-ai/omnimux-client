@@ -37,10 +37,15 @@ export function AccountInspectorDrawer({
   })
 
   useEffect(() => {
-    loginWatcher.reset()
+    loginWatcher.reset({ cancelActive: true })
   }, [account?.id])
 
   if (!account) return null
+
+  const handleCloseDrawer = () => {
+    loginWatcher.reset({ cancelActive: true })
+    onClose?.()
+  }
 
   const plat = resolvePlatformInfo(account.platform)
   const cons = account.consistency || { level: 'warn', score: 0, checks: [], remediation: [] }
@@ -71,7 +76,7 @@ export function AccountInspectorDrawer({
     <>
       <Drawer
         open={Boolean(account)}
-        onClose={onClose}
+        onClose={handleCloseDrawer}
         title={t('inspectorTitle')}
         width={440}
         footer={

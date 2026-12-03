@@ -999,6 +999,10 @@ export function createPiBrowseDriver(deps) {
             })
           } catch (err) {
             lastErr = err
+            const cached = liveEndpoints.get(profileId)
+            if (cached) {
+              liveEndpoints.set(profileId, { ...cached, wsEndpoint: null })
+            }
           }
         } else {
           lastErr = new SocialError(

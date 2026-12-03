@@ -468,8 +468,11 @@ export function createPublishOrchestrator(deps) {
           cdpSession = await driver.openCdpPage({
             profileId: profile.id,
             background: effectiveRecord.headless !== false,
-            urlHint: adapter.platform,
-          }).catch(() => null)
+            urlHint: adapter.urlHint || adapter.platform,
+          }).catch((err) => {
+            logger?.warn?.('omnimux-social: publishNow openCdpPage unavailable', { error: err?.message })
+            return null
+          })
         }
 
         await recordsStore.updateTask(baseRecord.id, task.id, { status: 'inject', historyDetail: 'publish_now_inject' })
@@ -499,6 +502,7 @@ export function createPublishOrchestrator(deps) {
         lastStatus = injectNextStatus
         reasonCode = injectOutcome.reasonCode || null
         if (injectNextStatus !== 'awaiting_confirm') continue
+        if (injectOutcome?.injected === false || handoffMode === 'browser_assisted') continue
 
         const exitKey = pre.exitKey !== 'direct:local' ? pre.exitKey : (task.exitKey || pre.exitKey)
         const slot = await riskController.acquireWriteSlot({ account: pre.account, taskId: task.id, exitKey })

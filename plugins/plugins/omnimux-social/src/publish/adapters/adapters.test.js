@@ -208,14 +208,80 @@ describe('10-Platform Publish Adapters & Isolated CDP Safety Guards', () => {
     for (const plat of ['x', 'instagram', 'wechat-channels']) {
       const adapter = registry.get(plat)
       const h = makeCdpHarness({ url: adapter.studioUrl })
-      const injRes = await adapter.injectDraft({
-        driver: h.driver,
-        account: { profileId: `p_${plat}` },
-        record: { id: `pub_${plat}`, caption: 'Test', visibility: 'private', headless: true },
-        cdpSession: h.cdp,
-      })
-      assert.equal(injRes.status, 'failed')
-      assert.equal(injRes.reasonCode, 'visibility_unsupported')
+      for (const vis of ['private', 'friends', 'unlisted']) {
+        const injRes = await adapter.injectDraft({
+          driver: h.driver,
+          account: { profileId: `p_${plat}` },
+          record: { id: `pub_${plat}_${vis}`, caption: 'Test', visibility: vis, headless: true },
+          cdpSession: h.cdp,
+        })
+        assert.equal(injRes.status, 'failed')
+        assert.equal(injRes.reasonCode, 'visibility_unsupported')
+
+        const subRes = await adapter.submitDraft({
+          driver: h.driver,
+          account: { profileId: `p_${plat}` },
+          record: { id: `pub_${plat}_${vis}`, visibility: vis, headless: true },
+          cdpSession: h.cdp,
+        })
+        assert.equal(subRes.status, 'failed')
+        assert.equal(subRes.reasonCode, 'visibility_unsupported')
+      }
     }
+
+    // Bilibili strictly enforces visibility_unsupported on non-public dynamic posts and unsupported video visibility values
+    const bili = registry.get('bilibili')
+    const biliHarness = makeCdpHarness({ url: bili.studioUrl })
+    for (const mode of ['image', 'text']) {
+      for (const vis of ['private', 'friends', 'unlisted']) {
+        const res = await bili.injectDraft({
+          driver: biliHarness.driver,
+          account: { profileId: 'p_bili' },
+          record: { id: `bili_${mode}_${vis}`, mode, caption: 'Test', visibility: vis, headless: true },
+          cdpSession: biliHarness.cdp,
+        })
+        assert.equal(res.status, 'failed')
+        assert.equal(res.reasonCode, 'visibility_unsupported')
+      }
+    }
+    for (const vis of ['friends', 'unlisted']) {
+      const vidRes = await bili.injectDraft({
+        driver: biliHarness.driver,
+        account: { profileId: 'p_bili' },
+        record: { id: `bili_video_${vis}`, mode: 'video', caption: 'Test', visibility: vis, headless: true },
+        cdpSession: biliHarness.cdp,
+      })
+      assert.equal(vidRes.status, 'failed')
+      assert.equal(vidRes.reasonCode, 'visibility_unsupported')
+    }
+
+    // Facebook post-submit checks localized error/challenge cleanly -> uncertain instead of false published
+    const fb = registry.get('facebook')
+    const fbErrHarness = makeCdpHarness({
+      url: fb.studioUrl,
+      visLabel: 'Only me',
+      afterVisLabel: 'Only me',
+      postUrlAfterClick: fb.studioUrl,
+      postTextAfterClick: '发布失败，请稍后重试',
+    })
+    fbErrHarness.cdp.evalAllFrames = async (expr) => {
+      if (expr.includes('only me')) {
+        return [{ frameId: 'f1', value: { found: true, text: 'Only me', x: 100, y: 100 } }]
+      }
+      if (expr.includes('^(post|发布)$')) {
+        if (fbErrHarness.getClicks().some((c) => c.x === 420 && c.y === 510)) return []
+        return [{ frameId: 'f1', value: { found: true, text: '发布', x: 420, y: 510 } }]
+      }
+      return []
+    }
+    const fbRes = await fb.submitDraft({
+      driver: fbErrHarness.driver,
+      account: { profileId: 'p_fb' },
+      record: { id: 'pub_fb_err', visibility: 'private', headless: true },
+      cdpSession: fbErrHarness.cdp,
+    })
+    assert.equal(fbRes.status, 'uncertain')
+    assert.equal(fbRes.reasonCode, 'post_submit_error')
+    assert.equal(fbRes.ambiguousAfterSubmit, true)
   })
 })

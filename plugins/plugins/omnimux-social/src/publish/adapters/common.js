@@ -229,6 +229,7 @@ export function createPlatformPublishAdapter({
     platform,
     displayName,
     studioUrl,
+    urlHint: urlHint || platform,
     capabilities: Object.freeze({
       automationTier: 'cdp_isolated_world',
       supportedModes,
@@ -323,7 +324,7 @@ export function createPlatformPublishAdapter({
         }
       }
 
-      const ownsCdp = !cdpSession && typeof driver?.openCdpPage === 'function'
+      const ownsCdp = cdpSession === undefined && typeof driver?.openCdpPage === 'function'
       const cdp = cdpSession || (ownsCdp
         ? await driver.openCdpPage({ profileId, background, urlHint: urlHint || platform })
         : null)
@@ -497,7 +498,7 @@ export function createPlatformPublishAdapter({
         }
       }
 
-      const ownsCdp = !cdpSession && typeof driver?.openCdpPage === 'function'
+      const ownsCdp = cdpSession === undefined && typeof driver?.openCdpPage === 'function'
       const cdp = cdpSession || (ownsCdp
         ? await driver.openCdpPage({ profileId, background, urlHint: urlHint || platform })
         : null)

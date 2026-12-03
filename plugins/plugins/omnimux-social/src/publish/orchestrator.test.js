@@ -306,5 +306,36 @@ describe('PublishOrchestrator, MediaStore, and TikTokAdapter safety gates', () =
     })
     assert.equal(authRes.status, 'needs_human_auth')
     assert.equal(stoppedAuth.length, 0)
+
+    // 4. urlHint uses adapter domain (xiaohongshu.com), and browser_assisted (injected: false) pauses cleanly at awaiting_confirm without stopProfile or fake submit
+    const seenHints = []
+    const stoppedAssisted = []
+    let submitCalled = false
+    const assistedFx = await makeFixture({
+      driverOverrides: {
+        openCdpPage: async ({ urlHint }) => {
+          seenHints.push(urlHint)
+          return null
+        },
+        readPage: async () => ({ url: 'https://creator.xiaohongshu.com/publish/publish', title: 'XHS', text: '发布' }),
+        stopProfile: async ({ id }) => { stoppedAssisted.push(id); return { ok: true } },
+      },
+    })
+    assistedFx.orchestrator.adapters.get('xhs').submitDraft = async () => {
+      submitCalled = true
+      return { ok: true, status: 'published' }
+    }
+    const xhsAcc = await assistedFx.accountsStore.create({ platform: 'xhs', handle: '@xhs_acc', profileId: 'prof_tt', proxyId: 'px_us' })
+    const assistedRes = await assistedFx.orchestrator.publishNow({
+      platform: 'xhs',
+      title: 'Assisted Pause',
+      accountIds: [xhsAcc.id],
+      confirm: true,
+      caller: 'ui',
+    })
+    assert.deepEqual(seenHints, ['creator.xiaohongshu.com'])
+    assert.equal(assistedRes.status, 'awaiting_confirm')
+    assert.equal(submitCalled, false)
+    assert.equal(stoppedAssisted.length, 0)
   })
 })

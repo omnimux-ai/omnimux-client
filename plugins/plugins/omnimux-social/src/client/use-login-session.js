@@ -24,9 +24,11 @@ export function useLoginSession({ onCompleted, onError } = {}) {
   const [session, setSession] = useState(null)
   const [starting, setStarting] = useState(false)
   const timerRef = useRef(null)
+  const sessionRef = useRef(null)
   const onCompletedRef = useRef(onCompleted)
   const onErrorRef = useRef(onError)
 
+  sessionRef.current = session
   onCompletedRef.current = onCompleted
   onErrorRef.current = onError
 
@@ -37,11 +39,27 @@ export function useLoginSession({ onCompleted, onError } = {}) {
     }
   }, [])
 
-  const reset = useCallback(() => {
+  const cancelById = useCallback(async (sessionId) => {
+    if (!sessionId) return
+    try {
+      const res = await api.cancelLoginSession(sessionId)
+      if (res?.session && sessionRef.current?.id === sessionId) {
+        setSession(res.session)
+      }
+    } catch (err) {
+      onErrorRef.current?.(err instanceof Error ? err.message : String(err))
+    }
+  }, [])
+
+  const reset = useCallback(({ cancelActive = false } = {}) => {
     stopPolling()
+    const cur = sessionRef.current
+    if (cancelActive && cur?.id && !TERMINAL_STATES.has(cur.status)) {
+      void cancelById(cur.id)
+    }
     setSession(null)
     setStarting(false)
-  }, [stopPolling])
+  }, [cancelById, stopPolling])
 
   const pollOnce = useCallback(async (sessionId) => {
     try {

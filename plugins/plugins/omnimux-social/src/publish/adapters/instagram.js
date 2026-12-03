@@ -22,11 +22,11 @@ export function createInstagramAdapter() {
 
     async injectCdp({ cdp, record }) {
       const visibility = record.visibility || 'public'
-      if (visibility === 'private') {
+      if (visibility !== 'public') {
         return {
           status: 'failed',
           reasonCode: 'visibility_unsupported',
-          message: 'Instagram Web composer does not support private-only feed posts.',
+          message: `Instagram Web composer only supports public feed posts (requested "${visibility}").`,
         }
       }
       await dismissOptionalModals(cdp)
@@ -60,8 +60,9 @@ export function createInstagramAdapter() {
     },
 
     async submitCdp({ cdp, record, tracker }) {
-      if ((record.visibility || 'public') === 'private') {
-        return { ok: false, status: 'failed', reasonCode: 'visibility_unsupported', message: 'Instagram Web does not support private-only visibility.' }
+      const visibility = record.visibility || 'public'
+      if (visibility !== 'public') {
+        return { ok: false, status: 'failed', reasonCode: 'visibility_unsupported', message: `Instagram Web only supports public visibility (requested "${visibility}").` }
       }
       const shareBtn = await waitUntil(
         () => findVisibleElementInFrames(cdp, {

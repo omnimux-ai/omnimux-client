@@ -115,6 +115,34 @@ describe('Multi-platform interactive login flow, auto-import, forceReauth & auto
     })
     assert.equal(captcha.loggedIn, false)
     assert.equal(captcha.blocked, true)
+
+    // Logged-out public feeds containing other creators' links/names must NOT false-positive loggedIn=true
+    const ttPublicFeed = extractIdentityFromSnapshot({
+      platform: 'tiktok',
+      url: 'https://www.tiktok.com/',
+      cookies: [],
+      dom: { url: 'https://www.tiktok.com/', tiktokProfileHref: '/@random_fyp_creator', bodyText: 'For You' },
+    })
+    assert.equal(ttPublicFeed.loggedIn, false)
+    assert.equal(ttPublicFeed.handle, null)
+
+    const igPublicFeed = extractIdentityFromSnapshot({
+      platform: 'instagram',
+      url: 'https://www.instagram.com/',
+      cookies: [],
+      dom: { url: 'https://www.instagram.com/', igProfileHref: '/random_ig_creator/', bodyText: 'Sign up' },
+    })
+    assert.equal(igPublicFeed.loggedIn, false)
+    assert.equal(igPublicFeed.handle, null)
+
+    const dyPublicFeed = extractIdentityFromSnapshot({
+      platform: 'douyin',
+      url: 'https://www.douyin.com/',
+      cookies: [],
+      dom: { url: 'https://www.douyin.com/', creatorName: '热门博主', bodyText: '推荐' },
+    })
+    assert.equal(dyPublicFeed.loggedIn, false)
+    assert.equal(dyPublicFeed.handle, null)
   })
 
   it('auto-imports account handle on login completion, supports forceReauth cookie clear, and closes browser via stopProfile in finally', async () => {
@@ -218,6 +246,30 @@ describe('Multi-platform interactive login flow, auto-import, forceReauth & auto
     assert.equal(cancelled.session.status, 'cancelled')
     await new Promise((r) => setTimeout(r, 50))
     assert.deepEqual(stopped, ['prof_cancel'])
+    await loginFlow.dispose()
+  })
+
+  it('fails closed on forceReauth when CDP cookie clearing is unavailable and cleans up running browser', async () => {
+    const dir = await makeDir()
+    const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+    const stopped = []
+    const driver = {
+      upsertProfile: async () => ({ ok: true, profile: { id: 'prof_reauth_fail' } }),
+      openUrl: async () => ({ ok: true }),
+      stopProfile: async ({ id }) => { stopped.push(id); return { ok: true } },
+      openCdpPage: async () => { throw new Error('CDP attach refused') },
+    }
+    const loginFlow = createLoginFlowManager({
+      driver,
+      accountsStore,
+      pollIntervalMs: 10,
+      settleDelayMs: 5,
+    })
+    await assert.rejects(
+      () => loginFlow.startLogin({ platform: 'tiktok', forceReauth: true, autoClose: true }, { caller: 'ui' }),
+      /CDP attach refused/,
+    )
+    assert.deepEqual(stopped, ['prof_reauth_fail'])
     await loginFlow.dispose()
   })
 })
