@@ -71,6 +71,20 @@
         "requiresAuth": false
       },
       {
+        "name": "clip_look_media",
+        "summary": "为未上轨或工程素材生成带时间戳的 JPEG 网格拼图（Contact Sheet）与视觉笔记摘要",
+        "category": "clip",
+        "isWriteOperation": false,
+        "requiresAuth": false
+      },
+      {
+        "name": "clip_note_media",
+        "summary": "按 SHA-256 内容摘要持久化读写、检索与删除素材视觉笔记",
+        "category": "clip",
+        "isWriteOperation": true,
+        "requiresAuth": false
+      },
+      {
         "name": "clip_analyze",
         "summary": "分析字幕台本（分句/停顿/口癖/检索）与本地音频节拍或高光片段",
         "category": "clip",

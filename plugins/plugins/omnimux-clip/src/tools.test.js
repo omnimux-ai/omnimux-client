@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +14,8 @@ import { createExportJobs } from './export-jobs.js'
 import { createClipDispatcher, registerClipRoutes } from './http/routes.js'
 import { apply, inject as moduleInject } from './index.js'
 import { createClipCommandBroker } from './live/command-broker.js'
+import { createMediaNotesStore } from './media/mediaNotes.js'
+import { resolveFfmpegBinAsync, runControlled } from './motion/ffmpegPipe.js'
 import { ensureClipDirs, resolveClipPaths } from './paths.js'
 import { createNativeProject } from './store/nativeProject.js'
 import { createProjectStore } from './store/projectStore.js'
@@ -27,11 +30,12 @@ const canvasTab = 'omnimux-workflow:canvas'
 const binding = { workspaceId: 'ws_canvas', nodeId: 'composition', projectId: 'clip_node_canvas' }
 const exec = { agent: { session: { id: 'chat-a' } }, session: { id: 'chat-b' } }
 
-function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary } = {}) {
+function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getMediaResolver, getAttachments } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'omnimux-clip-host-')))
   const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
   const store = createProjectStore({ paths })
   const exportJobs = jobs ?? createExportJobs({ paths })
+  const mediaNotes = createMediaNotesStore({ paths })
   let clock = Date.now()
   const windows = []
   const workflowCalls = []
@@ -54,8 +58,8 @@ function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary } = {}) {
     },
   })
   const broker = createClipCommandBroker({ getHubEvents, getWorkflowClip, now: () => clock, pollMs: 5 })
-  const dispatcher = createClipDispatcher({ paths, store, broker, getWorkflowClip, getAssetLibrary, exportJobs })
-  const specs = createClipTools({ store, broker, getWorkflowClip, getAssetLibrary, exportJobs })
+  const dispatcher = createClipDispatcher({ paths, store, broker, getWorkflowClip, getAssetLibrary, getMediaResolver, exportJobs, mediaNotes })
+  const specs = createClipTools({ store, broker, getWorkflowClip, getAssetLibrary, getMediaResolver, exportJobs, mediaNotes, getAttachments })
   const tools = new Map(specs.map((tool) => [tool.name, tool]))
   let handler
   registerClipRoutes({ register(route) { handler = route.handler; return () => {} } }, dispatcher, {
@@ -156,7 +160,7 @@ describe('clip_* tools', () => {
     const { specs: tools } = fixture(t)
     assert.deepEqual(
       tools.map((item) => item.name),
-      ['clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export'],
+      ['clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_look_media', 'clip_note_media', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export'],
     )
   })
 
@@ -435,7 +439,7 @@ describe('apply() host entry', () => {
       inject: () => {},
     })
     assert.deepEqual(registered, [
-      'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open',
+      'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_look_media', 'clip_note_media', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open',
       'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
     ])
     assert.deepEqual(sections, ['clip:ops'])
@@ -464,7 +468,7 @@ test('registers the thirteen Clip tools and forwards the Cordis execution identi
   const registered = []
   registerClipTools({ tools: { register: tool => registered.push(tool) } }, h.specs)
   assert.deepEqual(registered.map(tool => tool.name), [
-    'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
+    'clip_list', 'clip_templates', 'clip_recipes', 'clip_recipe_save', 'clip_recipe_export', 'clip_recipe_batch', 'clip_look_media', 'clip_note_media', 'clip_motion_clip', 'clip_analyze', 'clip_create', 'clip_open', 'clip_get', 'clip_edit', 'clip_view', 'clip_snapshot', 'clip_diagnostics', 'clip_export',
   ])
   const clientA = h.connect('one')
   const clientB = h.connect('two', 'chat-b')
@@ -1778,4 +1782,309 @@ test('clip_recipes, clip_recipe_save and /recipes share one store, errors and au
   const closed = fixture(t)
   await rejectsCode(closed.execute('clip_recipes', { action: 'list' }), 'asset-library-unavailable')
   assert.equal((await closed.http('GET', '/recipes')).status, 503)
+})
+
+test('clip_look_media, clip_note_media, clip_get visualNote enrichment, and HTTP media sight parity (#596)', async (t) => {
+  const bin = await resolveFfmpegBinAsync()
+  assert.equal(bin.missing, false, 'Real FFmpeg must be available for P0 tool integration verification')
+
+  const workspaceDir = realpathSync(mkdtempSync(join(tmpdir(), 'clip-p0-ws-')))
+  const outsideFile = join(tmpdir(), `clip-p0-outside-${Date.now()}.mp4`)
+  t.after(() => {
+    rmSync(workspaceDir, { recursive: true, force: true })
+    rmSync(outsideFile, { force: true })
+  })
+
+  const videoPath = join(workspaceDir, 'product-hero.mp4')
+  await runControlled({
+    cmd: bin.ffmpeg,
+    args: [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=480x270:rate=24:duration=2.4',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+      videoPath,
+    ],
+    timeoutMs: 20_000,
+  })
+  writeFileSync(outsideFile, readFileSync(videoPath))
+
+  const savedImages = []
+  const h = fixture(t, {
+    getAttachments: () => ({
+      async saveImage({ data, mediaType, name }) {
+        savedImages.push({ bytes: data.length, mediaType, name })
+        return { kind: 'image', mediaType, name }
+      },
+    }),
+  })
+  const wsExec = { agent: { session: { id: 'chat-a', header: { cwd: workspaceDir } } } }
+
+  // Workspace path boundary enforced
+  await rejectsCode(h.execute('clip_look_media', { path: outsideFile }, wsExec), 'path-denied')
+  assert.equal((await h.http('POST', '/media/contact-sheet', { path: videoPath })).status, 403)
+
+  // Generate contact sheet for unplaced footage before adding to any timeline
+  const sheet = await h.execute('clip_look_media', {
+    path: 'product-hero.mp4',
+    count: 4,
+    columns: 2,
+    tileWidth: 200,
+  }, wsExec)
+  assert.equal(sheet.mediaKind, 'video')
+  assert.equal(sheet.contactSheet.columns, 2)
+  assert.equal(sheet.contactSheet.rows, 2)
+  assert.equal(sheet.contactSheet.frameCount, 4)
+  assert.equal(sheet.attachment?.mediaType, 'image/jpeg')
+  assert.equal(savedImages.length, 1)
+  assert.equal('visualNote' in sheet, false)
+
+  // Output render format omits U+00B7 middle dots and attaches image
+  const rendered = h.tools.get('clip_look_media').output.render({}, sheet)
+  assert.equal(rendered[0].type, 'text')
+  assert.equal(rendered[0].text.includes('\u00B7'), false)
+  assert.equal(rendered[1].type, 'image')
+
+  // Store SHA-256 visual note using the same workspace selector (auto-resolves sha256)
+  const noted = await h.execute('clip_note_media', {
+    action: 'set',
+    path: 'product-hero.mp4',
+    summary: 'Studio hero angle with crisp mid-section zoom',
+    tags: ['hero', 'studio'],
+    shots: [{ fromSec: 0.4, toSec: 1.8, label: 'Hero reveal', quality: 'good' }],
+  }, wsExec)
+  assert.equal(noted.saved, true)
+  assert.equal(noted.note.sha256, sheet.sha256)
+
+  // Second clip_look_media surfaces visualNote automatically
+  const sheetWithNote = await h.execute('clip_look_media', { path: 'product-hero.mp4', count: 4 }, wsExec)
+  assert.equal(sheetWithNote.visualNote?.summary, 'Studio hero angle with crisp mid-section zoom')
+  assert.deepEqual(sheetWithNote.visualNote?.tags, ['hero', 'studio'])
+  assert.equal(sheetWithNote.visualNote?.shotCount, 1)
+
+  // Create saved project with media item carrying that sha256 -> clip_get(full) enriches media[].visualNote
+  const proj = createNativeProject('proj-notes', 'Notes Project')
+  proj.mediaLibrary.items.push({
+    id: 'm-hero',
+    type: 'video',
+    name: 'product-hero-renamed.mp4',
+    omnimuxSource: {
+      id: 'lib:hero',
+      version: `sha256:${sheet.sha256}`,
+      digest: sheet.sha256,
+      handle: { v: 1, scope: 'library-file', libraryAssetId: 'ast_1', fileId: 'f_1', sha256: sheet.sha256 },
+    },
+    metadata: { duration: 2.4, width: 480, height: 270 },
+  })
+  h.store.create('proj-notes', proj)
+  const fullView = await h.execute('clip_get', { projectId: 'proj-notes', view: 'full' })
+  assert.equal(fullView.media[0].visualNote?.summary, 'Studio hero angle with crisp mid-section zoom')
+
+  // Modifying underlying file bytes changes sha256 and automatically invalidates stale notes
+  await runControlled({
+    cmd: bin.ffmpeg,
+    args: ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0xdd3333:s=480x270:d=1.5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', videoPath],
+    timeoutMs: 15_000,
+  })
+  const afterModify = await h.execute('clip_note_media', { action: 'get', path: 'product-hero.mp4' }, wsExec)
+  assert.equal(afterModify.found, false)
+  assert.notEqual(afterModify.sha256, sheet.sha256)
+
+  // HTTP surface parity + auth gate
+  const httpList = await h.http('GET', '/media/notes?tag=hero')
+  assert.equal(httpList.status, 200)
+  assert.equal(httpList.body.count, 1)
+  assert.equal((await h.http('GET', `/media/notes/${sheet.sha256}`)).body.note.summary, 'Studio hero angle with crisp mid-section zoom')
+  assert.equal((await h.http('PUT', `/media/notes/${sheet.sha256}`, { summary: 'HTTP updated note', tags: ['v2'] })).body.note.summary, 'HTTP updated note')
+  assert.equal((await h.http('DELETE', `/media/notes/${sheet.sha256}`)).body.deleted, true)
+  assert.equal((await h.http('GET', `/media/notes/${sheet.sha256}`)).status, 404)
+  assert.equal((await h.http('GET', '/media/notes', undefined, undefined, { 'deny-request': '1' })).status, 401)
+})
+
+test('clip_look_media and clip_note_media resolve managed library/project handles via mediaResolver and clean up staged temp files (#596)', async (t) => {
+  const bin = await resolveFfmpegBinAsync()
+  assert.equal(bin.missing, false)
+
+  const workDir = mkdtempSync(join(tmpdir(), 'clip-p0-resolver-'))
+  t.after(() => rmSync(workDir, { recursive: true, force: true }))
+  const sampleMp4 = join(workDir, 'lib-sample.mp4')
+  await runControlled({
+    cmd: bin.ffmpeg,
+    args: [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=1.6',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+      sampleMp4,
+    ],
+    timeoutMs: 15_000,
+  })
+  const bytes = readFileSync(sampleMp4)
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+
+  const resolverCalls = []
+  const libHandle = { v: 1, scope: 'library-file', libraryAssetId: 'ast_lib1', fileId: 'fil_1', sha256 }
+  const projHandle = { v: 1, scope: 'project-asset', workspaceId: 'ws_alpha', rel: 'assets/intro.mp4', sha256 }
+  const h = fixture(t, {
+    getAssetLibrary: () => ({
+      getAsset: (id) => (id === 'ast_lib1' ? { id: 'ast_lib1', name: 'Library Intro', files: [{ id: 'fil_1', kind: 'video', name: 'intro.mp4' }] } : null),
+    }),
+    workflowClip: {
+      resolveBinding: () => ({ workspaceId: 'ws_alpha', nodeId: 'n1', projectId: 'clip_p' }),
+      saveDraft: () => {},
+      resolveProjectAsset: (workspaceId, assetId) => {
+        if (workspaceId === 'ws_alpha' && assetId === 'pa_1') {
+          return { handle: projHandle, name: 'Workspace Intro' }
+        }
+        return null
+      },
+    },
+    getMediaResolver: () => ({
+      async stat(handle) {
+        resolverCalls.push({ op: 'stat', scope: handle.scope, workspaceId: handle.workspaceId })
+        return {
+          status: 'ok',
+          exists: true,
+          canonicalHandle: handle,
+          currentSha256: sha256,
+          size: bytes.length,
+          mimeType: 'video/mp4',
+          displayName: handle.scope === 'library-file' ? 'Library Intro.mp4' : 'Workspace Intro.mp4',
+        }
+      },
+      async open(handle) {
+        resolverCalls.push({ op: 'open', scope: handle.scope, workspaceId: handle.workspaceId })
+        return {
+          canonicalHandle: handle,
+          sha256,
+          size: bytes.length,
+          mimeType: 'video/mp4',
+          displayName: handle.scope === 'library-file' ? 'Library Intro.mp4' : 'Workspace Intro.mp4',
+          async *openRange(start, end) {
+            yield bytes.subarray(start, end + 1)
+          },
+        }
+      },
+    }),
+  })
+
+  // Note via libraryAssetId (no large download required, stat only)
+  const noted = await h.execute('clip_note_media', {
+    action: 'set',
+    libraryAssetId: 'ast_lib1',
+    summary: 'Managed asset library clip',
+    tags: ['managed'],
+  })
+  assert.equal(noted.note.sha256, sha256)
+  assert.equal(resolverCalls.some((c) => c.op === 'open'), false)
+
+  // Look via projectAssetId + workspaceId (would fail if resolveToolMedia built a partial workflow binding)
+  const sheet = await h.execute('clip_look_media', {
+    projectAssetId: 'pa_1',
+    workspaceId: 'ws_alpha',
+    count: 2,
+    columns: 2,
+    tileWidth: 160,
+  })
+  assert.equal(sheet.sha256, sha256)
+  assert.equal(sheet.displayName, 'Workspace Intro.mp4')
+  assert.equal(sheet.visualNote?.summary, 'Managed asset library clip')
+  assert.equal(resolverCalls.some((c) => c.op === 'open' && c.scope === 'project-asset'), true)
+  // Staged temp video must be cleaned up inside tmpDir
+  assert.deepEqual(readdirSync(h.paths.tmpDir), [])
+
+  // Uppercase sha256 normalizes to lowercase on get miss, and list rejects stray selector fields
+  const miss = await h.execute('clip_note_media', { action: 'get', sha256: 'F'.repeat(64) })
+  assert.deepEqual(miss, { found: false, sha256: 'f'.repeat(64) })
+  await rejectsCode(h.execute('clip_note_media', { action: 'list', workspaceId: 'ws_alpha' }), 'invalid-json')
+})
+
+test('HTTP POST /media/notes/resolve and POST /media/contact-sheet enforce auth, lossless JSON, and validation (#596)', async (t) => {
+  const bin = await resolveFfmpegBinAsync()
+  assert.equal(bin.missing, false)
+
+  const workDir = mkdtempSync(join(tmpdir(), 'clip-p0-http-'))
+  t.after(() => rmSync(workDir, { recursive: true, force: true }))
+  const sampleMp4 = join(workDir, 'http-sample.mp4')
+  await runControlled({
+    cmd: bin.ffmpeg,
+    args: [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=1.6',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+      sampleMp4,
+    ],
+    timeoutMs: 15_000,
+  })
+  const bytes = readFileSync(sampleMp4)
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+
+  const h = fixture(t, {
+    getAssetLibrary: () => ({
+      getAsset: (id) => (id === 'ast_no_mime' ? { id: 'ast_no_mime', name: 'No Mime Clip', files: [{ id: 'fil_nm', kind: 'video', name: 'clip.mp4' }] } : null),
+    }),
+    getMediaResolver: () => ({
+      // Intentionally omit mimeType to verify resolve returns lossless JSON with no undefined mimeType key
+      async stat(handle) {
+        return {
+          status: 'ok',
+          exists: true,
+          canonicalHandle: handle,
+          currentSha256: sha256,
+          size: bytes.length,
+          displayName: 'No Mime Clip.mp4',
+        }
+      },
+      async open(handle) {
+        return {
+          canonicalHandle: handle,
+          sha256,
+          size: bytes.length,
+          mimeType: 'video/mp4',
+          displayName: 'No Mime Clip.mp4',
+          async *openRange(start, end) {
+            yield bytes.subarray(start, end + 1)
+          },
+        }
+      },
+    }),
+  })
+
+  // /media/notes/resolve: 401 auth gate + 403 path/sourceUrl deny + 200 lossless JSON (found: false -> found: true)
+  assert.equal((await h.http('POST', '/media/notes/resolve', { libraryAssetId: 'ast_no_mime' }, undefined, { 'deny-request': '1' })).status, 401)
+  assert.equal((await h.http('POST', '/media/notes/resolve', { path: sampleMp4 })).status, 403)
+  assert.equal((await h.http('POST', '/media/notes/resolve', { sourceUrl: '/api/omnimux-clip/files/x.mp4' })).status, 403)
+
+  const resolvedMiss = await h.http('POST', '/media/notes/resolve', { libraryAssetId: 'ast_no_mime' })
+  assert.equal(resolvedMiss.status, 200)
+  assert.equal(resolvedMiss.body.sha256, sha256)
+  assert.equal(resolvedMiss.body.found, false)
+  assert.equal(Object.hasOwn(resolvedMiss.body, 'mimeType'), false)
+  assert.deepEqual(JSON.parse(JSON.stringify(resolvedMiss.body)), resolvedMiss.body)
+
+  await h.http('PUT', `/media/notes/${sha256}`, { summary: 'Resolved note summary', tags: ['resolved'] })
+  const resolvedHit = await h.http('POST', '/media/notes/resolve', { libraryAssetId: 'ast_no_mime' })
+  assert.equal(resolvedHit.status, 200)
+  assert.equal(resolvedHit.body.found, true)
+  assert.equal(resolvedHit.body.note.summary, 'Resolved note summary')
+  assert.equal(Object.hasOwn(resolvedHit.body, 'mimeType'), false)
+
+  // /media/contact-sheet: 401 auth gate + 400 validation + 200 managed handle execution
+  assert.equal((await h.http('POST', '/media/contact-sheet', { libraryAssetId: 'ast_no_mime' }, undefined, { 'deny-request': '1' })).status, 401)
+  assert.equal((await h.http('POST', '/media/contact-sheet', { libraryAssetId: 'ast_no_mime', fromSec: 'abc' })).status, 400)
+  assert.equal((await h.http('POST', '/media/contact-sheet', { libraryAssetId: 'ast_no_mime', tileWidth: 'abc' })).status, 400)
+  assert.equal((await h.http('POST', '/media/contact-sheet', { libraryAssetId: 'ast_no_mime', tileWidth: -10 })).status, 400)
+  assert.equal((await h.http('POST', '/media/contact-sheet', { libraryAssetId: 'ast_no_mime', timestamps: 'yes' })).status, 400)
+
+  const httpSheet = await h.http('POST', '/media/contact-sheet', {
+    libraryAssetId: 'ast_no_mime',
+    count: 2,
+    columns: 2,
+    tileWidth: 180,
+    timestamps: false,
+  })
+  assert.equal(httpSheet.status, 200)
+  assert.equal(httpSheet.body.sha256, sha256)
+  assert.equal(httpSheet.body.contactSheet.frameCount, 2)
+  assert.equal(httpSheet.body.contactSheet.timestampsRendered, false)
+  assert.equal(httpSheet.body.visualNote?.summary, 'Resolved note summary')
+  assert.deepEqual(readdirSync(h.paths.tmpDir), [])
 })

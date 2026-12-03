@@ -6,8 +6,11 @@ import { readCanvasBinding, resolveWorkflowBinding, sameBinding } from './live/c
 import { createHeadlessEditRunner } from './live/headlessEdit.js'
 import { MAX_SNAPSHOT_FRAMES, persistSnapshot } from './live/snapshot.js'
 import { authorizeClipEditOperations } from './media/authorizeToolMedia.js'
+import { generateMediaContactSheet } from './media/contactSheet.js'
+import { compactNoteProjection, createMediaNotesStore } from './media/mediaNotes.js'
+import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
 import { reconcileProjectMedia } from './media/reconcile.js'
-import { assertProjectId } from './paths.js'
+import { assertProjectId, assertSha256 } from './paths.js'
 import { createNativeProject } from './store/nativeProject.js'
 import { AUDIO_TYPES, CAPTION_ANIMATION_STYLES, EASING_TYPES, TEXT_ANIMATION_PRESETS } from '../lib/openreel-templates.js'
 import { listClipTemplates } from './templates/catalog.js'
@@ -117,6 +120,17 @@ const mediaSourceFields = {
   projectAssetId: string(256),
   workspaceId: string(131),
   motionClipId: string(128),
+}
+const mediaShotEntry = objectParams({
+  fromSec: required(seconds),
+  toSec: required(seconds),
+  label: required(string(240)),
+  quality: choices('good', 'ok', 'avoid'),
+})
+const clipMediaSelectorFields = {
+  projectId: string(128),
+  mediaId: string(256),
+  ...mediaSourceFields,
 }
 const transformFields = { opacity: { ...seconds, maximum: 1 }, position: point, scale: oneOf(positive, point), rotation: { type: 'number' } }
 const paramEntry = objectParams({
@@ -481,9 +495,11 @@ export function createClipTools({
   recipeBatch,
   motionService,
   mediaTransfers,
+  mediaNotes,
   getAttachments,
 }) {
   const recipeStore = createDefaultRecipeStore({ getAssetLibrary })
+  const notesStore = mediaNotes ?? createMediaNotesStore({ paths: store.paths })
   let fallbackRecipeBatch
   const getRecipeBatch = () => recipeBatch ?? (fallbackRecipeBatch ??= createRecipeBatchService({
     paths: store.paths,
@@ -509,8 +525,8 @@ export function createClipTools({
           try {
             const attachment = await attachments.saveImage({ data: await readFile(frame.path), mediaType: 'image/png', name: basename(frame.path) })
             frames.push(attachment ? { ...frame, attachment } : frame)
-          } catch {
-            // Keep the verified file link when an attachment cannot be stored.
+          } catch (error) {
+            console.warn('[omnimux-clip] Snapshot attachment skipped:', error?.message ?? error)
             frames.push(frame)
           }
         }
@@ -519,6 +535,29 @@ export function createClipTools({
       snapshotsWithAttachments.set(value, attached)
     }
     return snapshotsWithAttachments.get(value)
+  }
+
+  const sheetAttachments = new WeakMap()
+  function withContactSheetAttachment(value) {
+    if (!sheetAttachments.has(value)) {
+      const attachments = getAttachments?.()
+      if (!attachments?.saveImage || !value?.contactSheet?.path) return value
+      const attached = (async () => {
+        try {
+          const attachment = await attachments.saveImage({
+            data: await readFile(value.contactSheet.path),
+            mediaType: 'image/jpeg',
+            name: basename(value.contactSheet.path),
+          })
+          return attachment ? { ...value, attachment } : value
+        } catch (error) {
+          console.warn('[omnimux-clip] Contact sheet attachment skipped:', error?.message ?? error)
+          return value
+        }
+      })()
+      sheetAttachments.set(value, attached)
+    }
+    return sheetAttachments.get(value)
   }
 
   function live(operation, timeoutMs, args, exec, options = {}) {
@@ -647,6 +686,134 @@ export function createClipTools({
         limit: { ...integer, minimum: 1, maximum: 100 },
         wait: boolean,
       }, (args) => runRecipeBatch(getRecipeBatch(), args)),
+    tool('clip_look_media', 'Generate a timestamped JPEG contact sheet (or resized image preview) to inspect unplaced or project footage before placing on the timeline, plus any cached visual note for that file.', 120_000,
+      {
+        ...clipMediaSelectorFields,
+        fromSec: seconds,
+        toSec: seconds,
+        count: { type: 'integer', minimum: 1, maximum: 12 },
+        columns: { type: 'integer', minimum: 1, maximum: 4 },
+        tileWidth: { type: 'integer', minimum: 160, maximum: 960 },
+        timestamps: boolean,
+      }, async (args, exec) => {
+        if (args.fromSec !== undefined && args.toSec !== undefined && args.toSec <= args.fromSec) {
+          throw ClipDomainError.invalidJson('toSec must be greater than fromSec.')
+        }
+        const session = sessionOf(exec)
+        const sessionId = session?.id
+        const cwd = session?.header?.cwd
+        const resolved = await resolveAuthorizedMediaFile(args, {
+          store,
+          paths: store.paths,
+          sessionId,
+          cwd,
+          getMediaResolver,
+          getWorkflowClip,
+          getAssetLibrary,
+          getMotionService,
+          signal: exec?.signal,
+        })
+        try {
+          const sheet = await generateMediaContactSheet({
+            paths: store.paths,
+            filePath: resolved.filePath,
+            sha256: resolved.sha256,
+            mimeType: resolved.mimeType,
+            displayName: resolved.displayName,
+            fromSec: args.fromSec,
+            toSec: args.toSec,
+            count: args.count,
+            columns: args.columns,
+            tileWidth: args.tileWidth,
+            timestamps: args.timestamps !== false,
+            signal: exec?.signal,
+          })
+          const note = await notesStore.get(resolved.sha256)
+          const visualNote = compactNoteProjection(note)
+          return withContactSheetAttachment({
+            ...sheet,
+            ...(resolved.projectId ? { projectId: resolved.projectId } : {}),
+            ...(resolved.mediaId ? { mediaId: resolved.mediaId } : {}),
+            ...(visualNote ? { visualNote } : {}),
+          })
+        } finally {
+          await resolved.cleanup()
+        }
+      }, {
+        schema: jsonOut.schema,
+        render: (_args, value) => {
+          const sheet = value.contactSheet ?? {}
+          const head = `${value.displayName || 'media'} | ${value.mediaKind} | ${sheet.width ?? 0}x${sheet.height ?? 0} JPEG (${sheet.frameCount ?? 0} frames, ${sheet.columns ?? 1}x${sheet.rows ?? 1})`
+          const framesLine = Array.isArray(value.frames) && value.frames.length
+            ? value.frames.map((frame) => `#${frame.index} ${frame.timeSec}s`).join(', ')
+            : ''
+          const noteLine = value.visualNote?.summary ? `Visual note: ${value.visualNote.summary}` : ''
+          const linkLine = sheet.path ? `[Contact sheet JPEG](<${sheet.path}>)` : ''
+          const summary = [head, framesLine, noteLine, linkLine].filter(Boolean).join('\n')
+          return [{ type: 'text', text: summary }, ...(value.attachment ? [{ type: 'image', attachment: value.attachment }] : [])]
+        },
+      }),
+    tool('clip_note_media', 'Store, retrieve, list, or delete concise Agent visual notes for media keyed strictly by SHA-256 content digest.', 30_000,
+      {
+        action: choices('set', 'get', 'list', 'delete'),
+        sha256: string(64),
+        ...clipMediaSelectorFields,
+        summary: string(2000),
+        tags: arrayOf(string(40), 20, 0),
+        shots: arrayOf(mediaShotEntry, 50, 0),
+        displayName: string(160),
+        query: string(160),
+        tag: string(40),
+        limit: { type: 'integer', minimum: 1, maximum: 200 },
+      }, async (args, exec) => {
+        const hasSelector = ['projectId', 'mediaId', 'path', 'sourceUrl', 'libraryAssetId', 'fileId', 'canvasNodeId', 'outputIndex', 'projectAssetId', 'workspaceId', 'motionClipId']
+          .some((key) => args[key] !== undefined)
+        const action = args.action ?? (args.summary !== undefined ? 'set'
+          : (args.query !== undefined || args.tag !== undefined || (args.limit !== undefined && !args.sha256 && !hasSelector)) ? 'list' : 'get')
+        if (action === 'list') {
+          if (args.sha256 !== undefined || hasSelector || args.summary !== undefined || args.tags !== undefined || args.shots !== undefined) {
+            throw ClipDomainError.invalidJson('list action only supports query, tag, and limit.')
+          }
+          return notesStore.list({ query: args.query, tag: args.tag, limit: args.limit })
+        }
+        if (args.query !== undefined || args.tag !== undefined || args.limit !== undefined) {
+          throw ClipDomainError.invalidJson('query, tag, and limit are only supported in list action.')
+        }
+        if (args.sha256 !== undefined && hasSelector) {
+          throw ClipDomainError.invalidJson('Specify either sha256 or a media selector, not both.')
+        }
+        let sha256 = args.sha256 !== undefined ? assertSha256(args.sha256) : undefined
+        let displayName = args.displayName
+        if (!sha256) {
+          const session = sessionOf(exec)
+          const resolved = await resolveAuthorizedMediaDigest(args, {
+            store,
+            sessionId: session?.id,
+            cwd: session?.header?.cwd,
+            getMediaResolver,
+            getWorkflowClip,
+            getAssetLibrary,
+            getMotionService,
+            signal: exec?.signal,
+          })
+          sha256 = resolved.sha256
+          displayName = displayName ?? resolved.displayName
+        }
+        if (action === 'delete') return notesStore.delete(sha256)
+        if (action === 'get') {
+          const note = await notesStore.get(sha256)
+          return note ? { found: true, note } : { found: false, sha256 }
+        }
+        return {
+          saved: true,
+          note: await notesStore.set(sha256, {
+            summary: args.summary,
+            tags: args.tags,
+            shots: args.shots,
+            ...(displayName !== undefined ? { displayName } : {}),
+          }),
+        }
+      }),
     tool('clip_motion_clip', 'Render, list, inspect, or delete a versioned L2 sandboxed HTML/GSAP/Three.js code-motion clip saved in clip-vault for import_media or relink_media via motionClipId.', 150_000,
       {
         action: choices('render', 'list', 'get', 'delete'),
@@ -752,8 +919,16 @@ export function createClipTools({
           throw ClipDomainError.invalidJson('toSec must be at least fromSec.')
         }
         targetFor(args)
-        const result = await live('clip_get', 10_000, { ...args, view: args.view ?? 'summary' }, exec, { savedFallback: true, validateResult: validateRead })
-        return result ?? JSON.parse(JSON.stringify(nativeProjectView(store.load(assertProjectId(args.projectId)), args)))
+        const liveResult = await live('clip_get', 10_000, { ...args, view: args.view ?? 'summary' }, exec, { savedFallback: true, validateResult: validateRead })
+        const envelope = liveResult ? null : store.load(assertProjectId(args.projectId))
+        const snapshot = liveResult ?? JSON.parse(JSON.stringify(nativeProjectView(envelope, args)))
+        if (snapshot?.view === 'full' && Array.isArray(snapshot.media) && snapshot.media.length > 0) {
+          return {
+            ...snapshot,
+            media: await notesStore.enrichMediaList(snapshot.media, envelope?.project?.mediaLibrary?.items),
+          }
+        }
+        return snapshot
       }, {
         ...jsonOut,
         schema: {
@@ -889,6 +1064,6 @@ export function registerClipTools(ctx, tools) {
 }
 
 export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live or saved clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. All tool times are seconds.
-Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
+Use clip_look_media to inspect unplaced or project video/image assets via timestamped JPEG contact sheets before editing, and clip_note_media to cache concise SHA-256 visual notes (auto-surfaced in clip_get and invalidated if bytes change). Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
 Use clip_edit for the requested changes (including import_media, relink_media, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project, it routes exclusively to the live editor. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true.
 On REVISION_CONFLICT, read the current revision and reconsider the edit. For outcome-unknown, recheck the same request ID. Follow skills/clip-craft/SKILL.md for editing decisions and skills/clip-recreate/SKILL.md for reference recreation workflows.`
