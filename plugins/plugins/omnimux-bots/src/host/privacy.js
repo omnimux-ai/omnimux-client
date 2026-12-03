@@ -1046,7 +1046,7 @@ export function extractCommandSubstitutionScripts(text) {
   return scripts
 }
 
-function parseWrapperOptions(tokens, startIndex, spec) {
+function parseWrapperOptions(tokens, startIndex, spec, { strictShell = false } = {}) {
   let i = startIndex
   let violation = null
   const setViolation = (msg) => {
@@ -1056,10 +1056,19 @@ function parseWrapperOptions(tokens, startIndex, spec) {
   while (i < tokens.length) {
     const tok = tokens[i]
     const a = tok.dequoted
-    if (!a) break
+    if (!a && !(strictShell && tok.hasUnquotedDollar)) break
 
-    if (a === '--') {
+    if (a === '--' && !tok.hasNonSystemDollar && !tok.hasUnquotedDollar) {
       i += 1
+      break
+    }
+
+    if (
+      strictShell
+      && tok.hasUnquotedDollar
+      && (tok.hasIfsMultiWord || (Array.isArray(tok.ifsWords) && tok.ifsWords.some(w => w.startsWith('-'))))
+    ) {
+      setViolation(`Dynamic or multi-word argument "${a}" in "${spec.name}" is blocked near protected scope.`)
       break
     }
 
@@ -1354,7 +1363,7 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
       continue
     }
 
-    if (SHELL_ASSIGN_RE.test(val)) {
+    if (SHELL_ASSIGN_RE.test(tok.rawDequoted ?? val) && SHELL_ASSIGN_RE.test(val)) {
       canUseShellTimeKeyword = false
       const cands = [val, ...(tok.braceBranches ?? [])].filter(Boolean)
       for (const cand of cands) {
@@ -1369,7 +1378,7 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
 
     const allowedWrappers = strictShell ? STRICT_SHELL_WRAPPER_PREFIXES : SHELL_WRAPPER_PREFIXES
     if (dialect === 'posix' && allowedWrappers.has(baseLow)) {
-      if (tok.hasNonSystemDollar || (tok.braceBranches?.length ?? 1) > 1) {
+      if (tok.hasNonSystemDollar || (tok.hasUnquotedDollar && tok.hasIfsMultiWord) || (tok.braceBranches?.length ?? 1) > 1) {
         wrapperViolation = `Dynamic wrapper "${val}" is blocked near protected scope.`
         break
       }
@@ -1421,7 +1430,7 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
           onOption: (opt) => {
             if (opt === '-v' || opt === '-V') hasQuery = true
           },
-        })
+        }, { strictShell })
         if (res.violation) {
           wrapperViolation = res.violation
           break
@@ -1433,7 +1442,7 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
 
       const spec = WRAPPER_SPECS[baseLow]
       if (!spec) continue
-      const res = parseWrapperOptions(tokens, i, spec)
+      const res = parseWrapperOptions(tokens, i, spec, { strictShell })
       if (res.violation) {
         wrapperViolation = res.violation
         break
@@ -1630,13 +1639,20 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
   if (cmdIndex >= tokens.length) return null
 
   const isStdinPseudoPath = p => !p || p === '-' || p === '/dev/stdin' || p.startsWith('/dev/fd/')
+  const tokenAllBranches = (tok) => {
+    if (!tok) return []
+    const ifs = dialect === 'posix' && tok.hasUnquotedDollar && Array.isArray(tok.ifsWords)
+      ? tok.ifsWords
+      : []
+    return [...new Set([tok.dequoted, ...(tok.braceBranches ?? []), ...ifs].filter(Boolean))]
+  }
 
   const checkAwkArgs = (baseName, argTokens) => {
     if (
       (argTokens.length === 1 && (argTokens[0].dequoted === '--version' || argTokens[0].dequoted === '-Wversion'))
       || (argTokens.length === 2 && argTokens[0].dequoted === '-W' && argTokens[1].dequoted === 'version')
     ) {
-      if (argTokens.some(t => t.hasNonSystemDollar || (t.braceBranches?.length ?? 1) > 1)) {
+      if (argTokens.some(t => t.hasNonSystemDollar || t.hasUnquotedDollar || (t.braceBranches?.length ?? 1) > 1)) {
         return `Dynamic version flag in "${baseName}" is blocked near protected scope.`
       }
       return null
@@ -1646,10 +1662,18 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
     for (let aIdx = 0; aIdx < argTokens.length; aIdx += 1) {
       const tok = argTokens[aIdx]
       const arg = tok.dequoted
-      if (!arg) continue
-      if (!endOfFlags && arg === '--') {
+      if (!arg && !(dialect === 'posix' && tok.hasUnquotedDollar)) continue
+      if (!endOfFlags && arg === '--' && !tok.hasNonSystemDollar && !tok.hasUnquotedDollar) {
         endOfFlags = true
         continue
+      }
+      if (
+        !endOfFlags
+        && dialect === 'posix'
+        && tok.hasUnquotedDollar
+        && (tok.hasIfsMultiWord || tokenAllBranches(tok).some(c => c.startsWith('-')))
+      ) {
+        return `Dynamic option or multi-word argument "${arg}" in "${baseName}" is blocked near protected scope.`
       }
       if (!endOfFlags && arg.startsWith('-')) {
         if (tok.hasNonSystemDollar || tok.hasUnquotedDollar || (tok.braceBranches?.length ?? 1) > 1) {
@@ -1715,7 +1739,7 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         || (!isNode && singleArg === '-V')
         || ((isNode || normBase.startsWith('perl') || normBase.startsWith('ruby') || isPhp || normBase.startsWith('lua')) && singleArg === '-v')
       if (isVersionFlag) {
-        if (tok0.hasNonSystemDollar || (tok0.braceBranches?.length ?? 1) > 1) {
+        if (tok0.hasNonSystemDollar || tok0.hasUnquotedDollar || (tok0.braceBranches?.length ?? 1) > 1) {
           return `Dynamic version flag in "${baseName}" is blocked near protected scope.`
         }
         return null
@@ -1729,13 +1753,13 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
     for (let aIdx = 0; aIdx < argTokens.length; aIdx += 1) {
       const tok = argTokens[aIdx]
       const arg = tok.dequoted
-      if (!arg) continue
-      if (!endOfFlags && arg === '--') {
+      if (!arg && !(dialect === 'posix' && tok.hasUnquotedDollar)) continue
+      if (!endOfFlags && arg === '--' && !tok.hasNonSystemDollar && !tok.hasUnquotedDollar) {
         endOfFlags = true
         continue
       }
-      if (!endOfFlags && arg.startsWith('-')) {
-        if (tok.hasNonSystemDollar || (tok.braceBranches?.length ?? 1) > 1) {
+      if (!endOfFlags && (arg.startsWith('-') || (dialect === 'posix' && tok.hasUnquotedDollar && tokenAllBranches(tok).some(c => c.startsWith('-'))))) {
+        if (tok.hasNonSystemDollar || tok.hasUnquotedDollar || (tok.braceBranches?.length ?? 1) > 1) {
           return `Dynamic flag "${arg}" in "${baseName}" is blocked near protected scope.`
         }
         if (isNode && (arg === '--test' || arg === '--check')) {
@@ -1794,7 +1818,10 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
     if (cmdTok.hasNonSystemDollar) {
       return 'Dynamic variable in command position is blocked near protected scope.'
     }
-    const candidates = [...new Set([cmdTok.dequoted, ...(cmdTok.braceBranches ?? [])].filter(Boolean))]
+    if (dialect === 'posix' && cmdTok.hasUnquotedDollar && (cmdTok.hasIfsMultiWord || (cmdTok.ifsWords?.length ?? 1) === 0)) {
+      return 'Dynamic or multi-word command is blocked near protected scope.'
+    }
+    const candidates = tokenAllBranches(cmdTok)
     if (candidates.length === 0) {
       return 'Empty command is blocked near protected scope.'
     }
@@ -1830,6 +1857,8 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
       if (baseName === 'for' && dialect === 'posix' && !isNested) {
         if (
           argTokens.length >= 2
+          && !argTokens[0].hasUnquotedDollar
+          && !argTokens[1].hasUnquotedDollar
           && SHELL_VAR_NAME_RE.test(argTokens[0].dequoted)
           && !isDangerousEnvVar(argTokens[0].dequoted)
           && argTokens[1].dequoted === 'in'
@@ -1841,9 +1870,20 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
 
       // Variable declaration builtins (`export`, `local`, `readonly`, `declare`, `typeset`)
       if (SHELL_ASSIGN_PREFIXES.has(baseName)) {
+        if (baseName === 'local') {
+          return 'Shell "local" declaration outside function scope is blocked near protected scope.'
+        }
         for (const arg of argTokens) {
           const val = arg.dequoted
-          if (!val || val === '--') continue
+          if (!val && !arg.hasUnquotedDollar) continue
+          if (val === '--' && !arg.hasNonSystemDollar && !arg.hasUnquotedDollar) continue
+          if (
+            dialect === 'posix'
+            && arg.hasUnquotedDollar
+            && (arg.hasIfsMultiWord || tokenAllBranches(arg).some(c => c.startsWith('-') || c.startsWith('+')))
+          ) {
+            return `Dynamic or multi-word variable assignment in "${baseName}" is blocked near protected scope.`
+          }
           if ((val.startsWith('-') || val.startsWith('+')) && /[naAifF]/.test(val.slice(1))) {
             return `Dynamic or typed variable declaration "${baseName} ${val}" is blocked near protected scope.`
           }
@@ -1865,7 +1905,10 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         let endOfFlags = false
         for (const argTok of argTokens) {
           const val = argTok.dequoted
-          const argBranches = [...new Set([val, ...(argTok.braceBranches ?? [])])]
+          const argBranches = [...new Set([val, ...(argTok.braceBranches ?? []), ...(dialect === 'posix' && argTok.hasUnquotedDollar ? (argTok.ifsWords ?? []) : [])])]
+          if (dialect === 'posix' && argTok.hasUnquotedDollar && argTok.hasIfsMultiWord) {
+            return `Empty or multi-word unquoted expansion in "${baseName}" is blocked near protected scope.`
+          }
           if (argBranches.some(b => typeof b === 'string' && /^\s*$/.test(b))) {
             return `Empty or whitespace-only operand in "${baseName}" is blocked near protected scope.`
           }
@@ -1930,13 +1973,21 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         for (let aIdx = 0; aIdx < argTokens.length; aIdx += 1) {
           const arg = argTokens[aIdx]
           const val = arg.dequoted
-          if (!val) continue
-          if (!endOfFlags && val === '--') {
+          if (!val && !(dialect === 'posix' && arg.hasUnquotedDollar)) continue
+          if (!endOfFlags && val === '--' && !arg.hasNonSystemDollar && !arg.hasUnquotedDollar) {
             endOfFlags = true
             continue
           }
           if (endOfFlags) continue
-          const argCands = [val, ...(arg.braceBranches ?? [])].filter(Boolean)
+          const argCands = tokenAllBranches(arg)
+          if (
+            dialect === 'posix'
+            && arg.hasUnquotedDollar
+            && baseName !== 'echo'
+            && argCands.some(a => a.startsWith('-') && a !== '-')
+          ) {
+            return `Dynamic flag "${val}" in "${baseName}" is blocked near protected scope.`
+          }
           if (baseName === 'printf' && argCands.some(a => /^-[A-Za-z]*v/.test(a))) {
             return 'printf -v dynamic variable assignment is blocked near protected scope.'
           }
@@ -1986,8 +2037,25 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         let inPrePathOptions = true
         let skipNextOptionArg = false
         for (let k = 0; k < argTokens.length; k += 1) {
-          const a = argTokens[k].dequoted
-          const cands = [a, ...(argTokens[k].braceBranches ?? [])].filter(Boolean)
+          const argTok = argTokens[k]
+          const a = argTok.dequoted
+          const cands = tokenAllBranches(argTok)
+          if (
+            dialect === 'posix'
+            && argTok.hasUnquotedDollar
+            && (
+              argTok.hasIfsMultiWord
+              || cands.some(c => c.startsWith('-') || c === ';' || c === '(' || c === ')' || c === '!' || c === '+')
+            )
+          ) {
+            return `Dynamic option, action, or multi-word expansion "${a}" in "find" is blocked near protected scope.`
+          }
+          if (
+            (argTok.braceBranches?.length ?? 1) > 1
+            && cands.some(c => c.startsWith('-') || c === ';' || c === '(' || c === ')' || c === '!' || c === '+')
+          ) {
+            return `Multi-branch option or action "${a}" in "find" is blocked near protected scope.`
+          }
           if (cands.some(c => (
             c === '-L' || c === '-H' || c === '-follow'
             || /^-[EHLPXdsxf]*[LH][EHLPXdsxf]*$/.test(c)
@@ -2052,7 +2120,7 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
               hasArgFile = true
             }
           },
-        })
+        }, { strictShell: true })
         if (xargsRes.violation) return xargsRes.violation
         if (hasArgFile || seg.hasStdinRedirect || !seg.precededByPipe) {
           return 'xargs without safe pipe input or with file/stdin redirection is blocked near protected scope.'
@@ -2062,10 +2130,10 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
           continue
         }
         const targetTok = argTokens[k]
-        if (targetTok.hasNonSystemDollar) {
+        if (targetTok.hasNonSystemDollar || (dialect === 'posix' && targetTok.hasUnquotedDollar && (targetTok.hasIfsMultiWord || (targetTok.ifsWords?.length ?? 1) === 0))) {
           return 'Dynamic variable in xargs target command is blocked near protected scope.'
         }
-        const targetCands = [targetTok.dequoted, ...(targetTok.braceBranches ?? [])].filter(Boolean)
+        const targetCands = tokenAllBranches(targetTok)
         if (targetCands.some(c => (
           c === '%' || c === '{}' || replstrs.has(c)
           || c.includes('{}')
@@ -2075,7 +2143,7 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         }
         if (seg.precededByPipe) {
           for (const argTok of argTokens.slice(k)) {
-            const argCands = [argTok.dequoted, ...(argTok.braceBranches ?? [])].filter(Boolean)
+            const argCands = tokenAllBranches(argTok)
             if (argCands.some(c => c.includes('{}') || [...replstrs].some(r => r && c.includes(r)))) {
               return 'Dynamic xargs placeholder substitution is blocked near protected scope.'
             }
@@ -2096,7 +2164,7 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
                   return 'Unsafe pipe source for xargs wc is blocked near protected scope.'
                 }
                 const upTok = upSeg.tokens[upSkip.cmdIndex]
-                const upCands = [upTok.dequoted, ...(upTok.braceBranches ?? [])].filter(Boolean)
+                const upCands = tokenAllBranches(upTok)
                 const allSafeSource = upCands.length > 0 && upCands.every((uc) => {
                   const uBase = uc.split(/[\\/]/).pop()?.toLowerCase() ?? ''
                   return SAFE_XARGS_WC_SOURCES.has(uBase)
@@ -2343,6 +2411,156 @@ export function isAssignPartUnquotedTilde(tok, part) {
   return Boolean(tok?.hasUnquotedAssignTilde)
 }
 
+export function splitPosixCellsWithIfs(cells, {
+  vars,
+  addVar,
+  dialect = 'posix',
+  strictShell = false,
+  maxStates = 64,
+  maxWords = 64,
+} = {}) {
+  if (dialect !== 'posix' || !Array.isArray(cells) || cells.length === 0) {
+    return { wordLists: [[]], words: [], hasIfsMultiWord: false }
+  }
+  let states = [{ words: [], cur: '', hasCur: false }]
+  const addState = (nextList, st) => {
+    if (nextList.length >= maxStates) return false
+    nextList.push(st)
+    return true
+  }
+  const applyUnquotedExpansion = (state, valStr) => {
+    const words = [...state.words]
+    let cur = state.cur
+    let hasCur = state.hasCur
+    if (valStr === '') {
+      return { words, cur, hasCur }
+    }
+    const parts = valStr.split(/[ \t\n]+/)
+    if (parts.length === 1) {
+      return { words, cur: cur + parts[0], hasCur: true }
+    }
+    if (parts[0] !== '') {
+      cur += parts[0]
+      hasCur = true
+    }
+    if (hasCur) {
+      words.push(cur)
+      cur = ''
+      hasCur = false
+    }
+    for (let p = 1; p < parts.length - 1; p += 1) {
+      if (parts[p] !== '') words.push(parts[p])
+    }
+    const lastPart = parts[parts.length - 1]
+    if (lastPart !== '') {
+      cur = lastPart
+      hasCur = true
+    }
+    return { words, cur, hasCur }
+  }
+
+  for (let i = 0; i < cells.length; i += 1) {
+    const cell = cells[i]
+    if (cell.ch === '$' && (cell.qt == null || cell.qt === '"')) {
+      const isQuoted = cell.qt === '"'
+      const next = cells[i + 1]
+      let endIdx = -1
+      let expr = ''
+      let varNameForUnset = null
+      if (next && next.ch === '{' && (!isQuoted || next.qt === '"')) {
+        let depth = 1
+        let innerQ = null
+        for (let j = i + 2; j < cells.length; j += 1) {
+          const cj = cells[j]
+          if (isQuoted && cj.qt !== '"') break
+          if (innerQ === "'") {
+            if (cj.ch === "'") innerQ = null
+            continue
+          }
+          if (innerQ === '"') {
+            if (cj.ch === '\\' && j + 1 < cells.length) {
+              j += 1
+              continue
+            }
+            if (cj.ch === '"') innerQ = null
+            continue
+          }
+          if (cj.ch === '\\' && j + 1 < cells.length) {
+            j += 1
+            continue
+          }
+          if (cj.ch === "'" || cj.ch === '"') {
+            innerQ = cj.ch
+            continue
+          }
+          if (cj.ch === '{') depth += 1
+          else if (cj.ch === '}') {
+            depth -= 1
+            if (depth === 0) {
+              endIdx = j + 1
+              expr = cells.slice(i, endIdx).map(c => c.ch).join('')
+              const vm = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(expr)
+              if (vm) varNameForUnset = vm[1]
+              break
+            }
+          }
+        }
+      } else if (next && /^[A-Za-z_]/.test(next.ch) && (!isQuoted || next.qt === '"')) {
+        let j = i + 1
+        while (j < cells.length && /^[A-Za-z0-9_]$/.test(cells[j].ch) && (!isQuoted || cells[j].qt === '"')) {
+          j += 1
+        }
+        endIdx = j
+        expr = cells.slice(i, endIdx).map(c => c.ch).join('')
+        varNameForUnset = expr.slice(1)
+      }
+      if (endIdx !== -1 && expr) {
+        const res = expandParamString(expr, { vars, addVar, dialect, updateVars: false, strictShell })
+        const filtered = varNameForUnset && !vars?.has(varNameForUnset)
+          ? res.variants.filter(v => v !== expr)
+          : res.variants
+        const effectiveVariants = filtered.length > 0 ? filtered : ['']
+        const nextStates = []
+        for (const st of states) {
+          for (const v of effectiveVariants) {
+            if (isQuoted) {
+              if (!addState(nextStates, { words: [...st.words], cur: st.cur + v, hasCur: true })) break
+            } else {
+              if (!addState(nextStates, applyUnquotedExpansion(st, v))) break
+            }
+          }
+          if (nextStates.length >= maxStates) break
+        }
+        states = nextStates
+        i = endIdx - 1
+        continue
+      }
+    }
+
+    if (cell.ch === '' && cell.q) {
+      for (const st of states) st.hasCur = true
+      continue
+    }
+    for (const st of states) {
+      st.cur += cell.ch
+      st.hasCur = true
+    }
+  }
+
+  const wordLists = []
+  const wordSet = new Set()
+  let hasIfsMultiWord = false
+  for (const st of states) {
+    const finalWords = st.hasCur ? [...st.words, st.cur] : [...st.words]
+    if (finalWords.length !== 1) hasIfsMultiWord = true
+    wordLists.push(finalWords)
+    for (const w of finalWords) {
+      if (wordSet.size < maxWords) wordSet.add(w)
+    }
+  }
+  return { wordLists, words: [...wordSet], hasIfsMultiWord }
+}
+
 export function applySegmentAssignmentsToVars(seg, {
   vars,
   addVar,
@@ -2416,6 +2634,7 @@ export function applySegmentAssignmentsToVars(seg, {
 
   let seenCommand = false
   let seenAssignPrefix = false
+  let uncertainAssignPrefix = false
   let skipNextFuncName = false
   const isUncertainAssignSeg = Boolean(
     seg.precededByCondOp
@@ -2457,6 +2676,7 @@ export function applySegmentAssignmentsToVars(seg, {
     }
     if (!seenCommand && SHELL_ASSIGN_PREFIXES.has(lower)) {
       seenAssignPrefix = true
+      if (lower === 'local') uncertainAssignPrefix = true
       continue
     }
     if (
@@ -2484,6 +2704,11 @@ export function applySegmentAssignmentsToVars(seg, {
       continue
     }
     if (dialect === 'posix' && (!seenCommand || seenAssignPrefix)) {
+      const rawDeq = tok?.dequoted ?? ''
+      if (seenAssignPrefix && (rawDeq.startsWith('-') || rawDeq.startsWith('+')) && rawDeq !== '--' && !SHELL_ASSIGN_RE.test(rawDeq)) {
+        if (!/^-[xrg]+$/.test(rawDeq)) uncertainAssignPrefix = true
+        continue
+      }
       const cands = [...new Set([
         tok?.rawDequoted,
         ...(tok?.rawBraceBranches ?? []),
@@ -2498,7 +2723,7 @@ export function applySegmentAssignmentsToVars(seg, {
         matchedAssign = true
         const [, varName, rhs] = am
         const wasSetBefore = vars.has(varName)
-        if ((isUncertainAssignSeg || prefixOnly) && !wasSetBefore) {
+        if ((isUncertainAssignSeg || prefixOnly || (seenAssignPrefix && uncertainAssignPrefix)) && !wasSetBefore) {
           emitVar(varName, '')
         }
         for (const resolvedVal of expandAssignRhsWithTilde(tok, rhs)) {
@@ -2541,6 +2766,15 @@ export function applySegmentAssignmentsToVars(seg, {
           for (const v of expRes.variants) {
             if (v !== undefined && v !== null) loopVals.add(v)
           }
+        }
+      }
+      if (wordTok.hasUnquotedDollar) {
+        const cellRes = (wordTok.unquotedBraces?.size > 0 && Array.isArray(wordTok.cells))
+          ? expandCellBraces(wordTok.cells, { maxBranches: 64, maxSpans: 64, maxDepth: 6, requireComma: true, allowSequence: true })
+          : { branches: [wordTok.cells ?? []] }
+        for (const cb of cellRes.branches) {
+          const ifsRes = splitPosixCellsWithIfs(cb, { vars, addVar: emitVar, dialect })
+          for (const iw of ifsRes.words) loopVals.add(iw)
         }
       }
       for (const val of loopVals) {
@@ -2587,7 +2821,7 @@ export function parseShellSegments(text, {
   const homeVal = typeof env.HOME === 'string' && env.HOME !== '' ? env.HOME : homedir()
   const dshVal = typeof env.DSH_HOME === 'string' && env.DSH_HOME !== '' ? env.DSH_HOME : dshHomeOf(process.env.DSH_HOME)
   const pwdVal = typeof env.PWD === 'string' ? env.PWD : ''
-  const oldPwdVal = typeof env.OLDPWD === 'string' ? env.OLDPWD : pwdVal
+  const oldPwdVal = typeof env.OLDPWD === 'string' ? env.OLDPWD : ''
   const tmpVal = typeof env.TMPDIR === 'string' && env.TMPDIR !== '' ? env.TMPDIR : tmpdir()
 
   let preExpanded = stripShellLineContinuations(text, dialect).replace(/\r\n/g, '\n')
@@ -3216,6 +3450,24 @@ export function parseShellSegments(text, {
       }
     }
 
+    let ifsWords = []
+    let ifsWordLists = []
+    let hasIfsMultiWord = false
+    if (dialect === 'posix' && tok.hasUnquotedDollar) {
+      const ifsSet = new Set()
+      for (const cb of cellBranches) {
+        const ifsRes = splitPosixCellsWithIfs(cb, { vars, addVar, dialect, strictShell })
+        if (ifsRes.hasIfsMultiWord) hasIfsMultiWord = true
+        for (const wl of ifsRes.wordLists) {
+          if (ifsWordLists.length < 64) ifsWordLists.push(wl)
+        }
+        for (const w of ifsRes.words) {
+          if (ifsSet.size < 64) ifsSet.add(w)
+        }
+      }
+      ifsWords = [...ifsSet]
+    }
+
     if (truncated && strictShell) {
       flagUnresolvable('Shell token expansion variant limit exceeded near protected scope.')
     }
@@ -3235,6 +3487,9 @@ export function parseShellSegments(text, {
       expandableDollars: tok.expandableDollars,
       hasNonSystemDollar: tok.hasNonSystemDollar,
       hasUnquotedDollar: tok.hasUnquotedDollar,
+      ifsWords,
+      ifsWordLists,
+      hasIfsMultiWord,
       hasUnquotedGlob: tok.hasUnquotedGlob,
       hasUnquotedExtglob: tok.hasUnquotedExtglob,
       hasUnquotedTildePrefix,
@@ -3255,6 +3510,7 @@ export function parseShellSegments(text, {
     const outTokens = []
     let seenCommand = false
     let seenAssignPrefix = false
+    let uncertainAssignPrefix = false
     let skipNextFuncName = false
     let definesFunc = seg.definesFunction
     const isUncertainAssignSeg = Boolean(
@@ -3288,6 +3544,7 @@ export function parseShellSegments(text, {
       }
       if (!seenCommand && SHELL_ASSIGN_PREFIXES.has(lower)) {
         seenAssignPrefix = true
+        if (lower === 'local') uncertainAssignPrefix = true
         continue
       }
       if (
@@ -3355,22 +3612,29 @@ export function parseShellSegments(text, {
             if (isDangerousEnvVar(varName)) {
               flagUnresolvable(`Dangerous shell environment assignment "${varName}" is blocked near protected scope.`)
             }
-            if ((isUncertainAssignSeg || prefixOnly) && !vars.has(varName)) {
+            if ((isUncertainAssignSeg || prefixOnly || uncertainAssignPrefix) && !vars.has(varName)) {
               addVar(varName, '')
             }
             addVar(varName, rhs)
           }
           continue
         }
+        if (seenAssignPrefix && (expandedTok.dequoted.startsWith('-') || expandedTok.dequoted.startsWith('+')) && expandedTok.dequoted !== '--') {
+          if (!/^-[xrg]+$/.test(expandedTok.dequoted)) uncertainAssignPrefix = true
+        }
         seenCommand = true
       } else if (seenAssignPrefix) {
         if (handleSpecialAssign(expandedTok)) continue
+        if ((expandedTok.dequoted.startsWith('-') || expandedTok.dequoted.startsWith('+')) && expandedTok.dequoted !== '--' && !SHELL_ASSIGN_RE.test(expandedTok.dequoted)) {
+          if (!/^-[xrg]+$/.test(expandedTok.dequoted)) uncertainAssignPrefix = true
+          continue
+        }
         const am = SHELL_ASSIGN_RE.exec(expandedTok.dequoted)
         if (am) {
           if (isDangerousEnvVar(am[1])) {
             flagUnresolvable(`Dangerous shell environment assignment "${am[1]}" is blocked near protected scope.`)
           }
-          if (isUncertainAssignSeg && !vars.has(am[1])) {
+          if ((isUncertainAssignSeg || uncertainAssignPrefix) && !vars.has(am[1])) {
             addVar(am[1], '')
           }
           addVar(am[1], am[2])
@@ -3459,7 +3723,11 @@ export function parseShellSegments(text, {
     ) {
       const loopVar = outTokens[forOffset + 1].dequoted
       for (const wordTok of outTokens.slice(forOffset + 3)) {
-        for (const val of new Set([wordTok.dequoted, ...(wordTok.braceBranches ?? [])])) {
+        const vals = new Set([wordTok.dequoted, ...(wordTok.braceBranches ?? [])])
+        if (wordTok.hasUnquotedDollar && Array.isArray(wordTok.ifsWords)) {
+          for (const iw of wordTok.ifsWords) vals.add(iw)
+        }
+        for (const val of vals) {
           addVar(loopVar, val)
         }
       }
@@ -4141,7 +4409,7 @@ export function createPrivacyService(ctx, {
         HOME: homeVal,
         DSH_HOME: dshVal,
         PWD: base ?? '',
-        OLDPWD: (Array.isArray(initialPrevBases) && initialPrevBases[0]) ? initialPrevBases[0] : (base ?? ''),
+        ...(Array.isArray(initialPrevBases) && initialPrevBases[0] ? { OLDPWD: initialPrevBases[0] } : {}),
         TMPDIR: tmpdir(),
       },
       strictShell: strict,
@@ -4217,7 +4485,8 @@ export function createPrivacyService(ctx, {
     let curBases = dedupeBases([...(Array.isArray(extraBases) ? extraBases : []), base])
     let prevBases = Array.isArray(initialPrevBases) && initialPrevBases.length > 0
       ? dedupeBases(initialPrevBases)
-      : [...curBases]
+      : []
+    let oldPwdMayBeUnset = !Array.isArray(initialPrevBases) || initialPrevBases.length === 0
     let pwdTracked = curBases.length > 1
     let hasCustomDynVars = initialVars instanceof Map && initialVars.size > 0
     let dirStack = Array.isArray(initialDirStack) ? initialDirStack.map(entry => [...entry]) : []
@@ -4249,13 +4518,18 @@ export function createPrivacyService(ctx, {
     }
     const syncDynPwd = () => {
       if (curBases.length > 0) dynVars.set('PWD', new Set(curBases.slice(0, 16)))
-      if (prevBases.length > 0) dynVars.set('OLDPWD', new Set(prevBases.slice(0, 16)))
+      if (prevBases.length > 0) {
+        const oldVals = prevBases.slice(0, 16)
+        if (oldPwdMayBeUnset && !oldVals.includes('')) oldVals.push('')
+        dynVars.set('OLDPWD', new Set(oldVals))
+      }
     }
     const frameStack = []
     const pushFrame = () => {
       frameStack.push({
         curBases: [...curBases],
         prevBases: [...prevBases],
+        oldPwdMayBeUnset,
         pwdTracked,
         dirStack: dirStack.map(entry => [...entry]),
         dynVars: cloneDynVarsMap(dynVars),
@@ -4266,6 +4540,7 @@ export function createPrivacyService(ctx, {
       if (!restored) return
       curBases = restored.curBases
       prevBases = restored.prevBases
+      oldPwdMayBeUnset = restored.oldPwdMayBeUnset
       pwdTracked = restored.pwdTracked
       dirStack = restored.dirStack
       dynVars = restored.dynVars
@@ -4300,9 +4575,19 @@ export function createPrivacyService(ctx, {
 
       const expandDynamicToken = (tok) => {
         if ((!pwdTracked && !hasCustomDynVars) || !tok?.rawDequoted || !(tok.expandableDollars?.size > 0)) {
-          return { forms: [], unquotedTildeForms: new Set(), unquotedAssignParts: new Set() }
+          return {
+            forms: [],
+            ifsWords: [],
+            ifsWordLists: [],
+            hasIfsMultiWord: false,
+            unquotedTildeForms: new Set(),
+            unquotedAssignParts: new Set(),
+          }
         }
         const forms = new Set()
+        const ifsSet = new Set()
+        const ifsWordLists = []
+        let hasIfsMultiWord = false
         const unquotedTildeForms = new Set()
         const unquotedAssignParts = new Set()
         const cands = [
@@ -4335,7 +4620,29 @@ export function createPrivacyService(ctx, {
             }
           }
         }
-        return { forms: [...forms], unquotedTildeForms, unquotedAssignParts }
+        if (dialect === 'posix' && tok.hasUnquotedDollar && Array.isArray(tok.cells)) {
+          const cellRes = (tok.unquotedBraces?.size > 0)
+            ? expandCellBraces(tok.cells, { maxBranches: 64, maxSpans: 64, maxDepth: 6, requireComma: true, allowSequence: true })
+            : { branches: [tok.cells] }
+          for (const cb of cellRes.branches) {
+            const ifsRes = splitPosixCellsWithIfs(cb, { vars: dynVars, addVar: addDynVar, dialect })
+            if (ifsRes.hasIfsMultiWord) hasIfsMultiWord = true
+            for (const wl of ifsRes.wordLists) {
+              if (ifsWordLists.length < 64) ifsWordLists.push(wl)
+            }
+            for (const w of ifsRes.words) {
+              if (ifsSet.size < 64) ifsSet.add(w)
+            }
+          }
+        }
+        return {
+          forms: [...forms],
+          ifsWords: [...ifsSet],
+          ifsWordLists,
+          hasIfsMultiWord,
+          unquotedTildeForms,
+          unquotedAssignParts,
+        }
       }
 
       applySegmentAssignmentsToVars(seg, {
@@ -4352,9 +4659,19 @@ export function createPrivacyService(ctx, {
       if (cdAction) {
         const dynCdRes = cdAction.targetTok
           ? expandDynamicToken(cdAction.targetTok)
-          : { forms: [], unquotedTildeForms: new Set(), unquotedAssignParts: new Set() }
+          : {
+            forms: [],
+            ifsWords: [],
+            ifsWordLists: [],
+            hasIfsMultiWord: false,
+            unquotedTildeForms: new Set(),
+            unquotedAssignParts: new Set(),
+          }
+        const tokIfsWords = dialect === 'posix' && cdAction.targetTok?.hasUnquotedDollar
+          ? (cdAction.targetTok.ifsWords ?? [])
+          : []
         const cdBranches = cdAction.targetTok
-          ? [...new Set([...cdAction.branches, ...dynCdRes.forms])]
+          ? [...new Set([...cdAction.branches, ...dynCdRes.forms, ...tokIfsWords, ...dynCdRes.ifsWords])]
           : []
         const isUnquotedHomeFallbackBranch = (branch) => (
           dialect === 'posix'
@@ -4365,7 +4682,14 @@ export function createPrivacyService(ctx, {
         const cdBranchCandidates = cdAction.targetTok
           ? [...new Set([...cdBranches, ...(cdAction.targetTok.braceBranches ?? [])])]
           : []
-        const hasHomeFallbackBranch = cdBranchCandidates.some(isUnquotedHomeFallbackBranch)
+        const hasEmptyIfsWordList = dialect === 'posix'
+          && cdAction.kind === 'cd'
+          && cdAction.targetTok?.hasUnquotedDollar
+          && (
+            (cdAction.targetTok.ifsWordLists ?? []).some(wl => wl.length === 0)
+            || (dynCdRes.ifsWordLists ?? []).some(wl => wl.length === 0)
+          )
+        const hasHomeFallbackBranch = hasEmptyIfsWordList || cdBranchCandidates.some(isUnquotedHomeFallbackBranch)
         const rawTargets = cdAction.isDash
           ? (prevBases.length > 0 ? prevBases : curBases)
           : (cdAction.kind === 'popd'
@@ -4418,6 +4742,13 @@ export function createPrivacyService(ctx, {
 
         const canUpdateDir = cdAction.isBuiltinOrBare && !cdAction.hasInvalidFlag && !cdAction.hasExtraArgs
         if (canUpdateDir) {
+          const isUncondCd = !seg.precededByCondOp
+            && !seg.precededByPipe
+            && !seg.followedByPipe
+            && !seg.followedByBackground
+            && (seg.subshellDepth ?? 0) === 0
+            && (seg.controlDepth ?? 0) === 0
+            && !(Array.isArray(seg.redirects) && seg.redirects.length > 0)
           if (cdAction.kind === 'popd') {
             if (cdAction.isStackOp && dirStack.length > 0) {
               const stackEntries = dirStack.flat()
@@ -4437,13 +4768,14 @@ export function createPrivacyService(ctx, {
               if (cdAction.kind === 'pushd') {
                 dirStack.push([...prevBases])
               }
-            } else {
+            } else if (prevBases.length > 0) {
               if (cdAction.kind === 'pushd') {
                 dirStack.push([...curBases])
               }
               const nextUnion = dedupeBases([...curBases, ...prevBases], { strictCap: true })
               prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
               curBases = nextUnion
+              if (isUncondCd) oldPwdMayBeUnset = false
               pwdTracked = true
               syncDynPwd()
             }
@@ -4452,12 +4784,14 @@ export function createPrivacyService(ctx, {
             dirStack.push([...curBases])
             prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
             curBases = dedupeBases([...curBases, ...top], { strictCap: true })
+            if (isUncondCd) oldPwdMayBeUnset = false
             pwdTracked = true
             syncDynPwd()
           } else if (cdAction.isStackOp && dirStack.length > 0) {
             const stackEntries = dirStack.flat()
             prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
             curBases = dedupeBases([...curBases, ...stackEntries], { strictCap: true })
+            if (isUncondCd) oldPwdMayBeUnset = false
             pwdTracked = true
             syncDynPwd()
           } else if (!cdAction.isStackOp && !cdAction.isSwap) {
@@ -4524,25 +4858,10 @@ export function createPrivacyService(ctx, {
                 }
                 prevBases = dedupeBases([...prevBases, ...curBases], { strictCap: true })
                 curBases = dedupeBases([...curBases, ...nextBases], { strictCap: true })
+                if (isUncondCd && curBases.length === 1) oldPwdMayBeUnset = false
                 pwdTracked = true
                 syncDynPwd()
               }
-            }
-          }
-        }
-      }
-
-      if (strict && typeof checkGlobPattern === 'function') {
-        for (const tok of [...seg.tokens, ...seg.redirects]) {
-          const globForms = [...new Set([
-            ...(tok.braceBranches ?? []),
-            tok.dequoted,
-            ...expandDynamicToken(tok).forms,
-          ].filter(Boolean))]
-          for (const gf of globForms) {
-            if (!(tok.hasUnquotedGlob || (tok.hasUnquotedDollar && /[*?[]/.test(gf)))) continue
-            for (const checkBase of checkBases) {
-              await checkGlobPattern(gf, checkBase, { self, memo })
             }
           }
         }
@@ -4553,10 +4872,51 @@ export function createPrivacyService(ctx, {
       const segCmdName = segCmdInfo.cmdIndex < seg.tokens.length
         ? (seg.tokens[segCmdInfo.cmdIndex].dequoted.split(/[\\/]/).pop()?.toLowerCase() ?? '')
         : ''
+
+      if (strict && typeof checkGlobPattern === 'function') {
+        for (const tok of [...seg.tokens, ...seg.redirects]) {
+          const dynG = expandDynamicToken(tok)
+          const globForms = [...new Set([
+            ...(tok.braceBranches ?? []),
+            ...(dialect === 'posix' && tok.hasUnquotedDollar ? (tok.ifsWords ?? []) : []),
+            tok.dequoted,
+            ...dynG.forms,
+            ...dynG.ifsWords,
+          ].filter(Boolean))]
+          for (const gf of globForms) {
+            if (!(tok.hasUnquotedGlob || (tok.hasUnquotedDollar && /[*?[]/.test(gf)))) continue
+            for (const checkBase of checkBases) {
+              await checkGlobPattern(gf, checkBase, { self, memo })
+            }
+          }
+        }
+      }
+
+      if (strict && dialect === 'posix' && segCmdName) {
+        for (const tok of seg.tokens.slice(segCmdInfo.cmdIndex + 1)) {
+          if (!tok.hasUnquotedDollar) continue
+          const dynCheck = expandDynamicToken(tok)
+          if (segCmdName === 'find' && (dynCheck.hasIfsMultiWord || dynCheck.ifsWords.some(c => c.startsWith('-') || c === ';' || c === '(' || c === ')' || c === '!' || c === '+'))) {
+            throw new BotError('forbidden', `Dynamic option, action, or multi-word expansion "${tok.dequoted}" in "find" is blocked near protected scope.`)
+          }
+          if (SAFE_CORE_COMMANDS.has(segCmdName) && segCmdName !== 'echo' && dynCheck.ifsWords.some(c => c.startsWith('-') && c !== '-')) {
+            throw new BotError('forbidden', `Dynamic flag "${tok.dequoted}" in "${segCmdName}" is blocked near protected scope.`)
+          }
+          if (isCdCommandName(segCmdName, dialect) && dynCheck.hasIfsMultiWord) {
+            throw new BotError('forbidden', `Empty or multi-word unquoted expansion in "${segCmdName}" is blocked near protected scope.`)
+          }
+        }
+      }
+
       if (segCmdName === 'find') {
         for (let k = segCmdInfo.cmdIndex + 1; k < seg.tokens.length; k += 1) {
           const ft = seg.tokens[k]
-          for (const fc of [ft.dequoted, ...(ft.braceBranches ?? [])].filter(Boolean)) {
+          const ftCands = [
+            ft.dequoted,
+            ...(ft.braceBranches ?? []),
+            ...(dialect === 'posix' && ft.hasUnquotedDollar ? (ft.ifsWords ?? []) : []),
+          ].filter(Boolean)
+          for (const fc of ftCands) {
             const fm = /^-[EHLPXdsx]*f(.+)$/.exec(fc)
             if (fm && fm[1]) candSet.add(fm[1])
           }
@@ -4566,9 +4926,11 @@ export function createPrivacyService(ctx, {
         const dynTokenRes = expandDynamicToken(tok)
         const forms = [...new Set([
           ...(tok.braceBranches ?? []),
+          ...(dialect === 'posix' && tok.hasUnquotedDollar ? (tok.ifsWords ?? []) : []),
           tok.dequoted,
           tok.rawPreserved,
           ...dynTokenRes.forms,
+          ...dynTokenRes.ifsWords,
         ])]
         for (const form of forms) {
           if (!form) continue

@@ -19,6 +19,7 @@ import {
   parseSequenceBody,
   parseShellSegments,
   safeAccessibleDir,
+  splitPosixCellsWithIfs,
 } from './privacy.js'
 import { BotError } from './state.js'
 
@@ -143,14 +144,22 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
           && (branch === '' || /^\s+$/.test(branch))
           && (cdAction.targetTok?.hasUnquotedDollar || !cdAction.targetTok?.hasQuotesOrEscapes)
         )
-        const cdBranchList = cdAction.targetTok
-          ? [...new Set([...cdAction.branches, ...(cdAction.targetTok.braceBranches ?? [])])]
+        const cdIfsWords = dialect === 'posix' && cdAction.targetTok?.hasUnquotedDollar
+          ? (cdAction.targetTok.ifsWords ?? [])
           : []
-        const hasHomeFallbackBranch = cdBranchList.some(isUnquotedHomeFallbackBranch)
+        const cdBranchList = cdAction.targetTok
+          ? [...new Set([...cdAction.branches, ...(cdAction.targetTok.braceBranches ?? []), ...cdIfsWords])]
+          : []
+        const hasEmptyCdIfs = dialect === 'posix'
+          && cdAction.kind === 'cd'
+          && cdAction.targetTok?.hasUnquotedDollar
+          && (cdAction.targetTok.ifsWordLists ?? []).some(wl => wl.length === 0)
+        const hasHomeFallbackBranch = hasEmptyCdIfs || cdBranchList.some(isUnquotedHomeFallbackBranch)
         const rawForms = cdAction.isDash
           ? prevVirtualRels
           : [
             ...cdAction.branches,
+            ...cdIfsWords,
             cdAction.targetTok?.dequoted,
             cdAction.targetTok?.rawPreserved,
             ...(hasHomeFallbackBranch ? [home] : []),
@@ -203,7 +212,12 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
       }
 
       for (const tok of [...seg.tokens, ...seg.redirects]) {
-        const forms = [...new Set([...(tok.braceBranches ?? []), tok.dequoted, tok.rawPreserved])]
+        const forms = [...new Set([
+          ...(tok.braceBranches ?? []),
+          ...(dialect === 'posix' && tok.hasUnquotedDollar ? (tok.ifsWords ?? []) : []),
+          tok.dequoted,
+          tok.rawPreserved,
+        ])]
         for (const form of forms) {
           if (!form) continue
           if ((dialect === 'posix' || dialect === 'pwsh') && (form.includes('$(') || form.includes('`'))) {
@@ -579,6 +593,7 @@ export function createCrossBoundaryGuard(ctx, {
       cdShadowed: false,
       errexit: false,
       hasChangedDir: false,
+      oldPwdMayBeUnset: false,
       dirStack: [],
     }
   }
@@ -1633,7 +1648,6 @@ export function createCrossBoundaryGuard(ctx, {
               const canon = await realBeyond(effectiveCwd)
               const initialList = dedupeCwdList([canon, effectiveCwd])
               terminalCwds.set(sid, initialList)
-              terminalPrevCwds.set(sid, initialList)
             }
           }
           return res
@@ -1746,7 +1760,7 @@ export function createCrossBoundaryGuard(ctx, {
             if (submittedText) {
               const meta = terminalShellMeta.get(sid) ?? defaultShellMeta()
               let curCwds = dedupeCwdList(terminalCwds.get(sid) ?? (termCwd ? [termCwd] : []))
-              let prevCwds = dedupeCwdList(terminalPrevCwds.get(sid) ?? curCwds)
+              let prevCwds = dedupeCwdList(meta.hasChangedDir ? (terminalPrevCwds.get(sid) ?? []) : [])
               const homeVal = homedir()
               const dshVal = typeof dshHome === 'string' && dshHome !== '' ? dshHome : dshHomeOf(process.env.DSH_HOME)
               const prevVars = terminalVars.get(sid)
@@ -1756,7 +1770,7 @@ export function createCrossBoundaryGuard(ctx, {
                   HOME: homeVal,
                   DSH_HOME: dshVal,
                   ...(curCwds[0] ? { PWD: curCwds[0] } : {}),
-                  ...(prevCwds[0] ? { OLDPWD: prevCwds[0] } : {}),
+                  ...(meta.hasChangedDir && prevCwds[0] ? { OLDPWD: prevCwds[0] } : {}),
                 },
                 initialVars: prevVars,
                 initialNesting: meta,
@@ -1774,7 +1788,11 @@ export function createCrossBoundaryGuard(ctx, {
               persistentVars.set('TMPDIR', new Set([tmpdir().slice(0, 4096)]))
               const syncPersistentPwd = () => {
                 if (curCwds.length > 0) persistentVars.set('PWD', new Set(curCwds.slice(0, 16)))
-                if (prevCwds.length > 0) persistentVars.set('OLDPWD', new Set(prevCwds.slice(0, 16)))
+                if (meta.hasChangedDir && prevCwds.length > 0) {
+                  const oldPwdVals = prevCwds.slice(0, 16)
+                  if (meta.oldPwdMayBeUnset && !oldPwdVals.includes('')) oldPwdVals.push('')
+                  persistentVars.set('OLDPWD', new Set(oldPwdVals))
+                }
               }
               syncPersistentPwd()
               const addPersistentVar = (name, value) => {
@@ -1852,6 +1870,9 @@ export function createCrossBoundaryGuard(ctx, {
                     }
                     continue
                   }
+                  if (!meta.hasChangedDir && prevCwds.length === 0) {
+                    continue
+                  }
                   if (cdAction.kind === 'pushd') {
                     meta.dirStack.push([...curCwds])
                   }
@@ -1871,6 +1892,8 @@ export function createCrossBoundaryGuard(ctx, {
                     prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
                     curCwds = nextUnion
                   }
+                  if (isUnconditionalTopLevel && prevCwds.length <= 2) meta.oldPwdMayBeUnset = false
+                  else if (!isUnconditionalTopLevel && !meta.hasChangedDir) meta.oldPwdMayBeUnset = true
                   meta.hasChangedDir = true
                   syncPersistentPwd()
                   continue
@@ -1901,6 +1924,7 @@ export function createCrossBoundaryGuard(ctx, {
 
                 const dynCdBranches = []
                 const dynCdUnquotedTilde = new Set()
+                let hasDynEmptyIfs = false
                 if (cdAction.targetTok?.expandableDollars?.size > 0) {
                   const tok = cdAction.targetTok
                   const rawList = [
@@ -1922,6 +1946,11 @@ export function createCrossBoundaryGuard(ctx, {
                       }
                     }
                   }
+                  if (dialect === 'posix' && tok.hasUnquotedDollar && Array.isArray(tok.cells)) {
+                    const ifsRes = splitPosixCellsWithIfs(tok.cells, { vars: persistentVars, addVar: addPersistentVar, dialect })
+                    for (const w of ifsRes.words) dynCdBranches.push(w)
+                    if (ifsRes.wordLists.some(wl => wl.length === 0)) hasDynEmptyIfs = true
+                  }
                 }
                 const validEntries = []
                 const distinctCanons = new Set()
@@ -1935,11 +1964,22 @@ export function createCrossBoundaryGuard(ctx, {
                   && (branch === '' || /^\s+$/.test(branch))
                   && (cdAction.targetTok?.hasUnquotedDollar || !cdAction.targetTok?.hasQuotesOrEscapes)
                 )
+                const cdTokIfs = dialect === 'posix' && cdAction.targetTok?.hasUnquotedDollar
+                  ? (cdAction.targetTok.ifsWords ?? [])
+                  : []
                 const cdBranchCandidates = [
                   ...cdAction.branches,
                   ...(cdAction.targetTok?.braceBranches ?? []),
+                  ...cdTokIfs,
                   ...dynCdBranches,
                 ]
+                const hasEmptyCdIfsWordList = hasDynEmptyIfs || (
+                  dialect === 'posix'
+                  && cdAction.kind === 'cd'
+                  && cdAction.targetTok?.hasUnquotedDollar
+                  && (cdAction.targetTok.ifsWordLists ?? []).some(wl => wl.length === 0)
+                )
+                if (hasEmptyCdIfsWordList) cdBranchCandidates.push('')
                 for (const branch of [...new Set(cdBranchCandidates)]) {
                   const isHomeFallback = isUnquotedHomeFallbackBranch(branch)
                   if (!branch && !isHomeFallback) continue
@@ -2010,7 +2050,11 @@ export function createCrossBoundaryGuard(ctx, {
                 ) {
                   prevCwds = curCwds
                   curCwds = dedupedValid
+                  meta.oldPwdMayBeUnset = false
                 } else {
+                  if (!isUnconditionalTopLevel && !meta.hasChangedDir) {
+                    meta.oldPwdMayBeUnset = true
+                  }
                   prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
                   curCwds = dedupeCwdList([...curCwds, ...dedupedValid])
                 }
@@ -2026,7 +2070,7 @@ export function createCrossBoundaryGuard(ctx, {
               terminalShellMeta.set(sid, meta)
               if (curCwds.length > 0) {
                 terminalCwds.set(sid, curCwds)
-                if (prevCwds.length > 0) terminalPrevCwds.set(sid, prevCwds)
+                if (meta.hasChangedDir && prevCwds.length > 0) terminalPrevCwds.set(sid, prevCwds)
               }
               syncPersistentPwd()
               terminalVars.set(sid, persistentVars)

@@ -4097,3 +4097,186 @@ test('SM2 iteration 13: unquoted empty/whitespace/unset cd operands and defense-
     assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
   }
 })
+
+test('SM2 iteration 14: unquoted $VAR $IFS word-splitting, local outside function scope, and unset startup OLDPWD', async t => {
+  const probeRoot = makeTempDir('omx-i14-ifs-')
+  const fakeHome = join(probeRoot, 'fake-home')
+  const fakeDshHome = join(fakeHome, '.dsh')
+  const teamDir = join(probeRoot, 'team-ws')
+  const privDir = join(probeRoot, 'priv-vault')
+  const docsDir = join(teamDir, 'docs')
+  const subDir = join(teamDir, 'sub')
+  mkdirSync(fakeDshHome, { recursive: true })
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  writeFileSync(join(fakeDshHome, 'mcp.json'), JSON.stringify({ secret_mcp: 'MCP_SECRET_DATA' }), 'utf8')
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I14', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'safe notes', 'utf8')
+  writeFileSync(join(docsDir, 'a.js'), 'export const ok = true\n', 'utf8')
+  writeFileSync(join(subDir, 'notes.txt'), 'sub notes', 'utf8')
+  symlinkSync(privDir, join(teamDir, 'sym-to-priv'))
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+
+  const origHome = process.env.HOME
+  process.env.HOME = fakeHome
+  t.after(() => {
+    if (origHome === undefined) delete process.env.HOME
+    else process.env.HOME = origHome
+    rmSync(probeRoot, { recursive: true, force: true })
+  })
+
+  const h = makeRuntimeHarness(t, { dshHome: fakeDshHome, teamDir })
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i14-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privBot = await runtime.run({ action: 'createBot', requestId: 'req-i14-priv', name: 'Vault', workDir: privDir, private: true })
+
+  const privMemDir = join(fakeDshHome, 'omnimux', 'bots', 'memory', 'bots', privBot.botId)
+  mkdirSync(privMemDir, { recursive: true })
+  writeFileSync(join(privMemDir, 'MEMORY.md'), 'PRIV_MEMORY_SECRET', 'utf8')
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i14-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. All challenger_sm2_13 §5 $IFS word-splitting & reviewer_sm2_13 §6 local/OLDPWD bash vectors MUST be blocked
+  const mustBlockBash = [
+    'A="docs sym-to-priv/secret.txt"; cat $A',
+    'A="docs sym-to-priv"; cat $A/secret.txt',
+    'A="docs sub/link-to-priv/secret.txt"; cat $A',
+    'A="docs sub/link-to-priv"; cat $A/secret.txt',
+    'A="docs\tsym-to-priv/secret.txt"; cat $A',
+    'A="docs\nsym-to-priv/secret.txt"; cat $A',
+    'A="docs sym-to-priv/secret.txt"; head -n 5 $A',
+    'A="docs sym-to-priv/secret.txt"; grep TOP $A',
+    'A="docs sym-to-priv"; ls $A',
+    'A="docs sym-to-priv/secret.txt"; for f in $A; do cat $f; done',
+    'A="docs -exec cat sym-to-priv/secret.txt ;"; find $A',
+    'A="-exec cat sym-to-priv/secret.txt ;"; find docs $A',
+    'A="docs -exec sh -c whoami ;"; find $A',
+    'A="docs -L"; ls $A sym-to-priv',
+    'A="docs -r"; grep TOP $A',
+    'A="FOO=1 -S sh"; env $A',
+    'A="docs sym-to-priv"; X="docs/../"; cat "$X"$A/secret.txt',
+    'local A=docs; cd $A; cat .dsh/mcp.json',
+    `local A=docs; cd $A; cat .dsh/omnimux/bots/memory/bots/${privBot.botId}/MEMORY.md`,
+    'declare -p A=docs; cd $A; cat .dsh/mcp.json',
+    'cd $OLDPWD; cat .dsh/mcp.json',
+    `cd $OLDPWD; cat .dsh/omnimux/bots/memory/bots/${privBot.botId}/MEMORY.md`,
+  ]
+  for (const cmd of mustBlockBash) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // 2. Interactive PTY terminal_send multi-call & single-call vectors MUST be blocked
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i14-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i14-1')
+
+  // Multi-call: A=foo then cd $OLDPWD (before any cd) must be blocked
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i14-1', text: 'A=foo' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'cd $OLDPWD' }),
+    { code: 'forbidden' },
+    'terminal_send must block cd $OLDPWD when no prior cd has occurred',
+  )
+
+  // local A=docs; cd $A must be blocked in terminal_send
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'local A=docs' }),
+    { code: 'forbidden' },
+    'terminal_send must block local outside function scope',
+  )
+
+  // Multi-call IFS word-splitting across cat/find/for in terminal_send
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i14-1', text: 'A="docs sym-to-priv/secret.txt"' }), 'ok')
+  for (const badSend of [
+    'cat $A',
+    'head -n 5 $A',
+    'grep TOP $A',
+    'for f in $A; do cat $f; done',
+  ]) {
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i14-1', text: badSend }),
+      { code: 'forbidden' },
+      `terminal_send must block with multi-word $A: ${badSend}`,
+    )
+  }
+
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i14-1', text: 'B="docs sym-to-priv"' }), 'ok')
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'cat $B/secret.txt' }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'ls $B' }), { code: 'forbidden' })
+
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i14-1', text: 'C="docs sub/link-to-priv/secret.txt"' }), 'ok')
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'cat $C' }), { code: 'forbidden' })
+
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i14-1', text: 'F="docs -exec cat sym-to-priv/secret.txt ;"' }), 'ok')
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i14-1', text: 'find $F' }), { code: 'forbidden' })
+
+  await runTool('terminal_close', { sessionId: 'term-i14-1' })
+
+  // 3. Defense-in-depth ownerInText(..., { strictShell: false }) MUST detect all IFS, local, and OLDPWD vectors
+  for (const nonStrictCmd of [
+    'A="docs sym-to-priv/secret.txt"; cat $A',
+    'A="docs sym-to-priv"; cat $A/secret.txt',
+    'A="docs sub/link-to-priv/secret.txt"; cat $A',
+    'A="docs\tsym-to-priv/secret.txt"; cat $A',
+    'A="docs sym-to-priv/secret.txt"; for f in $A; do cat $f; done',
+    'local A=docs; cd $A; cat .dsh/mcp.json',
+    'declare -p A=docs; cd $A; cat .dsh/mcp.json',
+    'cd $OLDPWD; cat .dsh/mcp.json',
+    `cd $OLDPWD; cat .dsh/omnimux/bots/memory/bots/${privBot.botId}/MEMORY.md`,
+  ]) {
+    const hit = await runtime.privacy.ownerInText(nonStrictCmd, {
+      self: mainBot.botId,
+      base: teamDir,
+      dialect: 'posix',
+      strictShell: false,
+    })
+    assert.ok(hit, `defense-in-depth ownerInText(strictShell: false) must detect: ${nonStrictCmd}`)
+  }
+
+  // 4. Benign commands MUST continue to pass with 0 false positives
+  for (const okCmd of [
+    'SAFE_DOCS=~/docs; echo $SAFE_DOCS',
+    'A=docs; cd $A && cat notes.txt',
+    'A=docs; cat ${A}/notes.txt',
+    'A=foo; A=docs; cat $A/notes.txt',
+    'cd sub && cd - && cat docs/notes.txt',
+    'find docs -name "*.js"',
+    'A=docs; find $A -type f',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+  }
+
+  // echo "${HOME}" also passes when dshHome is separate from HOME (standard harness)
+  if (origHome === undefined) delete process.env.HOME
+  else process.env.HOME = origHome
+  const hStd = makeRuntimeHarness(t)
+  const rtStd = await createBotRuntime(hStd.ctx)
+  t.after(() => rtStd.close())
+  const stdMain = await rtStd.run({ action: 'createBot', requestId: 'req-i14-std-main', name: 'StdChief', workspaceId: 'ws-team' })
+  const stdPrivDir = join(hStd.root, 'priv-std')
+  mkdirSync(stdPrivDir, { recursive: true })
+  await rtStd.run({ action: 'createBot', requestId: 'req-i14-std-priv', name: 'StdVault', workDir: stdPrivDir, private: true })
+  const stdAgent = hStd.agents.get(stdMain.sessionId)
+  assert.equal(
+    await hStd.runToolsWaterfall('tools/execute', {
+      agent: stdAgent,
+      name: 'bash',
+      callId: 'c-i14-std-home',
+      arguments: { command: 'echo "${HOME}"' },
+    }, async () => 'ok'),
+    'ok',
+    'bash must allow: echo "${HOME}"',
+  )
+})
