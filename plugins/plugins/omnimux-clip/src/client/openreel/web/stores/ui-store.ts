@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { subscribeWithSelector, persist } from "zustand/middleware";
+import { sharedPlaybackGate } from "../../core/playback/playback-gate";
 import type { PreviewQuality } from "../components/editor/preview/preview-resolution";
 import { MOTION_CREATOR_ENABLED } from "../config/features";
 import { useEditPointStore } from "./edit-point-store";
@@ -284,7 +285,10 @@ export const useUIStore = create<UIState>()(
           phase: "",
         },
 
-        setExportState: (state) => set({ exportState: state }),
+        setExportState: (state) => {
+          sharedPlaybackGate.setReason("export", Boolean(state?.isExporting));
+          set({ exportState: state });
+        },
         exportSequenceId: null,
         setExportSequenceId: (id) => set({ exportSequenceId: id }),
 

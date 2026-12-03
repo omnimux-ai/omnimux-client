@@ -1,5 +1,5 @@
 import { useStore } from "zustand";
-import { FFmpegFallback, MediaImportService, getDeviceProfile, getMediaEngine, nativeMediaAvailable, proxyViaNative } from "@openreel/core";
+import { FFmpegFallback, MediaImportService, getDeviceProfile, getMediaEngine, nativeMediaAvailable, proxyViaNative, sharedPlaybackGate } from "@openreel/core";
 import { PreviewProxyCache, computeProxyCacheBytes, computeProxyConcurrency, type PreviewProxyState } from "../services/preview-proxy-cache";
 import { loadMediaRecord } from "../services/media-storage";
 import { useProjectStore } from "./project-store";
@@ -26,7 +26,7 @@ export const previewProxyCache = new PreviewProxyCache({
     return { width: metadata.width, height: metadata.height, duration: metadata.duration, frameRate: metadata.frameRate, codec: metadata.codec };
   },
   getConcurrency: () => computeProxyConcurrency(logicalCores(), isDesktop()),
-  isPaused: () => isDesktop() && isBusy(),
+  isPaused: () => (isDesktop() && isBusy()) || sharedPlaybackGate.isGated(),
   async getMaxBytes() {
     if (!isDesktop()) return computeProxyCacheBytes(null, false);
     try {
@@ -63,11 +63,14 @@ const sync = () => {
 };
 sync();
 const unsubscribeBusy = (() => {
-  if (!isDesktop()) return () => {};
-  const resumeIfIdle = () => { if (!isBusy()) previewProxyCache.resume(); };
+  const resumeIfIdle = () => { if (!isBusy() && !sharedPlaybackGate.isGated()) previewProxyCache.resume(); };
+  const offGate = sharedPlaybackGate.subscribe((state) => {
+    if (!state.gated && !isBusy()) previewProxyCache.resume();
+  });
+  if (!isDesktop()) return offGate;
   const offPlayback = useTimelineStore.subscribe((state, previous) => { if (state.playbackState !== previous.playbackState) resumeIfIdle(); });
   const offExport = useUIStore.subscribe((state, previous) => { if (state.exportState.isExporting !== previous.exportState.isExporting) resumeIfIdle(); });
-  return () => { offPlayback(); offExport(); };
+  return () => { offGate(); offPlayback(); offExport(); };
 })();
 const unsubscribe = useProjectStore.subscribe((state, previous) => {
   if (state.project !== previous.project || state.hasOpenProject !== previous.hasOpenProject) sync();
