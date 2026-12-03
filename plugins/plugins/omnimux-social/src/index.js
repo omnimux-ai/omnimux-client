@@ -124,6 +124,8 @@ export function apply(ctx, config = {}) {
     paths,
     configStore,
     ipcClient,
+    ensureSidecarRunning: () => sidecar.ensureRunning(),
+    onSidecarOffline: (msg) => sidecar.markOffline(msg),
     fetchImpl: config.fetchImpl,
     kdfOpts: config.kdfOpts,
     logger: ctx.logger,

@@ -28,6 +28,7 @@ export function createSidecarSupervisor(opts) {
   const shutdownTimeoutMs = opts.shutdownTimeoutMs ?? 2_500
 
   let child = null
+  let adopted = false
   let state = 'stopped'
   let userStopped = false
   let pid = null
@@ -67,6 +68,7 @@ export function createSidecarSupervisor(opts) {
     return {
       state,
       running: state === 'running',
+      adopted,
       userStopped,
       pid,
       binaryPath,
@@ -83,6 +85,27 @@ export function createSidecarSupervisor(opts) {
 
   function notifyChange() {
     opts.onStateChange?.(getStatus())
+  }
+
+  function markOffline(reason = 'fury-agent sidecar is not running') {
+    if (state !== 'running') return false
+    const staleProc = child && child.exitCode == null && !child.killed && !adopted ? child : null
+    child = null
+    pid = null
+    adopted = false
+    state = 'stopped'
+    lastError = reason
+    if (staleProc) {
+      try {
+        staleProc.kill('SIGTERM')
+      } catch (killErr) {
+        opts.logger?.warn?.('omnimux-social: failed killing unresponsive sidecar during markOffline', {
+          error: killErr instanceof Error ? killErr.message : String(killErr),
+        })
+      }
+    }
+    notifyChange()
+    return true
   }
 
   async function removeStaleSocket() {
@@ -163,9 +186,20 @@ export function createSidecarSupervisor(opts) {
     return enqueue(async () => {
       userStopped = false
       const aliveChild = child && child.exitCode == null && !child.killed
-      if (state === 'running' && aliveChild) {
+      if (state === 'running' && aliveChild && !adopted) {
         const alive = await opts.ipcClient.ping(1000)
         if (alive.ok) return getStatus()
+        const staleProc = child
+        child = null
+        pid = null
+        adopted = false
+        try {
+          staleProc.kill('SIGTERM')
+        } catch (killErr) {
+          opts.logger?.warn?.('omnimux-social: failed killing unresponsive sidecar', {
+            error: killErr instanceof Error ? killErr.message : String(killErr),
+          })
+        }
       }
 
       await ensurePrivateSocketDir(opts.paths.socketPath, { platform, uid: opts.uid, lstatImpl: opts.lstatImpl })
@@ -187,6 +221,7 @@ export function createSidecarSupervisor(opts) {
             legacyAgentCandidates: opts.legacyAgentCandidates,
             uid: opts.uid,
           })
+          adopted = true
           binaryPath = resolved.path
           state = 'running'
           userStopped = false
@@ -197,6 +232,7 @@ export function createSidecarSupervisor(opts) {
         }
       }
 
+      adopted = false
       const config = await opts.configStore.load()
       const resolved = await resolveAgentBinary({
         paths: opts.paths,
@@ -207,6 +243,8 @@ export function createSidecarSupervisor(opts) {
         uid: opts.uid,
       })
       if (!resolved.installed || !resolved.path) {
+        child = null
+        pid = null
         state = 'stopped'
         lastError = '未找到可执行的 fury-agent，请先在「运行环境」安装或指定路径'
         notifyChange()
@@ -261,6 +299,7 @@ export function createSidecarSupervisor(opts) {
         if (child === proc) {
           child = null
           pid = null
+          adopted = false
           if (state !== 'stopping') {
             state = code === 0 ? 'stopped' : 'error'
             if (code !== 0) {
@@ -398,10 +437,19 @@ export function createSidecarSupervisor(opts) {
       })
       child = null
       pid = null
+      adopted = false
       state = 'stopped'
       notifyChange()
       return getStatus()
     })
+  }
+
+  function ensureRunning() {
+    const aliveChild = child && child.exitCode == null && !child.killed
+    if (state === 'running' && aliveChild && !adopted) {
+      return Promise.resolve(getStatus())
+    }
+    return start()
   }
 
   async function restart() {
@@ -415,6 +463,8 @@ export function createSidecarSupervisor(opts) {
 
   return {
     getStatus,
+    ensureRunning,
+    markOffline,
     start,
     stop,
     restart,

@@ -431,6 +431,8 @@ export function createLoginFlowManager({
 
   async function runPollLoop(session, { accountId, proxyId, group, notes, handleHint, caller, timeoutMs, intervalMs, cdpSession, abortSignal }) {
     const deadline = Date.now() + timeoutMs
+    let hadLiveBrowser = Boolean(cdpSession)
+    let consecutiveDisconnects = 0
     try {
       while (!abortSignal.aborted) {
         if (Date.now() > deadline) {
@@ -449,6 +451,7 @@ export function createLoginFlowManager({
             urlHint: PLATFORM_LOGIN_SPECS[session.platform]?.hosts?.[0] || '',
           }).catch(() => null)
         }
+        if (cdpSession) hadLiveBrowser = true
 
         const probe = await inspectOnce({
           platform: session.platform,
@@ -460,6 +463,39 @@ export function createLoginFlowManager({
           cdpSession = null
         }
         const identity = probe.identity
+        if (identity.url || identity.loggedIn || identity.blocked) {
+          hadLiveBrowser = true
+        }
+        if (cdpSession || identity.loggedIn || identity.blocked || identity.url) {
+          consecutiveDisconnects = 0
+        } else if (hadLiveBrowser) {
+          consecutiveDisconnects += 1
+          if (consecutiveDisconnects >= 3) {
+            const runtime = typeof driver.getRuntimeStatus === 'function'
+              ? await driver.getRuntimeStatus().catch(() => null)
+              : null
+            if (runtime && runtime.sidecar?.running === false) {
+              session.status = 'cancelled'
+              session.reason = '浏览内核已离线，登录会话已结束'
+              session.updatedAt = now()
+              session.finishedAt = now()
+              break
+            }
+            const listRes = typeof driver.listProfiles === 'function'
+              ? await driver.listProfiles().catch(() => null)
+              : null
+            const prof = Array.isArray(listRes?.profiles)
+              ? listRes.profiles.find((p) => p && p.id === session.profileId)
+              : null
+            if (prof && prof.running !== true && prof.status !== 'running') {
+              session.status = 'cancelled'
+              session.reason = '登录浏览窗已关闭，登录会话已结束'
+              session.updatedAt = now()
+              session.finishedAt = now()
+              break
+            }
+          }
+        }
         if (identity.blocked) {
           session.status = 'blocked'
           session.reason = identity.blockedReason
