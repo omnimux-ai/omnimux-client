@@ -266,7 +266,6 @@ test('ensureComposerCompactChrome injects the style id and the CSS fragments', (
   assert.equal(style.id, COMPOSER_COMPACT_STYLE_ID)
   assert.match(style.textContent, /justify-content:flex-end/)
   assert.match(style.textContent, /min-width:360px/)
-  assert.match(style.textContent, /@media \(max-width: 412px\)\{[\s\S]*min-width:0!important/)
   assert.match(style.textContent, /\[class\*="centerCol"\]:has\(\[data-panel-id="omnimux-bots:room"\]\)\{\s*min-width:0!important/)
   assert.match(style.textContent, /data-omnimux-composer-density='short'/)
   assert.match(style.textContent, /data-omnimux-composer-density='icon'/)

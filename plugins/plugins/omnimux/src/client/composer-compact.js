@@ -31,13 +31,7 @@ export const COMPOSER_COMPACT_CSS = `
 html:not([data-omnimux-conversation-collapsed]) [class*="centerCol"]{
   min-width:${COMPOSER_COMPACT_CONVERSATION_MIN_PX}px!important;
 }
-/* Narrow viewports (390px minus 52px nav rail = 338px < 360px) and the group
-   chat stage must shrink to the grid track rather than clipping off-screen. */
-@media (max-width: 412px){
-  html:not([data-omnimux-conversation-collapsed]) [class*="centerCol"]{
-    min-width:0!important;
-  }
-}
+/* Group chat main panel adapts below 360px on 390px viewports (390 - 52 nav rail = 338px). */
 html:not([data-omnimux-conversation-collapsed]) [class*="centerCol"]:has([data-panel-id="omnimux-bots:room"]){
   min-width:0!important;
 }
