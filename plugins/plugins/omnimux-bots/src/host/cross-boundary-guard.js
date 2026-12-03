@@ -137,9 +137,24 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
 
       const cdAction = extractCdActionFromSegment(seg, dialect)
       if (cdAction) {
+        const isUnquotedHomeFallbackBranch = (branch) => (
+          dialect === 'posix'
+          && cdAction.kind === 'cd'
+          && (branch === '' || /^\s+$/.test(branch))
+          && (cdAction.targetTok?.hasUnquotedDollar || !cdAction.targetTok?.hasQuotesOrEscapes)
+        )
+        const cdBranchList = cdAction.targetTok
+          ? [...new Set([...cdAction.branches, ...(cdAction.targetTok.braceBranches ?? [])])]
+          : []
+        const hasHomeFallbackBranch = cdBranchList.some(isUnquotedHomeFallbackBranch)
         const rawForms = cdAction.isDash
           ? prevVirtualRels
-          : [...cdAction.branches, cdAction.targetTok?.dequoted, cdAction.targetTok?.rawPreserved]
+          : [
+            ...cdAction.branches,
+            cdAction.targetTok?.dequoted,
+            cdAction.targetTok?.rawPreserved,
+            ...(hasHomeFallbackBranch ? [home] : []),
+          ]
         for (const form of [...new Set(rawForms)]) {
           if (!form || form === '-') continue
           const allowCdTilde = !cdAction.isDash && cdAction.kind !== 'popd' && isFormUnquotedTilde(cdAction.targetTok, form)
@@ -160,12 +175,15 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
             virtualRels = nextUnion
           } else if (cdAction.kind !== 'popd' && !cdAction.isStackOp && !cdAction.isSwap) {
             const nextRels = []
-            for (const cdRaw of cdAction.branches) {
-              if (!cdRaw || cdRaw === '-') continue
-              const allowCdTilde = isFormUnquotedTilde(cdAction.targetTok, cdRaw)
-              const expandedCds = allowCdTilde
-                ? expandShellTilde(cdRaw, { allowTilde: true, home, curDirs: virtualRels, prevDirs: prevVirtualRels })
-                : [cdRaw.startsWith('~') ? `./${cdRaw}` : cdRaw]
+            for (const cdRaw of cdBranchList) {
+              const isHomeFallback = isUnquotedHomeFallbackBranch(cdRaw)
+              if ((!cdRaw && !isHomeFallback) || cdRaw === '-') continue
+              const allowCdTilde = !isHomeFallback && isFormUnquotedTilde(cdAction.targetTok, cdRaw)
+              const expandedCds = isHomeFallback
+                ? [home]
+                : (allowCdTilde
+                  ? expandShellTilde(cdRaw, { allowTilde: true, home, curDirs: virtualRels, prevDirs: prevVirtualRels })
+                  : [cdRaw.startsWith('~') ? `./${cdRaw}` : cdRaw])
               for (const expCd of expandedCds) {
                 if (isAnchored(expCd)) {
                   nextRels.push(expCd)
@@ -1899,6 +1917,8 @@ export function createCrossBoundaryGuard(ctx, {
                       if (v) {
                         dynCdBranches.push(v)
                         if (bAllowTilde && v.startsWith('~')) dynCdUnquotedTilde.add(v)
+                      } else if (v === '') {
+                        dynCdBranches.push('')
                       }
                     }
                   }
@@ -1909,21 +1929,36 @@ export function createCrossBoundaryGuard(ctx, {
                   ? process.env.CDPATH.split(':')
                   : []
                 let usedOldPwdTilde = false
-                for (const branch of [...new Set([...cdAction.branches, ...dynCdBranches])]) {
-                  if (!branch) continue
-                  const allowBranchTilde = isFormUnquotedTilde(cdAction.targetTok, branch) || dynCdUnquotedTilde.has(branch)
+                const isUnquotedHomeFallbackBranch = (branch) => (
+                  dialect === 'posix'
+                  && cdAction.kind === 'cd'
+                  && (branch === '' || /^\s+$/.test(branch))
+                  && (cdAction.targetTok?.hasUnquotedDollar || !cdAction.targetTok?.hasQuotesOrEscapes)
+                )
+                const cdBranchCandidates = [
+                  ...cdAction.branches,
+                  ...(cdAction.targetTok?.braceBranches ?? []),
+                  ...dynCdBranches,
+                ]
+                for (const branch of [...new Set(cdBranchCandidates)]) {
+                  const isHomeFallback = isUnquotedHomeFallbackBranch(branch)
+                  if (!branch && !isHomeFallback) continue
+                  const allowBranchTilde = !isHomeFallback && (isFormUnquotedTilde(cdAction.targetTok, branch) || dynCdUnquotedTilde.has(branch))
                   if (allowBranchTilde && /^~-(?:$|[\\/])/.test(branch)) {
                     usedOldPwdTilde = true
                   }
-                  const expandedDests = expandShellTilde(branch, {
-                    allowTilde: allowBranchTilde,
-                    home: homeVal,
-                    curDirs: curCwds,
-                    prevDirs: prevCwds,
-                    dirStack: meta.dirStack,
-                  })
+                  const expandedDests = isHomeFallback
+                    ? [homeVal]
+                    : expandShellTilde(branch, {
+                      allowTilde: allowBranchTilde,
+                      home: homeVal,
+                      curDirs: curCwds,
+                      prevDirs: prevCwds,
+                      dirStack: meta.dirStack,
+                    })
                   for (const expandedDest of expandedDests) {
-                    const isBareRel = dialect === 'posix'
+                    const isBareRel = !isHomeFallback
+                      && dialect === 'posix'
                       && !isAbsolute(expandedDest)
                       && !expandedDest.startsWith('./')
                       && !expandedDest.startsWith('../')

@@ -1865,8 +1865,20 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
         let endOfFlags = false
         for (const argTok of argTokens) {
           const val = argTok.dequoted
-          if (val === '') {
-            return `Empty operand in "${baseName}" is blocked near protected scope.`
+          const argBranches = [...new Set([val, ...(argTok.braceBranches ?? [])])]
+          if (argBranches.some(b => typeof b === 'string' && /^\s*$/.test(b))) {
+            return `Empty or whitespace-only operand in "${baseName}" is blocked near protected scope.`
+          }
+          if (
+            dialect === 'posix'
+            && argTok.hasUnquotedDollar
+            && argTok.expandableDollars?.size > 0
+            && argBranches.some(b => typeof b === 'string' && /\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[^}]*\})/.test(b))
+          ) {
+            return `Unresolved shell parameter in "${baseName}" is blocked near protected scope.`
+          }
+          if (!endOfFlags && (argTok.hasNonSystemDollar || argBranches.length > 1) && argBranches.some(b => typeof b === 'string' && b.startsWith('-'))) {
+            return `Dynamic flag "${val}" in "${baseName}" is blocked near protected scope.`
           }
           if (!endOfFlags && val === '--') {
             endOfFlags = true
@@ -2405,6 +2417,20 @@ export function applySegmentAssignmentsToVars(seg, {
   let seenCommand = false
   let seenAssignPrefix = false
   let skipNextFuncName = false
+  const isUncertainAssignSeg = Boolean(
+    seg.precededByCondOp
+    || seg.precededByPipe
+    || seg.followedByPipe
+    || seg.followedByBackground
+    || (seg.subshellDepth ?? 0) > 0
+    || (seg.controlDepth ?? 0) > 0,
+  )
+  const segHasTrailingCommand = (startIdx) => {
+    for (let k = startIdx + 1; k < tokens.length; k += 1) {
+      if (!SHELL_ASSIGN_RE.test(tokens[k]?.dequoted ?? '')) return true
+    }
+    return false
+  }
   for (let idx = 0; idx < tokens.length; idx += 1) {
     const tok = tokens[idx]
     if (tok?.expandableDollars?.size > 0) {
@@ -2465,11 +2491,16 @@ export function applySegmentAssignmentsToVars(seg, {
         tok?.dequoted,
       ].filter(Boolean))]
       let matchedAssign = false
+      const prefixOnly = !seenAssignPrefix && segHasTrailingCommand(idx)
       for (const cand of cands) {
         const am = SHELL_ASSIGN_RE.exec(cand)
         if (!am) continue
         matchedAssign = true
         const [, varName, rhs] = am
+        const wasSetBefore = vars.has(varName)
+        if ((isUncertainAssignSeg || prefixOnly) && !wasSetBefore) {
+          emitVar(varName, '')
+        }
         for (const resolvedVal of expandAssignRhsWithTilde(tok, rhs)) {
           emitVar(varName, resolvedVal)
         }
@@ -2508,12 +2539,12 @@ export function applySegmentAssignmentsToVars(seg, {
           if (!b.includes('$')) continue
           const expRes = expandParamString(b, { vars, addVar: emitVar, dialect, updateVars: false })
           for (const v of expRes.variants) {
-            if (v) loopVals.add(v)
+            if (v !== undefined && v !== null) loopVals.add(v)
           }
         }
       }
       for (const val of loopVals) {
-        if (!val) continue
+        if (val === undefined || val === null) continue
         if (isFormUnquotedTilde(wordTok, val)) {
           for (const exp of expandShellTilde(val, { allowTilde: true, home, curDirs, prevDirs, dirStack })) {
             emitVar(loopVar, exp)
@@ -3226,6 +3257,20 @@ export function parseShellSegments(text, {
     let seenAssignPrefix = false
     let skipNextFuncName = false
     let definesFunc = seg.definesFunction
+    const isUncertainAssignSeg = Boolean(
+      seg.precededByCondOp
+      || seg.precededByPipe
+      || seg.followedByPipe
+      || seg.followedByBackground
+      || (seg.subshellDepth ?? 0) > 0
+      || controlDepth > 0,
+    )
+    const segHasTrailingCommand = (startIdx) => {
+      for (let k = startIdx + 1; k < seg.tokens.length; k += 1) {
+        if (!SHELL_ASSIGN_RE.test(seg.tokens[k]?.dequoted ?? '')) return true
+      }
+      return false
+    }
     for (let idx = 0; idx < seg.tokens.length; idx += 1) {
       const tok = seg.tokens[idx]
       const expandedTok = expandToken(tok, { updateVars: true })
@@ -3302,12 +3347,16 @@ export function parseShellSegments(text, {
         const assignMatch = SHELL_ASSIGN_RE.exec(expandedTok.dequoted)
         if (assignMatch) {
           const assignCands = [expandedTok.dequoted, ...(expandedTok.braceBranches ?? [])]
+          const prefixOnly = !seenAssignPrefix && segHasTrailingCommand(idx)
           for (const cand of assignCands) {
             const am = SHELL_ASSIGN_RE.exec(cand)
             if (!am) continue
             const [, varName, rhs] = am
             if (isDangerousEnvVar(varName)) {
               flagUnresolvable(`Dangerous shell environment assignment "${varName}" is blocked near protected scope.`)
+            }
+            if ((isUncertainAssignSeg || prefixOnly) && !vars.has(varName)) {
+              addVar(varName, '')
             }
             addVar(varName, rhs)
           }
@@ -3320,6 +3369,9 @@ export function parseShellSegments(text, {
         if (am) {
           if (isDangerousEnvVar(am[1])) {
             flagUnresolvable(`Dangerous shell environment assignment "${am[1]}" is blocked near protected scope.`)
+          }
+          if (isUncertainAssignSeg && !vars.has(am[1])) {
+            addVar(am[1], '')
           }
           addVar(am[1], am[2])
         }
@@ -3494,7 +3546,9 @@ export function extractCdActionFromSegment(segOrTokens, dialect = 'posix') {
         hasExtraArgs = true
       } else {
         targetTok = tok
-        hasInvalidFlag = true
+        if (!(dialect === 'posix' && kind === 'cd' && tok.hasUnquotedDollar)) {
+          hasInvalidFlag = true
+        }
       }
       continue
     }
@@ -4183,7 +4237,7 @@ export function createPrivacyService(ctx, {
       return copy
     }
     const addDynVar = (name, val) => {
-      if (!SHELL_VAR_NAME_RE.test(name) || !val) return
+      if (!SHELL_VAR_NAME_RE.test(name) || val === undefined || val === null) return
       let set = dynVars.get(name)
       if (!set) {
         if (dynVars.size >= 64) return
@@ -4302,11 +4356,26 @@ export function createPrivacyService(ctx, {
         const cdBranches = cdAction.targetTok
           ? [...new Set([...cdAction.branches, ...dynCdRes.forms])]
           : []
+        const isUnquotedHomeFallbackBranch = (branch) => (
+          dialect === 'posix'
+          && cdAction.kind === 'cd'
+          && (branch === '' || /^\s+$/.test(branch))
+          && (cdAction.targetTok?.hasUnquotedDollar || !cdAction.targetTok?.hasQuotesOrEscapes)
+        )
+        const cdBranchCandidates = cdAction.targetTok
+          ? [...new Set([...cdBranches, ...(cdAction.targetTok.braceBranches ?? [])])]
+          : []
+        const hasHomeFallbackBranch = cdBranchCandidates.some(isUnquotedHomeFallbackBranch)
         const rawTargets = cdAction.isDash
           ? (prevBases.length > 0 ? prevBases : curBases)
           : (cdAction.kind === 'popd'
             ? (dirStack.at(-1) ?? [])
-            : [...cdBranches, cdAction.targetTok?.dequoted, cdAction.targetTok?.rawPreserved].filter(Boolean))
+            : [
+              ...cdBranches,
+              cdAction.targetTok?.dequoted,
+              cdAction.targetTok?.rawPreserved,
+              ...(hasHomeFallbackBranch ? [homeVal] : []),
+            ].filter(Boolean))
         for (const rawT of [...new Set(rawTargets)]) {
           const allowCdTilde = !cdAction.isDash && cdAction.kind !== 'popd' && (
             isFormUnquotedTilde(cdAction.targetTok, rawT) || dynCdRes.unquotedTildeForms.has(rawT)
@@ -4397,19 +4466,25 @@ export function createPrivacyService(ctx, {
             const cdPathEntries = dialect === 'posix' && typeof process.env.CDPATH === 'string' && process.env.CDPATH !== ''
               ? process.env.CDPATH.split(':')
               : []
-            for (const branch of [...new Set(cdBranches)]) {
-              if (!branch) continue
-              const allowBranchTilde = isFormUnquotedTilde(cdAction.targetTok, branch)
+            for (const branch of cdBranchCandidates) {
+              const isHomeFallback = isUnquotedHomeFallbackBranch(branch)
+              if (!branch && !isHomeFallback) continue
+              const allowBranchTilde = !isHomeFallback && (
+                isFormUnquotedTilde(cdAction.targetTok, branch)
                 || dynCdRes.unquotedTildeForms.has(branch)
-              const expandedBranchTargets = expandShellTilde(branch, {
-                allowTilde: allowBranchTilde,
-                home: homeVal,
-                curDirs: curBases,
-                prevDirs: prevBases,
-                dirStack,
-              })
+              )
+              const expandedBranchTargets = isHomeFallback
+                ? [homeVal]
+                : expandShellTilde(branch, {
+                  allowTilde: allowBranchTilde,
+                  home: homeVal,
+                  curDirs: curBases,
+                  prevDirs: prevBases,
+                  dirStack,
+                })
               for (const expandedTarget of expandedBranchTargets) {
-                const isBareRel = dialect === 'posix'
+                const isBareRel = !isHomeFallback
+                  && dialect === 'posix'
                   && !isAbsolute(expandedTarget)
                   && !expandedTarget.startsWith('./')
                   && !expandedTarget.startsWith('../')

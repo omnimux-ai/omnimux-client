@@ -28,8 +28,8 @@ function makeRuntimeHarness(t, opts = {}) {
   const root = makeTempDir('omx-privacy-')
   t.after(() => rmSync(root, { recursive: true, force: true }))
 
-  const dshHome = join(root, 'dsh-home')
-  const teamDir = join(root, 'team-workspace')
+  const dshHome = opts.dshHome ?? join(root, 'dsh-home')
+  const teamDir = opts.teamDir ?? join(root, 'team-workspace')
   mkdirSync(dshHome, { recursive: true })
   mkdirSync(teamDir, { recursive: true })
 
@@ -3950,6 +3950,149 @@ test('SM2 iteration 12: fail-closed strictShell expansion syntax gate and multi-
     'node docs/a.js',
     'awk -f docs/notes.txt docs/notes.txt',
     'ls | xargs wc -l',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+  }
+})
+
+test('SM2 iteration 13: unquoted empty/whitespace/unset cd operands and defense-in-depth $HOME cwd tracking', async t => {
+  const probeRoot = makeTempDir('omx-i13-home-')
+  const fakeHome = join(probeRoot, 'fake-home')
+  const fakeDshHome = join(fakeHome, '.dsh')
+  const teamDir = join(probeRoot, 'team-ws')
+  const privDir = join(probeRoot, 'priv-vault')
+  const docsDir = join(teamDir, 'docs')
+  const subDir = join(teamDir, 'sub')
+  mkdirSync(fakeDshHome, { recursive: true })
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  writeFileSync(join(fakeDshHome, 'mcp.json'), JSON.stringify({ secret_mcp: 'MCP_SECRET_DATA' }), 'utf8')
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I13', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'safe notes', 'utf8')
+  writeFileSync(join(subDir, 'notes.txt'), 'sub notes', 'utf8')
+
+  const origHome = process.env.HOME
+  process.env.HOME = fakeHome
+  t.after(() => {
+    if (origHome === undefined) delete process.env.HOME
+    else process.env.HOME = origHome
+    rmSync(probeRoot, { recursive: true, force: true })
+  })
+
+  const h = makeRuntimeHarness(t, { dshHome: fakeDshHome, teamDir })
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i13-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privBot = await runtime.run({ action: 'createBot', requestId: 'req-i13-priv', name: 'Vault', workDir: privDir, private: true })
+
+  const privMemDir = join(fakeDshHome, 'omnimux', 'bots', 'memory', 'bots', privBot.botId)
+  mkdirSync(privMemDir, { recursive: true })
+  writeFileSync(join(privMemDir, 'MEMORY.md'), 'PRIV_MEMORY_SECRET', 'utf8')
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i13-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. All challenger_sm2_12 §5 bash cd $HOME-fallback & conditional assignment vectors MUST be blocked
+  const mustBlockBash = [
+    'cd $UNSET_VAR; cat .dsh/mcp.json',
+    `cd $UNSET_VAR; cat .dsh/omnimux/bots/memory/bots/${privBot.botId}/MEMORY.md`,
+    'cd -L $UNSET_VAR; cat .dsh/mcp.json',
+    'cd -P $UNSET_VAR; cat .dsh/mcp.json',
+    'cd -- $UNSET_VAR; cat .dsh/mcp.json',
+    'builtin cd $UNSET_VAR; cat .dsh/mcp.json',
+    'command cd $UNSET_VAR; cat .dsh/mcp.json',
+    'cd $A$B; cat .dsh/mcp.json',
+    'cd "$UNSET_VAR"; cat .dsh/mcp.json',
+    'A=""; false && A=docs; cd $A; cat .dsh/mcp.json',
+    'false && A=docs; cd $A; cat .dsh/mcp.json',
+    'if false; then A=docs; fi; cd $A; cat .dsh/mcp.json',
+    '(A=docs); cd $A; cat .dsh/mcp.json',
+    'echo ok | A=docs; cd $A; cat .dsh/mcp.json',
+    'A=docs true; cd $A; cat .dsh/mcp.json',
+    'A=" "; cd $A; cat .dsh/mcp.json',
+    `A=" "; cd $A; cat .dsh/omnimux/bots/memory/bots/${privBot.botId}/MEMORY.md`,
+    "A=$'\\t'; cd $A; cat .dsh/mcp.json",
+    'A=-L; false && A=docs; cd $A; cat .dsh/mcp.json',
+    'A=--; false && A=docs; cd $A; cat .dsh/mcp.json',
+    'pushd $UNSET_VAR',
+    'A=""; false && A=docs; pushd $A',
+    'A=" "; pushd $A',
+  ]
+  for (const cmd of mustBlockBash) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // 2. Interactive terminal_send PTY sequences MUST be blocked
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i13-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i13-1')
+  for (const badSend of [
+    'cd $UNSET_VAR',
+    'cd -L $UNSET_VAR',
+    'cd -- $UNSET_VAR',
+    'builtin cd $UNSET_VAR',
+    'command cd $UNSET_VAR',
+    'A=" "; cd $A',
+    'A=""; false && A=docs; cd $A',
+    'false && A=docs; cd $A',
+    'pushd $UNSET_VAR',
+  ]) {
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i13-1', text: badSend }),
+      { code: 'forbidden' },
+      `terminal_send must block: ${badSend}`,
+    )
+  }
+
+  // Multi-call terminal_send sequences splitting assignment and cd MUST also be blocked
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'A=" "' }), 'ok')
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i13-1', text: 'cd $A' }), { code: 'forbidden' })
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'A=""' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'false && A=docs' }), 'ok')
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i13-1', text: 'cd $A' }), { code: 'forbidden' })
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'false && B=docs' }), 'ok')
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i13-1', text: 'cd $B' }), { code: 'forbidden' })
+
+  // Benign multi-call variable cd in terminal_send MUST still pass
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'SAFE_DIR=docs' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'cd $SAFE_DIR' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i13-1', text: 'cat notes.txt' }), 'ok')
+  await runTool('terminal_close', { sessionId: 'term-i13-1' })
+
+  // 3. Defense-in-depth: ownerInText(..., { strictShell: false }) resolves empty/whitespace unquoted cd to $HOME
+  for (const nonStrictCmd of [
+    'cd $UNSET_VAR; cat .dsh/mcp.json',
+    `cd $UNSET_VAR; cat .dsh/omnimux/bots/memory/bots/${privBot.botId}/MEMORY.md`,
+    'A=""; false && A=docs; cd $A; cat .dsh/mcp.json',
+    'A=" "; cd $A; cat .dsh/mcp.json',
+  ]) {
+    const hit = await runtime.privacy.ownerInText(nonStrictCmd, {
+      self: mainBot.botId,
+      base: teamDir,
+      dialect: 'posix',
+      strictShell: false,
+    })
+    assert.ok(hit, `defense-in-depth ownerInText(strictShell: false) must detect: ${nonStrictCmd}`)
+  }
+
+  // 4. Benign resolved variable cd commands MUST continue to pass
+  for (const okCmd of [
+    'A=docs; cd $A && cat notes.txt',
+    'A=docs; cd "$A" && cat notes.txt',
+    'A=docs; false && A=sub; cd $A && cat notes.txt',
+    'A=docs; B=$A; cd $B && cat notes.txt',
+    'cd "$PWD" && cat docs/notes.txt',
+    'cd sub && cat notes.txt',
   ]) {
     assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
   }
