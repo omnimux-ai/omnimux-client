@@ -2299,6 +2299,14 @@ test('clip_analyze media_index & search and HTTP /media/index + /projects/:id/se
     (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
   )
   await assert.rejects(
+    () => h.execute('clip_analyze', { mode: 'transcript', projectId: 'p1', workspaceId: 'ws_1' }),
+    (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+  )
+  await assert.rejects(
+    () => h.execute('clip_analyze', { mode: 'beats', projectId: 'p1', workspaceId: 'ws_1' }),
+    (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+  )
+  await assert.rejects(
     () => h.execute('clip_analyze', { mode: 'media_index', libraryAssetId: 'ast_p2', query: 'coffee' }),
     (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
   )
@@ -2348,6 +2356,13 @@ test('clip_analyze media_index & search and HTTP /media/index + /projects/:id/se
   assert.equal(searchHttp.status, 200)
   assert.equal(searchHttp.body.count, 2)
   assert.equal(searchHttp.body.projectId, 'proj-p2-search')
+
+  const fallbackSearchHttp = await h.http('GET', '/projects/proj-p2-search/search?q=&query=ceramic')
+  assert.equal(fallbackSearchHttp.status, 200)
+  assert.ok(fallbackSearchHttp.body.count >= 2)
+
+  const longQueryHttp = await h.http('GET', `/projects/proj-p2-search/search?q=${'a'.repeat(161)}`)
+  assert.equal(longQueryHttp.status, 400)
 
   const badSearchHttp = await h.http('GET', '/projects/proj-p2-search/search')
   assert.equal(badSearchHttp.status, 400)

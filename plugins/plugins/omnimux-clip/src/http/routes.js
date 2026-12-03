@@ -700,9 +700,15 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
       const searchRoute = path.match(/^\/projects\/([^/]+)\/search$/)
       if (searchRoute && method === 'GET') {
         const id = assertProjectId(decodeURIComponent(searchRoute[1]))
-        const query = searchParams.get('q') ?? searchParams.get('query') ?? ''
-        if (!query.trim()) {
+        const qParam = searchParams.get('q')
+        const queryParam = searchParams.get('query')
+        const rawQuery = (qParam && qParam.trim() ? qParam : queryParam) ?? ''
+        const trimmed = rawQuery.trim()
+        if (!trimmed) {
           throw ClipDomainError.invalidJson('q query parameter is required.')
+        }
+        if (trimmed.length > 160) {
+          throw ClipDomainError.invalidJson('q must be at most 160 characters.')
         }
         const limitRaw = searchParams.get('limit')
         let limit
@@ -717,7 +723,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
           status: 200,
           body: await searchProjectMedia({
             project: loaded.project,
-            query,
+            query: trimmed,
             ...(limit !== undefined ? { limit } : {}),
             notesStore,
             indexStore,

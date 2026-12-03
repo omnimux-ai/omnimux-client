@@ -64,7 +64,6 @@ function indexProjectTimeline(project) {
   const byClipId = new Map()
   const byGraphicInstance = new Map()
   const byMediaId = new Map()
-  const tracks = Array.isArray(project?.timeline?.tracks) ? project.timeline.tracks : []
   const register = (id, startTime, duration, graphicInstanceId, mediaId) => {
     if (typeof id !== 'string' || !id) return
     const startSec = Number.isFinite(startTime) ? Math.max(0, startTime) : 0
@@ -82,21 +81,29 @@ function indexProjectTimeline(project) {
       byMediaId.set(mediaId, bucket)
     }
   }
+  const graphicIdOf = (item) => (
+    typeof item?.metadata?.graphicInstanceId === 'string' && item.metadata.graphicInstanceId
+      ? item.metadata.graphicInstanceId
+      : (typeof item?.graphicInstanceId === 'string' ? item.graphicInstanceId : undefined)
+  )
+  const tracks = Array.isArray(project?.timeline?.tracks) ? project.timeline.tracks : []
   for (const track of tracks) {
     for (const clip of Array.isArray(track?.clips) ? track.clips : []) {
-      register(clip?.id, clip?.startTime, clip?.duration, clip?.graphicInstanceId, clip?.mediaId)
+      register(clip?.id, clip?.startTime, clip?.duration, graphicIdOf(clip), clip?.mediaId)
     }
-    for (const textClip of Array.isArray(track?.textClips) ? track.textClips : []) {
-      register(textClip?.id, textClip?.startTime, textClip?.duration, textClip?.graphicInstanceId)
-    }
-    for (const shapeClip of Array.isArray(track?.shapeClips) ? track.shapeClips : []) {
-      register(shapeClip?.id, shapeClip?.startTime, shapeClip?.duration, shapeClip?.graphicInstanceId)
+  }
+  for (const field of ['textClips', 'shapeClips', 'svgClips', 'stickerClips']) {
+    for (const item of Array.isArray(project?.[field]) ? project[field] : []) {
+      register(item?.id, item?.startTime, item?.duration, graphicIdOf(item))
     }
   }
   for (const sub of Array.isArray(project?.timeline?.subtitles) ? project.timeline.subtitles : []) {
-    register(sub?.id, sub?.startTime, sub?.duration)
+    const dur = Number.isFinite(sub?.endTime) && Number.isFinite(sub?.startTime)
+      ? Math.max(0, sub.endTime - sub.startTime)
+      : sub?.duration
+    register(sub?.id, sub?.startTime, dur)
   }
-  for (const inst of Array.isArray(project?.timeline?.graphicInstances) ? project.timeline.graphicInstances : []) {
+  for (const inst of Array.isArray(project?.graphicInstances) ? project.graphicInstances : []) {
     if (typeof inst?.id === 'string' && inst.id) {
       register(inst.id, inst.startTime, inst.duration, inst.id)
     }
@@ -216,13 +223,15 @@ export function extractPresenceFromResult(command, result, project) {
   if (operation === 'clip_edit' && Array.isArray(result?.results)) {
     for (const row of result.results) {
       if (!row || typeof row !== 'object') continue
-      for (const field of ['clipId', 'clipBId', 'instanceId']) {
+      for (const field of ['clipId', 'clipBId', 'rightClipId', 'instanceId']) {
         if (typeof row[field] === 'string' && row[field]) clipIds.push(row[field])
       }
       if (typeof row.instanceId === 'string' && index.byGraphicInstance.has(row.instanceId)) {
         for (const member of index.byGraphicInstance.get(row.instanceId)) clipIds.push(member.id)
       }
-      if (Array.isArray(row.createdClipIds)) clipIds.push(...cleanIdList(row.createdClipIds))
+      for (const listField of ['createdClipIds', 'addedOverlayClipIds', 'memberClipIds', 'updatedClipIds']) {
+        if (Array.isArray(row[listField])) clipIds.push(...cleanIdList(row[listField]))
+      }
       if (Array.isArray(row.syncedClips)) {
         for (const s of row.syncedClips) {
           if (typeof s?.clipId === 'string' && s.clipId) clipIds.push(s.clipId)

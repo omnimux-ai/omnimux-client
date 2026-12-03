@@ -107,4 +107,4 @@ Clip 先通过 Workbench 展开主对话，再用 `attachClipContext({ sessionId
 
 ### 时间轴 Agent 存在感状态生命周期
 
-`live-channel.js` 执行变更或分析类实时命令（`clip_edit`、`clip_view`、`clip_analyze`、`clip_export`，排除只读 `clip_get`）时按 `requestId` 更新 `agentPresenceStore`：命令执行中处于 `working`，成功后进入 `1800ms` 渐隐 `lingering` 并回归 `idle`；异常抛出、租约释放或组件卸载立即清空计时器并回到 `idle`。画面以纯声明式内嵌轮廓与非阻塞范围扫描层展示，不插入 Toast 或 Banner 复读状态。
+`live-channel.js` 执行变更或分析类实时命令（`clip_edit`、`clip_view`、`clip_analyze`、`clip_export`，排除只读 `clip_get` 与 `validateOnly: true` 干跑校验）时按 `requestId` 更新 `agentPresenceStore`：命令执行中处于 `working`，成功后进入 `1800ms` 渐隐 `lingering` 并回归 `idle`；异常抛出、连接断开、租约释放或组件卸载立即清空计时器并回到 `idle`。画面以纯声明式内嵌轮廓与非阻塞范围扫描层展示，不插入 Toast 或 Banner 复读状态。

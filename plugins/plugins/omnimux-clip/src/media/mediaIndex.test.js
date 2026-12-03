@@ -125,9 +125,19 @@ test('indexMediaFile caches by SHA-256, invalidates on force/params/bytes change
     })
     assert.equal(forced.cached, false)
 
-    // Corrupt cache recovery
+    // Corrupt cache recovery & non-object videoQuality/audio array sanitization
     const idxFile = mediaIndexPath(paths, shaV1)
     mkdirSync(join(idxFile, '..'), { recursive: true })
+    writeFileSync(idxFile, JSON.stringify({
+      schemaVersion: 1,
+      sha256: shaV1,
+      mediaKind: 'video',
+      videoQuality: ['bad-array'],
+      audio: ['bad-array'],
+    }))
+    const sanitized = await indexStore.get(shaV1)
+    assert.equal(sanitized?.videoQuality, undefined)
+    assert.equal(sanitized?.audio, undefined)
     writeFileSync(idxFile, '{corrupt json')
     assert.equal(await indexStore.get(shaV1), null)
   } finally {

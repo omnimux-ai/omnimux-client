@@ -71,6 +71,35 @@ export function validateMediaIndexOptions({ sceneThreshold, maxSceneCuts, force 
   }
 }
 
+function sanitizeVideoQuality(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const numOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+  const exposure = ['dark', 'balanced', 'bright'].includes(raw.exposure) ? raw.exposure : 'balanced'
+  const motionLevel = ['static', 'moderate', 'high'].includes(raw.motionLevel) ? raw.motionLevel : 'static'
+  return {
+    sampleFrames: Number.isInteger(raw.sampleFrames) && raw.sampleFrames >= 0 ? raw.sampleFrames : 0,
+    avgBrightness: numOrNull(raw.avgBrightness),
+    avgSaturation: numOrNull(raw.avgSaturation),
+    avgMotion: numOrNull(raw.avgMotion),
+    exposure,
+    motionLevel,
+    blurMetricAvailable: raw.blurMetricAvailable === true,
+    avgBlur: numOrNull(raw.avgBlur),
+  }
+}
+
+function sanitizeAudioSummary(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const numOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+  return {
+    available: raw.available === true,
+    silent: raw.silent === true,
+    integratedLufs: numOrNull(raw.integratedLufs),
+    truePeakDbtp: numOrNull(raw.truePeakDbtp),
+    lraLu: numOrNull(raw.lraLu),
+  }
+}
+
 function sanitizeStoredIndex(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   if (raw.schemaVersion !== INDEX_SCHEMA_VERSION) return null
@@ -86,6 +115,8 @@ function sanitizeStoredIndex(raw) {
     ? raw.sceneCuts.filter((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)
     : []
   const displayName = cleanText(raw.displayName, MAX_DISPLAY_NAME_CHARS)
+  const videoQuality = sanitizeVideoQuality(raw.videoQuality)
+  const audio = sanitizeAudioSummary(raw.audio)
   return {
     schemaVersion: INDEX_SCHEMA_VERSION,
     sha256: raw.sha256,
@@ -101,8 +132,8 @@ function sanitizeStoredIndex(raw) {
     maxSceneCuts,
     sceneCuts,
     sceneCutsTruncated: raw.sceneCutsTruncated === true,
-    ...(raw.videoQuality && typeof raw.videoQuality === 'object' ? { videoQuality: raw.videoQuality } : {}),
-    ...(raw.audio && typeof raw.audio === 'object' ? { audio: raw.audio } : {}),
+    ...(videoQuality ? { videoQuality } : {}),
+    ...(audio ? { audio } : {}),
     indexedAt: Number.isFinite(raw.indexedAt) ? raw.indexedAt : 0,
   }
 }
