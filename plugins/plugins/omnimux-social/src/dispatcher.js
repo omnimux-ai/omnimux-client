@@ -261,6 +261,14 @@ export function createSocialDispatcher(deps) {
     switch (action) {
       case 'status':
         return getOverview()
+      case 'ensure_ready':
+        return typeof driver.ensureReady === 'function'
+          ? driver.ensureReady({
+              autoInstall: Boolean(params.autoInstall),
+              requireCore: params.requireCore !== false,
+              force: Boolean(params.force),
+            })
+          : driver.startSidecar()
       case 'start':
         return driver.startSidecar()
       case 'stop':

@@ -8,7 +8,7 @@ import {
   verifySocketTrust,
 } from '../paths.js'
 import { redactLogLine } from '../redact.js'
-import { resolveAgentBinary, resolveCoreExecutable } from './platform.js'
+import { probeCoreInstallation, resolveAgentBinary } from './platform.js'
 
 const MAX_LOG_LINES = 60
 
@@ -29,6 +29,7 @@ export function createSidecarSupervisor(opts) {
 
   let child = null
   let state = 'stopped'
+  let userStopped = false
   let pid = null
   let binaryPath = null
   let startedAt = null
@@ -66,6 +67,7 @@ export function createSidecarSupervisor(opts) {
     return {
       state,
       running: state === 'running',
+      userStopped,
       pid,
       binaryPath,
       agentPath: binaryPath,
@@ -159,6 +161,7 @@ export function createSidecarSupervisor(opts) {
 
   function start() {
     return enqueue(async () => {
+      userStopped = false
       const aliveChild = child && child.exitCode == null && !child.killed
       if (state === 'running' && aliveChild) {
         const alive = await opts.ipcClient.ping(1000)
@@ -181,10 +184,12 @@ export function createSidecarSupervisor(opts) {
             config,
             platform,
             standaloneCandidates: opts.standaloneCandidates,
+            legacyAgentCandidates: opts.legacyAgentCandidates,
             uid: opts.uid,
           })
           binaryPath = resolved.path
           state = 'running'
+          userStopped = false
           lastError = null
           startedAt = startedAt || new Date().toISOString()
           notifyChange()
@@ -198,6 +203,7 @@ export function createSidecarSupervisor(opts) {
         config,
         platform,
         standaloneCandidates: opts.standaloneCandidates,
+        legacyAgentCandidates: opts.legacyAgentCandidates,
         uid: opts.uid,
       })
       if (!resolved.installed || !resolved.path) {
@@ -217,7 +223,16 @@ export function createSidecarSupervisor(opts) {
       binaryPath = resolved.path
       notifyChange()
 
-      const resolvedCorePath = config.corePath ? await resolveCoreExecutable(config.corePath, platform) : null
+      const coreProbe = await probeCoreInstallation({
+        dataDir: opts.paths.dataDir,
+        dshHome: opts.paths.dshHome,
+        corePath: config.corePath,
+        platform,
+        home: opts.home ?? opts.paths.home,
+        legacyCoreRoots: opts.legacyCoreRoots,
+        standaloneCoreRoots: opts.standaloneCoreRoots,
+      })
+      const resolvedCorePath = coreProbe.installed && coreProbe.source !== 'managed' ? coreProbe.path : null
       const env = buildSpawnEnv(resolvedCorePath)
       const proc = spawn(resolved.path, ['serve'], {
         env,
@@ -293,8 +308,11 @@ export function createSidecarSupervisor(opts) {
     })
   }
 
-  function stop({ stopProfiles = true, force = false } = {}) {
+  function stop({ stopProfiles = true, force = false, markUserStopped = true } = {}) {
     return enqueue(async () => {
+      if (markUserStopped !== false) {
+        userStopped = true
+      }
       state = 'stopping'
       notifyChange()
 
@@ -387,12 +405,12 @@ export function createSidecarSupervisor(opts) {
   }
 
   async function restart() {
-    await stop({ stopProfiles: false })
+    await stop({ stopProfiles: false, markUserStopped: false })
     return start()
   }
 
   async function dispose() {
-    await stop({ stopProfiles: true })
+    await stop({ stopProfiles: true, markUserStopped: false })
   }
 
   return {

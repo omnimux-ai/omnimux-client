@@ -1,7 +1,7 @@
 import { MCP_SERVER_NAME, UPSTREAM_MCP_TOOL_NAMES } from '../constants.js'
 import { ensurePrivateSocketDir, verifySocketTrust } from '../paths.js'
 import { redactLogLine } from '../redact.js'
-import { resolveAgentBinary, resolveCoreExecutable } from './platform.js'
+import { probeCoreInstallation, resolveAgentBinary } from './platform.js'
 
 /**
  * Native DSH MCP bridge registering upstream `fury-agent mcp` into
@@ -165,6 +165,7 @@ export function createMcpBridge(opts) {
       config,
       platform: opts.platform,
       standaloneCandidates: opts.standaloneCandidates,
+      legacyAgentCandidates: opts.legacyAgentCandidates,
       uid: opts.uid,
     })
 
@@ -181,9 +182,16 @@ export function createMcpBridge(opts) {
       return getStatus()
     }
 
-    const resolvedCorePath = config.corePath
-      ? await resolveCoreExecutable(config.corePath, opts.platform)
-      : null
+    const coreProbe = await probeCoreInstallation({
+      dataDir: opts.paths.dataDir,
+      dshHome: opts.paths.dshHome,
+      corePath: config.corePath,
+      platform: opts.platform,
+      home: opts.home ?? opts.paths.home,
+      legacyCoreRoots: opts.legacyCoreRoots,
+      standaloneCoreRoots: opts.standaloneCoreRoots,
+    })
+    const resolvedCorePath = coreProbe.installed && coreProbe.source !== 'managed' ? coreProbe.path : null
 
     if (
       !force &&
