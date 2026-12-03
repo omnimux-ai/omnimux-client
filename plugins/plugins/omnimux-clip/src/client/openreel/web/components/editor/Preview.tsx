@@ -185,7 +185,12 @@ import {
 } from "@openreel/core";
 import { useMemoryPolicy } from "../../hooks/use-memory-policy";
 import { FrameDecodeTimeoutError, withDecodeDeadline } from "./preview/decode-deadline";
-import { recordPlaybackEvent, startFrameWatchdog } from "./preview/playback-watchdog";
+import {
+  recordPlaybackEvent,
+  STALL_THRESHOLD_MS,
+  startFrameWatchdog,
+  type StallGuard,
+} from "./preview/playback-watchdog";
 import { sameProjectForPlayback, useStablePlaybackProject } from "./preview/playback-project";
 import type {
   GSAPMotionPathPoint,
@@ -5101,6 +5106,7 @@ export const Preview: React.FC = () => {
 
     let isActive = true;
     let nativeCleanup: ((preserveCaches?: boolean) => void) | null = null;
+    let stopLoopWatchdog: (() => void) | null = null;
     {
       // Which dependency restarted playback (a restart mid-play is where a silent freeze can start).
       const now: Record<string, unknown> = {
@@ -5825,6 +5831,12 @@ export const Preview: React.FC = () => {
       // What the frame in flight is waiting on and since when: the watchdog below names it if the frame never ends.
       let frameStartedAt = 0;
       let frameStage = "idle";
+      let lastPaintedAt = performance.now();
+      let stallGuard: StallGuard | null = null;
+      const markFramePainted = () => {
+        lastPaintedAt = performance.now();
+        stallGuard?.markFramePainted(lastPaintedAt);
+      };
       let lastCachedFrameIndex = -1;
 
       const processMultiTrackFrame = async () => {
@@ -5879,6 +5891,7 @@ export const Preview: React.FC = () => {
           const cachedFrameIndex = renderCacheService.cachedFrameIndex(currentPlayhead);
           if (cachedFrameIndex !== null) {
             if (cachedFrameIndex === lastCachedFrameIndex) {
+              markFramePainted();
               isProcessingFrame = false;
               if (isActive) animationRef.current = requestAnimationFrame(processMultiTrackFrame);
               return;
@@ -5899,6 +5912,7 @@ export const Preview: React.FC = () => {
               renderCacheService.logFrame(currentPlayhead, "cache");
               frameCount++;
           presentCadence.presented(performance.now(), rateRef.current);
+              markFramePainted();
               masterClock.reportVideoTime(currentPlayhead);
               lastFrameTimestamp = performance.now();
               isProcessingFrame = false;
@@ -5944,6 +5958,7 @@ export const Preview: React.FC = () => {
               // Skipping to later content could jump beyond the loop's out point.
               fillPreviewBackground(mainCtx, currentPlayhead, canvas.width, canvas.height);
               masterClock.reportVideoTime(currentPlayhead);
+              markFramePainted();
               isProcessingFrame = false;
               animationRef.current = requestAnimationFrame(processMultiTrackFrame);
               return;
@@ -5967,6 +5982,7 @@ export const Preview: React.FC = () => {
             if (nextTime !== null) {
               masterClock.seek(nextTime);
               audioGraph.seekTo(nextTime);
+              markFramePainted();
               isProcessingFrame = false;
               animationRef.current = requestAnimationFrame(
                 processMultiTrackFrame,
@@ -5999,6 +6015,7 @@ export const Preview: React.FC = () => {
             await renderFrameDirectlyRef.current(currentPlayhead);
             frameCount++;
           presentCadence.presented(performance.now(), rateRef.current);
+            markFramePainted();
             masterClock.reportVideoTime(currentPlayhead);
             const now = performance.now();
             const elapsed = now - lastFrameTimestamp;
@@ -6228,6 +6245,7 @@ export const Preview: React.FC = () => {
 
                   frameCount++;
           presentCadence.presented(performance.now(), rateRef.current);
+                  markFramePainted();
                   masterClock.reportVideoTime(currentPlayhead);
                   const nowTr = performance.now();
                   if (
@@ -6710,6 +6728,7 @@ export const Preview: React.FC = () => {
 
           frameCount++;
           presentCadence.presented(performance.now(), rateRef.current);
+          markFramePainted();
           masterClock.reportVideoTime(currentPlayhead);
           const now = performance.now();
           const elapsed = now - lastFrameTimestamp;
@@ -6746,8 +6765,9 @@ export const Preview: React.FC = () => {
       };
 
       // A frame that never ends would freeze the preview for good (docs/known-limitations.md, Memory): after
-      // FRAME_STALL_MS drop every layer decoder, restart the loop and record where it was waiting.
+      // STALL_THRESHOLD_MS drop every layer decoder, restart the loop, or escalate/pause after 3 consecutive stalls.
       const stopWatchdog = startFrameWatchdog({
+        stallMs: STALL_THRESHOLD_MS,
         isProcessing: () => {
           if (!isActive) {
             stopWatchdog();
@@ -6756,11 +6776,16 @@ export const Preview: React.FC = () => {
           return isProcessingFrame;
         },
         frameStartedAt: () => frameStartedAt,
+        lastPaintedAt: () => lastPaintedAt,
+        isClockAdvancing: () => isActive && masterClock.isPlaying,
         stage: () => frameStage,
         playhead: () => masterClock.currentTime,
+        onGuard: (guard) => {
+          stallGuard = guard;
+        },
         recover: (stall) => {
           console.warn(
-            `[Preview] Playback frame stalled ${stall.stalledMs} ms waiting on "${stall.stage}" at ${stall.atPlayhead.toFixed(2)} s; rebuilding the layer decoders and restarting the frame loop`,
+            `[Preview] Playback frame stalled ${stall.stalledMs} ms (${stall.kind ?? "frame-hang"}) waiting on "${stall.stage}" at ${stall.atPlayhead.toFixed(2)} s; rebuilding the layer decoders and restarting the frame loop`,
           );
           for (const [, resource] of playbackResourcesRef.current) {
             try {
@@ -6773,7 +6798,19 @@ export const Preview: React.FC = () => {
           isProcessingFrame = false;
           animationRef.current = requestAnimationFrame(processMultiTrackFrame);
         },
+        onEscalate: (stall) => {
+          console.warn(
+            `[Preview] Playback stalled ${stall.consecutive ?? 3} consecutive times (${stall.kind ?? "frame-hang"} at ${stall.atPlayhead.toFixed(2)} s); pausing playback to prevent stall loop`,
+          );
+          isProcessingFrame = false;
+          stopWatchdog();
+          cleanupPlaybackResources();
+          cleanupAudioResources();
+          masterClock.pause();
+          pause();
+        },
       });
+      stopLoopWatchdog = stopWatchdog;
 
       recordPlaybackEvent("loop-armed", playbackStartPosition);
       animationRef.current = requestAnimationFrame(processMultiTrackFrame);
@@ -6888,6 +6925,8 @@ export const Preview: React.FC = () => {
 
     return () => {
       isActive = false;
+      stopLoopWatchdog?.();
+      stopLoopWatchdog = null;
       nativePlaybackActiveRef.current = false;
       const masterClock = getMasterClock();
       recordPlaybackEvent("effect-cleanup", masterClock.currentTime);

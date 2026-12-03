@@ -8,6 +8,7 @@ import {
   cacheFrameSize,
   createFrameCodec,
   planInvalidation,
+  sharedPlaybackGate,
   type ChunkStore,
   type ExportFrameSource,
   type Project,
@@ -51,6 +52,7 @@ class RenderCacheService {
   private cacheFrames = 0;
   private liveFrames = 0;
   private enabled = true;
+  private gateWaitController: AbortController | null = null;
 
   /** Idempotent: creates the cache and starts following the project store. */
   ensureStarted(): RenderCache {
@@ -64,6 +66,16 @@ class RenderCacheService {
         store,
         createCodec: (options) => createFrameCodec(options),
         renderFrame: async (project, time, width, height) => {
+          if (sharedPlaybackGate.isGated()) {
+            this.gateWaitController?.abort();
+            const waitCtrl = new AbortController();
+            this.gateWaitController = waitCtrl;
+            try {
+              await sharedPlaybackGate.waitUntilClear(waitCtrl.signal);
+            } finally {
+              if (this.gateWaitController === waitCtrl) this.gateWaitController = null;
+            }
+          }
           const engine = useEngineStore.getState().videoEngine;
           if (!engine) throw new Error("Video engine is not ready");
           const frame = await engine.renderFrame(project, time, width, height);
@@ -236,10 +248,15 @@ class RenderCacheService {
 
   cancelRender(): void {
     this.cache?.cancelRender();
+    this.gateWaitController?.abort();
+    this.gateWaitController = null;
   }
 
   async deleteRenderFiles(options: { silent?: boolean } = {}): Promise<number> {
     const cache = this.ensureStarted();
+    cache.cancelRender();
+    this.gateWaitController?.abort();
+    this.gateWaitController = null;
     const removed = await cache.deleteAll();
     this.stats.clear();
     if (!options.silent) {

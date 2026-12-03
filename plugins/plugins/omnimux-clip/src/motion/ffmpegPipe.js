@@ -5,13 +5,119 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { cpus, homedir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import { ClipDomainError } from '../errors.js'
 
 export const FFMPEG_PROTOCOL_WHITELIST = 'file,pipe'
 const DEFAULT_STOP_GRACE_MS = 1000
 const MAX_STDERR_TAIL = 800
+export const DEFAULT_FFMPEG_PROBE_CONCURRENCY = 4
+export const DEFAULT_FFMPEG_MAX_QUEUED = 32
+
+function resolveDefaultMediaConcurrency(env = process.env) {
+  const override = Number.parseInt(String(env?.OMNIMUX_CLIP_FFMPEG_CONCURRENCY ?? ''), 10)
+  if (Number.isFinite(override) && override >= 1) {
+    return Math.min(8, Math.max(1, override))
+  }
+  const coreCount = Math.max(1, Number(cpus()?.length) || 4)
+  return Math.max(2, Math.min(4, Math.floor(coreCount / 2)))
+}
+
+export const DEFAULT_FFMPEG_MEDIA_CONCURRENCY = resolveDefaultMediaConcurrency()
+
+export function classifyFfmpegLane(cmd, args = []) {
+  const binName = basename(String(cmd ?? '')).toLowerCase()
+  if (binName === 'ffprobe' || binName === 'ffprobe.exe') return 'probe'
+  if (Array.isArray(args) && (args.includes('-version') || args.includes('-filters'))) {
+    return 'probe'
+  }
+  return 'media'
+}
+
+export function createFfmpegPool({
+  maxConcurrency = DEFAULT_FFMPEG_MEDIA_CONCURRENCY,
+  probeConcurrency = DEFAULT_FFMPEG_PROBE_CONCURRENCY,
+  maxQueued = DEFAULT_FFMPEG_MAX_QUEUED,
+} = {}) {
+  const clampLimit = (val, fallback) => {
+    const n = Number(val)
+    return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback
+  }
+  const mediaLane = { active: 0, maxConcurrency: clampLimit(maxConcurrency, DEFAULT_FFMPEG_MEDIA_CONCURRENCY), queue: [] }
+  const probeLane = { active: 0, maxConcurrency: clampLimit(probeConcurrency, DEFAULT_FFMPEG_PROBE_CONCURRENCY), queue: [] }
+  const queueCap = Number.isFinite(Number(maxQueued)) && Number(maxQueued) >= 0 ? Math.floor(Number(maxQueued)) : DEFAULT_FFMPEG_MAX_QUEUED
+  let completed = 0
+  let rejected = 0
+
+  const makeReleaser = (laneState) => {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      laneState.active = Math.max(0, laneState.active - 1)
+      completed += 1
+      while (laneState.queue.length > 0 && laneState.active < laneState.maxConcurrency) {
+        const next = laneState.queue.shift()
+        next.cleanup?.()
+        if (next.signal?.aborted) {
+          next.reject(new ClipDomainError(next.canceledCode, 'FFmpeg operation was canceled while queued.'))
+          continue
+        }
+        laneState.active += 1
+        next.resolve(makeReleaser(laneState))
+        break
+      }
+    }
+  }
+
+  return {
+    acquire({ lane = 'media', signal = null, errorCodes } = {}) {
+      const canceledCode = errorCodes?.canceled ?? 'motion-canceled'
+      const failedCode = errorCodes?.failed ?? 'motion-render-failed'
+      if (signal?.aborted) {
+        return Promise.reject(new ClipDomainError(canceledCode, 'FFmpeg operation was canceled.'))
+      }
+      const laneState = lane === 'probe' ? probeLane : mediaLane
+      if (laneState.active < laneState.maxConcurrency) {
+        laneState.active += 1
+        return Promise.resolve(makeReleaser(laneState))
+      }
+      if (laneState.queue.length >= queueCap) {
+        rejected += 1
+        return Promise.reject(new ClipDomainError(failedCode, `FFmpeg ${lane === 'probe' ? 'probe' : 'media'} queue is full (${queueCap}).`))
+      }
+      return new Promise((resolve, reject) => {
+        const entry = { resolve, reject, signal, canceledCode, cleanup: null }
+        if (signal?.addEventListener) {
+          const onAbort = () => {
+            const idx = laneState.queue.indexOf(entry)
+            if (idx >= 0) laneState.queue.splice(idx, 1)
+            entry.cleanup = null
+            reject(new ClipDomainError(canceledCode, 'FFmpeg operation was canceled while queued.'))
+          }
+          signal.addEventListener('abort', onAbort, { once: true })
+          entry.cleanup = () => signal.removeEventListener?.('abort', onAbort)
+        }
+        laneState.queue.push(entry)
+      })
+    },
+    stats() {
+      return {
+        media: { active: mediaLane.active, queued: mediaLane.queue.length, maxConcurrency: mediaLane.maxConcurrency },
+        probe: { active: probeLane.active, queued: probeLane.queue.length, maxConcurrency: probeLane.maxConcurrency },
+        completed,
+        rejected,
+      }
+    },
+  }
+}
+
+export const defaultFfmpegPool = createFfmpegPool()
+
+export function getFfmpegPoolStats() {
+  return defaultFfmpegPool.stats()
+}
 
 function truncateTail(text, max = MAX_STDERR_TAIL) {
   const raw = String(text ?? '')
@@ -44,6 +150,8 @@ export async function runControlled({
   procs,
   runChild = defaultRunChild,
   errorCodes,
+  lane,
+  pool = defaultFfmpegPool,
 }) {
   const codes = {
     canceled: errorCodes?.canceled ?? 'motion-canceled',
@@ -53,42 +161,54 @@ export async function runControlled({
   if (signal?.aborted) {
     throw new ClipDomainError(codes.canceled, 'FFmpeg operation was canceled.')
   }
-  const { child, done } = runChild(cmd, args)
-  if (child && procs) procs.add(child)
 
-  let exited = false
-  let timedOut = false
-  let aborted = Boolean(signal?.aborted)
-  let killTimer = null
-  let escalateTimer = null
-
-  done.then(() => { exited = true }, () => { exited = true })
-
-  const stopChild = () => {
-    if (!child || exited) return
-    try {
-      child.kill('SIGTERM')
-    } catch (err) {
-      console.warn('[omnimux-clip] FFmpeg child SIGTERM warning:', err?.message ?? err)
-    }
-    if (escalateTimer) clearTimeout(escalateTimer)
-    escalateTimer = setTimeout(() => {
-      if (exited) return
-      try {
-        child.kill('SIGKILL')
-      } catch (err) {
-        console.warn('[omnimux-clip] FFmpeg child SIGKILL warning:', err?.message ?? err)
-      }
-    }, DEFAULT_STOP_GRACE_MS)
-    escalateTimer.unref?.()
+  let releaseSlot = null
+  if (pool && pool !== false) {
+    const resolvedLane = lane ?? classifyFfmpegLane(cmd, args)
+    releaseSlot = await pool.acquire({ lane: resolvedLane, signal, errorCodes: codes })
   }
 
-  const onAbort = () => { aborted = true; stopChild() }
-  signal?.addEventListener?.('abort', onAbort, { once: true })
-  if (signal?.aborted) stopChild()
-  if (timeoutMs > 0) killTimer = setTimeout(() => { timedOut = true; stopChild() }, timeoutMs)
+  let killTimer = null
+  let escalateTimer = null
+  let child = null
+  let onAbort = null
 
   try {
+    const spawned = runChild(cmd, args)
+    child = spawned.child
+    const done = spawned.done
+    if (child && procs) procs.add(child)
+
+    let exited = false
+    let timedOut = false
+    let aborted = Boolean(signal?.aborted)
+
+    done.then(() => { exited = true }, () => { exited = true })
+
+    const stopChild = () => {
+      if (!child || exited) return
+      try {
+        child.kill('SIGTERM')
+      } catch (err) {
+        console.warn('[omnimux-clip] FFmpeg child SIGTERM warning:', err?.message ?? err)
+      }
+      if (escalateTimer) clearTimeout(escalateTimer)
+      escalateTimer = setTimeout(() => {
+        if (exited) return
+        try {
+          child.kill('SIGKILL')
+        } catch (err) {
+          console.warn('[omnimux-clip] FFmpeg child SIGKILL warning:', err?.message ?? err)
+        }
+      }, DEFAULT_STOP_GRACE_MS)
+      escalateTimer.unref?.()
+    }
+
+    onAbort = () => { aborted = true; stopChild() }
+    signal?.addEventListener?.('abort', onAbort, { once: true })
+    if (signal?.aborted) stopChild()
+    if (timeoutMs > 0) killTimer = setTimeout(() => { timedOut = true; stopChild() }, timeoutMs)
+
     const { code, stdout, stderr } = await done
     if (aborted) throw new ClipDomainError(codes.canceled, 'FFmpeg step was canceled.')
     if (timedOut) throw new ClipDomainError(codes.timeout, `FFmpeg step timed out after ${timeoutMs}ms.`)
@@ -102,8 +222,9 @@ export async function runControlled({
   } finally {
     if (killTimer) clearTimeout(killTimer)
     if (escalateTimer) clearTimeout(escalateTimer)
-    signal?.removeEventListener?.('abort', onAbort)
+    if (onAbort) signal?.removeEventListener?.('abort', onAbort)
     if (child && procs) procs.delete(child)
+    releaseSlot?.()
   }
 }
 

@@ -1,4 +1,4 @@
-import { isTrackAudible } from "@openreel/core";
+import { isTrackAudible, sharedPlaybackGate } from "@openreel/core";
 import type { PlaybackController, PlaybackEvent } from "@openreel/core";
 import { useTimelineStore, type PlaybackState } from "../stores/timeline-store";
 import { useEngineStore } from "../stores/engine-store";
@@ -134,6 +134,7 @@ export class PlaybackBridge {
 
         case "ended":
           // Handle playback end
+          sharedPlaybackGate.setReason("playback", false);
           timelineStore.pause();
           break;
 
@@ -234,6 +235,7 @@ export class PlaybackBridge {
     // "seeking" is treated as "paused" in the UI
     const mappedState =
       controllerState === "seeking" ? "paused" : controllerState;
+    sharedPlaybackGate.setReason("playback", mappedState === "playing");
 
     // Only update if state actually changed
     if (currentState !== mappedState) {
@@ -265,6 +267,7 @@ export class PlaybackBridge {
    * Feature: core-ui-integration, Property 5: Playback State Transitions
    */
   async play(): Promise<void> {
+    sharedPlaybackGate.setReason("playback", true);
     if (this.playbackController) {
       const state = useTimelineStore.getState();
       const duration = useProjectStore.getState().getTimelineDuration();
@@ -283,6 +286,7 @@ export class PlaybackBridge {
    * Feature: core-ui-integration, Property 5: Playback State Transitions
    */
   pause(): void {
+    sharedPlaybackGate.setReason("playback", false);
     if (this.playbackController) {
       this.playbackController.pause();
     }
@@ -295,6 +299,7 @@ export class PlaybackBridge {
    * Feature: core-ui-integration, Property 5: Playback State Transitions
    */
   stop(): void {
+    sharedPlaybackGate.setReason("playback", false);
     if (this.playbackController) {
       this.playbackController.stop();
     }
@@ -331,6 +336,7 @@ export class PlaybackBridge {
    * Start scrubbing mode
    */
   startScrubbing(): void {
+    sharedPlaybackGate.setReason("scrub", true);
     if (this.playbackController) {
       this.playbackController.startScrubbing();
     }
@@ -362,6 +368,7 @@ export class PlaybackBridge {
       this.playbackController.endScrubbing();
     }
     timelineState.endScrubbing();
+    sharedPlaybackGate.setReason("scrub", false);
   }
 
   /**
@@ -502,6 +509,8 @@ export class PlaybackBridge {
    * Dispose of the playback bridge and clean up subscriptions
    */
   dispose(): void {
+    sharedPlaybackGate.setReason("playback", false);
+    sharedPlaybackGate.setReason("scrub", false);
     this.unsubscribeLoopState?.();
     this.unsubscribeLoopState = null;
     this.unsubscribeClock?.();
