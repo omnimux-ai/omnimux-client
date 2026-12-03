@@ -395,6 +395,34 @@ export function InfluencerStage({ t, store, visible = true }) {
     } else if (pickerState.target === 'motionVideo') motion.updateCurrent({ videoUrl: url })
   }
 
+  const handlePickItems = (items = []) => {
+    const list = Array.isArray(items) ? items.filter((item) => item?.url) : []
+    if (!pickerState || !list.length) return
+    const metaEntries = list.filter((item) => item.mime || item.sizeBytes != null || item.size != null)
+    if (metaEntries.length > 0) {
+      setUploadedMetaMap((prev) => {
+        const next = { ...prev }
+        for (const item of metaEntries) {
+          next[item.url] = {
+            mime: item.mime || '',
+            sizeBytes: item.sizeBytes ?? item.size ?? undefined,
+          }
+        }
+        return next
+      })
+    }
+    if (pickerState.target === 'builderRef') {
+      builder.setReferenceImage(list[0].url)
+    } else if (pickerState.target === 'motionVideo') {
+      motion.updateCurrent({ videoUrl: list[0].url })
+    } else if (pickerState.target === 'motionChar') {
+      const batchRes = motion.addCharacterUrls(list.map((item) => item.url))
+      if (batchRes?.errorResult?.code) {
+        notify(formatContractErrorMessage(t, batchRes.errorResult), true)
+      }
+    }
+  }
+
   const handleUseInMotion = (url) => {
     const res = motion.addCharacterUrl(url)
     setSurface('motion')
@@ -404,7 +432,7 @@ export function InfluencerStage({ t, store, visible = true }) {
     }
   }
 
-  const handleNativeFilePick = async (kind) => {
+  const handleNativeFilePick = async (kind, fallbackOpenInput = null) => {
     try {
       const res = await api.pickFile(kind, activePickerContext ? {
         target: activePickerContext.target,
@@ -416,41 +444,76 @@ export function InfluencerStage({ t, store, visible = true }) {
         loadOverview()
       }
     } catch (err) {
+      const shouldFallbackBrowser = err?.status === 503 || [
+        'hub-unavailable',
+        'picker-unavailable',
+        'picker-update-required',
+      ].includes(err?.code)
+      if (shouldFallbackBrowser && typeof fallbackOpenInput === 'function') {
+        fallbackOpenInput()
+        return
+      }
       notify(err?.message || t('File upload failed. Please try again.'), true)
     }
   }
 
-  const handleDirectUpload = async (file, kind) => {
-    try {
-      if (activePickerContext?.slotContract) {
-        const preCheck = validateMediaAsset(
-          { mime: file.type, name: file.name, sizeBytes: file.size },
-          activePickerContext.slotContract,
-          { kind, viaBrowserUpload: true },
-        )
-        if (!preCheck.valid) {
-          notify(formatContractErrorMessage(t, preCheck), true)
-          return
+  const handleDirectUpload = async (filesOrFile, kind) => {
+    const rawFiles = Array.isArray(filesOrFile) ? filesOrFile : [filesOrFile]
+    const files = rawFiles.filter(Boolean)
+    if (!files.length) return
+    const isMultiTarget = pickerState?.target === 'motionChar'
+    const cap = isMultiTarget ? activePickerContext?.slotContract?.max : 1
+    const occupied = isMultiTarget ? (motion.draft.characterUrls || []).length : 0
+    const remaining = cap == null ? files.length : Math.max(0, cap - occupied)
+    if (isMultiTarget && remaining <= 0) {
+      notify(formatContractErrorMessage(t, { code: 'image-count-exceeded', params: { count: occupied, max: cap } }), true)
+      return
+    }
+    const queuedFiles = isMultiTarget ? files.slice(0, remaining) : files.slice(0, 1)
+    const uploadedItems = []
+    let lastErrorMsg = ''
+    for (const file of queuedFiles) {
+      try {
+        if (activePickerContext?.slotContract) {
+          const preCheck = validateMediaAsset(
+            { mime: file.type, name: file.name, sizeBytes: file.size },
+            activePickerContext.slotContract,
+            { kind, viaBrowserUpload: true },
+          )
+          if (!preCheck.valid) {
+            lastErrorMsg = formatContractErrorMessage(t, preCheck)
+            continue
+          }
         }
+        const dataUrlOrBase64 = await readFileAsDataUrl(file)
+        const res = await api.uploadFile({
+          dataUrlOrBase64,
+          mimeType: file.type,
+          filename: file.name,
+          kind,
+          ...(activePickerContext ? {
+            target: activePickerContext.target,
+            onlyText: activePickerContext.onlyText,
+          } : {}),
+        })
+        if (res?.item?.url) {
+          uploadedItems.push(res.item)
+        }
+      } catch (err) {
+        lastErrorMsg = err?.message || t('Upload failed. Please try again.')
       }
-      const dataUrlOrBase64 = await readFileAsDataUrl(file)
-      const res = await api.uploadFile({
-        dataUrlOrBase64,
-        mimeType: file.type,
-        filename: file.name,
-        kind,
-        ...(activePickerContext ? {
-          target: activePickerContext.target,
-          onlyText: activePickerContext.onlyText,
-        } : {}),
-      })
-      if (res?.item?.url) {
-        handlePickResult(res.item.url, res.item)
-        setPickerState(null)
-        loadOverview()
+    }
+    if (uploadedItems.length > 0) {
+      if (uploadedItems.length === 1) {
+        handlePickResult(uploadedItems[0].url, uploadedItems[0])
+      } else {
+        handlePickItems(uploadedItems)
       }
-    } catch (err) {
-      notify(err?.message || t('Upload failed. Please try again.'), true)
+      setPickerState(null)
+      loadOverview()
+    }
+    if (lastErrorMsg) {
+      notify(lastErrorMsg, true)
     }
   }
 
@@ -699,8 +762,12 @@ export function InfluencerStage({ t, store, visible = true }) {
         kind={pickerState?.kind || 'image'}
         slotContract={activePickerContext?.slotContract}
         references={overview?.references}
+        multiple={pickerState?.target === 'motionChar'}
+        maxSelect={pickerState?.target === 'motionChar' ? (activePickerContext?.slotContract?.max ?? undefined) : 1}
+        alreadySelectedUrls={pickerState?.target === 'motionChar' ? (motion.draft.characterUrls || []) : []}
         onClose={() => setPickerState(null)}
         onPickUrl={handlePickResult}
+        onConfirmItems={handlePickItems}
         onTriggerNativePick={handleNativeFilePick}
         onDirectUpload={handleDirectUpload}
       />

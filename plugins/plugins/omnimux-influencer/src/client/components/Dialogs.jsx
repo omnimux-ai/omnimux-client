@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Badge, Button, ConfirmModal, CopyButton, IconButton, IconRefreshOutline14, ModalDialog } from 'dsh-ui-kit'
+import { MediaPickerDialogBase } from 'dsh-ui-kit/picker-primitives'
 import { isSuccessStatus, multiViewState, parseTaskMeta } from '../domain/history-helpers.js'
 import { formatSlotHintText } from '../domain/media-contract.js'
 import {
@@ -11,7 +12,6 @@ import {
   IconGrid,
   IconMaximize,
   IconTrash,
-  IconUpload,
   IconVideoFilm,
 } from '../icons.jsx'
 
@@ -77,108 +77,122 @@ export function ReferencePickerModal({
   kind = 'image',
   slotContract = null,
   references,
+  multiple = false,
+  maxSelect = 1,
+  alreadySelectedUrls = [],
   onClose,
   onPickUrl,
+  onConfirmItems,
   onTriggerNativePick,
   onDirectUpload,
 }) {
-  const [filter, setFilter] = useState('all')
-  const fileInputRef = useRef(null)
   const hintText = formatSlotHintText(t, slotContract, { includeBrowserNote: true })
   const acceptAttr = slotContract?.accept || (
     kind === 'video'
       ? 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm'
       : 'image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif'
   )
-  const items = [
-    ...(references?.library || []),
-    ...(references?.uploaded || []),
-    ...(references?.generated || []),
-  ].filter((item) => item.kind === kind)
-    .filter((item) => filter === 'all' || item.source === filter)
+
+  const tabs = useMemo(() => ([
+    { id: 'all', label: t('All') },
+    ...(kind === 'image' ? [{ id: 'library', label: t('Asset library') }] : []),
+    { id: 'uploaded', label: t('Uploaded') },
+    { id: 'generated', label: t('Generated') },
+  ]), [kind, t])
+
+  const alreadySet = useMemo(
+    () => new Set(Array.isArray(alreadySelectedUrls) ? alreadySelectedUrls.filter(Boolean) : []),
+    [alreadySelectedUrls],
+  )
+
+  const sourceLabelMap = useMemo(() => ({
+    library: t('Asset library'),
+    uploaded: t('Uploaded'),
+    generated: t('Generated'),
+  }), [t])
+
+  const pickerItems = useMemo(() => {
+    const rawItems = [
+      ...(references?.library || []),
+      ...(references?.uploaded || []),
+      ...(references?.generated || []),
+    ].filter((item) => item && item.kind === kind && item.url)
+
+    return rawItems.map((item, idx) => {
+      const src = item.source || 'uploaded'
+      const title = item.title || item.name || item.filename || item.url
+      const badgeLabel = sourceLabelMap[src] || ''
+      return {
+        id: `${src}:${item.id || idx}:${item.url}`,
+        title,
+        badgeLabel,
+        url: item.url,
+        source: src,
+        mediaKind: kind,
+        searchText: [title, badgeLabel, item.mime].filter(Boolean).join(' '),
+        alreadyAdded: Boolean(multiple && alreadySet.has(item.url)),
+        mime: item.mime || '',
+        sizeBytes: item.sizeBytes ?? item.size ?? undefined,
+        raw: item,
+      }
+    })
+  }, [references, kind, multiple, alreadySet, sourceLabelMap])
+
+  const formatSelectionMeta = ({ selectedCount, remaining }) => {
+    if (multiple) {
+      if (Number.isFinite(remaining)) {
+        return t('Selected {{count}}, {{remaining}} left')
+          .replaceAll('{{count}}', String(selectedCount))
+          .replaceAll('{{remaining}}', String(remaining))
+      }
+      return t('Selected {{count}}').replaceAll('{{count}}', String(selectedCount))
+    }
+    return selectedCount > 0 ? t('Selected 1 item') : t('No reference selected')
+  }
+
+  const handleConfirm = (selectedItems) => {
+    if (!Array.isArray(selectedItems) || selectedItems.length === 0) return
+    if (typeof onConfirmItems === 'function') {
+      onConfirmItems(selectedItems)
+      return
+    }
+    const first = selectedItems[0]
+    if (first?.url) onPickUrl?.(first.url, first)
+  }
 
   return (
-    <ModalDialog
+    <MediaPickerDialogBase
+      DialogComponent={ModalDialog}
+      ButtonComponent={Button}
       open={open}
       onClose={onClose}
-      size="lg"
-      className="inf-modal-scope"
       title={kind === 'video' ? t('Add a reference video') : t('Add reference image')}
-      footer={<Button variant="secondary" onClick={onClose}>{t('Close')}</Button>}
-    >
-      <div className="inf-stack-md">
-        <div className="inf-row-between">
-          <div className="inf-chips-row">
-            {[
-              { id: 'all', label: t('All references') },
-              ...(kind === 'image' ? [{ id: 'library', label: t('Asset library characters') }] : []),
-              { id: 'uploaded', label: t('Uploaded') },
-              { id: 'generated', label: t('Generated') },
-            ].map((tab) => (
-              <Button
-                key={tab.id}
-                size="xs"
-                variant="outline"
-                className="inf-chip-btn"
-                data-active={filter === tab.id ? 'true' : 'false'}
-                onClick={() => setFilter(tab.id)}
-              >
-                {tab.label}
-              </Button>
-            ))}
-          </div>
-          <div className="inf-row-wrap">
-            <Button size="sm" variant="primary" leadingIcon={<IconUpload size={14} />} onClick={() => onTriggerNativePick(kind)}>
-              {t('Choose local file')}
-            </Button>
-            <Button size="sm" variant="secondary" leadingIcon={<IconUpload size={14} />} onClick={() => fileInputRef.current?.click()}>
-              {t('Upload file')}
-            </Button>
-          </div>
-        </div>
-
-        <input
-          ref={fileInputRef}
-          className="inf-sr-only"
-          tabIndex={-1}
-          aria-hidden="true"
-          type="file"
-          accept={acceptAttr}
-          onChange={(e) => {
-            const file = e.target.files?.[0]
-            if (file) onDirectUpload(file, kind)
-            e.target.value = ''
-          }}
-        />
-
-        {hintText ? <div className="inf-card-caption">{hintText}</div> : null}
-
-        <div className="inf-picker-grid">
-          {items.map((item) => (
-            <Button
-              key={`${item.source}-${item.id}`}
-              variant="ghost"
-              className="inf-opt-card"
-              onClick={() => {
-                onPickUrl(item.url)
-                onClose()
-              }}
-            >
-              <span className="inf-opt-inner">
-                <span className="inf-opt-thumb">
-                  {kind === 'video' ? (
-                    <video src={item.url} muted playsInline preload="metadata" />
-                  ) : (
-                    <img src={item.url} alt={item.title} loading="lazy" />
-                  )}
-                </span>
-                <span className="inf-opt-label">{item.title}</span>
-              </span>
-            </Button>
-          ))}
-        </div>
-      </div>
-    </ModalDialog>
+      tabs={tabs}
+      defaultTab="all"
+      items={pickerItems}
+      multiple={multiple}
+      {...(multiple && maxSelect != null ? { maxSelect } : {})}
+      occupied={multiple ? alreadySet.size : 0}
+      toolbarHint={hintText}
+      searchPlaceholder={t('Search references')}
+      searchAriaLabel={t('Search references')}
+      emptyText={t('No references yet')}
+      emptySearchText={t('No matching references')}
+      showUploadCard
+      uploadLabel={t('Local upload')}
+      uploadDesc={t('Click or drop file')}
+      accept={acceptAttr}
+      alreadyLabel={t('Added')}
+      missingLabel={t('File unavailable')}
+      closeLabel={t('Close')}
+      cancelLabel={t('Cancel')}
+      confirmLabel={multiple ? t('Add selected') : t('Use selected')}
+      selectionMetaFormatter={formatSelectionMeta}
+      quickConfirmOnDoubleClick={!multiple}
+      onUploadClick={(triggerBrowserInput) => onTriggerNativePick?.(kind, triggerBrowserInput)}
+      onUploadFiles={(files) => onDirectUpload?.(files, kind)}
+      onConfirm={handleConfirm}
+    />
   )
 }
 

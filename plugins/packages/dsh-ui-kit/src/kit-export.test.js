@@ -10,7 +10,36 @@ const libJsPath = join(root, 'lib/index.js')
 const libDtsPath = join(root, 'lib/index.d.ts')
 const socialLibJsPath = join(root, 'lib/social-card.js')
 const socialLibDtsPath = join(root, 'lib/social-card.d.ts')
+const pickerLibJsPath = join(root, 'lib/picker-dialog.js')
+const pickerLibDtsPath = join(root, 'lib/picker-dialog.d.ts')
+const pickerPrimitivesJsPath = join(root, 'lib/picker-primitives.js')
+const pickerPrimitivesDtsPath = join(root, 'lib/picker-primitives.d.ts')
 const srcIndexPath = join(root, 'src/index.ts')
+
+const EXPECTED_PICKER_EXPORTS = [
+  'PICKER_DIALOG_CLASS',
+  'PICKER_MEDIA_VARIANT_CLASS',
+  'PICKER_MEDIA_ROOT_CLASS',
+  'PICKER_CARD_WIDTH',
+  'PICKER_GRID_GAP',
+  'PICKER_DEFAULT_LAYOUT',
+  'pickerDialogWidth',
+  'pickerExpectedWidthFromLayout',
+  'buildPickerDialogShellCss',
+  'injectStyleOnce',
+  'ensureModalCloseButtonStyles',
+  'ensureMediaPickerStyles',
+  'ModalCloseButton',
+  'PickerHeaderTabs',
+  'PickerToolbar',
+  'PickerFilterPills',
+  'PickerSearchInput',
+  'PickerFooter',
+  'PickerEmpty',
+  'PickerAddCard',
+  'PickerCard',
+  'MediaPickerDialog',
+]
 
 const EXPECTED_SOCIAL_EXPORTS = [
   'SocialPostCard',
@@ -132,6 +161,28 @@ describe('dsh-ui-kit export contract', () => {
       assert.ok(exportedSymbols.has(name), `Missing social-card export "${name}" in lib/social-card.js`)
       assert.ok(dts.includes(name), `lib/social-card.d.ts must declare "${name}"`)
     }
+  })
+
+  it('verifies that lib/picker-dialog.js and lib/picker-dialog.d.ts export shared picker dialog symbols', () => {
+    assert.ok(existsSync(pickerLibJsPath), 'lib/picker-dialog.js must exist (run pnpm build first)')
+    assert.ok(existsSync(pickerLibDtsPath), 'lib/picker-dialog.d.ts must exist (run pnpm build first)')
+    const code = readFileSync(pickerLibJsPath, 'utf8')
+    const dts = readFileSync(pickerLibDtsPath, 'utf8')
+    const exportedSymbols = new Set(extractEsmExports(code))
+    for (const name of EXPECTED_PICKER_EXPORTS) {
+      assert.ok(exportedSymbols.has(name), `Missing picker-dialog export "${name}" in lib/picker-dialog.js`)
+      assert.ok(dts.includes(name), `lib/picker-dialog.d.ts must declare "${name}"`)
+    }
+    assert.ok(existsSync(pickerPrimitivesJsPath), 'lib/picker-primitives.js must exist')
+    assert.ok(existsSync(pickerPrimitivesDtsPath), 'lib/picker-primitives.d.ts must exist')
+    const primCode = readFileSync(pickerPrimitivesJsPath, 'utf8')
+    const importSpecs = [...primCode.matchAll(/^(?:import|export)\s+(?:[^'"]*\s+from\s+)?["']([^"']+)["']/gm)].map((m) => m[1])
+    assert.deepEqual(
+      importSpecs.filter((s) => s !== 'react' && s !== 'react/jsx-runtime'),
+      [],
+      `picker-primitives must only import react/react-jsx-runtime, got: ${importSpecs.join(', ')}`,
+    )
+    assert.doesNotMatch(primCode, /\.css["']/, 'picker-primitives must stay free of CSS imports')
   })
 
   it('verifies that no raw hex/rgb/rgba colors exist in src/**/*.module.css or src/**/*.tsx', () => {

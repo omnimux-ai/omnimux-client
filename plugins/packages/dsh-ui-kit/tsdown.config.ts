@@ -64,22 +64,80 @@ function cssModulesPlugin() {
   };
 }
 
-export default defineConfig({
-  name: "dsh-ui-kit",
-  entry: {
-    index: "src/index.ts",
-    "social-card": "src/social-card/index.ts",
-  },
-  outDir: "lib",
-  format: "esm",
-  platform: "neutral",
-  target: "es2022",
+function externalizeRootUiKitPlugin() {
+  return {
+    name: "dsh-ui-kit-externalize-root",
+    resolveId(source: string, importer?: string) {
+      if (!importer || !importer.replace(/\\/g, "/").includes("/src/picker-dialog/")) return null;
+      if (source === "../button/Button.tsx" || source === "../dialog/Dialog.tsx") {
+        return { id: "dsh-ui-kit", external: true };
+      }
+      return null;
+    },
+  };
+}
+
+const sharedConfig = {
+  format: "esm" as const,
+  platform: "neutral" as const,
+  target: "es2022" as const,
   dts: true,
-  clean: true,
   sourcemap: true,
   fixedExtension: false,
   deps: {
-    neverBundle: [...EXTERNALS],
+    neverBundle: [...EXTERNALS, "dsh-ui-kit"],
   },
   plugins: [cssModulesPlugin()],
-});
+};
+
+function externalizeBaseInPrimitivesPlugin() {
+  return {
+    name: "dsh-ui-kit-externalize-button-base",
+    resolveId(source: string, importer?: string) {
+      if (!importer || !importer.replace(/\\/g, "/").includes("/src/picker-dialog/")) return null;
+      if (source === "../button/Button.tsx") {
+        return { id: "\0picker-primitives-noop-button", moduleSideEffects: false };
+      }
+      return null;
+    },
+    load(id: string) {
+      if (id === "\0picker-primitives-noop-button") {
+        return "export const Button = () => null;";
+      }
+      return null;
+    },
+  };
+}
+
+export default defineConfig([
+  {
+    ...sharedConfig,
+    name: "dsh-ui-kit",
+    entry: {
+      index: "src/index.ts",
+      "social-card": "src/social-card/index.ts",
+    },
+    outDir: "lib",
+    clean: false,
+  },
+  {
+    ...sharedConfig,
+    name: "dsh-ui-kit-picker-dialog",
+    entry: {
+      "picker-dialog": "src/picker-dialog/index.ts",
+    },
+    outDir: "lib",
+    clean: false,
+    plugins: [externalizeRootUiKitPlugin(), cssModulesPlugin()],
+  },
+  {
+    ...sharedConfig,
+    name: "dsh-ui-kit-picker-primitives",
+    entry: {
+      "picker-primitives": "src/picker-dialog/primitives.ts",
+    },
+    outDir: "lib",
+    clean: false,
+    plugins: [externalizeBaseInPrimitivesPlugin(), cssModulesPlugin()],
+  },
+]);

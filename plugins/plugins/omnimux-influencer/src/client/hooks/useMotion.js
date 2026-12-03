@@ -102,6 +102,63 @@ export function useMotion({ motionRole, roles, mediaContracts, assetMetaByUrl = 
     return { added: true, duplicate: false }
   }, [drafts, mode, surfaceContract])
 
+  const addCharacterUrls = useCallback((urls = []) => {
+    const inputList = Array.isArray(urls) ? urls.filter(Boolean) : [urls].filter(Boolean)
+    if (!inputList.length) {
+      return {
+        addedUrls: [],
+        duplicateCount: 0,
+        skippedCapCount: 0,
+        errorResult: { added: false, code: 'invalid-input', params: {} },
+      }
+    }
+    if (!surfaceContract?.image?.supported) {
+      return {
+        addedUrls: [],
+        duplicateCount: 0,
+        skippedCapCount: 0,
+        errorResult: { added: false, code: 'image-ref-unsupported', params: {} },
+      }
+    }
+    const existing = drafts[mode]?.characterUrls || []
+    const cap = surfaceContract.image.max
+    const seen = new Set(existing)
+    const addedUrls = []
+    let duplicateCount = 0
+    let skippedCapCount = 0
+    for (const url of inputList) {
+      if (seen.has(url)) {
+        duplicateCount += 1
+        continue
+      }
+      if (cap != null && existing.length + addedUrls.length >= cap) {
+        skippedCapCount += 1
+        continue
+      }
+      seen.add(url)
+      addedUrls.push(url)
+    }
+    if (addedUrls.length > 0) {
+      setDrafts((prev) => {
+        const currentList = prev[mode].characterUrls
+        const prevSeen = new Set(currentList)
+        const merged = [...currentList]
+        for (const url of addedUrls) {
+          if (prevSeen.has(url)) continue
+          if (cap != null && merged.length >= cap) break
+          prevSeen.add(url)
+          merged.push(url)
+        }
+        if (merged.length === currentList.length) return prev
+        return { ...prev, [mode]: { ...prev[mode], characterUrls: merged } }
+      })
+    }
+    const errorResult = addedUrls.length === 0 && skippedCapCount > 0 && cap != null
+      ? { added: false, code: 'image-count-exceeded', params: { count: existing.length + skippedCapCount, max: cap } }
+      : null
+    return { addedUrls, duplicateCount, skippedCapCount, errorResult }
+  }, [drafts, mode, surfaceContract])
+
   const removeCharacterAt = useCallback((idx) => {
     setDrafts((prev) => {
       const next = prev[mode].characterUrls.filter((_, i) => i !== idx)
@@ -176,6 +233,7 @@ export function useMotion({ motionRole, roles, mediaContracts, assetMetaByUrl = 
     updateCurrent,
     applyModeDraft,
     addCharacterUrl,
+    addCharacterUrls,
     removeCharacterAt,
     applyMotionPreset,
     applyRecreatePreset,

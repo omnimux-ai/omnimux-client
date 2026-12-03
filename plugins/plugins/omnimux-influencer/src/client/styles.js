@@ -1493,14 +1493,6 @@ export const STYLES = `
   object-fit: contain;
   display: block;
 }
-.inf-picker-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  max-height: 360px;
-  overflow-y: auto;
-  padding: 2px;
-}
 .inf-toast {
   position: fixed;
   top: 18px;

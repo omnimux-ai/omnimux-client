@@ -337,6 +337,20 @@ import {
 
 ---
 
+### 13. 统一素材与媒体选择弹窗（`dsh-ui-kit/picker-dialog`）
+
+按需子路径，未导入时零打包体积开销，沉淀 OmniMux 统一 1016px（6 列 156px 微卡 + 16px 间距）选择器规范，供 Hub（资产库/产品库/灵感库）与垂直插件（如 `omnimux-influencer`）共享单一真源：
+
+- `MediaPickerDialog`：开箱即用选择器（`Tab-as-Header` 单层顶栏 + 外置 `ModalCloseButton` + 左侧提示或 `PickerFilterPills` + 右侧 220px `PickerSearchInput` + 6 列微卡网格 + 首位虚线 `PickerAddCard` 本地上传与拖拽 + 单选/多选配额与页脚操作）。
+- `ModalCloseButton`、`PickerHeaderTabs`、`PickerToolbar`、`PickerFilterPills`、`PickerSearchInput`、`PickerFooter`、`PickerEmpty`、`PickerAddCard`、`PickerCard`：组合式基础原语，允许自定义过滤与创建流程（如 Hub 资产创建弹窗）。
+- `PICKER_DIALOG_CLASS`、`PICKER_DEFAULT_LAYOUT`、`pickerDialogWidth`、`buildPickerDialogShellCss`、`injectStyleOnce`、`ensureMediaPickerStyles`、`ensureModalCloseButtonStyles`：布局几何计算与弹窗外壳样式共享契约。
+
+```tsx
+import { MediaPickerDialog } from 'dsh-ui-kit/picker-dialog'
+```
+
+---
+
 ## 本地开发与构建
 
 ```bash
@@ -367,3 +381,9 @@ node --test src/kit-export.test.js
 
 - **`dsh-ui-kit/social-platforms`**：零 DOM 依赖子路径，导出规范平台列表 `CANONICAL_PLATFORMS`（`['tiktok', 'instagram', 'youtube', 'x', 'facebook']`）、全量运营平台列表 `EXTENDED_SOCIAL_PLATFORMS`（追加 `douyin`、`xhs`、`kuaishou`、`wechat-channels`、`bilibili`）、别名归一化函数 `normalizePlatformId(raw)`（如 `twitter` 转 `x`、`xiaohongshu`/`rednote` 转 `xhs`、`shipinhao`/`channels` 转 `wechat-channels`、`bili` 转 `bilibili`）、分析网关反向映射 `toAnalyticsPlatformId(canonical)`（`x` 转 `twitter`）以及平台元数据查询 `getPlatformMeta(id)`（统一展示名、官方品牌色常量与 `var(--dsw-alias-label-secondary)` 未知平台回退）。
 - **`dsh-ui-kit/social-seat`**：零 DOM 依赖子路径，统一导出席位错误码常量 `SOCIAL_SEAT_CODES`、状态判断（`isSocialSeatCode`、`isSocialSeatConflictCode`、`isSeatFrozen`、`seatUnusableReason`）、载荷读取（`pickAccountSeat`、`pickSeatsSummary`、`parseSocialSeatTag`、`extractSocialSeatError`）以及续期展示与计算（`formatSeatDate`、`computeSeatRenewPreview`、`seatGraceDaysRemaining`）。
+
+## 13. 统一媒体选择器弹窗（`dsh-ui-kit/picker-dialog` / `dsh-ui-kit/picker-primitives` / `dsh-ui-kit/picker-dialog-contract`）
+
+- **`dsh-ui-kit/picker-dialog-contract`**：零运行期外部依赖的样式与几何真源，导出 `PICKER_DIALOG_CLASS`、`PICKER_MEDIA_VARIANT_CLASS`、`pickerDialogWidth`、`pickerExpectedWidthFromLayout`、`buildPickerDialogShellCss`、`injectStyleOnce`、`ensureModalCloseButtonStyles` 与 `ensureMediaPickerStyles`（默认 6 列 156px 微卡 1016px 几何、16px 间距、单层 Tab-as-Header 贴边规则与外置 36px 关闭按钮样式）。
+- **`dsh-ui-kit/picker-primitives`**：仅依赖 `react` 与 `react/jsx-runtime` 的纯原语入口，导出 `MediaPickerDialogBase`（通过 `DialogComponent` 与 `ButtonComponent` 注入宿主弹窗与按钮，适用于需在裸 Node/Stage 门禁环境中保持零 `.css` 导入的插件）、`ModalCloseButton`、`PickerHeaderTabs`、`PickerToolbar`、`PickerFilterPills`、`PickerSearchInput`、`PickerFooterBase`、`PickerEmptyBase`、`PickerAddCard` 与 `PickerCard`。
+- **`dsh-ui-kit/picker-dialog`**：开箱即用完整组件入口，导出绑定官方 `ModalDialog` 与 `Button` 的 `MediaPickerDialog`、`PickerFooter`、`PickerEmpty` 以及全部基础原语与契约函数。
