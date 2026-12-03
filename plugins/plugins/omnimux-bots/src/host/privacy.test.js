@@ -2358,11 +2358,11 @@ test('SM2 remediation: shell obfuscation, bare symlink cd, stateful terminal_sen
   }))
   assert.equal(opened.value.sessionId, 'term-cd-1')
   await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-cd-1', text: 'cd sym-to-priv' }), { code: 'forbidden' })
-  // submit: false must NOT update terminalCwds
+  // submit: false buffers line fragment without updating terminalCwds
   await runTool('terminal_send', { sessionId: 'term-cd-1', text: 'cd sub', submit: false })
   await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-cd-1', text: 'cat sub/link-to-priv/secret.txt' }), { code: 'forbidden' })
-  // submit: true updates terminalCwds to teamDir/sub
-  await runTool('terminal_send', { sessionId: 'term-cd-1', text: 'cd sub' })
+  // Submitting newline executes the buffered 'cd sub' and updates terminalCwds to teamDir/sub
+  await runTool('terminal_send', { sessionId: 'term-cd-1', text: '\n' })
   await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-cd-1', text: 'cat link-to-priv/secret.txt' }), { code: 'forbidden' })
   await runTool('terminal_close', { sessionId: 'term-cd-1' })
 
@@ -2623,8 +2623,9 @@ test('SM2 iteration 5: structural fail-closed shell gate, brace/ANSI-C/$PWD/glob
     arguments: args,
   }, body)
 
-  // Before any protected Bot exists, echo $(date) is allowed
+  // Before any protected Bot exists, echo $(date) and python3 -m pytest are allowed
   assert.equal(await runTool('bash', { command: 'echo $(date)' }), 'ok')
+  assert.equal(await runTool('bash', { command: 'python3 -m pytest' }), 'ok')
 
   // Set up protected Bot and nested/symlinked fixtures
   const privDir = join(h.root, 'priv-vault')
@@ -2768,7 +2769,8 @@ test('SM2 iteration 5: structural fail-closed shell gate, brace/ANSI-C/$PWD/glob
     'ls docs # $(date)',
     'ls docs/*.js',
     'node --test docs/many/file-0.js',
-    'python3 -m pytest',
+    'python3 --version',
+    'python3 docs/many/file-0.js',
   ]) {
     assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
   }
@@ -2804,4 +2806,165 @@ test('SM2 iteration 5: structural fail-closed shell gate, brace/ANSI-C/$PWD/glob
 
   // Benign run_code with JS template literals must still pass (strictShell is false for run_code)
   assert.equal(await runTool('run_code', { code: 'const msg = `sum=${1 + 2}`; console.log(msg)', description: 'safe js' }), 'ok')
+})
+
+test('SM2 iteration 6: redirections, compound prefixes/wrappers, find -L, interpreter preload/awk/python -m, arrays/+=, param depth/nested updateVars, dynamic globs, stateful terminal_send, and slashless grep', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i6-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privDir = join(h.root, 'priv-vault')
+  const subDir = join(h.teamDir, 'sub')
+  const docsDir = join(h.teamDir, 'docs')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I6', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'safe notes', 'utf8')
+  writeFileSync(join(docsDir, 'app.js'), 'export const ok = true\n', 'utf8')
+  symlinkSync(privDir, join(h.teamDir, 'sym-to-priv'))
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+
+  await runtime.run({ action: 'createBot', requestId: 'req-i6-priv', name: 'Vault', workDir: privDir, private: true })
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i6-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. All reviewer_sm2_5 (1-5) and challenger_sm2_5 (1-5) bash bypass vectors
+  const mustBlockBash = [
+    // reviewer_sm2_5 Finding 1: pre-command redirections & 2>&1
+    "</dev/null bash -c 'cat sym-to-priv/secret.txt'",
+    '</dev/null python3 -c \'import pathlib; print(pathlib.Path("sym"+"-to-priv/secret.txt").read_text())\'',
+    '2>/dev/null python3 -c \'import pathlib; print(pathlib.Path("sym"+"-to-priv/secret.txt").read_text())\'',
+    '2>&1 python3 -c \'import pathlib; print(pathlib.Path("sym"+"-to-priv/secret.txt").read_text())\'',
+    "&>/dev/null bash -c 'cat sym-to-priv/secret.txt'",
+    'cd </dev/null sym-to-priv && cat secret.txt',
+    'cd </dev/null sym-to-priv',
+    // reviewer_sm2_5 Finding 2 & challenger_sm2_5 Finding 3: unquoted $VAR globbing
+    'P="sym-to-pr*"; cat $P/secret.txt',
+    "A='../priv-vaul*'; cat $A/secret.txt",
+    'P="sym-to-pr*"; cd $P && cat secret.txt',
+    // reviewer_sm2_5 Finding 3: while / until / function / select compound prefixes
+    "while bash -c 'cat sym-to-priv/secret.txt'; do break; done",
+    'until python3 -c \'import pathlib; print(pathlib.Path("sym"+"-to-priv/secret.txt").read_text())\'; do break; done',
+    'function f { python3 -c \'import pathlib; print(pathlib.Path("sym"+"-to-priv/secret.txt").read_text())\'; }; f',
+    'select X in sym-to-priv other; do cat $X/secret.txt; break; done',
+    // reviewer_sm2_5 Finding 4 & challenger_sm2_5 Findings 4-5: wrappers, options, find -L, interpreters, env vars
+    "/usr/bin/time bash -c 'cat $(echo sym)-to-priv/secret.txt'",
+    "/usr/bin/time -p bash -c 'cat sym-to-priv/secret.txt'",
+    "arch -arm64 bash -c 'cat $(echo sym)-to-priv/secret.txt'",
+    "caffeinate bash -c 'cat $(echo sym)-to-priv/secret.txt'",
+    "caffeinate -t 5 bash -c 'cat sym-to-priv/secret.txt'",
+    "script -q /dev/null bash -c 'cat sym-to-priv/secret.txt'",
+    "script -c 'cat sym-to-priv/secret.txt' /dev/null",
+    "env -P /bin bash -c 'cat $(echo sym)-to-priv/secret.txt'",
+    "env -a sh bash -c 'cat sym-to-priv/secret.txt'",
+    "nohup -- bash -c 'cat $(echo sym)-to-priv/secret.txt' 2>/dev/null",
+    "echo bash | xargs -J % % -c 'cat $(echo sym)-to-priv/secret.txt'",
+    "echo bash | xargs -I {} {} -c 'cat sym-to-priv/secret.txt'",
+    'echo sym | xargs -I {} cat {}-to-priv/secret.txt',
+    'find -L . -name secret.txt -exec cat {} +',
+    'find -H . -name secret.txt',
+    'find . -follow -name secret.txt',
+    'awk \'BEGIN { p="sym" "-to-priv/secret.txt"; while((getline l < p) > 0) print l }\'',
+    'awk \'BEGIN { system("cat sym" "-to-priv/secret.txt") }\'',
+    'gawk -e \'BEGIN { system("cat sym-to-priv/secret.txt") }\'',
+    'python3 -m timeit -n 1 -s "p=\'sym\'+\'-to-priv/secret.txt\'" "print(open(p).read())"',
+    'python3 -m pytest',
+    'node --import "data:text/javascript,import fs from \'node:fs\';console.log(fs.readFileSync(\'sym\'+\'-to-priv/secret.txt\',\'utf8\'))" docs/app.js',
+    'node --require ./docs/app.js docs/app.js',
+    'node --loader ./docs/app.js docs/app.js',
+    'node --experimental-loader=./docs/app.js docs/app.js',
+    'node --input-type=module docs/app.js',
+    'perl -MFile::Spec docs/app.js',
+    'ruby -rjson docs/app.js',
+    "php -R 'echo 1;'",
+    "NODE_OPTIONS='--import data:text/javascript,console.log(1)' node docs/app.js",
+    'PYTHONSTARTUP=docs/notes.txt python3 docs/app.js',
+    'PYTHONPATH=docs python3 docs/app.js',
+    'PERL5OPT=-e perl docs/app.js',
+    'RUBYOPT=-rjson ruby docs/app.js',
+    "LUA_INIT='print(1)' lua docs/app.js",
+    'DYLD_LIBRARY_PATH=/tmp ls',
+    // reviewer_sm2_5 Finding 5: nested updateVars
+    'echo ${UNSET:-${BB:=sym}} >/dev/null && cat $BB-to-priv/secret.txt',
+    // challenger_sm2_5 Finding 1: arrays & +=
+    'A=(sym); cat ${A}-to-priv/secret.txt',
+    'A=sym; A+=-to-priv; cat $A/secret.txt',
+    'A[0]=sym; cat $A-to-priv/secret.txt',
+    // challenger_sm2_5 Finding 2: sequential $A$B$C$D$E & depth-5..18 nesting
+    'A=s; B=y; C=m; D=-to-; E=priv; cat $A$B$C$D$E/secret.txt',
+    'cat ${U1:-${U2:-${U3:-${U4:-${U5:-sym}}}}}-to-priv/secret.txt',
+    'cat ${U1:-${U2:-${U3:-${U4:-${U5:-${U6:-${U7:-${U8:-${U9:-${U10:-${U11:-${U12:-${U13:-${U14:-${U15:-${U16:-${U17:-${U18:-safe}}}}}}}}}}}}}}}}}}',
+  ]
+  for (const cmd of mustBlockBash) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // Benign bash commands continue to pass
+  for (const okCmd of [
+    'echo ok 2>&1',
+    'ls docs 2>/dev/null',
+    '</dev/null ls docs',
+    'P="docs/*.js"; echo "$P"',
+    'P="docs/*.js"; ls $P',
+    'while false; do ls docs; done',
+    'awk --version',
+    'awk -f docs/notes.txt docs/notes.txt',
+    'ls | xargs wc -l',
+    'A=d; B=o; C=c; D=s; E=/notes.txt; cat $A$B$C$D$E',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+  }
+
+  // 2. Stateful multi-call & submit: false buffering in terminal_send
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i6-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i6-1')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i6-1', text: 'A=sym' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i6-1', text: 'cat ${A}-to-priv/secret.txt' }),
+    { code: 'forbidden' },
+    'stateful terminal_send must track A=sym across calls',
+  )
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i6-1', text: 'SAFE_DIR=docs' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i6-1', text: 'ls $SAFE_DIR' }), 'ok')
+
+  // submit: false line-splitting across calls
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i6-1', text: 'cat sym', submit: false }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i6-1', text: '-to-priv/secret.txt', submit: true }),
+    { code: 'forbidden' },
+    'submit: false buffering must block split path on submit',
+  )
+  // Clear unsubmitted fragment with benign completion + newline
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i6-1', text: ' >/dev/null || true\nls docs', submit: true }), 'ok')
+  await runTool('terminal_close', { sessionId: 'term-i6-1' })
+
+  // 3. reviewer_sm2_5 Finding 6 & challenger_sm2_5 Finding 7: {..,x} brace dotdot & slashless grep
+  for (const [toolName, args] of [
+    ['glob', { path: h.teamDir, pattern: '{..,x}/priv-vault/{1..70}' }],
+    ['glob', { path: h.teamDir, pattern: '{x,..}/{1..70}' }],
+    ['grep', { path: h.teamDir, pattern: 'TOP_SECRET', include: '*.txt' }],
+    ['grep', { path: h.teamDir, pattern: 'TOP_SECRET', glob: '*.txt' }],
+    ['grep', { path: h.teamDir, pattern: 'TOP_SECRET', include: 'secret.txt' }],
+    ['grep', { path: h.teamDir, pattern: 'TOP_SECRET', glob: '!*.js' }],
+  ]) {
+    await assert.rejects(
+      () => runTool(toolName, args),
+      { code: 'forbidden' },
+      `${toolName} must block ${JSON.stringify(args)}`,
+    )
+  }
+  // Slashless *.js grep passes when privDir has no .js files
+  assert.equal(await runTool('grep', { path: h.teamDir, pattern: 'export', include: '*.js' }), 'ok')
+  assert.equal(await runTool('grep', { path: h.teamDir, pattern: 'export', glob: '*.js' }), 'ok')
 })

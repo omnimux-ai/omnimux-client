@@ -72,7 +72,7 @@ function isBenignReadOnlySystemPath(absPath) {
   return BENIGN_BIN_PREFIXES.some(prefix => absPath.startsWith(prefix))
 }
 
-function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth = 0, dshHome } = {}) {
+function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth = 0, dshHome, initialVars } = {}) {
   if (typeof command !== 'string' || command.trim() === '' || depth > 4) return []
   const home = homedir()
   let expanded = command.replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, home)
@@ -94,7 +94,7 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
     }
   } else {
     const env = { HOME: home, ...(typeof dshHome === 'string' && dshHome !== '' ? { DSH_HOME: dshHome } : {}) }
-    const segments = parseShellSegments(command, { dialect, env })
+    const segments = parseShellSegments(command, { dialect, env, initialVars })
     let virtualRels = ['']
     let prevVirtualRels = ['']
     const isAnchored = p => p.startsWith('/') || p.startsWith('~') || /^[A-Za-z]:/.test(p)
@@ -289,7 +289,7 @@ function hasBraceSpanWithPathOrDotDot(pattern) {
       const closeIdx = findMatchingGlobBrace(pattern, i)
       if (closeIdx === -1) return true
       const inner = pattern.slice(i + 1, closeIdx)
-      if (inner.includes('/') || inner.includes('\\') || inner === '..') {
+      if (inner.includes('/') || inner.includes('\\') || splitTopLevelBraceParts(inner).some(p => p === '..')) {
         return true
       }
       if (hasBraceSpanWithPathOrDotDot(inner)) return true
@@ -480,6 +480,8 @@ export function createCrossBoundaryGuard(ctx, {
   const terminalCwds = new Map()
   const terminalPrevCwds = new Map()
   const terminalDialects = new Map()
+  const terminalPendingLines = new Map()
+  const terminalVars = new Map()
 
   async function readDirEntries(dir, memo) {
     if (!dir) return []
@@ -850,6 +852,7 @@ export function createCrossBoundaryGuard(ctx, {
     dialect = 'posix',
     strictShell = false,
     checkGlob,
+    initialVars,
   } = {}) {
     if (typeof text !== 'string' || text.trim() === '') return
     const hit = await privacy.ownerInText(text, {
@@ -859,6 +862,7 @@ export function createCrossBoundaryGuard(ctx, {
       dialect,
       strictShell,
       checkGlobPattern: checkGlob,
+      initialVars,
     })
     if (hit && hit.owner?.id !== self) {
       throw new BotError('forbidden', `Command or query references protected target (${hit.matched ?? hit.kind}) and is blocked.`)
@@ -1399,12 +1403,31 @@ export function createCrossBoundaryGuard(ctx, {
         ? [args?.pattern]
         : [args?.include, args?.glob]
       let hasPatternFilter = false
+      let requiresFullWalk = false
       for (const pat of patternFields) {
         if (typeof pat !== 'string' || pat.trim() === '') continue
         hasPatternFilter = true
+        if (name === 'grep' && pat.startsWith('!')) {
+          requiresFullWalk = true
+          continue
+        }
         await checkGlobPattern(pat, resolvedSearchBase, { self, memo })
+        if (name === 'grep' && privacy.hasOtherProtectedBots(self)) {
+          const { branches, overflowed, hasRemaining } = expandBraceAlternationsWithMeta(pat, {
+            requireComma: true,
+            allowSequence: true,
+            allowFallback: false,
+          })
+          const grepBranches = (overflowed || hasRemaining) ? [...new Set([...branches, pat])] : branches
+          for (const branch of grepBranches) {
+            if (!branch || branch === '**') continue
+            if (!branch.includes('/') && !branch.includes('\\')) {
+              await checkGlobPattern(`**/${branch}`, resolvedSearchBase, { self, memo })
+            }
+          }
+        }
       }
-      if (name === 'grep' && !hasPatternFilter && privacy.hasOtherProtectedBots(self)) {
+      if (name === 'grep' && (!hasPatternFilter || requiresFullWalk) && privacy.hasOtherProtectedBots(self)) {
         await checkGlobSegmentsSymlinks(resolvedSearchBase, ['**'], { resolvedSearchBase, self, memo })
       }
       if (name === 'grep' && typeof args?.pattern === 'string') {
@@ -1495,6 +1518,8 @@ export function createCrossBoundaryGuard(ctx, {
           const sid = res?.value?.sessionId ?? res?.sessionId
           if (typeof sid === 'string' && sid) {
             terminalDialects.set(sid, openDialect)
+            terminalPendingLines.delete(sid)
+            terminalVars.set(sid, new Map())
             if (effectiveCwd) {
               const canon = await realBeyond(effectiveCwd)
               terminalCwds.set(sid, canon)
@@ -1507,23 +1532,29 @@ export function createCrossBoundaryGuard(ctx, {
     }
 
     if (name === 'terminal_send') {
+      const sid = typeof args?.sessionId === 'string' ? args.sessionId : undefined
       const resolveTerminalBase = sessionBase => (
         typeof exec?.arguments?.sessionId === 'string' ? terminalCwds.get(exec.arguments.sessionId) : undefined
       ) ?? sessionBase
       const termCwd = resolveTerminalBase(base)
-      const dialect = (typeof args?.sessionId === 'string' ? terminalDialects.get(args.sessionId) : undefined) ?? 'posix'
+      const dialect = (sid ? terminalDialects.get(sid) : undefined) ?? 'posix'
       const dshHome = ctx.get?.('dshHome')
+      const pendingLine = sid ? (terminalPendingLines.get(sid) ?? '') : ''
+      const rawInputText = typeof args?.text === 'string' ? args.text : ''
+      const combinedText = `${pendingLine}${rawInputText}`
+      const sessionVars = sid ? terminalVars.get(sid) : undefined
       if (termCwd) {
         await assertNoProtectedPath(termCwd, { self, search: true, base, memo })
       }
-      if (typeof args?.text === 'string') {
-        await assertNoProtectedText(args.text, {
+      if (combinedText !== '') {
+        await assertNoProtectedText(combinedText, {
           self,
           base: termCwd,
           memo,
           dialect,
           strictShell: true,
           checkGlob: checkGlobPattern,
+          initialVars: sessionVars,
         })
       }
       if (isScoped) {
@@ -1535,7 +1566,7 @@ export function createCrossBoundaryGuard(ctx, {
             externalTargets.push(termCwd)
           }
         }
-        for (const cand of extractCommandPaths(args?.text, { dialect, dshHome })) {
+        for (const cand of extractCommandPaths(combinedText, { dialect, dshHome, initialVars: sessionVars })) {
           const resolved = termCwd ? resolve(termCwd, expandHome(cand)) : resolve(expandHome(cand))
           if (isBenignReadOnlySystemPath(resolved)) continue
           const canon = await realBeyond(resolved)
@@ -1556,34 +1587,68 @@ export function createCrossBoundaryGuard(ctx, {
       }
       return {
         after: async (res) => {
-          if (res?.isError !== true && args?.submit !== false && typeof args?.sessionId === 'string' && typeof args?.text === 'string') {
-            const segments = parseShellSegments(args.text, {
-              dialect,
-              env: { HOME: homedir(), ...(typeof dshHome === 'string' && dshHome !== '' ? { DSH_HOME: dshHome } : {}) },
-            })
-            let cur = terminalCwds.get(args.sessionId) ?? termCwd
-            let prev = terminalPrevCwds.get(args.sessionId) ?? cur
-            for (const seg of segments) {
-              const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
-              if (!cdTarget) continue
-              const primaryDest = (Array.isArray(cdTarget.braceBranches) && cdTarget.braceBranches[0]) ?? cdTarget.dequoted
-              const rawDest = cdTarget.dequoted === '-'
-                ? prev
-                : (primaryDest === '~' ? homedir() : primaryDest)
-              if (!rawDest) continue
-              const nextCandidate = cur ? resolve(cur, expandHome(rawDest)) : resolve(expandHome(rawDest))
-              const isDir = await safeStatDir(nextCandidate, warn)
-              if (!isDir) continue
-              const nextCanon = await realBeyond(nextCandidate)
-              const protectedHit = await privacy.ownerOfPath(nextCanon, { self, search: true })
-              if (!protectedHit) {
-                prev = cur
-                cur = nextCanon
+          if (res?.isError !== true && sid && (typeof args?.text === 'string' || combinedText !== '')) {
+            let submittedText = ''
+            let nextPending = ''
+            if (args?.submit !== false) {
+              submittedText = combinedText
+            } else {
+              const lastNl = Math.max(combinedText.lastIndexOf('\n'), combinedText.lastIndexOf('\r'))
+              if (lastNl !== -1) {
+                submittedText = combinedText.slice(0, lastNl + 1)
+                nextPending = combinedText.slice(lastNl + 1)
+              } else {
+                nextPending = combinedText
               }
             }
-            if (cur) {
-              terminalCwds.set(args.sessionId, cur)
-              if (prev) terminalPrevCwds.set(args.sessionId, prev)
+            if (nextPending) {
+              terminalPendingLines.set(sid, nextPending)
+            } else {
+              terminalPendingLines.delete(sid)
+            }
+            if (submittedText) {
+              let cur = terminalCwds.get(sid) ?? termCwd
+              let prev = terminalPrevCwds.get(sid) ?? cur
+              const segments = parseShellSegments(submittedText, {
+                dialect,
+                env: {
+                  HOME: homedir(),
+                  ...(typeof dshHome === 'string' && dshHome !== '' ? { DSH_HOME: dshHome } : {}),
+                  ...(cur ? { PWD: cur } : {}),
+                  ...(prev ? { OLDPWD: prev } : {}),
+                },
+                initialVars: terminalVars.get(sid),
+              })
+              if (segments.vars instanceof Map) {
+                terminalVars.set(sid, segments.vars)
+              }
+              for (const seg of segments) {
+                const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
+                if (!cdTarget) continue
+                const primaryDest = (Array.isArray(cdTarget.braceBranches) && cdTarget.braceBranches[0]) ?? cdTarget.dequoted
+                const rawDest = cdTarget.dequoted === '-'
+                  ? prev
+                  : (primaryDest === '~' ? homedir() : primaryDest)
+                if (!rawDest) continue
+                const nextCandidate = cur ? resolve(cur, expandHome(rawDest)) : resolve(expandHome(rawDest))
+                const isDir = await safeStatDir(nextCandidate, warn)
+                if (!isDir) continue
+                const nextCanon = await realBeyond(nextCandidate)
+                const protectedHit = await privacy.ownerOfPath(nextCanon, { self, search: true })
+                if (!protectedHit) {
+                  prev = cur
+                  cur = nextCanon
+                }
+              }
+              if (cur) {
+                terminalCwds.set(sid, cur)
+                if (prev) terminalPrevCwds.set(sid, prev)
+                const updatedVars = terminalVars.get(sid)
+                if (updatedVars instanceof Map) {
+                  updatedVars.set('PWD', new Set([cur]))
+                  if (prev) updatedVars.set('OLDPWD', new Set([prev]))
+                }
+              }
             }
           }
           return res
@@ -1598,6 +1663,8 @@ export function createCrossBoundaryGuard(ctx, {
             terminalCwds.delete(args.sessionId)
             terminalPrevCwds.delete(args.sessionId)
             terminalDialects.delete(args.sessionId)
+            terminalPendingLines.delete(args.sessionId)
+            terminalVars.delete(args.sessionId)
           }
           return res
         },
