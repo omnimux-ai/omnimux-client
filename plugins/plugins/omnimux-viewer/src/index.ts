@@ -23,7 +23,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { ASSET_ROUTE, VIEWER_SETTINGS_NAMESPACE, type ViewerSettings } from './contract.ts'
 import { ViewerSettingsSchema } from './settings.ts'
-import { assetHandler } from './asset-route.ts'
+import { assetHandler, type HostConnection } from './asset-route.ts'
 import { loadAssetSecret } from './asset-token.ts'
 import { applyDisplayTool } from './display-file.ts'
 import { applyReadRedirect } from './read-redirect.ts'
@@ -108,10 +108,14 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['webServer'], (scoped) => {
     scoped.effect(() => {
       serving = true
+      const getConnection = (): HostConnection | undefined =>
+        ((scoped as unknown as { get?: (name: string) => unknown }).get?.('connection')
+          ?? (ctx as unknown as { get?: (name: string) => unknown }).get?.('connection')) as HostConnection | undefined
       const dispose = scoped.webServer.register({
         kind: 'exact',
         path: ASSET_ROUTE,
-        handler: assetHandler(() => secret),
+        auth: 'required',
+        handler: assetHandler(() => secret, { getConnection }),
       })
       return () => {
         serving = false
