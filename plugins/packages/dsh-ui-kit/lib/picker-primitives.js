@@ -176,6 +176,12 @@ ${PICKER_MEDIA_ROOT_CLASS} {
   max-height: calc(80vh - 190px);
   box-sizing: border-box;
 }
+${PICKER_MEDIA_ROOT_CLASS},
+${PICKER_MEDIA_ROOT_CLASS} *,
+${PICKER_MEDIA_ROOT_CLASS} *::before,
+${PICKER_MEDIA_ROOT_CLASS} *::after {
+  box-sizing: border-box;
+}
 .omx-picker-header {
   flex: none;
   display: flex;
@@ -405,6 +411,7 @@ ${PICKER_MEDIA_ROOT_CLASS} {
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
+  box-sizing: border-box;
   background: var(--dsw-alias-bg-module-platform);
   border-radius: 12px;
   display: flex;
@@ -542,6 +549,7 @@ ${PICKER_MEDIA_ROOT_CLASS} {
   white-space: nowrap;
 }
 .omx-asset-pick-card--add .omx-asset-pick-card__thumb--add {
+  box-sizing: border-box;
   border: 1.5px dashed var(--dsw-alias-border-l3);
   background: var(--dsw-alias-bg-layer-2);
   transition: border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
@@ -1110,6 +1118,9 @@ function resolveKitLocale(explicit) {
 function includesCaseInsensitive(haystack, needle) {
 	return Boolean(haystack && haystack.toLowerCase().includes(needle));
 }
+function getSelectionKey(item) {
+	return item.dedupeKey || item.id;
+}
 function FallbackPickerDialog({ open, title, className, footer, children }) {
 	if (!open) return null;
 	return /* @__PURE__ */ jsxs("div", {
@@ -1127,27 +1138,39 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 	const [activeTab, setActiveTab] = useState(defaultTab);
 	const [activePill, setActivePill] = useState("all");
 	const [searchQuery, setSearchQuery] = useState("");
-	const [selectedIds, setSelectedIds] = useState([]);
+	const [selectedKeys, setSelectedKeys] = useState([]);
 	const [busy, setBusy] = useState(false);
 	const fileInputRef = useRef(null);
+	const wasOpenRef = useRef(false);
+	const tabsRef = useRef(tabs);
+	tabsRef.current = tabs;
 	useEffect(() => {
 		ensureMediaPickerStyles();
 	}, []);
 	useEffect(() => {
 		if (!open) {
+			wasOpenRef.current = false;
 			setBusy(false);
 			return;
 		}
-		const validTab = tabs.some((tab) => tab.id === defaultTab) ? defaultTab : tabs[0]?.id ?? "all";
-		setActiveTab(validTab);
-		setActivePill("all");
-		setSearchQuery("");
-		setSelectedIds([]);
-		setBusy(false);
+		if (!wasOpenRef.current) {
+			wasOpenRef.current = true;
+			const currentTabs = tabsRef.current;
+			const validTab = currentTabs.some((tab) => tab.id === defaultTab) ? defaultTab : currentTabs[0]?.id ?? "all";
+			setActiveTab(validTab);
+			setActivePill("all");
+			setSearchQuery("");
+			setSelectedKeys([]);
+			setBusy(false);
+		}
+	}, [open, defaultTab]);
+	useEffect(() => {
+		if (!open) return;
+		setActiveTab((cur) => tabs.some((tab) => tab.id === cur) ? cur : tabs.some((tab) => tab.id === defaultTab) ? defaultTab : tabs[0]?.id ?? "all");
 	}, [
 		open,
-		defaultTab,
-		tabs
+		tabs,
+		defaultTab
 	]);
 	const alreadySet = useMemo(() => {
 		if (!alreadyIds) return /* @__PURE__ */ new Set();
@@ -1155,6 +1178,7 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 	}, [alreadyIds]);
 	const effectiveMax = multiple ? maxSelect !== void 0 && Number.isFinite(Number(maxSelect)) ? Math.max(0, Number(maxSelect)) : Infinity : 1;
 	const effectiveOccupied = multiple ? Math.max(0, Number(occupied) || 0) : 0;
+	const isItemAlready = (item) => alreadySet.has(item.id) || alreadySet.has(getSelectionKey(item)) || Boolean(item.alreadyAdded);
 	const filteredItems = useMemo(() => {
 		const query = searchQuery.trim().toLowerCase();
 		return items.filter((item) => {
@@ -1169,25 +1193,34 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 		activePill,
 		searchQuery
 	]);
+	const selectedKeySet = useMemo(() => new Set(selectedKeys), [selectedKeys]);
 	const selectedItems = useMemo(() => {
-		const picked = new Set(selectedIds);
-		return items.filter((item) => picked.has(item.id) && !alreadySet.has(item.id) && !item.alreadyAdded);
+		const seen = /* @__PURE__ */ new Set();
+		const result = [];
+		for (const item of items) {
+			const key = getSelectionKey(item);
+			if (!selectedKeySet.has(key) || seen.has(key) || isItemAlready(item)) continue;
+			seen.add(key);
+			result.push(item);
+		}
+		return result;
 	}, [
 		items,
-		selectedIds,
+		selectedKeySet,
 		alreadySet
 	]);
 	const remaining = Number.isFinite(effectiveMax) ? Math.max(0, effectiveMax - effectiveOccupied - selectedItems.length) : Infinity;
 	const toggleItem = (item) => {
-		if (alreadySet.has(item.id) || item.alreadyAdded) return;
+		if (isItemAlready(item)) return;
+		const key = getSelectionKey(item);
 		if (!multiple) {
-			setSelectedIds((prev) => prev.length === 1 && prev[0] === item.id ? [] : [item.id]);
+			setSelectedKeys((prev) => prev.length === 1 && prev[0] === key ? [] : [key]);
 			return;
 		}
-		setSelectedIds((prev) => {
-			if (prev.includes(item.id)) return prev.filter((id) => id !== item.id);
+		setSelectedKeys((prev) => {
+			if (prev.includes(key)) return prev.filter((k) => k !== key);
 			if ((Number.isFinite(effectiveMax) ? Math.max(0, effectiveMax - effectiveOccupied - prev.length) : Infinity) <= 0) return prev;
-			return [...prev, item.id];
+			return [...prev, key];
 		});
 	};
 	const commitItems = async (picked) => {
@@ -1281,7 +1314,8 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 					value: searchQuery,
 					onChange: setSearchQuery,
 					placeholder: resolvedSearchPlaceholder,
-					ariaLabel: searchAriaLabel || resolvedSearchPlaceholder
+					ariaLabel: searchAriaLabel || resolvedSearchPlaceholder,
+					clearAriaLabel: isEn ? "Clear search" : "清空搜索"
 				})] }),
 				/* @__PURE__ */ jsx("input", {
 					ref: fileInputRef,
@@ -1313,8 +1347,8 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 							},
 							...onUploadFiles ? { onDropFiles: onUploadFiles } : {}
 						}) : null, filteredItems.map((item) => {
-							const isAlready = alreadySet.has(item.id) || Boolean(item.alreadyAdded);
-							const isSelected = selectedIds.includes(item.id);
+							const isAlready = isItemAlready(item);
+							const isSelected = selectedKeySet.has(getSelectionKey(item));
 							return /* @__PURE__ */ jsx(PickerCard, {
 								item,
 								selected: isSelected,
@@ -1324,7 +1358,7 @@ function MediaPickerDialogBase({ open, onClose, title, tabs, defaultTab = "all",
 								missingLabel: resolvedMissingLabel,
 								onToggle: toggleItem,
 								...allowDoubleClick ? { onDoubleClick: (pickedItem) => {
-									if (!alreadySet.has(pickedItem.id) && !pickedItem.alreadyAdded) commitItems([pickedItem]);
+									if (!isItemAlready(pickedItem)) commitItems([pickedItem]);
 								} } : {}
 							}, item.id);
 						})]

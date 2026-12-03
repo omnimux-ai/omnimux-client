@@ -33,6 +33,7 @@ export type PickerHostDialogComponent = ComponentType<PickerHostDialogProps>
 export interface MediaPickerDialogItem extends PickerMediaCardItem {
   source?: string
   searchText?: string
+  dedupeKey?: string
 }
 
 export interface MediaPickerDialogBaseProps {
@@ -78,6 +79,10 @@ export interface MediaPickerDialogBaseProps {
 
 function includesCaseInsensitive(haystack: string | undefined, needle: string): boolean {
   return Boolean(haystack && haystack.toLowerCase().includes(needle))
+}
+
+function getSelectionKey(item: MediaPickerDialogItem): string {
+  return item.dedupeKey || item.id
 }
 
 function FallbackPickerDialog({ open, title, className, footer, children }: PickerHostDialogProps) {
@@ -137,9 +142,12 @@ export function MediaPickerDialogBase({
   const [activeTab, setActiveTab] = useState(defaultTab)
   const [activePill, setActivePill] = useState('all')
   const [searchQuery, setSearchQuery] = useState('')
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const wasOpenRef = useRef(false)
+  const tabsRef = useRef(tabs)
+  tabsRef.current = tabs
 
   useEffect(() => {
     ensureMediaPickerStyles()
@@ -147,16 +155,30 @@ export function MediaPickerDialogBase({
 
   useEffect(() => {
     if (!open) {
+      wasOpenRef.current = false
       setBusy(false)
       return
     }
-    const validTab = tabs.some((tab) => tab.id === defaultTab) ? defaultTab : (tabs[0]?.id ?? 'all')
-    setActiveTab(validTab)
-    setActivePill('all')
-    setSearchQuery('')
-    setSelectedIds([])
-    setBusy(false)
-  }, [open, defaultTab, tabs])
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true
+      const currentTabs = tabsRef.current
+      const validTab = currentTabs.some((tab) => tab.id === defaultTab) ? defaultTab : (currentTabs[0]?.id ?? 'all')
+      setActiveTab(validTab)
+      setActivePill('all')
+      setSearchQuery('')
+      setSelectedKeys([])
+      setBusy(false)
+    }
+  }, [open, defaultTab])
+
+  useEffect(() => {
+    if (!open) return
+    setActiveTab((cur) => (
+      tabs.some((tab) => tab.id === cur)
+        ? cur
+        : (tabs.some((tab) => tab.id === defaultTab) ? defaultTab : (tabs[0]?.id ?? 'all'))
+    ))
+  }, [open, tabs, defaultTab])
 
   const alreadySet = useMemo(() => {
     if (!alreadyIds) return new Set<string>()
@@ -168,6 +190,10 @@ export function MediaPickerDialogBase({
     : 1
 
   const effectiveOccupied = multiple ? Math.max(0, Number(occupied) || 0) : 0
+
+  const isItemAlready = (item: MediaPickerDialogItem) => (
+    alreadySet.has(item.id) || alreadySet.has(getSelectionKey(item)) || Boolean(item.alreadyAdded)
+  )
 
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
@@ -185,28 +211,38 @@ export function MediaPickerDialogBase({
     })
   }, [items, activeTab, activePill, searchQuery])
 
+  const selectedKeySet = useMemo(() => new Set(selectedKeys), [selectedKeys])
+
   const selectedItems = useMemo(() => {
-    const picked = new Set(selectedIds)
-    return items.filter((item) => picked.has(item.id) && !alreadySet.has(item.id) && !item.alreadyAdded)
-  }, [items, selectedIds, alreadySet])
+    const seen = new Set<string>()
+    const result: MediaPickerDialogItem[] = []
+    for (const item of items) {
+      const key = getSelectionKey(item)
+      if (!selectedKeySet.has(key) || seen.has(key) || isItemAlready(item)) continue
+      seen.add(key)
+      result.push(item)
+    }
+    return result
+  }, [items, selectedKeySet, alreadySet])
 
   const remaining = Number.isFinite(effectiveMax)
     ? Math.max(0, effectiveMax - effectiveOccupied - selectedItems.length)
     : Infinity
 
   const toggleItem = (item: MediaPickerDialogItem) => {
-    if (alreadySet.has(item.id) || item.alreadyAdded) return
+    if (isItemAlready(item)) return
+    const key = getSelectionKey(item)
     if (!multiple) {
-      setSelectedIds((prev) => (prev.length === 1 && prev[0] === item.id ? [] : [item.id]))
+      setSelectedKeys((prev) => (prev.length === 1 && prev[0] === key ? [] : [key]))
       return
     }
-    setSelectedIds((prev) => {
-      if (prev.includes(item.id)) return prev.filter((id) => id !== item.id)
+    setSelectedKeys((prev) => {
+      if (prev.includes(key)) return prev.filter((k) => k !== key)
       const left = Number.isFinite(effectiveMax)
         ? Math.max(0, effectiveMax - effectiveOccupied - prev.length)
         : Infinity
       if (left <= 0) return prev
-      return [...prev, item.id]
+      return [...prev, key]
     })
   }
 
@@ -321,6 +357,7 @@ export function MediaPickerDialogBase({
             onChange={setSearchQuery}
             placeholder={resolvedSearchPlaceholder}
             ariaLabel={searchAriaLabel || resolvedSearchPlaceholder}
+            clearAriaLabel={isEn ? 'Clear search' : '清空搜索'}
           />
         </PickerToolbar>
 
@@ -364,8 +401,8 @@ export function MediaPickerDialogBase({
               ) : null}
 
               {filteredItems.map((item) => {
-                const isAlready = alreadySet.has(item.id) || Boolean(item.alreadyAdded)
-                const isSelected = selectedIds.includes(item.id)
+                const isAlready = isItemAlready(item)
+                const isSelected = selectedKeySet.has(getSelectionKey(item))
                 const disableNew = !isSelected && !isAlready && multiple && Number.isFinite(remaining) && remaining <= 0
                 return (
                   <PickerCard
@@ -378,8 +415,8 @@ export function MediaPickerDialogBase({
                     missingLabel={resolvedMissingLabel}
                     onToggle={toggleItem}
                     {...(allowDoubleClick ? {
-                      onDoubleClick: (pickedItem: PickerMediaCardItem) => {
-                        if (!alreadySet.has(pickedItem.id) && !pickedItem.alreadyAdded) {
+                      onDoubleClick: (pickedItem: MediaPickerDialogItem) => {
+                        if (!isItemAlready(pickedItem)) {
                           void commitItems([pickedItem])
                         }
                       },

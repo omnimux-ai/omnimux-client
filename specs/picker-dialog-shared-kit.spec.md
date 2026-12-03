@@ -20,3 +20,9 @@
 - `plugins/plugins/omnimux-influencer/src/client/stage-contract.test.js` :: `drives dynamic reference image/video limits, picker accept attrs, recreate intersections, and non-destructive over-limit blocking from Hub contracts`
   - 原断言点击 `.inf-opt-card` 单击卡片即直接选中并关闭弹窗（`.inf-ref-thumb` 立即可见）。
   - 变更理由：`ReferencePickerModal` 已统一迁至 `dsh-ui-kit/picker-dialog` 的 `MediaPickerDialog`（卡片类名 `[role="checkbox"].omx-asset-pick-card`），改为「单击勾选、页脚点确认使用（或双击）提交」，因此同步更新为点击卡片后点击「确认使用」按钮并校验所有 HEIC/AVIF 过滤与超限保护断言不变。
+- `plugins/plugins/omnimux/src/client/components/ModalCloseButton.test.js` :: `complies with UI01 exemption comment directly on button tag line`
+  - 原断言直接读取 Hub 本地 `ModalCloseButton.jsx` 检查 `exempt-ui01` 注释。
+  - 变更理由：`ModalCloseButton.jsx` 已收口为 `dsh-ui-kit/picker-primitives` 的薄重导出，按钮源码与 `exempt-ui01` 注释迁入共享包 `plugins/packages/dsh-ui-kit/src/picker-dialog/ModalCloseButton.tsx`，故调整断言先验证薄重导出存在，再对共享包真源校验 `exempt-ui01` 注释。
+- `plugins/plugins/omnimux/src/client/components/ModalCloseButton.test.js` :: `complies with UI03 design token governance without bare color codes`
+  - 原断言直接扫描 Hub 本地 `ModalCloseButton.jsx` 的 CSS 字符串与 Token 合规性。
+  - 变更理由：样式规则真源随组件统一下沉至 `plugins/packages/dsh-ui-kit/src/picker-dialog/contract.js`（导出为 `MODAL_CLOSE_BUTTON_CSS`），故调整断言对共享包 `ModalCloseButton.tsx` 与 `contract.js` 校验 `--dsw-alias-*` Token 合规且零裸色。

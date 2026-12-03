@@ -113,17 +113,18 @@ export function ReferencePickerModal({
 
   const pickerItems = useMemo(() => {
     const rawItems = [
-      ...(references?.library || []),
-      ...(references?.uploaded || []),
-      ...(references?.generated || []),
-    ].filter((item) => item && item.kind === kind && item.url)
+      ...(references?.library || []).map((item) => ({ item, bucket: 'library' })),
+      ...(references?.uploaded || []).map((item) => ({ item, bucket: 'uploaded' })),
+      ...(references?.generated || []).map((item) => ({ item, bucket: 'generated' })),
+    ].filter(({ item }) => item && item.kind === kind && item.url)
 
-    return rawItems.map((item, idx) => {
-      const src = item.source || 'uploaded'
+    return rawItems.map(({ item, bucket }, idx) => {
+      const src = item.source || bucket
       const title = item.title || item.name || item.filename || item.url
       const badgeLabel = sourceLabelMap[src] || ''
       return {
         id: `${src}:${item.id || idx}:${item.url}`,
+        dedupeKey: item.url,
         title,
         badgeLabel,
         url: item.url,

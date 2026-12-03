@@ -207,6 +207,7 @@ type PickerHostDialogComponent = ComponentType<PickerHostDialogProps>;
 interface MediaPickerDialogItem extends PickerMediaCardItem {
   source?: string;
   searchText?: string;
+  dedupeKey?: string;
 }
 interface MediaPickerDialogBaseProps {
   open: boolean;

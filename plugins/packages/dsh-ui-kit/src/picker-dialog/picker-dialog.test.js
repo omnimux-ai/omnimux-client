@@ -43,8 +43,11 @@ describe('dsh-ui-kit/picker-dialog shared contract & build artifacts', () => {
     assert.ok(shellCss.includes('contentClassName'))
     assert.ok(shellCss.includes('verify:picker'))
     assert.ok(!shellCss.includes('--omx-'))
+    assert.ok(MEDIA_PICKER_CSS.includes('.omx-media-pick,\n.omx-media-pick *'))
+    assert.ok(MEDIA_PICKER_CSS.includes('.omx-asset-pick-card__thumb {\n  position: relative;\n  width: 100%;\n  aspect-ratio: 1 / 1;\n  box-sizing: border-box;'))
+    assert.ok(MEDIA_PICKER_CSS.includes('.omx-asset-pick-card--add .omx-asset-pick-card__thumb--add {\n  box-sizing: border-box;'))
 
-    const files = readdirSync(here).filter((name) => name.endsWith('.ts') || name.endsWith('.tsx'))
+    const files = readdirSync(here).filter((name) => !name.endsWith('.test.js') && (name.endsWith('.ts') || name.endsWith('.tsx') || name.endsWith('.js')))
     for (const file of files) {
       const text = readFileSync(join(here, file), 'utf8')
       assert.doesNotMatch(text, /#[0-9a-fA-F]{3,8}\b/, `${file} must not hardcode hex colors`)

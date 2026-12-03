@@ -202,6 +202,12 @@ ${PICKER_MEDIA_ROOT_CLASS} {
   max-height: calc(80vh - 190px);
   box-sizing: border-box;
 }
+${PICKER_MEDIA_ROOT_CLASS},
+${PICKER_MEDIA_ROOT_CLASS} *,
+${PICKER_MEDIA_ROOT_CLASS} *::before,
+${PICKER_MEDIA_ROOT_CLASS} *::after {
+  box-sizing: border-box;
+}
 .omx-picker-header {
   flex: none;
   display: flex;
@@ -431,6 +437,7 @@ ${PICKER_MEDIA_ROOT_CLASS} {
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;
+  box-sizing: border-box;
   background: var(--dsw-alias-bg-module-platform);
   border-radius: 12px;
   display: flex;
@@ -568,6 +575,7 @@ ${PICKER_MEDIA_ROOT_CLASS} {
   white-space: nowrap;
 }
 .omx-asset-pick-card--add .omx-asset-pick-card__thumb--add {
+  box-sizing: border-box;
   border: 1.5px dashed var(--dsw-alias-border-l3);
   background: var(--dsw-alias-bg-layer-2);
   transition: border-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),

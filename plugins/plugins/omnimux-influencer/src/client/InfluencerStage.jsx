@@ -73,6 +73,11 @@ export function InfluencerStage({ t, store, visible = true }) {
   const [busyDelete, setBusyDelete] = useState(false)
 
   const [pickerState, setPickerState] = useState(null) // { kind: 'image' | 'video', target: 'builderRef' | 'motionChar' | 'motionVideo' }
+  const pickerSessionRef = useRef(0)
+  const updatePickerState = useCallback((nextState) => {
+    pickerSessionRef.current += 1
+    setPickerState(nextState)
+  }, [])
   const [previewTarget, setPreviewTarget] = useState(null)
   const [mvTarget, setMvTarget] = useState(null)
   const [presetModal, setPresetModal] = useState(null)
@@ -377,27 +382,9 @@ export function InfluencerStage({ t, store, visible = true }) {
     }
   }, [pickerState, designImageContract, motion.mode, motion.draft.onlyText, motion.surfaceContract])
 
-  const handlePickResult = (url, itemMeta = null) => {
-    if (!pickerState || !url) return
-    if (itemMeta && (itemMeta.mime || itemMeta.sizeBytes != null || itemMeta.size != null)) {
-      setUploadedMetaMap((prev) => ({
-        ...prev,
-        [url]: {
-          mime: itemMeta.mime || '',
-          sizeBytes: itemMeta.sizeBytes ?? itemMeta.size ?? undefined,
-        },
-      }))
-    }
-    if (pickerState.target === 'builderRef') builder.setReferenceImage(url)
-    else if (pickerState.target === 'motionChar') {
-      const res = motion.addCharacterUrl(url)
-      if (res?.added === false && res.code) notify(formatContractErrorMessage(t, res), true)
-    } else if (pickerState.target === 'motionVideo') motion.updateCurrent({ videoUrl: url })
-  }
-
-  const handlePickItems = (items = []) => {
+  const applyPickedItemsForTarget = (target, items = []) => {
     const list = Array.isArray(items) ? items.filter((item) => item?.url) : []
-    if (!pickerState || !list.length) return
+    if (!target || !list.length) return
     const metaEntries = list.filter((item) => item.mime || item.sizeBytes != null || item.size != null)
     if (metaEntries.length > 0) {
       setUploadedMetaMap((prev) => {
@@ -411,16 +398,25 @@ export function InfluencerStage({ t, store, visible = true }) {
         return next
       })
     }
-    if (pickerState.target === 'builderRef') {
+    if (target === 'builderRef') {
       builder.setReferenceImage(list[0].url)
-    } else if (pickerState.target === 'motionVideo') {
+    } else if (target === 'motionVideo') {
       motion.updateCurrent({ videoUrl: list[0].url })
-    } else if (pickerState.target === 'motionChar') {
+    } else if (target === 'motionChar') {
       const batchRes = motion.addCharacterUrls(list.map((item) => item.url))
       if (batchRes?.errorResult?.code) {
         notify(formatContractErrorMessage(t, batchRes.errorResult), true)
       }
     }
+  }
+
+  const handlePickResult = (url, itemMeta = null) => {
+    if (!url) return
+    applyPickedItemsForTarget(pickerState?.target, [{ ...(itemMeta || {}), url }])
+  }
+
+  const handlePickItems = (items = []) => {
+    applyPickedItemsForTarget(pickerState?.target, items)
   }
 
   const handleUseInMotion = (url) => {
@@ -433,17 +429,22 @@ export function InfluencerStage({ t, store, visible = true }) {
   }
 
   const handleNativeFilePick = async (kind, fallbackOpenInput = null) => {
+    const sessionId = pickerSessionRef.current
+    const targetAtStart = pickerState?.target
+    const pickerContextAtStart = activePickerContext
     try {
-      const res = await api.pickFile(kind, activePickerContext ? {
-        target: activePickerContext.target,
-        onlyText: activePickerContext.onlyText,
+      const res = await api.pickFile(kind, pickerContextAtStart ? {
+        target: pickerContextAtStart.target,
+        onlyText: pickerContextAtStart.onlyText,
       } : {})
+      if (pickerSessionRef.current !== sessionId) return
       if (!res?.cancelled && res?.item?.url) {
-        handlePickResult(res.item.url, res.item)
-        setPickerState(null)
+        applyPickedItemsForTarget(targetAtStart, [res.item])
+        updatePickerState(null)
         loadOverview()
       }
     } catch (err) {
+      if (pickerSessionRef.current !== sessionId) return
       const shouldFallbackBrowser = err?.status === 503 || [
         'hub-unavailable',
         'picker-unavailable',
@@ -461,55 +462,76 @@ export function InfluencerStage({ t, store, visible = true }) {
     const rawFiles = Array.isArray(filesOrFile) ? filesOrFile : [filesOrFile]
     const files = rawFiles.filter(Boolean)
     if (!files.length) return
-    const isMultiTarget = pickerState?.target === 'motionChar'
-    const cap = isMultiTarget ? activePickerContext?.slotContract?.max : 1
-    const occupied = isMultiTarget ? (motion.draft.characterUrls || []).length : 0
-    const remaining = cap == null ? files.length : Math.max(0, cap - occupied)
+    const sessionId = pickerSessionRef.current
+    const targetAtStart = pickerState?.target
+    const pickerContextAtStart = activePickerContext
+    const isMultiTarget = targetAtStart === 'motionChar'
+    const cap = isMultiTarget ? pickerContextAtStart?.slotContract?.max : 1
+    const occupiedAtStart = isMultiTarget ? (motion.draft.characterUrls || []).length : 0
+    const remaining = cap == null ? files.length : Math.max(0, cap - occupiedAtStart)
+
+    let lastErrorMsg = ''
+    const validFiles = []
+    for (const file of files) {
+      if (pickerContextAtStart?.slotContract) {
+        const preCheck = validateMediaAsset(
+          { mime: file.type, name: file.name, sizeBytes: file.size },
+          pickerContextAtStart.slotContract,
+          { kind, viaBrowserUpload: true },
+        )
+        if (!preCheck.valid) {
+          if (!lastErrorMsg) lastErrorMsg = formatContractErrorMessage(t, preCheck)
+          continue
+        }
+      }
+      validFiles.push(file)
+    }
+
     if (isMultiTarget && remaining <= 0) {
-      notify(formatContractErrorMessage(t, { code: 'image-count-exceeded', params: { count: occupied, max: cap } }), true)
+      notify(formatContractErrorMessage(t, {
+        code: 'image-count-exceeded',
+        params: { count: occupiedAtStart + Math.max(1, validFiles.length), max: cap },
+      }), true)
       return
     }
-    const queuedFiles = isMultiTarget ? files.slice(0, remaining) : files.slice(0, 1)
+
+    if (isMultiTarget && cap != null && validFiles.length > remaining && !lastErrorMsg) {
+      lastErrorMsg = formatContractErrorMessage(t, {
+        code: 'image-count-exceeded',
+        params: { count: occupiedAtStart + validFiles.length, max: cap },
+      })
+    }
+
+    const queuedFiles = isMultiTarget ? validFiles.slice(0, remaining) : validFiles.slice(0, 1)
     const uploadedItems = []
-    let lastErrorMsg = ''
     for (const file of queuedFiles) {
+      if (pickerSessionRef.current !== sessionId) return
       try {
-        if (activePickerContext?.slotContract) {
-          const preCheck = validateMediaAsset(
-            { mime: file.type, name: file.name, sizeBytes: file.size },
-            activePickerContext.slotContract,
-            { kind, viaBrowserUpload: true },
-          )
-          if (!preCheck.valid) {
-            lastErrorMsg = formatContractErrorMessage(t, preCheck)
-            continue
-          }
-        }
         const dataUrlOrBase64 = await readFileAsDataUrl(file)
+        if (pickerSessionRef.current !== sessionId) return
         const res = await api.uploadFile({
           dataUrlOrBase64,
           mimeType: file.type,
           filename: file.name,
           kind,
-          ...(activePickerContext ? {
-            target: activePickerContext.target,
-            onlyText: activePickerContext.onlyText,
+          ...(pickerContextAtStart ? {
+            target: pickerContextAtStart.target,
+            onlyText: pickerContextAtStart.onlyText,
           } : {}),
         })
+        if (pickerSessionRef.current !== sessionId) return
         if (res?.item?.url) {
           uploadedItems.push(res.item)
         }
       } catch (err) {
+        if (pickerSessionRef.current !== sessionId) return
         lastErrorMsg = err?.message || t('Upload failed. Please try again.')
       }
     }
+    if (pickerSessionRef.current !== sessionId) return
     if (uploadedItems.length > 0) {
-      if (uploadedItems.length === 1) {
-        handlePickResult(uploadedItems[0].url, uploadedItems[0])
-      } else {
-        handlePickItems(uploadedItems)
-      }
-      setPickerState(null)
+      applyPickedItemsForTarget(targetAtStart, uploadedItems)
+      updatePickerState(null)
       loadOverview()
     }
     if (lastErrorMsg) {
@@ -643,7 +665,7 @@ export function InfluencerStage({ t, store, visible = true }) {
               busy={busySheet || loading}
               designImageContract={designImageContract}
               designMediaValidation={designMediaValidation}
-              onPickReference={() => setPickerState({ kind: 'image', target: 'builderRef' })}
+              onPickReference={() => updatePickerState({ kind: 'image', target: 'builderRef' })}
               onGenerate={handleGenerateCharacter}
             />
           ) : (
@@ -652,8 +674,8 @@ export function InfluencerStage({ t, store, visible = true }) {
               motion={motion}
               busy={busyMotion || loading}
               planningBusy={busyPlan}
-              onOpenCharPicker={() => setPickerState({ kind: 'image', target: 'motionChar' })}
-              onOpenVideoPicker={() => setPickerState({ kind: 'video', target: 'motionVideo' })}
+              onOpenCharPicker={() => updatePickerState({ kind: 'image', target: 'motionChar' })}
+              onOpenVideoPicker={() => updatePickerState({ kind: 'video', target: 'motionVideo' })}
               onOpenStyleModal={() => setStyleModalOpen(true)}
               onPlanMotion={handlePlanMotion}
               onPlanRecreate={handlePlanRecreate}
@@ -765,7 +787,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         multiple={pickerState?.target === 'motionChar'}
         maxSelect={pickerState?.target === 'motionChar' ? (activePickerContext?.slotContract?.max ?? undefined) : 1}
         alreadySelectedUrls={pickerState?.target === 'motionChar' ? (motion.draft.characterUrls || []) : []}
-        onClose={() => setPickerState(null)}
+        onClose={() => updatePickerState(null)}
         onPickUrl={handlePickResult}
         onConfirmItems={handlePickItems}
         onTriggerNativePick={handleNativeFilePick}
