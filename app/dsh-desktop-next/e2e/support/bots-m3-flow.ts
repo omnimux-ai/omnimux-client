@@ -1087,6 +1087,12 @@ export async function runBotsM3ParityFlow(
   await narrowDrawerBtn.click()
   const narrowSheet = session.page.locator('.omx-room-drawer-sheet').first()
   await narrowSheet.waitFor({ state: 'visible', timeout: 10_000 })
+  await session.page.waitForFunction(() => {
+    const el = document.querySelector('.omx-room-drawer-sheet')
+    if (!el) return false
+    const rect = el.getBoundingClientRect()
+    return rect.left >= 0 && rect.right <= 391 && rect.width > 200
+  }, undefined, { timeout: 10_000 })
   const sheetGeom = await narrowSheet.evaluate(el => {
     const rect = el.getBoundingClientRect()
     return {
