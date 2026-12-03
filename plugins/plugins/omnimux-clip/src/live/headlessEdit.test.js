@@ -15,6 +15,7 @@ import { createProjectStore } from '../store/projectStore.js'
 import { createClipTools, registerClipTools } from '../tools.js'
 import { createClipCommandBroker } from './command-broker.js'
 import { createHeadlessEditRunner } from './headlessEdit.js'
+import { SpeedEngine, syncSpeedEngineForProject } from '../../lib/openreel-headless-edit.js'
 
 const binding = { workspaceId: 'ws_canvas_hl', nodeId: 'comp_hl', projectId: 'clip_node_canvas_hl' }
 const execSessionA = { agent: { session: { id: 'chat-a' } }, session: { id: 'chat-a' } }
@@ -893,5 +894,218 @@ describe('omnimux-clip headless assembly & autoOpen (#559)', () => {
       (err) => err === abortReason,
     )
     assert.equal(h.store.load(projectId).revision, 3)
+  })
+})
+
+describe('P1 precision primitives: set_speed_ramp, SpeedEngine hydration, and set_transform (#600)', () => {
+  it('applies and clears set_speed_ramp, enforces overlap, and hydrates SpeedEngine cleanly on reload', async (t) => {
+    const h = setupHarness(t)
+    const clipA = join(h.workspaceDir, 'clip-a.png')
+    writeFileSync(clipA, makeSamplePng())
+    const created = h.tools.get('clip_create')
+    const editTool = h.tools.get('clip_edit')
+    const getTool = h.tools.get('clip_get')
+    const { projectId } = await created.execute({ name: 'Speed Ramp P1', resolution: 'landscape', fps: 30 })
+
+    const batch1 = await editTool.execute({
+      projectId,
+      baseRevision: 1,
+      description: 'Import two sequential clips on video track',
+      operations: [
+        { type: 'import_media', path: 'clip-a.png', mediaId: 'm_a', durationSec: 4 },
+        { type: 'add_clip', trackId: h.store.load(projectId).project.timeline.tracks[0].id, mediaId: 'm_a', clipId: 'clip_b', startSec: 5, durationSec: 2 },
+      ],
+    }, h.execWithCwd)
+    const clipAId = batch1.results[0].clipId
+
+    const rampRes = await editTool.execute({
+      projectId,
+      baseRevision: batch1.revision,
+      description: 'Apply variable speed ramp and disable pitch correction',
+      operations: [{
+        type: 'set_speed_ramp',
+        clipId: clipAId,
+        pitchCorrection: false,
+        keyframes: [
+          { timeSec: 0, speed: 1, easing: 'linear' },
+          { timeSec: 2, speed: 2, easing: 'ease-in-out' },
+          { timeSec: 4, speed: 4, easing: 'linear' },
+        ],
+      }],
+    }, h.execWithCwd)
+    const r = rampRes.results[0]
+    assert.equal(r.type, 'set_speed_ramp')
+    assert.equal(r.keyframeCount, 3)
+    assert.equal(r.pitchCorrection, false)
+    assert.equal(r.rampCleared, false)
+    assert.ok(r.durationSec > 1.5 && r.durationSec < 2.8, `expected compressed duration, got ${r.durationSec}`)
+
+    const fullSnap = await getTool.execute({ projectId, view: 'full' }, h.execWithCwd)
+    const projectedClip = fullSnap.tracks[0].clips.find((c) => c.id === clipAId)
+    assert.equal(projectedClip.speedKeyframeCount, 3)
+    assert.equal(projectedClip.pitchCorrection, false)
+
+    // Slowing down enough to collide with clip_b at 5s must be rejected with clip_overlap
+    await assert.rejects(
+      () => editTool.execute({
+        projectId,
+        baseRevision: rampRes.revision,
+        description: 'Overlapping slow ramp fails placement',
+        operations: [{
+          type: 'set_speed_ramp',
+          clipId: clipAId,
+          keyframes: [
+            { timeSec: 0, speed: 0.5 },
+            { timeSec: 4, speed: 0.5 },
+          ],
+        }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'clip_overlap',
+    )
+
+    // Hydrate reloaded project + freeze frame into a fresh SpeedEngine (regression test for store-helpers drop)
+    const saved = structuredClone(h.store.load(projectId).project)
+    saved.timeline.tracks[0].clips[0] = {
+      ...saved.timeline.tracks[0].clips[0],
+      freezeFrames: [{ id: 'ff_1', clipId: clipAId, sourceTime: 1.5, startTime: 0.5, duration: 0.4 }],
+    }
+    const engine = new SpeedEngine()
+    syncSpeedEngineForProject(saved, engine)
+    assert.equal(engine.isPitchCorrectionEnabled(clipAId), false)
+    assert.equal(engine.getSpeedKeyframes(clipAId).length, 3)
+    assert.equal(engine.getFreezeFrames(clipAId).length, 1)
+    assert.ok(Math.abs(engine.getEffectiveDuration(clipAId) - r.durationSec) < 1e-6)
+    assert.ok(engine.getSpeedAtTime(clipAId, 3) > 2.2)
+
+    // Clearing the speed ramp restores constant speed duration
+    const cleared = await editTool.execute({
+      projectId,
+      baseRevision: rampRes.revision,
+      description: 'Clear speed ramp',
+      operations: [{ type: 'set_speed_ramp', clipId: clipAId, clear: true, pitchCorrection: true }],
+    }, h.execWithCwd)
+    assert.equal(cleared.results[0].rampCleared, true)
+    assert.equal(cleared.results[0].keyframeCount, 0)
+    assert.equal(cleared.results[0].pitchCorrection, true)
+    assert.ok(Math.abs(cleared.results[0].durationSec - 4) < 1e-6)
+  })
+
+  it('set_transform handles media crop, replace-on-clearCrop, reset, overlays, and animated push-in keyframes', async (t) => {
+    const h = setupHarness(t)
+    const clipPath = join(h.workspaceDir, 'hero.png')
+    writeFileSync(clipPath, makeSamplePng())
+    const created = h.tools.get('clip_create')
+    const editTool = h.tools.get('clip_edit')
+    const getTool = h.tools.get('clip_get')
+    const { projectId } = await created.execute({ name: 'Transform P1', resolution: 'landscape', fps: 30 })
+
+    const b1 = await editTool.execute({
+      projectId,
+      baseRevision: 1,
+      description: 'Stage visual clip and title overlay',
+      operations: [
+        { type: 'import_media', path: 'hero.png', durationSec: 5 },
+        { type: 'add_text', kind: 'title', clipId: 'title_1', content: 'Headline', startSec: 0, durationSec: 4 },
+      ],
+    }, h.execWithCwd)
+    const heroId = b1.results[0].clipId
+
+    const b2 = await editTool.execute({
+      projectId,
+      baseRevision: b1.revision,
+      description: 'Frame, crop, and animate Ken Burns push-in',
+      operations: [
+        {
+          type: 'set_transform',
+          clipId: heroId,
+          x: 24,
+          y: -12,
+          scale: 1.25,
+          rotation: -3,
+          opacity: 0.92,
+          fitMode: 'cover',
+          crop: { x: 0.1, y: 0.15, width: 0.7, height: 0.7 },
+          keyframes: [
+            { timeSec: 0, scale: 1.0, x: 0, easing: 'linear' },
+            { timeSec: 3, scale: 1.3, x: 30, easing: 'ease-out' },
+          ],
+        },
+        {
+          type: 'set_transform',
+          clipId: 'title_1',
+          scaleX: 1.15,
+          scaleY: 1.15,
+          opacity: 0.85,
+          rotation: 2,
+        },
+      ],
+    }, h.execWithCwd)
+    assert.deepEqual(b2.results[0], {
+      type: 'set_transform',
+      clipId: heroId,
+      fitMode: 'cover',
+      hasCrop: true,
+      animated: true,
+      keyframeCount: 6,
+      reset: false,
+    })
+
+    const snap2 = await getTool.execute({ projectId, view: 'full' }, h.execWithCwd)
+    const hero2 = snap2.tracks.flatMap((tr) => tr.clips).find((c) => c.id === heroId)
+    assert.deepEqual(hero2.transform.crop, { x: 0.1, y: 0.15, width: 0.7, height: 0.7 })
+    assert.equal(hero2.transform.fitMode, 'cover')
+
+    // clearCrop must strip stale crop (ActionExecutor requires replace: true) while preserving other settings
+    const b3 = await editTool.execute({
+      projectId,
+      baseRevision: b2.revision,
+      description: 'Clear crop rectangle only',
+      operations: [{ type: 'set_transform', clipId: heroId, clearCrop: true }],
+    }, h.execWithCwd)
+    assert.equal(b3.results[0].hasCrop, false)
+    assert.equal(b3.results[0].fitMode, 'cover')
+    const saved3 = h.store.load(projectId).project
+    const hero3 = saved3.timeline.tracks.flatMap((tr) => tr.clips).find((c) => c.id === heroId)
+    assert.equal(Object.hasOwn(hero3.transform, 'crop'), false)
+    assert.equal(hero3.transform.scale.x, 1.25)
+
+    // reset restores identity media transform cleanly
+    const b4 = await editTool.execute({
+      projectId,
+      baseRevision: b3.revision,
+      description: 'Reset media framing',
+      operations: [{ type: 'set_transform', clipId: heroId, reset: true }],
+    }, h.execWithCwd)
+    assert.equal(b4.results[0].reset, true)
+    assert.equal(b4.results[0].fitMode, 'contain')
+    const hero4 = h.store.load(projectId).project.timeline.tracks.flatMap((tr) => tr.clips).find((c) => c.id === heroId)
+    assert.deepEqual(hero4.transform, {
+      position: { x: 0, y: 0 },
+      scale: { x: 1, y: 1 },
+      rotation: 0,
+      anchor: { x: 0.5, y: 0.5 },
+      opacity: 1,
+      fitMode: 'contain',
+    })
+
+    // Out-of-bounds crop and overlay fitMode rejection
+    await assert.rejects(
+      () => editTool.execute({
+        projectId,
+        baseRevision: b4.revision,
+        description: 'Reject overflowing crop',
+        operations: [{ type: 'set_transform', clipId: heroId, crop: { x: 0.6, y: 0.1, width: 0.5, height: 0.5 } }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+    )
+    await assert.rejects(
+      () => editTool.execute({
+        projectId,
+        baseRevision: b4.revision,
+        description: 'Reject fitMode on text overlay',
+        operations: [{ type: 'set_transform', clipId: 'title_1', fitMode: 'cover' }],
+      }, h.execWithCwd),
+      (err) => err instanceof ClipDomainError && err.code === 'invalid-json',
+    )
   })
 })

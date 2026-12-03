@@ -1,26 +1,15 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { extname } from 'node:path'
 
 const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const FREE_LOUDNORM_BOX = Buffer.from([
+  0x00, 0x00, 0x00, 0x10,
+  0x66, 0x72, 0x65, 0x65,
+  0x6c, 0x6f, 0x75, 0x64,
+  0x6e, 0x6f, 0x72, 0x6d,
+])
 
 export function makeMinimalJpeg(width, height) {
-  const buf = Buffer.alloc(19)
-  buf[0] = 0xff
-  buf[1] = 0xd8
-  buf[2] = 0xff
-  buf[3] = 0xc0
-  buf.writeUInt16BE(11, 4)
-  buf[6] = 8
-  buf.writeUInt16BE(Math.max(1, Math.min(65535, Math.round(height))), 7)
-  buf.writeUInt16BE(Math.max(1, Math.min(65535, Math.round(width))), 9)
-  buf[11] = 1
-  buf[12] = 1
-  buf[13] = 0x11
-  buf[14] = 0
-  buf[15] = 0xff
-  buf[16] = 0xd9
-  // Wait: keep strict 19 bytes cleanly aligned with SOF0 length 11 (2 len + 1 prec + 2 h + 2 w + 1 comp + 3 params = 11)
-  // SOF0 marker ends at offset 17; EOI at 17..18
   const exact = Buffer.alloc(19)
   exact[0] = 0xff
   exact[1] = 0xd8
@@ -72,6 +61,9 @@ export function createFakeMediaFfmpeg({
   supportsDrawtext = true,
   drawtextFailsAtRuntime = false,
   probes = {},
+  loudnessStats = {},
+  loudnessFailPass1 = false,
+  loudnessFailPass2 = false,
 } = {}) {
   const calls = []
   let lastCellDims = { w: 320, h: 180 }
@@ -107,6 +99,40 @@ export function createFakeMediaFfmpeg({
         if (wlIdx < 0 || wlIdx > iIdx || args[wlIdx + 1] !== 'file,pipe') {
           return { code: 1, stdout: '', stderr: 'Missing -protocol_whitelist file,pipe before -i' }
         }
+      }
+
+      const afIdx = args.indexOf('-af')
+      const af = afIdx >= 0 ? String(args[afIdx + 1] || '') : ''
+      if (af.includes('loudnorm=')) {
+        const isPass1 = args.includes('-f') && args[args.indexOf('-f') + 1] === 'null'
+        if (isPass1) {
+          if (loudnessFailPass1) {
+            return { code: 1, stdout: '', stderr: 'Simulated loudnorm pass 1 error' }
+          }
+          const stats = {
+            input_i: '-24.30',
+            input_tp: '-5.10',
+            input_lra: '4.20',
+            input_thresh: '-34.50',
+            target_offset: '-0.80',
+            ...loudnessStats,
+          }
+          return {
+            code: 0,
+            stdout: '',
+            stderr: `[Parsed_loudnorm_0 @ 0x0]\n${JSON.stringify(stats, null, 2)}\n`,
+          }
+        }
+        if (loudnessFailPass2) {
+          return { code: 1, stdout: '', stderr: 'Simulated loudnorm pass 2 error' }
+        }
+        const inputPath = iIdx >= 0 ? args[iIdx + 1] : undefined
+        const outPath = args[args.length - 1]
+        if (inputPath && outPath) {
+          const inputBytes = readFileSync(inputPath)
+          writeFileSync(outPath, Buffer.concat([inputBytes, FREE_LOUDNORM_BOX]))
+        }
+        return { code: 0, stdout: '', stderr: 'Output #0, mp4' }
       }
 
       const vfIdx = args.indexOf('-vf')

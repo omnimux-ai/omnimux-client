@@ -34,7 +34,7 @@ function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getMediaR
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'omnimux-clip-host-')))
   const paths = ensureClipDirs(resolveClipPaths({ homeDir: home, env: {} }))
   const store = createProjectStore({ paths })
-  const exportJobs = jobs ?? createExportJobs({ paths })
+  const exportJobs = jobs ?? createExportJobs({ paths, mediaFfmpeg })
   const mediaNotes = createMediaNotesStore({ paths })
   let clock = Date.now()
   const windows = []
@@ -109,7 +109,7 @@ function fixture(t, { exportJobs: jobs, workflowClip, getAssetLibrary, getMediaR
     return data
   }
   const post = (client, action, body) => http('POST', `/live/${action}`, body, client)
-  return { home, paths, store, tools, specs, connect, http, post, workflowCalls, drafts,
+  return { home, paths, store, exportJobs, tools, specs, connect, http, post, workflowCalls, drafts,
     tick: (ms) => { clock += ms }, authRead: () => authRead,
     execute: (name, args, identity = exec) => tools.get(name).execute(args, identity),
   }
@@ -2050,4 +2050,86 @@ test('HTTP POST /media/notes/resolve and POST /media/contact-sheet enforce auth,
   assert.equal(httpSheet.body.contactSheet.timestampsRendered, false)
   assert.equal(httpSheet.body.visualNote?.summary, 'Resolved note summary')
   assert.deepEqual(readdirSync(h.paths.tmpDir), [])
+})
+
+test('clip_export validates loudness bounds and surfaces normalized loudness output (#600)', async (t) => {
+  const mediaFfmpeg = createFakeMediaFfmpeg({
+    loudnessStats: {
+      input_i: '-23.10',
+      input_tp: '-3.80',
+      input_lra: '5.00',
+      input_thresh: '-33.40',
+      target_offset: '0.20',
+    },
+  })
+  const h = fixture(t, { mediaFfmpeg })
+  h.store.create('loud_proj', createNativeProject('loud_proj', 'Loud Proj'))
+  const client = h.connect('loud-win')
+  const leaseId = await acquire(h, client, 'loud_proj')
+
+  await rejectsCode(h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    truePeakLimitDbtp: -1.5,
+  }), 'invalid-json')
+  await rejectsCode(h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    loudnessTargetLufs: -42,
+  }), 'invalid-json')
+
+  const validMp4 = Buffer.from(`
+AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMobW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAA+gAAQAA
+AQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAgAAAlN0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAA+gAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAA
+AAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAPoAAAAAAABAAAAAAHL
+bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAQABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRl
+b0hhbmRsZXIAAAABdm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAA
+AQAAATZzdGJsAAAAtnN0c2QAAAAAAAAAAQAAAKZhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAA
+AAABFExhdmM2My4xLjEwMiBsaWJ4MjY0AAAAAAAAAAAAAAAAGP//AAAALGF2Y0MBQsAK/+EAFWdCwAraewEQAAADABAAAAMA
+SPEiagEABGjOD8gAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAABAAAAAAAAAAAYc3R0cwAAAAAAAAABAAAAAgAAIAAA
+AAAUc3RzcwAAAAAAAAABAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAABcA
+AAAJAAAAFHN0Y28AAAAAAAAAAQAAA1gAAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAA
+AAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYzLjEuMTAyAAAACGZyZWUAAAAobWRhdAAAABNliIQ6
+EYoAAjFxwABDyjgACAXgAAAABUGaIBKl
+`, 'base64')
+
+  const requestId = 'req-loud-export-1'
+  const pending = h.execute('clip_export', {
+    projectId: 'loud_proj',
+    confirm: true,
+    loudnessTargetLufs: -14,
+    truePeakLimitDbtp: -1,
+    requestId,
+  })
+  const claim = await h.post(client, 'claim', { leaseId, requestId })
+  assert.equal(claim.status, 200)
+  const { command } = claim.body
+  assert.equal(Object.hasOwn(command.args, 'loudnessTargetLufs'), false)
+  assert.equal(Object.hasOwn(command.args, 'truePeakLimitDbtp'), false)
+
+  const stagedPath = join(h.paths.tmpDir, `live-${command.exportJobId}.mp4`)
+  writeFileSync(stagedPath, validMp4)
+  await h.exportJobs.upload({
+    exportJobId: command.exportJobId,
+    uploadToken: command.uploadToken,
+    projectId: 'loud_proj',
+    tempPath: stagedPath,
+  })
+  await h.post(client, 'receipt', {
+    leaseId,
+    requestId,
+    receiptToken: command.receiptToken,
+    result: { exportJobId: command.exportJobId },
+  })
+
+  const exported = await pending
+  assert.equal(exported.status, 'file-saved')
+  assert.deepEqual(exported.output.loudness, {
+    targetLufs: -14,
+    truePeakLimitDbtp: -1,
+    measuredInputLufs: -23.1,
+    measuredInputTruePeakDbtp: -3.8,
+    applied: true,
+  })
 })

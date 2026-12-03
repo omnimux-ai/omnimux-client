@@ -44,6 +44,7 @@ description: "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间�
 - **台本分析与气口精剪**：先用 `clip_analyze(mode: "transcript")` 读出分句、`pauses` 停顿与 `fillers` 口癖区间（或用 `query` 搜索关键词），再用 `cut_transcript_ranges`（`pauses` / `fillers` / `ranges`）连同画面、音频、Marker 与词级字幕整体一步涟漪裁切；无台本时的单纯轨间空隙用 `cut_silences`。
 - **节拍分析、高光与音乐卡点**：需卡点或抽高光时，先用 `clip_analyze(mode: "beats")` 读取真实 `bpm`、`beats[]` 与 `downbeats[]`，或 `clip_analyze(mode: "highlights")` 抽取高能量口播片段。拿到真实节拍点后，用 `set_marker` 标出关键卡点/章节，再通过 `sync_clips_to_beats`（推荐 `cut-to-beats` 截长对齐或 `preserve-duration` 重排起点）完成音画对齐。切勿猜测或编造 `bpm` 与节拍时间戳。
 - **人声闪避**：背景音乐与人声并存时，先用 `set_audio_ducking` 将人声片段标为 `audioType: "dialogue"`、将音乐片段标为 `audioType: "music"` 并开启实时闪避（`enabled: true`, `amountDb`, `attackMs`, `releaseMs`, `holdMs`）。
+- **变速曲线、构图重构图与响度交付**：节奏变速使用 `set_speed_ramp`（2–20 个递增关键帧，支持 `linear`/`ease-in`/`ease-out`/`ease-in-out` 与 `pitchCorrection`，取消曲线传 `clear: true`）；重拍构图、归一化裁剪、`fitMode`（`contain`/`cover`/`stretch`/`none`）或推镜动效（Ken Burns / pan-zoom 关键帧）使用 `set_transform`（清除裁剪传 `clearCrop: true`，复原默认传 `reset: true`）；用户要求成片导出时按交付场景传 `clip_export` 的 `loudnessTargetLufs`（短视频/口播推荐 `-14`，播客推荐 `-16`）与可选 `truePeakLimitDbtp`（默认 `-1.5`）在 Host 落盘前做两遍 `loudnorm`。
 - **切片与导入边界**：从指定秒数切开用 `split_clip`（距两端 ≥0.08 秒）；保留所需片段用 `trim_clip` 或 `remove_range`。媒体导入用 `import_media`（`path` / `libraryAssetId` / `canvasNodeId` / `projectAssetId`）；转场克制（交叉溶解 ≤400ms，黑场 ≤600ms）。
 
 ## 禁止

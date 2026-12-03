@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createExportJobs } from './export-jobs.js'
 import { ensureClipDirs, resolveClipPaths } from './paths.js'
+import { createFakeMediaFfmpeg } from '../test/media-ffmpeg-fixture.js'
 
 // Two synthetic H.264 frames, 16×16 at 2 fps, with the moov box before mdat.
 const MP4 = Buffer.from(`
@@ -33,7 +34,7 @@ function setup(t, getWorkflowClip) {
     assert.equal(realpathSync(homeDir), homeDir)
     rmSync(homeDir, { recursive: true, force: true })
   })
-  const open = () => createExportJobs({ paths, getWorkflowClip })
+  const open = (opts = {}) => createExportJobs({ paths, getWorkflowClip, ...opts })
   const jobs = open()
   const begin = (requestId, projectRevision, canvas = binding) => jobs.begin({ requestId, projectId, projectRevision, binding: canvas })
   const temp = (name, bytes = MP4) => {
@@ -293,4 +294,73 @@ test('reclaims staging MP4 after workflow materializes project artifact and upda
   assert.equal(existsSync(stagedPath), false)
   assert.deepEqual(readFileSync(artifactPath), MP4)
   assert.deepEqual(h.open().get(job.exportJobId), receipt)
+})
+
+test('upload with loudnessTargetLufs runs two-pass loudnorm, updates sha256, and surfaces failures (#600)', async (t) => {
+  const h = setup(t)
+  const fake = createFakeMediaFfmpeg({
+    loudnessStats: {
+      input_i: '-25.00',
+      input_tp: '-6.00',
+      input_lra: '3.40',
+      input_thresh: '-35.20',
+      target_offset: '1.10',
+    },
+  })
+  const jobsWithFfmpeg = h.open({ mediaFfmpeg: { bin: fake.bin, runChild: fake.runChild } })
+  const job = jobsWithFfmpeg.begin({
+    requestId: 'loudnorm-job-1',
+    projectId: 'standalone_loud',
+    projectRevision: 1,
+    loudnessTargetLufs: -14,
+  })
+  const rawTemp = h.temp('loud-input')
+  const rawSha = createHash('sha256').update(MP4).digest('hex')
+
+  const receipt = await jobsWithFfmpeg.upload({
+    exportJobId: job.exportJobId,
+    uploadToken: job.uploadToken,
+    projectId: job.projectId,
+    tempPath: rawTemp,
+  })
+  assert.equal(receipt.status, 'file-saved')
+  assert.equal(receipt.fileSaved, true)
+  assert.notEqual(receipt.output.sha256, rawSha)
+  assert.equal(existsSync(rawTemp), false)
+  assert.deepEqual(receipt.output.loudness, {
+    targetLufs: -14,
+    truePeakLimitDbtp: -1.5,
+    measuredInputLufs: -25,
+    measuredInputTruePeakDbtp: -6,
+    applied: true,
+  })
+
+  const tempNoAudio = h.temp('loud-no-audio')
+  const noAudioFake = createFakeMediaFfmpeg({
+    probes: {
+      [tempNoAudio]: {
+        streams: [{ codec_type: 'video', codec_name: 'h264', width: 16, height: 16 }],
+        format: { duration: '1.000' },
+      },
+    },
+  })
+  const noAudioJobs = h.open({ mediaFfmpeg: { bin: noAudioFake.bin, runChild: noAudioFake.runChild } })
+  const noAudioJob = noAudioJobs.begin({
+    requestId: 'loudnorm-no-audio',
+    projectId: 'standalone_loud',
+    projectRevision: 2,
+    loudnessTargetLufs: -16,
+    truePeakLimitDbtp: -2,
+  })
+  await assert.rejects(
+    () => noAudioJobs.upload({
+      exportJobId: noAudioJob.exportJobId,
+      uploadToken: noAudioJob.uploadToken,
+      projectId: noAudioJob.projectId,
+      tempPath: tempNoAudio,
+    }),
+    { code: 'export-loudness-no-audio' },
+  )
+  assert.equal(noAudioJobs.get(noAudioJob.exportJobId).status, 'upload-failed')
+  assert.equal(noAudioJobs.get(noAudioJob.exportJobId).error.code, 'export-loudness-no-audio')
 })

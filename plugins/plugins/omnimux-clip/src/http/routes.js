@@ -261,7 +261,7 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
       throw new ClipDomainError('WINDOW_UNAUTHORIZED', 'An authenticated Clip window is required.')
     }
     if (!exportJobs) throw ClipDomainError.exportEncodeFailed('The Clip export service is unavailable.')
-    const { requestId, binding: proposed, editorInstanceId, tabInstanceId, projectRevision, revisionEpoch } = objectBody(input)
+    const { requestId, binding: proposed, editorInstanceId, tabInstanceId, projectRevision, revisionEpoch, loudnessTargetLufs, truePeakLimitDbtp } = objectBody(input)
     if (!isClipToken(requestId) || !isClipToken(editorInstanceId) || !isClipToken(tabInstanceId) || !isClipRevision(projectRevision)
       || (revisionEpoch !== undefined && !isClipRevision(revisionEpoch))) {
       throw ClipDomainError.invalidJson('The export needs a request ID, editor identity and project revision.')
@@ -287,8 +287,18 @@ export function createClipDispatcher({ paths, store, fs = DEFAULT_FS, broker, ex
         Math.max(saved.revision, isClipRevision(clip.revision) ? clip.revision : 0),
         'The Clip revision changed. Review the current project before exporting.', currentEpoch)
     }
-    return exportJobs.begin({ requestId, projectId: binding.projectId, projectRevision: clip.revision, revisionEpoch: currentEpoch,
-      editorInstanceId, draftWriterId: clip.draftWriterId, binding, manualWindowId: window.windowInstanceId })
+    return exportJobs.begin({
+      requestId,
+      projectId: binding.projectId,
+      projectRevision: clip.revision,
+      revisionEpoch: currentEpoch,
+      editorInstanceId,
+      draftWriterId: clip.draftWriterId,
+      binding,
+      manualWindowId: window.windowInstanceId,
+      ...(loudnessTargetLufs !== undefined ? { loudnessTargetLufs } : {}),
+      ...(truePeakLimitDbtp !== undefined ? { truePeakLimitDbtp } : {}),
+    })
   }
 
   async function dispatch(req) {

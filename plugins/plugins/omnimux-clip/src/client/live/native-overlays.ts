@@ -347,6 +347,217 @@ export async function setKeyframes(draft: NativeDraft, operation: Fields) {
   return { clipId: item.id, keyframeCount: nextKeyframes.length }
 }
 
+const MEDIA_DEFAULT_TRANSFORM: Transform = {
+  position: { x: 0, y: 0 },
+  scale: { x: 1, y: 1 },
+  rotation: 0,
+  anchor: { x: 0.5, y: 0.5 },
+  opacity: 1,
+  fitMode: 'contain',
+}
+
+const OVERLAY_DEFAULT_TRANSFORM: Transform = {
+  position: { x: 0.5, y: 0.5 },
+  scale: { x: 1, y: 1 },
+  rotation: 0,
+  anchor: { x: 0.5, y: 0.5 },
+  opacity: 1,
+}
+
+const VALID_FIT_MODES = new Set(['contain', 'cover', 'stretch', 'none'])
+
+function normalizeCropRect(raw: unknown): NonNullable<Transform['crop']> {
+  const crop = fields(raw, 'crop')
+  onlyKeys(crop, ['x', 'y', 'width', 'height'], 'crop')
+  const x = number(crop.x, 'crop.x', 0, 1)
+  const y = number(crop.y, 'crop.y', 0, 1)
+  const width = number(crop.width, 'crop.width', 1e-4, 1)
+  const height = number(crop.height, 'crop.height', 1e-4, 1)
+  if (x + width > 1 + 1e-6 || y + height > 1 + 1e-6) {
+    invalid('crop rectangle must stay within normalized [0, 1] bounds')
+  }
+  return {
+    x,
+    y,
+    width: Math.min(width, 1 - x),
+    height: Math.min(height, 1 - y),
+  }
+}
+
+export async function setTransform(draft: NativeDraft, operation: Fields) {
+  const item = requireItem(draft.project, operation.clipId)
+  const supported = (item.kind === 'media' && getTimelineItemCapabilities(item).visual)
+    || item.kind === 'text' || item.kind === 'shape' || item.kind === 'svg'
+  if (!supported) invalid('Choose a visual media, text, shape, or svg clip')
+  if (item.kind !== 'media' && graphicInstanceOfClip(draft.project, item.id)) {
+    throw new ClipDomainError('graphic-member-readonly', 'Update this graphic through update_graphic_params or ungroup it first.')
+  }
+
+  const reset = operation.reset === true
+  const clearCrop = operation.clearCrop === true
+  if (operation.reset !== undefined && typeof operation.reset !== 'boolean') invalid('reset must be a boolean')
+  if (operation.clearCrop !== undefined && typeof operation.clearCrop !== 'boolean') invalid('clearCrop must be a boolean')
+  if (clearCrop && operation.crop !== undefined) invalid('Do not pass crop with clearCrop=true')
+  if (item.kind !== 'media' && (operation.fitMode !== undefined || operation.crop !== undefined || clearCrop)) {
+    invalid('fitMode and crop are supported on visual media clips only')
+  }
+  if (operation.scale !== undefined && (operation.scaleX !== undefined || operation.scaleY !== undefined)) {
+    invalid('Do not pass scale together with scaleX or scaleY')
+  }
+  if (operation.position !== undefined && (operation.x !== undefined || operation.y !== undefined)) {
+    invalid('Do not pass position together with x or y')
+  }
+  if (operation.anchor !== undefined && (operation.anchorX !== undefined || operation.anchorY !== undefined)) {
+    invalid('Do not pass anchor together with anchorX or anchorY')
+  }
+
+  const base = reset
+    ? (item.kind === 'media' ? MEDIA_DEFAULT_TRANSFORM : OVERLAY_DEFAULT_TRANSFORM)
+    : (item.item.transform ?? (item.kind === 'media' ? MEDIA_DEFAULT_TRANSFORM : OVERLAY_DEFAULT_TRANSFORM))
+
+  const nextPosition = { ...(base.position ?? (item.kind === 'media' ? { x: 0, y: 0 } : { x: 0.5, y: 0.5 })) }
+  const nextScale = { ...(base.scale ?? { x: 1, y: 1 }) }
+  const nextAnchor = { ...(base.anchor ?? { x: 0.5, y: 0.5 }) }
+  let nextRotation = base.rotation ?? 0
+  let nextOpacity = base.opacity ?? 1
+  let nextFitMode = base.fitMode
+  let nextCrop = base.crop
+
+  let hasStaticChange = reset || clearCrop
+  if (operation.position !== undefined) {
+    const pos = pair(operation.position, 'position', -100000, 100000)
+    nextPosition.x = pos.x
+    nextPosition.y = pos.y
+    hasStaticChange = true
+  }
+  if (operation.x !== undefined) { nextPosition.x = number(operation.x, 'x', -100000, 100000); hasStaticChange = true }
+  if (operation.y !== undefined) { nextPosition.y = number(operation.y, 'y', -100000, 100000); hasStaticChange = true }
+  if (operation.scale !== undefined) {
+    if (typeof operation.scale === 'number') {
+      const uniform = number(operation.scale, 'scale', 0.01, 100)
+      nextScale.x = uniform
+      nextScale.y = uniform
+    } else {
+      const sc = pair(operation.scale, 'scale', 0.01, 100)
+      nextScale.x = sc.x
+      nextScale.y = sc.y
+    }
+    hasStaticChange = true
+  }
+  if (operation.scaleX !== undefined) { nextScale.x = number(operation.scaleX, 'scaleX', 0.01, 100); hasStaticChange = true }
+  if (operation.scaleY !== undefined) { nextScale.y = number(operation.scaleY, 'scaleY', 0.01, 100); hasStaticChange = true }
+  if (operation.anchor !== undefined) {
+    const anc = pair(operation.anchor, 'anchor', 0, 1)
+    nextAnchor.x = anc.x
+    nextAnchor.y = anc.y
+    hasStaticChange = true
+  }
+  if (operation.anchorX !== undefined) { nextAnchor.x = number(operation.anchorX, 'anchorX', 0, 1); hasStaticChange = true }
+  if (operation.anchorY !== undefined) { nextAnchor.y = number(operation.anchorY, 'anchorY', 0, 1); hasStaticChange = true }
+  if (operation.rotation !== undefined) { nextRotation = number(operation.rotation, 'rotation', -3600, 3600); hasStaticChange = true }
+  if (operation.opacity !== undefined) { nextOpacity = number(operation.opacity, 'opacity', 0, 1); hasStaticChange = true }
+  if (operation.fitMode !== undefined) {
+    const mode = text(operation.fitMode, 'fitMode', 32)
+    if (!VALID_FIT_MODES.has(mode)) invalid('fitMode must be contain, cover, stretch, or none')
+    nextFitMode = mode as Transform['fitMode']
+    hasStaticChange = true
+  }
+  if (clearCrop) {
+    nextCrop = undefined
+  } else if (operation.crop !== undefined) {
+    nextCrop = normalizeCropRect(operation.crop)
+    hasStaticChange = true
+  }
+
+  const expandedKeyframes: Array<{ property: string; timeSec: number; value: number; easing?: EasingType }> = []
+  if (operation.keyframes !== undefined) {
+    if (!Array.isArray(operation.keyframes) || operation.keyframes.length === 0 || operation.keyframes.length > 32) {
+      invalid('keyframes must be a non-empty array of up to 32 transform keyframes')
+    }
+    for (let index = 0; index < operation.keyframes.length; index++) {
+      const kf = fields(operation.keyframes[index], `keyframes[${index}]`)
+      onlyKeys(kf, ['timeSec', 'x', 'y', 'scale', 'scaleX', 'scaleY', 'rotation', 'opacity', 'easing'], `keyframes[${index}]`)
+      if (kf.scale !== undefined && (kf.scaleX !== undefined || kf.scaleY !== undefined)) {
+        invalid(`keyframes[${index}] must not combine scale with scaleX or scaleY`)
+      }
+      const timeSec = number(kf.timeSec, `keyframes[${index}].timeSec`, 0, item.item.duration + 1e-6)
+      const easingRaw = kf.easing ?? 'ease-in-out'
+      if (typeof easingRaw !== 'string' || !VALID_EASINGS.has(easingRaw)) {
+        invalid(`Unsupported easing "${String(easingRaw)}"`)
+      }
+      const easing = easingRaw as EasingType
+      const beforeCount = expandedKeyframes.length
+      if (kf.x !== undefined) expandedKeyframes.push({ property: 'position.x', timeSec, value: kf.x as number, easing })
+      if (kf.y !== undefined) expandedKeyframes.push({ property: 'position.y', timeSec, value: kf.y as number, easing })
+      if (kf.scale !== undefined) {
+        const s = number(kf.scale, `keyframes[${index}].scale`, 0.01, 100)
+        expandedKeyframes.push({ property: 'scale.x', timeSec, value: s, easing })
+        expandedKeyframes.push({ property: 'scale.y', timeSec, value: s, easing })
+      }
+      if (kf.scaleX !== undefined) expandedKeyframes.push({ property: 'scale.x', timeSec, value: kf.scaleX as number, easing })
+      if (kf.scaleY !== undefined) expandedKeyframes.push({ property: 'scale.y', timeSec, value: kf.scaleY as number, easing })
+      if (kf.rotation !== undefined) expandedKeyframes.push({ property: 'rotation', timeSec, value: kf.rotation as number, easing })
+      if (kf.opacity !== undefined) expandedKeyframes.push({ property: 'opacity', timeSec, value: kf.opacity as number, easing })
+      if (expandedKeyframes.length === beforeCount) {
+        invalid(`keyframes[${index}] must specify at least one transform channel`)
+      }
+    }
+  }
+
+  if (!hasStaticChange && expandedKeyframes.length === 0) {
+    invalid('Provide at least one transform property, reset, clearCrop, or keyframes')
+  }
+
+  const nextTransform: Transform = {
+    ...base,
+    position: nextPosition,
+    scale: nextScale,
+    anchor: nextAnchor,
+    rotation: nextRotation,
+    opacity: nextOpacity,
+    ...(nextFitMode !== undefined ? { fitMode: nextFitMode } : {}),
+    ...(nextCrop !== undefined ? { crop: nextCrop } : {}),
+  }
+  if (clearCrop || reset) {
+    delete (nextTransform as { crop?: unknown }).crop
+  }
+
+  if (hasStaticChange) {
+    if (item.kind === 'media') {
+      const replace = reset || clearCrop
+      await draft.action('transform/update', {
+        clipId: item.id,
+        transform: nextTransform,
+        ...(replace ? { replace: true } : {}),
+      })
+    } else if (item.kind === 'text') {
+      await draft.action('text/update', { clipId: item.id, updates: { transform: nextTransform } })
+    } else if (item.kind === 'shape') {
+      await draft.action('shape/update', { clipId: item.id, updates: { transform: nextTransform } })
+    } else {
+      await draft.action('svg/update', { clipId: item.id, updates: { transform: nextTransform } })
+    }
+  }
+
+  let keyframeCount = 0
+  if (expandedKeyframes.length > 0) {
+    const kfRes = await setKeyframes(draft, {
+      clipId: item.id,
+      mode: operation.keyframeMode ?? 'merge',
+      keyframes: expandedKeyframes,
+    })
+    keyframeCount = kfRes.keyframeCount
+  }
+
+  return {
+    clipId: item.id,
+    ...(item.kind === 'media' ? { fitMode: nextTransform.fitMode ?? 'contain', hasCrop: Boolean(nextTransform.crop) } : {}),
+    animated: expandedKeyframes.length > 0,
+    ...(expandedKeyframes.length > 0 ? { keyframeCount } : {}),
+    reset,
+  }
+}
+
 export async function setTextAnimation(draft: NativeDraft, operation: Fields) {
   const item = requireItem(draft.project, operation.clipId)
   if (item.kind !== 'text') invalid('set_text_animation requires an editable text clip')

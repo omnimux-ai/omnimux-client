@@ -11,11 +11,11 @@ import { reconcileMulticamAudio } from '../openreel/core/multicam/fixed-audio'
 import { sourceProjection } from '../../timeline/nativeProjectFields.js'
 import { assertSafeFields, boolean, fields, invalid, referenceId, text, type Fields } from './native-input'
 import { relinkNativeMedia, stageNativeMedia, type ResolvedNativeMedia } from './native-media'
-import { editText, setClipEffect, setKeyframes, setTextAnimation } from './native-overlays'
+import { editText, setClipEffect, setKeyframes, setTextAnimation, setTransform } from './native-overlays'
 import { cutTranscriptRanges, importSubtitles, removeMarker, setAudioDucking, setCaptionStyle, setMarker, syncClipsToBeats } from './native-rhythm'
 import { addGraphicInstance, applyEditingTemplateToDraft, removeGraphicInstance, updateGraphicParams } from './native-templates'
 import { NativeDraft, addMediaClip, addTrack, addTransition, cutSilences, moveClip, removeClip, removeRange, removeTrack,
-  removeTransition, requireClearConfirmation, setSpeed, setTrackState, setVolume, splitClip, trimClip } from './native-timeline'
+  removeTransition, requireClearConfirmation, setSpeed, setSpeedRamp, setTrackState, setVolume, splitClip, trimClip } from './native-timeline'
 import type { MediaItem } from '../openreel/core/types/project'
 
 export type { ResolvedNativeMedia } from './native-media'
@@ -46,12 +46,14 @@ const edits = {
   cut_silences: cutSilences,
   set_volume: setVolume,
   set_speed: setSpeed,
+  set_speed_ramp: setSpeedRamp,
   add_text: editText,
   set_text: editText,
   set_subtitle_style: editText,
   add_transition: addTransition,
   remove_transition: removeTransition,
   set_clip_effect: setClipEffect,
+  set_transform: setTransform,
   add_graphic_instance: addGraphicInstance,
   update_graphic_params: updateGraphicParams,
   remove_graphic_instance: removeGraphicInstance,

@@ -7,6 +7,7 @@ import { createHeadlessEditRunner } from './live/headlessEdit.js'
 import { MAX_SNAPSHOT_FRAMES, persistSnapshot } from './live/snapshot.js'
 import { authorizeClipEditOperations } from './media/authorizeToolMedia.js'
 import { generateMediaContactSheet } from './media/contactSheet.js'
+import { validateLoudnessOptions } from './media/loudness.js'
 import { compactNoteProjection, createMediaNotesStore } from './media/mediaNotes.js'
 import { resolveAuthorizedMediaDigest, resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
 import { reconcileProjectMedia } from './media/reconcile.js'
@@ -160,6 +161,16 @@ const EDIT_FIELDS = {
   cut_silences: { trackId: string(256), minSilenceSec: seconds, silences: arrayOf(objectParams(range), 250) },
   set_volume: { clipId, volume: { ...seconds, maximum: 2 }, muted: boolean },
   set_speed: { clipId, speed: required(positive) },
+  set_speed_ramp: {
+    clipId,
+    clear: boolean,
+    pitchCorrection: boolean,
+    keyframes: arrayOf(objectParams({
+      timeSec: required(seconds),
+      speed: required({ type: 'number', minimum: 0.1, maximum: 20 }),
+      easing: choices(...KEYFRAME_EASINGS),
+    }), 20, 0),
+  },
   add_text: { clipId: string(256), trackId: string(256), kind: choices('subtitle', 'title'), ...textFields, content: required(textFields.content) },
   set_text: { clipId, ...textFields },
   set_subtitle_style: { clipId, ...textFields, ...captionExtendedStyleFields, style: objectParams(captionStyleFields) },
@@ -167,6 +178,41 @@ const EDIT_FIELDS = {
   remove_transition: { transitionId: string(256), clipId: string(256), edge: choices('in', 'out') },
   set_clip_effect: { clipId, ...transformFields, transform: objectParams(transformFields), filterId: string(100), strength: { ...seconds, maximum: 1 },
     filterIntensity: { ...seconds, maximum: 100 } },
+  set_transform: {
+    clipId,
+    x: { type: 'number' },
+    y: { type: 'number' },
+    position: point,
+    scale: oneOf(positive, point),
+    scaleX: positive,
+    scaleY: positive,
+    anchor: point,
+    anchorX: { type: 'number', minimum: 0, maximum: 1 },
+    anchorY: { type: 'number', minimum: 0, maximum: 1 },
+    rotation: { type: 'number' },
+    opacity: { ...seconds, maximum: 1 },
+    fitMode: choices('contain', 'cover', 'stretch', 'none'),
+    crop: objectParams({
+      x: required({ type: 'number', minimum: 0, maximum: 1 }),
+      y: required({ type: 'number', minimum: 0, maximum: 1 }),
+      width: required({ type: 'number', exclusiveMinimum: 0, maximum: 1 }),
+      height: required({ type: 'number', exclusiveMinimum: 0, maximum: 1 }),
+    }),
+    clearCrop: boolean,
+    reset: boolean,
+    keyframeMode: choices('merge', 'replace'),
+    keyframes: arrayOf(objectParams({
+      timeSec: required(seconds),
+      x: { type: 'number' },
+      y: { type: 'number' },
+      scale: positive,
+      scaleX: positive,
+      scaleY: positive,
+      rotation: { type: 'number' },
+      opacity: { ...seconds, maximum: 1 },
+      easing: choices(...KEYFRAME_EASINGS),
+    }), 32, 1),
+  },
   add_graphic_instance: {
     templateId: string(128), libraryAssetId: string(256), fileId: string(256),
     instanceId: string(128), name: string(120), trackId: string(256),
@@ -1026,15 +1072,36 @@ export function createClipTools({
         )
         return enrichDiagnosticsWithReconcile(base, reconciled)
       }),
-    tool('clip_export', 'Render and save an MP4 for the visible Clip project. Set confirm only when the user explicitly asks for an export. Pass autoOpen=true with projectId to open the project before exporting (defaults to false). Returns the saved file and actual canvas commit status.', 300_000,
-      { ...targetArgs, ...revisionArgs, confirm: required(boolean), resolution: choices('720p', '1080p', '4k'), fps: positive,
-        autoOpen: { ...boolean, description: 'When true and projectId is provided, open the project in the visible editor before starting the export. Defaults to false.' } }, (args, exec) => {
+    tool('clip_export', 'Render and save an MP4 for the visible Clip project. Set confirm only when the user explicitly asks for an export. Optional loudnessTargetLufs (-36 to -5 LUFS, e.g. -14) and truePeakLimitDbtp (-9 to 0, default -1.5) apply two-pass FFmpeg EBU R128 loudness normalization on the Host after encode. Pass autoOpen=true with projectId to open the project before exporting (defaults to false). Returns the saved file and actual canvas commit status.', 300_000,
+      {
+        ...targetArgs,
+        ...revisionArgs,
+        confirm: required(boolean),
+        resolution: choices('720p', '1080p', '4k'),
+        fps: positive,
+        loudnessTargetLufs: { type: 'number', minimum: -36, maximum: -5, description: 'Optional target integrated loudness in LUFS (-36 to -5, e.g. -14). Enables Host two-pass FFmpeg loudnorm after encode.' },
+        truePeakLimitDbtp: { type: 'number', minimum: -9, maximum: 0, description: 'Optional true-peak ceiling in dBTP (-9 to 0; defaults to -1.5 when loudnessTargetLufs is set).' },
+        autoOpen: { ...boolean, description: 'When true and projectId is provided, open the project in the visible editor before starting the export. Defaults to false.' },
+      }, (args, exec) => {
         if (args.confirm !== true) throw new ClipDomainError('CONFIRMATION_REQUIRED', 'Clip export requires an explicit request from the user.')
         if (!exportJobs) throw ClipDomainError.exportEncodeFailed('The Clip export service is unavailable.')
-        const { autoOpen, ...rest } = args
+        const loudness = validateLoudnessOptions({
+          loudnessTargetLufs: args.loudnessTargetLufs,
+          truePeakLimitDbtp: args.truePeakLimitDbtp,
+        })
+        const { autoOpen, loudnessTargetLufs: _lufs, truePeakLimitDbtp: _peak, ...rest } = args
         const runLiveExport = (target) => live('clip_export', 295_000, target, exec, { checkRevision: true,
           prepare: ({ requestId, projectId, baseRevision, binding, revisionEpoch, editorInstanceId, draftWriterId }) =>
-            exportJobs.begin({ requestId, projectId, projectRevision: baseRevision, binding, revisionEpoch, editorInstanceId, draftWriterId }),
+            exportJobs.begin({
+              requestId,
+              projectId,
+              projectRevision: baseRevision,
+              binding,
+              revisionEpoch,
+              editorInstanceId,
+              draftWriterId,
+              ...(loudness ? { loudnessTargetLufs: loudness.targetLufs, truePeakLimitDbtp: loudness.truePeakLimitDbtp } : {}),
+            }),
           observe: ({ exportJobId }) => exportResult(exportJobs, exportJobId),
         })
         if (autoOpen !== true) return runLiveExport(rest)
@@ -1068,5 +1135,5 @@ export function registerClipTools(ctx, tools) {
 
 export const CLIP_PROMPT = `Use OmniMux Clip tools to read or operate the right-side OpenReel editor. Before editing, read the target with live or saved clip_get and reuse its revision and revisionEpoch as baseRevision and baseRevisionEpoch for the same project and window. All tool times are seconds.
 Use clip_look_media to inspect unplaced or project video/image assets via timestamped JPEG contact sheets before editing, and clip_note_media to cache concise SHA-256 visual notes (auto-surfaced in clip_get and invalidated if bytes change). Use clip_get or clip_diagnostics to read saved projects and diagnose offline/drifted media reasons. Use clip_templates to discover built-in or asset-library graphic templates, editing templates, and text animation presets before applying them. Use clip_recipes to list, read or validate saved replication recipes, clip_recipe_save to create or update one, clip_recipe_export to reverse-extract a recipe from a saved project timeline, and clip_recipe_batch to replicate one recipe across multiple products sequentially (see skills/clip-recreate/SKILL.md). Use clip_analyze to inspect subtitles/pauses/filler words (mode: "transcript", supports live or saved projects) or run local BPM beat and highlight analysis on open editor audio (mode: "beats" | "highlights"). When AMBIGUOUS_TARGET lists multiple projects or windows, resolve the target from the user's instruction or ask which one they mean. Use clip_open when asked to open a specific editor, or pass autoOpen=true with projectId on clip_snapshot/clip_export when the target project is not yet open.
-Use clip_edit for the requested changes (including import_media, relink_media, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project, it routes exclusively to the live editor. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true.
+Use clip_edit for the requested changes (including import_media, relink_media, set_speed_ramp, set_transform, add_graphic_instance/update_graphic_params/remove_graphic_instance, apply_editing_template, set_keyframes, set_text_animation, import_subtitles, set_caption_style, cut_transcript_ranges, set_marker, remove_marker, set_audio_ducking, and sync_clips_to_beats), optionally with validateOnly first. When a saved projectId has no active live editor lease or retained canvas, clip_edit executes deterministically headlessly against the saved Host project (note sync_clips_to_beats requires explicit beats[] when headless); when a live editor holds the project, it routes exclusively to the live editor. Set confirmDestructive only with explicit user intent to delete a populated track or clear the timeline. Use clip_motion_clip for sandboxed code-driven shots (charts/UI/3D), then import_media or relink_media(allowVersionUpdate=true) via motionClipId (see skills/clip-motion-code/SKILL.md). Use clip_export only on an explicit export request, with confirm=true (optionally passing loudnessTargetLufs such as -14 and truePeakLimitDbtp such as -1.5 for two-pass FFmpeg loudness normalization).
 On REVISION_CONFLICT, read the current revision and reconsider the edit. For outcome-unknown, recheck the same request ID. Follow skills/clip-craft/SKILL.md for editing decisions and skills/clip-recreate/SKILL.md for reference recreation workflows.`
