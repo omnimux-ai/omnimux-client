@@ -228,6 +228,7 @@ test('createLiveChannel wires presence lifecycle across command, validateOnly, c
     },
   }
   const nextCommandPayload = new Map()
+  const clearedProjects = []
   let executeBehavior = async () => ({ revision: 2, undoStep: true, results: [{ type: 'set_speed', clipId: 'clip-1' }] })
   const win = {
     document: { visibilityState: 'visible' },
@@ -255,6 +256,7 @@ test('createLiveChannel wires presence lifecycle across command, validateOnly, c
       isEditorReady: () => true,
       projection: (revision) => ({ projectId: 'proj-live', revision }),
       subscribeContext: () => () => {},
+      clearShadowDrafts: (projectId) => { clearedProjects.push(projectId ?? '*') },
     },
     execute: (cmd, ctx) => executeBehavior(cmd, ctx),
     window: win,
@@ -334,7 +336,28 @@ test('createLiveChannel wires presence lifecycle across command, validateOnly, c
   assert.equal(presence.getState().phase, 'idle')
   assert.equal(timers.pending.size, 0)
 
-  // 5) release & dispose clear active lingering
+  // 5) shadow draft stage/inspect/discard stay idle; committed_noop clears working indicator without lingering
+  executeBehavior = async () => ({ revision: 1, undoStep: false, persisted: false, results: [{ type: 'set_speed', clipId: 'clip-1' }] })
+  nextCommandPayload.set('cmd-stage-1', makeCmd('cmd-stage-1', 'clip_edit', {
+    draft: { action: 'stage' },
+    operations: [{ type: 'set_speed', clipId: 'clip-1', speed: 1.5 }],
+  }))
+  done = waitForReceipt('cmd-stage-1')
+  onCommand({ payload: { requestId: 'cmd-stage-1' } })
+  await done
+  assert.equal(presence.getState().phase, 'idle')
+
+  executeBehavior = async () => ({ revision: 1, undoStep: false, persisted: false, compactedNoop: true, results: [] })
+  nextCommandPayload.set('cmd-commit-noop', makeCmd('cmd-commit-noop', 'clip_edit', {
+    draft: { action: 'commit', draftId: 'draft_1' },
+  }))
+  done = waitForReceipt('cmd-commit-noop')
+  onCommand({ payload: { requestId: 'cmd-commit-noop' } })
+  await done
+  assert.equal(presence.getState().phase, 'idle')
+  assert.equal(timers.pending.size, 0)
+
+  // 6) release & dispose clear active lingering and purge live shadow drafts
   executeBehavior = async () => ({ revision: 2, undoStep: true, results: [{ type: 'set_speed', clipId: 'clip-1' }] })
   nextCommandPayload.set('cmd-edit-2', makeCmd('cmd-edit-2', 'clip_edit', {
     operations: [{ type: 'set_speed', clipId: 'clip-1', speed: 1.5 }],
@@ -345,6 +368,7 @@ test('createLiveChannel wires presence lifecycle across command, validateOnly, c
   assert.equal(presence.getState().phase, 'lingering')
   await channel.release(owner)
   assert.equal(presence.getState().phase, 'idle')
+  assert.ok(clearedProjects.includes('proj-live'))
 
   owner.lease = { leaseId: 'lease-1', windowId: 'win-1', expiresAt: Date.now() + 60_000 }
   nextCommandPayload.set('cmd-edit-3', makeCmd('cmd-edit-3', 'clip_edit', {
@@ -357,4 +381,5 @@ test('createLiveChannel wires presence lifecycle across command, validateOnly, c
   channel.dispose()
   assert.equal(presence.getState().phase, 'idle')
   assert.equal(timers.pending.size, 0)
+  assert.equal(clearedProjects.at(-1), '*')
 })

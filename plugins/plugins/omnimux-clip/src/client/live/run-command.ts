@@ -125,11 +125,24 @@ export async function runNativeCommand(command: Command, run: Execution) {
   if (operation === 'clip_get') {
     const { readNativeSnapshot } = await import('./native-view')
     run.assertCurrent()
-    return { ...readNativeSnapshot({ ...args, binding: command.binding, revision: run.revision() }), revisionEpoch: command.revisionEpoch ?? 0 }
+    return {
+      ...readNativeSnapshot({
+        ...args,
+        binding: command.binding,
+        revision: run.revision(),
+        revisionEpoch: command.revisionEpoch ?? 0,
+      }),
+      revisionEpoch: command.revisionEpoch ?? 0,
+    }
   }
   if (operation === 'clip_edit') {
     const { executeNativeEdit } = await import('./native-edit')
-    return executeNativeEdit(args, { assertCurrent: run.assertCurrent, resolveMedia: op => resolveMedia(op, run, command.binding) })
+    return executeNativeEdit(args, {
+      assertCurrent: run.assertCurrent,
+      revision: run.revision,
+      revisionEpoch: command.revisionEpoch ?? 0,
+      resolveMedia: op => resolveMedia(op, run, command.binding),
+    })
   }
   if (operation === 'clip_view') {
     const { executeNativeView } = await import('./native-view')

@@ -11,6 +11,7 @@ import { saveMediaBlob } from '../openreel/web/services/media-storage'
 import { getOpenReelRoute, resetOpenReelRouter } from '../openreel/web/hooks/use-router'
 import { createMissingMediaItem, restoreMediaItem } from '../openreel/web/utils/media-recovery'
 import { fetchHostMediaBlob, hasAuthenticatedClipHost } from './host-media'
+import { clearLiveShadowDrafts } from './live-shadow-drafts'
 import { mediaDigest, verifiedMediaBlob } from './media-source'
 import { createStoredMediaRecovery } from './media-recovery'
 
@@ -173,6 +174,7 @@ export const nativeEditorState = {
     const generation = ++loadGeneration
     await waitForSharedRenderer()
     if (generation !== loadGeneration || !stillCurrent()) return
+    clearLiveShadowDrafts()
     suspend()
     useProjectStore.setState({ hasOpenProject: false })
     resetOpenReelRouter()
@@ -183,6 +185,7 @@ export const nativeEditorState = {
     const isCurrent = () => generation === loadGeneration && stillCurrent()
     await loadEngineModules()
     if (!isCurrent()) return
+    clearLiveShadowDrafts()
     const readStored = createStoredMediaRecovery(record.project.id, record.binding, isCurrent)
     const sourceItems = record.project.mediaLibrary.items
     const items: MediaItem[] = []
@@ -222,6 +225,7 @@ export const nativeEditorState = {
     }
   },
   isEditorReady: () => getOpenReelRoute().route === 'editor' && useEngineStore.getState().initialized,
+  clearShadowDrafts: clearLiveShadowDrafts,
   projection(revision: number) {
     const project = useProjectStore.getState().getFullProject()
     const timelineState = useTimelineStore.getState()

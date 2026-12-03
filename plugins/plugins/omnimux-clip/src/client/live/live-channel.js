@@ -62,6 +62,7 @@ export function createLiveChannel({ session, storage, native, execute, window, p
 
   async function release(owner) {
     presence.clear()
+    native.clearShadowDrafts?.(owner?.record?.project?.id)
     catalogRegistration?.detach()
     catalogRegistration = null
     const lease = owner?.lease
@@ -265,7 +266,10 @@ export function createLiveChannel({ session, storage, native, execute, window, p
         }
       }
       tracksPresence = PRESENCE_OPERATIONS.has(command.operation)
-        && !(command.operation === 'clip_edit' && command.args?.validateOnly === true)
+        && !(command.operation === 'clip_edit' && (
+          command.args?.validateOnly === true
+          || ['stage', 'inspect', 'discard'].includes(command.args?.draft?.action)
+        ))
       try {
         if (command.protocolVersion !== 1 || command.requestId !== requestId || command.projectId !== owner.record.project.id
           || command.mode !== owner.site.mode || command.tabInstanceId !== owner.site.tabInstanceId
@@ -287,7 +291,11 @@ export function createLiveChannel({ session, storage, native, execute, window, p
           Object.assign(receipt.body.result, await session.save(owner, receipt))
         }
         if (tracksPresence) {
-          presence.finish(requestId, extractPresenceFromResult(command, receipt.body.result, owner.record.project))
+          if (command.operation === 'clip_edit' && receipt.body.result?.compactedNoop) {
+            presence.clear(requestId)
+          } else {
+            presence.finish(requestId, extractPresenceFromResult(command, receipt.body.result, owner.record.project))
+          }
         }
       } catch (error) {
         if (tracksPresence) presence.clear(requestId)
@@ -440,6 +448,7 @@ export function createLiveChannel({ session, storage, native, execute, window, p
     dispose() {
       active = false
       presence.clear()
+      native.clearShadowDrafts?.()
       clearTimeout(pulseTimer)
       window.clearInterval(interval)
       stopContext()

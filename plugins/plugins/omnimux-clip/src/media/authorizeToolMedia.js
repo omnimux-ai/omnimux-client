@@ -357,7 +357,8 @@ async function authorizeSourceSelector(selector, {
  */
 export async function authorizeClipEditOperations(args, context) {
   const operations = []
-  for (const op of args.operations) {
+  const rawOperations = Array.isArray(args.operations) ? args.operations : []
+  for (const op of rawOperations) {
     if (op && typeof op === 'object' && Object.hasOwn(op, 'resolvedTemplate')) {
       throw ClipDomainError.invalidJson('resolvedTemplate is reserved for Host template resolution.')
     }
