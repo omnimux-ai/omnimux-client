@@ -726,6 +726,7 @@ export function InfluencerStage({ t, store, visible = true }) {
               <HistoryPanel
                 t={t}
                 tasks={tasks}
+                taxonomy={taxonomy}
                 onOpenPreview={(task, child) => setPreviewTarget({ task, child })}
                 onOpenMultiView={(task, child) => setMvTarget({ parent: task, child })}
                 onGenerateMultiView={handleGenerateMultiView}

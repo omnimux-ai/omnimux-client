@@ -19,6 +19,18 @@ describe('MediaCard and CardGrid contract', () => {
     assert.match(cardCss, /aspect-ratio:\s*9\s*\/\s*16/)
   })
 
+  it('supports 16:10 frameless tray variant, titleActions, and cornerActions while stopping nested click propagation', () => {
+    assert.match(cardTsx, /"16:10"/)
+    assert.match(cardCss, /aspect-ratio:\s*16\s*\/\s*10/)
+    assert.match(cardTsx, /type MediaCardVariant = "boxed" \| "tray"/)
+    assert.match(cardTsx, /titleActions/)
+    assert.match(cardTsx, /cornerActions/)
+    assert.match(cardTsx, /isNestedAction/)
+    assert.match(cardCss, /\.tray\b/)
+    assert.match(cardCss, /--dsw-alias-bg-module-platform/)
+    assert.match(cardCss, /\.titleRow/)
+  })
+
   it('renders top-right badge and hover action overlay slot', () => {
     assert.match(cardTsx, /badgeSlot/)
     assert.match(cardTsx, /actionsOverlay/)

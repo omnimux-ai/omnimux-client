@@ -267,7 +267,8 @@ interface DataTableProps<T> {
  * horizontal scroll indicators, and EmptyState integration.
  */
 declare function DataTable<T>({ data, columns, rowKey, selectedRowKeys, onSelectionChange, selectionMode, sortKey, sortDirection, onSortChange, loading, emptyContent, emptyTitle, selectAllLabel, selectRowLabel, stickyHeader, scrollX, className, rowClassName, onRowClick }: DataTableProps<T>): JSX.Element;
-type MediaAspectRatio = "16:9" | "4:3" | "1:1" | "9:16";
+type MediaAspectRatio = "16:9" | "4:3" | "1:1" | "9:16" | "16:10";
+type MediaCardVariant = "boxed" | "tray";
 interface MediaCardProps {
   /** Card title text or node. */
   title: ReactNode;
@@ -277,10 +278,16 @@ interface MediaCardProps {
   coverNode?: ReactNode;
   /** Display aspect ratio, defaults to '16:9'. */
   aspectRatio?: MediaAspectRatio;
+  /** Visual card presentation: boxed (default) or frameless tray. */
+  variant?: MediaCardVariant;
   /** Secondary subtitle or description. */
   subtitle?: ReactNode;
   /** Top-right badge slot (typically a Badge component). */
   badge?: ReactNode;
+  /** Top-right interactive actions rendered beside the badge slot. */
+  cornerActions?: ReactNode;
+  /** Right-aligned action control in the title row (e.g. ellipsis menu trigger). */
+  titleActions?: ReactNode;
   /** Bottom footer metadata node. */
   footer?: ReactNode;
   /** Quick action buttons revealed on hover. */
@@ -298,7 +305,7 @@ interface MediaCardProps {
 }
 /**
  * Media display card with aspect ratio constraints, top-right badge,
- * hover actions overlay, and footer metadata slot.
+ * hover actions overlay, optional tray presentation, and footer metadata slot.
  */
 declare const MediaCard: import("react").ForwardRefExoticComponent<MediaCardProps & import("react").RefAttributes<HTMLDivElement>>;
 interface CardGridProps extends HTMLAttributes<HTMLDivElement> {
@@ -748,5 +755,5 @@ interface PresenceState {
  * keeping `mounted` solely for preserving DOM nodes during exit animation.
  */
 declare function usePresence(open: boolean, exitMs?: number): PresenceState;
-export { ActionRow, type ActionRowProps, AnimatedNumber, type AnimatedNumberProps, Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonSize, type ButtonVariant, CardGrid, type CardGridProps, type CellContext, type ColumnDef, type CompatIconProps, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, DataTable, type DataTableProps, type DialogSize, Divider, type DividerProps, Drawer, type DrawerPlacement, DrawerPortal, type DrawerPortalProps, type DrawerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, EmptyState, type EmptyStateProps, FilterBar, type FilterBarProps, GenWaveCard, type GenWaveCardProps, type HeaderContext, IconButton, type IconButtonProps, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSwap, type IconSwapProps, IconTrashOutline16, InputField, type InputFieldProps, MOTION_TOKENS_CSS, MOTION_VARS, type MediaAspectRatio, MediaCard, type MediaCardProps, ModalDialog, type ModalDialogProps, PageHeader, type PageHeaderProps, type PageHeaderTabItem, type PluginAccess, type PortalContainer, type PresencePhase, type PresenceState, SearchField, type SearchFieldHandle, type SearchFieldProps, SelectableTile, type SelectableTileProps, type SidebarCoordinatorApi, type SidebarEntryOptions, type SortDirection, type StageBox, StageContainer, type StageContainerProps, StageHeader, type StageHeaderProps, type StageHostSingleton, type StageStore, StatBar, type StatBarProps, type StatItem, Table, TableBody, type TableBodyProps, TableCell, type TableCellProps, TableHead, type TableHeadProps, TableHeader, type TableHeaderProps, type TableProps, TableRow, type TableRowProps, Tabs, type TabsProps, type TabsVariant, type TileSelectionMode, Toolbar, type ToolbarProps, type WorkbenchSidebarEntryOptions, type WorkbenchStageStoreOptions, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, resolvePortalContainer, trapFocus, usePrefersReducedMotion, usePresence };
+export { ActionRow, type ActionRowProps, AnimatedNumber, type AnimatedNumberProps, Badge, type BadgeProps, type BadgeShape, type BadgeSize, type BadgeVariant, Button, type ButtonProps, type ButtonSize, type ButtonVariant, CardGrid, type CardGridProps, type CellContext, type ColumnDef, type CompatIconProps, ConfirmModal, type ConfirmModalProps, CopyButton, type CopyButtonProps, type CopyState, DataTable, type DataTableProps, type DialogSize, Divider, type DividerProps, Drawer, type DrawerPlacement, DrawerPortal, type DrawerPortalProps, type DrawerProps, type DropdownOption, DropdownSelect, type DropdownSelectProps, EmptyState, type EmptyStateProps, FilterBar, type FilterBarProps, GenWaveCard, type GenWaveCardProps, type HeaderContext, IconButton, type IconButtonProps, IconCheckOutline16, IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronUpOutline14, IconCloseFill14, IconCloseOutline16, IconCopyOutline16, IconDownloadOutline16, IconEditOutline16, IconEllipsisOutline16, IconLoadingOutline16, IconPaperclipOutline16, IconPlayOutline16, IconPlusOutline16, IconRefreshOutline14, IconRefreshOutline16, IconRightUpOutline14, IconSearchOutline16, IconSwap, type IconSwapProps, IconTrashOutline16, InputField, type InputFieldProps, MOTION_TOKENS_CSS, MOTION_VARS, type MediaAspectRatio, MediaCard, type MediaCardProps, type MediaCardVariant, ModalDialog, type ModalDialogProps, PageHeader, type PageHeaderProps, type PageHeaderTabItem, type PluginAccess, type PortalContainer, type PresencePhase, type PresenceState, SearchField, type SearchFieldHandle, type SearchFieldProps, SelectableTile, type SelectableTileProps, type SidebarCoordinatorApi, type SidebarEntryOptions, type SortDirection, type StageBox, StageContainer, type StageContainerProps, StageHeader, type StageHeaderProps, type StageHostSingleton, type StageStore, StatBar, type StatBarProps, type StatItem, Table, TableBody, type TableBodyProps, TableCell, type TableCellProps, TableHead, type TableHeadProps, TableHeader, type TableHeaderProps, type TableProps, TableRow, type TableRowProps, Tabs, type TabsProps, type TabsVariant, type TileSelectionMode, Toolbar, type ToolbarProps, type WorkbenchSidebarEntryOptions, type WorkbenchStageStoreOptions, copyToClipboard, createPortalSafe, createSidebarEntry, createStageStore, createWorkbenchSidebarEntry, createWorkbenchStageStore, ensureMotionTokens, focusFirstDescendant, getPrefersReducedMotion, resolvePortalContainer, trapFocus, usePrefersReducedMotion, usePresence };
 //# sourceMappingURL=index.d.ts.map
