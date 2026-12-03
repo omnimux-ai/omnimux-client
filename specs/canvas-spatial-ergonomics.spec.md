@@ -36,3 +36,16 @@
   - `⌘L` 根据选区分布智能串联或扇入连接所选节点（全部经 `validateConnectionDetailed` 校验）。
   - `⌘Enter` 在单选就绪的生成型 `material` 节点时触发该节点生成。
 - **AC-7（主题、双语与门禁合规）**：新增浮层 100% 实色背景且无 `backdrop-filter`，全部色值消费 `--wb-*` / `--dsw-alias-*` Token，UI 文案无中点 `·`，`dict.zh.ts` 与 `dict.en.ts` 完全对称，并通过亮/暗主题及 `640px` 窄分屏验证。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux-workflow/src/canvas/editor/ux-overhaul-workflow.test.mjs` :: `CanvasEditor & useCanvasClipboard & HeaderControls enforce undoStep, top-level grid align, viewport spawn, and visible undo/redo`
+  - **原断言**：`assert.match(editor, /if\s*\(node\.parentId\)\s*return\s*node;/);` 校验 `CanvasEditor.tsx` 中的旧 3 列平铺循环。
+  - **必须改的理由**：`handleAlignGrid` 已升级为委派给拓扑分层整理函数 `planDagTidyLayout(current, edges)`（支持按连接流向从左到右分层与重心排序），仅调整可见顶层节点、保持组内子节点相对坐标不变的核心保证由 `planDagTidyLayout.ts` 统一承担。
+  - **新期望证据**：`ux-overhaul-workflow.test.mjs` 断言 `CanvasEditor.tsx` 调用 `planDagTidyLayout(`，并由 `planDagTidyLayout.test.mjs`（3/3）直接验证分组整体平移与子节点相对坐标不变。
+- `plugins/plugins/omnimux-workflow/src/canvas/nodes/definitions/videoCompositionDownstream.test.mjs` :: `下游放置：已有素材标题按实际状态点留宽`
+- `plugins/plugins/omnimux-workflow/src/canvas/nodes/definitions/videoCompositionDownstream.test.mjs` :: `下游放置：执行完成的模拟结果按文字徽标留宽`
+- `plugins/plugins/omnimux-workflow/src/canvas/nodes/definitions/videoCompositionDownstream.test.mjs` :: `下游放置：已有卡片的横向长标题也占位`
+  - **原断言**：在旧上限 `CANVAS_ZOOM_CONFIG.maxZoom = 1.29` 下断言避让目标纵坐标 `y = 419`（`Math.floor(4 / 1.29) = 3`）。
+  - **必须改的理由**：本 PR 将缩放上限扩展至 `200%`（`CANVAS_ZOOM_CONFIG.maxZoom = 2`）且与 `videoCompositionDownstream.ts` 保持单一真源，`Math.floor(NODE_TITLE_GAP / maxZoom)` 按 `4 / 2 = 2` 计算外置标题间隙，保证在 `200%` 缩放下也不重叠。
+  - **新期望证据**：上述用例按 `maxZoom = 2` 对齐新避让纵坐标 `y = 420`（`Host 首次回写` 长标题同步对齐 `200`），`videoCompositionDownstream.test.mjs` 与 `omnimux-workflow` 全量单测（3,789/3,789）全部通过。
