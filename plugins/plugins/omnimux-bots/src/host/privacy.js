@@ -122,6 +122,29 @@ const PROTECTED_BASENAMES = new Set([
   'host.lock', 'journal.jsonl', 'pending.json', 'mcp.json', 'telemetry.json',
 ])
 
+export function extractAttachedOptionPathTails(raw, { skipDeepLeadingSlash = false } = {}) {
+  if (typeof raw !== 'string' || raw.length <= 2) return []
+  if (!raw.startsWith('-') || raw.startsWith('--')) return []
+  const hasPathSignal = raw.includes('/') || raw.includes('\\') || raw.includes('~') || raw.includes('..')
+  if (!hasPathSignal) return []
+  let stopIdx = raw.length - 1
+  for (let i = 1; i < raw.length; i += 1) {
+    if (!/[A-Za-z0-9]/.test(raw[i])) {
+      stopIdx = i
+      break
+    }
+  }
+  const limit = Math.min(stopIdx, 64)
+  const out = []
+  for (let k = 1; k <= limit; k += 1) {
+    const tail = raw.slice(k)
+    if (!tail || tail === '.') continue
+    if (skipDeepLeadingSlash && (tail.startsWith('/') || tail.startsWith('\\')) && k > 4) continue
+    out.push(tail)
+  }
+  return out
+}
+
 export function assertSafeShellInputText(text, { interactivePty = false } = {}) {
   if (typeof text !== 'string' || text === '') return
   if (interactivePty) {
@@ -1919,7 +1942,7 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
           if ((baseName === 'grep' || baseName === 'egrep' || baseName === 'fgrep') && argCands.some(a => (
             a === '--recursive' || a === '--dereference-recursive'
             || a === '-d' || a === '--directories' || a.startsWith('--directories=')
-            || /^-[A-Za-z]*[rRd]/.test(a)
+            || /^-[D-Za-dg-ln-z]*[rRd]/.test(a)
           ))) {
             return `Recursive or directory flag "${val}" in "${baseName}" is blocked near protected scope.`
           }
@@ -1927,7 +1950,7 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
             a === '--pre' || a.startsWith('--pre=')
             || a === '--pre-glob' || a.startsWith('--pre-glob=')
             || a === '--follow' || a === '--search-zip'
-            || /^-[A-Za-z]*[Lz]/.test(a)
+            || /^-[DF-LN-SU-Za-dhik-ln-su-z]*[Lz]/.test(a)
           ))) {
             return `Flag "${val}" in "rg" is blocked near protected scope.`
           }
@@ -4420,10 +4443,23 @@ export function createPrivacyService(ctx, {
       const symMap = checkBase ? await symlinkMapInBase(checkBase, memo) : new Map()
       const symSet = new Set(symMap.keys())
       const symNames = [...symMap.values()]
-      const baseHasProtectedChild = Boolean(baseResolved && protectedEntries.some(entry =>
-        regionsOf(entry).some(r => within(r, baseResolved)),
-      ))
-      const info = { symSet, symNames, baseHasProtectedChild }
+      const protectedFirstSegs = new Set()
+      let baseHasProtectedChild = false
+      if (baseResolved) {
+        for (const entry of protectedEntries) {
+          for (const r of regionsOf(entry)) {
+            const rCanon = await realBeyond(r)
+            for (const reg of rCanon && rCanon !== r ? [r, rCanon] : [r]) {
+              if (within(reg, baseResolved)) {
+                baseHasProtectedChild = true
+                const relSeg = relative(baseResolved, reg).split(/[\\/]+/).filter(Boolean)[0]
+                if (relSeg) protectedFirstSegs.add(foldPath(relSeg))
+              }
+            }
+          }
+        }
+      }
+      const info = { symSet, symNames, baseHasProtectedChild, protectedFirstSegs }
       baseInfoCache.set(key, info)
       return info
     }
@@ -4938,6 +4974,11 @@ export function createPrivacyService(ctx, {
           addExpandedForm(form, allowFormTilde)
           const stripped = form.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
           if (stripped) addExpandedForm(stripped, allowFormTilde)
+          for (const optSource of stripped && stripped !== form ? [form, stripped] : [form]) {
+            for (const optTail of extractAttachedOptionPathTails(optSource)) {
+              addExpandedForm(optTail, false)
+            }
+          }
           if (/[ \t\n]/.test(form) && (tok.hasUnquotedDollar || dynTokenRes.forms.length > 0 || form !== tok.dequoted || stripped.includes('='))) {
             for (const wsPart of form.split(/[ \t\n]+/)) {
               if (!wsPart || wsPart === form) continue
@@ -4981,9 +5022,25 @@ export function createPrivacyService(ctx, {
         const hasUnexpandedBraces = unescaped.includes('{') && unescaped.includes('}')
         for (const variant of normalizeSlashAndDrive(unescaped)) {
           for (const checkBase of checkBases) {
-            const { symSet, symNames, baseHasProtectedChild } = await getBaseInfo(checkBase)
+            const { symSet, symNames, baseHasProtectedChild, protectedFirstSegs } = await getBaseInfo(checkBase)
             const hit = await matchProtectedCandidate(variant, checkBase, symSet, baseHasProtectedChild, false)
             if (hit) return hit
+            if (variant.startsWith('-') && !variant.startsWith('--') && variant.length > 2) {
+              const tailLimit = Math.min(variant.length, 16)
+              for (let k = 1; k < tailLimit; k += 1) {
+                const tail = variant.slice(k)
+                const foldedTail = foldPath(tail)
+                if (
+                  symSet.has(foldedTail)
+                  || protectedFirstSegs.has(foldedTail)
+                  || PROTECTED_BASENAMES.has(tail.toLowerCase())
+                  || tail === '..'
+                ) {
+                  const tailHit = await matchProtectedCandidate(tail, checkBase, symSet, baseHasProtectedChild, false)
+                  if (tailHit) return tailHit
+                }
+              }
+            }
             if (!strict && hasUnexpandedBraces) {
               const firstBrace = variant.indexOf('{')
               const lastBrace = variant.lastIndexOf('}')
@@ -4991,6 +5048,7 @@ export function createPrivacyService(ctx, {
               const suf = lastBrace !== -1 && lastBrace + 1 < variant.length ? variant.slice(lastBrace + 1) : ''
               const extraParts = [
                 pre,
+                ...extractAttachedOptionPathTails(pre),
                 suf.replace(/^[\\/]+/, ''),
                 ...variant.split(/[{} ,]+/),
               ].filter(Boolean)
@@ -5042,12 +5100,9 @@ export function createPrivacyService(ctx, {
       }
     }
 
-    const expandedText = text
-      .replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, homeVal)
-      .replace(/\$\{DSH_HOME\}|\$DSH_HOME(?![A-Za-z0-9_])/g, dshVal)
     const finalBases = dedupeBases([...curBases, ...(Array.isArray(extraBases) ? extraBases : []), base])
     const checkFinalBases = finalBases.length > 0 ? finalBases : [undefined]
-    for (const match of expandedText.matchAll(/(?:~|\.{1,2}|[A-Za-z]:)?(?:[\\/][^\s'"`;|&><(),{}\[\]]+)+/g)) {
+    for (const match of text.matchAll(/(?:~|\.{1,2}|[A-Za-z]:)?(?:[\\/][^\s'"`;|&><(),{}\[\]]+)+/g)) {
       if (!match[0]) continue
       for (const variant of normalizeSlashAndDrive(match[0])) {
         for (const checkBase of checkFinalBases) {

@@ -9,6 +9,7 @@ import {
   expandBraceAlternationsWithMeta,
   expandParamString,
   expandShellTilde,
+  extractAttachedOptionPathTails,
   extractCdActionFromSegment,
   extractCommandSubstitutionScripts,
   extractSubshellScriptsFromSegment,
@@ -240,6 +241,15 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
             rawTokens.add(ec)
             for (const vRel of virtualRels) {
               rawTokens.add(applyVirtualBase(ec, vRel))
+            }
+          }
+          for (const optSource of cleaned !== form ? [form, cleaned] : [cleaned]) {
+            for (const optTail of extractAttachedOptionPathTails(optSource, { skipDeepLeadingSlash: true })) {
+              const safeOptTail = optTail.startsWith('~') ? `./${optTail}` : optTail
+              rawTokens.add(safeOptTail)
+              for (const vRel of virtualRels) {
+                rawTokens.add(applyVirtualBase(safeOptTail, vRel))
+              }
             }
           }
           if (/[ \t\n]/.test(form) && (tok.hasUnquotedDollar || form !== tok.dequoted || cleaned.includes('='))) {

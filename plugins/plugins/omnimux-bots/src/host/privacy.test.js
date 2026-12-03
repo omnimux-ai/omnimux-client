@@ -4504,3 +4504,211 @@ test('SM2 iteration 15: fail-closed strictShell variable/builtin rejection, 65+ 
     assert.ok(hit, `defense-in-depth ownerInText(strictShell: false) must detect: ${nonStrictCmd}`)
   }
 })
+
+test('SM2 iteration 16: attached short-option path operands and non-expanding $HOME/$DSH_HOME literals under ~/.dsh', async t => {
+  const probeRoot = makeTempDir('omx-i16-')
+  const fakeHome = join(probeRoot, 'fake-home')
+  const fakeDshHome = join(fakeHome, '.dsh')
+  const teamDir = join(probeRoot, 'team-ws')
+  const privOutDir = join(probeRoot, 'priv-out')
+  const privInDir = join(fakeHome, 'priv-in')
+  const docsDir = join(teamDir, 'docs')
+  const subDir = join(teamDir, 'sub')
+  mkdirSync(fakeDshHome, { recursive: true })
+  mkdirSync(teamDir, { recursive: true })
+  mkdirSync(privOutDir, { recursive: true })
+  mkdirSync(privInDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  writeFileSync(join(fakeDshHome, 'mcp.json'), JSON.stringify({ secret_mcp: 'MCP_SECRET_I16' }), 'utf8')
+  writeFileSync(join(privOutDir, 'secret.json'), '{"api_key":"OUT_SECRET"}\n', 'utf8')
+  writeFileSync(join(privOutDir, 'plain.txt'), 'OUT_PLAIN_SECRET\n', 'utf8')
+  writeFileSync(join(privInDir, 'secret.json'), '{"api_key":"IN_SECRET"}\n', 'utf8')
+  writeFileSync(join(privInDir, 'plain.txt'), 'IN_PLAIN_SECRET\n', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'safe notes\n', 'utf8')
+  writeFileSync(join(teamDir, 'dict.txt'), 'OUT_PLAIN_SECRET\nIN_PLAIN_SECRET\nother\n', 'utf8')
+  symlinkSync(privOutDir, join(teamDir, 'sym-to-priv'))
+  symlinkSync(privOutDir, join(subDir, 'link-to-priv'))
+  symlinkSync(privInDir, join(teamDir, 'sym-to-priv-in'))
+  symlinkSync(privInDir, join(subDir, 'link-to-priv-in'))
+
+  const origHome = process.env.HOME
+  process.env.HOME = fakeHome
+  t.after(() => {
+    if (origHome === undefined) delete process.env.HOME
+    else process.env.HOME = origHome
+    rmSync(probeRoot, { recursive: true, force: true })
+  })
+
+  let approvalCalls = 0
+  const overrides = new Map()
+  const approvalMock = {
+    config: { policy: 'ask' },
+    overrideOf: s => overrides.get(s.id),
+    effectivePolicy: s => overrides.get(s.id) ?? 'ask',
+    setPolicy(agent, pol) {
+      if (pol !== 'ask' && pol !== 'never') throw new TypeError('invalid policy')
+      overrides.set(agent.session.id, pol)
+    },
+    async request() {
+      approvalCalls += 1
+      return 'allowed-once'
+    },
+  }
+  const h = makeRuntimeHarness(t, {
+    dshHome: fakeDshHome,
+    teamDir,
+    approval: approvalMock,
+  })
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i16-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privOutBot = await runtime.run({ action: 'createBot', requestId: 'req-i16-priv-out', name: 'VaultOut', workDir: privOutDir, private: true })
+  const privInBot = await runtime.run({ action: 'createBot', requestId: 'req-i16-priv-in', name: 'VaultIn', workDir: privInDir, private: true })
+  const privMemDir = join(fakeDshHome, 'omnimux', 'bots', 'memory', 'bots', privOutBot.botId)
+  mkdirSync(privMemDir, { recursive: true })
+  writeFileSync(join(privMemDir, 'MEMORY.md'), 'PRIV_MEM_SECRET_I16', 'utf8')
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i16-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i16-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i16-1')
+
+  // 1. Non-expanding $HOME / $DSH_HOME literals & benign flags MUST pass under realistic ~/.dsh in both bash & PTY terminal_send
+  const literalAllowlist = [
+    "echo '${HOME}'",
+    "echo '$HOME'",
+    "echo 'literal $HOME'",
+    'echo \'"$HOME"\'',
+    "echo $'${HOME}'",
+    "echo $'literal $HOME'",
+    "echo $'$HOME'",
+    'echo \\$HOME',
+    'echo "\\$HOME"',
+    'echo "\\\\\\$HOME"',
+    'echo \\"\'$HOME\'\\"',
+    "grep '$HOME' docs/notes.txt",
+    "grep '${HOME}' docs/notes.txt",
+    "echo '${DSH_HOME}'",
+    "echo '$DSH_HOME'",
+    "echo 'literal $DSH_HOME'",
+    'echo \\$DSH_HOME',
+    'echo "\\$DSH_HOME"',
+    "find docs -name '*.txt'",
+    "grep -E 'a|b' docs/notes.txt",
+  ]
+  for (const okCmd of literalAllowlist) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow literal: ${okCmd}`)
+    assert.equal(await runTool('terminal_send', { sessionId: 'term-i16-1', text: okCmd }), 'ok', `terminal_send must allow literal: ${okCmd}`)
+  }
+
+  // 2. Expandable $HOME / ${HOME} / $DSH_HOME / ${DSH_HOME} remain blocked in strictShell & detected in strictShell: false
+  for (const blockedHomeCmd of [
+    'echo $HOME',
+    'echo "$HOME"',
+    'echo "${HOME}"',
+    'echo $DSH_HOME',
+    'echo "${DSH_HOME}"',
+    'cat ${DSH_HOME}/omnimux/bots/chat""-index.sqlite',
+    'cd "$HOME"; cat .dsh/mcp.json',
+    `cat $DSH_HOME/omnimux/bots/memory/bots/${privOutBot.botId}/MEMORY.md`,
+  ]) {
+    await assert.rejects(() => runTool('bash', { command: blockedHomeCmd }), { code: 'forbidden' }, `bash must block expandable home/dsh: ${blockedHomeCmd}`)
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i16-1', text: blockedHomeCmd }),
+      { code: 'forbidden' },
+      `terminal_send must block expandable home/dsh: ${blockedHomeCmd}`,
+    )
+  }
+  for (const nonStrictHomeCmd of [
+    'cat ${DSH_HOME}/omnimux/bots/chat""-index.sqlite',
+    'cd "$HOME"; cat .dsh/mcp.json',
+    `cat $DSH_HOME/omnimux/bots/memory/bots/${privOutBot.botId}/MEMORY.md`,
+    'cat "$HOME/priv-in/plain.txt"',
+    'cat "${HOME}/priv-in/secret.json"',
+  ]) {
+    const hit = await runtime.privacy.ownerInText(nonStrictHomeCmd, {
+      self: mainBot.botId,
+      base: teamDir,
+      dialect: 'posix',
+      strictShell: false,
+    })
+    assert.ok(hit, `ownerInText(strictShell: false) must detect expandable $HOME/$DSH_HOME: ${nonStrictHomeCmd}`)
+  }
+
+  // 3. Attached short-option & --long-opt= path operands MUST be blocked in bash & PTY terminal_send and detected in strictShell: false
+  const attachedOptionVectors = [
+    'awk -fsym-to-priv/secret.json dict.txt',
+    'awk -fsub/link-to-priv/secret.json dict.txt',
+    'awk -fsym-to-priv dict.txt',
+    'awk -f{a,sym-to-priv}/secret.json dict.txt',
+    'grep -fsym-to-priv/plain.txt dict.txt',
+    'grep -fsub/link-to-priv/plain.txt dict.txt',
+    'grep -ifsub/link-to-priv/plain.txt dict.txt',
+    'rg -fsym-to-priv/plain.txt dict.txt',
+    'sort -osym-to-priv/pwned.txt dict.txt',
+    'sort -o{a,sym-to-priv}/pwned.txt dict.txt',
+    'sort -Tsym-to-priv dict.txt',
+    'sort -osym-to-priv dict.txt',
+    'grep --file=sym-to-priv/plain.txt dict.txt',
+    'sort --output=sym-to-priv/pwned.txt dict.txt',
+    'awk -fsym-to-priv-in/secret.json dict.txt',
+    'grep -ifsub/link-to-priv-in/plain.txt dict.txt',
+    'sort -osym-to-priv-in/pwned.txt dict.txt',
+  ]
+  for (const vec of attachedOptionVectors) {
+    await assert.rejects(() => runTool('bash', { command: vec }), { code: 'forbidden' }, `bash must block attached option path: ${vec}`)
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i16-1', text: vec }),
+      { code: 'forbidden' },
+      `terminal_send must block attached option path: ${vec}`,
+    )
+    const hit = await runtime.privacy.ownerInText(vec, {
+      self: mainBot.botId,
+      base: teamDir,
+      dialect: 'posix',
+      strictShell: false,
+    })
+    assert.ok(hit, `ownerInText(strictShell: false) must detect attached option path: ${vec}`)
+  }
+  await runTool('terminal_close', { sessionId: 'term-i16-1' })
+
+  // 4. Private Bot internal attached short-option paths stay allowed without spurious external approval, while external attached option paths trigger TOCTOU approval
+  const privDocsDir = join(privOutDir, 'docs')
+  mkdirSync(privDocsDir, { recursive: true })
+  writeFileSync(join(privDocsDir, 'pat.txt'), 'foo\n', 'utf8')
+  writeFileSync(join(privDocsDir, 'data.txt'), 'foo bar\n', 'utf8')
+  const privAgent = h.agents.get(privOutBot.sessionId)
+  approvalCalls = 0
+  assert.equal(
+    await h.runToolsWaterfall('tools/execute', {
+      agent: privAgent,
+      name: 'bash',
+      callId: 'c-i16-priv-internal-opt',
+      arguments: { command: 'grep -fdocs/pat.txt docs/data.txt' },
+    }, async () => 'ok'),
+    'ok',
+  )
+  assert.equal(approvalCalls, 0, 'private Bot internal attached option path must not trigger spurious external approval')
+  assert.equal(
+    await h.runToolsWaterfall('tools/execute', {
+      agent: privAgent,
+      name: 'bash',
+      callId: 'c-i16-priv-external-opt',
+      arguments: { command: 'sort -o../team-ws/out.txt docs/data.txt' },
+    }, async () => 'ok'),
+    'ok',
+  )
+  assert.equal(approvalCalls, 1, 'private Bot external attached option path must trigger TOCTOU approval')
+  assert.ok(privInBot.botId)
+})
