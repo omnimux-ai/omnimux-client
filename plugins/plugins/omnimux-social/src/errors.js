@@ -75,6 +75,9 @@ export function httpStatusForError(err) {
  * @returns {SocialError | string}
  */
 export function normalizeCoreLaunchError(errOrMsg) {
+  if (errOrMsg instanceof SocialError && isSidecarOfflineError(errOrMsg)) {
+    return errOrMsg
+  }
   const details = errOrMsg instanceof SocialError ? errOrMsg.details : undefined
   const text = errOrMsg instanceof Error ? errOrMsg.message : String(errOrMsg || '')
   if (/no core binary|ENOENT|core.*not found|chromium.*missing|executable/i.test(text)) {
@@ -92,4 +95,13 @@ export function normalizeCoreLaunchError(errOrMsg) {
   }
   if (errOrMsg instanceof SocialError) return errOrMsg
   return text || '启动浏览器容器失败'
+}
+
+/**
+ * Return true when an error indicates the `fury-agent` sidecar IPC socket is offline.
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+export function isSidecarOfflineError(err) {
+  return err instanceof SocialError && (err.code === 'sidecar-offline' || err.code === 'sidecar-not-running')
 }

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { dirname } from 'node:path'
-import { SocialError, normalizeCoreLaunchError } from '../errors.js'
+import { SocialError, isSidecarOfflineError, normalizeCoreLaunchError } from '../errors.js'
 import { redactAny, redactLogLine, redactUrlCredentials } from '../redact.js'
 import {
   deriveLaunchKeys,
@@ -63,6 +63,31 @@ export function createTeamClient(opts) {
   const logger = opts.logger
   const activeLocks = new Map()
   let hydrated = false
+
+  async function callIpc(method, params = {}, callOpts = {}) {
+    const beforeStatus = typeof opts.ensureSidecarRunning === 'function'
+      ? await opts.ensureSidecarRunning()
+      : null
+    const callGen = beforeStatus?.generation
+    try {
+      return await opts.ipcClient.call(method, params, callOpts)
+    } catch (err) {
+      if (!isSidecarOfflineError(err) || typeof opts.ensureSidecarRunning !== 'function') {
+        throw err
+      }
+      opts.onSidecarOffline?.(err.message, { expectedGeneration: callGen })
+      const recovered = await opts.ensureSidecarRunning()
+      const retryGen = recovered?.generation
+      try {
+        return await opts.ipcClient.call(method, params, callOpts)
+      } catch (retryErr) {
+        if (isSidecarOfflineError(retryErr)) {
+          opts.onSidecarOffline?.(retryErr.message, { expectedGeneration: retryGen })
+        }
+        throw retryErr
+      }
+    }
+  }
 
   let session = {
     serverUrl: null,
@@ -715,7 +740,7 @@ export function createTeamClient(opts) {
         wrappedCookieKeyB64: grant.wrapped_cookie_key || null,
       })
 
-      const launched = await opts.ipcClient.call(
+      const launched = await callIpc(
         'profile.launch',
         {
           id: profileId,
@@ -761,8 +786,15 @@ export function createTeamClient(opts) {
     await hydrateFromDisk()
     requireSignedIn()
     if (!profileId) throw new SocialError('invalid-input', 'profileId is required')
+    const stopGen = opts.getSidecarGeneration?.()
     const stopRes = await opts.ipcClient.call('profile.stop', { id: profileId }).catch((err) => {
-      if (err instanceof SocialError && err.code === 'sidecar-offline') return null
+      if (isSidecarOfflineError(err)) {
+        opts.onSidecarOffline?.(
+          err.message,
+          stopGen !== undefined ? { expectedGeneration: stopGen } : undefined,
+        )
+        return null
+      }
       throw err
     })
     const existing = activeLocks.get(profileId)
@@ -786,7 +818,7 @@ export function createTeamClient(opts) {
     await hydrateFromDisk()
     requireOrgKey()
     if (!localProfileId) throw new SocialError('invalid-input', 'localProfileId is required')
-    const listRes = await opts.ipcClient.call('profiles.list', {})
+    const listRes = await callIpc('profiles.list', {})
     const allLocal = Array.isArray(listRes) ? listRes : listRes?.profiles || []
     const localProfile = allLocal.find((p) => p && p.id === localProfileId) || null
     if (!localProfile || typeof localProfile !== 'object') {
@@ -797,7 +829,7 @@ export function createTeamClient(opts) {
     // Fix #2: resolve proxy_id via proxies.list when localProfile.proxy is null
     let resolvedProxy = spec.proxy && typeof spec.proxy === 'object' ? { ...spec.proxy } : null
     if (!resolvedProxy && spec.proxy_id) {
-      const proxiesRes = await opts.ipcClient.call('proxies.list', {})
+      const proxiesRes = await callIpc('proxies.list', {})
       const allProxies = Array.isArray(proxiesRes) ? proxiesRes : proxiesRes?.proxies || []
       const match = allProxies.find((px) => px && px.id === spec.proxy_id) || null
       if (match && typeof match === 'object') resolvedProxy = { ...match }
