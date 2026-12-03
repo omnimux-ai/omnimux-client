@@ -1,0 +1,679 @@
+import { randomUUID } from 'node:crypto'
+import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
+import { PLATFORM_LOGIN_URLS, SUPPORTED_PLATFORMS } from '../constants.js'
+import { SocialError } from '../errors.js'
+
+const SUPPORTED_SET = new Set(SUPPORTED_PLATFORMS)
+
+const COMMON_DOM_COLLECTOR = `(() => {
+  const href = String(location.href || '');
+  const title = String(document.title || '');
+  const bodyText = document.body ? String(document.body.innerText || '').slice(0, 1200) : '';
+  const safeText = (sel) => {
+    const el = document.querySelector(sel);
+    return el ? String(el.textContent || '').trim() : '';
+  };
+  const safeAttr = (sel, attr) => {
+    const el = document.querySelector(sel);
+    return el ? String(el.getAttribute(attr) || '').trim() : '';
+  };
+  let extra = {};
+  try {
+    const univ = document.querySelector('#__UNIVERSAL_DATA_FOR_REHYDRATION__');
+    if (univ && univ.textContent) {
+      const parsed = JSON.parse(univ.textContent);
+      const user = parsed?.['__DEFAULT_SCOPE__']?.['webapp.app-context']?.user;
+      if (user && (user.uniqueId || user.nickName || user.uid || user.secUid)) {
+        extra.tiktokUser = {
+          uniqueId: user.uniqueId || '',
+          nickName: user.nickName || '',
+          uid: String(user.uid || user.secUid || ''),
+        };
+      }
+    }
+  } catch {}
+  try {
+    const render = document.querySelector('#RENDER_DATA');
+    if (render && render.textContent) {
+      const decoded = decodeURIComponent(render.textContent);
+      const nick = decoded.match(/"nickname"\\s*:\\s*"([^"]+)"/)?.[1] || '';
+      const uid = decoded.match(/"uid"\\s*:\\s*"?(\\d+)"?/)?.[1] || '';
+      const uniqueId = decoded.match(/"unique_id"\\s*:\\s*"([^"]+)"/)?.[1] || '';
+      if (nick || uid || uniqueId) extra.douyinUser = { nick, uid, uniqueId };
+    }
+  } catch {}
+  try {
+    const scripts = Array.from(document.scripts || []).map((s) => s.textContent || '').filter((t) => t.includes('__INITIAL_STATE__'));
+    for (const txt of scripts) {
+      const redId = txt.match(/"redId"\\s*:\\s*"([^"]+)"/)?.[1] || '';
+      const nickname = txt.match(/"nickname"\\s*:\\s*"([^"]+)"/)?.[1] || '';
+      const userId = txt.match(/"userId"\\s*:\\s*"([^"]+)"/)?.[1] || '';
+      if (redId || nickname || userId) {
+        extra.xhsUser = { redId, nickname, userId };
+        break;
+      }
+    }
+  } catch {}
+  return {
+    url: href,
+    title,
+    bodyText,
+    xProfileHref: safeAttr('a[data-testid="AppTabBar_Profile_Link"][href^="/"]', 'href'),
+    xSwitcherText: safeText('[data-testid="SideNav_AccountSwitcher_Button"]'),
+    ytAvatarPresent: Boolean(document.querySelector('ytd-topbar-menu-button-renderer #avatar-btn, ytcp-entity-page')),
+    ytChannelName: safeText('#channel-handle, .entity-name, #account-name'),
+    tiktokProfileHref: safeAttr('a[href^="/@"]', 'href'),
+    igProfileHref: safeAttr('a[role="link"][href^="/"]:not([href="/explore/"]):not([href="/reels/"]):not([href="/direct/inbox/"])', 'href'),
+    fbProfileName: safeAttr('[aria-label="Your profile"], [aria-label*="个人主页"]', 'aria-label') || safeText('[role="navigation"] a[href*="/profile.php"]'),
+    creatorName: safeText('.finder-nickname, .account-name, .user-name, .name-box, [class*="userName"], [class*="nickname"]'),
+    extra,
+  };
+})()`
+
+export const PLATFORM_LOGIN_SPECS = Object.freeze({
+  tiktok: {
+    hosts: ['tiktok.com'],
+    loginUrlRe: /\/(?:login|signin|signup)\b/i,
+    blockedUrlRe: /\/(?:verify|captcha|challenge)\b/i,
+    authCookies: ['sessionid', 'sid_tt', 'uid_tt'],
+  },
+  x: {
+    hosts: ['x.com', 'twitter.com'],
+    loginUrlRe: /\/(?:i\/flow\/login|login|account\/begin_session)\b/i,
+    blockedUrlRe: /\/(?:account\/access|challenge|arkose)/i,
+    authCookies: ['auth_token'],
+  },
+  youtube: {
+    hosts: ['youtube.com', 'studio.youtube.com'],
+    loginUrlRe: /accounts\.google\.com|\/(?:ServiceLogin|signin)\b/i,
+    blockedUrlRe: /\/(?:challenge\/|signin\/rejected)/i,
+    authCookies: ['SAPISID', '__Secure-3PAPISID', 'SID'],
+  },
+  instagram: {
+    hosts: ['instagram.com'],
+    loginUrlRe: /\/accounts\/login\b/i,
+    blockedUrlRe: /\/(?:challenge|accounts\/suspended)/i,
+    authCookies: ['sessionid'],
+  },
+  facebook: {
+    hosts: ['facebook.com'],
+    loginUrlRe: /\/login(?:\.php|\/|\?|$)/i,
+    blockedUrlRe: /\/(?:checkpoint|recover)\b/i,
+    authCookies: ['c_user'],
+  },
+  douyin: {
+    hosts: ['douyin.com', 'creator.douyin.com'],
+    loginUrlRe: /passport\.douyin\.com|\/login\b/i,
+    blockedUrlRe: /\/(?:verify|captcha|security)\b/i,
+    authCookies: ['sessionid', 'passport_csrf_token', 'odin_tt'],
+  },
+  xhs: {
+    hosts: ['xiaohongshu.com'],
+    loginUrlRe: /\/login\b/i,
+    blockedUrlRe: /\/(?:captcha|website-login\/error)\b/i,
+    authCookies: ['web_session', 'customer-sso-sid'],
+  },
+  kuaishou: {
+    hosts: ['kuaishou.com', 'cp.kuaishou.com'],
+    loginUrlRe: /passport\.kuaishou\.com|\/login\b/i,
+    blockedUrlRe: /\/(?:verify|captcha)\b/i,
+    authCookies: ['kuaishou.server.web_st', 'passToken'],
+  },
+  'wechat-channels': {
+    hosts: ['channels.weixin.qq.com'],
+    loginUrlRe: /\/login\b/i,
+    blockedUrlRe: /\/(?:auth\/error|security)\b/i,
+    authCookies: ['sessionid', 'wxuin'],
+  },
+  bilibili: {
+    hosts: ['bilibili.com', 'member.bilibili.com'],
+    loginUrlRe: /passport\.bilibili\.com\/login/i,
+    blockedUrlRe: /\/(?:captcha|geetest)\b/i,
+    authCookies: ['SESSDATA'],
+  },
+})
+
+const BLOCKED_BODY_RE = /(?:verify you are human|complete the captcha|security verification required|账户已被锁定|安全验证|滑块验证)/i
+
+function normalizeHandleCandidate(raw) {
+  const val = String(raw || '').trim().replace(/[?#].*$/, '').replace(/^\/+/, '').replace(/\/.*$/, '')
+  if (!val) return null
+  return val.startsWith('@') ? val : `@${val}`
+}
+
+function cookieMap(cookies = []) {
+  const map = new Map()
+  for (const c of cookies) {
+    if (c && c.name && String(c.value || '').trim()) {
+      map.set(String(c.name), String(c.value))
+    }
+  }
+  return map
+}
+
+/**
+ * Pure identity classifier evaluating current URL, browser cookies, and isolated-world DOM output.
+ */
+export function extractIdentityFromSnapshot({ platform, url = '', cookies = [], dom = null } = {}) {
+  const canonical = normalizePlatformId(platform)
+  const spec = PLATFORM_LOGIN_SPECS[canonical]
+  if (!spec) {
+    throw new SocialError('invalid-input', `Unsupported platform "${platform}"`)
+  }
+  const activeUrl = String(dom?.url || url || '')
+  const bodyText = String(dom?.bodyText || '')
+  if (spec.blockedUrlRe.test(activeUrl) || BLOCKED_BODY_RE.test(bodyText)) {
+    return {
+      loggedIn: false,
+      blocked: true,
+      blockedReason: '检测到安全校验或人机验证页，请在浏览窗内人工完成验证',
+      url: activeUrl,
+    }
+  }
+
+  const cmap = cookieMap(cookies)
+  const hasAuthCookie = spec.authCookies.some((name) => cmap.has(name))
+  const lowerUrl = activeUrl.toLowerCase()
+  const onHost = spec.hosts.some((host) => lowerUrl.includes(host))
+  const onLoginGate = spec.loginUrlRe.test(activeUrl)
+
+  let handle = null
+  let displayName = null
+  let platformUid = null
+
+  if (canonical === 'tiktok') {
+    const tu = dom?.extra?.tiktokUser
+    if (tu?.uniqueId || tu?.uid) {
+      handle = normalizeHandleCandidate(tu.uniqueId)
+      displayName = String(tu.nickName || '').trim() || handle
+      platformUid = String(tu.uid || '').trim() || null
+    }
+    platformUid = platformUid || cmap.get('uid_tt') || null
+    const studioAuthed = onHost && lowerUrl.includes('/tiktokstudio') && !onLoginGate
+    const authenticated = Boolean(onHost && !onLoginGate && (Boolean(tu?.uniqueId || tu?.uid) || hasAuthCookie || studioAuthed))
+    if (authenticated && !handle && dom?.tiktokProfileHref) {
+      handle = normalizeHandleCandidate(dom.tiktokProfileHref)
+    }
+    return { loggedIn: authenticated, blocked: false, handle, displayName, platformUid, url: activeUrl }
+  }
+
+  if (canonical === 'x') {
+    if (dom?.xProfileHref && !/^\/(?:home|explore|notifications|messages|search|i)\b/i.test(dom.xProfileHref)) {
+      handle = normalizeHandleCandidate(dom.xProfileHref)
+    }
+    if (dom?.xSwitcherText) {
+      const lines = dom.xSwitcherText.split(/\n+/).map((s) => s.trim()).filter(Boolean)
+      const atLine = lines.find((l) => l.startsWith('@'))
+      if (!handle && atLine) handle = normalizeHandleCandidate(atLine)
+      displayName = lines.find((l) => !l.startsWith('@')) || handle
+    }
+    const twid = cmap.get('twid') || ''
+    const uidMatch = decodeURIComponent(twid).match(/u=(\d+)/)
+    platformUid = uidMatch?.[1] || null
+    const loggedIn = Boolean(onHost && !onLoginGate && (hasAuthCookie || handle))
+    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+  }
+
+  if (canonical === 'youtube') {
+    if (dom?.ytChannelName) {
+      const cleaned = dom.ytChannelName.trim()
+      handle = cleaned.startsWith('@') ? cleaned : null
+      displayName = cleaned
+    }
+    const loggedIn = Boolean(onHost && !onLoginGate && (dom?.ytAvatarPresent || hasAuthCookie))
+    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+  }
+
+  if (canonical === 'instagram') {
+    platformUid = cmap.get('ds_user_id') || null
+    const authenticated = Boolean(onHost && !onLoginGate && (hasAuthCookie || Boolean(platformUid)))
+    if (authenticated && dom?.igProfileHref && !/^\/(?:accounts|explore|reels|direct)\b/i.test(dom.igProfileHref)) {
+      handle = normalizeHandleCandidate(dom.igProfileHref)
+    }
+    return { loggedIn: authenticated, blocked: false, handle, displayName: handle, platformUid, url: activeUrl }
+  }
+
+  if (canonical === 'facebook') {
+    platformUid = cmap.get('c_user') || null
+    displayName = dom?.fbProfileName ? String(dom.fbProfileName).trim() : null
+    const loggedIn = Boolean(onHost && !onLoginGate && (hasAuthCookie || displayName))
+    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+  }
+
+  if (canonical === 'douyin') {
+    const du = dom?.extra?.douyinUser
+    platformUid = du?.uid ? String(du.uid) : null
+    const onCreatorAuthed = lowerUrl.includes('creator.douyin.com/creator-micro/')
+    const authenticated = Boolean(onHost && !onLoginGate && (cmap.has('sessionid') || onCreatorAuthed || Boolean(platformUid)))
+    if (authenticated) {
+      handle = normalizeHandleCandidate(du?.uniqueId || '')
+      displayName = String(du?.nick || dom?.creatorName || '').trim() || null
+    }
+    return { loggedIn: authenticated, blocked: false, handle, displayName, platformUid, url: activeUrl }
+  }
+
+  if (canonical === 'xhs') {
+    const xu = dom?.extra?.xhsUser
+    handle = normalizeHandleCandidate(xu?.redId || '')
+    displayName = String(xu?.nickname || dom?.creatorName || '').trim() || null
+    platformUid = xu?.userId ? String(xu.userId) : null
+    const loggedIn = Boolean(onHost && !onLoginGate && (hasAuthCookie || xu?.userId || xu?.redId))
+    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+  }
+
+  if (canonical === 'kuaishou') {
+    platformUid = cmap.get('userId') || null
+    displayName = dom?.creatorName ? String(dom.creatorName).trim() : null
+    const loggedIn = Boolean(onHost && !onLoginGate && (hasAuthCookie || displayName))
+    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+  }
+
+  if (canonical === 'wechat-channels') {
+    platformUid = cmap.get('wxuin') || null
+    displayName = dom?.creatorName ? String(dom.creatorName).trim() : null
+    const inPlatform = lowerUrl.includes('/platform') && !onLoginGate
+    const loggedIn = Boolean(onHost && !onLoginGate && (hasAuthCookie || inPlatform || displayName))
+    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+  }
+
+  if (canonical === 'bilibili') {
+    platformUid = cmap.get('DedeUserID') || null
+    displayName = dom?.creatorName ? String(dom.creatorName).trim() : null
+    const loggedIn = Boolean(onHost && !onLoginGate && hasAuthCookie)
+    return { loggedIn, blocked: false, handle, displayName, platformUid, url: activeUrl }
+  }
+
+  return { loggedIn: false, blocked: false, handle: null, displayName: null, platformUid: null, url: activeUrl }
+}
+
+/**
+ * Interactive login session orchestrator: opens a visible fingerprint browser window to platform login URL,
+ * polls authoritative logged-in identity every 500ms, auto-imports or merges the account card after an 800ms
+ * cookie settle delay, and gracefully closes the browser window in `finally`.
+ */
+export function createLoginFlowManager({
+  driver,
+  accountsStore,
+  logger,
+  pollIntervalMs = 500,
+  settleDelayMs = 800,
+  defaultTimeoutMs = 300_000,
+  now = () => new Date().toISOString(),
+}) {
+  const sessions = new Map()
+  const abortControllers = new Map()
+  const activeLoops = new Set()
+
+  function toPublicSession(session) {
+    return {
+      id: session.id,
+      platform: session.platform,
+      accountId: session.accountId,
+      profileId: session.profileId,
+      forceReauth: session.forceReauth,
+      autoClose: session.autoClose,
+      status: session.status,
+      reason: session.reason || null,
+      detected: session.detected || null,
+      account: session.account || null,
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+      finishedAt: session.finishedAt || null,
+    }
+  }
+
+  async function inspectOnce({ platform, profileId, cdpSession }) {
+    let cookies = []
+    let dom = null
+    let fallbackUrl = ''
+    if (cdpSession) {
+      try {
+        dom = await cdpSession.evalMain(COMMON_DOM_COLLECTOR)
+      } catch (err) {
+        logger?.warn?.('omnimux-social: login-flow CDP DOM probe warning', { error: err?.message })
+      }
+      if (typeof cdpSession.getCookies === 'function') {
+        cookies = await cdpSession.getCookies().catch(() => [])
+      }
+    }
+    if (!dom?.url && typeof driver.readPage === 'function') {
+      const snap = await driver.readPage({ profileId }).catch(() => null)
+      fallbackUrl = String(snap?.url || '')
+      if (!dom) {
+        dom = { url: fallbackUrl, title: String(snap?.title || ''), bodyText: String(snap?.text || '') }
+      }
+    }
+    return extractIdentityFromSnapshot({
+      platform,
+      url: dom?.url || fallbackUrl,
+      cookies,
+      dom,
+    })
+  }
+
+  async function upsertLoggedInAccount({ accountId, platform, profileId, proxyId, group, notes, handleHint, detected, caller }) {
+    const resolvedHandle =
+      detected.handle ||
+      handleHint ||
+      (detected.platformUid ? `@${platform}_${detected.platformUid}` : `@${platform}_user`)
+    const resolvedDisplayName = detected.displayName || resolvedHandle
+    const probedAt = now()
+
+    if (accountId) {
+      return accountsStore.update(
+        accountId,
+        {
+          handle: resolvedHandle,
+          displayName: resolvedDisplayName,
+          ...(detected.platformUid ? { platformUid: detected.platformUid } : {}),
+          profileId,
+          ...(proxyId !== undefined ? { proxyId } : {}),
+          loginState: 'logged_in',
+          lastProbedAt: probedAt,
+        },
+        { caller },
+      )
+    }
+
+    const all = await accountsStore.list({ platform })
+    const matched = all.find(
+      (a) =>
+        a.status !== 'archived' &&
+        ((profileId && a.profileId === profileId) ||
+          (detected.platformUid && a.platformUid === detected.platformUid) ||
+          a.handle.toLowerCase() === resolvedHandle.toLowerCase()),
+    )
+    if (matched) {
+      return accountsStore.update(
+        matched.id,
+        {
+          handle: resolvedHandle,
+          displayName: resolvedDisplayName,
+          ...(detected.platformUid ? { platformUid: detected.platformUid } : {}),
+          profileId,
+          ...(proxyId !== undefined ? { proxyId } : {}),
+          loginState: 'logged_in',
+          lastProbedAt: probedAt,
+        },
+        { caller },
+      )
+    }
+
+    return accountsStore.create(
+      {
+        platform,
+        handle: resolvedHandle,
+        displayName: resolvedDisplayName,
+        ...(detected.platformUid ? { platformUid: detected.platformUid } : {}),
+        group: group || 'default',
+        profileId,
+        proxyId: proxyId ?? null,
+        loginState: 'logged_in',
+        lastProbedAt: probedAt,
+        notes: notes || '',
+      },
+      { caller },
+    )
+  }
+
+  async function runPollLoop(session, { accountId, proxyId, group, notes, handleHint, caller, timeoutMs, intervalMs, cdpSession, abortSignal }) {
+    const deadline = Date.now() + timeoutMs
+    try {
+      while (!abortSignal.aborted) {
+        if (Date.now() > deadline) {
+          session.status = 'timeout'
+          session.reason = '登录等待超时，请重试并尽快在浏览器窗口完成授权'
+          session.updatedAt = now()
+          session.finishedAt = now()
+          break
+        }
+
+        // Reconnect CDP lazily if browser had not finished initializing DevTools on initial launch
+        if (!cdpSession && typeof driver.openCdpPage === 'function') {
+          cdpSession = await driver.openCdpPage({
+            profileId: session.profileId,
+            background: false,
+            urlHint: PLATFORM_LOGIN_SPECS[session.platform]?.hosts?.[0] || '',
+          }).catch(() => null)
+        }
+
+        const identity = await inspectOnce({
+          platform: session.platform,
+          profileId: session.profileId,
+          cdpSession,
+        })
+        if (identity.blocked) {
+          session.status = 'blocked'
+          session.reason = identity.blockedReason
+          session.updatedAt = now()
+        } else if (identity.loggedIn) {
+          session.status = 'settling'
+          session.reason = '已检测到登录状态，正在等待会话持久化写入容器'
+          session.updatedAt = now()
+          await new Promise((r) => setTimeout(r, settleDelayMs))
+          if (abortSignal.aborted) break
+
+          const finalIdentity = await inspectOnce({
+            platform: session.platform,
+            profileId: session.profileId,
+            cdpSession,
+          }).catch(() => identity)
+          const mergedIdentity = {
+            ...identity,
+            ...finalIdentity,
+            handle: finalIdentity.handle || identity.handle,
+            displayName: finalIdentity.displayName || identity.displayName,
+            platformUid: finalIdentity.platformUid || identity.platformUid,
+          }
+          const saved = await upsertLoggedInAccount({
+            accountId,
+            platform: session.platform,
+            profileId: session.profileId,
+            proxyId,
+            group,
+            notes,
+            handleHint,
+            detected: mergedIdentity,
+            caller,
+          })
+          session.detected = mergedIdentity
+          session.account = saved
+          session.status = 'completed'
+          session.reason = '登录验证成功，账号信息已自动导入并同步保存'
+          session.updatedAt = now()
+          session.finishedAt = now()
+          break
+        } else if (session.status === 'blocked') {
+          session.status = 'waiting'
+          session.reason = '等待用户在浏览器窗口完成登录'
+          session.updatedAt = now()
+        }
+
+        await new Promise((r) => setTimeout(r, intervalMs))
+      }
+
+      if (abortSignal.aborted && session.status !== 'completed' && session.status !== 'timeout') {
+        session.status = 'cancelled'
+        session.reason = '登录会话已取消'
+        session.updatedAt = now()
+        session.finishedAt = now()
+      }
+    } catch (err) {
+      session.status = 'error'
+      session.reason = err instanceof Error ? err.message : String(err)
+      session.updatedAt = now()
+      session.finishedAt = now()
+      logger?.warn?.('omnimux-social: login-flow poll loop error', { sessionId: session.id, error: session.reason })
+    } finally {
+      await cdpSession?.dispose?.().catch(() => {})
+      if (session.autoClose) {
+        await driver.stopProfile({ id: session.profileId }).catch((err) => {
+          logger?.warn?.('omnimux-social: login-flow autoClose stopProfile warning', {
+            profileId: session.profileId,
+            error: err?.message,
+          })
+        })
+      }
+      abortControllers.delete(session.id)
+    }
+  }
+
+  async function startLogin(params = {}, { caller = 'ui' } = {}) {
+    let account = null
+    if (params.accountId) {
+      account = await accountsStore.getById(params.accountId)
+    }
+    const rawPlatform = account?.platform || params.platform || 'tiktok'
+    const platform = normalizePlatformId(rawPlatform)
+    if (!SUPPORTED_SET.has(platform)) {
+      throw new SocialError('invalid-input', `Unsupported platform "${rawPlatform}". Allowed: ${SUPPORTED_PLATFORMS.join(', ')}`)
+    }
+    const loginUrl = PLATFORM_LOGIN_URLS[platform]
+    const forceReauth = params.forceReauth === true
+    const autoClose = params.autoClose !== false
+    const timeoutMs = Number.isFinite(Number(params.timeoutSeconds)) && Number(params.timeoutSeconds) > 0
+      ? Number(params.timeoutSeconds) * 1000
+      : Number.isFinite(Number(params.timeoutMs)) && Number(params.timeoutMs) > 0
+        ? Number(params.timeoutMs)
+        : defaultTimeoutMs
+    const intervalMs = Number.isFinite(Number(params.pollIntervalMs)) && Number(params.pollIntervalMs) >= 100
+      ? Number(params.pollIntervalMs)
+      : pollIntervalMs
+
+    let profileId = account?.profileId || params.profileId || null
+    const proxyId = account?.proxyId ?? params.proxyId ?? null
+    const group = account?.group || params.group || 'default'
+
+    if (!profileId) {
+      const created = await driver.upsertProfile({
+        name: params.profileName || `${platform}-login-${Date.now().toString(36)}`,
+        ...(proxyId ? { proxyId } : {}),
+        ...(group ? { group } : {}),
+      })
+      profileId = created?.profile?.id || created?.id
+      if (!profileId) {
+        throw new SocialError('runtime-unavailable', 'Failed creating isolated browser profile for login flow')
+      }
+      if (account) {
+        account = await accountsStore.update(account.id, { profileId }, { caller })
+      }
+    }
+
+    const launchTargetUrl = forceReauth ? 'about:blank' : loginUrl
+    let cdpSession = null
+    try {
+      await driver.openUrl({ profileId, url: launchTargetUrl, background: false, cdp: true, reuseIfRunning: true })
+
+      if (typeof driver.openCdpPage === 'function') {
+        cdpSession = await driver.openCdpPage({
+          profileId,
+          background: false,
+          urlHint: forceReauth ? '' : PLATFORM_LOGIN_SPECS[platform]?.hosts?.[0] || '',
+        }).catch((err) => {
+          if (forceReauth) throw err
+          logger?.warn?.('omnimux-social: startLogin openCdpPage deferred to poll loop', { error: err?.message })
+          return null
+        })
+      }
+
+      if (forceReauth) {
+        if (!cdpSession || typeof cdpSession.clearCookies !== 'function') {
+          throw new SocialError('runtime-unavailable', 'forceReauth requires an active CDP session with cookie-clearing support')
+        }
+        await cdpSession.clearCookies()
+        await driver.openUrl({ profileId, url: loginUrl, background: false, cdp: true, reuseIfRunning: true })
+      }
+    } catch (err) {
+      await cdpSession?.dispose?.().catch((dispErr) => {
+        logger?.warn?.('omnimux-social: startLogin error cleanup cdp dispose warning', { error: dispErr?.message })
+      })
+      if (autoClose && typeof driver.stopProfile === 'function') {
+        await driver.stopProfile({ id: profileId }).catch((stopErr) => {
+          logger?.warn?.('omnimux-social: startLogin error cleanup stopProfile warning', { error: stopErr?.message })
+        })
+      }
+      throw err
+    }
+
+    const ts = now()
+    const session = {
+      id: `login_${randomUUID().slice(0, 10)}`,
+      platform,
+      accountId: account?.id || null,
+      profileId,
+      forceReauth,
+      autoClose,
+      status: 'waiting',
+      reason: '已打开真实隔离浏览窗，请在窗口内完成登录授权',
+      detected: null,
+      account,
+      createdAt: ts,
+      updatedAt: ts,
+      finishedAt: null,
+    }
+    sessions.set(session.id, session)
+
+    const ac = new AbortController()
+    abortControllers.set(session.id, ac)
+    // Detach background watcher cleanly (all rejections handled inside runPollLoop try/catch/finally)
+    const loopPromise = runPollLoop(session, {
+      accountId: account?.id || null,
+      proxyId,
+      group,
+      notes: params.notes || account?.notes || '',
+      handleHint: account?.handle || params.handle || null,
+      caller,
+      timeoutMs,
+      intervalMs,
+      cdpSession,
+      abortSignal: ac.signal,
+    }).finally(() => {
+      activeLoops.delete(loopPromise)
+    })
+    activeLoops.add(loopPromise)
+
+    return { ok: true, session: toPublicSession(session) }
+  }
+
+  function getSession(sessionId) {
+    const session = sessions.get(sessionId)
+    if (!session) throw new SocialError('not-found', `Login session "${sessionId}" not found`)
+    return toPublicSession(session)
+  }
+
+  function listSessions() {
+    return Array.from(sessions.values()).map(toPublicSession)
+  }
+
+  async function cancelSession(sessionId) {
+    const session = sessions.get(sessionId)
+    if (!session) throw new SocialError('not-found', `Login session "${sessionId}" not found`)
+    const ac = abortControllers.get(sessionId)
+    if (ac && !ac.signal.aborted) {
+      ac.abort()
+    }
+    if (session.status === 'waiting' || session.status === 'blocked') {
+      session.status = 'cancelled'
+      session.reason = '已取消登录监听'
+      session.updatedAt = now()
+      session.finishedAt = now()
+    }
+    return { ok: true, session: toPublicSession(session) }
+  }
+
+  async function dispose() {
+    for (const ac of abortControllers.values()) {
+      if (!ac.signal.aborted) ac.abort()
+    }
+    abortControllers.clear()
+    await Promise.allSettled([...activeLoops])
+  }
+
+  return {
+    startLogin,
+    getSession,
+    listSessions,
+    cancelSession,
+    dispose,
+  }
+}

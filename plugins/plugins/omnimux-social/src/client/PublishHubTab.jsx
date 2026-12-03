@@ -36,6 +36,13 @@ function taskStatusBadge(status, t) {
   }
 }
 
+const VISIBILITY_LABEL_KEY = {
+  public: 'pubVisPublic',
+  friends: 'pubVisFriends',
+  private: 'pubVisPrivate',
+  unlisted: 'pubVisUnlisted',
+}
+
 export function PublishHubTab({
   accounts,
   publishRecords,
@@ -52,10 +59,13 @@ export function PublishHubTab({
   const [caption, setCaption] = useState('')
   const [tagsText, setTagsText] = useState('')
   const [mediaPath, setMediaPath] = useState('')
+  const [visibility, setVisibility] = useState('public')
+  const [headless, setHeadless] = useState(true)
   const [selectedAccountIds, setSelectedAccountIds] = useState([])
   const [busyKey, setBusyKey] = useState(null)
 
   const [confirmPublishTarget, setConfirmPublishTarget] = useState(null)
+  const [confirmNowTarget, setConfirmNowTarget] = useState(null)
   const [verifyTarget, setVerifyTarget] = useState(null)
   const [verifyReason, setVerifyReason] = useState('')
   const [deleteTargetId, setDeleteTargetId] = useState(null)
@@ -113,6 +123,12 @@ export function PublishHubTab({
     { value: 'published', label: t('pubStagePublished') },
     { value: 'failed', label: t('pubStageFailed') },
   ]
+  const visibilityOptions = [
+    { value: 'public', label: t('pubVisPublic') },
+    { value: 'friends', label: t('pubVisFriends') },
+    { value: 'private', label: t('pubVisPrivate') },
+    { value: 'unlisted', label: t('pubVisUnlisted') },
+  ]
   const createPlatformOptions = SOCIAL_PLATFORMS.map((p) => ({ value: p.id, label: p.label }))
   const eligibleAccounts = useMemo(
     () => accounts.filter((a) => a.platform === platform && a.status !== 'archived'),
@@ -135,26 +151,40 @@ export function PublishHubTab({
     }
   }
 
-  const handleCreateDraft = async () => {
+  const buildDraftPayload = () => {
     const tags = tagsText
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
+    return {
+      platform,
+      title: title.trim(),
+      caption: caption.trim(),
+      tags,
+      visibility,
+      headless,
+      autoClose: true,
+      mediaPaths: mediaPath.trim() ? [mediaPath.trim()] : [],
+      accountIds: selectedAccountIds,
+    }
+  }
+
+  const resetDraftForm = () => {
+    setCreateOpen(false)
+    setTitle('')
+    setCaption('')
+    setTagsText('')
+    setMediaPath('')
+    setVisibility('public')
+    setHeadless(true)
+    setSelectedAccountIds([])
+  }
+
+  const handleCreateDraft = async () => {
+    const payload = buildDraftPayload()
     await runOp('create-draft', async () => {
-      await api.createPublishDraft({
-        platform,
-        title: title.trim(),
-        caption: caption.trim(),
-        tags,
-        mediaPaths: mediaPath.trim() ? [mediaPath.trim()] : [],
-        accountIds: selectedAccountIds,
-      })
-      setCreateOpen(false)
-      setTitle('')
-      setCaption('')
-      setTagsText('')
-      setMediaPath('')
-      setSelectedAccountIds([])
+      await api.createPublishDraft(payload)
+      resetDraftForm()
     })
   }
 
@@ -215,6 +245,9 @@ export function PublishHubTab({
                   <Badge variant="neutral">{rec.platform}</Badge>
                   <h2 className="omnimux-social-card-title">{rec.title}</h2>
                   {taskStatusBadge(rec.status, t)}
+                  {rec.visibility && rec.visibility !== 'public' && (
+                    <Badge variant="info">{t(VISIBILITY_LABEL_KEY[rec.visibility] || 'pubVisPrivate')}</Badge>
+                  )}
                 </div>
                 <div className="omnimux-social-row">
                   {(rec.tasks || []).some((tk) => tk.status === 'draft' || tk.status === 'failed') && (
@@ -265,24 +298,42 @@ export function PublishHubTab({
 
                       <div className="omnimux-social-row">
                         {(task.status === 'draft' || task.status === 'failed') && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            loading={busyKey === `${keyPrefix}:pre`}
-                            onClick={() => runOp(`${keyPrefix}:pre`, () => api.preflightPublish(rec.id, { taskId: task.id }))}
-                          >
-                            {t('pubRunPreflight')}
-                          </Button>
+                          <>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              loading={busyKey === `${keyPrefix}:pre`}
+                              onClick={() => runOp(`${keyPrefix}:pre`, () => api.preflightPublish(rec.id, { taskId: task.id }))}
+                            >
+                              {t('pubRunPreflight')}
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setConfirmNowTarget({ mode: 'record', recordId: rec.id, task })}
+                            >
+                              {t('pubNowBtn')}
+                            </Button>
+                          </>
                         )}
                         {task.status === 'preflight' && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            loading={busyKey === `${keyPrefix}:inject`}
-                            onClick={() => runOp(`${keyPrefix}:inject`, () => api.injectPublish(rec.id, { taskId: task.id }))}
-                          >
-                            {t('pubInjectStudio')}
-                          </Button>
+                          <>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              loading={busyKey === `${keyPrefix}:inject`}
+                              onClick={() => runOp(`${keyPrefix}:inject`, () => api.injectPublish(rec.id, { taskId: task.id }))}
+                            >
+                              {t('pubInjectStudio')}
+                            </Button>
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => setConfirmNowTarget({ mode: 'record', recordId: rec.id, task })}
+                            >
+                              {t('pubNowBtn')}
+                            </Button>
+                          </>
                         )}
                         {task.status === 'awaiting_confirm' && (
                           <Button
@@ -355,12 +406,22 @@ export function PublishHubTab({
               {t('cancel')}
             </Button>
             <Button
-              variant="primary"
+              variant="outline"
               loading={busyKey === 'create-draft'}
               disabled={!canCreate}
               onClick={handleCreateDraft}
             >
               {t('pubSubmitCreate')}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!canCreate}
+              onClick={() => {
+                const payload = buildDraftPayload()
+                setConfirmNowTarget({ mode: 'create', payload })
+              }}
+            >
+              {t('pubNowBtn')}
             </Button>
           </div>
         }
@@ -377,6 +438,27 @@ export function PublishHubTab({
               }}
               aria-label={t('fieldPlatform')}
             />
+          </div>
+          <div className="omnimux-social-field-group">
+            <label className="omnimux-social-field-label">{t('pubFieldVisibility')}</label>
+            <DropdownSelect
+              value={visibility}
+              options={visibilityOptions}
+              onChange={setVisibility}
+              aria-label={t('pubFieldVisibility')}
+            />
+          </div>
+          <div className="omnimux-social-toolbar-row">
+            <span className="omnimux-social-field-label">{t('pubFieldHeadless')}</span>
+            <Button
+              variant={headless ? 'primary' : 'outline'}
+              size="sm"
+              role="switch"
+              aria-checked={headless}
+              onClick={() => setHeadless((prev) => !prev)}
+            >
+              {headless ? t('pubHeadlessOn') : t('pubHeadlessOff')}
+            </Button>
           </div>
           <InputField
             label={t('pubFieldTitle')}
@@ -462,6 +544,53 @@ export function PublishHubTab({
             <div className="omnimux-social-kv">
               <span className="omnimux-social-kv-k">{t('colAccount')}</span>
               <span className="omnimux-social-kv-v">{confirmPublishTarget.task.handle}</span>
+            </div>
+          )}
+        </div>
+      </ModalDialog>
+
+      <ModalDialog
+        open={Boolean(confirmNowTarget)}
+        onClose={() => setConfirmNowTarget(null)}
+        title={t('pubNowModalTitle')}
+        footer={
+          <div className="omnimux-social-row">
+            <Button variant="secondary" onClick={() => setConfirmNowTarget(null)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={busyKey === 'publish-now'}
+              onClick={() => {
+                const target = confirmNowTarget
+                if (!target) return
+                void runOp('publish-now', async () => {
+                  if (target.mode === 'create') {
+                    await api.publishNow({ ...target.payload, confirm: true })
+                    resetDraftForm()
+                  } else {
+                    await api.publishRecordNow(target.recordId, {
+                      taskId: target.task.id,
+                      confirm: true,
+                      headless: true,
+                      autoClose: true,
+                    })
+                  }
+                  setConfirmNowTarget(null)
+                })
+              }}
+            >
+              {t('pubNowBtn')}
+            </Button>
+          </div>
+        }
+      >
+        <div className="omnimux-social-kv-list">
+          <div className="omnimux-social-subline">{t('pubNowModalDesc')}</div>
+          {confirmNowTarget?.task && (
+            <div className="omnimux-social-kv">
+              <span className="omnimux-social-kv-k">{t('colAccount')}</span>
+              <span className="omnimux-social-kv-v">{confirmNowTarget.task.handle}</span>
             </div>
           )}
         </div>

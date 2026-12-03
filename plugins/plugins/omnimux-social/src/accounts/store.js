@@ -1,3 +1,4 @@
+import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -9,9 +10,8 @@ const STATUS_SET = new Set(ACCOUNT_STATUSES)
 const LOGIN_SET = new Set(LOGIN_STATES)
 
 function cleanPlatform(raw) {
-  const val = String(raw || '').trim().toLowerCase()
-  const mapped = val === 'twitter' ? 'x' : val
-  if (!PLATFORM_SET.has(mapped)) {
+  const mapped = normalizePlatformId(raw)
+  if (!mapped || !PLATFORM_SET.has(mapped)) {
     throw new SocialError('invalid-input', `Unsupported platform "${raw}". Allowed: ${SUPPORTED_PLATFORMS.join(', ')}`)
   }
   return mapped
@@ -108,6 +108,7 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
       group: typeof input.group === 'string' && input.group.trim() ? input.group.trim() : 'default',
       profileId: typeof input.profileId === 'string' && input.profileId.trim() ? input.profileId.trim() : null,
       proxyId: typeof input.proxyId === 'string' && input.proxyId.trim() ? input.proxyId.trim() : null,
+      platformUid: typeof input.platformUid === 'string' && input.platformUid.trim() ? input.platformUid.trim() : null,
       status,
       loginState,
       agent_usable: caller === 'ui' && typeof input.agent_usable === 'boolean'
@@ -145,6 +146,7 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
     if (patch.group !== undefined) next.group = String(patch.group || '').trim() || 'default'
     if (patch.profileId !== undefined) next.profileId = patch.profileId ? String(patch.profileId).trim() : null
     if (patch.proxyId !== undefined) next.proxyId = patch.proxyId ? String(patch.proxyId).trim() : null
+    if (patch.platformUid !== undefined) next.platformUid = patch.platformUid ? String(patch.platformUid).trim() : null
     if (patch.notes !== undefined) next.notes = String(patch.notes || '')
     if (patch.lastProbedAt !== undefined) next.lastProbedAt = patch.lastProbedAt
     if (patch.lastUsedAt !== undefined) next.lastUsedAt = patch.lastUsedAt

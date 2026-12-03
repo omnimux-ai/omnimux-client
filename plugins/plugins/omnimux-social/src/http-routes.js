@@ -116,6 +116,32 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/accounts/consistency') {
         return { status: 200, body: await dispatcher.checkConsistency({}) }
       }
+      if (method === 'POST' && pathname === '/accounts/login/start') {
+        return { status: 200, body: await dispatcher.manageAccount({ ...body, action: 'start_login' }, { caller: 'ui' }) }
+      }
+      if (method === 'GET' && pathname === '/accounts/login/sessions') {
+        return { status: 200, body: await dispatcher.manageAccount({ action: 'login_status' }, { caller: 'ui' }) }
+      }
+      const accLoginCancelMatch = /^\/accounts\/login\/([^/]+)\/cancel$/.exec(pathname)
+      if (method === 'POST' && accLoginCancelMatch) {
+        return {
+          status: 200,
+          body: await dispatcher.manageAccount(
+            { action: 'cancel_login', sessionId: decodeURIComponent(accLoginCancelMatch[1]) },
+            { caller: 'ui' },
+          ),
+        }
+      }
+      const accLoginGetMatch = /^\/accounts\/login\/([^/]+)$/.exec(pathname)
+      if (method === 'GET' && accLoginGetMatch) {
+        return {
+          status: 200,
+          body: await dispatcher.manageAccount(
+            { action: 'login_status', sessionId: decodeURIComponent(accLoginGetMatch[1]) },
+            { caller: 'ui' },
+          ),
+        }
+      }
       const accAgentMatch = /^\/accounts\/([^/]+)\/agent-usable$/.exec(pathname)
       if (method === 'POST' && accAgentMatch) {
         return {
@@ -281,6 +307,9 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'POST' && pathname === '/publish/records') {
         return { status: 200, body: await dispatcher.managePublish({ ...body, action: 'create_draft' }, { caller: 'ui' }) }
       }
+      if (method === 'POST' && pathname === '/publish/now') {
+        return withConfirmStatus(await dispatcher.managePublish({ ...body, action: 'publish_now' }, { caller: 'ui' }))
+      }
       const pubGetMatch = /^\/publish\/records\/([^/]+)$/.exec(pathname)
       if (pubGetMatch) {
         const recordId = decodeURIComponent(pubGetMatch[1])
@@ -296,7 +325,7 @@ export function createHttpHandler(dispatcher, logger) {
           )
         }
       }
-      const pubActionMatch = /^\/publish\/records\/([^/]+)\/(preflight|inject|confirm|retry|resolve-uncertain)$/.exec(pathname)
+      const pubActionMatch = /^\/publish\/records\/([^/]+)\/(preflight|inject|confirm|publish-now|retry|resolve-uncertain)$/.exec(pathname)
       if (method === 'POST' && pubActionMatch) {
         const recordId = decodeURIComponent(pubActionMatch[1])
         const op = pubActionMatch[2]
@@ -304,6 +333,7 @@ export function createHttpHandler(dispatcher, logger) {
           preflight: 'preflight',
           inject: 'inject',
           confirm: 'confirm_publish',
+          'publish-now': 'publish_now',
           retry: 'retry_task',
           'resolve-uncertain': 'resolve_uncertain',
         }

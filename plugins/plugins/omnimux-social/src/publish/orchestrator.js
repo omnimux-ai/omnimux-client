@@ -1,3 +1,4 @@
+import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { SocialError } from '../errors.js'
 import { evaluateAccountConsistency } from '../engine/consistency.js'
 import { resolveExitKey } from '../risk/controller.js'
@@ -90,7 +91,7 @@ export function createPublishOrchestrator(deps) {
   }
 
   async function createDraft(input = {}, { caller = 'agent' } = {}) {
-    const platform = String(input.platform || '').trim().toLowerCase()
+    const platform = normalizePlatformId(input.platform || '')
     const adapter = adapters.get(platform)
     const ids = Array.isArray(input.accountIds) ? input.accountIds.map(String).filter(Boolean) : []
     if (ids.length === 0) {
@@ -126,10 +127,110 @@ export function createPublishOrchestrator(deps) {
       title: input.title,
       caption: input.caption,
       tags: input.tags,
+      visibility: input.visibility,
+      headless: input.headless,
+      autoClose: input.autoClose,
       mode: input.mode,
       media,
       accounts: selectedAccounts,
     })
+  }
+
+  async function executeTaskPreflight({ recordId, record, task, adapter, ctxData, caller }) {
+    const account = ctxData.accountsById.get(task.accountId)
+    if (!account) {
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status: 'failed',
+        reasonCode: 'not-found',
+        message: 'Account record no longer exists',
+      })
+      return { passed: false, record: res.record, account: null, profile: null, exitKey: task.exitKey }
+    }
+    assertAccountAgentUsable(account, caller)
+
+    const { profile: resolvedProfile, proxy, exitKey } = resolveProxyForAccount(account, ctxData)
+    const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
+
+    if (!profile) {
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status: 'failed',
+        reasonCode: 'profile-required',
+        exitKey,
+        message: 'Bind an isolated fingerprint browser profile before publishing.',
+      })
+      return { passed: false, record: res.record, account, profile: null, exitKey }
+    }
+
+    const consistency = evaluateAccountConsistency({
+      account,
+      profile,
+      proxy,
+      allAccounts: ctxData.accounts,
+      allProxies: ctxData.proxies,
+    })
+    if (consistency.level === 'high') {
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status: 'failed',
+        reasonCode: 'consistency-high-risk',
+        exitKey,
+        message: consistency.warnings.join('; ') || 'High anti-association consistency risk blocked preflight.',
+      })
+      return { passed: false, record: res.record, account, profile, exitKey }
+    }
+
+    const riskGate = await riskController.checkPreflight({ account, exitKey })
+    if (!riskGate.allowed) {
+      const res = await recordsStore.updateTask(recordId, task.id, {
+        status: 'failed',
+        reasonCode: riskGate.code,
+        exitKey,
+        message: riskGate.reason,
+      })
+      return { passed: false, record: res.record, account, profile, exitKey }
+    }
+
+    let sessionRes
+    try {
+      sessionRes = await adapter.inspectSession({ driver, account, profile, record })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      const code = err instanceof SocialError ? err.code : 'runtime-unavailable'
+      sessionRes = { ok: false, status: 'failed', reasonCode: code, studioUrl: adapter.studioUrl, message: msg }
+    }
+    const status = sessionRes.status || (sessionRes.ok ? 'preflight' : 'failed')
+    const res = await recordsStore.updateTask(recordId, task.id, {
+      status,
+      reasonCode: sessionRes.reasonCode || null,
+      exitKey,
+      studioUrl: sessionRes.studioUrl || adapter.studioUrl,
+      message: sessionRes.message || 'Preflight passed',
+    })
+    return { passed: status === 'preflight', status, record: res.record, account, profile, exitKey }
+  }
+
+  async function finalizeTaskSubmitOutcome({ recordId, task, account, exitKey, adapter, outcome }) {
+    if (outcome.status === 'published') {
+      await riskController.recordWriteSuccess({ accountId: account.id, exitKey, detail: `published:${recordId}` })
+    } else if (outcome.status === 'failed') {
+      await riskController.recordWriteFailure({
+        accountId: account.id,
+        exitKey,
+        reason: outcome.reasonCode || outcome.message || 'submit_failed',
+        severe: outcome.severe === true,
+      })
+    }
+
+    const ambiguous = Boolean(outcome.ambiguousAfterSubmit || outcome.status === 'uncertain')
+    const nextStatus = ambiguous ? 'uncertain' : (outcome.status || 'uncertain')
+    const updated = await recordsStore.updateTask(recordId, task.id, {
+      status: nextStatus,
+      ambiguousAfterSubmit: ambiguous,
+      reasonCode: outcome.reasonCode || null,
+      publishedUrl: outcome.publishedUrl || null,
+      studioUrl: outcome.studioUrl || task.studioUrl || adapter.studioUrl,
+      message: outcome.message || null,
+    })
+    return { record: updated.record, nextStatus }
   }
 
   async function runPreflight({ recordId, taskId, caller = 'agent' } = {}) {
@@ -157,78 +258,8 @@ export function createPublishOrchestrator(deps) {
         }
         continue
       }
-      const account = ctxData.accountsById.get(task.accountId)
-      if (!account) {
-        const res = await recordsStore.updateTask(recordId, task.id, {
-          status: 'failed',
-          reasonCode: 'not-found',
-          message: 'Account record no longer exists',
-        })
-        latestRecord = res.record
-        continue
-      }
-      assertAccountAgentUsable(account, caller)
-
-      const { profile: resolvedProfile, proxy, exitKey } = resolveProxyForAccount(account, ctxData)
-      const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
-
-      if (!profile) {
-        const res = await recordsStore.updateTask(recordId, task.id, {
-          status: 'failed',
-          reasonCode: 'profile-required',
-          exitKey,
-          message: 'Bind an isolated fingerprint browser profile before publishing.',
-        })
-        latestRecord = res.record
-        continue
-      }
-
-      const consistency = evaluateAccountConsistency({
-        account,
-        profile,
-        proxy,
-        allAccounts: ctxData.accounts,
-        allProxies: ctxData.proxies,
-      })
-      if (consistency.level === 'high') {
-        const res = await recordsStore.updateTask(recordId, task.id, {
-          status: 'failed',
-          reasonCode: 'consistency-high-risk',
-          exitKey,
-          message: consistency.warnings.join('; ') || 'High anti-association consistency risk blocked preflight.',
-        })
-        latestRecord = res.record
-        continue
-      }
-
-      const riskGate = await riskController.checkPreflight({ account, exitKey })
-      if (!riskGate.allowed) {
-        const res = await recordsStore.updateTask(recordId, task.id, {
-          status: 'failed',
-          reasonCode: riskGate.code,
-          exitKey,
-          message: riskGate.reason,
-        })
-        latestRecord = res.record
-        continue
-      }
-
-      let sessionRes
-      try {
-        sessionRes = await adapter.inspectSession({ driver, account, profile, record })
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err)
-        const code = err instanceof SocialError ? err.code : 'runtime-unavailable'
-        sessionRes = { ok: false, status: 'failed', reasonCode: code, studioUrl: adapter.studioUrl, message: msg }
-      }
-      const res = await recordsStore.updateTask(recordId, task.id, {
-        status: sessionRes.status || (sessionRes.ok ? 'preflight' : 'failed'),
-        reasonCode: sessionRes.reasonCode || null,
-        exitKey,
-        studioUrl: sessionRes.studioUrl || adapter.studioUrl,
-        message: sessionRes.message || 'Preflight passed',
-      })
-      latestRecord = res.record
+      const step = await executeTaskPreflight({ recordId, record, task, adapter, ctxData, caller })
+      latestRecord = step.record
     }
     return latestRecord
   }
@@ -282,12 +313,14 @@ export function createPublishOrchestrator(deps) {
     return latestRecord
   }
 
-  async function confirmPublish({ recordId, taskId, confirm, caller = 'agent' } = {}) {
+  async function confirmPublish({ recordId, taskId, confirm, autoClose, headless, caller = 'agent' } = {}) {
     if (confirm !== true) {
       throw new SocialError('confirmation-required', 'Final single-click publish requires explicit confirm: true')
     }
     const record = await recordsStore.getById(recordId)
     if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+    const effectiveRecord = headless !== undefined ? { ...record, headless: headless !== false } : record
+    const shouldAutoClose = (autoClose ?? record.autoClose) !== false
     const adapter = adapters.get(record.platform)
     const ctxData = await loadRuntimeContext()
     const targets = selectTargetTasks(record, taskId)
@@ -305,65 +338,225 @@ export function createPublishOrchestrator(deps) {
       const account = ctxData.accountsById.get(task.accountId)
       if (!account) throw new SocialError('not-found', `Account "${task.accountId}" not found`)
       assertAccountAgentUsable(account, caller)
-      const { profile, exitKey: resolvedExitKey } = resolveProxyForAccount(account, ctxData)
+      const { profile: resolvedProfile, exitKey: resolvedExitKey } = resolveProxyForAccount(account, ctxData)
+      const profile = resolvedProfile || (account.profileId ? { id: account.profileId } : null)
       const exitKey = resolvedExitKey !== 'direct:local' ? resolvedExitKey : (task.exitKey || resolvedExitKey)
 
       const slot = await riskController.acquireWriteSlot({ account, taskId: task.id, exitKey })
       let outcome
+      let finalStatus = 'uncertain'
       try {
-        await recordsStore.updateTask(recordId, task.id, { status: 'submitting', historyDetail: 'single_click_submit' })
         try {
-          outcome = await adapter.submitDraft({ driver, account, profile, record, task })
-        } catch (err) {
-          const clicked = Boolean(
-            err && typeof err === 'object' && ('clickDispatched' in err ? err.clickDispatched : 'ambiguousAfterSubmit' in err ? err.ambiguousAfterSubmit : false),
-          )
-          const msg = err instanceof Error ? err.message : String(err)
-          logger?.warn?.('omnimux-social: adapter submitDraft threw unexpectedly', { error: msg, clicked })
-          outcome = clicked
-            ? {
-                ok: false,
-                status: 'uncertain',
-                reasonCode: 'post_submit_error',
-                studioUrl: adapter.studioUrl,
-                ambiguousAfterSubmit: true,
-                message: `Publish state became uncertain after single-click submit: ${msg}`,
-              }
-            : {
-                ok: false,
-                status: 'failed',
-                reasonCode: err instanceof SocialError ? err.code : 'submit-failed',
-                studioUrl: adapter.studioUrl,
-                ambiguousAfterSubmit: false,
-                message: msg,
-              }
+          await recordsStore.updateTask(recordId, task.id, { status: 'submitting', historyDetail: 'single_click_submit' })
+          try {
+            outcome = await adapter.submitDraft({ driver, account, profile, record: effectiveRecord, task })
+          } catch (err) {
+            const clicked = Boolean(
+              err && typeof err === 'object' && ('clickDispatched' in err ? err.clickDispatched : 'ambiguousAfterSubmit' in err ? err.ambiguousAfterSubmit : false),
+            )
+            const msg = err instanceof Error ? err.message : String(err)
+            logger?.warn?.('omnimux-social: adapter submitDraft threw unexpectedly', { error: msg, clicked })
+            outcome = clicked
+              ? {
+                  ok: false,
+                  status: 'uncertain',
+                  reasonCode: 'post_submit_error',
+                  studioUrl: adapter.studioUrl,
+                  ambiguousAfterSubmit: true,
+                  message: `Publish state became uncertain after single-click submit: ${msg}`,
+                }
+              : {
+                  ok: false,
+                  status: 'failed',
+                  reasonCode: err instanceof SocialError ? err.code : 'submit-failed',
+                  studioUrl: adapter.studioUrl,
+                  ambiguousAfterSubmit: false,
+                  message: msg,
+                }
+          }
+        } finally {
+          slot.release()
         }
-      } finally {
-        slot.release()
-      }
 
-      if (outcome.status === 'published') {
-        await riskController.recordWriteSuccess({ accountId: account.id, exitKey, detail: `published:${record.id}` })
-      } else if (outcome.status === 'failed') {
-        await riskController.recordWriteFailure({
-          accountId: account.id,
+        const finalized = await finalizeTaskSubmitOutcome({
+          recordId,
+          task,
+          account,
           exitKey,
-          reason: outcome.reasonCode || outcome.message || 'submit_failed',
-          severe: outcome.severe === true,
+          adapter,
+          outcome,
         })
+        latestRecord = finalized.record
+        finalStatus = finalized.nextStatus
+      } finally {
+        if (
+          shouldAutoClose &&
+          finalStatus !== 'needs_human_auth' &&
+          outcome?.reasonCode !== 'manual_studio_confirmation_required' &&
+          profile?.id &&
+          typeof driver?.stopProfile === 'function'
+        ) {
+          await driver.stopProfile({ id: profile.id }).catch((err) => {
+            logger?.warn?.('omnimux-social: confirmPublish autoClose warning', { profileId: profile.id, error: err?.message })
+          })
+        }
+      }
+    }
+    return latestRecord
+  }
+
+  /**
+   * Single-call background/headless workflow (`preflight -> inject -> single-click submit -> verify -> auto-close`).
+   */
+  async function publishNow({
+    recordId,
+    taskId,
+    confirm,
+    headless = true,
+    autoClose = true,
+    caller = 'agent',
+    ...draftInput
+  } = {}) {
+    if (confirm !== true) {
+      throw new SocialError('confirmation-required', 'Direct publishNow requires explicit confirm: true')
+    }
+    const baseRecord = recordId
+      ? await recordsStore.getById(recordId)
+      : await createDraft({ ...draftInput, headless: headless !== false, autoClose: autoClose !== false }, { caller })
+    if (!baseRecord) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
+
+    const effectiveRecord = {
+      ...baseRecord,
+      headless: headless !== undefined ? headless !== false : baseRecord.headless !== false,
+      autoClose: autoClose !== undefined ? autoClose !== false : baseRecord.autoClose !== false,
+    }
+    const adapter = adapters.get(baseRecord.platform)
+    const ctxData = await loadRuntimeContext()
+    const targets = selectTargetTasks(baseRecord, taskId)
+    let latestRecord = baseRecord
+
+    for (const task of targets) {
+      if (task.status === 'uncertain' || task.ambiguousAfterSubmit) {
+        throw new SocialError('uncertain-locked', `Task "${task.id}" is uncertain and locked against automatic publishing`)
+      }
+      if (task.status === 'published') continue
+      if (task.status === 'submitting' || task.status === 'cancelled') {
+        throw new SocialError('conflict', `Task "${task.id}" is in "${task.status}" stage and cannot publishNow`)
       }
 
-      const ambiguous = Boolean(outcome.ambiguousAfterSubmit || outcome.status === 'uncertain')
-      const nextStatus = ambiguous ? 'uncertain' : (outcome.status || 'uncertain')
-      const updated = await recordsStore.updateTask(recordId, task.id, {
-        status: nextStatus,
-        ambiguousAfterSubmit: ambiguous,
-        reasonCode: outcome.reasonCode || null,
-        publishedUrl: outcome.publishedUrl || null,
-        studioUrl: outcome.studioUrl || task.studioUrl || adapter.studioUrl,
-        message: outcome.message || null,
-      })
-      latestRecord = updated.record
+      let profile = null
+      let cdpSession = null
+      let lastStatus = task.status
+      let handoffMode = null
+      let reasonCode = null
+
+      try {
+        const pre = await executeTaskPreflight({
+          recordId: baseRecord.id,
+          record: effectiveRecord,
+          task,
+          adapter,
+          ctxData,
+          caller,
+        })
+        latestRecord = pre.record
+        profile = pre.profile
+        lastStatus = pre.status || 'failed'
+        if (!pre.passed) continue
+
+        if (typeof driver?.openCdpPage === 'function' && profile?.id) {
+          cdpSession = await driver.openCdpPage({
+            profileId: profile.id,
+            background: effectiveRecord.headless !== false,
+            urlHint: adapter.urlHint || adapter.platform,
+          }).catch((err) => {
+            logger?.warn?.('omnimux-social: publishNow openCdpPage unavailable', { error: err?.message })
+            return null
+          })
+        }
+
+        await recordsStore.updateTask(baseRecord.id, task.id, { status: 'inject', historyDetail: 'publish_now_inject' })
+        let injectOutcome
+        try {
+          injectOutcome = await adapter.injectDraft({
+            driver,
+            account: pre.account,
+            profile,
+            record: effectiveRecord,
+            task,
+            cdpSession,
+          })
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          injectOutcome = { ok: false, status: 'failed', reasonCode: 'inject-failed', studioUrl: adapter.studioUrl, message: msg }
+        }
+        handoffMode = injectOutcome?.handoffMode || null
+        const injectNextStatus = injectOutcome.status || (injectOutcome.ok ? 'awaiting_confirm' : 'failed')
+        const injectedStep = await recordsStore.updateTask(baseRecord.id, task.id, {
+          status: injectNextStatus,
+          reasonCode: injectOutcome.reasonCode || null,
+          studioUrl: injectOutcome.studioUrl || adapter.studioUrl,
+          message: injectOutcome.message || 'Draft prepared in Creator Studio.',
+        })
+        latestRecord = injectedStep.record
+        lastStatus = injectNextStatus
+        reasonCode = injectOutcome.reasonCode || null
+        if (injectNextStatus !== 'awaiting_confirm') continue
+        if (injectOutcome?.injected === false || handoffMode === 'browser_assisted') continue
+
+        const exitKey = pre.exitKey !== 'direct:local' ? pre.exitKey : (task.exitKey || pre.exitKey)
+        const slot = await riskController.acquireWriteSlot({ account: pre.account, taskId: task.id, exitKey })
+        let submitOutcome
+        try {
+          await recordsStore.updateTask(baseRecord.id, task.id, { status: 'submitting', historyDetail: 'publish_now_submit' })
+          try {
+            submitOutcome = await adapter.submitDraft({
+              driver,
+              account: pre.account,
+              profile,
+              record: effectiveRecord,
+              task,
+              cdpSession,
+            })
+          } catch (err) {
+            const clicked = Boolean(
+              err && typeof err === 'object' && ('clickDispatched' in err ? err.clickDispatched : 'ambiguousAfterSubmit' in err ? err.ambiguousAfterSubmit : false),
+            )
+            const msg = err instanceof Error ? err.message : String(err)
+            submitOutcome = clicked
+              ? { ok: false, status: 'uncertain', reasonCode: 'post_submit_error', studioUrl: adapter.studioUrl, ambiguousAfterSubmit: true, message: `Publish state became uncertain after click: ${msg}` }
+              : { ok: false, status: 'failed', reasonCode: 'submit-failed', studioUrl: adapter.studioUrl, ambiguousAfterSubmit: false, message: msg }
+          }
+        } finally {
+          slot.release()
+        }
+
+        reasonCode = submitOutcome.reasonCode || null
+        const finalized = await finalizeTaskSubmitOutcome({
+          recordId: baseRecord.id,
+          task,
+          account: pre.account,
+          exitKey,
+          adapter,
+          outcome: submitOutcome,
+        })
+        latestRecord = finalized.record
+        lastStatus = finalized.nextStatus
+      } finally {
+        await cdpSession?.dispose?.().catch(() => {})
+        if (
+          effectiveRecord.autoClose !== false &&
+          lastStatus !== 'needs_human_auth' &&
+          handoffMode !== 'browser_assisted' &&
+          reasonCode !== 'manual_studio_confirmation_required' &&
+          profile?.id &&
+          typeof driver?.stopProfile === 'function'
+        ) {
+          await driver.stopProfile({ id: profile.id }).catch((err) => {
+            logger?.warn?.('omnimux-social: publishNow autoClose warning', { profileId: profile.id, error: err?.message })
+          })
+        }
+      }
     }
     return latestRecord
   }
@@ -480,6 +673,7 @@ export function createPublishOrchestrator(deps) {
     runPreflight,
     injectDraft,
     confirmPublish,
+    publishNow,
     retryTask,
     resolveUncertain,
     deleteRecord,

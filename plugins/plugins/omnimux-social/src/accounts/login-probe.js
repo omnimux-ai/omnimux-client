@@ -3,9 +3,16 @@ const PLATFORM_HOST_HINTS = Object.freeze({
   x: ['x.com', 'twitter.com'],
   youtube: ['youtube.com', 'studio.youtube.com'],
   instagram: ['instagram.com'],
+  facebook: ['facebook.com'],
+  douyin: ['douyin.com', 'creator.douyin.com'],
+  xhs: ['xiaohongshu.com'],
+  kuaishou: ['kuaishou.com', 'cp.kuaishou.com'],
+  'wechat-channels': ['channels.weixin.qq.com'],
+  bilibili: ['bilibili.com', 'member.bilibili.com'],
 })
 
-const LOGIN_GATE_RE = /\/(?:login|signin|accounts\/login|challenge|verify|checkpoint)\b/i
+const LOGIN_GATE_RE = /\/(?:login|signin|i\/flow\/login|accounts\/login|servicelogin|challenge|verify|checkpoint|passport)\b/i
+const AUTH_TEXT_RE = /(?:verify you are human|two-factor verification|security verification|扫码登录|安全验证|滑块验证)/i
 
 /**
  * Read-only session/login probe through the isolated browser driver.
@@ -49,7 +56,12 @@ export async function probeAccountLogin({ account, driver, now = () => new Date(
       }
     }
 
-    const pages = await driver.listOpenPages({ profileId: profile.id })
+    const snapshot = typeof driver.readPage === 'function'
+      ? await driver.readPage({ profileId: profile.id }).catch(() => null)
+      : null
+    const pages = snapshot?.pages?.length
+      ? snapshot.pages
+      : await driver.listOpenPages({ profileId: profile.id })
     const hosts = PLATFORM_HOST_HINTS[account.platform] || []
     const matchedPage = pages.find((page) => hosts.some((h) => String(page?.url || '').toLowerCase().includes(h)))
     if (!matchedPage) {
@@ -60,8 +72,9 @@ export async function probeAccountLogin({ account, driver, now = () => new Date(
       }
     }
 
-    const pageUrl = String(matchedPage.url || '')
-    if (LOGIN_GATE_RE.test(pageUrl)) {
+    const pageUrl = String(matchedPage.url || snapshot?.url || '')
+    const pageText = String(matchedPage.text || snapshot?.text || '')
+    if (LOGIN_GATE_RE.test(pageUrl) || AUTH_TEXT_RE.test(pageText)) {
       return {
         loginState: 'needs_login',
         probedAt,

@@ -1,6 +1,7 @@
 import { isProductionReleaseChannel } from 'dsh-ui-kit/release-channel'
+import { createLoginFlowManager } from './accounts/login-flow.js'
 import { createAccountsStore } from './accounts/store.js'
-import { PLUGIN_ID, SOCIAL_TOOL_NAMES } from './constants.js'
+import { PLUGIN_ID, PUBLISH_VISIBILITIES, SOCIAL_TOOL_NAMES, SUPPORTED_PLATFORMS } from './constants.js'
 import { createSocialDispatcher } from './dispatcher.js'
 import { createConfigStore } from './engine/config-store.js'
 import { createInstaller } from './engine/installer.js'
@@ -132,6 +133,11 @@ export function apply(ctx, config = {}) {
   })
 
   const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile, logger: ctx.logger })
+  const loginFlow = config.loginFlow ?? createLoginFlowManager({
+    driver,
+    accountsStore,
+    logger: ctx.logger,
+  })
   const riskController = config.riskController ?? createRiskController({ paths, logger: ctx.logger })
   const mediaStore = config.mediaStore ?? createMediaStore({ paths })
   const publishRecordsStore = config.publishRecordsStore ?? createPublishRecordsStore({ paths })
@@ -146,6 +152,7 @@ export function apply(ctx, config = {}) {
   const dispatcher = createSocialDispatcher({
     driver,
     accountsStore,
+    loginFlow,
     teamClient,
     configStore,
     riskController,
@@ -198,7 +205,13 @@ export function apply(ctx, config = {}) {
     ctx.effect(
       () => () => {
         disposed = true
-        void Promise.resolve(driver.dispose())
+        void Promise.resolve(loginFlow.dispose())
+          .catch((err) => {
+            ctx.logger?.warn?.('omnimux-social: loginFlow dispose failed', {
+              error: redactLogLine(err instanceof Error ? err.message : String(err)),
+            })
+          })
+          .then(() => Promise.resolve(driver.dispose()))
           .catch((err) => {
             ctx.logger?.warn?.('omnimux-social: driver dispose failed', {
               error: redactLogLine(err instanceof Error ? err.message : String(err)),
@@ -291,7 +304,10 @@ export function apply(ctx, config = {}) {
     name: 'social_accounts_list',
     description: 'Query managed social accounts, bound browser profile IDs, proxy exits, login states, and consistency ratings.',
     parameters: objectParams({
-      platform: { type: 'string', description: 'Optional platform filter: tiktok, x, youtube, instagram' },
+      platform: {
+        type: 'string',
+        description: `Optional platform filter: ${SUPPORTED_PLATFORMS.join(', ')}`,
+      },
       group: { type: 'string', description: 'Optional group filter' },
       status: { type: 'string', enum: ['active', 'paused', 'archived'], description: 'Account lifecycle status filter' },
       agentUsable: { type: 'boolean', description: 'Filter by owner-granted AI usability' },
@@ -303,16 +319,30 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_accounts_manage',
-    description: 'Create or edit social accounts, bind isolated browser profiles, launch windows, probe login, or archive/delete (confirm: true). AI cannot toggle agent_usable.',
+    description: 'Create or edit social accounts, run interactive browser login auto-import with auto-close, bind isolated browser profiles, launch windows, probe login, or archive/delete (confirm: true). AI cannot toggle agent_usable.',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
-        enum: ['create', 'update', 'bind_profile', 'launch_browser', 'stop_browser', 'probe_login', 'archive', 'restore', 'delete'],
+        enum: [
+          'create',
+          'update',
+          'bind_profile',
+          'launch_browser',
+          'stop_browser',
+          'probe_login',
+          'start_login',
+          'login_status',
+          'cancel_login',
+          'archive',
+          'restore',
+          'delete',
+        ],
         description: 'Account action to execute',
       },
       accountId: { type: 'string', description: 'Target account ID' },
-      platform: { type: 'string', enum: ['tiktok', 'x', 'youtube', 'instagram'], description: 'Target platform' },
+      sessionId: { type: 'string', description: 'Interactive login session ID for login_status or cancel_login' },
+      platform: { type: 'string', enum: [...SUPPORTED_PLATFORMS], description: 'Target platform' },
       handle: { type: 'string', description: 'Account handle (e.g. @studio)' },
       displayName: { type: 'string', description: 'Display name' },
       group: { type: 'string', description: 'Account group tag' },
@@ -320,7 +350,10 @@ export function apply(ctx, config = {}) {
       proxyId: { type: 'string', description: 'Proxy pool ID' },
       status: { type: 'string', enum: ['active', 'paused', 'archived'], description: 'Account lifecycle status' },
       notes: { type: 'string', description: 'Optional account notes' },
-      cdp: { type: 'boolean', description: 'Enable CDP debugging when launching browser' },
+      cdp: { type: 'boolean', description: 'Enable CDP debugging when launching browser (default true)' },
+      forceReauth: { type: 'boolean', description: 'Clear existing browser cookies before interactive login' },
+      autoClose: { type: 'boolean', description: 'Automatically stop isolated browser container after login settles (default true)' },
+      timeoutSeconds: { type: 'number', description: 'Login wait timeout in seconds (default 300)' },
       createProfile: { type: 'boolean', description: 'Create a new browser profile when binding without profileId' },
       profileName: { type: 'string', description: 'Optional name for newly created profile when binding' },
       confirm: { type: 'boolean', description: 'Required true when action=delete' },
@@ -440,32 +473,35 @@ export function apply(ctx, config = {}) {
 
   ctx.tools.register({
     name: 'social_publish_manage',
-    description: 'Create social publish drafts, stage media by SHA-256, run preflight & studio injection, execute single-click confirm_publish (confirm: true), retry eligible failures (never uncertain), or resolve uncertain records manually.',
+    description: 'Create social publish drafts across 10 platforms, stage media by SHA-256, run 4-stage or one-shot background CDP publish_now (confirm: true), retry eligible failures (never uncertain), or resolve uncertain records manually.',
     parameters: objectParams({
       action: {
         type: 'string',
         required: true,
-        enum: ['list', 'get', 'stage_media', 'create_draft', 'preflight', 'inject', 'confirm_publish', 'retry_task', 'resolve_uncertain', 'delete'],
+        enum: ['list', 'get', 'stage_media', 'create_draft', 'preflight', 'inject', 'confirm_publish', 'publish_now', 'retry_task', 'resolve_uncertain', 'delete'],
         description: 'Publish orchestrator action',
       },
       recordId: { type: 'string', description: 'Publish record ID' },
       taskId: { type: 'string', description: 'Optional single task ID within a multi-account publish record' },
-      platform: { type: 'string', enum: ['tiktok', 'x', 'youtube', 'instagram'], description: 'Target platform filter or publish target' },
+      platform: { type: 'string', enum: [...SUPPORTED_PLATFORMS], description: 'Target platform filter or publish target' },
       status: { type: 'string', description: 'Optional publish status filter for list action' },
       title: { type: 'string', description: 'Draft title' },
       caption: { type: 'string', description: 'Post caption or description' },
       tags: { type: 'array', items: { type: 'string' }, description: 'Optional hashtag strings' },
       mode: { type: 'string', enum: ['video', 'image', 'text'], description: 'Content mode' },
+      visibility: { type: 'string', enum: [...PUBLISH_VISIBILITIES], description: 'Target post visibility (public, friends, private, unlisted)' },
+      headless: { type: 'boolean', description: 'Launch isolated browser in silent background focus-emulated mode (default true)' },
+      autoClose: { type: 'boolean', description: 'Gracefully stop isolated browser after submission settles (default true)' },
       accountId: { type: 'string', description: 'Single account ID filter for list action' },
-      accountIds: { type: 'array', items: { type: 'string' }, description: 'Target agent_usable account IDs for create_draft' },
+      accountIds: { type: 'array', items: { type: 'string' }, description: 'Target agent_usable account IDs for create_draft or publish_now' },
       sourcePath: { type: 'string', description: 'Local file path for stage_media' },
       mimeType: { type: 'string', description: 'Optional MIME type for stage_media' },
       kind: { type: 'string', enum: ['video', 'image'], description: 'Media kind for stage_media' },
-      mediaPaths: { type: 'array', items: { type: 'string' }, description: 'Local media file paths to stage during create_draft' },
+      mediaPaths: { type: 'array', items: { type: 'string' }, description: 'Local media file paths to stage during create_draft or publish_now' },
       mediaHashes: { type: 'array', items: { type: 'string' }, description: 'Already staged SHA-256 media digests' },
       resolution: { type: 'string', enum: ['confirmed_published', 'confirmed_not_published'], description: 'Human verification outcome for resolve_uncertain' },
       reason: { type: 'string', description: 'Verification note when resolving uncertain tasks' },
-      confirm: { type: 'boolean', description: 'Required true for confirm_publish, resolve_uncertain, and delete' },
+      confirm: { type: 'boolean', description: 'Required true for confirm_publish, publish_now, resolve_uncertain, and delete' },
     }),
     output: jsonOut,
     execute: (args) => safeTool((a) => dispatcher.managePublish(a, { caller: 'agent' }), args),
@@ -500,6 +536,7 @@ export function apply(ctx, config = {}) {
     teamClient,
     driver,
     accountsStore,
+    loginFlow,
     riskController,
     mediaStore,
     publishRecordsStore,

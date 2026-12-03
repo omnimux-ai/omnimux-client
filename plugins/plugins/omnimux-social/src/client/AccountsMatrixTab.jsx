@@ -249,6 +249,11 @@ export function AccountsMatrixTab({
         open={addOpen}
         onClose={() => setAddOpen(false)}
         onSubmit={handleCreateAccount}
+        onLoggedIn={() => {
+          setAddOpen(false)
+          void reloadAll({ silent: true })
+        }}
+        onNotify={notify}
         profiles={profiles}
         proxies={proxies}
         t={t}
