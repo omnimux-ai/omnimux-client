@@ -1,53 +1,18 @@
 import { existsSync } from 'node:fs'
 import { basename, extname } from 'node:path'
 import { InfluencerError } from './errors.js'
+import {
+  ASSET_NAME_MAX,
+  clampUtf16Safe,
+  cleanRawAssetText,
+  buildCharacterAssetName,
+} from './domain/history-helpers.js'
 
-export const ASSET_NAME_MAX = 40
+export { ASSET_NAME_MAX, clampUtf16Safe, buildCharacterAssetName }
 export const ASSET_DESCRIPTION_MAX = 4000
-
-const HUMAN_NAME_CATEGORIES = Object.freeze([
-  'gender',
-  'age',
-  'ethnicity_origin_base',
-  'aesthetic',
-  'hair',
-])
-
-const ANIMAL_NAME_CATEGORIES = Object.freeze([
-  'animal_breed',
-  'coat_color',
-  'coat_pattern',
-])
 
 export function characterAssetSourceKey(taskId) {
   return `influencer:${String(taskId || '').trim()}`
-}
-
-/**
- * Truncate string cleanly by UTF-16 code units without splitting surrogate pairs.
- *
- * @param {unknown} value
- * @param {number} [max]
- * @returns {string}
- */
-export function clampUtf16Safe(value, max = ASSET_NAME_MAX) {
-  const raw = typeof value === 'string' ? value : String(value ?? '')
-  const limit = Number.isInteger(max) && max > 0 ? max : 0
-  if (!raw || limit <= 0) return ''
-  if (raw.length <= limit) return raw
-  let out = ''
-  for (const ch of raw) {
-    if (out.length + ch.length > limit) break
-    out += ch
-  }
-  return out
-}
-
-function cleanRawAssetText(raw) {
-  return String(raw ?? '')
-    .replace(/[/\u0000-\u001f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
 }
 
 function parseTaskInputMeta(task, logger = null) {
@@ -59,67 +24,6 @@ function parseTaskInputMeta(task, logger = null) {
     logger?.warn?.('omnimux-influencer: parse task input meta failed', { taskId: task.task_id, error: err?.message })
     return {}
   }
-}
-
-function resolveSelectionTraitLabels(taxonomy, localeLabels, categoryIds, selection, limit) {
-  if (!selection || typeof selection !== 'object') return []
-  const cats = Array.isArray(taxonomy?.categories) ? taxonomy.categories : []
-  const labels = []
-  for (const catId of categoryIds) {
-    const picked = Array.isArray(selection[catId]) ? selection[catId] : []
-    if (!picked.length) continue
-    const cat = cats.find((c) => c.id === catId)
-    for (const optId of picked) {
-      const opt = cat?.options?.find((o) => o.id === optId)
-      const en = String(opt?.label_en || opt?.label || '').trim()
-      if (!en || /^none$/i.test(en)) continue
-      const localized = cleanRawAssetText((localeLabels && localeLabels[en]) || en)
-      if (!localized || labels.includes(localized)) continue
-      labels.push(localized)
-      if (labels.length >= limit) return labels
-    }
-  }
-  return labels
-}
-
-/**
- * Build a concise, valid (`<= 40` chars, slash-free) display name for a Character Library asset.
- *
- * @param {{
- *   explicitName?: unknown,
- *   meta?: Record<string, any>,
- *   task?: Record<string, any> | null,
- *   taxonomy?: Record<string, any> | null,
- *   localeLabels?: Record<string, string> | null,
- * }} [params]
- * @returns {string}
- */
-export function buildCharacterAssetName({ explicitName, meta = {}, task = null, taxonomy = null, localeLabels = null } = {}) {
-  const explicit = clampUtf16Safe(cleanRawAssetText(explicitName), ASSET_NAME_MAX).trim()
-  if (explicit) return explicit
-
-  const brief = clampUtf16Safe(cleanRawAssetText(meta?.brief), ASSET_NAME_MAX).trim()
-  if (brief) return brief
-
-  const shortTail = String(task?.task_id || '').replace(/^inf_/, '').slice(-6)
-  const tier = String(meta?.tier || 'normal')
-  const isAnimal = tier === 'cats' || tier === 'dogs'
-
-  if (isAnimal) {
-    const prefix = tier === 'cats' ? '猫咪角色' : '狗狗角色'
-    const traits = resolveSelectionTraitLabels(taxonomy, localeLabels, ANIMAL_NAME_CATEGORIES, meta?.selection, 2)
-    const raw = traits.length > 0 ? `${prefix} ${traits.join(' ')}` : `${prefix} ${shortTail || '定妆'}`
-    return clampUtf16Safe(cleanRawAssetText(raw), ASSET_NAME_MAX).trim() || prefix
-  }
-
-  const traits = resolveSelectionTraitLabels(taxonomy, localeLabels, HUMAN_NAME_CATEGORIES, meta?.selection, 3)
-  if (traits.length > 0) {
-    return clampUtf16Safe(cleanRawAssetText(`角色 ${traits.join(' ')}`), ASSET_NAME_MAX).trim() || '角色'
-  }
-  if (meta?.image_mode === 'edit') {
-    return clampUtf16Safe(cleanRawAssetText(`参考角色 ${shortTail || '编辑'}`), ASSET_NAME_MAX).trim() || '参考角色'
-  }
-  return clampUtf16Safe(cleanRawAssetText(`角色 ${shortTail || '定妆'}`), ASSET_NAME_MAX).trim() || '角色'
 }
 
 /**
