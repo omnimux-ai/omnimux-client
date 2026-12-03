@@ -66,13 +66,13 @@ function jsonError(status: number, error: string, message: string) {
 }
 
 function isCrossSite(req: WorkflowDispatchRequest): boolean {
-  const site = String(req.secFetchSite || '').toLowerCase();
-  if (site === 'cross-site') return true;
+  const site = String(req.secFetchSite || '').trim().toLowerCase();
+  if (site && site !== 'same-origin' && site !== 'none') return true;
   try {
     assertLocalWrite(req);
     return false;
   } catch {
-    return Boolean(req.origin || req.referer);
+    return true;
   }
 }
 

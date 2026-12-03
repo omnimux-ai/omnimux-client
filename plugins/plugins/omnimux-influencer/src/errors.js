@@ -11,6 +11,8 @@ export class InfluencerError extends Error {
 const CODE_STATUS = Object.freeze({
   'not-local': 403,
   'auth-required': 401,
+  'needs-omnimux': 401,
+  'quota-exceeded': 402,
   'insufficient-quota': 402,
   'invalid-json': 400,
   'invalid-input': 400,

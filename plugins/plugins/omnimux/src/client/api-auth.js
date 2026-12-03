@@ -140,7 +140,10 @@ function rememberStatusResult(result, generation) {
   if (generation !== statusGeneration) return
   const body = result && result.body
   const loggedIn = Boolean(result && result.ok && body && body.logged_in === true)
-  const loggedOut = body?.logged_in === false || pickAuthError(result) !== null
+  const loggedOut = Boolean(
+    pickAuthError(result) !== null
+    || (result && result.ok && body?.logged_in === false),
+  )
   if (loggedIn || loggedOut) {
     if (changedAccount(lastIdentity, loggedIn, body)) invalidateStatusCache()
     statusCache = {
@@ -152,7 +155,7 @@ function rememberStatusResult(result, generation) {
     return
   }
   // verify / network-shaped failure: never write as logged in; drop a
-  // positive cache conservatively.
+  // positive cache conservatively without invalidating the active account.
   statusCache = null
 }
 

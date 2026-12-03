@@ -1,4 +1,4 @@
-import { getStatus, getStatusGeneration, peekStatusCache } from './api-auth.js'
+import { getIdentitySnapshot, getStatus, getStatusGeneration, peekStatusCache } from './api-auth.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 
 export const VERIFY_TTL_MS = 30_000
@@ -39,7 +39,10 @@ export function resetQuotaPrecheck() {
 }
 
 function authFailure(result) {
-  return result?.status === 401 || result?.body?.logged_in === false || result?.body?.error === 'needs-omnimux'
+  if (!result) return false
+  if (result.status === 401 || result.body?.error === 'needs-omnimux') return true
+  if (result.ok === false || Number(result.status) >= 500) return false
+  return result.body?.logged_in === false
 }
 
 function login() {
@@ -49,7 +52,8 @@ function login() {
     const finish = () => { if (!settled) { settled = true; resolve() } }
     try {
       const result = impl.ensureLogin({ onSuccess: finish, onCancel: finish, kind: 'write', action: 'quota' })
-      if (result && typeof result.then === 'function') result.then(finish, finish)
+      // async ensureLogin resolves once the prompt opens; only settle early on rejection.
+      if (result && typeof result.then === 'function') result.then(undefined, finish)
     } catch { finish() }
   })
 }
@@ -67,12 +71,20 @@ export function ensureQuota(context = {}) {
     }
     return Promise.resolve({ ok: true })
   }
+  const startedSignedIn = getIdentitySnapshot()?.loggedIn === true
   owner.inflight = Promise.resolve().then(() => owner === currentSession() ? impl.getStatus(true) : undefined).then(async (result) => {
     if (owner !== currentSession()) {
-      // A current status response can itself be the first observation of logout.
-      // Every other obsolete receipt must stop its original action silently.
-      if (result?.body && authFailure(result) && result.body === peekStatusCache()?.body) await login()
-      return { ok: false, reason: 'auth' }
+      const isCurrentResponse = Boolean(result?.body && result.body === peekStatusCache()?.body)
+      const recoveredSignIn = !startedSignedIn
+        && isCurrentResponse
+        && result?.ok === true
+        && result.body?.logged_in === true
+      if (!recoveredSignIn) {
+        // A current status response can itself be the first observation of logout.
+        // Every other obsolete receipt must stop its original action silently.
+        if (isCurrentResponse && authFailure(result)) await login()
+        return { ok: false, reason: 'auth' }
+      }
     }
     if (authFailure(result)) {
       await login()
@@ -84,8 +96,9 @@ export function ensureQuota(context = {}) {
       impl.notify({ status: 402, code: 'quota-exceeded', body: { error: 'quota-exceeded' } }, context)
       return { ok: false, reason: 'quota' }
     }
+    const activeOwner = currentSession()
     if (result?.ok && result.body?.logged_in === true && typeof result.body.quota_usd === 'number') {
-      owner.cached = { at: Date.now(), quota_usd: result.body.quota_usd }
+      activeOwner.cached = { at: Date.now(), quota_usd: result.body.quota_usd }
       if (result.body.quota_usd <= 0) {
         impl.notify({ status: 402, code: 'quota-exceeded', body: { error: 'quota-exceeded' } }, context)
         return { ok: false, reason: 'quota' }
