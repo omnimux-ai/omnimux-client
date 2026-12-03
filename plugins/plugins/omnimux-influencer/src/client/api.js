@@ -1,16 +1,65 @@
 import { notifyQuota, quotaPrecheckFailure } from 'dsh-ui-kit/quota-request'
 
 const BASE = '/omnimux/influencer'
+const PRECHECK_CONTEXT = { source: 'omnimux-influencer', capability: 'influencer', userInitiated: true }
+const AUTH_RETRY_MESSAGE = 'Please sign in to OmniMux and try again.'
+const QUOTA_EXCEEDED_MESSAGE = 'Insufficient user quota'
+
+export function normalizeApiErrorMessage(code, message) {
+  const rawMessage = typeof message === 'string' ? message.trim() : ''
+  if (code === 'needs-omnimux' || code === 'auth-required') {
+    if (!rawMessage || rawMessage === 'needs-omnimux' || rawMessage === 'auth-required') {
+      return AUTH_RETRY_MESSAGE
+    }
+    return rawMessage
+  }
+  if (code === 'quota-exceeded' || code === 'insufficient-quota') {
+    if (!rawMessage || rawMessage === 'quota-exceeded' || rawMessage === 'insufficient-quota') {
+      return QUOTA_EXCEEDED_MESSAGE
+    }
+    return rawMessage
+  }
+  return rawMessage
+}
+
+function isAuthGateOpen() {
+  const phase = typeof window !== 'undefined' ? window.__omnimuxAuth?.getSnapshot?.()?.phase : undefined
+  return Boolean(phase && phase !== 'closed')
+}
+
+function isQuotaGateOpen() {
+  return typeof window !== 'undefined' && window.__omnimuxQuota?.getSnapshot?.()?.phase === 'open'
+}
+
+function buildPrecheckError(pre) {
+  const rawCode = pre?.body?.error
+  const isQuota = rawCode === 'quota-exceeded' || pre?.status === 402
+  const code = isQuota ? 'quota-exceeded' : (rawCode || 'needs-omnimux')
+  const err = new Error(normalizeApiErrorMessage(code, ''))
+  err.code = code
+  err.status = isQuota ? 402 : (pre?.status || 401)
+  err.handledByGate = isQuota ? isQuotaGateOpen() : isAuthGateOpen()
+  return err
+}
 
 async function request(path, options = {}) {
   const { method = 'GET', body, signal, checkQuota = false } = options
   if (checkQuota) {
-    const pre = await quotaPrecheckFailure({ source: 'omnimux-influencer' })
+    const wasLoggedInBeforePrecheck = typeof window !== 'undefined' && window.__omnimuxAuth?.isLoggedIn?.() === true
+    let pre = await quotaPrecheckFailure(PRECHECK_CONTEXT)
+    // Only retry once when an unsigned session completed LoginGate sign-in during precheck.
+    if (
+      pre
+      && pre.body?.error !== 'quota-exceeded'
+      && pre.status !== 402
+      && !wasLoggedInBeforePrecheck
+      && typeof window !== 'undefined'
+      && window.__omnimuxAuth?.isLoggedIn?.() === true
+    ) {
+      pre = await quotaPrecheckFailure(PRECHECK_CONTEXT)
+    }
     if (pre) {
-      const err = new Error(pre.body?.error || 'Insufficient quota or authentication required')
-      err.code = pre.body?.error || 'quota-exceeded'
-      err.status = pre.status
-      throw err
+      throw buildPrecheckError(pre)
     }
   }
   const headers = {}
@@ -30,12 +79,15 @@ async function request(path, options = {}) {
     console.warn('omnimux-influencer: non-JSON HTTP response', res.status, err?.message)
   }
   if (!res.ok) {
-    notifyQuota({ ok: false, status: res.status, body: payload }, { source: 'omnimux-influencer' })
-    const msg = payload?.message || payload?.error || `HTTP ${res.status}`
+    notifyQuota({ ok: false, status: res.status, body: payload }, PRECHECK_CONTEXT)
+    const code = payload?.error || `http-${res.status}`
+    const normalized = normalizeApiErrorMessage(code, payload?.message)
+    const msg = normalized || (payload?.error || `HTTP ${res.status}`)
     const error = new Error(msg)
-    error.code = payload?.error || `http-${res.status}`
+    error.code = code
     error.status = res.status
     error.details = payload?.details
+    error.handledByGate = (code === 'quota-exceeded' || res.status === 402) && isQuotaGateOpen()
     throw error
   }
   return payload

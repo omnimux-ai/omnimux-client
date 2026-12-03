@@ -868,4 +868,26 @@ describe('omnimux-influencer host service, HTTP guards & Agent tools', () => {
       rmSync(home, { recursive: true, force: true })
     }
   })
+
+  it('maps needs-omnimux to HTTP 401 and quota-exceeded to HTTP 402 across errors and HTTP dispatch', async () => {
+    assert.equal(httpStatusForError({ code: 'needs-omnimux', message: 'sign in' }), 401)
+    assert.equal(httpStatusForError({ code: 'quota-exceeded', message: 'quota exhausted' }), 402)
+
+    const authErr = Object.assign(new Error('请先登录 OmniMux。'), { code: 'needs-omnimux' })
+    const quotaErr = Object.assign(new Error('当前操作需要更多额度'), { code: 'quota-exceeded' })
+    let throwErr = authErr
+    const handler = createHttpHandler({
+      async generateCharacterSheet() { throw throwErr },
+      async retryTask() { throw throwErr },
+    })
+
+    const r1 = await handler.dispatch({ method: 'POST', url: '/omnimux/influencer/generate/character', host: '127.0.0.1:3000', body: {} })
+    assert.equal(r1.status, 401)
+    assert.equal(r1.body.error, 'needs-omnimux')
+
+    throwErr = quotaErr
+    const r2 = await handler.dispatch({ method: 'POST', url: '/omnimux/influencer/tasks/t1/retry', host: '127.0.0.1:3000', body: {} })
+    assert.equal(r2.status, 402)
+    assert.equal(r2.body.error, 'quota-exceeded')
+  })
 })

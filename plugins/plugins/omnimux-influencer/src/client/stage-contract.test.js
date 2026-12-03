@@ -1500,4 +1500,134 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       host.remove()
     }
   })
+
+  it('passes userInitiated in quota precheck, retries once after login completion, localizes auth errors, and suppresses redundant quota toasts', async () => {
+    const prevFetch = globalThis.fetch
+    const prevQuota = window.__omnimuxQuota
+    const prevAuth = window.__omnimuxAuth
+    const ensureContexts = []
+    let loggedIn = false
+    let precheckOutcome = { ok: false, reason: 'auth' }
+    let quotaPhase = 'closed'
+    let authPhase = 'closed'
+    const fetchCalls = []
+
+    const overviewPayload = {
+      taxonomy,
+      presets: { hero: [], items: [] },
+      motionExplore: { hero: [], presets: [], community: [] },
+      visualStyles: [],
+      references: { library: [], uploaded: [], generated: [] },
+      localPresets: [],
+      auth: { authenticated: true, logged_in: true },
+      tasks: [
+        {
+          task_id: 'task-failed-sheet',
+          kind: 'sheet',
+          status: 'FAILED',
+          model: 'gpt-image-2.6',
+          group: 'default',
+          fail_reason: 'previous error',
+          properties: { input: JSON.stringify({ tier: 'normal', selection: {} }) },
+        },
+      ],
+      modelConfig: {
+        roles: {
+          sheetImage: { configuredModel: 'gpt-image-2.6', effectiveModel: 'gpt-image-2.6', status: 'selected', constraints: { mediaSlots: { image: { supported: true, max: 1 } } } },
+          motionVideo: { configuredModel: 'kling-v3', effectiveModel: 'kling-v3', status: 'selected', constraints: { mediaSlots: { image: { supported: true, max: 2 } } } },
+        },
+      },
+    }
+
+    globalThis.fetch = async (url, init = {}) => {
+      fetchCalls.push({ url, method: init.method || 'GET' })
+      if (String(url).endsWith('/overview')) {
+        return { ok: true, status: 200, json: async () => overviewPayload }
+      }
+      if (String(url).includes('/generate/character') || String(url).includes('/retry')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ task: { task_id: 'task-ok-1', kind: 'sheet', status: 'RUNNING', progress: '10%' } }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    }
+
+    window.__omnimuxAuth = {
+      isLoggedIn: () => loggedIn,
+      getSnapshot: () => ({ phase: authPhase }),
+    }
+    window.__omnimuxQuota = {
+      getSnapshot: () => ({ phase: quotaPhase }),
+      notify: () => {},
+      ensureQuota: async (ctx) => {
+        ensureContexts.push(ctx)
+        return precheckOutcome
+      },
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(h(InfluencerStage, { t: tZh, visible: true }))
+      })
+      await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+
+      // 1. Cancelled LoginGate (still signed out) must NEVER show raw "needs-omnimux" string
+      const genBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('生成角色'))
+      assert.ok(genBtn)
+      await act(async () => { genBtn.click() })
+      assert.equal(ensureContexts.length, 1)
+      assert.equal(ensureContexts[0].userInitiated, true)
+      const toastText = host.querySelector('.inf-toast')?.textContent || ''
+      assert.ok(toastText.includes('请先登录 OmniMux'), `expected localized auth message, got "${toastText}"`)
+      assert.equal(toastText.includes('needs-omnimux'), false, 'raw needs-omnimux code must never appear in user toast')
+
+      // 2. When precheck finishes with user now signed in (LoginGate succeeded), api retries precheck once and submits
+      let calls = 0
+      window.__omnimuxQuota.ensureQuota = async (ctx) => {
+        ensureContexts.push(ctx)
+        calls += 1
+        if (calls === 1) {
+          loggedIn = true
+          return { ok: false, reason: 'auth' }
+        }
+        return { ok: true }
+      }
+      fetchCalls.length = 0
+      await act(async () => { genBtn.click() })
+      assert.equal(calls, 2, 'must re-check quota once after sign-in completes')
+      assert.equal(fetchCalls.some((c) => String(c.url).includes('/generate/character')), true, 'must submit character generation after sign-in recovery')
+
+      // 3. Sibling retryTask path with open QuotaGate suppresses duplicate raw quota-exceeded toast
+      quotaPhase = 'open'
+      window.__omnimuxQuota.ensureQuota = async (ctx) => {
+        ensureContexts.push(ctx)
+        return { ok: false, reason: 'quota' }
+      }
+      const historyTab = [...host.querySelectorAll('[role="tab"]')].find((el) => el.textContent?.includes('历史'))
+      if (historyTab) {
+        await act(async () => { historyTab.click() })
+      }
+      const retryBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('重试'))
+      assert.ok(retryBtn)
+      await act(async () => {
+        const toastClose = host.querySelector('.inf-toast button')
+        if (toastClose) toastClose.click()
+      })
+      await act(async () => { retryBtn.click() })
+      assert.equal(host.querySelector('.inf-toast'), null, 'open QuotaGate must suppress duplicate quota-exceeded toast on retry')
+    } finally {
+      act(() => { root.unmount() })
+      globalThis.fetch = prevFetch
+      if (prevQuota === undefined) delete window.__omnimuxQuota
+      else window.__omnimuxQuota = prevQuota
+      if (prevAuth === undefined) delete window.__omnimuxAuth
+      else window.__omnimuxAuth = prevAuth
+      host.remove()
+    }
+  })
 })
