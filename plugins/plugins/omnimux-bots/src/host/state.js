@@ -26,7 +26,7 @@ const optionalLabel = z.union([z.string().max(120), z.null()])
 const action = z.enum([
   'createBot', 'updateBot', 'deleteBot', 'setMain', 'stopBot',
   'saveSection', 'deleteSection', 'reorderSections', 'setFlags',
-  'createTask', 'nextPart', 'finishTask', 'send',
+  'createTask', 'nextPart', 'finishTask', 'send', 'releasePrivateArchive',
 ])
 const taskTarget = { requestId, botId: id, taskId: id, expectedSessionId: id }
 
@@ -136,6 +136,12 @@ const input = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('finishTask'), ...taskTarget }),
   z.strictObject({
     action: z.literal('send'), requestId, botId: id, logicalAddress, expectedSessionId: id, text,
+  }),
+  z.strictObject({
+    action: z.literal('releasePrivateArchive'),
+    requestId,
+    archiveId: id,
+    confirmed: z.boolean(),
   }),
 ])
 

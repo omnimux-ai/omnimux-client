@@ -88,3 +88,25 @@ test('excludes group member sessions (room.sessions & room.segments) listed in o
   }, () => ['bot-room-m1', 'bot-room-seg-1'])
   assert.deepEqual(response, { items: [result('project-visible')], hasMore: false })
 })
+
+test('excludes deleted private Bot sessionIds (privateArchives) until archive is released from ownedSessionIds', async () => {
+  const archivedSessions = ['priv-fg-1', 'priv-task-1']
+  let ownedIds = [...archivedSessions]
+  const provider = {
+    async listSessions() {
+      return [record('priv-fg-1'), record('priv-task-1'), record('project-open')]
+    },
+    async searchSessions({ sessionFilters }) {
+      const allowed = new Set(sessionFilters[0].values)
+      return { items: [...allowed].map(hit) }
+    },
+  }
+
+  const whileArchived = await search(provider, () => ownedIds)
+  assert.deepEqual(whileArchived, { items: [result('project-open')], hasMore: false })
+
+  // After double-confirmed archive release removes sessionIds from ownedSessionIds:
+  ownedIds = []
+  const afterRelease = await search(provider, () => ownedIds)
+  assert.deepEqual(afterRelease.items.map(i => i.sessionId), ['priv-fg-1', 'priv-task-1', 'project-open'])
+})

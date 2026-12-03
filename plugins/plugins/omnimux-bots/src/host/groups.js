@@ -1887,6 +1887,9 @@ export function createGroupsService(ctx, {
     },
     async execute(args, context) {
       const { sid, owner, bot } = requireCallerScope(context)
+      if (bot.private === true) {
+        throw new BotError('forbidden', 'Private Bots cannot post to group chats.')
+      }
       const room = pickRoom(args?.group, getState())
       if (!room) throw new BotError('not-found', `Group "${String(args?.group ?? '')}" does not exist.`)
       assertGroupReader(owner, room)
@@ -1897,7 +1900,11 @@ export function createGroupsService(ctx, {
       if (intent === 'notice' && args?.report_back === true) {
         throw new BotError('invalid', 'report_back cannot be enabled when intent is notice.')
       }
-      const activeWork = writableCoordDb() ? coordDb().getWorkBySessionId(sid) : undefined
+      const callerInfo = await privacy?.callerOf?.(context)
+      const activeWork = callerInfo?.work ?? (hasCoordDb() ? coordDb().getWorkBySessionId(sid) : undefined)
+      if (activeWork?.privacyScoped === true && !privacy?.isOutboundApproved?.(context)) {
+        throw new BotError('forbidden', 'Posting to a group chat from a privacy-scoped work requires user approval.')
+      }
       const res = await postUserMessage({
         roomId: room.id,
         text: args?.text,

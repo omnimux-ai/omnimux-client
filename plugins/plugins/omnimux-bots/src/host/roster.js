@@ -37,6 +37,7 @@ export function createRosterService(ctx, {
   mintId,
   onBotStopped,
   onBotDeleted,
+  onPrivateEnabled,
   warn = (msg, err) => ctx.logger?.warn?.(msg, err),
 } = {}) {
   const heldNames = new Set()
@@ -461,6 +462,17 @@ export function createRosterService(ctx, {
         })
       }
 
+      let rotatedSessionId
+      if (nextPrivate && target.private !== true) {
+        rotatedSessionId = mintId('session-bot')
+        await provisionSession(ctx, {
+          sessionId: rotatedSessionId,
+          cwd: resolvedWorkDir,
+          title: nextName,
+          agentPreset: presetId ?? target.agentPreset,
+        })
+      }
+
       let modelResult
       if (input.model !== undefined || input.effort !== undefined) {
         const modelTarget = { ...target }
@@ -482,9 +494,19 @@ export function createRosterService(ctx, {
           .map(r => r?.sessions?.[target.id])
           .filter(Boolean)
         modelResult = await runtimeConfig.applyBotModel(modelTarget, {
-          sessions: [...new Set([...ownChatSessions(target), ...roomSessions])],
+          sessions: [...new Set([...ownChatSessions(target), ...roomSessions, ...(rotatedSessionId ? [rotatedSessionId] : [])])],
         }).catch((err) => {
           warn('omnimux-bots: applyBotModel failed', err)
+          return undefined
+        })
+      } else if (rotatedSessionId && (target.model || target.appliedModel)) {
+        modelResult = await runtimeConfig.applyBotModel({
+          ...target,
+          model: target.model ?? target.appliedModel,
+        }, {
+          sessions: [rotatedSessionId],
+        }).catch((err) => {
+          warn('omnimux-bots: applyBotModel on private session rotation failed', err)
           return undefined
         })
       }
@@ -500,6 +522,10 @@ export function createRosterService(ctx, {
       }
 
       const updatedBot = { ...latestTarget, name: candidateName !== undefined ? candidateName : latestTarget.name }
+      if (rotatedSessionId && latestTarget.private !== true) {
+        updatedBot.segments = [...(latestTarget.segments ?? []), { sessionId: latestTarget.sessionId, endedAt: Date.now() }]
+        updatedBot.sessionId = rotatedSessionId
+      }
       if (input.role !== undefined) updatedBot.role = String(input.role).trim().slice(0, BOT_ROLE_MAX)
       if (input.instructions !== undefined) updatedBot.instructions = String(input.instructions).trim()
       if (input.color !== undefined) {
@@ -587,13 +613,16 @@ export function createRosterService(ctx, {
       await commitState({
         ...workingState,
         bots: { ...workingState.bots, [latestTarget.id]: updatedBot },
-      })
+      }, rotatedSessionId ? { sessionId: rotatedSessionId } : undefined)
 
       if (updatedBot.name !== latestTarget.name) {
-        await ctx.sessionController?.rename?.({ sessionId: latestTarget.sessionId, title: updatedBot.name }).catch(() => {})
+        await ctx.sessionController?.rename?.({ sessionId: updatedBot.sessionId, title: updatedBot.name }).catch(() => {})
       }
       if (permission !== undefined || input.private !== undefined || nextPrivate) {
         await runtimeConfig.applyPermission(updatedBot, updatedBot.sessionId).catch(err => warn('omnimux-bots: applyPermission failed', err))
+        if (nextPrivate) {
+          await privacy?.enforceNonNeverPolicy?.(updatedBot.sessionId).catch(err => warn('omnimux-bots: enforceNonNeverPolicy failed', err))
+        }
         for (const r of Object.values(workingState.rooms ?? {})) {
           const rSid = r?.sessions?.[updatedBot.id]
           if (rSid && r.permission === undefined) {
@@ -602,9 +631,18 @@ export function createRosterService(ctx, {
         }
       }
       if (nextPrivate && latestTarget.private !== true) {
-        for (const sid of ownChatSessions(updatedBot)) {
+        const sessionsToClear = new Set([
+          latestTarget.sessionId,
+          ...ownChatSessions(updatedBot),
+          ...(updatedBot.segments ?? []).map(s => s?.sessionId).filter(Boolean),
+        ])
+        for (const sid of sessionsToClear) {
           extraFolders?.clearWritableRoots?.(sid)
         }
+        if (rotatedSessionId) {
+          await ctx.workspaceRegistry?.archiveSession?.(latestTarget.sessionId, { stopActivity: true }).catch(() => {})
+        }
+        await onPrivateEnabled?.(updatedBot.id, updatedBot)?.catch?.(err => warn('omnimux-bots: private journal migration failed', err))
       } else if (input.extraDirs !== undefined) {
         const session = ctx.sessions?.get?.(updatedBot.sessionId) ?? ctx.agents?.get?.(updatedBot.sessionId)?.session
         extraFolders?.syncWritableRoots?.(session, updatedBot.extraDirs ?? [])

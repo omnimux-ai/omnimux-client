@@ -325,3 +325,26 @@ test('unknown pin and unsupported child topology leave the native browser electe
   assert.equal(slots.spec(BOT_TREE_SLOT), undefined)
   stop()
 })
+
+test('SM2: privateArchives sessionIds stay hidden from Projects workspaces & sessions until released', async () => {
+  const { ctx, slots, bots, renderShell, renderNative } = fixture()
+  const dispose = registerBotWorkspace(ctx)
+  renderShell()
+  renderNative()
+  await settled()
+  const removeTree = renderBotTree(slots)
+  const view = managedEntry(slots).inject().hooks
+
+  // Simulate snapshot containing deleted private Bot's archived sessions in ownedSessionIds
+  bots.set({ ownedSessionIds: ['bot-current', 'bot-old', 'bot-room', 'project'] })
+  assert.deepEqual(view.sessions.getSnapshot().ids, ['ungrouped'])
+  assert.deepEqual(view.workspaces.getSnapshot().items[0].sessionIds, [])
+
+  // Simulate confirmed archive release removing 'project' from ownedSessionIds
+  bots.set({ ownedSessionIds: ['bot-current', 'bot-old', 'bot-room'] })
+  assert.deepEqual(view.sessions.getSnapshot().ids, ['project', 'ungrouped'])
+  assert.deepEqual(view.workspaces.getSnapshot().items[0].sessionIds, ['project'])
+
+  removeTree()
+  dispose()
+})

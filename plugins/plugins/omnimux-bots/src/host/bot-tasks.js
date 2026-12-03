@@ -551,6 +551,7 @@ export function createBotTasksService(ctx, {
         await checkDirectoryOverlap({
           dir: cleaned,
           isPrivate: bot.private === true,
+          teamDir,
           bots: state.bots,
           rooms: state.rooms,
           privateArchives: state.privateArchives,
@@ -596,6 +597,7 @@ export function createBotTasksService(ctx, {
 
     const deliveryKey = `task:${id}:${randomUUID().slice(0, 8)}`
     let exactSeq
+    const taskPrivacyScoped = Boolean(bot.private === true || liveWork?.privacyScoped === true)
     if (writableCoordDb()) {
       const db = coordDb()
       try {
@@ -612,6 +614,8 @@ export function createBotTasksService(ctx, {
               ...(owner.room ? { roomId: owner.room.id } : {}),
               title: name,
               originKind: 'task',
+              visibility: taskPrivacyScoped ? 'private' : 'direct',
+              privacyScoped: taskPrivacyScoped,
               sessionId,
               workspaceDir: canonicalDir(resolvedDir ?? bot.workDir ?? getTeamDir?.()),
               apiMeta: { taskId: id, origin: baseTask.origin },
@@ -624,7 +628,7 @@ export function createBotTasksService(ctx, {
                 callerBotId: bot.id,
                 calleeBotId: bot.id,
                 returnAddress: foregroundAddress(bot.id),
-                visibleScope: bot.private === true ? 'private' : 'direct',
+                visibleScope: taskPrivacyScoped ? 'private' : 'direct',
               })
             }
           } else {

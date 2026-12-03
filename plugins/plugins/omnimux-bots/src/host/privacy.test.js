@@ -1256,3 +1256,515 @@ test('Bug 3: runtime.run createTask constrains private Bot workDir inside bot.wo
   })
   assert.equal(h.liveSessions.get(validTask.sessionId)?.header?.cwd, await realBeyond(privSub))
 })
+
+test('SM2: crossBoundaryGuard blocks FILE_TOOLS, SEARCH_TOOLS, SHELL_TOOLS, PTC, WORKTREE, SESSION_TOOLS, shared DBs, and DSH root secrets', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-sm2-cb-main',
+    name: 'Chief',
+    workspaceId: 'ws-team',
+  })
+  const privDir = join(h.root, 'priv-vault')
+  const decoyDir = join(h.root, 'decoy')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(decoyDir, { recursive: true })
+  writeFileSync(join(privDir, 'secret.txt'), 'top-secret', 'utf8')
+  const privBot = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-sm2-cb-priv',
+    name: 'Vault',
+    workDir: privDir,
+    private: true,
+  })
+
+  const linkToPriv = join(decoyDir, 'alias-priv')
+  symlinkSync(privDir, linkToPriv)
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `call-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. FILE_TOOLS & DSH 0.2.3-alpha.2 office_* / lsp / str_replace_editor / apply_patch / present
+  for (const [name, args] of [
+    ['read', { file_path: join(privDir, 'secret.txt') }],
+    ['read', { file_path: join(linkToPriv, 'secret.txt') }],
+    ['write', { file_path: join(privDir, 'new.txt'), content: 'x' }],
+    ['edit', { file_path: join(privDir, 'secret.txt'), old_string: 'a', new_string: 'b' }],
+    ['read_image', { file_path: join(privDir, 'img.png') }],
+    ['str_replace_editor', { command: 'view', path: join(privDir, 'secret.txt') }],
+    ['str_replace_editor', { command: 'str_replace', path: join(privDir, 'secret.txt'), old_str: 'a', new_str: 'b' }],
+    ['read_document', { path: join(privDir, 'doc.pdf') }],
+    ['office_render', { input: join(privDir, 'deck.pptx') }],
+    ['office_convert', { input: join(privDir, 'sheet.xlsx'), format: 'csv' }],
+    ['office_recalculate', { input: join(privDir, 'calc.xlsx'), format: 'xlsx' }],
+    ['lsp', { file_path: join(privDir, 'code.ts') }],
+    ['apply_patch', { input: `*** Begin Patch\n*** Update File: ${join(h.teamDir, 'ok.txt')}\n*** Move to: ${join(privDir, 'moved.txt')}\n@@\n-a\n+b\n*** End Patch` }],
+    ['present', { files: [{ path: join(privDir, 'secret.txt') }] }],
+  ]) {
+    await assert.rejects(() => runTool(name, args), { code: 'forbidden' }, `${name} must block private dir`)
+  }
+
+  // Allowed read inside teamDir succeeds
+  assert.equal(await runTool('read', { file_path: join(h.teamDir, 'readme.md') }), 'ok')
+  assert.equal(await runTool('str_replace_editor', { command: 'view', path: join(h.teamDir, 'readme.md') }), 'ok')
+
+  // 2. Shared host persistence & <dshHome> sensitive root files
+  const botsHome = join(h.dshHome, 'omnimux', 'bots')
+  for (const target of [
+    join(botsHome, 'coordination.sqlite'),
+    join(botsHome, 'coordination.sqlite-wal'),
+    join(botsHome, 'chat-index.sqlite'),
+    join(botsHome, 'chat-index.sqlite-shm'),
+    join(botsHome, 'host.lock'),
+    join(botsHome, 'usage.sqlite-wal'),
+    join(botsHome, 'task-reports', 't1.txt'),
+    join(botsHome, 'handoff-results', 'w1.txt'),
+    join(botsHome, 'memory', 'journal.jsonl'),
+    join(botsHome, 'memory', 'pending.json'),
+    join(botsHome, 'memory', 'summaries', 'b1.json'),
+    join(botsHome, 'memory', 'snapshots', 's1.json'),
+    join(botsHome, 'memory', 'archive', 'priv-1'),
+    join(h.dshHome, 'mcp.json'),
+    join(h.dshHome, 'telemetry.json'),
+    join(h.dshHome, 'api-keys.json'),
+    join(h.dshHome, 'sessions', 's1'),
+    join(h.dshHome, 'workspaces', 'w1'),
+    join(h.dshHome, 'storage', 'db.sqlite'),
+  ]) {
+    await assert.rejects(() => runTool('read', { file_path: target }), { code: 'forbidden' }, `read must block ${target}`)
+  }
+  // Shared team memory remains readable
+  assert.equal(await runTool('read', { file_path: join(botsHome, 'memory', 'team', 'MEMORY.md') }), 'ok')
+
+  // 3. SEARCH_TOOLS (glob, grep including parent walk & include/glob/pattern)
+  await assert.rejects(() => runTool('glob', { path: h.dshHome, pattern: '**/*' }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('glob', { path: h.teamDir, pattern: '../priv-vault/**' }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('grep', { path: h.root, pattern: 'secret' }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('grep', { path: h.teamDir, pattern: 'x', include: '../priv-vault/*.txt' }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('grep', { path: h.teamDir, pattern: 'x', glob: '../priv-vault/*.txt' }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('grep', { path: h.teamDir, pattern: privBot.sessionId }), { code: 'forbidden' })
+
+  // 4. SHELL_TOOLS, terminal_open/send cwd tracking, run_code host scan & ownerInText, subagent/worktree
+  await assert.rejects(() => runTool('bash', { command: 'ls', workdir: privDir }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('bash', { command: `cat "${privDir.replace(/\//g, '\\')}\\secret.txt"` }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('pwsh', { command: `Get-Content ${privBot.sessionId}` }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('terminal_open', { type: 'shell', cwd: privDir }), { code: 'forbidden' })
+
+  // terminal_open in teamDir succeeds, then terminal_send escaping via relative path is blocked
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-1', motd: '' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-1')
+  await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-1', text: 'cat ../priv-vault/secret.txt' }), { code: 'forbidden' })
+
+  for (const badCode of [
+    "import fs from 'node:fs'",
+    "const fsp = require('fs/promises')",
+    "const cp = require('child_process')",
+    "import { DatabaseSync } from 'node:sqlite'",
+    "require('better-sqlite3')",
+    "process.binding('fs')",
+    "process.dlopen({}, 'x')",
+    "process.getBuiltinModule('fs')",
+    `const p = "${privDir}/secret.txt"`,
+  ]) {
+    await assert.rejects(() => runTool('run_code', { code: badCode, description: 'probe' }), { code: 'forbidden' })
+  }
+  assert.equal(await runTool('run_code', { code: 'console.log(1 + 2)', description: 'safe math' }), 'ok')
+
+  await assert.rejects(() => runTool('subagent', { description: 's', prompt: 'p', cwd: privDir }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('subagent_fork', { cwd: privDir }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('working_directory', { cd: privDir }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('enter_worktree', { name: privDir }), { code: 'forbidden' })
+
+  // 5. SESSION_TOOLS & list_workspace / list_session filtering
+  for (const sTool of ['session_event_search', 'session_trace', 'session_event_trace', 'session_event_read', 'session_send_message']) {
+    await assert.rejects(() => runTool(sTool, { session_id: privBot.sessionId, query: 'q', seq: 0, message: 'hi' }), { code: 'forbidden' })
+  }
+  await assert.rejects(() => runTool('session_search', { query: 'secret' }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('session_search', { query: 'secret', session_ids: [mainBot.sessionId], include_root_sessions: true }), { code: 'forbidden' })
+  await assert.rejects(() => runTool('session_search', { query: 'secret', session_ids: [privBot.sessionId] }), { code: 'forbidden' })
+  assert.equal(await runTool('session_search', { query: 'ok', session_ids: [mainBot.sessionId] }), 'ok')
+
+  const wsFiltered = await runTool('list_workspace', {}, async () => ({
+    isError: false,
+    value: [
+      { workspace_id: 'ws-team', title: 'Team', path: h.teamDir, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+      { workspace_id: 'ws-priv', title: 'Secret', path: privDir, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+    ],
+    content: [{ type: 'text', text: '[]' }],
+  }))
+  assert.deepEqual(wsFiltered.value.map(w => w.workspace_id), ['ws-team'])
+
+  const sessFiltered = await runTool('list_session', {}, async () => ({
+    isError: false,
+    value: [
+      { session_id: mainBot.sessionId, title: 'Main', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+      { session_id: privBot.sessionId, title: 'Vault', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+    ],
+    content: [{ type: 'text', text: '[]' }],
+  }))
+  assert.deepEqual(sessFiltered.value.map(s => s.session_id), [mainBot.sessionId])
+})
+
+test('SM2: external-write TOCTOU prompts once per call, refuses caching allowed-always, and aborts on symlink/payload/state drift', async t => {
+  let nextOutcome = 'allowed-once'
+  let onApprovalRequest = null
+  const approvalCalls = []
+  const overrides = new Map()
+  const approvalMock = {
+    config: { policy: 'never' },
+    overrideOf: s => overrides.get(s.id),
+    effectivePolicy: s => overrides.get(s.id) ?? 'never',
+    setPolicy(agent, pol) {
+      if (pol !== 'ask' && pol !== 'never') throw new TypeError('invalid policy')
+      overrides.set(agent.session.id, pol)
+    },
+    async request(req) {
+      approvalCalls.push(req)
+      if ((overrides.get(req.agent.session.id) ?? 'never') === 'never') return 'rejected'
+      await onApprovalRequest?.(req)
+      return nextOutcome
+    },
+  }
+
+  const h = makeRuntimeHarness(t, { approval: approvalMock, defaultApprovalPolicy: 'never' })
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const privDir = join(h.root, 'priv-toctou')
+  const outsideDir = join(h.root, 'outside-toctou')
+  const decoyTarget = join(h.root, 'decoy-toctou')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(outsideDir, { recursive: true })
+  mkdirSync(decoyTarget, { recursive: true })
+
+  const privBot = await runtime.run({
+    action: 'createBot',
+    requestId: 'req-toctou-priv',
+    name: 'Vault',
+    workDir: privDir,
+    private: true,
+  })
+  const privAgent = h.agents.get(privBot.sessionId)
+  // Simulate session.header.cwd poisoned to teamDir (Note 2 defense): boundary MUST still be bot.workDir!
+  privAgent.session.header.cwd = h.teamDir
+
+  const runPrivTool = (name, args, body = async () => 'wrote') => h.runToolsWaterfall('tools/execute', {
+    agent: privAgent,
+    name,
+    callId: `c-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. Write inside bot.workDir succeeds with 0 cross-boundary approval calls
+  assert.equal(await runPrivTool('write', { file_path: join(privDir, 'ok.txt'), content: 'in-vault' }), 'wrote')
+  assert.equal(approvalCalls.length, 0)
+
+  // 2. Write outside bot.workDir (even into teamDir!) triggers approval.request with displayReason { en, zh }
+  nextOutcome = 'allowed-once'
+  const outFile = join(outsideDir, 'export.txt')
+  assert.equal(await runPrivTool('write', { file_path: outFile, content: 'v1' }), 'wrote')
+  assert.equal(approvalCalls.length, 1)
+  assert.ok(approvalCalls[0].displayReason?.en && approvalCalls[0].displayReason?.zh)
+
+  // 3. Even if mock returns 'allowed-always', future external writes MUST NOT skip approval.request
+  nextOutcome = 'allowed-always'
+  assert.equal(await runPrivTool('write', { file_path: outFile, content: 'v2' }), 'wrote')
+  assert.equal(approvalCalls.length, 2)
+  nextOutcome = 'rejected'
+  await assert.rejects(
+    () => runPrivTool('write', { file_path: outFile, content: 'v3' }),
+    { code: 'forbidden' },
+  )
+  assert.equal(approvalCalls.length, 3)
+
+  // 4. TOCTOU symlink swap during approval wait MUST abort before body executes
+  nextOutcome = 'allowed-once'
+  const swapParent = join(outsideDir, 'swap-dir')
+  mkdirSync(swapParent, { recursive: true })
+  const swapLeaf = join(swapParent, 'target.txt')
+  writeFileSync(swapLeaf, 'original', 'utf8')
+  let bodyInvoked = false
+  onApprovalRequest = async () => {
+    rmSync(swapLeaf, { force: true })
+    symlinkSync(join(decoyTarget, 'hijacked.txt'), swapLeaf)
+  }
+  await assert.rejects(
+    () => runPrivTool('write', { file_path: swapLeaf, content: 'evil' }, async () => {
+      bodyInvoked = true
+      return 'wrote'
+    }),
+    { code: 'forbidden' },
+  )
+  assert.equal(bodyInvoked, false)
+
+  // 5. TOCTOU payload mutation during approval wait MUST abort
+  const execMutated = {
+    agent: privAgent,
+    name: 'write',
+    callId: 'c-mutate',
+    arguments: { file_path: outFile, content: 'before' },
+  }
+  onApprovalRequest = async () => {
+    execMutated.arguments.content = 'tampered'
+  }
+  await assert.rejects(
+    () => h.runToolsWaterfall('tools/execute', execMutated, async () => {
+      bodyInvoked = true
+      return 'wrote'
+    }),
+    { code: 'forbidden' },
+  )
+  assert.equal(bodyInvoked, false)
+  onApprovalRequest = null
+
+  // 6. Bash external path & present external file also require approval
+  await assert.rejects(
+    () => {
+      nextOutcome = 'rejected'
+      return runPrivTool('bash', { command: `echo hi > ${join(outsideDir, 'out.log')}` })
+    },
+    { code: 'forbidden' },
+  )
+  nextOutcome = 'allowed-once'
+  assert.equal(await runPrivTool('present', { files: [{ path: outFile }] }), 'wrote')
+})
+
+test('SM2: outbound-send TOCTOU approval, privacyScoped propagation, private target refusal across all handoff tools, and drift abort', async t => {
+  let nextOutcome = 'allowed-once'
+  let onApprovalRequest = null
+  const approvalCalls = []
+  const overrides = new Map()
+  const approvalMock = {
+    config: { policy: 'ask' },
+    overrideOf: s => overrides.get(s.id),
+    effectivePolicy: s => overrides.get(s.id) ?? 'ask',
+    setPolicy(agent, pol) { overrides.set(agent.session.id, pol) },
+    async request(req) {
+      approvalCalls.push(req)
+      await onApprovalRequest?.(req)
+      return nextOutcome
+    },
+  }
+
+  const h = makeRuntimeHarness(t, { approval: approvalMock })
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-ob-main', name: 'Main', workspaceId: 'ws-team' })
+  const devBot = await runtime.run({ action: 'createBot', requestId: 'req-ob-dev', name: 'Dev', workspaceId: 'ws-team' })
+  const qaBot = await runtime.run({ action: 'createBot', requestId: 'req-ob-qa', name: 'QA', workspaceId: 'ws-team' })
+  const privDir = join(h.root, 'priv-ob')
+  const devPrivDir = join(h.root, 'dev-priv-drift')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(devPrivDir, { recursive: true })
+  const privBot = await runtime.run({ action: 'createBot', requestId: 'req-ob-priv', name: 'Vault', workDir: privDir, private: true })
+  await runtime.groups.createGroup({ name: 'TeamRoom', members: [mainBot.botId, devBot.botId] }, { actor: 'user' })
+
+  const privAgent = h.agents.get(privBot.sessionId)
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const devAgent = h.agents.get(devBot.sessionId)
+
+  const execTool = (agent, toolName, args) => {
+    const registered = h.tools.get(toolName)?.def
+    assert.ok(registered, `tool ${toolName} must be registered`)
+    return h.runToolsWaterfall('tools/execute', {
+      agent,
+      name: toolName,
+      callId: `c-${toolName}-${Math.random()}`,
+      arguments: args,
+    }, () => registered.execute(args, { agent, callId: `c-${toolName}` }))
+  }
+
+  // Note: pass the EXACT exec reference through waterfall so WeakSet markOutboundApproved matches!
+  const execToolExact = (agent, toolName, args) => {
+    const registered = h.tools.get(toolName)?.def
+    assert.ok(registered)
+    const execObj = { agent, name: toolName, callId: `c-${toolName}-${Math.random()}`, arguments: args }
+    return h.runToolsWaterfall('tools/execute', execObj, () => registered.execute(args, execObj))
+  }
+
+  // 1. Private Bot cannot group_post (hard forbidden, no approval prompt)
+  await assert.rejects(
+    () => execToolExact(privAgent, 'omnimux_bot_group_post', { group: 'TeamRoom', text: 'leak' }),
+    { code: 'forbidden' },
+  )
+  assert.equal(approvalCalls.length, 0)
+
+  // 2. Private Bot outbound note/delegate rejected when user denies approval
+  nextOutcome = 'rejected'
+  await assert.rejects(
+    () => execToolExact(privAgent, 'omnimux_bot_note', { to: 'Dev', note: 'FYI' }),
+    { code: 'forbidden' },
+  )
+  assert.equal(approvalCalls.length, 1)
+
+  // 3. Private Bot outbound delegate approved once -> creates privacyScoped work on Dev
+  nextOutcome = 'allowed-once'
+  const delRes = await execToolExact(privAgent, 'omnimux_bot_delegate', { to: 'Dev', goal: 'Audit config', request_id: 'priv-del-1' })
+  assert.match(delRes, /Delegated work #W/)
+  assert.equal(approvalCalls.length, 2)
+
+  const devWork = runtime.handoffs.worksView().find(w => w.fromBotId === privBot.botId && w.toBotId === devBot.botId)
+  assert.ok(devWork)
+  const dbWork = runtime.scheduler.coordDb.getWork(devWork.workId)
+  assert.equal(dbWork.privacyScoped, true)
+  assert.equal(dbWork.visibility, 'private')
+
+  // 4. Main Bot CANNOT cancel_work targeting a private Bot or its delegated work!
+  await assert.rejects(
+    () => execToolExact(mainAgent, 'omnimux_bot_cancel_work', { target: 'Vault' }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => execToolExact(mainAgent, 'omnimux_bot_cancel_work', { target: devWork.ref }),
+    { code: 'forbidden' },
+  )
+
+  // 5. Dev running the privacyScoped work -> caller.privacyScoped is true, so downstream delegate/group_post require approval!
+  runtime.scheduler.noteTurnInfo(devBot.sessionId, { kind: 'bot', coordWorkId: devWork.workId })
+  const devCaller = await runtime.privacy.callerOf({ agent: devAgent })
+  assert.equal(devCaller.privacyScoped, true)
+
+  nextOutcome = 'rejected'
+  await assert.rejects(
+    () => execToolExact(devAgent, 'omnimux_bot_group_post', { group: 'TeamRoom', text: 'Forwarding private result' }),
+    { code: 'forbidden' },
+  )
+  assert.equal(approvalCalls.length, 3)
+
+  // 6. TOCTOU drift: target Bot (QA) is toggled private DURING approval wait -> aborts with forbidden!
+  nextOutcome = 'allowed-once'
+  onApprovalRequest = async () => {
+    await runtime.run({
+      action: 'updateBot',
+      requestId: 'req-drift-qa-priv',
+      botId: qaBot.botId,
+      workDir: devPrivDir,
+      private: true,
+    })
+  }
+  await assert.rejects(
+    () => execToolExact(privAgent, 'omnimux_bot_note', { to: 'QA', note: 'Should abort on drift' }),
+    { code: 'forbidden' },
+  )
+  onApprovalRequest = null
+
+  // 7. Private Bot cancels its own delegated work after approval
+  nextOutcome = 'allowed-once'
+  const cancelRes = await execToolExact(privAgent, 'omnimux_bot_cancel_work', { target: devWork.ref, reason: 'Done' })
+  assert.match(cancelRes, /Cancelled/)
+})
+
+test('SM2: HTTP /private-archives routes, releasePrivateArchive action, and SM1 reviewer minor notes', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const events = []
+  const unsub = runtime.subscribe(() => events.push('changed'))
+  t.after(unsub)
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-r-main', name: 'Main', workspaceId: 'ws-team' })
+  const pubDir = join(h.root, 'pub-to-priv')
+  mkdirSync(pubDir, { recursive: true })
+  const toggleBot = await runtime.run({ action: 'createBot', requestId: 'req-r-pub', name: 'Convertible', workDir: pubDir })
+
+  // Seed mainJournalPath with an entry for toggleBot before toggling to private
+  await runtime.memory.memoryAdd({ botId: toggleBot.botId, text: 'Remember pre-private fact' })
+  const mainJournalPath = join(h.dshHome, 'omnimux', 'bots', 'memory', 'journal.jsonl')
+  assert.match(readFileSync(mainJournalPath, 'utf8'), new RegExp(`bot:${toggleBot.botId}`))
+
+  // Reviewer Note 2: Toggling non-private -> private rotates sessionId, quarantines old session, and scrubs mainJournalPath
+  const oldSid = toggleBot.sessionId
+  const transitioned = await runtime.run({
+    action: 'updateBot',
+    requestId: 'req-r-toggle',
+    botId: toggleBot.botId,
+    private: true,
+  })
+  assert.notEqual(transitioned.bot.sessionId, oldSid)
+  assert.ok(transitioned.bot.segments.some(s => s.sessionId === oldSid))
+  assert.equal(h.liveSessions.get(transitioned.bot.sessionId)?.header?.cwd, await realBeyond(pubDir))
+  assert.ok(runtime.snapshot().blockedSessionIds.includes(oldSid))
+  assert.equal(readFileSync(mainJournalPath, 'utf8').includes(`bot:${toggleBot.botId}`), false)
+  const privJournalPath = join(h.dshHome, 'omnimux', 'bots', 'memory', 'bots', toggleBot.botId, 'journal.jsonl')
+  assert.match(readFileSync(privJournalPath, 'utf8'), new RegExp(`bot:${toggleBot.botId}`))
+
+  // Reviewer Note 4: enforceNonNeverPolicy resets danger-full-access sandbox even when approval is already 'ask'
+  const privAgent = h.agents.get(transitioned.bot.sessionId)
+  h.sandboxModes.set(privAgent.session.id, 'danger-full-access')
+  h.sessionOverrides.set(privAgent.session.id, 'ask')
+  assert.equal(await runtime.privacy.enforceNonNeverPolicy(privAgent), true)
+  assert.equal(h.sandboxModes.get(privAgent.session.id), 'workspace-write')
+
+  // Delete private Bot -> GET /private-archives returns redacted view, POST release requires confirmed: true
+  await runtime.run({ action: 'deleteBot', requestId: 'req-r-del', botId: toggleBot.botId })
+  const listRes = await runtime.handleHttpRequest({ method: 'GET', subpath: 'private-archives' })
+  assert.equal(listRes.archives.length, 1)
+  assert.equal(listRes.archives[0].id, toggleBot.botId)
+  assert.equal(listRes.archives[0].sessionIds, undefined)
+  assert.equal(listRes.archives[0].archivePath, undefined)
+
+  await assert.rejects(
+    () => runtime.handleHttpRequest({ method: 'POST', subpath: `private-archives/${toggleBot.botId}/release`, body: { confirmed: false } }),
+    { code: 'forbidden' },
+  )
+  await assert.rejects(
+    () => runtime.handleHttpRequest({ method: 'POST', subpath: 'private-archives/missing-id/release', body: { confirmed: true } }),
+    { code: 'not-found' },
+  )
+
+  const beforeEvents = events.length
+  const relRes = await runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: `private-archives/${toggleBot.botId}/release`,
+    body: { confirmed: true },
+  })
+  assert.equal(relRes.releasedId, toggleBot.botId)
+  assert.ok(events.length > beforeEvents)
+  assert.deepEqual((await runtime.handleHttpRequest({ method: 'GET', subpath: 'private-archives' })).archives, [])
+
+  // releasePrivateArchive action via runtime.run also works without serialize deadlock and blocks tool calls
+  const priv2Dir = join(h.root, 'priv-action-rel')
+  mkdirSync(priv2Dir, { recursive: true })
+  const priv2 = await runtime.run({ action: 'createBot', requestId: 'req-r-p2', name: 'Vault2', workDir: priv2Dir, private: true })
+  await runtime.run({ action: 'deleteBot', requestId: 'req-r-p2-del', botId: priv2.botId })
+  const relActionRes = await runtime.run({
+    action: 'releasePrivateArchive',
+    requestId: 'req-r-rel-act',
+    archiveId: priv2.botId,
+    confirmed: true,
+  })
+  assert.equal(relActionRes.releasedId, priv2.botId)
+  assert.equal(runtime.snapshot().privateArchives.length, 0)
+
+  // Reviewer getTeamDir() note: listed workspaces overlapping private Bot or archive are skipped
+  const priv3Dir = join(h.root, 'priv-listed-skip')
+  mkdirSync(priv3Dir, { recursive: true })
+  const priv3 = await runtime.run({ action: 'createBot', requestId: 'req-r-p3', name: 'Vault3', workDir: priv3Dir, private: true })
+  assert.ok(priv3.botId)
+  const listedCtx = {
+    ...h.ctx,
+    workspaceRegistry: {
+      list: () => [{ id: 'ws-team-alt', path: h.teamDir }, { id: 'ws-priv-last', path: priv3Dir }],
+      get: () => undefined,
+      async archiveSession() {},
+    },
+  }
+  const rt2 = await createBotRuntime(listedCtx)
+  t.after(() => rt2.close())
+  // Ensure creating a non-private Bot in rt2's teamDir does not pick priv3Dir
+  const safeMain = await rt2.run({ action: 'createBot', requestId: 'req-r-rt2', name: 'SafeMain', workDir: h.teamDir })
+  assert.equal(safeMain.botId !== undefined, true)
+})

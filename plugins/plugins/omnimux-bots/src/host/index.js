@@ -7,6 +7,7 @@ import { createApprovalsService } from './approvals.js'
 import { createBotTasksService } from './bot-tasks.js'
 import { createChatIndexService } from './chat-index.js'
 import { createContextRuntime } from './context-runtime.js'
+import { createCrossBoundaryGuard } from './cross-boundary-guard.js'
 import { BOTS_SOURCE_KIND, deliverPrompt } from './delivery.js'
 import { installExtraFolders } from './extra-folders.js'
 import { checkDirectoryOverlap, cleanWorkDir, dshHomeOf, realBeyond, within } from './folders.js'
@@ -109,8 +110,16 @@ async function mountRuntime(ctx, domain, options = {}) {
       ? ctx.workspaceRegistry.list()
       : undefined
     if (Array.isArray(listed) && listed.length > 0) {
-      const preferred = listed.find(w => w?.isDefault === true || w?.id === 'ws-team' || w?.id === 'ws-1' || w?.id === 'default')
-      return (preferred ?? listed.at(-1))?.path
+      const protectedDirs = [
+        ...Object.values(state.bots ?? {}).filter(b => b?.private === true).flatMap(b => [b.workDir, ...(b.extraDirs ?? [])]),
+        ...(state.privateArchives ?? []).flatMap(a => [a?.workDir, a?.archivePath, ...(a?.extraDirs ?? [])]),
+      ].filter(Boolean)
+      const safeListed = listed.filter((w) => {
+        if (!w?.path) return false
+        return !protectedDirs.some(pd => within(w.path, pd) || within(pd, w.path))
+      })
+      const preferred = safeListed.find(w => w?.isDefault === true || w?.id === 'ws-team' || w?.id === 'ws-1' || w?.id === 'default')
+      return (preferred ?? safeListed.at(-1))?.path
     }
     return undefined
   }
@@ -248,6 +257,17 @@ async function mountRuntime(ctx, domain, options = {}) {
     getDataRoots,
     resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
     getCoordDb: () => scheduler?.coordDb,
+    getWorkForSession: (sid) => {
+      const db = scheduler?.coordDb
+      const live = scheduler?.liveTurnInfo?.(sid)
+      const claim = scheduler?.activeClaims?.get?.(sid)
+      const activeWorkId = claim?.workId ?? live?.workId ?? live?.coordWorkId
+      if (activeWorkId && db && !db.isClosed?.()) {
+        const w = db.getWork?.(activeWorkId)
+        if (w && w.status !== 'done' && w.status !== 'failed' && w.status !== 'stopped') return w
+      }
+      return handoffs?.resolveWorkForSession?.(sid, { ensureForeground: false })
+    },
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
 
@@ -391,6 +411,7 @@ async function mountRuntime(ctx, domain, options = {}) {
       }
       parts?.forgetBotParts?.(bot)
     },
+    onPrivateEnabled: botId => memory?.migratePrivateJournal?.(botId),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
 
@@ -401,6 +422,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     botOf: botId => state.bots?.[botId],
     roomOf: roomId => state.rooms?.[roomId],
     roster,
+    privacy,
     scheduler,
     getBotTasks: () => botTasks,
     getGroups: () => groups,
@@ -598,6 +620,22 @@ async function mountRuntime(ctx, domain, options = {}) {
     getParts: () => parts,
     ledger,
   })
+
+  privacy.setCrossBoundaryGuard(createCrossBoundaryGuard(ctx, {
+    privacy,
+    getState: () => state,
+    botOf: botId => state.bots?.[botId],
+    resolveBotRef: ref => roster.resolveBotRef(ref),
+    pickRoom: ref => groups?.pickRoom?.(ref),
+    ownerOf: sessionId => owned.get(sessionId),
+    getCoordDb: () => scheduler?.coordDb,
+    getTeamDir,
+    resolveWorkspacePath: id => ctx.workspaceRegistry?.get?.(id)?.path,
+    getWorkForSession: sid => handoffs?.resolveWorkForSession?.(sid, { ensureForeground: false }),
+    getLiveTurnInfo: sid => scheduler?.liveTurnInfo?.(sid),
+    resolveWork: ref => handoffs?.resolveWork?.(ref),
+    needInputWorksFor: botId => handoffs?.needInputWorksFor?.(botId) ?? [],
+  }))
 
   const formatWarn = (fmt, ...args) => {
     if (args.length === 0) return ctx.logger?.warn?.(String(fmt))
@@ -800,6 +838,7 @@ async function mountRuntime(ctx, domain, options = {}) {
     roomOf: roomId => state.rooms?.[roomId],
     isBotSession: sid => m4Rt.isBotSession(sid),
     isRetiring: sid => parts?.isSwitchingPart?.(sid) === true,
+    ownerOfSession: (sid, opts) => privacy.ownerOfSession(sid, opts),
     partsOf: (botId, roomId) => parts.partsOf(botId, roomId),
     partsOfThread: (botId, sid) => parts.partsOfThread(botId, sid),
     partLines: (sid, signal, opts) => parts.partLines(sid, signal, opts),
@@ -1191,6 +1230,23 @@ async function mountRuntime(ctx, domain, options = {}) {
         completedReceipts.set(key, { fingerprint, botId: updated.id, result: out })
         return out
       }
+      case 'releasePrivateArchive': {
+        if (sourceAgent) {
+          throw new BotError('forbidden', 'Only the user can release a protected private archive.')
+        }
+        const out = await privacy.releaseArchive(input.archiveId, {
+          confirmed: input.confirmed === true,
+          mutator: async (fn) => {
+            const draft = structuredClone(state)
+            const res = await fn(draft)
+            if (res?.__skipSave) return res.value
+            await commitDirect(draft)
+            return res
+          },
+        })
+        completedReceipts.set(key, { fingerprint, result: out })
+        return out
+      }
     }
   }
 
@@ -1264,6 +1320,9 @@ async function mountRuntime(ctx, domain, options = {}) {
       }
       if (cleanSubpath === 'approvals') {
         return { approvals: approvals.approvalsView() }
+      }
+      if (cleanSubpath === 'private-archives') {
+        return { archives: privacy.archivesView() }
       }
       if (cleanSubpath === 'room-rows') {
         const roomRows = groups.roomRowsView()
@@ -1395,6 +1454,12 @@ async function mountRuntime(ctx, domain, options = {}) {
     const approvalMatch = /^approvals\/([^/]+)(?:\/resolve)?$/.exec(cleanSubpath)
     if (approvalMatch && method === 'POST') {
       return approvals.resolveApproval(decodePathParam(approvalMatch[1]), body?.decision ?? body?.outcome)
+    }
+    const archiveReleaseMatch = /^private-archives\/([^/]+)\/release$/.exec(cleanSubpath)
+    if (archiveReleaseMatch && method === 'POST') {
+      return privacy.releaseArchive(decodePathParam(archiveReleaseMatch[1]), {
+        confirmed: body?.confirmed === true,
+      })
     }
     if (method === 'POST' && cleanSubpath === 'groups') {
       return groups.createGroup(body, { actor: 'user' })

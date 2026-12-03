@@ -1,11 +1,43 @@
-import { join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { join, relative, resolve } from 'node:path'
 import { ownChatSessions, retiredTaskSessionIds } from '../vendor/threads.js'
 import { checkDirectoryOverlap, dshHomeOf, expandHome, realBeyond, within } from './folders.js'
 import { sanitizeFolderId } from './memory-store.js'
 import { BotError } from './state.js'
 
 const foldPath = p => (process.platform === 'linux' ? String(p ?? '') : String(p ?? '').toLowerCase())
-const overlaps = (a, b) => within(a, b) || within(b, a)
+const HOST_MODULE_RE = /(?:['"`])(?:node:)?(?:fs(?:\/promises)?|child_process|sqlite)(?:['"`])|(?:['"`])better-sqlite3(?:['"`])|\bprocess\s*(?:\.\s*(?:binding|dlopen|getBuiltinModule)|\[\s*['"`](?:binding|dlopen|getBuiltinModule)['"`]\s*\])/i
+const DRIVE_PATH_RE = /^([a-zA-Z]):[\\/](.*)$/
+const MSYS_DRIVE_RE = /^\/([a-zA-Z])\/(.*)$/
+const PROTECTED_BASENAMES = new Set([
+  'coordination.sqlite', 'coordination.sqlite-wal', 'coordination.sqlite-shm',
+  'chat-index.sqlite', 'chat-index.sqlite-wal', 'chat-index.sqlite-shm',
+  'usage.sqlite', 'usage.sqlite-wal', 'usage.sqlite-shm',
+  'host.lock', 'journal.jsonl', 'pending.json', 'mcp.json', 'telemetry.json',
+])
+
+export function hasDirectHostModuleAccess(code) {
+  if (typeof code !== 'string' || code === '') return false
+  if (HOST_MODULE_RE.test(code)) return true
+  const collapsed = code.replace(/(['"`])\s*\+\s*\1/g, '')
+  return collapsed !== code && HOST_MODULE_RE.test(collapsed)
+}
+
+function normalizeSlashAndDrive(token) {
+  const raw = String(token ?? '').trim().replace(/^file:\/\//i, '')
+  if (!raw) return []
+  const out = new Set([raw])
+  const fwd = raw.replace(/\\/g, '/')
+  out.add(fwd)
+  const drive = DRIVE_PATH_RE.exec(fwd)
+  if (drive) {
+    out.add(`/${drive[1].toLowerCase()}/${drive[2]}`)
+  } else {
+    const msys = MSYS_DRIVE_RE.exec(fwd)
+    if (msys) out.add(`${msys[1].toUpperCase()}:/${msys[2]}`)
+  }
+  return [...out]
+}
 
 function sessionRefOf(execOrAgent) {
   const agent = execOrAgent?.agent ?? execOrAgent
@@ -31,10 +63,12 @@ export function createPrivacyService(ctx, {
   getDataRoots,
   resolveWorkspacePath,
   getCoordDb,
+  getWorkForSession,
   warn = (msg, err) => ctx.logger?.warn?.(msg, err),
 } = {}) {
   let crossBoundaryGuard = null
   let closed = false
+  const approvedOutboundExecs = new WeakSet()
 
   const approvalSvc = () => ctx.get?.('approval')
   const presetsSvc = () => ctx.get?.('permissionPresets')
@@ -57,6 +91,51 @@ export function createPrivacyService(ctx, {
     const active = Object.values(state.bots ?? {}).filter(b => b?.private === true)
     const archived = Array.isArray(state.privateArchives) ? state.privateArchives.filter(Boolean) : []
     return [...active, ...archived]
+  }
+
+  function hasOtherProtectedBots(self) {
+    return protectedBots().some(entry => entry && (!self || entry.id !== self))
+  }
+
+  function sharedProtectedSpecs(self) {
+    const allProtected = protectedBots()
+    if (allProtected.length === 0) return undefined
+    const otherProtected = allProtected.filter(entry => !self || entry.id !== self)
+    if (otherProtected.length === 0 && !isPrivate(self)) return undefined
+    const state = getState?.() ?? {}
+    const archiveActive = (Array.isArray(state.privateArchives) && state.privateArchives.length > 0)
+      || allProtected.some(entry => entry?.archiving === true)
+    const owner = otherProtected[0] ?? { id: '__host__', name: 'Host Persistence' }
+    const sqlitePrefixes = []
+    const exactOrDirPaths = []
+    const dshRoots = []
+    for (const root of rootsList()) {
+      const botsHome = join(root, 'omnimux', 'bots')
+      dshRoots.push(root)
+      sqlitePrefixes.push(
+        join(botsHome, 'coordination.sqlite'),
+        join(botsHome, 'chat-index.sqlite'),
+        join(botsHome, 'usage.sqlite'),
+      )
+      exactOrDirPaths.push(
+        join(botsHome, 'host.lock'),
+        join(botsHome, 'task-reports'),
+        join(botsHome, 'handoff-results'),
+        join(botsHome, 'memory', 'journal.jsonl'),
+        join(botsHome, 'memory', 'pending.json'),
+        join(botsHome, 'memory', 'summaries'),
+        join(botsHome, 'memory', 'snapshots'),
+        join(root, 'mcp.json'),
+        join(root, 'telemetry.json'),
+        join(root, 'sessions'),
+        join(root, 'workspaces'),
+        join(root, 'storage'),
+      )
+      if (archiveActive || otherProtected.length > 0) {
+        exactOrDirPaths.push(join(botsHome, 'memory', 'archive'))
+      }
+    }
+    return { owner, sqlitePrefixes, exactOrDirPaths, dshRoots }
   }
 
   function regionsOf(entry) {
@@ -108,22 +187,32 @@ export function createPrivacyService(ctx, {
 
   async function canonicalVariants(rawPath, { base, memo } = {}) {
     if (typeof rawPath !== 'string' || rawPath.trim() === '') return []
-    const expanded = expandHome(rawPath.trim())
-    const resolved = base ? resolve(base, expanded) : resolve(expanded)
-    const key = foldPath(resolved)
-    if (memo?.has(key)) {
-      return memo.get(key)
+    const trimmed = rawPath.trim()
+    const forms = trimmed.includes('\\')
+      ? [...new Set([trimmed, trimmed.replace(/\\/g, '/')])]
+      : [trimmed]
+    const out = new Set()
+    for (const form of forms) {
+      const expanded = expandHome(form)
+      const resolved = base ? resolve(base, expanded) : resolve(expanded)
+      const key = foldPath(resolved)
+      let variants
+      if (memo?.has(key)) {
+        variants = await memo.get(key)
+      } else {
+        const compute = (async () => {
+          const canonical = await realBeyond(resolved)
+          return [...new Set([resolved, canonical])]
+        })()
+        if (memo) {
+          memo.set(key, compute)
+          compute.catch(() => memo.delete(key))
+        }
+        variants = await compute
+      }
+      for (const v of variants) out.add(v)
     }
-    const compute = (async () => {
-      const canonical = await realBeyond(resolved)
-      const set = new Set([resolved, canonical])
-      return [...set]
-    })()
-    if (memo) {
-      memo.set(key, compute)
-      compute.catch(() => memo.delete(key))
-    }
-    return compute
+    return [...out]
   }
 
   async function ownerOfPath(targetPath, { self, search = false, base, memo } = {}) {
@@ -153,6 +242,118 @@ export function createPrivacyService(ctx, {
         }
       }
     }
+
+    const shared = sharedProtectedSpecs(self)
+    if (shared) {
+      for (const dbPrefix of shared.sqlitePrefixes) {
+        const dbVariants = await canonicalVariants(dbPrefix, { memo })
+        const foldedPrefixes = dbVariants.map(foldPath)
+        for (const candidate of candidates) {
+          const fc = foldPath(candidate)
+          for (let idx = 0; idx < dbVariants.length; idx += 1) {
+            const dv = dbVariants[idx]
+            if (fc.startsWith(foldedPrefixes[idx]) || within(candidate, dv) || (search && within(dv, candidate))) {
+              return { owner: shared.owner, kind: 'shared', matched: dbPrefix }
+            }
+          }
+        }
+      }
+      for (const item of shared.exactOrDirPaths) {
+        const itemVariants = await canonicalVariants(item, { memo })
+        for (const candidate of candidates) {
+          for (const iv of itemVariants) {
+            if (within(candidate, iv) || (search && within(iv, candidate))) {
+              return { owner: shared.owner, kind: 'shared', matched: item }
+            }
+          }
+        }
+      }
+      for (const root of shared.dshRoots) {
+        const rootVariants = await canonicalVariants(root, { memo })
+        for (const candidate of candidates) {
+          for (const rv of rootVariants) {
+            if (within(candidate, rv)) {
+              const rel = foldPath(relative(rv, candidate)).replace(/\\/g, '/')
+              if (rel.startsWith('api-')) {
+                return { owner: shared.owner, kind: 'shared', matched: join(root, 'api-*') }
+              }
+            }
+          }
+        }
+      }
+    }
+    return undefined
+  }
+
+  async function ownerInText(text, { self, base, memo } = {}) {
+    if (typeof text !== 'string' || text.trim() === '') return undefined
+    const list = protectedBots()
+    if (list.length === 0) return undefined
+
+    const foldedText = foldPath(text)
+    for (const entry of list) {
+      if (!entry || (self && entry.id === self)) continue
+      for (const sid of sessionsOf(entry)) {
+        if (!sid || sid === entry.id) continue
+        if (foldedText.includes(foldPath(sid))) {
+          return { owner: entry, kind: 'session', matched: sid }
+        }
+      }
+    }
+
+    const roots = rootsList()
+    const expandedText = text
+      .replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, homedir())
+      .replace(/\$\{DSH_HOME\}|\$DSH_HOME(?![A-Za-z0-9_])/g, roots[0] ?? dshHomeOf(process.env.DSH_HOME))
+
+    const rawCandidates = new Set()
+    for (const match of expandedText.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|`([^`]*)`/g)) {
+      const inner = (match[1] ?? match[2] ?? match[3] ?? '').replace(/\\(.)/g, '$1').trim()
+      if (inner) rawCandidates.add(inner)
+    }
+    for (const match of expandedText.matchAll(/(?:~|\.{1,2}|[A-Za-z]:)?(?:[\\/][^\s'"`;|&><()]+)+/g)) {
+      if (match[0]) rawCandidates.add(match[0])
+    }
+    for (const token of expandedText.split(/[\s;|&><()]+/)) {
+      const cleaned = token.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
+      if (!cleaned) continue
+      rawCandidates.add(cleaned)
+      const eq = cleaned.indexOf('=')
+      if (eq > 0 && eq < cleaned.length - 1) {
+        rawCandidates.add(cleaned.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, ''))
+      }
+    }
+
+    const baseResolved = base ? await realBeyond(base).catch(() => resolve(base)) : undefined
+    const protectedEntries = list.filter(entry => entry && (!self || entry.id !== self))
+    const driveRegions = protectedEntries.flatMap(entry =>
+      regionsOf(entry).flatMap(r => normalizeSlashAndDrive(r).map(v => ({ entry, region: r, norm: foldPath(v) }))),
+    )
+
+    for (const raw of rawCandidates) {
+      const unescaped = raw.replace(/\\ /g, ' ').trim()
+      if (!unescaped) continue
+      for (const variant of normalizeSlashAndDrive(unescaped)) {
+        const lower = variant.toLowerCase()
+        const looksLikePath = variant.includes('/') || variant.includes('\\')
+          || variant.startsWith('~') || variant.startsWith('.')
+          || DRIVE_PATH_RE.test(variant)
+          || PROTECTED_BASENAMES.has(lower)
+        const baseHasProtectedChild = Boolean(baseResolved && protectedEntries.some(entry =>
+          regionsOf(entry).some(r => within(r, baseResolved)),
+        ))
+        if (!looksLikePath && !baseHasProtectedChild) continue
+
+        for (const dr of driveRegions) {
+          const fn = foldPath(variant)
+          if (fn === dr.norm || fn.startsWith(`${dr.norm.replace(/\/+$/, '')}/`)) {
+            return { owner: dr.entry, kind: 'region', matched: dr.region }
+          }
+        }
+        const hit = await ownerOfPath(variant, { self, search: true, base, memo })
+        if (hit) return hit
+      }
+    }
     return undefined
   }
 
@@ -179,7 +380,8 @@ export function createPrivacyService(ctx, {
 
   async function callerOf(exec) {
     let curAgent = exec?.agent
-    let sid = sessionRefOf(exec)
+    const initialSid = sessionRefOf(exec)
+    let sid = initialSid
     if (!sid) return undefined
     const seen = new Set()
 
@@ -187,7 +389,17 @@ export function createPrivacyService(ctx, {
       seen.add(sid)
       const owner = ownerOf?.(sid)
       if (owner?.bot && !owner.blocked) {
-        return { bot: owner.bot, botId: owner.bot.id, owner, sessionId: sid }
+        const work = typeof getWorkForSession === 'function'
+          ? (getWorkForSession(initialSid, owner) ?? (initialSid !== sid ? getWorkForSession(sid, owner) : undefined))
+          : undefined
+        return {
+          bot: owner.bot,
+          botId: owner.bot.id,
+          owner,
+          sessionId: sid,
+          ...(work ? { work } : {}),
+          privacyScoped: Boolean(owner.bot?.private === true || work?.privacyScoped === true),
+        }
       }
       let session = curAgent?.session
       if (!session || (session.id !== undefined && session.id !== sid)) {
@@ -266,23 +478,27 @@ export function createPrivacyService(ctx, {
       || presetSpec?.approval === 'never'
       || currentPreset === 'danger-full-access'
 
-    if (!isNever) return false
-
     const currentSandbox = typeof sandbox?.modeOf === 'function'
       ? sandbox.modeOf(agent.session)
       : sandbox?.resolve?.({ session: agent.session })?.mode
-    if (currentPreset === 'danger-full-access' || currentSandbox === 'danger-full-access') {
+    const isDangerSandbox = currentPreset === 'danger-full-access' || currentSandbox === 'danger-full-access'
+    if (!isNever && !isDangerSandbox) return false
+
+    let changed = false
+    if (isDangerSandbox) {
       if (typeof sandbox?.setMode === 'function') {
         sandbox.setMode(agent.session, 'workspace-write')
+        changed = true
       } else if (typeof presets?.set === 'function' && Array.isArray(presets.names) && presets.names.includes('workspace-write')) {
         presets.set(agent.session, 'workspace-write')
+        changed = true
       }
     }
-    if (typeof approval?.setPolicy === 'function') {
+    if (isNever && typeof approval?.setPolicy === 'function') {
       approval.setPolicy(agent, 'ask')
-      return true
+      changed = true
     }
-    return false
+    return changed
   }
 
   async function checkPrivacyChange(botOrCandidate, { nextPrivate, workDir, extraDirs, excludeBotId } = {}) {
@@ -363,16 +579,17 @@ export function createPrivacyService(ctx, {
     }))
   }
 
-  async function releaseArchive(archiveId, { confirmed = false } = {}) {
+  async function releaseArchive(archiveId, { confirmed = false, mutator } = {}) {
     if (confirmed !== true) {
       throw new BotError('forbidden', 'Releasing a protected private archive requires explicit confirmation.')
     }
     const cleanId = String(archiveId ?? '').trim()
     if (!cleanId) throw new BotError('invalid', 'Archive id is required.')
-    if (typeof updateState !== 'function') {
+    const applyUpdate = typeof mutator === 'function' ? mutator : updateState
+    if (typeof applyUpdate !== 'function') {
       throw new BotError('unavailable', 'Archive release is unavailable without state mutator.')
     }
-    return updateState((draft) => {
+    return applyUpdate((draft) => {
       const archives = Array.isArray(draft.privateArchives) ? draft.privateArchives : []
       const idx = archives.findIndex(entry => entry?.id === cleanId)
       if (idx === -1) {
@@ -389,6 +606,16 @@ export function createPrivacyService(ctx, {
         },
       }
     })
+  }
+
+  function markOutboundApproved(exec) {
+    if (exec && (typeof exec === 'object' || typeof exec === 'function')) {
+      approvedOutboundExecs.add(exec)
+    }
+  }
+
+  function isOutboundApproved(exec) {
+    return Boolean(exec && approvedOutboundExecs.has(exec))
   }
 
   function setCrossBoundaryGuard(fn) {
@@ -416,28 +643,36 @@ export function createPrivacyService(ctx, {
 
   const offToolsExecute = typeof ctx.on === 'function'
     ? ctx.on('tools/execute', async (exec, next) => {
+      let guardResult
       if (!closed) {
         const caller = await callerOf(exec)
         if (caller?.bot?.private === true) {
           await enforceNonNeverPolicy(exec?.agent, caller)
         }
         if (crossBoundaryGuard) {
-          await crossBoundaryGuard(exec, caller)
+          guardResult = await crossBoundaryGuard(exec, caller)
         }
       }
-      return next()
+      const result = await next()
+      if (!closed && typeof guardResult?.after === 'function') {
+        return guardResult.after(result)
+      }
+      return result
     }, { prepend: true })
     : () => {}
 
   return Object.freeze({
     isPrivate,
     protectedBots,
+    hasOtherProtectedBots,
     regionsOf,
     sessionsOf,
     callerOf,
     callerBotIdOf,
     ownerOfPath,
     ownerOfSession,
+    ownerInText,
+    hasDirectHostModuleAccess,
     privateClash,
     enforceNonNeverPolicy,
     checkPrivacyChange,
@@ -445,6 +680,8 @@ export function createPrivacyService(ctx, {
     assertNotPrivateClone,
     archivesView,
     releaseArchive,
+    markOutboundApproved,
+    isOutboundApproved,
     setCrossBoundaryGuard,
     close() {
       closed = true

@@ -653,3 +653,63 @@ test('M4 chat-index SQLite combined hiddenSessions + openTurn, task s-cur isolat
   const pagAround0 = await chatIndex.aroundOwnChat('b2', '#0')
   assert.equal(pagAround0.exact, true)
 })
+
+test('SM2: chat-index ownerOfSession defense-in-depth excludes foreign private Bot and privateArchive sessions', async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-ci-privacy-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  mkdirSync(dshHome, { recursive: true })
+
+  const state = {
+    bots: {
+      pub: { id: 'pub', name: 'Public', sessionId: 's-pub', segments: [], tasks: [] },
+    },
+    rooms: {},
+  }
+  const sessions = new Map([
+    ['s-pub', [
+      { seq: 0, time: 1000, type: 'turn/start' },
+      { seq: 1, time: 1100, type: 'user/message', data: { content: [{ type: 'text', text: 'PUBLIC_OK_FACT' }], source: { kind: 'user' } } },
+      { seq: 2, time: 1200, type: 'turn/end' },
+    ]],
+    ['s-priv-leaked', [
+      { seq: 0, time: 2000, type: 'turn/start' },
+      { seq: 1, time: 2100, type: 'user/message', data: { content: [{ type: 'text', text: 'PRIVATE_VAULT_LEAK' }], source: { kind: 'user' } } },
+      { seq: 2, time: 2200, type: 'tool/result', data: { callId: 'call-priv-leak', name: 'read', ok: true, content: [{ type: 'text', text: 'SECRET_TOOL_OUTPUT' }] } },
+      { seq: 3, time: 2300, type: 'turn/end' },
+    ]],
+  ])
+
+  const chatIndex = createChatIndexService({
+    sessionController: {
+      async page({ sessionId }) {
+        const list = sessions.get(sessionId) ?? []
+        return { events: list, records: list.map(ev => ({ event: ev })), hasMore: false }
+      },
+    },
+  }, {
+    dshHome,
+    getState: () => state,
+    botOf: id => state.bots[id],
+    roomOf: id => state.rooms[id],
+    isBotSession: sid => sessions.has(sid),
+    // Simulate stale partsOf accidentally returning a foreign private session
+    partsOf: () => [
+      { sessionId: 's-priv-leaked', number: 1, startedAt: 1000, endedAt: 2500 },
+      { sessionId: 's-pub', number: 2, startedAt: 3000 },
+    ],
+    ownerOfSession: async sid => (sid === 's-priv-leaked' ? { id: 'priv-arch', name: 'Vault' } : undefined),
+  })
+  t.after(() => chatIndex.close())
+
+  const searchLeak = await chatIndex.searchOwnChat('pub', 'PRIVATE_VAULT_LEAK')
+  assert.equal(searchLeak.lines.length, 0)
+  const searchPub = await chatIndex.searchOwnChat('pub', 'PUBLIC_OK_FACT')
+  assert.equal(searchPub.lines.length, 1)
+  const recallLeak = await chatIndex.recallToolOutput('pub', 'call-priv-leak')
+  assert.equal(recallLeak.found, false)
+  const latest = await chatIndex.latestOwnChat('pub')
+  assert.equal(latest.some(l => l.includes('PRIVATE_VAULT_LEAK')), false)
+  const aroundLeak = await chatIndex.aroundOwnChat('pub', 'part 1 #1')
+  assert.equal(aroundLeak.lines.length, 0)
+})
