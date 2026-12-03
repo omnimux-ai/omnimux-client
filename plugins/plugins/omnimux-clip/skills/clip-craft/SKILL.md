@@ -42,7 +42,8 @@ description: "OmniMux Clip 专业剪辑判断层。用于剪视频、修时间�
 ## 台本、节拍与自动剪辑
 
 - **台本分析与气口精剪**：先用 `clip_analyze(mode: "transcript")` 读出分句、`pauses` 停顿与 `fillers` 口癖区间（或用 `query` 搜索关键词），再用 `cut_transcript_ranges`（`pauses` / `fillers` / `ranges`）连同画面、音频、Marker 与词级字幕整体一步涟漪裁切；无台本时的单纯轨间空隙用 `cut_silences`。
-- **端侧素材索引与跨模态检索**：需要对长素材自动发现切点、曝光与运动强度，或用中英文关键词查找工程内特定镜头/字幕时，先对关键素材调用 `clip_analyze(mode: "media_index")` 生成按 SHA-256 缓存的本地索引，再调用 `clip_analyze(mode: "search", projectId, query)` 联合检索字幕台本、视觉笔记（`clip_note_media`）与素材索引并定位对应时间轴片段。
+- **端侧素材索引与跨模态检索**：需要对单条或整项目未索引素材自动发现切点、曝光与运动强度，或用中英文关键词查找工程内特定镜头/字幕时，先调用 `clip_analyze(mode: "media_index")`（传 `projectId` 可整项目批量索引去重，导入/保存亦会后台异步补建 SHA-256 索引），再调用 `clip_analyze(mode: "search", projectId, query)`（支持中英视觉标签与同义词）联合检索字幕台本、视觉笔记（`clip_note_media`）与素材索引并定位时间轴片段。
+- **确定性粗剪规划与时间轴自检优化**：面对多段可用素材需要快速搭建初始成片骨架时，先调 `clip_analyze(mode: "plan", projectId, style?, targetDurationSec?, aspectRatio?, beats?)` 生成可直接传入 `clip_edit` 的标准化装配清单；成片后调 `clip_analyze(mode: "improve", projectId, targetLufs?, maxStaticShotSec?, focus?)` 巡检黑场空隙、台本气口停顿与口癖、音乐闪避与首尾淡入淡出、响度偏离、曝光过暗过曝以及长静态镜头，并按「属性调整 → 从后向前删空隙 → 台本裁切」安全顺序一键修整。
 - **节拍分析、高光与音乐卡点**：需卡点或抽高光时，先用 `clip_analyze(mode: "beats")` 读取真实 `bpm`、`beats[]` 与 `downbeats[]`，或 `clip_analyze(mode: "highlights")` 抽取高能量口播片段。拿到真实节拍点后，用 `set_marker` 标出关键卡点/章节，再通过 `sync_clips_to_beats`（推荐 `cut-to-beats` 截长对齐或 `preserve-duration` 重排起点）完成音画对齐。切勿猜测或编造 `bpm` 与节拍时间戳。
 - **人声闪避、淡入淡出与轨道增益**：背景音乐与人声并存时，先用 `set_audio_ducking` 将人声标为 `dialogue`、音乐标为 `music` 并开启实时闪避；音频首尾与接点短淡用 `set_volume(fadeInSec, fadeOutSec)` 防爆音，口播降噪除杂开启 `voiceIsolation: true`，多轨对比排查和总线平衡使用 `set_track_state(solo, gainDb)`。
 - **克制精剪、调色与多画幅交付**：

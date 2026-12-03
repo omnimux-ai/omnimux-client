@@ -2,8 +2,9 @@ import { createExportJobs } from './export-jobs.js'
 import { createClipDispatcher, registerClipRoutes } from './http/routes.js'
 import { createClipCommandBroker } from './live/command-broker.js'
 import { createClipVaultMediaProvider } from './media/clipVault.js'
-import { createMediaIndexStore } from './media/mediaIndex.js'
+import { createMediaIndexStore, createProjectAutoIndexer } from './media/mediaIndex.js'
 import { createMediaNotesStore } from './media/mediaNotes.js'
+import { resolveAuthorizedMediaFile } from './media/resolveToolMedia.js'
 import { createMediaTransferRegistry } from './media/mediaTransfer.js'
 import { ensureClipDirs, resolveClipPaths } from './paths.js'
 import { createProjectStore } from './store/projectStore.js'
@@ -53,6 +54,23 @@ export function apply(ctx) {
   const motionService = createMotionClipService({ paths, getMediaResolver, getAssetLibrary, getWorkflowClip })
   const mediaNotes = createMediaNotesStore({ paths })
   const mediaIndex = createMediaIndexStore({ paths })
+  const autoIndexer = createProjectAutoIndexer({
+    paths,
+    indexStore: mediaIndex,
+    resolveMedia: (job, signal) => resolveAuthorizedMediaFile(
+      { projectId: job.projectId, mediaId: job.mediaId },
+      {
+        store,
+        paths,
+        sessionId: job.sessionId,
+        getMediaResolver,
+        getWorkflowClip,
+        getAssetLibrary,
+        getMotionService: () => motionService,
+        signal,
+      },
+    ),
+  })
   const dispatcher = createClipDispatcher({
     paths,
     store,
@@ -67,6 +85,7 @@ export function apply(ctx) {
     mediaTransfers,
     mediaNotes,
     mediaIndex,
+    autoIndexer,
   })
   const tools = createClipTools({
     store,
@@ -81,9 +100,10 @@ export function apply(ctx) {
     mediaTransfers,
     mediaNotes,
     mediaIndex,
+    autoIndexer,
     getAttachments: () => ctx.get?.('attachments'),
   })
-  ctx.effect?.(() => () => { broker.dispose(); mediaTransfers.clear(); recipeBatch.dispose(); motionService.dispose() }, 'omnimux-clip: live commands')
+  ctx.effect?.(() => () => { broker.dispose(); mediaTransfers.clear(); recipeBatch.dispose(); motionService.dispose(); autoIndexer.dispose() }, 'omnimux-clip: live commands')
 
   if (typeof ctx.provide === 'function') {
     ctx.provide('clipEditor', createClipEditorSeam({ store }))

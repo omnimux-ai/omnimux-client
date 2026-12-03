@@ -390,6 +390,29 @@ async function writeChunkWithBackpressure(ws, chunk, waitError, signal) {
   }
 }
 
+function collectChangedMediaItems(beforeProject, afterProject) {
+  const previousDigests = new Map()
+  for (const item of beforeProject?.mediaLibrary?.items ?? []) {
+    if (!item || typeof item.id !== 'string' || item.isPlaceholder === true) continue
+    previousDigests.set(item.id, mediaContentDigest(item))
+  }
+  const changed = []
+  for (const item of afterProject?.mediaLibrary?.items ?? []) {
+    if (!item || typeof item.id !== 'string' || item.isPlaceholder === true || item.missing === true) continue
+    const digest = mediaContentDigest(item)
+    if (!digest) continue
+    if (!previousDigests.has(item.id) || previousDigests.get(item.id) !== digest) {
+      changed.push({
+        mediaId: item.id,
+        sha256: digest,
+        displayName: item.name,
+        mimeType: item.sourceFile?.type,
+      })
+    }
+  }
+  return changed
+}
+
 /**
  * Create the Host headless `clip_edit` runner that mutates canonical
  * `projectStore` envelopes directly using OpenReel's core ActionExecutor
@@ -403,6 +426,7 @@ export function createHeadlessEditRunner({
   getAssetLibrary,
   getMotionService,
   mediaTransfers,
+  onMediaImported,
   maxProbeBytes = MAX_RESOLVER_MATERIALIZE_BYTES,
   now = Date.now,
 }) {
@@ -833,6 +857,15 @@ export function createHeadlessEditRunner({
           expectedRevision: envelope.revision,
           binding: envelope.binding,
         })
+        if (typeof onMediaImported === 'function') {
+          for (const item of collectChangedMediaItems(envelope.project, executed.project)) {
+            try {
+              onMediaImported({ projectId: envelope.projectId, ...item, sessionId })
+            } catch (error) {
+              console.warn('[omnimux-clip] headless onMediaImported notification warning:', error?.message ?? String(error))
+            }
+          }
+        }
         if (envelope.binding) {
           try {
             getWorkflowClip?.()?.saveDraft?.({ ...envelope.binding, revision: saved.revision })
@@ -1094,6 +1127,15 @@ export function createHeadlessEditRunner({
         expectedRevision: envelope.revision,
         binding: envelope.binding,
       })
+      if (typeof onMediaImported === 'function') {
+        for (const item of collectChangedMediaItems(entry.baseProject, finalProject)) {
+          try {
+            onMediaImported({ projectId: envelope.projectId, ...item, sessionId })
+          } catch (error) {
+            console.warn('[omnimux-clip] headless commit onMediaImported warning:', error?.message ?? String(error))
+          }
+        }
+      }
       if (envelope.binding) {
         try {
           getWorkflowClip?.()?.saveDraft?.({ ...envelope.binding, revision: saved.revision })

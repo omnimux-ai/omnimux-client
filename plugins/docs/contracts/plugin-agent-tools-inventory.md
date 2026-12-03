@@ -210,7 +210,7 @@ superseded_by: null
 | 为未上轨或工程素材生成带时间戳的 JPEG 网格拼图与缓存视觉笔记 | `POST /omnimux-clip/api/media/contact-sheet` | `clip_look_media` | L2 | `Implemented` | 否（经 Host 媒体鉴权边界读取并输出 JPEG 拼图） |
 | 按 SHA-256 内容摘要持久化保存、读取、检索或删除素材视觉笔记 | `/omnimux-clip/api/media/notes*` | `clip_note_media` | L1 | `Implemented` | 否（严格按内容摘要隔离，文件改写自动失效） |
 | 在断网无头沙箱渲染 L2 代码动效镜头并管理热替换版本 | `/omnimux-clip/api/motion-clips*` | `clip_motion_clip` | L1 | `Implemented` | 否（`expectedVersion` 乐观锁防覆盖；沙箱断网与配额受控） |
-| 分析工程台本（分句/停顿/口癖/关键词）、实时音频节拍与高光、SHA-256 素材镜头/信号索引与跨模态工程检索 | `GET /omnimux-clip/api/projects/:id/transcript` / `POST /omnimux-clip/api/media/index` / `GET /omnimux-clip/api/projects/:id/search` / 编辑器本地分析 | `clip_analyze` | L2 | `Implemented` | 否 |
+| 分析工程台本（分句/停顿/口癖/关键词）、实时音频节拍与高光、SHA-256 单素材及整项目索引（`media_index`）、中英同义词跨模态检索（`search`）、确定性粗剪规划（`plan`）与时间轴自检优化方案（`improve`） | `GET /omnimux-clip/api/projects/:id/transcript` / `POST /omnimux-clip/api/media/index` / `POST /omnimux-clip/api/projects/:id/media/index-all` / `GET /omnimux-clip/api/projects/:id/search` / `POST /omnimux-clip/api/projects/:id/plan` / `POST /omnimux-clip/api/projects/:id/improve` / 编辑器本地分析 | `clip_analyze` | L2 | `Implemented` | 否 |
 | 创建保存的独立原生空工程 | 新建工程 / Host 工程 Store | `clip_create` | L1 | `Implemented` | 否 |
 | 优先读可见原生投影，亦可按工程 ID 查档或传 `draftId` 预览开放中影子草稿 | 编辑器原生快照 / `GET /omnimux-clip/api/projects/:id` | `clip_get` | L1 | `Implemented` | 否 |
 | 诊断保存版本的黑场、重叠、素材缺失（含 Host 恢复归因）和越界 | Host 工程 Store / `POST /omnimux-clip/api/projects/:id/media/reconcile` | `clip_diagnostics` | L2 | `Implemented` | 否 |
