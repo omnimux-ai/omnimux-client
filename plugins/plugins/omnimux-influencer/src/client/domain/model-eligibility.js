@@ -4,6 +4,8 @@
  * rows and `channelGroups` (no hardcoded model IDs or channel defaults).
  */
 
+import { extractRoleMediaSlots, resolveSurfaceMediaContracts } from './media-contract.js'
+
 export const INFLUENCER_ROLES = Object.freeze([
   'sheetImage',
   'motionVideo',
@@ -59,16 +61,28 @@ function unionParameterSpec(ops, rowParams, keyAliases) {
   const out = []
   let rangeMin
   let rangeMax
+  const recordSpec = (spec) => {
+    if (!spec || typeof spec !== 'object') return
+    for (const val of pickValues(spec)) {
+      if (!out.includes(val)) out.push(val)
+    }
+    const lo = spec.min ?? spec.minimum
+    const hi = spec.max ?? spec.maximum
+    if (typeof lo === 'number') rangeMin = rangeMin === undefined ? lo : Math.min(rangeMin, lo)
+    if (typeof hi === 'number') rangeMax = rangeMax === undefined ? hi : Math.max(rangeMax, hi)
+  }
   const collectFromObj = (obj) => {
     if (!obj || typeof obj !== 'object') return
-    for (const key of keyAliases) {
-      const spec = obj[key]
-      if (!spec || typeof spec !== 'object') continue
-      for (const val of pickValues(spec)) {
-        if (!out.includes(val)) out.push(val)
+    if (Array.isArray(obj)) {
+      for (const spec of obj) {
+        if (!spec || typeof spec !== 'object') continue
+        const paramName = String(spec.name || spec.id || '').trim()
+        if (keyAliases.includes(paramName)) recordSpec(spec)
       }
-      if (typeof spec.min === 'number') rangeMin = rangeMin === undefined ? spec.min : Math.min(rangeMin, spec.min)
-      if (typeof spec.max === 'number') rangeMax = rangeMax === undefined ? spec.max : Math.max(rangeMax, spec.max)
+      return
+    }
+    for (const key of keyAliases) {
+      recordSpec(obj[key])
     }
   }
   collectFromObj(rowParams)
@@ -81,13 +95,14 @@ function unionParameterSpec(ops, rowParams, keyAliases) {
 /**
  * Extract concrete model/group constraints from catalog row + active channel group.
  */
-export function resolveModelConstraints(row, groupId = '') {
+export function resolveModelConstraints(row, groupId = '', role = '') {
   const empty = {
     operations: [],
     modalities: [],
     supportsImageRef: false,
     maxReferenceImages: 0,
     supportsReferenceVideo: false,
+    mediaSlots: extractRoleMediaSlots(null, '', role),
     aspectRatios: [],
     resolutions: [],
     durations: [],
@@ -105,36 +120,22 @@ export function resolveModelConstraints(row, groupId = '') {
     enabledGroups[0] ||
     null
 
-  const groupOpIds = Array.isArray(resolvedGroup?.effectiveOperations)
-    ? resolvedGroup.effectiveOperations
-    : null
-  const ops = Array.isArray(row.operations)
-    ? (groupOpIds ? row.operations.filter((o) => groupOpIds.includes(o.id)) : row.operations)
+  const hasGroupEffOps = Array.isArray(resolvedGroup?.effectiveOperations)
+  const effEntries = hasGroupEffOps ? resolvedGroup.effectiveOperations : null
+  const effOpObjects = effEntries ? effEntries.filter((e) => e && typeof e === 'object' && e.id) : []
+  const effOpStringIds = effEntries ? effEntries.filter((e) => typeof e === 'string' && e.trim()) : []
+  const rowOpsByString = Array.isArray(row.operations) && effOpStringIds.length > 0
+    ? row.operations.filter((o) => o && effOpStringIds.includes(o.id))
     : []
+  const groupOpIds = effEntries
+    ? Array.from(new Set(effEntries.map((e) => (typeof e === 'string' ? e : e?.id)).filter(Boolean)))
+    : null
+  const ops = hasGroupEffOps
+    ? [...effOpObjects, ...rowOpsByString]
+    : (Array.isArray(row.operations) ? row.operations : [])
 
-  const operations = groupOpIds ? [...groupOpIds] : ops.map((o) => o.id).filter(Boolean)
-
-  let maxRefImg = row.inputCapability?.referenceImages?.max
-  let hasImageInput = (maxRefImg === null || (typeof maxRefImg === 'number' && maxRefImg > 0))
-  let hasVideoInput = Boolean(
-    row.inputCapability?.referenceVideos &&
-    (row.inputCapability.referenceVideos.max === null || row.inputCapability.referenceVideos.max > 0),
-  )
-
-  for (const op of ops) {
-    for (const slot of op.inputs || []) {
-      if (slot?.type === 'image') {
-        hasImageInput = true
-        if (slot.max === null) maxRefImg = null
-        else if (typeof slot.max === 'number') {
-          maxRefImg = maxRefImg === null ? null : Math.max(Number(maxRefImg || 0), slot.max)
-        }
-      }
-      if (slot?.type === 'video' && (slot.max === null || (typeof slot.max === 'number' ? slot.max > 0 : true))) {
-        hasVideoInput = true
-      }
-    }
-  }
+  const operations = groupOpIds ? [...groupOpIds] : Array.from(new Set(ops.map((o) => o.id).filter(Boolean)))
+  const mediaSlots = extractRoleMediaSlots(row, groupId, role)
 
   const modalities = Array.isArray(row.inputCapability?.modalities)
     ? [...row.inputCapability.modalities]
@@ -157,15 +158,19 @@ export function resolveModelConstraints(row, groupId = '') {
     soundSpec.values.length > 0 ||
     row.parameters?.sound ||
     row.parameters?.audio ||
-    ops.some((o) => o?.parameters?.sound || o?.parameters?.audio),
+    ops.some((o) => {
+      if (o?.parameters?.sound || o?.parameters?.audio) return true
+      return Array.isArray(o?.parameters) && o.parameters.some((p) => p && ['sound', 'audio', 'withAudio', 'with_audio'].includes(p.name || p.id))
+    }),
   )
 
   return {
     operations,
     modalities,
-    supportsImageRef: hasImageInput,
-    maxReferenceImages: maxRefImg === undefined ? (hasImageInput ? 4 : 0) : maxRefImg,
-    supportsReferenceVideo: hasVideoInput,
+    supportsImageRef: mediaSlots.image.supported,
+    maxReferenceImages: mediaSlots.image.supported ? mediaSlots.image.max : 0,
+    supportsReferenceVideo: mediaSlots.video.supported,
+    mediaSlots,
     aspectRatios: groupFixedAr.length ? groupFixedAr : arSpec.values,
     resolutions: groupFixedRes.length ? groupFixedRes : resSpec.values,
     durations: groupFixedDur.length ? groupFixedDur : durSpec.values.map((d) => Number(d)).filter(Number.isFinite),
@@ -185,8 +190,8 @@ export function resolveModelConstraints(row, groupId = '') {
   }
 }
 
-function summarizeRow(row) {
-  const constraints = resolveModelConstraints(row, '')
+function summarizeRow(row, role = '') {
+  const constraints = resolveModelConstraints(row, '', role)
   return {
     id: row.id,
     label: row.label || row.id,
@@ -208,23 +213,25 @@ export function buildRoleCatalogView(catalog = {}) {
   const videoRows = (Array.isArray(catalog.video) ? catalog.video : []).filter(isRowSelectable)
   const textRows = (Array.isArray(catalog.text) ? catalog.text : []).filter(isRowSelectable)
 
-  const sheetImage = imageRows.map(summarizeRow)
+  const sheetImage = imageRows.map((r) => summarizeRow(r, 'sheetImage'))
   // Recreate character redraw prefers image models supporting image-to-image / references
   const recreateCapableImages = imageRows.filter((r) => {
-    const c = resolveModelConstraints(r)
+    const c = resolveModelConstraints(r, '', 'recreateImage')
     return c.supportsImageRef || c.operations.some((op) => op !== 'text_to_image')
   })
-  const recreateImage = (recreateCapableImages.length ? recreateCapableImages : imageRows).map(summarizeRow)
+  const recreateImage = (recreateCapableImages.length ? recreateCapableImages : imageRows)
+    .map((r) => summarizeRow(r, 'recreateImage'))
 
-  const motionVideo = videoRows.map(summarizeRow)
+  const motionVideo = videoRows.map((r) => summarizeRow(r, 'motionVideo'))
 
-  const sortedText = [...textRows]
-    .map(summarizeRow)
+  const buildTextRoleList = (roleName) => [...textRows]
+    .map((r) => summarizeRow(r, roleName))
     .sort((a, b) => Number(b.supportsVision) - Number(a.supportsVision))
-  const multimodalText = sortedText.filter((r) => r.supportsVision)
 
-  const motionPlanner = sortedText
-  const recreatePlanner = multimodalText.length ? multimodalText : sortedText
+  const motionPlanner = buildTextRoleList('motionPlanner')
+  const recreatePlannerAll = buildTextRoleList('recreatePlanner')
+  const multimodalText = recreatePlannerAll.filter((r) => r.supportsVision)
+  const recreatePlanner = multimodalText.length ? multimodalText : recreatePlannerAll
 
   return {
     sheetImage,
@@ -300,7 +307,7 @@ export function resolveEffectiveRoleConfig(storedRoles = {}, catalog = {}) {
         effectiveGroup: recommended.group,
         recommendedModel: recommended.model,
         recommendedGroup: recommended.group,
-        constraints: resolveModelConstraints(recRawRow, recommended.group),
+        constraints: resolveModelConstraints(recRawRow, recommended.group, role),
       }
       continue
     }
@@ -317,7 +324,7 @@ export function resolveEffectiveRoleConfig(storedRoles = {}, catalog = {}) {
         effectiveGroup: recommended.group,
         recommendedModel: recommended.model,
         recommendedGroup: recommended.group,
-        constraints: resolveModelConstraints(recRawRow, recommended.group),
+        constraints: resolveModelConstraints(recRawRow, recommended.group, role),
       }
       continue
     }
@@ -344,11 +351,11 @@ export function resolveEffectiveRoleConfig(storedRoles = {}, catalog = {}) {
       effectiveGroup,
       recommendedModel: recommended.model,
       recommendedGroup: recommended.group,
-      constraints: resolveModelConstraints(rawRow, effectiveGroup),
+      constraints: resolveModelConstraints(rawRow, effectiveGroup, role),
     }
   }
 
-  return { roles, eligible }
+  return { roles, eligible, mediaContracts: resolveSurfaceMediaContracts(roles) }
 }
 
 /**

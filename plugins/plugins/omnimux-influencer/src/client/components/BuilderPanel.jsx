@@ -12,6 +12,7 @@ import {
   IconUpload,
 } from '../icons.jsx'
 import { filterOptionsForTier, visibleCategoriesForTier } from '../domain/taxonomy.js'
+import { formatContractErrorMessage, formatSlotHintText } from '../domain/media-contract.js'
 
 function getOptLabelKey(categoryId, opt) {
   if (categoryId === 'skin_tone') {
@@ -26,6 +27,8 @@ export function BuilderPanel({
   builder,
   taxonomy,
   busy,
+  designImageContract,
+  designMediaValidation,
   onPickReference,
   onGenerate,
   onOpenExpandedSummary,
@@ -48,24 +51,40 @@ export function BuilderPanel({
     ? builder.selectedLabels.map((item) => t(item.labelEn) || item.labelEn).join(', ')
     : t('No traits selected')
 
+  const refSupported = designImageContract ? Boolean(designImageContract.supported) : true
+  const designHint = designImageContract?.supported ? formatSlotHintText(t, designImageContract) : ''
+  const hasMediaErrors = Boolean(designMediaValidation && !designMediaValidation.valid)
+
   return (
     <div className="inf-side-body">
       <div className="inf-side-scroll">
         <Button
           variant="ghost"
           className="inf-upload-dashed"
-          onClick={onPickReference}
-          aria-label={t('Upload reference image')}
+          disabled={!refSupported}
+          data-disabled={!refSupported ? 'true' : 'false'}
+          data-error={hasMediaErrors ? 'true' : 'false'}
+          onClick={() => { if (refSupported) onPickReference() }}
+          aria-label={refSupported ? t('Upload reference image') : t('Reference image unsupported by model')}
         >
-          <span className="inf-row-wrap">
-            {builder.referenceImage ? (
-              <img src={builder.referenceImage} alt="" className="inf-ref-thumb" />
-            ) : (
-              <IconUpload size={15} />
-            )}
-            <span>{builder.referenceImage ? t('Change') : t('Upload reference image')}</span>
+          <span className="inf-upload-main">
+            <span className="inf-row-wrap">
+              {builder.referenceImage ? (
+                <img src={builder.referenceImage} alt="" className="inf-ref-thumb" />
+              ) : (
+                <IconUpload size={15} />
+              )}
+              <span>
+                {!refSupported
+                  ? t('Reference image unsupported by model')
+                  : (builder.referenceImage ? t('Change') : t('Upload reference image'))}
+              </span>
+            </span>
+            {designHint ? <span className="inf-upload-box-hint">{designHint}</span> : null}
           </span>
-          {builder.referenceImage ? (
+          {!refSupported ? (
+            <Badge variant="neutral" size="sm">{t('Unsupported')}</Badge>
+          ) : builder.referenceImage ? (
             <Badge variant="brand" size="sm">{t('Uploaded')}</Badge>
           ) : (
             <Badge variant="neutral" size="sm">{t('Optional')}</Badge>
@@ -78,6 +97,14 @@ export function BuilderPanel({
             <Button size="xs" variant="ghost" leadingIcon={<IconClose size={12} />} onClick={() => builder.setReferenceImage('')}>
               {t('Clear')}
             </Button>
+          </div>
+        ) : null}
+
+        {hasMediaErrors ? (
+          <div className="inf-contract-error" role="alert">
+            {designMediaValidation.errors.map((err, idx) => (
+              <div key={`${err.code}-${idx}`}>{formatContractErrorMessage(t, err)}</div>
+            ))}
           </div>
         ) : null}
 
@@ -257,7 +284,7 @@ export function BuilderPanel({
           <Button
             variant="primary"
             className="inf-cta-primary"
-            disabled={busy || !builder.validation.valid}
+            disabled={busy || !builder.validation.valid || hasMediaErrors}
             loading={busy}
             onClick={onGenerate}
           >

@@ -51,11 +51,25 @@ function formatAspectRatioValue(ar, t) {
   return String(ar || '')
 }
 
+function formatBadgeSize(t, sizeMb, exclusive = false) {
+  const num = Number(sizeMb)
+  const rounded = Number.isFinite(num) && num > 0 ? Math.round(num * 10) / 10 : sizeMb
+  const key = exclusive ? 'Max size: < {{n}} MB' : 'Max size: {{n}} MB'
+  return String(t(key) || key).replaceAll('{{n}}', String(rounded))
+}
+
 function capabilityBadges(t, roleKey, roleState) {
   const c = roleState?.constraints || {}
   const pills = []
   if (roleKey === 'motionVideo') {
-    pills.push(c.supportsReferenceVideo ? t('Supports reference video') : t('Image/Text to video only'))
+    if (c.supportsReferenceVideo) {
+      pills.push(t('Supports reference video'))
+      if (c.mediaSlots?.video?.maxSizeMb) {
+        pills.push(formatBadgeSize(t, c.mediaSlots.video.maxSizeMb, c.mediaSlots.video.maxSizeExclusive))
+      }
+    } else {
+      pills.push(t('Image/Text to video only'))
+    }
     if (c.durations?.length) {
       pills.push(`${t('Duration')}: ${c.durations.map((d) => formatDurationValue(d, t)).join('/')}`)
     }
@@ -63,13 +77,26 @@ function capabilityBadges(t, roleKey, roleState) {
     if (c.aspectRatios?.length) {
       pills.push(`${t('Aspect ratio')}: ${c.aspectRatios.map((ar) => formatAspectRatioValue(ar, t)).join('/')}`)
     }
-    if (c.maxReferenceImages) pills.push(`${t('Max images')}: ${c.maxReferenceImages}`)
+    if (c.supportsImageRef && c.maxReferenceImages === null) {
+      pills.push(t('Unlimited reference images'))
+    } else if (c.maxReferenceImages) {
+      pills.push(`${t('Max images')}: ${c.maxReferenceImages}`)
+    }
     if (c.supportsSound) pills.push(t('Audio toggle supported'))
   } else if (roleKey === 'sheetImage' || roleKey === 'recreateImage') {
     if (c.operations?.length) {
       for (const op of c.operations) pills.push(formatOperationLabel(op, t))
     }
-    if (c.maxReferenceImages) pills.push(`${t('Max images')}: ${c.maxReferenceImages}`)
+    if (!c.supportsImageRef) {
+      pills.push(t('Text to image only'))
+    } else if (c.maxReferenceImages === null) {
+      pills.push(t('Unlimited reference images'))
+    } else if (c.maxReferenceImages) {
+      pills.push(`${t('Max images')}: ${c.maxReferenceImages}`)
+    }
+    if (c.supportsImageRef && c.mediaSlots?.image?.maxSizeMb) {
+      pills.push(formatBadgeSize(t, c.mediaSlots.image.maxSizeMb, c.mediaSlots.image.maxSizeExclusive))
+    }
     if (c.resolutions?.length) pills.push(c.resolutions.join('/'))
   } else {
     pills.push(c.modalities?.includes('video') || c.modalities?.includes('image') ? t('Multimodal vision') : t('Text reasoning'))

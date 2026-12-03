@@ -436,13 +436,13 @@ superseded_by: null
 
 | 业务功能描述 | 对应 UI 交互 / HTTP 路由 | Agent 工具名称 (`Tool Name`) | 分级 | 状态 | 破坏性 confirm |
 |---|---|---|---|---|---|
-| 读取角色特征词表、预设模板、模型能力目录、当前 5 角色槽位模型配置与任务概览 | 工作台初始化 / `GET /omnimux/influencer/overview` | `influencer_get_overview` | L1 | `Implemented` | 否 |
+| 读取角色特征词表、预设模板、模型能力目录、当前 5 角色槽位模型配置、动态参考素材契约与任务概览 | 工作台初始化 / `GET /omnimux/influencer/overview` | `influencer_get_overview` | L1 | `Implemented` | 否 |
 | 按角色槽位更新或重置执行中枢图像、视频与多模态规划模型及渠道分组 | 模型配置 Tab / `PUT /omnimux/influencer/model-config` / `POST .../reset` | `influencer_set_model_config` | L1 | `Implemented` | 否 |
-| 根据特征选择、档位、可选参考图与补充描述生成角色定妆照 | 角色设计 → 生成角色 / `POST /omnimux/influencer/generate/character` | `influencer_generate_character` | L2 | `Implemented` | 否 |
+| 根据特征选择、档位、可选参考图（按当前角色设计模型契约校验）与补充描述生成角色定妆照 | 角色设计 → 生成角色 / `POST /omnimux/influencer/generate/character` | `influencer_generate_character` | L2 | `Implemented` | 否 |
 | 为已完成的角色定妆照任务生成 16:9 多视图四宫格 | 历史卡片 / 预览 → 多视图 / `POST /omnimux/influencer/generate/multiview` | `influencer_generate_multiview` | L2 | `Implemented` | 否 |
-| 反推动作视频提示词或改写动作迁移 / 物品替换提示词 | 动态视频 → AI 反推/改写 / `POST /omnimux/influencer/plan/motion` | `influencer_plan_motion_prompt` | L1 | `Implemented` | 否 |
-| 执行或取消三阶段同款复刻规划（解析视频 → 重绘首帧参考图 → 合成提示词） | 复刻同款 → AI 生成提示词 / `POST /omnimux/influencer/plan/recreate` | `influencer_plan_recreate` | L2 | `Implemented` | 否 |
-| 提交动作迁移、物品替换或同款复刻动态视频生成任务（按模型上限自动对齐参数） | 动态视频 → 生成视频 / `POST /omnimux/influencer/generate/motion` | `influencer_generate_motion` | L2 | `Implemented` | 否 |
+| 反推动作视频提示词或改写动作迁移 / 物品替换提示词（按激活模式契约校验参考素材） | 动态视频 → AI 反推/改写 / `POST /omnimux/influencer/plan/motion` | `influencer_plan_motion_prompt` | L1 | `Implemented` | 否 |
+| 执行或取消三阶段同款复刻规划（解析视频 → 重绘首帧参考图 → 合成提示词，按多角色交集契约校验数量/格式/大小） | 复刻同款 → AI 生成提示词 / `POST /omnimux/influencer/plan/recreate` | `influencer_plan_recreate` | L2 | `Implemented` | 否 |
+| 提交动作迁移、物品替换或同款复刻动态视频生成任务（按模型、模式与 `onlyText` 契约校验参考素材并自动对齐参数） | 动态视频 → 生成视频 / `POST /omnimux/influencer/generate/motion` | `influencer_generate_motion` | L2 | `Implemented` | 否 |
 | 查询历史生成任务列表、单任务详情与参考图/视频清单 | 历史记录 / 选取浮层 / `GET /omnimux/influencer/tasks` | `influencer_list_tasks` | L1 | `Implemented` | 否 |
 | 将角色定妆照或四宫格保存至 `assetLibrary`（`character` 类型）或管理本地预设 | 历史卡片 → 保存到资产库 / 存为本地预设 / `POST /omnimux/influencer/assets/save` | `influencer_save_asset` | L1 | `Implemented` | 否 |
 | 删除指定角色工作台历史任务记录 | 历史记录 → 删除 / `DELETE /omnimux/influencer/tasks/:taskId` | `influencer_delete_task` | L2 | `Implemented` | 是 (`confirm: true`) |

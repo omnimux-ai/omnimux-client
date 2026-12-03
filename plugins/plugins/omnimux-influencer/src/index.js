@@ -192,6 +192,7 @@ export function apply(ctx, config = {}) {
       description: 'Generate motion transfer, object swap, or recreate video via Hub videoGenerate.',
       parameters: objectParams({
         mode: { type: 'string', enum: ['motion', 'replace', 'recreate'], required: true },
+        onlyText: { type: 'boolean' },
         characterUrls: { type: 'array', items: { type: 'string' } },
         videoUrl: { type: 'string' },
         prompt: { type: 'string' },

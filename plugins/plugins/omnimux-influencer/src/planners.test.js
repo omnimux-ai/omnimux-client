@@ -159,4 +159,83 @@ describe('omnimux-influencer bundled skills & planners', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('passes all 10 character images through recreate pipeline under max=10 contract without slicing to 4 and rejects 11 images', async () => {
+    const dir = mkdtempSync(`${tmpdir()}/inf-planners-10-`)
+    const imageExecs = []
+    let capturedAnalysisRefs = []
+    let capturedComposeCast = []
+    try {
+      const getService = (name) => {
+        if (name === 'imageGenerate') {
+          return {
+            execute: async (req) => {
+              imageExecs.push(req)
+              return { mode: 'live', dest: req.dest }
+            },
+          }
+        }
+        if (name === 'headlessSkill') {
+          return {
+            run: async (req) => {
+              if (req.skillName === 'influencer-recreate-analysis') {
+                capturedAnalysisRefs = req.references
+                return {
+                  data: {
+                    environment: 'Studio',
+                    lighting: 'Softbox',
+                    cameraPlan: 'Static',
+                    choreography: 'All ten cast members pose',
+                    redrawSlots: [{ slotIndex: 10, imagePrompt: 'Cast 10 close portrait' }],
+                  },
+                }
+              }
+              capturedComposeCast = JSON.parse(req.input).castLabels || []
+              return {
+                data: {
+                  prompt: '@image 10 leads cleanly in clean borderless full-frame shot',
+                },
+              }
+            },
+          }
+        }
+        return undefined
+      }
+
+      const tenChars = Array.from({ length: 10 }, (_, i) => `/tmp/cast-${i + 1}.png`)
+      const tenContract = {
+        image: { supported: true, max: 10, allowedMimes: ['image/png'], maxSizeMb: 20 },
+        video: { supported: true, max: 1, allowedMimes: ['video/mp4'], maxSizeMb: 50 },
+      }
+
+      const res = await planRecreatePipeline({
+        getService,
+        model: 'gemini-3.8-flash',
+        imageModel: 'gpt-image-2.5',
+        imageOperations: ['text_to_image', 'multi_reference'],
+        videoRef: '/tmp/ref.mp4',
+        characterImages: tenChars,
+        outputDir: dir,
+        mediaContract: tenContract,
+      })
+
+      assert.equal(capturedAnalysisRefs.filter((r) => r.type === 'image').length, 10)
+      assert.equal(capturedComposeCast.length, 10)
+      assert.equal(res.redrawnImages.length, 10)
+      assert.equal(imageExecs[0].operation, 'multi_reference')
+
+      const elevenChars = [...tenChars, '/tmp/cast-11.png']
+      await assert.rejects(
+        () => planRecreatePipeline({
+          getService,
+          characterImages: elevenChars,
+          outputDir: dir,
+          mediaContract: tenContract,
+        }),
+        { code: 'invalid-input', status: 400 },
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

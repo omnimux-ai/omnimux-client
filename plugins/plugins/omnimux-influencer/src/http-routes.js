@@ -282,10 +282,30 @@ export function createHttpHandler(service, logger) {
         return { status: 200, body: await service.listReferences() }
       }
       if (method === 'POST' && pathname === '/upload') {
-        return { status: 200, body: { item: await service.uploadFile(body) } }
+        return {
+          status: 200,
+          body: {
+            item: await service.uploadFile({
+              ...body,
+              target: body.target,
+              mode: body.mode,
+              onlyText: body.onlyText,
+              role: body.role,
+            }),
+          },
+        }
       }
       if (method === 'POST' && pathname === '/pick-file') {
-        return { status: 200, body: await service.pickNativeFile(body) }
+        return {
+          status: 200,
+          body: await service.pickNativeFile({
+            ...body,
+            target: body.target,
+            mode: body.mode,
+            onlyText: body.onlyText,
+            role: body.role,
+          }),
+        }
       }
       if (method === 'POST' && pathname === '/assets/save') {
         return { status: 200, body: await service.saveToAssetLibrary(body, { allowLocalPath: false }) }

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { InfluencerError } from './errors.js'
 import { normalizeMentions } from './domain/mention.js'
+import { validateMediaSelection } from './domain/media-contract.js'
 
 const VIDEO_WORD_FORBIDDEN_RE = /\b(?:video|footage|original clip|reference clip)\b|原视频|参考视频|原片/gi
 const CAPTION_ADD_FORBIDDEN_RE = /(?:add|with|include|burn(?:ed)?[- ]?in|render)\s+(?:captions?|subtitles?|watermarks?|text overlays?)|(?:加入|添加|带上|显示)(?:字幕|水印|片头文字)/gi
@@ -74,6 +75,7 @@ export async function planMotionPrompt({
   characterRefs = [],
   videoRef = '',
   animalTier = '',
+  mediaContract = null,
   signal,
 }) {
   throwIfAborted(signal)
@@ -82,13 +84,31 @@ export async function planMotionPrompt({
     throw new InfluencerError('hub-unavailable', 'Hub headlessSkill service is offline or unavailable (needs-hub)', 503)
   }
 
+  const cleanChars = (Array.isArray(characterRefs) ? characterRefs : []).filter(Boolean)
+  if (mediaContract) {
+    const check = validateMediaSelection({ images: cleanChars, video: videoRef }, mediaContract)
+    if (!check.valid) {
+      const first = check.errors[0]
+      throw new InfluencerError(
+        'invalid-input',
+        first?.code === 'image-count-exceeded'
+          ? `Selected model accepts at most ${first.params.max} reference images (got ${first.params.count})`
+          : first?.code === 'video-ref-unsupported'
+            ? 'Selected model does not support reference video'
+            : 'Reference media violates selected model contract',
+        400,
+        first?.params,
+      )
+    }
+  }
+
   const skillName = mode === 'replace'
     ? 'influencer-object-swap'
     : (action === 'reverse' ? 'influencer-motion-reverse' : 'influencer-motion-rewrite')
 
   const references = []
   if (videoRef) references.push({ type: 'video', pathOrUrl: videoRef })
-  for (const imgRef of characterRefs || []) {
+  for (const imgRef of cleanChars) {
     if (imgRef) references.push({ type: 'image', pathOrUrl: imgRef })
   }
 
@@ -138,12 +158,14 @@ export async function planRecreatePipeline({
   model,
   imageModel,
   imageGroup,
+  imageOperations = [],
   videoRef = '',
   characterImages = [],
   userPrompt = '',
   onlyText = false,
   aspectRatio = '9:16',
   outputDir,
+  mediaContract = null,
   runId = randomUUID(),
   signal,
   logger,
@@ -165,7 +187,23 @@ export async function planRecreatePipeline({
     }
   }
 
-  const safeChars = [...(characterImages || [])].slice(0, 4)
+  const safeChars = [...(characterImages || [])].filter(Boolean)
+  if (mediaContract) {
+    const selectionCheck = validateMediaSelection({ images: safeChars, video: videoRef }, mediaContract)
+    if (!selectionCheck.valid) {
+      const first = selectionCheck.errors[0]
+      throw new InfluencerError(
+        'invalid-input',
+        first?.code === 'image-count-exceeded'
+          ? `Recreate supports at most ${first.params.max} reference images (got ${first.params.count})`
+          : first?.code === 'video-ref-unsupported'
+            ? 'Selected recreate planner model does not support reference video'
+            : 'Reference media violates selected model contract',
+        400,
+        first?.params,
+      )
+    }
+  }
   emitProgress('analyzing', { message: 'Analyzing source clip and cast images' })
   throwIfAborted(signal)
 
@@ -265,12 +303,15 @@ export async function planRecreatePipeline({
 
       if (refinedPrompt) {
         const dest = join(outputDir, `recreate-slot-${slot.slotIndex}-${runId.slice(0, 8)}.png`)
+        const redrawOp = Array.isArray(imageOperations) && !imageOperations.includes('image_to_image') && imageOperations.includes('multi_reference')
+          ? 'multi_reference'
+          : 'image_to_image'
         const imgRes = await imageGenerate.execute({
           prompt: refinedPrompt,
           dest,
           model: imageModel || undefined,
           group: imageGroup || undefined,
-          operation: 'image_to_image',
+          operation: redrawOp,
           aspectRatio,
           references: [{ type: 'image', role: 'reference', pathOrUrl: castPath }],
           requestKey: `inf-recreate-img-${runId}-${slot.slotIndex}`,
