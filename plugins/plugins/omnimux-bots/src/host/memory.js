@@ -1,50 +1,26 @@
-// Long-term 3-scope Markdown memory for OmniMux Bots:
-//   <dshHome>/omnimux/bots/memory/bots/<botId>/      Bot's own MEMORY.md and topics
-//   <dshHome>/omnimux/bots/memory/groups/<roomId>/   Shared group chat memory
-//   <dshHome>/omnimux/bots/memory/team/              Team-wide shared memory
-//   <dshHome>/omnimux/bots/memory/journal.jsonl      Change log (private Bots keep own log)
-//   <dshHome>/omnimux/bots/memory/snapshots/         Per-session frozen snapshot / .seen
-//   <dshHome>/omnimux/bots/memory/summaries/         Cached memory panel summaries
-//   <dshHome>/omnimux/bots/memory/archive/           Archived memory of deleted Bots/groups
-import { createHash, randomUUID } from 'node:crypto'
-import {
-  closeSync,
-  existsSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  readdirSync,
-  renameSync,
-  statSync,
-  truncateSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { appendFile, mkdir, rename, truncate, unlink, writeFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+/**
+ * AGPL-3.0 OmniMux Bots memory facade: agent tool surface, panel HTTP service,
+ * auxiliary LLM completion helpers, and lifecycle wiring over `memory-store.js`
+ * and `memory-recall.js`.
+ */
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { REPLY_KIND } from '../vendor/context-pack.js'
 import {
-  DENIED,
   EMPTY_MAIN,
-  GONE,
   MAIN,
   MEMORY_LIMITS,
   NO_MATCH,
-  RECENT_REMOVAL,
   REFUSED,
   ROUTED,
   TEAM_SHARED,
-  WINDOW_SHARE,
   addLink,
   bodySize,
   cleanDay,
   cleanEntry,
   cleanTopic,
   entryId,
-  fitWindow,
   formatEntry,
   insertEntry,
   isEmptyTopic,
@@ -53,53 +29,35 @@ import {
   joinLines,
   looksSecret,
   matchEntries,
-  newEntryId,
   parseAsk,
   parseMemory,
-  promptEntry,
-  readdMatch,
+  parseReview,
   removeLink,
+  reviewEntries,
   splitMeta,
   squash,
-  topicAbout,
-  wordsOf,
 } from '../vendor/memory-entries.js'
 import {
-  inside,
-  pendingPath,
-  read as readPending,
-  record as pendingRecord,
-  relativePath,
-  serialize as serializePending,
-} from '../vendor/memory-pending.js'
-import { entryWords, pickRecalled, rankEntries } from '../vendor/memory-search.js'
-import { estimateTokens, linesFor } from '../vendor/steward.js'
-import { isActiveTask, openSessions } from '../vendor/threads.js'
-import { createContextRuntime, splitRef } from './context-runtime.js'
-import { textOf } from './delivery.js'
-import {
-  GROUP_HEADING,
-  GROUP_MEMORY_SOURCE,
-  MEMORY_RECALL_SOURCE,
-  MEMORY_UPDATE_SOURCE,
-  OWN_HEADING,
-  OWN_MEMORY_SOURCE,
-  RECALL_HEADING,
-  RECALL_NOTE,
   SUMMARY_SYSTEM,
-  UPDATE_HEADING,
-  UPDATE_NOTE,
   askRequest,
   askSystem,
-  groupNote,
   groupSummaryRequest,
-  memoryRules,
   summaryRequest,
-  teamRule,
-} from './memory-copy.js'
+  writtenIn,
+} from '../vendor/memory-copy.js'
+import { rankEntries } from '../vendor/memory-search.js'
+import { estimateTokens } from '../vendor/steward.js'
+import {
+  SYSTEM_USER_ACTOR,
+  TEAM_SCOPE,
+  createCodedError,
+  createMemoryStore,
+  sanitizeFolderId,
+  unquoteScopeArg,
+} from './memory-store.js'
+import { createMemoryRecall } from './memory-recall.js'
 import { installReview } from './memory-review.js'
 import { installTidy } from './memory-tidy.js'
-import { redactSecretsForLog } from './secret-mask.js'
 
 export {
   MEMORY_LIMITS,
@@ -116,2005 +74,477 @@ export {
   removeLink,
   reviewEntries,
   splitMeta,
-} from '../vendor/memory-entries.js'
-export { writtenIn } from './memory-copy.js'
+  writtenIn,
+}
 
-const OVERFLOW = 'earlier'
-const RECALL_MAX = 30
-const WINDOW_ASK_MS = 10 * 60_000
-const AUTO_RECALL_MAX = 5
-const AUTO_RECALL_TEXT_MAX = 3_000
-const AUTO_RECALL_QUERY_MAX = 2_000
-const UPDATE_ROWS_MAX = 20
-const UPDATE_TEXT_MAX = 4_000
-const RECENT_ROWS_MAX = 2_000
-const RECENT_TAIL_CHARS = 512 * 1024
-const JOURNAL_TAIL_BYTES = 64 * 1024
-const QUERY_TERMS_MAX = 6
-const SOURCE_READ_MS = 5_000
-const MODEL_TIMEOUT_MS = 120_000
-const SUMMARY_MAX_TOKENS = 16_384
-const SUMMARY_RETRY_MAX_TOKENS = 32_768
-const SUMMARY_TEXT_MAX = 8_000
-const ASK_TEXT_MAX = 2_000
-const ASK_CHANGES_MAX = 20
-const PANEL_MEMORY_MIN = 8_000
-const PANEL_MEMORY_DEFAULT = 24_000
-const PANEL_MEMORY_MAX = 48_000
-const FAILED = 'memory/failed'
+const HISTORY_PAGE_SIZE = 50
+const QUERY_TERM_CAP = 12
+const RECALL_RESULT_CAP = 12
+const ASK_TEXT_CAP = 2_000
+const ASK_CHANGE_CAP = 10
+const SUMMARY_TEXT_CAP = 4_000
+const PANEL_BUDGET_CAP = 40_000
+const PANEL_MIN_BUDGET = 4_000
+const AUX_CALL_TIMEOUT_MS = 60_000
+
 const EMPTY = 'memory/empty'
-const NEWS_TEXT_MAX = 160
-const SNAPSHOT_PRUNE_MS = 30 * 60_000
-const READD_WINDOW_MS = 14 * 24 * 60 * 60_000
-const READD_SCAN_CHUNK = 64 * 1024
-const READD_SCAN_MAX_BYTES = 4 * 1024 * 1024
-const READD_CLIP = 160
-
-const RENAME_BUSY = new Set(['EPERM', 'EACCES', 'EBUSY'])
-const SYNC_WAIT = new Int32Array(new SharedArrayBuffer(4))
+const FAILED = 'memory/failed'
+const EMPTY_ENTRY_MSG = 'Write one short fact to save.'
+const ROUTED_TOOL_CODES = new Set([EMPTY, ...ROUTED])
 
 class MemoryWriteError extends Error {
-  constructor(message, code) {
+  constructor(message, code = FAILED) {
     super(message)
     this.name = 'MemoryWriteError'
     this.code = code
   }
 }
 
-const createUserMessage = ({ content, source }) => ({ role: 'user', content, source })
-
-function unquote(value) {
-  const s = String(value ?? '').trim()
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith('\'') && s.endsWith('\''))) {
-    return s.slice(1, -1).trim()
-  }
-  return s
+function tokenizeQueryWords(text) {
+  return new Set(squash(text).split(' ').filter(Boolean))
 }
 
-async function replaceFile(tempPath, targetPath) {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await rename(tempPath, targetPath)
-      return
-    } catch (error) {
-      if (attempt >= 5 || !RENAME_BUSY.has(error?.code)) throw error
-      await new Promise(resolve => setTimeout(resolve, 20 * attempt))
+function fileDisplayName(file) {
+  return file?.topic === undefined ? MAIN : `[[${file.topic}]]`
+}
+
+function formatScopedLine(tag, file, entry, day) {
+  const loc = `${tag} / ${fileDisplayName(file)}`
+  const rendered = formatEntry(entry.text, entry.meta).slice(2)
+  return `[${loc}] ${rendered}${isExpired(entry, day) ? ' [expired]' : ''}`
+}
+
+function buildActiveFileLines(files, day) {
+  return files.map(file => [
+    file.file,
+    file.entries.filter(entry => !isExpired(entry, day)).map(entry => entry.text),
+  ])
+}
+
+function resolvePanelScope(panel, rawScope) {
+  if (rawScope === undefined || rawScope === null || rawScope === '') {
+    return panel.scopes[panel.group ? 'group' : 'own']
+  }
+  const key = String(rawScope)
+  if (!Object.hasOwn(panel.scopes, key)) {
+    throw createCodedError(`Unknown or unavailable scope "${key}".`, 'invalid')
+  }
+  return panel.scopes[key]
+}
+
+function validateMemoryConfigPatch(patch) {
+  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw createCodedError('Memory configuration must be a plain object.', 'invalid')
+  }
+  if (patch.autoRecall !== undefined && typeof patch.autoRecall !== 'boolean') {
+    throw createCodedError('autoRecall must be a boolean.', 'invalid')
+  }
+  if (patch.limits === undefined) return
+  if (patch.limits === null || typeof patch.limits !== 'object' || Array.isArray(patch.limits)) {
+    throw createCodedError('Memory limits must be a plain object.', 'invalid')
+  }
+  const allowedKeys = new Set(Object.keys(MEMORY_LIMITS))
+  for (const [key, value] of Object.entries(patch.limits)) {
+    if (!allowedKeys.has(key)) {
+      throw createCodedError(`Unknown memory limit key "${key}".`, 'invalid')
+    }
+    const maxAllowed = key === 'topics' ? 500 : key === 'entry' ? 2000 : 1_000_000
+    if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0 || value > maxAllowed) {
+      throw createCodedError(`Memory limit "${key}" must be an integer between 1 and ${maxAllowed}.`, 'invalid')
     }
   }
 }
 
-function writeFileAtomicSync(path, text) {
-  mkdirSync(dirname(path), { recursive: true })
-  const temp = join(dirname(path), `.${basename(path).slice(0, 32)}.${process.pid}.${randomUUID()}.tmp`)
-  try {
-    writeFileSync(temp, text, 'utf8')
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        renameSync(temp, path)
-        return
-      } catch (error) {
-        if (process.platform !== 'win32' || attempt >= 5 || !RENAME_BUSY.has(error?.code)) throw error
-        Atomics.wait(SYNC_WAIT, 0, 0, 20 * attempt)
-      }
-    }
-  } catch (error) {
-    try { unlinkSync(temp) } catch { /* ignore */ }
-    throw error
+function isFlatMarkdownFile(name) {
+  if (name === MAIN) return true
+  if (typeof name !== 'string' || !name.endsWith('.md')) return false
+  if (/[/\\:]/.test(name)) return false
+  for (const ch of name) {
+    if (ch < ' ' || ch === '\x7f') return false
   }
+  return true
 }
 
-function providerFailure(failure) {
-  const label = [failure?.code, failure?.status].filter(part => part !== undefined && part !== '').join(' ')
-  return new Error(`The provider returned an error${label === '' ? '' : ` (${label})`}: ${failure?.message ?? 'no message'}`)
+function isRestoreEntryLine(line) {
+  return typeof line === 'string' && !/[\r\n]/.test(line) && /^\s*[-*]\s+\S/.test(line)
+}
+
+function parseTopicInput(raw) {
+  if (raw === undefined || raw === null) return { topic: undefined }
+  const cleaned = cleanTopic(raw)
+  if (cleaned === undefined) {
+    return { error: 'Give a short plain topic name, like "travel" or "project-x".' }
+  }
+  return { topic: cleaned }
+}
+
+function disabledMemoryApi() {
+  const offError = () => Promise.reject(createCodedError('Memory is turned off on this host.', 'unavailable'))
+  return {
+    memoryEnabled: false,
+    definitions: [],
+    renewMemory: () => {},
+    freshMemoryView: () => false,
+    archiveBotMemory: async () => {},
+    archiveGroupMemory: async () => {},
+    memoryEndpoint: () => offError(),
+    memoryView: () => offError(),
+    memoryAsk: () => offError(),
+    memoryAdd: () => offError(),
+    memoryEdit: () => offError(),
+    memoryForget: () => offError(),
+    memoryPin: () => offError(),
+    memoryLayer: () => offError(),
+    memoryMove: () => offError(),
+    memoryHistory: () => offError(),
+    memoryRestore: () => offError(),
+    memoryTidyUndo: () => offError(),
+    memoryTidyRun: () => offError(),
+    setMemoryConfig: () => offError(),
+    memoryReviews: () => [],
+    memoryNews: () => ({}),
+    botShot: () => offError(),
+    tidyMemoryNow: () => offError(),
+    tidyMemoryTick: async () => {},
+    recoverMemory: async () => {},
+    flush: async () => {},
+    pruneMemorySnapshots: () => {},
+    close: () => {},
+  }
 }
 
 export function install(rt) {
-  const { ctx, config = {}, home } = rt
-  const disposers = []
-
+  const ctx = rt.ctx
+  const config = rt.config ?? {}
   if (config.memory === false) {
-    const offStub = {
-      memoryEnabled: false,
-      definitions: [],
-      renewMemory: () => {},
-      freshMemoryView: () => undefined,
-      archiveBotMemory: async () => {},
-      archiveGroupMemory: async () => {},
-      memoryEndpoint: async () => { throw new Error('Memory is turned off on this host') },
-      memoryEdit: async () => { throw new Error('Memory is turned off on this host') },
-      memoryAdd: async () => { throw new Error('Memory is turned off on this host') },
-      setMemoryConfig: async () => { throw new Error('Memory is turned off on this host') },
-      memoryNews: () => ({}),
-      memoryReviews: () => 0,
-      recoverMemory: async () => {},
-      pruneMemorySnapshots: () => 0,
-      close() {},
-    }
-    Object.assign(rt, offStub)
-    return offStub
+    const stub = disabledMemoryApi()
+    Object.assign(rt, stub)
+    return stub
   }
 
-  const reviewOn = config.memoryReview !== false
-  const root = join(home, 'memory')
-  const journalPath = join(root, 'journal.jsonl')
-  const tornPath = join(root, 'journal.torn')
-  const dayFormat = new Intl.DateTimeFormat('en-CA', {
-    ...(config.timeZone ? { timeZone: config.timeZone } : {}),
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
+  const root = join(rt.home, 'memory')
+  try {
+    mkdirSync(root, { recursive: true })
+  } catch (err) {
+    rt.warn('omnimux-bots: cannot prepare memory root %s: %s', root, err)
+  }
+
+  const summariesDir = join(root, 'summaries')
+  const summaryCache = new Map()
+  const summaryFailures = new Map()
+  const activeSummaries = new Map()
+  const modelWindowCache = new Map()
+  const disposers = []
+  let closed = false
+
+  const summaryPathFor = id => join(summariesDir, `${sanitizeFolderId(id)}.json`)
+
+  function readCachedSummary(id) {
+    if (summaryCache.has(id)) return summaryCache.get(id)
+    const file = summaryPathFor(id)
+    if (!existsSync(file)) return undefined
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8'))
+      if (parsed && typeof parsed.hash === 'string' && typeof parsed.text === 'string') {
+        summaryCache.set(id, parsed)
+        return parsed
+      }
+    } catch {
+      // Ignore corrupt summary cache files and regenerate on demand.
+    }
+    return undefined
+  }
+
+  const store = createMemoryStore(rt, {
+    root,
+    today: () => recall?.today?.() ?? new Date().toISOString().slice(0, 10),
+    onBeforeArchiveBot: botId => {
+      const chatSid = rt.chatOf?.(botId)
+      const groupSids = rt.groupSessionsOf?.(botId) ?? []
+      reviewSvc?.forgetBotReview?.(chatSid ? [chatSid, ...groupSids] : groupSids)
+      tidySvc?.forgetScope?.(`bot:${botId}`)
+      recall?.clearWindowForBot?.(botId)
+      summaryCache.delete(botId)
+      summaryFailures.delete(botId)
+    },
+    onBeforeArchiveGroup: room => {
+      const roomId = typeof room === 'string' ? room : room?.id
+      const sessionIds = room && typeof room === 'object' ? Object.values(room.sessions ?? {}) : []
+      reviewSvc?.forgetGroupReview?.(roomId, sessionIds)
+      if (roomId) tidySvc?.forgetScope?.(`group:${roomId}`)
+      summaryCache.delete(roomId)
+      summaryFailures.delete(roomId)
+    },
   })
-  const today = () => dayFormat.format(Date.now())
 
-  const safeId = id => (/^[\w-]{1,128}$/.test(id) ? id : createHash('sha256').update(String(id)).digest('hex').slice(0, 32))
-  const TEAM = { kind: 'team' }
-  const ownScope = botId => ({ kind: 'bot', botId })
-  const groupScope = roomId => ({ kind: 'group', roomId })
-  const dirOf = scope => (
-    scope.kind === 'team'
-      ? join(root, 'team')
-      : scope.kind === 'group'
-        ? join(root, 'groups', safeId(scope.roomId))
-        : join(root, 'bots', safeId(scope.botId))
-  )
-  const scopeKey = scope => (
-    scope.kind === 'team'
-      ? 'team'
-      : scope.kind === 'group'
-        ? `group:${scope.roomId}`
-        : `bot:${scope.botId}`
-  )
-  const journalScope = key => (
-    key === 'team'
-      ? TEAM
-      : typeof key === 'string' && key.startsWith('bot:')
-        ? ownScope(key.slice(4))
-        : typeof key === 'string' && key.startsWith('group:')
-          ? groupScope(key.slice(6))
-          : undefined
-  )
-  const journalFor = (scope, op) => {
-    const botId = scope?.startsWith('bot:') ? scope.slice(4) : undefined
-    const archived = (rt.state.privateArchives ?? []).find(entry => entry.id === botId)
-    if (op === 'archive' || botId === undefined || (!rt.isPrivate(botId) && archived === undefined)) {
-      return { path: journalPath, torn: tornPath }
+  const scopeDisplayLabel = (scope, viewerBotId) => {
+    if (scope.kind === 'team') return 'the team memory'
+    if (scope.kind === 'group') return 'the group memory'
+    if (viewerBotId && scope.botId === viewerBotId) return 'your memory'
+    const owner = rt.botOf(scope.botId)
+    return owner ? `${owner.name}'s memory` : 'that Bot\'s memory'
+  }
+
+  const {
+    ownScope,
+    groupScope,
+    dirOf,
+    scopeKey,
+    parseScopeKey,
+    keeperOf,
+    mainLimit,
+    writesTeam,
+    writeDenied,
+    writable,
+    loadScope,
+    searchEntries,
+    allEntries,
+    queued,
+    settled,
+    recover,
+    recoverPending,
+    publish,
+    writeStep,
+    removeStep,
+    appendStep,
+    truncateStep,
+    writeText,
+    journalPathsOf,
+    readAllJournalRows,
+    reverseJournalChunks,
+    changedSince,
+    readdGuarded,
+    secretEntry,
+    entryProblem,
+    makeRoom,
+    roomInTopic,
+    insertWithRoom,
+    movedRowMeta,
+    addEntry,
+    addEntryNow,
+    replaceEntry,
+    removeEntry,
+    removeEntryNow,
+    findOne,
+    actorMeta,
+    archiveBotMemory,
+    archiveGroupMemory,
+    memoryNews,
+  } = store
+
+  async function resolveModelForBot(bot) {
+    if (!bot) return undefined
+    if (typeof rt.desiredModel === 'function') {
+      const wanted = await rt.desiredModel(bot)
+      if (wanted) return wanted
     }
-    const dir = archived?.archivePath ?? dirOf(ownScope(botId))
-    return { path: join(dir, 'journal.jsonl'), torn: join(dir, 'journal.torn') }
-  }
-
-  const roomIdOf = sessionId => rt.groupOwners.get(sessionId)?.roomId ?? rt.taskOwners?.get(sessionId)?.roomId ?? rt.pastOwners.get(sessionId)?.roomId
-  const keeperOf = room => rt.botOf(room.admin) ?? (room.members ?? []).map(id => rt.botOf(id)).find(Boolean)
-
-  const unreadable = (path, error) => {
-    rt.warn('omnimux-bots: unreadable memory file %s: %s', path, error)
-    throw Object.assign(
-      new Error(`Memory file ${path} could not be read (${error?.code ?? error?.message}). OmniMux Bots leaves it as it is; fix or move the file.`),
-      { code: 'memory/unreadable' },
-    )
-  }
-
-  const readText = (path) => {
-    try {
-      return readFileSync(path, 'utf8')
-    } catch (error) {
-      if (error?.code === 'ENOENT') return ''
-      return unreadable(path, error)
+    if (bot.model) return bot.model
+    if (bot.appliedModel) return bot.appliedModel
+    if (typeof rt.defaultModel === 'function') {
+      return await rt.defaultModel()
     }
+    return undefined
   }
 
-  const topicNames = (scope) => {
-    const dir = dirOf(scope)
-    try {
-      return readdirSync(dir).filter(name => name.endsWith('.md') && name !== MAIN).map(name => name.slice(0, -3)).sort()
-    } catch (error) {
-      if (error?.code === 'ENOENT') return []
-      return unreadable(dir, error)
+  const tagOfScope = (scope, viewerBotId) => {
+    if (scope.kind === 'team') return 'team'
+    if (scope.kind === 'group') return 'group'
+    if (scope.botId === viewerBotId) return 'yours'
+    return rt.botOf(scope.botId)?.name ?? '?'
+  }
+
+  const recall = createMemoryRecall(rt, store, rt.contextRuntime, {
+    reviewOn: () => rt.state?.prefs?.memoryReview !== false,
+    resolveModelForBot,
+    tagOf: tagOfScope,
+    roomIdOf: sid => rt.groupOwners?.get?.(sid)?.roomId,
+  })
+
+  const { today, noteWindow, windowUsable, windowTokenCap, renewMemory, freshMemoryView, pruneSnapshots } = recall
+
+  function currentLanguage() {
+    const raw = String(rt.state?.prefs?.language ?? ctx?.prefs?.language ?? 'en').toLowerCase()
+    return raw.startsWith('zh') ? 'Chinese (简体中文)' : 'English'
+  }
+
+  function resolveTaskOwner(sessionId) {
+    const taskOwner = rt.taskOwners?.get?.(sessionId)
+    if (!taskOwner) return undefined
+    const bot = rt.botOf(taskOwner.botId)
+    return bot ? { ...taskOwner, bot } : undefined
+  }
+
+  function resolveCaller({ agent } = {}) {
+    const sid = agent?.session?.id
+    if (!sid) return undefined
+    const chatBotId = rt.chatOwners?.get?.(sid)
+    if (chatBotId) {
+      const bot = rt.botOf(chatBotId)
+      return bot ? { bot, kind: 'chat', sessionId: sid } : undefined
     }
-  }
-
-  const loadScope = (scope) => {
-    const dir = dirOf(scope)
-    return [undefined, ...topicNames(scope)].map((topic) => {
-      const file = topic === undefined ? MAIN : `${topic}.md`
-      const content = readText(join(dir, file))
-      return { topic, file, path: join(dir, file), content, ...parseMemory(content) }
-    })
-  }
-
-  const recallCache = new Map()
-  const mainCache = new Map()
-  const revisionOf = (path) => {
-    try {
-      const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
-      return stat === undefined ? undefined : `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
-    } catch (error) {
-      return unreadable(path, error)
+    const groupOwner = rt.groupOwners?.get?.(sid)
+    if (groupOwner) {
+      const bot = rt.botOf(groupOwner.botId)
+      return bot ? { bot, kind: 'group', roomId: groupOwner.roomId, sessionId: sid } : undefined
     }
+    const taskOwner = resolveTaskOwner(sid)
+    if (taskOwner) {
+      return { bot: taskOwner.bot, kind: 'task', roomId: taskOwner.roomId, sessionId: sid }
+    }
+    return undefined
   }
-  const parsedFile = (dir, topic, cached) => {
-    const file = topic === undefined ? MAIN : `${topic}.md`
-    const path = join(dir, file)
-    const revision = revisionOf(path)
-    if (revision === undefined) return undefined
-    if (cached?.revision === revision) return cached
-    const content = readText(path)
-    const parsed = { topic, file, path, content, ...parseMemory(content) }
+
+  function resolveNamedScope(raw, viewerBotId, roomId) {
+    const arg = unquoteScopeArg(raw)
+    if (arg === '') return { scope: undefined }
+    const lower = arg.toLowerCase()
+    if (lower === 'own') return { scope: ownScope(viewerBotId) }
+    if (lower === 'team') return { scope: TEAM_SCOPE }
+    if (lower === 'group') {
+      if (!roomId) return { error: 'There is no group memory here. Use "own" or "team".' }
+      return { scope: groupScope(roomId) }
+    }
+    const targetBot = rt.findBot?.(arg)
+    if (!targetBot) return { error: `Unknown memory scope "${arg}".` }
+    return { scope: ownScope(targetBot.id) }
+  }
+
+  function buildWriteContext(args, exec) {
+    const caller = resolveCaller(exec)
+    if (!caller) {
+      return { error: 'Only Bots on the team keep a memory.' }
+    }
+    const selfId = caller.bot.id
+    const memberRoomId = caller.roomId !== undefined && (rt.roomOf(caller.roomId)?.members ?? []).includes(selfId)
+      ? caller.roomId
+      : undefined
+    const { scope: explicit, error } = resolveNamedScope(args.scope, selfId, memberRoomId)
+    if (error) return { error }
+    const scope = explicit ?? (memberRoomId !== undefined ? groupScope(memberRoomId) : ownScope(selfId))
+    const denial = writeDenied(scope, selfId)
+    if (denial) return { error: denial, denied: true }
     return {
-      revision,
-      entries: parsed.entries
-        .map(entry => ({ ...entry, file: parsed }))
-        .map(entry => ({ ...entry, words: entryWords(entry) })),
-    }
-  }
-  const EMPTY_ENTRIES = []
-  const recallEntries = (scope, names = topicNames(scope)) => {
-    const dir = dirOf(scope)
-    if (names.length === 0) {
-      recallCache.delete(dir)
-      return EMPTY_ENTRIES
-    }
-    const prev = recallCache.get(dir)
-    const prevTopics = prev?.topics
-    let unchanged = prevTopics !== undefined && prevTopics.size === names.length
-    const topics = new Map()
-    for (const topic of names) {
-      const prevParsed = prevTopics?.get(topic)
-      const parsed = parsedFile(dir, topic, prevParsed)
-      if (!prevTopics?.has(topic) || parsed !== prevParsed) unchanged = false
-      if (parsed !== undefined) topics.set(topic, parsed)
-    }
-    if (unchanged) return prev.entries
-    if (topics.size === 0) {
-      recallCache.delete(dir)
-      return EMPTY_ENTRIES
-    }
-    const entries = [...topics.values()].flatMap(parsed => parsed.entries)
-    recallCache.set(dir, { topics, entries })
-    return entries
-  }
-
-  const searchEntries = (scope) => {
-    const dir = dirOf(scope)
-    const names = topicNames(scope)
-    const main = parsedFile(dir, undefined, mainCache.get(dir))
-    if (main === undefined) mainCache.delete(dir)
-    else mainCache.set(dir, main)
-    return [...(main?.entries ?? []), ...recallEntries(scope, names)]
-  }
-
-  const mainLimit = scope => rt.state.prefs?.memoryLimits?.[scope.kind] ?? MEMORY_LIMITS[scope.kind]
-  const fileName = file => (file.topic === undefined ? MAIN : `topic [[${file.topic}]]`)
-
-  async function writeText(path, text) {
-    await mkdir(dirname(path), { recursive: true })
-    const temp = join(dirname(path), `.${basename(path).slice(0, 32)}.${process.pid}.${randomUUID()}.tmp`)
-    await writeFile(temp, text, 'utf8')
-    await replaceFile(temp, path)
-  }
-
-  let writing = Promise.resolve()
-  const queued = (job) => {
-    const run = writing.then(job)
-    writing = run.catch(() => {})
-    return run
-  }
-
-  const writeStep = (path, text) => ({ action: 'write', path: relativePath(root, path), text })
-  const removeStep = path => ({ action: 'remove', path: relativePath(root, path) })
-  const appendStep = (path, text, offset) => ({ action: 'append', path: relativePath(root, path), text, offset })
-  const truncateStep = (path, offset) => ({ action: 'truncate', path: relativePath(root, path), offset })
-
-  async function applySteps(steps) {
-    for (const step of steps) {
-      const path = inside(root, step.path)
-      if (step.action === 'remove') {
-        await unlink(path).catch(error => { if (error?.code !== 'ENOENT') throw error })
-      } else if (step.action === 'append') {
-        await mkdir(dirname(path), { recursive: true })
-        const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0
-        if (size < step.offset) throw new Error(`Cannot append to ${step.path} at offset ${step.offset}: file size is ${size}`)
-        if (size > step.offset) await truncate(path, step.offset)
-        await appendFile(path, step.text, 'utf8')
-      } else if (step.action === 'truncate') {
-        if (step.offset === 0) {
-          await unlink(path).catch(error => { if (error?.code !== 'ENOENT') throw error })
-        } else {
-          const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0
-          if (size > step.offset) await truncate(path, step.offset)
-        }
-      } else {
-        await writeText(path, step.text)
-      }
-    }
-  }
-
-  function readJournal(path) {
-    try {
-      return readFileSync(path, 'utf8')
-    } catch (error) {
-      if (error?.code === 'ENOENT') return ''
-      unreadable(path, error)
-    }
-  }
-
-  function journalTail(path) {
-    let fd
-    try {
-      fd = openSync(path, 'r')
-    } catch (error) {
-      if (error?.code === 'ENOENT') return { start: 0, text: '' }
-      unreadable(path, error)
-    }
-    try {
-      const size = fstatSync(fd).size
-      for (let length = JOURNAL_TAIL_BYTES; ; length *= 2) {
-        const start = Math.max(0, size - length)
-        const bytes = Buffer.alloc(size - start)
-        for (let at = 0; at < bytes.length;) {
-          const read = readSync(fd, bytes, at, bytes.length - at, start + at)
-          if (read === 0) break
-          at += read
-        }
-        const last = bytes.lastIndexOf(0x0a)
-        if (start > 0 && !(last > 0 && bytes.lastIndexOf(0x0a, last - 1) >= 0)) continue
-        const from = start === 0 ? 0 : bytes.indexOf(0x0a) + 1
-        return { start: start + from, text: bytes.subarray(from).toString('utf8') }
-      }
-    } catch (error) {
-      unreadable(path, error)
-    } finally {
-      closeSync(fd)
-    }
-  }
-
-  function journalled(text, id) {
-    return text.split('\n').some((line) => {
-      if (!line.includes(id)) return false
-      try { return JSON.parse(line)?.id === id } catch { return false }
-    })
-  }
-
-  const whole = (line) => {
-    try {
-      const value = JSON.parse(line)
-      return value !== null && typeof value === 'object'
-    } catch {
-      return false
-    }
-  }
-
-  async function journalRow(row) {
-    const { path, torn } = journalFor(row.scope, row.op)
-    const { start, text } = journalTail(path)
-    if (journalled(text, row.id)) {
-      rememberRow(row)
-      return false
-    }
-    const cut = text.lastIndexOf('\n') + 1
-    const half = text.slice(cut)
-    const line = JSON.stringify(row)
-    mkdirSync(dirname(path), { recursive: true })
-    if (half === '') {
-      await appendFile(path, `${line}\n`, 'utf8')
-      rememberRow(row)
-      return true
-    }
-    if (whole(half)) {
-      await appendFile(path, `\n${line}\n`, 'utf8')
-      rememberRow(row)
-      return true
-    }
-    await appendFile(torn, `${half}\n`, 'utf8')
-    truncateSync(path, start + Buffer.byteLength(text.slice(0, cut), 'utf8'))
-    await appendFile(path, `${line}\n`, 'utf8')
-    rememberRow(row)
-    return true
-  }
-
-  let lastPublishMs = 0
-  const nextRowTime = () => {
-    const ms = Math.max(Date.now(), lastPublishMs + 1)
-    lastPublishMs = ms
-    return new Date(ms).toISOString()
-  }
-
-  const recentRows = []
-  const recentRowIds = new Set()
-  let recentRowsEvicted = false
-  /** @type {Map<string, {ino: bigint, offset: number, size: bigint, mtimeNs: bigint, truncated: boolean, minTime: string | undefined}>} */
-  const tailsRead = new Map()
-  const cmpRowTime = (a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0)
-  const rememberRow = (row) => {
-    if (recentRowIds.has(row.id)) return
-    recentRowIds.add(row.id)
-    const ms = Date.parse(row.time)
-    if (Number.isFinite(ms) && ms <= Date.now() + 60_000) lastPublishMs = Math.max(lastPublishMs, ms)
-    recentRows.push(row)
-    if (recentRows.length > 1 && cmpRowTime(recentRows[recentRows.length - 2], row) > 0) recentRows.sort(cmpRowTime)
-    if (recentRows.length > RECENT_ROWS_MAX) {
-      for (const dropped of recentRows.splice(0, recentRows.length - RECENT_ROWS_MAX)) recentRowIds.delete(dropped.id)
-      recentRowsEvicted = true
-    }
-  }
-
-  function openReadableFile(path) {
-    let stat
-    try {
-      stat = statSync(path, { throwIfNoEntry: false })
-    } catch (error) {
-      unreadable(path, error)
-    }
-    if (stat === undefined) return undefined
-    if (stat.isDirectory()) unreadable(path, Object.assign(new Error('EISDIR: illegal operation on a directory, read'), { code: 'EISDIR' }))
-    try {
-      return openSync(path, 'r')
-    } catch (error) {
-      if (error?.code === 'ENOENT') return undefined
-      unreadable(path, error)
-    }
-  }
-
-  function readBufferFrom(path, offset, length) {
-    if (length <= 0) return Buffer.alloc(0)
-    const fd = openReadableFile(path)
-    if (fd === undefined) return undefined
-    try {
-      const buf = Buffer.alloc(length)
-      let at = 0
-      while (at < length) {
-        const read = readSync(fd, buf, at, length - at, offset + at)
-        if (read === 0) break
-        at += read
-      }
-      return buf.subarray(0, at)
-    } catch (error) {
-      unreadable(path, error)
-    } finally {
-      closeSync(fd)
-    }
-  }
-
-  function readTail(path) {
-    let stat
-    try {
-      stat = statSync(path, { bigint: true, throwIfNoEntry: false })
-    } catch (error) {
-      unreadable(path, error)
-    }
-    if (stat === undefined) {
-      tailsRead.delete(path)
-      return
-    }
-    if (stat.isDirectory()) unreadable(path, Object.assign(new Error('EISDIR: illegal operation on a directory, read'), { code: 'EISDIR' }))
-    const prev = tailsRead.get(path)
-    if (prev !== undefined && prev.ino === stat.ino && prev.size === stat.size && prev.mtimeNs === stat.mtimeNs) return
-    const size = Number(stat.size)
-    const sameFile = prev !== undefined && prev.ino === stat.ino && size >= prev.offset
-    let start
-    let truncated
-    let minTime
-    if (sameFile && size - prev.offset <= RECENT_TAIL_CHARS) {
-      start = prev.offset
-      truncated = prev.truncated
-      minTime = prev.minTime
-    } else {
-      start = Math.max(0, size - RECENT_TAIL_CHARS)
-      truncated = start > 0
-      minTime = undefined
-    }
-    const buf = readBufferFrom(path, start, size - start)
-    if (buf === undefined) {
-      tailsRead.delete(path)
-      return
-    }
-    let sliceStart = 0
-    if (start > 0 && (!sameFile || size - prev.offset > RECENT_TAIL_CHARS)) {
-      const firstNl = buf.indexOf(0x0a)
-      sliceStart = firstNl === -1 ? buf.length : firstNl + 1
-    }
-    const lastNl = buf.lastIndexOf(0x0a)
-    const parseLine = (line) => {
-      if (line === '') return
-      try {
-        const row = JSON.parse(line)
-        if (typeof row?.id === 'string' && typeof row.time === 'string') {
-          rememberRow(row)
-          if (minTime === undefined || row.time < minTime) minTime = row.time
-        }
-      } catch { /* torn or partial line */ }
-    }
-    if (lastNl >= sliceStart) {
-      for (const line of buf.subarray(sliceStart, lastNl).toString('utf8').split('\n')) parseLine(line)
-    }
-    const trailStart = lastNl >= sliceStart ? lastNl + 1 : sliceStart
-    if (trailStart < buf.length) parseLine(buf.subarray(trailStart).toString('utf8'))
-    const nextOffset = lastNl >= sliceStart ? start + lastNl + 1 : start
-    tailsRead.set(path, { ino: stat.ino, offset: nextOffset, size: stat.size, mtimeNs: stat.mtimeNs, truncated, minTime })
-  }
-
-  const needsFullScan = (paths, earliestNeeded) => {
-    if (recentRowsEvicted && (recentRows.length === 0 || earliestNeeded <= recentRows[0].time)) return true
-    for (const path of paths) {
-      const tailState = tailsRead.get(path)
-      if (tailState?.truncated === true && (tailState.minTime === undefined || earliestNeeded <= tailState.minTime)) return true
-    }
-    return false
-  }
-
-  function botJournalPaths(botId) {
-    const paths = new Set([journalPath])
-    if (botId !== undefined) {
-      paths.add(journalFor(scopeKey(ownScope(botId)), 'read').path)
-      const ownLog = join(dirOf(ownScope(botId)), 'journal.jsonl')
-      if (existsSync(ownLog)) paths.add(ownLog)
-    }
-    return [...paths]
-  }
-
-  function changedSince(key, time) {
-    const botId = key.startsWith('bot:') ? key.slice(4) : undefined
-    for (const path of botJournalPaths(botId)) readTail(path)
-    return recentRows.some(row => row.scope === key && (time === undefined || row.time > time) && row.op !== 'tidy' && row.op !== 'tidy-undo')
-  }
-
-  const readdCutoff = () => {
-    const windowMs = typeof config.memoryReaddGuardMs === 'number' ? config.memoryReaddGuardMs : READD_WINDOW_MS
-    return new Date(Math.floor((Date.now() - windowMs) / 3_600_000) * 3_600_000).toISOString()
-  }
-
-  function rowsToCutoff(path, cutoff) {
-    let size
-    try {
-      const stat = statSync(path, { throwIfNoEntry: false })
-      if (stat === undefined || stat.isDirectory()) return []
-      size = stat.size
-    } catch {
-      return []
-    }
-    if (size === 0) return []
-    let bytes = READD_SCAN_CHUNK
-    for (;;) {
-      const start = Math.max(0, size - bytes)
-      const buf = readBufferFrom(path, start, size - start)
-      if (buf === undefined) return []
-      const firstNl = buf.indexOf(0x0a)
-      const body = start === 0 ? buf : (firstNl === -1 ? Buffer.alloc(0) : buf.subarray(firstNl + 1))
-      const rows = []
-      let older = false
-      for (const line of body.toString('utf8').split('\n')) {
-        if (line === '') continue
-        try {
-          const row = JSON.parse(line)
-          if (row === null || typeof row !== 'object') continue
-          if (typeof row.time === 'string' && row.time !== '' && row.time < cutoff) older = true
-          rows.push(row)
-        } catch { /* cut or partial line */ }
-      }
-      if (older || start === 0) return rows.reverse()
-      if (bytes >= Math.min(READD_SCAN_MAX_BYTES, size)) return rows.reverse()
-      bytes = Math.min(bytes * 2, READD_SCAN_MAX_BYTES, size)
-    }
-  }
-
-  /** @type {Map<string, {sig: string, window: string, entries: Array<{text: string, mergedInto?: string}>}>} */
-  const droppedCache = new Map()
-  const signatureOf = (path) => {
-    try {
-      const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
-      return stat === undefined || stat.isDirectory() ? undefined : `${stat.ino}:${stat.size}:${stat.mtimeNs}`
-    } catch {
-      return undefined
-    }
-  }
-
-  function droppedInFile(path, cutoff, kind, key) {
-    const sig = signatureOf(path)
-    if (sig === undefined) return []
-    const cached = droppedCache.get(`${path}::${key ?? ''}`)
-    if (cached?.sig === sig && cached.window === cutoff) return cached.entries
-    let scanned = []
-    try {
-      scanned = rowsToCutoff(path, cutoff)
-    } catch { /* advisory */ }
-    const restored = new Set()
-    for (const row of scanned) if (typeof row.restored === 'string') restored.add(row.restored)
-    const fresh = row => typeof row.time !== 'string' || row.time === '' || row.time >= cutoff
-    const entries = []
-    const note = (raw, mergedInto) => {
-      if (typeof raw !== 'string') return
-      const { text } = splitMeta(String(raw).replace(/^\s*[-*]\s+/, ''))
-      if (text !== '') entries.push({ text, mergedInto })
-    }
-    if (kind === 'retired') {
-      const nextTarget = new Map()
-      const resolveTarget = (id) => {
-        let cur = id
-        const seen = new Set()
-        while (nextTarget.has(cur)) {
-          if (seen.has(cur)) return undefined
-          seen.add(cur)
-          const next = nextTarget.get(cur)
-          if (next === null) return undefined
-          cur = next
-        }
-        return cur
-      }
-      for (const row of scanned) {
-        if (!fresh(row)) continue
-        const raw = typeof row.line === 'string' ? row.line : undefined
-        const parsed = raw === undefined ? undefined : splitMeta(String(raw).replace(/^\s*[-*]\s+/, ''))
-        const sourceId = parsed !== undefined && parsed.text !== '' ? entryId(parsed) : undefined
-        if (row.why === 'ended') {
-          if (sourceId !== undefined) nextTarget.set(sourceId, null)
-          continue
-        }
-        if (row.why === 'merged' && typeof row.into === 'string' && row.into !== '') {
-          note(raw, resolveTarget(row.into))
-          if (sourceId !== undefined && sourceId !== row.into) nextTarget.set(sourceId, row.into)
-        } else {
-          note(raw, undefined)
-          if (sourceId !== undefined) nextTarget.set(sourceId, null)
-        }
-      }
-    } else {
-      for (const row of scanned) {
-        if (row.op !== 'remove' || !fresh(row) || restored.has(row.id)) continue
-        if (key !== undefined && row.scope !== undefined && row.scope !== key) continue
-        note(row.before, undefined)
-      }
-    }
-    if (droppedCache.size > 64) droppedCache.clear()
-    droppedCache.set(`${path}::${key ?? ''}`, { sig, window: cutoff, entries })
-    return entries
-  }
-
-  function droppedEntries(scope) {
-    if (config.memoryReaddGuard === false) return []
-    const cutoff = readdCutoff()
-    const key = scopeKey(scope)
-    const paths = new Set(botJournalPaths(key.startsWith('bot:') ? key.slice(4) : undefined))
-    const journals = []
-    for (const path of paths) {
-      try {
-        if (existsSync(path)) journals.push(...droppedInFile(path, cutoff, 'journal', path === journalPath ? key : undefined))
-      } catch { /* advisory */ }
-    }
-    const retired = join(dirOf(scope), 'retired.jsonl')
-    try {
-      if (existsSync(retired)) journals.push(...droppedInFile(retired, cutoff, 'retired'))
-    } catch { /* advisory */ }
-    return journals
-  }
-
-  function readdGuarded(scope, text, { liveInputs } = {}) {
-    const inputs = Array.isArray(liveInputs) ? liveInputs : []
-    for (const dropped of droppedEntries(scope)) {
-      if (!readdMatch(text, dropped.text)) continue
-      if (dropped.mergedInto !== undefined && inputs.some(input => input.id === dropped.mergedInto && readdMatch(input.text, dropped.text))) continue
-      return dropped.text
-    }
-    return undefined
-  }
-
-  const readdRefusal = dropped => Object.assign(
-    new Error(`This closely matches "${String(dropped).slice(0, READD_CLIP)}", which memory dropped within the last 14 days. Memory does not silently re-add what was removed; the user can restore it from the memory panel's change history, or save it as a new entry there.`),
-    { code: RECENT_REMOVAL },
-  )
-
-  function mainChanges(scope, steps, row) {
-    const path = join(dirOf(journalScope(scope)), MAIN)
-    const step = steps.findLast(item => item.path === relativePath(root, path))
-    if (step === undefined) return undefined
-    const byId = (content) => {
-      const { lines, entries } = parseMemory(content)
-      return Map.groupBy(entries.map(entry => ({ ...entry, raw: lines[entry.line] })), entryId)
-    }
-    const before = byId(readText(path))
-    const after = byId(step.text)
-    const changes = [...new Set([...before.keys(), ...after.keys()])].flatMap((id) => {
-      const added = [...after.get(id) ?? []]
-      const removed = (before.get(id) ?? []).filter((entry) => {
-        const same = added.findIndex(next => next.raw === entry.raw)
-        if (same < 0) return true
-        added.splice(same, 1)
-        return false
-      })
-      return Array.from({ length: Math.max(removed.length, added.length) }, (_, i) => ({ before: removed[i]?.raw, after: added[i]?.raw }))
-    })
-    const [change] = changes
-    if (row.file === MAIN && ['add', 'remove', 'replace'].includes(row.op) && changes.length === 1 && change.before === row.before && change.after === row.after) return undefined
-    return changes
-  }
-
-  async function publish({ op, scope, steps, row }) {
-    const id = randomUUID()
-    const time = nextRowTime()
-    const record = pendingRecord({ id, time, op, scope, steps, row: { ...row, mainChanges: mainChanges(scope, steps, row) } })
-    const text = serializePending(record)
-    await writeText(pendingPath(root), text)
-    try {
-      await applySteps(steps)
-      await journalRow(record.row)
-      droppedCache.clear()
-      await unlink(pendingPath(root)).catch(error => { if (error?.code !== 'ENOENT') throw error })
-      rt.emitMemoryChanged?.({ op, scope })
-    } catch (error) {
-      rt.warn('omnimux-bots: memory change %s is pending: %s', id, error)
-      throw error
-    }
-  }
-
-  async function recoverPending() {
-    if (rt.readOnly() !== undefined) return
-    const record = readPending(root)
-    if (record === undefined) return
-    await applySteps(record.steps)
-    await journalRow(record.row)
-    droppedCache.clear()
-    await unlink(pendingPath(root)).catch(error => { if (error?.code !== 'ENOENT') throw error })
-  }
-
-  const recover = () => queued(recoverPending)
-  const settled = (read) => queued(async () => {
-    await recoverPending()
-    return read()
-  })
-
-  const writable = (scope, actor) => {
-    const readOnly = rt.readOnly()
-    if (readOnly !== undefined) throw new Error(`Memory cannot change now: ${readOnly}`)
-    const botActor = actor?.id === 'user' ? undefined : actor?.id
-    const gone = [scope.kind === 'bot' ? scope.botId : undefined, botActor].some(id => id !== undefined && rt.botOf(id) === undefined)
-    if (gone) throw Object.assign(new Error('That Bot has been deleted'), { code: GONE })
-    if (scope.kind === 'group' && rt.roomOf(scope.roomId) === undefined) throw Object.assign(new Error('That group chat has been deleted'), { code: GONE })
-    const denied = botActor === undefined ? undefined : writeDenied(scope, botActor)
-    if (denied !== undefined) throw Object.assign(new Error(denied), { code: DENIED })
-  }
-
-  const writesTeam = botId => rt.isMain(botId) || Object.values(rt.state.rooms ?? {}).some(room => room.admin === botId)
-
-  function namedScope(raw, botId, roomId) {
-    const value = unquote(raw)
-    if (value === '') return {}
-    if (/^(own|me|mine|self|yours?|自己|我)$/i.test(value)) return { scope: ownScope(botId) }
-    if (/^(group|this group|群|本群|群聊)$/i.test(value)) {
-      return roomId === undefined
-        ? { error: 'There is no group memory here: scope "group" is for the group chat you speak in, from your conversation there.' }
-        : { scope: groupScope(roomId) }
-    }
-    if (/^(team|团队|共享)$/i.test(value)) return { scope: TEAM }
-    const bot = rt.findBot(value)
-    if (bot === undefined) {
-      return { error: `No Bot named ${value}. scope is "own", ${roomId === undefined ? '' : '"group", '}"team", or a Bot's name.` }
-    }
-    return { scope: ownScope(bot.id) }
-  }
-
-  function writeDenied(scope, botId) {
-    if (scope.kind === 'team') {
-      return writesTeam(botId)
-        ? undefined
-        : 'Only Main Bots and group admins write the team memory. Ask a Main Bot with omnimux_bot_delegate_work what the team should know.'
-    }
-    if (scope.kind === 'group') {
-      return (rt.roomOf(scope.roomId)?.members ?? []).includes(botId)
-        ? undefined
-        : 'Only the members of a group chat write its memory.'
-    }
-    if (scope.botId !== botId && rt.isPrivate(scope.botId)) return 'That Bot is private. Ask the user to share what you need.'
-    if (scope.botId !== botId && !rt.isMain(botId)) {
-      return 'Only a Main Bot can change another Bot\'s memory. Use omnimux_bot_delegate_work or omnimux_bot_note to tell that Bot instead.'
-    }
-    return undefined
-  }
-
-  const labelOf = (scope, botId) => (
-    scope.kind === 'team'
-      ? 'the team memory'
-      : scope.kind === 'group'
-        ? 'the group memory'
-        : scope.botId === botId
-          ? 'your memory'
-          : `${rt.botOf(scope.botId)?.name ?? 'that Bot'}'s memory`
-  )
-
-  const secretEntry = text => redactSecretsForLog(text) !== text || looksSecret(text)
-  const EMPTY_ENTRY = 'Write the entry to save.'
-  function entryProblem(text) {
-    if (text === '') return EMPTY_ENTRY
-    if (text.length > MEMORY_LIMITS.entry) {
-      return `An entry holds at most ${MEMORY_LIMITS.entry} characters; this one has ${text.length}. Keep one fact per entry, or save the details as several entries in a topic.`
-    }
-    if (secretEntry(text)) {
-      return 'This looks like a key, token, password, or ID number, which memory never keeps.'
-    }
-    return undefined
-  }
-
-  const bodyOf = lines => bodySize(parseMemory(joinLines(lines)))
-  const sizeNote = (file, scope) => (
-    file.topic === undefined
-      ? `${MAIN}: ${bodySize(file)} of ${mainLimit(scope)} characters`
-      : `${file.file}: ${file.content.length} of ${MEMORY_LIMITS.topic} characters`
-  )
-
-  const overflowName = at => (at === 1 ? OVERFLOW : `${OVERFLOW}-${at}`)
-  function placeMoved(files, moved) {
-    const placed = new Map()
-    let at = 1
-    let size = files.find(file => file.topic === overflowName(at))?.content.length ?? 0
-    for (const line of moved) {
-      while (size > 0 && size + line.length + 1 > MEMORY_LIMITS.topic) {
-        at += 1
-        size = files.find(file => file.topic === overflowName(at))?.content.length ?? 0
-      }
-      placed.set(overflowName(at), [...placed.get(overflowName(at)) ?? [], line])
-      size += line.length + 1
-    }
-    return placed
-  }
-
-  function makeRoom(files, scope, lines, keep) {
-    const main = files[0]
-    const limit = mainLimit(scope)
-    let kept = lines
-    let moved = []
-    let placed = new Map()
-    const linked = () => [...placed.keys()].filter(name => !main.links.includes(name)).reduce((list, name) => addLink(list, name), kept)
-    const grew = bodyOf(lines) > bodySize(main)
-    while (grew && bodyOf(linked()) > limit) {
-      const entries = parseMemory(joinLines(kept)).entries.filter(entry => kept[entry.line] !== keep && !isPinned(entry))
-      if (entries.length === 0) break
-      const age = entry => (isExpired(entry, today()) ? '' : String(entry.meta.added ?? ''))
-      const oldest = entries.reduce((a, b) => (age(b) < age(a) ? b : a))
-      moved = [...moved, kept[oldest.line]]
-      kept = kept.filter((_line, at) => at !== oldest.line)
-      placed = placeMoved(files, moved)
-    }
-    const steps = [...placed].map(([name, entries]) => {
-      const file = files.find(item => item.topic === name)
-      const base = file === undefined || file.lines.length === 0 ? parseMemory(`# ${name}\n`).lines : file.lines
-      return writeStep(join(dirOf(scope), `${name}.md`), joinLines(entries.reduce(insertEntry, base)))
-    })
-    return { lines: linked(), moved, steps, topics: [...placed.keys()] }
-  }
-
-  const movedNote = room => (
-    room.moved.length === 0
-      ? ''
-      : ` MEMORY.md was at its size, so ${room.moved.length === 1 ? 'its oldest entry' : `its ${room.moved.length} oldest entries`} moved to ${room.topics.map(name => `[[${name}]]`).join(', ')}, where omnimux_bot_recall finds ${room.moved.length === 1 ? 'it' : 'them'}.`
-  )
-  const movedRow = room => (room.moved.length === 0 ? {} : { moved: room.moved, movedTo: room.topics.map(name => `${name}.md`) })
-
-  function overflowTopic(files, length) {
-    const existing = files
-      .filter(item => item.topic === OVERFLOW || /^earlier-(?:[2-9]|[1-9]\d+)$/.test(item.topic ?? ''))
-      .sort((a, b) => {
-        const num = name => (name === OVERFLOW ? 1 : Number(name.slice(OVERFLOW.length + 1)))
-        return num(a.topic) - num(b.topic)
-      })
-    const fit = existing.find(file => file.content.length + length + 1 <= MEMORY_LIMITS.topic)
-    if (fit !== undefined) return fit.topic
-    for (let at = 1; ; at += 1) {
-      const name = overflowName(at)
-      if (!files.some(item => item.topic === name)) return name
-    }
-  }
-
-  function roomInTopic(files, scope, topic, length) {
-    if (topic === undefined) return undefined
-    for (let at = 1; ; at += 1) {
-      const name = at === 1 ? topic : `${topic}-${at}`
-      const file = files.find(item => item.topic === name)
-      if (file === undefined) {
-        if (scope.kind !== 'team' && files.length - 1 >= MEMORY_LIMITS.topics) return overflowTopic(files, length)
-        return name
-      }
-      if (file.content.length + length + 1 <= MEMORY_LIMITS.topic) return name
-    }
-  }
-
-  const capital = text => text[0].toUpperCase() + text.slice(1)
-  const allEntries = files => files.flatMap(file => file.entries.map(entry => ({ ...entry, file })))
-  const actorOf = actor => ({
-    actor: actor.id,
-    actorName: actor.name,
-    ...(actor.auto ? { auto: true } : {}),
-    ...(actor.session ? { session: actor.session } : {}),
-  })
-
-  /** @type {Map<string, {at:number, op:string, text:string}>} */
-  const news = new Map()
-  const noteNews = (scope, actor, op, line) => {
-    if (actor.id === 'user') return
-    const id = scope.kind === 'team' ? actor.id : scope.kind === 'group' ? scope.roomId : scope.botId
-    if (rt.botOf(id) === undefined && rt.roomOf(id) === undefined) return
-    news.set(id, { at: Date.now(), op, text: splitMeta(String(line ?? '').replace(/^- /, '')).text.slice(0, NEWS_TEXT_MAX) })
-  }
-
-  function addEntry(change) {
-    return queued(async () => {
-      await recoverPending()
-      return addEntryNow(change)
-    })
-  }
-
-  function insertWithRoom(files, scope, target, line) {
-    const main = files[0]
-    const base = target.lines.length > 0 ? target.lines : parseMemory(target === main ? EMPTY_MAIN : `# ${target.topic}\n`).lines
-    const written = insertEntry(base, line)
-    const mainLines = main.lines.length > 0 ? main.lines : parseMemory(EMPTY_MAIN).lines
-    const seen = target === main
-      ? files
-      : [...files.filter(file => file !== target), { ...target, ...parseMemory(joinLines(written)), content: joinLines(written) }]
-    const room = makeRoom(
-      seen,
+      caller,
       scope,
-      target === main
-        ? written
-        : target.topic !== undefined && !main.links.includes(target.topic)
-          ? addLink(mainLines, target.topic)
-          : mainLines,
-      target === main ? line : undefined,
-    )
-    const targetRel = relativePath(root, target.path)
-    const roomWritesTarget = room.steps.some(step => step.path === targetRel)
-    const steps = target === main
-      ? [writeStep(main.path, joinLines(room.lines))]
-      : [
-          ...(roomWritesTarget ? [] : [writeStep(target.path, joinLines(written))]),
-          ...(room.lines === mainLines ? [] : [writeStep(main.path, joinLines(room.lines))]),
-        ]
-    return { written, room, steps: [...steps, ...room.steps] }
-  }
-
-  async function addEntryNow({ scope, topic, text, meta, actor, label, moving = false }) {
-    writable(scope, actor)
-    const files = loadScope(scope)
-    const entries = allEntries(files)
-    const same = entries.find(entry => squash(entry.text) === squash(text))
-    const rawLine = formatEntry(text, { id: meta.id ?? newEntryId(entries), ...meta })
-    if (same !== undefined) {
-      if (moving && (formatEntry(same.text, { id: same.meta.id, ...same.meta }) !== rawLine || (scope.kind === 'team' && same.file.topic === undefined))) {
-        throw new Error('The destination already has this entry with different details.')
-      }
-      return { changed: false, file: same.file, message: `Already in ${label} (${fileName(same.file)}): "${same.text}". Nothing changed.` }
-    }
-    if (actor?.id !== 'user') {
-      const dropped = readdGuarded(scope, text)
-      if (dropped !== undefined) throw readdRefusal(dropped)
-    }
-    const id = moving && meta.id !== undefined && entries.some(entry => entryId(entry) === meta.id)
-      ? newEntryId(entries)
-      : (meta.id ?? newEntryId(entries))
-    const { id: _metaId, ...restMeta } = meta
-    const line = formatEntry(text, { id, ...restMeta })
-    const main = files[0]
-    const name = roomInTopic(files, scope, topic, line.length)
-    let target = name === undefined ? main : files.find(file => file.topic === name)
-    const fresh = target === undefined
-    if (fresh) target = { topic: name, file: `${name}.md`, path: join(dirOf(scope), `${name}.md`), content: '', ...parseMemory(`# ${name}\n`) }
-    const { written, room, steps } = insertWithRoom(files, scope, target, line)
-    await publish({ op: 'add', scope: scopeKey(scope), steps, row: { op: 'add', scope: scopeKey(scope), file: target.file, ...actorOf(actor), after: line, ...movedRow(room) } })
-    noteNews(scope, actor, 'add', line)
-    const where = target === main ? MAIN : fresh ? `the new topic [[${name}]], linked from MEMORY.md` : `topic [[${name}]]`
-    const after = target === main ? room.lines : written
-    return {
-      changed: true,
-      file: target,
-      message: `Saved to ${label}, in ${where} (${sizeNote({ ...target, ...parseMemory(joinLines(after)), content: joinLines(after) }, scope)}).${movedNote(room)}`,
+      actor: caller.bot,
+      label: scopeDisplayLabel(scope, selfId),
     }
   }
 
-  function findOne(files, topic, wanted, label) {
-    const pool = topic === undefined ? files : files.filter(file => file.topic === topic)
-    const missing = message => Object.assign(new Error(message), { code: NO_MATCH })
-    if (topic !== undefined && pool.length === 0) throw missing(`${capital(label)} has no topic [[${topic}]].`)
-    const entries = allEntries(pool)
-    let found
-    let shown
-    if (wanted !== null && typeof wanted === 'object') {
-      const targetId = typeof wanted.id === 'string' ? wanted.id.toLowerCase() : undefined
-      const targetText = typeof wanted.text === 'string' ? squash(wanted.text) : undefined
-      found = entries.filter(entry =>
-        (targetId === undefined || entryId(entry) === targetId)
-        && (targetText === undefined || squash(entry.text) === targetText))
-      if (found.length === 0 && targetId !== undefined && wanted.hasMetaId === true) {
-        found = entries.filter(entry => entry.meta?.id === targetId)
-      }
-      shown = String(wanted.text ?? wanted.id ?? '').slice(0, 80)
-    } else {
-      found = matchEntries(entries, wanted)
-      shown = String(wanted ?? '').slice(0, 80)
-    }
-    if (found.length === 0) throw missing(`No entry in ${label}${topic ? ` (topic [[${topic}]])` : ''} matches "${shown}". omnimux_bot_recall shows what is saved.`)
-    if (found.length > 1) {
-      throw missing(`"${shown}" matches ${found.length} entries in ${label}; quote more of the one you mean:\n${found.slice(0, 8).map(entry => `- ${entry.text} (${fileName(entry.file)})`).join('\n')}`)
-    }
-    return found[0]
-  }
-
-  function replaceEntry({ scope, topic, match, text, meta, actor, label, topicOnly = false }) {
-    return queued(async () => {
-      await recoverPending()
-      writable(scope, actor)
-      const files = loadScope(scope)
-      const old = findOne(files, topic, match, label)
-      if (topicOnly && old.file.topic === undefined) {
-        throw Object.assign(new Error('Changing a team entry that every conversation reads requires always: true.'), { code: DENIED })
-      }
-      const duplicate = allEntries(files).find(entry => squash(entry.text) === squash(text) && !(entry.file === old.file && entry.line === old.line))
-      if (duplicate !== undefined) {
-        throw Object.assign(
-          new Error(`Already in ${label} (${fileName(duplicate.file)}): "${duplicate.text}". Remove the old entry instead of duplicating it.`),
-          { code: REFUSED },
-        )
-      }
-      if (actor?.id !== 'user') {
-        const dropped = readdGuarded(scope, text, { liveInputs: [{ id: entryId(old), text: old.text }] })
-        if (dropped !== undefined) throw readdRefusal(dropped)
-      }
-      const hasUntil = Object.hasOwn(meta, 'until')
-      const keptUntil = !hasUntil && old.meta.until !== undefined ? { until: old.meta.until } : {}
-      const nextMeta = { id: entryId(old), ...keptUntil, ...meta, ...(old.meta.pinned === undefined ? {} : { pinned: old.meta.pinned }) }
-      if (hasUntil && (meta.until === undefined || meta.until === null || meta.until === '')) delete nextMeta.until
-      const line = formatEntry(text, nextMeta)
-      const lines = [...old.file.lines]
-      const before = lines[old.line]
-      lines[old.line] = line
-      const room = old.file.topic === undefined ? makeRoom(files, scope, lines, line) : { lines, moved: [], steps: [], topics: [] }
-      await publish({
-        op: 'replace',
-        scope: scopeKey(scope),
-        steps: [writeStep(old.file.path, joinLines(room.lines)), ...room.steps],
-        row: { op: 'replace', scope: scopeKey(scope), file: old.file.file, ...actorOf(actor), before, after: line, ...movedRow(room) },
-      })
-      noteNews(scope, actor, 'replace', line)
-      return { changed: true, file: old.file, message: `Updated in ${label} (${fileName(old.file)}): "${old.text}" is now "${text}".${movedNote(room)}` }
-    })
-  }
-
-  function removeEntry({ scope, topic, match, actor, label, topicOnly = false }) {
-    return queued(async () => {
-      await recoverPending()
-      writable(scope, actor)
-      const files = loadScope(scope)
-      const old = findOne(files, topic, match, label)
-      if (topicOnly && old.file.topic === undefined) {
-        throw Object.assign(new Error('Removing a team entry that every conversation reads requires always: true. Pass always: true only if you intend to delete an always-loaded entry from team MEMORY.md.'), { code: DENIED })
-      }
-      return removeEntryNow({ scope, files, old, actor, label })
-    })
-  }
-
-  async function removeEntryNow({ scope, files, old, actor, label }) {
-    const before = old.file.lines[old.line]
-    const lines = old.file.lines.filter((_line, index) => index !== old.line)
-    const empty = old.file.topic !== undefined && isEmptyTopic(lines)
-    const steps = []
-    if (empty) {
-      steps.push(removeStep(old.file.path))
-      const main = files[0]
-      if (main.links.includes(old.file.topic)) steps.push(writeStep(main.path, joinLines(removeLink(main.lines, old.file.topic))))
-    } else {
-      steps.push(writeStep(old.file.path, joinLines(lines)))
-    }
-    await publish({
-      op: 'remove',
-      scope: scopeKey(scope),
-      steps,
-      row: { op: 'remove', scope: scopeKey(scope), file: old.file.file, ...actorOf(actor), before, ...(empty ? { removedTopic: true } : {}) },
-    })
-    noteNews(scope, actor, 'remove', before)
-    return {
-      changed: true,
-      file: old.file,
-      message: `Removed from ${label} (${fileName(old.file)}): "${old.text}", all of it, so save again with omnimux_bot_remember any part that is still true. The change log keeps a copy.${empty ? ` The topic [[${old.file.topic}]] was empty, so it is gone too.` : ''}`,
-    }
-  }
-
-  function archiveBotMemory(botIdOrBot, maybeBot) {
-    const botId = typeof botIdOrBot === 'string' ? botIdOrBot : botIdOrBot?.id
-    if (!botId) return Promise.resolve()
-    const bot = maybeBot ?? (typeof botIdOrBot === 'object' ? botIdOrBot : undefined) ?? rt.botOf(botId)
-    const sessions = [
-      botId,
-      rt.chatOf(botId),
-      ...(bot?.segments ?? []).map(segment => segment.sessionId),
-      ...(bot?.tasks ?? []).map(task => task.sessionId),
-      ...openSessions(bot),
-      ...rt.groupSessionsOf(botId),
-    ].filter(Boolean)
-    for (const sessionId of sessions) renewMemory(sessionId)
-    forgetBotReview?.(sessions)
-    forgetTidyScope?.(scopeKey(ownScope(botId)))
-    const dir = dirOf(ownScope(botId))
-    summaries.delete(botId)
-    summaryFailures.delete(botId)
-    news.delete(botId)
-    windows.delete(botId)
-    contextRuntime.clearWindowCache()
-    mainCache.delete(dir)
-    recallCache.delete(dir)
-    tailsRead.delete(join(dir, 'journal.jsonl'))
-    return queued(async () => {
-      if (rt.readOnly() !== undefined) return
-      await recoverPending()
-      await unlink(join(root, 'summaries', `${safeId(botId)}.json`)).catch(() => {})
-      if (!existsSync(dir)) {
-        mainCache.delete(dir)
-        recallCache.delete(dir)
-        pruneSnapshots()
-        return
-      }
-      const name = `${safeId(botId)}-${new Date().toISOString().replace(/[:.]/g, '-')}`
-      await mkdir(join(root, 'archive'), { recursive: true })
-      await rename(dir, join(root, 'archive', name))
-      mainCache.delete(dir)
-      recallCache.delete(dir)
-      tailsRead.delete(join(dir, 'journal.jsonl'))
-      pruneSnapshots()
-      await journalRow({
-        id: randomUUID(),
-        time: nextRowTime(),
-        op: 'archive',
-        scope: scopeKey(ownScope(botId)),
-        actor: 'user',
-        actorName: 'user',
-        botName: bot?.name,
-        to: `archive/${name}`,
-      }).catch(error => rt.warn('omnimux-bots: archive of the memory of %s not logged: %s', bot?.name ?? botId, error))
-      rt.emitMemoryChanged?.({ op: 'archive', scope: scopeKey(ownScope(botId)) })
-      return join(root, 'archive', name)
-    }).catch(error => rt.warn('omnimux-bots: memory of %s not archived: %s', bot?.name ?? botId, error))
-  }
-
-  function archiveGroupMemory(room) {
-    if (!room?.id) return Promise.resolve()
-    const sessions = [
-      rt.sessionOfRoom?.(room),
-      ...(room.parts ?? []).map(segment => segment.sessionId),
-      ...Object.values(room.sessions ?? {}),
-      ...Object.values(room.segments ?? {}).flat().map(segment => segment.sessionId),
-    ].filter(Boolean)
-    for (const sessionId of sessions) renewMemory(sessionId)
-    forgetGroupReview?.(room.id, sessions)
-    forgetTidyScope?.(scopeKey(groupScope(room.id)))
-    const dir = dirOf(groupScope(room.id))
-    summaries.delete(room.id)
-    summaryFailures.delete(room.id)
-    news.delete(room.id)
-    mainCache.delete(dir)
-    recallCache.delete(dir)
-    tailsRead.delete(join(dir, 'journal.jsonl'))
-    return queued(async () => {
-      if (rt.readOnly() !== undefined) return
-      await recoverPending()
-      await unlink(summaryPath(room.id)).catch(() => {})
-      if (!existsSync(dir)) {
-        mainCache.delete(dir)
-        recallCache.delete(dir)
-        pruneSnapshots()
-        return
-      }
-      const name = `group-${safeId(room.id)}-${new Date().toISOString().replace(/[:.]/g, '-')}`
-      await mkdir(join(root, 'archive'), { recursive: true })
-      await rename(dir, join(root, 'archive', name))
-      mainCache.delete(dir)
-      recallCache.delete(dir)
-      tailsRead.delete(join(dir, 'journal.jsonl'))
-      pruneSnapshots()
-      await journalRow({
-        id: randomUUID(),
-        time: nextRowTime(),
-        op: 'archive',
-        scope: scopeKey(groupScope(room.id)),
-        actor: 'user',
-        actorName: 'user',
-        groupName: room.name,
-        to: `archive/${name}`,
-      }).catch(() => {})
-      rt.emitMemoryChanged?.({ op: 'archive', scope: scopeKey(groupScope(room.id)) })
-    }).catch(error => rt.warn('omnimux-bots: memory of group %s not archived: %s', room.name, error))
-  }
-
-  const contextRuntime = rt.contextRuntime ?? createContextRuntime(rt.ctx, {
-    getState: () => rt.state,
-    botOf: id => rt.botOf?.(id),
-    desiredModel: bot => rt.desiredModel?.(bot),
-    isReadOnly: () => Boolean(rt.readOnly?.()),
-    warn: (...a) => rt.warn?.(...a),
-  })
-  rt.contextRuntime ??= contextRuntime
-  const windows = new Map()
-  async function noteWindow(bot, sessionId) {
-    const route = await modelFor(bot).catch(() => undefined)
-    if (route === undefined) {
-      windows.delete(bot.id)
-      return
-    }
-    const sid = sessionId ?? rt.chatOf?.(bot.id) ?? bot.id
-    const resolved = await contextRuntime.resolveWindow(sid, { route, cacheMs: WINDOW_ASK_MS }).catch(() => undefined)
-    if (resolved === undefined || resolved.source === 'default' || !(resolved.window > 0)) {
-      windows.delete(bot.id)
-      return
-    }
-    windows.set(bot.id, linesFor({ window: resolved.window, reserve: resolved.reserve }).usable)
-  }
-  const windowUsable = bot => windows.get(bot.id)
-  const windowTokens = (bot) => {
-    const usable = windows.get(bot.id)
-    return usable === undefined ? undefined : Math.floor(usable * WINDOW_SHARE)
-  }
-
-  const OMITTED_ENTRIES_MARK = 'more entries are saved here; omnimux_bot_recall finds them.'
-  function shownEntries(file, topics, budget) {
-    const day = today()
-    const entries = file.entries.filter(entry => !isExpired(entry, day))
-    const omitted = count => `(${count} ${OMITTED_ENTRIES_MARK})`
-    const omittedTopics = count => `(${count} more ${count === 1 ? 'topic is' : 'topics are'} saved here; call omnimux_bot_recall with no arguments to list them.)`
-    if (budget === undefined) {
-      const lines = entries.length > 0 ? entries.map(promptEntry) : ['(nothing saved yet)']
-      return [...lines, ...topics]
-    }
-    const topicsTotal = topics.reduce((sum, line) => sum + estimateTokens(line) + 1, 0)
-    const firstBare = topics.length === 0 ? '' : topics[0].replace(/: .+$/, '')
-    const minTopicNeed = topics.length === 0
-      ? 0
-      : Math.min(topicsTotal, estimateTokens(firstBare) + 1 + (topics.length > 1 ? estimateTokens(omittedTopics(topics.length - 1)) + 1 : 0))
-    const topicReserve = topics.length === 0
-      ? 0
-      : Math.min(topicsTotal, Math.min(Math.floor(budget * 0.5), Math.max(Math.floor(budget * 0.25), minTopicNeed)))
-    const entryBudget = Math.max(0, budget - topicReserve)
-    let { shown, left } = fitWindow(entries, entryBudget, estimateTokens)
-    if (left > 0) ({ shown, left } = fitWindow(entries, Math.max(0, entryBudget - estimateTokens(omitted(entries.length)) - 1), estimateTokens))
-    const lines = shown.map(promptEntry)
-    if (left > 0) lines.push(omitted(left))
-    if (entries.length === 0) lines.push('(nothing saved yet)')
-    let shownTopics = 0
-    for (let i = 0; i < topics.length; i += 1) {
-      const full = topics[i]
-      const bare = full.replace(/: .+$/, '')
-      const rest = topics.length - (i + 1)
-      const tail = rest > 0 ? [omittedTopics(rest)] : []
-      const picked = estimateTokens([...lines, full, ...tail].join('\n')) <= budget
-        ? full
-        : bare !== full && estimateTokens([...lines, bare, ...tail].join('\n')) <= budget
-          ? bare
-          : undefined
-      if (picked === undefined) break
-      lines.push(picked)
-      shownTopics += 1
-    }
-    const leftTopics = topics.length - shownTopics
-    if (leftTopics > 0) {
-      const note = omittedTopics(leftTopics)
-      if (estimateTokens([...lines, note].join('\n')) <= budget) lines.push(note)
-    }
-    return lines
-  }
-
-  const topicLine = (scope) => {
-    const dir = dirOf(scope)
-    return topicNames(scope).map((name) => {
-      const about = scope.kind === 'team' ? '' : topicAbout(parseMemory(readFileSync(join(dir, `${name}.md`), 'utf8')))
-      return `Topic [[${name}]]${about === '' ? '' : `: ${about}`}`
-    })
-  }
-
-  const sectionRead = (path) => {
-    try {
-      return { text: readFileSync(path, 'utf8') }
-    } catch (error) {
-      if (error?.code === 'ENOENT') return { text: '' }
-      rt.warn('omnimux-bots: unreadable memory file %s: %s', path, error)
-      return { text: '', failed: `(this memory could not be read: ${error?.code ?? error?.name ?? 'error'})` }
-    }
-  }
-  const sectionEntries = (read, topics, bot) => (read.failed === undefined ? shownEntries(parseMemory(read.text), topics, windowTokens(bot)) : [read.failed])
-  const sectionTopics = (scope) => {
-    try {
-      return { lines: topicLine(scope) }
-    } catch {
-      return { lines: [], failed: true }
-    }
-  }
-
-  function ownMemoryBody(bot) {
-    const own = ownScope(bot.id)
-    const main = sectionRead(join(dirOf(own), MAIN))
-    const team = sectionRead(join(dirOf(TEAM), MAIN))
-    const ownTopics = sectionTopics(own)
-    const teamTopics = sectionTopics(TEAM)
-    const lines = [
-      OWN_HEADING,
-      ...sectionEntries(main, ownTopics.lines, bot),
-      '',
-      '## Team memory, shared by every Bot (team/MEMORY.md)',
-      ...sectionEntries(team, teamTopics.lines, bot),
-    ]
-    return {
-      text: lines.join('\n'),
-      failed: main.failed !== undefined || team.failed !== undefined || ownTopics.failed === true || teamTopics.failed === true,
-    }
-  }
-
-  function memoryRulesSection(bot) {
-    return [
-      '# Your memory',
-      memoryRules(reviewOn),
-      teamRule(rt.isMain(bot.id), writesTeam(bot.id), rt.isPrivate(bot.id)),
-    ].join('\n')
-  }
-
-  function groupSection(roomId, bot) {
-    const group = groupScope(roomId)
-    const groupRead = sectionRead(join(dirOf(group), MAIN))
-    const groupTopics = sectionTopics(group)
-    return {
-      text: [GROUP_HEADING, groupNote(reviewOn), '', ...sectionEntries(groupRead, groupTopics.lines, bot)].join('\n'),
-      failed: groupRead.failed !== undefined || groupTopics.failed === true,
-    }
-  }
-
-  function pendingChange() {
-    try {
-      return { pending: readPending(root) !== undefined }
-    } catch (error) {
-      rt.warn('omnimux-bots: %s', error?.message ?? error)
-      return { failed: true }
-    }
-  }
-
-  /** @type {Map<string, string>} */
-  const frozen = new Map()
-  /** @type {Map<string, string>} */
-  const ownSnapshots = new Map()
-  const snapshotPath = sessionId => join(root, 'snapshots', `${safeId(sessionId)}.md`)
-  const seenPath = sessionId => join(root, 'snapshots', `${safeId(sessionId)}.seen`)
-  const seenTimes = new Map()
-  /** @type {Map<string, Set<string>>} */
-  const seenAtIds = new Map()
-  /** @type {Map<string, {time: string, ids: Set<string>}>} */
-  const groupSeen = new Map()
-
-  const seenOf = (sessionId) => {
-    if (seenTimes.has(sessionId)) return seenTimes.get(sessionId)
-    try {
-      const time = readFileSync(seenPath(sessionId), 'utf8').trim()
-      if (time !== '') seenTimes.set(sessionId, time)
-      return time || undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  const markSeen = (sessionId, time, ids) => {
-    const prev = seenTimes.get(sessionId)
-    seenTimes.set(sessionId, time)
-    if (ids !== undefined) seenAtIds.set(sessionId, new Set(ids))
-    else if (prev !== time) seenAtIds.delete(sessionId)
-    if (rt.readOnly() !== undefined) return
-    try {
-      writeFileAtomicSync(seenPath(sessionId), time)
-    } catch (error) {
-      rt.warn('omnimux-bots: memory place for %s not saved: %s', sessionId, error)
-    }
-  }
-
-  function cursorBeforeRead(keys, paths) {
-    for (const path of paths) {
-      try { readTail(path) } catch { /* non-throwing */ }
-    }
-    let latestTime
-    for (const row of recentRows) {
-      if (!keys.has(row.scope)) continue
-      if (latestTime === undefined || row.time > latestTime) latestTime = row.time
-    }
-    if (latestTime === undefined) return { time: new Date(Date.now() - 1).toISOString(), ids: new Set() }
-    const ids = new Set(recentRows.filter(row => keys.has(row.scope) && row.time === latestTime).map(row => row.id))
-    return { time: latestTime, ids }
-  }
-
-  function sectionFor(sessionId) {
-    if (sessionId === undefined) return ''
-    const bot = rt.botOf(rt.selfOf(sessionId))
-    if (bot === undefined) return ''
-    const marks = [memoryRules(reviewOn), teamRule(rt.isMain(bot.id), writesTeam(bot.id), rt.isPrivate(bot.id))]
-    const holds = text => marks.every(mark => text.includes(mark))
-    const kept = frozen.get(sessionId)
-    if (kept !== undefined && (kept.includes(OWN_HEADING) || kept.includes(GROUP_HEADING)) && holds(kept)) return kept
-    const path = snapshotPath(sessionId)
-    if (existsSync(path)) {
-      const snap = sectionRead(path)
-      if (snap.text !== '' && (snap.text.includes(OWN_HEADING) || snap.text.includes(GROUP_HEADING)) && holds(snap.text)) {
-        if (snap.failed === undefined) frozen.set(sessionId, snap.text)
-        return snap.text
+  function buildReadScopes(raw, botId, sessionRoomId) {
+    const roomId = (rt.roomOf(sessionRoomId)?.members ?? []).includes(botId) ? sessionRoomId : undefined
+    const { scope, error } = resolveNamedScope(raw, botId, roomId)
+    if (error) return { error }
+    if (scope === undefined) {
+      return {
+        scopes: roomId === undefined
+          ? [ownScope(botId), TEAM_SCOPE]
+          : [ownScope(botId), groupScope(roomId), TEAM_SCOPE],
       }
     }
-    return memoryRulesSection(bot)
+    if (scope.kind === 'bot' && scope.botId !== botId && rt.isPrivate(scope.botId)) {
+      return { error: 'That Bot is private. Ask the user to share what you need.' }
+    }
+    return { scopes: [scope] }
   }
 
-  function renewMemory(sessionId) {
-    if (sessionId === undefined) return
-    frozen.delete(sessionId)
-    ownSnapshots.delete(sessionId)
-    seenTimes.delete(sessionId)
-    seenAtIds.delete(sessionId)
-    groupSeen.delete(sessionId)
-    try { unlinkSync(snapshotPath(sessionId)) } catch { /* none saved */ }
-    try { unlinkSync(seenPath(sessionId)) } catch { /* none saved */ }
-  }
-
-  function pruneSnapshots() {
-    if (rt.readOnly() !== undefined || rt.hasLoaded?.() === false) return 0
-    const live = new Set()
-    const liveRaw = new Set()
-    const keep = (sid) => {
-      if (typeof sid === 'string' && sid !== '') {
-        live.add(safeId(sid))
-        liveRaw.add(sid)
-      }
+  async function buildEntryAnchorMeta(caller, scope) {
+    const base = {
+      source: scope.kind === 'group' ? 'group' : 'conversation',
+      by: caller.bot.id,
+      added: today(),
     }
-    for (const sid of rt.chatOwners?.keys?.() ?? []) keep(sid)
-    for (const sid of rt.groupOwners?.keys?.() ?? []) keep(sid)
-    for (const sid of rt.roomOwners?.keys?.() ?? []) keep(sid)
-    for (const sid of rt.taskOwners?.keys?.() ?? []) keep(sid)
-    for (const sid of rt.live?.keys?.() ?? []) keep(sid)
-    for (const entry of rt.state.retiredParts ?? []) keep(entry?.sessionId)
-    for (const bot of Object.values(rt.state.bots ?? {})) {
-      keep(bot.id)
-      keep(rt.chatOf(bot.id))
-      for (const task of bot.tasks ?? []) {
-        if (isActiveTask(task)) keep(task.sessionId)
-      }
+    if (scope.kind === 'group' && caller.roomId) {
+      const recent = await rt.groupLinesAfter?.(caller.roomId, 0).catch(() => [])
+      const lastSeq = recent?.at?.(-1)?.seq
+      if (Number.isInteger(lastSeq)) return { ...base, anchor: `group:${caller.roomId}#${lastSeq}` }
+      return base
     }
-    for (const room of Object.values(rt.state.rooms ?? {})) {
-      keep(rt.sessionOfRoom?.(room))
-      for (const sid of Object.values(room.sessions ?? {})) keep(sid)
-    }
-    for (const [oldSid, sw] of Object.entries(rt.state.switching ?? {})) {
-      keep(oldSid)
-      keep(sw?.next)
-    }
-    contextRuntime.prune(liveRaw)
-    rt.pruneLocalAgentSessions?.(liveRaw)
-    const dir = join(root, 'snapshots')
-    let entries
-    try {
-      entries = readdirSync(dir)
-    } catch {
-      entries = []
-    }
-    let removed = 0
-    for (const name of entries) {
-      if (!name.endsWith('.md') && !name.endsWith('.seen')) continue
-      const stem = name.endsWith('.md') ? name.slice(0, -3) : name.slice(0, -5)
-      if (live.has(stem)) continue
+    if (typeof rt.eventsBackwards === 'function') {
       try {
-        unlinkSync(join(dir, name))
-        removed += 1
-      } catch { /* already gone */ }
-    }
-    for (const map of [frozen, ownSnapshots, seenTimes, seenAtIds, groupSeen]) {
-      for (const sid of map.keys()) {
-        if (!live.has(safeId(sid))) map.delete(sid)
-      }
-    }
-    return removed
-  }
-
-  function freshMemoryView(sessionId) {
-    if (sessionId === undefined) return undefined
-    const bot = rt.botOf(rt.selfOf(sessionId))
-    if (bot === undefined) return undefined
-    const pending = pendingChange()
-    if (pending.pending === true || pending.failed === true) return undefined
-    const path = snapshotPath(sessionId)
-    const legacy = frozen.get(sessionId) ?? (existsSync(path) ? sectionRead(path).text : '')
-    const marks = [memoryRules(reviewOn), teamRule(rt.isMain(bot.id), writesTeam(bot.id), rt.isPrivate(bot.id))]
-    const hasLegacySystemEntries = legacy.includes(OWN_HEADING) && marks.every(mark => legacy.includes(mark))
-    const roomId = roomIdOf(sessionId)
-    const member = roomId !== undefined && (rt.roomOf(roomId)?.members ?? []).includes(bot.id) === true
-    const ownKeys = new Set([scopeKey(ownScope(bot.id)), scopeKey(TEAM)])
-    const cursor = cursorBeforeRead(ownKeys, botJournalPaths(bot.id))
-    const ownBody = ownMemoryBody(bot)
-    if (ownBody.failed) return undefined
-    let group
-    let groupCursor
-    if (member) {
-      groupCursor = cursorBeforeRead(new Set([scopeKey(groupScope(roomId))]), [journalPath])
-      const readGroup = groupSection(roomId, bot)
-      if (readGroup.failed) return undefined
-      group = readGroup.text
-    }
-    const ownFullLegacy = hasLegacySystemEntries ? `${memoryRulesSection(bot)}\n\n${ownBody.text}` : undefined
-    if (rt.readOnly() === undefined) {
-      try {
-        if (ownFullLegacy !== undefined) writeFileAtomicSync(path, ownFullLegacy)
-        markSeen(sessionId, cursor.time, cursor.ids)
-      } catch (error) {
-        rt.warn('omnimux-bots: memory snapshot for %s not saved: %s', bot.name, error)
-      }
-    }
-    if (groupCursor !== undefined) groupSeen.set(sessionId, groupCursor)
-    ownSnapshots.set(sessionId, ownBody.text)
-    if (ownFullLegacy !== undefined) frozen.set(sessionId, ownFullLegacy)
-    return {
-      previous: hasLegacySystemEntries ? legacy : undefined,
-      own: ownFullLegacy ?? ownBody.text,
-      ...(group === undefined ? {} : { group }),
-    }
-  }
-
-  if (typeof ctx?.systemPrompt?.section === 'function') {
-    const offSection = ctx.systemPrompt.section({
-      name: 'omnimux-bot-memory',
-      order: 10320,
-      interpolate: false,
-      text: context => sectionFor(context?.agent?.id),
-    })
-    if (typeof offSection === 'function') disposers.push(offSection)
-  }
-
-  const isOwnMemory = message => message?.source?.kind === OWN_MEMORY_SOURCE
-  const isGroupMemory = message => message?.source?.kind === GROUP_MEMORY_SOURCE
-  const isCommittedInEpoch = (message, epoch) => message?.source?.pending !== true
-    && message?.source?.failed !== true
-    && (epoch === 0 ? true : (message.source?.epoch ?? 0) >= epoch)
-
-  if (typeof ctx?.on === 'function') {
-    const offPreStep = ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
-      const decision = await next()
-      if (decision?.kind === 'reject' || signal?.aborted || !Array.isArray(decision?.messages)) return decision
-      await rt.load()
-      const roomId = roomIdOf(agent?.id)
-      const bot = rt.botOf(rt.selfOf(agent?.id))
-      if (bot === undefined) return decision
-      await noteWindow(bot, agent.id)
-      const member = roomId !== undefined && (rt.roomOf(roomId)?.members ?? []).includes(bot.id) === true
-      let derivedHistory
-      const historyOf = () => {
-        if (derivedHistory === undefined) {
-          try { derivedHistory = agent.session?.deriveMessages?.() ?? [] } catch { derivedHistory = [] }
-        }
-        return derivedHistory
-      }
-      const front = []
-      const ownSnap = ownSnapshot(agent, bot, decision, historyOf)
-      if (ownSnap !== undefined) front.push(ownSnap)
-      const snapshot = member ? groupSnapshot(agent, roomId, bot, decision, historyOf) : undefined
-      if (snapshot !== undefined) front.push(snapshot)
-      const ownUnavailable = ownSnap?.source?.pending === true || ownSnap?.source?.failed === true
-      const update = ownUnavailable
-        ? undefined
-        : memoryUpdate(agent, bot, member ? roomId : undefined, {
-            groupRefreshed: snapshot !== undefined,
-            historyOf,
-          })
-      if (update !== undefined) front.push(update)
-      const recalled = autoRecall(agent, bot, member ? roomId : undefined, decision, front, historyOf)
-      if (recalled !== undefined) front.push(recalled)
-      return front.length === 0 ? decision : { ...decision, messages: [...front, ...decision.messages] }
-    })
-    if (typeof offPreStep === 'function') disposers.push(offPreStep)
-  }
-
-  const isRecalled = message => message?.source?.kind === MEMORY_RECALL_SOURCE
-  const isRecallTrigger = (message) => {
-    if (message?.role !== 'user') return false
-    const kind = message.source?.kind
-    if (kind === 'user' || kind === 'schedule' || kind === REPLY_KIND) return true
-    if (kind !== 'bot' && kind !== 'omnimux-bots') return false
-    if (message.source?.handoff === true) return false
-    return message.source?.role !== 'kickoff' && message.source?.role !== 'task-handoff'
-  }
-  const GROUP_ROUND_START = /This round so far[^\n]*:\n/g
-  const GROUP_ROUND_EMPTY = /(?:^|\n\n)Nothing new in this round since your last message\.(?:\n\n|$)/
-  const GROUP_ROUND_END = /\n\n(?:Conversations the user referenced in this round:|Still at work on |Members answer this message |Called together with you:|Also in this round:|Reply with your message for the group|Reply for the group)/
-
-  function recallQueryOf(message, { group = false } = {}) {
-    let raw = textOf(message.content)
-    if (raw.trim() === '') return ''
-    if (message.source?.kind === REPLY_KIND) {
-      try {
-        const parsed = JSON.parse(raw)
-        if (parsed?.kind === 'answer_to_pending_handoff') return ''
-        const parts = []
-        for (const q of parsed?.questions ?? []) if (typeof q?.question === 'string') parts.push(q.question)
-        for (const a of parsed?.answers ?? []) {
-          if (Array.isArray(a?.selected)) parts.push(...a.selected)
-          if (typeof a?.custom === 'string') parts.push(a.custom)
-        }
-        if (parts.length > 0) raw = parts.join(' ')
-      } catch { /* plain text reply */ }
-    }
-    if (group) {
-      let last
-      for (const match of raw.matchAll(GROUP_ROUND_START)) last = match
-      if (last !== undefined) {
-        const tail = raw.slice(last.index + last[0].length)
-        const end = GROUP_ROUND_END.exec(tail)
-        raw = (end === null ? tail : tail.slice(0, end.index)).trim()
-      } else if (GROUP_ROUND_EMPTY.test(raw)) {
-        return ''
-      }
-    }
-    if (raw.length <= AUTO_RECALL_QUERY_MAX) return raw
-    const head = Math.ceil(AUTO_RECALL_QUERY_MAX * 0.6)
-    const tail = AUTO_RECALL_QUERY_MAX - head
-    return `${raw.slice(0, head)}\n${raw.slice(-tail)}`
-  }
-
-  const mainEntries = (scope) => {
-    const dir = dirOf(scope)
-    const main = parsedFile(dir, undefined, mainCache.get(dir))
-    if (main === undefined) mainCache.delete(dir)
-    else mainCache.set(dir, main)
-    return main?.entries ?? []
-  }
-
-  function omittedMainEntries(scope, bot, snapText) {
-    if (typeof snapText !== 'string' || !snapText.includes(OMITTED_ENTRIES_MARK)) return []
-    const tag = tagOf(scope, bot.id)
-    return mainEntries(scope)
-      .filter((entry) => {
-        const id = entryId(entry)
-        return !snapText.includes(`[${id}]`) && !snapText.includes(`[${id} `)
-      })
-      .map(entry => ({ ...entry, tag }))
-  }
-
-  function autoRecall(agent, bot, roomId, decision, front = [], historyOf) {
-    if (rt.state.prefs?.memoryAutoRecall === false) return undefined
-    const said = decision.messages.findLast(isRecallTrigger)
-    const query = said === undefined ? '' : recallQueryOf(said, { group: roomId !== undefined })
-    if (query.trim() === '') return undefined
-    const epoch = contextRuntime.epochOf(agent.id)
-    const history = historyOf !== undefined
-      ? historyOf()
-      : (() => { try { return agent.session?.deriveMessages?.() ?? [] } catch { return [] } })()
-    const shown = new Set(
-      history
-        .filter(message => isRecalled(message) && (epoch === 0 || (message.source?.epoch ?? 0) >= epoch))
-        .flatMap(message => message.source?.ids ?? []),
-    )
-    const own = ownScope(bot.id)
-    const scopes = [own, ...(roomId === undefined ? [] : [groupScope(roomId)]), TEAM]
-    let candidates
-    try {
-      candidates = scopes.flatMap(scope => recallEntries(scope).map(entry => ({ ...entry, tag: tagOf(scope, bot.id) })))
-      const ownMsg = [...history, ...front, ...decision.messages].findLast(message => isOwnMemory(message) && message.source?.pending !== true && message.source?.failed !== true)
-      const ownSnap = ownMsg !== undefined
-        ? textOf(ownMsg.content)
-        : ownSnapshots.get(agent.id) ?? frozen.get(agent.id) ?? (existsSync(snapshotPath(agent.id)) ? sectionRead(snapshotPath(agent.id)).text : '')
-      if (ownSnap.includes(OMITTED_ENTRIES_MARK)) {
-        const splitAt = ownSnap.indexOf('## Team memory')
-        const ownPart = splitAt === -1 ? ownSnap : ownSnap.slice(0, splitAt)
-        const teamPart = splitAt === -1 ? '' : ownSnap.slice(splitAt)
-        candidates.push(...omittedMainEntries(own, bot, ownPart), ...omittedMainEntries(TEAM, bot, teamPart))
-      }
-      if (roomId !== undefined) {
-        const groupMsg = [...history, ...front, ...decision.messages].findLast(isGroupMemory)
-        const groupSnap = groupMsg === undefined ? '' : textOf(groupMsg.content)
-        if (groupSnap.includes(OMITTED_ENTRIES_MARK)) candidates.push(...omittedMainEntries(groupScope(roomId), bot, groupSnap))
-      }
-    } catch (error) {
-      rt.warn('omnimux-bots: memory recall for %s not read: %s', bot.name, error?.message ?? error)
-      return undefined
-    }
-    const day = today()
-    const open = candidates.filter(entry => !isExpired(entry, day) && !shown.has(entryId(entry)))
-    const picked = []
-    let used = 0
-    for (const { entry } of pickRecalled(rankEntries(open, query), AUTO_RECALL_MAX, query)) {
-      const line = `- (${entry.tag} / ${entry.file.topic ?? MAIN}) ${promptEntry(entry).slice(2)}`
-      if (used + line.length > AUTO_RECALL_TEXT_MAX) break
-      used += line.length
-      picked.push({ line, id: entryId(entry) })
-    }
-    if (picked.length === 0) return undefined
-    const text = [RECALL_HEADING, RECALL_NOTE, '', ...picked.map(item => item.line)].join('\n')
-    return createUserMessage({
-      content: [{ type: 'text', text }],
-      source: { kind: MEMORY_RECALL_SOURCE, form: 'snapshot', epoch, ids: picked.map(item => item.id), sections: [{ name: MEMORY_RECALL_SOURCE, text }] },
-    })
-  }
-
-  function ownSnapshot(agent, bot, decision, historyOf) {
-    if (sectionFor(agent.id).includes(OWN_HEADING)) return undefined
-    const epoch = contextRuntime.epochOf(agent.id)
-    if (decision.messages.some(message => isOwnMemory(message) && isCommittedInEpoch(message, epoch))) return undefined
-    const history = historyOf !== undefined
-      ? historyOf()
-      : (() => { try { return agent.session?.deriveMessages?.() ?? [] } catch { return [] } })()
-    if (history.some(message => isOwnMemory(message) && isCommittedInEpoch(message, epoch))) return undefined
-    const pending = pendingChange()
-    if (pending.pending === true || pending.failed === true) {
-      if (pending.pending === true) void recover().catch(error => rt.warn('omnimux-bots: memory recovery failed: %s', error?.message ?? error))
-      const text = 'Memory is unavailable until its pending change has been recovered. Use omnimux_bot_recall after recovery.'
-      return createUserMessage({
-        content: [{ type: 'text', text }],
-        source: { kind: OWN_MEMORY_SOURCE, form: 'snapshot', epoch, pending: true, sections: [{ name: OWN_MEMORY_SOURCE, text }] },
-      })
-    }
-    const ownKeys = new Set([scopeKey(ownScope(bot.id)), scopeKey(TEAM)])
-    const cursor = cursorBeforeRead(ownKeys, botJournalPaths(bot.id))
-    const own = ownMemoryBody(bot)
-    if (!own.failed) {
-      ownSnapshots.set(agent.id, own.text)
-      markSeen(agent.id, cursor.time, cursor.ids)
-    }
-    return createUserMessage({
-      content: [{ type: 'text', text: own.text }],
-      source: {
-        kind: OWN_MEMORY_SOURCE,
-        form: 'snapshot',
-        epoch,
-        ...(own.failed ? { failed: true } : { watermark: { time: cursor.time, ids: [...cursor.ids] } }),
-        sections: [{ name: OWN_MEMORY_SOURCE, text: own.text }],
-      },
-    })
-  }
-
-  function groupSnapshot(agent, roomId, bot, decision, historyOf) {
-    const epoch = contextRuntime.epochOf(agent.id)
-    if (sectionFor(agent.id).includes(GROUP_HEADING) || decision.messages.some(message => isGroupMemory(message) && isCommittedInEpoch(message, epoch))) return undefined
-    const history = historyOf !== undefined
-      ? historyOf()
-      : (() => { try { return agent.session?.deriveMessages?.() ?? [] } catch { return [] } })()
-    if (history.some(message => isGroupMemory(message) && isCommittedInEpoch(message, epoch))) return undefined
-    const pending = pendingChange()
-    if (pending.pending === true || pending.failed === true) {
-      if (pending.pending === true) void recover().catch(error => rt.warn('omnimux-bots: memory recovery failed: %s', error?.message ?? error))
-      return undefined
-    }
-    const groupCursor = cursorBeforeRead(new Set([scopeKey(groupScope(roomId))]), [journalPath])
-    const group = groupSection(roomId, bot)
-    if (group.failed) return undefined
-    groupSeen.set(agent.id, groupCursor)
-    return createUserMessage({
-      content: [{ type: 'text', text: group.text }],
-      source: {
-        kind: GROUP_MEMORY_SOURCE,
-        form: 'snapshot',
-        epoch,
-        watermark: { time: groupCursor.time, ids: [...groupCursor.ids] },
-        sections: [{ name: GROUP_MEMORY_SOURCE, text: group.text }],
-      },
-    })
-  }
-
-  const rowAfter = (row, cursor) => row.time > cursor.time || (cursor.ids !== undefined && row.time === cursor.time && !cursor.ids.has(row.id))
-  const advanceCursor = (cursor, rows) => {
-    let time = cursor.time
-    let ids = cursor.ids === undefined ? undefined : new Set(cursor.ids)
-    for (const row of rows) {
-      if (row.time > time) {
-        time = row.time
-        ids = new Set([row.id])
-      } else if (row.time === time && ids !== undefined) {
-        ids.add(row.id)
-      }
-    }
-    return { time, ids }
-  }
-  const allRowsFrom = (paths) => {
-    const byId = new Map()
-    for (const path of paths) {
-      for (const row of journalRows(path)) {
-        if (typeof row?.id === 'string' && typeof row.time === 'string') byId.set(row.id, row)
-      }
-    }
-    return [...byId.values()].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
-  }
-
-  function memoryUpdate(agent, bot, roomId, { groupRefreshed = false, historyOf } = {}) {
-    const sessionId = agent.id
-    const own = ownScope(bot.id)
-    const keys = new Set([scopeKey(own), scopeKey(TEAM), ...(roomId === undefined ? [] : [scopeKey(groupScope(roomId))])])
-    const paths = botJournalPaths(bot.id)
-    let seen = seenOf(sessionId)
-    let seenIds = seenAtIds.get(sessionId)
-    if (seen === undefined || seenIds === undefined) {
-      const history = historyOf !== undefined
-        ? historyOf()
-        : (() => { try { return agent.session?.deriveMessages?.() ?? [] } catch { return [] } })()
-      const latestOwn = history.findLast(message =>
-        (isOwnMemory(message) && typeof message?.source?.watermark?.time === 'string')
-        || (message?.source?.kind === MEMORY_UPDATE_SOURCE && typeof message?.source?.ownWatermark?.time === 'string'))
-      const ownWm = latestOwn?.source?.kind === MEMORY_UPDATE_SOURCE ? latestOwn.source.ownWatermark : latestOwn?.source?.watermark
-      if (typeof ownWm?.time === 'string') {
-        if (seen === undefined) {
-          seen = ownWm.time
-          seenTimes.set(sessionId, seen)
-        }
-        if (seenIds === undefined && ownWm.time === seen && Array.isArray(ownWm.ids)) {
-          seenIds = new Set(ownWm.ids)
-          seenAtIds.set(sessionId, seenIds)
-        }
-      }
-    }
-    if (seen === undefined) {
-      const initial = cursorBeforeRead(keys, paths)
-      markSeen(sessionId, initial.time, initial.ids)
-      return undefined
-    }
-    try {
-      for (const path of paths) readTail(path)
-    } catch (error) {
-      rt.warn('omnimux-bots: memory update for %s not read: %s', bot.name, error?.message ?? error)
-      return undefined
-    }
-    const baseCursor = { time: seen, ids: seenIds }
-    let gCursor
-    if (roomId !== undefined) {
-      gCursor = groupSeen.get(sessionId)
-      if (gCursor === undefined) {
-        const history = historyOf !== undefined
-          ? historyOf()
-          : (() => { try { return agent.session?.deriveMessages?.() ?? [] } catch { return [] } })()
-        const latest = history.findLast(message =>
-          (isGroupMemory(message) && typeof message?.source?.watermark?.time === 'string')
-          || (message?.source?.kind === MEMORY_UPDATE_SOURCE && typeof message?.source?.groupWatermark?.time === 'string'))
-        const wm = latest?.source?.kind === MEMORY_UPDATE_SOURCE ? latest.source.groupWatermark : latest?.source?.watermark
-        if (typeof wm?.time === 'string') {
-          gCursor = { time: wm.time, ids: new Set(Array.isArray(wm.ids) ? wm.ids : []) }
-          groupSeen.set(sessionId, gCursor)
-        }
-      }
-    }
-    const earliestNeeded = gCursor !== undefined && gCursor.time < baseCursor.time ? gCursor.time : baseCursor.time
-    const rows = needsFullScan(paths, earliestNeeded) ? allRowsFrom(paths) : recentRows
-    const matched = rows.filter((row) => {
-      if (!keys.has(row.scope) || row.session === sessionId) return false
-      if (row.scope.startsWith('group:')) {
-        if (groupRefreshed) return gCursor !== undefined && rowAfter(row, gCursor)
-        return rowAfter(row, gCursor ?? baseCursor)
-      }
-      return rowAfter(row, baseCursor)
-    })
-    const changes = matched.flatMap(updateChanges)
-    if (changes.length === 0) return undefined
-    const ownTeamMatched = matched.filter(row => !row.scope.startsWith('group:'))
-    const groupMatched = matched.filter(row => row.scope.startsWith('group:'))
-    const nextGroup = groupMatched.length > 0 && gCursor !== undefined ? advanceCursor(gCursor, groupMatched) : undefined
-    const nextBase = advanceCursor(baseCursor, gCursor !== undefined ? ownTeamMatched : matched)
-    const text = updateText(changes, bot)
-    const message = createUserMessage({
-      content: [{ type: 'text', text }],
-      source: {
-        kind: MEMORY_UPDATE_SOURCE,
-        form: 'snapshot',
-        ownWatermark: { time: nextBase.time, ...(nextBase.ids === undefined ? {} : { ids: [...nextBase.ids] }) },
-        ...(nextGroup === undefined ? {} : { groupWatermark: { time: nextGroup.time, ...(nextGroup.ids === undefined ? {} : { ids: [...nextGroup.ids] }) } }),
-        sections: [{ name: MEMORY_UPDATE_SOURCE, text }],
-      },
-    })
-    if (nextGroup !== undefined) groupSeen.set(sessionId, nextGroup)
-    markSeen(sessionId, nextBase.time, nextBase.ids)
-    return message
-  }
-
-  const rowEntry = line => splitMeta(String(line ?? '').replace(/^\s*[-*]\s+/, ''))
-  function updateChanges(row) {
-    const changes = row.mainChanges ?? (row.file === MAIN && ['add', 'remove', 'replace'].includes(row.op) ? [row] : [])
-    return changes.flatMap((change) => {
-      const before = rowEntry(change.before)
-      const after = rowEntry(change.after)
-      const day = today()
-      const old = isExpired(before, day) ? '' : before.text
-      const next = isExpired(after, day) ? '' : after.text
-      if (old === next) return []
-      const op = old === '' ? 'add' : next === '' ? 'remove' : 'replace'
-      return [{ ...row, op, before: old, after: next }]
-    })
-  }
-
-  function updateText(rows, bot) {
-    const where = row => (row.scope === 'team' ? 'team memory' : row.scope.startsWith('group:') ? 'group memory' : 'your memory')
-    const who = row => (row.actor === 'user' ? 'the user' : row.actor === bot.id ? (row.auto ? 'the memory review' : 'you, elsewhere') : row.actorName)
-    const lines = rows.map((row) => {
-      if (row.op === 'add') return `- Added to ${where(row)} by ${who(row)}: ${row.after}`
-      if (row.op === 'remove') return `- Removed from ${where(row)} by ${who(row)}: ${row.before}`
-      return `- Changed in ${where(row)} by ${who(row)}: "${row.before}" is now "${row.after}"`
-    })
-    const kept = []
-    let used = 0
-    for (const line of lines.slice(-UPDATE_ROWS_MAX).reverse()) {
-      if (used + line.length > UPDATE_TEXT_MAX) break
-      used += line.length
-      kept.unshift(line)
-    }
-    const left = lines.length - kept.length
-    return [UPDATE_HEADING, UPDATE_NOTE, '', ...(left > 0 ? [`(${left} earlier changes are not listed; omnimux_bot_recall finds what is saved.)`] : []), ...kept].join('\n')
-  }
-
-  const callerOf = (exec) => {
-    const agent = exec?.agent
-    const sessionId = agent?.id
-    if (!sessionId) return undefined
-    const bot = rt.botOf(rt.selfOf(sessionId))
-    if (bot === undefined) return undefined
-    if (rt.isBlockedSession?.(sessionId) === true) return undefined
-    const liveAgent = ctx?.agents?.get?.(sessionId)
-    if (liveAgent && agent && liveAgent !== agent) return undefined
-    return { bot, sessionId, roomId: roomIdOf(sessionId) }
-  }
-
-  function taskOwnerOf(sessionId) {
-    const active = rt.taskOwners?.get(sessionId)
-    if (active !== undefined) return active
-    const past = rt.pastOwners?.get(sessionId)
-    const bot = past?.botId === undefined ? undefined : rt.botOf(past.botId)
-    for (const task of bot?.tasks ?? []) {
-      if (task?.sessionId === sessionId || task?.segments?.some(segment => segment?.sessionId === sessionId)) {
-        return {
-          botId: bot.id,
-          taskId: task.id,
-          ...(typeof task.roomId === 'string' && task.roomId !== '' ? { roomId: task.roomId } : {}),
-        }
-      }
-    }
-    return undefined
-  }
-
-  async function sourceOf(sessionId) {
-    const taskOwner = taskOwnerOf(sessionId)
-    const owner = rt.groupOwners.get(sessionId) ?? (taskOwner?.roomId !== undefined ? taskOwner : undefined)
-    if (owner !== undefined) {
-      const room = rt.roomOf(owner.roomId)
-      return room === undefined ? 'group ?' : `group "${room.name}" #${room.seq}`
-    }
-    const parts = rt.partsOfThread(rt.selfOf(sessionId), sessionId)
-    const at = parts.findIndex(part => part.sessionId === sessionId)
-    const number = at === -1 ? Math.max(parts.length, 1) : at + 1
-    let seq
-    try {
-      for await (const event of rt.eventsBackwards(sessionId, AbortSignal.timeout(SOURCE_READ_MS), 1)) {
-        const entry = rt.historyEntry(event, false)
-        if (entry !== undefined && !entry.answer && entry.text !== '') {
-          seq = event.seq
+        for await (const ev of rt.eventsBackwards(caller.sessionId, undefined, 1, {})) {
+          if (Number.isInteger(ev?.seq)) {
+            return { ...base, anchor: `${caller.sessionId}#${ev.seq}` }
+          }
           break
         }
-      }
-    } catch { /* fallback to clock */ }
-    if (taskOwner !== undefined) {
-      return seq === undefined ? `task ${taskOwner.taskId} ${rt.clock(Date.now())}` : `task ${taskOwner.taskId} #${seq}`
+      } catch {}
     }
-    return seq === undefined ? `part ${number} ${rt.clock(Date.now())}` : `part ${number} #${seq}`
+    return base
   }
 
-  const metaFor = async (caller, scope) => ({
-    source: await sourceOf(caller.sessionId),
-    ...(scope.kind !== 'bot' || scope.botId !== caller.bot.id ? { by: caller.bot.name } : {}),
-    added: today(),
-  })
-
-  function writeContext(args, exec) {
-    const caller = callerOf(exec)
-    if (caller === undefined) return { error: 'Only Bots on the team keep a memory.' }
-    const { scope = caller.roomId === undefined ? ownScope(caller.bot.id) : groupScope(caller.roomId), error } = namedScope(args.scope, caller.bot.id, caller.roomId)
-    if (error) return { error }
-    const denied = writeDenied(scope, caller.bot.id)
-    if (denied) return { error: denied }
-    const actor = { id: caller.bot.id, name: caller.bot.name, session: caller.sessionId }
-    return { caller, scope, actor, label: labelOf(scope, caller.bot.id) }
+  function normalizeWriteFailure(err) {
+    if (err instanceof MemoryWriteError) return err
+    const code = ROUTED_TOOL_CODES.has(err?.code) ? err.code : FAILED
+    return new MemoryWriteError(err?.message ?? String(err), code)
   }
 
-  const topicArg = (raw) => {
-    if (raw === undefined || raw === null || String(raw).trim() === '') return {}
-    const topic = cleanTopic(raw)
-    return topic === undefined ? { error: `"${String(raw).slice(0, 60)}" cannot be a topic name: use a short word or two, such as "travel" or "project-x".` } : { topic }
+  function extractProviderFailure(result) {
+    if (!result || typeof result !== 'object') return undefined
+    if (typeof result.error === 'string' && result.error.trim() !== '') return result.error.trim()
+    if (result.error?.message) return String(result.error.message)
+    if (result.stopReason === 'error' || result.status === 'error' || result.ok === false) {
+      return String(result.message ?? result.errorMessage ?? 'Auxiliary completion failed.')
+    }
+    return undefined
   }
 
-  const refused = message => new MemoryWriteError(message, REFUSED)
-  const writeFailure = failure => (
-    failure instanceof MemoryWriteError
-      ? failure
-      : new MemoryWriteError(failure?.message ?? String(failure), ROUTED.has(failure?.code) ? failure.code : FAILED)
-  )
+  async function completeWithModel(model, systemPrompt, prompt, tag) {
+    const bridge = rt.llmBridge?.()
+    if (!bridge || typeof bridge.completeAuxiliary !== 'function') {
+      throw createCodedError('Auxiliary LLM bridge is unavailable.', 'unavailable')
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new Error('Auxiliary completion timed out.')), AUX_CALL_TIMEOUT_MS)
+    timer.unref?.()
+    try {
+      const res = await bridge.completeAuxiliary({
+        model,
+        systemPrompt,
+        prompt,
+        sessionId: tag?.sessionId,
+        kind: tag?.kind ?? 'memory',
+        cacheKey: tag?.cacheKey,
+        signal: controller.signal,
+      })
+      const failure = extractProviderFailure(res)
+      if (failure) throw createCodedError(failure, 'unavailable')
+      const text = typeof res === 'string' ? res : String(res?.text ?? res?.content ?? '')
+      if (text.trim() === '') {
+        throw createCodedError('Auxiliary completion returned empty output.', 'unavailable')
+      }
+      const contextWindow = Number(res?.contextWindow ?? res?.model?.contextWindow ?? 0)
+      if (Number.isFinite(contextWindow) && contextWindow > 0 && tag?.botId) {
+        modelWindowCache.set(String(model), contextWindow)
+        noteWindow(tag.botId, contextWindow)
+      }
+      return text
+    } catch (err) {
+      if (err?.code === 'unavailable') throw err
+      throw createCodedError(err?.message ?? String(err), 'unavailable')
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async function botShot(bot, systemPrompt, prompt, tag = {}) {
+    if (!bot) throw createCodedError('No Bot is available for auxiliary completion.', 'unavailable')
+    const model = await resolveModelForBot(bot)
+    if (!model) {
+      throw createCodedError(`No model is configured for Bot ${bot.name ?? bot.id}.`, 'unavailable')
+    }
+    return completeWithModel(model, systemPrompt, prompt, { ...tag, botId: bot.id })
+  }
+
+  async function estimatePanelCharBudget(keeper) {
+    if (!keeper) return PANEL_MIN_BUDGET
+    const model = await resolveModelForBot(keeper).catch(() => undefined)
+    const cached = model ? modelWindowCache.get(String(model)) : undefined
+    const tokens = cached && cached > 0
+      ? Math.floor(cached * 0.2)
+      : windowTokenCap(keeper.id) * 10
+    return Math.max(PANEL_MIN_BUDGET, Math.min(PANEL_BUDGET_CAP, tokens * 3))
+  }
 
   const rememberTool = defineTool({
     name: 'omnimux_bot_remember',
@@ -2134,35 +564,46 @@ export function install(rt) {
     },
     async execute(args, exec) {
       await rt.load()
-      const context = writeContext(args, exec)
-      if (context.error) throw refused(context.error)
+      const context = buildWriteContext(args, exec)
+      if (context.error) {
+        throw new MemoryWriteError(context.error, context.denied ? 'memory/denied' : REFUSED)
+      }
       const text = cleanEntry(args.text)
-      if (text === '') throw new MemoryWriteError(EMPTY_ENTRY, EMPTY)
+      if (text === '') throw new MemoryWriteError(EMPTY_ENTRY_MSG, EMPTY)
       const problem = entryProblem(text)
-      if (problem) throw refused(problem)
-      const { topic, error } = topicArg(args.topic)
-      if (error) throw refused(error)
+      if (problem) throw new MemoryWriteError(problem, REFUSED)
+      const { topic, error } = parseTopicInput(args.topic)
+      if (error) throw new MemoryWriteError(error, REFUSED)
       const replace = String(args.replace ?? '').trim()
       try {
         const clearUntil = args.until === '' || args.until === null
         const until = cleanDay(args.until)
         const meta = {
-          ...await metaFor(context.caller, context.scope),
+          ...(await buildEntryAnchorMeta(context.caller, context.scope)),
           ...(clearUntil ? { until: undefined } : until === undefined ? {} : { until }),
           ...(args.pin === true ? { pinned: 'user' } : {}),
         }
-        const shared = context.scope.kind === 'team' && args.always !== true && topic === undefined
+        const targetTopic = context.scope.kind === 'team' && args.always !== true && topic === undefined
           ? TEAM_SHARED
           : args.always === true && context.scope.kind === 'team'
             ? undefined
             : topic
-        const result = replace === ''
-          ? await addEntry({ ...context, topic: shared, text, meta })
-          : await replaceEntry({ ...context, topic, match: replace, text, meta, topicOnly: context.scope.kind === 'team' && args.always !== true })
-        const shows = context.scope.kind === 'group' ? 'The other members see it at their next step in this group' : 'Your other conversations see it at their next step'
-        return result.changed ? `${result.message} ${shows}; omnimux_bot_recall finds it now.` : result.message
-      } catch (failure) {
-        throw writeFailure(failure)
+        const res = replace === ''
+          ? await addEntry({ ...context, topic: targetTopic, text, meta })
+          : await replaceEntry({
+              ...context,
+              topic,
+              match: replace,
+              text,
+              meta,
+              topicOnly: context.scope.kind === 'team' && args.always !== true,
+            })
+        const visibility = context.scope.kind === 'group'
+          ? 'The other members see it at their next step in this group'
+          : 'Your other conversations see it at their next step'
+        return res.changed ? `${res.message} ${visibility}; omnimux_bot_recall finds it now.` : res.message
+      } catch (err) {
+        throw normalizeWriteFailure(err)
       }
     },
   })
@@ -2182,29 +623,66 @@ export function install(rt) {
     },
     async execute(args, exec) {
       await rt.load()
-      const context = writeContext(args, exec)
-      if (context.error) throw refused(context.error)
-      const { topic, error } = topicArg(args.topic)
-      if (error) throw refused(error)
+      const context = buildWriteContext(args, exec)
+      if (context.error) {
+        throw new MemoryWriteError(context.error, context.denied ? 'memory/denied' : REFUSED)
+      }
+      const { topic, error } = parseTopicInput(args.topic)
+      if (error) throw new MemoryWriteError(error, REFUSED)
       try {
-        return (await removeEntry({ ...context, topic, match: args.entry, topicOnly: context.scope.kind === 'team' && args.always !== true })).message
-      } catch (failure) {
-        throw writeFailure(failure)
+        const res = await removeEntry({
+          ...context,
+          topic,
+          match: args.entry,
+          topicOnly: context.scope.kind === 'team' && args.always !== true,
+        })
+        return res.message
+      } catch (err) {
+        throw normalizeWriteFailure(err)
       }
     },
   })
 
-  function readScopes(raw, botId, sessionRoomId) {
-    const roomId = (rt.roomOf(sessionRoomId)?.members ?? []).includes(botId) ? sessionRoomId : undefined
-    const { scope, error } = namedScope(raw, botId, roomId)
-    if (error) return { error }
-    if (scope === undefined) return { scopes: roomId === undefined ? [ownScope(botId), TEAM] : [ownScope(botId), groupScope(roomId), TEAM] }
-    if (scope.kind === 'bot' && scope.botId !== botId) {
-      if (rt.isPrivate(scope.botId)) return { error: 'That Bot is private. Ask the user to share what you need.' }
-    }
-    return { scopes: [scope] }
+  function renderSizeSummary(file, scope) {
+    return `${bodySize(file)} / ${file.topic === undefined ? mainLimit(scope) : MEMORY_LIMITS.topic} chars`
   }
-  const tagOf = (scope, botId) => (scope.kind === 'team' ? 'team' : scope.kind === 'group' ? 'group' : scope.botId === botId ? 'yours' : rt.botOf(scope.botId)?.name ?? '?')
+
+  function rankRecallHits(loadedScopes, rawQuery, day) {
+    const queryWords = [...tokenizeQueryWords(rawQuery)].slice(0, QUERY_TERM_CAP)
+    const expandedGroups = queryWords.map((word) => {
+      if (!/[\u4e00-\u9fff]/.test(word)) return { word, terms: [word] }
+      const tokens = new Set(word.match(/[a-z0-9]+/g) ?? [])
+      for (const cjkRun of word.match(/[\u4e00-\u9fff]{2,}/g) ?? []) {
+        for (let pos = 0; pos + 1 < cjkRun.length; pos += 1) tokens.add(cjkRun.slice(pos, pos + 2))
+      }
+      return { word, terms: [...new Set([word, ...tokens])] }
+    })
+
+    const flatList = loadedScopes.flatMap(({ tag, entries }) => entries.map(e => ({ entry: e, tag })))
+    const bm25Map = new Map(rankEntries(flatList.map(item => item.entry), rawQuery).map(h => [h.entry, h.score]))
+    const candidates = []
+    for (const { entry, tag } of flatList) {
+      const searchable = squash(`${entry.text} ${entry.file.topic ?? ''}`)
+      const exactWords = expandedGroups.filter(g => searchable.includes(g.word)).length
+      const matchedGroups = expandedGroups.filter(g => g.terms.some(t => searchable.includes(t))).length
+      const termCount = expandedGroups.reduce((sum, g) => sum + g.terms.filter(t => searchable.includes(t)).length, 0)
+      const bm25 = bm25Map.get(entry) ?? 0
+      if (termCount > 0 || bm25 > 0) {
+        candidates.push({ entry, tag, exactWords, matchedGroups, termCount, bm25, expired: isExpired(entry, day) })
+      }
+    }
+
+    const full = candidates.filter(c => c.exactWords === expandedGroups.length)
+    const pool = full.length > 0 ? full : candidates
+    pool.sort((a, b) => (
+      Number(a.expired) - Number(b.expired)
+      || b.exactWords - a.exactWords
+      || b.matchedGroups - a.matchedGroups
+      || b.bm25 - a.bm25
+      || b.termCount - a.termCount
+    ))
+    return { exactAll: full.length > 0, hits: pool.slice(0, RECALL_RESULT_CAP) }
+  }
 
   const recallTool = defineTool({
     name: 'omnimux_bot_recall',
@@ -2220,302 +698,98 @@ export function install(rt) {
     },
     async execute(args, exec) {
       await rt.load()
-      const caller = callerOf(exec)
-      if (caller === undefined) return 'Only Bots on the team keep a memory.'
-      const self = caller.bot.id
-      const { scopes, error } = readScopes(args.scope, self, caller.roomId)
-      if (error) return error
-      const wantsTopic = args.topic !== undefined && String(args.topic).trim() !== ''
-      const query = String(args.query ?? '').trim().slice(0, 120)
-      const searching = !wantsTopic && query !== ''
-      let loaded
+      const caller = resolveCaller(exec)
+      if (!caller) return 'Only Bots on the team keep a memory.'
+      const selfId = caller.bot.id
+      const scoped = buildReadScopes(args.scope, selfId, caller.roomId)
+      if (scoped.error) return scoped.error
+
+      const topicArgRaw = args.topic !== undefined ? String(args.topic).trim() : ''
+      const queryStr = String(args.query ?? '').trim().slice(0, 120)
+      const isTopicLookup = topicArgRaw !== ''
+      const isSearchQuery = !isTopicLookup && queryStr !== ''
+
+      let scopeData
       try {
-        loaded = await settled(() => scopes.map(scope => ({
-          scope,
-          tag: tagOf(scope, self),
-          label: labelOf(scope, self),
-          ...(searching ? { entries: searchEntries(scope) } : { files: loadScope(scope) }),
+        scopeData = await settled(() => scoped.scopes.map(s => ({
+          scope: s,
+          tag: tagOfScope(s, selfId),
+          label: scopeDisplayLabel(s, selfId),
+          ...(isSearchQuery ? { entries: searchEntries(s) } : { files: loadScope(s) }),
         })))
-      } catch (failure) {
-        return failure.message
+      } catch (err) {
+        return err.message
       }
-      if (wantsTopic) {
-        const topic = cleanTopic(args.topic)
-        const matches = topic === undefined
+
+      if (isTopicLookup) {
+        const cleanedTopic = cleanTopic(args.topic)
+        const topicMatches = cleanedTopic === undefined
           ? []
-          : loaded
-            .map(item => ({ ...item, file: item.files.find(entry => entry.topic === topic) }))
-            .filter(item => item.file !== undefined)
-        if (matches.length > 0) {
-          const explicitScope = args.scope !== undefined && String(args.scope).trim() !== ''
-          const ordered = !explicitScope && caller.roomId !== undefined
-            ? [...matches.filter(item => item.scope.kind === 'group'), ...matches.filter(item => item.scope.kind !== 'group')]
-            : matches
-          const [primary, ...others] = ordered
-          const scopeArg = item => (item.scope.kind === 'bot' ? (item.scope.botId === self ? 'own' : item.tag) : item.scope.kind)
-          const also = others.length > 0
-            ? `\n\n(Also found topic [[${topic}]] in ${others.map(item => `${item.label} (scope "${scopeArg(item)}")`).join(', ')}.)`
+          : scopeData.flatMap((row) => {
+              const matchedFile = row.files.find(f => f.topic === cleanedTopic)
+              return matchedFile ? [{ ...row, file: matchedFile }] : []
+            })
+        if (topicMatches.length > 0) {
+          const explicit = args.scope !== undefined && String(args.scope).trim() !== ''
+          const rankedMatches = !explicit && caller.roomId !== undefined
+            ? [...topicMatches.filter(m => m.scope.kind === 'group'), ...topicMatches.filter(m => m.scope.kind !== 'group')]
+            : topicMatches
+          const [head, ...tail] = rankedMatches
+          const scopeBadge = item => (item.scope.kind === 'bot' ? (item.scope.botId === selfId ? 'own' : item.tag) : item.scope.kind)
+          const alsoNote = tail.length > 0
+            ? `\n\n(Also found topic [[${cleanedTopic}]] in ${tail.map(t => `${t.label} (scope "${scopeBadge(t)}")`).join(', ')}.)`
             : ''
-          return `Topic [[${topic}]] in ${primary.label} (${sizeNote(primary.file, primary.scope)}):\n${primary.file.content.trim() || '(empty)'}${also}`
+          return `Topic [[${cleanedTopic}]] in ${head.label} (${renderSizeSummary(head.file, head.scope)}):\n${head.file.content.trim() || '(empty)'}${alsoNote}`
         }
-        const known = loaded.flatMap(({ tag, files }) => files.filter(file => file.topic).map(file => `[[${file.topic}]] (${tag})`))
-        return `No topic [[${String(args.topic).slice(0, 60)}]] there. Topics: ${known.join(', ') || 'none yet'}.`
+        const topicIndex = scopeData.flatMap(({ tag, files }) => files.filter(f => f.topic).map(f => `[[${f.topic}]] (${tag})`))
+        return `No topic [[${topicArgRaw.slice(0, 60)}]] there. Topics: ${topicIndex.join(', ') || 'none yet'}.`
       }
+
       const day = today()
-      const where = (tag, file) => `${tag} / ${file.topic === undefined ? MAIN : `[[${file.topic}]]`}`
-      const formatRecallLine = (tag, file, entry) => `[${where(tag, file)}] ${formatEntry(entry.text, entry.meta).slice(2)}${isExpired(entry, day) ? ' [expired]' : ''}`
-      if (!searching) {
-        return loaded.map(({ scope, tag, label, files }) => {
-          const [main, ...topics] = files
+      if (!isSearchQuery) {
+        return scopeData.map(({ scope, tag, label, files }) => {
+          const [mainFile, ...topicFiles] = files
+          const heading = `${label[0].toUpperCase()}${label.slice(1)}`
+          const topicsSummary = topicFiles.length > 0
+            ? `; topics ${topicFiles.map(f => `[[${f.topic}]] (${f.entries.length})`).join(', ')}`
+            : '; no topics'
           return [
-            `${capital(label)}: ${MAIN} has ${main.entries.length} entries (${sizeNote(main, scope)})${topics.length > 0 ? `; topics ${topics.map(file => `[[${file.topic}]] (${file.entries.length})`).join(', ')}` : '; no topics'}.`,
-            ...main.entries.map(entry => formatRecallLine(tag, main, entry)),
+            `${heading}: ${MAIN} has ${mainFile.entries.length} entries (${renderSizeSummary(mainFile, scope)})${topicsSummary}.`,
+            ...mainFile.entries.map(e => formatScopedLine(tag, mainFile, e, day)),
           ].join('\n')
         }).join('\n\n')
       }
-      const words = [...new Set(squash(query).split(' ').filter(Boolean))].slice(0, QUERY_TERMS_MAX)
-      const groups = words.map((word) => {
-        if (!/[\u4e00-\u9fff]/.test(word)) return { word, terms: [word] }
-        const parts = new Set(word.match(/[a-z0-9]+/g) ?? [])
-        for (const run of word.match(/[\u4e00-\u9fff]{2,}/g) ?? []) for (let at = 0; at + 1 < run.length; at += 1) parts.add(run.slice(at, at + 2))
-        return { word, terms: [...new Set([word, ...parts])] }
-      })
-      const allLoaded = loaded.flatMap(({ tag, entries }) => entries.map(entry => ({ entry, tag })))
-      const scores = new Map(rankEntries(allLoaded.map(item => item.entry), query).map(hit => [hit.entry, hit.score]))
-      const scored = allLoaded.map(({ entry, tag }) => {
-        const hay = squash(`${entry.text} ${entry.file.topic ?? ''}`)
-        const exactWords = groups.filter(group => hay.includes(group.word)).length
-        const matchedGroups = groups.filter(group => group.terms.some(term => hay.includes(term))).length
-        const termCount = groups.reduce((sum, group) => sum + group.terms.filter(term => hay.includes(term)).length, 0)
-        const bm25 = scores.get(entry) ?? 0
-        return { entry, tag, exactWords, matchedGroups, termCount, bm25, expired: isExpired(entry, day) }
-      }).filter(hit => hit.termCount > 0 || hit.bm25 > 0)
-      const every = scored.filter(hit => hit.exactWords === groups.length)
-      const hits = (every.length > 0 ? every : scored)
-        .sort((a, b) => Number(a.expired) - Number(b.expired) || b.exactWords - a.exactWords || b.matchedGroups - a.matchedGroups || b.bm25 - a.bm25 || b.termCount - a.termCount)
-        .slice(0, RECALL_MAX)
-      const names = loaded.map(item => item.label)
-      const labels = names.length > 2 ? `${names.slice(0, -1).join(', ')}, and ${names.at(-1)}` : names.join(' and ')
-      if (hits.length === 0) return `Nothing in ${labels} mentions "${query}". omnimux_bot_read_own_chat searches what was said.`
+
+      const { exactAll, hits } = rankRecallHits(scopeData, queryStr, day)
+      const labelList = scopeData.map(item => item.label)
+      const joinedLabels = labelList.length > 2
+        ? `${labelList.slice(0, -1).join(', ')}, and ${labelList.at(-1)}`
+        : labelList.join(' and ')
+      if (hits.length === 0) {
+        return `Nothing in ${joinedLabels} mentions "${queryStr}". omnimux_bot_read_own_chat searches what was said.`
+      }
       return [
-        every.length > 0 ? `Entries with "${query}" in ${labels}:` : `No entry has all of "${query}"; entries with the most of these words:`,
-        ...hits.map(({ entry, tag }) => formatRecallLine(tag, entry.file, entry)),
+        exactAll
+          ? `Entries with "${queryStr}" in ${joinedLabels}:`
+          : `No entry has all of "${queryStr}"; entries with the most of these words:`,
+        ...hits.map(({ entry, tag }) => formatScopedLine(tag, entry.file, entry, day)),
       ].join('\n')
     },
   })
 
   const definitions = [rememberTool, forgetTool, recallTool]
-  const whenMemory = ({ agent }) => Boolean(callerOf({ agent }))
+  const whenMemory = ({ agent }) => Boolean(resolveCaller({ agent }))
   if (typeof ctx?.tools?.register === 'function') {
     for (const def of definitions) {
       const release = ctx.tools.register(def, { when: whenMemory })
       if (typeof release === 'function') disposers.push(release)
     }
   }
-  if (Array.isArray(rt.teamTools)) rt.teamTools.push(...definitions)
 
-  const USER = { id: 'user', name: 'user' }
-  const languageNow = () => rt.uiLanguage?.() ?? 'the language most entries are written in'
-  const panelEntries = (files, scope) => allEntries(files).map(entry => ({
-    scope,
-    topic: entry.file.topic ?? null,
-    text: entry.text,
-    id: entryId(entry),
-    added: entry.meta.added ?? null,
-    by: entry.meta.by ?? null,
-    source: entry.meta.source ?? null,
-    until: entry.meta.until ?? null,
-    pinned: isPinned(entry),
-    expired: isExpired(entry, today()),
-  }))
-
-  async function modelFor(bot) {
-    const ref = await rt.desiredModel(bot) ?? await rt.defaultModel()
-    const route = splitRef(ref)
-    if (route === undefined) throw new Error('No model is available. Add one in Settings > Models.')
-    return route
-  }
-
-  const modelTimeoutMs = config.memoryModelTimeoutMs ?? MODEL_TIMEOUT_MS
-  const CACHE_KEY_MAX = 64
-  const VALID_CACHE_KEY = /^[\x21-\x7E]{1,64}$/
-  const stableCacheKey = (key) => {
-    if (typeof key !== 'string' || key === '') return undefined
-    if (VALID_CACHE_KEY.test(key)) return key
-    const colon = key.indexOf(':')
-    const prefix = (colon > 0 ? key.slice(0, colon) : 'mem').replace(/[^\x21-\x7E]/g, '').slice(0, 24) || 'mem'
-    const digest = createHash('sha256').update(key).digest('hex').slice(0, CACHE_KEY_MAX - prefix.length - 1)
-    return `${prefix}:${digest}`
-  }
-
-  async function oneShot(route, system, text, tag) {
-    const bridge = rt.llmBridge?.() ?? ctx?.get?.('omnimuxBotLlmBridge')
-    if (!bridge || typeof bridge.completeAuxiliary !== 'function') {
-      throw new Error('LLM bridge is unavailable.')
-    }
-    const info = await bridge.resolveModelInfo?.(route.provider, route.model).catch(() => undefined)
-    const efforts = info?.reasoning?.efforts ?? []
-    const effort = efforts.some(entry => entry.id === 'off') ? 'off' : efforts.at(0)?.id
-    const first = Math.min(info?.defaultMaxTokens ?? SUMMARY_MAX_TOKENS, SUMMARY_MAX_TOKENS)
-    const retry = first < SUMMARY_MAX_TOKENS ? SUMMARY_MAX_TOKENS : SUMMARY_RETRY_MAX_TOKENS
-    const budgets = [first, retry]
-    const messages = [{ role: 'user', content: [{ type: 'text', text }] }]
-    if (tag !== undefined) rt.tagUsage?.(messages, tag)
-    const cacheSessionId = stableCacheKey(tag?.cacheKey) ?? tag?.sessionId
-    let lastKind = 'stop'
-    for (let attempt = 0; attempt < budgets.length; attempt += 1) {
-      const maxTokens = budgets[attempt]
-      const signal = AbortSignal.timeout(modelTimeoutMs)
-      try {
-        const res = await bridge.completeAuxiliary({
-          provider: route.provider,
-          model: route.model,
-          ...(cacheSessionId === undefined ? {} : { sessionId: cacheSessionId }),
-          ...(effort === undefined ? {} : { reasoningEffort: effort }),
-          system,
-          messages,
-          maxTokens,
-          purpose: tag?.kind ?? 'memory',
-          signal,
-          backoff: config.llmRetryBackoff,
-        })
-        const finishKind = res?.finish?.kind ?? 'stop'
-        const reply = String(res?.text ?? '').trim()
-        if (finishKind !== 'max-tokens' && reply !== '') return reply
-        lastKind = finishKind
-      } catch (error) {
-        if (signal.aborted) {
-          throw new Error(`${route.provider}/${route.model} did not answer within ${modelTimeoutMs / 1000} s`)
-        }
-        const failure = error?.failure ?? error
-        const code = failure?.code ?? error?.code
-        if (code === 'ABORTED') throw new Error(failure?.message ?? 'aborted')
-        const mayBeEmpty = code === 'EMPTY_RESPONSE' || failure?.status === 502 || (code === 'SERVER' && failure?.status === undefined)
-        if (attempt === 0 && mayBeEmpty) continue
-        if (failure?.code || failure?.status) throw providerFailure(failure)
-        throw error
-      }
-    }
-    const where = `${budgets.join(' and ')} output tokens`
-    throw new Error(
-      lastKind === 'max-tokens'
-        ? `The model's answer was cut off at ${where}; no complete answer was written`
-        : `The model wrote nothing within ${where}; no complete answer was written`,
-    )
-  }
-
-  async function botShot(bot, system, text, tag) {
-    const own = await modelFor(bot)
-    if (rt.isLocalAgentRoute?.(own.provider) === true && typeof rt.localAgentAsk === 'function') {
-      const reply = String(await rt.localAgentAsk(
-        tag?.sessionId ?? rt.chatOf?.(bot.id) ?? bot.id,
-        { route: own.provider, model: own.model, system, prompt: text, kind: tag?.kind ?? 'memory', signal: AbortSignal.timeout(modelTimeoutMs) },
-      ) ?? '').trim()
-      if (reply === '') throw new Error(`${own.provider}/${own.model} wrote nothing; no answer was written`)
-      return reply
-    }
-    try {
-      return await oneShot(own, system, text, tag)
-    } catch (error) {
-      const fallback = splitRef(await rt.defaultModel())
-      if (fallback === undefined || (fallback.provider === own.provider && fallback.model === own.model)) throw error
-      try {
-        return await oneShot(fallback, system, text, tag)
-      } catch (again) {
-        const said = failure => failure?.message ?? String(failure)
-        throw new Error(`${own.provider}/${own.model}: ${said(error)}; ${fallback.provider}/${fallback.model}: ${said(again)}`)
-      }
-    }
-  }
-
-  /** @type {Map<string, {hash:string, text:string, at:number}>} */
-  const summaries = new Map()
-  const summarizing = new Map()
-  const summaryFailures = new Map()
-  const summaryPath = id => join(root, 'summaries', `${safeId(id)}.json`)
-  const savedSummary = (id) => {
-    if (summaries.has(id)) return summaries.get(id)
-    try {
-      const value = JSON.parse(readFileSync(summaryPath(id), 'utf8'))
-      if (typeof value?.hash === 'string' && typeof value.text === 'string') {
-        summaries.set(id, value)
-        return value
-      }
-    } catch { /* none yet */ }
-    return undefined
-  }
-
-  const formatSummaryLine = entry => `- ${entry.file.topic ? `[[${entry.file.topic}]] ` : ''}${entry.text}`
-  const activeLinesFor = (files, day) => allEntries(files).filter(entry => !isExpired(entry, day)).map(formatSummaryLine)
-
-  async function panelBudget(keeper) {
-    if (keeper !== undefined) await noteWindow(keeper).catch(() => {})
-    const usable = keeper === undefined ? undefined : windowUsable(keeper)
-    if (usable === undefined) return PANEL_MEMORY_DEFAULT
-    return Math.min(PANEL_MEMORY_MAX, Math.max(PANEL_MEMORY_MIN, Math.floor(usable * 0.25)))
-  }
-
-  function boundedSummaryLines(files, budget, day) {
-    const main = allEntries(files.slice(0, 1)).filter(entry => !isExpired(entry, day))
-    const topicBuckets = files.slice(1).map(file => file.entries
-      .filter(entry => !isExpired(entry, day))
-      .map(entry => ({ ...entry, file }))
-      .sort((a, b) => String(b.meta?.added ?? '').localeCompare(String(a.meta?.added ?? ''))))
-      .filter(bucket => bucket.length > 0)
-    const picked = []
-    let used = 0
-    for (const entry of main) {
-      const line = formatSummaryLine(entry)
-      if (picked.length > 0 && used + line.length > budget) continue
-      picked.push(line)
-      used += line.length
-    }
-    const totalTopic = topicBuckets.reduce((sum, bucket) => sum + bucket.length, 0)
-    let keptTopic = 0
-    let progressed = true
-    while (progressed) {
-      progressed = false
-      for (const bucket of topicBuckets) {
-        const entry = bucket.shift()
-        if (entry === undefined) continue
-        const line = formatSummaryLine(entry)
-        if (picked.length > 0 && used + line.length > budget) continue
-        picked.push(line)
-        used += line.length
-        keptTopic += 1
-        progressed = true
-      }
-    }
-    const omitted = totalTopic - keptTopic
-    if (omitted > 0) picked.push(`(${omitted} older topic entries omitted)`)
-    return picked
-  }
-
-  function boundedAskEntries(loadedScopes, question, budget) {
-    const main = []
-    const topics = []
-    for (const [tag, files] of loadedScopes) {
-      for (const entry of allEntries(files.slice(0, 1))) main.push({ ...entry, scope: tag })
-      for (const entry of allEntries(files.slice(1))) topics.push({ ...entry, scope: tag })
-    }
-    let used = main.reduce((sum, entry) => sum + entry.text.length, 0)
-    const asked = wordsOf(question)
-    const shared = entry => [...wordsOf(`${entry.text} ${entry.file.topic ?? ''}`)].filter(word => asked.has(word)).length
-    const ordered = topics.map((entry, at) => ({ entry, at, score: shared(entry) }))
-      .sort((a, b) => b.score - a.score || String(b.entry.meta?.added ?? '').localeCompare(String(a.entry.meta?.added ?? '')) || a.at - b.at)
-    const kept = new Set()
-    for (const { entry } of ordered) {
-      if (used + entry.text.length > budget) continue
-      used += entry.text.length
-      kept.add(entry)
-    }
-    return { numbered: [...main, ...topics.filter(entry => kept.has(entry))], left: topics.length - kept.size }
-  }
-
-  function panelOf(body) {
+  function resolvePanelTarget(body) {
     if (body?.roomId !== undefined && body.roomId !== null && String(body.roomId) !== '') {
       const room = rt.roomOf(String(body.roomId))
-      if (room === undefined) throw Object.assign(new Error('Unknown group chat'), { code: 'not-found' })
+      if (!room) throw createCodedError('Unknown group chat', 'not-found')
       return {
         id: room.id,
         name: room.name,
@@ -2526,379 +800,442 @@ export function install(rt) {
       }
     }
     const bot = rt.botOf(String(body?.botId ?? ''))
-    if (bot === undefined) throw Object.assign(new Error('Unknown Bot'), { code: 'not-found' })
+    if (!bot) throw createCodedError('Unknown Bot', 'not-found')
     return {
       id: bot.id,
       name: bot.name,
       group: false,
       keeper: bot,
       tag: { sessionId: rt.chatOf(bot.id), kind: 'memory', cacheKey: `mem-panel:${bot.id}` },
-      scopes: { own: ownScope(bot.id), team: TEAM },
+      scopes: { own: ownScope(bot.id), team: TEAM_SCOPE },
     }
   }
-  const panelBody = panel => (panel.group ? { roomId: panel.id } : { botId: panel.id })
-  const panelLabel = (panel, scope) => (scope.kind === 'team' ? 'the team memory' : panel.group ? 'the group memory' : `${panel.name}'s memory`)
 
-  function startSummary(panel, loaded, language, hash, day) {
+  const panelIdBody = panel => (panel.group ? { roomId: panel.id } : { botId: panel.id })
+  const panelScopeLabel = (panel, scope) => (
+    scope.kind === 'team' ? 'the team memory' : panel.group ? 'the group memory' : `${panel.name}'s memory`
+  )
+
+  function serializePanelEntries(loaded, day) {
+    return Object.entries(loaded).flatMap(([tag, files]) => files.flatMap(file => file.entries.map(entry => ({
+      scope: tag,
+      file: file.file,
+      topic: file.topic ?? null,
+      text: entry.text,
+      id: entryId(entry),
+      added: entry.meta?.added ?? null,
+      until: entry.meta?.until ?? null,
+      pinned: entry.meta?.pinned ?? null,
+      source: entry.meta?.source ?? null,
+      by: entry.meta?.by ?? null,
+      expired: isExpired(entry, day),
+    }))))
+  }
+
+  function clipSummaryLines(files, maxChars, day) {
+    const out = []
+    let used = 0
+    for (const file of files) {
+      const prefix = file.topic ? `[[${file.topic}]] ` : ''
+      for (const entry of file.entries) {
+        if (isExpired(entry, day)) continue
+        const line = `- ${prefix}${entry.text}`
+        if (used + line.length > maxChars && out.length > 0) return out
+        out.push(line)
+        used += line.length
+      }
+    }
+    return out
+  }
+
+  function launchPanelSummary(panel, loaded, language, hash, day) {
     const { keeper } = panel
     const model = keeper.model
     const job = (async () => {
-      const budget = await panelBudget(keeper)
+      const budget = await estimatePanelCharBudget(keeper)
       const request = panel.group
-        ? groupSummaryRequest({ name: panel.name, lines: boundedSummaryLines(loaded.group, budget, day), language })
+        ? groupSummaryRequest({ name: panel.name, lines: clipSummaryLines(loaded.group, budget, day), language })
         : summaryRequest({
             name: panel.name,
-            own: boundedSummaryLines(loaded.own, Math.ceil(budget * 0.7), day),
-            team: boundedSummaryLines(loaded.team, Math.floor(budget * 0.3), day),
+            own: clipSummaryLines(loaded.own, Math.ceil(budget * 0.7), day),
+            team: clipSummaryLines(loaded.team, Math.floor(budget * 0.3), day),
             language,
           })
       const text = await botShot(keeper, SUMMARY_SYSTEM, request, panel.tag)
-      const value = { hash, text: text.slice(0, SUMMARY_TEXT_MAX), at: Date.now() }
-      summaries.set(panel.id, value)
+      const record = { hash, text: text.slice(0, SUMMARY_TEXT_CAP), at: Date.now() }
+      summaryCache.set(panel.id, record)
       summaryFailures.delete(panel.id)
-      if (rt.readOnly() === undefined) await writeText(summaryPath(panel.id), JSON.stringify(value, null, 2))
+      if (rt.readOnly() === undefined) {
+        await writeText(summaryPathFor(panel.id), JSON.stringify(record, null, 2))
+      }
       rt.emitMemoryChanged?.({ op: 'summary', id: panel.id })
-    })().catch((error) => {
-      summaryFailures.set(panel.id, { hash, model, message: error?.message ?? String(error) })
-      rt.warn('omnimux-bots: memory summary for %s failed: %s', panel.name, error)
-    }).finally(() => summarizing.delete(panel.id))
-    summarizing.set(panel.id, job)
+    })()
+      .catch(err => {
+        summaryFailures.set(panel.id, { hash, model, message: err?.message ?? String(err) })
+        rt.warn('omnimux-bots: memory summary for %s failed: %s', panel.name, err)
+      })
+      .finally(() => activeSummaries.delete(panel.id))
+    activeSummaries.set(panel.id, job)
   }
 
-  async function memoryView(body) {
+  async function memoryView(body = {}) {
     await rt.load()
-    const panel = panelOf(body)
+    const panel = resolvePanelTarget(body)
     const day = today()
-    const loaded = await settled(() => Object.fromEntries(Object.entries(panel.scopes).map(([tag, scope]) => [tag, loadScope(scope)])))
-    const entries = Object.entries(loaded).flatMap(([tag, files]) => panelEntries(files, tag))
-    const activeCount = entries.filter(entry => !entry.expired).length
-    const language = languageNow()
-    const hash = createHash('sha256').update(JSON.stringify([language, ...Object.values(loaded).map(files => activeLinesFor(files, day))])).digest('hex')
-    const saved = savedSummary(panel.id)
-    const prior = summaryFailures.get(panel.id)
-    const failed = prior?.hash === hash && prior.model === panel.keeper?.model ? prior : undefined
-    const wanted = body.regenerate === true || (body.summarize === true && saved?.hash !== hash && failed === undefined)
-    if (wanted && activeCount > 0 && panel.keeper !== undefined && !summarizing.has(panel.id)) startSummary(panel, loaded, language, hash, day)
+    const loaded = await settled(() => Object.fromEntries(
+      Object.entries(panel.scopes).map(([tag, scope]) => [tag, loadScope(scope)]),
+    ))
+    const entries = serializePanelEntries(loaded, day)
+    const activeCount = entries.filter(e => !e.expired).length
+    const language = currentLanguage()
+    const hash = createHash('sha256')
+      .update(JSON.stringify([language, ...Object.values(loaded).map(files => buildActiveFileLines(files, day))]))
+      .digest('hex')
+    const saved = readCachedSummary(panel.id)
+    const priorErr = summaryFailures.get(panel.id)
+    const failed = priorErr?.hash === hash && priorErr.model === panel.keeper?.model ? priorErr : undefined
+    const wantsSummary = body.regenerate === true || (body.summarize === true && saved?.hash !== hash && failed === undefined)
+    if (wantsSummary && activeCount > 0 && panel.keeper !== undefined && !activeSummaries.has(panel.id)) {
+      launchPanelSummary(panel, loaded, language, hash, day)
+    }
+
     return {
-      ...panelBody(panel),
+      ...panelIdBody(panel),
       entries,
       sizes: Object.fromEntries(Object.entries(loaded).map(([tag, files]) => [tag, bodySize(files[0])])),
-      limits: { ...MEMORY_LIMITS, ...Object.fromEntries(Object.entries(panel.scopes).map(([tag, scope]) => [tag, mainLimit(scope)])) },
+      limits: {
+        ...MEMORY_LIMITS,
+        ...Object.fromEntries(Object.entries(panel.scopes).map(([tag, scope]) => [tag, mainLimit(scope)])),
+      },
       summary: activeCount > 0 && saved !== undefined ? { text: saved.text, at: saved.at } : null,
       fresh: activeCount === 0 || saved?.hash === hash,
-      summarizing: summarizing.has(panel.id),
-      tidy: tidyView(panel.scopes),
+      summarizing: activeSummaries.has(panel.id),
+      tidy: tidySvc.tidyView(panel.scopes),
       keys: Object.fromEntries(Object.entries(panel.scopes).map(([tag, scope]) => [tag, scopeKey(scope)])),
       places: [
-        ...Object.values(rt.state.bots ?? {}).map(bot => ({ key: scopeKey(ownScope(bot.id)), kind: 'bot', name: bot.name })),
-        ...Object.values(rt.state.rooms ?? {}).map(room => ({ key: scopeKey(groupScope(room.id)), kind: 'group', name: room.name })),
+        ...Object.values(rt.state?.bots ?? {}).map(b => ({ key: scopeKey(ownScope(b.id)), kind: 'bot', name: b.name })),
+        ...Object.values(rt.state?.rooms ?? {}).map(r => ({ key: scopeKey(groupScope(r.id)), kind: 'group', name: r.name })),
       ],
-      memoryAutoRecall: rt.state.prefs?.memoryAutoRecall !== false,
-      error: failed !== undefined && !summarizing.has(panel.id) ? failed.message : null,
+      memoryAutoRecall: rt.state?.prefs?.memoryAutoRecall !== false,
+      error: failed !== undefined && !activeSummaries.has(panel.id) ? failed.message : null,
     }
   }
 
-  async function memoryAsk(body) {
+  function selectAskEntries(loadedScopes, question, charBudget) {
+    const tagged = loadedScopes.flatMap(([tag, files]) => files.flatMap(file => file.entries.map(e => ({ ...e, file, scope: tag }))))
+    const alwaysLoaded = tagged.filter(e => e.file.topic === undefined)
+    const topicEntries = tagged.filter(e => e.file.topic !== undefined)
+    let used = alwaysLoaded.reduce((acc, e) => acc + e.text.length, 0)
+    const queryWords = tokenizeQueryWords(question)
+    const rankedTopics = topicEntries
+      .map((entry, idx) => {
+        const entryWords = tokenizeQueryWords(`${entry.text} ${entry.file.topic ?? ''}`)
+        let overlap = 0
+        for (const w of entryWords) if (queryWords.has(w)) overlap += 1
+        return { entry, idx, overlap }
+      })
+      .sort((a, b) => b.overlap - a.overlap
+        || String(b.entry.meta?.added ?? '').localeCompare(String(a.entry.meta?.added ?? ''))
+        || a.idx - b.idx)
+
+    const picked = new Set()
+    for (const { entry } of rankedTopics) {
+      if (used + entry.text.length > charBudget) continue
+      used += entry.text.length
+      picked.add(entry)
+    }
+    return {
+      numbered: [...alwaysLoaded, ...topicEntries.filter(e => picked.has(e))],
+      left: topicEntries.length - picked.size,
+    }
+  }
+
+  async function memoryAsk(body = {}) {
     await rt.load()
-    const panel = panelOf(body)
-    if (panel.keeper === undefined) throw Object.assign(new Error('No Bot is left in this group chat'), { code: 'conflict' })
-    const text = String(body.text ?? '').trim().slice(0, ASK_TEXT_MAX)
-    if (text === '') throw Object.assign(new Error('Type a question or a change first'), { code: 'invalid' })
-    const budget = await panelBudget(panel.keeper)
+    const panel = resolvePanelTarget(body)
+    if (!panel.keeper) throw createCodedError('No Bot is left in this group chat', 'conflict')
+    const text = String(body.text ?? '').trim().slice(0, ASK_TEXT_CAP)
+    if (text === '') throw createCodedError('Type a question or a change first', 'invalid')
+
+    const budget = await estimatePanelCharBudget(panel.keeper)
     const loadedScopes = await settled(() => Object.entries(panel.scopes).map(([tag, scope]) => [tag, loadScope(scope)]))
-    const { numbered, left } = boundedAskEntries(loadedScopes, text, budget)
-    const answer = parseAsk(await botShot(
+    const { numbered, left } = selectAskEntries(loadedScopes, text, budget)
+    const rawAnswer = await botShot(
       panel.keeper,
       askSystem(panel.group),
-      askRequest({ name: panel.name, group: panel.group, numbered, left, language: languageNow(), text }),
+      askRequest({ name: panel.name, group: panel.group, numbered, left, language: currentLanguage(), text }),
       panel.tag,
-    ))
+    )
+    const answer = parseAsk(rawAnswer)
     const meta = { source: 'memory panel', by: 'user', added: today() }
     const homeTag = panel.group ? 'group' : 'own'
-    const changes = []
-    for (const change of answer.changes.slice(0, ASK_CHANGES_MAX)) {
-      const op = String(change?.op ?? '')
-      const target = numbered[Number(change?.entry) - 1]
-      const tag = op === 'add' ? (change.team === true && panel.scopes.team !== undefined ? 'team' : homeTag) : target?.scope ?? homeTag
+    const applied = []
+
+    for (const ch of answer.changes.slice(0, ASK_CHANGE_CAP)) {
+      const op = String(ch?.op ?? '')
+      const target = numbered[Number(ch?.entry) - 1]
+      const tag = op === 'add' ? (ch.team === true && panel.scopes.team !== undefined ? 'team' : homeTag) : target?.scope ?? homeTag
       const scope = panel.scopes[tag]
-      const label = panelLabel(panel, scope)
-      const next = cleanEntry(change?.text)
+      const label = panelScopeLabel(panel, scope)
+      const next = cleanEntry(ch?.text)
       try {
-        if (op !== 'add' && target === undefined) throw new Error(`There is no entry ${change?.entry}.`)
+        if (op !== 'add' && target === undefined) throw new Error(`There is no entry ${ch?.entry}.`)
         if (op === 'add' || op === 'edit') {
           const problem = entryProblem(next)
           if (problem) throw new Error(problem)
         }
-        if (op === 'add') await addEntry({ scope, text: next, meta, actor: USER, label })
-        else if (op === 'edit') await replaceEntry({ scope, topic: target.file.topic, match: target.text, text: next, meta, actor: USER, label })
-        else if (op === 'remove') await removeEntry({ scope, topic: target.file.topic, match: target.text, actor: USER, label })
-        else continue
-        changes.push({ op, scope: tag, text: op === 'remove' ? target.text : next, ...(op === 'edit' ? { before: target.text } : {}), ok: true })
-      } catch (failure) {
-        changes.push({ op, scope: tag, text: next || target?.text || '', ok: false, error: failure.message })
+        if (op === 'add') {
+          await addEntry({ scope, text: next, meta, actor: SYSTEM_USER_ACTOR, label })
+        } else if (op === 'edit') {
+          await replaceEntry({ scope, topic: target.file.topic, match: target.text, text: next, meta, actor: SYSTEM_USER_ACTOR, label })
+        } else if (op === 'remove') {
+          await removeEntry({ scope, topic: target.file.topic, match: target.text, actor: SYSTEM_USER_ACTOR, label })
+        } else {
+          continue
+        }
+        applied.push({
+          op,
+          scope: tag,
+          text: op === 'remove' ? target.text : next,
+          ...(op === 'edit' ? { before: target.text } : {}),
+          ok: true,
+        })
+      } catch (err) {
+        applied.push({ op, scope: tag, text: next || target?.text || '', ok: false, error: err.message })
       }
     }
-    return { reply: answer.reply, changes, view: await memoryView(panelBody(panel)) }
+    return { reply: answer.reply, changes: applied, view: await memoryView(panelIdBody(panel)) }
   }
 
-  async function memoryForget(body) {
-    await rt.load()
-    const panel = panelOf(body)
-    const scope = panel.scopes[body.scope] ?? panel.scopes[panel.group ? 'group' : 'own']
-    const topic = body.topic === null || body.topic === undefined ? undefined : cleanTopic(body.topic)
-    await removeEntry({ scope, topic, match: String(body.text ?? ''), actor: USER, label: panelLabel(panel, scope) })
-    return await memoryView(panelBody(panel))
-  }
-
-  const userEntry = (raw) => {
+  function requireValidPanelEntry(raw) {
     const text = cleanEntry(raw)
     const problem = entryProblem(text)
-    if (problem) throw Object.assign(new Error(problem), { code: 'invalid' })
+    if (problem) throw createCodedError(problem, 'invalid')
     return text
   }
-  const userTopic = raw => (raw === null || raw === undefined || raw === '' ? undefined : cleanTopic(raw))
 
-  async function memoryEdit(body) {
+  const normalizeOptionalTopic = raw => (raw === null || raw === undefined || raw === '' ? undefined : cleanTopic(raw))
+
+  async function memoryForget(body = {}) {
     await rt.load()
-    const panel = panelOf(body)
-    const scope = panel.scopes[body.scope] ?? panel.scopes[panel.group ? 'group' : 'own']
-    const text = userEntry(body.next)
-    const meta = { source: 'memory panel', by: 'user', added: today() }
-    await replaceEntry({ scope, topic: userTopic(body.topic), match: String(body.text ?? ''), text, meta, actor: USER, label: panelLabel(panel, scope) })
-    return memoryView(panelBody(panel))
+    const panel = resolvePanelTarget(body)
+    const scope = resolvePanelScope(panel, body.scope)
+    await removeEntry({
+      scope,
+      topic: normalizeOptionalTopic(body.topic),
+      match: String(body.text ?? ''),
+      actor: SYSTEM_USER_ACTOR,
+      label: panelScopeLabel(panel, scope),
+    })
+    return await memoryView(panelIdBody(panel))
   }
 
-  async function memoryAdd(body) {
+  async function memoryEdit(body = {}) {
     await rt.load()
-    const panel = panelOf(body)
-    const scope = panel.scopes[body.scope] ?? panel.scopes[panel.group ? 'group' : 'own']
-    const text = userEntry(body.text)
+    const panel = resolvePanelTarget(body)
+    const scope = resolvePanelScope(panel, body.scope)
+    const nextText = requireValidPanelEntry(body.next)
     const meta = { source: 'memory panel', by: 'user', added: today() }
-    await addEntry({ scope, topic: userTopic(body.topic), text, meta, actor: USER, label: panelLabel(panel, scope) })
-    return memoryView(panelBody(panel))
+    await replaceEntry({
+      scope,
+      topic: normalizeOptionalTopic(body.topic),
+      match: String(body.text ?? ''),
+      text: nextText,
+      meta,
+      actor: SYSTEM_USER_ACTOR,
+      label: panelScopeLabel(panel, scope),
+    })
+    return await memoryView(panelIdBody(panel))
   }
 
-  async function memoryLayer(body) {
+  async function memoryAdd(body = {}) {
     await rt.load()
-    const panel = panelOf(body)
+    const panel = resolvePanelTarget(body)
+    const scope = resolvePanelScope(panel, body.scope)
+    const text = requireValidPanelEntry(body.text)
+    const meta = { source: 'memory panel', by: 'user', added: today() }
+    await addEntry({
+      scope,
+      topic: normalizeOptionalTopic(body.topic),
+      text,
+      meta,
+      actor: SYSTEM_USER_ACTOR,
+      label: panelScopeLabel(panel, scope),
+    })
+    return await memoryView(panelIdBody(panel))
+  }
+
+  async function memoryLayer(body = {}) {
+    await rt.load()
+    const panel = resolvePanelTarget(body)
     const scope = panel.scopes.team
-    if (scope === undefined) throw Object.assign(new Error('Only team entries have a place to move to'), { code: 'invalid' })
-    const topic = body.topic === null || body.topic === undefined ? undefined : cleanTopic(body.topic)
-    const label = panelLabel(panel, scope)
+    if (!scope) throw createCodedError('Only team entries have a place to move to', 'invalid')
+    const topic = normalizeOptionalTopic(body.topic)
+    const label = panelScopeLabel(panel, scope)
+
     await queued(async () => {
       await recoverPending()
-      writable(scope, USER)
+      writable(scope, SYSTEM_USER_ACTOR)
       const files = loadScope(scope)
       const old = findOne(files, topic, String(body.text ?? ''), label)
       const always = body.always === true
       if (always === (old.file.topic === undefined)) return
+
       const line = old.file.lines[old.line]
-      const remaining = old.file.lines.filter((_line, at) => at !== old.line)
+      const remaining = old.file.lines.filter((_, idx) => idx !== old.line)
       const main = files[0]
       const steps = []
-      let to = MAIN
+      let destFile = MAIN
+
       if (always) {
         const emptied = isEmptyTopic(remaining)
         const mainBase = main.lines.length > 0 ? main.lines : parseMemory(EMPTY_MAIN).lines
         const put = insertEntry(emptied ? removeLink(mainBase, old.file.topic) : mainBase, line)
-        const seen = files.map(file => (file === old.file ? { ...file, ...parseMemory(joinLines(remaining)), content: joinLines(remaining) } : file))
-        const room = makeRoom(seen, scope, put, line)
-        steps.push(emptied ? removeStep(old.file.path) : writeStep(old.file.path, joinLines(remaining)), writeStep(main.path, joinLines(room.lines)), ...room.steps)
+        const updated = files.map(f => (f === old.file ? { ...f, ...parseMemory(joinLines(remaining)), content: joinLines(remaining) } : f))
+        const room = makeRoom(updated, scope, put, line)
+        steps.push(
+          emptied ? removeStep(old.file.path) : writeStep(old.file.path, joinLines(remaining)),
+          writeStep(main.path, joinLines(room.lines)),
+          ...room.steps,
+        )
       } else {
-        const shared = roomInTopic(files, scope, TEAM_SHARED, line.length)
-        to = `${shared}.md`
-        const target = files.find(file => file.topic === shared)
-        const base = target?.lines.length > 0 ? target.lines : parseMemory(`# ${shared}\n`).lines
-        const left = main.links.includes(shared) ? remaining : addLink(remaining, shared)
-        steps.push(writeStep(join(dirOf(scope), to), joinLines(insertEntry(base, line))), writeStep(main.path, joinLines(left)))
+        const sharedTopic = roomInTopic(files, scope, TEAM_SHARED, line.length)
+        destFile = `${sharedTopic}.md`
+        const target = files.find(f => f.topic === sharedTopic)
+        const base = target?.lines.length > 0 ? target.lines : parseMemory(`# ${sharedTopic}\n`).lines
+        const left = main.links.includes(sharedTopic) ? remaining : addLink(remaining, sharedTopic)
+        steps.push(
+          writeStep(join(dirOf(scope), destFile), joinLines(insertEntry(base, line))),
+          writeStep(main.path, joinLines(left)),
+        )
       }
-      await publish({ op: 'move', scope: scopeKey(scope), steps, row: { op: 'move', scope: scopeKey(scope), file: old.file.file, to, ...actorOf(USER), after: line } })
+      await publish({
+        op: 'move',
+        scope: scopeKey(scope),
+        steps,
+        row: { op: 'move', scope: scopeKey(scope), file: old.file.file, to: destFile, ...actorMeta(SYSTEM_USER_ACTOR), after: line },
+      })
     })
-    return await memoryView(panelBody(panel))
+    return await memoryView(panelIdBody(panel))
   }
 
-  async function memoryMove(body) {
+  async function memoryMove(body = {}) {
     await rt.load()
-    const panel = panelOf(body)
-    const from = panel.scopes[body.scope] ?? panel.scopes[panel.group ? 'group' : 'own']
-    const to = journalScope(body.to)
-    if (to === undefined) throw Object.assign(new Error('Choose where to move the entry'), { code: 'invalid' })
-    if (scopeKey(to) !== scopeKey(from)) {
+    const panel = resolvePanelTarget(body)
+    const fromScope = resolvePanelScope(panel, body.scope)
+    const toScope = parseScopeKey(body.to)
+    if (!toScope) throw createCodedError('Choose where to move the entry', 'invalid')
+
+    if (scopeKey(toScope) !== scopeKey(fromScope)) {
       await queued(async () => {
         await recoverPending()
-        writable(from, USER)
-        const files = loadScope(from)
-        const wantedTopic = userTopic(body.topic)
-        const file = files.find(item => item.topic === wantedTopic)
-        const entry = file?.entries.find(item => item.text === body.text)
-        if (entry === undefined) throw noMatch('This entry changed or moved. Reload the memory and try again.')
+        writable(fromScope, SYSTEM_USER_ACTOR)
+        const files = loadScope(fromScope)
+        const wantedTopic = normalizeOptionalTopic(body.topic)
+        const file = files.find(f => f.topic === wantedTopic)
+        const entry = file?.entries.find(e => e.text === body.text)
+        if (!entry) throw createCodedError('This entry changed or moved. Reload the memory and try again.', NO_MATCH)
         const old = { ...entry, file }
-        await addEntryNow({ scope: to, topic: to.kind === 'team' ? TEAM_SHARED : undefined, text: old.text, meta: { ...old.meta, id: entryId(old) }, actor: USER, label: labelOf(to), moving: true })
-        await removeEntryNow({ scope: from, files, old, actor: USER, label: panelLabel(panel, from) })
+        await addEntryNow({
+          scope: toScope,
+          topic: toScope.kind === 'team' ? TEAM_SHARED : undefined,
+          text: old.text,
+          meta: { ...old.meta, id: entryId(old) },
+          actor: SYSTEM_USER_ACTOR,
+          label: scopeDisplayLabel(toScope),
+          moving: true,
+        })
+        await removeEntryNow({ scope: fromScope, files, old, actor: SYSTEM_USER_ACTOR, label: panelScopeLabel(panel, fromScope) })
       })
     }
-    return await memoryView(panelBody(panel))
+    return await memoryView(panelIdBody(panel))
   }
 
-  async function memoryPin(body) {
+  async function memoryPin(body = {}) {
     await rt.load()
-    const panel = panelOf(body)
-    const scope = panel.scopes[body.scope] ?? panel.scopes[panel.group ? 'group' : 'own']
-    const topic = body.topic === null || body.topic === undefined ? undefined : cleanTopic(body.topic)
-    const label = panelLabel(panel, scope)
+    const panel = resolvePanelTarget(body)
+    const scope = resolvePanelScope(panel, body.scope)
+    const topic = normalizeOptionalTopic(body.topic)
+    const label = panelScopeLabel(panel, scope)
+
     await queued(async () => {
       await recoverPending()
-      writable(scope, USER)
+      writable(scope, SYSTEM_USER_ACTOR)
       const old = findOne(loadScope(scope), topic, String(body.text ?? ''), label)
-      const { pinned: _pinned, ...meta } = old.meta
-      const line = formatEntry(old.text, { ...meta, id: entryId(old), ...(body.pin === true ? { pinned: 'user' } : {}) })
+      const { pinned: _oldPin, ...meta } = old.meta
+      const nextLine = formatEntry(old.text, {
+        ...meta,
+        id: entryId(old),
+        ...(body.pin === true ? { pinned: 'user' } : {}),
+      })
       const lines = [...old.file.lines]
       const before = lines[old.line]
-      lines[old.line] = line
+      lines[old.line] = nextLine
       await publish({
         op: 'replace',
         scope: scopeKey(scope),
         steps: [writeStep(old.file.path, joinLines(lines))],
-        row: { op: 'replace', scope: scopeKey(scope), file: old.file.file, ...actorOf(USER), before, after: line },
+        row: { op: 'replace', scope: scopeKey(scope), file: old.file.file, ...actorMeta(SYSTEM_USER_ACTOR), before, after: nextLine },
       })
     })
-    return await memoryView(panelBody(panel))
+    return await memoryView(panelIdBody(panel))
   }
 
-  const journalPathsOf = (panel) => {
-    const paths = new Set()
-    for (const scope of Object.values(panel.scopes)) {
-      paths.add(journalFor(scopeKey(scope), 'restore').path)
-      if (scope.kind === 'bot') {
-        const ownLog = join(dirOf(scope), 'journal.jsonl')
-        if (existsSync(ownLog)) paths.add(ownLog)
-      }
-    }
-    return [...paths]
-  }
+  const compareTimeDesc = (a, b) => (a < b ? 1 : a > b ? -1 : 0)
 
-  const journalRows = (path) => {
-    const rows = []
-    for (const line of readJournal(path).split('\n')) {
-      try {
-        const row = JSON.parse(line)
-        if (row !== null && typeof row === 'object') rows.push(row)
-      } catch { /* partial line */ }
-    }
-    return rows
-  }
-
-  function ownerRows(panel) {
-    const keys = new Set(Object.values(panel.scopes).map(scopeKey))
-    const rows = []
-    for (const path of journalPathsOf(panel)) {
-      for (const row of journalRows(path)) if (keys.has(row.scope)) rows.push(row)
-    }
-    return rows.sort((a, b) => String(a.time).localeCompare(String(b.time)))
-  }
-
-  function* reverseJournalChunks(path, chunkBytes = JOURNAL_TAIL_BYTES) {
-    const fd = openReadableFile(path)
-    if (fd === undefined) return
-    try {
-      let pos = fstatSync(fd).size
-      let tail = Buffer.alloc(0)
-      while (pos > 0) {
-        const readSize = Math.min(chunkBytes, pos)
-        pos -= readSize
-        const buf = Buffer.alloc(readSize)
-        let at = 0
-        while (at < readSize) {
-          const got = readSync(fd, buf, at, readSize - at, pos + at)
-          if (got === 0) break
-          at += got
-        }
-        const slice = buf.subarray(0, at)
-        const combined = tail.length > 0 ? Buffer.concat([slice, tail]) : slice
-        const rows = []
-        let end = combined.length
-        while (end > 0) {
-          const nl = combined.lastIndexOf(0x0a, end - 1)
-          if (nl === -1) break
-          const lineBuf = combined.subarray(nl + 1, end)
-          end = nl
-          if (lineBuf.length === 0) continue
-          try {
-            const row = JSON.parse(lineBuf.toString('utf8'))
-            if (row !== null && typeof row === 'object') rows.push(row)
-          } catch { /* partial line */ }
-        }
-        tail = combined.subarray(0, end)
-        if (pos === 0 && tail.length > 0) {
-          try {
-            const row = JSON.parse(tail.toString('utf8'))
-            if (row !== null && typeof row === 'object') rows.push(row)
-          } catch { /* partial line */ }
-          tail = Buffer.alloc(0)
-        }
-        if (rows.length > 0) yield rows
-      }
-    } catch (error) {
-      unreadable(path, error)
-    } finally {
-      closeSync(fd)
-    }
-  }
-
-  const HISTORY_PAGE = 50
-  const cmpTime = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
-
-  async function memoryHistory(body) {
+  async function memoryHistory(body = {}) {
     await rt.load()
-    const panel = panelOf(body)
+    const panel = resolvePanelTarget(body)
     const before = body.before !== undefined && body.before !== null ? body.before : undefined
+
     const { page, hasMore, undone } = await settled(() => {
       const keys = new Set(Object.values(panel.scopes).map(scopeKey))
       const seenUndone = new Set()
       const collected = []
       let order = 0
-      const streams = journalPathsOf(panel).map(path => ({ iter: reverseJournalChunks(path), done: false, minTime: undefined }))
+      const streams = journalPathsOf(panel.scopes).map(path => ({
+        iter: reverseJournalChunks(path),
+        done: false,
+        minTime: undefined,
+      }))
       let dirty = false
-      const ensureSorted = () => {
+      const sortCollected = () => {
         if (!dirty) return
-        collected.sort((a, b) => cmpTime(String(b.row.time ?? ''), String(a.row.time ?? '')) || a.order - b.order)
+        collected.sort((a, b) => compareTimeDesc(String(a.row.time ?? ''), String(b.row.time ?? '')) || a.order - b.order)
         dirty = false
       }
-      const sliceAfterBefore = () => {
-        ensureSorted()
+      const sliceCursor = () => {
+        sortCollected()
         if (before === undefined) return collected
-        const at = collected.findIndex(item => item.row.id === before)
-        return at === -1 ? undefined : collected.slice(at + 1)
+        const idx = collected.findIndex(item => item.row.id === before)
+        return idx === -1 ? undefined : collected.slice(idx + 1)
       }
+
       try {
-        for (;;) {
-          const active = streams.filter(stream => !stream.done)
+        while (true) {
+          const active = streams.filter(s => !s.done)
           if (active.length === 0) break
-          if (collected.length > HISTORY_PAGE) {
-            const slice = sliceAfterBefore()
-            if (slice !== undefined && slice.length > HISTORY_PAGE) {
-              const cutoff = String(slice[HISTORY_PAGE].row.time ?? '')
-              if (active.every(stream => stream.minTime !== undefined && stream.minTime < cutoff)) break
+          if (collected.length > HISTORY_PAGE_SIZE) {
+            const slice = sliceCursor()
+            if (slice !== undefined && slice.length > HISTORY_PAGE_SIZE) {
+              const cutoff = String(slice[HISTORY_PAGE_SIZE].row.time ?? '')
+              if (active.every(s => s.minTime !== undefined && s.minTime < cutoff)) break
             }
           }
-          const nextStream = active.reduce((best, stream) => (
-            best.minTime === undefined
-              ? best
-              : stream.minTime === undefined
-                ? stream
-                : cmpTime(stream.minTime, best.minTime) > 0
-                  ? stream
-                  : best
-          ))
+          const nextStream = active.reduce((best, s) => {
+            if (best.minTime === undefined) return best
+            if (s.minTime === undefined) return s
+            return s.minTime > best.minTime ? s : best
+          })
           const step = nextStream.iter.next()
           if (step.done) {
             nextStream.done = true
             continue
           }
-          let chunkMin = nextStream.minTime
+          let minTime = nextStream.minTime
           for (const row of step.value) {
-            const time = String(row.time ?? '')
-            if (time !== '' && (chunkMin === undefined || time < chunkMin)) chunkMin = time
+            const t = String(row.time ?? '')
+            if (t !== '' && (minTime === undefined || t < minTime)) minTime = t
             if (!keys.has(row.scope)) continue
             if (typeof row.restored === 'string') seenUndone.add(row.restored)
             if (row.op === 'add' || row.op === 'remove' || row.op === 'replace') {
@@ -2906,18 +1243,20 @@ export function install(rt) {
               dirty = true
             }
           }
-          if (chunkMin !== undefined) nextStream.minTime = chunkMin
+          nextStream.minTime = minTime
         }
       } finally {
-        for (const stream of streams) stream.iter.return?.()
+        for (const s of streams) s.iter.return?.()
       }
-      const slice = sliceAfterBefore() ?? []
+
+      const slice = sliceCursor() ?? []
       return {
-        page: slice.slice(0, HISTORY_PAGE).map(item => item.row),
-        hasMore: slice.length > HISTORY_PAGE,
+        page: slice.slice(0, HISTORY_PAGE_SIZE).map(item => item.row),
+        hasMore: slice.length > HISTORY_PAGE_SIZE,
         undone: seenUndone,
       }
     })
+
     return {
       rows: page.map(row => ({
         id: row.id,
@@ -2932,122 +1271,177 @@ export function install(rt) {
     }
   }
 
-  const exactLines = (file, line) => file.entries.filter(entry => file.lines[entry.line] === line)
-  const noMatch = message => Object.assign(new Error(message), { code: NO_MATCH })
-  const flatFile = name => name === MAIN || (typeof name === 'string' && name.endsWith('.md') && !/[/\\:]/.test(name) && [...name].every(ch => ch >= ' ' && ch !== '\x7f'))
-  const entryLine = line => typeof line === 'string' && !/[\r\n]/.test(line) && /^\s*[-*]\s+\S/.test(line)
+  function loadOwnerJournalRows(panel) {
+    const keys = new Set(Object.values(panel.scopes).map(scopeKey))
+    const rows = []
+    for (const path of journalPathsOf(panel.scopes)) {
+      for (const row of readAllJournalRows(path)) {
+        if (keys.has(row.scope)) rows.push(row)
+      }
+    }
+    return rows.sort((a, b) => String(a.time ?? '').localeCompare(String(b.time ?? '')))
+  }
 
-  async function memoryRestore(body) {
+  async function memoryRestore(body = {}) {
     await rt.load()
-    const panel = panelOf(body)
+    const panel = resolvePanelTarget(body)
     const id = String(body.id ?? '')
-    if (id === '') throw Object.assign(new Error('Give the change log id of the change to restore.'), { code: 'invalid' })
+    if (id === '') throw createCodedError('Give the change log id of the change to restore.', 'invalid')
+
     await queued(async () => {
       await recoverPending()
-      const rows = ownerRows(panel)
-      const row = rows.find(record => record.id === id)
-      if (row === undefined) throw noMatch('That change is not in the change log of this memory.')
-      if (rows.some(record => record.restored === id)) throw noMatch('That change is already restored.')
-      const scope = journalScope(row.scope)
-      if (scope === undefined || !flatFile(row.file)) {
-        throw Object.assign(new Error('That change is not a change that can be restored.'), { code: 'invalid' })
+      const rows = loadOwnerJournalRows(panel)
+      const row = rows.find(r => r.id === id)
+      if (!row) throw createCodedError('That change is not in the change log of this memory.', NO_MATCH)
+      if (rows.some(r => r.restored === id)) throw createCodedError('That change is already restored.', NO_MATCH)
+
+      const scope = parseScopeKey(row.scope)
+      if (!scope || !isFlatMarkdownFile(row.file)) {
+        throw createCodedError('That change is not a change that can be restored.', 'invalid')
       }
-      if (row.op === 'archive') throw Object.assign(new Error('An archived memory cannot be restored from the change log.'), { code: 'invalid' })
+      if (row.op === 'archive') {
+        throw createCodedError('An archived memory cannot be restored from the change log.', 'invalid')
+      }
       if (row.op !== 'add' && row.op !== 'remove' && row.op !== 'replace') {
-        throw Object.assign(new Error('That change is not a change that can be restored.'), { code: 'invalid' })
+        throw createCodedError('That change is not a change that can be restored.', 'invalid')
       }
-      writable(scope, USER)
-      const label = labelOf(scope)
+      writable(scope, SYSTEM_USER_ACTOR)
+      const label = scopeDisplayLabel(scope)
       const files = loadScope(scope)
-      const target = files.find(file => file.file === row.file)
-      const base = { scope: scopeKey(scope), file: row.file, ...actorOf(USER), restored: row.id }
-      const steps = []
+      const target = files.find(f => f.file === row.file)
+      const base = { scope: scopeKey(scope), file: row.file, ...actorMeta(SYSTEM_USER_ACTOR), restored: row.id }
 
       if (row.op === 'add') {
-        if (target === undefined || typeof row.after !== 'string') {
-          throw noMatch('The entry the change added is not where the change log left it; it may have changed or been removed since.')
+        if (!target || typeof row.after !== 'string') {
+          throw createCodedError('The entry the change added is not where the change log left it; it may have changed or been removed since.', NO_MATCH)
         }
-        const found = exactLines(target, row.after)
-        if (found.length === 0) throw noMatch(`The entry the change added is no longer in ${label}; it may have changed or been removed since.`)
-        if (found.length > 1) throw noMatch(`The line the change added is in ${label} more than once; restore it by hand so the wrong one is not removed.`)
-        if (secretEntry(row.after)) throw Object.assign(new Error('The entry the change added cannot be taken out: it looks like a key, token, password, or ID number, which memory never keeps.'), { code: REFUSED })
-        const lines = target.lines.filter((_line, index) => index !== found[0].line)
+        const matches = target.entries.filter(e => target.lines[e.line] === row.after)
+        if (matches.length === 0) {
+          throw createCodedError(`The entry the change added is no longer in ${label}; it may have changed or been removed since.`, NO_MATCH)
+        }
+        if (matches.length > 1) {
+          throw createCodedError(`The line the change added is in ${label} more than once; restore it by hand so the wrong one is not removed.`, NO_MATCH)
+        }
+        if (secretEntry(row.after)) {
+          throw createCodedError('The entry the change added cannot be taken out: it looks like a key, token, password, or ID number, which memory never keeps.', REFUSED)
+        }
+        const lines = target.lines.filter((_, idx) => idx !== matches[0].line)
         const empty = target.topic !== undefined && isEmptyTopic(lines)
+        const steps = []
         if (empty) {
           steps.push(removeStep(target.path))
           const main = files[0]
-          if (main.links.includes(target.topic)) steps.push(writeStep(main.path, joinLines(removeLink(main.lines, target.topic))))
+          if (main.links.includes(target.topic)) {
+            steps.push(writeStep(main.path, joinLines(removeLink(main.lines, target.topic))))
+          }
         } else {
           steps.push(writeStep(target.path, joinLines(lines)))
         }
-        await publish({ op: 'remove', scope: scopeKey(scope), steps, row: { op: 'remove', ...base, before: row.after, ...(empty ? { removedTopic: true } : {}) } })
+        await publish({
+          op: 'remove',
+          scope: scopeKey(scope),
+          steps,
+          row: { op: 'remove', ...base, before: row.after, ...(empty ? { removedTopic: true } : {}) },
+        })
         return
       }
 
       if (row.op === 'remove') {
-        if (!entryLine(row.before)) throw Object.assign(new Error('That change is not a change that can be restored.'), { code: 'invalid' })
-        if (secretEntry(row.before)) throw Object.assign(new Error('The entry the change removed cannot be put back: it looks like a key, token, password, or ID number, which memory never keeps.'), { code: REFUSED })
-        const back = splitMeta(row.before.replace(/^\s*[-*]\s+/, '')).text
-        const problem = entryProblem(back)
-        if (problem !== undefined) throw Object.assign(new Error(`The entry the change removed cannot be put back: ${problem}`), { code: REFUSED })
-        const [same] = matchEntries(allEntries(files), back).filter(entry => squash(entry.text) === squash(back))
-        if (same !== undefined) throw noMatch(`The entry the change removed is already in ${label} (${fileName(same.file)}); there is nothing to restore.`)
+        if (!isRestoreEntryLine(row.before)) {
+          throw createCodedError('That change is not a change that can be restored.', 'invalid')
+        }
+        if (secretEntry(row.before)) {
+          throw createCodedError('The entry the change removed cannot be put back: it looks like a key, token, password, or ID number, which memory never keeps.', REFUSED)
+        }
+        const backText = splitMeta(row.before.replace(/^\s*[-*]\s+/, '')).text
+        const problem = entryProblem(backText)
+        if (problem !== undefined) {
+          throw createCodedError(`The entry the change removed cannot be put back: ${problem}`, REFUSED)
+        }
+        const [dup] = matchEntries(allEntries(files), backText).filter(e => squash(e.text) === squash(backText))
+        if (dup) {
+          throw createCodedError(`The entry the change removed is already in ${label} (${fileDisplayName(dup.file)}); there is nothing to restore.`, NO_MATCH)
+        }
         let file = target
-        if (file === undefined) {
+        if (!file) {
           if (existsSync(join(dirOf(scope), row.file))) {
-            file = files.find(item => item.file.toLowerCase() === row.file.toLowerCase())
-            if (file === undefined) throw noMatch(`A file named ${row.file} is already in ${label}; the entry the change took out can be restored by hand.`)
+            file = files.find(f => f.file.toLowerCase() === row.file.toLowerCase())
+            if (!file) {
+              throw createCodedError(`A file named ${row.file} is already in ${label}; the entry the change took out can be restored by hand.`, NO_MATCH)
+            }
           } else {
             const topic = row.removedTopic === true && row.file.endsWith('.md') && row.file !== MAIN ? row.file.slice(0, -3) : undefined
-            if (topic === undefined) throw noMatch('The file the change took the entry from is gone; restore it by hand.')
-            if (secretEntry(topic)) throw Object.assign(new Error('The topic the change removed cannot be put back: its name looks like a key, token, password, or ID number, which memory never keeps.'), { code: REFUSED })
+            if (!topic) throw createCodedError('The file the change took the entry from is gone; restore it by hand.', NO_MATCH)
+            if (secretEntry(topic)) {
+              throw createCodedError('The topic the change removed cannot be put back: its name looks like a key, token, password, or ID number, which memory never keeps.', REFUSED)
+            }
             file = { topic, file: row.file, path: join(dirOf(scope), row.file), content: '', ...parseMemory(`# ${topic}\n`) }
           }
         }
-        const { room, steps: insertSteps } = insertWithRoom(files, scope, file, row.before)
-        steps.push(...insertSteps)
-        await publish({ op: 'add', scope: scopeKey(scope), steps, row: { op: 'add', ...base, file: file.file, after: row.before, ...movedRow(room) } })
+        const { room, steps } = insertWithRoom(files, scope, file, row.before)
+        await publish({
+          op: 'add',
+          scope: scopeKey(scope),
+          steps,
+          row: { op: 'add', ...base, file: file.file, after: row.before, ...movedRowMeta(room) },
+        })
         return
       }
 
-      if (!entryLine(row.before)) throw Object.assign(new Error('That change is not a change that can be restored.'), { code: 'invalid' })
-      if (secretEntry(row.before)) throw Object.assign(new Error('The entry the change changed cannot be put back: it looks like a key, token, password, or ID number, which memory never keeps.'), { code: REFUSED })
-      if (target === undefined || typeof row.after !== 'string') {
-        throw noMatch('The entry the change changed is not where the change log left it; it may have changed or been removed since.')
+      if (!isRestoreEntryLine(row.before)) {
+        throw createCodedError('That change is not a change that can be restored.', 'invalid')
       }
-      const found = exactLines(target, row.after)
-      if (found.length === 0) throw noMatch(`The entry the change changed is no longer in ${label}; it may have changed or been removed since.`)
-      if (found.length > 1) throw noMatch(`The line the change changed is in ${label} more than once; restore it by hand so the wrong one is not changed.`)
-      const back = splitMeta(row.before.replace(/^\s*[-*]\s+/, '')).text
-      const problem = entryProblem(back)
-      if (problem !== undefined) throw Object.assign(new Error(`The entry the change changed cannot be put back: ${problem}`), { code: REFUSED })
-      const same = matchEntries(allEntries(files), back).find(entry => squash(entry.text) === squash(back) && !(entry.file === target && entry.line === found[0].line))
-      if (same !== undefined) throw noMatch(`The entry the change changed is already in ${label} (${fileName(same.file)}); there is nothing to restore.`)
-      if (secretEntry(row.after)) throw Object.assign(new Error('The entry the change wrote cannot be taken out: it looks like a key, token, password, or ID number, which memory never keeps.'), { code: REFUSED })
+      if (secretEntry(row.before)) {
+        throw createCodedError('The entry the change changed cannot be put back: it looks like a key, token, password, or ID number, which memory never keeps.', REFUSED)
+      }
+      if (!target || typeof row.after !== 'string') {
+        throw createCodedError('The entry the change changed is not where the change log left it; it may have changed or been removed since.', NO_MATCH)
+      }
+      const matches = target.entries.filter(e => target.lines[e.line] === row.after)
+      if (matches.length === 0) {
+        throw createCodedError(`The entry the change changed is no longer in ${label}; it may have changed or been removed since.`, NO_MATCH)
+      }
+      if (matches.length > 1) {
+        throw createCodedError(`The line the change changed is in ${label} more than once; restore it by hand so the wrong one is not changed.`, NO_MATCH)
+      }
+      const backText = splitMeta(row.before.replace(/^\s*[-*]\s+/, '')).text
+      const problem = entryProblem(backText)
+      if (problem !== undefined) {
+        throw createCodedError(`The entry the change changed cannot be put back: ${problem}`, REFUSED)
+      }
+      const same = matchEntries(allEntries(files), backText).find(
+        e => squash(e.text) === squash(backText) && !(e.file === target && e.line === matches[0].line),
+      )
+      if (same) {
+        throw createCodedError(`The entry the change changed is already in ${label} (${fileDisplayName(same.file)}); there is nothing to restore.`, NO_MATCH)
+      }
+      if (secretEntry(row.after)) {
+        throw createCodedError('The entry the change wrote cannot be taken out: it looks like a key, token, password, or ID number, which memory never keeps.', REFUSED)
+      }
       const lines = [...target.lines]
-      lines[found[0].line] = row.before
+      lines[matches[0].line] = row.before
       const room = target.topic === undefined ? makeRoom(files, scope, lines, row.before) : { lines, moved: [], steps: [], topics: [] }
       await publish({
         op: 'replace',
         scope: scopeKey(scope),
         steps: [writeStep(target.path, joinLines(room.lines)), ...room.steps],
-        row: { op: 'replace', ...base, before: row.after, after: row.before, ...movedRow(room) },
+        row: { op: 'replace', ...base, before: row.after, after: row.before, ...movedRowMeta(room) },
       })
     })
-    return await memoryView(panelBody(panel))
+    return await memoryView(panelIdBody(panel))
   }
 
   const reviewSvc = installReview(rt, {
     root,
-    reviewOn,
+    reviewOn: () => rt.state?.prefs?.memoryReview !== false,
     mainLimit,
-    TEAM,
+    TEAM: TEAM_SCOPE,
     ownScope,
     groupScope,
     keeperOf,
     writesTeam,
-    labelOf,
-    fileName,
+    labelOf: scopeDisplayLabel,
+    fileName: fileDisplayName,
     today,
     writeText,
     settled,
@@ -3058,13 +1452,12 @@ export function install(rt) {
     entryProblem,
     secretEntry,
     botShot,
-    languageNow,
-    taskOwnerOf,
+    languageNow: currentLanguage,
+    taskOwnerOf: resolveTaskOwner,
   })
-  const { memoryReviews, forgetBotReview, forgetGroupReview } = reviewSvc
 
   const tidySvc = installTidy(rt, {
-    TEAM,
+    TEAM: TEAM_SCOPE,
     ownScope,
     groupScope,
     keeperOf,
@@ -3084,78 +1477,76 @@ export function install(rt) {
     truncateStep,
     writeText,
     botShot,
-    languageNow,
+    languageNow: currentLanguage,
     allEntries,
     entryProblem,
-    USER,
+    USER: SYSTEM_USER_ACTOR,
     changedSince,
     noteWindow,
     windowUsable,
     readdGuarded,
   })
-  const { tidyView, undoTidy, tidyNow, tidyTick, forgetScope: forgetTidyScope } = tidySvc
 
-  async function memoryTidyUndo(body) {
+  async function memoryTidyUndo(body = {}) {
     await rt.load()
-    const panel = panelOf(body)
-    const scope = panel.scopes[body.scope]
-    if (scope === undefined) throw Object.assign(new Error('Unknown memory'), { code: 'not-found' })
-    await undoTidy(scope, String(body.batch ?? ''))
-    return await memoryView(panelBody(panel))
+    const panel = resolvePanelTarget(body)
+    if (body.scope === undefined || body.scope === null || body.scope === '') {
+      throw createCodedError('Unknown memory', 'not-found')
+    }
+    const scope = resolvePanelScope(panel, body.scope)
+    await tidySvc.undoTidy(scope, String(body.batch ?? ''))
+    return await memoryView(panelIdBody(panel))
   }
 
-  async function memoryTidyRun(body) {
+  async function memoryTidyRun(body = {}) {
     await rt.load()
-    const panel = panelOf(body)
-    const scope = panel.scopes[body.scope] ?? panel.scopes[panel.group ? 'group' : 'own']
-    await tidyNow(scopeKey(scope))
-    return await memoryView(panelBody(panel))
+    const panel = resolvePanelTarget(body)
+    const scope = resolvePanelScope(panel, body.scope)
+    await tidySvc.tidyNow(scopeKey(scope))
+    return await memoryView(panelIdBody(panel))
   }
 
   async function setMemoryConfig(body = {}) {
     await rt.load()
+    validateMemoryConfigPatch(body)
     if (typeof rt.updateMemoryPrefs === 'function') {
       await rt.updateMemoryPrefs(body)
     }
     rt.emitMemoryChanged?.({ op: 'config' })
-    return { ok: true, memoryAutoRecall: rt.state.prefs?.memoryAutoRecall !== false, memoryLimits: rt.state.prefs?.memoryLimits ?? {} }
+    return {
+      ok: true,
+      memoryAutoRecall: rt.state?.prefs?.memoryAutoRecall !== false,
+      memoryLimits: rt.state?.prefs?.memoryLimits ?? {},
+    }
   }
 
   async function memoryEndpoint(endpoint, body = {}) {
-    if (endpoint === 'memory-view') return memoryView(body)
-    if (endpoint === 'memory-ask') return memoryAsk(body)
-    if (endpoint === 'memory-forget') return memoryForget(body)
-    if (endpoint === 'memory-pin') return memoryPin(body)
-    if (endpoint === 'memory-tidy-undo') return memoryTidyUndo(body)
-    if (endpoint === 'memory-tidy') return memoryTidyRun(body)
-    if (endpoint === 'memory-layer') return memoryLayer(body)
-    if (endpoint === 'memory-move') return memoryMove(body)
-    if (endpoint === 'memory-history') return memoryHistory(body)
-    if (endpoint === 'memory-restore') return memoryRestore(body)
-    if (endpoint === 'memory-config') return setMemoryConfig(body)
-    throw new Error(`Unknown endpoint ${endpoint}`)
-  }
-
-  let closed = false
-  let pruneTimer
-  if (config.memoryPruneSnapshots !== false) {
-    pruneTimer = setInterval(() => {
-      if (!closed) pruneSnapshots()
-    }, config.memoryPruneSnapshotsMs ?? SNAPSHOT_PRUNE_MS)
-    pruneTimer.unref?.()
+    switch (endpoint) {
+      case 'memory-view': return memoryView(body)
+      case 'memory-ask': return memoryAsk(body)
+      case 'memory-add': return memoryAdd(body)
+      case 'memory-edit': return memoryEdit(body)
+      case 'memory-forget': return memoryForget(body)
+      case 'memory-pin': return memoryPin(body)
+      case 'memory-tidy-undo': return memoryTidyUndo(body)
+      case 'memory-tidy': return memoryTidyRun(body)
+      case 'memory-layer': return memoryLayer(body)
+      case 'memory-move': return memoryMove(body)
+      case 'memory-history': return memoryHistory(body)
+      case 'memory-restore': return memoryRestore(body)
+      case 'memory-config': return setMemoryConfig(body)
+      default: throw createCodedError(`Unknown endpoint ${endpoint}`, 'not-found')
+    }
   }
 
   function close() {
     if (closed) return
     closed = true
-    if (pruneTimer !== undefined) {
-      clearInterval(pruneTimer)
-      pruneTimer = undefined
-    }
-    reviewSvc.close?.()
-    tidySvc.close?.()
+    recall?.close?.()
+    reviewSvc?.close?.()
+    tidySvc?.close?.()
     for (const off of disposers.splice(0)) {
-      try { off() } catch { /* ignore */ }
+      try { off() } catch {}
     }
   }
 
@@ -3180,13 +1571,13 @@ export function install(rt) {
     memoryTidyUndo,
     memoryTidyRun,
     setMemoryConfig,
-    memoryReviews,
-    memoryNews: () => Object.fromEntries(news),
+    memoryReviews: reviewSvc.memoryReviews,
+    memoryNews,
     botShot,
-    tidyMemoryNow: tidyNow,
-    tidyMemoryTick: tidyTick,
+    tidyMemoryNow: tidySvc.tidyNow,
+    tidyMemoryTick: tidySvc.tidyTick,
     recoverMemory: recover,
-    flush: () => writing.catch(() => {}),
+    flush: () => Promise.allSettled([store.flush(), ...activeSummaries.values()]).then(() => {}),
     pruneMemorySnapshots: pruneSnapshots,
     close,
   }

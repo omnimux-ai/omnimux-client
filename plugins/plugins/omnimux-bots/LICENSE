@@ -67,6 +67,26 @@ Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476
 SHA-256: b60a18f67b162e20d74f6a6804a6b6174f871175c8797bd4c3d0f70997d60f75
 License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
 
+src/vendor/secret-mask.js is the unmodified DS Bot v0.4.3 implementation of credential detection and log/UI secret masking.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/shared/secret-mask.js
+SHA-256: 9859f7f6d97b37690fe5bedd3574fd9f46334f17c99bb43dd82be8af6d299bb6
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/quoted-text-fence.js is the unmodified DS Bot v0.4.3 implementation of dynamic angle-bracket quoting and inline untrusted text normalization.
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/shared/quoted-text-fence.js
+SHA-256: a5ce5640a8da288bf3f2bb576619cb5b6af18fe7b7db685cfcf3772a15e741d0
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/memory-copy.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-03: re-exported canonical memory source constants from ./context-messages.js, de-branded 'DS Bot' -> 'OmniMux Bots' and tool names to omnimux_bot_* including omnimux_bot_delegate/omnimux_bot_read_own_chat/omnimux_bot_group_read, and replaced middle-dot separators with ' | ').
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/memory-copy.js
+SHA-256: 7c59373d685a47a90ee3d02e58148684e410825a45635bbe52b50ca603664969
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
+src/vendor/memory-tidy-planner.js is adapted under Apache-2.0 §4(b) from DS Bot v0.4.3 (2026-12-03: extracted pure tidy entry/pinned selection, roomInDraftTopic, parseTidy, and planTidyMutations from lines 14-330 of ds-bot/src/host/memory-tidy.js; omitted filesystem, crypto, timer, and host runtime installTidy wiring).
+Source: https://github.com/Fei-Craft/DS-Bot/blob/5a9dc8d3dc9e2dc22679a97e7028476ace62640c/ds-bot/src/host/memory-tidy.js
+SHA-256: 033d0d41f9e1e5a522120ebdc2453e4c5a2f93293f3795613df0da63746f66c9
+License: Apache-2.0. The upstream LICENSE and NOTICE accompany the module in src/vendor/.
+
 The rest of this package is licensed under the GNU Affero General Public License,
 version 3 only, with the additional terms in the accompanying NOTICE.
 

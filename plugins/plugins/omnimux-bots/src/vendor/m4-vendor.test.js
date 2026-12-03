@@ -91,6 +91,46 @@ import {
 } from './memory-pending.js'
 import { entryWords, pickRecalled, rankEntries } from './memory-search.js'
 import {
+  GROUP_HEADING,
+  OWN_HEADING,
+  REVIEW_CHANGES_MAX,
+  SUMMARY_SYSTEM,
+  askRequest,
+  askSystem,
+  groupNote,
+  groupSummaryRequest,
+  memoryRules,
+  reviewRequest,
+  reviewSystem,
+  summaryRequest,
+  teamRule,
+  tidyRequest,
+  tidySystem,
+  writtenIn,
+} from './memory-copy.js'
+import {
+  TIDY_CHARS_DEFAULT,
+  isEmptyTopicLines,
+  parseTidy,
+  planTidyMutations,
+  roomInDraftTopic,
+  selectPinnedContext,
+  selectTidyEntries,
+} from './memory-tidy-planner.js'
+import {
+  fenceLengthOf,
+  fenceNeed,
+  fenceQuotedText,
+  inlineUntrusted,
+} from './quoted-text-fence.js'
+import {
+  detectSecrets,
+  maskSecrets,
+  projectSecretsToSlice,
+  redactSecretsForLog,
+  secretSpanKey,
+} from './secret-mask.js'
+import {
   CHECKPOINT_PROMPT,
   DEFAULT_CHECK_RATIO,
   DEFAULT_WINDOW,
@@ -638,6 +678,115 @@ test('context-messages canonical source classifier aligns with omnimux-bots deli
   assert.equal(isContextOnlyMessage({ role: 'assistant', source: { kind: 'omnimux-bots', role: 'cancelled' } }), false)
 })
 
+// --- secret-mask.js, quoted-text-fence.js, memory-copy.js, memory-tidy-planner.js ---
+
+test('secret-mask detects and redacts tokens, JWTs, URL passwords, and PEM keys cleanly', () => {
+  const token = ['sk', 'proj1234567890abcdef'].join('-')
+  const text = `url=https://user:s3cr3t@example.com key=${token}`
+  const spans = detectSecrets(text)
+  assert.equal(spans.length, 2)
+  assert.equal(spans[0].kind, 'url-password')
+  assert.equal(spans[1].kind, 'token')
+  assert.match(secretSpanKey(spans[1]), /^\d+:sk-/)
+  assert.equal(redactSecretsForLog(text), 'url=https://user:[hidden]@example.com key=sk-[hidden]')
+  assert.equal(maskSecrets(text, new Set([spans[1].key])).includes(token), true)
+  const clipped = projectSecretsToSlice(text, `key=${token.slice(0, 12)}`, spans)
+  assert.equal(clipped.length, 1)
+  assert.equal(clipped[0].clipped, true)
+})
+
+test('quoted-text-fence grows past embedded angle brackets and sanitizes inline untrusted labels', () => {
+  assert.equal(fenceNeed('normal >>> text'), 3)
+  assert.equal(fenceLengthOf('attack >>>>>> break'), 7)
+  const fenced = fenceQuotedText('hello >>>>>> break', 'label\n[bad]')
+  assert.match(fenced, /^<<<<<<< label bad\nhello >>>>>> break\n>>>>>>>$/)
+  assert.equal(inlineUntrusted('Alice\t[admin]\nLine', 40), 'Alice admin Line')
+  assert.equal(inlineUntrusted('a'.repeat(20), 10).endsWith('…'), true)
+})
+
+test('memory-copy uses OmniMux Bots branding, omnimux_bot_* tool names, and zero middle dots', () => {
+  const rules = memoryRules(true)
+  assert.match(rules, /omnimux_bot_remember/)
+  assert.match(rules, /omnimux_bot_delegate/)
+  assert.match(rules, /omnimux_bot_read_own_chat/)
+  assert.match(rules, /omnimux_bot_group_read/)
+  assert.equal(rules.includes('delegate_work'), false)
+  assert.equal(rules.includes('DS Bot'), false)
+  assert.equal(SUMMARY_SYSTEM.includes('OmniMux Bots'), true)
+  assert.equal(OWN_HEADING.includes('MEMORY.md'), true)
+  assert.equal(GROUP_HEADING.includes('Group memory'), true)
+  assert.equal(REVIEW_CHANGES_MAX, 8)
+  assert.match(teamRule(false, false, false), /omnimux_bot_delegate/)
+  assert.match(groupNote(true), /omnimux_bot_remember/)
+  assert.match(summaryRequest({ name: 'Alpha', own: ['- A'], team: [], language: 'English' }), /Alpha/)
+  assert.match(groupSummaryRequest({ name: 'Room', lines: ['- G'], language: 'English' }), /Room/)
+  assert.match(askSystem(false), /OmniMux Bots/)
+  assert.match(reviewSystem({ teamWrites: true, routes: true, rooms: ['Ops'] }), /omnimux_bot_recall/)
+  assert.equal(writtenIn(['你好世界'], 'English'), 'Chinese (简体中文)')
+  assert.equal(writtenIn(['Deploy on Fridays'], 'English'), 'English')
+  const req = reviewRequest({
+    who: 'Bot Alpha',
+    numbered: [{ scope: 'own', file: { topic: 'ops' }, meta: { pinned: true }, text: 'Fact' }],
+    where: 'chat',
+    earlier: [],
+    fresh: ['User: Hi'],
+    language: 'English',
+  })
+  assert.equal(req.includes('·'), false)
+  assert.equal(askRequest({ name: 'Alpha', numbered: [{ scope: 'own', file: { topic: 'ops' }, text: 'Fact' }], language: 'English', text: 'Hi' }).includes('·'), false)
+  assert.equal(tidySystem({ who: 'Alpha', max: 2 }).includes('OmniMux Bots'), true)
+  assert.equal(tidyRequest({ entries: [{ file: { topic: 'ops' }, meta: { added: '2026-12-01' }, text: 'Fact' }], pinned: [{ file: { topic: 'ops' }, text: 'Pin' }], language: 'English' }).includes('·'), false)
+})
+
+test('memory-tidy-planner selects bounded entries, parses tidy JSON, and plans merge/retire/move/about mutations', () => {
+  assert.equal(TIDY_CHARS_DEFAULT, 24_000)
+  assert.equal(isEmptyTopicLines(['# ops', '> note', '']), true)
+  assert.deepEqual(parseTidy('prose {"changes":[{"op":"retire","entry":1,"why":"stale"}]}'), [{ op: 'retire', entry: 1, why: 'stale' }])
+
+  const mainLines = [
+    '# Memory',
+    '',
+    '- Fact one [id: e001; added: 2026-01-01]',
+    '- Fact two [id: e002; added: 2026-01-02]',
+    '- Detail item [id: e003; added: 2026-01-03]',
+    '- Expired item [id: e004; added: 2025-01-01; until: 2025-02-01]',
+    ...Array.from({ length: 11 }, (_, idx) => `- Extra ${idx + 1} [id: ex${String(idx + 1).padStart(2, '0')}; added: 2026-01-10]`),
+  ]
+  const files = [{ topic: undefined, file: 'MEMORY.md', content: `${mainLines.join('\n')}\n`, lines: mainLines }]
+  const parsedMain = parseMemory(files[0].content)
+  const offered = parsedMain.entries.map(e => ({ ...e, file: { ...files[0], lines: parsedMain.lines } }))
+  const ended = [offered[3]]
+  const open = offered.filter((_, idx) => idx !== 3)
+  const { selected, omitted } = selectTidyEntries(open, 10_000)
+  assert.equal(selected.length, 14)
+  assert.equal(omitted, 0)
+  assert.equal(selectPinnedContext([{ file: {}, text: 'keep' }], 100).length, 1)
+  assert.equal(roomInDraftTopic(new Map([['MEMORY.md', parsedMain.lines]]), { kind: 'bot' }, 'work', 20), 'work')
+
+  const plan = planTidyMutations({
+    files: [{ ...files[0], lines: parsedMain.lines }],
+    offered,
+    ended,
+    changes: [
+      { op: 'merge', entries: [1, 2], text: 'Combined fact one and two' },
+      { op: 'move', entry: 3, topic: 'work' },
+      { op: 'about', topic: 'work', text: 'Work project details' },
+    ],
+    numbered: selected,
+    scope: { kind: 'bot', botId: 'b1' },
+    batch: 'batch-1',
+    time: '2026-12-03T00:00:00.000Z',
+    isReaddGuarded: () => false,
+    entryProblem: () => undefined,
+  })
+  assert.equal(plan.counts.retired, 1)
+  assert.equal(plan.counts.merged, 2)
+  assert.equal(plan.counts.moved, 1)
+  assert.ok(plan.retired.some(r => r.why === 'ended'))
+  assert.ok(plan.retired.some(r => r.why === 'merged' && r.into === 'e001'))
+  assert.ok(plan.touched.some(t => t.file === 'work.md' && t.after.includes('Detail item') && t.after.includes('> Work project details')))
+})
+
 // --- Static & license invariants ---
 
 test('M4 vendor modules maintain zero host coupling, de-branding, and license/SHA-256 parity', () => {
@@ -648,8 +797,12 @@ test('M4 vendor modules maintain zero host coupling, de-branding, and license/SH
     'steward.js',
     'context-pack.js',
     'context-messages.js',
+    'secret-mask.js',
+    'quoted-text-fence.js',
+    'memory-copy.js',
+    'memory-tidy-planner.js',
   ]
-  const adaptedFiles = new Set(['steward.js', 'context-pack.js', 'context-messages.js'])
+  const adaptedFiles = new Set(['steward.js', 'context-pack.js', 'context-messages.js', 'memory-copy.js', 'memory-tidy-planner.js'])
 
   const registry = JSON.parse(readFileSync(join(PLUGINS_ROOT, 'scripts/license-registry.json'), 'utf8'))
   const registeredPaths = new Set(registry.packages['omnimux-bots'].upstream[0].paths)
@@ -673,6 +826,10 @@ test('M4 vendor modules maintain zero host coupling, de-branding, and license/SH
       assert.equal(codeWithoutNotice.includes('DS Bot'), false, `${name} must be de-branded outside §4(b) notice`)
       assert.equal(codeWithoutNotice.includes('ds-bot'), false, `${name} must not contain ds-bot outside §4(b) notice`)
       assert.equal(/\bread_own_chat\b/.test(codeWithoutNotice), false, `${name} must use omnimux_bot_read_own_chat`)
+      assert.equal(/\bdelegate_work\b/.test(codeWithoutNotice), false, `${name} must use omnimux_bot_delegate`)
+      if (name === 'memory-copy.js') {
+        assert.equal(codeWithoutNotice.includes('·'), false, 'memory-copy.js must not contain middle dots')
+      }
     }
 
     assert.ok(registeredPaths.has(relPath), `${relPath} must be registered in license-registry.json`)

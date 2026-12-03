@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { REPLY_KIND } from '../vendor/context-pack.js'
 import { createContextRuntime } from './context-runtime.js'
 import { BOTS_SOURCE_KIND, HANDOFF_ACK } from './delivery.js'
-import { install as installParts } from './parts.js'
+import { createBotRuntime } from './index.js'
+import { historyEntry, install as installParts } from './parts.js'
 
 test('M4 parts compaction hook disables auto/manual DSH compaction, routes summarize to writeCheckpoint, and restores cleanly on close', async t => {
   const rootDir = mkdtempSync(join(tmpdir(), 'omx-parts-'))
@@ -190,4 +192,200 @@ test('M4 parts compaction hook disables auto/manual DSH compaction, routes summa
   assert.equal(sharedEngine.compactIfNeeded, originalIfNeeded)
   assert.equal(sharedEngine.compactNow, originalNow)
   assert.equal(sharedEngine.summarize, originalSummarize)
+})
+
+test('M4 REPLY_KIND and historyEntry support data.content and data.message.content fallback', () => {
+  assert.equal(REPLY_KIND, 'user-question-reply')
+  const directReply = historyEntry({
+    type: 'user/message',
+    data: { source: { kind: REPLY_KIND }, content: [{ type: 'text', text: '{"questions":[{"id":"q1","question":"Pick"}],"answers":[{"id":"q1","selected":["A"]}]}' }] },
+  }, false)
+  assert.match(directReply?.text ?? '', /Answer: A/)
+
+  const nestedReply = historyEntry({
+    type: 'user/message',
+    data: { source: { kind: REPLY_KIND }, message: { content: [{ type: 'text', text: '{"questions":[{"id":"q2","question":"Env"}],"answers":[{"id":"q2","selected":["prod"]}]}' }] } },
+  }, false)
+  assert.match(nestedReply?.text ?? '', /Answer: prod/)
+
+  const nestedUser = historyEntry({
+    type: 'user/message',
+    data: { source: { kind: 'user' }, message: { content: [{ type: 'text', text: 'Nested user body' }] } },
+  }, false)
+  assert.equal(nestedUser?.text, 'Nested user body')
+  assert.equal(nestedUser?.who, 'user')
+})
+
+test('M4 parts.startSwitch integrates with real createBotRuntime (provisionSession, C16, private isolation, runningJobs, transactional updateState)', async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-parts-rt-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  const wsDir = join(rootDir, 'ws')
+  const extraDir = join(rootDir, 'extra-ro')
+  const privDir = join(rootDir, 'priv')
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(wsDir, { recursive: true })
+  mkdirSync(extraDir, { recursive: true })
+  mkdirSync(privDir, { recursive: true })
+
+  let savedState
+  const createdSessions = []
+  const selectedModels = []
+  const permissionApplies = []
+  const writableRoots = []
+  const agentsMap = new Map()
+  const sessionsMap = new Map()
+
+  const makeSession = (sid, cwd = wsDir) => {
+    const sess = {
+      id: sid,
+      seq: 2,
+      header: { id: sid, cwd },
+      requestHeader: () => ({ config: { provider: 'p', model: 'm' } }),
+      deriveMessages: () => [{ role: 'user', content: [{ type: 'text', text: 'Continue work' }], source: { kind: 'user' } }],
+      surface: { nodes: [] },
+    }
+    sessionsMap.set(sid, sess)
+    agentsMap.set(sid, { id: sid, sessionId: sid, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, session: sess })
+    return sess
+  }
+
+  const fakeBridge = {
+    async resolveModelInfo() {
+      return { context: { contextWindow: 100_000 }, defaultMaxTokens: 4096, reasoning: { efforts: [{ id: 'off' }, { id: 'high' }] } }
+    },
+    async completeAuxiliary() {
+      return {
+        text: [
+          '## Goals\nSwitch cleanly.',
+          '## Progress\nHalf done.',
+          '## Next step\nKeep going.',
+        ].join('\n\n'),
+        finish: { kind: 'stop' },
+      }
+    },
+    registerZeroLlmInterceptor() { return () => {} },
+  }
+
+  const fakeCtx = {
+    get: name => (
+      name === 'dshHome' ? dshHome
+        : name === 'omnimuxBotLlmBridge' ? fakeBridge
+          : name === 'sandboxPolicy' ? {
+              registerWritableRoot: (session, dir) => {
+                writableRoots.push({ sessionId: session?.id ?? session, dir })
+                return () => {}
+              },
+            }
+            : name === 'permissionPresets' ? {
+                names: ['allow_all'],
+                resolve: preset => preset,
+                set: (session, mode) => {
+                  permissionApplies.push({ sid: session?.id ?? session, mode })
+                  return () => {}
+                },
+              }
+              : name === 'jobs' ? {
+                  list: () => [
+                    { id: 'job-running', status: 'running' },
+                    { id: 'job-done', status: 'completed' },
+                  ],
+                }
+                : undefined
+    ),
+    logger: { warn() {}, info() {} },
+    tools: {
+      tools: new Map(),
+      register(def, opts) { this.tools.set(def.name, { def, opts }); return () => this.tools.delete(def.name) },
+    },
+    on: () => () => {},
+    agents: { get: id => agentsMap.get(id), list: () => [...agentsMap.values()] },
+    sessions: { get: id => sessionsMap.get(id), async flush() { return true } },
+    storageDomain: {
+      async open(spec) {
+        return {
+          global: {
+            get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
+            async set(next) { savedState = spec.global.schema.parse(structuredClone(next)) },
+          },
+          async close() {},
+        }
+      },
+    },
+    workspaceRegistry: (() => {
+      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
+      return { get: id => (id === 'ws-1' ? ws1 : undefined) }
+    })(),
+    sessionQuery: { observeSession: async () => { throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' }) } },
+    sessionController: {
+      async create(opts) {
+        createdSessions.push(opts)
+        makeSession(opts.sessionId, opts.cwd ?? wsDir)
+        return { sessionId: opts.sessionId }
+      },
+      async resolveAgent(id) { return { agent: agentsMap.get(id) ?? (makeSession(id), agentsMap.get(id)) } },
+      async selectModel(opts) {
+        selectedModels.push(opts)
+        return {}
+      },
+      async rename() {},
+      async cancel() {},
+      async prompt() { return { accepted: true, deferred: true } },
+      async page() { return { records: [], hasMore: false } },
+    },
+  }
+
+  const runtime = await createBotRuntime(fakeCtx, { memoryReview: false, memoryTidy: false, memoryPruneSnapshots: false })
+  t.after(() => runtime.close())
+
+  const bot = await runtime.run({
+    requestId: 'c1',
+    action: 'createBot',
+    name: 'SwitchBot',
+    main: true,
+    workspaceId: 'ws-1',
+    model: 'p/m',
+    permission: 'allow_all',
+    extraDirs: [extraDir],
+    role: 'Lead',
+    instructions: 'Lead',
+  })
+  const privBot = await runtime.run({
+    requestId: 'c2',
+    action: 'createBot',
+    name: 'PrivBot',
+    private: true,
+    workDir: privDir,
+    model: 'p/m',
+    role: 'Priv',
+    instructions: 'Priv',
+  })
+
+  // Start a real running task and verify runningJobs filters active vs terminal works
+  const startTaskTool = fakeCtx.tools.tools.get('omnimux_bot_start_task').def
+  const startMsg = await startTaskTool.execute({ title: 'Active job', brief: 'Do work' }, { agent: agentsMap.get(bot.sessionId), callId: 'st-1' })
+  assert.match(startMsg, /Started background task/)
+  assert.equal(runtime.botTasks.runningJobs(bot.sessionId).length, 1)
+
+  const preSwitchCount = createdSessions.length
+  const ok = await runtime.parts.startSwitch(agentsMap.get(bot.sessionId), { hard: true })
+  assert.equal(ok, true)
+
+  const snapAfter = runtime.snapshot()
+  const updatedBot = snapAfter.bots.find(b => b.id === bot.botId)
+  assert.notEqual(updatedBot.sessionId, bot.sessionId)
+  assert.equal(updatedBot.segments.length, 1)
+  assert.equal(updatedBot.segments[0].sessionId, bot.sessionId)
+  assert.ok(createdSessions.length > preSwitchCount)
+  assert.ok(selectedModels.some(m => m.sessionId === updatedBot.sessionId && m.provider === 'p' && m.model === 'm'))
+  assert.ok(permissionApplies.some(p => p.sid === updatedBot.sessionId && p.mode === 'allow_all'))
+  assert.ok(writableRoots.some(r => r.sessionId === updatedBot.sessionId && r.dir === realpathSync(extraDir)))
+
+  // Concurrent startSwitch on PrivBot must not leak extraDirs writable roots
+  const writableBeforePriv = writableRoots.length
+  const okPriv = await runtime.parts.startSwitch(agentsMap.get(privBot.sessionId), { hard: true })
+  assert.equal(okPriv, true)
+  const updatedPriv = runtime.snapshot().bots.find(b => b.id === privBot.botId)
+  assert.notEqual(updatedPriv.sessionId, privBot.sessionId)
+  assert.equal(writableRoots.slice(writableBeforePriv).some(r => r.sessionId === updatedPriv.sessionId), false)
 })

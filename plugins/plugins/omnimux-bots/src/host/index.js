@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { MEMORY_LIMITS } from '../vendor/memory-entries.js'
 import { foregroundAddress, pushThreadPart, resolveLogicalSession, taskAddress } from '../vendor/threads.js'
 import { mountBotAgentScopes } from './agent-scopes.js'
 import { createApprovalsService } from './approvals.js'
@@ -546,15 +547,48 @@ async function mountRuntime(ctx, domain, options = {}) {
     load: async () => {},
     hasLoaded: () => true,
     save: async () => serialize(() => commitDirect(structuredClone(state))),
-    updateMemoryPrefs: async (patch = {}) => serialize(async () => {
+    updateState: (mutator, { attachSessionId, sessionId } = {}) => serialize(async () => {
       const draft = structuredClone(state)
-      draft.prefs = {
-        ...(draft.prefs ?? {}),
-        ...(patch.autoRecall !== undefined ? { memoryAutoRecall: patch.autoRecall !== false } : {}),
-        ...(patch.limits !== undefined ? { memoryLimits: { ...(draft.prefs?.memoryLimits ?? {}), ...patch.limits } } : {}),
-      }
-      await commitDirect(draft)
+      const result = await mutator(draft)
+      if (result?.__skipSave) return result.value
+      await commitDirect(draft, { sessionId: attachSessionId ?? sessionId })
+      return result
     }),
+    updateMemoryPrefs: async (patch = {}) => {
+      if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
+        throw new BotError('invalid', 'Memory configuration must be an object.')
+      }
+      if (patch.autoRecall !== undefined && typeof patch.autoRecall !== 'boolean') {
+        throw new BotError('invalid', 'autoRecall must be a boolean.')
+      }
+      let nextLimits
+      if (patch.limits !== undefined) {
+        if (patch.limits === null || typeof patch.limits !== 'object' || Array.isArray(patch.limits)) {
+          throw new BotError('invalid', 'Memory limits must be a plain object.')
+        }
+        const allowedKeys = new Set(Object.keys(MEMORY_LIMITS))
+        nextLimits = {}
+        for (const [key, value] of Object.entries(patch.limits)) {
+          if (!allowedKeys.has(key)) {
+            throw new BotError('invalid', `Unknown memory limit key "${key}".`)
+          }
+          const maxBound = key === 'topics' ? 500 : key === 'entry' ? 2000 : 1_000_000
+          if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0 || value > maxBound) {
+            throw new BotError('invalid', `Memory limit "${key}" must be an integer between 1 and ${maxBound}.`)
+          }
+          nextLimits[key] = value
+        }
+      }
+      return serialize(async () => {
+        const draft = structuredClone(state)
+        draft.prefs = {
+          ...(draft.prefs ?? {}),
+          ...(patch.autoRecall !== undefined ? { memoryAutoRecall: patch.autoRecall } : {}),
+          ...(nextLimits !== undefined ? { memoryLimits: { ...(draft.prefs?.memoryLimits ?? {}), ...nextLimits } } : {}),
+        }
+        await commitDirect(draft)
+      })
+    },
     readOnly: () => (scheduler?.isReadOnly?.() === true ? 'Another window owns the Bot workspace lock.' : undefined),
     warn: formatWarn,
     botOf: botId => state.bots?.[botId],
@@ -580,16 +614,52 @@ async function mountRuntime(ctx, domain, options = {}) {
       if (!bot) return undefined
       return bot.workspaceId ? (ctx.workspaceRegistry?.get?.(bot.workspaceId)?.path ?? bot.workDir) : bot.workDir
     },
-    createSession: async (title, { dir, bot } = {}) => {
-      const res = await provisionSession(ctx, {
-        name: title,
-        workDir: dir,
-        model: bot?.model,
-        effort: bot?.effort,
-        permission: bot?.permission,
+    createSession: async (title, { dir, bot, room } = {}) => {
+      const sessionId = room && !bot
+        ? mint('session-room')
+        : room
+          ? `bot-room-${randomUUID()}`
+          : mint('session-bot')
+      const explicitDir = typeof dir === 'string' && dir.trim() !== ''
+        ? dir.trim()
+        : (bot?.workDir ?? room?.workDir ?? (bot?.workspaceId ? undefined : getTeamDir?.()))
+      await provisionSession(ctx, {
+        sessionId,
+        ...(explicitDir ? { cwd: explicitDir } : { workspaceId: bot?.workspaceId }),
+        title,
+        ...(bot?.agentPreset ? { agentPreset: bot.agentPreset } : {}),
       })
-      return typeof res === 'string' ? res : res?.sessionId
+      return sessionId
     },
+    configureSession: async (sessionId, { botId, roomId } = {}) => {
+      const bot = botId ? state.bots?.[botId] : undefined
+      const room = roomId ? state.rooms?.[roomId] : undefined
+      if (!sessionId || !bot) return
+      if (bot.model && typeof ctx.sessionController?.selectModel === 'function') {
+        const pendingSelections = {}
+        await runtimeConfig.applyBotModel(structuredClone(bot), {
+          sessions: [sessionId],
+          sessionModelSelections: pendingSelections,
+        }).catch(err => ctx.logger?.warn?.('omnimux-bots: applyBotModel on session switch failed', err))
+        if (Object.keys(pendingSelections).length > 0) {
+          await m4Rt.updateState((draft) => {
+            draft.sessionModelSelections = { ...(draft.sessionModelSelections ?? {}), ...pendingSelections }
+          }).catch(err => ctx.logger?.warn?.('omnimux-bots: persisting sessionModelSelections failed', err))
+        }
+      }
+      if (bot.permission || room?.permission) {
+        await runtimeConfig.applyPermission(bot, sessionId, room)
+          .catch(err => ctx.logger?.warn?.('omnimux-bots: applyPermission on session switch failed', err))
+      }
+      if (bot.private !== true) {
+        const dirs = extraFolders.extraDirsOfSession(sessionId)
+        if (dirs.length > 0) {
+          const sessionObj = ctx.sessions?.get?.(sessionId) ?? ctx.agents?.get?.(sessionId)?.session ?? sessionId
+          extraFolders.syncWritableRoots(sessionObj, dirs)
+        }
+      }
+    },
+    runningJobs: sid => botTasks.runningJobs(sid),
     resolveAgent: async (sid) => {
       const resolved = await ctx.sessionController?.resolveAgent?.(sid)
       return resolved?.agent ?? resolved

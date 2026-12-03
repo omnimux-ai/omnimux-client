@@ -1,4 +1,4 @@
-import { BOTS_APPROVAL, BOTS_CHANGED, BOTS_ROOM_EVENT, BOTS_ROUTE } from '../protocol.js'
+import { BOTS_APPROVAL, BOTS_CHANGED, BOTS_MEMORY_CHANGED, BOTS_ROOM_EVENT, BOTS_ROUTE } from '../protocol.js'
 
 const empty = Object.freeze([])
 const emptyObject = Object.freeze({})
@@ -43,6 +43,7 @@ function withSessionStorage(readStorage, action) {
 export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStorage = () => globalThis.sessionStorage }) {
   const listeners = new Set()
   const roomEventListeners = new Set()
+  const memoryEventListeners = new Set()
   const pending = new Map()
   const inFlightCatalogs = new Map()
   const liveSpeakersByRoom = new Map()
@@ -264,9 +265,18 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     for (const listener of roomEventListeners) listener(ev)
   }
 
+  function handleMemoryEvent(raw) {
+    const ev = raw?.payload ?? raw
+    if (ev?.refresh === true || ev?.prefsChanged === true) {
+      void refresh()
+    }
+    for (const listener of memoryEventListeners) listener(ev)
+  }
+
   const unsubscribeChanges = events.subscribe(BOTS_CHANGED, refresh)
   const unsubscribeApprovals = events.subscribe(BOTS_APPROVAL, refresh)
   const unsubscribeRoomEvents = events.subscribe(BOTS_ROOM_EVENT, handleRoomEvent)
+  const unsubscribeMemoryEvents = events.subscribe(BOTS_MEMORY_CHANGED, handleMemoryEvent)
   const unsubscribeReconnect = events.subscribe('omnimux:connected', refresh)
   void refresh()
 
@@ -278,6 +288,10 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
     subscribeRoomEvents(listener) {
       roomEventListeners.add(listener)
       return () => roomEventListeners.delete(listener)
+    },
+    subscribeMemoryEvents(listener) {
+      memoryEventListeners.add(listener)
+      return () => memoryEventListeners.delete(listener)
     },
     getSnapshot: () => snapshot,
     getActiveRoomId: () => activeRoomId,
@@ -417,8 +431,10 @@ export function createBotClient({ fetcher, events, route = BOTS_ROUTE, readStora
       unsubscribeChanges()
       unsubscribeApprovals()
       unsubscribeRoomEvents()
+      unsubscribeMemoryEvents()
       unsubscribeReconnect()
       roomEventListeners.clear()
+      memoryEventListeners.clear()
       listeners.clear()
     },
   }

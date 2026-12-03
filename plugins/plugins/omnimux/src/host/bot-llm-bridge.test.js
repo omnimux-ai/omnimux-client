@@ -354,3 +354,56 @@ test('completeAuxiliary accumulates multi-block text responses without overwriti
   const resDelta = await bridgeDelta.completeAuxiliary({ provider: 'deepseek', model: 'deepseek-chat', prompt: 'hi' })
   assert.equal(resDelta.text, 'Alpha Beta')
 })
+
+test('apply forwards memory-changed to omnimux:bots-memory-changed hubEvent', async (t) => {
+  const root = new Context()
+  const subscribers = new Set()
+  const receivedEvents = []
+
+  const hostServices = root.plugin({
+    name: 'test-host-memory-ev',
+    apply(c) {
+      c.provide('tools', { register: () => () => {} })
+      c.provide('systemPrompt', { section: () => () => {}, context: () => () => {} })
+      c.provide('agents', { list: () => [], get: () => undefined })
+      c.provide('llm', { listProviders: () => [], listModels: async () => [] })
+      c.provide('webServer', {
+        register: () => () => {},
+        registerUpgrade() { return () => {} },
+      })
+      c.provide('omnimuxBots', {
+        snapshot: () => ({ bots: [], ownedSessionIds: [], blockedSessionIds: [] }),
+        subscribe(fn) {
+          subscribers.add(fn)
+          return () => subscribers.delete(fn)
+        },
+        run: async () => ({}),
+      })
+    },
+  })
+  await hostServices
+
+  const hubFiber = root.plugin({
+    name: 'omnimux-test-memory-ev',
+    inject: ['tools', 'systemPrompt', 'agents', 'llm'],
+    apply: (ctx) => apply(ctx, { official: { mount: false }, catalog: { remote: false }, apps: { remote: false } }),
+  })
+  await hubFiber
+
+  t.after(async () => {
+    await hubFiber.dispose()
+    await hostServices.dispose()
+  })
+
+  const hubEvents = root.get('hubEvents')
+  const off = hubEvents.subscribe((ev) => receivedEvents.push(ev))
+  t.after(off)
+
+  for (const sub of subscribers) {
+    sub({ type: 'memory-changed', payload: { botId: 'b1', scope: 'own' } })
+  }
+
+  assert.deepEqual(receivedEvents.map(({ type, payload }) => ({ type, payload })), [
+    { type: 'omnimux:bots-memory-changed', payload: { botId: 'b1', scope: 'own' } },
+  ])
+})

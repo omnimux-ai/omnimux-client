@@ -2,6 +2,7 @@ export const BOTS_ROUTE = '/omnimux/bots'
 export const BOTS_CHANGED = 'omnimux:bots-changed'
 export const BOTS_ROOM_EVENT = 'omnimux:bots-room-event'
 export const BOTS_APPROVAL = 'omnimux:bots-approval'
+export const BOTS_MEMORY_CHANGED = 'omnimux:bots-memory-changed'
 
 export const EFFORT_LEVELS = Object.freeze(['low', 'medium', 'high', 'xhigh'])
 export const PERMISSION_PRESETS = Object.freeze(['read-only', 'ask', 'review', 'danger-full-access'])

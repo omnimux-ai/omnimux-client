@@ -1,146 +1,70 @@
-// Daily round-robin memory tidy: deduplicates/merges related entries, resolves
-// contradictions, moves topic details out of MEMORY.md, and retires expired entries
-// into `retired.jsonl` with conflict-checked `undoTidy` batch snapshots.
+/**
+ * OmniMux Bots daily memory tidy scheduler and conflict-checked batch undo host shell.
+ * Pure entry selection, budget checks, and draft planning live in `../vendor/memory-tidy-planner.js`.
+ */
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { entryId, isExpired, isPinned } from '../vendor/memory-entries.js'
+import { tidyRequest, tidySystem } from '../vendor/memory-copy.js'
 import {
-  HEADING,
-  MAIN,
-  MEMORY_LIMITS,
-  addLink,
-  cleanEntry,
-  cleanTopic,
-  entryId,
-  formatEntry,
-  insertEntry,
-  isExpired,
-  isPinned,
-  joinLines,
-  parseMemory,
-  removeLink,
-} from '../vendor/memory-entries.js'
-import { tidyRequest, tidySystem } from './memory-copy.js'
-import { inlineUntrusted } from './quoted-text-fence.js'
+  TIDY_CHARS_DEFAULT,
+  TIDY_CHARS_MAX,
+  TIDY_CHARS_MIN,
+  TIDY_ENTRIES_MIN,
+  TIDY_ITEMS_SHOWN,
+  TIDY_SHARE_MAX,
+  parseTidy,
+  planTidyMutations,
+  selectPinnedContext,
+  selectTidyEntries,
+} from '../vendor/memory-tidy-planner.js'
+import { inlineUntrusted } from '../vendor/quoted-text-fence.js'
 
-const EVERY_MS = 30 * 60_000
-const ENTRIES_MIN = 8
-const SHARE_MAX = 5
-const RETIRED = 'retired.jsonl'
-const NOTE_MAX = 120
-const ITEMS_SHOWN = 20
-const TIDY_CHARS_MIN = 4_000
-const TIDY_CHARS_DEFAULT = 24_000
-const TIDY_CHARS_MAX = 32_000
-const PINNED_CONTEXT_MAX = 4_000
-const FAILURE_BACKOFF_MS = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000, 12 * 60 * 60_000]
+const DEFAULT_INTERVAL_MS = 30 * 60_000
+const RETIRED_LOG = 'retired.jsonl'
+const RETRY_SCHEDULE_MS = [15 * 60_000, 60 * 60_000, 4 * 60 * 60_000, 12 * 60 * 60_000]
 
-const sha256 = data => createHash('sha256').update(data).digest('hex')
-const isEmptyTopicLines = lines => lines.every(line => line.trim() === '' || HEADING.test(line) || /^>\s/.test(line))
+function digestSha256(payload) {
+  return createHash('sha256').update(payload).digest('hex')
+}
 
-function fileSizeOf(path) {
+function readByteLength(filePath) {
   try {
-    return statSync(path, { throwIfNoEntry: false })?.size ?? 0
+    return statSync(filePath, { throwIfNoEntry: false })?.size ?? 0
   } catch {
     return 0
   }
 }
 
-function readTailBytes(path, offset) {
+function readAppendedTail(filePath, offset) {
   let fd
   try {
-    fd = openSync(path, 'r')
-  } catch (error) {
-    if (error?.code === 'ENOENT') return offset === 0 ? Buffer.alloc(0) : undefined
-    throw error
+    fd = openSync(filePath, 'r')
+  } catch (err) {
+    if (err?.code === 'ENOENT') return offset === 0 ? Buffer.alloc(0) : undefined
+    throw err
   }
   try {
-    const size = fstatSync(fd).size
-    if (size < offset) return undefined
-    const length = size - offset
-    const buf = Buffer.alloc(length)
-    let at = 0
-    while (at < length) {
-      const read = readSync(fd, buf, at, length - at, offset + at)
-      if (read === 0) break
-      at += read
+    const totalSize = fstatSync(fd).size
+    if (totalSize < offset) return undefined
+    const byteCount = totalSize - offset
+    const buffer = Buffer.alloc(byteCount)
+    let cursor = 0
+    while (cursor < byteCount) {
+      const bytesRead = readSync(fd, buffer, cursor, byteCount - cursor, offset + cursor)
+      if (bytesRead === 0) break
+      cursor += bytesRead
     }
-    return buf.subarray(0, at)
+    return buffer.subarray(0, cursor)
   } finally {
     closeSync(fd)
   }
 }
 
-function selectTidyEntries(open, budget) {
-  const main = []
-  const byTopic = new Map()
-  for (const entry of open) {
-    const topic = entry.file.topic
-    if (topic === undefined) main.push(entry)
-    else {
-      let bucket = byTopic.get(topic)
-      if (bucket === undefined) {
-        bucket = []
-        byTopic.set(topic, bucket)
-      }
-      bucket.push(entry)
-    }
-  }
-  const orderedTopics = [...byTopic.values()].sort((a, b) => b.length - a.length)
-  const ordered = [...main, ...orderedTopics.flat()]
-  const selected = []
-  let used = 0
-  for (const entry of ordered) {
-    const cost = entry.text.length
-    if (selected.length > 0 && used + cost > budget) continue
-    selected.push(entry)
-    used += cost
-  }
-  return { selected, omitted: open.length - selected.length }
-}
-
-function selectPinnedContext(pinned, budget = PINNED_CONTEXT_MAX) {
-  const main = pinned.filter(entry => entry.file.topic === undefined)
-  const topics = pinned.filter(entry => entry.file.topic !== undefined)
-  const kept = []
-  let used = 0
-  for (const entry of [...main, ...topics]) {
-    if (used + entry.text.length > budget) continue
-    kept.push(entry)
-    used += entry.text.length
-  }
-  return kept
-}
-
-function roomInDraftTopic(draft, scope, topic, lineLength) {
-  let topicCount = 0
-  for (const [file, lines] of draft) {
-    if (file !== MAIN && !isEmptyTopicLines(lines)) topicCount += 1
-  }
-  for (let at = 1; ; at += 1) {
-    const name = at === 1 ? topic : `${topic}-${at}`
-    const file = `${name}.md`
-    const lines = draft.get(file)
-    if (lines !== undefined && !isEmptyTopicLines(lines)) {
-      if (joinLines(lines).length + lineLength + 1 <= MEMORY_LIMITS.topic) return name
-      continue
-    }
-    if (scope.kind !== 'team' && topicCount >= MEMORY_LIMITS.topics) return undefined
-    return name
-  }
-}
-
-function parseTidy(text) {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start === -1 || end <= start) return undefined
-  try {
-    const value = JSON.parse(text.slice(start, end + 1))
-    return Array.isArray(value?.changes) ? value.changes : undefined
-  } catch {
-    return undefined
-  }
+function codedError(message, code) {
+  return Object.assign(new Error(message), { code })
 }
 
 export function installTidy(rt, memory) {
@@ -176,350 +100,370 @@ export function installTidy(rt, memory) {
     readdGuarded,
   } = memory
 
-  const statePath = scope => join(dirOf(scope), 'tidied.json')
-  const tidyDir = scope => join(dirOf(scope), 'tidy')
-  const batchPath = (scope, batch) => join(tidyDir(scope), `${batch}.json`)
-  const doneOf = (scope) => {
+  const statusFile = scope => join(dirOf(scope), 'tidied.json')
+  const snapshotFolder = scope => join(dirOf(scope), 'tidy')
+  const batchSnapshotFile = (scope, batchId) => join(snapshotFolder(scope), `${batchId}.json`)
+
+  function readLastRecord(scope) {
     try {
-      return JSON.parse(readFileSync(statePath(scope), 'utf8'))
+      return JSON.parse(readFileSync(statusFile(scope), 'utf8'))
     } catch {
       return undefined
     }
   }
-  const staleBatchFiles = (scope, keepBatch) => {
-    const dir = tidyDir(scope)
+
+  function listObsoleteSnapshots(scope, activeBatch) {
+    const folder = snapshotFolder(scope)
     try {
-      return readdirSync(dir)
-        .filter(name => name.endsWith('.json') && name !== `${keepBatch}.json`)
-        .map(name => join(dir, name))
+      return readdirSync(folder)
+        .filter(entry => entry.endsWith('.json') && entry !== `${activeBatch}.json`)
+        .map(entry => join(folder, entry))
     } catch {
       return []
     }
   }
 
-  function jobs() {
+  function enumerateScopes() {
     const state = rt.state ?? {}
-    const bots = Object.values(state.bots ?? {}).map(bot => ({ scope: ownScope(bot.id), keeper: bot, who: `one Bot, ${inlineUntrusted(bot.name)}` }))
-    const rooms = Object.values(state.rooms ?? {}).flatMap((room) => {
+    const botJobs = Object.values(state.bots ?? {}).map(bot => ({
+      scope: ownScope(bot.id),
+      keeper: bot,
+      who: `one Bot, ${inlineUntrusted(bot.name)}`,
+    }))
+    const roomJobs = Object.values(state.rooms ?? {}).flatMap((room) => {
       const keeper = keeperOf(room)
-      return keeper === undefined ? [] : [{ scope: groupScope(room.id), keeper, who: `one group chat, "${inlineUntrusted(room.name)}"` }]
+      return keeper
+        ? [{ scope: groupScope(room.id), keeper, who: `one group chat, "${inlineUntrusted(room.name)}"` }]
+        : []
     })
-    const main = Object.values(state.bots ?? {}).find(bot => rt.isMain(bot.id))
-    return [...bots, ...rooms, ...(main === undefined ? [] : [{ scope: TEAM, keeper: main, who: 'the notes a team of Bots shares' }])]
+    const leadBot = Object.values(state.bots ?? {}).find(bot => rt.isMain(bot.id))
+    const teamJob = leadBot ? [{ scope: TEAM, keeper: leadBot, who: 'the notes a team of Bots shares' }] : []
+    return [...botJobs, ...roomJobs, ...teamJob]
   }
 
-  const scopeEntries = (job, files) => allEntries(job.scope.kind === 'team' ? files.slice(1) : files)
-  const offeredOf = (job, files) => scopeEntries(job, files).filter(entry => !isPinned(entry))
-  const pinnedOf = (job, files, day) => scopeEntries(job, files).filter(entry => isPinned(entry) && !isExpired(entry, day))
-  const tidyBudget = (keeper) => {
-    const usable = windowUsable?.(keeper)
-    if (usable === undefined) return TIDY_CHARS_DEFAULT
-    return Math.min(TIDY_CHARS_MAX, Math.max(TIDY_CHARS_MIN, Math.floor(usable * 0.25)))
+  const scopeEntriesFor = (job, files) => allEntries(job.scope.kind === 'team' ? files.slice(1) : files)
+  const unpinnedEntries = (job, files) => scopeEntriesFor(job, files).filter(entry => !isPinned(entry))
+  const activePinnedEntries = (job, files, day) => scopeEntriesFor(job, files).filter(entry => isPinned(entry) && !isExpired(entry, day))
+
+  function computeTidyBudget(botKeeper) {
+    const windowChars = windowUsable?.(botKeeper)
+    if (windowChars === undefined) return TIDY_CHARS_DEFAULT
+    const quarter = Math.floor(windowChars * 0.25)
+    return Math.max(TIDY_CHARS_MIN, Math.min(TIDY_CHARS_MAX, quarter))
   }
 
-  async function tidy(job, { expiredOnly = false } = {}) {
-    const key = scopeKey(job.scope)
-    const prior = doneOf(job.scope)
-    const day = today()
+  async function commitPlannedTidy(job, key, day, changes, selected, ended, previousStamp) {
+    const currentFiles = loadScope(job.scope)
+    const currentEntries = unpinnedEntries(job, currentFiles)
+    const batchId = randomUUID()
+    const nowIso = new Date().toISOString()
+
+    const plan = planTidyMutations({
+      files: currentFiles,
+      offered: currentEntries,
+      ended,
+      changes,
+      numbered: selected,
+      scope: job.scope,
+      batch: batchId,
+      time: nowIso,
+      entryProblem,
+      isReaddGuarded: (text, liveInputs) => readdGuarded?.(job.scope, text, { liveInputs }) !== undefined,
+    })
+
+    const nextStamp = {
+      time: nowIso,
+      day,
+      ...(previousStamp?.batch !== undefined ? { previous: previousStamp.batch } : {}),
+      ...plan.counts,
+      ...(plan.touched.length > 0 ? { batch: batchId, items: plan.items.slice(0, TIDY_ITEMS_SHOWN) } : {}),
+    }
+
+    if (plan.touched.length === 0) {
+      if (rt.readOnly() === undefined) {
+        await writeText(statusFile(job.scope), JSON.stringify(nextStamp))
+        await Promise.all(listObsoleteSnapshots(job.scope, '').map(f => unlink(f).catch(() => {})))
+      }
+      return
+    }
+
+    const scopeFolder = dirOf(job.scope)
+    const writeOps = plan.touched.map(entry => (
+      entry.after === null
+        ? removeStep(join(scopeFolder, entry.file))
+        : writeStep(join(scopeFolder, entry.file), entry.after)
+    ))
+
+    const retiredLogPath = join(scopeFolder, RETIRED_LOG)
+    const offset = readByteLength(retiredLogPath)
+    const deltaText = plan.retired.length > 0 ? plan.retired.map(r => `${JSON.stringify(r)}\n`).join('') : ''
+    const deltaHash = plan.retired.length > 0 ? digestSha256(deltaText) : ''
+
+    if (plan.retired.length > 0) writeOps.push(appendStep(retiredLogPath, deltaText, offset))
+    writeOps.push(writeStep(batchSnapshotFile(job.scope, batchId), JSON.stringify({
+      batch: batchId,
+      scope: key,
+      files: plan.touched,
+      retiredOffset: offset,
+      retiredLines: plan.retired.length,
+      retiredHash: deltaHash,
+    })))
+    for (const staleSnapshot of listObsoleteSnapshots(job.scope, batchId)) {
+      writeOps.push(removeStep(staleSnapshot))
+    }
+    writeOps.push(writeStep(statusFile(job.scope), JSON.stringify(nextStamp)))
+
+    await publish({
+      op: 'tidy',
+      scope: key,
+      steps: writeOps,
+      row: {
+        op: 'tidy',
+        scope: key,
+        batch: batchId,
+        ...plan.counts,
+        actor: job.keeper.id,
+        actorName: job.keeper.name,
+        auto: true,
+      },
+    })
+  }
+
+  async function runScopeTidy(job, { expiredOnly = false } = {}) {
+    const scopeId = scopeKey(job.scope)
+    const prevRecord = readLastRecord(job.scope)
+    const currentDay = today()
+
     if (!expiredOnly) await noteWindow?.(job.keeper)?.catch?.(() => {})
-    const files = await settled(() => loadScope(job.scope))
-    const offered = offeredOf(job, files)
-    const pinned = pinnedOf(job, files, day)
-    const ended = offered.filter(entry => isExpired(entry, day))
-    const open = offered.filter(entry => !isExpired(entry, day))
-    const { selected, omitted } = selectTidyEntries(open, tidyBudget(job.keeper))
-    let changes = []
-    if (!expiredOnly && selected.length >= ENTRIES_MIN) {
-      const max = Math.max(1, Math.floor((selected.length + ended.length) / SHARE_MAX))
-      const tidyCacheKey = job.scope.kind === 'group'
+    const loadedFiles = await settled(() => loadScope(job.scope))
+    const unpinned = unpinnedEntries(job, loadedFiles)
+    const pinned = activePinnedEntries(job, loadedFiles, currentDay)
+    const expired = unpinned.filter(e => isExpired(e, currentDay))
+    const active = unpinned.filter(e => !isExpired(e, currentDay))
+    const { selected, omitted } = selectTidyEntries(active, computeTidyBudget(job.keeper))
+
+    let modelChanges = []
+    if (!expiredOnly && selected.length >= TIDY_ENTRIES_MIN) {
+      const cap = Math.max(1, Math.floor((selected.length + expired.length) / TIDY_SHARE_MAX))
+      const cacheKey = job.scope.kind === 'group'
         ? `mem-tidy:group:${job.scope.roomId}`
-        : job.scope.kind === 'team'
-          ? 'mem-tidy:team'
-          : `mem-tidy:${job.keeper.id}`
-      const reply = await botShot(
+        : (job.scope.kind === 'team' ? 'mem-tidy:team' : `mem-tidy:${job.keeper.id}`)
+      const rawReply = await botShot(
         job.keeper,
-        tidySystem({ who: job.who, max }),
-        tidyRequest({ entries: selected, pinned: selectPinnedContext(pinned), omitted, language: languageNow() }),
+        tidySystem({ who: job.who, max: cap }),
+        tidyRequest({
+          entries: selected,
+          pinned: selectPinnedContext(pinned),
+          omitted,
+          language: languageNow(),
+        }),
         {
-          sessionId: job.scope.kind === 'bot' ? rt.chatOf(job.keeper.id) : job.scope.kind === 'group' ? job.scope.roomId : rt.chatOf(job.keeper.id),
+          sessionId: job.scope.kind === 'group' ? job.scope.roomId : rt.chatOf(job.keeper.id),
           kind: 'memory',
-          cacheKey: tidyCacheKey,
+          cacheKey,
         },
       )
-      const parsed = parseTidy(reply)
-      if (parsed === undefined) rt.warn('omnimux-bots: the memory tidy of %s got no list of changes from the model', key)
-      else changes = parsed
+      const parsed = parseTidy(rawReply)
+      if (parsed === undefined) {
+        rt.warn('omnimux-bots: the memory tidy of %s got no list of changes from the model', scopeId)
+      } else {
+        modelChanges = parsed
+      }
     }
+
     await queued(async () => {
       await recoverPending()
       if (rt.botOf(job.keeper.id) === undefined) return
       writable(job.scope, USER)
-      await applyTidy(job, key, day, changes, selected, ended, prior)
+      await commitPlannedTidy(job, scopeId, currentDay, modelChanges, selected, expired, prevRecord)
     })
-  }
-
-  async function applyTidy(job, key, day, changes, numbered, ended, prior) {
-    const files = loadScope(job.scope)
-    const offered = offeredOf(job, files)
-    const byId = new Map(offered.map(entry => [entryId(entry), entry]))
-    const draft = new Map(files.map(file => [file.file, [...file.lines]]))
-    const main = files[0]
-    const budget = { left: Math.max(1, Math.floor(Math.min(offered.length, numbered.length + ended.length) / SHARE_MAX)) }
-    const retired = []
-    const items = []
-    const counts = { merged: 0, moved: 0, retired: 0 }
-    const batch = randomUUID()
-    const time = new Date().toISOString()
-    const take = (entry) => { draft.set(entry.file.file, draft.get(entry.file.file).filter(line => line !== entry.file.lines[entry.line])) }
-    const retire = (entry, why, extra = {}) => retired.push({ batch, time, file: entry.file.file, line: entry.file.lines[entry.line], why, ...extra })
-    const unchanged = (expected) => {
-      if (expected === undefined) return undefined
-      const current = byId.get(entryId(expected))
-      if (current?.file.file === expected.file.file && current.file.lines[current.line] === expected.file.lines[expected.line]) return current
-      return undefined
-    }
-    const pick = at => unchanged(numbered[Number(at) - 1])
-    const used = new Set()
-
-    for (const expected of ended) {
-      const entry = unchanged(expected)
-      if (entry === undefined) continue
-      take(entry)
-      retire(entry, 'ended')
-      used.add(entry)
-      counts.retired += 1
-      items.push({ op: 'retired', text: entry.text })
-    }
-
-    for (const change of changes) {
-      const op = String(change?.op ?? '')
-      if (op === 'about') {
-        const name = cleanTopic(change.topic)
-        const lines = draft.get(`${name}.md`)
-        const text = cleanEntry(change.text).slice(0, NOTE_MAX)
-        if (name === undefined || lines === undefined || text === '' || entryProblem(text) !== undefined) continue
-        const kept = lines.filter(line => !/^>\s*\S/.test(line))
-        const title = kept.findIndex(line => HEADING.test(line))
-        while (title !== -1 && kept[title + 1] === '' && kept[title + 2] === '') kept.splice(title + 1, 1)
-        kept.splice(title + 1, 0, ...(kept[title + 1] === '' ? [] : ['']), `> ${text}`)
-        draft.set(`${name}.md`, kept)
-        continue
-      }
-      if (op === 'merge') {
-        const entries = [...new Set((Array.isArray(change.entries) ? change.entries : []).map(pick))]
-        if (entries.some(entry => entry === undefined || used.has(entry))) continue
-        const text = cleanEntry(change.text)
-        if (entries.length < 2 || entries.length > budget.left || entryProblem(text) !== undefined) continue
-        if (readdGuarded?.(job.scope, text, { liveInputs: entries.map(entry => ({ id: entryId(entry), text: entry.text })) }) !== undefined) continue
-        budget.left -= entries.length
-        const [first, ...rest] = entries
-        const line = formatEntry(text, { ...first.meta, id: entryId(first), merged: entries.map(entryId).join(' ') })
-        draft.set(first.file.file, draft.get(first.file.file).map(item => (item === first.file.lines[first.line] ? line : item)))
-        rest.forEach(take)
-        entries.forEach(entry => { retire(entry, 'merged', { into: entryId(first) }); used.add(entry) })
-        counts.merged += entries.length
-        items.push({ op: 'merged', text })
-        continue
-      }
-      const entry = pick(change?.entry)
-      if (entry === undefined || used.has(entry) || budget.left < 1) continue
-      if (op === 'retire') {
-        budget.left -= 1
-        take(entry)
-        retire(entry, String(change.why ?? '').slice(0, NOTE_MAX) || 'retired')
-        used.add(entry)
-        counts.retired += 1
-        items.push({ op: 'retired', text: entry.text })
-      } else if (op === 'move' && entry.file.topic === undefined) {
-        const raw = cleanTopic(change.topic)
-        if (raw === undefined) continue
-        const line = entry.file.lines[entry.line]
-        const name = roomInDraftTopic(draft, job.scope, raw, line.length)
-        if (name === undefined) continue
-        budget.left -= 1
-        take(entry)
-        const base = draft.get(`${name}.md`) ?? parseMemory(`# ${name}\n`).lines
-        draft.set(`${name}.md`, insertEntry(base, line))
-        if (!parseMemory(joinLines(draft.get(MAIN))).links.includes(name)) draft.set(MAIN, addLink(draft.get(MAIN), name))
-        used.add(entry)
-        counts.moved += 1
-        items.push({ op: 'moved', text: entry.text, topic: name })
-      }
-    }
-
-    const dir = dirOf(job.scope)
-    const touched = []
-    const steps = []
-    const before = new Map(files.map(file => [file.file, file.content]))
-    for (const [file, lines] of draft) {
-      const emptied = file !== MAIN && isEmptyTopicLines(lines)
-      const was = before.get(file) ?? null
-      const now = emptied ? null : lines.length === 0 ? '' : joinLines(lines)
-      if (was === now || (was === '' && lines.length === 0)) continue
-      touched.push({ file, before: was, after: now })
-    }
-    for (const item of touched.filter(entry => entry.after === null)) {
-      const name = item.file.slice(0, -3)
-      const lines = removeLink(draft.get(MAIN), name)
-      draft.set(MAIN, lines)
-    }
-    const mainNow = joinLines(draft.get(MAIN))
-    const mainItem = touched.find(item => item.file === MAIN)
-    if (mainItem !== undefined) mainItem.after = mainNow
-    else if (main.content !== mainNow && main.lines.length > 0) touched.push({ file: MAIN, before: main.content, after: mainNow })
-
-    const record = { time, day, ...(prior?.batch === undefined ? {} : { previous: prior.batch }) }
-    const stamp = { ...record, ...counts, ...(touched.length === 0 ? {} : { batch, items: items.slice(0, ITEMS_SHOWN) }) }
-    if (touched.length === 0) {
-      if (rt.readOnly() === undefined) {
-        await writeText(statePath(job.scope), JSON.stringify(stamp))
-        for (const oldPath of staleBatchFiles(job.scope, '')) await unlink(oldPath).catch(() => {})
-      }
-      return
-    }
-    for (const item of touched) steps.push(item.after === null ? removeStep(join(dir, item.file)) : writeStep(join(dir, item.file), item.after))
-    const retiredPath = join(dir, RETIRED)
-    const retiredOffset = fileSizeOf(retiredPath)
-    const retiredDelta = retired.length > 0 ? `${retired.map(row => JSON.stringify(row)).join('\n')}\n` : ''
-    const retiredHash = retired.length > 0 ? sha256(retiredDelta) : ''
-    if (retired.length > 0) steps.push(appendStep(retiredPath, retiredDelta, retiredOffset))
-    steps.push(writeStep(batchPath(job.scope, batch), JSON.stringify({ batch, scope: key, files: touched, retiredOffset, retiredLines: retired.length, retiredHash })))
-    for (const oldPath of staleBatchFiles(job.scope, batch)) steps.push(removeStep(oldPath))
-    steps.push(writeStep(statePath(job.scope), JSON.stringify(stamp)))
-    await publish({ op: 'tidy', scope: key, steps, row: { op: 'tidy', scope: key, batch, ...counts, actor: job.keeper.id, actorName: job.keeper.name, auto: true } })
   }
 
   async function undoTidy(scope, batch) {
-    const key = scopeKey(scope)
+    const scopeId = scopeKey(scope)
     await queued(async () => {
       await recoverPending()
       writable(scope, USER)
-      const last = doneOf(scope)
-      if (batch === '' || last?.batch !== batch) throw new Error('That tidy is not the latest one of this memory.')
-      const saved = JSON.parse(readFileSync(batchPath(scope, batch), 'utf8'))
-      const dir = dirOf(scope)
-      const read = (file) => { try { return readFileSync(join(dir, file), 'utf8') } catch { return null } }
-      if (saved.files.some(item => read(item.file) !== item.after)) throw new Error('This memory has changed since that tidy, so it cannot be undone as a whole.')
-      const steps = saved.files.map(item => (item.before === null ? removeStep(join(dir, item.file)) : writeStep(join(dir, item.file), item.before)))
-      const retiredPath = join(dir, RETIRED)
-      if (typeof saved.retiredOffset === 'number') {
-        const tail = readTailBytes(retiredPath, saved.retiredOffset)
-        if (tail === undefined) throw new Error('This memory has changed since that tidy, so it cannot be undone as a whole.')
-        if ((saved.retiredLines ?? 0) === 0) {
-          if (tail.length !== 0) throw new Error('This memory has changed since that tidy, so it cannot be undone as a whole.')
-        } else {
-          if (sha256(tail) !== saved.retiredHash) throw new Error('This memory has changed since that tidy, so it cannot be undone as a whole.')
-          steps.push(saved.retiredOffset === 0 ? removeStep(retiredPath) : truncateStep(retiredPath, saved.retiredOffset))
-        }
-      } else if (typeof saved.retiredBefore === 'string') {
-        steps.push(saved.retiredBefore === '' ? removeStep(retiredPath) : writeStep(retiredPath, saved.retiredBefore))
+
+      const latest = readLastRecord(scope)
+      if (!batch || latest?.batch !== batch) {
+        throw codedError('That tidy is not the latest one of this memory.', 'memory/no-match')
       }
-      steps.push(removeStep(batchPath(scope, batch)))
-      const { batch: _gone, items: _items, ...rest } = last
-      steps.push(writeStep(statePath(scope), JSON.stringify({ ...rest, undone: batch })))
-      await publish({ op: 'tidy-undo', scope: key, steps, row: { op: 'tidy-undo', scope: key, batch, actor: 'user', actorName: 'user' } })
+
+      const conflictMsg = 'This memory has changed since that tidy, so it cannot be undone as a whole.'
+      let snap
+      try {
+        snap = JSON.parse(readFileSync(batchSnapshotFile(scope, batch), 'utf8'))
+      } catch {
+        throw codedError(conflictMsg, 'conflict')
+      }
+
+      const folder = dirOf(scope)
+      const readFileOrNull = (rel) => {
+        try { return readFileSync(join(folder, rel), 'utf8') } catch { return null }
+      }
+      if (!Array.isArray(snap.files) || snap.files.some(f => readFileOrNull(f.file) !== f.after)) {
+        throw codedError(conflictMsg, 'conflict')
+      }
+
+      const steps = snap.files.map(f => (
+        f.before === null ? removeStep(join(folder, f.file)) : writeStep(join(folder, f.file), f.before)
+      ))
+
+      const retiredLogPath = join(folder, RETIRED_LOG)
+      if (typeof snap.retiredOffset === 'number') {
+        const tail = readAppendedTail(retiredLogPath, snap.retiredOffset)
+        if (tail === undefined) throw codedError(conflictMsg, 'conflict')
+        if ((snap.retiredLines ?? 0) === 0) {
+          if (tail.length !== 0) throw codedError(conflictMsg, 'conflict')
+        } else {
+          if (digestSha256(tail) !== snap.retiredHash) throw codedError(conflictMsg, 'conflict')
+          steps.push(snap.retiredOffset === 0 ? removeStep(retiredLogPath) : truncateStep(retiredLogPath, snap.retiredOffset))
+        }
+      } else if (typeof snap.retiredBefore === 'string') {
+        steps.push(snap.retiredBefore === '' ? removeStep(retiredLogPath) : writeStep(retiredLogPath, snap.retiredBefore))
+      }
+
+      steps.push(removeStep(batchSnapshotFile(scope, batch)))
+      const { batch: _b, items: _i, ...rest } = latest
+      steps.push(writeStep(statusFile(scope), JSON.stringify({ ...rest, undone: batch })))
+
+      await publish({
+        op: 'tidy-undo',
+        scope: scopeId,
+        steps,
+        row: { op: 'tidy-undo', scope: scopeId, batch, actor: 'user', actorName: 'user' },
+      })
     })
   }
 
-  const tidyView = (scopes) => {
-    const latest = Object.entries(scopes).map(([tag, scope]) => ({ tag, ...doneOf(scope) })).filter(item => item.batch !== undefined).sort((a, b) => String(b.time).localeCompare(String(a.time)))[0]
-    return latest === undefined ? null : { scope: latest.tag, batch: latest.batch, at: latest.time, merged: latest.merged, moved: latest.moved, retired: latest.retired, items: latest.items ?? [] }
+  function tidyView(scopes) {
+    const records = Object.entries(scopes)
+      .map(([tag, scope]) => ({ tag, ...readLastRecord(scope) }))
+      .filter(entry => entry.batch !== undefined)
+      .sort((a, b) => String(b.time).localeCompare(String(a.time)))
+    const latest = records[0]
+    if (!latest) return null
+    return {
+      scope: latest.tag,
+      batch: latest.batch,
+      at: latest.time,
+      merged: latest.merged,
+      moved: latest.moved,
+      retired: latest.retired,
+      items: latest.items ?? [],
+    }
   }
 
-  const hasExpired = (job, day) => {
+  function scopeHasExpiredEntries(job, day) {
     try {
-      return searchEntries(job.scope).some(entry => (job.scope.kind !== 'team' || entry.file.topic !== undefined) && !isPinned(entry) && isExpired(entry, day))
+      return searchEntries(job.scope).some(entry => (
+        (job.scope.kind !== 'team' || entry.file.topic !== undefined)
+        && !isPinned(entry)
+        && isExpired(entry, day)
+      ))
     } catch {
       return false
     }
   }
 
-  const dueReason = (job) => {
-    const last = doneOf(job.scope)
+  function reasonToTidy(job) {
+    const last = readLastRecord(job.scope)
     const day = today()
     if (last?.day === day) return undefined
     if (changedSince(scopeKey(job.scope), last?.time)) return 'changed'
-    return hasExpired(job, day) ? 'expired' : undefined
+    return scopeHasExpiredEntries(job, day) ? 'expired' : undefined
   }
 
-  /** @type {Map<string, {count: number, until: number}>} */
-  const failures = new Map()
-  let nextJobIndex = 0
-  let running = false
-  let closed = false
+  const failureMap = new Map()
+  let roundRobinCursor = 0
+  let inFlight = false
+  let stopped = false
 
-  const backoffFor = (count) => {
-    if (typeof config.memoryTidyBackoffMs === 'number' && config.memoryTidyBackoffMs >= 0) return config.memoryTidyBackoffMs
-    return FAILURE_BACKOFF_MS[Math.min(count - 1, FAILURE_BACKOFF_MS.length - 1)]
+  function nextBackoffMs(attempts) {
+    if (typeof config.memoryTidyBackoffMs === 'number' && config.memoryTidyBackoffMs >= 0) {
+      return config.memoryTidyBackoffMs
+    }
+    return RETRY_SCHEDULE_MS[Math.min(attempts - 1, RETRY_SCHEDULE_MS.length - 1)]
   }
 
-  async function tick() {
-    if (closed || running || rt.readOnly() !== undefined) return
-    running = true
+  async function tidyTick() {
+    if (stopped || inFlight || rt.readOnly() !== undefined) return
+    inFlight = true
     try {
       await rt.load()
-      if (closed) return
-      const list = jobs()
-      if (list.length === 0) return
+      if (stopped) return
+      const scopeList = enumerateScopes()
+      if (scopeList.length === 0) return
+
       const now = Date.now()
-      const start = nextJobIndex % list.length
-      let picked
-      for (let offset = 0; offset < list.length; offset += 1) {
-        const idx = (start + offset) % list.length
-        const job = list[idx]
+      const start = roundRobinCursor % scopeList.length
+      let chosen
+      for (let offset = 0; offset < scopeList.length; offset += 1) {
+        const idx = (start + offset) % scopeList.length
+        const job = scopeList[idx]
         const key = scopeKey(job.scope)
-        const priorFailure = failures.get(key)
-        if (priorFailure !== undefined && now < priorFailure.until) continue
-        const reason = dueReason(job)
-        if (reason === undefined) continue
-        picked = { job, key, reason, idx }
-        break
+        const prior = failureMap.get(key)
+        if (prior && now < prior.until) continue
+        const reason = reasonToTidy(job)
+        if (reason !== undefined) {
+          chosen = { job, key, reason, idx }
+          break
+        }
       }
-      if (picked === undefined) return
-      nextJobIndex = (picked.idx + 1) % list.length
+      if (!chosen) return
+      roundRobinCursor = (chosen.idx + 1) % scopeList.length
+
       try {
-        await tidy(picked.job, { expiredOnly: picked.reason === 'expired' })
-        failures.delete(picked.key)
-      } catch (error) {
-        const count = (failures.get(picked.key)?.count ?? 0) + 1
-        failures.set(picked.key, { count, until: Date.now() + backoffFor(count) })
-        rt.warn('omnimux-bots: the memory tidy of %s failed: %s', picked.key, error?.message ?? error)
+        await runScopeTidy(chosen.job, { expiredOnly: chosen.reason === 'expired' })
+        failureMap.delete(chosen.key)
+      } catch (err) {
+        const attempts = (failureMap.get(chosen.key)?.count ?? 0) + 1
+        failureMap.set(chosen.key, { count: attempts, until: Date.now() + nextBackoffMs(attempts) })
+        rt.warn('omnimux-bots: the memory tidy of %s failed: %s', chosen.key, err?.message ?? err)
       }
-    } catch (error) {
-      rt.warn('omnimux-bots: the memory tidy failed: %s', error?.message ?? error)
+    } catch (err) {
+      rt.warn('omnimux-bots: the memory tidy failed: %s', err?.message ?? err)
     } finally {
-      running = false
+      inFlight = false
     }
   }
 
-  let intervalTimer
+  let timerHandle
   if (config.memoryTidy !== false) {
-    intervalTimer = setInterval(() => void tick(), config.memoryTidyEveryMs ?? EVERY_MS)
-    intervalTimer.unref?.()
+    timerHandle = setInterval(() => void tidyTick(), config.memoryTidyEveryMs ?? DEFAULT_INTERVAL_MS)
+    timerHandle.unref?.()
   }
 
-  const tidyNow = async (key) => {
+  async function tidyNow(key) {
     await rt.load()
-    const job = jobs().find(item => scopeKey(item.scope) === key)
-    if (job !== undefined && doneOf(job.scope)?.day !== today()) {
-      await tidy(job)
-      failures.delete(key)
+    const job = enumerateScopes().find(item => scopeKey(item.scope) === key)
+    if (job && readLastRecord(job.scope)?.day !== today()) {
+      await runScopeTidy(job)
+      failureMap.delete(key)
     }
   }
 
-  const forgetScope = (key) => {
-    if (typeof key === 'string') failures.delete(key)
+  function forgetScope(key) {
+    if (typeof key === 'string') failureMap.delete(key)
   }
 
-  const close = () => {
-    if (closed) return
-    closed = true
-    if (intervalTimer !== undefined) {
-      clearInterval(intervalTimer)
-      intervalTimer = undefined
+  function close() {
+    if (stopped) return
+    stopped = true
+    if (timerHandle !== undefined) {
+      clearInterval(timerHandle)
+      timerHandle = undefined
     }
-    failures.clear()
+    failureMap.clear()
   }
 
-  return { tidyView, undoTidy, tidyNow, tidyTick: tick, forgetScope, close }
+  return {
+    tidyView,
+    undoTidy,
+    tidyNow,
+    tidyTick,
+    forgetScope,
+    close,
+  }
 }

@@ -1,146 +1,198 @@
+/**
+ * Per-session context window resolution, token budget lines, capability profiling,
+ * and serialized `state.contextParts` metadata persistence for OmniMux Bots.
+ */
 import { linesFor } from '../vendor/steward.js'
 
-const PREFIX_WARN_RATIO = 0.4
-const DEFAULT_CACHE_MS = 0
+const LARGE_PREFIX_SHARE = 0.4
 
-export function splitRef(ref) {
-  if (typeof ref !== 'string') return undefined
-  const trimmed = ref.trim()
-  if (trimmed === '') return undefined
-  const slash = trimmed.indexOf('/')
-  if (slash <= 0 || slash === trimmed.length - 1) return undefined
-  return { provider: trimmed.slice(0, slash), model: trimmed.slice(slash + 1) }
-}
-
-export function capabilitiesForKind(kind) {
-  const normalized = kind === 'codex' || kind === 'claude' || kind === 'acp' ? kind : 'model'
-  const isLocal = normalized !== 'model'
+export function splitRef(modelRef) {
+  if (typeof modelRef !== 'string') return undefined
+  const raw = modelRef.trim()
+  const sep = raw.indexOf('/')
+  if (sep <= 0 || sep >= raw.length - 1) return undefined
   return {
-    kind: normalized,
-    isLocal,
-    midTurnHook: !isLocal,
-    compactionMode: !isLocal ? 'checkpoint' : normalized === 'acp' ? 'self' : 'command',
-    selfCompacts: isLocal,
-    canFork: !isLocal,
-    canMoveToBackground: true,
-    instructionChannel: normalized === 'codex' ? 'developer' : normalized === 'acp' ? 'prompt' : 'system',
-    prunesToolResults: !isLocal,
-    sessionCanBeLost: isLocal,
+    provider: raw.slice(0, sep),
+    model: raw.slice(sep + 1),
   }
 }
 
-export function createContextRuntime(ctx, {
-  getState,
-  commitState,
-  withStateLock,
-  ownerOf,
-  botOf,
-  desiredModel,
-  isLocalAgentRoute,
-  isLocalAgentSession,
-  localAgentSupportsFork,
-  localAgentContext,
-  localAgentOf,
-  sessionTokens,
-  isReadOnly,
-  checkRatio,
-  checkTokens,
-  warn = () => {},
-} = {}) {
-  const windowCache = new Map()
-  const prefixWarned = new Set()
-  let pendingSave = null
+export function capabilitiesForKind(engineKind) {
+  const kind = engineKind === 'claude' || engineKind === 'codex' || engineKind === 'acp'
+    ? engineKind
+    : 'model'
+  const localCli = kind !== 'model'
+  return {
+    kind,
+    isLocal: localCli,
+    midTurnHook: !localCli,
+    compactionMode: !localCli ? 'checkpoint' : (kind === 'acp' ? 'self' : 'command'),
+    selfCompacts: localCli,
+    canFork: !localCli,
+    canMoveToBackground: true,
+    instructionChannel: kind === 'codex' ? 'developer' : (kind === 'acp' ? 'prompt' : 'system'),
+    prunesToolResults: !localCli,
+    sessionCanBeLost: localCli,
+  }
+}
 
-  const store = () => {
-    const state = getState?.()
-    if (!state) return {}
-    if (state.contextParts === null || typeof state.contextParts !== 'object' || Array.isArray(state.contextParts)) {
-      state.contextParts = {}
-    }
-    return state.contextParts
+function extractSessionId(target) {
+  if (typeof target === 'string') return target.length > 0 ? target : undefined
+  if (!target || typeof target !== 'object') return undefined
+  if (typeof target.sessionId === 'string' && target.sessionId.length > 0) return target.sessionId
+  if (typeof target.session?.id === 'string' && target.session.id.length > 0) return target.session.id
+  if (typeof target.id === 'string' && target.id.length > 0) return target.id
+  return undefined
+}
+
+function classifyLocalKind(providerId) {
+  if (providerId.startsWith('local-claude')) return 'claude'
+  if (providerId.startsWith('local-codex')) return 'codex'
+  return 'acp'
+}
+
+export function createContextRuntime(ctx, opts = {}) {
+  const {
+    getState,
+    commitState,
+    withStateLock,
+    ownerOf,
+    botOf,
+    desiredModel,
+    isLocalAgentRoute,
+    isLocalAgentSession,
+    localAgentSupportsFork,
+    localAgentContext,
+    localAgentOf,
+    sessionTokens,
+    isReadOnly,
+    checkRatio,
+    checkTokens,
+    warn = () => {},
+  } = opts
+
+  const cachedModelInfo = new Map()
+  const prefixAlertsSent = new Set()
+  const stagedPatches = new Map()
+  let stagedPruneSet = null
+  let flushScheduled = false
+
+  const readOnlyActive = () => isReadOnly?.() === true
+
+  function readRecord(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+    const patch = stagedPatches.get(sessionId)
+    if (patch?.deleted) return undefined
+    const persistedMap = getState?.()?.contextParts
+    const base = persistedMap && typeof persistedMap === 'object' && !Array.isArray(persistedMap) && Object.hasOwn(persistedMap, sessionId)
+      ? persistedMap[sessionId]
+      : undefined
+    if (stagedPruneSet && !stagedPruneSet.has(sessionId) && !patch) return undefined
+    if (!patch) return base && typeof base === 'object' ? base : undefined
+    const merged = { ...(base && typeof base === 'object' ? base : { epoch: 0 }), ...patch.fields }
+    if (patch.clearGroupMeta) delete merged.groupMeta
+    return merged
   }
 
-  const readOnly = () => isReadOnly?.() === true
-  const saveSoon = () => {
-    if (readOnly() || typeof commitState !== 'function' || pendingSave) return
-    pendingSave = queueMicrotask(async () => {
-      pendingSave = null
-      if (readOnly()) return
-      const run = async () => {
-        const current = getState?.()
-        if (!current) return
-        const parts = store()
-        await commitState({ ...current, contextParts: structuredClone(parts) })
+  function scheduleFlush() {
+    if (flushScheduled || readOnlyActive() || typeof commitState !== 'function') return
+    flushScheduled = true
+    queueMicrotask(async () => {
+      flushScheduled = false
+      if (readOnlyActive()) return
+      const runCommit = async () => {
+        const latestState = getState?.()
+        if (!latestState) return
+        const prevMap = latestState.contextParts && typeof latestState.contextParts === 'object' && !Array.isArray(latestState.contextParts)
+          ? latestState.contextParts
+          : {}
+        const nextMap = structuredClone(prevMap)
+        if (stagedPruneSet) {
+          for (const key of Object.keys(nextMap)) {
+            if (!stagedPruneSet.has(key)) delete nextMap[key]
+          }
+          stagedPruneSet = null
+        }
+        const entries = [...stagedPatches.entries()]
+        stagedPatches.clear()
+        for (const [sid, patch] of entries) {
+          if (patch.deleted) {
+            delete nextMap[sid]
+            continue
+          }
+          const existing = nextMap[sid] && typeof nextMap[sid] === 'object' ? nextMap[sid] : { epoch: 0 }
+          const updated = { ...existing, ...patch.fields }
+          if (patch.clearGroupMeta) delete updated.groupMeta
+          nextMap[sid] = updated
+        }
+        await commitState({ ...latestState, contextParts: nextMap })
       }
       try {
-        if (typeof withStateLock === 'function') await withStateLock(run)
-        else await run()
+        if (typeof withStateLock === 'function') await withStateLock(runCommit)
+        else await runCommit()
       } catch {
-        /* non-fatal deferred persistence */
+        // Deferred metadata writes are best-effort and must not crash callers.
       }
     })
   }
 
-  const sessionIdOf = (target) => {
-    if (typeof target === 'string') return target || undefined
-    if (target === null || target === undefined) return undefined
-    if (typeof target.sessionId === 'string' && target.sessionId !== '') return target.sessionId
-    if (typeof target.session?.id === 'string' && target.session.id !== '') return target.session.id
-    if (typeof target.id === 'string' && target.id !== '') return target.id
+  function stageFieldUpdate(sessionId, fields, { clearGroupMeta = false, persist = true } = {}) {
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return
+    const prev = stagedPatches.get(sessionId)
+    const nextPatch = {
+      deleted: false,
+      clearGroupMeta: clearGroupMeta || Boolean(prev?.clearGroupMeta && !Object.hasOwn(fields, 'groupMeta')),
+      fields: { ...(prev?.fields ?? {}), ...fields },
+    }
+    stagedPatches.set(sessionId, nextPatch)
+    if (persist) scheduleFlush()
+  }
+
+  function readRouteObject(target, explicitRoute) {
+    if (explicitRoute?.provider) return explicitRoute
+    if (!target || typeof target !== 'object') return undefined
+    const headerCfg = (target.session ?? target)?.requestHeader?.()?.config
+    if (headerCfg?.provider) return headerCfg
+    if (target.route?.provider) return target.route
     return undefined
   }
 
-  const routeFromSession = (session) => {
-    const cfg = session?.requestHeader?.()?.config
-    return cfg?.provider ? cfg : undefined
+  function resolveProviderId(target, explicitRoute) {
+    const direct = readRouteObject(target, explicitRoute)
+    if (direct?.provider) return direct.provider
+    if (target && typeof target === 'object') {
+      if (typeof target.provider === 'string' && target.provider.length > 0) return target.provider
+      const botRef = target.bot ? splitRef(target.bot.model ?? target.bot.appliedModel) : undefined
+      if (botRef?.provider) return botRef.provider
+    }
+    const sid = extractSessionId(target)
+    if (!sid) return undefined
+    const ownerBot = ownerOf?.(sid)?.bot ?? botOf?.(sid)
+    return splitRef(ownerBot?.model ?? ownerBot?.appliedModel)?.provider
   }
 
-  const providerOf = (target, explicitRoute) => {
-    if (explicitRoute?.provider) return explicitRoute.provider
-    if (target !== null && typeof target === 'object') {
-      if (typeof target.provider === 'string' && target.provider !== '') return target.provider
-      const fromHeader = target.session?.requestHeader?.()?.config?.provider ?? target.requestHeader?.()?.config?.provider
-      if (typeof fromHeader === 'string' && fromHeader !== '') return fromHeader
-      if (target.route?.provider) return target.route.provider
-      if (target.bot !== undefined) {
-        const ref = target.bot.model ?? target.bot.appliedModel
-        const parsed = splitRef(ref)
-        if (parsed?.provider) return parsed.provider
+  function isLocalProvider(providerId) {
+    if (typeof providerId !== 'string' || providerId.length === 0) return false
+    return (typeof isLocalAgentRoute === 'function' && isLocalAgentRoute(providerId) === true)
+      || providerId.startsWith('local-')
+  }
+
+  function capabilitiesFor(target, explicitRoute) {
+    const provider = resolveProviderId(target, explicitRoute)
+    if (provider && isLocalProvider(provider)) {
+      return {
+        ...capabilitiesForKind(classifyLocalKind(provider)),
+        canFork: localAgentSupportsFork?.(provider) === true,
       }
     }
-    const sid = sessionIdOf(target)
-    if (sid !== undefined) {
-      const bot = ownerOf?.(sid)?.bot ?? botOf?.(sid)
-      const ref = bot?.model ?? bot?.appliedModel
-      const parsed = splitRef(ref)
-      if (parsed?.provider) return parsed.provider
-    }
-    return undefined
-  }
-
-  const isLocalProvider = (provider) => {
-    if (typeof provider !== 'string' || provider === '') return false
-    if (typeof isLocalAgentRoute === 'function' && isLocalAgentRoute(provider) === true) return true
-    return provider.startsWith('local-')
-  }
-
-  function capabilitiesFor(target, route) {
-    const provider = providerOf(target, route)
-    if (provider !== undefined && isLocalProvider(provider)) {
-      const kind = provider.startsWith('local-claude') ? 'claude' : provider.startsWith('local-codex') ? 'codex' : 'acp'
-      const base = capabilitiesForKind(kind)
-      return { ...base, canFork: localAgentSupportsFork?.(provider) === true }
-    }
-    if (provider === undefined) {
-      const sid = sessionIdOf(target)
-      if (sid !== undefined && isLocalAgentSession?.(sid) === true) {
-        const bot = ownerOf?.(sid)?.bot
-        const ref = localAgentOf?.(bot) ?? bot?.model ?? bot?.appliedModel
-        const parsed = splitRef(ref)
-        const p = parsed?.provider ?? ''
-        const kind = p.startsWith('local-claude') ? 'claude' : p.startsWith('local-codex') ? 'codex' : 'acp'
-        const base = capabilitiesForKind(kind)
-        return { ...base, canFork: parsed?.provider ? localAgentSupportsFork?.(parsed.provider) === true : false }
+    const sid = !provider ? extractSessionId(target) : undefined
+    if (sid && isLocalAgentSession?.(sid) === true) {
+      const bot = ownerOf?.(sid)?.bot
+      const parsed = splitRef(localAgentOf?.(bot) ?? bot?.model ?? bot?.appliedModel)
+      const localProv = parsed?.provider ?? ''
+      return {
+        ...capabilitiesForKind(classifyLocalKind(localProv)),
+        canFork: parsed?.provider ? localAgentSupportsFork?.(parsed.provider) === true : false,
       }
     }
     return capabilitiesForKind('model')
@@ -148,224 +200,209 @@ export function createContextRuntime(ctx, {
 
   const isLocal = (target, route) => capabilitiesFor(target, route).isLocal
 
-  async function resolveRoute(target, explicitRoute) {
-    if (explicitRoute?.provider && explicitRoute?.model) return explicitRoute
-    if (target !== null && typeof target === 'object') {
-      const fromSession = routeFromSession(target.session ?? target)
-      if (fromSession?.provider && fromSession?.model) return fromSession
-      if (target.route?.provider && target.route?.model) return target.route
-      if (target.bot !== undefined) {
-        const desired = await desiredModel?.(target.bot)?.catch?.(() => undefined)
-        const parsed = splitRef(desired ?? target.bot.model ?? target.bot.appliedModel)
-        if (parsed?.provider && parsed?.model) return parsed
-      }
-    }
-    const sid = sessionIdOf(target)
-    if (sid !== undefined) {
-      const bot = ownerOf?.(sid)?.bot ?? botOf?.(sid)
-      if (bot !== undefined) {
-        const desired = await desiredModel?.(bot)?.catch?.(() => undefined)
-        const parsed = splitRef(desired ?? bot.model ?? bot.appliedModel)
-        if (parsed?.provider && parsed?.model) return parsed
-      }
-    }
-    return undefined
+  async function resolveRouteFor(target, explicitRoute) {
+    const direct = readRouteObject(target, explicitRoute)
+    if (direct?.provider && direct?.model) return direct
+    const candidateBot = (target && typeof target === 'object' ? target.bot : undefined)
+      ?? (() => {
+        const sid = extractSessionId(target)
+        return sid ? (ownerOf?.(sid)?.bot ?? botOf?.(sid)) : undefined
+      })()
+    if (!candidateBot) return undefined
+    const desired = await desiredModel?.(candidateBot)?.catch?.(() => undefined)
+    const ref = splitRef(desired ?? candidateBot.model ?? candidateBot.appliedModel)
+    return (ref?.provider && ref?.model) ? ref : undefined
   }
 
-  async function resolveModelInfoCached(provider, model, { cacheMs = DEFAULT_CACHE_MS } = {}) {
+  async function fetchModelInfo(provider, model, cacheMs = 0) {
     const bridge = ctx?.get?.('omnimuxBotLlmBridge')
     if (typeof bridge?.resolveModelInfo !== 'function') return undefined
     const key = `${provider}/${model}`
     if (cacheMs > 0) {
-      const hit = windowCache.get(key)
-      if (hit !== undefined && Date.now() - hit.at < cacheMs) return hit.info
+      const cached = cachedModelInfo.get(key)
+      if (cached && Date.now() - cached.at < cacheMs) return cached.info
     }
-    const info = await bridge.resolveModelInfo(provider, model).catch(() => undefined)
-    if (cacheMs > 0) windowCache.set(key, { at: Date.now(), info })
-    return info
+    const resolved = await bridge.resolveModelInfo(provider, model).catch(() => undefined)
+    if (cacheMs > 0) cachedModelInfo.set(key, { at: Date.now(), info: resolved })
+    return resolved
   }
 
-  async function resolveWindow(target, { route: explicitRoute, info: explicitInfo, cacheMs = DEFAULT_CACHE_MS } = {}) {
-    const sid = sessionIdOf(target)
-    const route = await resolveRoute(target, explicitRoute)
-    if (!route?.provider || !route?.model) return undefined
-    const local = isLocalProvider(route.provider)
-    if (local) {
-      const localContext = sid === undefined ? undefined : localAgentContext?.(sid)
-      const reported = Number.isFinite(localContext?.size) && localContext.size > 0 ? localContext.size : undefined
-      if (reported !== undefined) {
-        return { window: reported, reserve: 0, source: 'cli-reported', reported: true, localContext }
+  async function resolveWindow(target, { route: explicitRoute, info: explicitInfo, cacheMs = 0 } = {}) {
+    const sid = extractSessionId(target)
+    const activeRoute = await resolveRouteFor(target, explicitRoute)
+    if (!activeRoute?.provider || !activeRoute?.model) return undefined
+
+    if (isLocalProvider(activeRoute.provider)) {
+      const cliSnapshot = sid ? localAgentContext?.(sid) : undefined
+      const reportedSize = Number.isFinite(cliSnapshot?.size) && cliSnapshot.size > 0 ? cliSnapshot.size : undefined
+      if (reportedSize !== undefined) {
+        return { window: reportedSize, reserve: 0, source: 'cli-reported', reported: true, localContext: cliSnapshot }
       }
-      const info = explicitInfo ?? await resolveModelInfoCached(route.provider, route.model, { cacheMs })
-      const declared = info?.context?.contextWindow
-      if (Number.isInteger(declared) && declared > 0) {
-        return { window: declared, reserve: 0, source: 'model-declared', reported: false, localContext }
-      }
-      return { window: undefined, reserve: 0, source: 'default', reported: false, localContext }
-    }
-    const info = explicitInfo ?? await resolveModelInfoCached(route.provider, route.model, { cacheMs })
-    const declared = info?.context?.contextWindow
-    const reserve = route.maxTokens ?? info?.defaultMaxTokens
-    const validReserve = Number.isInteger(reserve) && reserve > 0 ? reserve : 0
-    if (Number.isInteger(declared) && declared > 0) {
-      return { window: declared, reserve: validReserve, source: 'model-declared', reported: false }
-    }
-    return { window: undefined, reserve: validReserve, source: 'default', reported: false }
-  }
-
-  async function linesForSession(session, { route, info, checkRatio: ratio = checkRatio, checkTokens: tokens = checkTokens, cacheMs = DEFAULT_CACHE_MS } = {}) {
-    const resolved = await resolveWindow(session, { route, info, cacheMs })
-    if (resolved === undefined) return undefined
-    const lines = linesFor({
-      window: resolved.window,
-      reserve: resolved.reserve,
-      checkRatio: ratio,
-      checkTokens: tokens,
-    })
-    return { ...lines, source: resolved.source, reported: resolved.reported, localContext: resolved.localContext }
-  }
-
-  function measure(session, { logTokens, route } = {}) {
-    const sid = sessionIdOf(session)
-    const caps = capabilitiesFor(session, route)
-    const log = logTokens !== undefined ? logTokens : (session && typeof session === 'object' ? sessionTokens?.(session) : undefined)
-    if (caps.isLocal) {
-      const localContext = sid === undefined ? undefined : localAgentContext?.(sid)
+      const modelMeta = explicitInfo ?? await fetchModelInfo(activeRoute.provider, activeRoute.model, cacheMs)
+      const declaredCtx = modelMeta?.context?.contextWindow
+      const hasDeclared = Number.isInteger(declaredCtx) && declaredCtx > 0
       return {
-        kind: caps.kind,
-        isLocal: true,
-        workingTokens: localContext?.used,
-        logTokens: log,
-        stale: localContext?.stale === true,
-        reportedWindow: localContext?.size,
-        compactions: localContext?.compactions ?? 0,
-        epoch: epochOf(sid),
+        window: hasDeclared ? declaredCtx : undefined,
+        reserve: 0,
+        source: hasDeclared ? 'model-declared' : 'default',
+        reported: false,
+        localContext: cliSnapshot,
       }
     }
+
+    const modelMeta = explicitInfo ?? await fetchModelInfo(activeRoute.provider, activeRoute.model, cacheMs)
+    const declaredCtx = modelMeta?.context?.contextWindow
+    const hasDeclared = Number.isInteger(declaredCtx) && declaredCtx > 0
+    const rawMax = activeRoute.maxTokens ?? modelMeta?.defaultMaxTokens
     return {
-      kind: 'model',
-      isLocal: false,
-      workingTokens: log,
-      logTokens: log,
-      stale: false,
-      reportedWindow: undefined,
-      compactions: undefined,
-      epoch: epochOf(sid),
+      window: hasDeclared ? declaredCtx : undefined,
+      reserve: Number.isInteger(rawMax) && rawMax > 0 ? rawMax : 0,
+      source: hasDeclared ? 'model-declared' : 'default',
+      reported: false,
     }
   }
 
-  function checkPrefixShare(sessionId, { prefixTokens, usable } = {}) {
-    if (typeof sessionId !== 'string' || sessionId === '') return undefined
-    if (!Number.isFinite(prefixTokens) || prefixTokens <= 0 || !Number.isFinite(usable) || usable <= 0) return undefined
-    const share = prefixTokens / usable
-    if (share >= PREFIX_WARN_RATIO && !prefixWarned.has(sessionId)) {
-      prefixWarned.add(sessionId)
-      warn(`omnimux-bots: fixed prefix for ${sessionId} uses ${Math.round(share * 100)}% of the usable context window (${Math.round(prefixTokens)} / ${Math.round(usable)} tokens)`)
+  async function linesForSession(session, { route, info, checkRatio: ratio = checkRatio, checkTokens: tokens = checkTokens, cacheMs = 0 } = {}) {
+    const win = await resolveWindow(session, { route, info, cacheMs })
+    if (!win) return undefined
+    return {
+      ...linesFor({
+        window: win.window,
+        reserve: win.reserve,
+        checkRatio: ratio,
+        checkTokens: tokens,
+      }),
+      source: win.source,
+      reported: win.reported,
+      localContext: win.localContext,
     }
-    return share
   }
 
-  const entryOf = (sessionId) => {
-    if (typeof sessionId !== 'string' || sessionId === '') return undefined
-    const table = store()
-    return Object.hasOwn(table, sessionId) ? table[sessionId] : undefined
+  const readNonNegInt = (sid, field) => {
+    const v = readRecord(sid)?.[field]
+    return Number.isInteger(v) && v >= 0 ? v : 0
   }
 
-  const ensureEntry = (sessionId) => {
-    const table = store()
-    if (!Object.hasOwn(table, sessionId) || table[sessionId] === null || typeof table[sessionId] !== 'object') {
-      table[sessionId] = { epoch: 0 }
-    }
-    return table[sessionId]
-  }
-
-  const epochOf = (sessionId) => {
-    const raw = entryOf(sessionId)?.epoch
-    return Number.isInteger(raw) && raw >= 0 ? raw : 0
-  }
+  const epochOf = sessionId => readNonNegInt(sessionId, 'epoch')
 
   function bumpEpoch(sessionId, reason) {
-    if (typeof sessionId !== 'string' || sessionId === '') return 0
-    const entry = ensureEntry(sessionId)
-    const next = (Number.isInteger(entry.epoch) && entry.epoch >= 0 ? entry.epoch : 0) + 1
-    entry.epoch = next
-    if (typeof reason === 'string' && reason !== '') entry.lastBumpReason = reason
-    delete entry.groupMeta
-    saveSoon()
-    return next
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return 0
+    const bumped = epochOf(sessionId) + 1
+    const update = { epoch: bumped }
+    if (typeof reason === 'string' && reason.length > 0) update.lastBumpReason = reason
+    stageFieldUpdate(sessionId, update, { clearGroupMeta: true })
+    return bumped
   }
 
-  const partBaseOf = (sessionId) => {
-    const raw = entryOf(sessionId)?.partBase
-    return typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined
+  function partBaseOf(sessionId) {
+    const val = readRecord(sessionId)?.partBase
+    return typeof val === 'number' && Number.isFinite(val) ? val : undefined
   }
 
   function setPartBase(sessionId, value) {
-    if (typeof sessionId !== 'string' || sessionId === '' || !Number.isFinite(value)) return
-    const entry = ensureEntry(sessionId)
-    if (entry.partBase === value) return
-    entry.partBase = value
-    saveSoon()
+    if (typeof sessionId !== 'string' || sessionId.length === 0 || !Number.isFinite(value)) return
+    if (partBaseOf(sessionId) !== value) stageFieldUpdate(sessionId, { partBase: value })
   }
 
   function lowerPartBase(sessionId, tokens) {
     if (!Number.isFinite(tokens)) return
-    const current = partBaseOf(sessionId)
-    if (current !== undefined && tokens < current) setPartBase(sessionId, tokens)
+    const prev = partBaseOf(sessionId)
+    if (prev !== undefined && tokens < prev) setPartBase(sessionId, tokens)
   }
 
-  const cliCompactionsOf = (sessionId) => {
-    const raw = entryOf(sessionId)?.cliCompactions
-    return Number.isInteger(raw) && raw >= 0 ? raw : 0
-  }
+  const cliCompactionsOf = sessionId => readNonNegInt(sessionId, 'cliCompactions')
 
   function setCliCompactions(sessionId, count) {
-    if (typeof sessionId !== 'string' || sessionId === '' || !Number.isInteger(count) || count < 0) return
-    if (cliCompactionsOf(sessionId) === count) return
-    const entry = ensureEntry(sessionId)
-    entry.cliCompactions = count
-    saveSoon()
+    if (typeof sessionId !== 'string' || sessionId.length === 0 || !Number.isInteger(count) || count < 0) return
+    if (cliCompactionsOf(sessionId) !== count) stageFieldUpdate(sessionId, { cliCompactions: count })
   }
 
-  const groupMetaOf = (sessionId) => {
-    const meta = entryOf(sessionId)?.groupMeta
-    return meta && typeof meta === 'object' ? meta : undefined
+  function groupMetaOf(sessionId) {
+    const gm = readRecord(sessionId)?.groupMeta
+    return gm && typeof gm === 'object' ? gm : undefined
   }
 
   function setGroupMeta(sessionId, meta, { persist = true } = {}) {
-    if (typeof sessionId !== 'string' || sessionId === '' || !meta || typeof meta !== 'object') return
-    const entry = ensureEntry(sessionId)
-    entry.groupMeta = meta
-    if (persist) saveSoon()
+    if (typeof sessionId === 'string' && sessionId.length > 0 && meta && typeof meta === 'object') {
+      stageFieldUpdate(sessionId, { groupMeta: meta }, { persist })
+    }
+  }
+
+  function measure(session, { logTokens, route } = {}) {
+    const sid = extractSessionId(session)
+    const caps = capabilitiesFor(session, route)
+    const logTok = logTokens !== undefined
+      ? logTokens
+      : (session && typeof session === 'object' ? sessionTokens?.(session) : undefined)
+    const ep = epochOf(sid)
+    if (!caps.isLocal) {
+      return {
+        kind: 'model',
+        isLocal: false,
+        workingTokens: logTok,
+        logTokens: logTok,
+        stale: false,
+        reportedWindow: undefined,
+        compactions: undefined,
+        epoch: ep,
+      }
+    }
+    const cliCtx = sid ? localAgentContext?.(sid) : undefined
+    return {
+      kind: caps.kind,
+      isLocal: true,
+      workingTokens: cliCtx?.used,
+      logTokens: logTok,
+      stale: cliCtx?.stale === true,
+      reportedWindow: cliCtx?.size,
+      compactions: cliCtx?.compactions ?? 0,
+      epoch: ep,
+    }
+  }
+
+  function checkPrefixShare(sessionId, { prefixTokens, usable } = {}) {
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return undefined
+    if (!Number.isFinite(prefixTokens) || !Number.isFinite(usable) || prefixTokens <= 0 || usable <= 0) return undefined
+    const fraction = prefixTokens / usable
+    if (fraction >= LARGE_PREFIX_SHARE && !prefixAlertsSent.has(sessionId)) {
+      prefixAlertsSent.add(sessionId)
+      warn(`omnimux-bots: fixed prefix for ${sessionId} uses ${Math.round(fraction * 100)}% of usable context (${Math.round(prefixTokens)} / ${Math.round(usable)} tokens)`)
+    }
+    return fraction
   }
 
   function forget(sessionId) {
-    if (typeof sessionId !== 'string' || sessionId === '') return
-    prefixWarned.delete(sessionId)
-    const table = store()
-    if (Object.hasOwn(table, sessionId)) {
-      delete table[sessionId]
-      saveSoon()
+    if (typeof sessionId !== 'string' || sessionId.length === 0) return
+    prefixAlertsSent.delete(sessionId)
+    const present = Boolean(getState?.()?.contextParts && Object.hasOwn(getState().contextParts, sessionId))
+    if (present || stagedPatches.has(sessionId)) {
+      stagedPatches.set(sessionId, { deleted: true, clearGroupMeta: false, fields: {} })
+      scheduleFlush()
     }
   }
 
-  function prune(liveIds) {
-    if (!(liveIds instanceof Set)) return 0
-    const table = store()
-    let removed = 0
-    for (const sid of Object.keys(table)) {
-      if (!liveIds.has(sid)) {
-        delete table[sid]
-        prefixWarned.delete(sid)
-        removed += 1
+  function prune(liveSessionIds) {
+    if (!(liveSessionIds instanceof Set)) return 0
+    const persisted = getState?.()?.contextParts
+    const keys = new Set([
+      ...(persisted && typeof persisted === 'object' ? Object.keys(persisted) : []),
+      ...stagedPatches.keys(),
+    ])
+    let removedCount = 0
+    for (const sid of keys) {
+      if (!liveSessionIds.has(sid) && readRecord(sid) !== undefined) {
+        prefixAlertsSent.delete(sid)
+        stagedPatches.set(sid, { deleted: true, clearGroupMeta: false, fields: {} })
+        removedCount += 1
       }
     }
-    if (removed > 0) saveSoon()
-    return removed
+    stagedPruneSet = new Set(liveSessionIds)
+    if (removedCount > 0) scheduleFlush()
+    return removedCount
   }
 
   function clearWindowCache() {
-    windowCache.clear()
+    cachedModelInfo.clear()
   }
 
   return {

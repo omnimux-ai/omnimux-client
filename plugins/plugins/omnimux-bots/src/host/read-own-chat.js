@@ -233,9 +233,10 @@ export function createReadOwnChatService(ctx, {
       }
 
       const scopeLabel = targetRoom !== undefined ? `Your parts in group "${targetRoom.name}"` : 'Your own chat'
+      const isTaskCaller = Boolean(caller.owner?.task)
       const askingSession = targetRoomId !== undefined
         ? (callerRoom?.id === targetRoomId ? caller.sessionId : undefined)
-        : (caller.owner?.task ? bot.sessionId : caller.sessionId)
+        : caller.sessionId
       const parts = targetRoomId !== undefined
         ? (partsSvc?.partsOf?.(bot.id, targetRoomId) ?? [])
         : (partsSvc?.partsOfThread?.(bot.id, askingSession) ?? [])
@@ -285,12 +286,12 @@ export function createReadOwnChatService(ctx, {
         if (targetRoom === undefined) {
           if (query === '') {
             const lines = await chatIndex.latestOwnChat(bot.id, { askingId: askingSession })
-            if (lines.length > 0 || chatIndex.hasIndexedSession(askingSession ?? bot.sessionId)) {
+            if (lines.length > 0 || isTaskCaller || chatIndex.hasIndexedSession(askingSession ?? bot.sessionId)) {
               return lines.length === 0 ? `${scopeLabel} is empty.${partsNote}` : `${scopeLabel} (oldest first):\n${lines.join('\n')}${partsNote}`
             }
           } else {
             const { lines, every } = await chatIndex.searchOwnChat(bot.id, query, { askingId: askingSession })
-            if (lines.length > 0 || chatIndex.hasIndexedSession(askingSession ?? bot.sessionId)) {
+            if (lines.length > 0 || isTaskCaller || chatIndex.hasIndexedSession(askingSession ?? bot.sessionId)) {
               if (lines.length === 0) return `Nothing in ${scopeLabel.toLowerCase()} mentions "${query}".${partsNote}`
               const heading = every ? `messages mentioning "${query}"` : `no message has all of "${query}"; messages with the most of these words`
               return `${scopeLabel}, ${heading} (oldest first):\n${lines.join('\n')}${partsNote}`
@@ -299,12 +300,12 @@ export function createReadOwnChatService(ctx, {
         } else {
           if (query === '') {
             const lines = await chatIndex.latestOwnChat(bot.id, { askingId: askingSession, roomId: targetRoomId })
-            if (lines.length > 0 || chatIndex.hasIndexedSession(askingSession ?? targetRoom.sessions?.[bot.id])) {
+            if (lines.length > 0 || isTaskCaller || chatIndex.hasIndexedSession(askingSession ?? targetRoom.sessions?.[bot.id])) {
               return lines.length === 0 ? `${scopeLabel} is empty.${partsNote}` : `${scopeLabel} (oldest first):\n${lines.join('\n')}${partsNote}`
             }
           } else {
             const { lines, every } = await chatIndex.searchOwnChat(bot.id, query, { askingId: askingSession, roomId: targetRoomId })
-            if (lines.length > 0 || chatIndex.hasIndexedSession(askingSession ?? targetRoom.sessions?.[bot.id])) {
+            if (lines.length > 0 || isTaskCaller || chatIndex.hasIndexedSession(askingSession ?? targetRoom.sessions?.[bot.id])) {
               if (lines.length === 0) return `Nothing in ${scopeLabel.toLowerCase()} mentions "${query}".${partsNote}`
               const heading = every ? `messages mentioning "${query}"` : `no message has all of "${query}"; messages with the most of these words`
               return `${scopeLabel}, ${heading} (oldest first):\n${lines.join('\n')}${partsNote}`

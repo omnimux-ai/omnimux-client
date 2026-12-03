@@ -1842,6 +1842,7 @@ export function createBotTasksService(ctx, {
     tasksView,
     readTaskReportContent,
     taskBySession,
+    runningJobs,
     isTaskSession: sid => buildTaskOwnersMap().has(sid),
     close,
   }
