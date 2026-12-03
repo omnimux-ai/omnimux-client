@@ -125,12 +125,36 @@ function createMockHub(home, overrides = {}) {
       },
     },
     assetLibrary: {
-      listAssets: async () => [],
+      listAssets: async ({ type } = {}) => (type ? savedAssets.filter((a) => a.type === type) : [...savedAssets]),
+      getAsset: (id) => savedAssets.find((a) => a.id === id) || null,
+      findBySource: (source) => savedAssets.find((a) => String(a.source) === String(source)) || null,
       saveTypedAsset: async (payload) => {
         assert.ok(payload.name.length <= 40, `asset name too long: ${payload.name.length}`)
         assert.equal(/[/\u0000-\u001f]/.test(payload.name), false, `illegal char in name: ${payload.name}`)
-        const asset = { id: `asset_${savedAssets.length + 1}`, ...payload }
+        assert.equal(typeof payload.source, 'string', 'source must be string for omnimux-assets compatibility')
+        const files = (payload.files || []).map((f, idx) => ({
+          id: `file_${savedAssets.length + 1}_${idx + 1}`,
+          real_path: typeof f === 'string' ? f : f.real_path,
+          original_name: typeof f === 'string' ? basename(f) : f.original_name,
+          kind: 'image',
+          size: 68,
+        }))
+        const asset = { id: `asset_${savedAssets.length + 1}`, ...payload, files, cover: files[0] || null }
         savedAssets.push(asset)
+        return { asset }
+      },
+      attachFiles: async ({ assetId, files }) => {
+        const asset = savedAssets.find((a) => a.id === assetId)
+        assert.ok(asset, `asset ${assetId} must exist before attachFiles`)
+        for (const f of files || []) {
+          asset.files.push({
+            id: `file_${asset.id}_${asset.files.length + 1}`,
+            real_path: typeof f === 'string' ? f : f.real_path,
+            original_name: typeof f === 'string' ? basename(f) : f.original_name,
+            kind: 'image',
+            size: 68,
+          })
+        }
         return { asset }
       },
     },
@@ -328,6 +352,10 @@ describe('omnimux-influencer host service, HTTP guards & Agent tools', () => {
         brief: 'studio test',
       })
       assert.equal(sheetRes.task.status, 'SUCCESS')
+      assert.equal(sheetRes.task.assetId, 'asset_1')
+      assert.equal(savedAssets.length, 1)
+      assert.equal(savedAssets[0].type, 'character')
+      assert.equal(savedAssets[0].files.length, 1)
 
       const bucketStream = await service.uploads.openBucketStream('outputs', basename(sheetRes.task.outputPath))
       assert.equal(bucketStream.size > 0, true)
@@ -346,6 +374,9 @@ describe('omnimux-influencer host service, HTTP guards & Agent tools', () => {
       })
       assert.equal(mvRes.task.status, 'SUCCESS')
       assert.equal(mvRes.task.parent_task_id, sheetRes.task.task_id)
+      assert.equal(mvRes.task.assetId, 'asset_1')
+      assert.equal(savedAssets.length, 1, 'multiview attaches to existing root asset without duplicate')
+      assert.equal(savedAssets[0].files.length, 2, 'auto-attaches multiview turnaround to root asset')
 
       const saveAssetRes = await registeredTools.get('influencer_save_asset').execute({
         target: 'asset_library',
@@ -353,7 +384,9 @@ describe('omnimux-influencer host service, HTTP guards & Agent tools', () => {
         name: 'Studio Star / Very Long Character Name That Exceeds Forty Characters',
       })
       assert.equal(saveAssetRes.ok, true)
+      assert.equal(saveAssetRes.alreadySaved, true)
       assert.equal(saveAssetRes.asset.id, 'asset_1')
+      assert.equal(savedAssets.length, 1, 'manual save after auto-ingest must be idempotent')
       assert.equal(savedAssets[0].type, 'character')
       assert.ok(savedAssets[0].name.length <= 40)
       assert.equal(savedAssets[0].files.length, 2, 'saves both root portrait and multiview turnaround')

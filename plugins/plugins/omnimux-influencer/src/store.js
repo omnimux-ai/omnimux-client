@@ -62,6 +62,7 @@ export function createTaskStore(options = {}) {
       fail_reason: fields.fail_reason || '',
       hubTaskId: fields.hubTaskId || '',
       hubTaskRef: fields.hubTaskRef || '',
+      assetId: fields.assetId || '',
       properties: {
         input: typeof fields.inputJson === 'string'
           ? fields.inputJson

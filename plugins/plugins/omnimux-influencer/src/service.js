@@ -7,6 +7,7 @@ import { createConfigStore } from './config-store.js'
 import { createTaskStore } from './store.js'
 import { createUploadManager } from './uploads.js'
 import { createInfluencerRunner, normalizeAuthStatus } from './runner.js'
+import { createCharacterAssetSync } from './asset-sync.js'
 import { buildRoleCatalogView, resolveEffectiveRoleConfig } from './domain/model-eligibility.js'
 import {
   intersectSlotContracts,
@@ -26,6 +27,17 @@ function loadJsonData(filename) {
   return JSON.parse(readFileSync(join(packageRoot, 'data', filename), 'utf8'))
 }
 
+function loadOptionalLocaleJson(filename, logger = null) {
+  const targetPath = join(packageRoot, 'locale', filename)
+  if (!existsSync(targetPath)) return {}
+  try {
+    return JSON.parse(readFileSync(targetPath, 'utf8'))
+  } catch (err) {
+    logger?.warn?.('omnimux-influencer: failed reading locale file', { filename, error: err?.message })
+    return {}
+  }
+}
+
 function resolveCatalogEntryUrl(rawUrl, siteOrigin) {
   const s = String(rawUrl || '').trim()
   if (!s) return ''
@@ -43,12 +55,23 @@ export function createInfluencerService(options = {}) {
   const rawPresets = loadJsonData('presets.json')
   const rawMotionExplore = loadJsonData('motion-explore.json')
   const rawVisualStyles = loadJsonData('motion-visual-styles.json')
+  const localeLabels = loadOptionalLocaleJson('zh.json', logger)
 
   const uploads = createUploadManager({
     dirs: configStore.dirs,
     getService,
     logger,
     resolver: options.resolver,
+  })
+
+  const characterAssetSync = createCharacterAssetSync({
+    taskStore,
+    getService,
+    uploads,
+    configStore,
+    taxonomy,
+    localeLabels,
+    logger,
   })
 
   const runner = createInfluencerRunner({
@@ -59,6 +82,7 @@ export function createInfluencerService(options = {}) {
     taxonomy,
     configStore,
     logger,
+    onCharacterReady: (task) => characterAssetSync.autoIngestTask(task),
   })
 
   const activeRecreates = new Map()
@@ -250,14 +274,24 @@ export function createInfluencerService(options = {}) {
         const res = await assetLib.listAssets({ type: 'character' })
         const rows = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : [])
         for (const item of rows) {
-          const fileUrl = item.previewUrl || item.files?.[0]?.url || item.files?.[0]?.path || ''
+          const coverFile = item.cover || item.files?.find((f) => f.kind === 'image') || item.files?.[0]
+          const fileUrl = item.previewUrl
+            || item.files?.[0]?.url
+            || (item.id && coverFile?.id
+              ? `/omnimux/assets/library/preview?id=${encodeURIComponent(item.id)}&file=${encodeURIComponent(coverFile.id)}`
+              : (coverFile?.real_path || item.files?.[0]?.path || ''))
           if (!fileUrl) continue
+          const fileNameHint = coverFile?.original_name || coverFile?.real_path || ''
+          const mime = mimeFromExtension(fileNameHint) || ''
+          const sizeBytes = Number.isFinite(Number(coverFile?.size)) ? Number(coverFile.size) : undefined
           libraryCharacters.push({
             id: item.id || item.assetId,
             source: 'library',
             kind: 'image',
             title: item.name || 'Character Asset',
             url: fileUrl,
+            ...(mime ? { mime } : {}),
+            ...(sizeBytes !== undefined ? { sizeBytes } : {}),
           })
         }
       } catch (err) {
@@ -583,81 +617,10 @@ export function createInfluencerService(options = {}) {
   }
 
   async function saveToAssetLibrary(input = {}, options = {}) {
-    const allowLocalPath = options.allowLocalPath === true
-    const taskId = String(input.taskId || '').trim()
-    const task = taskId ? taskStore.getTask(taskId) : null
-    if (taskId && !task) {
-      throw new InfluencerError('not-found', `Task "${taskId}" not found`, 404)
-    }
-    if (input.filePath && !allowLocalPath) {
-      throw new InfluencerError('not-local', 'Arbitrary local filePath is not allowed over HTTP', 403)
-    }
-    const assetLibrary = getService('assetLibrary')
-    if (!assetLibrary || typeof assetLibrary.saveTypedAsset !== 'function') {
-      throw new InfluencerError('hub-unavailable', 'Asset Library service is offline or unavailable (needs-hub)', 503)
-    }
-
-    const files = []
-    if (task?.outputPath && existsSync(task.outputPath)) {
-      files.push({ path: task.outputPath, role: 'primary' })
-    }
-    // Include ready multiview turnaround board if one exists for a root sheet task
-    if (task) {
-      const mv = taskStore.listTasks({ parentTaskId: task.task_id }).find(
-        (c) => ['SUCCESS', 'SUCCEEDED'].includes(String(c.status || '').toUpperCase()) && c.outputPath && existsSync(c.outputPath),
-      )
-      if (mv) files.push({ path: mv.outputPath, role: 'multiview' })
-    }
-    if (allowLocalPath && input.filePath && existsSync(input.filePath)) {
-      files.push({ path: input.filePath, role: 'primary' })
-    } else if (typeof input.mediaUrl === 'string' && input.mediaUrl.startsWith('/omnimux/influencer/media/')) {
-      const resolvedLocal = uploads.resolveRefToLocalOrUrl(input.mediaUrl, configStore.readConfig().siteOrigin)
-      if (resolvedLocal && existsSync(resolvedLocal) && !files.some((f) => f.path === resolvedLocal)) {
-        files.push({ path: resolvedLocal, role: 'primary' })
-      }
-    }
-    if (files.length === 0) {
-      throw new InfluencerError('invalid-input', 'Local generated file not found to save to Asset Library', 400)
-    }
-
-    let meta = {}
-    try {
-      meta = JSON.parse(task?.properties?.input || '{}')
-    } catch (err) {
-      logger?.warn?.('omnimux-influencer: parse save asset meta failed', { error: err?.message })
-    }
-
-    const rawName = String(input.name || meta.brief || task?.prompt || 'Character')
-    const assetName = rawName
-      .replace(/[/\u0000-\u001f]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 40)
-      .trim() || 'Character'
-
-    const saved = await assetLibrary.saveTypedAsset({
-      name: assetName,
-      type: 'character',
-      description: String(input.description || meta.brief || task?.prompt || ''),
-      tags: Array.isArray(input.tags) ? input.tags : [meta.tier || 'normal', 'influencer'].filter(Boolean),
-      source: {
-        plugin: 'omnimux-influencer',
-        ...(task?.task_id ? { taskId: task.task_id } : {}),
-      },
-      files: files.map((f) => f.path),
+    return characterAssetSync.syncCharacterTask(input, {
+      allowLocalPath: options.allowLocalPath === true,
+      throwOnUnavailable: true,
     })
-
-    const createdAsset = saved?.asset && typeof saved.asset === 'object' ? saved.asset : saved
-    if (
-      typeof assetLibrary.attachFiles === 'function'
-      && createdAsset?.id
-      && !saved?.filesAttached
-      && !createdAsset?.filesAttached
-      && !(Array.isArray(createdAsset?.files) && createdAsset.files.length > 0)
-    ) {
-      await assetLibrary.attachFiles({ assetId: createdAsset.id, files: files.map((f) => f.path) })
-    }
-    return { ok: true, asset: createdAsset }
   }
 
   function resolveOptionalSlotContract({ target, mode, onlyText, role, kind = 'image' } = {}) {
