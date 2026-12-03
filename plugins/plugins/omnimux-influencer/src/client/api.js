@@ -62,7 +62,7 @@ export const api = {
   deleteTask: (taskId) => request(`/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE', body: { confirm: true } }),
   retryTask: (taskId) => meteredRequest(`/tasks/${encodeURIComponent(taskId)}/retry`, { method: 'POST', body: {} }),
   uploadFile: (payload) => request('/upload', { method: 'POST', body: payload }),
-  pickFile: (kind) => request('/pick-file', { method: 'POST', body: { kind } }),
+  pickFile: (kind, opts = {}) => request('/pick-file', { method: 'POST', body: { kind, ...opts } }),
   saveToAssetLibrary: (payload) => request('/assets/save', { method: 'POST', body: payload }),
   saveLocalPreset: (payload) => request('/local-presets', { method: 'POST', body: payload }),
   deleteLocalPreset: (id) => request(`/local-presets/${encodeURIComponent(id)}`, { method: 'DELETE', body: {} }),

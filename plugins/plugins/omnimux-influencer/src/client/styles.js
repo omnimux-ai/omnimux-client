@@ -198,6 +198,39 @@ export const STYLES = `
   background: var(--inf-surface-2);
   color: var(--inf-txt);
 }
+.omnimux-influencer-stage .inf-upload-dashed[data-disabled="true"],
+.omnimux-influencer-stage .inf-upload-box-dashed[data-disabled="true"] {
+  opacity: 0.56;
+  cursor: not-allowed;
+  background: var(--inf-well);
+}
+.omnimux-influencer-stage .inf-upload-dashed[data-error="true"],
+.omnimux-influencer-stage .inf-upload-box-dashed[data-error="true"],
+.inf-video-attached-box[data-error="true"],
+.inf-cast-tile[data-exceeded="true"] {
+  border-color: var(--dsw-alias-state-error-primary);
+  background: var(--dsw-alias-state-error-secondary);
+}
+.inf-upload-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  text-align: left;
+}
+.inf-contract-error {
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 16px;
+  border: 1px solid var(--dsw-alias-state-error-primary);
+  background: var(--dsw-alias-state-error-secondary);
+  color: var(--dsw-alias-label-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
 .inf-ref-thumb {
   width: 34px;
   height: 34px;

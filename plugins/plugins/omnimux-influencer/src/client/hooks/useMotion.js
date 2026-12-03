@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { clampMotionParams } from '../domain/model-eligibility.js'
+import { resolveSurfaceMediaContracts, validateMediaSelection } from '../domain/media-contract.js'
 import { insertMentionToken, normalizeMentions } from '../domain/mention.js'
 
 function createModeDraft(mode) {
@@ -17,7 +18,7 @@ function createModeDraft(mode) {
   }
 }
 
-export function useMotion({ motionRole, visualStyles = [], motionPresets = [] }) {
+export function useMotion({ motionRole, roles, mediaContracts, assetMetaByUrl = {}, visualStyles = [], motionPresets = [] }) {
   const [mode, setMode] = useState('motion')
   const [drafts, setDrafts] = useState(() => ({
     motion: createModeDraft('motion'),
@@ -46,7 +47,19 @@ export function useMotion({ motionRole, visualStyles = [], motionPresets = [] })
     }))
   }, [])
 
-  const constraints = motionRole?.constraints || {}
+  const activeMotionRole = roles?.motionVideo || motionRole
+  const constraints = activeMotionRole?.constraints || {}
+
+  const surfaceContract = useMemo(() => {
+    const allContracts = mediaContracts || resolveSurfaceMediaContracts(
+      roles || (activeMotionRole ? { motionVideo: activeMotionRole } : {}),
+    )
+    if (mode === 'recreate') {
+      return current.onlyText ? allContracts.recreateOnlyText : allContracts.recreate
+    }
+    if (mode === 'replace') return allContracts.replace
+    return allContracts.motion
+  }, [mediaContracts, roles, activeMotionRole, mode, current.onlyText])
 
   const clamped = useMemo(
     () => clampMotionParams(
@@ -68,15 +81,15 @@ export function useMotion({ motionRole, visualStyles = [], motionPresets = [] })
   }, [clamped, updateCurrent])
 
   const addCharacterUrl = useCallback((url) => {
-    if (!url) return
-    const cap = mode === 'recreate' ? 4 : Math.max(1, constraints.maxReferenceImages || 10)
+    if (!url || !surfaceContract?.image?.supported) return
+    const cap = surfaceContract.image.max
     setDrafts((prev) => {
       const list = prev[mode].characterUrls
       if (list.includes(url)) return prev
-      const nextList = [...list, url].slice(0, cap)
-      return { ...prev, [mode]: { ...prev[mode], characterUrls: nextList } }
+      if (cap != null && list.length >= cap) return prev
+      return { ...prev, [mode]: { ...prev[mode], characterUrls: [...list, url] } }
     })
-  }, [mode, constraints.maxReferenceImages])
+  }, [mode, surfaceContract])
 
   const removeCharacterAt = useCallback((idx) => {
     setDrafts((prev) => {
@@ -129,12 +142,26 @@ export function useMotion({ motionRole, visualStyles = [], motionPresets = [] })
     [current.prompt, current.characterUrls.length],
   )
 
+  const mediaValidation = useMemo(
+    () => validateMediaSelection(
+      {
+        images: current.characterUrls,
+        video: current.videoUrl,
+        metaByUrl: assetMetaByUrl,
+      },
+      surfaceContract,
+    ),
+    [current.characterUrls, current.videoUrl, assetMetaByUrl, surfaceContract],
+  )
+
   return {
     mode,
     setMode,
     draft: current,
     effectiveParams: clamped.params,
     constraints,
+    surfaceContract,
+    mediaValidation,
     updateCurrent,
     applyModeDraft,
     addCharacterUrl,

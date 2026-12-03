@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
@@ -8,6 +8,12 @@ import { createTaskStore } from './store.js'
 import { createUploadManager } from './uploads.js'
 import { createInfluencerRunner, normalizeAuthStatus } from './runner.js'
 import { buildRoleCatalogView, resolveEffectiveRoleConfig } from './domain/model-eligibility.js'
+import {
+  mimeFromExtension,
+  resolvePlannerMediaContract,
+  resolveTargetSlotContract,
+  validateMediaSelection,
+} from './domain/media-contract.js'
 import { randomizeSelection } from './domain/randomize.js'
 import { planMotionPrompt, planRecreatePipeline } from './planners.js'
 
@@ -126,11 +132,12 @@ export function createInfluencerService(options = {}) {
   function getModelConfig() {
     const stored = configStore.readConfig()
     const catalog = readModelCatalog()
-    const { roles, eligible } = resolveEffectiveRoleConfig(stored.roles, catalog)
+    const { roles, eligible, mediaContracts } = resolveEffectiveRoleConfig(stored.roles, catalog)
     return {
       siteOrigin: stored.siteOrigin,
       roles,
       eligible,
+      mediaContracts,
       defaults: catalog.defaults || {},
       defaultsByOperation: catalog.defaultsByOperation || {},
       updatedAt: stored.updatedAt,
@@ -179,6 +186,7 @@ export function createInfluencerService(options = {}) {
     return {
       auth,
       modelConfig,
+      mediaContracts: modelConfig.mediaContracts,
       ...catalogData,
       localPresets,
       tasks,
@@ -193,12 +201,21 @@ export function createInfluencerService(options = {}) {
         if (file.startsWith('.')) continue
         const ext = extname(file).toLowerCase()
         const isVideo = ['.mp4', '.mov', '.webm'].includes(ext)
-        const isImage = ['.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)
+        const isImage = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.tif', '.tiff', '.heic', '.heif'].includes(ext)
         if (!isVideo && !isImage) continue
+        let sizeBytes = null
+        try {
+          sizeBytes = statSync(join(configStore.dirs.uploadsDir, file)).size
+        } catch (err) {
+          logger?.warn?.('omnimux-influencer: stat upload reference failed', { file, error: err?.message })
+          sizeBytes = null
+        }
         uploadsList.push({
           id: file,
           source: 'uploaded',
           kind: isVideo ? 'video' : 'image',
+          mime: mimeFromExtension(ext),
+          ...(sizeBytes != null ? { sizeBytes } : {}),
           title: file,
           url: `/omnimux/influencer/media/uploads/${encodeURIComponent(file)}`,
         })
@@ -258,10 +275,32 @@ export function createInfluencerService(options = {}) {
     return { tier: input.tier || 'normal', selection }
   }
 
+  function assertSelectionWithinContract(images, video, surfaceContract) {
+    const check = validateMediaSelection({ images, video }, surfaceContract)
+    if (check.valid) return
+    const first = check.errors[0]
+    if (first?.code === 'video-ref-unsupported') {
+      throw new InfluencerError('invalid-input', 'Selected model contract does not support reference videos', 400, first.params)
+    }
+    if (first?.code === 'image-ref-unsupported') {
+      throw new InfluencerError('invalid-input', 'Selected model contract does not support reference images', 400, first.params)
+    }
+    if (first?.code === 'image-count-exceeded') {
+      throw new InfluencerError(
+        'invalid-input',
+        `Selected model contract accepts at most ${first.params.max} reference images (got ${first.params.count})`,
+        400,
+        first.params,
+      )
+    }
+    throw new InfluencerError('invalid-input', 'Reference media exceeds selected model contract', 400, first?.params)
+  }
+
   async function generateCharacterSheet(input = {}) {
     const cfg = getModelConfig()
     return runner.runCharacterSheet({
       ...input,
+      surfaceContract: cfg.mediaContracts?.design || null,
       effectiveRole: cfg.roles.sheetImage,
     })
   }
@@ -280,12 +319,23 @@ export function createInfluencerService(options = {}) {
     if (role?.status === 'delisted') {
       throw new InfluencerError('model-delisted', `Selected planner model "${role.configuredModel}" is delisted or not found in Hub catalog`, 409)
     }
-    const videoRef = input.videoUrl ? await runner.resolveInputRef(input.videoUrl, 'video') : ''
+    const surfaceContract = resolvePlannerMediaContract(
+      { target: input.target, mode: input.mode || 'motion', onlyText: Boolean(input.onlyText) },
+      cfg.mediaContracts,
+    )
+    const rawChars = (Array.isArray(input.characterUrls) ? input.characterUrls : []).filter(Boolean)
+    assertSelectionWithinContract(rawChars, input.videoUrl || '', surfaceContract)
+
+    const videoRef = input.videoUrl ? await runner.resolveInputRef(input.videoUrl, 'video', surfaceContract.video) : ''
     const characterRefs = []
-    for (const c of input.characterUrls || []) {
-      const r = await runner.resolveInputRef(c, 'image')
+    for (const c of rawChars) {
+      const r = await runner.resolveInputRef(c, 'image', surfaceContract.image)
       if (r) characterRefs.push(r)
     }
+    const plannerSlots = role?.constraints?.mediaSlots
+    const plannerVideoRef = plannerSlots?.video?.supported === false ? '' : videoRef
+    const plannerCharRefs = plannerSlots?.image?.supported === false ? [] : characterRefs
+
     return planMotionPrompt({
       getService,
       model: role?.effectiveModel,
@@ -293,8 +343,8 @@ export function createInfluencerService(options = {}) {
       action: input.action || 'rewrite',
       userPrompt: input.userPrompt || '',
       stylePrompt: input.stylePrompt || '',
-      characterRefs,
-      videoRef,
+      characterRefs: plannerCharRefs,
+      videoRef: plannerVideoRef,
       animalTier: input.animalTier || '',
     })
   }
@@ -314,14 +364,21 @@ export function createInfluencerService(options = {}) {
         { role: 'recreateImage', configuredModel: redrawRole.configuredModel },
       )
     }
+    const mediaContract = resolvePlannerMediaContract(
+      { mode: 'recreate', onlyText: Boolean(input.onlyText) },
+      cfg.mediaContracts,
+    )
+    const rawChars = (Array.isArray(input.characterUrls) ? input.characterUrls : []).filter(Boolean)
+    assertSelectionWithinContract(rawChars, input.videoUrl || '', mediaContract)
+
     const runId = input.runId || randomUUID()
     const ctrl = new AbortController()
     activeRecreates.set(runId, ctrl)
     try {
-      const videoRef = input.videoUrl ? await runner.resolveInputRef(input.videoUrl, 'video') : ''
+      const videoRef = input.videoUrl ? await runner.resolveInputRef(input.videoUrl, 'video', mediaContract.video) : ''
       const resolvedChars = []
-      for (const c of input.characterUrls || []) {
-        const r = await runner.resolveInputRef(c, 'image')
+      for (const c of rawChars) {
+        const r = await runner.resolveInputRef(c, 'image', mediaContract.image)
         if (r) resolvedChars.push(r)
       }
       const res = await planRecreatePipeline({
@@ -330,12 +387,14 @@ export function createInfluencerService(options = {}) {
         model: plannerRole?.effectiveModel,
         imageModel: redrawRole?.effectiveModel,
         imageGroup: redrawRole?.effectiveGroup,
+        imageOperations: redrawRole?.constraints?.operations || [],
         videoRef,
         characterImages: resolvedChars,
         userPrompt: input.userPrompt || '',
         onlyText: Boolean(input.onlyText),
         aspectRatio: input.aspectRatio || '9:16',
         outputDir: configStore.dirs.outputsDir,
+        mediaContract,
         runId,
         signal: ctrl.signal,
         logger,
@@ -369,8 +428,13 @@ export function createInfluencerService(options = {}) {
 
   async function generateMotionVideo(input = {}) {
     const cfg = getModelConfig()
+    const surfaceContract = resolvePlannerMediaContract(
+      { mode: input.mode || 'motion', onlyText: Boolean(input.onlyText) },
+      cfg.mediaContracts,
+    )
     return runner.runMotionVideo({
       ...input,
+      surfaceContract,
       effectiveRole: cfg.roles.motionVideo,
     })
   }
@@ -506,14 +570,43 @@ export function createInfluencerService(options = {}) {
     return { ok: true, asset: createdAsset }
   }
 
-  async function pickNativeFile({ kind = 'image', extensions } = {}) {
+  function resolveOptionalSlotContract({ target, mode, onlyText, role, kind = 'image' } = {}) {
+    if (!target && !mode && !role) return null
+    return resolveTargetSlotContract(
+      { target, mode, onlyText: Boolean(onlyText), role, kind },
+      getModelConfig().mediaContracts,
+    )
+  }
+
+  async function uploadFile(input = {}) {
+    const slotContract = resolveOptionalSlotContract({
+      target: input.target,
+      mode: input.mode,
+      onlyText: input.onlyText,
+      role: input.role,
+      kind: input.kind || 'image',
+    })
+    return uploads.saveBase64Upload({ ...input, slotContract })
+  }
+
+  async function pickNativeFile({ kind = 'image', extensions, target, mode, onlyText, role } = {}) {
     const picker = getService('nativeFilePicker')
     if (!picker || typeof picker.pick !== 'function') {
       throw new InfluencerError('hub-unavailable', 'Native file picker service is offline or unavailable (needs-hub)', 503)
     }
+    const slotContract = resolveOptionalSlotContract({ target, mode, onlyText, role, kind })
+    if (slotContract && !slotContract.supported) {
+      throw new InfluencerError('invalid-input', 'Selected model contract does not accept this reference media slot', 400)
+    }
+    const defaultExts = slotContract?.extensions?.length
+      ? slotContract.extensions
+      : (kind === 'video' ? ['mp4', 'mov', 'webm'] : ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'heic', 'heif'])
     const exts = Array.isArray(extensions) && extensions.length
-      ? extensions
-      : (kind === 'video' ? ['mp4', 'mov', 'webm'] : ['png', 'jpg', 'jpeg', 'webp'])
+      ? (slotContract?.extensions?.length ? extensions.filter((e) => slotContract.extensions.includes(String(e).toLowerCase())) : extensions)
+      : defaultExts
+    if (!exts.length) {
+      throw new InfluencerError('invalid-input', 'No compatible file extensions remain under selected model contract', 400)
+    }
     const picked = await picker.pick('file', { extensions: exts, multiple: false })
     const selectedPath = typeof picked === 'string'
       ? picked
@@ -521,7 +614,7 @@ export function createInfluencerService(options = {}) {
         ? picked[0]
         : (picked?.path || (Array.isArray(picked?.paths) ? picked.paths[0] : ''))
     if (!selectedPath) return { cancelled: true, item: null }
-    const item = await uploads.importLocalFile(selectedPath, kind)
+    const item = await uploads.importLocalFile(selectedPath, kind, { slotContract })
     return { cancelled: false, item }
   }
 
@@ -548,7 +641,7 @@ export function createInfluencerService(options = {}) {
     saveToAssetLibrary,
     saveLocalPreset: (input) => configStore.saveLocalPreset(input),
     deleteLocalPreset: (id) => configStore.deleteLocalPreset(id),
-    uploadFile: (input) => uploads.saveBase64Upload(input),
+    uploadFile,
     pickNativeFile,
     listReferences,
   }

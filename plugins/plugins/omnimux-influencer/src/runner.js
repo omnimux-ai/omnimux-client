@@ -65,12 +65,16 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     return { outputPath: '', outputUrl: '' }
   }
 
-  async function resolveInputRef(ref, kindHint) {
+  async function resolveInputRef(ref, kindHint, slotContract = null) {
     const siteOrigin = configStore.readConfig().siteOrigin
     const resolved = uploads.resolveRefToLocalOrUrl(ref, siteOrigin)
     if (!resolved) return ''
     if (resolved.startsWith('http://') || resolved.startsWith('https://')) {
-      return uploads.cacheRemoteMedia(resolved, kindHint, siteOrigin)
+      return uploads.cacheRemoteMedia(resolved, kindHint, siteOrigin, { slotContract })
+    }
+    if (slotContract && existsSync(resolved)) {
+      const localMeta = await uploads.probeLocalAsset(resolved)
+      uploads.assertSlotValidation(localMeta, slotContract, kindHint, { viaBrowserUpload: false })
     }
     return resolved
   }
@@ -80,6 +84,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     selection = {},
     brief = '',
     referenceImage = '',
+    surfaceContract = null,
     effectiveRole,
   }) {
     await requireAuth()
@@ -110,10 +115,20 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
       throw new InfluencerError('hub-unavailable', 'Hub imageGenerate service is offline or unavailable (needs-hub)', 503)
     }
 
-    const refPath = referenceImage ? await resolveInputRef(referenceImage, 'image') : ''
+    const imgSlot = surfaceContract?.image || effectiveRole.constraints?.mediaSlots?.image || null
+    if (referenceImage && imgSlot && !imgSlot.supported) {
+      throw new InfluencerError('invalid-input', 'Selected character model does not support reference images', 400)
+    }
+
+    const refPath = referenceImage ? await resolveInputRef(referenceImage, 'image', imgSlot) : ''
     const prompt = refPath
       ? buildReferencePrompt(taxonomy, { tier, selection: validation.selection, brief })
       : buildCharacterPrompt(taxonomy, { tier, selection: validation.selection, brief })
+
+    const ops = Array.isArray(effectiveRole.constraints?.operations) ? effectiveRole.constraints.operations : []
+    const refOp = ops.includes('image_to_image')
+      ? 'image_to_image'
+      : (ops.includes('multi_reference') ? 'multi_reference' : 'image_to_image')
 
     const inputMeta = {
       kind: 'sheet',
@@ -147,7 +162,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
         dest,
         model: effectiveRole.effectiveModel,
         group: effectiveRole.effectiveGroup || undefined,
-        operation: refPath ? 'image_to_image' : 'text_to_image',
+        operation: refPath ? refOp : 'text_to_image',
         aspectRatio: '3:4',
         resolution: effectiveRole.constraints?.resolutions?.includes('2K') ? '2K' : undefined,
         references: refPath ? [{ type: 'image', role: 'reference', pathOrUrl: refPath }] : undefined,
@@ -297,6 +312,7 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
     durationSec = 5,
     resolution = '720p',
     sound = false,
+    surfaceContract = null,
     effectiveRole,
   }) {
     await requireAuth()
@@ -318,26 +334,40 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
 
     const safeMode = ['motion', 'replace', 'recreate'].includes(mode) ? mode : 'motion'
     const rawChars = (Array.isArray(characterUrls) ? characterUrls : []).filter(Boolean)
-    const maxImgs = effectiveRole.constraints?.maxReferenceImages
-    const cappedChars = typeof maxImgs === 'number' && maxImgs > 0
-      ? rawChars.slice(0, safeMode === 'recreate' ? Math.min(4, maxImgs) : maxImgs)
-      : rawChars.slice(0, safeMode === 'recreate' ? 4 : 10)
+    const roleSlots = effectiveRole.constraints?.mediaSlots || {}
+    const imgSlot = surfaceContract?.image || roleSlots.image || null
+    const vidSlot = safeMode === 'recreate' ? null : (surfaceContract?.video || roleSlots.video || null)
 
-    const mentionCheck = normalizeMentions(prompt, Math.max(1, cappedChars.length))
+    if (rawChars.length > 0 && imgSlot && !imgSlot.supported) {
+      throw new InfluencerError('invalid-input', 'Selected model contract does not support reference images', 400)
+    }
+    if (imgSlot?.max != null && rawChars.length > imgSlot.max) {
+      throw new InfluencerError(
+        'invalid-input',
+        `Selected model accepts at most ${imgSlot.max} reference images (got ${rawChars.length})`,
+        400,
+        { count: rawChars.length, max: imgSlot.max },
+      )
+    }
+    if (safeMode !== 'recreate' && videoUrl && vidSlot && !vidSlot.supported) {
+      throw new InfluencerError('invalid-input', 'Selected video model does not support reference videos', 400)
+    }
+
+    const mentionCheck = normalizeMentions(prompt, Math.max(1, rawChars.length))
     if (!mentionCheck.valid) {
       throw new InfluencerError('invalid-input', `Invalid image reference index: ${mentionCheck.invalid.join(', ')}`, 400)
     }
 
     const resolvedChars = []
-    for (const c of cappedChars) {
-      const p = await resolveInputRef(c, 'image')
+    for (const c of rawChars) {
+      const p = await resolveInputRef(c, 'image', imgSlot)
       if (p) resolvedChars.push(p)
     }
 
     // Recreate mode NEVER sends source reference video to videoGenerate; motion/replace attach video if supported
     const resolvedVideo = safeMode === 'recreate' || !videoUrl
       ? ''
-      : await resolveInputRef(videoUrl, 'video')
+      : await resolveInputRef(videoUrl, 'video', vidSlot)
 
     const { params, adjustments } = clampMotionParams(
       { aspectRatio, durationSec, resolution, sound },

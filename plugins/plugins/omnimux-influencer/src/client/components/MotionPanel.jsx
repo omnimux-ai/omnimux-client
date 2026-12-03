@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { Badge, Button, IconButton } from 'dsh-ui-kit'
 import { styleThumbnails } from '../domain/motion-style-helpers.js'
+import { formatContractErrorMessage, formatSlotHintText } from '../domain/media-contract.js'
 import {
   IconChevronRight,
   IconClose,
@@ -80,7 +81,32 @@ export function MotionPanel({
     ? motion.recreateStage
     : 'analyzing'
 
-  const maxImages = mode === 'recreate' ? 4 : Math.max(1, constraints.maxReferenceImages || 10)
+  const imgContract = motion.surfaceContract?.image
+  const vidContract = motion.surfaceContract?.video
+  const mediaValidation = motion.mediaValidation || {
+    valid: true,
+    errors: [],
+    imageErrors: [],
+    videoErrors: [],
+    exceededImageIndices: [],
+  }
+  const imgSupported = imgContract ? Boolean(imgContract.supported) : true
+  const vidSupported = vidContract ? Boolean(vidContract.supported) : true
+  const maxImages = !imgSupported
+    ? 0
+    : (imgContract ? imgContract.max : (constraints.maxReferenceImages ?? null))
+  const canAddMoreImages = imgSupported && (maxImages == null || draft.characterUrls.length < maxImages)
+  const vidHint = vidSupported ? formatSlotHintText(t, vidContract, { includeBrowserNote: true }) : ''
+  const imgHint = imgSupported ? formatSlotHintText(t, imgContract) : ''
+  const imgCapLabel = !imgSupported
+    ? t('Reference image unsupported by model')
+    : (maxImages != null
+        ? formatT(t, 'Up to {{n}} reference images', { n: maxImages })
+        : t('Unlimited reference images'))
+  const imgBadgeLabel = !imgSupported
+    ? t('Unsupported')
+    : (maxImages != null ? `${draft.characterUrls.length}/${maxImages}` : String(draft.characterUrls.length))
+
   const aspectChoices = constraints.aspectRatios?.length ? constraints.aspectRatios : ['9:16', '16:9', '1:1']
   const durationChoices = constraints.durations?.length ? constraints.durations : [5, 10]
   const resChoices = constraints.resolutions?.length ? constraints.resolutions : ['720p', '1080p']
@@ -165,7 +191,7 @@ export function MotionPanel({
 
           {/* Reference Video Slot */}
           {draft.videoUrl ? (
-            <div className="inf-video-attached-box">
+            <div className="inf-video-attached-box" data-error={mediaValidation.videoErrors.length > 0 ? 'true' : 'false'}>
               <span className="inf-row-wrap">
                 <IconVideoFilm size={16} />
                 <span className="inf-upload-box-title">
@@ -173,7 +199,7 @@ export function MotionPanel({
                 </span>
               </span>
               <span className="inf-row-wrap">
-                <Button size="xs" variant="ghost" onClick={onOpenVideoPicker}>{t('Change')}</Button>
+                <Button size="xs" variant="ghost" disabled={!vidSupported} onClick={onOpenVideoPicker}>{t('Change')}</Button>
                 <IconButton size="xs" variant="ghost" aria-label={t('Clear')} onClick={() => motion.updateCurrent({ videoUrl: '' })}>
                   <IconClose size={12} />
                 </IconButton>
@@ -182,19 +208,25 @@ export function MotionPanel({
           ) : (
             <div
               role="button"
-              tabIndex={0}
+              tabIndex={vidSupported ? 0 : -1}
+              aria-disabled={!vidSupported}
               className="inf-upload-box-dashed"
               data-filled="false"
+              data-disabled={!vidSupported ? 'true' : 'false'}
               data-slot="video"
-              aria-label={mode === 'recreate' ? t('Add a reference video') : t('Add reference video to extract motion')}
-              onClick={onOpenVideoPicker}
-              onKeyDown={(e) => handleBoxKeyDown(e, onOpenVideoPicker)}
+              aria-label={vidSupported
+                ? (mode === 'recreate' ? t('Add a reference video') : t('Add reference video to extract motion'))
+                : t('Reference video unsupported by model')}
+              onClick={() => { if (vidSupported) onOpenVideoPicker() }}
+              onKeyDown={(e) => { if (vidSupported) handleBoxKeyDown(e, onOpenVideoPicker) }}
             >
               <IconVideoFilm size={18} />
               <span className="inf-upload-box-title">
-                {mode === 'recreate' ? t('Add a reference video') : t('Add reference video to extract motion')}
+                {!vidSupported
+                  ? t('Reference video unsupported by model')
+                  : (mode === 'recreate' ? t('Add a reference video') : t('Add reference video to extract motion'))}
               </span>
-              <span className="inf-upload-box-hint">{t('Video duration: 4 to 30 seconds')}</span>
+              {vidHint ? <span className="inf-upload-box-hint">{vidHint}</span> : null}
             </div>
           )}
 
@@ -203,7 +235,11 @@ export function MotionPanel({
             <div className="inf-stack-sm">
               <div className="inf-cast-grid">
                 {draft.characterUrls.map((url, idx) => (
-                  <div key={url} className="inf-cast-tile">
+                  <div
+                    key={url}
+                    className="inf-cast-tile"
+                    data-exceeded={mediaValidation.exceededImageIndices.includes(idx) ? 'true' : 'false'}
+                  >
                     <img src={url} alt="" />
                     <span className="inf-cast-badge">{`${mentionPrefix}${idx + 1}`}</span>
                     <span className="inf-cast-remove">
@@ -213,7 +249,7 @@ export function MotionPanel({
                     </span>
                   </div>
                 ))}
-                {draft.characterUrls.length < maxImages ? (
+                {canAddMoreImages ? (
                   <Button variant="ghost" className="inf-upload-box-dashed" onClick={onOpenCharPicker} aria-label={t('Add character')}>
                     <span className="inf-row-wrap">
                       <IconPlus size={15} />
@@ -222,20 +258,26 @@ export function MotionPanel({
                 ) : null}
               </div>
               <div className="inf-row-between">
-                <span className="inf-card-caption">{formatT(t, 'Up to {{n}} reference images', { n: maxImages })}</span>
-                <Badge variant="neutral" size="sm">{draft.characterUrls.length}/{maxImages}</Badge>
+                <span className="inf-card-caption">
+                  {imgHint ? `${imgCapLabel}, ${imgHint}` : imgCapLabel}
+                </span>
+                <Badge variant={mediaValidation.imageErrors.length > 0 ? 'error' : 'neutral'} size="sm">{imgBadgeLabel}</Badge>
               </div>
             </div>
           ) : (
             <div
               role="button"
-              tabIndex={0}
+              tabIndex={imgSupported ? 0 : -1}
+              aria-disabled={!imgSupported}
               className="inf-upload-box-dashed"
               data-filled="false"
+              data-disabled={!imgSupported ? 'true' : 'false'}
               data-slot="image"
-              aria-label={mode === 'recreate' ? t('Add reference images') : t('Add character, product or clothing images')}
-              onClick={onOpenCharPicker}
-              onKeyDown={(e) => handleBoxKeyDown(e, onOpenCharPicker)}
+              aria-label={imgSupported
+                ? (mode === 'recreate' ? t('Add reference images') : t('Add character, product or clothing images'))
+                : t('Reference image unsupported by model')}
+              onClick={() => { if (imgSupported) onOpenCharPicker() }}
+              onKeyDown={(e) => { if (imgSupported) handleBoxKeyDown(e, onOpenCharPicker) }}
             >
               <span className="inf-trio-icons" aria-hidden="true">
                 <span className="inf-trio-dot"><IconUserFace size={12} /></span>
@@ -243,13 +285,23 @@ export function MotionPanel({
                 <span className="inf-trio-dot"><IconShirt size={12} /></span>
               </span>
               <span className="inf-upload-box-title">
-                {mode === 'recreate' ? t('Add reference images') : t('Add character, product or clothing images')}
+                {!imgSupported
+                  ? t('Reference image unsupported by model')
+                  : (mode === 'recreate' ? t('Add reference images') : t('Add character, product or clothing images'))}
               </span>
               <span className="inf-upload-box-hint">
-                {formatT(t, 'Up to {{n}} reference images', { n: maxImages })}
+                {imgHint ? `${imgCapLabel}, ${imgHint}` : imgCapLabel}
               </span>
             </div>
           )}
+
+          {!mediaValidation.valid ? (
+            <div className="inf-contract-error" role="alert">
+              {mediaValidation.errors.map((err, idx) => (
+                <div key={`${err.code}-${idx}`}>{formatContractErrorMessage(t, err)}</div>
+              ))}
+            </div>
+          ) : null}
         </section>
 
         {/* Style Container (Motion & Replace modes) */}
@@ -314,18 +366,24 @@ export function MotionPanel({
                         {t('Cancel')} ({t(recreateStageKey)})
                       </Button>
                     ) : (
-                      <Button size="xs" variant="secondary" leadingIcon={<IconSparkle size={12} />} onClick={onPlanRecreate}>
+                      <Button
+                        size="xs"
+                        variant="secondary"
+                        disabled={!mediaValidation.valid}
+                        leadingIcon={<IconSparkle size={12} />}
+                        onClick={onPlanRecreate}
+                      >
                         {t('AI prompt')}
                       </Button>
                     )
                   ) : (
                     <>
                       {mode === 'motion' && draft.videoUrl ? (
-                        <Button size="xs" variant="ghost" disabled={planningBusy} onClick={() => onPlanMotion('reverse')}>
+                        <Button size="xs" variant="ghost" disabled={planningBusy || !mediaValidation.valid} onClick={() => onPlanMotion('reverse')}>
                           {t('Reverse prompt')}
                         </Button>
                       ) : null}
-                      <Button size="xs" variant="secondary" disabled={planningBusy} leadingIcon={<IconSparkle size={12} />} onClick={() => onPlanMotion('rewrite')}>
+                      <Button size="xs" variant="secondary" disabled={planningBusy || !mediaValidation.valid} leadingIcon={<IconSparkle size={12} />} onClick={() => onPlanMotion('rewrite')}>
                         {t('Rewrite')}
                       </Button>
                     </>
@@ -440,7 +498,7 @@ export function MotionPanel({
           <Button
             variant="primary"
             className="inf-cta-primary"
-            disabled={busy || planningBusy || !motion.mentionValidation.valid}
+            disabled={busy || planningBusy || !motion.mentionValidation.valid || !mediaValidation.valid}
             loading={busy}
             onClick={onGenerateMotion}
           >
