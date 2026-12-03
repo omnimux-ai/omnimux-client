@@ -404,9 +404,10 @@ describe('omnimux-influencer host service, HTTP guards & Agent tools', () => {
             executionStatus: 'ready',
             inputCapability: { modalities: ['text', 'image'], referenceImages: { min: 0, max: 1 } },
             operations: [
-              { id: 'text_to_image', inputs: [{ slot: 'prompt', type: 'text', role: 'prompt' }] },
+              { id: 'text_to_image', inputs: [{ slot: 'prompt', type: 'text', role: 'prompt' }], parameters: { resolution: { values: ['1k', '2k', '4k'] } } },
               {
                 id: 'multi_reference',
+                parameters: { resolution: { values: ['1k', '2k', '4k'] } },
                 inputs: [
                   { slot: 'prompt', type: 'text', role: 'prompt' },
                   {
@@ -614,9 +615,10 @@ describe('omnimux-influencer host service, HTTP guards & Agent tools', () => {
             executionStatus: 'ready',
             inputCapability: { modalities: ['text', 'image'], referenceImages: { min: 0, max: 4 } },
             operations: [
-              { id: 'text_to_image', inputs: [{ slot: 'prompt', type: 'text', role: 'prompt' }] },
+              { id: 'text_to_image', inputs: [{ slot: 'prompt', type: 'text', role: 'prompt' }], parameters: { resolution: { values: ['1k', '2k', '4k'] } } },
               {
                 id: 'multi_reference',
+                parameters: { resolution: { values: ['1k', '2k', '4k'] } },
                 inputs: [
                   { slot: 'prompt', type: 'text', role: 'prompt' },
                   {
@@ -754,6 +756,8 @@ describe('omnimux-influencer host service, HTTP guards & Agent tools', () => {
       const sheet = await svc.generateCharacterSheet({ tier: 'normal', selection: { gender: ['female'] } })
       const mv = await svc.generateMultiView({ parentTaskId: sheet.task_id })
       assert.equal(mv.status, 'SUCCESS')
+      assert.equal(imageCalls.at(-2).resolution, '2k')
+      assert.equal(imageCalls.at(-1).resolution, '2k')
       assert.equal(imageCalls.at(-1).operation, 'multi_reference')
 
       svc.updateModelConfig({ roles: { sheetImage: { model: 't2i-img', group: 'default' } } })
