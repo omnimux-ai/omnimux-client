@@ -40,6 +40,7 @@
     "!src/vendor/coordination-db.test.js",
     "!src/vendor/handoff-budget.test.js",
     "!src/vendor/m3-vendor.test.js",
+    "!src/vendor/m4-vendor.test.js",
     "lib/client.js",
     "scripts/build-client.mjs",
     "cordis.patch.yml",
