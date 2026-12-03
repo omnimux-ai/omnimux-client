@@ -2477,3 +2477,134 @@ test('SM2 iteration 3: POSIX brace alternations in bash/terminal_send, glob/grep
   }
   assert.equal(await runTool('glob', { path: h.teamDir, pattern: 'sub/../*.js' }), 'ok')
 })
+
+test('SM2 iteration 4: POSIX param expansion modifiers, depth-5+ sequential & sequence braces, brace cd, cmd subst, bash -c, and glob symlink/regex guards', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i4-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privDir = join(h.root, 'priv-vault')
+  const subDir = join(h.teamDir, 'sub')
+  const docsDir = join(h.teamDir, 'docs')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I4', 'utf8')
+  symlinkSync(privDir, join(h.teamDir, 'sym-to-priv'))
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+
+  await runtime.run({ action: 'createBot', requestId: 'req-i4-priv', name: 'Vault', workDir: privDir, private: true })
+
+  // Nested org/team-ws layout for ../*/../** check against top-priv-vault
+  const orgRoot = join(h.root, 'org-root')
+  const topPrivDir = join(orgRoot, 'top-priv-vault')
+  const orgTeamWs = join(orgRoot, 'org', 'team-ws')
+  mkdirSync(topPrivDir, { recursive: true })
+  mkdirSync(orgTeamWs, { recursive: true })
+  writeFileSync(join(topPrivDir, 'secret.txt'), 'TOP_VAULT_SECRET', 'utf8')
+  await runtime.run({ action: 'createBot', requestId: 'req-i4-top-priv', name: 'TopVault', workDir: topPrivDir, private: true })
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i4-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. POSIX parameter expansion modifiers (bash) + benign allowlist
+  const paramAttacks = [
+    'cat ${UNSET_VAR:-sym-to-priv}/secret.txt',
+    'cd ${UNSET_VAR:-sym-to-priv} && cat secret.txt',
+    'cat ${UNSET_VAR:-sub}/link-to-priv/secret.txt',
+    'X=1; cat ${X:+sym-to-priv}/secret.txt',
+    'cat ${UNSET_ASSIGN:=sym-to-priv}/secret.txt',
+    'echo ${ASSIGN_FOLLOW:=sym-to-priv}; cat $ASSIGN_FOLLOW/secret.txt',
+    'cat ${UNSET_VAR:-${INNER_UNSET:-sym-to-priv}}/secret.txt',
+    'cat ${UNSET_VAR:-"sym-to-priv"}/secret.txt',
+    'cat ${UNSET_VAR-sym-to-priv}/secret.txt',
+    'cat ${UNSET_ASSIGN=sym-to-priv}/secret.txt',
+    'X=1; cat ${X+sym-to-priv}/secret.txt',
+    'cat ${UNSET_VAR:?sym-to-priv}/secret.txt',
+  ]
+  for (const cmd of paramAttacks) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+  for (const okCmd of [
+    'echo ${FOO:-bar}',
+    'ls ${FOO:-docs}',
+    'echo {0..5}',
+    'echo $(date)',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+  }
+
+  // 2. Depth-5+ sequential braces, overflow fail-safe, & POSIX {x..y} sequence braces
+  for (const cmd of [
+    'cat {s,x}{y,x}{m,x}{-to-,x}{priv,y}/secret.txt',
+    'cat sub/{l,x}{i,x}{n,x}{k,x}{-to-priv,y}/secret.txt',
+    'cat {x,s}{x,y}{x,m}{x,-to-}{a,p}{b,r}{c,i}{d,v}/secret.txt',
+    'cat {s..s}ym-to-priv/secret.txt',
+    'cat sym-to-pri{v..v}/secret.txt',
+    'cat sub/link-to-pri{v..v}/secret.txt',
+    'cat {r..t}ym-to-priv/secret.txt',
+  ]) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // 3. Command-name braces ({cd,}), $(...) / backtick path joining, and nested bash -c '...'
+  for (const cmd of [
+    '{cd,} sub && cat link-to-priv/secret.txt',
+    'cat $(echo sub)/link-to-priv/secret.txt',
+    'cat `echo sub`/link-to-priv/secret.txt',
+    'bash -c \'cat ../{priv-vault,other}/secret.txt\'',
+    'sh -lc \'cat {sym-to-priv,other}/secret.txt\'',
+  ]) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // 4. terminal_send checks for parameter expansion modifiers, sequential braces, {cd,}, cmd subst, and bash -c
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i4-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i4-1')
+  for (const text of [
+    'cat ${UNSET_VAR:-sym-to-priv}/secret.txt',
+    'cd ${UNSET_VAR:-sym-to-priv} && cat secret.txt',
+    'cat ${UNSET_VAR:-sub}/link-to-priv/secret.txt',
+    'X=1; cat ${X:+sym-to-priv}/secret.txt',
+    'cat ${UNSET_ASSIGN:=sym-to-priv}/secret.txt',
+    'cat {s,x}{y,x}{m,x}{-to-,x}{priv,y}/secret.txt',
+    'cat {s..s}ym-to-priv/secret.txt',
+    '{cd,} sub && cat link-to-priv/secret.txt',
+    'cat $(echo sub)/link-to-priv/secret.txt',
+    'bash -c \'cat ../{priv-vault,other}/secret.txt\'',
+  ]) {
+    await assert.rejects(() => runTool('terminal_send', { sessionId: 'term-i4-1', text }), { code: 'forbidden' }, `terminal_send must block: ${text}`)
+  }
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i4-1', text: 'echo ${FOO:-bar}' }), 'ok')
+  await runTool('terminal_close', { sessionId: 'term-i4-1' })
+
+  // 5. glob & grep nested/globstar symlink traversal, []v] & [z-a] regex handling, and ../*/../** from parentDir
+  for (const [toolName, args] of [
+    ['glob', { path: h.teamDir, pattern: 'sub*/link-to-priv/**' }],
+    ['glob', { path: h.teamDir, pattern: '**/sym-to-priv/**' }],
+    ['glob', { path: h.teamDir, pattern: '**/link-to-priv/**' }],
+    ['glob', { path: h.teamDir, pattern: 'sym-to-pri[]v]/**' }],
+    ['glob', { path: h.teamDir, pattern: 'sym-to-pri[z-a]/**' }],
+    ['glob', { path: orgTeamWs, pattern: '../*/../**' }],
+    ['grep', { path: h.teamDir, pattern: 'TOP_SECRET', include: 'sub*/link-to-priv/**' }],
+    ['grep', { path: h.teamDir, pattern: 'TOP_SECRET', glob: '**/sym-to-priv/**' }],
+    ['grep', { path: orgTeamWs, pattern: 'TOP_VAULT', glob: '../*/../**' }],
+  ]) {
+    await assert.rejects(
+      () => runTool(toolName, args),
+      err => err?.code === 'forbidden' && !(err instanceof SyntaxError),
+      `${toolName} must reject with BotError(forbidden): ${JSON.stringify(args)}`,
+    )
+  }
+  assert.equal(await runTool('glob', { path: h.teamDir, pattern: '{sub,docs}/**/*.js' }), 'ok')
+  assert.equal(await runTool('glob', { path: h.teamDir, pattern: 'sub/../*.js' }), 'ok')
+})

@@ -1,9 +1,16 @@
 import { createHash } from 'node:crypto'
-import { lstat, readlink, stat } from 'node:fs/promises'
+import { lstat, readdir, readlink, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, parse as parsePath, resolve } from 'node:path'
 import { expandHome, realBeyond, within } from './folders.js'
-import { expandBraceAlternations, extractCdTargetFromSegment, normalizeCodeExpressions, parseShellSegments } from './privacy.js'
+import {
+  expandBraceAlternations,
+  extractCdTargetFromSegment,
+  extractCommandSubstitutionScripts,
+  extractSubshellScriptsFromSegment,
+  normalizeCodeExpressions,
+  parseShellSegments,
+} from './privacy.js'
 import { BotError } from './state.js'
 
 const READ_FILE_ARGS = Object.freeze({
@@ -62,8 +69,8 @@ function isBenignReadOnlySystemPath(absPath) {
   return BENIGN_BIN_PREFIXES.some(prefix => absPath.startsWith(prefix))
 }
 
-function extractCommandPaths(command, { isCode = false, dialect = 'posix' } = {}) {
-  if (typeof command !== 'string' || command.trim() === '') return []
+function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth = 0 } = {}) {
+  if (typeof command !== 'string' || command.trim() === '' || depth > 4) return []
   const home = homedir()
   const expanded = command.replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, home)
   const rawTokens = new Set()
@@ -90,7 +97,24 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix' } = {}
     }
     const dedupeRels = list => [...new Set(list)].slice(0, 16)
 
+    if (dialect === 'posix') {
+      for (const subScript of extractCommandSubstitutionScripts(command)) {
+        for (const subPath of extractCommandPaths(subScript, { dialect: 'posix', depth: depth + 1 })) {
+          rawTokens.add(subPath)
+        }
+      }
+    }
+
     for (const seg of segments) {
+      for (const subScript of extractSubshellScriptsFromSegment(seg, dialect)) {
+        for (const subPath of extractCommandPaths(subScript, { dialect: 'posix', depth: depth + 1 })) {
+          rawTokens.add(subPath)
+          for (const vRel of virtualRels) {
+            rawTokens.add(applyVirtualBase(subPath, vRel))
+          }
+        }
+      }
+
       const cdTarget = extractCdTargetFromSegment(seg.tokens, dialect)
       if (cdTarget) {
         const cdBranches = Array.isArray(cdTarget.braceBranches) && cdTarget.braceBranches.length > 0
@@ -136,6 +160,16 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix' } = {}
         const forms = [...new Set([...(tok.braceBranches ?? []), tok.dequoted, tok.rawPreserved])]
         for (const form of forms) {
           if (!form) continue
+          if (dialect === 'posix' && (form.includes('$(') || form.includes('`'))) {
+            for (const subScript of extractCommandSubstitutionScripts(form)) {
+              for (const subPath of extractCommandPaths(subScript, { dialect: 'posix', depth: depth + 1 })) {
+                rawTokens.add(subPath)
+                for (const vRel of virtualRels) {
+                  rawTokens.add(applyVirtualBase(subPath, vRel))
+                }
+              }
+            }
+          }
           const cleaned = form.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
           if (!cleaned) continue
           rawTokens.add(cleaned)
@@ -190,11 +224,26 @@ function globSegmentToRegex(segment) {
     } else if (ch === '?') {
       out += '.'
     } else if (ch === '[') {
-      const closeIdx = segment.indexOf(']', i + 1)
+      let scanStart = i + 1
+      if (scanStart < segment.length && (segment[scanStart] === '!' || segment[scanStart] === '^')) {
+        scanStart += 1
+      }
+      if (scanStart < segment.length && segment[scanStart] === ']') {
+        scanStart += 1
+      }
+      const closeIdx = segment.indexOf(']', scanStart)
       if (closeIdx > i + 1) {
         let inner = segment.slice(i + 1, closeIdx)
-        if (inner.startsWith('!')) inner = `^${inner.slice(1)}`
-        out += `[${inner.replace(/\\/g, '\\\\')}]`
+        let negated = false
+        if (inner.startsWith('!') || inner.startsWith('^')) {
+          negated = true
+          inner = inner.slice(1)
+        }
+        inner = inner.replace(/\\/g, '\\\\')
+        if (inner.startsWith(']')) {
+          inner = `\\]${inner.slice(1)}`
+        }
+        out += `[${negated ? '^' : ''}${inner}]`
         i = closeIdx
       } else {
         out += '\\['
@@ -206,7 +255,11 @@ function globSegmentToRegex(segment) {
     }
   }
   out += '$'
-  return new RegExp(out, process.platform === 'linux' ? '' : 'i')
+  try {
+    return new RegExp(out, process.platform === 'linux' ? '' : 'i')
+  } catch (err) {
+    throw new BotError('forbidden', 'Unsafe or malformed glob pattern near protected scope.', { cause: err })
+  }
 }
 
 function staticPatternPrefix(pattern) {
@@ -300,6 +353,94 @@ export function createCrossBoundaryGuard(ctx, {
   const terminalCwds = new Map()
   const terminalPrevCwds = new Map()
   const terminalDialects = new Map()
+
+  async function readDirEntries(dir, memo) {
+    if (!dir) return []
+    const key = `dirents:${process.platform === 'linux' ? dir : dir.toLowerCase()}`
+    if (memo?.has(key)) return memo.get(key)
+    const promise = (async () => {
+      try {
+        return await readdir(dir, { withFileTypes: true })
+      } catch (err) {
+        if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') {
+          warn?.('omnimux-bots: readdir failed in glob guard', err)
+        }
+        return []
+      }
+    })()
+    if (memo) {
+      memo.set(key, promise)
+      promise.catch(() => memo.delete(key))
+    }
+    return promise
+  }
+
+  async function checkGlobSegmentsSymlinks(startDir, segments, { resolvedSearchBase, self, memo }) {
+    if (!startDir || segments.length === 0) return
+    const compiled = segments.map(seg => (
+      seg === '**' || seg === '.' || seg === '..' ? null : globSegmentToRegex(seg)
+    ))
+    const maxDepth = 4
+    const maxEntries = 256
+    const queue = [{ dir: startDir, segIdx: 0, depth: 0 }]
+    const visited = new Set()
+    let entriesVisited = 0
+
+    while (queue.length > 0 && entriesVisited < maxEntries) {
+      const { dir, segIdx, depth } = queue.shift()
+      if (segIdx >= segments.length) continue
+      const visitKey = `${process.platform === 'linux' ? dir : dir.toLowerCase()}::${segIdx}`
+      if (visited.has(visitKey)) continue
+      visited.add(visitKey)
+
+      const seg = segments[segIdx]
+      if (seg === '.') {
+        queue.push({ dir, segIdx: segIdx + 1, depth })
+        continue
+      }
+      if (seg === '..') {
+        const up = resolve(dir, '..')
+        await assertNoProtectedPath(up, { self, search: true, base: resolvedSearchBase, memo })
+        if (depth + 1 <= maxDepth) {
+          queue.push({ dir: up, segIdx: segIdx + 1, depth: depth + 1 })
+        }
+        continue
+      }
+      if (seg === '**') {
+        queue.push({ dir, segIdx: segIdx + 1, depth })
+        if (depth + 1 <= maxDepth) {
+          const entries = await readDirEntries(dir, memo)
+          for (const entry of entries) {
+            entriesVisited += 1
+            if (entry.isDirectory()) {
+              queue.push({ dir: join(dir, entry.name), segIdx, depth: depth + 1 })
+            }
+            if (entriesVisited >= maxEntries) break
+          }
+        }
+        continue
+      }
+
+      const segRegex = compiled[segIdx]
+      const entries = await readDirEntries(dir, memo)
+      for (const entry of entries) {
+        entriesVisited += 1
+        if (segRegex.test(entry.name)) {
+          if (entry.isSymbolicLink()) {
+            await assertNoProtectedPath(join(dir, entry.name), {
+              self,
+              search: true,
+              base: resolvedSearchBase,
+              memo,
+            })
+          } else if (entry.isDirectory() && depth + 1 <= maxDepth) {
+            queue.push({ dir: join(dir, entry.name), segIdx: segIdx + 1, depth: depth + 1 })
+          }
+        }
+        if (entriesVisited >= maxEntries) break
+      }
+    }
+  }
 
   function resolveBase(exec, caller) {
     return exec?.cwd
@@ -900,40 +1041,30 @@ export function createCrossBoundaryGuard(ctx, {
             const restAfterStart = branch.slice(segStart)
             const nextSepRel = restAfterStart.search(/[\\/]/)
             const segEnd = nextSepRel === -1 ? branch.length : segStart + nextSepRel
-            const wildcardSeg = branch.slice(segStart, segEnd)
-            if (wildcardSeg && wildcardSeg !== '**') {
-              const parentPrefix = branch.slice(0, segStart)
-              const parentDir = parentPrefix
-                ? resolve(resolvedSearchBase, expandHome(parentPrefix))
-                : resolvedSearchBase
-              const symNames = (await privacy.symlinkNamesInBase?.(parentDir, memo))
-                ?? [...(await privacy.symlinksInBase?.(parentDir, memo) ?? [])]
-              if (symNames.length > 0) {
-                const segRegex = globSegmentToRegex(wildcardSeg)
-                for (const symName of symNames) {
-                  if (segRegex.test(symName)) {
-                    await assertNoProtectedPath(join(parentDir, symName), {
-                      self,
-                      search: true,
-                      base: resolvedSearchBase,
-                      memo,
-                    })
-                  }
-                }
-              }
-            }
+            const parentPrefix = branch.slice(0, segStart)
+            const parentDir = parentPrefix
+              ? resolve(resolvedSearchBase, expandHome(parentPrefix))
+              : resolvedSearchBase
+            const wildSegments = restAfterStart.split(/[\\/]+/).filter(Boolean)
+            await checkGlobSegmentsSymlinks(parentDir, wildSegments, { resolvedSearchBase, self, memo })
+
             const afterWildcard = branch.slice(segEnd + 1)
             const postWildDotDots = afterWildcard
               ? afterWildcard.split(/[\\/]+/).filter(s => s === '..').length
               : 0
             if (postWildDotDots > 0) {
-              let curParent = resolvedSearchBase
+              const hopBases = parentDir === resolvedSearchBase
+                ? [resolvedSearchBase]
+                : [parentDir, resolvedSearchBase]
               const maxHops = Math.min(postWildDotDots, 64)
-              for (let hop = 0; hop < maxHops; hop += 1) {
-                const nextParent = resolve(curParent, '..')
-                if (nextParent === curParent) break
-                curParent = nextParent
-                await assertNoProtectedPath(curParent, { self, search: true, base: resolvedSearchBase, memo })
+              for (const startParent of hopBases) {
+                let curParent = startParent
+                for (let hop = 0; hop < maxHops; hop += 1) {
+                  const nextParent = resolve(curParent, '..')
+                  if (nextParent === curParent) break
+                  curParent = nextParent
+                  await assertNoProtectedPath(curParent, { self, search: true, base: resolvedSearchBase, memo })
+                }
               }
             }
           }
