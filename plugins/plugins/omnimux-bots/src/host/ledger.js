@@ -646,7 +646,9 @@ export function createLedgerService({
         rows,
         totalSeq,
         hasMoreBefore: start > 0,
-        hasMoreAfter: rows.length > 0 ? rows[rows.length - 1].seq < filtered[filtered.length - 1].seq : false,
+        hasMoreAfter: rows.length > 0
+          ? rows[rows.length - 1].seq < filtered[filtered.length - 1].seq
+          : filtered.some(r => r.seq >= beforeSeq),
       }
     }
 

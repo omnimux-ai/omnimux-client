@@ -3,6 +3,7 @@ import { foregroundAddress, pushThreadPart, resolveLogicalSession, taskAddress }
 import { mountBotAgentScopes } from './agent-scopes.js'
 import { createApprovalsService } from './approvals.js'
 import { createBotTasksService } from './bot-tasks.js'
+import { BOTS_SOURCE_KIND, deliverPrompt } from './delivery.js'
 import { installExtraFolders } from './extra-folders.js'
 import { dshHomeOf } from './folders.js'
 import { createGroupGoalsService } from './group-goals.js'
@@ -48,17 +49,17 @@ function mint(kind) {
   return `${kind}-${randomUUID()}`
 }
 
-export async function createBotRuntime(ctx) {
+export async function createBotRuntime(ctx, options = {}) {
   const domain = await ctx.storageDomain.open(botDomain)
   try {
-    return await mountRuntime(ctx, domain)
+    return await mountRuntime(ctx, domain, options)
   } catch (cause) {
     await domain.close()
     throw cause
   }
 }
 
-async function mountRuntime(ctx, domain) {
+async function mountRuntime(ctx, domain, options = {}) {
   const rawInitial = domain.global.get()
   const wasV1 = !Array.isArray(rawInitial?.mainBotIds)
   let state = migrateStateV1ToV2(rawInitial, {
@@ -212,7 +213,12 @@ async function mountRuntime(ctx, domain) {
     ownerOf: sessionId => owned.get(sessionId),
     getCoordDb: () => scheduler?.coordDb,
     getReadOnly: () => scheduler?.isReadOnly?.() === true,
-    onApprovalEvent: (payload) => emitBotEvent({ type: 'approval', payload }),
+    onApprovalEvent: (payload) => {
+      emitBotEvent({ type: 'approval', payload })
+      if ((payload?.action === 'resolved' || payload?.action === 'cancelled') && payload?.approval?.roomId) {
+        void roomReports?.settleRoomReports?.(payload.approval.roomId)?.catch?.(() => {})
+      }
+    },
     onStateChanged: () => notifySubscribers(),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
@@ -235,6 +241,11 @@ async function mountRuntime(ctx, domain) {
     isQuarantined: () => quarantined,
     waitsForApproval: sid => approvals.waitsForApproval(sid),
     approvalsView: () => approvals.approvalsView(),
+    onGroupWorkReady: (work) => {
+      if (work?.workId) {
+        void groups?.wakeGroupParent?.(work.workId)?.catch?.(() => {})
+      }
+    },
     answerText: (workId, reply, name) => handoffs?.answerText(workId, reply, name),
     keepResultFile: (id, text) => handoffs?.keepResultFile(id, text),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
@@ -357,10 +368,22 @@ async function mountRuntime(ctx, domain) {
     handoffs,
     scheduler,
     hasActiveRoomTurns: roomId => groups?.hasActiveRoomTurns?.(roomId) ?? false,
-    hasActiveRoomCalls: roomId => groups?.hasActiveRoomCalls?.(roomId) ?? false,
-    activeInRoom: roomId => groups?.activeInRoom?.(roomId) ?? new Set(),
+    hasActiveRoomCalls: (roomId, opts) => groups?.hasActiveRoomCalls?.(roomId, opts) ?? false,
+    activeInRoom: (room, botId, ignoreTaskId) => groups?.activeInRoom?.(room, botId, ignoreTaskId) ?? false,
+    markGoalIdleOnStartup: roomId => groupGoals?.markGoalIdleOnStartup?.(roomId),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
+
+  const resolveBotByRef = (ref) => {
+    const trimmed = String(ref ?? '').trim()
+    if (!trimmed) return undefined
+    if (state.bots?.[trimmed]) return state.bots[trimmed]
+    const bots = Object.values(state.bots ?? {})
+    const exact = bots.find(b => b.name === trimmed)
+    if (exact) return exact
+    const folded = trimmed.toLowerCase()
+    return bots.find(b => String(b.name ?? '').trim().toLowerCase() === folded)
+  }
 
   groupTasks = createGroupTasksService(ctx, {
     getState: () => state,
@@ -369,6 +392,7 @@ async function mountRuntime(ctx, domain) {
     ownerOf: sessionId => owned.get(sessionId),
     botOf: botId => state.bots?.[botId],
     roomOf: roomId => state.rooms?.[roomId],
+    resolveBotRef: resolveBotByRef,
     isMain: botId => roster.isMain(botId),
     isAdminOf: (room, botId) => room?.admin === botId,
     pickRoom: (ref, botId) => {
@@ -390,10 +414,7 @@ async function mountRuntime(ctx, domain) {
     ownerOf: sessionId => owned.get(sessionId),
     botOf: botId => state.bots?.[botId],
     roomOf: roomId => state.rooms?.[roomId],
-    resolveBotRef: ref => {
-      const trimmed = String(ref ?? '').trim()
-      return state.bots?.[trimmed] ?? Object.values(state.bots ?? {}).find(b => b.name === trimmed)
-    },
+    resolveBotRef: resolveBotByRef,
     isMain: botId => roster.isMain(botId),
     isAdminOf: (room, botId) => room?.admin === botId,
     pickRoom: (ref, botId) => {
@@ -404,15 +425,59 @@ async function mountRuntime(ctx, domain) {
       }
       return room
     },
-    logRoom: async (roomId, entry) => {
-      const target = state.rooms?.[roomId]
-      if (!target) return
-      await groups?.postUserMessage?.({ roomId, text: entry?.text ?? '', authorName: 'Goal', intent: 'notice' }).catch(() => {})
+    logRoom: (roomOrId, entry) => {
+      if (roomOrId && typeof roomOrId === 'object') {
+        return groups?.appendRoomRow?.(roomOrId, {
+          from: entry?.from ?? 'system',
+          fromName: entry?.fromName ?? entry?.who ?? 'OmniMux Bots',
+          route: entry?.route ?? { kind: 'visible' },
+          ...entry,
+        })
+      }
+      return groups?.logRoomRow?.(roomOrId, entry)
     },
     emitRoomEvent: payload => emitBotEvent({ type: 'room-event', payload }),
     onStateChanged: () => notifySubscribers(),
     getRoomReports: () => roomReports,
     getGroups: () => groups,
+    deliverGoalOutcome: async ({ botId, roomId, text, note } = {}) => {
+      const bot = state.bots?.[botId]
+      const room = state.rooms?.[roomId]
+      if (!bot || !text) return
+      const renderedText = `[Group chat "${room?.name ?? roomId}" | ${note ?? 'goal outcome'}]\n${text}`
+      if (scheduler?.coordDb && !scheduler.coordDb.isClosed?.() && !scheduler.isReadOnly?.()) {
+        const fgWork = handoffs?.ensureForegroundWorkForBot?.(botId)
+        if (fgWork) {
+          const goalKey = `${room?.goal?.id ?? 'goal'}:${room?.goal?.status ?? 'done'}:${room?.goal?.revision ?? 0}`
+          scheduler.coordDb.receiveMessage({
+            workId: fgWork.workId,
+            kind: 'result',
+            dedupKey: `goal-outcome:${roomId}:${goalKey}`,
+            senderAddress: `group-goal:${roomId}`,
+            senderBotId: botId,
+            bodyPreview: text.slice(0, 400),
+            payload: {
+              role: 'report',
+              roomId,
+              renderedText,
+              source: { kind: BOTS_SOURCE_KIND, role: 'report', roomId },
+            },
+            wake: true,
+          })
+          await scheduler.kickScheduler({ botId, workId: fgWork.workId })
+          return
+        }
+      }
+      if (bot.sessionId) {
+        await deliverPrompt(ctx, {
+          sessionId: bot.sessionId,
+          requestId: `goal-outcome:${roomId}:${randomUUID()}`,
+          text: renderedText,
+          mode: 'queue',
+          source: { kind: BOTS_SOURCE_KIND, role: 'report', roomId },
+        })
+      }
+    },
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
 
@@ -430,11 +495,13 @@ async function mountRuntime(ctx, domain) {
     runtimeConfig,
     ledger,
     getTeamDir,
+    getDataRoots,
     getGroupTasks: () => groupTasks,
     getGroupGoals: () => groupGoals,
     getRoomReports: () => roomReports,
     emitRoomEvent: payload => emitBotEvent({ type: 'room-event', payload }),
     onStateChanged: () => notifySubscribers(),
+    ...(Number.isFinite(options?.groupGraceMs) ? { graceMs: options.groupGraceMs } : {}),
     warn: (msg, err) => ctx.logger?.warn?.(msg, err),
   })
 
@@ -447,8 +514,9 @@ async function mountRuntime(ctx, domain) {
   })
 
   const offWorkSettled = scheduler.addWorkSettledListener((settled) => {
-    if (settled?.roomId) {
-      void roomReports.settleRoomReports(settled.roomId).catch(() => {})
+    const roomId = settled?.roomId ?? settled?.work?.roomId
+    if (roomId) {
+      void roomReports.settleRoomReports(roomId).catch(() => {})
     }
   })
 
@@ -916,7 +984,21 @@ async function mountRuntime(ctx, domain) {
     }
     const groupPostMatch = /^groups\/([^/]+)\/post$/.exec(cleanSubpath)
     if (groupPostMatch && method === 'POST') {
-      return groups.postUserMessage({ ...(body ?? {}), roomId: decodePathParam(groupPostMatch[1]) })
+      const {
+        fromBotId: _ignoredBotId,
+        authorName: _ignoredAuthor,
+        report_back: _ignoredReportBack,
+        callerWorkId: _ignoredWorkId,
+        fromSessionId: _ignoredSessionId,
+        ...safeBody
+      } = body ?? {}
+      return groups.postUserMessage({
+        ...safeBody,
+        roomId: decodePathParam(groupPostMatch[1]),
+        fromBotId: null,
+        authorName: 'User',
+        report_back: false,
+      })
     }
     const groupStopMatch = /^groups\/([^/]+)\/stop$/.exec(cleanSubpath)
     if (groupStopMatch && method === 'POST') {

@@ -477,6 +477,9 @@ export function createBotTasksService(ctx, {
             summary: headOf(text || error || normalizedStatus, TEXT_KEPT),
             ...(error ? { error: { code: `task/${normalizedStatus}`, message: String(error) } } : {}),
           })
+          if (res.settled) {
+            scheduler?.notifyWorkSettled?.({ outcome: normalizedStatus, ...res })
+          }
           wokenParents = res.wokenParents ?? []
           if (wokenParents.length > 0 || (res.wokenAskers?.length ?? 0) > 0) {
             void scheduler?.kickScheduler?.().catch(() => {})

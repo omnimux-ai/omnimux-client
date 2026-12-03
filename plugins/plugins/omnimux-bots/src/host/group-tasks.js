@@ -44,6 +44,7 @@ export function createGroupTasksService(ctx, {
   ownerOf,
   botOf,
   roomOf,
+  resolveBotRef,
   isMain,
   isAdminOf,
   pickRoom,
@@ -74,6 +75,24 @@ export function createGroupTasksService(ctx, {
     return Object.values(state?.rooms ?? {}).filter(
       r => r && (isMain?.(botId) || (r.members ?? []).includes(botId)),
     )
+  }
+
+  const resolveTargetBotId = (ref, fallbackBotId) => {
+    const trimmed = String(ref ?? '').trim()
+    if (!trimmed) return fallbackBotId
+    const byId = botOf?.(trimmed)
+    if (byId?.id) return byId.id
+    if (typeof resolveBotRef === 'function') {
+      try {
+        const resolved = resolveBotRef(trimmed)
+        if (resolved?.id) return resolved.id
+      } catch {}
+    }
+    const bots = Object.values(getState?.()?.bots ?? {})
+    const exact = bots.find(b => b?.name === trimmed)
+    if (exact?.id) return exact.id
+    const folded = trimmed.toLowerCase()
+    return bots.find(b => String(b?.name ?? '').trim().toLowerCase() === folded)?.id ?? trimmed
   }
 
   function pickTask(room, id, botId) {
@@ -160,7 +179,7 @@ export function createGroupTasksService(ctx, {
         return { task }
       }
       if (action === 'cancel') {
-        const targetBotId = args.bot ? (botOf?.(args.bot)?.id ?? args.bot) : botId
+        const targetBotId = args.bot ? resolveTargetBotId(args.bot, botId) : botId
         const task = pickTask(room, args.id, targetBotId)
         if (!task) throw new BotError('not-found', 'No open task found to cancel.')
         if (!OPEN_STATUSES.includes(task.status)) throw new BotError('conflict', 'That task is already finished.')
@@ -171,6 +190,19 @@ export function createGroupTasksService(ctx, {
         delete task.blocked
         const why = oneLine(args.reason, REASON_MAX)
         if (why) task.reason = why
+        task.updatedAt = Date.now()
+        return { task }
+      }
+      if (action === 'note') {
+        const task = pickTask(room, args.id, botId)
+        if (!task) throw new BotError('not-found', 'Task not found.')
+        if (!OPEN_STATUSES.includes(task.status)) throw new BotError('conflict', 'That task is already finished.')
+        if (!(room.members ?? []).includes(task.botId)) throw new BotError('conflict', 'Task owner is no longer in this group.')
+        const line = oneLine(args.text, NOTE_MAX)
+        if (!line) throw new BotError('invalid', 'Write a note first.')
+        task.notes ??= []
+        task.notes.push({ at: Date.now(), by: args.by ?? (botId || 'user'), text: line })
+        if (task.notes.length > NOTES_MAX) task.notes.splice(0, task.notes.length - NOTES_MAX)
         task.updatedAt = Date.now()
         return { task }
       }
@@ -185,8 +217,9 @@ export function createGroupTasksService(ctx, {
   async function blockTasks(roomId, botId, cause, since) {
     const room = roomOf?.(roomId)
     if (!room) return 0
+    const matchesBot = task => botId === undefined || botId === null || task.botId === botId
     const running = openTasksOf(room).filter(
-      task => task.botId === botId && (task.status !== 'blocked' || task.blocked !== undefined) && (since === undefined || (task.updatedAt ?? 0) < since),
+      task => matchesBot(task) && (task.status !== 'blocked' || task.blocked !== undefined) && (since === undefined || (task.updatedAt ?? 0) < since),
     )
     if (running.length === 0) return 0
     await mutateRoom(roomId, (nextRoom) => {
@@ -194,7 +227,7 @@ export function createGroupTasksService(ctx, {
       const at = Date.now()
       let count = 0
       for (const task of Object.values(nextRoom.tasks)) {
-        if (!task || !OPEN_STATUSES.includes(task.status) || task.botId !== botId) continue
+        if (!task || !OPEN_STATUSES.includes(task.status) || !matchesBot(task)) continue
         if (task.status === 'blocked' && task.blocked === undefined) continue
         if (since !== undefined && (task.updatedAt ?? 0) >= since) continue
         task.blocked = { by: 'system', ...cause, from: task.blocked?.from ?? task.status, at }
@@ -211,14 +244,15 @@ export function createGroupTasksService(ctx, {
   async function unblockTasks(roomId, botId) {
     const room = roomOf?.(roomId)
     if (!room) return 0
-    const blocked = openTasksOf(room).filter(task => task.botId === botId && task.blocked !== undefined)
+    const matchesBot = task => botId === undefined || botId === null || task.botId === botId
+    const blocked = openTasksOf(room).filter(task => matchesBot(task) && task.blocked !== undefined)
     if (blocked.length === 0) return 0
     await mutateRoom(roomId, (nextRoom) => {
       nextRoom.tasks ??= {}
       const at = Date.now()
       let count = 0
       for (const task of Object.values(nextRoom.tasks)) {
-        if (!task || !OPEN_STATUSES.includes(task.status) || task.botId !== botId || !task.blocked) continue
+        if (!task || !OPEN_STATUSES.includes(task.status) || !matchesBot(task) || !task.blocked) continue
         task.status = task.blocked.from ?? 'active'
         delete task.blocked
         task.updatedAt = at
@@ -262,6 +296,33 @@ export function createGroupTasksService(ctx, {
     })
     emitRoomEvent?.({ kind: 'tasks', roomId, task: res.task })
     return res
+  }
+
+  async function cancelMemberTasks(roomId, botId, reason = 'Removed from group') {
+    if (!roomId || !botId) return 0
+    const room = roomOf?.(roomId)
+    if (!room) return 0
+    const open = openTasksOf(room).filter(task => task.botId === botId)
+    if (open.length === 0) return 0
+    const why = oneLine(reason, REASON_MAX)
+    const res = await mutateRoom(roomId, (nextRoom) => {
+      nextRoom.tasks ??= {}
+      const at = Date.now()
+      let count = 0
+      for (const task of Object.values(nextRoom.tasks)) {
+        if (!task || !OPEN_STATUSES.includes(task.status) || task.botId !== botId) continue
+        task.status = 'cancelled'
+        delete task.blocked
+        if (why) task.reason = why
+        task.updatedAt = at
+        count += 1
+      }
+      return count === 0 ? { noSave: true, count: 0 } : { count }
+    })
+    if ((res?.count ?? 0) > 0) {
+      emitRoomEvent?.({ kind: 'tasks', roomId })
+    }
+    return res?.count ?? 0
   }
 
   function formatTodos(room) {
@@ -463,6 +524,7 @@ export function createGroupTasksService(ctx, {
     unblockTasks,
     taskNote,
     taskCancel,
+    cancelMemberTasks,
     hasRoomTasks: (roomId, botId) => openTasksOf(roomOf?.(roomId)).some(t => !botId || t.botId === botId),
     close() {
       for (const release of disposers.reverse()) {

@@ -13,6 +13,7 @@ import { createGroupGoalsService } from './group-goals.js'
 import { createGroupTasksService } from './group-tasks.js'
 import { createGroupsService } from './groups.js'
 import { createHandoffsService } from './handoffs.js'
+import { createBotRuntime } from './index.js'
 import { createReadOwnChatService } from './read-own-chat.js'
 import { createRosterService } from './roster.js'
 import { createRuntimeConfig } from './runtime-config.js'
@@ -379,4 +380,188 @@ test('all 24 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budg
   }
   const annotated = defs.map(d => ({ ...d, _plugin: 'omnimux-bots' }))
   assert.deepEqual(findDuplicatePairs(annotated), [])
+})
+
+test('all 24 omnimux_bot_* tools enforce exact when-gating across Project, Member, Group Member, Group Admin, and Main Bot', async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-tools-when-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  const wsDir = join(rootDir, 'ws')
+  for (const d of [dshHome, wsDir]) mkdirSync(d, { recursive: true })
+
+  const root = new Context()
+  const projFiber = root.plugin(SessionProjectionRegistry)
+  const promptFiber = root.plugin(SystemPrompt)
+  const toolsFiber = root.plugin(ToolsService)
+  await projFiber
+  await promptFiber
+  await toolsFiber
+  const loopFiber = root.plugin({ name: 'test-loop-when', inject: ['systemPrompt', 'tools'], apply() {} })
+  await loopFiber
+  t.after(async () => {
+    await loopFiber.dispose()
+    await toolsFiber.dispose()
+    await promptFiber.dispose()
+    await projFiber.dispose()
+  })
+
+  const agentsMap = new Map()
+  const sessionsMap = new Map()
+  const makeAgent = (sid, cwd = wsDir) => {
+    if (!agentsMap.has(sid)) {
+      const scope = createScope(loopFiber.ctx, { id: sid })
+      const session = { id: sid, header: { id: sid, cwd }, events: [] }
+      sessionsMap.set(sid, session)
+      agentsMap.set(sid, {
+        id: sid,
+        sessionId: sid,
+        status: 'idle',
+        inbox: { nextTurn: [], nextStep: [] },
+        session,
+        ctx: scope.ctx,
+        cancel() {},
+        whenIdle: async () => {},
+      })
+    }
+    return agentsMap.get(sid)
+  }
+
+  let savedState
+  const fakeCtx = {
+    get: name => (name === 'dshHome' ? dshHome : undefined),
+    logger: { warn() {} },
+    tools: root.tools,
+    on: () => () => {},
+    agents: { get: id => agentsMap.get(id), list: () => [...agentsMap.values()] },
+    sessions: { get: id => sessionsMap.get(id), async flush() { return true } },
+    storageDomain: {
+      async open(spec) {
+        return {
+          global: {
+            get: () => spec.global.schema.parse(savedState ?? spec.global.initial),
+            async set(next) { savedState = spec.global.schema.parse(structuredClone(next)) },
+          },
+          async close() {},
+        }
+      },
+    },
+    workspaceRegistry: (() => {
+      const ws1 = { id: 'ws-1', path: wsDir, status: async () => 'ok' }
+      return { get: id => (id === 'ws-1' ? ws1 : undefined) }
+    })(),
+    sessionQuery: {
+      observeSession: async () => {
+        throw Object.assign(new Error('not found'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+      },
+    },
+    sessionController: {
+      create: async ({ sessionId, cwd }) => { makeAgent(sessionId, cwd); return { sessionId } },
+      resolveAgent: async id => ({ agent: makeAgent(id) }),
+      rename: async () => {},
+      cancel: async () => {},
+      prompt: async () => ({ accepted: true, deferred: true }),
+    },
+  }
+
+  const runtime = await createBotRuntime(fakeCtx)
+  t.after(() => runtime.close())
+
+  const toolNamesFor = async (agent) => {
+    const toolSet = await root.tools.resolve({
+      agent,
+      modelSelection: { provider: 'fixture', model: 'fixture' },
+      signal: new AbortController().signal,
+    })
+    try {
+      return root.tools.schemas(agent, toolSet).map(s => s.name).sort()
+    } finally {
+      toolSet.dispose()
+    }
+  }
+
+  const projectAgent = makeAgent('project-1')
+  const mainBot = await runtime.run({ requestId: 'r1', action: 'createBot', name: 'Main', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+  const alpha = await runtime.run({ requestId: 'r2', action: 'createBot', name: 'Alpha', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+  const beta = await runtime.run({ requestId: 'r3', action: 'createBot', name: 'Beta', workspaceId: 'ws-1', role: 'QA', instructions: 'QA' })
+  const outsider = await runtime.run({ requestId: 'r4', action: 'createBot', name: 'Outsider', workspaceId: 'ws-1', role: 'Ops', instructions: 'Ops' })
+
+  const mainAgent = agentsMap.get(mainBot.sessionId)
+  const alphaFg = agentsMap.get(alpha.sessionId)
+  const outsiderFg = agentsMap.get(outsider.sessionId)
+
+  // 1. Project session sees ZERO omnimux_bot_* tools
+  assert.deepEqual(await toolNamesFor(projectAgent), [])
+
+  // 2. Non-Main Bot foreground (0 groups) sees NO group_* tools
+  const alphaToolsBefore = await toolNamesFor(alphaFg)
+  assert.equal(alphaToolsBefore.some(n => n.startsWith('omnimux_bot_group_')), false)
+  assert.ok(alphaToolsBefore.includes('omnimux_bot_read_own_chat'))
+
+  // 3. Main Bot foreground (0 groups) sees ONLY omnimux_bot_group_create among group_* tools
+  const mainToolsBefore = await toolNamesFor(mainAgent)
+  assert.deepEqual(mainToolsBefore.filter(n => n.startsWith('omnimux_bot_group_')), ['omnimux_bot_group_create'])
+
+  // Create a group with Alpha (admin) and Beta (member); Outsider is NOT a member
+  const room = await runtime.groups.createGroup({
+    name: 'GatingRoom',
+    members: [alpha.botId, beta.botId],
+    admin: alpha.botId,
+    reply_mode: 'admin',
+  })
+  const alphaRoomSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === alpha.botId))
+  const betaRoomSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === beta.botId))
+  const alphaRoomAgent = agentsMap.get(alphaRoomSid)
+  const betaRoomAgent = agentsMap.get(betaRoomSid)
+
+  // 4. Project session still sees ZERO tools; Outsider sees NO group_* tools
+  assert.deepEqual(await toolNamesFor(projectAgent), [])
+  assert.equal((await toolNamesFor(outsiderFg)).some(n => n.startsWith('omnimux_bot_group_')), false)
+
+  // 5. Non-Main Group Member inside group session sees group_{post,read,task,todo,goal} + read_own_chat, NOT create/update/delete/note
+  const betaRoomTools = await toolNamesFor(betaRoomAgent)
+  assert.deepEqual(betaRoomTools.filter(n => n.startsWith('omnimux_bot_group_')), [
+    'omnimux_bot_group_goal',
+    'omnimux_bot_group_post',
+    'omnimux_bot_group_read',
+    'omnimux_bot_group_task',
+    'omnimux_bot_group_todo',
+  ])
+  assert.ok(betaRoomTools.includes('omnimux_bot_read_own_chat'))
+  assert.equal(betaRoomTools.includes('omnimux_bot_note'), false)
+
+  // 6. Non-Main Group Admin inside group session also sees group_update (still not create/delete)
+  const alphaRoomTools = await toolNamesFor(alphaRoomAgent)
+  assert.deepEqual(alphaRoomTools.filter(n => n.startsWith('omnimux_bot_group_')), [
+    'omnimux_bot_group_goal',
+    'omnimux_bot_group_post',
+    'omnimux_bot_group_read',
+    'omnimux_bot_group_task',
+    'omnimux_bot_group_todo',
+    'omnimux_bot_group_update',
+  ])
+
+  // 7. Main Bot (>= 1 group) sees all group tools except group_task (since Main is not inside a group session)
+  const mainToolsAfter = await toolNamesFor(mainAgent)
+  assert.deepEqual(mainToolsAfter.filter(n => n.startsWith('omnimux_bot_group_')), [
+    'omnimux_bot_group_create',
+    'omnimux_bot_group_delete',
+    'omnimux_bot_group_goal',
+    'omnimux_bot_group_post',
+    'omnimux_bot_group_read',
+    'omnimux_bot_group_todo',
+    'omnimux_bot_group_update',
+  ])
+
+  // 8. read_own_chat.execute refuses projectAgent even if args.botId is spoofed
+  const readOwnReg = await root.tools.resolve({
+    agent: mainAgent,
+    modelSelection: { provider: 'fixture', model: 'fixture' },
+    signal: new AbortController().signal,
+  })
+  const readOwnDef = root.tools.get('omnimux_bot_read_own_chat', mainAgent, readOwnReg)
+  readOwnReg.dispose()
+  await assert.rejects(
+    () => readOwnDef.execute({ botId: mainBot.botId }, { agent: projectAgent, callId: 'spoof' }),
+    { code: 'forbidden' },
+  )
 })

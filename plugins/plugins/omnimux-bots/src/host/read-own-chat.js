@@ -55,6 +55,16 @@ export function createReadOwnChatService(ctx, {
   getGroups,
   ledger,
 } = {}) {
+  const resolveCaller = (agent) => {
+    const id = agent?.id ?? agent?.sessionId ?? agent?.session?.id
+    if (!id) return undefined
+    const owner = ownerOf?.(id)
+    if (!owner || owner.blocked || !owner.bot) return undefined
+    const live = ctx.agents?.get?.(id)
+    if (live && live !== agent) return undefined
+    return { sessionId: id, owner, bot: owner.bot }
+  }
+
   async function readPrivateChat(bot, args = {}) {
     const targetSessionId = bot?.sessionId
     if (!targetSessionId) {
@@ -154,18 +164,17 @@ export function createReadOwnChatService(ctx, {
       render: (_args, value) => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
     },
     async execute(args, context) {
-      const sid = context?.agent?.id ?? context?.agent?.sessionId ?? context?.agent?.session?.id ?? context?.sessionId
-      const owner = ownerOf?.(sid)
-      const bot = owner?.bot ?? (args?.botId ? botOf?.(args.botId) : undefined)
-      if (!bot) {
+      const caller = resolveCaller(context?.agent)
+      if (!caller) {
         throw new BotError('forbidden', 'omnimux_bot_read_own_chat can only run from a Bot session.')
       }
+      const bot = caller.bot
 
       if (typeof args?.group === 'string' && args.group.trim()) {
         const groups = getGroups?.()
         const room = groups?.pickRoom?.(args.group)
         if (!room) {
-          throw new BotError('not_found', `Group "${args.group}" does not exist.`)
+          throw new BotError('not-found', `Group "${args.group}" does not exist.`)
         }
         if (!isMain?.(bot.id) && !room.members?.includes(bot.id)) {
           throw new BotError('forbidden', `Bot "${bot.name}" is not a member of group "${room.name}".`)
@@ -185,7 +194,9 @@ export function createReadOwnChatService(ctx, {
 
   const disposers = []
   if (typeof ctx.tools?.register === 'function') {
-    const off = ctx.tools.register(readOwnChatTool)
+    const off = ctx.tools.register(readOwnChatTool, {
+      when: ({ agent }) => Boolean(resolveCaller(agent)),
+    })
     if (typeof off === 'function') disposers.push(off)
   }
 

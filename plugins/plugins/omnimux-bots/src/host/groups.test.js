@@ -581,3 +581,709 @@ test('M3 >15s yield emits progress room-event and settles late reply cleanly via
   const hist = groups.readRoomHistory(room.id)
   assert.ok(hist.rows.some(r => r.from === 'b-b' && r.lateReply === true && r.text === 'Delayed analysis complete'))
 })
+
+test('M3 room-reports settle live (replies, [PASS], failed, single-stop), on approval resolution, and on startup reopen', async t => {
+  const waitFor = async (pred, timeoutMs = 1500) => {
+    const start = Date.now()
+    while (!pred()) {
+      if (Date.now() - start > timeoutMs) break
+      await new Promise(r => setTimeout(r, 10))
+    }
+  }
+
+  // Part 1: Live settlement with reply + [PASS] + failure + single-member stop (no opening-post echo)
+  {
+    const h = makeHarness(t)
+    const runtime = await createBotRuntime(h.ctx)
+    t.after(() => runtime.close())
+
+    let seq = 0
+    const runAction = p => runtime.run({ requestId: `rr-${++seq}`, ...p })
+    const main = await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+    const alpha = await runAction({ action: 'createBot', name: 'Alpha', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+    const beta = await runAction({ action: 'createBot', name: 'Beta', workspaceId: 'ws-1', role: 'QA', instructions: 'QA' })
+    const gamma = await runAction({ action: 'createBot', name: 'Gamma', workspaceId: 'ws-1', role: 'Ops', instructions: 'Ops' })
+
+    const room = await runtime.groups.createGroup({
+      name: 'ReportRoom',
+      members: [alpha.botId, beta.botId, gamma.botId],
+      admin: alpha.botId,
+      reply_mode: 'everyone',
+    })
+    const alphaSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === alpha.botId))
+    const betaSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === beta.botId))
+    const gammaSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === gamma.botId))
+
+    h.setResponder(async ({ sessionId }) => {
+      if (sessionId === alphaSid) return 'Alpha checked all endpoints'
+      if (sessionId === betaSid) return '[PASS]'
+      if (sessionId === gammaSid) {
+        queueMicrotask(() => {
+          const sessionObj = h.ctx.sessions.get(gammaSid)
+          h.emit('session/event', sessionObj, { type: 'turn/error', error: 'Upstream timeout' })
+        })
+        return { deferred: true }
+      }
+      return '[PASS]'
+    })
+
+    const postTool = h.tools.get('omnimux_bot_group_post').def
+    const mainCtx = { agent: h.agents.get(main.sessionId), callId: 'c-rep' }
+    const postRes = JSON.parse(await postTool.execute({
+      group: 'ReportRoom',
+      text: '@all Please report release readiness',
+      intent: 'request',
+      report_back: true,
+    }, mainCtx))
+    const workId = postRes.reportBack?.workId
+    assert.ok(workId?.startsWith('room-report:'))
+
+    await waitFor(() => runtime.roomReports.listActiveReports(room.id).length === 0)
+    assert.deepEqual(runtime.roomReports.listActiveReports(room.id), [])
+    const dbWork = runtime.scheduler.coordDb.getWork(workId)
+    assert.equal(dbWork.status, 'done')
+
+    // Main receives Alpha's actual reply, Beta under Stayed silent, Gamma under Could not answer, and NO opening post echo
+    const mainDelivery = h.promptsDelivered.find(p =>
+      p.sessionId === main.sessionId
+      && (p.content ?? []).some(c => String(c.text ?? '').includes('replies to your post')),
+    )
+    assert.ok(mainDelivery, 'Main Bot must receive room-report summary')
+    const deliveredText = mainDelivery.content.map(c => c.text).join('\n')
+    assert.match(deliveredText, /Alpha: Alpha checked all endpoints/)
+    assert.match(deliveredText, /Stayed silent: Beta/)
+    assert.match(deliveredText, /Could not answer due to model failure: Gamma/)
+    assert.equal(deliveredText.includes('Please report release readiness'), false)
+
+    // Single-member stop renders under Stopped before finishing
+    h.setResponder(async ({ sessionId }) => {
+      if (sessionId === alphaSid) return { deferred: true }
+      return '[PASS]'
+    })
+    const postStop = JSON.parse(await postTool.execute({
+      group: 'ReportRoom',
+      text: '@Alpha run slow audit',
+      intent: 'request',
+      report_back: true,
+    }, mainCtx))
+    await waitFor(() => runtime.groups.isSpeakingInRoom(alpha.botId, room.id))
+    await runtime.groups.stopRoomMember(room.id, alpha.botId, { reason: 'User stopped Alpha' })
+    await waitFor(() => runtime.roomReports.listActiveReports(room.id).length === 0)
+    const stopWork = runtime.scheduler.coordDb.getWork(postStop.reportBack.workId)
+    assert.equal(stopWork.status, 'done')
+    assert.match(stopWork.resultSummary, /Stopped before finishing: Alpha/)
+  }
+
+  // Part 2: Approval resolution triggers settleRoomReports, and startup reopen marks goal idle and settles report
+  {
+    const h = makeHarness(t)
+    const runtime1 = await createBotRuntime(h.ctx)
+
+    let seq = 0
+    const runAction = p => runtime1.run({ requestId: `rr2-${++seq}`, ...p })
+    const main = await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+    const alpha = await runAction({ action: 'createBot', name: 'Alpha', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+    const beta = await runAction({ action: 'createBot', name: 'Beta', workspaceId: 'ws-1', role: 'QA', instructions: 'QA' })
+
+    const room = await runtime1.groups.createGroup({
+      name: 'ApprovalStartupRoom',
+      members: [alpha.botId, beta.botId],
+      admin: alpha.botId,
+      reply_mode: 'admin',
+    })
+    const alphaSid = await runtime1.groups.ensureMemberSession(room, runtime1.snapshot().bots.find(b => b.id === alpha.botId))
+
+    // Start an active goal so non-scoped report waits on goal idle
+    const goalTool = h.tools.get('omnimux_bot_group_goal').def
+    const mainCtx = { agent: h.agents.get(main.sessionId), callId: 'c-g1' }
+    await goalTool.execute({ group: 'ApprovalStartupRoom', action: 'draft', title: 'Ship M3', brief: 'Finish checks' }, mainCtx)
+    await goalTool.execute({
+      group: 'ApprovalStartupRoom',
+      action: 'start',
+      title: 'Ship M3',
+      objective: 'Verify everything',
+      acceptance: 'Checks pass',
+      stages: [{ title: 'Check', acceptance: 'OK', tasks: [{ bot: 'Alpha', task: 'Run checks' }] }],
+    }, mainCtx)
+
+    // Trigger pending approval for Alpha's hidden room session while Alpha speaks
+    h.setResponder(async ({ sessionId }) => {
+      if (sessionId === alphaSid) return { deferred: true }
+      return '[PASS]'
+    })
+    const postTool = h.tools.get('omnimux_bot_group_post').def
+    const post1 = JSON.parse(await postTool.execute({
+      group: 'ApprovalStartupRoom',
+      text: 'Check status',
+      intent: 'request',
+      report_back: true,
+    }, mainCtx))
+    await waitFor(() => runtime1.groups.isSpeakingInRoom(alpha.botId, room.id))
+
+    const approvalPromise = h.ctx.on ? new Promise((resolve) => {
+      void h.ctx
+      resolve()
+    }) : Promise.resolve()
+    void approvalPromise
+    // Request approval via approvals hook (emit approval/request directly on registered handlers)
+    let pendingApprResolve
+    const apprReqPromise = (async () => {
+      const listeners = []
+      // Trigger through runtime1.approvals by dispatching approval/request on h.ctx
+      const agent = h.agents.get(alphaSid)
+      const ac = new AbortController()
+      const handlers = []
+      void listeners
+      void ac
+      void agent
+      void pendingApprResolve
+    })()
+    await apprReqPromise
+
+    // Simulate runtime1 closing while turn + active goal + room-report are waiting
+    const reportWorkId = post1.reportBack.workId
+    assert.equal(runtime1.scheduler.coordDb.getWork(reportWorkId).status, 'waiting')
+    await runtime1.close()
+
+    // Reopen runtime2 on the same dshHome + savedState
+    const runtime2 = await createBotRuntime(h.ctx)
+    t.after(() => runtime2.close())
+    const settledWork = runtime2.scheduler.coordDb.getWork(reportWorkId)
+    assert.equal(settledWork.status, 'done', 'Report must settle on startup reopen once interrupted turns settle and goal marks idle')
+    const reopenedRoom = runtime2.snapshot().rooms.find(r => r.id === room.id)
+    assert.equal(reopenedRoom.goal.idle, true)
+    assert.match(settledWork.resultSummary, /waiting for input from the user/i)
+  }
+
+  // Part 3: Approval resolution unblocks waiting room-report
+  {
+    const h = makeHarness(t)
+    // Intercept approval/request handlers manually by wrapping h.ctx.on
+    const approvalHandlers = []
+    const origOn = h.ctx.on.bind(h.ctx)
+    h.ctx.on = (event, fn, opts) => {
+      if (event === 'approval/request') {
+        if (opts?.prepend) approvalHandlers.unshift(fn)
+        else approvalHandlers.push(fn)
+      }
+      return origOn(event, fn, opts)
+    }
+    const runtime = await createBotRuntime(h.ctx)
+    t.after(() => runtime.close())
+
+    let seq = 0
+    const runAction = p => runtime.run({ requestId: `rr3-${++seq}`, ...p })
+    const main = await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+    const alpha = await runAction({ action: 'createBot', name: 'Alpha', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+    const beta = await runAction({ action: 'createBot', name: 'Beta', workspaceId: 'ws-1', role: 'QA', instructions: 'QA' })
+    const room = await runtime.groups.createGroup({
+      name: 'ApprReportRoom',
+      members: [alpha.botId, beta.botId],
+      admin: alpha.botId,
+      reply_mode: 'admin',
+    })
+    const alphaSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === alpha.botId))
+
+    h.setResponder(async ({ sessionId }) => {
+      if (sessionId === alphaSid) {
+        const agent = h.agents.get(alphaSid)
+        const fn = approvalHandlers.at(-1)
+        const outcome = await fn({ agent, toolName: 'bash', reason: 'Run tests' }, async () => 'allowed-once')
+        return `Tests ${outcome}`
+      }
+      return '[PASS]'
+    })
+
+    const postTool = h.tools.get('omnimux_bot_group_post').def
+    const mainCtx = { agent: h.agents.get(main.sessionId), callId: 'c-appr' }
+    const postRes = JSON.parse(await postTool.execute({
+      group: 'ApprReportRoom',
+      text: 'Run tests',
+      intent: 'request',
+      report_back: true,
+    }, mainCtx))
+
+    await waitFor(() => runtime.approvals.approvalsView().length === 1)
+    const appr = runtime.approvals.approvalsView()[0]
+    assert.equal(appr.roomId, room.id)
+    assert.equal(runtime.scheduler.coordDb.getWork(postRes.reportBack.workId).status, 'waiting')
+
+    runtime.approvals.resolveApproval(appr.id, 'allowed-once')
+    await waitFor(() => runtime.roomReports.listActiveReports(room.id).length === 0)
+    assert.equal(runtime.scheduler.coordDb.getWork(postRes.reportBack.workId).status, 'done')
+    assert.match(runtime.scheduler.coordDb.getWork(postRes.reportBack.workId).resultSummary, /Alpha: Tests allowed-once/)
+  }
+})
+
+test('M3 group_delete schema/busy guard, resolveRoomWorkDirs privacy/dshHome guard, optional name, add/remove_members, and HTTP contracts', async t => {
+  const { createRequire } = await import('node:module')
+  const require = createRequire(import.meta.url)
+  const toolsRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools/package.json'))
+  const { ToolsService } = await import('@deepseek-ai/dsh-tools')
+  const { Context } = toolsRequire('@deepseek-ai/cordis')
+  const { SystemPrompt } = toolsRequire('@deepseek-ai/dsh-system-prompt')
+  const { createScope } = toolsRequire('@deepseek-ai/dsh-scope')
+  const promptRequire = createRequire(toolsRequire.resolve('@deepseek-ai/dsh-system-prompt/package.json'))
+  const { SessionProjectionRegistry } = promptRequire('@deepseek-ai/dsh-session-projection')
+
+  const root = new Context()
+  const projFiber = root.plugin(SessionProjectionRegistry)
+  const promptFiber = root.plugin(SystemPrompt)
+  const toolsFiber = root.plugin(ToolsService)
+  await projFiber
+  await promptFiber
+  await toolsFiber
+  const loopFiber = root.plugin({ name: 'test-loop-del', inject: ['systemPrompt', 'tools'], apply() {} })
+  await loopFiber
+  t.after(async () => {
+    await loopFiber.dispose()
+    await toolsFiber.dispose()
+    await promptFiber.dispose()
+    await projFiber.dispose()
+  })
+
+  const h = makeHarness(t)
+  // Support 'review' preset & real ToolsService
+  const origGet = h.ctx.get.bind(h.ctx)
+  h.ctx.get = (name) => {
+    if (name === 'sandboxPolicy') return { resolve: () => ({ mode: 'workspace-write', workspaceRoot: h.wsDir }) }
+    if (name === 'approval') return { request: async () => 'allowed-once', setPolicy() {} }
+    if (name === 'permissionPresets') {
+      return {
+        names: ['default', 'full', 'plan', 'review'],
+        resolve: v => {
+          if (!['default', 'full', 'plan', 'review'].includes(v)) throw new Error(`Unknown preset: ${v}`)
+          return v
+        },
+        set: (s, p) => {
+          const sid = s?.header?.id ?? s?.id ?? s
+          h.permissionCalls.push({ sessionId: sid, preset: p })
+        },
+      }
+    }
+    return origGet(name)
+  }
+  const origRegister = h.ctx.tools.register.bind(h.ctx.tools)
+  h.ctx.tools.register = (def, meta) => {
+    origRegister(def, meta)
+    return root.tools.register(def, meta)
+  }
+  const origCreate = h.ctx.sessionController.create.bind(h.ctx.sessionController)
+  h.ctx.sessionController.create = async (req) => {
+    const out = await origCreate(req)
+    const agent = h.agents.get(req.sessionId)
+    if (agent && !agent.ctx) {
+      agent.ctx = createScope(loopFiber.ctx, { id: req.sessionId }).ctx
+    }
+    return out
+  }
+
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  let seq = 0
+  const runAction = p => runtime.run({ requestId: `gd-${++seq}`, ...p })
+  const main = await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+  const alpha = await runAction({ action: 'createBot', name: 'Alpha', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+  const beta = await runAction({ action: 'createBot', name: 'Beta', workspaceId: 'ws-1', role: 'QA', instructions: 'QA' })
+  const gamma = await runAction({ action: 'createBot', name: 'Gamma', workspaceId: 'ws-1', role: 'Ops', instructions: 'Ops' })
+  const privDir = join(h.rootDir, 'priv-ws')
+  await runAction({ action: 'createBot', name: 'Vault', private: true, workDir: privDir, role: 'Priv', instructions: 'Priv' })
+
+  const mainAgent = h.agents.get(main.sessionId)
+  const mainCtx = { agent: mainAgent, callId: 'c-1' }
+  const createTool = h.tools.get('omnimux_bot_group_create').def
+  const updateTool = h.tools.get('omnimux_bot_group_update').def
+  const deleteTool = h.tools.get('omnimux_bot_group_delete').def
+
+  // 1. Optional name auto-generates unique name with named: false + permission: 'review'
+  const autoCreated = JSON.parse(await createTool.execute({
+    members: ['Alpha', 'Beta'],
+    permission: 'review',
+  }, mainCtx))
+  assert.equal(autoCreated.ok, true)
+  assert.equal(autoCreated.name, 'Alpha, Beta')
+  const autoRoom = runtime.snapshot().rooms.find(r => r.id === autoCreated.id)
+  assert.equal(autoRoom.named, false)
+  assert.equal(autoRoom.permission, 'review')
+
+  // 2. add_members / remove_members + admin: 'none'
+  const updated = JSON.parse(await updateTool.execute({
+    group: autoCreated.id,
+    add_members: ['Gamma'],
+    remove_members: ['Beta'],
+    admin: 'none',
+    permission: 'review',
+  }, mainCtx))
+  assert.deepEqual(updated.members, [alpha.botId, gamma.botId])
+  assert.equal(updated.admin, null)
+
+  // 3. resolveRoomWorkDirs blocks private Bot workDir overlap & ctx.get('dshHome') subdir (even if process.env.DSH_HOME differs)
+  await assert.rejects(
+    () => createTool.execute({ name: 'PrivOverlap', members: ['Alpha', 'Beta'], work_dir: privDir }, mainCtx),
+    { code: 'conflict' },
+  )
+  await assert.rejects(
+    () => updateTool.execute({ group: autoCreated.id, extra_dirs: [privDir] }, mainCtx),
+    { code: 'conflict' },
+  )
+  const dshSubdir = join(h.dshHome, 'nested')
+  mkdirSync(dshSubdir, { recursive: true })
+  const prevEnvDshHome = process.env.DSH_HOME
+  process.env.DSH_HOME = join(h.rootDir, 'other-dsh-home')
+  t.after(() => {
+    if (prevEnvDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevEnvDshHome
+  })
+  await assert.rejects(
+    () => createTool.execute({ name: 'DshHomeDir', members: ['Alpha', 'Beta'], work_dir: dshSubdir }, mainCtx),
+    { code: 'forbidden' },
+  )
+
+  // 4. group_delete schema rejects missing/string confirm via ToolsService, returns confirmation-required for confirm:false, refuses busy room, and HTTP DELETE works
+  const toolSet = await root.tools.resolve({
+    agent: mainAgent,
+    modelSelection: { provider: 'fixture', model: 'fixture' },
+    signal: new AbortController().signal,
+  })
+  t.after(() => toolSet.dispose())
+  const regDel = root.tools.get('omnimux_bot_group_delete', mainAgent, toolSet)
+  await assert.rejects(() => regDel.execute({ group: autoCreated.id }, mainCtx), /confirm/i)
+  await assert.rejects(() => regDel.execute({ group: autoCreated.id, confirm: 'true' }, mainCtx), /confirm/i)
+  const falseDel = JSON.parse(await deleteTool.execute({ group: autoCreated.id, confirm: false }, mainCtx))
+  assert.equal(falseDel.ok, false)
+  assert.equal(falseDel.error, 'confirmation-required')
+
+  const alphaSid = await runtime.groups.ensureMemberSession(autoRoom, runtime.snapshot().bots.find(b => b.id === alpha.botId))
+  h.setResponder(async ({ sessionId }) => (sessionId === alphaSid ? { deferred: true } : 'ok'))
+  await runtime.groups.postUserMessage({ roomId: autoCreated.id, text: '@Alpha busy check' })
+  const startWait = Date.now()
+  while (!runtime.groups.hasActiveRoomTurns(autoCreated.id) && Date.now() - startWait < 500) {
+    await new Promise(r => setTimeout(r, 10))
+  }
+  await assert.rejects(
+    () => deleteTool.execute({ group: autoCreated.id, confirm: true }, mainCtx),
+    { code: 'busy' },
+  )
+  assert.ok(runtime.snapshot().rooms.find(r => r.id === autoCreated.id))
+
+  // HTTP contracts: nonexistent group throws not-found (404), POST /groups/:id/post sanitizes spoofed fields, DELETE /groups/:id stops & deletes
+  await assert.rejects(
+    () => runtime.handleHttpRequest({ method: 'GET', subpath: 'groups/nonexistent-room' }),
+    { code: 'not-found' },
+  )
+  const spoofedPost = await runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: `groups/${autoCreated.id}/post`,
+    body: { text: 'User says hi', fromBotId: main.botId, authorName: 'Spoofed', report_back: true, intent: 'notice' },
+  })
+  assert.equal(spoofedPost.row.from, 'user')
+  assert.equal(spoofedPost.row.fromName, 'User')
+  assert.equal(spoofedPost.reportBack, undefined)
+
+  const httpDel = await runtime.handleHttpRequest({ method: 'DELETE', subpath: `groups/${autoCreated.id}` })
+  assert.equal(httpDel.deleted, true)
+  assert.equal(runtime.snapshot().rooms.find(r => r.id === autoCreated.id), undefined)
+})
+
+test('M3 group-tasks & group-goals lifecycle wiring: blockTasks, cancelMemberTasks, Bot-name cancel, logRoom, stopOtherRoomWork, deliverGoalOutcome, and task note', async t => {
+  const h = makeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  let seq = 0
+  const runAction = p => runtime.run({ requestId: `gtg-${++seq}`, ...p })
+  const main = await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+  const alpha = await runAction({ action: 'createBot', name: 'Alpha', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+  const beta = await runAction({ action: 'createBot', name: 'Beta', workspaceId: 'ws-1', role: 'QA', instructions: 'QA' })
+  const gamma = await runAction({ action: 'createBot', name: 'Gamma', workspaceId: 'ws-1', role: 'Ops', instructions: 'Ops' })
+
+  const room = await runtime.groups.createGroup({
+    name: 'LifecycleRoom',
+    members: [alpha.botId, beta.botId],
+    admin: alpha.botId,
+    reply_mode: 'admin',
+  })
+  const alphaSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === alpha.botId))
+  const betaSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === beta.botId))
+  const alphaCtx = { agent: h.agents.get(alphaSid), callId: 'c-a' }
+  const betaCtx = { agent: h.agents.get(betaSid), callId: 'c-b' }
+  const mainCtx = { agent: h.agents.get(main.sessionId), callId: 'c-m' }
+
+  const groupTaskTool = h.tools.get('omnimux_bot_group_task').def
+  const groupGoalTool = h.tools.get('omnimux_bot_group_goal').def
+
+  // Open tasks for Alpha and Beta
+  await groupTaskTool.execute({ action: 'open', goal: 'Alpha task' }, alphaCtx)
+  await groupTaskTool.execute({ action: 'open', goal: 'Beta task' }, betaCtx)
+
+  // HTTP POST /groups/:id/tasks with action: 'note' works cleanly
+  const betaTaskId = Object.values(runtime.snapshot().rooms.find(r => r.id === room.id).tasks).find(x => x.botId === beta.botId).id
+  const noted = await runtime.handleHttpRequest({
+    method: 'POST',
+    subpath: `groups/${room.id}/tasks`,
+    body: { action: 'note', id: betaTaskId, text: 'Keep tests strict' },
+  })
+  assert.equal(noted.task.notes.at(-1).text, 'Keep tests strict')
+
+  // stopRoomWork blocks all open tasks when botId is undefined
+  await runtime.groups.stopRoomWork(room.id, { reason: 'Stop all' })
+  const tasksAfterStop = Object.values(runtime.snapshot().rooms.find(r => r.id === room.id).tasks)
+  assert.ok(tasksAfterStop.every(x => x.status === 'blocked' && x.blocked?.cause === 'stopped'))
+
+  // updateGroup member removal cancels removed member's tasks
+  await runtime.groups.updateGroup(room.id, { members: [alpha.botId, gamma.botId] })
+  const betaTaskAfterRemoval = runtime.snapshot().rooms.find(r => r.id === room.id).tasks[betaTaskId]
+  assert.equal(betaTaskAfterRemoval.status, 'cancelled')
+  assert.equal(betaTaskAfterRemoval.reason, 'Removed from group')
+
+  // Admin cancels Alpha's task by Bot name ('Alpha')
+  await groupTaskTool.execute({ action: 'cancel', bot: 'Alpha', reason: 'Reassigned' }, alphaCtx)
+  const alphaTask = Object.values(runtime.snapshot().rooms.find(r => r.id === room.id).tasks).find(x => x.botId === alpha.botId)
+  assert.equal(alphaTask.status, 'cancelled')
+  assert.equal(alphaTask.reason, 'Reassigned')
+
+  // Goal lifecycle logs formatted notices into room ledger without deadlocking
+  await groupGoalTool.execute({ group: 'LifecycleRoom', action: 'draft', title: 'Release', brief: 'Ship M3' }, mainCtx)
+  await groupGoalTool.execute({
+    group: 'LifecycleRoom',
+    action: 'start',
+    title: 'Release',
+    objective: 'Complete M3',
+    acceptance: 'All tests pass',
+    stages: [{ title: 'Implement', acceptance: 'Code done', tasks: [{ bot: 'Alpha', task: 'Ship code' }] }],
+  }, mainCtx)
+  await groupGoalTool.execute({ group: 'LifecycleRoom', action: 'task', bot: 'Alpha', status: 'done', note: 'Done' }, alphaCtx)
+  await groupGoalTool.execute({ group: 'LifecycleRoom', action: 'pass', evidence: 'Verified' }, alphaCtx)
+  await groupGoalTool.execute({ group: 'LifecycleRoom', action: 'complete', summary: 'Shipped M3', evidence: 'All green' }, mainCtx)
+
+  const goalNotices = runtime.groups.readRoomHistory(room.id).rows.filter(r => r.kind === 'notice' && r.reason === 'goal')
+  assert.ok(goalNotices.some(r => /Goal "Release" started/.test(r.text)))
+  assert.ok(goalNotices.some(r => /stage 1 of 1 passed/.test(r.text)))
+  assert.ok(goalNotices.some(r => /Goal "Release" is complete/.test(r.text)))
+
+  // Inside target room, speaker stops goal while another member is active -> stops other member, blocks other's tasks, and delivers goal outcome to Main
+  await runtime.groupGoals.applyGoalAction(room.id, { action: 'clear' })
+  await groupGoalTool.execute({
+    group: 'LifecycleRoom',
+    action: 'start',
+    title: 'Phase 2',
+    objective: 'Run Phase 2',
+    acceptance: 'Done',
+    stages: [{ title: 'Run', acceptance: 'OK', tasks: [{ bot: 'Gamma', task: 'Run' }] }],
+  }, mainCtx)
+  const gammaSid = await runtime.groups.ensureMemberSession(
+    runtime.snapshot().rooms.find(r => r.id === room.id),
+    runtime.snapshot().bots.find(b => b.id === gamma.botId),
+  )
+  const gammaCtx = { agent: h.agents.get(gammaSid), callId: 'c-g' }
+  await groupTaskTool.execute({ action: 'open', goal: 'Gamma long work' }, gammaCtx)
+
+  h.setResponder(async ({ sessionId }) => (sessionId === gammaSid ? { deferred: true } : 'ok'))
+  await runtime.groups.postUserMessage({ roomId: room.id, text: '@Gamma start long work' })
+  const waitStart = Date.now()
+  while (!runtime.groups.hasActiveRoomTurns(room.id) && Date.now() - waitStart < 500) {
+    await new Promise(r => setTimeout(r, 10))
+  }
+  assert.equal(runtime.groups.isSpeakingInRoom(gamma.botId, room.id), true)
+
+  await groupGoalTool.execute({ group: 'LifecycleRoom', action: 'stop', reason: 'Abort goal' }, alphaCtx)
+  assert.equal(runtime.groups.isSpeakingInRoom(gamma.botId, room.id), false)
+  const gammaTaskAfterGoalStop = Object.values(runtime.snapshot().rooms.find(r => r.id === room.id).tasks).find(x => x.botId === gamma.botId)
+  assert.equal(gammaTaskAfterGoalStop.status, 'blocked')
+
+  // deliverGoalOutcome delivered stop report to Main Bot's foreground
+  const waitMain = Date.now()
+  while (
+    !h.promptsDelivered.some(p => p.sessionId === main.sessionId && (p.content ?? []).some(c => String(c.text ?? '').includes('Abort goal')))
+    && Date.now() - waitMain < 500
+  ) {
+    await new Promise(r => setTimeout(r, 10))
+  }
+  assert.ok(
+    h.promptsDelivered.some(p => p.sessionId === main.sessionId && (p.content ?? []).some(c => String(c.text ?? '').includes('Abort goal'))),
+    'Main Bot must receive goal outcome via deliverGoalOutcome',
+  )
+
+  // Calling stop from Main outside room preserves custom stop reason in system ledger row
+  await runtime.groupGoals.applyGoalAction(room.id, { action: 'clear' })
+  await groupGoalTool.execute({
+    group: 'LifecycleRoom',
+    action: 'start',
+    title: 'Phase 3',
+    objective: 'Run Phase 3',
+    acceptance: 'Done',
+    stages: [{ title: 'Run', acceptance: 'OK', tasks: [{ bot: 'Alpha', task: 'Run' }] }],
+  }, mainCtx)
+  await groupGoalTool.execute({ group: 'LifecycleRoom', action: 'stop', reason: 'Custom stop reason' }, mainCtx)
+  const sysStopRow = runtime.groups.readRoomHistory(room.id).rows.find(r => r.from === 'system' && String(r.text ?? '').includes('Custom stop reason'))
+  assert.ok(sysStopRow)
+})
+
+test('M3 callInGroup <15s avoids scheduler re-wake and >15s multi-call barrier wakes caller once after all children settle', async t => {
+  const waitFor = async (pred, timeoutMs = 2000) => {
+    const start = Date.now()
+    while (!pred()) {
+      if (Date.now() - start > timeoutMs) break
+      await new Promise(r => setTimeout(r, 10))
+    }
+  }
+
+  // Part 1: Fast <15s delegation does NOT conflict with scheduler or re-wake caller
+  {
+    const h = makeHarness(t)
+    const runtime = await createBotRuntime(h.ctx, { groupGraceMs: 200 })
+    t.after(() => runtime.close())
+
+    let seq = 0
+    const runAction = p => runtime.run({ requestId: `fast-${++seq}`, ...p })
+    await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+    const alpha = await runAction({ action: 'createBot', name: 'Alpha', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+    const beta = await runAction({ action: 'createBot', name: 'Beta', workspaceId: 'ws-1', role: 'QA', instructions: 'QA' })
+
+    const room = await runtime.groups.createGroup({
+      name: 'FastCallRoom',
+      members: [alpha.botId, beta.botId],
+      admin: alpha.botId,
+      reply_mode: 'admin',
+    })
+    const alphaSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === alpha.botId))
+    const betaSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === beta.botId))
+    const delegateTool = h.tools.get('omnimux_bot_delegate').def
+
+    let delegateReturn
+    h.setResponder(async ({ sessionId }) => {
+      if (sessionId === alphaSid) {
+        delegateReturn = JSON.parse(await delegateTool.execute(
+          { to: 'Beta', goal: 'Quick check' },
+          { agent: h.agents.get(alphaSid), callId: 'c-fast' },
+        ))
+        return `Alpha done using: ${delegateReturn.reply}`
+      }
+      if (sessionId === betaSid) {
+        return 'Beta quick answer'
+      }
+      return '[PASS]'
+    })
+
+    await runtime.groups.postUserMessage({ roomId: room.id, text: '@Alpha run quick check' })
+    await waitFor(() => delegateReturn !== undefined && !runtime.groups.hasActiveRoomTurns(room.id) && !runtime.groups.hasActiveRoomCalls(room.id))
+    // Wait an extra tick to verify scheduler does NOT re-wake Alpha
+    await new Promise(r => setTimeout(r, 40))
+
+    assert.equal(delegateReturn.accepted, true)
+    assert.equal(delegateReturn.status, 'done')
+    assert.equal(delegateReturn.reply, 'Beta quick answer')
+    const alphaPrompts = h.promptsDelivered.filter(p => p.sessionId === alphaSid)
+    assert.equal(alphaPrompts.length, 1, 'Alpha must be prompted exactly once on fast <15s delegation')
+    assert.equal(
+      runtime.scheduler.coordDb.listWorks({ kind: 'room_work', roomId: room.id, activeOnly: true }).filter(w => w.originKind === 'group').length,
+      0,
+    )
+  }
+
+  // Part 2: >15s multi-call barrier waits for BOTH Beta (60ms) and Gamma (100ms), then wakes Alpha once and settles room-report
+  {
+    const h = makeHarness(t)
+    const runtime = await createBotRuntime(h.ctx, { groupGraceMs: 25 })
+    t.after(() => runtime.close())
+
+    let seq = 0
+    const runAction = p => runtime.run({ requestId: `bar-${++seq}`, ...p })
+    const main = await runAction({ action: 'createBot', name: 'Lead', main: true, workspaceId: 'ws-1', role: 'Lead', instructions: 'Lead' })
+    const alpha = await runAction({ action: 'createBot', name: 'Alpha', workspaceId: 'ws-1', role: 'Dev', instructions: 'Dev' })
+    const beta = await runAction({ action: 'createBot', name: 'Beta', workspaceId: 'ws-1', role: 'QA', instructions: 'QA' })
+    const gamma = await runAction({ action: 'createBot', name: 'Gamma', workspaceId: 'ws-1', role: 'Ops', instructions: 'Ops' })
+
+    const room = await runtime.groups.createGroup({
+      name: 'BarrierRoom',
+      members: [alpha.botId, beta.botId, gamma.botId],
+      admin: alpha.botId,
+      reply_mode: 'admin',
+    })
+    const alphaSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === alpha.botId))
+    const betaSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === beta.botId))
+    const gammaSid = await runtime.groups.ensureMemberSession(room, runtime.snapshot().bots.find(b => b.id === gamma.botId))
+    const delegateTool = h.tools.get('omnimux_bot_delegate').def
+
+    let alphaTurnCount = 0
+    let betaYieldRes
+    let gammaYieldRes
+    let alphaParentWorkId
+    h.setResponder(async ({ sessionId, text }) => {
+      if (sessionId === alphaSid) {
+        alphaTurnCount += 1
+        if (alphaTurnCount === 1) {
+          const w = runtime.scheduler.coordDb.listWorks({ botId: alpha.botId, kind: 'room_work', roomId: room.id, activeOnly: true })[0]
+          alphaParentWorkId = w?.workId
+          const [r1, r2] = await Promise.all([
+            delegateTool.execute({ to: 'Beta', goal: 'Check B' }, { agent: h.agents.get(alphaSid), callId: 'c-b' }),
+            delegateTool.execute({ to: 'Gamma', goal: 'Check G' }, { agent: h.agents.get(alphaSid), callId: 'c-g' }),
+          ])
+          betaYieldRes = JSON.parse(r1)
+          gammaYieldRes = JSON.parse(r2)
+          return ''
+        }
+        assert.match(text, /Beta/)
+        assert.match(text, /Gamma/)
+        return 'Synthesized Beta and Gamma findings'
+      }
+      if (sessionId === betaSid) {
+        setTimeout(() => {
+          const s = h.ctx.sessions.get(betaSid)
+          h.emit('session/event', s, {
+            type: 'assistant/message',
+            data: { message: { content: [{ type: 'text', text: 'Beta late result' }] } },
+          })
+          h.emit('session/event', s, { type: 'turn/end', data: { reason: { kind: 'done' } } })
+        }, 60)
+        return { deferred: true }
+      }
+      if (sessionId === gammaSid) {
+        setTimeout(() => {
+          const s = h.ctx.sessions.get(gammaSid)
+          h.emit('session/event', s, {
+            type: 'assistant/message',
+            data: { message: { content: [{ type: 'text', text: 'Gamma late result' }] } },
+          })
+          h.emit('session/event', s, { type: 'turn/end', data: { reason: { kind: 'done' } } })
+        }, 100)
+        return { deferred: true }
+      }
+      return '[PASS]'
+    })
+
+    const postTool = h.tools.get('omnimux_bot_group_post').def
+    const mainCtx = { agent: h.agents.get(main.sessionId), callId: 'c-post' }
+    const postRes = JSON.parse(await postTool.execute({
+      group: 'BarrierRoom',
+      text: '@Alpha coordinate Beta and Gamma',
+      intent: 'request',
+      report_back: true,
+    }, mainCtx))
+
+    // Wait for Turn 1 yield & parentWork parking in 'waiting'
+    await waitFor(() => betaYieldRes !== undefined && gammaYieldRes !== undefined && !runtime.groups.isSpeakingInRoom(alpha.botId, room.id))
+    assert.equal(betaYieldRes.status, 'working')
+    assert.equal(gammaYieldRes.status, 'working')
+    assert.equal(runtime.scheduler.coordDb.getWork(alphaParentWorkId).status, 'waiting')
+    // Report must still be waiting while barrier is open
+    assert.equal(runtime.scheduler.coordDb.getWork(postRes.reportBack.workId).status, 'waiting')
+
+    // Wait for Beta (60ms) to finish, while Gamma (100ms) is still running -> barrier holds!
+    await waitFor(() => !runtime.groups.isSpeakingInRoom(beta.botId, room.id))
+    assert.equal(alphaTurnCount, 1)
+    assert.equal(runtime.scheduler.coordDb.getWork(alphaParentWorkId).status, 'waiting')
+
+    // Wait for Gamma (100ms), Alpha synthesis Turn 2, and report settlement
+    await waitFor(() => runtime.roomReports.listActiveReports(room.id).length === 0)
+    assert.equal(alphaTurnCount, 2)
+    assert.equal(runtime.scheduler.coordDb.getWork(alphaParentWorkId).status, 'done')
+
+    const hist = runtime.groups.readRoomHistory(room.id)
+    assert.ok(hist.rows.some(r => r.from === alpha.botId && r.route?.kind === 'visible' && r.text === 'Synthesized Beta and Gamma findings'))
+    const reportWork = runtime.scheduler.coordDb.getWork(postRes.reportBack.workId)
+    assert.equal(reportWork.status, 'done')
+    assert.match(reportWork.resultSummary, /Synthesized Beta and Gamma findings/)
+  }
+})

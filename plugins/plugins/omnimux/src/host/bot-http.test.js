@@ -316,3 +316,29 @@ test('M3 group chat subroutes (/room-rows, /groups/*) forward cleanly via handle
   assert.equal(seen.length, 3)
   qa.dispose()
 })
+
+test('Bot HTTP maps not_found -> 404 and readonly -> 409 instead of 500 internal', async () => {
+  const errQa = setup({
+    handleHttpRequest({ subpath }) {
+      if (subpath === 'groups/missing') {
+        throw Object.assign(new Error('Group missing'), { code: 'not_found' })
+      }
+      if (subpath === 'groups/ro') {
+        throw Object.assign(new Error('Read-only'), { code: 'readonly' })
+      }
+      throw Object.assign(new Error('Not found'), { code: 'not-found' })
+    },
+  })
+  const r1 = await errQa.request({ targetRoute: errQa.prefixRoute, url: '/omnimux/bots/groups/missing' })
+  assert.equal(r1.status, 404)
+  assert.equal(r1.body.code, 'not_found')
+
+  const r2 = await errQa.request({ targetRoute: errQa.prefixRoute, url: '/omnimux/bots/groups/ro' })
+  assert.equal(r2.status, 409)
+  assert.equal(r2.body.code, 'readonly')
+
+  const r3 = await errQa.request({ targetRoute: errQa.prefixRoute, url: '/omnimux/bots/groups/other' })
+  assert.equal(r3.status, 404)
+  assert.equal(r3.body.code, 'not-found')
+  errQa.dispose()
+})

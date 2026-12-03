@@ -174,3 +174,7 @@
   - 原断言：`assert.match(h.container.textContent, /M2 阶段接入/)`（M1 阶段尚未交付 M2 任务控制面板时的诚实占位文案）。
   - 变更理由：M2 已正式交付 `BotInspector` Tasks 标签页真实任务控制面板并移除 `M2 阶段接入` 占位文案。
   - 新期望证据：断言 Tasks 标签页展示 `/分镜评审/`、`/活跃任务/`、`/查看报告/` 且 `h.container.textContent.includes('M2 阶段接入') === false`，M4/M5/M6 占位与主 Bot 删改保护断言完整保留。
+- `plugins/plugins/omnimux-bots/src/host/tools.test.js` :: `all 15 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`
+  - 原断言：`assert.equal(defs.length, 15)`（M1+M2 阶段 15 个工具与 `dsh.manifest.json` 1:1 对齐）。
+  - 变更理由：M3 交付 9 个群聊与跨回合检索工具（总计 24 个 `omnimux_bot_*` 工具并全部登记至 `dsh.manifest.json`），原测试同处校验 `assert.deepEqual(regNames, manifestNames)` 必须随清单同步扩展至 24 个工具。
+  - 新期望证据：更名为 `all 24 omnimux_bot_* tools match manifest, pass 2000-char & <0.8 Dice budgets, and contain zero middle dots`，断言 `defs.length === 24`、`regNames` 与 `manifestNames` 精确相等，并保留全部 2000 字符上限、`< 0.8` Dice 相似度与零中点 `·` 校验。

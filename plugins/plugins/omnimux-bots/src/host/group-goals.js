@@ -183,9 +183,38 @@ export function createGroupGoalsService(ctx, {
     })
   }
 
+  function formatGoalNotice(line = {}) {
+    switch (line.event) {
+      case 'draft': return 'The user asked for a goal for this group; the admin is aligning it with them.'
+      case 'start': return `Goal "${line.title}" started with ${line.count} stages; stage 1 "${line.next ?? ''}" is current.`
+      case 'pass': return line.next !== undefined
+        ? `Goal "${line.title}": stage ${line.stage} of ${line.count} passed; stage ${line.stage + 1} "${line.next}" is current.`
+        : `Goal "${line.title}": stage ${line.stage} of ${line.count} passed; every stage passed.`
+      case 'rework': return `Goal "${line.title}": stage ${line.stage} was sent back: ${line.text ?? ''}`
+      case 'revise': return `Goal "${line.title}" was changed: ${line.text ?? ''}`
+      case 'pause': return line.text
+        ? `Goal "${line.title}" is paused (${line.text}). Start no new stage work.`
+        : `Goal "${line.title}" is paused. Start no new stage work.`
+      case 'resume': return `Goal "${line.title}" is resumed.`
+      case 'complete': return `Goal "${line.title}" is complete.`
+      case 'stop': return `Goal "${line.title}" was stopped: ${line.text ?? ''}`
+      default: return line.text ?? ''
+    }
+  }
+
   function announce(room, reply) {
     if (!reply) return
-    logRoom?.(room, { who: 'OmniMux Bots', kind: 'notice', reason: 'goal', ...reply })
+    const text = formatGoalNotice(reply)
+    logRoom?.(room, {
+      from: 'system',
+      fromName: 'OmniMux Bots',
+      who: 'OmniMux Bots',
+      kind: 'notice',
+      reason: 'goal',
+      ...reply,
+      ...(reply.text !== undefined ? { detail: reply.text } : {}),
+      text,
+    })
   }
 
   function notifyMainGoalOutcome(room, goal, { by, fromOwnChat = false, skip = false } = {}) {
@@ -316,9 +345,9 @@ export function createGroupGoalsService(ctx, {
     }
 
     if (postStopKind === 'others') {
-      await getGroups?.()?.stopOtherRoomWork?.(roomId, actor)?.catch?.(() => {})
+      await getGroups?.()?.stopOtherRoomWork?.(roomId, actor, { reason: args.reason ?? 'Goal stopped' })?.catch?.(() => {})
     } else if (postStopKind === 'all') {
-      await getGroups?.()?.stopRoomWork?.(roomId, args.reason ?? 'Goal stopped')?.catch?.(() => {})
+      await getGroups?.()?.stopRoomWork?.(roomId, { reason: args.reason ?? 'Goal stopped' })?.catch?.(() => {})
     }
 
     if (action === 'complete' || action === 'stop') {
@@ -407,6 +436,22 @@ export function createGroupGoalsService(ctx, {
     }).catch(() => {})
     emitRoomEvent?.({ kind: 'goal', roomId })
     void getRoomReports?.()?.settleRoomReports?.(roomId)?.catch(() => {})
+  }
+
+  async function markGoalIdleOnStartup(roomId) {
+    const room = roomOf?.(roomId)
+    if (room?.goal?.status !== 'active' || room.goal.idle === true) return false
+    const res = await mutateRoom(roomId, (nextRoom) => {
+      if (nextRoom.goal?.status !== 'active' || nextRoom.goal.idle === true) {
+        return { noSave: true, changed: false }
+      }
+      nextRoom.goal.idle = true
+      nextRoom.goal.revision = (nextRoom.goal.revision ?? 0) + 1
+      nextRoom.goal.updatedAt = Date.now()
+      return { changed: true }
+    }).catch(() => ({ changed: false }))
+    if (res?.changed) emitRoomEvent?.({ kind: 'goal', roomId })
+    return Boolean(res?.changed)
   }
 
   async function goalUserMessage(roomId) {
@@ -576,6 +621,7 @@ export function createGroupGoalsService(ctx, {
     applyGoalAction: (roomId, body, { actor = 'user' } = {}) => executeGoalAction(roomId, body, { actor }),
     goalDrive,
     goalUserStopped,
+    markGoalIdleOnStartup,
     goalUserMessage,
     goalAdminCleared,
     goalMemberRemoved,

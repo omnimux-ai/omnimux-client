@@ -4,10 +4,14 @@ const QUERY_MAX = 200
 
 function lineOf(record) {
   if (record === undefined || record.event !== undefined || record.kind !== undefined) return undefined
+  if (record.passed === true) return undefined
   if (typeof record.text !== 'string' || record.text.trim() === '') return undefined
-  const line = { seq: record.seq, time: record.time, text: record.text }
-  if (record.botId !== undefined) line.botId = record.botId
-  if (record.who !== undefined) line.name = record.who
+  const time = record.ts ?? record.time
+  const botId = record.from ?? record.botId
+  const name = record.fromName ?? record.who
+  const line = { seq: record.seq, ...(time !== undefined ? { time } : {}), text: record.text }
+  if (botId !== undefined) line.botId = botId
+  if (name !== undefined) line.name = name
   return line
 }
 
@@ -28,6 +32,7 @@ export function searchGroupBook(records, query, options = {}) {
   const list = Array.isArray(records) ? records : []
   const offset = Number.isInteger(options.offset) && options.offset > 0 ? options.offset : 0
   const before = Number.isInteger(options.before) ? options.before : undefined
+  const limit = Number.isInteger(options.limit) && options.limit > 0 ? Math.min(options.limit, 200) : SEARCH_MAX
   const results = []
   let skipped = 0
   let hasMore = false
@@ -43,7 +48,7 @@ export function searchGroupBook(records, query, options = {}) {
       skipped += 1
       continue
     }
-    if (results.length === SEARCH_MAX) {
+    if (results.length === limit) {
       hasMore = true
       break
     }

@@ -120,3 +120,45 @@ test('ledger prepend, mergeRecords, range, searchGroupBook, and drop work cleanl
   assert.equal(readFileSync(roPath, 'utf8').includes('"torn'), true)
   await roLedger.close()
 })
+
+test('searchGroupBook aligns with groups.js row fields, excludes [PASS], honors limit, and ledger.read beforeSeq reports hasMoreAfter', async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'omx-ledger-search-'))
+  t.after(() => rmSync(rootDir, { recursive: true, force: true }))
+  const dshHome = join(rootDir, 'dsh')
+  mkdirSync(dshHome, { recursive: true })
+
+  const ts1 = 1700000001000
+  const ts2 = 1700000002000
+  const ts3 = 1700000003000
+  const records = [
+    { seq: 1, ts: ts1, from: 'b1', fromName: 'Alice', text: 'Investigate auth timeout' },
+    { seq: 2, ts: ts2, from: 'b2', fromName: 'Bob', text: '[PASS]', passed: true },
+    { seq: 3, ts: ts3, from: 'b3', fromName: 'Carol', text: 'Patched auth timeout retry' },
+  ]
+
+  // [PASS] row must be excluded even if query matches text, and fields must map ts/from/fromName
+  const passSearch = searchGroupBook(records, 'PASS')
+  assert.equal(passSearch.results.length, 0)
+
+  const limited = searchGroupBook(records, 'auth timeout', { limit: 1 })
+  assert.equal(limited.results.length, 1)
+  assert.equal(limited.hasMore, true)
+  assert.equal(limited.results[0].name, 'Carol')
+  assert.equal(limited.results[0].botId, 'b3')
+  assert.equal(limited.results[0].time, ts3)
+
+  const oneMatch = searchGroupBook(records, 'Patched', { limit: 1 })
+  assert.equal(oneMatch.results.length, 1)
+  assert.equal(oneMatch.hasMore, false)
+
+  // ledger.read({ beforeSeq: 1 }) when records 1..10 exist must return hasMoreAfter: true
+  const ledger = createLedgerService({ dshHome })
+  for (let i = 1; i <= 10; i += 1) {
+    ledger.append('group-page', { seq: i, from: 'b1', fromName: 'Alice', text: `msg ${i}` })
+  }
+  const page = ledger.read('group-page', { beforeSeq: 1, limit: 2 })
+  assert.deepEqual(page.rows, [])
+  assert.equal(page.hasMoreBefore, false)
+  assert.equal(page.hasMoreAfter, true)
+  await ledger.close()
+})

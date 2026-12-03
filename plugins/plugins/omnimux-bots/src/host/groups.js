@@ -29,6 +29,7 @@ export const ROOM_WORK_GRACE_MS = 15_000
 const DEFAULT_READ_LIMIT = 40
 const MAX_READ_LIMIT = 200
 const PERMISSION_SET = new Set(['default', 'full', 'plan', 'review'])
+const TERMINAL_STATUSES = new Set(['done', 'failed', 'stopped'])
 
 export const groupBook = roomId => `group-${roomId}`
 
@@ -100,6 +101,7 @@ export function createGroupsService(ctx, {
   runtimeConfig,
   ledger,
   getTeamDir,
+  getDataRoots,
   getGroupTasks,
   getGroupGoals,
   getRoomReports,
@@ -112,6 +114,7 @@ export function createGroupsService(ctx, {
   const activeSpeakers = new Map() // `${roomId}:${botId}` -> state
   const roomQueues = new Map() // roomId -> Promise
   const sessionWaiters = new Map() // sessionId -> { roomId, botId, workId, callId, chunks, settle }
+  const wakingParents = new Set()
   let localLock = Promise.resolve()
   let disposed = false
 
@@ -192,6 +195,22 @@ export function createGroupsService(ctx, {
     return trimmed
   }
 
+  function autoRoomName(memberIds, stateObj) {
+    const base = memberIds
+      .map(id => stateObj?.bots?.[id]?.name)
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(', ')
+      .slice(0, MAX_ROOM_NAME_CHARS) || 'Group'
+    const taken = new Set(Object.values(stateObj?.rooms ?? {}).map(r => trimString(r.name).toLowerCase()))
+    if (!taken.has(base.toLowerCase())) return base
+    for (let n = 2; n < 1000; n += 1) {
+      const candidate = `${base} ${n}`.slice(0, MAX_ROOM_NAME_CHARS)
+      if (!taken.has(candidate.toLowerCase())) return candidate
+    }
+    return `${base} ${randomUUID().slice(0, 4)}`.slice(0, MAX_ROOM_NAME_CHARS)
+  }
+
   function validateMembers(memberRefs, stateObj) {
     if (!Array.isArray(memberRefs)) {
       throw new BotError('invalid', 'Group members must be an array of Bot ids or names.')
@@ -201,7 +220,7 @@ export function createGroupsService(ctx, {
     for (const ref of memberRefs) {
       const bot = resolveMemberBot(stateObj, ref)
       if (!bot) {
-        throw new BotError('not_found', `Bot "${String(ref ?? '')}" was not found.`)
+        throw new BotError('not-found', `Bot "${String(ref ?? '')}" was not found.`)
       }
       if (bot.private) {
         throw new BotError('forbidden', `Private Bot "${bot.name}" cannot join a group chat.`)
@@ -247,17 +266,33 @@ export function createGroupsService(ctx, {
     return trimmed
   }
 
-  async function resolveRoomWorkDirs(workDirInput, extraDirsInput) {
-    const workDir = await cleanWorkDir(workDirInput)
-    const extraDirs = await cleanExtraDirs(extraDirsInput)
+  async function resolveRoomWorkDirs(workDirInput, extraDirsInput, stateObj = getState()) {
+    const dirOpts = { teamDir: getTeamDir?.(), dataRoots: getDataRoots?.() }
+    const workDir = await cleanWorkDir(workDirInput, dirOpts)
+    const extraDirs = await cleanExtraDirs(extraDirsInput, dirOpts)
     if (extraDirs.length > MAX_EXTRA_DIRS) {
       throw new BotError('invalid', `Group can attach at most ${MAX_EXTRA_DIRS} extra directories.`)
     }
-    if (workDir && extraDirs.length > 0) {
-      const overlap = await checkDirectoryOverlap(workDir, extraDirs)
-      if (overlap) {
-        throw new BotError('invalid', overlap)
-      }
+    const resolveWorkspacePath = id => ctx.workspaceRegistry?.get?.(id)?.path
+    if (workDir) {
+      await checkDirectoryOverlap({
+        dir: workDir,
+        isPrivate: false,
+        bots: stateObj?.bots ?? {},
+        rooms: stateObj?.rooms ?? {},
+        privateArchives: stateObj?.privateArchives ?? [],
+        resolveWorkspacePath,
+      })
+    }
+    for (const dir of extraDirs) {
+      await checkDirectoryOverlap({
+        dir,
+        isPrivate: false,
+        bots: stateObj?.bots ?? {},
+        rooms: stateObj?.rooms ?? {},
+        privateArchives: stateObj?.privateArchives ?? [],
+        resolveWorkspacePath,
+      })
     }
     return { workDir, extraDirs }
   }
@@ -293,10 +328,19 @@ export function createGroupsService(ctx, {
     return row
   }
 
+  async function logRoomRow(roomId, entry) {
+    return mutateRoom(roomId, (target) => appendRoomRow(target, {
+      from: entry?.from ?? 'system',
+      fromName: entry?.fromName ?? entry?.who ?? 'OmniMux Bots',
+      route: entry?.route ?? roomVisible(),
+      ...entry,
+    }))
+  }
+
   function readRoomHistory(roomId, { seq, beforeSeq, afterSeq, limit = DEFAULT_READ_LIMIT, query } = {}) {
     const stateObj = getState()
     const room = pickRoom(roomId, stateObj)
-    if (!room) throw new BotError('not_found', `Group "${String(roomId ?? '')}" does not exist.`)
+    if (!room) throw new BotError('not-found', `Group "${String(roomId ?? '')}" does not exist.`)
     const boundedLimit = Math.max(1, Math.min(MAX_READ_LIMIT, Number.isFinite(limit) ? Math.trunc(limit) : DEFAULT_READ_LIMIT))
     const bookRows = ledger?.records?.(groupBook(room.id))
     const rows = Array.isArray(bookRows) && bookRows.length > 0 ? bookRows : (room.log ?? [])
@@ -419,6 +463,8 @@ export function createGroupsService(ctx, {
         `Delegation call ${callId ?? ''} from ${callerName ?? senderLabel ?? 'teammate'} in group "${room.name}":\n${triggerText ?? ''}\n`
         + 'Reply directly with your findings or result to settle this delegation.',
       )
+    } else if (routeKind === 'result') {
+      blocks.push(triggerText ?? 'Synthesize the delegation results and respond to the group.')
     } else if (routeKind === 'goal') {
       blocks.push(triggerText ?? 'Continue advancing the group goal.')
     } else {
@@ -503,7 +549,7 @@ export function createGroupsService(ctx, {
         roomId,
         logicalAddress: roomMemberAddress(roomId, botId),
         parentWorkId,
-        status: 'queued',
+        status: 'idle',
         sessionId,
         workspaceDir: room.workDir || undefined,
         title: `${room.name}: ${bot.name}`,
@@ -572,12 +618,22 @@ export function createGroupsService(ctx, {
       const currentRoom = findRoom(getState(), roomId)
       let loggedRow = null
 
+      const openWaitsBefore = workId && writableCoordDb()
+        ? coordDb().listWaits({ workId, status: 'open' }).filter(w => w.required)
+        : []
+      const unreadResultsBefore = workId && writableCoordDb() && openWaitsBefore.length === 0
+        ? coordDb().listInbox(workId, { unreadOnly: true, includeNotes: false }).filter(m => m.kind === 'result' || m.kind === 'answer')
+        : []
+      const willParkOrSynthesize = status === 'done' && (openWaitsBefore.length > 0 || unreadResultsBefore.length > 0)
+
       if (status === 'done' && !parsed.passed && parsed.text && currentRoom) {
-        const route = classifyBotGroupSpeech({
-          resultRef: undefined,
-          activeCallId: callId,
-          askedBy,
-        })
+        const route = willParkOrSynthesize
+          ? roomVisible()
+          : classifyBotGroupSpeech({
+              resultRef: undefined,
+              activeCallId: callId,
+              askedBy,
+            })
         const mentions = parseMentions(parsed.text, (currentRoom.members ?? []).map(id => botOf?.(id)).filter(Boolean))
         loggedRow = await mutateRoom(roomId, (target) => appendRoomRow(target, {
           from: bot.id,
@@ -588,42 +644,89 @@ export function createGroupsService(ctx, {
           ...(mentions.found.length ? { mentions: mentions.found.map(m => m.id) } : {}),
           ...(turnState.yielded ? { lateReply: true } : {}),
         }))
-        await groupGoals()?.goalTaskReported?.(roomId, botId)?.catch?.(() => {})
-      } else if (status === 'done' && parsed.passed && currentRoom) {
+        if (!willParkOrSynthesize) {
+          await groupGoals()?.goalTaskReported?.(roomId, botId)?.catch?.(() => {})
+        }
+      } else if (status === 'done' && parsed.passed && currentRoom && !willParkOrSynthesize) {
         loggedRow = await mutateRoom(roomId, (target) => appendRoomRow(target, {
           from: bot.id,
           fromName: bot.name,
           text: '[PASS]',
           passed: true,
+          kind: 'passed',
           route: roomVisible(),
           ...(callId ? { callId } : {}),
         }))
-      } else if (status === 'failed' && currentRoom && error) {
+      } else if (status === 'failed' && currentRoom) {
+        const errText = String(error || 'Turn failed')
         loggedRow = await mutateRoom(roomId, (target) => appendRoomRow(target, {
           from: bot.id,
           fromName: bot.name,
-          text: `[Error: ${String(error)}]`,
-          error: String(error),
+          text: `[Error: ${errText}]`,
+          error: errText,
+          kind: 'failed',
           route: roomVisible(),
           ...(callId ? { callId } : {}),
         }))
-        await groupGoals()?.goalTaskReset?.(roomId, botId, String(error))?.catch?.(() => {})
+        await groupGoals()?.goalTaskReset?.(roomId, botId, errText)?.catch?.(() => {})
+      } else if (status === 'stopped' && currentRoom && !currentRoom.stoppedAt) {
+        loggedRow = await mutateRoom(roomId, (target) => appendRoomRow(target, {
+          from: bot.id,
+          fromName: bot.name,
+          text: '[Stopped]',
+          kind: 'stopped',
+          route: roomVisible(),
+          ...(callId ? { callId } : {}),
+        }))
       }
 
+      const wokenGroupParents = []
+      const wokenOtherParents = []
+      let needsSelfSynthesis = false
+
       if (workId && writableCoordDb()) {
+        const db = coordDb()
         try {
           if (status === 'stopped') {
-            coordDb().stopWork(workId, { reason: error || 'Stopped', by: 'user' })
+            const res = db.stopWork(workId, { reason: error || 'Stopped', by: 'user' })
+            for (const pId of res?.wokenParents ?? []) {
+              const pw = db.getWork(pId)
+              if (pw?.kind === 'room_work' && pw.originKind === 'group') wokenGroupParents.push(pId)
+              else wokenOtherParents.push(pId)
+            }
+          } else if (status === 'done') {
+            const openWaits = db.listWaits({ workId, status: 'open' }).filter(w => w.required)
+            const unreadResults = openWaits.length === 0
+              ? db.listInbox(workId, { unreadOnly: true, includeNotes: false }).filter(m => m.kind === 'result' || m.kind === 'answer')
+              : []
+            if (openWaits.length > 0) {
+              db.parkWaiting(workId)
+            } else if (unreadResults.length > 0) {
+              needsSelfSynthesis = true
+            } else {
+              const settled = db.settleWork({
+                workId,
+                outcome: 'done',
+                summary: parsed.passed ? '[PASS]' : (parsed.text || status),
+                force: true,
+              })
+              for (const pId of settled?.wokenParents ?? []) {
+                const pw = db.getWork(pId)
+                if (pw?.kind === 'room_work' && pw.originKind === 'group') wokenGroupParents.push(pId)
+                else wokenOtherParents.push(pId)
+              }
+            }
           } else {
-            const outcome = status === 'done' ? 'done' : 'failed'
-            const settled = coordDb().settleWork({
+            const settled = db.settleWork({
               workId,
-              outcome,
-              summary: parsed.passed ? '[PASS]' : (parsed.text || error || status),
+              outcome: 'failed',
+              summary: error || status,
               force: true,
             })
-            if (settled?.settled) {
-              scheduler?.kickScheduler?.()
+            for (const pId of settled?.wokenParents ?? []) {
+              const pw = db.getWork(pId)
+              if (pw?.kind === 'room_work' && pw.originKind === 'group') wokenGroupParents.push(pId)
+              else wokenOtherParents.push(pId)
             }
           }
         } catch (err) {
@@ -645,14 +748,37 @@ export function createGroupsService(ctx, {
       emitRoomEvent({ type: 'room-speaker', roomId, botId, status, callId, workId })
       const refreshed = findRoom(getState(), roomId)
       if (refreshed) {
+        const worked = status === 'done' && !parsed.passed && Boolean(parsed.text)
         roomReports()?.recordRoundOnReports?.(refreshed, {
-          worked: status === 'done' && !parsed.passed && Boolean(parsed.text),
-          passed: parsed.passed ? [bot.id] : [],
-          failed: status === 'failed' ? [bot.id] : [],
+          worked,
+          slots: [{ id: bot.id, worked }],
+          passed: parsed.passed ? [bot.name] : [],
+          failed: status === 'failed' ? [bot.name] : [],
         })
       }
       await roomReports()?.settleRoomReports?.(roomId)
       settleTurnPromise({ status, text: parsed.text, passed: parsed.passed, row: loggedRow, workId, callId, error })
+
+      if (needsSelfSynthesis && workId) {
+        void scheduleGroupParentWake(workId)
+      }
+      for (const pId of wokenGroupParents) {
+        void scheduleGroupParentWake(pId)
+      }
+      for (const pId of wokenOtherParents) {
+        void scheduler?.kickScheduler?.({ workId: pId })
+      }
+      if (writableCoordDb()) {
+        const deferred = coordDb().listWorks({ botId, kind: 'room_work', roomId, status: 'queued', limit: 20 })
+          .filter(w => w.originKind === 'group' && w.workId !== workId)
+        for (const dw of deferred) {
+          const hasUnread = coordDb().listInbox(dw.workId, { unreadOnly: true, includeNotes: false })
+            .some(m => m.kind === 'result' || m.kind === 'answer')
+          if (hasUnread) {
+            void scheduleGroupParentWake(dw.workId)
+          }
+        }
+      }
     }
 
     sessionWaiters.set(sessionId, {
@@ -670,7 +796,7 @@ export function createGroupsService(ctx, {
         requestId: deliveryKey,
         text: promptText,
         mode: 'wait',
-        source: { kind: BOTS_SOURCE_KIND, botId, roomId, callId },
+        source: { kind: BOTS_SOURCE_KIND, botId, roomId, callId, ...(workId ? { coordWorkId: workId } : {}) },
         signal: abortController.signal,
       }))
       .then(async (res) => {
@@ -730,6 +856,67 @@ export function createGroupsService(ctx, {
     return result
   }
 
+  async function scheduleGroupParentWake(parentWorkId) {
+    if (disposed || !parentWorkId || wakingParents.has(parentWorkId) || !writableCoordDb()) return
+    const db = coordDb()
+    const parentWork = db.getWork(parentWorkId)
+    if (!parentWork || TERMINAL_STATUSES.has(parentWork.status)) return
+    if (parentWork.kind !== 'room_work' || parentWork.originKind !== 'group') return
+    const openWaits = db.listWaits({ workId: parentWorkId, status: 'open' }).filter(w => w.required)
+    if (openWaits.length > 0) {
+      if (parentWork.status === 'running' || parentWork.status === 'queued') db.parkWaiting(parentWorkId)
+      return
+    }
+    const unreadResults = db.listInbox(parentWorkId, { unreadOnly: true, includeNotes: false })
+      .filter(m => m.kind === 'result' || m.kind === 'answer')
+    if (unreadResults.length === 0) return
+    const room = findRoom(getState(), parentWork.roomId)
+    const bot = getState().bots?.[parentWork.botId]
+    if (!room || !bot || !(room.members ?? []).includes(bot.id)) {
+      db.stopWork(parentWorkId, { reason: 'Group or caller left before late results arrived' })
+      return
+    }
+    if (isSpeakingInRoom(bot.id, room.id)) return
+    wakingParents.add(parentWorkId)
+    try {
+      if (parentWork.status === 'waiting' || parentWork.status === 'idle') {
+        db.requeueInterruptedWork(parentWorkId, { reason: 'group_wake' })
+      }
+      const latest = db.getWork(parentWorkId)
+      if (latest?.status === 'queued') {
+        db.claimReady({ workId: parentWorkId, owner: 'groups:round' })
+      }
+      const maxSeq = Math.max(...unreadResults.map(m => m.seq))
+      db.ackInbox(parentWorkId, maxSeq)
+      const lines = unreadResults.map((msg) => {
+        const peerName = botOf?.(msg.senderBotId)?.name ?? 'Teammate'
+        const outcome = msg.payload?.outcome ?? 'done'
+        const body = msg.bodyPreview || msg.payload?.renderedText || outcome
+        return `- ${peerName} (${outcome}): ${body}`
+      })
+      const triggerText = [
+        `Delegation results received in group "${room.name}":`,
+        ...lines,
+        '',
+        'Synthesize these results and provide your final response to the group.',
+      ].join('\n')
+      await runMemberTurn({
+        roomId: room.id,
+        botId: bot.id,
+        triggerText,
+        senderLabel: 'Delegation Results',
+        routeKind: 'result',
+        callId: parentWork.meta?.callId,
+        parentWorkId: parentWork.parentWorkId,
+        askedBy: parentWork.meta?.askedBy ?? parentWork.meta?.callerBotId,
+        workId: parentWorkId,
+        waitGraceMs: 0,
+      })
+    } finally {
+      wakingParents.delete(parentWorkId)
+    }
+  }
+
   function enqueueRoomWork(roomId, fn) {
     const prev = roomQueues.get(roomId) ?? Promise.resolve()
     const next = prev.then(fn, fn)
@@ -784,11 +971,14 @@ export function createGroupsService(ctx, {
     section,
     sectionId,
     avatar,
-  } = {}) {
+  } = {}, { exec } = {}) {
     assertWritable(scheduler?.isReadOnly)
     const stateObj = getState()
-    const cleanName = validateRoomName(name, stateObj)
     const memberIds = validateMembers(members, stateObj)
+    const hasExplicitName = trimString(name) !== ''
+    const cleanName = hasExplicitName
+      ? validateRoomName(name, stateObj)
+      : autoRoomName(memberIds, stateObj)
     let adminId = memberIds[0]
     if (admin !== undefined && admin !== null && trimString(admin) !== '') {
       const adminBot = resolveMemberBot(stateObj, admin)
@@ -800,24 +990,27 @@ export function createGroupsService(ctx, {
     const resolvedMode = validateReplyMode(reply_mode ?? mode)
     const cleanNotice = validateNotice(notice)
     const resolvedPermission = validatePermission(permission)
-    const { workDir: cleanDir, extraDirs: cleanExtras } = await resolveRoomWorkDirs(work_dir ?? workDir, extra_dirs ?? extraDirs)
+    const { workDir: cleanDir, extraDirs: cleanExtras } = await resolveRoomWorkDirs(work_dir ?? workDir, extra_dirs ?? extraDirs, stateObj)
     const workingSections = structuredClone(stateObj.sections ?? [])
     const workingState = { ...stateObj, sections: workingSections }
     const resolvedSectionId = roster?.resolveSectionInput?.(workingState, { section, sectionId })
     const sectionsChanged = resolvedSectionId && workingSections.length !== (stateObj.sections ?? []).length
 
-    if (cleanDir) {
-      await extraFolders?.approveFolder?.(cleanDir, { label: `group:${cleanName}` })
-    }
-    if (cleanExtras.length > 0) {
-      await extraFolders?.approveExtraDirs?.(cleanExtras, { label: `group:${cleanName}` })
+    if (exec) {
+      const who = { en: `group "${cleanName}"`, zh: `群聊「${cleanName}」` }
+      if (cleanDir) {
+        await extraFolders?.approveFolder?.(exec, { path: cleanDir, who })
+      }
+      if (cleanExtras.length > 0) {
+        await extraFolders?.approveExtraDirs?.(exec, { paths: cleanExtras, before: [], who })
+      }
     }
 
     const roomId = `room-${randomUUID().slice(0, 8)}`
     const room = {
       id: roomId,
       name: cleanName,
-      named: true,
+      named: hasExplicitName,
       members: memberIds,
       admin: adminId,
       mode: resolvedMode,
@@ -847,18 +1040,38 @@ export function createGroupsService(ctx, {
     return structuredClone(room)
   }
 
-  async function updateGroup(roomRef, patch = {}) {
+  async function updateGroup(roomRef, patch = {}, { exec } = {}) {
     assertWritable(scheduler?.isReadOnly)
     const stateObj = getState()
     const existing = pickRoom(roomRef, stateObj)
-    if (!existing) throw new BotError('not_found', `Group "${String(roomRef ?? '')}" does not exist.`)
+    if (!existing) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
 
     const nextName = patch.name !== undefined ? validateRoomName(patch.name, stateObj, existing.id) : existing.name
-    const nextMembers = patch.members !== undefined ? validateMembers(patch.members, stateObj) : [...(existing.members ?? [])]
+    let nextMembers = patch.members !== undefined ? validateMembers(patch.members, stateObj) : [...(existing.members ?? [])]
+    if (Array.isArray(patch.add_members) && patch.add_members.length > 0) {
+      for (const ref of patch.add_members) {
+        const bot = resolveMemberBot(stateObj, ref)
+        if (!bot) throw new BotError('not-found', `Bot "${String(ref ?? '')}" was not found.`)
+        if (bot.private) throw new BotError('forbidden', `Private Bot "${bot.name}" cannot join a group chat.`)
+        if (!nextMembers.includes(bot.id)) nextMembers.push(bot.id)
+      }
+    }
+    if (Array.isArray(patch.remove_members) && patch.remove_members.length > 0) {
+      const toRemove = new Set()
+      for (const ref of patch.remove_members) {
+        const bot = resolveMemberBot(stateObj, ref)
+        toRemove.add(bot?.id ?? trimString(ref))
+      }
+      nextMembers = nextMembers.filter(id => !toRemove.has(id))
+    }
+    if (nextMembers.length < MIN_GROUP_MEMBERS || nextMembers.length > MAX_GROUP_MEMBERS) {
+      throw new BotError('invalid', `Group must have between ${MIN_GROUP_MEMBERS} and ${MAX_GROUP_MEMBERS} members (got ${nextMembers.length}).`)
+    }
 
     let nextAdmin = existing.admin
     if (patch.admin !== undefined) {
-      if (patch.admin === null || patch.admin === '') {
+      const rawAdmin = typeof patch.admin === 'string' ? trimString(patch.admin).toLowerCase() : ''
+      if (patch.admin === null || rawAdmin === '' || rawAdmin === 'none' || rawAdmin === 'nobody' || rawAdmin === 'null') {
         nextAdmin = null
       } else {
         const adminBot = resolveMemberBot(stateObj, patch.admin)
@@ -879,13 +1092,16 @@ export function createGroupsService(ctx, {
 
     const nextDirInput = patch.work_dir !== undefined ? patch.work_dir : (patch.workDir !== undefined ? patch.workDir : existing.workDir)
     const nextExtraInput = patch.extra_dirs !== undefined ? patch.extra_dirs : (patch.extraDirs !== undefined ? patch.extraDirs : existing.extraDirs)
-    const { workDir: cleanDir, extraDirs: cleanExtras } = await resolveRoomWorkDirs(nextDirInput, nextExtraInput)
+    const { workDir: cleanDir, extraDirs: cleanExtras } = await resolveRoomWorkDirs(nextDirInput, nextExtraInput, stateObj)
 
-    if (cleanDir && cleanDir !== existing.workDir) {
-      await extraFolders?.approveFolder?.(cleanDir, { label: `group:${nextName}` })
-    }
-    if (cleanExtras.length > 0) {
-      await extraFolders?.approveExtraDirs?.(cleanExtras, { label: `group:${nextName}` })
+    if (exec) {
+      const who = { en: `group "${nextName}"`, zh: `群聊「${nextName}」` }
+      if (cleanDir && cleanDir !== existing.workDir) {
+        await extraFolders?.approveFolder?.(exec, { path: cleanDir, who })
+      }
+      if (cleanExtras.length > 0) {
+        await extraFolders?.approveExtraDirs?.(exec, { paths: cleanExtras, before: existing.extraDirs ?? [], who })
+      }
     }
 
     const hasSectionPatch = patch.section !== undefined || patch.sectionId !== undefined
@@ -938,7 +1154,7 @@ export function createGroupsService(ctx, {
 
     for (const removedId of removedMembers) {
       await groupGoals()?.goalMemberRemoved?.(existing.id, removedId)?.catch?.(() => {})
-      await groupTasks()?.taskCancel?.(existing.id, removedId, 'Removed from group')?.catch?.(() => {})
+      await groupTasks()?.cancelMemberTasks?.(existing.id, removedId, 'Removed from group')?.catch?.(() => {})
     }
     if (!nextAdmin && existing.admin) {
       await groupGoals()?.goalAdminCleared?.(existing.id, 'Group admin was cleared')?.catch?.(() => {})
@@ -962,7 +1178,7 @@ export function createGroupsService(ctx, {
     assertWritable(scheduler?.isReadOnly)
     const stateObj = getState()
     const existing = pickRoom(roomRef, stateObj)
-    if (!existing) throw new BotError('not_found', `Group "${String(roomRef ?? '')}" does not exist.`)
+    if (!existing) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
 
     await stopRoomWork(existing.id, { reason: 'Group deleted', quiet: true })
     await roomReports()?.forgetRoomReports?.(existing)
@@ -994,7 +1210,7 @@ export function createGroupsService(ctx, {
     assertWritable(scheduler?.isReadOnly)
     const stateObj = getState()
     const room = pickRoom(roomId, stateObj)
-    if (!room) throw new BotError('not_found', `Group "${String(roomId ?? '')}" does not exist.`)
+    if (!room) throw new BotError('not-found', `Group "${String(roomId ?? '')}" does not exist.`)
     const cleanText = trimString(text)
     if (!cleanText) throw new BotError('invalid', 'Message text is required.')
 
@@ -1030,7 +1246,7 @@ export function createGroupsService(ctx, {
         name: authorName,
         status: 'tracking',
         fromSeq: (room.seq ?? 0) + 1,
-        ids: addressedMembers(route, memberBots, fromBotId).map(b => b.id),
+        ...(explicitTo.length > 0 ? { ids: addressedMembers(route, memberBots, fromBotId).map(b => b.id) } : {}),
         parentWorkId: callerWorkId,
         ...(callerOwner?.task?.id ? { fromTaskId: callerOwner.task.id } : {}),
         ...(callerOwner?.room?.id ? { fromRoomId: callerOwner.room.id } : {}),
@@ -1044,17 +1260,22 @@ export function createGroupsService(ctx, {
         from: fromBotId ?? 'user',
         fromName: authorName,
         text: cleanText,
+        openingPost: true,
         ...(Array.isArray(files) && files.length > 0 ? { files } : {}),
         route,
         intent,
         ...(reportHandle?.id ? { reportId: reportHandle.id, reportWorkId: reportHandle.workId } : {}),
       })
     })
+    if (reportHandle?.id && row?.seq !== undefined) {
+      roomReports()?.patchReport?.(reportHandle.id, { fromSeq: row.seq + 1 })
+    }
 
     await groupGoals()?.goalUserMessage?.(room.id)?.catch?.(() => {})
 
     if (intent !== 'notice') {
       const latestRoom = findRoom(getState(), room.id)
+      roomReports()?.enterLate?.(room.id)
       void wakeInvitedSpeakers({
         room: latestRoom,
         inviteRoute: route,
@@ -1062,6 +1283,7 @@ export function createGroupsService(ctx, {
         senderLabel: authorName,
         ordered: Boolean(route?.ordered),
       }).finally(() => {
+        roomReports()?.leaveLate?.(room.id)
         void roomReports()?.settleRoomReports?.(room.id)
       })
     } else {
@@ -1089,7 +1311,7 @@ export function createGroupsService(ctx, {
     assertWritable(scheduler?.isReadOnly)
     const stateObj = getState()
     const room = findRoom(stateObj, roomId)
-    if (!room) throw new BotError('not_found', `Group "${String(roomId ?? '')}" does not exist.`)
+    if (!room) throw new BotError('not-found', `Group "${String(roomId ?? '')}" does not exist.`)
     if (!callerBot || !(room.members ?? []).includes(callerBot.id)) {
       throw new BotError('forbidden', `Caller Bot "${callerBot?.name ?? ''}" is not a member of group "${room.name}".`)
     }
@@ -1122,7 +1344,7 @@ export function createGroupsService(ctx, {
         roomId: room.id,
         logicalAddress: roomMemberAddress(room.id, targetBot.id),
         parentWorkId,
-        status: 'queued',
+        status: 'idle',
         sessionId: targetSessionId,
         workspaceDir: room.workDir || undefined,
         title: `${room.name}: ${callerBot.name} -> ${targetBot.name}`,
@@ -1142,7 +1364,10 @@ export function createGroupsService(ctx, {
           meta: follows ? { follows } : undefined,
         })
         callId = callRes.call.callId
-        db.parkWaiting(parentWorkId)
+        const parentWork = db.getWork(parentWorkId)
+        if (parentWork?.status === 'idle') {
+          db.parkWaiting(parentWorkId)
+        }
       }
     }
 
@@ -1155,6 +1380,7 @@ export function createGroupsService(ctx, {
       route,
       callId,
     }))
+    roomReports()?.expandScopedReports?.(room.id, callerBot.id, [targetBot])
 
     const turnResult = await runMemberTurn({
       roomId: room.id,
@@ -1183,6 +1409,14 @@ export function createGroupsService(ctx, {
       }
     }
 
+    if (parentWorkId && callId && writableCoordDb()) {
+      const msg = coordDb().listInbox(parentWorkId, { unreadOnly: true, includeNotes: false })
+        .find(m => m.kind === 'result' && m.callId === callId)
+      if (msg) {
+        try { coordDb().ackInboxSeq(parentWorkId, msg.seq) } catch {}
+      }
+    }
+
     return {
       accepted: true,
       status: turnResult.status ?? 'done',
@@ -1199,9 +1433,9 @@ export function createGroupsService(ctx, {
   async function stopRoomMember(roomRef, botRef, { reason = 'Stopped by user', quiet = false } = {}) {
     const stateObj = getState()
     const room = pickRoom(roomRef, stateObj)
-    if (!room) throw new BotError('not_found', `Group "${String(roomRef ?? '')}" does not exist.`)
+    if (!room) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
     const bot = resolveMemberBot(stateObj, botRef)
-    if (!bot) throw new BotError('not_found', `Bot "${String(botRef ?? '')}" does not exist.`)
+    if (!bot) throw new BotError('not-found', `Bot "${String(botRef ?? '')}" does not exist.`)
 
     const key = `${room.id}:${bot.id}`
     const sessionId = room.sessions?.[bot.id]
@@ -1229,6 +1463,7 @@ export function createGroupsService(ctx, {
 
     if (writableCoordDb()) {
       const works = coordDb().listWorks({ botId: bot.id, kind: 'room_work', roomId: room.id, activeOnly: true })
+        .filter(w => w.originKind === 'group')
       for (const work of works) {
         try {
           coordDb().stopWork(work.workId, { reason, by: 'user' })
@@ -1254,16 +1489,17 @@ export function createGroupsService(ctx, {
   async function stopRoomWork(roomRef, { reason = 'Stopped all group work', quiet = false } = {}) {
     const stateObj = getState()
     const room = pickRoom(roomRef, stateObj)
-    if (!room) throw new BotError('not_found', `Group "${String(roomRef ?? '')}" does not exist.`)
+    if (!room) throw new BotError('not-found', `Group "${String(roomRef ?? '')}" does not exist.`)
 
     const now = Date.now()
+    roomReports()?.stopRoomReports?.(room.id)
     for (const botId of room.members ?? []) {
       await stopRoomMember(room.id, botId, { reason, quiet: true })
     }
-    roomReports()?.stopRoomReports?.(room.id)
 
     if (writableCoordDb()) {
       const works = coordDb().listWorks({ kind: 'room_work', roomId: room.id, activeOnly: true })
+        .filter(w => w.originKind === 'group')
       for (const work of works) {
         try {
           coordDb().stopWork(work.workId, { reason, by: 'user' })
@@ -1293,6 +1529,31 @@ export function createGroupsService(ctx, {
     return { stopped: true, roomId: room.id }
   }
 
+  async function stopOtherRoomWork(roomRef, keepBotId, { reason = 'Goal stopped' } = {}) {
+    const stateObj = getState()
+    const room = pickRoom(roomRef, stateObj)
+    if (!room) return { stopped: false }
+    const others = (room.members ?? []).filter(id => id !== keepBotId)
+    for (const otherId of others) {
+      await stopRoomMember(room.id, otherId, { reason, quiet: true })
+    }
+    if (writableCoordDb()) {
+      const works = coordDb().listWorks({ kind: 'room_work', roomId: room.id, activeOnly: true })
+        .filter(w => w.originKind === 'group' && w.botId !== keepBotId)
+      for (const work of works) {
+        try {
+          coordDb().stopWork(work.workId, { reason, by: keepBotId ?? 'user' })
+        } catch { /* ignore */ }
+      }
+    }
+    for (const otherId of others) {
+      await groupTasks()?.blockTasks?.(room.id, otherId, { cause: 'stopped' })?.catch?.(() => {})
+    }
+    onStateChanged()
+    emitRoomEvent({ type: 'room-stopped', roomId: room.id, keepBotId, reason })
+    return { stopped: true, roomId: room.id, keepBotId }
+  }
+
   async function triggerGoalTurn(roomId, kindOrOpts, promptArg) {
     const stateObj = getState()
     const room = findRoom(stateObj, roomId)
@@ -1319,10 +1580,11 @@ export function createGroupsService(ctx, {
         activeSpeakers.delete(key)
       }
       await groupGoals()?.goalMemberRemoved?.(roomId, deletedBotId)?.catch?.(() => {})
-      await groupTasks()?.taskCancel?.(roomId, deletedBotId, 'Bot deleted')?.catch?.(() => {})
+      await groupTasks()?.cancelMemberTasks?.(roomId, deletedBotId, 'Bot deleted')?.catch?.(() => {})
     }
     if (writableCoordDb()) {
       const activeWorks = coordDb().listWorks({ botId: deletedBotId, kind: 'room_work', activeOnly: true })
+        .filter(w => w.originKind === 'group')
       for (const work of activeWorks) {
         try {
           coordDb().stopWork(work.workId, { reason: 'Bot deleted', by: 'system' })
@@ -1338,14 +1600,15 @@ export function createGroupsService(ctx, {
 
   async function adoptRoomWorks() {
     if (!writableCoordDb()) return
-    const interrupted = coordDb().listInterruptedWorks()
+    const db = coordDb()
+    const interrupted = db.listInterruptedWorks()
     const touchedRooms = new Set()
     for (const work of interrupted) {
       if (work.kind !== 'room_work') continue
       if (work.originKind === 'group') {
         if (work.roomId) touchedRooms.add(work.roomId)
         try {
-          coordDb().settleWork({
+          db.settleWork({
             workId: work.workId,
             outcome: 'failed',
             force: true,
@@ -1354,8 +1617,21 @@ export function createGroupsService(ctx, {
         } catch { /* ignore */ }
       }
     }
+    for (const work of db.listWorks({ kind: 'room_work', activeOnly: true, limit: 500 })) {
+      if (work.originKind !== 'group') continue
+      if (!['running', 'queued', 'waiting'].includes(work.status)) continue
+      if (work.roomId) touchedRooms.add(work.roomId)
+      try {
+        db.settleWork({
+          workId: work.workId,
+          outcome: 'failed',
+          force: true,
+          error: { code: 'coordination/restarted', message: 'Host restarted during active group turn' },
+        })
+      } catch { /* ignore */ }
+    }
     for (const roomId of touchedRooms) {
-      await groupGoals()?.goalBlock?.(roomId, { cause: 'restarted' })?.catch?.(() => {})
+      await groupGoals()?.markGoalIdleOnStartup?.(roomId)?.catch?.(() => {})
       await groupTasks()?.blockTasks?.(roomId, undefined, { cause: 'restarted' })?.catch?.(() => {})
       await roomReports()?.settleRoomReports?.(roomId, { startup: true })
     }
@@ -1365,14 +1641,27 @@ export function createGroupsService(ctx, {
     return listActiveRoomSpeakers(roomId).length > 0
   }
 
-  function hasActiveRoomCalls(roomId) {
+  function hasActiveRoomCalls(roomId, { memberIds, ignoreTaskId, ignoreBotId } = {}) {
     if (!hasCoordDb()) return false
     const works = coordDb().listWorks({ kind: 'room_work', roomId, activeOnly: true })
-    return works.some(w => w.originKind === 'group')
+    const ignoredBotIdle = ignoreTaskId !== undefined && ignoreBotId !== undefined && !isSpeakingInRoom(ignoreBotId, roomId)
+    return works.some((w) => {
+      if (w.originKind !== 'group') return false
+      if (w.status === 'paused' || w.status === 'needs_verification' || w.status === 'stopping') return false
+      if (Array.isArray(memberIds) && !memberIds.includes(w.botId)) return false
+      if (ignoredBotIdle && w.botId === ignoreBotId) return false
+      return true
+    })
   }
 
-  function activeInRoom(roomId) {
-    return new Set(listActiveRoomSpeakers(roomId).map(s => s.botId))
+  function activeInRoom(roomOrId, botId, _ignoreTaskId) {
+    if (botId === undefined) {
+      const rid = typeof roomOrId === 'string' ? roomOrId : roomOrId?.id
+      return new Set(listActiveRoomSpeakers(rid).map(s => s.botId))
+    }
+    const room = typeof roomOrId === 'string' ? findRoom(getState(), roomOrId) : roomOrId
+    if (!room || !(room.members ?? []).includes(botId)) return false
+    return isSpeakingInRoom(botId, room.id)
   }
 
   function roomRowsView() {
@@ -1399,13 +1688,25 @@ export function createGroupsService(ctx, {
     })
   }
 
+  function resolveToolCaller(agent) {
+    const id = agent?.id ?? agent?.session?.id ?? agent?.sessionId
+    if (!id) return undefined
+    const owner = ownerOf?.(id)
+    if (!owner || owner.blocked || !owner.bot) return undefined
+    const live = ctx.agents?.get?.(id)
+    if (live && live !== agent) return undefined
+    return { sessionId: id, owner, bot: owner.bot }
+  }
+
+  const allRooms = () => Object.values(getState()?.rooms ?? {}).filter(Boolean)
+  const visibleRoomsFor = botId => allRooms().filter(r => isMain?.(botId) || (r.members ?? []).includes(botId))
+
   function requireCallerScope(context) {
-    const sid = context?.agent?.id ?? context?.agent?.sessionId ?? context?.agent?.session?.id ?? context?.sessionId
-    const owner = ownerOf?.(sid)
-    if (!owner?.bot) {
+    const caller = resolveToolCaller(context?.agent)
+    if (!caller) {
       throw new BotError('forbidden', 'Only a Bot session can call group tools.')
     }
-    return { sid, owner, bot: owner.bot }
+    return { sid: caller.sessionId, owner: caller.owner, bot: caller.bot }
   }
 
   function assertMainBot(owner, action) {
@@ -1432,14 +1733,14 @@ export function createGroupsService(ctx, {
     name: 'omnimux_bot_group_create',
     description: 'Create a new multi-Bot group chat room with 2 to 12 non-private members, admin, reply mode, notice, and workspace dirs.',
     parameters: {
-      name: { type: 'string', required: true, description: 'Unique group name.' },
+      name: { type: 'string', description: 'Optional unique group name; auto-generated from members if omitted.' },
       members: { type: 'array', required: true, items: { type: 'string' }, description: '2-12 Bot names or IDs.' },
       admin: { type: 'string', description: 'Optional admin Bot name or ID within members.' },
       reply_mode: { type: 'string', enum: ['admin', 'everyone'], description: 'Default responder mode.' },
       notice: { type: 'string', description: 'Optional pinned group notice (max 2000 chars).' },
       work_dir: { type: 'string', description: 'Optional shared working directory.' },
       extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Up to 8 extra readable/writable directories.' },
-      permission: { type: 'string', enum: ['default', 'full', 'plan'], description: 'Unified permission preset for members.' },
+      permission: { type: 'string', enum: ['default', 'full', 'plan', 'review'], description: 'Unified permission preset for members.' },
       section: { type: 'string', description: 'Optional sidebar section name or ID.' },
     },
     output: {
@@ -1449,7 +1750,7 @@ export function createGroupsService(ctx, {
     async execute(args, context) {
       const { owner } = requireCallerScope(context)
       assertMainBot(owner, 'create groups')
-      const room = await createGroup(args)
+      const room = await createGroup(args, { exec: { ...context, name: 'omnimux_bot_group_create' } })
       return JSON.stringify({
         ok: true,
         id: room.id,
@@ -1467,13 +1768,15 @@ export function createGroupsService(ctx, {
     parameters: {
       group: { type: 'string', required: true, description: 'Group ID or name.' },
       name: { type: 'string', description: 'New unique group name.' },
-      members: { type: 'array', items: { type: 'string' }, description: 'Updated 2-12 member Bot names or IDs.' },
-      admin: { type: 'string', description: 'New admin Bot name or ID.' },
+      members: { type: 'array', items: { type: 'string' }, description: 'Full replacement 2-12 member list.' },
+      add_members: { type: 'array', items: { type: 'string' }, description: 'Bot names or IDs to add.' },
+      remove_members: { type: 'array', items: { type: 'string' }, description: 'Bot names or IDs to remove.' },
+      admin: { type: 'string', description: 'New admin Bot, or "none" to clear.' },
       reply_mode: { type: 'string', enum: ['admin', 'everyone'], description: 'Responder mode.' },
-      notice: { type: 'string', description: 'Updated pinned notice (max 2000 chars).' },
-      work_dir: { type: 'string', description: 'Updated working directory (Main Bot only).' },
-      extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Updated extra directories (Main Bot only).' },
-      permission: { type: 'string', enum: ['default', 'full', 'plan'], description: 'Permission preset.' },
+      notice: { type: 'string', description: 'Pinned notice (max 2000 chars).' },
+      work_dir: { type: 'string', description: 'Working dir (Main Bot only).' },
+      extra_dirs: { type: 'array', items: { type: 'string' }, description: 'Extra dirs (Main Bot only).' },
+      permission: { type: 'string', enum: ['default', 'full', 'plan', 'review'], description: 'Permission preset.' },
       section: { type: 'string', description: 'Sidebar section (Main Bot only).' },
     },
     output: {
@@ -1483,13 +1786,13 @@ export function createGroupsService(ctx, {
     async execute(args, context) {
       const { owner } = requireCallerScope(context)
       const room = pickRoom(args?.group, getState())
-      if (!room) throw new BotError('not_found', `Group "${String(args?.group ?? '')}" does not exist.`)
+      if (!room) throw new BotError('not-found', `Group "${String(args?.group ?? '')}" does not exist.`)
       assertGroupManager(owner, room, 'update this group')
       const touchesHostConfig = args?.work_dir !== undefined || args?.extra_dirs !== undefined || args?.section !== undefined
       if (touchesHostConfig && !isMain?.(owner?.bot?.id)) {
         throw new BotError('forbidden', 'Only a Main Bot can change group work_dir, extra_dirs, or section.')
       }
-      const updated = await updateGroup(room.id, args)
+      const updated = await updateGroup(room.id, args, { exec: { ...context, name: 'omnimux_bot_group_update' } })
       return JSON.stringify({
         ok: true,
         id: updated.id,
@@ -1522,7 +1825,12 @@ export function createGroupsService(ctx, {
           message: 'Deleting a group permanently removes its ledger and stops active turns. Pass confirm: true to proceed.',
         })
       }
-      const res = await deleteGroup(args?.group)
+      const room = pickRoom(args?.group, getState())
+      if (!room) throw new BotError('not-found', `Group "${String(args?.group ?? '')}" does not exist.`)
+      if (hasActiveRoomTurns(room.id) || hasActiveRoomCalls(room.id)) {
+        throw new BotError('busy', `Group "${room.name}" is in the middle of a round. Delete it after the round ends.`)
+      }
+      const res = await deleteGroup(room.id)
       return JSON.stringify({ ok: true, ...res })
     },
   })
@@ -1544,7 +1852,7 @@ export function createGroupsService(ctx, {
     async execute(args, context) {
       const { sid, owner, bot } = requireCallerScope(context)
       const room = pickRoom(args?.group, getState())
-      if (!room) throw new BotError('not_found', `Group "${String(args?.group ?? '')}" does not exist.`)
+      if (!room) throw new BotError('not-found', `Group "${String(args?.group ?? '')}" does not exist.`)
       assertGroupReader(owner, room)
       if (owner.groupMember && owner.room?.id === room.id && isSpeakingInRoom(bot.id, room.id)) {
         throw new BotError('forbidden', 'You cannot call omnimux_bot_group_post during your own speaking turn in this group; reply directly instead.')
@@ -1586,7 +1894,7 @@ export function createGroupsService(ctx, {
     async execute(args, context) {
       const { owner } = requireCallerScope(context)
       const room = pickRoom(args?.group, getState())
-      if (!room) throw new BotError('not_found', `Group "${String(args?.group ?? '')}" does not exist.`)
+      if (!room) throw new BotError('not-found', `Group "${String(args?.group ?? '')}" does not exist.`)
       assertGroupReader(owner, room)
       const result = readRoomHistory(room.id, {
         seq: args?.seq,
@@ -1598,17 +1906,58 @@ export function createGroupsService(ctx, {
     },
   })
 
-  const tools = [groupCreateTool, groupUpdateTool, groupDeleteTool, groupPostTool, groupReadTool]
+  const toolEntries = [
+    {
+      def: groupCreateTool,
+      when: ({ agent }) => {
+        const caller = resolveToolCaller(agent)
+        return Boolean(caller && isMain?.(caller.bot.id))
+      },
+    },
+    {
+      def: groupUpdateTool,
+      when: ({ agent }) => {
+        const caller = resolveToolCaller(agent)
+        if (!caller) return false
+        if (isMain?.(caller.bot.id)) return allRooms().length > 0
+        return Boolean(caller.owner.groupMember && caller.owner.room && caller.owner.room.admin === caller.bot.id)
+      },
+    },
+    {
+      def: groupDeleteTool,
+      when: ({ agent }) => {
+        const caller = resolveToolCaller(agent)
+        return Boolean(caller && isMain?.(caller.bot.id) && allRooms().length > 0)
+      },
+    },
+    {
+      def: groupPostTool,
+      when: ({ agent }) => {
+        const caller = resolveToolCaller(agent)
+        return Boolean(caller && visibleRoomsFor(caller.bot.id).length > 0)
+      },
+    },
+    {
+      def: groupReadTool,
+      when: ({ agent }) => {
+        const caller = resolveToolCaller(agent)
+        return Boolean(caller && visibleRoomsFor(caller.bot.id).length > 0)
+      },
+    },
+  ]
+  const tools = toolEntries.map(entry => entry.def)
   const disposers = []
   if (typeof ctx.tools?.register === 'function') {
-    for (const tool of tools) {
-      const off = ctx.tools.register(tool)
+    for (const entry of toolEntries) {
+      const off = ctx.tools.register(entry.def, { when: entry.when })
       if (typeof off === 'function') disposers.push(off)
     }
   }
 
   return {
     pickRoom: (ref) => pickRoom(ref, getState()),
+    appendRoomRow,
+    logRoomRow,
     createGroup,
     updateGroup,
     deleteGroup,
@@ -1618,7 +1967,9 @@ export function createGroupsService(ctx, {
     callInGroup,
     stopRoomMember,
     stopRoomWork,
+    stopOtherRoomWork,
     triggerGoalTurn,
+    wakeGroupParent: scheduleGroupParentWake,
     roomRowsView,
     isSpeakingInRoom,
     listActiveRoomSpeakers,

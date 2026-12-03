@@ -306,14 +306,18 @@ export function createRoomReportsService({
   function recordRoundOnReports(room, round, { aborted = false } = {}) {
     for (const report of listActiveReports(room.id)) {
       if (report.status !== 'tracking') continue
+      const toName = ref => botOf?.(ref)?.name ?? ref
       const names = Array.isArray(report.ids) ? report.ids.map(id => botOf?.(id)?.name).filter(Boolean) : undefined
-      const passedAdd = names === undefined ? (round.passed ?? []) : (round.passed ?? []).filter(n => names.includes(n))
-      const failedAdd = names === undefined ? (round.failed ?? []) : (round.failed ?? []).filter(n => names.includes(n))
+      const rawPassed = (round.passed ?? []).map(toName).filter(Boolean)
+      const rawFailed = (round.failed ?? []).map(toName).filter(Boolean)
+      const passedAdd = names === undefined ? rawPassed : rawPassed.filter(n => names.includes(n))
+      const failedAdd = names === undefined ? rawFailed : rawFailed.filter(n => names.includes(n))
       const passed = [...new Set([...(report.passed ?? []), ...passedAdd])]
       const failed = [...new Set([...(report.failed ?? []), ...failedAdd])]
-      const worked = report.worked === true || (round.slots ?? []).some(
-        slot => slot?.worked === true && (!Array.isArray(report.ids) || report.ids.includes(slot.id)),
-      )
+      const worked = report.worked === true
+        || (Array.isArray(round.slots)
+          ? round.slots.some(slot => slot?.worked === true && (!Array.isArray(report.ids) || report.ids.includes(slot.id)))
+          : round.worked === true)
       const stopped = report.stopped === true || aborted
       if (
         passed.length !== (report.passed?.length ?? 0)
@@ -360,7 +364,7 @@ export function createRoomReportsService({
     const memberIds = Array.isArray(report.ids) ? report.ids : (room.members ?? [])
     if (hasOpenApprovalsInRoom(room.id, Array.isArray(report.ids) ? report.ids : undefined)) return true
     if (hasActiveRoomBgTasks(room.id, Array.isArray(report.ids) ? report.ids : undefined, report.fromTaskId)) return true
-    if (memberIds.some(id => (room.members ?? []).includes(id) && activeInRoom?.(room, id, report.fromTaskId))) return true
+    if (memberIds.some(id => (room.members ?? []).includes(id) && activeInRoom?.(room, id, report.fromTaskId) === true)) return true
     if (hasActiveRoomCalls?.(room.id, {
       ...(Array.isArray(report.ids) ? { memberIds: report.ids } : {}),
       ignoreTaskId: report.fromTaskId,
@@ -373,7 +377,6 @@ export function createRoomReportsService({
       const activeGoalAdmin = room.admin && (room.members ?? []).includes(room.admin) && botOf?.(room.admin) !== undefined
       if (room.goal?.status === 'active' && room.goal.idle !== true && activeGoalAdmin) {
         if (!startup) return true
-        markGoalIdleOnStartup?.(room.id)
       }
     }
     return false
@@ -396,17 +399,27 @@ export function createRoomReportsService({
     } else {
       const from = report.fromSeq ?? ((room.seq ?? 0) + 1)
       const bookId = `group-${room.id}`
-      const allRows = (ledger?.range?.(bookId, from, room.seq) ?? [])
-        .filter(record => record.event === undefined && record.openingPost !== true && !(record.session === true && record.botId === undefined))
-      const rows = Array.isArray(report.ids) ? allRows.filter(row => report.ids.includes(row.botId)) : allRows
+      const allRows = (ledger?.range?.(bookId, from, room.seq) ?? []).filter((record) => {
+        if (!record || record.event !== undefined || record.openingPost === true) return false
+        if (record.reportId && record.reportId === report.id) return false
+        const senderId = record.botId ?? record.from
+        if (!senderId || senderId === 'user' || senderId === 'system') return false
+        if (record.session === true && record.botId === undefined && record.from === undefined) return false
+        if (record.route?.kind === 'call') return false
+        return true
+      })
+      const rowBotId = row => row.botId ?? row.from
+      const rowWho = row => row.who ?? row.fromName ?? botOf?.(rowBotId(row))?.name ?? 'Member'
+      const rowKind = row => row.kind ?? (row.passed === true ? 'passed' : (row.error !== undefined ? 'failed' : undefined))
+      const rows = Array.isArray(report.ids) ? allRows.filter(row => report.ids.includes(rowBotId(row))) : allRows
       const lines = rows
-        .filter(row => row.kind === undefined && typeof row.text === 'string' && row.text.trim() !== '')
-        .map(row => `${row.who ?? botOf?.(row.botId)?.name ?? 'Member'}: ${row.text}`)
-      const repliedNames = new Set(rows.filter(row => row.kind === undefined).map(row => row.who))
-      const stoppedNames = [...new Set(rows.filter(row => row.kind === 'stopped').map(row => row.who).filter(Boolean))]
+        .filter(row => rowKind(row) === undefined && typeof row.text === 'string' && row.text.trim() !== '')
+        .map(row => `${rowWho(row)}: ${row.text}`)
+      const repliedNames = new Set(rows.filter(row => rowKind(row) === undefined).map(rowWho))
+      const stoppedNames = [...new Set(rows.filter(row => rowKind(row) === 'stopped').map(rowWho).filter(Boolean))]
       const passed = [...new Set(report.passed ?? [])].filter(name => !repliedNames.has(name) && !stoppedNames.includes(name))
-      const failedRows = rows.filter(row => row.kind === 'failed')
-      const failedNames = [...new Set([...(report.failed ?? []), ...failedRows.map(row => row.who).filter(Boolean)])]
+      const failedRows = rows.filter(row => rowKind(row) === 'failed')
+      const failedNames = [...new Set([...(report.failed ?? []), ...failedRows.map(rowWho).filter(Boolean)])]
       const goal = !Array.isArray(report.ids)
         ? (room.goal ?? (room.pastGoals ?? []).findLast(past => (past?.endedAt ?? 0) >= report.at))
         : undefined
@@ -513,12 +526,24 @@ export function createRoomReportsService({
         dropRoomReport(report.id)
         continue
       }
-      const room = roomOf?.(report.roomId)
+      let room = roomOf?.(report.roomId)
       if (!room) {
         ready.push({ room: { id: report.roomId, name: 'a group chat' }, report, deleted: true, neverStarted: false })
         continue
       }
       if (isReportBusy(room, report, { startup })) continue
+      if (
+        startup
+        && !Array.isArray(report.ids)
+        && room.goal?.status === 'active'
+        && room.goal.idle !== true
+      ) {
+        const activeGoalAdmin = room.admin && (room.members ?? []).includes(room.admin) && botOf?.(room.admin) !== undefined
+        if (activeGoalAdmin) {
+          await markGoalIdleOnStartup?.(room.id)
+          room = roomOf?.(report.roomId) ?? room
+        }
+      }
       const neverStarted = report.status !== 'tracking' || report.neverStarted === true
       ready.push({ room, report, deleted: false, neverStarted })
     }
