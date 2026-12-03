@@ -127,13 +127,15 @@ export function InfluencerStage({ t, store, visible = true }) {
   )
   const assetMetaByUrl = useMemo(() => {
     const map = { ...uploadedMetaMap }
-    for (const ref of overview?.references?.uploaded || []) {
-      if (ref?.url && (ref.mime || ref.sizeBytes != null)) {
-        map[ref.url] = { mime: ref.mime || '', sizeBytes: ref.sizeBytes ?? undefined }
+    for (const group of [overview?.references?.uploaded, overview?.references?.library]) {
+      for (const ref of group || []) {
+        if (ref?.url && (ref.mime || ref.sizeBytes != null)) {
+          map[ref.url] = { mime: ref.mime || '', sizeBytes: ref.sizeBytes ?? undefined }
+        }
       }
     }
     return map
-  }, [overview?.references?.uploaded, uploadedMetaMap])
+  }, [overview?.references?.uploaded, overview?.references?.library, uploadedMetaMap])
 
   const builder = useBuilder({ taxonomy, onTierTrimmed: handleTierTrimmed })
   const designImageContract = mediaContracts.design?.image
@@ -160,6 +162,9 @@ export function InfluencerStage({ t, store, visible = true }) {
     if (!events || typeof events.subscribe !== 'function') return undefined
     const unsubs = [
       events.subscribe('influencer:task-updated', () => {
+        loadOverview()
+      }),
+      events.subscribe('omnimux:assets:changed', () => {
         loadOverview()
       }),
       events.subscribe('influencer:recreate-progress', (payload) => {
@@ -194,6 +199,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       })
       builder.markSubmitted()
       setOverview((prev) => (prev ? { ...prev, tasks: [res.task, ...(prev.tasks || []).filter((x) => x.task_id !== res.task.task_id)] } : prev))
+      void loadOverview()
       setRightTab('history')
       setMobilePane('main')
     } catch (err) {
@@ -208,6 +214,7 @@ export function InfluencerStage({ t, store, visible = true }) {
       const res = await api.generateMultiView({ parentTaskId })
       setOverview((prev) => (prev ? { ...prev, tasks: [res.task, ...(prev.tasks || []).filter((x) => x.task_id !== res.task.task_id)] } : prev))
       setMvTarget((prev) => (prev ? { ...prev, child: res.task } : prev))
+      void loadOverview()
     } catch (err) {
       notify(err?.message || t('Could not submit the multi-view task. Please try again.'), true)
     }
@@ -298,6 +305,7 @@ export function InfluencerStage({ t, store, visible = true }) {
         sound: motion.effectiveParams.sound,
       })
       setOverview((prev) => (prev ? { ...prev, tasks: [res.task, ...(prev.tasks || []).filter((x) => x.task_id !== res.task.task_id)] } : prev))
+      void loadOverview()
       setRightTab('history')
       setMobilePane('main')
     } catch (err) {
@@ -449,6 +457,7 @@ export function InfluencerStage({ t, store, visible = true }) {
   const handleSaveToAssetLibrary = async (task) => {
     try {
       await api.saveToAssetLibrary({ taskId: task.task_id })
+      void loadOverview()
       notify(t('Saved to asset library'), false)
     } catch (err) {
       notify(err?.message || t('Request failed'), true)

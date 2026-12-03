@@ -359,6 +359,33 @@ export function createUploadManager({ dirs, getService, logger, resolver }) {
     if (raw.startsWith('/omnimux/influencer/static/')) {
       return raw
     }
+    if (raw.startsWith('/omnimux/assets/library/preview')) {
+      let parsed
+      try {
+        parsed = new URL(raw, 'http://local.invalid')
+      } catch {
+        throw new InfluencerError('invalid-input', 'Invalid asset library preview URL', 400)
+      }
+      if (parsed.pathname === '/omnimux/assets/library/preview') {
+        if (String(parsed.searchParams.get('path') || '').trim()) {
+          throw new InfluencerError('invalid-input', 'Sub-path asset previews cannot be used as root media files', 400)
+        }
+        const assetId = String(parsed.searchParams.get('id') || '').trim()
+        const fileId = String(parsed.searchParams.get('file') || '').trim()
+        const assetLib = getService?.('assetLibrary')
+        const asset = assetId && typeof assetLib?.getAsset === 'function' ? assetLib.getAsset(assetId) : null
+        const files = Array.isArray(asset?.files) ? asset.files : []
+        const targetFile = (fileId ? files.find((f) => f.id === fileId) : null)
+          || asset?.cover
+          || files.find((f) => f.kind === 'image')
+          || files[0]
+        const localPath = String(targetFile?.real_path || targetFile?.path || '').trim()
+        if (localPath && existsSync(localPath)) {
+          return localPath
+        }
+        throw new InfluencerError('not-found', 'Asset library file not found', 404)
+      }
+    }
     if (raw.startsWith('/')) {
       return `${siteOrigin.replace(/\/$/, '')}${raw}`
     }

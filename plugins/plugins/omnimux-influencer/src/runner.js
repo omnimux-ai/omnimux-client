@@ -28,7 +28,7 @@ export function normalizeAuthStatus(raw, fallbackSignedIn = false) {
   }
 }
 
-export function createInfluencerRunner({ store, dirs, uploads, getService, taxonomy, configStore, logger }) {
+export function createInfluencerRunner({ store, dirs, uploads, getService, taxonomy, configStore, logger, onCharacterReady = null }) {
   const controllers = new Map()
 
   function emitTaskEvent(type, payload) {
@@ -190,8 +190,16 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
         outputPath: saved.outputPath,
         outputUrl: saved.outputUrl,
       })
-      emitTaskEvent('influencer:task-updated', updated)
-      return updated
+      if (typeof onCharacterReady === 'function') {
+        try {
+          await onCharacterReady(updated)
+        } catch (syncErr) {
+          logger?.warn?.('omnimux-influencer: onCharacterReady callback failed', { taskId: task.task_id, error: syncErr?.message })
+        }
+      }
+      const finalTask = store.getTask(task.task_id) || updated
+      emitTaskEvent('influencer:task-updated', finalTask)
+      return finalTask
     } catch (err) {
       const updated = store.updateTask(task.task_id, {
         status: ctrl.signal.aborted ? 'CANCELLED' : 'FAILED',
@@ -307,8 +315,16 @@ export function createInfluencerRunner({ store, dirs, uploads, getService, taxon
         outputPath: saved.outputPath,
         outputUrl: saved.outputUrl,
       })
-      emitTaskEvent('influencer:task-updated', updated)
-      return updated
+      if (typeof onCharacterReady === 'function') {
+        try {
+          await onCharacterReady(updated)
+        } catch (syncErr) {
+          logger?.warn?.('omnimux-influencer: onCharacterReady callback failed', { taskId: child.task_id, error: syncErr?.message })
+        }
+      }
+      const finalChild = store.getTask(child.task_id) || updated
+      emitTaskEvent('influencer:task-updated', finalChild)
+      return finalChild
     } catch (err) {
       const updated = store.updateTask(child.task_id, {
         status: ctrl.signal.aborted ? 'CANCELLED' : 'FAILED',
