@@ -15,7 +15,7 @@
  * 一个 ComfyUI 入口（名字见 `node.type.comfy-page`）；工作流文件导入仍在工具栏。
  */
 
-import { memo, useMemo, useState, type ComponentType, type FC, type MouseEvent, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ComponentType, type FC, type MouseEvent, type ReactNode } from 'react';
 import {
   AudioLines,
   Box,
@@ -56,6 +56,7 @@ export interface AddNodeMenuProps {
   onSelect: (type: CanvasAddNodeType) => void;
   /** Context 钻取：返回主菜单 */
   onBack?: () => void;
+  autoFocusSearch?: boolean;
 }
 
 function stopMenuEvent(event: MouseEvent) {
@@ -83,11 +84,20 @@ function renderLabel(match: AddNodePaletteMatch): ReactNode {
   return parts;
 }
 
-const AddNodeMenu: FC<AddNodeMenuProps> = ({ scope, onSelect, onBack }) => {
+const AddNodeMenu: FC<AddNodeMenuProps> = ({ scope, onSelect, onBack, autoFocusSearch = false }) => {
   const t = useT();
   const [query, setQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   /** 搜索只属于 Dock 的调色板视图：右键浮层不做检索（Issue 3651）。 */
   const showSearch = scope === 'dock';
+
+  useEffect(() => {
+    if (!autoFocusSearch || !showSearch) return;
+    const raf = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [autoFocusSearch, showSearch]);
 
   const items = useMemo(() => getAddNodePalette(scope), [scope]);
   const matches = useMemo(
@@ -123,6 +133,7 @@ const AddNodeMenu: FC<AddNodeMenuProps> = ({ scope, onSelect, onBack }) => {
           <div className="wf-node-menu__search">
             <Search size={14} className="wf-node-menu__search-icon" />
             <input
+              ref={searchInputRef}
               type="text"
               className="wf-node-menu__search-input"
               value={query}
@@ -130,6 +141,13 @@ const AddNodeMenu: FC<AddNodeMenuProps> = ({ scope, onSelect, onBack }) => {
               aria-label={t('palette.searchLabel')}
               onChange={(event) => setQuery(event.target.value)}
               onClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && matches.length > 0) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onSelect(matches[0]!.item.type);
+                }
+              }}
             />
           </div>
         ) : null}

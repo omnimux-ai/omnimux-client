@@ -164,7 +164,9 @@ function remapClonedBindings(
   const conflicts = data.slotConflicts;
   const drafts = data.videoSlotDrafts;
   const lipSync = data.parkedLipSyncInputs as { model: string; bindings: CloneSlotBindings; conflicts?: unknown } | undefined;
-  if (!bindings && !Array.isArray(standby) && !Array.isArray(conflicts) && !drafts && !lipSync?.bindings) return node;
+  const promptStr = typeof data.prompt === 'string' ? data.prompt : null;
+  const hasPromptRef = Boolean(promptStr && /@ref\[/.test(promptStr));
+  if (!bindings && !Array.isArray(standby) && !Array.isArray(conflicts) && !drafts && !lipSync?.bindings && !hasPromptRef) return node;
   const next: Record<string, unknown> = { ...data };
   const remapOccupant = (occupant: CloneSlotOccupant | undefined): CloneSlotOccupant | undefined => {
     const mappedSource = occupant?.sourceNodeId ? nodeIdMapping.get(occupant.sourceNodeId) : undefined;
@@ -195,5 +197,14 @@ function remapClonedBindings(
     bindings: remap(lipSync.bindings),
     ...(Array.isArray(lipSync.conflicts) ? { conflicts: remapConflicts(lipSync.conflicts) } : {}),
   };
+  if (hasPromptRef && promptStr !== null) {
+    next.prompt = promptStr.replace(
+      /@ref\[([^:]+):([^:]+):([^\]]+)\]/g,
+      (_full, sourceId: string, slotIdx: string, label: string) => {
+        const mapped = nodeIdMapping.get(sourceId);
+        return mapped ? `@ref[${mapped}:${slotIdx}:${label}]` : '';
+      },
+    );
+  }
   return { ...node, data: next as CanvasNode['data'] };
 }
