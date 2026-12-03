@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build as esbuild } from 'esbuild'
 import { ClipDomainError } from '../errors.js'
 import {
   classifyFfmpegLane,
@@ -247,6 +251,125 @@ describe('P3-C PlaybackGate, StallGuard, bounded FFmpeg pool & numerical media r
     guard.reset()
     assert.equal(guard.getState().escalated, false)
     clockMoving = false
+
+    // Legacy caller without onEscalate continues recovering across repeated stalls
+    const legacyRecovered = []
+    let legacyClock = 1000
+    const legacyGuard = createStallGuard({
+      now: () => legacyClock,
+      stallMs: STALL_THRESHOLD_MS,
+      maxConsecutiveStalls: MAX_CONSECUTIVE_STALLS,
+      isProcessing: () => true,
+      frameStartedAt: () => legacyClock - STALL_THRESHOLD_MS,
+      stage: () => 'legacy',
+      playhead: () => 1.0,
+      recover: (stall) => legacyRecovered.push(stall),
+    })
+    legacyGuard.check()
+    legacyClock += STALL_THRESHOLD_MS
+    legacyGuard.check()
+    legacyClock += STALL_THRESHOLD_MS
+    const thirdLegacy = legacyGuard.check()
+    assert.equal(thirdLegacy?.escalated, false)
+    assert.equal(legacyRecovered.length, 3)
+  })
+
+  it('syncs useTimelineStore playback/scrub with sharedPlaybackGate and cancels gated RenderCache cleanly', async () => {
+    const here = dirname(fileURLToPath(import.meta.url))
+    const openreelRoot = join(here, '..', 'client', 'openreel')
+    const entry = `
+      export { sharedPlaybackGate } from ${JSON.stringify(join(openreelRoot, 'core', 'playback', 'playback-gate.ts'))};
+      export { MemoryChunkStore } from ${JSON.stringify(join(openreelRoot, 'core', 'render-cache', 'chunk-store.ts'))};
+      export { RenderCache } from ${JSON.stringify(join(openreelRoot, 'core', 'render-cache', 'render-cache-engine.ts'))};
+      export { useTimelineStore } from ${JSON.stringify(join(openreelRoot, 'web', 'stores', 'timeline-store.ts'))};
+    `
+    const built = await esbuild({
+      stdin: { contents: entry, resolveDir: openreelRoot, loader: 'js' },
+      bundle: true,
+      write: false,
+      format: 'cjs',
+      platform: 'node',
+      external: ['zustand', 'zustand/*'],
+      loader: { '.ts': 'ts' },
+      logLevel: 'silent',
+    })
+    const prevStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    const memStorage = new Map()
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key) => (memStorage.has(key) ? memStorage.get(key) : null),
+        setItem: (key, val) => memStorage.set(key, String(val)),
+        removeItem: (key) => memStorage.delete(key),
+      },
+    })
+
+    const localRequire = createRequire(import.meta.url)
+    const mod = { exports: {} }
+    const fn = new Function('require', 'module', 'exports', built.outputFiles[0].text)
+    fn(localRequire, mod, mod.exports)
+    const { sharedPlaybackGate, MemoryChunkStore, RenderCache, useTimelineStore } = mod.exports
+
+    sharedPlaybackGate.reset()
+    try {
+      // 1. UI/shortcut actions on useTimelineStore drive sharedPlaybackGate directly
+      useTimelineStore.getState().play()
+      assert.equal(sharedPlaybackGate.isGated(), true)
+      assert.ok(sharedPlaybackGate.getState().reasons.includes('playback'))
+
+      useTimelineStore.getState().togglePlayback()
+      assert.equal(sharedPlaybackGate.getState().reasons.includes('playback'), false)
+      assert.equal(sharedPlaybackGate.getState().inCooldown, true)
+
+      useTimelineStore.getState().togglePlayback()
+      assert.equal(sharedPlaybackGate.getState().reasons.includes('playback'), true)
+      assert.equal(sharedPlaybackGate.getState().inCooldown, false)
+
+      useTimelineStore.getState().startScrubbing(2.5)
+      assert.equal(sharedPlaybackGate.getState().reasons.includes('scrub'), true)
+      useTimelineStore.getState().endScrubbing()
+      assert.equal(sharedPlaybackGate.getState().reasons.includes('scrub'), false)
+
+      // 2. Canceling RenderCache while blocked on sharedPlaybackGate yields "canceled", not "failed"
+      let waitCtrl = null
+      let gateWaitEntered
+      const enteredPromise = new Promise((resolve) => { gateWaitEntered = resolve })
+      const cache = new RenderCache({
+        store: new MemoryChunkStore(),
+        createCodec: async () => ({
+          id: 'stub-codec',
+          width: 320,
+          height: 180,
+          encode: async () => ({ frame: 0, width: 320, height: 180, byteLength: 4, data: new Uint8Array(4) }),
+          decode: async () => ({ close() {} }),
+          dispose() {},
+        }),
+        renderFrame: async () => {
+          waitCtrl = new AbortController()
+          gateWaitEntered()
+          await sharedPlaybackGate.waitUntilClear(waitCtrl.signal)
+          return { close() {} }
+        },
+      })
+      cache.setProject({
+        id: 'proj-gate-cancel',
+        settings: { width: 1280, height: 720, frameRate: 24 },
+        timeline: { tracks: [], duration: 1 },
+        mediaLibrary: { items: [] },
+      })
+
+      const rangePromise = cache.renderRange({ start: 0, end: 1 })
+      await enteredPromise
+      cache.cancelRender()
+      waitCtrl.abort()
+      const summary = await rangePromise
+      assert.equal(summary.status, 'canceled')
+    } finally {
+      useTimelineStore.getState().pause()
+      sharedPlaybackGate.reset()
+      if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage)
+      else delete globalThis.localStorage
+    }
   })
 
   it('maintains even dimensions, bounded crop coordinates, and aspect fidelity in focal reframe geometry', () => {

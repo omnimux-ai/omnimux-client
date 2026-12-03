@@ -161,7 +161,7 @@ export function createStallGuard(options: FrameWatchdogOptions): StallGuard {
     lastTriggeredAt = currentNow;
 
     const consecutive = stallTimestamps.length;
-    const shouldEscalate = consecutive >= maxConsecutive;
+    const shouldEscalate = typeof options.onEscalate === "function" && consecutive >= maxConsecutive;
     if (shouldEscalate) escalated = true;
 
     const stall: PlaybackStall = {

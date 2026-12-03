@@ -247,15 +247,16 @@ class RenderCacheService {
   }
 
   cancelRender(): void {
+    this.cache?.cancelRender();
     this.gateWaitController?.abort();
     this.gateWaitController = null;
-    this.cache?.cancelRender();
   }
 
   async deleteRenderFiles(options: { silent?: boolean } = {}): Promise<number> {
+    const cache = this.ensureStarted();
+    cache.cancelRender();
     this.gateWaitController?.abort();
     this.gateWaitController = null;
-    const cache = this.ensureStarted();
     const removed = await cache.deleteAll();
     this.stats.clear();
     if (!options.silent) {
