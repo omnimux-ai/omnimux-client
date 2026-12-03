@@ -1410,12 +1410,31 @@ html body .omnimux-assets-stage:has(> .omnimux-products-subscreen) > .dshUk-Page
   background: var(--dsw-alias-bg-module-platform);
   display: block;
 }
-/* A voice has no picture to zoom, so the preview gives it the widest player the
-   dialog can hold without stretching the transport controls. */
-.omnimux-assets-modal-audio {
-  width: min(420px, 100%);
-  border-radius: 8px;
+/* A voice has no picture to zoom, so the preview centers an artwork plinth
+   above a responsive player pill with dark color-scheme support in dark mode. */
+.omnimux-assets-modal-audio-stage {
+  flex-direction: column;
+  gap: 18px;
+  padding: 32px 24px;
+}
+.omnimux-assets-modal-audio-artwork {
+  width: 72px;
+  height: 72px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--dsw-alias-bg-module-platform);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+}
+.omnimux-assets-modal-audio {
+  width: min(440px, 100%);
+  border-radius: 28px;
+  background: var(--dsw-alias-bg-module-platform);
+}
+body[data-ds-dark-theme] .omnimux-assets-modal-audio {
+  color-scheme: dark;
 }
 /* A text asset is read, not zoomed: the body scrolls instead of the dialog. */
 .omnimux-assets-modal-text-wrap {

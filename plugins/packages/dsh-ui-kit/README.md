@@ -337,6 +337,20 @@ import {
 
 ---
 
+### 13. 统一素材与媒体选择弹窗（`dsh-ui-kit/picker-dialog` / `picker-primitives` / `picker-dialog-contract`）
+
+按需子路径，未导入时零打包体积开销，沉淀 OmniMux 统一 1016px（6 列 156px 微卡 + 16px 间距）选择器规范，供 Hub（资产库/产品库/灵感库）与垂直插件（如 `omnimux-influencer`）共享单一真源：
+
+- **`dsh-ui-kit/picker-dialog`**：开箱即用完整组件入口，导出绑定官方 `ModalDialog` 与 `Button` 的 `MediaPickerDialog`、`PickerFooter`、`PickerEmpty` 以及全部基础原语与契约函数（`Tab-as-Header` 单层顶栏 + 外置 `ModalCloseButton` + 左侧提示或 `PickerFilterPills` + 右侧 220px `PickerSearchInput` + 6 列微卡网格 + 首位虚线 `PickerAddCard` 本地上传与拖拽 + 单选/多选配额与页脚操作）。
+- **`dsh-ui-kit/picker-primitives`**：仅依赖 `react` 与 `react/jsx-runtime` 的纯原语入口，导出 `MediaPickerDialogBase`（支持注入宿主 `DialogComponent` 与 `ButtonComponent`，适用于需在裸 Node/Stage 门禁环境中保持零 `.css` 导入的插件）、`ModalCloseButton`、`PickerHeaderTabs`、`PickerToolbar`、`PickerFilterPills`、`PickerSearchInput`、`PickerFooterBase`、`PickerEmptyBase`、`PickerAddCard` 与 `PickerCard`。
+- **`dsh-ui-kit/picker-dialog-contract`**：零运行期外部依赖的样式与几何契约真源，导出 `PICKER_DIALOG_CLASS`、`PICKER_DEFAULT_LAYOUT`、`pickerDialogWidth`、`pickerExpectedWidthFromLayout`、`buildPickerDialogShellCss`、`injectStyleOnce`、`ensureMediaPickerStyles` 与 `ensureModalCloseButtonStyles`。
+
+```tsx
+import { MediaPickerDialog } from 'dsh-ui-kit/picker-dialog'
+```
+
+---
+
 ## 本地开发与构建
 
 ```bash

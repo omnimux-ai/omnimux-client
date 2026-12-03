@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Badge, Button, IconButton } from 'dsh-ui-kit'
 import { activateRowKeydown } from './a11y.js'
-import { EditIcon, FileIcon, FolderIcon, RevealLocationIcon } from './icons.jsx'
+import { AudioIcon, EditIcon, FileIcon, FolderIcon, PlayIcon, RevealLocationIcon, VideoIcon } from './icons.jsx'
 import { listAssetFiles, previewUrl, revealAssetEntry } from './api.js'
 import { isDirectoryRef, detectMediaKind, resolveAssetMediaPreview } from './asset-routing.js'
 
@@ -225,7 +225,7 @@ export function AssetBrowse({ t, asset, onBack, onPreview, onEdit }) {
  * @param {{
  *   t: (key: string) => string,
  *   title: string,
- *   kind: 'folder' | 'image' | 'video' | 'file',
+ *   kind: 'folder' | 'image' | 'video' | 'audio' | 'file',
  *   src?: string,
  *   onOpen?: () => void,
  *   onReveal?: () => void,
@@ -235,15 +235,20 @@ function MediaCard({ t, title, kind, src, onOpen, onReveal }) {
   const clickable = typeof onOpen === 'function'
   const activate = clickable ? onOpen : undefined
   const [broken, setBroken] = useState(false)
+  useEffect(() => {
+    setBroken(false)
+  }, [src, kind])
   const showImage = kind === 'image' && Boolean(src) && !broken
   const showVideo = kind === 'video' && Boolean(src) && !broken
   // A rendered thumbnail already states its own media type, so the badge is
   // reserved for the entries whose type cannot be read off the card face.
   const badge = kind === 'folder'
     ? t('detail.folder')
-    : kind === 'file'
-      ? t('detail.file')
-      : ''
+    : kind === 'audio'
+      ? t('media.audio')
+      : kind === 'file'
+        ? t('detail.file')
+        : ''
   const revealable = typeof onReveal === 'function'
 
   const handleReveal = (event) => {
@@ -254,6 +259,7 @@ function MediaCard({ t, title, kind, src, onOpen, onReveal }) {
   return (
     <article
       className="omnimux-assets-focusable omnimux-assets-card omnimux-assets-card--tray"
+      data-media-kind={kind}
       tabIndex={clickable ? 0 : undefined}
       role={clickable ? 'button' : undefined}
       aria-label={title}
@@ -270,21 +276,30 @@ function MediaCard({ t, title, kind, src, onOpen, onReveal }) {
           />
         ) : null}
         {showVideo ? (
-          <video
-            src={src}
-            muted
-            playsInline
-            preload="metadata"
-            controls
-            aria-label={t('browse.previewVideo')}
-            className="omnimux-assets-card-video"
-            onClick={(event) => { event.stopPropagation() }}
-            onError={() => { setBroken(true) }}
-          />
+          <>
+            <video
+              src={src}
+              muted
+              playsInline
+              preload="metadata"
+              aria-label={t('browse.previewVideo')}
+              className="omnimux-assets-card-video"
+              onError={() => { setBroken(true) }}
+            />
+            <span className="omnimux-assets-card-video-play" aria-hidden="true">
+              <PlayIcon size={13} />
+            </span>
+          </>
         ) : null}
         {!showImage && !showVideo ? (
           <div className="omnimux-assets-card-placeholder" aria-hidden="true">
-            {kind === 'folder' ? <FolderIcon size={22} /> : <FileIcon size={22} />}
+            {kind === 'folder'
+              ? <FolderIcon size={22} />
+              : kind === 'audio'
+                ? <AudioIcon size={22} />
+                : kind === 'video'
+                  ? <VideoIcon size={22} />
+                  : <FileIcon size={22} />}
           </div>
         ) : null}
         {badge || revealable ? (

@@ -940,7 +940,7 @@ export function createLibraryStore(opts = {}) {
     }
     if (!info.isFile()) throw new AssetsError('path-not-dir', 'preview target is not a file')
     const mime = previewMimeOf(basename(absolutePath.replace(/\/+$/, '')))
-    if (!mime) throw new AssetsError('path-unsupported', 'preview only supports image and video')
+    if (!mime) throw new AssetsError('path-unsupported', 'preview only supports image, video, and audio')
     return { absolutePath, mime, size: Number(info.size) || 0 }
   }
 

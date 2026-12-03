@@ -933,10 +933,13 @@ describe('omnimux-influencer client bundle & stage contract', () => {
       assert.ok(imgAccept.includes('image/heic') && imgAccept.includes('.heic'), 'design image accept must reflect HEIC from muse-image')
       assert.equal(imgAccept.includes('image/avif'), false, 'AVIF must be stripped via Hub probe intersection')
 
-      // Pick HEIC portrait and then switch back to nano-banana-2-1 -> retains portrait with non-destructive error & disabled generate
-      const heicCard = [...imgPickerDialog.querySelectorAll('.inf-opt-card')].find((b) => b.textContent?.includes('ref-portrait.heic'))
+      // Pick HEIC portrait via MediaPickerDialog card + confirm -> retains portrait with non-destructive error & disabled generate
+      const heicCard = [...imgPickerDialog.querySelectorAll('[role="checkbox"].omx-asset-pick-card')].find((b) => b.textContent?.includes('ref-portrait.heic'))
       assert.ok(heicCard)
       await act(async () => { heicCard.click() })
+      const confirmBtn = [...imgPickerDialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === '确认使用')
+      assert.ok(confirmBtn && !confirmBtn.disabled, 'confirm button must enable once a card is selected')
+      await act(async () => { confirmBtn.click() })
       assert.ok(host.querySelector('.inf-ref-thumb'), 'portrait reference must be attached')
 
       storedRoles.sheetImage = { model: 'nano-banana-2-1', group: 'default' }
@@ -1000,6 +1003,500 @@ describe('omnimux-influencer client bundle & stage contract', () => {
     } finally {
       act(() => { root.unmount() })
       globalThis.fetch = prevFetch
+      host.remove()
+    }
+  })
+
+  it('operates MediaPickerDialog for single-select, double-click, multi-select quota, tabs/search, and 503 native fallback + drop', async () => {
+    const storedRoles = {
+      sheetImage: { model: 'muse-image', group: 'default' },
+      motionVideo: { model: 'kling-v2', group: 'standard' },
+      recreateAnalyze: { model: 'gemini-3.8-flash', group: 'default' },
+    }
+    const pickerCatalog = {
+      defaults: { image: 'muse-image', video: 'kling-v2', text: 'gemini-3.8-flash', analysis: 'gemini-3.8-flash' },
+      image: [
+        {
+          id: 'muse-image',
+          label: 'Muse Image',
+          selectable: true,
+          visible: true,
+          executionStatus: 'ready',
+          inputCapability: { modalities: ['text', 'image'], referenceImages: { min: 0, max: 1 } },
+          operations: [
+            { id: 'text_to_image', inputs: [{ slot: 'prompt', type: 'text', role: 'prompt' }] },
+            {
+              id: 'image_to_image',
+              inputs: [
+                { slot: 'prompt', type: 'text', role: 'prompt' },
+                { slot: 'reference_image', type: 'image', role: 'reference', min: 0, max: 1, allowedMimes: ['image/png', 'image/jpeg', 'image/webp'], maxSizeMb: 20 },
+              ],
+            },
+          ],
+          channelGroups: [{ id: 'default', wireGroup: 'default', default: true, enabled: true }],
+        },
+      ],
+      video: [
+        {
+          id: 'kling-v2',
+          label: 'Kling V2',
+          selectable: true,
+          visible: true,
+          executionStatus: 'ready',
+          inputCapability: { modalities: ['text', 'image', 'video'], referenceImages: { min: 1, max: 3 }, referenceVideos: { min: 0, max: 1 } },
+          operations: [
+            {
+              id: 'video_multi_ref',
+              inputs: [
+                { slot: 'prompt', type: 'text', role: 'prompt' },
+                { slot: 'reference_images', type: 'image', role: 'reference', min: 1, max: 3, allowedMimes: ['image/png', 'image/jpeg', 'image/webp'], maxSizeMb: 20 },
+                { slot: 'reference_videos', type: 'video', role: 'reference', min: 0, max: 1, allowedMimes: ['video/mp4', 'video/quicktime'], maxSizeMb: 100, minDurationSec: 2, maxDurationSec: 15 },
+              ],
+            },
+          ],
+          channelGroups: [{ id: 'standard', wireGroup: 'standard', default: true, enabled: true }],
+        },
+      ],
+      text: [
+        {
+          id: 'gemini-3.8-flash',
+          label: 'Gemini 3.8 Flash',
+          selectable: true,
+          visible: true,
+          executionStatus: 'ready',
+          inputCapability: { modalities: ['text', 'image', 'video'] },
+          operations: [
+            {
+              id: 'chat',
+              inputs: [
+                { slot: 'prompt', type: 'text', role: 'prompt' },
+                { slot: 'video', type: 'video', role: 'reference', min: 0, max: 1, allowedMimes: ['video/mp4', 'video/mov'], maxSizeMb: 50 },
+              ],
+            },
+          ],
+          channelGroups: [{ id: 'default', wireGroup: 'default', default: true, enabled: true }],
+        },
+      ],
+    }
+    const buildModelCfg = () => resolveEffectiveRoleConfig(storedRoles, pickerCatalog)
+    const uploadCalls = []
+    let pickFileCalls = 0
+    const references = {
+      library: [
+        { id: 'lib-1', source: 'library', kind: 'image', mime: 'image/png', sizeBytes: 1024, title: 'Luna Library', url: '/omnimux/assets/luna-lib.png' },
+      ],
+      uploaded: [
+        { id: 'up-1', source: 'uploaded', kind: 'image', mime: 'image/png', sizeBytes: 2048, title: 'Studio Portrait', url: '/omnimux/influencer/media/uploads/up-1.png' },
+        { id: 'up-2', source: 'uploaded', kind: 'image', mime: 'image/png', sizeBytes: 2048, title: 'Street Look', url: '/omnimux/influencer/media/uploads/up-2.png' },
+        { id: 'vid-up', source: 'uploaded', kind: 'video', mime: 'video/mp4', sizeBytes: 4096, title: 'Ref Clip', url: '/omnimux/influencer/media/uploads/vid-up.mp4' },
+      ],
+      generated: [
+        { id: 'gen-1', source: 'generated', kind: 'image', mime: 'image/webp', sizeBytes: 3072, title: 'Neon Hero', url: '/omnimux/influencer/media/outputs/gen-1.webp' },
+        { id: 'gen-2', source: 'generated', kind: 'image', mime: 'image/webp', sizeBytes: 3072, title: 'Forest Muse', url: '/omnimux/influencer/media/outputs/gen-2.webp' },
+        { id: 'vid-gen', source: 'generated', kind: 'video', mime: 'video/mp4', sizeBytes: 4096, title: 'Gen Clip', url: '/omnimux/influencer/media/outputs/vid-gen.mp4' },
+      ],
+    }
+
+    const prevFetch = globalThis.fetch
+    const prevFileReader = globalThis.FileReader
+    globalThis.FileReader = class MockFileReader {
+      readAsDataURL(file) {
+        this.result = `data:${file.type || 'image/png'};base64,AAAA`
+        this.onload?.()
+      }
+    }
+    globalThis.fetch = async (url, init = {}) => {
+      const sUrl = String(url)
+      if (sUrl.endsWith('/overview')) {
+        const mc = buildModelCfg()
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            auth: { logged_in: true, authenticated: true },
+            taxonomy,
+            presets: { hero: [], items: [] },
+            motionExplore: { hero: [], presets: [], community: [] },
+            visualStyles: [],
+            localPresets: [],
+            tasks: [],
+            references,
+            modelConfig: mc,
+            mediaContracts: mc.mediaContracts,
+          }),
+        }
+      }
+      if (sUrl.endsWith('/pick-file')) {
+        pickFileCalls += 1
+        return { ok: false, status: 503, json: async () => ({ error: 'hub-unavailable', message: 'Hub offline' }) }
+      }
+      if (sUrl.endsWith('/upload')) {
+        const payload = JSON.parse(init.body || '{}')
+        uploadCalls.push(payload)
+        const uploadedItem = {
+          id: `up-extra-${uploadCalls.length}`,
+          source: 'uploaded',
+          kind: payload.kind || 'image',
+          mime: payload.mimeType || 'image/png',
+          sizeBytes: 1200,
+          title: payload.filename || 'dropped.png',
+          url: `/omnimux/influencer/media/uploads/${payload.filename || 'dropped.png'}`,
+        }
+        references.uploaded.push(uploadedItem)
+        return { ok: true, status: 200, json: async () => ({ item: uploadedItem }) }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(h(InfluencerStage, { t: tZh, visible: true }))
+      })
+      await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+
+      // 1. Open builderRef single-select dialog: verify Tab-as-Header, external close button, search, filter, single confirm & double-click
+      await act(async () => { host.querySelector('.inf-upload-dashed').click() })
+      let dlg = document.querySelector('[role="dialog"]')
+      assert.ok(dlg?.className.includes('omx-pick-dialog--media'), 'must render shared MediaPickerDialog shell class')
+      assert.equal(dlg.textContent.includes('·'), false, 'picker dialog must have zero middle dots')
+      assert.ok(dlg.querySelector('.omnimux-modal-close-btn.is-external'), 'external ModalCloseButton must render')
+
+      const imgTabLabels = [...dlg.querySelectorAll('.omx-picker-tab')].map((el) => el.textContent?.trim())
+      assert.deepEqual(imgTabLabels, ['全部', '资产库', '已上传', '已生成'])
+
+      // Search filtering hides upload card & shows unmatched empty state; clearing restores
+      const searchInput = dlg.querySelector('.omx-picker-search-input')
+      const setSearchInput = (val) => {
+        const tracker = searchInput._valueTracker
+        searchInput.value = val
+        if (tracker) tracker.setValue('__prev__')
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+        searchInput.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+      await act(async () => { setSearchInput('Luna') })
+      assert.equal(dlg.querySelectorAll('.omx-asset-pick-card--add').length, 0, 'upload card hides while searching')
+      assert.equal(dlg.querySelectorAll('[role="checkbox"].omx-asset-pick-card').length, 1)
+
+      await act(async () => { setSearchInput('nomatch-xyz') })
+      assert.match(dlg.querySelector('.omx-picker-empty')?.textContent || '', /未找到匹配素材/)
+
+      await act(async () => { dlg.querySelector('.omx-picker-search-clear').click() })
+      assert.equal(dlg.querySelectorAll('.omx-asset-pick-card--add').length, 1, 'upload card returns when search cleared')
+
+      // Tab switch to 资产库 shows only library cards; back to 全部
+      await act(async () => {
+        dlg.querySelectorAll('.omx-picker-tab')[1].click()
+      })
+      assert.equal(dlg.querySelectorAll('[role="checkbox"].omx-asset-pick-card').length, 1)
+      await act(async () => {
+        dlg.querySelectorAll('.omx-picker-tab')[0].click()
+      })
+
+      // Single click selects without closing; footer confirm attaches item and closes
+      const confirmBtn = [...dlg.querySelectorAll('button')].find((b) => b.textContent?.trim() === '确认使用')
+      assert.equal(confirmBtn?.disabled, true)
+      const firstCard = dlg.querySelector('[role="checkbox"].omx-asset-pick-card')
+      await act(async () => { firstCard.click() })
+      assert.equal(document.querySelector('[role="dialog"]') !== null, true, 'single click must not auto-close dialog')
+      assert.equal(confirmBtn.disabled, false)
+      await act(async () => { confirmBtn.click() })
+      assert.equal(document.querySelector('[role="dialog"]'), null, 'confirm closes dialog')
+      assert.equal(host.querySelector('.inf-ref-thumb')?.getAttribute('src'), '/omnimux/assets/luna-lib.png')
+
+      // Re-open via change button and test double-click quick confirm
+      const changeRefBtn = host.querySelector('.inf-upload-dashed')
+      await act(async () => { changeRefBtn.click() })
+      dlg = document.querySelector('[role="dialog"]')
+      const studioCard = [...dlg.querySelectorAll('[role="checkbox"].omx-asset-pick-card')].find((el) => el.textContent?.includes('Studio Portrait'))
+      await act(async () => { studioCard.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true })) })
+      await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
+      assert.equal(document.querySelector('[role="dialog"]'), null, 'double-click quick confirms in single mode')
+      assert.equal(host.querySelector('.inf-ref-thumb')?.getAttribute('src'), '/omnimux/influencer/media/uploads/up-1.png')
+
+      // 2. Test unified PickerAddCard click -> 503 native fallback invokes browser input seamlessly without error toast, and drop uploads
+      await act(async () => { host.querySelector('.inf-upload-dashed').click() })
+      dlg = document.querySelector('[role="dialog"]')
+      const hiddenInput = dlg.querySelector('input[type="file"]')
+      let hiddenInputClicks = 0
+      hiddenInput.addEventListener('click', () => { hiddenInputClicks += 1 })
+      await act(async () => { dlg.querySelector('.omx-asset-pick-card--add').click() })
+      await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+      assert.equal(pickFileCalls, 1)
+      assert.equal(hiddenInputClicks, 1, '503 hub-unavailable must transparently open browser file input fallback')
+      assert.equal(host.querySelector('.inf-toast'), null, 'seamless 503 fallback must not show error toast')
+
+      const droppedFile = new dom.window.File(['pngdata'], 'dropped-hero.png', { type: 'image/png' })
+      const dropEvt = new dom.window.Event('drop', { bubbles: true, cancelable: true })
+      dropEvt.dataTransfer = { files: [droppedFile] }
+      await act(async () => { dlg.querySelector('.omx-asset-pick-card--add').dispatchEvent(dropEvt) })
+      await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+      assert.equal(uploadCalls.length, 1)
+      assert.equal(uploadCalls[0].filename, 'dropped-hero.png')
+      assert.equal(host.querySelector('.inf-ref-thumb')?.getAttribute('src'), '/omnimux/influencer/media/uploads/dropped-hero.png')
+
+      // 3. Switch to 动态视频: test video tabs (no 资产库) and multi-select character picker (max=3, alreadyAdded + quota disable + batch attach)
+      const motionBtn = [...host.querySelectorAll('.inf-seg-btn')].find((b) => b.textContent?.includes('动态视频'))
+      await act(async () => { motionBtn.click() })
+
+      await act(async () => { host.querySelector('[data-slot="video"]').click() })
+      dlg = document.querySelector('[role="dialog"]')
+      assert.deepEqual([...dlg.querySelectorAll('.omx-picker-tab')].map((el) => el.textContent?.trim()), ['全部', '已上传', '已生成'])
+      await act(async () => { dlg.querySelector('.omnimux-modal-close-btn').click() })
+
+      // Pick first character in multi mode -> pre-occupies 1 of 3
+      const openMotionCharPicker = () => host.querySelector('[data-slot="image"], .inf-cast-grid .inf-upload-box-dashed').click()
+      await act(async () => { openMotionCharPicker() })
+      dlg = document.querySelector('[role="dialog"]')
+      assert.ok([...dlg.querySelectorAll('button')].some((b) => b.textContent?.trim() === '确认添加'))
+      const lunaCard1 = [...dlg.querySelectorAll('[role="checkbox"].omx-asset-pick-card')].find((el) => el.textContent?.includes('Luna Library'))
+      await act(async () => { lunaCard1.click() })
+      const confirmAdd1 = [...dlg.querySelectorAll('button')].find((b) => b.textContent?.trim() === '确认添加')
+      await act(async () => { confirmAdd1.click() })
+      assert.equal(host.querySelectorAll('.inf-cast-tile').length, 1)
+
+      // Re-open multi picker: Luna Library marked alreadyAdded, selecting 2 more hits cap=3 and disables unpicked cards
+      await act(async () => { openMotionCharPicker() })
+      dlg = document.querySelector('[role="dialog"]')
+      const cards = [...dlg.querySelectorAll('[role="checkbox"].omx-asset-pick-card')]
+      const lunaLocked = cards.find((el) => el.textContent?.includes('Luna Library'))
+      assert.equal(lunaLocked?.getAttribute('data-already'), 'true')
+      const pickStudio = cards.find((el) => el.textContent?.includes('Studio Portrait'))
+      const pickStreet = cards.find((el) => el.textContent?.includes('Street Look'))
+      const thirdCard = cards.find((el) => el.textContent?.includes('Neon Hero'))
+      await act(async () => {
+        pickStudio.click()
+        pickStreet.click()
+      })
+      assert.match(dlg.querySelector('.omx-picker-meta')?.textContent || '', /已选 2 项，还可添加 0 项/)
+      assert.equal(thirdCard?.getAttribute('aria-disabled'), 'true', 'remaining 0 must disable additional unpicked cards')
+      const confirmAdd2 = [...dlg.querySelectorAll('button')].find((b) => b.textContent?.trim() === '确认添加')
+      await act(async () => { confirmAdd2.click() })
+      assert.equal(host.querySelectorAll('.inf-cast-tile').length, 3, 'batch multi-select must attach all picked characters atomically')
+    } finally {
+      act(() => { root.unmount() })
+      globalThis.fetch = prevFetch
+      globalThis.FileReader = prevFileReader
+      host.remove()
+    }
+  })
+
+  it('preserves MediaPickerDialog state across parent re-renders, deduplicates cross-bucket URLs, validates multi-drop before slicing, and aborts cancelled in-flight uploads', async () => {
+    const storedRoles = {
+      sheetImage: { model: 'muse-image', group: 'default' },
+      motionVideo: { model: 'kling-v2', group: 'standard' },
+      recreateAnalyze: { model: 'gemini-3.8-flash', group: 'default' },
+    }
+    const catalog = {
+      defaults: { image: 'muse-image', video: 'kling-v2', text: 'gemini-3.8-flash', analysis: 'gemini-3.8-flash' },
+      image: [
+        {
+          id: 'muse-image',
+          label: 'Muse Image',
+          selectable: true,
+          visible: true,
+          executionStatus: 'ready',
+          operations: [
+            {
+              id: 'image_to_image',
+              inputs: [
+                { slot: 'prompt', type: 'text', role: 'prompt' },
+                { slot: 'reference_image', type: 'image', role: 'reference', min: 0, max: 1, allowedMimes: ['image/png'], maxSizeMb: 20 },
+              ],
+            },
+          ],
+          channelGroups: [{ id: 'default', wireGroup: 'default', default: true, enabled: true }],
+        },
+      ],
+      video: [
+        {
+          id: 'kling-v2',
+          label: 'Kling V2',
+          selectable: true,
+          visible: true,
+          executionStatus: 'ready',
+          operations: [
+            {
+              id: 'video_multi_ref',
+              inputs: [
+                { slot: 'prompt', type: 'text', role: 'prompt' },
+                { slot: 'reference_images', type: 'image', role: 'reference', min: 1, max: 2, allowedMimes: ['image/png'], maxSizeMb: 20 },
+                { slot: 'reference_videos', type: 'video', role: 'reference', min: 0, max: 1, allowedMimes: ['video/mp4'], maxSizeMb: 50 },
+              ],
+            },
+          ],
+          channelGroups: [{ id: 'standard', wireGroup: 'standard', default: true, enabled: true }],
+        },
+      ],
+      text: [],
+    }
+    const buildModelCfg = () => resolveEffectiveRoleConfig(storedRoles, catalog)
+    const dupUrl = '/omnimux/assets/shared-dup.png'
+    const references = {
+      library: [
+        { id: 'lib-dup', kind: 'image', mime: 'image/png', sizeBytes: 1024, title: 'Dup Char', url: dupUrl },
+      ],
+      uploaded: [
+        { id: 'up-other', source: 'uploaded', kind: 'image', mime: 'image/png', sizeBytes: 1024, title: 'Unique Upload', url: '/omnimux/influencer/media/uploads/unique.png' },
+      ],
+      generated: [
+        { id: 'gen-dup', kind: 'image', mime: 'image/png', sizeBytes: 1024, title: 'Dup Char', url: dupUrl },
+      ],
+    }
+
+    const uploadCalls = []
+    let releaseSlowUpload = null
+    let slowUpload = false
+    const prevFetch = globalThis.fetch
+    const prevFileReader = globalThis.FileReader
+    globalThis.FileReader = class MockFileReader {
+      readAsDataURL(file) {
+        this.result = `data:${file.type || 'image/png'};base64,BBBB`
+        this.onload?.()
+      }
+    }
+    globalThis.fetch = async (url, init = {}) => {
+      const sUrl = String(url)
+      if (sUrl.endsWith('/overview')) {
+        const mc = buildModelCfg()
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            auth: { logged_in: true, authenticated: true },
+            taxonomy,
+            presets: { hero: [], items: [] },
+            motionExplore: { hero: [], presets: [], community: [] },
+            visualStyles: [],
+            localPresets: [],
+            tasks: [],
+            references,
+            modelConfig: mc,
+            mediaContracts: mc.mediaContracts,
+          }),
+        }
+      }
+      if (sUrl.endsWith('/pick-file')) {
+        return { ok: false, status: 400, json: async () => ({ error: 'picker-unavailable', message: 'Unavailable' }) }
+      }
+      if (sUrl.endsWith('/upload')) {
+        const payload = JSON.parse(init.body || '{}')
+        uploadCalls.push(payload)
+        if (slowUpload) {
+          await new Promise((res) => { releaseSlowUpload = res })
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            item: {
+              id: `uploaded-${uploadCalls.length}`,
+              source: 'uploaded',
+              kind: payload.kind || 'image',
+              mime: payload.mimeType || 'image/png',
+              sizeBytes: 1200,
+              title: payload.filename || 'ok.png',
+              url: `/omnimux/influencer/media/uploads/${payload.filename || 'ok.png'}`,
+            },
+          }),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({}) }
+    }
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(h(InfluencerStage, { t: tZh, visible: true }))
+      })
+      await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+
+      // 1. Open dialog, type search + select card + switch tab, then parent re-renders with new t function reference -> state must stay intact
+      await act(async () => { host.querySelector('.inf-upload-dashed').click() })
+      let dlg = document.querySelector('[role="dialog"]')
+      const searchInput = dlg.querySelector('.omx-picker-search-input')
+      await act(async () => {
+        dlg.querySelectorAll('.omx-picker-tab')[1].click()
+        const tracker = searchInput._valueTracker
+        searchInput.value = 'Dup'
+        if (tracker) tracker.setValue('__prev__')
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+        searchInput.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      const dupCard = dlg.querySelector('[role="checkbox"].omx-asset-pick-card')
+      await act(async () => { dupCard.click() })
+      assert.equal(dupCard.getAttribute('data-selected'), 'true')
+
+      const tZhCopy = (k) => tZh(k)
+      await act(async () => {
+        root.render(h(InfluencerStage, { t: tZhCopy, visible: true }))
+      })
+      dlg = document.querySelector('[role="dialog"]')
+      assert.equal(dlg.querySelector('.omx-picker-search-input')?.value, 'Dup', 'search query must survive parent re-render')
+      assert.equal(dlg.querySelectorAll('.omx-picker-tab')[1].getAttribute('data-active'), 'true', 'active tab must survive parent re-render')
+      assert.equal(dlg.querySelector('[role="checkbox"].omx-asset-pick-card')?.getAttribute('data-selected'), 'true', 'selected card must survive parent re-render')
+
+      // Clear search -> close dialog; test picker-unavailable fallback triggers file input
+      await act(async () => { dlg.querySelector('.omx-picker-search-clear').click() })
+      const hiddenInput = dlg.querySelector('input[type="file"]')
+      let fallbackClicks = 0
+      hiddenInput.addEventListener('click', () => { fallbackClicks += 1 })
+      await act(async () => { dlg.querySelector('.omx-asset-pick-card--add').click() })
+      await act(async () => { await new Promise((r) => setTimeout(r, 15)) })
+      assert.equal(fallbackClicks, 1, 'picker-unavailable code must trigger hidden file input fallback')
+
+      // Test in-flight upload cancelled on modal close does not attach stale upload
+      slowUpload = true
+      const slowFile = new dom.window.File(['png'], 'stale-upload.png', { type: 'image/png' })
+      const slowDrop = new dom.window.Event('drop', { bubbles: true, cancelable: true })
+      slowDrop.dataTransfer = { files: [slowFile] }
+      await act(async () => { dlg.querySelector('.omx-asset-pick-card--add').dispatchEvent(slowDrop) })
+      await act(async () => { dlg.querySelector('.omnimux-modal-close-btn').click() })
+      assert.equal(document.querySelector('[role="dialog"]'), null)
+      await act(async () => { releaseSlowUpload?.(); await new Promise((r) => setTimeout(r, 15)) })
+      assert.equal(host.querySelector('.inf-ref-thumb'), null, 'cancelled async upload must not mutate draft after modal close')
+      slowUpload = false
+      uploadCalls.length = 0
+
+      // 2. Switch to motion mode (max=2): cross-bucket duplicate URL takes only 1 quota slot (1 left), and multi-drop [invalid.txt, valid.png, excess.png] uploads valid.png
+      const motionBtn = [...host.querySelectorAll('.inf-seg-btn')].find((b) => b.textContent?.includes('动态视频'))
+      await act(async () => { motionBtn.click() })
+      await act(async () => { host.querySelector('[data-slot="image"]').click() })
+      dlg = document.querySelector('[role="dialog"]')
+
+      // Both library and generated cards share dupUrl; selecting one marks both and leaves 1 quota slot remaining (Unique Upload stays enabled!)
+      const allCards = [...dlg.querySelectorAll('[role="checkbox"].omx-asset-pick-card')]
+      const firstDup = allCards[0]
+      await act(async () => { firstDup.click() })
+      assert.match(dlg.querySelector('.omx-picker-meta')?.textContent || '', /已选 1 项，还可添加 1 项/)
+      const uniqueCard = allCards.find((el) => el.textContent?.includes('Unique Upload'))
+      assert.equal(uniqueCard?.getAttribute('aria-disabled'), 'false', 'cross-bucket duplicate URL must only consume 1 quota slot')
+      await act(async () => { [...dlg.querySelectorAll('button')].find((b) => b.textContent?.trim() === '确认添加').click() })
+      assert.equal(host.querySelectorAll('.inf-cast-tile').length, 1)
+
+      // Drop [bad.txt, valid1.png, extra.png] with remaining=1: precheck rejects bad.txt, uploads valid1.png (not dropped!), ignores extra.png & surfaces cap warning
+      await act(async () => { host.querySelector('[data-slot="image"], .inf-cast-grid .inf-upload-box-dashed').click() })
+      dlg = document.querySelector('[role="dialog"]')
+      const badTxt = new dom.window.File(['txt'], 'bad.txt', { type: 'text/plain' })
+      const goodPng = new dom.window.File(['png'], 'valid1.png', { type: 'image/png' })
+      const extraPng = new dom.window.File(['png'], 'extra.png', { type: 'image/png' })
+      const batchDrop = new dom.window.Event('drop', { bubbles: true, cancelable: true })
+      batchDrop.dataTransfer = { files: [badTxt, goodPng, extraPng] }
+      await act(async () => { dlg.querySelector('.omx-asset-pick-card--add').dispatchEvent(batchDrop) })
+      await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
+
+      assert.equal(uploadCalls.length, 1, 'must validate before slicing so valid1.png is uploaded instead of dropped behind bad.txt')
+      assert.equal(uploadCalls[0].filename, 'valid1.png')
+      assert.equal(host.querySelectorAll('.inf-cast-tile').length, 2, 'uploaded valid1.png must fill remaining quota to 2')
+      assert.ok(host.querySelector('.inf-toast'), 'rejected bad.txt / excess must surface toast warning')
+    } finally {
+      act(() => { root.unmount() })
+      globalThis.fetch = prevFetch
+      globalThis.FileReader = prevFileReader
       host.remove()
     }
   })

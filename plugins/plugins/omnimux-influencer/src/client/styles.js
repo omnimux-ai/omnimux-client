@@ -1493,14 +1493,6 @@ export const STYLES = `
   object-fit: contain;
   display: block;
 }
-.inf-picker-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  max-height: 360px;
-  overflow-y: auto;
-  padding: 2px;
-}
 .inf-toast {
   position: fixed;
   top: 18px;
@@ -1558,17 +1550,6 @@ export const STYLES = `
 .inf-card-caption {
   font-size: 11px;
   color: var(--inf-txt-2);
-}
-.inf-sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 `
 

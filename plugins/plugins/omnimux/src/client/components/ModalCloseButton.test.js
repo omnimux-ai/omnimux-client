@@ -11,29 +11,35 @@ import { JSDOM } from 'jsdom'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const sourceFile = join(here, 'ModalCloseButton.jsx')
-const source = readFileSync(sourceFile, 'utf8')
+const reexportSource = readFileSync(sourceFile, 'utf8')
+const canonicalSourceFile = join(here, '../../../../../packages/dsh-ui-kit/src/picker-dialog/ModalCloseButton.tsx')
+const canonicalSource = readFileSync(canonicalSourceFile, 'utf8')
 
-// 使用 esbuild 编译 JSX
+// 使用 esbuild 编译 JSX（zero primitives, zero dsh-ui-kit root dep）
 const output = await build({
   entryPoints: [sourceFile],
   bundle: true,
   write: false,
   format: 'cjs',
   platform: 'node',
-  external: ['react', 'react-dom']
+  external: ['react', 'react-dom'],
 })
 const module = { exports: {} }
 new Function('require', 'module', 'exports', output.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
 const { ModalCloseButton } = module.exports
 
 describe('ModalCloseButton L1 Static Compliance', () => {
+  it('re-exports canonical ModalCloseButton from dsh-ui-kit/picker-primitives', () => {
+    assert.match(reexportSource, /from 'dsh-ui-kit\/picker-primitives'/)
+  })
+
   it('complies with UI01 exemption comment directly on button tag line', () => {
-    assert.match(source, /<button[^>]*>\s*{\s*\/\*\s*\/\/\s*exempt-ui01:/)
+    assert.match(canonicalSource, /<button[^>]*>\s*{\s*\/\*\s*\/\/\s*exempt-ui01:/)
   })
 
   it('complies with UI03 design token governance without bare color codes', () => {
     const bareHexOrRgb = /#(?:[0-9a-fA-F]{3,8})\b|rgb\([^)]+\)|rgba\([^)]+\)/
-    assert.doesNotMatch(source, bareHexOrRgb, 'source must not contain bare color literals')
+    assert.doesNotMatch(canonicalSource, bareHexOrRgb, 'source must not contain bare color literals')
   })
 })
 

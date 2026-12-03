@@ -142,7 +142,7 @@ export function createSocialDispatcher(deps) {
           const createdProf = await driver.upsertProfile({
             name: params.profileName || `${acc.platform}-${acc.handle.replace(/^@/, '')}`,
             proxyId: params.proxyId ?? acc.proxyId ?? null,
-            group: acc.group,
+            ...(acc.group && acc.group !== 'default' ? { tags: [acc.group] } : {}),
           })
           profileId = createdProf?.profile?.id || null
         }

@@ -289,6 +289,7 @@ export async function createCdpPageSession({
   wsEndpoint,
   background = true,
   urlHint = '',
+  targetId: preferredTargetId = '',
   WebSocketImpl,
   logger,
 } = {}) {
@@ -298,20 +299,23 @@ export async function createCdpPageSession({
   let sessionId = null
   let targetId = null
   try {
-    const { targetInfos } = await client.call('Target.getTargets', {})
+    const { targetInfos } = await client.call('Target.getTargets', {}, undefined, 5_000)
     const pages = (targetInfos || []).filter((t) => t?.type === 'page' && !String(t.url || '').startsWith('devtools://'))
     const hint = String(urlHint || '').toLowerCase()
+    const nonProbe = pages.filter((t) => !String(t.url || '').startsWith('http://fury.invalid/'))
     const picked =
+      (preferredTargetId ? pages.find((t) => t.targetId === preferredTargetId) : null) ||
       (hint ? pages.find((t) => String(t.url || '').toLowerCase().includes(hint)) : null) ||
-      pages[0]
+      nonProbe[nonProbe.length - 1] ||
+      pages[pages.length - 1]
     if (!picked) {
       throw new SocialError('runtime-unavailable', 'No open browser tab available for CDP attachment')
     }
     targetId = picked.targetId
-    const attached = await client.call('Target.attachToTarget', { targetId, flatten: true })
+    const attached = await client.call('Target.attachToTarget', { targetId, flatten: true }, undefined, 5_000)
     sessionId = attached.sessionId
-    await client.call('DOM.enable', {}, sessionId)
-    await client.call('Page.enable', {}, sessionId).catch(() => {})
+    await client.call('DOM.enable', {}, sessionId, 5_000)
+    await client.call('Page.enable', {}, sessionId, 5_000).catch(() => {})
     if (background) {
       await client.call('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId).catch((err) => {
         logger?.warn?.('omnimux-social: focus emulation skipped', { error: err?.message })
@@ -656,6 +660,7 @@ export async function createCdpPageSession({
     scrollWindow,
     captureScreenshot,
     call: (method, params = {}) => client.call(method, params, sessionId),
+    callBrowser: (method, params = {}, timeoutMs = 5_000) => client.call(method, params, undefined, timeoutMs),
     dispose,
   }
 }

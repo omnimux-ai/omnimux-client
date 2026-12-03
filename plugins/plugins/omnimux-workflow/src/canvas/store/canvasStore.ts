@@ -36,6 +36,7 @@ import {
   type CanvasNode,
 } from '../editor/utils/canvasInputMutationGateway';
 import type { CapabilityCatalog } from '../../shared/api';
+import type { MaterialType } from '../../shared/canvasTypes';
 import {
   readGraphCatalogFingerprint,
   reconcileCanvasForCatalog,
@@ -53,6 +54,14 @@ import {
 } from '../editor/utils/nodeVisualMath';
 
 export type SelectedElementType = 'none' | 'node';
+
+export interface RefPickSession {
+  targetNodeId: string;
+  targetLabel: string;
+  allowedTypes: MaterialType[];
+  targetSlot?: string;
+  pickedNodeIds: string[];
+}
 
 const SNAP_TO_GRID_STORAGE_KEY = 'omnimux:workflow:snapToGrid';
 
@@ -180,6 +189,11 @@ export interface CanvasState {
   snapToGrid: boolean;
   setSnapToGrid: (enabled: boolean) => void;
   toggleSnapToGrid: () => void;
+  /** Transient canvas reference-pick session (cleared on exit/hydrate/reset). */
+  refPickSession: RefPickSession | null;
+  startRefPickSession: (session: Omit<RefPickSession, 'pickedNodeIds'>) => void;
+  recordRefPickNode: (nodeId: string) => void;
+  cancelRefPickSession: () => void;
 
   // ===== Store Reset =====
   resetStore: () => void;
@@ -408,6 +422,7 @@ export const useCanvasStore = create<CanvasState>()(
         selectedElement: { type: 'none', id: null },
         hoveredNodeId: null,
         edgesHidden: false,
+        refPickSession: null,
         past: [],
         future: [],
       });
@@ -542,6 +557,34 @@ export const useCanvasStore = create<CanvasState>()(
       set({ snapToGrid: next });
     },
 
+    refPickSession: null as RefPickSession | null,
+
+    startRefPickSession: (session: Omit<RefPickSession, 'pickedNodeIds'>) => {
+      set({
+        refPickSession: {
+          ...session,
+          pickedNodeIds: [],
+        },
+      });
+    },
+
+    recordRefPickNode: (nodeId: string) => {
+      set((state) => {
+        if (!state.refPickSession) return state;
+        if (state.refPickSession.pickedNodeIds.includes(nodeId)) return state;
+        return {
+          refPickSession: {
+            ...state.refPickSession,
+            pickedNodeIds: [...state.refPickSession.pickedNodeIds, nodeId],
+          },
+        };
+      });
+    },
+
+    cancelRefPickSession: () => {
+      set((state) => (state.refPickSession === null ? state : { refPickSession: null }));
+    },
+
     clearSelection: () => {
       const { nodes, edges, onNodesChange, onEdgesChange, selectedElement } = get();
       const nodeDeselects = nodes
@@ -572,6 +615,7 @@ export const useCanvasStore = create<CanvasState>()(
         selectedElement: { type: 'none', id: null },
         hoveredNodeId: null,
         edgesHidden: false,
+        refPickSession: null,
         past: [],
         future: [],
         catalogRuntime: null,
