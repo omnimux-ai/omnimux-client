@@ -16,9 +16,9 @@ describe('analytics workbench seat (sidebar must not claim overlay)', () => {
 
   it('client apply mounts the sidebar with a null product stage and registers tab', () => {
     const source = readFileSync(join(here, 'index.js'), 'utf8')
-    assert.match(source, /mountSidebarEntry\(null, t, ctx\.locale\)/)
-    assert.match(source, /id: ANALYTICS_TAB_ID/)
-    assert.match(source, /registerAnalyticsTab/)
+    assert.match(source, /installStageTracker\(\{\s*target:\s*window\s*\}\)/)
+    assert.doesNotMatch(source, /mountSidebarEntry\s*\(/)
+    assert.doesNotMatch(source, /registerAnalyticsTab\s*\(/)
     assert.doesNotMatch(source, /slots\.inject\('shell\.overlay'/)
   })
 

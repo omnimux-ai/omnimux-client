@@ -5,7 +5,7 @@
   "tier": "tier-1-app",
   "entrypoint": "src/index.js",
   "status": "active",
-  "description": "统一管理多平台社媒账号矩阵、一致性预检、代理网络、指纹容器与加密团队协同。",
+  "description": "统一管理多平台社媒账号矩阵、内容发布、本地浏览器采集数据分析、一致性预检、代理网络、指纹容器与加密团队协同。",
   "tags": [
     "social",
     "accounts",
@@ -81,6 +81,13 @@
         "category": "risk",
         "isWriteOperation": true,
         "requiresAuth": false
+      },
+      {
+        "name": "social_analytics",
+        "summary": "按本地采集数据查询 10 平台数据分析看板/作品/日快照，或在隔离浏览器账号内采集最新作品与粉丝指标（零外部 API）",
+        "category": "analytics",
+        "isWriteOperation": false,
+        "requiresAuth": false
       }
     ],
     "mcpServers": [
@@ -95,7 +102,7 @@
     "seamsProvided": [
       {
         "name": "omnimuxSocial",
-        "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish()"
+        "interfaceDoc": "ctx.get('omnimuxSocial').listAccounts() / .checkConsistency() / .getRiskOverview() / .listPublishRecords() / .managePublish() / .getAnalyticsDashboard() / .syncAnalytics()"
       }
     ],
     "seamsConsumed": [],

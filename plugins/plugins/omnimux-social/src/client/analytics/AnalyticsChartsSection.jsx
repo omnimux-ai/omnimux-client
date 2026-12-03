@@ -1,0 +1,175 @@
+import { Badge, Button } from 'dsh-ui-kit'
+import { getPlatformMeta } from 'dsh-ui-kit/social-platforms'
+import { formatCompactNumber, formatPercent } from './format.js'
+import { HeatmapGrid, HorizontalBarChart, LineAreaChart, SimpleBarChart } from './SvgChart.jsx'
+
+const ENGAGEMENT_METRICS = [
+  ['er', 'anaMetricEr', true],
+  ['views', 'anaMetricViews', false],
+  ['likes', 'anaMetricLikes', false],
+  ['comments', 'anaMetricComments', false],
+  ['shares', 'anaMetricShares', false],
+  ['collects', 'anaMetricCollects', false],
+]
+
+export function AnalyticsChartsSection({
+  dashboard = {},
+  metric = 'er',
+  onMetricChange,
+  dayLabels,
+  t,
+}) {
+  const buckets = dashboard?.engagementOverTime?.buckets || []
+  const timeLabels = buckets.map((b) => b.label || b.key)
+  const metricEntry = ENGAGEMENT_METRICS.find(([key]) => key === metric) || ENGAGEMENT_METRICS[0]
+  const [, metricLabelKey, isPercentMetric] = metricEntry
+  const metricSeries = [
+    {
+      key: metric,
+      label: t(metricLabelKey),
+      values: buckets.map((b) => (b[metric] === undefined ? null : b[metric])),
+    },
+  ]
+
+  const followerEvo = dashboard?.followerEvolution || {}
+  const followerDates = (followerEvo.dates || []).map((d) => String(d).slice(5))
+  const followerSeries = (followerEvo.series || []).map((s) => ({
+    key: s.platform,
+    label: s.label || getPlatformMeta(s.platform).label,
+    color: getPlatformMeta(s.platform).color,
+    values: s.values || [],
+  }))
+
+  const cadence = dashboard?.strategy?.cadence || []
+  const decay = dashboard?.strategy?.decay || []
+
+  return (
+    <>
+      <div className="omnimux-social-card">
+        <div className="omnimux-social-card-head">
+          <h2 className="omnimux-social-card-title">{t('anaEngagementTitle')}</h2>
+          <div className="omnimux-social-row">
+            {ENGAGEMENT_METRICS.map(([key, labelKey]) => (
+              <Button
+                key={key}
+                size="sm"
+                variant={metric === key ? 'primary' : 'outline'}
+                onClick={() => onMetricChange?.(key)}
+              >
+                {t(labelKey)}
+              </Button>
+            ))}
+          </div>
+        </div>
+        <LineAreaChart
+          series={metricSeries}
+          labels={timeLabels}
+          isPercent={isPercentMetric}
+          formatValue={isPercentMetric ? formatPercent : formatCompactNumber}
+          emptyLabel={t('anaNoMatchedWorks')}
+        />
+      </div>
+
+      <div className="omnimux-social-two-col">
+        <div className="omnimux-social-card">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('anaPostsByPlatform')}</h2>
+          </div>
+          <HorizontalBarChart
+            items={dashboard?.basicCharts?.postsPerPlatform || []}
+            formatValue={formatCompactNumber}
+            emptyLabel={t('anaNoMatchedWorks')}
+          />
+        </div>
+
+        <div className="omnimux-social-card">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('anaLikesByPlatform')}</h2>
+          </div>
+          <HorizontalBarChart
+            items={dashboard?.basicCharts?.likesPerPlatform || []}
+            formatValue={formatCompactNumber}
+            emptyLabel={t('anaNoMatchedWorks')}
+          />
+        </div>
+      </div>
+
+      <div className="omnimux-social-two-col">
+        <div className="omnimux-social-card">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('anaPostsOverTime')}</h2>
+          </div>
+          <SimpleBarChart
+            buckets={dashboard?.basicCharts?.postsOverTime?.buckets || []}
+            metricKey="posts"
+            formatValue={formatCompactNumber}
+            emptyLabel={t('anaNoMatchedWorks')}
+          />
+        </div>
+
+        <div className="omnimux-social-card">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('anaHeatmapTitle')}</h2>
+          </div>
+          <HeatmapGrid
+            cells={dashboard?.heatmap?.cells || []}
+            topSlots={dashboard?.heatmap?.topSlots || []}
+            dayLabels={dayLabels}
+            topSlotsLabel={t('anaTopSlotsLabel')}
+            emptyLabel={t('anaNoMatchedWorks')}
+          />
+        </div>
+      </div>
+
+      <div className="omnimux-social-card">
+        <div className="omnimux-social-card-head">
+          <h2 className="omnimux-social-card-title">{t('anaFollowerTitle')}</h2>
+          {!followerEvo.hasTrend && <Badge variant="neutral">{t('anaDay1Tag')}</Badge>}
+        </div>
+        {!followerEvo.hasTrend && (
+          <div className="omnimux-social-subline">{t('anaFollowerDay1Note')}</div>
+        )}
+        <LineAreaChart
+          series={followerSeries}
+          labels={followerDates}
+          formatValue={formatCompactNumber}
+          emptyLabel={t('anaFollowerDay1Note')}
+        />
+      </div>
+
+      <div className="omnimux-social-two-col">
+        <div className="omnimux-social-card">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('anaStrategyCadence')}</h2>
+          </div>
+          <div className="omnimux-social-kv-list">
+            {cadence.map((row) => (
+              <div key={row.bracket} className="omnimux-social-kv">
+                <span className="omnimux-social-kv-k">{row.bracket}</span>
+                <span className="omnimux-social-kv-v">
+                  {row.avgEr != null ? formatPercent(row.avgEr) : '—'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="omnimux-social-card">
+          <div className="omnimux-social-card-head">
+            <h2 className="omnimux-social-card-title">{t('anaStrategyDecay')}</h2>
+          </div>
+          <div className="omnimux-social-kv-list">
+            {decay.map((row) => (
+              <div key={row.bucket} className="omnimux-social-kv">
+                <span className="omnimux-social-kv-k">{row.bucket}</span>
+                <span className="omnimux-social-kv-v">
+                  {`${row.postsCount} / ${formatCompactNumber(row.views)}`}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}

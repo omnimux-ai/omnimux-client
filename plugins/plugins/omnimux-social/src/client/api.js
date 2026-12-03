@@ -98,4 +98,9 @@ export const api = {
   runRiskProbe: (body) => request('/risk/probe', { method: 'POST', body }),
   clearRiskLock: (body) => request('/risk/clear-lock', { method: 'POST', body }),
   manualRiskOverride: (body) => request('/risk/override', { method: 'POST', body }),
+
+  getAnalyticsDashboard: (query) => request(`/analytics/dashboard${buildQuery(query)}`),
+  syncAnalytics: (body = {}) => request('/analytics/sync', { method: 'POST', body }),
+  listAnalyticsWorks: (query) => request(`/analytics/works${buildQuery(query)}`),
+  listAnalyticsSnapshots: (query) => request(`/analytics/snapshots${buildQuery(query)}`),
 }

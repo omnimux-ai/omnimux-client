@@ -23,6 +23,18 @@ function normalizeHandle(raw) {
   return val.startsWith('@') ? val : `@${val}`
 }
 
+function cleanOptionalCount(value) {
+  if (value === null || value === undefined || value === '') return null
+  const num = Number(value)
+  if (!Number.isFinite(num) || num < 0) return null
+  return Math.trunc(num)
+}
+
+function cleanOptionalIso(value) {
+  if (value === null || value === undefined || value === '') return null
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
 /**
  * Atomic JSON account matrix store under `$DSH_HOME/omnimux/social/accounts.json`.
  * Enforces strict UI-Only owner lock on `agent_usable` / `agentUsable`.
@@ -119,6 +131,9 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
       notes: typeof input.notes === 'string' ? input.notes : '',
       lastProbedAt: input.lastProbedAt || null,
       lastUsedAt: input.lastUsedAt || null,
+      followerCount: cleanOptionalCount(input.followerCount),
+      worksCount: cleanOptionalCount(input.worksCount),
+      lastAnalyticsSyncAt: cleanOptionalIso(input.lastAnalyticsSyncAt),
       createdAt: ts,
       updatedAt: ts,
     }
@@ -150,6 +165,9 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
     if (patch.notes !== undefined) next.notes = String(patch.notes || '')
     if (patch.lastProbedAt !== undefined) next.lastProbedAt = patch.lastProbedAt
     if (patch.lastUsedAt !== undefined) next.lastUsedAt = patch.lastUsedAt
+    if (patch.followerCount !== undefined) next.followerCount = cleanOptionalCount(patch.followerCount)
+    if (patch.worksCount !== undefined) next.worksCount = cleanOptionalCount(patch.worksCount)
+    if (patch.lastAnalyticsSyncAt !== undefined) next.lastAnalyticsSyncAt = cleanOptionalIso(patch.lastAnalyticsSyncAt)
     if (patch.loginState !== undefined) {
       if (!LOGIN_SET.has(patch.loginState)) {
         throw new SocialError('invalid-input', `Invalid loginState "${patch.loginState}"`)

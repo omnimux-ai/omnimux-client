@@ -28,12 +28,25 @@ export function isRetryableTask(task) {
  *   recordsStore: object,
  *   riskController: object,
  *   adapters?: ReturnType<typeof createAdapterRegistry>,
+ *   onPublishedAccount?: (info: { accountId: string, platform: string, recordId: string, taskId: string }) => unknown,
  *   logger?: object,
  * }} deps
  */
 export function createPublishOrchestrator(deps) {
-  const { accountsStore, driver, mediaStore, recordsStore, riskController, logger } = deps
+  const { accountsStore, driver, mediaStore, recordsStore, riskController, onPublishedAccount, logger } = deps
   const adapters = deps.adapters || createAdapterRegistry()
+
+  function notifyPublishedAccount({ status, account, recordId, taskId }) {
+    if (status !== 'published' || typeof onPublishedAccount !== 'function' || !account?.id) return
+    Promise.resolve()
+      .then(() => onPublishedAccount({ accountId: account.id, platform: account.platform, recordId, taskId }))
+      .catch((err) => {
+        logger?.warn?.('omnimux-social: post-publish analytics callback warning', {
+          accountId: account.id,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      })
+  }
 
   async function loadRuntimeContext() {
     const accounts = await accountsStore.list()
@@ -401,6 +414,7 @@ export function createPublishOrchestrator(deps) {
           })
         }
       }
+      notifyPublishedAccount({ status: finalStatus, account, recordId, taskId: task.id })
     }
     return latestRecord
   }
@@ -557,6 +571,7 @@ export function createPublishOrchestrator(deps) {
           })
         }
       }
+      notifyPublishedAccount({ status: lastStatus, account: { id: task.accountId, platform: baseRecord.platform }, recordId: baseRecord.id, taskId: task.id })
     }
     return latestRecord
   }

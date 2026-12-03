@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { JSDOM } from 'jsdom'
+import { createHttpHandler } from '../http-routes.js'
+import { apply } from '../index.js'
+import { buildAnalyticsCsv, sanitizeCsvCell } from './analytics/csv.js'
+import { formatCompactNumber, formatPercent, formatRelativeSync, formatSignedNumber } from './analytics/format.js'
+import { sortRows } from './analytics/sort.js'
+import { zh } from './locales.js'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const tempDirs = []
+async function makeDir() {
+  const d = await mkdtemp(join(tmpdir(), 'social-analytics-ui-'))
+  tempDirs.push(d)
+  return d
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    await rm(tempDirs.pop(), { recursive: true, force: true })
+  }
+})
+
+const PRIMITIVES_STUB_SOURCE = `
+import React from 'react'
+const h = React.createElement
+export const Tooltip = ({ children }) => children
+export const Input = (props) => h('input', props)
+export const Modal = ({ open, title, description, children, footer }) => (
+  open ? h('div', { role: 'dialog', 'aria-label': title || '' }, title, description, children, footer) : null
+)
+export const Menu = ({ open, items = [], onSelect, anchor, children }) => h(
+  'div',
+  null,
+  anchor,
+  children,
+  open ? h('div', { role: 'menu' }, items.map((item) => h('button', {
+    key: item.id,
+    type: 'button',
+    role: 'menuitem',
+    onClick: () => onSelect?.(item.id),
+  }, item.label))) : null,
+)
+`
+
+const STAGE_BUNDLE = (await build({
+  absWorkingDir: here,
+  stdin: {
+    contents: `
+      import React from 'react'
+      import * as ReactDOMClient from 'react-dom/client'
+      import { SocialStage } from './SocialStage.jsx'
+      import { zh, en } from './locales.js'
+      window.__OMX_SOCIAL_TEST = { React, ReactDOMClient, SocialStage, zh, en }
+    `,
+    resolveDir: here,
+    loader: 'jsx',
+  },
+  bundle: true,
+  write: false,
+  format: 'iife',
+  platform: 'browser',
+  jsx: 'automatic',
+  loader: { '.css': 'empty' },
+  plugins: [
+    {
+      name: 'primitives-stub',
+      setup(pluginBuild) {
+        pluginBuild.onResolve({ filter: /^@deepseek-ai\/dsh-client-ui-primitives$/ }, () => ({
+          path: 'primitives-stub',
+          namespace: 'primitives-stub',
+        }))
+        pluginBuild.onLoad({ filter: /.*/, namespace: 'primitives-stub' }, () => ({
+          contents: PRIMITIVES_STUB_SOURCE,
+          loader: 'jsx',
+          resolveDir: here,
+        }))
+      },
+    },
+  ],
+  logLevel: 'warning',
+})).outputFiles[0].text
+
+describe('Analytics UI helpers: formatters, null-sink sorting, and CSV injection defense', () => {
+  it('formats metrics honestly and neutralizes CSV formula injection', () => {
+    assert.equal(formatCompactNumber(null), '—')
+    assert.equal(formatCompactNumber(0), '0')
+    assert.equal(formatCompactNumber(15_400), '15.4K')
+    assert.equal(formatPercent(0.0525), '5.25%')
+    assert.equal(formatPercent(null), '—')
+    assert.equal(formatSignedNumber(120), '+120')
+    assert.equal(formatSignedNumber(null), '—')
+
+    const translate = (k) => zh[k] || k
+    assert.equal(formatRelativeSync(null, translate), zh.anaNeverSynced)
+    assert.equal(formatRelativeSync(new Date(1000).toISOString(), translate, 5000), zh.anaLastSyncedJustNow)
+    assert.equal(formatRelativeSync(1_796_286_702_353, translate, 1_796_286_705_000), zh.anaLastSyncedJustNow)
+
+    const sortedAsc = sortRows([{ n: null, id: 1 }, { n: 20, id: 2 }, { n: 5, id: 3 }], { key: 'n', dir: 'asc' })
+    assert.deepEqual(sortedAsc.map((r) => r.id), [3, 2, 1])
+
+    assert.equal(sanitizeCsvCell('=CMD("calc")'), `"'=CMD(""calc"")"`)
+    assert.equal(sanitizeCsvCell('+SUM(A1:A2)'), `'+SUM(A1:A2)`)
+    assert.equal(sanitizeCsvCell('@AVERAGE(1,2)'), `"'@AVERAGE(1,2)"`)
+
+    const csv = buildAnalyticsCsv({
+      platformBreakdown: [{ platform: 'tiktok', label: 'TikTok', accountsCount: 1, followersCount: 1000, postsCount: 2, views: 5000, likes: 300, comments: 20, shares: 10, collects: 5, er: 0.067 }],
+      topPosts: [{ itemId: 'p1', title: '=EVIL()', platform: 'tiktok', platformLabel: 'TikTok', handle: '@u1', views: 5000, likes: 300, comments: 20, shares: 10, collects: 5, er: 0.067, publishedAtMs: Date.UTC(2026, 11, 1) }],
+    })
+    assert.equal(csv.startsWith('\uFEFF'), true)
+    assert.ok(csv.includes("'=EVIL()"))
+  })
+})
+
+describe('Analytics HTTP routes, social_analytics tool & 5-tab <SocialStage /> integration', () => {
+  it('exposes /analytics/* HTTP routes and social_analytics tool backed by same dispatcher', async () => {
+    const dir = await makeDir()
+    const registeredTools = new Map()
+    const handle = apply(
+      {
+        tools: {
+          register: (tool) => registeredTools.set(tool.name, tool),
+          list: () => [...registeredTools.values()],
+        },
+        provide: () => {},
+        logger: { warn: () => {}, info: () => {} },
+        effect: () => {},
+      },
+      {
+        releaseChannel: 'development',
+        home: dir,
+        dshHome: join(dir, 'dsh'),
+      },
+    )
+
+    const handler = createHttpHandler(handle.dispatcher)
+    const dashHttp = await handler.dispatch({ method: 'GET', url: '/omnimux/social/analytics/dashboard?timeRange=30d' })
+    assert.equal(dashHttp.status, 200)
+    assert.equal(dashHttp.body.ok, true)
+    assert.equal(dashHttp.body.dashboard.emptyState.code, 'no_accounts')
+
+    const analyticsTool = registeredTools.get('social_analytics')
+    assert.ok(analyticsTool)
+    const toolDash = await analyticsTool.execute({ action: 'dashboard', timeRange: '30d' })
+    assert.equal(toolDash.ok, true)
+    assert.equal(toolDash.dashboard.emptyState.code, 'no_accounts')
+
+    const worksRes = await handler.dispatch({ method: 'GET', url: '/omnimux/social/analytics/works' })
+    assert.equal(worksRes.status, 200)
+    assert.deepEqual(worksRes.body.works, [])
+
+    const snapsRes = await handler.dispatch({ method: 'GET', url: '/omnimux/social/analytics/snapshots' })
+    assert.equal(snapsRes.status, 200)
+    assert.deepEqual(snapsRes.body.snapshots, [])
+  })
+
+  it('renders 5 workspaces with Data Analytics tab, unwraps { ok, dashboard }, and emits zero middot (·)', async () => {
+    const sampleDashboard = {
+      meta: { timeRange: '30d', platform: 'all', accountId: 'all', boundAccountCount: 1, supportedPlatforms: ['tiktok'], filterAccounts: [] },
+      syncStatus: { lastSyncedAt: new Date().toISOString(), source: 'local_browser', accountsSynced: 1, lastError: null, accountStates: {} },
+      emptyState: null,
+      kpi: {
+        engagementRate: { value: 0.085 },
+        totalViews: { value: 12400 },
+        totalLikes: { value: 980 },
+        totalFollowers: { value: 3200 },
+        followerDiff: { value: null, snapshotDays: 1 },
+        postsCount: { value: 4 },
+        bestPost: { postId: 'w1', platform: 'tiktok', title: 'Local Capture Demo', views: 8900, likes: 710, er: 0.088 },
+      },
+      basicCharts: {
+        postsPerPlatform: [{ platform: 'tiktok', label: 'TikTok', value: 4 }],
+        likesPerPlatform: [{ platform: 'tiktok', label: 'TikTok', value: 980 }],
+        postsOverTime: { grain: 'day', buckets: [{ key: '2026-12-01', label: '12-01', posts: 4, views: 12400, likes: 980, comments: 40, shares: 14, collects: 20, er: 0.085 }] },
+      },
+      engagementOverTime: {
+        grain: 'day',
+        totals: { views: 12400, likes: 980, comments: 40, shares: 14, collects: 20, er: 0.085 },
+        buckets: [{ key: '2026-12-01', label: '12-01', posts: 4, views: 12400, likes: 980, comments: 40, shares: 14, collects: 20, er: 0.085 }],
+      },
+      heatmap: {
+        cells: Array.from({ length: 168 }, (_, i) => ({ day: Math.floor(i / 24), hour: i % 24, count: i === 14 ? 2 : 0, engagement: i === 14 ? 100 : 0, score: i === 14 ? 50 : 0, level: i === 14 ? 4 : 0 })),
+        topSlots: [{ day: 0, hour: 14, count: 2, score: 50 }],
+        maxScore: 50,
+      },
+      followerEvolution: {
+        daysCount: 1,
+        hasTrend: false,
+        dates: ['2026-12-01'],
+        series: [{ platform: 'tiktok', label: 'TikTok', values: [3200] }],
+      },
+      platformBreakdown: [
+        { platform: 'tiktok', label: 'TikTok', accountsCount: 1, followersCount: 3200, postsCount: 4, views: 12400, likes: 980, comments: 40, shares: 14, collects: 20, er: 0.085 },
+      ],
+      topPosts: [
+        { id: 'acc_1::w1', itemId: 'w1', accountId: 'acc_1', handle: '@demo', platform: 'tiktok', platformLabel: 'TikTok', title: 'Local Capture Demo', views: 8900, likes: 710, comments: 30, shares: 10, collects: 12, er: 0.0856, publishedAtMs: Date.UTC(2026, 11, 1, 14, 0) },
+      ],
+      strategy: {
+        cadence: [{ bracket: '1-2/wk', avgEr: 0.085, sampleWeeks: 1 }],
+        decay: [{ bucket: '1-3d', postsCount: 4, views: 12400, engagement: 1054 }],
+      },
+    }
+
+    const dom = new JSDOM('<!doctype html><html><body><div id="mount"></div></body></html>', {
+      url: 'http://127.0.0.1/',
+      runScripts: 'dangerously',
+    })
+    try {
+      dom.window.requestAnimationFrame = (fn) => setTimeout(() => fn(Date.now()), 0)
+      dom.window.cancelAnimationFrame = (id) => clearTimeout(id)
+      dom.window.IS_REACT_ACT_ENVIRONMENT = true
+      dom.window.fetch = async (url) => {
+        const target = String(url)
+        let payload = { ok: true }
+        if (target.includes('/overview')) {
+          payload = { driver: 'pibrowse', sidecar: { running: true }, platform: { prebuiltSupported: true }, agent: { installed: true }, core: { installed: true } }
+        } else if (target.includes('/accounts')) {
+          payload = { ok: true, accounts: [{ id: 'acc_1', platform: 'tiktok', handle: '@demo', status: 'active', loginState: 'logged_in' }], groups: [] }
+        } else if (target.includes('/publish/records')) {
+          payload = { ok: true, records: [] }
+        } else if (target.includes('/risk/overview')) {
+          payload = { ok: true, overview: { summary: {}, accounts: [], activeBreakers: [], activeLocks: [], auditLog: [] } }
+        } else if (target.includes('/analytics/dashboard')) {
+          payload = { ok: true, dashboard: sampleDashboard }
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify(payload) }
+      }
+
+      const scriptEl = dom.window.document.createElement('script')
+      scriptEl.textContent = STAGE_BUNDLE
+      dom.window.document.body.appendChild(scriptEl)
+
+      const { React, ReactDOMClient, SocialStage, zh: dictZh } = dom.window.__OMX_SOCIAL_TEST
+      const mount = dom.window.document.getElementById('mount')
+      const root = ReactDOMClient.createRoot(mount)
+
+      React.act(() => {
+        root.render(React.createElement(SocialStage, { t: (k) => dictZh[k] || k, visible: true }))
+      })
+      await new Promise((r) => setTimeout(r, 40))
+
+      const tabs = [...mount.querySelectorAll('[role="tab"]')]
+      assert.equal(tabs.length, 5)
+      const analyticsTabBtn = tabs.find((btn) => btn.textContent.includes(dictZh.tabAnalytics))
+      assert.ok(analyticsTabBtn, 'Analytics tab must be present in SocialStage')
+
+      React.act(() => {
+        analyticsTabBtn.click()
+      })
+      await new Promise((r) => setTimeout(r, 40))
+
+      const text = mount.textContent || ''
+      assert.equal(text.includes('Local Capture Demo'), true, 'Top post row must render from unwrapped dashboard')
+      assert.equal(text.includes(dictZh.anaDay1Tag), true, 'Day-1 baseline badge must render when snapshotDays < 2')
+      assert.equal(text.includes('·'), false, 'UI must contain zero middot (·) separators')
+
+      React.act(() => { root.unmount() })
+    } finally {
+      dom.window.close()
+    }
+  })
+})

@@ -361,6 +361,20 @@ export function createHttpHandler(dispatcher, logger) {
         )
       }
 
+      // Local Browser Analytics
+      if (method === 'GET' && pathname === '/analytics/dashboard') {
+        return { status: 200, body: await dispatcher.getAnalyticsDashboard(query) }
+      }
+      if (method === 'POST' && pathname === '/analytics/sync') {
+        return { status: 200, body: await dispatcher.syncAnalytics(body, { caller: 'ui' }) }
+      }
+      if (method === 'GET' && pathname === '/analytics/works') {
+        return { status: 200, body: await dispatcher.listAnalyticsWorks(query) }
+      }
+      if (method === 'GET' && pathname === '/analytics/snapshots') {
+        return { status: 200, body: await dispatcher.listAnalyticsSnapshots(query) }
+      }
+
       return { status: 404, body: { ok: false, error: 'not-found', message: `Unknown route: ${method} ${pathname}` } }
     } catch (err) {
       const status = httpStatusForError(err)
