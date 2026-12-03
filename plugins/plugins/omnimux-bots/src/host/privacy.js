@@ -1302,6 +1302,10 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
   let sawWrapper = false
   let usedSubprocessWrapper = false
   let usedCommandWrapper = false
+  let usedBuiltinWrapper = false
+  let usedTimeKeyword = false
+  let usedNegationPrefix = false
+  let canUseShellTimeKeyword = true
   let lastWrapperName = null
   let commandQueryFlag = false
   let sawRequiredOperandPrefix = false
@@ -1323,6 +1327,10 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
       if (strictShell && (low === 'function' || low === 'coproc' || low === 'select')) {
         wrapperViolation = `Shell construct "${low}" is blocked near protected scope.`
         break
+      }
+      if (low === '!') {
+        usedNegationPrefix = true
+        canUseShellTimeKeyword = false
       }
       if (low === 'function') {
         i += 1
@@ -1347,6 +1355,7 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
     }
 
     if (SHELL_ASSIGN_RE.test(val)) {
+      canUseShellTimeKeyword = false
       const cands = [val, ...(tok.braceBranches ?? [])].filter(Boolean)
       for (const cand of cands) {
         const am = SHELL_ASSIGN_RE.exec(cand)
@@ -1364,16 +1373,34 @@ function skipCommandPrefixes(tokens, dialect = 'posix', { strictShell = false } 
         wrapperViolation = `Dynamic wrapper "${val}" is blocked near protected scope.`
         break
       }
+      if (usedBuiltinWrapper && (baseLow === 'time' || (SUBPROCESS_WRAPPER_PREFIXES.has(baseLow) && baseLow !== 'exec'))) {
+        usedSubprocessWrapper = true
+        if (strictShell) {
+          wrapperViolation = `"${baseLow}" is not a shell builtin and cannot be invoked via "builtin" near protected scope.`
+        }
+        break
+      }
       sawWrapper = true
       lastWrapperName = baseLow
       const isShellTimeKeyword = baseLow === 'time'
+        && canUseShellTimeKeyword
         && !usedCommandWrapper
+        && !usedBuiltinWrapper
+        && !usedTimeKeyword
+        && !usedNegationPrefix
         && !val.includes('/')
         && !val.includes('\\')
         && !tok.hasQuotesOrEscapes
         && tok.rawPreserved === tok.dequoted
+      canUseShellTimeKeyword = false
       if (baseLow === 'command') {
         usedCommandWrapper = true
+      }
+      if (baseLow === 'builtin') {
+        usedBuiltinWrapper = true
+      }
+      if (isShellTimeKeyword) {
+        usedTimeKeyword = true
       }
       if (SUBPROCESS_WRAPPER_PREFIXES.has(baseLow) || (baseLow === 'time' && !isShellTimeKeyword)) {
         usedSubprocessWrapper = true
@@ -1511,6 +1538,33 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
   if (!Array.isArray(tokens) || tokens.length === 0) return null
   if (seg.definesFunction) {
     return `Shell function definition "${seg.definesFunction}" is blocked near protected scope.`
+  }
+  if (dialect === 'posix') {
+    for (const tok of [...tokens, ...(seg.redirects ?? [])]) {
+      if (!tok.hasUnquotedTildePrefix && !tok.hasUnquotedBraceTilde && !tok.hasUnquotedAssignTilde) continue
+      const cands = [tok.dequoted, ...(tok.braceBranches ?? [])].filter(Boolean)
+      for (const cand of cands) {
+        const tildeCands = []
+        if (tok.hasUnquotedTildePrefix || (tok.hasUnquotedBraceTilde && cand.startsWith('~'))) {
+          tildeCands.push(cand)
+        }
+        if (tok.hasUnquotedAssignTilde) {
+          const eqIdx = cand.indexOf('=')
+          if (eqIdx > 0) {
+            for (const part of cand.slice(eqIdx + 1).split(':')) {
+              if (part.startsWith('~')) tildeCands.push(part)
+            }
+          }
+        }
+        for (const tc of tildeCands) {
+          const tm = /^~([^\\/]*)/.exec(tc)
+          const prefix = tm ? tm[1] : ''
+          if (prefix !== '' && prefix !== '+' && prefix !== '-') {
+            return `Tilde expansion "~${prefix}" is blocked near protected scope.`
+          }
+        }
+      }
+    }
   }
   const {
     cmdIndex,
@@ -1871,6 +1925,7 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
           if (cands.some(c => (
             c === '-L' || c === '-H' || c === '-follow'
             || /^-[EHLPXdsxf]*[LH][EHLPXdsxf]*$/.test(c)
+            || /^-[EHLPXdsx]*[LH](?:$|[EHLPXdsx]|f)/.test(c)
             || (inPrePathOptions && /^-[A-Za-z0-9]*[LH]/.test(c))
           ))) {
             return `Symlink-following flag "${a}" in "find" is blocked near protected scope.`
@@ -1884,9 +1939,15 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
           if (skipNextOptionArg) {
             skipNextOptionArg = false
           } else if (inPrePathOptions) {
-            if (a === '-f' || a === '-D') {
+            if (a === '-D' || /^-[EHLPXdsx]*f$/.test(a)) {
               skipNextOptionArg = true
-            } else if (a === '--' || !a.startsWith('-') || /^-[a-z]{2,}$/.test(a)) {
+            } else if (
+              /^-[EHLPXdsx]+$/.test(a)
+              || /^-[EHLPXdsx]*f.+$/.test(a)
+              || /^-O\d*$/.test(a)
+            ) {
+              // Valid BSD/GNU pre-path option; keep inPrePathOptions = true
+            } else {
               inPrePathOptions = false
             }
           }
@@ -2007,6 +2068,40 @@ function checkStrictCommandGate(seg, dialect = 'posix') {
   return checkCommandAt(tokens[cmdIndex], tokens.slice(cmdIndex + 1), { isNested: sawWrapper })
 }
 
+export function expandShellTilde(raw, {
+  allowTilde = true,
+  home = homedir(),
+  curDirs = [],
+  prevDirs = [],
+  dirStack = [],
+} = {}) {
+  if (typeof raw !== 'string' || raw === '' || !allowTilde || !raw.startsWith('~')) {
+    return [raw]
+  }
+  if (raw === '~') return [home]
+  if (/^~[\\/]/.test(raw)) return [join(home, raw.slice(2))]
+
+  const m = /^~([+-])(?:(\d+))?(?:[\\/](.*))?$/.exec(raw)
+  if (!m) return [raw]
+  const [, sign, idxStr, rest = ''] = m
+  let bases = []
+  if (idxStr === undefined) {
+    bases = sign === '+' ? curDirs : prevDirs
+  } else {
+    const idx = Number.parseInt(idxStr, 10)
+    const stackTopDown = [curDirs, ...dirStack.slice().reverse()]
+    if (sign === '+') {
+      bases = stackTopDown[idx] ?? []
+    } else {
+      const fromBottom = stackTopDown.length - 1 - idx
+      bases = fromBottom >= 0 ? (stackTopDown[fromBottom] ?? []) : []
+    }
+  }
+  const cleanBases = bases.filter(b => typeof b === 'string' && b !== '')
+  if (cleanBases.length === 0) return [raw]
+  return [...new Set(cleanBases.map(b => (rest ? join(b, rest) : b)))]
+}
+
 export function parseShellSegments(text, {
   dialect = 'posix',
   env = {},
@@ -2060,6 +2155,14 @@ export function parseShellSegments(text, {
   let hasUnquotedDollar = false
   let hasUnquotedGlob = false
   let hasUnquotedExtglob = false
+  let hasUnquotedTildePrefix = false
+  let inTildePrefix = false
+  let hasUnquotedBraceTilde = false
+  let inBraceTildePrefix = false
+  let inBraceItemStart = false
+  let hasUnquotedAssignTilde = false
+  let inAssignTildePrefix = false
+  let sawAssignEq = false
   let wordHasQuotesOrEscapes = false
   let segHasStdinRedirect = false
   let nextPrecededByPipe = false
@@ -2090,6 +2193,14 @@ export function parseShellSegments(text, {
     hasUnquotedDollar = false
     hasUnquotedGlob = false
     hasUnquotedExtglob = false
+    hasUnquotedTildePrefix = false
+    inTildePrefix = false
+    hasUnquotedBraceTilde = false
+    inBraceTildePrefix = false
+    inBraceItemStart = false
+    hasUnquotedAssignTilde = false
+    inAssignTildePrefix = false
+    sawAssignEq = false
     wordHasQuotesOrEscapes = false
     braceKinds = []
     inWord = false
@@ -2106,6 +2217,9 @@ export function parseShellSegments(text, {
       hasUnquotedDollar,
       hasUnquotedGlob,
       hasUnquotedExtglob,
+      hasUnquotedTildePrefix,
+      hasUnquotedBraceTilde,
+      hasUnquotedAssignTilde,
       hasQuotesOrEscapes: Boolean(wordHasQuotesOrEscapes),
     }
     if (pendingRedirect) {
@@ -2260,6 +2374,30 @@ export function parseShellSegments(text, {
       }
       continue
     }
+    if (inTildePrefix) {
+      if ((dialect === 'posix' && ch === '/') || (dialect === 'pwsh' && (ch === '/' || ch === '\\'))) {
+        inTildePrefix = false
+      } else if (ch === '"' || ch === "'" || ch === '\\' || (dialect === 'pwsh' && ch === '`') || ch === '$') {
+        hasUnquotedTildePrefix = false
+        inTildePrefix = false
+      }
+    }
+    if (inBraceTildePrefix) {
+      if ((dialect === 'posix' && ch === '/') || (dialect === 'pwsh' && (ch === '/' || ch === '\\')) || ch === ',' || ch === '}') {
+        inBraceTildePrefix = false
+      } else if (ch === '"' || ch === "'" || ch === '\\' || (dialect === 'pwsh' && ch === '`') || ch === '$') {
+        hasUnquotedBraceTilde = false
+        inBraceTildePrefix = false
+      }
+    }
+    if (inAssignTildePrefix) {
+      if ((dialect === 'posix' && ch === '/') || (dialect === 'pwsh' && (ch === '/' || ch === '\\')) || ch === ':') {
+        inAssignTildePrefix = false
+      } else if (ch === '"' || ch === "'" || ch === '\\' || (dialect === 'pwsh' && ch === '`') || ch === '$') {
+        hasUnquotedAssignTilde = false
+        inAssignTildePrefix = false
+      }
+    }
     if (dialect === 'pwsh' && quote === null && ch === '<' && preExpanded[i + 1] === '#') {
       flagUnresolvable('PowerShell block comment <# ... #> is blocked near protected scope.')
       const endIdx = preExpanded.indexOf('#>', i + 2)
@@ -2269,6 +2407,7 @@ export function parseShellSegments(text, {
     }
     if (dialect === 'posix' && ch === '$' && preExpanded[i + 1] === "'") {
       inWord = true
+      inBraceItemStart = false
       wordHasQuotesOrEscapes = true
       const decoded = decodeAnsiCSequence(preExpanded, i + 2)
       if (decoded.unterminated) {
@@ -2282,6 +2421,7 @@ export function parseShellSegments(text, {
     if (dialect === 'posix' && ch === '$' && preExpanded[i + 1] === '"') {
       quote = '"'
       inWord = true
+      inBraceItemStart = false
       wordHasQuotesOrEscapes = true
       i += 1
       continue
@@ -2289,12 +2429,14 @@ export function parseShellSegments(text, {
     if (ch === '"' || ch === "'") {
       quote = ch
       inWord = true
+      inBraceItemStart = false
       wordHasQuotesOrEscapes = true
       continue
     }
     if (dialect === 'posix' && ch === '\\' && i + 1 < preExpanded.length) {
       const next = preExpanded[i + 1]
       inWord = true
+      inBraceItemStart = false
       wordHasQuotesOrEscapes = true
       if (next !== '\n') {
         bufDequoted += next
@@ -2306,6 +2448,7 @@ export function parseShellSegments(text, {
     if (dialect === 'pwsh' && ch === '`' && i + 1 < preExpanded.length) {
       const next = preExpanded[i + 1]
       inWord = true
+      inBraceItemStart = false
       wordHasQuotesOrEscapes = true
       bufDequoted += next
       bufRaw += ch + next
@@ -2441,7 +2584,28 @@ export function parseShellSegments(text, {
       pushWord()
       continue
     }
+    const wasInWord = inWord
     inWord = true
+    if (!wasInWord && ch === '~') {
+      hasUnquotedTildePrefix = true
+      inTildePrefix = true
+    } else if (inBraceItemStart && ch === '~') {
+      hasUnquotedBraceTilde = true
+      inBraceTildePrefix = true
+      inBraceItemStart = false
+    } else if (ch !== '{' && ch !== ',') {
+      inBraceItemStart = false
+    }
+    if (dialect === 'posix' && wasInWord && !sawAssignEq && ch === '=' && !wordHasQuotesOrEscapes && SHELL_VAR_NAME_RE.test(bufDequoted)) {
+      sawAssignEq = true
+      if (preExpanded[i + 1] === '~') {
+        hasUnquotedAssignTilde = true
+        inAssignTildePrefix = true
+      }
+    } else if (dialect === 'posix' && sawAssignEq && ch === ':' && preExpanded[i + 1] === '~') {
+      hasUnquotedAssignTilde = true
+      inAssignTildePrefix = true
+    }
     if (ch === '$') {
       wordHasQuotesOrEscapes = true
       hasUnquotedDollar = true
@@ -2459,13 +2623,16 @@ export function parseShellSegments(text, {
       if (ch === '{') {
         braceKinds.push('brace')
         unquotedBraces.add(bufDequoted.length)
+        inBraceItemStart = true
       } else if (ch === ',' && braceKinds.at(-1) === 'brace') {
         unquotedBraces.add(bufDequoted.length)
+        inBraceItemStart = true
       } else if (ch === '}' && braceKinds.length > 0) {
         const kind = braceKinds.pop()
         if (kind === 'brace') {
           unquotedBraces.add(bufDequoted.length)
         }
+        inBraceItemStart = false
       }
     }
     bufDequoted += ch
@@ -2593,6 +2760,9 @@ export function parseShellSegments(text, {
       hasUnquotedDollar: tok.hasUnquotedDollar,
       hasUnquotedGlob: tok.hasUnquotedGlob,
       hasUnquotedExtglob: tok.hasUnquotedExtglob,
+      hasUnquotedTildePrefix: Boolean(tok.hasUnquotedTildePrefix),
+      hasUnquotedBraceTilde: Boolean(tok.hasUnquotedBraceTilde),
+      hasUnquotedAssignTilde: Boolean(tok.hasUnquotedAssignTilde),
       hasQuotesOrEscapes: Boolean(tok.hasQuotesOrEscapes),
     }
   }
@@ -2915,7 +3085,7 @@ export function extractCdActionFromSegment(segOrTokens, dialect = 'posix') {
 
   const isSwap = kind === 'pushd' && !targetTok && !isStackOp && !hasExtraArgs
   if (kind === 'cd' && !targetTok) {
-    targetTok = { dequoted: '~', rawPreserved: '~' }
+    targetTok = { dequoted: '~', rawPreserved: '~', hasUnquotedTildePrefix: true }
   }
   const branches = targetTok
     ? [...new Set([
@@ -3538,6 +3708,7 @@ export function createPrivacyService(ctx, {
     let curBases = dedupeBases([...(Array.isArray(extraBases) ? extraBases : []), base])
     let prevBases = [...curBases]
     let pwdTracked = curBases.length > 1
+    let hasCustomDynVars = initialVars instanceof Map && initialVars.size > 0
     let dirStack = []
     let dynVars = new Map()
     if (initialVars instanceof Map) {
@@ -3563,6 +3734,7 @@ export function createPrivacyService(ctx, {
         dynVars.set(name, set)
       }
       if (set.size < 16) set.add(String(val).slice(0, 4096))
+      hasCustomDynVars = true
     }
     const syncDynPwd = () => {
       if (curBases.length > 0) dynVars.set('PWD', new Set(curBases.slice(0, 16)))
@@ -3616,7 +3788,7 @@ export function createPrivacyService(ctx, {
       }
 
       const expandDynamicToken = (tok) => {
-        if (!pwdTracked || !tok?.rawDequoted || !(tok.expandableDollars?.size > 0)) return []
+        if ((!pwdTracked && !hasCustomDynVars) || !tok?.rawDequoted || !(tok.expandableDollars?.size > 0)) return []
         const forms = new Set()
         const branches = tok.braceBranches?.length > 0 ? tok.braceBranches : [tok.rawDequoted]
         for (const b of [tok.rawDequoted, ...branches]) {
@@ -3627,13 +3799,34 @@ export function createPrivacyService(ctx, {
         return [...forms]
       }
 
-      if (pwdTracked) {
-        for (const tok of seg.tokens) {
-          const am = SHELL_ASSIGN_RE.exec(tok.rawDequoted ?? tok.dequoted ?? '')
-          if (am && am[2].includes('$')) {
-            const rhsRes = expandParamString(am[2], { vars: dynVars, addVar: addDynVar, dialect, updateVars: false })
-            for (const rv of rhsRes.variants) addDynVar(am[1], rv)
+      for (const tok of seg.tokens) {
+        const am = SHELL_ASSIGN_RE.exec(tok.rawDequoted ?? tok.dequoted ?? '')
+        if (!am) continue
+        if (tok.hasUnquotedAssignTilde && am[2].includes('~')) {
+          const rhsParts = am[2].split(':')
+          const expandedParts = rhsParts.map(part => (part.startsWith('~')
+            ? expandShellTilde(part, {
+              allowTilde: true,
+              home: homeVal,
+              curDirs: curBases,
+              prevDirs: prevBases,
+              dirStack,
+            })[0] ?? part
+            : part))
+          addDynVar(am[1], expandedParts.join(':'))
+          for (const exp of expandShellTilde(am[2], {
+            allowTilde: true,
+            home: homeVal,
+            curDirs: curBases,
+            prevDirs: prevBases,
+            dirStack,
+          })) {
+            addDynVar(am[1], exp)
           }
+        }
+        if (pwdTracked && am[2].includes('$')) {
+          const rhsRes = expandParamString(am[2], { vars: dynVars, addVar: addDynVar, dialect, updateVars: false })
+          for (const rv of rhsRes.variants) addDynVar(am[1], rv)
         }
       }
 
@@ -3649,24 +3842,38 @@ export function createPrivacyService(ctx, {
             ? (dirStack.at(-1) ?? [])
             : [...cdBranches, cdAction.targetTok?.dequoted, cdAction.targetTok?.rawPreserved].filter(Boolean))
         for (const rawT of [...new Set(rawTargets)]) {
-          const targetVal = rawT === '~' ? homeVal : rawT
-          for (const variant of normalizeSlashAndDrive(targetVal)) {
-            for (const checkBase of checkBases) {
-              const { symSet, symNames, baseHasProtectedChild } = await getBaseInfo(checkBase)
-              const hit = await matchProtectedCandidate(variant, checkBase, symSet, baseHasProtectedChild, true)
-              if (hit) return hit
-              if (variant.includes('{') && variant.includes('}')) {
-                const rx = unexpandedBracesToRegex(variant)
-                if (rx) {
-                  for (const symName of symNames) {
-                    if (rx.test(symName)) {
-                      const symHit = await ownerOfPath(checkBase ? join(checkBase, symName) : symName, {
-                        self,
-                        search: true,
-                        base: checkBase,
-                        memo,
-                      })
-                      if (symHit) return symHit
+          const allowCdTilde = !cdAction.isDash && cdAction.kind !== 'popd' && Boolean(
+            cdAction.targetTok?.hasUnquotedTildePrefix
+            || (cdAction.targetTok?.hasUnquotedBraceTilde && rawT.startsWith('~')),
+          )
+          const expandedCdTargets = allowCdTilde
+            ? expandShellTilde(rawT, {
+              allowTilde: true,
+              home: homeVal,
+              curDirs: curBases,
+              prevDirs: prevBases,
+              dirStack,
+            })
+            : [(!cdAction.isDash && cdAction.kind !== 'popd' && rawT.startsWith('~')) ? `./${rawT}` : rawT]
+          for (const targetVal of expandedCdTargets) {
+            for (const variant of normalizeSlashAndDrive(targetVal)) {
+              for (const checkBase of checkBases) {
+                const { symSet, symNames, baseHasProtectedChild } = await getBaseInfo(checkBase)
+                const hit = await matchProtectedCandidate(variant, checkBase, symSet, baseHasProtectedChild, true)
+                if (hit) return hit
+                if (variant.includes('{') && variant.includes('}')) {
+                  const rx = unexpandedBracesToRegex(variant)
+                  if (rx) {
+                    for (const symName of symNames) {
+                      if (rx.test(symName)) {
+                        const symHit = await ownerOfPath(checkBase ? join(checkBase, symName) : symName, {
+                          self,
+                          search: true,
+                          base: checkBase,
+                          memo,
+                        })
+                        if (symHit) return symHit
+                      }
                     }
                   }
                 }
@@ -3727,30 +3934,42 @@ export function createPrivacyService(ctx, {
               : []
             for (const branch of [...new Set(cdBranches)]) {
               if (!branch) continue
-              const targetVal = branch === '~' ? homeVal : branch
-              const expandedTarget = expandHome(targetVal)
-              const isBareRel = dialect === 'posix'
-                && !isAbsolute(expandedTarget)
-                && !expandedTarget.startsWith('./')
-                && !expandedTarget.startsWith('../')
-                && expandedTarget !== '.'
-                && expandedTarget !== '..'
-                && !targetVal.startsWith('~')
-              for (const curB of activeCur) {
-                const candidateDirs = []
-                if (isBareRel && cdPathEntries.length > 0) {
-                  for (const cp of cdPathEntries) {
-                    const cpBase = cp === '' ? curB : (curB ? resolve(curB, expandHome(cp)) : resolve(expandHome(cp)))
-                    candidateDirs.push(cpBase ? resolve(cpBase, expandedTarget) : resolve(expandedTarget))
+              const allowBranchTilde = Boolean(
+                cdAction.targetTok?.hasUnquotedTildePrefix
+                || (cdAction.targetTok?.hasUnquotedBraceTilde && branch.startsWith('~')),
+              )
+              const expandedBranchTargets = expandShellTilde(branch, {
+                allowTilde: allowBranchTilde,
+                home: homeVal,
+                curDirs: curBases,
+                prevDirs: prevBases,
+                dirStack,
+              })
+              for (const expandedTarget of expandedBranchTargets) {
+                const isBareRel = dialect === 'posix'
+                  && !isAbsolute(expandedTarget)
+                  && !expandedTarget.startsWith('./')
+                  && !expandedTarget.startsWith('../')
+                  && expandedTarget !== '.'
+                  && expandedTarget !== '..'
+                  && (!allowBranchTilde || !branch.startsWith('~'))
+                for (const curB of activeCur) {
+                  const candidateDirs = []
+                  if (isBareRel && cdPathEntries.length > 0) {
+                    for (const cp of cdPathEntries) {
+                      const cpBase = cp === '' ? curB : (curB ? resolve(curB, expandHome(cp)) : resolve(expandHome(cp)))
+                      candidateDirs.push(cpBase ? resolve(cpBase, expandedTarget) : resolve(expandedTarget))
+                    }
                   }
-                }
-                candidateDirs.push(curB ? resolve(curB, expandedTarget) : resolve(expandedTarget))
-                for (const nextDir of candidateDirs) {
-                  if (!(await safeAccessibleDir(nextDir, warn))) continue
-                  const nextCanon = await realBeyond(nextDir)
-                  nextBases.push(nextCanon)
-                  if (foldPath(nextDir) !== foldPath(nextCanon)) {
-                    nextBases.push(nextDir)
+                  candidateDirs.push(curB ? resolve(curB, expandedTarget) : resolve(expandedTarget))
+                  for (const nextDir of candidateDirs) {
+                    if (!(await safeAccessibleDir(nextDir, warn))) continue
+                    const nextCanon = await realBeyond(nextDir)
+                    nextBases.push(nextCanon)
+                    if (foldPath(nextDir) !== foldPath(nextCanon)) {
+                      nextBases.push(nextDir)
+                    }
+                    if (nextBases.length >= MAX_CANDIDATE_BASES) break
                   }
                   if (nextBases.length >= MAX_CANDIDATE_BASES) break
                 }
@@ -3792,6 +4011,19 @@ export function createPrivacyService(ctx, {
       }
 
       const candSet = new Set()
+      const segCmdInfo = skipCommandPrefixes(seg.tokens, dialect, { strictShell: false })
+      const segCmdName = segCmdInfo.cmdIndex < seg.tokens.length
+        ? (seg.tokens[segCmdInfo.cmdIndex].dequoted.split(/[\\/]/).pop()?.toLowerCase() ?? '')
+        : ''
+      if (segCmdName === 'find') {
+        for (let k = segCmdInfo.cmdIndex + 1; k < seg.tokens.length; k += 1) {
+          const ft = seg.tokens[k]
+          for (const fc of [ft.dequoted, ...(ft.braceBranches ?? [])].filter(Boolean)) {
+            const fm = /^-[EHLPXdsx]*f(.+)$/.exec(fc)
+            if (fm && fm[1]) candSet.add(fm[1])
+          }
+        }
+      }
       for (const tok of [...seg.tokens, ...seg.redirects]) {
         const forms = [...new Set([
           ...(tok.braceBranches ?? []),
@@ -3809,15 +4041,50 @@ export function createPrivacyService(ctx, {
               }
             }
           }
-          candSet.add(form)
+          const allowFormTilde = Boolean(
+            tok.hasUnquotedTildePrefix
+            || (tok.hasUnquotedBraceTilde && form.startsWith('~'))
+            || (tok.expandableDollars?.size > 0 && form.startsWith('~')),
+          )
+          const addExpandedForm = (rawForm, allowTildeFlag) => {
+            if (!rawForm) return
+            if (allowTildeFlag && rawForm.startsWith('~')) {
+              for (const exp of expandShellTilde(rawForm, {
+                allowTilde: true,
+                home: homeVal,
+                curDirs: curBases,
+                prevDirs: prevBases,
+                dirStack,
+              })) {
+                candSet.add(exp)
+              }
+            } else if (!allowTildeFlag && rawForm.startsWith('~')) {
+              candSet.add(`./${rawForm}`)
+            } else {
+              candSet.add(rawForm)
+            }
+          }
+          addExpandedForm(form, allowFormTilde)
           const stripped = form.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
-          if (stripped) candSet.add(stripped)
+          if (stripped) addExpandedForm(stripped, allowFormTilde)
           const eq = stripped.indexOf('=')
           if (eq > 0 && eq < stripped.length - 1) {
-            candSet.add(stripped.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, ''))
+            const rhs = stripped.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, '')
+            if (rhs) {
+              for (const part of rhs.split(':')) {
+                if (part) addExpandedForm(part, Boolean(tok.hasUnquotedAssignTilde))
+              }
+              addExpandedForm(rhs, Boolean(tok.hasUnquotedAssignTilde))
+            }
           }
-          for (const sub of form.matchAll(/(?:~|\.{1,2}|[A-Za-z]:)?(?:[\\/][^\s'"`;|&><(),{}\[\]]+)+/g)) {
-            if (sub[0]) candSet.add(sub[0])
+          for (const sub of form.matchAll(/(?:~[+-]?\d*|\.{1,2}|[A-Za-z]:)?(?:[\\/][^\s'"`;|&><(),{}\[\]]+)+/g)) {
+            if (sub[0]) {
+              if (sub[0].startsWith('~') && sub.index === 0) {
+                addExpandedForm(sub[0], allowFormTilde)
+              } else if (!sub[0].startsWith('~')) {
+                candSet.add(sub[0])
+              }
+            }
           }
         }
       }

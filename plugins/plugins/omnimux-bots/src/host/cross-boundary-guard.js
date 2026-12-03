@@ -6,6 +6,7 @@ import { expandHome, realBeyond, within } from './folders.js'
 import {
   assertSafeShellInputText,
   expandBraceAlternationsWithMeta,
+  expandShellTilde,
   extractCdActionFromSegment,
   extractCommandSubstitutionScripts,
   extractSubshellScriptsFromSegment,
@@ -137,10 +138,18 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
           : [...cdAction.branches, cdAction.targetTok?.dequoted, cdAction.targetTok?.rawPreserved]
         for (const form of [...new Set(rawForms)]) {
           if (!form || form === '-') continue
-          const targetPath = form === '~' ? home : form
-          forcedCdTargets.add(targetPath)
-          for (const vRel of virtualRels) {
-            forcedCdTargets.add(applyVirtualBase(targetPath, vRel))
+          const allowCdTilde = !cdAction.isDash && cdAction.kind !== 'popd' && Boolean(
+            cdAction.targetTok?.hasUnquotedTildePrefix
+            || (cdAction.targetTok?.hasUnquotedBraceTilde && form.startsWith('~')),
+          )
+          const targetPaths = allowCdTilde
+            ? expandShellTilde(form, { allowTilde: true, home, curDirs: virtualRels, prevDirs: prevVirtualRels })
+            : [(!cdAction.isDash && cdAction.kind !== 'popd' && form.startsWith('~')) ? `./${form}` : form]
+          for (const targetPath of targetPaths) {
+            forcedCdTargets.add(targetPath)
+            for (const vRel of virtualRels) {
+              forcedCdTargets.add(applyVirtualBase(targetPath, vRel))
+            }
           }
         }
         if (cdAction.isBuiltinOrBare && !cdAction.hasInvalidFlag && !cdAction.hasExtraArgs && !cdAction.noCdFlag) {
@@ -152,13 +161,20 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
             const nextRels = []
             for (const cdRaw of cdAction.branches) {
               if (!cdRaw || cdRaw === '-') continue
-              if (cdRaw === '~') {
-                nextRels.push(home)
-              } else if (isAnchored(cdRaw)) {
-                nextRels.push(cdRaw)
-              } else {
-                for (const vRel of virtualRels) {
-                  nextRels.push(vRel ? (isAnchored(vRel) ? resolve(vRel, cdRaw) : join(vRel, cdRaw)) : cdRaw)
+              const allowCdTilde = Boolean(
+                cdAction.targetTok?.hasUnquotedTildePrefix
+                || (cdAction.targetTok?.hasUnquotedBraceTilde && cdRaw.startsWith('~')),
+              )
+              const expandedCds = allowCdTilde
+                ? expandShellTilde(cdRaw, { allowTilde: true, home, curDirs: virtualRels, prevDirs: prevVirtualRels })
+                : [cdRaw.startsWith('~') ? `./${cdRaw}` : cdRaw]
+              for (const expCd of expandedCds) {
+                if (isAnchored(expCd)) {
+                  nextRels.push(expCd)
+                } else {
+                  for (const vRel of virtualRels) {
+                    nextRels.push(vRel ? (isAnchored(vRel) ? resolve(vRel, expCd) : join(vRel, expCd)) : expCd)
+                  }
                 }
               }
             }
@@ -186,17 +202,31 @@ function extractCommandPaths(command, { isCode = false, dialect = 'posix', depth
           }
           const cleaned = form.replace(/^["'`]+|["'`,;)}\]]+$/g, '').trim()
           if (!cleaned) continue
-          rawTokens.add(cleaned)
-          for (const vRel of virtualRels) {
-            rawTokens.add(applyVirtualBase(cleaned, vRel))
+          const allowFormTilde = Boolean(
+            tok.hasUnquotedTildePrefix
+            || (tok.hasUnquotedBraceTilde && cleaned.startsWith('~')),
+          )
+          const expandedCleaned = allowFormTilde
+            ? expandShellTilde(cleaned, { allowTilde: true, home, curDirs: virtualRels, prevDirs: prevVirtualRels })
+            : [cleaned.startsWith('~') ? `./${cleaned}` : cleaned]
+          for (const ec of expandedCleaned) {
+            rawTokens.add(ec)
+            for (const vRel of virtualRels) {
+              rawTokens.add(applyVirtualBase(ec, vRel))
+            }
           }
           const eq = cleaned.indexOf('=')
           if (eq > 0 && eq < cleaned.length - 1) {
             const rhs = cleaned.slice(eq + 1).replace(/^["'`]+|["'`]+$/g, '')
             if (rhs) {
-              rawTokens.add(rhs)
-              for (const vRel of virtualRels) {
-                rawTokens.add(applyVirtualBase(rhs, vRel))
+              const expandedRhs = tok.hasUnquotedAssignTilde
+                ? expandShellTilde(rhs, { allowTilde: true, home, curDirs: virtualRels, prevDirs: prevVirtualRels })
+                : [rhs.startsWith('~') ? `./${rhs}` : rhs]
+              for (const er of expandedRhs) {
+                rawTokens.add(er)
+                for (const vRel of virtualRels) {
+                  rawTokens.add(applyVirtualBase(er, vRel))
+                }
               }
             }
           }
@@ -523,6 +553,7 @@ export function createCrossBoundaryGuard(ctx, {
       braceGroupDepth: 0,
       cdShadowed: false,
       errexit: false,
+      hasChangedDir: false,
       dirStack: [],
     }
   }
@@ -1754,6 +1785,7 @@ export function createCrossBoundaryGuard(ctx, {
                   }
                   if (
                     isUnconditionalTopLevel
+                    && meta.hasChangedDir
                     && curCwds.length <= 2
                     && prevCwds.length <= 2
                     && meta.dirStack.length === 0
@@ -1767,6 +1799,7 @@ export function createCrossBoundaryGuard(ctx, {
                     prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
                     curCwds = nextUnion
                   }
+                  meta.hasChangedDir = true
                   continue
                 }
 
@@ -1776,6 +1809,7 @@ export function createCrossBoundaryGuard(ctx, {
                     meta.dirStack.push([...curCwds])
                     prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
                     curCwds = dedupeCwdList([...curCwds, ...top])
+                    meta.hasChangedDir = true
                   }
                   continue
                 }
@@ -1785,6 +1819,7 @@ export function createCrossBoundaryGuard(ctx, {
                     const stackEntries = meta.dirStack.flat()
                     prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
                     curCwds = dedupeCwdList([...curCwds, ...stackEntries])
+                    meta.hasChangedDir = true
                   }
                   continue
                 }
@@ -1794,35 +1829,50 @@ export function createCrossBoundaryGuard(ctx, {
                 const cdPathEntries = dialect === 'posix' && typeof process.env.CDPATH === 'string' && process.env.CDPATH !== ''
                   ? process.env.CDPATH.split(':')
                   : []
+                let usedOldPwdTilde = false
                 for (const branch of cdAction.branches) {
                   if (!branch) continue
-                  const rawDest = branch === '~' ? homedir() : branch
-                  const expandedDest = expandHome(rawDest)
-                  const isBareRel = dialect === 'posix'
-                    && !isAbsolute(expandedDest)
-                    && !expandedDest.startsWith('./')
-                    && !expandedDest.startsWith('../')
-                    && expandedDest !== '.'
-                    && expandedDest !== '..'
-                    && !rawDest.startsWith('~')
-                  for (const curBase of (curCwds.length > 0 ? curCwds : [undefined])) {
-                    const cands = []
-                    if (isBareRel && cdPathEntries.length > 0) {
-                      for (const cp of cdPathEntries) {
-                        const cpBase = cp === '' ? curBase : (curBase ? resolve(curBase, expandHome(cp)) : resolve(expandHome(cp)))
-                        cands.push(cpBase ? resolve(cpBase, expandedDest) : resolve(expandedDest))
+                  const allowBranchTilde = Boolean(
+                    cdAction.targetTok?.hasUnquotedTildePrefix
+                    || (cdAction.targetTok?.hasUnquotedBraceTilde && branch.startsWith('~')),
+                  )
+                  if (allowBranchTilde && /^~-(?:$|[\\/])/.test(branch)) {
+                    usedOldPwdTilde = true
+                  }
+                  const expandedDests = expandShellTilde(branch, {
+                    allowTilde: allowBranchTilde,
+                    home: homedir(),
+                    curDirs: curCwds,
+                    prevDirs: prevCwds,
+                    dirStack: meta.dirStack,
+                  })
+                  for (const expandedDest of expandedDests) {
+                    const isBareRel = dialect === 'posix'
+                      && !isAbsolute(expandedDest)
+                      && !expandedDest.startsWith('./')
+                      && !expandedDest.startsWith('../')
+                      && expandedDest !== '.'
+                      && expandedDest !== '..'
+                      && (!allowBranchTilde || !branch.startsWith('~'))
+                    for (const curBase of (curCwds.length > 0 ? curCwds : [undefined])) {
+                      const cands = []
+                      if (isBareRel && cdPathEntries.length > 0) {
+                        for (const cp of cdPathEntries) {
+                          const cpBase = cp === '' ? curBase : (curBase ? resolve(curBase, expandHome(cp)) : resolve(expandHome(cp)))
+                          cands.push(cpBase ? resolve(cpBase, expandedDest) : resolve(expandedDest))
+                        }
                       }
-                    }
-                    cands.push(curBase ? resolve(curBase, expandedDest) : resolve(expandedDest))
-                    for (const nextCand of cands) {
-                      if (!(await safeAccessibleDir(nextCand, warn))) continue
-                      const nextCanon = await realBeyond(nextCand)
-                      const protectedHit = await privacy.ownerOfPath(nextCanon, { self, search: true })
-                      if (protectedHit) continue
-                      distinctCanons.add(foldPath(nextCanon))
-                      validEntries.push(nextCanon)
-                      if (foldPath(nextCand) !== foldPath(nextCanon)) {
-                        validEntries.push(nextCand)
+                      cands.push(curBase ? resolve(curBase, expandedDest) : resolve(expandedDest))
+                      for (const nextCand of cands) {
+                        if (!(await safeAccessibleDir(nextCand, warn))) continue
+                        const nextCanon = await realBeyond(nextCand)
+                        const protectedHit = await privacy.ownerOfPath(nextCanon, { self, search: true })
+                        if (protectedHit) continue
+                        distinctCanons.add(foldPath(nextCanon))
+                        validEntries.push(nextCanon)
+                        if (foldPath(nextCand) !== foldPath(nextCanon)) {
+                          validEntries.push(nextCand)
+                        }
                       }
                     }
                   }
@@ -1840,13 +1890,20 @@ export function createCrossBoundaryGuard(ctx, {
                 if (cdAction.kind === 'pushd') {
                   meta.dirStack.push([...curCwds])
                 }
-                if (isUnconditionalTopLevel && curCwds.length <= 2 && distinctCanons.size === 1 && meta.dirStack.length === 0) {
+                if (
+                  isUnconditionalTopLevel
+                  && (!usedOldPwdTilde || meta.hasChangedDir)
+                  && curCwds.length <= 2
+                  && distinctCanons.size === 1
+                  && meta.dirStack.length === 0
+                ) {
                   prevCwds = curCwds
                   curCwds = dedupedValid
                 } else {
                   prevCwds = dedupeCwdList([...prevCwds, ...curCwds])
                   curCwds = dedupeCwdList([...curCwds, ...dedupedValid])
                 }
+                meta.hasChangedDir = true
               }
               if (segments.nesting) {
                 meta.subshellDepth = segments.nesting.subshellDepth

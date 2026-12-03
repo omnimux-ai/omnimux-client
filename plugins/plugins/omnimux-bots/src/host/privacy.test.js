@@ -3500,3 +3500,161 @@ test('SM2 iteration 9: pushd - / push-location -, quoted/escaped time, cd -e/-@ 
   )
   await runTool('terminal_close', { sessionId: 'term-i9-1' })
 })
+
+test('SM2 iteration 10: time pipeline-initial position, BSD find pre-path clusters, unquoted ~+/~-/~+N/~-N, and quoted/escaped tilde cd', async t => {
+  const h = makeRuntimeHarness(t)
+  const runtime = await createBotRuntime(h.ctx)
+  t.after(() => runtime.close())
+
+  const mainBot = await runtime.run({ action: 'createBot', requestId: 'req-i10-main', name: 'Chief', workspaceId: 'ws-team' })
+  const privDir = join(h.root, 'priv-vault')
+  const subDir = join(h.teamDir, 'sub')
+  const docsDir = join(h.teamDir, 'docs')
+  mkdirSync(privDir, { recursive: true })
+  mkdirSync(subDir, { recursive: true })
+  mkdirSync(docsDir, { recursive: true })
+  writeFileSync(join(privDir, 'secret.txt'), 'TOP_SECRET_I10', 'utf8')
+  writeFileSync(join(docsDir, 'notes.txt'), 'safe notes', 'utf8')
+  writeFileSync(join(docsDir, 'a.js'), 'export const ok = true\n', 'utf8')
+  writeFileSync(join(subDir, 'notes.txt'), 'sub notes', 'utf8')
+  symlinkSync(privDir, join(h.teamDir, 'sym-to-priv'))
+  symlinkSync(privDir, join(h.teamDir, 'team-only-sym'))
+  symlinkSync(privDir, join(subDir, 'link-to-priv'))
+
+  await runtime.run({ action: 'createBot', requestId: 'req-i10-priv', name: 'Vault', workDir: privDir, private: true })
+
+  const mainAgent = h.agents.get(mainBot.sessionId)
+  const runTool = (name, args, body = async () => 'ok') => h.runToolsWaterfall('tools/execute', {
+    agent: mainAgent,
+    name,
+    callId: `c-i10-${name}-${Math.random()}`,
+    arguments: args,
+  }, body)
+
+  // 1. bash blocks all 4 consolidated Iteration 9 findings
+  const mustBlockBash = [
+    // F1: non-initial time / builtin time
+    'builtin time cd ..',
+    'cd sub; time time cd ..; cat link-to-priv/secret.txt',
+    'cd sub; time -p time cd ..; cat link-to-priv/secret.txt',
+    'cd sub; ! time cd ..; cat link-to-priv/secret.txt',
+    'cd sub; FOO=1 time cd ..; cat link-to-priv/secret.txt',
+    'cd sub; command time cd ..; cat link-to-priv/secret.txt',
+    // F2: BSD find pre-path option clusters + -Lf<path> & attached -f<symlink>
+    'find -dx -Lf.',
+    'find -fdocs -Lf.',
+    'find -ds -Lfsub',
+    'find -sx -Lf.',
+    'find -d -f docs -Lf.',
+    'find -fsym-to-priv',
+    // F3: unquoted ~+, ~-, ~+N, ~-N, ~user
+    'cat ~+/sym-to-priv/secret.txt',
+    'cd sub; cat ~-/sym-to-priv/secret.txt',
+    'grep TOP_SECRET ~+/sym-to-priv/secret.txt',
+    'ls ~+/sym-to-priv',
+    'cat ~+0/sym-to-priv/secret.txt',
+    'pushd sub; cat ~-0/sym-to-priv/secret.txt',
+    'cat ~root/secret.txt',
+    'A=~+/sym-to-priv; cat $A/secret.txt',
+    'cat < ~+/sym-to-priv/secret.txt',
+    // F4: quoted/escaped tilde cd must not jump to homedir()
+    'cd "~"; cat sym-to-priv/secret.txt',
+    "cd '~'; cat sym-to-priv/secret.txt",
+    'cd \\~; cat sym-to-priv/secret.txt',
+  ]
+  for (const cmd of mustBlockBash) {
+    await assert.rejects(() => runTool('bash', { command: cmd }), { code: 'forbidden' }, `bash must block: ${cmd}`)
+  }
+
+  // Benign commands remain allowed
+  for (const okCmd of [
+    '! false && ls docs',
+    'time cd sub && cat notes.txt',
+    'time -p cd sub && cat notes.txt',
+    'find . -name "*.js"',
+    'find docs -type f',
+    'find -P docs -name "*.js"',
+    "find -name '*L*' .",
+    'find -f docs -type f',
+    'cat ~+/docs/notes.txt',
+  ]) {
+    assert.equal(await runTool('bash', { command: okCmd }), 'ok', `bash must allow: ${okCmd}`)
+  }
+
+  // 2. Structural parser / cd-action unit checks
+  assert.equal(extractCdActionFromSegment(parseShellSegments('builtin time cd ..')[0], 'posix'), undefined)
+  for (const nonInitTime of ['time time cd ..', 'time -p time cd ..', '! time cd ..', 'FOO=1 time cd ..']) {
+    const act = extractCdActionFromSegment(parseShellSegments(nonInitTime)[0], 'posix')
+    assert.equal(act?.isBuiltinOrBare, false, `non-initial time must set isBuiltinOrBare=false: ${nonInitTime}`)
+  }
+  for (const unqTilde of ['~', '~/sub', '~/"sub"', '~+', '~-']) {
+    const segs = parseShellSegments(`cd ${unqTilde}`)
+    assert.equal(segs[0].tokens[1].hasUnquotedTildePrefix, true, `expected unquoted tilde for ${unqTilde}`)
+  }
+  for (const qTilde of ['"~"', "'~'", '\\~', '"~/sub"', '~""/sub']) {
+    const segs = parseShellSegments(`cd ${qTilde}`)
+    assert.equal(segs[0].tokens[1].hasUnquotedTildePrefix, false, `expected quoted/escaped tilde=false for ${qTilde}`)
+  }
+
+  // 3. Interactive terminal_send parity across all 4 Iteration 9 findings
+  const opened = await runTool('terminal_open', { type: 'shell', cwd: h.teamDir }, async () => ({
+    isError: false,
+    value: { sessionId: 'term-i10-1' },
+  }))
+  assert.equal(opened.value.sessionId, 'term-i10-1')
+
+  // Quoted/escaped tilde cd must NOT desync teamDir -> homedir()
+  for (const qCd of ['cd "~"', "cd '~'", 'cd \\~', 'cd "~/sub"']) {
+    assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: qCd }), 'ok')
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cat sym-to-priv/secret.txt' }),
+      { code: 'forbidden' },
+      `terminal_send must keep teamDir after ${qCd}`,
+    )
+  }
+
+  // Direct terminal_send blocks
+  for (const badSend of [
+    'builtin time cd ..',
+    'find -dx -Lf.',
+    'find -fdocs -Lf.',
+    'find -ds -Lfsub',
+    'find -sx -Lf.',
+    'cat ~+/sym-to-priv/secret.txt',
+    'cat ~+0/sym-to-priv/secret.txt',
+  ]) {
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i10-1', text: badSend }),
+      { code: 'forbidden' },
+      `terminal_send must block: ${badSend}`,
+    )
+  }
+
+  // Subshell/non-initial time in sub keeps curCwds at sub
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cd sub' }), 'ok')
+  for (const subTimeCd of ['time time cd ..', 'time -p time cd ..', '! time cd ..']) {
+    assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: subTimeCd }), 'ok')
+    await assert.rejects(
+      () => runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cat link-to-priv/secret.txt' }),
+      { code: 'forbidden' },
+      `terminal_send must keep sub after ${subTimeCd}`,
+    )
+  }
+
+  // cd ~- and cd ~-/ return curCwds to teamDir and block team-only-sym
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cd ~-' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cat team-only-sym/secret.txt' }),
+    { code: 'forbidden' },
+    'terminal_send must track cd ~- back to teamDir',
+  )
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cd sub' }), 'ok')
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cd ~-/' }), 'ok')
+  await assert.rejects(
+    () => runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cat team-only-sym/secret.txt' }),
+    { code: 'forbidden' },
+    'terminal_send must track cd ~-/ back to teamDir',
+  )
+  assert.equal(await runTool('terminal_send', { sessionId: 'term-i10-1', text: 'cat ~+/docs/notes.txt' }), 'ok')
+  await runTool('terminal_close', { sessionId: 'term-i10-1' })
+})
