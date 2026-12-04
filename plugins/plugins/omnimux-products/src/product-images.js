@@ -1,4 +1,4 @@
-import { publicFetch } from './public-fetch.js'
+import { PRODUCT_IMAGE_MAX_BYTES, publicFetch } from './public-fetch.js'
 import { isAllowedPublicPort, isPrivateHost } from './public-host.js'
 /**
  * 实物产品的商品图落盘。
@@ -27,7 +27,7 @@ import {
 export const PRODUCT_IMAGES_MAX = 6
 
 /** 单张图的上限。超出的图按「拿不到」处理，不做截断也不写半个文件。 */
-export const PRODUCT_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+export { PRODUCT_IMAGE_MAX_BYTES }
 
 /** 单张图的下载预算。 */
 export const PRODUCT_IMAGE_TIMEOUT_MS = 8000

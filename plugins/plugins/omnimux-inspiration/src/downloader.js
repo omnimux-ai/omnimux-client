@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { isIP } from 'node:net'
-import { Readable, Transform } from 'node:stream'
+import { Readable, Transform, pipeline as pipeStreams } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createBrotliDecompress, createUnzip } from 'node:zlib'
 import { assertDownloadableUrl, isRedirectStatus, resolveRedirectUrl } from './url-policy.js'
@@ -288,7 +288,7 @@ export function stripCrossOriginHeaders(headers) {
  * Single-hop HTTP(S) transport pinning the exact DNS IP addresses already validated
  * by `assertDownloadableUrl`, eliminating the DNS rebinding TOCTOU window.
  * @param {string} targetUrl
- * @param {{ signal?: AbortSignal, headers?: Record<string, string> }} init
+ * @param {{ signal?: AbortSignal, headers?: Record<string, string>, maxDecodedBytes?: number }} init
  * @param {Array<{ address: string, family: 4 | 6 }>} pinnedAddresses
  * @param {typeof httpsRequest | typeof httpRequest} [requestImpl]
  * @returns {Promise<Response>}
@@ -388,10 +388,15 @@ export function pinnedMediaFetch(targetUrl, init, pinnedAddresses, requestImpl) 
         }
         const encoding = resHeaders.get('content-encoding')?.toLowerCase()
         if (encoding === 'gzip' || encoding === 'deflate' || encoding === 'br') {
-          body = encoding === 'br' ? createBrotliDecompress() : createUnzip()
-          incoming.on?.('error', (error) => body.destroy(error))
-          body.on('close', () => incoming.destroy?.())
-          incoming.pipe(body)
+          const maxDecodedBytes = init?.maxDecodedBytes ?? MAX_DOWNLOAD_BYTES
+          const options = { maxOutputLength: Math.max(1, Math.floor(maxDecodedBytes)) }
+          const decoder = encoding === 'br' ? createBrotliDecompress(options) : createUnzip(options)
+          // maxOutputLength is not enforced by zlib when decoding a stream.
+          body = createByteLimiter(maxDecodedBytes, targetUrl)
+          pipeStreams(incoming, decoder, body, (error) => {
+            if (error && !req?.destroyed) req?.destroy?.()
+            cleanup()
+          })
           resHeaders.delete('content-length')
           resHeaders.delete('content-encoding')
         }
@@ -399,7 +404,10 @@ export function pinnedMediaFetch(targetUrl, init, pinnedAddresses, requestImpl) 
         body.once?.('end', cleanup)
         body.once?.('close', cleanup)
         body.once?.('error', cleanup)
-        resolve(new Response(Readable.toWeb(body), { status, headers: resHeaders }))
+        const stream = body === incoming ? Readable.toWeb(incoming) : Readable.toWeb(body, {
+          strategy: { highWaterMark: body.readableHighWaterMark, size: chunk => chunk.byteLength },
+        })
+        resolve(new Response(stream, { status, headers: resHeaders }))
       } catch (error) {
         cleanup()
         incoming.on?.('error', () => {})
@@ -441,7 +449,7 @@ async function fetchValidated(fetcher, url, signal, deps = {}) {
     const useInjectedFetcher = typeof fetcher === 'function' && fetcher !== globalThis.fetch
     const response = useInjectedFetcher
       ? await fetcher(current, init)
-      : await pinnedMediaFetch(current, init, resolvedAddresses, deps.requestImpl)
+      : await pinnedMediaFetch(current, { ...init, maxDecodedBytes: deps.maxDecodedBytes }, resolvedAddresses, deps.requestImpl)
     if (!isRedirectStatus(response.status)) return { response, url: current }
     await response.body?.cancel?.().catch(() => {})
     const location = resolveRedirectUrl(response.headers?.get?.('location'), current)
@@ -593,7 +601,7 @@ async function runTimedMediaTransfer(sourceUrl, destDir, opts, obtainResponse) {
       timeoutErr.code = 'ETIMEDOUT'
       throw timeoutErr
     }
-    const { response, finalUrl } = await obtainResponse(combinedSignal)
+    const { response, finalUrl } = await obtainResponse(combinedSignal, maxBytes)
     if (!response.ok) {
       await response.body?.cancel?.().catch((err) => {
         console.debug?.('[omnimux-inspiration] error body cancel:', err?.message || err)
@@ -676,8 +684,8 @@ export async function saveMediaResponse(response, sourceUrl, destDir, opts = {})
  */
 export async function downloadMedia(url, destDir, opts = {}) {
   const fetcher = opts.fetcher
-  return runTimedMediaTransfer(url, destDir, opts, async (combinedSignal) => {
-    const deps = {}
+  return runTimedMediaTransfer(url, destDir, opts, async (combinedSignal, maxBytes) => {
+    const deps = { maxDecodedBytes: maxBytes }
     if (opts.resolver) deps.resolver = opts.resolver
     if (opts.requestImpl) deps.requestImpl = opts.requestImpl
     if (typeof opts.allowSyntheticProxyForHostname === 'function') {

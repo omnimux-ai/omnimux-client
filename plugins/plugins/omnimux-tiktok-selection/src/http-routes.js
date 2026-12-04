@@ -3,6 +3,7 @@ import { SelectionError, httpStatusForError } from './errors.js'
 
 export const ROUTE_PREFIX = '/omnimux/tiktok-selection'
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
+const MAX_JSON_BODY_BYTES = 4 * 1024 * 1024
 // Block actual secret values without false-positiving on ordinary product titles
 // or TikTok Shop URL slugs such as "...mask-hyaluronic-acid-serum..." or "sk-ii-facial-treatment-...".
 export const SECRET_PATTERNS = [
@@ -133,11 +134,21 @@ export function sendMediaStream(res, status, stream) {
 }
 
 export async function readJsonBody(req) {
+  const tooLarge = () => new SelectionError('payload-too-large', `request body exceeds ${MAX_JSON_BODY_BYTES} bytes`)
+  if (Number(headerOf(req, 'content-length')) > MAX_JSON_BODY_BYTES) throw tooLarge()
+
   const chunks = []
-  for await (const chunk of req) chunks.push(chunk)
-  if (chunks.length === 0) return {}
+  let bytes = 0
+  // Keep the socket open long enough to send a 413 when the limit is reached.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    bytes += buffer.length
+    if (bytes > MAX_JSON_BODY_BYTES) throw tooLarge()
+    chunks.push(buffer)
+  }
+  if (bytes === 0) return {}
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+    return JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'))
   } catch (err) {
     throw new SelectionError('invalid-json', `Malformed JSON request body: ${err.message}`)
   }
@@ -329,12 +340,17 @@ export function registerSelectionRoutes(webServer, dispatcher, logger, deps = {}
           sendJson(res, result.status, result.body)
         }
       } catch (err) {
-        logger?.warn?.('omnimux-tiktok-selection: request failed', { error: err?.message })
+        const bodyTooLarge = err instanceof SelectionError && err.code === 'payload-too-large'
+        if (!bodyTooLarge) logger?.warn?.('omnimux-tiktok-selection: request failed', { error: err?.message })
         if (!clientClosed && !res.destroyed && !res.writableEnded && !res.closed) {
           if (res.headersSent) {
             res.destroy?.()
           } else {
-            sendJson(res, httpStatusForError(err), { error: err?.code || 'internal', message: err?.message || 'internal error' })
+            if (bodyTooLarge) res.setHeader('Connection', 'close')
+            sendJson(res, bodyTooLarge ? 413 : httpStatusForError(err), {
+              error: err?.code || 'internal',
+              message: err?.message || 'internal error',
+            })
           }
         }
       } finally {

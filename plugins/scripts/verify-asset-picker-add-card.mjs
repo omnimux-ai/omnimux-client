@@ -70,7 +70,7 @@ async function runVerification() {
       const fileName = parts[parts.length - 1] || ''
       return fileName.replace(/\.[^.]+$/, '').trim()
     }
-    assert.equal(extractBaseName('/Users/apple/Downloads/game_character.png'), 'game_character')
+    assert.equal(extractBaseName('/tmp/example-assets/game_character.blend'), 'game_character')
     assert.equal(extractBaseName('D:\\Assets\\3D\\mech_suit.v2.glb'), 'mech_suit.v2')
     assert.equal(extractBaseName('/tmp/bg_video.mp4'), 'bg_video')
     assert.equal(extractBaseName('simple.webp'), 'simple')

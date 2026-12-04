@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
-import { PassThrough } from 'node:stream'
+import { PassThrough, Readable } from 'node:stream'
+import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib'
 import { ReadableStream } from 'node:stream/web'
 import { isReviewedSocialMediaCdnHost } from './url-policy.js'
 import {
@@ -15,6 +16,7 @@ import {
   detectExtFromBytes,
   downloadMedia,
   isKnownUnrenderableCover,
+  pinnedMediaFetch,
 } from './downloader.js'
 
 const PUBLIC_MP4 = 'https://video.twimg.com/amplify_video/1/vid/1280x720/high.mp4'
@@ -84,6 +86,32 @@ function bufferResponse(buffer, headers = {}) {
   }
 }
 
+it('pinned media transport enforces the decoded-byte quota before handing out bytes', async () => {
+  const sample = Buffer.from('Example compressed media response')
+  const addresses = [{ address: '93.184.216.34', family: 4 }]
+  for (const [encoding, compress] of [['gzip', gzipSync], ['deflate', deflateSync], ['br', brotliCompressSync]]) {
+    const encoded = compress(sample)
+    const request = (_target, _options, done) => {
+      const req = new EventEmitter()
+      req.destroy = () => { req.destroyed = true }
+      req.end = () => {
+        const incoming = Readable.from([encoded], { objectMode: false })
+        incoming.statusCode = 200
+        incoming.headers = { 'content-encoding': encoding, 'content-length': String(encoded.length) }
+        done(incoming)
+      }
+      return req
+    }
+    const accepted = await pinnedMediaFetch(PUBLIC_MP4, { maxDecodedBytes: sample.length }, addresses, request)
+    assert.equal(accepted.headers.get('content-encoding'), null)
+    assert.equal(accepted.headers.get('content-length'), null)
+    assert.deepEqual(Buffer.from(await accepted.arrayBuffer()), sample)
+
+    const rejected = await pinnedMediaFetch(PUBLIC_MP4, { maxDecodedBytes: sample.length - 1 }, addresses, request)
+    await assert.rejects(rejected.arrayBuffer(), /媒体文件超过大小上限/, encoding)
+  }
+})
+
 describe('downloadMedia — download target policy', () => {
   let dir
 
@@ -132,6 +160,30 @@ describe('downloadMedia — download target policy', () => {
       () => downloadForTest(PUBLIC_MP4, dir, { fetcher, maxBytes: 32 }),
       /媒体文件超过大小上限/,
     )
+    assert.deepEqual(readdirSync(dir), [])
+  })
+
+  it('applies the download quota to the decoder and closes an unfinished response', { timeout: 1000 }, async () => {
+    const media = Buffer.from('00000018667479706d703432', 'hex')
+    const incoming = new PassThrough()
+    incoming.statusCode = 200
+    incoming.headers = { 'content-encoding': 'gzip', 'content-type': 'video/mp4' }
+    const req = new EventEmitter()
+    req.destroy = () => { req.destroyed = true }
+    req.end = () => {
+      incoming.write(gzipSync(media))
+      // Leave the transport open: the decoded-byte limit must close it.
+    }
+    const requestImpl = (_target, _options, done) => {
+      process.nextTick(() => done(incoming))
+      return req
+    }
+    await assert.rejects(
+      () => downloadForTest(PUBLIC_MP4, dir, { requestImpl, maxBytes: media.length - 1 }),
+      /媒体文件超过大小上限/,
+    )
+    assert.equal(incoming.destroyed, true)
+    assert.equal(req.destroyed, true)
     assert.deepEqual(readdirSync(dir), [])
   })
 
